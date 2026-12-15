@@ -633,6 +633,11 @@ public sealed unsafe partial class AlloyRenderer
         AddDef(FluidWater.ShdFftVCs, null, "vk fluid fft v");
         AddDef(FluidWater.ShdFftPackCs, null, "vk fluid fft pack");
         AddDef(FluidWater.ShdObsCs, null, "vk fluid obstacle");
+        AddDef(FluidWater.ShdObsDiffCs, null, "vk fluid obs diffuse");
+        AddDef(FluidWater.ShdObsApplyCs, null, "vk fluid obs apply");
+        AddDef(FluidWater.ShdFlowIterCs, null, "vk fluid flow iter");
+        AddDef(FluidWater.ShdFlowGradCs, null, "vk fluid flow grad");
+        AddDef(FluidWater.ShdWetCs, null, "vk fluid ground wet");
         AddDef(FluidWater.ShdRipCs, null, "vk fluid rip");
         AddDef(FluidWater.ShdPartCs, null, "vk fluid particles cs");
         AddDef(FogVolume.ShdLightCs, null, "vk vfog light");
@@ -667,6 +672,22 @@ public sealed unsafe partial class AlloyRenderer
         AddPair(postVs, ShaderStages.Source(SsaoPass.ShdSsaoFs), VkPrograms.Units, "vk SSAO visibility");
         AddPair(postVs, ShaderStages.Source(SsaoPass.ShdSsaoBlurFs), VkPrograms.Units, "vk SSAO blur");
         AddPair(PostChain.FullscreenVs, SsaoPass.AccumFs, VkPrograms.Units, "vk SSAO accumulate");
+        VkProgramText under = WorldDepth.Translate(ShaderResource.Tokens(postVs),
+            ShaderResource.Tokens(ShaderSource.Get(FluidWater.ShdUnderFs + ".glsl")), VkPrograms.Units);
+        if (under.Error == null)
+        {
+            batch.Add((VkBackend.Translate(under.Vs), "fluid underwater vs", ShaderKind.VertexShader));
+            batch.Add((VkBackend.Translate(under.Fs), "fluid underwater fs", ShaderKind.FragmentShader));
+        }
+        // Both coverage programs are embedded and use no content-stage images. Match
+        // PostChainVk.Program's tokens and bindings without creating targets or touching history.
+        void AddSkyCoverage(string file, string label)
+        {
+            string fs = ShaderResource.Tokens(ShaderSource.Get(file));
+            AddPair(ShaderResource.Tokens(PostChain.FullscreenVs), fs, PostChainVk.UnitsFor(fs), label);
+        }
+        AddSkyCoverage(PostStack.SkyCoverFs, "vk post sky coverage");
+        AddSkyCoverage(PostStack.DofSkyFs, "vk post dof sky coverage");
         // Thunderstorm sky & bolt stages (use WorldDepth.Translate so SPIR-V cache keys match BuildStorm*Prog).
         void AddWorldPair(string vsGlsl, string fsGlsl, IReadOnlyDictionary<string, uint> units, string label)
         {
@@ -1654,7 +1675,7 @@ public sealed unsafe partial class AlloyRenderer
                     return new ImageBinding(e.Binding, flC1, !_vkFluid.LinearRepeat.IsNull ? _vkFluid.LinearRepeat : s.Linear);
                 break;
             case VkSampledKind.FluidEnv:
-                if (VkWaterTex("uEnvMap") is { IsNull: false } fle)
+                if (FluidWater.Active && VkWaterTex("uEnvMap") is { IsNull: false } fle)
                     return new ImageBinding(e.Binding, fle, !_vkFluid.LinearClamp.IsNull ? _vkFluid.LinearClamp : s.Linear);
                 break;
             case VkSampledKind.FluidObstacle:
@@ -1670,7 +1691,7 @@ public sealed unsafe partial class AlloyRenderer
                     return new ImageBinding(e.Binding, flGwet, !_vkFluid.LinearClamp.IsNull ? _vkFluid.LinearClamp : s.Linear);
                 break;
             case VkSampledKind.FluidWaterDep:
-                if (!_vkFluid.WaterDep.IsNull)
+                if (FluidWater.Active && !_vkFluid.WaterDep.IsNull)
                     return new ImageBinding(e.Binding, _vkFluid.WaterDep, s.Raw);
                 break;
             case VkSampledKind.WxStand:

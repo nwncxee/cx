@@ -48,6 +48,10 @@ shared uint sTally[3];
 shared vec4 sLViewR2[$GROUP$];
 shared vec4 sLWorldR[$GROUP$];
 shared vec4 sLColW[$GROUP$];
+// Two alternating pairs of 32 bits. A group wholly inside one depth slice has
+// the same [lo.z,hi.z] for all its froxels. Reject a light once for that whole
+// slice row, then keep the original sphere test and ordering for every survivor.
+shared uint sSliceBits[4];
 
 // Could a baked static light in cube slot `slot` go HOT anywhere in this froxel -- could the lit stage's
 // per-fragment ray test (cx_lightfrag: the light-to-fragment segment within a mover sphere, padded at publish) pass
@@ -141,6 +145,7 @@ uint Partition(uint base, uint a, uint b, uint flag)
 void main()
 {
     if (gl_LocalInvocationIndex < 3u) sTally[gl_LocalInvocationIndex] = 0u;
+    if (gl_LocalInvocationIndex < 4u) sSliceBits[gl_LocalInvocationIndex] = 0u;
     barrier();
     uint id = gl_GlobalInvocationID.x;
     bool act = id < uint(uGrid.x * uGrid.y * uGrid.z);
@@ -197,8 +202,13 @@ void main()
 
     // Cooperative SMEM batching: uLights loads, ReachR and view transform execute once per group of 64 froxels.
     // Barriers run unconditionally at top level so partial final workgroups never diverge.
+    bool sliceMask = $GROUP$u == 64u && uLightCount >= 64 && (uGrid.x * uGrid.y) % 64 == 0;
     for (int baseL = 0; baseL < uLightCount; baseL += int($GROUP$u))
     {
+        uint bank = (uint(baseL) >> 6u & 1u) * 2u;
+        // Clear only the OTHER bank. Reuse the two existing workgroup barriers.
+        if (sliceMask && gl_LocalInvocationIndex < 2u)
+            sSliceBits[2u - bank + gl_LocalInvocationIndex] = 0u;
         int li = baseL + int(gl_LocalInvocationIndex);
         if (li < uLightCount)
         {
@@ -211,13 +221,29 @@ void main()
             sLViewR2[gl_LocalInvocationIndex] = vec4(ev, r2);
             sLWorldR[gl_LocalInvocationIndex] = pr;
             sLColW[gl_LocalInvocationIndex] = cs;
+            if (sliceMask)
+            {
+                float dz = ev.z - clamp(ev.z, lo.z, hi.z);
+                // Allow rounding at a tangent. Only reject a strict miss, including the
+                // original -1 distance sentinel. An uncertain value takes the full test.
+                if (!(dz * dz > r2 + max(1e-6, r2 * 1e-5)))
+                    atomicOr(sSliceBits[bank + (gl_LocalInvocationIndex >> 5u)], 1u << (gl_LocalInvocationIndex & 31u));
+            }
         }
         barrier();
         if (act && !full)
         {
             int endL = min(int($GROUP$u), uLightCount - baseL);
-            for (int j = 0; j < endL; j++)
+            uvec2 bits = sliceMask ? uvec2(sSliceBits[bank], sSliceBits[bank + 1u]) : uvec2(0u);
+            for (int nextL = 0; nextL < endL; nextL++)
             {
+                int j = nextL;
+                if (sliceMask)
+                {
+                    if (bits.x != 0u) { j = findLSB(bits.x); bits.x &= bits.x - 1u; }
+                    else if (bits.y != 0u) { j = 32 + findLSB(bits.y); bits.y &= bits.y - 1u; }
+                    else break;
+                }
                 vec4 vr = sLViewR2[j];
                 vec3 e = vr.xyz;
                 vec3 dv = e - clamp(e, lo, hi);

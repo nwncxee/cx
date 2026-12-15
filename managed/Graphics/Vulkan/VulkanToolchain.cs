@@ -131,6 +131,13 @@ public static unsafe partial class VulkanToolchain
             return null;
         }
         string key = CacheKey(source, kind);
+        // PrecompileBatch already verified or compiled this exact source and kind.
+        // Keep ordinary one-off content out of the resident cache.
+        if (_state.MemCache.TryGetValue(key, out byte[]? resident))
+        {
+            error = "";
+            return resident;
+        }
         string cached = Path.Combine(ShaderCache.Dir, $"vk-{key}.spv");
         if (Cached(cached) is { } hit)
         {

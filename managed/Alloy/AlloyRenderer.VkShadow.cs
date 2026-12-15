@@ -55,12 +55,15 @@ public sealed unsafe partial class AlloyRenderer
     /// <summary>The bake the shadow bracket recorded aside, between the frame's uploads and its first colour pass: it
     /// reads the records, bones and handles <see cref="VkUploads"/> just staged, so the maps are baked from what the
     /// colour bracket will draw with and sampled inside the same submit.</summary>
-    private static bool VkRecordShadow(VkBackend vk, CommandList cl, ExtenderLog log)
+    private static bool VkRecordShadow(CommandList cl)
     {
+        // Only outer labels receive Vulkan timestamps. In trace mode VkFlush replaces this
+        // label between targets, leaving exactly one label open for us even on failure.
+        bool trace = Shadows.Trace.V;
+        cl.BeginLabel(trace ? "shadow setup"u8 : "shadow bake"u8);
         if (CasterPass.VkBracket is { } bake) cl.Append(bake);
-        if (!CasterPass.VkFlush(cl)) return false;
-        VkSkyFollow(vk);
-        if (CasterPass.VkSkyTake(out ImageId sky, out SkyFit fit)) VkSkyBake(vk, cl, sky, in fit, log);
-        return true;
+        bool ok = CasterPass.VkFlush(cl, trace);
+        cl.EndLabel();
+        return ok;
     }
 }

@@ -522,7 +522,7 @@ public sealed unsafe partial class CasterPass
             // #241 term 3: a mover inside this light's reach -- under the split (#305), a STATIC-SET EVENT:
             // continuous motion lives in the dynamic page and must not re-bake the room. Scanned EVERY frame
             // whatever the verdict, because _cubeHadMover has to be current for the frame the mover leaves.
-            bool hasMover = false;
+            bool hasMover = false, outside = !combined;
             int[] evtIdx = combined ? _moverIdx : _sMoverIdx;
             int evtN = combined ? _moverCount : _sMoverCount;
             for (int q = 0; q < evtN && !hasMover; q++)
@@ -530,13 +530,17 @@ public sealed unsafe partial class CasterPass
                 int m = evtIdx[q];
                 float mx = _liveCx[m] - cpos.X, my = _liveCy[m] - cpos.Y, mz = _liveCz[m] - cpos.Z;
                 float mr = cfar + _liveR[m];
-                hasMover = mx * mx + my * my + mz * mz <= mr * mr;
+                float dd = mx * mx + my * my + mz * mz;
+                hasMover = dd <= mr * mr;
+                outside &= dd > mr * mr;
             }
             for (int q = 0; q < _ghostCount && !hasMover; q++)
             {
                 float mx = _ghostCx[q] - cpos.X, my = _ghostCy[q] - cpos.Y, mz = _ghostCz[q] - cpos.Z;
                 float mr = cfar + _ghostR[q];
-                hasMover = mx * mx + my * my + mz * mz <= mr * mr;
+                float dd = mx * mx + my * my + mz * mz;
+                hasMover = dd <= mr * mr;
+                outside &= dd > mr * mr;
             }
             bool stale = ViewStale(invalidate, slotChanged, _cubeHadMover[slot], hasMover);
             _cubeHadMover[slot] = hasMover;
@@ -627,7 +631,10 @@ public sealed unsafe partial class CasterPass
                 // tolerates sub-mm wobble and flicker headroom. A roamer publishes (pos, far) itself.
                 Vector3 dpos = roam ? pos : _cubeKeyPos[slot];
                 float dfar = roam ? far : _cubeKeyFar[slot];
-                int now = _dynEvents && !roam ? EventFaceMask(dpos, dfar) : AllFaces;
+                // A strictly outside prefix cannot contribute a face at the same
+                // published light. A changed key, unordered value or hit rescans it.
+                bool skip = outside && dpos == cpos && dfar == cfar;
+                int now = _dynEvents && !roam ? EventFaces(dpos, dfar, skip ? evtN : 0, !skip) : AllFaces;
                 bool valid = _dynPageValid[page];
                 bool forced = invalidate || slotChanged || roam || _rxForce;
                 int bake = forced || !valid ? AllFaces : now | _dynPageMask[page];

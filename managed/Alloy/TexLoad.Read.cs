@@ -176,15 +176,30 @@ internal static class TexLoadRead
         internal bool Read(in TexLocation loc, out ReadOnlySpan<byte> bytes, out string? why)
         {
             bytes = default;
-            byte[]? got = ReadInto(loc, out int n, out why);
+            byte[]? got = ReadInto(loc, out int n, out why, 0, out _, out _);
             if (got == null) return false;
             bytes = new ReadOnlySpan<byte>(got, 0, n);
             return true;
         }
 
-        private byte[]? ReadInto(in TexLocation loc, out int want, out string? why)
+        // A second positional read only pays off for substantial DDS entries in local archives.
+        // Never range-read NWSync blobs, loose files, compressed entries or other formats.
+        internal bool ReadPreview(in TexLocation loc, int side, out ReadOnlySpan<byte> bytes,
+                                  out DdsReader.Info info, out int origin)
         {
-            why = null; want = 0;
+            bytes = default; info = default; origin = 0;
+            if ((loc.Kind != KindErf && loc.Kind != KindBif) || loc.Compressed || loc.StoredSize < (512 << 10) || side <= 0) return false;
+            byte[]? got = ReadInto(loc, out int n, out _, side, out info, out origin);
+            if (got == null) return false;
+            bytes = got.AsSpan(0, n);
+            return true;
+        }
+
+        private byte[]? ReadInto(in TexLocation loc, out int want, out string? why, int side,
+                                 out DdsReader.Info info, out int origin)
+        {
+            why = null; want = 0; info = default; origin = 0;
+            Span<byte> header = side > 0 ? stackalloc byte[DdsReader.Dx10Header] : default;
             long curGen = System.Threading.Volatile.Read(ref _gen.Gen);
             if (_seenGen != curGen)
             {
@@ -232,16 +247,28 @@ internal static class TexLoadRead
                         if (keep && attempt + 1 < MaxAttempts && len > 0) continue;
                         return null;
                     }
-                    if (loc.Offset < 0 || loc.Offset + want > len)
+                    if (loc.Offset < 0 || loc.Offset > len - want)
                     {
                         why = $"{loc.Path} is {len} bytes, entry wants {want} at {loc.Offset}";
                         if (keep) RemoveOpen(loc.Path, h);
                         if (keep && attempt + 1 < MaxAttempts) continue;
                         return null;
                     }
-                    if (_buf.Length < want) _buf = new byte[want];
                     int got;
-                    try { got = RandomAccess.Read(h, _buf.AsSpan(0, want), loc.Offset); }
+                    try
+                    {
+                        // Header and payload use the very same retained handle. A short read or
+                        // unavailable preview returns to the original full-resource path.
+                        if (side > 0)
+                        {
+                            if (RandomAccess.Read(h, header, loc.Offset) != header.Length
+                                || !DdsReader.PreviewWindow(header, want, side, out info, out origin, out int window))
+                                return null;
+                            want = window;
+                        }
+                        if (_buf.Length < want) _buf = new byte[want];
+                        got = RandomAccess.Read(h, _buf.AsSpan(0, want), loc.Offset + origin);
+                    }
                     catch (ObjectDisposedException)
                     {
                         RemoveOpen(loc.Path, h);

@@ -3,6 +3,7 @@ using System.Diagnostics;
 using System.Globalization;
 using System.IO;
 using System.Runtime;
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Threading;
 
@@ -105,6 +106,17 @@ internal static class MemorySettle
     private struct MallInfo2 { public nuint Arena, Ordblks, Smblks, Hblks, Hblkhd, Usmblks, Fsmblks, Uordblks, Fordblks, Keepcost; }
     [DllImport("libc.so.6", EntryPoint = "mallinfo2")] private static extern MallInfo2 MallInfo();
     [DllImport("libc.so.6", EntryPoint = "malloc_trim")] private static extern int MallocTrim(nuint pad);
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct MemoryStatus
+    {
+        public uint Size, Load;
+        public ulong TotalPhysical, AvailablePhysical, TotalCommit, AvailableCommit;
+        public ulong TotalVirtual, AvailableVirtual, Extended;
+    }
+
+    [DllImport("kernel32.dll", ExactSpelling = true)]
+    private static extern int GlobalMemoryStatusEx(ref MemoryStatus status);
 
     /// <summary>malloc's own figures: bytes in use, bytes it holds, and free bytes among them; zeros off glibc.</summary>
     internal static void Malloc(out long used, out long held, out long free)
@@ -306,6 +318,12 @@ internal static class MemorySettle
 
     private static long ReadMemAvailableBytes()
     {
+        if (OperatingSystem.IsWindows())
+        {
+            MemoryStatus status = new() { Size = (uint)Unsafe.SizeOf<MemoryStatus>() };
+            if (GlobalMemoryStatusEx(ref status) == 0) return -1L;
+            return (long)Math.Min(Math.Min(status.AvailablePhysical, status.AvailableCommit), (ulong)long.MaxValue);
+        }
         if (!OperatingSystem.IsLinux()) return -1L;
         try
         {

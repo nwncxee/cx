@@ -622,7 +622,7 @@ internal static unsafe partial class PostChainVk
 
     /// <summary><see cref="Units"/>, plus a unit of its own for every sampler a content chain declares without a binding
     /// and Alloy does not name -- the engine's <c>texUnit</c><i>n</i> set, which <see cref="Draw"/> binds by name.</summary>
-    private static IReadOnlyDictionary<string, uint> UnitsFor(string fs)
+    internal static IReadOnlyDictionary<string, uint> UnitsFor(string fs)
     {
         Dictionary<string, uint>? extra = null;
         uint next = ContentUnitBase;

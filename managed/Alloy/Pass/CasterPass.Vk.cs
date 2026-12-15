@@ -24,6 +24,18 @@ public sealed unsafe partial class CasterPass
     /// this is the key both flushes read, resolved from that name at the one place a view is queued.</summary>
     private enum CasterMap : byte { SunStatic, SunDyn, Cubes, CubeDyn, Sky, Bake }
 
+    // The main arrays can be static or combined. Their labels must not imply a static-only bake.
+    private static ReadOnlySpan<byte> ShadowTargetLabel(CasterMap map) => map switch
+    {
+        CasterMap.SunStatic => "shadow sun main"u8,
+        CasterMap.SunDyn => "shadow sun dynamic"u8,
+        CasterMap.Cubes => "shadow cubes main"u8,
+        CasterMap.CubeDyn => "shadow cubes dynamic"u8,
+        CasterMap.Sky => "shadow sky"u8,
+        CasterMap.Bake => "shadow lightmap"u8,
+        _ => "shadow unknown"u8
+    };
+
     /// <summary>One translated depth program: its modules, the pipelines it has made by state key, and the offsets
     /// of the three loose members a masked stage reads out of its own block.</summary>
     internal sealed class VkCastProg
@@ -121,7 +133,7 @@ public sealed unsafe partial class CasterPass
     /// recorded: the bake binds the record, bone and handle buffers that <c>VkUploads</c> just published, and a
     /// buffer it grew would leave a bind recorded in the bracket naming a dead id. False (the device refused,
     /// logged) stands the published maps down -- the frame's own publish is already out, so the blanket re-bakes.</summary>
-    internal static bool VkFlush(CommandList cl)
+    internal static bool VkFlush(CommandList cl, bool trace)
     {
         int n = _vk.Queued;
         _vk.Queued = 0;
@@ -149,7 +161,7 @@ public sealed unsafe partial class CasterPass
         }
         // the hand-over runs whatever the queue held: a frame that only CLEARED a layer (the static faces of a
         // roaming light) still left that array in its write layout
-        bool ok = n == 0 || VkFlushLayered(cl, n);
+        bool ok = n == 0 || VkFlushLayered(cl, n, trace);
         // the grass and water roofs into the layers the flush just re-baked, while they are still depth targets
         if (ok && _vk.Dev is VkBackend vk)
         {
@@ -486,7 +498,7 @@ public sealed unsafe partial class CasterPass
 
     /// <summary>The queued views on Vulkan, one layered pass per distinct target. False = nothing usable was
     /// recorded, so the caller publishes nothing this frame.</summary>
-    private static bool VkFlushLayered(CommandList cl, int n)
+    private static bool VkFlushLayered(CommandList cl, int n, bool trace)
     {
         var s = _vk;
         if (!VkArmed || _vk.Dev is not VkBackend vk) return false;
@@ -505,7 +517,19 @@ public sealed unsafe partial class CasterPass
             seen[nt++] = _qMap[k];
         }
         for (int t = 0; t < nt; t++)
+        {
+            if (trace)
+            {
+                cl.EndLabel();
+                cl.BeginLabel(ShadowTargetLabel(seen[t]));
+            }
             if (!VkFlushTarget(vk, cl, seen[t], n, chunk)) return false;
+        }
+        if (trace)
+        {
+            cl.EndLabel();
+            cl.BeginLabel("shadow finish"u8);
+        }
         if (!s.Live)
         {
             s.Live = true;

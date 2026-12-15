@@ -1393,9 +1393,11 @@ public static unsafe partial class MeshArena
 
     /// <summary>Copy one live range's CPU vertex mirror and index run (LOD-0, or coarsest available LOD when
     /// <paramref name="coarsestLod"/> is true) into caller-owned scratch arrays for geometry subdivision or slicing.
+    /// When <paramref name="positionsOnly"/> is true, packs only XYZ positions (stride 3 floats) instead of full vertices.
     /// Returns false if the range is dead or empty.</summary>
     internal static bool CopyRangeMirror(int range, ref float[] verts, out int strideFloats, out int vertCount,
-                                         ref ushort[] indices, out int idxCount, bool coarsestLod = false)
+                                         ref ushort[] indices, out int idxCount, bool coarsestLod = false,
+                                         bool positionsOnly = false)
     {
         strideFloats = 0;
         vertCount = 0;
@@ -1424,11 +1426,24 @@ public static unsafe partial class MeshArena
             int floatCount = (int)floatCountL;
             int vStart = (int)vStartL;
             int iStart = (int)iStartL;
-            if (verts.Length < floatCount) verts = new float[Math.Max(floatCount, verts.Length * 2)];
             if (indices.Length < ic) indices = new ushort[Math.Max(ic, indices.Length * 2)];
-            sec.Mirror.AsSpan(vStart, floatCount).CopyTo(verts.AsSpan(0, floatCount));
+            if (positionsOnly)
+            {
+                int posFloats = nv * 3;
+                if (verts.Length < posFloats) verts = new float[Math.Max(posFloats, verts.Length * 2)];
+                ReadOnlySpan<float> src = sec.Mirror.AsSpan(vStart, floatCount);
+                Span<float> dst = verts.AsSpan(0, posFloats);
+                for (int v = 0, sAt = 0, dAt = 0; v < nv; v++, sAt += stride, dAt += 3)
+                    src.Slice(sAt, 3).CopyTo(dst.Slice(dAt, 3));
+                strideFloats = 3;
+            }
+            else
+            {
+                if (verts.Length < floatCount) verts = new float[Math.Max(floatCount, verts.Length * 2)];
+                sec.Mirror.AsSpan(vStart, floatCount).CopyTo(verts.AsSpan(0, floatCount));
+                strideFloats = stride;
+            }
             _idx.Mirror.AsSpan(iStart, ic).CopyTo(indices.AsSpan(0, ic));
-            strideFloats = stride;
             vertCount = nv;
             idxCount = ic;
             return true;

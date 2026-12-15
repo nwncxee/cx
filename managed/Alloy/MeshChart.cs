@@ -144,6 +144,7 @@ internal static unsafe partial class MeshChart
     {
         internal long Key;
         internal ulong Sig;
+        internal ulong AreaEpoch;
         internal ulong Content;
         internal int IdxCount, VertCount;
         internal bool HasNrm, HasUv;
@@ -186,8 +187,15 @@ internal static unsafe partial class MeshChart
 
     /// <summary>Meshes offered, meshes answered (hit or built), and the difference still on the worker.</summary>
     internal static int Offered => _offered;
-    internal static int Done => _hit + _missed;
-    internal static int InFlight => _offered - _hit - _missed;
+    internal static int Done => _hit + _missed + _cancel.Current.Withdrawn;
+    internal static int InFlight => _offered - Done;
+
+    [AreaState]
+    private struct CancelState
+    {
+        public int Withdrawn;
+    }
+    private static readonly AreaSlot<CancelState> _cancel = new();
     /// <summary>A mesh refused before the worker ever saw it: counted, so the period line's refused total
     /// names every static mesh that has no chart, not only the ones that reached xatlas.</summary>
     internal static void Skip(Refusal why) { _refused++; _refusedBy[(int)why]++; }
@@ -222,7 +230,7 @@ internal static unsafe partial class MeshChart
     /// geometry as soon as the area is built, which is the creation edge the offers belong on.</summary>
     internal static void DripDb(int budget)
     {
-        if (!_jobs.Running || !Lightmap.G.Master!.V || LightmapBake.NoStaticLights) return;
+        if (!_jobs.Running || !Lightmap.G.Master!.V) return;
         for (int n = 0; n < budget; n++)
         {
             if (!HasRoom()) return;
@@ -241,6 +249,7 @@ internal static unsafe partial class MeshChart
     /// path, and it allocates the job's arrays.</summary>
     internal static bool OfferDb(int range)
     {
+        if (LightmapBake.NoStaticLights) return false;
         if (!CX.Alloy.Db.MeshArena.HostMeshSize(range, out int nv, out int ni, out ulong content, out uint gen,
                                                 out CX.Alloy.Db.MeshArena.Fmt fmt))
             return false;
@@ -250,6 +259,7 @@ internal static unsafe partial class MeshChart
         if (!Wanted(DbSlot, range, ni, sig, out _)) return false;
         Job j = _jobs.Rent();
         j.Key = KeyOf(DbSlot, range); j.Sig = sig;
+        j.AreaEpoch = AreaClock.Epoch;
         j.IdxCount = ni; j.HasNrm = true; j.HasUv = true; j.HasPacked = true; j.Format = fmt;
         j.Refused = Refusal.None; j.Hit = false; j.Stale = false;
         j.Out0N = j.Out1N = j.Out2N = 0; j.OutVerts = 0; j.Charts = 0; j.Loose = 0;
@@ -290,8 +300,9 @@ internal static unsafe partial class MeshChart
         return !later;
     }
 
-    /// <summary>Room in the worker's queue for a deferred offer?</summary>
-    internal static bool HasRoom() => _jobs.QueueHasRoom;
+    /// <summary>Both the loading drip and the draw fallback consult this before locking the queue.
+    /// An open census needs its first offer to classify lights, even while SetHash is zero.</summary>
+    internal static bool HasRoom() => !LightmapBake.NoStaticLights && _jobs.QueueHasRoom;
 
     private static void Grow(ref ushort[] a, int n) { if (a.Length < n) a = new ushort[n]; }
     private static void Grow(ref float[] a, int n) { if (a.Length < n) a = new float[n]; }
@@ -491,13 +502,38 @@ internal static unsafe partial class MeshChart
                                 j.Out1, out j.Out1N, j.Out2, out j.Out2N);
     }
 
+    private static void ReturnOffer(Job j)
+    {
+        if (!_table.TryGetValue(j.Key, out Entry claim) || claim.Sig != j.Sig || claim.Done) return;
+        _table.Remove(j.Key);
+        CX.Alloy.Db.MeshArena.ReturnBakeOffer((int)(uint)j.Key, j.Sig);
+        _epoch++;
+    }
+
     /// <summary>Collect what the worker finished into the arenas. Inside the frame, once a frame, before
     /// <c>BuildBatches</c>.</summary>
     internal static void Pump()
     {
         if (!_jobs.Running) return;
+        // The census can close after the loading drip seeded the queue. Never wait for
+        // running workers or discard a resident chart. Only withdraw unclaimed inputs.
+        if (InFlight > 0 && LightmapBake.NoStaticLights)
+        {
+            while (_jobs.TryWithdraw(out Job pending))
+            {
+                if (pending.AreaEpoch == AreaClock.Epoch)
+                {
+                    ReturnOffer(pending);
+                    _cancel.Current.Withdrawn++;
+                }
+                _jobs.Recycle(pending);
+            }
+        }
         while (_jobs.TryTake(out Job j))
         {
+            // Revoke already cleared the old counters. A late answer must not satisfy
+            // a new claim even if both areas happen to share the exact same mesh.
+            if (j.AreaEpoch != AreaClock.Epoch) { _jobs.Recycle(j); continue; }
             var e = new Entry { Done = true, Refused = j.Refused, Content = j.Content, Bmin = j.Bmin, Bmax = j.Bmax, Sig = j.Sig, Range = -1 };
             if (j.Hit) _hit++; else _missed++;
             if (j.Stale) _stale++;
@@ -505,18 +541,22 @@ internal static unsafe partial class MeshChart
             if (j.Refused == Refusal.None)
             {
                 if (!j.Hit) _built++;
-                if (!LightmapBake.NoStaticLights)
+                if (LightmapBake.NoStaticLights)
                 {
-                    e.Range = FileRange(j);
-                    if (e.Range < 0) e.Refused = Refusal.Arena;
-                    else
-                    {
-                        CX.Alloy.Db.MeshArena.Runs(e.Range, 1, out _, out _, out lod1, out _);
-                        CX.Alloy.Db.MeshArena.Runs(e.Range, 2, out _, out _, out lod2, out _);
-                        if (j.Out0N / 3 >= MeshLod.MinTris) _lodBig++;
-                        if (j.Out1N > 0 || j.Out2N > 0) _lodKept++;
-                        e.W = j.W; e.H = j.H; e.NV = j.OutVerts;
-                    }
+                    // A completed but uninstalled chart must not leave a permanent range -1.
+                    ReturnOffer(j);
+                    _jobs.Recycle(j);
+                    continue;
+                }
+                e.Range = FileRange(j);
+                if (e.Range < 0) e.Refused = Refusal.Arena;
+                else
+                {
+                    CX.Alloy.Db.MeshArena.Runs(e.Range, 1, out _, out _, out lod1, out _);
+                    CX.Alloy.Db.MeshArena.Runs(e.Range, 2, out _, out _, out lod2, out _);
+                    if (j.Out0N / 3 >= MeshLod.MinTris) _lodBig++;
+                    if (j.Out1N > 0 || j.Out2N > 0) _lodKept++;
+                    e.W = j.W; e.H = j.H; e.NV = j.OutVerts;
                 }
             }
             if (e.Refused != Refusal.None)
@@ -639,6 +679,7 @@ internal static unsafe partial class MeshChart
     {
         foreach (var kv in _table) Drop(kv.Value);
         _jobs.Revoke();
+        _cancel.Current = default;
         // and the offer marks, or the next area charts nothing: the mark says a range is the charter's already
         CX.Alloy.Db.MeshArena.ClearOfferMarks();
         _epoch++;
@@ -653,7 +694,7 @@ internal static unsafe partial class MeshChart
 
     /// <summary>The <c>lod</c> panel's clause for the charted population, which never reaches <see cref="MeshLod"/>.</summary>
     internal static string LodNote()
-        => !Armed ? "" : $"{Done - _refused} charted meshes, {_lodBig} of them at least {MeshLod.MinTris} triangles, {_lodKept} simplified";
+        => !Armed ? "" : $"{_hit + _missed - _refused} charted meshes, {_lodBig} of them at least {MeshLod.MinTris} triangles, {_lodKept} simplified";
 
     internal static string Describe()
         => !_jobs.Running ? "not running"
@@ -672,6 +713,7 @@ internal static unsafe partial class MeshChart
         return $"charts {_hit} hit / {_missed} missed / {_built} built / {_refused} refused{(why.Length > 0 ? " (" + why.Trim() + ")" : "")}"
                + (_tableFull > 0 ? $", {_tableFull} offers PAST THE {MaxEntries}-MESH TABLE" : "")
                + (_stale > 0 ? $", {_stale} stale files replaced" : "")
+               + (_cancel.Current.Withdrawn > 0 ? $", {_cancel.Current.Withdrawn} withdrawn without static lights" : "")
                + $", {d / frames} charted tris per frame";
     }
 }

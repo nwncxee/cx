@@ -31,7 +31,7 @@ public static partial class TileBuild
         internal Vector3 OrigWorldNrm;
         internal Vector3 Pass1WorldNrm;
         internal Vector3 FinalWorldNrm;
-        internal bool MatchedPass1;
+        internal bool MatchedPass1, WeldReady;
     }
 
     private struct BoundaryEdge
@@ -66,7 +66,14 @@ public static partial class TileBuild
         internal readonly List<BoundaryVert> BVerts = new();
         internal readonly List<int> NextVert = new();
         internal readonly Dictionary<long, int> Buckets = new();
+        internal readonly ulong[] Rows = new ulong[2048];
+        internal bool Indexed;
+        internal bool BoundsActive;
+        internal int BoxCount;
+        internal Vector4[] Boxes = Array.Empty<Vector4>();
+        internal readonly Dictionary<int, (Vector3[] Source, Matrix4x4 World, int First)> BoxStart = new();
         internal readonly List<BoundaryEdge> NEdges = new();
+        internal readonly List<BoundaryEdge> EdgeBounds = new();
         internal readonly Vector3[] TileAccum = new Vector3[9];
         internal readonly bool[] TileSeen = new bool[9];
 
@@ -152,8 +159,7 @@ public static partial class TileBuild
 
     internal static void DropForCheck(int t) => Drop(t);
 
-    // During a viewless area transition only, let successive tile rows share the same weld.
-    // Bound the wait for sparse grids. Any view request flushes ALL work before the fold.
+    // Let successive rows share the weld while no world view can sample it.
     private static bool MissingNeighbor(DbId scene, int gx, int gy)
     {
         if ((uint)gx >= (uint)_gridW || (uint)gy >= (uint)_gridH) return false;
@@ -168,19 +174,21 @@ public static partial class TileBuild
 
     internal static int PendingStitchesForCheck => _stitch.DirtyCells.Count;
 
-    /// <summary>Weld the boundary normals of changed cells. Only a loading screen with no
-    /// requested views may leave incomplete neighborhoods pending for another pump.</summary>
-    internal static void StitchDue(bool waitForNeighbors = false)
+    /// <summary>Only unobserved neighborhoods can wait. An auxiliary pass may still need its own tiles.</summary>
+    internal static void StitchDue(bool waitForNeighbors = false, bool auxiliaryOnly = false)
     {
         if (_stitch.DirtyQueue.Count == 0) return;
         int kept = 0;
+        _stitch.BoundsActive = _stitch.DirtyQueue.Count > 1;
         try
         {
             for (int i = 0; i < _stitch.DirtyQueue.Count; i++)
             {
                 var key = _stitch.DirtyQueue[i];
                 if (!_stitch.DirtyCells.Remove(key, out byte age)) continue;
-                if (waitForNeighbors && age < MaxNeighborDeferPumps && MissingNeighbor(key.Scene, key.Gx, key.Gy))
+                bool unseen = waitForNeighbors || (auxiliaryOnly && SceneDb.Scenes.Valid(key.Scene)
+                    && SceneDb.SceneIsWorld[key.Scene.Index]);
+                if (unseen && age < MaxNeighborDeferPumps && MissingNeighbor(key.Scene, key.Gx, key.Gy))
                 {
                     _stitch.DirtyCells.Add(key, (byte)(age + 1));
                     _stitch.DirtyQueue[kept++] = key;
@@ -195,6 +203,11 @@ public static partial class TileBuild
             _stitch.DirtyCells.Clear();
             _stitch.DirtyQueue.Clear();
             throw;
+        }
+        finally
+        {
+            _stitch.BoundsActive = false;
+            ResetStitchBounds();
         }
     }
 
@@ -221,9 +234,17 @@ public static partial class TileBuild
                 return;
             }
 
-            RunPass1CoincidentWeld();
-            CollectNeighborBoundaryEdges(centerSlot, minX, maxX, minY, maxY);
-            RunPass2TJunctionConform(centerSlot);
+            RunPass1CoincidentWeld(centerSlot);
+            // Only unmatched centre vertices can consume a neighbour edge. A complete
+            // weld needs no index walk, even on a dense nine-tile neighbourhood.
+            for (int i = 0; i < _stitch.BVerts.Count; i++)
+            {
+                BoundaryVert v = _stitch.BVerts[i];
+                if (v.TileSlot != centerSlot || v.MatchedPass1) continue;
+                CollectNeighborBoundaryEdges(centerSlot, minX, maxX, minY, maxY);
+                RunPass2TJunctionConform(centerSlot);
+                break;
+            }
             ApplyCenterPartNormals(centerSlot);
         }
         finally
@@ -235,6 +256,7 @@ public static partial class TileBuild
             _stitch.NextVert.Clear();
             _stitch.Buckets.Clear();
             _stitch.NEdges.Clear();
+            _stitch.EdgeBounds.Clear();
         }
     }
 
@@ -338,15 +360,98 @@ public static partial class TileBuild
         if (index.Length != 0) ArrayPool<int>.Shared.Return(index);
     }
 
+    // Neighbouring cells in a single pump inspect the same immutable parts.
+    // These are exact world-coordinate bounds, not author-supplied MDL extents.
+    // Drop all references before the pump returns, including on failure.
+    private const int BoundRun = 64;
+    private const int MaxBoxes = 32768;
+
+    private static void ResetStitchBounds()
+    {
+        _stitch.BoxStart.Clear();
+        _stitch.BoxCount = 0;
+    }
+
+    private static int StitchBounds(ref CandidatePart cp, Vector3[] source)
+    {
+        StitchState s = _stitch;
+        if (s.BoxStart.TryGetValue(cp.Part, out var item) &&
+            ReferenceEquals(item.Source, source) && item.World == cp.World) return item.First;
+
+        int count = 1 + (source.Length - 1) / BoundRun;
+        if (count > MaxBoxes) return -1;
+        if (s.BoxCount + count > MaxBoxes || s.BoxStart.Count >= 4096) ResetStitchBounds();
+        int first = s.BoxCount;
+        int needed = first + count;
+        if (s.Boxes.Length < needed)
+            Array.Resize(ref s.Boxes, Math.Min(MaxBoxes, Math.Max(needed, Math.Max(256, s.Boxes.Length * 2))));
+
+        Matrix4x4 world = cp.World;
+        for (int k = 0; k < count; k++)
+        {
+            int from = k * BoundRun, end = Math.Min(from + BoundRun, source.Length);
+            Vector3 lo = new(float.PositiveInfinity), hi = new(float.NegativeInfinity);
+            for (int i = from; i < end; i++)
+            {
+                Vector3 p = Vector3.Transform(source[i], world);
+                // Invalid positions must never hide valid vertices later in this run.
+                if (!Vector3.EqualsAll(p, p))
+                {
+                    lo = new(float.NegativeInfinity);
+                    hi = new(float.PositiveInfinity);
+                    break;
+                }
+                lo = Vector3.MinNative(lo, p);
+                hi = Vector3.MaxNative(hi, p);
+            }
+            s.Boxes[first + k] = new Vector4(lo.X, lo.Y, hi.X, hi.Y);
+        }
+        s.BoxCount = needed;
+        s.BoxStart[cp.Part] = (source, world, first);
+        return first;
+    }
+
     private static void PopulateBoundaryVerts(ref CandidatePart cp, float minX, float maxX, float minY, float maxY)
+    {
+        Vector3[] positions = cp.Mesh.Positions;
+        int n = positions.Length;
+        float cx = (minX + maxX) * 0.5f, cy = (minY + maxY) * 0.5f;
+        int first = n >= 2 * BoundRun && _stitch.BoundsActive ? StitchBounds(ref cp, positions) : -1;
+        if (first < 0)
+        {
+            CollectPerimeterRun(ref cp, cx, cy, 0, n);
+            return;
+        }
+
+        int start = -1;
+        for (int from = 0; from < n; from += BoundRun)
+        {
+            ref readonly Vector4 box = ref _stitch.Boxes[first + from / BoundRun];
+            float left = box.X - cx, bottom = box.Y - cy, right = box.Z - cx, top = box.W - cy;
+            // Keep runs in vertex order, joining adjacent survivors into one scan.
+            const float outer = TileHalf + 2f * StitchBoundaryEps;
+            const float inner = TileHalf - 2f * StitchBoundaryEps;
+            if (left > outer || bottom > outer || right < -outer || top < -outer ||
+                (left > -inner && bottom > -inner && right < inner && top < inner))
+            {
+                if (start >= 0) CollectPerimeterRun(ref cp, cx, cy, start, from);
+                start = -1;
+            }
+            else if (start < 0) start = from;
+        }
+        if (start >= 0) CollectPerimeterRun(ref cp, cx, cy, start, n);
+    }
+
+    private static void CollectPerimeterRun(ref CandidatePart cp, float cx, float cy, int from, int end)
     {
         Vector3[] positions = cp.Mesh.Positions;
         Vector3[] normals = cp.Mesh.Normals;
         int n = positions.Length;
-        for (int v = 0; v < n; v++)
+        Matrix4x4 world = cp.World;
+        for (int v = from; v < end; v++)
         {
-            Vector3 worldPos = Vector3.Transform(positions[v], cp.World);
-            if (!OnTilePerimeter(worldPos, minX, maxX, minY, maxY)) continue;
+            Vector3 worldPos = Vector3.Transform(positions[v], world);
+            if (!OnTilePerimeter(worldPos.X - cx, worldPos.Y - cy)) continue;
             if (normals[v].LengthSquared() < 1e-8f) continue;
 
             Vector3 worldNrm = SafeNormalize(Vector3.TransformNormal(normals[v], cp.InvWorldTranspose), Vector3.UnitZ);
@@ -373,8 +478,17 @@ public static partial class TileBuild
         }
     }
 
-    private static bool OnTilePerimeter(Vector3 posW, float minX, float maxX, float minY, float maxY)
-        => RustHost.P17DbStitchOnPerimeter(posW.X - (minX + maxX) * 0.5f, posW.Y - (minY + maxY) * 0.5f, StitchBoundaryEps);
+    internal static bool OnTilePerimeter(float x, float y)
+    {
+        // A deliberately wider band than the exact Rust predicate keeps the rounding
+        // boundary and all ambiguous/nonfinite inputs on the reference path.
+        float outer = MathF.Max(MathF.Abs(x), MathF.Abs(y));
+        if (outer < TileHalf - 2f * StitchBoundaryEps || outer > TileHalf + 2f * StitchBoundaryEps) return false;
+        // Most border vertices sit exactly on the seam. An inner half-band
+        // is strictly inside the reference tolerance on both axes.
+        if (MathF.Abs(outer - TileHalf) <= 0.5f * StitchBoundaryEps) return true;
+        return RustHost.P17DbStitchOnPerimeter(x, y, StitchBoundaryEps);
+    }
 
     private static long CellKey3D(Vector3 p)
         => RustHost.P17DbStitchCellKey3D(p.X, p.Y, p.Z, StitchBucketCellSize);
@@ -389,35 +503,62 @@ public static partial class TileBuild
         return (long)biased;
     }
 
-    private static long CellKey3DOffset(long baseIx, long baseIy, long baseIz)
-        => RustHost.P17DbStitchCellKey3DI64(
-            (int)Math.Clamp(baseIx, 0L, 2_097_151L),
-            (int)Math.Clamp(baseIy, 0L, 2_097_151L),
-            (int)Math.Clamp(baseIz, 0L, 2_097_151L));
+    // Same unsigned 21-bit lanes as stitch_cell_key_3d_i64. These 27 neighbour
+    // lookups per boundary vertex only receive already quantized, biased coordinates.
+    internal static long CellKey3DOffset(long baseIx, long baseIy, long baseIz)
+        => (Math.Clamp(baseIx, 0L, 2_097_151L) << 42)
+         | (Math.Clamp(baseIy, 0L, 2_097_151L) << 21)
+         | Math.Clamp(baseIz, 0L, 2_097_151L);
 
-    private static void RunPass1CoincidentWeld()
+    // A folded occupancy table can only add probes. The full key and all
+    // geometric tests still decide matches in the original visit order.
+    private static int RowKey(long cell)
+        => ((int)((cell >> 21) & 2047) * 31 ^ (int)(cell & 2047)) & 2047;
+
+    // The second pass reads neighbour normals only on edges that pass its distance tests.
+    // Order is immaterial here: a weld reads the original normals, never another weld's output.
+    private static void RunPass1CoincidentWeld(int centerSlot)
+    {
+        _stitch.Indexed = _stitch.BVerts.Count >= 96;
+        if (_stitch.Indexed)
+        {
+            Array.Clear(_stitch.Rows);
+            foreach (long cell in _stitch.Buckets.Keys)
+                _stitch.Rows[RowKey(cell)] |= 1UL << (int)((cell >> 42) & 63);
+        }
+        List<BoundaryVert> bv = _stitch.BVerts;
+        for (int bi = 0; bi < bv.Count; bi++)
+            if (bv[bi].TileSlot == centerSlot) WeldBoundary(bi);
+    }
+
+    private static Vector3 WeldBoundary(int bi)
     {
         List<BoundaryVert> bv = _stitch.BVerts;
+        BoundaryVert u = bv[bi];
+        if (u.WeldReady) return u.Pass1WorldNrm;
         Vector3[] tileAccum = _stitch.TileAccum;
         bool[] tileSeen = _stitch.TileSeen;
+        Array.Clear(tileSeen, 0, 9);
+        tileAccum[u.TileSlot] = u.OrigWorldNrm;
+        tileSeen[u.TileSlot] = true;
+        bool matchedOtherTile = false;
 
-        for (int bi = 0; bi < bv.Count; bi++)
-        {
-            BoundaryVert u = bv[bi];
-            Array.Clear(tileSeen, 0, 9);
-            tileAccum[u.TileSlot] = u.OrigWorldNrm;
-            tileSeen[u.TileSlot] = true;
-            bool matchedOtherTile = false;
+        long baseIx = QuantCellCoord(u.WorldPos.X);
+        long baseIy = QuantCellCoord(u.WorldPos.Y);
+        long baseIz = QuantCellCoord(u.WorldPos.Z);
 
-            long baseIx = QuantCellCoord(u.WorldPos.X);
-            long baseIy = QuantCellCoord(u.WorldPos.Y);
-            long baseIz = QuantCellCoord(u.WorldPos.Z);
-
-            for (long oz = -1; oz <= 1; oz++)
-                for (long oy = -1; oy <= 1; oy++)
+        for (long oz = -1; oz <= 1; oz++)
+            for (long oy = -1; oy <= 1; oy++)
+            {
+                ulong occupied = _stitch.Indexed
+                    ? _stitch.Rows[RowKey(CellKey3DOffset(0, baseIy + oy, baseIz + oz))]
+                    : ulong.MaxValue;
+                if (occupied == 0) continue;
                     for (long ox = -1; ox <= 1; ox++)
                     {
-                        if (!_stitch.Buckets.TryGetValue(CellKey3DOffset(baseIx + ox, baseIy + oy, baseIz + oz), out int bj))
+                        long cell = CellKey3DOffset(baseIx + ox, baseIy + oy, baseIz + oz);
+                        if ((occupied & (1UL << (int)((cell >> 42) & 63))) == 0 ||
+                            !_stitch.Buckets.TryGetValue(cell, out int bj))
                             continue;
                         for (; bj >= 0; bj = _stitch.NextVert[bj])
                         {
@@ -438,18 +579,20 @@ public static partial class TileBuild
                             matchedOtherTile = true;
                         }
                     }
-
-            if (matchedOtherTile)
-            {
-                Vector3 sum = Vector3.Zero;
-                for (int s = 0; s < 9; s++)
-                    if (tileSeen[s]) sum += SafeNormalize(tileAccum[s], Vector3.Zero);
-                u.Pass1WorldNrm = SafeNormalize(sum, u.OrigWorldNrm);
-                u.FinalWorldNrm = u.Pass1WorldNrm;
-                u.MatchedPass1 = true;
-                bv[bi] = u;
             }
+
+        if (matchedOtherTile)
+        {
+            Vector3 sum = Vector3.Zero;
+            for (int s = 0; s < 9; s++)
+                if (tileSeen[s]) sum += SafeNormalize(tileAccum[s], Vector3.Zero);
+            u.Pass1WorldNrm = SafeNormalize(sum, u.OrigWorldNrm);
+            u.FinalWorldNrm = u.Pass1WorldNrm;
+            u.MatchedPass1 = true;
         }
+        u.WeldReady = true;
+        bv[bi] = u;
+        return u.Pass1WorldNrm;
     }
 
     private static void CollectNeighborBoundaryEdges(int centerSlot, float minX, float maxX, float minY, float maxY)
@@ -469,8 +612,10 @@ public static partial class TileBuild
             for (int k = 0; k + 2 < indices.Length; k += 3)
             {
                 uint u0 = indices[k], u1 = indices[k + 1], u2 = indices[k + 2];
-                if (!RustHost.P17DbStitchValidateTri(u0, u1, u2, vertices)) continue;
+                if (u0 >= vertices || u1 >= vertices || u2 >= vertices) continue;
                 int i0 = (int)u0, i1 = (int)u1, i2 = (int)u2;
+                if (bIdx[i0] < 0 && bIdx[i1] < 0) continue;
+                if (bIdx[i2] < 0 && (bIdx[i0] < 0 || bIdx[i1] < 0)) continue;
                 TryAddNeighborEdge(bv, bIdx[i0], bIdx[i1], minX, maxX, minY, maxY, epsVec);
                 TryAddNeighborEdge(bv, bIdx[i1], bIdx[i2], minX, maxX, minY, maxY, epsVec);
                 TryAddNeighborEdge(bv, bIdx[i2], bIdx[i0], minX, maxX, minY, maxY, epsVec);
@@ -501,11 +646,34 @@ public static partial class TileBuild
         });
     }
 
+    // Consecutive triangle edges are usually local. Reuse one conservative bound per
+    // run of edges for every unmatched vertex. Keep the original iteration/tie order.
+    private const int EdgeRun = 16;
+    private static void BoundEdges(List<BoundaryEdge> edges, List<BoundaryEdge> bounds)
+    {
+        bounds.Clear();
+        if (edges.Count < EdgeRun * 4) return;
+        for (int first = 0; first < edges.Count; first += EdgeRun)
+        {
+            int end = Math.Min(first + EdgeRun, edges.Count);
+            Vector3 lo = edges[first].MinB, hi = edges[first].MaxB;
+            for (int k = first + 1; k < end; k++)
+            {
+                lo = Vector3.Min(lo, edges[k].MinB);
+                hi = Vector3.Max(hi, edges[k].MaxB);
+            }
+            if (!Vector3.EqualsAll(lo, lo) || !Vector3.EqualsAll(hi, hi)) { bounds.Clear(); return; }
+            bounds.Add(new BoundaryEdge { MinB = lo, MaxB = hi });
+        }
+    }
+
     private static void RunPass2TJunctionConform(int centerSlot)
     {
         if (_stitch.NEdges.Count == 0) return;
         List<BoundaryVert> bv = _stitch.BVerts;
         List<BoundaryEdge> edges = _stitch.NEdges;
+        List<BoundaryEdge> bounds = _stitch.EdgeBounds;
+        BoundEdges(edges, bounds);
 
         for (int bi = 0; bi < bv.Count; bi++)
         {
@@ -520,6 +688,13 @@ public static partial class TileBuild
             Vector3 p = u.WorldPos;
             for (int ei = 0; ei < edges.Count; ei++)
             {
+                if (bounds.Count != 0 && (ei & (EdgeRun - 1)) == 0)
+                {
+                    BoundaryEdge block = bounds[ei / EdgeRun];
+                    if (p.X < block.MinB.X || p.X > block.MaxB.X || p.Y < block.MinB.Y || p.Y > block.MaxB.Y
+                        || p.Z < block.MinB.Z || p.Z > block.MaxB.Z)
+                    { ei += EdgeRun - 1; continue; }
+                }
                 BoundaryEdge e = edges[ei];
                 if (p.X < e.MinB.X || p.X > e.MaxB.X || p.Y < e.MinB.Y || p.Y > e.MaxB.Y || p.Z < e.MinB.Z || p.Z > e.MaxB.Z)
                     continue;
@@ -538,7 +713,7 @@ public static partial class TileBuild
                 float distSq = Vector3.DistanceSquared(p, a + ab * s);
                 if (distSq > StitchEdgeEpsSq) continue;
 
-                Vector3 nA = bv[e.B0].Pass1WorldNrm, nB = bv[e.B1].Pass1WorldNrm;
+                Vector3 nA = WeldBoundary(e.B0), nB = WeldBoundary(e.B1);
                 if (Vector3.Dot(u.OrigWorldNrm, nA) < StitchCosCrease || Vector3.Dot(u.OrigWorldNrm, nB) < StitchCosCrease)
                     continue;
 

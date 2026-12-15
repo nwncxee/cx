@@ -64,7 +64,7 @@ layout(binding = 8) uniform sampler2D uShVis;
 layout(binding = 9) uniform usampler2D uShKey;
 layout(rgba16f, binding = 0) uniform image2D uHdr;
 #ifndef CX_FILM_PASS
-layout(rgba32ui, binding = 1) uniform writeonly uimage2D uLightRec;   // cx_gbuf's light record, every pixel
+layout(rgba32ui, binding = 1) uniform writeonly uimage2D uLightRec;   // cx_gbuf's light record, full size only for a reader
 layout(binding = 6) uniform sampler2D uMoverOcc;
 /// Non-zero when cx_moverdebt wrote half-res mover occlusion this frame: folded into walk epilogue.
 uniform int uMoverOccOn;
@@ -863,7 +863,8 @@ void main()
     }
 #ifndef CX_FILM_PASS
     // a zero where no walk will run: last frame's record must never read as this one's
-    if (inRect && !mine) imageStore(uLightRec, p, uvec4(0u));
+    bool writeRecord = all(equal(imageSize(uLightRec), uRect.zw));
+    if (writeRecord && inRect && !mine) imageStore(uLightRec, p, uvec4(0u));
 #endif
     // Bits 0..23 hold slice occupancy, bit 24 any deferred surface, bit 25 any pixel needing cold statics,
     // bit 26 any baked matte pixel, and bit 27 any cube-shadow receiver within range.
@@ -1107,13 +1108,13 @@ void main()
                     CxGbufWeights(texelFetch(uGb1, p + ivec2(int(sMaxZ >> 31u), 0), 0), g);
                     add -= g.lmShare * debt;
                 }
-                imageStore(uLightRec, p, CxLightRecPack(vol, vec3(0.0), viewDepth, baked > 0.5, debt));
+                if (writeRecord) imageStore(uLightRec, p, CxLightRecPack(vol, vec3(0.0), viewDepth, baked > 0.5, debt));
                 vec4 hdr = imageLoad(uHdr, p);
                 imageStore(uHdr, p, vec4(CxLitFloor(hdr.rgb + add), hdr.a));
             }
             else
             {
-                imageStore(uLightRec, p, CxLightRecPack(vec3(0.0), vec3(0.0), viewDepth, baked > 0.5, 0.0));
+                if (writeRecord) imageStore(uLightRec, p, CxLightRecPack(vec3(0.0), vec3(0.0), viewDepth, baked > 0.5, 0.0));
             }
         }
         else
@@ -1186,7 +1187,7 @@ void main()
             float debt = uMoverOccOn != 0 && baked > 0.5 ? CxDeferredMoverOwe(p - uRect.xy, viewDepth) : 0.0;
             if (acc == vec3(0.0) && spec == vec3(0.0) && lmSub == vec3(0.0) && debt <= 0.0)
             {
-                imageStore(uLightRec, p, CxLightRecPack(vec3(0.0), vec3(0.0), viewDepth, baked > 0.5, 0.0));
+                if (writeRecord) imageStore(uLightRec, p, CxLightRecPack(vec3(0.0), vec3(0.0), viewDepth, baked > 0.5, 0.0));
             }
             else
             {
@@ -1203,7 +1204,7 @@ void main()
                 vec3 add = g.diffT * (acc - cxAmbWalk) + g.specT * spec - g.lmShare * owe + ambAdd;
                 // stored the moment it exists: carried to the end of main, its four words sat live across the whole walk
                 // and the mirror tap's rung went from 0.0 to 2.2 ms (82b7b4e)
-                imageStore(uLightRec, p, CxLightRecPack(acc, spec, viewDepth, baked > 0.5, owe));
+                if (writeRecord) imageStore(uLightRec, p, CxLightRecPack(acc, spec, viewDepth, baked > 0.5, owe));
                 vec4 hdr = imageLoad(uHdr, p);
                 // alpha is the probe capture's 1 / distance, which this pass never runs for: hand it back untouched
                 // a negative light's `add` is below zero: the pixel takes it and stops at black, as the framebuffer does

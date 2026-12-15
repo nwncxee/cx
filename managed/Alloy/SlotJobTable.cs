@@ -84,6 +84,18 @@ internal sealed class SlotJobTable<TJob, TEntry>
         }
     }
 
+    /// <summary>Withdraw only jobs that have not been claimed by a worker. The caller owns
+    /// the returned job and must return its input claim and recycle it.</summary>
+    internal bool TryWithdraw(out TJob j)
+    {
+        lock (_gate)
+        {
+            if (InCount == 0) { j = null!; return false; }
+            j = _inPrio != null ? _inPrio.Dequeue() : _in.Dequeue();
+            return true;
+        }
+    }
+
     /// <summary>One finished job, or false when the worker has nothing more. The caller files it and recycles it.</summary>
     internal bool TryTake(out TJob j)
     {

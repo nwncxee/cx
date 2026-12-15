@@ -131,9 +131,12 @@ internal static unsafe partial class DdsReader
             byte* prepared = FromCache(name, container, w, h, ch, size, alpha);
             if (prepared != null) return prepared;
         }
+        // The resource manager can charge TexRead inside this call, including
+        // a raster lookup on a DDS miss. Charge only the time outside it here.
+        long nested = FrameZones.Ticks(FrameZones.Zone.TexRead);
         long tr = FrameZones.Now;
         byte* data = _engGet(name, container, w, h, ch, size, alpha);
-        FrameZones.Add(FrameZones.Zone.TexRead, tr);
+        FrameZones.Add(FrameZones.Zone.TexRead, tr, Math.Max(0, FrameZones.Ticks(FrameZones.Zone.TexRead) - nested));
         if (data == null) return null;
         long td = FrameZones.Now;
         byte* r = Reparse(name, data, container, w, h, ch, size, alpha);

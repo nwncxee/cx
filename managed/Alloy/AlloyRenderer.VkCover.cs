@@ -24,7 +24,7 @@ public sealed unsafe partial class AlloyRenderer
         public int W, H, Samples, Idling;
         public GuiVkProg? Seed, Resolve;
         public PipelineId SeedPipe, ResolvePipe;
-        public bool Tried, Live;
+        public bool Tried, Live, AheadFailed;
         /// <summary>This frame's run: armed, and its viewport-space rectangle.</summary>
         public bool Armed;
         public int Rx, Ry, Rw, Rh;
@@ -41,7 +41,8 @@ public sealed unsafe partial class AlloyRenderer
         vk.Destroy(c.ResolvePipe); c.ResolvePipe = default;
         c.Seed?.Destroy(vk); c.Seed = null;
         c.Resolve?.Destroy(vk); c.Resolve = null;
-        c.Tried = false;
+        c.Samples = 0;
+        c.Tried = c.AheadFailed = false;
     }
 
     /// <summary>Does the coverage tail wait for the layer this frame? GL's gate -- a tail, no capture, the layer armed --
@@ -141,58 +142,74 @@ public sealed unsafe partial class AlloyRenderer
 
     /// <summary>The programs once per device, and the pair (with the seed's pipeline, which bakes the sample count) at
     /// the render size and the knob's count. A refusal is said once and the tail draws cut in the cutout pass.</summary>
+    internal static int CoverSamples(int requested, int limit)
+    {
+        if (requested < 2 || limit < 2) return 0;
+        while (requested > limit) requested >>= 1;
+        return requested >= 2 ? requested : 0;
+    }
+
+    // Only programs and pipelines. A size change does not change their formats.
+    // Yield between builds on the hold path. A real request finishes immediately.
+    private static bool VkCoverPrograms(VkBackend vk, VkCoverState c, int samples, ExtenderLog log, long deadline)
+    {
+        if (c.Tried) return c.Seed != null && !c.SeedPipe.IsNull && c.Samples == samples;
+        c.Seed ??= PostChainVk.Program(vk, PostChain.FullscreenVs, CoverageLayer.SeedFs, "a2c seed", _ => { }, log);
+        if (c.Seed == null) return false;
+        if (deadline > 0 && System.Diagnostics.Stopwatch.GetTimestamp() >= deadline) return true;
+        c.Resolve ??= PostChainVk.Program(vk, PostChain.FullscreenVs, CoverageLayer.ResolveFs, "a2c resolve", _ => { }, log);
+        if (c.Resolve == null) return false;
+        if (deadline > 0 && System.Diagnostics.Stopwatch.GetTimestamp() >= deadline) return true;
+        if (c.ResolvePipe.IsNull) c.ResolvePipe = VkCoverResolvePipe(vk, c.Resolve);
+        if (c.ResolvePipe.IsNull) return false;
+        if (deadline > 0 && System.Diagnostics.Stopwatch.GetTimestamp() >= deadline) return true;
+        c.SeedPipe = VkCoverSeedPipe(vk, c.Seed, samples);
+        if (c.SeedPipe.IsNull) return false;
+        c.Samples = samples;
+        c.Tried = true;
+        return true;
+    }
+
+    private static void VkWarmCoverage(VkBackend vk, ExtenderLog log, long deadline)
+    {
+        VkCoverState c = _vkCover;
+        if (c.Dev != vk) _vkCover = c = new VkCoverState { Dev = vk };
+        if (c.AheadFailed || c.Tried || !c.Col.IsNull || !CoverageLayer.Armed) return;
+        int samples = CoverSamples(Renderer.A2c.V, (int)vk.Caps.MaxSamples);
+        if (samples == 0) return;
+        if (!VkCoverPrograms(vk, c, samples, log, deadline))
+        {
+            VkCoverDropPrograms(vk);
+            c.AheadFailed = true; // one ordinary on-demand attempt is still allowed
+        }
+    }
+
     private static bool VkCoverEnsure(VkBackend vk, VkCoverState c, int w, int h, ExtenderLog log)
     {
-        if (!c.Tried)
+        int samples = CoverSamples(Renderer.A2c.V, (int)vk.Caps.MaxSamples);
+        if (c.Tried && c.Seed == null) return false;
+        if (c.Samples != samples && c.Samples != 0)
         {
-            c.Tried = true;
-            c.Seed = PostChainVk.Program(vk, PostChain.FullscreenVs, CoverageLayer.SeedFs, "a2c seed", _ => { }, log);
-            c.Resolve = PostChainVk.Program(vk, PostChain.FullscreenVs, CoverageLayer.ResolveFs, "a2c resolve", _ => { }, log);
-            if (c.Seed != null && c.Resolve != null)
-                c.ResolvePipe = VkCoverResolvePipe(vk, c.Resolve);
-            if (c.Seed == null || c.Resolve == null || c.ResolvePipe.IsNull)
-            {
-                bool tried = c.Tried;
-                VkCoverDropPrograms(vk);
-                c.Tried = tried;
-                log.Always("AlloyRenderer: the Vulkan coverage layer's programs were REFUSED (logged above) -- coverage "
-                         + "parts draw as cutouts on Vulkan this session");
-            }
+            VkCoverRelease(vk, c);
+            vk.Destroy(c.SeedPipe); c.SeedPipe = default;
+            c.Samples = 0;
+            c.Tried = false;
         }
-        if (c.Seed == null) return false;
-        int samples = Renderer.A2c.V;
-        while (samples > vk.Caps.MaxSamples && samples > 2) samples >>= 1;
-        if (samples > vk.Caps.MaxSamples)
+        if (samples == 0 || !VkCoverPrograms(vk, c, samples, log, 0))
         {
-            bool tried = c.Tried;
+            VkCoverRelease(vk, c);
             VkCoverDropPrograms(vk);
-            c.Tried = tried;
-            log.Always($"AlloyRenderer: the Vulkan device has no multisampled targets (max {vk.Caps.MaxSamples}) -- coverage "
+            c.Tried = true;
+            log.Always("AlloyRenderer: the Vulkan coverage layer's programs were REFUSED (logged above) -- coverage "
                      + "parts draw as cutouts on Vulkan this session");
             return false;
         }
-        if (!c.Col.IsNull && c.W == w && c.H == h && c.Samples == samples)
-        {
-            if (c.SeedPipe.IsNull)
-            {
-                c.SeedPipe = VkCoverSeedPipe(vk, c.Seed, samples);
-                if (c.SeedPipe.IsNull)
-                {
-                    bool tried = c.Tried;
-                    VkCoverRelease(vk, c);
-                    VkCoverDropPrograms(vk);
-                    c.Tried = tried;
-                    return false;
-                }
-            }
-            return true;
-        }
+        if (!c.Col.IsNull && c.W == w && c.H == h) return true;
         VkCoverRelease(vk, c);
         c.Col = vk.CreateImage(new ImageDesc(ImageKind.Tex2D, Format.Rgba16F, w, h, 1, 1, 1, samples,
                                              ImageUse.Sampled | ImageUse.ColorTarget, "vk a2c colour", AliasLanes.Wide));
         c.Dep = vk.CreateImage(new ImageDesc(ImageKind.Tex2D, Format.D32F, w, h, 1, 1, 1, samples,
                                              ImageUse.Sampled | ImageUse.DepthTarget, "vk a2c depth", AliasLanes.Second));
-        c.SeedPipe = VkCoverSeedPipe(vk, c.Seed, samples);
         if (c.Col.IsNull || c.Dep.IsNull || c.SeedPipe.IsNull)
         {
             bool tried = c.Tried;
@@ -251,8 +268,8 @@ public sealed unsafe partial class AlloyRenderer
 
     private static void VkCoverRelease(VkBackend vk, VkCoverState c)
     {
-        vk.Destroy(c.Col); vk.Destroy(c.Dep); vk.Destroy(c.SeedPipe);
-        c.Col = c.Dep = default; c.SeedPipe = default;
-        c.W = c.H = c.Samples = c.Idling = 0;
+        vk.Destroy(c.Col); vk.Destroy(c.Dep);
+        c.Col = c.Dep = default;
+        c.W = c.H = c.Idling = 0;
     }
 }

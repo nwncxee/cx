@@ -218,6 +218,8 @@ public sealed unsafe partial class AlloyRenderer
     internal static void SelfCheckNameRetired(ExtenderLog log)
     {
         int sv = _ownCount; _ownCount = 4;
+        bool previousPending = _texStalePending;
+        int checks = _retireStats.Checks, matches = _retireStats.Matches;
         var svTid = new int[4]; Array.Copy(_recTid, svTid, 4);
         var svS = new int[4 * MapSlots]; Array.Copy(_recTidS, svS, 4 * MapSlots);
         var svStale = new bool[4];
@@ -225,8 +227,15 @@ public sealed unsafe partial class AlloyRenderer
         for (int i = 0; i < 4; i++) { svStale[i] = _gate[i].TexStale; _gate[i].TexStale = false; }
         Array.Clear(_recTid, 0, 4); Array.Clear(_recTidS, 0, 4 * MapSlots);
         _recTid[1] = 77; _recTidS[3 * MapSlots + 2] = 77; _recTid[2] = 78;
+        _texStalePending = false;
+        NoteOwnedNameRetired(99);
+        bool ok = !_texStalePending;
+        NoteOwnedNamesRetired(new List<uint> { 99 }, new HashSet<uint> { 100 });
+        ok &= !_texStalePending;
         NoteOwnedNameRetired(77);
-        bool ok = !_gate[0].TexStale && _gate[1].TexStale && !_gate[2].TexStale && _gate[3].TexStale;
+        ok &= _texStalePending && !_gate[0].TexStale && _gate[1].TexStale && !_gate[2].TexStale && _gate[3].TexStale;
+        NoteOwnedNameRetired(99);
+        ok &= _texStalePending && _retireStats.Checks == checks + 4 && _retireStats.Matches == matches + 1;
         // CX-188: the stage's CLEAR (DbStage, beside the tid memos) is sound only because the memo moves with
         // it. Clear with the memo still on the retired name and the next retire finds the slot again; clear
         // after the memo moved and there is nothing left to find, which is what lets the gate go back down.
@@ -260,8 +269,9 @@ public sealed unsafe partial class AlloyRenderer
         for (int i = 0; i < 4; i++) { _gate[i].TexStale = false; _recTexStamp[i] = _stageTexSerial; }
         int svEpoch = RecordEpoch;
         _recTid[2] = (int)vkRetired; _recTidS[3 * MapSlots + 4] = (int)vkOther;
+        _texStalePending = false;
         NoteOwnedNamesRetired(new List<uint> { vkRetired }, new HashSet<uint> { vkOther });
-        ok &= _gate[2].TexStale && _recTexStamp[2] == 0 && _gate[3].TexStale && _recTexStamp[3] == 0
+        ok &= _texStalePending && _gate[2].TexStale && _recTexStamp[2] == 0 && _gate[3].TexStale && _recTexStamp[3] == 0
               && !_gate[0].TexStale && !_gate[1].TexStale && RecordEpoch == svEpoch;
         _recTid[2] = 78; _recTidS[3 * MapSlots + 4] = 0;
         // ZeroHandle's own funnel: the dying VALUE is matched in the handle block, so the slot it sits in is
@@ -296,6 +306,11 @@ public sealed unsafe partial class AlloyRenderer
         // #386: a swap renames in place and queues the two records, once each
         int svSwapN = _swapN; _swapN = 0;
         NoteOwnedNameSwapped(77, 79); NoteOwnedNameSwapped(79, 80);
+        _texStalePending = false;
+        NoteOwnedNamesRetired(new List<uint> { 77, 79 }, new HashSet<uint>());
+        ok &= !_texStalePending;
+        _texStalePending = previousPending;
+        _retireStats.Checks = checks; _retireStats.Matches = matches;
         ok &= _recTid[1] == 80 && _recTidS[3 * MapSlots + 2] == 80 && _recTid[2] == 78 && _swapN == 2
               && _recSwapped[1] && _recSwapped[3] && !_recSwapped[0];
         _recSwapped[1] = _recSwapped[3] = false; _swapN = svSwapN;
@@ -351,9 +366,25 @@ public sealed unsafe partial class AlloyRenderer
     /// <summary>Raise the next visible-set rebuild to a FULL walk. <c>RouteWanted</c> re-resolves a slot
     /// marked <see cref="RouteGate.TexStale"/> only once the visible set VISITS it, and the index-driven set
     /// holds just the gob slots and the grid's frustum hits -- so an off-frustum static slot would keep a
-    /// zeroed handle block the caster bake then samples as fully opaque. One O(live) scan per retire event.</summary>
+    /// zeroed handle block the caster bake then samples as fully opaque. Only a hit needs that walk.</summary>
     internal static void NoteTexStalePending() => _texStalePending = true;
     private static volatile bool _texStalePending;
+
+    private sealed class RetireStatsState
+    {
+        public int Checks, Matches;
+    }
+    private static readonly RetireStatsState _retireStats = new();
+
+    // Swaps usually moved every memo already. An empty scan must neither request a full
+    // walk nor cancel one requested earlier by a real retirement or a zeroed handle.
+    private static void FinishRetireScan(bool matched)
+    {
+        _retireStats.Checks++;
+        if (!matched) return;
+        _retireStats.Matches++;
+        NoteTexStalePending();
+    }
 
     /// <summary>The one funnel every setter of <see cref="RouteGate.TexStale"/> goes through: the texture MARK
     /// and the texture MEMO move together, always. None of the marking paths is a registry event, so marking
@@ -365,14 +396,16 @@ public sealed unsafe partial class AlloyRenderer
     /// name), MaxOwned x 8 int compares.</summary>
     internal static void NoteOwnedNameRetired(uint name)
     {
-        NoteTexStalePending();
+        if (name == 0) return;
+        bool matched = false;
         int n = (int)name;
         for (int i = 0; i < _ownCount; i++)
         {
-            if (_recTid[i] == n) { MarkTexStale(i); continue; }
+            if (_recTid[i] == n) { MarkTexStale(i); matched = true; continue; }
             for (int s = 0; s < MapSlots; s++)
-                if (_recTidS[i * MapSlots + s] == n) { MarkTexStale(i); break; }
+                if (_recTidS[i * MapSlots + s] == n) { MarkTexStale(i); matched = true; break; }
         }
+        FinishRetireScan(matched);
     }
     /// <summary>The Drain-time form: every name about to lose its handle, marked in one scan. A swapped
     /// record already holds its new name, so it matches nothing here. The mark set is keyed on the name
@@ -382,22 +415,23 @@ public sealed unsafe partial class AlloyRenderer
         if (names.Count == 0 && handles.Count == 0) return;
         // one name is the common batch, and the sibling's plain compares beat a probe per slot at that size
         if (names.Count == 1 && handles.Count == 0) { NoteOwnedNameRetired(names[0]); return; }
-        NoteTexStalePending();
+        bool matched = false;
         _nameMark.Clear();
         foreach (uint n in names) _nameMark.Add((int)n);
         foreach (uint n in handles) _nameMark.Add((int)n);
         for (int i = 0; i < _ownCount; i++)
         {
             int t = _recTid[i];
-            if (t != 0 && _nameMark.Contains(t)) { MarkTexStale(i); continue; }
+            if (t != 0 && _nameMark.Contains(t)) { MarkTexStale(i); matched = true; continue; }
             for (int k = 0; k < MapSlots; k++)
             {
                 t = _recTidS[i * MapSlots + k];
                 // an unbound slot reads 0, which no minted texture name ever is -- no probe for the empties
-                if (t != 0 && _nameMark.Contains(t)) { MarkTexStale(i); break; }
+                if (t != 0 && _nameMark.Contains(t)) { MarkTexStale(i); matched = true; break; }
             }
         }
         _nameMark.Clear();
+        FinishRetireScan(matched);
     }
     /// <summary>A handle that just died must leave every record block NOW, not at the next colour build: the
     /// caster bake samples the GPU handle table off a STANDING staging, and a sample through a dead handle is

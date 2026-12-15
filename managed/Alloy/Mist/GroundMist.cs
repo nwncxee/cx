@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Numerics;
 using System.Runtime.InteropServices;
+using System.Runtime.Intrinsics;
 using CX.Alloy.Db;
 using CX.Alloy.Mdl;
 using CX.Framework;
@@ -343,6 +344,7 @@ internal static partial class GroundMist
     {
         if (!s.HasVis) return;
         Array.Clear(s.Backed);
+        bool allBacked = true;
         Dictionary<long, VisChunk> chunks = s.VisChunks;
         if (chunks.Count > 0)
         {
@@ -366,10 +368,12 @@ internal static partial class GroundMist
                     }
                     if (lastChunk != null && lastChunk.IsBacked(ly | (wx & 15), floor, s.Wet[c]))
                         s.Backed[c] = true;
+                    else allBacked = false;
                 }
             }
         }
-
+        // Every connected component is fully supported. No column could be removed.
+        if (allBacked && chunks.Count > 0) return;
         s.Stamp = RustHost.P17AsMistNextStamp(s.Stamp, out bool clearPrune);
         if (clearPrune) Array.Clear(s.Mark);
         int stamp = s.Stamp;
@@ -418,15 +422,28 @@ internal static partial class GroundMist
         float det = upZ;
         if (!float.IsFinite(det) || MathF.Abs(det) < 1e-8f) return;
         float inv = 1f / det;
-        float fMinX = MathF.Floor(MathF.Min(a.X, MathF.Min(b.X, c.X)));
-        float fMaxX = MathF.Ceiling(MathF.Max(a.X, MathF.Max(b.X, c.X)));
-        float fMinY = MathF.Floor(MathF.Min(a.Y, MathF.Min(b.Y, c.Y)));
-        float fMaxY = MathF.Ceiling(MathF.Max(a.Y, MathF.Max(b.Y, c.Y)));
-        if (!float.IsFinite(fMinX) || !float.IsFinite(fMaxX) || !float.IsFinite(fMinY) || !float.IsFinite(fMaxY)) return;
-        if (fMinX < int.MinValue || fMaxX > int.MaxValue || fMinY < int.MinValue || fMaxY > int.MaxValue) return;
-        long lwx0 = (long)fMinX, lwx1 = (long)fMaxX, lwy0 = (long)fMinY, lwy1 = (long)fMaxY;
-        if (!RustHost.P17AsMistVisTriSpanOk(lwx0, lwx1, lwy0, lwy1)) return;
-        int wx0 = (int)lwx0, wx1 = (int)lwx1, wy0 = (int)lwy0, wy1 = (int)lwy1;
+        // A non-finite vertex would have failed the cross-product check above.
+        // Signed zero has the same integral cell. Use one min/max for both axes.
+        Vector3 amin = Vector3.MinNative(a, Vector3.MinNative(b, c));
+        Vector2 lo = new(MathF.Floor(amin.X), MathF.Floor(amin.Y));
+        Vector3 amax = Vector3.MaxNative(a, Vector3.MaxNative(b, c));
+        Vector2 hi = new(MathF.Ceiling(amax.X), MathF.Ceiling(amax.Y));
+        int wx0, wx1, wy0, wy1;
+        if (lo.X >= -16384f && hi.X <= 16384f && lo.Y >= -16384f && hi.Y <= 16384f &&
+            hi.X - lo.X <= 64f && hi.Y - lo.Y <= 64f)
+        {
+            wx0 = float.ConvertToIntegerNative<int>(lo.X);
+            wy0 = float.ConvertToIntegerNative<int>(lo.Y);
+            wx1 = float.ConvertToIntegerNative<int>(hi.X);
+            wy1 = float.ConvertToIntegerNative<int>(hi.Y);
+        }
+        else
+        {
+            if (lo.X < int.MinValue || hi.X > int.MaxValue || lo.Y < int.MinValue || hi.Y > int.MaxValue) return;
+            long x0 = (long)lo.X, x1 = (long)hi.X, y0 = (long)lo.Y, y1 = (long)hi.Y;
+            if (!RustHost.P17AsMistVisTriSpanOk(x0, x1, y0, y1)) return;
+            wx0 = (int)x0; wx1 = (int)x1; wy0 = (int)y0; wy1 = (int)y1;
+        }
 
         float px0 = wx0 + 0.5f - a.X;
         float duDx = e2y * inv, dvDx = -e1y * inv;
@@ -434,6 +451,19 @@ internal static partial class GroundMist
         long lastKey = long.MinValue;
         VisChunk? lastChunk = null;
         const float Edge = -1e-4f;
+        if (Vector128.IsHardwareAccelerated && wx1 - wx0 == 1 && wy1 - wy0 == 1)
+        {
+            // Test the same four samples together. Keep the scalar path for
+            // any surviving cell so stores and interpolation keep their order.
+            var py4 = Vector128.Create(wy0 + 0.5f, wy0 + 0.5f, wy1 + 0.5f, wy1 + 0.5f) - Vector128.Create(a.Y);
+            var col = Vector128.Create(0f, 1f, 0f, 1f);
+            var u4 = (Vector128.Create(px0 * e2y) - Vector128.Create(e2x) * py4) * inv + col * duDx;
+            var v4 = (Vector128.Create(e1x) * py4 - Vector128.Create(px0 * e1y)) * inv + col * dvDx;
+            var outside = Vector128.LessThan(u4, Vector128.Create(Edge))
+                        | Vector128.LessThan(v4, Vector128.Create(Edge))
+                        | Vector128.GreaterThan(u4 + v4, Vector128.Create(1f - Edge));
+            if (Vector128.ExtractMostSignificantBits(outside) == 15u) return;
+        }
         for (int wy = wy0; wy <= wy1; wy++)
         {
             float py = wy + 0.5f - a.Y;
@@ -445,7 +475,9 @@ internal static partial class GroundMist
                 float u = u0 + k * duDx, v = v0 + k * dvDx;
                 if (u < Edge || v < Edge || u + v > 1f - Edge) continue;
                 float z = a.Z + u * e1z + v * e2z;
-                long key = RustHost.P17AsMistVisChunkKey(wx, wy, out int localIdx);
+                // Use exactly the same signed chunk address as the lookup in PruneFloating.
+                long key = VisChunkKey(wx >> 4, wy >> 4);
+                int localIdx = ((wy & 15) << 4) | (wx & 15);
                 if (key != lastKey)
                 {
                     lastKey = key;
@@ -689,7 +721,17 @@ internal static partial class GroundMist
     /// <summary>Update <paramref name="floor"/> with face height <paramref name="z"/> against headroom ceiling
     /// <paramref name="top"/>, backed by <c>cx_core::alloy_sims_core::mist_raise_floor</c>.</summary>
     private static bool Raise(ref float floor, float z, float top, bool surface = false)
-        => RustHost.P17AsMistRaiseFloor(ref floor, z, top, surface);
+    {
+        if (z == floor) return false;
+        // First walkable sample has no competing height. Keep the shared solver for
+        // overlap, water, invalid heights and all subsequent samples.
+        if (!surface && float.IsNaN(floor) && float.IsFinite(z) && float.IsFinite(top))
+        {
+            floor = z;
+            return true;
+        }
+        return RustHost.P17AsMistRaiseFloor(ref floor, z, top, surface);
+    }
 
     /// <summary>Record the area's fog amount for <see cref="FogAmount"/> without seeding <see cref="GroundMistState.Depth"/>:
     /// live frames use this so area fog scales <see cref="AirScene"/> hold without leaking into emitter-placed mist via

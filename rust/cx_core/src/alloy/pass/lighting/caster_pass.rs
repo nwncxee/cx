@@ -1026,6 +1026,15 @@ pub fn caster_face_culls(d_sq: f32, t: f32, r: f32) -> bool {
     lim < 0.0 || (d_sq - t * t) > lim * lim
 }
 
+/// Conservative 90-degree cube-face event cull matching `CasterPass.EventFaceCulls`:
+/// combines the apex cone test with the 4-plane side test (2x outward margin over GPU `cx_recvcull.glsl`).
+#[inline]
+#[cfg_attr(verus_keep_ghost, verifier::external)]
+pub fn caster_event_face_culls(d_sq: f32, t: f32, r: f32, major: f32) -> bool {
+    caster_face_culls(d_sq, t, r)
+        || (t > 0.0 && major > t + CASTER_FACE_CONE_SLOPE * r + 0.002 + 0.00002 * major)
+}
+
 /// 6-bit face mask of a cube at `pos` with reach `far` overlapped by sphere `(cx, cy, cz, r)`
 /// (`CasterPass.FacesOf`). Returns `0..=CASTER_ALL_FACES` (0 on non-finite or out-of-reach).
 #[inline]
@@ -1052,23 +1061,24 @@ pub fn caster_faces_of(pos: [f32; 3], far: f32, cx: f32, cy: f32, cz: f32, r: f3
     if dd > mr * mr {
         return 0;
     }
+    let major = abs_f32(dx).max(abs_f32(dy)).max(abs_f32(dz));
     let mut m: i32 = 0;
-    if !caster_face_culls(dd, dx, r) {
+    if !caster_event_face_culls(dd, dx, r, major) {
         m |= 1;
     }
-    if !caster_face_culls(dd, -dx, r) {
+    if !caster_event_face_culls(dd, -dx, r, major) {
         m |= 2;
     }
-    if !caster_face_culls(dd, dy, r) {
+    if !caster_event_face_culls(dd, dy, r, major) {
         m |= 4;
     }
-    if !caster_face_culls(dd, -dy, r) {
+    if !caster_event_face_culls(dd, -dy, r, major) {
         m |= 8;
     }
-    if !caster_face_culls(dd, dz, r) {
+    if !caster_event_face_culls(dd, dz, r, major) {
         m |= 16;
     }
-    if !caster_face_culls(dd, -dz, r) {
+    if !caster_event_face_culls(dd, -dz, r, major) {
         m |= 32;
     }
     m & CASTER_ALL_FACES

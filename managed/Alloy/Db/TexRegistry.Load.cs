@@ -957,7 +957,12 @@ internal static unsafe partial class TexRegistry
         if (!j.TxiLoc.IsNull && !ApplyWorkerTxi(j, bg)) return;
         if (j.Loc.Kind == KindNwSync) { NwSyncWork(j, bg); return; }
         if (bg) NwSyncReader.WaitBackgroundIo(acquirePermit: false);
-        if (!(_handles ??= new Handles()).Read(j.Loc, out ReadOnlySpan<byte> raw, out string? why)) { j.Why = why ?? "the read failed"; return; }
+        Handles handles = _handles ??= new Handles();
+        if (j.Fast && !j.Urgent && j.Kind != TexKind.Plt && j.Loc.ResType == DdsResType && j.GridX * j.GridY <= 1
+            && handles.ReadPreview(j.Loc, PreviewSide, out ReadOnlySpan<byte> window, out DdsReader.Info layout, out int origin)
+            && CopyTail(j, window, layout, origin))
+            return;
+        if (!handles.Read(j.Loc, out ReadOnlySpan<byte> raw, out string? why)) { j.Why = why ?? "the read failed"; return; }
         Decode(j, raw);
     }
 
@@ -1207,6 +1212,13 @@ internal static unsafe partial class TexRegistry
     private static bool TryTail(Job j, ReadOnlySpan<byte> raw)
     {
         if (!DdsReader.Parse(raw, out DdsReader.Info info, out _) || info.Faces != 1) return false;
+        return CopyTail(j, raw, info, 0);
+    }
+
+    /// <summary>Same alpha decision, levels and texture bytes for whole and partial reads.
+    /// <paramref name="origin"/> is a byte offset within the DDS, never within its containing archive.</summary>
+    private static bool CopyTail(Job j, ReadOnlySpan<byte> raw, DdsReader.Info info, int origin)
+    {
         uint fmt = DdsReader.GlFormat(info.Format);
         if (fmt == 0 || !TailLevel(info.W, info.H, info.Channels, out int first, out int w0, out int h0, out long skip)) return false;
         if (first >= info.Present) return false;
@@ -1214,8 +1226,10 @@ internal static unsafe partial class TexRegistry
         long bytes = 0;
         for (int l = 0, w = w0, h = h0; l < levels; l++, w = Math.Max(1, w >> 1), h = Math.Max(1, h >> 1))
             bytes += DdsReader.LevelSize(w, h, info.Channels);
+        long start = info.DataOffset + skip - origin;
+        if (start < 0 || bytes <= 0 || start > raw.Length - bytes) return false;
         byte* data = (byte*)NativeMemory.Alloc((nuint)bytes);
-        raw.Slice(info.DataOffset + (int)skip, (int)bytes).CopyTo(new Span<byte>(data, (int)bytes));
+        raw.Slice((int)start, (int)bytes).CopyTo(new Span<byte>(data, (int)bytes));
         j.Data = data; j.Tail = true; j.W = w0; j.H = h0; j.Levels = levels;
         j.Channels = info.Channels; j.GlFmt = fmt; j.Compressed = true; j.GenMips = false; j.Bytes = bytes;
         byte[] sc = _covScratch ?? Array.Empty<byte>();

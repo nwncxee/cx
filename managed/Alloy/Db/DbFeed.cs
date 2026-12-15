@@ -138,7 +138,8 @@ public static partial class DbFeed
     /// the fold's total and the names inside it.</summary>
     private static void Pumps()
     {
-        TileBuild.StitchDue(waitForNeighbors: TexStream.InTransition && _viewN == 0);
+        bool auxiliary = _viewN > 0 && TexStream.InTransition && OnlyAuxiliaryViews();
+        TileBuild.StitchDue(waitForNeighbors: TexStream.InTransition && _viewN == 0, auxiliaryOnly: auxiliary);
         // The arena's own pump belongs to the FRAME, not to the world colour pass: a GUI-only frame (the main
         // menu, a panel session) still has meshes finishing on the worker, and leaving the pump inside the
         // world frame left them uncollected for as long as no world view was drawn.
@@ -168,6 +169,15 @@ public static partial class DbFeed
     /// <summary>Close the frame's view recording: the snapshot has taken the list, so the next frame starts
     /// empty. Called by the publisher right after it copies the views, on the game thread.</summary>
     internal static void CloseViews() => _viewN = 0;
+
+    // A portrait rendered on the loading screen does not sample the world's tile normals.
+    // Unknown scenes and any world request force the original full drain before publication.
+    private static bool OnlyAuxiliaryViews()
+    {
+        for (int k = 0; k < _viewN; k++)
+            if (!SceneDb.Scenes.Valid(_viewScene[k]) || SceneDb.SceneIsWorld[_viewScene[k].Index]) return false;
+        return true;
+    }
 
     private static readonly int[] _seatTally = new int[SceneDb.MaxObjects];
 

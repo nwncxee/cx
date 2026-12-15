@@ -55,11 +55,16 @@ public sealed unsafe partial class AlloyRenderer
         if (!vk.UnderHold) return;
         long since = Stopwatch.GetTimestamp();
         long deadline = since + (long)(VkPrewarmBudgetMs * Stopwatch.Frequency / 1000.0);
-        if (!VkPrewarmMaterials(vk, log, since) || !CasterPass.VkPrewarm(vk, since) || VkPrewarmSpent(since)) return;
+        if (!_capturing && !_planar && _vkc.Dev == vk && !VkPrewarmSpent(since))
+            VkWarmCoverage(vk, log, deadline);
+        if (VkPrewarmSpent(since) || !VkPrewarmMaterials(vk, log, since) || !CasterPass.VkPrewarm(vk, since) || VkPrewarmSpent(since)) return;
         // ponytail: the probe's three stages build in one frame, past the budget on a slow compiler; split it if one stalls
         if (EnvProbe.On) VkProbeEnsure(vk, VkProbeOwner(vk), log);
         if (VkPrewarmSpent(since)) return;
         GuiPassVk.PrewarmWindows(vk, since, log);
+        if (VkPrewarmSpent(since)) return;
+        if (!_capturing && _vkc.Dev == vk && FluidWater.Active && !VkPrewarmSpent(since))
+            VkPrewarmUnderwater(vk, log);
         if (VkPrewarmSpent(since)) return;
         if (!VkWeatherPrewarmStep(vk, deadline, log) || !VkWaterPrewarmStep(vk, deadline, log)
             || !VkGrassPrewarmStep(vk, deadline, log) || !VkPartPrewarmStep(vk, deadline, log))
@@ -146,7 +151,7 @@ public sealed unsafe partial class AlloyRenderer
             if (!live[f]) continue;
             foreach (VkTargets t in sets)
             {
-                // the coverage pass's sample count is its own, known once it has run
+                // Coverage samples are known once the seed pipeline has been built.
                 if (t == VkTargets.Cover && _vkCover.Samples <= 0) continue;
                 VkPipeline(p, f, t, 0);
                 if (VkPrewarmSpent(since)) return false;

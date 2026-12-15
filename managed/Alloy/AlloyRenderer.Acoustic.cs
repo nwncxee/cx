@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
 using System.Numerics;
+using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 using CX.Alloy.Db;
 
 namespace CX.Alloy;
@@ -32,40 +34,113 @@ public sealed unsafe partial class AlloyRenderer
         return SceneDb.Objects.Valid(obj) && (SceneDb.ObjFlags[obj.Index] & ObjFlag.Static) != 0;
     }
 
-    /// <summary>Every static triangle of at least <paramref name="minArea"/> square metres, appended as xyz vertex
-    /// triples and index triples. Cold (once per area settle), render thread. Returns the triangle count.</summary>
-    internal static int GatherStatic(List<float> verts, List<int> tris, float minArea)
+    /// <summary>Reusable storage for a single acoustic instance.
+    /// Keep range-local indices until the world area test has decided which triangles reach Steam Audio.</summary>
+    internal sealed class AcousticScratch
+    {
+        internal readonly List<Vector3> Positions = new();
+        internal readonly List<ushort> Indices = new();
+        private readonly List<int> _map = new();
+        private Vector3 _lo, _hi;
+        private bool _dropped;
+        internal long SourceVertices { get; private set; }
+
+        internal void Begin()
+        {
+            _lo = new Vector3(float.PositiveInfinity);
+            _hi = new Vector3(float.NegativeInfinity);
+            _dropped = false;
+            SourceVertices = 0;
+        }
+
+        internal void Append(List<float> verts, List<int> tris, in Matrix4x4 world, float minArea)
+        {
+            Span<Vector3> points = CollectionsMarshal.AsSpan(Positions);
+            ReadOnlySpan<ushort> indices = CollectionsMarshal.AsSpan(Indices);
+            CollectionsMarshal.SetCount(_map, points.Length);
+            Span<int> remap = CollectionsMarshal.AsSpan(_map);
+            remap.Clear();
+            SourceVertices += points.Length;
+            int first = verts.Count;
+            Vector3 lo = _lo, hi = _hi;
+            for (int i = 0; i < points.Length; i++)
+            {
+                Vector3 p = Vector3.Transform(points[i], world);
+                points[i] = p;
+                // scene_install scans even the unreferenced vertices to place the acoustic probes.
+                if (Vector3.EqualsAll(p, p))
+                {
+                    lo = Vector3.MinNative(lo, p);
+                    hi = Vector3.MaxNative(hi, p);
+                }
+                else
+                {
+                    lo = Vector3.MinNumber(lo, p);
+                    hi = Vector3.MaxNumber(hi, p);
+                }
+            }
+            _lo = lo;
+            _hi = hi;
+
+            for (int k = 0; k + 2 < indices.Length; k += 3)
+            {
+                int a = indices[k], b = indices[k + 1], c = indices[k + 2];
+                if ((uint)a >= (uint)points.Length || (uint)b >= (uint)points.Length || (uint)c >= (uint)points.Length) continue;
+                if (TriArea(in points[a], in points[b], in points[c]) < minArea) continue;
+                tris.Add(Index(verts, ref remap[a], in points[a]));
+                tris.Add(Index(verts, ref remap[b], in points[b]));
+                tris.Add(Index(verts, ref remap[c], in points[c]));
+            }
+            _dropped |= (verts.Count - first) / 3 < points.Length;
+        }
+
+        // A one-based index keeps zero as the unvisited value. Never merge coincident vertices
+        // or share indices between separate instances of a rotated or scaled mesh.
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static int Index(List<float> verts, ref int index, in Vector3 p)
+        {
+            if (index == 0)
+            {
+                verts.Add(p.X); verts.Add(p.Y); verts.Add(p.Z);
+                index = verts.Count / 3;
+            }
+            return index - 1;
+        }
+
+        internal void Finish(List<float> verts)
+        {
+            if (!_dropped) return;
+            // ipl_of permutes axes and negates Y. Two unindexed corners preserve all six extrema.
+            // If an entire axis was NaN, keep it ignored by the native fminf/fmaxf scan.
+            if (_lo.X > _hi.X) _lo.X = _hi.X = float.NaN;
+            if (_lo.Y > _hi.Y) _lo.Y = _hi.Y = float.NaN;
+            if (_lo.Z > _hi.Z) _lo.Z = _hi.Z = float.NaN;
+            verts.Add(_lo.X); verts.Add(_lo.Y); verts.Add(_lo.Z);
+            verts.Add(_hi.X); verts.Add(_hi.Y); verts.Add(_hi.Z);
+        }
+
+        private static float TriArea(in Vector3 a, in Vector3 b, in Vector3 c)
+        {
+            float ux = b.X - a.X, uy = b.Y - a.Y, uz = b.Z - a.Z;
+            float wx = c.X - a.X, wy = c.Y - a.Y, wz = c.Z - a.Z;
+            float x = uy * wz - uz * wy, y = uz * wx - ux * wz, z = ux * wy - uy * wx;
+            return 0.5f * MathF.Sqrt(x * x + y * y + z * z);
+        }
+    }
+
+    /// <summary>Preserve the fine triangle order and winding of each static instance.
+    /// Copy the arena mirrors under their lock, then transform and compact outside it.</summary>
+    internal static int GatherStatic(List<float> verts, List<int> tris, float minArea, AcousticScratch scratch)
     {
         int count0 = tris.Count;
+        scratch.Begin();
         for (int i = 0; i < _ownCount; i++)
-            if (DbAcoustic(i)) DbGatherOne(i, verts, tris, minArea);
-        return (tris.Count - count0) / 3;
-    }
-
-    /// <summary>One static database part's triangles, worldized. The arena holds MODEL-space geometry (that is
-    /// what lets one range serve every instance), so each part is transformed by its own world matrix here. No
-    /// range dedup for the same reason: two parts on one range are two different walls.</summary>
-    private static void DbGatherOne(int i, List<float> verts, List<int> tris, float minArea)
-    {
-        int at = verts.Count / 3, kept = tris.Count;
-        if (!MeshArena.HostTriangles(DrawRecipe.Range(_oDbRecipe[i]), verts, tris)) return;
-        MeshArena.WorldizeFrom(verts, at, SceneDb.PartWorld[_oDbPart[i]]);
-        // The area filter runs on the WORLD triangles, so it has to wait for the transform: a scaled part's
-        // slivers are not the same size in the two spaces.
-        int w = kept;
-        for (int k = kept; k + 2 < tris.Count; k += 3)
         {
-            if (TriArea(verts, tris[k], tris[k + 1], tris[k + 2]) < minArea) continue;
-            tris[w] = tris[k]; tris[w + 1] = tris[k + 1]; tris[w + 2] = tris[k + 2]; w += 3;
+            if (!DbAcoustic(i)) continue;
+            if (!MeshArena.HostTriangles(DrawRecipe.Range(_oDbRecipe[i]), scratch.Positions, scratch.Indices)) continue;
+            scratch.Append(verts, tris, SceneDb.PartWorld[_oDbPart[i]], minArea);
         }
-        tris.RemoveRange(w, tris.Count - w);
-    }
-
-    private static float TriArea(List<float> v, int a, int b, int c)
-    {
-        float ux = v[b * 3] - v[a * 3], uy = v[b * 3 + 1] - v[a * 3 + 1], uz = v[b * 3 + 2] - v[a * 3 + 2];
-        float wx = v[c * 3] - v[a * 3], wy = v[c * 3 + 1] - v[a * 3 + 1], wz = v[c * 3 + 2] - v[a * 3 + 2];
-        float x = uy * wz - uz * wy, y = uz * wx - ux * wz, z = ux * wy - uy * wx;
-        return 0.5f * MathF.Sqrt(x * x + y * y + z * z);
+        if (tris.Count != count0) scratch.Finish(verts);
+        return (tris.Count - count0) / 3;
     }
 }

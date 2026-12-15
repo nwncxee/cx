@@ -54,6 +54,12 @@ internal static unsafe partial class LightmapBake
 
         // two set lights recoloured in one walk spend one re-close, not two
         var lamp2 = (IntPtr)0x558;
+        Area();
+        BeginWalkDb(1, 0);
+        check.Expect(RecordDb(lamp, at, Reach, white, false, true, out _), "the stationary lamp enters the open set");
+        check.Expect(!RecordDb(lamp2, at, Reach, dim, false, false, out int slot) && slot == -1,
+                     "a live effect at the same place and reach must stay live on the very first walk");
+        EndWalk();
         var at2 = at + new Vector3(30f, 0f, 0f);
         Area(); Walk2(white, white);
         heard.Clear();

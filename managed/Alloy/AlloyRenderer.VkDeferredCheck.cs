@@ -35,6 +35,14 @@ public sealed unsafe partial class AlloyRenderer
     internal static void VkDeferredSelfCheck(ExtenderLog log)
     {
         var check = new Checker(log, "AlloyRenderer.VkDeferredSelfCheck");
+        for (int mask = 0; mask < 64; mask++)
+        {
+            bool reader = NeedsDecalRecord((mask & 1) != 0, (mask & 2) != 0, (mask & 4) != 0, (mask & 8) != 0);
+            bool full = FullLightRecord(reader, (mask & 16) != 0, (mask & 32) != 0, 1728, 985);
+            check.Expect(reader == ((mask & 15) == 9) && full == (mask == 9 || mask >= 16),
+                $"the walk keeps a full record for fallback decals and external stages (mask {mask})");
+        }
+        check.Expect(FullLightRecord(false, false, false, 1, 1), "a one-pixel viewport never aliases the unused record");
         if (Native.Sym(SymbolMap.AppManager) != IntPtr.Zero) { check.Skip("on-device: the Vulkan deferred path builds its stages at its first frame"); return; }
         bool staged = true;
         foreach (string leaf in VulkanToolchain.Libraries) staged &= VulkanToolchain.Load(leaf);

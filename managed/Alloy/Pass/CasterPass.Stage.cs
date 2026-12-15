@@ -676,6 +676,13 @@ public sealed unsafe partial class CasterPass
         return lim < 0f || dSq - t * t > lim * lim;
     }
 
+    // The layered gather already clips against the four planes of the
+    // 90 degree face (cx_recvcull.glsl). Match its side test for event
+    // masks with an extra outward tolerance, retaining the cone at the apex.
+    private static bool EventFaceCulls(float dd, float t, float r, float major)
+        => FaceCulls(dd, t, r) ||
+           (t > 0f && major > t + FaceConeSlope * r + 0.002f + 0.00002f * major);
+
     /// <summary>The faces of a cube at <paramref name="pos"/> a sphere sits in, as a bit per face in
     /// <c>CubeFaceForward</c> order; 0 when it is out of the light's reach. The same cone test the caster
     /// submission culls by, so a face this says is empty is one the gather would have found empty.</summary>
@@ -684,10 +691,11 @@ public sealed unsafe partial class CasterPass
         float dx = cx - pos.X, dy = cy - pos.Y, dz = cz - pos.Z;
         float dd = dx * dx + dy * dy + dz * dz, mr = far + r;
         if (dd > mr * mr) return 0;
+        float major = MathF.Max(MathF.Max(MathF.Abs(dx), MathF.Abs(dy)), MathF.Abs(dz));
         int m = 0;
-        if (!FaceCulls(dd, dx, r)) m |= 1; if (!FaceCulls(dd, -dx, r)) m |= 2;
-        if (!FaceCulls(dd, dy, r)) m |= 4; if (!FaceCulls(dd, -dy, r)) m |= 8;
-        if (!FaceCulls(dd, dz, r)) m |= 16; if (!FaceCulls(dd, -dz, r)) m |= 32;
+        if (!EventFaceCulls(dd, dx, r, major)) m |= 1; if (!EventFaceCulls(dd, -dx, r, major)) m |= 2;
+        if (!EventFaceCulls(dd, dy, r, major)) m |= 4; if (!EventFaceCulls(dd, -dy, r, major)) m |= 8;
+        if (!EventFaceCulls(dd, dz, r, major)) m |= 16; if (!EventFaceCulls(dd, -dz, r, major)) m |= 32;
         return m;
     }
 
@@ -695,6 +703,9 @@ public sealed unsafe partial class CasterPass
     /// ghost -- which is what a dynamic page's content can differ by from last frame. Reads per-owner coarse
     /// event spheres built once per frame so multi-part crowds test one sphere per moving object.</summary>
     private static int EventFaceMask(Vector3 pos, float far)
+        => EventFaces(pos, far, 0, true);
+
+    private static int EventFaces(Vector3 pos, float far, int start, bool ghosts)
     {
         int mask = 0;
         MoverSphere[] ev = _moverClusters.Ev;
@@ -704,15 +715,15 @@ public sealed unsafe partial class CasterPass
             ref readonly MoverSphere s = ref ev[q];
             mask |= FacesOf(pos, far, s.Center.X, s.Center.Y, s.Center.Z, s.Radius);
         }
-        for (int q = 0; q < _sMoverCount && mask != AllFaces; q++)
+        for (int q = start; q < _sMoverCount && mask != AllFaces; q++)
         { int m = _sMoverIdx[q]; mask |= FacesOf(pos, far, _liveCx[m], _liveCy[m], _liveCz[m], _liveR[m]); }
-        for (int q = 0; q < _ghostCount && mask != AllFaces; q++)
+        for (int q = 0; ghosts && q < _ghostCount && mask != AllFaces; q++)
             mask |= FacesOf(pos, far, _ghostCx[q], _ghostCy[q], _ghostCz[q], _ghostR[q]);
         return mask;
     }
 
-    /// <summary>Is an event (a mover, a static-set flip, a ghost) inside this cascade's fit?</summary>
-    private static bool EventInFit(Vector3 c, Vector3 dir, float radius, float margin)
+    // The directional pass retains the exact ghost and static-set membership verdict for this fit.
+    private static bool MovingEventInFit(Vector3 c, Vector3 dir, float radius, float margin)
     {
         MoverSphere[] ev = _moverClusters.Ev;
         int evN = _moverClusters.EvCount;
@@ -722,10 +733,6 @@ public sealed unsafe partial class CasterPass
             if (InFit(s.Center.X - c.X, s.Center.Y - c.Y, s.Center.Z - c.Z, s.Radius, dir, radius, radius + margin))
                 return true;
         }
-        for (int q = 0; q < _sMoverCount; q++)
-        { int m = _sMoverIdx[q]; if (InFit(_liveCx[m] - c.X, _liveCy[m] - c.Y, _liveCz[m] - c.Z, _liveR[m], dir, radius, radius + margin)) return true; }
-        for (int q = 0; q < _ghostCount; q++)
-            if (InFit(_ghostCx[q] - c.X, _ghostCy[q] - c.Y, _ghostCz[q] - c.Z, _ghostR[q], dir, radius, radius + margin)) return true;
         return false;
     }
 }

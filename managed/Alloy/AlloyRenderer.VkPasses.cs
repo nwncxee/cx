@@ -72,9 +72,14 @@ public sealed unsafe partial class AlloyRenderer
         cl.EndLabel();
         long tShd0 = System.Diagnostics.Stopwatch.GetTimestamp();
         rec.Uploads = tShd0 - tUp0;
-        cl.BeginLabel("shadow bake"u8);
-        if (!VkRecordShadow(vk, cl, log)) return false;
-        cl.EndLabel();
+        if (!VkRecordShadow(cl)) return false;
+        VkSkyFollow(vk);
+        if (CasterPass.VkSkyTake(out ImageId sky, out var skyFit))
+        {
+            cl.BeginLabel("sky bake"u8);
+            VkSkyBake(vk, cl, sky, in skyFit, log);
+            cl.EndLabel();
+        }
         // the weather's surface maps off the cover layer the bake just landed, ahead of every stage that reads them
         cl.BeginLabel("weather surface"u8);
         VkWeatherSurface(vk, cl, log);
@@ -249,6 +254,8 @@ public sealed unsafe partial class AlloyRenderer
         VkSsrRun(vk, cl, vp, view, proj, viewport, near, far, lightingOn && perspective, log);
         cl.EndLabel();
 
+        long tBlend0 = System.Diagnostics.Stopwatch.GetTimestamp();
+        rec.Reflections = tBlend0 - tRest0;
         cl.BeginLabel("blended"u8);
         bool oit = VkOitArm(vk, w, h, log);
         VkHandOverReads(cl, s);
@@ -347,6 +354,8 @@ public sealed unsafe partial class AlloyRenderer
             cl.EndLabel();
         }
         cl.EndLabel();
+        long tWater0 = System.Diagnostics.Stopwatch.GetTimestamp();
+        rec.Blend = tWater0 - tBlend0;
         if (!FluidWater.Active) VkFluidWaterRelease(vk);
         if (!_capturing && FluidWater.Active)
         {
@@ -385,6 +394,8 @@ public sealed unsafe partial class AlloyRenderer
             if (FluidWater.SplashesActive && (FluidWater.HasActiveDrips || _vkFluid.Area.Current.DripTailFrames > 0))
                 VkFluidDripOnlyPass(vk, cl, s, w, h, in vp, in view, viewport, near, far, log);
         }
+        long tAdd0 = System.Diagnostics.Stopwatch.GetTimestamp();
+        rec.Water = tAdd0 - tWater0;
         if (!_capturing && _gWaterEnd < groups)
         {
             cl.BeginLabel("glow"u8);
@@ -400,6 +411,8 @@ public sealed unsafe partial class AlloyRenderer
         }
 
         // the air after the last pass that draws the world or writes its depth, so its march sees what every one wrote
+        long tAir0 = System.Diagnostics.Stopwatch.GetTimestamp();
+        rec.Add = tAir0 - tAdd0;
         cl.BeginLabel("air"u8);
         if (!VkAirPass(vk, cl, s, in vp, in view, in proj, viewport, near, far, log)) return false;
         cl.EndLabel();
@@ -407,18 +420,24 @@ public sealed unsafe partial class AlloyRenderer
         cl.BeginLabel("beams"u8);
         if (!VkBeamPass(vk, cl, s, view, proj, viewport, log)) return false;
         cl.EndLabel();
+        long tParticles0 = System.Diagnostics.Stopwatch.GetTimestamp();
+        rec.Air = tParticles0 - tAir0;
         cl.BeginLabel("particles"u8);
         if (!VkParticlePass(vk, cl, s, view, proj, viewport, near, far, lightingOn, log)) return false;
         cl.EndLabel();
         cl.BeginLabel("halos"u8);
         if (!VkHaloPass(vk, cl, s, view, proj, viewport, log)) return false;
         cl.EndLabel();
+        long tWeather0 = System.Diagnostics.Stopwatch.GetTimestamp();
+        rec.Particles = tWeather0 - tParticles0;
         cl.BeginLabel("storm effects"u8);
         if (!VkStormEffectsPass(vk, cl, s, vp, view, proj, viewport, log)) return false;
         cl.EndLabel();
         cl.BeginLabel("weather"u8);
         if (!VkWeatherPass(vk, cl, s, view, proj, viewport, near, far, lightingOn, log)) return false;
         cl.EndLabel();
+        long tMask0 = System.Diagnostics.Stopwatch.GetTimestamp();
+        rec.Weather = tMask0 - tWeather0;
         cl.BeginLabel("highlight mask"u8);
         if (!VkHighlightMask(vk, cl, s, vp, viewport, near, far, groups, log)) return false;
         VkIdPaint(vk, cl, s, log);
@@ -438,6 +457,7 @@ public sealed unsafe partial class AlloyRenderer
         ToonStage.SetProj(&pj);
         FbPostStage.SetCamera(&vw, &pj);
         long tScr0 = System.Diagnostics.Stopwatch.GetTimestamp();
+        rec.Mask = tScr0 - tMask0;
         rec.Rest = tScr0 - tRest0;
         if (screen.IsNull)
         {
@@ -521,9 +541,16 @@ public sealed unsafe partial class AlloyRenderer
 
     /// <summary>Only unfurled ground decals may borrow the deferred pass's surface lighting record when the decal
     /// fold layer is unavailable; independent blended meshes (hair, glass, veils) evaluate their own lighting.</summary>
-    private static bool VkFallbackDecalRecord
-        => _vkdef.Wrote && Lighting.LightRec.V && !_capturing && !_vkDecals.Live
-           && _gOpaqueEnd < _gBlendEnd && _gDecal[_gOpaqueEnd];
+    private static bool VkNeedsDecalRecord
+        => NeedsDecalRecord(Lighting.LightRec.V, _capturing, _vkDecals.Live,
+                            _gOpaqueEnd < _gBlendEnd && _gDecal[_gOpaqueEnd]);
+
+    /// <summary>A blended ground decal may need the walk's answer only when the fold layer did not take it.</summary>
+    internal static bool NeedsDecalRecord(bool enabled, bool capture, bool folded, bool hasDecal)
+        => enabled && !capture && !folded && hasDecal;
+
+    /// <summary>The writer and the blended reader use the same test, and only this frame may supply it.</summary>
+    private static bool VkFallbackDecalRecord => _vkdef.Wrote && VkNeedsDecalRecord;
 
     /// <summary>The <see cref="VkOitPart.Hosted"/> pass range derived from the forward blended range: keeps
     /// <c>DepthMask = true</c> so non-additive OIT sit-outs (e.g. two-sided <c>fs_plt_hair</c> fringes below
