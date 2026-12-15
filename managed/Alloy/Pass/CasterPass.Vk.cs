@@ -151,6 +151,7 @@ public sealed unsafe partial class CasterPass
         {
             _vk.GrassStatic = _vk.GrassDyn = 0;
             VkHandOver(cl);
+            RustHost.P18PassLightCasterMarkVkFlushFailed();
             if (n > 0)
             {
                 CascadeCount = 0; CubeCount = 0; SkyRelease();
@@ -176,7 +177,12 @@ public sealed unsafe partial class CasterPass
         }
         _vk.GrassStatic = _vk.GrassDyn = 0;
         VkHandOver(cl);
-        if (ok) return true;
+        if (ok)
+        {
+            RustHost.P18PassLightCasterMarkVkFlushed(_frameSeq);
+            return true;
+        }
+        RustHost.P18PassLightCasterMarkVkFlushFailed();
         _layerFlushFails++;
         CascadeCount = 0; CubeCount = 0; SkyRelease();
         Array.Clear(SunDynMask); Array.Clear(CubeDynPage);
@@ -277,7 +283,7 @@ public sealed unsafe partial class CasterPass
             _invalidate = true;
             // Keep at most the initial tier. VkReserveCubes will size larger arrays from
             // this world's occupied span, without copying faces from the previous world.
-            if (s.CubePages > LocalCubePages(1, 0, _cubeLights) && !s.Cubes.IsNull)
+            if (s.CubePages > LocalCubePages(1, 0, _cubeLights, _cubeSize) && !s.Cubes.IsNull)
             {
                 log.Info($"CasterPass: [cube-edge] retiring {s.CubePages} local shadow pages");
                 vk.Destroy(s.Cubes);
@@ -948,14 +954,13 @@ public sealed unsafe partial class CasterPass
     }
 
     /// <summary>Grow in tiers so a single new torch cannot force a new allocation every frame.
-    /// The budget is a count of cubes, each with six depth layers.</summary>
-    internal static int LocalCubePages(int used, int held, int limit)
-    {
-        if (used <= held) return held;
-        int pages = 8;
-        while (pages < used) pages *= 2;
-        return Math.Min(limit, pages);
-    }
+    /// Delegates to Verus-verified Rust (<c>caster_local_cube_pages_sized</c>).</summary>
+    internal static int LocalCubePages(int used, int held, int limit, int faceSize = 512)
+        => RustHost.P18PassLightCasterLocalCubePagesSized(used, held, limit, faceSize);
+
+    /// <summary>Heap-aware cube array tiering for small local VRAM heaps (<c>caster_local_cube_pages_for_heap</c>).</summary>
+    internal static int LocalCubePagesForHeap(int used, int held, int limit, int faceSize, long heapMib)
+        => RustHost.P18PassLightCasterLocalCubePagesForHeap(used, held, limit, faceSize, heapMib);
 
     /// <summary>Reserve before the first clear or bake. On growth keep existing depth, including
     /// every fading slot the receiver can still sample. No readback and no change to the light ranking.</summary>
@@ -965,7 +970,8 @@ public sealed unsafe partial class CasterPass
         if (!VkArmed || s.Cmds == null) return false;
         bool sameSize = !s.Cubes.IsNull && s.CubeSize == _cubeSize;
         if (sameSize && s.CubePages >= span) return true;
-        int pages = LocalCubePages(span, sameSize ? s.CubePages : 0, _cubeLights);
+        int pages = LocalCubePagesForHeap(span, sameSize ? s.CubePages : 0, _cubeLights, _cubeSize,
+            AlloyRenderer.VramTotalMib);
         ImageId next = default;
         int size = 0, count = 0;
         if (VkArray(ref next, ref size, ref count, ImageKind.CubeArray, _cubeSize, pages,
@@ -985,7 +991,7 @@ public sealed unsafe partial class CasterPass
                 }
             }
         }
-        else Array.Clear(_cubeBaked);
+        else { Array.Clear(_cubeBaked); RustHost.P18PassLightCasterClearCubeBaked(); }
         s.CubeCopyPending |= copiedAny;
         s.PriorCubes = s.Cubes;
         s.Cubes = next;

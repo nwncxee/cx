@@ -12,7 +12,7 @@ use core::mem::size_of;
 
 use cx_core::alloy::pass::lighting::{
     CASTER_MAX_CUBES, CasterAdmitOut, CasterCombinedOut, CasterDrawCmd, CasterDynBakeInput,
-    CasterTelemetrySnapshot, FogMediumOut, FogSunShareOut, FogTileMaskOut, LightAttenPair,
+    CasterStagingStamp, CasterTelemetrySnapshot, FogMediumOut, FogSunShareOut, FogTileMaskOut, LightAttenPair,
     LightOrderOut, LightPerspectiveOut, LightSnapshot, LightVolumeOut, LmHoldEvalOut,
     LutCubeHeaderOut, LutFadeStatePod, LutFadeStepOut, LutPolicyChoice, Vec3Out,
     caster_admit_classify, caster_batch_key, caster_charge_bake_index, caster_clear_runs,
@@ -20,9 +20,11 @@ use cx_core::alloy::pass::lighting::{
     caster_degrade_counts, caster_drain_reserve, caster_dyn_cadence_holds, caster_face_bit_set,
     caster_face_culls, caster_faces_of, caster_gather_cmd_bytes, caster_gather_src_uints,
     caster_gather_tri_word, caster_hot_pad, caster_in_fit, caster_local_cube_pages,
-    caster_select_dyn_bakes, caster_should_consume_invalidate, caster_stage_of_key,
-    caster_static_cap_holds, caster_sun_dyn_cadence_holds, caster_validate_indirect_cmd,
-    caster_view_stale, fog_ambient, fog_jitter, fog_medium_for, fog_opaque_distance,
+    caster_local_cube_pages_for_heap, caster_local_cube_pages_sized, caster_reuse_cube_tail,
+    caster_reuse_sun_tail, caster_select_dyn_bakes, caster_should_consume_invalidate,
+    caster_stage_of_key, caster_static_cap_holds, caster_static_event_prefix,
+    caster_sun_dyn_cadence_holds, caster_sun_motion_continuous, caster_validate_indirect_cmd,
+    caster_view_stale, caster_within_sun_texel, fog_ambient, fog_jitter, fog_medium_for, fog_opaque_distance,
     fog_outside_dark, fog_runs, fog_sun_share, fog_tile_mask_build, fog_tile_mask_set_bit,
     fog_wall_span, fog_zoom, lights_bounds_ok, lights_cluster_dispatch_groups,
     lights_cluster_index, lights_day_dim, lights_decode_set_index, lights_decode_slot,
@@ -43,10 +45,13 @@ use cx_host::runtime::frame::FrameHost;
 use cx_host::runtime::hooks::HookManager;
 use cx_host::services::alloy::caster_pass::{
     CasterPassRustService, caster_pass_add_dyn_telemetry, caster_pass_cascades_fresh,
-    caster_pass_charge_bake, caster_pass_claim_or_release_dyn_page,
-    caster_pass_combined_transition, caster_pass_configure_pool, caster_pass_cubes_fresh,
-    caster_pass_frame_seq, caster_pass_free_cube_slot, caster_pass_is_armed,
+    caster_pass_charge_bake, caster_pass_claim_or_release_dyn_page, caster_pass_clear_cube_baked,
+    caster_pass_combined_transition, caster_pass_commit_frame_stamps, caster_pass_configure_pool,
+    caster_pass_cube_last_bake_frame, caster_pass_cubes_fresh, caster_pass_frame_seq,
+    caster_pass_free_cube_slot, caster_pass_is_armed, caster_pass_last_split_matches,
     caster_pass_mark_cascade_fresh, caster_pass_mark_cover_fresh, caster_pass_mark_cube_fresh,
+    caster_pass_mark_cube_static_baked, caster_pass_mark_vk_flush_failed,
+    caster_pass_mark_vk_flushed, caster_pass_prev_cube_matches, caster_pass_prev_sun_matches,
     caster_pass_reset_area, caster_pass_set_frame_seq, caster_pass_snapshot,
     caster_pass_take_period_telemetry, caster_pass_tick_frame,
 };
@@ -406,6 +411,241 @@ pub extern "C" fn cxrs_p18_pass_light_caster_local_cube_pages(
     let u = used.clamp(0, lim);
     let h = held.clamp(0, lim);
     caster_local_cube_pages(u, h, lim)
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn cxrs_p18_pass_light_caster_local_cube_pages_sized(
+    used: i32,
+    held: i32,
+    limit: i32,
+    face_size: i32,
+) -> i32 {
+    let lim = limit.clamp(0, CASTER_MAX_CUBES as i32);
+    let u = used.clamp(0, lim);
+    let h = held.clamp(0, lim);
+    caster_local_cube_pages_sized(u, h, lim, face_size)
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn cxrs_p18_pass_light_caster_local_cube_pages_for_heap(
+    used: i32,
+    held: i32,
+    limit: i32,
+    face_size: i32,
+    heap_mib: i64,
+) -> i32 {
+    let lim = limit.clamp(0, CASTER_MAX_CUBES as i32);
+    let u = used.clamp(0, lim);
+    let h = held.clamp(0, lim);
+    caster_local_cube_pages_for_heap(u, h, lim, face_size, heap_mib)
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_p18_pass_light_caster_static_event_prefix(
+    events_ptr: *mut i32,
+    events_len: usize,
+    count: usize,
+    first_fresh: usize,
+    dyn_ptr: *const u8,
+    dyn_len: usize,
+) -> i32 {
+    if count > events_len || first_fresh > count || count > i32::MAX as usize {
+        return -1;
+    }
+    if count == first_fresh {
+        return count as i32;
+    }
+    if !ranges_disjoint(events_ptr, events_len, dyn_ptr, dyn_len) {
+        return -1;
+    }
+    let Some(events) = (unsafe { slice_from_raw_mut(events_ptr, events_len) }) else {
+        return -1;
+    };
+    let Some(dynamic_set) = (unsafe { checked_bytes(dyn_ptr, dyn_len) }) else {
+        return -1;
+    };
+    let mut i = 0usize;
+    while i < count {
+        let idx = events[i];
+        if idx < 0 || (idx as usize) >= dyn_len {
+            return -1;
+        }
+        i += 1;
+    }
+    caster_static_event_prefix(events, count, first_fresh, dynamic_set) as i32
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn cxrs_p18_pass_light_caster_reuse_sun_tail(
+    clean: u8,
+    combined: u8,
+    key_changed: u8,
+    had_mover: u8,
+    has_mover: u8,
+) -> u8 {
+    u8::from(caster_reuse_sun_tail(
+        clean != 0,
+        combined != 0,
+        key_changed != 0,
+        had_mover != 0,
+        has_mover != 0,
+    ))
+}
+
+#[unsafe(no_mangle)]
+#[allow(clippy::too_many_arguments)]
+pub extern "C" fn cxrs_p18_pass_light_caster_reuse_cube_tail(
+    clean: u8,
+    combined: u8,
+    key_changed: u8,
+    had_mover: u8,
+    has_mover: u8,
+    held_or_inactive: u8,
+    identical_key: u8,
+    slot_last_bake_frame: i32,
+    frame_seq: i32,
+) -> u8 {
+    u8::from(caster_reuse_cube_tail(
+        clean != 0,
+        combined != 0,
+        key_changed != 0,
+        had_mover != 0,
+        has_mover != 0,
+        held_or_inactive != 0,
+        identical_key != 0,
+        slot_last_bake_frame,
+        frame_seq,
+    ))
+}
+
+#[unsafe(no_mangle)]
+#[allow(clippy::too_many_arguments)]
+pub extern "C" fn cxrs_p18_pass_light_caster_sun_motion_continuous(
+    invalidate: u8,
+    baked: u8,
+    fit_valid: u8,
+    shifted: u8,
+    prev_frame: i32,
+    frame_seq: i32,
+    prev_size: i32,
+    size: i32,
+    prev_up_x: u8,
+    up_x: u8,
+    same_radius: u8,
+) -> u8 {
+    u8::from(caster_sun_motion_continuous(
+        invalidate != 0,
+        baked != 0,
+        fit_valid != 0,
+        shifted != 0,
+        prev_frame,
+        frame_seq,
+        prev_size,
+        size,
+        prev_up_x != 0,
+        up_x != 0,
+        same_radius != 0,
+    ))
+}
+
+#[unsafe(no_mangle)]
+#[allow(clippy::too_many_arguments)]
+pub extern "C" fn cxrs_p18_pass_light_caster_within_sun_texel(
+    prev_x: f32,
+    prev_y: f32,
+    prev_z: f32,
+    live_x: f32,
+    live_y: f32,
+    live_z: f32,
+    radius: f32,
+    margin: f32,
+    size: i32,
+) -> u8 {
+    u8::from(caster_within_sun_texel(
+        prev_x, prev_y, prev_z, live_x, live_y, live_z, radius, margin, size,
+    ))
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn cxrs_p18_pass_light_caster_mark_vk_flushed(frame_seq: i32) {
+    caster_pass_mark_vk_flushed(frame_seq);
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn cxrs_p18_pass_light_caster_mark_vk_flush_failed() {
+    caster_pass_mark_vk_flush_failed();
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn cxrs_p18_pass_light_caster_mark_cube_static_baked(slot: i32, frame_seq: i32) {
+    caster_pass_mark_cube_static_baked(slot, frame_seq);
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn cxrs_p18_pass_light_caster_clear_cube_baked() {
+    caster_pass_clear_cube_baked();
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn cxrs_p18_pass_light_caster_cube_last_bake_frame(slot: i32) -> i32 {
+    caster_pass_cube_last_bake_frame(slot)
+}
+
+#[unsafe(no_mangle)]
+#[allow(clippy::too_many_arguments)]
+pub unsafe extern "C" fn cxrs_p18_pass_light_caster_commit_frame_stamps(
+    flushed: u8,
+    refreshed: u8,
+    sun_ok: u8,
+    cube_ok: u8,
+    has_static_events: u8,
+    stable_source: u8,
+    cur: *const CasterStagingStamp,
+) -> u8 {
+    if !const_ptr_ok(cur) {
+        return 0;
+    }
+    let stamp = unsafe { *cur };
+    caster_pass_commit_frame_stamps(
+        flushed != 0,
+        refreshed != 0,
+        sun_ok != 0,
+        cube_ok != 0,
+        has_static_events != 0,
+        stable_source != 0,
+        stamp,
+    );
+    1
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_p18_pass_light_caster_prev_sun_matches(
+    cur: *const CasterStagingStamp,
+) -> u8 {
+    if !const_ptr_ok(cur) {
+        return 0;
+    }
+    u8::from(caster_pass_prev_sun_matches(unsafe { &*cur }))
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_p18_pass_light_caster_prev_cube_matches(
+    cur: *const CasterStagingStamp,
+) -> u8 {
+    if !const_ptr_ok(cur) {
+        return 0;
+    }
+    u8::from(caster_pass_prev_cube_matches(unsafe { &*cur }))
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_p18_pass_light_caster_last_split_matches(
+    cur: *const CasterStagingStamp,
+) -> u8 {
+    if !const_ptr_ok(cur) {
+        return 0;
+    }
+    u8::from(caster_pass_last_split_matches(unsafe { &*cur }))
 }
 
 #[unsafe(no_mangle)]
@@ -2107,6 +2347,60 @@ mod tests {
             );
             assert_eq!(step.cur_id, 42);
             assert!((step.cur_w - 0.75).abs() < 1e-5);
+
+            // StaticEventPrefix FFI bounds/aliasing + round-trip.
+            let mut ev = [0i32, 1, 2, 1, 3];
+            let dyn_set = [1u8, 1, 0, 0];
+            assert_eq!(
+                cxrs_p18_pass_light_caster_static_event_prefix(
+                    ev.as_mut_ptr(),
+                    ev.len(),
+                    ev.len(),
+                    1,
+                    dyn_set.as_ptr(),
+                    dyn_set.len()
+                ),
+                3
+            );
+            assert_eq!(ev[0], 0);
+            assert_eq!(ev[3], 1);
+            assert_eq!(ev[4], 1);
+            // Out-of-range element index rejected safely.
+            let mut bad_ev = [99i32];
+            assert_eq!(
+                cxrs_p18_pass_light_caster_static_event_prefix(
+                    bad_ev.as_mut_ptr(),
+                    1,
+                    1,
+                    0,
+                    dyn_set.as_ptr(),
+                    dyn_set.len()
+                ),
+                -1
+            );
+            // Null staging stamp rejected safely.
+            assert_eq!(
+                cxrs_p18_pass_light_caster_commit_frame_stamps(1, 1, 1, 1, 1, 1, core::ptr::null()),
+                0
+            );
+            assert_eq!(
+                cxrs_p18_pass_light_caster_prev_sun_matches(core::ptr::null()),
+                0
+            );
+            assert_eq!(
+                cxrs_p18_pass_light_caster_local_cube_pages_sized(1, 0, 48, 1024),
+                4
+            );
+            assert_eq!(
+                cxrs_p18_pass_light_caster_local_cube_pages_for_heap(9, 0, 48, 1024, 4096),
+                10
+            );
+            assert_eq!(
+                cxrs_p18_pass_light_caster_within_sun_texel(
+                    0.0, 0.0, -1.0, 1e-5, 0.0, -1.0, 20.0, 60.0, 2048
+                ),
+                1
+            );
         }
     }
 }

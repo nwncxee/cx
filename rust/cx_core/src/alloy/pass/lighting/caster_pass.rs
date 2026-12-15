@@ -21,7 +21,7 @@ use super::types::{
     CASTER_CUBE_FAR_GROW_PAD, CASTER_CUBE_FAR_SHRINK, CASTER_DYN_HALF_RANKS,
     CASTER_FACE_CONE_SLOPE, CASTER_HOT_PAD_M, CASTER_HOT_PAD_TEXELS,
     CASTER_ROAM_EPSILON, CASTER_SRC_UINTS, CASTER_STATIC_HOLD_MAX, CASTER_WHY_CUBE,
-    CasterAdmitOut, CasterCombinedOut, CasterDrawCmd, CasterDynBakeInput,
+    CasterAdmitOut, CasterCombinedOut, CasterDrawCmd, CasterDynBakeInput, CasterStagingStamp,
     DYN_ACT_BAKE, DYN_ACT_HOLD_BUDGET, DYN_ACT_HOLD_CADENCE, DYN_ACT_SKIP_CLEAN,
     MOVER_REASON_APPEAR, MOVER_REASON_BONE, MOVER_REASON_DANGLY, MOVER_REASON_MATRIX,
     MOVER_REASON_NONE,
@@ -319,6 +319,319 @@ pub fn caster_local_cube_pages(used: i32, held: i32, limit: i32) -> i32 {
         p = p * 2;
     }
     if p > limit { limit } else { p }
+}
+
+/// Face-size-aware local shadow cube array sizing (`CasterPass.LocalCubePages`):
+/// - Never shrinks below `held` and always covers `used`, clamped to `limit`.
+/// - At `face_size >= 1024` (24 MiB per 6-face D32 cube), keeps small rooms (`used <= 4`)
+///   at 4 pages instead of committing 8 whole cubes.
+/// - At `face_size >= 512`, rounds the first jump past 8 (`held <= 8 && used > 8`) in steps
+///   of 4 (up to 16) or 8 (above 16), then resumes geometric growth to bound copy cost.
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
+    requires
+        0 <= used,
+        0 <= held,
+        0 <= limit && limit <= CASTER_MAX_CUBES as i32,
+        used <= limit,
+        held <= limit,
+    ensures
+        used <= r && held <= r && r <= limit,
+        used <= held ==> r == held,
+        (used == 0 && held == 0) ==> r == 0,
+        (used > held && face_size >= 1024 && used <= 4) ==> r == (if 4 < limit { 4 } else { limit }),
+))]
+pub fn caster_local_cube_pages_sized(used: i32, held: i32, limit: i32, face_size: i32) -> i32 {
+    if used <= held {
+        return held;
+    }
+    if face_size >= 1024 && used <= 4 {
+        return if 4 < limit { 4 } else { limit };
+    }
+    if face_size >= 512 && held <= 8 && used > 8 {
+        let step: i32 = if used <= 16 { 4 } else { 8 };
+        let rounded = ((used + step - 1) / step) * step;
+        return if rounded < limit { rounded } else { limit };
+    }
+    let mut pages: i32 = 8;
+    while pages < used {
+        #[cfg(verus_keep_ghost)]
+        verus_builtin_macros::verus_proof_expr!({
+            verus_builtin::invariant([
+                8 <= pages,
+                pages <= CASTER_MAX_CUBES as i32,
+                used > held,
+                used <= limit,
+                held <= limit,
+                limit <= CASTER_MAX_CUBES as i32,
+            ]);
+            verus_builtin::decreases(limit - pages);
+        });
+        if pages > limit / 2 {
+            return limit;
+        }
+        pages = pages * 2;
+    }
+    if pages > limit { limit } else { pages }
+}
+
+/// Heap-aware local shadow cube array sizing (`CasterPass.LocalCubePagesForHeap`):
+/// on small local VRAM heaps (`0 < heap_mib <= 6400`) at `face_size >= 1024`, tightens
+/// spare page rounding to steps of 2 or 4 without ever shrinking below `max(used, held)`
+/// or exceeding `caster_local_cube_pages_sized`.
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
+    requires
+        0 <= used,
+        0 <= held,
+        0 <= limit && limit <= CASTER_MAX_CUBES as i32,
+        used <= limit,
+        held <= limit,
+    ensures
+        used <= r && held <= r && r <= limit,
+        used <= held ==> r == held,
+        (used == 0 && held == 0) ==> r == 0,
+))]
+pub fn caster_local_cube_pages_for_heap(
+    used: i32,
+    held: i32,
+    limit: i32,
+    face_size: i32,
+    heap_mib: i64,
+) -> i32 {
+    let usual = caster_local_cube_pages_sized(used, held, limit, face_size);
+    if heap_mib <= 0 || heap_mib > 6400 || face_size < 1024 || used <= held {
+        return usual;
+    }
+    let step: i32 = if used <= 12 || used - held >= 8 { 2 } else { 4 };
+    let rounded = ((used + step - 1) / step) * step;
+    let clamped = if rounded < held { held } else { rounded };
+    if clamped < usual { clamped } else { usual }
+}
+
+/// Partition newly appended static-event indices (`events[first_fresh..count]`) in place so
+/// split static shadow passes ignore fresh dynamic-only arrivals while preserving all earlier
+/// events (`0..first_fresh`) and keeping every event in `0..count` visible to combined consumers.
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(end =>
+    requires
+        count <= old(events).len(),
+        first_fresh <= count,
+        forall|i: int| 0 <= i < count ==> 0 <= old(events)@[i] && (old(events)@[i] as usize) < dynamic_set.len(),
+    ensures
+        final(events).len() == old(events).len(),
+        first_fresh <= end && end <= count,
+        forall|i: int| 0 <= i < first_fresh ==> final(events)@[i] == old(events)@[i],
+        forall|i: int| count <= i < final(events).len() ==> final(events)@[i] == old(events)@[i],
+        forall|i: int| first_fresh <= i < end ==> (
+            0 <= final(events)@[i]
+            && (final(events)@[i] as usize) < dynamic_set.len()
+            && dynamic_set@[final(events)@[i] as int] == 0
+        ),
+        forall|i: int| end <= i < count ==> (
+            0 <= final(events)@[i]
+            && (final(events)@[i] as usize) < dynamic_set.len()
+            && dynamic_set@[final(events)@[i] as int] != 0
+        ),
+))]
+pub fn caster_static_event_prefix(
+    events: &mut [i32],
+    count: usize,
+    first_fresh: usize,
+    dynamic_set: &[u8],
+) -> usize {
+    let mut q: usize = first_fresh;
+    let mut end: usize = count;
+    while q < end {
+        #[cfg(verus_keep_ghost)]
+        verus_builtin_macros::verus_proof_expr!({
+            verus_builtin::invariant([
+                events.len() == old(events).len(),
+                count <= events.len(),
+                first_fresh <= q,
+                q <= end,
+                end <= count,
+                forall|i: int| 0 <= i < first_fresh ==> events@[i] == old(events)@[i],
+                forall|i: int| count <= i < events.len() ==> events@[i] == old(events)@[i],
+                forall|i: int| 0 <= i < count ==> (
+                    0 <= events@[i] && (events@[i] as usize) < dynamic_set.len()
+                ),
+                forall|i: int| first_fresh <= i < q ==> dynamic_set@[events@[i] as int] == 0,
+                forall|i: int| end <= i < count ==> dynamic_set@[events@[i] as int] != 0,
+            ]);
+            verus_builtin::decreases(end - q);
+        });
+        let live = events[q];
+        if dynamic_set[live as usize] == 0 {
+            q = q + 1;
+        } else {
+            end = end - 1;
+            let tail = events[end];
+            events[q] = tail;
+            events[end] = live;
+        }
+    }
+    end
+}
+
+/// Whether `prev` matches `cur`'s exact staging identity on the immediately preceding frame
+/// AND Vulkan's `VkFlush` actually recorded that preceding frame's queued views.
+#[inline]
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
+    ensures
+        r == (prev.valid != 0
+            && cur.valid != 0
+            && (prev.frame as int) == (cur.frame as int) - 1
+            && (vk_flushed_frame as int) == (cur.frame as int) - 1
+            && prev.live_gen == cur.live_gen
+            && prev.epoch == cur.epoch
+            && prev.collect == cur.collect
+            && prev.list_ver == cur.list_ver
+            && prev.draws == cur.draws
+            && prev.live == cur.live),
+))]
+pub const fn caster_staging_stamp_matches_prev(
+    prev: &CasterStagingStamp,
+    cur: &CasterStagingStamp,
+    vk_flushed_frame: i32,
+) -> bool {
+    let want_prev: i64 = (cur.frame as i64) - 1;
+    prev.valid != 0
+        && cur.valid != 0
+        && (prev.frame as i64) == want_prev
+        && (vk_flushed_frame as i64) == want_prev
+        && prev.live_gen == cur.live_gen
+        && prev.epoch == cur.epoch
+        && prev.collect == cur.collect
+        && prev.list_ver == cur.list_ver
+        && prev.draws == cur.draws
+        && prev.live == cur.live
+}
+
+/// Trailing-frame reuse predicate for a split static sun cascade (`CasterPass.ReuseSunTail`).
+#[inline]
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
+    ensures
+        r == (clean && !combined && !key_changed && had_mover && !has_mover),
+))]
+pub const fn caster_reuse_sun_tail(
+    clean: bool,
+    combined: bool,
+    key_changed: bool,
+    had_mover: bool,
+    has_mover: bool,
+) -> bool {
+    clean && !combined && !key_changed && had_mover && !has_mover
+}
+
+/// Trailing-frame reuse predicate for a split static cube slot (`CasterPass.ReuseCubeTail`).
+/// Requires the specific `slot` to have actually completed its static bake on `frame_seq - 1`
+/// so a slot that was held, off-screen, roaming, or faded out can never drop its mover debt.
+#[inline]
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
+    ensures
+        r == (!held_or_inactive
+            && identical_key
+            && (slot_last_bake_frame as int) == (frame_seq as int) - 1
+            && clean
+            && !combined
+            && !key_changed
+            && had_mover
+            && !has_mover),
+))]
+#[allow(clippy::too_many_arguments)]
+pub const fn caster_reuse_cube_tail(
+    clean: bool,
+    combined: bool,
+    key_changed: bool,
+    had_mover: bool,
+    has_mover: bool,
+    held_or_inactive: bool,
+    identical_key: bool,
+    slot_last_bake_frame: i32,
+    frame_seq: i32,
+) -> bool {
+    !held_or_inactive
+        && identical_key
+        && (slot_last_bake_frame as i64) == (frame_seq as i64) - 1
+        && caster_reuse_sun_tail(clean, combined, key_changed, had_mover, has_mover)
+}
+
+/// Continuity gate for holding a sun cascade's committed light direction across sub-texel solar drift.
+#[inline]
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
+    ensures
+        r == (!invalidate
+            && baked
+            && fit_valid
+            && !shifted
+            && (prev_frame as int) == (frame_seq as int) - 1
+            && prev_size == size
+            && prev_size > 0
+            && prev_up_x == up_x
+            && same_radius),
+))]
+#[allow(clippy::too_many_arguments)]
+pub const fn caster_sun_motion_continuous(
+    invalidate: bool,
+    baked: bool,
+    fit_valid: bool,
+    shifted: bool,
+    prev_frame: i32,
+    frame_seq: i32,
+    prev_size: i32,
+    size: i32,
+    prev_up_x: bool,
+    up_x: bool,
+    same_radius: bool,
+) -> bool {
+    !invalidate
+        && baked
+        && fit_valid
+        && !shifted
+        && (prev_frame as i64) == (frame_seq as i64) - 1
+        && prev_size == size
+        && prev_size > 0
+        && prev_up_x == up_x
+        && same_radius
+}
+
+/// Direction error bound against the last committed cascade projection (`CasterPass.WithinSunTexel`).
+/// Even the longest ray (`radius * 2 + margin`) may drift by at most 1/4 of a texel.
+#[inline]
+#[cfg_attr(verus_keep_ghost, verifier::external)]
+#[allow(clippy::too_many_arguments)]
+pub fn caster_within_sun_texel(
+    prev_x: f32,
+    prev_y: f32,
+    prev_z: f32,
+    live_x: f32,
+    live_y: f32,
+    live_z: f32,
+    radius: f32,
+    margin: f32,
+    size: i32,
+) -> bool {
+    if size <= 0
+        || !(radius > 0.0)
+        || !(margin >= 0.0)
+        || !radius.is_finite()
+        || !margin.is_finite()
+        || !prev_x.is_finite()
+        || !prev_y.is_finite()
+        || !prev_z.is_finite()
+        || !live_x.is_finite()
+        || !live_y.is_finite()
+        || !live_z.is_finite()
+    {
+        return false;
+    }
+    let range = radius * 2.0 + margin;
+    if !(range > 0.0) || !range.is_finite() {
+        return false;
+    }
+    let limit = radius * 0.5 / (size as f32) / range;
+    let dx = prev_x - live_x;
+    let dy = prev_y - live_y;
+    let dz = prev_z - live_z;
+    dx * dx + dy * dy + dz * dz <= limit * limit
 }
 
 /// Round-robin dynamic cube page bake selector (`CasterPass.SelectDynBakes`).
@@ -682,6 +995,7 @@ pub const fn caster_gather_cmd_bytes(cmd_count: usize) -> Option<usize> {
 /// - bits 32..33: strictly zero (spare window pinned by `KeySafe`)
 /// - bits 0..31:  `payload as u32`
 #[inline]
+#[cfg_attr(verus_keep_ghost, verifier::nonlinear)]
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(k =>
     ensures
         k >= 0,

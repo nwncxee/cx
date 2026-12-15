@@ -404,6 +404,10 @@ public sealed unsafe partial class CasterPass
         bool invalidate = _frameInvalidate;
         if (CubeNearPlane != _cubeNearSeen) { _cubeNearSeen = CubeNearPlane; invalidate = true; }   // a knob moved the near plane: every cube re-bakes
         bool scannedAll = true;
+        RustCasterStagingStamp curStamp = CurrentStagingStamp(_frameSeq);
+        bool clean = !invalidate && !_rxForce && StableSunSource() && _sMoverCount == 0
+                     && _gInc.DirtyRecN == 0 && !_gInc.DirtyOverflow && _gInc.MaskMoveN == 0
+                     && RustHost.P18PassLightCasterPrevCubeMatches(in curStamp);
         // #305: the split runs only when its pool exists -- shadow.dyncount 0 or a refused allocation is the
         // combined bake everywhere, exactly as /shadow split 0 spells it.
         bool split = _split && _cubeDynPages > 0;
@@ -443,7 +447,7 @@ public sealed unsafe partial class CasterPass
             Vector3 pos = FrameInputs.LocalLightPos[li];
             float far = FrameInputs.LocalLightRange[li];
             IntPtr id = FrameInputs.LocalLightId[li];
-            if (!(far > CubeNearPlane)) { _cubeBaked[slot] = false; continue; }   // no reach, nothing worth sampling
+            if (!(far > CubeNearPlane)) { _cubeBaked[slot] = false; RustHost.P18PassLightCasterMarkCubeStaticBaked(slot, -1); continue; }   // no reach, nothing worth sampling
 
             // #241 term 1+2: the light itself. Position, reach and identity are the three things the recorded
             // faces are a function of; sub-mm wobble and mild flicker shrink stay on the published key so an
@@ -524,7 +528,7 @@ public sealed unsafe partial class CasterPass
             // whatever the verdict, because _cubeHadMover has to be current for the frame the mover leaves.
             bool hasMover = false, outside = !combined;
             int[] evtIdx = combined ? _moverIdx : _sMoverIdx;
-            int evtN = combined ? _moverCount : _sMoverCount;
+            int evtN = combined ? _moverCount : SplitEventCount;
             for (int q = 0; q < evtN && !hasMover; q++)
             {
                 int m = evtIdx[q];
@@ -542,7 +546,13 @@ public sealed unsafe partial class CasterPass
                 hasMover = dd <= mr * mr;
                 outside &= dd > mr * mr;
             }
-            bool stale = ViewStale(invalidate, slotChanged, _cubeHadMover[slot], hasMover);
+            bool reuse = RustHost.P18PassLightCasterReuseCubeTail(
+                clean, combined, slotChanged, _cubeHadMover[slot], hasMover,
+                _cubeHeldRun[slot] != 0 || off || roam || _cubeRoam[slot],
+                _cubeBaked[slot] && _cubeKeyPos[slot] == pos && _cubeKeyFar[slot] == bakeFar,
+                RustHost.P18PassLightCasterCubeLastBakeFrame(slot), _frameSeq);
+            if (reuse) _streamMask.CubeReuse++;
+            bool stale = ViewStale(invalidate, slotChanged, _cubeHadMover[slot] && !reuse, hasMover);
             _cubeHadMover[slot] = hasMover;
 
             // Off-screen: skip every bake for this light, static and dynamic. The mover scan above still
@@ -551,7 +561,7 @@ public sealed unsafe partial class CasterPass
             // republishes it; one that does not stays at the INACTIVE wipe.
             if (off)
             {
-                if (stale) _cubeBaked[slot] = false;
+                if (stale) { _cubeBaked[slot] = false; RustHost.P18PassLightCasterMarkCubeStaticBaked(slot, -1); }
                 if (_cubeBaked[slot])
                 {
                     CubeLight[slot] = Published(slot);
@@ -569,6 +579,7 @@ public sealed unsafe partial class CasterPass
                 for (int f = 0; f < CubeFaces && !_cubeRoam[slot] && cleared; f++)
                     cleared = ClearLayer(CasterMap.Cubes, slot * CubeFaces + f);
                 _cubeBaked[slot] = false;
+                RustHost.P18PassLightCasterMarkCubeStaticBaked(slot, -1);
                 if (!cleared) { scannedAll = false; break; }   // _cubeRoam stays false: the clear is retried
                 _cubeRoam[slot] = true;
                 CubeLight[slot] = new CubeCaster(pos, far);
@@ -614,7 +625,8 @@ public sealed unsafe partial class CasterPass
                 // The ring is behind; the lights after this one would stall too. Leaving the scan INCOMPLETE
                 // is load-bearing: the slots past this point never ran their mover test, so this frame's
                 // evidence must not be consumed on their behalf.
-                if (!whole) { scannedAll = false; break; }
+                if (!whole) { RustHost.P18PassLightCasterMarkCubeStaticBaked(slot, -1); scannedAll = false; break; }
+                RustHost.P18PassLightCasterMarkCubeStaticBaked(slot, combined ? -1 : _frameSeq);
                 _cubeKeyId[slot] = id; _cubeKeyFar[slot] = bakeFar;
                 _cubeKeyPos[slot] = pos;
                 frameCreatures += lightCreatures;

@@ -407,6 +407,23 @@ pub struct CasterCombinedOut {
     pub _pad1: u8,
 }
 
+/// Snapshot of caster staging identity for trailing-frame static map reuse (`CasterPass`).
+#[repr(C)]
+#[derive(Copy, Clone, Debug, Default, Eq, PartialEq)]
+pub struct CasterStagingStamp {
+    pub frame: i32,
+    pub live_gen: i32,
+    pub epoch: i32,
+    pub collect: i32,
+    pub list_ver: i32,
+    pub draws: i32,
+    pub live: i32,
+    pub valid: u8,
+    pub _pad0: u8,
+    pub _pad1: u8,
+    pub _pad2: u8,
+}
+
 /// Snapshot of `CasterPassRustService` telemetry and freshness stamps.
 #[repr(C)]
 #[derive(Copy, Clone, Debug, Default, Eq, PartialEq)]
@@ -598,6 +615,9 @@ verus! {
 
     #[verifier::external_type_specification]
     pub struct ExCasterCombinedOut(CasterCombinedOut);
+
+    #[verifier::external_type_specification]
+    pub struct ExCasterStagingStamp(CasterStagingStamp);
 
     #[verifier::external_type_specification]
     pub struct ExLmHoldEvalOut(LmHoldEvalOut);

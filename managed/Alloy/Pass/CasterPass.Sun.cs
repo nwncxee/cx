@@ -142,20 +142,52 @@ public sealed unsafe partial class CasterPass
     /// this per cascade would drop a wall 40u up-sun out of the only cascade the player's feet ever ask.</summary>
     private static float FitMargin() => _maxDist;
 
+    /// <summary>A completed static refresh can satisfy its own trailing frame only on
+    /// the identical, uninterrupted staging after Vulkan's <see cref="VkFlush"/> ran.</summary>
+    private static RustCasterStagingStamp CurrentStagingStamp(int frame) => new()
+    {
+        Frame = frame,
+        LiveGen = _liveGen,
+        Epoch = _liveEpoch,
+        Collect = _collectSeq,
+        ListVer = _listVer,
+        Draws = _gN,
+        Live = _liveCount,
+        Valid = 1,
+    };
+
+    private static bool StableSunSource()
+        => _gStaged && !_frameInvalidate && _ghostCount == 0 && _vk.PendingContent.Count == 0
+           && _gCollectSeq == _collectSeq && _gListVer == _listVer && !_gInc.MaskMoveOverflow;
+
+    private struct SunMotion
+    {
+        public Vector3 Dir;
+        public float Radius;
+        public int Frame, Size;
+        public bool UpX;
+    }
+
     /// <summary>The sun cascades: one concentric fit per layer around the shadow focus, every one of them
     /// baked from the live fit every frame. Cascades are rendered innermost first so a fence stall costs the
     /// FAR ones, whose absence is a missing distant shadow rather than a missing one at the player's feet.</summary>
     private static void SunPass(Vector3 focus)
     {
-        Vector3 dir = Vector3.Normalize(FrameInputs.SunDir);
+        Vector3 liveDir = Vector3.Normalize(FrameInputs.SunDir);
         SunFocusLive = focus;
         int done = 0, latched = 0;
         bool invalidate = _frameInvalidate;
         _sunRan = true; _sunScanned = true;
+        RustCasterStagingStamp curStamp = CurrentStagingStamp(_frameSeq);
+        bool clean = StableSunSource() && _gInc.DirtyRecN == 0 && !_gInc.DirtyOverflow
+                     && _gInc.MaskMoveN == 0 && RustHost.P18PassLightCasterPrevSunMatches(in curStamp);
         // #306: the split runs only when its array exists -- shadow.sundyn 0 or a refused allocation is the
         // combined bake everywhere, exactly as /shadow split 0 spells it.
         // On Vulkan the array is the bake's own, made at the first view that names it, so the dial alone decides.
         bool split = _split && _sunSplitCfg;
+        bool sameList = split && _ghostCount != 0 && _gStaged && !invalidate && !_gInc.DirtyOverflow
+                        && !_gInc.MaskMoveOverflow && _vk.PendingContent.Count == 0
+                        && RustHost.P18PassLightCasterLastSplitMatches(in curStamp);
         // The degrade window ticks once per sun frame. A layer whose static half re-baked on >= 90% of the
         // window's frames is paying two bakes where one combined bake would do; it degrades to today's
         // behaviour until the rate drops back under half (walking stops), and the period line says so.
@@ -166,7 +198,7 @@ public sealed unsafe partial class CasterPass
             Array.Clear(_sunWinBaked);
             _sunWinFrames = 0;
         }
-        bool upX = ShadowMath.LatchUpX(ref _sunUpX, dir);
+        bool upX = ShadowMath.LatchUpX(ref _sunUpX, liveDir);
         for (int i = 0; i < _cascades; i++)
         {
             SunDynMask[i] = 0f;
@@ -179,6 +211,7 @@ public sealed unsafe partial class CasterPass
             // coordination -- the player's own shadow stays in cascade 0 as long as the drift stays well
             // inside the acceptance border, which the slack guarantees by an order of magnitude.
             Vector3 c = new Vector3(_sunFitC[i * 3], _sunFitC[i * 3 + 1], _sunFitC[i * 3 + 2]);
+            Vector3 oldCenter = c;
             // Inner cascades are contained in the next one up, so their drift only shifts which RESOLUTION
             // answers -- but past the outermost there is no shadow at all (the receiver returns lit), so a
             // trailing outermost fit opens an unshadowed band ahead of a walking player. It latches on a
@@ -189,7 +222,17 @@ public sealed unsafe partial class CasterPass
             { c = focus; latched++; FrameZones.Count(FrameZones.Ev.SunLatch); }
             // depth range only across the fit sphere: the upstream margin is the CULL's (RenderView, InFit), and
             // DEPTH_CLAMP pancakes what stands in it onto the near plane
-            Matrix4x4 vp = ShadowMath.DirectionalLightViewProj(dir, c, radius, 0f, _mapSize, upX);
+            ref SunMotion motion = ref _streamMask.Sun[i];
+            bool shifted = _sunFitValid[i] && c != oldCenter;
+            bool continuous = RustHost.P18PassLightCasterSunMotionContinuous(
+                invalidate, _sunBaked[i], _sunFitValid[i], shifted,
+                motion.Frame, _frameSeq, motion.Size, _mapSize, motion.UpX, upX, motion.Radius == radius);
+            Vector3 dir = liveDir;
+            if (continuous && liveDir != motion.Dir
+                && RustHost.P18PassLightCasterWithinSunTexel(motion.Dir, liveDir, radius, margin, _mapSize))
+                dir = motion.Dir;
+            bool heldDir = continuous && dir == motion.Dir;
+            Matrix4x4 vp = heldDir ? _sunKeyVp[i] : ShadowMath.DirectionalLightViewProj(dir, c, radius, 0f, _mapSize, upX);
             bool combined = !split || _sunCombined[i];
             // #282 terms 1+2: the fit itself, as ONE compare on the snapped matrix for both modes. The
             // matrix is a pure function of (dir, latched centre, radius, margin, map size), so it covers
@@ -206,16 +249,25 @@ public sealed unsafe partial class CasterPass
             // static one -- only STATIC-SET EVENTS (appearances, membership flips) and ghosts invalidate it.
             bool ghost = false;
             for (int q = 0; q < _ghostCount && !ghost; q++)
-                ghost = InFit(_ghostCx[q] - c.X, _ghostCy[q] - c.Y, _ghostCz[q] - c.Z,
-                              _ghostR[q], dir, radius, radius + margin);
-            bool staticEvt = ghost || AnyInFit(_sMoverIdx, _sMoverCount, c, dir, radius, margin);
+            {
+                if (!InFit(_ghostCx[q] - c.X, _ghostCy[q] - c.Y, _ghostCz[q] - c.Z,
+                           _ghostR[q], dir, radius, radius + margin)) continue;
+                if (sameList && !combined && !keyChanged && _streamMask.DynamicGhost[q]) continue;
+                ghost = true;
+            }
+            int staticN = combined ? _sMoverCount : SplitEventCount;
+            bool staticEvt = ghost || AnyInFit(_sMoverIdx, staticN, c, dir, radius, margin);
             bool hasMover = combined ? ghost || AnyInFit(_moverIdx, _moverCount, c, dir, radius, margin) : staticEvt;
-            bool stale = ViewStale(invalidate, keyChanged, _sunHadMover[i], hasMover);
+            bool reuse = RustHost.P18PassLightCasterReuseSunTail(clean, combined, keyChanged, _sunHadMover[i], hasMover);
+            if (reuse) _streamMask.SunReuse++;
+            bool stale = ViewStale(invalidate, keyChanged, _sunHadMover[i] && !reuse, hasMover);
             _sunHadMover[i] = hasMover;
             if (!stale)
             {   // The layer still describes this world. Nothing to republish: the key is unchanged, so the
                 // matrix and the two ranges below are recomputed bit-identical to the ones already published.
                 _sunSkippedViews++;
+                if (staticN < _sMoverCount && AnyInFit(_sMoverIdx, _sMoverCount, c, dir, radius, margin, staticN))
+                    _streamMask.SunHits++;
                 done++;
             }
             else
@@ -278,8 +330,13 @@ public sealed unsafe partial class CasterPass
                     else _sunDynValid[i] = false;
                 }
             }
+            motion.Dir = dir;
+            motion.UpX = upX;
+            motion.Radius = radius;
+            motion.Size = _mapSize;
+            motion.Frame = _frameSeq;
         }
-        TraceFit(focus, dir, latched);
+        TraceFit(focus, liveDir, latched);
         // CascadeCount is the ONLY thing bounding the receiver's read: a stall at cascade i leaves layers
         // >= i holding last frame's depth and CascadeVp[>= i] holding last frame's matrix, and the
         // receiver's loop simply never reaches them. Same invariant covers the uniform upload, which
