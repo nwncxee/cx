@@ -9,6 +9,7 @@ use alloc::string::String;
 use core::ffi::c_void;
 use core::sync::atomic::{AtomicBool, AtomicI32, AtomicPtr, Ordering};
 
+use cx_core::camera::drive::should_suppress_engine_chase;
 use cx_core::camera::solve::{
     AIM_GAIN, AIM_RATE, EASE_GAIN, GATE_ACTIVE, GATE_COUNT, GATE_NAMES, GATE_NO_MODULE,
     GATE_NOT_WORLD_CAMERA, GATE_OFF, HOLD_CENTERED, HOLD_COMBAT, HOLD_DEAD_ZONE, HOLD_GRACE,
@@ -86,7 +87,7 @@ pub struct ModeKnobs {
 }
 
 macro_rules! mode_knobs {
-    ($prefix:literal, $move_def:expr, $face_def:expr, $zoom_smooth:expr) => {
+    ($prefix:literal) => {
         ModeKnobs {
             enabled: KnobRef::new(concat!($prefix, ".enabled").as_bytes()),
             pin_yaw: KnobRef::new(concat!($prefix, ".pinyaw").as_bytes()),
@@ -131,9 +132,9 @@ macro_rules! mode_knobs {
 }
 
 static MODES: [ModeKnobs; MODE_COUNT] = [
-    mode_knobs!("chase", true, false, 0.08),
-    mode_knobs!("topdown", false, false, 0.08),
-    mode_knobs!("driving", true, true, 0.08),
+    mode_knobs!("chase"),
+    mode_knobs!("topdown"),
+    mode_knobs!("driving"),
 ];
 
 static TAB_TILT_KNOB: KnobRef = KnobRef::new(b"tabtarget.tilt");
@@ -742,26 +743,28 @@ fn recenter(self_ptr: isize, dt: f32) {
     if aim.is_none() {
         STATE.lock().aim_base = f32::NAN;
     }
-    let recenter_on = mk.recenter.bool_or(false);
-    if aim.is_none() && !recenter_on {
-        let mut s = STATE.lock();
-        s.hold = HOLD_OFF;
-        s.pursuing = false;
-        return;
-    }
-    let mod_ptr = module();
-    if mod_ptr != 0 {
-        let mod_view = CNWCModule::new(mod_ptr);
-        unsafe {
-            mod_view.set_chase_suppressed(1);
-            mod_view.set_chase_was_idle(0);
-        }
-    }
     let turn_axis = crate::services::camera::drive::turn_axis();
     if turn_axis != 0 {
         let key_turn = mk.key_turn.f32_or(180.0);
         let cur = unsafe { b.yaw_vel() };
         unsafe { b.set_yaw_vel(cur + turn_axis as f32 * key_turn) };
+    }
+    let recenter_on = mk.recenter.bool_or(false);
+    if should_suppress_engine_chase(aim.is_some(), recenter_on, turn_axis) {
+        let mod_ptr = module();
+        if mod_ptr != 0 {
+            let mod_view = CNWCModule::new(mod_ptr);
+            unsafe {
+                mod_view.set_chase_suppressed(1);
+                mod_view.set_chase_was_idle(0);
+            }
+        }
+    }
+    if aim.is_none() && !recenter_on {
+        let mut s = STATE.lock();
+        s.hold = HOLD_OFF;
+        s.pursuing = false;
+        return;
     }
     let orbiting = unsafe { b.yaw_vel() != 0.0 || b.yaw_impulse() != 0.0 };
     if let Some([ax, ay, az]) = aim {

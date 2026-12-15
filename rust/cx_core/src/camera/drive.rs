@@ -167,9 +167,47 @@ pub const fn resolve_face_mode(
     !(strafe || turn)
 }
 
+/// True when CX owns camera yaw for this frame and must suppress the engine's built-in
+/// chase/driving recenter (tab-target aim pursuit, auto-recenter, or active keyboard turning
+/// under `face = true`).
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
+    ensures
+        r <==> (has_aim || recenter_on || turn_axis != 0),
+))]
+pub const fn should_suppress_engine_chase(
+    has_aim: bool,
+    recenter_on: bool,
+    turn_axis: i32,
+) -> bool {
+    has_aim || recenter_on || turn_axis != 0
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn face_mode_turns_on_ad_and_strafes_on_qe() {
+        // With face = true (Chase & Driving defaults): A/D turn (turn_axis), Q/E strafe (s).
+        assert_eq!(key_axes(true, 0, 0, 1, 0, 0, 0, 0), (0, 0, 1));
+        assert_eq!(key_axes(true, 0, 0, 0, 1, 0, 0, 0), (0, 0, -1));
+        assert_eq!(key_axes(true, 0, 0, 0, 0, 1, 0, 0), (0, -1, 0));
+        assert_eq!(key_axes(true, 0, 0, 0, 0, 0, 1, 0), (0, 1, 0));
+        assert_eq!(key_axes(true, 1, 0, 1, 0, 0, 0, 0), (1, 0, 1));
+
+        // With face = false: A/D merge into sideways run (s) with no turn_axis.
+        assert_eq!(key_axes(false, 0, 0, 1, 0, 0, 0, 0), (0, -1, 0));
+        assert_eq!(key_axes(false, 0, 0, 0, 1, 0, 0, 0), (0, 1, 0));
+    }
+
+    #[test]
+    fn suppress_engine_chase_honors_keyboard_turn_with_recenter_off() {
+        assert!(!should_suppress_engine_chase(false, false, 0));
+        assert!(should_suppress_engine_chase(false, false, 1));
+        assert!(should_suppress_engine_chase(false, false, -1));
+        assert!(should_suppress_engine_chase(true, false, 0));
+        assert!(should_suppress_engine_chase(false, true, 0));
+    }
 
     #[test]
     fn camera_drive_maths_and_slots_match_selfcheck() {
