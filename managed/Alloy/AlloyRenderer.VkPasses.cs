@@ -129,6 +129,14 @@ public sealed unsafe partial class AlloyRenderer
         s.GbufWritten = gbuf;
         s.G3Written = wantG3;
         s.MoverDebt = gbuf && VkMoverDebtActive();
+        // Dedicated deferred sun pass on dry/rain outdoor frames; snow frames keep sun inline in LitDeferred
+        // so snow scatter/sparkle and SnowSurfaceSelfCheck stay bit-exact.
+        bool sunDeferred = gbuf && !_capturing && viz == 0 && CasterPass.CascadesFresh && CasterPass.CascadeCount > 0
+                        && Weather.SnowShown <= 0f
+                        && !(Weather.Enabled.V && Weather.CurrentKind == Weather.Kind.Snow && Weather.Density > 0f)
+                        && Weather.Viz.V == 0
+                        && VkDefSunReady(vk, cl, s, log);
+        _vkdef.SunActive = sunDeferred;
 
         VkIdBegin(vk, w, h, log);
         cl.BeginLabel("prepass"u8);
@@ -199,7 +207,7 @@ public sealed unsafe partial class AlloyRenderer
             n = wantG3 ? ColourTargets : ColourTargets - 1;
             // The rig was staged before the prepass. UploadedLights covers live and baked tile-volume lights.
             // Keep the pipeline and the independent HDR, depth, SSR and standing-water attachments unchanged.
-            bool keep = _capturing || viz != 0 || NeedsSurfaceRecords(AlloyLights.UploadedLights, s.MoverDebt, Weather.Film, AlloyLights.Volume.Baked > 0);
+            bool keep = _capturing || viz != 0 || NeedsSurfaceRecords(AlloyLights.UploadedLights, s.MoverDebt, Weather.Film, AlloyLights.Volume.Baked > 0, sunDeferred);
             StoreOp store = keep ? StoreOp.Store : StoreOp.DontCare;
             colors[GbufFirst] = new ColorAttachment(s.G0, 0, 0, keep ? LoadOp.Clear : LoadOp.DontCare, store, default);
             colors[GbufFirst + 1] = new ColorAttachment(s.G1, 0, 0, LoadOp.DontCare, store, default);
@@ -277,7 +285,7 @@ public sealed unsafe partial class AlloyRenderer
         var fwd = new VkRange(false, true, false, washes, VkTargets.Forward, false, VkDecalSkip);
         // the layer's readers are done with the blended range: additive takes it as GL does after DecalLayer.End
         VkRange add = fwd with { DepthMask = false, Decal = DecalLayer.ModeNone };
-        bool disp = false;
+        bool disp = false, hdrDisplayed = false, needForwardPass = true;
         bool wantDisp = !_capturing && viz == 0 && _gOpaqueEnd < _gBlendEnd && VkHdrSpaceReady(vk, log);
         if (oit)
         {
@@ -294,19 +302,37 @@ public sealed unsafe partial class AlloyRenderer
             b.Prog = null;
             if (!ok) return false;
             bool oitDrew = s.Drawn > oitBefore;
-            cl.BeginLabel("oit accum"u8);
-            VkOitFlush(cl, side, s, arena0);
-            cl.EndLabel();
-            disp = oitDisp && (oitDrew || s.OitOut > 0);
-            if (disp)
+            bool fusedCompute = oitDrew && s.OitOut == 0 && OitPass.Viz == 0 && VkOitComputeReady(vk, log);
+            if (oitDrew || OitPass.Viz != 0)
             {
-                cl.BeginLabel("hdr to display"u8);
-                VkHdrSpaceDispatch(cl, s.HdrSpace, s.HdrSpaceGroup, s.Hdr, w, h, toDisplay: true);
+                cl.BeginLabel("oit accum"u8);
+                VkOitFlush(cl, side, s, arena0);
                 cl.EndLabel();
+                if (fusedCompute)
+                {
+                    cl.BeginLabel("oit resolve"u8);
+                    if (!VkOitResolveCompute(cl, side, s, w, h, oitDisp, log)) return false;
+                    cl.EndLabel();
+                }
+                else
+                {
+                    disp = oitDisp && (oitDrew || s.OitOut > 0);
+                    if (disp)
+                    {
+                        cl.BeginLabel("hdr to display"u8);
+                        VkHdrSpaceDispatch(cl, s.HdrSpace, s.HdrSpaceGroup, s.Hdr, w, h, toDisplay: true);
+                        cl.EndLabel();
+                        hdrDisplayed = true;
+                    }
+                    cl.BeginLabel("oit resolve"u8);
+                    if (!VkOitResolve(cl, side, s, w, h, log)) return false;
+                    cl.EndLabel();
+                }
             }
-            cl.BeginLabel("oit resolve"u8);
-            if (!VkOitResolve(cl, side, s, w, h, log)) return false;
-            cl.EndLabel();
+            else
+            {
+                disp = oitDisp && s.OitOut > 0;
+            }
             side.Reset();
             arena0 = s.ArenaUsed;
             b = new VkBound { Fmt = -1, Tex = -1 };
@@ -322,7 +348,8 @@ public sealed unsafe partial class AlloyRenderer
                 s.DisplayBlend = false;
                 b.Prog = null;
             }
-            VkBlendDepth(side, ref b, vp, viewport, near, far, indirect);
+            bool blendDepthDrew = VkBlendDepth(side, ref b, vp, viewport, near, far, indirect);
+            needForwardPass = s.OitOut > 0 || blendDepthDrew || _capturing;
         }
         else
         {
@@ -343,15 +370,18 @@ public sealed unsafe partial class AlloyRenderer
         if (!ok) return false;
         colors[0] = new ColorAttachment(s.Hdr, 0, 0, LoadOp.Load, StoreOp.Store, default);
         var forward = new RenderPassDesc(colors[..1], new DepthAttachment(s.Depth, 0, 0, LoadOp.Load, StoreOp.Store, WorldDepth.Clear));
-        if (disp && !oit)
+        if (disp && !hdrDisplayed)
         {
             cl.BeginLabel("hdr to display"u8);
             VkHdrSpaceDispatch(cl, s.HdrSpace, s.HdrSpaceGroup, s.Hdr, w, h, toDisplay: true);
             cl.EndLabel();
         }
-        cl.BeginLabel("hosted and depth"u8);
-        VkFlushPass(cl, side, arena0, in forward);
-        cl.EndLabel();
+        if (needForwardPass)
+        {
+            cl.BeginLabel("hosted and depth"u8);
+            VkFlushPass(cl, side, arena0, in forward);
+            cl.EndLabel();
+        }
         if (disp)
         {
             cl.BeginLabel("hdr to linear"u8);
@@ -1063,7 +1093,9 @@ public sealed unsafe partial class AlloyRenderer
                 && Issue.SkipPlainBlendedFallback(content, altersAlpha, ContentPrograms.MayMove(feat), split && r.SplitRan))
                 continue;
             VkProg p = contentProg
-                       ?? s.Progs[(int)VkPlainProgram(lit, deferred, r.Targets == VkTargets.Glow, blend && !_capturing)]!;
+                       ?? (deferred && _vkdef.SunActive && r.Targets != VkTargets.Glow && _vkdef.SunGbuf != null
+                           ? _vkdef.SunGbuf
+                           : s.Progs[(int)VkPlainProgram(lit, deferred, r.Targets == VkTargets.Glow, blend && !_capturing)]!);
             bool equal = r.MatchDepth && _gPrepassed[g] && !(ShaderFeatures.OutOfPrepass(feat) && contentProg == null);
             bool wash = WashPulls(_gWash[g]) && !equal;
             CompareOp func = equal ? CompareOp.Equal : split && r.SplitRan && !r.Interior ? WorldDepth.Nearer : WorldDepth.NearerOrEqual;

@@ -37,8 +37,8 @@ public sealed unsafe partial class AlloyRenderer
         var check = new Checker(log, "AlloyRenderer.VkDeferredSelfCheck");
         check.Expect(!NeedsSurfaceRecords(0, false, false, false) && NeedsSurfaceRecords(1, false, false, false)
             && NeedsSurfaceRecords(0, true, false, false) && NeedsSurfaceRecords(0, false, true, false)
-            && NeedsSurfaceRecords(0, false, false, true),
-            "only a frame with no light, film, debt or tile volume can discard the three surface records");
+            && NeedsSurfaceRecords(0, false, false, true) && NeedsSurfaceRecords(0, false, false, false, true),
+            "only a frame with no light, film, debt, tile volume or deferred sun can discard the three surface records");
         for (int mask = 0; mask < 64; mask++)
         {
             bool reader = NeedsDecalRecord((mask & 1) != 0, (mask & 2) != 0, (mask & 4) != 0, (mask & 8) != 0);
@@ -52,10 +52,14 @@ public sealed unsafe partial class AlloyRenderer
         foreach (string leaf in VulkanToolchain.Libraries) staged &= VulkanToolchain.Load(leaf);
         if (!staged) { check.Skip("the staged shaderc did not load"); return; }
 
-        string def = ShaderStages.Source(DeferredLights.ShdCs), sh = ShaderStages.Source(DeferredShadows.ShdCs);
+        string def = ShaderStages.Source(DeferredLights.ShdCs), sh = ShaderStages.Source(DeferredShadows.ShdCs),
+               sun = ShaderStages.Source(ShdDefSunCs);
         check.Expect(def.Contains("layout(rgba16f, binding = 0) uniform image2D uHdr;")
                   && def.Contains("layout(rgba32ui, binding = 1) uniform writeonly uimage2D uLightRec;"),
             "the walk stores into an rgba16f scene colour and an rgba32ui light record, the formats the pass allocates");
+        check.Expect(sun.Contains("layout(rgba16f, binding = 0) uniform image2D uHdr;")
+                  && sun.Contains("cxFragNormal = (g.flags & CX_GB_NORMALMAP) != 0u;"),
+            "the deferred sun pass stores into rgba16f uHdr and honours the G-buffer normal-map flag");
         check.Expect(sh.Contains("layout(rgba8, binding = 0) uniform writeonly image2D uOutVis;")
                   && sh.Contains("layout(rg32ui, binding = 1) uniform writeonly uimage2D uOutKey;"),
             "the record writer stores into an rgba8 visibility lane and an rg32ui key, the formats the pass allocates");
@@ -69,6 +73,7 @@ public sealed unsafe partial class AlloyRenderer
 
         foreach ((string Ref, string? Define, string Label) s in (ReadOnlySpan<(string, string?, string)>)
                  [(DeferredLights.ShdCs, null, "deferred walk"), (DeferredLights.ShdCs, "CX_FILM_PASS 1", "deferred film"),
+                  (ShdDefSunCs, null, "deferred sun"),
                   (DeferredShadows.ShdCs, null, "deferred shadow record"),
                   (MoverDebt.ShdCs, null, "mover debt"), (MoverDebt.ApplyCs, null, "mover debt apply"),
                   (AirScene.ShdCs, VkAirDiv, "air dust")])
@@ -92,6 +97,14 @@ public sealed unsafe partial class AlloyRenderer
             var block = VkSpirv.Block(spirv, 0, VulkanToolchain.UniformBase + VkGlsl.LooseBinding, names);
             check.Expect(block is { } b && b.Members.Count == names.Count,
                 $"{s.Label}'s compiled loose block carries every one of the {names.Count} members the translator gathered");
+            if (s.Ref == ShdDefSunCs)
+            {
+                foreach (string term in (ReadOnlySpan<string>)["uMaterial", "uSunMedia"])
+                    check.Expect(names.Contains(term), $"{s.Label}'s loose block carries {term}, which the per-frame fill writes");
+                check.Expect(t.Opaques.Exists(o => o.Set == 0 && o.Kind == VkBindKind.UniformBlock && o.Binding == UboSlots.Deferred),
+                    $"{s.Label} reads the CxDeferred block the pass stages");
+                continue;
+            }
             foreach (string term in (ReadOnlySpan<string>)["uLocalCubes", "uMaterial", "uLightOcc", "uLmMovers"])
                 check.Expect(names.Contains(term), $"{s.Label}'s loose block carries {term}, which the per-frame fill writes");
             if (s.Ref == DeferredShadows.ShdCs)

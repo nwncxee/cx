@@ -96,22 +96,22 @@ uint CxShRank(vec3 worldPos, vec3 N, float viewDepth, float baked, float conePad
     return CxShFinish(kf, k5, kN, cand, ks, kw, rDrop);
 }
 
-/// The kept lanes' visibilities: lane 0 keeps full PCSS (blocker search up to 18u + 4-tap fast disc),
-/// lane 1 keeps the 4-tap soft PCF disc without blocker search, and weaker lanes 2..3 drop to a single
-/// hard PCF tap (soft = false). The budget's dissolve is folded in. <paramref name="rot"/> is the disc's rotation in turns.
+/// The kept lanes' visibilities: lane 0 keeps full PCSS (blocker search up to 10u & <=25m view depth + 4-tap fast disc),
+/// and weaker lanes 1..3 use a single hardware 2x2 PCF tap (soft = false). The budget's dissolve is folded in.
+/// <paramref name="rot"/> is the disc's rotation in turns.
 vec4 CxShTapRecord(ivec4 ks, vec4 kn, vec4 kw, float rDrop, vec3 worldPos, vec3 N, float onMover, float viewDepth,
                    float rot)
 {
     // a lane the dissolve has already taken to nothing is not filtered at all
     bool search0 = false;
-    if (ks.x >= 0 && kw.x > 0.0)
+    if (ks.x >= 0 && kw.x > 0.0 && viewDepth <= 25.0)
     {
         vec3 d0 = worldPos - uLocalLight[ks.x].xyz;
-        search0 = dot(d0, d0) <= 144.0;   // 12u^2: beyond ~12u contact hardening is invisible; skip blocker search
+        search0 = dot(d0, d0) <= 100.0;   // 10u^2 and <=25m view depth: beyond this contact hardening is invisible; skip blocker search
     }
     vec4 vis;
     vis.x = ks.x < 0 || kw.x <= 0.0 ? 1.0 : CxLocalShadowFast(ks.x, worldPos, N, kn.x, onMover, viewDepth, rot, search0, CX_LOCAL_FAST_TAPS);
-    vis.y = ks.y < 0 || kw.y <= 0.0 ? 1.0 : CxLocalShadowFast(ks.y, worldPos, N, kn.y, onMover, viewDepth, rot, false, 2);
+    vis.y = ks.y < 0 || kw.y <= 0.0 ? 1.0 : CxLocalShadowQ(ks.y, worldPos, N, kn.y, onMover, viewDepth, false);
     vis.z = ks.z < 0 || kw.z <= 0.0 ? 1.0 : CxLocalShadowQ(ks.z, worldPos, N, kn.z, onMover, viewDepth, false);
     vis.w = ks.w < 0 || kw.w <= 0.0 ? 1.0 : CxLocalShadowQ(ks.w, worldPos, N, kn.w, onMover, viewDepth, false);
     // the dissolve, folded into the record itself: skipped outright when nothing was dropped, so a frame with no

@@ -1,5 +1,6 @@
 #include "cx_pass.glsl"
 uniform sampler2DArrayShadow uSunShadow;
+#ifndef CX_DEFERRED_SUN
 
 // #306: the sun's DYNAMIC half -- movers only, re-baked every frame with the SAME per-cascade fit
 // matrix as the static layer, composed by min(): the cube pool's own rule (#305), so the receiver
@@ -106,6 +107,7 @@ float CxSunTaps(int i, vec3 ndc, float slope, vec2 texel)
     else if (cxSunState == 2)
     {
         if (texture(uSunShadow, vec4(uv, layer, ref)) <= 0.0) return 0.0;
+        if (uSunDyn[i] > 0.5 && texture(uSunDynShadow, vec4(uv, layer, ref)) <= 0.0) return 0.0;
     }
 #endif
     vec2 o = texel * 0.5;
@@ -279,6 +281,7 @@ float CxSunShadow(vec3 worldPos, vec3 N, float ndl, float ndlRaw)
 #endif
         float rs = CxSunRadius(i, ndc, slope, texel);
         float v = CxSunFilter(i, ndc, worldPos, slope, texel, rs);
+#ifndef CX_BLENDED_LIT
         // The handoff gradient: fade toward the next cascade's answer over a world-space band tied
         // to the live focus, so the 4x resolution/bias jump never draws a line and never jumps.
         float R = uSunRadius[i];
@@ -300,7 +303,10 @@ float CxSunShadow(vec3 worldPos, vec3 N, float ndl, float ndlRaw)
                 v = mix(v, CxSunFilter(i + 1, n2, worldPos, slope, texel, CxSunCarry(i, rs)), f);
             }
         }
+#endif
         return v;
     }
     return 1.0;   // past the outermost cascade: no shadow information, and lit is the safe answer
 }
+#endif
+

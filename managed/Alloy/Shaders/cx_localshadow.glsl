@@ -131,6 +131,13 @@ float CxPenumbra(samplerCubeArray raw, float layer, vec3 d, vec3 u1, vec3 v1,
         }
         float mk = CxCubeDist(texture(raw, vec4(dt, layer)).r, near, far);
         if (mk < mt) { sum += mk; n += 1.0; }
+        // Two-stage blocker search: after the first 4 Vogel taps, interior lit (mc >= m, 0 blockers)
+        // and interior umbra (mc < m, all 4 blockers) exit immediately; only penumbra edges run 4..ns-1.
+        if (k == 3 && ns > 4 && uLocalSoftWorld <= 0.0)
+        {
+            if (n <= 0.0) return 0.0;
+            if (n >= 5.0) { full = true; return 0.0; }
+        }
     }
     if (n <= 0.0) return 0.0;
     full = n > float(ns);
@@ -385,6 +392,7 @@ float CxLocalShadowFast(int slot, vec3 worldPos, vec3 N, float ndlRaw, float onM
     float vs = texture(uLocalShadow, vec4(d, float(slot)), ref);
     bool dyn = pg > 0.5 && !(onMover > 0.5 && m < CX_LOCAL_DYN_NEAR * uLocalSoft.y);
     float vd = dyn ? texture(uLocalDynShadow, vec4(d, pg - 1.0), ref) : 1.0;
+    if (vd <= 0.0) return mix(1.0, 0.0, uLocalFade[slot]);
     float v = min(vs, vd);
     int taps = min(int(uLocalPcss.z), maxTaps);
     // #326's screen-radius gate and the softness knobs, read exactly as the live filter reads them

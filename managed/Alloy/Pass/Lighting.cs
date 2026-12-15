@@ -162,13 +162,13 @@ internal static class Lighting
         // reverted screen-space shadow mask. The share is light.relevance's own quantity, already computed:
         // continuous in position and in the light set, so a light drifting across the cut fades rather than
         // pops, and it costs three multiplies when it is off.</para>
-        // <para>DEFAULT OFF. It is pop-free and it is cheap, but it is a LOOK change -- the measured saving is
-        // roughly 10-15 of the ~100 scalar ops a light's body costs, and only on the faint tail -- and that is
-        // not a trade to make to the shipped image without a live A/B. `/alloy bench` has the two steps.</para>
-        FullModel = G.Slider("fullmodel", "Full lighting model above", 0f, 0.5f, 0.01f, 0f, tier: Tier.ChatOnly,
+        // <para>Shipped at 0.08: lights below 4% of the pixel's brightest skip specular, near-field core,
+        // source-sized spread and subsurface leak on non-glossy surfaces, fading smoothly over 4%..8%. Glossy
+        // surfaces keep their full specular lobes and mirror taps; set 0 for exact bit-parity benchmarking.</para>
+        FullModel = G.Slider("fullmodel", "Full lighting model above", 0f, 0.5f, 0.01f, 0.08f, tier: Tier.ChatOnly,
                              help: "Lights contributing less than this share of the brightest light at a pixel are drawn with the "
                                  + "plain falloff: no extra punch at the centre, no source-sized highlight, no light bleeding "
-                                 + "through the surface. Cheaper where many lamps overlap. 0 = every light gets everything.").AllowServer();
+                                 + "through the surface, and diffuse-only shading on non-glossy surfaces. Cheaper where many lamps overlap. 0 = every light gets everything.").AllowServer();
         ReachFade = G.Toggle("reachfade", "reachfade", true, Tier.ChatOnly).AllowServer();
     }
 }

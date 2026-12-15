@@ -52,8 +52,15 @@ public sealed unsafe partial class AlloyRenderer
         /// <summary>This frame's walk wrote <see cref="LightRec"/>.</summary>
         public bool Wrote;
         /// <summary>The shipped walk, the film pass, the record writer, the walk's in-loop-tap variant --
-        /// built on the first frame an "every light" escape asks for it (<c>shadow.cap 0</c>) -- and the mover debt pass.</summary>
-        public VkDefStage? Walk, Film, Shadow, InLoop, Debt;
+        /// built on the first frame an "every light" escape asks for it (<c>shadow.cap 0</c>) -- the mover debt pass,
+        /// and the dedicated deferred sun pass.</summary>
+        public VkDefStage? Walk, Film, Shadow, InLoop, Debt, Sun;
+        /// <summary>The dry/rain G-buffer program compiled without inline sun shadows (<see cref="VkPrograms.Id.LitDeferredNoSun"/>)
+        /// and the base <see cref="VkPrograms.Id.LitDeferred"/> instance it was derived from, so shader/content reloads invalidate it.</summary>
+        public VkProg? SunGbuf, SunGbufBase;
+        /// <summary>True on the current frame when the G-buffer drew through <see cref="SunGbuf"/> and <see cref="Sun"/> must run.</summary>
+        public bool SunActive;
+        public bool SunFailed, SunGbufFailed;
         /// <summary>The light record index of the static light in each cube slot, -1 for none: the mover debt's <c>uSlotLight</c>.</summary>
         public readonly float[] SlotLight = new float[CasterPass.MaxCubes];
         public bool InLoopFailed;
@@ -99,9 +106,16 @@ public sealed unsafe partial class AlloyRenderer
         VkDefStageFree(vk, ref d.Walk);
         VkDefStageFree(vk, ref d.Film);
         VkDefStageFree(vk, ref d.Debt);
+        VkDefStageFree(vk, ref d.Sun);
         VkDefStageFree(vk, ref d.InLoop);
         VkDefStageFree(vk, ref d.Wave);
         VkDefStageFree(vk, ref d.WaveFilm);
+        VkProgFree(vk, d.SunGbuf);
+        d.SunGbuf = null;
+        d.SunGbufBase = null;
+        d.SunActive = false;
+        d.SunFailed = false;
+        d.SunGbufFailed = false;
         d.InLoopFailed = false;
         d.WaveFailed = false;
         d.Failed = false;
@@ -171,25 +185,28 @@ public sealed unsafe partial class AlloyRenderer
         bool vol = walk.L.LightVolMap >= 0 && VkDefTiles(Lighting.DeferredTiles.V, table, v.Live) != 0
                 && VkLightVolReady(vk, in v, log, out fillVol);
         if (vol) lights = v.Live;
-        bool anyDef = NeedsSurfaceRecords(lights, debt, film, vol);
+        bool sunDef = d.SunActive && d.Sun != null;
+        bool anyPoint = NeedsSurfaceRecords(lights, debt, film, vol);
+        bool anyDef = anyPoint || sunDef;
         if (!anyDef)
         {
             if (sample) d.WalkPx = d.WalkSum = d.WalkMax = 0;
             return;
         }
-        bool shadowOn = anyDef && shadowLights > 0 && CasterPass.CubesFresh && CasterPass.CubeCount > 0 && AlloyLights.ShadowCap > 0f && AlloyLights.ShadowPerPixel > 0f;
-        bool record = FullLightRecord(VkNeedsDecalRecord, walk.External, film && filmSt!.External, w, h);
-        if (!VkDefTargets(vk, w, h, rw, rh, record, shadowOn, debt, log)) return;
+        bool shadowOn = anyPoint && shadowLights > 0 && CasterPass.CubesFresh && CasterPass.CubeCount > 0 && AlloyLights.ShadowCap > 0f && AlloyLights.ShadowPerPixel > 0f;
+        bool record = anyPoint && FullLightRecord(VkNeedsDecalRecord, walk.External, film && filmSt!.External, w, h);
+        if (anyPoint && !VkDefTargets(vk, w, h, rw, rh, record, shadowOn, debt, log)) return;
         ImageId lightRecord = record ? d.LightRec : d.UnusedRecord;
         int shRes = shadowOn ? div : 0;
         int tiles = VkDefTiles(Lighting.DeferredTiles.V, table, lights);
         int shadowTiles = VkDefTiles(Lighting.DeferredTiles.V, table, shadowLights);
-        int arena0 = s.ArenaUsed, pass = -1, looseSh = 0, looseWalk = 0, looseFilm = 0, looseDebt = 0, looseVol = 0;
+        int arena0 = s.ArenaUsed, pass = -1, looseSh = 0, looseWalk = 0, looseFilm = 0, looseDebt = 0, looseVol = 0, looseSun = 0;
         if (shadowOn && !VkDefBlocks(d.Shadow!, true, viewport, near, far, in invVp, in proj, in view, rw, rh, div, shadowLights, shadowTiles, out looseSh, ref pass)
-            || debt && !VkDefBlocks(d.Debt!, false, viewport, near, far, in invVp, in proj, in view, rw, rh, shRes, lights, tiles, out looseDebt, ref pass)
-            || anyDef && !VkDefBlocks(walk, false, viewport, near, far, in invVp, in proj, in view, rw, rh, shRes, lights, tiles, out looseWalk, ref pass, sample, moverOccOn: debt, lightVol: vol ? VkLightVolMap(in v) : default, cutLights: vol)
-            || film && !VkDefBlocks(filmSt!, false, viewport, near, far, in invVp, in proj, in view, rw, rh, shRes, lights, tiles, out looseFilm, ref pass, cutLights: vol)
-            || fillVol && !VkLightVolBlocks(in v, viewport, near, far, out looseVol, ref pass))
+            || (anyPoint && debt) && !VkDefBlocks(d.Debt!, false, viewport, near, far, in invVp, in proj, in view, rw, rh, shRes, lights, tiles, out looseDebt, ref pass)
+            || sunDef && !VkDefBlocks(d.Sun!, false, viewport, near, far, in invVp, in proj, in view, rw, rh, shRes, lights, tiles, out looseSun, ref pass, sunMedia: 0f)
+            || anyPoint && !VkDefBlocks(walk, false, viewport, near, far, in invVp, in proj, in view, rw, rh, shRes, lights, tiles, out looseWalk, ref pass, sample, moverOccOn: debt, lightVol: vol ? VkLightVolMap(in v) : default, cutLights: vol)
+            || (anyPoint && film) && !VkDefBlocks(filmSt!, false, viewport, near, far, in invVp, in proj, in view, rw, rh, shRes, lights, tiles, out looseFilm, ref pass, cutLights: vol)
+            || (anyPoint && fillVol) && !VkLightVolBlocks(in v, viewport, near, far, out looseVol, ref pass))
             return;
 
         ref DeferredBlock b = ref d.Blk;
@@ -213,8 +230,8 @@ public sealed unsafe partial class AlloyRenderer
 
         if (anyDef)
         {
-            if (sample) cl.ZeroBuffer(d.Stats);
-            if (fillVol) VkLightVolFill(cl, in v, looseVol, pass, slots, log);
+            if (anyPoint && sample) cl.ZeroBuffer(d.Stats);
+            if (anyPoint && fillVol) VkLightVolFill(cl, in v, looseVol, pass, slots, log);
             if (shadowOn)
             {
                 cl.BeginLabel("def shadow"u8);
@@ -223,7 +240,7 @@ public sealed unsafe partial class AlloyRenderer
                 cl.Dispatch((rw + VkShGroup - 1) / VkShGroup, (rh + VkShGroup - 1) / VkShGroup);
                 cl.EndLabel();
             }
-            if (debt)
+            if (anyPoint && debt)
             {
                 // Run ahead of walk alongside shadow record so walk folds half-res occlusion directly into HDR + LightRec.
                 cl.BeginLabel("def debt"u8);
@@ -232,37 +249,52 @@ public sealed unsafe partial class AlloyRenderer
                 cl.Dispatch(((w + 1) / 2 + VkDefGroup - 1) / VkDefGroup, ((h + 1) / 2 + VkDefGroup - 1) / VkDefGroup);
                 cl.EndLabel();
             }
-            cl.BeginLabel("def walk"u8);
-            cl.SetPipeline(walk.Pipe);
-            VkDefBindSet(cl, walk, s.Hdr, lightRecord, looseWalk, pass, slots, shadowOn: shadowOn, moverOccOn: debt,
-                         lightVol: vol ? _vkLightVol.Image : default);
-            cl.Dispatch((w + VkDefGroup - 1) / VkDefGroup, (h + VkDefGroup - 1) / VkDefGroup);
-            cl.EndLabel();
-            d.Wrote = record;
-            if (film)
+            if (sunDef)
             {
-                // the film's highlights on top: a linear term of the same pixel, so a second read-modify-write is exact
-                cl.BeginLabel("def film"u8);
-                cl.SetPipeline(filmSt!.Pipe);
-                VkDefBindSet(cl, filmSt, s.Hdr, lightRecord, looseFilm, pass, slots, shadowOn: false);
+                cl.BeginLabel("deferred sun"u8);
+                cl.SetPipeline(d.Sun!.Pipe);
+                VkDefBindSet(cl, d.Sun, s.Hdr, default, looseSun, pass, slots);
                 cl.Dispatch((w + VkDefGroup - 1) / VkDefGroup, (h + VkDefGroup - 1) / VkDefGroup);
                 cl.EndLabel();
             }
-            if (sample)
+            if (anyPoint)
             {
-                cl.CopyBuffer(new CopyBufferCmd(d.Stats, 0, d.StatsRead, 0, VkDefStatsWords * sizeof(uint)));
-                d.StatsGen = d.Frames;
-                cl.WhenDone(VkDefStatsLanded, d.StatsGen);
+                cl.BeginLabel("def walk"u8);
+                cl.SetPipeline(walk.Pipe);
+                VkDefBindSet(cl, walk, s.Hdr, lightRecord, looseWalk, pass, slots, shadowOn: shadowOn, moverOccOn: debt,
+                             lightVol: vol ? _vkLightVol.Image : default);
+                cl.Dispatch((w + VkDefGroup - 1) / VkDefGroup, (h + VkDefGroup - 1) / VkDefGroup);
+                cl.EndLabel();
+                d.Wrote = record;
+                if (film)
+                {
+                    // the film's highlights on top: a linear term of the same pixel, so a second read-modify-write is exact
+                    cl.BeginLabel("def film"u8);
+                    cl.SetPipeline(filmSt!.Pipe);
+                    VkDefBindSet(cl, filmSt, s.Hdr, lightRecord, looseFilm, pass, slots, shadowOn: false);
+                    cl.Dispatch((w + VkDefGroup - 1) / VkDefGroup, (h + VkDefGroup - 1) / VkDefGroup);
+                    cl.EndLabel();
+                }
+                if (sample)
+                {
+                    cl.CopyBuffer(new CopyBufferCmd(d.Stats, 0, d.StatsRead, 0, VkDefStatsWords * sizeof(uint)));
+                    d.StatsGen = d.Frames;
+                    cl.WhenDone(VkDefStatsLanded, d.StatsGen);
+                }
+                if (!d.Live)
+                {
+                    d.Live = true;
+                    int cubes = CasterPass.CubesFresh ? CasterPass.CubeCount : 0;
+                    log.Always($"AlloyRenderer: the Vulkan deferred path is LIVE -- {b.LightCount} point lights walked "
+                             + (b.Tiles == 0 ? "off each pixel's froxel list" : "off each tile's list")
+                             + $" over the G-buffer, visibility record {rw}x{rh}" + (film ? ", film highlights on top" : "")
+                             + (cubes > 0 ? $"; {cubes} shadow cube(s) on the record's lanes"
+                                          : "; no cube map was baked for this frame, so every light here is unshadowed"));
+                }
             }
-            if (!d.Live)
+            else if (sample)
             {
-                d.Live = true;
-                int cubes = CasterPass.CubesFresh ? CasterPass.CubeCount : 0;
-                log.Always($"AlloyRenderer: the Vulkan deferred path is LIVE -- {b.LightCount} point lights walked "
-                         + (b.Tiles == 0 ? "off each pixel's froxel list" : "off each tile's list")
-                         + $" over the G-buffer, visibility record {rw}x{rh}" + (film ? ", film highlights on top" : "")
-                         + (cubes > 0 ? $"; {cubes} shadow cube(s) on the record's lanes"
-                                      : "; no cube map was baked for this frame, so every light here is unshadowed"));
+                d.WalkPx = d.WalkSum = d.WalkMax = 0;
             }
         }
     }
@@ -382,9 +414,65 @@ public sealed unsafe partial class AlloyRenderer
         return true;
     }
 
-    /// <summary>The only consumers of the three surface records are the walk, its shadow pass, mover debt and the baked tile-light volume.</summary>
-    internal static bool NeedsSurfaceRecords(int lights, bool debt, bool film, bool vol = false)
-        => lights > 0 || debt || film || vol;
+    /// <summary>Ensure both the dedicated deferred sun compute pass and the sun-stripped G-buffer program are ready
+    /// on <paramref name="vk"/>. False falls back cleanly to inline sun in <see cref="VkPrograms.Id.LitDeferred"/>.</summary>
+    private static bool VkDefSunReady(VkBackend vk, CommandList cl, VkColourState s, ExtenderLog log)
+    {
+        VkDeferredState d = _vkdef;
+        if (d.Dev != vk) _vkdef = d = new VkDeferredState { Dev = vk };
+        if (d.Failed || d.SunFailed) return false;
+        if (!VkDefEnsure(vk, cl, log)) return false;
+        if (d.Sun == null)
+        {
+            d.Sun = VkDefBuild(vk, ShdDefSunCs, null, "vk deferred sun", log);
+            if (d.Sun == null)
+            {
+                d.SunFailed = true;
+                log.Always("AlloyRenderer: the Vulkan deferred sun pass did not build (logged above) -- keeping sun inline in LitDeferred");
+                return false;
+            }
+        }
+        VkProg? baseProg = s.Progs[(int)VkPrograms.Id.LitDeferred];
+        if (d.SunGbufBase != baseProg)
+        {
+            VkProgFree(vk, d.SunGbuf);
+            d.SunGbuf = null;
+            d.SunGbufBase = baseProg;
+            d.SunGbufFailed = false;
+        }
+        if (d.SunGbuf == null && !d.SunGbufFailed)
+        {
+            VkProgramText t = VkPrograms.Text(VkPrograms.Id.LitDeferredNoSun, log);
+            VkProg? p = VkBuild(vk, t, "LitDeferredNoSun", true, log);
+            bool usedFallback = false;
+            if (p == null)
+            {
+                VkProgramText emb = VkPrograms.Text(VkPrograms.Id.LitDeferredNoSun, log, embeddedOnly: true);
+                if (emb.Vs != t.Vs || emb.Fs != t.Fs)
+                {
+                    p = VkBuild(vk, emb, "LitDeferredNoSun", true, log);
+                    usedFallback = p != null;
+                }
+            }
+            if (p != null)
+            {
+                p.Id = VkPrograms.Id.LitDeferredNoSun;
+                p.Deferred = true;
+                p.Embedded = usedFallback;
+                d.SunGbuf = p;
+            }
+            else
+            {
+                d.SunGbufFailed = true;
+            }
+        }
+        return d.Sun != null && d.SunGbuf != null;
+    }
+
+    /// <summary>The consumers of the three surface records: the walk, its shadow pass, mover debt, the baked
+    /// tile-light volume, and the dedicated deferred sun pass.</summary>
+    internal static bool NeedsSurfaceRecords(int lights, bool debt, bool film, bool vol = false, bool sun = false)
+        => lights > 0 || debt || film || vol || sun;
 
     /// <summary>Only the embedded stages understand a 1x1 stand-in. A true 1x1 viewport writes normally.</summary>
     internal static bool FullLightRecord(bool reader, bool externalWalk, bool externalFilm, int w, int h)
@@ -508,7 +596,8 @@ public sealed unsafe partial class AlloyRenderer
     private static bool VkDefBlocks(VkDefStage st, bool shadow, int* viewport, float near, float far,
                                     in Matrix4x4 invVp, in Matrix4x4 proj, in Matrix4x4 view, int rw, int rh, int div,
                                     int lights, int tiles, out int loose, ref int pass, bool count = false,
-                                    bool moverOccOn = false, in Vector4 lightVol = default, bool cutLights = false)
+                                    bool moverOccOn = false, in Vector4 lightVol = default, bool cutLights = false,
+                                    float sunMedia = 1f)
     {
         Array.Clear(st.Block);
         LooseBlock.Capture(st.Members, st.Block);
@@ -526,7 +615,7 @@ public sealed unsafe partial class AlloyRenderer
             LooseBlock.Set(st.L.MoverOccOn, moverOccOn ? 1 : 0);
             LooseBlock.SetEach(st.L.SlotLight, _vkdef.SlotLight.AsSpan());
             if (st.L.Feat.Fog >= 0) UploadFog(st.L.Feat);
-            LooseBlock.Set(st.L.SunMedia, 1f);
+            LooseBlock.Set(st.L.SunMedia, sunMedia);
             if (shadow)
             {
                 // the record writer's own loose terms (cx_defshadow_cs does not bind CxDeferred)

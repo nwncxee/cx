@@ -272,6 +272,7 @@
                     wxWet = max(wxWet, subWet);
                 }
             }
+#ifndef CX_BLENDED_LIT
             // Fluid water wave-spillage & overflow ground wetness (60 s drying): darkens and glosses stone quays,
             // riverbanks, beaches, pillars, and decks soaked by live wave run-up, splash droplets, foam wash, or puddles.
             // Characters/creatures (d.emi.w < -0.5) use per-object submersion wetness above instead.
@@ -318,6 +319,7 @@
                     }
                 }
             }
+#endif
             if (uWxRun.w > 0.0 && wxFpMode != CX_FP_OFF && d.emi.w >= -0.5 && (slots & CX_SLOT_NOSHADOW) == 0
                 && Ng.z > 0.5 && vDepth < 34.0 && wxSnow < 0.99
                 && (d.emi.w > 0.5 || wxFpMode >= CX_FP_ON))

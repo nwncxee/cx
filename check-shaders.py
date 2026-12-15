@@ -703,6 +703,7 @@ def programs(g):
         "clustered lit (no soft sun, deferred twin)": (g["cx_ownlit_vs"], nosun(g["cx_ownlit_fs"]).replace("#version 460 core\n", "#version 460 core\n#define CX_DEFERRED 1\n#define CX_GBUF_OUT 1\n", 1)),
         # CX-188: the deferred twin -- the same two defines Programs.WithDeferred injects, in the same place
         "clustered lit (deferred twin)": (g["cx_ownlit_vs"], g["cx_ownlit_fs"].replace("#version 460 core\n", "#version 460 core\n#define CX_DEFERRED 1\n#define CX_GBUF_OUT 1\n", 1)),
+        "clustered lit (deferred twin, deferred sun)": (g["cx_ownlit_vs"], define(define(define(nosun(g["cx_ownlit_fs"]), "CX_DEFERRED 1"), "CX_GBUF_OUT 1"), "CX_DEFERRED_SUN 1")),
         "clustered lit (decal layer writer)": (g["cx_ownlit_vs"], g["cx_ownlit_fs"].replace("#version 460 core\n", "#version 460 core\n#define CX_DECAL_WRITE 1\n", 1)),
         "clustered lit (blended)": (g["cx_ownlit_vs"], define(define(nosun(g["cx_ownlit_fs"]), "CX_NO_HOT 1"), "CX_BLENDED_LIT 1")),
         "clustered lit (glow)": (g["cx_ownlit_vs"], define(define(define(nosun(g["cx_ownlit_fs"]), "CX_NO_HOT 1"), "CX_BLENDED_LIT 1"), "CX_GLOW_WRITE 1")),
@@ -786,6 +787,7 @@ def programs(g):
         "particles": (g["cx_part_v"], g["cx_part_f"]),
         "clustered light build": (g["cx_cluster_cs"],),
         "deferred lights": (g["cx_deferred_cs"],),
+        "deferred sun": (g["cx_defsun_cs"],),
         # CX-188: the film's own dispatch (DeferredLights._progFilm), and the "every light" escapes' variant
         # (DeferredLights.SelectEscape): the walk's in-loop hardware tap
         "deferred lights (film pass)": (g["cx_deferred_cs"].replace("#version 460 core\n", "#version 460 core\n#define CX_FILM_PASS 1\n", 1),),
@@ -803,6 +805,8 @@ def programs(g):
         "trigger highlight": (g["cx_fullscreen_v"], g["cx_hilitetrig_f"]),
         "highlight glow": (g["cx_gobglow_v"], g["cx_gobglow_f"]),
         "oit resolve": (g["cx_fullscreen_v"], g["cx_oitresolve_f"]),
+        "oit resolve (compute)": (g["cx_oitresolve_cs"],),
+        "oit resolve (reactive)": (g["cx_fullscreen_v"], define(g["cx_oitresolve_f"], "CX_OIT_REACT_ONLY 1")),
         "light beams (scene database)": (g["cx_beamdb_v"], g["cx_beam_f"]),
         "lightmap bake": (g["cx_bake_v"], g["cx_bake_f"]),
         "lightmap encoder": (g["cx_bakeenc_c"],),
@@ -848,6 +852,7 @@ def check_early_z(progs):
             return sorted({m.group(0).split("(")[0].strip() for m in SIDE_EFFECTS.finditer(r.stdout)})
         bad = 0
         for name, want in (("clustered lit", False), ("clustered lit (deferred twin)", False),
+                           ("clustered lit (deferred twin, deferred sun)", False),
                            ("owned water", False), ("fluid water", False), ("grass blades", False)):
             got = effects(name)
             ok = bool(got) == want

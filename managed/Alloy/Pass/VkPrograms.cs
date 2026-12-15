@@ -17,7 +17,7 @@ internal static class VkPrograms
     /// that pass down rather than failing the frame.</summary>
     internal enum Id
     {
-        Fullbright, Lit, LitDeferred, LitBlended, Depth, DepthKey, DepthFeat, FullbrightGlow, LitGlow, SkyDome, Decal, Water, WaterFluid, FluidObs, HighlightMask, Motion, Grass,
+        Fullbright, Lit, LitDeferred, LitBlended, Depth, DepthKey, DepthFeat, FullbrightGlow, LitGlow, SkyDome, LitDeferredNoSun, Decal, Water, WaterFluid, FluidObs, HighlightMask, Motion, Grass,
         GrassBlade, GrassDepth, GrassBladeDepth, GrassMotion, GrassBladeMotion,
     }
 
@@ -114,10 +114,15 @@ internal static class VkPrograms
                 if (id == Id.FullbrightGlow) f = ShaderStages.WithDefine(f, GlowWrite);
                 return (Final(v, log, what, true), Final(f, log, what, true));
             }
-            case Id.Lit or Id.LitDeferred or Id.LitBlended or Id.LitGlow or Id.Decal:
+            case Id.Lit or Id.LitDeferred or Id.LitDeferredNoSun or Id.LitBlended or Id.LitGlow or Id.Decal:
             {
                 (string v, string f) = LitTexts(log, what, embeddedOnly);
                 if (id == Id.LitDeferred) f = Programs.WithDeferred(f);
+                else if (id == Id.LitDeferredNoSun)
+                {
+                    f = Programs.WithoutSunSoft(f);
+                    f = ShaderStages.WithDefine(Programs.WithDeferred(f), "CX_DEFERRED_SUN 1");
+                }
                 else if (id is Id.LitBlended or Id.LitGlow)
                 {
                     f = Programs.WithoutSunSoft(f);
@@ -189,7 +194,7 @@ internal static class VkPrograms
     /// <summary>Does program <paramref name="id"/> draw wash batches, and so take <see cref="WorldDepth.Pull"/>? The
     /// colour phase's programs, the alpha-tested depth stage (for blended front/back depth sweeps), and the highlight
     /// mask; the prepass pushes zero pull.</summary>
-    internal static bool Pulled(Id id) => id is Id.Fullbright or Id.Lit or Id.LitDeferred or Id.LitBlended or Id.DepthFeat or Id.FullbrightGlow or Id.LitGlow or Id.HighlightMask;
+    internal static bool Pulled(Id id) => id is Id.Fullbright or Id.Lit or Id.LitDeferred or Id.LitDeferredNoSun or Id.LitBlended or Id.DepthFeat or Id.FullbrightGlow or Id.LitGlow or Id.HighlightMask;
 
     /// <summary>Content pair <paramref name="feat"/>'s <paramref name="v"/> program translated for Vulkan, from the text
     /// its GL program compiled (library swaps, then the hosted splice); null when that variant is not built on GL.</summary>
@@ -352,7 +357,7 @@ internal static class VkPrograms
 
     /// <summary>The programs whose vertex stage takes the wash's pull, written out from the spec: those that draw a
     /// wash's colour or blended depth, and the highlight mask that tests against its depth.</summary>
-    private static readonly Id[] PulledIds = [Id.Fullbright, Id.Lit, Id.LitDeferred, Id.LitBlended, Id.DepthFeat, Id.FullbrightGlow, Id.LitGlow, Id.HighlightMask];
+    private static readonly Id[] PulledIds = [Id.Fullbright, Id.Lit, Id.LitDeferred, Id.LitDeferredNoSun, Id.LitBlended, Id.DepthFeat, Id.FullbrightGlow, Id.LitGlow, Id.HighlightMask];
 
     /// <summary>Every program here, translated and compiled for Vulkan 1.3, its loose block reflected. Oracles:
     /// shaderc's verdict on each stage; the push block's offsets against the hand-written 0, 4 .. 28 its eight
@@ -448,6 +453,21 @@ internal static class VkPrograms
                          && !glowBinds.Contains(VulkanToolchain.SampledBase + EnvProbe.ProbeUnit)
                          && !glowBinds.Contains(VulkanToolchain.SampledBase + TextureSlots.Ssao),
                 "LitGlow SPIR-V drops local cube shadows, sun shadows, env probe, and SSAO bindings");
+        }
+        VkProgramText litDefNoSun = Text(Id.LitDeferredNoSun, log, embeddedOnly: true);
+        check.Expect(litDefNoSun.Error == null
+                     && litDefNoSun.Fs.Contains("#define CX_DEFERRED 1", StringComparison.Ordinal)
+                     && litDefNoSun.Fs.Contains("#define CX_GBUF_OUT 1", StringComparison.Ordinal)
+                     && litDefNoSun.Fs.Contains("#define CX_DEFERRED_SUN 1", StringComparison.Ordinal)
+                     && !litDefNoSun.Fs.Contains(Programs.SunSoftDefine, StringComparison.Ordinal),
+            "LitDeferredNoSun compiles with CX_DEFERRED_SUN and strips CX_SUN_SOFT");
+        if (frags.TryGetValue(Id.LitDeferredNoSun, out byte[]? noSunSpv))
+        {
+            List<uint> noSunBinds = Bindings(noSunSpv);
+            check.Expect(!noSunBinds.Contains(VulkanToolchain.SampledBase + AlloyRenderer.SunDynUnit)
+                         && !noSunBinds.Contains(VulkanToolchain.SampledBase + TextureSlots.SunShadowRaw)
+                         && !noSunBinds.Contains(VulkanToolchain.SampledBase + TextureSlots.SunShadowDynRaw),
+                "LitDeferredNoSun SPIR-V drops dynamic sun shadow and raw PCSS cascade bindings");
         }
         ContentVariants(check, log);
         SkyVariants(check, log);

@@ -200,7 +200,11 @@ void main()
     bool aoMine = uSsaoOn > 0 && aoDz < CX_AO_DEPTH_EPS + 0.5 * aoSlope;
     if (aoMine) screenAo = mix(1.0, CxSsaoAt(ivec2(gl_FragCoord.xy), aoDepth, aoSlope), uAlphaCut >= 0.0 ? uAoCutout : 1.0);
     float occl = screenAo;
+#ifdef CX_BLENDED_LIT
+    if ((slots & CX_SLOT_NORMAL) != 0)
+#else
     if ((slots & CX_SLOT_NORMAL) != 0 || ((slots & CX_SLOT_HEIGHT) != 0 && vDepth < 64.0))
+#endif
     {
         // CX-221: the frame the MESH supplied, from the arena's packed tangent word, or -- for a mesh
         // whose word is zero, which is how "no tangent pool" arrives -- a cotangent frame from
@@ -232,6 +236,7 @@ void main()
             float uvDet = du1.x * du2.y - du1.y * du2.x;
             inv = inversesqrt(max(max(dot(T, T), dot(B, B)), 1e-12)) * (uvDet < 0.0 ? -1.0 : 1.0);
         }
+#ifndef CX_BLENDED_LIT
         if ((slots & CX_SLOT_HEIGHT) != 0 && vDepth < 64.0)
         {
             // inc_standard.shd:213-217: the displaced UV is what every later tap of the material reads;
@@ -257,6 +262,7 @@ void main()
             surfAo = mix(a * a, 1.0, smoothstep(48.0, 64.0, vDepth));
             occl *= surfAo;
         }
+#endif
         if ((slots & CX_SLOT_NORMAL) != 0)
         {
             vec3 nm;
@@ -332,11 +338,15 @@ void main()
     float sunDot = dot(N, uAreaDir);
     float sunRaw = clamp(sunDot, 0.0, 1.0);
     float sunNdl = CxWrap(dot(N, uAreaDir), uWrapN);
+#ifdef CX_DEFERRED_SUN
+    float sunVis = 1.0;
+#else
     // the widest sun-lit band, not sunNdl alone -- every term that multiplies sunVis (the wrap,
     // sunSss, snow scatter) must still sample the cascade, or a normal-mapped terminator band
     // (-uSss.x .. 0, where CxWrap already hit 0) short-circuits sunVis to 1 and glows through casters
     float sunGate = CxSunShadowGate(sunNdl, sunDot, uSss, uWeather.y > 0.0 ? uSnowLight.x : 0.0);
     float sunVis = (slots & CX_SLOT_NOSHADOW) != 0 ? 1.0 : CxSunShadow(vWorld, N, sunGate, sunRaw);
+#endif
     if ((slots & CX_SLOT_NOSHADOW) != 0) cxRecvShadow = 0.0;
     // 3 = sun visibility alone: white lit, black shadowed. A frame that looks unshadowed reads here
     //     as "the cascades are empty" or "nothing selected a cascade", which the composite cannot say.
