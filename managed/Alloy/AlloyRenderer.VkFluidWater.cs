@@ -70,6 +70,7 @@ public sealed unsafe partial class AlloyRenderer
         public int UnderCamRightLoc = -1, UnderCamUpLoc = -1;
         public CommandList? UnderSide;
         public bool UnderFailed;
+        public bool UnderWarmAttempted;
 
         public ImageId H0, SpecA, SpecB, OceanC0, OceanC0N, OceanC1;
         public ImageId SimA, SimB;
@@ -183,6 +184,7 @@ public sealed unsafe partial class AlloyRenderer
         s.PartFailed = false;
         s.WaterFailed = false;
         s.UnderFailed = false;
+        s.UnderWarmAttempted = false;
     }
 
     /// <summary>Release persistent fluid simulation textures and buffers when fluid water is turned off.</summary>
@@ -2331,6 +2333,17 @@ public sealed unsafe partial class AlloyRenderer
         if (s.Dev != vk) _vkFluid = s = new VkFluidWaterState { Dev = vk };
         if (VkFluidSyncCachedWaterBoxes(s))
             VkFluidSubdivSync(vk, s, _gBlendEnd, _gWaterEnd, log);
+    }
+
+    /// <summary>The fullscreen lens uses fixed targets and needs no visible surface. Try once
+    /// during the hold, without simulating water or suppressing a later on-demand retry.</summary>
+    private static void VkPrewarmUnderwater(VkBackend vk, ExtenderLog log)
+    {
+        VkFluidWaterState s = _vkFluid;
+        if (s.Dev != vk) _vkFluid = s = new VkFluidWaterState { Dev = vk };
+        if (!s.UnderPipe.IsNull || s.UnderFailed || s.UnderWarmAttempted) return;
+        s.UnderWarmAttempted = true;
+        if (!VkFluidUnderwaterEnsure(vk, s, log)) s.UnderFailed = false;
     }
 
     /// <summary>Ensure the fullscreen underwater and split-lens meniscus graphics program and pipeline exist.</summary>

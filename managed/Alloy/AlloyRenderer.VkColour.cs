@@ -633,6 +633,11 @@ public sealed unsafe partial class AlloyRenderer
         AddDef(FluidWater.ShdFftVCs, null, "vk fluid fft v");
         AddDef(FluidWater.ShdFftPackCs, null, "vk fluid fft pack");
         AddDef(FluidWater.ShdObsCs, null, "vk fluid obstacle");
+        AddDef(FluidWater.ShdObsDiffCs, null, "vk fluid obs diffuse");
+        AddDef(FluidWater.ShdObsApplyCs, null, "vk fluid obs apply");
+        AddDef(FluidWater.ShdFlowIterCs, null, "vk fluid flow iter");
+        AddDef(FluidWater.ShdFlowGradCs, null, "vk fluid flow grad");
+        AddDef(FluidWater.ShdWetCs, null, "vk fluid ground wet");
         AddDef(FluidWater.ShdRipCs, null, "vk fluid rip");
         AddDef(FluidWater.ShdPartCs, null, "vk fluid particles cs");
         AddDef(FogVolume.ShdLightCs, null, "vk vfog light");
@@ -667,6 +672,13 @@ public sealed unsafe partial class AlloyRenderer
         AddPair(postVs, ShaderStages.Source(SsaoPass.ShdSsaoFs), VkPrograms.Units, "vk SSAO visibility");
         AddPair(postVs, ShaderStages.Source(SsaoPass.ShdSsaoBlurFs), VkPrograms.Units, "vk SSAO blur");
         AddPair(PostChain.FullscreenVs, SsaoPass.AccumFs, VkPrograms.Units, "vk SSAO accumulate");
+        VkProgramText under = WorldDepth.Translate(ShaderResource.Tokens(postVs),
+            ShaderResource.Tokens(ShaderSource.Get(FluidWater.ShdUnderFs + ".glsl")), VkPrograms.Units);
+        if (under.Error == null)
+        {
+            batch.Add((VkBackend.Translate(under.Vs), "fluid underwater vs", ShaderKind.VertexShader));
+            batch.Add((VkBackend.Translate(under.Fs), "fluid underwater fs", ShaderKind.FragmentShader));
+        }
         // Both coverage programs are embedded and use no content-stage images. Match
         // PostChainVk.Program's tokens and bindings without creating targets or touching history.
         void AddSkyCoverage(string file, string label)

@@ -10,7 +10,7 @@ internal static unsafe partial class DdsReader
     /// <summary>The engine's <c>Aurora::AuroraContainerFormats</c> for the two DDS headers.</summary>
     internal const int ContainerLegacy = 1, ContainerMs = 2;
     internal const int LegacyHeader = 20, MsHeader = 128;
-    private const int Dx10Header = MsHeader + 20;
+    internal const int Dx10Header = MsHeader + 20;
     /// <summary>Microsoft header fields used by self-check fixtures.</summary>
     private const int MsHeight = 12, MsWidth = 16, MsMips = 28, MsFourCC = 84,
                       Dx10Format = 128, Dx10Dim = 132, Dx10Misc = 136, Dx10Array = 140;
@@ -90,6 +90,8 @@ internal static unsafe partial class DdsReader
     [DllImport("cxrs")]
     private static extern int cxrs_dds_parse(byte* raw, nuint rawLen, NativeDdsInfo* info);
     [DllImport("cxrs")]
+    private static extern int cxrs_dds_parse_header(byte* raw, nuint headerLen, nuint storedLen, NativeDdsInfo* info);
+    [DllImport("cxrs")]
     private static extern int cxrs_dds_copy_present(byte* raw, nuint rawLen, NativeDdsInfo* info, byte* dst, nuint dstLen, NativeCopyState* state);
     [DllImport("cxrs")]
     private static extern int cxrs_dds_pad_repeat(NativeDdsInfo* info, NativeCopyState* state, byte* dst, nuint dstLen);
@@ -116,6 +118,39 @@ internal static unsafe partial class DdsReader
         NativeDdsInfo n = default;
         int ok;
         fixed (byte* p = raw) ok = cxrs_dds_parse(p, (nuint)raw.Length, &n);
+        return Result(in n, ok, out info, out why);
+    }
+
+    /// <summary>Bound a first-view read to the stored preview mip tail (<c>max(w, h) &lt;= side</c>).</summary>
+    internal static bool PreviewWindow(ReadOnlySpan<byte> header, int stored, int side, out Info info,
+                                       out int offset, out int size)
+    {
+        info = default; offset = size = 0;
+        if (header.Length != Dx10Header || stored < header.Length || side <= 0) return false;
+        NativeDdsInfo n = default;
+        int ok;
+        fixed (byte* p = header) ok = cxrs_dds_parse_header(p, (nuint)header.Length, (nuint)stored, &n);
+        if (ok == 0 || !Result(in n, ok, out info, out _) || info.Faces != 1 || GlFormat(info.Format) == 0
+            || Math.Max(info.W, info.H) <= side)
+            return false;
+
+        long at = info.DataOffset, start = -1;
+        int w = info.W, h = info.H;
+        for (int l = 0; l < info.Present; l++)
+        {
+            if (start < 0 && Math.Max(w, h) <= side) start = at;
+            at += LevelSize(w, h, info.Channels);
+            w = Math.Max(1, w >> 1);
+            h = Math.Max(1, h >> 1);
+        }
+        if (start < header.Length || start >= at || at > stored) return false;
+        offset = (int)start;
+        size = (int)(at - start);
+        return true;
+    }
+
+    private static bool Result(in NativeDdsInfo n, int ok, out Info info, out string? why)
+    {
         info = new Info
         {
             Container = n.Container, W = n.W, H = n.H, Channels = n.Channels, Level0 = n.Level0,
