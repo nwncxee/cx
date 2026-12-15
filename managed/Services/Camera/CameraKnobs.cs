@@ -38,8 +38,10 @@ internal static class CameraKnobs
         check.Expect(fov!.TryParse("60", out float v) && v == 60f && CameraModes.TopDown.Fov != fov, "/chase fov 60 parses and names the chase row only");
         check.Expect(CameraModes.Chase.Drive.Default && !CameraModes.TopDown.Drive.Default && CameraModes.Driving.Drive.Default
           && CameraModes.Chase.Recenter.Default && !CameraModes.TopDown.Recenter.Default, "drive and recenter default off for top-down only");
-        check.Expect(CameraModes.Chase.Face.Default && !CameraModes.TopDown.Face.Default && !CameraModes.Driving.Face.Default
-          && !CameraModes.Chase.SideRun.Default && CameraModes.Chase.Rate.Default == 360f && CameraModes.Chase.DeadZone.Default == 0f && CameraModes.Chase.Idle.Default == 0f, "chase faces the camera by default, the recenter is rigid and never drifts idle");
+        check.Expect(CameraModes.Chase.Face.Default && !CameraModes.TopDown.Face.Default && CameraModes.Driving.Face.Default
+          && !CameraModes.Chase.SideRun.Default && !CameraModes.Driving.SideRun.Default
+          && CameraModes.Chase.Rate.Default == 360f && CameraModes.Chase.DeadZone.Default == 0f && CameraModes.Chase.Idle.Default == 0f,
+          "chase and driving face the camera by default (A/D turn, Q/E strafe), the recenter is rigid and never drifts idle");
         check.Expect(CameraModes.Chase.Enabled.Key == "chase.enabled" && CameraModes.Chase.Look.Key == "chase.mouselook" && KnobGroup.Find("mouselook.enabled") == null,
           "the mode master is declared; mouse-look is a per-mode toggle, not a group");
         check.Expect(CameraModes.Chase.Look.Changed == MouseLookService.MasterChanged && CameraModes.Chase.Enabled.Changed == null, "mouse-look's toggle releases on its edge; a mode's master is read per Control");
@@ -217,7 +219,7 @@ internal static class CameraModes
     {
         Chase = new CameraModeKnobs("chase", "Chase", 0, 300, moveDefault: true, faceDefault: true);
         TopDown = new CameraModeKnobs("topdown", "Top-down", 1, 301, moveDefault: false);
-        Driving = new CameraModeKnobs("driving", "Driving", 2, 302, moveDefault: true);
+        Driving = new CameraModeKnobs("driving", "Driving", 2, 302, moveDefault: true, faceDefault: true);
         ByMode = new[] { Chase, TopDown, Driving };
     }
 }
