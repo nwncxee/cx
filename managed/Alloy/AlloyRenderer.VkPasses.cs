@@ -130,9 +130,9 @@ public sealed unsafe partial class AlloyRenderer
         s.G3Written = wantG3;
         s.MoverDebt = gbuf && VkMoverDebtActive();
         // Dedicated deferred sun pass on dry/rain outdoor frames with active cascades and non-zero sun diffuse;
-        // dry/rain zero-sun nights bind LitDeferredNoSun directly with no cx_defsun_cs dispatch; any remaining
-        // CascadeCount == 0 frame (snowy nights, Tavern, interiors) binds LitDeferredNoSoft to strip CX_SUN_SOFT
-        // while keeping inline sun and snow probe terms (powder rim + point-light sparkle) bit-exact.
+        // zero-sun nights (dry, rain, or snow) bind LitDeferredNoSun directly with no cx_defsun_cs dispatch while
+        // cx_wx_litprobe keeps ambient powder rim and point-light sparkle active; any remaining CascadeCount == 0
+        // frame (non-zero sun without cascades, e.g. Tavern or interiors) binds LitDeferredNoSoft to strip CX_SUN_SOFT.
         bool hasCascades = CasterPass.CascadesFresh && CasterPass.CascadeCount > 0;
         bool hasSunDiffuse = (FrameInputs.HasAreaDiffuse && FrameInputs.AreaDiffuse != Vector3.Zero)
                           || Weather.StormFlashDiffuse != Vector3.Zero;
@@ -142,7 +142,7 @@ public sealed unsafe partial class AlloyRenderer
                         && !hasSnow && Weather.Viz.V == 0
                         && VkDefSunReady(vk, cl, s, log);
         bool noSunGbuf = !sunDeferred && gbuf && !_capturing && viz == 0 && !hasSunDiffuse
-                      && !hasSnow && Weather.Viz.V == 0
+                      && Weather.Viz.V == 0
                       && VkDefNoSunGbufReady(vk, s, log);
         bool noSoftGbuf = !sunDeferred && !noSunGbuf && gbuf && !_capturing && viz == 0 && !hasCascades
                        && VkDefNoSoftGbufReady(vk, s, log);

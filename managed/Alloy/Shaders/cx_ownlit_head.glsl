@@ -177,12 +177,15 @@ float CxSsaoAt(ivec2 pix, float myDepth, float slope)
     ivec2 b = ivec2(floor(hp));
     vec2 f = hp - vec2(b);
     float tol = max(slope * CX_AO_UP_SLOPES, CX_AO_DEPTH_EPS);
+    // uSsao uses the ClampToEdge default sampler; gather all 4 bilinear taps in one op (.w=(0,0), .z=(1,0), .x=(0,1), .y=(1,1)).
+    vec4 gv = textureGather(uSsao, (vec2(b) + 1.0) / vec2(sz), 0);
+    float sv[4] = float[4](gv.w, gv.z, gv.x, gv.y);
     float sum = 0.0, wsum = 0.0, near = 1.0, best = 1e30;
     for (int i = 0; i < 4; i++)
     {
         ivec2 o = ivec2(i & 1, i >> 1);
         ivec2 p = clamp(b + o, ivec2(0), sz - 1);
-        float v = texelFetch(uSsao, p, 0).r;
+        float v = sv[i];
         // the full-res texel the half-res pass sampled its depth at: uv (p + 0.5) / (size / 2)
         float dz = abs(texelFetch(uSceneDepth, clamp(p * 2 + 1, ivec2(0), dsz - 1), 0).r - myDepth);
         if (dz < best) { best = dz; near = v; }

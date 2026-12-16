@@ -43,6 +43,7 @@
                     vec4 wxNz = vec4(0.5);
                     bool wxNzDone = false;
                     float wxShelFb = 1.0, wxWetExp = 1.0, wxLum = 0.0, wxRough0 = rough;
+                    vec2 wxSnowDh = vec2(0.0);
                     bool wxKnown = false;
                     if (wxWantWet)
                     {
@@ -156,6 +157,10 @@
                             wxNz = CxWxNoise(vWorld.xy, wxLod);
                             n1 = wxNz.x; n2 = wxNz.y;
                         }
+                        // Compute snow micro-height screen-space derivatives ahead of per-pixel shelter/mask
+                        // branches so 2x2 quad helpers stay in uniform control flow (saves 2 RGBA16F noise fetches).
+                        float wxHBase = wxNz.w * (1.0 - uSnowLight.w * smoothstep(0.35, 0.75, wxNz.z) * 0.55) * 0.72;
+                        wxSnowDh = vec2(dFdx(wxHBase), dFdy(wxHBase));
                         vec4 wxSnowField = CxSnowFieldSample(vWorld, Ng, wxShelFb, uOit == 0, uSnowLook.z > 0.0 && up > 0.72);
                         float wxSnowOpen = wxSnowField.x;
                         if (wxSnowOpen > 0.001)
@@ -191,12 +196,16 @@
                         float wxH0 = CxSnowHeight(wxNz, uSnowLight.w, wxPile);
                         vec2 wxG = vec2(0.0);
                         float wxBumpFade = smoothstep(45.0, 26.0, vDepth) * wxThick * wxDepthScale;
-                        if (uSnowLook.y > 0.0 && wxBumpFade > 0.01)
+                        if (uSnowLook.y > 0.0 && wxBumpFade > 0.01 && wxH0 < 0.999)
                         {
-                            float wxStep = max(0.045, wxPx * 0.75);
-                            wxG = vec2(CxSnowHeight(CxWxNoise(vWorld.xy + vec2(wxStep, 0.0), wxLod), uSnowLight.w, wxPile) - wxH0,
-                                       CxSnowHeight(CxWxNoise(vWorld.xy + vec2(0.0, wxStep), wxLod), uSnowLight.w, wxPile) - wxH0)
-                                * (0.18 / wxStep);
+                            float wxDet = dp1.x * dp2.y - dp1.y * dp2.x;
+                            float wxScale2 = max(dot(dp1.xy, dp1.xy) * dot(dp2.xy, dp2.xy), 1e-12);
+                            if (wxDet * wxDet > 1e-4 * wxScale2 && abs(wxDet) > 1e-9)
+                            {
+                                vec2 wxGrad = vec2(dp2.y * wxSnowDh.x - dp1.y * wxSnowDh.y,
+                                                  -dp2.x * wxSnowDh.x + dp1.x * wxSnowDh.y) / wxDet;
+                                wxG = clamp(wxGrad * 0.18, vec2(-0.65), vec2(0.65));
+                            }
                         }
                         albedo = mix(albedo, CxSnowTint(uWeatherLook.y, wxH0, wxPile), wxSnow);
                         rough = mix(rough, 0.58, wxSnow); spec = mix(spec, 0.048, wxSnow);
