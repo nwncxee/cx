@@ -88,11 +88,11 @@ internal static unsafe class DecalLayer
         check.Expect(head.Contains($"layout(rg32f, binding = {ImgSurf}) readonly uniform image2D uDecalSurf;"),
           "the surface depth's image unit is the one cx_ownlit_head declares");
         check.Expect(synth.Contains("oDecalSurf = vec2(z, vDepth);")
-          && synth.Contains("CxDecalOn(gl_FragCoord.z, imageLoad(uDecalSurf, dp).g)")
-          && synth.Contains("uDecal == 2 && CxDecalOn(imageLoad(uDecalSurf, ivec2(gl_FragCoord.xy)).r, vDepth)"),
+          && synth.Contains("CxDecalOn(gl_FragCoord.z, imageLoad(uDecalSurf, dp).g, ")
+          && synth.Contains("uDecal == 2 && CxDecalOn(imageLoad(uDecalSurf, ivec2(gl_FragCoord.xy)).r, vDepth, "),
           "the writer stores (prepass depth, decal depth); the blended skip reads the first and a folding surface the second");
-        check.Expect(synth.Contains("!CxDecalOn(z, vDepth)) discard;")
-          && synth.Contains("uDecal == 2 && CxDecalOn(imageLoad(uDecalSurf, ivec2(gl_FragCoord.xy)).r, vDepth)) discard;"),
+        check.Expect(synth.Contains("!CxDecalOn(z, vDepth, CX_DECAL_DIP)) discard;")
+          && synth.Contains("uDecal == 2 && CxDecalOn(imageLoad(uDecalSurf, ivec2(gl_FragCoord.xy)).r, vDepth, CX_DECAL_DIP)) discard;"),
           "the writer and the blended pass split decal fragments on the same test");
         check.Expect(synth.Contains($"uDecal == {ModeFold}") && synth.Contains($"uDecal == {ModeSkip}"),
           "the fold and skip modes are the values the stage tests");
@@ -110,18 +110,29 @@ internal static unsafe class DecalLayer
           "a content stage's program takes that sample too: its cut must test the alpha its depth prepass tested");
         // D32F reversed-Z decal height tolerance: tight enough that a 1 cm rug above a ground decal never folds
         // the lower decal at gameplay distances, while still well above D32F ULP + large-coordinate rounding.
-        const float tolM = 0.1f, tol = 5e-5f;
+        // Tileset ground alone takes the wider dip: its own road and splotch sheets lie millimetres under it in places.
+        const float tolM = 0.1f, tol = 5e-5f, dip = 0.001f;
         check.Expect(head.Contains("const float CX_DECAL_TOL_M = 0.1, CX_DECAL_TOL = 5e-5;"),
           "cx_ownlit_head declares the D32F-tight CX_DECAL_TOL (5e-5), not the 24-bit GL 0.001 margin");
-        static bool EvalDecalOn(float s, float h)
+        check.Expect(head.Contains("const float CX_DECAL_DIP = 0.001;")
+          && head.Contains("return h > -max(dip, CX_DECAL_TOL) * s && h < CX_DECAL_TOL_M + eps;"),
+          "cx_ownlit_head declares the dip a decal may lie under tileset ground, and CxDecalOn never asks for less than CX_DECAL_TOL");
+        check.Expect(synth.Contains("imageLoad(uDecalSurf, dp).g, d.emi.w > 0.5 ? CX_DECAL_DIP : CX_DECAL_TOL))"),
+          "only a tileset's own surface (emi.w = 1) folds a decal dipping under it; an object or a creature folds none");
+        static bool EvalDecalOn(float s, float h, float under)
         {
             float eps = tol * s;
-            return h > -eps && h < tolM + eps;
+            return h > -System.MathF.Max(under, tol) * s && h < tolM + eps;
         }
-        check.Expect(!EvalDecalOn(10f, -0.01f) && !EvalDecalOn(15f, -0.01f) && !EvalDecalOn(50f, -0.01f) && !EvalDecalOn(100f, -0.01f),
+        check.Expect(!EvalDecalOn(10f, -0.01f, tol) && !EvalDecalOn(15f, -0.01f, tol) && !EvalDecalOn(50f, -0.01f, tol) && !EvalDecalOn(100f, -0.01f, tol),
           "a 1 cm rug standing over a ground decal never folds the lower decal from 10 m through 100 m");
-        check.Expect(EvalDecalOn(3f, -3e-5f) && EvalDecalOn(10f, -3e-5f) && EvalDecalOn(10f, 0.05f) && !EvalDecalOn(10f, 0.15f),
+        check.Expect(EvalDecalOn(3f, -3e-5f, tol) && EvalDecalOn(10f, -3e-5f, tol) && EvalDecalOn(10f, 0.05f, tol) && !EvalDecalOn(10f, 0.15f, tol),
           "coplanar decals within D32F/large-coord rounding and decals <= 0.1 m above fold cleanly, while higher sheets do not");
+        // The oracle is content: a rural tileset's road sheet measured 5.8 mm under its own tile's ground mesh.
+        check.Expect(EvalDecalOn(10f, -0.0058f, dip) && EvalDecalOn(25f, -0.0058f, dip) && !EvalDecalOn(10f, -0.0058f, tol),
+          "a road sheet dipping 5.8 mm under its tile's ground folds into it at play distances, which the tight tolerance alone refuses");
+        check.Expect(EvalDecalOn(15f, -0.01f, dip) && !EvalDecalOn(15f, -0.01f, 0f),
+          "the writer keeps a decal 1 cm under the prepassed surface for the surface to judge, and a surface asking for no dip still gets CX_DECAL_TOL");
         log.Info(check.Ok ? "DecalLayer.SelfCheck: passed" : "DecalLayer.SelfCheck: FAILED");
     }
 }

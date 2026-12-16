@@ -128,7 +128,7 @@ void main()
 #endif
     if (kh < 0.0) discard;
     // CX-273: a decal fragment the layer already folded into the surface under it draws nothing here
-    if (uDecal == 2 && CxDecalOn(imageLoad(uDecalSurf, ivec2(gl_FragCoord.xy)).r, vDepth)) discard;
+    if (uDecal == 2 && CxDecalOn(imageLoad(uDecalSurf, ivec2(gl_FragCoord.xy)).r, vDepth, CX_DECAL_DIP)) discard;
     int slots = int(d.pbr.w);
 #ifdef CX_CONTENT_SLOT_MASK
     // A content fragment stage only uses texture1..5 as stock PBR maps when it #defines the matching *_MAP 1;
@@ -417,7 +417,7 @@ void main()
     {
         float z = texelFetch(uSceneDepth, ivec2(gl_FragCoord.xy), 0).r;
         float c = clamp(coverage * d.rot.w * kh, 0.0, 1.0);
-        if (c <= 0.0 || !CxDecalOn(z, vDepth)) discard;
+        if (c <= 0.0 || !CxDecalOn(z, vDepth, CX_DECAL_DIP)) discard;
         frag = vec4(albedo * c, c);
         oDecalSurf = vec2(z, vDepth);
         return;
@@ -430,7 +430,8 @@ void main()
     {
         ivec2 dp = ivec2(gl_FragCoord.xy);
         vec4 dl = imageLoad(uDecalLayer, dp);
-        if (dl.a < 1.0 && CxDecalOn(gl_FragCoord.z, imageLoad(uDecalSurf, dp).g))
+        // d.emi.w: 1 on a tileset's own surface, the only kind a dipping decal folds into (CX_DECAL_DIP)
+        if (dl.a < 1.0 && CxDecalOn(gl_FragCoord.z, imageLoad(uDecalSurf, dp).g, d.emi.w > 0.5 ? CX_DECAL_DIP : CX_DECAL_TOL))
         { albedo = albedo * dl.a + dl.rgb; cxDecalCover = 1.0 - dl.a; }
     }
     // 53 = the decal layer: how much of this surface's albedo the folded decals took, black where none did
