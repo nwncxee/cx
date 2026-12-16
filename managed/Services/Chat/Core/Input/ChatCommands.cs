@@ -13,10 +13,16 @@ public static class ChatCommands
     /// remaining message. <c>/t "Alice" hi</c> → <c>(Tell, "Alice", "hi")</c>;
     /// <c>/s hi</c> → <c>(Shout, null, "hi")</c>; plain text → <c>(null, null, original)</c>.</summary>
     // ponytail: /t takes a quoted target only (the portrait-click prefill); /o's unquoted first word is vanilla's own grammar
-    public static (Channel? channel, string? tellTarget, string rest) Parse(string text)
+    public static (Channel? channel, string? tellTarget, string rest) Parse(string text) => Parse(text, out _);
+
+    /// <summary>As <see cref="Parse(string)"/>, and whether the command names its target by PLAYER name
+    /// (<c>/tp</c>, <c>/tellplayer</c>) where <c>/t</c>, <c>/tell</c> and <c>/o</c> name a character.</summary>
+    public static (Channel? channel, string? tellTarget, string rest) Parse(string text, out bool tellByPlayer)
     {
+        tellByPlayer = false;
         if (string.IsNullOrEmpty(text)) return (null, null, text);
         RustParsedCommand r = RustHost.ChatParseCommand(text);
+        tellByPlayer = r.TargetByPlayer != 0;
         Channel? ch = r.Channel switch
         {
             0 => Channel.Talk,
@@ -72,6 +78,11 @@ public static class ChatCommands
         check.Expect(Parse("/tell \"A B\" hey") == (Channel.Tell, "A B", "hey"), "tell target with space");
         check.Expect(Parse("/t hi") == (Channel.Tell, null, "hi"), "tell without quotes = no target");
         check.Expect(Parse("/t \"\" hi") == (Channel.Tell, null, "\"\" hi"), "empty quotes = no target (close at 1, not >1)");
+        check.Expect(Parse("/tp \"Bob\" hi", out bool byPlayer) == (Channel.Tell, "Bob", "hi") && byPlayer, "/tp names a player");
+        check.Expect(Parse("/TELLPLAYER \"Bob\" hi", out byPlayer) == (Channel.Tell, "Bob", "hi") && byPlayer, "/tellplayer names a player");
+        check.Expect(Parse("/t \"Bob\" hi", out byPlayer) == (Channel.Tell, "Bob", "hi") && !byPlayer, "/t names a character");
+        check.Expect(Parse("/o Bob hi", out byPlayer) == (Channel.Tell, "Bob", "hi") && !byPlayer, "/o names a character");
+        check.Expect(Parse("/s hi", out byPlayer) == (Channel.Shout, null, "hi") && !byPlayer, "no tell, no player name");
 
         // Vanilla ## console prefix (CGuiInGameChatPrompt::ParseChatString)
         check.Expect(TryParseConsole("##DebugMode 1", out string cc) && cc == "DebugMode 1", "## extracts console command");

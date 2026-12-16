@@ -1202,6 +1202,10 @@ impl TellEchoLedger {
 pub struct ParsedCommand {
     pub channel: i32,
     pub has_target: u8,
+    /// The target names a player (account), not a character: the token was `/tp` or `/tellplayer`, which
+    /// `CGuiInGameChatPrompt::ParseChatString` resolves through `GetPlayerByPlayerName` where `/t` and
+    /// `/tell` go through `GetPlayerByCreatureName`. Set with or without a target.
+    pub target_by_player: u8,
     pub target_start: u32,
     pub target_len: u32,
     pub rest_start: u32,
@@ -1283,6 +1287,7 @@ pub fn parse_chat_command_u16(text: &[u16]) -> ParsedCommand {
     let passthrough = ParsedCommand {
         channel: CH_TAG_NONE,
         has_target: 0,
+        target_by_player: 0,
         target_start: 0,
         target_len: 0,
         rest_start: 0,
@@ -1297,6 +1302,7 @@ pub fn parse_chat_command_u16(text: &[u16]) -> ParsedCommand {
         None => &text[1..],
     };
     let is_o = eq_ascii_ci_u16(tok, b"o");
+    let by_player = u8::from(eq_ascii_ci_u16(tok, b"tp") || eq_ascii_ci_u16(tok, b"tellplayer"));
     let ch = if eq_ascii_ci_u16(tok, b"t")
         || eq_ascii_ci_u16(tok, b"tell")
         || eq_ascii_ci_u16(tok, b"tp")
@@ -1332,6 +1338,7 @@ pub fn parse_chat_command_u16(text: &[u16]) -> ParsedCommand {
             None => ParsedCommand {
                 channel: ch,
                 has_target: 1,
+                target_by_player: by_player,
                 target_start: rest_start as u32,
                 target_len: rest_len as u32,
                 rest_start: text.len() as u32,
@@ -1342,6 +1349,7 @@ pub fn parse_chat_command_u16(text: &[u16]) -> ParsedCommand {
                 ParsedCommand {
                     channel: ch,
                     has_target: 1,
+                    target_by_player: by_player,
                     target_start: rest_start as u32,
                     target_len: (end - rest_start) as u32,
                     rest_start: msg_start as u32,
@@ -1369,6 +1377,7 @@ pub fn parse_chat_command_u16(text: &[u16]) -> ParsedCommand {
             return ParsedCommand {
                 channel: ch,
                 has_target: 1,
+                target_by_player: by_player,
                 target_start: (rest_start + 1) as u32,
                 target_len: (cpos - rest_start - 1) as u32,
                 rest_start: msg_start as u32,
@@ -1379,6 +1388,7 @@ pub fn parse_chat_command_u16(text: &[u16]) -> ParsedCommand {
     ParsedCommand {
         channel: ch,
         has_target: 0,
+        target_by_player: by_player,
         target_start: 0,
         target_len: 0,
         rest_start: rest_start as u32,
@@ -2726,6 +2736,18 @@ mod tests {
         assert_eq!(from_u16(&s[p.target_start as usize..(p.target_start + p.target_len) as usize]), "Alice");
         assert_eq!(from_u16(&s[p.rest_start as usize..(p.rest_start + p.rest_len) as usize]), "hi");
 
+        assert_eq!(p.target_by_player, 0, "/t names a character");
+        for (line, by_player) in [
+            ("/tp \"Acct\" hi", 1),
+            ("/TellPlayer \"Acct\" hi", 1),
+            ("/tell \"Alice\" hi", 0),
+            ("/o Alice hi", 0),
+            ("/tp hi", 1),
+            ("/s hi", 0),
+            ("hi", 0),
+        ] {
+            assert_eq!(parse_chat_command_u16(&u16s(line)).target_by_player, by_player, "{line}");
+        }
         assert_eq!(parse_chat_command_u16(&u16s("/dm")).channel, CH_TAG_NONE);
         assert_eq!(parse_chat_command_u16(&u16s("/dm secret")).channel, CH_TAG_DM);
 

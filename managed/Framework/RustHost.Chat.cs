@@ -36,6 +36,7 @@ internal struct RustParsedCommand
 {
     public int Channel;
     public byte HasTarget;
+    public byte TargetByPlayer;
     public uint TargetStart;
     public uint TargetLen;
     public uint RestStart;

@@ -123,6 +123,8 @@ offset	CClientExoAppInternal	optionsPanelOpen	0x604	0x604	# InternalOptionsPanel
 offset	CClientExoAppInternal	cutsceneMode	0x630	0x630	# InternalCutsceneMode
 offset	CNWCPlayer	creatureName	0x40	0x40	# PlayerCreatureName
 offset	CNWCPlayer	creatureNameLen	0x48	0x48	# PlayerCreatureNameLen
+offset	CNWCPlayer	playerName	0x10	0x10	# PlayerAccountName
+offset	CNWCPlayer	playerNameLen	0x18	0x18	# PlayerAccountNameLen
 offset	CNWCPlayer	playerId	0x8	0x8	# PlayerId
 offset	CNWCPlayer	creatureId	0x34	0x34	# PlayerCreatureId
 offset	CClientExoAppInternal	players	0x38	0x38	# InternalPlayers

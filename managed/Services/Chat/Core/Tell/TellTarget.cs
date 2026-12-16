@@ -4,45 +4,45 @@ using CX.Framework;
 
 namespace CX.Services.Chat.Core;
 
-/// <summary>Pure send-decision for Tell tabs (ADR 0002): typed target beats pin; pin resolves via
-/// <see cref="IPlayerResolver"/>; unresolvable targets drop (never rerouted).</summary>
+/// <summary>Pure send-decision for Tell tabs (ADR 0002): typed target beats pin; a pin is a PLAYER name and
+/// resolves as one; unresolvable targets drop (never rerouted).</summary>
 public static class TellTarget
 {
-    /// <summary>Resolve the Tell target for a tab. <paramref name="typedName"/> (from a <c>/t "Name"</c>
-    /// command) beats the tab pin; either resolves via <paramref name="roster"/>. Returns a PlayerId, or
-    /// null (= drop).</summary>
-    public static uint? Resolve(Tab tab, string? typedName, IPlayerResolver? roster)
+    /// <summary>Who a submitted Tell goes to. <see cref="Id"/> is the live roster entry, null when nobody answers
+    /// to <see cref="Name"/>; <see cref="ByPlayer"/> says the name is a player name, which only ever sends by id.</summary>
+    public readonly record struct Target(uint? Id, string? Name, bool ByPlayer);
+
+    /// <summary>Resolve a submitted Tell the way <c>CGuiInGameChatPrompt::ParseChatString</c> does: a typed target
+    /// (<paramref name="typedName"/>) beats the tab pin, <c>/tp</c> (<paramref name="typedByPlayer"/>) looks it up
+    /// among player names and <c>/t</c> among character names. A pin is a player name, so it resolves as
+    /// <c>/tp</c> would: never by a character who happens to bear the same name.</summary>
+    public static Target SendTarget(Tab tab, string? typedName, bool typedByPlayer, IPlayerResolver? roster)
     {
         return RustHost.ChatTellTargetKind(!string.IsNullOrEmpty(typedName), tab.PinnedName.Length > 0) switch
         {
-            1 => roster?.Resolve(typedName!),
-            2 => roster?.Resolve(tab.PinnedName),
-            _ => null,
+            1 => new(typedByPlayer ? roster?.ResolvePlayer(typedName!) : roster?.Resolve(typedName!), typedName, typedByPlayer),
+            2 => new(roster?.ResolvePlayer(tab.PinnedName), tab.PinnedName, true),
+            _ => default,
         };
     }
 
-    /// <summary>Same precedence as <see cref="Resolve"/> but returns the effective player name
-    /// (for name-based send). No client-side presence gate: the server validates the name,
-    /// so stale tabs and cross-area players are not silently dropped.</summary>
-    public static string? ResolveName(Tab tab, string? typedName, IPlayerResolver? roster)
+    /// <summary>Who a click on a chat line's portrait tells: the player the line named when it arrived
+    /// (<paramref name="sender"/>, a player name), under the id that player has on the roster now (null while
+    /// offline). A line's own id is its sender's connection at arrival and names nobody, or somebody else, after a
+    /// relog; only a line that carries no name falls back to it. Vanilla's reply button goes by that id alone.</summary>
+    public static (string? Name, uint? PlayerId) OfLine(string sender, uint linePlayerId, IPlayerResolver? roster)
     {
-        return RustHost.ChatTellTargetKind(!string.IsNullOrEmpty(typedName), tab.PinnedName.Length > 0) switch
-        {
-            1 => typedName,
-            2 => tab.PinnedName,
-            _ => null,
-        };
-    }
-
-    /// <summary>Who a click on a chat line's portrait tells: the speaker the line named when it arrived, under
-    /// the id that name has on the roster now (null while offline). A line's own id is its speaker's connection
-    /// at arrival and names nobody, or somebody else, after a relog; only a line that carries no name falls back to it.</summary>
-    public static (string? Name, uint? PlayerId) OfLine(string speaker, uint linePlayerId, IPlayerResolver? roster)
-    {
-        if (speaker.Length > 0) return (speaker, roster?.Resolve(speaker));
-        string? name = roster?.NameOf(linePlayerId);
+        if (sender.Length > 0) return (sender, roster?.ResolvePlayer(sender));
+        string? name = roster?.PlayerNameOf(linePlayerId);
         return (name, name != null ? linePlayerId : null);
     }
+
+    /// <summary>What the prompt holds when a Tell is started with routing off: <c>/tp "Player" </c> for a known
+    /// <paramref name="player"/>, as <c>CGuiInGame::PrepChatPromptForTellToPlayer</c> writes it for the chat-log
+    /// portrait, the party-bar portrait and the radial's "send message"; <c>/t "name" </c> for a name no player
+    /// answers to.</summary>
+    public static string Prefill(string? player, string name)
+        => player != null ? $"/tp \"{player}\" " : $"/t \"{name}\" ";
 
     /// <summary>Record a tell about to go out so its echo can be tagged with the recipient. The echo the
     /// server returns is a plain tell from yourself; nothing in it names who it went to. <paramref name="wire"/>
@@ -75,59 +75,70 @@ public static class TellTarget
         Sent("Zośka", "cze\u009c\u00e6");   // cp1250 bytes of "cześć", as EngineBytes hands them over
         check.Expect(TakeEcho("Me: [Powiedz] cze\u009c\u00e6") == "Zośka", "byte-space text matches its byte-per-char echo");
 
+        // Two players share the character name "Unknown" (a server that hides names); Alice's player name is
+        // also Bob's character name.
         var roster = new FakeRoster();
-        roster.Players["Alice"] = 42u;
-        roster.Players["Bob"] = 99u;
+        roster.Add(42u, player: "alice_acct", character: "Alice");
+        roster.Add(99u, player: "Alice", character: "Bob");
+        roster.Add(7u, player: "x1", character: "Unknown");
+        roster.Add(8u, player: "x2", character: "Unknown");
+        static uint? Id(Target t) => t.Id;
 
-        // Pinned + online -> resolves to the live id
-        var pinned = new Tab("Tell:Alice", 0x002) { PinnedName = "Alice" };
-        check.Expect(Resolve(pinned, null, roster) == 42u, "pinned online resolves");
+        // Pinned + online -> the pinned PLAYER, even when another player's character bears the pin's name.
+        var pinned = new Tab("T:Bob", 0x002) { PinnedName = "Alice" };
+        check.Expect(Id(SendTarget(pinned, null, false, roster)) == 99u, "a pin resolves as a player name, not a character name");
+        check.Expect(SendTarget(pinned, null, false, roster) == new Target(99u, "Alice", true), "a pin sends by player name");
 
-        // Pinned + offline -> null (drop, never reroute)
-        var offline = new Tab("Tell:Eve", 0x002) { PinnedName = "Eve" };
-        check.Expect(Resolve(offline, null, roster) == null, "pinned offline drops");
+        // Two "Unknown"s: each tab reaches its own player.
+        var hidden1 = new Tab("T:x1", 0x002) { PinnedName = "x1" };
+        var hidden2 = new Tab("T:x2", 0x002) { PinnedName = "x2" };
+        check.Expect(Id(SendTarget(hidden1, null, false, roster)) == 7u && Id(SendTarget(hidden2, null, false, roster)) == 8u,
+            "two players with one character name each keep their own tab's tells");
 
-        // Typed target beats pin: /t "Bob" on an Alice-pinned tab sends to Bob
-        check.Expect(Resolve(pinned, "Bob", roster) == 99u, "typed target beats pin");
+        // Pinned + offline -> no id (drop, never reroute); a character of that name is not the player.
+        var offline = new Tab("T:Eve", 0x002) { PinnedName = "Eve" };
+        check.Expect(SendTarget(offline, null, false, roster) == new Target(null, "Eve", true), "pinned offline has no id");
+        var charPin = new Tab("T:Unknown", 0x002) { PinnedName = "Unknown" };
+        check.Expect(Id(SendTarget(charPin, null, false, roster)) == null, "a pin never falls back to a character name");
 
-        // Typed target offline -> drop (not rerouted to pin)
-        check.Expect(Resolve(pinned, "Eve", roster) == null, "typed offline drops even with valid pin");
+        // Typed target beats pin, in the name space its command names.
+        check.Expect(SendTarget(pinned, "Alice", false, roster) == new Target(42u, "Alice", false), "/t finds the character");
+        check.Expect(SendTarget(pinned, "Alice", true, roster) == new Target(99u, "Alice", true), "/tp finds the player");
+        check.Expect(Id(SendTarget(pinned, "x2", true, roster)) == 8u, "/tp reaches the second of two same-named characters");
+        check.Expect(Id(SendTarget(pinned, "Unknown", false, roster)) == 7u, "/t reaches the first bearer of a shared character name, as vanilla does");
+        check.Expect(Id(SendTarget(pinned, "Unknown", true, roster)) == null, "/tp does not take a character name");
+        check.Expect(Id(SendTarget(pinned, "x1", false, roster)) == 7u, "/t falls back to a player name no character bears");
+        check.Expect(Id(SendTarget(pinned, "Eve", false, roster)) == null, "typed offline has no id even with a valid pin");
 
-        // Unpinned + no typed target -> null
+        // Unpinned: no target without a typed one.
         var unpinned = new Tab("Tell", 0x002);
-        check.Expect(Resolve(unpinned, null, roster) == null, "unpinned with no target is null");
+        check.Expect(SendTarget(unpinned, null, false, roster) == default, "unpinned with no target is nobody");
+        check.Expect(Id(SendTarget(unpinned, "Bob", false, roster)) == 99u, "unpinned with typed target resolves");
+        check.Expect(Id(SendTarget(new Tab("Tell", 0x002) { PinnedName = "" }, null, false, roster)) == null, "empty pin = unpinned");
 
-        // Unpinned + typed target -> resolves
-        check.Expect(Resolve(unpinned, "Alice", roster) == 42u, "unpinned with typed target resolves");
+        // Case-sensitive: engine uses strcmp, so "alice" != "Alice".
+        check.Expect(Id(SendTarget(new Tab("T:alice", 0x002) { PinnedName = "alice" }, null, false, roster)) == null, "case-sensitive: wrong case has no id");
 
-        // Case-sensitive: engine uses strcmp, so "alice" != "Alice" -> drop
-        var casePin = new Tab("Tell:alice", 0x002) { PinnedName = "alice" };
-        check.Expect(Resolve(casePin, null, roster) == null, "case-sensitive: wrong case drops");
+        // Null resolver -> no id, name kept.
+        check.Expect(SendTarget(pinned, null, false, null) == new Target(null, "Alice", true), "null resolver: pinned has no id");
+        check.Expect(SendTarget(unpinned, "Alice", false, null) == new Target(null, "Alice", false), "null resolver: typed has no id");
 
-        // Null resolver -> drops safely
-        check.Expect(Resolve(pinned, null, null) == null, "null resolver drops pinned");
-        check.Expect(Resolve(unpinned, "Alice", null) == null, "null resolver drops typed");
+        // The prompt with routing off: vanilla's /tp for a player, /t for a name no player answers to.
+        check.Expect(Prefill("x2", "Unknown") == "/tp \"x2\" ", "a known player prefills /tp with the player name");
+        check.Expect(Prefill(null, "Guard") == "/t \"Guard\" ", "a name with no player prefills /t");
 
-        // Empty PinnedName = unpinned
-        var emptyPin = new Tab("Tell", 0x002) { PinnedName = "" };
-        check.Expect(Resolve(emptyPin, null, roster) == null, "empty pin = unpinned");
-
-        // ResolveName: same precedence, no client-side presence gate (server validates)
-        check.Expect(ResolveName(pinned, null, roster) == "Alice", "ResolveName pinned online");
-        check.Expect(ResolveName(pinned, "Bob", roster) == "Bob", "ResolveName typed beats pin");
-        check.Expect(ResolveName(offline, null, roster) == "Eve", "ResolveName offline still returns name");
-        check.Expect(ResolveName(unpinned, null, roster) == null, "ResolveName unpinned no target");
-
-        // A portrait click after the speaker relogged: Alice spoke as 42, came back as 57, and Bob took 42.
+        // A portrait click: the line's sender is a player name, so the second "Unknown" is told, not the first.
+        check.Expect(OfLine("x2", 8u, roster) == ("x2", 8u), "a line's portrait tells its own sender among same-named characters");
+        // After the sender relogged: alice_acct spoke as 42, came back as 57, and x1 took 42.
         var relog = new FakeRoster();
-        relog.Players["Alice"] = 57u;
-        relog.Players["Bob"] = 42u;
-        check.Expect(OfLine("Alice", 42u, relog) == ("Alice", 57u), "a line's speaker is told under the id she has now");
-        relog.Players.Remove("Alice");
-        check.Expect(OfLine("Alice", 42u, relog) == ("Alice", null), "an offline speaker keeps her name and has no id");
-        check.Expect(OfLine("", 42u, relog) == ("Bob", 42u), "a line with no name falls back to its id");
+        relog.Add(57u, player: "alice_acct", character: "Alice");
+        relog.Add(42u, player: "x1", character: "Unknown");
+        check.Expect(OfLine("alice_acct", 42u, relog) == ("alice_acct", 57u), "a line's sender is told under the id she has now");
+        relog.Remove(57u);
+        check.Expect(OfLine("alice_acct", 42u, relog) == ("alice_acct", null), "an offline sender keeps her name and has no id");
+        check.Expect(OfLine("", 42u, relog) == ("x1", 42u), "a line with no name falls back to its id");
         check.Expect(OfLine("", 7u, relog) == (null, null), "a line with no name and a dead id names nobody");
-        check.Expect(OfLine("Alice", 42u, null) == ("Alice", null), "no roster still names the speaker");
+        check.Expect(OfLine("alice_acct", 42u, null) == ("alice_acct", null), "no roster still names the sender");
 
         RustHost.ChatTellClear();
         for (int i = 0; i < 8; i++) Sent("Pal", $"echo-{(char)('a' + i)}");
@@ -137,14 +148,35 @@ public static class TellTarget
         log.Info(check.Ok ? "TellTarget.SelfCheck: passed" : "TellTarget.SelfCheck: FAILED");
     }
 
-    /// <summary>In-memory fake for off-device tests. Case-sensitive (matching the engine's strcmp).</summary>
-    private sealed class FakeRoster : IPlayerResolver
+    /// <summary>In-memory fake for off-device tests: roster entries with a player and a character name each, in
+    /// roster order. Case-sensitive, first match wins (matching the engine's strcmp list walks).</summary>
+    internal sealed class FakeRoster : IPlayerResolver
     {
-        public readonly Dictionary<string, uint> Players = new();
-        public uint? Resolve(string name) => Players.TryGetValue(name, out uint id) ? id : null;
+        private readonly List<(uint Id, string Player, string Character)> _entries = new();
+        /// <summary>The id <see cref="LocalIngestId"/> answers with: the player at the keyboard.</summary>
+        public uint? Local;
+        public uint? LocalIngestId() => Local;
+        public IReadOnlyList<string> OnlineNames() => _entries.ConvertAll(e => e.Character);
+        public void Add(uint id, string player, string character) => _entries.Add((id, player, character));
+        public void Remove(uint id) => _entries.RemoveAll(e => e.Id == id);
+        public uint? ResolvePlayer(string playerName)
+        {
+            foreach (var e in _entries) if (e.Player == playerName) return e.Id;
+            return null;
+        }
+        public uint? Resolve(string name)
+        {
+            foreach (var e in _entries) if (e.Character == name) return e.Id;
+            return ResolvePlayer(name);
+        }
         public string? NameOf(uint playerId)
         {
-            foreach (var kv in Players) if (kv.Value == playerId) return kv.Key;
+            foreach (var e in _entries) if (e.Id == playerId) return e.Character;
+            return null;
+        }
+        public string? PlayerNameOf(uint playerId)
+        {
+            foreach (var e in _entries) if (e.Id == playerId) return e.Player;
             return null;
         }
     }

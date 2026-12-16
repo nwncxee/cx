@@ -751,6 +751,8 @@ pub enum LayoutId {
     InternalCutsceneMode,
     PlayerCreatureName,
     PlayerCreatureNameLen,
+    PlayerAccountName,
+    PlayerAccountNameLen,
     PlayerId,
     PlayerCreatureId,
     InternalPlayers,
@@ -1145,7 +1147,7 @@ pub enum LayoutId {
     MdlcModelAnimScale,
 }
 
-pub const LAYOUT_META: [LayoutMeta; 1117] = [
+pub const LAYOUT_META: [LayoutMeta; 1119] = [
     LayoutMeta { row: "ModulePredictYawImpulse", class_name: "CNWCModule", field_name: "predictYawImpulse", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "ModulePredictPitchImpulse", class_name: "CNWCModule", field_name: "predictPitchImpulse", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "RtModuleMinutesPerHour", class_name: "ShaderExposedRuntimeData", field_name: "moduleMinutesPerHour", probe: ProbeKind::None, embedded: false, count: 0 },
@@ -1871,6 +1873,8 @@ pub const LAYOUT_META: [LayoutMeta; 1117] = [
     LayoutMeta { row: "InternalCutsceneMode", class_name: "CClientExoAppInternal", field_name: "cutsceneMode", probe: ProbeKind::Byte01, embedded: false, count: 0 },
     LayoutMeta { row: "PlayerCreatureName", class_name: "CNWCPlayer", field_name: "creatureName", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "PlayerCreatureNameLen", class_name: "CNWCPlayer", field_name: "creatureNameLen", probe: ProbeKind::None, embedded: false, count: 0 },
+    LayoutMeta { row: "PlayerAccountName", class_name: "CNWCPlayer", field_name: "playerName", probe: ProbeKind::None, embedded: false, count: 0 },
+    LayoutMeta { row: "PlayerAccountNameLen", class_name: "CNWCPlayer", field_name: "playerNameLen", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "PlayerId", class_name: "CNWCPlayer", field_name: "playerId", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "PlayerCreatureId", class_name: "CNWCPlayer", field_name: "creatureId", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "InternalPlayers", class_name: "CClientExoAppInternal", field_name: "players", probe: ProbeKind::None, embedded: false, count: 0 },
@@ -2266,7 +2270,7 @@ pub const LAYOUT_META: [LayoutMeta; 1117] = [
 ];
 
 impl LayoutId {
-    pub const COUNT: usize = 1117;
+    pub const COUNT: usize = 1119;
     #[inline]
     pub const fn meta(self) -> &'static LayoutMeta {
         &LAYOUT_META[self as usize]
@@ -2998,6 +3002,8 @@ impl LayoutId {
             "InternalCutsceneMode" => Some(Self::InternalCutsceneMode),
             "PlayerCreatureName" => Some(Self::PlayerCreatureName),
             "PlayerCreatureNameLen" => Some(Self::PlayerCreatureNameLen),
+            "PlayerAccountName" => Some(Self::PlayerAccountName),
+            "PlayerAccountNameLen" => Some(Self::PlayerAccountNameLen),
             "PlayerId" => Some(Self::PlayerId),
             "PlayerCreatureId" => Some(Self::PlayerCreatureId),
             "InternalPlayers" => Some(Self::InternalPlayers),
@@ -14537,6 +14543,30 @@ pub mod views {
         #[inline]
         pub unsafe fn set_creature_name_len(&self, val: u32) {
             unsafe { core::ptr::write_unaligned((self.ptr + crate::engine::builds::offset(super::LayoutId::PlayerCreatureNameLen)) as *mut u32, val) };
+        }
+        #[inline]
+        pub unsafe fn player_name(&self) -> isize {
+            unsafe { core::ptr::read_unaligned((self.ptr + crate::engine::builds::offset(super::LayoutId::PlayerAccountName)) as *const isize) }
+        }
+        #[inline]
+        pub fn player_name_ptr(&self) -> *mut isize {
+            (self.ptr + crate::engine::builds::offset(super::LayoutId::PlayerAccountName)) as *mut isize
+        }
+        #[inline]
+        pub unsafe fn set_player_name(&self, val: isize) {
+            unsafe { core::ptr::write_unaligned((self.ptr + crate::engine::builds::offset(super::LayoutId::PlayerAccountName)) as *mut isize, val) };
+        }
+        #[inline]
+        pub unsafe fn player_name_len(&self) -> u32 {
+            unsafe { core::ptr::read_unaligned((self.ptr + crate::engine::builds::offset(super::LayoutId::PlayerAccountNameLen)) as *const u32) }
+        }
+        #[inline]
+        pub fn player_name_len_ptr(&self) -> *mut u32 {
+            (self.ptr + crate::engine::builds::offset(super::LayoutId::PlayerAccountNameLen)) as *mut u32
+        }
+        #[inline]
+        pub unsafe fn set_player_name_len(&self, val: u32) {
+            unsafe { core::ptr::write_unaligned((self.ptr + crate::engine::builds::offset(super::LayoutId::PlayerAccountNameLen)) as *mut u32, val) };
         }
         #[inline]
         pub unsafe fn player_id(&self) -> u32 {
