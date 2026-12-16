@@ -514,7 +514,7 @@ scrollbar, which the text width reserves and the thumb hit-test shares.
 | chat.stickywhisper | Whisper | T | off | U | L | Sticky channels | Stay on Whisper after sending a message instead of returning to Talk (or the last sticky channel). |
 | chat.stickyparty | Party | T | off | U | L | Sticky channels | Stay on Party after sending a message instead of returning to Talk (or the last sticky channel). |
 | chat.stickydm | DM | T | off | U | L | Sticky channels | Stay on DM after sending a message instead of returning to Talk (or the last sticky channel). |
-| chat.histrecall | Up-arrow history | T | on | U | L | History | Up brings back lines you sent earlier and Down walks forward again; off, the arrow keys do nothing in the typing bar. |
+| chat.histrecall | Up-arrow history | T | off | U | L | History | Up brings back lines you sent earlier and Down walks forward again; off, the arrow keys do nothing in the typing bar. |
 | chat.histsave | Remember sent lines between sessions | T | on | U | L | History | Lines you sent stay in the Up-arrow history after a restart, in `cx-chat-history.txt` beside `cx.cfg`; turning this off deletes the file. |
 | chat.pairs | Close brackets and quotes | T | on | A | L | Typing | `(` `[` `"` or `*` adds the closing mark; typing it again steps over it; with text selected the mark wraps it. |
 | chat.counter | Show a character count | T | off | A | L | Typing | A running count of the characters in the line, at the right end of the typing bar. A line holds up to 4000. |

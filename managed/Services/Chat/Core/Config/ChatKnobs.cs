@@ -42,7 +42,7 @@ internal static class ChatKnobs
                                  help: "Let game panels and NUI windows cover the chat and receive clicks and scrolling. Overrides Draw above NUI.");
         Notify = G.Toggle("notify", "Desktop chat notifications", false,
                           help: "Shows a desktop notification when another player speaks to you while the game is in the background. Ignores combat and server messages.");
-        HistRecall = G.Toggle("histrecall", "Up-arrow history", true,
+        HistRecall = G.Toggle("histrecall", "Up-arrow history", false,
                               help: "Pressing Up while typing brings back lines you sent earlier, and Down walks forward again. Turn this off if you hit the arrow keys by accident.").AllowServer();
         HistSave = G.Toggle("histsave", "Save chat history", true,
                             help: "Keeps your sent lines in Up-arrow history across restarts (saved in cx-chat-history.txt). Turning this off deletes the saved history.");
