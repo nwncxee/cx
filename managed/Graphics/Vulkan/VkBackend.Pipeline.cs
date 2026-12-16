@@ -114,7 +114,7 @@ internal sealed unsafe partial class VkBackend
     private void Respecialize(bool viz)
     {
         LibraryState l = _lib;
-        foreach (VkPipeline lib in l.Libs.Values) l.Grave.Add(lib);
+        foreach (VkPipeline lib in l.Libs.Values) OrphanLibrary(lib);
         l.Libs.Clear();
         l.ByShader.Clear();
         int made = 0, kept = 0;
@@ -135,7 +135,7 @@ internal sealed unsafe partial class VkBackend
             o.Optimised = false;
             _pipeCacheDirty = true;
             Name(VkObjectType.Pipeline, fresh.Handle, o.What);
-            Later(() => _vkd.vkDestroyPipeline(old));
+            RetirePipeline(old);
             made++;
             if (linked) QueueOptimised(o, o.Desc, o.Dyn, o.What);
         }

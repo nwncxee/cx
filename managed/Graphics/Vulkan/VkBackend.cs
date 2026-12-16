@@ -936,7 +936,7 @@ internal sealed unsafe partial class VkBackend : IDevice
         PipeObj o = v.Obj;
         o.Dead = true;
         if (o.Key != null) _shared.Remove(o.Key);
-        Later(() => _vkd.vkDestroyPipeline(o.Handle));
+        RetirePipeline(o.Handle);
     }
 
     /// <summary>A vertex layout to name in a <see cref="PipelineDesc"/>; held as declared, resolved per pipeline.</summary>

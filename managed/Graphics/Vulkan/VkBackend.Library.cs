@@ -33,13 +33,21 @@ internal sealed unsafe partial class VkBackend
         public string? Error;
     }
 
-    /// <summary>The libraries by part key, the keys each stage's libraries sit under, the libraries a destroyed stage
-    /// left until no link can still read them, the worker's dedicated pipeline cache, and its two queues.</summary>
+    /// <summary>The libraries by part key, the keys each stage's libraries sit under, who still holds each library,
+    /// the worker's dedicated pipeline cache, and its two queues.</summary>
     private sealed class LibraryState
     {
         public readonly Dictionary<string, VkPipeline> Libs = new();
         public readonly Dictionary<uint, List<string>> ByShader = new();
-        public readonly List<VkPipeline> Grave = new();
+        /// <summary>Every library alive, by handle, with how many linked pipelines and queued links hold it. Vulkan
+        /// keeps a library in use for as long as a pipeline linked from it is, so a library goes with its last
+        /// holder and never with the stage alone.</summary>
+        public readonly Dictionary<ulong, int> Users = new();
+        /// <summary>Libraries whose stage is gone or whose specialization turned over: no new link takes them, and
+        /// each is destroyed when its last holder lets go.</summary>
+        public readonly HashSet<ulong> Orphans = new();
+        /// <summary>The libraries each linked pipeline, by handle, was linked from.</summary>
+        public readonly Dictionary<ulong, VkPipeline[]> LinkedFrom = new();
         public readonly List<VkShaderModule> ShaderGrave = new();
         public readonly ConcurrentQueue<LinkJob> Jobs = new(), Done = new();
         public readonly AutoResetEvent Wake = new(false);
@@ -72,7 +80,54 @@ internal sealed unsafe partial class VkBackend
     {
         VkPipeline* libs = stackalloc VkPipeline[4];
         if (!LibrariesOf(d, dyn, what, libs)) return default;
-        return Build(d, dyn, Part.None, libs, 4, what, out _);
+        VkPipeline pipe = Build(d, dyn, Part.None, libs, 4, what, out _);
+        if (pipe.IsNotNull) HoldLibraries(pipe, [libs[0], libs[1], libs[2], libs[3]]);
+        return pipe;
+    }
+
+    /// <summary><paramref name="pipe"/> was linked from <paramref name="libs"/>, which now live at least as long as it does.</summary>
+    private void HoldLibraries(VkPipeline pipe, VkPipeline[] libs)
+    {
+        LibraryState l = _lib;
+        l.LinkedFrom[pipe.Handle] = libs;
+        foreach (VkPipeline lib in libs) l.Users[lib.Handle] = l.Users.GetValueOrDefault(lib.Handle) + 1;
+    }
+
+    /// <summary>One holder of <paramref name="libs"/> is gone; an orphaned library nobody holds any more is destroyed
+    /// behind whatever was queued before this call, its last linked pipeline included.</summary>
+    private void ReleaseLibraries(VkPipeline[] libs)
+    {
+        LibraryState l = _lib;
+        foreach (VkPipeline lib in libs)
+        {
+            int left = l.Users.GetValueOrDefault(lib.Handle) - 1;
+            l.Users[lib.Handle] = left;
+            if (left <= 0 && l.Orphans.Contains(lib.Handle)) DestroyLibrary(lib);
+        }
+    }
+
+    /// <summary><paramref name="lib"/> takes no new link: destroyed now if nobody holds it, else with its last holder.</summary>
+    private void OrphanLibrary(VkPipeline lib)
+    {
+        LibraryState l = _lib;
+        if (l.Users.GetValueOrDefault(lib.Handle) <= 0) DestroyLibrary(lib);
+        else l.Orphans.Add(lib.Handle);
+    }
+
+    private void DestroyLibrary(VkPipeline lib)
+    {
+        LibraryState l = _lib;
+        l.Users.Remove(lib.Handle);
+        l.Orphans.Remove(lib.Handle);
+        Later(() => _vkd.vkDestroyPipeline(lib));
+    }
+
+    /// <summary>Destroy a graphics pipeline once the GPU is past it, and let go of the libraries it was linked from.</summary>
+    private void RetirePipeline(VkPipeline pipe)
+    {
+        if (pipe.IsNull) return;
+        Later(() => _vkd.vkDestroyPipeline(pipe));
+        if (_lib.LinkedFrom.Remove(pipe.Handle, out VkPipeline[]? libs)) ReleaseLibraries(libs);
     }
 
     /// <summary>The four libraries <paramref name="d"/> links from, into <paramref name="libs"/>; false (logged) when one
@@ -96,6 +151,7 @@ internal sealed unsafe partial class VkBackend
         lib = Build(d, dyn, part, null, 0, $"{what} ({part} library)", out _);
         if (lib.IsNull) return lib;
         l.Libs[key] = lib;
+        l.Users[lib.Handle] = 0;
         foreach (ShaderId s in (ReadOnlySpan<ShaderId>)[a, b])
         {
             if (s.IsNull) continue;
@@ -128,7 +184,9 @@ internal sealed unsafe partial class VkBackend
         VkPipeline* libs = stackalloc VkPipeline[4];
         if (!LibrariesOf(d, dyn, what, libs)) return;
         EnsureWorkerCache();
-        l.Jobs.Enqueue(new LinkJob(obj, d, dyn, [libs[0], libs[1], libs[2], libs[3]], null, default, what, _specGen));
+        VkPipeline[] held = [libs[0], libs[1], libs[2], libs[3]];
+        foreach (VkPipeline lib in held) l.Users[lib.Handle] = l.Users.GetValueOrDefault(lib.Handle) + 1;
+        l.Jobs.Enqueue(new LinkJob(obj, d, dyn, held, null, default, what, _specGen));
         l.InFlight++;
         if (l.Worker == null)
         {
@@ -199,6 +257,7 @@ internal sealed unsafe partial class VkBackend
             PipeObj o = job.Obj;
             if (job.Result.IsNull)
             {
+                if (job.Libs != null) ReleaseLibraries(job.Libs);
                 if (o.Handle.IsNull)
                 {
                     o.Failed = true;
@@ -220,14 +279,17 @@ internal sealed unsafe partial class VkBackend
                     o.Dead = true;
                 }
                 Later(() => _vkd.vkDestroyPipeline(fresh));
+                if (job.Libs != null) ReleaseLibraries(job.Libs);
                 continue;
             }
+            // the job's hold on its libraries passes to the pipeline it made
+            if (job.Libs != null) l.LinkedFrom[fresh.Handle] = job.Libs;
             o.Handle = fresh;
             o.Optimised = true;
             if (l.WorkerCache.IsNotNull) l.WorkerCacheDirty = true;
             _pipeCacheDirty = true;
             Name(VkObjectType.Pipeline, fresh.Handle, old.IsNotNull ? job.What + " (optimised)" : job.What);
-            if (old.IsNotNull) Later(() => _vkd.vkDestroyPipeline(old));
+            RetirePipeline(old);
         }
         if (l.InFlight == 0 && l.WorkerCacheDirty && l.WorkerCache.IsNotNull && _pipeCache.IsNotNull && !PipeCacheSaveInFlight)
         {
@@ -235,12 +297,6 @@ internal sealed unsafe partial class VkBackend
             VkPipelineCache wc = l.WorkerCache;
             _vkd.vkMergePipelineCaches(_pipeCache, 1, &wc);
             _pipeCacheDirty = true;
-        }
-        if (l.InFlight == 0 && l.Grave.Count > 0)
-        {
-            VkPipeline[] dead = l.Grave.ToArray();
-            l.Grave.Clear();
-            Later(() => { foreach (VkPipeline p in dead) _vkd.vkDestroyPipeline(p); });
         }
         if (l.InFlight == 0 && l.ShaderGrave.Count > 0)
         {
@@ -284,7 +340,20 @@ internal sealed unsafe partial class VkBackend
         LibraryState l = _lib;
         if (!l.ByShader.Remove(s.Value, out List<string>? keys)) return;
         foreach (string k in keys)
-            if (l.Libs.Remove(k, out VkPipeline lib)) l.Grave.Add(lib);
+            if (l.Libs.Remove(k, out VkPipeline lib)) OrphanLibrary(lib);
+    }
+
+    /// <summary>How many libraries are alive, and how many of them <paramref name="p"/>'s pipeline holds: the
+    /// self-checks' view of a library's lifetime.</summary>
+    internal int LibrariesAlive => _lib.Users.Count;
+
+    internal int LibrariesHeldBy(PipelineId p)
+    {
+        if (!_pipelines.TryGet(p.Value, out VkPipe v) || !_lib.LinkedFrom.TryGetValue(v.Obj.Handle.Handle, out VkPipeline[]? libs)) return 0;
+        int n = 0;
+        foreach (VkPipeline lib in libs)
+            if (_lib.Users.GetValueOrDefault(lib.Handle) > 0) n++;
+        return n;
     }
 
     /// <summary>Stop the worker, merge its cache, and free its cache and every library, after the device is idle.</summary>
@@ -308,11 +377,12 @@ internal sealed unsafe partial class VkBackend
             _vkd.vkDestroyPipelineCache(l.WorkerCache);
             l.WorkerCache = default;
         }
-        foreach (VkPipeline p in l.Libs.Values) _vkd.vkDestroyPipeline(p);
-        foreach (VkPipeline p in l.Grave) _vkd.vkDestroyPipeline(p);
+        foreach (ulong lib in l.Users.Keys) _vkd.vkDestroyPipeline(new VkPipeline(lib));
         foreach (VkShaderModule m in l.ShaderGrave) _vkd.vkDestroyShaderModule(m);
         l.Libs.Clear();
-        l.Grave.Clear();
+        l.Users.Clear();
+        l.Orphans.Clear();
+        l.LinkedFrom.Clear();
         l.ShaderGrave.Clear();
         l.Wake.Dispose();
     }
