@@ -218,7 +218,6 @@ internal static unsafe partial class LightmapBake
         // light stays dynamic until the arena ranges are charted, which is what keeps the tiles lit
         // meanwhile. Self-retiring: the first chart offered ends it.
         if (!Produces) { CensusDynamic++; return false; }
-        if (_drift.EverGone.Contains(id)) { CensusDynamic++; return false; }
         if (_closed)
         {
             // Only a light near its own entry was baked.

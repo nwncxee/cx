@@ -33,13 +33,13 @@ uniform ivec3 uAirTiles;    // xy = interior tile grid size (0 = mask off), z = 
 /// Steps along the part of the ray the air lies across, and the farthest the march looks, metres.
 const int CX_AIR_STEPS = 16;
 const float CX_AIR_FAR = 64.0;
-/// Sub-step ceilings for the density march: near steps (< CX_AIR_SPLIT_FAR) keep up to three base sub-steps
-/// and refine steep ledges up to four sub-steps; far grazing steps (>= CX_AIR_SPLIT_FAR) stay at two base
+/// Sub-step ceilings for the density march: near steps (< CX_AIR_SPLIT_FAR) keep up to four base sub-steps
+/// and refine steep ledges up to six sub-steps; far grazing steps (>= CX_AIR_SPLIT_FAR) stay at two base
 /// sub-steps with no split, capping worst-case grazing-angle march work and wave divergence.
-const int CX_AIR_NEAR_SUB_MAX = 3;
+const int CX_AIR_NEAR_SUB_MAX = 4;
 const int CX_AIR_SUB_MAX = 2;
-const int CX_AIR_SPLIT_MAX = 4;
-const float CX_AIR_SPLIT_FAR = 18.0;
+const int CX_AIR_SPLIT_MAX = 6;
+const float CX_AIR_SPLIT_FAR = 24.0;
 /// How strongly a metre of dust per metre of path dims and scatters, per unit of the profile.
 const float CX_AIR_SIGMA = 0.5;
 /// The share of the light the dust, and an interior's mist, dim that they scatter back toward the eye.
@@ -715,7 +715,7 @@ vec4 CxAirMarch(ivec2 q)
             float stepEndZ = (pitDown && dot(toSurf, toSurf) < 0.25) ? surf.z : 1e9;
             bool split = false;
             float fz, th;
-            vec2 dAt = CxAirAt(pAt, dir, subDl, stepEndZ, !refined && canSplit && s == 0, split, fz, th);
+            vec2 dAt = CxAirAt(pAt, dir, subDl, stepEndZ, !refined && canSplit, split, fz, th);
             if (split)
             {
                 stepTau = vec2(0.0);
