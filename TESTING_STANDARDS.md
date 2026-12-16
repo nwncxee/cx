@@ -5,7 +5,7 @@ Test rules and verification surfaces; build & run commands live in [`AGENTS.md`]
 ## Rust core (`rust/`)
 
 - **Unit & boundary tests:** `cargo test --manifest-path rust/Cargo.toml --offline` (also run by `./build.sh`). Back FFI boundaries, decoders, and parsers with real fixtures or byte-level roundtrips.
-- **Miri (UB & FFI safety):** Runs in CI (`ci.yml`'s `rust-miri` job) when `rust/` changes using pinned nightly `rustup` toolchain `nightly-2026-04-14` (`flake.nix` ships stable `1.95`); run `cargo +nightly-2026-04-14 miri test --manifest-path rust/Cargo.toml -p cx_ffi -p cx_host` when changing `unsafe`/FFI.
+- **Miri (UB & FFI safety):** Runs in CI (`ci.yml`'s `rust-miri` job) when `rust/` changes using pinned nightly `rustup` toolchain `nightly-2026-04-14` (`default.nix` ships stable `1.95`); run `cargo +nightly-2026-04-14 miri test --manifest-path rust/Cargo.toml -p cx_ffi -p cx_host` when changing `unsafe`/FFI.
 - **Verus & Kani:** `tools/verify-verus.sh` verifies deductive proofs in `rust/cx_core` (`cfg(verus_keep_ghost)`), run in parallel in `ci.yml`'s `rust-verus` job. Kani bounded model checking runs on demand via `.github/workflows/kani.yml` (`cargo kani -p cx_core`) when touching verified core modules or before a release.
 - **Non-vacuous specs:** Keep `requires` / `ensures` clauses readable and meaningful — never write vacuous preconditions (`requires false`), over-constrained `assume()`s, or trivial postconditions that don't actually constrain the output.
 

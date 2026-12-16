@@ -26,7 +26,7 @@ runs:
           build/libcxatlas.a
           build/libcxatlas.a.key
           build/selfcheck-native/libfunchook.so
-        key: native-Linux-${{ hashFiles('.gitmodules', 'third_party/funchook/CMakeLists.txt', 'native/xatlas/**', 'native/cxatlas.cpp', 'flake.lock') }}
+        key: native-Linux-${{ hashFiles('.gitmodules', 'third_party/funchook/CMakeLists.txt', 'native/xatlas/**', 'native/cxatlas.cpp', 'nix/pins.lock') }}
 
     - id: native-win
       if: runner.os == 'Windows'
@@ -48,7 +48,7 @@ runs:
           build/libcx_rs.a.key
           build/libcxrs.so
           build/libcxrs.so.key
-        key: rust-Linux-${{ hashFiles('rust/**', '.cargo/config.toml', 'managed/Framework/Builds/**', 'tools/rust-key.sh', 'flake.lock') }}
+        key: rust-Linux-${{ hashFiles('rust/**', '.cargo/config.toml', 'managed/Framework/Builds/**', 'tools/rust-key.sh', 'nix/pins.lock') }}
 
     - id: rust-win
       if: runner.os == 'Windows'
@@ -63,5 +63,5 @@ runs:
       uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: ~/.nuget/packages
-        key: nuget-v2-${{ runner.os }}-${{ hashFiles('managed/cx_managed.csproj', 'managed/packages.lock.json', 'tools/analyzers/cx_analyzers.csproj', 'nuget.config', 'global.json', 'flake.lock') }}
+        key: nuget-v2-${{ runner.os }}-${{ hashFiles('managed/cx_managed.csproj', 'managed/packages.lock.json', 'tools/analyzers/cx_analyzers.csproj', 'nuget.config', 'global.json', 'nix/pins.lock') }}
         restore-keys: nuget-v2-${{ runner.os }}-

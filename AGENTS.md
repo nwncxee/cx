@@ -31,12 +31,12 @@ Repo skills under `.agents/skills/` (symlinked at `.claude/skills` for Claude Co
 | Iterating on shaders (`managed/Alloy/Shaders/`) | `./check-shaders.py` |
 | Adding/changing hooks or offsets (`SymbolMap.cs`, `EngineLayout*.cs`, `Builds/*.tsv`) | `tools/abi/check-win-symbols.py` (<1s; checks `_win` exports, RVAs, `sret`) |
 | Adding/editing a `SelfCheck` suite, or testing logic/GPU goldens covered by one | `tools/selfcheck/run.sh` |
-| Final step (once, after code/shader edits are finished) | `./build.sh` (auto-enters `nix develop`, runs gates, builds Rust/native/C# NativeAOT -> `cx-linux-x64/`; keeps staged build on docs/comment-only changes) |
-| Only when editing `#if WINDOWS` / `bootstrap_win.c` / Windows linker code, or asked | `nix develop .#win -c ./build-win.sh` |
+| Final step (once, after code/shader edits are finished) | `./build.sh` (auto-enters `nix develop -f shell.nix`, runs gates, builds Rust/native/C# NativeAOT -> `cx-linux-x64/`; keeps staged build on docs/comment-only changes) |
+| Only when editing `#if WINDOWS` / `bootstrap_win.c` / Windows linker code, or asked | `nix develop -f . win -c ./build-win.sh` |
 | Only when explicitly asked | `CX_NO_BUILD=1 ./run-demo.sh` (CI runs it on every PR) |
 | Only when a change must be verified in-game, or asked | `tools/live/run-live.sh` (headless real-client PASS/FAIL + screenshots, [`docs/live-harness.md`](docs/live-harness.md)) |
 
-Also: `nix develop` (pinned toolchain; `.#ci` and `.#gates` for CI) and `./sym.sh [-m] <pat>` (search client symbols, `-m` = mangled).
+Also: `nix-shell` / `direnv allow` (pinned toolchain in `default.nix`/`shell.nix`; `nix develop -f . ci` and `nix develop -f . gates` for CI; `tools/update-pins.sh` updates `nix/pins.lock`) and `./sym.sh [-m] <pat>` (search client symbols, `-m` = mangled).
 
 End reports of code work in a worktree or unchecked-out branch with `tools/where.sh <checkout>`. If it says `STALE` or `NOT BUILT` after code changes, run `./build.sh` once before reporting.
 

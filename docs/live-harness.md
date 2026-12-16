@@ -31,7 +31,7 @@ running without `--beside-client`, a stage built before `tools/live` or the runt
 
 NixOS runs the client through nix-ld. The harness needs two things a NixOS host may not have:
 
-- `gamescope` from the host's own nixpkgs, not the flake's pin. Its Vulkan driver must match the host's
+- `gamescope` from the host's own nixpkgs, not `nix/pins.lock`'s pin. Its Vulkan driver must match the host's
   glibc, or gamescope stops with "vulkan: failed to find physical device".
 - `libGL.so.1` on the nix-ld library path, from libglvnd.
 
@@ -45,7 +45,7 @@ The caller's `LD_LIBRARY_PATH` reaches the client and never gamescope, so a run 
 first on that path) still starts. A run queued behind another run's machine-wide lock says so, then waits up to 40 minutes.
 
 `tools/live/run-proton-live.sh` and `run-proton.sh` pick Proton the same way (`tools/live/proton.sh`): `PROTON` when set,
-else Steam's Proton Experimental, else the GE-Proton the flake pins (the `.#win` shell's, or fetched with
+else Steam's Proton Experimental, else the GE-Proton `nix/pins.lock` pins (the `win` shell's, or fetched with
 `nix build` outside it). On NixOS they run it under `steam-run`
 (`programs.steam`). Under GE-Proton in the headless harness, the client exits before CX loads: a run there writes no
 `cx.log`, so a Windows live check needs Proton Experimental installed in Steam.
@@ -340,7 +340,7 @@ A round takes about eight minutes. Rain varies from run to run, which is why the
 
 ## Vulkan validation (`tools/vk/validate.sh`)
 
-    nix develop -c ./build.sh          # build in nix
+    nix develop -f shell.nix -c ./build.sh  # build in nix
     tools/vk/validate.sh --out DIR     # run OUTSIDE it
 
 Runs the GPU goldens (`run-demo.sh`) twice under `VK_LAYER_KHRONOS_validation` and exits non-zero on any
@@ -350,17 +350,17 @@ the shaders and checks what they read: a bindless index past the end of the desc
 whose image was destroyed, an out-of-bounds buffer read. That second class is the one NVIDIA reads quietly and
 AMD takes the device down for, so it is worth an instrumented run on NVIDIA hardware.
 
-Run it outside `nix develop`. Inside, the stub host finds no ICD and every golden SKIPs, which the script
+Run it outside the Nix dev shell. Inside, the stub host finds no ICD and every golden SKIPs, which the script
 refuses to call a pass -- it counts the `GpuGolden` lines and fails if any stood down.
 
-The goldens alone, without the layer, are `run-demo.sh` outside `nix develop` with the pinned ICU and Vulkan
+The goldens alone, without the layer, are `run-demo.sh` outside the Nix dev shell with the pinned ICU and Vulkan
 loader on `ICU_LIB`, which `run-demo.sh` puts on the library path; a host with neither aborts on ICU or skips
 every golden:
 
-    ICU_LIB="$(nix build --no-link --print-out-paths --inputs-from . nixpkgs#icu.out)/lib:$(nix build --no-link --print-out-paths --inputs-from . nixpkgs#vulkan-loader)/lib" ./run-demo.sh
+    ICU_LIB="$(nix build --no-link --print-out-paths -f . pkgs.icu.out)/lib:$(nix build --no-link --print-out-paths -f . pkgs.vulkan-loader)/lib" ./run-demo.sh
 
 The layer is on no default loader path. It comes from the repository's own pinned nixpkgs
-(`nix build --inputs-from . nixpkgs#vulkan-validation-layers`), so its version moves with `flake.lock` and
+(`nix build -f . pkgs.vulkan-validation-layers`), so its version moves with `nix/pins.lock` and
 nothing else; `CX_VK_LAYER_DIR` points at another `explicit_layer.d`. `DISABLE_GAMESCOPE_WSI=1` is set because
 gamescope's WSI layer injects extensions into our device and logs errors that are not ours.
 
@@ -402,7 +402,7 @@ Edit that file's `log_filename` to a path of your own first, and count only mess
 passes have positive controls, one line changed at a time, built, run, and put back:
 
     tools/vk/mutants.sh --list                   # the five, and which pass each belongs to
-    tools/vk/mutants.sh --out DIR [--only NAME]  # outside nix develop, from a clean tree
+    tools/vk/mutants.sh --out DIR [--only NAME]  # outside the Nix dev shell, from a clean tree
 
 Four are synchronization validation's, each a piece of the transfer queue: the acquire of a released image at
 the graphics head, the graphics submit's wait on the transfer timeline, the order between repeat fills of one

@@ -22,7 +22,7 @@ on:
       - managed/cx_managed.csproj
       - tools/analyzers/cx_analyzers.csproj
       - .gitmodules
-      - flake.lock
+      - nix/pins.lock
       - .github/actions/ffx-cache/action.yml
       - .github/actions/build-cache/action.yml
       - .github/workflows/ffx-cache.yml
@@ -73,13 +73,13 @@ jobs:
       - name: Seed Linux FSR and audio deps
         if: steps.ffx.outputs.cache-hit != 'true'
         run: >-
-          nix develop .#ci --command bash -c 'bash tools/ffx/prepare.sh python3 glslang && bash tools/ffx/build-lib.sh
+          nix develop -f . ci --command bash -c 'bash tools/ffx/prepare.sh python3 glslang && bash tools/ffx/build-lib.sh
           && python3 tools/deps.py openal-src build/deps && python3 tools/deps.py steamaudio build/deps/sa'
 
       - name: Seed Linux native static libs
         if: steps.build.outputs.native-hit != 'true'
         run: |
-          nix develop .#ci --command bash -c '
+          nix develop -f . ci --command bash -c '
             set -euo pipefail
             mkdir -p build build/selfcheck-native
             JOBS=$(nproc)
@@ -103,7 +103,7 @@ jobs:
       - name: Seed Linux Rust core
         if: steps.build.outputs.rust-hit != 'true'
         run: |
-          nix develop .#ci --command bash -c '
+          nix develop -f . ci --command bash -c '
             set -euo pipefail
             mkdir -p build
             rust_key=$(bash tools/rust-key.sh)
@@ -117,7 +117,7 @@ jobs:
 
       - name: Seed Linux NuGet packages
         if: steps.build.outputs.nuget-hit != 'true'
-        run: nix develop .#ci --command dotnet restore managed/cx_managed.csproj -r linux-x64
+        run: nix develop -f . ci --command dotnet restore managed/cx_managed.csproj -r linux-x64
 
   windows-cache:
     runs-on: windows-2025-vs2026

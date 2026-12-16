@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 set -e
 cd "$(dirname "$0")"
-# On a machine with Nix, outside the dev shell, the toolchain is the flake's: enter it, so `./build.sh` is the
-# whole command there as everywhere else. `nix develop` and CI set IN_NIX_SHELL; a machine without nix uses its own.
+# On a machine with Nix, outside the dev shell, the toolchain is default.nix's: enter it, so `./build.sh` is the
+# whole command there as everywhere else. `nix develop` / `nix-shell` and CI set IN_NIX_SHELL; a machine without nix uses its own.
 if [ -z "${IN_NIX_SHELL:-}" ] && command -v nix >/dev/null 2>&1; then
-  echo ">> entering the flake's dev shell (nix develop)..."
-  exec nix --extra-experimental-features 'nix-command flakes' develop --command ./build.sh "$@"
+  echo ">> entering the dev shell (nix develop -f shell.nix)..."
+  exec nix --extra-experimental-features nix-command develop -f shell.nix --command ./build.sh "$@"
 fi
 # Up front, so a client that has this checkout's staged runtime loaded costs a second rather than a build.
 bash tools/no-loaded-runtime.sh
@@ -152,7 +152,7 @@ fi
 python3 tools/deps.py openal-src build/deps
 python3 tools/deps.py steamaudio build/deps/sa
 OAL=build/deps/openal-soft-1.25.2
-# The flake's dev shells set OPENAL_LIB to the copy Nix built from the same pin and script, once per pin.
+# The dev shells set OPENAL_LIB to the copy Nix built from the same pin and script, once per pin.
 if [ -n "${OPENAL_LIB:-}" ]; then
   install -D -m 644 "$OPENAL_LIB" build/openal/libopenal.so.1
 elif [ ! -f build/openal/libopenal.so.1 ]; then

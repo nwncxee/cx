@@ -4,8 +4,11 @@
 /build.sh @vickydotbat @xtul9
 /build-win.sh @vickydotbat @xtul9
 /build-win-native.sh @vickydotbat @xtul9
-/flake.nix @vickydotbat @xtul9
-/flake.lock @vickydotbat @xtul9
+/default.nix @vickydotbat @xtul9
+/shell.nix @vickydotbat @xtul9
+/nix/ @vickydotbat @xtul9
+/.envrc @vickydotbat @xtul9
+/tools/update-pins.sh @vickydotbat @xtul9
 /global.json @vickydotbat @xtul9
 /nuget.config @vickydotbat @xtul9
 /managed/cx_managed.csproj @vickydotbat @xtul9

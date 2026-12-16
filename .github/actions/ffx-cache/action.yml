@@ -19,7 +19,7 @@ runs:
           build/ffx
           build/libcxfsr.a
           build/libcxfsr.a.key
-        key: ffx-Linux-${{ hashFiles('tools/deps.json', 'tools/deps.py', 'native/ffx/**', 'tools/ffx/**', 'flake.lock') }}
+        key: ffx-Linux-${{ hashFiles('tools/deps.json', 'tools/deps.py', 'native/ffx/**', 'tools/ffx/**', 'nix/pins.lock') }}
     - id: win
       if: runner.os == 'Windows'
       uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0

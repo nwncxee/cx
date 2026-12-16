@@ -2,12 +2,12 @@
 # Cross-build the Windows leg on Linux (#48 M1): version.dll, the NativeAOT image itself, with
 # funchook, the UI font and the export-forwarding proxy all linked in, and CX-57's audio runtime beside it.
 # Needs clang-cl, lld-link, llvm-lib, cmake, the .NET SDK, and a Windows 10 SDK + MSVC lib/include
-# tree (`nix develop .#win` fetches both; SDK / MSVC in the environment or local.env name your own). Nothing here is
+# tree (`nix develop -f . win` fetches both; SDK / MSVC in the environment or local.env name your own). Nothing here is
 # supported by Microsoft; it works
 # because ILC emits COFF on any host and lld-link links it.
 set -e
 cd "$(dirname "$0")"
-# llvm-rc preprocesses with the clang on PATH. Under nix develop that is the cc-wrapper, whose hardening adds
+# llvm-rc preprocesses with the clang on PATH. In the Nix dev shell that is the cc-wrapper, whose hardening adds
 # -fPIC, and clang refuses -fPIC for a Windows target.
 export NIX_HARDENING_ENABLE=
 mkdir -p build
@@ -76,8 +76,8 @@ clang-cl -c -O2 -MT -GS- $WINC native/cxthunk.c -Fo:build/cxthunk_win.obj
 clang-cl -c -O2 -MT -GS- $WINC -Ithird_party/monocypher third_party/monocypher/monocypher.c -Fo:build/monocypher_win.obj
 clang-cl -c -O2 -MT -GS- $WINC -Ithird_party/monocypher third_party/monocypher/monocypher-ed25519.c -Fo:build/monocypher-ed25519_win.obj
 llvm-lib -out:build/cxsig.lib build/monocypher_win.obj build/monocypher-ed25519_win.obj
-# Verified Rust worker core (rust/cx_ffi): static CRT (/MT) to match NativeAOT, offline sysroot from nix develop .#win.
-[ -n "${RUST_WIN_SYSROOT:-}" ] || { echo "!! RUST_WIN_SYSROOT is unset -- run inside nix develop .#win" >&2; exit 1; }
+# Verified Rust worker core (rust/cx_ffi): static CRT (/MT) to match NativeAOT, offline sysroot from `nix develop -f . win`.
+[ -n "${RUST_WIN_SYSROOT:-}" ] || { echo "!! RUST_WIN_SYSROOT is unset -- run inside nix develop -f . win" >&2; exit 1; }
 echo ">> building Rust core (cx_rs.lib, x86_64-pc-windows-msvc cross)..."
 RUSTFLAGS="--sysroot $RUST_WIN_SYSROOT -C target-feature=+crt-static" \
   cargo build --manifest-path rust/Cargo.toml --target-dir build/rust-target --release --offline --quiet \

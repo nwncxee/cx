@@ -7,7 +7,7 @@
 #           of the descriptor array, a descriptor whose image was destroyed, an out-of-bounds buffer read.
 #           That is the crash class NVIDIA reads quietly and AMD takes the device down for.
 #
-# Run it OUTSIDE nix develop: inside, the stub host finds no ICD and every golden SKIPs (which is not a pass).
+# Run it OUTSIDE the Nix dev shell: inside, the stub host finds no ICD and every golden SKIPs (which is not a pass).
 # run-demo.sh sends the host's stdout to /dev/null, so the layer must log to a file -- hence a settings file
 # rather than the default stdout action. Settings go through vk_layer_settings.txt, and every key written is
 # checked against the layer's own manifest first: the GPU-AV key names have changed across layer versions, so
@@ -17,7 +17,7 @@
 #   --out    where the settings files, layer logs and demo output land (default: a temp dir, kept)
 #   --pass   which pass to run (default: both)
 # CX_VK_LAYER_DIR overrides the explicit_layer.d the layer is loaded from; by default it comes from the
-# repository's own pinned nixpkgs, so the layer version moves with flake.lock and nothing else.
+# repository's own pinned nixpkgs, so the layer version moves with nix/pins.lock and nothing else.
 #
 # The same settings drive the live harness. tools/live/perf-save.sh passes the environment through, so a
 # manual area-transition run under GPU-AV -- the churn the goldens do not cover -- is the same four variables:
@@ -40,9 +40,9 @@ while [ $# -gt 0 ]; do
 done
 
 [ -n "${IN_NIX_SHELL:-}" ] && {
-  echo ">> refusing: this is a nix develop shell, where the goldens SKIP (no ICD). Run it outside nix." >&2
+  echo ">> refusing: this is a Nix dev shell, where the goldens SKIP (no ICD). Run it outside nix." >&2
   exit 2; }
-[ -f cx-linux-x64/cx_managed.so ] || { echo ">> refusing: nothing staged -- build first (nix develop -c ./build.sh)" >&2; exit 2; }
+[ -f cx-linux-x64/cx_managed.so ] || { echo ">> refusing: nothing staged -- build first (nix develop -f shell.nix -c ./build.sh)" >&2; exit 2; }
 # A live client shares the GPU, which costs time and nothing else: this run builds nothing and writes its log
 # and its HOME under --out, so the session's own cx.log is never touched.
 pgrep -x nwmain-linux >/dev/null 2>&1 && echo ">> note: a client session is running and shares the GPU; the run will be slower"
@@ -52,11 +52,11 @@ mkdir -p "$out"
 echo ">> work dir: $out"
 
 # The layer is on no default loader path. Take it from the repository's pinned nixpkgs so the version is
-# flake.lock's, not whatever the machine happens to have installed.
+# nix/pins.lock's, not whatever the machine happens to have installed.
 if [ -n "${CX_VK_LAYER_DIR:-}" ]; then
   layer_dir=$CX_VK_LAYER_DIR
 else
-  store=$(nix build --no-link --print-out-paths --inputs-from "$REPO" 'nixpkgs#vulkan-validation-layers') || {
+  store=$(nix build --no-link --print-out-paths -f "$REPO" pkgs.vulkan-validation-layers) || {
     echo ">> could not build the pinned vulkan-validation-layers; set CX_VK_LAYER_DIR to an explicit_layer.d" >&2
     exit 2; }
   layer_dir=$store/share/vulkan/explicit_layer.d

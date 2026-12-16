@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """CX-57: the pinned audio runtime, and FSR's SDK source, fetched once and checked by sha256. The pins are in
-tools/deps.json, which flake.nix reads too.
+tools/deps.json, which default.nix reads too.
 
     tools/deps.py <name> <dest>
 
