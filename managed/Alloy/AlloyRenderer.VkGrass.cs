@@ -166,7 +166,9 @@ public sealed unsafe partial class AlloyRenderer
         if (!GrassField.VkOn) { g.ScatterValid = false; GrassField.VkDrew(default, false); return true; }
         if (!VkGrassEnsure(vk, g, log)) { g.ScatterValid = false; return true; }
         Matrix4x4 m = vp, gl = WorldDepth.Unfold(vp), glClean = VkGrassUnjitter(in gl);
-        if (!GrassField.StageVk(&glClean, g.Blades != null, out GrassField.VkFrame f) || f.Patches == 0)
+        bool staged = GrassField.StageVk(&glClean, g.Blades != null, out GrassField.VkFrame f);
+        GrassField.VkTakeRead(cl);
+        if (!staged || f.Patches == 0)
         {
             g.ScatterValid = false;
             return true;
