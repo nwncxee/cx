@@ -49,6 +49,9 @@ internal sealed partial class InventoryWindow
     internal const string CannotEquip = "gui_cannotequip";
     /// <summary>Pointer travel before a press becomes a drag (design px).</summary>
     private const float DragSlop = 4f;
+    /// <summary>How long a drag rests on a page tab before the view turns to that page. A drag that only crosses the tab
+    /// strip, as every drag between the grid and a container beside the window does, turns nothing.</summary>
+    private const float TabDwellSec = 0.35f;
     private const int ButtonLeft = 1, ButtonRight = 3;
     /// <summary>The refusal of a drop onto a page the server has not sent yet.</summary>
     private const string Loading = "That page is still loading.";
@@ -138,6 +141,8 @@ internal sealed partial class InventoryWindow
     private uint _dragOid;
     private int _dragFromSlot = -1, _dragW = 1, _dragH = 1, _grabCx, _grabCy;
     private float _mx = -1f, _my = -1f;
+    private int _tabHover = -1;
+    private long _tabHoverAt;
     private uint _lastClickOid = InventoryModel.Invalid, _hovered = InventoryModel.Invalid;
     private readonly Tooltip _tip = new();
     /// <summary>The service's batch for <see cref="DrawTip"/>, kept across frames.</summary>
@@ -357,6 +362,15 @@ internal sealed partial class InventoryWindow
         }
     }
 
+    /// <summary>Turn to the page whose tab a drag has rested on for <see cref="TabDwellSec"/>; moving to another tab, or
+    /// off the strip, starts the wait again.</summary>
+    private void TabDwellTick(long now)
+    {
+        int over = _drag && _tabs.On && HitTest(_mx, _my) is { Kind: InvHitKind.Tab } t ? t.Index : -1;
+        if (over != _tabHover) { _tabHover = over; _tabHoverAt = now; return; }
+        if (over >= 0 && over != Page && now - _tabHoverAt >= (long)(TabDwellSec * Stopwatch.Frequency)) SetPage(over);
+    }
+
     /// <summary>Per frame, before the emit: the scrolled view glides toward its target and, with <see cref="DragScroll"/>, runs
     /// while a drag hovers its top or bottom edge; the loot pane's view does the same (<see cref="LootTick"/>). Alloc-free.</summary>
     public void Tick()
@@ -380,6 +394,7 @@ internal sealed partial class InventoryWindow
         else _lootEpoch = -1;
         TakeAllTick(now);
         LootTick(dt);
+        TabDwellTick(now);
         if (!Scrolled) return;
         if (DragScroll && _drag && _mx >= Sx(_grid.X0) && _mx < Sx(_grid.X1) && _my >= Sy(_grid.Y0) && _my < Sy(_grid.Y1))
         {
@@ -554,7 +569,6 @@ internal sealed partial class InventoryWindow
         }
         if (_drag)
         {
-            if (HitTest(px, py) is { Kind: InvHitKind.Tab } t && t.Index != Page) SetPage(t.Index);
             return Contains(px, py);   // outside, the engine hovers as usual: the quickbar button and world object light up
         }
         if (!Contains(px, py)) { _tip.Leave(); Hovered(InventoryModel.Invalid); return false; }
