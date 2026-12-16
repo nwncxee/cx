@@ -97,6 +97,8 @@ internal static unsafe partial class GrassField
         public BufferId Buf;
         public long Cap, Want;
         public int M = -1, Tid, Gen;
+        /// <summary>The copy is recorded in <see cref="Cl"/> and waits for the frame's list to take it.</summary>
+        public bool Pending;
         public uint Name;
         public ImageDesc Desc;
     }
@@ -106,8 +108,11 @@ internal static unsafe partial class GrassField
     /// <summary><see cref="OnAtlasRead"/>, made once: queuing a read allocates no delegate.</summary>
     private static readonly Action<int, bool> AtlasRead = OnAtlasRead;
 
-    /// <summary>Queue material <paramref name="m"/>'s atlas copy off its Vulkan image; true when it is in flight, false
-    /// with <paramref name="why"/> when it cannot be read.</summary>
+    /// <summary>Record material <paramref name="m"/>'s atlas copy off its Vulkan image for <see cref="VkTakeRead"/> to put
+    /// in the frame's list; true when it is recorded, false with <paramref name="why"/> when it cannot be read. It is
+    /// NOT submitted here: this runs while the frame's list is being recorded, and a buffer destroyed earlier in that
+    /// recording is freed once the NEXT submit has passed -- a submit of its own would be that one, and free the buffer
+    /// under the frame that still draws from it.</summary>
     private static bool VkRead(int m, int tid, uint name, out string? why)
     {
         why = null;
@@ -132,8 +137,18 @@ internal static unsafe partial class GrassField
         cl.ReadImages([img]);
         s.M = m; s.Tid = tid; s.Name = name; s.Desc = d; s.Want = bytes;
         cl.WhenDone(AtlasRead, ++s.Gen);
-        if (!vk.Submit(cl)) { s.M = -1; why = "the copy's submit was refused"; return false; }
+        s.Pending = true;
         return true;
+    }
+
+    /// <summary>The atlas copy <see cref="VkRead"/> recorded, into <paramref name="cl"/>: it rides the frame's submit
+    /// and is classified when that finishes.</summary>
+    internal static void VkTakeRead(CommandList cl)
+    {
+        GrassReadState s = _gr;
+        if (!s.Pending || s.Cl == null) return;
+        s.Pending = false;
+        cl.Append(s.Cl);
     }
 
     /// <summary>The atlas copy's submit finished (or never ran): its pixels classified into the material's verdict.
