@@ -120,7 +120,13 @@ float CxUnderDropLayer(vec2 pUp, float t, float wet, vec2 grid, float speed, flo
     vec2 st = pUp * grid;
     float colId = floor(st.x);
     vec2 colHash = CxUnderHash2(vec2(colId, seed));
-    float slide = t * speed * (0.45 + 0.65 * colHash.x) * (0.40 + 0.60 * wet) + colHash.y * 11.7;
+    // Slide speed eases from 1.0 to 0.40 as the lens dries, so the distance is the time integral of
+    // (0.40 + 0.60 * wet) and never total time times that factor: wet falls every frame, and total time is
+    // large, so the product shrinks and the beads run up the glass. wet dries linearly from 1 to 0 over
+    // 4.5 s (LENS_WET_MAX_MS), which gives the integral of wet in closed form from wet alone.
+    float sinceWet = 4.5 * (1.0 - wet);
+    float wetRun = sinceWet - sinceWet * sinceWet * (1.0 / 9.0);
+    float slide = speed * (0.45 + 0.65 * colHash.x) * (0.40 * t + 0.60 * wetRun) + colHash.y * 11.7;
     st.y += slide;
 
     vec2 cell = floor(st);
