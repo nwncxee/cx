@@ -12,8 +12,9 @@ public sealed class Tab
     public uint? PlayerId;        // when set, only this player's lines
     public float ScrollPx;        // pixels scrolled up from the bottom of the content; 0 = pinned to newest
 
-    /// <summary>Player name this tab is pinned to for Tell auto-targeting (ADR 0002). Empty = unpinned.
-    /// The name is stable across relogs; the live PlayerId is resolved fresh on each send.</summary>
+    /// <summary>PLAYER (account) name this tab is pinned to for Tell auto-targeting (ADR 0002), never a character
+    /// name: several players can share one of those. Empty = unpinned. The name is stable across relogs; the
+    /// live PlayerId is resolved fresh on each send.</summary>
     public string PinnedName = "";
 
     /// <summary>A received tell landed here while this tab was not showing (<see cref="TellRouter.MarkUnread"/>): the tab

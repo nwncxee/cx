@@ -69,23 +69,25 @@ public sealed unsafe partial class ChatService
         string name = RustHost.ReadLatin1Bytes(namePtr, nameLen);
         if (name.Length > 0)
         {
-            StartTellTo(name, playerId);
+            StartTellTo(name, playerId, nameIsPlayer: false);
             return;
         }
         Open();
     }
 
     /// <summary>Skip-original CGuiInGameChatPrompt::SetFocus(CExoString): the player-list "Tell Player"
-    /// button (and friends) open the vanilla prompt with a prefill. '/t "Name" ' / '/tp "Name" ' route
-    /// into the Tell-tab flow; any other prefill opens the box with the text inserted.</summary>
+    /// button (<c>CGuiIngamePVPPanel::HandleTellButton</c>, which prefills <c>/t "Character" </c>) and friends
+    /// open the vanilla prompt with a prefill. With Tell routing on, a tell prefill whose target is on the roster
+    /// goes to that player's tab; otherwise the box opens with the engine's own text, as vanilla shows it.</summary>
     [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
     private static void OnRustOpenSetFocus(byte* textPtr, nuint textLen)
     {
         string text = RustHost.ReadLatin1Bytes(textPtr, textLen);
-        var (ch, tellTarget, _) = ChatCommands.Parse(text.TrimEnd());
-        if (ch == Channel.Tell && !string.IsNullOrEmpty(tellTarget))
+        var (ch, tellTarget, _) = ChatCommands.Parse(text.TrimEnd(), out bool byPlayer);
+        if (ch == Channel.Tell && !string.IsNullOrEmpty(tellTarget) && ChatKnobs.TellMode != TellAutoOpen.Off
+            && (byPlayer ? _playerResolver?.ResolvePlayer(tellTarget!) : _playerResolver?.Resolve(tellTarget!)) is uint pid)
         {
-            StartTellTo(tellTarget!, _playerResolver?.Resolve(tellTarget!));
+            StartTellTo(tellTarget!, pid, nameIsPlayer: false);
             return;
         }
         Open(draft: text.Length == 0);
@@ -238,19 +240,19 @@ public sealed unsafe partial class ChatService
             }
             else if (_layout?.Focused is ChatWindow win && !string.IsNullOrEmpty(text))
             {
-                var (switchTo, tellTarget, rest) = ChatCommands.Parse(text);
+                var (switchTo, tellTarget, rest) = ChatCommands.Parse(text, out bool tellByPlayer);
                 Channel sendCh = switchTo ?? win.SendChannel;
                 bool sent = !string.IsNullOrEmpty(rest);
                 if (sent)
                 {
-                    string? tellName = null;
+                    TellTarget.Target tellTo = default;
                     if (sendCh == Channel.Tell)
                     {
-                        tellName = TellTarget.ResolveName(win.Active, tellTarget, _playerResolver);
-                        _log?.Info($"[chat] tell resolve: target=#{PlayerIdentity.LogTag(tellTarget)} pin=#{PlayerIdentity.LogTag(win.Active.PinnedName)} name=#{PlayerIdentity.LogTag(tellName)}");
+                        tellTo = TellTarget.SendTarget(win.Active, tellTarget, tellByPlayer, _playerResolver);
+                        _log?.Info($"[chat] tell resolve: target=#{PlayerIdentity.LogTag(tellTarget)} pin=#{PlayerIdentity.LogTag(win.Active.PinnedName)} name=#{PlayerIdentity.LogTag(tellTo.Name)} byPlayer={tellTo.ByPlayer} pid={tellTo.Id}");
                     }
-                    _log?.Info($"[chat] submit: ch={sendCh} fi={_layout!.FocusedIndex} tab={win.ActiveTab} pin=#{PlayerIdentity.LogTag(win.Active.PinnedName)} tell=#{PlayerIdentity.LogTag(tellName)}");
-                    Send(sendCh, tellName, rest);
+                    _log?.Info($"[chat] submit: ch={sendCh} fi={_layout!.FocusedIndex} tab={win.ActiveTab} pin=#{PlayerIdentity.LogTag(win.Active.PinnedName)} tell=#{PlayerIdentity.LogTag(tellTo.Name)}");
+                    Send(sendCh, tellTo, rest);
                 }
                 win.AfterSubmit(sendCh, sent, ChatKnobs.IsSticky);
             }

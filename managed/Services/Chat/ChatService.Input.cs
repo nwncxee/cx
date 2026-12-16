@@ -246,8 +246,8 @@ public sealed unsafe partial class ChatService
         return cd;
     }
 
-    /// <summary>Portrait click → tell flow: the line's speaker (<see cref="TellTarget.OfLine"/>) gets the Tell
-    /// entry path, a pinned tab or the <c>/t "Name" </c> prefill.
+    /// <summary>Portrait click → tell flow: the line's sender (<see cref="TellTarget.OfLine"/>) gets the Tell
+    /// entry path, a pinned tab or the <c>/tp "Player" </c> prefill vanilla's own portrait click writes.
     /// Returns true if the click landed on a portrait and was consumed.</summary>
     private static bool TryPortraitClick(ChatWindow win, int winIndex, int x, int y)
     {
@@ -261,7 +261,7 @@ public sealed unsafe partial class ChatService
                 if (name != null)
                 {
                     _layout!.FocusedIndex = winIndex;
-                    StartTellTo(name, pid);
+                    StartTellTo(name, pid, nameIsPlayer: true);
                 }
                 else _log?.Info($"[chat] portrait click: pid=0x{h.PlayerId:x} names no player (roster {_playerResolver?.OnlineNames().Count ?? -1})");
                 return true;

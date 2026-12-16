@@ -15,10 +15,11 @@ public sealed unsafe partial class ChatService
 {
     private static IPlayerResolver? _playerResolver;
 
-    /// <summary>Native player roster resolver: CClientExoApp::GetPlayerByCreatureName first (pinned tab
-    /// names are character names), then GetPlayerByPlayerName; reads the player ID at CNWCPlayer+0x8.
-    /// Every name this hands out is the CHARACTER name: pins from the player list, nameplates, portraits
-    /// and incoming tells must all live in one name space or a reply opens a second tab. Cold.</summary>
+    /// <summary>Native player roster resolver over CClientExoApp::GetPlayerByCreatureName (what <c>/t</c> names)
+    /// and GetPlayerByPlayerName (what <c>/tp</c> names); reads the player ID at CNWCPlayer+0x8. Tell pins are
+    /// PLAYER names (<see cref="PlayerNameOf"/>): the player list, nameplates, portraits and incoming tells each
+    /// reach a roster entry their own way and pin under its player name, so they share one name space and two
+    /// players with one character name never share a tab. Cold.</summary>
     // ponytail: exact-case match (engine strcmp); own roster walk (+0x38/+0x40) with case-folding if players trip
     private sealed class NativePlayerResolver : IPlayerResolver
     {
@@ -48,11 +49,34 @@ public sealed unsafe partial class ChatService
             finally { Native.FreeExoString(exo); }
         }
 
+        public uint? ResolvePlayer(string playerName)
+        {
+            IntPtr app = App();
+            if (app == IntPtr.Zero || _getByName == null) return null;
+            IntPtr exo = Native.NewExoString(playerName);
+            try
+            {
+                IntPtr player = _getByName(app, exo);
+                if (player == IntPtr.Zero) return null;
+                uint id = new CNWCPlayer(player).PlayerId;
+                return id == 0xffffffff ? null : id;
+            }
+            finally { Native.FreeExoString(exo); }
+        }
+
         /// <summary>Read the character name for an ingest PlayerId (+0x8), or null if the player is gone.</summary>
         public string? NameOf(uint playerId)
         {
             foreach (CNWCPlayer player in Roster())
                 if (player.PlayerId == playerId) return CharacterName(player);
+            return null;
+        }
+
+        /// <summary>Read the player (account) name for an ingest PlayerId (+0x8), or null if the player is gone.</summary>
+        public string? PlayerNameOf(uint playerId)
+        {
+            foreach (CNWCPlayer player in Roster())
+                if (player.PlayerId == playerId) return Latin1(player.PlayerName, player.PlayerNameLen);
             return null;
         }
 
@@ -84,11 +108,12 @@ public sealed unsafe partial class ChatService
             return list;
         }
 
-        /// <summary>A roster entry's character name (Latin1: char == source byte), or null when unset.</summary>
-        private static string? CharacterName(CNWCPlayer player)
+        /// <summary>A roster entry's character name, or null when unset.</summary>
+        private static string? CharacterName(CNWCPlayer player) => Latin1(player.CreatureName, player.CreatureNameLen);
+
+        /// <summary>A CExoString's bytes as text (Latin1: char == source byte), or null when unset or implausibly long.</summary>
+        private static string? Latin1(IntPtr buf, uint len)
         {
-            IntPtr buf = player.CreatureName;
-            uint len = player.CreatureNameLen;
             if (buf == IntPtr.Zero || len == 0 || len > 128) return null;
             return Encoding.Latin1.GetString(new ReadOnlySpan<byte>((void*)buf, (int)len));
         }
@@ -123,7 +148,7 @@ public sealed unsafe partial class ChatService
         // whose echo lacks that prefix; a genuine self-tell not auto-opening a tab is a non-loss.
         if (_playerResolver?.LocalIngestId() == line.PlayerId)
         { if (TellLog.Allow(Environment.TickCount64, _log)) _log?.Info($"[chat] tell echo skipped pid={line.PlayerId}"); return; }
-        string? name = _playerResolver?.NameOf(line.PlayerId);
+        string? name = _playerResolver?.PlayerNameOf(line.PlayerId);
         if (name == null)
         { if (TellLog.Allow(Environment.TickCount64, _log)) _log?.Info($"[chat] tell route: unresolvable pid=0x{line.PlayerId:x}"); return; }
 
@@ -149,7 +174,7 @@ public sealed unsafe partial class ChatService
                 }
                 if ((uint)decision.WindowIndex < (uint)wins.Length)
                 {
-                    var tab = new Tab($"T:{Native.EngineText(name)}", 0x002, line.PlayerId) { PinnedName = name };
+                    var tab = new Tab(TellLabel(name, line.PlayerId), 0x002, line.PlayerId) { PinnedName = name };
                     wins[decision.WindowIndex].AddTab(tab);
                     wins[decision.WindowIndex].Dirty = true;
                     if (TellLog.Allow(Environment.TickCount64, _log)) _log?.Info($"[chat] tell auto-open: new tab peer=#{nameTag} (pid={line.PlayerId}) in window {decision.WindowIndex}");
@@ -166,7 +191,7 @@ public sealed unsafe partial class ChatService
                 }
                 ChatWindow main = _layout.Main;
                 float offset = _layout.Count * 30f;
-                var tab = new Tab($"T:{Native.EngineText(name)}", 0x002, line.PlayerId) { PinnedName = name };
+                var tab = new Tab(TellLabel(name, line.PlayerId), 0x002, line.PlayerId) { PinnedName = name };
                 var win = new ChatWindow(main.X + offset, main.Y + offset, main.W, main.H, new[] { tab });
                 if (_layout.AddWindow(win) != null)
                 {
@@ -185,31 +210,48 @@ public sealed unsafe partial class ChatService
 
     /// <summary>The one public door onto the Tell entry path, for a second consumer that has a character name
     /// and no player id (a nameplate click, #click-to-tell). Same flow as the portrait click: the pinned Tell
-    /// tab when routing is on, the <c>/t "Name" </c> prefill when it is off. Cold (input thread).</summary>
-    public static void StartTell(string name) { if (!string.IsNullOrEmpty(name)) StartTellTo(name, _playerResolver?.Resolve(name)); }
+    /// tab when routing is on, the <c>/tp "Player" </c> prefill when it is off. Cold (input thread).</summary>
+    // ponytail: a plate knows its creature, so GetPlayerByGameObjectID could name the exact player; by name, two
+    // players with one character name both reach the first of them, as vanilla's /t does.
+    public static void StartTell(string name) { if (!string.IsNullOrEmpty(name)) StartTellTo(name, _playerResolver?.Resolve(name), nameIsPlayer: false); }
 
-    /// <summary>Open the chat input targeting <paramref name="name"/>. When Tell routing is Off, falls back
-    /// to pre-filling <c>/t "name" </c>. Otherwise navigates to the existing pinned tab or creates one.
-    /// <paramref name="playerId"/> filters the tab to that player's messages.</summary>
-    private static void StartTellTo(string name, uint? playerId)
+    /// <summary>What a Tell tab pinned to player <paramref name="pin"/> is called: the character name
+    /// <paramref name="playerId"/> has on the roster, or the player name when the roster has no character for it
+    /// or gives that character name to someone else too, so two such tabs can be told apart.</summary>
+    private static string TellLabel(string pin, uint? playerId)
+    {
+        string? character = playerId is uint p ? _playerResolver?.NameOf(p) : null;
+        if (character != null)
+        {
+            int bearers = 0;
+            foreach (string n in _playerResolver!.OnlineNames()) if (n == character) bearers++;
+            if (bearers > 1) character = null;
+        }
+        return $"T:{Native.EngineText(character ?? pin)}";
+    }
+
+    /// <summary>Open the chat input targeting one player, the way vanilla's portrait reply does
+    /// (<c>CGuiInGame::PrepChatPromptForTellToPlayer</c>): by PLAYER name. <paramref name="playerId"/> names the
+    /// roster entry when the caller found one; <paramref name="name"/> is then only what to fall back to, and is
+    /// itself a player name when <paramref name="nameIsPlayer"/> (a chat line's sender, who may have left).
+    /// With Tell routing Off the prompt gets <c>/tp "Player" </c>; otherwise the tab pinned to that player is
+    /// selected or made. A name no player answers to (an NPC's plate) gets <c>/t "name" </c> in the prompt in
+    /// either mode, since a pin is a player name and there is none to pin.</summary>
+    private static void StartTellTo(string name, uint? playerId, bool nameIsPlayer)
     {
         if (_layout == null) return;
-        // One pin name space: whatever the caller typed or read, a live player pins under the roster's
-        // character name -- the same bytes incoming-tell routing produces, or a reply opens a second tab.
-        if (playerId is uint p)
-        {
-            name = _playerResolver?.NameOf(p) ?? name;
-            TellRouter.ReconcilePlayerId(_layout.Windows, name, p);
-        }
+        string? pin = playerId is uint p ? _playerResolver?.PlayerNameOf(p) : null;
+        pin ??= nameIsPlayer ? name : null;
         TellAutoOpen mode = ChatKnobs.TellMode;
-        if (mode == TellAutoOpen.Off)
+        if (mode == TellAutoOpen.Off || pin == null)
         {
             Open(draft: false);
-            string cmd = $"/t \"{name}\" ";
-            Edit.Insert(Native.EngineText(cmd));
+            Edit.Insert(Native.EngineText(TellTarget.Prefill(pin, name)));
             Rebuild();
             return;
         }
+        name = pin;
+        if (playerId is uint live) TellRouter.ReconcilePlayerId(_layout.Windows, name, live);
         // Route: find or create a pinned tab, switch to it, set channel to Tell, open input.
         var decision = TellRouter.Route(mode, _layout.Windows, _layout.FocusedIndex, name);
         _log?.Info($"[chat] tell start: pid={playerId} mode={mode} -> {decision.Action} w={decision.WindowIndex}");
@@ -233,7 +275,7 @@ public sealed unsafe partial class ChatService
             case TellRoute.NewTab:
             {
                 ChatWindow win = _layout.Windows[decision.WindowIndex];
-                win.AddTab(new Tab($"T:{Native.EngineText(name)}", 0x002, playerId) { PinnedName = name });
+                win.AddTab(new Tab(TellLabel(name, playerId), 0x002, playerId) { PinnedName = name });
                 win.SelectTab(win.Tabs.Count - 1);
                 _layout.FocusedIndex = decision.WindowIndex;
                 win.SendChannel = Channel.Tell;
@@ -243,7 +285,7 @@ public sealed unsafe partial class ChatService
             {
                 ChatWindow main = _layout.Main;
                 float offset = _layout.Count * 30f;
-                var tab = new Tab($"T:{Native.EngineText(name)}", 0x002, playerId) { PinnedName = name };
+                var tab = new Tab(TellLabel(name, playerId), 0x002, playerId) { PinnedName = name };
                 var win = new ChatWindow(main.X + offset, main.Y + offset, main.W, main.H, new[] { tab });
                 if (_layout.AddWindow(win) != null)
                 {
@@ -282,11 +324,13 @@ public sealed unsafe partial class ChatService
 
     /// <summary>Route submitted text to the server on <paramref name="ch"/> via the vanilla
     /// SendPlayerToServerChat_* senders (major 0x09, wire unchanged -> the extender stays optional).
+    /// <paramref name="tellTo"/> is who a Tell goes to (<see cref="TellTarget.SendTarget"/>).
     /// Cold (input thread) so allocation is fine. The callee copies the CExoString; we own + free it.</summary>
     // ponytail: no content is logged (repo's no-keylog stance) -- the send echoes back through the
     // inbound tap, which logs the delivered line, so a live run still proves each channel end-to-end.
-    private static void Send(Channel ch, string? tellName, string text)
+    private static void Send(Channel ch, TellTarget.Target tellTo, string text)
     {
+        string? tellName = tellTo.Name;
         IntPtr msg = ClientApi.Message();
         if (msg == IntPtr.Zero) { _log?.Info($"[chat] send dropped (ch={ch}): no live CNWCMessage yet"); return; }
         IntPtr exo = Native.NewExoString(text);
@@ -302,16 +346,23 @@ public sealed unsafe partial class ChatService
                 case Channel.DM      when EngineFn.SendChatDM      != null: EngineFn.SendChatDM(msg, exo); break;
                 case Channel.Tell:
                     if (tellName == null) { _log?.Info("[chat] tell dropped: no target name"); break; }
-                    // Vanilla /t path: resolve client-side to the playerId (CNWCPlayer+0x8) and send the
-                    // id-based form. The name-based TellName form is resolved server-side by FIRST name
-                    // only, so full character names always miss -- keep it only as a fallback.
-                    if (_playerResolver?.Resolve(tellName) is uint pid && EngineFn.SendChatTellId != null)
+                    // Vanilla /t and /tp path: the name was resolved client-side to the playerId (CNWCPlayer+0x8),
+                    // so send the id-based form. The name-based TellName form is resolved server-side by FIRST
+                    // name only, so full character names always miss -- keep it only as /t's fallback.
+                    if (tellTo.Id is uint pid && EngineFn.SendChatTellId != null)
                     {
-                        string canon = _playerResolver.NameOf(pid) ?? tellName;
+                        string canon = _playerResolver?.PlayerNameOf(pid) ?? tellName;
                         if (_layout != null) TellRouter.ReconcilePlayerId(_layout.Windows, canon, pid);
                         _log?.Info($"[chat] tell SENDING via id: peer=#{PlayerIdentity.LogTag(tellName)} pid={pid}");
                         TellTarget.Sent(canon, wire);   // canonical pin name
                         EngineFn.SendChatTellId(msg, pid, exo);
+                    }
+                    else if (tellTo.ByPlayer)
+                    {
+                        // A player name nobody on the roster has: vanilla's /tp sends nothing and says so (feedback
+                        // 0x6a). The by-name wire form would hand a player name to a character-name lookup.
+                        _log?.Info($"[chat] tell dropped: no player #{PlayerIdentity.LogTag(tellName)} online");
+                        EchoLocal("Tell not sent: that player is not online.");
                     }
                     else if (EngineFn.SendChatTell != null)
                     {

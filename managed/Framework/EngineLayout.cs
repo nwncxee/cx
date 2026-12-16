@@ -516,6 +516,13 @@ public static unsafe partial class EngineLayout
     public static readonly int PlayerCreatureName = Field<IntPtr>("CNWCPlayer", "creatureName");
     /// <summary>CNWCPlayer -&gt; character name length (the CExoString's second word). See <see cref="PlayerCreatureName"/>.</summary>
     public static readonly int PlayerCreatureNameLen = Field<uint>("CNWCPlayer", "creatureNameLen");
+    /// <summary>CNWCPlayer -&gt; player (account) name CExoString, the name <c>/tp</c> takes.
+    /// <c>CClientExoAppInternal::GetPlayerByPlayerName</c> (Linux @0x63f1f0, Windows rva 0x6d8a20) strcmp()s
+    /// <c>*(player+0x10)</c> after comparing the length at +0x18, and <c>CGuiInGame::PrepChatPromptForTellToPlayer</c>
+    /// (Linux @0x66f980, Windows rva 0x6f9ec0) formats it into <c>/tp "%s" </c>, on both builds.</summary>
+    public static readonly int PlayerAccountName = Field<IntPtr>("CNWCPlayer", "playerName");
+    /// <summary>CNWCPlayer -&gt; player name length (the CExoString's second word). See <see cref="PlayerAccountName"/>.</summary>
+    public static readonly int PlayerAccountNameLen = Field<uint>("CNWCPlayer", "playerNameLen");
     /// <summary>CNWCPlayer -&gt; the connection-scoped player id (what AppendToMsgBuffer passes and the id-based
     /// tell send takes). <c>CClientExoAppInternal::GetPlayerByPlayerID</c> (Linux nm 0x63f1b0, Windows rva
     /// 0x6d89f0) is a list walk comparing <c>*(player+0x8)</c> on both builds.</summary>

@@ -2982,6 +2982,10 @@ public readonly unsafe partial struct CNWCPlayer(IntPtr ptr)
     public ref uint CreatureNameLen => ref *(uint*)(Ptr + EngineLayout.PlayerCreatureNameLen);
     /// <inheritdoc cref="EngineLayout.PlayerId"/>
     public ref uint PlayerId => ref *(uint*)(Ptr + EngineLayout.PlayerId);
+    /// <inheritdoc cref="EngineLayout.PlayerAccountName"/>
+    public ref IntPtr PlayerName => ref *(IntPtr*)(Ptr + EngineLayout.PlayerAccountName);
+    /// <inheritdoc cref="EngineLayout.PlayerAccountNameLen"/>
+    public ref uint PlayerNameLen => ref *(uint*)(Ptr + EngineLayout.PlayerAccountNameLen);
 }
 
 /// <summary>Typed view of an engine <c>CNWCStats_Spell*</c>.</summary>
