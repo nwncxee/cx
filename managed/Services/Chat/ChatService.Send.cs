@@ -140,7 +140,11 @@ public sealed unsafe partial class ChatService
 
     /// <summary>Auto-open routing for an incoming Tell. Creates a tab or window per the config;
     /// never steals keyboard focus (no FocusedIndex change on ingest).</summary>
-    private static void RouteIncomingTell(ChatLine line)
+    private static void RouteIncomingTell(ChatLine line) => RouteIncomingTell(line, ChatKnobs.TellMode);
+
+    /// <summary><see cref="RouteIncomingTell(ChatLine)"/> under a given routing <paramref name="mode"/>, so a
+    /// self-check can route without writing the player's setting.</summary>
+    internal static void RouteIncomingTell(ChatLine line, TellAutoOpen mode)
     {
         if (_layout == null) return;
         // Any line carrying the local player's ingest ID is our own outbound tell echo -- skip routing so it
@@ -154,9 +158,8 @@ public sealed unsafe partial class ChatService
 
         // Refresh matching pinned tabs (even when auto-open is Off) and evict this ID from any other
         // pinned tab that held it before a relog.
-        TellRouter.ReconcilePlayerId(_layout.Windows, name, line.PlayerId);
+        ReconcileTell(name, line.PlayerId);
 
-        TellAutoOpen mode = ChatKnobs.TellMode;
         var decision = TellRouter.Route(mode, _layout.Windows, _layout.FocusedIndex, name);
         string nameTag = PlayerIdentity.LogTag(name);
         if (TellLog.Allow(Environment.TickCount64, _log)) _log?.Info($"[chat] tell route: peer=#{nameTag} mode={mode} -> {decision.Action} w={decision.WindowIndex} t={decision.TabIndex}");
@@ -230,6 +233,20 @@ public sealed unsafe partial class ChatService
         return $"T:{Native.EngineText(character ?? pin)}";
     }
 
+    /// <summary>The player <paramref name="pin"/> was just seen on the roster under <paramref name="playerId"/>:
+    /// point that player's tab at the id (<see cref="TellRouter.ReconcilePlayerId"/>) and relabel it, so a tab
+    /// follows its player through a relog, onto another character too, instead of a second one opening.</summary>
+    private static void ReconcileTell(string pin, uint playerId)
+    {
+        if (_layout == null) return;
+        ChatWindow[] wins = _layout.Windows;
+        TellRouter.ReconcilePlayerId(wins, pin, playerId);
+        string label = TellLabel(pin, playerId);
+        foreach (ChatWindow win in wins)
+            foreach (Tab tab in win.Tabs)
+                if (tab.PinnedName == pin && tab.Label != label) { tab.Label = label; win.Dirty = true; }
+    }
+
     /// <summary>Open the chat input targeting one player, the way vanilla's portrait reply does
     /// (<c>CGuiInGame::PrepChatPromptForTellToPlayer</c>): by PLAYER name. <paramref name="playerId"/> names the
     /// roster entry when the caller found one; <paramref name="name"/> is then only what to fall back to, and is
@@ -251,7 +268,7 @@ public sealed unsafe partial class ChatService
             return;
         }
         name = pin;
-        if (playerId is uint live) TellRouter.ReconcilePlayerId(_layout.Windows, name, live);
+        if (playerId is uint live) ReconcileTell(name, live);
         // Route: find or create a pinned tab, switch to it, set channel to Tell, open input.
         var decision = TellRouter.Route(mode, _layout.Windows, _layout.FocusedIndex, name);
         _log?.Info($"[chat] tell start: pid={playerId} mode={mode} -> {decision.Action} w={decision.WindowIndex}");
@@ -352,7 +369,7 @@ public sealed unsafe partial class ChatService
                     if (tellTo.Id is uint pid && EngineFn.SendChatTellId != null)
                     {
                         string canon = _playerResolver?.PlayerNameOf(pid) ?? tellName;
-                        if (_layout != null) TellRouter.ReconcilePlayerId(_layout.Windows, canon, pid);
+                        ReconcileTell(canon, pid);
                         _log?.Info($"[chat] tell SENDING via id: peer=#{PlayerIdentity.LogTag(tellName)} pid={pid}");
                         TellTarget.Sent(canon, wire);   // canonical pin name
                         EngineFn.SendChatTellId(msg, pid, exo);

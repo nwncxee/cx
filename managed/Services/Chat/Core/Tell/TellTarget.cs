@@ -150,9 +150,13 @@ public static class TellTarget
 
     /// <summary>In-memory fake for off-device tests: roster entries with a player and a character name each, in
     /// roster order. Case-sensitive, first match wins (matching the engine's strcmp list walks).</summary>
-    private sealed class FakeRoster : IPlayerResolver
+    internal sealed class FakeRoster : IPlayerResolver
     {
         private readonly List<(uint Id, string Player, string Character)> _entries = new();
+        /// <summary>The id <see cref="LocalIngestId"/> answers with: the player at the keyboard.</summary>
+        public uint? Local;
+        public uint? LocalIngestId() => Local;
+        public IReadOnlyList<string> OnlineNames() => _entries.ConvertAll(e => e.Character);
         public void Add(uint id, string player, string character) => _entries.Add((id, player, character));
         public void Remove(uint id) => _entries.RemoveAll(e => e.Id == id);
         public uint? ResolvePlayer(string playerName)

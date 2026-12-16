@@ -215,6 +215,9 @@ public sealed unsafe partial class ChatService : IExtenderService
     /// <summary>Swap the layout the hit-test and input read, handing back the one it replaces: a self-check's fixture seam.</summary>
     internal static ChatLayout? UseLayout(ChatLayout? layout) { ChatLayout? was = _layout; _layout = layout; return was; }
 
+    /// <summary>Swap the roster tells are resolved against, handing back the one it replaces: a self-check's fixture seam.</summary>
+    internal static IPlayerResolver? UsePlayerResolver(IPlayerResolver? roster) { IPlayerResolver? was = _playerResolver; _playerResolver = roster; return was; }
+
     /// <summary>The lines the live chat holds, tells included.</summary>
     internal static int LineCount => _store.Count;
 
