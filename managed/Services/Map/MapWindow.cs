@@ -317,6 +317,7 @@ internal sealed class MapWindow
                 opacity: 1f, nowSec,
                 isMinimap: false,
                 showGrid: MapKnobs.Grid.V,
+                showCameraCone: MapKnobs.CameraCone.V,
                 showEdgeIndicators: false,
                 hovered: in _hovered,
                 draggingPin: _pinDragging && _pinDragMoved,

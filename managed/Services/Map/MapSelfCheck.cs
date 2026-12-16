@@ -33,6 +33,11 @@ internal static class MapSelfCheck
                      && MapKnobs.ParseClock("server") == (true, MapKnobs.ClockServer)
                      && MapKnobs.ParseClock("module") == (true, MapKnobs.ClockModule),
                      "map.clock defaults to local time, is server-holdable, and parses legacy/named forms");
+        check.Expect(KnobGroup.Find("map.cameracone") == MapKnobs.CameraCone
+                     && MapKnobs.CameraCone.Default
+                     && MapKnobs.CameraCone.Tier == Tier.User
+                     && MapKnobs.CameraCone.ServerHold == ServerHoldPolicy.Allow,
+                     "map.cameracone defaults on, sits in User tier, and is server-holdable");
 
         // 2. MapPolicy: markers, overlays, pings, refusals, session clear
         MapPolicy.ClearAll();
@@ -515,15 +520,18 @@ internal static class MapSelfCheck
                 var fg = new CX.Ui.VertexBatch(0f, 0f);
                 var xf = new MapViewTransform(80f, 80f, 200f, 200f, 2f, 0f);
                 renderer.DrawMap(richModel, in xf, bg, fg, null!, 0f, 0f, 400f, 400f,
-                                 false, 0f, 0f, 0f, 1f, 1.0, isMinimap: false, false, false, default, false, 0, 0f, 0f);
+                                 false, 0f, 0f, 0f, 1f, 1.0, isMinimap: false, false, showCameraCone: true, false, default, false, 0, 0f, 0f);
                 int fullFgVerts = fg.VertexCount;
                 check.Expect(renderer.LastTileBucketCount == 200,
                              $"renderer batches all 200 distinct tile textures (got {renderer.LastTileBucketCount}, no 128 cap)");
                 renderer.DrawMap(richModel, in xf, bg, fg, null!, 0f, 0f, 400f, 400f,
-                                 false, 0f, 0f, 0f, 1f, 1.0, isMinimap: true, false, false, default, false, 0, 0f, 0f);
+                                 false, 0f, 0f, 0f, 1f, 1.0, isMinimap: false, false, showCameraCone: false, false, default, false, 0, 0f, 0f);
+                int fullNoConeVerts = fg.VertexCount;
+                renderer.DrawMap(richModel, in xf, bg, fg, null!, 0f, 0f, 400f, 400f,
+                                 false, 0f, 0f, 0f, 1f, 1.0, isMinimap: true, false, showCameraCone: true, false, default, false, 0, 0f, 0f);
                 int mmFgVerts = fg.VertexCount;
-                check.Expect(fullFgVerts > mmFgVerts && mmFgVerts == 12,
-                             $"camera FOV cone draws on regular map only (full={fullFgVerts}, minimap={mmFgVerts})");
+                check.Expect(fullFgVerts > mmFgVerts && fullNoConeVerts == 12 && mmFgVerts == 12,
+                             $"camera FOV cone draws on regular map only when enabled (full={fullFgVerts}, fullOff={fullNoConeVerts}, minimap={mmFgVerts})");
             }
             finally
             {

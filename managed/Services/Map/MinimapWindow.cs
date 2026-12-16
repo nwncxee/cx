@@ -354,6 +354,7 @@ internal sealed class MinimapWindow
                 opacity, nowSec,
                 isMinimap: true,
                 showGrid: false,
+                showCameraCone: false,
                 showEdgeIndicators: MapKnobs.EdgeIndicators.V,
                 hovered: in _hoveredHit,
                 draggingPin: false, 0, 0f, 0f);

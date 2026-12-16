@@ -38,6 +38,7 @@ internal sealed class MapRenderer
         double nowSec,
         bool isMinimap,
         bool showGrid,
+        bool showCameraCone,
         bool showEdgeIndicators,
         in MapHit hovered,
         bool draggingPin,
@@ -290,10 +291,10 @@ internal sealed class MapRenderer
                 fg.Disc(px, py, r * 0.35f, 10, 1f, 0.96f, 0.92f, opacity * 0.85f);
             }
 
-            // 13. Player marker (adaptive camera view cone on regular map + crisp directional arrow on top)
+            // 13. Player marker (optional adaptive camera view cone on regular map + crisp directional arrow on top)
             {
                 xf.WorldToScreen(snap.PlayerX, snap.PlayerY, out float px, out float py);
-                if (!isMinimap)
+                if (!isMinimap && showCameraCone)
                 {
                     // Camera view-cone wedge (angle 0 = right, -PI/2 = Up/North on y-down screen)
                     float coneScreenAng = -MathF.PI * 0.5f + snap.CameraConeRad + xf.RotRad;
