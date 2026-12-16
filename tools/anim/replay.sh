@@ -2,7 +2,7 @@
 # Grades a leg recording offline: for each character, the most extra knee bend, the most foot slide and the fastest hip turn.
 #   tools/anim/replay.sh <recording>        a cx-legs-*.cxlegs file written with `/anim record on`
 #   tools/anim/replay.sh --fixture <out>    writes the small hand-checked recording the approved example replays
-# Runs cx_managed's leg core as a plain console app (JIT): no game, no stub host. Needs the .NET SDK (nix develop).
+# Runs cx_managed's leg core as a plain console app (JIT): no game, no stub host. Needs the .NET SDK (nix-shell).
 set -e
 cd "$(dirname "$0")/../.."
 OUT=build/anim-replay

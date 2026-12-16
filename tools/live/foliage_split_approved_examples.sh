@@ -4,7 +4,7 @@
 # leaves showcase twice from this checkout, with Alloy and with it off, and leaves_grade.py compares the two. Each
 # example prints its own PASS or FAIL line. Exit 0 when both pass, 1 when one fails, 2 when a run could not be made.
 #
-#   nix develop -c bash CAP 2900 6G -- tools/live/foliage_split_approved_examples.sh --base DIR [--rounds N] [--only 7|8]
+#   nix develop -f shell.nix -c bash CAP 2900 6G -- tools/live/foliage_split_approved_examples.sh --base DIR [--rounds N] [--only 7|8]
 # (inside the dev shell, as run-live.sh needs; CAP is cap.sh)
 set -uo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"

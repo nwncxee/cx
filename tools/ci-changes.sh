@@ -35,8 +35,9 @@ both=(
 linux=(
   build.sh
   run-demo.sh
-  flake.nix
-  flake.lock
+  default.nix
+  shell.nix
+  'nix/*'
   'tools/engine/*'
   'tools/gates/*'
   tools/build-openal.sh

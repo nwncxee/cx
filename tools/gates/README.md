@@ -71,6 +71,10 @@ the cleanup that earned it.
 - `workflows.sh`: a workflow under `.github/workflows/` that actionlint or zizmor (offline) refuses, or a composite action under `.github/actions/` that zizmor refuses, fails --
   bad YAML or expressions, an unknown runner label, a shellcheck warning in a `run:`, a cache that feeds a
   release, a checkout that keeps its token.
+- `no-flake.sh`: a `flake.nix` in any directory, or a workflow, composite action or script calling `nix` against
+  this repository as a flake (e.g. `nix develop` without `-f`, `.#<attr>`, `--inputs-from`), fails. Nix copies
+  every tracked file of a flake's repository into the store on each commit and edit; plain Nix files
+  (`default.nix`, `shell.nix`, `nix/pins.nix`, `nix/pins.lock`) avoid that.
 - `ssbo-bindings.sh`: an `std430` or `scalar` STORAGE block's binding, a `SsboSlots` constant at or past `SsboSlots.Budget` (16, the
   storage-buffer descriptors `VkBackend` allocates per set -- it reads the budget, so the two are one number),
   or a numeric SSBO index passed straight to `BindBufferBase`/`BindBufferRange` under `managed/` fails.

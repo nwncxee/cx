@@ -2,7 +2,7 @@
 # Runs every self-check from the managed sources compiled to IL (no NativeAOT publish),
 # booted in a JIT host that carries a known client build-id, as ./run-demo.sh's stub does. It ends on the verdict
 # run-demo.sh ends on (tools/selfcheck/verdict.sh). CI runs both ./run-demo.sh (NativeAOT) and
-# tools/selfcheck/run.sh on every ready PR. Auto-enters `nix develop` when IN_NIX_SHELL is unset and nix is
+# tools/selfcheck/run.sh on every ready PR. Auto-enters the dev shell (`nix develop -f shell.nix`) when IN_NIX_SHELL is unset and nix is
 # available; run under a memory cap on a shared machine.
 #
 #   tools/selfcheck/run.sh [--out DIR] [--no-build | --build-only]
@@ -31,10 +31,10 @@ while [ $# -gt 0 ]; do
 done
 [ "$build" = 1 ] || [ "$boot" = 1 ] || { echo ">> --no-build and --build-only cannot be combined" >&2; exit 2; }
 if [ -z "${IN_NIX_SHELL:-}" ] && command -v nix >/dev/null 2>&1; then
-  echo ">> entering the flake's dev shell (nix develop)..."
-  exec nix --extra-experimental-features 'nix-command flakes' develop --command "$repo/tools/selfcheck/run.sh" ${orig_args[@]+"${orig_args[@]}"}
+  echo ">> entering the dev shell (nix develop -f shell.nix)..."
+  exec nix --extra-experimental-features nix-command develop -f "$repo/shell.nix" --command "$repo/tools/selfcheck/run.sh" ${orig_args[@]+"${orig_args[@]}"}
 fi
-command -v dotnet >/dev/null || { echo ">> no dotnet on PATH: run this inside nix develop" >&2; exit 2; }
+command -v dotnet >/dev/null || { echo ">> no dotnet on PATH: run this inside the dev shell (nix-shell)" >&2; exit 2; }
 bin=$out/bin/Release/net10.0/linux-x64
 mkdir -p "$out"
 # shellcheck source=tools/build-cache.sh

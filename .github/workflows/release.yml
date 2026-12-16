@@ -44,7 +44,7 @@ jobs:
 
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
-          dotnet-version: 10.0.401 # the SDK flake.lock pins; bump the two together
+          dotnet-version: 10.0.401 # the SDK nix/pins.lock pins; bump the two together
 
       - name: Install native toolchain
         run: |
@@ -93,7 +93,7 @@ jobs:
 
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
-          dotnet-version: 10.0.401 # the SDK flake.lock pins; bump the two together
+          dotnet-version: 10.0.401 # the SDK nix/pins.lock pins; bump the two together
 
       - uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756 # v1.13.0
 

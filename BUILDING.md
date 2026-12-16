@@ -1,8 +1,8 @@
 # Building and running CX
 
 
-    nix develop         # flake.nix: the pinned toolchain (.#ci is what CI builds in, .#gates the gate jobs)
-    ./build.sh          # enters `nix develop` itself where nix exists; sizes the AOT threads to free memory. Else needs: .NET 10 SDK, rustc 1.95 / cargo, clang 21, gcc 15, ld.lld, zlib, cmake, pkg-config, audio headers, glslang
+    nix-shell           # default.nix / shell.nix: the pinned toolchain (`direnv allow` opens it automatically; `nix develop -f . ci` is what CI builds in, `nix develop -f . gates` the gate jobs; `tools/update-pins.sh` updates `nix/pins.lock`)
+    ./build.sh          # enters `nix develop -f shell.nix` itself where nix exists; sizes the AOT threads to free memory. Else needs: .NET 10 SDK, rustc 1.95 / cargo, clang 21, gcc 15, ld.lld, zlib, cmake, pkg-config, audio headers, glslang
     ./run-demo.sh       # boots the framework in a stub host + proves the rot refusal (no game needed; CX_NO_BUILD=1 skips rebuilding; CI runs it on every PR)
     tools/selfcheck/run.sh --build-only  # fast C# IL compile + analyzers without booting suites
     tools/selfcheck/run.sh  # boots self-checks in a JIT host (CI runs both this and run-demo.sh on every ready PR)
@@ -50,8 +50,8 @@ runbook `docs/update-day.md`. Snapshot each shipped build
 
 Windows leg (#48), cross-built on Linux -- no Windows box involved (dev loop only):
 
-    nix develop .#win -c ./build-win.sh  # version.dll (the AOT image IS the proxy) + the audio runtime -> cx-windows-x64/
+    nix develop -f . win -c ./build-win.sh  # version.dll (the AOT image IS the proxy) + the audio runtime -> cx-windows-x64/
     ./build-win-native.sh  # same, natively under MSVC + Git Bash: what the release workflow ships (#504)
     ./run-proton.sh     # drops them beside bin/win32/nwmain.exe, runs it under Proton (throwaway prefix)
 
-`.#win` is the default shell plus a pinned Windows 10 SDK + MSVC lib tree (`.#winsdk`, fetched by xwin). For new hooks or offsets, run `tools/abi/check-win-symbols.py` (<1s) locally; CI's `windows` job builds `build-win-native.sh` on every ready PR, so `build-win.sh` is only needed locally when touching `#if WINDOWS` / `bootstrap_win.c` / Windows linker code, testing under Proton, or explicitly requested. `SDK`/`MSVC` override. Alloy renders on Windows too (#456); its Windows refusal, if any, is `EngineLayout.Require` -- an unresolved offset row anywhere stands it down.
+`win` (`nix develop -f . win`) is the default shell plus a pinned Windows 10 SDK + MSVC lib tree (`nix build -f . winsdk`, fetched by xwin). For new hooks or offsets, run `tools/abi/check-win-symbols.py` (<1s) locally; CI's `windows` job builds `build-win-native.sh` on every ready PR, so `build-win.sh` is only needed locally when touching `#if WINDOWS` / `bootstrap_win.c` / Windows linker code, testing under Proton, or explicitly requested. `SDK`/`MSVC` override. Alloy renders on Windows too (#456); its Windows refusal, if any, is `EngineLayout.Require` -- an unresolved offset row anywhere stands it down.

@@ -5,7 +5,7 @@
 # this is the check that the passes can still see a real fault.
 #
 # It edits the working tree, rebuilds, runs one validation pass and puts the file back, for each mutant in turn. Slow
-# (a build plus a pass each), by hand, never in CI. Run it OUTSIDE nix develop, from a clean tree. A run cut short --
+# (a build plus a pass each), by hand, never in CI. Run it OUTSIDE the Nix dev shell, from a clean tree. A run cut short --
 # Ctrl-C, a closed terminal, the box out of memory -- puts the mutated file back on its way out, so an interrupted
 # sweep does not leave a mutant in the tree for the next build to stage.
 #
@@ -59,7 +59,7 @@ if [ -n "$only" ]; then
   for m in "${MUTANTS[@]}"; do IFS='~' read -r n _ _ _ _ <<<"$m"; [ "$only" = "$n" ] && named=1; done
   [ "$named" = 1 ] || { echo ">> refusing: --only $only names no mutant; tools/vk/mutants.sh --list has them" >&2; exit 2; }
 fi
-[ -n "${IN_NIX_SHELL:-}" ] && { echo ">> refusing: run this outside nix develop, where the goldens SKIP" >&2; exit 2; }
+[ -n "${IN_NIX_SHELL:-}" ] && { echo ">> refusing: run this outside the Nix dev shell, where the goldens SKIP" >&2; exit 2; }
 git diff --quiet || { echo ">> refusing: the working tree is dirty -- a mutant has to be the only change in it" >&2; exit 2; }
 [ -n "$out" ] || out=$(mktemp -d "${TMPDIR:-/tmp}/cx-vk-mutants.XXXXXX")
 mkdir -p "$out"
@@ -89,7 +89,7 @@ ids() { python3 -I tools/vk/report.py --ids "$1" 2>/dev/null | sort -u; }
 # idle, and holding the card through six builds would starve everything else of it.
 gpu=(); [ -n "${CX_GPU_LOCK:-}" ] && gpu=(flock "$CX_GPU_LOCK")
 wrap=(); read -r -a wrap <<<"${CX_BUILD_WRAP:-}"
-build() { "${wrap[@]}" nix develop -c ./build.sh > "$1" 2>&1; }
+build() { "${wrap[@]}" nix develop -f shell.nix -c ./build.sh > "$1" 2>&1; }
 validate() { "${gpu[@]}" tools/vk/validate.sh "$@"; }
 
 echo ">> baseline: building and running both passes on the unmutated tree"

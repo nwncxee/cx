@@ -139,7 +139,7 @@ CX writes `cx.log` every time the game runs. Play until the problem happens agai
 
 ## Build from source
 
-On Linux with Nix, `./build.sh` enters the pinned toolchain from `flake.nix` by itself, the same one CI uses:
+On Linux with Nix, `./build.sh` enters the pinned toolchain from `default.nix` (`shell.nix`, pinned in `nix/pins.lock`) by itself, the same one CI uses (there is no `flake.nix`, so Nix never copies the repository into the store):
 
 ```sh
 git clone --recursive https://github.com/nwncxee/cx.git
@@ -149,9 +149,9 @@ cd cx
 ```
 
 Without Nix, install the .NET 10 SDK, rustc 1.95 / cargo, clang 21, gcc 15, ld.lld, zlib, cmake, pkg-config and the
-PipeWire, PulseAudio and ALSA headers yourself. `flake.nix` has the full list.
+PipeWire, PulseAudio and ALSA headers yourself. `default.nix` has the full list.
 
-The Windows build is cross-compiled on Linux with `nix develop .#win -c ./build-win.sh`. That shell
+The Windows build is cross-compiled on Linux with `nix develop -f . win -c ./build-win.sh`. That shell
 downloads the Windows SDK and MSVC libraries from Microsoft, and building it accepts Microsoft's licence. [`ARCHITECTURE.md`](ARCHITECTURE.md) covers the
 architecture and how to add a feature, and [`BUILDING.md`](BUILDING.md) the build in full.
 

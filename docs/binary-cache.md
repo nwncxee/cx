@@ -1,7 +1,7 @@
 # Refilling the binary cache
 
-Every CI job starts with an empty Nix store. The `ci` dev shell needs the OpenAL Soft that `flake.nix`
-builds (`.#openal`), and CI pulls it from the binary cache named in the `cachix-action` step of
+Every CI job starts with an empty Nix store. The `ci` dev shell needs the OpenAL Soft that `default.nix`
+builds (`openal`), and CI pulls it from the binary cache named in the `cachix-action` step of
 `.github/workflows/ci.yml`. When the cache doesn't have it, the job compiles OpenAL Soft from source,
 which roughly doubles the job's time.
 
@@ -13,17 +13,17 @@ fork pull request.
 
 The cache misses when any of these change, because each one changes the OpenAL Soft output path:
 
-- `flake.lock`
+- `nix/pins.lock`
 - `tools/deps.json` (the `openal-src` pin)
 - `tools/build-openal.sh`
-- the `openal` derivation in `flake.nix`
+- the `openal` derivation in `default.nix`
 
 Refill it from the pull request's branch before you push that branch, and its CI runs from the cache.
 
 ## Check the cache
 
 ```sh
-path=$(nix eval --raw .#openal.outPath)
+path=$(nix eval -f . --raw openal.outPath)
 hash=$(basename "$path" | cut -d- -f1)
 curl -s -o /dev/null -w '%{http_code}\n' "<cache URL>/$hash.narinfo"
 ```
@@ -43,13 +43,13 @@ read -rs CACHIX_AUTH_TOKEN && export CACHIX_AUTH_TOKEN
 Then build, push and pin:
 
 ```sh
-nix build .#openal --no-link
-path=$(nix eval --raw .#openal.outPath)
-nix shell --inputs-from . nixpkgs#cachix -c cachix push <cache> "$path"
-nix shell --inputs-from . nixpkgs#cachix -c cachix pin <cache> cx-openal-soft "$path" --keep-revisions 1
+nix build -f . openal --no-link
+path=$(nix eval -f . --raw openal.outPath)
+nix shell -f . pkgs.cachix -c cachix push <cache> "$path"
+nix shell -f . pkgs.cachix -c cachix pin <cache> cx-openal-soft "$path" --keep-revisions 1
 ```
 
-Push only `.#openal`. Never push `.#winsdk`: it is Microsoft's SDK, and its licence forbids
+Push only `openal`. Never push `winsdk`: it is Microsoft's SDK, and its licence forbids
 redistributing it.
 
 `<cache>` is the cache's name: the first part of the cache URL's host. The pin stops the cache's

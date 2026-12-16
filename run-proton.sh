@@ -7,10 +7,10 @@ set -e
 cd "$(dirname "$0")"
 GAME="${NWN_WIN:-$(dirname "$(python3 tools/paths.py NWN_WIN_EXE)")}"
 [ -f "$GAME/nwmain.exe" ] || { echo "!! no nwmain.exe under $GAME (set NWN_WIN)" >&2; exit 1; }
-# The build needs the Windows SDK; with none configured, rerun inside the .#win shell, which pins one.
+# The build needs the Windows SDK; with none configured, rerun inside the `win` shell, which pins one.
 if [ -z "$CX_NO_BUILD" ] && [ -z "${SDK:-}" ] && ! python3 tools/paths.py SDK >/dev/null 2>&1 \
   && [ -z "${IN_NIX_SHELL:-}" ] && command -v nix >/dev/null; then
-  exec nix develop .#win -c "$0" "$@"
+  exec nix develop -f . win -c "$0" "$@"
 fi
 # shellcheck source=tools/live/proton.sh
 . tools/live/proton.sh
@@ -37,7 +37,7 @@ else echo ">> no saves at $SAVES -- the same-save compare needs one (NWN_SAVES o
 rm -f "$DOCS/logs/cx.log" "$DOCS"/logs/cx.[0-9].log
 # `nix develop` runs its command with ASLR off (personality ADDR_NO_RANDOMIZE), so the stack starts at
 # 0x7ffffffff000, and wine-preloader reserves everything from 0x7ffffe000000 to 0x7fffffff0000: 60 KB
-# for argv + env. The .#win shell's ~50 KB environment plus steam-run's goes past that and the preloader
+# for argv + env. The `win` shell's ~50 KB environment plus steam-run's goes past that and the preloader
 # segfaults before Wine logs anything (Proton exits 245). `setarch <arch>` resets the personality.
 unset ASLR
 command -v setarch >/dev/null && ASLR=(setarch "$(uname -m)")
