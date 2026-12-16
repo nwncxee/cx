@@ -17,6 +17,7 @@ void main()
 #else
 layout(location = 0) out vec4 frag;
 #include "cx_reactive.glsl"
+#include "cx_oitmean.glsl"
 void main()
 {
     ivec2 p = ivec2(gl_FragCoord.xy);
@@ -25,12 +26,8 @@ void main()
     if (uViz == 1) { frag = vec4(vec3(reveal), 1.0); return; }
     if (uViz == 2) { vec4 a = texelFetch(uAccum, p, 0); frag = vec4(a.rgb / max(a.a, 1e-5), 1.0); return; }
     if (uViz == 3) { frag = vec4(vec3(texelFetch(uAccum, p, 0).a * 0.1), 1.0); return; }
-    if (!(reveal < 1.0)) discard;   // also NaN: nothing well-formed wrote here
-    reveal = max(reveal, 0.0);
-    vec4 accum = texelFetch(uAccum, p, 0);
-    vec3 c = accum.rgb / max(accum.a, 1e-5);
-    if (any(isinf(c)) || any(isnan(c))) c = vec3(0.0);
-    frag = vec4(c, reveal);
+    frag = CxOitMean(p, reveal);
+    reveal = frag.a;
     float cov = clamp(1.0 - reveal, 0.0, 1.0);
     // With VkBlendDepth active, dense coverage owns the pixel's depth and motion vector, so only semi-transparent
     // fringes suppress FSR/TAA temporal history.

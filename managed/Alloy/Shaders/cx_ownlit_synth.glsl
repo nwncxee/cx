@@ -213,29 +213,7 @@ void main()
         // gets mirrored UVs right for free.
         vec3 T, B;
         float inv;
-        float tanL2 = dot(vTan.xyz, vTan.xyz);
-        if (vTan.w != 0.0 && tanL2 > 1e-12)
-        {
-            // SetupTSB, inc_transform.shd:206-217: the tangent normalised and no more, the handedness on the
-            // BITANGENT alone, which works out to +dP/dv, the axis the derivative frame below builds.
-            T = vTan.xyz * inversesqrt(tanL2);
-            B = cross(N, T) * vTan.w;
-            inv = 1.0;
-        }
-        else
-        {
-            vec3 p2 = cross(dp2, N), p1 = cross(N, dp1);
-            T = p2 * du1.x + p1 * du2.x;
-            B = p2 * du1.y + p1 * du2.y;
-            // The Mikkelsen frame comes out as det * (dP/du, dP/dv), where det is the screen-space UV
-            // determinant -- so on a mirrored UV island BOTH axes come back negated, and normalizing by
-            // a magnitude alone keeps that 180-degree rotation. The engine never has it: its tangent is
-            // dP/du unconditionally (MdlNodeTriMesh::CalculateTangentSpaceBasis, nm 0x457710, divides the
-            // edge combination BY the determinant) and its handedness is sign(det), which SetupTSB spends
-            // on the bitangent alone. Carry the sign here and the two frames agree on every face.
-            float uvDet = du1.x * du2.y - du1.y * du2.x;
-            inv = inversesqrt(max(max(dot(T, T), dot(B, B)), 1e-12)) * (uvDet < 0.0 ? -1.0 : 1.0);
-        }
+        CxSurfaceFrame(N, vTan, dp1, dp2, du1, du2, T, B, inv);
 #ifndef CX_BLENDED_LIT
         if ((slots & CX_SLOT_HEIGHT) != 0 && vDepth < 64.0)
         {
@@ -265,9 +243,7 @@ void main()
 #endif
         if ((slots & CX_SLOT_NORMAL) != 0)
         {
-            vec3 nm;
-            nm.xy = textureGrad(uNrmTex, uv, tapDx, tapDy).rg * 2.0 - 1.0;
-            nm.z = sqrt(max(1.0 - dot(nm.xy, nm.xy), 0.0));
+            vec3 nm = CxNormalSample(textureGrad(uNrmTex, uv, tapDx, tapDy).rg);
             // 23 = the TANGENT-SPACE normal as sampled, before the frame touches it. Flat lavender
             //      means the map carries no signal (or is not the map we think it is), which viz 7
             //      cannot tell apart from a frame throwing the perturbation away.
@@ -277,9 +253,7 @@ void main()
             // choice actually moves, matches vanilla UNFLIPPED (+0.50 against +0.34, and the gap
             // widens the more the flip matters). Which is what the RE says too -- SetupTSB's
             // bitangent works out to +dP/dv, the same axis the frame below builds.
-            vec3 nPert = mat3(T * inv, B * inv, N) * nm;
-            float nL2 = dot(nPert, nPert);
-            if (nL2 > 1e-12) N = nPert * inversesqrt(nL2);
+            N = CxMappedNormal(N, T, B, inv, nm);
         }
     }
     // inc_material.shd:312: the surface fade every light takes (cx_lightfrag), on any surface of an _nm stage, which

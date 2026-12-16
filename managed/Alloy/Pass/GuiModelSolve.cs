@@ -7,8 +7,8 @@ namespace CX.Alloy;
 /// <summary>
 /// A model view on a see-through background, drawn so an effect that only adds light covers what it lights. Additive draws write
 /// their square's alpha along with their light, so the doll is drawn twice, over black and over white, into scratch images, and
-/// <c>cx_mvsolve_f.glsl</c> reads each pixel's coverage from how much of the white the black one lacks. A view with no additive
-/// draw, or with an opaque background, keeps the single pass.
+/// <c>cx_mvsolve_f.glsl</c> reads each pixel's coverage from how much of the white the black one lacks. The same solve recovers straight alpha for
+/// blended material stages whose RGB blend factors would otherwise square source alpha.
 /// </summary>
 internal static unsafe class GuiModelSolve
 {
@@ -18,23 +18,27 @@ internal static unsafe class GuiModelSolve
     {
         uint target = GuiCapture.Layers[first].Target;
         end = first;
-        bool additive = false;
+        bool resolve = false;
         while (end < to && GuiCapture.Layers[end].Target == target)
         {
             ref GuiCapture.Layer l = ref GuiCapture.Layers[end];
-            for (int di = l.First; !additive && di < l.First + l.Count; di++)
-                additive = IsAdditive(in GuiCapture.Draws[di]);
+            for (int di = l.First; !resolve && di < l.First + l.Count; di++)
+                resolve = NeedsSolve(in GuiCapture.Draws[di], Renderer.ModelMaterials.Boot);
             end++;
         }
         if (slot == null) return false;
         float* c = stackalloc float[4];
         NuiModelDoll.Background(slot, c);
-        return additive && c[3] < 1f;
+        return resolve && c[3] < 1f;
     }
 
     /// <summary>Does a draw add its light to what is under it, the way an effect's fire ring does? The blend factors are
     /// the engine's own, as the capture recorded them.</summary>
     internal static bool IsAdditive(in GuiCapture.Draw d) => d.Blend && d.Dst == EngineTokens.ONE;
+
+    internal static bool NeedsSolve(in GuiCapture.Draw d, bool materials)
+        => IsAdditive(in d) || (materials && d.Arena && d.ModelCoverage && CoverageLayer.Armed) || (materials && (d.Content != 0 || (d.Arena && d.ModelClass == AlloyClass.Blended)) && d.Blend &&
+            d.Src == EngineTokens.SRC_ALPHA && d.Dst == EngineTokens.ONE_MINUS_SRC_ALPHA);
 
     /// <summary>Oracle: hand-written draws.</summary>
     internal static void SelfCheck(ExtenderLog log)
@@ -46,6 +50,9 @@ internal static unsafe class GuiModelSolve
         check.Expect(IsAdditive(in add), "blending onto the destination (src alpha, one) adds light");
         check.Expect(!IsAdditive(in over), "the usual over blend does not");
         check.Expect(!IsAdditive(in off), "a draw with blending off does not, whatever its stale factors");
+        check.Expect(!NeedsSolve(in over, true), "stock controls keep the original path");
+        over.Content = 1;
+        check.Expect(NeedsSolve(in over, true) && !NeedsSolve(in over, false), "model material alpha is resolved only when enabled");
         log.Info(check.Ok ? "GuiModelSolve.SelfCheck: passed" : "GuiModelSolve.SelfCheck: FAILED");
     }
 }

@@ -31,6 +31,10 @@ internal static unsafe class GuiCapture
     /// else the first vertex.</summary>
     internal struct Draw
     {
+        public bool Weighted;
+        public AlloyClass ModelClass;
+        public bool ModelCoverage;
+        public float ModelZ;
         public bool Stream, Indexed, Blend, DepthTest, DepthWrite, Cull;
         public int Count, BaseVertex, Stride, Tex;
         /// <summary>The GL texture a <see cref="GuiCapture.FlagEnvMap"/> draw reflects; 0 = whatever is bound.</summary>
@@ -59,7 +63,7 @@ internal static unsafe class GuiCapture
     /// row, the recipe's slot mask and the GL name of each material unit, 0 where it binds nothing.</summary>
     internal struct ConDraw
     {
-        public int Feat, Row, Slots;
+        public int Feat, Row, Slots, Recipe, FailedUnits;
         public ConMaps Maps;
     }
 
@@ -94,6 +98,8 @@ internal static unsafe class GuiCapture
     internal const int FlagEnvMap = 256;
     /// <summary>With <see cref="FlagEnvMap"/>: a texture is bound for the part to reflect. Without it the part takes the grey bake.</summary>
     internal const int FlagEnvTex = 512;
+    // Bits 10 and 11 are assigned at Vulkan upload for bindless images.
+    internal const int FlagUvSets = 1 << 12;
     /// <summary>Initial GUI staging sizes and runaway sanity ceilings; every array doubles on demand up to its ceiling.</summary>
     internal const int InitDraws = 2048, MaxDraws = 1 << 22,
                        InitLayers = 256, MaxLayers = 1 << 20,
@@ -110,6 +116,7 @@ internal static unsafe class GuiCapture
         public RustP18GuiLayerOrderKey[] Keys = new RustP18GuiLayerOrderKey[InitLayers];
         public RustP18GuiLayerOrderKey[] KeyScratch = new RustP18GuiLayerOrderKey[InitLayers];
         public Draw[] Draws = new Draw[InitDraws];
+        public int[] ModelOrder = new int[InitDraws];
         public GuiRec[] Records = new GuiRec[InitDraws];
         public BonePalette[] Bones = new BonePalette[InitSkins];
         public byte[] Vtx = new byte[InitVtxBytes];
@@ -119,6 +126,7 @@ internal static unsafe class GuiCapture
     private static readonly StagingState _st = new();
 
     internal static Layer[] Layers => _st.Layers;
+    internal static int[] ModelOrder => _st.ModelOrder;
     internal static Draw[] Draws => _st.Draws;
     internal static GuiRec[] Records => _st.Records;
     internal static BonePalette[] Bones => _st.Bones;
@@ -230,8 +238,11 @@ internal static unsafe class GuiCapture
         public ConDraw Con;
         public long Offset;
         public Matrix4x4 Mvp, Mv;
+        public Vector3 ModelCenter;
         /// <summary>The record's <c>globalColor</c> lane: the object's tint, with the part's alpha folded in.</summary>
         public Vector4 Colour, Ambient, Diffuse, Emissive;
+        public AlloyClass ModelClass;
+        public bool ModelCoverage;
         public bool Blend, DepthTest, DepthWrite, Cull, AlphaTest, Lit;
         /// <summary>Draw the texel's alpha as 1: it is reflectivity here, never opacity.</summary>
         public bool SolidTexel;
@@ -264,6 +275,9 @@ internal static unsafe class GuiCapture
             d.ConAt = Con.N++;
         }
         d.Arena = p.Arena; d.ArenaFmt = p.ArenaFmt; d.Content = p.Content; d.Prim = p.Prim; d.Count = p.Count; d.Offset = p.Offset; d.BaseVertex = p.BaseVertex;
+        d.ModelClass = p.ModelClass;
+        d.ModelCoverage = p.ModelCoverage;
+        d.ModelZ = p.ModelClass == AlloyClass.Blended ? Vector3.Transform(p.ModelCenter, p.Mv).Z : 0f;
         d.Blend = p.Blend; d.Src = p.Src; d.Dst = p.Dst;
         d.DepthTest = p.DepthTest; d.DepthWrite = p.DepthWrite; d.Cull = p.Cull; d.Tex = p.Tex; d.EnvTex = p.Lit && p.EnvMap ? p.EnvTex : 0;
         ref GuiRec rec = ref Records[DrawN];
@@ -284,6 +298,7 @@ internal static unsafe class GuiCapture
             rec.PltRow9 = p.PltRows[p.PltAt + 9];
             flags |= FlagPlt;
         }
+        if (p.Arena && Db.MeshArena.CarriesUvSets((Db.MeshArena.Fmt)p.ArenaFmt)) flags |= FlagUvSets;
         if (p.Bones >= 0) flags = DbSkin(p.Bones, flags);
         Seal(flags);
         Layers[LayerN - 1].Count = DrawN - Layers[LayerN - 1].First;
@@ -301,6 +316,23 @@ internal static unsafe class GuiCapture
         Records[DrawN].BoneBase = SkinN * BoneFloats / 4 + at % AlloyRenderer.BoneCount * 4;
         SkinN++;
         return flags | FlagSkin;
+    }
+
+    // A DB scene is one contiguous layer. Rewind its staging cursors together so a
+    // streaming preview cannot clear its last good target or leak rows into the next view.
+    internal readonly record struct ModelStart(int Draw, int Skin, int Vertex, int Index, int Content)
+    {
+        internal static ModelStart Capture() => new(DrawN, SkinN, VtxN, IdxN, Con.N);
+
+        internal void Defer()
+        {
+            LayerN--;
+            DrawN = Draw;
+            SkinN = Skin;
+            VtxN = Vertex;
+            IdxN = Index;
+            Con.N = Content;
+        }
     }
 
     /// <summary>Close the layer <see cref="BeginDbLayer"/> opened -- the LAST layer, which is the one it opened:
@@ -385,6 +417,7 @@ internal static unsafe class GuiCapture
         int cap = RustHost.P18SceneGuiGrowCap(draws.Length, DrawN + 1, MaxDraws);
         if (cap == 0) { Overflow("draws"); return false; }
         Array.Resize(ref _st.Draws, cap);
+        Array.Resize(ref _st.ModelOrder, cap);
         Array.Resize(ref _st.Records, cap);
         return true;
     }
@@ -547,6 +580,21 @@ internal static unsafe class GuiCapture
             check.Expect(DrawN == wantDraws && Con.N == wantDraws && Draws.Length >= wantDraws && Con.Draws.Length >= wantDraws
                          && Draws[0].ConAt == 0 && Draws[wantDraws - 1].ConAt == wantDraws - 1 && Con.Draws[wantDraws - 1].Row == 9,
                          "draws and content draws doubled past initial capacities cleanly");
+
+            ModelStart start = ModelStart.Capture();
+            BeginDbLayer(0, 0, 64, 64, 0f, 1f, true, false);
+            Layers[LayerN - 1].Target = 77;
+            DbPart(in d);
+            SkinN++; VtxN++; IdxN++;
+            start.Defer();
+            check.Expect(LayerN == wantLayers && ModelStart.Capture() == start && Layers[LayerN - 1].Count == wantDraws,
+                         "deferring a streaming model preserves earlier views and restores every staging cursor");
+            BeginDbLayer(0, 0, 64, 64, 0f, 1f, false, false);
+            DbPart(in d);
+            EndDbLayer();
+            check.Expect(Layers[LayerN - 1].Target == 0 && Layers[LayerN - 1].First == wantDraws &&
+                         Draws[wantDraws].ConAt == wantDraws && Con.N == wantDraws + 1,
+                         "the following panel reuses the deferred space without inheriting its target");
 
             check.Expect(EnsureIdx(InitIdx + 33) && Idx.Length >= ((InitIdx + 34) & ~1),
                          "index staging doubled on demand past initial capacity");

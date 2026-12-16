@@ -49,15 +49,7 @@ float CxSurfFadeFor(int quality, float heightAo)
 {
     return quality > 1 ? CxSurfFadeOf(heightAo) : 0.0;
 }
-/// inc_standard.shd:182-183: the shading frame takes the vertex normal, negated on a back face, so the far
-/// side of a two-sided card lights from its own side. `front` is <c>gl_FrontFacing</c>.
-vec3 CxFaceNormal(vec3 n, bool front)
-{
-    float l2 = dot(n, n);
-    if (!(l2 > 1e-12)) return vec3(0.0, 0.0, front ? 1.0 : -1.0);
-    vec3 u = n * inversesqrt(l2);
-    return front ? u : -u;
-}
+#include "cx_surfaceframe.glsl"
 // the share of a baked light's highlight the mirror lobes carry, the pages' one lobe the rest: 0 at the ceiling,
 // 1 at half of it. A cut there swapped the baked shadow for one cube tap wherever rain crossed the ceiling.
 float CxGlossW(float rough) { return uLightOcc.x > 0.0 ? 1.0 - smoothstep(0.5 * uLightOcc.y, uLightOcc.y, rough) : 0.0; }

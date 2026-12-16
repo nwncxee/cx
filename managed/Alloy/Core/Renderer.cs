@@ -66,7 +66,7 @@ internal static class Renderer
     /// shapes the mask itself (per-primitive rotation, so stacked equal-alpha cards both show).</summary>
     internal static readonly Knob<int> A2c;
     internal static readonly Knob<bool> A2cMask;
-    internal static readonly Knob<bool> PltVerify;
+    internal static readonly Knob<bool> ModelMaterials, ModelTrace, PltVerify;
     /// <summary>Content stages' native versions (<c>cx_&lt;stage&gt;</c>) and the images and passes they declare.</summary>
     internal static readonly Knob<bool> Native;
     internal static readonly Knob<bool> TexPreview;
@@ -193,6 +193,8 @@ internal static class Renderer
         // CX-117: compare Alloy's whole PLT chain (file decode + master palette + scheme rows + resolve)
         // against the engine's own CPU composite, once per PLT texture at its first build. Cold, and
         // off by default: it reads every PLT file a second time.
+        ModelMaterials = G.Toggle("modelmaterials", "Model view materials", true, Tier.ChatOnly, Effect.Restart);
+        ModelTrace = G.Toggle("modeltrace", "Log model material routes", false, Tier.ChatOnly, Effect.Live);
         PltVerify = G.Toggle("pltverify", "pltverify", false, Tier.ChatOnly, Effect.Restart);
         BcnDrip = G.Slider("bcndrip", "bcndrip", 1, 64, 1, 1, tier: Tier.ChatOnly, effect: Effect.Restart);
         TexSingle = G.Toggle("texsingle", "texsingle", true, Tier.ChatOnly, Effect.Restart);

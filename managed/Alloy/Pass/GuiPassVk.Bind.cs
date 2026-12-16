@@ -18,7 +18,7 @@ internal static unsafe partial class GuiPassVk
         GuiVkState s = _s;
         Span<BufferBinding> ubo = stackalloc BufferBinding[4];
         Span<BufferBinding> ssbo = stackalloc BufferBinding[4];
-        Span<ImageBinding> sampled = stackalloc ImageBinding[16];
+        Span<ImageBinding> sampled = stackalloc ImageBinding[20];
         int nu = 0, ns = 0, nt = 0;
         foreach (VkOpaque o in p.Opaques)
         {
@@ -51,6 +51,7 @@ internal static unsafe partial class GuiPassVk
     private static ImageBinding Sampled(in VkOpaque o, GuiVkState s, in GuiCapture.Draw d, bool bindlessTex, bool bindlessEnv)
         => o.Name switch
         {
+            "uModelFront" => new ImageBinding(o.Binding, s.FrontSample, s.Nearest),
             "uTex" when bindlessTex => new ImageBinding(o.Binding, s.StandIn, s.Nearest),
             "uTex" or "texUnit0" => Texture(s, d.Tex),
             "uEnvMap" when bindlessEnv => new ImageBinding(o.Binding, s.StandIn, s.Nearest),
@@ -104,7 +105,7 @@ internal static unsafe partial class GuiPassVk
     }
 
     /// <summary>A twin draw's terms: the GUI program's two, then what its pair reads.</summary>
-    private readonly record struct TwinFill(GuiContent.TwinTerms T, int Row, int Slots, int W, int H, bool Gamma) : IFill
+    private readonly record struct TwinFill(GuiContent.TwinTerms T, int Row, int Slots, int W, int H, bool Gamma, float Cut, float Solid) : IFill
     {
         public void Write()
         {
@@ -112,6 +113,8 @@ internal static unsafe partial class GuiPassVk
             LooseBlock.Set(T.Gamma, Gamma ? 1 : 0);
             LooseBlock.Set(T.Row, Row);
             LooseBlock.Set(T.Slots, Slots);
+            if (T.Coverage >= 0) LooseBlock.Set(T.Coverage, Cut, Solid);
+            LooseBlock.Set(T.Time, AlloyRenderer.TimeOfDay);
             LooseBlock.Set(T.Screen, (float)W, H);
         }
     }
@@ -133,7 +136,7 @@ internal static unsafe partial class GuiPassVk
 
     /// <summary>A content program's loose block for draw <paramref name="di"/>: the engine's own terms, written by
     /// <see cref="GuiContent.Feed"/> at the block's reflected offsets.</summary>
-    private static int ContentBlock(GuiContent.VkPair pair, int di, int w, int h, bool gamma, ExtenderLog log)
+    private static int ContentBlock(GuiContent.VkPair pair, GuiVkProg program, float cut, float solid, int di, int w, int h, bool gamma, ExtenderLog log)
     {
         if (pair.Twin is not { } t) return Block(pair.Program, new ContentFill(pair.Terms, di, w, h, gamma), log);
         GuiVkState s = _s;
@@ -143,7 +146,7 @@ internal static unsafe partial class GuiPassVk
             if (s.EngineAt < 0) return -1;
         }
         ref GuiCapture.ConDraw c = ref GuiCapture.Con.Draws[GuiCapture.Draws[di].ConAt];
-        return Block(pair.Program, new TwinFill(t, c.Row, c.Slots, w, h, gamma), log);
+        return Block(program, new TwinFill(program.ModelTerms ?? t, c.Row, c.Slots, w, h, gamma, cut, solid), log);
     }
 
     /// <summary>The content table a twin reads, sent when it moved. Its own copy, because a screen with a doll may have no
@@ -200,9 +203,11 @@ internal static unsafe partial class GuiPassVk
 
     /// <summary><see cref="Pipeline(GuiVkProg, VertexLayoutId, int, Topology, ExtenderLog)"/> into format
     /// <paramref name="f"/>, whatever pass is open.</summary>
-    private static PipelineId Pipeline(GuiVkProg p, VertexLayoutId layout, int blend, Topology topo, Format f, ExtenderLog log)
+    private static PipelineId Pipeline(GuiVkProg p, VertexLayoutId layout, int blend, Topology topo, Format f, ExtenderLog log,
+                                       int samples = 1, bool coverage = false)
     {
-        long key = layout.Value | (long)blend << 32 | (long)topo << 40 | (long)f << 48;
+        long key = layout.Value | (long)blend << 32 | (long)topo << 40 | (long)f << 48
+                   | (long)samples << 56 | (coverage ? 1L << 61 : 0);
         if (p.Pipes.TryGetValue(key, out PipelineId id)) return id;
         var d = new PipelineDesc
         {
@@ -213,14 +218,16 @@ internal static unsafe partial class GuiPassVk
         d.Targets.ColorCount = 1;
         d.Targets.Colors[0] = f;
         d.Targets.Depth = DepthFormat;
-        d.Targets.Samples = 1;
-        if (blend != 0)
+        d.Targets.Samples = samples;
+        d.AlphaToCoverage = coverage;
+        if (p.IsAccum) OitPass.Attachments(ref d);
+        else if (blend != 0)
         {
             BlendFactor src = (BlendFactor)((blend - 1) >> 4), dst = (BlendFactor)((blend - 1) & 15);
             d.Blend[0] = new AttachmentBlend(true, src, dst, src, dst);
         }
         id = _s.Dev!.CreatePipeline(in d);
-        if (id.IsNull) log.Always($"GuiPassVk: the device REFUSED pipeline {d.Label} (logged above) -- those draws sit out");
+        if (id.IsNull) log.Always($"GuiPassVk: the device REFUSED pipeline {d.Label} (logged above) -- attempting an available fallback");
         p.Pipes[key] = id;
         return id;
     }
@@ -305,15 +312,16 @@ internal static unsafe partial class GuiPassVk
 
     /// <summary>Content key <paramref name="key"/>'s Vulkan program, built on its first draw; null = no program of
     /// its own (said once by the build), and those parts draw through Alloy's GUI program as GL's do.</summary>
-    private static GuiContent.VkPair? ContentProgram(VkBackend vk, int key, int conAt, ExtenderLog log)
+    private static GuiContent.VkPair? ContentProgram(VkBackend vk, int key, int conAt, ExtenderLog log, bool modelView)
     {
         GuiVkState s = _s;
         // a twin read the lanes of one layout: a later build of the pair is a new one
-        if (s.Content.TryGetValue(key, out GuiContent.VkPair? pair)
+        int cacheKey = modelView ? ~key : key;
+        if (s.Content.TryGetValue(cacheKey, out GuiContent.VkPair? pair)
             && (pair?.Twin is not { } t || t.Epoch == ContentPrograms.Epoch(t.Feat))) return pair;
         pair?.Program.Destroy(vk);
-        pair = GuiContent.VkBuild(vk, key, conAt >= 0 ? GuiCapture.Con.Draws[conAt].Feat : 0, log);
-        s.Content[key] = pair;
+        pair = GuiContent.VkBuild(vk, key, conAt >= 0 ? GuiCapture.Con.Draws[conAt].Feat : 0, log, modelView);
+        s.Content[cacheKey] = pair;
         return pair;
     }
 }

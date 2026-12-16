@@ -803,6 +803,8 @@ def programs(g):
         "volumetric fog integrate": (g["cx_vfogsum_cs"],),
         "halo occlusion fade": (g["cx_haloocc_c"],),
         "gui": (g["cx_gui_v"], g["cx_gui_f"]),
+        "model coverage resolve": (g["cx_fullscreen_v"], g["cx_mvcover_f"]),
+        "model oit resolve": (g["cx_fullscreen_v"], g["cx_mvoit_f"]),
         "trigger highlight": (g["cx_fullscreen_v"], g["cx_hilitetrig_f"]),
         "highlight glow": (g["cx_gobglow_v"], g["cx_gobglow_f"]),
         "oit resolve": (g["cx_fullscreen_v"], g["cx_oitresolve_f"]),

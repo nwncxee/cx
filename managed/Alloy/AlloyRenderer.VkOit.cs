@@ -270,7 +270,7 @@ public sealed unsafe partial class AlloyRenderer
     /// <summary>Alpha floor for the OIT front-depth anchor: dense foliage interiors above it anchor the exponential
     /// depth decay in <c>cx_oitout.glsl</c>, while soft fringes and translucent veils below it leave layers behind
     /// them free to blend.</summary>
-    private const float OitFrontDepthCut = 0.50f;
+    internal const float OitFrontDepthCut = 0.50f;
 
     /// <summary>Does a blended batch anchor <c>uOitDepth</c> in <see cref="VkOitFrontDepth"/>? Only depth-laying,
     /// OIT-resident batches that actually write colour into the accumulation buffer: ground decals are skipped while

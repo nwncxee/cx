@@ -1,3 +1,5 @@
+using CX.Rhi;
+
 namespace CX.Alloy;
 
 /// <summary>What both halves of order-independent transparency share: the knobs the route and the resolve read,
@@ -6,6 +8,15 @@ namespace CX.Alloy;
 /// depth, composited in one full-screen draw.</summary>
 internal static class OitPass
 {
+    internal static void Attachments(ref PipelineDesc d)
+    {
+        d.Targets.ColorCount = 2;
+        d.Targets.Colors[0] = Format.Rgba16F;
+        d.Targets.Colors[1] = Format.R16F;
+        d.Blend[0] = new AttachmentBlend(true, BlendFactor.One, BlendFactor.One, BlendFactor.One, BlendFactor.One);
+        d.Blend[1] = new AttachmentBlend(true, BlendFactor.Zero, BlendFactor.OneMinusSrcColor, BlendFactor.Zero, BlendFactor.OneMinusSrcColor);
+    }
+
     /// <summary><c>/alloy oit</c>: 0 = the sorted, depth-writing pass (A/B instrument), 1 = the weighted pair.</summary>
     internal static int Mode => Renderer.Oit.V;
 

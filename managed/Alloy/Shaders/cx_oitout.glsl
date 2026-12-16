@@ -1,3 +1,4 @@
+#include "cx_oitweight.glsl"
 #ifdef CX_DECAL_WRITE
 // the decal layer's writer: location 1 is its surface pair (prepass depth, decal view depth), never revealage
 layout(location = 1) out vec2 oDecalSurf;
@@ -28,7 +29,7 @@ vec4 CxOitOutDz(vec4 c, float dz)
         float fd = texelFetch(uOitDepth, ivec2(gl_FragCoord.xy), 0).r;
         dz = fd > gl_FragCoord.z && fd > 1e-6 ? z * (1.0 - gl_FragCoord.z / fd) : 0.0;
     }
-    float w = clamp((0.2 + a * a) * 64.0 / pow(1.0 + z * 0.04, 2.0) * exp(-12.0 * dz), 1e-4, 64.0);
+    float w = CxOitWeight(a, z, dz);
     oReveal = a;
     return vec4(c.rgb * a, a) * w;
 }
