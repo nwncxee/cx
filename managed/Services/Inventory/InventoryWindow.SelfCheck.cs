@@ -229,13 +229,21 @@ internal sealed partial class InventoryWindow
             check.Expect(acts.Count == 1 && acts[0].Kind == InvActKind.Unequip && acts[0].Oid == 104, "ctrl-click on a worn item unequips it");
             now += Stopwatch.Frequency;
 
-            // a drag over a tab turns to that page; a drop on a tab takes the first free cell from that page on
+            // a drag crossing the tabs turns nothing; one resting on a tab turns to that page; a drop on a tab takes the
+            // first free cell from that page on
             float TabX = (6f + 330f + 4f + 13f) * w.S;
             float TabY(int t) => (234f + 33f * t + 16f) * w.S;
             acts.Clear();
             w.MouseButton(true, 1, Cx(0), Cy(0), 0); w.MouseMove(Cx(3), Cy(0));
-            w.MouseMove(TabX, TabY(2));
-            check.Expect(w.Page == 2 && acts.Count == 0, "a drag over tab III turns to page 3 (the server hears only what the stream asks)");
+            w.MouseMove(TabX, TabY(2)); w.Tick();
+            now += Stopwatch.Frequency / 10; w.Tick();
+            check.Expect(w.Page == 0, "a drag crossing tab III on its way out of the grid leaves the page shown");
+            w.MouseMove(TabX, TabY(1)); w.Tick();
+            now += Stopwatch.Frequency / 3; w.Tick();
+            check.Expect(w.Page == 0, "moving on to tab II starts the wait again");
+            w.MouseMove(TabX, TabY(2)); w.Tick();
+            now += Stopwatch.Frequency / 2; w.Tick();
+            check.Expect(w.Page == 2 && acts.Count == 0, "a drag resting on tab III turns to page 3 (the server hears only what the stream asks)");
             acts.Clear();
             w.MouseButton(false, 1, TabX, TabY(2), 0);
             check.Expect(acts.Count == 1 && acts[0] == new InvAction(InvActKind.Move, 101, X: 0, Y: 15), "a drop on tab III moves to that page's first free cell (bottom-left, as stock)");
