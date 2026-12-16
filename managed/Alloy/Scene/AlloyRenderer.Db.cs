@@ -148,6 +148,35 @@ public sealed unsafe partial class AlloyRenderer
         return SceneDb.Objects.Valid(o) && SceneDb.ObjSeamLodModel1[o.Index] != null;
     }
 
+    /// <summary>Triangles past which a tile part that is not itself a flat sheet keeps its generated levels beside a
+    /// ground sheet: the ground a road lies on measured 50 to 300 triangles in the tilesets surveyed, and a tree or a
+    /// building standing in the same tile is far past it and is no surface a sheet lies on.</summary>
+    internal const int DecalGroundMaxTris = 512;
+
+    /// <summary>Is this DB slot ground a tileset's road or splotch sheet may lie on? A part of a tile whose model
+    /// carries a ground sheet (<see cref="DrawRecipe.CarriesGroundSheet"/>), flat itself or small enough to be the
+    /// ground (<see cref="DecalGroundMaxTris"/>). Such a part draws its authored triangles at every distance and joins
+    /// no <see cref="TileHlod"/> proxy: a simplified run lifts the ground centimetres over a sheet authored 1 cm above
+    /// it (35 mm at level 1 and 68 mm at level 2 on a measured road tile), and the buried sheet reads as holes in the
+    /// road that open as the camera pulls back. Asked of the model, not of the slots seated so far, so a ground part
+    /// staged before its sheet answers the same.</summary>
+    internal static bool DbDecalGround(int i)
+    {
+        if (!DbSlot(i)) return false;
+        int part = _oDbPart[i], recipe = _oDbRecipe[i];
+        DbId o = SceneDb.PartObj[part];
+        if (recipe < 0 || !SceneDb.Objects.Valid(o) || (SceneDb.ObjFlags[o.Index] & ObjFlag.Tile) == 0) return false;
+        Mdl.ModelDef? model = SceneDb.PartModel[part] ?? SceneDb.ObjModel[o.Index];
+        if (model == null || !DrawRecipe.CarriesGroundSheet(model)) return false;
+        if ((DrawRecipe.Flags(recipe) & RecipeFlag.Wash) != 0) return true;
+        Mdl.MeshDef? mesh = DrawRecipe.Mesh(recipe);
+        return mesh == null || mesh.Indices.Length / 3 <= DecalGroundMaxTris;
+    }
+
+    /// <summary>Does this DB slot draw its base run at every distance in the colour passes? A model that ships its own
+    /// <c>.lod</c> (<see cref="DbAuthoredLod"/>), or ground a decal sheet lies on (<see cref="DbDecalGround"/>).</summary>
+    internal static bool DbBaseRunOnly(int i) => DbAuthoredLod(i) || DbDecalGround(i);
+
     /// <summary>May the lightmap bake take this DB slot? Lit, still geometry of a Static object (a tile or a
     /// Static placeable) and nothing else -- a baked mover would keep the light of wherever it stood when it
     /// enrolled, and a charted copy of a dangly, skinned or animmesh range is its vertices frozen at the offer.</summary>

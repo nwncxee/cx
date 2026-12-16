@@ -44,11 +44,17 @@ alpha-tested cover, even one drawing blended: a cover hides its ground's relief 
 and a fold keeps both -- see washes below); the blended run puts those first, and before the opaque pass `DecalLayer` draws them with the lit stage built as
 `CX_DECAL_WRITE`, which stops at the albedo. A fragment lying on the prepassed surface (`CxDecalOn`: at most
 0.1 m above it, plus 0.005% of view depth, measured as height off the surface so a grazing view does not stretch it;
-one-sided, so a surface standing over the decal -- a foot on it -- is never taken for its ground) over-blends `albedo * coverage` into an RGBA16F layer whose alpha is the share
+one-sided, so a surface standing over the decal -- a foot on it -- is never taken for its ground; the writer allows 0.1% of view depth under the surface, because it cannot tell whose surface it is) over-blends `albedo * coverage` into an RGBA16F layer whose alpha is the share
 of the surface left showing, and writes an RG32F pair under `MIN`: the prepass depth it was judged on, and the
 nearest decal's view depth. Every other fragment is discarded there. In the opaque pass, the cutout pass and the
-wash interiors, a fragment the nearest decal lies on (`CxDecalOn` again, this surface against that decal depth)
-folds the layer into its albedo (`albedo * a + rgb`) before anything is lit, so the decal takes the surface's
+wash interiors, a fragment the nearest decal lies on (`CxDecalOn` again, this surface against that decal depth;
+a tileset's own surface, `emi.w = 1`, takes a decal up to 0.1% of view depth under it, `CX_DECAL_DIP`, because
+tilesets cut road and splotch sheets coarser than their ground and they dip millimetres under it, and any other
+surface takes none past the 0.005%, so a rug lying on a road never shows the road on top of itself)
+folds the layer into its albedo (`albedo * a + rgb`) before anything is lit (the ground itself stays where the
+sheet was laid on it: a part of a tile whose model carries a ground sheet, `AlloyRenderer.DbDecalGround`, draws its
+authored triangles at every distance and joins no `TileHlod` proxy, because a simplified run lifts the ground
+centimetres over a sheet authored 1 cm above it), so the decal takes the surface's
 normal, material, sun and local shadows, lightmap, SSR, wetness and point lights by being that surface. A cutout
 or wash interior drawn over the prepassed ground (a tileset's grass rim along a road) therefore shows the decal
 rather than covering it. The blended pass draws the decal batches again and drops exactly the fragments the layer

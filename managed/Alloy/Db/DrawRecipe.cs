@@ -1329,6 +1329,25 @@ internal static unsafe partial class DrawRecipe
         return true;
     }
 
+    /// <summary>Does <paramref name="model"/> carry a ground sheet: a rendered mesh its file hints as see-through
+    /// (<c>transparencyhint</c>) that faces up and is a single sheet, which is how a tileset lays a road or a splotch
+    /// over its ground? Read off the model alone, so the answer is the same before and after its parts seat, and
+    /// kept on the model. Two threads asking at once write the same value.</summary>
+    internal static bool CarriesGroundSheet(ModelDef model)
+    {
+        sbyte known = model.GroundSheet;
+        if (known != 0) return known > 0;
+        bool any = false;
+        foreach (NodeDef nd in model.Nodes)
+        {
+            MeshDef? m = nd.Mesh;
+            if (nd.Kind != NodeKind.TriMesh || m == null || !m.Render || m.TransparencyHint == 0) continue;
+            if (FacesUp(m) && IsSheet(m)) { any = true; break; }
+        }
+        model.GroundSheet = any ? (sbyte)1 : (sbyte)-1;
+        return any;
+    }
+
     /// <summary>A single sheet laid over another surface, judged off the triangles whatever their authored normals say:
     /// every triangle within <see cref="UpCos"/> of horizontal, or of the first triangle's plane, and not stacked in
     /// vertical layers as a tree crown is.</summary>

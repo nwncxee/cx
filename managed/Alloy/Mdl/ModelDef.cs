@@ -35,6 +35,8 @@ public sealed class ModelDef
     public float Radius;
     /// <summary>Every node, pre-order: index 0 is the root and a parent always precedes its children.</summary>
     public NodeDef[] Nodes = Array.Empty<NodeDef>();
+    /// <summary><c>DrawRecipe.CarriesGroundSheet</c>'s answer for this model: 0 not asked yet, 1 yes, -1 no.</summary>
+    internal sbyte GroundSheet;
     /// <summary>The model's own animations (not its supermodel's; the cache walks the chain).</summary>
     public AnimDef[] Anims = Array.Empty<AnimDef>();
     /// <summary>Node index by name, case-insensitive (animation binding, attach points, <c>GetPartByName</c>).</summary>
