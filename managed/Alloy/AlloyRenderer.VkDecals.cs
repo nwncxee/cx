@@ -37,11 +37,18 @@ public sealed unsafe partial class AlloyRenderer
 
     private static VkDecalState _vkDecals = new();
 
-    /// <summary>Drop the compiled decal writer program on <paramref name="vk"/> while preserving layer targets.</summary>
-    private static void VkDecalDropPrograms(VkBackend vk)
+    /// <summary>Drop the compiled decal writer program on <paramref name="vk"/> while preserving layer targets.
+    /// On a content edge, keep the standing program and its warm pipelines when the spliced GLSL text is unchanged.</summary>
+    private static void VkDecalDropPrograms(VkBackend vk, bool contentEdge = false)
     {
         VkDecalState d = _vkDecals;
         if (d.Dev != vk) return;
+        if (contentEdge && d.Prog != null && _log is ExtenderLog log)
+        {
+            VkProg? next = VkBuild(vk, VkPrograms.Id.Decal, log, reuse: d.Prog);
+            if (ReferenceEquals(next, d.Prog)) return;
+            if (next != null) { VkProgFree(vk, d.Prog); d.Prog = next; d.Failed = false; return; }
+        }
         VkProgFree(vk, d.Prog);
         d.Prog = null;
         d.Failed = false;

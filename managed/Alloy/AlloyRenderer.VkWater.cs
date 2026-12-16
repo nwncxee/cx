@@ -52,11 +52,18 @@ public sealed unsafe partial class AlloyRenderer
 
     private static VkWaterState _vkWater = new();
 
-    /// <summary>Drop the compiled Vulkan water stage on <paramref name="vk"/> while preserving snapshot targets and samplers.</summary>
-    private static void VkWaterDropPrograms(VkBackend vk)
+    /// <summary>Drop the compiled Vulkan water stage on <paramref name="vk"/> while preserving snapshot targets and samplers.
+    /// On a content edge, keep the standing water program and its warm pipelines when the spliced GLSL text is unchanged.</summary>
+    private static void VkWaterDropPrograms(VkBackend vk, bool contentEdge = false)
     {
         VkWaterState s = _vkWater;
         if (s.Dev != vk) return;
+        if (contentEdge && s.Prog != null && _log is ExtenderLog log)
+        {
+            VkProg? next = VkBuild(vk, VkPrograms.Id.Water, log, reuse: s.Prog);
+            if (ReferenceEquals(next, s.Prog)) return;
+            if (next != null) { VkProgFree(vk, s.Prog); s.Prog = next; s.Failed = false; VkWaterLocs(next, s); return; }
+        }
         VkProgFree(vk, s.Prog);
         s.Prog = null;
         s.Failed = false;

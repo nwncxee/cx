@@ -51,11 +51,29 @@ public sealed unsafe partial class AlloyRenderer
 
     private static VkGrassState _vkGrass = new();
 
-    /// <summary>Drop all compiled Vulkan grass programs and pipelines on <paramref name="vk"/> while preserving persistent buffers and images.</summary>
-    private static void VkGrassDropPrograms(VkBackend vk)
+    /// <summary>Drop all compiled Vulkan grass programs and pipelines on <paramref name="vk"/> while preserving persistent buffers and images.
+    /// On a content edge, preserve the scatter compute stage, grass programs, and all 8 pipelines when the spliced card/blade
+    /// GLSL text is unchanged so cross-server transitions with identical resource chains avoid a ~150 ms synchronous rebuild.</summary>
+    private static void VkGrassDropPrograms(VkBackend vk, bool contentEdge = false)
     {
         VkGrassState g = _vkGrass;
         if (g.Dev != vk) return;
+        if (contentEdge && g.Tried && g.Scatter != null && g.Cards != null && !g.Cards.Embedded && _log is ExtenderLog log)
+        {
+            (string Vs, string Fs)? cardsGl = VkPrograms.GlText(VkPrograms.Id.Grass, log, embeddedOnly: false);
+            bool cardsSame = cardsGl is { } cg
+                && string.Equals(g.Cards.GlVs, cg.Vs, StringComparison.Ordinal)
+                && string.Equals(g.Cards.GlFs, cg.Fs, StringComparison.Ordinal);
+            bool bladesSame = false;
+            if (cardsSame && g.Blades != null && !g.Blades.Embedded)
+            {
+                (string Vs, string Fs)? bladesGl = VkPrograms.GlText(VkPrograms.Id.GrassBlade, log, embeddedOnly: false);
+                bladesSame = bladesGl is { } bg
+                    && string.Equals(g.Blades.GlVs, bg.Vs, StringComparison.Ordinal)
+                    && string.Equals(g.Blades.GlFs, bg.Fs, StringComparison.Ordinal);
+            }
+            if (cardsSame && bladesSame) return;
+        }
         vk.Destroy(g.CardPipe); vk.Destroy(g.BladePipe); vk.Destroy(g.CardSoftPipe); vk.Destroy(g.CardPrePipe);
         vk.Destroy(g.CardCastPipe); vk.Destroy(g.BladeCastPipe); vk.Destroy(g.CardMotionPipe); vk.Destroy(g.BladeMotionPipe);
         g.CardPipe = g.BladePipe = g.CardSoftPipe = g.CardPrePipe = default;

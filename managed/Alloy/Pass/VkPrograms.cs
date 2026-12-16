@@ -192,8 +192,12 @@ internal static class VkPrograms
     {
         if (GlText(id, log, embeddedOnly) is not { } t)
             return new VkProgramText { Error = "its vertex stage does not put last frame's blade back (an override without the sway's velocity arm)" };
-        return WorldDepth.Translate(t.Vs, t.Fs, IsGrass(id) ? GrassField.VkUnits : Units, pull: Pulled(id));
+        return TranslateGl(id, t.Vs, t.Fs);
     }
+
+    /// <summary>Translate pre-spliced GLSL stages from <see cref="GlText"/> for Vulkan.</summary>
+    internal static VkProgramText TranslateGl(Id id, string vs, string fs)
+        => WorldDepth.Translate(vs, fs, IsGrass(id) ? GrassField.VkUnits : Units, pull: Pulled(id));
 
     /// <summary>Does program <paramref name="id"/> draw wash batches, and so take <see cref="WorldDepth.Pull"/>? The
     /// colour phase's programs, the alpha-tested depth stage (for blended front/back depth sweeps), and the highlight
