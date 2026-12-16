@@ -33,13 +33,13 @@ uniform ivec3 uAirTiles;    // xy = interior tile grid size (0 = mask off), z = 
 /// Steps along the part of the ray the air lies across, and the farthest the march looks, metres.
 const int CX_AIR_STEPS = 16;
 const float CX_AIR_FAR = 64.0;
-/// Sub-step ceilings for the density march: near steps (< CX_AIR_SPLIT_FAR) keep up to four base sub-steps
-/// (subDl <= 1 m, matching the 1 m walkmesh grid so narrow ridges cannot slip between samples) and refine steep
-/// ledges up to six sub-steps; far grazing steps (>= CX_AIR_SPLIT_FAR) stay at two base sub-steps with no split.
-const int CX_AIR_NEAR_SUB_MAX = 4;
+/// Sub-step ceilings for the density march: near steps (< CX_AIR_SPLIT_FAR) keep up to three base sub-steps
+/// and refine steep ledges up to four sub-steps; far grazing steps (>= CX_AIR_SPLIT_FAR) stay at two base
+/// sub-steps with no split, capping worst-case grazing-angle march work and wave divergence.
+const int CX_AIR_NEAR_SUB_MAX = 3;
 const int CX_AIR_SUB_MAX = 2;
-const int CX_AIR_SPLIT_MAX = 6;
-const float CX_AIR_SPLIT_FAR = 24.0;
+const int CX_AIR_SPLIT_MAX = 4;
+const float CX_AIR_SPLIT_FAR = 18.0;
 /// How strongly a metre of dust per metre of path dims and scatters, per unit of the profile.
 const float CX_AIR_SIGMA = 0.5;
 /// The share of the light the dust, and an interior's mist, dim that they scatter back toward the eye.
@@ -417,6 +417,7 @@ float CxAirLampSeg(vec4 pr, vec3 p0, vec3 dir, float span, vec3 mid)
     float rMax2 = uReach > 0.0 ? min(uReach * uReach, 1.0) : 1.0;
     vec3 toL = pr.xyz - p0;
     float tProj = dot(toL, dir);
+    if (tProj + pr.w < 0.0 || tProj - pr.w > span) return 0.0;
     float dPerp2 = max(dot(toL, toL) - tProj * tProj, 0.0);
     if (dPerp2 >= rr * rMax2) return 0.0;
     float halfChord = sqrt(max(rr * rMax2 - dPerp2, 0.0));
@@ -482,7 +483,7 @@ vec3 CxAirLamps(vec3 at, vec3 p0, vec3 dir, float span, float estFloor, float ta
     uint n = CxListN(cl);
     if (n == 0u) return vec3(0.0);
     float shFade = uLocalPcss.w > 0.0 ? 1.0 - smoothstep(uLocalPcss.w * 0.75, uLocalPcss.w, viewD) : 1.0;
-    bool subSh = span > CX_AIR_SH_STEP && viewD < CX_AIR_SH_FAR;
+    bool subSh = span > 0.8 && viewD < 12.0;
     float shZ = estFloor + CX_AIR_LAMP_SH_LIFT;
     vec3 shAt = vec3(at.xy, mix(shZ, at.z, tall));
     vec3 shA = shAt, shB = shAt;
@@ -506,12 +507,13 @@ vec3 CxAirLamps(vec3 at, vec3 p0, vec3 dir, float span, float estFloor, float ta
         vec4 cc = uLights[li * 2u + 1u];
         vec3 c = CxLightLinear(cc.rgb);
         vec3 contrib = c * att;
+        float rawLum = dot(abs(contrib), vec3(0.2126, 0.7152, 0.0722));
         int slot = CxLightSlot(int(cc.w));
         if (slot >= 0 && slot < uLocalCubes)
         {
-            if (shFade > 0.0)
+            if (shFade > 0.0 && rawLum >= 0.004)
             {
-                float vis = subSh
+                float vis = (subSh && rawLum > 0.03)
                     ? 0.5 * (CxAirLampVis(slot, shA, viewD) + CxAirLampVis(slot, shB, viewD))
                     : CxAirLampVis(slot, shAt, viewD);
                 contrib *= mix(1.0, vis, shFade);
@@ -713,7 +715,7 @@ vec4 CxAirMarch(ivec2 q)
             float stepEndZ = (pitDown && dot(toSurf, toSurf) < 0.25) ? surf.z : 1e9;
             bool split = false;
             float fz, th;
-            vec2 dAt = CxAirAt(pAt, dir, subDl, stepEndZ, !refined && canSplit, split, fz, th);
+            vec2 dAt = CxAirAt(pAt, dir, subDl, stepEndZ, !refined && canSplit && s == 0, split, fz, th);
             if (split)
             {
                 stepTau = vec2(0.0);
@@ -774,6 +776,10 @@ vec4 CxAirMarch(ivec2 q)
         float mistAlbedo = indoors ? CX_AIR_ALBEDO : CX_AIR_MIST_ALBEDO;
         float keep = 1.0;
         float tauSum = 0.0;
+        vec3 prevLamp = vec3(0.0);
+        uint prevLampCl = 0xffffffffu;
+        float prevLampD = -1e9;
+        bool prevLampCanReuse = false;
         for (int k = first; k <= last; k++)
         {
             vec4 sd = stepData[k];
@@ -791,7 +797,21 @@ vec4 CxAirMarch(ivec2 q)
             float tall = ss.z;
             vec3 shP = vec3(p.xy, mix(min(p.z, estFloor + CX_AIR_SH_LIFT), p.z, tall));
             float viewD = max(-(uView * vec4(p, 1.0)).z, 1e-3);
-            vec3 lamp = CxAirLamps(p, p0, dir, span, estFloor, tall, viewD);
+            uint stepCl = uLightCount > 0 && uGrid.x > 0 && uGrid.y > 0 && uGrid.z > 0 ? CxCluster(viewD) : 0xffffffffu;
+            vec3 lamp;
+            if (prevLampCanReuse && viewD >= 14.0 && stepCl == prevLampCl && abs(viewD - prevLampD) <= 4.0)
+            {
+                lamp = prevLamp;
+                prevLampCanReuse = false;
+            }
+            else
+            {
+                lamp = CxAirLamps(p, p0, dir, span, estFloor, tall, viewD);
+                prevLamp = lamp;
+                prevLampCl = stepCl;
+                prevLampD = viewD;
+                prevLampCanReuse = viewD >= 14.0;
+            }
             float shade = indoors ? 0.0 : 1.0;
             if (wantSun)
             {
@@ -833,7 +853,7 @@ vec4 CxAirMarch(ivec2 q)
             float trans = exp(-stepTau);
             lit += keep * (1.0 - trans) * CxFog(l, p, viewD);
             keep *= trans;
-            if (keep < 0.005) break;
+            if (keep < 0.015) break;
         }
         res = vec4(lit, clamp(keep, 0.0, 1.0));
     }
