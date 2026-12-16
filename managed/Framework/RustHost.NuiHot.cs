@@ -23,6 +23,13 @@ internal struct RustNuiRowSave
     }
 }
 
+/// <summary>A window's screen rectangle as window snapping trades it with <c>cx_core::nui::window_place::PlaceRect</c>.</summary>
+[StructLayout(LayoutKind.Sequential)]
+internal struct NuiSnapRect
+{
+    public float X, Y, W, H;
+}
+
 public static unsafe partial class RustHost
 {
     // ---- NuiService + NuiNuklear ----
@@ -311,6 +318,30 @@ public static unsafe partial class RustHost
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern void cxrs_nui_spot_track();
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    private static extern byte cxrs_nui_place_init(nint hooks, nint frames, nuint rectsCb);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    private static extern byte cxrs_nui_place_placing();
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    private static extern nuint cxrs_nui_place_rects(NuiSnapRect* outRects, nuint cap);
+
+    /// <summary>Arms the snap and screen fit of server windows; <paramref name="rectsCb"/> writes CX's own window
+    /// rectangles (<see cref="NuiSnapRect"/>) for them to snap against.</summary>
+    internal static bool NuiPlaceInit(HookService hooks, nuint rectsCb)
+        => cxrs_nui_place_init(hooks.RustHandle, FrameRegistry.Global.RustHandle, rectsCb) != 0;
+    /// <summary>True while the player moves or resizes a server window that snaps.</summary>
+    internal static bool NuiPlacePlacing => cxrs_nui_place_placing() != 0;
+    /// <summary>Writes the shown server windows' rectangles into <paramref name="rects"/>; answers how many.</summary>
+    internal static int NuiPlaceRects(Span<NuiSnapRect> rects)
+    {
+        fixed (NuiSnapRect* p = rects) return (int)Math.Min(cxrs_nui_place_rects(p, (nuint)rects.Length), (nuint)rects.Length);
+    }
+    /// <summary>The buffer a snap-rect callback was handed, at most <paramref name="max"/> long.</summary>
+    internal static Span<NuiSnapRect> NuiPlaceBuffer(NuiSnapRect* dst, nuint cap, int max)
+        => dst == null ? default : new Span<NuiSnapRect>(dst, (int)Math.Min(cap, (nuint)max));
 
     internal static bool NuiHitInit(HookService hooks) => cxrs_nui_hit_init(hooks.RustHandle, FrameRegistry.Global.RustHandle) != 0;
     internal static bool NuiHitArmed => cxrs_nui_hit_armed() != 0;

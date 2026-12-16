@@ -105,7 +105,7 @@ internal static class UiKnobs
         G.Place("Interface", "Windows & HUD", 205, "Windows & tooltips");
         G.Section("Windows");
         EdgeSnap = G.Toggle("edgesnap", "Snap to screen edges", true,
-                            help: "Dragged CX windows snap cleanly to screen edges and to each other.").AllowServer();
+                            help: "Dragged CX and server windows snap cleanly to screen edges and to each other.").AllowServer();
         SettingsScale = G.Slider("settingsscale", "Settings panel scale", 0.75f, 2f, 0.05f, 1f, "x",
                                  help: "Scales the CX Settings panel relative to the game's UI scale.").AllowServer();
         SettingsOpacity = G.Slider("settingsopacity", "Settings panel opacity", 0.25f, 1f, 0.05f, 0.97f, "",
@@ -117,7 +117,7 @@ internal static class UiKnobs
         HoverFocus = G.Toggle("hoverfocus", "Focus window on hover", false, Tier.Advanced,
                               help: "Moves keyboard focus to a CX window when your pointer rests on it, without needing to click.").AllowServer();
         Snap = G.Toggle("snap", "Snap windows to grid", false, Tier.Advanced,
-                        help: "Shows an alignment grid while moving or resizing CX windows and snaps them to it.").AllowServer();
+                        help: "Shows an alignment grid while moving or resizing CX or server windows and snaps them to it.").AllowServer();
         GridPx = G.Dropdown("gridpx", "Grid spacing", new[] { 25, 50, 75, 100, 150, 200 }, 50, tier: Tier.Advanced,
                             help: "Distance between alignment grid lines, in pixels.").AllowServer();
         G.Section("Tooltips");
