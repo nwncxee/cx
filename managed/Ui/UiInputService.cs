@@ -248,14 +248,21 @@ public sealed unsafe class UiInputService : IExtenderService
 
     internal static bool PumpKeyDown<T>(uint key, int mods, in T under) where T : struct, IEscUnder
     {
-        if (key == SdlEscape && StockFirst(under)) return false;
-        if (key == SdlEscape && CX.Services.NuiItems.ItemDragService.Dragging)
+        if (key == SdlEscape)
         {
-            CX.Services.NuiItems.ItemDragService.OnCancel();
-            return true;
+            if (StockFirst(under)) return false;
+            if (CX.Services.NuiItems.ItemDragService.Dragging)
+            {
+                CX.Services.NuiItems.ItemDragService.OnCancel();
+                return true;
+            }
+            if (under.NuiEdit) return false;
+            if (UiHost.DispatchEscapeAboveNui(mods)) return true;
+            if (UiHost.DispatchEscapeKeyboardOwnerBelowNui(mods)) return true;
+            if (EscClosesNui(under.Nuklear)) return true;
+            return UiHost.DispatchEscapeBelowNui(mods);
         }
         if (UiHost.AnyKeyboardOwner || under.NuiEdit) return false;
-        if (key == SdlEscape && EscClosesNui(under.Nuklear)) return true;
         return UiHost.DispatchKeyPumpSwallow(key, mods);
     }
 
@@ -269,15 +276,23 @@ public sealed unsafe class UiInputService : IExtenderService
     }
 
     private static bool StockFirst<T>(in T under) where T : struct, IEscUnder
-        => RustHost.UiStockFirst(under.StockModal, under.Cutscene, UiHost.AnyKeyboardOwner, under.EngineKeyboard);
+        => RustHost.UiStockFirst(under.StockModal, under.Cutscene, UiHost.AnyKeyboardOwner, under.EngineKeyboard, under.Targeting);
 
     private static bool EscClosesNui(IntPtr nuklear)
     {
         Window? top = null;
-        (float X, float Y, float W, float H) area = default;
+        (float X, float Y, float W, float H)? primary = null, secondary = null;
         foreach (Window w in UiHost.Windows)
-            if (!w.UnderScreenFade && (top == null || w.Order > top.Order) && w.EscArea?.Invoke() is { } a) { top = w; area = a; }
-        return top != null && top.Band < UiLayer.AboveNui && EscNui.CloseOver(nuklear, area.X, area.Y, area.W, area.H);
+        {
+            if (w.UnderScreenFade || w.Band >= UiLayer.AboveNui) continue;
+            (float X, float Y, float W, float H)? a = w.EscArea?.Invoke();
+            (float X, float Y, float W, float H)? b = w.EscAreaSecondary?.Invoke();
+            if (a == null && b == null) continue;
+            if (top == null || w.Order > top.Order) { top = w; primary = a; secondary = b; }
+        }
+        if (top == null) return false;
+        if (secondary is { } s && EscNui.CloseOver(nuklear, s.X, s.Y, s.W, s.H)) return true;
+        return primary is { } p && EscNui.CloseOver(nuklear, p.X, p.Y, p.W, p.H);
     }
 
     internal interface IEscUnder
@@ -287,9 +302,10 @@ public sealed unsafe class UiInputService : IExtenderService
         IntPtr Nuklear { get; }
         bool NuiEdit { get; }
         bool EngineKeyboard { get; }
+        bool Targeting { get; }
     }
 
-    internal readonly record struct EscUnder(bool StockModal, bool Cutscene, IntPtr Nuklear, bool NuiEdit = false, bool EngineKeyboard = false) : IEscUnder;
+    internal readonly record struct EscUnder(bool StockModal, bool Cutscene, IntPtr Nuklear, bool NuiEdit = false, bool EngineKeyboard = false, bool Targeting = false) : IEscUnder;
 
     private readonly struct LiveEsc : IEscUnder
     {
@@ -298,6 +314,7 @@ public sealed unsafe class UiInputService : IExtenderService
         public IntPtr Nuklear => RustHost.UiNuklearCtx();
         public bool NuiEdit => RustHost.UiNuiEditFocused();
         public bool EngineKeyboard => RustHost.UiKeyboardModeActive();
+        public bool Targeting => CX.Services.Camera.TargetFire.Live() != IntPtr.Zero;
     }
 
     internal interface IPointerUnder

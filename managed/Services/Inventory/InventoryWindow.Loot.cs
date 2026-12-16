@@ -58,6 +58,9 @@ internal sealed partial class InventoryWindow
     private float Lx(float d) => LootX + d * S;
     private float Ly(float d) => Y + d * S;
 
+    /// <summary>Screen bounds of the attached container/chest loot pane.</summary>
+    public (float X, float Y, float W, float H) LootRect() => (LootX, Y, LootW, LootH);
+
     private bool InLootPane(float px, float py) => LootShown && px >= LootX && px < LootX + LootW && py >= Y && py < Y + LootH;
 
     private InvHit LootHit(float px, float py)

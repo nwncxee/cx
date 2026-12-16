@@ -217,12 +217,14 @@ pub extern "C" fn cxrs_ui_stock_first(
     cutscene: u8,
     any_owner: u8,
     engine_keyboard: u8,
+    targeting: u8,
 ) -> u8 {
     u8::from(stock_first(
         stock_modal != 0,
         cutscene != 0,
         any_owner != 0,
         engine_keyboard != 0,
+        targeting != 0,
     ))
 }
 
@@ -409,6 +411,8 @@ mod tests {
         assert_eq!(cxrs_ui_resolve_key_layer(1, 1), 0);
         assert_eq!(cxrs_ui_resolve_key_layer(0, 1), 1);
         assert_eq!(cxrs_ui_resolve_key_layer(0, 0), 2);
+        assert_eq!(cxrs_ui_stock_first(0, 0, 0, 0, 1), 1);
+        assert_eq!(cxrs_ui_stock_first(0, 0, 1, 0, 1), 0);
 
         let (mut gx, mut gy) = (0, 0);
         assert_eq!(unsafe { cxrs_ui_gui_pointer(-5, 999, 800, 600, &mut gx, &mut gy) }, 1);

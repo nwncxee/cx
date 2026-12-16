@@ -69,6 +69,7 @@ public sealed unsafe class KnobPanelService : IExtenderService
         {
             Layer = UiLayer.AboveNui,
             Focusable = false,
+            RaiseOnPress = true,
             AboveScreenFade = true,
             DrawContent = Draw,
             OnMouseButton = (down, button, x, y) => OnMouseButton(panel, w, down, button, x, y),
@@ -150,11 +151,11 @@ public sealed unsafe class KnobPanelService : IExtenderService
         window.X = panel.X; window.Y = panel.Y; window.W = panel.W; window.H = panel.ShownH;
     }
 
-    /// <summary>Open, the panel is modal and owns the keyboard; collapsed it lets both go, so the game plays behind it.</summary>
+    /// <summary>Open and visible, the panel is modal and owns the keyboard; collapsed or hidden it lets both go, so the game plays behind it.</summary>
     private static void SyncKeyboard(KnobPanel panel, Window? window)
     {
         if (window == null || !panel.Open) return;
-        bool own = !panel.Collapsed;
+        bool own = !panel.Collapsed && Visible;
         window.SuppressChords = own;
         if (window.WantsKeyboard != own) UiHost.RequestKeyboard(window, own);
     }
@@ -210,7 +211,7 @@ public sealed unsafe class KnobPanelService : IExtenderService
     /// Backspace and navigation keys drive a field edit; typed characters arrive as text.</summary>
     private static bool OnKey(KnobPanel panel, Window window, uint sdlKey, int sdlMods)
     {
-        if (!panel.Open) return false;
+        if (!panel.Open || !Visible) return false;
         bool wasEditing = panel.Editing;
         if (!panel.Key(sdlKey, sdlMods)) Close(panel, window);
         else if (panel.Editing && !wasEditing && EngineFn.SdlStartTextInput != null) EngineFn.SdlStartTextInput();
@@ -254,7 +255,8 @@ public sealed unsafe class KnobPanelService : IExtenderService
         bool left = RustHost.KpServiceStepSurface(GameGate.InModule, GameGate.AtMainMenu);
         if (!_panel.Open) return;
         if (left) { Close(); return; }
-        if (!Visible) return;
+        if (!Visible) { SyncKeyboard(_panel, _window); return; }
+        SyncKeyboard(_panel, _window);
         if (_panel.WaitingAny && EngineFn.SdlGetModState != null) _panel.PollHeldModifier(EngineFn.SdlGetModState());
         Refit();
         SyncEpoch();

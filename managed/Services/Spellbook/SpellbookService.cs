@@ -225,6 +225,7 @@ public sealed class SpellbookService : IExtenderService
         {
             Focusable = false,
             CapturesPointer = true,
+            RaiseOnPress = true,
             DropUnderGui = Native.ModalPanelUp,
             RaiseAboveNui = static () => SpellbookKnobs.AboveNui.V,
             DrawContent = DrawBook,
