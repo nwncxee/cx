@@ -168,14 +168,19 @@ internal static unsafe partial class LightmapBake
         => RustHost.P18PassLightLmBaselineReady(bakeReady, texturesIn);
 
     /// <summary>Nothing left to enrol, pack or bake, for a quiet window past the last arrival -- or a set that
-    /// closed with no static light (SetHash 0): nothing to bake, nothing to wait for. A <c>LoadArea</c> the
-    /// engine refused closes no set at all, and that is the whole of the wait too. A lit set with no rect
-    /// minted is a world the sweep has not seen yet, not a drained one.</summary>
+    /// closed with no static light (SetHash 0): nothing to bake, nothing to wait for. On a confirmed area-cache hit
+    /// whose blobs have uploaded and whose baseline rects are already claimed, release without blocking on a handful
+    /// of newcomer props that chart and bake seamlessly in play. A <c>LoadArea</c> the engine refused closes no set
+    /// at all, and that is the whole of the wait too. A lit set with no rect minted is a world the sweep has not seen
+    /// yet, not a drained one.</summary>
     private static bool BaselineIn
         => _loadRefused
         || BaselineReady(
-            (_closed || _areaAdopted) && !_edgePending && (SetHash == 0 || _rectN > 0 && AreaUploadsIn && MeshChart.InFlight == 0 && _toPack.Count == 0 && _pending == 0 && _bakePage < 0
-               && ClaimsIn && Drained(_frame, _quietFrom, QuietFrames, QuietSince, QuietSeconds)),
+            (_closed || _areaAdopted) && !_edgePending
+            && (SetHash == 0
+                || (_areaAdopted && _areaSetOk && AreaUploadsIn && _areaBase > 0 && _areaClaimed * 2 >= _areaBase)
+                || (_rectN > 0 && AreaUploadsIn && MeshChart.InFlight == 0 && _toPack.Count == 0 && _pending == 0 && _bakePage < 0
+                    && ClaimsIn && Drained(_frame, _quietFrom, QuietFrames, QuietSince, QuietSeconds))),
             TexturesIn);
 
     /// <summary>Wall clock since the last arrival; 0 until one happens under this hold.</summary>

@@ -197,13 +197,22 @@ public sealed unsafe partial class AlloyRenderer
     private static VkFluidWaterState _vkFluid = new();
 
     /// <summary>Drop compiled fluid water compute and graphics stages on <paramref name="vk"/> while keeping sim textures.</summary>
-    private static void VkFluidWaterDropPrograms(VkBackend vk)
+    private static void VkFluidWaterDropPrograms(VkBackend vk, bool contentEdge = false)
     {
         VkFluidWaterState s = _vkFluid;
         if (s.Dev != vk) return;
+        if (contentEdge && s.WaterProg != null && _log != null)
+        {
+            VkProgramText t = VkPrograms.Text(VkPrograms.Id.WaterFluid, _log, embeddedOnly: false);
+            if (t.Error == null
+                && string.Equals(s.WaterProg.SrcVs, t.Vs, StringComparison.Ordinal)
+                && string.Equals(s.WaterProg.SrcFs, t.Fs, StringComparison.Ordinal))
+                return;
+        }
         VkProgFree(vk, s.WaterProg); s.WaterProg = null;
         foreach (PipelineId pipe in s.SubdivPipes.Values) vk.Destroy(pipe);
         s.SubdivPipes.Clear();
+        if (contentEdge) return;
         VkDefStageFree(vk, ref s.FftInitCs);
         VkDefStageFree(vk, ref s.FftSpecCs);
         VkDefStageFree(vk, ref s.FftHCs);

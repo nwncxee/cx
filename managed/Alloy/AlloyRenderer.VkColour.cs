@@ -41,6 +41,9 @@ public sealed unsafe partial class AlloyRenderer
         /// <summary>The variant a content program was built as; <see cref="ContentVariant.Forward"/> for a stock one.</summary>
         public ContentVariant Variant;
         public string Label = "";
+        /// <summary>Exact translated GLSL source strings this program was built from, so content edges whose
+        /// resource chain yields identical shader text keep the standing shader modules and pipelines warm.</summary>
+        public string? SrcVs, SrcFs;
         public ShaderId Vs, Fs;
         /// <summary>A mesh program's task and mesh stages, in place of <see cref="Vs"/>.</summary>
         public ShaderId Ts, Ms;
@@ -239,7 +242,7 @@ public sealed unsafe partial class AlloyRenderer
         VkDropSkyHosted(vk);
         VkDecalDropPrograms(vk);
         VkWaterDropPrograms(vk);
-        VkFluidWaterDropPrograms(vk);
+        VkFluidWaterDropPrograms(vk, contentEdge: true);
         VkGrassDropPrograms(vk);
         foreach (VkProg? cp in s.Content.Values) VkProgFree(vk, cp);
         s.Content.Clear();
@@ -252,10 +255,11 @@ public sealed unsafe partial class AlloyRenderer
         ];
         foreach (VkPrograms.Id id in spliced)
         {
-            VkProg? next = VkBuild(vk, id, log);
-            if (next != null)
+            VkProg? prev = s.Progs[(int)id];
+            VkProg? next = VkBuild(vk, id, log, reuse: prev);
+            if (next != null && !ReferenceEquals(next, prev))
             {
-                VkProgFree(vk, s.Progs[(int)id]);
+                VkProgFree(vk, prev);
                 s.Progs[(int)id] = next;
             }
         }
@@ -737,10 +741,14 @@ public sealed unsafe partial class AlloyRenderer
     /// One that does not compile with a content copy in an override region is built again with every such region's
     /// stub, and the stub stays for the rest of the module (<see cref="Programs.ProgramsState.OverrideStub"/>).</summary>
     private static VkProg? VkBuild(VkBackend vk, VkPrograms.Id id, ExtenderLog log,
-                                   bool embeddedOnly = false, bool allowEmbeddedFallback = true)
+                                   bool embeddedOnly = false, bool allowEmbeddedFallback = true, VkProg? reuse = null)
     {
         bool lit = id is VkPrograms.Id.Lit or VkPrograms.Id.LitDeferred or VkPrograms.Id.LitBlended or VkPrograms.Id.LitGlow or VkPrograms.Id.Decal;
         VkProgramText t = VkPrograms.Text(id, log, embeddedOnly);
+        if (reuse != null && t.Error == null && reuse.Embedded == embeddedOnly
+            && string.Equals(reuse.SrcVs, t.Vs, StringComparison.Ordinal)
+            && string.Equals(reuse.SrcFs, t.Fs, StringComparison.Ordinal))
+            return reuse;
         VkProg? p = VkBuild(vk, t, $"{id}", lit, log);
         bool usedFallback = embeddedOnly;
         if (p == null && !embeddedOnly && !Programs.State.OverrideStub)
@@ -797,8 +805,10 @@ public sealed unsafe partial class AlloyRenderer
         if (s.Content.TryGetValue(key, out VkProg? p) && (p == null ? s.ContentFailed.GetValueOrDefault(key) == epoch : p.Epoch == epoch))
             return p;
         if (_log == null || s.Dev == null) return null;
-        bool sync = s.Dev.UnderHold;
-        if (!VkContentCompile.TryGetOrQueue(feat, (int)v, sync, out VkContentCompile.CompiledContent? c, _log))
+        // Always compile custom .mtr content shaders asynchronously on cx-shaders (even under the loading hold):
+        // synchronous compilation of a single custom shader (4-5 variants) can stall the hold for >2 s and trip
+        // the cap while its few parts draw cleanly on the plain lit path until the worker finishes.
+        if (!VkContentCompile.TryGetOrQueue(feat, (int)v, sync: false, out VkContentCompile.CompiledContent? c, _log))
         {
             compiling = true;
             return null;   // compiling asynchronously on cx-shaders; do NOT cache failure so next frame retries
@@ -974,7 +984,7 @@ public sealed unsafe partial class AlloyRenderer
         byte[]? vs = VulkanToolchain.Compile(VkBackend.Translate(t.Vs), $"vk {label} vs", ShaderKind.VertexShader, out string ve);
         byte[]? fs = VulkanToolchain.Compile(VkBackend.Translate(t.Fs), $"vk {label} fs", ShaderKind.FragmentShader, out string fe);
         if (vs == null || fs == null) { log.Always($"AlloyRenderer: the Vulkan {label} program did not compile -- {(vs == null ? ve : fe)}"); return null; }
-        var p = new VkProg { Lit = lit, Label = label, Opaques = t.Opaques.ToArray(),
+        var p = new VkProg { Lit = lit, Label = label, SrcVs = t.Vs, SrcFs = t.Fs, Opaques = t.Opaques.ToArray(),
                           Refl = t.Fs.Contains("oReflN", StringComparison.Ordinal) && !t.Fs.Contains("#define CX_BLENDED_LIT", StringComparison.Ordinal),
                           React = t.Fs.Contains("fragReact", StringComparison.Ordinal) };
         p.ReadsEngine = Array.Exists(p.Opaques, o => o.Set == 0 && o.Kind == VkBindKind.UniformBlock && o.Binding == UboSlots.Engine);
