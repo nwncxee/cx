@@ -133,13 +133,12 @@ shared uint sTileMeta[CX_TILE_CAP];
 shared uint sLive, sN;
 #ifndef CX_FILM_PASS
 shared uint sLiveCand, sColdCand, sTileHasCube;
-shared uint sLiveFloorBits, sColdFloorBits, sLiveFloorBits1, sColdFloorBits1;
+shared uint sLiveFloorBits, sColdFloorBits;
 shared uint sBkt0[CX_TILE_BKT_WORDS], sBkt1[CX_TILE_BKT_WORDS], sBkt2[CX_TILE_BKT_WORDS], sBkt3[CX_TILE_BKT_WORDS];
 #endif
-/// Lights this tile could not hold, the min/max of its DEFERRED pixels' linear view depth as float bits
-/// (every depth here is positive, where the bit order is the float order), and the 2-band depth split
-/// bounds/masks used when a tile straddles a depth discontinuity (tileZHi > tileZLo * 1.35).
-shared uint sDrop, sMinZ, sMaxZ, sZMask, sNearMaxZ, sFarMinZ, sNearMask, sFarMask;
+/// Lights this tile could not hold, and the min/max of its DEFERRED pixels' linear view depth as float bits
+/// (every depth here is positive, where the bit order is the float order).
+shared uint sDrop, sMinZ, sMaxZ, sZMask;
 /// CX-188 step 3: this tile's deferred pixels that found no usable visibility record -- a half-resolution
 /// texel whose own pixel was not deferred, or one no depth/normal weight accepted. They fall back to borrowing
 /// the nearest valid record texel in shipped walk (or one hardware tap in CX_SH_INLOOP); counted all the same.
@@ -416,16 +415,16 @@ bool CxTileHot(int slot, vec3 l, vec3 fc, float fr)
 }
 #endif
 
-/// This group's view-space box across depth range [<paramref name="zLo"/>, <paramref name="zHi"/>], from its
-/// padded NDC rect, plus the world-space bounding sphere <see cref="CxTileHot"/> tests against. The rect is padded
-/// by one pixel each way: the projection is JITTERED, which translates NDC by a sub-pixel amount this pass does not undo.
-void CxTileBoxRange(float zLo, float zHi, out vec3 lo, out vec3 hi, out vec3 fcw, out float fr)
+/// This group's view-space box, from its padded NDC rect and the depth slab its own pixels span, plus the
+/// world-space bounding sphere <see cref="CxTileHot"/> tests against. The rect is padded by one pixel each
+/// way: the projection is JITTERED, which translates NDC by a sub-pixel amount this pass does not undo.
+void CxTileBox(out vec3 lo, out vec3 hi, out vec3 fcw, out float fr)
 {
     vec2 sz = vec2(uRect.zw);
     vec2 t0 = vec2(gl_WorkGroupID.xy * gl_WorkGroupSize.xy), t1 = min(t0 + vec2(gl_WorkGroupSize.xy), sz);
     vec2 pad = 2.0 / sz;
     vec2 n0 = 2.0 * t0 / sz - 1.0 - pad, n1 = 2.0 * t1 / sz - 1.0 + pad;
-    float d0 = zLo * (1.0 - CX_TILE_SLACK), d1 = zHi * (1.0 + CX_TILE_SLACK);
+    float d0 = uintBitsToFloat(sMinZ) * (1.0 - CX_TILE_SLACK), d1 = uintBitsToFloat(sMaxZ) * (1.0 + CX_TILE_SLACK);
     lo = vec3(1e30); hi = vec3(-1e30);
     for (int c = 0; c < 8; c++)
     {
@@ -440,88 +439,58 @@ void CxTileBoxRange(float zLo, float zHi, out vec3 lo, out vec3 hi, out vec3 fcw
     fcw = transpose(mat3(uView)) * (fc - uView[3].xyz);
 }
 
-/// Coarse sphere vs one depth band's view-space AABB and active depth slices.
-bool CxTileReachesBand(vec4 pr, vec3 e, float rr, float rMax, vec3 lo, vec3 hi, uint zMask, float zHiBand, out float d2Out)
-{
-    vec3 dv = e - clamp(e, lo, hi);
-    float d2 = dot(dv, dv);
-    d2Out = d2;
-    if (d2 > rr * (rMax * rMax)) return false;
-    float rCut = pr.w * rMax;
-    float zPad = CX_TILE_SLACK * max(zHiBand, pr.w);
-    int lz0 = clamp(CxClusterSlice(max(-e.z - rCut - zPad, uZ.x)), 0, 23);
-    int lz1 = clamp(CxClusterSlice(max(-e.z + rCut + zPad, uZ.x)), 0, 23);
-    uint lm = (lz1 >= 23 ? 0xffffffffu : ((1u << uint(lz1 + 1)) - 1u)) & ~((1u << uint(lz0)) - 1u);
-    return (zMask & lm) != 0u;
-}
-
-/// Does light <paramref name="i"/> reach either of this tile's depth bands, and is it LIVE there? The radius is the
-/// light's own SUPPORT -- past it CxPointLight returns false at every pixel of the tile, so the test drops nothing the
-/// walk would have lit. Live = not a static, or a static the movers can make hot here.
-bool CxTileReaches(int i, vec3 lo0, vec3 hi0, vec3 fcw0, float fr0, uint zMask0, float zHi0, bool needCold0,
-                   bool hasBand1, vec3 lo1, vec3 hi1, vec3 fcw1, float fr1, uint zMask1, float zHi1, bool needCold1,
-                   bool hotOn, out bool live)
+/// Does light <paramref name="i"/> reach this tile's box, and is it LIVE there? The radius is the light's own
+/// SUPPORT -- past it CxPointLight returns false at every pixel of the tile, so the test drops nothing the
+/// walk would have lit. Live = not a static, or a static the movers can make hot here (cx_lightbuild's rule,
+/// over this tile instead of a froxel).
+bool CxTileReaches(int i, vec3 lo, vec3 hi, vec3 fcw, float fr, bool hotOn, uint zMask, bool needCold, out bool live)
 {
     live = false;
     vec4 pr = uLights[i * 2];
-    float rr = pr.w * pr.w;
-    if (rr <= 0.0) return false;
-    // Coarse sphere vs band AABB(s) and active depth slices FIRST: skips uLights[i*2+1], pow() and CxReachCut().
+    // Coarse sphere vs tile AABB and active depth slices FIRST: skips uLights[i*2+1], pow() and CxReachCut().
     vec3 e = (uView * vec4(pr.xyz, 1.0)).xyz;
+    vec3 dv = e - clamp(e, lo, hi);
+    float d2 = dot(dv, dv);
+    float rr = pr.w * pr.w;
     float rMax = uReach > 0.0 ? min(uReach, 1.0) : 1.0;
+    if (rr <= 0.0 || d2 > rr * (rMax * rMax)) return false;
     float rCut = pr.w * rMax;
     if (uBorderColor.w > 0.0 && max(length(e) - rCut, 0.0) >= uBorderColor.w) return false;
-    float d20 = 1e30, d21 = 1e30;
-    bool hit0 = CxTileReachesBand(pr, e, rr, rMax, lo0, hi0, zMask0, zHi0, d20);
-    bool hit1 = hasBand1 && CxTileReachesBand(pr, e, rr, rMax, lo1, hi1, zMask1, zHi1, d21);
-    if (!hit0 && !hit1) return false;
+    float zPad = CX_TILE_SLACK * max(uintBitsToFloat(sMaxZ), pr.w);
+    int lz0 = clamp(CxClusterSlice(max(-e.z - rCut - zPad, uZ.x)), 0, 23);
+    int lz1 = clamp(CxClusterSlice(max(-e.z + rCut + zPad, uZ.x)), 0, 23);
+    uint lm = (lz1 >= 23 ? 0xffffffffu : ((1u << uint(lz1 + 1)) - 1u)) & ~((1u << uint(lz0)) - 1u);
+    if ((zMask & lm) == 0u) return false;
     vec4 cs = uLights[i * 2 + 1];
     int w = int(cs.w);
 #ifdef CX_NO_HOT
     live = !CxLightIsStatic(w);   // CX-188 step 4: a static light is never live on a baked receiver of this stage
 #else
-    live = !CxLightIsStatic(w)
-        || (hotOn && ((hit0 && CxTileHot(CxLightSlot(w), pr.xyz, fcw0, fr0))
-                   || (hit1 && CxTileHot(CxLightSlot(w), pr.xyz, fcw1, fr1))));
+    live = !CxLightIsStatic(w) || (hotOn && CxTileHot(CxLightSlot(w), pr.xyz, fcw, fr));
 #endif
-    // Skip pow/CxReachCut for cold statics when the hit band(s) hold only baked matte surfaces.
-    if (!live)
-    {
-        hit0 = hit0 && needCold0;
-        hit1 = hit1 && needCold1;
-        if (!hit0 && !hit1) return false;
-    }
+    // Skip pow/CxReachCut for cold statics when the tile holds only baked matte surfaces.
+    if (!live && !needCold) return false;
     // CX-188 budget: light.floor's own per-light cut as well, tested in squared space without sqrt().
     if (uLightFloor > 0.0)
     {
         float rc = CxReachCut(abs(CxLightLinear(cs.rgb)));
-        if (rc <= 0.0) return false;
-        if (rc < 1.0)
-        {
-            float d2Min = min(hit0 ? d20 : 1e30, hit1 ? d21 : 1e30);
-            if (d2Min > rr * rc) return false;
-        }
+        if (rc <= 0.0 || (rc < 1.0 && d2 > rr * rc)) return false;
     }
     return true;
 }
 
-/// Light <paramref name="i"/> into the tile's live or cold bitmask when it reaches either depth band.
-void CxTileMark(int i, vec3 lo0, vec3 hi0, vec3 fcw0, float fr0, uint zMask0, float zHi0, bool needCold0,
-                bool hasBand1, vec3 lo1, vec3 hi1, vec3 fcw1, float fr1, uint zMask1, float zHi1, bool needCold1,
-                bool hotOn)
+/// Light <paramref name="i"/> into the tile's live or cold bitmask when it reaches the tile's box.
+void CxTileMark(int i, vec3 lo, vec3 hi, vec3 fcw, float fr, bool hotOn, uint zMask, bool needCold)
 {
     bool live;
-    if (!CxTileReaches(i, lo0, hi0, fcw0, fr0, zMask0, zHi0, needCold0,
-                       hasBand1, lo1, hi1, fcw1, fr1, zMask1, zHi1, needCold1, hotOn, live)) return;
+    if (!CxTileReaches(i, lo, hi, fcw, fr, hotOn, zMask, needCold, live)) return;
     if (live) atomicOr(sLiveBits[i >> 5], 1u << uint(i & 31));
     else atomicOr(sColdBits[i >> 5], 1u << uint(i & 31));
 }
 
 /// L2: the froxels this tile's pixels read -- every column its rect crosses, every slice between its nearest and
-/// farthest deferred pixel -- each walked to its kept prefix, every entry tested against the tile's own band box(es).
-void CxTileGather(uint lane, vec3 lo0, vec3 hi0, vec3 fcw0, float fr0, uint zMask0, float zHi0, bool needCold0,
-                  bool hasBand1, vec3 lo1, vec3 hi1, vec3 fcw1, float fr1, uint zMask1, float zHi1, bool needCold1,
-                  bool hotOn, uint zMaskAll, bool needColdAll)
+/// farthest deferred pixel -- each walked to its kept prefix, every entry tested against the tile's own box.
+void CxTileGather(uint lane, vec3 lo, vec3 hi, vec3 fcw, float fr, bool hotOn, uint zMask, bool needCold)
 {
     vec2 a = vec2(gl_WorkGroupID.xy * gl_WorkGroupSize.xy + uvec2(uRect.xy)) + 0.5;
     vec2 b = min(a + vec2(gl_WorkGroupSize.xy) - 1.0, vec2(uRect.xy + uRect.zw) - 0.5);
@@ -530,20 +499,19 @@ void CxTileGather(uint lane, vec3 lo0, vec3 hi0, vec3 fcw0, float fr0, uint zMas
     int z1 = CxClusterSlice(uintBitsToFloat(sMaxZ));
     for (int z = CxClusterSlice(uintBitsToFloat(sMinZ)); z <= z1; z++)
     {
-        if ((zMaskAll & (1u << uint(clamp(z, 0, 23)))) == 0u) continue;
+        if ((zMask & (1u << uint(clamp(z, 0, 23)))) == 0u) continue;
         for (int y = c0.y; y <= c1.y; y++)
             for (int x = c0.x; x <= c1.x; x++)
             {
                 uint cl = uint(x + uGrid.x * (y + uGrid.y * z));
-                uint n = needColdAll ? CxClusterWalk(cl) : CxClusterLive(cl);
+                uint n = needCold ? CxClusterWalk(cl) : CxClusterLive(cl);
                 for (uint k = lane; k < n; k += gl_WorkGroupSize.x * gl_WorkGroupSize.y)
                 {
                     uint li = uClIdx[cl * CX_CLUSTER_CAP + k];
                     if (li >= min(uint(uLightCount), CX_TILE_LIGHTS)) continue;
                     uint wIdx = li >> 5u, wBit = 1u << (li & 31u);
                     if (((sLiveBits[wIdx] | sColdBits[wIdx]) & wBit) != 0u) continue;
-                    CxTileMark(int(li), lo0, hi0, fcw0, fr0, zMask0, zHi0, needCold0,
-                               hasBand1, lo1, hi1, fcw1, fr1, zMask1, zHi1, needCold1, hotOn);
+                    CxTileMark(int(li), lo, hi, fcw, fr, hotOn, zMask, needCold);
                 }
             }
     }
@@ -867,12 +835,11 @@ void main()
     uint lane = gl_LocalInvocationIndex;
     if (lane == 0u)
     {
-        sMinZ = 0xffffffffu; sMaxZ = 0u; sZMask = 0u; sNearMaxZ = 0u; sFarMinZ = 0xffffffffu; sNearMask = 0u; sFarMask = 0u;
-        sLive = 0u; sN = 0u; sDrop = 0u; sMiss = 0u; sAnyMine = 0u;
+        sMinZ = 0xffffffffu; sMaxZ = 0u; sZMask = 0u; sLive = 0u; sN = 0u; sDrop = 0u; sMiss = 0u; sAnyMine = 0u;
         sWalkPx = 0u; sWalkSum = 0u; sWalkMax = 0u;
 #ifndef CX_FILM_PASS
         sLiveCand = 0u; sColdCand = 0u; sTileHasCube = 0u;
-        sLiveFloorBits = 0u; sColdFloorBits = 0u; sLiveFloorBits1 = 0u; sColdFloorBits1 = 0u;
+        sLiveFloorBits = 0u; sColdFloorBits = 0u;
 #endif
     }
 #ifndef CX_FILM_PASS
@@ -968,66 +935,21 @@ void main()
     bool needCold = (sZMask & 0x02000000u) != 0u;
     bool anySurfCube = (sZMask & 0x08000000u) != 0u;
     uint sliceMask = sZMask & 0x00ffffffu;
-    float tileZLo = tiled ? uintBitsToFloat(sMinZ) : 0.0;
-    float tileZHi = tiled ? uintBitsToFloat(sMaxZ) : 0.0;
-    // 2-band depth split on depth discontinuities (e.g. foreground columns/tables over far walls):
-    // splits at the geometric midpoint into tight near/far sub-boxes so neither band spans empty air
-    // and relevance floors stay non-zero across silhouette tiles.
-    bool splitZ = tiled && tileZHi > tileZLo * 1.35;
-    if (splitZ)
-    {
-        float zMid = sqrt(tileZLo * tileZHi);
-        bool inNear = mine && viewDepth <= zMid;
-        bool inFar = mine && viewDepth > zMid;
-#ifdef CX_WALK_WAVE
-        uint nHi = subgroupMax(inNear ? floatBitsToUint(viewDepth) : 0u);
-        uint fLo = subgroupMin(inFar ? floatBitsToUint(viewDepth) : 0xffffffffu);
-        uint nM = subgroupOr(inNear ? zFlags : 0u);
-        uint fM = subgroupOr(inFar ? zFlags : 0u);
-        if (subgroupElect())
-        {
-            if (nHi != 0u) atomicMax(sNearMaxZ, nHi);
-            if (fLo != 0xffffffffu) atomicMin(sFarMinZ, fLo);
-            if (nM != 0u) atomicOr(sNearMask, nM);
-            if (fM != 0u) atomicOr(sFarMask, fM);
-        }
-#else
-        if (inNear) { atomicMax(sNearMaxZ, floatBitsToUint(viewDepth)); atomicOr(sNearMask, zFlags); }
-        else if (inFar) { atomicMin(sFarMinZ, floatBitsToUint(viewDepth)); atomicOr(sFarMask, zFlags); }
-#endif
-        barrier();
-    }
-    bool hasBand1 = splitZ && sMinZ <= sNearMaxZ && sFarMinZ <= sMaxZ;
-    float zHi0 = hasBand1 ? uintBitsToFloat(sNearMaxZ) : tileZHi;
-    float zLo1 = hasBand1 ? uintBitsToFloat(sFarMinZ) : tileZLo;
-    uint mask0 = hasBand1 ? sNearMask : sZMask;
-    uint mask1 = hasBand1 ? sFarMask : 0u;
-    uint sliceMask0 = mask0 & 0x00ffffffu;
-    uint sliceMask1 = mask1 & 0x00ffffffu;
-    bool needCold0 = (mask0 & 0x02000000u) != 0u;
-    bool needCold1 = (mask1 & 0x02000000u) != 0u;
-
     bool directGather = (uTiles == 2) || (uTiles == 1 && uLightCount <= 512 && uBinCap == 0);
-    vec3 lo0 = vec3(0.0), hi0 = vec3(0.0), fcw0 = vec3(0.0);
-    vec3 lo1 = vec3(0.0), hi1 = vec3(0.0), fcw1 = vec3(0.0);
-    float fr0 = 0.0, fr1 = 0.0;
+    vec3 lo = vec3(0.0), hi = vec3(0.0), fcw = vec3(0.0);
+    float fr = 0.0;
     // cx_lightbuild's own hot gate, from the pass block: the movers knob, and the tile's NEAR depth against
     // the view depth past which no cube is read (a pixel beyond it has dfade 0 and owes no mover anything).
     bool hotOn = false;
     if (tiled)
     {
-        CxTileBoxRange(tileZLo, zHi0, lo0, hi0, fcw0, fr0);
-        if (hasBand1) CxTileBoxRange(zLo1, tileZHi, lo1, hi1, fcw1, fr1);
+        CxTileBox(lo, hi, fcw, fr);
 #ifndef CX_NO_HOT
-        hotOn = uLmMovers != 0 && !(uLocalPcss.w > 0.0 && tileZLo >= uLocalPcss.w);
+        hotOn = uLmMovers != 0 && !(uLocalPcss.w > 0.0 && uintBitsToFloat(sMinZ) >= uLocalPcss.w);
 #endif
-        if (uTiles == 1 && !directGather)
-            CxTileGather(lane, lo0, hi0, fcw0, fr0, sliceMask0, zHi0, needCold0,
-                         hasBand1, lo1, hi1, fcw1, fr1, sliceMask1, tileZHi, needCold1,
-                         hotOn, sliceMask, needCold);
+        if (uTiles == 1 && !directGather) CxTileGather(lane, lo, hi, fcw, fr, hotOn, sliceMask, needCold);
         else for (int i = int(lane); i < min(uLightCount, int(CX_TILE_LIGHTS)); i += int(gl_WorkGroupSize.x * gl_WorkGroupSize.y))
-            CxTileMark(i, lo0, hi0, fcw0, fr0, sliceMask0, zHi0, needCold0,
-                       hasBand1, lo1, hi1, fcw1, fr1, sliceMask1, tileZHi, needCold1, hotOn);
+            CxTileMark(i, lo, hi, fcw, fr, hotOn, sliceMask, needCold);
     }
     barrier();
     if (tiled) CxTileCompact(lane);
@@ -1040,8 +962,8 @@ void main()
     uvec2 pLinRW = uvec2(0u);
     float pInvFade = 0.0;
     uint pMeta = 0u;
-    float pNearImp0 = 0.0, pNearImp1 = 0.0;
-    bool pKeep0 = false, pKeep1 = false;
+    float pNearImp = 0.0;
+    bool pKeep = false;
     bool pInRel = false;
     bool pValid = tiled && lane < sN;
     if (pValid)
@@ -1069,88 +991,46 @@ void main()
         float imp = dot(abs(cs.rgb), vec3(0.299, 0.587, 0.114)) * farW;
         pMeta = uint(clamp(slot + 16, 0, 0x7fff)) | (isStatic ? 0x8000u : 0u)
               | (packHalf2x16(vec2(min(imp, 65504.0), 0.0)) << 16u);
-        bool isLive = lane < sLive;
-        vec3 dv0 = e - clamp(e, lo0, hi0);
-        float fMin20 = dot(dv0, dv0) * invRR;
-        pKeep0 = farW > 0.0 && rw > 0.0 && (isLive || needCold0) && fMin20 < 1.002 && (rw >= 65000.0 || fMin20 <= rw * 1.002);
-        float fMin21 = 1e30;
-        if (hasBand1 && farW > 0.0 && rw > 0.0 && (isLive || needCold1))
-        {
-            vec3 dv1 = e - clamp(e, lo1, hi1);
-            fMin21 = dot(dv1, dv1) * invRR;
-            pKeep1 = fMin21 < 1.002 && (rw >= 65000.0 || fMin21 <= rw * 1.002);
-        }
-        bool pKeep = pKeep0 || pKeep1;
+        vec3 dv = e - clamp(e, lo, hi);
+        float fMin2 = dot(dv, dv) * invRR;
+        pKeep = farW > 0.0 && rw > 0.0 && fMin2 < 1.002 && (rw >= 65000.0 || fMin2 <= rw * 1.002);
         if (pKeep && slot >= 0) atomicOr(sTileHasCube, 1u);
         if (pKeep && sN > 1u && (uRelevance.x > 0.0 || uFullModel > 0.0))
         {
             pInRel = true;
             vec2 at = uAtten.x > 0.0 ? uAtten : vec2(1.0, 1.0);
             float r2 = uReach > 0.0 ? uReach * uReach : 1e30;
-            if (pKeep0)
-            {
-                float f1 = fMin20 < 1.0 && fMin20 <= r2
-                    ? (1.0 - fMin20) * (uReach > 0.0 ? min((r2 - fMin20) / (r2 * 0.3), 1.0) : 1.0) / (at.x + at.y * fMin20) * imp
-                    : 0.0;
-                pNearImp0 = f1 * 1.001;
-                vec3 fv0 = max(abs(e - lo0), abs(e - hi0));
-                float fMax20 = dot(fv0, fv0) * invRR;
-                float f0 = fMax20 < 1.0 && fMax20 <= r2
-                    ? (1.0 - fMax20) * (uReach > 0.0 ? min((r2 - fMax20) / (r2 * 0.3), 1.0) : 1.0) / (at.x + at.y * fMax20) * imp
-                    : 0.0;
-                uint f0Bits = f0 > 0.0 ? floatBitsToUint(f0) : 0u;
-                if (isLive) atomicMax(sLiveFloorBits, f0Bits);
-                else atomicMax(sColdFloorBits, f0Bits);
-            }
-            if (pKeep1)
-            {
-                float f1 = fMin21 < 1.0 && fMin21 <= r2
-                    ? (1.0 - fMin21) * (uReach > 0.0 ? min((r2 - fMin21) / (r2 * 0.3), 1.0) : 1.0) / (at.x + at.y * fMin21) * imp
-                    : 0.0;
-                pNearImp1 = f1 * 1.001;
-                vec3 fv1 = max(abs(e - lo1), abs(e - hi1));
-                float fMax21 = dot(fv1, fv1) * invRR;
-                float f0 = fMax21 < 1.0 && fMax21 <= r2
-                    ? (1.0 - fMax21) * (uReach > 0.0 ? min((r2 - fMax21) / (r2 * 0.3), 1.0) : 1.0) / (at.x + at.y * fMax21) * imp
-                    : 0.0;
-                uint f0Bits = f0 > 0.0 ? floatBitsToUint(f0) : 0u;
-                if (isLive) atomicMax(sLiveFloorBits1, f0Bits);
-                else atomicMax(sColdFloorBits1, f0Bits);
-            }
+            float f1 = fMin2 < 1.0 && fMin2 <= r2
+                ? (1.0 - fMin2) * (uReach > 0.0 ? min((r2 - fMin2) / (r2 * 0.3), 1.0) : 1.0) / (at.x + at.y * fMin2) * imp
+                : 0.0;
+            pNearImp = f1 * 1.001;
+            vec3 fv = max(abs(e - lo), abs(e - hi));
+            float fMax2 = dot(fv, fv) * invRR;
+            float f0 = fMax2 < 1.0 && fMax2 <= r2
+                ? (1.0 - fMax2) * (uReach > 0.0 ? min((r2 - fMax2) / (r2 * 0.3), 1.0) : 1.0) / (at.x + at.y * fMax2) * imp
+                : 0.0;
+            uint f0Bits = f0 > 0.0 ? floatBitsToUint(f0) : 0u;
+            if (lane < sLive) atomicMax(sLiveFloorBits, f0Bits);
+            else atomicMax(sColdFloorBits, f0Bits);
         }
     }
+    // Issue half-res shadow record fetches BEFORE barrier() so uShKey/uShVis latency hides behind preload SSBO loads.
+    if (anySurface && anySurfCube && (uTiles == 0 || sN != 0u)) CxShLoad(lane);
     barrier();
-    // Load the half-res shadow record window after sTileHasCube is finalized, reusing the next barrier.
-    if (anySurface && anySurfCube && (uTiles == 0 || sTileHasCube != 0u)) CxShLoad(lane);
     uint pBkt = 4u;
-    if (pValid && (pKeep0 || pKeep1))
+    if (pValid && pKeep)
     {
         bool isLive = lane < sLive;
         bool relLive = sLive > 1u;
-        bool anyBakedMatte0 = (mask0 & 0x04000000u) != 0u;
-        float floorLive0 = uintBitsToFloat(sLiveFloorBits) * 0.999;
-        float floorAll0 = max(uintBitsToFloat(sLiveFloorBits), uintBitsToFloat(sColdFloorBits)) * 0.999;
-        float cullFloor0 = isLive ? (anyBakedMatte0 ? (relLive ? floorLive0 : 0.0) : floorAll0) : floorAll0;
-        float candFloor0 = isLive ? (anyBakedMatte0 && relLive ? floorLive0 : floorAll0) : floorAll0;
-        bool drop0 = !pKeep0 || (pInRel && uRelevance.x > 0.0 && (!isLive || relLive || !anyBakedMatte0) && (pNearImp0 <= uRelevance.x * cullFloor0));
-        bool cand0 = pKeep0 && (!pInRel || (pNearImp0 >= candFloor0));
-
-        bool drop1 = true;
-        bool cand1 = false;
-        if (pKeep1)
+        bool anyBakedMatte = (sZMask & 0x04000000u) != 0u;
+        float floorLive = uintBitsToFloat(sLiveFloorBits) * 0.999;
+        float floorAll = max(uintBitsToFloat(sLiveFloorBits), uintBitsToFloat(sColdFloorBits)) * 0.999;
+        float cullFloor = isLive ? (anyBakedMatte ? (relLive ? floorLive : 0.0) : floorAll) : floorAll;
+        float candFloor = isLive ? (anyBakedMatte && relLive ? floorLive : floorAll) : floorAll;
+        bool drop = pInRel && uRelevance.x > 0.0 && (!isLive || relLive || !anyBakedMatte) && (pNearImp <= uRelevance.x * cullFloor);
+        if (!drop)
         {
-            bool anyBakedMatte1 = (mask1 & 0x04000000u) != 0u;
-            float floorLive1 = uintBitsToFloat(sLiveFloorBits1) * 0.999;
-            float floorAll1 = max(uintBitsToFloat(sLiveFloorBits1), uintBitsToFloat(sColdFloorBits1)) * 0.999;
-            float cullFloor1 = isLive ? (anyBakedMatte1 ? (relLive ? floorLive1 : 0.0) : floorAll1) : floorAll1;
-            float candFloor1 = isLive ? (anyBakedMatte1 && relLive ? floorLive1 : floorAll1) : floorAll1;
-            drop1 = pInRel && uRelevance.x > 0.0 && (!isLive || relLive || !anyBakedMatte1) && (pNearImp1 <= uRelevance.x * cullFloor1);
-            cand1 = !pInRel || (pNearImp1 >= candFloor1);
-        }
-
-        if (!(drop0 && drop1))
-        {
-            bool isCand = cand0 || cand1;
+            bool isCand = !pInRel || (pNearImp >= candFloor);
             pBkt = isLive ? (isCand ? 0u : 1u) : (isCand ? 2u : 3u);
             uint wIdx = lane >> 5u, bit = 1u << (lane & 31u);
             if (pBkt == 0u) atomicOr(sBkt0[wIdx], bit);

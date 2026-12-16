@@ -64,21 +64,21 @@ layout(std430, binding = 14) buffer CxDeferredStats { uint uDefStats[]; };
 const uint CX_SH_TILE_CAP = 128u;
 const float CX_SH_TILE_SLACK = 1e-3;
 
-shared uint sDrop, sMinZ, sMaxZ, sZMask, sNearMaxZ, sFarMinZ, sNearMask, sFarMask, sShCount;
+shared uint sDrop, sMinZ, sMaxZ, sZMask, sShCount;
 shared vec4 sShPosR[CX_SH_TILE_CAP];
 shared vec4 sShLinRW[CX_SH_TILE_CAP];
 shared uint sShMeta[CX_SH_TILE_CAP];
 
-/// View-space bounding box of the screen area spanned by this 8x8 record workgroup across [<paramref name="zLo"/>, <paramref name="zHi"/>].
-void CxShTileBoxRange(float zLo, float zHi, out vec3 lo, out vec3 hi)
+/// View-space bounding box of the screen area spanned by this 8x8 record workgroup across [sMinZ, sMaxZ].
+void CxShTileBox(out vec3 lo, out vec3 hi)
 {
     vec2 sz = vec2(uRect.zw);
     vec2 t0 = vec2(gl_WorkGroupID.xy * gl_WorkGroupSize.xy * uint(uShRes));
     vec2 t1 = min(t0 + vec2(gl_WorkGroupSize.xy * uint(uShRes)), sz);
     vec2 pad = 2.0 / sz;
     vec2 n0 = 2.0 * t0 / sz - 1.0 - pad, n1 = 2.0 * t1 / sz - 1.0 + pad;
-    float d0 = zLo * (1.0 - CX_SH_TILE_SLACK);
-    float d1 = zHi * (1.0 + CX_SH_TILE_SLACK);
+    float d0 = uintBitsToFloat(sMinZ) * (1.0 - CX_SH_TILE_SLACK);
+    float d1 = uintBitsToFloat(sMaxZ) * (1.0 + CX_SH_TILE_SLACK);
     lo = vec3(1e30); hi = vec3(-1e30);
     for (int c = 0; c < 8; c++)
     {
@@ -88,17 +88,6 @@ void CxShTileBoxRange(float zLo, float zHi, out vec3 lo, out vec3 hi)
                       -d);
         lo = min(lo, p); hi = max(hi, p);
     }
-}
-
-/// Active depth-slice overlap test for one light against one depth band.
-bool CxShBandSliceHit(float ez, float rEff, float zSlack, float zLo, float zHi, uint zMask)
-{
-    float dMin = max(-ez - rEff - zSlack, zLo);
-    float dMax = min(-ez + rEff + zSlack, zHi);
-    if (!(dMin <= dMax)) return false;
-    uint z0 = uint(clamp(CxClusterSlice(dMin), 0, 23));
-    uint z1 = uint(clamp(CxClusterSlice(dMax), 0, 23));
-    return (zMask & ((2u << max(z0, z1)) - (1u << z0))) != 0u;
 }
 
 /// <see cref="CxPointLight"/> reading pre-linearized colour and reach cutoff from the workgroup cache.
@@ -164,12 +153,7 @@ uint CxShRankTile(vec3 worldPos, vec3 N, float baked, float conePad, out ivec4 k
 void main()
 {
     uint lane = gl_LocalInvocationIndex;
-    if (lane == 0u)
-    {
-        sDrop = 0u; sMinZ = 0xffffffffu; sMaxZ = 0u; sZMask = 0u;
-        sNearMaxZ = 0u; sFarMinZ = 0xffffffffu; sNearMask = 0u; sFarMask = 0u;
-        sShCount = 0u;
-    }
+    if (lane == 0u) { sDrop = 0u; sMinZ = 0xffffffffu; sMaxZ = 0u; sZMask = 0u; sShCount = 0u; }
     barrier();
 
     ivec2 r = ivec2(gl_GlobalInvocationID.xy);
@@ -248,97 +232,45 @@ void main()
     barrier();
 
     bool tiled = canTile && sMinZ <= sMaxZ;
-    float tileZLo = tiled ? uintBitsToFloat(sMinZ) : 0.0;
-    float tileZHi = tiled ? uintBitsToFloat(sMaxZ) : 0.0;
-    bool splitZ = tiled && tileZHi > tileZLo * 1.35;
-    if (splitZ)
-    {
-        float zMid = sqrt(tileZLo * tileZHi);
-        bool inNear = needRec && viewDepth <= zMid;
-        bool inFar = needRec && viewDepth > zMid;
-#ifdef CX_WALK_WAVE
-        uint nHi = subgroupMax(inNear ? floatBitsToUint(viewDepth) : 0u);
-        uint fLo = subgroupMin(inFar ? floatBitsToUint(viewDepth) : 0xffffffffu);
-        uint nM = subgroupOr(inNear ? zBit : 0u);
-        uint fM = subgroupOr(inFar ? zBit : 0u);
-        if (subgroupElect())
-        {
-            if (nHi != 0u) atomicMax(sNearMaxZ, nHi);
-            if (fLo != 0xffffffffu) atomicMin(sFarMinZ, fLo);
-            if (nM != 0u) atomicOr(sNearMask, nM);
-            if (fM != 0u) atomicOr(sFarMask, fM);
-        }
-#else
-        if (inNear) { atomicMax(sNearMaxZ, floatBitsToUint(viewDepth)); atomicOr(sNearMask, zBit); }
-        else if (inFar) { atomicMin(sFarMinZ, floatBitsToUint(viewDepth)); atomicOr(sFarMask, zBit); }
-#endif
-        barrier();
-    }
     if (tiled)
     {
-        bool hasBand1 = splitZ && sMinZ <= sNearMaxZ && sFarMinZ <= sMaxZ;
-        float zHi0 = hasBand1 ? uintBitsToFloat(sNearMaxZ) : tileZHi;
-        float zLo1 = hasBand1 ? uintBitsToFloat(sFarMinZ) : tileZLo;
-        uint mask0 = hasBand1 ? sNearMask : sZMask;
-        uint mask1 = hasBand1 ? sFarMask : 0u;
-        uint tileZMask0 = mask0 & 0x00ffffffu;
-        uint tileZMask1 = mask1 & 0x00ffffffu;
-        bool anyUnbaked0 = (mask0 & 0x01000000u) != 0u;
-        bool anyUnbaked1 = (mask1 & 0x01000000u) != 0u;
-        vec3 lo0, hi0, lo1 = vec3(0.0), hi1 = vec3(0.0);
-        CxShTileBoxRange(tileZLo, zHi0, lo0, hi0);
-        if (hasBand1) CxShTileBoxRange(zLo1, tileZHi, lo1, hi1);
+        vec3 lo, hi;
+        CxShTileBox(lo, hi);
         float rMax = uReach > 0.0 ? min(uReach, 1.0) : 1.0;
         float r2Cut = uReach > 0.0 ? uReach * uReach : 1e30;
-        float zSlack0 = CX_SH_TILE_SLACK * zHi0;
-        float zSlack1 = CX_SH_TILE_SLACK * tileZHi;
+        float zSlack = CX_SH_TILE_SLACK * uintBitsToFloat(sMaxZ);
+        float tileZLo = uintBitsToFloat(sMinZ), tileZHi = uintBitsToFloat(sMaxZ);
+        uint tileZMask = sZMask & 0x00ffffffu;
+        bool anyUnbaked = (sZMask & 0x01000000u) != 0u;
         int nLights = max(uLightCount, 0);
         for (int i = int(lane); i < nLights; i += int(gl_WorkGroupSize.x * gl_WorkGroupSize.y))
         {
             vec4 cs = uLights[i * 2 + 1];
             int w = int(cs.w);
             int slot = CxLightSlot(w);
-            bool isStatic = CxLightIsStatic(w);
-            bool want0 = !isStatic || anyUnbaked0;
-            bool want1 = hasBand1 && (!isStatic || anyUnbaked1);
-            if (slot < 0 || (!want0 && !want1)) continue;
+            if (slot < 0 || (!anyUnbaked && CxLightIsStatic(w))) continue;
             vec4 pr = uLights[i * 2];
-            float rr = pr.w * pr.w;
-            if (rr <= 0.0) continue;
             vec3 e = (uView * vec4(pr.xyz, 1.0)).xyz;
-            float d20 = 1e30, d21 = 1e30;
-            if (want0)
-            {
-                vec3 dv0 = e - clamp(e, lo0, hi0);
-                d20 = dot(dv0, dv0);
-                want0 = d20 <= rr * (rMax * rMax);
-            }
-            if (want1)
-            {
-                vec3 dv1 = e - clamp(e, lo1, hi1);
-                d21 = dot(dv1, dv1);
-                want1 = d21 <= rr * (rMax * rMax);
-            }
-            if (!want0 && !want1) continue;
+            vec3 dv = e - clamp(e, lo, hi);
+            float d2 = dot(dv, dv);
+            float rr = pr.w * pr.w;
+            if (rr <= 0.0 || d2 > rr * (rMax * rMax)) continue;
             vec3 cLin = CxLightLinear(cs.rgb);
             float rw = min(r2Cut, CxReachCut(abs(cLin)));
-            if (rw <= 0.0) continue;
-            if (rw < 1e29)
-            {
-                want0 = want0 && d20 <= rr * rw;
-                want1 = want1 && d21 <= rr * rw;
-                if (!want0 && !want1) continue;
-            }
+            if (rw <= 0.0 || (rw < 1e29 && d2 > rr * rw)) continue;
             float rEff = pr.w * min(sqrt(rw), rMax);
-            bool sliceHit = (want0 && CxShBandSliceHit(e.z, rEff, zSlack0, tileZLo, zHi0, tileZMask0))
-                         || (want1 && CxShBandSliceHit(e.z, rEff, zSlack1, zLo1, tileZHi, tileZMask1));
-            if (!sliceHit) continue;
+            float dMin = max(-e.z - rEff - zSlack, tileZLo);
+            float dMax = min(-e.z + rEff + zSlack, tileZHi);
+            if (!(dMin <= dMax)) continue;
+            uint z0 = uint(clamp(CxClusterSlice(dMin), 0, 23));
+            uint z1 = uint(clamp(CxClusterSlice(dMax), 0, 23));
+            if ((tileZMask & ((2u << max(z0, z1)) - (1u << z0))) == 0u) continue;
             uint idx = atomicAdd(sShCount, 1u);
             if (idx < CX_SH_TILE_CAP)
             {
                 sShPosR[idx] = pr;
                 sShLinRW[idx] = vec4(cLin, rw);
-                sShMeta[idx] = uint(slot) | (isStatic ? 0x80000000u : 0u);
+                sShMeta[idx] = uint(slot) | (CxLightIsStatic(w) ? 0x80000000u : 0u);
             }
         }
     }

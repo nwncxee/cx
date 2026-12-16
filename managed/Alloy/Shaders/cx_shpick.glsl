@@ -97,7 +97,8 @@ uint CxShRank(vec3 worldPos, vec3 N, float viewDepth, float baked, float conePad
 }
 
 /// The kept lanes' visibilities: lane 0 keeps full PCSS (blocker search up to 10u & <=25m view depth + 4-tap fast disc),
-/// and weaker lanes 1..3 use a single hardware 2x2 PCF tap (soft = false). The budget's dissolve is folded in.
+/// lane 1 keeps a static + dynamic hardware 2x2 PCF tap, and weak lanes 2..3 take a static-only hardware 2x2 PCF tap
+/// (skipping uLocalDynShadow on the weaker casters). The budget's dissolve is folded in.
 /// <paramref name="rot"/> is the disc's rotation in turns.
 vec4 CxShTapRecord(ivec4 ks, vec4 kn, vec4 kw, float rDrop, vec3 worldPos, vec3 N, float onMover, float viewDepth,
                    float rot)
@@ -112,8 +113,8 @@ vec4 CxShTapRecord(ivec4 ks, vec4 kn, vec4 kw, float rDrop, vec3 worldPos, vec3 
     vec4 vis;
     vis.x = ks.x < 0 || kw.x <= 0.0 ? 1.0 : CxLocalShadowFast(ks.x, worldPos, N, kn.x, onMover, viewDepth, rot, search0, CX_LOCAL_FAST_TAPS);
     vis.y = ks.y < 0 || kw.y <= 0.0 ? 1.0 : CxLocalShadowQ(ks.y, worldPos, N, kn.y, onMover, viewDepth, false);
-    vis.z = ks.z < 0 || kw.z <= 0.0 ? 1.0 : CxLocalShadowQ(ks.z, worldPos, N, kn.z, onMover, viewDepth, false);
-    vis.w = ks.w < 0 || kw.w <= 0.0 ? 1.0 : CxLocalShadowQ(ks.w, worldPos, N, kn.w, onMover, viewDepth, false);
+    vis.z = ks.z < 0 || kw.z <= 0.0 ? 1.0 : CxLocalShadowHardStatic(ks.z, worldPos, N, kn.z, onMover);
+    vis.w = ks.w < 0 || kw.w <= 0.0 ? 1.0 : CxLocalShadowHardStatic(ks.w, worldPos, N, kn.w, onMover);
     // the dissolve, folded into the record itself: skipped outright when nothing was dropped, so a frame with no
     // budget carries exactly the visibilities the filter returned
     return rDrop > 0.0 ? mix(vec4(1.0), vis, kw) : vis;

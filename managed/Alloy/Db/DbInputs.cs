@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Numerics;
 using System.Runtime.CompilerServices;
 using CX.Alloy.Mdl;
+using CX.Engine;
 using CX.Framework;
 
 namespace CX.Alloy.Db;
@@ -163,13 +164,37 @@ internal static partial class DbInputs
         return true;
     }
 
-    /// <summary>The bake's static verdict for a tile light: its record is not flagged dynamic, no multi-key
-    /// track drives its part, and the tile's runs have finished blending in.</summary>
+    /// <summary>The bake's static verdict for a <see cref="SceneDb.Lights"/> record: an actual tile light
+    /// (<see cref="SceneDb.LitTile"/> non-null) respects <see cref="SceneDb.LitDynamic"/>; a static placeable's
+    /// light (<see cref="SceneDb.LitTile"/> null) ignores Aurora MDL <c>isdynamic</c> (which defaults to true on
+    /// almost all candles, sconces and lamps) and matches <see cref="ObjLitStatic"/> — stationary unless carried
+    /// by a creature, driven by a multi-key light track, or still blending an animation in.</summary>
     private static bool TileLitStatic(int lit)
     {
-        if (SceneDb.LitDynamic[lit]) return false;
+        if (!SceneDb.LitTile[lit].IsNull)
+        {
+            if (SceneDb.LitDynamic[lit]) return false;
+            int tlp = SceneDb.LitPart[lit];
+            return tlp < 0 || !SceneDb.Parts.LiveAt(tlp) || !HasAnimatedLight(tlp) && DbAnim.Settled(SceneDb.PartObj[tlp]);
+        }
+        DbId obj = SceneDb.LitObj[lit];
+        if (SceneDb.Objects.Valid(obj) && CarriedByCreature(obj)) return false;
         int lp = SceneDb.LitPart[lit];
-        return lp < 0 || !SceneDb.Parts.LiveAt(lp) || !HasAnimatedLight(lp) && DbAnim.Settled(SceneDb.PartObj[lp]);
+        if (lp >= 0 && SceneDb.Parts.LiveAt(lp))
+        {
+            if (HasAnimatedLight(lp)) return false;
+            obj = SceneDb.PartObj[lp];
+        }
+        if (SceneDb.Objects.Valid(obj) && !DbAnim.Settled(obj))
+        {
+            if (SceneDb.ObjScene[obj.Index].Value == FrameInputs.LightScene
+                && SceneDb.ObjVisible[obj.Index]
+                && !SceneDb.LitAmbientOnly[lit]
+                && SceneDb.LitRange[lit] < EngineLayout.DirectionalRange)
+                LightmapBake.NoteUnsettled();
+            return false;
+        }
+        return true;
     }
 
     /// <summary>Hops walked up <see cref="SceneDb.ObjAttachTo"/> to test creature ownership, matching the engine's chain bound.</summary>
@@ -288,8 +313,16 @@ internal static partial class DbInputs
     private static bool ObjLitStatic(int p)
     {
         DbId o = SceneDb.PartObj[p];
-        if (!SceneDb.Objects.Valid(o) || CarriedByCreature(o)) return false;
-        return !HasAnimatedLight(p) && DbAnim.Settled(o);
+        if (!SceneDb.Objects.Valid(o) || CarriedByCreature(o) || HasAnimatedLight(p)) return false;
+        if (!DbAnim.Settled(o))
+        {
+            if (SceneDb.ObjScene[o.Index].Value == FrameInputs.LightScene
+                && SceneDb.ObjVisible[o.Index]
+                && NodeOf(p)?.Light is not { AmbientOnly: true })
+                LightmapBake.NoteUnsettled();
+            return false;
+        }
+        return true;
     }
 
     /// <summary>True when <paramref name="o"/> or any attachment ancestor up to <see cref="MaxAttachHops"/> hops is a creature.</summary>
@@ -671,8 +704,9 @@ internal struct DbLight
     /// The tile walk dedupes on it: a tile light whose node also became a part is in BOTH enumerations, and
     /// counting it twice is a torch at double brightness -- the hardest lighting bug there is to see.</summary>
     internal int Lit;
-    /// <summary>Is this light part of the area's STATIC set -- the one the lightmap bakes? A tile light says
-    /// so itself (<c>!LitDynamic</c>); an object light is dynamic until something says otherwise.</summary>
+    /// <summary>Is this light part of the area's STATIC set -- the one the lightmap bakes? An actual tile light
+    /// checks <c>!LitDynamic</c>; a static placeable or object light is static unless carried by a creature,
+    /// driven by a multi-key light track, or still blending an animation in.</summary>
     internal bool Static;
     /// <summary>A stable identity for the bake and the flicker table: the Lit record for a tile light, the
     /// part index for an object light. Never dereferenced -- stored and compared -- and unlike the engine's
