@@ -7,3 +7,4 @@ pub mod layout_err;
 pub mod scrollbars;
 pub mod solver;
 pub mod tails;
+pub mod window_place;

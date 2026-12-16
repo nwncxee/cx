@@ -47,7 +47,30 @@ public sealed unsafe partial class ChatService
         if (includeFullMap && Map.MapService.FullSnapRectOut(out var fm)) list.Add(fm);
         if (includeSpellbook && Spellbook.SpellbookService.BookSnapRectOut(out var sb)) list.Add(sb);
         if (includeQuickcast && Spellbook.SpellbookService.QuickcastSnapRectOut(out var qc)) list.Add(qc);
+        Nui.NuiWindowPlace.AddRects(list);
         return list.ToArray();
+    }
+
+    /// <summary>Writes every live extender window's rect (x, y, w, h) into <paramref name="dst"/>, for a server NUI
+    /// window's drag to snap against; answers how many. Allocates nothing: it runs inside the NUI render.</summary>
+    internal static int FillSnapRects(Span<NuiSnapRect> dst)
+    {
+        int n = 0;
+        ChatWindow[] wins = _layout?.Windows ?? System.Array.Empty<ChatWindow>();
+        foreach (ChatWindow w in wins) PutSnapRect(dst, ref n, (w.X, w.Y, w.W, w.H));
+        if (Quickbar.QuickbarService.SnapRectOut(out var q)) PutSnapRect(dst, ref n, q);
+        if (Inventory.InventoryService.SnapRectOut(out var inv)) PutSnapRect(dst, ref n, inv);
+        if (Dialog.DialogService.SnapRectOut(out var d)) PutSnapRect(dst, ref n, d);
+        if (Map.MapService.MinimapSnapRectOut(out var mm)) PutSnapRect(dst, ref n, mm);
+        if (Map.MapService.FullSnapRectOut(out var fm)) PutSnapRect(dst, ref n, fm);
+        if (Spellbook.SpellbookService.BookSnapRectOut(out var sb)) PutSnapRect(dst, ref n, sb);
+        if (Spellbook.SpellbookService.QuickcastSnapRectOut(out var qc)) PutSnapRect(dst, ref n, qc);
+        return n;
+    }
+
+    private static void PutSnapRect(Span<NuiSnapRect> dst, ref int n, (float X, float Y, float W, float H) r)
+    {
+        if (n < dst.Length) dst[n++] = new NuiSnapRect { X = r.X, Y = r.Y, W = r.W, H = r.H };
     }
 
     /// <summary>The framework Window mouse-button delegate: pointer press/release, true when it lands on any chat

@@ -7,3 +7,4 @@ pub mod scrollbars;
 pub mod solver;
 pub mod tails;
 pub mod widget;
+pub mod window_place;

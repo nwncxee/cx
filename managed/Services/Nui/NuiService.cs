@@ -83,6 +83,7 @@ public sealed unsafe class NuiService : IExtenderService
         NuiColorHooks.Init(log, hooks);
         CxWindows.Init(log, hooks);
         NuiHitTest.Init(log, hooks);
+        NuiWindowPlace.Init(log, hooks);
         NuiHapticsService.Init(log, hooks);
         RustHost.NuiWidgetInit(hooks, (nuint)(delegate* unmanaged[Cdecl]<byte*, nuint, void>)&OnFailNotice);
     }

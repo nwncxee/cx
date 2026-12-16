@@ -17,6 +17,9 @@ use cx_host::services::nui::scrollbars as nui_scrollbars;
 use cx_host::services::nui::scrollbars::{NoticeCb as ScrollNoticeCb};
 use cx_host::services::nui::widget as nui_widget;
 use cx_host::services::nui::widget::{NoticeCb as WidgetNoticeCb, RowSave, WidgetBox};
+use cx_host::services::nui::window_place as nui_window_place;
+use cx_host::services::nui::window_place::SnapRectsCb;
+use cx_core::nui::window_place::PlaceRect;
 
 use crate::host::services::{slice_or_empty, with_ffi_host_ctx};
 
@@ -401,6 +404,32 @@ pub unsafe extern "C" fn cxrs_nui_hit_init(hooks: *mut HookManager, frames: *mut
 #[unsafe(no_mangle)]
 pub extern "C" fn cxrs_nui_hit_armed() -> u8 {
     u8::from(nui_hit_test::armed())
+}
+
+// ---------------------------------------------------------------------------
+// NuiWindowPlace
+// ---------------------------------------------------------------------------
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_nui_place_init(
+    hooks: *mut HookManager,
+    frames: *mut FrameHost,
+    rects_cb: usize,
+) -> u8 {
+    let cb = unsafe { opt_fn::<SnapRectsCb>(rects_cb) };
+    unsafe { with_ffi_host_ctx(hooks, frames, |ctx| nui_window_place::init(ctx, cb)) }
+        .map(u8::from)
+        .unwrap_or(0)
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn cxrs_nui_place_placing() -> u8 {
+    u8::from(nui_window_place::placing())
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_nui_place_rects(out: *mut PlaceRect, cap: usize) -> usize {
+    unsafe { nui_window_place::window_rects(out, cap) }
 }
 
 #[unsafe(no_mangle)]
