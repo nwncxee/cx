@@ -35,8 +35,9 @@ internal static class MapSelfCheck
                      "map.clock defaults to local time, is server-holdable, and parses legacy/named forms");
         check.Expect(KnobGroup.Find("map.cameracone") == MapKnobs.CameraCone
                      && MapKnobs.CameraCone.Default
+                     && MapKnobs.CameraCone.Tier == Tier.User
                      && MapKnobs.CameraCone.ServerHold == ServerHoldPolicy.Allow,
-                     "map.cameracone defaults on and is server-holdable");
+                     "map.cameracone defaults on, sits in User tier, and is server-holdable");
 
         // 2. MapPolicy: markers, overlays, pings, refusals, session clear
         MapPolicy.ClearAll();

@@ -51,7 +51,7 @@ internal static class MapKnobs
             changed: MapService.Relayout).AllowServer();
         MinimapZoom = G.Slider("minimapzoom", "Minimap zoom", 1.0f, 8.0f, 0.25f, 3.0f, "x",
             help: "Scale of the persistent minimap in pixels per metre. Also adjustable with the mouse wheel over the minimap.").AllowServer();
-        Opacity = G.Slider("opacity", "Minimap opacity", 0.25f, 1.0f, 0.05f, 0.92f, "", Tier.Advanced,   // with the other two opacity dials: Map is at KnobGroup.MaxUserRows
+        Opacity = G.Slider("opacity", "Minimap opacity", 0.25f, 1.0f, 0.05f, 0.92f, "", Tier.Advanced,
             help: "Overall opacity of the persistent minimap when idle.").AllowServer();
         MoveFade = G.Slider("movefade", "Opacity while moving", 0.25f, 1.0f, 0.05f, 0.85f, "", Tier.Advanced,
             help: "Multiplier applied to minimap opacity while your character is moving, returning to full opacity when hovered.").AllowServer();
@@ -79,10 +79,10 @@ internal static class MapKnobs
             help: "Marks doors and triggers with area transitions once their tile has been explored.").AllowServerDisableOnly();
         Trail = G.Toggle("trail", "Show breadcrumb trail", false,
             help: "Draws a fading trail of your recent footsteps within the current area.").AllowServerDisableOnly();
+        CameraCone = G.Toggle("cameracone", "Show camera view cone", true,
+            help: "Draws the camera's field-of-view cone on the full area map.").AllowServer();
         Grid = G.Toggle("grid", "Show tile grid", false, Tier.Advanced,
             help: "Draws subtle 10-metre tile boundaries over explored tiles on the full map.").AllowServer();
-        CameraCone = G.Toggle("cameracone", "Show camera view cone", true, Tier.Advanced,
-            help: "Draws the camera's field-of-view cone on the full area map.").AllowServer();
         EdgeIndicators = G.Toggle("edgeindicators", "Off-screen rim indicators", true, Tier.Advanced,
             help: "Shows directional pips along the minimap border pointing toward off-screen party members and server markers.").AllowServer();
         ClickWalk = G.Toggle("clickwalk", "Ctrl+Click to walk on map", true, Tier.Advanced,
@@ -93,6 +93,19 @@ internal static class MapKnobs
             changed: MapService.Relayout).AllowServer();
         FullOpacity = G.Slider("fullopacity", "Full map opacity", 0.25f, 1f, 0.05f, 0.97f, "", Tier.Advanced,
             help: "Background opacity of the full area map and pin editor windows.").AllowServer();
+
+        static bool MinimapOn() => Minimap.V;
+        Shape.ShowIf = MinimapOn;
+        LabelPos.ShowIf = MinimapOn;
+        Rotate.ShowIf = MinimapOn;
+        MinimapSize.ShowIf = MinimapOn;
+        MinimapZoom.ShowIf = MinimapOn;
+        Opacity.ShowIf = MinimapOn;
+        MoveFade.ShowIf = MinimapOn;
+        Lock.ShowIf = MinimapOn;
+        ClickThrough.ShowIf = MinimapOn;
+        Clock.ShowIf = MinimapOn;
+        EdgeIndicators.ShowIf = MinimapOn;
 
         G.Section("Text");
         Text = new TextStyle(G, "the area map", sized: false, changed: MapService.Relayout, tier: Tier.ChatOnly);

@@ -810,8 +810,8 @@ flow in slot order; no rows is vanilla order, *Reset layout* drops the root kind
 | map.clock | Minimap clock | D | Local time / Server time / Module time / Off · Local time | U | L | Display & animations | Clock shown on the minimap: your local system time (default), server-pushed time with automatic timescale progression (falls back to module time), NWN module time, or off. |
 | map.transitions | Show explored transitions | T | on | U | L | Display & animations | Marks doors and triggers with area transitions once their tile has been explored. |
 | map.trail | Show breadcrumb trail | T | off | U | L | Display & animations | Draws a fading trail of your recent footsteps within the current area. |
+| map.cameracone | Show camera view cone | T | on | U | L | Display & animations | Draws the camera's field-of-view cone on the full area map. |
 | map.grid | Show tile grid | T | off | A | L | Display & animations | Draws subtle 10-metre tile boundaries over explored tiles on the full map. |
-| map.cameracone | Show camera view cone | T | on | A | L | Display & animations | Draws the camera's field-of-view cone on the full area map. |
 | map.edgeindicators | Off-screen rim indicators | T | on | A | L | Display & animations | Shows directional pips along the minimap border pointing toward off-screen party members and server markers. |
 | map.clickwalk | Ctrl+Click to walk on map | T | on | A | L | Display & animations | Allows Ctrl+Clicking (or right-click Walk Here) on the map to walk toward that point. |
 | map.abovenui | Draw above NUI | T | off | U | L | Display & animations | Draws over the server's NUI windows and takes clicks where they overlap. |
