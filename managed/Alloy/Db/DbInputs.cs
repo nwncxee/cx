@@ -306,15 +306,35 @@ internal static partial class DbInputs
         foreach (ControllerTrack c in tracks)
             if (c.Times.Length > 1
                 && (c.Type == CtlColor || c.Type == CtlRadius || c.Type == CtlMultiplier
-                    || c.Type == Ctl.Position || c.Type == Ctl.Orientation || c.Type == Ctl.Scale))
+                    || (c.Type == Ctl.Position && TrackVaries(c))))
                 return true;
+        return false;
+    }
+
+    /// <summary>True when a multi-key controller track actually changes value across its keyframes rather than
+    /// repeating a constant rest value (common on exported tile and placeable <c>default</c> animations).</summary>
+    private static bool TrackVaries(ControllerTrack c)
+    {
+        int cols = c.Columns, n = c.Times.Length;
+        if (n <= 1 || cols <= 0) return false;
+        int total = n * cols;
+        ReadOnlySpan<float> values = c.Values;
+        if (values.Length < total) return false;
+        ReadOnlySpan<float> first = values[..cols];
+        for (int off = cols; off < total; off += cols)
+        {
+            ReadOnlySpan<float> key = values.Slice(off, cols);
+            for (int j = 0; j < cols; j++)
+                if (MathF.Abs(key[j] - first[j]) > 1e-4f)
+                    return true;
+        }
         return false;
     }
 
     /// <summary>The bake's static verdict for an object light: any light present at the close that is not carried by
     /// a creature, VFX (<see cref="HitTest.ClassEffect"/>), or door (<see cref="HitTest.ClassDoor"/>) and that no
-    /// multi-key light or transform track drives, once its object's runs have settled -- a placeable's lamp included,
-    /// Static flag or not.</summary>
+    /// multi-key light or varying position track drives, once its object's runs have settled -- a placeable's lamp
+    /// included, Static flag or not.</summary>
     private static bool ObjLitStatic(int p)
     {
         DbId o = SceneDb.PartObj[p];
@@ -337,12 +357,13 @@ internal static partial class DbInputs
     }
 
     /// <summary>True when <paramref name="o"/> or any attachment ancestor up to <see cref="MaxAttachHops"/> hops is a
-    /// creature, spell/duration VFX (<see cref="HitTest.ClassEffect"/>), or door (<see cref="HitTest.ClassDoor"/>):
-    /// none of those are permanent architectural light sources, so admitting them into the static lightmap set causes
-    /// mid-play <c>DRIFTED</c> re-keys when they despawn, toggle, or walk out of perception range.</summary>
+    /// creature (<see cref="ObjFlag.Creature"/> / <see cref="SeamFlag.Character"/>), spell/duration VFX
+    /// (<see cref="HitTest.ClassEffect"/>), or door (<see cref="HitTest.ClassDoor"/>). Note: <see cref="HitTest.ClassCharacter"/>
+    /// is intentionally NOT checked because ~93% of stock/custom NWN <c>plc_*</c> placeables carry MDL
+    /// <c>classification character</c>.</summary>
     private static bool CarriedByDynamicOwner(DbId o)
     {
-        const byte DynamicClasses = HitTest.ClassEffect | HitTest.ClassCharacter | HitTest.ClassDoor;
+        const byte DynamicClasses = HitTest.ClassEffect | HitTest.ClassDoor;
         DbId cur = o;
         for (int hop = 0; hop <= MaxAttachHops && SceneDb.Objects.Valid(cur); hop++)
         {
