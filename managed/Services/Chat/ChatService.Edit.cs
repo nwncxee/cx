@@ -400,9 +400,10 @@ public sealed unsafe partial class ChatService
     }
 
     /// <summary>Up (<paramref name="dir"/> -1) or Down on the line in <paramref name="edit"/>: the line is one row,
-    /// so the arrows always walk the sent history.</summary>
+    /// so the arrows walk the sent history, unless <c>chat.histrecall</c> is off and they do nothing.</summary>
     internal static void ArrowKey(EditBuffer edit, int dir)
     {
+        if (!ChatKnobs.HistRecall.V) return;
         if (dir < 0) edit.HistoryPrev(ChatKnobs.HistSearch.V);
         else edit.HistoryNext();
     }
