@@ -1651,7 +1651,7 @@ public sealed unsafe partial class AlloyRenderer
             gpuCull = CullPass.Mode != CullPass.ModeOff && !_capturing;
             lodOn = MeshLod.On;
         }
-        bool gpuLod = gpuCull && !(pre ? row.AuthoredLod : DbAuthoredLod(i));
+        bool gpuLod = gpuCull && !(pre ? row.BaseRunOnly : DbBaseRunOnly(i));
         int idxCount1 = 0, idxCount2 = 0;
         nint idxOff1 = 0, idxOff2 = 0;
         if (gpuLod)
@@ -2372,7 +2372,7 @@ public sealed unsafe partial class AlloyRenderer
         public IntPtr GobKey;
         public byte Cls, Src, Dst, Wash;
         public bool Lit, Dis, NoCull, HasGob, Moved, Posed, Dangly, Decal;
-        public bool Precomputed, AuthoredLod, Bakeable, MoverJoin, MoverCuts;
+        public bool Precomputed, BaseRunOnly, Bakeable, MoverJoin, MoverCuts;
     }
     /// <summary>One row per ROUTED rank, so the ownership table's size is the bound (a pass with no visible set
     /// walks the whole order). ~80 bytes x <see cref="MaxOwned"/> = 13 MB, which is a quarter of what the record
@@ -2410,16 +2410,16 @@ public sealed unsafe partial class AlloyRenderer
                         : _oGob[i] != IntPtr.Zero;
         // Automatic mesh LOD: the screen radius of the sphere the cull already needs. The RANGE lookup stays on
         // the main thread (a dictionary and a shared counter); only the level is arithmetic.
-        bool authoredLod = db && DbAuthoredLod(i);
-        row.AuthoredLod = authoredLod;
+        bool baseRunOnly = db && DbBaseRunOnly(i);
+        row.BaseRunOnly = baseRunOnly;
         row.Bakeable = db && DbBakeable(i);
         int range = db && _oDbRecipe[i] >= 0 ? Db.DrawRecipe.Range(_oDbRecipe[i]) : -1;
         row.Range = range;
-        if (range >= 0 && !authoredLod && Db.MeshArena.Levels(range, out nint lo1, out int lc1, out nint lo2, out int lc2))
+        if (range >= 0 && !baseRunOnly && Db.MeshArena.Levels(range, out nint lo1, out int lc1, out nint lo2, out int lc2))
         { row.IdxOff1 = lo1; row.IdxCount1 = lc1; row.IdxOff2 = lo2; row.IdxCount2 = lc2; }
         else
         { row.IdxOff1 = 0; row.IdxCount1 = 0; row.IdxOff2 = 0; row.IdxCount2 = 0; }
-        row.Lvl = authoredLod ? 0 : RowLevel(i);
+        row.Lvl = baseRunOnly ? 0 : RowLevel(i);
         bool posed = _oBone[i] >= 0, dangly = !posed && DanglyPrevNow(i);
         row.Posed = posed; row.Dangly = dangly;
         bool moved = SlotMoverNow(i, posed, dangly);
@@ -2444,10 +2444,10 @@ public sealed unsafe partial class AlloyRenderer
     }
 
     /// <summary>The mesh LOD level a row draws at this frame, off the cull's own sphere and the pass's eye; 0 for a
-    /// model that ships its own <c>.lod</c>.</summary>
+    /// model that ships its own <c>.lod</c> and for ground a decal sheet lies on (<see cref="DbBaseRunOnly"/>).</summary>
     internal static int RowLevel(int i)
     {
-        if (!MeshLod.On || _lodScale <= 0f || DbAuthoredLod(i)) return 0;
+        if (!MeshLod.On || _lodScale <= 0f || DbBaseRunOnly(i)) return 0;
         ref Sphere lsp = ref _dSph[i];
         if (lsp.Radius >= NeverCull) return 0;
         float dx = lsp.Center.X - _eyePos.X, dy = lsp.Center.Y - _eyePos.Y, dz = lsp.Center.Z - _eyePos.Z;

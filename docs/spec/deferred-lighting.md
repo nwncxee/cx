@@ -51,7 +51,10 @@ wash interiors, a fragment the nearest decal lies on (`CxDecalOn` again, this su
 a tileset's own surface, `emi.w = 1`, takes a decal up to 0.1% of view depth under it, `CX_DECAL_DIP`, because
 tilesets cut road and splotch sheets coarser than their ground and they dip millimetres under it, and any other
 surface takes none past the 0.005%, so a rug lying on a road never shows the road on top of itself)
-folds the layer into its albedo (`albedo * a + rgb`) before anything is lit, so the decal takes the surface's
+folds the layer into its albedo (`albedo * a + rgb`) before anything is lit (the ground itself stays where the
+sheet was laid on it: a part of a tile whose model carries a ground sheet, `AlloyRenderer.DbDecalGround`, draws its
+authored triangles at every distance and joins no `TileHlod` proxy, because a simplified run lifts the ground
+centimetres over a sheet authored 1 cm above it), so the decal takes the surface's
 normal, material, sun and local shadows, lightmap, SSR, wetness and point lights by being that surface. A cutout
 or wash interior drawn over the prepassed ground (a tileset's grass rim along a road) therefore shows the decal
 rather than covering it. The blended pass draws the decal batches again and drops exactly the fragments the layer

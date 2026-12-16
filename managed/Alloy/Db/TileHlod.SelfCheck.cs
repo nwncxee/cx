@@ -39,12 +39,30 @@ internal static partial class TileHlod
             ModelDef modelBlend = MakeTileModel("cx_hlod_sc_blend", "cx_hlod_tex_blend", 0x484C_0004UL, tileFade: 0);
             ModelDef modelCut = MakeTileModel("cx_hlod_sc_cut", "cx_hlod_tex_cut", 0x484C_0005UL, tileFade: 0);
             ModelDef modelFeat = MakeTileModel("cx_hlod_sc_feat", "cx_hlod_tex_a", 0x484C_0006UL, tileFade: 0);
+            // texture A's ground again, in a tile that also lays a road sheet over it
+            ModelDef modelRoad = MakeTileModel("cx_hlod_sc_road", "cx_hlod_tex_a", 0x484C_0007UL, tileFade: 0);
+            modelRoad.Nodes = new[]
+            {
+                modelRoad.Nodes[0], modelRoad.Nodes[1],
+                new NodeDef
+                {
+                    Name = "road", Index = 2, Parent = 0, Kind = NodeKind.TriMesh,
+                    Mesh = new MeshDef
+                    {
+                        Positions = new[] { new Vector3(-1f, -5f, 0.1f), new Vector3(1f, -5f, 0.1f), new Vector3(-1f, 5f, 0.1f), new Vector3(1f, 5f, 0.1f) },
+                        Normals = new[] { Vector3.UnitZ, Vector3.UnitZ, Vector3.UnitZ, Vector3.UnitZ },
+                        Indices = new uint[] { 0, 1, 2, 1, 3, 2 },
+                        TransparencyHint = 1,
+                    },
+                },
+            };
             models.Add(modelA);
             models.Add(modelB);
             models.Add(modelFade);
             models.Add(modelBlend);
             models.Add(modelCut);
             models.Add(modelFeat);
+            models.Add(modelRoad);
 
             int recA = DrawRecipe.Intern(modelA, 1, plan: false);
             int recB = DrawRecipe.Intern(modelB, 1, plan: false);
@@ -52,10 +70,11 @@ internal static partial class TileHlod
             int recBlend = DrawRecipe.Intern(modelBlend, 1, plan: false);
             int recCut = DrawRecipe.Intern(modelCut, 1, plan: false);
             recFeat = DrawRecipe.Intern(modelFeat, 1, plan: false);
+            int recRoad = DrawRecipe.Intern(modelRoad, 1, plan: false);
 
             check.Expect(recA >= 0 && recB >= 0 && recFade >= 0 && recBlend >= 0 && recCut >= 0 && recFeat >= 0,
                          "interned fixture tile recipes");
-            if (recA < 0 || recB < 0 || recFade < 0 || recBlend < 0 || recCut < 0 || recFeat < 0) return false;
+            if (recA < 0 || recB < 0 || recFade < 0 || recBlend < 0 || recCut < 0 || recFeat < 0 || recRoad < 0) return false;
 
             TexId texA = DrawRecipe.Tex(recA, 0);
             TexId texB = DrawRecipe.Tex(recB, 0);
@@ -134,6 +153,12 @@ internal static partial class TileHlod
             // (g) Non-tile static placeable
             rejectedSlots.Add(SeatFixture(scene, modelA, recA, ObjFlag.Static,
                                           Matrix4x4.CreateTranslation(35f, 35f, 0f), 0, 1f, 0, objs, parts, out _));
+            // (i) The ground of a tile whose model lays a road sheet over it: a simplified proxy would bury the sheet
+            int roadGround = SeatFixture(scene, modelRoad, recRoad, ObjFlag.Tile | ObjFlag.Static,
+                                         Matrix4x4.CreateTranslation(15f, 25f, 0f), 0, 1f, 0, objs, parts, out _);
+            check.Expect(AlloyRenderer.DbDecalGround(roadGround) && !AlloyRenderer.DbDecalGround(eligibleSlots[0]),
+                         "the road tile's ground is decal ground, and a tile with no sheet is not");
+            rejectedSlots.Add(roadGround);
             // (h) Per-part texture override (ReplaceTileTexture)
             rejectedSlots.Add(SeatFixture(scene, modelA, recA, ObjFlag.Tile | ObjFlag.Static,
                                           Matrix4x4.CreateTranslation(35f, 15f, 0f), 0, 1f, (int)texB.Value,
