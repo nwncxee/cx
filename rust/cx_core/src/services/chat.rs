@@ -1796,7 +1796,9 @@ pub struct RustEditBuffer {
     pairs: Vec<AutoPair>,
     history: Vec<Vec<u16>>,
     hist_idx: usize,
-    draft: Vec<u16>,
+    /// The in-progress line a history browse left, caret and auto-pairs included, so Down past the newest
+    /// entry puts it back exactly as it was.
+    draft: Option<EditSnapshot>,
     prefix: Vec<u16>,
     undo: Vec<EditSnapshot>,
     redo: Vec<EditSnapshot>,
@@ -1821,7 +1823,7 @@ impl RustEditBuffer {
             pairs: Vec::new(),
             history: Vec::new(),
             hist_idx: 0,
-            draft: Vec::new(),
+            draft: None,
             prefix: Vec::new(),
             undo: Vec::new(),
             redo: Vec::new(),
@@ -2085,12 +2087,12 @@ impl RustEditBuffer {
     #[cfg_attr(verus_keep_ghost, verifier::external)]
     pub fn history_prev(&mut self, prefix_search: bool) {
         if self.hist_idx >= self.history.len() {
-            self.draft = self.text.clone();
             self.prefix = if prefix_search {
-                self.draft.clone()
+                self.typed_prefix().to_vec()
             } else {
                 Vec::new()
             };
+            self.draft = Some(self.snapshot());
         }
         let shown = self.text.clone();
         let mut i = self.hist_idx;
@@ -2122,8 +2124,12 @@ impl RustEditBuffer {
             return;
         }
         self.hist_idx = self.history.len();
-        let draft = self.draft.clone();
-        self.recall(&draft);
+        match self.draft.take() {
+            Some(draft) => self.restore(draft),
+            None => self.set(&[]),
+        }
+        self.undo.clear();
+        self.redo.clear();
     }
 
     #[cfg_attr(verus_keep_ghost, verifier::external)]
@@ -2139,7 +2145,7 @@ impl RustEditBuffer {
             }
         }
         self.hist_idx = self.history.len();
-        self.draft.clear();
+        self.draft = None;
         self.prefix.clear();
     }
 
@@ -2163,7 +2169,7 @@ impl RustEditBuffer {
         self.redo.clear();
         self.end_group();
         self.hist_idx = self.history.len();
-        self.draft.clear();
+        self.draft = None;
         self.prefix.clear();
     }
 
@@ -2502,6 +2508,19 @@ impl RustEditBuffer {
         self.anchor = snap.anchor;
         self.pairs = snap.pairs;
         self.end_group();
+    }
+
+    /// What the player typed, for the history prefix search: the line without the closing marks auto-pairing
+    /// put after the caret, which no sent line that starts the same way would have there.
+    #[cfg_attr(verus_keep_ghost, verifier::external)]
+    fn typed_prefix(&self) -> &[u16] {
+        let auto_tail = self.cursor < self.text.len()
+            && (self.cursor..self.text.len()).all(|i| self.pairs.iter().any(|p| p.close == i));
+        if auto_tail {
+            &self.text[..self.cursor]
+        } else {
+            &self.text
+        }
     }
 
     #[cfg_attr(verus_keep_ghost, verifier::external)]
@@ -2857,6 +2876,43 @@ mod tests {
                 LineSpan { start: 12, end: 15 },
             ]
         );
+    }
+
+    #[test]
+    fn history_recall_keeps_quotes_as_typed() {
+        let sent = [u16s("\"hello there\""), u16s("*waves*")];
+        let lines: Vec<&[u16]> = sent.iter().map(|l| l.as_slice()).collect();
+
+        // A recalled quoted line is the sent line, and sending it again records nothing new.
+        let mut e = RustEditBuffer::new();
+        e.load_history(&lines);
+        e.history_prev(true);
+        e.history_prev(true);
+        assert_eq!(from_u16(e.text()), "\"hello there\"");
+        assert_eq!(from_u16(&e.submit()), "\"hello there\"");
+
+        // The auto-closed quote after the caret is not part of what the prefix search looks for.
+        let mut e = RustEditBuffer::new();
+        e.load_history(&lines);
+        type_each(&mut e, "\"he", true);
+        assert_eq!((from_u16(e.text()).as_str(), e.cursor()), ("\"he\"", 3));
+        e.history_prev(true);
+        assert_eq!(from_u16(e.text()), "\"hello there\"");
+
+        // Down past the newest entry puts the draft back with its caret inside the quotes, so the line
+        // goes on where it stopped and the closing quote is stepped over, not typed a second time.
+        e.history_next();
+        assert_eq!((from_u16(e.text()).as_str(), e.cursor()), ("\"he\"", 3));
+        type_each(&mut e, "y\"", true);
+        assert_eq!((from_u16(e.text()).as_str(), e.cursor()), ("\"hey\"", 5));
+
+        // A closing mark the player typed themselves still counts as typed text.
+        let mut e = RustEditBuffer::new();
+        e.load_history(&lines);
+        type_each(&mut e, "\"he\"", false);
+        e.set_caret(3, false);
+        e.history_prev(true);
+        assert_eq!(from_u16(e.text()), "\"he\"");
     }
 
     #[test]

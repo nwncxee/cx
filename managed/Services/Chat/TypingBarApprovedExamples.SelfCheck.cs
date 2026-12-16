@@ -87,6 +87,25 @@ internal static class TypingBarApprovedExamples
             check.Expect(edit.Text == Earlier, $"E7 Up on a long line brings back the earlier line (it starts with the typed one, as chat.histsearch asks), got \"{edit.Text}\"");
         }
 
+        // Given Up-arrow history is switched off and an earlier line sent
+        // When the player presses Up, then Down
+        // Then the line they are typing stays as it is
+        {
+            var edit = new EditBuffer();
+            edit.LoadHistory(new[] { "sent earlier" });
+            edit.Load("typing now");
+            bool was = ChatKnobs.HistRecall.V;
+            ChatKnobs.HistRecall.V = false;
+            try
+            {
+                ChatService.ArrowKey(edit, -1);
+                bool upKept = edit.Text == "typing now";
+                ChatService.ArrowKey(edit, 1);
+                check.Expect(upKept && edit.Text == "typing now", $"E7b with chat.histrecall off, Up and Down leave the typed line alone, got \"{edit.Text}\"");
+            }
+            finally { ChatKnobs.HistRecall.V = was; }
+        }
+
         // Given the newest message sits at the bottom of a chat window
         // When the player presses Enter to chat
         // Then that message moves up above the typing bar and stays readable

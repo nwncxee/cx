@@ -16,7 +16,7 @@ internal static class ChatKnobs
     internal static readonly Knob<bool> Pairs, Markup, Counter;
     internal static readonly Knob<int> Tab;
     internal static readonly Knob<bool> DelWord, Undo, Mouse, Drafts;
-    internal static readonly Knob<bool> HistSearch, HistSave;
+    internal static readonly Knob<bool> HistRecall, HistSearch, HistSave;
     internal static readonly Knob<bool> StickyShout, StickyWhisper, StickyParty, StickyDM;
     internal static readonly Knob<uint> EmoteCol, SpeechCol, OocCol;
     internal static readonly Knob<int> Voice, VoiceGrow;
@@ -42,10 +42,13 @@ internal static class ChatKnobs
                                  help: "Let game panels and NUI windows cover the chat and receive clicks and scrolling. Overrides Draw above NUI.");
         Notify = G.Toggle("notify", "Desktop chat notifications", false,
                           help: "Shows a desktop notification when another player speaks to you while the game is in the background. Ignores combat and server messages.");
+        HistRecall = G.Toggle("histrecall", "Up-arrow history", true,
+                              help: "Pressing Up while typing brings back lines you sent earlier, and Down walks forward again. Turn this off if you hit the arrow keys by accident.").AllowServer();
         HistSave = G.Toggle("histsave", "Save chat history", true,
                             help: "Keeps your sent lines in Up-arrow history across restarts (saved in cx-chat-history.txt). Turning this off deletes the saved history.");
         HistSearch = G.Toggle("histsearch", "Prefix-search history", true, Tier.Advanced,
                               help: "Pressing Up with text already typed only recalls earlier messages starting with that text.").AllowServer();
+        HistSearch.ShowIf = static () => HistRecall.V;
 
         G.Section("Typing & editing");
         Tab = G.Dropdown("tab", "Tab key action", new[] { TabOff, TabComplete, TabChannel }, TabChannel,

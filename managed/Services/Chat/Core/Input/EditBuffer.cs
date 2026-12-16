@@ -404,6 +404,10 @@ public sealed class EditBuffer : IDisposable
         e.HistoryPrev(true); check.Expect(e.Text == "*waves*", "prefix search holds at the oldest match");
         e.HistoryNext(); check.Expect(e.Text == "*walks*", "prefix search comes back down");
         e.HistoryNext(); check.Expect(e.Text == "*wa", "prefix search returns the draft");
+        e.Clear(); TypeEach(e, "*wa", true);
+        e.HistoryPrev(true); check.Expect(e.Text == "*walks*", "prefix search leaves out the auto-closed mark after the caret");
+        e.HistoryNext(); e.Type("*", true);
+        check.Expect(e.Text == "*wa*" && e.Cursor == 4, "the draft comes back with its caret and steps over its closing mark");
 
         // the ring keeps only the newest HistoryCap lines
         var many = new string[HistoryCap + 10];
