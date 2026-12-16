@@ -106,6 +106,12 @@ internal sealed unsafe partial class VkBackend
     [DllImport("cxrs"), SuppressGCTransition] private static extern long cxrs_vk_timeline_transfer_submits(IntPtr t);
     [DllImport("cxrs"), SuppressGCTransition] private static extern long cxrs_vk_timeline_transfer_completed(IntPtr t);
     [DllImport("cxrs"), SuppressGCTransition] private static extern long cxrs_vk_timeline_shipped_join(IntPtr t);
+    [DllImport("cxrs")] private static extern IntPtr cxrs_vk_frame_hold_new();
+    [DllImport("cxrs")] private static extern void cxrs_vk_frame_hold_free(IntPtr h);
+    [DllImport("cxrs"), SuppressGCTransition] private static extern void cxrs_vk_frame_hold_open(IntPtr h, long submits);
+    [DllImport("cxrs"), SuppressGCTransition] private static extern void cxrs_vk_frame_hold_close(IntPtr h, long end);
+    [DllImport("cxrs"), SuppressGCTransition] private static extern byte cxrs_vk_frame_hold_is_open(IntPtr h);
+    [DllImport("cxrs"), SuppressGCTransition] private static extern long cxrs_vk_frame_hold_visible(IntPtr h, long completed);
     [DllImport("cxrs"), SuppressGCTransition] private static extern long cxrs_vk_timeline_next_stamp(IntPtr t);
     [DllImport("cxrs"), SuppressGCTransition] private static extern byte cxrs_vk_timeline_passed(IntPtr t, long value);
     [DllImport("cxrs"), SuppressGCTransition] private static extern long cxrs_vk_timeline_note_completed(IntPtr t, long value);

@@ -125,6 +125,7 @@ internal sealed unsafe partial class VkBackend
         {
             _held.Slot = null;
             Finish(s, list.Name, lane: false, ok: false, swap: -1, beside: false, committed: false);
+            if (_frame.RidesHeld) CloseFrameHold(-1);
             foreach (WhenDoneCall c in _held.WhenDone) _whenDone.Add((-1, c));
             _held.WhenDone.Clear();
             CarryWhenDone(list, false, false);
@@ -149,6 +150,7 @@ internal sealed unsafe partial class VkBackend
         if (track) _lastHold = default;
         long tPrev = track ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
         SubmitHeld();
+        NoteMidFrameSubmit(list);
         if (track) _lastHold.SubmitHeld = System.Diagnostics.Stopwatch.GetTimestamp() - tPrev;
         bool ran = RecordAndQueue(list, swap, beside);
         CarryWhenDone(list, ran, list.Async && _async != null);
