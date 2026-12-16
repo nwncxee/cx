@@ -189,7 +189,8 @@ internal static class UiCategory
           && KnobGroup.Find("nameplate.portraitframe") is Knob<bool> { Default: true, Tier: Tier.Advanced },
           "nameplate styling knobs bind with expected defaults and tiers");
         check.Expect(KnobGroup.Find("dialog.placed") is Knob<bool> { Tier: Tier.Hidden } && KnobGroup.Find("dialog.x") is Knob<float> { Tier: Tier.Hidden }, "the dialog rect is Hidden state");
-        check.Expect(KnobGroup.Find("quickbar.compass") is Knob<bool> { Default: true } && KnobGroup.Find("quickbar.align") is Knob<int> { Default: 1 }, "quickbar.compass shows by default; align defaults to centre");
+        check.Expect(KnobGroup.Find("quickbar.compass") is Knob<bool> { Default: true, EffectiveCategory: "Interface", EffectiveSubmenu: "Map", EffectiveTitle: "Compass" }
+          && KnobGroup.Find("quickbar.align") is Knob<int> { Default: 1 }, "quickbar.compass shows by default, as a row of the Map submenu; align defaults to centre");
         check.Expect(KnobGroup.Find("combattext.enabled") is Knob<bool> { Default: true } && KnobGroup.Find("combattext.bannersize") is Knob<float> { Default: 1.3f }, "combattext rows bind");
         var live = CommandRegistry.Global;
         foreach (string dead in new[] { "/np", "/ct", "/qbar", "/compass" }) check.Expect(!live.Knows(dead), $"{dead} is gone");
