@@ -32,7 +32,7 @@ internal static class VulkanFrame
     }
 
     /// <summary>Frames between pipeline-cache writes: each is a no-op unless a pipeline was made since the last.</summary>
-    private const int CacheSavePeriod = 600;
+    private const int CacheSavePeriod = 3600;
     /// <summary>Wall-clock threshold (ms) for logging a per-phase breakdown of a single slow <see cref="Run"/> frame
     /// outside the loading hold, and minimum interval (ms) between breakdown lines so area edges cannot flood the log.</summary>
     private const double SlowFrameLogMs = 30.0;

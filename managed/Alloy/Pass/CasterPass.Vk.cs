@@ -124,7 +124,7 @@ public sealed unsafe partial class CasterPass
     /// <summary>Cut kinds a masked stage may be bound at, as <see cref="CasterCut"/> counts them.</summary>
     private const int CutKinds = 3;
     /// <summary>Inactive frames before <c>vk sun movers</c> (64 MiB) is released until sun cascades bake again.</summary>
-    private const int SunDynIdleFrames = 60;
+    private const int SunDynIdleFrames = 600;
     /// <summary>Tier step for lazy <c>vk mover cubes</c> growth (8 pages = 12 MiB at 256px).</summary>
     private const int CubeDynTier = 8;
 

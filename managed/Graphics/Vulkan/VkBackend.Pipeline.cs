@@ -246,6 +246,7 @@ internal sealed unsafe partial class VkBackend
     internal void MergeWarmComputeCaches()
     {
         if (PipeCacheSaveInFlight) return;
+        if (PipeCacheSaveInFlight) return;
         var list = new List<VkPipelineCache>();
         while (_warmCaches.TryTake(out VkPipelineCache c)) list.Add(c);
         if (list.Count == 0) return;
@@ -275,7 +276,8 @@ internal sealed unsafe partial class VkBackend
             Specialize(&spec);
             var ci = new VkComputePipelineCreateInfo { stage = Stage(cs, &spec.Info), layout = _pipeLayout };
             _pipeCacheDirty = true;
-            if (_vkd.vkCreateComputePipelines(_pipeCache, 1, &ci, &pipe) != VkResult.Success)
+            VkPipelineCache useCache = PipeCacheSaveInFlight ? VkPipelineCache.Null : _pipeCache;
+            if (_vkd.vkCreateComputePipelines(useCache, 1, &ci, &pipe) != VkResult.Success)
                 return Refused<PipelineId>($"{what}: vkCreateComputePipelines refused");
             Tallied(since, false, what);
             Name(VkObjectType.Pipeline, pipe.Handle, what);
@@ -528,7 +530,7 @@ internal sealed unsafe partial class VkBackend
         if ((own & (Part.Fragment | Part.Output)) == 0) gci.pMultisampleState = null;
         if ((own & Part.Output) == 0) gci.pColorBlendState = null;
         VkPipeline pipe;
-        VkPipelineCache useCache = onWorker ? cache : _pipeCache;
+        VkPipelineCache useCache = onWorker ? cache : (PipeCacheSaveInFlight ? VkPipelineCache.Null : _pipeCache);
         if (_vkd.vkCreateGraphicsPipelines(useCache, 1, &gci, &pipe) == VkResult.Success) return pipe;
         string why = $"{what}: vkCreateGraphicsPipelines refused ({(libs == null ? parts.ToString() : parts == Part.Whole ? "the optimised link" : "the link")})";
         if (onWorker || (libs != null && parts == Part.Whole)) { error = why; return default; }

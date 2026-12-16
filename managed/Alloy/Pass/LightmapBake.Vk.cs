@@ -16,10 +16,9 @@ internal static unsafe partial class LightmapBake
     /// Halved to 8 for non-hold incremental bakes, under <see cref="VramLadder.HalfScratch"/>, or on tight VRAM budgets.</summary>
     private const int VkCubes = 16;
     private const int VkCubesHalf = 8;
-    /// <summary>Minimum device-local VRAM budget (MiB) and maximum usage percentage allowed to allocate the full-width
-    /// 4096-column hold scratch; below this budget or above this usage, even hold bakes use half-width scratch.</summary>
-    private const long FullScratchBudgetMib = 10 * 1024;
-    private const long HalfScratchUsagePct = 65;
+    /// <summary>Minimum free device-local VRAM headroom (MiB) required to allocate the full-width 4096-column hold
+    /// scratch; below this headroom (or under <see cref="VramLadder.HalfScratch"/>), hold bakes use half-width scratch.</summary>
+    private const long FullScratchHeadroomMib = 900;
 
     private static bool UseHalfScratch(VkBackend? vk)
     {
@@ -27,7 +26,7 @@ internal static unsafe partial class LightmapBake
         if (vk != null)
         {
             vk.DeviceLocalBytes(out long usage, out long budget, out _, out _);
-            if (budget > 0 && ((budget >> 20) < FullScratchBudgetMib || usage * 100 > budget * HalfScratchUsagePct))
+            if (budget > 0 && ((budget - usage) >> 20) < FullScratchHeadroomMib)
                 return true;
         }
         return false;
@@ -38,8 +37,8 @@ internal static unsafe partial class LightmapBake
     private const int HoldEncodeBands = PageSize / EncodeRows;
 
     /// <summary>Frames outside load-hold with no bake, pending queue, or readback before scratch, bake cubes, and
-    /// readback memory are released (~1 s at 60 fps).</summary>
-    private const int ScratchIdleFrames = 60;
+    /// readback memory are released (~8-15 s of true idle so streaming props never thrash allocations).</summary>
+    private const int ScratchIdleFrames = 900;
 
     /// <summary>Columns the half scratch holds: half the page and the gutters of the largest rect's cell, so every
     /// rect fits one band. Columns, not rows: a device pads an image's height to its tiles, its row pitch far less.</summary>

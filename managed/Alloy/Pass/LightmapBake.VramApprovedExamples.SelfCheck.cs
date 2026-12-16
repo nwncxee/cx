@@ -35,7 +35,7 @@ internal static unsafe partial class LightmapBake
     private static bool CanFullScratch(VkBackend vk)
     {
         vk.DeviceLocalBytes(out long usage, out long budget, out _, out _);
-        return budget <= 0 || ((budget >> 20) >= FullScratchBudgetMib && usage * 100 <= budget * HalfScratchUsagePct);
+        return budget <= 0 || ((budget - usage) >> 20) >= FullScratchHeadroomMib;
     }
 
     /// <summary>Run one example on a fresh bake state on <paramref name="vk"/> and a freshly armed ladder; put back
