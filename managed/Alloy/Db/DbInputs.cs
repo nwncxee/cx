@@ -178,18 +178,20 @@ internal static partial class DbInputs
             return tlp < 0 || !SceneDb.Parts.LiveAt(tlp) || !HasAnimatedLight(tlp) && DbAnim.Settled(SceneDb.PartObj[tlp]);
         }
         DbId obj = SceneDb.LitObj[lit];
-        if (SceneDb.Objects.Valid(obj) && CarriedByCreature(obj)) return false;
+        if (SceneDb.Objects.Valid(obj) && CarriedByDynamicOwner(obj)) return false;
         int lp = SceneDb.LitPart[lit];
         if (lp >= 0 && SceneDb.Parts.LiveAt(lp))
         {
             if (HasAnimatedLight(lp)) return false;
             obj = SceneDb.PartObj[lp];
+            if (SceneDb.Objects.Valid(obj) && CarriedByDynamicOwner(obj)) return false;
         }
         if (SceneDb.Objects.Valid(obj) && !DbAnim.Settled(obj))
         {
             if (SceneDb.ObjScene[obj.Index].Value == FrameInputs.LightScene
                 && SceneDb.ObjVisible[obj.Index]
                 && !SceneDb.LitAmbientOnly[lit]
+                && SceneDb.LitRange[lit] > 0f
                 && SceneDb.LitRange[lit] < EngineLayout.DirectionalRange)
                 LightmapBake.NoteUnsettled();
             return false;
@@ -302,38 +304,52 @@ internal static partial class DbInputs
     private static bool HasMultiKeyLightTrack(ControllerTrack[] tracks)
     {
         foreach (ControllerTrack c in tracks)
-            if (c.Times.Length > 1 && (c.Type == CtlColor || c.Type == CtlRadius || c.Type == CtlMultiplier))
+            if (c.Times.Length > 1
+                && (c.Type == CtlColor || c.Type == CtlRadius || c.Type == CtlMultiplier
+                    || c.Type == Ctl.Position || c.Type == Ctl.Orientation || c.Type == Ctl.Scale))
                 return true;
         return false;
     }
 
-    /// <summary>The bake's static verdict for an object light: any
-    /// light present at the close that is not carried by a creature (directly or via attachment) and that no
-    /// multi-key track drives, once its object's runs have settled -- a placeable's lamp included, Static flag or not.</summary>
+    /// <summary>The bake's static verdict for an object light: any light present at the close that is not carried by
+    /// a creature, VFX (<see cref="HitTest.ClassEffect"/>), or door (<see cref="HitTest.ClassDoor"/>) and that no
+    /// multi-key light or transform track drives, once its object's runs have settled -- a placeable's lamp included,
+    /// Static flag or not.</summary>
     private static bool ObjLitStatic(int p)
     {
         DbId o = SceneDb.PartObj[p];
-        if (!SceneDb.Objects.Valid(o) || CarriedByCreature(o) || HasAnimatedLight(p)) return false;
+        if (!SceneDb.Objects.Valid(o) || CarriedByDynamicOwner(o) || HasAnimatedLight(p)) return false;
         if (!DbAnim.Settled(o))
         {
-            if (SceneDb.ObjScene[o.Index].Value == FrameInputs.LightScene
+            NodeDef? nd = NodeOf(p);
+            if (nd != null
+                && SceneDb.ObjScene[o.Index].Value == FrameInputs.LightScene
                 && SceneDb.ObjVisible[o.Index]
-                && NodeOf(p)?.Light is not { AmbientOnly: true })
-                LightmapBake.NoteUnsettled();
+                && nd.Light is not { AmbientOnly: true })
+            {
+                float r = DbAnim.LitRadius1(p, Rest1(nd, CtlRadius, 1f));
+                if (r > 0f && r < EngineLayout.DirectionalRange)
+                    LightmapBake.NoteUnsettled();
+            }
             return false;
         }
         return true;
     }
 
-    /// <summary>True when <paramref name="o"/> or any attachment ancestor up to <see cref="MaxAttachHops"/> hops is a creature.</summary>
-    private static bool CarriedByCreature(DbId o)
+    /// <summary>True when <paramref name="o"/> or any attachment ancestor up to <see cref="MaxAttachHops"/> hops is a
+    /// creature, spell/duration VFX (<see cref="HitTest.ClassEffect"/>), or door (<see cref="HitTest.ClassDoor"/>):
+    /// none of those are permanent architectural light sources, so admitting them into the static lightmap set causes
+    /// mid-play <c>DRIFTED</c> re-keys when they despawn, toggle, or walk out of perception range.</summary>
+    private static bool CarriedByDynamicOwner(DbId o)
     {
+        const byte DynamicClasses = HitTest.ClassEffect | HitTest.ClassCharacter | HitTest.ClassDoor;
         DbId cur = o;
         for (int hop = 0; hop <= MaxAttachHops && SceneDb.Objects.Valid(cur); hop++)
         {
             int i = cur.Index;
             if ((SceneDb.ObjFlags[i] & ObjFlag.Creature) != 0
-                || (SceneDb.ObjSeamFlags[i] & (uint)SeamFlag.Character) != 0)
+                || (SceneDb.ObjSeamFlags[i] & (uint)SeamFlag.Character) != 0
+                || ((SceneDb.ObjModel[i]?.Classification ?? SceneDb.HitObjClass[i]) & DynamicClasses) != 0)
                 return true;
             DbId next = SceneDb.ObjAttachTo[i];
             if (next.IsNull || next.Value == cur.Value) break;

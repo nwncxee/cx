@@ -500,10 +500,12 @@ internal static unsafe partial class LightmapBake
     private static int _areaCalmFrom;
 
     /// <summary>Everything <see cref="AreaWrite"/> would refuse a plan for, as a silent predicate: the frame
-    /// driver asks it every frame, so a refusal here must not log.</summary>
+    /// driver asks it every frame, so a refusal here must not log. An adopted plan whose static set drifted on load
+    /// is allowed to overwrite the stale disk cache once all re-keyed rects have finished baking and the area has
+    /// been calm for <see cref="AreaCalmFrames"/>.</summary>
     private static bool AreaWriteReady
         => _areaKey != 0 && !_areaWritten && Enabled && SetHash != 0 && _closed && !_edgePending
-        && (!_areaAdopted || _areaSetOk) && _rectN > 0 && _pending == 0 && _toPack.Count == 0 && _bakePage < 0
+        && (!_areaAdopted || _areaSetOk || _areaDrift > 0) && _rectN > 0 && _pending == 0 && _toPack.Count == 0 && _bakePage < 0
         && _refused + _pastCap == 0 && _bakeSkips == 0 && MeshChart.InFlight == 0;
 
     /// <summary>Once a frame: drive the page readbacks a pending plan is waiting on, or -- for a visit no hold
@@ -634,10 +636,10 @@ internal static unsafe partial class LightmapBake
         if (_areaKey == 0 || _areaWritten || !Enabled || SetHash == 0) return;
         string? no = !complete ? "the hold released before the bake was in"
                    : !_closed ? "the static set never closed on a walk"
-                   : _areaAdopted && !_areaSetOk ? "the adopted set drifted, so the area is still re-keying"
+                   : _areaAdopted && !_areaSetOk && _areaDrift == 0 ? "the adopted set has not been confirmed yet"
                    : _rectN == 0 ? "the area placed no rect"
                    : _refused + _pastCap > 0 ? $"{_refused + _pastCap} rect(s) were refused or past the page cap"
-                   : _pending > 0 || _toPack.Count > 0 ? "rects are still pending"
+                   : _pending > 0 || _toPack.Count > 0 || _bakePage >= 0 ? (_areaAdopted && !_areaSetOk ? "the adopted set drifted, so the area is still re-keying" : "rects are still pending")
                    : _bakeSkips > 0 ? $"{_bakeSkips} bake step(s) were skipped" : null;
         if (no != null) { _log?.Info($"LightmapBake: the area bake cache for {_areaKey:x16} is NOT written -- {no}"); return; }
         ExportPacker(out byte[] pageClass, out int[] shelfX, out int[] shelfY, out int[] shelfH, out int packPage, out int finePage);

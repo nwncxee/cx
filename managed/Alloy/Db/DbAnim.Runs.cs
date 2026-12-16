@@ -19,7 +19,12 @@ public static unsafe partial class DbAnim
     public static bool Settled(DbId obj)
     {
         if (!SceneDb.Objects.Valid(obj)) return true;
-        int i = obj.Index, n = _runN[i];
+        return SettledIndex(obj.Index);
+    }
+
+    private static bool SettledIndex(int i)
+    {
+        int n = _runN[i];
         for (int k = 0; k < n; k++)
         {
             int s = Slot(i, k);

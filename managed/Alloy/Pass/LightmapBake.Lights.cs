@@ -54,6 +54,11 @@ internal static unsafe partial class LightmapBake
     internal static int CensusStatic, CensusDynamic;
     /// <summary>Static lights this walk refused because their gob is still blending: the close waits on it.</summary>
     internal static int CensusUnsettled;
+    /// <summary>True while the area's static light set is still waiting to close (under a loading hold or after
+    /// <c>LoadArea</c> returned): <see cref="DbAnim"/> uses this to finish blending light-bearing objects immediately
+    /// instead of holding them off-view or rate-throttled across multiple walks.</summary>
+    internal static bool SettlingClose => Hold || (!_closed && _loadArmed && _clsArea != IntPtr.Zero);
+
     /// <summary>Record one otherwise-static light refused because its object's animation runs have not yet settled,
     /// so <see cref="EndWalk"/> waits for the blend before closing the static set.</summary>
     internal static void NoteUnsettled() { if (_drift.InWalk && !_closed) CensusUnsettled++; }
@@ -213,6 +218,7 @@ internal static unsafe partial class LightmapBake
         // light stays dynamic until the arena ranges are charted, which is what keeps the tiles lit
         // meanwhile. Self-retiring: the first chart offered ends it.
         if (!Produces) { CensusDynamic++; return false; }
+        if (_drift.EverGone.Contains(id)) { CensusDynamic++; return false; }
         if (_closed)
         {
             // Only a light near its own entry was baked.
