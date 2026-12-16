@@ -100,6 +100,7 @@ public sealed unsafe class TilesetGuardService : IExtenderService
             CanOpenModManager = WorkshopKnobs.Enabled.Boot,
             Culprits = culprits,
         });
+        if (_s.ModalWin != null) UiHost.BringToFront(_s.ModalWin);
     }
 
     private static string ResolveWinningSetKeyTable(string tileset)

@@ -347,6 +347,70 @@ internal static class UiInputGuardsSelfCheck
                 $"grabbing BelowNui window receives motion and release under AboveNui: press={press} drag={dragUnderAbove} rel={relUnderAbove} after={hoverAfter} below={belowMotion}/{belowRelease} above={aboveMotion}/{aboveRelease}");
         });
 
+        // Given a BelowNui typing window (WantsKeyboard) with a Popup open above it
+        // When the player presses Esc twice at the pump
+        // Then the first Esc closes the Popup while keeping typing, and the second Esc exits typing at the pump (swallowed ahead of CExoInput::AddEvent)
+        UiHost.Alone(() =>
+        {
+            bool popupOpen = true, typing = true;
+            Window typingWin = new(0, 0, 200, 100)
+            {
+                WantsKeyboard = true,
+                OnKey = (k, _) => { if (k == Esc && typing) { typing = false; return true; } return false; },
+            };
+            typingWin.OnKey = (k, _) => { if (k == Esc && typing) { typing = false; typingWin.WantsKeyboard = false; return true; } return false; };
+            _ = new Window(50, 50, 100, 100)
+            {
+                Layer = UiLayer.Popup,
+                OnEscape = () => { if (!popupOpen) return false; popupOpen = false; return true; },
+            };
+            var bare = new UiInputService.EscUnder(false, false, IntPtr.Zero);
+            bool p1 = UiInputService.PumpKeyDown(Esc, 0, bare);
+            bool afterP1 = !popupOpen && typing && typingWin.WantsKeyboard;
+            bool p2 = UiInputService.PumpKeyDown(Esc, 0, bare);
+            bool afterP2 = !typing && !typingWin.WantsKeyboard;
+            bool p3 = UiInputService.PumpKeyDown(Esc, 0, bare);
+            check.Expect(p1 && afterP1 && p2 && afterP2 && !p3,
+                $"Popup closes before BelowNui keyboard owner and typing Esc swallows at the pump: p={p1}/{p2}/{p3} afterP1={afterP1} afterP2={afterP2}");
+        });
+
+        // Given an active engine targeting cursor while a generic closable CX window is open
+        // When the player presses Esc with no CX keyboard owner vs with a CX keyboard owner
+        // Then targeting takes Esc first when idle, while a typing window still handles Esc first
+        UiHost.Alone(() =>
+        {
+            int closes = 0;
+            Window w = new(0, 0, 200, 200) { OnEscape = () => { closes++; return true; } };
+            var targeting = new UiInputService.EscUnder(false, false, IntPtr.Zero, Targeting: true);
+            bool pumpIdle = UiInputService.PumpKeyDown(Esc, 0, targeting);
+            bool routeIdle = UiInputService.RouteKeyDown(Esc, 0, false, targeting);
+            w.WantsKeyboard = true;
+            bool pumpTyping = UiInputService.PumpKeyDown(Esc, 0, targeting);
+            check.Expect(!pumpIdle && !routeIdle && pumpTyping && closes == 1,
+                $"targeting yields Esc to engine for idle closable windows, while keyboard owner keeps Esc: idle={pumpIdle}/{routeIdle} typing={pumpTyping} closes={closes}");
+        });
+
+        // Given KnobPanel open while its surface is hidden (e.g. GameGate.InGame/AtMainMenu/OptionsOpen all false)
+        // When the player presses Esc
+        // Then the hidden KnobPanel does not swallow Esc or close behind the scenes
+        {
+            bool inGame = GameGate.InGame, atMenu = GameGate.AtMainMenu, opts = GameGate.OptionsOpen;
+            try
+            {
+                GameGate.InGame = false; GameGate.AtMainMenu = false; GameGate.OptionsOpen = false;
+                UiHost.Alone(() =>
+                {
+                    var p = new KnobPanel();
+                    p.OpenAt(1280f, 720f, 16f, null, null);
+                    Window w = KnobPanelService.NewWindow(p);
+                    KnobPanelService.Sync(p, w);
+                    bool pump = UiInputService.PumpKeyDown(Esc, 0, new UiInputService.EscUnder(false, false, IntPtr.Zero));
+                    check.Expect(!pump && p.Open, $"hidden KnobPanel does not swallow Esc: pump={pump} open={p.Open}");
+                });
+            }
+            finally { GameGate.InGame = inGame; GameGate.AtMainMenu = atMenu; GameGate.OptionsOpen = opts; }
+        }
+
         if (check.Ok) log.Info("UiInput.Guards.SelfCheck: passed");
     }
 }

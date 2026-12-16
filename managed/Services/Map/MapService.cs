@@ -344,6 +344,7 @@ public sealed unsafe class MapService : IExtenderService
         {
             Focusable = false,
             CapturesPointer = true,
+            RaiseOnPress = true,
             DropUnderGui = Native.ModalPanelUp,
             RaiseAboveNui = static () => MapKnobs.AboveNui.V,
             DrawContent = DrawFullMap,

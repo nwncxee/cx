@@ -239,6 +239,7 @@ public sealed unsafe partial class RadialService : IExtenderService
         _menu.DragEnabled = !RadialKnobs.Lock.V; _menu.DwellMs = RadialKnobs.Dwell.V; _menu.Drill = RadialKnobs.Mode.V == RadialKnobs.ModeDrill;
         _menu.OpenAt(items, x, y, atlas, vpW, vpH);
         _window.SuppressChords = true;
+        UiHost.BringToFront(_window);
         return true;
     }
 

@@ -253,19 +253,32 @@ pub const fn cursor_for(id: i32, over_ui: bool, target_mode: bool, held: i32) ->
     }
 }
 
-/// Escape precedence: engine keeps Esc when a stock modal, cutscene, or engine-owned keyboard mode is active.
+/// Escape precedence: engine keeps Esc when a stock modal, cutscene, or (with no CX keyboard owner)
+/// engine-owned keyboard mode or active targeting cursor is up.
 #[inline]
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
     ensures
-        r == (stock_modal || cutscene || (!any_keyboard_owner && engine_keyboard)),
+        r == (stock_modal || cutscene || (!any_keyboard_owner && (engine_keyboard || targeting))),
 ))]
 pub const fn stock_first(
     stock_modal: bool,
     cutscene: bool,
     any_keyboard_owner: bool,
     engine_keyboard: bool,
+    targeting: bool,
 ) -> bool {
-    stock_modal || cutscene || (!any_keyboard_owner && engine_keyboard)
+    stock_modal || cutscene || (!any_keyboard_owner && (engine_keyboard || targeting))
+}
+
+/// Whether a window in `band` sits on the CX-above-NUI side of the ADR-0064 Escape stack
+/// (`AboveNui` and `Popup` answer Escape before server NUI windows).
+#[inline]
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
+    ensures
+        r == (band >= LAYER_ABOVE_NUI),
+))]
+pub const fn esc_band_above_nui(band: u8) -> bool {
+    band >= LAYER_ABOVE_NUI
 }
 
 /// Full environmental chord gate (`UiInputService.ChordGateClear`).
@@ -558,6 +571,17 @@ mod tests {
         assert_eq!(cursor_for(7, true, false, NO_CURSOR), UI_CURSOR_ID);
         assert_eq!(cursor_for(7, true, true, NO_CURSOR), 7);
         assert_eq!(cursor_for(7, true, false, 42), 42);
+
+        assert!(stock_first(true, false, false, false, false));
+        assert!(stock_first(false, true, false, false, false));
+        assert!(stock_first(false, false, false, true, false));
+        assert!(stock_first(false, false, false, false, true));
+        assert!(!stock_first(false, false, true, true, true));
+        assert!(!stock_first(false, false, false, false, false));
+        assert!(!esc_band_above_nui(LAYER_UNDER_GUI));
+        assert!(!esc_band_above_nui(LAYER_BELOW_NUI));
+        assert!(esc_band_above_nui(LAYER_ABOVE_NUI));
+        assert!(esc_band_above_nui(LAYER_POPUP));
     }
 
     #[test]

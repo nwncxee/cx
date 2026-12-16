@@ -194,6 +194,27 @@ internal static class EscOrderApprovedExamples
               $"E39 Esc closes the chest as its X does and keeps the inventory: shown={shown} taken={taken} open={inv.Inv.Open} acts=[{inv.Seen}]");
         });
 
+        // Given a chest open in the CX inventory's loot pane and inventory.esccontainerfirst off
+        // When the player presses Esc
+        // Then one Esc closes the inventory (and its container) at once and the game menu does not open
+        {
+            bool was = InventoryKnobs.EscClosesContainerFirst.V;
+            InventoryKnobs.EscClosesContainerFirst.SetTransient(false);
+            try
+            {
+                UiHost.Alone(() =>
+                {
+                    var inv = new Inventory(open: true);
+                    inv.Inv.Loot.Reset(Chest, Stopwatch.GetTimestamp());
+                    bool shown = inv.Inv.LootShown;
+                    bool taken = Press();
+                    check.Expect(shown && taken && !inv.Inv.Open && inv.Acts.Count == 1 && inv.Acts[0].Kind == InvActKind.Close,
+                      $"Esc with esccontainerfirst off closes inventory and container together: shown={shown} taken={taken} open={inv.Inv.Open} acts=[{inv.Seen}]");
+                });
+            }
+            finally { InventoryKnobs.EscClosesContainerFirst.SetTransient(was); }
+        }
+
         // Given the chat window's gear panel open, no field being edited
         // When the player presses Esc
         // Then the gear panel closes, the chat window stays open and the game menu does not open
@@ -273,6 +294,85 @@ internal static class EscOrderApprovedExamples
             check.Expect(!taken && inv.Inv.Open && inv.Acts.Count == 0,
               $"E43 in a cutscene Esc reaches the engine, which skips the cutscene, and the CX window leaves it be: taken={taken} open={inv.Inv.Open} acts=[{inv.Seen}]");
         });
+
+        // Given any closable CX window declaring Window.OnEscape alongside Inventory, with RaiseOnPress raising the clicked one
+        // When the player clicks the lower window and presses Esc repeatedly
+        // Then Esc closes the raised window first, then the other window, and only then reaches the engine
+        UiHost.Alone(() =>
+        {
+            var inv = new Inventory(open: true);
+            bool bookOpen = true;
+            _ = new Window(600, 100, 300, 300)
+            {
+                Focusable = false,
+                CapturesPointer = true,
+                RaiseOnPress = true,
+                OnMouseButton = (down, _, x, y) => bookOpen && x >= 600 && x < 900 && y >= 100 && y < 400,
+                OnEscape = () => { if (!bookOpen) return false; bookOpen = false; return true; },
+            };
+            // Click inventory (registered earlier, lower Z) -> RaiseOnPress lifts it above the book window
+            var bare = new UiInputService.PointerUnder(Nui: false, Gui: false, MenuOurs: false);
+            var click = UiInputService.RoutePress(UiInputService.SdlButtonLeft, (int)(inv.Inv.X + 20), (int)(inv.Inv.Y + 40), bare);
+            bool p1 = Press(), invClosedFirst = !inv.Inv.Open && bookOpen;
+            bool p2 = Press(), bookClosedSecond = !bookOpen;
+            bool p3 = Press();
+            check.Expect(click == UiInputService.PointerOutcome.Taken && p1 && invClosedFirst && p2 && bookClosedSecond && !p3,
+              $"RaiseOnPress + generic OnEscape closes the raised window first, then the remaining closable window, then reaches the engine: click={click} presses={p1}/{p2}/{p3} invClosedFirst={invClosedFirst} bookClosedSecond={bookClosedSecond}");
+        });
+
+        // Given a chest open in the CX inventory's loot pane with a closable server NUI window overlapping ONLY the loot pane
+        // When the player presses Esc three times
+        // Then the NUI window closes first, then the chest closes, then the inventory closes, then Esc reaches the engine
+        {
+            using var nk = new NuiScratch();
+            UiHost.Alone(() =>
+            {
+                var inv = new Inventory(open: true);
+                inv.Inv.Loot.Reset(Chest, Stopwatch.GetTimestamp());
+                var lr = inv.Inv.LootRect();
+                IntPtr ctx = NuiContext(nk);
+                IntPtr overLoot = NuiWindow(nk, ctx, Json + "loot_tip", Closable, lr.X + 10f, lr.Y + 10f, 120f, 120f);
+                bool p1 = Press(ctx);
+                bool nuiClosed = Closed(overLoot) && inv.Inv.LootShown && inv.Inv.Open && inv.Acts.Count == 0;
+                bool p2 = Press(ctx);
+                bool lootAct = inv.Acts.Count == 1 && inv.Acts[0] == new InvAction(InvActKind.CloseLoot, Other: Chest) && inv.Inv.Open;
+                inv.Inv.Loot.Reset(InventoryModel.Invalid, 0);
+                bool p3 = Press(ctx);
+                bool invClosed = !inv.Inv.Open && inv.Acts.Count == 2 && inv.Acts[1].Kind == InvActKind.Close;
+                bool p4 = Press(ctx);
+                check.Expect(p1 && nuiClosed && p2 && lootAct && p3 && invClosed && !p4,
+                  $"Esc closes NUI over the chest pane, then the chest, then the inventory, then reaches the engine: presses={p1}/{p2}/{p3}/{p4} nuiClosed={nuiClosed} lootAct={lootAct} invClosed={invClosed} acts=[{inv.Seen}]");
+            });
+        }
+
+        // Given a Popup window (without EscArea) open over a BelowNui Inventory and an overlapping server NUI window
+        // When the player presses Esc four times
+        // Then the Popup closes first (leaving NUI open), then NUI, then Inventory, then Esc reaches the engine
+        {
+            using var nk = new NuiScratch();
+            UiHost.Alone(() =>
+            {
+                var inv = new Inventory(open: true);
+                bool popupOpen = true;
+                _ = new Window(120, 120, 100, 100)
+                {
+                    Layer = UiLayer.Popup,
+                    Focusable = false,
+                    OnEscape = () => { if (!popupOpen) return false; popupOpen = false; return true; },
+                };
+                IntPtr ctx = NuiContext(nk);
+                IntPtr over = NuiWindow(nk, ctx, Json + "quest", Closable, 150, 150, 200, 150);
+                bool p1 = Press(ctx);
+                bool popupClosed = !popupOpen && Flags(over) == Closable && inv.Inv.Open;
+                bool p2 = Press(ctx);
+                bool nuiClosed = Closed(over) && inv.Inv.Open;
+                bool p3 = Press(ctx);
+                bool invClosed = !inv.Inv.Open;
+                bool p4 = Press(ctx);
+                check.Expect(p1 && popupClosed && p2 && nuiClosed && p3 && invClosed && !p4,
+                  $"ADR-0064 Esc band order closes Popup before NUI even without EscArea, then NUI, then BelowNui Inventory: presses={p1}/{p2}/{p3}/{p4} popupClosed={popupClosed} nuiClosed={nuiClosed} invClosed={invClosed}");
+            });
+        }
 
         if (check.Ok) log.Info("EscOrderApprovedExamples.SelfCheck: passed");
     }

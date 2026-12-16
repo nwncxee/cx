@@ -144,14 +144,22 @@ public sealed class Window
     /// first for every press and wheel notch, ahead of NUI too, as the radial cascade's click-away needs.</summary>
     public bool CapturesPointer;
 
+    /// <summary>When true, a consumed mouse-down press automatically raises this window to the top of its band via
+    /// <see cref="UiHost.BringToFront"/>, keeping draw, click, and Escape close order aligned even while
+    /// <see cref="Focusable"/> is false. Leave false on persistent background HUD widgets (chat, quickbar, minimap).</summary>
+    public bool RaiseOnPress;
+
     /// <summary>Content input slots. The framework's raw-input layer routes captured events here in z-order; each
     /// returns true when it consumed the event, which stops routing, and null means the window ignores that channel.
     /// Cold (input thread), so allocation is fine. <see cref="OnKey"/> takes the SDL keycode + raw modifier state;
-    /// <see cref="OnText"/> takes the SDL_TEXTINPUT payload pointer (finished UTF-8) for the keyboard owner.</summary>
+    /// <see cref="OnEscape"/> is the generic Escape-close hook (checked ahead of <see cref="OnKey"/> on Escape so any
+    /// closable window can dismiss itself without implementing full key routing); <see cref="OnText"/> takes the
+    /// SDL_TEXTINPUT payload pointer (finished UTF-8) for the keyboard owner.</summary>
     public Func<bool, int, int, int, bool>? OnMouseButton;   // (down, button, x, y) -> consumed
     public Func<int, int, bool>? OnMouseMotion;              // (x, y) -> consumed
     public Func<int, bool>? OnMouseWheel;                    // (dy) -> consumed
     public Func<uint, int, bool>? OnKey;                     // (sdlKey, sdlMods) -> consumed
+    public Func<bool>? OnEscape;                             // () -> consumed/closed
     public Action<IntPtr>? OnText;                           // SDL_TEXTINPUT payload
     /// <summary>Called when the game window loses OS focus, minimizes, or hides so typing/edit surfaces close cleanly.</summary>
     public Action? OnFocusLost;
@@ -165,6 +173,10 @@ public sealed class Window
     /// <summary>The screen rect an Esc would close in this window, or null while Esc closes nothing here. A server NUI
     /// window drawn over that rect from above is closed by Esc first. Null for a window Esc does not close.</summary>
     public Func<(float X, float Y, float W, float H)?>? EscArea;
+
+    /// <summary>An optional companion rect closed by Esc before the primary panel (e.g. the inventory's attached
+    /// chest/container loot pane), checked ahead of <see cref="EscArea"/> for overlapping server NUI windows.</summary>
+    public Func<(float X, float Y, float W, float H)?>? EscAreaSecondary;
 
     /// <summary>Content-supplied cursor regions (absolute px). Mutated cold when content relayouts, read hot
     /// during cursor pick. Built-in grip/drag zones are derived from the rect, not stored here.</summary>

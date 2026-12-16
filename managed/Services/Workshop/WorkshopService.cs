@@ -587,6 +587,7 @@ public sealed unsafe partial class WorkshopService : IExtenderService
             Layer = UiLayer.AboveNui,
             Focusable = false,
             CapturesPointer = true,
+            RaiseOnPress = true,
             AboveScreenFade = true,
             DrawContent = Draw,
             OnMouseButton = (down, button, x, y) => OnMouseButton(w, down, button, x, y),

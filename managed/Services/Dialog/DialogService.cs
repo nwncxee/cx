@@ -32,6 +32,7 @@ public sealed unsafe partial class DialogService : IExtenderService
         Focusable = false,
         AllowsActionCamera = true,
         CapturesPointer = true,
+        RaiseOnPress = true,
         AboveScreenFade = true,
         RaiseAboveNui = static () => DialogKnobs.AboveNui.V,
         DrawContent = Draw,
@@ -234,7 +235,11 @@ public sealed unsafe partial class DialogService : IExtenderService
                 opening = !_visible;
                 _open = true;
                 _visible = true;
-                if (_window != null) _window.SuppressChords = true;   // withhold chords immediately (no first-key leak)
+                if (_window != null)
+                {
+                    _window.SuppressChords = true;   // withhold chords immediately (no first-key leak)
+                    if (opening) UiHost.BringToFront(_window);
+                }
                 _winAlphaTarget = 1f;
                 _contentAlphaTarget = 1f;
                 if (opening) _openGen++;                         // closed -> open: Draw restarts the window fade + stretch
@@ -872,6 +877,7 @@ public sealed unsafe partial class DialogService : IExtenderService
             _grab = Grab.None;
             _resize.Axis = ResizeAxis.None;
             _resize.PressedReply = -1;
+            if (_window != null) _window.SuppressChords = false;
         }
         if (wasVisible) UiSound.PlayClose();
     }
@@ -895,6 +901,7 @@ public sealed unsafe partial class DialogService : IExtenderService
             _built.NeedsRebuild = false;
             _windowAlpha = 0f; _winAlphaTarget = 0f; _contentAlpha = 1f; _contentAlphaTarget = 1f;
             _bodyH = 0f; _animPrimed = false;
+            if (_window != null) _window.SuppressChords = false;
         }
     }
 

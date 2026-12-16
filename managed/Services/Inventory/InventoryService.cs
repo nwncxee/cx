@@ -113,6 +113,7 @@ public sealed unsafe partial class InventoryService : IExtenderService
     {
         Focusable = false,
         CapturesPointer = true,
+        RaiseOnPress = true,
         DropUnderGui = Native.ModalPanelUp,
         RaiseAboveNui = static () => InventoryKnobs.AboveNui.V,
         DrawContent = Draw,
@@ -124,6 +125,7 @@ public sealed unsafe partial class InventoryService : IExtenderService
         OnText = p => { inv.Type(Marshal.PtrToStringUTF8(p) ?? ""); SyncKeyboard(); },
         HitTestOverride = (px, py) => inv.Contains(px, py) && !Native.ModalPanelUp(),
         EscArea = () => inv.Open ? (inv.X, inv.Y, inv.W, inv.H) : null,
+        EscAreaSecondary = () => inv.LootShown ? inv.LootRect() : null,
     };
 
     /// <summary>Knob hooks: a size / pages / search change re-lays out on the next frame.</summary>
@@ -194,6 +196,7 @@ public sealed unsafe partial class InventoryService : IExtenderService
         else if (!InventoryKnobs.Placement.IsPlaced) { _inv.X = -1f; _inv.Y = -1f; }
         else { _inv.X = InventoryKnobs.Placement.X.V; _inv.Y = InventoryKnobs.Placement.Y.V; }
         _inv.Show(_inv.Page);
+        if (_window != null) UiHost.BringToFront(_window);
         UiSound.PlayOpen();
         InventoryNative.Adopt();
         InventoryNative.RefreshLabels(_inv.Model, force: true);
@@ -463,7 +466,11 @@ public sealed unsafe partial class InventoryService : IExtenderService
         InventoryNative.Fill(_inv.Model);
         bool lootWas = _inv.LootShown;
         InventoryNative.FillLoot(_inv.Loot, panel, now, Ticks(QuietSec));
-        if (lootWas != _inv.LootShown) Layout(vw, vh);
+        if (lootWas != _inv.LootShown)
+        {
+            Layout(vw, vh);
+            if (_inv.LootShown && _window != null) UiHost.BringToFront(_window);
+        }
         int equipSeq = InventoryNative.EquipSeq;
         if (_inv.Model.Awaiting < 0 && equipSeq != _scale.EquipSeq)
         {

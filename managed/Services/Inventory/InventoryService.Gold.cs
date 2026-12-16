@@ -32,6 +32,7 @@ public sealed unsafe partial class InventoryService
     {
         Focusable = false,
         CapturesPointer = true,
+        RaiseOnPress = true,
         RaiseAboveNui = static () => InventoryKnobs.AboveNui.V,
         DrawContent = DrawGold,
         OnMouseButton = GoldMouseButton,
@@ -39,6 +40,7 @@ public sealed unsafe partial class InventoryService
         OnMouseWheel = dy => _gold.Open && _gold.MouseWheel(dy),
         OnKey = GoldKey,
         HitTestOverride = (px, py) => _gold.Contains(px, py),
+        EscArea = () => _gold.Open ? (_gold.X, _gold.Y, _gold.W, _gold.H) : null,
     };
 
     /// <summary>The gold window withholds chords (and wins presses ahead of the engine GUI) exactly while the prompt is up
@@ -58,6 +60,7 @@ public sealed unsafe partial class InventoryService
         if (purse <= 0) { InventoryNative.Feedback("You have no gold to drop."); return; }
         EndCarry();
         _gold.Show(purse, _inv.S, _inv.X + _inv.W / 2f, _inv.Y + _inv.H / 2f, TextRig.ViewportW, TextRig.ViewportH);
+        if (_goldWin != null) UiHost.BringToFront(_goldWin);
         SyncGoldModal();
     }
 

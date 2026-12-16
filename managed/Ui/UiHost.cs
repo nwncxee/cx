@@ -328,6 +328,11 @@ public static partial class UiHost
     /// <summary>SDL keycode for Escape, swallowed at the pump by any window that consumes it.</summary>
     private const uint SdlEscape = 0x1B;  // not-an-offset: SDL key code
 
+    /// <summary>Offer Escape to <paramref name="w"/> through its generic <see cref="Window.OnEscape"/> hook first,
+    /// then its <see cref="Window.OnKey"/> handler.</summary>
+    private static bool TryEscape(Window w, int sdlMods)
+        => (w.OnEscape != null && w.OnEscape()) || (w.OnKey != null && w.OnKey(SdlEscape, sdlMods));
+
     /// <summary>Pump-level swallow ahead of <c>CExoInput::AddEvent</c>: modal (<see cref="Window.SuppressChords"/>)
     /// windows take any key they handle here, and on Escape any selective window takes Escape here too so the engine
     /// does not also enqueue its Escape keybind. Topmost-first.</summary>
@@ -337,7 +342,55 @@ public static partial class UiHost
         foreach (Window next in TopmostFirst())
         {
             if (next.UnderScreenFade) continue;
-            if ((next.SuppressChords || esc) && next.OnKey != null && next.OnKey(key, sdlMods)) return true;
+            if (esc) { if (TryEscape(next, sdlMods)) return true; }
+            else if (next.SuppressChords && next.OnKey != null && next.OnKey(key, sdlMods)) return true;
+        }
+        return false;
+    }
+
+    /// <summary>ADR-0064 Escape pass for windows drawn above NUI (<see cref="UiLayer.Popup"/> then
+    /// <see cref="UiLayer.AboveNui"/>): within each band, keyboard owners run before selective/closable windows.</summary>
+    internal static bool DispatchEscapeAboveNui(int sdlMods)
+        => DispatchEscapeBand(UiLayer.Popup, sdlMods) || DispatchEscapeBand(UiLayer.AboveNui, sdlMods);
+
+    /// <summary>ADR-0064 Escape pass for below-NUI keyboard owners (chat typing, search inputs, quickbar bind mode):
+    /// runs ahead of server NUI close so Escape leaves typing before closing an overlapping NUI window, and swallows
+    /// at the pump so Escape cannot leak into <c>CExoInput::AddEvent</c>.</summary>
+    internal static bool DispatchEscapeKeyboardOwnerBelowNui(int sdlMods)
+    {
+        foreach (Window next in TopmostFirst())
+        {
+            if (next.UnderScreenFade || !next.WantsKeyboard || next.Band >= UiLayer.AboveNui) continue;
+            TryEscape(next, sdlMods);
+            return true;
+        }
+        return false;
+    }
+
+    /// <summary>ADR-0064 Escape pass for windows drawn below NUI (<see cref="UiLayer.BelowNui"/> then
+    /// <see cref="UiLayer.UnderGui"/>), topmost-first.</summary>
+    internal static bool DispatchEscapeBelowNui(int sdlMods)
+    {
+        foreach (Window next in TopmostFirst())
+        {
+            if (next.UnderScreenFade || next.Band >= UiLayer.AboveNui) continue;
+            if (TryEscape(next, sdlMods)) return true;
+        }
+        return false;
+    }
+
+    private static bool DispatchEscapeBand(UiLayer band, int sdlMods)
+    {
+        foreach (Window next in TopmostFirst())
+        {
+            if (next.UnderScreenFade || !next.WantsKeyboard || next.Band != band) continue;
+            TryEscape(next, sdlMods);
+            return true;
+        }
+        foreach (Window next in TopmostFirst())
+        {
+            if (next.UnderScreenFade || next.WantsKeyboard || next.Band != band) continue;
+            if (TryEscape(next, sdlMods)) return true;
         }
         return false;
     }
@@ -360,7 +413,11 @@ public static partial class UiHost
         public bool Offer(Window w)
         {
             if (w.OnMouseButton == null || !w.OnMouseButton(down, button, x, y)) return false;
-            if (down) _grab.Set(button, w);
+            if (down)
+            {
+                if (w.RaiseOnPress) BringToFront(w);
+                _grab.Set(button, w);
+            }
             return true;
         }
     }
@@ -464,13 +521,19 @@ public static partial class UiHost
         foreach (Window next in TopmostFirst())
         {
             if (next.UnderScreenFade) continue;
-            if (next.WantsKeyboard) { next.OnKey?.Invoke(key, sdlMods); return true; }
+            if (next.WantsKeyboard)
+            {
+                if (key == SdlEscape && next.OnEscape != null) { next.OnEscape(); return true; }
+                next.OnKey?.Invoke(key, sdlMods);
+                return true;
+            }
         }
         // Pass 2: selective consumers, topmost-first.
         foreach (Window next in TopmostFirst())
         {
             if (next.UnderScreenFade) continue;
-            if (next.OnKey != null && next.OnKey(key, sdlMods)) return true;
+            if (key == SdlEscape) { if (TryEscape(next, sdlMods)) return true; }
+            else if (next.OnKey != null && next.OnKey(key, sdlMods)) return true;
         }
         return false;
     }

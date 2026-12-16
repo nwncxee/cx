@@ -76,7 +76,7 @@ public static unsafe partial class RustHost
     private static extern int cxrs_ui_cursor_for(int id, byte overUi, byte targetMode, int held);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern byte cxrs_ui_stock_first(byte stockModal, byte cutscene, byte anyOwner, byte engineKeyboard);
+    private static extern byte cxrs_ui_stock_first(byte stockModal, byte cutscene, byte anyOwner, byte engineKeyboard, byte targeting);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern byte cxrs_ui_chord_gate_clear(byte anyOwner, byte anySuppress);
@@ -225,8 +225,13 @@ public static unsafe partial class RustHost
     internal static int UiCursorFor(int id, bool overUi, bool targetMode, int held)
         => cxrs_ui_cursor_for(id, overUi ? (byte)1 : (byte)0, targetMode ? (byte)1 : (byte)0, held);
 
-    internal static bool UiStockFirst(bool stockModal, bool cutscene, bool anyOwner, bool engineKeyboard)
-        => cxrs_ui_stock_first(stockModal ? (byte)1 : (byte)0, cutscene ? (byte)1 : (byte)0, anyOwner ? (byte)1 : (byte)0, engineKeyboard ? (byte)1 : (byte)0) != 0;
+    internal static bool UiStockFirst(bool stockModal, bool cutscene, bool anyOwner, bool engineKeyboard, bool targeting = false)
+        => cxrs_ui_stock_first(
+            stockModal ? (byte)1 : (byte)0,
+            cutscene ? (byte)1 : (byte)0,
+            anyOwner ? (byte)1 : (byte)0,
+            engineKeyboard ? (byte)1 : (byte)0,
+            targeting ? (byte)1 : (byte)0) != 0;
 
     internal static bool UiChordGateClear(bool anyOwner, bool anySuppress)
         => cxrs_ui_chord_gate_clear(anyOwner ? (byte)1 : (byte)0, anySuppress ? (byte)1 : (byte)0) != 0;

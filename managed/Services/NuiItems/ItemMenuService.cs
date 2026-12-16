@@ -210,6 +210,7 @@ internal static class ItemMenuService
             : null;
         Menu.OpenAt(items, _s.OpenX, _s.OpenY, atlas, viewportW, viewportH);
         Modal(true);
+        if (_s.Window != null) UiHost.BringToFront(_s.Window);
         _log?.Info($"[itemmenu] open at {_s.OpenX},{_s.OpenY} with {rows.Length} row(s)");
     }
 
