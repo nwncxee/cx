@@ -344,8 +344,9 @@ public sealed partial class WorkshopWindow
 
     // ---- interaction state ----
     private bool _pressed;
-    private bool _moving;
-    private float _mgx, _mgy;
+    /// <summary>The header move: the framework mover over <see cref="X"/>/<see cref="Y"/>, grabbed by the header
+    /// press, saved through <see cref="OnMoved"/>.</summary>
+    private readonly WindowFrame _frame;
     private float _lastMx, _lastMy;
     private int _hoverView = -1;
     private bool _hoverClose;
@@ -404,7 +405,11 @@ public sealed partial class WorkshopWindow
     public bool CreatingSeparator => _creatingSep;
     public bool TextEditing => _searchFocused || _renaming || _creatingProfile || _creatingSep || _linkPathFocused || _settingsPathFocused;
     public bool Dragging => _dragging;
-    public bool Moving => _moving;
+    public bool Moving => _frame.Active;
+    /// <summary>The header move is placing the window (the pointer has moved since the press), for the alignment grid.</summary>
+    internal bool Placing => _frame.Placing && _frame.Moved;
+    /// <summary>The header move's frame: the host registers it as a snap target and gathers its neighbours.</summary>
+    internal WindowFrame Frame => _frame;
     public ulong SelectedId => _selectedId;
     public string SelectedUid => _selectedUid;
     public byte ActiveTier => _activeTier;
@@ -458,13 +463,31 @@ public sealed partial class WorkshopWindow
     private float FooterBtnH => 1.65f * Em;
     private float ViewTabH => 1.65f * Em;
 
+    /// <summary>A closed manager. Its header move clamps to the viewport it was measured at, snaps (the grid only once the
+    /// pointer moves), takes its neighbours from the host (<see cref="SetSnapRects"/>), and saves on release.</summary>
+    public WorkshopWindow()
+    {
+        _frame = new WindowFrame(() => (X, Y, W, H), (x, y, _, _) => { X = x; Y = y; })
+        {
+            Viewport = () => (VpW, VpH),
+            ClampAlways = true,
+            GridAfterMotion = true,
+            GatherOnPress = false,
+            SnapOrder = WindowSnap.Order.Workshop,
+            Cursor = FrameCursor.None,
+            MoveHandle = HeaderMoveAt,
+            OnApplied = _ => Place(),
+            OnPlaced = _ => OnMoved?.Invoke(X, Y),
+        };
+    }
+
     public void OpenAt(float vpW, float vpH, float em = FacePx, GlyphAtlas? body = null, GlyphAtlas? small = null,
                        float? savedX = null, float? savedY = null)
     {
         if (!Open) UiSound.PlayOpen();
         Open = true;
         _pressed = false;
-        _moving = false;
+        _frame.Cancel();
         CancelDrag();
         _renaming = false;
         _renameText = "";
@@ -545,7 +568,7 @@ public sealed partial class WorkshopWindow
         if (Open) UiSound.PlayClose();
         Open = false;
         _pressed = false;
-        _moving = false;
+        _frame.Cancel();
         CancelDrag();
         ClearTextFocus();
         _newSepColor = 0;
@@ -562,6 +585,30 @@ public sealed partial class WorkshopWindow
         ActiveCol.MouseUp();
         InspectorCol.MouseUp();
         FullCol.MouseUp();
+    }
+
+    /// <summary>The snap targets for the header move just started (cold: once per press). Nothing while not moving.</summary>
+    internal void SetSnapRects(NuiSnapRect[] rects)
+    {
+        if (_frame.Active) _frame.UseSnapRects(rects);
+    }
+
+    /// <summary>The game window lost focus: a header move stops where the last motion put it, unsaved (as
+    /// <see cref="WindowFrame.Cancel"/> does); a row drag is dropped with no move; a scrollbar thumb lets go; and a text
+    /// field closes the way a press on the header closes it. Dropdowns stay open.</summary>
+    internal void FocusLost()
+    {
+        if (!Open) return;
+        _pressed = false;
+        _frame.Cancel();
+        CancelDrag();
+        InactiveCol.MouseUp();
+        ActiveCol.MouseUp();
+        InspectorCol.MouseUp();
+        FullCol.MouseUp();
+        ProfileDrop.MouseUp();
+        ConflictDrop.MouseUp();
+        BlurTextFields();
     }
 
     public void SetView(ManagerView view)

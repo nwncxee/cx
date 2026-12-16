@@ -1,7 +1,6 @@
 using System;
 using CX.Alloy;
 using CX.Framework;
-using CX.Services.Chat.Core;
 using CX.Ui;      // a genuine UI client: draws through the text rig and registers a UiHost window
 
 namespace CX.Services.Perf;
@@ -35,8 +34,8 @@ public sealed class FpsOverlayService : IExtenderService
         public readonly float[] Verts = new float[(96 * 17 + 1) * 6 * VertexBatch.Floats];
         public int VertCount;
         public float BakedW, BakedH;
-        public bool Dragging;
-        public float GrabOx, GrabOy, DragX, DragY;
+        /// <summary>The readout's mover: it drags from anywhere on it, snaps to the grid and the screen edges only.</summary>
+        public WindowFrame? Frame;
     }
 
     private static readonly FpsOverlayState _s = new();
@@ -52,13 +51,20 @@ public sealed class FpsOverlayService : IExtenderService
         _s.Win = new Window(0, 0, 0, 0)
         {
             Focusable = false,
-            Draggable = true,
             CapturesPointer = true,
             RaiseAboveNui = static () => FpsKnobs.AboveNui.V,
             DrawContent = Draw,
             OnMouseButton = OnMouseButton,
             OnMouseMotion = OnMouseMotion,
             HitTestOverride = static (px, py) => Visible && _s.BakedW > 0f && _s.Win != null && _s.Win.Contains(px, py),
+            OnFocusLost = static () => _s.Frame?.Cancel(),
+        };
+        _s.Frame = new WindowFrame(_s.Win)
+        {
+            MoveAnywhere = true,
+            SnapNeighbours = false,
+            ShowsGrid = false,
+            OnPlaced = _ => FpsKnobs.Placement.SavePosition(_s.Win!.X, _s.Win.Y),
         };
         MigrateFont(log);
         if (FpsKnobs.Enabled.V) FpsKnobs.Text.Face(TextRig.Atlas, cold: true);
@@ -80,7 +86,7 @@ public sealed class FpsOverlayService : IExtenderService
     internal static void VisibilityChanged()
     {
         RustHost.FpsOverlayReset();
-        _s.VertCount = 0; _s.HasSample = false; _s.Dragging = false;
+        _s.VertCount = 0; _s.HasSample = false; _s.Frame?.Cancel();
         if (FpsKnobs.Enabled.V) FpsKnobs.Text.Face(TextRig.Atlas, cold: true);
         _s.Log?.Info($"FpsOverlayService: fps.enabled -> {(FpsKnobs.Enabled.V ? "on" : "off")}");
     }
@@ -94,38 +100,13 @@ public sealed class FpsOverlayService : IExtenderService
 
     private static bool OnMouseButton(bool down, int button, int mx, int my)
     {
-        if (button != UiInputService.SdlButtonLeft) return false;
-        if (!down)
-        {
-            if (!_s.Dragging) return false;
-            _s.Dragging = false;
-            FpsKnobs.Placement.SavePosition(_s.DragX, _s.DragY);
-            return true;
-        }
+        if (button != UiInputService.SdlButtonLeft || _s.Frame == null) return false;
+        if (!down) return _s.Frame.Release();
         if (!Visible || _s.Win == null || _s.BakedW <= 0f || !_s.Win.Contains(mx, my)) return false;
-        _s.Dragging = true;
-        _s.GrabOx = mx - _s.Win.X;
-        _s.GrabOy = my - _s.Win.Y;
-        _s.DragX = _s.Win.X;
-        _s.DragY = _s.Win.Y;
-        return true;
+        return _s.Frame.Press(mx, my);
     }
 
-    private static bool OnMouseMotion(int mx, int my)
-    {
-        if (!_s.Dragging) return false;
-        int vw = TextRig.ViewportW, vh = TextRig.ViewportH;
-        float x = mx - _s.GrabOx;
-        float y = my - _s.GrabOy;
-        if (ChatWindow.EdgeThresh > 0f || ChatWindow.SnapPx > 0f)
-            ChatWindow.SnapRect(ref x, ref y, _s.BakedW, _s.BakedH);
-        if (vw > 0) x = Window.ClampAxis(x, _s.BakedW, vw);
-        if (vh > 0) y = Window.ClampAxis(y, _s.BakedH, vh);
-        _s.DragX = x;
-        _s.DragY = y;
-        if (_s.Win != null) { _s.Win.X = x; _s.Win.Y = y; }
-        return true;
-    }
+    private static bool OnMouseMotion(int mx, int my) => _s.Frame?.Motion(mx, my) ?? false;
 
     /// <summary>Per-frame draw (render thread, hot). Accumulates present-to-present dt; every
     /// <see cref="UpdateEvery"/> frames re-bakes "FPS nnn  n.nn ms" into the persistent vertex buffer.</summary>
@@ -134,7 +115,7 @@ public sealed class FpsOverlayService : IExtenderService
         if (!Visible)
         {
             RustHost.FpsOverlayReset();
-            _s.Dragging = false;
+            if (_s.Frame is { Active: true } drag) drag.Cancel();
             if (_s.Win != null) { _s.Win.W = 0f; _s.Win.H = 0f; }
             return;
         }
@@ -157,10 +138,10 @@ public sealed class FpsOverlayService : IExtenderService
         if (atlas == null || _s.VertCount <= 0 || vw <= 0 || vh <= 0) return;
 
         float x, y;
-        if (_s.Dragging)
+        if (_s.Frame is { Active: true } && _s.Win != null)
         {
-            x = Window.ClampAxis(_s.DragX, _s.BakedW, vw);
-            y = Window.ClampAxis(_s.DragY, _s.BakedH, vh);
+            x = Window.ClampAxis(_s.Win.X, _s.BakedW, vw);
+            y = Window.ClampAxis(_s.Win.Y, _s.BakedH, vh);
         }
         else
         {

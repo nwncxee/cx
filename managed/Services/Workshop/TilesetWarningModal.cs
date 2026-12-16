@@ -76,6 +76,9 @@ internal sealed class TilesetWarningModal
         _modsBtn = default;
     }
 
+    /// <summary>The game window lost focus: a press it saw no release of is forgotten.</summary>
+    internal void FocusLost() => _pressedBtn = 0;
+
     internal bool OnMouseMotion(int x, int y)
     {
         _hoverX = x;

@@ -41,6 +41,7 @@ public sealed unsafe partial class InventoryService
         OnKey = GoldKey,
         HitTestOverride = (px, py) => _gold.Contains(px, py),
         EscArea = () => _gold.Open ? (_gold.X, _gold.Y, _gold.W, _gold.H) : null,
+        OnFocusLost = static () => _gold.CancelGestures(),
     };
 
     /// <summary>The gold window withholds chords (and wins presses ahead of the engine GUI) exactly while the prompt is up

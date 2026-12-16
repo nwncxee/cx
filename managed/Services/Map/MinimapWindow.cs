@@ -82,18 +82,17 @@ internal sealed class MinimapWindow
     private string _pillTag = "";
     private string _pillRightText = "";
 
-    private bool _dragging;
-    private float _dragOffX, _dragOffY;
-    private bool _dragMoved;
-    private float _dragStartMx, _dragStartMy;
     private int _pressBtn;
     private int _pressMicro = -1;
 
-    private bool _resizing, _hoverResize;
+    private bool _hoverResize;
     private bool _gripLeft, _gripTop;
-    private float _resizeStartMx, _resizeStartMy, _resizeStartSize;
-    private float _resizeAnchorX, _resizeAnchorY;
-    private (float X, float Y, float W, float H)[] _snapRects = Array.Empty<(float, float, float, float)>();
+
+    /// <summary>The minimap's mover: the body drags past 5 px (a shorter press is a map click), the inner-corner grip
+    /// resizes at once and keeps the window square, anchored at the opposite outer corner.</summary>
+    private readonly WindowFrame _frame;
+    /// <summary>The viewport the last pointer motion handed over: a drag clamps and a resize fits to it.</summary>
+    private int _vw, _vh;
 
     public Action? OnOpenFullMap;
     public Action<float, float, float>? OnRequestQuickPin;
@@ -106,13 +105,57 @@ internal sealed class MinimapWindow
     public Action<float, float, float, float, MapHit>? OnContextMenu;
     public Action<float, float>? OnMoved;
     public Action<float>? OnResized;
-    public Func<(float X, float Y, float W, float H)[]>? GatherSnapRects;
 
     public bool IsCircle => MapKnobs.Shape.V != MapKnobs.ShapeSquare;
     public bool LabelAbove => MapKnobs.LabelPos.V == MapKnobs.LabelAbove;
     public bool GripLeft => _gripLeft;
     public bool GripTop => _gripTop;
-    public bool Placing => (_dragging && _dragMoved) || _resizing;
+    public bool Placing => _frame.Placing;
+
+    public MinimapWindow()
+    {
+        _frame = new WindowFrame(() => (X, Y, Size, TotalH), (x, y, w, _) => { X = x; Y = y; Size = w; })
+        {
+            Locked = static () => MapKnobs.Lock.V,
+            LockStopsResize = false,
+            DragThreshold = 5f,
+            ThresholdResizes = false,
+            ResizeEdges = (byte)(RustHost.FrameEdgeLeft | RustHost.FrameEdgeTop | RustHost.FrameEdgeRight | RustHost.FrameEdgeBottom),
+            ResizeHandle = (px, py) => InResizeGrip(px, py) ? GripEdges : (byte)0,
+            Square = true,
+            SquareExtraH = () => _pillH + 3f * Metrics.Scale,
+            Margins = w =>
+            {
+                CxMinimapMargins m = OuterMargins(w);
+                return new FrameMargins(m.Left, m.Top, m.Right, m.Bottom);
+            },
+            MinSize = static () => (MinDesignSize * Metrics.Scale, MinDesignSize * Metrics.Scale),
+            MaxSize = static () => (MaxDesignSize * Metrics.Scale, MaxDesignSize * Metrics.Scale),
+            Viewport = () => (_vw, _vh),
+            ClampAlways = true,
+            SnapOrder = WindowSnap.Order.Minimap,
+            Cursor = FrameCursor.None,
+            OnApplied = resize =>
+            {
+                if (resize) ComputeGeometry(_vw, _vh);
+            },
+            OnPlaced = resize =>
+            {
+                if (!resize)
+                {
+                    OnMoved?.Invoke(X, Y);
+                    return;
+                }
+                float designSize = Math.Clamp(MathF.Round(Size / Metrics.Scale), MinDesignSize, MaxDesignSize);
+                OnResized?.Invoke(designSize);
+            },
+        };
+    }
+
+    /// <summary>The edges the inner-corner grip resizes by (<c>RustHost.FrameEdge*</c>).</summary>
+    private byte GripEdges
+        => (byte)((_gripLeft ? RustHost.FrameEdgeLeft : RustHost.FrameEdgeRight)
+                  | (_gripTop ? RustHost.FrameEdgeTop : RustHost.FrameEdgeBottom));
 
     public void EnsurePlaced(int vw, int vh)
     {
@@ -132,7 +175,7 @@ internal sealed class MinimapWindow
     public void ComputeGeometry(int vw, int vh)
     {
         float s = Metrics.Scale;
-        if (!_resizing)
+        if (!_frame.Resizing)
             Size = MapKnobs.MinimapSize.V * s;
         _pillH = 22f * s;
         float gap = 3f * s;
@@ -141,7 +184,7 @@ internal sealed class MinimapWindow
         X = Math.Clamp(X, m.Left, MathF.Max(m.Left, vw - Size - m.Right));
         Y = Math.Clamp(Y, m.Top, MathF.Max(m.Top, vh - totalH - m.Bottom));
 
-        if (!_resizing && vw > 0 && vh > 0)
+        if (!_frame.Resizing && vw > 0 && vh > 0)
         {
             // Place the resize grabber on the inner corner facing the open screen so a minimap
             // docked in any corner (including the default bottom-right) can grow cleanly into the screen.
@@ -240,7 +283,7 @@ internal sealed class MinimapWindow
             return false;
 
         float s = Metrics.Scale;
-        if (_resizing || InResizeGrip(px, py))
+        if (_frame.Resizing || InResizeGrip(px, py))
             return true;
         if (IsCircle)
         {
@@ -266,7 +309,7 @@ internal sealed class MinimapWindow
         _lastDrawSec = nowSec;
 
         // Smooth hover reveal for rim micro-buttons, resize grabber & full opacity on hover
-        float targetRev = (_hoveredWidget || _dragging || _resizing) ? 1f : 0f;
+        float targetRev = (_hoveredWidget || _frame.Active) ? 1f : 0f;
         float revRate = UiMotion.ScaleRate(12f);
         if (revRate <= 0f)
         {
@@ -388,11 +431,11 @@ internal sealed class MinimapWindow
         }
 
         // Chatbox-style inner-corner resize grabber when unlocked and hovered/resizing
-        if (!MapKnobs.Lock.V && (_hoverReveal > 0.04f || _resizing))
+        if (!MapKnobs.Lock.V && (_hoverReveal > 0.04f || _frame.Resizing))
         {
-            float ga = _resizing ? opacity : _hoverReveal * opacity;
+            float ga = _frame.Resizing ? opacity : _hoverReveal * opacity;
             GripCorner(out float gx, out float gy);
-            UiChrome.ResizeGrip(bezel, gx, gy, _hoverResize || _resizing, ga, _gripLeft, _gripTop);
+            UiChrome.ResizeGrip(bezel, gx, gy, _hoverResize || _frame.Resizing, ga, _gripLeft, _gripTop);
         }
 
         skin?.Flush();
@@ -493,7 +536,7 @@ internal sealed class MinimapWindow
         }
 
         // Leave corner clearance only when the resize grabber occupies this end of the info pill
-        bool showGrip = !MapKnobs.Lock.V && (_hoverReveal > 0.04f || _resizing);
+        bool showGrip = !MapKnobs.Lock.V && (_hoverReveal > 0.04f || _frame.Resizing);
         bool gripInPill = showGrip && (_gripTop == LabelAbove);
         float rw = _pillRightText.Length > 0 ? UiText.Measure(small, _pillRightText) : 0f;
 
@@ -539,22 +582,15 @@ internal sealed class MinimapWindow
                 _pressBtn = 0;
                 handled = true;
             }
-            if (btn == BtnLeft) _pressMicro = -1;
-            if (_resizing)
+            // Only the left release ends the left press's move, resize or click: another button's release mid-drag
+            // used to end it too, and run the left click on the map.
+            if (btn != BtnLeft) return handled;
+            _pressMicro = -1;
+            if (_frame.Active)
             {
-                _resizing = false;
-                float designSize = Math.Clamp(MathF.Round(Size / Metrics.Scale), MinDesignSize, MaxDesignSize);
-                OnResized?.Invoke(designSize);
-                return true;
-            }
-            if (_dragging)
-            {
-                _dragging = false;
-                if (_dragMoved)
-                {
-                    OnMoved?.Invoke(X, Y);
-                    return true;
-                }
+                bool click = !_frame.Placing;
+                _frame.Release(mx, my); // a move or resize saves through OnPlaced
+                if (!click) return true;
                 // Short click on minimap interior (no drag); ignore clicks on bezel/info pill
                 if (InMapViewport(mx, my))
                 {
@@ -577,16 +613,10 @@ internal sealed class MinimapWindow
         _pressBtn = btn;
 
         // Inner-corner resize grabber when unlocked
-        if (btn == BtnLeft && InResizeGrip(mx, my))
+        byte gripEdges = btn == BtnLeft ? _frame.EdgesAt(mx, my) : (byte)0;
+        if (gripEdges != 0)
         {
-            _resizing = true;
-            _resizeStartMx = mx;
-            _resizeStartMy = my;
-            _resizeStartSize = Size;
-            CxMinimapMargins m0 = OuterMargins(Size);
-            _resizeAnchorX = _gripLeft ? (X + Size + m0.Right) : (X - m0.Left);
-            _resizeAnchorY = _gripTop ? (Y + TotalH + m0.Bottom) : (Y - m0.Top);
-            _snapRects = GatherSnapRects?.Invoke() ?? Array.Empty<(float, float, float, float)>();
+            _frame.Grab(mx, my, gripEdges);
             return true;
         }
 
@@ -645,12 +675,7 @@ internal sealed class MinimapWindow
             }
 
             // Start drag candidate (if unlocked) or click candidate (if locked)
-            _dragging = true;
-            _dragMoved = false;
-            _dragStartMx = mx; _dragStartMy = my;
-            _dragOffX = mx - X; _dragOffY = my - Y;
-            if (!MapKnobs.Lock.V)
-                _snapRects = GatherSnapRects?.Invoke() ?? Array.Empty<(float, float, float, float)>();
+            _frame.Grab(mx, my, 0);
             return true;
         }
 
@@ -695,76 +720,8 @@ internal sealed class MinimapWindow
     public bool MouseMove(MapModel model, int mx, int my, int vw, int vh, int mods, double nowSec)
     {
         float s = Metrics.Scale;
-        if (_resizing)
-        {
-            float sx = _gripLeft ? (_resizeStartMx - mx) : (mx - _resizeStartMx);
-            float sy = _gripTop ? (_resizeStartMy - my) : (my - _resizeStartMy);
-            float delta = MathF.Abs(sx) >= MathF.Abs(sy) ? sx : sy;
-            float pillExtra = _pillH + 3f * s;
-            float minPx = MinDesignSize * s;
-            float next = Math.Clamp(_resizeStartSize + delta, minPx, MaxDesignSize * s);
-            CxMinimapMargins m = OuterMargins(next);
-            float padW = m.Left + m.Right;
-            float padH = m.Top + m.Bottom;
-            float availW = (_gripLeft ? _resizeAnchorX : (vw - _resizeAnchorX)) - padW;
-            float availH = (_gripTop ? _resizeAnchorY : (vh - _resizeAnchorY)) - pillExtra - padH;
-            float maxPx = MathF.Max(minPx, MathF.Min(MaxDesignSize * s, MathF.Min(availW, availH)));
-            next = Math.Clamp(next, minPx, maxPx);
-            if (Chat.Core.ChatWindow.EdgeThresh > 0)
-            {
-                float edgeT = Chat.Core.ChatWindow.EdgeThresh;
-                if (_gripLeft)
-                {
-                    if (MathF.Abs(_resizeAnchorX - (next + padW)) < edgeT)
-                        next = Math.Clamp(_resizeAnchorX - padW, minPx, maxPx);
-                }
-                else if (MathF.Abs(_resizeAnchorX + next + padW - Chat.Core.ChatWindow.EdgeVpW) < edgeT)
-                {
-                    next = Math.Clamp(Chat.Core.ChatWindow.EdgeVpW - _resizeAnchorX - padW, minPx, maxPx);
-                }
-                if (_gripTop)
-                {
-                    if (MathF.Abs(_resizeAnchorY - (next + pillExtra + padH)) < edgeT)
-                        next = Math.Clamp(_resizeAnchorY - pillExtra - padH, minPx, maxPx);
-                }
-                else if (MathF.Abs(_resizeAnchorY + next + pillExtra + padH - Chat.Core.ChatWindow.EdgeVpH) < edgeT)
-                {
-                    next = Math.Clamp(Chat.Core.ChatWindow.EdgeVpH - _resizeAnchorY - pillExtra - padH, minPx, maxPx);
-                }
-            }
-            Size = next;
-            m = OuterMargins(Size);
-            X = _gripLeft ? (_resizeAnchorX - Size - m.Right) : (_resizeAnchorX + m.Left);
-            Y = _gripTop ? (_resizeAnchorY - (Size + pillExtra) - m.Bottom) : (_resizeAnchorY + m.Top);
-            ComputeGeometry(vw, vh);
-            return true;
-        }
-
-        if (_dragging)
-        {
-            if (!MapKnobs.Lock.V)
-            {
-                float d2 = (mx - _dragStartMx) * (mx - _dragStartMx) + (my - _dragStartMy) * (my - _dragStartMy);
-                if (d2 > 25f) _dragMoved = true;
-                if (_dragMoved)
-                {
-                    float totalH = TotalH;
-                    CxMinimapMargins m = OuterMargins(Size);
-                    float ox = mx - _dragOffX - m.Left;
-                    float oy = my - _dragOffY - m.Top;
-                    float ow = Size + m.Left + m.Right;
-                    float oh = totalH + m.Top + m.Bottom;
-                    Chat.Core.ChatWindow.SnapRect(ref ox, ref oy, ow, oh);
-                    if (Chat.Core.ChatWindow.EdgeThresh > 0)
-                        Chat.Core.ChatWindow.SnapToRects(ref ox, ref oy, ow, oh, _snapRects);
-                    float nx = ox + m.Left;
-                    float ny = oy + m.Top;
-                    X = Math.Clamp(nx, m.Left, MathF.Max(m.Left, vw - Size - m.Right));
-                    Y = Math.Clamp(ny, m.Top, MathF.Max(m.Top, vh - totalH - m.Bottom));
-                }
-            }
-            return true;
-        }
+        _vw = vw; _vh = vh;
+        if (_frame.Motion(mx, my)) return true; // a move, a resize, or a click candidate held under its threshold
 
         bool inside = Contains(mx, my, mods);
         _hoveredWidget = inside;
@@ -841,8 +798,7 @@ internal sealed class MinimapWindow
 
     public void CancelDrags()
     {
-        _dragging = false;
-        _resizing = false;
+        _frame.Cancel();
         _pressBtn = 0;
         _pressMicro = -1;
         _hoverResize = false;

@@ -7,7 +7,8 @@
 //! - `Dropdown` (open/closed state, visible-row window, popup flip/shrink placement, selected/choice
 //!   index validity, search filter rules)
 //! - `Tooltip` (multi-line box sizing, viewport clamping, hover dwell + fade-in/fade-out monotonicity & alpha bounds)
-//! - `ScrollColumn` (max-scroll, proportional thumb size & track bounds, wheel/drag/page clamping, smooth glide)
+//! - `ScrollColumn` (max-scroll, proportional thumb size & track bounds, wheel/drag/page clamping, smooth glide,
+//!   grip-inset tracks, bottom-anchored offsets, hold-on-no-travel drag, jump-to-pointer)
 
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
@@ -282,6 +283,12 @@ verus! {
 
     pub open spec fn scroll_max_spec(content: int, view: int) -> int {
         if content > view { content - view } else { 0 }
+    }
+
+    /// A scroll offset read from the other end of the content: `max_scroll - off`. Its own inverse, so an offset
+    /// anchored to the content bottom (chat's px up from the newest line) and one from the top convert both ways.
+    pub open spec fn scroll_flip_spec(off: int, max_scroll: int) -> int {
+        max_scroll - off
     }
 
     pub open spec fn clamp_axis_spec(pos: int, size: int, viewport: int) -> int {
@@ -1952,6 +1959,222 @@ pub const fn scroll_page_delta_i32(my: i32, thumb_top: i32, view: i32) -> i32 {
     if my < thumb_top { -view } else { view }
 }
 
+/// Scrollbar track height for a viewport `view` tall whose bottom `end_inset` px stay clear of the bar (the resize
+/// grip under chat's and the conversation window's bars): `max(0, view - end_inset)`.
+#[inline]
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
+    requires
+        0 <= view <= MAX_LAYOUT_PX,
+        0 <= end_inset <= MAX_LAYOUT_PX,
+    ensures
+        0 <= r <= view,
+        end_inset == 0 ==> r == view,
+        end_inset >= view ==> r == 0,
+        end_inset < view ==> r == view - end_inset,
+))]
+pub const fn scroll_track_h_i32(view: i32, end_inset: i32) -> i32 {
+    if end_inset < view { view - end_inset } else { 0 }
+}
+
+/// An offset anchored to one end of the content, read from the other: `max_scroll - off`. Converts a
+/// bottom-anchored offset (chat's px up from the newest line) to the top-anchored one the thumb math takes, and back.
+#[inline]
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
+    requires
+        0 <= max_scroll <= MAX_LAYOUT_PX,
+        0 <= off <= max_scroll,
+    ensures
+        r == scroll_flip_spec(off as int, max_scroll as int),
+        0 <= r <= max_scroll,
+        off == 0 ==> r == max_scroll,
+        off == max_scroll ==> r == 0,
+))]
+pub const fn scroll_flip_anchor_i32(off: i32, max_scroll: i32) -> i32 {
+    max_scroll - off
+}
+
+/// Thumb `(thumb_y, thumb_h)` of a bottom-anchored column, `sp` px up from the content bottom, in a `track_h` track:
+/// the top-anchored thumb of the flipped offset, so it rests on the track bottom while the view follows the newest line.
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
+    requires
+        0 < view <= MAX_LAYOUT_PX,
+        view < content <= MAX_LAYOUT_PX,
+        0 <= sp <= content - view,
+        0 < track_h <= MAX_LAYOUT_PX,
+        0 <= min_thumb <= MAX_LAYOUT_PX,
+    ensures
+        0 <= r.1 <= track_h,
+        0 <= r.0,
+        r.0 + r.1 <= track_h,
+        sp == 0 ==> r.0 + r.1 == track_h,
+        sp == content - view ==> r.0 == 0,
+))]
+pub fn scroll_thumb_bottom_i32(
+    view: i32,
+    content: i32,
+    sp: i32,
+    min_thumb: i32,
+    track_h: i32,
+) -> (i32, i32) {
+    let top = scroll_flip_anchor_i32(sp, content - view);
+    scroll_thumb_i32(view, content, top, min_thumb, track_h)
+}
+
+/// One SDL wheel step on a bottom-anchored column: `dy > 0` (away from the player) reads further back, growing
+/// `sp`. The top-anchored step of the flipped offset, flipped back, so both anchorings move the content alike.
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
+    requires
+        0 <= max_scroll <= MAX_LAYOUT_PX,
+        0 <= sp <= max_scroll,
+        -1024 <= dy <= 1024,
+        0 <= step <= 4096,
+    ensures
+        0 <= r <= max_scroll,
+        (dy > 0 && step > 0) ==> r >= sp,
+        (dy < 0 && step > 0) ==> r <= sp,
+))]
+pub fn scroll_wheel_bottom_i32(sp: i32, dy: i32, step: i32, max_scroll: i32) -> i32 {
+    let top = scroll_wheel_step_i32(scroll_flip_anchor_i32(sp, max_scroll), dy, step, max_scroll);
+    scroll_flip_anchor_i32(top, max_scroll)
+}
+
+/// Thumb drag that leaves the view at `current` when the thumb has no travel (it fills the track), where
+/// `scroll_drag_offset_i32` snaps to the top. Chat's and the conversation window's bars hold.
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
+    requires
+        0 <= max_scroll <= MAX_LAYOUT_PX,
+        0 <= current <= max_scroll,
+        0 <= grab_off <= max_scroll,
+        -MAX_LAYOUT_PX <= delta_y <= MAX_LAYOUT_PX,
+        0 <= travel <= MAX_LAYOUT_PX,
+    ensures
+        0 <= r <= max_scroll,
+        travel == 0 ==> r == current,
+))]
+pub fn scroll_drag_hold_i32(
+    current: i32,
+    grab_off: i32,
+    delta_y: i32,
+    max_scroll: i32,
+    travel: i32,
+) -> i32 {
+    if travel <= 0 {
+        return current;
+    }
+    scroll_drag_offset_i32(grab_off, delta_y, max_scroll, travel)
+}
+
+/// Bottom-anchored thumb drag: the top-anchored drag of the flipped grab offset, flipped back, so pulling the thumb
+/// down (`delta_y > 0`) brings the view toward the newest line. Holds at `current_sp` with no travel.
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
+    requires
+        0 <= max_scroll <= MAX_LAYOUT_PX,
+        0 <= current_sp <= max_scroll,
+        0 <= grab_sp <= max_scroll,
+        -MAX_LAYOUT_PX <= delta_y <= MAX_LAYOUT_PX,
+        0 <= travel <= MAX_LAYOUT_PX,
+    ensures
+        0 <= r <= max_scroll,
+        travel == 0 ==> r == current_sp,
+))]
+pub fn scroll_drag_bottom_i32(
+    current_sp: i32,
+    grab_sp: i32,
+    delta_y: i32,
+    max_scroll: i32,
+    travel: i32,
+) -> i32 {
+    if travel <= 0 {
+        return current_sp;
+    }
+    let grab_top = scroll_flip_anchor_i32(grab_sp, max_scroll);
+    let top = scroll_drag_offset_i32(grab_top, delta_y, max_scroll, travel);
+    scroll_flip_anchor_i32(top, max_scroll)
+}
+
+/// Jump-to-pointer scroll (the inventory's bar): the offset whose thumb centres on a pointer `rel_y` px down a
+/// `track_h` track over `content` of which `view` shows, clamped into `0..=max(0, content - view)`. A pointer
+/// above the track reads as its top and one below as its bottom.
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
+    requires
+        0 < track_h <= MAX_LAYOUT_PX,
+        -MAX_LAYOUT_PX <= rel_y <= MAX_LAYOUT_PX,
+        0 <= view <= MAX_LAYOUT_PX,
+        0 <= content <= MAX_LAYOUT_PX,
+    ensures
+        0 <= r <= scroll_max_spec(content as int, view as int),
+        rel_y <= 0 ==> r == 0,
+        rel_y >= track_h ==> r == scroll_max_spec(content as int, view as int),
+))]
+pub fn scroll_centre_i32(rel_y: i32, track_h: i32, content: i32, view: i32) -> i32 {
+    let ry: i64 = if rel_y < 0 {
+        0
+    } else if rel_y > track_h {
+        track_h as i64
+    } else {
+        rel_y as i64
+    };
+    #[cfg(verus_keep_ghost)]
+    proof! {
+        assert(0 <= (ry as int) * (content as int) <= (MAX_LAYOUT_PX as int) * (MAX_LAYOUT_PX as int)) by (nonlinear_arith)
+            requires 0 <= (ry as int) <= (MAX_LAYOUT_PX as int), 0 <= (content as int) <= (MAX_LAYOUT_PX as int);
+        assert(0 <= ((ry as int) * (content as int)) / (track_h as int) <= content as int) by (nonlinear_arith)
+            requires 0 <= (ry as int) <= (track_h as int), 0 < (track_h as int), 0 <= (content as int);
+        assert((ry as int) == (track_h as int) ==> ((ry as int) * (content as int)) / (track_h as int) == content as int) by (nonlinear_arith)
+            requires 0 < (track_h as int), 0 <= (content as int);
+        assert((ry as int) == 0 ==> ((ry as int) * (content as int)) / (track_h as int) == 0) by (nonlinear_arith)
+            requires 0 < (track_h as int), 0 <= (content as int);
+        assert(0 <= (view as int) / 2 <= view as int) by (nonlinear_arith)
+            requires 0 <= (view as int);
+    }
+    let q: i64 = (ry * (content as i64)) / (track_h as i64);
+    let half: i64 = (view as i64) / 2;
+    let at: i64 = q - half;
+    let max = scroll_max_i32(content, view);
+    if at < 0 {
+        0
+    } else if at > max as i64 {
+        max
+    } else {
+        at as i32
+    }
+}
+
+#[cfg(verus_keep_ghost)]
+verus! {
+    /// Deductive proof: flipping the anchor twice is the identity, so a bottom-anchored offset round-trips through the
+    /// top-anchored thumb and drag math unchanged, and the flip stays inside the scroll range.
+    pub proof fn lemma_scroll_flip_round_trip(off: int, max_scroll: int)
+        requires
+            0 <= off <= max_scroll,
+        ensures
+            scroll_flip_spec(scroll_flip_spec(off, max_scroll), max_scroll) == off,
+            0 <= scroll_flip_spec(off, max_scroll) <= max_scroll,
+    {
+    }
+
+    /// Deductive proof: the flip reverses order, so reading further back from the bottom always shows content further
+    /// up (the bottom-anchored thumb moves up monotonically as `sp` grows).
+    pub proof fn lemma_scroll_flip_antitone(a: int, b: int, max_scroll: int)
+        requires
+            0 <= a <= b <= max_scroll,
+        ensures
+            scroll_flip_spec(b, max_scroll) <= scroll_flip_spec(a, max_scroll),
+    {
+    }
+
+    /// Deductive proof: a grip inset only shortens the track, never lengthens it, and shortens it monotonically.
+    pub proof fn lemma_scroll_track_inset_monotonic(view: int, inset1: int, inset2: int)
+        requires
+            0 <= view,
+            0 <= inset1 <= inset2,
+        ensures
+            (if inset2 < view { view - inset2 } else { 0 }) <= (if inset1 < view { view - inset1 } else { 0 }),
+            (if inset1 < view { view - inset1 } else { 0 }) <= view,
+    {
+    }
+}
+
 // ============================================================================
 // Float & UTF-16 runtime helpers (exact parity with C# widgets, no_std)
 // ============================================================================
@@ -2404,10 +2627,12 @@ pub fn scroll_clamp_f32(offset: f32, content_h: f32, h: f32) -> f32 {
     }
 }
 
-/// Float smooth-scroll decay matching `ScrollColumn.TickSmooth` using `cx_core::chat_core::exp_f64`.
+/// Float smooth-scroll decay matching `ScrollColumn.TickSmooth` (`crate::services::chat::exp_f64`), the residual
+/// resting below `snap` in the column's own offset units (half a px for a pixel column; the inventory glides in
+/// rows and rests within 0.005 of one).
 #[inline]
 #[cfg_attr(verus_keep_ghost, verifier::external)]
-pub fn scroll_tick_smooth_f32(residual: f32, dt: f32, rate: f32) -> f32 {
+pub fn scroll_tick_smooth_snap_f32(residual: f32, dt: f32, rate: f32, snap: f32) -> f32 {
     if residual == 0.0 || dt <= 0.0 {
         return residual;
     }
@@ -2415,54 +2640,83 @@ pub fn scroll_tick_smooth_f32(residual: f32, dt: f32, rate: f32) -> f32 {
         return 0.0;
     }
     let decayed = residual * (crate::services::chat::exp_f64((-rate * dt) as f64) as f32);
-    if abs_f32(decayed) < 0.5 { 0.0 } else { decayed }
+    if abs_f32(decayed) < snap { 0.0 } else { decayed }
 }
 
-/// Float thumb rect `(visible, top, height)` for flat or native `ScrollColumn`.
+/// Float thumb rect `(visible, top, height)` in a `track_h` track from `y` over a view `view_h` of `content_h`
+/// (both in the column's offset units), at `display_off` from the content top, or from its bottom when `bottom`.
+/// Native: NUI's geometry (`chrome::native_thumb_rect`), arrows square at both ends. Flat: the track's share of the
+/// view, floored at `min_flat_thumb` and capped at the track.
 #[inline]
 #[cfg_attr(verus_keep_ghost, verifier::external)]
-pub fn scroll_thumb_rect_f32(
+#[allow(clippy::too_many_arguments)]
+pub fn scroll_thumb_track_f32(
     y: f32,
-    h: f32,
+    track_h: f32,
+    view_h: f32,
     content_h: f32,
     display_off: f32,
-    eff_scale: f32,
     native: bool,
     bar_w: f32,
     pad_y: f32,
     min_native_thumb: f32,
+    min_flat_thumb: f32,
+    bottom: bool,
 ) -> (bool, f32, f32) {
-    if h <= 0.0 || content_h <= h {
+    if view_h <= 0.0 || content_h <= view_h || track_h <= 0.0 {
         return (false, 0.0, 0.0);
     }
+    let max = content_h - view_h;
     if native {
         let t0 = y + bar_w;
-        let th = h - 2.0 * bar_w;
+        let th = track_h - 2.0 * bar_w;
         if th <= 0.0 {
             return (false, 0.0, 0.0);
         }
-        let thumb_h = min_native_thumb.max(th * h / content_h - 2.0 * pad_y);
+        let thumb_h = min_native_thumb.max(th * view_h / content_h - 2.0 * pad_y);
         let travel = (th - 2.0 * pad_y - thumb_h).max(0.0);
-        let max = content_h - h;
+        let top_off = if bottom { max - display_off } else { display_off };
         let frac = if max > 0.0 {
-            (display_off / max).clamp(0.0, 1.0)
+            (top_off / max).clamp(0.0, 1.0)
         } else {
             0.0
         };
         let top = t0 + pad_y + travel * frac;
         (true, top, thumb_h)
     } else {
-        let mut height = h * h / content_h;
-        let min_thumb = 24.0 * eff_scale;
-        if height < min_thumb {
-            height = min_thumb;
+        let mut height = track_h * view_h / content_h;
+        if height < min_flat_thumb {
+            height = min_flat_thumb;
         }
-        if height > h {
-            height = h;
+        if height > track_h {
+            height = track_h;
         }
-        let max = scroll_max_offset_f32(content_h, h);
-        let top = y + (if max > 0.0 { display_off / max } else { 0.0 }) * (h - height);
+        let frac = if max > 0.0 {
+            if bottom { 1.0 - display_off / max } else { display_off / max }
+        } else {
+            0.0
+        };
+        let top = y + frac * (track_h - height);
         (true, top, height)
+    }
+}
+
+/// Float track height: the viewport `h` less the `end_inset` kept clear below the bar, never negative.
+#[inline]
+#[cfg_attr(verus_keep_ghost, verifier::external)]
+pub fn scroll_track_h_f32(h: f32, end_inset: f32) -> f32 {
+    let t = h - end_inset;
+    if t > 0.0 { t } else { 0.0 }
+}
+
+/// Float offset from the content top for `display_off`, which is from the content bottom when `bottom`.
+#[inline]
+#[cfg_attr(verus_keep_ghost, verifier::external)]
+pub fn scroll_top_offset_f32(display_off: f32, content_h: f32, h: f32, bottom: bool) -> f32 {
+    if bottom {
+        scroll_max_offset_f32(content_h, h) - display_off
+    } else {
+        display_off
     }
 }
 
@@ -2478,26 +2732,28 @@ pub fn scroll_travel_f32(h: f32, thumb_h: f32, native: bool, bar_w: f32, pad_y: 
     if t > 0.0 { t } else { 0.0 }
 }
 
-/// Float mouse-wheel step with optional smooth residual accumulation.
-/// Returns `(moved, new_offset, new_residual)`.
+/// Float scroll by `delta` (positive = toward the offset's far end), clamped; with `smooth`, the visible position
+/// stays put and the residual (capped at `cap` either way) glides it there. Returns `(moved, new_offset,
+/// new_residual)`. A negative or NaN `cap` reads as 0.
 #[inline]
 #[cfg_attr(verus_keep_ghost, verifier::external)]
-pub fn scroll_mouse_wheel_f32(
+#[allow(clippy::too_many_arguments)]
+pub fn scroll_step_f32(
     offset: f32,
     residual: f32,
     content_h: f32,
     h: f32,
-    dy: i32,
-    step: f32,
+    delta: f32,
     smooth: bool,
+    cap: f32,
 ) -> (bool, f32, f32) {
-    let next = scroll_clamp_f32(offset + (-(dy as f32) * step), content_h, h);
+    let next = scroll_clamp_f32(offset + delta, content_h, h);
     if next == offset {
         return (false, offset, residual);
     }
     let next_res = if smooth {
         let moved = next - offset;
-        let cap = step * 4.0;
+        let cap = if cap >= 0.0 { cap } else { 0.0 };
         (residual - moved).clamp(-cap, cap)
     } else {
         residual
@@ -2505,24 +2761,97 @@ pub fn scroll_mouse_wheel_f32(
     (true, next, next_res)
 }
 
-/// Float drag offset calculation matching `ScrollColumn.MouseMove`.
+/// Float mouse-wheel step with optional smooth residual accumulation, for an offset from the content bottom when
+/// `bottom` (`dy > 0` then grows it), with the smooth residual capped at `cap_steps` wheel steps (infinite for
+/// none). Returns `(moved, new_offset, new_residual)`.
 #[inline]
 #[cfg_attr(verus_keep_ghost, verifier::external)]
-pub fn scroll_drag_move_f32(
+#[allow(clippy::too_many_arguments)]
+pub fn scroll_mouse_wheel_anchored_f32(
+    offset: f32,
+    residual: f32,
+    content_h: f32,
+    h: f32,
+    dy: i32,
+    step: f32,
+    smooth: bool,
+    bottom: bool,
+    cap_steps: f32,
+) -> (bool, f32, f32) {
+    let delta = if bottom { (dy as f32) * step } else { -(dy as f32) * step };
+    scroll_step_f32(offset, residual, content_h, h, delta, smooth, step * cap_steps)
+}
+
+/// Float drag offset calculation matching `ScrollColumn.MouseMove`, for an offset from the content bottom when
+/// `bottom` (pulling the thumb down shrinks it), and, when `hold`, leaving `current` as it is while the thumb
+/// has no travel rather than going to 0.
+#[inline]
+#[cfg_attr(verus_keep_ghost, verifier::external)]
+#[allow(clippy::too_many_arguments)]
+pub fn scroll_drag_move_ex_f32(
+    current: f32,
     grab_off: f32,
     grab_y: f32,
     my: f32,
     content_h: f32,
     h: f32,
     travel: f32,
+    bottom: bool,
+    hold: bool,
 ) -> f32 {
     let max = scroll_max_offset_f32(content_h, h);
     let raw = if travel > 0.0 {
-        grab_off + (my - grab_y) * max / travel
+        let d = (my - grab_y) * max / travel;
+        if bottom { grab_off - d } else { grab_off + d }
+    } else if hold {
+        return current;
     } else {
         0.0
     };
     scroll_clamp_f32(raw, content_h, h)
+}
+
+/// Float jump-to-pointer offset (the inventory's `ScrollAt`): the thumb centred on the pointer at `py`. Native, over
+/// the thumb's own travel between the arrows (read back from the thumb at both ends); flat, over the whole `track_h`
+/// from `y`, the pointer's share of the content less half a view. Clamped into `0..=max(0, content_h - view_h)`.
+#[cfg_attr(verus_keep_ghost, verifier::external)]
+#[allow(clippy::too_many_arguments)]
+pub fn scroll_centre_f32(
+    py: f32,
+    y: f32,
+    track_h: f32,
+    view_h: f32,
+    content_h: f32,
+    native: bool,
+    bar_w: f32,
+    pad_y: f32,
+    min_native_thumb: f32,
+) -> f32 {
+    let max = scroll_max_offset_f32(content_h, view_h);
+    let at = if native {
+        let (_, t0, h0) = scroll_thumb_track_f32(
+            y, track_h, view_h, content_h, 0.0, true, bar_w, pad_y, min_native_thumb, 0.0, false,
+        );
+        let (_, t_end, _) = scroll_thumb_track_f32(
+            y, track_h, view_h, content_h, max, true, bar_w, pad_y, min_native_thumb, 0.0, false,
+        );
+        let travel = t_end - t0;
+        if travel <= 0.0 {
+            return 0.0;
+        }
+        let t1 = t0 + h0;
+        (py - (t1 - t0) / 2.0 - t0) / travel * max
+    } else {
+        let span = if track_h > 1.0 { track_h } else { 1.0 };
+        (py - y) / span * content_h - view_h / 2.0
+    };
+    if at < 0.0 {
+        0.0
+    } else if at > max {
+        max
+    } else {
+        at
+    }
 }
 
 // ============================================================================
@@ -2701,9 +3030,137 @@ mod tests {
         assert_eq!(scroll_page_delta_i32(60, 50, 240), 240);
 
         // Native geometry parity from ScrollColumn.NativeGeometry
-        let (vis, top, h) = scroll_thumb_rect_f32(50.0, 240.0, 1440.0, 0.0, 1.0, true, 18.0, 2.0, 16.0);
+        let (vis, top, h) =
+            scroll_thumb_track_f32(50.0, 240.0, 240.0, 1440.0, 0.0, true, 18.0, 2.0, 16.0, 24.0, false);
         assert!(vis && (top - 70.0).abs() < 1e-4 && (h - 30.0).abs() < 1e-4);
-        let decayed = scroll_tick_smooth_f32(10.0, 0.05, 18.0);
+        let decayed = scroll_tick_smooth_snap_f32(10.0, 0.05, 18.0, 0.5);
         assert!(decayed > 0.0 && decayed < 10.0);
+    }
+
+    #[test]
+    fn scroll_column_track_inset_anchoring_and_centre_models() {
+        assert_eq!(scroll_track_h_i32(240, 0), 240);
+        assert_eq!(scroll_track_h_i32(240, 14), 226);
+        assert_eq!(scroll_track_h_i32(10, 14), 0);
+
+        // Bottom anchoring: the flip round-trips; the thumb rests on the track bottom at sp 0, the top at sp max.
+        assert_eq!(scroll_flip_anchor_i32(scroll_flip_anchor_i32(300, 1200), 1200), 300);
+        assert_eq!(scroll_thumb_bottom_i32(240, 1440, 0, 24, 226), (189, 37));
+        assert_eq!(scroll_thumb_bottom_i32(240, 1440, 1200, 24, 226), (0, 37));
+        assert_eq!(scroll_wheel_bottom_i32(0, 1, 54, 1200), 54);
+        assert_eq!(scroll_wheel_bottom_i32(0, -1, 54, 1200), 0);
+        assert_eq!(scroll_wheel_bottom_i32(1180, 1, 54, 1200), 1200);
+
+        // Drag: a thumb with no travel holds the view; a bottom-anchored pull down reaches the newest line.
+        assert_eq!(scroll_drag_hold_i32(500, 0, 100, 1200, 0), 500);
+        assert_eq!(scroll_drag_hold_i32(500, 0, 100, 1200, 200), 600);
+        assert_eq!(scroll_drag_bottom_i32(500, 600, 100, 1200, 200), 0);
+        assert_eq!(scroll_drag_bottom_i32(500, 600, -100, 1200, 200), 1200);
+        assert_eq!(scroll_drag_bottom_i32(500, 600, 100, 1200, 0), 500);
+
+        // Jump-to-pointer in inventory rows: a 198 px track over 36 rows, 6 in view.
+        assert_eq!(scroll_centre_i32(99, 198, 36, 6), 15);
+        assert_eq!(scroll_centre_i32(-5, 198, 36, 6), 0);
+        assert_eq!(scroll_centre_i32(0, 198, 36, 6), 0);
+        assert_eq!(scroll_centre_i32(198, 198, 36, 6), 30);
+        assert_eq!(scroll_centre_i32(400, 198, 36, 6), 30);
+    }
+
+    /// Oracle: each window's own scrollbar arithmetic, transcribed expression for expression from the C# it would
+    /// replace (`ChatWindow`, `DialogService`, `InventoryWindow`), against the shared `ScrollColumn` math.
+    #[test]
+    fn scroll_column_reproduces_each_window_bar() {
+        use crate::ui::chrome::native_thumb_rect;
+        // (y, track_h, view_h, content_h, off, native, bar_w, bottom) with pad 2, native floor 16, flat floor 24.
+        let thumb = |y: f32, tr: f32, v: f32, c: f32, off: f32, native: bool, bw: f32, bottom: bool| {
+            scroll_thumb_track_f32(y, tr, v, c, off, native, bw, 2.0, 16.0, 24.0, bottom)
+        };
+
+        // The shared column's own contract: a 240 px box over 1440 px, flat thumb floored at 24.
+        assert_eq!(thumb(50.0, 240.0, 240.0, 1440.0, 0.0, false, 8.0, false), (true, 50.0, 40.0));
+        assert_eq!(thumb(50.0, 240.0, 240.0, 1440.0, 1200.0, false, 8.0, false), (true, 250.0, 40.0));
+        assert_eq!(scroll_track_h_f32(240.0, 0.0), 240.0);
+        assert_eq!(scroll_top_offset_f32(300.0, 1440.0, 240.0, false), 300.0);
+        assert_eq!(scroll_top_offset_f32(300.0, 1440.0, 240.0, true), 900.0);
+
+        // Chat: bottom-anchored ScrollPx, a 14 px grip under a 200 px body, 1000 px of history.
+        let (view, content, sp) = (200.0f32, 1000.0f32, 200.0f32);
+        let track = scroll_track_h_f32(view, 14.0);
+        assert_eq!(track, 186.0);
+        let max_scroll = content - view;
+        let mut chat_h = track * view / content;
+        if chat_h < 24.0 {
+            chat_h = 24.0;
+        }
+        let chat_top = 50.0 + (1.0 - sp / max_scroll) * (track - chat_h);
+        let (vis, top, h) = thumb(50.0, track, view, content, sp, false, 8.0, true);
+        assert!(vis);
+        assert_eq!((top.to_bits(), h.to_bits()), (chat_top.to_bits(), chat_h.to_bits()));
+        let (nvis, _, ny0, _, ny1) =
+            native_thumb_rect(282.0, 50.0, 300.0, 50.0 + track, max_scroll - sp, view, content);
+        let (vis, top, h) = thumb(50.0, track, view, content, sp, true, 18.0, true);
+        assert!(vis && nvis);
+        assert_eq!(top.to_bits(), ny0.to_bits());
+        assert!((h - (ny1 - ny0)).abs() < 1e-3);
+        let travel = track - chat_h;
+        let chat_drag = (300.0f32 - (130.0f32 - 100.0) * max_scroll / travel).clamp(0.0, max_scroll);
+        let drag = scroll_drag_move_ex_f32(300.0, 300.0, 100.0, 130.0, content, view, travel, true, true);
+        assert_eq!(drag.to_bits(), chat_drag.to_bits());
+        let held = scroll_drag_move_ex_f32(123.0, 300.0, 100.0, 130.0, content, view, 0.0, true, true);
+        assert_eq!(held, 123.0);
+        let up = scroll_mouse_wheel_anchored_f32(0.0, 0.0, content, view, 1, 3.0 * 18.0, false, true, 4.0);
+        assert_eq!(up, (true, 54.0, 0.0));
+        let down = scroll_mouse_wheel_anchored_f32(0.0, 0.0, content, view, -1, 3.0 * 18.0, false, true, 4.0);
+        assert_eq!(down, (false, 0.0, 0.0));
+
+        // Conversation window: top-anchored, a 16 px grip under a 300 px body, 900 px of replies.
+        let (body, content, scroll) = (300.0f32, 900.0f32, 150.0f32);
+        let track = scroll_track_h_f32(body, 16.0);
+        assert_eq!(track, 284.0);
+        let max_scroll = content - body;
+        let dlg_h = track.min(24.0f32.max(track * body / content));
+        let dlg_top = 80.0 + (scroll / max_scroll) * (track - dlg_h);
+        let (vis, top, h) = thumb(80.0, track, body, content, scroll, false, 9.0, false);
+        assert!(vis);
+        assert_eq!((top.to_bits(), h.to_bits()), (dlg_top.to_bits(), dlg_h.to_bits()));
+        let (nvis, _, ny0, _, ny1) = native_thumb_rect(482.0, 80.0, 500.0, 80.0 + track, scroll, body, content);
+        let (vis, top, h) = thumb(80.0, track, body, content, scroll, true, 18.0, false);
+        assert!(vis && nvis);
+        assert_eq!(top.to_bits(), ny0.to_bits());
+        assert!((h - (ny1 - ny0)).abs() < 1e-3);
+        let dlg_travel = track - 2.0 * 18.0 - 2.0 * 2.0 - h;
+        assert_eq!(scroll_travel_f32(track, h, true, 18.0, 2.0).to_bits(), dlg_travel.to_bits());
+        let dlg_drag = (150.0f32 + (90.0f32 - 60.0) * max_scroll / dlg_travel).clamp(0.0, max_scroll);
+        let drag = scroll_drag_move_ex_f32(150.0, 150.0, 60.0, 90.0, content, body, dlg_travel, false, true);
+        assert_eq!(drag.to_bits(), dlg_drag.to_bits());
+        let wheel = scroll_mouse_wheel_anchored_f32(scroll, 0.0, content, body, -1, 54.0, false, false, 4.0);
+        assert_eq!(wheel, (true, 204.0, 0.0));
+
+        // Inventory: rows, not px -- a 198 px track (6 rows of 33) over 36 rows, 6 in view, no flat thumb floor.
+        let (y0, y1, view, total) = (100.0f32, 298.0f32, 6.0f32, 36.0f32);
+        let max_rows = total - view;
+        let centre = |py: f32, native: bool| scroll_centre_f32(py, y0, y1 - y0, view, total, native, 18.0, 2.0, 16.0);
+        let inv_flat = ((150.5f32 - y0) / (y1 - y0).max(1.0) * total - view / 2.0).clamp(0.0, max_rows);
+        assert_eq!(centre(150.5, false).to_bits(), inv_flat.to_bits());
+        let (_, _, t0, _, t1) = native_thumb_rect(0.0, y0, 18.0, y1, 0.0, view, total);
+        let (_, _, t_end, _, _) = native_thumb_rect(0.0, y0, 18.0, y1, max_rows, view, total);
+        let inv_native = ((200.0f32 - (t1 - t0) / 2.0 - t0) / (t_end - t0) * max_rows).clamp(0.0, max_rows);
+        assert_eq!(centre(200.0, true).to_bits(), inv_native.to_bits());
+        assert_eq!(centre(90.0, true), 0.0);
+        assert_eq!(centre(400.0, false), max_rows);
+        let (vis, top, h) = scroll_thumb_track_f32(y0, y1 - y0, view, total, 12.0, false, 18.0, 2.0, 16.0, 0.0, false);
+        let inv_ty0 = y0 + (y1 - y0) * 12.0 / total;
+        let inv_ty1 = y0 + (y1 - y0) * ((12.0 + view) / total).min(1.0);
+        assert!(vis && (top - inv_ty0).abs() < 1e-3 && (top + h - inv_ty1).abs() < 1e-3);
+        // An arrow press glides one row with no residual cap; the glide rests within 0.005 of a row.
+        assert_eq!(scroll_step_f32(0.0, 0.0, total, view, 1.0, true, f32::INFINITY), (true, 1.0, -1.0));
+        assert_eq!(scroll_tick_smooth_snap_f32(0.004, 0.016, 18.0, 0.005), 0.0);
+        assert!(scroll_tick_smooth_snap_f32(1.0, 0.016, 18.0, 0.005) > 0.005);
+        assert_eq!(scroll_tick_smooth_snap_f32(0.4, 0.016, 18.0, 0.5), 0.0);
+
+        // A negative step no longer panics on an inverted residual clamp.
+        let (moved, off, _) =
+            scroll_mouse_wheel_anchored_f32(0.0, 0.0, 1440.0, 240.0, 1, -24.0, true, false, 4.0);
+        assert!(moved && off == 24.0);
     }
 }

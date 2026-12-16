@@ -280,17 +280,8 @@ public sealed unsafe class UiInputService : IExtenderService
 
     private static bool EscClosesNui(IntPtr nuklear)
     {
-        Window? top = null;
-        (float X, float Y, float W, float H)? primary = null, secondary = null;
-        foreach (Window w in UiHost.Windows)
-        {
-            if (w.UnderScreenFade || w.Band >= UiLayer.AboveNui) continue;
-            (float X, float Y, float W, float H)? a = w.EscArea?.Invoke();
-            (float X, float Y, float W, float H)? b = w.EscAreaSecondary?.Invoke();
-            if (a == null && b == null) continue;
-            if (top == null || w.Order > top.Order) { top = w; primary = a; secondary = b; }
-        }
-        if (top == null) return false;
+        if (!UiHost.TopEscArea(out (float X, float Y, float W, float H)? primary, out (float X, float Y, float W, float H)? secondary))
+            return false;
         if (secondary is { } s && EscNui.CloseOver(nuklear, s.X, s.Y, s.W, s.H)) return true;
         return primary is { } p && EscNui.CloseOver(nuklear, p.X, p.Y, p.W, p.H);
     }

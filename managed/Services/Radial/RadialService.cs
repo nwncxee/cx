@@ -141,6 +141,7 @@ public sealed unsafe partial class RadialService : IExtenderService
         OnMouseMotion = OnMouseMotion,
         OnMouseWheel = OnMouseWheel,
         OnKey = OnKey,
+        OnFocusLost = OnFocusLost,
         HitTestOverride = (px, py) => (_menu.Open && _menu.Contains(px, py)) || (_ctx.Open && _ctx.Contains(px, py)),
     };
 
@@ -358,6 +359,10 @@ public sealed unsafe partial class RadialService : IExtenderService
         Act(_menu.MouseDown(x, y, button), CloseAway);
         return true;
     }
+
+    /// <summary>The game lost focus (Alt-Tab, minimise): a press the menu spent will never see its release, so the release
+    /// is not owed (else the next one the player makes would be eaten). The menu stays open.</summary>
+    private static void OnFocusLost() => _pressOwned = false;
 
     private static bool OnMouseMotion(int x, int y)
     {

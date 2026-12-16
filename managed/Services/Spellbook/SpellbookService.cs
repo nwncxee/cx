@@ -59,29 +59,6 @@ public sealed class SpellbookService : IExtenderService
     private static readonly ServiceState _s = new();
     private static readonly IChordConsumer _chord = new SpellbookChord();
 
-    /// <summary>True while the Spellbook or Quickcast window is being moved or resized (for grid-snap overlay).</summary>
-    internal static bool Placing => _s.Book.Placing || _s.Qc.Placing;
-
-    /// <summary>Live Spellbook bounding rect for window-to-window snapping.</summary>
-    internal static bool BookSnapRectOut(out (float X, float Y, float W, float H) r)
-    {
-        r = (_s.Book.X, _s.Book.Y, _s.Book.W, _s.Book.H);
-        return _s.Book.Open && SpellbookKnobs.Enabled.V && GameGate.InGame;
-    }
-
-    /// <summary>Live Quickcast bounding rect for window-to-window snapping.</summary>
-    internal static bool QuickcastSnapRectOut(out (float X, float Y, float W, float H) r)
-    {
-        r = (_s.Qc.X, _s.Qc.Y, _s.Qc.W, _s.Qc.H);
-        return _s.Qc.Open && SpellbookKnobs.Enabled.V && SpellbookKnobs.QuickcastEnabled.V && GameGate.InGame;
-    }
-
-    private static (float X, float Y, float W, float H)[] GatherSnapRects(bool includeBook, bool includeQc)
-    {
-        return Chat.ChatService.GatherSnapRects(null, includeDialog: true, includeQuickbar: true,
-            includeMinimap: true, includeFullMap: true, includeSpellbook: includeBook, includeQuickcast: includeQc);
-    }
-
     /// <summary>Shared <see cref="ICascadeSink"/> matching <see cref="RadialService"/>'s native skin / flat palette look.</summary>
     internal struct CascadePainter : ICascadeSink
     {
@@ -192,7 +169,6 @@ public sealed class SpellbookService : IExtenderService
             Notice.Show(_s.Log, $"Spellbook: deleted loadout '{name}'");
         };
         _s.Book.OnMoved = PersistBookPosition;
-        _s.Book.GatherSnapRects = static () => GatherSnapRects(includeBook: false, includeQc: true);
 
         _s.Qc.LookupSpell = SpellbookNative.GetSpellInfo;
         _s.Qc.OnSound = SpellbookNative.PlaySound;
@@ -209,7 +185,6 @@ public sealed class SpellbookService : IExtenderService
         _s.Qc.OnDropQuickbar = TryDropSpellToQuickbar;
         _s.Qc.OnMoved = PersistQuickcastPosition;
         _s.Qc.OnResized = PersistQuickcastSize;
-        _s.Qc.GatherSnapRects = static () => GatherSnapRects(includeBook: true, includeQc: false);
 
         _s.Radial.LookupSpell = SpellbookNative.GetSpellInfo;
         _s.Radial.OnSound = SpellbookNative.PlaySound;
@@ -237,7 +212,12 @@ public sealed class SpellbookService : IExtenderService
             OnText = p => { _s.Book.Type(Marshal.PtrToStringUTF8(p) ?? ""); SyncKeyboard(); },
             HitTestOverride = (px, py) => _s.Book.Contains(px, py) && !Native.ModalPanelUp(),
             EscArea = () => _s.Book.Open ? (_s.Book.X, _s.Book.Y, _s.Book.W, _s.Book.H) : null,
+            OnFocusLost = static () => { _s.Book.FocusLost(); SyncKeyboard(); },
         };
+        // The title-bar drag runs on a framework mover; the book's rect is its snap target (both windows leave their
+        // own slot out of the gather, and each snaps to the other).
+        _s.Book.AttachFrame(_s.BookWin).RegisterSnapTarget(WindowSnap.Order.Spellbook,
+            static () => _s.Book.Open && SpellbookKnobs.Enabled.V && GameGate.InGame);
 
         _s.QcWin = new Window(0, 0, 0, 0)
         {
@@ -252,8 +232,11 @@ public sealed class SpellbookService : IExtenderService
             OnMouseWheel = dy => !Native.ModalPanelUp() && _s.Qc.MouseWheel(dy),
             OnKey = (k, m) => !Native.ModalPanelUp() && HandleQcInput(_s.Qc.Key((int)k, m)),
             HitTestOverride = (px, py) => _s.Qc.HitTest(px, py) && !Native.ModalPanelUp(),
+            OnFocusLost = static () => _s.Qc.FocusLost(),
         };
         UiHost.SendToBack(_s.QcWin);
+        _s.Qc.AttachFrame(_s.QcWin).RegisterSnapTarget(WindowSnap.Order.Quickcast,
+            static () => _s.Qc.Open && SpellbookKnobs.Enabled.V && SpellbookKnobs.QuickcastEnabled.V && GameGate.InGame);
 
         _s.RadialWin = new Window(0, 0, 0, 0)
         {
@@ -1304,7 +1287,7 @@ public sealed class SpellbookService : IExtenderService
                     case "readyonly": SpellbookKnobs.QuickcastReadyOnly.Set(!SpellbookKnobs.QuickcastReadyOnly.V); break;
                     case "showexcl": _s.Qc.ShowExcluded = !_s.Qc.ShowExcluded; break;
                     case "settings": SpellbookNative.PlaySound(SpellSounds.Button); KnobPanelService.Open(SpellbookKnobs.G); break;
-                    case "close": if (!SpellbookKnobs.QuickcastLocked.V) { _s.Qc.Open = false; PersistQuickcastOpen(false); } break;
+                    case "close": if (!SpellbookKnobs.QuickcastLocked.V) { _s.Qc.Open = false; _s.Qc.CancelPlacement(); PersistQuickcastOpen(false); } break;
                 }
             },
             onChildren: tag =>
@@ -1567,6 +1550,7 @@ public sealed class SpellbookService : IExtenderService
         {
             CloseAllModals();
             _s.Qc.Open = false;
+            _s.Qc.CancelPlacement();
             SyncKeyboard();
         }
     }
@@ -1657,6 +1641,7 @@ public sealed class SpellbookService : IExtenderService
     internal static void CloseAllModals()
     {
         _s.Book.Open = false;
+        _s.Book.CancelPlacement();
         _s.Radial.Close();
         _s.RadialTargetOid = TargetSnapshot.Invalid;
         CloseCtxMenu();
@@ -1897,7 +1882,7 @@ public sealed class SpellbookService : IExtenderService
     private static void DrawBook()
     {
         if (!_s.Book.Open || !SpellbookKnobs.Enabled.V) return;
-        if (!GameGate.InGame) { _s.Book.Open = false; SyncKeyboard(); return; }
+        if (!GameGate.InGame) { _s.Book.Open = false; _s.Book.CancelPlacement(); SyncKeyboard(); return; }
         if (!EnsureFacesAndLayout()) return;
         SpellbookNative.FillSnapshot(_s.Snap);
         EnsureCharLoaded();

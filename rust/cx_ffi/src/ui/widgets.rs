@@ -17,8 +17,9 @@ use cx_core::ui::widgets::{
     dropdown_filter_char_allowed, dropdown_initial_scroll_f32, dropdown_place_f32,
     find_caret_row_entries, list_item_at_f32, multiline_ensure_caret_visible, next_char_u16,
     normalize_multiline_u16, normalize_singleline_u16, paragraph_bounds_u16, prev_char_u16,
-    row_hit_index_f32, scroll_clamp_f32, scroll_drag_move_f32, scroll_max_offset_f32,
-    scroll_mouse_wheel_f32, scroll_thumb_rect_f32, scroll_tick_smooth_f32, scroll_travel_f32,
+    row_hit_index_f32, scroll_centre_f32, scroll_clamp_f32, scroll_drag_move_ex_f32,
+    scroll_max_offset_f32, scroll_mouse_wheel_anchored_f32, scroll_step_f32, scroll_thumb_track_f32,
+    scroll_tick_smooth_snap_f32, scroll_top_offset_f32, scroll_track_h_f32, scroll_travel_f32,
     sel_bounds, sel_is_active, sel_normalized_range, select_word_at_u16, text_key_classify,
     tooltip_alpha_f32, tooltip_hover_since, tooltip_place_box_f32, tooltip_tick, tooltip_visible,
     tooltip_wrap_width_f32, truncate_u16_fit, word_left_u16, word_right_u16,
@@ -857,47 +858,6 @@ pub extern "C" fn cxrs_ui_scroll_clamp(offset: f32, content_h: f32, h: f32) -> f
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn cxrs_ui_scroll_tick_smooth(residual: f32, dt: f32, rate: f32) -> f32 {
-    scroll_tick_smooth_f32(residual, dt, rate)
-}
-
-#[unsafe(no_mangle)]
-#[allow(clippy::too_many_arguments)]
-pub unsafe extern "C" fn cxrs_ui_scroll_thumb_rect(
-    y: f32,
-    h: f32,
-    content_h: f32,
-    display_off: f32,
-    eff_scale: f32,
-    native: u8,
-    bar_w: f32,
-    pad_y: f32,
-    min_native_thumb: f32,
-    out_top: *mut f32,
-    out_h: *mut f32,
-) -> u8 {
-    if out_top.is_null() || out_h.is_null() || !out_top.is_aligned() || !out_h.is_aligned() {
-        return 0;
-    }
-    let (vis, top, th) = scroll_thumb_rect_f32(
-        y,
-        h,
-        content_h,
-        display_off,
-        eff_scale,
-        native != 0,
-        bar_w,
-        pad_y,
-        min_native_thumb,
-    );
-    unsafe {
-        *out_top = top;
-        *out_h = th;
-    }
-    u8::from(vis)
-}
-
-#[unsafe(no_mangle)]
 pub extern "C" fn cxrs_ui_scroll_travel(
     h: f32,
     thumb_h: f32,
@@ -909,15 +869,75 @@ pub extern "C" fn cxrs_ui_scroll_travel(
 }
 
 #[unsafe(no_mangle)]
+pub extern "C" fn cxrs_ui_scroll_tick_smooth_snap(
+    residual: f32,
+    dt: f32,
+    rate: f32,
+    snap: f32,
+) -> f32 {
+    scroll_tick_smooth_snap_f32(residual, dt, rate, snap)
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn cxrs_ui_scroll_track_h(h: f32, end_inset: f32) -> f32 {
+    scroll_track_h_f32(h, end_inset)
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn cxrs_ui_scroll_top_offset(display_off: f32, content_h: f32, h: f32, bottom: u8) -> f32 {
+    scroll_top_offset_f32(display_off, content_h, h, bottom != 0)
+}
+
+#[unsafe(no_mangle)]
 #[allow(clippy::too_many_arguments)]
-pub unsafe extern "C" fn cxrs_ui_scroll_mouse_wheel(
+pub unsafe extern "C" fn cxrs_ui_scroll_thumb_track(
+    y: f32,
+    track_h: f32,
+    view_h: f32,
+    content_h: f32,
+    display_off: f32,
+    native: u8,
+    bar_w: f32,
+    pad_y: f32,
+    min_native_thumb: f32,
+    min_flat_thumb: f32,
+    bottom: u8,
+    out_top: *mut f32,
+    out_h: *mut f32,
+) -> u8 {
+    if out_top.is_null() || out_h.is_null() || !out_top.is_aligned() || !out_h.is_aligned() {
+        return 0;
+    }
+    let (vis, top, th) = scroll_thumb_track_f32(
+        y,
+        track_h,
+        view_h,
+        content_h,
+        display_off,
+        native != 0,
+        bar_w,
+        pad_y,
+        min_native_thumb,
+        min_flat_thumb,
+        bottom != 0,
+    );
+    unsafe {
+        *out_top = top;
+        *out_h = th;
+    }
+    u8::from(vis)
+}
+
+#[unsafe(no_mangle)]
+#[allow(clippy::too_many_arguments)]
+pub unsafe extern "C" fn cxrs_ui_scroll_step(
     offset: f32,
     residual: f32,
     content_h: f32,
     h: f32,
-    dy: i32,
-    step: f32,
+    delta: f32,
     smooth: u8,
+    cap: f32,
     out_offset: *mut f32,
     out_residual: *mut f32,
 ) -> u8 {
@@ -929,7 +949,7 @@ pub unsafe extern "C" fn cxrs_ui_scroll_mouse_wheel(
         return 0;
     }
     let (moved, noff, nres) =
-        scroll_mouse_wheel_f32(offset, residual, content_h, h, dy, step, smooth != 0);
+        scroll_step_f32(offset, residual, content_h, h, delta, smooth != 0, cap);
     unsafe {
         *out_offset = noff;
         *out_residual = nres;
@@ -938,15 +958,75 @@ pub unsafe extern "C" fn cxrs_ui_scroll_mouse_wheel(
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn cxrs_ui_scroll_drag_move(
+#[allow(clippy::too_many_arguments)]
+pub unsafe extern "C" fn cxrs_ui_scroll_mouse_wheel_anchored(
+    offset: f32,
+    residual: f32,
+    content_h: f32,
+    h: f32,
+    dy: i32,
+    step: f32,
+    smooth: u8,
+    bottom: u8,
+    cap_steps: f32,
+    out_offset: *mut f32,
+    out_residual: *mut f32,
+) -> u8 {
+    if out_offset.is_null()
+        || out_residual.is_null()
+        || !out_offset.is_aligned()
+        || !out_residual.is_aligned()
+    {
+        return 0;
+    }
+    let (moved, noff, nres) = scroll_mouse_wheel_anchored_f32(
+        offset,
+        residual,
+        content_h,
+        h,
+        dy,
+        step,
+        smooth != 0,
+        bottom != 0,
+        cap_steps,
+    );
+    unsafe {
+        *out_offset = noff;
+        *out_residual = nres;
+    }
+    u8::from(moved)
+}
+
+#[unsafe(no_mangle)]
+#[allow(clippy::too_many_arguments)]
+pub extern "C" fn cxrs_ui_scroll_drag_move_ex(
+    current: f32,
     grab_off: f32,
     grab_y: f32,
     my: f32,
     content_h: f32,
     h: f32,
     travel: f32,
+    bottom: u8,
+    hold: u8,
 ) -> f32 {
-    scroll_drag_move_f32(grab_off, grab_y, my, content_h, h, travel)
+    scroll_drag_move_ex_f32(current, grab_off, grab_y, my, content_h, h, travel, bottom != 0, hold != 0)
+}
+
+#[unsafe(no_mangle)]
+#[allow(clippy::too_many_arguments)]
+pub extern "C" fn cxrs_ui_scroll_centre(
+    py: f32,
+    y: f32,
+    track_h: f32,
+    view_h: f32,
+    content_h: f32,
+    native: u8,
+    bar_w: f32,
+    pad_y: f32,
+    min_native_thumb: f32,
+) -> f32 {
+    scroll_centre_f32(py, y, track_h, view_h, content_h, native != 0, bar_w, pad_y, min_native_thumb)
 }
 
 // ============================================================================
@@ -1062,12 +1142,31 @@ mod tests {
             // ScrollColumn
             let mut top = 0.0;
             let mut th = 0.0;
-            assert_eq!(cxrs_ui_scroll_thumb_rect(50.0, 240.0, 1440.0, 0.0, 1.0, 1, 18.0, 2.0, 16.0, &mut top, &mut th), 1);
+            assert_eq!(cxrs_ui_scroll_thumb_track(50.0, 240.0, 240.0, 1440.0, 0.0, 1, 18.0, 2.0, 16.0, 24.0, 0, &mut top, &mut th), 1);
             assert!((top - 70.0).abs() < 1e-4 && (th - 30.0).abs() < 1e-4);
             let mut noff = 0.0;
             let mut nres = 0.0;
-            assert_eq!(cxrs_ui_scroll_mouse_wheel(0.0, 0.0, 1440.0, 240.0, -1, 24.0, 1, &mut noff, &mut nres), 1);
+            assert_eq!(cxrs_ui_scroll_mouse_wheel_anchored(0.0, 0.0, 1440.0, 240.0, -1, 24.0, 1, 0, 4.0, &mut noff, &mut nres), 1);
             assert!((noff - 24.0).abs() < 1e-4 && (nres + 24.0).abs() < 1e-4);
+
+            // ScrollColumn options: grip-inset track, bottom anchoring, held drag, jump-to-pointer, glide steps.
+            assert_eq!(cxrs_ui_scroll_track_h(200.0, 14.0), 186.0);
+            assert_eq!(cxrs_ui_scroll_top_offset(200.0, 1000.0, 200.0, 1), 600.0);
+            assert_eq!(cxrs_ui_scroll_thumb_track(50.0, 240.0, 240.0, 1440.0, 0.0, 0, 8.0, 2.0, 16.0, 24.0, 1, &mut top, &mut th), 1);
+            assert!((top - 250.0).abs() < 1e-4 && (th - 40.0).abs() < 1e-4);
+            assert_eq!(cxrs_ui_scroll_thumb_track(50.0, 0.0, 240.0, 1440.0, 0.0, 0, 8.0, 2.0, 16.0, 24.0, 0, &mut top, &mut th), 0);
+            assert_eq!(cxrs_ui_scroll_mouse_wheel_anchored(0.0, 0.0, 1440.0, 240.0, 1, 24.0, 0, 1, 4.0, &mut noff, &mut nres), 1);
+            assert!((noff - 24.0).abs() < 1e-4 && nres == 0.0);
+            assert_eq!(cxrs_ui_scroll_step(0.0, 0.0, 36.0, 6.0, 1.0, 1, f32::INFINITY, &mut noff, &mut nres), 1);
+            assert!((noff - 1.0).abs() < 1e-6 && (nres + 1.0).abs() < 1e-6);
+            assert_eq!(cxrs_ui_scroll_step(0.0, 0.0, 36.0, 6.0, -1.0, 1, 4.0, &mut noff, &mut nres), 0);
+            assert_eq!(cxrs_ui_scroll_drag_move_ex(123.0, 300.0, 100.0, 130.0, 1000.0, 200.0, 0.0, 1, 1), 123.0);
+            assert_eq!(cxrs_ui_scroll_drag_move_ex(123.0, 300.0, 100.0, 130.0, 1000.0, 200.0, 0.0, 0, 0), 0.0);
+            assert_eq!(cxrs_ui_scroll_centre(400.0, 100.0, 198.0, 6.0, 36.0, 0, 18.0, 2.0, 16.0), 30.0);
+            assert_eq!(cxrs_ui_scroll_tick_smooth_snap(0.004, 0.016, 18.0, 0.005), 0.0);
+            assert_eq!(cxrs_ui_scroll_thumb_track(0.0, 1.0, 1.0, 2.0, 0.0, 0, 8.0, 2.0, 16.0, 24.0, 0, core::ptr::null_mut(), &mut th), 0);
+            assert_eq!(cxrs_ui_scroll_step(0.0, 0.0, 36.0, 6.0, 1.0, 0, 4.0, &mut noff, core::ptr::null_mut()), 0);
+            assert_eq!(cxrs_ui_scroll_mouse_wheel_anchored(0.0, 0.0, 36.0, 6.0, 1, 1.0, 0, 0, 4.0, core::ptr::null_mut(), &mut nres), 0);
         }
     }
 
@@ -1121,8 +1220,9 @@ mod tests {
             assert_eq!(cxrs_ui_cascade_anim(100, 0, 50, 1, 1, 0, 8.0, 1.0, raw_f32_out.mut_ptr::<f32>(), &mut ok_f32, &mut ok_f32), 0);
             assert_eq!(cxrs_ui_dropdown_place(5, 20.0, 100.0, 120.0, 500.0, 0, raw_f32_out.mut_ptr::<f32>(), &mut ok_f32, &mut ok_u8), 0);
             assert_eq!(cxrs_ui_dropdown_anim(10, 1000, 0.1, 0, 20.0, raw_f32_out.mut_ptr::<f32>(), &mut ok_f32), 0);
-            assert_eq!(cxrs_ui_scroll_thumb_rect(0.0, 100.0, 500.0, 0.0, 1.0, 0, 8.0, 2.0, 16.0, raw_f32_out.mut_ptr::<f32>(), &mut ok_f32), 0);
-            assert_eq!(cxrs_ui_scroll_mouse_wheel(0.0, 0.0, 500.0, 100.0, -1, 20.0, 0, raw_f32_out.mut_ptr::<f32>(), &mut ok_f32), 0);
+            assert_eq!(cxrs_ui_scroll_thumb_track(0.0, 100.0, 100.0, 500.0, 0.0, 0, 8.0, 2.0, 16.0, 24.0, 0, raw_f32_out.mut_ptr::<f32>(), &mut ok_f32), 0);
+            assert_eq!(cxrs_ui_scroll_step(0.0, 0.0, 500.0, 100.0, 20.0, 0, 80.0, &mut ok_f32, raw_f32_out.mut_ptr::<f32>()), 0);
+            assert_eq!(cxrs_ui_scroll_mouse_wheel_anchored(0.0, 0.0, 500.0, 100.0, -1, 20.0, 0, 1, 4.0, raw_f32_out.mut_ptr::<f32>(), &mut ok_f32), 0);
 
             let raw_tip = crate::test_util::MisalignedBuf::<32>::zeroed();
             assert_eq!(cxrs_ui_tooltip_alpha(raw_tip.ptr::<TooltipState>(), 100, 50, 20, 40), 0.0);

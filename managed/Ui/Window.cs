@@ -107,10 +107,6 @@ public sealed class Window
     private UiLayer _drawBand;
     private int _bandFrame = -1;
 
-    /// <summary><see cref="Order"/> as the current input walk began, so a handler that closes a popup partway does not
-    /// move its window under the walk's cursor; <see cref="int.MinValue"/> for one registered since.</summary>
-    internal int WalkOrder = int.MinValue;
-
     /// <summary>True when a NUI window covers the point (<paramref name="nuiCovers"/>) and this window draws under NUI.</summary>
     internal bool CoveredByNui(bool nuiCovers) => CX.Framework.RustHost.UiCoveredByNui((byte)Band, nuiCovers);
 
@@ -118,11 +114,16 @@ public sealed class Window
     internal int Order => (int)CX.Framework.RustHost.UiBandOrder((byte)Band, Z);
 
     /// <summary>Capability flags. A non-focusable window is skipped by focus hit-testing but still drives the
-    /// cursor; draggable/resizable expose the move/resize cursor zones.
-    /// ponytail: promote the drag/resize state machine here when a second consumer needs it.</summary>
+    /// cursor; draggable/resizable expose the move/resize cursor zones (a <see cref="Frame"/> replaces both, and owns
+    /// the drag/resize state machine itself).</summary>
     public bool Focusable = true;
     public bool Draggable;
     public bool Resizable;
+
+    /// <summary>The framework mover this window's owner drives, if any (set by the <see cref="WindowFrame"/>
+    /// constructor). When set it supplies the move/resize cursor in place of <see cref="Draggable"/> and
+    /// <see cref="Resizable"/>, so the cursor changes exactly where a press would grab.</summary>
+    internal WindowFrame? Frame;
 
     /// <summary>Content asserts this while it owns the keyboard (typing) -- the lift of ChatService.IsTyping.
     /// The arbiter's keyboard-owned gate is set only when this window is ALSO the focused one, so focus alone
@@ -213,9 +214,17 @@ public sealed class Window
     /// Zero-alloc: a plain scan, no LINQ or closures -- this runs on the render thread.</summary>
     public CursorKind CursorAt(float px, float py)
     {
-        byte chrome = RustHost.UiHostWindowChromeCursor(px, py, X, Y, W, H, Metrics.Scale, Resizable, Draggable);
-        if (chrome == ChromeCursorResize) return CursorKind.Resize;
-        if (chrome == ChromeCursorMove) return CursorKind.Move;
+        if (Frame is { } frame)
+        {
+            CursorKind grab = frame.CursorAt(px, py);
+            if (grab != CursorKind.None) return grab;
+        }
+        else
+        {
+            byte chrome = RustHost.UiHostWindowChromeCursor(px, py, X, Y, W, H, Metrics.Scale, Resizable, Draggable);
+            if (chrome == ChromeCursorResize) return CursorKind.Resize;
+            if (chrome == ChromeCursorMove) return CursorKind.Move;
+        }
         for (int i = 0; i < Regions.Count; i++)
             if (Regions[i].Contains(px, py)) return Regions[i].Cursor;
         return CursorKind.Default;

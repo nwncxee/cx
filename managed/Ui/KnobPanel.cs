@@ -301,7 +301,9 @@ public sealed partial class KnobPanel
         Drop.Animate = true;
     }
 
-    private bool _moving; private float _mgx, _mgy;
+    /// <summary>The framework mover that drags the panel by its header: set by <see cref="KnobPanelService.NewWindow"/>
+    /// (null for a panel with no window, which does not move). Its window carries the panel's rect, written at each press.</summary>
+    internal WindowFrame? Mover;
     private Row? _grab;
     private Row? _editRow; private string _editText = "";
     private int _editCaret, _editAnchor, _editScroll;
@@ -359,7 +361,7 @@ public sealed partial class KnobPanel
     /// baked at <paramref name="em"/>. Keeps the last category / submenu selection.</summary>
     public void OpenAt(float vpW, float vpH, float em, GlyphAtlas? body, GlyphAtlas? small)
     {
-        Open = true; _pressed = Modal; _grab = null; _moving = false; ClearEdit(); Collapsed = false; ResetKeyCapture();
+        Open = true; _pressed = Modal; _grab = null; Mover?.Cancel(); ClearEdit(); Collapsed = false; ResetKeyCapture();
         _confirm = null; _copied = null; _openAccordions.Clear(); DisarmReset();
         ResetSearchState();
         _hoverAlloy = false; _hoverReset = false; _hoverSearchClear = false;
@@ -398,7 +400,7 @@ public sealed partial class KnobPanel
     public void Close()
     {
         bool wasOpen = Open;
-        Open = false; _pressed = false; _grab = null; _moving = false; ClearEdit(); ResetKeyCapture();
+        Open = false; _pressed = false; _grab = null; Mover?.Cancel(); ClearEdit(); ResetKeyCapture();
         _confirm = null; _copied = null; _hoverRow = null; _hoverDot = null; _hoverDotTip = "";
         _pressBtn = null; _pressBtnWasArmed = null;
         _pressClose = false; _pressCollapse = false; _pressHeaderBtn = false; _pressReset = false; _pressResetWasArmed = false;
@@ -1243,7 +1245,7 @@ public sealed partial class KnobPanel
             Close(); _pressed = true;
             return true;
         }
-        _pressed = true; _grab = null; _moving = false;
+        _pressed = true; _grab = null; Mover?.Cancel();
         _pressBtn = null; _pressBtnWasArmed = null;
         _pressClose = false; _pressCollapse = false; _pressHeaderBtn = false; _pressReset = false; _pressResetWasArmed = false;
         Row? armed = _confirm; _confirm = null;
@@ -1257,7 +1259,7 @@ public sealed partial class KnobPanel
         if (OverHeaderButton(mx, my)) { _pressHeaderBtn = true; return true; }
         if (OverHeaderChoice(mx, my)) { OpenHeaderChoice(); return true; }
         if (ClickSearch(mx, my)) return true;
-        if (my < Y + HeaderH) { _moving = true; _mgx = mx - X; _mgy = my - Y; return true; }
+        if (my < Y + HeaderH) { BeginMove(mx, my); return true; }
         if (ClickAlloyDock(mx, my)) { UiSound.PlayCheck(); return true; }
         if (HasFooter && mx >= List.X && my >= Y + H - FooterH)
         {
@@ -1464,9 +1466,10 @@ public sealed partial class KnobPanel
     {
         _lastMx = mx; _lastMy = my;
         if (!Open) return false;
-        if (_moving)
+        if (Mover is { Active: true } mover)
         {
-            X = Window.ClampAxis(mx - _mgx, W, VpW); Y = Window.ClampAxis(my - _mgy, ShownH, VpH);
+            mover.Motion(mx, my);
+            X = mover.Window.X; Y = mover.Window.Y;
             Place();
             return true;
         }
@@ -1542,7 +1545,7 @@ public sealed partial class KnobPanel
         bool c = _pressed;
         bool pClose = _pressClose, pCol = _pressCollapse, pHdr = _pressHeaderBtn, pReset = _pressReset, pResetArmed = _pressResetWasArmed;
         Row? pBtn = _pressBtn, pBtnArmed = _pressBtnWasArmed;
-        _pressed = false; _grab = null; _moving = false;
+        _pressed = false; _grab = null; Mover?.Release();
         _pressClose = false; _pressCollapse = false; _pressHeaderBtn = false; _pressReset = false; _pressResetWasArmed = false;
         _pressBtn = null; _pressBtnWasArmed = null;
         _search.MouseUp();
@@ -1581,7 +1584,29 @@ public sealed partial class KnobPanel
         return c;
     }
 
-    public bool Moving => _moving;
+    public bool Moving => Mover is { Placing: true };
+
+    /// <summary>A header press: the mover grabs the panel at the pointer. The frame clamps and snaps with its window's
+    /// own rect, so that is made the panel's first.</summary>
+    private void BeginMove(float mx, float my)
+    {
+        if (Mover is not { } mover) return;
+        Window w = mover.Window;
+        w.X = X; w.Y = Y; w.W = W; w.H = ShownH;
+        mover.Press(mx, my);
+    }
+
+    /// <summary>The window lost focus (an Alt-Tab with a button held): every drag ends where it stands, with no release to
+    /// fire a button or save anything. The press stays ours, so the late release is still swallowed.</summary>
+    public void CancelDrags()
+    {
+        Mover?.Cancel(); _grab = null;
+        _pressClose = false; _pressCollapse = false; _pressHeaderBtn = false; _pressReset = false; _pressResetWasArmed = false;
+        _pressBtn = null; _pressBtnWasArmed = null;
+        _search.MouseUp();
+        Cats.MouseUp(); SubCol.MouseUp(); List.MouseUp(); Drop.MouseUp();
+    }
+
     /// <summary>True while a slider is being dragged: a consumer's model changes per motion.</summary>
     public bool SliderDragging => _grab != null;
 

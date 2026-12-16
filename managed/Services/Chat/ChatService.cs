@@ -41,6 +41,10 @@ public sealed unsafe partial class ChatService : IExtenderService
     {
         _log = log;
         UiCategory.Declare();
+        // The chat windows as a snap target for every other window's move, and their move or resize as a reason to show
+        // the grid; both before the self-checks, and with the chatbox off too (the sources then answer nothing).
+        WindowSnap.Register(WindowSnap.Order.Chat, WriteChatSnapRects);
+        WindowSnap.RegisterPlacing(AnyWindowPlacing);
         SelfCheckGuard.Run("ChatService", log, () =>
         {
             ChatWindow.SelfCheck(log);
@@ -72,6 +76,8 @@ public sealed unsafe partial class ChatService : IExtenderService
             InputWindowApprovedExamples.SelfCheck(log);
             ClickThroughApprovedExamples.SelfCheck(log);
             WindowPickerApprovedExamples.SelfCheck(log);
+            FocusLossApprovedExamples.SelfCheck(log);
+            ChatScrollApprovedExamples.SelfCheck(log);
             VoiceMenuRegressions.SelfCheck(log);
             ChatSaveRegressions.SelfCheck(log);
             ChatStore.SelfCheck(log);

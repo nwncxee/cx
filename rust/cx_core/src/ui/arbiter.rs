@@ -192,7 +192,7 @@ pub const fn over_gui_window(layer: u8, captures_pointer: bool) -> bool {
     layer != LAYER_UNDER_GUI && captures_pointer
 }
 
-/// Whether a CX window is asked ahead of the NUI/engine-GUI yield (`UiHost.TakesBeforeNui`).
+/// Whether a CX window is asked ahead of the NUI/engine-GUI yield (the capture walk of `crate::ui::registry`).
 #[inline]
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
     ensures

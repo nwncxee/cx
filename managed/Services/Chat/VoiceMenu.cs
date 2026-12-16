@@ -65,6 +65,9 @@ internal static unsafe class VoiceMenu
             OnMouseMotion = static (x, y) => S.Panel.Motion(x, y),
             OnMouseWheel = static dy => S.Panel.Wheel(dy),
             HitTestOverride = static (x, y) => Covers(x, y),
+            // The pointer grab is gone with the focus: a title drag or an edge resize ends where it is and saves
+            // nothing, as when the menu closes mid-drag, instead of following the pointer back in.
+            OnFocusLost = static () => S.Panel.CancelGrab(),
         };
     }
 

@@ -226,7 +226,6 @@
 1 managed/Services/Chat/ChatService.Send.cs
 1 managed/Services/Chat/Core/Input/TypingSignal.cs
 3 managed/Services/Chat/Core/Window/ChatAnim.cs
-6 managed/Services/Chat/Core/Window/ChatWindow.cs
 6 managed/Services/Chat/Render/ChatRenderer.cs
 5 managed/Services/Chat/Render/WindowRenderer.cs
 10 managed/Services/CombatText/CombatTextService.cs

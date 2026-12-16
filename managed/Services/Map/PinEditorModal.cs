@@ -302,14 +302,27 @@ internal sealed class PinEditorModal
         return true;
     }
 
+    /// <summary>Escape, the window's <see cref="Window.OnEscape"/>: closes the editor unsaved. False while it is shut,
+    /// so Escape falls to the window below.</summary>
+    public bool Escape()
+    {
+        if (!Open) return false;
+        Close();
+        return true;
+    }
+
+    /// <summary>The game window lost focus: ends a text-selection or scrollbar drag and a held button whose release
+    /// will not arrive. The note stays open, as a misclick never loses it.</summary>
+    public void CancelPointer()
+    {
+        _pressBtn = 0;
+        _editor.MouseUp();
+    }
+
     public bool Key(uint sdlKey, int sdlMods, GlyphAtlas? small)
     {
         if (!Open) return false;
-        if (sdlKey == KeyEscape)
-        {
-            Close();
-            return true;
-        }
+        if (sdlKey == KeyEscape) return Escape();
         bool ctrl = (sdlMods & SdlKeymod.Ctrl) != 0;
         if (ctrl && (sdlKey == KeyReturn || sdlKey == KeyKpEnter))
         {

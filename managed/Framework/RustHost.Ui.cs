@@ -67,9 +67,6 @@ public static unsafe partial class RustHost
     private static extern byte cxrs_ui_over_gui_window(byte layer, byte capturesPointer);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern byte cxrs_ui_takes_before_nui(byte capturesPointer, byte suppressChords, byte band, byte hit);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern byte cxrs_ui_gui_pointer(int mx, int my, int vpW, int vpH, int* outX, int* outY);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
@@ -212,8 +209,6 @@ public static unsafe partial class RustHost
     internal static bool UiCoveredByNui(byte band, bool nuiCovers) => cxrs_ui_covered_by_nui(band, nuiCovers ? (byte)1 : (byte)0) != 0;
     internal static bool UiOverGuiWindow(byte layer, bool capturesPointer)
         => cxrs_ui_over_gui_window(layer, capturesPointer ? (byte)1 : (byte)0) != 0;
-    internal static bool UiTakesBeforeNui(bool capturesPointer, bool suppressChords, byte band, bool hit)
-        => cxrs_ui_takes_before_nui(capturesPointer ? (byte)1 : (byte)0, suppressChords ? (byte)1 : (byte)0, band, hit ? (byte)1 : (byte)0) != 0;
 
     internal static (int X, int Y) UiGuiPointer(int mx, int my, int vpW, int vpH)
     {

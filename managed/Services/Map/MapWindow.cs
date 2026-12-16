@@ -54,7 +54,7 @@ internal sealed class MapWindow
     public bool Open;
     public bool SearchFocused;
     public float X, Y, W = 700f, H = 540f;
-    public bool Placing => _draggingWin || _resizingWin;
+    public bool Placing => _frame.Placing;
 
     // Layout rects
     private float _hdrH, _ftrH, _sideW;
@@ -81,11 +81,11 @@ internal sealed class MapWindow
     private float _cursorWx, _cursorWy;
     private MapHit _hovered;
 
-    private bool _draggingWin;
-    private float _dragWinOffX, _dragWinOffY;
-    private bool _resizingWin;
-    private float _resizeStartMx, _resizeStartMy, _resizeStartW, _resizeStartH;
-    private (float X, float Y, float W, float H)[] _snapRects = Array.Empty<(float, float, float, float)>();
+    /// <summary>The map's mover: the header drags it at once, the bottom-right corner resizes it (no snap on the
+    /// resize), both kept on screen.</summary>
+    private readonly WindowFrame _frame;
+    /// <summary>The viewport the last pointer motion handed over: a drag clamps to it, a resize stops at its edge.</summary>
+    private int _vw, _vh;
 
     private bool _panning;
     private float _panStartMx, _panStartMy, _panLastMx, _panLastMy;
@@ -121,7 +121,28 @@ internal sealed class MapWindow
     public Action<float, float>? OnMoved;
     public Action<float, float>? OnResized;
     public Action? OnKeyboardFocusChanged;
-    public Func<(float X, float Y, float W, float H)[]>? GatherSnapRects;
+
+    public MapWindow()
+    {
+        _frame = new WindowFrame(() => (X, Y, W, H), (x, y, w, h) => { X = x; Y = y; W = w; H = h; })
+        {
+            ResizeEdges = (byte)(RustHost.FrameEdgeRight | RustHost.FrameEdgeBottom),
+            GripPx = 16f,
+            ZoneScale = static () => ChromeScale,
+            MinSize = static () => (MinW * ChromeScale, MinH * ChromeScale),
+            MaxSize = () => (_vw - X, _vh - Y),
+            ResizeSnap = FrameResizeSnap.None,
+            Viewport = () => (_vw, _vh),
+            ClampAlways = true,
+            SnapOrder = WindowSnap.Order.FullMap,
+            Cursor = FrameCursor.None,
+            OnPlaced = resize =>
+            {
+                if (resize) OnResized?.Invoke(W, H);
+                else OnMoved?.Invoke(X, Y);
+            },
+        };
+    }
 
     public bool Contains(float px, float py)
         => Open && px >= X && px <= X + W && py >= Y && py <= Y + H;
@@ -348,7 +369,7 @@ internal sealed class MapWindow
             UiText.Draw(chrome, small, hint, X + W - 18f * s - hw, fBase, Tx3, X + W - 16f * s);
 
         // Resize corner grip (bottom-right, chatbox style)
-        UiChrome.ResizeGrip(chrome, X + W - 3f * s, Y + H - 3f * s, _hoverResize || _resizingWin);
+        UiChrome.ResizeGrip(chrome, X + W - 3f * s, Y + H - 3f * s, _hoverResize || _frame.Resizing);
 
         skin?.Flush();
         if (chrome.VertexCount > 0)
@@ -508,18 +529,9 @@ internal sealed class MapWindow
                 if (_search.Dragging) { _search.MouseUp(); handled = true; }
                 else _search.MouseUp();
             }
-            if (_draggingWin)
-            {
-                _draggingWin = false;
-                OnMoved?.Invoke(X, Y);
-                return true;
-            }
-            if (_resizingWin)
-            {
-                _resizingWin = false;
-                OnResized?.Invoke(W, H);
-                return true;
-            }
+            // Only the left release ends the left press's move or resize (any button's used to); it saves through
+            // OnPlaced.
+            if (btn == BtnLeft && _frame.Release(mx, my)) return true;
             if (_sideScroll.MouseUp()) return true;
 
             if (_pinDragging)
@@ -598,11 +610,10 @@ internal sealed class MapWindow
         SetSearchFocused(false);
 
         // Resize corner (bottom-right 16x16)
-        if (btn == BtnLeft && mx >= X + W - 16f * s && my >= Y + H - 16f * s)
+        byte cornerEdges = btn == BtnLeft ? _frame.EdgesAt(mx, my) : (byte)0;
+        if (cornerEdges != 0)
         {
-            _resizingWin = true;
-            _resizeStartMx = mx; _resizeStartMy = my;
-            _resizeStartW = W; _resizeStartH = H;
+            _frame.Grab(mx, my, cornerEdges);
             return true;
         }
 
@@ -620,10 +631,7 @@ internal sealed class MapWindow
                 }
             }
             // Drag window by header
-            _draggingWin = true;
-            _dragWinOffX = mx - X;
-            _dragWinOffY = my - Y;
-            _snapRects = GatherSnapRects?.Invoke() ?? Array.Empty<(float, float, float, float)>();
+            _frame.Grab(mx, my, 0);
             return true;
         }
 
@@ -741,23 +749,8 @@ internal sealed class MapWindow
         _lastMx = mx; _lastMy = my;
         float s = ChromeScale;
 
-        if (_draggingWin)
-        {
-            float nx = mx - _dragWinOffX;
-            float ny = my - _dragWinOffY;
-            Chat.Core.ChatWindow.SnapRect(ref nx, ref ny, W, H);
-            if (Chat.Core.ChatWindow.EdgeThresh > 0)
-                Chat.Core.ChatWindow.SnapToRects(ref nx, ref ny, W, H, _snapRects);
-            X = Math.Clamp(nx, 0f, MathF.Max(0f, vw - W));
-            Y = Math.Clamp(ny, 0f, MathF.Max(0f, vh - H));
-            return true;
-        }
-        if (_resizingWin)
-        {
-            W = Math.Clamp(_resizeStartW + (mx - _resizeStartMx), MinW * s, MathF.Max(MinW * s, vw - X));
-            H = Math.Clamp(_resizeStartH + (my - _resizeStartMy), MinH * s, MathF.Max(MinH * s, vh - Y));
-            return true;
-        }
+        _vw = vw; _vh = vh;
+        if (_frame.Motion(mx, my)) return true;
         if (_sideScroll.MouseMove(mx, my)) return true;
 
         if (_pinDragging)
@@ -802,7 +795,7 @@ internal sealed class MapWindow
             return false;
         }
 
-        _hoverResize = mx >= X + W - 16f * s && my >= Y + H - 16f * s;
+        _hoverResize = _frame.EdgesAt(mx, my) != 0;
 
         // Toolbar hover + tooltips
         _hoverTool = -1;
@@ -897,24 +890,26 @@ internal sealed class MapWindow
         return Contains(_lastMx, _lastMy);
     }
 
-    public bool Key(MapModel model, uint sdlKey, int sdlMods)
+    /// <summary>Escape, the window's <see cref="Window.OnEscape"/>: clears the search text, then leaves the search
+    /// box, then closes the map. False while the map is shut, so Escape falls to the window below.</summary>
+    public bool Escape()
     {
         if (!Open) return false;
         if (SearchFocused)
         {
-            if (sdlKey == KeyEscape)
-            {
-                if (_search.Length > 0) _search.Clear();
-                else SetSearchFocused(false);
-                return true;
-            }
-            if (_search.Key(sdlKey, sdlMods, out _)) return true;
-        }
-        if (sdlKey == KeyEscape)
-        {
-            OnClose?.Invoke();
+            if (_search.Length > 0) _search.Clear();
+            else SetSearchFocused(false);
             return true;
         }
+        OnClose?.Invoke();
+        return true;
+    }
+
+    public bool Key(MapModel model, uint sdlKey, int sdlMods)
+    {
+        if (!Open) return false;
+        if (sdlKey == KeyEscape) return Escape();
+        if (SearchFocused && _search.Key(sdlKey, sdlMods, out _)) return true;
         if (sdlKey == KeyHome && !SearchFocused)
         {
             model.CenterOnPlayer(keepZoom: true);
@@ -933,8 +928,7 @@ internal sealed class MapWindow
 
     public void CancelDrags()
     {
-        _draggingWin = false;
-        _resizingWin = false;
+        _frame.Cancel();
         _panning = false;
         _pinDragging = false;
         _pressBtn = 0;

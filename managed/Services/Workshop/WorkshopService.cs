@@ -300,6 +300,8 @@ public sealed unsafe partial class WorkshopService : IExtenderService
         _s.HostWin = NewWindow();
         _s.ModsIconWin = NewModsIconWindow();
         _s.ToastWin = NewToastWindow();
+        // Read without the UI gate: another window's press asks it, and a stale float only shifts that one snap.
+        _s.Win.Frame.RegisterSnapTarget(WindowSnap.Order.Workshop, static () => _s.Win.Open && Visible);
         AlloyRenderer.OnPassShaderFallback = static pass =>
         {
             if (WorkshopKnobs.Enabled.Boot && WorkshopKnobs.DevReloadToast.V)
@@ -610,6 +612,10 @@ public sealed unsafe partial class WorkshopService : IExtenderService
             {
                 lock (_s.UiGate) return _s.Win.Open && Visible && (_s.Win.Dragging || _s.Win.ProfileDrop.Open || _s.Win.ConflictDrop.Open || _s.Win.Tip.Alpha > 0f);
             },
+            OnFocusLost = static () =>
+            {
+                lock (_s.UiGate) _s.Win.FocusLost();
+            },
         };
         return w;
     }
@@ -630,6 +636,7 @@ public sealed unsafe partial class WorkshopService : IExtenderService
         OnMouseMotion = OnModsIconMotion,
         HitTestOverride = static (px, py) => ModsIconInteractive() && _s.ModsIcon.Contains(px, py),
         PopupOpen = static () => _s.ModsIconTip.Alpha > 0f,
+        OnFocusLost = static () => _s.IconPressedBtn = 0,
     };
 
     private static Window NewToastWindow() => new(0, 0, 0, 0)
@@ -641,6 +648,7 @@ public sealed unsafe partial class WorkshopService : IExtenderService
         OnMouseButton = OnToastButton,
         OnMouseMotion = OnToastMotion,
         DrawContent = DrawToasts,
+        OnFocusLost = static () => _s.ToastPressedBtn = 0,
     };
 
     private static bool OnModsIconButton(bool down, int button, int x, int y)
@@ -893,6 +901,7 @@ public sealed unsafe partial class WorkshopService : IExtenderService
         Refit();
         bool stillOpen;
         bool textEditing = false;
+        bool moving = false;
         lock (_s.UiGate)
         {
             if (!_s.Win.Open || !Visible) return false;
@@ -901,6 +910,7 @@ public sealed unsafe partial class WorkshopService : IExtenderService
             if (stillOpen)
             {
                 textEditing = _s.Win.TextEditing;
+                moving = _s.Win.Moving;
                 SyncRect(w);
                 SyncKeyboardLocked(w);
             }
@@ -912,6 +922,13 @@ public sealed unsafe partial class WorkshopService : IExtenderService
         }
         if (stillOpen && textEditing && EngineFn.SdlStartTextInput != null)
             EngineFn.SdlStartTextInput();
+        // A header press starts a move: gather the other windows' rects outside the UI gate, since their sources
+        // take their own locks.
+        if (moving && WindowSnap.EdgeThresh > 0f)
+        {
+            NuiSnapRect[] rects = _s.Win.Frame.GatherSnapRects();
+            lock (_s.UiGate) _s.Win.SetSnapRects(rects);
+        }
         return true;
     }
 

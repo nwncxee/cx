@@ -1640,7 +1640,36 @@ public sealed unsafe partial class WorkshopService
         upWin.MouseDown((hfx0 + hfx1) * 0.5f, (hfy0 + hfy1) * 0.5f); upWin.MouseUp();
         check.Expect(upWin.ActiveRows.Count == 1 && upWin.ActiveRows[0].Uid == "patch:ctp_override.hak",
             "HAK source filter matches userpatch.ini archives");
+
+        // Focus lost mid-gesture: a header move stops with no save, a row drag is dropped and does not resume on the
+        // next motion, and the search field closes.
+        int focusMoves = 0;
+        upWin.OnMoved = (_, _) => focusMoves++;
+        upWin.SetView(WorkshopWindow.ManagerView.ModManager);
+        float hdrX = upWin.X + 0.5f * upWin.Em, hdrY = upWin.Y + 0.5f * upWin.Em;
+        upWin.MouseDown(hdrX, hdrY);
+        upWin.MouseMove(hdrX + 40f, hdrY + 30f);
+        bool focusWasPlacing = upWin.Moving && upWin.Placing;
+        upWin.FocusLost();
+        upWin.MouseUp();
+        check.Expect(focusWasPlacing && !upWin.Moving && !upWin.Placing && focusMoves == 0,
+            $"focus lost ends a header move without saving it (was placing={focusWasPlacing}, saves={focusMoves})");
+        float rowX = upWin.ActiveCol.X + 40f, rowY = upWin.ActiveCol.Y + 0.6f * upWin.Em;
+        upWin.MouseDown(rowX, rowY);
+        upWin.MouseMove(rowX, rowY + 3f * upWin.Em);
+        bool focusWasDragging = upWin.Dragging;
+        upWin.FocusLost();
+        upWin.MouseMove(rowX, rowY + 4f * upWin.Em);
+        check.Expect(focusWasDragging && !upWin.Dragging,
+            $"focus lost drops a row drag and the next motion does not resume it (was dragging={focusWasDragging})");
+        upWin.MouseUp();
+        upWin.KeyDown(0x66, 0x0040);
+        bool focusWasSearching = upWin.SearchFocused;
+        upWin.FocusLost();
+        check.Expect(focusWasSearching && !upWin.SearchFocused && !upWin.TextEditing,
+            $"focus lost closes the search field (was focused={focusWasSearching})");
         upWin.Close();
+        WorkshopMoveApprovedExamples.SelfCheck(log, body, small);
 
         // PLT palette live hot-reload slot matching (default + custom names, case-insensitive, all-slots flag).
         var palSet = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "PAL_SKIN01", "pal_tattoo01", "gui_panel" };

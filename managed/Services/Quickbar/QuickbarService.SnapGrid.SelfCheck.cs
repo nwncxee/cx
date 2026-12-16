@@ -52,7 +52,7 @@ public sealed unsafe partial class QuickbarService
         {
             check.Expect(moved.MouseDown(250, 5), "E2 the press on the tab bar is the window's");
             moved.MouseMove(297, 28);
-            check.Expect(GridShown, "E2 the grid shows while a chat window is moved");
+            check.Expect(WindowSnap.GridShown, "E2 the grid shows while a chat window is moved");
             moved.MouseUp(297, 28);
         });
 
@@ -64,7 +64,7 @@ public sealed unsafe partial class QuickbarService
         {
             check.Expect(sized.MouseDown(398, 298), "E4 the press on the corner grip is the window's");
             sized.MouseMove(425, 311);
-            check.Expect(GridShown, "E4 the grid shows while a chat window is resized");
+            check.Expect(WindowSnap.GridShown, "E4 the grid shows while a chat window is resized");
             sized.MouseUp(425, 311);
         });
 
@@ -75,7 +75,7 @@ public sealed unsafe partial class QuickbarService
             UiKnobs.Snap.Parse("0");
             off.MouseDown(250, 5);
             off.MouseMove(297, 28);
-            check.Expect(!GridShown, "with Snap off, a chat window drag shows no grid");
+            check.Expect(!WindowSnap.GridShown, "with Snap off, a chat window drag shows no grid");
             off.MouseUp(297, 28);
         });
 
@@ -83,7 +83,7 @@ public sealed unsafe partial class QuickbarService
         WithSnapGrid(GridTestWindow(), () =>
         {
             ChatLayout? was = ChatService.UseLayout(null);
-            check.Expect(!GridShown, "with no chat layout, no grid is drawn");
+            check.Expect(!WindowSnap.GridShown, "with no chat layout, no grid is drawn");
             ChatService.UseLayout(was);
         });
 

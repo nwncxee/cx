@@ -496,19 +496,7 @@ public static unsafe partial class RustHost
     private static extern float cxrs_ui_scroll_clamp(float offset, float contentH, float h);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern float cxrs_ui_scroll_tick_smooth(float residual, float dt, float rate);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern byte cxrs_ui_scroll_thumb_rect(float y, float h, float contentH, float displayOff, float effScale, byte native, float barW, float padY, float minNativeThumb, float* outTop, float* outH);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern float cxrs_ui_scroll_travel(float h, float thumbH, byte native, float barW, float padY);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern byte cxrs_ui_scroll_mouse_wheel(float offset, float residual, float contentH, float h, int dy, float step, byte smooth, float* outOffset, float* outResidual);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern float cxrs_ui_scroll_drag_move(float grabOff, float grabY, float my, float contentH, float h, float travel);
 
     internal static float UiScrollMaxOffset(float contentH, float h)
         => cxrs_ui_scroll_max_offset(contentH, h);
@@ -516,28 +504,71 @@ public static unsafe partial class RustHost
     internal static float UiScrollClamp(float offset, float contentH, float h)
         => cxrs_ui_scroll_clamp(offset, contentH, h);
 
-    internal static float UiScrollTickSmooth(float residual, float dt, float rate)
-        => cxrs_ui_scroll_tick_smooth(residual, dt, rate);
+    internal static float UiScrollTravel(float h, float thumbH, bool native, float barW, float padY)
+        => cxrs_ui_scroll_travel(h, thumbH, native ? (byte)1 : (byte)0, barW, padY);
 
-    internal static bool UiScrollThumbRect(float y, float h, float contentH, float displayOff, float effScale, bool native, float barW, float padY, float minNativeThumb, out float top, out float thumbH)
+    // ---- ScrollColumn options (grip-inset track, bottom anchoring, held drag, jump-to-pointer, glide steps) ----
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    private static extern float cxrs_ui_scroll_tick_smooth_snap(float residual, float dt, float rate, float snap);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    private static extern float cxrs_ui_scroll_track_h(float h, float endInset);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    private static extern float cxrs_ui_scroll_top_offset(float displayOff, float contentH, float h, byte bottom);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    private static extern byte cxrs_ui_scroll_thumb_track(float y, float trackH, float viewH, float contentH, float displayOff, byte native, float barW, float padY, float minNativeThumb, float minFlatThumb, byte bottom, float* outTop, float* outH);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    private static extern byte cxrs_ui_scroll_step(float offset, float residual, float contentH, float h, float delta, byte smooth, float cap, float* outOffset, float* outResidual);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    private static extern byte cxrs_ui_scroll_mouse_wheel_anchored(float offset, float residual, float contentH, float h, int dy, float step, byte smooth, byte bottom, float capSteps, float* outOffset, float* outResidual);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    private static extern float cxrs_ui_scroll_drag_move_ex(float current, float grabOff, float grabY, float my, float contentH, float h, float travel, byte bottom, byte hold);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    private static extern float cxrs_ui_scroll_centre(float py, float y, float trackH, float viewH, float contentH, byte native, float barW, float padY, float minNativeThumb);
+
+    internal static float UiScrollTickSmoothSnap(float residual, float dt, float rate, float snap)
+        => cxrs_ui_scroll_tick_smooth_snap(residual, dt, rate, snap);
+
+    internal static float UiScrollTrackH(float h, float endInset)
+        => cxrs_ui_scroll_track_h(h, endInset);
+
+    internal static float UiScrollTopOffset(float displayOff, float contentH, float h, bool bottom)
+        => cxrs_ui_scroll_top_offset(displayOff, contentH, h, bottom ? (byte)1 : (byte)0);
+
+    internal static bool UiScrollThumbTrack(float y, float trackH, float viewH, float contentH, float displayOff, bool native, float barW, float padY, float minNativeThumb, float minFlatThumb, bool bottom, out float top, out float thumbH)
     {
         float lt = 0f, lh = 0f;
-        byte vis = cxrs_ui_scroll_thumb_rect(y, h, contentH, displayOff, effScale, native ? (byte)1 : (byte)0, barW, padY, minNativeThumb, &lt, &lh);
+        byte vis = cxrs_ui_scroll_thumb_track(y, trackH, viewH, contentH, displayOff, native ? (byte)1 : (byte)0, barW, padY, minNativeThumb, minFlatThumb, bottom ? (byte)1 : (byte)0, &lt, &lh);
         top = lt; thumbH = lh;
         return vis != 0;
     }
 
-    internal static float UiScrollTravel(float h, float thumbH, bool native, float barW, float padY)
-        => cxrs_ui_scroll_travel(h, thumbH, native ? (byte)1 : (byte)0, barW, padY);
-
-    internal static bool UiScrollMouseWheel(float offset, float residual, float contentH, float h, int dy, float step, bool smooth, out float nextOffset, out float nextResidual)
+    internal static bool UiScrollStep(float offset, float residual, float contentH, float h, float delta, bool smooth, float cap, out float nextOffset, out float nextResidual)
     {
         float lo = offset, lr = residual;
-        byte moved = cxrs_ui_scroll_mouse_wheel(offset, residual, contentH, h, dy, step, smooth ? (byte)1 : (byte)0, &lo, &lr);
+        byte moved = cxrs_ui_scroll_step(offset, residual, contentH, h, delta, smooth ? (byte)1 : (byte)0, cap, &lo, &lr);
         nextOffset = lo; nextResidual = lr;
         return moved != 0;
     }
 
-    internal static float UiScrollDragMove(float grabOff, float grabY, float my, float contentH, float h, float travel)
-        => cxrs_ui_scroll_drag_move(grabOff, grabY, my, contentH, h, travel);
+    internal static bool UiScrollMouseWheelAnchored(float offset, float residual, float contentH, float h, int dy, float step, bool smooth, bool bottom, float capSteps, out float nextOffset, out float nextResidual)
+    {
+        float lo = offset, lr = residual;
+        byte moved = cxrs_ui_scroll_mouse_wheel_anchored(offset, residual, contentH, h, dy, step, smooth ? (byte)1 : (byte)0, bottom ? (byte)1 : (byte)0, capSteps, &lo, &lr);
+        nextOffset = lo; nextResidual = lr;
+        return moved != 0;
+    }
+
+    internal static float UiScrollDragMoveEx(float current, float grabOff, float grabY, float my, float contentH, float h, float travel, bool bottom, bool hold)
+        => cxrs_ui_scroll_drag_move_ex(current, grabOff, grabY, my, contentH, h, travel, bottom ? (byte)1 : (byte)0, hold ? (byte)1 : (byte)0);
+
+    internal static float UiScrollCentre(float py, float y, float trackH, float viewH, float contentH, bool native, float barW, float padY, float minNativeThumb)
+        => cxrs_ui_scroll_centre(py, y, trackH, viewH, contentH, native ? (byte)1 : (byte)0, barW, padY, minNativeThumb);
 }

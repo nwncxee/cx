@@ -28,13 +28,39 @@ public sealed partial class WorkshopWindow
 
     // ---- mouse / pointer input ----
 
+    /// <summary>Closes every text field the way a press on the header does: typed text is kept, a rename is dropped.</summary>
+    private void BlurTextFields()
+    {
+        _searchFocused = false;
+        CancelRename();
+        _creatingProfile = false;
+        _creatingSep = false;
+        _linkPathFocused = false;
+        _settingsPathFocused = false;
+    }
+
+    /// <summary>Whether a press at the point would move the window, as <see cref="MouseDown"/> decides it: the header
+    /// strip, off the close button and the view tabs (the frame's <see cref="WindowFrame.MoveHandle"/>).</summary>
+    private bool HeaderMoveAt(float mx, float my)
+    {
+        if (!In(mx, my, X, X + W, Y, Y + HeaderH)) return false;
+        CloseRect(out float cx0, out float cx1, out float cy0, out float cy1);
+        if (In(mx, my, cx0, cx1, cy0, cy1)) return false;
+        for (int i = 0; i < ViewNames.Length; i++)
+        {
+            ViewTabRect(i, out float tx0, out float tx1, out float ty0, out float ty1);
+            if (In(mx, my, tx0, tx1, ty0, ty1)) return false;
+        }
+        return true;
+    }
+
     public bool MouseDown(float mx, float my, int clicks = 1)
     {
         if (!Open) return false;
         _lastMx = mx;
         _lastMy = my;
         Tip.Cut();
-        _moving = false;
+        _frame.Cancel();
         CancelDrag();
         InactiveCol.MouseUp();
         ActiveCol.MouseUp();
@@ -137,15 +163,8 @@ public sealed partial class WorkshopWindow
 
         if (my < Y + HeaderH)
         {
-            _searchFocused = false;
-            CancelRename();
-            _creatingProfile = false;
-            _creatingSep = false;
-            _linkPathFocused = false;
-            _settingsPathFocused = false;
-            _moving = true;
-            _mgx = mx - X;
-            _mgy = my - Y;
+            BlurTextFields();
+            _frame.Grab(mx, my, 0);
             return true;
         }
 
@@ -1000,13 +1019,8 @@ public sealed partial class WorkshopWindow
             return true;
         }
 
-        if (_moving)
-        {
-            X = Window.ClampAxis(mx - _mgx, W, VpW);
-            Y = Window.ClampAxis(my - _mgy, H, VpH);
-            Place();
+        if (_frame.Motion(mx, my))
             return true;
-        }
 
         if (InactiveCol.MouseMove(mx, my) || ActiveCol.MouseMove(mx, my) || InspectorCol.MouseMove(mx, my) || FullCol.MouseMove(mx, my))
             return true;
@@ -1055,11 +1069,8 @@ public sealed partial class WorkshopWindow
     {
         bool dropUp = ProfileDrop.MouseUp() | ConflictDrop.MouseUp();
         bool consumed = _pressed || dropUp;
-        bool wasMoving = _moving;
         _pressed = false;
-        _moving = false;
-        if (wasMoving)
-            OnMoved?.Invoke(X, Y);
+        _frame.Release();
         InactiveCol.MouseUp();
         ActiveCol.MouseUp();
         InspectorCol.MouseUp();

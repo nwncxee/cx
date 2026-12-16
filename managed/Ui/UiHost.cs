@@ -203,16 +203,15 @@ public static partial class UiHost
 
     /// <summary>Topmost window (any) whose live UI covers the point, or null. Drives the cursor -- overlays
     /// count. Uses <see cref="Window.Hit"/> so a window's chrome outside its rect (an open dropdown)
-    /// still registers. Zero-alloc, like every per-frame read here: plain loops, no LINQ, no sorting.</summary>
+    /// still registers. Zero-alloc, like every per-frame read here: the rows sit on the stack and Rust picks.</summary>
     public static Window? HitTest(float px, float py)
     {
-        Window? best = null;
-        for (int i = 0; i < _windows.Count; i++)
-        {
-            var w = _windows[i];
-            if (w.Hit(px, py) && (best == null || w.Order > best.Order)) best = w;
-        }
-        return best;
+        int n = _windows.Count;
+        if (n == 0) return null;
+        Span<RustUiWindowRow> rows = n <= StackRows ? stackalloc RustUiWindowRow[StackRows] : new RustUiWindowRow[n];
+        rows = rows[..n];
+        Fill(rows, Read.Pick, px, py);
+        return Top(rows, RustHost.UiPlanHit);
     }
 
     /// <summary>A pointer-capturing CX window drawn over the engine's GUI panels (any layer but
@@ -235,13 +234,12 @@ public static partial class UiHost
     /// click passes through an overlay to the focusable window beneath it.</summary>
     public static Window? HitTestFocusable(float px, float py)
     {
-        Window? best = null;
-        for (int i = 0; i < _windows.Count; i++)
-        {
-            var w = _windows[i];
-            if (w.Focusable && w.Hit(px, py) && (best == null || w.Order > best.Order)) best = w;
-        }
-        return best;
+        int n = _windows.Count;
+        if (n == 0) return null;
+        Span<RustUiWindowRow> rows = n <= StackRows ? stackalloc RustUiWindowRow[StackRows] : new RustUiWindowRow[n];
+        rows = rows[..n];
+        Fill(rows, Read.PickFocusable, px, py);
+        return Top(rows, RustHost.UiPlanFocusableHit);
     }
 
     /// <summary>Click-to-focus resolution: focus the topmost focusable window under the point and return it;
@@ -292,37 +290,26 @@ public static partial class UiHost
 
     /// <summary>True while any registered window is withholding chord consumers (a modal window is up). The
     /// live input layer reads it to decide whether an unconsumed key/button may fall to the hotkey chords.</summary>
-    public static bool AnySuppressChords
-    {
-        get
-        {
-            for (int i = 0; i < _windows.Count; i++) if (_windows[i].SuppressChords && !_windows[i].UnderScreenFade) return true;
-            return false;
-        }
-    }
+    public static bool AnySuppressChords => AnyOf(RustHost.UiPlanModal);
 
     /// <summary>True while any registered chord-suppressing window also blocks the action camera (menus, settings,
     /// modals). Windows with <see cref="Window.AllowsActionCamera"/> (such as CX's conversation window) are excluded
     /// so the player retains camera control during dialogue.</summary>
-    public static bool AnyBlocksActionCamera
-    {
-        get
-        {
-            for (int i = 0; i < _windows.Count; i++)
-                if (_windows[i].SuppressChords && !_windows[i].AllowsActionCamera && !_windows[i].UnderScreenFade) return true;
-            return false;
-        }
-    }
+    public static bool AnyBlocksActionCamera => AnyOf(RustHost.UiPlanBlocksActionCamera);
 
     /// <summary>True while a window is the full keyboard owner (chat typing). The pump-level swallow is gated on
     /// its negation -- an owner already suppresses engine keybinds via the keyboard-mode gate, so no swallow.</summary>
-    public static bool AnyKeyboardOwner
+    public static bool AnyKeyboardOwner => AnyOf(RustHost.UiPlanKeyboardOwner);
+
+    /// <summary>Whether a walk of <paramref name="kind"/> would visit any window, its flags read now.</summary>
+    private static bool AnyOf(byte kind)
     {
-        get
-        {
-            for (int i = 0; i < _windows.Count; i++) if (_windows[i].WantsKeyboard && !_windows[i].UnderScreenFade) return true;
-            return false;
-        }
+        int n = _windows.Count;
+        if (n == 0) return false;
+        Span<RustUiWindowRow> rows = n <= StackRows ? stackalloc RustUiWindowRow[StackRows] : new RustUiWindowRow[n];
+        rows = rows[..n];
+        Fill(rows, Read.Flags);
+        return RustHost.UiRegistryPick(rows, kind, 0) >= 0;
     }
 
     /// <summary>SDL keycode for Escape, swallowed at the pump by any window that consumes it.</summary>
@@ -338,12 +325,17 @@ public static partial class UiHost
     /// does not also enqueue its Escape keybind. Topmost-first.</summary>
     public static bool DispatchKeyPumpSwallow(uint key, int sdlMods)
     {
+        int n = _windows.Count;
+        if (n == 0) return false;
+        Span<RustUiWindowRow> rows = n <= StackRows ? stackalloc RustUiWindowRow[StackRows] : new RustUiWindowRow[n];
+        rows = rows[..n];
+        Span<uint> order = n <= StackRows ? stackalloc uint[StackRows] : new uint[n];
+        Fill(rows, Read.Walk);
         bool esc = key == SdlEscape;
-        foreach (Window next in TopmostFirst())
+        foreach (Window next in Walk(rows, esc ? RustHost.UiPlanLive : RustHost.UiPlanModal, UiLayer.UnderGui, order))
         {
-            if (next.UnderScreenFade) continue;
             if (esc) { if (TryEscape(next, sdlMods)) return true; }
-            else if (next.SuppressChords && next.OnKey != null && next.OnKey(key, sdlMods)) return true;
+            else if (next.OnKey != null && next.OnKey(key, sdlMods)) return true;
         }
         return false;
     }
@@ -358,40 +350,48 @@ public static partial class UiHost
     /// at the pump so Escape cannot leak into <c>CExoInput::AddEvent</c>.</summary>
     internal static bool DispatchEscapeKeyboardOwnerBelowNui(int sdlMods)
     {
-        foreach (Window next in TopmostFirst())
-        {
-            if (next.UnderScreenFade || !next.WantsKeyboard || next.Band >= UiLayer.AboveNui) continue;
-            TryEscape(next, sdlMods);
-            return true;
-        }
-        return false;
+        int n = _windows.Count;
+        if (n == 0) return false;
+        Span<RustUiWindowRow> rows = n <= StackRows ? stackalloc RustUiWindowRow[StackRows] : new RustUiWindowRow[n];
+        rows = rows[..n];
+        Fill(rows, Read.Walk);
+        if (Top(rows, RustHost.UiPlanBelowNuiOwner) is not { } owner) return false;
+        TryEscape(owner, sdlMods);
+        return true;
     }
 
     /// <summary>ADR-0064 Escape pass for windows drawn below NUI (<see cref="UiLayer.BelowNui"/> then
     /// <see cref="UiLayer.UnderGui"/>), topmost-first.</summary>
     internal static bool DispatchEscapeBelowNui(int sdlMods)
     {
-        foreach (Window next in TopmostFirst())
-        {
-            if (next.UnderScreenFade || next.Band >= UiLayer.AboveNui) continue;
+        int n = _windows.Count;
+        if (n == 0) return false;
+        Span<RustUiWindowRow> rows = n <= StackRows ? stackalloc RustUiWindowRow[StackRows] : new RustUiWindowRow[n];
+        rows = rows[..n];
+        Span<uint> order = n <= StackRows ? stackalloc uint[StackRows] : new uint[n];
+        Fill(rows, Read.Walk);
+        foreach (Window next in Walk(rows, RustHost.UiPlanBelowNui, UiLayer.UnderGui, order))
             if (TryEscape(next, sdlMods)) return true;
-        }
         return false;
     }
 
+    /// <summary>One band's Escape: its topmost keyboard owner takes Escape outright; with none, its other windows are
+    /// asked topmost-first until one consumes it.</summary>
     private static bool DispatchEscapeBand(UiLayer band, int sdlMods)
     {
-        foreach (Window next in TopmostFirst())
+        int n = _windows.Count;
+        if (n == 0) return false;
+        Span<RustUiWindowRow> rows = n <= StackRows ? stackalloc RustUiWindowRow[StackRows] : new RustUiWindowRow[n];
+        rows = rows[..n];
+        Span<uint> order = n <= StackRows ? stackalloc uint[StackRows] : new uint[n];
+        Fill(rows, Read.Walk);
+        if (Top(rows, RustHost.UiPlanBandOwner, band) is { } owner)
         {
-            if (next.UnderScreenFade || !next.WantsKeyboard || next.Band != band) continue;
-            TryEscape(next, sdlMods);
+            TryEscape(owner, sdlMods);
             return true;
         }
-        foreach (Window next in TopmostFirst())
-        {
-            if (next.UnderScreenFade || next.WantsKeyboard || next.Band != band) continue;
+        foreach (Window next in Walk(rows, RustHost.UiPlanBandSelective, band, order))
             if (TryEscape(next, sdlMods)) return true;
-        }
         return false;
     }
 
@@ -428,42 +428,37 @@ public static partial class UiHost
     }
 
     /// <summary>The modal routing both pointer events take: topmost-first, and when not
-    /// <paramref name="captureOnly"/> two passes -- modal (<see cref="Window.SuppressChords"/>) windows win the
-    /// event, then the rest -- each window visited exactly once, so no double-invoke. Allocation-free, which
-    /// is why the offer is a struct: input runs on the pump, and every click would pay for a closure.</summary>
+    /// <paramref name="captureOnly"/> modal (<see cref="Window.SuppressChords"/>) windows win the event ahead of the
+    /// rest -- one plan from <c>cx_core::ui::registry::plan_route</c>, each window visited exactly once, so no
+    /// double-invoke. Allocation-free, which is why the offer is a struct: input runs on the pump, and every click
+    /// would pay for a closure.</summary>
     private static bool Route<T>(in T offer, bool captureOnly, float x, float y) where T : struct, IOffer
     {
-        if (captureOnly)
-        {
-            foreach (Window next in TopmostFirst())
-                if (!next.UnderScreenFade && TakesBeforeNui(next, x, y) && offer.Offer(next)) return true;
-            return false;
-        }
-        for (int pass = 0; pass < 2; pass++)
-        {
-            bool modal = pass == 0;
-            foreach (Window next in TopmostFirst())
-                if (!next.UnderScreenFade && next.SuppressChords == modal && offer.Offer(next)) return true;
-        }
+        int n = _windows.Count;
+        if (n == 0) return false;
+        Span<RustUiWindowRow> rows = n <= StackRows ? stackalloc RustUiWindowRow[StackRows] : new RustUiWindowRow[n];
+        rows = rows[..n];
+        Span<uint> order = n <= StackRows ? stackalloc uint[StackRows] : new uint[n];
+        Fill(rows, captureOnly ? Read.WalkHit : Read.Walk, x, y);
+        foreach (Window next in Walk(rows, captureOnly ? RustHost.UiPlanCapture : RustHost.UiPlanRoute, UiLayer.UnderGui, order))
+            if (offer.Offer(next)) return true;
         return false;
     }
 
-    /// <summary>Whether a window is asked ahead of the engine-GUI yield: a modal pointer-capturing window always,
-    /// and one in a band over NUI while the pointer is over it -- it is drawn over NUI, so it gets the press first.</summary>
-    private static bool TakesBeforeNui(Window w, float x, float y)
-        => RustHost.UiTakesBeforeNui(w.CapturesPointer, w.SuppressChords, (byte)w.Band, w.Hit(x, y));
-
     /// <summary>Route pointer motion to window content, topmost-first; true at the first consumer (a drag owns
     /// motion until release, so handlers self-gate on their own grab state). <paramref name="captureOnly"/> visits
-    /// only windows that take input ahead of NUI (<see cref="TakesBeforeNui"/>).</summary>
+    /// only windows that take input ahead of NUI: a modal pointer-capturing window always, and one in a band over NUI
+    /// while the pointer is over it (<c>cx_core::ui::arbiter::takes_before_nui</c>).</summary>
     public static bool DispatchMouseMotion(int x, int y, bool captureOnly = false)
     {
-        foreach (Window next in TopmostFirst())
-        {
-            if (next.UnderScreenFade) continue;
-            if (captureOnly && !TakesBeforeNui(next, x, y)) continue;
+        int n = _windows.Count;
+        if (n == 0) return false;
+        Span<RustUiWindowRow> rows = n <= StackRows ? stackalloc RustUiWindowRow[StackRows] : new RustUiWindowRow[n];
+        rows = rows[..n];
+        Span<uint> order = n <= StackRows ? stackalloc uint[StackRows] : new uint[n];
+        Fill(rows, captureOnly ? Read.WalkHit : Read.Walk, x, y);
+        foreach (Window next in Walk(rows, captureOnly ? RustHost.UiPlanCapture : RustHost.UiPlanLive, UiLayer.UnderGui, order))
             if (next.OnMouseMotion != null && next.OnMouseMotion(x, y)) return true;
-        }
         return false;
     }
 
@@ -472,43 +467,141 @@ public static partial class UiHost
     public static bool DispatchMouseWheel(int dy, bool captureOnly = false, float px = float.NaN, float py = float.NaN)
         => Route(new WheelOffer(dy), captureOnly, px, py);
 
-    /// <summary>Every registered window, topmost-first, by each one's order as the walk starts: a handler that raises a
-    /// window, closes a popup or opens a window changes nothing the walk has left to visit. Zero-alloc: a struct
-    /// enumerator over an O(n^2) descending scan; no buffer, no sort, safe on the render thread.
-    /// ponytail: O(n^2) is free at this n; swap for a kept-sorted list only if the window count ever grows big.</summary>
-    private static ZWalk TopmostFirst()
+    /// <summary>Rows a walk keeps on the stack; more registered windows than this take a heap array instead.</summary>
+    private const int StackRows = 128;
+
+    /// <summary>What <see cref="Fill"/> reads of each window beyond its flags. Every read here once ran as the walk
+    /// visited each window; reading only what the walk needs keeps the delegate calls behind <see cref="Window.Band"/>
+    /// and <see cref="Window.Hit"/> to the windows that read them before.</summary>
+    private enum Read : byte
     {
-        for (int i = 0; i < _windows.Count; i++) _windows[i].WalkOrder = _windows[i].Order;
-        return new() { _lastZ = int.MaxValue };
+        /// <summary>Flags only: a yes/no gate needs no order.</summary>
+        Flags,
+        /// <summary>Flags and band: an ordered walk.</summary>
+        Walk,
+        /// <summary>As <see cref="Read.Walk"/>, plus whether the point hits each live window in a band over NUI (the
+        /// windows asked ahead of the NUI yield).</summary>
+        WalkHit,
+        /// <summary>Whether the point hits each window, and the band of each one it hits.</summary>
+        Pick,
+        /// <summary>As <see cref="Read.Pick"/>, for focusable windows only.</summary>
+        PickFocusable,
     }
 
-    /// <summary>The <see cref="TopmostFirst"/> enumerator. Only the factory seeds it: <c>default</c> starts at z 0
-    /// and silently visits nothing.</summary>
-    private struct ZWalk
+    private static byte B(bool v) => v ? (byte)1 : (byte)0;
+
+    /// <summary>Copy each registered window into its row as the event starts: the walk Rust plans over them is fixed
+    /// from here, so a handler that raises a window, closes a popup or opens a window changes nothing the walk has
+    /// left to visit. <paramref name="rows"/> holds one row per registered window, in registration order.</summary>
+    private static void Fill(Span<RustUiWindowRow> rows, Read read, float x = 0, float y = 0)
     {
-        internal int _lastZ;
+        for (int i = 0; i < rows.Length; i++)
+        {
+            Window w = _windows[i];
+            bool faded = w.UnderScreenFade;
+            bool hit = read switch
+            {
+                Read.Pick => w.Hit(x, y),
+                Read.PickFocusable => w.Focusable && w.Hit(x, y),
+                _ => false,
+            };
+            bool band = !faded && (read is Read.Walk or Read.WalkHit || hit);
+            UiLayer b = band ? w.Band : UiLayer.UnderGui;
+            if (read == Read.WalkHit && !faded && b >= UiLayer.AboveNui) hit = w.Hit(x, y);
+            rows[i] = new RustUiWindowRow
+            {
+                Id = w.GrabId,
+                Z = w.Z,
+                Band = (byte)b,
+                Faded = B(faded),
+                Focusable = B(w.Focusable),
+                WantsKeyboard = B(w.WantsKeyboard),
+                SuppressChords = B(w.SuppressChords),
+                CapturesPointer = B(w.CapturesPointer),
+                AllowsActionCamera = B(w.AllowsActionCamera),
+                Hit = B(hit),
+            };
+        }
+    }
+
+    /// <summary>The registered window a row was copied from, or null once it is unregistered.</summary>
+    private static Window? Resolve(uint id, int index)
+    {
+        if (index < _windows.Count && _windows[index].GrabId == id) return _windows[index];
+        for (int i = 0; i < _windows.Count; i++)
+            if (_windows[i].GrabId == id) return _windows[i];
+        return null;
+    }
+
+    /// <summary>The window a walk of <paramref name="kind"/> visits first, or null.</summary>
+    private static Window? Top(ReadOnlySpan<RustUiWindowRow> rows, byte kind, UiLayer band = UiLayer.UnderGui)
+    {
+        int i = RustHost.UiRegistryPick(rows, kind, (byte)band);
+        return i < 0 ? null : Resolve(rows[i].Id, i);
+    }
+
+    /// <summary>The walk of <paramref name="kind"/> over <paramref name="rows"/>, planned by
+    /// <c>cx_core::ui::registry</c> into <paramref name="order"/> (one slot per row).</summary>
+    private static Plan Walk(ReadOnlySpan<RustUiWindowRow> rows, byte kind, UiLayer band, Span<uint> order)
+        => new() { Rows = rows, Order = order[..RustHost.UiRegistryPlan(rows, kind, (byte)band, order)] };
+
+    /// <summary>The windows a plan visits, in its order, each found by id as the walk reaches it: one unregistered
+    /// partway is skipped. A ref struct over the caller's stack rows, so a walk allocates nothing.</summary>
+    private ref struct Plan
+    {
+        internal ReadOnlySpan<RustUiWindowRow> Rows;
+        internal ReadOnlySpan<uint> Order;
+        private int _k;
         public Window Current { get; private set; }
-        public ZWalk GetEnumerator() => this;
+        public readonly Plan GetEnumerator() => this;
         public bool MoveNext()
         {
-            var next = NextBelow(_lastZ);
-            if (next == null) return false;
-            Current = next;
-            _lastZ = next.WalkOrder;
-            return true;
+            while (_k < Order.Length)
+            {
+                int i = (int)Order[_k++];
+                if (Resolve(Rows[i].Id, i) is { } w)
+                {
+                    Current = w;
+                    return true;
+                }
+            }
+            return false;
         }
     }
 
-    /// <summary>The registered window with the highest latched order strictly below <paramref name="belowZ"/>, or null.</summary>
-    private static Window? NextBelow(int belowZ)
+    /// <summary>The topmost live window under NUI that names an Escape-closes-NUI area, with both of its areas, each
+    /// window's area delegates asked once; false when none names one.</summary>
+    internal static bool TopEscArea(out (float X, float Y, float W, float H)? primary, out (float X, float Y, float W, float H)? secondary)
     {
-        Window? next = null;
-        for (int i = 0; i < _windows.Count; i++)
+        primary = null;
+        secondary = null;
+        int n = _windows.Count;
+        if (n == 0) return false;
+        Span<RustUiWindowRow> rows = n <= StackRows ? stackalloc RustUiWindowRow[StackRows] : new RustUiWindowRow[n];
+        rows = rows[..n];
+        Span<EscAreas> areas = n <= StackRows ? stackalloc EscAreas[StackRows] : new EscAreas[n];
+        Fill(rows, Read.Walk);
+        for (int i = 0; i < n; i++)
         {
-            var w = _windows[i];
-            if (w.WalkOrder != int.MinValue && w.WalkOrder < belowZ && (next == null || w.WalkOrder > next.WalkOrder)) next = w;
+            areas[i] = default;
+            if (rows[i].Faded != 0 || rows[i].Band >= (byte)UiLayer.AboveNui) continue;
+            Window w = _windows[i];
+            areas[i].Primary = w.EscArea?.Invoke();
+            areas[i].Secondary = w.EscAreaSecondary?.Invoke();
+            rows[i].EscArea = B(areas[i].Primary != null || areas[i].Secondary != null);
         }
-        return next;
+        int top = RustHost.UiRegistryPick(rows, RustHost.UiPlanEscArea, 0);
+        if (top < 0) return false;
+        primary = areas[top].Primary;
+        secondary = areas[top].Secondary;
+        return true;
+    }
+
+    /// <summary>One window's Escape-closes-NUI areas, as <see cref="TopEscArea"/> asked them.</summary>
+    private struct EscAreas
+    {
+        public (float X, float Y, float W, float H)? Primary;
+        public (float X, float Y, float W, float H)? Secondary;
     }
 
     /// <summary>The fixed key precedence, live. First a full keyboard owner (chat typing) eats every key;
@@ -517,21 +610,22 @@ public static partial class UiHost
     /// to the chord layer (subject to <see cref="AnySuppressChords"/>) and then gameplay keybinds.</summary>
     public static bool DispatchKey(uint key, int sdlMods)
     {
+        int n = _windows.Count;
+        if (n == 0) return false;
+        Span<RustUiWindowRow> rows = n <= StackRows ? stackalloc RustUiWindowRow[StackRows] : new RustUiWindowRow[n];
+        rows = rows[..n];
+        Span<uint> order = n <= StackRows ? stackalloc uint[StackRows] : new uint[n];
+        Fill(rows, Read.Walk);
         // Pass 1: the topmost full keyboard owner eats everything.
-        foreach (Window next in TopmostFirst())
+        if (Top(rows, RustHost.UiPlanKeyboardOwner) is { } owner)
         {
-            if (next.UnderScreenFade) continue;
-            if (next.WantsKeyboard)
-            {
-                if (key == SdlEscape && next.OnEscape != null) { next.OnEscape(); return true; }
-                next.OnKey?.Invoke(key, sdlMods);
-                return true;
-            }
+            if (key == SdlEscape && owner.OnEscape != null) { owner.OnEscape(); return true; }
+            owner.OnKey?.Invoke(key, sdlMods);
+            return true;
         }
         // Pass 2: selective consumers, topmost-first.
-        foreach (Window next in TopmostFirst())
+        foreach (Window next in Walk(rows, RustHost.UiPlanLive, UiLayer.UnderGui, order))
         {
-            if (next.UnderScreenFade) continue;
             if (key == SdlEscape) { if (TryEscape(next, sdlMods)) return true; }
             else if (next.OnKey != null && next.OnKey(key, sdlMods)) return true;
         }
@@ -542,12 +636,14 @@ public static partial class UiHost
     /// Returns true when an owner took it. No owner -> false (the text is dropped, as gameplay has no text sink).</summary>
     public static bool DispatchText(IntPtr payload)
     {
-        foreach (Window next in TopmostFirst())
-        {
-            if (next.UnderScreenFade) continue;
-            if (next.WantsKeyboard) { next.OnText?.Invoke(payload); return true; }
-        }
-        return false;
+        int n = _windows.Count;
+        if (n == 0) return false;
+        Span<RustUiWindowRow> rows = n <= StackRows ? stackalloc RustUiWindowRow[StackRows] : new RustUiWindowRow[n];
+        rows = rows[..n];
+        Fill(rows, Read.Walk);
+        if (Top(rows, RustHost.UiPlanKeyboardOwner) is not { } owner) return false;
+        owner.OnText?.Invoke(payload);
+        return true;
     }
 
     /// <summary>Fire a fallen-through key at the one chord consumer <see cref="ResolveChord"/> ranks first for it; that
@@ -577,30 +673,26 @@ public static partial class UiHost
 
     /// <summary>One band's roll-call: every window's <see cref="Window.DrawContent"/> in that band in ascending z, so the
     /// focused window paints last; the popup band then draws every <see cref="Window.DrawOver"/>. Zero-alloc: it runs on the render
-    /// thread inside SwapBuffers.
-    /// ponytail: O(n^2) is free at a handful of windows; a kept-sorted list is the upgrade if the count grows.</summary>
+    /// thread inside SwapBuffers, its rows on the stack. Each window's z and band are read once as the band starts, and
+    /// <c>cx_core::ui::registry</c> plans the order.</summary>
     public static void DrawFrame(UiLayer layer)
     {
         if (layer == UiLayer.UnderGui) _drawFrame.No++;
-        int lastZ = int.MinValue;
-        for (int drawn = 0; drawn < _windows.Count; drawn++)
+        int n = _windows.Count;
+        if (n == 0) return;
+        Span<RustUiWindowRow> rows = n <= StackRows ? stackalloc RustUiWindowRow[StackRows] : new RustUiWindowRow[n];
+        rows = rows[..n];
+        Span<uint> order = n <= StackRows ? stackalloc uint[StackRows] : new uint[n];
+        for (int i = 0; i < n; i++)
         {
-            Window? next = null;
-            for (int i = 0; i < _windows.Count; i++)
-            {
-                var w = _windows[i];
-                if (w.DrawBand == layer && w.Z > lastZ && (next == null || w.Z < next.Z)) next = w;
-            }
-            if (next == null) break;   // no window on this layer with a higher z -> done
-            lastZ = next.Z;
+            Window w = _windows[i];
+            rows[i] = new RustUiWindowRow { Id = w.GrabId, Z = w.Z, DrawBand = (byte)w.DrawBand };
+        }
+        foreach (Window next in Walk(rows, RustHost.UiPlanDraw, layer, order))
             next.DrawContent?.Invoke();
-        }
         if (layer is UiLayer.UnderGui or UiLayer.Popup)
-        {
-            bool under = layer == UiLayer.UnderGui;
-            for (int i = 0; i < _windows.Count; i++)
-                if ((_windows[i].DrawBand == UiLayer.UnderGui) == under) _windows[i].DrawOver?.Invoke();
-        }
+            foreach (Window next in Walk(rows, RustHost.UiPlanDrawOver, layer, order))
+                next.DrawOver?.Invoke();
     }
 
     public static void AddChordConsumer(IChordConsumer c) { if (!_chords.Contains(c)) _chords.Add(c); }

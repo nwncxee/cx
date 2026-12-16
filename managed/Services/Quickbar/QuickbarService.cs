@@ -1,5 +1,4 @@
 using System;
-using System.Collections.Generic;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using CX.Engine;
@@ -43,6 +42,8 @@ public sealed unsafe partial class QuickbarService : IExtenderService
     {
         _log = log;
         UiCategory.Declare();   // the UI groups declare in panel order whether or not the hook arms
+        // Other windows' drags snap flush to the bar (its own rect when the CX bar shows, else the stock bar's), whether or not the hook arms.
+        WindowSnap.Register(WindowSnap.Order.Quickbar, SnapRectOut);
         SelfCheckGuard.Run("QuickbarService", log, () =>
         {
             QuickbarLayout.SelfCheck(log);
@@ -68,8 +69,10 @@ public sealed unsafe partial class QuickbarService : IExtenderService
         InitCx(log, hooks);
 
         // A framework Window so the frame host runs the per-frame tick whether or not the chatbox is up. The
-        // chrome itself still draws through ChatService's frame list; the tick is the viewport/scale edges, the
-        // snapping knobs and the compass.
+        // chrome itself still draws through ChatService's frame list; the tick is the viewport/scale edges and the
+        // compass. The snapping knobs were applied by this tick and so only ever ran with the quickbar up: arming
+        // WindowSnap here keeps that, now that UiHostService applies them.
+        WindowSnap.Arm();
         _window = new Window(0, 0, 0, 0)
         {
             Focusable = false,
@@ -91,79 +94,27 @@ public sealed unsafe partial class QuickbarService : IExtenderService
     internal static (float X, float Y, float W, float H) ScreenRect(int vpW, int vpH, float guiScale, bool enabled, QbarAlign align)
         => RustHost.QuickbarScreenRect(vpW, vpH, guiScale, enabled, (int)align);
 
-    /// <summary>The in-game frame tick (this window's content-draw): refresh viewport, apply the snapping knobs,
-    /// the compass, and -- when a knob or the viewport moved -- reposition the quickbar and rebuild the chrome.</summary>
+    /// <summary>The in-game frame tick (this window's content-draw): refresh viewport, the GUI scale, the compass, and -- when a knob or the viewport moved -- reposition the quickbar and rebuild the chrome.</summary>
     private static void Tick(float guiScale)
     {
-        RustHost.QuickbarRefreshViewport(out int vpW, out int vpH);
+        RustHost.QuickbarRefreshViewport(out _, out _);
 
         if (System.Math.Abs(guiScale - _guiScale) > 0.001f) { _guiScale = guiScale; RustHost.QuickbarMarkDirty(); }
 
         ApplyCompass();
 
-        bool gridOn = GridShown; int gridPx = UiKnobs.GridPx.V;
+        bool gridOn = WindowSnap.GridShown; int gridPx = UiKnobs.GridPx.V;
         if (gridOn != _gridOn || gridPx != _gridPx) { _gridOn = gridOn; _gridPx = gridPx; RustHost.QuickbarMarkDirty(); }
-        if (UiKnobs.Snap.V && gridPx > 0)
-        {
-            Chat.Core.ChatWindow.SnapPx = gridPx;
-            Chat.Core.ChatWindow.SnapCX = vpW / 2f;
-            Chat.Core.ChatWindow.SnapCY = vpH / 2f;
-        }
-        else
-        {
-            Chat.Core.ChatWindow.SnapPx = 0;
-        }
-
-        if (UiKnobs.EdgeSnap.V && vpW > 0)
-        {
-            Chat.Core.ChatWindow.EdgeThresh = Chat.Core.ChatWindow.EdgeMagnet;
-            Chat.Core.ChatWindow.EdgeVpW = vpW;
-            Chat.Core.ChatWindow.EdgeVpH = vpH;
-        }
-        else
-        {
-            Chat.Core.ChatWindow.EdgeThresh = 0;
-        }
+        // The snapping knobs reach the windows through WindowSnap.Sync, once a frame from UiHostService.
 
         if (RustHost.QuickbarTakeDirty()) { RepositionQuickbar(); RebuildChrome(); ChatService.RequestRebuild(); }
     }
-
-    private sealed class GridPlacingState
-    {
-        public readonly List<Func<bool>> Sources = new();
-    }
-
-    private static readonly GridPlacingState _placing = new();
-
-    /// <summary>Register a zero-alloc placement-state predicate (e.g. Map, Minimap, Spellbook, Quickcast) so the
-    /// alignment grid draws whenever that window is being moved or resized.</summary>
-    internal static void RegisterPlacingSource(Func<bool> placing)
-    {
-        if (placing != null && !_placing.Sources.Contains(placing))
-            _placing.Sources.Add(placing);
-    }
-
-    private static bool AnyExtraPlacing()
-    {
-        List<Func<bool>> list = _placing.Sources;
-        for (int i = 0; i < list.Count; i++)
-            if (list[i]()) return true;
-        return false;
-    }
-
-    /// <summary>True when the snap grid draws over the screen.</summary>
-    internal static bool GridShown => UiKnobs.Snap.V && UiKnobs.GridPx.V > 0
-        && (Chat.ChatService.AnyWindowPlacing() || Dialog.DialogService.Placing
-            || Inventory.InventoryService.Placing || Map.MapService.Placing
-            || Spellbook.SpellbookService.Placing || Placing || AnyExtraPlacing());
 
     /// <summary>Go dormant off-module.</summary>
     private static void Sleep()
     {
         _compassApplied = true;
         _extraFrames = Array.Empty<RenderFrame>();
-        Chat.Core.ChatWindow.SnapPx = 0;
-        Chat.Core.ChatWindow.EdgeThresh = 0;
         QuickbarNative.ClearSpellCache();
     }
 

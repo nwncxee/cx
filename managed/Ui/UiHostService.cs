@@ -330,6 +330,7 @@ public sealed unsafe class UiHostService : IExtenderService
         l.Reset(TextRig.ViewportW, TextRig.ViewportH);
         if (!CX.Alloy.MovieService.OnScreen && !LoadScreen.PanelUp)
         {
+            if (head) WindowSnap.Sync();  // the snap knobs at this frame's viewport, before any window places itself
             TextRig.Record(l);
             try { UiHost.DrawFrame(layer); }
             finally { TextRig.Record(null); }
