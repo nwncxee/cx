@@ -12,8 +12,8 @@ namespace CX.Graphics.Rhi;
 /// <summary>
 /// GPU field-triage forensics: full driver fingerprint (<c>VK_KHR_driver_properties</c> / Vulkan 1.2 core),
 /// optional <c>VK_EXT_device_fault</c> info on <c>VK_ERROR_DEVICE_LOST</c>, a 4-byte host-visible pass breadcrumb
-/// buffer updated via <c>vkCmdFillBuffer</c> outside render passes, and <c>VkDebugUtilsMessengerEXT</c> routed
-/// into <c>cx.log</c> under <c>alloy.gpudebug=1</c>.
+/// buffer the GPU fills at the head of each graphics command list (and at every label outside a render pass under
+/// <c>alloy.gpudebug=1</c>), and <c>VkDebugUtilsMessengerEXT</c> routed into <c>cx.log</c> under <c>alloy.gpudebug=1</c>.
 /// </summary>
 internal sealed unsafe partial class VkBackend
 {
@@ -25,6 +25,8 @@ internal sealed unsafe partial class VkBackend
     private sealed class FaultState
     {
         public bool HasDeviceFault;
+        /// <summary><c>alloy.gpudebug=1</c>: every label outside a render pass leaves a breadcrumb, not only each list's head.</summary>
+        public bool EveryLabel;
         public bool ReportedLost;
         public VkBuffer CrumbBuf;
         public VmaAllocation CrumbAlloc;
@@ -61,6 +63,7 @@ internal sealed unsafe partial class VkBackend
     private void OpenFault(bool hasDeviceFault, bool gpuDebug)
     {
         _fault.HasDeviceFault = hasDeviceFault;
+        _fault.EveryLabel = gpuDebug;
         if (HostBuffer(4, VkBufferUsageFlags.TransferDst,
                        VmaAllocationCreateFlags.HostAccessRandom | VmaAllocationCreateFlags.Mapped,
                        out VkBuffer buf, out VmaAllocation alloc))
@@ -121,9 +124,11 @@ internal sealed unsafe partial class VkBackend
         return 0u;
     }
 
-    /// <summary>Record a 4-byte GPU pass breadcrumb for <paramref name="nameZ"/>. Zero-allocation after first
-    /// occurrence of each pass name; writes <c>vkCmdFillBuffer</c> only outside active render passes.</summary>
-    private void RecordPassCrumb(ReadOnlySpan<byte> nameZ)
+    /// <summary>Record a 4-byte GPU pass breadcrumb for <paramref name="nameZ"/>: a command list's own name
+    /// (<paramref name="listHead"/>) always, a label inside it only under <c>alloy.gpudebug=1</c>, since each costs a
+    /// barrier and a fill. Zero-allocation after the first occurrence of each name; the fill is recorded only on the
+    /// graphics queue and outside a render pass, behind a barrier that orders it after the crumb before it.</summary>
+    private void RecordPassCrumb(ReadOnlySpan<byte> nameZ, bool listHead)
     {
         int len = nameZ.Length;
         while (len > 0 && nameZ[len - 1] == 0) len--;
@@ -145,12 +150,23 @@ internal sealed unsafe partial class VkBackend
         }
         if (id == 0) return;
         _fault.LastCpuPass = id;
-        if (!_inPass && !_rendering && _fault.CrumbBuf.IsNotNull && _cmd.IsNotNull)
-            _vkd.vkCmdFillBuffer(_cmd, _fault.CrumbBuf, 0, 4, id);
+        if (!(listHead || _fault.EveryLabel) || _inPass || _rendering || _onAsync || _fault.CrumbBuf.IsNull || _cmd.IsNull) return;
+        var mb = new VkMemoryBarrier2
+        {
+            srcStageMask = VkPipelineStageFlags2.AllTransfer, srcAccessMask = VkAccessFlags2.TransferWrite,
+            dstStageMask = VkPipelineStageFlags2.AllTransfer, dstAccessMask = VkAccessFlags2.TransferWrite,
+        };
+        var di = new VkDependencyInfo { memoryBarrierCount = 1, pMemoryBarriers = &mb };
+        _vkd.vkCmdPipelineBarrier2(_cmd, &di);
+        _barrierN++;
+        _vkd.vkCmdFillBuffer(_cmd, _fault.CrumbBuf, 0, 4, id);
     }
 
     private string CrumbName(uint id)
         => id > 0 && id < CrumbCap && _fault.Names[id] is string s ? s : "(none)";
+
+    /// <summary>The name behind the breadcrumb the GPU last filled, as a device-loss report would print it.</summary>
+    internal string LastGpuCrumb => CrumbName(_fault.CrumbPtr != null ? Volatile.Read(ref *_fault.CrumbPtr) : 0u);
 
     /// <summary>Log pass breadcrumbs and (when <paramref name="deviceLost"/> and <c>VK_EXT_device_fault</c> is active)
     /// driver fault info + faulting GPU virtual addresses. Safe to call once per session.</summary>
@@ -164,7 +180,9 @@ internal sealed unsafe partial class VkBackend
         uint gpuId = _fault.CrumbPtr != null ? Volatile.Read(ref *_fault.CrumbPtr) : 0u;
         uint cpuId = _fault.LastCpuPass;
         _log.Always($"VkBackend: [fault] last GPU pass breadcrumb='{CrumbName(gpuId)}' (id={gpuId}), "
-                  + $"last CPU-recorded pass='{CrumbName(cpuId)}' (id={cpuId}); {_probe.DriverSummary}");
+                  + $"last CPU-recorded pass='{CrumbName(cpuId)}' (id={cpuId}), "
+                  + (_fault.EveryLabel ? "one per label outside a render pass" : "one per command list (alloy.gpudebug=1 leaves one per label)")
+                  + $"; {_probe.DriverSummary}");
         if (!deviceLost || !_fault.HasDeviceFault) return;
 
         var counts = new VkDeviceFaultCountsEXT();
@@ -176,11 +194,13 @@ internal sealed unsafe partial class VkBackend
         }
 
         uint addrCap = Math.Min(counts.addressInfoCount, 16u);
+        uint vendCap = Math.Min(counts.vendorInfoCount, 8u);
         VkDeviceFaultAddressInfoKHR* addrs = stackalloc VkDeviceFaultAddressInfoKHR[16];
+        VkDeviceFaultVendorInfoKHR* vends = stackalloc VkDeviceFaultVendorInfoKHR[8];
         counts.addressInfoCount = addrCap;
-        counts.vendorInfoCount = 0;
+        counts.vendorInfoCount = vendCap;
         counts.vendorBinarySize = 0;
-        var info = new VkDeviceFaultInfoEXT { pAddressInfos = addrCap > 0 ? addrs : null };
+        var info = new VkDeviceFaultInfoEXT { pAddressInfos = addrCap > 0 ? addrs : null, pVendorInfos = vendCap > 0 ? vends : null };
         VkResult r2 = _vkd.vkGetDeviceFaultInfoEXT(&counts, &info);
         if (r2 != VkResult.Success && r2 != VkResult.Incomplete)
         {
@@ -193,6 +213,12 @@ internal sealed unsafe partial class VkBackend
         {
             ref VkDeviceFaultAddressInfoKHR a = ref addrs[i];
             _log.Always($"VkBackend: [fault]   addr[{i}]: {a.addressType} @ 0x{a.reportedAddress:x16} (precision=0x{a.addressPrecision:x})");
+        }
+        for (uint i = 0; i < counts.vendorInfoCount && i < vendCap; i++)
+        {
+            VkDeviceFaultVendorInfoKHR* v = vends + i;
+            string what = new((sbyte*)v->description);
+            _log.Always($"VkBackend: [fault]   vendor[{i}]: '{what}' code=0x{v->vendorFaultCode:x} data=0x{v->vendorFaultData:x}");
         }
     }
 
