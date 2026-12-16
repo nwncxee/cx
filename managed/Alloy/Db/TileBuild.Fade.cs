@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Numerics;
 using CX.Alloy.Mdl;
+using CX.Framework;
 
 namespace CX.Alloy.Db;
 
@@ -18,6 +19,7 @@ public static partial class TileBuild
     private sealed class TileFadeListState
     {
         public int[] Active = new int[256];
+        public int[] Valid = new int[256];
         public int Count;
         public long TilesMarkClock = -1;
         public int TilesHigh = -1, TilesLive = -1;
@@ -42,7 +44,13 @@ public static partial class TileBuild
                 || SceneDb.TileReveal[t] < 1f || SceneDb.TileFade[t] < 1f
                 || _published[t] != SceneDb.TileFade[t] || _publishedReveal[t] != SceneDb.TileReveal[t])
             {
-                if (n == fl.Active.Length) Array.Resize(ref fl.Active, fl.Active.Length * 2);
+                if (n == fl.Active.Length)
+                {
+                    int nextCap = RustHost.P19TailsStageRingGrowCap(fl.Active.Length, n + 1, SceneDb.MaxTiles);
+                    if (nextCap <= n) break;
+                    Array.Resize(ref fl.Active, nextCap);
+                    Array.Resize(ref fl.Valid, nextCap);
+                }
                 fl.Active[n++] = t;
             }
         }
@@ -141,47 +149,45 @@ public static partial class TileBuild
         _culling = cull;
         SyncActiveTiles(scene);
         int[] active = _fadeList.Active;
+        int[] valid = _fadeList.Valid;
         int activeCount = _fadeList.Count;
+        int validCount = 0;
         for (int k = 0; k < activeCount; k++)
         {
             int t = active[k];
-            if (!SceneDb.Tiles.LiveAt(t) || SceneDb.TileScene[t] != scene) continue;
-            int nb = SceneDb.TileFadeBoxN[t];
-            bool inView = !cull || !BoxBehind(SceneDb.TileBmin[t], SceneDb.TileBmax[t], camPos, fwd);
-            if (live && inView)
+            if (SceneDb.Tiles.LiveAt(t) && SceneDb.TileScene[t] == scene)
+                valid[validCount++] = t;
+        }
+        if (validCount > 0)
+        {
+            var fp = new RustTailsTileFadeBatchParams
             {
-                if (nb > 0) classified++;
-                // CheckFadePlane @0x47bf30 walks the tile's tilefade-1 parts and fades it when ANY ONE of
-                // them is not entirely beyond the plane -- part by part, never their union. A union box has
-                // corners no part occupies, and those corners straddle planes every real part is clear of:
-                // measured on the stock inn, the union faded 3 roof tiles where the engine faded 1.
-                int baseAt = t * SceneDb.TileFadeBoxStride;
-                bool fadingOut = always && nb > 0;
-                if (!always)
-                    for (int f = 0; f < nb; f++)
-                    {
-                        Vector3 lo = SceneDb.TileFadeBoxLo[baseAt + f], hi = SceneDb.TileFadeBoxHi[baseAt + f];
-                        if (TileFadeRamp.TwoDBoxAbovePlane(lo.X, lo.Y, hi.X, hi.Y, nx, ny, d)) continue;
-                        fadingOut = true;
-                        break;
-                    }
-                if (fadingOut) out_++;
-                TileFadeRamp.Step(ref SceneDb.TileFade[t], ref SceneDb.TileFadeAcc[t], fadingOut, dt);
-            }
-            else if (!live && SceneDb.TileFade[t] != 1f) { SceneDb.TileFade[t] = 1f; SceneDb.TileFadeAcc[t] = 0f; }
-
-            float reveal = SceneDb.TileReveal[t];
-            float want = SceneDb.TileFogged[t] ? 0f : 1f;
-            if (reveal != want)
-            {
-                float step = dt * RevealRate;
-                SceneDb.TileReveal[t] = want > reveal ? MathF.Min(want, reveal + step) : MathF.Max(want, reveal - step);
-            }
-            // Last, so a reveal that moved this tick reaches the parts this tick: publishing before the
-            // reveal step left every fog-of-war ramp one frame behind its own value.
-            Publish(t);
-            if (SceneDb.TileFade[t] < 1f) fading++;
-            if (SceneDb.TileReveal[t] < 1f) veiled++;
+                Dt = dt,
+                Nx = nx,
+                Ny = ny,
+                D = d,
+                CamX = camPos.X,
+                CamY = camPos.Y,
+                CamZ = camPos.Z,
+                FwdX = fwd.X,
+                FwdY = fwd.Y,
+                FwdZ = fwd.Z,
+                BoxStride = SceneDb.TileFadeBoxStride,
+                Live = live ? (byte)1 : (byte)0,
+                Always = always ? (byte)1 : (byte)0,
+                Cull = cull ? (byte)1 : (byte)0,
+            };
+            RustTailsTileFadeBatchStats stats = RustHost.P19TailsTileFadeTickBatch(
+                in fp, valid.AsSpan(0, validCount),
+                SceneDb.TileBmin, SceneDb.TileBmax, SceneDb.TileFadeBoxN, SceneDb.TileFogged,
+                SceneDb.TileFade, SceneDb.TileFadeAcc, SceneDb.TileReveal,
+                SceneDb.TileFadeBoxLo, SceneDb.TileFadeBoxHi);
+            for (int k = 0; k < validCount; k++)
+                Publish(valid[k]);
+            fading = stats.Fading;
+            veiled = stats.Veiled;
+            classified = stats.Classified;
+            out_ = stats.FadingOut;
         }
         _fading = fading;
         _veiled = veiled;
@@ -191,18 +197,6 @@ public static partial class TileBuild
         _planeOk = planeOk;
         _fadeTarget = target;
         if (fading > _fadingPeak) _fadingPeak = fading;
-    }
-
-    /// <summary>Is the world box entirely BEHIND the camera? The box's most forward corner is the one with
-    /// the largest <c>dot(forward, corner - eye)</c>; when even that is negative, nothing of the box is in
-    /// front of the eye.</summary>
-    private static bool BoxBehind(Vector3 lo, Vector3 hi, Vector3 eye, Vector3 fwd)
-    {
-        float best = (fwd.X > 0f ? hi.X : lo.X) * fwd.X
-                   + (fwd.Y > 0f ? hi.Y : lo.Y) * fwd.Y
-                   + (fwd.Z > 0f ? hi.Z : lo.Z) * fwd.Z
-                   - Vector3.Dot(fwd, eye);
-        return best < 0f;
     }
 
     private static int _fadeTicks, _fading, _fadingPeak, _veiled, _fadeMode, _classified, _fadingOut, _fadeBoxSpill;

@@ -1,6 +1,7 @@
 using System;
 using System.Numerics;
 using System.Runtime.CompilerServices;
+using CX.Framework;
 
 namespace CX.Alloy;
 
@@ -32,47 +33,21 @@ internal static partial class AirScene
     private static void StepWindWave(AirSceneState s, float dt, Vector2 wind)
     {
         AirWindWave w = s.Wave;
-        w.PrevDir = w.Dir;
-        w.PrevPhase = w.Phase;
-        w.PrevAmp = w.Amp;
-        if (dt <= 0f) return;
-
-        float speed = wind.Length();
-        if (!On(s) || Air.Still || !Air.WindWaves.V || s.Indoors || speed <= Calm)
+        var pod = new RustTailsAirWindWavePod
         {
-            float decay = MathF.Exp(-dt * 2.5f);
-            w.Amp *= decay;
-            if (w.Amp < 1e-4f)
-            {
-                w.Amp = 0f;
-                w.Dir = default;
-            }
-            return;
-        }
-
-        Vector2 dir = wind / speed;
-        if (w.Dir.LengthSquared() < 1e-4f) w.Dir = dir;
-        else
-        {
-            float curAng = MathF.Atan2(w.Dir.Y, w.Dir.X);
-            float dstAng = MathF.Atan2(dir.Y, dir.X);
-            float diff = dstAng - curAng;
-            if (diff > MathF.PI) diff -= MathF.Tau;
-            else if (diff < -MathF.PI) diff += MathF.Tau;
-            float turn = 1f - MathF.Exp(-dt * 2.5f);
-            (float sin, float cos) = MathF.SinCos(curAng + diff * turn);
-            w.Dir = new Vector2(cos, sin);
-        }
-
-        w.Clock = (w.Clock + dt) % (MathF.Tau * 256f);
-        w.Phase = (w.Phase + dt * (1.2f + speed * 0.55f)) % (MathF.Tau * 64f);
-
-        // Multi-frequency slow breathing envelope so wind comes in organic swells rather than metronomic sine waves.
-        float breath = 0.55f + 0.30f * MathF.Sin(w.Clock * 0.85f) + 0.15f * MathF.Sin(w.Clock * 0.37f + 1.3f);
-        float frontBoost = s.Front.Live ? 0.35f * Math.Clamp(s.Front.Strength, 0f, 1.5f) : 0f;
-        float targetAmp = Math.Clamp(Math.Clamp(speed / 2.2f, 0.12f, 1.0f) * breath + frontBoost, 0f, 1.25f);
-        float ramp = 1f - MathF.Exp(-dt * 2.2f);
-        w.Amp += (targetAmp - w.Amp) * ramp;
+            DirX = w.Dir.X, DirY = w.Dir.Y,
+            PrevDirX = w.PrevDir.X, PrevDirY = w.PrevDir.Y,
+            Phase = w.Phase, PrevPhase = w.PrevPhase,
+            Amp = w.Amp, PrevAmp = w.PrevAmp,
+            Clock = w.Clock,
+        };
+        bool active = On(s) && !Air.Still && Air.WindWaves.V && !s.Indoors;
+        RustHost.P19TailsAirStepWindWave(ref pod, dt, wind, active, s.Front.Live, s.Front.Strength);
+        w.Dir = new Vector2(pod.DirX, pod.DirY);
+        w.PrevDir = new Vector2(pod.PrevDirX, pod.PrevDirY);
+        w.Phase = pod.Phase; w.PrevPhase = pod.PrevPhase;
+        w.Amp = pod.Amp; w.PrevAmp = pod.PrevAmp;
+        w.Clock = pod.Clock;
     }
 
     /// <summary>This frame's coherent wind-wave uniform: (dir.x, dir.y, phase, strength).</summary>
@@ -96,8 +71,7 @@ internal static partial class AirScene
         if (w.Amp <= 0f) return 0f;
         float mask = WorldImpulses.GustMaskAt(xy);
         if (mask <= 0f) return 0f;
-        float u = 0.5f + 0.5f * MathF.Sin(Vector2.Dot(xy, w.Dir) * WaveFreq - w.Phase);
-        return w.Amp * (u * u) * mask;
+        return RustHost.P19TailsAirWaveSurgeRaw(w.Amp, w.Dir, w.Phase, xy.X, xy.Y, mask);
     }
 
     /// <summary>Hot-loop crest surge using pre-hoisted <see cref="AirWindWave"/> terms (<paramref name="step"/> = <c>Dir * WaveFreq</c>).</summary>
@@ -106,7 +80,6 @@ internal static partial class AirScene
     {
         float mask = WorldImpulses.GustMaskAt(new Vector2(x, y));
         if (mask <= 0f) return 0f;
-        float u = 0.5f + 0.5f * MathF.Sin(x * step.X + y * step.Y - phase);
-        return amp * (u * u) * mask;
+        return RustHost.P19TailsAirWaveSurgeRaw(amp, step * (1f / WaveFreq), phase, x, y, mask);
     }
 }

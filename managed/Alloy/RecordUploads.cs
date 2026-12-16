@@ -58,49 +58,66 @@ internal static class RecordUploads
     /// and the loser of a tie is the same frame's other reason.</summary>
     internal static void Claim(RecordWhole why)
     {
-        if (_recUp.Why == RecordWhole.None) _recUp.Why = why;
+        _recUp.Why = (RecordWhole)RustHost.P19BatchesRecordUploadClaim((byte)_recUp.Why, (byte)why);
     }
 
     /// <summary>The slots one staging marked, counted whether or not the pending upload has already gone whole:
     /// what a crowded frame really moves is the figure the seats are set from.</summary>
-    internal static void NoteMarks(int n) => _recUp.Pending += n;
+    internal static void NoteMarks(int n)
+        => _recUp.Pending = RustHost.P19BatchesRecordUploadNoteMarks(_recUp.Pending, n);
+
+    private static RustRecordUploadTracker PackTracker(RecordUploadState s) => new()
+    {
+        Whole0 = s.Wholes[0], Whole1 = s.Wholes[1], Whole2 = s.Wholes[2], Whole3 = s.Wholes[3], Whole4 = s.Wholes[4],
+        Whole5 = s.Wholes[5], Whole6 = s.Wholes[6], Whole7 = s.Wholes[7], Whole8 = s.Wholes[8], Whole9 = s.Wholes[9],
+        WholeBytes = s.WholeBytes,
+        Deltas = s.Deltas,
+        DeltaRuns = s.DeltaRuns,
+        DeltaBytes = s.DeltaBytes,
+        Marks = s.Marks,
+        Pending = s.Pending,
+        MarksMax = s.MarksMax,
+        Why = (byte)s.Why,
+    };
+
+    private static void UnpackTracker(in RustRecordUploadTracker t, RecordUploadState s)
+    {
+        s.Wholes[0] = t.Whole0; s.Wholes[1] = t.Whole1; s.Wholes[2] = t.Whole2; s.Wholes[3] = t.Whole3; s.Wholes[4] = t.Whole4;
+        s.Wholes[5] = t.Whole5; s.Wholes[6] = t.Whole6; s.Wholes[7] = t.Whole7; s.Wholes[8] = t.Whole8; s.Wholes[9] = t.Whole9;
+        s.WholeBytes = t.WholeBytes;
+        s.Deltas = t.Deltas;
+        s.DeltaRuns = t.DeltaRuns;
+        s.DeltaBytes = t.DeltaBytes;
+        s.Marks = t.Marks;
+        s.Pending = t.Pending;
+        s.MarksMax = t.MarksMax;
+        s.Why = (RecordWhole)t.Why;
+    }
 
     /// <summary>This upload sent the whole table, <paramref name="bytes"/> of records and handles.</summary>
     internal static void NoteWhole(long bytes)
     {
         RecordUploadState s = _recUp;
-        s.Wholes[(int)(s.Why == RecordWhole.None ? RecordWhole.Grew : s.Why)]++;
-        s.WholeBytes += bytes;
-        s.Why = RecordWhole.None;
-        TakePending(s);
+        RustRecordUploadTracker t = PackTracker(s);
+        RustHost.P19BatchesRecordUploadNoteWhole(ref t, bytes);
+        UnpackTracker(in t, s);
     }
 
     /// <summary>This upload sent <paramref name="runs"/> merged runs, <paramref name="bytes"/> in all.</summary>
     internal static void NoteDelta(int runs, long bytes)
     {
         RecordUploadState s = _recUp;
-        s.Deltas++;
-        s.DeltaRuns += runs;
-        s.DeltaBytes += bytes;
-        s.Why = RecordWhole.None;
-        TakePending(s);
-    }
-
-    /// <summary>The upload closes the span the marks accumulated over, so the worst one is a whole frame's.</summary>
-    private static void TakePending(RecordUploadState s)
-    {
-        s.Marks += s.Pending;
-        s.MarksMax = Math.Max(s.MarksMax, s.Pending);
-        s.Pending = 0;
+        RustRecordUploadTracker t = PackTracker(s);
+        RustHost.P19BatchesRecordUploadNoteDelta(ref t, runs, bytes);
+        UnpackTracker(in t, s);
     }
 
     internal static void ResetPeriod()
     {
         RecordUploadState s = _recUp;
-        Array.Clear(s.Wholes);
-        s.WholeBytes = s.Deltas = s.DeltaRuns = s.DeltaBytes = s.Marks = 0;
-        s.MarksMax = 0;
-        s.Pending = 0;
+        RustRecordUploadTracker t = PackTracker(s);
+        RustHost.P19BatchesRecordUploadResetPeriod(ref t);
+        UnpackTracker(in t, s);
     }
 
     /// <summary>The period's record traffic: the whole uploads by reason with their bytes, then what the delta

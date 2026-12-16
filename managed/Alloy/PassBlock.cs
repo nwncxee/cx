@@ -1,6 +1,8 @@
+using System;
 using System.Numerics;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
+using CX.Framework;
 
 namespace CX.Alloy;
 
@@ -76,4 +78,15 @@ internal struct PassBlock
     [FieldOffset(AlloyRenderer.PbDayDim)] public float DayDim;
     [FieldOffset(AlloyRenderer.PbRelevance)] public Vector2 Relevance;
     [FieldOffset(AlloyRenderer.PbBounds)] public float Bounds;
+
+    /// <summary>Fill all renderer-owned <c>CxPass</c> fields in Rust (bounds-checked and NaN/Inf-guarded).</summary>
+    internal static unsafe bool Fill(
+        PassBlock* blk, in RustPassBlockFillIn inp,
+        ReadOnlySpan<float> sunVp, ReadOnlySpan<float> sunTexel, ReadOnlySpan<float> sunRange,
+        ReadOnlySpan<float> sunDyn, ReadOnlySpan<float> sunRadius,
+        ReadOnlySpan<float> cubeLights, ReadOnlySpan<float> cubeDynPage, ReadOnlySpan<float> cubeFade)
+        => RustHost.P19BatchesFillPassBlock(
+            (byte*)blk, AlloyRenderer.PassBytes, in inp,
+            sunVp, sunTexel, sunRange, sunDyn, sunRadius,
+            cubeLights, cubeDynPage, cubeFade);
 }

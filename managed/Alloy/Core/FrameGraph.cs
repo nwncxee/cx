@@ -1,3 +1,4 @@
+using System;
 using CX.Framework;
 
 namespace CX.Alloy;
@@ -159,24 +160,19 @@ internal static class FrameGraph
     internal static bool SelfCheck(ExtenderLog log)
     {
         // A third phase is a design change, so it fails here rather than appearing.
-        bool ok = Passes.Length == System.Enum.GetValues<PassId>().Length
-                  && System.Enum.GetValues<Bracket>().Length == 2;
-        int phases = 0;
-        for (int i = 0; i < Passes.Length; i++)
+        int n = Passes.Length;
+        Span<byte> passIds = stackalloc byte[n];
+        Span<byte> brackets = stackalloc byte[n];
+        for (int i = 0; i < n; i++)
         {
-            if (i > 0)
-            {
-                if ((int)Passes[i].Id <= (int)Passes[i - 1].Id) ok = false;             // graph order
-                if (Passes[i].Bracket < Passes[i - 1].Bracket) ok = false;              // a phase never re-opens
-                if (Passes[i].Bracket != Passes[i - 1].Bracket) phases++;
-            }
-            else phases++;
+            passIds[i] = (byte)Passes[i].Id;
+            brackets[i] = (byte)Passes[i].Bracket;
         }
-        if (phases != 2) ok = false;
-        // #375: the post GPU bracket opens at PostProcess and closes at PostStack, so they must be adjacent --
-        // a pass slotted between them would be timed as post and run on a half-finished frame.
-        for (int i = 1; i < Passes.Length; i++)
-            if (Passes[i].Id == PassId.PostStack && Passes[i - 1].Id != PassId.PostProcess) ok = false;
+        int phases = 0;
+        bool ok = Enum.GetValues<Bracket>().Length == 2
+                  && RustHost.P19TailsFrameGraphValidate(
+                         passIds, brackets, Enum.GetValues<PassId>().Length, 2,
+                         (byte)PassId.PostProcess, (byte)PassId.PostStack, out phases);
         log.Info(ok ? $"FrameGraph.SelfCheck: passed ({Passes.Length} passes, {phases} phases)"
                     : $"FrameGraph.SelfCheck: FAILED ({Passes.Length} passes, {phases} phases)");
         return ok;

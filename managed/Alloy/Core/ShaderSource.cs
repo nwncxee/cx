@@ -35,20 +35,9 @@ internal static class ShaderSource
         public int Chars;
         public bool Exceeded;
 
-        public bool TakeExpansion()
-        {
-            if (Exceeded) return false;
-            if (++Expansions > MaxExpansions) { Exceeded = true; return false; }
-            return true;
-        }
+        public bool TakeExpansion() => RustHost.P19TailsShaderTakeExpansion(ref Expansions, ref Exceeded);
 
-        public bool TakeChars(int count)
-        {
-            if (Exceeded) return false;
-            if (count < 0 || Chars > MaxExpandedChars - count) { Exceeded = true; return false; }
-            Chars += count;
-            return true;
-        }
+        public bool TakeChars(int count) => RustHost.P19TailsShaderTakeChars(ref Chars, count, ref Exceeded);
     }
 
     private sealed class SourceCache
@@ -243,12 +232,7 @@ internal static class ShaderSource
     /// <summary>The resource an <c>#include</c> line names, or "" for any other line. The whole line has to
     /// be the directive: the SMAA notice carries <c>#include "SMAA.h"</c> inside a comment block, and a
     /// hosted stand-in carries the engine's <c>#include "inc_scriptable"</c>.</summary>
-    private static string Included(string line)
-    {
-        string t = line.Trim();
-        return t.StartsWith("#include \"", StringComparison.Ordinal) && t.EndsWith(".glsl\"", StringComparison.Ordinal)
-             ? t[10..^1] : "";
-    }
+    private static string Included(string line) => RustHost.P19TailsShaderParseIncludeLine(line);
 
     /// <summary>Every embedded library -- a file no stage resref names -- as (resref, its own text, includes
     /// unexpanded): the dump's starting point for a library override.</summary>
@@ -297,7 +281,7 @@ internal static class ShaderSource
             if (!res.EndsWith(".glsl", StringComparison.Ordinal)) continue;
             n++;
             // a hak/NWSync entry is a 16-char resref, and ShaderResource only ever asks for cx_* names
-            if (res.Length - 5 > ShaderResource.ResRefBytes || !res.StartsWith("cx_", StringComparison.Ordinal))
+            if (!RustHost.P19TailsShaderIsValidEmbeddedName(res))
             { bad.Add($"{res} is not a cx_* resref of <= {ShaderResource.ResRefBytes} chars"); continue; }
             string src = Get(res);
             if (src.Length == 0) { bad.Add(res); continue; }

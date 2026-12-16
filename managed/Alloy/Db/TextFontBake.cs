@@ -99,7 +99,7 @@ public static unsafe class TextFontBake
     /// on every frame with no change.</summary>
     public static void FollowContent()
     {
-        long key = NwSyncReader.ContentEdge * 2 + (GameGate.InModule ? 1 : 0);
+        long key = RustHost.P19TailsTextBakeContentKey(NwSyncReader.ContentEdge, GameGate.InModule);
         int refresh = System.Threading.Volatile.Read(ref _content.RefreshGen);
         if (_content.Key == long.MinValue)
         {
@@ -145,10 +145,7 @@ public static unsafe class TextFontBake
         return f;
     }
 
-    /// <summary><c>ComputeGUIScaleAndUpdate</c>'s refresh gate: a scale change this small re-bakes nothing.</summary>
-    private const float RefreshDelta = 0.09f;
-
-    /// <summary>Re-bake every TTF atlas baked at a UI scale <see cref="RefreshDelta"/> or more from the live one,
+    /// <summary>Re-bake every TTF atlas baked at a UI scale 0.09 or more from the live one,
     /// the engine's <c>AurTextureRequestRefreshTTF</c> edge. The old atlas draws until the new one lands.
     /// Game thread, once a frame: a float compare per font on every frame without a change.</summary>
     public static void FollowScale()
@@ -157,7 +154,8 @@ public static unsafe class TextFontBake
         for (int i = 0; i < TextFonts.Count; i++)
         {
             TextFont? f = TextFonts.At(i);
-            if (f == null || !f.Ttf || f.Name.Contains('\u0000') || MathF.Abs(f.BakedScale - s) < RefreshDelta) continue;
+            if (f == null || !f.Ttf || f.Name.Contains('\u0000')
+                || !RustHost.P19TailsTextBakeScaleChanged(f.BakedScale, s)) continue;
             f.BakedScale = s;
             TextFont? fresh = Ttf(f.Name, TextFontLoad.ParseName(f.Name));
             if (fresh == null) continue;
@@ -235,10 +233,13 @@ public static unsafe class TextFontBake
             int* cp = (int*)cps;
             for (int i = 0; i < glyphs; i++) cp[i] = Native.Codepoint((byte)i);
 
+            long covBytes = 0;
             while (true)
             {
-                cov = Marshal.AllocHGlobal(w * h);
-                NativeMemory.Clear((void*)cov, (nuint)(w * h));
+                covBytes = RustHost.P19TailsTextBakeAtlasBytes(w, h, 1);
+                if (covBytes <= 0) return false;
+                cov = Marshal.AllocHGlobal((nint)covBytes);
+                NativeMemory.Clear((void*)cov, (nuint)covBytes);
                 NativeMemory.Clear((void*)chars, (nuint)(glyphs * sizeof(StbPackedChar)));
                 NativeMemory.Clear((void*)spc, (nuint)PackContextBytes);
                 NativeMemory.Clear((void*)range, (nuint)sizeof(StbPackRange));
@@ -253,10 +254,12 @@ public static unsafe class TextFontBake
                 EngineFn.StbttPackSetOversampling((byte*)spc, TextFontLoad.Oversample, TextFontLoad.Oversample);
                 int packedOk = EngineFn.StbttPackFontRanges((byte*)spc, (byte*)font, 0, (byte*)r, 1);
                 EngineFn.StbttPackEnd((byte*)spc);
-                if (packedOk != 0 || h >= TextFontLoad.MaxAtlasWidth) break;
+                if (packedOk != 0) break;
+                int nextH = RustHost.P19TailsTextBakeNextHeight(h, TextFontLoad.MaxAtlasWidth);
+                if (nextH <= h) break;
                 Marshal.FreeHGlobal(cov);
                 cov = IntPtr.Zero;
-                h <<= 1;
+                h = nextH;
             }
 
             int baseline = BaseLine(font, px);
@@ -268,6 +271,7 @@ public static unsafe class TextFontBake
                 if (x1 > maxX1) maxX1 = x1;
             }
             int cropW = TextFontLoad.CropWidth(w, maxX1);
+            float invH = h > 0 ? 1f / h : 0f;
 
             for (int i = 0; i < glyphs; i++)
             {
@@ -283,24 +287,17 @@ public static unsafe class TextFontBake
                 float unit = px > 0f ? f.FontHeight / px : 0f;
                 f.TopTrim[i] = topTexels * unit;
                 f.BotTrim[i] = botTexels * unit;
-                f.UlV[i] += topTexels / h;
-                f.LrV[i] -= botTexels / h;
+                f.UlV[i] += topTexels * invH;
+                f.LrV[i] -= botTexels * invH;
             }
 
-            // Crop in place (rows move down to the narrower stride), then expand to RGBA through the filter.
-            var src = new Span<byte>((void*)cov, w * h);
-            if (cropW != w)
-                for (int y = 0, dst = 0, s = 0; y < h; y++, dst += cropW, s += w)
-                    src.Slice(s, cropW).CopyTo(src[dst..]);
-            int total = cropW * h;
-            rgba = Marshal.AllocHGlobal(total * 4);
-            byte* o = (byte*)rgba;
-            var crop = src[..total];
-            for (int i = 0; i < total; i++)
-            {
-                TextFontLoad.Enhance(crop, total, cropW, i, contrast, outBright, outOpacity, out byte lum, out byte a);
-                o[i * 4] = lum; o[i * 4 + 1] = lum; o[i * 4 + 2] = lum; o[i * 4 + 3] = a;
-            }
+            // Crop in place and expand to RGBA8 through the outline filter in one batched Rust call.
+            long rgbaBytes = RustHost.P19TailsTextBakeAtlasBytes(cropW, h, 4);
+            if (rgbaBytes <= 0 || covBytes <= 0) return false;
+            rgba = Marshal.AllocHGlobal((nint)rgbaBytes);
+            if (!RustHost.P19TailsTextBakeCropEnhanceRgba(
+                    (byte*)cov, (int)covBytes, w, h, cropW, contrast, outBright, outOpacity, (byte*)rgba, (int)rgbaBytes))
+                return false;
 
             TextFontLoad.Metrics(f, cropW, baseline, scale);
             width = cropW; height = h;
@@ -379,9 +376,9 @@ public static unsafe class TextFontBake
     /// <see cref="TextObjects.AlignToPixel"/> uses, so the two cannot drift apart.</summary>
     public static float GuiScale()
     {
-        float s = EngineFn.GetGuiScale == null ? 1f : EngineFn.GetGuiScale();
-        if (!(s >= 1f)) s = 1f;
-        TextObjects.SetGuiToPixel(0.01f / s);
+        float raw = EngineFn.GetGuiScale == null ? 1f : EngineFn.GetGuiScale();
+        float s = RustHost.P19TailsTextBakeGuiScale(raw, out float guiToPx);
+        TextObjects.SetGuiToPixel(guiToPx);
         return s;
     }
 

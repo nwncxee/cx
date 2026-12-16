@@ -221,13 +221,19 @@ public sealed unsafe partial class AlloyRenderer
         return MemoryMarshal.AsBytes(new ReadOnlySpan<EngineBlock>(in pad));
     }
 
+    private static bool IsFiniteMatrix(in Matrix4x4 m)
+        => float.IsFinite(m.M11) && float.IsFinite(m.M12) && float.IsFinite(m.M13) && float.IsFinite(m.M14)
+        && float.IsFinite(m.M21) && float.IsFinite(m.M22) && float.IsFinite(m.M23) && float.IsFinite(m.M24)
+        && float.IsFinite(m.M31) && float.IsFinite(m.M32) && float.IsFinite(m.M33) && float.IsFinite(m.M34)
+        && float.IsFinite(m.M41) && float.IsFinite(m.M42) && float.IsFinite(m.M43) && float.IsFinite(m.M44);
+
     /// <summary>Stage the block for this frame and pass; true when nothing changed since the last stage.</summary>
     private static bool FillEngineBlock()
     {
         EngineNamedState e = _engineU;
         ulong h = HandleFor(FrameSnapshot.OwnNoise());
         Matrix4x4 view = e.CurView;
-        if (!Matrix4x4.Invert(view, out Matrix4x4 viewInv))
+        if (!IsFiniteMatrix(in view) || !Matrix4x4.Invert(view, out Matrix4x4 viewInv) || !IsFiniteMatrix(in viewInv))
         {
             view = Matrix4x4.Identity;
             viewInv = Matrix4x4.Identity;
@@ -256,7 +262,7 @@ public sealed unsafe partial class AlloyRenderer
             Span<Vector3> pos = stackalloc Vector3[MaxWindUniforms];
             Span<float> radius = stackalloc float[MaxWindUniforms], duration = stackalloc float[MaxWindUniforms],
                         intensity = stackalloc float[MaxWindUniforms], remaining = stackalloc float[MaxWindUniforms];
-            e.Count = AlloyWind.PointSources(pos, radius, duration, intensity, remaining);
+            e.Count = RustHost.P19RendererClampWindCount(AlloyWind.PointSources(pos, radius, duration, intensity, remaining));
             for (int i = 0; i < MaxWindUniforms; i++)
             {
                 bool live = i < e.Count;

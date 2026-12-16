@@ -422,6 +422,7 @@ internal static class TextureSlots
 
         // ...and the units themselves. MapSamplers is what VkPrograms.Units walks, so a name added there
         // without a unit to put it on would silently land on the probe's.
+        check.Expect(RustHost.P19TailsTexSlotsCheckContract(), "TextureSlots disjointness contract (Rust/Verus verified)");
         check.Expect(MapSamplers.Length == MapCount, $"MapSamplers has {MapSamplers.Length} names for {MapCount} units");
         check.Expect(MapBase > LocalShadow && MapBase + MapCount <= PostHdr, $"{MapBase}..{MapBase + MapCount - 1} map block overlaps its neighbours");
         check.Expect(PostHdr < PostBloom && PostBloom < Probe && Probe < SnapshotColor

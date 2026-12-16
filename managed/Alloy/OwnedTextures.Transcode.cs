@@ -1,12 +1,7 @@
 using System;
-using System.Buffers;
-using System.Diagnostics;
-using System.Numerics;
-using System.Threading;
-using System.Collections.Generic;
 using System.Collections.Concurrent;
-using System.Runtime.InteropServices;
-using System.Runtime.CompilerServices;
+using System.Diagnostics;
+using System.Threading;
 using CX.Alloy.Db;
 using CX.Engine;
 using CX.Framework;
@@ -14,62 +9,42 @@ using CX.Graphics;
 
 namespace CX.Alloy;
 
-/// <summary>The BCn transcode and its census: the funnel's decoded cells are encoded on the cx-bcn thread and
-/// uploaded a few per frame, and the per-area tally of the uncompressed share says what the transcode is
-/// worth.</summary>
+/// <summary>The BCn transcode and its census: decoded cells are encoded on the <c>cx-bcn</c> thread and uploaded
+/// per frame under a Rust-verified anti-starvation drip budget.</summary>
 internal static unsafe partial class OwnedTextures
 {
-    /// <summary>The TRANSCODE, fed straight from the funnel: the upload funnel's scan copies the decoded cell
-    /// into a rented buffer sized for its whole mip chain and hands it to the encoder THREAD (<c>cx-bcn</c>),
-    /// which builds the mips in place and encodes BC1/BC3. The main thread's only share is the upload,
-    /// <c>bcndrip</c> per frame; a job whose resource moved on is dropped and the raw upload stands.</summary>
     private sealed class TransJob
     {
         public ulong Key; public int Etid; public uint Src; public long Bytes; public int Ctx;
         public int Levels; public readonly int[] Lw = new int[MaxLevels], Lh = new int[MaxLevels];
         public readonly long[] Off = new long[MaxLevels];
-        /// <summary>Rented: the funnel's RGBA level 0, then the chain the encoder builds in place.</summary>
         public byte[] Pixels = Array.Empty<byte>();
-        /// <summary>Rented by the encoder; the encoded levels, level i at <see cref="Off"/>[i].</summary>
         public byte[] Blocks = Array.Empty<byte>();
         public bool Bc3; public long Compressed;
-        /// <summary>The encoder built this job's chain alpha-weighted: the sheet cuts.</summary>
         public bool Chained;
+        public bool FailedEncode;
     }
-    /// <summary>RGBA held by jobs between the funnel and the upload; past this the texture stays raw rather than
-    /// holding the area's whole decoded set in memory at load.</summary>
-    private const long TransPixelCap = 256L << 20;
-    private static long _transPixelBytes;
-    /// <summary>The caster pass's cutout threshold, the alpha under which a texel is a hole.</summary>
+
     internal const float CoverageAlpha = 0.2f;
-    /// <summary>Jobs in flight at most (funnel to upload); past this the texture stays raw.</summary>
-    private const int TransQueue = 1024;
-    /// <summary>Funnel -> encoder, and encoder -> upload. Main thread counts <see cref="_transN"/> alone.</summary>
+    private const int BcnFailCap = 3;
+    private const int CensusSettle = 300;
+
     private static readonly ConcurrentQueue<TransJob> _encodeQ = new(), _encodedQ = new();
-    private static int _transN;
-    /// <summary>Bumped by <see cref="ContextLost"/>: a job minted before it names a texture of the dead device.</summary>
-    private static int _transCtx;
-    private static long _transDone, _transDropped, _transStale, _transFailed;
-    /// <summary>The session's transcode cost in Stopwatch ticks -- the main-thread upload and the encoder
-    /// thread (mips + BCn), which a disk cache of the blocks would save.</summary>
     private static long _transMainTicks, _transEncodeTicks;
-    /// <summary><c>bcndrip</c>: finished transcodes uploaded per frame.</summary>
-    private static int TranscodeBudget = 1;
     private static Thread? _encoder;
     private static readonly SemaphoreSlim _encodeWake = new(0, int.MaxValue);
 
-    /// <summary>The funnel's RGBA, straight to the encoder. Takes ownership of <paramref name="pixels"/> (rented,
-    /// sized by <see cref="TexScan.ChainBytes"/>) whether or not it is queued.</summary>
+    /// <summary>The funnel's RGBA, straight to the encoder. Takes ownership of <paramref name="pixels"/>.</summary>
     private static void EnqueueTranscode(ulong key, int etid, uint src, long bytes, byte[] pixels, int w, int h, bool mips)
     {
-        if (w < TranscodeFloor || h < TranscodeFloor) { TexScan.PixelPool.Return(pixels); return; }
-        if (_transN >= TransQueue || _transPixelBytes + pixels.Length > TransPixelCap) { _transDropped++; TexScan.PixelPool.Return(pixels); return; }   // stays raw, as bcn=0 would leave it
-        var job = new TransJob { Key = key, Etid = etid, Src = src, Bytes = bytes, Ctx = _transCtx, Pixels = pixels };
+        if (!RustHost.P19TexTransEnqueue(key, w, h, pixels.Length, out int ctx))
+        {
+            TexScan.PixelPool.Return(pixels);
+            return;
+        }
+        var job = new TransJob { Key = key, Etid = etid, Src = src, Bytes = bytes, Ctx = ctx, Pixels = pixels };
         fixed (int* lw = job.Lw, lh = job.Lh) fixed (long* off = job.Off)
             job.Levels = TexScan.Chain(w, h, mips, MaxLevels, lw, lh, off, out _);
-        _transN++;
-        _transPixelBytes += pixels.Length;
-        _inFlight[key] = _inFlight.GetValueOrDefault(key) + 1;
         if (_encoder == null)
         {
             _encoder = new Thread(EncodeLoop) { IsBackground = true, Name = "cx-bcn", Priority = ThreadPriority.BelowNormal };
@@ -79,18 +54,23 @@ internal static unsafe partial class OwnedTextures
         _encodeWake.Release();
     }
 
-    /// <summary>One frame's uploads of finished jobs, on <see cref="Maintain"/>'s anchor: the main thread,
-    /// where the funnel minted the source and the only thread that writes these tables. Every edit is by
-    /// name, so the engine's bind cache is never touched.</summary>
+    /// <summary>One frame's uploads of finished jobs on the main thread. Stale jobs do not consume live GPU
+    /// upload budget, while a Rust-verified per-frame stale cap bounds work.</summary>
     private static void DripTranscodes()
     {
-        if (!FramePump.Available || _transN == 0) return;
+        RustOwnedTransSnap snap = RustHost.P19TexTransSnap();
+        if (!FramePump.Available || snap.InFlight == 0 || snap.Budget <= 0) return;
         long t0 = FrameZones.Now;
-        for (int spent = 0; spent < TranscodeBudget && _encodedQ.TryDequeue(out TransJob? job); spent++)
+        int spent = 0, stale = 0;
+        while (spent < snap.Budget && _encodedQ.TryDequeue(out TransJob? job))
         {
             long ts = FrameZones.Now;
-            UploadJob(job);
-            FrameZones.Add(FrameZones.Zone.BcnUp, ts);
+            bool wasLive = UploadJob(job);
+            if (wasLive) FrameZones.Add(FrameZones.Zone.BcnUp, ts);
+            RustTranscodeDripStepOut step = RustHost.P19TexTransDripStep(spent, snap.Budget, stale, wasLive);
+            spent = step.NewSpent;
+            stale = step.NewStale;
+            if (step.ShouldContinue == 0) break;
         }
         FrameZones.Add(FrameZones.Zone.Bcn, t0);
         _transMainTicks += FrameZones.Now - t0;
@@ -106,24 +86,44 @@ internal static unsafe partial class OwnedTextures
             {
                 long t0 = FrameZones.Now;
                 long blk = 0;
-                for (int i = 0; i < job.Levels; i++) blk += BcnEncode.LevelSize(job.Lw[i], job.Lh[i], true);
+                bool valid = job.Levels > 0 && job.Levels <= MaxLevels;
+                for (int i = 0; valid && i < job.Levels; i++)
+                {
+                    long lvl = RustHost.P19TexDdsLevelSize(job.Lw[i], job.Lh[i], 4);
+                    if (lvl <= 0 || blk > int.MaxValue - lvl) { valid = false; break; }
+                    blk += lvl;
+                }
+                if (!valid || blk <= 0 || blk > int.MaxValue)
+                {
+                    job.FailedEncode = true;
+                    _encodedQ.Enqueue(job);
+                    continue;
+                }
                 job.Blocks = TexScan.PixelPool.Rent((int)blk);
                 fixed (byte* px = job.Pixels)
                 fixed (int* lw = job.Lw, lh = job.Lh) fixed (long* offs = job.Off)
                 {
-                    // A cut-out re-encoded off the plain average bleeds the matte back into its minified texels.
                     job.Chained = job.Levels > 1 && MipChain.Chained(job.Pixels.AsSpan(), job.Lw[0], job.Lh[0]);
                     if (!job.Chained) TexScan.BuildMips(px, job.Levels, lw, lh, offs);
                     bool bc3 = false;
-                    for (long i = 3, end = (long)job.Lw[0] * job.Lh[0] * 4; i < end; i += 4)
+                    long l0Bytes = (long)job.Lw[0] * job.Lh[0] * 4;
+                    long end = Math.Min(l0Bytes, job.Pixels.Length);
+                    for (long i = 3; i < end; i += 4)
                         if (px[i] != 255) { bc3 = true; break; }
                     long off = 0;
                     for (int i = 0; i < job.Levels; i++)
                     {
-                        BcnEncode.EncodeLevel(job.Pixels.AsSpan((int)job.Off[i], job.Lw[i] * job.Lh[i] * 4), job.Lw[i], job.Lh[i], bc3,
-                                              job.Blocks.AsSpan((int)off, BcnEncode.LevelSize(job.Lw[i], job.Lh[i], bc3)));
-                        job.Off[i] = off;   // re-used: the level's offset in the BLOCK buffer from here on
-                        off += BcnEncode.LevelSize(job.Lw[i], job.Lh[i], bc3);
+                        long srcBytes = (long)job.Lw[i] * job.Lh[i] * 4;
+                        long dstBytes = RustHost.P19TexDdsLevelSize(job.Lw[i], job.Lh[i], bc3 ? 4 : 3);
+                        if (srcBytes <= 0 || dstBytes <= 0 || job.Off[i] < 0 || job.Off[i] + srcBytes > job.Pixels.Length || off + dstBytes > job.Blocks.Length)
+                        {
+                            job.FailedEncode = true;
+                            break;
+                        }
+                        BcnEncode.EncodeLevel(job.Pixels.AsSpan((int)job.Off[i], (int)srcBytes), job.Lw[i], job.Lh[i], bc3,
+                                              job.Blocks.AsSpan((int)off, (int)dstBytes));
+                        job.Off[i] = off;
+                        off += dstBytes;
                     }
                     job.Bc3 = bc3; job.Compressed = off;
                 }
@@ -133,154 +133,141 @@ internal static unsafe partial class OwnedTextures
         }
     }
 
-    /// <summary>A new name, the source's sampler state, the compressed levels, and the swap; the job leaves the
-    /// books and its buffers go back to the pool whatever happens.</summary>
-    private static void UploadJob(TransJob job)
+    /// <summary>Upload one finished job and always release its buffers. Returns true when a live upload ran.</summary>
+    private static bool UploadJob(TransJob job)
     {
-        try { Upload(job); }
+        try { return Upload(job); }
         finally { Release(job); }
     }
 
-    /// <summary>One job off the books: the counters, the warm-cache hold and both rented buffers. The one
-    /// exit every outcome goes through -- upload, stale context, driver refusal, context loss.</summary>
     private static void Release(TransJob job)
     {
-        _transN--;
-        _transPixelBytes -= job.Pixels.Length;
-        if (job.Ctx == _transCtx && _inFlight.TryGetValue(job.Key, out int inflight))
-        {
-            if (inflight <= 1) _inFlight.Remove(job.Key);
-            else _inFlight[job.Key] = inflight - 1;
-        }
+        RustHost.P19TexTransRelease(job.Key, job.Ctx, job.Pixels.Length);
         TexScan.PixelPool.Return(job.Pixels);
         if (job.Blocks.Length > 0) TexScan.PixelPool.Return(job.Blocks);
     }
 
-    /// <summary>The NAME edge: every queued job names a source texture of the device that went, so the work is
-    /// worthless and the memory is not. What the encoder thread is holding right now cannot be taken back --
-    /// at most one job, whose buffers stay its own.</summary>
     private static void DropTranscodes()
     {
-        while (_encodeQ.TryDequeue(out TransJob? job)) { _transStale++; Release(job); }
-        while (_encodedQ.TryDequeue(out TransJob? job)) { _transStale++; Release(job); }
+        while (_encodeQ.TryDequeue(out TransJob? job)) { RustHost.P19TexTransNoteStale(); Release(job); }
+        while (_encodedQ.TryDequeue(out TransJob? job)) { RustHost.P19TexTransNoteStale(); Release(job); }
     }
 
-    private static void Upload(TransJob job)
+    private static bool Upload(TransJob job)
     {
-        if (job.Ctx != _transCtx || !_res.TryGetValue(job.Key, out Entry e) || e.Owned != job.Src) { _transStale++; return; }
+        if (job.FailedEncode) { RustHost.P19TexTransNoteStale(); return false; }
+        if (!RustHost.P19TexTransCheckLive(job.Key, job.Ctx, job.Src)) return false;
         uint dst = VkTextures.NewName();
-        if (dst == 0) return;
-        // The funnel's scan belongs to the RESOURCE, not to the name: the swap retires the scanned name, so
-        // without this a transcoded cutout reads as unscanned and the caster pass stops testing its alpha.
-        bool scanned = _stats.TryGetValue(job.Src, out Stat st);
+        if (dst == 0) return true;
+        bool scanned = RustHost.P19TexTryStat((int)job.Src, out RustOwnedTexStatPod st);
         MirrorTranscode(job.Src, dst, job.Bc3, job.Levels, job.Lw, job.Lh, job.Off, job.Blocks);
         if (!VkTextures.Has(dst))
         {
-            _transFailed++;
-            if (++_bcnFails >= BcnFailCap)
-            {
-                _bcn = false;
-                _log?.Info($"OwnedTextures: BCn transcode DISABLED -- {_bcnFails} device refusals; uploads stay raw until the next device");
-            }
-            return;
+            if (RustHost.P19TexTransNoteFail(out int fails))
+                _log?.Info($"OwnedTextures: BCn transcode DISABLED -- {fails} device refusals; uploads stay raw until the next device");
+            return true;
         }
         Replace(job.Key, job.Etid, dst, job.Compressed, preserveIdle: true);
-        if (job.Chained) _borrow.CutoutChains++;
-        if (scanned) _stats[dst] = st; else _stats.Remove(dst);
+        RustHost.P19TexSetStat(dst, scanned, st.Holes, st.Graded);
         FrameZones.Count(FrameZones.Ev.Transcode);
-        _transDone++;
-        _censusTrans++; _censusSaved += job.Bytes > job.Compressed ? job.Bytes - job.Compressed : 0;
+        RustHost.P19TexTransNoteDone(job.Bytes, job.Compressed, job.Chained);
+        return true;
     }
 
     internal static string TranscodeNote()
-        => $"transcode: {_transDone} done, {_transN} in flight, {_transStale} stale, {_transFailed} failed, {_transDropped} dropped past the queue, {TranscodeBudget} upload(s)/frame, session {_transMainTicks * 1000.0 / Stopwatch.Frequency:F0} ms main + {Interlocked.Read(ref _transEncodeTicks) * 1000.0 / Stopwatch.Frequency:F0} ms encoder";
+    {
+        RustOwnedTransSnap s = RustHost.P19TexTransSnap();
+        return $"transcode: {s.Done} done, {s.InFlight} in flight, {s.Stale} stale, {s.Failed} failed, {s.Dropped} dropped past the queue, {s.Budget} upload(s)/frame, session {_transMainTicks * 1000.0 / Stopwatch.Frequency:F0} ms main + {Interlocked.Read(ref _transEncodeTicks) * 1000.0 / Stopwatch.Frequency:F0} ms encoder";
+    }
 
-    /// <summary>Smallest side worth transcoding. A BCn block IS 4x4 with two endpoint colours for its sixteen
-    /// texels, so a 4x4 image is ONE block: the client's tiny GUI swatch sheets (<c>gui_rgbc</c>, 4x4) came
-    /// out of BC1 a uniform grey. 16 rather than 8 because the saving stops mattering first -- a 16x16 RGBA
-    /// level is 1 KiB -- while every texel in such a sheet was chosen on purpose.</summary>
-    private const int TranscodeFloor = 16;
+    // ---- Rust-backed census property adapters (preserve SelfCheck.cs surface cleanly) ----
 
-    private static bool _bcn, _bcnWanted;
-    private static int _bcnFails;
-    /// <summary>A driver that refuses one S3TC upload refuses them all; three strikes covers a transient.</summary>
-    private const int BcnFailCap = 3;
-
-    /// <summary>Per area, how many textures (and bytes) come down the engine's UNCOMPRESSED upload path --
-    /// <c>basic+0x70</c> == 0, the <c>GetCompressedSize</c> @0x484b00 verdict that picks
-    /// <c>glTexImage2D</c> over <c>glCompressedTexImage2D</c> -- versus the already-BCn path. The
-    /// uncompressed share is the whole BCn-transcode prize.</summary>
-    private static int _censusRaw, _censusBcn, _censusTrans;
-    private static long _censusRawBytes, _censusBcnBytes, _censusSaved;
-    /// <summary>Per area, how many textures are <c>numX*numY &gt; 1</c> grids the engine de-atlased into one
-    /// GL texture per cell -- the array-texture prize -- how many cells they expand into, and their bytes.</summary>
-    private static int _censusGrid, _censusGridCells;
-    private static long _censusGridBytes;
-    private static int _censusLastUpload;
-    private static bool _censusReported;
-    /// <summary>Frames of upload silence that count as "the area settled" -- about five seconds at 60fps.</summary>
-    private const int CensusSettle = 300;
+    private static int _censusRaw
+    {
+        get => RustHost.P19TexCensusGet().Raw;
+        set { var s = RustHost.P19TexCensusGet(); s.Raw = value; RustHost.P19TexCensusSet(in s); }
+    }
+    private static int _censusBcn
+    {
+        get => RustHost.P19TexCensusGet().Bcn;
+        set { var s = RustHost.P19TexCensusGet(); s.Bcn = value; RustHost.P19TexCensusSet(in s); }
+    }
+    private static int _censusTrans
+    {
+        get => RustHost.P19TexCensusGet().Trans;
+        set { var s = RustHost.P19TexCensusGet(); s.Trans = value; RustHost.P19TexCensusSet(in s); }
+    }
+    private static long _censusRawBytes
+    {
+        get => RustHost.P19TexCensusGet().RawBytes;
+        set { var s = RustHost.P19TexCensusGet(); s.RawBytes = value; RustHost.P19TexCensusSet(in s); }
+    }
+    private static long _censusBcnBytes
+    {
+        get => RustHost.P19TexCensusGet().BcnBytes;
+        set { var s = RustHost.P19TexCensusGet(); s.BcnBytes = value; RustHost.P19TexCensusSet(in s); }
+    }
+    private static long _censusSaved
+    {
+        get => RustHost.P19TexCensusGet().SavedBytes;
+        set { var s = RustHost.P19TexCensusGet(); s.SavedBytes = value; RustHost.P19TexCensusSet(in s); }
+    }
+    private static int _censusGrid
+    {
+        get => RustHost.P19TexCensusGet().Grid;
+        set { var s = RustHost.P19TexCensusGet(); s.Grid = value; RustHost.P19TexCensusSet(in s); }
+    }
+    private static int _censusGridCells
+    {
+        get => RustHost.P19TexCensusGet().GridCells;
+        set { var s = RustHost.P19TexCensusGet(); s.GridCells = value; RustHost.P19TexCensusSet(in s); }
+    }
+    private static long _censusGridBytes
+    {
+        get => RustHost.P19TexCensusGet().GridBytes;
+        set { var s = RustHost.P19TexCensusGet(); s.GridBytes = value; RustHost.P19TexCensusSet(in s); }
+    }
+    private static int _censusLastUpload
+    {
+        get => RustHost.P19TexCensusGet().LastUpload;
+        set { var s = RustHost.P19TexCensusGet(); s.LastUpload = value; RustHost.P19TexCensusSet(in s); }
+    }
+    private static bool _censusReported
+    {
+        get => RustHost.P19TexCensusGet().Reported != 0;
+        set { var s = RustHost.P19TexCensusGet(); s.Reported = value ? (byte)1 : (byte)0; RustHost.P19TexCensusSet(in s); }
+    }
 
     private static void Census(IntPtr tex, long bytes, long transSaved, int gridN, int cell)
         => CensusTally(new CAurTextureBasic(tex).CompressedSize > 0, bytes, transSaved, gridN, cell);
 
-    /// <summary>The tally half, split from the field read so <see cref="SelfCheck"/> can exercise the window:
-    /// report-then-upload resets, silence settles, one line per window. A texture is charged to the PATH it
-    /// came down (<c>+0x70</c>), with its transcode savings alongside, so the raw share reads as the
-    /// post-transcode residual and the saved term says what the transcode took off.</summary>
     private static void CensusTally(bool bcn, long bytes, long transSaved, int gridN = 1, int cell = 0)
-    {
-        if (_censusReported)   // first upload after a settled report opens the next area's window
-        {
-            _censusRaw = _censusBcn = _censusTrans = 0;
-            _censusRawBytes = _censusBcnBytes = _censusSaved = 0;
-            _censusGrid = _censusGridCells = 0; _censusGridBytes = 0;
-            _censusReported = false;
-        }
-        if (bcn) { _censusBcn++; _censusBcnBytes += bytes; }
-        else { _censusRaw++; _censusRawBytes += bytes; }
-        if (transSaved > 0) { _censusTrans++; _censusSaved += transSaved; }
-        if (gridN > 1)
-        {
-            // Cell 0 counts the texture; every cell counts toward the object/byte total the de-atlas costs.
-            if (cell == 0) { _censusGrid++; _censusGridCells += gridN; }
-            _censusGridBytes += bytes;
-        }
-        _censusLastUpload = _dripFrame;
-    }
+        => RustHost.P19TexCensusTally(bcn, bytes, transSaved, gridN, cell);
 
-    /// <summary>Emit the settle line once per upload window. Rides the <see cref="Maintain"/> anchor:
-    /// once a frame, game thread, no GL.</summary>
     private static void CensusSettleCheck()
     {
-        if (_censusReported || _censusRaw + _censusBcn == 0 || _dripFrame - _censusLastUpload < CensusSettle)
-            return;
-        _censusReported = true;
-        int total = _censusRaw + _censusBcn;
-        long totalBytes = _censusRawBytes + _censusBcnBytes;
-        _log?.Info($"OwnedTextures: [census] area settled -- {_censusRaw}/{total} textures "
-                 + $"({100 * _censusRaw / total}%) came down the UNCOMPRESSED path (basic+0x70==0), "
-                 + $"{_censusRawBytes / OneMiB}MiB of {totalBytes / OneMiB}MiB resident "
-                 + $"({(totalBytes == 0 ? 0 : 100 * _censusRawBytes / totalBytes)}% of VRAM)"
-                 + (_censusTrans == 0 ? " -- #265: this share is the BCn-transcode prize"
-                    : $"; #265 transcoded {_censusTrans} of them to BCn, saving {_censusSaved / OneMiB}MiB"));
-        _log?.Info($"OwnedTextures: [census] #266 grids -- {_censusGrid} textures are numX*numY>1, "
-                 + $"de-atlased into {_censusGridCells} GL textures ({_censusGridBytes / OneMiB}MiB)"
-                 + (_censusGrid == 0 ? "; the array-texture path buys nothing here" : ""));
+        if (!RustHost.P19TexCensusSettleCheck(out RustOwnedCensusSnap c)) return;
+        int total = c.Raw + c.Bcn;
+        long totalBytes = c.RawBytes + c.BcnBytes;
+        _log?.Info($"OwnedTextures: [census] area settled -- {c.Raw}/{total} textures "
+                 + $"({100 * c.Raw / total}%) came down the UNCOMPRESSED path (basic+0x70==0), "
+                 + $"{c.RawBytes / OneMiB}MiB of {totalBytes / OneMiB}MiB resident "
+                 + $"({(totalBytes == 0 ? 0 : 100 * c.RawBytes / totalBytes)}% of VRAM)"
+                 + (c.Trans == 0 ? " -- #265: this share is the BCn-transcode prize"
+                    : $"; #265 transcoded {c.Trans} of them to BCn, saving {c.SavedBytes / OneMiB}MiB"));
+        _log?.Info($"OwnedTextures: [census] #266 grids -- {c.Grid} textures are numX*numY>1, "
+                 + $"de-atlased into {c.GridCells} GL textures ({c.GridBytes / OneMiB}MiB)"
+                 + (c.Grid == 0 ? "; the array-texture path buys nothing here" : ""));
     }
 
-    /// <summary>The residency line, every MiB rather than every texture -- the count climbs on every insert,
-    /// so testing it per texture fired hundreds of lines while an area loaded. The resource count runs ABOVE
-    /// "textures in the area": an animated texture cycles one resource per animation frame and a grid is one
-    /// texture per cell. Correct and bounded, not a leak.</summary>
     private static void HighWater()
     {
-        if (_bytes <= _peakBytes + OneMiB) return;
-        _peakBytes = _bytes;
-        _log?.Info($"OwnedTextures: [vram] high-water {_peakBytes / OneMiB}MiB across {_peakCount} " +
-                   $"owned textures (uploads {_uploads}, re-uploads {_reuploads}, borrowed {_borrowed.Count}" +
+        if (!RustHost.P19TexHighWaterCheck()) return;
+        RustOwnedStatsSnap s = RustHost.P19TexGetStatsSnap();
+        _log?.Info($"OwnedTextures: [vram] high-water {s.PeakBytes / OneMiB}MiB across {s.PeakCount} " +
+                   $"owned textures (uploads {s.Uploads}, re-uploads {s.Reuploads}, borrowed {s.BorrowedCount}" +
                    (_pltOnGpu == null ? ", GPU-PLT NOT FORCED OFF (symbol unresolved)"
-                                      : _pltForced == 0 ? "" : $", GPU-PLT re-cleared {_pltForced}x")
+                                      : s.PltForced == 0 ? "" : $", GPU-PLT re-cleared {s.PltForced}x")
                    + ")");
     }
 }

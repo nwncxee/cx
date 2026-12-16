@@ -1,5 +1,6 @@
 using System;
 using System.Numerics;
+using CX.Framework;
 
 namespace CX.Alloy;
 
@@ -21,6 +22,7 @@ internal static partial class AirScene
     {
         AirSceneState s = _s;
         if (!s.Laid || !On(s) || Air.Still) return;
+        if (!RustHost.P19TailsAirVec3Finite(was) || !RustHost.P19TailsAirVec3Finite(now)) return;
         Stir(s, was, now);
     }
 

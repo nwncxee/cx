@@ -1,5 +1,6 @@
 using System;
 using System.Numerics;
+using CX.Framework;
 
 namespace CX.Alloy;
 
@@ -75,17 +76,5 @@ internal static partial class AirScene
     /// <summary>Move a column set in place by the corner's change (<paramref name="dx"/>, <paramref name="dy"/>): each
     /// column takes what lay at its world place, <paramref name="none"/> where that was off the old grid.</summary>
     private static void Shift(float[] a, int dx, int dy, float none)
-    {
-        const int n = GroundMist.Side;
-        if (dx == 0 && dy == 0) return;
-        for (int j = 0; j < n; j++)
-        {
-            int y = dy >= 0 ? j : n - 1 - j, py = y + dy, row = y * n, from = py * n;
-            for (int i = 0; i < n; i++)
-            {
-                int x = dx >= 0 ? i : n - 1 - i, px = x + dx;
-                a[row + x] = (uint)px < n && (uint)py < n ? a[from + px] : none;
-            }
-        }
-    }
+        => RustHost.P19TailsAirGridShiftF32(a, dx, dy, none);
 }

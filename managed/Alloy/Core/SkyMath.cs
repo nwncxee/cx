@@ -1,5 +1,6 @@
 using System;
 using System.Numerics;
+using CX.Framework;
 
 namespace CX.Alloy;
 
@@ -53,80 +54,39 @@ internal static partial class SkyMath
 
     /// <summary>The <paramref name="k"/>-th sweep radius in metres, out to <paramref name="rangeM"/>.</summary>
     internal static float Radius(int k, float rangeM)
-        => NearM * MathF.Pow(MathF.Max(rangeM, NearM) / NearM, k / (float)(Steps - 1));
+        => RustHost.P19TailsSkyRadius(k, rangeM);
 
     /// <summary>The <paramref name="j"/>-th azimuth as a unit vector.</summary>
     internal static Vector2 Dir(int j)
-    {
-        float a = j * (MathF.Tau / Dirs);
-        return new Vector2(MathF.Cos(a), MathF.Sin(a));
-    }
+        => RustHost.P19TailsSkyDir(j);
 
     /// <summary>The share of the sky a point at height <paramref name="z"/> sees, given the top-surface
     /// height at each of <see cref="Dirs"/> x <see cref="Steps"/> taps around it (azimuth-major).
     /// Per azimuth the taps give a horizon tangent; a cosine-weighted hemisphere above elevation h is
     /// cos^2(h) of the whole, so the term is the mean of 1/(1+tan^2) over the azimuths.</summary>
     internal static float Openness(float z, ReadOnlySpan<float> heights, float rangeM)
-    {
-        float sum = 0f;
-        for (int j = 0; j < Dirs; j++)
-        {
-            float tmax = 0f;
-            for (int k = 0; k < Steps; k++)
-            {
-                float e = (heights[j * Steps + k] - z) / Radius(k, rangeM);
-                if (e > tmax) tmax = e;
-            }
-            sum += 1f / (1f + tmax * tmax);
-        }
-        return sum / Dirs;
-    }
+        => RustHost.P19TailsSkyOpenness(z, heights, rangeM);
 
     /// <summary>The ambient scale a fragment takes, from the baked column (<paramref name="open"/> at
     /// <paramref name="dz"/> metres below the fragment's probe point) and the look terms. Mirrored by
     /// <c>CxSkyView</c> in <c>cx_skyview.glsl</c>; the two must agree.</summary>
     internal static float Term(float dz, float open, float strength, float stepM, float coverM, float riseM)
-    {
-        float v = Lerp(open, 1f, Saturate((dz - stepM) / MathF.Max(riseM, 1e-3f)));
-        v *= 1f - Saturate(-dz / MathF.Max(coverM, 1e-3f));
-        return 1f - strength * (1f - v);
-    }
-
-    private static float Lerp(float a, float b, float t) => a + (b - a) * t;
-    private static float Saturate(float v) => v < 0f ? 0f : v > 1f ? 1f : v;
+        => RustHost.P19TailsSkyTerm(dz, open, strength, stepM, coverM, riseM);
 
     /// <summary>The overhead fit for an area of <paramref name="extent"/> metres whose tile (0,0) starts at
     /// the world origin, optionally padded by <paramref name="padM"/> metres on each side to cover the border
     /// ring, rendered into a <paramref name="mapSize"/>-texel square map. Zero extent gives
     /// <see cref="SkyFit.IsNone"/>.</summary>
     internal static SkyFit Fit(Vector2 extent, int mapSize, float padM = 0f)
-    {
-        if (!(extent.X > 0f) || !(extent.Y > 0f) || mapSize <= 0) return default;
-        float radius = MathF.Max(MathF.Max(extent.X, extent.Y) * 0.5f + MathF.Max(padM, 0f), MinRadiusM);
-        var centre = new Vector3(extent.X * 0.5f, extent.Y * 0.5f, 0f);
-        // upX: the view looks straight down, so the light basis takes world +X as its up -- passed rather
-        // than latched, since this direction never moves.
-        Matrix4x4 vp = ShadowMath.DirectionalLightViewProj(Down, centre, radius, radius, mapSize, upX: true);
-        if (!Matrix4x4.Invert(vp, out Matrix4x4 inv)) return default;
-        float z0 = Unproject(inv, -1f), z1 = Unproject(inv, 1f);
-        return new SkyFit(vp, z0, z1 - z0, 0.5f / radius, centre, radius);
-    }
+        => RustHost.P19TailsSkyFit(extent, mapSize, padM, out RustTailsSkyFitOut r)
+            ? new SkyFit(r.Vp, r.ZAt0, r.ZPerDepth, r.UvPerMetre, r.Centre, r.Radius)
+            : default;
 
     /// <summary>Where <paramref name="p"/> lands in the fit's map, in texture coordinates. Outside [0,1] is
     /// outside the map.</summary>
     internal static Vector2 Uv(in SkyFit fit, Vector3 p)
-    {
-        Vector4 c = Vector4.Transform(new Vector4(p, 1f), fit.Vp);
-        return new Vector2(c.X / c.W, c.Y / c.W) * 0.5f + new Vector2(0.5f);
-    }
+        => RustHost.P19TailsSkyUv(in fit.Vp, p);
 
     /// <summary>The world height a stored device depth stands for.</summary>
     internal static float HeightAt(in SkyFit fit, float deviceDepth) => fit.ZAt0 + deviceDepth * fit.ZPerDepth;
-
-    /// <summary>World z on the view axis at clip z <paramref name="clipZ"/> (-1 = device depth 0).</summary>
-    private static float Unproject(Matrix4x4 inv, float clipZ)
-    {
-        Vector4 w = Vector4.Transform(new Vector4(0f, 0f, clipZ, 1f), inv);
-        return w.Z / w.W;
-    }
 }

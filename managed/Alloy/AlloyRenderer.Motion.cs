@@ -1,5 +1,6 @@
 using System;
 using System.Numerics;
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using CX.Alloy.Db;
 using CX.Framework;
@@ -48,12 +49,12 @@ public sealed unsafe partial class AlloyRenderer
         int i = _armed ? SlotOfPart(part) : -1;
         if (i < 0) return;
         if (_dpSeq != _frameSeq) { _dpSeq = _frameSeq; _dpUsed = 0; }
-        int need = _dpUsed + outgoing.Length * 3;
-        if (need > _dpStage.Length
-            && !_dpStage.Grow(Math.Max(_dpStage.Length * 2, Math.Max(need, 1 << 16)))) return;
-        MemoryMarshal.Cast<Vector3, float>(outgoing).CopyTo(_dpStage.Span.Slice(_dpUsed, outgoing.Length * 3));
+        int cap = RustHost.P19SceneNextDanglyPrevCap(_dpUsed, outgoing.Length, _dpStage.Length);
+        if (cap < 0 || (cap > _dpStage.Length && !_dpStage.Grow(cap))) return;
+        int floats = outgoing.Length * 3;
+        MemoryMarshal.Cast<Vector3, float>(outgoing).CopyTo(_dpStage.Span.Slice(_dpUsed, floats));
         _oDpAt[i] = _frameSeq; _oDpBase[i] = _dpUsed; _oDpN[i] = outgoing.Length;
-        _dpUsed = need;
+        _dpUsed += floats;
     }
 
     /// <summary>Was slot <paramref name="i"/>'s dangly solve snapshotted this frame?</summary>
@@ -71,25 +72,31 @@ public sealed unsafe partial class AlloyRenderer
     private static bool PaletteMoved(in BonePalette now, in BonePalette prev)
     {
         ReadOnlySpan<Matrix4x4> a = now, b = prev;
-        return !MemoryMarshal.AsBytes(a).SequenceEqual(MemoryMarshal.AsBytes(b));
+        return RustHost.P19ScenePaletteMoved(a, b);
     }
 
     /// <summary>The two motion levels of one model change: the shadow re-bake's coarse step and the velocity
     /// sweep's fine one.</summary>
     private static (bool Caster, bool Mover) MoveLevels(in Matrix4x4 was, in Matrix4x4 now)
-        => (Moved(in was, in now, CasterStep), Moved(in was, in now, MoveStep));
+    {
+        RustSceneMoveLevelsOut lv = RustHost.P19SceneMoveLevels(in was, in now);
+        return (lv.CasterMoved != 0, lv.MoverMoved != 0);
+    }
 
     /// <summary>Is slot <paramref name="i"/> a mover this frame: its model moved at the sweep's step, a posed skin's
     /// palette changed, or a dangly part was solved.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static bool SlotMoverNow(int i, bool posed, bool dangly)
     {
         bool mv = _mvMovedAt[i] == _frameSeq;
-        return posed ? mv || PoseMovedNow(_oBone[i]) : dangly || mv && _oMx[i];
+        return posed ? mv || PoseMovedNow(_oBone[i]) : dangly || (mv && _oMx[i]);
     }
 
     /// <summary>Did the palette at bone base <paramref name="bone"/> change between the two staged frames?</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static bool PoseMovedNow(int bone)
     {
+        if (bone < 0) return false;
         int s = bone / BoneCount;
         return s < _boneSlots && PaletteMoved(in _boneStage.Span[s], in _bonePrevStage.Span[s]);
     }
@@ -97,13 +104,15 @@ public sealed unsafe partial class AlloyRenderer
     /// <summary>Does a moved draw join the sweep: it writes depth -- a blended one as a content pair's plain blend
     /// (<paramref name="hosted"/>) or through <see cref="VkBlendDepth"/> (<paramref name="blendDepth"/>) -- and no
     /// content vertex half of its own (<paramref name="ownVertex"/>) places it where stock skinning would not.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static bool MoverJoins(int cls, bool ownDepth, bool ownVertex, bool hosted = false, bool blendDepth = false)
         => (cls == (int)AlloyClass.Opaque || cls == (int)AlloyClass.Cutout
-            || cls == (int)AlloyClass.Blended && (hosted || blendDepth && !ownDepth))
+            || (cls == (int)AlloyClass.Blended && (hosted || (blendDepth && !ownDepth))))
            && !(ownDepth && ownVertex);
 
     /// <summary>The sweep's depth test for a mover of class <paramref name="cls"/> whose content pair may cut its own
     /// coverage (<paramref name="ownCoverage"/>): EQUAL for anything with holes, so they keep the camera field.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static CompareOp MoverDepthOf(int cls, bool ownCoverage)
         => cls != (int)AlloyClass.Opaque || ownCoverage ? CompareOp.Equal : WorldDepth.NearerOrEqual;
 
@@ -220,6 +229,7 @@ public sealed unsafe partial class AlloyRenderer
 
     private static void NoteMoverDraw(int n, bool skinned, bool dangly, CompareOp test)
     {
+        if ((uint)_mvN >= (uint)_mvDraw.Length) return;
         _mvDraw[_mvN++] = new MoverDraw { Draw = n, Test = test };
         _mvSkinned |= skinned;
         _mvDangly |= dangly;

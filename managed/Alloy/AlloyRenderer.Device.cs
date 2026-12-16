@@ -26,14 +26,21 @@ public sealed unsafe partial class AlloyRenderer
     internal static T WithVramOf<T>(VkBackend vk, Func<T> read)
     {
         VramState was = _vram;
+        RustRendererVramSnapshotPod rustWas = RustHost.P19RendererVramSnapshot();
         TexBudgetInputs period = TexBudget.Inputs;
         _vram = new VramState();
+        RustHost.P19RendererVramRestore(default);
         try
         {
             SampleVram(vk, null);
             return read();
         }
-        finally { _vram = was; TexBudget.BeginPeriod(period); }
+        finally
+        {
+            _vram = was;
+            RustHost.P19RendererVramRestore(in rustWas);
+            TexBudget.BeginPeriod(period);
+        }
     }
 
     /// <summary>Start a texture budget period from <paramref name="vk"/>'s figures now: its heaps' budget, and what
@@ -45,19 +52,16 @@ public sealed unsafe partial class AlloyRenderer
         TexBudget.BeginPeriod(TexBudget.InputsFrom(Renderer.TexCache.Boot, budget, size, other));
     }
 
-    private const int VramSampleEvery = 60;
-
     private static void SampleVram(VkBackend vk, ExtenderLog? log)
     {
-        if (_vram.Probed && ++_vram.Skip < VramSampleEvery) return;
-        _vram.Skip = 0;
+        if (!RustHost.P19RendererVramBeginSample()) return;
         vk.DeviceLocalBudget(out long usage, out long budget, out long size);
-        long free = Math.Max(budget - usage, 0) / 1024, total = size / 1024;
-        _vram.FreeKib = (int)Math.Min(free, int.MaxValue);
-        if (_vram.Probed) return;
+        RustRendererVramSampleOut res = RustHost.P19RendererVramCommitSample(usage, budget, size);
+        _vram.FreeKib = res.FreeKib;
+        if (res.FirstProbe == 0) return;
         _vram.Probed = true;
         _vram.Ext = vk.MemoryBudget ? "VK_EXT_memory_budget" : "the Vulkan allocator's estimate (no VK_EXT_memory_budget)";
-        _vram.TotalKib = (int)Math.Min(total, int.MaxValue);
+        _vram.TotalKib = res.TotalKib;
         BeginTexPeriod(vk);
         log?.Info($"AlloyRenderer: [vram] {_vram.Ext}, {_vram.TotalKib / 1024}MiB device-local, {_vram.FreeKib / 1024}MiB free");
     }
@@ -70,10 +74,12 @@ public sealed unsafe partial class AlloyRenderer
     {
         const int Shift = 20;
         if (budgetBytes <= 0) return "";
-        var line = new System.Text.StringBuilder($", vram {heldBytes >> Shift}MiB held, {usageBytes >> Shift}/{budgetBytes >> Shift}MiB of the budget used");
-        if (usageBytes > budgetBytes) line.Append($", OVER BUDGET by {(usageBytes - budgetBytes) >> Shift}MiB");
-        line.Append($", in system RAM {systemRamBytes >> Shift}MiB, held by idle models {idleModelBytes >> Shift}MiB");
-        for (int i = 0; i < top.Length; i++) line.Append(i == 0 ? "; largest " : ", ").Append($"{top[i].Name} {top[i].Bytes >> Shift}MiB");
+        long held = Math.Max(heldBytes, 0), usage = Math.Max(usageBytes, 0);
+        long sys = Math.Max(systemRamBytes, 0), idle = Math.Max(idleModelBytes, 0);
+        var line = new System.Text.StringBuilder($", vram {held >> Shift}MiB held, {usage >> Shift}/{budgetBytes >> Shift}MiB of the budget used");
+        if (usage > budgetBytes) line.Append($", OVER BUDGET by {(usage - budgetBytes) >> Shift}MiB");
+        line.Append($", in system RAM {sys >> Shift}MiB, held by idle models {idle >> Shift}MiB");
+        for (int i = 0; i < top.Length; i++) line.Append(i == 0 ? "; largest " : ", ").Append($"{top[i].Name} {Math.Max(top[i].Bytes, 0) >> Shift}MiB");
         return line.ToString();
     }
 
@@ -92,8 +98,8 @@ public sealed unsafe partial class AlloyRenderer
     /// begins from the device's figures after whatever it gave.</summary>
     internal static string FrameVram()
     {
-        if (!_vram.Probed || AlloyDevice.VulkanMade is not VkBackend vk) return "";
-        string line = FrameVram(vk, _log!) + "; " + TexRegistry.BudgetLine();
+        if (_log == null || !_vram.Probed || AlloyDevice.VulkanMade is not VkBackend vk) return "";
+        string line = FrameVram(vk, _log) + "; " + TexRegistry.BudgetLine();
         vk.DeviceLocalBytes(out long usage, out long budget, out _, out _);
         VramLadder.Period(usage >> 20, budget >> 20);
         BeginTexPeriod(vk);

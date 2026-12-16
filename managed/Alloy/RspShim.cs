@@ -34,23 +34,16 @@ internal static unsafe class RspShim
     /// <summary>Did every ENGINE symbol resolve and both draw funnels hook? False is an
     /// <see cref="AlloyGate"/> refusal: Alloy stands down whole rather than leave the engine's draws
     /// suppressed with nothing of ours replacing them.</summary>
-    internal static bool Armed { get; private set; }
-
-    /// <summary>Last period's refusal totals, so the period line can report the CHANGE. See <see cref="Period"/>.</summary>
-    private static int _lastRefTex;
-    private static long _swallowed, _passed, _frames;
+    internal static bool Armed => RustHost.P19RendererRspIsArmed();
 
     /// <summary>Chain placement and Scene vtable displacement invariants required before installing draw-funnel hooks.</summary>
     internal static bool InvariantsOk(out int slotCount)
     {
         // A duplicated displacement is a silent wrong virtual, which reads as a rendering oddity, not a typo.
-        ReadOnlySpan<int> slots = stackalloc int[] { EngineLayout.SceneDoBinBucketSlot, EngineLayout.SceneDoEmitterBucketSlot };
-        slotCount = slots.Length;
-        if (SwallowPriority <= DrawStatsService.DrawPriority) return false;
-        for (int i = 0; i < slots.Length; i++)
-            for (int j = i + 1; j < slots.Length; j++)
-                if (slots[i] == slots[j]) return false;
-        return true;
+        slotCount = 2;
+        return RustHost.P19RendererRspInvariantsOk(
+            SwallowPriority, DrawStatsService.DrawPriority,
+            EngineLayout.SceneDoBinBucketSlot, EngineLayout.SceneDoEmitterBucketSlot);
     }
 
     /// <summary>The invariants the shim cannot discover at runtime and would fail silently on:
@@ -105,16 +98,11 @@ internal static unsafe class RspShim
             return;
         }
 
-        Armed = true;
+        RustHost.P19RendererRspSetArmed(true);
         FrameRegistry.Global.Register(FramePhase.PostPresent, 30, Period, "RspShim.period", log);
         log.Info("RspShim: ARMED -- Scene::RenderSinglePass replaced by the mutate-only shim on "
                + "the Alloy path ([rspshim] every 900 frames; alloy.enabled=0 restores it)");
     }
-
-    /// <summary>An engine draw the shim must let through: the frame belongs to the engine whole
-    /// (<see cref="ScreenOwner.EngineFrame"/> -- a movie frame Alloy handed back), so its one quad is the
-    /// only picture there is and swallowing it leaves the screen on the clear alone.</summary>
-    private static bool EngineOwnsDraw => ScreenOwner.EngineFrame;
 
     /// <summary>The swallow, layer 20 of the <c>RenderVertexData</c> chain. Returning here skips every lower
     /// subscriber AND the original, while <see cref="DrawFunnelService"/> at 50 still runs its bone
@@ -122,20 +110,19 @@ internal static unsafe class RspShim
     [UnmanagedCallersOnly]
     private static void OnVdoDraw(IntPtr vdo, uint item, uint prim, uint size, uint offset)
     {
-        if (!Armed || EngineOwnsDraw)
+        if (RustHost.P19RendererRspOnDraw() == RustHost.P19RspActSwallow) return;
+        if (_vdoSlot != null)
         {
             GlRenderVertexDataFn next = *_vdoSlot;
             if (next != null) next(vdo, item, prim, size, offset);
-            return;
         }
-        CountSwallowed();
     }
 
     /// <summary>One engine draw the funnel kept from the original.</summary>
-    internal static void CountSwallowed() => _swallowed++;
+    internal static void CountSwallowed() => RustHost.P19RendererRspCountSwallowed();
 
     /// <summary>One engine draw that reached the original.</summary>
-    internal static void CountPassed() => _passed++;
+    internal static void CountPassed() => RustHost.P19RendererRspCountPassed();
 
     /// <summary>The acceptance counter, at the bottom of the same chain: a call reaching here reached the
     /// ORIGINAL, by whatever route. Zero is the claim, bar the movie quad of a handed-back frame.</summary>
@@ -143,8 +130,11 @@ internal static unsafe class RspShim
     private static void OnVdoBottom(IntPtr vdo, uint item, uint prim, uint size, uint offset)
     {
         CountPassed();
-        GlRenderVertexDataFn next = *_vdoBottomSlot;
-        if (next != null) next(vdo, item, prim, size, offset);
+        if (_vdoBottomSlot != null)
+        {
+            GlRenderVertexDataFn next = *_vdoBottomSlot;
+            if (next != null) next(vdo, item, prim, size, offset);
+        }
     }
 
     /// <summary>The second funnel. Sole owner (nothing else hooks it), so entries are swallowed here and
@@ -152,8 +142,8 @@ internal static unsafe class RspShim
     [UnmanagedCallersOnly]
     private static void OnStreamDraw(IntPtr vsdo, uint prim, uint size, uint offset)
     {
-        if ((!Armed || EngineOwnsDraw) && _origStream != null) { _origStream(vsdo, prim, size, offset); return; }
-        CountSwallowed();
+        if (RustHost.P19RendererRspOnDraw() == RustHost.P19RspActSwallow) return;
+        if (_origStream != null) _origStream(vsdo, prim, size, offset);
     }
 
     /// <summary>The acceptance line: <c>passed</c> is the exit bar's draw counter and must read 0. The borrowed
@@ -162,14 +152,13 @@ internal static unsafe class RspShim
     /// thing this column exists for. The delta is signed, and a negative reads as recovery.</summary>
     internal static void Period()
     {
-        if (++_frames < AlloyRenderer.LogEvery) return;
-        _log?.Info($"RspShim: [rspshim] {_frames} shim frames, {_swallowed / _frames} engine draws swallowed/frame, "
-                 + $"PASSED {_passed} (must be 0 unless a movie frame was handed back), "
-                 + $"borrowed {OwnedTextures.Borrowed - _lastRefTex} textures this period (must be 0){OwnedTextures.BorrowNote()}"
+        RustRendererRspPeriodOut p = RustHost.P19RendererRspPeriod(OwnedTextures.Borrowed);
+        if (p.ShouldReport == 0) return;
+        _log?.Info($"RspShim: [rspshim] {p.Frames} shim frames, {p.SwallowedPerFrame} engine draws swallowed/frame, "
+                 + $"PASSED {p.Passed} (must be 0 unless a movie frame was handed back), "
+                 + $"borrowed {p.BorrowedDelta} textures this period (must be 0){OwnedTextures.BorrowNote()}"
                  // The ported light tick has no other visible surface: `moved` counting down to a handful
                  // once an area settles, and `focus` tracking day/night, is what says it is running.
                  + $"; {FrameDelta.Describe()}");
-        _lastRefTex = OwnedTextures.Borrowed;
-        _swallowed = 0; _passed = 0; _frames = 0;
     }
 }

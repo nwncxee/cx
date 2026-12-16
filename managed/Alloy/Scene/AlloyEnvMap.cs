@@ -102,8 +102,7 @@ internal static unsafe class AlloyEnvMap
     /// "this name does not resolve" latch, and two adjacent areas sharing a tileset must still re-adopt.</summary>
     private static void Want(byte* name)
     {
-        for (int i = 0; i < ResRefBytes; i++) _wanted[i] = name != null ? name[i] : (byte)0;
-        _wanted[ResRefBytes - 1] = 0;
+        RustHost.P19SceneEnvMapCopyResref(name, name != null ? ResRefBytes : 0, _wanted);
         _dirty = true;
     }
 
@@ -134,25 +133,27 @@ internal static unsafe class AlloyEnvMap
     {
         if (!_armed) return;
         if (_dirty) AdoptWanted();
-        if (_missing || !TexRegistry.Final(_tex)) return;
-        if (!_onFallback)
+        RustSceneEnvMapStepOut st = RustHost.P19SceneEnvMapStepDecision(
+            _armed, dirty: false, _missing, _onFallback, TexRegistry.Final(_tex), _wanted[0] == 0);
+        if (st.Action == 2)
         {
             Copy(_fallback);
             Hold();
-            _onFallback = true;
+            _onFallback = st.NextOnFallback != 0;
             _fallbacks++;
             return;
         }
-        _missing = true;
-        _failures++;
-        _log?.Always($"AlloyEnvMap: neither the tileset's environment map nor {FallbackResref} loaded -- "
-                     + "shiny surfaces and water have NO environment map this area");
+        if (st.Action == 3)
+        {
+            _missing = st.NextMissing != 0;
+            _failures++;
+            _log?.Always($"AlloyEnvMap: neither the tileset's environment map nor {FallbackResref} loaded -- "
+                         + "shiny surfaces and water have NO environment map this area");
+        }
     }
 
     private static void Copy(byte* name)
-    {
-        for (int i = 0; i < ResRefBytes; i++) _resref[i] = name[i];
-    }
+        => RustHost.P19SceneEnvMapCopyResref(name, name != null ? ResRefBytes : 0, _resref);
 
     /// <summary>Acquire the name in force from the registry and release the one it replaces.</summary>
     private static void Hold()
@@ -181,11 +182,7 @@ internal static unsafe class AlloyEnvMap
     /// <inheritdoc cref="Revoke"/>
     internal static void ModuleUnloaded() => Revoke();
 
-    private static bool Same(byte* a, byte* b)
-    {
-        for (int i = 0; i < ResRefBytes; i++) if (a[i] != b[i]) return false;
-        return true;
-    }
+    private static bool Same(byte* a, byte* b) => RustHost.P19SceneEnvMapSameResref(a, b);
 
     internal static string Describe()
     {
@@ -201,12 +198,7 @@ internal static unsafe class AlloyEnvMap
         return s;
     }
 
-    private static int Len(byte* s)
-    {
-        int n = 0;
-        while (n < ResRefBytes - 1 && s[n] != 0) n++;
-        return n;
-    }
+    private static int Len(byte* s) => RustHost.P19SceneEnvMapResrefLen(s);
 
     /// <summary>Off-device: the fallback rule and the resref bookkeeping, over native memory only.</summary>
     internal static void SelfCheck(ExtenderLog log)

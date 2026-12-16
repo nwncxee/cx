@@ -1,5 +1,6 @@
 using System;
 using System.Numerics;
+using CX.Framework;
 
 namespace CX.Alloy;
 
@@ -32,15 +33,9 @@ internal static partial class AirScene
         if ((s.Look.Layers(s.Night) & AirLayer.Pollen) == 0) return;
         AirPollen g = s.Pollen;
         g.Seeded = true;
-        for (int i = 0; i < MaxPollen; i++)
-        {
-            uint key = ((uint)i * 0x9E3779B1u ^ g.Births[i]++ * 0x85EBCA77u) ^ PollenSalt;
-            float x = feet.X + PollenHalf * (2f * Hash(key, 0) - 1f), y = feet.Y + PollenHalf * (2f * Hash(key, 1) - 1f);
-            g.HomeUp[i] = PollenLow + (PollenHigh - PollenLow) * MathF.Pow(Hash(key, 2), 1.45f);
-            int c = Column(s, x, y);
-            Afloat(g, i, key, new Vector3(x, y, (c >= 0 ? s.Floor[c] : 0f) + g.HomeUp[i]));
-            g.Dark[i] = c < 0;
-        }
+        RustHost.P19TailsAirSeedPollen(
+            feet, g.Clock, s.Laid, s.Ox, s.Oy, s.Floor,
+            g.Pos, g.Vel, g.Kick, g.Spin, g.Phase, g.Rate, g.Dark, g.Births, g.Born, g.HomeUp);
     }
 
     /// <summary>Move every grain on by <paramref name="dt"/>: its own wander, the air's drift and a live front's rush, back
@@ -48,64 +43,54 @@ internal static partial class AirScene
     /// allocates nothing.</summary>
     private static void StepPollen(AirSceneState s, float dt)
     {
-        if (!Glints(s)) return;
+        if (!Glints(s) || !float.IsFinite(dt) || dt <= 0f) return;
         AirPollen g = s.Pollen;
         g.Clock += dt;
         AirFront f = s.Front;
-        Vector2 airXY = s.Drift * PollenShare + (f.Live ? f.Dir * (RacePerSpeed * f.Strength) : Vector2.Zero);
-        float follow = 1f - MathF.Exp(-dt / (f.Live ? RaceTau : FollowTau)), fade = MathF.Exp(-dt / KickTau);
         AirWindWave ww = s.Wave;
-        float waveAmp = ww.Amp;
-        bool waveOn = waveAmp > 0f;
-        Vector2 waveStep = ww.Dir * WaveFreq, waveDir = ww.Dir;
-        float wavePhase = ww.Phase;
-        const float InvSettle = 1f / PollenSettle, Span = 2f * PollenHalf;
         GroundMist.Corner(out _, out _, out Vector2 feet);
-        float minX = feet.X - PollenHalf, minY = feet.Y - PollenHalf;
-        for (int i = 0; i < MaxPollen; i++)
+        var p = new RustTailsAirGrainStepParams
         {
-            Vector3 p = g.Pos[i];
-            int c = Column(s, p.X, p.Y);
-            float home = c >= 0 ? (s.Floor[c] + g.HomeUp[i] - p.Z) * InvSettle : 0f;
-            Vector3 drive;
-            if (waveOn)
-            {
-                float surge = WaveSurgeAt(waveAmp, waveStep, wavePhase, p.X, p.Y);
-                drive = new Vector3(airXY.X + waveDir.X * (surge * 0.65f), airXY.Y + waveDir.Y * (surge * 0.65f), home + surge * 0.14f);
-            }
-            else
-            {
-                drive = new Vector3(airXY, home);
-            }
-            Float(g, i, drive, follow, fade, dt);
-            p = g.Pos[i];
-            float wx = WrapSpan(p.X, minX, Span), wy = WrapSpan(p.Y, minY, Span);
-            bool wrapped = MathF.Abs(wx - p.X) > 1f || MathF.Abs(wy - p.Y) > 1f;
-            if (wrapped)
-            {
-                p.X = wx;
-                p.Y = wy;
-            }
-            int nc = Column(s, p.X, p.Y);
-            if (wrapped && nc >= 0) p.Z = s.Floor[nc] + g.HomeUp[i];
-            g.Pos[i] = p;
-            g.Dark[i] = nc < 0;
+            Dt = dt,
+            Clock = g.Clock,
+            DriftX = s.Drift.X * PollenShare,
+            DriftY = s.Drift.Y * PollenShare,
+            FrontDirX = f.Dir.X,
+            FrontDirY = f.Dir.Y,
+            FrontStrength = f.Strength,
+            WaveAmp = ww.Amp,
+            WaveDirX = ww.Dir.X,
+            WaveDirY = ww.Dir.Y,
+            WavePhase = ww.Phase,
+            FeetX = feet.X,
+            FeetY = feet.Y,
+            Ox = s.Ox,
+            Oy = s.Oy,
+            FrontLive = f.Live ? (byte)1 : (byte)0,
+            Laid = s.Laid ? (byte)1 : (byte)0,
+        };
+        if (ww.Amp > 0f && WorldImpulses.HasActive)
+        {
+            Span<float> gm = stackalloc float[MaxPollen];
+            for (int i = 0; i < MaxPollen; i++)
+                gm[i] = WorldImpulses.GustMaskAt(new Vector2(g.Pos[i].X, g.Pos[i].Y));
+            RustHost.P19TailsAirStepPollen(
+                in p, s.Floor, gm, g.Pos, g.Vel, g.Kick, g.Spin, g.Phase, g.Rate, g.Dark, g.HomeUp);
+        }
+        else
+        {
+            RustHost.P19TailsAirStepPollen(
+                in p, s.Floor, ReadOnlySpan<float>.Empty, g.Pos, g.Vel, g.Kick, g.Spin, g.Phase, g.Rate, g.Dark, g.HomeUp);
         }
     }
 
     /// <summary><paramref name="v"/> wrapped into the half-open interval [<paramref name="min"/>, <paramref name="min"/> + <paramref name="span"/>).</summary>
     private static float WrapSpan(float v, float min, float span)
-    {
-        float off = v - min;
-        return min + (off - span * MathF.Floor(off / span));
-    }
+        => RustHost.P19TailsAirWrapSpan(v, min, span);
 
     /// <summary>Radial edge fade within <see cref="PollenHalf"/> of <paramref name="feet"/> so pollen dissolves smoothly with no square seam.</summary>
     private static float PollenFade(Vector3 p, Vector2 feet)
-    {
-        float dx = p.X - feet.X, dy = p.Y - feet.Y;
-        return (PollenHalf - MathF.Sqrt(dx * dx + dy * dy)) / (PollenEdge * PollenHalf);
-    }
+        => RustHost.P19TailsAirEdgeFade(p, feet, PollenHalf, PollenEdge);
 
     /// <summary>Does pollen glint this frame: the air on, in a place that floats it?</summary>
     internal static bool Glinting => _s.Laid && On(_s) && Glints(_s);
@@ -119,17 +104,7 @@ internal static partial class AirScene
         if (!Glinting || into.Length < 1) return 0;
         AirPollen g = _s.Pollen;
         GroundMist.Corner(out _, out _, out Vector2 feet);
-        int n = 0;
-        for (int i = 0; i < MaxPollen && n + 1 < into.Length; i++)
-        {
-            if (g.Dark[i]) continue;
-            Vector3 p = g.Pos[i];
-            float edge = PollenFade(p, feet);
-            float glow = Math.Clamp(MathF.Min((g.Clock - g.Born[i]) / MoteFadeIn, edge), 0f, 1f);
-            into[++n] = new Vector4(p, glow);
-        }
-        into[0] = new Vector4(n, 0f, 0f, 0f);
-        return n + 1;
+        return RustHost.P19TailsAirPackPollen(g.Clock, feet, g.Pos, g.Dark, g.Born, into);
     }
 }
 

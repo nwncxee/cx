@@ -24,16 +24,13 @@ internal static unsafe class ScreenOwner
 
     private static readonly FboCacheState _cache = new();
 
-    /// <summary>The Vulkan present count, and whether a refused present has been said.</summary>
-    private sealed class VkPresentState { public long Presents, Refused, Blank; }
-
-    private static readonly VkPresentState _vk = new();
-    private static long _swallowed, _passed;
-    private static bool _said;
-
     /// <summary>An engine draw that owns the whole screen is running (a movie frame handed back to the engine's quad):
     /// its clears are its own, and so is its draw -- <see cref="RspShim"/> lets that one through.</summary>
-    internal static bool EngineFrame;
+    internal static bool EngineFrame
+    {
+        get => RustHost.P19RendererScreenEngineFrame();
+        set => RustHost.P19RendererScreenSetEngineFrame(value);
+    }
 
     /// <summary>The engine's last <c>glClearColor</c>: the fog colour in an area, black at the menus.</summary>
     internal static readonly float[] ClearRgba = { 0f, 0f, 0f, 1f };
@@ -49,12 +46,14 @@ internal static unsafe class ScreenOwner
         _cache.Read = (uint*)Native.Sym(SymbolMap.GlReadFramebufferBound);
         if (_swap == null || _reset == null || _defaultFbo == null || _cache.Draw == null)
         {
+            RustHost.P19RendererScreenSetArmed(false);
             log.Always("ScreenOwner: SDL_GL_SwapWindow, ResetRenderStates or the framebuffer caches did not resolve -- "
                      + "the engine keeps its clears and its present (CX-101 not armed)");
             return;
         }
         _origClearColor = hooks.InstallRiSetClearColor(&OnSetClearColor);
         _origClear = hooks.InstallRiClear(&OnClear);
+        RustHost.P19RendererScreenSetArmed(_origClear != null && _swap != null);
         if (_origClear == null || _origClearColor == null)
             log.Always("ScreenOwner: RenderInterface::Clear/SetClearColor did not hook -- the engine keeps its clears");
         // Bracket Alloy's frame recording at PrePresent head and pace the next frame at PostPresent tail, right before SDL_PollEvent.
@@ -78,25 +77,26 @@ internal static unsafe class ScreenOwner
     }
 
     /// <summary>Did <see cref="Install"/> hook the clear/swap entry points so Vulkan can take the present?</summary>
-    internal static bool Armed => _origClear != null && _swap != null;
+    internal static bool Armed => RustHost.P19RendererScreenIsArmed();
 
     /// <summary>Is the screen Alloy's this frame? Whenever Alloy draws and the window is known: nothing the engine
     /// draws in GL reaches the screen.</summary>
-    internal static bool Owned => Armed && Renderer.On && FramePump.Available;
+    internal static bool Owned => RustHost.P19RendererScreenIsOwned(Renderer.On, FramePump.Available);
 
     [UnmanagedCallersOnly]
     private static void OnClear(uint mask)
     {
-        if (Owned && !EngineFrame && *_cache.Draw == *_defaultFbo) { _swallowed++; return; }
-        _passed++;
-        _origClear(mask);
+        if (_cache.Draw != null && _defaultFbo != null
+            && RustHost.P19RendererScreenOnClear(Renderer.On, FramePump.Available, *_cache.Draw, *_defaultFbo) == RustHost.P19ClearActSwallow)
+            return;
+        if (_origClear != null) _origClear(mask);
     }
 
     [UnmanagedCallersOnly]
     private static void OnSetClearColor(float r, float g, float b, float a)
     {
-        ClearRgba[0] = r; ClearRgba[1] = g; ClearRgba[2] = b; ClearRgba[3] = a;
-        _origClearColor(r, g, b, a);
+        RustHost.P19RendererScreenSetClearColor(r, g, b, a, ClearRgba);
+        if (_origClearColor != null) _origClearColor(r, g, b, a);
     }
 
     /// <summary>The present, at the engine's own swap point -- where the GUI hand-back and every engine draw
@@ -113,22 +113,21 @@ internal static unsafe class ScreenOwner
         // the frames before the first flush sizes the screen: nothing to show yet, and nothing GL drew may stand in
         if (_log != null && AlloyDevice.Vulkan(_log) is VkBackend v && !v.HasScreen)
         {
-            if (_vk.Blank++ == 0) _log.Info("ScreenOwner: a frame came before Vulkan's screen was sized -- nothing is presented until it is");
-            _reset();
+            if (RustHost.P19RendererScreenNotePresent(1))
+                _log.Info("ScreenOwner: a frame came before Vulkan's screen was sized -- nothing is presented until it is");
+            if (_reset != null) _reset();
             return true;
         }
         if (_log == null || AlloyDevice.Vulkan(_log) is not VkBackend vk || !vk.Present(_interval != null ? _interval() : 1, _log, Renderer.LowLatency.V))
         {
             AlloyGate.Fail("Vulkan could not present the frame to the window (logged above) -- the window keeps its last frame");
-            _vk.Refused++;
-            _reset();
+            RustHost.P19RendererScreenNotePresent(2);
+            if (_reset != null) _reset();
             return true;
         }
-        _reset();
-        _vk.Presents++;
-        if (!_said)
+        if (_reset != null) _reset();
+        if (RustHost.P19RendererScreenNotePresent(0))
         {
-            _said = true;
             _log.Info("ScreenOwner: LIVE -- Vulkan presents the frame and Alloy swallows the screen clears; the engine's "
                     + "GLRender::SwapBuffers, its default-framebuffer clears and the GL swap no longer run");
         }
@@ -140,11 +139,17 @@ internal static unsafe class ScreenOwner
     internal static bool PresentVulkanNow()
         => _log != null && AlloyDevice.Vulkan(_log) is VkBackend vk && vk.HasScreen && vk.Present(_interval != null ? _interval() : 1, _log, Renderer.LowLatency.V);
 
-    internal static string Stats() => _origClear == null ? "screen: engine (not armed)"
+    internal static string Stats()
+    {
+        if (_origClear == null) return "screen: engine (not armed)";
+        RustRendererScreenStatsOut s = RustHost.P19RendererScreenStats();
         // The clear colour is on the line because it IS the void: every pixel the world does not cover ends up
         // this colour, and nothing else in a session reports it.
-        : $"screen: {(Owned ? "Alloy" : "engine")} -- {_vk.Presents} Vulkan presents"
-        + (_vk.Refused == 0 ? "" : $" ({_vk.Refused} REFUSED, nothing shown)") + (_vk.Blank == 0 ? "" : $" ({_vk.Blank} before the screen, nothing shown)") + $", {_swallowed} engine clears swallowed, "
-        + $"{_passed} passed, clear=({ClearRgba[0]:F3},{ClearRgba[1]:F3},{ClearRgba[2]:F3})"
-        + (AlloyDevice.VulkanMade is VkBackend vk ? $", low-latency={vk.LowLatencyStatus}" : "");
+        return $"screen: {(Owned ? "Alloy" : "engine")} -- {s.Presents} Vulkan presents"
+             + (s.Refused == 0 ? "" : $" ({s.Refused} REFUSED, nothing shown)")
+             + (s.Blank == 0 ? "" : $" ({s.Blank} before the screen, nothing shown)")
+             + $", {s.Swallowed} engine clears swallowed, "
+             + $"{s.Passed} passed, clear=({s.ClearR:F3},{s.ClearG:F3},{s.ClearB:F3})"
+             + (AlloyDevice.VulkanMade is VkBackend vk ? $", low-latency={vk.LowLatencyStatus}" : "");
+    }
 }

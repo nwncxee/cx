@@ -1,5 +1,4 @@
 using System;
-using System.Buffers.Binary;
 using CX.Engine;
 using CX.Framework;
 
@@ -11,11 +10,8 @@ namespace CX.Alloy;
 /// area this is. NO key rather than a wrong one: a fold that saw less than the area names none.</summary>
 internal static unsafe partial class ModelLoad
 {
-    private const ulong FoldSeed = 14695981039346656037UL, FoldPrime = 1099511628211UL;
-    private static ulong Fold(ulong h, long v) { h ^= (ulong)v; return h * FoldPrime; }
-    /// <summary>A float at a fixed quantum: two loads of the same area read the same bytes, but a quantum
-    /// keeps the fold from being brittle if a future path ever recomputes rather than re-reads one.</summary>
-    private static ulong FoldQ(ulong h, float v, float step) => Fold(h, (long)MathF.Round(v / step));
+    private const ulong FoldSeed = 14695981039346656037UL;
+    private static ulong Fold(ulong h, long v) => RustHost.P19AsyncAreaKeyFoldI64(h, v);
 
     /// <summary>What the tile walk folded (id, orientation, height and the flag word, in loop order) and how
     /// many records it covered; set only by a walk that recognised the whole grid.</summary>
@@ -32,7 +28,7 @@ internal static unsafe partial class ModelLoad
 
     /// <summary>1 cm of position and 1e-3 of orientation: the same quanta the bake key itself uses for a
     /// placement, so an area key can never be finer than the rect keys it stands in front of.</summary>
-    private const float PosQuantum = 0.01f, OrientQuantum = 1e-3f;
+    private const float PosQuantum = 0.01f;
 
     /// <summary><c>LoadArea</c> entry: the last area's fold is not this one's.</summary>
     private static void ResetAreaKey()
@@ -47,10 +43,8 @@ internal static unsafe partial class ModelLoad
     private static void AreaKeyTileset(IntPtr resref)
     {
         if (resref == IntPtr.Zero) return;
-        byte* p = (byte*)resref;
-        ulong h = FoldSeed;
-        for (int i = 0; i < ResRefChars && p[i] != 0; i++) h = Fold(h, p[i] >= (byte)'A' && p[i] <= (byte)'Z' ? p[i] + 32 : p[i]);
-        _tilesetFold = h; _tilesetOk = true;
+        _tilesetFold = RustHost.P19AsyncAreaKeyFoldTileset((byte*)resref, ResRefChars);
+        _tilesetOk = true;
     }
 
     /// <summary>The tile grid, from <see cref="WalkTiles"/>' own fold.</summary>
@@ -59,30 +53,10 @@ internal static unsafe partial class ModelLoad
     /// <summary>The static-placeable block, from <see cref="FoldPlaceables"/>.</summary>
     private static void AreaKeyObjects(ulong fold, int n) { _objFold = fold; _objFoldN = n; _objKeyOk = true; }
 
-    /// <summary>Fold every record of the peeked static-placeable block: the appearance and the six floats
-    /// after it (position then orientation). The floats sit past the appearance's own two bytes, one
-    /// <c>ExpectType</c> byte apiece where the stream is typed -- which is the same <c>at - </c>
-    /// <see cref="PlainAppearanceAt"/> the shape was accepted at.</summary>
+    /// <summary>Zero-allocation streaming SHA-256 fold of every record of the peeked static-placeable block
+    /// (appearance + six quantized floats), bounds/overflow-checked and NaN/Inf-sanitized in Rust.</summary>
     private static ulong FoldPlaceables(ReadOnlySpan<byte> b, uint rec0, uint count, uint stride, uint at)
-    {
-        uint type = at - PlainAppearanceAt, first = 6 + 2 * type, step = 4 + type;
-        byte[] buf = new byte[4 + (int)count * (2 + 6 * 8)];
-        BinaryPrimitives.WriteUInt32LittleEndian(buf.AsSpan(0, 4), count);
-        int pos = 4;
-        for (uint k = 0; k < count; k++)
-        {
-            long rec = rec0 + k * stride;
-            BinaryPrimitives.WriteUInt16LittleEndian(buf.AsSpan(pos, 2), U16(b, rec + at));
-            pos += 2;
-            for (uint j = 0; j < 6; j++)
-            {
-                long q = (long)MathF.Round(F32(b, rec + first + j * step) / (j < 3 ? PosQuantum : OrientQuantum));
-                BinaryPrimitives.WriteInt64LittleEndian(buf.AsSpan(pos, 8), q);
-                pos += 8;
-            }
-        }
-        return BinaryPrimitives.ReadUInt64LittleEndian(Sha256.HashData(buf));
-    }
+        => RustHost.P19AsyncAreaKeyFoldPlaceables(b, rec0, count, stride, at, out ulong hash) ? hash : 0UL;
 
     /// <summary><c>LoadArea</c> has returned, so every peek has run and the area object now carries the
     /// grid, the flags and the static-placeable count the fold is proved against. Hands the bake its area key,
@@ -93,37 +67,35 @@ internal static unsafe partial class ModelLoad
         ReportRefusals();
         var a = new CNWCArea(area);
         SceneInputs.LatchAtten();
-        long grid = area == IntPtr.Zero ? 0 : (long)a.TileWidth * a.TileHeight;
-        string? no = !ok ? "LoadArea failed"
-                   : area == IntPtr.Zero ? "the load named no area"
-                   : !_tilesetOk ? "the load never asked for a tileset"
-                   : _tileBlockOff ? "the tile read-ahead stood down"
-                   : !_tileKeyOk ? "no tile block was read ahead"
-                   : _tileFoldN != grid ? $"{_tileFoldN} tile record(s) were read ahead of a {a.TileWidth}x{a.TileHeight} grid"
-                   : _blockOff ? "the static-placeable read-ahead stood down"
-                   : !_objKeyOk && a.StaticPlaceableCount > 0 ? $"{a.StaticPlaceableCount} static placeable(s) were loaded that no read-ahead saw"
-                   : _objKeyOk && _objFoldN != a.StaticPlaceableCount ? $"{_objFoldN} static placeable record(s) were read ahead of {a.StaticPlaceableCount} loaded"
-                   : !AlloyLights.AttenLatched ? "the engine's light attenuation params are not readable yet, and the bake settings fold them"
-                   : null;
-        if (no != null)
+        int tileW = area == IntPtr.Zero ? 0 : a.TileWidth;
+        int tileH = area == IntPtr.Zero ? 0 : a.TileHeight;
+        int spCount = area == IntPtr.Zero ? 0 : a.StaticPlaceableCount;
+        byte code = RustHost.P19AsyncAreaKeyValidateEnd(
+            ok, area != IntPtr.Zero, _tilesetOk, _tileBlockOff, _tileKeyOk,
+            _tileFoldN, tileW, tileH, _blockOff, _objKeyOk, _objFoldN, spCount, AlloyLights.AttenLatched);
+        if (code != RustHost.P19AreaKeyOk)
         {
+            string no = code switch
+            {
+                RustHost.P19AreaKeyLoadFailed => "LoadArea failed",
+                RustHost.P19AreaKeyNoArea => "the load named no area",
+                RustHost.P19AreaKeyNoTileset => "the load never asked for a tileset",
+                RustHost.P19AreaKeyTileBlockOff => "the tile read-ahead stood down",
+                RustHost.P19AreaKeyNoTileKey => "no tile block was read ahead",
+                RustHost.P19AreaKeyTileCountMismatch => $"{_tileFoldN} tile record(s) were read ahead of a {tileW}x{tileH} grid",
+                RustHost.P19AreaKeyObjBlockOff => "the static-placeable read-ahead stood down",
+                RustHost.P19AreaKeyNoObjKey => $"{spCount} static placeable(s) were loaded that no read-ahead saw",
+                RustHost.P19AreaKeyObjCountMismatch => $"{_objFoldN} static placeable record(s) were read ahead of {spCount} loaded",
+                _ => "the engine's light attenuation params are not readable yet, and the bake settings fold them",
+            };
             _log?.Info($"ModelLoad: this area gets no area key -- {no}; the lightmap bake packs and probes its rects as on a first visit");
             LightmapBake.OnAreaKey(0);
             return;
         }
         ulong settings = LightmapBake.AreaSettingsHash();
-        Span<byte> keyBuf = stackalloc byte[52];
-        BinaryPrimitives.WriteUInt64LittleEndian(keyBuf.Slice(0, 8), _tilesetFold);
-        BinaryPrimitives.WriteInt32LittleEndian(keyBuf.Slice(8, 4), a.TileWidth);
-        BinaryPrimitives.WriteInt32LittleEndian(keyBuf.Slice(12, 4), a.TileHeight);
-        BinaryPrimitives.WriteUInt64LittleEndian(keyBuf.Slice(16, 8), _tileFold);
-        BinaryPrimitives.WriteUInt64LittleEndian(keyBuf.Slice(24, 8), _objFold);
-        BinaryPrimitives.WriteInt32LittleEndian(keyBuf.Slice(32, 4), _objFoldN);
-        BinaryPrimitives.WriteUInt32LittleEndian(keyBuf.Slice(36, 4), a.Flags);
-        BinaryPrimitives.WriteUInt64LittleEndian(keyBuf.Slice(40, 8), settings);
-        BinaryPrimitives.WriteUInt32LittleEndian(keyBuf.Slice(48, 4), 2u);
-        ulong key = BinaryPrimitives.ReadUInt64LittleEndian(Sha256.HashData(keyBuf));
-        _log?.Info($"ModelLoad: area key {key:x16} -- tileset {_tilesetFold:x16}, grid {a.TileWidth}x{a.TileHeight}, tiles {_tileFold:x16}, "
+        ulong key = RustHost.P19AsyncAreaKeyComputeFinal(
+            _tilesetFold, tileW, tileH, _tileFold, _objFold, _objFoldN, a.Flags, settings);
+        _log?.Info($"ModelLoad: area key {key:x16} -- tileset {_tilesetFold:x16}, grid {tileW}x{tileH}, tiles {_tileFold:x16}, "
                  + $"{_objFoldN} static placeable(s) {_objFold:x16}, flags {a.Flags:x}, settings {settings:x16}");
         LightmapBake.OnAreaKey(key);
     }
@@ -148,7 +120,7 @@ internal static unsafe partial class ModelLoad
                 for (uint j = 0; j < 6; j++) Put(bs, rec + first + j * step, k + j * 0.25f);
             }
             ulong h0 = FoldPlaceables(bs, 0, Records, (uint)stride, (uint)at);
-            check.Expect(h0 == FoldPlaceables(bs, 0, Records, (uint)stride, (uint)at), $"typed={typed}: the placeable fold is deterministic");
+            check.Expect(h0 != 0 && h0 == FoldPlaceables(bs, 0, Records, (uint)stride, (uint)at), $"typed={typed}: the placeable fold is deterministic");
             check.Expect(h0 != FoldPlaceables(bs, 0, Records - 1, (uint)stride, (uint)at), $"typed={typed}: a record dropped is a different fold");
             Put(bs, 2 * stride + at, (ushort)7);
             check.Expect(h0 != FoldPlaceables(bs, 0, Records, (uint)stride, (uint)at), $"typed={typed}: an appearance is in the fold");

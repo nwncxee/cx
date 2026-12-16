@@ -1,6 +1,7 @@
 using CX.Alloy.Db;
 using System;
 using System.Numerics;
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using CX.Engine;
 using CX.Framework;
@@ -188,12 +189,16 @@ public sealed unsafe partial class AlloyRenderer
     /// and that build was last frame's or this frame's. The route walk no longer stamps slots it skips, so
     /// without the frame test a slot that moved on its last build would read as a mover for as long as it
     /// stays out of view; the fold publishes a moved record ahead of the shadow bracket, hence "this".</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal static bool SlotRecMoved(int slot)
-        => _recMovedAt[slot] == _gate[slot].RecFrame
+        => (uint)slot < (uint)MaxOwned
+           && _recMovedAt[slot] == _gate[slot].RecFrame
            && (_gate[slot].RecFrame == _frameSeq - 1 || _gate[slot].RecFrame == _frameSeq);
     /// <summary>A dangly slot whose solve displaced it within <see cref="DanglyMoveHold"/> frames. A LEVEL:
     /// the stamp is re-read, never consumed.</summary>
-    internal static bool SlotDangly(int slot) => _oDangly[slot] && _frameSeq - _oDanglyMovedAt[slot] <= DanglyMoveHold;
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static bool SlotDangly(int slot)
+        => (uint)slot < (uint)MaxOwned && _oDangly[slot] && _frameSeq - _oDanglyMovedAt[slot] <= DanglyMoveHold;
     /// <summary>Is the slot a <c>PartDanglyMesh</c> at all, moving or not. Its VDO is committed every frame
     /// the solve runs, so the vertex-dirty mover term must not speak for it -- the measured verdict does.</summary>
     internal static bool SlotIsDangly(int slot) => _oDangly[slot];
@@ -219,10 +224,15 @@ public sealed unsafe partial class AlloyRenderer
 
     /// <summary>The mover verdict: the displacement path length since the last report crosses the threshold.
     /// A <paramref name="still"/> of 0 reports every frame with any motion.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal static bool Accumulate(ref float acc, float dist, float still)
     {
+        if (!float.IsFinite(acc) || acc < 0f) acc = 0f;
+        if (float.IsNaN(dist) || dist <= 0f) return false;
+        if (float.IsInfinity(dist)) { acc = 0f; return true; }
+        float thresh = float.IsNaN(still) || still < 0f ? 0f : still;
         acc += dist;
-        if (!(acc > still)) return false;
+        if (!(acc > thresh)) return false;
         acc = 0f;
         return true;
     }
@@ -278,6 +288,7 @@ public sealed unsafe partial class AlloyRenderer
     internal static bool TryCaster(int slot, out CasterFacts f)
     {
         f = default;
+        if ((uint)slot >= (uint)MaxOwned) return false;
         // Opaque, cutout and (#363) blended -- the last at its alpha, through the masked stage's dither. An
         // additive part emits light and water is its own pass. Same rule the caster census applied.
         if (_oTri[slot] == IntPtr.Zero || _oCls[slot] > (byte)AlloyClass.Blended) return false;
@@ -288,8 +299,10 @@ public sealed unsafe partial class AlloyRenderer
     }
 
     /// <summary>The content feature with caster twins available for this slot, or 0.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal static int CasterContentFeature(int slot, bool blended)
     {
+        if ((uint)slot >= (uint)MaxOwned) return 0;
         int feat = ShaderFeatures.WithPose((int)_oFeat[slot * 4], _oBone[slot] >= 0);
         // Both caster twins exist together; Vulkan dispatches the layered variant.
         return (ContentPrograms.HasDeferred(feat)
@@ -306,27 +319,23 @@ public sealed unsafe partial class AlloyRenderer
     internal static bool TryCasterGeom(int slot, out CasterFacts f)
     {
         f = default;
+        if ((uint)slot >= (uint)MaxOwned) return false;
         if (_oTri[slot] == IntPtr.Zero || _oCls[slot] > (byte)AlloyClass.Blended) return false;
-        f.Opaque = _oCls[slot] == (byte)AlloyClass.Opaque;
-        f.Blended = _oCls[slot] == (byte)AlloyClass.Blended;
-        f.Faded = !f.Blended && _castFaded[slot];
+        byte cls = _oCls[slot];
+        bool blended = cls == (byte)AlloyClass.Blended;
+        int bone = _oBone[slot];
+        int content = CasterContentFeature(slot, blended);
+        if (blended && bone >= 0 && content == 0) return false;
+        f.Opaque = cls == (byte)AlloyClass.Opaque;
+        f.Blended = blended;
+        f.Faded = !blended && _castFaded[slot];
         f.Slot = slot;
-        // CX-120: the DENSE caster VAO id (see DbVaoBase), not _oVao -- a DB slot has no VDO slot, and its
-        // arena section is what the bake must group and bind by. Every engine table this value still indexes
-        // range-tests it first.
         f.Item = _oItem[slot]; f.Prim = _oPrim[slot]; f.Vao = CasterVaoId(slot);
         f.EnvAlpha = (_oSlots[slot] & EnvSlot) != 0;
-        f.Content = CasterContentFeature(slot, f.Blended);
-        if (f.Blended && _oBone[slot] >= 0 && f.Content == 0) return false;   // posed: no mask stage, see SetCastOk
-        f.Skinned = _oBone[slot] >= 0;
-        // CX-227: a part whose coverage source the depth stage can also sample; one whose cannot keeps the
-        // engine cut rather than casting a 0.01 silhouette off a texture it does not read. Under the POSE
-        // override, so a skinned palette part is judged as the palette part it is.
-        f.Coverage = _oA2c[slot]
-                  && CoverageLayer.HasCoverageSource(ShaderFeatures.WithPose((int)_oFeat[slot * 4], f.Skinned));
-        // Read as a LEVEL, never as an edge: the gate row's RecFrame is stamped on every build and _recMovedAt only on a
-        // build that changed something, so the two agreeing is "the last build moved it" and asking twice
-        // gives the same answer. ADR 0017's hazard was a signal the first pass to ask consumed.
+        f.Content = content;
+        f.Skinned = bone >= 0;
+        f.Coverage = cls == (byte)AlloyClass.Cutout && _oA2c[slot]
+            && CoverageLayer.HasCoverageSource(ShaderFeatures.WithPose((int)_oFeat[slot * 4], bone >= 0));
         f.Dangly = SlotDangly(slot);
         f.RecMoved = SlotRecMoved(slot);
         MoverSphere(slot, out f.Cx, out f.Cy, out f.Cz, out f.R);
@@ -337,10 +346,16 @@ public sealed unsafe partial class AlloyRenderer
     /// -- that is <see cref="_castOk"/>), and a degenerate sphere becomes an infinite radius, which passes
     /// every reach test and fails every sub-texel one, so such a caster is neither culled nor LOD-dropped.
     /// COUNTED: an infinite mover defeats the re-bake predicate in every view it reaches (ADR 0019 S3).</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal static void MoverSphere(int slot, out float cx, out float cy, out float cz, out float r)
     {
-        CasterSphere(slot, out cx, out cy, out cz, out r);
-        if (r > 0f) return;
+        ref Sphere s = ref _dCastSph[slot];
+        if (float.IsFinite(s.Radius) && s.Radius > 0f
+            && float.IsFinite(s.Center.X) && float.IsFinite(s.Center.Y) && float.IsFinite(s.Center.Z))
+        {
+            cx = s.Center.X; cy = s.Center.Y; cz = s.Center.Z; r = s.Radius;
+            return;
+        }
         cx = 0f; cy = 0f; cz = 0f; r = NeverCull;
         CasterDegenerate++;
     }
@@ -371,10 +386,15 @@ public sealed unsafe partial class AlloyRenderer
     /// <summary>The last sphere written for a slot, live or revoked. A caster that VANISHED leaves no live
     /// entry to name the views it was standing in, so its last known sphere is what invalidates them.</summary>
     /// <summary>The caster sphere's radius without its pose slack: the bound a shadow view frames on.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal static float CasterFrameRadius(int slot)
     {
-        CasterSphere(slot, out _, out _, out _, out float r);
-        return r - _dCastSlack[slot];
+        float r = _dCastSph[slot].Radius;
+        if (!float.IsFinite(r) || r <= 0f) return 0f;
+        float sl = _dCastSlack[slot];
+        if (!float.IsFinite(sl) || sl <= 0f) return r;
+        float res = r - sl;
+        return res > 0f ? res : 0f;
     }
 
     internal static void CasterSphere(int slot, out float cx, out float cy, out float cz, out float r)
@@ -390,9 +410,11 @@ public sealed unsafe partial class AlloyRenderer
     internal const int DbVaoBase = MaxVdos;
 
     /// <summary>Is this caster VAO id the mesh arena's rather than a VDO slot's?</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal static bool IsArenaVao(int v) => v >= DbVaoBase;
 
     /// <summary>The caster VAO id for an ownership slot, from whichever source it draws out of.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal static int CasterVaoId(int slot)
         => DbSlot(slot) ? DbVaoBase + (int)MeshArena.FormatOf(DrawRecipe.Range(_oDbRecipe[slot])) : _oVao[slot];
 

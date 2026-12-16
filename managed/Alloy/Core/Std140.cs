@@ -47,7 +47,8 @@ internal static class Std140
 
     /// <summary>The bytes a buffer holding block <typeparamref name="T"/> needs: std140 rounds a block up to a whole
     /// vec4, so the staging struct -- which covers every member and nothing more -- fills its front.</summary>
-    internal static int BlockBytes<T>() where T : unmanaged => (System.Runtime.CompilerServices.Unsafe.SizeOf<T>() + 15) & ~15;
+    internal static int BlockBytes<T>() where T : unmanaged
+        => RustHost.P19TailsStd140BlockBytes(Unsafe.SizeOf<T>());
 
     /// <summary>The named block's declaration in <paramref name="src"/> -- the <c>layout</c> line through the
     /// member before the closing brace, comments and whitespace dropped; null when there is no such block.</summary>
@@ -91,39 +92,7 @@ internal static class Std140
     /// <summary><paramref name="layout"/>'s byte offset of <paramref name="name"/> in a <see cref="Members"/> body,
     /// and its size; -1 when absent, -2 when a member's type is one this calculator does not know.</summary>
     internal static int Offset(string members, string name, out int size, BlockLayout layout = BlockLayout.Std140)
-    {
-        int off = 0;
-        foreach (string m in members[(members.IndexOf('{') + 1)..].Split(';', StringSplitOptions.RemoveEmptyEntries))
-        {
-            int n = m.IndexOf(name, StringComparison.Ordinal);
-            int u = 0;
-            while (u < m.Length - 1 && !(m[u] == 'u' && char.IsUpper(m[u + 1]))) u++;   // the name: its first u<Upper>
-            string type = m[..u];
-            (int align, int bytes) = type switch
-            {
-                "float" or "int" or "uint" => (4, 4),
-                "vec2" or "ivec2" or "uvec2" => (8, 8),
-                "vec3" or "ivec3" or "uvec3" => (16, 12),
-                "vec4" or "ivec4" or "uvec4" => (16, 16),
-                "mat4" => (16, 64),
-                _ => (-1, 0),
-            };
-            if (align < 0) { size = 0; return -2; }   // a type this calculator does not know fails the pin, never passes it
-            if (layout == BlockLayout.Scalar) align = 4;   // scalar block layout: every member at its component's own alignment
-            int lb = m.IndexOf('[');
-            if (lb >= 0)
-            {
-                int count = int.Parse(m[(lb + 1)..m.IndexOf(']')]);
-                if (layout == BlockLayout.Scalar) bytes *= count;
-                else { align = 16; bytes = ((bytes + 15) & ~15) * count; }
-            }
-            off = (off + align - 1) & ~(align - 1);
-            if (n >= 0 && (m.Length == n + name.Length || m[n + name.Length] == '[')) { size = bytes; return off; }
-            off += bytes;
-        }
-        size = 0;
-        return -1;
-    }
+        => RustHost.P19TailsStd140MemberOffset(members, name, layout == BlockLayout.Scalar, out size);
 
     /// <summary>The byte offset of one staged member inside its block, from the compiler rather than from a
     /// hand-written constant -- the C# half of <see cref="Pin"/>'s oracle.</summary>

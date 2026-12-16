@@ -1,8 +1,8 @@
 using System;
 using System.Buffers.Binary;
-using System.Collections.Generic;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
+using System.Text;
 using System.Threading;
 using CX.Engine;
 using CX.Framework;
@@ -15,11 +15,10 @@ namespace CX.Alloy;
 /// <c>BMU V1.0</c> MP3-compressed <c>.wav</c> resources (ambient loops, area sounds, music stingers) whenever
 /// the player walks into a sound source's hearing radius.
 /// <para>
-/// Sounds bound through <c>CExoSoundSource::SetResRef</c> or started through <c>CExoSoundSourceInternal::Play</c>
-/// are read and decoded on a dedicated background worker using the engine's stateless <c>OpenMP3_*</c> routines
-/// into standard 46-byte-header RIFF/WAVE PCM buffers held in a bounded LRU cache. <c>CExoResMan::Demand</c>
-/// serves cached PCM buffers directly through <c>CExoResMan::Malloc</c> so <c>CResWave::OnResourceServiced</c>
-/// sees <c>RIFF</c> and completes in microseconds with standard engine ownership.
+/// Bounded 128 MiB decoded PCM LRU cache, job queues, generation tracking, RIFF/WAVE header construction,
+/// and batched float-&gt;PCM conversion are owned by Rust (<c>cx_host::services::alloy::wave_async</c> +
+/// <c>cx_core::alloy::async_jobs::wave_cache</c>), keeping decoded PCM off the managed LOH and making hot
+/// hook lookups O(1) and zero-allocation.
 /// </para>
 /// </summary>
 internal static unsafe class WaveAsync
@@ -39,16 +38,7 @@ internal static unsafe class WaveAsync
     private const int DecBufBytes = 65536;
     private const int MaxSamplesPerFrame = 1152;
 
-    [StructLayout(LayoutKind.Sequential)]
-    private struct StereoSample
-    {
-        public short Left;
-        public short Right;
-    }
-
-    // FourCC / header tags in little-endian u32 form.
-    private const uint BmuMagic0 = 0x20554d42u;  // not-an-offset: FourCC 'BMU '
-    private const uint BmuMagic1 = 0x302e3156u;  // not-an-offset: FourCC 'V1.0'
+    // FourCC / header tags in little-endian u32 form (for SelfCheck verification).
     private const uint RiffMagic = 0x46464952u;  // not-an-offset: FourCC 'RIFF'
     private const uint WaveMagic = 0x45564157u;  // not-an-offset: FourCC 'WAVE'
     private const uint FmtMagic  = 0x20746d66u;  // not-an-offset: FourCC 'fmt '
@@ -66,23 +56,14 @@ internal static unsafe class WaveAsync
         public readonly ulong Lo;
         public readonly ulong Hi;
 
-        private ResRefKey(ulong lo, ulong hi) { Lo = lo; Hi = hi; }
+        internal ResRefKey(ulong lo, ulong hi) { Lo = lo; Hi = hi; }
 
         public bool IsEmpty => Lo == 0 && Hi == 0;
 
         public static ResRefKey From(ReadOnlySpan<byte> raw)
         {
-            ulong lo = 0, hi = 0;
-            int n = Math.Min(raw.Length, ResRefMax);
-            for (int i = 0; i < n; i++)
-            {
-                byte c = raw[i];
-                if (c == 0) break;
-                if (c is >= (byte)'A' and <= (byte)'Z') c = (byte)(c + ('a' - 'A'));
-                if (i < 8) lo |= (ulong)c << (i * 8);
-                else hi |= (ulong)c << ((i - 8) * 8);
-            }
-            return new ResRefKey(lo, hi);
+            RustWaveResRefKey k = RustHost.P19AsyncWavePackResRef(raw);
+            return new ResRefKey(k.Lo, k.Hi);
         }
 
         public static ResRefKey From(ReadOnlySpan<char> name)
@@ -98,53 +79,19 @@ internal static unsafe class WaveAsync
             return From(buf[..n]);
         }
 
-        public int WriteAscii(Span<byte> dst)
-        {
-            int n = 0;
-            for (int i = 0; i < ResRefMax && i < dst.Length; i++)
-            {
-                byte b = (byte)((i < 8 ? Lo >> (i * 8) : Hi >> ((i - 8) * 8)) & 0xffu); // not-an-offset: byte mask
-                if (b == 0) break;
-                dst[n++] = b;
-            }
-            return n;
-        }
+        public int WriteAscii(Span<byte> dst) => RustHost.P19AsyncWaveWriteAscii(Lo, Hi, dst);
 
         public bool Equals(ResRefKey other) => Lo == other.Lo && Hi == other.Hi;
         public override bool Equals(object? obj) => obj is ResRefKey other && Equals(other);
         public override int GetHashCode() => HashCode.Combine(Lo, Hi);
     }
 
-    internal enum PrepState : byte { Ready, Plain, InFlight }
-    private enum EntryKind : byte { InFlight, Plain, Decoded }
-
-    private sealed class CacheEntry
-    {
-        public ResRefKey Key;
-        public EntryKind Kind;
-        public byte[]? Pcm;
-        public LinkedListNode<CacheEntry>? LruNode;
-        public bool Urgent;
-    }
-
-    private readonly struct DecodeJob(ResRefKey key, TexLocation loc, int gen, bool urgent)
-    {
-        public readonly ResRefKey Key = key;
-        public readonly TexLocation Loc = loc;
-        public readonly int Gen = gen;
-        public readonly bool Urgent = urgent;
-    }
+    internal enum PrepState : byte { Ready = 0, Plain = 1, InFlight = 2 }
 
     private sealed class WaveState
     {
-        public readonly object Gate = new();
-        public readonly Dictionary<ResRefKey, CacheEntry> Entries = new(256);
-        public readonly LinkedList<CacheEntry> Lru = new();
-        public readonly Queue<DecodeJob> Urgent = new();
-        public readonly Queue<DecodeJob> Prefetch = new();
-        public long CachedBytes;
-        public long Edge = long.MinValue;
-        public int Gen;
+        public readonly object WorkerGate = new();
+        public readonly AutoResetEvent Wake = new(false);
         public bool Armed;
         public bool WorkerStarted;
         public ExtenderLog? Log;
@@ -162,10 +109,6 @@ internal static unsafe class WaveAsync
         public OpenMp3FrameCtorFn Mp3FrameCtor;
         public OpenMp3FrameGetModeFn Mp3FrameGetMode;
         public OpenMp3FrameGetSampleRateFn Mp3FrameGetSampleRate;
-
-        // Period telemetry.
-        public long Prefetched, Decoded, PlainSeen, CacheHits, SyncCaptured, DeferredPlays, Evicted;
-        public long DecodedBytes;
     }
 
     private static readonly WaveState _st = new();
@@ -216,72 +159,47 @@ internal static unsafe class WaveAsync
         _st.NextPlay = hooks.ChainSoundSrcInternalPlay(&OnSoundSourceInternalPlay, PlayChainPriority);
         _st.NextSetResRef = hooks.ChainSoundSourceSetResRef(&OnSoundSourceSetResRef, SetResRefChainPriority);
         _st.Armed = true;
-        log.Info($"WaveAsync: armed -- async BMU V1.0 MP3 decoding with {MaxCacheBytes >> 20} MiB PCM LRU cache"
+        RustHost.P19AsyncWaveSetArmed(true);
+        log.Info($"WaveAsync: armed -- async BMU V1.0 MP3 decoding with {MaxCacheBytes >> 20} MiB Rust PCM LRU cache"
                  + (_st.NextPlay == null ? " (play deferral unavailable)" : "")
                  + (_st.NextSetResRef == null ? " (SetResRef prefetch unavailable)" : ""));
     }
 
     /// <summary>Drop cached PCM waves on a module transition so overrides/haks of the next module take effect.</summary>
-    internal static void ModuleEdge()
-    {
-        lock (_st.Gate)
-        {
-            ClearLocked();
-            _st.Edge = NwSyncReader.ContentEdge;
-        }
-    }
+    internal static void ModuleEdge() => _ = RustHost.P19AsyncWaveModuleEdge(NwSyncReader.ContentEdge);
 
     /// <summary>Period-line telemetry clause, empty when no waves have been touched.</summary>
     internal static string Note()
     {
-        long pref = Volatile.Read(ref _st.Prefetched);
-        long dec = Volatile.Read(ref _st.Decoded);
-        long hits = Volatile.Read(ref _st.CacheHits);
-        long cap = Volatile.Read(ref _st.SyncCaptured);
-        long def = Volatile.Read(ref _st.DeferredPlays);
-        if (pref == 0 && dec == 0 && hits == 0 && cap == 0 && def == 0) return "";
-        long mib = Volatile.Read(ref _st.CachedBytes) >> 20;
-        long ev = Volatile.Read(ref _st.Evicted);
-        return $"waves: {dec} decoded ({Volatile.Read(ref _st.DecodedBytes) >> 20} MiB), {hits} cache hits, "
-             + $"{def} deferred plays, {pref} queued, {Volatile.Read(ref _st.PlainSeen)} plain"
-             + (cap > 0 ? $", {cap} sync-captured" : "")
+        RustWaveTelemetrySnapshot s = RustHost.P19AsyncWaveSnapshot();
+        if (s.Prefetched == 0 && s.Decoded == 0 && s.CacheHits == 0 && s.SyncCaptured == 0 && s.DeferredPlays == 0)
+            return "";
+        ulong mib = s.CachedBytes >> 20;
+        return $"waves: {s.Decoded} decoded ({s.DecodedBytes >> 20} MiB), {s.CacheHits} cache hits, "
+             + $"{s.DeferredPlays} deferred plays, {s.Prefetched} queued, {s.PlainSeen} plain"
+             + (s.SyncCaptured > 0 ? $", {s.SyncCaptured} sync-captured" : "")
              + $", cache {mib}/{MaxCacheBytes >> 20} MiB"
-             + (ev > 0 ? $" ({ev} evicted)" : "");
+             + (s.Evicted > 0 ? $" ({s.Evicted} evicted)" : "");
     }
 
-    private static void SyncEdge()
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static void SyncEdge() => _ = RustHost.P19AsyncWaveSyncEdge(NwSyncReader.ContentEdge);
+
+    private static void EnsureWorker()
     {
-        long edge = NwSyncReader.ContentEdge;
-        if (_st.Edge == edge) return;
-        lock (_st.Gate)
+        if (Volatile.Read(ref _st.WorkerStarted)) return;
+        lock (_st.WorkerGate)
         {
-            if (_st.Edge == edge) return;
-            ClearLocked();
-            _st.Edge = edge;
+            if (_st.WorkerStarted) return;
+            _st.WorkerStarted = true;
+            var t = new Thread(WorkerLoop)
+            {
+                Name = "cx-wave",
+                IsBackground = true,
+                Priority = ThreadPriority.BelowNormal,
+            };
+            t.Start();
         }
-    }
-
-    private static void ClearLocked()
-    {
-        _st.Entries.Clear();
-        _st.Lru.Clear();
-        _st.Urgent.Clear();
-        _st.Prefetch.Clear();
-        _st.CachedBytes = 0;
-        _st.Gen++;
-    }
-
-    private static void EnsureWorkerLocked()
-    {
-        if (_st.WorkerStarted) return;
-        _st.WorkerStarted = true;
-        var t = new Thread(WorkerLoop)
-        {
-            Name = "cx-wave",
-            IsBackground = true,
-            Priority = ThreadPriority.BelowNormal,
-        };
-        t.Start();
     }
 
     // ---- hooks ----
@@ -336,7 +254,7 @@ internal static unsafe class WaveAsync
         if (PrepareMain(key, ke.ResRef, urgent: inRange) != PrepState.InFlight)
             return (*_st.NextPlay)(srcPtr, fromList, resume);
 
-        Interlocked.Increment(ref _st.DeferredPlays);
+        RustHost.P19AsyncWaveRecordDeferredPlay();
         if (looping)
         {
             if (src.List == 0)
@@ -368,21 +286,23 @@ internal static unsafe class WaveAsync
                 if (!key.IsEmpty)
                 {
                     SyncEdge();
-                    if (TryGetCached(key, out byte[]? pcm) && pcm != null)
+                    int pcmLen = RustHost.P19AsyncWaveLookupLen(key.Lo, key.Hi);
+                    if (pcmLen >= WavHeaderBytes && pcmLen <= MaxSingleWaveBytes)
                     {
                         int prevSize = r.Size;
-                        r.Size = pcm.Length;
+                        r.Size = pcmLen;
                         if (EngineFn.ResManMalloc(resman, resPtr) != 0 && r.Data != IntPtr.Zero)
                         {
-                            fixed (byte* src = pcm)
-                                Buffer.MemoryCopy(src, (void*)r.Data, pcm.Length, pcm.Length);
-                            int ok = r.OnResourceServiced();
-                            if (ok != 0)
+                            if (RustHost.P19AsyncWaveCopyCached(key.Lo, key.Hi, (byte*)r.Data, pcmLen) == pcmLen)
                             {
-                                r.Status = (r.Status & ~ResStatusServicing) | ResStatusServiced;
-                                r.Demands = (ushort)(r.Demands + 1);
-                                Interlocked.Increment(ref _st.CacheHits);
-                                return (long)r.Data;
+                                int ok = r.OnResourceServiced();
+                                if (ok != 0)
+                                {
+                                    r.Status = (r.Status & ~ResStatusServicing) | ResStatusServiced;
+                                    r.Demands = (ushort)(r.Demands + 1);
+                                    RustHost.P19AsyncWaveRecordCacheHit();
+                                    return (long)r.Data;
+                                }
                             }
                         }
                         r.Size = prevSize;
@@ -398,84 +318,65 @@ internal static unsafe class WaveAsync
     }
 
     /// <summary>Main thread: if <c>CResWave::OnResourceServiced</c> just decoded a BMU V1.0 MP3 synchronously,
-    /// copy the resulting RIFF/WAVE PCM into the LRU cache so re-entering hearing range never decodes it twice.</summary>
+    /// copy the resulting RIFF/WAVE PCM directly into Rust's off-LOH LRU cache without a managed array copy.</summary>
     private static void CaptureAfterSyncDemand(ResRefKey key, IntPtr resPtr, byte* data)
     {
+        if (data == null) return;
+        int gen = RustHost.P19AsyncWaveCurrentGen();
         var wave = new CResWave(resPtr);
         if (wave.Compressed == 0)
         {
-            MarkPlain(key, _st.Gen);
+            RustHost.P19AsyncWaveMarkPlain(key.Lo, key.Hi, gen);
             return;
         }
-        Span<byte> hdr = stackalloc byte[12];
-        fixed (byte* hp = hdr)
-            Buffer.MemoryCopy(data, hp, 12, 12);
-        uint magic0 = BinaryPrimitives.ReadUInt32LittleEndian(hdr);
-        uint riffSize = BinaryPrimitives.ReadUInt32LittleEndian(hdr[4..]);
-        uint magic2 = BinaryPrimitives.ReadUInt32LittleEndian(hdr[8..]);
-        long total = (long)riffSize + 8L;
-        if (magic0 != RiffMagic || magic2 != WaveMagic || total < WavHeaderBytes || total > MaxSingleWaveBytes)
+        ulong total = RustHost.P19AsyncWaveValidateSyncCapturePtr(data, 12);
+        if (total < WavHeaderBytes || total > MaxSingleWaveBytes)
             return;
-        byte[] copy = new byte[(int)total];
-        Marshal.Copy((IntPtr)data, copy, 0, copy.Length);
-        StoreDecoded(key, copy, _st.Gen, fromSync: true);
+        _ = RustHost.P19AsyncWaveStoreDecodedPtr(key.Lo, key.Hi, data, (int)total, gen, fromSync: true);
     }
 
     // ---- queue + cache ----
 
     private static PrepState PrepareMain(ResRefKey key, ReadOnlySpan<byte> rawRef, bool urgent)
     {
-        int gen;
-        lock (_st.Gate)
-        {
-            gen = _st.Gen;
-            if (_st.Entries.TryGetValue(key, out CacheEntry? e))
-            {
-                if (e.Kind == EntryKind.Decoded)
-                {
-                    TouchLocked(e);
-                    return PrepState.Ready;
-                }
-                if (e.Kind == EntryKind.Plain) return PrepState.Plain;
-                if (urgent && !e.Urgent)
-                {
-                    e.Urgent = true;
-                    // Upgrade already-queued job to urgent without duplicating decode work (worker skips completed keys).
-                    if (TryLocateMain(rawRef, out TexLocation loc))
-                    {
-                        _st.Urgent.Enqueue(new DecodeJob(key, loc, gen, urgent: true));
-                        Monitor.Pulse(_st.Gate);
-                    }
-                }
-                return PrepState.InFlight;
-            }
-        }
+        RustWaveProbeOut probe = RustHost.P19AsyncWaveProbe(key.Lo, key.Hi, urgent);
+        if (probe.NeedLocate == 0)
+            return (PrepState)probe.PrepState;
 
         if (!TryLocateMain(rawRef, out TexLocation found))
         {
-            MarkPlain(key, gen);
-            return PrepState.Plain;
+            if (probe.UpgradedUrgent == 0)
+                RustHost.P19AsyncWaveMarkPlain(key.Lo, key.Hi, probe.Gen);
+            return probe.UpgradedUrgent != 0 ? PrepState.InFlight : PrepState.Plain;
         }
 
-        lock (_st.Gate)
+        string pathStr = found.Path ?? "";
+        int maxUtf8 = Encoding.UTF8.GetMaxByteCount(pathStr.Length);
+        bool enqueued;
+        if (maxUtf8 <= 512)
         {
-            if (gen != _st.Gen) return PrepState.Plain;
-            if (_st.Entries.TryGetValue(key, out CacheEntry? existing))
-                return existing.Kind switch
-                {
-                    EntryKind.Decoded => PrepState.Ready,
-                    EntryKind.Plain => PrepState.Plain,
-                    _ => PrepState.InFlight,
-                };
-            _st.Entries[key] = new CacheEntry { Key = key, Kind = EntryKind.InFlight, Urgent = urgent };
-            var job = new DecodeJob(key, found, gen, urgent);
-            if (urgent) _st.Urgent.Enqueue(job);
-            else _st.Prefetch.Enqueue(job);
-            EnsureWorkerLocked();
-            Monitor.Pulse(_st.Gate);
+            Span<byte> pbuf = stackalloc byte[maxUtf8];
+            int n = Encoding.UTF8.GetBytes(pathStr, pbuf);
+            enqueued = RustHost.P19AsyncWaveEnqueue(
+                key.Lo, key.Hi, probe.Gen, urgent,
+                found.Kind, found.TableId, found.Offset, found.StoredSize, found.PlainSize,
+                found.Compressed, found.ResType, pbuf[..n]);
         }
-        Interlocked.Increment(ref _st.Prefetched);
-        return PrepState.InFlight;
+        else
+        {
+            byte[] heap = Encoding.UTF8.GetBytes(pathStr);
+            enqueued = RustHost.P19AsyncWaveEnqueue(
+                key.Lo, key.Hi, probe.Gen, urgent,
+                found.Kind, found.TableId, found.Offset, found.StoredSize, found.PlainSize,
+                found.Compressed, found.ResType, heap);
+        }
+
+        if (enqueued)
+        {
+            EnsureWorker();
+            _st.Wake.Set();
+        }
+        return (PrepState)RustHost.P19AsyncWaveProbe(key.Lo, key.Hi, reqUrgent: false).PrepState;
     }
 
     private static bool TryLocateMain(ReadOnlySpan<byte> rawRef, out TexLocation loc)
@@ -484,110 +385,14 @@ internal static unsafe class WaveAsync
         ResRef rr = default;
         Span<byte> dst = MemoryMarshal.AsBytes(MemoryMarshal.CreateSpan(ref rr, 1));
         dst.Clear();
-        int n = Math.Min(rawRef.Length, ResRefMax);
-        for (int i = 0; i < n; i++)
-        {
-            byte c = rawRef[i];
-            if (c == 0) break;
-            if (c is >= (byte)'A' and <= (byte)'Z') c = (byte)(c + ('a' - 'A'));
-            dst[i] = c;
-        }
+        ResRefKey k = ResRefKey.From(rawRef);
+        _ = k.WriteAscii(dst);
         if (!ResLocate.Find(&rr, WavResType, out IntPtr table, out IntPtr entry))
             return false;
         uint* resId = stackalloc uint[ResLocate.ResIdWords];
         // OnSoundSourceSetResRef runs after NextSetResRef and OnSoundSourceInternalPlay runs with an existing
         // CRes header on the key entry (e.Res != 0); ResLocate.Locate only reads container metadata into loc.
         return ResLocate.Locate(table, entry, resId, out loc, out _, out _, allowResident: true);
-    }
-
-    private static bool TryGetCached(ResRefKey key, out byte[]? pcm)
-    {
-        lock (_st.Gate)
-        {
-            if (_st.Entries.TryGetValue(key, out CacheEntry? e) && e.Kind == EntryKind.Decoded && e.Pcm != null)
-            {
-                TouchLocked(e);
-                pcm = e.Pcm;
-                return true;
-            }
-        }
-        pcm = null;
-        return false;
-    }
-
-    private static void MarkPlain(ResRefKey key, int gen)
-    {
-        lock (_st.Gate)
-        {
-            if (gen != _st.Gen) return;
-            if (_st.Entries.TryGetValue(key, out CacheEntry? e))
-            {
-                if (e.Kind == EntryKind.Decoded) return;
-                e.Kind = EntryKind.Plain;
-            }
-            else
-            {
-                _st.Entries[key] = new CacheEntry { Key = key, Kind = EntryKind.Plain };
-            }
-        }
-        Interlocked.Increment(ref _st.PlainSeen);
-    }
-
-    private static void StoreDecoded(ResRefKey key, byte[] pcm, int gen, bool fromSync)
-    {
-        if (pcm.Length > MaxSingleWaveBytes)
-        {
-            MarkPlain(key, gen);
-            return;
-        }
-        lock (_st.Gate)
-        {
-            if (gen != _st.Gen) return;
-            if (_st.Entries.TryGetValue(key, out CacheEntry? existing) && existing.Kind == EntryKind.Decoded)
-            {
-                TouchLocked(existing);
-                return;
-            }
-            EvictForLocked(pcm.Length);
-            CacheEntry entry = existing ?? new CacheEntry { Key = key };
-            entry.Kind = EntryKind.Decoded;
-            entry.Pcm = pcm;
-            entry.LruNode = _st.Lru.AddFirst(entry);
-            _st.Entries[key] = entry;
-            _st.CachedBytes += pcm.Length;
-        }
-        if (fromSync) Interlocked.Increment(ref _st.SyncCaptured);
-        else
-        {
-            Interlocked.Increment(ref _st.Decoded);
-            Interlocked.Add(ref _st.DecodedBytes, pcm.Length);
-        }
-    }
-
-    private static void TouchLocked(CacheEntry e)
-    {
-        if (e.LruNode != null && !ReferenceEquals(e.LruNode, _st.Lru.First))
-        {
-            _st.Lru.Remove(e.LruNode);
-            _st.Lru.AddFirst(e.LruNode);
-        }
-    }
-
-    private static void EvictForLocked(int need)
-    {
-        while (_st.CachedBytes + need > MaxCacheBytes && _st.Lru.Last != null)
-        {
-            CacheEntry victim = _st.Lru.Last.Value;
-            _st.Lru.RemoveLast();
-            victim.LruNode = null;
-            if (victim.Pcm != null)
-            {
-                _st.CachedBytes -= victim.Pcm.Length;
-                victim.Pcm = null;
-            }
-            _st.Entries.Remove(victim.Key);
-            Interlocked.Increment(ref _st.Evicted);
-        }
     }
 
     // ---- worker thread ----
@@ -600,21 +405,29 @@ internal static unsafe class WaveAsync
         byte* frameBuf = (byte*)NativeMemory.AlignedAlloc(FrameBufBytes, 16);
         byte* decBuf = (byte*)NativeMemory.AlignedAlloc(DecBufBytes, 64);
         float[] sampleBuf = GC.AllocateArray<float>(2 * MaxSamplesPerFrame, pinned: true);
+        byte[] pathBuf = new byte[512];
         try
         {
             while (true)
             {
-                DecodeJob job;
-                lock (_st.Gate)
+                byte st = RustHost.P19AsyncWaveDequeue(pathBuf, out RustWaveJobMetaOut job);
+                if (st == RustHost.P19WaveDequeuePathTooSmall)
                 {
-                    while (_st.Urgent.Count == 0 && _st.Prefetch.Count == 0)
-                        Monitor.Wait(_st.Gate);
-                    job = _st.Urgent.Count > 0 ? _st.Urgent.Dequeue() : _st.Prefetch.Dequeue();
-                    if (job.Gen != _st.Gen) continue;
-                    if (_st.Entries.TryGetValue(job.Key, out CacheEntry? cur) && cur.Kind != EntryKind.InFlight)
-                        continue;
+                    int need = checked((int)job.PathLen);
+                    pathBuf = new byte[Math.Max(need, pathBuf.Length * 2)];
+                    continue;
                 }
-                ProcessJob(in job, handles, libBuf, iterBuf, frameBuf, decBuf, sampleBuf);
+                if (st == 0)
+                {
+                    _st.Wake.WaitOne();
+                    continue;
+                }
+                string path = job.PathLen == 0 ? "" : Encoding.UTF8.GetString(pathBuf, 0, (int)job.PathLen);
+                var loc = new TexLocation(
+                    job.LocKind, job.LocTableId, path, job.LocOffset,
+                    job.LocStoredSize, job.LocPlainSize, job.LocCompressed != 0, job.LocResType);
+                var key = new ResRefKey(job.KeyLo, job.KeyHi);
+                ProcessJob(key, loc, job.Gen, job.Urgent != 0, handles, libBuf, iterBuf, frameBuf, decBuf, sampleBuf);
             }
         }
         finally
@@ -627,116 +440,82 @@ internal static unsafe class WaveAsync
         }
     }
 
-    private static void ProcessJob(in DecodeJob job, Handles handles,
+    private static void ProcessJob(ResRefKey key, in TexLocation loc, int gen, bool urgent, Handles handles,
                                    byte* libBuf, byte* iterBuf, byte* frameBuf, byte* decBuf, float[] sampleBuf)
     {
         try
         {
-            if (job.Loc.Kind == KindNwSync)
+            if (loc.Kind == KindNwSync)
             {
-                if (!NwSyncReader.Armed) { MarkPlain(job.Key, job.Gen); return; }
+                if (!NwSyncReader.Armed) { RustHost.P19AsyncWaveMarkPlain(key.Lo, key.Hi, gen); return; }
                 Span<byte> rr = stackalloc byte[ResRefMax];
-                int len = job.Key.WriteAscii(rr);
-                if (!NwSyncReader.TryRead(rr[..len], WavResType, out byte* data, out int size, background: !job.Urgent))
+                int len = key.WriteAscii(rr);
+                if (!NwSyncReader.TryRead(rr[..len], WavResType, out byte* data, out int size, background: !urgent))
                 {
-                    MarkPlain(job.Key, job.Gen);
+                    RustHost.P19AsyncWaveMarkPlain(key.Lo, key.Hi, gen);
                     return;
                 }
-                byte[]? rawCopy = null;
                 try
                 {
-                    if (size >= 8)
+                    if (size < 8 || !RustHost.P19AsyncWaveIsBmuPtr(data, 8))
                     {
-                        Span<byte> head = stackalloc byte[8];
-                        fixed (byte* hp = head) Buffer.MemoryCopy(data, hp, 8, 8);
-                        if (IsBmuHeader(head))
-                        {
-                            rawCopy = GC.AllocateUninitializedArray<byte>(size);
-                            Marshal.Copy((IntPtr)data, rawCopy, 0, size);
-                        }
+                        RustHost.P19AsyncWaveMarkPlain(key.Lo, key.Hi, gen);
+                        return;
                     }
+                    if (!DecodeAndStorePtr(key, gen, data, size, libBuf, iterBuf, frameBuf, decBuf, sampleBuf))
+                        RustHost.P19AsyncWaveMarkPlain(key.Lo, key.Hi, gen);
                 }
                 finally { NativeMemory.Free(data); }
-                if (rawCopy == null) { MarkPlain(job.Key, job.Gen); return; }
-                byte[]? riff = DecodeBmuToRiff(rawCopy, libBuf, iterBuf, frameBuf, decBuf, sampleBuf);
-                if (riff != null) StoreDecoded(job.Key, riff, job.Gen, fromSync: false);
-                else MarkPlain(job.Key, job.Gen);
                 return;
             }
 
-            if (!handles.Read(job.Loc, out ReadOnlySpan<byte> raw, out _) || !IsBmuHeader(raw))
+            if (!handles.Read(loc, out ReadOnlySpan<byte> raw, out _) || !IsBmuHeader(raw))
             {
-                MarkPlain(job.Key, job.Gen);
+                RustHost.P19AsyncWaveMarkPlain(key.Lo, key.Hi, gen);
                 return;
             }
-            byte[]? decoded = DecodeBmuToRiff(raw, libBuf, iterBuf, frameBuf, decBuf, sampleBuf);
-            if (decoded != null) StoreDecoded(job.Key, decoded, job.Gen, fromSync: false);
-            else MarkPlain(job.Key, job.Gen);
+            fixed (byte* rawPtr = raw)
+            {
+                if (!DecodeAndStorePtr(key, gen, rawPtr, raw.Length, libBuf, iterBuf, frameBuf, decBuf, sampleBuf))
+                    RustHost.P19AsyncWaveMarkPlain(key.Lo, key.Hi, gen);
+            }
         }
         catch (Exception e)
         {
             _st.Log?.Info($"WaveAsync: worker decode faulted -- {e.Message}");
-            MarkPlain(job.Key, job.Gen);
+            RustHost.P19AsyncWaveMarkPlain(key.Lo, key.Hi, gen);
         }
     }
 
     /// <summary>True when <paramref name="raw"/> begins with the 8-byte <c>BMU V1.0</c> MP3 wrapper header.</summary>
-    internal static bool IsBmuHeader(ReadOnlySpan<byte> raw)
-        => raw.Length >= 8
-        && BinaryPrimitives.ReadUInt32LittleEndian(raw) == BmuMagic0
-        && BinaryPrimitives.ReadUInt32LittleEndian(raw[4..]) == BmuMagic1;
+    internal static bool IsBmuHeader(ReadOnlySpan<byte> raw) => RustHost.P19AsyncWaveIsBmu(raw);
 
     /// <summary>Write a 46-byte standard PCM RIFF/WAVE header matching <c>CResWave::GetWaveInfo</c> and
     /// <c>OpenAL_SDL_LoadWAV_RW</c> into <paramref name="dst"/>.</summary>
     internal static void WriteRiffWaveHeader(Span<byte> dst, uint pcmBytes, ushort channels, uint sampleRate)
-    {
-        uint byteRate = sampleRate * channels * 2u;
-        ushort blockAlign = (ushort)(channels * 2u);
-        BinaryPrimitives.WriteUInt32LittleEndian(dst[0..], RiffMagic);
-        BinaryPrimitives.WriteUInt32LittleEndian(dst[4..], pcmBytes + 38u);
-        BinaryPrimitives.WriteUInt32LittleEndian(dst[8..], WaveMagic);
-        BinaryPrimitives.WriteUInt32LittleEndian(dst[12..], FmtMagic);
-        BinaryPrimitives.WriteUInt32LittleEndian(dst[16..], 18u);
-        BinaryPrimitives.WriteUInt16LittleEndian(dst[20..], 1);
-        BinaryPrimitives.WriteUInt16LittleEndian(dst[22..], channels);
-        BinaryPrimitives.WriteUInt32LittleEndian(dst[24..], sampleRate);
-        BinaryPrimitives.WriteUInt32LittleEndian(dst[28..], byteRate);
-        BinaryPrimitives.WriteUInt16LittleEndian(dst[32..], blockAlign);
-        BinaryPrimitives.WriteUInt16LittleEndian(dst[34..], 16);
-        BinaryPrimitives.WriteUInt16LittleEndian(dst[36..], 0);
-        BinaryPrimitives.WriteUInt32LittleEndian(dst[38..], DataMagic);
-        BinaryPrimitives.WriteUInt32LittleEndian(dst[42..], pcmBytes);
-    }
+        => _ = RustHost.P19AsyncWaveWriteRiff(dst, pcmBytes, channels, sampleRate);
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    internal static short ClipToShort(float v)
-    {
-        if (!(v > -32768f)) return float.IsNaN(v) ? (short)0 : short.MinValue;
-        if (v >= 32767f) return short.MaxValue;
-        return (short)v;
-    }
+    internal static short ClipToShort(float v) => RustHost.P19AsyncWaveClipI16(v);
 
-    private static byte[]? DecodeBmuToRiff(ReadOnlySpan<byte> rawSpan,
-                                           byte* libBuf, byte* iterBuf, byte* frameBuf, byte* decBuf, float[] sampleBuf)
+    private static bool DecodeAndStorePtr(ResRefKey key, int gen, byte* rawPtr, int rawSize,
+                                          byte* libBuf, byte* iterBuf, byte* frameBuf, byte* decBuf, float[] sampleBuf)
     {
-        int rawSize = rawSpan.Length;
-        if (rawSize <= 8) return null;
+        if (rawPtr == null || rawSize <= 8) return false;
         NativeMemory.Clear(libBuf, LibBufBytes);
         NativeMemory.Clear(iterBuf, IterBufBytes);
         NativeMemory.Clear(frameBuf, FrameBufBytes);
         NativeMemory.Clear(decBuf, DecBufBytes);
 
         _st.Mp3LibCtor((IntPtr)libBuf);
-        fixed (byte* mp3Start = &rawSpan[8])
+        byte* mp3Start = rawPtr + 8;
         fixed (float* samplePtr = sampleBuf)
         {
             _st.Mp3IterCtor((IntPtr)iterBuf, (IntPtr)libBuf, mp3Start, (uint)(rawSize - 8));
             _st.Mp3DecCtor((IntPtr)decBuf, (IntPtr)libBuf);
             _st.Mp3FrameCtor((IntPtr)frameBuf);
 
-            // Estimate uncompressed PCM at ~12x MP3 size (typical 128 kbps stereo -> 1411 kbps PCM = 11x)
-            // so most tracks decode into a single flat buffer with zero intermediate linked-list allocations.
-            int cap = Math.Clamp(rawSize * 12 + WavHeaderBytes, 64 * 1024, MaxSingleWaveBytes);
+            int cap = RustHost.P19AsyncWaveEstimateDecodeCap(rawSize);
             byte[] buf = new byte[cap];
             int pos = WavHeaderBytes;
             bool allMono = true;
@@ -754,43 +533,35 @@ internal static unsafe class WaveAsync
                 bool mono = mode == 3u;
                 allMono &= mono;
 
-                int frameBytes = (int)(count * (mono ? 2u : 4u));
-                if (frameBytes == 0) continue;
-                if ((long)pos + frameBytes > MaxSingleWaveBytes) return null;
-                if (pos + frameBytes > buf.Length)
+                uint frameBytesU = RustHost.P19AsyncWaveFramePcmBytes(count, mono);
+                if (frameBytesU == 0) continue;
+                ulong nextPos = RustHost.P19AsyncWaveNextDecodePos((ulong)pos, frameBytesU);
+                if (nextPos == 0) return false;
+                int frameBytes = (int)frameBytesU;
+                if ((int)nextPos > buf.Length)
                 {
-                    long next = Math.Min((long)MaxSingleWaveBytes, Math.Max((long)buf.Length * 2L, (long)pos + frameBytes));
-                    Array.Resize(ref buf, (int)next);
+                    long nextCap = Math.Min((long)MaxSingleWaveBytes, Math.Max((long)buf.Length * 2L, (long)nextPos));
+                    Array.Resize(ref buf, (int)nextCap);
                 }
 
-                if (mono)
-                {
-                    Span<short> dst = MemoryMarshal.Cast<byte, short>(buf.AsSpan(pos, frameBytes));
-                    for (int i = 0; i < (int)count; i++)
-                        dst[i] = ClipToShort((left[i] + right[i]) * 16384f);
-                }
-                else
-                {
-                    Span<StereoSample> dst = MemoryMarshal.Cast<byte, StereoSample>(buf.AsSpan(pos, frameBytes));
-                    for (int i = 0; i < (int)count; i++)
-                        dst[i] = new StereoSample { Left = ClipToShort(left[i] * 32767f), Right = ClipToShort(right[i] * 32767f) };
-                }
-                pos += frameBytes;
+                int written = RustHost.P19AsyncWaveConvertPcmFrame(left, right, (int)count, mono, buf.AsSpan(pos, frameBytes));
+                if (written != frameBytes) return false;
+                pos = (int)nextPos;
             }
 
             int pcmBytes = pos - WavHeaderBytes;
-            if (pcmBytes <= 0 || sampleRate == 0) return null;
+            if (pcmBytes <= 0 || sampleRate == 0) return false;
             ushort channels = allMono ? (ushort)1 : (ushort)2;
-            if (buf.Length != pos) Array.Resize(ref buf, pos);
-            WriteRiffWaveHeader(buf, (uint)pcmBytes, channels, sampleRate);
-            return buf;
+            if (!RustHost.P19AsyncWaveWriteRiff(buf.AsSpan(0, WavHeaderBytes), (uint)pcmBytes, channels, sampleRate))
+                return false;
+            return RustHost.P19AsyncWaveStoreDecoded(key.Lo, key.Hi, buf.AsSpan(0, pos), gen, fromSync: false);
         }
     }
 
     // ---- self-check ----
 
     /// <summary>Off-device self-check covering <see cref="ResRefKey"/> case folding, BMU header detection,
-    /// RIFF/WAVE header layout, clipping bounds, and LRU eviction accounting.</summary>
+    /// RIFF/WAVE header layout, clipping bounds, and Rust LRU eviction accounting.</summary>
     internal static bool SelfCheck(ExtenderLog log)
     {
         var check = new Checker(log, "WaveAsync.SelfCheck");
@@ -801,7 +572,7 @@ internal static unsafe class WaveAsync
         ResRefKey k3 = ResRefKey.From("amb_rain_01".AsSpan());
         Span<byte> ascii = stackalloc byte[ResRefMax];
         int asciiLen = k1.WriteAscii(ascii);
-        string rt = System.Text.Encoding.ASCII.GetString(ascii[..asciiLen]);
+        string rt = Encoding.ASCII.GetString(ascii[..asciiLen]);
         check.Expect(k1.Equals(k2) && k1.Equals(k3) && k1.GetHashCode() == k2.GetHashCode() && rt == "amb_rain_01",
             $"ResRefKey folds ASCII case and NUL-terminates (got '{rt}')");
         check.Expect(ResRefKey.From(""u8).IsEmpty && ResRefKey.From("\0abc"u8).IsEmpty,
@@ -837,24 +608,24 @@ internal static unsafe class WaveAsync
                   && ClipToShort(-40000f) == short.MinValue && ClipToShort(float.NaN) == 0,
             "ClipToShort clamps out-of-range and NaN samples safely");
 
-        // 5. LRU cache store, hit, touch, and module-edge clear.
-        long decBefore = _st.Decoded, bytesBefore = _st.DecodedBytes, plainBefore = _st.PlainSeen;
-        int gen;
-        lock (_st.Gate) { ClearLocked(); gen = _st.Gen; }
+        // 5. Rust LRU cache store, hit, copy, eviction, and module-edge clear.
+        RustWaveTelemetrySnapshot before = RustHost.P19AsyncWaveSnapshot();
+        int gen = RustHost.P19AsyncWaveClearCache();
         ResRefKey wa = ResRefKey.From("test_wave_a"u8);
         ResRefKey wb = ResRefKey.From("test_wave_b"u8);
-        StoreDecoded(wa, wav, gen, fromSync: false);
-        MarkPlain(wb, gen);
-        bool hitA = TryGetCached(wa, out byte[]? gotA);
-        bool hitB = TryGetCached(wb, out _);
-        check.Expect(hitA && ReferenceEquals(gotA, wav) && !hitB,
+        check.Expect(RustHost.P19AsyncWaveStoreDecoded(wa.Lo, wa.Hi, wav, gen, fromSync: false),
+            "Rust LRU accepts valid 46+400 byte RIFF wave");
+        RustHost.P19AsyncWaveMarkPlain(wb.Lo, wb.Hi, gen);
+        int lenA = RustHost.P19AsyncWaveLookupLen(wa.Lo, wa.Hi);
+        int lenB = RustHost.P19AsyncWaveLookupLen(wb.Lo, wb.Hi);
+        byte[] gotA = new byte[wav.Length];
+        int copiedA = RustHost.P19AsyncWaveCopyCached(wa.Lo, wa.Hi, gotA);
+        check.Expect(lenA == wav.Length && copiedA == wav.Length && gotA.AsSpan().SequenceEqual(wav) && lenB == 0,
             "cache returns stored decoded WAV and ignores Plain entries");
         ModuleEdge();
-        check.Expect(!TryGetCached(wa, out _) && _st.CachedBytes == 0,
+        check.Expect(RustHost.P19AsyncWaveLookupLen(wa.Lo, wa.Hi) == 0 && RustHost.P19AsyncWaveSnapshot().CachedBytes == 0,
             "ModuleEdge clears cached waves and resets byte total");
-        _st.Decoded = decBefore;
-        _st.DecodedBytes = bytesBefore;
-        _st.PlainSeen = plainBefore;
+        RustHost.P19AsyncWaveRestoreTelemetry(before.Decoded, before.DecodedBytes, before.PlainSeen, before.Evicted);
 
         log.Info(check.Ok ? "WaveAsync.SelfCheck: passed" : "WaveAsync.SelfCheck: FAILED");
         return check.Ok;

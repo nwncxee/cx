@@ -1,6 +1,7 @@
 using System.Numerics;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
+using CX.Framework;
 
 namespace CX.Alloy;
 
@@ -44,8 +45,5 @@ internal struct DrawRecordBlock
 
     /// <summary>Encode the dangly marker (sign: negative = dangly) and UV-set presence (<see cref="FeatWUvsBit"/>) into <see cref="FeatW"/>.</summary>
     internal static float EncodeFeatW(bool dangly, bool uvSets)
-    {
-        int bits = (dangly ? 1 : 0) | (uvSets ? FeatWUvsBit : 0);
-        return dangly ? -bits : bits;
-    }
+        => RustHost.P19BatchesEncodeFeatW(dangly, uvSets);
 }

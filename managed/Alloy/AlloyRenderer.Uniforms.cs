@@ -25,12 +25,8 @@ public sealed unsafe partial class AlloyRenderer
     /// off here rather than in every stage that fogs.</summary>
     private static void UploadFogColour(int loc)
     {
-        Vector3 src = FrameInputs.FogColor;
-        Vector3 lin = new(MathF.Pow(MathF.Max(src.X, 0f), AlloyLights.SrgbGamma),
-                          MathF.Pow(MathF.Max(src.Y, 0f), AlloyLights.SrgbGamma),
-                          MathF.Pow(MathF.Max(src.Z, 0f), AlloyLights.SrgbGamma));
-        if (!_capturing) lin = lin * Weather.StormFogTint + Weather.StormFlashFog;
-        LooseBlock.Set(loc, new Vector4(lin, 1f));
+        LooseBlock.Set(loc, RustHost.P19BatchesLinearizeFogColor(
+            FrameInputs.FogColor, _capturing, Weather.StormFogTint, Weather.StormFlashFog, AlloyLights.SrgbGamma));
     }
 
     /// <summary>This frame's fog, packed the way every Alloy stage reads it -- enable, start, end and
@@ -39,11 +35,9 @@ public sealed unsafe partial class AlloyRenderer
     private static Vector4 PackFog(bool radial)
     {
         float intensity = SceneFog.Intensity(FrameInputs.Interior);
-        bool on = FrameInputs.FogOn && intensity > 0f;
         float end = FrameInputs.FogEnd;
         float start = SceneFog.EffectiveStart(FrameInputs.FogStart, end, radial);
-        float span = end - start;
-        return new Vector4(on ? 1f : 0f, start, end, on && span != 0f ? intensity / span : 0f);
+        return RustHost.P19BatchesPackFog(FrameInputs.FogOn, intensity, start, end);
     }
 
     /// <summary>Just the scene fog -- the ramp's terms, an eye position and the volume's two (<see cref="FogVolume"/>) --
@@ -70,8 +64,8 @@ public sealed unsafe partial class AlloyRenderer
         // pixelParams is the ONE term not read out of an engine global -- SetUniforms builds it from the
         // window size, and this pass may be rendering into the probe cube instead, so it comes from the
         // viewport actually bound. Everything else below is the engine's own live value.
-        float w = viewport[2] > 0 ? viewport[2] : 1f, h = viewport[3] > 0 ? viewport[3] : 1f;
-        LooseBlock.Set(loc.Pixel, 1f / w, 1f / h, w / h);
+        Vector3 px = RustHost.P19BatchesPackPixelParams(viewport[2], viewport[3]);
+        LooseBlock.Set(loc.Pixel, px.X, px.Y, px.Z);
         LooseBlock.Set(loc.ShaderQuality, AlloyLights.ShaderQuality);
         LooseBlock.Set(loc.LodBias, PostChain.LodBias);   // -1 where the stage declares none; the block drops it
         LooseBlock.Set(loc.Now, TexStream.Clock);
@@ -283,43 +277,79 @@ public sealed unsafe partial class AlloyRenderer
     /// leaves its half zero, which the receivers read as nothing to sample.</summary>
     private static void FillPassBlock(PassBlock* blk)
     {
-        if (FrameInputs.HasAreaAmbient)
-            // AlloyLights.AmbientScale / SunScale are the live /light dials -- applied here, so a retune shows
-            // on the very next pass.
-            blk->Ambient = FrameInputs.AreaAmbient * AlloyLights.AmbientScale;
-        else
+        if (!FrameInputs.HasAreaAmbient && !Diag._ambientFallbackLogged)
         {
-            blk->Ambient = new Vector3(DefaultAmbient);
-            if (!Diag._ambientFallbackLogged)
-            {
-                Diag._ambientFallbackLogged = true;
-                _log?.Info("AlloyRenderer: no area ambient captured yet -- Alloy lit parts on the grey stand-in " +
-                           "(if this persists, SetLightGL's index -1 path never fired)");
-            }
+            Diag._ambientFallbackLogged = true;
+            _log?.Info("AlloyRenderer: no area ambient captured yet -- Alloy lit parts on the grey stand-in " +
+                       "(if this persists, SetLightGL's index -1 path never fired)");
         }
-        blk->Diffuse = FrameInputs.HasAreaDiffuse ? FrameInputs.AreaDiffuse * AlloyLights.SunScale : default;
-        blk->Dir = FrameInputs.HasAreaDiffuse ? FrameInputs.AreaDiffuseDir : new Vector3(0f, 0f, 1f);
-        if (!_capturing)
+        bool cascadesFresh = CasterPass.CascadesFresh;
+        bool cubesFresh = CasterPass.CubesFresh;
+        bool hasBorder = Db.TileBuild.HasBorder;
+        bool borderIndoors = FrameInputs.Interior || !SceneFog.TrySky(out _) || FrameInputs.Blind;
+        var inp = new RustPassBlockFillIn
         {
-            blk->Ambient = blk->Ambient * Weather.StormAmbientTint + Weather.StormFlashAmbient;
-            blk->Diffuse = blk->Diffuse * Weather.StormSunDim + Weather.StormFlashDiffuse;
-        }
+            AreaAmbient = FrameInputs.AreaAmbient,
+            AmbientScale = AlloyLights.AmbientScale,
+            AreaDiffuse = FrameInputs.AreaDiffuse,
+            SunScale = AlloyLights.SunScale,
+            AreaDiffuseDir = FrameInputs.AreaDiffuseDir,
+            DefaultAmbient = DefaultAmbient,
+            StormAmbientTint = Weather.StormAmbientTint,
+            StormSunDim = Weather.StormSunDim,
+            StormFlashAmbient = Weather.StormFlashAmbient,
+            SunWorldBias = _sunWorldBias,
+            StormFlashDiffuse = Weather.StormFlashDiffuse,
+            LocalFloor = AlloyLights.ShadowFloor,
+            SunFocus = cascadesFresh ? CasterPass.SunFocusLive : default,
+            ShadowSource = AlloyLights.ShadowSource,
+            ShadowTaps = Shadows.Taps.V,
+            ShadowDist = AlloyLights.ShadowDist,
+            SunPenumScale = CasterPass.SunPenumbraScale,
+            SearchTaps = Shadows.Search.V,
+            LodScale = _lodScale,
+            ShadowDiscPx = AlloyLights.ShadowDiscPx,
+            ShadowSoft = AlloyLights.ShadowSoft,
+            ShadowNearWorld = AlloyLights.ShadowNearWorld,
+            ShadowCap = AlloyLights.ShadowCap,
+            ShBudget = AlloyLights.ShadowPerPixel,
+            LightFloor = AlloyLights.LightFloor,
+            FullModel = AlloyLights.FullModel,
+            CubeNearPlane = cubesFresh ? CasterPass.CubeNearPlane : 0f,
+            CubeFaceSize = cubesFresh ? CasterPass.CubeFaceSize : 0f,
+            ProbeMips = EnvProbe.Mips,
+            ProbeGain = EnvProbe.Gain,
+            AreaExtentX = FrameInputs.AreaExtent.X,
+            AreaExtentY = FrameInputs.AreaExtent.Y,
+            FarDist = Lighting.FarDist.V,
+            SrgbGamma = AlloyLights.SrgbGamma,
+            FrameSeq = _frameSeq,
+            CascadeCount = cascadesFresh ? CasterPass.CascadeCount : 0,
+            CubeCount = cubesFresh ? CasterPass.CubeCount : 0,
+            HasAreaAmbient = FrameInputs.HasAreaAmbient ? (byte)1 : (byte)0,
+            HasAreaDiffuse = FrameInputs.HasAreaDiffuse ? (byte)1 : (byte)0,
+            Capturing = _capturing ? (byte)1 : (byte)0,
+            CascadesFresh = cascadesFresh ? (byte)1 : (byte)0,
+            CubesFresh = cubesFresh ? (byte)1 : (byte)0,
+            RawSearch = RawSearch ? (byte)1 : (byte)0,
+            TaaLive = PostStack.TaaLive ? (byte)1 : (byte)0,
+            ProbeLive = ProbeLive ? (byte)1 : (byte)0,
+            SceneEnv = _sceneEnv ? (byte)1 : (byte)0,
+            HasBorder = hasBorder ? (byte)1 : (byte)0,
+            BorderFade = Renderer.BorderFade.V ? (byte)1 : (byte)0,
+            BorderIndoors = borderIndoors ? (byte)1 : (byte)0,
+        };
+        PassBlock.Fill(
+            blk, in inp,
+            cascadesFresh ? CasterPass.CascadeVp.AsSpan() : ReadOnlySpan<float>.Empty,
+            cascadesFresh ? CasterPass.CascadeTexel.AsSpan() : ReadOnlySpan<float>.Empty,
+            cascadesFresh ? CasterPass.CascadeRange.AsSpan() : ReadOnlySpan<float>.Empty,
+            cascadesFresh ? CasterPass.SunDynMask.AsSpan() : ReadOnlySpan<float>.Empty,
+            cascadesFresh ? CasterPass.CascadeFitRadius.AsSpan() : ReadOnlySpan<float>.Empty,
+            cubesFresh ? MemoryMarshal.Cast<CubeCaster, float>(CasterPass.CubeLight.AsSpan()) : ReadOnlySpan<float>.Empty,
+            cubesFresh ? CasterPass.CubeDynPage.AsSpan() : ReadOnlySpan<float>.Empty,
+            cubesFresh ? CasterPass.CubeFade.AsSpan() : ReadOnlySpan<float>.Empty);
 
-        if (CasterPass.CascadesFresh)
-        {
-            int n = CasterPass.CascadeCount;
-            for (int i = 0; i < n; i++)
-            {
-                blk->SunTexel[i] = CasterPass.CascadeTexel[i];
-                float range = CasterPass.CascadeRange[i];
-                blk->SunBias[i] = range > 0f ? _sunWorldBias / range : 0f;
-                blk->SunRadius[i] = CasterPass.CascadeFitRadius[i];
-            }
-            new ReadOnlySpan<float>(CasterPass.CascadeVp, 0, n * 16).CopyTo(MemoryMarshal.Cast<Matrix4x4, float>((Span<Matrix4x4>)blk->SunVp));
-            new ReadOnlySpan<float>(CasterPass.SunDynMask, 0, 4).CopyTo((Span<float>)blk->SunDyn);
-            blk->SunFocus = CasterPass.SunFocusLive;
-            blk->SunCascades = n;
-        }
         // Cold (read once per period by CasterPass's [sunrx] clause): what this pass block ACTUALLY carries
         // for the sun, taken off the staged bytes rather than off the publisher, so the witness cannot
         // disagree with what the receiver samples.
@@ -328,65 +358,12 @@ public sealed unsafe partial class AlloyRenderer
         _rxSunFocus = blk->SunFocus;
         _rxAreaDif = blk->Diffuse;
         _rxAreaDir = blk->Dir;
-
-        blk->LocalFloor = AlloyLights.ShadowFloor;
-        // Source radius (0 = no raw view, no search), temporal phase (golden-ratio turns per frame, 0
-        // with no taa to integrate it), disc taps; w = the view depth past which no cube is read (0 = none)
-        blk->LocalPcss = new Vector4(RawSearch ? AlloyLights.ShadowSource : 0f,
-                PostStack.TaaLive ? (_frameSeq * 0.618034f) % 1f : 0f, Shadows.Taps.V, AlloyLights.ShadowDist);
-        // CX-49: the sun's own source size, as penumbra texels per unit of stored cascade depth -- the same
-        // "no raw view, no search" gate the cubes take, and the same temporal phase and tap count out of
-        // uLocalPcss above. A caller that fills the block itself (the lightmap bake) leaves it zero, which
-        // the receiver reads as the fixed four-tap cross.
-        blk->SunPenum = RawSearch ? CasterPass.SunPenumbraScale : 0f;
-        blk->SearchTaps = Shadows.Search.V;
-        // Pixels -> world radius per unit view depth, so the shader compares its disc against the
-        // screen without knowing the projection. 0 (no perspective this pass) = the disc everywhere.
-        float discZ = _lodScale > 0f ? AlloyLights.ShadowDiscPx / _lodScale : 0f;
-        blk->LocalSoft = new Vector4(AlloyLights.ShadowSoft, AlloyLights.ShadowNearWorld, discZ, AlloyLights.ShadowCap);
-        // shadow.perpixel, the per-pixel SHADOW budget every walk and the deferred record share.
-        // A caller that fills the block itself (the lightmap bake) leaves it zero, which every reader takes as
-        // "no budget" -- the pre-budget path.
-        blk->ShBudget = AlloyLights.ShadowPerPixel;
-        // light.floor, the brightness a light's REACH ends at. Zero in a block a caller filled
-        // itself (the lightmap bake, which wants every light's authored radius), which reads as no cut.
-        blk->LightFloor = AlloyLights.LightFloor;
-        // light.fullmodel, the lighting LOD's cut. Zero in a self-filled block (the bake), which
-        // reads as the full model for every light -- the bake has exactly one light and it is the hero.
-        blk->FullModel = AlloyLights.FullModel;
-        if (CasterPass.CubesFresh)
-        {
-            int n = CasterPass.CubeCount;
-            CasterPass.CubeLight.AsSpan(0, n).CopyTo((Span<CubeCaster>)blk->Light);
-            for (int i = 0; i < n; i++) { blk->DynPage[i].Value = CasterPass.CubeDynPage[i]; blk->Fade[i].Value = CasterPass.CubeFade[i]; }
-            blk->LocalPlane = new Vector2(CasterPass.CubeNearPlane, 1f / CasterPass.CubeFaceSize);
-        }
-
-        blk->ProbeMips = ProbeLive ? EnvProbe.Mips : 0f;
-        blk->ProbeGain = EnvProbe.Gain;
-        blk->SceneEnv = _sceneEnv ? 1 : 0;
-
-        bool hasBorder = Db.TileBuild.HasBorder;
-        bool borderIndoors = FrameInputs.Interior || !SceneFog.TrySky(out _) || FrameInputs.Blind;
-        blk->BorderBox = new Vector4(FrameInputs.AreaExtent.X, FrameInputs.AreaExtent.Y,
-                                     hasBorder ? (Renderer.BorderFade.V ? 2f : 1f) : 0f, borderIndoors ? 1f : 0f);
-        // Vanilla AurSetTileColor (CNWCArea::SetGlobalLightDiffuse @0x802510 / UpdateTimeOfDay) sets tilecolor
-        // to half the display-space area diffuse; default before any diffuse arrives is white (1, 1, 1).
-        // w carries light.fardist (0 during captures so probes see un-culled lights).
-        blk->BorderColor = new Vector4(VanillaBorderColor(FrameInputs.HasAreaDiffuse, FrameInputs.AreaDiffuse),
-                                       _capturing ? 0f : Lighting.FarDist.V);
     }
 
     /// <summary>Vanilla's <c>AurGetTileColor()</c> multiplier: half the display-space area directional diffuse
     /// (<c>CNWCArea::SetGlobalLightDiffuse</c> @0x802510), or white before an area diffuse has been read.</summary>
     internal static Vector3 VanillaBorderColor(bool hasDiffuse, Vector3 linearDiffuse)
-    {
-        if (!hasDiffuse) return Vector3.One;
-        float invGamma = 1f / AlloyLights.SrgbGamma;
-        return new Vector3(MathF.Pow(MathF.Max(linearDiffuse.X, 0f), invGamma) * 0.5f,
-                           MathF.Pow(MathF.Max(linearDiffuse.Y, 0f), invGamma) * 0.5f,
-                           MathF.Pow(MathF.Max(linearDiffuse.Z, 0f), invGamma) * 0.5f);
-    }
+        => RustHost.P19BatchesVanillaBorderColor(hasDiffuse, linearDiffuse, AlloyLights.SrgbGamma);
 
     /// <summary>May this pass sample the IBL probe? Never during a capture: sampling an image that is an
     /// attachment of the target being written is undefined, and the capture draws through the lit stage.</summary>

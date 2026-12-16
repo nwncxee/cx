@@ -20,14 +20,9 @@ public sealed unsafe partial class AlloyRenderer
     /// decision in it. A stale record that was never entered is a slot nothing draws; one that was entered
     /// and did not reach the decision bailed on the way (no resident geometry, a pass that skips it).</summary>
     private static long[] _saEnter = Array.Empty<long>(), _saPltAt = Array.Empty<long>();
-    private static long _saFrame, _saAudits, _saMismatch, _saParts;
 
     /// <summary>Is the audit armed? Read on the upload path, so it is one static load on a cold knob.</summary>
     internal static bool StaleAuditOn => Renderer.StaleAudit.Boot > 0;
-
-    /// <summary>Parts named in the log before it goes quiet. A systemic miss would otherwise print a line per
-    /// part of every creature in the area.</summary>
-    private const int StaleAuditNamed = 24;
 
     /// <summary>Armed AND this slot's stamp array already exists. The staging walk runs on workers and may
     /// reach a slot before the main thread has allocated the audit's arrays, so the length IS the guard --
@@ -49,11 +44,15 @@ public sealed unsafe partial class AlloyRenderer
     {
         if (!StaleAuditOn) return;
         StaleAuditAlloc();
-        if (whole) { Array.Copy(_dData, _saRec, Math.Min(cap, _saRec.Length)); return; }
-        for (int d = 0; d < dirtyN; d++)
+        int limit = RustHost.P19RendererStaleMirrorLimit(cap, _saRec.Length, _dData.Length);
+        if (limit <= 0) return;
+        if (whole) { Array.Copy(_dData, _saRec, limit); return; }
+        if (dirty == null || dirtyN <= 0) return;
+        int n = Math.Min(dirtyN, dirty.Length);
+        for (int d = 0; d < n; d++)
         {
             int s = dirty[d];
-            if ((uint)s >= (uint)cap) continue;
+            if ((uint)s >= (uint)limit) continue;
             _saRec[s] = _dData[s];
         }
     }
@@ -63,11 +62,15 @@ public sealed unsafe partial class AlloyRenderer
     {
         if (!StaleAuditOn) return;
         StaleAuditAlloc();
-        if (whole) { Array.Copy(_dTexH, _saTexH, Math.Min(cap, _saTexH.Length)); return; }
-        for (int d = 0; d < dirtyN; d++)
+        int limit = RustHost.P19RendererStaleMirrorLimit(cap, _saTexH.Length, _dTexH.Length);
+        if (limit <= 0) return;
+        if (whole) { Array.Copy(_dTexH, _saTexH, limit); return; }
+        if (dirty == null || dirtyN <= 0) return;
+        int n = Math.Min(dirtyN, dirty.Length);
+        for (int d = 0; d < n; d++)
         {
             int s = dirty[d];
-            if ((uint)s >= (uint)cap) continue;
+            if ((uint)s >= (uint)limit) continue;
             _saTexH[s] = _dTexH[s];
         }
     }
@@ -79,11 +82,12 @@ public sealed unsafe partial class AlloyRenderer
     {
         int period = Renderer.StaleAudit.Boot;
         if (period <= 0) return;
-        if (++_saFrame % period != 0) return;
+        RustRendererStaleAuditTickOut tick = RustHost.P19RendererStaleAuditTick(period);
+        if (tick.ShouldAudit == 0) return;
         StaleAuditAlloc();
-        _saAudits++;
         int bad = 0, parts = 0, unreached = 0, never = 0;
-        for (int i = 0; i < _ownCount; i++)
+        int limit = Math.Min(_ownCount, Math.Min(_oDbPart.Length, _saEnter.Length));
+        for (int i = 0; i < limit; i++)
         {
             int part = _oDbPart[i];
             if (part < 0) continue;
@@ -100,27 +104,30 @@ public sealed unsafe partial class AlloyRenderer
             string? why = StaleAuditSlot(i, part);
             if (why == null) continue;
             bad++;
-            _saMismatch++;
-            if (_saSaid[i] || _saMismatch > StaleAuditNamed) continue;
+            bool shouldLog = RustHost.P19RendererStaleAuditNoteMismatch(_saSaid[i]);
+            if (!shouldLog) continue;
             _saSaid[i] = true;
             DbId obj = SceneDb.PartObj[part];
             int o = obj.Index;
-            string model = (uint)o < SceneDb.MaxObjects ? SceneDb.ObjSeamModelName[o] : "?";
-            bool vis = (uint)o < SceneDb.MaxObjects && SceneDb.ObjVisible[o];
+            bool objInRange = (uint)o < SceneDb.MaxObjects;
+            string model = objInRange ? SceneDb.ObjSeamModelName[o] : "?";
+            bool vis = objInRange && SceneDb.ObjVisible[o];
             // The visible-set query's own predicates, as columns: a record nothing stages failed one of them.
-            string gate = $"scene={SceneDb.ObjScene[o].Value} objlive={(SceneDb.Objects.LiveAt(o) ? 1 : 0)} "
-                        + $"partlive={(SceneDb.Parts.LiveAt(part) ? 1 : 0)} "
-                        + $"enabled={(SceneDb.PartEnabled[part] ? 1 : 0)} merged={(SceneDb.PartMerged[part] ? 1 : 0)} "
-                        + $"lodtree={SceneDb.PartLodTree[part]}/shown={SceneDb.ObjLodShown[o]} "
-                        + $"partslot={SceneDb.PartSlot[part]} range={SceneDb.ObjPartFirst[o]}+{SceneDb.ObjPartCount[o]}";
+            string gate = objInRange
+                ? $"scene={SceneDb.ObjScene[o].Value} objlive={(SceneDb.Objects.LiveAt(o) ? 1 : 0)} "
+                + $"partlive={(SceneDb.Parts.LiveAt(part) ? 1 : 0)} "
+                + $"enabled={(SceneDb.PartEnabled[part] ? 1 : 0)} merged={(SceneDb.PartMerged[part] ? 1 : 0)} "
+                + $"lodtree={SceneDb.PartLodTree[part]}/shown={SceneDb.ObjLodShown[o]} "
+                + $"partslot={SceneDb.PartSlot[part]} range={SceneDb.ObjPartFirst[o]}+{SceneDb.ObjPartCount[o]}"
+                : $"obj-oob={o} partlive={(SceneDb.Parts.LiveAt(part) ? 1 : 0)}";
             long age = _frameSeq - _saEnter[i], pltAge = _frameSeq - _saPltAt[i];
             _log?.Always($"StaleAudit: slot={i} part={part} obj={obj.Value} model='{model}' "
                        + $"node='{PartTree.NameOf(part)}' vis={(vis ? 1 : 0)} "
                        + $"staged={(_saEnter[i] == 0 ? "NEVER" : age + " frame(s) ago")} "
                        + $"pltstep={(_saPltAt[i] == 0 ? "NEVER" : pltAge + " frame(s) ago")} {gate} -- {why}");
         }
-        _saParts = parts;
-        _log?.Always($"StaleAudit: audit {_saAudits} over {parts} live records ({unreached} the stage did not "
+        RustRendererStaleAuditStatsOut stats = RustHost.P19RendererStaleAuditFinish(parts);
+        _log?.Always($"StaleAudit: audit {stats.Audits} over {parts} live records ({unreached} the stage did not "
                    + $"reach this frame, {never} it has never reached) -- "
                    + (bad == 0 ? "0 stale" : $"{bad} STALE (the GPU draws what the database no longer says)"));
     }
@@ -133,7 +140,7 @@ public sealed unsafe partial class AlloyRenderer
         ReadOnlySpan<float> cpu = MemoryMarshal.Cast<DrawRecordBlock, float>(MemoryMarshal.CreateReadOnlySpan(ref _dData[i], 1));
         ReadOnlySpan<float> gpu = MemoryMarshal.Cast<DrawRecordBlock, float>(MemoryMarshal.CreateReadOnlySpan(ref _saRec[i], 1));
         for (int f = 0; f < DrawFloats; f++)
-            if (cpu[f] != gpu[f])
+            if (RustHost.P19RendererStaleFloatsDiffer(cpu[f], gpu[f]))
                 return $"record float {f} is {cpu[f]:R} on the CPU and {gpu[f]:R} on the GPU "
                      + "(the record changed without MarkRecordDirty)";
         for (int s = 0; s < TexHandles.MaterialSlots; s++)
@@ -168,6 +175,9 @@ public sealed unsafe partial class AlloyRenderer
 
     /// <summary>The audit's standing, for <c>/alloy</c>.</summary>
     internal static string StaleAuditNote()
-        => Renderer.StaleAudit.Boot <= 0 ? ""
-         : $"staleaudit: {_saAudits} audits over {_saParts} records, {_saMismatch} stale";
+    {
+        if (Renderer.StaleAudit.Boot <= 0) return "";
+        RustRendererStaleAuditStatsOut s = RustHost.P19RendererStaleAuditStats();
+        return $"staleaudit: {s.Audits} audits over {s.Parts} records, {s.Mismatch} stale";
+    }
 }

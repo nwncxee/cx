@@ -36,7 +36,7 @@ public sealed unsafe partial class AlloyRenderer
             DbId obj = roles[r].Obj;
             if (!SceneDb.Objects.Valid(obj) || !SceneDb.ObjVisible[obj.Index]) { _dbSkyRefused++; continue; }
             int o = obj.Index;
-            Vector3 park = focus - SceneDb.ObjPos[o];
+            Vector3 park = RustHost.P19SceneSkyParkOffset(focus, SceneDb.ObjPos[o]);
             int first = SceneDb.ObjPartFirst[o], count = SceneDb.ObjPartCount[o];
             int staged = 0;
             for (int p = first; p < first + count; p++)
@@ -61,12 +61,13 @@ public sealed unsafe partial class AlloyRenderer
                 if (texName == 0 && (prog == 0 || (id0.Value != 0 && TexRegistry.StateOf(id0) == TexState.Loading)))
                 { staged = -1; break; }
 
+                int srec = RustHost.P19SceneSkyRecordSlot(_recOwnCap, _skyN);
+                if (srec < 0) { staged = -1; break; }
                 int n = _drawN;
                 _dCount[n] = idxCount;
                 _dOff[n] = off;
                 _dBase[n] = baseVertex;
                 // The sky's records live in the reserved block above the ownership slots, restaged every pass.
-                int srec = _recOwnCap + _skyN;
                 _dSlot[n] = srec;
                 ref DrawRecordBlock rec = ref _dData[srec];
                 Matrix4x4 m = SceneDb.PartWorld[p];
@@ -93,9 +94,9 @@ public sealed unsafe partial class AlloyRenderer
                 rec.FeatX = 0f; rec.FeatY = -1f; rec.FeatZ = -1f;
                 rec.FeatW = DrawRecordBlock.EncodeFeatW(dangly: false, uvSets: MeshArena.CarriesUvSets(MeshArena.PubFormat(skyRange)));
                 ref SkyTexUnits tex = ref _skTex[_skyN];
+                Span<uint> unitNames = stackalloc uint[MaxEngTex];
+                unitNames[0] = texName;
                 tex[0] = (int)texName;
-                int texMask = texName != 0 ? 1 : 0;
-                int pbrMask = 0;
                 ref TexHandles hh = ref _dTexH[srec];
                 bool texMoved = hh[0] != texName;
                 hh[0] = texName;
@@ -107,17 +108,15 @@ public sealed unsafe partial class AlloyRenderer
                     uint name = 0;
                     if (id.Value != 0) TexRegistry.TryResident(id, out name, out _);
                     if (name == 0 && id.Value != 0 && TexRegistry.StateOf(id) == TexState.Loading) { staged = -1; break; }
+                    unitNames[k] = name;
                     tex[k] = (int)name;
-                    if (name != 0)
-                    {
-                        texMask |= 1 << k;
-                        pbrMask |= k <= 6 ? 1 << (k - 1) : PalSlotBit(k - 7);
-                    }
                     if (k <= 6 && hh[k] != name) { hh[k] = name; texMoved = true; }
                 }
                 if (staged < 0) break;
                 if (hh[7] != 0) { hh[7] = 0; texMoved = true; }
-                rec.Slots = pbrMask;
+                RustSceneSkyMasksOut skyMasks = RustHost.P19SceneSkyUnitMasks(unitNames, _recOwnCap, _skyN);
+                int texMask = skyMasks.TexMask;
+                rec.Slots = skyMasks.PbrMask;
                 if (texMoved) _texHDirty = true;
                 MarkRecordDirty(srec);
                 _skFmt[_skyN] = (int)MeshArena.FormatOf(DrawRecipe.Range(recipe));
@@ -158,8 +157,7 @@ public sealed unsafe partial class AlloyRenderer
         for (int k = 0; k < 4; k++) if (SceneDb.Objects.Valid(SceneDb.SceneSky(scene, k))) valid++;
         // Latched on the STATE, not on the scene: a scene is handed its sky after the first frame it draws,
         // and a line said once per scene would have reported every area as skyless.
-        long state = ((long)scene.Value << 8) | (long)(valid << 4) | (long)roles
-                   | (SceneDb.SceneSkyOff[i] ? 1L << 40 : 0L);
+        long state = RustHost.P19SceneSkyStateKey(scene.Value, valid, roles, SceneDb.SceneSkyOff[i]);
         if (state == _dbSkySaid) return;
         _dbSkySaid = state;
         _log?.Info($"AlloyRenderer: [db sky] scene {scene.Value}: {roles} role(s), {valid} of 4 slots set, "

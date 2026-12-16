@@ -30,7 +30,7 @@ public sealed unsafe partial class AlloyRenderer
     private static void DbNoDraw(string why)
     {
         DbNoDrawWhy = why;
-        _dbNoDrawN++;
+        _dbNoDrawN = RustHost.P19RendererNoteDbNoDraw();
     }
 
     /// <summary>The DB-mode draw refusal, for the period line.</summary>
@@ -152,7 +152,11 @@ public sealed unsafe partial class AlloyRenderer
         if (PostChain.Jittered && !_capturing)
         {
             PostChain.Jitter(_frameSeq, PostChain.RenderSize(t.Vp2), PostChain.RenderSize(t.Vp3), PostChain.JitterPhases(t.Vp2), out jx, out jy);
-            proj.M31 += jx * proj.M34; proj.M32 += jy * proj.M34;
+            if (float.IsFinite(jx) && float.IsFinite(jy))
+            {
+                proj.M31 += jx * proj.M34; proj.M32 += jy * proj.M34;
+            }
+            else { jx = 0f; jy = 0f; }
         }
         PostChain.JitterX = jx; PostChain.JitterY = jy;
         // the GL pair stays for CPU geometry (frusta, light bins); the world's draws and depth readers take the fold
@@ -167,7 +171,11 @@ public sealed unsafe partial class AlloyRenderer
         // inverse view's translation IS the eye. Pass-local state, read off this pass's own stacks -- the
         // SCENE camera is not derived here any more (#257 reads it whole at the anchor), so there is no
         // contest between passes left to resolve. Ahead of the frustum, which measures its fog clamp from it.
-        if (perspective && Matrix4x4.Invert(view, out Matrix4x4 camToWorld)) _eyePos = camToWorld.Translation;
+        if (perspective && Matrix4x4.Invert(view, out Matrix4x4 camToWorld))
+        {
+            Vector3 eye = camToWorld.Translation;
+            if (RustHost.P19RendererSetEyePos(eye.X, eye.Y, eye.Z)) _eyePos = eye;
+        }
         SetPassFrustum(vp, perspective);   // #330: the route gate's planes, this pass's own
         // Cap 5 is the engine's own lit predicate (Ghidra MatStatic @0x450560 / RenderFlat @0x450eb0): with
         // it off every part gets flat white, so the flat variant IS vanilla for this pass.
@@ -177,7 +185,7 @@ public sealed unsafe partial class AlloyRenderer
         // draw, and in DB mode the engine draws nothing: Alloy's own stages decide lighting. Same shape as the
         // RenderSinglePass window: an engine state consulted in a mode where the engine has no state.
         // CX-120: say WHY the rig stood down, once. "unlit-pass N" names the symptom; these are the terms.
-        if (!_saidLitTerms && (!perspective || _litCount == 0 || !_lighting))
+        if (!_saidLitTerms && (!perspective || _litCount == 0 || !_lighting) && RustHost.P19RendererTakeSaidLitTerms())
         {
             _saidLitTerms = true;
             _log?.Always($"AlloyRenderer: [db] the lighting rig stood down -- perspective={perspective} "
@@ -233,7 +241,8 @@ public sealed unsafe partial class AlloyRenderer
             lightingOn = AlloyLights.Build(view, p00, p11, near, far, viewport[2], viewport[3], tally: true);
             FrameZones.Add(FrameZones.Zone.Lights, tLights);
         }
-        Counters._lastPixels = viewport[2] * viewport[3];
+        Counters._lastPixels = RustHost.P19RendererViewportPixels(viewport[2], viewport[3]);
+        RustHost.P19RendererSetLastPixels(Counters._lastPixels);
         // #129: built HERE, not at the pass, because staging has to know. A water part staged for a pass
         // whose program never built would be stamped as owned (and so suppressed in the engine's walk)
         // and then never drawn -- so the decision is made before BuildBatches, which skips the class
@@ -341,27 +350,12 @@ public sealed unsafe partial class AlloyRenderer
         FrameZones.Add(FrameZones.Zone.Vulkan, tVk);
     }
 
-    /// <summary>The colour bracket's step trace: world frames it still names, and the frame it is naming.</summary>
-    private sealed class StepTraceState
-    {
-        public int FramesLeft = StepTraceFrames, Frame = -1;
-    }
-    private static StepTraceState _steps = new();
-
-    /// <summary>World frames whose colour-bracket steps <see cref="Step"/> names, from the first.</summary>
-    private const int StepTraceFrames = 5;
-
     /// <summary>Under <c>alloy.gpudebug=1</c>, for the first world frames: name the step about to run. The debug
     /// log is synchronous, so a CPU crash or a driver reset leaves its step as the last line.</summary>
     internal static void Step(string what)
     {
         if (!FramePump.Debug) return;
-        StepTraceState s = _steps;
-        if (s.Frame != _frameSeq)
-        {
-            if (s.FramesLeft <= 0) return;
-            s.FramesLeft--; s.Frame = _frameSeq;
-        }
+        if (!RustHost.P19RendererStepTraceCheck(true)) return;
         _log?.Always($"AlloyRenderer: [gpudebug] frame {_frameSeq}: {what}");
     }
 
@@ -429,6 +423,7 @@ public sealed unsafe partial class AlloyRenderer
     /// neither, or one reaching behind the eye, takes the whole frame.</summary>
     private static void CoverageRect(Matrix4x4* vp, int* viewport, out int x, out int y, out int w, out int h)
     {
+        if (viewport[2] <= 0 || viewport[3] <= 0) { x = 0; y = 0; w = 0; h = 0; return; }
         float lx = 1f, ly = 1f, hx = -1f, hy = -1f;
         bool full = false;
         {
@@ -451,8 +446,9 @@ public sealed unsafe partial class AlloyRenderer
                         var p = new Vector4(s.X + ((c & 1) != 0 ? r : -r), s.Y + ((c & 2) != 0 ? r : -r),
                                             s.Z + ((c & 4) != 0 ? r : -r), 1f);
                         Vector4 q = Vector4.Transform(p, *vp);
-                        if (q.W <= 1e-4f) { full = true; break; }
+                        if (!(q.W > 1e-4f)) { full = true; break; }
                         float nx = q.X / q.W, ny = q.Y / q.W;
+                        if (!float.IsFinite(nx) || !float.IsFinite(ny)) { full = true; break; }
                         lx = MathF.Min(lx, nx); hx = MathF.Max(hx, nx);
                         ly = MathF.Min(ly, ny); hy = MathF.Max(hy, ny);
                     }
@@ -460,15 +456,13 @@ public sealed unsafe partial class AlloyRenderer
         }
         if (full) { lx = -1f; ly = -1f; hx = 1f; hy = 1f; }
         lx = MathF.Max(lx, -1f); ly = MathF.Max(ly, -1f); hx = MathF.Min(hx, 1f); hy = MathF.Min(hy, 1f);
-        if (hx <= lx || hy <= ly) { x = 0; y = 0; w = 0; h = 0; return; }
+        if (!(hx > lx && hy > ly)) { x = 0; y = 0; w = 0; h = 0; return; }
         int x0 = (int)MathF.Floor((lx * 0.5f + 0.5f) * viewport[2]) - 1, x1 = (int)MathF.Ceiling((hx * 0.5f + 0.5f) * viewport[2]) + 1;
         int y0 = (int)MathF.Floor((ly * 0.5f + 0.5f) * viewport[3]) - 1, y1 = (int)MathF.Ceiling((hy * 0.5f + 0.5f) * viewport[3]) + 1;
-        x0 = Math.Max(x0, 0); y0 = Math.Max(y0, 0); x1 = Math.Min(x1, viewport[2]); y1 = Math.Min(y1, viewport[3]);
-        x = viewport[0] + x0; y = viewport[1] + y0; w = x1 - x0; h = y1 - y0;
+        RustRendererCoverageRectOut rc = RustHost.P19RendererClampCoverageRect(viewport[0], viewport[1], viewport[2], viewport[3], x0, y0, x1, y1);
+        x = rc.X; y = rc.Y; w = rc.W; h = rc.H;
     }
 
-    /// <summary>The area light the last frame saw, for <see cref="ProbeLightSettled"/>.</summary>
-    private static Vector3 _probeLightWas;
     /// <summary>Did the live probe capture a dome? One that did not re-captures when the dome stages.</summary>
     private static bool _probeDome;
 
@@ -480,15 +474,8 @@ public sealed unsafe partial class AlloyRenderer
     {
         Vector3 l = (FrameInputs.HasAreaAmbient ? FrameInputs.AreaAmbient : default)
                   + (FrameInputs.HasAreaDiffuse ? FrameInputs.AreaDiffuse : default);
-        bool still = Vector3.DistanceSquared(l, _probeLightWas) < ProbeSettleEps * ProbeSettleEps;
-        _probeLightWas = l;
-        return still && (_skyN > 0 || MathF.Max(l.X, MathF.Max(l.Y, l.Z)) > ProbeDarkFloor);
+        return RustHost.P19RendererProbeSettle(l.X, l.Y, l.Z, _skyN > 0);
     }
-
-    /// <summary>Frame-to-frame change in area light below which the fade-in is over.</summary>
-    private const float ProbeSettleEps = 1e-4f;
-    /// <summary>Area light (ambient + sun, brightest channel) below which a domeless area is still fading in.</summary>
-    private const float ProbeDarkFloor = 1e-3f;
 
     /// <summary>What the probe's faces are cleared to -- the sky stand-in where no dome covers, i.e. an area
     /// with the skybox off or one whose sky refused to stage. The sky's own average when fog has read one,
@@ -496,11 +483,19 @@ public sealed unsafe partial class AlloyRenderer
     /// black dome.</summary>
     private static Vector3 ProbeClear()
     {
-        if (SceneFog.TrySky(out Vector3 sky)) return sky;
-        Vector3 amb = FrameInputs.HasAreaAmbient
-            ? FrameInputs.AreaAmbient * AlloyLights.AmbientScale
-            : new Vector3(DefaultAmbient);
-        Vector3 sun = FrameInputs.HasAreaDiffuse ? FrameInputs.AreaDiffuse * AlloyLights.SunScale : default;
-        return amb + sun * 0.5f;
+        Vector3 raw;
+        if (SceneFog.TrySky(out Vector3 sky)) raw = sky;
+        else
+        {
+            Vector3 amb = FrameInputs.HasAreaAmbient
+                ? FrameInputs.AreaAmbient * AlloyLights.AmbientScale
+                : new Vector3(DefaultAmbient);
+            Vector3 sun = FrameInputs.HasAreaDiffuse ? FrameInputs.AreaDiffuse * AlloyLights.SunScale : default;
+            raw = amb + sun * 0.5f;
+        }
+        return new Vector3(
+            RustHost.P19RendererSanitizeF32(raw.X, DefaultAmbient),
+            RustHost.P19RendererSanitizeF32(raw.Y, DefaultAmbient),
+            RustHost.P19RendererSanitizeF32(raw.Z, DefaultAmbient));
     }
 }

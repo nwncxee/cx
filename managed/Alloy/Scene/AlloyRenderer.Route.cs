@@ -1,6 +1,7 @@
 using CX.Alloy.Db;
 using System;
 using System.Numerics;
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using CX.Engine;
 using CX.Framework;
@@ -181,6 +182,7 @@ public sealed unsafe partial class AlloyRenderer
     /// <c>Scene::SpawnTile</c> fills it, so all-zero is "never filled"; a zero extent on one axis is a flat,
     /// axis-aligned surface (a wall, a floor) and IS a box. Requiring a positive width on x and y left every
     /// axis-aligned wall unboxed -- walked and sphere-tested every pass, whatever the camera saw.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static bool HasBox(in Box b)
         => b.Max.X >= b.Min.X && b.Max.Y >= b.Min.Y && b.Max.Z >= b.Min.Z
            && (b.Min != Vector3.Zero || b.Max != Vector3.Zero);
@@ -207,9 +209,8 @@ public sealed unsafe partial class AlloyRenderer
                 _gridOrder.VisOrderSeen = _gridOrder.VisOrderGen;
                 if (_visTotal > 0)
                 {
-                    SortVisibleByOrder(_visTotal);
-                    CutVisibleClasses(_visTotal);
-                    MarkVisibleSet();
+                    _visTotal = RustHost.P19SceneSortCutAndMarkVisible(
+                        _vis, _visTmp, _visTotal, _orderRank, _clsEnd, _visStart, _visEnd, _visMark, ++_visMarkGen);
                 }
             }
             _visWhy = why;
@@ -231,9 +232,8 @@ public sealed unsafe partial class AlloyRenderer
         _gridOrder.Enclosed += fromGrid - _dynN;
         n = TrimVisible(fromGrid, n);
         _visIndexed += n;
-        SortVisibleByOrder(n);
-        CutVisibleClasses(n);
-        MarkVisibleSet();   // S1-6d: membership is stamped by the build, so the audit can slice
+        _visTotal = RustHost.P19SceneSortCutAndMarkVisible(
+            _vis, _visTmp, n, _orderRank, _clsEnd, _visStart, _visEnd, _visMark, ++_visMarkGen);
     }
 
     /// <summary>Does this slot's <see cref="_oBox"/> bind where its geometry can be -- may a box test EXCLUDE
@@ -250,20 +250,13 @@ public sealed unsafe partial class AlloyRenderer
     /// is rebuilt at, which is why a set reused for several frames still holds every box the route would keep.</summary>
     private static int TrimVisible(int from, int n)
     {
-        int w = from;
-        for (int k = from; k < n; k++)
-            {
-                int i = _vis[k];
-                ref Box b = ref _oBox[i];
-                // An unboundable slot has no box to test and is always visible, exactly as its NeverCull
-                // sphere already made it. So is a slot whose SPHERE is NeverCull: that exemption exists
-                // because the geometry leaves its bounds (a content pair's vertex half sways or lifts it), which is a
-                // statement about this box too -- the cell union used to give such a part a tile of margin,
-                // and taking that away with a box its vertices do not stay inside is how geometry vanishes at
-                // the screen edge. A MATRIX slot is exempt too -- see BoxBinds for all three.
-                if (!BoxBinds(i, in b)
-                    || AreaGrid.BoxInFrustum(_passPlanes, in b, RouteSlackUnits + VisDriftUnits)) _vis[w++] = i;
-            }
+        int w = RustHost.P19SceneTrimVisibleBatch(
+            _vis, from, n,
+            MemoryMarshal.AsBytes(_passPlanes.AsSpan()),
+            RouteSlackUnits + VisDriftUnits,
+            MemoryMarshal.AsBytes(_oBox.AsSpan()),
+            MemoryMarshal.AsBytes(_dSph.AsSpan()),
+            _oMx, _oDbPart);
         _visTrimmed += n - w;
         return w;
     }
@@ -341,18 +334,10 @@ public sealed unsafe partial class AlloyRenderer
     /// was built? A plane's change at p is <c>dn.(p - eye) + (dn.eye + dd)</c>; p lies within the far plane's
     /// distance of the eye times <see cref="VisReachScale"/>, which covers a frustum corner at any sane FOV.</summary>
     private static bool VisDrifted()
-    {
-        Vector3 e = _eyePos;
-        float reach = MathF.Max(0f, _passPlanes[5].SignedDistance(e)) * VisReachScale;
-        for (int f = 0; f < _passPlanes.Length; f++)
-        {
-            Vector3 dn = _passPlanes[f].Normal - _visPlanes[f].Normal;
-            float dd = _passPlanes[f].Offset - _visPlanes[f].Offset;
-            if (MathF.Abs(Vector3.Dot(dn, e) + dd) + dn.Length() * reach > VisDriftUnits)
-                return true;
-        }
-        return false;
-    }
+        => RustHost.P19SceneVisDrifted(
+            _eyePos,
+            MemoryMarshal.AsBytes(_passPlanes.AsSpan()),
+            MemoryMarshal.AsBytes(_visPlanes.AsSpan()));
     /// <summary>Frustum corner distance over far-plane distance, generously: 1,55 at a 90x60 degree view.</summary>
     private const float VisReachScale = 2f;
 
@@ -371,7 +356,7 @@ public sealed unsafe partial class AlloyRenderer
     /// record to serve, rebuild it through the index when a plane has moved past the drift, and otherwise reuse
     /// the set in hand.</summary>
     private static int VisVerdict(bool full, bool drifted)
-        => full ? VisWhyFull : drifted ? VisWhyIndexed : VisWhyReused;
+        => RustHost.P19SceneVisVerdict(full, drifted);
 
     /// <summary>The set's MEMBERSHIP mark, stamped once per set BUILD rather than once per audit -- a slot is
     /// in the current set exactly while <see cref="_visMark"/> holds <see cref="_visMarkGen"/>, so the audit
@@ -400,11 +385,10 @@ public sealed unsafe partial class AlloyRenderer
     /// <see cref="VisAuditSlices"/> rounds the step UP, so a cycle finishes in at most that many frames.</summary>
     private static void AuditSlice(int count, ref int at, out int from, out int to)
     {
-        int step = (count + VisAuditSlices - 1) / VisAuditSlices;
-        if (at >= count || at < 0) at = 0;
-        from = at;
-        to = Math.Min(count, from + step);
-        at = to;
+        RustSceneAuditSliceOut sl = RustHost.P19SceneAuditSlice(count, at);
+        from = sl.From;
+        to = sl.To;
+        at = sl.NextAt;
     }
 
     /// <summary>After the opaque/cutout route: did this pass's visible set collapse against the running mean,
@@ -532,32 +516,14 @@ public sealed unsafe partial class AlloyRenderer
 
     /// <summary>LSD radix over <see cref="_orderRank"/>, two 9-bit passes. Stable and allocation-free.</summary>
     private static void SortVisibleByOrder(int n)
-    {
-        for (int shift = 0; shift < 18; shift += RadixBits)
-        {
-            Array.Clear(_radix, 0, RadixBuckets);
-            for (int k = 0; k < n; k++) _radix[(_orderRank[_vis[k]] >> shift) & RadixMask]++;
-            int at = 0;
-            for (int b = 0; b < RadixBuckets; b++) { int c = _radix[b]; _radix[b] = at; at += c; }
-            for (int k = 0; k < n; k++) _visTmp[_radix[(_orderRank[_vis[k]] >> shift) & RadixMask]++] = _vis[k];
-            Array.Copy(_visTmp, _vis, n);
-        }
-    }
+        => RustHost.P19SceneSortVisible(_vis, _visTmp, n, _orderRank);
 
     /// <summary>...and, because <see cref="_order"/>'s most significant radix digit IS the class, the sorted
     /// output is already grouped by it: one scan cuts the per-class ranges, by RANK against the order's own
     /// class ranges. Not by <c>_oCls</c>: a budgeted walk's step rewrites a kept tenant's class in place
     /// frames before the finish re-sorts, and one flipped slot splits a run so the cut keeps only its tail.</summary>
     private static void CutVisibleClasses(int n)
-    {
-        int k = 0;
-        for (int c = 0; c < AlloyClasses.Count; c++)
-        {
-            _visStart[c] = k;
-            while (k < n && _orderRank[_vis[k]] < _clsEnd[c]) k++;
-            _visEnd[c] = k;
-        }
-    }
+        => RustHost.P19SceneCutVisibleClasses(_vis, n, _orderRank, _clsEnd, _visStart, _visEnd);
 
     /// <summary>The list this pass routes class <paramref name="c"/> from, and its range.</summary>
     private static int[] RouteRange(int c, out int from, out int to)
@@ -571,6 +537,7 @@ public sealed unsafe partial class AlloyRenderer
 
     /// <summary>The same, with <paramref name="extra"/> units of slack on top -- what a set built for these
     /// planes and then REUSED needs, since a plane may move by the rebuild's drift before the next build.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static bool SphereInPass(int i, float extra)
     {
         ref Sphere s = ref _dSph[i];
@@ -626,18 +593,14 @@ public sealed unsafe partial class AlloyRenderer
     /// serve (stale epoch, new tenant, a retired texture name), or (b) the part is in this pass's view, where
     /// its identity is re-verified and its alpha, fade and dissolve re-read. A slot failing both keeps its
     /// record, spheres and shadow levels as they stand, stamped verified for the shadow side; serial (ADR 0022).</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static bool RouteWanted(int i)
     {
         if (_fullPoll || !_passFrustumOk) return true;
         // BW7: one address, one bounds check, one line -- the four record terms are one row.
         ref RouteGate g = ref _gate[i];
         if (g.RecGen != _recEpoch || g.RecEnroll != g.EnrollGen) return true;
-        // CX-188: counted, not folded into the line above -- this term fails the gate OPEN regardless of the
-        // frustum, and until the stage started clearing it (DbStage, beside the tid memos) it never went back
-        // down. A still frame must read ~0 here; a drip frame reads the parts the retired name sat on, once.
         if (g.TexStale) { _routeStale++; return true; }
-        // #336: no stamp on the rejected slot -- the shadow side reads "moved on its LAST build, and that
-        // build was last frame" (SlotRecMoved), so an unvisited slot reads still on its own.
         if (!SphereInPass(i)) { _routeOut++; return false; }
         _routeIn++;
         return true;

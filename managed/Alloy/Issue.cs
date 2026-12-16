@@ -1,5 +1,6 @@
 using System;
 using System.Numerics;
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using CX.Framework;
 using CX.Graphics;
@@ -65,11 +66,12 @@ internal static unsafe class Issue
     /// restage is pending or the capacity grew; the GPU capacity is a high-water mark.</summary>
     internal static void UploadDraws()
     {
-        int cap = _recOwnCap + MaxSkyDraws;
-        bool whole = _recDirtyAll || cap > _recCapGpu;
-        if (cap > _recCapGpu) _recCapGpu = cap;
-        StaleMirrorRecords(cap, whole, _recDirty, _recDirtyN);
-        VkNoteDirty(_recDirty, Math.Min(_recDirtyN, _recDirty.Length), whole);
+        RustUploadPlanOut plan = RustHost.P19BatchesPlanDrawUpload(
+            _recOwnCap, MaxSkyDraws, _recCapGpu, _recDirtyAll, _recDirtyN, _recDirty.Length);
+        _recCapGpu = plan.NewCapGpu;
+        bool whole = plan.Whole != 0;
+        StaleMirrorRecords(plan.Cap, whole, _recDirty, plan.DirtyCount);
+        VkNoteDirty(_recDirty, plan.DirtyCount, whole);
         _recDirtyN = 0; _recDirtyAll = false; _texHDirty = false;
     }
 
@@ -82,6 +84,7 @@ internal static unsafe class Issue
     /// <summary>Membership is MEASURED (<see cref="_gPrepassed"/>, written by the prepass as it walks); only
     /// the reason a batch is out is inferred, and only to colour <c>/alloy viz 35</c>. Predicting membership
     /// from the class was the bug this replaces.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal static int AoWhy(int g)
         => _gPrepassed[g] ? AoIn
          : g >= _gOpaqueEnd ? AoBlended
@@ -114,6 +117,7 @@ internal static unsafe class Issue
     /// for the multisample coverage pass (no G-buffer), for a blended alpha-altering pair whose coverage/alpha plain
     /// <c>LitBlended</c> cannot reproduce, or for an opaque/cutout forward-only pair (no deferred twin) so it runs its
     /// own shader with G-buffer writes masked off.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal static ContentVariant? WorldContentVariant(bool deferred, bool hostedDeferred,
                                                         bool blendForward = false, bool altersAlpha = false,
                                                         bool opaqueForward = false, bool forwardOnly = false,
@@ -129,6 +133,7 @@ internal static unsafe class Issue
     /// When Pass 1 already drew the custom shader's body into the G-buffer (<paramref name="splitRan"/>) and the pair
     /// alters alpha (e.g. while its lean forward SPIR-V is still compiling) or moves vertices, drawing the plain stage
     /// would paint raw diffuse alpha over custom cutouts or render an undisplaced ghost copy.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal static bool SkipPlainBlendedFallback(bool hostedDeferred, bool altersAlpha, bool mayMove, bool splitRan)
         => hostedDeferred && splitRan && (altersAlpha || mayMove);
 
@@ -136,6 +141,7 @@ internal static unsafe class Issue
     /// Weighted blending represents only the SrcAlpha / OneMinusSrcAlpha pair (a modulating veil would paint its
     /// colour), and alpha-altering custom shaders (e.g. <c>fs_plt_hair</c>) draw their soft fringe back-to-front
     /// through their lean forward variant. Non-alpha-altering custom shaders stay in OIT on the plain lit stage.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal static bool SitsOitOut(bool blendedAlphaHost, int src, int dst)
         => blendedAlphaHost || src != AuroraSrcAlpha || dst != AuroraOneMinusSrcAlpha;
 
@@ -143,12 +149,15 @@ internal static unsafe class Issue
     /// and so does a part whose pair's deferred twin this frame can draw, which then pays the forward walk only at its edges.
     /// A forward-only alpha-altering content pair (<paramref name="unhostedAlpha"/>) has no deferred twin, so Pass 1 must
     /// not split it on raw diffuse alpha.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal static bool SplitsSolid(byte wash, bool twin, bool decal, int src, int dst, bool unhostedAlpha = false)
-        => !unhostedAlpha && src == AuroraSrcAlpha && dst == AuroraOneMinusSrcAlpha && (AlloyRenderer.WashSplits(wash) || wash == 0 && twin && !decal);
+        => !unhostedAlpha && src == AuroraSrcAlpha && dst == AuroraOneMinusSrcAlpha
+           && (AlloyRenderer.WashSplits(wash) || (wash == 0 && twin && !decal));
 
     /// <summary>One <c>Aurora::AuroraBlendModes</c> value as its GL blend factor -- the engine's own
     /// translation table at 0x12f5040, which <c>GLRender::SetBlendFunc</c> @0x4cb0c0 indexes. Out-of-range
     /// values fall back to the pair the engine's own default is, rather than to whatever GL enum 0 means.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal static uint BlendGl(int aurora) => aurora switch
     {
         0 => GlSrcAlpha,
@@ -157,8 +166,6 @@ internal static unsafe class Issue
         3 => GlZero,
         4 => GlDstColor,
         5 => GlSrcColor,
-        // Entry 6 is 0x0305, ONE_MINUS_DST_ALPHA -- read out of blendTranslationTable @0x12f5040 rather than
-        // inferred from the name beside it.
         6 => GlOneMinusDstAlpha,
         _ => GlSrcAlpha,
     };

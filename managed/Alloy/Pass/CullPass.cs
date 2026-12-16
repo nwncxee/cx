@@ -89,24 +89,11 @@ internal static unsafe class CullPass
     /// <paramref name="mode"/> (0 = none, 1 = member tile, 2 = merged chunk proxy) into a normal finite float32 in
     /// <c>[1.0, 1.03125)</c> (or <c>0f</c> for mode 0) so IEEE NaN/subnormal can never occur.</summary>
     internal static float EncodeHlod(int cx, int cy, int mode)
-    {
-        if (mode == 0) return 0f;
-        uint bits = 0x3f800000u
-                  | ((uint)(mode & 3) << 16)
-                  | (((uint)(cy + 128) & 0xffu) << 8)
-                  | ((uint)(cx + 128) & 0xffu);
-        return BitConverter.UInt32BitsToSingle(bits);
-    }
+        => RustHost.P19TailsCullEncodeHlod(cx, cy, mode);
 
     /// <summary>Decode an HLOD tag previously produced by <see cref="EncodeHlod"/>.</summary>
     internal static void DecodeHlod(float w, out int cx, out int cy, out int mode)
-    {
-        uint bits = BitConverter.SingleToUInt32Bits(w);
-        mode = (int)((bits >> 16) & 3u);
-        if (mode == 0) { cx = 0; cy = 0; return; }
-        cx = (int)(bits & 0xffu) - 128;
-        cy = (int)((bits >> 8) & 0xffu) - 128;
-    }
+        => RustHost.P19TailsCullDecodeHlod(w, out cx, out cy, out mode);
     /// <summary>Uints per <c>DrawElementsIndirectCommand</c>: count, instanceCount, firstIndex, baseVertex,
     /// baseInstance. Fixed by GL, and the stride the draw calls pass.</summary>
     internal const int CmdUints = 5;
@@ -174,25 +161,7 @@ internal static unsafe class CullPass
     /// combination is <c>clip = v * VP</c>, so the planes come off the COLUMNS. <paramref name="eye"/> is the
     /// eye the caller's vp was built from: a mirrored subframe measuring from the wrong camera is the bug.</summary>
     internal static void Planes(in Matrix4x4 m, Span<CullPlane> p, Vector3 eye)
-    {
-        // clip.c = sum_r v[r] * m.row[r].c, so a plane is built from column 3 and column c of every row.
-        Vector4 r0 = new(m.M11, m.M12, m.M13, m.M14), r1 = new(m.M21, m.M22, m.M23, m.M24),
-                r2 = new(m.M31, m.M32, m.M33, m.M34), r3 = new(m.M41, m.M42, m.M43, m.M44);
-        for (int i = 0; i < 6; i++)
-        {
-            int c = i >> 1;
-            float s = (i & 1) == 0 ? 1f : -1f;
-            float x = r0.W + s * Col(r0, c);
-            float y = r1.W + s * Col(r1, c);
-            float z = r2.W + s * Col(r2, c);
-            float w = r3.W + s * Col(r3, c);
-            float len = MathF.Sqrt(x * x + y * y + z * z);
-            if (len > 0f) { x /= len; y /= len; z /= len; w /= len; }
-            p[i] = new CullPlane(new Vector3(x, y, z), w);
-        }
-    }
-
-    private static float Col(Vector4 row, int c) => c == 0 ? row.X : c == 1 ? row.Y : row.Z;
+        => RustHost.P19TailsCullExtractPlanes(in m, MemoryMarshal.Cast<CullPlane, float>(p));
 
     /// <summary>Headless check of the two pieces that are arithmetic rather than GL: the plane extraction
     /// and the compacted list itself, against the CPU-staged one the <c>BaseVertex</c> path would submit.
@@ -307,22 +276,22 @@ internal static unsafe class CullPass
 
     /// <summary>One draw's source record, written where the batch walk already writes the same draw's
     /// count/offset/base. The one place the layout <see cref="CullCs"/> reads back is spelled out.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal static void Pack(ref CullSrcRec r, int idxCount, nint byteOff, int baseVertex, int slot,
                              int batch, int batchStart,
                              int idxCount1 = 0, nint byteOff1 = 0, int idxCount2 = 0, nint byteOff2 = 0)
     {
         r.IndexCount = (uint)idxCount;
-        // The indirect command's firstIndex is in ELEMENTS; the staged offset is pre-multiplied to the byte
-        // offset MultiDrawElementsBaseVertex takes. Two-byte indices, so the halving is exact.
-        r.FirstIndex = (uint)((long)byteOff / 2);
+        // The indirect command's firstIndex is in ELEMENTS; two-byte indices, so the halving is exact.
+        r.FirstIndex = (uint)((long)byteOff >> 1);
         r.BaseVertex = (uint)baseVertex;
         r.Slot = (uint)slot;
         r.Batch = (uint)batch;
         r.OutBase = (uint)batchStart;
         r.IndexCount1 = (uint)idxCount1;
-        r.FirstIndex1 = (uint)((long)byteOff1 / 2);
+        r.FirstIndex1 = (uint)((long)byteOff1 >> 1);
         r.IndexCount2 = (uint)idxCount2;
-        r.FirstIndex2 = (uint)((long)byteOff2 / 2);
+        r.FirstIndex2 = (uint)((long)byteOff2 >> 1);
     }
 
     /// <summary><see cref="CullPassVk.UploadMoved{T}"/> over a busy table, by list and by scan: the mirror comes level,

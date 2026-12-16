@@ -12,25 +12,15 @@ public sealed unsafe partial class RasterReader
     [StructLayout(LayoutKind.Sequential, Pack = 1)]
     internal struct TgaHeader
     {
-        /// <summary>Bytes of image id between the header and the colour map.</summary>
         public byte IdLength;
-        /// <summary>1 when a colour map follows.</summary>
         public byte ColorMapType;
-        /// <summary>The image type: 1/9 colour-mapped, 2/10 true colour, 3/11 greyscale; 9, 10 and 11 are RLE.</summary>
         public byte ImageType;
-        /// <summary>Index of the first colour-map entry.</summary>
         public ushort ColorMapFirst;
-        /// <summary>Entries in the colour map.</summary>
         public ushort ColorMapLength;
-        /// <summary>Bits per colour-map entry.</summary>
         public byte ColorMapBits;
-        /// <summary>Image origin, unused.</summary>
         public ushort XOrigin, YOrigin;
-        /// <summary>Image size in pixels.</summary>
         public ushort Width, Height;
-        /// <summary>Bits per pixel.</summary>
         public byte PixelBits;
-        /// <summary>Descriptor bits, unused.</summary>
         public byte Descriptor;
     }
     /// <summary><c>ReadUnmappedRLETGA</c>'s refusal: more decoded bytes than this and the demand fails.</summary>
@@ -45,17 +35,11 @@ public sealed unsafe partial class RasterReader
     internal struct Tga
     {
         public int W, H, Type;
-        /// <summary>Bytes per pixel out: the header's bits over 8, or the colour-map entry's bytes.</summary>
         public int Px;
-        /// <summary>Where the pixel, index or RLE packet stream starts: after header, id and colour map.</summary>
         public int Offset;
-        /// <summary>A colour-mapped file's map: entry bytes (0 = true-colour), first index, entry count, offset.</summary>
         public int Cmap, CmapFirst, CmapLen, CmapAt;
-        /// <summary>The pixels' byte size; fits an int whenever the verdict is <see cref="Verdict.Pixels"/>.</summary>
         public int Bytes => W * H * Px;
-        /// <summary>A file the engine does not decode faithfully and Alloy does (colour-mapped or type 11).</summary>
         public bool Beyond => Cmap != 0 || Type == 11;
-        /// <summary>RLE packets rather than a verbatim pixel run.</summary>
         public bool Rle => Type == 10 || Type == 11;
     }
 
@@ -77,6 +61,10 @@ public sealed unsafe partial class RasterReader
     private static extern int cxrs_plt_strays(byte* pairs, nuint len, int layers);
     [DllImport("cxrs")]
     private static extern int cxrs_plt_composite(byte* pairs, nuint pairsLen, byte* palette, nuint paletteLen, int* rows, nuint rowsLen, uint* dst, nuint dstLen);
+    [DllImport("cxrs")]
+    private static extern long cxrs_p19_tex_raster_validate_tga_decode(int w, int h, int px, nuint dstLen);
+    [DllImport("cxrs")]
+    private static extern byte cxrs_p19_tex_raster_validate_plt_decode(nuint pairsLen, nuint paletteLen, nuint rowsLen, nuint dstLen);
 
     private static NativeTgaInfo ToNative(in Tga t) => new()
     {
@@ -119,13 +107,13 @@ public sealed unsafe partial class RasterReader
         return (Verdict)v;
     }
 
-    /// <summary>Decode a <see cref="Verdict.Pixels"/> TGA into <paramref name="dst"/> (<see cref="Tga.Bytes"/> long),
-    /// routing in-place uncompressed buffers through a dedicated entry point so Rust never sees aliasing slices.
-    /// Returns false if the native decoder refused the buffer.</summary>
+    /// <summary>Decode a <see cref="Verdict.Pixels"/> TGA into <paramref name="dst"/>, with Verus-verified
+    /// dimension/output bounds checking and aliasing-free in-place routing.</summary>
     internal static bool DecodeTga(ReadOnlySpan<byte> raw, in Tga t, Span<byte> dst)
     {
+        if (cxrs_p19_tex_raster_validate_tga_decode(t.W, t.H, t.Px, (nuint)dst.Length) <= 0) return false;
         NativeTgaInfo nt = ToNative(in t);
-        if (!t.Rle && t.Cmap == 0 && t.Offset <= raw.Length && !dst.IsEmpty
+        if (!t.Rle && t.Cmap == 0 && t.Offset >= 0 && t.Offset <= raw.Length && !dst.IsEmpty
             && Unsafe.AreSame(ref MemoryMarshal.GetReference(raw[t.Offset..]), ref MemoryMarshal.GetReference(dst)))
         {
             fixed (byte* dp = dst) return cxrs_tga_decode_inplace(dp, (nuint)dst.Length, &nt) != 0;
@@ -140,10 +128,11 @@ public sealed unsafe partial class RasterReader
         fixed (byte* p = px) return cxrs_plt_strays(p, (nuint)px.Length, layers);
     }
 
-    /// <summary><c>ImageDecode</c>'s composite into <paramref name="dst"/> (one entry per pixel), for pixels
-    /// <see cref="PltStrays"/> passed.</summary>
+    /// <summary><c>ImageDecode</c>'s composite into <paramref name="dst"/> (one entry per pixel), with
+    /// Verus-verified buffer-span bounds checking.</summary>
     internal static void DecodePlt(ReadOnlySpan<byte> px, ReadOnlySpan<byte> palette, ReadOnlySpan<int> rows, Span<uint> dst)
     {
+        if (cxrs_p19_tex_raster_validate_plt_decode((nuint)px.Length, (nuint)palette.Length, (nuint)rows.Length, (nuint)dst.Length) == 0) return;
         fixed (byte* pp = px, pal = palette)
         fixed (int* rp = rows)
         fixed (uint* dp = dst)
