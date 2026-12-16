@@ -117,6 +117,7 @@ internal sealed unsafe partial class VkBackend
         _raster = null;
         bool openedLabel = _labels;
         if (openedLabel) OpenLabel(list.NameUtf8);
+        RecordPassCrumb(list.NameUtf8, listHead: true);
         BindBindless();
         InvalidateBoundSets();
         FlushUploads();
@@ -200,6 +201,7 @@ internal sealed unsafe partial class VkBackend
         _inPass = _rendering = _inUpRun = false;
         _flipH = 0;
         _raster = null;
+        RecordPassCrumb(list.NameUtf8, listHead: true);
         _passLabelDepth = 0;
         _passLabelActive = false;
         // the timing latch is THIS list's: an async lane left on the last graphics begin's would read a clock
@@ -362,6 +364,7 @@ internal sealed unsafe partial class VkBackend
     {
         ReadOnlySpan<byte> nameZ = r.Span<byte>(h.Bytes);
         if (_labels) OpenLabel(nameZ);
+        RecordPassCrumb(nameZ, listHead: false);
         BeginPassTimestamp(nameZ);
         return true;
     }

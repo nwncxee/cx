@@ -21,23 +21,6 @@ internal sealed unsafe partial class VkBackend
         if (_labels && label.Length > 0) _vki.vkSetDebugUtilsObjectNameEXT(_device, type, handle, label);
     }
 
-    /// <summary><see cref="Op.BeginLabel"/>: the name is NUL-terminated in the arena.</summary>
-    private bool Label(LabelCmd h, ref CommandReader r)
-    {
-        ReadOnlySpan<byte> name = r.Span<byte>(h.Bytes);
-        RecordPassCrumb(name);
-        if (_labels) OpenLabel(name);
-        return true;
-    }
-
-    /// <summary><see cref="Op.EndLabel"/>: an end with nothing of the list's open in this command buffer is the tail
-    /// of a region an earlier submit opened and closed, and is dropped.</summary>
-    private bool Unlabel()
-    {
-        if (_labelDepth > 1) CloseLabel();
-        return true;
-    }
-
     private void OpenLabel(ReadOnlySpan<byte> nameZ)
     {
         fixed (byte* p = nameZ)
