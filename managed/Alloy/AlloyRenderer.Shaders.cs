@@ -19,6 +19,9 @@ public sealed unsafe partial class AlloyRenderer
     /// <summary>The water stage. Its own pair rather than the lit one's, so an author can rewrite the water
     /// surface without forking every lit part in the world.</summary>
     internal const string ShdWaterVs = "cx_water_vs", ShdWaterFs = "cx_water_fs";
+    /// <summary>The dedicated deferred sun compute stage: evaluates sun shadows and direct sun diffuse/SSS/specular
+    /// over visible G-buffer pixels on dry/rain outdoor frames.</summary>
+    internal const string ShdDefSunCs = "cx_defsun_cs";
 
     /// <summary>The per-draw block, reached through <c>uDrawIdx[uDrawBase + gl_DrawID]</c>: everything that
     /// varies per part, so one multidraw covers a group. Records persist by ownership slot; its binding

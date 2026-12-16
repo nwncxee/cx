@@ -32,13 +32,19 @@ internal static unsafe partial class LightmapBake
         Guarded(vk, log, cube0, dyn0, () => HalfMatchesFull(vk, check, log));
     }
 
+    private static bool CanFullScratch(VkBackend vk)
+    {
+        vk.DeviceLocalBytes(out long usage, out long budget, out _, out _);
+        return budget <= 0 || ((budget - usage) >> 20) >= FullScratchHeadroomMib;
+    }
+
     /// <summary>Run one example on a fresh bake state on <paramref name="vk"/> and a freshly armed ladder; put back
     /// the bake's state, its stand-down and the ladder after.</summary>
     private static void Guarded(VkBackend vk, ExtenderLog log, int cube, int dyn, Action body)
     {
         BakeVkState saved = _vkb;
         int page = _bakePage;
-        bool down = _down.Failed;
+        bool down = _down.Failed, savedHold = Hold;
         ExtenderLog? oldLog = _log;
         _vkb = new BakeVkState { Dev = vk };
         _bakePage = -1;
@@ -49,7 +55,7 @@ internal static unsafe partial class LightmapBake
         {
             _bakePage = -1;
             VkFreeScratch();
-            _vkb = saved; _bakePage = page; _log = oldLog;
+            _vkb = saved; _bakePage = page; _log = oldLog; Hold = savedHold;
             if (!down) _down.Forget();
             VramLadder.AreaChanged(0, Ladder.Budget, 0);
             VramLadder.Reset(null, cube, dyn);
@@ -128,8 +134,12 @@ internal static unsafe partial class LightmapBake
     /// <summary>E9. Oracle: the scratch made whole first, held across the textures' period, and gone after the next.</summary>
     private static void FreedIdle(VkBackend vk, Checker check)
     {
+        Hold = true;
         long mib = ScratchMib();
-        check.Expect(_vkb.Scratched && mib >= FullScratchMiB, $"E9: the whole scratch took {mib} MiB, not {FullScratchMiB}");
+        if (CanFullScratch(vk))
+            check.Expect(_vkb.Scratched && mib >= FullScratchMiB, $"E9: the whole scratch took {mib} MiB, not {FullScratchMiB}");
+        else
+            check.Expect(_vkb.Scratched && mib > 0 && mib <= HalfScratchMiB, $"E9: tight-VRAM scratch took {mib} MiB, expected <= {HalfScratchMiB}");
         VramRung first = VramLadder.Period(Ladder.Past, Ladder.Budget);
         check.Expect(first == VramRung.Textures && _vkb.Scratched, $"E9: the first period past 90% gave {first} with the scratch held {_vkb.Scratched}");
         VramLadder.Period(Ladder.Past, Ladder.Budget);
@@ -138,10 +148,11 @@ internal static unsafe partial class LightmapBake
 
     // Given use under 80%
     // When the next bake opens a page
-    // Then it takes the full scratch
-    /// <summary>E10. Oracle: the scratch's MiB by hand -- at most 232 past 90%, then the whole 448 once use is under 80%.</summary>
+    // Then it takes the full scratch under hold (when VRAM allows), and half scratch for incremental non-hold bakes
+    /// <summary>E10. Oracle: the scratch's MiB by hand -- at most 232 past 90%, whole 448 under hold on roomy GPUs, and half outside hold.</summary>
     private static void FullUnder(VkBackend vk, Checker check)
     {
+        Hold = true;
         VramLadder.Period(Ladder.Past, Ladder.Budget);
         VramLadder.Period(Ladder.Past, Ladder.Budget);
         long half = ScratchMib();
@@ -149,7 +160,15 @@ internal static unsafe partial class LightmapBake
         VkFreeScratch();
         VramLadder.Period(Ladder.Under, Ladder.Budget);
         long full = ScratchMib();
-        check.Expect(!VramLadder.HalfScratch && full >= FullScratchMiB, $"E10: under 80% the next page's scratch took {full} MiB, not the whole {FullScratchMiB}");
+        if (CanFullScratch(vk))
+            check.Expect(!VramLadder.HalfScratch && full >= FullScratchMiB, $"E10: under 80% during hold the next page's scratch took {full} MiB, not the whole {FullScratchMiB}");
+        else
+            check.Expect(!VramLadder.HalfScratch && full > 0 && full <= HalfScratchMiB, $"E10: tight-VRAM hold scratch took {full} MiB, expected <= {HalfScratchMiB}");
+        Hold = false;
+        VkFreeScratch();
+        long inc = ScratchMib();
+        check.Expect(!VramLadder.HalfScratch && inc > 0 && inc <= HalfScratchMiB && _vkb.Cols == HalfCols && ActiveCubes == VkCubesHalf,
+                     $"E10: non-hold incremental scratch took {inc} MiB / {_vkb.Cols} cols / {ActiveCubes} cubes");
     }
 
     // Given shadows were lowered to fit VRAM
@@ -211,8 +230,8 @@ internal static unsafe partial class LightmapBake
             check.Expect(VramLadder.HalfScratch && mib > 0 && mib <= HalfScratchMiB,
                          $"E13: precondition: past 90% the bake took {mib} MiB of scratch (half {VramLadder.HalfScratch}), not at most {HalfScratchMiB}");
         else
-            check.Expect(!VramLadder.HalfScratch && mib >= FullScratchMiB,
-                         $"E13: precondition: under 80% the bake took {mib} MiB of scratch (half {VramLadder.HalfScratch}), not the whole {FullScratchMiB}");
+            check.Expect(!VramLadder.HalfScratch && mib > 0 && mib <= HalfScratchMiB,
+                         $"E13: precondition: under 80% the non-hold incremental fixture bake took {mib} MiB of scratch (half {VramLadder.HalfScratch}), expected at most {HalfScratchMiB}");
         return pages;
     }
 

@@ -26,6 +26,9 @@ internal static partial class FluidWater
     /// <summary>True when at least one world object currently carries water submersion wetness.</summary>
     internal static bool HasAnyWet => _s.WetCount > 0;
 
+    /// <summary>Monotonic clock bumped whenever a dry object acquires non-zero water submersion wetness.</summary>
+    internal static int WetClock => _s.WetClock;
+
     /// <summary>True when at least one recently-emerged wet object is actively dripping water droplets.</summary>
     internal static bool HasActiveDrips => _s.WetDripCount > 0;
 
@@ -370,8 +373,10 @@ internal static partial class FluidWater
         e.IsCreature = isCreature;
         e.LastSeenFrame = frameSeq;
 
+        uint prevUpper = s.WetUpperByObj[o];
         s.WetSlotByObj[o] = (short)slot;
         s.WetUpperByObj[o] = upperBits;
+        if (prevUpper == 0u && upperBits != 0u) s.WetClock++;
     }
 
     /// <summary>Detect water submersion for live world creatures and dynamic non-tile objects, and step

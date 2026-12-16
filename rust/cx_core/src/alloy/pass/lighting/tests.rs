@@ -144,6 +144,77 @@ fn caster_combined_mode_select_dyn_bakes_and_admit() {
     assert_eq!(caster_local_cube_pages(6, 0, 48), 8);
     assert_eq!(caster_local_cube_pages(17, 8, 48), 32);
 
+    // Face-size and heap-aware LocalCubePages invariants & tiers.
+    for side in [256, 512, 1024] {
+        for limit in 1..=(CASTER_MAX_CUBES as i32) {
+            let mut held = 0;
+            for used in 1..=limit {
+                let pages = caster_local_cube_pages_sized(used, held, limit, side);
+                assert!(pages >= used && pages >= held && pages <= limit);
+                assert_eq!(caster_local_cube_pages_sized(0, pages, limit, side), pages);
+                let tight = caster_local_cube_pages_for_heap(used, held, limit, side, 4096);
+                assert!(tight >= used && tight >= held && tight <= pages);
+                held = pages;
+            }
+        }
+    }
+    assert_eq!(caster_local_cube_pages_sized(1, 0, 48, 1024), 4);
+    assert_eq!(caster_local_cube_pages_sized(5, 4, 48, 1024), 8);
+    assert_eq!(caster_local_cube_pages_sized(1, 0, 48, 512), 8);
+    assert_eq!(caster_local_cube_pages_sized(6, 0, 48, 1024), 8);
+    assert_eq!(caster_local_cube_pages_sized(17, 8, 48, 256), 32);
+    assert_eq!(caster_local_cube_pages_sized(9, 8, 48, 1024), 12);
+    assert_eq!(caster_local_cube_pages_sized(35, 0, 48, 1024), 40);
+    assert_eq!(caster_local_cube_pages_sized(13, 12, 48, 1024), 16);
+    assert_eq!(caster_local_cube_pages_sized(41, 40, 48, 1024), 48);
+    assert_eq!(caster_local_cube_pages_for_heap(9, 0, 48, 1024, 4096), 10);
+    assert_eq!(caster_local_cube_pages_for_heap(9, 0, 48, 1024, 8192), 12);
+
+    // StaticEventPrefix keeps [0..first_fresh) intact and partitions fresh dynamic arrivals to the tail.
+    let mut events = [0, 1, 2, 1, 3];
+    let dyn_set = [1u8, 1, 0, 0];
+    let prefix = caster_static_event_prefix(&mut events, 5, 1, &dyn_set);
+    assert_eq!(prefix, 3);
+    assert_eq!(events[0], 0);
+    assert_eq!(dyn_set[events[1] as usize], 0);
+    assert_eq!(dyn_set[events[2] as usize], 0);
+    assert_eq!(events[3], 1);
+    assert_eq!(events[4], 1);
+    assert_eq!(caster_static_event_prefix(&mut events, 5, 5, &dyn_set), 5);
+
+    // Staging stamp + VkFlush gating & per-slot cube bake frame verification.
+    let prev = CasterStagingStamp {
+        frame: 10,
+        live_gen: 2,
+        epoch: 3,
+        collect: 4,
+        list_ver: 5,
+        draws: 100,
+        live: 80,
+        valid: 1,
+        ..Default::default()
+    };
+    let cur = CasterStagingStamp { frame: 11, ..prev };
+    assert!(caster_staging_stamp_matches_prev(&prev, &cur, 10));
+    assert!(!caster_staging_stamp_matches_prev(&prev, &cur, 9)); // VkFlush did not run on frame 10!
+    assert!(!caster_staging_stamp_matches_prev(&prev, &cur, -1));
+    assert!(caster_reuse_sun_tail(true, false, false, true, false));
+    assert!(!caster_reuse_sun_tail(true, true, false, true, false));
+    assert!(caster_reuse_cube_tail(true, false, false, true, false, false, true, 10, 11));
+    assert!(!caster_reuse_cube_tail(true, false, false, true, false, false, true, 9, 11)); // slot did not bake on frame 10!
+    assert!(!caster_reuse_cube_tail(true, false, false, true, false, true, true, 10, 11));
+
+    // WithinSunTexel & SunMotion continuity.
+    assert!(caster_sun_motion_continuous(false, true, true, false, 10, 11, 2048, 2048, false, false, true));
+    assert!(!caster_sun_motion_continuous(false, true, true, true, 10, 11, 2048, 2048, false, false, true));
+    assert!(!caster_sun_motion_continuous(false, true, true, false, i32::MIN, i32::MIN, 2048, 2048, false, false, true));
+    assert!(caster_within_sun_texel(0.0, 0.0, -1.0, 0.0, 0.0, -1.0, 20.0, 60.0, 2048));
+    assert!(caster_within_sun_texel(0.0, 0.0, -1.0, 1e-5, 0.0, -1.0, 20.0, 60.0, 2048));
+    assert!(!caster_within_sun_texel(0.0, 0.0, -1.0, 1e-2, 0.0, -1.0, 20.0, 60.0, 2048));
+    assert!(!caster_within_sun_texel(f32::NAN, 0.0, -1.0, 0.0, 0.0, -1.0, 20.0, 60.0, 2048));
+    assert!(!caster_within_sun_texel(0.0, 0.0, -1.0, 0.0, 0.0, -1.0, 0.0, 60.0, 2048));
+    assert!(!caster_within_sun_texel(0.0, 0.0, -1.0, 0.0, 0.0, -1.0, 20.0, 60.0, 0));
+
     // Admit overflow safety with NeverMoved / i32::MIN.
     let a = caster_admit_classify(false, false, false, false, false, false, 10, 4, i32::MIN, 0);
     assert_eq!((a.mover, a.dyn_now, a.static_event), (0, 0, 0));

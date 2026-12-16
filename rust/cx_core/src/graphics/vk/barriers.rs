@@ -144,6 +144,59 @@ pub const MAX_BATCH_EPOCH: i64 = 1_152_921_504_606_846_976;
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
 pub const MAX_BUF_SLOTS: usize = 1_048_576;
 
+/// Bit flags returned by `use_buffer_checked` and `use_buffers`.
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const USE_FLAG_ORDERED: u8 = 1;
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const USE_FLAG_HAS_PENDING: u8 = 2;
+
+// ---- SPIR-V constants for writable storage-buffer inspection ----
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const SPV_MAGIC: u32 = 0x0723_0203;
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const SPV_HEADER_WORDS: usize = 5;
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const SPV_OP_TYPE_STRUCT: u32 = 30;
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const SPV_OP_TYPE_POINTER: u32 = 32;
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const SPV_OP_FUNCTION: u32 = 54;
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const SPV_OP_VARIABLE: u32 = 59;
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const SPV_OP_DECORATE: u32 = 71;
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const SPV_OP_MEMBER_DECORATE: u32 = 72;
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const SPV_OP_GROUP_DECORATE: u32 = 75;
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const SPV_OP_GROUP_MEMBER_DECORATE: u32 = 76;
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const SPV_DEC_BUFFER_BLOCK: u32 = 3;
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const SPV_DEC_NON_WRITABLE: u32 = 24;
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const SPV_DEC_BINDING: u32 = 33;
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const SPV_DEC_DESCRIPTOR_SET: u32 = 34;
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const SPV_STORAGE_UNIFORM: u32 = 2;
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const SPV_STORAGE_BUFFER: u32 = 12;
+
+#[derive(Clone, Copy, Debug)]
+struct SpvKv {
+    key: u32,
+    val: u32,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct SpvVar {
+    ptr_ty: u32,
+    id: u32,
+    storage: u32,
+}
+
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ImageBarrierRec {
@@ -228,6 +281,35 @@ verus! {
 
     #[verifier::external_type_specification]
     pub struct ExBarrierBatch(BarrierBatch);
+
+    #[verifier::external_type_specification]
+    pub struct ExSpvKv(SpvKv);
+
+    #[verifier::external_type_specification]
+    pub struct ExSpvVar(SpvVar);
+
+    pub open spec fn barrier_batch_has_pending(b: &BarrierBatch) -> bool {
+        b.img_bars.len() > 0 || b.mem_dst != STAGE_NONE
+    }
+
+    proof fn lemma_use_flags(ordered: bool, pending: bool)
+        ensures
+            ({
+                let o: u8 = if ordered { USE_FLAG_ORDERED } else { 0u8 };
+                let p: u8 = if pending { USE_FLAG_HAS_PENDING } else { 0u8 };
+                let f: u8 = o | p;
+                ((f & USE_FLAG_ORDERED) != 0u8 <==> ordered)
+                    && ((f & USE_FLAG_HAS_PENDING) != 0u8 <==> pending)
+            }),
+    {
+        let o: u8 = if ordered { USE_FLAG_ORDERED } else { 0u8 };
+        let p: u8 = if pending { USE_FLAG_HAS_PENDING } else { 0u8 };
+        let f: u8 = o | p;
+        assert(
+            (o == 0u8 || o == 1u8) && (p == 0u8 || p == 2u8) && f == (o | p)
+                ==> (((f & 1u8) != 0u8) == (o == 1u8) && ((f & 2u8) != 0u8) == (p == 2u8))
+        ) by (bit_vector);
+    }
 
     /// A `(stages, access)` pair is legal on a compute-only async queue:
     /// - only async stages (`COMPUTE_SHADER | ALL_TRANSFER | ALL_COMMANDS`) may be named
@@ -441,6 +523,7 @@ impl BarrierBatch {
         ensures
             barrier_batch_wf(final(self)),
             slot < final(self).buf_epoch.len(),
+            old(self).buf_epoch.len() <= final(self).buf_epoch.len(),
             final(self).epoch == old(self).epoch,
             final(self).batch == old(self).batch,
             final(self).epoch_stages == old(self).epoch_stages,
@@ -660,6 +743,7 @@ impl BarrierBatch {
         ensures
             barrier_batch_wf(final(self)),
             slot < final(self).buf_epoch.len(),
+            old(self).buf_epoch.len() <= final(self).buf_epoch.len(),
             final(self).epoch == old(self).epoch,
             final(self).batch == old(self).batch,
             final(self).mem_src == old(self).mem_src,
@@ -699,6 +783,7 @@ impl BarrierBatch {
             old(self).epoch < MAX_BATCH_EPOCH,
         ensures
             barrier_batch_wf(final(self)),
+            old(self).buf_epoch.len() <= final(self).buf_epoch.len(),
             old(self).epoch_stages == STAGE_NONE ==> (
                 final(self).epoch == old(self).epoch
                     && final(self).mem_dst == old(self).mem_dst
@@ -733,6 +818,7 @@ impl BarrierBatch {
             verus_builtin_macros::verus_proof_expr!({
                 verus_builtin::invariant([
                     barrier_batch_wf(self),
+                    old(self).buf_epoch.len() <= self.buf_epoch.len(),
                     n == self.batch_uses.len(),
                     i <= n,
                     self.epoch == old(self).epoch + 1,
@@ -747,6 +833,78 @@ impl BarrierBatch {
             self.stamp_buf(u.slot, u.stages, u.writes);
             i += 1;
         }
+    }
+
+    #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
+        ensures
+            r == barrier_batch_has_pending(self),
+    ))]
+    pub fn has_pending(&self) -> bool {
+        !self.img_bars.is_empty() || self.mem_dst != STAGE_NONE
+    }
+
+    /// Note a buffer used by `stages` with `access`; outside a render pass, a hazard on a
+    /// buffer already touched in this epoch triggers `order()` before stamping.
+    /// Returns bitmask `USE_FLAG_ORDERED | USE_FLAG_HAS_PENDING`.
+    #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
+        requires
+            barrier_batch_wf(old(self)),
+            slot < MAX_BUF_SLOTS,
+            old(self).epoch < MAX_BATCH_EPOCH,
+        ensures
+            barrier_batch_wf(final(self)),
+            slot < final(self).buf_epoch.len(),
+            old(self).buf_epoch.len() <= final(self).buf_epoch.len(),
+            final(self).buf_epoch[slot as int] == final(self).epoch,
+            (access & WRITE_ACCESS) != 0u64 ==> final(self).buf_written[slot as int],
+            final(self).epoch == old(self).epoch || final(self).epoch == old(self).epoch + 1,
+            (r & USE_FLAG_ORDERED) != 0u8 <==> final(self).epoch == old(self).epoch + 1,
+            (r & USE_FLAG_HAS_PENDING) != 0u8 <==> barrier_batch_has_pending(final(self)),
+            (!rendering
+                && slot < old(self).buf_epoch.len()
+                && old(self).buf_epoch[slot as int] == old(self).epoch
+                && ((access & WRITE_ACCESS) != 0u64 || old(self).buf_written[slot as int])
+                && old(self).epoch_stages != STAGE_NONE) ==> final(self).epoch == old(self).epoch + 1,
+    ))]
+    pub fn use_buffer_checked(&mut self, slot: usize, stages: u64, access: u64, rendering: bool) -> u8 {
+        let writes = access & WRITE_ACCESS;
+        #[cfg(verus_keep_ghost)]
+        proof! {
+            lemma_write_mask_subset(access);
+        }
+        if rendering {
+            self.stamp_buf(slot, stages, writes);
+            let pending = self.has_pending();
+            #[cfg(verus_keep_ghost)]
+            proof! {
+                lemma_use_flags(false, pending);
+            }
+            let f_ord: u8 = 0u8;
+            let f_pend: u8 = if pending { USE_FLAG_HAS_PENDING } else { 0u8 };
+            return f_ord | f_pend;
+        }
+        let ep_before = self.epoch;
+        if slot < self.buf_epoch.len()
+            && self.buf_epoch[slot] == self.epoch
+            && (writes != 0 || self.buf_written[slot])
+        {
+            self.order();
+        }
+        let ordered = self.epoch != ep_before;
+        self.stamp_buf(slot, stages, writes);
+        self.batch_uses.push(BufUseRec {
+            slot,
+            stages,
+            writes,
+        });
+        let pending = self.has_pending();
+        #[cfg(verus_keep_ghost)]
+        proof! {
+            lemma_use_flags(ordered, pending);
+        }
+        let f_ord = if ordered { USE_FLAG_ORDERED } else { 0u8 };
+        let f_pend = if pending { USE_FLAG_HAS_PENDING } else { 0u8 };
+        f_ord | f_pend
     }
 
     /// Note a buffer used by `stages` with `access`; outside a render pass, a hazard on a
@@ -768,27 +926,69 @@ impl BarrierBatch {
                 && old(self).epoch_stages != STAGE_NONE) ==> final(self).epoch == old(self).epoch + 1,
     ))]
     pub fn use_buffer(&mut self, slot: usize, stages: u64, access: u64, rendering: bool) {
-        let writes = access & WRITE_ACCESS;
+        let _ = self.use_buffer_checked(slot, stages, access, rendering);
+    }
+
+    /// Batched version of `use_buffer_checked` over parallel slices `slots`, `stages`, and `accesses`.
+    /// Returns `USE_FLAG_ORDERED` if any element advanced `epoch`, ORed with `USE_FLAG_HAS_PENDING`
+    /// if any image or memory barrier is pending after the batch.
+    #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
+        requires
+            barrier_batch_wf(old(self)),
+            slots.len() == stages.len(),
+            slots.len() == accesses.len(),
+            old(self).epoch + (slots.len() as int) <= MAX_BATCH_EPOCH,
+            forall|i: int| 0 <= i < slots.len() as int ==> (slots[i] as usize) < MAX_BUF_SLOTS,
+        ensures
+            barrier_batch_wf(final(self)),
+            old(self).epoch <= final(self).epoch,
+            final(self).epoch <= old(self).epoch + (slots.len() as int),
+            (r & USE_FLAG_ORDERED) != 0u8 <==> final(self).epoch > old(self).epoch,
+            (r & USE_FLAG_HAS_PENDING) != 0u8 <==> barrier_batch_has_pending(final(self)),
+            forall|i: int| 0 <= i < slots.len() as int ==> (slots[i] as usize) < final(self).buf_epoch.len(),
+    ))]
+    pub fn use_buffers(
+        &mut self,
+        slots: &[u32],
+        stages: &[u64],
+        accesses: &[u64],
+        rendering: bool,
+    ) -> u8 {
+        let n = slots.len();
+        let mut any_ordered = false;
+        let mut i: usize = 0;
+        while i < n {
+            #[cfg(verus_keep_ghost)]
+            verus_builtin_macros::verus_proof_expr!({
+                verus_builtin::invariant([
+                    barrier_batch_wf(self),
+                    n == slots.len(),
+                    n == stages.len(),
+                    n == accesses.len(),
+                    i <= n,
+                    old(self).epoch <= self.epoch,
+                    self.epoch <= old(self).epoch + (i as int),
+                    old(self).epoch + (n as int) <= MAX_BATCH_EPOCH,
+                    any_ordered <==> self.epoch > old(self).epoch,
+                    forall|k: int| 0 <= k < n as int ==> (slots[k] as usize) < MAX_BUF_SLOTS,
+                    forall|k: int| 0 <= k < i as int ==> (slots[k] as usize) < self.buf_epoch.len(),
+                ]);
+                verus_builtin::decreases(n - i);
+            });
+            let f = self.use_buffer_checked(slots[i] as usize, stages[i], accesses[i], rendering);
+            if (f & USE_FLAG_ORDERED) != 0 {
+                any_ordered = true;
+            }
+            i += 1;
+        }
+        let pending = self.has_pending();
         #[cfg(verus_keep_ghost)]
         proof! {
-            lemma_write_mask_subset(access);
+            lemma_use_flags(any_ordered, pending);
         }
-        if rendering {
-            self.stamp_buf(slot, stages, writes);
-            return;
-        }
-        if slot < self.buf_epoch.len()
-            && self.buf_epoch[slot] == self.epoch
-            && (writes != 0 || self.buf_written[slot])
-        {
-            self.order();
-        }
-        self.stamp_buf(slot, stages, writes);
-        self.batch_uses.push(BufUseRec {
-            slot,
-            stages,
-            writes,
-        });
+        let f_ord = if any_ordered { USE_FLAG_ORDERED } else { 0u8 };
+        let f_pend = if pending { USE_FLAG_HAS_PENDING } else { 0u8 };
+        f_ord | f_pend
     }
 
     /// Queue host visibility of prior transfer writes.
@@ -919,6 +1119,234 @@ impl BarrierBatch {
     }
 }
 
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
+    ensures
+        true,
+))]
+fn spv_find_kv(list: &Vec<SpvKv>, key: u32) -> Option<u32> {
+    let mut i = list.len();
+    while i > 0 {
+        #[cfg(verus_keep_ghost)]
+        verus_builtin_macros::verus_proof_expr!({
+            verus_builtin::invariant([i <= list.len()]);
+            verus_builtin::decreases(i);
+        });
+        i -= 1;
+        if list[i].key == key {
+            return Some(list[i].val);
+        }
+    }
+    None
+}
+
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
+    ensures
+        true,
+))]
+fn spv_has_u32(list: &Vec<u32>, target: u32) -> bool {
+    let mut i = list.len();
+    while i > 0 {
+        #[cfg(verus_keep_ghost)]
+        verus_builtin_macros::verus_proof_expr!({
+            verus_builtin::invariant([i <= list.len()]);
+            verus_builtin::decreases(i);
+        });
+        i -= 1;
+        if list[i] == target {
+            return true;
+        }
+    }
+    false
+}
+
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
+    ensures
+        true,
+))]
+fn spv_has_pair(list: &Vec<SpvKv>, key: u32, val: u32) -> bool {
+    let mut i = list.len();
+    while i > 0 {
+        #[cfg(verus_keep_ghost)]
+        verus_builtin_macros::verus_proof_expr!({
+            verus_builtin::invariant([i <= list.len()]);
+            verus_builtin::decreases(i);
+        });
+        i -= 1;
+        if list[i].key == key && list[i].val == val {
+            return true;
+        }
+    }
+    false
+}
+
+/// Inspect a SPIR-V module word stream and return a 32-bit mask of set-0 storage buffer
+/// slots (`binding - storage_base`, for slots `0..32`) that the shader may write to.
+///
+/// A slot is marked read-only (bit 0) only when every storage-buffer variable bound to it
+/// is proven `NonWritable` (either via `OpDecorate %var NonWritable` or `OpMemberDecorate`
+/// `NonWritable` on every member of a non-empty `OpTypeStruct`). Any malformed stream,
+/// unsupported decoration group, missing binding, or non-struct storage pointer fails safe
+/// by returning `u32::MAX` (all slots writable).
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
+    ensures
+        (words.len() < SPV_HEADER_WORDS || words[0] != SPV_MAGIC) ==> r == u32::MAX,
+))]
+pub fn spirv_writable_storage_mask(words: &[u32], storage_base: u32) -> u32 {
+    let len = words.len();
+    if len < SPV_HEADER_WORDS || words[0] != SPV_MAGIC {
+        return u32::MAX;
+    }
+
+    let mut bindings: Vec<SpvKv> = Vec::new();
+    let mut sets: Vec<SpvKv> = Vec::new();
+    let mut var_non_writable: Vec<u32> = Vec::new();
+    let mut buffer_blocks: Vec<u32> = Vec::new();
+    let mut member_non_writable: Vec<SpvKv> = Vec::new();
+    let mut structs: Vec<SpvKv> = Vec::new();
+    let mut pointers: Vec<SpvKv> = Vec::new();
+    let mut vars: Vec<SpvVar> = Vec::new();
+
+    let mut i: usize = SPV_HEADER_WORDS;
+    while i < len {
+        #[cfg(verus_keep_ghost)]
+        verus_builtin_macros::verus_proof_expr!({
+            verus_builtin::invariant([
+                len == words.len(),
+                SPV_HEADER_WORDS <= i,
+                i <= len,
+            ]);
+            verus_builtin::decreases(len - i);
+        });
+        let head = words[i];
+        let wc = (head >> 16) as usize;
+        let op = head & 0xFFFF;
+        if wc == 0 || wc > len - i {
+            return u32::MAX;
+        }
+        if op == SPV_OP_FUNCTION {
+            break;
+        }
+        if op == SPV_OP_GROUP_DECORATE || op == SPV_OP_GROUP_MEMBER_DECORATE {
+            return u32::MAX;
+        }
+        if op == SPV_OP_DECORATE {
+            if wc >= 3 {
+                let target = words[i + 1];
+                let dec = words[i + 2];
+                if dec == SPV_DEC_NON_WRITABLE {
+                    var_non_writable.push(target);
+                } else if dec == SPV_DEC_BUFFER_BLOCK {
+                    buffer_blocks.push(target);
+                } else if dec == SPV_DEC_BINDING && wc >= 4 {
+                    bindings.push(SpvKv { key: target, val: words[i + 3] });
+                } else if dec == SPV_DEC_DESCRIPTOR_SET && wc >= 4 {
+                    sets.push(SpvKv { key: target, val: words[i + 3] });
+                }
+            }
+        } else if op == SPV_OP_MEMBER_DECORATE {
+            if wc >= 4 && words[i + 3] == SPV_DEC_NON_WRITABLE {
+                member_non_writable.push(SpvKv {
+                    key: words[i + 1],
+                    val: words[i + 2],
+                });
+            }
+        } else if op == SPV_OP_TYPE_STRUCT {
+            if wc >= 2 {
+                let mc = (wc - 2) as u32;
+                structs.push(SpvKv {
+                    key: words[i + 1],
+                    val: mc,
+                });
+            }
+        } else if op == SPV_OP_TYPE_POINTER {
+            if wc >= 4 {
+                pointers.push(SpvKv {
+                    key: words[i + 1],
+                    val: words[i + 3],
+                });
+            }
+        } else if op == SPV_OP_VARIABLE {
+            if wc >= 4 {
+                vars.push(SpvVar {
+                    ptr_ty: words[i + 1],
+                    id: words[i + 2],
+                    storage: words[i + 3],
+                });
+            }
+        }
+        i += wc;
+    }
+
+    let mut mask: u32 = 0;
+    let vn = vars.len();
+    let mut v: usize = 0;
+    while v < vn {
+        #[cfg(verus_keep_ghost)]
+        verus_builtin_macros::verus_proof_expr!({
+            verus_builtin::invariant([
+                vn == vars.len(),
+                v <= vn,
+            ]);
+            verus_builtin::decreases(vn - v);
+        });
+        let vr = vars[v];
+        let mut is_ssbo = vr.storage == SPV_STORAGE_BUFFER;
+        if !is_ssbo && vr.storage == SPV_STORAGE_UNIFORM {
+            if let Some(pointee) = spv_find_kv(&pointers, vr.ptr_ty) {
+                if spv_has_u32(&buffer_blocks, pointee) {
+                    is_ssbo = true;
+                }
+            }
+        }
+        if is_ssbo {
+            let set = match spv_find_kv(&sets, vr.id) {
+                Some(s) => s,
+                None => 0u32,
+            };
+            if set == 0 {
+                let binding = match spv_find_kv(&bindings, vr.id) {
+                    Some(b) => b,
+                    None => return u32::MAX,
+                };
+                if binding >= storage_base {
+                    let slot = binding - storage_base;
+                    if slot < 32 {
+                        let mut readonly = spv_has_u32(&var_non_writable, vr.id);
+                        if !readonly {
+                            if let Some(pointee) = spv_find_kv(&pointers, vr.ptr_ty) {
+                                if let Some(mc) = spv_find_kv(&structs, pointee) {
+                                    if mc > 0 {
+                                        let mut all_nw = true;
+                                        let mut m: u32 = 0;
+                                        while m < mc {
+                                            #[cfg(verus_keep_ghost)]
+                                            verus_builtin_macros::verus_proof_expr!({
+                                                verus_builtin::invariant([m <= mc]);
+                                                verus_builtin::decreases(mc - m);
+                                            });
+                                            if !spv_has_pair(&member_non_writable, pointee, m) {
+                                                all_nw = false;
+                                                break;
+                                            }
+                                            m += 1;
+                                        }
+                                        readonly = all_nw;
+                                    }
+                                }
+                            }
+                        }
+                        if !readonly {
+                            mask |= 1u32 << slot;
+                        }
+                    }
+                }
+            }
+        }
+        v += 1;
+    }
+    mask
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -974,5 +1402,168 @@ mod tests {
         b.drop_batch();
         assert_eq!(b.img_bars.len(), 0);
         assert_eq!(b.batch, 1);
+    }
+
+    #[test]
+    fn readonly_ssbo_skips_rar_barriers_while_writable_orders() {
+        let mut b = BarrierBatch::new(0);
+        b.reset_buf(1);
+        b.reset_buf(2);
+
+        // Read-after-read on read-only SSBO must NOT trigger order() or pending barriers.
+        let f0 = b.use_buffer_checked(1, STAGE_VERTEX_SHADER | STAGE_FRAGMENT_SHADER, ACCESS_SHADER_STORAGE_READ, false);
+        assert_eq!(f0, 0);
+        assert_eq!(b.epoch, 0);
+        assert_eq!(b.mem_dst, STAGE_NONE);
+
+        let f1 = b.use_buffer_checked(1, STAGE_COMPUTE_SHADER, ACCESS_SHADER_STORAGE_READ, false);
+        assert_eq!(f1, 0);
+        assert_eq!(b.epoch, 0);
+        assert_eq!(b.mem_dst, STAGE_NONE);
+
+        // Write-after-read on slot 1 MUST trigger order() and set both flags.
+        let f2 = b.use_buffer_checked(1, STAGE_COMPUTE_SHADER, STORAGE_ACCESS, false);
+        assert_eq!(f2, USE_FLAG_ORDERED | USE_FLAG_HAS_PENDING);
+        assert_eq!(b.epoch, 1);
+        assert_ne!(b.mem_dst, STAGE_NONE);
+
+        b.drop_batch();
+
+        // Read-after-write on slot 1 MUST trigger order() and emit a barrier.
+        let f3 = b.use_buffer_checked(1, STAGE_VERTEX_SHADER, ACCESS_SHADER_STORAGE_READ, false);
+        assert_eq!(f3, USE_FLAG_ORDERED | USE_FLAG_HAS_PENDING);
+        assert_eq!(b.epoch, 2);
+        b.drop_batch();
+
+        // Subsequent read-after-read in the new epoch must NOT order again.
+        let f4 = b.use_buffer_checked(1, STAGE_FRAGMENT_SHADER, ACCESS_SHADER_STORAGE_READ, false);
+        assert_eq!(f4, 0);
+        assert_eq!(b.epoch, 2);
+    }
+
+    #[test]
+    fn use_buffers_matches_sequential_use_buffer() {
+        let slots = [4u32, 5, 6, 4, 7];
+        let stages = [
+            STAGE_VERTEX_SHADER,
+            STAGE_FRAGMENT_SHADER,
+            STAGE_COMPUTE_SHADER,
+            STAGE_COMPUTE_SHADER,
+            STAGE_ALL_TRANSFER,
+        ];
+        let accesses = [
+            ACCESS_SHADER_STORAGE_READ,
+            ACCESS_UNIFORM_READ,
+            STORAGE_ACCESS,
+            ACCESS_SHADER_STORAGE_READ,
+            ACCESS_TRANSFER_WRITE,
+        ];
+
+        let mut seq = BarrierBatch::new(0);
+        let mut bat = BarrierBatch::new(0);
+        for &s in &slots {
+            seq.reset_buf(s as usize);
+            bat.reset_buf(s as usize);
+        }
+        for i in 0..slots.len() {
+            seq.use_buffer(slots[i] as usize, stages[i], accesses[i], false);
+        }
+        let flags = bat.use_buffers(&slots, &stages, &accesses, false);
+        // No write-read hazard on slot 4 (both reads), slot 6 written once, slot 7 written once -> no order!
+        assert_eq!(flags, 0);
+        assert_eq!(bat.epoch, seq.epoch);
+        assert_eq!(bat.mem_src, seq.mem_src);
+        assert_eq!(bat.mem_dst, seq.mem_dst);
+        assert_eq!(bat.buf_epoch, seq.buf_epoch);
+        assert_eq!(bat.buf_written, seq.buf_written);
+
+        // Now batch a read of slot 6 (written above!) alongside a read of slot 4 -> triggers order!
+        let slots2 = [4u32, 6u32];
+        let stages2 = [STAGE_VERTEX_SHADER, STAGE_VERTEX_SHADER];
+        let accesses2 = [ACCESS_SHADER_STORAGE_READ, ACCESS_SHADER_STORAGE_READ];
+        for i in 0..slots2.len() {
+            seq.use_buffer(slots2[i] as usize, stages2[i], accesses2[i], false);
+        }
+        let flags2 = bat.use_buffers(&slots2, &stages2, &accesses2, false);
+        assert_eq!(flags2, USE_FLAG_ORDERED | USE_FLAG_HAS_PENDING);
+        assert_eq!(bat.epoch, seq.epoch);
+        assert_eq!(bat.mem_src, seq.mem_src);
+        assert_eq!(bat.mem_src_access, seq.mem_src_access);
+        assert_eq!(bat.mem_dst, seq.mem_dst);
+        assert_eq!(bat.mem_dst_access, seq.mem_dst_access);
+        assert_eq!(bat.buf_epoch, seq.buf_epoch);
+        assert_eq!(bat.buf_written, seq.buf_written);
+    }
+
+    #[test]
+    fn spirv_writable_storage_mask_detects_readonly_and_writable() {
+        fn inst(op: u32, args: &[u32]) -> Vec<u32> {
+            let mut v = Vec::with_capacity(1 + args.len());
+            v.push((((1 + args.len()) as u32) << 16) | op);
+            v.extend_from_slice(args);
+            v
+        }
+
+        // Malformed / short stream fails safe to u32::MAX.
+        assert_eq!(spirv_writable_storage_mask(&[], 64), u32::MAX);
+        assert_eq!(spirv_writable_storage_mask(&[0, 0, 0, 0, 0], 64), u32::MAX);
+
+        // Build a synthetic SPIR-V module with:
+        // - slot 0 (binding 64): readonly 2-member struct (OpMemberDecorate NonWritable on 0 and 1)
+        // - slot 1 (binding 65): writable 1-member struct (no NonWritable)
+        // - slot 2 (binding 66): partial NonWritable (member 0 NonWritable, member 1 missing) -> writable!
+        // - slot 3 (binding 67): OpDecorate NonWritable directly on var -> readonly!
+        // - binding 48: UBO (StorageClass Uniform, no BufferBlock) -> ignored!
+        // - set 1 binding 68: non-zero descriptor set -> ignored!
+        let mut w = vec![SPV_MAGIC, 0x0001_0600, 0, 100, 0];
+        // Decorations
+        w.extend(inst(SPV_OP_MEMBER_DECORATE, &[10, 0, SPV_DEC_NON_WRITABLE]));
+        w.extend(inst(SPV_OP_MEMBER_DECORATE, &[10, 1, SPV_DEC_NON_WRITABLE]));
+        w.extend(inst(SPV_OP_DECORATE, &[12, SPV_DEC_DESCRIPTOR_SET, 0]));
+        w.extend(inst(SPV_OP_DECORATE, &[12, SPV_DEC_BINDING, 64]));
+
+        w.extend(inst(SPV_OP_DECORATE, &[22, SPV_DEC_DESCRIPTOR_SET, 0]));
+        w.extend(inst(SPV_OP_DECORATE, &[22, SPV_DEC_BINDING, 65]));
+
+        w.extend(inst(SPV_OP_MEMBER_DECORATE, &[30, 0, SPV_DEC_NON_WRITABLE]));
+        w.extend(inst(SPV_OP_DECORATE, &[32, SPV_DEC_BINDING, 66]));
+
+        w.extend(inst(SPV_OP_DECORATE, &[42, SPV_DEC_NON_WRITABLE]));
+        w.extend(inst(SPV_OP_DECORATE, &[42, SPV_DEC_BINDING, 67]));
+
+        w.extend(inst(SPV_OP_DECORATE, &[52, SPV_DEC_BINDING, 48]));
+
+        w.extend(inst(SPV_OP_DECORATE, &[62, SPV_DEC_DESCRIPTOR_SET, 1]));
+        w.extend(inst(SPV_OP_DECORATE, &[62, SPV_DEC_BINDING, 68]));
+
+        // Types & vars
+        w.extend(inst(SPV_OP_TYPE_STRUCT, &[10, 1, 2]));
+        w.extend(inst(SPV_OP_TYPE_POINTER, &[11, SPV_STORAGE_BUFFER, 10]));
+        w.extend(inst(SPV_OP_VARIABLE, &[11, 12, SPV_STORAGE_BUFFER]));
+
+        w.extend(inst(SPV_OP_TYPE_STRUCT, &[20, 1]));
+        w.extend(inst(SPV_OP_TYPE_POINTER, &[21, SPV_STORAGE_BUFFER, 20]));
+        w.extend(inst(SPV_OP_VARIABLE, &[21, 22, SPV_STORAGE_BUFFER]));
+
+        w.extend(inst(SPV_OP_TYPE_STRUCT, &[30, 1, 2]));
+        w.extend(inst(SPV_OP_TYPE_POINTER, &[31, SPV_STORAGE_BUFFER, 30]));
+        w.extend(inst(SPV_OP_VARIABLE, &[31, 32, SPV_STORAGE_BUFFER]));
+
+        w.extend(inst(SPV_OP_TYPE_STRUCT, &[40, 1]));
+        w.extend(inst(SPV_OP_TYPE_POINTER, &[41, SPV_STORAGE_BUFFER, 40]));
+        w.extend(inst(SPV_OP_VARIABLE, &[41, 42, SPV_STORAGE_BUFFER]));
+
+        w.extend(inst(SPV_OP_TYPE_STRUCT, &[50, 1]));
+        w.extend(inst(SPV_OP_TYPE_POINTER, &[51, SPV_STORAGE_UNIFORM, 50]));
+        w.extend(inst(SPV_OP_VARIABLE, &[51, 52, SPV_STORAGE_UNIFORM]));
+
+        w.extend(inst(SPV_OP_TYPE_STRUCT, &[60, 1]));
+        w.extend(inst(SPV_OP_TYPE_POINTER, &[61, SPV_STORAGE_BUFFER, 60]));
+        w.extend(inst(SPV_OP_VARIABLE, &[61, 62, SPV_STORAGE_BUFFER]));
+
+        w.extend(inst(SPV_OP_FUNCTION, &[1, 90, 0, 2]));
+
+        // Expect bits 1 and 2 set (0b0110 = 6); slots 0 and 3 readonly, UBO and set-1 ignored.
+        assert_eq!(spirv_writable_storage_mask(&w, 64), (1u32 << 1) | (1u32 << 2));
     }
 }

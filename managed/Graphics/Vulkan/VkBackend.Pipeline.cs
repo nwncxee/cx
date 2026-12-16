@@ -163,7 +163,8 @@ internal sealed unsafe partial class VkBackend
         if (OnThread("CreateCompute") && _warmCompute.TryRemove(ComputeWarmKey(spirv), out VkPipeline pre))
         {
             Name(VkObjectType.Pipeline, pre.Handle, label);
-            return new PipelineId(_pipelines.Add(new VkPipe(new PipeObj(pre, null), true, default, default)));
+            uint writeMask = VkSpirv.WritableStorageMask(spirv, VulkanToolchain.StorageBase);
+            return new PipelineId(_pipelines.Add(new VkPipe(new PipeObj(pre, null), true, default, default, WritableStorageMask: writeMask)));
         }
         ShaderId cs = CreateShader(ShaderStage.Compute, spirv, label);
         if (cs.IsNull) return default;
@@ -274,11 +275,12 @@ internal sealed unsafe partial class VkBackend
             Specialize(&spec);
             var ci = new VkComputePipelineCreateInfo { stage = Stage(cs, &spec.Info), layout = _pipeLayout };
             _pipeCacheDirty = true;
-            if (_vkd.vkCreateComputePipelines(_pipeCache, 1, &ci, &pipe) != VkResult.Success)
+            VkPipelineCache useCache = PipeCacheSaveInFlight ? VkPipelineCache.Null : _pipeCache;
+            if (_vkd.vkCreateComputePipelines(useCache, 1, &ci, &pipe) != VkResult.Success)
                 return Refused<PipelineId>($"{what}: vkCreateComputePipelines refused");
             Tallied(since, false, what);
             Name(VkObjectType.Pipeline, pipe.Handle, what);
-            return new PipelineId(_pipelines.Add(new VkPipe(new PipeObj(pipe, null), true, default, default)));
+            return new PipelineId(_pipelines.Add(new VkPipe(new PipeObj(pipe, null), true, default, default, WritableStorageMask: cs.WritableStorageMask)));
         }
         bool mesh = !d.Ms.IsNull;
         if (mesh && !_mesh) return Refused<PipelineId>($"{what}: a mesh pipeline on a device without mesh shaders ({_meshWhy})");
@@ -527,7 +529,7 @@ internal sealed unsafe partial class VkBackend
         if ((own & (Part.Fragment | Part.Output)) == 0) gci.pMultisampleState = null;
         if ((own & Part.Output) == 0) gci.pColorBlendState = null;
         VkPipeline pipe;
-        VkPipelineCache useCache = onWorker ? cache : _pipeCache;
+        VkPipelineCache useCache = onWorker ? cache : (PipeCacheSaveInFlight ? VkPipelineCache.Null : _pipeCache);
         if (_vkd.vkCreateGraphicsPipelines(useCache, 1, &gci, &pipe) == VkResult.Success) return pipe;
         string why = $"{what}: vkCreateGraphicsPipelines refused ({(libs == null ? parts.ToString() : parts == Part.Whole ? "the optimised link" : "the link")})";
         if (onWorker || (libs != null && parts == Part.Whole)) { error = why; return default; }

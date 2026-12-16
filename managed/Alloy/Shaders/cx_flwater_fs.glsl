@@ -250,9 +250,10 @@ vec2 CxFlFoamWarp(vec2 p, vec2 drift, float t)
     return vec2(wx, wy) * 0.56;
 }
 
-/// Sample smooth obstacle wall proximity, wet-only basin fetch openness [0..1], and outward wall normal in one 4-tap fetch:
-/// dry texels (a < -0.5) count as wall proximity 1.0 and are excluded from the openness average.
-float CxFlObsSample(vec2 worldXY, out float openness, out vec2 wallN)
+/// Sample smooth obstacle wall proximity, wet-only basin fetch openness [0..1], and optional outward wall normal
+/// in one 4-tap fetch: dry texels (a < -0.5) count as wall proximity 1.0 and are excluded from the openness average.
+/// Passing <c>wantWallN = false</c> skips the 4x sin/cos wall-normal decode on calm ocean/harbor pixels.
+float CxFlObsSample(vec2 worldXY, bool wantWallN, out float openness, out vec2 wallN)
 {
     openness = 1.0;
     wallN = vec2(0.0);
@@ -283,13 +284,16 @@ float CxFlObsSample(vec2 worldXY, out float openness, out vec2 wallN)
         float openRaw = (s00.b * ow00 + s10.b * ow10 + s01.b * ow01 + s11.b * ow11) / owSum;
         if (!isnan(openRaw) && !isinf(openRaw))
             openness = mix(1.0, clamp(openRaw, 0.0, 1.0), mask);
-        vec2 nSum = vec2(0.0);
-        if (s00.a >= -0.5 && s00.g > 0.5) { float a = s00.g - 4.0; nSum += vec2(cos(a), sin(a)) * ow00; }
-        if (s10.a >= -0.5 && s10.g > 0.5) { float a = s10.g - 4.0; nSum += vec2(cos(a), sin(a)) * ow10; }
-        if (s01.a >= -0.5 && s01.g > 0.5) { float a = s01.g - 4.0; nSum += vec2(cos(a), sin(a)) * ow01; }
-        if (s11.a >= -0.5 && s11.g > 0.5) { float a = s11.g - 4.0; nSum += vec2(cos(a), sin(a)) * ow11; }
-        float nL = length(nSum);
-        if (nL > 1e-4) wallN = nSum / nL;
+        if (wantWallN)
+        {
+            vec2 nSum = vec2(0.0);
+            if (s00.a >= -0.5 && s00.g > 0.5) { float a = s00.g - 4.0; nSum += vec2(cos(a), sin(a)) * ow00; }
+            if (s10.a >= -0.5 && s10.g > 0.5) { float a = s10.g - 4.0; nSum += vec2(cos(a), sin(a)) * ow10; }
+            if (s01.a >= -0.5 && s01.g > 0.5) { float a = s01.g - 4.0; nSum += vec2(cos(a), sin(a)) * ow01; }
+            if (s11.a >= -0.5 && s11.g > 0.5) { float a = s11.g - 4.0; nSum += vec2(cos(a), sin(a)) * ow11; }
+            float nL = length(nSum);
+            if (nL > 1e-4) wallN = nSum / nL;
+        }
     }
     else
     {
@@ -385,7 +389,7 @@ void main()
         {
             float preOpen;
             vec2 preWallN;
-            CxFlObsSample(vBaseXY, preOpen, preWallN);
+            CxFlObsSample(vBaseXY, false, preOpen, preWallN);
             riverW = 1.0 - smoothstep(0.18, 0.58, preOpen);
         }
         else
@@ -497,7 +501,8 @@ void main()
     vec2 foamWarp = CxFlFoamWarp(vBaseXY, drift, simT);
     float openness = 1.0;
     vec2 obsWallN = vec2(0.0);
-    float obsEdge = (obsReady && flatFactor > 0.01) ? CxFlObsSample(vWorld.xy + foamWarp * 0.65, openness, obsWallN) : 0.0;
+    bool wantWallN = flowSpeed > 0.35 || flowMapFoam > 0.05;
+    float obsEdge = (obsReady && flatFactor > 0.01) ? CxFlObsSample(vWorld.xy + foamWarp * 0.65, wantWallN, openness, obsWallN) : 0.0;
 
     // Bank friction: river flow runs fastest along the center channel and slows naturally along banks & rocks.
     float bankSlow = mix(1.0, 0.42, obsEdge);
@@ -624,36 +629,6 @@ void main()
     vec3 baseNView = normalize(mat3(uView) * baseNrm);
     vec3 nRefrView = dot(nView, -viewToSurf) < 0.04 ? normalize(mix(baseNView, nView, 0.35)) : nView;
 
-    // ---- 2. Ray-Marched Refraction, True Reversed Depth & Beer-Lambert Absorption -----------
-    float refrBedZ = screenBedZ;
-    float waterDepth = rawDepth;
-    float optPath = rawDepth;
-    vec3 colorRefraction = vec3(0.0);
-    if (!underView)
-    {
-        vec3 vRefr = refract(viewToSurf, nRefrView, 1.0 / 1.33333);
-        vec3 vRefrFlat = refract(viewToSurf, baseNView, 1.0 / 1.33333);
-        float shallowRefrScale = smoothstep(0.02, 0.26, rawDepth);
-        vRefr = normalize(viewToSurf + (vRefr - vRefrFlat) * shallowRefrScale);
-
-        int refrIter = rawDepth < 0.25 ? 2 : 4;
-        vec4 refrCoords = CxRayIntersect(uFbDepth, uProj, uNearFar, posView, vRefr, rawDepth, CX_FL_REFR_MAX, refrIter);
-        float refrMod = clamp(1.0 + 10.0 * refrCoords.w, 0.0, 1.0) * shallowRefrScale;
-        vec2 refrUv = clamp(mix(screenUv, refrCoords.xy, refrMod), vec2(0.001), vec2(0.999));
-
-        // Guard against refracting above-water foreground objects (stone quays, piers, characters).
-        refrBedZ = CxMarchZ(uFbDepth, uNearFar, refrUv);
-        if (refrBedZ <= surfViewZ + 0.01)
-        {
-            refrUv = screenUv;
-            refrBedZ = screenBedZ;
-        }
-
-        waterDepth = max(refrBedZ - surfViewZ, 0.0);
-        optPath = waterDepth / max(baseNdotV, 0.28);
-        colorRefraction = texture(uFbColor, refrUv).rgb;
-    }
-
     // Preserve module/area liquid biome hue from average diffuse texture (exact same mip-20 average as stock water).
     vec4 baseTexel = textureLod(uTex, vec2(0.5), 20.0);
     vec4 waterBase = vec4(CxLinear(baseTexel.rgb), baseTexel.a);
@@ -662,6 +637,47 @@ void main()
     vec3 pureSigma = vec3(0.48, 0.21, 0.16);
     vec3 biomeSigma = -log(clamp(waterBase.rgb, vec3(0.08), vec3(0.96))) * 0.32;
     vec3 sigma = mix(pureSigma, biomeSigma, 0.28) / clarity;
+
+    // ---- 2. Ray-Marched Refraction, True Reversed Depth & Beer-Lambert Absorption -----------
+    float refrBedZ = screenBedZ;
+    float waterDepth = rawDepth;
+    float optPath = rawDepth / max(baseNdotV, 0.28);
+    vec3 colorRefraction = vec3(0.0);
+    if (!underView)
+    {
+        float minSigma = min(sigma.r, min(sigma.g, sigma.b));
+        float estMaxTr = exp(-minSigma * optPath);
+        if (estMaxTr < 0.025)
+        {
+            // Deep opaque water (<2.5% seabed transmittance): skip the multi-step depth ray march.
+            colorRefraction = texture(uFbColor, screenUv).rgb;
+        }
+        else
+        {
+            vec3 vRefr = refract(viewToSurf, nRefrView, 1.0 / 1.33333);
+            vec3 vRefrFlat = refract(viewToSurf, baseNView, 1.0 / 1.33333);
+            float shallowRefrScale = smoothstep(0.02, 0.26, rawDepth);
+            vRefr = normalize(viewToSurf + (vRefr - vRefrFlat) * shallowRefrScale);
+
+            int refrIter = rawDepth < 0.35 ? 2 : 3;
+            vec4 refrCoords = CxRayIntersect(uFbDepth, uProj, uNearFar, posView, vRefr, rawDepth, CX_FL_REFR_MAX, refrIter);
+            float refrMod = clamp(1.0 + 10.0 * refrCoords.w, 0.0, 1.0) * shallowRefrScale;
+            vec2 refrUv = clamp(mix(screenUv, refrCoords.xy, refrMod), vec2(0.001), vec2(0.999));
+
+            // Guard against refracting above-water foreground objects (stone quays, piers, characters).
+            refrBedZ = CxMarchZ(uFbDepth, uNearFar, refrUv);
+            if (refrBedZ <= surfViewZ + 0.01)
+            {
+                refrUv = screenUv;
+                refrBedZ = screenBedZ;
+            }
+
+            waterDepth = max(refrBedZ - surfViewZ, 0.0);
+            optPath = waterDepth / max(baseNdotV, 0.28);
+            colorRefraction = texture(uFbColor, refrUv).rgb;
+        }
+    }
+
     vec3 transmittance = exp(-sigma * optPath);
     float rawTr = dot(transmittance, vec3(0.30, 0.50, 0.20));
 
@@ -786,7 +802,7 @@ void main()
     vec3 vReflect = reflect(viewToSurf, nView);
     if (!underView && fresnel >= 0.055 && vReflect.z <= 0.78)
     {
-        int reflIter = viewDist > 55.0 ? 6 : 8;
+        int reflIter = viewDist > 38.0 ? 4 : (viewDist > 18.0 ? 5 : 6);
         vec4 reflCoords = CxReflectionCoords(uFbDepth, uProj, uNearFar, posView, vReflect, rawDepth, reflIter);
         float reflMod = clamp(1.0 - reflCoords.w, 0.0, 1.0);
         if (reflMod > 0.001)
@@ -797,11 +813,14 @@ void main()
             float edgeFade = edgeLo.x * edgeLo.y * edgeHi.x * edgeHi.y;
 
             vec3 ssrCol = texture(uFbColor, ruv).rgb;
-            vec3 reflNormal = CxMarchNormal(uFbDepth, uProj, uNearFar, uPixel.xy, ruv);
             float reflDepth = -reflCoords.z;
             vec3 reflView = vec3((2.0 * ruv.x - 1.0) / uProj[0][0], (2.0 * ruv.y - 1.0) / uProj[1][1], -1.0) * reflDepth;
             reflMod *= edgeFade * (1.0 - CxFlFogAlpha(reflView, reflDepth));
-            reflMod *= clamp(0.28 - 3.5 * dot(reflNormal, vReflect), 0.0, 1.0);
+            if (viewDist <= 26.0)
+            {
+                vec3 reflNormal = CxMarchNormal(uFbDepth, uProj, uNearFar, uPixel.xy, ruv);
+                reflMod *= clamp(0.28 - 3.5 * dot(reflNormal, vReflect), 0.0, 1.0);
+            }
             ssrWeight = clamp(reflMod, 0.0, 1.0);
             colorReflection = mix(envFallback, ssrCol, ssrWeight);
         }

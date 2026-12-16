@@ -1,5 +1,6 @@
 using System;
 using System.Numerics;
+using System.Runtime.InteropServices;
 using CX.Alloy.Db;
 using CX.Framework;
 using CX.Graphics;
@@ -20,12 +21,13 @@ public sealed unsafe partial class AlloyRenderer
         public VkBackend? Dev;
         public ImageId Accum, Reveal, FrontDepth;
         public int W, H;
-        public GuiVkProg? Resolve;
-        /// <summary>The composite's blend, and the plain one a <c>/alloy oitviz</c> view draws with.</summary>
-        public PipelineId Blended, Plain;
-        public int Viz = -1, BlendDepth = -1;
+        public GuiVkProg? Resolve, ReactProg;
+        /// <summary>The composite's blend, the plain one a <c>/alloy oitviz</c> view draws with,
+        /// the fused compute composite (when <c>s.OitOut == 0</c>), and the reactive-only R8 pass.</summary>
+        public PipelineId Blended, Plain, ResolveCs, ReactPipe;
+        public int Viz = -1, BlendDepth = -1, ReactBlendDepth = -1, ResolveCsGroup;
         public int FrontDepthMoves;
-        public bool Tried, Live, FrontDepthCleared;
+        public bool Tried, ComputeTried, Live, FrontDepthCleared;
     }
 
     private static VkOitState _vkOit = new();
@@ -37,8 +39,12 @@ public sealed unsafe partial class AlloyRenderer
         if (o.Dev != vk) return;
         vk.Destroy(o.Blended); o.Blended = default;
         vk.Destroy(o.Plain); o.Plain = default;
+        vk.Destroy(o.ResolveCs); o.ResolveCs = default;
+        vk.Destroy(o.ReactPipe); o.ReactPipe = default;
         o.Resolve?.Destroy(vk); o.Resolve = null;
+        o.ReactProg?.Destroy(vk); o.ReactProg = null;
         o.Tried = false;
+        o.ComputeTried = false;
     }
 
     /// <summary>Does the blended range go through the pair this frame? GL's gate -- something blended, no capture,
@@ -102,6 +108,107 @@ public sealed unsafe partial class AlloyRenderer
                                              BlendFactor.OneMinusSrcAlpha, BlendFactor.SrcAlpha);
         d.Blend[1] = ReactiveBlend(OitPass.OitResolveFs.Contains("fragReact", StringComparison.Ordinal));
         return vk.CreatePipeline(in d);
+    }
+
+    /// <summary>Single-attachment R8 reactive-only pipeline paired with <see cref="VkOitResolveCompute"/> when FSR/TAA is active.</summary>
+    private static PipelineId VkOitReactPipe(VkBackend vk, GuiVkProg p)
+    {
+        var d = new PipelineDesc { Vs = p.Vs, Fs = p.Fs, Label = "vk oit reactive" };
+        d.Targets.ColorCount = 1;
+        d.Targets.Colors[0] = Format.R8;
+        d.Targets.Samples = 1;
+        d.Blend[0] = ReactiveBlend(true);
+        return vk.CreatePipeline(in d);
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct VkOitResolvePush { public int DisplayBlend; }
+
+    /// <summary>Ensure the fused compute OIT composite (<c>cx_oitresolve_cs</c>) and its R8 reactive-only companion
+    /// are compiled on <paramref name="vk"/>. False falls back to the classic <c>hdr to display</c> + graphics resolve path.</summary>
+    private static bool VkOitComputeReady(VkBackend vk, ExtenderLog log)
+    {
+        VkOitState o = _vkOit;
+        if (o.Dev != vk) return false;
+        if (!o.ComputeTried)
+        {
+            o.ComputeTried = true;
+            o.ResolveCsGroup = VkHdrSpaceGroupFor(vk.Caps.MaxComputeInvocations);
+            string src = ShaderStages.WithDefine(ShaderResource.Tokens(ShaderSource.Get("cx_oitresolve_cs.glsl")),
+                                                 $"CX_OITRESOLVE_GROUP {o.ResolveCsGroup}");
+            o.ResolveCs = vk.CreateCompute(src, "vk oit resolve compute");
+            o.ReactProg = PostChainVk.Program(vk, PostChain.FullscreenVs,
+                                              ShaderStages.WithDefine(OitPass.OitResolveFs, "CX_OIT_REACT_ONLY 1"),
+                                              "oit reactive", q => { o.ReactBlendDepth = q.Loc("uBlendDepth"); }, log);
+            if (o.ReactProg != null) o.ReactPipe = VkOitReactPipe(vk, o.ReactProg);
+            if (o.ResolveCs.IsNull || o.ReactProg == null || o.ReactPipe.IsNull)
+            {
+                vk.Destroy(o.ResolveCs); o.ResolveCs = default;
+                vk.Destroy(o.ReactPipe); o.ReactPipe = default;
+                o.ReactProg?.Destroy(vk); o.ReactProg = null;
+                log.Always("AlloyRenderer: the Vulkan fused OIT compute resolve was REFUSED (logged above) -- "
+                         + "falling back to the display-bracket graphics resolve");
+            }
+        }
+        return !o.ResolveCs.IsNull && o.ReactProg != null && !o.ReactPipe.IsNull;
+    }
+
+    /// <summary>Fused OIT composite in compute when no blended batch sat OIT out (<c>s.OitOut == 0</c>) and viz is off:
+    /// skips opaque pixels on the single <c>uReveal</c> fetch, fuses display-space blending in registers without
+    /// touching <c>cx_hdrspace_cs</c>, and updates <c>s.React</c> via a reveal-only R8 pass when FSR/TAA is active.</summary>
+    private static bool VkOitResolveCompute(CommandList cl, CommandList side, VkColourState s, int w, int h,
+                                            bool displayBlend, ExtenderLog log)
+    {
+        VkOitState o = _vkOit;
+        ReadOnlySpan<ImageId> read = [o.Accum, o.Reveal];
+        cl.ReadImages(read);
+        ReadOnlySpan<ImageBinding> sampled = [new(0, o.Accum, s.Raw), new(1, o.Reveal, s.Raw)];
+        ReadOnlySpan<ImageBinding> storage = [new(0, s.Hdr)];
+        var push = new VkOitResolvePush { DisplayBlend = displayBlend ? 1 : 0 };
+        cl.SetPipeline(o.ResolveCs);
+        VkBindTally.Count(VkBindBy.Post);
+        cl.BindSet(0, new BindSet(default, default, sampled, storage));
+        cl.PushConstants(0, MemoryMarshal.AsBytes(new ReadOnlySpan<VkOitResolvePush>(in push)));
+        int grp = o.ResolveCsGroup;
+        cl.Dispatch((w + grp - 1) / grp, (h + grp - 1) / grp);
+
+        if (Fsr.On || PostChain.TaaOn)
+        {
+            GuiVkProg p = o.ReactProg!;
+            side.Reset();
+            int arena0 = s.ArenaUsed;
+            Array.Clear(p.Block);
+            LooseBlock.Capture(p.Members, p.Block);
+            LooseBlock.Set(o.ReactBlendDepth, _blendDepth && _prepassFeat ? 1 : 0);
+            LooseBlock.EndCapture();
+            int at = p.Block.Length == 0 ? 0 : VkArena(p.Block);
+            if (at < 0) return false;
+            Span<BufferBinding> ubo = stackalloc BufferBinding[1];
+            Span<ImageBinding> img = stackalloc ImageBinding[2];
+            int nu = 0, ni = 0;
+            foreach (VkOpaque op in p.Opaques)
+            {
+                if (op.Set != 0) continue;
+                if (op.Kind == VkBindKind.UniformBlock && nu < ubo.Length) ubo[nu++] = new BufferBinding(op.Binding, s.Arena, at, p.Block.Length);
+                else if (op.Kind == VkBindKind.Sampled && ni < img.Length)
+                    img[ni++] = new ImageBinding(op.Binding, op.Name == "uAccum" ? o.Accum : o.Reveal, s.Raw);
+            }
+            side.SetPipeline(o.ReactPipe);
+            side.SetViewport(0, 0, w, h);
+            VkBindTally.Count(VkBindBy.Post);
+            side.BindSet(0, new BindSet(ubo[..nu], default, img[..ni], default));
+            side.Draw(3);
+            ReadOnlySpan<ColorAttachment> react = [VkReactiveAttach(s)];
+            VkFlushPass(cl, side, arena0, new RenderPassDesc(react), writesDepth: false);
+        }
+
+        if (!o.Live)
+        {
+            o.Live = true;
+            log.Always($"AlloyRenderer: the Vulkan OIT is LIVE at {w}x{h} -- the blended class unsorted into the weighted "
+                     + $"pair, composited once; {s.OitOut} batch(es) sat it out and drew after, then the class's depth");
+        }
+        return true;
     }
 
     /// <summary>The accumulation's own pass: the pair cleared to (0, 1), the scene depth tested and not written.</summary>
@@ -221,25 +328,28 @@ public sealed unsafe partial class AlloyRenderer
     }
 
     /// <summary>The depth the blended class lays once the composite is down, as GL's sweep lays it: the colour phase's
-    /// draws through the depth-feature program, colour masked, inside the forward pass.</summary>
-    private static void VkBlendDepth(CommandList side, ref VkBound b, in Matrix4x4 vp, int* viewport, float near, float far,
+    /// draws through the depth-feature program, colour masked, inside the forward pass. True when at least one batch drew.</summary>
+    private static bool VkBlendDepth(CommandList side, ref VkBound b, in Matrix4x4 vp, int* viewport, float near, float far,
                                      bool indirect)
     {
-        if (!_blendDepth || !_prepassFeat) return;
+        if (!_blendDepth || !_prepassFeat) return false;
         VkColourState s = _vkc;
         VkProg p = s.Progs[(int)VkPrograms.Id.DepthFeat]!;
         BufferId slots = indirect ? CullPassVk.Slots(CullPassVk.PhaseColour) : s.Slots;
         var depth = new DepthState(true, true, WorldDepth.NearerOrEqual);
         float pull = WorldDepth.Pull(near, far);
         var push = new VkBatchPush();
+        bool any = false;
         for (int g = _gOpaqueEnd; g < _gBlendEnd; g++)
         {
             if (!BlendLaysDepth(g)) continue;
             if (Issue.SitsOitOut(Issue.BlendedAlphaHost(_gLit[g], _gFeat[g]), _gSrc[g], _gDst[g])) continue;
             push.AlphaCut = AlloyClasses.Discard(_gCls[g]);
             push.Pull = WashPulls(_gWash[g]) ? pull : 0f;
-            VkBatch(side, ref b, p, g, VkTargets.ForwardDepth, 0, depth, VkRaster(g), slots, 0, ref push, vp, viewport,
-                    near, far, CullPassVk.PhaseColour, indirect);
+            if (VkBatch(side, ref b, p, g, VkTargets.ForwardDepth, 0, depth, VkRaster(g), slots, 0, ref push, vp, viewport,
+                        near, far, CullPassVk.PhaseColour, indirect))
+                any = true;
         }
+        return any;
     }
 }

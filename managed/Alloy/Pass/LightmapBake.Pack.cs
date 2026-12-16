@@ -75,6 +75,7 @@ internal static unsafe partial class LightmapBake
 
     [DllImport("cxrs")] private static extern int cxrs_lm_cell(int n);
     [DllImport("cxrs")] private static extern int cxrs_lm_pool_pages(int vramMib, long totalMib, long freeMib);
+    [DllImport("cxrs")] private static extern uint cxrs_lm_pool_alloc_layers(uint need, uint held, uint cap, byte exact);
     [DllImport("cxrs")] private static extern int cxrs_lm_halves(long placed, long demand, long cap, int areaHalve);
     [DllImport("cxrs")] private static extern IntPtr cxrs_lm_packer_new();
     [DllImport("cxrs")] private static extern void cxrs_lm_packer_clear(IntPtr p);
@@ -171,6 +172,7 @@ internal static unsafe partial class LightmapBake
         IntPtr me = CX.Services.Camera.CameraService.PlayerCreature();
         _win.On = me != IntPtr.Zero;
         if (_win.On) _win.C = new CX.Engine.CNWCObject(me).Position;
+        SyncWinEpoch();
     }
 
     /// <summary>Pure: does a rect's sphere reach into the window of <paramref name="radius"/> round <paramref name="centre"/>?</summary>
@@ -225,6 +227,7 @@ internal static unsafe partial class LightmapBake
                 Enrol(i, vao, item, want);
                 if (_slotRect[i] == -1) { _slotRect[i] = ri; o.Add(i); }
             }
+            TouchEnrolEpoch();
         }
     }
 
@@ -268,6 +271,7 @@ internal static unsafe partial class LightmapBake
             }
             Kill(ri); _evicted++; n++;
         }
+        TouchEnrolEpoch();
         // CX-102: the page's shelves re-open, so its texels are the next rect's -- a landing stashed off this
         // page would read someone else's pixels into its own keys' blob
         if (_defW > 0 && _defPage == best) { _uncached += _defRects.Count; _defW = 0; _defRects.Clear(); }
@@ -307,6 +311,7 @@ internal static unsafe partial class LightmapBake
             if (_slotRect[i] != ri) changed++;
         }
         _log?.Info($"LightmapBake: re-keyed (static set {SetHash:x16}) -- {changed} instances re-bake");
+        TouchEnrolEpoch();
     }
 
     /// <summary>Forget every rect and the packing; the pool stays, cleared, so no gap a later readback files
@@ -317,6 +322,7 @@ internal static unsafe partial class LightmapBake
         for (int i = 0; i < _rec.Length; i += RecFloats) if (_rec[i] >= 0f) { _rec[i] = -1f; _dirtyLo = 0; _dirtyHi = _slotRect.Length - 1; }
         _rectN = 0; _byKey.Clear(); _toPack.Clear(); _free.Clear(); _pending = 0; _placedArea = 0;
         cxrs_lm_packer_clear(_packer); _refineCursor = 0;
+        TouchEnrolEpoch();
         AbortBake();
         AreaSnapAbandon();   // the packing goes here: a plan waiting on one more readback is written as it stands
         if (_vkb.Layers > 0) _vkb.ClearDue = true;
@@ -384,6 +390,7 @@ internal static unsafe partial class LightmapBake
         {
             if ((k & 31) == 0 && k > 0 && PackOverBudget(Stopwatch.GetTimestamp() - t0, Stopwatch.Frequency, Hold))
             {
+                if (placedN > 0 && !VkEnsurePages(PagesUsed, exact: false)) { _probes.Pending.Clear(); _toPack.Clear(); return; }
                 FlushProbeBatch();
                 StampPack(placedN);
                 _toPack.RemoveRange(0, k);
@@ -418,6 +425,7 @@ internal static unsafe partial class LightmapBake
             r.State = RState.Probing; _pending++; placedN++;
             _probes.Pending.Add(new BakeCache.ProbeReq(ri, r.Key, r.W, r.H));
         }
+        if (placedN > 0 && !VkEnsurePages(PagesUsed, exact: false)) { _probes.Pending.Clear(); _toPack.Clear(); return; }
         FlushProbeBatch();
         StampPack(placedN);
         _toPack.Clear();
@@ -435,7 +443,7 @@ internal static unsafe partial class LightmapBake
     /// newcomers shrink in place; else everything repacks at the new size. False = this Pack is over.</summary>
     private static bool FitDensity()
     {
-        int fit = Layers;
+        int fit = PoolLimit;
         long cap = (long)(fit * (long)PageSize * PageSize * PackShare);
         long demand = BaseDemand();
         if (_placedArea + demand <= cap) return true;   // only the baseline's overflow halves the area: a fine rect evicts or drops
@@ -487,7 +495,7 @@ internal static unsafe partial class LightmapBake
     {
         byte cls = r.Tier < Baseline ? ClassFine : ClassBase;
         PlaceOutcome res;
-        cxrs_lm_packer_place(_packer, r.W, r.H, cls, Layers, &res);
+        cxrs_lm_packer_place(_packer, r.W, r.H, cls, PoolLimit, &res);
         if (res.Placed == 0) return false;
         r.Page = res.Page; r.X = res.X; r.Y = res.Y;
         return true;

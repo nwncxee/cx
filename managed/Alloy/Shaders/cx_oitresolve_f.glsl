@@ -1,10 +1,22 @@
 #version 460 core
-out vec4 frag;
-#include "cx_reactive.glsl"
 uniform sampler2D uAccum;
 uniform sampler2D uReveal;
 uniform int uViz;
 uniform int uBlendDepth;
+#ifdef CX_OIT_REACT_ONLY
+layout(location = 0) out float fragReact;
+void main()
+{
+    ivec2 p = ivec2(gl_FragCoord.xy);
+    float reveal = texelFetch(uReveal, p, 0).r;
+    if (!(reveal < 1.0)) discard;
+    float cov = clamp(1.0 - max(reveal, 0.0), 0.0, 1.0);
+    float reactCov = uBlendDepth != 0 ? min(cov, (1.0 - cov) * 2.0) : cov;
+    fragReact = clamp(reactCov, 0.0, 0.9);
+}
+#else
+layout(location = 0) out vec4 frag;
+#include "cx_reactive.glsl"
 void main()
 {
     ivec2 p = ivec2(gl_FragCoord.xy);
@@ -25,3 +37,4 @@ void main()
     float reactCov = uBlendDepth != 0 ? min(cov, (1.0 - cov) * 2.0) : cov;
     fragReact = CxReactiveAlpha(reactCov);
 }
+#endif

@@ -20,6 +20,7 @@ internal static class VkTextures
     /// (evicted, or refused for want of room) the texels that bring it back.</summary>
     private sealed class Entry
     {
+        public uint Gl;
         public ImageId Image;
         public BindlessHandle Handle;
         public SamplerDesc Sampler;
@@ -67,6 +68,9 @@ internal static class VkTextures
         /// <summary>Bumped only when an existing name's mirror changes (forget, evict, restore, clone, device attach,
         /// or a non-streaming GL name); brand-new streaming <see cref="NewName"/> arrivals do not bump it.</summary>
         public long MutateGen;
+        /// <summary>Bumped only when a world texture name (<c>gl &gt;= FirstName</c>) mutates (forget, evict, restore,
+        /// clone, or device attach); engine GUI textures (<c>gl &lt; FirstName</c>) never bump it.</summary>
+        public long WorldMutateGen;
     }
 
     private static VkTexState _s = new();
@@ -106,7 +110,7 @@ internal static class VkTextures
     private static void Attach(VkBackend? vk)
     {
         if (_s.Dev?.Residents == _s) _s.Dev.Residents = null;
-        _s = new VkTexState { Dev = vk, Gen = _s.Gen + 1, MutateGen = _s.MutateGen + 1 };
+        _s = new VkTexState { Dev = vk, Gen = _s.Gen + 1, MutateGen = _s.MutateGen + 1, WorldMutateGen = _s.WorldMutateGen + 1 };
         if (vk != null) vk.Residents = _s;
     }
 
@@ -116,7 +120,7 @@ internal static class VkTextures
     {
         Forget(gl);
         VkTexState t = _s;
-        var e = new Entry { Sampler = s, F = f, W = w, H = h, Mips = mips, Grey = grey, Label = label };
+        var e = new Entry { Gl = gl, Sampler = s, F = f, W = w, H = h, Mips = mips, Grey = grey, Label = label };
         e.Bytes = VkBackend.ImageBytes(DescOf(e));
         if (!t.Samplers.TryGetValue(s, out e.SamplerId)) t.Samplers[s] = e.SamplerId = vk.CreateSampler(s);
         ImageId img = vk.CreateImage(DescOf(e));
@@ -151,7 +155,7 @@ internal static class VkTextures
         Forget(gl);
         VkTexState t = _s;
         parked = false;
-        var e = new Entry { Sampler = s, F = f, W = w, H = h, Mips = mips, Grey = grey, Label = label };
+        var e = new Entry { Gl = gl, Sampler = s, F = f, W = w, H = h, Mips = mips, Grey = grey, Label = label };
         bytes = e.Bytes = VkBackend.ImageBytes(DescOf(e));
         if (!t.Samplers.TryGetValue(s, out samplerId)) t.Samplers[s] = samplerId = vk.CreateSampler(s);
         e.SamplerId = samplerId;
@@ -185,7 +189,7 @@ internal static class VkTextures
         Forget(gl);
         var e = new Entry
         {
-            Sampler = s, SamplerId = samplerId, F = f, W = w, H = h, Mips = mips, Grey = grey,
+            Gl = gl, Sampler = s, SamplerId = samplerId, F = f, W = w, H = h, Mips = mips, Grey = grey,
             Label = label, Bytes = bytes,
         };
         Seat(t, vk, e, img, mutated: gl < FirstName);
@@ -205,7 +209,11 @@ internal static class VkTextures
         e.Handle = vk.Bindless(img, e.SamplerId);
         t.Refs[img.Value] = 1;
         t.Gen++;
-        if (mutated) t.MutateGen++;
+        if (mutated)
+        {
+            t.MutateGen++;
+            if (e.Gl >= FirstName) t.WorldMutateGen++;
+        }
     }
 
     /// <summary>Level <paramref name="level"/> of <paramref name="gl"/>'s texels: onto its image, or kept for when it
@@ -269,8 +277,10 @@ internal static class VkTextures
             vk.Destroy(rb);
             return false;
         }
+        bool anyWorld = false;
         foreach ((Entry e, long off) in batch)
         {
+            if (e.Gl >= FirstName) anyWorld = true;
             var texels = new byte[e.Mips][];
             ImageDesc d = DescOf(e);
             for (int l = 0, o = 0; l < e.Mips; l++)
@@ -292,6 +302,7 @@ internal static class VkTextures
         vk.Destroy(rb);
         t.Gen++;
         t.MutateGen++;
+        if (anyWorld) t.WorldMutateGen++;
         return true;
     }
 
@@ -346,10 +357,11 @@ internal static class VkTextures
         if (e.Image.IsNull) { e.Wanted = true; return false; }
         Forget(gl);
         if (!t.Samplers.TryGetValue(s, out SamplerId sid)) t.Samplers[s] = sid = t.Dev.CreateSampler(s);
-        t.ByName[gl] = new Entry { Image = e.Image, Handle = t.Dev.Bindless(e.Image, sid), Sampler = s, SamplerId = sid, Bytes = e.Bytes,
+        t.ByName[gl] = new Entry { Gl = gl, Image = e.Image, Handle = t.Dev.Bindless(e.Image, sid), Sampler = s, SamplerId = sid, Bytes = e.Bytes,
                                    F = e.F, W = e.W, H = e.H, Mips = e.Mips, Grey = e.Grey, Label = e.Label };
         t.Gen++;
         t.MutateGen++;
+        if (gl >= FirstName) t.WorldMutateGen++;
         t.Refs[e.Image.Value] = t.Refs.GetValueOrDefault(e.Image.Value) + 1;
         return true;
     }
@@ -470,6 +482,10 @@ internal static class VkTextures
     /// cloned, or replaced (new streaming <see cref="NewName"/> arrivals do not bump it).</summary>
     internal static long MutateGen => _s.MutateGen;
 
+    /// <summary>World-only mutation generation: unchanged means no world texture name (<c>&gt;= FirstName</c>) was
+    /// forgotten, evicted, restored, cloned, or attached to a new device; engine GUI textures do not bump it.</summary>
+    internal static long WorldMutateGen => _s.WorldMutateGen;
+
     /// <summary>The bindless index of the mirror behind <see cref="HandleOf"/>'s <paramref name="handle"/>; 0 when it has none.</summary>
     internal static uint IndexOfHandle(ulong handle) => (handle & VkHandle) != 0 ? Index((int)(uint)handle) : 0;
 
@@ -480,6 +496,7 @@ internal static class VkTextures
         if (s.Dev == null || !s.ByName.Remove(gl, out Entry? e)) return;
         s.Gen++;
         s.MutateGen++;
+        if (gl >= FirstName) s.WorldMutateGen++;
         if (e.Image.IsNull) { s.Parked.Remove(e); return; }
         s.Dev.Unbind(e.Handle);
         int refs = s.Refs.GetValueOrDefault(e.Image.Value) - 1;

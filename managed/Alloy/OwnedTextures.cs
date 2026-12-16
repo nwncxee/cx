@@ -295,7 +295,8 @@ internal static unsafe partial class OwnedTextures
             // into no GL this session -- and it will never return the old one, so Discard deletes it.
             cells[cell] = dst;
             if (cell == 0) b.GlId = (int)dst;
-            _engineHeld.Remove((uint)etid);
+            if (_engineHeld.Remove((uint)etid) && !_owned.Contains((uint)etid) && Renderer.OnVulkan)
+                _vkForget.Pending.Add((uint)etid);
             _engineHeld.Add(dst);
             ForgetBorrow(etid);
             _singleUploads++;
@@ -435,6 +436,7 @@ internal static unsafe partial class OwnedTextures
         _borrowed.Clear();
         _borrow = new();   // the ledger was about the dead device's names, and its driver limits with them
         _pending.Clear(); _pendingForget.Clear(); foreach (var d in _deferred) d.Clear();   // the names died with the device
+        _vkForget.Pending.Clear(); foreach (var d in _vkForget.Deferred) d.Clear();
         _transCtx++;   // a job the encoder still holds names a texture of the dead device: it drops at its upload
         DropTranscodes();
         _stats.Clear();

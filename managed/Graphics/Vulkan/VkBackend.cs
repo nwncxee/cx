@@ -68,11 +68,14 @@ internal sealed unsafe partial class VkBackend : IDevice
         public long UpRunId;
         public long UpRunMaxEnd;
     }
-    private readonly record struct VkShader(VkShaderModule Module, ShaderStage Stage);
+    private readonly record struct VkShader(VkShaderModule Module, ShaderStage Stage, uint WritableStorageMask = uint.MaxValue);
     /// <summary>A pipeline id: the compiled pipeline it names, and the depth, raster and (when <see cref="BlendDyn"/>)
     /// blend its desc named, which a bind restates dynamically.</summary>
     private readonly record struct VkPipe(PipeObj Obj, bool Compute, DepthState Depth, RasterState Raster,
-                                          bool BlendDyn = false, BlendSet Blend = default, int Colors = 0, Format Color0 = Format.Unknown);
+                                          bool BlendDyn = false, BlendSet Blend = default, int Colors = 0, Format Color0 = Format.Unknown,
+                                          uint WritableStorageMask = uint.MaxValue);
+    /// <summary>Union of writable set-0 storage buffer slot bits across every non-compute shader created on this device.</summary>
+    private uint _gfxEverWritesStorageMask;
 
     /// <summary>One submit's recording resources, reused once the timeline passes <see cref="Done"/>: the value its
     /// last submit signalled. <see cref="Index"/> is its place in the list and its timestamp pair.</summary>
@@ -825,7 +828,9 @@ internal sealed unsafe partial class VkBackend : IDevice
             var ci = new VkShaderModuleCreateInfo { codeSize = (nuint)spirv.Length, pCode = (uint*)p };
             if (_vkd.vkCreateShaderModule(&ci, &m) != VkResult.Success) return Refused<ShaderId>($"shader {d.Label}: vkCreateShaderModule refused");
         }
-        return new ShaderId(_shaders.Add(new VkShader(m, d.Stage)));
+        uint writeMask = VkSpirv.WritableStorageMask(spirv, VulkanToolchain.StorageBase);
+        if (d.Stage != ShaderStage.Compute) _gfxEverWritesStorageMask |= writeMask;
+        return new ShaderId(_shaders.Add(new VkShader(m, d.Stage, writeMask)));
     }
 
     /// <summary>A stage from SPIR-V compiled elsewhere -- a caller that reflected the module first. Null id (logged)
@@ -839,7 +844,9 @@ internal sealed unsafe partial class VkBackend : IDevice
             var ci = new VkShaderModuleCreateInfo { codeSize = (nuint)spirv.Length, pCode = (uint*)p };
             if (_vkd.vkCreateShaderModule(&ci, &m) != VkResult.Success) return Refused<ShaderId>($"shader {label}: vkCreateShaderModule refused");
         }
-        return new ShaderId(_shaders.Add(new VkShader(m, stage)));
+        uint writeMask = VkSpirv.WritableStorageMask(spirv, VulkanToolchain.StorageBase);
+        if (stage != ShaderStage.Compute) _gfxEverWritesStorageMask |= writeMask;
+        return new ShaderId(_shaders.Add(new VkShader(m, stage, writeMask)));
     }
 
     /// <summary>The device's uniform-buffer offset alignment, for a caller packing many blocks into one buffer.</summary>

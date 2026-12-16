@@ -94,7 +94,7 @@ public static unsafe partial class DbAnim
         if (!SceneDb.Scenes.Valid(scene) || !SceneDb.SceneIsWorld[scene.Index]) return false;
         ModelDef? m = SceneDb.ObjModel[i];
         if (m == null || (m.Classification & HitTest.ClassEffect) != 0) return false;
-        if (g.HasLight[i] && LightMoves(i)) return false;
+        if (g.HasLight[i] && (LightMoves(i) || (LightmapBake.SettlingClose && !SettledIndex(i)))) return false;
         DbId root = SceneDb.ObjRunRoot[i];
         Vector4 s = SceneDb.ObjSphere[SceneDb.Objects.Valid(root) ? root.Index : i];
         if (!(s.W > 0f)) return false;

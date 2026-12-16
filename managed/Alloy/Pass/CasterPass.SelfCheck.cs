@@ -48,18 +48,28 @@ public sealed unsafe partial class CasterPass
     /// compacts the command buffer. False = do not arm, per the house rule.</summary>
     private static bool SelfCheck(ExtenderLog log)
     {
-        for (int limit = 1; limit <= MaxCubes; limit++)
-        {
-            int held = 0;
-            for (int used = 1; used <= limit; used++)
+        foreach (int side in (ReadOnlySpan<int>)[256, 512, 1024])
+            for (int limit = 1; limit <= MaxCubes; limit++)
             {
-                int pages = LocalCubePages(used, held, limit);
-                if (pages < used || pages > limit || pages < held || LocalCubePages(0, pages, limit) != pages)
-                    return false;
-                held = pages;
+                int held = 0;
+                for (int used = 1; used <= limit; used++)
+                {
+                    int pages = LocalCubePages(used, held, limit, side);
+                    if (pages < used || pages > limit || pages < held || LocalCubePages(0, pages, limit, side) != pages)
+                        return false;
+                    int tight = LocalCubePagesForHeap(used, held, limit, side, 4096);
+                    if (tight < used || tight < held || tight > pages)
+                        return false;
+                    held = pages;
+                }
             }
-        }
-        if (LocalCubePages(6, 0, 48) != 8 || LocalCubePages(17, 8, 48) != 32) return false;
+        if (LocalCubePages(1, 0, 48, 1024) != 4 || LocalCubePages(5, 4, 48, 1024) != 8
+            || LocalCubePages(1, 0, 48, 512) != 8 || LocalCubePages(6, 0, 48, 1024) != 8
+            || LocalCubePages(17, 8, 48, 256) != 32 || LocalCubePages(9, 8, 48, 1024) != 12
+            || LocalCubePages(35, 0, 48, 1024) != 40 || LocalCubePages(13, 12, 48, 1024) != 16
+            || LocalCubePages(41, 40, 48, 1024) != 48
+            || LocalCubePagesForHeap(9, 0, 48, 1024, 4096) != 10
+            || LocalCubePagesForHeap(9, 0, 48, 1024, 8192) != 12) return false;
         // A published cube slot IS the vec4 the receiver samples: position in xyz, reach in w. A record whose
         // fields reordered or gained padding would upload a light's reach as a coordinate and misplace every
         // cube shadow in the frame, with nothing to error on.
@@ -308,6 +318,14 @@ public sealed unsafe partial class CasterPass
             pred &= _moverCount == 0 && _dMoverCount == 1 && _dMoverIdx[0] == 0 && _sMoverCount == 1 && _sMoverIdx[0] == 1
                     && _liveDyn[0] && !_liveDyn[1];
             Shadows.DynHold.V = hold;
+            // First event removes a formerly static shape. Last two dynamic events only affect
+            // the dynamic pass. All five must remain visible to the combined and event consumers.
+            int[] events = { 0, 1, 2, 1, 3 };
+            bool[] movingSet = { true, true, false, false };
+            int prefix = StaticEventPrefix(events, events.Length, 1, movingSet);
+            pred &= prefix == 3 && events[0] == 0 && !movingSet[events[1]] && !movingSet[events[2]]
+                    && events[3] == 1 && events[4] == 1
+                    && StaticEventPrefix(events, events.Length, events.Length, movingSet) == events.Length;
             _frameSeq = 0; _moverCount = _dMoverCount = _sMoverCount = 0; _mvMatrix = 0; _mvAppear = 0;
             for (int q = 5; q <= 8; q++) { _dynStamp[q] = 0; _liveStamp[q] = 0; _held.MoveHits[q] = 0; }
             _liveDyn[0] = _liveDyn[1] = _liveDyn[2] = false;

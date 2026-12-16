@@ -54,6 +54,14 @@ internal static unsafe partial class LightmapBake
     internal static int CensusStatic, CensusDynamic;
     /// <summary>Static lights this walk refused because their gob is still blending: the close waits on it.</summary>
     internal static int CensusUnsettled;
+    /// <summary>True while the area's static light set is still waiting to close (under a loading hold or after
+    /// <c>LoadArea</c> returned): <see cref="DbAnim"/> uses this to finish blending light-bearing objects immediately
+    /// instead of holding them off-view or rate-throttled across multiple walks.</summary>
+    internal static bool SettlingClose => Hold || (!_closed && _loadArmed && _clsArea != IntPtr.Zero);
+
+    /// <summary>Record one otherwise-static light refused because its object's animation runs have not yet settled,
+    /// so <see cref="EndWalk"/> waits for the blend before closing the static set.</summary>
+    internal static void NoteUnsettled() { if (_drift.InWalk && !_closed) CensusUnsettled++; }
     /// <summary>The census of the closing walk: after the close the walk counts only static / dynamic.</summary>
     private static int _closeStatic, _closeDynamic;
 
@@ -63,7 +71,7 @@ internal static unsafe partial class LightmapBake
     private static int _setN;
     /// <summary>The closed set's identity, 0 = none. Every edge that moves the set assigns it AFTER the arrays,
     /// so the setter is where a live light's cached set index goes stale (<see cref="SetIndexOf"/>).</summary>
-    internal static ulong SetHash { get => _setHash; private set { _setHash = value; _setIdxPtr.Clear(); } }
+    internal static ulong SetHash { get => _setHash; private set { _setHash = value; _setIdxPtr.Clear(); TouchEnrolEpoch(); } }
 
     /// <summary>True once the current area's static light set has closed with zero static lights, so there is
     /// nothing for the bake to light and <see cref="MeshChart"/> should not spend CPU or arena vertices charting it.</summary>
@@ -164,10 +172,12 @@ internal static unsafe partial class LightmapBake
         if (_reopen) { _reopen = false; Reopen(); }
         if (_closed)
         {
+            _drift.InWalk = false;
             if (_drift.Met.Length < _stN) _drift.Met = new bool[_stPosR.Length];
             Array.Clear(_drift.Met, 0, _stN);
             return;
         }
+        _drift.InWalk = true;
         // open, every walk is the whole set again: the lights the engine re-sets after the edge must not leave
         // their first reading in the set beside their real one
         _seen.Clear(); _seenPtr.Clear(); _stN = 0;
@@ -300,7 +310,7 @@ internal static unsafe partial class LightmapBake
     private sealed class DriftState
     {
         public int Closes, RemovalCloses;
-        public bool Said, RemovalSaid;
+        public bool Said, RemovalSaid, InWalk;
         public bool[] Met = [];
         public readonly System.Collections.Generic.HashSet<IntPtr> EverGone = new();
     }
@@ -314,6 +324,7 @@ internal static unsafe partial class LightmapBake
     /// return, and every instance re-keys against it once. Closed, it only checks the walk met every set light.</summary>
     internal static void EndWalk()
     {
+        _drift.InWalk = false;
         if (_closed) { Gone(); return; }
         if (_clsArea == IntPtr.Zero) return;
         // the area's own message has not finished spawning it (or it failed): there is nothing to close over

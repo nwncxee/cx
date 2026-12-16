@@ -61,14 +61,14 @@ public static unsafe partial class MeshArena
             if (n > rr.NV) return false;
             int f = (int)rr.Format, stride = StrideOf[f];
             Section s = _sect[f];
-            float[] mirror = s.Mirror;
             int bas = rr.Base;
-            if ((long)(bas + n) * stride > mirror.Length) return false;
+            if ((long)(bas + n) * stride > s.Mirror.Length) return false;
             var bmin = new Vector3(float.MaxValue);
             var bmax = new Vector3(float.MinValue);
             for (int i = 0; i < n; i++)
             {
-                int o = (bas + i) * stride, k = i * 3;
+                float[] mirror = s.Mirror.At(bas + i, out int o);
+                int k = i * 3;
                 float x = pos[k], y = pos[k + 1], z = pos[k + 2];
                 mirror[o] = x; mirror[o + 1] = y; mirror[o + 2] = z;
                 // The UVs ride the same slice, so an animmesh that scrolls its texture needs no second write.

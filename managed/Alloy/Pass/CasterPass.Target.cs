@@ -68,6 +68,8 @@ public sealed unsafe partial class CasterPass
         // or the first frame in the new area finds every view fresh -- shadows frozen from the old module.
         Array.Clear(_cubeBaked); Array.Clear(_cubeHadMover); Array.Clear(_cubeKeyId);
         Array.Clear(_sunBaked); Array.Clear(_sunHadMover); Array.Clear(_sunFitValid);
+        Array.Clear(_streamMask.Sun);
+        RustHost.P18PassLightCasterResetArea();
         CoverRelease();
         SkyRelease();
         // #305: the pool pages name lights that just went away, and the published page indices with them.

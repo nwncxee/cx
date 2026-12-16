@@ -2,7 +2,7 @@
 #define CX_WX_TRACK
 // Footprints on snow, sand, dirt, mud, and CxFootprints-forced surfaces (Weather.Tracks): one world-tiling RGBA32F
 // texture the CPU stamps at each real foot contact.
-//   x = depth 0..1
+//   x = depth 0..1 (or -1.0 for a 1-texel sentinel halo around stamped prints so CxTrack can early-out in 1 fetch)
 //   y = when it was pressed (uWxRun.z's clock)
 //   z = packed integer tag: (tileX + 512) | ((tileY + 512) << 10) | (kind << 20)
 //       kind: 0 = weather snow, 1 = terrain snow, 2 = sand, 3 = dirt, 4 = mud
@@ -36,10 +36,8 @@ const float CX_WX_TRACK_DENT = 0.075;
 /// Share of its brightness a full-depth print's floor loses: packed snow is cooler and deeper than loose powder.
 const float CX_WX_TRACK_DARK = 0.26;
 
-float CxTrackTexel(ivec2 g, float worldZ, inout float bestDepth, inout int bestKind)
+float CxTrackEval(vec4 t, ivec2 tile, float worldZ, inout float bestDepth, inout int bestKind)
 {
-    ivec2 tile = ivec2(floor(vec2(g) / float(CX_TRACK_SIZE)));
-    vec4 t = texelFetch(uWxTrack, g - tile * CX_TRACK_SIZE, 0);
     if (t.x <= 0.0) return 0.0;
     int tag = int(t.z);
     int tx = (tag & CX_TRACK_TILE_MASK) - CX_TRACK_TILE_BIAS;
@@ -53,6 +51,12 @@ float CxTrackTexel(ivec2 g, float worldZ, inout float bestDepth, inout int bestK
         bestKind = (tag >> CX_TRACK_KIND_SHIFT) & CX_TRACK_KIND_MASK;
     }
     return d;
+}
+
+float CxTrackTexel(ivec2 g, float worldZ, inout float bestDepth, inout int bestKind)
+{
+    ivec2 tile = ivec2(floor(vec2(g) / float(CX_TRACK_SIZE)));
+    return CxTrackEval(texelFetch(uWxTrack, g - tile * CX_TRACK_SIZE, 0), tile, worldZ, bestDepth, bestKind);
 }
 
 vec2 CxTrackRow(ivec2 c, int oy, float worldZ, vec3 wx, vec3 dwx, inout float bestD, inout int kind)
@@ -74,6 +78,11 @@ vec3 CxTrack(vec3 p, out int kind)
     const float tpm = float(CX_TRACK_SIZE) / CX_TRACK_PERIOD_M;
     vec2 u = p.xy * tpm;
     ivec2 c = ivec2(floor(u));
+#ifdef CX_WX_TRACK
+    ivec2 cTile = ivec2(floor(vec2(c) / float(CX_TRACK_SIZE)));
+    vec4 tc = texelFetch(uWxTrack, c - cTile * CX_TRACK_SIZE, 0);
+    if (tc.x == 0.0) return vec3(0.0);
+#endif
     vec2 f = u - vec2(c) - 0.5;
     vec2 fm = 0.5 - f;
     vec2 fp = 0.5 + f;
@@ -83,7 +92,14 @@ vec3 CxTrack(vec3 p, out int kind)
     vec3 dwy = vec3(-fm.y, -2.0 * f.y, fp.y);
     float bestD = 0.0;
     vec2 r0 = CxTrackRow(c, -1, p.z, wx, dwx, bestD, kind);
+#ifdef CX_WX_TRACK
+    vec3 r1v = vec3(CxTrackTexel(c + ivec2(-1, 0), p.z, bestD, kind),
+                    CxTrackEval(tc, cTile, p.z, bestD, kind),
+                    CxTrackTexel(c + ivec2( 1, 0), p.z, bestD, kind));
+    vec2 r1 = vec2(dot(wx, r1v), dot(dwx, r1v));
+#else
     vec2 r1 = CxTrackRow(c,  0, p.z, wx, dwx, bestD, kind);
+#endif
     vec2 r2 = CxTrackRow(c,  1, p.z, wx, dwx, bestD, kind);
     vec3 rv = vec3(r0.x, r1.x, r2.x);
     vec3 rx = vec3(r0.y, r1.y, r2.y);

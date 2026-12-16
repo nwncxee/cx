@@ -53,6 +53,7 @@ internal sealed unsafe partial class VkBackend
 
     private BoundSetState _boundGfxSet, _boundCmpSet;
     private VkPipeline _boundGfxPipe, _boundCmpPipe;
+    private uint _curCmpWriteMask = uint.MaxValue;
     private DepthState _depthState;
     private bool _depthValid;
     private RasterState _rasterState;
@@ -83,6 +84,7 @@ internal sealed unsafe partial class VkBackend
         _boundCmpSet = default;
         _boundGfxPipe = default;
         _boundCmpPipe = default;
+        _curCmpWriteMask = uint.MaxValue;
         _depthValid = false;
         _rasterValid = false;
         _blendValid = false;
@@ -307,7 +309,7 @@ internal sealed unsafe partial class VkBackend
         _inUpRun = false;
         while (r.Next(out Op op))
         {
-            if (op != Op.UpdateBuffer) _inUpRun = false;
+            if (op != Op.UpdateBuffer && op != Op.ZeroBuffer) _inUpRun = false;
             bool ok = op switch
             {
                 Op.BeginRenderPass => Begin(r.Read<RenderPassCmd>(), ref r),
@@ -502,6 +504,7 @@ internal sealed unsafe partial class VkBackend
             && at.Desc.Fmt != p.Color0)
             return Fault($"SetPipeline: a pipeline made for {p.Color0} in a pass drawing {at.Desc.Label}, which is {at.Desc.Fmt}");
         _bindPoint = p.Compute ? VkPipelineBindPoint.Compute : VkPipelineBindPoint.Graphics;
+        if (p.Compute) _curCmpWriteMask = p.WritableStorageMask;
         ref VkPipeline boundPipe = ref (p.Compute ? ref _boundCmpPipe : ref _boundGfxPipe);
         if (boundPipe.Handle != p.Obj.Handle)
         {
@@ -715,11 +718,17 @@ internal sealed unsafe partial class VkBackend
         Span<BindingKey> key = stackalloc BindingKey[Math.Max(n, 1)];
         Span<uint> dyn = stackalloc uint[(int)_dynUbos];
         dyn.Clear();
+        int maxBufs = Math.Max(ubo.Length + ssbo.Length, 1);
+        Span<uint> uSlots = stackalloc uint[maxBufs];
+        Span<ulong> uStages = stackalloc ulong[maxBufs];
+        Span<ulong> uAccess = stackalloc ulong[maxBufs];
+        int uN = 0;
         int k = 0;
         _setDraws = _inPass || _bindPoint == VkPipelineBindPoint.Graphics;
         if (!_setDraws) _cBufN = _cImgN = 0;
-        foreach (BufferBinding u in ubo) if (!Buf(u, VulkanToolchain.UniformBase, VkDescriptorType.UniformBuffer, key, dyn, ref k)) return false;
-        foreach (BufferBinding u in ssbo) if (!Buf(u, VulkanToolchain.StorageBase, VkDescriptorType.StorageBuffer, key, dyn, ref k)) return false;
+        foreach (BufferBinding u in ubo) if (!Buf(u, VulkanToolchain.UniformBase, VkDescriptorType.UniformBuffer, key, dyn, ref k, uSlots, uStages, uAccess, ref uN)) return false;
+        foreach (BufferBinding u in ssbo) if (!Buf(u, VulkanToolchain.StorageBase, VkDescriptorType.StorageBuffer, key, dyn, ref k, uSlots, uStages, uAccess, ref uN)) return false;
+        if (uN > 0) UseBuffers(uSlots[..uN], uStages[..uN], uAccess[..uN]);
         foreach (ImageBinding s in tex) if (!Img(s, VulkanToolchain.SampledBase, VkDescriptorType.CombinedImageSampler, key, ref k)) return false;
         foreach (ImageBinding s in img) if (!Img(s, VulkanToolchain.ImageBase, VkDescriptorType.StorageImage, key, ref k)) return false;
 
@@ -800,12 +809,29 @@ internal sealed unsafe partial class VkBackend
         return true;
     }
 
-    private bool Buf(BufferBinding u, uint at, VkDescriptorType type, Span<BindingKey> key, Span<uint> dyn, ref int k)
+    private bool Buf(BufferBinding u, uint at, VkDescriptorType type, Span<BindingKey> key, Span<uint> dyn, ref int k,
+                     Span<uint> uSlots, Span<ulong> uStages, Span<ulong> uAccess, ref int uN)
     {
         if (!_buffers.TryGet(u.Buffer.Value, out VkBuf? buf)) return Fault($"bind set: {StaleBuffer(u.Buffer.Value)} on slot {u.Slot}");
-        VkAccessFlags2 access = type == VkDescriptorType.StorageBuffer ? StorageAccess : VkAccessFlags2.UniformRead;
-        if (_setDraws) Use(buf, DrawStages | _meshStages, access);
-        else { _cBufs[_cBufN] = buf; _cAccess[_cBufN++] = access; }
+        if (_setDraws)
+        {
+            VkAccessFlags2 access = type == VkDescriptorType.StorageBuffer
+                ? (u.Slot < 32 && (_gfxEverWritesStorageMask & (1u << (int)u.Slot)) == 0
+                    ? VkAccessFlags2.ShaderStorageRead
+                    : StorageAccess)
+                : VkAccessFlags2.UniformRead;
+            uSlots[uN] = buf.Slot;
+            uStages[uN] = (ulong)(DrawStages | _meshStages);
+            uAccess[uN] = (ulong)access;
+            uN++;
+        }
+        else
+        {
+            _cBufs[_cBufN] = buf;
+            _cBindSlot[_cBufN] = u.Slot;
+            _cIsStorage[_cBufN] = type == VkDescriptorType.StorageBuffer;
+            _cBufN++;
+        }
         ulong offset = (ulong)u.Offset, range = u.Bytes == 0 ? Vortice.Vulkan.Vulkan.VK_WHOLE_SIZE : (ulong)u.Bytes;
         if (type == VkDescriptorType.UniformBuffer && u.Slot < _dynUbos)
         {
@@ -918,10 +944,30 @@ internal sealed unsafe partial class VkBackend
     private bool Dispatch(DispatchCmd c)
     {
         if (_inPass) return Fault("a dispatch inside a render pass");
-        // the set's storage images and buffers count as written: a dispatch after one that wrote them waits on it
+        // Storage images and buffers the active compute shader may write wait on prior uses and order subsequent reads.
         for (int i = 0; i < _cImgN; i++) Transition(_cImgs[i], VkImageLayout.General);
-        for (int i = 0; i < _cBufN; i++) Use(_cBufs[i], VkPipelineStageFlags2.ComputeShader, _cAccess[i]);
-        Flush();
+        bool needFlush = true;
+        if (_cBufN > 0)
+        {
+            Span<uint> slots = stackalloc uint[_cBufN];
+            Span<ulong> stages = stackalloc ulong[_cBufN];
+            Span<ulong> access = stackalloc ulong[_cBufN];
+            uint wmask = _curCmpWriteMask;
+            const ulong csStage = (ulong)VkPipelineStageFlags2.ComputeShader;
+            for (int i = 0; i < _cBufN; i++)
+            {
+                slots[i] = _cBufs[i].Slot;
+                stages[i] = csStage;
+                access[i] = _cIsStorage[i]
+                    ? (_cBindSlot[i] < 32 && (wmask & (1u << (int)_cBindSlot[i])) == 0
+                        ? (ulong)VkAccessFlags2.ShaderStorageRead
+                        : (ulong)StorageAccess)
+                    : (ulong)VkAccessFlags2.UniformRead;
+            }
+            byte flags = UseBuffers(slots, stages, access);
+            needFlush = (flags & UseFlagHasPending) != 0;
+        }
+        if (needFlush) Flush();
         _vkd.vkCmdDispatch(_cmd, (uint)c.X, (uint)c.Y, (uint)c.Z);
         for (int i = 0; i < _cImgN; i++) _cImgs[i].Written = true;
         return true;
@@ -934,6 +980,49 @@ internal sealed unsafe partial class VkBackend
         return bStart >= aStart || bBytes > aStart - bStart;
     }
 
+    private void BeginTransferWrite(uint bufId, VkBuf b, long offset, long bytes)
+    {
+        if (!_inUpRun)
+        {
+            _inUpRun = true;
+            _upRunSeq++;
+            _upRunRanges.Clear();
+            _upRunEpoch = cxrs_vk_barriers_epoch(_barriers);
+        }
+        bool disjoint = false;
+        if (b.UpRunId == _upRunSeq)
+        {
+            if (offset >= b.UpRunMaxEnd) disjoint = true;
+            else if (_upRunRanges.Count < MaxUpRunRanges)
+            {
+                bool hit = false;
+                for (int i = 0; i < _upRunRanges.Count; i++)
+                {
+                    (uint id, long start, long end) = _upRunRanges[i];
+                    if (id == bufId && Overlaps(start, end, offset, bytes)) { hit = true; break; }
+                }
+                if (!hit) disjoint = true;
+            }
+        }
+        if (disjoint)
+        {
+            b.UpRunMaxEnd = Math.Max(b.UpRunMaxEnd, offset + bytes);
+            if (_upRunRanges.Count < MaxUpRunRanges) _upRunRanges.Add((bufId, offset, offset + bytes));
+            return;
+        }
+        byte flags = UseChecked(b, VkPipelineStageFlags2.AllTransfer, VkAccessFlags2.TransferWrite);
+        if ((flags & UseFlagHasPending) != 0) Flush();
+        if ((flags & UseFlagOrdered) != 0)
+        {
+            _upRunSeq++;
+            _upRunRanges.Clear();
+            _upRunEpoch++;
+        }
+        b.UpRunId = _upRunSeq;
+        b.UpRunMaxEnd = offset + bytes;
+        if (_upRunRanges.Count < MaxUpRunRanges) _upRunRanges.Add((bufId, offset, offset + bytes));
+    }
+
     private bool Update(UpdateBufferCmd c, ref CommandReader r)
     {
         ReadOnlySpan<byte> bytes = r.Span<byte>(c.Bytes);
@@ -941,49 +1030,7 @@ internal sealed unsafe partial class VkBackend
         if (!_buffers.TryGet(c.Buffer.Value, out VkBuf b)) return Fault("UpdateBuffer: stale buffer");
         if (!Bounds.InWords(c.Offset, c.Bytes, b.Desc.Bytes))
             return Fault($"UpdateBuffer of {c.Bytes} bytes at {c.Offset} into {b.Desc.Label}'s {b.Desc.Bytes}, in whole words");
-        long ep = cxrs_vk_barriers_epoch(_barriers);
-        if (!_inUpRun || ep != _upRunEpoch)
-        {
-            _inUpRun = true;
-            _upRunSeq++;
-            _upRunRanges.Clear();
-            _upRunEpoch = ep;
-        }
-        bool disjoint = false;
-        if (b.UpRunId == _upRunSeq)
-        {
-            if (c.Offset >= b.UpRunMaxEnd) disjoint = true;
-            else if (_upRunRanges.Count < MaxUpRunRanges)
-            {
-                bool hit = false;
-                for (int i = 0; i < _upRunRanges.Count; i++)
-                {
-                    (uint bufId, long start, long end) = _upRunRanges[i];
-                    if (bufId == c.Buffer.Value && Overlaps(start, end, c.Offset, c.Bytes)) { hit = true; break; }
-                }
-                if (!hit) disjoint = true;
-            }
-        }
-        if (disjoint)
-        {
-            b.UpRunMaxEnd = Math.Max(b.UpRunMaxEnd, c.Offset + c.Bytes);
-            if (_upRunRanges.Count < MaxUpRunRanges) _upRunRanges.Add((c.Buffer.Value, c.Offset, c.Offset + c.Bytes));
-        }
-        else
-        {
-            Use(b, VkPipelineStageFlags2.AllTransfer, VkAccessFlags2.TransferWrite);
-            Flush();
-            long ep2 = cxrs_vk_barriers_epoch(_barriers);
-            if (ep2 != _upRunEpoch)
-            {
-                _upRunSeq++;
-                _upRunRanges.Clear();
-                _upRunEpoch = ep2;
-            }
-            b.UpRunId = _upRunSeq;
-            b.UpRunMaxEnd = c.Offset + c.Bytes;
-            if (_upRunRanges.Count < MaxUpRunRanges) _upRunRanges.Add((c.Buffer.Value, c.Offset, c.Offset + c.Bytes));
-        }
+        BeginTransferWrite(c.Buffer.Value, b, c.Offset, c.Bytes);
         if (c.Bytes <= MaxInlineUpdate)
         {
             fixed (byte* p = bytes) _vkd.vkCmdUpdateBuffer(_cmd, b.Buffer, (ulong)c.Offset, (ulong)c.Bytes, p);
@@ -1123,8 +1170,7 @@ internal sealed unsafe partial class VkBackend
         if (!Bounds.InWords(c.Offset, bytes, b.Desc.Bytes))
             return Fault($"ZeroBuffer: {bytes} bytes at {c.Offset} of {b.Desc.Label}'s {b.Desc.Bytes}, in whole words");
         if (bytes == 0) return true;
-        Use(b, VkPipelineStageFlags2.AllTransfer, VkAccessFlags2.TransferWrite);
-        Flush();
+        BeginTransferWrite(c.Buffer.Value, b, c.Offset, bytes);
         _vkd.vkCmdFillBuffer(_cmd, b.Buffer, (ulong)c.Offset, (ulong)bytes, 0);
         return true;
     }

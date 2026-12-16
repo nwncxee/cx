@@ -11,7 +11,7 @@ use alloc::vec::Vec;
 use cx_core::graphics::vk::alias::{AliasGroupState, AttachCheck, ClaimResult};
 use cx_core::graphics::vk::barriers::{
     BarrierBatch, FlushSummary, ImageBarrierRec, MAX_BATCH_EPOCH, MAX_BUF_SLOTS, TransitionResult,
-    layout_scope, mesh_scope, to_async,
+    layout_scope, mesh_scope, spirv_writable_storage_mask, to_async,
 };
 use cx_core::graphics::vk::set_cache::{BindingKey, SetCache, SetPoolBook};
 use cx_core::graphics::vk::sync::{
@@ -583,6 +583,93 @@ pub unsafe extern "C" fn cxrs_vk_barriers_use_buffer(
     if batch.epoch < MAX_BATCH_EPOCH {
         batch.use_buffer(slot as usize, stages, access, rendering != 0);
     }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_vk_barriers_use_buffer_checked(
+    b: *mut BarrierBatch,
+    slot: u32,
+    stages: u64,
+    access: u64,
+    rendering: u8,
+) -> u8 {
+    if b.is_null() || (slot as usize) >= MAX_BUF_SLOTS {
+        return 0;
+    }
+    let batch = unsafe { &mut *b };
+    if batch.epoch < MAX_BATCH_EPOCH {
+        batch.use_buffer_checked(slot as usize, stages, access, rendering != 0)
+    } else if batch.has_pending() {
+        cx_core::graphics::vk::barriers::USE_FLAG_HAS_PENDING
+    } else {
+        0
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_vk_barriers_use_buffers(
+    b: *mut BarrierBatch,
+    slots: *const u32,
+    stages: *const u64,
+    accesses: *const u64,
+    len: usize,
+    rendering: u8,
+) -> u8 {
+    if b.is_null() {
+        return 0;
+    }
+    let batch = unsafe { &mut *b };
+    if len == 0 {
+        return if batch.has_pending() {
+            cx_core::graphics::vk::barriers::USE_FLAG_HAS_PENDING
+        } else {
+            0
+        };
+    }
+    if slots.is_null() || stages.is_null() || accesses.is_null() {
+        return if batch.has_pending() {
+            cx_core::graphics::vk::barriers::USE_FLAG_HAS_PENDING
+        } else {
+            0
+        };
+    }
+    if len > MAX_BUF_SLOTS || batch.epoch > MAX_BATCH_EPOCH - (len as i64) {
+        return if batch.has_pending() {
+            cx_core::graphics::vk::barriers::USE_FLAG_HAS_PENDING
+        } else {
+            0
+        };
+    }
+    let s_slice = unsafe { core::slice::from_raw_parts(slots, len) };
+    let st_slice = unsafe { core::slice::from_raw_parts(stages, len) };
+    let ac_slice = unsafe { core::slice::from_raw_parts(accesses, len) };
+    for &sl in s_slice {
+        if (sl as usize) >= MAX_BUF_SLOTS {
+            return if batch.has_pending() {
+                cx_core::graphics::vk::barriers::USE_FLAG_HAS_PENDING
+            } else {
+                0
+            };
+        }
+    }
+    batch.use_buffers(s_slice, st_slice, ac_slice, rendering != 0)
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_vk_spirv_writable_storage_mask(
+    bytes: *const u8,
+    bytes_len: usize,
+    storage_base: u32,
+) -> u32 {
+    if bytes.is_null() || bytes_len < 20 || (bytes_len & 3) != 0 {
+        return u32::MAX;
+    }
+    let raw = unsafe { core::slice::from_raw_parts(bytes, bytes_len) };
+    let mut words = Vec::with_capacity(bytes_len / 4);
+    for chunk in raw.chunks_exact(4) {
+        words.push(u32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]));
+    }
+    spirv_writable_storage_mask(&words, storage_base)
 }
 
 #[unsafe(no_mangle)]
@@ -1179,6 +1266,20 @@ mod tests {
             assert_eq!(cxrs_vk_barriers_copy_imgs(bars, rec.as_mut_ptr(), 1), 1);
             assert_eq!(rec[0].image_handle, 42);
             cxrs_vk_barriers_drop(bars);
+
+            // Batched & checked buffer barriers: read-after-read does not order; write-after-read does.
+            cxrs_vk_barriers_reset_buf(bars, 4);
+            cxrs_vk_barriers_reset_buf(bars, 5);
+            let slots = [4u32, 5u32];
+            let stages = [STAGE_VERTEX_SHADER, STAGE_VERTEX_SHADER];
+            let ro = [ACCESS_SHADER_STORAGE_READ, ACCESS_SHADER_STORAGE_READ];
+            assert_eq!(cxrs_vk_barriers_use_buffers(bars, slots.as_ptr(), stages.as_ptr(), ro.as_ptr(), 2, 0), 0);
+            assert_eq!(cxrs_vk_barriers_use_buffers(bars, slots.as_ptr(), stages.as_ptr(), ro.as_ptr(), 2, 0), 0);
+            let rw_flag = cxrs_vk_barriers_use_buffer_checked(bars, 4, STAGE_COMPUTE_SHADER, ACCESS_SHADER_STORAGE_WRITE, 0);
+            assert_eq!(rw_flag, 3);
+            cxrs_vk_barriers_drop(bars);
+            assert_eq!(cxrs_vk_spirv_writable_storage_mask(core::ptr::null(), 0, 64), u32::MAX);
+
             cxrs_vk_barriers_free(bars);
 
             // SetPoolBook

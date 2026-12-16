@@ -6,8 +6,9 @@
 //! (zero loose top-level mutable statics).
 
 use cx_core::alloy::pass::lighting::{
-    CASTER_ALL_FACES, CASTER_MAX_CUBES, CASTER_WHY_LEN, CasterCombinedOut, CasterTelemetrySnapshot,
-    caster_charge_bake_index, caster_combined_mode_transition,
+    CASTER_ALL_FACES, CASTER_MAX_CUBES, CASTER_WHY_LEN, CasterCombinedOut, CasterStagingStamp,
+    CasterTelemetrySnapshot, caster_charge_bake_index, caster_combined_mode_transition,
+    caster_staging_stamp_matches_prev,
 };
 
 use crate::platform::sync::{LazyGlobal, SpinMutex};
@@ -33,6 +34,11 @@ struct CasterPassState {
     dyn_page_valid: [bool; CASTER_MAX_CUBES],
     dyn_page_mask: [i32; CASTER_MAX_CUBES],
     dyn_held_run: [u8; CASTER_MAX_CUBES],
+    vk_flushed_frame: i32,
+    prev_sun: CasterStagingStamp,
+    prev_cube: CasterStagingStamp,
+    last_split: CasterStagingStamp,
+    cube_last_bake_frame: [i32; CASTER_MAX_CUBES],
 }
 
 impl CasterPassState {
@@ -56,6 +62,47 @@ impl CasterPassState {
             dyn_page_valid: [false; CASTER_MAX_CUBES],
             dyn_page_mask: [0; CASTER_MAX_CUBES],
             dyn_held_run: [0; CASTER_MAX_CUBES],
+            vk_flushed_frame: -1,
+            prev_sun: CasterStagingStamp {
+                frame: 0,
+                live_gen: 0,
+                epoch: 0,
+                collect: 0,
+                list_ver: 0,
+                draws: 0,
+                live: 0,
+                valid: 0,
+                _pad0: 0,
+                _pad1: 0,
+                _pad2: 0,
+            },
+            prev_cube: CasterStagingStamp {
+                frame: 0,
+                live_gen: 0,
+                epoch: 0,
+                collect: 0,
+                list_ver: 0,
+                draws: 0,
+                live: 0,
+                valid: 0,
+                _pad0: 0,
+                _pad1: 0,
+                _pad2: 0,
+            },
+            last_split: CasterStagingStamp {
+                frame: 0,
+                live_gen: 0,
+                epoch: 0,
+                collect: 0,
+                list_ver: 0,
+                draws: 0,
+                live: 0,
+                valid: 0,
+                _pad0: 0,
+                _pad1: 0,
+                _pad2: 0,
+            },
+            cube_last_bake_frame: [-1; CASTER_MAX_CUBES],
         }
     }
 
@@ -102,6 +149,11 @@ impl CasterPassState {
         self.dyn_page_valid = [false; CASTER_MAX_CUBES];
         self.dyn_page_mask = [0; CASTER_MAX_CUBES];
         self.dyn_held_run = [0; CASTER_MAX_CUBES];
+        self.vk_flushed_frame = -1;
+        self.prev_sun = CasterStagingStamp::default();
+        self.prev_cube = CasterStagingStamp::default();
+        self.last_split = CasterStagingStamp::default();
+        self.cube_last_bake_frame = [-1; CASTER_MAX_CUBES];
     }
 
     fn reset_period_counters(&mut self) {
@@ -352,6 +404,99 @@ pub fn caster_pass_free_cube_slot(slot: i32) {
         st.dyn_page_valid[pu] = false;
     }
     st.dyn_page_of[s] = -1;
+    st.cube_last_bake_frame[s] = -1;
+}
+
+/// Stamp that Vulkan's `VkFlush` actually recorded this frame's queued shadow views.
+#[inline]
+pub fn caster_pass_mark_vk_flushed(frame_seq: i32) {
+    state_lock().lock().vk_flushed_frame = frame_seq;
+}
+
+/// Clear trailing-frame reuse stamps when `VkFlush` fails or stands down.
+#[inline]
+pub fn caster_pass_mark_vk_flush_failed() {
+    let mut st = state_lock().lock();
+    st.vk_flushed_frame = -1;
+    st.prev_sun = CasterStagingStamp::default();
+    st.prev_cube = CasterStagingStamp::default();
+    st.last_split = CasterStagingStamp::default();
+}
+
+/// Stamp that cube `slot` completed a full static bake on `frame_seq`.
+#[inline]
+pub fn caster_pass_mark_cube_static_baked(slot: i32, frame_seq: i32) {
+    if slot < 0 || (slot as usize) >= CASTER_MAX_CUBES {
+        return;
+    }
+    state_lock().lock().cube_last_bake_frame[slot as usize] = frame_seq;
+}
+
+/// Clear all per-slot static cube bake frames (when `_cubeBaked` is cleared).
+#[inline]
+pub fn caster_pass_clear_cube_baked() {
+    state_lock().lock().cube_last_bake_frame = [-1; CASTER_MAX_CUBES];
+}
+
+/// Last frame on which cube `slot` completed a clean static bake (`-1` if none).
+#[inline]
+pub fn caster_pass_cube_last_bake_frame(slot: i32) -> i32 {
+    if slot < 0 || (slot as usize) >= CASTER_MAX_CUBES {
+        return -1;
+    }
+    state_lock().lock().cube_last_bake_frame[slot as usize]
+}
+
+/// Record end-of-bracket candidate staging stamps for trailing-frame reuse.
+/// Actual reuse next frame also requires `vk_flushed_frame == frame_seq - 1` (set inside `VkFlush`).
+#[inline]
+pub fn caster_pass_commit_frame_stamps(
+    flushed: bool,
+    refreshed: bool,
+    sun_ok: bool,
+    cube_ok: bool,
+    has_static_events: bool,
+    stable_source: bool,
+    cur: CasterStagingStamp,
+) {
+    let mut st = state_lock().lock();
+    let base = flushed && refreshed && stable_source && cur.valid != 0;
+    st.last_split = if base && sun_ok {
+        cur
+    } else {
+        CasterStagingStamp::default()
+    };
+    st.prev_sun = if base && sun_ok && has_static_events {
+        cur
+    } else {
+        CasterStagingStamp::default()
+    };
+    st.prev_cube = if base && cube_ok && has_static_events {
+        cur
+    } else {
+        CasterStagingStamp::default()
+    };
+}
+
+/// True iff the previous frame's sun static refresh matches `cur` and actually executed `VkFlush`.
+#[inline]
+pub fn caster_pass_prev_sun_matches(cur: &CasterStagingStamp) -> bool {
+    let st = state_lock().lock();
+    caster_staging_stamp_matches_prev(&st.prev_sun, cur, st.vk_flushed_frame)
+}
+
+/// True iff the previous frame's cube static refresh matches `cur` and actually executed `VkFlush`.
+#[inline]
+pub fn caster_pass_prev_cube_matches(cur: &CasterStagingStamp) -> bool {
+    let st = state_lock().lock();
+    caster_staging_stamp_matches_prev(&st.prev_cube, cur, st.vk_flushed_frame)
+}
+
+/// True iff the previous frame's split sun staging matches `cur` and actually executed `VkFlush`.
+#[inline]
+pub fn caster_pass_last_split_matches(cur: &CasterStagingStamp) -> bool {
+    let st = state_lock().lock();
+    caster_staging_stamp_matches_prev(&st.last_split, cur, st.vk_flushed_frame)
 }
 
 /// Reset freshness stamps, dynamic pool pages, and combined-mode flags on area transition / release.
@@ -472,6 +617,37 @@ mod tests {
         assert!(!caster_pass_cascades_fresh());
         assert!(!caster_pass_cubes_fresh());
         assert_eq!(caster_pass_snapshot().dyn_pages_used, 0);
+
+        // Trailing-frame reuse requires BOTH commit_frame_stamps AND actual VkFlush execution,
+        // and per-slot cube reuse requires that specific slot to have baked on frame_seq - 1.
+        let s10 = CasterStagingStamp {
+            frame: 10,
+            live_gen: 7,
+            epoch: 2,
+            collect: 3,
+            list_ver: 4,
+            draws: 50,
+            live: 40,
+            valid: 1,
+            ..Default::default()
+        };
+        let s11 = CasterStagingStamp { frame: 11, ..s10 };
+        caster_pass_commit_frame_stamps(true, true, true, true, true, true, s10);
+        // Without VkFlush stamping frame 10, trailing-frame reuse MUST refuse!
+        assert!(!caster_pass_prev_sun_matches(&s11));
+        assert!(!caster_pass_prev_cube_matches(&s11));
+        assert!(!caster_pass_last_split_matches(&s11));
+        caster_pass_mark_vk_flushed(10);
+        assert!(caster_pass_prev_sun_matches(&s11));
+        assert!(caster_pass_prev_cube_matches(&s11));
+        assert!(caster_pass_last_split_matches(&s11));
+        caster_pass_mark_cube_static_baked(3, 10);
+        assert_eq!(caster_pass_cube_last_bake_frame(3), 10);
+        assert_eq!(caster_pass_cube_last_bake_frame(4), -1);
+        caster_pass_free_cube_slot(3);
+        assert_eq!(caster_pass_cube_last_bake_frame(3), -1);
+        caster_pass_mark_vk_flush_failed();
+        assert!(!caster_pass_prev_sun_matches(&s11));
 
         reset_for_test();
     }

@@ -28,11 +28,11 @@ public static unsafe partial class MeshArena
             Span<Vector3> xyz = CollectionsMarshal.AsSpan(positions);
             for (int v = 0; v < xyz.Length; v++)
             {
-                int o = (r.Base + v) * stride;
-                xyz[v] = new Vector3(s.Mirror[o], s.Mirror[o + 1], s.Mirror[o + 2]);
+                float[] page = s.Mirror.At(r.Base + v, out int o);
+                xyz[v] = new Vector3(page[o], page[o + 1], page[o + 2]);
             }
             CollectionsMarshal.SetCount(indices, r.Cnt0);
-            _idx.Mirror.AsSpan((int)at, r.Cnt0).CopyTo(CollectionsMarshal.AsSpan(indices));
+            _idx.Mirror.Read((int)at, CollectionsMarshal.AsSpan(indices));
             return true;
         }
     }
@@ -77,22 +77,19 @@ public static unsafe partial class MeshArena
             if (tangent.Length < r.NV || paint.Length < r.NV) return false;
             for (int v = 0; v < r.NV; v++)
             {
-                int o = (r.Base + v) * stride;
-                pos[v * 3] = s.Mirror[o]; pos[v * 3 + 1] = s.Mirror[o + 1]; pos[v * 3 + 2] = s.Mirror[o + 2];
-                nrm[v * 3] = s.Mirror[o + 3]; nrm[v * 3 + 1] = s.Mirror[o + 4]; nrm[v * 3 + 2] = s.Mirror[o + 5];
-                uv[v * 2] = s.Mirror[o + 6]; uv[v * 2 + 1] = s.Mirror[o + 7];
+                float[] page = s.Mirror.At(r.Base + v, out int o);
+                page.AsSpan(o, 3).CopyTo(pos.Slice(v * 3, 3));
+                page.AsSpan(o + 3, 3).CopyTo(nrm.Slice(v * 3, 3));
+                page.AsSpan(o + 6, 2).CopyTo(uv.Slice(v * 2, 2));
                 // The packed words ride through the chart untouched: a chart SPLITS vertices and adds a UV
                 // set, so a charted vertex's tangent and paint are its source vertex's.
-                tangent[v] = BitConverter.SingleToUInt32Bits(s.Mirror[o + tanWord]);
-                paint[v] = BitConverter.SingleToUInt32Bits(s.Mirror[o + paintWord]);
-                if (setWord >= 0) s.Mirror.AsSpan(o + setWord, 6).CopyTo(uvSets.Slice(v * 6, 6));
+                tangent[v] = BitConverter.SingleToUInt32Bits(page[o + tanWord]);
+                paint[v] = BitConverter.SingleToUInt32Bits(page[o + paintWord]);
+                if (setWord >= 0) page.AsSpan(o + setWord, 6).CopyTo(uvSets.Slice(v * 6, 6));
             }
-            for (long k = 0; k < r.Cnt0; k++)
-            {
-                ushort v = _idx.Mirror[at + k];
-                if (v >= r.NV) return false;
-                idx[(int)k] = v;
-            }
+            _idx.Mirror.Read((int)at, idx[..r.Cnt0]);
+            for (int k = 0; k < r.Cnt0; k++)
+                if (idx[k] >= r.NV) return false;
             return true;
         }
     }

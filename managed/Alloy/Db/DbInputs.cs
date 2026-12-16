@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Numerics;
 using System.Runtime.CompilerServices;
 using CX.Alloy.Mdl;
+using CX.Engine;
 using CX.Framework;
 
 namespace CX.Alloy.Db;
@@ -163,23 +164,70 @@ internal static partial class DbInputs
         return true;
     }
 
-    /// <summary>The bake's static verdict for a tile light: its record is not flagged dynamic, no multi-key
-    /// track drives its part, and the tile's runs have finished blending in.</summary>
+    /// <summary>The bake's static verdict for a <see cref="SceneDb.Lights"/> record: an actual tile light
+    /// (<see cref="SceneDb.LitTile"/> non-null) respects <see cref="SceneDb.LitDynamic"/>; a static placeable's
+    /// light (<see cref="SceneDb.LitTile"/> null) ignores Aurora MDL <c>isdynamic</c> (which defaults to true on
+    /// almost all candles, sconces and lamps) and matches <see cref="ObjLitStatic"/> — stationary unless carried
+    /// by a creature, driven by a multi-key light track, or still blending an animation in.</summary>
     private static bool TileLitStatic(int lit)
     {
-        if (SceneDb.LitDynamic[lit]) return false;
+        if (!SceneDb.LitTile[lit].IsNull)
+        {
+            if (SceneDb.LitDynamic[lit]) return false;
+            int tlp = SceneDb.LitPart[lit];
+            return tlp < 0 || !SceneDb.Parts.LiveAt(tlp) || !HasAnimatedLight(tlp) && DbAnim.Settled(SceneDb.PartObj[tlp]);
+        }
+        DbId obj = SceneDb.LitObj[lit];
+        if (SceneDb.Objects.Valid(obj) && CarriedByDynamicOwner(obj)) return false;
         int lp = SceneDb.LitPart[lit];
-        return lp < 0 || !SceneDb.Parts.LiveAt(lp) || !HasAnimatedLight(lp) && DbAnim.Settled(SceneDb.PartObj[lp]);
+        if (lp >= 0 && SceneDb.Parts.LiveAt(lp))
+        {
+            if (HasAnimatedLight(lp)) return false;
+            obj = SceneDb.PartObj[lp];
+            if (SceneDb.Objects.Valid(obj) && CarriedByDynamicOwner(obj)) return false;
+        }
+        if (SceneDb.Objects.Valid(obj) && !DbAnim.Settled(obj))
+        {
+            if (SceneDb.ObjScene[obj.Index].Value == FrameInputs.LightScene
+                && SceneDb.ObjVisible[obj.Index]
+                && !SceneDb.LitAmbientOnly[lit]
+                && SceneDb.LitRange[lit] > 0f
+                && SceneDb.LitRange[lit] < EngineLayout.DirectionalRange)
+                LightmapBake.NoteUnsettled();
+            return false;
+        }
+        return true;
     }
 
     /// <summary>Hops walked up <see cref="SceneDb.ObjAttachTo"/> to test creature ownership, matching the engine's chain bound.</summary>
     private const int MaxAttachHops = 8;
     private const int MaxAnimChain = 16;
-    private static readonly ConditionalWeakTable<ModelDef, bool[]> _animLitKeyed = new();
+
+    /// <summary>Per-model cache of animations that carry multi-key light tracks, split by animation name so
+    /// dormant toggle animations (<c>on2off</c>, <c>off2on</c>, <c>activate</c>, <c>deactivate</c>, etc.) do not
+    /// disqualify stationary lamps from static lightmap baking while idle.</summary>
+    private sealed class AnimLitInfo
+    {
+        public readonly bool[] AnyKeyed;
+        public readonly bool[]? DefaultKeyed;
+        public readonly bool[]? UnnamedKeyed;
+        public readonly (string Name, bool[] Nodes)[] Entries;
+
+        public AnimLitInfo(bool[] anyKeyed, bool[]? defaultKeyed, bool[]? unnamedKeyed, (string Name, bool[] Nodes)[] entries)
+        {
+            AnyKeyed = anyKeyed;
+            DefaultKeyed = defaultKeyed;
+            UnnamedKeyed = unnamedKeyed;
+            Entries = entries;
+        }
+    }
+
+    private static readonly ConditionalWeakTable<ModelDef, AnimLitInfo> _animLitKeyed = new();
 
     /// <summary>True when <paramref name="p"/> is driven by a multi-key light track either already posed onto
-    /// <see cref="SceneDb.PartLitAnim"/>, on its rest node, or on any <see cref="AnimDef"/> in its model's
-    /// supermodel chain (catching off-view animations before <c>DbAnim</c> first poses them).</summary>
+    /// <see cref="SceneDb.PartLitAnim"/>, on its rest node, or on an actively playing (or default-idle)
+    /// <see cref="AnimDef"/> in its model's supermodel chain (catching off-view looping animations before
+    /// <c>DbAnim</c> first poses them without disqualifying lamps for dormant toggle animations).</summary>
     private static bool HasAnimatedLight(int p)
     {
         if (DbAnim.LitMoving(p)) return true;
@@ -187,13 +235,31 @@ internal static partial class DbInputs
         ModelDef? m = SceneDb.PartModel[p];
         int node = SceneDb.PartNode[p];
         if (m == null || (uint)node >= (uint)m.Nodes.Length) return false;
-        return _animLitKeyed.GetValue(m, ComputeAnimLitKeyed)[node];
+        AnimLitInfo info = _animLitKeyed.GetValue(m, ComputeAnimLitKeyed);
+        if ((uint)node >= (uint)info.AnyKeyed.Length || !info.AnyKeyed[node]) return false;
+        if (info.UnnamedKeyed != null && info.UnnamedKeyed[node]) return true;
+        DbId obj = SceneDb.PartObj[p];
+        if (!SceneDb.Objects.Valid(obj)) return false;
+        string? curAnim = DbAnim.CurrentAnimation(obj);
+        if (curAnim == null && info.DefaultKeyed != null && info.DefaultKeyed[node]) return true;
+        foreach (var (name, nodes) in info.Entries)
+        {
+            if (!nodes[node]) continue;
+            if ((curAnim != null && string.Equals(name, curAnim, StringComparison.OrdinalIgnoreCase))
+                || DbAnim.GetAnimation(obj, name, out _, out _) != 0)
+                return true;
+        }
+        return false;
     }
 
-    private static bool[] ComputeAnimLitKeyed(ModelDef model)
+    private static AnimLitInfo ComputeAnimLitKeyed(ModelDef model)
     {
-        bool[] keyed = new bool[model.Nodes.Length];
-        if (keyed.Length == 0) return keyed;
+        int nodeCount = model.Nodes.Length;
+        bool[] anyKeyed = new bool[nodeCount];
+        if (nodeCount == 0) return new AnimLitInfo(anyKeyed, null, null, []);
+        bool[]? defaultKeyed = null;
+        bool[]? unnamedKeyed = null;
+        var entries = new List<(string Name, bool[] Nodes)>();
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         ModelDef? cur = model;
         for (int hop = 0; hop < MaxAnimChain && cur != null; hop++, cur = cur.Super)
@@ -207,44 +273,107 @@ internal static partial class DbInputs
                     any = HasMultiKeyLightTrack(anodes[a].Controllers);
                 if (!any) continue;
                 int[] map = ModelCache.Bind(model, anim).Node;
+                bool[]? animNodes = null;
                 for (int a = 0; a < map.Length && a < anodes.Length; a++)
                 {
                     int mn = map[a];
-                    if ((uint)mn < (uint)keyed.Length && !keyed[mn] && HasMultiKeyLightTrack(anodes[a].Controllers))
-                        keyed[mn] = true;
+                    if ((uint)mn >= (uint)nodeCount || !HasMultiKeyLightTrack(anodes[a].Controllers)) continue;
+                    anyKeyed[mn] = true;
+                    if (anim.Name.Length == 0)
+                    {
+                        unnamedKeyed ??= new bool[nodeCount];
+                        unnamedKeyed[mn] = true;
+                    }
+                    else
+                    {
+                        animNodes ??= new bool[nodeCount];
+                        animNodes[mn] = true;
+                    }
+                }
+                if (animNodes != null)
+                {
+                    entries.Add((anim.Name, animNodes));
+                    if (string.Equals(anim.Name, "default", StringComparison.OrdinalIgnoreCase))
+                        defaultKeyed = animNodes;
                 }
             }
         }
-        return keyed;
+        return new AnimLitInfo(anyKeyed, defaultKeyed, unnamedKeyed, entries.ToArray());
     }
 
     private static bool HasMultiKeyLightTrack(ControllerTrack[] tracks)
     {
         foreach (ControllerTrack c in tracks)
-            if (c.Times.Length > 1 && (c.Type == CtlColor || c.Type == CtlRadius || c.Type == CtlMultiplier))
+            if (c.Times.Length > 1
+                && (c.Type == CtlColor || c.Type == CtlRadius || c.Type == CtlMultiplier
+                    || (c.Type == Ctl.Position && TrackVaries(c))))
                 return true;
         return false;
     }
 
-    /// <summary>The bake's static verdict for an object light: any
-    /// light present at the close that is not carried by a creature (directly or via attachment) and that no
-    /// multi-key track drives, once its object's runs have settled -- a placeable's lamp included, Static flag or not.</summary>
+    /// <summary>True when a multi-key controller track actually changes value across its keyframes rather than
+    /// repeating a constant rest value (common on exported tile and placeable <c>default</c> animations).</summary>
+    private static bool TrackVaries(ControllerTrack c)
+    {
+        int cols = c.Columns, n = c.Times.Length;
+        if (n <= 1 || cols <= 0) return false;
+        int total = n * cols;
+        ReadOnlySpan<float> values = c.Values;
+        if (values.Length < total) return false;
+        ReadOnlySpan<float> first = values[..cols];
+        for (int off = cols; off < total; off += cols)
+        {
+            ReadOnlySpan<float> key = values.Slice(off, cols);
+            for (int j = 0; j < cols; j++)
+                if (MathF.Abs(key[j] - first[j]) > 1e-4f)
+                    return true;
+        }
+        return false;
+    }
+
+    /// <summary>The bake's static verdict for an object light: any light present at the close that is not carried by
+    /// a creature, VFX (<see cref="HitTest.ClassEffect"/>), or door (<see cref="HitTest.ClassDoor"/>) and that no
+    /// multi-key light or varying position track drives, once its object's runs have settled -- a placeable's lamp
+    /// included, Static flag or not.</summary>
     private static bool ObjLitStatic(int p)
     {
         DbId o = SceneDb.PartObj[p];
-        if (!SceneDb.Objects.Valid(o) || CarriedByCreature(o)) return false;
-        return !HasAnimatedLight(p) && DbAnim.Settled(o);
+        if (!SceneDb.Objects.Valid(o) || CarriedByDynamicOwner(o) || HasAnimatedLight(p)) return false;
+        if (!DbAnim.Settled(o))
+        {
+            NodeDef? nd = NodeOf(p);
+            if (nd != null
+                && SceneDb.ObjScene[o.Index].Value == FrameInputs.LightScene
+                && SceneDb.ObjVisible[o.Index]
+                && nd.Light is not { AmbientOnly: true })
+            {
+                float r = DbAnim.LitRadius1(p, Rest1(nd, CtlRadius, 1f));
+                if (r > 0f && r < EngineLayout.DirectionalRange)
+                    LightmapBake.NoteUnsettled();
+            }
+            return false;
+        }
+        return true;
     }
 
-    /// <summary>True when <paramref name="o"/> or any attachment ancestor up to <see cref="MaxAttachHops"/> hops is a creature.</summary>
-    private static bool CarriedByCreature(DbId o)
+    /// <summary>True when <paramref name="o"/> or any attachment ancestor up to <see cref="MaxAttachHops"/> hops is a
+    /// creature (<see cref="ObjFlag.Creature"/> / <see cref="SeamFlag.Character"/>), spell/duration VFX
+    /// (<see cref="HitTest.ClassEffect"/> or NWN's <c>progfx.2da</c> Type-4 light model <c>fx_light_clr</c>, whose
+    /// stock MDL carries <c>Classification == 0</c>), or door (<see cref="HitTest.ClassDoor"/>). Note:
+    /// <see cref="HitTest.ClassCharacter"/> is intentionally NOT checked because ~93% of stock/custom NWN
+    /// <c>plc_*</c> placeables carry MDL <c>classification character</c>.</summary>
+    private static bool CarriedByDynamicOwner(DbId o)
     {
+        const byte DynamicClasses = HitTest.ClassEffect | HitTest.ClassDoor;
         DbId cur = o;
         for (int hop = 0; hop <= MaxAttachHops && SceneDb.Objects.Valid(cur); hop++)
         {
             int i = cur.Index;
+            ModelDef? m = SceneDb.ObjModel[i];
             if ((SceneDb.ObjFlags[i] & ObjFlag.Creature) != 0
-                || (SceneDb.ObjSeamFlags[i] & (uint)SeamFlag.Character) != 0)
+                || (SceneDb.ObjSeamFlags[i] & (uint)SeamFlag.Character) != 0
+                || ((m?.Classification ?? SceneDb.HitObjClass[i]) & DynamicClasses) != 0
+                || (m != null && string.Equals(m.Name, "fx_light_clr", StringComparison.OrdinalIgnoreCase)))
                 return true;
             DbId next = SceneDb.ObjAttachTo[i];
             if (next.IsNull || next.Value == cur.Value) break;
@@ -615,8 +744,9 @@ internal struct DbLight
     /// The tile walk dedupes on it: a tile light whose node also became a part is in BOTH enumerations, and
     /// counting it twice is a torch at double brightness -- the hardest lighting bug there is to see.</summary>
     internal int Lit;
-    /// <summary>Is this light part of the area's STATIC set -- the one the lightmap bakes? A tile light says
-    /// so itself (<c>!LitDynamic</c>); an object light is dynamic until something says otherwise.</summary>
+    /// <summary>Is this light part of the area's STATIC set -- the one the lightmap bakes? An actual tile light
+    /// checks <c>!LitDynamic</c>; a static placeable or object light is static unless carried by a creature,
+    /// driven by a multi-key light track, or still blending an animation in.</summary>
     internal bool Static;
     /// <summary>A stable identity for the bake and the flicker table: the Lit record for a tile light, the
     /// part index for an object light. Never dereferenced -- stored and compared -- and unlike the engine's

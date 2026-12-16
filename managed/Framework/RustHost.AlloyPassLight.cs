@@ -52,6 +52,21 @@ internal struct RustCasterCombinedOut
     private byte _p0, _p1;
 }
 
+/// <summary>Staging identity snapshot matching `cx_core::alloy::pass::lighting::CasterStagingStamp`.</summary>
+[StructLayout(LayoutKind.Sequential)]
+internal struct RustCasterStagingStamp
+{
+    public int Frame;
+    public int LiveGen;
+    public int Epoch;
+    public int Collect;
+    public int ListVer;
+    public int Draws;
+    public int Live;
+    public byte Valid;
+    private byte _p0, _p1, _p2;
+}
+
 /// <summary>Telemetry snapshot matching `cx_core::alloy::pass::lighting::CasterTelemetrySnapshot`.</summary>
 [StructLayout(LayoutKind.Sequential)]
 internal struct RustCasterTelemetrySnapshot
@@ -331,6 +346,81 @@ public static unsafe partial class RustHost
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     [SuppressGCTransition]
     private static extern int cxrs_p18_pass_light_caster_local_cube_pages(int used, int held, int limit);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    [SuppressGCTransition]
+    private static extern int cxrs_p18_pass_light_caster_local_cube_pages_sized(int used, int held, int limit, int faceSize);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    [SuppressGCTransition]
+    private static extern int cxrs_p18_pass_light_caster_local_cube_pages_for_heap(int used, int held, int limit, int faceSize, long heapMib);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    [SuppressGCTransition]
+    private static extern int cxrs_p18_pass_light_caster_static_event_prefix(
+        int* eventsPtr, nuint eventsLen, nuint count, nuint firstFresh, byte* dynPtr, nuint dynLen);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    [SuppressGCTransition]
+    private static extern byte cxrs_p18_pass_light_caster_reuse_sun_tail(
+        byte clean, byte combined, byte keyChanged, byte hadMover, byte hasMover);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    [SuppressGCTransition]
+    private static extern byte cxrs_p18_pass_light_caster_reuse_cube_tail(
+        byte clean, byte combined, byte keyChanged, byte hadMover, byte hasMover,
+        byte heldOrInactive, byte identicalKey, int slotLastBakeFrame, int frameSeq);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    [SuppressGCTransition]
+    private static extern byte cxrs_p18_pass_light_caster_sun_motion_continuous(
+        byte invalidate, byte baked, byte fitValid, byte shifted,
+        int prevFrame, int frameSeq, int prevSize, int size,
+        byte prevUpX, byte upX, byte sameRadius);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    [SuppressGCTransition]
+    private static extern byte cxrs_p18_pass_light_caster_within_sun_texel(
+        float prevX, float prevY, float prevZ, float liveX, float liveY, float liveZ,
+        float radius, float margin, int size);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    [SuppressGCTransition]
+    private static extern void cxrs_p18_pass_light_caster_mark_vk_flushed(int frameSeq);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    [SuppressGCTransition]
+    private static extern void cxrs_p18_pass_light_caster_mark_vk_flush_failed();
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    [SuppressGCTransition]
+    private static extern void cxrs_p18_pass_light_caster_mark_cube_static_baked(int slot, int frameSeq);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    [SuppressGCTransition]
+    private static extern void cxrs_p18_pass_light_caster_clear_cube_baked();
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    [SuppressGCTransition]
+    private static extern int cxrs_p18_pass_light_caster_cube_last_bake_frame(int slot);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    [SuppressGCTransition]
+    private static extern byte cxrs_p18_pass_light_caster_commit_frame_stamps(
+        byte flushed, byte refreshed, byte sunOk, byte cubeOk,
+        byte hasStaticEvents, byte stableSource, RustCasterStagingStamp* cur);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    [SuppressGCTransition]
+    private static extern byte cxrs_p18_pass_light_caster_prev_sun_matches(RustCasterStagingStamp* cur);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    [SuppressGCTransition]
+    private static extern byte cxrs_p18_pass_light_caster_prev_cube_matches(RustCasterStagingStamp* cur);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    [SuppressGCTransition]
+    private static extern byte cxrs_p18_pass_light_caster_last_split_matches(RustCasterStagingStamp* cur);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     [SuppressGCTransition]
@@ -841,6 +931,98 @@ public static unsafe partial class RustHost
 
     internal static int P18PassLightCasterLocalCubePages(int used, int held, int limit)
         => cxrs_p18_pass_light_caster_local_cube_pages(used, held, limit);
+
+    internal static int P18PassLightCasterLocalCubePagesSized(int used, int held, int limit, int faceSize)
+        => cxrs_p18_pass_light_caster_local_cube_pages_sized(used, held, limit, faceSize);
+
+    internal static int P18PassLightCasterLocalCubePagesForHeap(int used, int held, int limit, int faceSize, long heapMib)
+        => cxrs_p18_pass_light_caster_local_cube_pages_for_heap(used, held, limit, faceSize, heapMib);
+
+    internal static int P18PassLightCasterStaticEventPrefix(Span<int> events, int count, int firstFresh, ReadOnlySpan<bool> dynamicSet)
+    {
+        if (count <= firstFresh || count <= 0) return count;
+        ReadOnlySpan<byte> dynBytes = MemoryMarshal.AsBytes(dynamicSet);
+        fixed (int* ep = events)
+        fixed (byte* dp = dynBytes)
+        {
+            int end = cxrs_p18_pass_light_caster_static_event_prefix(
+                ep, (nuint)events.Length, (nuint)count, (nuint)firstFresh, dp, (nuint)dynBytes.Length);
+            return end < 0 ? count : end;
+        }
+    }
+
+    internal static bool P18PassLightCasterReuseSunTail(bool clean, bool combined, bool keyChanged, bool hadMover, bool hasMover)
+        => cxrs_p18_pass_light_caster_reuse_sun_tail(
+            clean ? (byte)1 : (byte)0, combined ? (byte)1 : (byte)0,
+            keyChanged ? (byte)1 : (byte)0, hadMover ? (byte)1 : (byte)0, hasMover ? (byte)1 : (byte)0) != 0;
+
+    internal static bool P18PassLightCasterReuseCubeTail(
+        bool clean, bool combined, bool keyChanged, bool hadMover, bool hasMover,
+        bool heldOrInactive, bool identicalKey, int slotLastBakeFrame, int frameSeq)
+        => cxrs_p18_pass_light_caster_reuse_cube_tail(
+            clean ? (byte)1 : (byte)0, combined ? (byte)1 : (byte)0,
+            keyChanged ? (byte)1 : (byte)0, hadMover ? (byte)1 : (byte)0, hasMover ? (byte)1 : (byte)0,
+            heldOrInactive ? (byte)1 : (byte)0, identicalKey ? (byte)1 : (byte)0,
+            slotLastBakeFrame, frameSeq) != 0;
+
+    internal static bool P18PassLightCasterSunMotionContinuous(
+        bool invalidate, bool baked, bool fitValid, bool shifted,
+        int prevFrame, int frameSeq, int prevSize, int size,
+        bool prevUpX, bool upX, bool sameRadius)
+        => cxrs_p18_pass_light_caster_sun_motion_continuous(
+            invalidate ? (byte)1 : (byte)0, baked ? (byte)1 : (byte)0,
+            fitValid ? (byte)1 : (byte)0, shifted ? (byte)1 : (byte)0,
+            prevFrame, frameSeq, prevSize, size,
+            prevUpX ? (byte)1 : (byte)0, upX ? (byte)1 : (byte)0, sameRadius ? (byte)1 : (byte)0) != 0;
+
+    internal static bool P18PassLightCasterWithinSunTexel(Vector3 prev, Vector3 live, float radius, float margin, int size)
+        => cxrs_p18_pass_light_caster_within_sun_texel(prev.X, prev.Y, prev.Z, live.X, live.Y, live.Z, radius, margin, size) != 0;
+
+    internal static void P18PassLightCasterMarkVkFlushed(int frameSeq)
+        => cxrs_p18_pass_light_caster_mark_vk_flushed(frameSeq);
+
+    internal static void P18PassLightCasterMarkVkFlushFailed()
+        => cxrs_p18_pass_light_caster_mark_vk_flush_failed();
+
+    internal static void P18PassLightCasterMarkCubeStaticBaked(int slot, int frameSeq)
+        => cxrs_p18_pass_light_caster_mark_cube_static_baked(slot, frameSeq);
+
+    internal static void P18PassLightCasterClearCubeBaked()
+        => cxrs_p18_pass_light_caster_clear_cube_baked();
+
+    internal static int P18PassLightCasterCubeLastBakeFrame(int slot)
+        => cxrs_p18_pass_light_caster_cube_last_bake_frame(slot);
+
+    internal static void P18PassLightCasterCommitFrameStamps(
+        bool flushed, bool refreshed, bool sunOk, bool cubeOk,
+        bool hasStaticEvents, bool stableSource, in RustCasterStagingStamp cur)
+    {
+        fixed (RustCasterStagingStamp* p = &cur)
+        {
+            cxrs_p18_pass_light_caster_commit_frame_stamps(
+                flushed ? (byte)1 : (byte)0, refreshed ? (byte)1 : (byte)0,
+                sunOk ? (byte)1 : (byte)0, cubeOk ? (byte)1 : (byte)0,
+                hasStaticEvents ? (byte)1 : (byte)0, stableSource ? (byte)1 : (byte)0, p);
+        }
+    }
+
+    internal static bool P18PassLightCasterPrevSunMatches(in RustCasterStagingStamp cur)
+    {
+        fixed (RustCasterStagingStamp* p = &cur)
+            return cxrs_p18_pass_light_caster_prev_sun_matches(p) != 0;
+    }
+
+    internal static bool P18PassLightCasterPrevCubeMatches(in RustCasterStagingStamp cur)
+    {
+        fixed (RustCasterStagingStamp* p = &cur)
+            return cxrs_p18_pass_light_caster_prev_cube_matches(p) != 0;
+    }
+
+    internal static bool P18PassLightCasterLastSplitMatches(in RustCasterStagingStamp cur)
+    {
+        fixed (RustCasterStagingStamp* p = &cur)
+            return cxrs_p18_pass_light_caster_last_split_matches(p) != 0;
+    }
 
     internal static int P18PassLightCasterSelectDynBakes(
         ReadOnlySpan<RustCasterDynBakeInput> cands, ReadOnlySpan<byte> held,

@@ -152,6 +152,14 @@ vec4 CxSnowFieldSample(vec3 worldPos, vec3 N, float fallback, bool useField, boo
 {
     if (uCoverVp[3][3] == 0.0) return vec4(1.0, 0.0, 0.0, 0.0);
     if (!useField || uCoverEsmP.z < 0.5) return vec4(CxWetOpenFast(worldPos, N, fallback), 0.0, 0.0, 0.0);
+    // Level and gently sloped top surfaces read the cached shelter/drift map in one hardware compare + one
+    // bilinear fetch instead of 4 manual RGBA32F texelFetch(uCoverEsm) calls; overhangs/roofs/steep slopes fall through.
+    vec2 topUv;
+    if (N.z >= 0.55 && CxWxTop(worldPos, topUv))
+    {
+        vec4 sh = textureLod(uWxShelter, topUv, 0.0);
+        return wantDrift ? sh : vec4(sh.x, 0.0, 0.0, 0.0);
+    }
     vec4 clip = uCoverVp * vec4(worldPos, 1.0);
     vec3 ndc = clip.xyz / clip.w;
     if (any(greaterThan(abs(ndc.xy), vec2(1.0))) || abs(ndc.z) > 1.0) return vec4(fallback, 0.0, 0.0, 0.0);
@@ -185,20 +193,9 @@ vec4 CxSnowFieldSample(vec3 worldPos, vec3 N, float fallback, bool useField, boo
     vec2 dir = vec2(0.0);
     if (bank > 0.005)
     {
-        float om10 = CxSnowFieldEval(texelFetch(uCoverEsm, clamp(i0 + ivec2(-1, 0), ivec2(0), sz - 1), 0), ref, softZ);
-        float op20 = CxSnowFieldEval(texelFetch(uCoverEsm, clamp(i0 + ivec2(2, 0), ivec2(0), sz - 1), 0), ref, softZ);
-        float om11 = CxSnowFieldEval(texelFetch(uCoverEsm, clamp(i0 + ivec2(-1, 1), ivec2(0), sz - 1), 0), ref, softZ);
-        float op21 = CxSnowFieldEval(texelFetch(uCoverEsm, clamp(i0 + ivec2(2, 1), ivec2(0), sz - 1), 0), ref, softZ);
-        float o0m1 = CxSnowFieldEval(texelFetch(uCoverEsm, clamp(i0 + ivec2(0, -1), ivec2(0), sz - 1), 0), ref, softZ);
-        float o1m1 = CxSnowFieldEval(texelFetch(uCoverEsm, clamp(i0 + ivec2(1, -1), ivec2(0), sz - 1), 0), ref, softZ);
-        float o0p2 = CxSnowFieldEval(texelFetch(uCoverEsm, clamp(i0 + ivec2(0, 2), ivec2(0), sz - 1), 0), ref, softZ);
-        float o1p2 = CxSnowFieldEval(texelFetch(uCoverEsm, clamp(i0 + ivec2(1, 2), ivec2(0), sz - 1), 0), ref, softZ);
-        float gx00 = 0.5 * (o10 - om10), gx10 = 0.5 * (op20 - o00);
-        float gx01 = 0.5 * (o11 - om11), gx11 = 0.5 * (op21 - o01);
-        float gy00 = 0.5 * (o01 - o0m1), gy10 = 0.5 * (o11 - o1m1);
-        float gy01 = 0.5 * (o0p2 - o00), gy11 = 0.5 * (o1p2 - o10);
-        dir = -vec2(mix(mix(gx00, gx10, f.x), mix(gx01, gx11, f.x), f.y),
-                    mix(mix(gy00, gy10, f.x), mix(gy01, gy11, f.x), f.y));
+        float gx = mix(o10 - o00, o11 - o01, f.y);
+        float gy = mix(o01 - o00, o11 - o10, f.x);
+        dir = -vec2(gx, gy);
     }
     return vec4(open, bank, dir);
 }

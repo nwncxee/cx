@@ -49,6 +49,9 @@ internal sealed unsafe partial class VkBackend
         public bool InSimulation;
         /// <summary>True between <c>RENDERSUBMIT_START</c> and <c>RENDERSUBMIT_END</c> for <see cref="FrameId"/>.</summary>
         public bool InRenderSubmit;
+        /// <summary>True on the single transitional frame where a swapchain was created or recreated mid-frame, so
+        /// unbalanced submit/present markers are skipped until the next full sleep/render/present bracket begins.</summary>
+        public bool WaitNextFrame;
         /// <summary>True when <c>vkGetLatencyTimingsNV</c> resolved on this device.</summary>
         public bool CanTimings;
         /// <summary>Last completed <c>presentID</c> folded into the current timing period.</summary>
@@ -286,6 +289,7 @@ internal sealed unsafe partial class VkBackend
     internal void BeginRenderSubmit(bool lowLatency)
     {
         if (!OnThread("BeginRenderSubmit")) return;
+        _lat.WaitNextFrame = false;
         SyncLowLatency(lowLatency);
         RustP16VkBeginRenderSubmitPlan plan = RustHost.P16VkLatencyBeginRenderSubmit(
             NvSwapArmed, _lat.InSimulation, _lat.InRenderSubmit, _lat.FrameId, _lat.LastPresentId);
@@ -307,7 +311,7 @@ internal sealed unsafe partial class VkBackend
     /// <summary>Return the monotonic <c>VkLatencySubmissionPresentIdNV</c> value to attach to a frame graphics submit.</summary>
     private bool TryGetNvSubmitPresentId(out ulong presentId)
     {
-        if (!NvSwapArmed)
+        if (!NvSwapArmed || _lat.WaitNextFrame)
         {
             presentId = 0;
             return false;
@@ -321,6 +325,7 @@ internal sealed unsafe partial class VkBackend
     /// <summary>Emit pre-present low-latency markers and return the <c>VkPresentIdKHR</c> value (0 when none applies).</summary>
     private ulong BeforeQueuePresent()
     {
+        if (_lat.WaitNextFrame) return 0;
         RustP16VkBeforePresentPlan plan = RustHost.P16VkLatencyBeforePresent(
             (byte)_lat.Kind, _lat.Enabled, _lat.AmdInputSent, NvSwapArmed, _lat.FrameId, _lat.LastPresentId);
         _lat.FrameId = plan.NewFrameId;
@@ -343,6 +348,15 @@ internal sealed unsafe partial class VkBackend
     /// <summary>Record post-present markers and arm the next post-present sleep once a present succeeds.</summary>
     private void AfterQueuePresent(ulong presentId, VkResult r)
     {
+        if (_lat.WaitNextFrame)
+        {
+            if (r == VkResult.Success || r == VkResult.SuboptimalKHR)
+            {
+                _lat.WaitNextFrame = false;
+                _lat.PresentedSinceSleep = true;
+            }
+            return;
+        }
         RustP16VkAfterPresentPlan plan = RustHost.P16VkLatencyAfterPresent(
             NvSwapArmed, _lat.CanTimings, presentId, (int)r, _lat.LastPresentId, _lat.TimingPollTick);
         _lat.LastPresentId = plan.NewLastPresentId;
@@ -408,11 +422,14 @@ internal sealed unsafe partial class VkBackend
     private void ResetSwapchainLatency()
     {
         _lat.SwapchainArmed = false;
+        _lat.FrameId = 1;
         _lat.LastPresentId = 0;
+        _lat.LastSubmitPresentId = 0;
         _lat.AmdInputSent = false;
         _lat.InSimulation = false;
         _lat.InRenderSubmit = false;
         _lat.PresentedSinceSleep = false;
+        _lat.WaitNextFrame = true;
         _lat.LastTimingPresentId = 0;
         _lat.TimingMinPresentId = 0;
         _lat.TimingPollTick = 0;

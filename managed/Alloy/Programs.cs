@@ -71,6 +71,8 @@ internal static unsafe class Programs
         ContentPrograms.DropSpliced(keepWanted);
         VkContentCompile.Clear();
         VanillaShader.ClearCache();
+        ShaderResource.ClearCache();
+        VkPrograms.ClearCache();
         GuiPassVk.RequestReload();
         if (dropVk) AlloyRenderer.VkDropSpliced();
         _log?.Info("AlloyRenderer: module/content chain changed (or alloy.native was edited) -- the spliced programs "

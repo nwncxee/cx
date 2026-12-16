@@ -132,21 +132,55 @@ public sealed unsafe class DbTable : IDisposable
     [DllImport("cxrs"), SuppressGCTransition]
     private static extern void cxrs_db_table_take_dirty(IntPtr t);
 
+    public enum StaticTrackKind : byte { None = 0, Objects = 1, Parts = 2 }
+
+    /// <summary>Ring capacity for recent static-object / static-part marks; overflow falls back to a full watch scan.</summary>
+    public const int StaticDirtyRingCap = 256;
+    private const int StaticDirtyRingMask = StaticDirtyRingCap - 1;
+
     private readonly uint[] _gen;
     private readonly long[] _markAt;
     private readonly long[]? _poseClock;
+    private readonly StaticTrackKind _staticKind;
+    private readonly int[]? _staticDirtyRing;
     private long _markClock;
+    private long _staticMarkClock;
     private long _reMarkClock;
     private long _takeMarkClock;
     private long _poseSeq;
     private IntPtr _tbl;
 
-    public DbTable(int capacity, long[]? poseClock = null)
+    public DbTable(int capacity, long[]? poseClock = null, StaticTrackKind staticKind = StaticTrackKind.None)
     {
         _gen = new uint[capacity];
         _markAt = new long[capacity];
         _poseClock = poseClock;
+        _staticKind = staticKind;
+        _staticDirtyRing = staticKind != StaticTrackKind.None ? new int[StaticDirtyRingCap] : null;
         _tbl = cxrs_db_table_new(capacity);
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private void RecordStaticTouch(int i)
+    {
+        if (_staticDirtyRing == null) return;
+        if (_staticKind == StaticTrackKind.Objects)
+        {
+            if ((uint)i < (uint)SceneDb.ObjFlags.Length && (SceneDb.ObjFlags[i] & ObjFlag.Static) != 0)
+            {
+                long seq = unchecked(++_staticMarkClock);
+                _staticDirtyRing[(int)(seq & StaticDirtyRingMask)] = i;
+            }
+        }
+        else if ((uint)i < (uint)SceneDb.PartObj.Length)
+        {
+            int oi = SceneDb.PartObj[i].Index;
+            if ((uint)oi < (uint)SceneDb.ObjFlags.Length && (SceneDb.ObjFlags[oi] & ObjFlag.Static) != 0)
+            {
+                long seq = unchecked(++_staticMarkClock);
+                _staticDirtyRing[(int)(seq & StaticDirtyRingMask)] = i;
+            }
+        }
     }
 
     ~DbTable() => Dispose();
@@ -189,6 +223,7 @@ public sealed unsafe class DbTable : IDisposable
             _gen[idx] = g;
             _markAt[idx] = unchecked(++_markClock);
             _reMarkClock = unchecked(_reMarkClock + 1);
+            RecordStaticTouch(idx);
             if (_poseClock != null) _poseClock[idx] = 0;
         }
     }
@@ -227,7 +262,11 @@ public sealed unsafe class DbTable : IDisposable
         if (cap <= 0) return;
         for (int i = first; i < first + cap; i++)
         {
-            if (LiveAt(i)) _markAt[i] = unchecked(++_markClock);
+            if (LiveAt(i))
+            {
+                _markAt[i] = unchecked(++_markClock);
+                RecordStaticTouch(i);
+            }
             _gen[i] = cxrs_db_table_gen_at(_tbl, i);
             if (_poseClock != null) _poseClock[i] = 0;
         }
@@ -256,6 +295,7 @@ public sealed unsafe class DbTable : IDisposable
         {
             if (_markAt[i] > _takeMarkClock) _reMarkClock = unchecked(_reMarkClock + 1);
             _markAt[i] = unchecked(++_markClock);
+            RecordStaticTouch(i);
         }
         if (_poseClock != null && (d & (Dirty.Anim | Dirty.Xform | Dirty.Tree)) != 0 && (uint)i < (uint)_poseClock.Length)
             _poseClock[i] = unchecked(++_poseSeq);
@@ -270,6 +310,11 @@ public sealed unsafe class DbTable : IDisposable
 
     /// <summary>A monotonic stamp per mark on the game thread so readers can test change with one compare.</summary>
     public long MarkClock => _markClock;
+    /// <summary>Monotonic stamp bumped only when a static (<see cref="ObjFlag.Static"/>) record is marked or freed.</summary>
+    public long StaticMarkClock => _staticMarkClock;
+    /// <summary>Record index recorded at static-mark sequence <paramref name="seq"/> inside the 256-entry dirty ring.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public int StaticDirtyAt(long seq) => _staticDirtyRing![(int)(seq & StaticDirtyRingMask)];
     /// <inheritdoc cref="MarkClock"/>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public long MarkAt(int i) => (uint)i < (uint)_markAt.Length ? _markAt[i] : 0;
@@ -306,8 +351,8 @@ public static partial class SceneDb
     internal static long PartPoseSeq => Parts.PoseSeq;
 
     public static readonly DbTable Scenes = new(MaxScenes);
-    public static readonly DbTable Objects = new(MaxObjects);
-    public static readonly DbTable Parts = new(MaxParts, PartPoseClock);
+    public static readonly DbTable Objects = new(MaxObjects, staticKind: DbTable.StaticTrackKind.Objects);
+    public static readonly DbTable Parts = new(MaxParts, PartPoseClock, DbTable.StaticTrackKind.Parts);
     public static readonly DbTable Cameras = new(MaxCameras);
 
     // ---- objects (the CAurObject records) ----

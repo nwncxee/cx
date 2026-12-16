@@ -324,6 +324,17 @@ void CxShGather(ivec2 p, float viewDepth, vec3 N)
         CxShTap(q + ivec2(0, s.y), 0.1875, viewDepth, N, s2, v2, w.z);
         CxShTap(q + s,             0.0625, viewDepth, N, s3, v3, w.w);
     }
+    cxShHave = any(greaterThan(w, vec4(0.0)));
+#ifndef CX_SH_INLOOP
+    // Fast path: when every neighbor visibility sample is fully lit (1.0) and at least one neighbor matched,
+    // every light resolves to 1.0 without slot merging or bilateral folding.
+    if (cxShHave && all(greaterThanEqual(min(min(v0, v1), min(v2, v3)), vec4(1.0))))
+    {
+        cxShSlot = ivec4(-1);
+        cxShVis = vec4(1.0);
+        return;
+    }
+#endif
     ivec4 want = s0;
     if (w.x <= 0.0) want = w.y >= w.z && w.y >= w.w ? s1 : w.z >= w.w ? s2 : s3;
     if (uShRes > 1)
@@ -345,7 +356,6 @@ void CxShGather(ivec2 p, float viewDepth, vec3 N)
     if (den.y <= 0.0) cxShSlot.y = -1;
     if (den.z <= 0.0) cxShSlot.z = -1;
     if (den.w <= 0.0) cxShSlot.w = -1;
-    cxShHave = any(greaterThan(w, vec4(0.0)));
     bool n0 = s0.x >= 0, n1 = s1.x >= 0, n2 = s2.x >= 0;
     cxShNear = n0 ? s0 : n1 ? s1 : n2 ? s2 : s3;
     cxShNearVis = n0 ? v0 : n1 ? v1 : n2 ? v2 : v3;
@@ -479,9 +489,7 @@ void CxTileMark(int i, vec3 lo, vec3 hi, vec3 fcw, float fr, bool hotOn, uint zM
 }
 
 /// L2: the froxels this tile's pixels read -- every column its rect crosses, every slice between its nearest and
-/// farthest deferred pixel -- each walked to its kept prefix, every entry tested against the tile's own box. A light
-/// the box test drops is outside its own window at every pixel of the tile, and one the pixel's froxel culled while
-/// another kept it has no share there, so the walk over the union adds what the walk over the froxel did.
+/// farthest deferred pixel -- each walked to its kept prefix, every entry tested against the tile's own box.
 void CxTileGather(uint lane, vec3 lo, vec3 hi, vec3 fcw, float fr, bool hotOn, uint zMask, bool needCold)
 {
     vec2 a = vec2(gl_WorkGroupID.xy * gl_WorkGroupSize.xy + uvec2(uRect.xy)) + 0.5;
@@ -769,19 +777,26 @@ vec3 CxClusteredLightLmCached(vec3 worldPos, vec3 N, vec3 V, float viewDepth, fl
         float ndl = min(smoothstep(0.0, 2.0, tWrap * (1.0 / (1.0 + CX_SOFTEN)) + CX_SOFTEN / (1.0 + CX_SOFTEN)) * 2.0, 1.0) * CxSurfFade(L);
         if (!(ndl > 0.0)) continue;
         vec3 dif = c * (att * ndl);
-        float spread = CxSrcSpread(dd * invD) * cxLod;
-        vec3 H = normalize(V + L);
-        float NoH = clamp(dot(N, H), 0.0, 1.0);
-        float VoH = clamp(dot(H, V), 0.0, 1.0);
-        float fv = CxFresnel(VoH);
-        float NoL = clamp(ndlRaw, 0.0, 1.0);
-        float lobe = CxSpecLobeH(NoH, NoL, fv, rough, specularity, spread);
-        vec3 spc = dif * CX_LOOP_SPEC_H(lobe, NoH, NoL, NoV, VoH, fv, spread);
-        if (mirror) spc *= glossW;
-        if (glossy && slot >= 0 && !farSh)
+        vec3 spc = vec3(0.0);
+        // Under light.fullmodel > 0, back-facing wrapped lights (ndlRaw <= 0) and dim tail lights on non-glossy
+        // surfaces (cxLod <= 0) skip specular evaluation; glossy surfaces keep full highlights and mirror taps.
+        if (uFullModel <= 0.0 || (ndlRaw > 0.0 && (cxLod > 0.0 || glossy)))
         {
-            float l = dot(dif, vec3(0.2126, 0.7152, 0.0722)) * lobe;
-            if (l > mLum) { mLum = l; mSlot = slot; mNdl = ndlRaw; mSpc = spc; }
+            float spread = CxSrcSpread(dd * invD) * cxLod;
+            vec3 H = normalize(V + L);
+            float NoH = clamp(dot(N, H), 0.0, 1.0);
+            float VoH = clamp(dot(H, V), 0.0, 1.0);
+            float fv = CxFresnel(VoH);
+            float NoL = clamp(ndlRaw, 0.0, 1.0);
+            float lobe = CxSpecLobeH(NoH, NoL, fv, rough, specularity, spread);
+            spc = dif * CX_LOOP_SPEC_H(lobe, NoH, NoL, NoV, VoH, fv, spread);
+            if (!glossy && uFullModel > 0.0) spc *= cxLod;
+            if (mirror) spc *= glossW;
+            if (glossy && slot >= 0 && !farSh)
+            {
+                float l = dot(dif, vec3(0.2126, 0.7152, 0.0722)) * lobe;
+                if (l > mLum) { mLum = l; mSlot = slot; mNdl = ndlRaw; mSpc = spc; }
+            }
         }
         if (mirror) { spec += spc; continue; }
         vec3 unsh = CxPointDiffuse(c, att, ndlRaw, ndl);
@@ -973,13 +988,13 @@ void main()
         int w = int(cs.w);
         bool isStatic = CxLightIsStatic(w);
         int slot = CxLightSlot(w);
-        if (slot >= 0 && farW > 0.0) atomicOr(sTileHasCube, 1u);
         float imp = dot(abs(cs.rgb), vec3(0.299, 0.587, 0.114)) * farW;
         pMeta = uint(clamp(slot + 16, 0, 0x7fff)) | (isStatic ? 0x8000u : 0u)
               | (packHalf2x16(vec2(min(imp, 65504.0), 0.0)) << 16u);
         vec3 dv = e - clamp(e, lo, hi);
         float fMin2 = dot(dv, dv) * invRR;
         pKeep = farW > 0.0 && rw > 0.0 && fMin2 < 1.002 && (rw >= 65000.0 || fMin2 <= rw * 1.002);
+        if (pKeep && slot >= 0) atomicOr(sTileHasCube, 1u);
         if (pKeep && sN > 1u && (uRelevance.x > 0.0 || uFullModel > 0.0))
         {
             pInRel = true;
@@ -999,7 +1014,8 @@ void main()
             else atomicMax(sColdFloorBits, f0Bits);
         }
     }
-    if (anySurface && anySurfCube) CxShLoad(lane);
+    // Issue half-res shadow record fetches BEFORE barrier() so uShKey/uShVis latency hides behind preload SSBO loads.
+    if (anySurface && anySurfCube && (uTiles == 0 || sN != 0u)) CxShLoad(lane);
     barrier();
     uint pBkt = 4u;
     if (pValid && pKeep)

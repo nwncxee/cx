@@ -395,22 +395,15 @@ internal static unsafe partial class MeshChart
         Rebase(j);
         Span<int> hdr = stackalloc int[4] { j.VertCount, j.IdxCount, j.HasNrm ? 1 : 0, j.HasUv ? 1 : 0 };
         bool hasUvSets = CX.Alloy.Db.MeshArena.CarriesUvSets(j.Format);
-        int total = hdr.Length * sizeof(int)
-                  + j.VertCount * 3 * sizeof(float)
-                  + (j.HasNrm ? j.VertCount * 3 * sizeof(float) : 0)
-                  + (j.HasUv ? j.VertCount * 2 * sizeof(float) : 0)
-                  + (hasUvSets ? j.VertCount * 6 * sizeof(float) : 0)
-                  + j.IdxCount * sizeof(ushort);
-        byte[] buf = new byte[total];
-        int at = 0;
-        void Put(ReadOnlySpan<byte> b) { b.CopyTo(buf.AsSpan(at)); at += b.Length; }
-        Put(MemoryMarshal.AsBytes(hdr));
-        Put(MemoryMarshal.AsBytes(j.Local.AsSpan(0, j.VertCount * 3)));
-        if (j.HasNrm) Put(MemoryMarshal.AsBytes(j.Nrm.AsSpan(0, j.VertCount * 3)));
-        if (j.HasUv) Put(MemoryMarshal.AsBytes(j.Uv.AsSpan(0, j.VertCount * 2)));
-        if (hasUvSets) Put(MemoryMarshal.AsBytes(j.UvSets.AsSpan(0, j.VertCount * 6)));
-        Put(MemoryMarshal.AsBytes(j.Idx.AsSpan(0, j.IdxCount)));
-        byte[] digest = Sha256.HashData(buf);
+        var hasher = Sha256.Streamer.Create();
+        hasher.Append(MemoryMarshal.AsBytes(hdr));
+        hasher.Append(MemoryMarshal.AsBytes(j.Local.AsSpan(0, j.VertCount * 3)));
+        if (j.HasNrm) hasher.Append(MemoryMarshal.AsBytes(j.Nrm.AsSpan(0, j.VertCount * 3)));
+        if (j.HasUv) hasher.Append(MemoryMarshal.AsBytes(j.Uv.AsSpan(0, j.VertCount * 2)));
+        if (hasUvSets) hasher.Append(MemoryMarshal.AsBytes(j.UvSets.AsSpan(0, j.VertCount * 6)));
+        hasher.Append(MemoryMarshal.AsBytes(j.Idx.AsSpan(0, j.IdxCount)));
+        Span<byte> digest = stackalloc byte[32];
+        hasher.Finish(digest);
         return BinaryPrimitives.ReadUInt64LittleEndian(digest);
     }
 

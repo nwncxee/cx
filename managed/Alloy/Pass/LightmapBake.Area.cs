@@ -316,7 +316,7 @@ internal static unsafe partial class LightmapBake
         string? no = (SetHash != 0 || _closed) && !confirmed ? $"the live walk closed on another static set first ({SetHash:x16}, the plan has {plan.SetHash:x16}: {SetDiff(plan.SetPosR, plan.SetCol, plan.SetPosR.Length)})"
                    : _rectN != 0 ? $"{_rectN} rects were already minted"
                    : plan.Settings != AreaSettingsHash() ? "the bake settings moved between the load and the edge"
-                   : plan.Layers > Layers ? $"{plan.Layers} pages, past the {Layers}-page pool lightmap.vram allows"
+                   : plan.Layers > PoolLimit ? $"{plan.Layers} pages, past the {PoolLimit}-page pool lightmap.vram allows"
                    : null;
         _answerIn = false; _answerPlan = null; _areaWant = false; _areaAsked = false;
         if (no != null)
@@ -329,6 +329,13 @@ internal static unsafe partial class LightmapBake
         {
             _areaLate++;
             _log?.Always($"LightmapBake: the area bake cache for {key:x16} is REFUSED at the edge -- invalid packer state; the area packs and probes its rects as on a first visit");
+            return;
+        }
+        if (plan.Layers > 0 && !VkEnsurePages(plan.Layers, exact: true))
+        {
+            cxrs_lm_packer_clear(_packer);
+            _areaLate++;
+            _log?.Always($"LightmapBake: the area bake cache for {key:x16} is REFUSED at the edge -- could not allocate {plan.Layers} resident pages");
             return;
         }
         AdoptPlan(plan);
@@ -373,7 +380,7 @@ internal static unsafe partial class LightmapBake
     {
         LightmapAreaPlan? plan = _areaPlan;
         AreaUploadState up = _areaUp;
-        if (plan == null || up.Done) return;
+        if (plan == null || up.Done || _vkb.PagesClearFrame) return;
         long t0 = Stopwatch.GetTimestamp(), wall = (long)((Hold ? HoldAreaUploadMs : AreaUploadMs) * Stopwatch.Frequency / 1000);
         while (up.Next < plan.Unions.Length && Stopwatch.GetTimestamp() - t0 < wall)
         {
@@ -493,10 +500,12 @@ internal static unsafe partial class LightmapBake
     private static int _areaCalmFrom;
 
     /// <summary>Everything <see cref="AreaWrite"/> would refuse a plan for, as a silent predicate: the frame
-    /// driver asks it every frame, so a refusal here must not log.</summary>
+    /// driver asks it every frame, so a refusal here must not log. An adopted plan whose static set drifted on load
+    /// is allowed to overwrite the stale disk cache once all re-keyed rects have finished baking and the area has
+    /// been calm for <see cref="AreaCalmFrames"/>.</summary>
     private static bool AreaWriteReady
         => _areaKey != 0 && !_areaWritten && Enabled && SetHash != 0 && _closed && !_edgePending
-        && (!_areaAdopted || _areaSetOk) && _rectN > 0 && _pending == 0 && _toPack.Count == 0 && _bakePage < 0
+        && (!_areaAdopted || _areaSetOk || _areaDrift > 0) && _rectN > 0 && _pending == 0 && _toPack.Count == 0 && _bakePage < 0
         && _refused + _pastCap == 0 && _bakeSkips == 0 && MeshChart.InFlight == 0;
 
     /// <summary>Once a frame: drive the page readbacks a pending plan is waiting on, or -- for a visit no hold
@@ -627,10 +636,10 @@ internal static unsafe partial class LightmapBake
         if (_areaKey == 0 || _areaWritten || !Enabled || SetHash == 0) return;
         string? no = !complete ? "the hold released before the bake was in"
                    : !_closed ? "the static set never closed on a walk"
-                   : _areaAdopted && !_areaSetOk ? "the adopted set drifted, so the area is still re-keying"
+                   : _areaAdopted && !_areaSetOk && _areaDrift == 0 ? "the adopted set has not been confirmed yet"
                    : _rectN == 0 ? "the area placed no rect"
                    : _refused + _pastCap > 0 ? $"{_refused + _pastCap} rect(s) were refused or past the page cap"
-                   : _pending > 0 || _toPack.Count > 0 ? "rects are still pending"
+                   : _pending > 0 || _toPack.Count > 0 || _bakePage >= 0 ? (_areaAdopted && !_areaSetOk ? "the adopted set drifted, so the area is still re-keying" : "rects are still pending")
                    : _bakeSkips > 0 ? $"{_bakeSkips} bake step(s) were skipped" : null;
         if (no != null) { _log?.Info($"LightmapBake: the area bake cache for {_areaKey:x16} is NOT written -- {no}"); return; }
         ExportPacker(out byte[] pageClass, out int[] shelfX, out int[] shelfY, out int[] shelfH, out int packPage, out int finePage);

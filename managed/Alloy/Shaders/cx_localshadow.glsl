@@ -115,6 +115,9 @@ float CxPenumbra(samplerCubeArray raw, float layer, vec3 d, vec3 u1, vec3 v1,
     if (mc < m) { sum += mc; n += 1.0; }
     float sr = mc < m ? min(uLocalSoft.x, src * (m - mc) / (mc * texel)) : uLocalSoft.x;
     int ns = CxSearchTaps();
+    // Cap live local-cube blocker search to 4 taps (1 per quadrant); sun cascades call CxSearchTaps() directly
+    // for full shadow.search = 8, and the offline lightmap bake (uLocalSoftWorld > 0) keeps the full ceiling.
+    if (uLocalSoftWorld <= 0.0) ns = min(ns, 4);
     mat2 ring = CxSpin(ns, 0.0, texel * sr);
     vec2 dir = vec2(1.0, 0.0);
     for (int k = 0; k < ns; k++)
@@ -385,6 +388,7 @@ float CxLocalShadowFast(int slot, vec3 worldPos, vec3 N, float ndlRaw, float onM
     float vs = texture(uLocalShadow, vec4(d, float(slot)), ref);
     bool dyn = pg > 0.5 && !(onMover > 0.5 && m < CX_LOCAL_DYN_NEAR * uLocalSoft.y);
     float vd = dyn ? texture(uLocalDynShadow, vec4(d, pg - 1.0), ref) : 1.0;
+    if (vd <= 0.0) return mix(1.0, 0.0, uLocalFade[slot]);
     float v = min(vs, vd);
     int taps = min(int(uLocalPcss.z), maxTaps);
     // #326's screen-radius gate and the softness knobs, read exactly as the live filter reads them
@@ -420,4 +424,27 @@ float CxLocalShadowFast(int slot, vec3 worldPos, vec3 N, float ndlRaw, float onM
                         float rot, bool search)
 {
     return CxLocalShadowFast(slot, worldPos, N, ndlRaw, onMover, viewDepth, rot, search, CX_LOCAL_FAST_TAPS);
+}
+
+/// Single hardware 2x2 PCF tap against the static cube alone (no dynamic mover cube fetch, no PCSS):
+/// used on weak deferred shadow lanes (2 and 3) where lanes 0 and 1 already carry mover occlusion.
+float CxLocalShadowHardStatic(int slot, vec3 worldPos, vec3 N, float ndlRaw, float onMover)
+{
+    if (uLocalCubes <= 0 || slot < 0 || slot >= uLocalCubes) return 1.0;
+    vec4 L = uLocalLight[slot];
+    float far = L.w, near = uLocalPlane.x;
+    vec3 d = worldPos - L.xyz;
+    float m = max(max(abs(d.x), abs(d.y)), abs(d.z));
+    if (far <= near || m <= near + CX_LOCAL_BIAS || m >= far) return 1.0;
+    if (onMover > 0.5 && m < uLocalSoft.y) return 1.0;
+    float texel = 2.0 * m * uLocalPlane.y;
+    float slope = ndlRaw <= 0.0 ? 0.0
+                  : min(sqrt(max(1.0 - ndlRaw * ndlRaw, 0.0)) / max(ndlRaw, 0.1),
+                        CX_LOCAL_SLOPE_MAX) * (1.0 - uLocalMedia);
+    d += N * (texel * (CX_LOCAL_NORMAL_OFFSET * (1.0 - uLocalMedia)
+                       + CX_LOCAL_SLOPE_OFFSET * slope));
+    m = clamp(max(max(abs(d.x), abs(d.y)), abs(d.z)) - CX_LOCAL_BIAS * (1.0 + slope), near, far);
+    float ref = far / (far - near) * (1.0 - near / m);
+    float vs = texture(uLocalShadow, vec4(d, float(slot)), ref);
+    return mix(1.0, vs, uLocalFade[slot]);
 }

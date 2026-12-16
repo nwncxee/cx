@@ -20,7 +20,7 @@ public static unsafe partial class MeshArena
     /// staged VMA library is loadable and there is a log for a refusal to be named on. The ONE refusal site:
     /// the arena is where all of Alloy's world geometry lands, so a store VMA will not place anything in is
     /// an <see cref="AlloyGate.Fail"/> -- named on screen and in the log -- not an empty world.</summary>
-    private static VmaVirtualBlock Blocked<T>(Store<T> store)
+    private static VmaVirtualBlock Blocked<T>(Store<T> store) where T : unmanaged
     {
         if (!store.Block.IsNull || store.BlockRefused) return store.Block;
         var ci = new VmaVirtualBlockCreateInfo { size = (ulong)store.Cap };
@@ -42,7 +42,7 @@ public static unsafe partial class MeshArena
     /// <summary>Place <paramref name="n"/> elements in <paramref name="store"/>, best fit, alignment 1 (the
     /// unit IS a vertex or an index). False = no block, or they do not fit; either is the caller's counted
     /// refusal.</summary>
-    private static bool Place<T>(Store<T> store, int n, out VmaVirtualAllocation at, out int first)
+    private static bool Place<T>(Store<T> store, int n, out VmaVirtualAllocation at, out int first) where T : unmanaged
     {
         at = VmaVirtualAllocation.Null; first = 0;
         VmaVirtualBlock block = Blocked(store);

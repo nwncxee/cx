@@ -92,5 +92,8 @@ internal static unsafe partial class OwnedTextures
         if (id.IsNull && !VkTextures.Has(dst)) return;
         for (int l = 0; l < levels; l++)
             if (!VkTextures.Upload(vk, dst, l, blocks.AsSpan((int)off[l], BcnEncode.LevelSize(lw[l], lh[l], bc3)))) { VkTextures.Forget(dst); return; }
+        // Re-point an engine-held source name at the compressed image so the raw RGBA8 VkImage frees immediately
+        // while GuiPassVk (which binds by the engine's cell name) keeps sampling a live image.
+        if (_engineHeld.Contains(src)) VkTextures.Clone(dst, src, in s);
     }
 }

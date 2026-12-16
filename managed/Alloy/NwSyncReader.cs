@@ -86,6 +86,9 @@ internal static unsafe partial class NwSyncReader
 
     /// <summary>The live source, or null when no manifest is a search source. Written by the main thread only.</summary>
     private static volatile Source? _source;
+    /// <summary>Most recently published source, retained across cross-server reconnects using the identical NWSync
+    /// manifest so the 1M-entry <see cref="Source.ShardIndex"/> is reused instead of re-scanned for several seconds.</summary>
+    private static Source? _lastSource;
     /// <summary>Every manifest the engine currently holds, as <c>AddManifest</c> announced them. More than one
     /// and <see cref="_source"/> stays null: which table wins a resref is the resource manager's priority walk,
     /// and this reader will not guess it.</summary>
@@ -357,8 +360,25 @@ internal static unsafe partial class NwSyncReader
             _source = null;
             return;
         }
-        _source = new Source(dir, _manifests[0]);
-        _opens++;
+        if (_source != null
+            && string.Equals(_source.Dir, dir, StringComparison.Ordinal)
+            && string.Equals(_source.Manifest, _manifests[0], StringComparison.Ordinal))
+        {
+            if (dirOverride == null) EnsurePack();
+            return;
+        }
+        Source? cached = _lastSource;
+        if (cached != null
+            && string.Equals(cached.Dir, dir, StringComparison.Ordinal)
+            && string.Equals(cached.Manifest, _manifests[0], StringComparison.Ordinal))
+        {
+            _source = cached;
+        }
+        else
+        {
+            _source = _lastSource = new Source(dir, _manifests[0]);
+            _opens++;
+        }
         if (dirOverride == null) EnsurePack();
     }
 
@@ -1289,6 +1309,7 @@ internal static unsafe partial class NwSyncReader
             DropFixtureFiles(dir);
             _manifests.Clear();
             _source = live;
+            _lastSource = live;
             _armed = armed;
             _calls = _hits = _closedMiss = _metaMiss = _dataMiss = _staleMiss = _busyMiss = _errors = _opens = _ambiguous = 0;
             _metaTicks = _fetchTicks = _zstdTicks = 0;

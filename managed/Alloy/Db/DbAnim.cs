@@ -522,8 +522,9 @@ public static unsafe partial class DbAnim
         bool held = OffView(i);
         if (!held && _rate.WorldActive && (SceneDb.ObjFlags[i] & ObjFlag.Creature) != 0 && SceneDb.ObjAttachTo[i].IsNull)
             RateRecordCreature(i);
+        bool settlingLight = LightmapBake.SettlingClose && _view.HasLight[i] && !SettledIndex(i);
         byte prevBand = _rate.Band[i];
-        float step = held ? dt : RateStep(i, dt);
+        float step = (held || settlingLight) ? dt : RateStep(i, dt);
         if (step < 0f)
         {
             // Near-crowd 1/2 objects still run PartWalk so cloaks stay smooth; far/low-rank 1/4 and 1/8

@@ -25,7 +25,12 @@
     {
         vec3 R = reflect(-V, N);
         float reflNoV = CxReflNoV(NoV, dot(Ng, V));
+#ifdef CX_DEFERRED_SUN
+        vec3 sunRefl = uAreaDiffuse * (CxWrap(dot(N, uAreaDir), uWrapN) * sunFade) + sun;
+        reflShade = CxReflShade(uAreaAmbient * skyView + sunRefl, uAreaAmbient + uAreaDiffuse);
+#else
         reflShade = CxReflShade(uAreaAmbient * skyView + sun, uAreaAmbient + uAreaDiffuse);
+#endif
         vec2 reflAb = CxEnvBrdf(reflNoV, sqrt(rough)) * vec2(1.0, cxFresnel);
         // a classic material rises as inc_lighting.shd:2849's fEnvironmentSpecularity does, damped by sqrt(roughness)
         vec3 reflF = cxModern > 0.5 ? cxF0 * reflAb.x + reflAb.y
@@ -175,7 +180,11 @@
                 | (wxFilm > 0.0 && baked && cxCoat > 0.0 && !CxGlossy(rough) ? CX_GB_FILM : 0u)
                 | (cxRecvShadow == 0.0 ? CX_GB_NOSHADOW : 0u)
                 | (cxModern < 0.5 ? CX_GB_STOCKLOBE : 0u)
-                | (cxFragNormal ? CX_GB_NORMALMAP : 0u);
+                | (cxFragNormal ? CX_GB_NORMALMAP : 0u)
+#ifdef CX_DEFERRED_SUN
+                | CX_GB_DEFERRED_SUN
+#endif
+                ;
         g.N = N; g.rough = rough; g.spec = spec; g.fresnel = cxFresnel;
         g.coat = cxCoat; g.coatRough = cxCoatRough;
         // the reader rebuilds cxSpecScale and fetches the sheen by slot (cx_gbuf)

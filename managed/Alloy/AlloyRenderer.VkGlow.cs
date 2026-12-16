@@ -22,7 +22,8 @@ public sealed unsafe partial class AlloyRenderer
         public VkBackend? Dev;
         public VkProg? Prog;
         public PipelineId Pipe;
-        public bool Tried, Live, TexSaid, MaskDrawn;
+        public bool Tried, Live, TexSaid, MaskDrawn, GlowWarmTried;
+        public Format GlowTarget;
         public BufferId Recs;
         public long RecCap;
         public ImageId Mask;
@@ -41,6 +42,19 @@ public sealed unsafe partial class AlloyRenderer
         vk.Destroy(s.Pipe); s.Pipe = default;
         VkProgFree(vk, s.Prog); s.Prog = null;
         s.Tried = false;
+        s.GlowWarmTried = false;
+    }
+
+    // The first world resolve has the real output format and the active module's
+    // shader stack. Do not fetch any icon or allocate a mask until a real draw.
+    private static void VkWarmGlow(VkBackend vk, ImageId screen, ExtenderLog log)
+    {
+        if (_capturing || Renderer.Highlight.V is not ("mixed" or "glow")) return;
+        VkGlowState s = _vkGlow;
+        if (s.Dev != vk) _vkGlow = s = new VkGlowState { Dev = vk };
+        if (s.Tried || s.GlowWarmTried || !vk.DescOf(screen, out ImageDesc desc)) return;
+        s.GlowWarmTried = true;
+        if (!VkGlowEnsure(vk, s, desc.Fmt, log)) s.Tried = false; // allow the normal on-demand attempt
     }
 
     /// <summary>The opaque/cutout silhouette of every highlighted root the outline did not cover, drawn against the
@@ -151,7 +165,9 @@ public sealed unsafe partial class AlloyRenderer
     /// is said once and the glow sits out.</summary>
     private static bool VkGlowEnsure(VkBackend vk, VkGlowState s, Format target, ExtenderLog log)
     {
+        if (s.Tried && s.GlowTarget != target) VkGlowDropPrograms(vk);
         if (s.Tried) return s.Prog != null;
+        s.GlowTarget = target;
         s.Tried = true;
         s.Side ??= new CommandList("vulkan highlight glow", 1 << 12, log);
         VkProgramText t = WorldDepth.Translate(ShaderResource.Tokens(ShaderSource.Get("cx_gobglow_v.glsl")),

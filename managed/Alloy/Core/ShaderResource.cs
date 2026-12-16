@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Globalization;
 using System.Runtime.InteropServices;
 using System.Text;
@@ -30,6 +31,17 @@ internal static unsafe class ShaderResource
     /// so a resref the engine also loads kills the client at its next shader compile.</summary>
     internal static string? Override(string resref, ExtenderLog? log)
     {
+        bool cacheable = FreshLooseOverride == null && ChainUp;
+        if (cacheable && _fresh.OverrideCache.TryGetValue(resref, out string? cached))
+            return cached;
+        string? result = OverrideUncached(resref, log);
+        if (cacheable && Volatile.Read(ref _fresh.TransientRetryNeeded) == 0)
+            _fresh.OverrideCache[resref] = result;
+        return result;
+    }
+
+    private static string? OverrideUncached(string resref, ExtenderLog? log)
+    {
         byte[]? b = Blob(resref, ResTypeShd, log);
         if (b == null) return null;
         if (ShaderBinary.IsModule(b))
@@ -52,6 +64,9 @@ internal static unsafe class ShaderResource
         return ShaderSource.TryExpand(text, resref, out string? expanded) ? expanded : null;
     }
 
+    /// <summary>Discard the per-module override cache on a module/content edge or shader hot-reload.</summary>
+    internal static void ClearCache() => _fresh.OverrideCache.Clear();
+
     /// <summary>The raw SPIR-V a content author supplied for <paramref name="resref"/>, or null when the resource
     /// is absent, is GLSL text, or the <c>spirv</c> capability gate is off. What may be read off it is checked in
     /// <see cref="ShaderBinary.Validate"/>; the text machinery -- tokens, library splice, the stage contracts --
@@ -73,6 +88,7 @@ internal static unsafe class ShaderResource
         public readonly object Gate = new();
         public readonly TexLoadRead.Handles Handles = new();
         public int TransientRetryNeeded;
+        public readonly Dictionary<string, string?> OverrideCache = new(StringComparer.OrdinalIgnoreCase);
     }
 
     private static readonly FreshLooseState _fresh = new();

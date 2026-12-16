@@ -360,8 +360,10 @@ internal static unsafe partial class TexRegistry
 
         Release(a);
         Expect(StateOf(a) == TexState.Resident, "the first release of two dropped the slot out of Resident");
+        int invIdle0 = InvalidateSerial;
         Release(a);
         Expect(StateOf(a) == TexState.Idle, "the last release did not leave the slot Idle (ADR 0023)");
+        Expect(InvalidateSerial == invIdle0, "a refcount-0 idle transition moved InvalidateSerial -- unrelated static batch caches would bust");
         TexId again = Insert("cx_selfcheck_a", TexKind.Plain);
         Expect(again.Index == a.Index && StateOf(again) == TexState.Resident,
             "an idle slot was not handed back warm -- ADR 0023's second sight costs nothing");
@@ -533,6 +535,38 @@ internal static unsafe partial class TexRegistry
         Decode(dj, one);
         Expect(dj.Compressed && dj.Levels == 1, $"a one-level DDS was given {dj.Levels} level(s) -- the padding is sampled");
         DdsReader.FreePrepared(dj.Data);
+        // 4b: static mipped >=64px TGA transcodes to BC1 (opaque) / BC3 (alpha) on worker while keeping coverage exact.
+        bool bcnBoot = Renderer.Bcn.Boot;
+        try
+        {
+            Renderer.Bcn.Boot = true;
+            var opaquePx = new Rgba8[64 * 64];
+            Array.Fill(opaquePx, new Rgba8(100, 140, 180, 255));
+            byte[] tgaOpaque = Tga(opaquePx, 64, 64);
+            var jOpaque = new Job { Kind = TexKind.Plain, Resref = "cx_test_wall", Mip = true, Loc = new TexLoadRead.TexLocation(TexLoadRead.KindLoose, 0, "", 0, -1, tgaOpaque.Length, false, TgaResType) };
+            Decode(jOpaque, tgaOpaque);
+            Expect(jOpaque.Why == null && jOpaque.Compressed && jOpaque.NativeCompressed && jOpaque.GlFmt == DdsReader.GlFormat(DdsReader.Fmt.Bc1)
+                   && jOpaque.Channels == 3 && jOpaque.Cov == TexCoverage.Opaque && jOpaque.Levels == 7,
+                $"opaque 64x64 mipped TGA did not transcode to BC1 (fmt=0x{jOpaque.GlFmt:x}, comp={jOpaque.Compressed}, cov={jOpaque.Cov})");
+            if (jOpaque.Data != null) NativeMemory.Free(jOpaque.Data);
+
+            opaquePx[0] = new Rgba8(100, 140, 180, 0);
+            byte[] tgaCut = Tga(opaquePx, 64, 64);
+            var jCut = new Job { Kind = TexKind.Plain, Resref = "cx_test_leaf", Mip = true, Cuts = true, Loc = new TexLoadRead.TexLocation(TexLoadRead.KindLoose, 0, "", 0, -1, tgaCut.Length, false, TgaResType) };
+            Decode(jCut, tgaCut);
+            Expect(jCut.Why == null && jCut.Compressed && jCut.NativeCompressed && jCut.GlFmt == DdsReader.GlFormat(DdsReader.Fmt.Bc3)
+                   && jCut.Channels == 4 && jCut.Cov == TexCoverage.Cutout && jCut.Levels == 7,
+                $"cutout 64x64 mipped TGA did not transcode to BC3 with Cutout coverage (fmt=0x{jCut.GlFmt:x}, comp={jCut.Compressed}, cov={jCut.Cov})");
+            if (jCut.Data != null) NativeMemory.Free(jCut.Data);
+        }
+        finally { Renderer.Bcn.Boot = bcnBoot; }
+
+        // 4c: >1024px PBR companion DDS slices to <=1024px while diffuse stays full-res.
+        Expect(SliceLevel(2048, 2048, 4, CompanionMaxSide, out int capLvl, out int capW, out int capH, out long capSkip)
+               && capLvl == 1 && capW == 1024 && capH == 1024 && capSkip == DdsReader.LevelSize(2048, 2048, 4),
+            $"2048x2048 companion slice math gave lvl={capLvl} {capW}x{capH} skip={capSkip}");
+        Expect(!SliceLevel(1024, 1024, 4, CompanionMaxSide, out _, out _, out _, out _),
+            "1024x1024 companion map should not be sliced");
 
         ok &= RuntimeOverrideCheck(log);
         ok &= SamplerOverrideCheck(log);

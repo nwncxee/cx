@@ -28,7 +28,8 @@ public sealed unsafe partial class AlloyRenderer
         public GrassField.ScatterLoc LS;
         public PipelineId CardPipe, BladePipe, CardSoftPipe, CardPrePipe, CardCastPipe, BladeCastPipe, CardMotionPipe, BladeMotionPipe;
         public BufferId Faces, Patches, Mats, Out, Cmd;
-        public long PatchCap, MatCap;
+        public long PatchCap, MatCap, OutCap;
+        public long OutEpoch = -1;
         public ImageId Push, Ground;
         public int GroundW, GroundH;
         /// <summary>The ground copy's format on this device, settled when the class opens.</summary>
@@ -50,11 +51,29 @@ public sealed unsafe partial class AlloyRenderer
 
     private static VkGrassState _vkGrass = new();
 
-    /// <summary>Drop all compiled Vulkan grass programs and pipelines on <paramref name="vk"/> while preserving persistent buffers and images.</summary>
-    private static void VkGrassDropPrograms(VkBackend vk)
+    /// <summary>Drop all compiled Vulkan grass programs and pipelines on <paramref name="vk"/> while preserving persistent buffers and images.
+    /// On a content edge, preserve the scatter compute stage, grass programs, and all 8 pipelines when the spliced card/blade
+    /// GLSL text is unchanged so cross-server transitions with identical resource chains avoid a ~150 ms synchronous rebuild.</summary>
+    private static void VkGrassDropPrograms(VkBackend vk, bool contentEdge = false)
     {
         VkGrassState g = _vkGrass;
         if (g.Dev != vk) return;
+        if (contentEdge && g.Tried && g.Scatter != null && g.Cards != null && !g.Cards.Embedded && _log is ExtenderLog log)
+        {
+            (string Vs, string Fs)? cardsGl = VkPrograms.GlText(VkPrograms.Id.Grass, log, embeddedOnly: false);
+            bool cardsSame = cardsGl is { } cg
+                && string.Equals(g.Cards.GlVs, cg.Vs, StringComparison.Ordinal)
+                && string.Equals(g.Cards.GlFs, cg.Fs, StringComparison.Ordinal);
+            bool bladesSame = false;
+            if (cardsSame && g.Blades != null && !g.Blades.Embedded)
+            {
+                (string Vs, string Fs)? bladesGl = VkPrograms.GlText(VkPrograms.Id.GrassBlade, log, embeddedOnly: false);
+                bladesSame = bladesGl is { } bg
+                    && string.Equals(g.Blades.GlVs, bg.Vs, StringComparison.Ordinal)
+                    && string.Equals(g.Blades.GlFs, bg.Fs, StringComparison.Ordinal);
+            }
+            if (cardsSame && bladesSame) return;
+        }
         vk.Destroy(g.CardPipe); vk.Destroy(g.BladePipe); vk.Destroy(g.CardSoftPipe); vk.Destroy(g.CardPrePipe);
         vk.Destroy(g.CardCastPipe); vk.Destroy(g.BladeCastPipe); vk.Destroy(g.CardMotionPipe); vk.Destroy(g.BladeMotionPipe);
         g.CardPipe = g.BladePipe = g.CardSoftPipe = g.CardPrePipe = default;
@@ -87,6 +106,16 @@ public sealed unsafe partial class AlloyRenderer
 
     /// <summary>Room for the class's binds and draws: a bind and a draw per blade strip and card slot.</summary>
     private const int GrassArenaBytes = 1 << 15;
+    /// <summary>Initial lazy allocation tier for <c>vk grass records</c> (4 MiB), doubling up to <see cref="GrassField.VkRecordBytes"/>.</summary>
+    private const long GrassOutMinBytes = 4L << 20;
+
+    private static long VkGrassOutTier(long needBytes)
+    {
+        long cap = GrassOutMinBytes;
+        while (cap < needBytes && cap < GrassField.VkRecordBytes)
+            cap = Math.Min(cap * 2, GrassField.VkRecordBytes);
+        return Math.Min(cap, GrassField.VkRecordBytes);
+    }
 
     /// <summary>Undo this frame's sub-pixel projection jitter from a perspective unfolded view-projection matrix so
     /// still-camera scatter checks and patch culling do not oscillate with the Halton cycle.</summary>
@@ -121,6 +150,18 @@ public sealed unsafe partial class AlloyRenderer
         VkGrassState g = _vkGrass;
         if (g.Dev != vk) _vkGrass = g = new VkGrassState { Dev = vk };
         if (_capturing) return true;
+        long epoch = GrassField.VkEpoch;
+        if (g.OutEpoch != epoch)
+        {
+            g.OutEpoch = epoch;
+            g.ScatterValid = false;
+            if (!g.Out.IsNull)
+            {
+                vk.Destroy(g.Out);
+                g.Out = default;
+                g.OutCap = 0;
+            }
+        }
         // the velocity sweep and the cascades read what the pass last drew: off, that is nothing
         if (!GrassField.VkOn) { g.ScatterValid = false; GrassField.VkDrew(default, false); return true; }
         if (!VkGrassEnsure(vk, g, log)) { g.ScatterValid = false; return true; }
@@ -129,6 +170,18 @@ public sealed unsafe partial class AlloyRenderer
         {
             g.ScatterValid = false;
             return true;
+        }
+        long needOut = GrassField.VkRecordBytesNeeded(in f);
+        if (g.Out.IsNull || g.OutCap < needOut)
+        {
+            if (!HeldBuffer.Grow(vk, ref g.Out, ref g.OutCap, VkGrassOutTier(needOut), BufferUse.Storage, MemoryKind.Device, PipeFeatures.Grass + "records"))
+            {
+                g.OutCap = 0;
+                g.ScatterValid = false;
+                GrassField.VkDrew(default, false);
+                return true;
+            }
+            g.ScatterValid = false;
         }
         ReadOnlySpan<byte> faces = GrassField.VkNewFaces(out long faceAt);
         bool facesChanged = !faces.IsEmpty;
@@ -301,7 +354,7 @@ public sealed unsafe partial class AlloyRenderer
         if ((statMask | dynMask) == 0 || g.Dev != vk) return;
         GrassField.VkFrame f = GrassField.VkLast(out _);
         bool blades = f.BladeNear + f.BladeFar > 0 && !g.BladeCastPipe.IsNull, cards = f.Slots > 0 && !g.CardCastPipe.IsNull;
-        if (f.Patches == 0 || !(blades || cards)) return;
+        if (f.Patches == 0 || g.Out.IsNull || !(blades || cards)) return;
         VkColourState c = _vkc;
         Span<ImageBinding> ownB = stackalloc ImageBinding[CastOwnMax], ownC = stackalloc ImageBinding[CastOwnMax];
         ownB = ownB[..(blades ? VkGrassCastOwn(g.BladeDepth!, g, c, ownB) : 0)];
@@ -374,7 +427,7 @@ public sealed unsafe partial class AlloyRenderer
         if (g.Dev != vk || _capturing) return;
         GrassField.VkFrame f = GrassField.VkLast(out bool ground);
         bool blades = f.BladeNear > 0 && !g.BladeMotionPipe.IsNull, cards = f.Slots > 0 && !g.CardMotionPipe.IsNull;
-        if (f.Patches == 0 || !(blades || cards)) return;
+        if (f.Patches == 0 || g.Out.IsNull || !(blades || cards)) return;
         VkColourState c = _vkc;
         Matrix4x4 prev = prevVp;
         int* viewport = stackalloc int[4] { 0, 0, w, h };
@@ -534,12 +587,11 @@ public sealed unsafe partial class AlloyRenderer
                     break;
                 case 3:
                     if (g.Faces.IsNull) g.Faces = vk.CreateBuffer(new BufferDesc(GrassField.VkFaceBytes, BufferUse.Storage | BufferUse.CopyDst, MemoryKind.Device, PipeFeatures.Grass + "faces"));
-                    if (g.Out.IsNull) g.Out = vk.CreateBuffer(new BufferDesc(GrassField.VkRecordBytes, BufferUse.Storage, MemoryKind.Device, PipeFeatures.Grass + "records"));
                     if (g.Cmd.IsNull) g.Cmd = vk.CreateBuffer(new BufferDesc(GrassField.VkCmds * 4 * sizeof(uint), BufferUse.Storage | BufferUse.Indirect | BufferUse.CopyDst,
                                                                                MemoryKind.Device, PipeFeatures.Grass + "commands"));
                     if (g.Push.IsNull) g.Push = vk.CreateImage(new ImageDesc(ImageKind.Tex2D, Format.Rgba8, GrassField.VkPushRes, GrassField.VkPushRes, 1, 1, 1, 1,
                                                                              ImageUse.Sampled | ImageUse.CopyDst, PipeFeatures.Grass + "push field"));
-                    if (g.Scatter == null || g.Cards == null || g.Faces.IsNull || g.Out.IsNull || g.Cmd.IsNull || g.Push.IsNull || g.Clamp.IsNull)
+                    if (g.Scatter == null || g.Cards == null || g.Faces.IsNull || g.Cmd.IsNull || g.Push.IsNull || g.Clamp.IsNull)
                     {
                         VkGrassDropPrograms(vk);
                         g.Step = DoneStep;

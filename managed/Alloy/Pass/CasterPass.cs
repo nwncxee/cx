@@ -181,9 +181,9 @@ public sealed unsafe partial class CasterPass : IExtenderService
         => RustHost.P18PassLightCasterDegradeCounts(invalidate, keyChanged, staticEvent);
 
     /// <summary>Is any of the first <paramref name="n"/> live casters in <paramref name="idx"/> inside the fit?</summary>
-    private static bool AnyInFit(int[] idx, int n, Vector3 c, Vector3 dir, float radius, float margin)
+    private static bool AnyInFit(int[] idx, int n, Vector3 c, Vector3 dir, float radius, float margin, int start = 0)
     {
-        for (int q = 0; q < n; q++)
+        for (int q = start; q < n; q++)
         {
             int m = idx[q];
             if (InFit(_liveCx[m] - c.X, _liveCy[m] - c.Y, _liveCz[m] - c.Z, _liveR[m], dir, radius, radius + margin)) return true;
@@ -347,6 +347,10 @@ public sealed unsafe partial class CasterPass : IExtenderService
         // the receiver samples no maps (a one-frame blink, never a lie) and the blanket re-bakes from scratch.
         AlloyRenderer.Step("shadow bracket: the layered flush");
         bool flushed = FlushLayered();
+        RustCasterStagingStamp curStamp = CurrentStagingStamp(_frameSeq);
+        RustHost.P18PassLightCasterCommitFrameStamps(
+            flushed, refreshed, _sunRan && _sunScanned, _cubeRan && _cubeScanned,
+            _sMoverCount > 0, StableSunSource(), in curStamp);
         if (!flushed)
         {
             _layerFlushFails++;
@@ -360,8 +364,8 @@ public sealed unsafe partial class CasterPass : IExtenderService
         {
             if (_invalidate)
             {
-                if (!_sunRan) { Array.Clear(_sunBaked); Array.Clear(_sunDynValid); Array.Clear(SunDynMask); }
-                if (!_cubeRan) { Array.Clear(_cubeBaked); Array.Clear(_cubeRoam); Array.Clear(_dynPageValid); Array.Clear(_dynHeldRun); Array.Clear(CubeDynPage); }
+                if (!_sunRan) { Array.Clear(_sunBaked); Array.Clear(_sunDynValid); Array.Clear(SunDynMask); Array.Clear(_streamMask.Sun); }
+                if (!_cubeRan) { Array.Clear(_cubeBaked); RustHost.P18PassLightCasterClearCubeBaked(); Array.Clear(_cubeRoam); Array.Clear(_dynPageValid); Array.Clear(_dynHeldRun); Array.Clear(CubeDynPage); }
                 if (!coverRan) _coverBaked = false;
                 if (!skyRan) _sky.Baked = false;
             }
@@ -433,6 +437,8 @@ public sealed unsafe partial class CasterPass : IExtenderService
                    $"dynamic cube bakes ({(float)_cubeDynBakedFaces / _frames:F1} faces, {(float)_cubeDynSkipped / _frames:F1} pages held by cadence/budget) per frame, dyn pool {DynPagesUsed()}/{_cubeDynPages} pages at " +
                    $"{_cubeDynSize}px = {_cubeDynPages * CubeFaces * (long)_cubeDynSize * _cubeDynSize * 4 / (1024 * 1024)} MB " +
                    $"beside the static array's {_vk.CubePages * CubeFaces * (long)_vk.CubeSize * _vk.CubeSize * 4 / (1024 * 1024)} MB, {_vk.CubePages}/{_cubeLights} pages) " +
+                   $"(dynamic-only events {_streamMask.DynamicOnly}, direct static sun hits {_streamMask.SunHits}, " +
+                   $"clean static sun tails {_streamMask.SunReuse}, clean static cube tails {_streamMask.CubeReuse}) " +
                    $"(sun {(float)_sunBakedViews / _frames:F1} re-baked, " +
                    $"{(float)_sunSkippedViews / _frames:F1} skipped" +
                    // #306: the static re-bake rate PER CASCADE LAYER is the texel snap's measured reuse
@@ -541,6 +547,7 @@ public sealed unsafe partial class CasterPass : IExtenderService
         _liveSum = 0; _visitSum = 0; _touchedSum = 0;
         _cubeBakedSlots = 0; _cubeSkippedSlots = 0; _cubeOffSlots = 0; _cubeHeldSlots = 0; _cubeRoamSlots = 0; _cubeTurnovers = 0; _moverSum = 0; _ghostSum = 0; _cubeDynBakedPages = 0; _cubeDynBakedFaces = 0;
         _sunBakedViews = 0; _sunSkippedViews = 0;
+        _streamMask.DynamicOnly = 0; _streamMask.SunHits = 0; _streamMask.SunReuse = 0; _streamMask.CubeReuse = 0;
         Array.Clear(_sunStaticL); _sunDynBakedViews = 0; _sunDynSkipped = 0; _cubeDynSkipped = 0;
         CasterGather.LayerDispatches = 0; CasterGather.LayerViews = 0;
         Array.Clear(_bakeWhy);

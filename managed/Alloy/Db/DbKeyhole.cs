@@ -70,14 +70,6 @@ internal static unsafe class DbKeyhole
                         || !ReferenceEquals(st.TopoOrder, order)
                         || !ReferenceEquals(st.TopoSlotPart, slotPart);
 
-        for (int k = 0; k < st.DissolvedCount; k++)
-        {
-            int p = st.DissolvedParts[k];
-            if ((uint)p < (uint)SceneDb.MaxParts && SceneDb.Parts.LiveAt(p))
-                SceneDb.PartDissolve[p] = 1f;
-        }
-        st.DissolvedCount = 0;
-
         if (topoChanged)
         {
             RebuildTopology(st, order, n, slotPart);
@@ -87,7 +79,7 @@ internal static unsafe class DbKeyhole
             for (int k = 0; k < n; k++)
             {
                 int part = slotPart[order[k]];
-                if (part >= 0) SceneDb.PartDissolve[part] = 1f;
+                if (part >= 0) SetPartDissolve(st, part, 1f);
             }
         }
 
@@ -111,22 +103,38 @@ internal static unsafe class DbKeyhole
                 if (c < 0) continue;
                 if (st.CandNext[c] < 0)
                 {
-                    int part = st.CandPart[c];
-                    SceneDb.PartDissolve[part] = 0f;
-                    _cut++;
-                    RecordDissolved(st, part);
+                    MarkDissolved(st, st.CandPart[c]);
                     continue;
                 }
                 for (; c >= 0; c = st.CandNext[c])
                 {
-                    int slot = st.CandSlot[c], part = st.CandPart[c];
+                    int slot = st.CandSlot[c];
                     if (!PartTable.KeyholeDissolvesBox(in AlloyRenderer._oBox[slot], on, plane, cut)) continue;
-                    SceneDb.PartDissolve[part] = 0f;
-                    _cut++;
-                    RecordDissolved(st, part);
+                    MarkDissolved(st, st.CandPart[c]);
                 }
             }
         }
+
+        // Diff against the previous dissolved set: parts still dissolved stay at 0f without
+        // bumping DissolveClock (avoiding 0->1->0 churn that overflows DissolveRingCap every walking frame);
+        // only parts that left the corridor transition 0f->1f.
+        for (int k = 0; k < st.DissolvedCount; k++)
+        {
+            int p = st.DissolvedParts[k];
+            if ((uint)p < (uint)SceneDb.MaxParts)
+            {
+                int w = p >> 6;
+                ulong bit = 1UL << (p & 63);
+                st.PrevMask[w] &= ~bit;
+                if ((st.CurrMask[w] & bit) != 0) continue;
+                if (SceneDb.Parts.LiveAt(p))
+                    SetPartDissolve(st, p, 1f);
+            }
+        }
+        (st.DissolvedParts, st.NextDissolvedParts) = (st.NextDissolvedParts, st.DissolvedParts);
+        (st.PrevMask, st.CurrMask) = (st.CurrMask, st.PrevMask);
+        st.DissolvedCount = st.NextDissolvedCount;
+        st.NextDissolvedCount = 0;
         _sweeps++;
     }
 
@@ -150,20 +158,67 @@ internal static unsafe class DbKeyhole
 
     private sealed class KeyholeCacheState
     {
+        public const int FlipRingCap = 256;
+        public const int FlipRingMask = FlipRingCap - 1;
         public int TopoSet = -1, TopoBox = -1, TopoLod = -1, TopoN = -1;
         public int[]? TopoOrder, TopoSlotPart;
-        public int ObjCount, CandCount, DissolvedCount;
+        public int ObjCount, CandCount, DissolvedCount, NextDissolvedCount, DissolveClock;
         public int[] ObjIdx = new int[256], ObjHead = new int[256];
         public Box[] ObjBox = new Box[256];
         public int[] CandSlot = new int[1024], CandPart = new int[1024], CandNext = new int[1024];
-        public int[] DissolvedParts = new int[256];
+        public int[] DissolvedParts = new int[256], NextDissolvedParts = new int[256];
+        public ulong[] PrevMask = new ulong[(SceneDb.MaxParts + 63) >> 6];
+        public ulong[] CurrMask = new ulong[(SceneDb.MaxParts + 63) >> 6];
+        public readonly int[] FlipRing = new int[FlipRingCap];
         public readonly int[] ObjMap = new int[SceneDb.MaxObjects];
     }
 
     private static readonly KeyholeCacheState _cache = new();
 
-    private static void RecordDissolved(KeyholeCacheState st, int part)
+    /// <summary>Monotonic clock bumped whenever a part's <see cref="SceneDb.PartDissolve"/> <c>&lt; 1f</c> state flips.</summary>
+    internal static int DissolveClock => _cache.DissolveClock;
+
+    /// <summary>Ring capacity of recent dissolve state flips; overflow falls back to a full watch scan.</summary>
+    internal const int DissolveRingCap = KeyholeCacheState.FlipRingCap;
+
+    /// <summary>Part index whose <see cref="SceneDb.PartDissolve"/> flipped at sequence <paramref name="seq"/>.</summary>
+    internal static int DissolveRingAt(int seq) => _cache.FlipRing[seq & KeyholeCacheState.FlipRingMask];
+
+    private static void SetPartDissolve(KeyholeCacheState st, int part, float value)
     {
+        float prev = SceneDb.PartDissolve[part];
+        if (prev == value) return;
+        SceneDb.PartDissolve[part] = value;
+        if ((prev < 1f) != (value < 1f))
+        {
+            int seq = unchecked(++st.DissolveClock);
+            st.FlipRing[seq & KeyholeCacheState.FlipRingMask] = part;
+        }
+    }
+
+    private static void MarkDissolved(KeyholeCacheState st, int part)
+    {
+        if ((uint)part >= (uint)SceneDb.MaxParts) return;
+        int w = part >> 6;
+        ulong bit = 1UL << (part & 63);
+        if ((st.CurrMask[w] & bit) == 0)
+        {
+            st.CurrMask[w] |= bit;
+            if (st.NextDissolvedCount >= st.NextDissolvedParts.Length)
+                Array.Resize(ref st.NextDissolvedParts, st.NextDissolvedParts.Length * 2);
+            st.NextDissolvedParts[st.NextDissolvedCount++] = part;
+            SetPartDissolve(st, part, 0f);
+        }
+        _cut++;
+    }
+
+    private static void RecordPrevDissolved(KeyholeCacheState st, int part)
+    {
+        if ((uint)part >= (uint)SceneDb.MaxParts) return;
+        int w = part >> 6;
+        ulong bit = 1UL << (part & 63);
+        if ((st.PrevMask[w] & bit) != 0) return;
+        st.PrevMask[w] |= bit;
         if (st.DissolvedCount >= st.DissolvedParts.Length)
             Array.Resize(ref st.DissolvedParts, st.DissolvedParts.Length * 2);
         st.DissolvedParts[st.DissolvedCount++] = part;
@@ -180,11 +235,15 @@ internal static unsafe class DbKeyhole
             int i = order[k];
             int part = slotPart[i];
             if (part < 0) continue;
-            SceneDb.PartDissolve[part] = 1f;
             DbId obj = SceneDb.PartObj[part];
-            if (!SceneDb.Objects.Valid(obj)) continue;
+            if (!SceneDb.Objects.Valid(obj) || (SceneDb.ObjFlags[obj.Index] & (ObjFlag.Tile | ObjFlag.Static)) == 0)
+            {
+                SetPartDissolve(st, part, 1f);
+                continue;
+            }
+            if (SceneDb.PartDissolve[part] != 1f)
+                RecordPrevDissolved(st, part);
             int o = obj.Index;
-            if ((SceneDb.ObjFlags[o] & (ObjFlag.Tile | ObjFlag.Static)) == 0) continue;
 
             int e = st.ObjMap[o] - 1;
             if (e < 0)
@@ -439,7 +498,13 @@ internal static unsafe class DbKeyhole
          _lastSet, _lastBox, _lastLod, _lastN) = was;
         _cache.TopoSet = -1; _cache.TopoBox = -1; _cache.TopoLod = -1; _cache.TopoN = -1;
         _cache.TopoOrder = null; _cache.TopoSlotPart = null;
-        _cache.DissolvedCount = 0; _cache.CandCount = 0;
+        for (int k = 0; k < _cache.DissolvedCount; k++)
+        {
+            int p = _cache.DissolvedParts[k];
+            if ((uint)p < (uint)SceneDb.MaxParts)
+                _cache.PrevMask[p >> 6] &= ~(1UL << (p & 63));
+        }
+        _cache.DissolvedCount = 0; _cache.NextDissolvedCount = 0; _cache.CandCount = 0;
         for (int e = 0; e < _cache.ObjCount; e++) _cache.ObjMap[_cache.ObjIdx[e]] = 0;
         _cache.ObjCount = 0;
         log.Info(check.Ok ? "DbKeyhole.SelfCheck: passed"
@@ -478,11 +543,31 @@ internal static unsafe class DbKeyhole
             int[] cSlotPart = { nearPart, farPart };
             _lastSet = -1; _cache.TopoSet = -1;
             const float invSqrt2 = 0.70710678f;
+            int clockBefore = DissolveClock;
             Write(1, 1.5f, 0f, invSqrt2, -invSqrt2, 0f, cOrder, 2, cSlotPart, cam);
             check.Expect(SceneDb.PartDissolve[nearPart] == 0f,
                          "a tile inside the (eye, target) keyhole corridor dissolves");
             check.Expect(SceneDb.PartDissolve[farPart] == 1f,
                          "a tile far outside the keyhole corridor is culled even when in front of the infinite plane");
+            check.Expect(DissolveClock - clockBefore == 1,
+                         "initial dissolve bumps DissolveClock once for the single dissolved tile");
+
+            // Walking camera shift keeping nearPart dissolved must NOT bounce 0->1->0 or bump DissolveClock.
+            int clockSteady = DissolveClock;
+            Write(1, 1.55f, 0f, invSqrt2, -invSqrt2, -0.05f, cOrder, 2, cSlotPart, cam);
+            check.Expect(SceneDb.PartDissolve[nearPart] == 0f && DissolveClock == clockSteady,
+                         "a camera move that keeps a tile dissolved produces zero DissolveClock flips");
+
+            // Topology rebuild while still dissolved must also preserve 0f with zero DissolveClock flips.
+            AlloyRenderer.StaticDbSetGen++;
+            Write(1, 1.6f, 0f, invSqrt2, -invSqrt2, -0.05f, cOrder, 2, cSlotPart, cam);
+            check.Expect(SceneDb.PartDissolve[nearPart] == 0f && DissolveClock == clockSteady,
+                         "a topology rebuild that keeps a tile dissolved produces zero DissolveClock flips");
+
+            // Shutting the aperture restores nearPart to 1f with exactly one DissolveClock flip.
+            Write(0, 0f, 0f, 0f, 0f, 0f, cOrder, 2, cSlotPart, cam);
+            check.Expect(SceneDb.PartDissolve[nearPart] == 1f && DissolveClock - clockSteady == 1,
+                         "shutting the aperture restores previously dissolved tile with one DissolveClock flip");
         }
         finally
         {

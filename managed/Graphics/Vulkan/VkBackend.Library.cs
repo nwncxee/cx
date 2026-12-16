@@ -113,7 +113,7 @@ internal sealed unsafe partial class VkBackend
         var ci = new VkPipelineCacheCreateInfo();
         VkPipelineCache cache;
         if (_vkd.vkCreatePipelineCache(&ci, null, &cache) != VkResult.Success) return;
-        if (_pipeCache.IsNotNull && l.InFlight == 0)
+        if (_pipeCache.IsNotNull && l.InFlight == 0 && !PipeCacheSaveInFlight)
         {
             VkPipelineCache main = _pipeCache;
             _vkd.vkMergePipelineCaches(cache, 1, &main);
