@@ -325,10 +325,23 @@ internal static class VkPrograms
         => (Final(ShaderTexts.Lib(vs, log, what), log, what, true),
             Final(ShaderTexts.Lib(fs, log, what), log, what, true));
 
+    private sealed class LitCacheState
+    {
+        public (string Vs, string Fs)? Pair;
+    }
+
+    private static readonly LitCacheState _litCache = new();
+
+    /// <summary>Discard the per-module cached lit pair on a module/content edge or shader hot-reload.</summary>
+    internal static void ClearCache() => _litCache.Pair = null;
+
     /// <summary>The lit pair after the stage overrides and library swaps, before the splice: what GL's lit build and
     /// its twins start from.</summary>
     private static (string Vs, string Fs) LitTexts(ExtenderLog? log, string what, bool embeddedOnly = false)
     {
+        if (!embeddedOnly && ShaderResource.FreshLooseOverride == null && ShaderResource.ChainUp
+            && _litCache.Pair is { } cached)
+            return cached;
         string embV = ShaderStages.Source(AlloyRenderer.ShdLitVs);
         string embF = ShaderStages.Source(AlloyRenderer.ShdLitFs);
         if (embeddedOnly) return (embV, AlloyRenderer.BindlessFs(embV, embF));
@@ -337,7 +350,10 @@ internal static class VkPrograms
         // wrote. A library swap (the silhouette look) keeps the embedded stages and so keeps the rewrite.
         ShaderTexts.Pair(AlloyRenderer.ShdLitVs, embV, AlloyRenderer.ShdLitFs, embF,
                          log, what, out string v, out string f, out bool stagesStock);
-        return (v, stagesStock ? AlloyRenderer.BindlessFs(v, f) : f);
+        (string Vs, string Fs) result = (v, stagesStock ? AlloyRenderer.BindlessFs(v, f) : f);
+        if (ShaderResource.FreshLooseOverride == null && ShaderResource.ChainUp)
+            _litCache.Pair = result;
+        return result;
     }
 
     /// <summary>A stage's compile-time text: the vanilla splice, then the sizing tokens, as GL's compile makes it.</summary>

@@ -358,9 +358,10 @@ internal static partial class DbInputs
 
     /// <summary>True when <paramref name="o"/> or any attachment ancestor up to <see cref="MaxAttachHops"/> hops is a
     /// creature (<see cref="ObjFlag.Creature"/> / <see cref="SeamFlag.Character"/>), spell/duration VFX
-    /// (<see cref="HitTest.ClassEffect"/>), or door (<see cref="HitTest.ClassDoor"/>). Note: <see cref="HitTest.ClassCharacter"/>
-    /// is intentionally NOT checked because ~93% of stock/custom NWN <c>plc_*</c> placeables carry MDL
-    /// <c>classification character</c>.</summary>
+    /// (<see cref="HitTest.ClassEffect"/> or NWN's <c>progfx.2da</c> Type-4 light model <c>fx_light_clr</c>, whose
+    /// stock MDL carries <c>Classification == 0</c>), or door (<see cref="HitTest.ClassDoor"/>). Note:
+    /// <see cref="HitTest.ClassCharacter"/> is intentionally NOT checked because ~93% of stock/custom NWN
+    /// <c>plc_*</c> placeables carry MDL <c>classification character</c>.</summary>
     private static bool CarriedByDynamicOwner(DbId o)
     {
         const byte DynamicClasses = HitTest.ClassEffect | HitTest.ClassDoor;
@@ -368,9 +369,11 @@ internal static partial class DbInputs
         for (int hop = 0; hop <= MaxAttachHops && SceneDb.Objects.Valid(cur); hop++)
         {
             int i = cur.Index;
+            ModelDef? m = SceneDb.ObjModel[i];
             if ((SceneDb.ObjFlags[i] & ObjFlag.Creature) != 0
                 || (SceneDb.ObjSeamFlags[i] & (uint)SeamFlag.Character) != 0
-                || ((SceneDb.ObjModel[i]?.Classification ?? SceneDb.HitObjClass[i]) & DynamicClasses) != 0)
+                || ((m?.Classification ?? SceneDb.HitObjClass[i]) & DynamicClasses) != 0
+                || (m != null && string.Equals(m.Name, "fx_light_clr", StringComparison.OrdinalIgnoreCase)))
                 return true;
             DbId next = SceneDb.ObjAttachTo[i];
             if (next.IsNull || next.Value == cur.Value) break;
