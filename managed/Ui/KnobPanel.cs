@@ -616,6 +616,10 @@ public sealed partial class KnobPanel
                 if (off == null && hidden != null && !hidden.V) off = hidden;
                 foreach (Knob<bool> sg in anc) { stripGates.Add(sg); stripOff.Add(!sg.V); }
                 if (hidden != null) { stripGates.Add(hidden); stripOff.Add(!hidden.V); }
+                // A slice placed in another submenu has no master row beside it: its group's off master is named like an ancestor.
+                Knob<bool>? away = hidden == null && !sl.OwnsChrome ? g.Master : null;
+                if (off == null && away != null && !away.V) off = away;
+                if (away != null) { stripGates.Add(away); stripOff.Add(!away.V); }
 
                 if (showSliceHeading) AddHeading(rows, ref y, sl.Title);
                 if (off != null)
@@ -688,6 +692,10 @@ public sealed partial class KnobPanel
             if (off == null && hidden != null && !hidden.V) off = hidden;
             foreach (Knob<bool> sg in anc) { stripGates.Add(sg); stripOff.Add(!sg.V); }
             if (hidden != null) { stripGates.Add(hidden); stripOff.Add(!hidden.V); }
+            // A slice placed in another submenu has no master row beside it: its group's off master is named like an ancestor.
+            Knob<bool>? away = hidden == null && !sl.OwnsChrome ? g.Master : null;
+            if (off == null && away != null && !away.V) off = away;
+            if (away != null) { stripGates.Add(away); stripOff.Add(!away.V); }
             if (off != null)
             {
                 Head(ref y);

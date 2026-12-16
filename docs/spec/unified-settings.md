@@ -257,6 +257,8 @@ Pinned by the #560 prototype, Variant B (Roomy).
   and makes them inert. One group's off master never touches another's rows. **Master rows,
   action rows and link rows stay live**, tree-wide, no per-row flag. A `Disabled` or
   server-enforced knob greys on its own.
+- **A slice placed away from its group** (`Place` / `InPanel` into another submenu) keeps its group's gate. Its
+  master row is elsewhere, so an off master lays the ancestor-shaped strip there too, naming the submenu that holds it.
 - **The strip** sits above a group's rows whenever a gate is off, and comes in two shapes:
   an off *ancestor* reads "<Label> is off — these settings apply once it is enabled in
   <Category> » <Submenu>" (plus "(restart)" for a Restart master) and is not pressable; the
@@ -603,7 +605,7 @@ takes no pointer. *Click-through* (`w<N>.clickthrough`) is a row of every window
 | quickbar.resetkeys | Reset keys to F1-F12 | B | — | A | — | CX quickbar keys | Confirms first. Plain F1..F12, then the same with Shift and with Ctrl, as the game's bar. |
 | quickbar.align | Position | D | left / centre / right · centre | A | L | Game's quickbar | Where the game's quickbar sits along the bottom edge. |
 | quickbar.bars | Black bars | T | on | A | L | Game's quickbar | Full-width bars beside the game's quickbar and under the chat. |
-| quickbar.compass | Show the compass | T | on | U | L | Compass | The compass panel of the stock HUD. |
+| quickbar.compass | Show compass | T | on | U | L | — | The compass panel of the stock HUD. Placed in **Interface » Map** under the *Compass* heading (`InPanel`); the key, the `/quickbar` command and the `quickbar.enabled` gate stay this group's. |
 | quickbar.x / y / placed | — | S, T | 0 / 0 / off | H | L | — | where the player dragged the CX bar, and whether they ever did |
 | radial.enabled | Enable the CX radial menu | T | on | U | L | — | Right-click menus as a nested dropdown drawn by CX. Off, the stock radial menu runs. |
 | radial.lock | Lock the layout | T | off | U | L | — | Rows cannot be dragged and right-clicking one opens no edit popup. Turn off to rearrange again. |
@@ -798,7 +800,7 @@ flow in slot order; no rows is vanilla order, *Reset layout* drops the root kind
 | map.minimapzoom | Minimap zoom | S | 1–8 × step 0.25 · 3 | U | L | Minimap | Scale of the persistent minimap in pixels per metre. |
 | map.scale | Full map scale | S | 0.75–2 × step 0.05 · 1 | U | L | Display & animations | Scales the full area map window chrome and controls relative to the game's UI scale. |
 | map.fullopacity | Full map opacity | S | 0.25–1 step 0.05 · 0.97 | A | L | Display & animations | Background opacity of the full area map and pin editor windows. |
-| map.opacity | Minimap opacity | S | 0.25–1 step 0.05 · 0.92 | U | L | Minimap | Overall opacity of the persistent minimap when idle. |
+| map.opacity | Minimap opacity | S | 0.25–1 step 0.05 · 0.92 | A | L | Minimap | Overall opacity of the persistent minimap when idle. |
 | map.movefade | Opacity while moving | S | 0.25–1 step 0.05 · 0.85 | A | L | Minimap | Multiplier applied to minimap opacity while your character is moving. |
 | map.lock | Lock minimap position | T | off | U | L | Minimap | Prevents accidentally dragging or resizing the persistent minimap. |
 | map.clickthrough | Click-through minimap | T | off | A | L | Minimap | Lets mouse clicks pass through the minimap to the 3D world (hold Alt to interact). |

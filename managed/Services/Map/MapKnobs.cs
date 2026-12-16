@@ -51,7 +51,7 @@ internal static class MapKnobs
             changed: MapService.Relayout).AllowServer();
         MinimapZoom = G.Slider("minimapzoom", "Minimap zoom", 1.0f, 8.0f, 0.25f, 3.0f, "x",
             help: "Scale of the persistent minimap in pixels per metre. Also adjustable with the mouse wheel over the minimap.").AllowServer();
-        Opacity = G.Slider("opacity", "Minimap opacity", 0.25f, 1.0f, 0.05f, 0.92f, "",
+        Opacity = G.Slider("opacity", "Minimap opacity", 0.25f, 1.0f, 0.05f, 0.92f, "", Tier.Advanced,   // with the other two opacity dials: Map is at KnobGroup.MaxUserRows
             help: "Overall opacity of the persistent minimap when idle.").AllowServer();
         MoveFade = G.Slider("movefade", "Opacity while moving", 0.25f, 1.0f, 0.05f, 0.85f, "", Tier.Advanced,
             help: "Multiplier applied to minimap opacity while your character is moving, returning to full opacity when hovered.").AllowServer();

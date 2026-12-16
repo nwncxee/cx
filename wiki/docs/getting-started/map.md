@@ -111,5 +111,6 @@ All settings live under **`/settings` → Interface → Map** and apply live:
 | `map.edgeindicators` | Off-screen rim indicators | `on` | Holdable | Shows border pips pointing toward off-screen party members and server markers. |
 | `map.clickwalk` | Ctrl+Click to walk on map | `on` | Disable-only | Enables Ctrl+Click (and right-click Walk Here) movement from the map. |
 | `map.abovenui` | Draw above NUI | `off` | Holdable | Draws map windows above server NUI windows where they overlap. |
+| `quickbar.compass` | Show compass | `on` | Holdable | Shows or hides the stock HUD compass. Listed here under the *Compass* heading; it belongs to the quickbar group, so it applies while **Enable quickbar & compass tweaks** is on. |
 
 Are you a server builder looking to push custom markers, illustrated map overlays, sonar pings, or synchronized server time? See [Area Map & Minimap (Server Policy)](../server/map-and-minimap.md).

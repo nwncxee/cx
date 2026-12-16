@@ -6,7 +6,7 @@ namespace CX.Services.Quickbar;
 /// <summary>The <c>quickbar</c> group and the storage <see cref="QuickbarService"/> reads: the master (off = the stock
 /// bar and compass untouched; live both ways), the CX bar (<see cref="Replace"/>: CX draws it, anywhere, its sets
 /// stacked or side by side, keys bound by hovering), its flat-look colours, the stock bar's placement rows and the
-/// compass. Touched from <c>QuickbarService.Initialize</c>, so the group declares whether the hook arms.</summary>
+/// compass (a row of this group that the panel shows under Map). Touched from <c>QuickbarService.Initialize</c>, so the group declares whether the hook arms.</summary>
 internal static class QuickbarKnobs
 {
     internal static readonly KnobGroup G;
@@ -84,7 +84,8 @@ internal static class QuickbarKnobs
                           help: "Moves the quickbar off-screen. CX quickbar keybinds still work while hidden.",
                           changed: QuickbarService.LayoutChanged).AllowServer();
         Compass = G.Toggle("compass", "Show compass", true,
-                           help: "Shows or hides the stock HUD compass.").AllowServer();
+                           help: "Shows or hides the stock HUD compass.").AllowServer()
+                   .InPanel(submenu: "Map", order: 247, title: "Compass", section: "");   // beside the minimap; the key stays quickbar.compass
 
         G.Section("Stock quickbar");
         Align = G.Dropdown("align", "Horizontal alignment", new[] { (int)QbarAlign.Left, (int)QbarAlign.Center, (int)QbarAlign.Right },

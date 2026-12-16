@@ -762,6 +762,17 @@ public sealed partial class KnobPanel
                     Press((srx0 + srx1) * 0.5f, (sry0 + sry1) * 0.5f);
                     check.Expect(kA.IsDefault && !kB.IsDefault, "Reset section resets only the active slice's knobs, leaving sibling slices intact");
 
+                    // A row placed in another submenu than its group's master: off, the master greys it under a strip that
+                    // says where the master is (quickbar.compass under Map).
+                    var awayG = new KnobGroup("cx-away", "Interface", "Home", "Enable home", "Home's master.", true, Effect.Live, null, null, "", register: false);
+                    var kAway = awayG.Toggle("far", "Far row", true, help: "Placed elsewhere.").InPanel("Interface", "Elsewhere", 205, "Far");
+                    p._subs = new[] { new SubMenu("Elsewhere", new[] { new SubSlice(awayG, new Knob[] { kAway }, "Far", 205, false) }) };
+                    p.SelectSub(0); p.LayoutRows();
+                    check.Expect(Find(RowKind.Strip) == null && !p.Greyed(R(kAway)), "a placed row under an on master is live, no strip");
+                    awayG.Master!.Set(false); p.LayoutRows();
+                    check.Expect(Find(RowKind.Strip) is { K: null } awayStrip && awayStrip.Text.Contains("Enable home is off") && p.Greyed(R(kAway)),
+                                 "an off master greys its row placed elsewhere under a strip naming it, not pressable");
+
                     // Fixed widths: sliders with and without units align on identical TrackRect/ValueRect X coordinates;
                     // dropdowns, text boxes, sliders, and toggles share the same fixed ControlColW wrap boundary.
                     p._subs = new[] { new SubMenu(g) }; p.Sub = 0; p.AdvOpen = false; p.LayoutRows();
