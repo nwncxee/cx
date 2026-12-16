@@ -181,6 +181,7 @@ internal static partial class GpuGolden
         HostedMainApprovedSelfCheck(vk, check, log);
         vk.PresentDeviceCheck(check, log);
         vk.PresentHoldCheck(check, log);
+        vk.FrameHoldCheck(check, log);
         vk.UploadApprovedExamples(check);
         vk.ScreenCheck(check, log);
     }

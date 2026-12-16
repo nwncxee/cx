@@ -587,6 +587,7 @@ internal sealed unsafe partial class VkBackend : IDevice
         _lat.Enabled = lowLatency;
         InitLatency(latKind);
         _tl = cxrs_vk_timeline_new();
+        _frameHold = cxrs_vk_frame_hold_new();
         _gfxSlots = cxrs_vk_slot_lane_new();
         _barriers = cxrs_vk_barriers_new((ulong)_meshStages);
         _vkd.vkGetDeviceQueue(family, 0, out _queue);
@@ -1031,6 +1032,7 @@ internal sealed unsafe partial class VkBackend : IDevice
         cxrs_vk_barriers_free(_barriers);
         cxrs_vk_slot_lane_free(_gfxSlots);
         cxrs_vk_timeline_free(_tl);
+        cxrs_vk_frame_hold_free(_frameHold);
         _images.Dispose();
         _buffers.Dispose();
         _samplers.Dispose();

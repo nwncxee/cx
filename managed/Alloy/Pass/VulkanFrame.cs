@@ -62,10 +62,12 @@ internal static class VulkanFrame
         }
         long tFrame0 = Stopwatch.GetTimestamp();
         ulong tracyFrame = RustHost.TracyZoneBegin("Alloy.Frame"u8);
+        bool frameSent = false;
         try
         {
         CommandList cl = _s.Cmds ??= new CommandList("vulkan frame", FrameArenaBytes, log);
         cl.Reset();
+        vk.BeginFrameRecording(cl);
         vk.TimeFrame = true;
         vk.TimeOps = (_s.Frames & 63) == 0;
         vk.UnderHold = LightmapBake.Held;
@@ -87,6 +89,8 @@ internal static class VulkanFrame
         }
         long tSubmit0 = Stopwatch.GetTimestamp();
         bool submitted = FrameTap.Armed ? vk.Submit(cl) : vk.HoldForPresent(cl);
+        frameSent = submitted;
+        vk.EndFrameRecording(submitted);
         long tSubmit1 = Stopwatch.GetTimestamp();
         vk.TimeOps = false;
         if (!submitted)
@@ -163,6 +167,8 @@ internal static class VulkanFrame
         }
         finally
         {
+            // a frame that returned before its submit: the hold must not outlive the recording
+            if (!frameSent) vk.EndFrameRecording(false);
             RustHost.TracyZoneEnd(tracyFrame);
         }
     }

@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using CX.Rhi;
 using Vortice.Vulkan;
 
 namespace CX.Graphics.Rhi;
@@ -15,6 +16,58 @@ internal sealed unsafe partial class VkBackend
     private readonly VkSemaphore _timeline;
     private readonly IntPtr _tl;
     private readonly IntPtr _gfxSlots;
+    /// <summary>The frames recorded on the CPU and not yet finished by the GPU (<c>cx_core</c>'s <c>FrameHold</c>).</summary>
+    private readonly IntPtr _frameHold;
+    private readonly FrameBracket _frame = new();
+
+    /// <summary>The frame recording that is open: its list, whether it rides the command buffer held for the present,
+    /// and the lists already named for submitting inside it.</summary>
+    private sealed class FrameBracket
+    {
+        public CommandList? List;
+        public bool RidesHeld;
+        public readonly HashSet<string> Said = new(StringComparer.Ordinal);
+    }
+
+    /// <summary><paramref name="frame"/> starts being recorded on the CPU. Until <see cref="EndFrameRecording"/> the
+    /// backend cannot see which buffers the list already names, so a destroy made now is stamped with the next
+    /// graphics submit -- and any OTHER graphics submit before the frame goes out (an upload flush, a readback) would
+    /// take that value and free the buffer under the frame. From here the completed counter every lifetime reads
+    /// shows no value past this point until the submit that carries the frame has finished.</summary>
+    internal void BeginFrameRecording(CommandList frame)
+    {
+        if (!OnThread("BeginFrameRecording")) return;
+        _frame.List = frame;
+        _frame.RidesHeld = false;
+        cxrs_vk_frame_hold_open(_frameHold, _submits);
+    }
+
+    /// <summary>The frame's recording is over: <paramref name="submitted"/> when its list was submitted or is held for
+    /// the present (the hold then ends on the submit that carries it), false when it was abandoned.</summary>
+    internal void EndFrameRecording(bool submitted)
+    {
+        if (!OnThread("EndFrameRecording") || _frame.List == null) return;
+        if (submitted && _held.Slot != null) { _frame.RidesHeld = true; return; }
+        CloseFrameHold(submitted ? _submits : -1);
+    }
+
+    /// <summary>The open frame hold ends at graphics value <paramref name="end"/>; below 0, it was abandoned.</summary>
+    private void CloseFrameHold(long end)
+    {
+        _frame.List = null;
+        _frame.RidesHeld = false;
+        cxrs_vk_frame_hold_close(_frameHold, end);
+    }
+
+    /// <summary>Say, once per list, that <paramref name="list"/> is a graphics submit made while the frame was still
+    /// being recorded: harmless under the frame hold, but each one delays every free of that frame and is worth knowing.</summary>
+    private void NoteMidFrameSubmit(CommandList list)
+    {
+        if (_frame.List == null || _frame.RidesHeld || ReferenceEquals(list, _frame.List) || list.Async) return;
+        if (cxrs_vk_frame_hold_is_open(_frameHold) == 0 || !_frame.Said.Add(list.Name)) return;
+        _log.Always($"VkBackend: list {list.Name} was submitted while the frame was still being recorded -- what the frame "
+                  + "destroyed before it waits for the frame's own submit (logged once per list)");
+    }
 
     private long _submits => cxrs_vk_timeline_submits(_tl);
     private long _frames => cxrs_vk_timeline_frames(_tl);
@@ -46,7 +99,7 @@ internal sealed unsafe partial class VkBackend
             {
                 TimelineLane.Async => cxrs_vk_timeline_note_async_completed(_tl, (long)v),
                 TimelineLane.Transfer => cxrs_vk_timeline_note_transfer_completed(_tl, (long)v),
-                _ => cxrs_vk_timeline_note_completed(_tl, (long)v),
+                _ => cxrs_vk_timeline_note_completed(_tl, cxrs_vk_frame_hold_visible(_frameHold, (long)v)),
             };
         Fault($"vkGetSemaphoreCounterValue returned {r}");
         return lane switch

@@ -9,6 +9,7 @@ use alloc::boxed::Box;
 use alloc::vec::Vec;
 
 use cx_core::graphics::vk::alias::{AliasGroupState, AttachCheck, ClaimResult};
+use cx_core::graphics::vk::frame_hold::FrameHold;
 use cx_core::graphics::vk::barriers::{
     BarrierBatch, FlushSummary, ImageBarrierRec, MAX_BATCH_EPOCH, MAX_BUF_SLOTS, TransitionResult,
     layout_scope, mesh_scope, spirv_writable_storage_mask, to_async,
@@ -33,6 +34,42 @@ pub unsafe extern "C" fn cxrs_vk_timeline_free(t: *mut TimelineState) {
     if !t.is_null() {
         unsafe { drop(Box::from_raw(t)) };
     }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn cxrs_vk_frame_hold_new() -> *mut FrameHold {
+    Box::into_raw(Box::new(FrameHold::new()))
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_vk_frame_hold_free(h: *mut FrameHold) {
+    if !h.is_null() {
+        drop(unsafe { Box::from_raw(h) });
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_vk_frame_hold_open(h: *mut FrameHold, submits: i64) {
+    if !h.is_null() {
+        unsafe { (*h).open(submits) }
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_vk_frame_hold_close(h: *mut FrameHold, end: i64) {
+    if !h.is_null() {
+        unsafe { (*h).close(end) }
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_vk_frame_hold_is_open(h: *const FrameHold) -> u8 {
+    if h.is_null() { 0 } else if unsafe { (*h).is_open() } { 1 } else { 0 }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_vk_frame_hold_visible(h: *mut FrameHold, completed: i64) -> i64 {
+    if h.is_null() { completed } else { unsafe { (*h).visible(completed) } }
 }
 
 #[unsafe(no_mangle)]
@@ -1230,6 +1267,18 @@ mod tests {
             cxrs_vk_timeline_commit_graphics(tl, &gp);
             assert_eq!(cxrs_vk_timeline_submits(tl), 2);
             cxrs_vk_timeline_free(tl);
+
+            // FrameHold: a side submit inside a frame's recording stays hidden until the frame finishes
+            let fh = cxrs_vk_frame_hold_new();
+            assert_eq!(cxrs_vk_frame_hold_is_open(fh), 0);
+            cxrs_vk_frame_hold_open(fh, 10);
+            assert_eq!(cxrs_vk_frame_hold_is_open(fh), 1);
+            assert_eq!(cxrs_vk_frame_hold_visible(fh, 11), 10);
+            cxrs_vk_frame_hold_close(fh, 12);
+            assert_eq!(cxrs_vk_frame_hold_visible(fh, 11), 10);
+            assert_eq!(cxrs_vk_frame_hold_visible(fh, 12), 12);
+            cxrs_vk_frame_hold_free(fh);
+            assert_eq!(cxrs_vk_frame_hold_visible(core::ptr::null_mut(), 5), 5);
 
             let lane = cxrs_vk_slot_lane_new();
             let mut pick = SlotPick { kind: 0, idx: 0, wait_value: 0 };

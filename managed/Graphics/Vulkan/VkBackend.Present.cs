@@ -481,6 +481,7 @@ internal sealed unsafe partial class VkBackend
         _held.Slot = null;
         bool ran = Finish(s, _held.Name, lane: false, ok: true, swap, beside: false, committed: true);
         long at = ran ? _submits : -1;
+        if (_frame.RidesHeld) CloseFrameHold(at);
         foreach (WhenDoneCall c in _held.WhenDone) _whenDone.Add((at, c));
         _held.WhenDone.Clear();
         RunWhenDone();
