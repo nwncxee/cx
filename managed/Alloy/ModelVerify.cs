@@ -20,9 +20,8 @@ internal static unsafe class ModelVerify
     /// <summary>Both <c>Model</c> and <c>Animation</c> hold their name as MaxTree's <c>char[64]</c>
     /// (<c>MaxTree::MaxTree</c> @0x43a5b0 strncpy()s with a 0x3f cap).</summary>
     private const int NameChars = 64;
-    /// <summary>A chain this long would be a cycle the engine could not have survived; the walk that collects
-    /// the NAMES to ask about stops rather than trusting it.</summary>
-    private const int MaxChain = 64;
+    /// <summary>Sanity ceiling for an engine model's animation array count.</summary>
+    private const int MaxAnimsPerModel = 65536;
     /// <summary>A name no model has, so every model is also asked the question whose only right answer is the
     /// chain's <c>"default"</c> at the TERMINAL model -- not at the model asked about -- or nothing.</summary>
     private const string Absent = "cx113_no_such_anim";
@@ -125,8 +124,7 @@ internal static unsafe class ModelVerify
     }
 
     /// <summary>Once per session, name a handful of what the table actually held and how deep their chains
-    /// went: a PASS over models that all turn out to have no supermodel is not evidence about chains, and this
-    /// is what says so on the line instead of leaving it to be assumed.</summary>
+    /// went. Guarded by <c>P19AsyncVerifyChainStep</c> so cyclic supermodel pointers can never hang or OOM.</summary>
     private static void Sample(Dictionary<IntPtr, ModelDef> mirror)
     {
         var chained = new List<string>();
@@ -137,7 +135,9 @@ internal static unsafe class ModelVerify
             {
                 if (chained.Count >= SampleCap) continue;
                 var sb = new System.Text.StringBuilder(kv.Value.Name);
-                for (ModelDef? m = kv.Value.Super; m != null; m = m.Super) sb.Append(" <- ").Append(m.Name);
+                int depth = 0;
+                for (ModelDef? m = kv.Value.Super; m != null && RustHost.P19AsyncVerifyChainStep(depth); m = m.Super, depth++)
+                    sb.Append(" <- ").Append(m.Name);
                 sb.Append(" (").Append(kv.Value.Anims.Length).Append(" anims)");
                 chained.Add(sb.ToString());
             }
@@ -158,7 +158,7 @@ internal static unsafe class ModelVerify
         if (sup != IntPtr.Zero) def.SuperName = NameOf(sup);
         int cnt = m.AnimCount;
         IntPtr* arr = (IntPtr*)m.Anims;
-        if (arr == null || cnt <= 0) return def;
+        if (arr == null || cnt <= 0 || cnt > MaxAnimsPerModel) return def;
         def.Anims = new AnimDef[cnt];
         for (int i = 0; i < cnt; i++)
         {
@@ -169,16 +169,16 @@ internal static unsafe class ModelVerify
         return def;
     }
 
-    /// <summary>One animation name, both ways: CX's port against the engine's own two functions.</summary>
+    /// <summary>One animation name, both ways: CX's port against the engine's own two functions.
+    /// Scale and memo verification run in Rust with strict NaN/Inf rejection.</summary>
     private static bool One(ModelDef cx, IntPtr eng, string name, Dictionary<AnimDef, IntPtr> source)
     {
         AnimDef? mine = ModelCache.FindAnimation(cx, name, out ModelDef? myOwner);
-        IntPtr theirs;
         byte* nm = stackalloc byte[NameChars + 1];
         int k = 0;
         for (; k < NameChars && k < name.Length; k++) nm[k] = (byte)name[k];
         nm[k] = 0;
-        theirs = EngineFn.FindAnimation(eng, nm);
+        IntPtr theirs = EngineFn.FindAnimation(eng, nm);
         IntPtr mineAt = mine != null && source.TryGetValue(mine, out IntPtr at) ? at : IntPtr.Zero;
         if (mineAt != theirs)
         {
@@ -189,22 +189,23 @@ internal static unsafe class ModelVerify
         }
         if (mine == null) return true;
         float ms = ModelCache.FindAnimScale(cx, mine), es = EngineFn.FindAnimScale(eng, theirs);
-        if (MathF.Abs(ms - es) > ScaleEpsilon * MathF.Max(1f, MathF.Abs(es)))
+        ModelCache.AnimLookup memo = ModelCache.Resolve(cx, name);
+        bool memoMatches = ReferenceEquals(memo.Anim, mine) && ReferenceEquals(memo.Owner, myOwner);
+        byte verdict = RustHost.P19AsyncVerifyEvalLookup(
+            unchecked((ulong)(nint)mineAt), unchecked((ulong)(nint)theirs), ms, es, memoMatches, memo.Scale, ScaleEpsilon);
+        if (verdict == RustHost.P19ModelVerifyFailScale)
         {
             _failScale++;
             Say($"ModelVerify: {cx.Name}/{name}: CX scale {ms}, the engine {es}");
             return false;
         }
-        // ...and the memo the animation runtime actually reads, against the walk it was built from.
-        ModelCache.AnimLookup memo = ModelCache.Resolve(cx, name);
-        if (!ReferenceEquals(memo.Anim, mine) || !ReferenceEquals(memo.Owner, myOwner)
-            || MathF.Abs(memo.Scale - ms) > ScaleEpsilon * MathF.Max(1f, MathF.Abs(ms)))
+        if (verdict == RustHost.P19ModelVerifyFailMemo)
         {
             _failMemo++;
             Say($"ModelVerify: {cx.Name}/{name}: the resolution memo disagrees with the walk");
             return false;
         }
-        return true;
+        return verdict == RustHost.P19ModelVerifyPass;
     }
 
     /// <summary>Every animation name the engine's chain from <paramref name="eng"/> names, once each, plus
@@ -215,11 +216,11 @@ internal static unsafe class ModelVerify
     {
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var m = new Model(eng);
-        for (int d = 0; d < MaxChain && !m.IsNull; d++)
+        for (int d = 0; RustHost.P19AsyncVerifyChainStep(d) && !m.IsNull; d++)
         {
             int cnt = m.AnimCount;
             IntPtr* arr = (IntPtr*)m.Anims;
-            if (arr != null)
+            if (arr != null && cnt > 0 && cnt <= MaxAnimsPerModel)
                 for (int i = 0; i < cnt; i++)
                 {
                     string nm = NameOf(arr[i]);
@@ -238,8 +239,7 @@ internal static unsafe class ModelVerify
     {
         if (modelOrAnim == IntPtr.Zero) return "";
         byte* p = (byte*)System.Runtime.CompilerServices.Unsafe.AsPointer(ref new Animation(modelOrAnim).Name);
-        int n = 0;
-        while (n < NameChars && p[n] != 0) n++;
+        int n = RustHost.P19AsyncVerifyNameLen(p, NameChars);
         return System.Text.Encoding.ASCII.GetString(p, n);
     }
 

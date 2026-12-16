@@ -56,15 +56,9 @@ public sealed unsafe partial class AlloyRenderer
 
     private static int AllocBoneSlot(int owner)
     {
-        BoneState b = _bs;
-        int words = Math.Min((_boneTop + 63) >> 6, b.FreeBits.Length);
-        for (int w = 0; w < words; w++)
+        int s = RustHost.P19SceneAllocBoneSlotPopFree(_bs.FreeBits, _boneTop);
+        if (s >= 0)
         {
-            ulong mask = b.FreeBits[w];
-            if (mask == 0) continue;
-            int s = (w << 6) + BitOperations.TrailingZeroCount(mask);
-            if (s >= _boneTop) break;
-            b.FreeBits[w] = mask & (mask - 1);
             _boneOwner[s] = owner;
             return s;
         }
@@ -99,17 +93,7 @@ public sealed unsafe partial class AlloyRenderer
     }
 
     private static void CopyBoneMask(Span<Matrix4x4> dst, ReadOnlySpan<Matrix4x4> src, ulong mask)
-    {
-        if (mask == ulong.MaxValue) { src.CopyTo(dst); return; }
-        while (mask != 0)
-        {
-            int lo = BitOperations.TrailingZeroCount(mask);
-            ulong inv = ~(mask >> lo);
-            int len = inv == 0 ? BoneCount - lo : BitOperations.TrailingZeroCount(inv);
-            src.Slice(lo, len).CopyTo(dst.Slice(lo, len));
-            mask &= lo + len >= BoneCount ? 0UL : (ulong.MaxValue << (lo + len));
-        }
-    }
+        => RustHost.P19SceneCopyBoneMask(dst, src, mask);
 
     private static void ReleaseBoneSlot(int s)
     {
@@ -181,7 +165,7 @@ public sealed unsafe partial class AlloyRenderer
     private static void SyncBoneSecondHalf()
     {
         BoneState b = _bs;
-        int words = Math.Min((_boneTop + 63) >> 6, b.CpuSecondHalf.Length);
+        int words = Math.Min(RustHost.P19SceneBoneBitWords(_boneTop), b.CpuSecondHalf.Length);
         for (int w = 0; w < words; w++)
         {
             ulong orig = b.CpuSecondHalf[w];
@@ -269,11 +253,10 @@ public sealed unsafe partial class AlloyRenderer
         // BOTH, not just the stage: the pair swaps once a frame, so a grow that met one and not the other
         // would hand the next frame's stage a length its history cannot answer for.
         if (want <= _boneStage.Length && want <= _bonePrevStage.Length) return true;
-        int cap = Math.Max(_boneStage.Length, _bonePrevStage.Length);
-        if (cap == 0) cap = MaxBoneSlots;
-        while (cap < want) cap *= 2;
+        int cap = RustHost.P19SceneNextBoneCap(want, Math.Max(_boneStage.Length, _bonePrevStage.Length), MaxBoneSlots);
+        if (cap < 0) return false;
         if (!_bonePrevStage.Grow(cap) || !_boneStage.Grow(cap)) return false;
-        EnsureBoneBitWords((cap + 63) >> 6, cap);
+        EnsureBoneBitWords(RustHost.P19SceneBoneBitWords(cap), cap);
         if (_boneOwner.Length < cap) Array.Resize(ref _boneOwner, cap);
         return true;
     }

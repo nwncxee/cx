@@ -1,6 +1,5 @@
 using System;
 using System.Numerics;
-using System.Runtime.InteropServices;
 using CX.Alloy.Seam;
 using CX.Alloy.Db;
 using CX.Engine;
@@ -15,9 +14,7 @@ namespace CX.Alloy;
 public sealed unsafe partial class AlloyRenderer
 {
     /// <summary><c>CxKeyhole</c>'s inputs and its verdict, re-evaluated ON THE CPU from the very uniform values
-    /// the frame uploads -- a GPU readback is not an option on this driver, where any readback waits out the
-    /// whole queued frame. Taken at a representative ROOF texel directly above the player; the screen-space
-    /// aperture disc is a function of gl_FragCoord, so what prints is the uniforms and the FLOOR clamp.</summary>
+    /// the frame uploads -- NaN/Inf-hardened in Rust.</summary>
     private static void KeyholeTerms(Action<string> P)
     {
         ShaderExposedRuntimeData rt = Rt;
@@ -25,19 +22,12 @@ public sealed unsafe partial class AlloyRenderer
         float diaA = _shaderConstF[KeyholeDiaA], diaB = _shaderConstF[KeyholeDiaB], minZ = _shaderConstF[KeyholeMinZ];
         float camDist = rt.CamDist, camPitch = rt.CamPitch;
         Vector3 player = rt.PlayerPos;
-        // off = depth - uKeyholeCam.x + (90 - uKeyholeCam.y) / 45, at a roof texel half the camera range away:
-        // a roof between the camera and the player is the case the aperture exists for.
-        float depth = camDist * 0.5f;
-        float off = depth - camDist + (90f - camPitch) / 45f;
-        // ...and the floor clamp, which multiplies the whole level: clamp(world.z - keyholeMinZOffset - uPlayerPos.z, 0, 1).
-        // A roof three metres over the player's feet is the generous case.
-        float roofZ = player.Z + 3f;
-        float floorTerm = Math.Clamp(roofZ - minZ - player.Z, 0f, 1f);
+        RustFrameDiffKeyholeTermsOut kt = RustHost.P19AsyncFrameDiffKeyholeTerms(diaB, minZ, camDist, camPitch, player.Z);
         P($"keyhole: dia=({diaA:F3},{diaB:F3}) minZ={minZ:F2} camDist={camDist:F2} camPitch={camPitch:F2} "
         + $"player=({player.X:F2},{player.Y:F2},{player.Z:F2})");
-        P($"keyhole: off={off:F3} ({(off >= 0f ? "CUT REFUSED -- off >= 0" : "ok")}) "
-        + $"floorTerm={floorTerm:F3} ({(floorTerm <= 0f ? "CUT REFUSED -- level zeroed" : "ok")}) "
-        + $"aperture={(diaB > 0f ? "ok" : "CUT REFUSED -- zero diameter")}");
+        P($"keyhole: off={kt.Off:F3} ({(kt.OffOk != 0 ? "ok" : "CUT REFUSED -- off >= 0")}) "
+        + $"floorTerm={kt.FloorTerm:F3} ({(kt.FloorOk != 0 ? "ok" : "CUT REFUSED -- level zeroed")}) "
+        + $"aperture={(kt.ApertureOk != 0 ? "ok" : "CUT REFUSED -- zero diameter")}");
     }
 
     private static bool _diffDone;
@@ -45,6 +35,24 @@ public sealed unsafe partial class AlloyRenderer
     /// knob means "N world passes after this area came up". <c>Counters._frames</c> cannot serve: it is the
     /// PERIOD counter, reset every reporting period, so it never reaches a value past one period's length.</summary>
     private static long _diffPass;
+
+    private sealed class FrameDiffScratchState
+    {
+        public float[] Keys = Array.Empty<float>();
+        public int[] Indices = Array.Empty<int>();
+    }
+
+    private static readonly FrameDiffScratchState _diffScratch = new();
+
+    private static void EnsureDiffScratch(int count)
+    {
+        if (_diffScratch.Keys.Length < count) _diffScratch.Keys = new float[count];
+        if (_diffScratch.Indices.Length < count) _diffScratch.Indices = new int[count];
+    }
+
+    /// <summary>NaN/Inf-guarded frame-diff comparison metrics (L1, max-abs, RMSE) backed by Rust.</summary>
+    internal static RustFrameDiffMetricsOut CompareFrameMetrics(ReadOnlySpan<float> a, ReadOnlySpan<float> b)
+        => RustHost.P19AsyncFrameDiffCompareMetrics(a, b);
 
     /// <summary>Everything the camera-follow object (the PC) carries, so a wrong focus Z names the column that
     /// holds it.</summary>
@@ -71,9 +79,10 @@ public sealed unsafe partial class AlloyRenderer
     internal static void FrameDiffDump()
     {
         int want = Renderer.FrameDiff.Boot;
-        if (want <= 0 || _diffDone) return;
-        if (++_diffPass < want) return;
-        _diffDone = true;
+        RustFrameDiffGateOut gate = RustHost.P19AsyncFrameDiffStepGate(want, _diffPass, _diffDone);
+        _diffPass = gate.PassCount;
+        _diffDone = gate.Done != 0;
+        if (gate.ShouldDump == 0) return;
         void P(string s) => _log?.Always($"[framediff] {s}");
 
         // ---- (1) camera ----
@@ -127,104 +136,80 @@ public sealed unsafe partial class AlloyRenderer
               + $"amb={FrameInputs.AreaLightAmbient[i]} static={FrameInputs.AreaLightStatic[i]}");
         }
 
-        // ---- (4) the five parts NEAREST THE PLAYER, so two dumps line up on the region in question ----
+        // ---- (4) the five parts NEAREST THE PLAYER, batched top-K selection in Rust (NaN-safe) ----
         Vector3 anchor = Rt.Ptr != 0 ? Rt.PlayerPos : _eyePos;
-        int n = 0;
+        EnsureDiffScratch(Math.Max(_orderCount, Math.Max(_ownCount, _stageRouted)));
+        int cand = 0;
+        for (int k = 0; k < _orderCount; k++)
+        {
+            int i = _order[k];
+            if (_oTri[i] == IntPtr.Zero) continue;
+            float dx = _oBx[i] - anchor.X, dy = _oBy[i] - anchor.Y, dz = _oBz[i] - anchor.Z;
+            _diffScratch.Indices[cand] = i;
+            _diffScratch.Keys[cand] = dx * dx + dy * dy + dz * dz;
+            cand++;
+        }
         Span<int> pick = stackalloc int[SampleParts];
         Span<float> key = stackalloc float[SampleParts];
-            for (int k = 0; k < _orderCount; k++)
-            {
-                int i = _order[k];
-                if (_oTri[i] == IntPtr.Zero) continue;
-                // NEAREST THE PLAYER, not lowest world coordinate: sorting on the model translation samples
-                // border-ring tiles at the far corner of the area, which say nothing about the room in question.
-                float dx = _oBx[i] - anchor.X, dy = _oBy[i] - anchor.Y, dz = _oBz[i] - anchor.Z;
-                float kq = dx * dx + dy * dy + dz * dz;
-                if (n < SampleParts) { pick[n] = i; key[n] = kq; n++; }
-                else
-                {
-                    int worst = 0;
-                    for (int q = 1; q < SampleParts; q++) if (key[q] > key[worst]) worst = q;
-                    if (kq < key[worst]) { pick[worst] = i; key[worst] = kq; }
-                }
-            }
-        // insertion sort the sample so every dump prints it in the same order
-        for (int a = 1; a < n; a++)
-        {
-            int pi = pick[a]; float pk = key[a]; int b = a - 1;
-            for (; b >= 0 && key[b] > pk; b--) { pick[b + 1] = pick[b]; key[b + 1] = key[b]; }
-            pick[b + 1] = pi; key[b + 1] = pk;
-        }
+        int n = RustHost.P19AsyncFrameDiffSelectTopK(
+            _diffScratch.Keys.AsSpan(0, cand), _diffScratch.Indices.AsSpan(0, cand), SampleParts, pick, key);
         P($"parts.ordered={_orderCount} sampled={n}");
-            for (int s = 0; s < n; s++)
-            {
-                int i = pick[s];
-                ref DrawRecordBlock r = ref _dData[i];
-                Matrix4x4 mm = r.Model;
-                P($"part[{s}] at={mm.M41:F2},{mm.M42:F2},{mm.M43:F2} cls={_oCls[i]} lit={_oLit[i]} "
-                  + $"slots={_oSlots[i]} feat={r.FeatX:F1},{r.FeatY:F1},{r.FeatZ:F1},{r.FeatW:F1}");
-                P($"part[{s}] amb={r.AmbR:F3},{r.AmbG:F3},{r.AmbB:F3},{r.AmbW:F3} dif={r.DifR:F3},{r.DifG:F3},{r.DifB:F3},{r.DifW:F3}");
-                P($"part[{s}] emi={r.EmiR:F3},{r.EmiG:F3},{r.EmiB:F3},{r.EmiW:F1} rot={r.Cos:F3},{r.Sin:F3},{r.Dissolve:F3},{r.Alpha:F3}");
-                P($"part[{s}] pbr={r.PbrR:F3},{r.PbrG:F3},{r.PbrB:F3},{r.Slots:F1} spc={r.PbrX:F3},{r.PbrY:F3},{r.PbrZ:F3},{r.PbrW:F3}");
-                P($"part[{s}] ext={r.Ext.Ext0.X:F3},{r.Ext.Ext0.Y:F3},{r.Ext.Ext0.Z:F3},{r.Ext.Ext0.W:F3} "
-                  + $"hidden={r.Ext.Ext2.W:F3} tid={_recTid[i]} slotmask={_recSlotMask[i]}");
-                ref Sphere sp = ref _dSph[i];
-                P($"part[{s}] sphere={sp.Center.X:F2},{sp.Center.Y:F2},{sp.Center.Z:F2},r={sp.Radius:F2} "
-                  + $"count={_dCount[i]} base={_dBase[i]} off={(long)_dOff[i]}");
-            }
+        for (int s = 0; s < n; s++)
+        {
+            int i = pick[s];
+            ref DrawRecordBlock r = ref _dData[i];
+            Matrix4x4 mm = r.Model;
+            P($"part[{s}] at={mm.M41:F2},{mm.M42:F2},{mm.M43:F2} cls={_oCls[i]} lit={_oLit[i]} "
+              + $"slots={_oSlots[i]} feat={r.FeatX:F1},{r.FeatY:F1},{r.FeatZ:F1},{r.FeatW:F1}");
+            P($"part[{s}] amb={r.AmbR:F3},{r.AmbG:F3},{r.AmbB:F3},{r.AmbW:F3} dif={r.DifR:F3},{r.DifG:F3},{r.DifB:F3},{r.DifW:F3}");
+            P($"part[{s}] emi={r.EmiR:F3},{r.EmiG:F3},{r.EmiB:F3},{r.EmiW:F1} rot={r.Cos:F3},{r.Sin:F3},{r.Dissolve:F3},{r.Alpha:F3}");
+            P($"part[{s}] pbr={r.PbrR:F3},{r.PbrG:F3},{r.PbrB:F3},{r.Slots:F1} spc={r.PbrX:F3},{r.PbrY:F3},{r.PbrZ:F3},{r.PbrW:F3}");
+            P($"part[{s}] ext={r.Ext.Ext0.X:F3},{r.Ext.Ext0.Y:F3},{r.Ext.Ext0.Z:F3},{r.Ext.Ext0.W:F3} "
+              + $"hidden={r.Ext.Ext2.W:F3} tid={_recTid[i]} slotmask={_recSlotMask[i]}");
+            ref Sphere sp = ref _dSph[i];
+            P($"part[{s}] sphere={sp.Center.X:F2},{sp.Center.Y:F2},{sp.Center.Z:F2},r={sp.Radius:F2} "
+              + $"count={_dCount[i]} base={_dBase[i]} off={(long)_dOff[i]}");
+        }
+
         // ---- (5) the BLENDED population, named ----
-        // Picked by NODE NAME off the part's model, which settles WHICH record a complaint is about: the
-        // invisible-helper population is full of same-shaped planes. Walked over the OWNERSHIP TABLE, not
-        // _order, and nearest the player, since the table's first N is never what is on screen in a big area.
-        int bn = 0;
-        Span<int> bpick = stackalloc int[BlendSample];
-        Span<float> bkey = stackalloc float[BlendSample];
+        int bcand = 0;
         for (int i = 0; i < _ownCount; i++)
         {
             if (_oTri[i] == IntPtr.Zero || _oCls[i] != (int)AlloyClass.Blended || _dCount[i] <= 0) continue;
             float dx = _oBx[i] - anchor.X, dy = _oBy[i] - anchor.Y, dz = _oBz[i] - anchor.Z;
-            float kq = dx * dx + dy * dy + dz * dz;
-            if (bn < BlendSample) { bpick[bn] = i; bkey[bn] = kq; bn++; }
-            else
-            {
-                int worst = 0;
-                for (int q = 1; q < BlendSample; q++) if (bkey[q] > bkey[worst]) worst = q;
-                if (kq < bkey[worst]) { bpick[worst] = i; bkey[worst] = kq; }
-            }
+            _diffScratch.Indices[bcand] = i;
+            _diffScratch.Keys[bcand] = dx * dx + dy * dy + dz * dz;
+            bcand++;
         }
-        for (int a = 1; a < bn; a++)
+        Span<int> bpick = stackalloc int[BlendSample];
+        Span<float> bkey = stackalloc float[BlendSample];
+        int bn = RustHost.P19AsyncFrameDiffSelectTopK(
+            _diffScratch.Keys.AsSpan(0, bcand), _diffScratch.Indices.AsSpan(0, bcand), BlendSample, bpick, bkey);
+        for (int s = 0; s < bn; s++)
         {
-            int pi = bpick[a]; float pk = bkey[a]; int b = a - 1;
-            for (; b >= 0 && bkey[b] > pk; b--) { bpick[b + 1] = bpick[b]; bkey[b + 1] = bkey[b]; }
-            bpick[b + 1] = pi; bkey[b + 1] = pk;
-        }
-            for (int s = 0; s < bn; s++)
+            int i = bpick[s];
+            int dbp = _oDbPart[i];
+            string node = dbp >= 0
+                ? Db.PartTree.NameOf(dbp)
+                : (_oNode[i] == IntPtr.Zero ? "" : new MdlNode(_oNode[i]).NameText ?? "");
+            string model = "", tex = "";
+            if (dbp >= 0)
             {
-                int i = bpick[s];
-                int dbp = _oDbPart[i];
-                string node = dbp >= 0
-                    ? Db.PartTree.NameOf(dbp)
-                    : (_oNode[i] == IntPtr.Zero ? "" : new MdlNode(_oNode[i]).NameText ?? "");
-                // The model and the texture it asked for: a record compared lane for lane is only a diff
-                // once both dumps agree on WHICH node they are printing.
-                string model = "", tex = "";
-                if (dbp >= 0)
-                {
-                    Db.DbId po = Db.SceneDb.PartObj[dbp];
-                    if (Db.SceneDb.Objects.Valid(po)) model = Db.SceneDb.ObjSeamModelName[po.Index];
-                    int rec = Db.SceneDb.PartRecipe[dbp];
-                    Mdl.MeshDef? md = rec >= 0 ? Db.DrawRecipe.Mesh(rec) : null;
-                    if (md != null) tex = md.Textures[0];
-                }
-                ref DrawRecordBlock r = ref _dData[i];
-                Matrix4x4 mm = r.Model;
-                P($"blend[{s}] node='{node}' model='{model}' tex0='{tex}' at={mm.M41:F2},{mm.M42:F2},{mm.M43:F2} "
-                  + $"cls={_oCls[i]} lit={_oLit[i]} nocull={_oNoCull[i]} src={_oSrc[i]} dst={_oDst[i]} wash={_oWash[i]}");
-                P($"blend[{s}] amb={r.AmbR:F3},{r.AmbG:F3},{r.AmbB:F3},{r.AmbW:F3} dif={r.DifR:F3},{r.DifG:F3},{r.DifB:F3},{r.DifW:F3}");
-                P($"blend[{s}] emi={r.EmiR:F3},{r.EmiG:F3},{r.EmiB:F3},{r.EmiW:F1} rot={r.Cos:F3},{r.Sin:F3},{r.Dissolve:F3},{r.Alpha:F3} "
-                  + $"feat={r.FeatX:F1},{r.FeatY:F1},{r.FeatZ:F1},{r.FeatW:F1}");
-                P($"blend[{s}] tid={_recTid[i]} slotmask={_recSlotMask[i]} count={_dCount[i]}");
+                Db.DbId po = Db.SceneDb.PartObj[dbp];
+                if (Db.SceneDb.Objects.Valid(po)) model = Db.SceneDb.ObjSeamModelName[po.Index];
+                int rec = Db.SceneDb.PartRecipe[dbp];
+                Mdl.MeshDef? md = rec >= 0 ? Db.DrawRecipe.Mesh(rec) : null;
+                if (md != null) tex = md.Textures[0];
             }
+            ref DrawRecordBlock r = ref _dData[i];
+            Matrix4x4 mm = r.Model;
+            P($"blend[{s}] node='{node}' model='{model}' tex0='{tex}' at={mm.M41:F2},{mm.M42:F2},{mm.M43:F2} "
+              + $"cls={_oCls[i]} lit={_oLit[i]} nocull={_oNoCull[i]} src={_oSrc[i]} dst={_oDst[i]} wash={_oWash[i]}");
+            P($"blend[{s}] amb={r.AmbR:F3},{r.AmbG:F3},{r.AmbB:F3},{r.AmbW:F3} dif={r.DifR:F3},{r.DifG:F3},{r.DifB:F3},{r.DifW:F3}");
+            P($"blend[{s}] emi={r.EmiR:F3},{r.EmiG:F3},{r.EmiB:F3},{r.EmiW:F1} rot={r.Cos:F3},{r.Sin:F3},{r.Dissolve:F3},{r.Alpha:F3} "
+              + $"feat={r.FeatX:F1},{r.FeatY:F1},{r.FeatZ:F1},{r.FeatW:F1}");
+            P($"blend[{s}] tid={_recTid[i]} slotmask={_recSlotMask[i]} count={_dCount[i]}");
+        }
         P($"blend.count={bn}");
         KeyholeColumn(P);
         P("end");
@@ -241,93 +226,66 @@ public sealed unsafe partial class AlloyRenderer
     private const int KhProbe = 6;
 
     /// <summary>What the screen centre is looking at, and whether the keyhole would cut it: the staged parts
-    /// the centre ray pierces, nearest first, each with the enable bit the stage wrote, the record's dissolve
-    /// lane, and <c>CxKeyhole</c> re-evaluated at that fragment on the CPU. The noise term is taken at its mean
-    /// (0,5) -- its own 0,35 weight bounds how far the simplex field could shift a verdict.</summary>
+    /// the centre ray pierces, nearest first, evaluated on the CPU in NaN/div0-hardened Rust.</summary>
     private static void KeyholeColumn(Action<string> P)
     {
         ShaderExposedRuntimeData rt = Rt;
         if (rt.Ptr == 0 || _shaderConstF == null) { P("khcol: no runtime block or shader constants"); return; }
         ref readonly AlloyView v = ref AlloyCamera.WorldView;
         if (!Matrix4x4.Invert(v.View, out Matrix4x4 camToWorld)) { P("khcol: the view is not invertible"); return; }
-        // The centre pixel's ray: view -Z through the inverted view matrix, which is the same reconstruction
-        // _eyePos itself comes from.
         var fwd = Vector3.Normalize(new Vector3(-camToWorld.M31, -camToWorld.M32, -camToWorld.M33));
         Vector3 eye = _eyePos;
-        float dlo = MathF.Min(_shaderConstF[KeyholeDiaA], _shaderConstF[KeyholeDiaB]);
-        float dhi = MathF.Max(_shaderConstF[KeyholeDiaA], _shaderConstF[KeyholeDiaB]);
-        Span<int> pick = stackalloc int[KhProbe];
-        Span<float> key = stackalloc float[KhProbe];
-        int n = 0;
+        float diaA = _shaderConstF[KeyholeDiaA], diaB = _shaderConstF[KeyholeDiaB];
+        EnsureDiffScratch(_stageRouted);
+        int hcand = 0;
         for (int k = 0; k < _stageRouted; k++)
         {
             int i = _pass[k];
             if (_pkVerdict[k] != Staged || _dCount[i] <= 0) continue;
             if (!CentreRayHits(eye, fwd, i, out float t)) continue;
-            if (n < KhProbe) { pick[n] = k; key[n] = t; n++; }
-            else
-            {
-                int worst = 0;
-                for (int q = 1; q < KhProbe; q++) if (key[q] > key[worst]) worst = q;
-                if (t < key[worst]) { pick[worst] = k; key[worst] = t; }
-            }
+            _diffScratch.Indices[hcand] = k;
+            _diffScratch.Keys[hcand] = t;
+            hcand++;
         }
-        for (int a = 1; a < n; a++)
-        {
-            int pk = pick[a]; float kq = key[a]; int b = a - 1;
-            for (; b >= 0 && key[b] > kq; b--) { pick[b + 1] = pick[b]; key[b + 1] = key[b]; }
-            pick[b + 1] = pk; key[b + 1] = kq;
-        }
+        Span<int> pick = stackalloc int[KhProbe];
+        Span<float> key = stackalloc float[KhProbe];
+        int n = RustHost.P19AsyncFrameDiffSelectTopK(
+            _diffScratch.Keys.AsSpan(0, hcand), _diffScratch.Indices.AsSpan(0, hcand), KhProbe, pick, key);
         P($"khcol: eye={F3(eye)} fwd={F3(fwd)} hits={n} of {_stageRouted} routed");
-            for (int s = 0; s < n; s++)
+        for (int s = 0; s < n; s++)
+        {
+            int k = pick[s], i = _pass[k];
+            float t = key[s];
+            ref Box b = ref _oBox[i];
+            ref DrawRecordBlock r = ref _dData[i];
+            string node = _oDbPart[i] >= 0
+                ? Db.PartTree.NameOf(_oDbPart[i])
+                : (_oNode[i] == IntPtr.Zero ? "" : new MdlNode(_oNode[i]).NameText ?? "");
+            RustFrameDiffKeyholeProbeOut kp = RustHost.P19AsyncFrameDiffKeyholeProbe(
+                t, rt.CamDist, rt.CamPitch, diaA, diaB, eye.Z, fwd.Z, rt.PlayerPos.Z, r.Dissolve);
+            string verdictText = kp.Verdict switch
             {
-                int k = pick[s], i = _pass[k];
-                float t = key[s];
-                ref Box b = ref _oBox[i];
-                ref DrawRecordBlock r = ref _dData[i];
-                string node = _oDbPart[i] >= 0
-                    ? Db.PartTree.NameOf(_oDbPart[i])
-                    : (_oNode[i] == IntPtr.Zero ? "" : new MdlNode(_oNode[i]).NameText ?? "");
-                // CxKeyhole at the centre pixel: d2 is 0 there by construction, so only off, the radius and
-                // the floor clamp can refuse the cut -- and each is printed beside its verdict.
-                float off = t - rt.CamDist + (90f - rt.CamPitch) / 45f;
-                float rad = Math.Clamp((dhi - dlo) * dlo * 12.5f / t + dlo, dlo, dhi);
-                float worldZ = eye.Z + fwd.Z * t;
-                float floorTerm = Math.Clamp(worldZ - 1f - rt.PlayerPos.Z, 0f, 1f);
-                float lvl = (1f - 0.5f * 0.35f + (off < 0f ? 0.5f / off : 0f)) * floorTerm;
-                bool punch = r.Dissolve > 0f && off < 0f && rad > 0f && lvl >= 0.3f;
-                P($"khcol[{s}] depth={t:F2} slot={i} dbpart={_oDbPart[i]} node='{node}' cls={_oCls[i]} "
-                + $"lit={_oLit[i]} dis={_pkDis[k]} rec.dissolve={r.Dissolve:F2} tid={_recTid[i]} "
-                + $"feat={r.FeatX:F1},{r.FeatY:F1} box=({b.Min.X:F1},{b.Min.Y:F1},{b.Min.Z:F1})..({b.Max.X:F1},{b.Max.Y:F1},{b.Max.Z:F1})");
-                P($"khcol[{s}] off={off:F2} r={rad:F3} worldZ={worldZ:F2} floorTerm={floorTerm:F2} "
-                + $"lvl={lvl:F3} -> {(punch ? "PUNCH" : r.Dissolve <= 0f ? "not enabled" : off >= 0f ? "off >= 0" : floorTerm <= 0f ? "floor clamp" : "level below 0,3")}");
-            }
+                RustHost.P19KhVerdictPunch => "PUNCH",
+                RustHost.P19KhVerdictNotEnabled => "not enabled",
+                RustHost.P19KhVerdictOffGeZero => "off >= 0",
+                RustHost.P19KhVerdictFloorClamp => "floor clamp",
+                _ => "level below 0,3",
+            };
+            P($"khcol[{s}] depth={t:F2} slot={i} dbpart={_oDbPart[i]} node='{node}' cls={_oCls[i]} "
+            + $"lit={_oLit[i]} dis={_pkDis[k]} rec.dissolve={r.Dissolve:F2} tid={_recTid[i]} "
+            + $"feat={r.FeatX:F1},{r.FeatY:F1} box=({b.Min.X:F1},{b.Min.Y:F1},{b.Min.Z:F1})..({b.Max.X:F1},{b.Max.Y:F1},{b.Max.Z:F1})");
+            P($"khcol[{s}] off={kp.Off:F2} r={kp.Rad:F3} worldZ={kp.WorldZ:F2} floorTerm={kp.FloorTerm:F2} "
+            + $"lvl={kp.Lvl:F3} -> {verdictText}");
+        }
     }
 
-    /// <summary>Does the centre ray pierce this slot's world box, and at what distance? The slab test, with
-    /// the entry distance clamped at the eye so a box the camera is inside reports 0.</summary>
+    /// <summary>Does the centre ray pierce this slot's world box, and at what distance? NaN/Inf-guarded slab test.</summary>
     private static bool CentreRayHits(Vector3 eye, Vector3 fwd, int i, out float t)
     {
-        t = 0f;
-        {
-            ref Box b = ref _oBox[i];
-            if (!(b.Max.X > b.Min.X) && !(b.Max.Y > b.Min.Y) && !(b.Max.Z > b.Min.Z)) return false;   // never filled
-            float lo = 0f, hi = float.MaxValue;
-            for (int a = 0; a < 3; a++)
-            {
-                float o = a == 0 ? eye.X : a == 1 ? eye.Y : eye.Z;
-                float d = a == 0 ? fwd.X : a == 1 ? fwd.Y : fwd.Z;
-                float mn = a == 0 ? b.Min.X : a == 1 ? b.Min.Y : b.Min.Z, mx = a == 0 ? b.Max.X : a == 1 ? b.Max.Y : b.Max.Z;
-                if (MathF.Abs(d) < 1e-6f) { if (o < mn || o > mx) return false; continue; }
-                float t0 = (mn - o) / d, t1 = (mx - o) / d;
-                if (t0 > t1) (t0, t1) = (t1, t0);
-                if (t0 > lo) lo = t0;
-                if (t1 < hi) hi = t1;
-                if (lo > hi) return false;
-            }
-            t = lo;
-            return true;
-        }
+        ref Box b = ref _oBox[i];
+        return RustHost.P19AsyncFrameDiffCentreRayAabb(
+            eye.X, eye.Y, eye.Z, fwd.X, fwd.Y, fwd.Z,
+            b.Min.X, b.Min.Y, b.Min.Z, b.Max.X, b.Max.Y, b.Max.Z, out t);
     }
 
     private static string F3(Vector3 v) => $"{v.X:F3},{v.Y:F3},{v.Z:F3}";

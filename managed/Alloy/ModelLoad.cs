@@ -33,12 +33,9 @@ internal static unsafe partial class ModelLoad
         public nint Owner;
     }
 
-    /// <summary>The <c>{0, modelDataSize, rawDataSize}</c> wrapper a binary MDL starts with: the model block
-    /// begins after it, and a first dword of zero is what <c>ReadSync</c> discriminates binary from ASCII on.</summary>
+    /// <summary>The <c>{0, modelDataSize, rawDataSize}</c> wrapper a binary MDL starts with.</summary>
     private const int WrapperBytes = 12;
-    /// <summary>The supermodel name inside the model block: <c>char[64]</c> at <c>modelData+0xa8</c>, which the
-    /// parse copies to <c>Model+0xd0</c> and hands straight to <c>FindModel</c> (@0x4bee60's
-    /// <c>FindModel(this+0xd0)</c>). <c>"null"</c> or empty means the model has none.</summary>
+    /// <summary>The supermodel name inside the model block: <c>char[64]</c> at <c>modelData+0xa8</c>.</summary>
     private const int SuperModelAt = 0xa8, SuperModelChars = 64;   // not-an-offset: a field of the MDL FILE FORMAT, not of an engine object
 
     /// <summary>A resref is at most 16 characters.</summary>
@@ -49,13 +46,9 @@ internal static unsafe partial class ModelLoad
     /// magnitude of headroom over that, and 64 MiB is the byte bound it implies.</summary>
     private const int MaxEntries = 2048, MaxPending = 2048;
     /// <summary><c>cx-mdl</c> threads. A read is I/O LATENCY, not CPU, so the second reader is what lets the
-    /// read-ahead stay ahead of <c>LoadArea</c>'s demand order. ponytail: two, not one per core -- the third
-    /// reader on the box is <c>cx-load</c>, and the main thread is parsing what these hand back.</summary>
+    /// read-ahead stay ahead of <c>LoadArea</c>'s demand order.</summary>
     private const int MdlWorkers = 2;
     private const long MaxHeldBytes = 64L << 20;
-    /// <summary>Drips a prepared buffer may wait to be asked for before it is swept. Anything still here long
-    /// after the load that offered it was never going to be asked for.</summary>
-    private const int MaxAgeDrips = 900;
     /// <summary>Drips between age sweeps: walking the whole table every frame would be the very main-thread
     /// cost this feature exists to remove.</summary>
     private const int SweepEvery = 120;
@@ -73,6 +66,8 @@ internal static unsafe partial class ModelLoad
     /// <summary>Buffers the engine is holding right now, to their entry key: what tells a release of ours from
     /// a release of the engine's without reading memory in front of a pointer we did not allocate.</summary>
     private static readonly Dictionary<IntPtr, long> _out = new();
+    /// <summary>Reusable sweep key buffer (main thread only), avoiding per-sweep list allocations.</summary>
+    private static readonly List<long> _sweepDead = new();
     private static long _held, _drip;
 
     /// <summary>Main-thread ticks spent in <see cref="Offer"/>, and ticks the worker has been busy: what the
@@ -195,7 +190,6 @@ internal static unsafe partial class ModelLoad
         j.R0 = resId[0]; j.R1 = resId[1]; j.R2 = resId[2]; j.R3 = resId[3];
         _jobs.Start("cx-mdl", Worker, MdlWorkers);
         _jobs.Offer(j, key, loc.TableId);
-        _jobs.Entries[key] = new LoadEntry { Sig = loc.TableId };
     }
 
     /// <summary>Cached: a method group would mint a delegate at every offer, and the worker starts once.</summary>
@@ -265,8 +259,9 @@ internal static unsafe partial class ModelLoad
     /// headroom, then the file. Records the supermodel a binary file names, for the main thread to offer.</summary>
     private static void Keep(LoadJob j, ReadOnlySpan<byte> raw)
     {
-        if (raw.Length == 0) { j.Why = "no bytes"; return; }
-        byte* block = (byte*)NativeMemory.AllocZeroed((nuint)(PrefixBytes + raw.Length));
+        nuint allocBytes = RustHost.P19AsyncModelAllocBytes(PrefixBytes, raw.Length);
+        if (allocBytes == 0) { j.Why = raw.Length == 0 ? "no bytes" : "oversized model"; return; }
+        byte* block = (byte*)NativeMemory.AllocZeroed(allocBytes);
         byte* data = (byte*)Headroom<ModelHeadroom>.PayloadOf(block);
         raw.CopyTo(new Span<byte>(data, raw.Length));
         j.Data = data;
@@ -274,20 +269,10 @@ internal static unsafe partial class ModelLoad
         SuperModelOf(raw, j);
     }
 
-    /// <summary>The supermodel a BINARY model names, into <paramref name="j"/>'s fixed buffer. An ASCII model
-    /// names its own through <c>setsupermodel</c> at parse time and is not read here.</summary>
+    /// <summary>The supermodel a BINARY model names, into <paramref name="j"/>'s fixed buffer (via Rust).</summary>
     private static void SuperModelOf(ReadOnlySpan<byte> raw, LoadJob j)
     {
-        int at = WrapperBytes + SuperModelAt;
-        if (raw.Length < at + SuperModelChars) return;
-        if (System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(raw) != 0) return;   // ASCII
-        ReadOnlySpan<byte> s = raw.Slice(at, SuperModelChars);
-        int n = s.IndexOf((byte)0);
-        if (n < 0) n = SuperModelChars;
-        if (n == 0 || n > ResRefChars) return;
-        if (n == 4 && (s[0] | 0x20) == 'n' && (s[1] | 0x20) == 'u' && (s[2] | 0x20) == 'l' && (s[3] | 0x20) == 'l') return;
-        for (int i = 0; i < n; i++) j.Super[i] = s[i];
-        j.Super[n] = 0;
+        _ = RustHost.P19AsyncModelExtractSupermodel(raw, j.Super);
     }
 
     // ---- the publish, main thread ----
@@ -334,22 +319,22 @@ internal static unsafe partial class ModelLoad
     {
         bool overBudget = _held >= MaxHeldBytes;
         if (_held == 0 || _jobs.Entries.Count == 0 || (!overBudget && _drip % SweepEvery != 0)) return;
-        List<long>? dead = null;
+        _sweepDead.Clear();
         foreach (var kv in _jobs.Entries)
         {
-            if (kv.Value.Data == IntPtr.Zero || kv.Value.Out) continue;
-            if (!overBudget && _drip - kv.Value.Drip < MaxAgeDrips) continue;
-            (dead ??= new List<long>()).Add(kv.Key);
+            if (RustHost.P19AsyncModelShouldSweep(kv.Value.Data != IntPtr.Zero, kv.Value.Out, overBudget, _drip, kv.Value.Drip))
+                _sweepDead.Add(kv.Key);
         }
-        if (dead == null) return;
-        for (int i = 0; i < dead.Count; i++)
+        for (int i = 0; i < _sweepDead.Count; i++)
         {
-            if (!_jobs.Entries.TryGetValue(dead[i], out LoadEntry e)) continue;
+            long key = _sweepDead[i];
+            if (!_jobs.Entries.TryGetValue(key, out LoadEntry e)) continue;
             Free(e);
-            _held -= e.Size;
+            _held = RustHost.P19AsyncModelHeldSub(_held, e.Size);
             _swept++;
-            _jobs.Entries.Remove(dead[i]);
+            _jobs.Entries.Remove(key);
         }
+        _sweepDead.Clear();
     }
 
     private static void Free(in LoadEntry e)
@@ -364,8 +349,9 @@ internal static unsafe partial class ModelLoad
     private static bool IsMdl(byte* ext)
     {
         if (ext == null) return false;
-        int o = *ext == (byte)'.' ? 1 : 0;
-        return (ext[o] | 0x20) == 'm' && (ext[o + 1] | 0x20) == 'd' && (ext[o + 2] | 0x20) == 'l' && ext[o + 3] == 0;
+        int n = 0;
+        while (n < 5 && ext[n] != 0) n++;
+        return RustHost.P19AsyncModelIsMdlExtPtr(ext, n);
     }
 
     [UnmanagedCallersOnly]
@@ -404,7 +390,7 @@ internal static unsafe partial class ModelLoad
         if (!ResLocate.StillAt(name, MdlResType, e.R0, e.R1, e.R2, e.R3))
         {
             _jobs.Entries.Remove(key);
-            _held -= e.Size;
+            _held = RustHost.P19AsyncModelHeldSub(_held, e.Size);
             Free(e);
             _misses++;
             return null;

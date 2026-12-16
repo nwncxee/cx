@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System;
 using CX.Alloy.Db;
 using System.Numerics;
+using System.Runtime.InteropServices;
 using CX.Framework;
 using CX.Graphics;
 
@@ -326,15 +327,11 @@ public sealed unsafe partial class AlloyRenderer
     /// handle block is rewritten in the next bracket by <see cref="ApplySwaps"/> -- no chase, no re-stage.</summary>
     internal static void NoteOwnedNameSwapped(uint oldName, uint newName)
     {
-        int o = (int)oldName, nw = (int)newName;
-        for (int i = 0; i < _ownCount; i++)
-        {
-            bool hit = false;
-            if (_recTid[i] == o) { _recTid[i] = nw; hit = true; }
-            for (int s = 0; s < MapSlots; s++)
-                if (_recTidS[i * MapSlots + s] == o) { _recTidS[i * MapSlots + s] = nw; hit = true; }
-            if (hit && !_recSwapped[i]) { _recSwapped[i] = true; if (_swapN < _swapSlots.Length) _swapSlots[_swapN++] = i; else _swapOverflow = true; }
-        }
+        RustSceneSwapScanOut res = RustHost.P19SceneScanSwapTids(
+            _ownCount, (int)oldName, (int)newName,
+            _recTid, _recTidS, _recSwapped, _swapSlots, _swapN, _swapOverflow);
+        _swapN = res.SwappedCount;
+        _swapOverflow = res.Overflow != 0;
     }
     private static readonly bool[] _recSwapped = new bool[MaxOwned];
     private static readonly int[] _swapSlots = new int[4096];
@@ -397,15 +394,10 @@ public sealed unsafe partial class AlloyRenderer
     internal static void NoteOwnedNameRetired(uint name)
     {
         if (name == 0) return;
-        bool matched = false;
-        int n = (int)name;
-        for (int i = 0; i < _ownCount; i++)
-        {
-            if (_recTid[i] == n) { MarkTexStale(i); matched = true; continue; }
-            for (int s = 0; s < MapSlots; s++)
-                if (_recTidS[i * MapSlots + s] == n) { MarkTexStale(i); matched = true; break; }
-        }
-        FinishRetireScan(matched);
+        ReadOnlySpan<int> one = [(int)name];
+        RustSceneRetireScanOut res = RustHost.P19SceneScanRetireTids(
+            _ownCount, one, _recTid, _recTidS, MemoryMarshal.AsBytes(_gate.AsSpan()), _recTexStamp);
+        FinishRetireScan(res.Matched != 0);
     }
     /// <summary>The Drain-time form: every name about to lose its handle, marked in one scan. A swapped
     /// record already holds its new name, so it matches nothing here. The mark set is keyed on the name
@@ -413,25 +405,19 @@ public sealed unsafe partial class AlloyRenderer
     internal static void NoteOwnedNamesRetired(List<uint> names, HashSet<uint> handles)
     {
         if (names.Count == 0 && handles.Count == 0) return;
-        // one name is the common batch, and the sibling's plain compares beat a probe per slot at that size
         if (names.Count == 1 && handles.Count == 0) { NoteOwnedNameRetired(names[0]); return; }
-        bool matched = false;
-        _nameMark.Clear();
-        foreach (uint n in names) _nameMark.Add((int)n);
-        foreach (uint n in handles) _nameMark.Add((int)n);
-        for (int i = 0; i < _ownCount; i++)
-        {
-            int t = _recTid[i];
-            if (t != 0 && _nameMark.Contains(t)) { MarkTexStale(i); matched = true; continue; }
-            for (int k = 0; k < MapSlots; k++)
-            {
-                t = _recTidS[i * MapSlots + k];
-                // an unbound slot reads 0, which no minted texture name ever is -- no probe for the empties
-                if (t != 0 && _nameMark.Contains(t)) { MarkTexStale(i); matched = true; break; }
-            }
-        }
-        _nameMark.Clear();
-        FinishRetireScan(matched);
+        int total = names.Count + handles.Count;
+        Span<int> buf = total <= 64 ? stackalloc int[64] : new int[total];
+        int k = 0;
+        for (int i = 0; i < names.Count; i++)
+            if (names[i] != 0) buf[k++] = (int)names[i];
+        foreach (uint h in handles)
+            if (h != 0) buf[k++] = (int)h;
+        RustSceneRetireScanOut res = k > 0
+            ? RustHost.P19SceneScanRetireTids(
+                _ownCount, buf[..k], _recTid, _recTidS, MemoryMarshal.AsBytes(_gate.AsSpan()), _recTexStamp)
+            : default;
+        FinishRetireScan(res.Matched != 0);
     }
     /// <summary>A handle that just died must leave every record block NOW, not at the next colour build: the
     /// caster bake samples the GPU handle table off a STANDING staging, and a sample through a dead handle is
@@ -440,21 +426,8 @@ public sealed unsafe partial class AlloyRenderer
     internal static void ZeroHandle(ulong v)
     {
         if (v == 0) return;
-        uint name = (uint)v;   // the record block carries the handle's low word, which is the owned name
-        bool matched = false;
-        for (int j = 0; j < _ownCount; j++)
-            for (int s = 0; s < TexHandles.MaterialSlots; s++)
-            {
-                if (_dTexH[j][s] != name) continue;
-                _dTexH[j][s] = 0;
-                // the full re-resolve, not ApplySwaps: that one skips a block whose slot 0 reads 0 as "unlit"
-                MarkTexStale(j);
-                MarkRecordDirty(j);
-                _texHDirty = true;
-                HandlesZeroed++;
-                matched = true;
-            }
-        if (matched) NoteTexStalePending();
+        ReadOnlySpan<uint> one = [(uint)v];
+        ZeroHandleNames(one);
     }
 
     /// <summary>Batched <see cref="ZeroHandle"/>: clears every handle in <paramref name="handles"/> in a single scan
@@ -463,25 +436,33 @@ public sealed unsafe partial class AlloyRenderer
     {
         if (handles.Length == 0) return;
         if (handles.Length == 1) { ZeroHandle(handles[0]); return; }
-        _nameMark.Clear();
-        for (int k = 0; k < handles.Length; k++)
-            if (handles[k] != 0) _nameMark.Add((int)(uint)handles[k]);
-        if (_nameMark.Count == 0) return;
-        bool matched = false;
-        for (int j = 0; j < _ownCount; j++)
-            for (int s = 0; s < TexHandles.MaterialSlots; s++)
-            {
-                uint h = _dTexH[j][s];
-                if (h == 0 || !_nameMark.Contains((int)h)) continue;
-                _dTexH[j][s] = 0;
-                MarkTexStale(j);
-                MarkRecordDirty(j);
-                _texHDirty = true;
-                HandlesZeroed++;
-                matched = true;
-            }
-        _nameMark.Clear();
-        if (matched) NoteTexStalePending();
+        Span<uint> buf = handles.Length <= 64 ? stackalloc uint[64] : new uint[handles.Length];
+        int k = 0;
+        for (int i = 0; i < handles.Length; i++)
+            if (handles[i] != 0) buf[k++] = (uint)handles[i];
+        if (k == 0) return;
+        ZeroHandleNames(buf[..k]);
+    }
+
+    private static void ZeroHandleNames(ReadOnlySpan<uint> names)
+    {
+        Span<int> dirtyBuf = stackalloc int[256];
+        RustSceneRetireScanOut res = RustHost.P19SceneScanZeroHandles(
+            _ownCount, names, MemoryMarshal.Cast<TexHandles, uint>(_dTexH.AsSpan()),
+            MemoryMarshal.AsBytes(_gate.AsSpan()), _recTexStamp, dirtyBuf);
+        if (res.Matched == 0) return;
+        if (res.ZeroedCount <= dirtyBuf.Length)
+        {
+            for (int k = 0; k < res.MatchCount; k++) MarkRecordDirty(dirtyBuf[k]);
+        }
+        else
+        {
+            _recDirtyAll = true;
+            RecordUploads.Claim(RecordWhole.Marks);
+        }
+        _texHDirty = true;
+        HandlesZeroed += res.ZeroedCount;
+        NoteTexStalePending();
     }
     /// <summary>Every owned texture name a live record's handle block holds, marked drawn this frame: a record resolves its
     /// indices only when it is staged, so the textures it draws are not idle however long ago that was. Cold: an eviction's.</summary>

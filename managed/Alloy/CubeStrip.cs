@@ -1,11 +1,13 @@
 using System;
+using CX.Framework;
 
 namespace CX.Alloy;
 
 /// <summary>A cube DDS's six faces packed into the vertical strip the engine's cube upload cuts.
 /// <c>GLRender::CreateCubeTexture</c> uploads GL face <c>i</c> from strip slot <see cref="Slot"/>[i] turned by
 /// <see cref="Turns"/>[i] quarters, so <see cref="Place"/> writes each face pre-turned the other way and the cut
-/// hands GL exactly the file's face. DDS face order is GL's. Pure: <c>tools/rastercheck</c> compiles it alone.</summary>
+/// hands GL exactly the file's face. DDS face order is GL's. Rotation, placement, and fused zero-alloc sheet
+/// cuts run in Verus-verified Rust (<c>cx_core::alloy::async_jobs::jobs_lod</c>).</summary>
 internal static class CubeStrip
 {
     /// <summary>The strip slot the engine reads GL face i from.</summary>
@@ -16,31 +18,18 @@ internal static class CubeStrip
     /// <summary><c>ImageQuarterRotated</c> for a square <paramref name="n"/> x <paramref name="n"/> image: source
     /// texel (x, y) lands at row/column (y, x), (x, n-1-y), (n-1-y, n-1-x), (n-1-x, y) for 0-3 turns.</summary>
     internal static void Rotate(ReadOnlySpan<byte> src, int n, int px, int turns, Span<byte> dst)
-    {
-        for (int y = 0; y < n; y++)
-            for (int x = 0; x < n; x++)
-            {
-                (int row, int col) = (turns & 3) switch { 0 => (y, x), 1 => (x, n - 1 - y), 2 => (n - 1 - y, n - 1 - x), _ => (n - 1 - x, y) };
-                src.Slice((y * n + x) * px, px).CopyTo(dst.Slice((row * n + col) * px, px));
-            }
-    }
+        => _ = RustHost.P19AsyncCubeRotate(src, n, px, turns, dst);
 
     /// <summary>GL face <paramref name="face"/> (<paramref name="n"/> square, <paramref name="px"/> bytes per
     /// texel) into its slot of <paramref name="strip"/> (n wide, 6n tall).</summary>
     internal static void Place(ReadOnlySpan<byte> face, int n, int px, int face_, Span<byte> strip)
-        => Rotate(face, n, px, 4 - Turns[face_], strip.Slice(Slot[face_] * n * n * px, n * n * px));
+        => _ = RustHost.P19AsyncCubePlace(face, n, px, face_, strip);
 
     /// <summary>GL face <paramref name="face"/> of cell <paramref name="cell"/> as the engine's upload cuts it from a
     /// <paramref name="nx"/> x <paramref name="ny"/> sheet of strips (<paramref name="w"/> wide, slots
-    /// <paramref name="slotH"/> tall): the cell's square out of slot <see cref="Slot"/>[face], turned <see cref="Turns"/>[face].</summary>
+    /// <paramref name="slotH"/> tall): fused single-pass cut + turn with zero intermediate allocation.</summary>
     internal static void Cut(ReadOnlySpan<byte> img, int w, int slotH, int px, int nx, int ny, int cell, int face, Span<byte> dst)
-    {
-        int n = w / nx, x0 = cell % nx * n, y0 = Slot[face] * slotH + cell / nx * (slotH / ny);
-        Span<byte> sq = new byte[n * n * px];
-        for (int y = 0; y < n; y++)
-            img.Slice(((y0 + y) * w + x0) * px, n * px).CopyTo(sq.Slice(y * n * px));
-        Rotate(sq, n, px, Turns[face], dst);
-    }
+        => _ = RustHost.P19AsyncCubeCut(img, w, slotH, px, nx, ny, cell, face, dst);
 
     /// <summary>Oracle: three hand-written goldens -- a quarter turn of a labelled grid, a strip placed by the engine's
     /// <see cref="Slot"/>/<see cref="Turns"/> tables, and a two-cell sheet cut by <see cref="Cut"/>. The last step, a

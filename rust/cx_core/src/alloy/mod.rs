@@ -1,7 +1,13 @@
 pub mod assets;
+pub mod async_jobs;
 pub mod core;
 pub mod db;
 pub mod pass;
+pub mod renderer_batches;
+pub mod renderer_host;
+pub mod renderer_scene;
 pub mod scene;
 pub mod seam;
 pub mod sims;
+pub mod tails;
+pub mod tex_owned;

@@ -34,8 +34,8 @@ public sealed unsafe partial class AlloyRenderer
         _oBone[i] = -1;
         SetCastOk(i, false);   // #328: a vacated slot casts nothing, and the shadow side re-collects on it
         LightmapBake.Vacate(i);   // #674: its bake record reads unbaked
-        _ownLive--;
-        _freeSlots[_freeCount++] = i;
+        RustSceneSlotAllocOut fr = RustHost.P19SceneFreeSlotStep(i, _ownCount, _freeCount, _ownLive, _freeSlots);
+        if (fr.Ok != 0) { _ownLive = fr.NewOwnLive; _freeCount = fr.NewFreeCount; }
     }
 
     /// <summary>Stable ownership slots: a part KEEPS its slot while it lives, because the slot index is the
@@ -50,10 +50,12 @@ public sealed unsafe partial class AlloyRenderer
     /// offered, so a slot freed mid-walk is not re-tenanted by the same walk; the hole is filled from the top.</summary>
     private static int AllocSlot()
     {
-        if (_freeAvail == 0) return _ownCount++;
-        int s = _freeSlots[--_freeAvail];
-        _freeSlots[_freeAvail] = _freeSlots[--_freeCount];
-        return s;
+        RustSceneSlotAllocOut al = RustHost.P19SceneAllocSlotStep(_ownCount, _freeCount, _freeAvail, _ownLive, _freeSlots);
+        if (al.Ok == 0) return -1;
+        _ownCount = al.NewOwnCount;
+        _freeCount = al.NewFreeCount;
+        _freeAvail = al.NewFreeAvail;
+        return al.Slot;
     }
 
     /// <summary>The free-list floor a walk snapshots at its begin -- see <see cref="AllocSlot"/>.</summary>
@@ -95,12 +97,7 @@ public sealed unsafe partial class AlloyRenderer
     /// <summary>Grow the persistent per-draw SSBO ownership capacity in <see cref="RecOwnCapChunk"/>-slot chunks
     /// (clamped to <see cref="MaxOwned"/>).</summary>
     internal static int NextRecordOwnCap(int ownCount, int currentCap)
-    {
-        if (ownCount <= currentCap) return currentCap;
-        int rounded = ((ownCount + RecOwnCapChunk - 1) / RecOwnCapChunk) * RecOwnCapChunk;
-        int minGrow = currentCap + RecOwnCapChunk;
-        return Math.Min(MaxOwned, Math.Max(rounded, minGrow));
-    }
+        => RustHost.P19SceneNextRecordOwnCap(ownCount, currentCap);
 
     private enum OrderIndexMode : byte { RankOnly, DynOnly, FullGrid }
 
@@ -139,58 +136,20 @@ public sealed unsafe partial class AlloyRenderer
 
     /// <summary>Pack all five order radix digits and the slot index (tie-breaker, matching ascending scan stability)
     /// into one 64-bit word: cls(3) | wash(2) | sortKey(14) | featPrim(13) | texKey(14) | slot(18).</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static ulong PackOrderKey(int slot, byte cls, int wash, int sortKey, int featPrim, int texKey)
         => ((ulong)cls << OrderClsShift) | ((ulong)wash << OrderWashShift) | ((ulong)sortKey << OrderSortShift)
            | ((ulong)featPrim << OrderFeatShift) | ((ulong)texKey << OrderTexShift) | (uint)slot;
 
-    private static void RadixPassOrderKeys(ref ulong[] src, ref ulong[] dst, int live, ulong diff,
-                                           int shift, int bits, Span<int> scratch)
-    {
-        ulong mask = (1ul << bits) - 1;
-        if (((diff >> shift) & mask) == 0) return;
-        int buckets = 1 << bits;
-        Span<int> c = scratch[..buckets];
-        c.Clear();
-        for (int k = 0; k < live; k++) c[(int)((src[k] >> shift) & mask)]++;
-        int at = 0;
-        for (int b = 0; b < buckets; b++) { int n = c[b]; c[b] = at; at += n; }
-        for (int k = 0; k < live; k++)
-        {
-            ulong v = src[k];
-            dst[c[(int)((v >> shift) & mask)]++] = v;
-        }
-        (src, dst) = (dst, src);
-    }
-
     /// <summary>Sort packed 64-bit order keys over bits 18..63 in contiguous L2-cache passes (when input is already
     /// in ascending slot order), skipping slices whose bits do not vary.</summary>
     private static ulong[] RadixSortOrderKeys(ulong[] a, ulong[] b, int live, ulong diff)
-    {
-        Span<int> scratch = stackalloc int[2048];
-        ulong[] src = a, dst = b;
-        RadixPassOrderKeys(ref src, ref dst, live, diff, 18, 9, scratch);
-        RadixPassOrderKeys(ref src, ref dst, live, diff, 27, 9, scratch);
-        RadixPassOrderKeys(ref src, ref dst, live, diff, 36, 11, scratch);
-        RadixPassOrderKeys(ref src, ref dst, live, diff, 47, 10, scratch);
-        RadixPassOrderKeys(ref src, ref dst, live, diff, 57, 7, scratch);
-        return src;
-    }
+        => RustHost.P19SceneRadixSortOrderKeys(a, b, live, diff, full64: false) ? b : a;
 
     /// <summary>Sort packed 64-bit order keys over all 64 bits (including slot tie-breaker bits 0..17) so mover keys
     /// gathered from an unordered dense set merge identically to a full ascending-slot radix sort.</summary>
     private static ulong[] RadixSortOrderKeysFull(ulong[] a, ulong[] b, int live, ulong diff)
-    {
-        Span<int> scratch = stackalloc int[2048];
-        ulong[] src = a, dst = b;
-        RadixPassOrderKeys(ref src, ref dst, live, diff, 0, 9, scratch);
-        RadixPassOrderKeys(ref src, ref dst, live, diff, 9, 9, scratch);
-        RadixPassOrderKeys(ref src, ref dst, live, diff, 18, 9, scratch);
-        RadixPassOrderKeys(ref src, ref dst, live, diff, 27, 9, scratch);
-        RadixPassOrderKeys(ref src, ref dst, live, diff, 36, 11, scratch);
-        RadixPassOrderKeys(ref src, ref dst, live, diff, 47, 10, scratch);
-        RadixPassOrderKeys(ref src, ref dst, live, diff, 57, 7, scratch);
-        return src;
-    }
+        => RustHost.P19SceneRadixSortOrderKeys(a, b, live, diff, full64: true) ? b : a;
 
     /// <summary>The five-digit radix over every live slot: texture key, feature/primitive, VAO sort key, wash mode, class.
     /// When <paramref name="mode"/> is not <see cref="OrderIndexMode.FullGrid"/> and cached static keys remain valid,
@@ -236,46 +195,11 @@ public sealed unsafe partial class AlloyRenderer
                         _skinOrder[_skinCount++] = i;
                 }
                 ulong[] sortedDyn = dynLive > 1 ? RadixSortOrderKeysFull(dynA, os.KeysB, dynLive, dynDiff) : dynA;
-                ulong[] staticKeys = os.StaticKeys;
-                int staticN = os.StaticCount;
-                _dynN = 0;
-                int si = 0, di = 0, outK = 0;
-                while (si < staticN && di < dynLive)
-                {
-                    ulong sk = staticKeys[si];
-                    ulong dk = sortedDyn[di];
-                    if (sk < dk)
-                    {
-                        int slot = (int)(sk & OrderSlotMask);
-                        _order[outK] = slot;
-                        _orderRank[slot] = outK++;
-                        si++;
-                    }
-                    else
-                    {
-                        int slot = (int)(dk & OrderSlotMask);
-                        _order[outK] = slot;
-                        _orderRank[slot] = outK++;
-                        _dynList[_dynN++] = slot;
-                        di++;
-                    }
-                }
-                while (si < staticN)
-                {
-                    int slot = (int)(staticKeys[si++] & OrderSlotMask);
-                    _order[outK] = slot;
-                    _orderRank[slot] = outK++;
-                }
-                while (di < dynLive)
-                {
-                    int slot = (int)(sortedDyn[di++] & OrderSlotMask);
-                    _order[outK] = slot;
-                    _orderRank[slot] = outK++;
-                    _dynList[_dynN++] = slot;
-                }
-                int atDyn = 0;
-                for (int c = 0; c < AlloyClasses.Count; c++) { _clsStart[c] = atDyn; atDyn += _clsCount[c]; _clsEnd[c] = atDyn; }
-                _orderCount = outK;
+                RustSceneOrderMergeOut merged = RustHost.P19SceneMergeStaticAndDynOrder(
+                    os.StaticKeys.AsSpan(0, os.StaticCount), sortedDyn.AsSpan(0, dynLive),
+                    _order, _orderRank, _dynList, _clsCount, _clsStart, _clsEnd);
+                _orderCount = merged.OrderCount;
+                _dynN = merged.DynCount;
                 os.DynFastRebuilds++;
                 long tDynIdx = FrameZones.Now;
                 if (mode == OrderIndexMode.DynOnly) MarkDynOrderMoved();
@@ -421,23 +345,14 @@ public sealed unsafe partial class AlloyRenderer
 
     /// <summary>Mask bit of map slot <paramref name="s"/>: its index, except for the AO slot -- see
     /// <see cref="AoBit"/> for why that one is out of line.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal static int SlotBit(int s) => s == AoSlot ? AoBit : 1 << s;
 
     /// <summary>Case-insensitive ASCII compare of a MaterialParameter's name field against a literal, over the
     /// 0x40 bytes the engine's own <c>strncasecmp</c> compares. Allocation-free, and cold anyway. Internal
     /// because <see cref="Particles"/> reads its own <c>.mtr</c> parameter off the same record layout, and two
     /// spellings of "compare a material parameter name" is two answers to a case-folding question.</summary>
-    internal static bool NameIs(byte* rec, string name)
-    {
-        for (int i = 0; i < name.Length; i++)
-        {
-            byte a = rec[i], b = (byte)name[i];
-            if (a >= 'A' && a <= 'Z') a += 32;
-            if (b >= 'A' && b <= 'Z') b += 32;
-            if (a != b) return false;
-        }
-        return rec[name.Length] == 0;
-    }
+    internal static bool NameIs(byte* rec, string name) => RustHost.P19SceneAsciiNameEq64(rec, name);
 
 
 }

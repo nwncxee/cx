@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Numerics;
 using CX.Alloy.Mdl;
+using CX.Framework;
 
 namespace CX.Alloy.Db;
 
@@ -158,10 +159,10 @@ public static partial class TileBuild
             // because the merged primitive is indexed as 16 bits -- and so is every Alloy draw
             // (GL_UNSIGNED_SHORT throughout). A full bucket is left alone and another opened. A single node
             // that cannot fit one on its own is refused here rather than silently overflowing an index.
-            if (n.Mesh.Positions.Length > MaxBucketVerts) { _refusedBig++; Refuse($"{def.Name}: node '{n.Name}' has {n.Mesh.Positions.Length} vertices, past the 16-bit index -- it is not merged"); continue; }
+            if (!RustHost.P19TailsTilePlanBucketFits(0, n.Mesh.Positions.Length)) { _refusedBig++; Refuse($"{def.Name}: node '{n.Name}' has {n.Mesh.Positions.Length} vertices, past the 16-bit index -- it is not merged"); continue; }
             if (DrawRecipe.TwinShadowed(def, i)) { shadowed.Add(i); DrawRecipe.NoteTwinRefused(); continue; }
             long key = BucketKey(n.Mesh);
-            while (buckets.ContainsKey(key) && verts[key] + n.Mesh.Positions.Length > MaxBucketVerts)
+            while (buckets.ContainsKey(key) && !RustHost.P19TailsTilePlanBucketFits(verts[key], n.Mesh.Positions.Length))
                 key = (long)Mix((ulong)key, 1);
             if (!buckets.TryGetValue(key, out List<int>? list))
             {
@@ -257,11 +258,12 @@ public static partial class TileBuild
         for (int i = 0; i < def.Nodes.Length; i++)
         {
             NodeDef n = def.Nodes[i];
-            Matrix4x4 local = Matrix4x4.CreateScale(n.Scale <= 0f ? 1f : n.Scale)
+            float sc = float.IsFinite(n.Scale) && n.Scale > 0f ? n.Scale : 1f;
+            Matrix4x4 local = Matrix4x4.CreateScale(sc)
                             * Matrix4x4.CreateFromQuaternion(Normalise(n.Orientation));
             local.Translation = n.Position;
             if (n.Parent >= i) { _outOfOrder++; Refuse($"a model node names a parent at or after itself ({n.Parent} >= {i}) -- it is treated as a root"); }
-            m[i] = n.Parent >= 0 && n.Parent < i ? local * m[n.Parent] : local;
+            m[i] = RustHost.P19TailsTilePlanNodeParentValid(n.Parent, i) ? local * m[n.Parent] : local;
         }
         return m;
     }
@@ -407,12 +409,22 @@ public static partial class TileBuild
                 outMesh.Positions[vAt + v] = p;
                 bmin = Vector3.Min(bmin, p);
                 bmax = Vector3.Max(bmax, p);
-                outMesh.Normals[vAt + v] = v < m.Normals.Length
-                    ? Vector3.Normalize(Vector3.TransformNormal(m.Normals[v], rot)) : Vector3.UnitZ;
+                if (v < m.Normals.Length)
+                {
+                    Vector3 nr = Vector3.TransformNormal(m.Normals[v], rot);
+                    float nLen = nr.Length();
+                    outMesh.Normals[vAt + v] = nLen > 1e-12f && float.IsFinite(nLen) ? nr / nLen : Vector3.UnitZ;
+                }
+                else
+                {
+                    outMesh.Normals[vAt + v] = Vector3.UnitZ;
+                }
                 if (tangents && v < m.Tangents.Length)
                 {
                     var tg = m.Tangents[v];
-                    Vector3 td = Vector3.Normalize(Vector3.TransformNormal(new Vector3(tg.X, tg.Y, tg.Z), rot));
+                    Vector3 tr = Vector3.TransformNormal(new Vector3(tg.X, tg.Y, tg.Z), rot);
+                    float tLen = tr.Length();
+                    Vector3 td = tLen > 1e-12f && float.IsFinite(tLen) ? tr / tLen : Vector3.UnitX;
                     outMesh.Tangents[vAt + v] = new Vector4(td, tg.W);
                 }
                 if (colors && v < m.Colors.Length) outMesh.Colors[vAt + v] = m.Colors[v];
@@ -462,18 +474,21 @@ public static partial class TileBuild
     /// these, and a concatenation has no face adjacency across its members (-1, as a border face carries).</summary>
     private static FaceDef[] Faces(MeshDef m)
     {
-        var f = new FaceDef[m.Indices.Length / 3];
-        for (int t = 0; t < f.Length; t++)
+        int n = m.Indices.Length / 3;
+        if (n <= 0) return Array.Empty<FaceDef>();
+        var f = new FaceDef[n];
+        RustTailsTileFaceOut[]? heap = n > 256 ? new RustTailsTileFaceOut[n] : null;
+        Span<RustTailsTileFaceOut> buf = heap != null ? heap.AsSpan() : stackalloc RustTailsTileFaceOut[n];
+        int built = RustHost.P19TailsTilePlanBuildFaces(m.Positions, m.Indices, buf);
+        for (int t = 0; t < built; t++)
         {
-            int a = (int)m.Indices[t * 3], b = (int)m.Indices[t * 3 + 1], c = (int)m.Indices[t * 3 + 2];
-            Vector3 n = Vector3.Cross(m.Positions[b] - m.Positions[a], m.Positions[c] - m.Positions[a]);
-            float len = n.Length();
-            n = len > 1e-12f ? n / len : Vector3.UnitZ;
+            ref readonly RustTailsTileFaceOut rf = ref buf[t];
             f[t] = new FaceDef
             {
-                V0 = a, V1 = b, V2 = c, Surface = 0, SmoothGroup = 0,
+                V0 = rf.V0, V1 = rf.V1, V2 = rf.V2, Surface = 0, SmoothGroup = 0,
                 Adj0 = -1, Adj1 = -1, Adj2 = -1,
-                PlaneNormal = n, PlaneDistance = -Vector3.Dot(n, m.Positions[a]),
+                PlaneNormal = new Vector3(rf.Nx, rf.Ny, rf.Nz),
+                PlaneDistance = rf.Dist,
             };
         }
         return f;

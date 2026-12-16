@@ -1,5 +1,6 @@
 using System;
 using System.Numerics;
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using CX.Alloy.Db;
 using CX.Engine;
@@ -22,10 +23,12 @@ public sealed unsafe partial class AlloyRenderer
     internal static ulong HandleFor(int tid)
     {
         if (tid == 0) return 0;
+        // Fast path: DropHandle tombstones every retiring name in Drain before draws run and ContextLost
+        // clears the table, so a cache hit is already verified owned without acquiring the Rust SpinMutex.
+        if (Probe(tid, out int hit, out int free)) return _hVal[hit];
         // a name that is not ours may already be dead or RECYCLED (Mesa hands the lowest free name straight
         // back): minting on it hands back another texture's handle, or faults outright
         if (OwnedTextures.Armed && !OwnedTextures.IsOwned(tid)) return 0;
-        if (Probe(tid, out int hit, out int free)) return _hVal[hit];
         if (free < 0) return 0;                        // table full: no handle, caller falls back
         ulong vk = VkTextures.HandleOf((uint)tid);
         _hTid[free] = tid; _hVal[free] = vk;
@@ -36,6 +39,7 @@ public sealed unsafe partial class AlloyRenderer
     /// when the name is cached; false with <paramref name="free"/> set to the slot an insert should take (-1
     /// only if the table is full). No GL in it, so <see cref="SelfCheckHandles"/> can exercise it. The rule
     /// the tombstone exists for: it must not answer for its name, must stay reusable, must not end the chain.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static bool Probe(int tid, out int hit, out int free)
     {
         int mask = (1 << HandleHashBits) - 1;
@@ -88,6 +92,7 @@ public sealed unsafe partial class AlloyRenderer
     /// named -1.</summary>
     private const int HandleTombstone = -1;
 
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static int Slot(int tid) =>
         (int)((uint)tid * 0x9E3779B9u >> (32 - HandleHashBits)) & ((1 << HandleHashBits) - 1);
 
@@ -96,20 +101,8 @@ public sealed unsafe partial class AlloyRenderer
     internal static void DropHandle(uint name)
     {
         if (name == 0) return;
-        // a record carries its handles across frames: NoteOwnedNamesRetired marks its slot in Drain before this runs
-        int tid = (int)name, h = Slot(tid);
-        for (int probes = 0; probes < (1 << HandleHashBits); probes++)
-        {
-            int k = _hTid[h];
-            if (k == 0) return;                       // never cached: nothing to drop
-            if (k == tid)
-            {
-                ZeroHandle(_hVal[h]);
-                _hTid[h] = HandleTombstone; _hVal[h] = 0;
-                return;
-            }
-            h = (h + 1) & ((1 << HandleHashBits) - 1);
-        }
+        ulong old = RustHost.P19SceneHandleDrop(_hTid, _hVal, (int)name);
+        if (old != 0) ZeroHandle(old);
     }
 
     /// <summary>A handle-table entry widened to the <c>uvec2</c> a content stage constructs a sampler from.

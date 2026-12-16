@@ -40,7 +40,11 @@ public sealed unsafe partial class AlloyRenderer
 
     /// <summary>Drop the latch: the next frame re-reads it. Called wherever the target behind it stops meaning
     /// anything (device loss / disarm), where a stale answer would be a draw into a dead target.</summary>
-    internal static void ForgetTarget() => _tgt = new TargetState();
+    internal static void ForgetTarget()
+    {
+        RustHost.P19RendererTargetForget();
+        _tgt = new TargetState();
+    }
 
     /// <summary>Read the frame's target block from the engine's own state, ahead of the colour bracket. The
     /// colour pass reads the latch this leaves, which is what lets a whole view share one recording.</summary>
@@ -52,27 +56,28 @@ public sealed unsafe partial class AlloyRenderer
     private static ref Target ThisFrameTarget()
     {
         TargetState t = _tgt;
-        bool gen = !t.Valid || t.VpW != FrameInputs.CamViewW || t.VpH != FrameInputs.CamViewH
-                   || t.UiScale != CX.Ui.Metrics.GameUiScale || t.Scene != _enrollScene;
-        if (gen)
+        bool hasScreen = GuiPass.Screen(out int sw, out int sh);
+        byte status = RustHost.P19RendererTargetLatchStep(
+            FrameInputs.CamViewW, FrameInputs.CamViewH, CX.Ui.Metrics.GameUiScale,
+            _enrollScene, sw, sh, hasScreen, out RustRendererTargetExtentOut ext);
+        if (status == RustHost.P19TargetLatchRelatched)
         {
-            t.VpW = FrameInputs.CamViewW; t.VpH = FrameInputs.CamViewH;
-            t.UiScale = CX.Ui.Metrics.GameUiScale; t.Scene = _enrollScene;
-            ReadTarget(out t.Frame);
-            // The shim binds FBO 0 before the anchor, so there is no engine name here to go stale.
+            t.VpW = RustHost.P19RendererSanitizeF32(FrameInputs.CamViewW, 0f);
+            t.VpH = RustHost.P19RendererSanitizeF32(FrameInputs.CamViewH, 0f);
+            t.UiScale = RustHost.P19RendererSanitizeF32(CX.Ui.Metrics.GameUiScale, 1f);
+            t.Scene = _enrollScene;
+            t.Frame = default;
+            t.Frame.Vp2 = ext.Width;
+            t.Frame.Vp3 = ext.Height;
             t.Valid = true;
         }
-        else if (_frameSeq % LogEvery == 0)
+        else if (status == RustHost.P19TargetLatchDrift)
         {
-            ReadTarget(out Target now);
-            if (!Same(in now, in t.Frame))
-            {
-                _log?.Info($"AlloyRenderer: target self-check DRIFT -- latched vp " +
-                           $"{t.Frame.Vp2}x{t.Frame.Vp3} srgb {t.Frame.Srgb}, GL says vp " +
-                           $"{now.Vp2}x{now.Vp3} srgb {now.Srgb}; adopting the live answer. The latch " +
-                           "generation key is missing an edge.");
-                t.Frame = now;
-            }
+            _log?.Info($"AlloyRenderer: target self-check DRIFT -- latched vp " +
+                       $"{t.Frame.Vp2}x{t.Frame.Vp3} srgb {t.Frame.Srgb}, GL says vp " +
+                       $"{ext.Width}x{ext.Height} srgb False; adopting the live answer. The latch " +
+                       "generation key is missing an edge.");
+            t.Frame.Vp0 = 0; t.Frame.Vp1 = 0; t.Frame.Vp2 = ext.Width; t.Frame.Vp3 = ext.Height; t.Frame.Srgb = false;
         }
         // The clear colour is live area state (the fog colour this frame), not frame topology, so it is read
         // per frame rather than latched with the rest of the block.
@@ -89,7 +94,10 @@ public sealed unsafe partial class AlloyRenderer
     {
         t = default;
         // the camera's own view size, which is the world viewport the engine sets (origin 0), linear
-        t.Vp2 = (int)FrameInputs.CamViewW; t.Vp3 = (int)FrameInputs.CamViewH;
+        float cw = RustHost.P19RendererSanitizeF32(FrameInputs.CamViewW, 0f);
+        float ch = RustHost.P19RendererSanitizeF32(FrameInputs.CamViewH, 0f);
+        t.Vp2 = cw > 0f && cw <= 32768f ? (int)cw : 0;
+        t.Vp3 = ch > 0f && ch <= 32768f ? (int)ch : 0;
         if ((t.Vp2 <= 0 || t.Vp3 <= 0) && GuiPass.Screen(out int sw, out int sh)) { t.Vp2 = sw; t.Vp3 = sh; }
         ReadClear(ref t);
     }
@@ -103,7 +111,10 @@ public sealed unsafe partial class AlloyRenderer
         // at the hook as ScreenOwner.ClearRgba. Display-space, NOT linearised, and alpha 0: the post stack and
         // the GUI composite read the world target's alpha, so a 1 here is not cosmetic.
         float[] eng = ScreenOwner.ClearRgba;
-        t.Clear0 = eng[0]; t.Clear1 = eng[1]; t.Clear2 = eng[2]; t.Clear3 = 0f;
+        t.Clear0 = RustHost.P19RendererSanitizeF32(eng[0], 0f);
+        t.Clear1 = RustHost.P19RendererSanitizeF32(eng[1], 0f);
+        t.Clear2 = RustHost.P19RendererSanitizeF32(eng[2], 0f);
+        t.Clear3 = 0f;
     }
 
     /// <summary>Snapshot the pass's target block. Once, at the top of the colour pass, after the one

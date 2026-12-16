@@ -4,6 +4,7 @@ using System.Numerics;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using CX.Alloy.Db;
+using CX.Framework;
 
 namespace CX.Alloy;
 
@@ -17,8 +18,10 @@ public sealed unsafe partial class AlloyRenderer
     internal static int StaticSlotCount()
     {
         int n = 0;
-        for (int i = 0; i < _ownCount; i++)
+        int limit = Math.Min(_ownCount, Math.Min(_oDbPart.Length, _oDbRecipe.Length));
+        for (int i = 0; i < limit; i++)
             if (DbAcoustic(i)) n++;
+        _ = RustHost.P19RendererAcousticNoteSlots(unchecked((int)AreaClock.Epoch), n);
         return n;
     }
 
@@ -86,7 +89,7 @@ public sealed unsafe partial class AlloyRenderer
             {
                 int a = indices[k], b = indices[k + 1], c = indices[k + 2];
                 if ((uint)a >= (uint)points.Length || (uint)b >= (uint)points.Length || (uint)c >= (uint)points.Length) continue;
-                if (TriArea(in points[a], in points[b], in points[c]) < minArea) continue;
+                if (!RustHost.P19RendererAcousticTriPasses(TriArea(in points[a], in points[b], in points[c]), minArea)) continue;
                 tris.Add(Index(verts, ref remap[a], in points[a]));
                 tris.Add(Index(verts, ref remap[b], in points[b]));
                 tris.Add(Index(verts, ref remap[c], in points[c]));
@@ -134,13 +137,16 @@ public sealed unsafe partial class AlloyRenderer
     {
         int count0 = tris.Count;
         scratch.Begin();
-        for (int i = 0; i < _ownCount; i++)
+        int limit = Math.Min(_ownCount, Math.Min(_oDbPart.Length, _oDbRecipe.Length));
+        for (int i = 0; i < limit; i++)
         {
             if (!DbAcoustic(i)) continue;
             if (!MeshArena.HostTriangles(DrawRecipe.Range(_oDbRecipe[i]), scratch.Positions, scratch.Indices)) continue;
             scratch.Append(verts, tris, SceneDb.PartWorld[_oDbPart[i]], minArea);
         }
         if (tris.Count != count0) scratch.Finish(verts);
-        return (tris.Count - count0) / 3;
+        int gathered = (tris.Count - count0) / 3;
+        RustHost.P19RendererAcousticNoteGather(unchecked((int)AreaClock.Epoch), gathered);
+        return gathered;
     }
 }

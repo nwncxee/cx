@@ -441,20 +441,24 @@ pub fn text_enhance_pixel(
     const DIAG: f32 = 0.707_106_77;
     let c = src[index] as f32;
     let mut s = c;
-    if width + 1 <= index {
-        s += (src[index - width - 1] as f32) * DIAG;
+    if let Some(w1) = width.checked_add(1) {
+        if w1 <= index {
+            s += (src[index - width - 1] as f32) * DIAG;
+        }
     }
     if width <= index {
         s += src[index - width] as f32;
     }
     if width - 1 <= index {
-        s += (src[index - width + 1] as f32) * DIAG;
+        s += (src[index - (width - 1)] as f32) * DIAG;
     }
     if index != 0 {
         s += src[index - 1] as f32;
     }
-    if index + 1 < n {
-        s += src[index + 1] as f32;
+    if let Some(i1) = index.checked_add(1) {
+        if i1 < n {
+            s += src[i1] as f32;
+        }
     }
     if let Some(d) = index.checked_add(width) {
         if d > 0 && d - 1 < n {
@@ -463,8 +467,10 @@ pub fn text_enhance_pixel(
         if d < n {
             s += src[d] as f32;
         }
-        if d + 1 < n {
-            s += (src[d + 1] as f32) * DIAG;
+        if let Some(d1) = d.checked_add(1) {
+            if d1 < n {
+                s += (src[d1] as f32) * DIAG;
+            }
         }
     }
     let con = if contrast.is_finite() && contrast >= 0.0 {

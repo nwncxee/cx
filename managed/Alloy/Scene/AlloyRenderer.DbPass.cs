@@ -143,8 +143,10 @@ public sealed unsafe partial class AlloyRenderer
         float dt = FrameDelta.Delta(0f);
         WorldImpulses.Frame(scene, DbFeed.FrameSeq, dt);
         EmitterSim.StepDb(scene, DbFeed.FrameSeq);
-        Vector2 wind = AlloyWind.Owned ? new Vector2(AlloyWind.Base.X, AlloyWind.Base.Y) : AreaWind();
-        if (wind.LengthSquared() < 1e-6f) wind = AreaWind();
+        Vector2 wind = AlloyWind.Owned
+            ? RustHost.P19SceneSelectPassWind(true, new Vector2(AlloyWind.Base.X, AlloyWind.Base.Y), Vector2.Zero)
+            : Vector2.Zero;
+        if (wind == Vector2.Zero) wind = RustHost.P19SceneSelectPassWind(false, Vector2.Zero, AreaWind());
         long tMist = FrameZones.Now;
         GroundMist.Frame(scene, DbFeed.FrameSeq, PlayerPos, FrameInputs.FogOn && h.HaveArea, h.FogAmount, dt, wind, h.Interior);
         _seamTiming.MistTicks += FrameZones.Now - tMist;

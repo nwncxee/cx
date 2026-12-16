@@ -17,21 +17,12 @@ internal static class ShaderBinary
     /// endianness, so it is refused rather than converted.</summary>
     private const uint Magic = 0x07230203;   // not-an-offset: the SPIR-V file magic
 
-    /// <summary>The words ahead of the first instruction: magic, version, generator, id bound, schema.</summary>
-    private const int HeaderWords = 5;
-
-    /// <summary>The opcodes and operands read here, from the SPIR-V specification's tables. <c>Shader</c> is the
-    /// capability every graphics and compute module declares.</summary>
-    private const int OpCapability = 17, OpEntryPoint = 15, CapShader = 1;
-
-    /// <summary>The newest SPIR-V the Vulkan 1.3 environment accepts (1.6), as <c>major &lt;&lt; 16 | minor &lt;&lt; 8</c>
-    /// in the header's version word.</summary>
+    /// <summary>The newest SPIR-V the Vulkan 1.3 environment accepts (1.6).</summary>
     private const int MaxMajor = 1, MaxMinor = 6;
 
     /// <summary>True when <paramref name="b"/> opens with SPIR-V's magic word -- the one test that tells a module
     /// from GLSL text, which is what keeps every <c>.shd</c> of source on the translate-and-compile path.</summary>
-    internal static bool IsModule(ReadOnlySpan<byte> b) =>
-        b.Length >= 4 && (uint)(b[0] | (b[1] << 8) | (b[2] << 16) | (b[3] << 24)) == Magic;
+    internal static bool IsModule(ReadOnlySpan<byte> b) => RustHost.P19TailsSpirvIsModule(b);
 
     /// <summary>The module for one overridable stage: the author's SPIR-V <c>&lt;resref&gt;.shd</c> when the chain
     /// supplies one that passes <see cref="Validate"/>, else <paramref name="source"/> through shaderc. Null with
@@ -78,33 +69,22 @@ internal static class ShaderBinary
     internal static bool Validate(byte[] module, ShaderStage stage, IReadOnlyList<VkOpaque> binds, out string why)
     {
         why = "";
-        if (!IsModule(module)) { why = "it does not open with SPIR-V's magic word"; return false; }
-        if (module.Length % 4 != 0 || module.Length < (HeaderWords + 1) * 4)
-        { why = $"it is {module.Length} bytes -- a module is a whole number of words, header and all"; return false; }
-        ReadOnlySpan<uint> w = System.Runtime.InteropServices.MemoryMarshal.Cast<byte, uint>(module);
-        int major = (int)(w[1] >> 16) & 0xFF, minor = (int)(w[1] >> 8) & 0xFF;
-        if (major != MaxMajor || minor > MaxMinor)
-        { why = $"it is SPIR-V {major}.{minor}, past the {MaxMajor}.{MaxMinor} Vulkan 1.3 accepts"; return false; }
-        if (w[3] == 0 || w[4] != 0) { why = "its header's id bound is zero or its schema word is not"; return false; }
-
-        bool shader = false, entry = false;
-        for (int i = HeaderWords; i < w.Length;)
+        if (!RustHost.P19TailsSpirvValidate(module, StageCode(stage), out RustTailsSpirvValidateOut r))
         {
-            int op = (int)(w[i] & 0xFFFF), n = (int)(w[i] >> 16);
-            if (n == 0 || i + n > w.Length) { why = $"its instruction stream is malformed at word {i}"; return false; }
-            if (op == OpCapability && n >= 2 && w[i + 1] == CapShader) shader = true;
-            if (op == OpEntryPoint && n >= 4)
+            why = r.ErrCode switch
             {
-                if (w[i + 1] != (uint)Model(stage))
-                { why = $"its entry point is execution model {w[i + 1]}, not the {stage} stage's {Model(stage)}"; return false; }
-                if (Name(w.Slice(i + 3, n - 3)) != "main")
-                { why = $"its entry point is named \"{Name(w.Slice(i + 3, n - 3))}\", and Alloy enters at main"; return false; }
-                entry = true;
-            }
-            i += n;
+                1 => "it does not open with SPIR-V's magic word",
+                2 => $"it is {module.Length} bytes -- a module is a whole number of words, header and all",
+                3 => $"it is SPIR-V {r.Detail0}.{r.Detail1}, past the {MaxMajor}.{MaxMinor} Vulkan 1.3 accepts",
+                4 => "its header's id bound is zero or its schema word is not",
+                5 => $"its instruction stream is malformed at word {r.Detail0}",
+                6 => $"its entry point is execution model {r.Detail0}, not the {stage} stage's {r.Detail1}",
+                7 => "its entry point is not named \"main\", and Alloy enters at main",
+                8 => "it declares no Shader capability",
+                _ => "it declares no entry point",
+            };
+            return false;
         }
-        if (!shader) { why = "it declares no Shader capability"; return false; }
-        if (!entry) { why = "it declares no entry point"; return false; }
         foreach (uint bound in VkPrograms.Bindings(module))
             if (!Named(binds, bound))
             { why = $"it decorates set 0 binding {bound}, which no opaque the host binds names"; return false; }
@@ -119,28 +99,13 @@ internal static class ShaderBinary
         return false;
     }
 
-    /// <summary>A literal string operand: four bytes a word, little-endian, to its first NUL.</summary>
-    private static string Name(ReadOnlySpan<uint> w)
-    {
-        Span<char> c = stackalloc char[w.Length * 4];
-        int n = 0;
-        foreach (uint word in w)
-            for (int k = 0; k < 4; k++)
-            {
-                char ch = (char)((word >> (k * 8)) & 0xFF);
-                if (ch == '\0') return new string(c[..n]);
-                c[n++] = ch;
-            }
-        return new string(c[..n]);
-    }
-
-    /// <summary>SPIR-V's execution model for one pipeline stage, from the specification's table.</summary>
-    private static int Model(ShaderStage stage) => stage switch
+    /// <summary>Stage discriminant for <see cref="RustHost.P19TailsSpirvValidate"/>.</summary>
+    private static byte StageCode(ShaderStage stage) => stage switch
     {
         ShaderStage.Vertex => 0,
-        ShaderStage.Geometry => 3,
-        ShaderStage.Fragment => 4,
-        _ => 5,
+        ShaderStage.Geometry => 1,
+        ShaderStage.Fragment => 2,
+        _ => 3,
     };
 
     private static ShaderKind Kind(ShaderStage stage) => stage switch

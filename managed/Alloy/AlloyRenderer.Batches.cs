@@ -1,6 +1,7 @@
 using CX.Alloy.Db;
 using System;
 using System.Numerics;
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using CX.Engine;
 using CX.Framework;
@@ -174,7 +175,7 @@ public sealed unsafe partial class AlloyRenderer
                 bool dis = Dissolves(i, _oTri[i], ref _stageCounters[0]);
                 _sortComp[a] = BlendComp(BlendRank(i, dis, free), a, dis);
             }
-            _sortComp.AsSpan(0, nb).Sort();
+            RustHost.P19BatchesSortU64Keys(_sortComp.AsSpan(0, nb), _sortCompWork);
             for (int a = 0; a < nb; a++)
             {
                 int from = CompPos(_sortComp[a]);
@@ -247,23 +248,12 @@ public sealed unsafe partial class AlloyRenderer
     /// so chronically dirty static parts stay on the dynamic route instead of repeatedly nuking the static cache.</summary>
     private static void DemoteStaticSlot(int slot)
     {
-        int eg = _gate[slot].EnrollGen;
-        if (_batchCache.SkipStaticEnroll[slot] != eg)
-        {
-            _batchCache.SkipStaticEnroll[slot] = eg;
-            _batchCache.SkipStaticStrikes[slot] = 0;
-        }
-        byte strikes = _batchCache.SkipStaticStrikes[slot];
-        if (strikes == 0)
-        {
-            _batchCache.SkipStaticStrikes[slot] = 1;
-            _batchCache.SkipStaticUntil[slot] = _frameSeq + StaticDenyCooldown1;
-        }
-        else
-        {
-            _batchCache.SkipStaticStrikes[slot] = 2;
-            _batchCache.SkipStaticUntil[slot] = StaticDenyPermanent;
-        }
+        RustDemoteOut d = RustHost.P19BatchesDemoteStaticStep(
+            _batchCache.SkipStaticEnroll[slot], _batchCache.SkipStaticStrikes[slot],
+            _gate[slot].EnrollGen, _frameSeq);
+        _batchCache.SkipStaticEnroll[slot] = d.Enroll;
+        _batchCache.SkipStaticStrikes[slot] = d.Strikes;
+        _batchCache.SkipStaticUntil[slot] = d.Until;
     }
 
     /// <summary>Stickily demote a keyhole-touched static slot for the rest of the area so walking under roofs
@@ -280,26 +270,23 @@ public sealed unsafe partial class AlloyRenderer
     private static bool CoolingStatic(int slot, int owner)
     {
         int eg = _gate[slot].EnrollGen;
-        if (_batchCache.SkipStaticEnroll[slot] != eg)
+        int curEnroll = _batchCache.SkipStaticEnroll[slot];
+        int curUntil = _batchCache.SkipStaticUntil[slot];
+        if (curEnroll == eg)
         {
-            _batchCache.SkipStaticEnroll[slot] = eg;
-            _batchCache.SkipStaticUntil[slot] = 0;
-            _batchCache.SkipStaticStrikes[slot] = 0;
-            return false;
+            if (curUntil == 0) return false;
+            if (curUntil == StaticDenyPermanent || curUntil > _frameSeq) return true;
         }
-        int until = _batchCache.SkipStaticUntil[slot];
-        if (until == 0) return false;
-        if (until == StaticDenyPermanent || until > _frameSeq) return true;
-        bool changed = _batchCache.TrackMain
+        bool needsExpiryCheck = curEnroll == eg && curUntil != 0 && curUntil != StaticDenyPermanent && curUntil <= _frameSeq;
+        bool changed = needsExpiryCheck && _batchCache.TrackMain
             && (SceneDb.Parts.MarkAt(_oDbPart[slot]) > _batchCache.LastPart
                 || SceneDb.Objects.MarkAt(owner) > _batchCache.LastOwner);
-        if (changed)
-        {
-            DemoteStaticSlot(slot);
-            return true;
-        }
-        _batchCache.SkipStaticUntil[slot] = 0;
-        return false;
+        RustCoolingOut r = RustHost.P19BatchesCoolingStaticStep(
+            curEnroll, curUntil, _batchCache.SkipStaticStrikes[slot], eg, _frameSeq, changed);
+        _batchCache.SkipStaticEnroll[slot] = r.Enroll;
+        _batchCache.SkipStaticUntil[slot] = r.Until;
+        _batchCache.SkipStaticStrikes[slot] = r.Strikes;
+        return r.Cooling != 0;
     }
 
     private static void NoteUncachedStatic(int slot, ref int count)
@@ -625,7 +612,7 @@ public sealed unsafe partial class AlloyRenderer
             bool[] sbd = _batchCache.StaticBlendDis;
             for (int j = 0; j < sbn; j++)
                 _sortComp[j] = BlendComp(BlendRank(sbr[j], sbd[j], free: true), j, sbd[j]);
-            _sortComp.AsSpan(0, sbn).Sort();
+            RustHost.P19BatchesSortU64Keys(_sortComp.AsSpan(0, sbn), _sortCompWork);
             for (int j = 0; j < sbn; j++)
             {
                 int src = CompPos(_sortComp[j]);
@@ -1005,6 +992,7 @@ public sealed unsafe partial class AlloyRenderer
     /// exercise it. LIT is the senior bit -- a program switch re-sends the whole lighting rig where face
     /// culling is one <c>glEnable</c> -- so a class orders (unlit culled, unlit two-sided, lit culled, lit
     /// two-sided): one program bind per class, at most two cull toggles.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static int SortKeyOf(bool noCull, bool lit, int vao)
         => ((lit ? 2 : 0) + (noCull ? 1 : 0)) * MaxVdos + vao;
 
@@ -1017,6 +1005,7 @@ public sealed unsafe partial class AlloyRenderer
     /// <summary>Both indices are CLAMPED, not trusted: this is a sort digit, so a feature past the ceiling
     /// merely shares a bucket (one extra batch cut, never a wrong draw) where an unclamped one takes the
     /// frame down. The self-check is what makes the drift loud; the clamp is what makes it survivable.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static int FeatPrimKeyOf(int feat, int prim, int featCeiling)
         => Math.Clamp(feat, 0, featCeiling) * PrimTypes + Math.Clamp(prim, 0, PrimTypes - 1);
 
@@ -1026,80 +1015,17 @@ public sealed unsafe partial class AlloyRenderer
     /// match <c>MdlNode::ReorderChildren</c> regardless of owned-slot free-list order; ties stay stable.</summary>
     private static void SortBlended(int[] idx, float[] key, float[] alpha, int n, uint[]? tie = null)
     {
-        if (n <= InsertionMax)
-        {
-            SortBlendedRun(idx, key, alpha, tie, 0, n);
-            return;
-        }
-        if (tie == null)
-        {
-            // One ulong per entry: the key's bits flipped so an ascending sort runs far to near, over the entry's
-            // position, which makes an unstable sort stable.
-            for (int a = 0; a < n; a++)
-            {
-                uint u = BitConverter.SingleToUInt32Bits(key[a]);
-                u = (u & 0x80000000u) != 0 ? u : ~u & 0x7FFFFFFFu;   // not-an-offset: float sign bit
-                _sortComp[a] = ((ulong)u << 32) | (uint)a;
-            }
-            _sortComp.AsSpan(0, n).Sort();
-            Array.Copy(idx, _sortIdx, n); Array.Copy(key, _sortKey, n); Array.Copy(alpha, _sortAlpha, n);
-            for (int a = 0; a < n; a++)
-            {
-                int from = (int)(uint)_sortComp[a];
-                idx[a] = _sortIdx[from]; key[a] = _sortKey[from]; alpha[a] = _sortAlpha[from];
-            }
-            return;
-        }
-        for (int s = 0; s < n; s += InsertionMax)
-            SortBlendedRun(idx, key, alpha, tie, s, Math.Min(s + InsertionMax, n));
-        int[] sIdx = idx, dIdx = _sortIdx;
-        float[] sKey = key, dKey = _sortKey, sAlpha = alpha, dAlpha = _sortAlpha;
-        uint[] sTie = tie, dTie = _sortTie;
-        for (int width = InsertionMax; width < n; width <<= 1)
-        {
-            for (int lo = 0; lo < n; lo += width << 1)
-            {
-                int mid = Math.Min(lo + width, n), hi = Math.Min(lo + (width << 1), n);
-                int i = lo, j = mid, o = lo;
-                while (i < mid && j < hi)
-                {
-                    bool takeLeft = sKey[i] > sKey[j] || (sKey[i] == sKey[j] && sTie[i] <= sTie[j]);
-                    int p = takeLeft ? i++ : j++;
-                    dIdx[o] = sIdx[p]; dKey[o] = sKey[p]; dAlpha[o] = sAlpha[p]; dTie[o] = sTie[p];
-                    o++;
-                }
-                while (i < mid) { dIdx[o] = sIdx[i]; dKey[o] = sKey[i]; dAlpha[o] = sAlpha[i]; dTie[o] = sTie[i]; i++; o++; }
-                while (j < hi) { dIdx[o] = sIdx[j]; dKey[o] = sKey[j]; dAlpha[o] = sAlpha[j]; dTie[o] = sTie[j]; j++; o++; }
-            }
-            (sIdx, dIdx) = (dIdx, sIdx);
-            (sKey, dKey) = (dKey, sKey);
-            (sAlpha, dAlpha) = (dAlpha, sAlpha);
-            (sTie, dTie) = (dTie, sTie);
-        }
-        if (!ReferenceEquals(sIdx, idx))
-        {
-            Array.Copy(sIdx, idx, n); Array.Copy(sKey, key, n); Array.Copy(sAlpha, alpha, n); Array.Copy(sTie, tie, n);
-        }
-    }
-
-    private static void SortBlendedRun(int[] idx, float[] key, float[] alpha, uint[]? tie, int from, int to)
-    {
-        for (int a = from + 1; a < to; a++)
-        {
-            int i = idx[a]; float k = key[a], al = alpha[a]; uint t = tie != null ? tie[a] : 0u;
-            int b = a - 1;
-            for (; b >= from && (key[b] < k || (tie != null && key[b] == k && tie[b] > t)); b--)
-            {
-                idx[b + 1] = idx[b]; key[b + 1] = key[b]; alpha[b + 1] = alpha[b];
-                if (tie != null) tie[b + 1] = tie[b];
-            }
-            idx[b + 1] = i; key[b + 1] = k; alpha[b + 1] = al;
-            if (tie != null) tie[b + 1] = t;
-        }
+        if (n <= 1) return;
+        RustHost.P19BatchesSortBlendedBulk(
+            idx.AsSpan(0, n), key.AsSpan(0, n), alpha.AsSpan(0, n),
+            tie != null ? tie.AsSpan(0, n) : Span<uint>.Empty, tie != null,
+            _sortComp.AsSpan(0, n), _sortIdx.AsSpan(0, n), _sortKey.AsSpan(0, n), _sortAlpha.AsSpan(0, n),
+            tie != null ? _sortTie.AsSpan(0, n) : Span<uint>.Empty);
     }
 
     /// <summary>Equal-distance blended tie-breaker: <c>TransparencyHint</c> ascending in the top 10 bits,
     /// <c>PartTree</c> slot index ascending in the low 22 bits (<see cref="SceneDb.MaxParts"/> is <c>2^19</c>).</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static uint BlendTieOf(int transparencyHint, int part)
         => ((uint)Math.Clamp(transparencyHint, 0, 1023) << 22) | ((uint)part & 0x3FFFFFu);
 
@@ -1115,15 +1041,17 @@ public sealed unsafe partial class AlloyRenderer
     /// <summary>The blended run's order above its back-to-front one. The ground decals open it. While OIT is
     /// order-free (<paramref name="free"/>) the rest goes by state -- object, keyhole bit, enrollment rank, the
     /// terms the batch cut keys on -- and what sits OIT out closes it, back to front for the sweep after the resolve.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static ulong BlendRankOf(bool decal, bool free, bool oitOut, int gob, bool dis, int rank)
         => decal ? 0ul
          : !free ? 1ul << GroupShift
          : oitOut ? 2ul << GroupShift
-         : 1ul << GroupShift | (ulong)gob << (SlotBits + 1) | (dis ? 1ul << SlotBits : 0ul) | (ulong)rank;
+         : 1ul << GroupShift | ((ulong)(uint)gob << (SlotBits + 1)) | (dis ? 1ul << SlotBits : 0ul) | ((ulong)(uint)rank & SlotMask);
 
     /// <summary>18-bit OIT state key ordering <c>lit &gt; noCull &gt; feat &gt; vao &gt; wash</c> so order-free
     /// blended draws coalesce across enrolled classes (<c>Opaque</c>-faded, <c>Cutout</c>-faded, <c>Blended</c>)
     /// and texture noise instead of fragmenting on cull mode and feature switches.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static int OitStateRankOf(int wash, bool lit, bool noCull, int vao, int feat)
         => ((lit ? 1 : 0) << 17) | ((noCull ? 1 : 0) << 16)
          | (Math.Clamp(feat, 0, 4095) << 4) | ((vao & 3) << 2) | Math.Clamp(wash, 0, 3);
@@ -1155,14 +1083,19 @@ public sealed unsafe partial class AlloyRenderer
 
     /// <summary>One sort word: the rank, then the back-to-front position (unique, so the sort is stable), then the
     /// keyhole bit, which rides below the position and so never orders anything.</summary>
-    private static ulong BlendComp(ulong rank, int pos, bool dis) => rank << (SlotBits + 1) | (ulong)pos << 1 | (dis ? 1ul : 0ul);
-    private static int CompPos(ulong comp) => (int)(comp >> 1 & SlotMask);
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static ulong BlendComp(ulong rank, int pos, bool dis) => (rank << (SlotBits + 1)) | ((ulong)(uint)pos << 1) | (dis ? 1ul : 0ul);
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static int CompPos(ulong comp) => (int)((comp >> 1) & SlotMask);
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static bool CompDis(ulong comp) => (comp & 1) != 0;
 
     /// <summary>Does a blended draw carry its run root as its OIT object id? When its object is faded as a whole --
     /// ghosting, the one case where an object must not show its own interior -- and for a ground decal or a split
     /// wash's rest or a graded palette part's, whose stacked sheets composite as one layer per object.</summary>
-    internal static bool OitGrouped(float objAlpha, bool decal, byte wash) => objAlpha < 1f || decal || WashSplits(wash);
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static bool OitGrouped(float objAlpha, bool decal, byte wash)
+        => objAlpha < 1f || decal || WashSplits(wash);
 
     /// <summary>The object alpha slot <paramref name="i"/> draws with. Where the list resolve composites a faded object
     /// once, its overlapping parts no longer thicken it, so it draws as <c>alloy.ghost</c> layers of itself.</summary>
@@ -1172,15 +1105,19 @@ public sealed unsafe partial class AlloyRenderer
 
     /// <summary><paramref name="a"/> as <paramref name="layers"/> layers of itself, 1 - (1 - a)^layers. 0 and 1 are
     /// fixed points, so a fade in or out stays continuous and a fully invisible object stays invisible.</summary>
-    internal static float GhostCurve(float a, float layers) => 1f - MathF.Pow(1f - a, layers);
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static float GhostCurve(float a, float layers)
+        => float.IsFinite(a) && float.IsFinite(layers) ? 1f - MathF.Pow(Math.Clamp(1f - a, 0f, 1f), MathF.Max(layers, 0f)) : a;
 
     /// <summary>Up to this many blended entries the insertion sort is cheaper than the keyed one; past it the
     /// insertion sort's quadratic walk over an unsorted route order cost milliseconds a frame.</summary>
     private const int InsertionMax = 32;
     private static readonly ulong[] _sortComp = new ulong[MaxOwned];
+    private static readonly ulong[] _sortCompWork = new ulong[4096];
     private static readonly int[] _sortIdx = new int[MaxOwned];
     private static readonly float[] _sortKey = new float[MaxOwned], _sortAlpha = new float[MaxOwned];
     private static readonly uint[] _sortTie = new uint[MaxOwned];
+    private static readonly byte[] _gSitsOitScratch = new byte[MaxOwned];
 
     /// <summary>The scene this pass is drawing. Set by the world pass before the route walk; a slot of any
     /// other scene is skipped, which is what keeps one view from drawing another's objects.</summary>
@@ -1313,12 +1250,17 @@ public sealed unsafe partial class AlloyRenderer
     /// compare is against the record, which follows at the finer step, so a creep under 1 cm a frame never
     /// re-bakes its shadow; a last-baked matrix per caster is the upgrade if a pushed crate ever needs it.</summary>
     private const float CasterStep = 1e-2f;
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static bool Moved(in Matrix4x4 a, in Matrix4x4 b, float step)
     {
         fixed (Matrix4x4* pa = &a, pb = &b)
         {
             float* x = (float*)pa, y = (float*)pb;
-            for (int k = 0; k < 16; k++) if (MathF.Abs(x[k] - y[k]) > step) return true;
+            for (int k = 0; k < 16; k++)
+            {
+                float d = MathF.Abs(x[k] - y[k]);
+                if (!(d <= step)) return true;
+            }
         }
         return false;
     }
@@ -1327,14 +1269,19 @@ public sealed unsafe partial class AlloyRenderer
     /// moved, which is the whole scheme. <c>prev</c> (floats 44..59) is LAST FRAME's model:
     /// <paramref name="roll"/> says this is the record's first build this frame, and <paramref name="fresh"/>
     /// seeds prev = model so a new tenant never carries the last tenant's matrix as its history.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static bool WritePerFrame(ref DrawRecordBlock rec, in RecordFrameState f, bool roll = true, bool fresh = false)
+        => WritePerFrameCore(ref rec, in f, roll, fresh, f.HasModel && Moved(in rec.Model, in f.Model, MoveStep));
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static bool WritePerFrameCore(ref DrawRecordBlock rec, in RecordFrameState f, bool roll, bool fresh, bool modelMoved)
     {
         bool m = false;
         if (f.HasModel)
         {
             ref Matrix4x4 model = ref rec.Model;
             ref Matrix4x4 prev = ref rec.Prev;
-            if (Moved(in model, in f.Model, MoveStep))
+            if (modelMoved)
             {
                 if (roll) prev = model;
                 model = f.Model; m = true;
@@ -1476,6 +1423,7 @@ public sealed unsafe partial class AlloyRenderer
     /// <summary>Does a batch of class <paramref name="cls"/> leave the diffuse tid out of its key, so one multidraw
     /// spans every texture in the class? A lit batch always does: its handles ride the record. An unlit one does
     /// once its own program samples by handle too. Water keeps the bind path and the full key either way.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal static bool MergesTextures(bool lit, int cls, bool unlitByHandle)
         => cls != (int)AlloyClass.Water && (lit || unlitByHandle);
 
@@ -1555,43 +1503,26 @@ public sealed unsafe partial class AlloyRenderer
         return check.Ok;
     }
 
+    [StructLayout(LayoutKind.Sequential)]
     private struct StaticWatch
     {
         public int Slot, Part;
         public byte DissolveLt1;
-        public bool CanCut;
+        private byte _canCut, _p0, _p1;
+        public bool CanCut
+        {
+            readonly get => _canCut != 0;
+            set => _canCut = value ? (byte)1 : (byte)0;
+        }
     }
 
-    // The part id occupies 19 bits. Two stable counting passes preserve the original
-    // slot order on ties. The blend scratch is idle after the last route of this pass.
+    // The part id occupies 19 bits. Two stable counting passes in Rust preserve the original
+    // slot order on ties and clamp out-of-range part ids safely.
     private static void OrderWatch(StaticWatch[] src, StaticWatch[] dst, int n, ulong[] work)
     {
-        const int Bits = 10, Width = 1 << Bits, Mask = Width - 1;
-        if (n < 384 || SceneDb.MaxParts > Width * Width)
-        {
-            for (int w = 0; w < n; w++) work[w] = ((ulong)(uint)src[w].Part << 32) | (uint)w;
-            work.AsSpan(0, n).Sort();
-            for (int w = 0; w < n; w++) dst[w] = src[(int)(uint)work[w]];
-            return;
-        }
-        Span<int> lo = stackalloc int[Width];
-        Span<int> hi = stackalloc int[(SceneDb.MaxParts + Mask) >> Bits];
-        lo.Clear();
-        hi.Clear();
-        for (int w = 0; w < n; w++)
-        {
-            int p = src[w].Part;
-            lo[p & Mask]++;
-            hi[p >> Bits]++;
-        }
-        for (int k = 1; k < lo.Length; k++) lo[k] += lo[k - 1];
-        for (int k = 1; k < hi.Length; k++) hi[k] += hi[k - 1];
-        for (int w = n - 1; w >= 0; w--) work[--lo[src[w].Part & Mask]] = (uint)w;
-        for (int w = n - 1; w >= 0; w--)
-        {
-            ref readonly StaticWatch entry = ref src[(int)work[w]];
-            dst[--hi[entry.Part >> Bits]] = entry;
-        }
+        if (n <= 0) return;
+        fixed (StaticWatch* pSrc = src, pDst = dst)
+            RustHost.P19BatchesOrderWatchRadix(pSrc, pDst, work.AsSpan(0, n), n);
     }
 
     private struct ObjWatch
@@ -2164,9 +2095,9 @@ public sealed unsafe partial class AlloyRenderer
             if (cur.Groups != 0 && noCull != cur.KeyNoCull && sameSlots && lit == cur.KeyLit && vKey == cur.KeyVao
                 && tidKey == cur.KeyTex && mode == cur.KeyMode && feat == cur.KeyFeat && dis == cur.KeyDis
                 && cls == cur.KeyCls && blend == cur.KeyBlend) Counters._cullCuts++;
-            long[] by = cur.Groups == 0 || cls != cur.KeyCls ? null
-                      : cls <= (int)AlloyClass.Cutout ? Counters._cutBy
-                      : cls == (int)AlloyClass.Blended ? Counters._cutByBlend : null;
+            long[]? by = cur.Groups == 0 || cls != cur.KeyCls ? null
+                       : cls <= (int)AlloyClass.Cutout ? Counters._cutBy
+                       : cls == (int)AlloyClass.Blended ? Counters._cutByBlend : null;
             if (by != null)
             {
                 if (vKey != cur.KeyVao) by[0]++;
@@ -2265,15 +2196,17 @@ public sealed unsafe partial class AlloyRenderer
         sb.DrawsGob = Counters._drawsGob - gob0;
         sb.OwnFade = ownFade;
         long[] cutSrc = isBlend ? Counters._cutByBlend : Counters._cutBy;
-        for (int t = 0; t < sb.CutBy.Length; t++) sb.CutBy[t] = cutSrc[t] - cutBy0[t];
+        RustHost.P19BatchesDiffCutCensus(sb.CutBy, cutSrc, cutBy0);
         if (bc == 0 || sd == 0) return;
 
         sb.EnsureBatchCap(bc);
         sb.EnsureDrawCap(sd);
         sb.EnsureEnrolCap(enrolCount);
 
-        Array.Copy(_gStart, g0, sb.GStart, 0, bc);
-        for (int bg = 0; bg < bc; bg++) sb.GStart[bg] -= d0;
+        if (d0 != 0)
+            RustHost.P19BatchesOffsetI32Slice(_gStart.AsSpan(g0, bc), sb.GStart.AsSpan(0, bc), -d0);
+        else
+            Array.Copy(_gStart, g0, sb.GStart, 0, bc);
         Array.Copy(_gLen, g0, sb.GLen, 0, bc);
         Array.Copy(_gLit, g0, sb.GLit, 0, bc);
         Array.Copy(_gVao, g0, sb.GVao, 0, bc);
@@ -2296,26 +2229,23 @@ public sealed unsafe partial class AlloyRenderer
         Array.Copy(_dBase, d0, sb.DBase, 0, sd);
         Array.Copy(_dSlot, d0, sb.DSlot, 0, sd);
         Array.Copy(_dSrc, d0, sb.DSrc, 0, sd);
-        int lt0 = 0, lt1 = 0, lt2 = 0;
         byte[] dlvl = _batchCache.DLvlScratch;
-        for (int d = 0; d < sd; d++)
+        fixed (CullSrcRec* pSrc = sb.DSrc)
         {
-            ref CullSrcRec r = ref sb.DSrc[d];
-            r.Batch = (uint)((int)r.Batch - g0);
-            r.OutBase = (uint)((int)r.OutBase - d0);
-            int tris = sb.DCount[d] / 3;
-            byte lv = dlvl[d];
-            if (lv == 0) lt0 += tris;
-            else if (lv == 1) lt1 += tris;
-            else if (lv == 2) lt2 += tris;
+            RustLodTrisOut lt = RustHost.P19BatchesRebaseCullSrcAndTris(
+                pSrc, sb.DCount.AsSpan(0, sd), dlvl.AsSpan(0, sd), sd, g0, d0);
+            sb.LodTris0 = lt.Lod0; sb.LodTris1 = lt.Lod1; sb.LodTris2 = lt.Lod2;
         }
-        sb.LodTris0 = lt0; sb.LodTris1 = lt1; sb.LodTris2 = lt2;
         Array.Copy(dlvl, 0, sb.DLvl, 0, sd);
         if (enrolCount > 0)
         {
             Array.Copy(_batchCache.EnrolScratch, 0, sb.Enrols, 0, enrolCount);
             int ctris = 0;
-            for (int e = 0; e < enrolCount; e++) ctris += sb.Enrols[e].IdxCount / 3;
+            for (int e = 0; e < enrolCount; e++)
+            {
+                int ic = sb.Enrols[e].IdxCount;
+                if (ic > 0) ctris += ic / 3;
+            }
             sb.ChartTris = ctris;
         }
     }
@@ -2330,9 +2260,10 @@ public sealed unsafe partial class AlloyRenderer
         int g0 = cur.Groups, d0 = cur.N;
         if (!fullUnchanged)
         {
-            Array.Copy(sb.GStart, 0, _gStart, g0, bc);
             if (d0 != 0)
-                for (int bg = 0; bg < bc; bg++) _gStart[g0 + bg] += d0;
+                RustHost.P19BatchesOffsetI32Slice(sb.GStart.AsSpan(0, bc), _gStart.AsSpan(g0, bc), d0);
+            else
+                Array.Copy(sb.GStart, 0, _gStart, g0, bc);
             Array.Copy(sb.GLen, 0, _gLen, g0, bc);
             Array.Copy(sb.GLit, 0, _gLit, g0, bc);
             Array.Copy(sb.GVao, 0, _gVao, g0, bc);
@@ -2354,9 +2285,8 @@ public sealed unsafe partial class AlloyRenderer
             {
                 // Draw arrays (_dCount/_dOff/_dBase/_dSlot) and OutBase are already in place at d0;
                 // only update each CullSrcRec's Batch index when a prior dynamic bucket changed group count.
-                CullSrcRec[] src = sb.DSrc;
-                for (int d = 0; d < sd; d++)
-                    _dSrc[d0 + d].Batch = (uint)((int)src[d].Batch + g0);
+                fixed (CullSrcRec* pSrc = sb.DSrc, pDst = &_dSrc[d0])
+                    RustHost.P19BatchesRelocateCullSrc(pSrc, pDst, sd, g0, d0, batchOnly: true);
             }
             else
             {
@@ -2364,15 +2294,14 @@ public sealed unsafe partial class AlloyRenderer
                 Array.Copy(sb.DOff, 0, _dOff, d0, sd);
                 Array.Copy(sb.DBase, 0, _dBase, d0, sd);
                 Array.Copy(sb.DSlot, 0, _dSlot, d0, sd);
-                Array.Copy(sb.DSrc, 0, _dSrc, d0, sd);
                 if (g0 != 0 || d0 != 0)
                 {
-                    for (int d = 0; d < sd; d++)
-                    {
-                        ref CullSrcRec r = ref _dSrc[d0 + d];
-                        r.Batch = (uint)((int)r.Batch + g0);
-                        r.OutBase = (uint)((int)r.OutBase + d0);
-                    }
+                    fixed (CullSrcRec* pSrc = sb.DSrc, pDst = &_dSrc[d0])
+                        RustHost.P19BatchesRelocateCullSrc(pSrc, pDst, sd, g0, d0, batchOnly: false);
+                }
+                else
+                {
+                    Array.Copy(sb.DSrc, 0, _dSrc, d0, sd);
                 }
             }
         }
@@ -2432,7 +2361,7 @@ public sealed unsafe partial class AlloyRenderer
         }
         Counters._cullCuts += sb.CullCuts;
         long[] cutDst = isBlend ? Counters._cutByBlend : Counters._cutBy;
-        for (int t = 0; t < sb.CutBy.Length; t++) cutDst[t] += sb.CutBy[t];
+        RustHost.P19BatchesAddCutCensus(cutDst, sb.CutBy);
         Counters._twoSidedDraws += sb.TwoSidedDraws;
         Counters._drawsGob += sb.DrawsGob;
         Counters._ownFade += sb.OwnFade;
@@ -2445,30 +2374,28 @@ public sealed unsafe partial class AlloyRenderer
     {
         if (cur.Hix >= cur.Lox) CullPass.SetSpread(cur.Hix - cur.Lox, cur.Hiy - cur.Loy, cur.Hiz - cur.Loz, cur.MaxR);
         int groups = cur.Groups;
-        _gCutoutStart = _gOpaqueEnd = _gBlendEnd = _gWaterEnd = groups;
-        for (int g = 0; g < groups; g++)
+        bool orderFree = OitPass.OrderFree;
+        if (orderFree)
         {
-            if (_gCls[g] > (byte)AlloyClass.Opaque && g < _gCutoutStart) _gCutoutStart = g;
-            if (_gCls[g] > (byte)AlloyClass.Cutout && g < _gOpaqueEnd) _gOpaqueEnd = g;
-            if (_gCls[g] > (byte)AlloyClass.Blended && g < _gBlendEnd) _gBlendEnd = g;
-            if (_gCls[g] > (byte)AlloyClass.Water && g < _gWaterEnd) _gWaterEnd = g;
+            for (int g = 0; g < groups; g++)
+            {
+                if (_gCls[g] == (byte)AlloyClass.Blended)
+                    _gSitsOitScratch[g] = Issue.SitsOitOut(Issue.BlendedAlphaHost(_gLit[g], _gFeat[g]), _gSrc[g], _gDst[g]) ? (byte)1 : (byte)0;
+            }
         }
-        _gA2cStart = _gOpaqueEnd;
-        while (_gA2cStart > _gCutoutStart && _gA2c[_gA2cStart - 1]) _gA2cStart--;
-        // Order-independent OIT-eligible blended run (decals open [_gOpaqueEnd, _gBlendEnd), OIT sit-outs close it).
-        int oitFrom = 0, oitTo = 0;
-        if (OitPass.OrderFree)
-        {
-            int g = _gOpaqueEnd;
-            while (g < _gBlendEnd && _gDecal[g]) g++;
-            int start = g;
-            while (g < _gBlendEnd && !_gDecal[g]
-                   && !Issue.SitsOitOut(Issue.BlendedAlphaHost(_gLit[g], _gFeat[g]), _gSrc[g], _gDst[g]))
-                g++;
-            if (g > start) { oitFrom = start; oitTo = g; }
-        }
-        _oitRange.From = oitFrom;
-        _oitRange.To = oitTo;
+        RustBatchBoundariesOut b = RustHost.P19BatchesComputeBoundaries(
+            _gCls.AsSpan(0, groups),
+            MemoryMarshal.Cast<bool, byte>(_gA2c.AsSpan(0, groups)),
+            MemoryMarshal.Cast<bool, byte>(_gDecal.AsSpan(0, groups)),
+            _gSitsOitScratch.AsSpan(0, groups),
+            orderFree);
+        _gCutoutStart = b.CutoutStart;
+        _gOpaqueEnd = b.OpaqueEnd;
+        _gBlendEnd = b.BlendEnd;
+        _gWaterEnd = b.WaterEnd;
+        _gA2cStart = b.A2cStart;
+        _oitRange.From = b.OitFrom;
+        _oitRange.To = b.OitTo;
         _drawN = cur.N;
         if (dumping) FrameDump.Finish(groups, _log);
         FrameZones.Add(FrameZones.Zone.Restage, tRestage);
@@ -2562,13 +2489,8 @@ public sealed unsafe partial class AlloyRenderer
                 if (AnyStagedInRange(dynFrom[b], dynTo[b])) { lastDynOcBucket = b; break; }
             bool hasStagedDecals = AnyStagedInRange(dynOcCount, dynDecalEnd);
             bool hasStagedAfterStaticBlend = AnyStagedInRange(dynDecalEnd, dynRouted);
-            bool splitDraws = hasStagedAfterStaticBlend
-                            ? true
-                            : hasStaticBlend
-                                ? (lastDynOcBucket < 0 && !hasStagedDecals)
-                                : hasStagedDecals
-                                    ? true
-                                    : (lastDynOcBucket < 0 || lastDynOcBucket >= lastStaticOcBucket);
+            bool splitDraws = RustHost.P19BatchesShouldSplitDraws(
+                hasStagedAfterStaticBlend, hasStaticBlend, lastDynOcBucket, lastStaticOcBucket, hasStagedDecals);
 
             var cur = CutCursor.Start();
             bool bakeOn = LightmapBake.Enabled;
@@ -2757,13 +2679,8 @@ public sealed unsafe partial class AlloyRenderer
         int capDynBlendStart = stTo[StaticBlendBucket];
         bool capHasDecals = AnyStagedInRange(capDynBlendStart, capDynDecalEnd);
         bool capHasAfterStaticBlend = AnyStagedInRange(capDynDecalEnd, routed);
-        bool capSplitDraws = capHasAfterStaticBlend
-                           ? true
-                           : capStaticBlendCount > 0
-                               ? (capLastDynOc < 0 && !capHasDecals)
-                               : capHasDecals
-                                   ? true
-                                   : (capLastDynOc < 0 || capLastDynOc >= capLastStaticOc);
+        bool capSplitDraws = RustHost.P19BatchesShouldSplitDraws(
+            capHasAfterStaticBlend, capStaticBlendCount > 0, capLastDynOc, capLastStaticOc, capHasDecals);
 
         int pendingRows = 0;
         int offersBefore = MeshChart.Offered;
@@ -3337,7 +3254,8 @@ public sealed unsafe partial class AlloyRenderer
     internal static void StageRange(int w, int chunks)
     {
         int routed = _stageDispatch.Routed;
-        int from = (int)((long)routed * w / chunks), to = (int)((long)routed * (w + 1) / chunks);
+        RustChunkRangeOut chunk = RustHost.P19BatchesStageChunkBounds(routed, w, chunks);
+        int from = chunk.From, to = chunk.To;
         int* slotTid = stackalloc int[MapSlots];
         bool lightingOn = _stageDispatch.Lighting;
         bool anyDef = false;

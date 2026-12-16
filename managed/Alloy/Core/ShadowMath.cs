@@ -1,5 +1,6 @@
 using System;
 using System.Numerics;
+using System.Runtime.InteropServices;
 using CX.Framework;
 
 namespace CX.Alloy;
@@ -19,33 +20,7 @@ public static partial class ShadowMath
     /// <param name="upX">the caller's <see cref="LatchUpX"/> verdict; null picks by the bare threshold.</param>
     public static Matrix4x4 DirectionalLightViewProj(Vector3 lightDir, Vector3 center, float radius, float upstreamMargin, int mapSize = 0,
                                                      bool? upX = null)
-    {
-        Vector3 dir = Normalize(lightDir);
-        // Orthonormal light basis (right, up, dir). Snap the centre to whole shadow-texel steps in the
-        // right/up plane so the map doesn't crawl/shimmer as the (moving) centre slides sub-texel -- the
-        // classic CSM texel snap. mapSize<=0 disables it (the pure-math SelfCheck cases).
-        Vector3 up = upX is bool x ? (x ? Vector3.UnitX : Vector3.UnitZ) : PerpendicularUp(dir);
-        Vector3 right = Normalize(Vector3.Cross(up, dir));
-        up = Vector3.Cross(dir, right);
-        if (mapSize > 0)
-        {
-            float texel = 2f * radius / mapSize;
-            float cr = MathF.Round(Vector3.Dot(center, right) / texel) * texel;
-            float cu = MathF.Round(Vector3.Dot(center, up) / texel) * texel;
-            // #306: the along-light component snaps too. It never affected which texel a caster lands on,
-            // but leaving it continuous made the matrix a function of the RAW focus -- so no two walking
-            // frames ever produced the same map, and the cascade static half could never be reused. Snapped,
-            // the whole matrix is quantised: a sub-texel focus move reproduces it bit-identical, which is
-            // what lets CasterPass key a cascade's static bake on the matrix itself. Depth shifts by at most
-            // one texel step, identically for caster and receiver, so the comparison is unmoved.
-            float cd = MathF.Round(Vector3.Dot(center, dir) / texel) * texel;
-            center = right * cr + up * cu + dir * cd;
-        }
-        Vector3 eye = center - dir * (radius + upstreamMargin);
-        Matrix4x4 view = Matrix4x4.CreateLookAt(eye, center, up);
-        Matrix4x4 proj = Matrix4x4.CreateOrthographic(2f * radius, 2f * radius, 0f, 2f * radius + upstreamMargin);
-        return view * proj * D3DToGlClipZ;
-    }
+        => RustHost.P19TailsShadowDirectionalVp(lightDir, center, radius, upstreamMargin, mapSize, upX);
 
     /// <summary>
     /// Half-extent of sun cascade <paramref name="i"/> of <paramref name="count"/>, out to
@@ -54,23 +29,14 @@ public static partial class ShadowMath
     /// orbits, which is what keeps the texel snap locked to the world. Radii halve inward.
     /// </summary>
     public static float CascadeRadius(int i, int count, float maxDist)
-    {
-        if (count < 1) count = 1;
-        if (i < 0) i = 0; else if (i >= count) i = count - 1;
-        return maxDist / (1 << (count - 1 - i));
-    }
+        => RustHost.P19TailsShadowCascadeRadius(i, count, maxDist);
 
     /// <summary>The sun's penumbra scale -- shadow-map TEXELS of penumbra radius per unit of STORED depth
     /// between receiver and blocker, for a sun of angular diameter <paramref name="angleDeg"/> over a
     /// <paramref name="mapSize"/>-texel cascade. One number for every cascade, since a cascade's depth range
     /// over its texel is always the map size. 0 for a non-positive input: the receiver reads that as no search.</summary>
     public static float SunPenumbraScale(float angleDeg, int mapSize)
-    {
-        if (angleDeg <= 0f || mapSize <= 0) return 0f;
-        // the HALF angle: the penumbra's radius subtends the source's radius, as a point light's estimate
-        // scales by its source radius and not its diameter
-        return MathF.Tan(angleDeg * (MathF.PI / 360f)) * mapSize;
-    }
+        => RustHost.P19TailsShadowSunPenumbraScale(angleDeg, mapSize);
 
     /// <summary>
     /// One face of a point light's depth cube: a 90&deg; perspective from <paramref name="lightPos"/> along
@@ -79,51 +45,26 @@ public static partial class ShadowMath
     /// <c>samplerCube</c> sampled by <c>fragWorld - lightPos</c>. RH lookAt * D3D [0,1] * GL clip-z remap.
     /// </summary>
     public static Matrix4x4 PointLightFaceViewProj(Vector3 lightPos, int face, float near, float far)
-    {
-        (Vector3 fwd, Vector3 up) = CubeFace(face);
-        Matrix4x4 view = Matrix4x4.CreateLookAt(lightPos, lightPos + fwd, up);
-        // EXACTLY 90deg, and that is a correctness constraint, not a default. A cube sampler maps a direction
-        // to a face texel by the exact 90deg rule; a face rendered even 1.5% wider puts the same world point
-        // on a different texel, so every shadow lands slightly off its caster. The interim system rendered
-        // over-scanned faces on purpose (a seam border) and paid for it with a matching uv shrink in the
-        // receiver -- which only works because it sampled a 2D array by hand. GL_TEXTURE_CUBE_MAP_SEAMLESS
-        // solves the same seam problem in the filter, with no geometry to compensate for.
-        Matrix4x4 proj = Matrix4x4.CreatePerspectiveFieldOfView(MathF.PI / 2f, 1f, near, far);
-        return view * proj * D3DToGlClipZ;
-    }
+        => RustHost.P19TailsShadowPointFaceVp(lightPos, face, near, far);
 
     /// <summary>Inverse of the point-light face projection's stored depth: a device depth <paramref name="sd"/>
     /// -&gt; the view-space distance along that face's major axis (<c>sd=0</c> near, <c>sd=1</c> far). The
     /// receiver compares with the SAME formula against <c>max(|dx|,|dy|,|dz|)</c> of
     /// <c>fragWorld-lightPos</c>: raw device depth is nearly all ~1.0 and compares badly.</summary>
     public static float LinearizeFaceDepth(float sd, float near, float far)
-        => near * far / (far - sd * (far - near));
+        => RustHost.P19TailsShadowLinearizeFaceDepth(sd, near, far);
 
     /// <summary>The VIEW half of <see cref="PointLightFaceViewProj"/> alone -- what the probe capture
     /// hands the cluster build, which needs the face's view without its projection. Shares the one face
     /// basis rather than restating it: a duplicated up vector would mis-bin exactly one face's lights.</summary>
     public static Matrix4x4 CubeFaceView(Vector3 eye, int face)
-    {
-        (Vector3 fwd, Vector3 up) = CubeFace(face);
-        return Matrix4x4.CreateLookAt(eye, eye + fwd, up);
-    }
+        => RustHost.P19TailsShadowCubeFaceView(eye, face);
 
     /// <summary>Look direction of cube face <paramref name="face"/> -- the caster cull's "is this in front of
     /// the face" axis. Exposed rather than duplicated at the call site: a face axis that disagreed with the
     /// matrix it culls for would drop exactly the casters that face actually sees.</summary>
-    public static Vector3 CubeFaceForward(int face) => CubeFace(face).fwd;
-
-    /// <summary>Standard GL cube-map face basis (look direction, up), faces 0..5 = +X,-X,+Y,-Y,+Z,-Z. These are
-    /// the fixed conventions a <c>samplerCube</c> expects, so rendering with them makes depth sampling round-trip.</summary>
-    private static (Vector3 fwd, Vector3 up) CubeFace(int face) => face switch
-    {
-        0 => (new Vector3(1f, 0f, 0f),  new Vector3(0f, -1f, 0f)),
-        1 => (new Vector3(-1f, 0f, 0f), new Vector3(0f, -1f, 0f)),
-        2 => (new Vector3(0f, 1f, 0f),  new Vector3(0f, 0f, 1f)),
-        3 => (new Vector3(0f, -1f, 0f), new Vector3(0f, 0f, -1f)),
-        4 => (new Vector3(0f, 0f, 1f),  new Vector3(0f, -1f, 0f)),
-        _ => (new Vector3(0f, 0f, -1f), new Vector3(0f, -1f, 0f)),
-    };
+    public static Vector3 CubeFaceForward(int face)
+        => RustHost.P19TailsShadowCubeFaceFwd(face);
 
     /// <summary>Radius slack every caller of <see cref="SphereInCameraFrustum"/> applies: covers the
     /// mirrored reflection-subframe camera and one frame of camera-turn latency without re-introducing pop.
@@ -137,142 +78,62 @@ public static partial class ShadowMath
     /// <paramref name="fovy"/> is degrees as SetPerspective delivers it; a degenerate look-at keeps it.</summary>
     public static bool SphereInCameraFrustum(Vector3 p, float r, Vector3 camPos, Vector3 lookAt,
                                              float fovy, float aspect, float near, float far)
-    {
-        Vector3 fwd = lookAt - camPos;
-        if (fwd.LengthSquared() < 1e-8f) return true;
-        CameraBasis(fwd, fovy, aspect, out fwd, out Vector3 right, out Vector3 up, out float tanX, out float tanY);
-        Vector3 d = p - camPos;
-        Vector3 v = new(Vector3.Dot(d, right), Vector3.Dot(d, up), 0f);
-        float depth = Vector3.Dot(d, fwd);
-        if (depth + r < near || depth - r > far) return false;
-        if ((MathF.Abs(v.X) - depth * tanX) / MathF.Sqrt(1f + tanX * tanX) > r) return false;
-        if ((MathF.Abs(v.Y) - depth * tanY) / MathF.Sqrt(1f + tanY * tanY) > r) return false;
-        return true;
-    }
-
-    /// <summary>The roll-free camera basis (world is Z-up) and the half-fov tangents, shared by every
-    /// camera-frustum test here. <paramref name="fovy"/> is degrees as SetPerspective delivers it (values
-    /// &lt;= 3.2 = radians, defensively).</summary>
-    private static void CameraBasis(Vector3 camFwd, float fovy, float aspect,
-                                    out Vector3 fwd, out Vector3 right, out Vector3 up, out float tanX, out float tanY)
-    {
-        fwd = Vector3.Normalize(camFwd);
-        right = Vector3.Cross(fwd, new Vector3(0f, 0f, 1f));
-        // straight-down camera: pick any horizontal right axis (roll-free by construction)
-        right = right.LengthSquared() < 1e-6f ? new Vector3(1f, 0f, 0f) : Vector3.Normalize(right);
-        up = Vector3.Cross(right, fwd);
-        float halfY = fovy * (fovy > 3.2f ? MathF.PI / 360f : 0.5f);
-        tanY = MathF.Tan(halfY);
-        tanX = tanY * aspect;
-    }
+        => RustHost.P19TailsShadowSphereInFrustum(p, r, camPos, lookAt, fovy, aspect, near, far);
 
     /// <summary>The camera frustum as six inward-facing planes from the same roll-free basis
     /// <see cref="SphereInCameraFrustum"/> builds, each pushed OUT by <paramref name="slack"/> world units.
     /// Order: near, far, left, right, bottom, top. A degenerate forward keeps everything.</summary>
     internal static void ReceiverPlanes(Vector3 camPos, Vector3 camFwd, float fovy, float aspect, float near,
                                       float far, float slack, Span<CullPlane> planes)
-    {
-        if (camFwd.LengthSquared() < 1e-8f)
-        {
-            for (int i = 0; i < 6; i++) planes[i] = CullPlane.KeepsEverything;
-            return;
-        }
-        CameraBasis(camFwd, fovy, aspect, out Vector3 fwd, out Vector3 right, out Vector3 up, out float tanX, out float tanY);
-        planes[0] = new CullPlane(fwd, -Vector3.Dot(fwd, camPos) - near + slack);
-        planes[1] = new CullPlane(-fwd, Vector3.Dot(fwd, camPos) + far + slack);
-        // side planes pass through the eye: n = normalize(fwd * tan -/+ axis), w = -dot(n, eye)
-        Vector3 nl = Vector3.Normalize(fwd * tanX + right), nr = Vector3.Normalize(fwd * tanX - right);
-        Vector3 nb = Vector3.Normalize(fwd * tanY + up), nt = Vector3.Normalize(fwd * tanY - up);
-        planes[2] = new CullPlane(nl, slack - Vector3.Dot(nl, camPos));
-        planes[3] = new CullPlane(nr, slack - Vector3.Dot(nr, camPos));
-        planes[4] = new CullPlane(nb, slack - Vector3.Dot(nb, camPos));
-        planes[5] = new CullPlane(nt, slack - Vector3.Dot(nt, camPos));
-    }
+        => RustHost.P19TailsShadowReceiverPlanes(
+            camPos, camFwd, fovy, aspect, near, far, slack, MemoryMarshal.Cast<CullPlane, float>(planes));
 
     /// <summary>Can a caster's shadow reach the receiver frustum? The C# twin of the gather dispatch's test,
     /// term for term: the shadow volume is bounded by the convex hull of two spheres -- the caster's own and
     /// the extrusion's end -- and that hull misses the frustum only if BOTH spheres sit wholly outside ONE
     /// plane. Conservative: a caster this rejects casts on no visible pixel; one it keeps may still not.</summary>
     internal static bool ShadowReaches(ReadOnlySpan<CullPlane> planes, Vector3 p0, float r0, Vector3 p1, float r1)
-    {
-        for (int i = 0; i < 6; i++)
-            if (planes[i].SignedDistance(p0) < -r0 && planes[i].SignedDistance(p1) < -r1) return false;
-        return true;
-    }
+        => RustHost.P19TailsShadowReaches(MemoryMarshal.Cast<CullPlane, float>(planes), p0, r0, p1, r1);
 
     /// <summary>The sun extrusion -- the caster swept along the light to the fit's far extent
     /// (<paramref name="along"/> from <paramref name="focus"/>), radius unchanged.</summary>
     internal static bool SunShadowReaches(ReadOnlySpan<CullPlane> planes, Vector3 c, float r, Vector3 dir, Vector3 focus, float along)
-    {
-        float t = Vector3.Dot(c - focus, dir);
-        return ShadowReaches(planes, c, r, c + dir * MathF.Max(0f, along - t), r);
-    }
+        => RustHost.P19TailsShadowSunReaches(MemoryMarshal.Cast<CullPlane, float>(planes), c, r, dir, focus, along);
 
     /// <summary>The local-light extrusion -- the tangent cone from the light through the caster, out
     /// to the light's reach. The cone is wider than the caster at the caster's own depth
     /// (<c>dist * tan(a) &gt; r</c>), so both end radii are inflated by <c>dist / (dist - r)</c>; a light
     /// inside the caster keeps it.</summary>
     internal static bool CubeShadowReaches(ReadOnlySpan<CullPlane> planes, Vector3 c, float r, Vector3 light, float reach)
-    {
-        Vector3 d = c - light;
-        float dist = d.Length();
-        if (dist <= r) return true;
-        float k = 1f / (dist - r);
-        return ShadowReaches(planes, c, r * dist * k, light + d * (reach / dist), r * reach * k);
-    }
+        => RustHost.P19TailsShadowCubeReaches(MemoryMarshal.Cast<CullPlane, float>(planes), c, r, light, reach);
 
     /// <summary>A ground-ish focus point for the shadow map: march from the camera along its forward until it
     /// has descended <paramref name="dist"/> world units, so the map centres on the visible ground rather
     /// than on the elevated camera position. Camera forward is the view-space -Z axis rotated into world by
     /// the camera quaternion (SetViewTransform treats it as camera-&gt;world); <paramref name="dist"/>&lt;=0 = off.</summary>
     public static Vector3 CameraGroundFocus(Vector3 camPos, Quaternion camRot, float dist)
-    {
-        if (dist <= 0f) return camPos;
-        Vector3 fwd = Vector3.Transform(ViewForward, camRot);
-        return camPos + fwd * dist;
-    }
+        => RustHost.P19TailsShadowCameraGroundFocus(camPos, camRot, dist);
 
     /// <summary>View-space forward (into the screen) = -Z (OpenGL). Rotated by the camera quaternion it gives
     /// the world direction the camera looks along.</summary>
     private static readonly Vector3 ViewForward = new(0f, 0f, -1f);
 
-    /// <summary>System.Numerics' CreateOrthographic maps clip-z to the Direct3D range [0,1]; OpenGL wants NDC
-    /// z in [-1,1]. This post-multiply (z' = 2z - w) converts it, so the depth buffer uses its full range and
-    /// the debug view shows a real gradient. Identity on x/y/w, so it doesn't touch the projection otherwise.</summary>
-    private static readonly Matrix4x4 D3DToGlClipZ = new(
-        1f, 0f, 0f, 0f,
-        0f, 1f, 0f, 0f,
-        0f, 0f, 2f, 0f,
-        0f, 0f, -1f, 1f);
-
     /// <summary>World point -> light NDC (x,y in [-1,1] across the map; z the stored depth). For sampling/tests.</summary>
     public static Vector3 WorldToLightNdc(Matrix4x4 lightViewProj, Vector3 world)
-    {
-        Vector4 c = Vector4.Transform(new Vector4(world, 1f), lightViewProj);
-        return c.W != 0f ? new Vector3(c.X, c.Y, c.Z) / c.W : new Vector3(c.X, c.Y, c.Z);
-    }
+        => RustHost.P19TailsShadowWorldToNdc(in lightViewProj, world);
 
-    private static Vector3 Normalize(Vector3 v)
-    {
-        float len = v.Length();
-        return len > 1e-6f ? v / len : new Vector3(0f, 0f, -1f);   // degenerate dir -> straight down (-Z, NWN is Z-up)
-    }
+    private static Vector3 Normalize(Vector3 v) => RustHost.P19TailsShadowNormalizeDir(v);
 
     /// <summary>An up vector not parallel to the light, so LookAt doesn't degenerate. Prefers world up (+Z,
     /// NWN Z-up); falls back to +X when the light is near-vertical.</summary>
-    private static Vector3 PerpendicularUp(Vector3 dir) =>
-        MathF.Abs(dir.Z) < UpXEnter ? new Vector3(0f, 0f, 1f) : new Vector3(1f, 0f, 0f);
-
-    /// <summary>|dir.Z| at which the light basis switches to the +X up, and the lower one it switches back at.</summary>
-    private const float UpXEnter = 0.99f, UpXLeave = 0.98f;
+    private static Vector3 PerpendicularUp(Vector3 dir) => RustHost.P19TailsShadowPerpUp(dir);
 
     /// <summary>Hysteresis on the +Z/+X up switch, one latch per light. The switch turns the basis 90 degrees,
     /// which moves the texel snap grid and re-keys every bake, so a light hovering at the threshold (near-vertical
     /// rain under a gusting wind, the sun at zenith) must not flip on every frame it crosses it.</summary>
     public static bool LatchUpX(ref bool upX, Vector3 lightDir)
     {
-        float z = MathF.Abs(Normalize(lightDir).Z);
-        if (upX ? z < UpXLeave : z >= UpXEnter) upX = !upX;
+        upX = RustHost.P19TailsShadowLatchUpX(upX, lightDir);
         return upX;
     }
 }

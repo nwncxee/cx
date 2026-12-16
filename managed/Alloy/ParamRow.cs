@@ -1,5 +1,6 @@
 using System;
 using System.Runtime.InteropServices;
+using CX.Framework;
 
 namespace CX.Alloy;
 
@@ -53,66 +54,29 @@ internal struct ParamRow
     public float DisplacementOffset, DisplacementMultiplier;
 
     /// <summary>Whether <c>CxOrm</c> is enabled in <c>Ext2.Y</c> (bit 0).</summary>
-    public readonly bool Orm => ((int)Ext.Ext2.Y & Ext2OrmBit) != 0;
+    public readonly bool Orm => RustHost.P19BatchesParamExt2GetOrm(Ext.Ext2.Y);
 
     /// <summary>Material <c>CxFootprints</c> override unpacked from <c>Ext2.Y</c> bits 1..3.</summary>
-    public readonly FootprintMode Footprints => (FootprintMode)(((int)Ext.Ext2.Y >> Ext2FootprintsShift) & 7);
+    public readonly FootprintMode Footprints => (FootprintMode)RustHost.P19BatchesParamExt2GetFootprints(Ext.Ext2.Y);
 
     /// <summary>Set or clear the <c>CxOrm</c> bit in <c>Ext2.Y</c> without disturbing <see cref="Footprints"/>.</summary>
-    public void SetOrm(bool on)
-    {
-        int flags = (int)Ext.Ext2.Y;
-        Ext.Ext2.Y = on ? (flags | Ext2OrmBit) : (flags & ~Ext2OrmBit);
-    }
+    public void SetOrm(bool on) => Ext.Ext2.Y = RustHost.P19BatchesParamExt2SetOrm(Ext.Ext2.Y, on);
 
     /// <summary>Store <paramref name="mode"/> in <c>Ext2.Y</c> bits 1..3 without disturbing <see cref="Orm"/>.</summary>
     public void SetFootprints(FootprintMode mode)
-    {
-        int flags = ((int)Ext.Ext2.Y & ~Ext2FootprintsMask) | (((int)mode & 7) << Ext2FootprintsShift);
-        Ext.Ext2.Y = flags;
-    }
+        => Ext.Ext2.Y = RustHost.P19BatchesParamExt2SetFootprints(Ext.Ext2.Y, (byte)mode);
 
     /// <summary>Map a numeric <c>CxFootprints</c> parameter value (0..5) to its <see cref="FootprintMode"/>.</summary>
     public static FootprintMode ParseFootprintValue(float v)
-    {
-        int n = (int)MathF.Round(v);
-        return n switch
-        {
-            <= 0 => FootprintMode.Off,
-            1 => FootprintMode.On,
-            2 => FootprintMode.Snow,
-            3 => FootprintMode.Sand,
-            4 => FootprintMode.Dirt,
-            _ => FootprintMode.Mud,
-        };
-    }
+        => (FootprintMode)RustHost.P19BatchesParamParseFootprintValue(v);
 
     /// <summary>Set the first component of <paramref name="name"/>, as the engine's own setter does.</summary>
     public void Set(ParamName name, float v)
     {
-        switch (name)
+        unsafe
         {
-            case ParamName.Specularity: Specularity = v; break;
-            case ParamName.Roughness: Roughness = v; break;
-            case ParamName.Metallicness: Metallicness = v; break;
-            case ParamName.CustomSpecularColor: CustomR = v; break;
-            case ParamName.CxMetallic: Ext.Ext0.X = v; break;
-            case ParamName.CxRoughness: Ext.Ext0.Y = v; break;
-            case ParamName.CxClearcoat: Ext.Ext0.Z = v; break;
-            case ParamName.CxClearcoatRoughness: Ext.Ext0.W = v; break;
-            case ParamName.CxSheenColor: Ext.Ext1.X = v; break;
-            case ParamName.CxSheenRoughness: Ext.Ext1.W = v; break;
-            case ParamName.CxEmissiveStrength: Ext.Ext2.X = v; break;
-            case ParamName.CxOrm: SetOrm(v > 0.5f); break;
-            case ParamName.CxSnowCover:
-                if (v < 0.5f) SlotFlags |= AlloyRenderer.NoSnowBit;
-                else SlotFlags &= ~AlloyRenderer.NoSnowBit;
-                break;
-            case ParamName.CxRainWetness:
-                if (v < 0.5f) SlotFlags |= AlloyRenderer.NoWetBit;
-                else SlotFlags &= ~AlloyRenderer.NoWetBit;
-                break;
-            case ParamName.CxFootprints: SetFootprints(ParseFootprintValue(v)); break;
+            fixed (ParamRow* p = &this)
+                RustHost.P19BatchesParamRowSet(p, (byte)name, v);
         }
     }
 }

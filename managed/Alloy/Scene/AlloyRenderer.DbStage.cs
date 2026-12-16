@@ -2,6 +2,7 @@ using CX.Engine;
 using System;
 using System.Numerics;
 using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 using CX.Alloy.Db;
 using CX.Framework;
 using CX.Graphics;
@@ -26,6 +27,7 @@ public sealed unsafe partial class AlloyRenderer
     private static string _recWhySample = "";
 
     /// <summary>Which of <see cref="WritePerFrame"/>'s inputs differ from what record <paramref name="r"/> holds.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static int RecWhy(in DrawRecordBlock r, in RecordFrameState f, bool modelMoved)
     {
         int m = modelMoved ? 1 << RecWhyModel : 0;
@@ -261,7 +263,7 @@ public sealed unsafe partial class AlloyRenderer
                 // #328: the bit rides _oSlots, which the caster pass reads as EnvAlpha -- its record rewrite is
                 // tracked in attrRewrote (without clearing RecGen so static slots do not re-stamp motion) and the
                 // casters re-bake, as the engine path does. A recycled slot is why the clearing half exists.
-                slots = env ? slots | EnvSlot : slots & ~EnvSlot;
+                slots = env ? (slots | EnvSlot) : (slots & ~EnvSlot);
                 _oSlots[i] = slots;
                 attrRewrote = true;
                 CasterGen++;
@@ -351,7 +353,8 @@ public sealed unsafe partial class AlloyRenderer
             f.DifR = dif.X * tint.X; f.DifG = dif.Y * tint.Y; f.DifB = dif.Z * tint.Z;
             Vector3 emi = SceneDb.PartSelfIllum[part] + SceneDb.ObjEmissive[o];
             f.EmiR = emi.X; f.EmiG = emi.Y; f.EmiB = emi.Z;
-            f.Slots = Unseen.Slots(o, (cls == (int)AlloyClass.Blended && DbUntextured(i) ? slots | NoShadowBit : slots) | _oParam[i].SlotFlags);
+            int slotMask = Unseen.Slots(o, (cls == (int)AlloyClass.Blended && DbUntextured(i) ? slots | NoShadowBit : slots) | _oParam[i].SlotFlags);
+            f.Slots = slotMask & 0x00FF_FFFF;
         }
         int feat = (int)_oFeat[i * 4];
         f.FeatX = ShaderFeatures.WithPose(feat, _oBone[i] >= 0);
@@ -379,7 +382,7 @@ public sealed unsafe partial class AlloyRenderer
         }
         // #302, as the engine path: the mover level wants GEOMETRY motion compared before the write consumes it,
         // not "the record was re-sent" -- alpha, ambient and reveal rewrites charged as movers re-bake shadows.
-        var (casterMoved, moverMoved) = MoveLevels(in r.Model, in f.Model);
+        EvalMoveLevels(in r.Model, in f.Model, out bool casterMoved, out bool moverMoved, out bool teleported);
         bool roll = _gate[i].RecFrame != _frameSeq;
         bool trackWhy = StaleAuditOn;
         int why = (trackWhy || wasSettled)
@@ -387,7 +390,7 @@ public sealed unsafe partial class AlloyRenderer
             : 0;
         if (trackWhy && why != 0 && (roll || (why & ~(1 << RecWhyPrev)) != 0))
             NoteRecWhy(why, part, in r, in f);
-        bool rec = WritePerFrame(ref r, in f, roll: roll, fresh: stale);
+        bool rec = WritePerFrameCore(ref r, in f, roll: roll, fresh: stale || teleported, modelMoved: moverMoved);
         rec |= stale | revealMoved | wetMoved | attrRewrote;
         if (rec)
         {
@@ -662,36 +665,94 @@ public sealed unsafe partial class AlloyRenderer
         return false;
     }
 
+    /// <summary>Single-pass 16-float matrix motion classifier matching <c>cx_core::alloy::renderer_scene::move_levels</c>:
+    /// computes caster/mover steps, guards non-finite entries, and detects >50m teleports so <c>prev</c> snaps cleanly.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static void EvalMoveLevels(in Matrix4x4 was, in Matrix4x4 now,
+                                       out bool casterMoved, out bool moverMoved, out bool teleported)
+    {
+        const float TeleportDistSq = 2500f;
+        float maxDiff = 0f;
+        bool nonFinite = false, wasNonFinite = false;
+        fixed (Matrix4x4* pWas = &was, pNow = &now)
+        {
+            float* a = (float*)pWas, b = (float*)pNow;
+            for (int k = 0; k < 16; k++)
+            {
+                float x = a[k], y = b[k];
+                if (!float.IsFinite(x)) { wasNonFinite = true; nonFinite = true; }
+                if (!float.IsFinite(y)) nonFinite = true;
+                float d = MathF.Abs(x - y);
+                if (d > maxDiff) maxDiff = d;
+            }
+            if (nonFinite)
+            {
+                casterMoved = true; moverMoved = true; teleported = wasNonFinite;
+                return;
+            }
+            float dx = b[12] - a[12], dy = b[13] - a[13], dz = b[14] - a[14];
+            float distSq = dx * dx + dy * dy + dz * dz;
+            casterMoved = maxDiff > CasterStep;
+            moverMoved = maxDiff > MoveStep;
+            teleported = !float.IsFinite(distSq) || distSq > TeleportDistSq;
+        }
+    }
+
     /// <summary>The slot's WORLD box, which is what the area index files on. The recipe's box is model space
     /// (that is what lets one range serve every instance), so it goes through the part's matrix here -- the
     /// engine path read a box <c>ComputePartBBox</c> had already filled in world space at tile spawn.</summary>
     internal static void DbWriteWorldBox(int i, int recipe, in Matrix4x4 m)
     {
         Box b = DrawRecipe.ModelBox(recipe);
-        var lo = new Vector3(float.MaxValue, float.MaxValue, float.MaxValue);
-        var hi = new Vector3(float.MinValue, float.MinValue, float.MinValue);
-        for (int corner = 0; corner < 8; corner++)
-        {
-            var p = new Vector3((corner & 1) != 0 ? b.Max.X : b.Min.X, (corner & 2) != 0 ? b.Max.Y : b.Min.Y, (corner & 4) != 0 ? b.Max.Z : b.Min.Z);
-            Vector3 w = Vector3.Transform(p, m);
-            lo = Vector3.Min(lo, w); hi = Vector3.Max(hi, w);
-        }
-        // CX-188: the gen counts a box that MOVED, not a call. The caller gates this on `rec`, which is also
-        // true for a reveal change, a staleness re-send and the per-frame roll -- so a counter bumped per call
-        // would move on a still frame and no reader could skip on it. Six compares against six stores.
         ref Box held = ref _oBox[i];
-        if (held.Min != lo || held.Max != hi)
+        bool finite = float.IsFinite(b.Min.X) && float.IsFinite(b.Min.Y) && float.IsFinite(b.Min.Z)
+                   && float.IsFinite(b.Max.X) && float.IsFinite(b.Max.Y) && float.IsFinite(b.Max.Z)
+                   && float.IsFinite(m.M11) && float.IsFinite(m.M12) && float.IsFinite(m.M13)
+                   && float.IsFinite(m.M21) && float.IsFinite(m.M22) && float.IsFinite(m.M23)
+                   && float.IsFinite(m.M31) && float.IsFinite(m.M32) && float.IsFinite(m.M33)
+                   && float.IsFinite(m.M41) && float.IsFinite(m.M42) && float.IsFinite(m.M43);
+        Vector3 lo, hi;
+        bool validModelBox;
+        if (!finite)
         {
-            if (StaticBoxMoved(i, in held, in lo, in hi))
+            lo = held.Min; hi = held.Max; validModelBox = false;
+        }
+        else
+        {
+            validModelBox = b.Min.X <= b.Max.X && b.Min.Y <= b.Max.Y && b.Min.Z <= b.Max.Z && b.Min != b.Max;
+            // Arvo's O(1) row-major AABB transform, matching cx_core::alloy::renderer_scene::world_box_transform_and_diff.
+            float ax0 = m.M11 * b.Min.X, bx0 = m.M11 * b.Max.X;
+            float ay0 = m.M21 * b.Min.Y, by0 = m.M21 * b.Max.Y;
+            float az0 = m.M31 * b.Min.Z, bz0 = m.M31 * b.Max.Z;
+            float loX = m.M41 + MathF.Min(ax0, bx0) + MathF.Min(ay0, by0) + MathF.Min(az0, bz0);
+            float hiX = m.M41 + MathF.Max(ax0, bx0) + MathF.Max(ay0, by0) + MathF.Max(az0, bz0);
+
+            float ax1 = m.M12 * b.Min.X, bx1 = m.M12 * b.Max.X;
+            float ay1 = m.M22 * b.Min.Y, by1 = m.M22 * b.Max.Y;
+            float az1 = m.M32 * b.Min.Z, bz1 = m.M32 * b.Max.Z;
+            float loY = m.M42 + MathF.Min(ax1, bx1) + MathF.Min(ay1, by1) + MathF.Min(az1, bz1);
+            float hiY = m.M42 + MathF.Max(ax1, bx1) + MathF.Max(ay1, by1) + MathF.Max(az1, bz1);
+
+            float ax2 = m.M13 * b.Min.X, bx2 = m.M13 * b.Max.X;
+            float ay2 = m.M23 * b.Min.Y, by2 = m.M23 * b.Max.Y;
+            float az2 = m.M33 * b.Min.Z, bz2 = m.M33 * b.Max.Z;
+            float loZ = m.M43 + MathF.Min(ax2, bx2) + MathF.Min(ay2, by2) + MathF.Min(az2, bz2);
+            float hiZ = m.M43 + MathF.Max(ax2, bx2) + MathF.Max(ay2, by2) + MathF.Max(az2, bz2);
+
+            lo = new Vector3(loX, loY, loZ);
+            hi = new Vector3(hiX, hiY, hiZ);
+            if (held.Min != lo || held.Max != hi)
             {
-                _staticBox.Gen++;
-                if (InStaticBatch(i)) _staticBox.BatchGen++;
+                if (StaticBoxMoved(i, in held, in lo, in hi))
+                {
+                    _staticBox.Gen++;
+                    if (InStaticBatch(i)) _staticBox.BatchGen++;
+                }
+                held.Min = lo; held.Max = hi;
+                BoxGen++;
             }
-            held.Min = lo; held.Max = hi;
-            BoxGen++;
         }
         ref CullBox cb = ref _dBox[i];
-        bool validModelBox = b.Min.X <= b.Max.X && b.Min.Y <= b.Max.Y && b.Min.Z <= b.Max.Z && b.Min != b.Max;
         Vector4 wantMin = validModelBox ? new Vector4(lo, cb.Min.W) : new Vector4(1f, 0f, 0f, cb.Min.W);
         Vector4 wantMax = validModelBox ? new Vector4(hi, cb.Max.W) : new Vector4(-1f, 0f, 0f, cb.Max.W);
         if (cb.Min != wantMin || cb.Max != wantMax)

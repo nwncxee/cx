@@ -172,7 +172,7 @@ internal static unsafe partial class StageResources
 
     /// <summary>Can a stage have a native version at all? <see cref="Prefix"/> plus the stage name has to fit a
     /// resref, since the native stage is a file in a hak like any other.</summary>
-    internal static bool Fits(string stage) => Prefix.Length + stage.Length <= ShaderResource.ResRefBytes;
+    internal static bool Fits(string stage) => RustHost.P19TailsStageResFits(stage.Length);
 
     /// <summary>Is <paramref name="resref"/> one of ALLOY's own resrefs -- a stage or a library? A content stage
     /// called <c>sky_fs</c> would name <c>cx_sky_fs</c>, which is an override of Alloy's own wrapper, not a native
@@ -232,7 +232,7 @@ internal static unsafe partial class StageResources
 
     /// <summary>Is frame <paramref name="now"/> the one after <paramref name="last"/>? Anything else -- including the
     /// first ever -- is a gap, and history across a gap is not one frame old.</summary>
-    private static bool Gap(int last, int now) => last == int.MinValue || last != now - 1;
+    private static bool Gap(int last, int now) => RustHost.P19TailsStageResGap(last, now);
 
     /// <summary>The frame as program built from stages <paramref name="a"/> and <paramref name="b"/> reads it: fresh
     /// when either one's history is garbage this frame.</summary>
@@ -282,7 +282,8 @@ internal static unsafe partial class StageResources
     {
         var g = _gl;
         c = default;
-        if (!g.HaveFog || At(g.FogStage) is not { Failed: false } s || s.RanFrame < AlloyRenderer.FrameSeq - 1) return false;
+        if (!g.HaveFog || At(g.FogStage) is not { Failed: false } s
+            || !RustHost.P19TailsStageResFogFresh(s.RanFrame, AlloyRenderer.FrameSeq)) return false;
         c = g.Fog;
         return true;
     }
@@ -364,17 +365,20 @@ internal static unsafe partial class StageResources
         {
             g.UnitLimit = int.MaxValue;
         }
-        uint next = g.NextUnit;
-        foreach (Img im in s.Images)
+        uint histCount = 0;
+        foreach (Img im in s.Images) if (im.History) histCount++;
+        if (!RustHost.P19TailsStageResAllocUnits(g.NextUnit, (uint)s.Images.Length, histCount, g.UnitLimit, out uint next))
         {
-            im.Unit = next++;
-            im.UnitPrev = im.History ? next++ : 0u;
-        }
-        if (next > (uint)g.UnitLimit)
-        {
-            why = $"its images would need texture units up to {next - 1}, past the {g.UnitLimit} this driver combines "
+            long needEnd = (long)g.NextUnit + s.Images.Length + histCount - 1L;
+            why = $"its images would need texture units up to {needEnd}, past the {g.UnitLimit} this driver combines "
                 + "(every native stage declared this module holds its own, a refused one included)";
             return false;
+        }
+        uint cursor = g.NextUnit;
+        foreach (Img im in s.Images)
+        {
+            im.Unit = cursor++;
+            im.UnitPrev = im.History ? cursor++ : 0u;
         }
         g.NextUnit = next;
         return true;
@@ -530,53 +534,20 @@ internal static unsafe partial class StageResources
     /// <summary>A declaration token the GLSL preprocessor will not choke on: an identifier or a decimal
     /// integer, and nothing else. NVIDIA tokenises the <c>#pragma</c> line, so `tex3d:128x128x128` is a
     /// compile error in the stage itself, which is why the grammar spends a token per number.</summary>
-    private static bool PlainToken(string s)
-    {
-        if (s.Length == 0) return false;
-        bool digits = char.IsAsciiDigit(s[0]);
-        if (!digits && !char.IsAsciiLetter(s[0]) && s[0] != '_') return false;
-        foreach (char c in s)
-        {
-            if (digits ? !char.IsAsciiDigit(c) : !char.IsAsciiLetterOrDigit(c) && c != '_') return false;
-        }
-        return true;
-    }
+    private static bool PlainToken(string s) => RustHost.P19TailsStageResPlainToken(s);
 
     /// <summary>A decimal extent inside its budget -- <see cref="PlainToken"/>'s integer arm, bounded.</summary>
     private static bool Side(string s, int max, out int v)
-    {
-        v = 0;
-        return PlainToken(s) && char.IsAsciiDigit(s[0]) && int.TryParse(s, out v) && v >= 1 && v <= max;
-    }
+        => RustHost.P19TailsStageResParseBoundedDec(s, 1, max, out v);
 
     /// <summary>A texel coordinate: <see cref="PlainToken"/>'s integer arm, 0 up to the largest 2d side.</summary>
     private static bool Coord(string s, out int v)
-    {
-        v = 0;
-        return PlainToken(s) && char.IsAsciiDigit(s[0]) && int.TryParse(s, out v) && v >= 0 && v < Max2dSide;
-    }
+        => RustHost.P19TailsStageResParseBoundedDec(s, 0, Max2dSide - 1, out v);
 
     /// <summary>A GLSL identifier short enough to carry a <c>_prev</c> half, and not in the reserved
     /// <c>gl_</c> space -- <see cref="PlainToken"/>'s identifier arm, bounded.</summary>
-    private static bool Identifier(string s)
-        => PlainToken(s) && !char.IsAsciiDigit(s[0]) && s.Length <= MaxNameChars
-        && !s.StartsWith("gl_", StringComparison.Ordinal);
+    private static bool Identifier(string s) => RustHost.P19TailsStageResIsIdent(s);
 
     private static bool ParseFormat(string s, out uint fmt, out int bpp)
-    {
-        (fmt, bpp) = s switch
-        {
-            "rgba8" => (EngineTokens.RGBA8, 4),
-            "rgba16f" => (EngineTokens.RGBA16F, 8),
-            "rgba32f" => (EngineTokens.RGBA32F, 16),
-            "rg16f" => (EngineTokens.RG16F, 4),
-            "rg8" => (EngineTokens.RG8, 2),
-            "r16f" => (EngineTokens.R16F, 2),
-            "r32f" => (EngineTokens.R32F, 4),
-            "r8" => (EngineTokens.R8, 1),
-            "r11f_g11f_b10f" => (EngineTokens.R11F_G11F_B10F, 4),
-            _ => (0u, 0),
-        };
-        return bpp != 0;
-    }
+        => RustHost.P19TailsStageResParseFormat(s, out fmt, out bpp);
 }

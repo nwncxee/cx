@@ -29,23 +29,8 @@ internal static class DbEmitterChannels
 
     internal static int Channels => _ids.Length;
 
-    /// <summary>Controller id -> channel index, or -1. Built once from <see cref="_ids"/>; the ids are sparse
-    /// over 80..472, so a direct table is 473 bytes and beats a search per sampled key.</summary>
-    private static readonly short[] _index = BuildIndex();
-
-    private static short[] BuildIndex()
-    {
-        int max = 0;
-        foreach (int id in _ids) if (id > max) max = id;
-        var t = new short[max + 1];
-        Array.Fill(t, (short)-1);
-        for (int k = 0; k < _ids.Length; k++) t[_ids[k]] = (short)k;
-        return t;
-    }
-
     /// <summary>Channel index for a controller id, or -1 when it is not an emitter channel.</summary>
-    internal static int ChannelOf(int type)
-        => (uint)type < (uint)_index.Length ? _index[type] : -1;
+    internal static int ChannelOf(int type) => RustHost.P19TailsEmitterChOfType(type);
 
     private sealed class ChannelState
     {
@@ -68,12 +53,12 @@ internal static class DbEmitterChannels
         int b = BlockFor(part);
         if (b < 0) { _refused++; return; }
         ChannelState st = _st;
-        int at = b * Channels + ch;
+        int at = RustHost.P19TailsEmitterChSlotOffset(b, ch, st.Count);
+        if (at < 0) return;
         // An Explosion emitter's BirthRate is an integer burst count sampled only on discrete detonate frames;
         // crossfading it from rest 0 toward 1 during TransTime (as vff_explfire and vff_sumonmummy do) truncates
         // (int)rate to 0 and drops both the burst and its wind/mist shockwave.
-        bool snap = weight >= 1f || (st.Explosion[b] && weight > 0f && (type == Ctl.EmBirthRate || type == Ctl.EmDetonate));
-        st.Value[at] = snap ? value : Vector4.Lerp(st.Value[at], value, weight);
+        st.Value[at] = RustHost.P19TailsEmitterChBlend(st.Value[at], value, weight, st.Explosion[b], type);
         _writes++;
         SceneDb.TouchPart(part, Dirty.Material);
     }
@@ -87,7 +72,8 @@ internal static class DbEmitterChannels
         if (ch < 0 || (uint)part >= SceneDb.MaxParts) return rest;
         ChannelState st = _st;
         int b = st.BlockOf[part] - 1;
-        return b < 0 ? rest : st.Value[b * Channels + ch];
+        int at = RustHost.P19TailsEmitterChSlotOffset(b, ch, st.Count);
+        return at < 0 ? rest : st.Value[at];
     }
 
     /// <summary>This part's block index, or -1 when no animation has ever written it. The fill reads about
@@ -102,7 +88,8 @@ internal static class DbEmitterChannels
     internal static Vector4 At(int b, int ch)
     {
         ChannelState st = _st;
-        return (uint)b < (uint)st.Count && (uint)ch < (uint)Channels ? st.Value[b * Channels + ch] : default;
+        int at = RustHost.P19TailsEmitterChSlotOffset(b, ch, st.Count);
+        return at >= 0 ? st.Value[at] : default;
     }
 
     private static int BlockFor(int part)
@@ -113,8 +100,8 @@ internal static class DbEmitterChannels
         if (b >= 0) return b;
         if (st.Count >= st.PartOf.Length)
         {
-            if (st.PartOf.Length >= MaxBlocks) return -1;
-            int next = Math.Min(MaxBlocks, st.PartOf.Length * 2);
+            int next = RustHost.P19TailsEmitterChGrowBlocks(st.PartOf.Length, MaxBlocks);
+            if (next <= st.PartOf.Length) return -1;
             var nextValue = new Vector4[next * Channels];
             Array.Copy(st.Value, nextValue, st.Count * Channels);
             var nextPartOf = new int[next];

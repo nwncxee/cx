@@ -1,5 +1,7 @@
 using System;
+using System.Diagnostics;
 using System.Numerics;
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using CX.Alloy.Db;
 using CX.Engine;
@@ -242,11 +244,19 @@ public sealed unsafe partial class AlloyRenderer : IExtenderService
     {
         var sb = new System.Text.StringBuilder();   // cold: the period line
         for (int t = 0; t < CutTerms.Length; t++)
-            sb.Append(t == 0 ? "" : ", ").Append(CutTerms[t]).Append(' ').Append(((float)by[t] / Counters._frames).ToString("F0"));
+            sb.Append(t == 0 ? "" : ", ").Append(CutTerms[t]).Append(' ').Append(RustHost.P19RendererPerFrameRate(by[t], Counters._frames).ToString("F0"));
         return sb.ToString();
     }
     /// <summary>Monotonic presented-frame counter: the light SSBO uploads once per frame, not once per pass.</summary>
     private static int _frameSeq;
+
+    /// <summary>Advance <see cref="PassGen"/> through the Rust overflow-safe monotonic clock (never 0 or negative).</summary>
+    internal static int StepPassGen() => PassGen = RustHost.P19RendererStepPassGen();
+
+    private static nint EndFrameThunkPtr => (nint)(delegate* unmanaged[Cdecl]<void>)&EndFrameThunk;
+
+    [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
+    private static void EndFrameThunk() => EndFrame();
 
     public void Initialize(ExtenderLog log, HookService hooks)
     {
@@ -272,9 +282,9 @@ public sealed unsafe partial class AlloyRenderer : IExtenderService
         // session the engine is going to render is not a wasted hook, it is a broken world. Restart-only
         // (ADR 0018's amendment to ADR 0010) is exactly what buys the two worlds never being warm at once.
         if (AlloyGate.OptedOut)
-        { log.Info("AlloyRenderer: stood down (alloy.enabled=0, or Vulkan cannot start) -- the engine owns every resource this session"); return; }
+        { RustHost.P19RendererSetArmed(false, RustHost.P19StandOptedOut); log.Info("AlloyRenderer: stood down (alloy.enabled=0, or Vulkan cannot start) -- the engine owns every resource this session"); return; }
         if (!Renderer.On)
-        { log.Info("AlloyRenderer: stood down (the scene seam did not install) -- the engine owns every resource this session"); return; }
+        { RustHost.P19RendererSetArmed(false, RustHost.P19StandNoSeam); log.Info("AlloyRenderer: stood down (the scene seam did not install) -- the engine owns every resource this session"); return; }
         // CX-120: ahead of every stand-down below, because the feed's own refusals have to have a log to be loud
         // in even in a session that arms nothing.
         DbFeed.Attach(log);
@@ -283,7 +293,8 @@ public sealed unsafe partial class AlloyRenderer : IExtenderService
         DrawRecipe.Attach();
         DbEmitterChannels.Attach();   // seam-anim's emitter tracks land somewhere instead of being counted
         DbArmPass(log);
-        FrameRegistry.Global.Register(FramePhase.PostPresent, 20, EndFrame, "AlloyRenderer.endFrame", log);
+        if (!RustHost.P19RendererInit(hooks, EndFrameThunkPtr))
+            FrameRegistry.Global.Register(FramePhase.PostPresent, 20, EndFrame, "AlloyRenderer.endFrame", log);
         // #175: the whole pass roll-call, in one walk over one declared table. Attach is ahead of every check
         // because #129's asserts that the ownable-bucket list AGREES with whether Alloy water can draw -- and
         // water.enabled off is exactly the case where it must, so water's knobs have to be read first.
@@ -311,7 +322,7 @@ public sealed unsafe partial class AlloyRenderer : IExtenderService
         };
         // #117: ahead of every stand-down -- a broken pass order is a misrender in BOTH bracket sites, so the
         // one service that happens to host the check must not be able to opt the check out.
-        if (!SelfCheckGuard.Run("FrameGraph.SelfCheck", log, () => FrameGraph.SelfCheck(log))) return;
+        if (!SelfCheckGuard.Run("FrameGraph.SelfCheck", log, () => FrameGraph.SelfCheck(log))) { RustHost.P19RendererSetArmed(false, RustHost.P19StandSelfCheckFail); return; }
         SelfCheckGuard.Run("AlloyRenderer.Advisory", log, () =>
         {
             AlloyClasses.SelfCheck(log);
@@ -349,7 +360,7 @@ public sealed unsafe partial class AlloyRenderer : IExtenderService
             && Db.TileHlod.SelfCheck(log)
             && DbSelfChecks(log)
             && RendererContract.SelfCheck(log)
-            && StockConfig.SelfCheck(log))) return;
+            && StockConfig.SelfCheck(log))) { RustHost.P19RendererSetArmed(false, RustHost.P19StandSelfCheckFail); return; }
         SelfCheckGuard.Run("AlloyRenderer.PostGates", log, () =>
         {
             FrameDump.SelfCheck(log);
@@ -358,11 +369,11 @@ public sealed unsafe partial class AlloyRenderer : IExtenderService
         });
         // #128: same rule. A wrong gob offset draws a creature at the wrong alpha and a leaky refused-gob set
         // half-owns one -- both misrenders, neither of which errors.
-        if (!SelfCheckGuard.Run("AlloyCensus.SelfCheck", log, () => AlloyCensus.SelfCheck(log))) return;
+        if (!SelfCheckGuard.Run("AlloyCensus.SelfCheck", log, () => AlloyCensus.SelfCheck(log))) { RustHost.P19RendererSetArmed(false, RustHost.P19StandSelfCheckFail); return; }
         // CX-89: same rule, and the failure is worse than a misrender -- a wrong door fade freezes Gob+0x10c and
         // Gob::HitCheck then refuses the click. A failed check keeps the engine's own FadeDoors by keeping the
         // whole Alloy path down.
-        if (!SelfCheckGuard.Run("DoorFade.SelfCheck", log, () => DoorFade.SelfCheck(log))) return;
+        if (!SelfCheckGuard.Run("DoorFade.SelfCheck", log, () => DoorFade.SelfCheck(log))) { RustHost.P19RendererSetArmed(false, RustHost.P19StandSelfCheckFail); return; }
         if (SelfCheckGuard.Run("PlaceableHold.SelfCheck", log, () => PlaceableHold.SelfCheck(log))) PlaceableHold.Install(log, hooks);   // failed: placeables fade as vanilla
         log.Info(Db.DrawRecipe.FaultKeysLine);
         _primTable = (uint*)Native.Sym(SymbolMap.PrimTypeTranslationTable);
@@ -392,7 +403,7 @@ public sealed unsafe partial class AlloyRenderer : IExtenderService
                      (_shaderConstF == null ? "GLRender::m_globalShaderConstantsf" : "GLRender::m_shaderExposedRuntimeData") +
                      " unresolved -- #124's camera dissolve stays off on Alloy parts");
         if (!AurTex.Ready || _primTable == null || _mtxStacks == null)
-        { log.Info("AlloyRenderer: engine symbols unresolved -- Alloy world pass unavailable"); return; }
+        { RustHost.P19RendererSetArmed(false, RustHost.P19StandMissingSyms); log.Info("AlloyRenderer: engine symbols unresolved -- Alloy world pass unavailable"); return; }
 
         // #336: the highlight SOURCE. Cold -- it fires on a mouseover edge or a VFX starting, never per
         // frame -- and it is the only place the channel that produced a highlight is visible.
@@ -414,6 +425,7 @@ public sealed unsafe partial class AlloyRenderer : IExtenderService
         // (the beam window, the emitter suppression, the bucket gate), so they have to be installed first.
         RspShim.Install(log, hooks);
         _armed = true;
+        RustHost.P19RendererSetArmed(true, RustHost.P19StandNone);
         // CX-95: after the shim, whose two funnel hooks are where a GUI scene's draws are captured.
         if (_armed && RspShim.Armed) GuiPass.Install(log, hooks);
         // After GuiPass, so the nk_sdl_render chain runs panels (40), CX windows (20), NUI (1) with Alloy off.
@@ -481,6 +493,8 @@ public sealed unsafe partial class AlloyRenderer : IExtenderService
     /// slot, so the next Ensure rebuilds rather than short-circuiting on a name and drawing through a dead one.</summary>
     internal static void ContextLost()
     {
+        RustHost.P19RendererContextLost();
+        _capturing = false; _planar = false; _mirrorZ = 0f;
         MotionContextLost();
         DbFeed.ContextLost();   // R1-30: the feed's own device-backed tables
         CX.Alloy.Db.DbAnim.DanglyBonesContextLost();
@@ -502,10 +516,7 @@ public sealed unsafe partial class AlloyRenderer : IExtenderService
     /// a main-menu stock skip latched for the session.</summary>
     private static void CheckContentEdge(bool inModule)
     {
-        long edge = NwSyncReader.ContentEdge * 2 + (inModule ? 1 : 0);
-        if (_was.ContentEdge == long.MinValue) { _was.ContentEdge = edge; return; }
-        if (edge == _was.ContentEdge) return;
-        _was.ContentEdge = edge;
+        if (!RustHost.P19RendererCheckContentEdge(NwSyncReader.ContentEdge, inModule)) return;
         Programs.MarkSpliceStale(keepWanted: true);
     }
 
@@ -517,25 +528,34 @@ public sealed unsafe partial class AlloyRenderer : IExtenderService
         // GuiPass, which only installs when the GUI pass arms -- a sighting that never expires would leave
         // a freed camera readable after a module unload.
         AlloyCamera.NewFrame();
-        BenchTick();
+        bool available = FramePump.Available;
+        bool inModule = GameGate.InModule;
+        long nowTicks = _bench != null ? Stopwatch.GetTimestamp() : 0;
+        RustHost.P19RendererEndFrameStep(
+            available, inModule, NwSyncReader.ContentEdge,
+            nowTicks, Stopwatch.Frequency,
+            CasterPass.HotSlots, CasterPass.HotSpheres, CasterPass.HotEngulf, CasterPass.MoverFrames,
+            out RustRendererEndFrameOut ef, out RustRendererBenchStepOut benchStep);
+        if (benchStep.Action != RustHost.P19BenchActIdle)
+            BenchHandleStep(in benchStep);
+        // Post-present invariant: no probe/planar capture can remain open across frame boundaries.
+        _capturing = false; _planar = false; _mirrorZ = 0f;
         // CX-110: and the wind's own, which ages its gusts on a frame that never reached a world
         // Scene::Render (the main menu) -- see AlloyWind's remarks.
         AlloyWind.NewFrame();
-        if (!_armed) return;
-        _frameSeq++;
-        bool lost = _was.Available && !FramePump.Available;
-        _was.Available = FramePump.Available;
-        if (!FramePump.Available) RevokeAll("render device lost");
+        if (!_armed || ef.Armed == 0) return;
+        _frameSeq = ef.FrameSeq;
+        _was.Available = available;
+        if (ef.RevokeDeviceLost != 0) RevokeAll("render device lost");
         // On the edge only: the owners' reset allocates, and the device stays lost for the session.
-        if (lost) PassRegistry.Global.ContextLost();
-        bool inModule = GameGate.InModule;
-        if (_was.InModule && !inModule) { RevokeAll("module unload"); Programs.MarkSpliceStale(keepWanted: false); OwnedTextures.ModuleUnloaded(); StockConfig.ModuleUnloaded(); AlloyEnvMap.ModuleUnloaded(); DbFeed.ModuleEdge(_log); }
+        if (ef.DeviceLostEdge != 0) PassRegistry.Global.ContextLost();
+        if (ef.ModuleUnloadEdge != 0) { RevokeAll("module unload"); Programs.MarkSpliceStale(keepWanted: false); OwnedTextures.ModuleUnloaded(); StockConfig.ModuleUnloaded(); AlloyEnvMap.ModuleUnloaded(); DbFeed.ModuleEdge(_log); }
         _was.InModule = inModule;
-        CheckContentEdge(inModule);
+        if (ef.ContentEdgeChanged != 0) Programs.MarkSpliceStale(keepWanted: true);
         if (inModule && !DbPassScene.IsNull) StockConfig.OnScene((IntPtr)DbPassScene.Value);
 
-        int period = Diag._loggedOnce ? LogEvery : FirstLogAt;
-        if (++Counters._frames < period) return;
+        if (ef.ShouldReport == 0) { Counters._frames++; return; }
+        Counters._frames = ef.ReportFrames;
         Diag._loggedOnce = true;
         PeriodReport();
         Counters._frames = 0; Counters._draws = 0; Counters._batches = 0;

@@ -1,5 +1,6 @@
 using System;
 using System.Numerics;
+using CX.Framework;
 
 namespace CX.Alloy;
 
@@ -130,12 +131,14 @@ public static class FrameInputs
     /// growth branch below is a guard rather than a path.</summary>
     public static void RecordLocalLight(IntPtr id, Vector3 pos, float range, Vector3 color)
     {
+        if (!float.IsFinite(range) || range < 0f) range = 0f;
         for (int i = 0; i < LocalLightCount; i++)
             if (LocalLightId[i] == id)
             { LocalLightPos[i] = pos; LocalLightRange[i] = range; LocalLightColor[i] = color; return; }
         if (LocalLightCount == LocalLightId.Length)
         {
-            int n = LocalLightCount * 2;
+            int n = RustHost.P19TailsFrameInputsNextCap(LocalLightId.Length, LocalLightCount + 1);
+            if (n <= LocalLightCount) return;
             Array.Resize(ref _cur.LocalLightId, n); Array.Resize(ref _cur.LocalLightPos, n);
             Array.Resize(ref _cur.LocalLightRange, n); Array.Resize(ref _cur.LocalLightColor, n);
         }
@@ -150,8 +153,10 @@ public static class FrameInputs
     {
         LocalLightCount = 0;
         if (expect <= LocalLightId.Length) return;
-        Array.Resize(ref _cur.LocalLightId, expect); Array.Resize(ref _cur.LocalLightPos, expect);
-        Array.Resize(ref _cur.LocalLightRange, expect); Array.Resize(ref _cur.LocalLightColor, expect);
+        int n = RustHost.P19TailsFrameInputsNextCap(LocalLightId.Length, expect);
+        if (n <= LocalLightId.Length) return;
+        Array.Resize(ref _cur.LocalLightId, n); Array.Resize(ref _cur.LocalLightPos, n);
+        Array.Resize(ref _cur.LocalLightRange, n); Array.Resize(ref _cur.LocalLightColor, n);
     }
 
     // --- Extender-owned point lighting: EVERY active point light in the area (shadow-casting or not),
@@ -200,7 +205,11 @@ public static class FrameInputs
         LightCount = 0;
         LiveLightCount = 0;
         LightScene = 0;
-        if (expect > AreaLightPosRange.Length) GrowArea(expect);
+        if (expect > AreaLightPosRange.Length)
+        {
+            int n = RustHost.P19TailsFrameInputsNextCap(AreaLightPosRange.Length, expect);
+            if (n > AreaLightPosRange.Length) GrowArea(n);
+        }
     }
 
     private static void GrowArea(int n)
@@ -212,7 +221,13 @@ public static class FrameInputs
 
     public static void RecordAreaLight(IntPtr id, Vector3 pos, float range, Vector3 color, bool ambient = false, bool isStatic = false, int setIndex = -1, bool ghost = false)
     {
-        if (LightCount == AreaLightPosRange.Length) GrowArea(LightCount * 2);
+        if (!float.IsFinite(range) || range < 0f) range = 0f;
+        if (LightCount == AreaLightPosRange.Length)
+        {
+            int n = RustHost.P19TailsFrameInputsNextCap(AreaLightPosRange.Length, LightCount + 1);
+            if (n <= LightCount) return;
+            GrowArea(n);
+        }
         AreaLightPosRange[LightCount] = new Vector4(pos, range);
         AreaLightColor[LightCount] = color;
         AreaLightId[LightCount] = id;

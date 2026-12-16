@@ -49,7 +49,7 @@ internal static class Lod
 /// Automatic mesh LOD: the thresholds and the level picker. NWN models carry no LOD chain, so a mesh draws its
 /// full triangle count at every distance; <c>MeshArena</c> generates two simplified INDEX RUNS per eligible mesh
 /// -- roughly half and a fifth of its triangles -- beside the base run, and <see cref="Level"/> picks one by the
-/// part's projected screen radius. Reindex only: an absent level falls back to the finer run.
+/// part's projected screen radius via Rust (<c>cx_core::alloy::async_jobs::jobs_lod</c>).
 /// </summary>
 internal static class MeshLod
 {
@@ -86,16 +86,13 @@ internal static class MeshLod
     }
 
     /// <summary>The detail level a sphere of world radius <paramref name="r"/> at <paramref name="dist"/> from
-    /// the eye earns. <paramref name="scale"/> is the cull pass's pixels-per-unit-radius-at-unit-depth; the
-    /// distance stands in for the clip w the GPU test uses, which is exact on the view axis and conservative
-    /// (one level sooner at most) off it.</summary>
+    /// the eye earns. NaN/Inf-guarded in Rust so non-finite distances stay on the base run (LOD 0).</summary>
     internal static int Level(float r, float dist, float scale)
-    {
-        if (scale <= 0f || dist <= 0f || r <= 0f) return 0;
-        float px = 2f * r * scale / dist * MathF.Max(Lod.Bias.V, 0.01f);
-        if (px >= Lod.Px1.V) return 0;
-        return px >= MathF.Min(Lod.Px2.V, Lod.Px1.V) ? 1 : 2;
-    }
+        => RustHost.P19AsyncLodLevel(r, dist, scale, Lod.Px1.V, Lod.Px2.V, Lod.Bias.V);
+
+    /// <summary>Batch LOD selection for arrays of part radii and distances in one Rust call.</summary>
+    internal static int LevelBatch(ReadOnlySpan<float> radii, ReadOnlySpan<float> dists, float scale, Span<byte> outLevels)
+        => RustHost.P19AsyncLodLevelBatch(radii, dists, scale, Lod.Px1.V, Lod.Px2.V, Lod.Bias.V, outLevels);
 
     /// <summary>The two bound thresholds a SHADOW view's detail pick compares a caster against:
     /// <see cref="Level"/>'s curve with <paramref name="texel"/>, the view's world units per shadow texel, in
@@ -103,24 +100,21 @@ internal static class MeshLod
     /// texel size of its own).</summary>
     internal static void ShadowThresholds(float texel, out float r1, out float r2)
     {
-        r1 = 0f; r2 = 0f;
-        // a non-finite texel (a view with no map size yet) must fall to the BASE run, not past both
-        // thresholds into the coarsest one, which is what an infinite texel divides out to
-        if (!On || !(texel > 0f) || !float.IsFinite(texel)) return;
-        // px = bound * k, so the two pixel thresholds divide straight through into bounds
-        float k = 2f * MathF.Max(Lod.Bias.V, 0.01f) / texel;
-        r1 = Lod.Px1.V / k;
-        r2 = MathF.Min(Lod.Px2.V, Lod.Px1.V) / k;
+        RustMeshLodShadowThreshOut t = RustHost.P19AsyncLodShadowThresholds(On, texel, Lod.Px1.V, Lod.Px2.V, Lod.Bias.V);
+        r1 = t.R1;
+        r2 = t.R2;
     }
 
     /// <summary>The level a bound of <paramref name="q"/> earns against them -- a radius for a cascade, a
-    /// radius over the distance from the light for a cube face, whose texels grow with it. The expression
-    /// both gather dispatches spell, so a check can run the ladder the GPU runs.</summary>
-    internal static int ShadowLevel(float q, float r1, float r2) => q >= r1 ? 0 : q >= r2 ? 1 : 2;
+    /// radius over the distance from the light for a cube face, whose texels grow with it. NaN-safe and monotone.</summary>
+    internal static int ShadowLevel(float q, float r1, float r2) => RustHost.P19AsyncLodShadowLevel(q, r1, r2);
 
-    /// <summary>Period-line tally: triangles submitted at each level. Called from the batch walk, which is
-    /// single-threaded by the time it runs.</summary>
-    internal static void Drew(int lod, int indices) => _drawnTris[lod] += indices / 3;
+    /// <summary>Period-line tally: triangles submitted at each level. Bounds- and underflow-guarded.</summary>
+    internal static void Drew(int lod, int indices)
+    {
+        if ((uint)lod < (uint)Levels)
+            _drawnTris[lod] = RustHost.P19AsyncLodDrawnAdd(_drawnTris[lod], indices);
+    }
 
     /// <summary>The world edge: a new area's triangles are its own, so the per-level tally restarts.</summary>
     internal static void Revoke() => Array.Clear(_drawnTris);
@@ -162,9 +156,9 @@ internal static class MeshLod
         // range that was given no coarse run must serve its base run at ANY requested level -- never nothing.
         ushort[] full = { 0, 1, 2, 0, 2, 3, 1, 2, 3, 0, 1, 3 }, half = { 0, 1, 2, 1, 2, 3 }, fifth = { 0, 1, 3 };
         var verts = new float[4 * MeshChart.Stride];
-        int three = Db.MeshArena.AcquireRaw(0xC50_0001, Db.MeshArena.Fmt.Static, 4, verts,
+        int three = Db.MeshArena.AcquireRaw(0xC50_0001, Db.MeshArena.Fmt.Static, 4, verts, // not-an-offset: fixture key
                                             full, 12, half, 6, fifth, 3, default, default);
-        int one = Db.MeshArena.AcquireRaw(0xC50_0002, Db.MeshArena.Fmt.Static, 4, verts,
+        int one = Db.MeshArena.AcquireRaw(0xC50_0002, Db.MeshArena.Fmt.Static, 4, verts, // not-an-offset: fixture key
                                           full, 12, null, 0, null, 0, default, default);
         nint ro = 0; int rb = 0, rc = 0, rl = 0;
         check.Expect(AlloyRenderer.ArenaLevelRuns(three, 2, ref ro, ref rb, ref rc, ref rl) && rc == 3 && rl == 2,
@@ -180,11 +174,6 @@ internal static class MeshLod
         rc = 0; rl = 0;
         check.Expect(!AlloyRenderer.ArenaLevelRuns(-1, 2, ref ro, ref rb, ref rc, ref rl) && rc == 0,
           "a slot with no arena range substituted a run anyway");
-        // CX-50: ...and the ORDER the colour draw applies them in. A chart that has not landed must still
-        // fall through to the level run: a bakeable part (most of a scene) whose chart is absent or refused
-        // took the chart branch, missed, and kept full detail. Slot 0 holds no DB part here, so DbBakeable
-        // refuses and the fall-through is the path taken -- the same path a chart MISS takes, by
-        // construction: DbChart returning false is the only other way into it.
         check.Expect(!AlloyRenderer.DbSlot(0), "the order check's stand-in slot holds a DB part");
         ro = 0; rb = 0; rc = 0; rl = 0;
         AlloyRenderer.DbRuns(0, three, 2, chartArmed: true, ref ro, ref rb, ref rc, ref rl);
@@ -196,10 +185,6 @@ internal static class MeshLod
         AlloyRenderer.DbRuns(0, -1, 2, chartArmed: false, ref ro, ref rb, ref rc, ref rl);
         check.Expect(rc == 0, "a slot with no recipe substituted a run");
 
-        // CX-50: ...and the runs a shadow view picks among, in INDICES (the indirect command takes elements,
-        // where the arena stores bytes). The fixture is the oracle twice over: the two counts are its own,
-        // and its runs were appended back to back, so level 2 starts exactly 6 INDICES after level 1 -- 12
-        // if these were still byte offsets.
         check.Expect(AlloyRenderer.ArenaLevels(three, out uint sc1, out uint sf1, out uint sc2, out uint sf2)
                      && sc1 == 6 && sc2 == 3 && sf2 - sf1 == 6,
           "the staged coarse runs are not the fixture's two generated runs in index form");
@@ -208,10 +193,7 @@ internal static class MeshLod
         AlloyRenderer.AuthoredLodSelfCheck(check, three);
         Db.MeshArena.Release(three); Db.MeshArena.Release(one);
 
-        // CX-50: the shadow view's level curve. The oracle is arithmetic done by hand: at a 40 u cascade fit
-        // over a 2048 map a texel is 2*40/2048 = 0,0390625 u, so a bound of r spans 2r/0,0390625 px -- 614 px
-        // at 12 u (full detail above 500), 256 px at 5 u, 51 px at 1 u (lowest detail below 150). A cube
-        // face's texel is 2d/size, so the same 256 px falls to a 20 u bound 40 u from a 512 light.
+        // CX-50: the shadow view's level curve + NaN safety.
         float sPx1 = Lod.Px1.V, sPx2 = Lod.Px2.V, sBias = Lod.Bias.V;
         bool sMaster = Lod.G.Master is { V: true };
         if (Lod.G.Master != null) Lod.G.Master.V = true;
@@ -220,6 +202,8 @@ internal static class MeshLod
         check.Expect(ShadowLevel(12f, c1t, c2t) == 0 && ShadowLevel(5f, c1t, c2t) == 1 && ShadowLevel(1f, c1t, c2t) == 2,
           "a cascade's detail levels do not follow its texel size");
         check.Expect(ShadowLevel(1e30f, c1t, c2t) == 0, "a bound exempt from the cull does not bake full detail");
+        check.Expect(ShadowLevel(float.NaN, c1t, c2t) == 0 && Level(float.NaN, 10f, 1000f) == 0,
+          "NaN distance/radius falls back to base detail (LOD 0)");
         ShadowThresholds(2f / 512f, out float f1t, out float f2t);
         check.Expect(ShadowLevel(20f / 10f, f1t, f2t) == 0 && ShadowLevel(20f / 40f, f1t, f2t) == 1
                      && ShadowLevel(2f / 40f, f1t, f2t) == 2,

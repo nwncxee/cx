@@ -77,9 +77,11 @@ internal sealed class PassRegistry
     /// from the context-loss walk, which is exactly the class of bug this registry exists to end.</summary>
     internal bool Register(PassLifecycle pass, ExtenderLog? log = null)
     {
-        if (_isSealed)
+        if (!RustHost.P19TailsPassRegistryCanRegister(_isSealed, _pending.Count, 256))
         {
-            log?.Info($"PassRegistry: '{pass.Name}' registered after Seal -- refused");
+            log?.Info(_isSealed
+                ? $"PassRegistry: '{pass.Name}' registered after Seal -- refused"
+                : $"PassRegistry: '{pass.Name}' refused -- registry full ({_pending.Count})");
             return false;
         }
         _pending.Add(pass);
@@ -127,14 +129,17 @@ internal sealed class PassRegistry
     /// building here is deliberate and never on a frame.</summary>
     internal string Stats(int frames)
     {
-        string outp = "";
+        System.Text.StringBuilder? sb = null;
+        string first = "";
         for (int i = 0; i < _sealed.Length; i++)
         {
             string? s = _sealed[i].Stats?.Invoke(frames);
             if (string.IsNullOrEmpty(s)) continue;
-            outp = outp.Length == 0 ? s : outp + ", " + s;
+            if (sb != null) { sb.Append(", ").Append(s); }
+            else if (first.Length == 0) { first = s; }
+            else { sb = new System.Text.StringBuilder(first).Append(", ").Append(s); }
         }
-        return outp;
+        return sb != null ? sb.ToString() : first;
     }
 
     /// <summary>The pass registered under <paramref name="name"/>, or null.</summary>

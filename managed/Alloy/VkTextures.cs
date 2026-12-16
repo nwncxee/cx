@@ -9,68 +9,32 @@ using CX.Rhi;
 namespace CX.Alloy;
 
 /// <summary>
-/// Every owned texture on the device: the bytes each of <see cref="OwnedTextures"/>' upload sites decodes go up
-/// as a Vulkan image with the same levels and sampler, and the image takes a bindless index. Keyed by the owned
-/// name the batch tables carry, whether an engine texture's name or one <see cref="NewName"/> hands out for an
-/// image no engine texture stands behind.
+/// Every owned texture on the device: thin Vulkan API glue over the Rust-owned CPU residency,
+/// reference-count, parked-entry, generation-clock, and cell-packer tables
+/// (<c>cx_host::services::alloy::owned_textures</c>).
 /// </summary>
 internal static class VkTextures
 {
-    /// <summary>One owned name's mirror: its image and index while it is on the device, and while it waits for room
-    /// (evicted, or refused for want of room) the texels that bring it back.</summary>
-    private sealed class Entry
-    {
-        public uint Gl;
-        public ImageId Image;
-        public BindlessHandle Handle;
-        public SamplerDesc Sampler;
-        public SamplerId SamplerId;
-        public long Bytes;
-        public Format F;
-        public int W, H, Mips;
-        public bool Grey, GenMips;
-        public string Label = "";
-        /// <summary>The device frame a draw last asked for it; never drawn reads as the oldest.</summary>
-        public long Drawn = long.MinValue;
-        /// <summary>Each level's texels while it waits for room; null on the device.</summary>
-        public byte[]?[]? Texels;
-        public long RetryAt;
-        /// <summary>A draw asked for it while it waited: the frame's end brings it back.</summary>
-        public bool Wanted;
-    }
-
-    /// <summary>The next Vulkan-only name; outlives a device, so a name is never handed out twice in a session.</summary>
-    private sealed class NameState { public int Next = (int)FirstName - 1; }
-
-    private static readonly NameState _names = new();
-
     /// <summary>The first Vulkan-only name: far past any name GL hands out, so the two ranges never meet.</summary>
     internal const uint FirstName = 0x40000000;   // not-an-offset: a texture-name range
 
-    /// <summary>One device's mirror, replaced whole with the device (context loss drops both).</summary>
+    /// <summary>One device's Vulkan API glue, replaced whole with the device (context loss drops both).</summary>
     private sealed class VkTexState : VkBackend.IResidents
     {
         public VkBackend? Dev;
-        /// <summary>Names waiting for room, evicted or refused, in the order they began waiting.</summary>
-        public readonly List<Entry> Parked = new();
         /// <summary>Labels already named in cx.log as refused for room: a repeat refusal adds no line.</summary>
         public readonly HashSet<string> Named = new();
-        public long Evictions;
+        public readonly Dictionary<SamplerDesc, SamplerId> Samplers = new();
+        /// <summary>System-RAM texels held ONLY while an entry is parked waiting for room.</summary>
+        public readonly Dictionary<uint, byte[]?[]> ParkedTexels = new();
+        public readonly Dictionary<uint, string> ParkedLabels = new();
+        /// <summary>Reusable scratch buffers for zero-allocation eviction &amp; restore sweeps.</summary>
+        public RustVkEvictCandidatePod[] EvictBuf = new RustVkEvictCandidatePod[64];
+        public uint[] EvictGls = new uint[64];
+        public RustVkTexEntryMetaPod[] RestoreBuf = new RustVkTexEntryMetaPod[64];
+
         public bool Evict(long bytes) => EvictIdle(this, bytes);
         public void FrameEnd() => Restore(this);
-        public readonly Dictionary<uint, Entry> ByName = new();
-        public readonly Dictionary<SamplerDesc, SamplerId> Samplers = new();
-        /// <summary>Names sharing each image: a sampler change is a new GL name over the same texels.</summary>
-        public readonly Dictionary<uint, int> Refs = new();
-        public long Mirrored, Refused;
-        /// <summary>Bumped by every change to a name's mirror or a handle's name, and carried to a new device's state.</summary>
-        public long Gen;
-        /// <summary>Bumped only when an existing name's mirror changes (forget, evict, restore, clone, device attach,
-        /// or a non-streaming GL name); brand-new streaming <see cref="NewName"/> arrivals do not bump it.</summary>
-        public long MutateGen;
-        /// <summary>Bumped only when a world texture name (<c>gl &gt;= FirstName</c>) mutates (forget, evict, restore,
-        /// clone, or device attach); engine GUI textures (<c>gl &lt; FirstName</c>) never bump it.</summary>
-        public long WorldMutateGen;
     }
 
     private static VkTexState _s = new();
@@ -81,11 +45,82 @@ internal static class VkTextures
     /// <summary>Distinct refusals logged before they are only counted.</summary>
     private const int RefusalLines = 8;
 
-    /// <summary>Readback offsets between evicted levels: a whole BC block and Vulkan's four-byte copy rule both divide it.</summary>
-    private const int LevelAlign = 16;
+    private static Format FromVkFmt(byte code) => code switch
+    {
+        RustHost.P19TexVkFmtR8 => Format.R8,
+        RustHost.P19TexVkFmtRg8 => Format.Rg8,
+        RustHost.P19TexVkFmtRgba8 => Format.Rgba8,
+        RustHost.P19TexVkFmtBc1 => Format.Bc1,
+        RustHost.P19TexVkFmtBc1A => Format.Bc1A,
+        RustHost.P19TexVkFmtBc2 => Format.Bc2,
+        RustHost.P19TexVkFmtBc3 => Format.Bc3,
+        RustHost.P19TexVkFmtBc4 => Format.Bc4,
+        RustHost.P19TexVkFmtBc4S => Format.Bc4S,
+        RustHost.P19TexVkFmtBc5 => Format.Bc5,
+        RustHost.P19TexVkFmtBc5S => Format.Bc5S,
+        RustHost.P19TexVkFmtBc6U => Format.Bc6U,
+        RustHost.P19TexVkFmtBc6S => Format.Bc6S,
+        RustHost.P19TexVkFmtBc7 => Format.Bc7,
+        _ => Format.Unknown,
+    };
 
-    /// <summary>The device the mirror writes to, or null: not on Vulkan, Alloy not owning textures, or no device.
-    /// Made here when it does not exist yet, which an area load reaches before the first Vulkan frame.</summary>
+    private static byte ToVkFmt(Format f) => f switch
+    {
+        Format.R8 => RustHost.P19TexVkFmtR8,
+        Format.Rg8 => RustHost.P19TexVkFmtRg8,
+        Format.Rgba8 => RustHost.P19TexVkFmtRgba8,
+        Format.Bc1 => RustHost.P19TexVkFmtBc1,
+        Format.Bc1A => RustHost.P19TexVkFmtBc1A,
+        Format.Bc2 => RustHost.P19TexVkFmtBc2,
+        Format.Bc3 => RustHost.P19TexVkFmtBc3,
+        Format.Bc4 => RustHost.P19TexVkFmtBc4,
+        Format.Bc4S => RustHost.P19TexVkFmtBc4S,
+        Format.Bc5 => RustHost.P19TexVkFmtBc5,
+        Format.Bc5S => RustHost.P19TexVkFmtBc5S,
+        Format.Bc6U => RustHost.P19TexVkFmtBc6U,
+        Format.Bc6S => RustHost.P19TexVkFmtBc6S,
+        Format.Bc7 => RustHost.P19TexVkFmtBc7,
+        _ => RustHost.P19TexVkFmtUnknown,
+    };
+
+    private static RustVkSamplerDescPod ToSamplerPod(in SamplerDesc s) => new()
+    {
+        Aniso = s.Aniso,
+        Min = s.Min == Filter.Linear ? (byte)1 : (byte)0,
+        Mag = s.Mag == Filter.Linear ? (byte)1 : (byte)0,
+        Mip = s.Mip == MipMode.Linear ? (byte)2 : s.Mip == MipMode.Nearest ? (byte)1 : (byte)0,
+        WrapS = s.Wrap == Wrap.Clamp ? (byte)1 : (byte)0,
+        WrapT = s.WrapT == Wrap.Clamp ? (byte)1 : (byte)0,
+    };
+
+    private static SamplerDesc FromSamplerPod(in RustVkSamplerDescPod p) => new(
+        p.Min != 0 ? Filter.Linear : Filter.Nearest,
+        p.Mag != 0 ? Filter.Linear : Filter.Nearest,
+        p.Mip == 2 ? MipMode.Linear : p.Mip == 1 ? MipMode.Nearest : MipMode.None,
+        p.WrapS != 0 ? Wrap.Clamp : Wrap.Repeat,
+        Aniso: p.Aniso,
+        WrapT: p.WrapT != 0 ? Wrap.Clamp : Wrap.Repeat);
+
+    private static RustVkTexEntryMetaPod MakeMeta(
+        uint gl, uint imageId, uint handle, uint samplerId, long bytes, long drawn, long retryAt,
+        Format f, int w, int h, int mips, bool grey, in SamplerDesc s)
+    {
+        RustVkSamplerDescPod sp = ToSamplerPod(in s);
+        return new RustVkTexEntryMetaPod
+        {
+            Bytes = bytes, Drawn = drawn, RetryAt = retryAt,
+            Gl = gl, ImageId = imageId, Handle = handle, SamplerId = samplerId,
+            W = w, H = h, Mips = mips, Aniso = sp.Aniso,
+            Fmt = ToVkFmt(f), Grey = grey ? (byte)1 : (byte)0, GenMips = 0, Wanted = 0,
+            Min = sp.Min, Mag = sp.Mag, Mip = sp.Mip, WrapS = sp.WrapS, WrapT = sp.WrapT,
+        };
+    }
+
+    private static ImageDesc DescOf(Format f, int w, int h, int mips, bool grey, string label)
+        => new(ImageKind.Tex2D, f, w, h, 1, mips, 1, 1,
+               ImageUse.Sampled | ImageUse.CopyDst | ImageUse.CopySrc | (grey ? ImageUse.Grey : ImageUse.None), label);
+
+    /// <summary>The device the mirror writes to, or null.</summary>
     internal static VkBackend? Device(ExtenderLog? log)
     {
         if (!Renderer.OnVulkan || log == null || !OwnedTextures.Armed || AlloyGate.Failed) return null;
@@ -94,7 +129,7 @@ internal static class VkTextures
         return vk;
     }
 
-    /// <summary>Why <see cref="Device"/> answers null: the first of its conditions that is false, in its order.</summary>
+    /// <summary>Why <see cref="Device"/> answers null.</summary>
     internal static string Absent(ExtenderLog? log)
         => !Renderer.OnVulkan ? "Alloy is not drawing on Vulkan"
          : log == null ? "the texture mirror has no log yet"
@@ -103,75 +138,68 @@ internal static class VkTextures
          : AlloyDevice.Vulkan(log) is null ? "the Vulkan device does not exist"
          : "the device came back since it was asked for";
 
-    /// <summary>A golden's device for the mirror, which it drops again with null: the session's gate never opens there.</summary>
+    /// <summary>A golden's device for the mirror, which it drops again with null.</summary>
     internal static void DeviceForCheck(VkBackend? vk) => Attach(vk);
 
-    /// <summary>A fresh mirror for <paramref name="vk"/>, which lends it room and gives it a turn at each frame's end.</summary>
     private static void Attach(VkBackend? vk)
     {
         if (_s.Dev?.Residents == _s) _s.Dev.Residents = null;
-        _s = new VkTexState { Dev = vk, Gen = _s.Gen + 1, MutateGen = _s.MutateGen + 1, WorldMutateGen = _s.WorldMutateGen + 1 };
+        RustHost.P19TexVkAttachDevice();
+        _s = new VkTexState { Dev = vk };
         if (vk != null) vk.Residents = _s;
     }
 
-    /// <summary>A new Vulkan image for owned name <paramref name="gl"/>, replacing whatever the name held; null id
-    /// (counted, logged) when the device refuses it. The caller uploads its levels next.</summary>
+    /// <summary>A new Vulkan image for owned name <paramref name="gl"/>, replacing whatever the name held.</summary>
     internal static ImageId Create(VkBackend vk, uint gl, Format f, int w, int h, int mips, bool grey, in SamplerDesc s, string label)
     {
+        if (w <= 0 || h <= 0 || mips <= 0) { Refuse($"{label}: invalid dimensions {w}x{h} mips={mips}"); return default; }
         Forget(gl);
         VkTexState t = _s;
-        var e = new Entry { Gl = gl, Sampler = s, F = f, W = w, H = h, Mips = mips, Grey = grey, Label = label };
-        e.Bytes = VkBackend.ImageBytes(DescOf(e));
-        if (!t.Samplers.TryGetValue(s, out e.SamplerId)) t.Samplers[s] = e.SamplerId = vk.CreateSampler(s);
-        ImageId img = vk.CreateImage(DescOf(e));
+        ImageDesc desc = DescOf(f, w, h, mips, grey, label);
+        long bytes = VkBackend.ImageBytes(desc);
+        if (!t.Samplers.TryGetValue(s, out SamplerId samplerId)) t.Samplers[s] = samplerId = vk.CreateSampler(s);
+        ImageId img = vk.CreateImage(desc);
         if (img.IsNull && vk.LastRefusalWasRoom)
         {
-            t.Refused++;
-            TexRegistry.RefusedForRoom(e.Bytes);
-            e.Texels = new byte[mips][];
-            e.RetryAt = vk.Frame + VkBackend.MoveBackPeriod;
-            t.ByName[gl] = e;
-            t.Parked.Add(e);
-            t.Gen++;
+            TexRegistry.RefusedForRoom(bytes);
+            t.ParkedTexels[gl] = new byte[mips][];
+            t.ParkedLabels[gl] = label;
+            RustVkTexEntryMetaPod meta = MakeMeta(gl, 0, 0, samplerId.Value, bytes, long.MinValue, vk.Frame + VkBackend.MoveBackPeriod, f, w, h, mips, grey, in s);
+            RustHost.P19TexVkPark(in meta, countRefusal: true);
             if (t.Named.Add(label))
-                vk.Log.Always($"VkTextures: {WaitsForRoomTag}: {label} needs {e.Bytes / (1024.0 * 1024.0):0.#} MiB of device memory and none is free "
+                vk.Log.Always($"VkTextures: {WaitsForRoomTag}: {label} needs {bytes / (1024.0 * 1024.0):0.#} MiB of device memory and none is free "
                                     + "-- it draws as the stand-in until there is room");
             return default;
         }
         if (img.IsNull) { Refuse($"{label}: the device refused a {f} {w}x{h} image"); return default; }
-        Seat(t, vk, e, img, mutated: gl < FirstName);
-        t.ByName[gl] = e;
-        t.Mirrored++;
+        BindlessHandle handle = vk.Bindless(img, samplerId);
+        RustVkTexEntryMetaPod seated = MakeMeta(gl, img.Value, (uint)handle.Value, samplerId.Value, bytes, long.MinValue, 0, f, w, h, mips, grey, in s);
+        RustHost.P19TexVkSeat(in seated, mutated: gl < FirstName, countMirrored: true);
         return img;
     }
 
-    /// <summary>Begin an asynchronous transfer-queue texture creation for fresh streaming name <paramref name="gl"/>:
-    /// creates the Vulkan image and resolves its sampler WITHOUT adding it to <c>ByName</c> or writing a bindless
-    /// descriptor yet (so <c>EvictIdle</c> and draws cannot reach it before the transfer finishes). If VRAM is full,
-    /// parks the entry in <c>ByName</c> and sets <paramref name="parked"/> true so the caller can upload to RAM.</summary>
+    /// <summary>Begin an asynchronous transfer-queue texture creation for fresh streaming name <paramref name="gl"/>.</summary>
     internal static ImageId BeginAsync(VkBackend vk, uint gl, Format f, int w, int h, int mips, bool grey,
                                        in SamplerDesc s, string label, out SamplerId samplerId, out long bytes, out bool parked)
     {
+        samplerId = default; bytes = 0; parked = false;
+        if (w <= 0 || h <= 0 || mips <= 0) { Refuse($"{label}: invalid dimensions {w}x{h} mips={mips}"); return default; }
         Forget(gl);
         VkTexState t = _s;
-        parked = false;
-        var e = new Entry { Gl = gl, Sampler = s, F = f, W = w, H = h, Mips = mips, Grey = grey, Label = label };
-        bytes = e.Bytes = VkBackend.ImageBytes(DescOf(e));
+        ImageDesc desc = DescOf(f, w, h, mips, grey, label);
+        bytes = VkBackend.ImageBytes(desc);
         if (!t.Samplers.TryGetValue(s, out samplerId)) t.Samplers[s] = samplerId = vk.CreateSampler(s);
-        e.SamplerId = samplerId;
-        ImageId img = vk.CreateImage(DescOf(e));
+        ImageId img = vk.CreateImage(desc);
         if (img.IsNull && vk.LastRefusalWasRoom)
         {
-            t.Refused++;
-            TexRegistry.RefusedForRoom(e.Bytes);
-            e.Texels = new byte[mips][];
-            e.RetryAt = vk.Frame + VkBackend.MoveBackPeriod;
-            t.ByName[gl] = e;
-            t.Parked.Add(e);
-            t.Gen++;
+            TexRegistry.RefusedForRoom(bytes);
+            t.ParkedTexels[gl] = new byte[mips][];
+            t.ParkedLabels[gl] = label;
+            RustVkTexEntryMetaPod meta = MakeMeta(gl, 0, 0, samplerId.Value, bytes, long.MinValue, vk.Frame + VkBackend.MoveBackPeriod, f, w, h, mips, grey, in s);
+            RustHost.P19TexVkPark(in meta, countRefusal: true);
             parked = true;
             if (t.Named.Add(label))
-                vk.Log.Always($"VkTextures: {WaitsForRoomTag}: {label} needs {e.Bytes / (1024.0 * 1024.0):0.#} MiB of device memory and none is free "
+                vk.Log.Always($"VkTextures: {WaitsForRoomTag}: {label} needs {bytes / (1024.0 * 1024.0):0.#} MiB of device memory and none is free "
                                     + "-- it draws as the stand-in until there is room");
             return default;
         }
@@ -179,97 +207,77 @@ internal static class VkTextures
         return img;
     }
 
-    /// <summary>Seat a previously <see cref="BeginAsync"/>'d image into the mirror and mint its bindless index once
-    /// its transfer-queue submit has completed.</summary>
+    /// <summary>Seat a previously <see cref="BeginAsync"/>'d image into the mirror and mint its bindless index.</summary>
     internal static bool CompleteAsync(VkBackend vk, uint gl, ImageId img, SamplerId samplerId, Format f, int w, int h,
                                        int mips, bool grey, in SamplerDesc s, string label, long bytes)
     {
-        VkTexState t = _s;
-        if (t.Dev != vk) return false;
+        if (_s.Dev != vk) return false;
         Forget(gl);
-        var e = new Entry
-        {
-            Gl = gl, Sampler = s, SamplerId = samplerId, F = f, W = w, H = h, Mips = mips, Grey = grey,
-            Label = label, Bytes = bytes,
-        };
-        Seat(t, vk, e, img, mutated: gl < FirstName);
-        t.ByName[gl] = e;
-        t.Mirrored++;
+        BindlessHandle handle = vk.Bindless(img, samplerId);
+        RustVkTexEntryMetaPod seated = MakeMeta(gl, img.Value, (uint)handle.Value, samplerId.Value, bytes, long.MinValue, 0, f, w, h, mips, grey, in s);
+        RustHost.P19TexVkSeat(in seated, mutated: gl < FirstName, countMirrored: true);
         return true;
     }
 
-    private static ImageDesc DescOf(Entry e)
-        => new(ImageKind.Tex2D, e.F, e.W, e.H, 1, e.Mips, 1, 1,
-               ImageUse.Sampled | ImageUse.CopyDst | ImageUse.CopySrc | (e.Grey ? ImageUse.Grey : ImageUse.None), e.Label);
-
-    /// <summary><paramref name="e"/> on the device as <paramref name="img"/>, with an index of its own.</summary>
-    private static void Seat(VkTexState t, VkBackend vk, Entry e, ImageId img, bool mutated)
-    {
-        e.Image = img;
-        e.Handle = vk.Bindless(img, e.SamplerId);
-        t.Refs[img.Value] = 1;
-        t.Gen++;
-        if (mutated)
-        {
-            t.MutateGen++;
-            if (e.Gl >= FirstName) t.WorldMutateGen++;
-        }
-    }
-
-    /// <summary>Level <paramref name="level"/> of <paramref name="gl"/>'s texels: onto its image, or kept for when it
-    /// has room. False (logged) when the device refuses the upload or the name has no mirror.</summary>
+    /// <summary>Level <paramref name="level"/> of <paramref name="gl"/>'s texels: onto its image, or kept for when it has room.</summary>
     internal static bool Upload(VkBackend vk, uint gl, int level, ReadOnlySpan<byte> bytes)
     {
-        if (!_s.ByName.TryGetValue(gl, out Entry? e) || (uint)level >= (uint)e.Mips) return false;
-        if (!e.Image.IsNull) return vk.Upload(e.Image, level, 0, bytes);
-        e.Texels![level] = bytes.ToArray();
-        return true;
+        if (!RustHost.P19TexVkGetMeta(gl, out RustVkTexEntryMetaPod m) || (uint)level >= (uint)m.Mips) return false;
+        if (m.ImageId != 0) return vk.Upload(new ImageId(m.ImageId), level, 0, bytes);
+        if (_s.ParkedTexels.TryGetValue(gl, out byte[]?[]? texels) && (uint)level < (uint)texels.Length)
+        {
+            texels[level] = bytes.ToArray();
+            return true;
+        }
+        return false;
     }
 
     /// <summary>Fill <paramref name="gl"/>'s levels below the first from it, now or once it has room.</summary>
     internal static void GenerateMips(VkBackend vk, uint gl)
     {
-        if (!_s.ByName.TryGetValue(gl, out Entry? e) || e.Mips < 2) return;
-        if (!e.Image.IsNull) vk.GenerateMips(e.Image);
-        else e.GenMips = true;
+        if (!RustHost.P19TexVkSetGenMipsParked(gl, out uint imageId)) return;
+        if (imageId != 0) vk.GenerateMips(new ImageId(imageId));
     }
 
-    /// <summary>Free about <paramref name="bytes"/> of idle mirrors, least recently drawn first: each one's levels are
-    /// read back to system RAM, and it waits there until a draw asks for it. A name a live record or emitter holds is never idle.
-    /// False, every image kept, when nothing was idle or the readback did not land.</summary>
+    /// <summary>Free about <paramref name="bytes"/> of idle mirrors, least recently drawn first. Victim selection
+    /// runs in a single O(N + M log M) pass inside Rust with zero managed closure allocations.</summary>
     private static bool EvictIdle(VkTexState t, long bytes)
     {
         VkBackend? vk = t.Dev;
         if (vk == null) return false;
         AlloyRenderer.HoldRecordTextures();
         EmitterSim.HoldTextures();
-        long idleBefore = vk.Frame - 1, freed = 0, at = 0;
-        var batch = new List<(Entry E, long At)>();
-        while (freed < bytes)
+        long idleBefore = vk.Frame - 1;
+        int n = RustHost.P19TexVkSelectEvict(bytes, idleBefore);
+        if (n <= 0) return false;
+        if (t.EvictBuf.Length < n) t.EvictBuf = new RustVkEvictCandidatePod[n];
+        if (t.EvictGls.Length < n) t.EvictGls = new uint[n];
+        int got = RustHost.P19TexVkCopyEvictCandidates(t.EvictBuf.AsSpan(0, n));
+        if (got <= 0) return false;
+
+        long at = 0;
+        for (int i = 0; i < got; i++)
         {
-            Entry? pick = null;
-            foreach (Entry e in t.ByName.Values)
-                if (!e.Image.IsNull && e.Drawn < idleBefore && t.Refs.GetValueOrDefault(e.Image.Value) == 1   // ponytail: a cloned image never evicts; count its names to lift it
-                    && !batch.Exists(b => b.E == e) && (pick == null || e.Drawn < pick.Drawn))
-                    pick = e;
-            if (pick == null) break;
-            batch.Add((pick, at));
-            ImageDesc d = DescOf(pick);
-            for (int l = 0; l < pick.Mips; l++) at += Aligned(VkBackend.LevelBytes(d, l));
-            freed += pick.Bytes;
+            ref RustVkEvictCandidatePod c = ref t.EvictBuf[i];
+            c.ReadbackOff = at;
+            ImageDesc d = DescOf(FromVkFmt(c.Fmt), c.W, c.H, c.Mips, c.Grey != 0, $"owned {c.Gl}");
+            for (int l = 0; l < c.Mips; l++) at += Aligned(VkBackend.LevelBytes(d, l));
         }
-        if (batch.Count == 0) return false;
+        if (at <= 0) return false;
+
         BufferId rb = vk.CreateBuffer(new BufferDesc(at, BufferUse.CopyDst, MemoryKind.Readback, "evicted textures"));
         if (rb.IsNull) return false;
         var cl = new CommandList("evict textures", 1 << 12, vk.Log);
-        foreach ((Entry e, long off) in batch)
+        for (int i = 0; i < got; i++)
         {
-            ImageDesc d = DescOf(e);
-            for (int l = 0, o = 0; l < e.Mips; l++)
+            ref readonly RustVkEvictCandidatePod c = ref t.EvictBuf[i];
+            ImageDesc d = DescOf(FromVkFmt(c.Fmt), c.W, c.H, c.Mips, c.Grey != 0, $"owned {c.Gl}");
+            long o = 0;
+            for (int l = 0; l < c.Mips; l++)
             {
-                int w = Math.Max(1, e.W >> l), h = Math.Max(1, e.H >> l);
-                cl.CopyImageToBuffer(new CopyToBufferCmd(e.Image, new ImageRegion(l, 0, 0, 0), w, h, rb, off + o));
-                o += (int)Aligned(VkBackend.LevelBytes(d, l));
+                int w = Math.Max(1, c.W >> l), h = Math.Max(1, c.H >> l);
+                cl.CopyImageToBuffer(new CopyToBufferCmd(new ImageId(c.ImageId), new ImageRegion(l, 0, 0, 0), w, h, rb, c.ReadbackOff + o));
+                o += Aligned(VkBackend.LevelBytes(d, l));
             }
         }
         if (!vk.Submit(cl) || !vk.WaitSubmitted())
@@ -277,69 +285,68 @@ internal static class VkTextures
             vk.Destroy(rb);
             return false;
         }
-        bool anyWorld = false;
-        foreach ((Entry e, long off) in batch)
+        for (int i = 0; i < got; i++)
         {
-            if (e.Gl >= FirstName) anyWorld = true;
-            var texels = new byte[e.Mips][];
-            ImageDesc d = DescOf(e);
-            for (int l = 0, o = 0; l < e.Mips; l++)
+            ref readonly RustVkEvictCandidatePod c = ref t.EvictBuf[i];
+            t.EvictGls[i] = c.Gl;
+            var texels = new byte[c.Mips][];
+            ImageDesc d = DescOf(FromVkFmt(c.Fmt), c.W, c.H, c.Mips, c.Grey != 0, $"owned {c.Gl}");
+            long o = 0;
+            for (int l = 0; l < c.Mips; l++)
             {
-                texels[l] = new byte[VkBackend.LevelBytes(d, l)];
-                vk.ReadMapped(rb, off + o, texels[l]);
-                o += (int)Aligned(texels[l]!.Length);
+                long lvlBytes = VkBackend.LevelBytes(d, l);
+                texels[l] = new byte[lvlBytes];
+                vk.ReadMapped(rb, c.ReadbackOff + o, texels[l]);
+                o += Aligned(lvlBytes);
             }
-            t.Refs.Remove(e.Image.Value);
-            vk.DestroyNow(e.Image, e.Handle);
-            e.Image = default;
-            e.Handle = default;
-            e.Texels = texels;
-            e.GenMips = false;
-            e.RetryAt = vk.Frame;
-            t.Parked.Add(e);
-            t.Evictions++;
+            vk.DestroyNow(new ImageId(c.ImageId), new BindlessHandle(c.Handle));
+            t.ParkedTexels[c.Gl] = texels;
+            t.ParkedLabels[c.Gl] = $"owned {c.Gl}";
         }
         vk.Destroy(rb);
-        t.Gen++;
-        t.MutateGen++;
-        if (anyWorld) t.WorldMutateGen++;
+        RustHost.P19TexVkCommitEvict(t.EvictGls.AsSpan(0, got), vk.Frame);
         return true;
     }
 
-    private static long Aligned(long n) => (n + LevelAlign - 1) / LevelAlign * LevelAlign;
+    private static long Aligned(long n) => RustHost.P19TexVkAlignLevel(n);
 
-    /// <summary>The frame's end: each waiting name a draw asked for, whose retry is due, goes back on the device with
-    /// its texels; one whose image or upload is refused again waits a period. Returns at once when nothing waits.</summary>
+    /// <summary>The frame's end: each waiting name a draw asked for, whose retry is due, goes back on the device.</summary>
     private static void Restore(VkTexState t)
     {
-        if (t.Parked.Count == 0 || t.Dev is not VkBackend vk) return;
+        int parkedN = RustHost.P19TexVkParkedLen();
+        if (parkedN == 0 || t.Dev is not VkBackend vk) return;
+        if (t.RestoreBuf.Length < parkedN) t.RestoreBuf = new RustVkTexEntryMetaPod[parkedN];
         long frame = vk.Frame;
+        int dueN = RustHost.P19TexVkCopyDueRestores(frame, t.RestoreBuf.AsSpan(0, parkedN));
+        if (dueN == 0) return;
+
         bool seated = false;
-        for (int i = t.Parked.Count - 1; i >= 0; i--)
+        for (int i = 0; i < dueN; i++)
         {
-            if (i >= t.Parked.Count) continue;
-            Entry e = t.Parked[i];
-            if (!e.Wanted || frame < e.RetryAt) continue;
-            ImageId img = vk.CreateImage(DescOf(e));
-            if (img.IsNull || !UploadAll(vk, img, e.Texels!))
+            ref readonly RustVkTexEntryMetaPod m = ref t.RestoreBuf[i];
+            if (!t.ParkedTexels.TryGetValue(m.Gl, out byte[]?[]? texels) || texels == null)
             {
-                if (!img.IsNull) vk.Destroy(img);
-                e.RetryAt = frame + VkBackend.MoveBackPeriod;
+                RustHost.P19TexVkDeferRestore(m.Gl, frame + VkBackend.MoveBackPeriod);
                 continue;
             }
-            t.Parked.Remove(e);
-            Seat(t, vk, e, img, mutated: true);
-            if (e.GenMips) vk.GenerateMips(img);
-            e.Texels = null;
-            e.Wanted = false;
-            e.Drawn = frame;
+            string label = t.ParkedLabels.TryGetValue(m.Gl, out string? lbl) ? lbl : $"owned {m.Gl}";
+            ImageId img = vk.CreateImage(DescOf(FromVkFmt(m.Fmt), m.W, m.H, m.Mips, m.Grey != 0, label));
+            if (img.IsNull || !UploadAll(vk, img, texels))
+            {
+                if (!img.IsNull) vk.Destroy(img);
+                RustHost.P19TexVkDeferRestore(m.Gl, frame + VkBackend.MoveBackPeriod);
+                continue;
+            }
+            BindlessHandle handle = vk.Bindless(img, new SamplerId(m.SamplerId));
+            RustHost.P19TexVkCommitRestore(m.Gl, img.Value, (uint)handle.Value, frame);
+            if (m.GenMips != 0) vk.GenerateMips(img);
+            t.ParkedTexels.Remove(m.Gl);
+            t.ParkedLabels.Remove(m.Gl);
             seated = true;
         }
-        // a record staged while its texture waited holds the stand-in's index until it is staged again
         if (seated) AlloyRenderer.InvalidateRecords(RecordWhole.Handles);
     }
 
-    /// <summary>Every kept level onto <paramref name="img"/>; false when the device refuses one.</summary>
     private static bool UploadAll(VkBackend vk, ImageId img, byte[]?[] texels)
     {
         for (int l = 0; l < texels.Length; l++)
@@ -347,245 +354,222 @@ internal static class VkTextures
         return true;
     }
 
-    /// <summary><paramref name="gl"/> is a copy of <paramref name="src"/>'s texels under sampler <paramref name="s"/>:
-    /// the same image, its own index. Returns false when the source has no mirror or is parked waiting for room
-    /// (marking it wanted in the parked case).</summary>
+    /// <summary><paramref name="gl"/> is a copy of <paramref name="src"/>'s texels under sampler <paramref name="s"/>.</summary>
     internal static bool Clone(uint src, uint gl, in SamplerDesc s)
     {
         VkTexState t = _s;
-        if (t.Dev == null || !t.ByName.TryGetValue(src, out Entry? e)) return false;
-        if (e.Image.IsNull) { e.Wanted = true; return false; }
-        Forget(gl);
+        if (t.Dev == null || !RustHost.P19TexVkGetMeta(src, out RustVkTexEntryMetaPod srcMeta)) return false;
+        if (srcMeta.ImageId == 0)
+        {
+            RustHost.P19TexVkMarkDrawn(src, hasDev: false, frame: 0, out _, out _);
+            return false;
+        }
         if (!t.Samplers.TryGetValue(s, out SamplerId sid)) t.Samplers[s] = sid = t.Dev.CreateSampler(s);
-        t.ByName[gl] = new Entry { Gl = gl, Image = e.Image, Handle = t.Dev.Bindless(e.Image, sid), Sampler = s, SamplerId = sid, Bytes = e.Bytes,
-                                   F = e.F, W = e.W, H = e.H, Mips = e.Mips, Grey = e.Grey, Label = e.Label };
-        t.Gen++;
-        t.MutateGen++;
-        if (gl >= FirstName) t.WorldMutateGen++;
-        t.Refs[e.Image.Value] = t.Refs.GetValueOrDefault(e.Image.Value) + 1;
+        BindlessHandle handle = t.Dev.Bindless(new ImageId(srcMeta.ImageId), sid);
+        RustVkSamplerDescPod sp = ToSamplerPod(in s);
+        if (!RustHost.P19TexVkCloneEntry(src, gl, (uint)handle.Value, sid.Value, in sp, out uint oldHandle, out uint oldImg))
+        {
+            t.Dev.Unbind(handle);
+            return false;
+        }
+        t.ParkedTexels.Remove(gl);
+        t.ParkedLabels.Remove(gl);
+        if (oldHandle != 0) t.Dev.Unbind(new BindlessHandle(oldHandle));
+        if (oldImg != 0) t.Dev.Destroy(new ImageId(oldImg));
         return true;
     }
 
     /// <summary>Output bytes per texel and Vulkan format for <see cref="Pack"/> / <see cref="PackInto"/>.</summary>
     internal static int PackStride(int channels, bool nibbles, out Format f)
     {
-        int outPx = channels switch { 1 => 1, 2 when !nibbles => 2, _ => 4 };
-        f = outPx switch { 1 => Format.R8, 2 => Format.Rg8, _ => Format.Rgba8 };
+        int outPx = RustHost.P19TexVkPackStride(channels, nibbles, out byte vkFmt);
+        f = FromVkFmt(vkFmt);
         return outPx;
     }
 
-    /// <summary>One cell of an uncompressed sheet, tightly packed for Vulkan into caller-provided <paramref name="dst"/>:
-    /// four channels as RGBA8, three widened with an opaque alpha, one as R8 (sampled grey), two as RG8; a
-    /// four-bit-per-channel texel (<paramref name="nibbles"/>) widened to RGBA8. Allocates nothing.</summary>
+    /// <summary>One cell of an uncompressed sheet, tightly packed into caller-provided <paramref name="dst"/>.
+    /// Allocates nothing; bounds-verified by Rust.</summary>
     internal static void PackInto(ReadOnlySpan<byte> src, int rowPixels, int x0, int y0, int w, int h, int channels, bool nibbles, Span<byte> dst, out Format f)
     {
-        int outPx = PackStride(channels, nibbles, out f);
-        for (int y = 0; y < h; y++)
-        {
-            int at = ((y0 + y) * rowPixels + x0) * channels, o = y * w * outPx;
-            for (int x = 0; x < w; x++, o += outPx, at += channels)
-                switch (channels)
-                {
-                    case 1: dst[o] = src[at]; break;
-                    case 2 when !nibbles: dst[o] = src[at]; dst[o + 1] = src[at + 1]; break;
-                    case 3: dst[o] = src[at]; dst[o + 1] = src[at + 1]; dst[o + 2] = src[at + 2]; dst[o + 3] = 255; break;
-                    case 4: dst[o] = src[at]; dst[o + 1] = src[at + 1]; dst[o + 2] = src[at + 2]; dst[o + 3] = src[at + 3]; break;
-                    default:
-                        // 4_4_4_4: one native-endian ushort, R in the high nibble down to A in the low
-                        int v = src[at] | src[at + 1] << 8;
-                        dst[o] = (byte)((v >> 12) * 17); dst[o + 1] = (byte)(((v >> 8) & 15) * 17);
-                        dst[o + 2] = (byte)(((v >> 4) & 15) * 17); dst[o + 3] = (byte)((v & 15) * 17);
-                        break;
-                }
-        }
+        byte vkFmt = RustHost.P19TexVkPackCell(src, rowPixels, x0, y0, w, h, channels, nibbles, dst);
+        if (vkFmt == RustHost.P19TexVkFmtUnknown)
+            PackStride(channels, nibbles, out f);
+        else
+            f = FromVkFmt(vkFmt);
     }
 
-    /// <summary>One cell of an uncompressed sheet, tightly packed for Vulkan: four channels as RGBA8, three widened
-    /// with an opaque alpha, one as R8 (sampled grey), two as RG8; a four-bit-per-channel texel (<paramref name="nibbles"/>)
-    /// widened to RGBA8. A null sheet packs zeros, as GL's zeroed storage holds.</summary>
+    /// <summary>One cell of an uncompressed sheet, tightly packed for Vulkan; null sheet packs zeros.</summary>
     internal static unsafe byte[] Pack(byte* sheet, int rowPixels, int x0, int y0, int w, int h, int channels, bool nibbles, out Format f)
     {
-        int outPx = PackStride(channels, nibbles, out f);
-        byte[] px = new byte[w * h * outPx];
+        RustPackCheckOut chk = RustHost.P19TexVkValidatePack(
+            rowPixels, x0, y0, w, h, channels, nibbles, hasSrc: false, srcLen: 0, dstLen: int.MaxValue);
+        f = FromVkFmt(chk.VkFmt);
+        if (chk.Ok == 0) return Array.Empty<byte>();
+        byte[] px = new byte[chk.DstBytes];
         if (sheet == null) return px;
-        var src = new ReadOnlySpan<byte>(sheet, checked(rowPixels * (y0 + h) * channels));
+        var src = new ReadOnlySpan<byte>(sheet, chk.SrcMinBytes);
         PackInto(src, rowPixels, x0, y0, w, h, channels, nibbles, px, out f);
         return px;
     }
 
-    /// <summary>A name for a texture that lives on Vulkan only: no GL object is made for it, and GL calls on it are no-ops.</summary>
-    internal static uint NewName() => (uint)System.Threading.Interlocked.Increment(ref _names.Next);
+    /// <summary>A name for a texture that lives on Vulkan only.</summary>
+    internal static uint NewName() => RustHost.P19TexVkAllocName();
 
     /// <summary>Does <paramref name="gl"/> hold an image?</summary>
-    internal static bool Has(uint gl) => _s.ByName.ContainsKey(gl);
+    internal static bool Has(uint gl) => RustHost.P19TexVkHas(gl);
 
     /// <summary>Owned name <paramref name="gl"/>'s image is on the device now, not waiting for room.</summary>
-    internal static bool Resident(uint gl) => _s.ByName.TryGetValue(gl, out Entry? e) && !e.Image.IsNull;
+    internal static bool Resident(uint gl) => RustHost.P19TexVkResident(gl);
 
     /// <summary>The bytes <paramref name="gl"/>'s image holds over every level; 0 when it has none.</summary>
-    internal static long Bytes(uint gl) => _s.ByName.TryGetValue(gl, out Entry? e) ? e.Bytes : 0;
+    internal static long Bytes(uint gl) => RustHost.P19TexVkBytes(gl);
 
-    /// <summary>The sampler <paramref name="gl"/>'s mirror was made with, for a replacement that keeps it.</summary>
-    internal static SamplerDesc? SamplerOf(uint gl) => _s.ByName.TryGetValue(gl, out Entry? e) ? e.Sampler : null;
-
-    /// <summary><paramref name="gl"/>'s mirror, marked drawn this frame and, while it waits for room, wanted back.</summary>
-    private static Entry? Drawn(int gl)
+    /// <summary>The sampler <paramref name="gl"/>'s mirror was made with.</summary>
+    internal static SamplerDesc? SamplerOf(uint gl)
     {
-        VkTexState t = _s;
-        if (!t.ByName.TryGetValue((uint)gl, out Entry? e)) return null;
-        e.Drawn = t.Dev!.Frame;
-        if (e.Image.IsNull) e.Wanted = true;
-        return e;
+        if (!RustHost.P19TexVkGetMeta(gl, out RustVkTexEntryMetaPod m)) return null;
+        return FromSamplerPod(new RustVkSamplerDescPod
+        {
+            Aniso = m.Aniso, Min = m.Min, Mag = m.Mag, Mip = m.Mip, WrapS = m.WrapS, WrapT = m.WrapT,
+        });
     }
 
-    /// <summary>A live record holds owned name <paramref name="gl"/>: marked drawn this frame, though the record resolved
-    /// its index when it was last staged.</summary>
+    /// <summary>A live record holds owned name <paramref name="gl"/>: marked drawn this frame.</summary>
     internal static void Held(uint gl)
     {
-        VkTexState t = _s;
-        if (t.Dev is VkBackend vk && t.ByName.TryGetValue(gl, out Entry? e)) e.Drawn = vk.Frame;
+        if (_s.Dev is VkBackend vk) RustHost.P19TexVkMarkHeld(gl, vk.Frame);
     }
 
-    /// <summary>The bindless index of <paramref name="gl"/>'s mirror; 0 when it has none or it waits for room.</summary>
-    internal static uint Index(int gl) => Drawn(gl) is Entry e ? (uint)e.Handle.Value : 0;
+    /// <summary>The bindless index of <paramref name="gl"/>'s mirror; 0 when it has none or waits for room.</summary>
+    internal static uint Index(int gl)
+    {
+        VkBackend? dev = _s.Dev;
+        return RustHost.P19TexVkMarkDrawn((uint)gl, dev != null, dev?.Frame ?? 0, out _, out uint handle) ? handle : 0;
+    }
 
-    /// <summary>The mirror's image, for a bound (not bindless) read; null id when it has none or it waits for room.</summary>
-    internal static ImageId Image(int gl) => Drawn(gl) is Entry e ? e.Image : default;
+    /// <summary>The mirror's image, for a bound (not bindless) read; null id when it has none or waits for room.</summary>
+    internal static ImageId Image(int gl)
+    {
+        VkBackend? dev = _s.Dev;
+        return RustHost.P19TexVkMarkDrawn((uint)gl, dev != null, dev?.Frame ?? 0, out uint imageId, out _) ? new ImageId(imageId) : default;
+    }
 
-    /// <summary>The mirror's currently seated image without marking it drawn or requesting restore when parked;
-    /// null id when it has none or waits for room. For in-place writers (flipbooks, ripples) that must not pin or
-    /// resurrect evicted VRAM entries.</summary>
-    internal static ImageId ResidentImage(uint gl) => _s.ByName.TryGetValue(gl, out Entry? e) ? e.Image : default;
+    /// <summary>The mirror's currently seated image without marking it drawn or requesting restore when parked.</summary>
+    internal static ImageId ResidentImage(uint gl) => new(RustHost.P19TexVkResidentImage(gl));
 
-    /// <summary>Off-device self-check: register a parked (evicted) mirror entry for <paramref name="gl"/> with <c>Wanted == false</c>.</summary>
-    internal static void ParkForCheck(uint gl) => _s.ByName[gl] = new Entry { Label = "selfcheck_parked" };
+    /// <summary>Off-device self-check: register a parked mirror entry with <c>Wanted == false</c>.</summary>
+    internal static void ParkForCheck(uint gl) => RustHost.P19TexVkParkSynthetic(gl);
 
     /// <summary>Off-device self-check: whether <paramref name="gl"/>'s mirror entry has been marked wanted for restore.</summary>
-    internal static bool IsWantedForCheck(uint gl) => _s.ByName.TryGetValue(gl, out Entry? e) && e.Wanted;
+    internal static bool IsWantedForCheck(uint gl) => RustHost.P19TexVkIsWanted(gl);
 
     /// <summary>Off-device self-check: remove a synthetic entry added by <see cref="ParkForCheck"/>.</summary>
-    internal static void UnparkForCheck(uint gl) => _s.ByName.Remove(gl);
+    internal static void UnparkForCheck(uint gl) => RustHost.P19TexVkUnparkSynthetic(gl);
 
     /// <summary>The sampler a bound read of <paramref name="gl"/>'s mirror goes through; null id when it has none.</summary>
-    internal static SamplerId SamplerId(int gl) => _s.ByName.TryGetValue((uint)gl, out Entry? e) && !e.Image.IsNull ? e.SamplerId : default;
+    internal static SamplerId SamplerId(int gl) => new(RustHost.P19TexVkSamplerIdOf((uint)gl));
 
-    /// <summary>The bit that marks a record-table handle as Vulkan's: the owned name in the low half, no GL handle behind it.</summary>
-    private const ulong VkHandle = 1UL << 63;
-
-    /// <summary>The handle the record tables carry for owned name <paramref name="gl"/> on Vulkan; nothing is minted.</summary>
-    internal static ulong HandleOf(uint gl) => gl == 0 ? 0 : VkHandle | gl;
+    /// <summary>The handle the record tables carry for owned name <paramref name="gl"/> on Vulkan.</summary>
+    internal static ulong HandleOf(uint gl) => RustHost.P19TexVkHandleOf(gl);
 
     /// <summary>The mirror's generation: unchanged means every handle resolves to the index it did.</summary>
-    internal static long Generation => _s.Gen;
+    internal static long Generation => RustHost.P19TexVkStatsSnap().Gen;
 
-    /// <summary>Mutation generation: unchanged means no existing mirrored handle was forgotten, evicted, restored,
-    /// cloned, or replaced (new streaming <see cref="NewName"/> arrivals do not bump it).</summary>
-    internal static long MutateGen => _s.MutateGen;
+    /// <summary>Mutation generation: unchanged means no existing mirrored handle changed.</summary>
+    internal static long MutateGen => RustHost.P19TexVkStatsSnap().MutateGen;
 
-    /// <summary>World-only mutation generation: unchanged means no world texture name (<c>&gt;= FirstName</c>) was
-    /// forgotten, evicted, restored, cloned, or attached to a new device; engine GUI textures do not bump it.</summary>
-    internal static long WorldMutateGen => _s.WorldMutateGen;
+    /// <summary>World-only mutation generation: unchanged means no world texture name mutated.</summary>
+    internal static long WorldMutateGen => RustHost.P19TexVkStatsSnap().WorldMutateGen;
 
-    /// <summary>The bindless index of the mirror behind <see cref="HandleOf"/>'s <paramref name="handle"/>; 0 when it has none.</summary>
-    internal static uint IndexOfHandle(ulong handle) => (handle & VkHandle) != 0 ? Index((int)(uint)handle) : 0;
+    /// <summary>The bindless index of the mirror behind <see cref="HandleOf"/>'s <paramref name="handle"/>; 0 when none.</summary>
+    internal static uint IndexOfHandle(ulong handle)
+    {
+        uint gl = RustHost.P19TexVkGlOfHandle(handle);
+        return gl != 0 ? Index((int)gl) : 0;
+    }
 
     /// <summary>The GL name died: its mirror and its index go after the frames in flight.</summary>
     internal static void Forget(uint gl)
     {
         VkTexState s = _s;
-        if (s.Dev == null || !s.ByName.Remove(gl, out Entry? e)) return;
-        s.Gen++;
-        s.MutateGen++;
-        if (gl >= FirstName) s.WorldMutateGen++;
-        if (e.Image.IsNull) { s.Parked.Remove(e); return; }
-        s.Dev.Unbind(e.Handle);
-        int refs = s.Refs.GetValueOrDefault(e.Image.Value) - 1;
-        if (refs > 0) { s.Refs[e.Image.Value] = refs; return; }
-        s.Refs.Remove(e.Image.Value);
-        s.Dev.Destroy(e.Image);
+        if (s.Dev == null) return;
+        if (!RustHost.P19TexVkForget(gl, out uint unbindHandle, out uint destroyImg)) return;
+        s.ParkedTexels.Remove(gl);
+        s.ParkedLabels.Remove(gl);
+        if (unbindHandle != 0) s.Dev.Unbind(new BindlessHandle(unbindHandle));
+        if (destroyImg != 0) s.Dev.Destroy(new ImageId(destroyImg));
     }
 
     /// <summary>A texture whose mirror could not be made draws with the null index; logged a few times, then counted.</summary>
     internal static void Refuse(string why)
     {
-        if (++_s.Refused <= RefusalLines)
+        long refused = RustHost.P19TexVkNoteRefusal();
+        if (refused <= RefusalLines)
             KnobGroup.Log?.Always($"VkTextures: REFUSED {why} -- the texture draws as the stand-in on Vulkan"
-                                + (_s.Refused == RefusalLines ? "; further refusals are only counted" : ""));
+                                + (refused == RefusalLines ? "; further refusals are only counted" : ""));
     }
 
-    /// <summary>The engine's sampler state (GL enums, <c>OwnedTextures.EngineSampler</c>) as the seam's, asking
-    /// for <paramref name="aniso"/> samples (1 = none): the level is the caller's, not this translation's.</summary>
+    /// <summary>The engine's sampler state (GL enums) translated via Rust.</summary>
     internal static SamplerDesc Sampler(int min, int mag, int wrapS, int wrapT, float aniso)
     {
-        Filter Of(int f) => f is (int)EngineTokens.LINEAR or (int)EngineTokens.LINEAR_MIPMAP_LINEAR or (int)EngineTokens.LINEAR_MIPMAP_NEAREST ? Filter.Linear : Filter.Nearest;
-        MipMode mip = min switch
-        {
-            (int)EngineTokens.LINEAR_MIPMAP_LINEAR or (int)EngineTokens.NEAREST_MIPMAP_LINEAR => MipMode.Linear,
-            (int)EngineTokens.NEAREST_MIPMAP_NEAREST or (int)EngineTokens.LINEAR_MIPMAP_NEAREST => MipMode.Nearest,
-            _ => MipMode.None,
-        };
-        Wrap W(int w) => w == (int)EngineTokens.CLAMP_TO_EDGE ? Wrap.Clamp : Wrap.Repeat;
-        return new SamplerDesc(Of(min), Of(mag), mip, W(wrapS), Aniso: aniso, WrapT: W(wrapT));
+        RustVkSamplerDescPod p = RustHost.P19TexVkTranslateSampler(min, mag, wrapS, wrapT, aniso);
+        return FromSamplerPod(in p);
     }
 
-    /// <summary>The seam's twin of a GL compressed internal format an owned texture is stored in; Unknown for
-    /// one Vulkan's desktop devices do not sample (ETC2).</summary>
-    internal static Format Compressed(uint gl) => gl switch
-    {
-        0x83F0 => Format.Bc1, 0x83F1 => Format.Bc1A, 0x83F2 => Format.Bc2, 0x83F3 => Format.Bc3,   // not-an-offset: S3TC DXT1 / DXT1A / DXT3 / DXT5
-        0x8DBB => Format.Bc4, 0x8DBC => Format.Bc4S, 0x8DBD => Format.Bc5, 0x8DBE => Format.Bc5S,   // not-an-offset: RGTC1/2, unsigned and signed
-        0x8E8F => Format.Bc6U, 0x8E8E => Format.Bc6S, 0x8E8C => Format.Bc7,                        // not-an-offset: BPTC float and unorm
-        _ => Format.Unknown,
-    };
+    /// <summary>The seam's twin of a GL compressed internal format via Verus-verified Rust.</summary>
+    internal static Format Compressed(uint gl) => FromVkFmt(RustHost.P19TexVkCompressedFormat(gl));
 
     /// <summary>The textures refused for room that wait to be placed again.</summary>
-    internal static int Waiting => _s.Parked.Count;
+    internal static int Waiting => RustHost.P19TexVkParkedLen();
 
     /// <summary>One line for the period report.</summary>
-    internal static string Line() => _s.Dev == null ? "" : $"VkTextures: {_s.ByName.Count} mirrored ({_s.Mirrored} made, {_s.Refused} refused, {_s.Evictions} evicted, {_s.Parked.Count} waiting for room)";
+    internal static string Line()
+    {
+        if (_s.Dev == null) return "";
+        RustVkTexStatsSnap st = RustHost.P19TexVkStatsSnap();
+        return $"VkTextures: {st.ByNameCount} mirrored ({st.Mirrored} made, {st.Refused} refused, {st.Evictions} evicted, {st.ParkedCount} waiting for room)";
+    }
 
     /// <summary>Oracle: the GL tokens glcorearb.h assigns, hand-written, against the seam formats they are.</summary>
     [SelfCheckSuite(SuitePhase.BeforeServices)]
     internal static bool SelfCheck(ExtenderLog log)
     {
         var check = new Checker(log, "VkTextures.SelfCheck");
-        check.Expect(Compressed(0x83F0) == Format.Bc1 && Compressed(0x83F3) == Format.Bc3 && Compressed(0x8DBD) == Format.Bc5
-                  && Compressed(0x8E8C) == Format.Bc7 && Compressed(0x9274) == Format.Unknown,
+        check.Expect(Compressed(0x83F0) == Format.Bc1 && Compressed(0x83F3) == Format.Bc3 && Compressed(0x8DBD) == Format.Bc5   // not-an-offset: GL compressed format tokens
+                  && Compressed(0x8E8C) == Format.Bc7 && Compressed(0x9274) == Format.Unknown,   // not-an-offset: GL compressed format tokens
             "DXT1 0x83F0 is BC1, DXT5 0x83F3 BC3, RG_RGTC2 0x8DBD BC5, RGBA_BPTC 0x8E8C BC7; ETC2 0x9274 has no Vulkan twin");
-        SamplerDesc s = Sampler(0x2703, 0x2601, 0x812F, 0x2901, aniso: 1f);
+        SamplerDesc s = Sampler(0x2703, 0x2601, 0x812F, 0x2901, aniso: 1f);   // not-an-offset: GL sampler tokens
         check.Expect(s.Min == Filter.Linear && s.Mip == MipMode.Linear && s.Mag == Filter.Linear && s.Wrap == Wrap.Clamp && s.WrapT == Wrap.Repeat,
             "LINEAR_MIPMAP_LINEAR 0x2703 / LINEAR 0x2601 / CLAMP_TO_EDGE 0x812F on S / REPEAT 0x2901 on T read as trilinear, clamped on S only");
-        check.Expect(Sampler(0x2700, 0x2600, 0x2901, 0x2901, 1f).Mip == MipMode.Nearest && Sampler(0x2600, 0x2600, 0x2901, 0x2901, 1f).Mip == MipMode.None,
+        check.Expect(Sampler(0x2700, 0x2600, 0x2901, 0x2901, 1f).Mip == MipMode.Nearest && Sampler(0x2600, 0x2600, 0x2901, 0x2901, 1f).Mip == MipMode.None,   // not-an-offset: GL sampler tokens
             "NEAREST_MIPMAP_NEAREST 0x2700 picks the nearest mip; plain NEAREST 0x2600 reads the base level only");
         check.Expect(Post.Aniso.Default == 16 && string.Join(' ', Post.Aniso.Values) == "1 2 4 8 16",
             $"post.aniso offers 1, 2, 4, 8 and 16 and defaults to 16x, so today's image is unchanged (offers: {string.Join(' ', Post.Aniso.Values)}, default {Post.Aniso.Default}x)");
-        check.Expect(Math.Abs(Sampler(0x2703, 0x2601, 0x2901, 0x2901, aniso: 4f).Aniso - 4f) < 1e-6f
+        check.Expect(Math.Abs(Sampler(0x2703, 0x2601, 0x2901, 0x2901, aniso: 4f).Aniso - 4f) < 1e-6f   // not-an-offset: GL sampler tokens
                   && Math.Abs(s.Aniso - 1f) < 1e-6f,
             "the sampler asks for the level its caller named -- four samples for 4, and one where the caller takes no anisotropy");
-        check.Expect(!Clone(0x7FFFFFFEu, 0x7FFFFFFFu, s) && !Has(0x7FFFFFFFu),
+        check.Expect(!Clone(0x7FFFFFFEu, 0x7FFFFFFFu, s) && !Has(0x7FFFFFFFu),   // not-an-offset: synthetic GL texture names for self-check
             "cloning a missing or unseated source returns false and registers no broken target");
 
-        // ResidentImage reads seated images without marking them drawn or resurrecting parked/evicted entries.
         const uint parkedGl = 0x7FFFFFFDu, seatedGl = 0x7FFFFFFCu, missingGl = 0x7FFFFFFBu;   // not-an-offset: synthetic GL texture names for self-check
-        var parkedEntry = new Entry { Label = "selfcheck_parked" };
-        var seatedEntry = new Entry { Image = new ImageId(7), Label = "selfcheck_seated" };
-        _s.ByName[parkedGl] = parkedEntry;
-        _s.ByName[seatedGl] = seatedEntry;
+        RustHost.P19TexVkParkSynthetic(parkedGl);
+        RustHost.P19TexVkSeatSynthetic(seatedGl, 7);
         try
         {
             check.Expect(ResidentImage(missingGl).IsNull, "ResidentImage of an unknown name returns null");
-            check.Expect(ResidentImage(parkedGl).IsNull && !parkedEntry.Wanted && parkedEntry.Drawn == long.MinValue,
+            RustHost.P19TexVkGetMeta(parkedGl, out RustVkTexEntryMetaPod pm);
+            RustHost.P19TexVkGetMeta(seatedGl, out RustVkTexEntryMetaPod sm);
+            check.Expect(ResidentImage(parkedGl).IsNull && !IsWantedForCheck(parkedGl) && pm.Drawn == long.MinValue,
                 "ResidentImage on a parked entry returns null without marking it wanted or drawn");
-            check.Expect(ResidentImage(seatedGl) == new ImageId(7) && !seatedEntry.Wanted && seatedEntry.Drawn == long.MinValue,
+            check.Expect(ResidentImage(seatedGl) == new ImageId(7) && !IsWantedForCheck(seatedGl) && sm.Drawn == long.MinValue,
                 "ResidentImage on a seated entry returns its ImageId without mutating Drawn or Wanted");
         }
         finally
         {
-            _s.ByName.Remove(parkedGl);
-            _s.ByName.Remove(seatedGl);
+            RustHost.P19TexVkUnparkSynthetic(parkedGl);
+            RustHost.P19TexVkUnparkSynthetic(seatedGl);
         }
 
-        // PackInto widens RGB8 cells to RGBA8 into a caller-provided buffer with zero heap allocation.
         byte[] rgbSheet = [10, 20, 30, 40, 50, 60, 70, 80, 90, 100, 110, 120];
         byte[] cellDst = new byte[4];
         PackInto(rgbSheet, rowPixels: 2, x0: 1, y0: 1, w: 1, h: 1, channels: 3, nibbles: false, cellDst, out Format packFmt);

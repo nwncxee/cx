@@ -109,7 +109,9 @@ internal static class SeamDraw
         }
         int nui = GuiCapture.LayerN;
         bool say = Renderer.HitCheck.Boot && _orderSaid < OrderBudget;
-        ulong sig = 14695981039346656037;   // not-an-offset: the FNV-1a 64 offset basis
+        Span<uint> orderScenes = stackalloc uint[RenderSnapshot.MaxViews];
+        Span<byte> orderWhys = stackalloc byte[RenderSnapshot.MaxViews];
+        int sigN = 0;
         for (int k = 0; k < f.ViewCount; k++)
         {
             ref RenderSnapshot.ViewRec v = ref f.Views[k];
@@ -117,10 +119,15 @@ internal static class SeamDraw
             PerViewWithState(v.Scene, v.Camera, in v, in f.Hoist);
             if (!say || k >= RenderSnapshot.MaxViews) continue;
             _why[k] = DbGui.LastWhy; _issued[k] = DbGui.LastIssued;
-            sig = (sig ^ v.Scene.Value) * 1099511628211;
-            sig = (sig ^ DbGui.LastWhy) * 1099511628211;
+            orderScenes[sigN] = v.Scene.Value;
+            orderWhys[sigN] = (byte)DbGui.LastWhy;
+            sigN++;
         }
-        if (say && sig != _orderSig) { _orderSig = sig; SayOrder(f); }
+        if (say)
+        {
+            ulong sig = RustHost.P19TailsSeamDrawOrderSig(orderScenes[..sigN], orderWhys[..sigN]);
+            if (sig != _orderSig) { _orderSig = sig; SayOrder(f); }
+        }
         SayWorldViews(f);
         return nui;
     }
@@ -149,13 +156,23 @@ internal static class SeamDraw
     private static void PerView(DbId scene, DbId camera)
     {
         RenderSnapshot.Frame? f = RenderSnapshot.Drain();
-        if (f != null)
-            for (int k = 0; k < f.ViewCount; k++)
-                if (f.Views[k].Scene == scene && f.Views[k].Camera == camera)
-                {
-                    PerViewWithState(scene, camera, in f.Views[k], in f.Hoist);
-                    return;
-                }
+        if (f != null && f.ViewCount > 0)
+        {
+            int vc = Math.Min(f.ViewCount, RenderSnapshot.MaxViews);
+            Span<uint> scenes = stackalloc uint[vc];
+            Span<uint> cams = stackalloc uint[vc];
+            for (int i = 0; i < vc; i++)
+            {
+                scenes[i] = f.Views[i].Scene.Value;
+                cams[i] = f.Views[i].Camera.Value;
+            }
+            int k = RustHost.P19TailsSeamDrawFindView(scenes, cams, scene.Value, camera.Value);
+            if (k >= 0)
+            {
+                PerViewWithState(scene, camera, in f.Views[k], in f.Hoist);
+                return;
+            }
+        }
         // The feed asked for a view the snapshot does not carry, which can only mean the camera's own view
         // did not build (a degenerate rect -- the engine skips such a view too) or the two lists drifted.
         // Its own cause, not Pass's: a refusal that names the wrong reason is worse than none.
@@ -232,21 +249,24 @@ internal static class SeamDraw
     private static void SayWorldViews(RenderSnapshot.Frame f)
     {
         WorldViewState st = _worldViews;
-        int n = 0;
-        bool odd = false;
-        ulong sig = 14695981039346656037;   // not-an-offset: the FNV-1a 64 offset basis
-        for (int k = 0; k < f.ViewCount; k++)
+        int vc = Math.Min(f.ViewCount, RenderSnapshot.MaxViews);
+        Span<byte> worldFlags = stackalloc byte[vc];
+        Span<uint> scenes = stackalloc uint[vc];
+        Span<uint> cams = stackalloc uint[vc];
+        Span<byte> camHasRect = stackalloc byte[vc];
+        for (int k = 0; k < vc; k++)
         {
             ref RenderSnapshot.ViewRec v = ref f.Views[k];
-            if (!v.World) continue;
-            n++;
+            worldFlags[k] = v.World ? (byte)1 : (byte)0;
+            scenes[k] = v.Scene.Value;
+            cams[k] = v.Camera.Value;
             int c = v.Camera.Index;
-            if ((uint)c < SceneDb.MaxCameras && SceneDb.CamViewW[c] > 0f) odd = true;
-            sig = (sig ^ v.Camera.Value) * 1099511628211;
-            sig = (sig ^ v.Scene.Value) * 1099511628211;
+            camHasRect[k] = (uint)c < SceneDb.MaxCameras && SceneDb.CamViewW[c] > 0f ? (byte)1 : (byte)0;
         }
-        if (n > 1) odd = true;
-        if (!odd) sig = 0;
+        RustTailsSeamWorldViewSigOut wv = RustHost.P19TailsSeamDrawWorldViewsSig(worldFlags, scenes, cams, camHasRect);
+        int n = wv.WorldCount;
+        bool odd = wv.Odd != 0;
+        ulong sig = wv.Sig;
         if (sig == st.Sig || st.Left <= 0) return;
         st.Sig = sig;
         st.Left--;

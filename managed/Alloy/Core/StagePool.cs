@@ -86,6 +86,7 @@ internal static class StagePool
     internal static void Prewake(int chunks)
     {
         if (_fault != null) return;
+        chunks = RustHost.P19TailsStagePoolClampChunks(chunks, Environment.ProcessorCount);
         for (int w = 1; w < chunks; w++)
         {
             Ensure(w);
@@ -99,8 +100,8 @@ internal static class StagePool
     {
         _log ??= log;
         if (_fault != null) return false;
-        // never more chunks than cores: on a one-core box (CI) the spinners would only starve each other
-        chunks = Math.Clamp(chunks, 1, Math.Max(1, Environment.ProcessorCount));
+        // never more chunks than cores or MaxChunks: on a one-core box spinners starve each other, and >MaxChunks would OOB
+        chunks = RustHost.P19TailsStagePoolClampChunks(chunks, Environment.ProcessorCount);
         if (chunks == 1) { try { _job(0, 1); } catch (Exception e) { _fault = e; } return _fault == null; }
         Prewake(chunks);
         if (testGapMs > 0) BlockingWait.Sleep(testGapMs, "self-check only: outlive the workers' spin window");
@@ -118,7 +119,7 @@ internal static class StagePool
         try { _job(0, chunks); }
         catch (Exception e) { _fault = e; }
         // no Sleep(1) in the join: SpinOnce() sleeps a millisecond after 20 iterations, which is the budget
-        long deadline = Stopwatch.GetTimestamp() + JoinLimitMs * Stopwatch.Frequency / 1000;
+        long deadline = RustHost.P19TailsStagePoolDeadlineTicks(Stopwatch.GetTimestamp(), Stopwatch.Frequency, JoinLimitMs * 1000L);
         for (int spins = 0; Volatile.Read(ref _pending) > 0; spins++)
         {
             // yield past the first few spins: on an oversubscribed box the straggler needs this core
@@ -149,7 +150,7 @@ internal static class StagePool
         {
             _go[w].Wait();
             Interlocked.Exchange(ref _spinning[w], 1);
-            long spinUntil = Stopwatch.GetTimestamp() + SpinUs * Stopwatch.Frequency / 1_000_000;
+            long spinUntil = RustHost.P19TailsStagePoolDeadlineTicks(Stopwatch.GetTimestamp(), Stopwatch.Frequency, SpinUs);
             int idle = 0;
             while (true)
             {
@@ -168,7 +169,7 @@ internal static class StagePool
                         // its join finish while this thread was still writing that job's arrays.
                         if (Volatile.Read(ref _pendingGen) == seen) Interlocked.Decrement(ref _pending);
                     }
-                    spinUntil = Stopwatch.GetTimestamp() + SpinAfterJobUs * Stopwatch.Frequency / 1_000_000;
+                    spinUntil = RustHost.P19TailsStagePoolDeadlineTicks(Stopwatch.GetTimestamp(), Stopwatch.Frequency, SpinAfterJobUs);
                 }
                 else if (Stopwatch.GetTimestamp() > spinUntil)
                 {
@@ -189,7 +190,7 @@ internal static class StagePool
         var saved = _job;
         _job = (w, chunks) =>
         {
-            int from = 1000 * w / chunks, to = 1000 * (w + 1) / chunks;
+            RustHost.P19TailsStagePoolChunkRange(1000, w, chunks, out int from, out int to);
             long s = 0; for (int k = from; k < to; k++) s += k + 1;
             part[w] = s;
         };

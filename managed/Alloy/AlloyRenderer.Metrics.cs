@@ -19,15 +19,16 @@ public sealed unsafe partial class AlloyRenderer
     /// returns before any of it is built.</summary>
     private static void PeriodReport()
     {
+        if (_log == null || Counters._frames <= 0) return;
         // distinct textures is the BATCH FLOOR: one program + one VDO cannot batch below one call per texture,
         // so batches/frame ~= textures tells you the grouping is optimal and the ratio is scene-bound, while
         // batches >> textures says the sort is failing. Without it the ratio alone cannot distinguish the two.
         // #120 made the floor a SOFT one: slots 1..5 joined the batch key but not the radix digit (which still
         // sorts on the diffuse alone), so two materials sharing a diffuse and differing in their normal map
         // now cut a batch the count does not predict. A small excess over the floor is that, not a regression.
-        _log?.Info($"AlloyRenderer: [alloy] {DbFeed.Stats()} | {DbTableNote()} | {DbPassNote()} "
+        _log.Info($"AlloyRenderer: [alloy] {DbFeed.Stats()} | {DbTableNote()} | {DbPassNote()} "
                      + $"| {DbInputs.Stats()} | {DbEmitterChannels.Stats()} | {DbGui.Stats()}");
-        _log?.Info($"AlloyRenderer: [alloy] {_ownLive} parts owned{CapacityNote()}" + " [" + OwnedTextures.TranscodeNote() + "; " + OwnedTextures.CacheNote() + "; " + OwnedTextures.UploadNote() + TexStream.Note() + TexLoad.Note() + ModelLoad.Note() + "; " + DdsReader.Note() + "; " + RasterReader.Note() + "] " +
+        _log.Info($"AlloyRenderer: [alloy] {_ownLive} parts owned{CapacityNote()}" + " [" + OwnedTextures.TranscodeNote() + "; " + OwnedTextures.CacheNote() + "; " + OwnedTextures.UploadNote() + TexStream.Note() + TexLoad.Note() + ModelLoad.Note() + "; " + DdsReader.Note() + "; " + RasterReader.Note() + "] " +
                    $"({_litCount} lit" +
                    // #128: what the creature class costs, split. "Creatures are still vanilla" has three
                    // different fixes behind it -- a skinning stage, an instance-state term, or nothing at all
@@ -52,7 +53,7 @@ public sealed unsafe partial class AlloyRenderer
                    $"{(float)Counters._drawsByClass[(int)AlloyClass.Water] / Counters._frames:F0} water, " +
                    $"{(float)Counters._drawsByClass[(int)AlloyClass.Additive] / Counters._frames:F0} additive" +
                    ") " +
-                   $"({(Counters._batches == 0 ? 0f : (float)Counters._draws / Counters._batches):F1} draws/batch), " +
+                   $"({RustHost.P19RendererDrawsPerBatch(Counters._draws, Counters._batches):F1} draws/batch), " +
                    $"({(float)Counters._twoSidedDraws / Counters._frames:F0} two-sided draws/frame, " +
                    $"{(float)Counters._cullCuts / Counters._frames:F1} batch cuts/frame on culling; " +
                    // #327: the opaque cut census by term. A term that dominates here is the next sort digit.

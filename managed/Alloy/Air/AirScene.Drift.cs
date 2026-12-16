@@ -1,5 +1,6 @@
 using System;
 using System.Numerics;
+using CX.Framework;
 
 namespace CX.Alloy;
 
@@ -49,70 +50,51 @@ internal static partial class AirScene
             else d.Any = false;
             return;
         }
-        Vector2 feet = s.Feet;
-        Vector2 dir = s.Wave.Dir.LengthSquared() > 1e-4f ? s.Wave.Dir : (s.Speed > 1e-4f ? wind / s.Speed : s.Dir);
-        Vector2 lat = new(-dir.Y, dir.X);
-        float intensity = Math.Clamp((s.Speed - minWind + 0.05f) / 1.8f, 0.20f, 1.0f);
-        if (s.Front.Live) intensity = Math.Max(intensity, 0.90f);
-
-        float spawnRate = 85f * intensity;
-        for (d.Due = MathF.Min(d.Due + dt * spawnRate, 16f); d.Due >= 1f; d.Due -= 1f)
-        {
-            for (int tries = 0; tries < 8; tries++)
-            {
-                int slot = d.Next;
-                d.Next = (d.Next + 1) % MaxDrift;
-                if (d.Live[slot]) continue;
-                uint key = ((uint)slot * 0x9E3779B1u ^ ++d.Births * 0x85EBCA77u) ^ DriftSalt;
-                // Bias spawn upwind so streaks fly cleanly across the view.
-                float along = -24f + 46f * Hash(key, 0);
-                float side = (Hash(key, 1) - 0.5f) * 48f;
-                float wx = feet.X + dir.X * along + lat.X * side;
-                float wy = feet.Y + dir.Y * along + lat.Y * side;
-                int c = Column(s, wx, wy);
-                if (c < 0) break;
-                if (WorldImpulses.GustMaskAt(new Vector2(wx, wy)) < 0.5f) continue;
-                bool lowSkim = place is AirPlace.Desert or AirPlace.Frost;
-                float zOff = lowSkim
-                    ? 0.15f + 3.2f * MathF.Pow(Hash(key, 2), 1.6f)
-                    : 0.35f + 6.5f * MathF.Pow(Hash(key, 2), 1.35f);
-                d.Live[slot] = true;
-                d.Pos[slot] = new Vector3(wx, wy, s.Floor[c] + zOff);
-                d.Vel[slot] = new Vector3(wind * 1.4f, 0f);
-                d.Age[slot] = 0f;
-                d.Life[slot] = 0.55f + 0.65f * Hash(key, 3);
-                d.Seed[slot] = Hash(key, 4);
-                break;
-            }
-        }
-
         AirFront f = s.Front;
-        bool any = false;
-        for (int i = 0; i < MaxDrift; i++)
+        AirWindWave ww = s.Wave;
+        var dp = new RustTailsAirDriftStepParams
         {
-            if (!d.Live[i]) continue;
-            Vector3 p = d.Pos[i];
-            float gustMask = WorldImpulses.GustMaskAt(new Vector2(p.X, p.Y));
-            float age = d.Age[i] + dt * (gustMask < 0.35f ? 1f + 4f * (1f - gustMask) : 1f);
-            if (age >= d.Life[i]) { d.Live[i] = false; continue; }
-            d.Age[i] = age;
-            float surge = WaveSurgeAt(new Vector2(p.X, p.Y));
-            Vector2 flow = wind * 1.55f + dir * (surge * 2.2f) + (f.Live ? f.Dir * (f.Strength * 2.6f * gustMask) : Vector2.Zero);
-            float swirl = MathF.Sin(age * 4.2f + d.Seed[i] * MathF.Tau);
-            Vector3 targetVel = new(flow + lat * (swirl * 0.45f), 0.25f * MathF.Cos(age * 3.3f + d.Seed[i] * 11f));
-            d.Vel[i] += (targetVel - d.Vel[i]) * Math.Min(1f, dt * 6f);
-            p += d.Vel[i] * dt;
-            int c = Column(s, p.X, p.Y);
-            if (c < 0 || Vector2.DistanceSquared(new Vector2(p.X, p.Y), feet) > 36f * 36f)
-            {
-                d.Live[i] = false;
-                continue;
-            }
-            if (p.Z < s.Floor[c] + 0.15f) p.Z = s.Floor[c] + 0.15f;
-            d.Pos[i] = p;
-            any = true;
+            Dt = dt,
+            WindX = wind.X,
+            WindY = wind.Y,
+            Speed = s.Speed,
+            DirX = s.Dir.X,
+            DirY = s.Dir.Y,
+            FrontDirX = f.Dir.X,
+            FrontDirY = f.Dir.Y,
+            FrontStrength = f.Strength,
+            WaveAmp = ww.Amp,
+            WaveDirX = ww.Dir.X,
+            WaveDirY = ww.Dir.Y,
+            WavePhase = ww.Phase,
+            FeetX = s.Feet.X,
+            FeetY = s.Feet.Y,
+            Due = d.Due,
+            Ox = s.Ox,
+            Oy = s.Oy,
+            NextSlot = d.Next,
+            Births = d.Births,
+            Place = (byte)place,
+            FrontLive = f.Live ? (byte)1 : (byte)0,
+            Laid = s.Laid ? (byte)1 : (byte)0,
+        };
+        RustTailsAirDriftStepOut res;
+        if (WorldImpulses.HasActive)
+        {
+            Span<float> gm = stackalloc float[MaxDrift];
+            for (int i = 0; i < MaxDrift; i++)
+                gm[i] = d.Live[i] ? WorldImpulses.GustMaskAt(new Vector2(d.Pos[i].X, d.Pos[i].Y)) : 1f;
+            res = RustHost.P19TailsAirStepDrift(in dp, s.Floor, gm, d.Pos, d.Vel, d.Age, d.Life, d.Seed, d.Live);
         }
-        d.Any = any;
+        else
+        {
+            res = RustHost.P19TailsAirStepDrift(
+                in dp, s.Floor, ReadOnlySpan<float>.Empty, d.Pos, d.Vel, d.Age, d.Life, d.Seed, d.Live);
+        }
+        d.Due = res.Due;
+        d.Next = res.NextSlot;
+        d.Births = res.Births;
+        d.Any = res.Any != 0;
     }
 
     /// <summary>Throw nearby outdoor spindrift streaks radially outward from a spell blast at <paramref name="at"/>.</summary>
@@ -120,13 +102,6 @@ internal static partial class AirScene
     {
         AirSpindrift d = s.Spindrift;
         if (!d.Any || Air.Still || !Air.Streaks.V || !(radius > 0f)) return;
-        for (int i = 0; i < MaxDrift; i++)
-        {
-            if (!d.Live[i]) continue;
-            Vector3 off = d.Pos[i] - at;
-            float dist = off.Length();
-            if (dist >= radius || dist < 1e-4f) continue;
-            d.Vel[i] += Vector3.Normalize(off + new Vector3(0f, 0f, 0.25f * radius)) * (7.5f * (1f - dist / radius));
-        }
+        RustHost.P19TailsAirDeflectDrift(at, radius, d.Pos, d.Vel, d.Live);
     }
 }

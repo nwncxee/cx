@@ -41,7 +41,7 @@ public sealed unsafe partial class AlloyRenderer
     /// <summary>The button: arm the run (cold). A second press while one runs aborts it and restores.</summary>
     internal static void BenchArm()
     {
-        if (_bench != null) { BenchFinish("aborted"); return; }
+        if (_bench != null || RustHost.P19RendererBenchIsActive()) { BenchFinish("aborted"); return; }
         var b = new BenchState
         {
             Knobs = [Shadows.Soft, Shadows.CubeDist, Lighting.BinCap, Lighting.BinReach, Lightmap.Movers,
@@ -117,6 +117,11 @@ public sealed unsafe partial class AlloyRenderer
             if (k.Enforced) { _log?.Always($"AlloyRenderer: [bench] refused -- {k.Key} is held by the server"); return; }
         b.Saved = new double[b.Total];
         b.Start = Stopwatch.GetTimestamp();
+        if (!RustHost.P19RendererBenchArm(b.Total, BenchSettle, BenchMeasure, b.Start))
+        {
+            _log?.Always("AlloyRenderer: [bench] refused -- step count or window out of bounds");
+            return;
+        }
         _log?.Always($"AlloyRenderer: [bench] {b.Total} knob steps x ({BenchSettle} settle + {BenchMeasure} measured) "
                    + "frames -- hold the camera still");
         Notice.Show(_log, $"Alloy bench started: {b.Total} steps, roughly {b.Total * (BenchSettle + BenchMeasure) / 3600.0:F0} min "
@@ -133,35 +138,33 @@ public sealed unsafe partial class AlloyRenderer
         b.Frame = 0;
     }
 
-    /// <summary>Once per present. Idle: one compare.</summary>
-    private static void BenchTick()
+    /// <summary>Handles a completed bench transition computed inside the batched Rust EndFrame tick.</summary>
+    private static void BenchHandleStep(in RustRendererBenchStepOut s)
     {
         if (_bench is not BenchState b) return;
-        b.Frame++;
-        if (b.Frame == BenchSettle)
+        b.Frame = s.NextFrame;
+        if (s.Action != RustHost.P19BenchActLogAndNext && s.Action != RustHost.P19BenchActLogAndFinish) return;
+        int done = s.CompletedStep;
+        if ((uint)done < (uint)b.Total)
         {
-            b.T0 = Stopwatch.GetTimestamp();
-            b.Hot0 = CasterPass.HotSlots; b.Sph0 = CasterPass.HotSpheres; b.Eng0 = CasterPass.HotEngulf; b.Mov0 = CasterPass.MoverFrames;
-            return;
+            if (done == 0) b.BaseFrame = s.FrameMs;
+            b.Saved[done] = s.DeltaMs;
+            _log?.Always($"AlloyRenderer: [bench] {b.Label(done)}: frame {s.FrameMs:F2} ms ({s.Fps:F0} fps, {s.DeltaMs:+0.00;-0.00})"
+                       + $"; scene: hot lights {s.HotPerFrame:F1}/f, "
+                       + $"mover spheres {s.SphPerFrame:F1}/f ({s.EngPerFrame:F1} round their light), "
+                       + $"moving casters {s.MovPerFrame:F1}/f");
         }
-        if (b.Frame < BenchSettle + BenchMeasure) return;
-        double frame = (Stopwatch.GetTimestamp() - b.T0) * 1000.0 / Stopwatch.Frequency / BenchMeasure;
-        if (b.Step == 0) b.BaseFrame = frame;
-        b.Saved[b.Step] = frame - b.BaseFrame;
-        _log?.Always($"AlloyRenderer: [bench] {b.Label(b.Step)}: frame {frame:F2} ms ({1000.0 / frame:F0} fps, {frame - b.BaseFrame:+0.00;-0.00})"
-                   + $"; scene: hot lights {(CasterPass.HotSlots - b.Hot0) / (double)BenchMeasure:F1}/f, "
-                   + $"mover spheres {(CasterPass.HotSpheres - b.Sph0) / (double)BenchMeasure:F1}/f ({(CasterPass.HotEngulf - b.Eng0) / (double)BenchMeasure:F1} round their light), "
-                   + $"moving casters {(CasterPass.MoverFrames - b.Mov0) / (double)BenchMeasure:F1}/f");
-        if (++b.Step >= b.Total) { BenchFinish("done"); return; }
+        b.Step = s.NextStep;
+        if (s.Action == RustHost.P19BenchActLogAndFinish || b.Step >= b.Total) { BenchFinish("done"); return; }
         BenchApply(b);
     }
 
     private static void BenchFinish(string why)
     {
+        RustRendererBenchFinishOut fin = RustHost.P19RendererBenchFinish(Stopwatch.GetTimestamp(), Stopwatch.Frequency);
         if (_bench is not BenchState b) return;
         for (int i = 0; i < b.Knobs.Length; i++) b.Knobs[i].Parse(b.Was[i]);
         _bench = null;
-        double mins = (Stopwatch.GetTimestamp() - b.Start) / (double)Stopwatch.Frequency / 60.0;
         _log?.Always($"AlloyRenderer: [bench] {why} -- every knob restored");
         // The player's own end-of-run line. The bench runs for minutes with the camera held still, and a run
         // that ended with nothing said is a run nobody knows to stop holding still for -- aborted and refused
@@ -169,29 +172,25 @@ public sealed unsafe partial class AlloyRenderer
         // chatbox's own LOCAL line (ChatService.EchoLocal: the local store, nothing on the wire, no opcode);
         // with no sink -- chatbox stood down, main menu -- Notice logs it and drops it, which is the fallback
         // and already this mechanism's own documented ceiling.
-        Notice.Show(_log, $"Alloy bench {why} ({b.Step} of {b.Total} steps, {mins:F1} min) -- full results in cx.log [bench]"
-                        + BenchTopSavings(b));
+        Notice.Show(_log, $"Alloy bench {why} ({fin.Step} of {b.Total} steps, {fin.Mins:F1} min) -- full results in cx.log [bench]"
+                        + BenchTopSavings(b, in fin.Top));
     }
 
     /// <summary>The three steps that cut the frame time most, for the finish notice -- the knob name alone, which
-    /// is the half of a step's label that fits a chat line.</summary>
-    private static string BenchTopSavings(BenchState b)
+    /// is the half of a step's label that fits a chat line. Selected non-mutatingly in Rust (NaN-safe).</summary>
+    private static string BenchTopSavings(BenchState b, in RustRendererBenchTopSavingsOut top)
     {
+        if (top.Count <= 0) return "";
         string s = "";
-        for (int rank = 0; rank < 3; rank++)
+        int count = Math.Min(top.Count, 3);
+        for (int rank = 0; rank < count; rank++)
         {
-            int best = -1;
-            for (int i = 1; i < b.Saved.Length; i++)
-            {
-                if (b.Saved[i] >= -0.05) continue;   // not a saving worth naming
-                if (best >= 0 && b.Saved[i] >= b.Saved[best]) continue;
-                best = i;
-            }
-            if (best < 0) break;
-            string label = b.Label(best);
+            int idx = rank == 0 ? top.Idx0 : rank == 1 ? top.Idx1 : top.Idx2;
+            double val = rank == 0 ? top.Val0 : rank == 1 ? top.Val1 : top.Val2;
+            if ((uint)idx >= (uint)b.Total) continue;
+            string label = b.Label(idx);
             int cut = label.IndexOf(" (", StringComparison.Ordinal);
-            s += (s.Length > 0 ? ", " : ". Biggest frame-time savings (wall; a capped display hides a GPU saving): ") + $"{(cut > 0 ? label[..cut] : label)} {b.Saved[best]:0.00} ms";
-            b.Saved[best] = 0.0;   // taken: the next rank finds the next one down
+            s += (s.Length > 0 ? ", " : ". Biggest frame-time savings (wall; a capped display hides a GPU saving): ") + $"{(cut > 0 ? label[..cut] : label)} {val:0.00} ms";
         }
         return s;
     }
