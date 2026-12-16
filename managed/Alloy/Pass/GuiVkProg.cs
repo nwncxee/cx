@@ -16,6 +16,11 @@ internal sealed class GuiVkProg
 {
     public string Label = "";
     public ShaderId Vs, Fs;
+    // Material variants live exactly as long as the base program and share its epoch.
+    public string? ModelVs, ModelFs;
+    public GuiVkProg? Front, Accum;
+    public GuiContent.TwinTerms? ModelTerms;
+    public bool VariantFailed, IsAccum;
     public LooseBlock.Member[] Members = [];
     public Dictionary<string, int> Names = new();
     public byte[] Block = [];
@@ -41,6 +46,11 @@ internal sealed class GuiVkProg
         byte[]? fb = VulkanToolchain.Compile(VkBackend.Translate(t.Fs), $"vk {label} fs", ShaderKind.FragmentShader, out string fe);
         if (vb == null || fb == null) { log.Always($"GuiVkProg: {label} did not compile -- {(vb == null ? ve : fe)}"); return null; }
         var p = new GuiVkProg { Label = label, Opaques = t.Opaques.ToArray() };
+        if (fs.Contains("out vec4 frag;", StringComparison.Ordinal) && fs.Contains("uGui[", StringComparison.Ordinal))
+        {
+            p.ModelVs = vs;
+            p.ModelFs = fs;
+        }
         p.Vs = vk.CreateShader(ShaderStage.Vertex, vb, $"vk {label} vs");
         p.Fs = vk.CreateShader(ShaderStage.Fragment, fb, $"vk {label} fs");
         if (p.Vs.IsNull || p.Fs.IsNull)
@@ -60,6 +70,7 @@ internal sealed class GuiVkProg
     /// so a draw already recorded on them still runs.</summary>
     internal void Destroy(VkBackend vk)
     {
+        Front?.Destroy(vk); Accum?.Destroy(vk);
         foreach (PipelineId pipe in Pipes.Values) vk.Destroy(pipe);
         Pipes.Clear();
         vk.Destroy(Vs);

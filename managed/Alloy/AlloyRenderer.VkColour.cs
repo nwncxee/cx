@@ -1798,11 +1798,7 @@ public sealed unsafe partial class AlloyRenderer
         // OitPass's pair, as its Begin sets the per-buffer blend: accumulation adds, revealage multiplies by 1 - a
         else if (targets == VkTargets.Oit)
         {
-            d.Targets.ColorCount = 2;
-            d.Targets.Colors[0] = Format.Rgba16F;
-            d.Targets.Colors[1] = Format.R16F;
-            d.Blend[0] = new AttachmentBlend(true, BlendFactor.One, BlendFactor.One, BlendFactor.One, BlendFactor.One);
-            d.Blend[1] = new AttachmentBlend(true, BlendFactor.Zero, BlendFactor.OneMinusSrcColor, BlendFactor.Zero, BlendFactor.OneMinusSrcColor);
+            OitPass.Attachments(ref d);
         }
         // a probe face: alpha is the lit stage's 1 / distance, which every other stage leaves at the clear's "far"
         else if (targets == VkTargets.Probe)

@@ -26,6 +26,10 @@ internal static unsafe partial class GuiPassVk
         public uint Tex;
         public int W, H;
         public ImageId Colour, Depth, Black, White;
+        public ImageId Front, FrontDepth, Accum, Reveal;
+        public bool OitFailed;
+        public ImageId MsColour, MsDepth;
+        public int MsSamples;
         /// <summary>A pass of this flush has written the colour image -- and, with <see cref="Solved"/>, the solve's
         /// two scratches -- so a later pass that may sample them is handed them first.</summary>
         public bool Drawn, Solved;
@@ -34,6 +38,12 @@ internal static unsafe partial class GuiPassVk
     /// <summary>Everything the device owns, in one object: a new device replaces it whole.</summary>
     private sealed class GuiVkState
     {
+        public readonly HashSet<(uint Target, int Recipe, uint Gen, int Key, int Failed, AlloyClass Class, bool Alpha, ModelRoute Route, int Mode)> ModelRoutes = new();
+        public GuiVkProg? ModelResolve, CoverSeed, CoverResolve;
+        public PipelineId ModelResolvePipe, CoverSeedPipe, CoverResolvePipe;
+        public bool CoverFailed;
+        public bool ResolveFailed;
+        public ImageId FrontSample;
         public VkBackend? Dev;
         public bool Failed, Live, OffThreadSaid, PrimSaid, BlendSaid, SolveSaid, DropSaid;
         public volatile bool ReloadWanted;
@@ -170,7 +180,15 @@ internal static unsafe partial class GuiPassVk
         s.GuiBlockAt = -1;
         s.EngineAt = -1;
         s.ThemeCapW = s.ThemeCapH = 0;
-        foreach (View v in s.Views) v.Drawn = v.Solved = false;
+        foreach (View v in s.Views)
+        {
+            v.Drawn = v.Solved = false;
+            bool closed = NuiModelDoll.OfTexture(v.Tex) == null;
+            if (v.MsSamples != 0 && (!CoverageLayer.Armed || closed))
+                ReleaseCoverage(vk, v);
+            if (!v.Accum.IsNull && (!OitPass.OrderFree || closed))
+                ReleaseWeighted(vk, v);
+        }
         s.Into = into;
         s.Black = clearBlack;
         // the latch is taken whichever way it falls: on the A/B the GL half must not clear again, over black
@@ -255,6 +273,21 @@ internal static unsafe partial class GuiPassVk
         foreach (GuiContent.VkPair? pair in s.Content.Values)
             pair?.Program.Destroy(vk);
         s.Content.Clear();
+        s.ModelRoutes.Clear();
+        vk.Destroy(s.CoverSeedPipe);
+        vk.Destroy(s.CoverResolvePipe);
+        s.CoverSeedPipe = s.CoverResolvePipe = default;
+        s.CoverSeed?.Destroy(vk);
+        s.CoverResolve?.Destroy(vk);
+        s.CoverSeed = s.CoverResolve = null;
+        s.CoverFailed = false;
+        foreach (View view in s.Views) ReleaseCoverage(vk, view);
+        vk.Destroy(s.ModelResolvePipe);
+        s.ModelResolvePipe = default;
+        s.ModelResolve?.Destroy(vk);
+        s.ModelResolve = null;
+        s.ResolveFailed = false;
+        foreach (View view in s.Views) ReleaseWeighted(vk, view);
 
         int rebuilt = 0, kept = 0, fallbacks = 0;
         if (s.Prog != null)

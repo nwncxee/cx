@@ -29,7 +29,7 @@ internal static unsafe partial class GuiPassVk
     private struct Pass
     {
         public bool Open;
-        public ImageId Colour, Depth;
+        public ImageId Colour, Depth, Reveal;
         public int W, H;
     }
 
@@ -113,7 +113,7 @@ internal static unsafe partial class GuiPassVk
     private static uint BindlessSlot(VkBackend vk, GuiVkState s, int tex, ExtenderLog log)
     {
         if (tex == 0) return s.StandInIdx;
-        if (NuiModelDoll.OfTexture((uint)tex) != null || !ViewImage(tex).IsNull || !TextAtlas.VkImage(tex).IsNull) return 0;
+        if (NuiModelDoll.OfTexture((uint)tex) != null || !TextAtlas.VkImage(tex).IsNull) return 0;
         uint idx = VkTextures.Index(tex);
         if (idx != 0) return idx;
         if (MirrorEngine(vk, tex, log)) idx = VkTextures.Index(tex);
@@ -223,7 +223,11 @@ internal static unsafe partial class GuiPassVk
             side.SetScissor(l.SX, l.SY, l.SW, l.SH);
             side.SetDepthRange(l.Near, l.Far);
             bool cw = curTarget != 0;
-            if (!Draws(vk, side, ref b, in l, cw, gamma, log)) return false;
+            if (cw && Renderer.ModelMaterials.Boot)
+            {
+                if (!ModelLayer(vk, cl, ref pass, ref b, in l, gamma, log)) return false;
+            }
+            else if (!Draws(vk, side, ref b, in l, cw, gamma, log)) return false;
         }
         Close(cl, ref pass);
         return true;
@@ -286,25 +290,80 @@ internal static unsafe partial class GuiPassVk
         GuiVkState s = _s;
         int len = (s.ArenaUsed - s.Arena0 + 3) & ~3;
         if (len > 0) cl.UpdateBuffer(s.Loose, s.Arena0, s.Arena.AsSpan(s.Arena0, Math.Min(len, s.Arena.Length - s.Arena0)));
-        Span<ColorAttachment> colors = stackalloc ColorAttachment[1];
+        Span<ColorAttachment> colors = stackalloc ColorAttachment[2];
         Vector4 clear = s.ClearColour ? s.Clear : default;
         colors[0] = new ColorAttachment(pass.Colour, 0, 0, s.ClearColour ? LoadOp.Clear : LoadOp.Load, StoreOp.Store, clear);
         var d = new DepthAttachment(pass.Depth, 0, 0, s.ClearDepth ? LoadOp.Clear : LoadOp.Load, StoreOp.Store, GlDepth.Clear);
         Readable(cl, s, pass.Colour);
-        cl.BeginRenderPass(new RenderPassDesc(colors, d));
+        if (!pass.Reveal.IsNull)
+            colors[1] = new ColorAttachment(pass.Reveal, 0, 0, LoadOp.Clear, StoreOp.Store, One);
+        cl.BeginRenderPass(new RenderPassDesc(colors[..(pass.Reveal.IsNull ? 1 : 2)], d));
         cl.Append(s.Side!);
         cl.EndRenderPass();
         pass.Open = false;
     }
 
-    /// <summary>One layer's draws, in capture order: a stream draw out of the GUI's own buffers and a database part
+    // Keep the original draw indices for SSBO and bone lookups. Sort only the draws left outside weighted transparency.
+    internal static bool HostedAlpha(in GuiCapture.Draw d)
+        => d.Content != 0 && SortedAlpha(in d);
+
+    private static bool SortedAlpha(in GuiCapture.Draw d)
+        => d.Arena && (d.Content == 0 || d.ConAt >= 0) && d.ModelClass == AlloyClass.Blended
+           && d.Blend && d.Src == EngineTokens.SRC_ALPHA && d.Dst == EngineTokens.ONE_MINUS_SRC_ALPHA;
+
+    private static int AlphaOrder(VkBackend vk, View v, in GuiCapture.Layer l, ExtenderLog log, out bool weighted)
+    {
+        weighted = false;
+        int[] order = GuiCapture.ModelOrder;
+        int count = 0;
+        for (int i = l.First; i < l.First + l.Count; i++)
+        {
+            ref var d = ref GuiCapture.Draws[i];
+            d.Weighted = false;
+            if (!SortedAlpha(in d)) continue;
+            if (CanAccumulate(vk, v, in d, log))
+            {
+                d.Weighted = weighted = true;
+                continue;
+            }
+            int j = count++;
+            float z = GuiCapture.Draws[i].ModelZ;
+            while (j > 0 && GuiCapture.Draws[order[j - 1]].ModelZ > z)
+            {
+                order[j] = order[j - 1];
+                j--;
+            }
+            order[j] = i;
+        }
+        return count;
+    }
+
+    /// <summary>One layer's draws, in capture order followed by its hosted alpha draws: a stream draw out of the GUI's own buffers and a database part
     /// out of the mesh arena's, each through Alloy's GUI program or the content program its material names.</summary>
-    private static bool Draws(VkBackend vk, CommandList side, ref Bound b, in GuiCapture.Layer l, bool cw, bool gamma, ExtenderLog log)
+    private static bool Draws(VkBackend vk, CommandList side, ref Bound b, in GuiCapture.Layer l, bool cw, bool gamma, ExtenderLog log,
+                              ModelPhase phase = ModelPhase.Base, int count = 0, int samples = 1)
     {
         GuiVkState s = _s;
-        for (int di = l.First; di < l.First + l.Count; di++)
+        bool model = l.Target != 0 && NuiModelDoll.OfTexture(l.Target) != null && Renderer.ModelMaterials.Boot;
+        bool covering = phase == ModelPhase.Coverage;
+        bool late = phase == ModelPhase.Hosted;
+        bool weighted = phase is ModelPhase.Front or ModelPhase.Accumulate;
+        for (int i = 0; i < (late ? count : l.Count); i++)
         {
+            int di = late ? GuiCapture.ModelOrder[i] : l.First + i;
             ref GuiCapture.Draw d = ref GuiCapture.Draws[di];
+            if (model && d.Weighted != weighted) continue;
+            if (samples > 1 && IsCoverage(in d) != covering) continue;
+            float solid = 0f;
+            if (model && !weighted && !late && d.Content == 0 && SortedAlpha(in d)) continue;
+            if (model && !weighted && HostedAlpha(in d))
+            {
+                int feat = GuiCapture.Con.Draws[d.ConAt].Feat;
+                bool split = Issue.BlendedAlphaHost(true, feat) && ContentPrograms.HasDeferred(feat)
+                    && Issue.SplitsSolid(0, true, false, DrawRecipe.BlendSrcAlpha, DrawRecipe.BlendInvSrcAlpha);
+                if (!late && !split) continue;
+                if (split) solid = late ? -AlloyClasses.SolidCut : AlloyClasses.SolidCut;
+            }
             VertexLayoutId layout;
             BufferId vtx, idx;
             if (d.Arena)
@@ -322,16 +381,41 @@ internal static unsafe partial class GuiPassVk
             if (layout.IsNull || vtx.IsNull || (d.Indexed && idx.IsNull)) { s.NoLayout++; continue; }
             if (Topo(d.Prim, log) is not { } topo) { s.Skipped++; continue; }
             if (Blend(in d, log) is not { } blend) { s.Skipped++; continue; }
-            GuiContent.VkPair? content = d.Content == 0 ? null : ContentProgram(vk, d.Content, d.ConAt, log);
+            GuiContent.VkPair? content = d.Content == 0 ? null : ContentProgram(vk, d.Content, d.ConAt, log, d.Arena && model);
             // a twin with no terms for this draw or no table to read takes the baked texel
             if (content?.Twin != null && (d.ConAt < 0 || s.ConRows.IsNull)) content = null;
+            if (solid != 0f && content?.Twin == null)
+            {
+                if (!late) continue;
+                solid = 0f;
+            }
+            var capturedBlend = blend;
+            float cut = covering ? CoverageLayer.Cut : model && d.Arena ? AlloyClasses.Discard((int)d.ModelClass) : -1f;
+            if (covering || solid > 0f || (model && d.Arena && content?.Twin != null && d.ModelClass == AlloyClass.Cutout)) blend = 0;
             GuiVkProg prog = content?.Program ?? s.Prog!;
-            PipelineId pipe = Pipeline(prog, layout, blend, topo, log);
+            if (weighted)
+            {
+                prog = (phase == ModelPhase.Front ? prog.Front : prog.Accum)!;
+                blend = 0;
+            }
+            PipelineId pipe = covering
+                ? Pipeline(prog, layout, 0, topo, Format.Rgba16F, log, samples, true)
+                : Pipeline(prog, layout, blend, topo, log);
+            if (pipe.IsNull && model && content != null && !weighted && !covering)
+            {
+                if (solid > 0f) continue;
+                content = null;
+                prog = s.Prog!;
+                pipe = Pipeline(prog, layout, capturedBlend, topo, log);
+            }
             if (pipe.IsNull) { s.Skipped++; continue; }
-            int loose = content == null ? GuiBlock(prog, gamma, log) : ContentBlock(content, di, l.W, l.H, gamma, log);
+            int loose = content != null ? ContentBlock(content, prog, cut, solid, di, l.W, l.H, gamma, log)
+                : weighted ? Block(prog, new GuiFill(prog.ModelTerms!.BoneStart, prog.ModelTerms.Gamma, gamma), log)
+                : GuiBlock(prog, gamma, log);
             if (loose < 0) return false;
             if (pipe != b.Pipe) { side.SetPipeline(pipe); b.Pipe = pipe; b.StateSet = false; }
-            var depth = new DepthState(d.DepthTest, d.DepthWrite, GlDepth.NearerOrEqual);
+            bool write = phase == ModelPhase.Front || (phase != ModelPhase.Accumulate && d.DepthWrite);
+            var depth = new DepthState(d.DepthTest, write, GlDepth.NearerOrEqual);
             var raster = new RasterState(d.Cull ? CullMode.Back : CullMode.None, cw);
             if (!b.StateSet || depth != b.Depth) { side.SetDepthState(depth); b.Depth = depth; }
             if (!b.StateSet || raster != b.Raster) { side.SetRasterState(raster); b.Raster = raster; }
@@ -355,9 +439,32 @@ internal static unsafe partial class GuiPassVk
             }
             if (d.Indexed) side.DrawIndexed(d.Count, 1, (int)(d.Offset / sizeof(ushort)), d.BaseVertex, di);
             else side.Draw(d.Count, 1, (int)d.Offset, di);
+            if (phase != ModelPhase.Front && model && d.Arena && d.Content != 0 && d.ConAt >= 0 && Renderer.ModelTrace.V)
+                TraceModel(l.Target, in d, content, solid, covering, log);
             s.Drawn++;
         }
         return true;
+    }
+
+    private static void TraceModel(uint target, in GuiCapture.Draw d, GuiContent.VkPair? pair, float solid, bool covering, ExtenderLog log)
+    {
+        ref GuiCapture.ConDraw c = ref GuiCapture.Con.Draws[d.ConAt];
+        bool alpha = ShaderFeatures.IsContent(c.Feat) && ContentPrograms.MayAlterAlpha(c.Feat);
+        bool blended = d.ModelClass == AlloyClass.Blended;
+        ModelRoute route = pair == null ? ModelRoute.Fallback : covering ? ModelRoute.Coverage : d.Weighted ? ModelRoute.Weighted
+            : solid > 0 ? ModelRoute.Solid : solid < 0 ? ModelRoute.Fringe
+            : HostedAlpha(in d) ? ModelRoute.Sorted : ModelRoute.Captured;
+        var seen = _s.ModelRoutes;
+        if (seen.Count >= 4096) seen.Clear();
+        if (!seen.Add((target, c.Recipe, DrawRecipe.Gen(c.Recipe), d.Content, c.FailedUnits, d.ModelClass, alpha, route, OitPass.Mode))) return;
+        string world = !blended ? d.ModelClass.ToString() : OitPass.Mode == 0 ? "sorted"
+            : Issue.SitsOitOut(alpha, DrawRecipe.Src(c.Recipe), DrawRecipe.Dst(c.Recipe)) ? "hosted" : "weighted eligible";
+        string material = DrawRecipe.Mtr(c.Recipe)?.Name ?? "unnamed";
+        log.Always($"ModelView target={target} material={material} {GuiContent.What(d.Content)} class={d.ModelClass} "
+                 + $"altersAlpha={alpha} worldPolicy={world} preview={route} depthWrite={!d.Weighted && d.DepthWrite}");
+        for (int unit = 1; unit <= GuiCapture.ConMapCount; unit++)
+            if ((c.FailedUnits & (1 << unit)) != 0)
+                log.Always($"ModelView material={material} unit={unit} recipeTexture={DrawRecipe.TexName(c.Recipe, DrawRecipe.SlotOfUnit(unit))} load failed, slot disabled");
     }
 
     /// <summary>The solved model view into the pass open over the view's own texture: the same full-screen draw GL
@@ -369,7 +476,7 @@ internal static unsafe partial class GuiPassVk
         if (!s.SolveSaid)
         {
             s.SolveSaid = true;
-            log.Always($"GuiPassVk: a model view with additive draws is solved over black and white ({w}x{h})");
+            log.Always($"GuiPassVk: a model view with translucent draws is solved over black and white ({w}x{h})");
         }
         Vector4 bg = Background(tex);
         int loose = Block(s.Solve, new SolveFill(s.SolveBg, bg), log);
@@ -402,10 +509,12 @@ internal static unsafe partial class GuiPassVk
         View v = s.Views[(uint)k < (uint)s.Views.Length ? k : 0];
         if (v.Tex == tex && v.W == w && v.H == h && !v.Colour.IsNull) return v;
         vk.Destroy(v.Colour); vk.Destroy(v.Depth); vk.Destroy(v.Black); vk.Destroy(v.White);
+        ReleaseWeighted(vk, v);
+        ReleaseCoverage(vk, v);
         v.Tex = tex; v.W = w; v.H = h;
         v.Colour = vk.CreateImage(new ImageDesc(ImageKind.Tex2D, ViewFormat, w, h, 1, 1, 1, 1,
                                                 ImageUse.ColorTarget | ImageUse.Sampled | ImageUse.CopyDst, $"vk gui model view {k}"));
-        v.Depth = vk.CreateImage(new ImageDesc(ImageKind.Tex2D, DepthFormat, w, h, 1, 1, 1, 1, ImageUse.DepthTarget, $"vk gui model view {k} depth"));
+        v.Depth = vk.CreateImage(new ImageDesc(ImageKind.Tex2D, DepthFormat, w, h, 1, 1, 1, 1, ImageUse.DepthTarget | ImageUse.Sampled, $"vk gui model view {k} depth"));
         v.Black = vk.CreateImage(new ImageDesc(ImageKind.Tex2D, ViewFormat, w, h, 1, 1, 1, 1,
                                                ImageUse.ColorTarget | ImageUse.Sampled, $"vk gui model view {k} over black"));
         v.White = vk.CreateImage(new ImageDesc(ImageKind.Tex2D, ViewFormat, w, h, 1, 1, 1, 1,
@@ -431,7 +540,10 @@ internal static unsafe partial class GuiPassVk
     /// name.</summary>
     private static ImageId ViewImage(int tex)
     {
-        foreach (View v in _s.Views) if (v.Tex == (uint)tex && v.Tex != 0) return v.Colour;
-        return default;
+        // GL names can be recycled across slots. Only the current owner may supply a preview.
+        var owner = NuiModelDoll.OfTexture((uint)tex);
+        if (owner == null) return default;
+        View v = _s.Views[owner.Index];
+        return v.Tex == (uint)tex ? v.Colour : default;
     }
 }

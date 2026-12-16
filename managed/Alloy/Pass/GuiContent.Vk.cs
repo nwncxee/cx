@@ -19,10 +19,14 @@ internal static unsafe partial class GuiContent
 
     /// <summary>The loose terms <c>cx_gui_v</c> and <c>cx_guicon_f</c> read: the GUI program's two, and the draw's row, slot
     /// mask and view size. <see cref="Feat"/> and <see cref="Epoch"/> are the pair and the lane layout it was translated against.</summary>
-    internal sealed record TwinTerms(int BoneStart, int Gamma, int Row, int Slots, int Screen)
+    internal sealed record TwinTerms(int BoneStart, int Gamma, int Row, int Slots, int Screen, int Time, int Coverage)
     {
         public int Feat, Epoch;
     }
+
+    internal static TwinTerms LocateTwin(GuiVkProg q)
+        => new(q.Loc("uBoneStart"), q.Loc("uGamma"), q.Loc("uGuiRow"), q.Loc("uGuiSlots"),
+               q.Loc("uGuiScreen"), q.Loc("uTimeOfDay"), q.Loc("uModelCoverage"));
 
     /// <summary>How a pair runs on a GUI part. <see cref="Route.Engine"/>: as the engine compiles it, fed the terms
     /// <see cref="Feed"/> writes. <see cref="Route.Twin"/>: inside the GUI's program, because it samples a material unit
@@ -46,37 +50,53 @@ internal static unsafe partial class GuiContent
     private const string TwinMark = "//$GUI-CONTENT-REGION";
 
     /// <summary>A twin's fragment stage as it compiles, or null with <paramref name="why"/> when the half is refused.</summary>
-    internal static string? TwinFs(string vs, string fs, ContentStage.Param[] lanes, Func<string, string?> chain, ExtenderLog log, out string why)
+    internal static string? TwinFs(string vs, string fs, ContentStage.Param[] lanes, Func<string, string?> chain, ExtenderLog log, out string why, ContentStage.Result? vertex = null)
     {
         string head = ShaderSource.Get("cx_guicon_f.glsl");
         int at = head.IndexOf(TwinMark, StringComparison.Ordinal);
         if (at < 0) { why = "cx_guicon_f.glsl has lost its region"; return null; }
-        ContentStage.Result r = ContentStage.GuiHalf(vs, fs, lanes, chain, head[..at], log);
+        ContentStage.Result r = ContentStage.GuiHalf(vs, fs, lanes, chain, head[..at], log, vertex);
         if (r.Refused != null) { why = r.Refused; return null; }
         why = "";
         string what = $"GuiContent twin {vs}/{fs}";
-        string text = VkGlsl.Version + head[..at] + r.Host + head[(at + TwinMark.Length)..];
+        string text = VkGlsl.Version + (vertex == null ? "" : "#define CX_MODEL_VERTEX 1\n") + head[..at] + r.Host + head[(at + TwinMark.Length)..];
         return ShaderResource.Tokens(VanillaShader.Splice(ShaderTexts.Lib(text, log, what), log, what, true, true));
     }
 
     /// <summary>The twin of pair <paramref name="vs"/>/<paramref name="fs"/> on <paramref name="lanes"/>; null (logged) when refused.</summary>
-    internal static VkPair? VkTwin(VkBackend vk, string vs, string fs, ContentStage.Param[] lanes, Func<string, string?> chain, ExtenderLog log)
+    internal static VkPair? VkTwin(VkBackend vk, string vs, string fs, ContentStage.Param[] lanes, Func<string, string?> chain, ExtenderLog log, bool modelView = false)
     {
         string what = $"GuiContent twin {vs}/{fs}";
-        if (TwinFs(vs, fs, lanes, chain, log, out string why) is not { } text)
+        string vertexText = GuiPassVk.Text("cx_gui_v.glsl", log);
+        ContentStage.Result? vertex = null;
+        if (modelView)
+        {
+            string head = ShaderSource.Get("cx_model_v.glsl");
+            vertex = ContentStage.ModelVertex(vs, fs, chain, head, log);
+            if (vertex.Refused != null || vertex.Params.Length > lanes.Length ||
+                !lanes.AsSpan(0, vertex.Params.Length).SequenceEqual(vertex.Params))
+            {
+                log.Always($"{what}: model vertex refused: {vertex.Refused ?? "parameter layout changed"}");
+                return null;
+            }
+            vertex.Params = lanes;
+            vertexText = ShaderResource.Tokens(VanillaShader.Splice(ShaderTexts.Lib(
+                head.Replace("//$MODEL-VERTEX", vertex.Host, StringComparison.Ordinal), log, what), log, what, true, true));
+        }
+        if (TwinFs(vs, fs, lanes, chain, log, out string why, vertex) is not { } text)
         {
             log.Always($"{what}: NOT RUN -- {why}. These GUI parts draw through Alloy's own GUI program");
             return null;
         }
         TwinTerms? terms = null;
-        GuiVkProg? p = GuiVkProg.Build(vk, GuiPassVk.Text("cx_gui_v.glsl", log), text, new Dictionary<string, uint>(StringComparer.Ordinal), what,
-                                       q => terms = new TwinTerms(q.Loc("uBoneStart"), q.Loc("uGamma"), q.Loc("uGuiRow"), q.Loc("uGuiSlots"), q.Loc("uGuiScreen")), log);
+        GuiVkProg? p = GuiVkProg.Build(vk, vertexText, text, new Dictionary<string, uint>(StringComparer.Ordinal), what,
+                                       q => terms = LocateTwin(q), log);
         if (p == null || terms == null)
         {
             log.Always($"{what}: NOT RUN on Vulkan (logged above) -- these GUI parts draw through Alloy's own GUI program");
             return null;
         }
-        log.Always($"{what}: built -- its fragment half runs under the GUI's vertex stage and light, over {lanes.Length} lane(s)");
+        log.Always($"{what}: built with {(modelView ? "material" : "GUI")} vertex stage over {lanes.Length} lane(s)");
         return new VkPair(p, new Prog()) { Twin = terms };
     }
 
@@ -92,12 +112,14 @@ internal static unsafe partial class GuiContent
     /// <summary>Key <paramref name="key"/>'s program for Vulkan, or null when the pair has no program of its own or
     /// a step refused it (each logged where it happens). The caller then draws these parts through Alloy's own GUI
     /// program, exactly as GL does for a key whose build returned null.</summary>
-    internal static VkPair? VkBuild(VkBackend vk, int key, int feat, ExtenderLog log)
+    internal static VkPair? VkBuild(VkBackend vk, int key, int feat, ExtenderLog log, bool modelView = false)
     {
         if (!Texts(key, log, out string v, out string f)) return null;
         (string vsName, string fsName) = Pair(key);
         string? vsChain = VanillaShader.ChainText(vsName);
-        switch (RouteOf(v, f, vsChain != null && ContentStage.StockShaped(vsChain, false)))
+        Route route = RouteOf(v, f, vsChain != null && ContentStage.StockShaped(vsChain, false));
+        bool paired = modelView && route == Route.None;
+        switch (paired ? Route.Twin : route)
         {
             case Route.None:
                 log.Always($"{What(key)}: samples past texUnit0 with a vertex half of its own -- these GUI parts draw through Alloy's own GUI program");
@@ -108,7 +130,7 @@ internal static unsafe partial class GuiContent
                     log.Always($"{What(key)}: its lanes are not known (feature {feat}; logged above) -- these GUI parts draw through Alloy's own GUI program");
                     return null;
                 }
-                VkPair? twin = VkTwin(vk, vsName, fsName, ContentPrograms.Params(feat), VanillaShader.ChainText, log);
+                VkPair? twin = VkTwin(vk, vsName, fsName, ContentPrograms.Params(feat), VanillaShader.ChainText, log, paired);
                 if (twin?.Twin is { } t) { t.Feat = feat; t.Epoch = ContentPrograms.Epoch(feat); }
                 return twin;
         }

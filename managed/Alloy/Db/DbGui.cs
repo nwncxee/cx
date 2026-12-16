@@ -140,6 +140,9 @@ internal static unsafe class DbGui
         if (!GuiCapture.BeginDbLayer(v.X, v.Y, v.W, v.H, near, far, clear, overlay)) { _refusedNoLayer++; LastWhy = 'l'; return 0; }
         CX.Services.Nui.NuiModelDoll.ModelSlot? slot = CX.Services.Nui.NuiModelDoll.OfScene(SceneDb.SceneFacade[s]);
         uint redirect = slot?.TargetTex ?? 0u;
+        bool atomic = redirect != 0 && Renderer.ModelMaterials.Boot;
+        long pendingBefore = _lPending;
+        GuiCapture.ModelStart start = atomic ? GuiCapture.ModelStart.Capture() : default;
         if (redirect != 0) GuiCapture.Layers[GuiCapture.LayerN - 1].Target = redirect;
         CX.Services.Nui.ModelLight light = slot?.Light ?? CX.Services.Nui.NuiModelLook.EngineLight;
 
@@ -173,7 +176,12 @@ internal static unsafe class DbGui
             for (int o = head; o >= 0; o = _objNext[o])
                 if (SceneDb.Objects.LiveAt(o))
                     issued += DrawOne(o, s, in v, in viewProj, lit, in light, nowMs, dump, syncScene, ref walked, ref hidden, ref texts);
-        GuiCapture.EndDbLayer();
+        if (atomic && _lPending != pendingBefore)
+        {
+            start.Defer();
+            issued = 0;
+        }
+        else GuiCapture.EndDbLayer();
         if (redirect != 0 && issued > 0) CX.Services.Nui.NuiModelDoll.MarkRendered(slot!);
         LastWhy = clear ? 'C' : 'd'; LastIssued = issued;
         return Close(s, in v, dump, walked, hidden, texts, issued, near, far, clear, lit);
@@ -386,7 +394,8 @@ internal static unsafe class DbGui
                 PltRows = !plt ? null : SceneDb.PartPltOwn[p] ? SceneDb.PartPltRow : SceneDb.ObjPltRow,
                 PltAt = plt && SceneDb.PartPltOwn[p] ? p * SceneDb.PltLayers : o * SceneDb.PltLayers,
                 Arena = true, ArenaFmt = (int)MeshArena.PubFormat(range), Prim = EngineTokens.TRIANGLES, Count = idx, Offset = off, BaseVertex = baseVertex,
-                Tex = (int)tex, Bones = bones, Content = DrawRecipe.Content(recipe),
+                Tex = (int)tex, Bones = bones, Content = DrawRecipe.Content(recipe), ModelClass = (AlloyClass)cls,
+                ModelCoverage = (fl & RecipeFlag.Coverage) != 0, ModelCenter = SceneDb.PartCenter[p],
                 Mvp = world * viewProj,
                 Mv = world * v.View,
                 Colour = loadPanel && Surround(recipe) ? new Vector4(0f, 0f, 0f, alpha) : new Vector4(tint.X, tint.Y, tint.Z, alpha),
@@ -419,7 +428,11 @@ internal static unsafe class DbGui
                 d.Emissive = new Vector4(emi, 1f);
             }
             // a map still loading keeps the baked texel for now, rather than a stage reading its stand-in as black
-            if (d.Content != 0 && !ContentTerms(p, recipe, syncTex, out d.Con)) d.Content = 0;
+            if (d.Content != 0 && !ContentTerms(p, recipe, syncTex, out d.Con))
+            {
+                _lPending++;
+                d.Content = 0;
+            }
             if (_dumpLayer && _dumpPartN < DumpParts)
             {
                 _dumpPartN++;
@@ -442,9 +455,11 @@ internal static unsafe class DbGui
     private static bool ContentTerms(int p, int recipe, bool syncTex, out GuiCapture.ConDraw con)
     {
         con = default;
+        con.Recipe = recipe;
         con.Feat = DrawRecipe.Feat(recipe);
         con.Row = DrawRecipe.ContentRowFor(recipe, SceneDb.PartObj[p]);
         con.Slots = DrawRecipe.Slots(recipe);
+        bool ready = true;
         for (int k = 0; k < GuiCapture.ConMapCount; k++)
         {
             TexId id = SceneDb.PartTex(p, recipe, DrawRecipe.SlotOfUnit(k + 1));
@@ -455,9 +470,17 @@ internal static unsafe class DbGui
                 else TexRegistry.PromoteUrgent(id);
             }
             if (TexRegistry.TryResident(id, out uint name, out _)) con.Maps[k] = (int)name;
-            else if (TexRegistry.StateOf(id) == TexState.Loading) return false;
+            else if (TexRegistry.StateOf(id) == TexState.Loading) ready = false;
+            else if (TexRegistry.StateOf(id) == TexState.Failed && GuiCapture.LayerN > 0 &&
+                     GuiCapture.Layers[GuiCapture.LayerN - 1].Target != 0 && Renderer.ModelMaterials.Boot)
+            {
+                // A white stand-in must not become a normal or opacity sample.
+                con.Slots &= ~DrawRecipe.MaskBitOf(DrawRecipe.SlotOfUnit(k + 1), con.Feat);
+                con.FailedUnits |= 1 << (k + 1);
+            }
         }
-        return true;
+        // Request all maps together even when an earlier slot is still streaming.
+        return ready;
     }
 
     /// <summary>The row <see cref="ContentTerms"/> gives part <paramref name="p"/> on <paramref name="recipe"/>.</summary>
@@ -717,7 +740,7 @@ internal static unsafe class DbGui
          + (_refusedNoLayer > 0 ? $" LAYERS REFUSED {_refusedNoLayer}" : "")
          + (_refusedNoPass > 0 ? $" NO GUI PASS {_refusedNoPass}" : "")
          + (_bubblesRefused > 0 ? $" {_bubblesRefused} vanilla bubble view(s) refused (CX draws its own)" : "")
-         + (_lPending > 0 ? $" {_lPending} part(s) skipped still streaming" : "")
+         + (_lPending > 0 ? $" {_lPending} part(s) waiting on textures" : "")
          + (_notFinite > 0 ? $" {_notFinite} part(s) with a NON-FINITE matrix NOT DRAWN" : "")
          + " " + DbAnim.AttachStats()
          + (_noRecipe + _noGeometry + _noPalette + _noTexture + _badRange == 0 ? ""

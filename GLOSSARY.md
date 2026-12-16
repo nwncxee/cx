@@ -293,6 +293,9 @@ What a server can ask the client to draw in and beside its NUI windows. The cont
   `model.<key>.*` keys. Its **doll** is the throwaway copy of the target the client builds and
   draws; the target itself is only read. Alloy draws it, and nothing else does: a session Alloy
   stood down draws no model view and withdraws `cx_cap_modelview`.
+- **Model-view material parity** — a doll uses the same material inputs, shader behavior and
+  coverage rules as its world counterpart. The model view keeps its own camera and lighting,
+  so the pixels can differ even when the material matches.
 - **Stand-in** — the picture a model view shows until its doll has drawn, and when it has none.
 - **Held image** — the image that follows the pointer while `held.image` names one. A **held
   pick** is the image a press on a NUI element shows at once, before the server answers.

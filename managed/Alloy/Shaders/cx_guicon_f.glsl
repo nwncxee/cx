@@ -5,6 +5,7 @@
 // nothing set reads: a GUI scene has no fog, keyhole, area light or probe. cx_featdecl's own terms stay loose, so they read 0.
 #define CX_GUI_TWIN 1
 #include "cx_guilib.glsl"
+#include "cx_surfaceframe.glsl"
 #include "cx_featdecl.glsl"
 
 uniform int uGuiRow;       // the draw's ContentTable row, -1 for none
@@ -34,11 +35,20 @@ const int vDraw = 0;
 #define vUV vUv
 #define vWorld vPos
 #define vDepth (-vPos.z)
+#ifdef CX_MODEL_VERTEX
+in vec4 vTan;
+#else
 const vec4 vTan = vec4(0.0);
+#endif
 const vec3 uEyePos = vec3(0.0);
 const vec2 uKeyholeCam = vec2(0.0);
 const vec3 uKeyholeDia = vec3(0.0);
+#ifdef CX_MODEL_VERTEX
+// Model positions and the studio key are already in the same view space.
+vec3 uAreaAmbient, uAreaDiffuse, uAreaDir;
+#else
 const vec3 uAreaAmbient = vec3(0.0), uAreaDiffuse = vec3(0.0), uAreaDir = vec3(0.0, 0.0, 1.0);
+#endif
 const vec2 uAtten = vec2(0.0);
 const vec4 uFogParams = vec4(0.0), uFogColor = vec4(0.0);
 const vec3 CX_ENV_GREY_LIN = vec3(0.4098);
@@ -71,8 +81,12 @@ float CxPltScheme(int draw, int layer)
 
 //$GUI-CONTENT-REGION
 
-// A GUI scene never alpha-tests (Scene::RenderOnlyGobs), so the stock setup's cut has nothing to do.
-bool CxCoverCut(float coverage, float alpha) { return false; }
+// x is the recipe cut. Positive y selects the solid interior, negative y the fringe.
+uniform vec2 uModelCoverage;
+bool CxCoverCut(float coverage, float alpha)
+{
+    return uModelCoverage.x >= 0.0 && coverage <= uModelCoverage.x;
+}
 
 // A lit part whose stage gave it a material of its own, as inc_lighting.shd's ComputeLighting shades one under
 // SPECULAR_LIGHT: the diffuse share 1 - fEnvironmentSpecularity, the environment as specular light scaled by that
@@ -114,6 +128,9 @@ void main()
 #ifdef CX_CONTENT_SLOT_MASK
     slots &= CX_CONTENT_SLOT_MASK;
 #endif
+#if !defined(CX_CONTENT_OWN_ALPHA) && !defined(CX_CONTENT_ENVMAP)
+    if ((slots & CX_SLOT_ENV) == 0 && CxCoverCut(t.a, 1.0)) discard;
+#endif
     float specTexel = (slots & CX_SLOT_SPEC) != 0 ? texture(uSpecTex, vUv).r : 0.0;
     float roughTexel = (slots & CX_SLOT_ROUGH) != 0 ? texture(uRoughTex, vUv).r : 0.0;
     vec3 pbr = CxSynthPbr(uDraw[0].pbr.xyz, slots, envLevel, specTexel, roughTexel);
@@ -122,14 +139,34 @@ void main()
     FragmentColor = vec4(1.0);
     vFragmentNormal = vNrm;
     vSurfaceNormal = vNrm;
+#ifdef CX_MODEL_VERTEX
+    vec3 n = CxFaceNormal(vNrm, gl_FrontFacing);
+    vFragmentNormal = n;
+    if ((slots & CX_SLOT_NORMAL) != 0)
+    {
+        vec3 tdir, bdir;
+        float inv;
+        CxSurfaceFrame(n, vTan, dFdx(vPos), dFdy(vPos), dFdx(vUv), dFdy(vUv), tdir, bdir, inv);
+        vFragmentNormal = CxMappedNormal(n, tdir, bdir, inv, CxNormalSample(texture(uNrmTex, vUv).rg));
+    }
+#endif
     vViewToSurface_n = normalize(vPos);
     fSpecularity = pbr.x; fRoughness = pbr.y; fMetallicness = pbr.z;
     SpecularColor = specColour;
     cxFresnel = CxBareMaterial(uDraw[0].pbr.xyz, slots) ? 0.0 : 1.0;
+#ifdef CX_MODEL_VERTEX
+    // Expose the existing light to material code that evaluates its own directional response.
+    uAreaAmbient = GuiLight(r, flags, vec3(0.0), true, uAreaDir, uAreaDiffuse);
+    if ((flags & 4) == 0) uAreaAmbient = uAreaDiffuse = vec3(0.0);
+#endif
     CxHostSurface(CX_FEAT_CONTENT0);
     envLevel = fEnvMapLevel;
     // the GUI's own shading stays the part's until its stage rebuilds or edits the material it was handed
     bool own = vec3(fSpecularity, fRoughness, fMetallicness) != pbr || SpecularColor != specColour;
+#ifdef CX_MODEL_VERTEX
+    // A shader can keep the map-derived material unchanged and still need the light lobe.
+    own = own || (slots & (CX_SLOT_SPEC | CX_SLOT_ROUGH)) != 0;
+#endif
     vec4 c = own && (flags & 4) != 0 ? GuiSpecShade(r, flags, FragmentColor.rgb, vFragmentNormal)
                                      : GuiShade(r, flags, FragmentColor.rgb, 1.0, envLevel, vFragmentNormal);
 #ifdef CX_CONTENT_SELFILLUM
@@ -140,5 +177,8 @@ void main()
 #ifdef CX_CONTENT_POST
     c = CxHostPost(c);
 #endif
-    frag = vec4(RevertColorSpace(c.rgb), c.a * part);
+    float opacity = c.a * part;
+    if (uModelCoverage.y > 0.0 && opacity < uModelCoverage.y) discard;
+    if (uModelCoverage.y < 0.0 && opacity >= -uModelCoverage.y) discard;
+    frag = vec4(RevertColorSpace(c.rgb), opacity);
 }
