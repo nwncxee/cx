@@ -194,6 +194,27 @@ internal static class EscOrderApprovedExamples
               $"E39 Esc closes the chest as its X does and keeps the inventory: shown={shown} taken={taken} open={inv.Inv.Open} acts=[{inv.Seen}]");
         });
 
+        // Given a chest open in the CX inventory's loot pane and inventory.esccontainerfirst off
+        // When the player presses Esc
+        // Then one Esc closes the inventory (and its container) at once and the game menu does not open
+        {
+            bool was = InventoryKnobs.EscClosesContainerFirst.V;
+            InventoryKnobs.EscClosesContainerFirst.SetTransient(false);
+            try
+            {
+                UiHost.Alone(() =>
+                {
+                    var inv = new Inventory(open: true);
+                    inv.Inv.Loot.Reset(Chest, Stopwatch.GetTimestamp());
+                    bool shown = inv.Inv.LootShown;
+                    bool taken = Press();
+                    check.Expect(shown && taken && !inv.Inv.Open && inv.Acts.Count == 1 && inv.Acts[0].Kind == InvActKind.Close,
+                      $"Esc with esccontainerfirst off closes inventory and container together: shown={shown} taken={taken} open={inv.Inv.Open} acts=[{inv.Seen}]");
+                });
+            }
+            finally { InventoryKnobs.EscClosesContainerFirst.SetTransient(was); }
+        }
+
         // Given the chat window's gear panel open, no field being edited
         // When the player presses Esc
         // Then the gear panel closes, the chat window stays open and the game menu does not open

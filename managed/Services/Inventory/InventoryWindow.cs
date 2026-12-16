@@ -604,7 +604,7 @@ internal sealed partial class InventoryWindow
         {
             if (_drag || _press) { _drag = _press = false; return true; }
             if (SearchFocused) { SearchFocused = false; return true; }
-            if (LootShown) { Act?.Invoke(new InvAction(InvActKind.CloseLoot, Other: Loot.Oid)); return true; }
+            if (LootShown && InventoryKnobs.EscClosesContainerFirst.V) { Act?.Invoke(new InvAction(InvActKind.CloseLoot, Other: Loot.Oid)); return true; }
             Act?.Invoke(new InvAction(InvActKind.Close));
             return true;
         }
