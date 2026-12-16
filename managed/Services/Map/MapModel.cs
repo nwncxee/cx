@@ -288,28 +288,35 @@ internal sealed class MapModel
         MapPolicy.CopyActivePings(Snap.AreaResRef, nowSec, AreaPings);
 
         // Adaptive camera cone tone: sample local tiles under/ahead of the player and damp smoothly.
-        var fog = CX.Ui.PanelChrome.C(CX.Ui.PanelChrome.ListBg, 1f);
-        TileTone targetTone = MapTileTone.SampleUnderCone(
-            Snap, ActiveOverlay, Snap.PlayerX, Snap.PlayerY, Snap.CameraConeRad,
-            fog.r, fog.g, fog.b);
-        if (!_coneToneInit)
+        if (MapKnobs.CameraCone.V)
         {
-            _coneToneInit = true;
-            ConeBgR = targetTone.R;
-            ConeBgG = targetTone.G;
-            ConeBgB = targetTone.B;
-            ConeBgLuma = targetTone.Luma;
-            ConeDarkMode = RustHost.ToneDarkModeStep(ConeDarkMode, initialized: false, ConeBgLuma);
+            var fog = CX.Ui.PanelChrome.C(CX.Ui.PanelChrome.ListBg, 1f);
+            TileTone targetTone = MapTileTone.SampleUnderCone(
+                Snap, ActiveOverlay, Snap.PlayerX, Snap.PlayerY, Snap.CameraConeRad,
+                fog.r, fog.g, fog.b);
+            if (!_coneToneInit)
+            {
+                _coneToneInit = true;
+                ConeBgR = targetTone.R;
+                ConeBgG = targetTone.G;
+                ConeBgB = targetTone.B;
+                ConeBgLuma = targetTone.Luma;
+                ConeDarkMode = RustHost.ToneDarkModeStep(ConeDarkMode, initialized: false, ConeBgLuma);
+            }
+            else
+            {
+                float toneRate = UiMotion.ScaleRate(7f);
+                float toneAlpha = toneRate <= 0f ? 1f : 1f - MathF.Exp(-dt * toneRate);
+                ConeBgR += (targetTone.R - ConeBgR) * toneAlpha;
+                ConeBgG += (targetTone.G - ConeBgG) * toneAlpha;
+                ConeBgB += (targetTone.B - ConeBgB) * toneAlpha;
+                ConeBgLuma = MapTileTone.Luma(ConeBgR, ConeBgG, ConeBgB);
+                ConeDarkMode = RustHost.ToneDarkModeStep(ConeDarkMode, initialized: true, ConeBgLuma);
+            }
         }
         else
         {
-            float toneRate = UiMotion.ScaleRate(7f);
-            float toneAlpha = toneRate <= 0f ? 1f : 1f - MathF.Exp(-dt * toneRate);
-            ConeBgR += (targetTone.R - ConeBgR) * toneAlpha;
-            ConeBgG += (targetTone.G - ConeBgG) * toneAlpha;
-            ConeBgB += (targetTone.B - ConeBgB) * toneAlpha;
-            ConeBgLuma = MapTileTone.Luma(ConeBgR, ConeBgG, ConeBgB);
-            ConeDarkMode = RustHost.ToneDarkModeStep(ConeDarkMode, initialized: true, ConeBgLuma);
+            _coneToneInit = false;
         }
     }
 

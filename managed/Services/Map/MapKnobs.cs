@@ -14,7 +14,7 @@ internal static class MapKnobs
 
     internal static readonly KnobGroup G;
     internal static readonly Knob<bool> Enabled, Minimap, Rotate, Lock, ClickThrough;
-    internal static readonly Knob<bool> Coords, Transitions, Trail, Grid, EdgeIndicators, ClickWalk, AboveNui;
+    internal static readonly Knob<bool> Coords, Transitions, Trail, Grid, CameraCone, EdgeIndicators, ClickWalk, AboveNui;
     internal static readonly Knob<string> Shape, LabelPos, Clock, Anim, MinimapKey;
     internal static readonly Knob<float> MinimapSize, MinimapZoom, Opacity, MoveFade, Scale, FullOpacity;
     internal static readonly TextStyle Text;
@@ -81,6 +81,8 @@ internal static class MapKnobs
             help: "Draws a fading trail of your recent footsteps within the current area.").AllowServerDisableOnly();
         Grid = G.Toggle("grid", "Show tile grid", false, Tier.Advanced,
             help: "Draws subtle 10-metre tile boundaries over explored tiles on the full map.").AllowServer();
+        CameraCone = G.Toggle("cameracone", "Show camera view cone", true, Tier.Advanced,
+            help: "Draws the camera's field-of-view cone on the full area map.").AllowServer();
         EdgeIndicators = G.Toggle("edgeindicators", "Off-screen rim indicators", true, Tier.Advanced,
             help: "Shows directional pips along the minimap border pointing toward off-screen party members and server markers.").AllowServer();
         ClickWalk = G.Toggle("clickwalk", "Ctrl+Click to walk on map", true, Tier.Advanced,
