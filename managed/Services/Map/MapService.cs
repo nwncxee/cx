@@ -59,17 +59,14 @@ public sealed unsafe class MapService : IExtenderService
 
     internal static bool IsCapabilityLive => _s.Hooked && MapKnobs.Enabled.V;
 
-    /// <summary>True while the full map or minimap is being dragged or resized (for grid-snap overlay).</summary>
-    internal static bool Placing => _s.Full.Placing || _s.Minimap.Placing;
-
-    /// <summary>Live minimap outer visual bounding rect for window-to-window snapping (<see cref="Chat.ChatService.GatherSnapRects"/>).</summary>
+    /// <summary>Live minimap outer visual bounding rect, rim buttons and badges included: its <see cref="WindowSnap"/> slot.</summary>
     internal static bool MinimapSnapRectOut(out (float X, float Y, float W, float H) r)
     {
         r = _s.Minimap.OuterRect;
         return CanShowMinimap() && _s.Minimap.Size > 0f;
     }
 
-    /// <summary>Live full-map bounding rect for window-to-window snapping (<see cref="Chat.ChatService.GatherSnapRects"/>).</summary>
+    /// <summary>Live full-map bounding rect: its <see cref="WindowSnap"/> slot.</summary>
     internal static bool FullSnapRectOut(out (float X, float Y, float W, float H) r)
     {
         r = (_s.Full.X, _s.Full.Y, _s.Full.W, _s.Full.H);
@@ -281,7 +278,6 @@ public sealed unsafe class MapService : IExtenderService
         _s.Full.OnMoved = MapKnobs.FullPlacement.SavePosition;
         _s.Full.OnResized = (w, h) => MapKnobs.FullPlacement.SaveBounds(_s.Full.X, _s.Full.Y, w, h);
         _s.Full.OnKeyboardFocusChanged = SyncKeyboard;
-        _s.Full.GatherSnapRects = static () => Chat.ChatService.GatherSnapRects(null, includeDialog: true, includeQuickbar: true, includeMinimap: true, includeFullMap: false);
 
         _s.Minimap.OnOpenFullMap = OnEngineToggleMap;
         _s.Minimap.OnRequestQuickPin = (_, _, _) =>
@@ -302,7 +298,6 @@ public sealed unsafe class MapService : IExtenderService
             MapKnobs.MinimapPlacement.SavePosition(_s.Minimap.X, _s.Minimap.Y);
             MapKnobs.MinimapSize.Set(designSize);
         };
-        _s.Minimap.GatherSnapRects = static () => Chat.ChatService.GatherSnapRects(null, includeDialog: true, includeQuickbar: true, includeMinimap: false, includeFullMap: true);
 
         _s.Editor.OnSave = (isEdit, id, wx, wy, wz, text) =>
         {
@@ -337,6 +332,7 @@ public sealed unsafe class MapService : IExtenderService
             OnMouseMotion = (x, y) => CanInteractMinimap() && _s.Minimap.MouseMove(_s.Model, x, y, _s.Vw, _s.Vh, GetModState(), NowSec()),
             OnMouseWheel = dy => CanInteractMinimap() && _s.Minimap.MouseWheel(_s.Model, dy),
             HitTestOverride = (px, py) => CanInteractMinimap() && _s.Minimap.Contains(px, py, GetModState()),
+            OnFocusLost = () => _s.Minimap.CancelDrags(),
         };
         UiHost.SendToBack(_s.MinimapWin);
 
@@ -353,6 +349,8 @@ public sealed unsafe class MapService : IExtenderService
             OnMouseMotion = (x, y) => _s.Full.Open && !Native.ModalPanelUp() && _s.Full.MouseMove(_s.Model, x, y, _s.Vw, _s.Vh, _s.FullSmall ?? _s.Small),
             OnMouseWheel = dy => _s.Full.Open && !Native.ModalPanelUp() && _s.Full.MouseWheel(_s.Model, dy),
             OnKey = (k, m) => _s.Full.Open && !Native.ModalPanelUp() && _s.Full.Key(_s.Model, k, m),
+            OnEscape = () => _s.Full.Open && !Native.ModalPanelUp() && _s.Full.Escape(),
+            OnFocusLost = () => _s.Full.CancelDrags(),
             OnText = p => { _s.Full.Type(Marshal.PtrToStringUTF8(p) ?? ""); },
             HitTestOverride = (px, py) => _s.Full.Contains(px, py) && !Native.ModalPanelUp(),
             EscArea = () => _s.Full.Open ? (_s.Full.X, _s.Full.Y, _s.Full.W, _s.Full.H) : null,
@@ -383,9 +381,15 @@ public sealed unsafe class MapService : IExtenderService
             OnMouseMotion = (x, y) => _s.Editor.Open && !Native.ModalPanelUp() && _s.Editor.MouseMove(x, y, _s.FullSmall ?? _s.Small),
             OnMouseWheel = dy => _s.Editor.Open && !Native.ModalPanelUp() && _s.Editor.MouseWheel(dy, _s.FullSmall ?? _s.Small),
             OnKey = (k, m) => _s.Editor.Open && !Native.ModalPanelUp() && _s.Editor.Key(k, m, _s.FullSmall ?? _s.Small),
+            OnEscape = () => _s.Editor.Open && !Native.ModalPanelUp() && _s.Editor.Escape(),
+            OnFocusLost = () => _s.Editor.CancelPointer(),
             OnText = p => { _s.Editor.Type(Marshal.PtrToStringUTF8(p) ?? ""); },
             HitTestOverride = (px, py) => _s.Editor.Contains(px, py) && !Native.ModalPanelUp(),
         };
+
+        // The map's own snap slots, which every other window's drag pulls against.
+        WindowSnap.Register(WindowSnap.Order.Minimap, MinimapSnapRectOut);
+        WindowSnap.Register(WindowSnap.Order.FullMap, FullSnapRectOut);
     }
 
     // ---- Draw passes ----

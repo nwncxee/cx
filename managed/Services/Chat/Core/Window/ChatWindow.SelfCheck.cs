@@ -300,8 +300,8 @@ public sealed partial class ChatWindow
         lw.ContentH = 0f; lw.ViewH = 0f;
 
         // Grid snap: move snaps X/Y, resize snaps the edge, MinW beats snap, off = free.
-        float spOld = SnapPx; float cxOld = SnapCX, cyOld = SnapCY;
-        SnapPx = 50; SnapCX = 0; SnapCY = 0;
+        float spOld = WindowSnap.GridPx; float cxOld = WindowSnap.CentreX, cyOld = WindowSnap.CentreY;
+        WindowSnap.GridPx = 50; WindowSnap.CentreX = 0; WindowSnap.CentreY = 0;
         var gs = new ChatWindow(0, 0, 400, 300, tabs);
         gs.MouseDown(250, 5);                    // move handle (past 2 tabs at 120px each)
         gs.MouseMove(297, 28);                   // raw X=47 → snap 50; raw Y=23 → snap 0
@@ -317,18 +317,18 @@ public sealed partial class ChatWindow
         gsm.MouseMove(-500, -500);
         check.Expect(gsm.W == MinW && gsm.H == MinH, "grid snap: MinW/MinH wins over snap");
         gsm.MouseUp(0, 0);
-        SnapPx = 0;
+        WindowSnap.GridPx = 0;
         var gf = new ChatWindow(0, 0, 400, 300, tabs);
         gf.MouseDown(250, 5);
         gf.MouseMove(297, 28);
         check.Expect(gf.X == 47 && gf.Y == 23, "grid off: free drag");
         gf.MouseUp(0, 0);
-        SnapPx = spOld; SnapCX = cxOld; SnapCY = cyOld;
+        WindowSnap.GridPx = spOld; WindowSnap.CentreX = cxOld; WindowSnap.CentreY = cyOld;
 
         // Edge snap: move near edge snaps to edge, resize right/bottom snaps to viewport.
-        float etOld = EdgeThresh, evwOld = EdgeVpW, evhOld = EdgeVpH;
-        EdgeThresh = EdgeMagnet; EdgeVpW = 1920; EdgeVpH = 1080;
-        SnapPx = 0;
+        float etOld = WindowSnap.EdgeThresh, evwOld = WindowSnap.VpW, evhOld = WindowSnap.VpH;
+        WindowSnap.EdgeThresh = WindowSnap.EdgeMagnet; WindowSnap.VpW = 1920; WindowSnap.VpH = 1080;
+        WindowSnap.GridPx = 0;
         var em = new ChatWindow(0, 0, 400, 300, tabs);
         em.MouseDown(250, 5);
         em.MouseMove(255, 13);   // raw X=5, Y=8 → both < 12, snap to 0,0
@@ -346,21 +346,21 @@ public sealed partial class ChatWindow
         check.Expect(er.W == 1920 - 100, "edge snap: resize right edge snaps to vpW");
         check.Expect(er.H == 1080 - 100, "edge snap: resize bottom edge snaps to vpH");
         er.MouseUp(0, 0);
-        EdgeThresh = 0;
+        WindowSnap.EdgeThresh = 0;
         var ef = new ChatWindow(0, 0, 400, 300, tabs);
         ef.MouseDown(250, 5);
         ef.MouseMove(255, 13);
         check.Expect(ef.X == 5 && ef.Y == 8, "edge off: free drag");
         ef.MouseUp(0, 0);
-        EdgeThresh = etOld; EdgeVpW = evwOld; EdgeVpH = evhOld;
+        WindowSnap.EdgeThresh = etOld; WindowSnap.VpW = evwOld; WindowSnap.VpH = evhOld;
 
         // Window-to-window snap: flush against a neighbour within the magnet; a distant/non-overlapping one = no pull.
-        var obst = new (float, float, float, float)[] { (500f, 100f, 200f, 150f) };
+        var obst = new NuiSnapRect[] { new() { X = 500f, Y = 100f, W = 200f, H = 150f } };
         float wx = 500f - 400f + 3f, wy = 120f;   // our right edge 3px shy of their left; Y ranges overlap
-        SnapToRects(ref wx, ref wy, 400f, 300f, obst);
+        WindowSnap.SnapToRects(ref wx, ref wy, 400f, 300f, obst);
         check.Expect(System.Math.Abs(wx - 100f) < 0.01f && System.Math.Abs(wy - 120f) < 0.01f, "winsnap: right edge snaps flush");
         float fx = 50f, fy = 600f;                 // far off + no overlap: untouched
-        SnapToRects(ref fx, ref fy, 400f, 300f, obst);
+        WindowSnap.SnapToRects(ref fx, ref fy, 400f, 300f, obst);
         check.Expect(fx == 50f && fy == 600f, "winsnap: distant window does not pull");
 
         // Ephemeral: Tell-only and player-pinned tabs are always ephemeral and cannot be made permanent.

@@ -31,14 +31,14 @@ public sealed unsafe partial class DialogService
                     _bodyHPub = 200f;
                     check.Expect(OnMouseButton(true, 1, 300, 115), "E5 the press on the title is the dialog's");
                     OnMouseMotion(330, 145);
-                    check.Expect(QuickbarService.GridShown, "E5 the grid shows while the dialog window is moved");
+                    check.Expect(WindowSnap.GridShown, "E5 the grid shows while the dialog window is moved");
                     OnMouseButton(false, 1, 330, 145);
 
                     _frame = new DialogFrame { PanelX = 100f, PanelY = 100f, PanelW = 400f, TitleH = 30f };
                     int gx = 498, gy = 328;
                     check.Expect(OnMouseButton(true, 1, gx, gy), "E5 the press on the corner grip is the dialog's");
                     OnMouseMotion(gx + 30, gy + 30);
-                    check.Expect(QuickbarService.GridShown, "E5 the grid shows while the dialog window is resized");
+                    check.Expect(WindowSnap.GridShown, "E5 the grid shows while the dialog window is resized");
                     OnMouseButton(false, 1, gx + 30, gy + 30);
 
                     // Dragging the dialog's scrollbar shows no grid.
@@ -49,7 +49,7 @@ public sealed unsafe partial class DialogService
                     int sx = (int)(500f - ScrollbarW / 2f), sy = (int)(top + th / 2f);
                     check.Expect(OnMouseButton(true, 1, sx, sy), "the press on the thumb is the dialog's");
                     OnMouseMotion(sx, sy + 20);
-                    check.Expect(_grab == Grab.Scroll && !QuickbarService.GridShown, $"dragging the dialog's scrollbar shows no grid: grab={_grab}");
+                    check.Expect(_grab == Grab.Scroll && !WindowSnap.GridShown, $"dragging the dialog's scrollbar shows no grid: grab={_grab}");
                     OnMouseButton(false, 1, sx, sy + 20);
                     _scroll = 0f;
                 });

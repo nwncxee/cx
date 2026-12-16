@@ -430,6 +430,18 @@ internal sealed partial class InventoryWindow
             acts.Clear();
             check.Expect(w.Key(0x1B) && acts.Count == 1 && acts[0].Kind == InvActKind.Close, "Esc closes");   // not-an-offset: SDLK_ESCAPE
 
+            // focus loss mid-gesture: the release never comes, so the gesture ends there and then
+            float heldX = w.X, heldY = w.Y;
+            w.MouseButton(true, 1, w.X + 40f * w.S, w.Y + 10f * w.S, 0);
+            bool heldMoving = w.Moving;
+            w.CancelGestures();
+            w.MouseMove(w.X + 140f, w.Y + 60f);
+            check.Expect(heldMoving && !w.Moving && w.X == heldX && w.Y == heldY, "focus loss ends a title drag: the next motion moves nothing");
+            w.Key(0x66, 0x40);   // not-an-offset: SDLK_f, KMOD_LCTRL
+            w.CancelGestures();
+            check.Expect(!w.SearchFocused, "focus loss leaves the search box, as a click away does");
+            w.MouseMove(5000f, 5000f);
+
             // server policy: hide gold, limit pages, read-only, move a component
             ServerPolicy.Apply("inventory.gold.visible=0\ninventory.backpack.pages=2\ninventory.readonly=1\ninventory.weight.dx=100\ninventory.title.label=Pack");
             check.Expect(w.PolicyStale, "a policy change marks the layout stale");

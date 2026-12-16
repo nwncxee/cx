@@ -59,6 +59,7 @@ public sealed unsafe class TilesetGuardService : IExtenderService
             OnMouseMotion = static (x, y) => _s.Modal.OnMouseMotion(x, y),
             OnMouseButton = static (down, button, x, y) => _s.Modal.OnMouseButton(down, button, x, y),
             OnKey = static (sdlKey, _) => _s.Modal.OnKey(sdlKey),
+            OnFocusLost = static () => _s.Modal.FocusLost(),
             DrawContent = DrawModal,
         };
     }

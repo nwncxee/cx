@@ -27,50 +27,13 @@ public sealed unsafe partial class ChatService
     /// <summary>A second press within this long, and this near, is a double click (SDL's own default window).</summary>
     private const int DoubleClickMs = 500, ClickSlopPx = 4;
 
-    /// <summary>Collects the screen rects of the other live extender windows for window-to-window snapping.
-    /// Called once at drag-start on the input thread; only one window drags at a time (one mouse), so a single
-    /// snapshot is sufficient. <paramref name="excludeChat"/> drops the dragged chat window by identity; the dragged
-    /// dialog or quickbar passes false for its own flag.</summary>
-    public static (float X, float Y, float W, float H)[] GatherSnapRects(
-        ChatWindow? excludeChat, bool includeDialog, bool includeQuickbar = true,
-        bool includeMinimap = true, bool includeFullMap = true,
-        bool includeSpellbook = true, bool includeQuickcast = true)
+    /// <summary>Every chat window's rect but the one the gather leaves out (the <see cref="WindowSnap.Order.Chat"/>
+    /// source <see cref="Initialize"/> registers).</summary>
+    private static void WriteChatSnapRects(ref SnapRectSink sink)
     {
-        var list = new System.Collections.Generic.List<(float, float, float, float)>(10);
         ChatWindow[] wins = _layout?.Windows ?? System.Array.Empty<ChatWindow>();
         foreach (ChatWindow w in wins)
-            if (!ReferenceEquals(w, excludeChat)) list.Add((w.X, w.Y, w.W, w.H));
-        if (includeQuickbar && Quickbar.QuickbarService.SnapRectOut(out var q)) list.Add(q);
-        if (Inventory.InventoryService.SnapRectOut(out var inv)) list.Add(inv);
-        if (includeDialog && Dialog.DialogService.SnapRectOut(out var d)) list.Add(d);
-        if (includeMinimap && Map.MapService.MinimapSnapRectOut(out var mm)) list.Add(mm);
-        if (includeFullMap && Map.MapService.FullSnapRectOut(out var fm)) list.Add(fm);
-        if (includeSpellbook && Spellbook.SpellbookService.BookSnapRectOut(out var sb)) list.Add(sb);
-        if (includeQuickcast && Spellbook.SpellbookService.QuickcastSnapRectOut(out var qc)) list.Add(qc);
-        Nui.NuiWindowPlace.AddRects(list);
-        return list.ToArray();
-    }
-
-    /// <summary>Writes every live extender window's rect (x, y, w, h) into <paramref name="dst"/>, for a server NUI
-    /// window's drag to snap against; answers how many. Allocates nothing: it runs inside the NUI render.</summary>
-    internal static int FillSnapRects(Span<NuiSnapRect> dst)
-    {
-        int n = 0;
-        ChatWindow[] wins = _layout?.Windows ?? System.Array.Empty<ChatWindow>();
-        foreach (ChatWindow w in wins) PutSnapRect(dst, ref n, (w.X, w.Y, w.W, w.H));
-        if (Quickbar.QuickbarService.SnapRectOut(out var q)) PutSnapRect(dst, ref n, q);
-        if (Inventory.InventoryService.SnapRectOut(out var inv)) PutSnapRect(dst, ref n, inv);
-        if (Dialog.DialogService.SnapRectOut(out var d)) PutSnapRect(dst, ref n, d);
-        if (Map.MapService.MinimapSnapRectOut(out var mm)) PutSnapRect(dst, ref n, mm);
-        if (Map.MapService.FullSnapRectOut(out var fm)) PutSnapRect(dst, ref n, fm);
-        if (Spellbook.SpellbookService.BookSnapRectOut(out var sb)) PutSnapRect(dst, ref n, sb);
-        if (Spellbook.SpellbookService.QuickcastSnapRectOut(out var qc)) PutSnapRect(dst, ref n, qc);
-        return n;
-    }
-
-    private static void PutSnapRect(Span<NuiSnapRect> dst, ref int n, (float X, float Y, float W, float H) r)
-    {
-        if (n < dst.Length) dst[n++] = new NuiSnapRect { X = r.X, Y = r.Y, W = r.W, H = r.H };
+            if (!ReferenceEquals(w, sink.Exclude)) sink.Add(w.X, w.Y, w.W, w.H);
     }
 
     /// <summary>The framework Window mouse-button delegate: pointer press/release, true when it lands on any chat
@@ -191,6 +154,43 @@ public sealed unsafe partial class ChatService
             if (cu) { SaveConfig(); Rebuild(); return true; }
         }
         return false;
+    }
+
+    /// <summary>The chatbox's focus-lost (the game window lost focus, minimised or hid): an edit-text press and every chat
+    /// window's move, resize, tab or scrollbar drag end where they are, with no release -- the pointer grab is gone, so
+    /// the window would otherwise follow the pointer back in -- and a move, resize or tab move is saved, as its release
+    /// would have saved it; the chat settings window's slider drag or move stops the same way and is saved; then the
+    /// typing line and a settings field edit close as before.</summary>
+    private static void OnChatFocusLost()
+    {
+        bool held = _editPress || _anyTabDrag;
+        _editPress = _editDrag = false;
+        _anyTabDrag = false;
+        bool settingsHeld = _settings.Panel.SliderDragging || _settings.Panel.Moving;
+        _settings.Panel.CancelDrags();
+        if (settingsHeld) { SaveConfig(); held = true; }
+        if (_layout != null)
+        {
+            if (CancelPointer(_layout, out bool grabbed)) SaveConfig();
+            held |= grabbed;
+        }
+        if (held) Rebuild();
+        CancelActiveInputOnFocusLost();
+    }
+
+    /// <summary>Drops every window's press in progress (<see cref="ChatWindow.CancelGrab"/>); true when one was moved,
+    /// resized or had its tabs reordered. <paramref name="any"/>: some window held a grab.</summary>
+    internal static bool CancelPointer(ChatLayout layout, out bool any)
+    {
+        bool placed = false;
+        any = false;
+        ChatWindow[] wins = layout.Windows;
+        for (int i = 0; i < wins.Length; i++)
+        {
+            any |= wins[i].Dragging;
+            placed |= wins[i].CancelGrab();
+        }
+        return placed;
     }
 
     /// <summary>A press over a window other than the focused one focuses it; its index, or -1 when the press is over

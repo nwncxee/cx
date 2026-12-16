@@ -387,15 +387,9 @@ public static partial class WindowRenderer
             }
             else
             {
-                float sbx = bx + bw - win.WinScrollbarW, ins = Inset * chromeScale;
-                // Track stops one grip above the body bottom (a locked window has no grip) to match ChatWindow.SbTrackH: keeps
-                // the thumb clear of the resize-grip corner.
-                Fill(b, sbx + ins, by + ins, bx + bw - ins, by + bh - (win.Locked ? ins : win.WinResizeGrip), Track, 0.6f);
-                if (win.ThumbRect(out float tt, out float th))
-                {
-                    b.Rect(sbx + ins, tt, bx + bw - ins, tt + th, p.TabActive.r, p.TabActive.g, p.TabActive.b, 1f);
-                    Bevel(b, sbx + ins, tt, bx + bw - ins, tt + th, raised: true, 1f);
-                }
+                // The window's own ScrollColumn, the geometry its hit-test uses: the track inset from the body top and
+                // stopping one grip above the body bottom (a locked window has no grip), the thumb on that track.
+                win.DrawScrollbar(b, (p.TabActive.r, p.TabActive.g, p.TabActive.b, 1f));
             }
         }
 

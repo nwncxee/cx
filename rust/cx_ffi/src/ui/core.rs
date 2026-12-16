@@ -2,7 +2,7 @@
 
 use cx_core::ui::arbiter::{
     band_order, covered_by_nui, cursor_for, gui_pointer, over_gui_window, resolve_key_layer,
-    stock_first, takes_before_nui,
+    stock_first,
 };
 use cx_core::ui::modifiers::{KeyModsState, current_mods, settle};
 use cx_host::runtime::frame::FrameHost;
@@ -169,21 +169,6 @@ pub extern "C" fn cxrs_ui_covered_by_nui(band: u8, nui_covers: u8) -> u8 {
 #[unsafe(no_mangle)]
 pub extern "C" fn cxrs_ui_over_gui_window(layer: u8, captures_pointer: u8) -> u8 {
     u8::from(over_gui_window(layer, captures_pointer != 0))
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn cxrs_ui_takes_before_nui(
-    captures_pointer: u8,
-    suppress_chords: u8,
-    band: u8,
-    hit: u8,
-) -> u8 {
-    u8::from(takes_before_nui(
-        captures_pointer != 0,
-        suppress_chords != 0,
-        band,
-        hit != 0,
-    ))
 }
 
 #[unsafe(no_mangle)]
@@ -406,7 +391,6 @@ mod tests {
         assert_eq!(cxrs_ui_covered_by_nui(2, 1), 0);
         assert_eq!(cxrs_ui_over_gui_window(1, 1), 1);
         assert_eq!(cxrs_ui_over_gui_window(0, 1), 0);
-        assert_eq!(cxrs_ui_takes_before_nui(1, 1, 1, 0), 1);
         assert_eq!(cxrs_ui_cursor_for(7, 1, 0, -1), 3);
         assert_eq!(cxrs_ui_resolve_key_layer(1, 1), 0);
         assert_eq!(cxrs_ui_resolve_key_layer(0, 1), 1);

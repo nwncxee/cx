@@ -198,9 +198,11 @@ internal static class MapSelfCheck
         string savedShape = MapKnobs.Shape.V;
         bool savedRotate = MapKnobs.Rotate.V;
         float savedSize = MapKnobs.MinimapSize.V;
-        float savedEdge = Chat.Core.ChatWindow.EdgeThresh;
-        float savedVpW = Chat.Core.ChatWindow.EdgeVpW;
-        float savedVpH = Chat.Core.ChatWindow.EdgeVpH;
+        float savedEdge = CX.Ui.WindowSnap.EdgeThresh;
+        float savedVpW = CX.Ui.WindowSnap.VpW;
+        float savedVpH = CX.Ui.WindowSnap.VpH;
+        // A drag gathers no live window: the neighbours are what each step injects.
+        CX.Ui.WindowSnap.Inject(Array.Empty<NuiSnapRect>());
         try
         {
             MapKnobs.MmPlaced.V = false;
@@ -253,16 +255,16 @@ internal static class MapSelfCheck
 
             // Drag-move snaps outer visual bounds (including rim micro-buttons & compass badges) to neighbour windows
             MapKnobs.Lock.V = false;
-            Chat.Core.ChatWindow.EdgeThresh = 12;
-            Chat.Core.ChatWindow.EdgeVpW = 1920;
-            Chat.Core.ChatWindow.EdgeVpH = 1080;
+            CX.Ui.WindowSnap.EdgeThresh = 12;
+            CX.Ui.WindowSnap.VpW = 1920;
+            CX.Ui.WindowSnap.VpH = 1080;
             mm.X = 200f; mm.Y = 300f;
             mm.ComputeGeometry(1920, 1080);
             check.Expect(!mm.GripLeft && !mm.GripTop, "top-left minimap places resize grip in bottom-right");
             var mCircle = mm.OuterMargins(mm.Size);
             check.Expect(mCircle.Left > 0f && mCircle.Right > 0f && mCircle.Top > 0f && mCircle.Bottom == 0f,
                          "circle minimap with label below reserves top & side rim margins and keeps bottom flush");
-            mm.GatherSnapRects = () => new[] { (500f, 300f, 200f, 200f) };
+            CX.Ui.WindowSnap.Inject(new[] { new NuiSnapRect { X = 500f, Y = 300f, W = 200f, H = 200f } });
             int dragX = (int)MathF.Round(mm.X + mm.Size * 0.5f);
             int dragY = (int)MathF.Round(mm.Y + mm.Size * 0.5f);
             mm.MouseButton(model, true, 1, dragX, dragY, 0, 1);
@@ -277,7 +279,7 @@ internal static class MapSelfCheck
                          "minimap drag-move snaps outer rim flush against neighbour window without clipping into it");
 
             // Drag-move snaps cleanly to viewport edges: top/left/right keep rim controls on-screen, bottom stays flush
-            mm.GatherSnapRects = () => Array.Empty<(float, float, float, float)>();
+            CX.Ui.WindowSnap.Inject(Array.Empty<NuiSnapRect>());
             void DragTo(float destX, float destY, double t)
             {
                 mm.ComputeGeometry(1920, 1080);
@@ -303,6 +305,27 @@ internal static class MapSelfCheck
             check.Expect(MathF.Abs(blOuter.X) < 1f && MathF.Abs((blOuter.Y + blOuter.H) - 1080f) < 1f
                          && MathF.Abs((mm.Y + mm.TotalH) - 1080f) < 1f,
                          "snapping circle minimap to bottom-left keeps left rim inside viewport and pill flush with bottom");
+
+            // Approved example: the minimap's body drag is WindowFrame's. It places (and shows the grid) past the threshold,
+            // a right-button release mid-drag leaves it alone (it used to end the drag and run the left click), and the
+            // left release saves the position once.
+            mm.X = 500f; mm.Y = 500f;
+            mm.ComputeGeometry(1920, 1080);
+            int mmMoves = 0;
+            mm.OnMoved = (_, _) => mmMoves++;
+            int rx0 = (int)MathF.Round(mm.X + mm.Size * 0.5f);
+            int ry0 = (int)MathF.Round(mm.Y + mm.Size * 0.5f);
+            mm.MouseButton(model, true, 1, rx0, ry0, 0, 1);
+            mm.MouseMove(model, rx0 + 3, ry0, 1920, 1080, 0, 12.5);
+            bool heldUnderThreshold = !mm.Placing && MathF.Abs(mm.X - 500f) < 0.01f;
+            mm.MouseMove(model, rx0 + 40, ry0, 1920, 1080, 0, 12.6);
+            bool placingWithGrid = mm.Placing && CX.Ui.WindowFrame.AnyPlacing;
+            mm.MouseButton(model, false, 3, rx0 + 40, ry0, 0, 1);
+            bool survivesRight = mm.Placing && mmMoves == 0;
+            mm.MouseButton(model, false, 1, rx0 + 40, ry0, 0, 1);
+            check.Expect(heldUnderThreshold && placingWithGrid && survivesRight && !mm.Placing && mmMoves == 1,
+                         $"minimap drag waits out its 5 px threshold, shows the grid, ignores a right release, and saves once on the left release (held={heldUnderThreshold}, grid={placingWithGrid}, right={survivesRight}, saves={mmMoves})");
+            mm.OnMoved = null;
 
             // Label-above flips vertical rim clearance to the bottom; square north-up reserves only top N clearance
             MapKnobs.LabelPos.V = MapKnobs.LabelAbove;
@@ -409,9 +432,56 @@ internal static class MapSelfCheck
             MapKnobs.Shape.V = savedShape;
             MapKnobs.Rotate.V = savedRotate;
             MapKnobs.MinimapSize.V = savedSize;
-            Chat.Core.ChatWindow.EdgeThresh = savedEdge;
-            Chat.Core.ChatWindow.EdgeVpW = savedVpW;
-            Chat.Core.ChatWindow.EdgeVpH = savedVpH;
+            CX.Ui.WindowSnap.EdgeThresh = savedEdge;
+            CX.Ui.WindowSnap.VpW = savedVpW;
+            CX.Ui.WindowSnap.VpH = savedVpH;
+            CX.Ui.WindowSnap.EndInject();
+        }
+
+        // 5c'. Approved example: the full map's move and resize are WindowFrame's. The header drag stays on screen and
+        // shows the grid, a right-button release mid-drag leaves it alone, the corner resize stops at the floor and at
+        // the screen edge without snapping, and each saves once on the left release.
+        {
+            var fm = new MapWindow { Open = true };
+            float fs = CX.Ui.Metrics.Scale * MapKnobs.Scale.V;
+            int fmMoves = 0, fmResizes = 0;
+            fm.OnMoved = (_, _) => fmMoves++;
+            fm.OnResized = (_, _) => fmResizes++;
+            CX.Ui.WindowSnap.Inject(Array.Empty<NuiSnapRect>());
+            try
+            {
+                fm.X = 100f; fm.Y = 100f; fm.W = 700f; fm.H = 540f;
+                fm.ComputeLayout(1920, 1080);
+                int hx = (int)MathF.Round(fm.X + 8f * fs), hy = (int)MathF.Round(fm.Y + 6f * fs);
+                fm.MouseButton(model, true, 1, hx, hy, 0, 1, null);
+                fm.MouseMove(model, hx + 40, hy + 30, 1920, 1080, null);
+                bool fmGrid = fm.Placing && CX.Ui.WindowFrame.AnyPlacing;
+                fm.MouseButton(model, false, 3, hx + 40, hy + 30, 0, 1, null);
+                bool fmSurvivesRight = fm.Placing && fmMoves == 0;
+                fm.MouseMove(model, hx + 5000, hy + 5000, 1920, 1080, null);
+                fm.MouseButton(model, false, 1, hx + 5000, hy + 5000, 0, 1, null);
+                check.Expect(fmGrid && fmSurvivesRight && !fm.Placing && fmMoves == 1
+                             && MathF.Abs(fm.X - (1920f - fm.W)) < 0.01f && MathF.Abs(fm.Y - (1080f - fm.H)) < 0.01f,
+                             $"full map header drag shows the grid, ignores a right release, clamps on screen and saves once (grid={fmGrid}, right={fmSurvivesRight}, saves={fmMoves}, at {fm.X},{fm.Y})");
+
+                fm.X = 100f; fm.Y = 100f; fm.W = 700f; fm.H = 540f;
+                fm.ComputeLayout(1920, 1080);
+                int cx = (int)MathF.Round(fm.X + fm.W - 4f * fs), cy = (int)MathF.Round(fm.Y + fm.H - 4f * fs);
+                fm.MouseButton(model, true, 1, cx, cy, 0, 1, null);
+                fm.MouseMove(model, cx - 5000, cy - 5000, 1920, 1080, null);
+                bool floored = MathF.Abs(fm.W - 380f * fs) < 0.01f && MathF.Abs(fm.H - 300f * fs) < 0.01f
+                               && MathF.Abs(fm.X - 100f) < 0.01f && MathF.Abs(fm.Y - 100f) < 0.01f;
+                fm.MouseMove(model, cx + 5000, cy + 5000, 1920, 1080, null);
+                fm.MouseButton(model, false, 1, cx + 5000, cy + 5000, 0, 1, null);
+                check.Expect(floored && fmResizes == 1 && fmMoves == 1 && !fm.Placing
+                             && MathF.Abs(fm.W - 1820f) < 0.01f && MathF.Abs(fm.H - 980f) < 0.01f,
+                             $"full map corner resize stops at its floor and the screen edge, and saves once (floored={floored}, saves={fmResizes}, {fm.W}x{fm.H})");
+            }
+            finally
+            {
+                CX.Ui.WindowSnap.EndInject();
+                fm.CancelDrags();
+            }
         }
 
         // 5d. Rich custom tileset with >128 distinct minimap tile textures batches all textures without dropping rows
@@ -515,6 +585,17 @@ internal static class MapSelfCheck
         modal.Commit();
         check.Expect(!modal.Open && savedIsEdit == false && savedText == bigBio,
                      "PinEditorModal commits full untruncated multiline text cleanly");
+
+        // 6b. Escape (Window.OnEscape): the editor closes unsaved, the full map closes; shut, both leave Escape alone
+        savedText = null;
+        modal.OpenAdd(1f, 2f, 0f, "draft");
+        check.Expect(modal.Escape() && !modal.Open && savedText == null && !modal.Escape(),
+                     "Escape closes the pin editor unsaved once, then falls through");
+        var escMap = new MapWindow { Open = true };
+        bool escClosed = false;
+        escMap.OnClose = () => escClosed = true;
+        check.Expect(escMap.Escape() && escClosed && !new MapWindow().Escape(),
+                     "Escape closes an open full map with the search idle; a shut map lets it through");
 
         // 7. Map & Minimap position, size, orientation, and setting persistence (arms cx.cfg via Set / WindowPlacement)
         {

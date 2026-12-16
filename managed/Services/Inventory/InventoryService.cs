@@ -84,10 +84,12 @@ public sealed unsafe partial class InventoryService : IExtenderService
         _inv.HoverItem = InventoryNative.PriceInStore;
         _inv.StoreDrag = InventoryNative.StoreDrag;
         _inv.EngineDragging = Quickbar.QuickbarNative.EngineDragging;
-        _inv.GatherSnapRects = static () => Chat.ChatService.GatherSnapRects(null, true);
+        _inv.Mover.SnapNeighbours = true;
         TargetFire.SetCover(static (out IntPtr obj) => InventoryNative.Cover(_inv, out obj));
         ServerPolicy.AllowKnobs(InventoryKnobs.G.Name + ".");
         _window = NewWindow();
+        WindowSnap.Register(WindowSnap.Order.Inventory, SnapRectOut);
+        WindowSnap.RegisterPlacing(PlacingFn);
         InitGold();
         FrameRegistry.Global.Register(FramePhase.Start, 50, BuildModels, "Inventory.models", log);
         if (InventoryKnobs.Enabled.V)
@@ -126,6 +128,7 @@ public sealed unsafe partial class InventoryService : IExtenderService
         HitTestOverride = (px, py) => inv.Contains(px, py) && !Native.ModalPanelUp(),
         EscArea = () => inv.Open ? (inv.X, inv.Y, inv.W, inv.H) : null,
         EscAreaSecondary = () => inv.LootShown ? inv.LootRect() : null,
+        OnFocusLost = () => { inv.CancelGestures(); Input(false); },   // a cut title drag still saves where it stopped
     };
 
     /// <summary>Knob hooks: a size / pages / search change re-lays out on the next frame.</summary>
@@ -133,6 +136,7 @@ public sealed unsafe partial class InventoryService : IExtenderService
 
     /// <summary>True while the inventory window is being dragged, so the alignment grid shows.</summary>
     internal static bool Placing => _inv.Open && _inv.Moving;
+    private static readonly Func<bool> PlacingFn = static () => Placing;
 
     /// <summary>The open window's rect, for the other CX windows to snap to.</summary>
     internal static bool SnapRectOut(out (float X, float Y, float W, float H) r)

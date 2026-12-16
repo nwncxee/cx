@@ -84,8 +84,9 @@ internal sealed partial class InventoryWindow
     public Func<uint, string>? TipOf;
     /// <summary>True when a richer card covers item <c>oid</c>, so the plain tooltip stands down.</summary>
     public Func<uint, bool>? SuppressItemTip;
-    /// <summary>Collects other CX window rects at title-drag start for window-to-window snapping.</summary>
-    public Func<(float X, float Y, float W, float H)[]>? GatherSnapRects;
+    /// <summary>The title-bar mover (<see cref="NewFrame"/>). Its neighbour snap starts off, so a self-check's window snaps
+    /// to nothing; the service's window turns it on.</summary>
+    public readonly WindowFrame Mover;
     /// <summary>A strref's TLK text, cold (the layout's words). The self-check supplies its own.</summary>
     public Func<uint, string> Word = Native.TlkText;
     /// <summary>TLK strrefs: the quickbar's Inventory; the toolset find dialog's Search, the one entry that means a text
@@ -117,7 +118,7 @@ internal sealed partial class InventoryWindow
     public bool ReadOnly { get; private set; }
     public bool SearchOn { get; private set; } = true;
     public bool Dragging => _drag;
-    public bool Moving => _moving;
+    public bool Moving => Mover.Placing;
     public string Search { get; private set; } = "";
     public bool SearchFocused { get; private set; }
     /// <summary>A drag held at the top or bottom edge of a scrolled grid scrolls it (<c>inventory.dragscroll</c>); off, only
@@ -134,10 +135,9 @@ internal sealed partial class InventoryWindow
     private readonly Box[] _slots = new Box[InventoryModel.Slots.Length];
 
     // ---- interaction ----
-    private bool _press, _drag, _moving, _scrolling, _dragFromLoot, _passedRight;
+    private bool _press, _drag, _scrolling, _dragFromLoot, _passedRight;
     private uint _ownedButtons;
-    private float _pressX, _pressY, _moveDx, _moveDy;
-    private (float X, float Y, float W, float H)[] _snapRects = Array.Empty<(float, float, float, float)>();
+    private float _pressX, _pressY;
     private uint _dragOid;
     private int _dragFromSlot = -1, _dragW = 1, _dragH = 1, _grabCx, _grabCy;
     private float _mx = -1f, _my = -1f;
@@ -151,6 +151,21 @@ internal sealed partial class InventoryWindow
     private int _dimEpoch = -1, _dimLootEpoch = -1, _lootEpoch = -1;
     private string _dimFor = "";
 
+    public InventoryWindow() => Mover = NewFrame();
+
+    /// <summary>The mover of the window's origin: a title (or loot title) press moves it at once, with the grid,
+    /// screen-edge and neighbour snap on the window's own size, then <see cref="ClampOnScreen"/> keeps it and the loot
+    /// pane on screen. The alignment grid follows <see cref="InventoryService.Placing"/>, the service's window only.</summary>
+    private WindowFrame NewFrame() => new(() => (X, Y, W, H), (x, y, _, _) => { X = x; Y = y; })
+    {
+        SnapNeighbours = false,
+        SnapOrder = WindowSnap.Order.Inventory,
+        Clamp = false,
+        ShowsGrid = false,
+        Cursor = FrameCursor.None,
+        OnApplied = _ => ClampOnScreen(_vw, _vh),
+    };
+
     // ---- open / layout ----
 
     /// <summary>Show the window, first visible page <paramref name="page"/>. Cold.</summary>
@@ -159,9 +174,19 @@ internal sealed partial class InventoryWindow
     /// <summary>Hide it and drop any gesture in progress.</summary>
     public void Hide()
     {
-        Open = false; _press = _drag = _moving = _scrolling = _lootScrolling = _passedRight = false; _ownedButtons = 0; SearchFocused = false; _tip.Cut();
+        Open = false; _press = _drag = _scrolling = _lootScrolling = _passedRight = false; _ownedButtons = 0; SearchFocused = false; _tip.Cut();
+        Mover.Cancel();
         _takeFrom = _takeOid = InventoryModel.Invalid;
         Hovered(InventoryModel.Invalid);
+    }
+
+    /// <summary>Focus loss (alt-tab, minimise) mid-gesture, whose release never comes: end every gesture as Esc does
+    /// (an item drag drops nothing) and leave the search box as a click away does. A title drag stops where the last
+    /// motion put it; the window stays open.</summary>
+    public void CancelGestures()
+    {
+        _press = _drag = _scrolling = _lootScrolling = _passedRight = false; _ownedButtons = 0; SearchFocused = false;
+        Mover.Cancel();
     }
 
     private void Hovered(uint oid)
@@ -505,10 +530,7 @@ internal sealed partial class InventoryWindow
                 return true;
             case InvHitKind.Gold: if (!ReadOnly) { UiSound.PlayButton(); Act?.Invoke(new InvAction(InvActKind.Gold)); } return true;
             case InvHitKind.Title or InvHitKind.LootTitle:
-                _moving = true; _moveDx = px - X; _moveDy = py - Y;
-                _snapRects = Chat.Core.ChatWindow.EdgeThresh > 0 && GatherSnapRects != null
-                    ? GatherSnapRects()
-                    : Array.Empty<(float, float, float, float)>();
+                Mover.Grab(px, py, 0);
                 return true;
         }
         if (oid == InventoryModel.Invalid) return true;
@@ -550,16 +572,7 @@ internal sealed partial class InventoryWindow
     {
         if (!Open) return false;
         _mx = px; _my = py;
-        if (_moving)
-        {
-            float nx = px - _moveDx, ny = py - _moveDy;
-            Chat.Core.ChatWindow.SnapRect(ref nx, ref ny, W, H);
-            if (Chat.Core.ChatWindow.EdgeThresh > 0 && _snapRects.Length > 0)
-                Chat.Core.ChatWindow.SnapToRects(ref nx, ref ny, W, H, _snapRects);
-            X = nx; Y = ny;
-            ClampOnScreen(_vw, _vh);
-            return true;
-        }
+        if (Mover.Motion(px, py)) return true;   // a title drag: the frame places the window (NewFrame)
         if (_scrolling) { ScrollTo(py); return true; }
         if (_lootScrolling) { LootScrollTo(py); return true; }
         if (_press && !_drag && (MathF.Abs(px - _pressX) > DragSlop * S || MathF.Abs(py - _pressY) > DragSlop * S))
@@ -641,7 +654,7 @@ internal sealed partial class InventoryWindow
             _ownedButtons &= ~bit;
             return true;
         }
-        if (_moving) { _moving = false; return true; }
+        if (Mover.Active) { Mover.Release(px, py); return true; }
         if (_scrolling) { _scrolling = false; return true; }
         if (_lootScrolling) { _lootScrolling = false; return true; }
         if (!_press) return StoreRelease(px, py);
@@ -798,7 +811,7 @@ internal sealed partial class InventoryWindow
     public bool TryGetHoveredItem(float px, float py, out uint oid, out float x, out float y, out float w, out float h)
     {
         oid = InventoryModel.Invalid; x = y = w = h = 0f;
-        if (!Open || _drag || _moving || _scrolling || _lootScrolling || Targeting() || EngineDragging() || !Contains(px, py))
+        if (!Open || _drag || Mover.Active || _scrolling || _lootScrolling || Targeting() || EngineDragging() || !Contains(px, py))
             return false;
         InvHit hit = HitTest(px, py);
         if (hit.Kind == InvHitKind.Cell && Model.ItemAt(hit.X, hit.Y) is int i and >= 0)

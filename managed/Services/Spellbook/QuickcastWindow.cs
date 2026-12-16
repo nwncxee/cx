@@ -45,7 +45,7 @@ internal sealed class QuickcastWindow
 
     public bool Open { get; set; }
     public float X, Y, W, H;
-    public bool Placing => _dragging || _resizingW || _resizingH;
+    public bool Placing => Mover is { Placing: true };
     public bool WantsKeyboard => false;
     public bool ShowExcluded { get; set; }
     public byte ActiveMeta
@@ -72,15 +72,14 @@ internal sealed class QuickcastWindow
     public Func<float, float, long, bool>? OnDropQuickbar;
     public Action<float, float>? OnMoved;
     public Action<float, float>? OnResized;
-    public Func<(float X, float Y, float W, float H)[]>? GatherSnapRects;
+
+    /// <summary>The framework mover the title-bar drag and the corner and edge resize run on, null until
+    /// <see cref="AttachFrame"/>: the window decides what is its title bar and presses it, the frame snaps the move, sizes
+    /// the resize and cancels either when the window is locked, and the window clamps it to its own viewport.</summary>
+    public WindowFrame? Mover { get; private set; }
 
     private int _vw = 1280, _vh = 720;
     private float _scale = 1f;
-    private bool _dragging;
-    private float _dragOffX, _dragOffY;
-    private (float X, float Y, float W, float H)[] _snapRects = Array.Empty<(float, float, float, float)>();
-    private bool _resizingW, _resizingH;
-    private float _resizeStartX, _resizeStartY, _resizeStartW, _resizeStartH;
     private float _mouseX = -1f, _mouseY = -1f;
     private int _pressBtn;
     private bool _pressClose;
@@ -96,7 +95,7 @@ internal sealed class QuickcastWindow
     private bool _lastGrowBottom;
     private bool _hasScrollLayout;
     private bool _scrollAnchorReset;
-    private long _openTick;
+    private readonly WindowOpenFade _fade = new();
     private long _lastFrameTick;
     private uint _flashSpellId;
     private byte _flashMeta;
@@ -135,7 +134,7 @@ internal sealed class QuickcastWindow
     public void NotifyOpened()
     {
         long now = Stopwatch.GetTimestamp();
-        _openTick = now;
+        _fade.Start(now);
         _lastFrameTick = now;
         _scrollAnchorReset = true;
     }
@@ -156,6 +155,7 @@ internal sealed class QuickcastWindow
         SpellbookKnobs.QuickcastPlacement.ResolveSize(_vw, _vh, MinDesignW * _scale, MinDesignH * _scale, 16f, out W, out H);
         SpellbookKnobs.QuickcastPlacement.ResolvePosition(_vw, _vh, W, H, _vw - W - 14f * _scale, (_vh - H) * 0.42f, out X, out Y);
         ComputeChromeRects();
+        SyncMoverRect();
     }
 
     public bool Contains(float px, float py)
@@ -264,17 +264,9 @@ internal sealed class QuickcastWindow
                     }
                     return true;
                 }
-                if (_resizingW || _resizingH)
+                if (Mover is { Active: true } mover)
                 {
-                    _resizingW = false;
-                    _resizingH = false;
-                    OnResized?.Invoke(W, H);
-                    return true;
-                }
-                if (_dragging)
-                {
-                    _dragging = false;
-                    OnMoved?.Invoke(X, Y);
+                    mover.Release();
                     return true;
                 }
             }
@@ -297,18 +289,11 @@ internal sealed class QuickcastWindow
 
         if (!locked && button == MouseLeft)
         {
-            bool corner = x >= X + W - ResizeCornerPx && y >= Y + H - ResizeCornerPx;
-            bool rightEdge = x >= X + W - ResizeEdgePx;
-            bool bottomEdge = y >= Y + H - ResizeEdgePx;
-            if (corner || rightEdge || bottomEdge)
+            SyncMoverRect();
+            byte edges = Mover?.EdgesAt(x, y) ?? 0;
+            if (edges != 0 && Mover!.Grab(x, y, edges))
             {
                 _pressBtn = button;
-                _resizingW = corner || rightEdge;
-                _resizingH = corner || bottomEdge;
-                _resizeStartX = x;
-                _resizeStartY = y;
-                _resizeStartW = W;
-                _resizeStartH = H;
                 _tip.Cut();
                 return true;
             }
@@ -325,10 +310,8 @@ internal sealed class QuickcastWindow
             }
             if (button == MouseLeft)
             {
-                _dragging = true;
-                _dragOffX = x - X;
-                _dragOffY = y - Y;
-                _snapRects = GatherSnapRects?.Invoke() ?? Array.Empty<(float, float, float, float)>();
+                SyncMoverRect();
+                Mover?.Press(x, y);
                 _tip.Cut();
                 return true;
             }
@@ -453,46 +436,11 @@ internal sealed class QuickcastWindow
         }
         if (_spellDragActive) return Contains(x, y);
 
-        if (_resizingW || _resizingH)
+        if (Mover is { Active: true } mover)
         {
-            if (SpellbookKnobs.QuickcastLocked.V)
-            {
-                _resizingW = false;
-                _resizingH = false;
-                return true;
-            }
-
-            float maxW = MathF.Max(80f, MathF.Min(_vw - 16f, _vw - X));
-            float maxH = MathF.Max(80f, MathF.Min(_vh - 16f, _vh - Y));
-            float minW = MathF.Min(MinDesignW * _scale, maxW);
-            float minH = MathF.Min(MinDesignH * _scale, maxH);
-
-            if (_resizingW)
-                W = Math.Clamp(_resizeStartW + (x - _resizeStartX), minW, maxW);
-            if (_resizingH)
-                H = Math.Clamp(_resizeStartH + (y - _resizeStartY), minH, maxH);
-
-            ClampToViewport();
-            ComputeChromeRects();
-            return true;
-        }
-
-        if (_dragging)
-        {
-            if (SpellbookKnobs.QuickcastLocked.V)
-            {
-                _dragging = false;
-                return true;
-            }
-            float nx = x - _dragOffX;
-            float ny = y - _dragOffY;
-            Chat.Core.ChatWindow.SnapRect(ref nx, ref ny, W, H);
-            if (Chat.Core.ChatWindow.EdgeThresh > 0)
-                Chat.Core.ChatWindow.SnapToRects(ref nx, ref ny, W, H, _snapRects);
-            X = nx;
-            Y = ny;
-            ClampToViewport();
-            ComputeChromeRects();
+            // The frame places the window and calls FrameApplied; locked mid-drag it drops the grab (CancelOnLock) and the
+            // window stays put, saving nothing.
+            mover.Motion(x, y);
             return true;
         }
 
@@ -556,20 +504,7 @@ internal sealed class QuickcastWindow
         _lastFrameTick = now;
 
         bool anim = SpellbookKnobs.Anim.V && UiMotion.Enabled;
-        float openFadeSec = anim ? UiMotion.ScaleSec(OpenFadeSec) : 0f;
-        float openT = 1f;
-        if (openFadeSec > 0f && _openTick != 0)
-        {
-            double elapsed = (double)(now - _openTick) / Stopwatch.Frequency;
-            if (elapsed < openFadeSec)
-                openT = SpellChrome.EaseOutCubic((float)(elapsed / openFadeSec));
-            else
-                _openTick = 0;
-        }
-        else
-        {
-            _openTick = 0;
-        }
+        float openT = _fade.Tick(now, OpenFadeSec, anim);
 
         float castFlashSec = anim ? UiMotion.ScaleSec(CastFlashSec) : 0f;
         float flash = 0f;
@@ -1048,7 +983,7 @@ internal sealed class QuickcastWindow
 
     private void DrawResizeGrip(VertexBatch fg, float yOff, float openAlpha)
     {
-        bool hot = _resizingW || _resizingH
+        bool hot = Mover is { Resizing: true }
             || (Contains(_mouseX, _mouseY) && _mouseX >= X + W - ResizeCornerPx && _mouseY >= Y + H - ResizeCornerPx);
         ChromeCol col = hot ? Accent2 : Tx3;
         float a = (hot ? 0.85f : 0.45f) * openAlpha;
@@ -1068,9 +1003,7 @@ internal sealed class QuickcastWindow
     private void CloseWindow()
     {
         Open = false;
-        _dragging = false;
-        _resizingW = false;
-        _resizingH = false;
+        Mover?.Cancel();
         _pressBtn = 0;
         _pressClose = false;
         _hasPressMeta = false;
@@ -1265,6 +1198,78 @@ internal sealed class QuickcastWindow
             _tipText = e.Info.HasSubSpells ? $"{baseName} ({e.Info.SubSpells.Length} sub-spells)" : baseName;
         }
         _tip.Hover(_tipKeyObj, _tipText, hit.Box.X0, hit.Box.Y0, hit.Box.Y1);
+    }
+
+    /// <summary>Puts the title-bar drag on a framework mover attached to <paramref name="w"/> (cold, once) and answers
+    /// it. The window shows no move cursor, so it drops the frame's cursor zones; the frame neither clamps (the window
+    /// clamps to the viewport it was laid out in) nor waits for a threshold (the press grabs, and every release saves),
+    /// and a lock taken mid-drag cancels the drag.</summary>
+    public WindowFrame AttachFrame(Window w)
+    {
+        Mover = new WindowFrame(w)
+        {
+            MoveAnywhere = true,
+            Clamp = false,
+            Cursor = FrameCursor.None,   // the window shows no move or resize cursor
+            Locked = static () => SpellbookKnobs.QuickcastLocked.V,
+            CancelOnLock = true,
+            // The corner grip and the right and bottom bands, in unscaled px; a resize is never snapped, and a floor above
+            // the room to the screen's edge gives way to it.
+            ResizeEdges = (byte)(RustHost.FrameEdgeRight | RustHost.FrameEdgeBottom),
+            GripPx = ResizeCornerPx,
+            EdgePx = ResizeEdgePx,
+            ZoneScale = static () => 1f,
+            ResizeSnap = FrameResizeSnap.None,
+            MinSize = ResizeFloor,
+            MaxSize = ResizeCap,
+            MinBoundedByMax = true,
+            OnApplied = FrameApplied,
+            OnPlaced = resize =>
+            {
+                if (resize) OnResized?.Invoke(W, H);
+                else OnMoved?.Invoke(X, Y);
+            },
+        };
+        SyncMoverRect();
+        return Mover;
+    }
+
+    private (float W, float H) ResizeFloor() => (MinDesignW * _scale, MinDesignH * _scale);
+
+    private (float W, float H) ResizeCap()
+        => (MathF.Max(80f, MathF.Min(_vw - 16f, _vw - X)), MathF.Max(80f, MathF.Min(_vh - 16f, _vh - Y)));
+
+    /// <summary>The frame placed the window (a move's position or a resize's size): take it, keep it on screen, and re-lay
+    /// the chrome. A resize leaves the position to the window, which only the clamp moves.</summary>
+    private void FrameApplied(bool resize)
+    {
+        Window w = Mover!.Window;
+        if (resize) { W = w.W; H = w.H; }
+        else { X = w.X; Y = w.Y; }
+        ClampToViewport();
+        ComputeChromeRects();
+        SyncMoverRect();
+    }
+
+    /// <summary>The mover's window carries the quickcast rect: the frame grabs and snaps from it, and it is the rect the
+    /// window registers as a snap target.</summary>
+    private void SyncMoverRect()
+    {
+        if (Mover is not { } mover) return;
+        Window w = mover.Window;
+        w.X = X; w.Y = Y; w.W = W; w.H = H;
+    }
+
+    /// <summary>Ends a title-bar drag or a resize where it stands with nothing saved (a close the window did not run
+    /// itself, or focus lost).</summary>
+    public void CancelPlacement() => Mover?.Cancel();
+
+    /// <summary>The game window lost focus (an Alt-Tab with a button held): the drag, the resize and the scrollbar drag
+    /// end where they stand with nothing saved. The press stays the window's, so the late release is still swallowed.</summary>
+    public void FocusLost()
+    {
+        CancelPlacement();
+        _scrollCol.MouseUp();
     }
 
     private void ClampToViewport()

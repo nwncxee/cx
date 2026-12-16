@@ -41,8 +41,19 @@ internal sealed class GoldPrompt
 
     /// <summary>Numeric state backed by <c>cx_core::inventory_core::GoldPromptCore</c>.</summary>
     private RustInvGoldCore _core;
-    private bool _sliding, _moving;
-    private float _moveDx, _moveDy, _mx = -1f, _my = -1f, _vw, _vh;
+    private bool _sliding;
+    private float _mx = -1f, _my = -1f, _vw, _vh;
+    /// <summary>The title-bar mover: no snap and no grid, kept on the screen <see cref="Show"/> or <see cref="Clamp"/>
+    /// last gave.</summary>
+    private readonly WindowFrame _frame;
+
+    public GoldPrompt() => _frame = new WindowFrame(() => (X, Y, W, H), (x, y, _, _) => { X = x; Y = y; })
+    {
+        Snap = false,
+        ShowsGrid = false,
+        Viewport = () => (_vw, _vh),
+        Cursor = FrameCursor.None,
+    };
     private string _amountText = "", _maxText = "";
     /// <summary>TLK strrefs: the engine's Cancel button, the radial menu's Drop (<c>actions.2da</c> DropItem).</summary>
     private const uint CancelStrRef = 67, DropStrRef = 553;
@@ -58,14 +69,18 @@ internal sealed class GoldPrompt
         int clamped = Math.Max(0, max);
         _core = new RustInvGoldCore { Max = clamped, Amount = clamped, Replace = 1 };
         S = scale;
-        Open = true; _sliding = _moving = false;
+        Open = true; _sliding = false; _frame.Cancel();
         _cancel = Native.TlkText(CancelStrRef); _drop = Native.TlkText(DropStrRef);
         X = cx - W / 2f; Y = cy - H / 2f;
         _vw = vw; _vh = vh;
         Clamp(vw, vh);
     }
 
-    public void Hide() { Open = false; _sliding = _moving = false; }
+    public void Hide() { Open = false; _sliding = false; _frame.Cancel(); }
+
+    /// <summary>Focus loss mid-gesture, whose release never comes: stop a title drag or slider drag where it is. The
+    /// prompt stays open with its amount.</summary>
+    public void CancelGestures() { _sliding = false; _frame.Cancel(); }
 
     /// <summary>The purse moved under an open prompt (gold arrived or left): keep the amount inside it.</summary>
     public void SetMax(int max)
@@ -118,10 +133,10 @@ internal sealed class GoldPrompt
     {
         if (!Open) return false;
         _mx = px; _my = py;
-        if (!down) { _sliding = _moving = false; return true; }
+        if (!down) { _sliding = false; _frame.Release(px, py); return true; }
         if (button != ButtonLeft || !Contains(px, py)) return true;
         if (In(WDesign - Pad - CloseW, 2f, WDesign - Pad, 2f + CloseW, px, py)) { UiSound.PlayButton(); Hide(); return true; }
-        if (In(0f, 0f, WDesign, TitleH, px, py)) { _moving = true; _moveDx = px - X; _moveDy = py - Y; return true; }
+        if (In(0f, 0f, WDesign, TitleH, px, py)) { _frame.Grab(px, py, 0); return true; }
         if (In(MinusX0, SliderY, MinusX1, SliderY + Btn, px, py)) { if (Max > 0) UiSound.PlayButton(); Set(Amount - Step(mods)); return true; }
         if (In(PlusX0, SliderY, PlusX1, SliderY + Btn, px, py)) { if (Max > 0) UiSound.PlayButton(); Set(Amount + Step(mods)); return true; }
         if (In(TrackX0 - 6f, SliderY, TrackX1 + 6f, SliderY + Btn, px, py) && Max > 0) { _sliding = true; SlideTo(px); return true; }
@@ -136,7 +151,7 @@ internal sealed class GoldPrompt
     {
         if (!Open) return false;
         _mx = px; _my = py;
-        if (_moving) { X = px - _moveDx; Y = py - _moveDy; Clamp(_vw, _vh); return true; }
+        if (_frame.Motion(px, py)) return true;
         if (_sliding) { SlideTo(px); return true; }
         return Contains(px, py);
     }
@@ -333,6 +348,19 @@ internal sealed class GoldPrompt
         p.Show(0, 1f, 500f, 400f, 1920f, 1080f);
         p.Key(KeyReturn, 0);
         check.Expect(p.Open && dropped == -1, "an empty purse cannot drop");
+        p.Hide();
+
+        p.Show(1234, 1f, 500f, 400f, 1920f, 1080f);
+        p.MouseButton(true, ButtonLeft, Cx(Pad), Cy(4f), 0);
+        float heldX = p.X, heldY = p.Y;
+        p.CancelGestures();
+        p.MouseMove(Cx(Pad) + 100f, Cy(4f) + 50f);
+        check.Expect(p.Open && p.X == heldX && p.Y == heldY, "focus loss ends a title drag: the next motion moves nothing and the prompt stays open");
+        p.MouseButton(true, ButtonLeft, Cx((TrackX0 + TrackX1) / 2f), Cy(SliderY + Btn / 2f), 0);
+        int heldAmount = p.Amount;
+        p.CancelGestures();
+        p.MouseMove(Cx(TrackX1), Cy(SliderY + Btn / 2f));
+        check.Expect(p.Amount == heldAmount, "focus loss ends a slider drag");
         p.Hide();
 
         p.Show(5000, 2f, 10f, 10f, 800f, 600f);

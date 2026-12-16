@@ -20,7 +20,7 @@ internal static class UiKnobs
     /// weight or style of its own draws at.</summary>
     internal static readonly Knob<int> FontWeight, FontStyle;
     /// <summary><see cref="HoverFocus"/> is read by <see cref="UiHost"/>; the two snapping toggles and
-    /// <see cref="GridPx"/> are applied to <c>ChatWindow</c>'s snap statics by the quickbar tick.</summary>
+    /// <see cref="GridPx"/> are applied to <see cref="WindowSnap"/> once a frame by <see cref="WindowSnap.Sync"/>.</summary>
     internal static readonly Knob<bool> HoverFocus, Snap, EdgeSnap, TextEdit, Streaming, HideHudCursor;
     /// <summary>Every CX tooltip's dwell, fade times, and background opacity, read live by <see cref="Tooltip"/>.</summary>
     internal static readonly Knob<float> TipDelay, TipFadeIn, TipFadeOut, TipOpacity;

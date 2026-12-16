@@ -67,7 +67,7 @@ public sealed unsafe partial class ChatService
         OnMouseWheel = OnMouseWheel,
         OnKey = (key, mods) => OnChatKey(above, key, mods),
         OnText = InsertUtf8,
-        OnFocusLost = above ? null : CancelActiveInputOnFocusLost,
+        OnFocusLost = above ? null : OnChatFocusLost,
         HitTestOverride = (px, py) => MouseOverUi((int)px, (int)py, above),
         PopupOpen = () => PopupOpen(above),
         EscArea = () => _settings.Open && SettingsAbove() == above ? (_settings.X, _settings.Y, _settings.W, _settings.H) : null,
@@ -470,19 +470,21 @@ public sealed unsafe partial class ChatService
         TypingSignal.Reset();               // session edge: drop the latch, never send (the connection is gone)
         KeyboardMode(false);                // drop any keyboard capture left from the old session
         _settings.Reset();                  // close + drop any half-owned press so no stray up gets eaten next session
+        _editPress = _editDrag = false;     // likewise an edit-text press
         if (_layout != null) ResetLayoutForSession(_layout);
     }
 
     /// <summary>Reset per-session tab and window state across <paramref name="layout"/> at a module boundary:
     /// clears stale session <see cref="Tab.PlayerId"/>s (while preserving <see cref="Tab.PinnedName"/>), unread
-    /// flags, scrollback, and channel memory so a recycled ID in the next session cannot leak into a pinned tab.
-    /// Idempotent and zero-alloc.</summary>
+    /// flags, scrollback, and channel memory so a recycled ID in the next session cannot leak into a pinned tab, and
+    /// drops any press left held. Idempotent and zero-alloc.</summary>
     internal static void ResetLayoutForSession(ChatLayout layout)
     {
         ChatWindow[] wins = layout.Windows;
         for (int wi = 0; wi < wins.Length; wi++)
         {
             ChatWindow w = wins[wi];
+            w.CancelGrab();   // a press the old session never released is not this one's
             var wt = w.Tabs;
             for (int ti = 0; ti < wt.Count; ti++)
             {

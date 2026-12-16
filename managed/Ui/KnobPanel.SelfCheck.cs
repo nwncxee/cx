@@ -348,9 +348,18 @@ public sealed partial class KnobPanel
             p.MouseMove(p.Cats.X + 10f, p.Cats.Y + 10f); p.MouseWheel(-1);
             check.Expect(p.Cats.Offset == 0f && p.List.Offset > 0f, "a wheel over a column that fits moves nothing else");
             // Header drag moves the panel and its columns; a category press relayouts.
+            UiHost.Alone(() => KnobPanelService.NewWindow(p));   // the header drag is the window frame's
             float ox = p.X, oy = p.Y;
             p.MouseDown(p.X + p.Pad + 5f, p.Y + 5f); p.MouseMove(p.X + p.Pad + 35f, p.Y + 25f); p.MouseUp();
             check.Expect(MathF.Abs(p.X - ox - 30f) < 0.5f && MathF.Abs(p.Y - oy - 20f) < 0.5f && MathF.Abs(p.List.X - (p.X + p.Cats.W + p.SubCol.W)) < 0.5f, "the header drags the panel and the columns follow");
+            // Given the header grabbed and the pointer moving it
+            // When the game window loses focus and the pointer then moves with no release
+            // Then the drag has ended where it stood and the late release is still swallowed
+            p.MouseDown(p.X + p.Pad + 5f, p.Y + 5f); p.MouseMove(p.X + p.Pad + 15f, p.Y + 5f);
+            float lostX = p.X;
+            p.CancelDrags(); p.MouseMove(p.X + 200f, p.Y + 5f);
+            check.Expect(!p.Moving && p.X == lostX && p.MouseUp(), "focus lost ends the header drag where it stood; the late release is still the panel's");
+            p.Mover!.Detach();
             p.MouseDown(p.Cats.X + 10f, p.CatTop(2) + 5f); p.MouseUp();
             check.Expect(p.Category == 2 && p.Sub == (p.Subs.Count > 0 ? 0 : -1), "a category press selects it and its first submenu");
             check.Expect(!p.MouseDown(1f, 1f), "a press off the panel is not consumed");
@@ -947,10 +956,12 @@ public sealed partial class KnobPanel
             p.HeaderButtonRect(out float hbx0, out float hbx1, out float hby0, out float hby1);
             Press((hbx0 + hbx1) / 2f, (hby0 + hby1) / 2f);
             check.Expect(headerFires == 1 && p.Open && !p.Moving, "the header button fires its action, no drag, stays open");
+            UiHost.Alone(() => KnobPanelService.NewWindow(p));
             float px = p.X;
             p.MouseDown(hbx0 - 2f, (hby0 + hby1) / 2f); p.MouseMove(hbx0 - 2f + 40f, (hby0 + hby1) / 2f);
             check.Expect(headerFires == 1 && p.Moving && MathF.Abs(p.X - (px + 40f)) < 0.5f, "left of the button is the drag handle");
             p.MouseUp();
+            p.Mover!.Detach();
 
             // Slider: the track and the value box go through ApplyValue; a press elsewhere commits the edit.
             p.TrackRect(slider, p.RowTop(slider), out float sx0, out float sx1, out float scy);

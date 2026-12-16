@@ -1,5 +1,6 @@
 using CX.Framework;
 using CX.Services.Chat.Core;
+using CX.Ui;
 
 namespace CX.Services.Quickbar;
 
@@ -16,7 +17,7 @@ public sealed unsafe partial class QuickbarService
         // When the player enters the game and moves no window
         // Then no grid is drawn over the screen
         WithSnapGrid(GridTestWindow(), () =>
-            check.Expect(!GridShown, "E1 with Snap on and no window moving, no grid is drawn"));
+            check.Expect(!WindowSnap.GridShown, "E1 with Snap on and no window moving, no grid is drawn"));
 
         // Given "Snap windows to a grid" is on and the player is dragging a chat window
         // When they let go of it
@@ -27,7 +28,7 @@ public sealed unsafe partial class QuickbarService
             dragged.MouseDown(250, 5);
             dragged.MouseMove(297, 28);
             dragged.MouseUp(297, 28);
-            check.Expect(!dragged.Dragging && !GridShown, $"E3 the grid goes when the window is let go: dragging={dragged.Dragging}");
+            check.Expect(!dragged.Dragging && !WindowSnap.GridShown, $"E3 the grid goes when the window is let go: dragging={dragged.Dragging}");
         });
 
         // Given "Snap windows to a grid" is on
@@ -40,7 +41,7 @@ public sealed unsafe partial class QuickbarService
             check.Expect(scrolled.ThumbRect(out float top, out _), "E6 the window has a scrollbar thumb");
             scrolled.MouseDown(scrolled.X + scrolled.W - 3, top + 2);
             scrolled.MouseMove(scrolled.X + scrolled.W - 3, top + 40);
-            check.Expect(scrolled.ScrollDragging && !GridShown, $"E6 dragging the scrollbar shows no grid: scrolling={scrolled.ScrollDragging}");
+            check.Expect(scrolled.ScrollDragging && !WindowSnap.GridShown, $"E6 dragging the scrollbar shows no grid: scrolling={scrolled.ScrollDragging}");
             scrolled.MouseUp(0, 0);
         });
 

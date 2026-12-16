@@ -15,14 +15,14 @@ public sealed unsafe partial class QuickbarService
     /// <summary>The CX bar's state, one lifetime: the session.</summary>
     private sealed class QuickbarBarState
     {
-        public bool Armed, LayoutDirty = true, Moving, FacesMissing, Binding;
+        public bool Armed, LayoutDirty = true, FacesMissing, Binding;
         public int Vw, Vh, AtlasEpoch = -1, Held;
-        public float GrabDx, GrabDy, TextPx, AppliedScale = float.NaN;
+        public float TextPx, AppliedScale = float.NaN;
         public string Typeface = FontRegistry.DefaultName;
         public GlyphAtlas? Text;
         public Window? Window;
-        /// <summary>The other CX windows' rects, taken when a move starts: what the bar snaps flush to.</summary>
-        public (float X, float Y, float W, float H)[] SnapRects = Array.Empty<(float, float, float, float)>();
+        /// <summary>The bar's move, a framework frame over this state's layout; built where the window is. Null in a self-check's own state.</summary>
+        public WindowFrame? Mover;
         public VertexBatch? Under, Over, TipBatch, DragBatch;
         /// <summary>CX's tooltip over the bar, the button it was fetched for (-1 none) and that button's content then.</summary>
         public readonly Tooltip Tip = new();
@@ -90,7 +90,7 @@ public sealed unsafe partial class QuickbarService
     internal static void Relayout() => _cx.LayoutDirty = true;
 
     /// <summary>True while the CX quickbar is being dragged by its grip, so the alignment grid shows.</summary>
-    internal static bool Placing => _cx.Moving;
+    internal static bool Placing => _cx.Mover?.Placing ?? false;
 
     /// <summary>One slot is being dragged onto another: the engine hit-test gives the bar nothing meanwhile.</summary>
     internal static bool SlotDragging => _cx.SlotDrag;
@@ -135,6 +135,8 @@ public sealed unsafe partial class QuickbarService
             OnMouseButton = BarButton,
             OnMouseMotion = BarMotion,
             OnKey = BindKey,
+            OnEscape = BarEscape,
+            OnFocusLost = BarFocusLost,
             HitTestOverride = (px, py) => CxShowing && _cx.Layout.Contains(px, py),
         };
         UiHost.SendToBack(w);   // a HUD element: every other CX window, and what it drags, paints over it
@@ -148,6 +150,7 @@ public sealed unsafe partial class QuickbarService
         KeysChanged();
         UiHost.AddChordConsumer(new Chords());
         _cx.Window = NewWindow();
+        _cx.Mover = NewBarFrame(_cx.Layout, QuickbarKnobs.Placement.SavePosition);
         FrameRegistry.Global.Register(FramePhase.Start, 51, BuildModels, "Quickbar.models", log);
         _cx.Armed = true;
         RustHost.QuickbarSetCxArmed(true);
@@ -191,29 +194,35 @@ public sealed unsafe partial class QuickbarService
             StopBinding();
             return false;
         }
-        if (!down)
-        {
-            if (!_cx.Moving) return false;
-            _cx.Moving = false;
-            QuickbarKnobs.Placement.SavePosition(l.X, l.Y);
-            return true;
-        }
+        if (!down) return _cx.Mover?.Release() ?? false;
         if (!CxShowing || button != 1 || !l.GripAt(x, y) || UiHost.HitTest(x, y) != _cx.Window) return false;
-        _cx.Moving = true; _cx.GrabDx = x - l.X; _cx.GrabDy = y - l.Y;
-        _cx.SnapRects = Chat.Core.ChatWindow.EdgeThresh > 0 ? ChatService.GatherSnapRects(null, true, includeQuickbar: false)
-                                                           : Array.Empty<(float, float, float, float)>();
-        return true;
+        return _cx.Mover?.Press(x, y) ?? false;
     }
 
-    private static bool BarMotion(int x, int y)
+    /// <summary>The CX bar's move, on the framework's <see cref="WindowFrame"/> over the layout's rect (the bar's own window stays
+    /// zero-sized and hit-tested by the layout). The grip's hit test stays the owner's; from a press on it the bar follows the
+    /// pointer at once, snapped to the grid, the screen edges and the other windows, and kept on screen, and the release saves
+    /// where it landed.</summary>
+    internal static WindowFrame NewBarFrame(QuickbarLayout l, Action<float, float> save) => new(
+        () => (l.X, l.Y, l.W, l.H),
+        (x, y, _, _) => { l.X = x; l.Y = y; })
     {
-        if (!_cx.Moving) return false;
-        QuickbarLayout l = _cx.Layout;
-        float nx = x - _cx.GrabDx, ny = y - _cx.GrabDy;
-        Chat.Core.ChatWindow.SnapRect(ref nx, ref ny, l.W, l.H);
-        if (Chat.Core.ChatWindow.EdgeThresh > 0) Chat.Core.ChatWindow.SnapToRects(ref nx, ref ny, l.W, l.H, _cx.SnapRects);
-        l.X = Window.ClampAxis(nx, l.W, _cx.Vw);
-        l.Y = Window.ClampAxis(ny, l.H, _cx.Vh);
+        MoveAnywhere = true,
+        SnapOrder = WindowSnap.Order.Quickbar,
+        OnPlaced = _ => save(l.X, l.Y),
+    };
+
+    private static bool BarMotion(int x, int y) => _cx.Mover?.Motion(x, y) ?? false;
+
+    /// <summary>The game lost focus: a drag in flight would never see its release, so drop it (the bar stays where the
+    /// last motion put it). The bind mode stays on: Esc or a press elsewhere ends it.</summary>
+    private static void BarFocusLost() => _cx.Mover?.Cancel();
+
+    /// <summary>Esc ends the bind mode, as the keyboard owner and as a selective window alike; with no bind mode it is not the bar's.</summary>
+    private static bool BarEscape()
+    {
+        if (!_cx.Binding) return false;
+        StopBinding();
         return true;
     }
 
@@ -241,7 +250,7 @@ public sealed unsafe partial class QuickbarService
     private static bool BindKey(uint key, int sdlMods)
     {
         if (!_cx.Binding) return false;
-        if (key == SdlkEscape) { StopBinding(); return true; }
+        if (key == SdlkEscape) return BarEscape();
         if (KeyNames.IsModifier(key)) return true;
         int mx = -1, my = -1;
         if (EngineFn.SdlGetMouseState != null) EngineFn.SdlGetMouseState(&mx, &my);
@@ -321,7 +330,7 @@ public sealed unsafe partial class QuickbarService
 
     private static void DrawBar()
     {
-        if (!CxShowing) { _cx.Moving = _cx.SlotDrag = false; _cx.SlotFrom = -1; _cx.Tip.Cut(); _cx.TipButton = -1; _cx.HoveredItem = Inventory.InventoryModel.Invalid; if (_cx.Binding) StopBinding(); return; }
+        if (!CxShowing) { _cx.Mover?.Cancel(); _cx.SlotDrag = false; _cx.SlotFrom = -1; _cx.Tip.Cut(); _cx.TipButton = -1; _cx.HoveredItem = Inventory.InventoryModel.Invalid; if (_cx.Binding) StopBinding(); return; }
         int vw = TextRig.ViewportW, vh = TextRig.ViewportH;
         if (vw != _cx.Vw || vh != _cx.Vh || _cx.LayoutDirty || Metrics.Scale != _cx.AppliedScale) LayoutBar(vw, vh);
         if (!Faces()) return;
@@ -430,7 +439,7 @@ public sealed unsafe partial class QuickbarService
     {
         _cx.HoveredItem = Inventory.InventoryModel.Invalid;
         QuickSlot q = hover < 0 ? default : QuickbarNative.Read(panel, hover);
-        if (q.Type == 0 || _cx.Binding || _cx.Moving || _cx.SlotDrag || QuickbarNative.EngineDragging()) { _cx.TipButton = -1; _cx.Tip.Leave(); return; }
+        if (q.Type == 0 || _cx.Binding || Placing || _cx.SlotDrag || QuickbarNative.EngineDragging()) { _cx.TipButton = -1; _cx.Tip.Leave(); return; }
         if (q.Type == QuickbarNative.TypeItem && QuickbarNative.HasItem(q.Item))
         {
             _cx.HoveredItem = q.Item;

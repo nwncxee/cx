@@ -57,6 +57,7 @@ public sealed unsafe class KnobPanelService : IExtenderService
         // after Chat and Dialog by discovery order, so it paints above them; SuppressChords while open puts it in
         // the modal press pass ahead of a dialog it overlaps.
         _window = NewWindow(_panel);
+        _panel.Mover!.RegisterSnapTarget(WindowSnap.Order.Settings, () => _panel.Open && Visible);
         log.Info("KnobPanelService: settings panel registered (/settings opens it)");
     }
 
@@ -76,10 +77,15 @@ public sealed unsafe class KnobPanelService : IExtenderService
             OnMouseMotion = (x, y) => OnMouseMotion(panel, w, x, y),
             OnMouseWheel = dy => panel.Open && Visible && panel.MouseWheel(dy),
             OnKey = (sdlKey, mods) => OnKey(panel, w, sdlKey, mods),
+            OnFocusLost = panel.CancelDrags,
             OnText = payload => OnText(panel, payload),
             HitTestOverride = (px, py) => panel.Open && Visible && panel.Contains(px, py),
             PopupOpen = () => panel.Drop.Open || panel.Tip.Alpha > 0f,
         };
+        // The header drag: the panel decides what is the header and calls Press; the frame moves it (clamped to the
+        // screen, snapped to the grid, the screen edges and the other windows). The panel shows no move cursor, so
+        // the frame asks for none (MoveAnywhere would cover the whole panel).
+        panel.Mover = new WindowFrame(w) { MoveAnywhere = true, ShowsGrid = true, Cursor = FrameCursor.None };
         return w;
     }
 

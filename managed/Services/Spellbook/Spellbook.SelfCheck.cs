@@ -1712,6 +1712,8 @@ internal static class SpellbookSelfCheck
                     OnResized = SpellbookService.PersistQuickcastSize,
                 };
                 qc.Layout(1920, 1080, 1f);
+                // The title-bar drag is the window frame's; no neighbour joins the gather, as no window stood beside it before.
+                UiHost.Alone(() => qc.AttachFrame(new Window(0, 0, 0, 0)).SnapNeighbours = false);
 
                 // Drag titlebar by (-400, -120) and release -> updates knobs and arms KnobFile
                 int armsBeforeMove = KnobFile.HeldArms;
@@ -1739,6 +1741,32 @@ internal static class SpellbookSelfCheck
                           && MathF.Abs(SpellbookKnobs.QcW.V - expectedW) < 0.01f
                           && MathF.Abs(SpellbookKnobs.QcH.V - expectedH) < 0.01f,
                     $"Quickcast resize persists size and arms cx.cfg (arms {armsBeforeResize}->{armsAfterResize}, w={SpellbookKnobs.QcW.V}, h={SpellbookKnobs.QcH.V})");
+
+                // Focus lost mid-drag ends the drag where it stood with nothing saved; the late release is still the window's
+                float lostX = qc.X, lostY = qc.Y;
+                qc.MouseButton(true, 1, lostX + 40f, lostY + 12f, 0);
+                qc.MouseMove(lostX + 10f, lostY + 2f);
+                float heldX = qc.X;
+                qc.FocusLost();
+                qc.MouseMove(lostX - 100f, lostY - 50f);
+                bool lateRelease = qc.MouseButton(false, 1, lostX - 100f, lostY - 50f, 0);
+                check.Expect(!qc.Placing && qc.X == heldX && lateRelease
+                          && MathF.Abs(SpellbookKnobs.QcX.V - expectedX) < 0.01f && MathF.Abs(SpellbookKnobs.QcY.V - expectedY) < 0.01f,
+                    $"Quickcast focus lost ends the title drag where it stood, saves nothing, swallows the late release (placing={qc.Placing}, x={qc.X} vs {heldX}, late={lateRelease}, saved={SpellbookKnobs.QcX.V},{SpellbookKnobs.QcY.V})");
+
+                // A resize far past the screen stops at the room to its edge (the cap), and nothing is saved here
+                Action<float, float>? keptResized = qc.OnResized;
+                qc.OnResized = null;
+                float capX0 = qc.X + qc.W - 2f, capY0 = qc.Y + qc.H - 2f;
+                qc.MouseButton(true, 1, capX0, capY0, 0);
+                qc.MouseMove(capX0 + 5000f, capY0 + 5000f);
+                qc.MouseButton(false, 1, capX0 + 5000f, capY0 + 5000f, 0);
+                float capW = MathF.Max(80f, MathF.Min(1920f - 16f, 1920f - qc.X));
+                float capH = MathF.Max(80f, MathF.Min(1080f - 16f, 1080f - qc.Y));
+                check.Expect(MathF.Abs(qc.W - capW) < 0.01f && MathF.Abs(qc.H - capH) < 0.01f && !qc.Placing,
+                    $"Quickcast resize past the screen stops at the cap ({qc.W}x{qc.H} vs {capW}x{capH})");
+                qc.OnResized = keptResized;
+                qc.Mover!.Detach();
 
                 // Compose cx.cfg and verify a fresh QuickcastWindow restores the exact bounds
                 string cfg = KnobFile.Compose();

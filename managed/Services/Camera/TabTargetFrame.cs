@@ -2,7 +2,6 @@ using System;
 using System.Text;
 using CX.Engine;
 using CX.Framework;
-using CX.Services.Chat;
 using CX.Services.Nameplate;
 using CX.Ui;
 using static CX.Ui.PanelChrome;
@@ -21,16 +20,17 @@ internal static unsafe class TabTargetFrame
     {
         public ExtenderLog? Log;
         public Window? Window;
-        public bool HasStats, HasPlaceable, Moving;
-        public float GrabDx, GrabDy, DragX, DragY;
+        public bool HasStats, HasPlaceable;
+        /// <summary>Where the last motion put the frame: the layout of the drag's frames, and what the release saves.</summary>
+        public float DragX, DragY;
+        /// <summary>The frame's mover: it drags from anywhere on the frame, snaps to the grid, the screen edges and the other windows.</summary>
+        public WindowFrame? Frame;
         public float RegionX, RegionY, RegionW, RegionH, RegionCloseX, RegionCloseY, RegionCloseS;
-        public int Vw, Vh;
         public uint CachedId;
         public byte CachedKind;
         public string Name = "";
         public string Portrait = "";
         public TabTargetCore.FrameRects Rects;
-        public (float X, float Y, float W, float H)[] SnapRects = Array.Empty<(float, float, float, float)>();
         public VertexBatch? Under, Over;
         public readonly Skin Skin = NativeChrome.NewSkin();
     }
@@ -57,28 +57,43 @@ internal static unsafe class TabTargetFrame
             OnMouseButton = OnButton,
             OnMouseMotion = OnMotion,
             HitTestOverride = Hit,
+            OnFocusLost = CancelDrag,
+        };
+        S.Frame = new WindowFrame(w)
+        {
+            MoveAnywhere = true,
+            ShowsGrid = false,   // dragging this frame has never drawn the alignment grid
+            Cursor = FrameCursor.None,   // the close button keeps its arrow and the rest of the frame its Move cursor from the window's own regions
+            OnPlaced = _ =>
+            {
+                RustHost.TabTargetSetFrameDragging(false);
+                TabTarget.FramePlacement.SavePosition(S.DragX, S.DragY);
+            },
         };
         UiHost.SendToBack(w);
         S.Window = w;
     }
 
     /// <summary>True while the player is dragging the target frame; pauses out-of-combat auto-clear mid-drag.</summary>
-    internal static bool Dragging => S.Moving;
+    internal static bool Dragging => S.Frame?.Active ?? false;
 
     private static bool Showing => TabTargetService.Active && TabTarget.Frame.V && TabTargetService.Lock != 0;
 
     private static bool Hit(float px, float py) => Showing && S.Rects.W > 0f && S.Rects.Contains(px, py);
 
+    /// <summary>Drops a drag in flight with no save (the frame hides, its target goes, focus is lost) and tells the
+    /// out-of-combat auto-clear it may run again.</summary>
+    private static void CancelDrag()
+    {
+        if (S.Frame is not { Active: true } frame) return;
+        frame.Cancel();
+        RustHost.TabTargetSetFrameDragging(false);
+    }
+
     private static bool OnButton(bool down, int button, int x, int y)
     {
-        if (!down)
-        {
-            if (!S.Moving) return false;
-            S.Moving = false;
-            RustHost.TabTargetSetFrameDragging(false);
-            TabTarget.FramePlacement.SavePosition(S.DragX, S.DragY);
-            return true;
-        }
+        if (S.Frame == null) return false;
+        if (!down) return S.Frame.Release();
         if (!Showing || button != 1 || S.Window == null || !S.Rects.Contains(x, y) || UiHost.HitTest(x, y) != S.Window)
             return false;
         if (S.Rects.CloseContains(x, y))
@@ -86,32 +101,25 @@ internal static unsafe class TabTargetFrame
             TabTargetService.ClearFromUi();
             return true;
         }
-        S.Moving = true;
+        if (!S.Frame.Press(x, y)) return false;
         RustHost.TabTargetSetFrameDragging(true);
-        S.GrabDx = x - S.Rects.X;
-        S.GrabDy = y - S.Rects.Y;
         S.DragX = S.Rects.X;
         S.DragY = S.Rects.Y;
-        S.SnapRects = Chat.Core.ChatWindow.EdgeThresh > 0 ? ChatService.GatherSnapRects(null, true)
-                                                           : Array.Empty<(float, float, float, float)>();
         return true;
     }
 
     private static bool OnMotion(int x, int y)
     {
-        if (!S.Moving) return false;
-        float nx = x - S.GrabDx, ny = y - S.GrabDy;
-        Chat.Core.ChatWindow.SnapRect(ref nx, ref ny, S.Rects.W, S.Rects.H);
-        if (Chat.Core.ChatWindow.EdgeThresh > 0) Chat.Core.ChatWindow.SnapToRects(ref nx, ref ny, S.Rects.W, S.Rects.H, S.SnapRects);
-        S.DragX = Window.ClampAxis(nx, S.Rects.W, S.Vw);
-        S.DragY = Window.ClampAxis(ny, S.Rects.H, S.Vh);
+        if (S.Frame == null || S.Window == null || !S.Frame.Motion(x, y)) return false;
+        S.DragX = S.Window.X;
+        S.DragY = S.Window.Y;
         return true;
     }
 
     /// <summary>Per-frame draw on the present thread (hot, zero-alloc while the locked target id is unchanged).</summary>
     private static void Draw()
     {
-        if (!Showing) { if (S.Moving) { S.Moving = false; RustHost.TabTargetSetFrameDragging(false); } S.CachedId = 0; return; }
+        if (!Showing) { CancelDrag(); S.CachedId = 0; return; }
         GlyphAtlas? atlas = TextRig.Atlas;
         int vw = TextRig.ViewportW, vh = TextRig.ViewportH;
         if (atlas == null || vw <= 0 || vh <= 0) return;
@@ -120,16 +128,15 @@ internal static unsafe class TabTargetFrame
         IntPtr app = CameraService.App();
         byte kind = 0;
         CNWCObject obj = app != IntPtr.Zero ? TabTargetService.ResolveTarget(app, id, out kind) : default;
-        if (obj.IsNull) { S.Moving = false; S.CachedId = 0; return; }
+        if (obj.IsNull) { CancelDrag(); S.CachedId = 0; return; }
 
         if (id != S.CachedId) RefreshTarget(id, obj, kind);
 
-        S.Vw = vw;
-        S.Vh = vh;
         float scale = Metrics.Scale;
-        bool placed = S.Moving || TabTarget.FramePlaced.V;
-        float savedX = S.Moving ? S.DragX : TabTarget.FrameX.V;
-        float savedY = S.Moving ? S.DragY : TabTarget.FrameY.V;
+        bool moving = S.Frame?.Active ?? false;
+        bool placed = moving || TabTarget.FramePlaced.V;
+        float savedX = moving ? S.DragX : TabTarget.FrameX.V;
+        float savedY = moving ? S.DragY : TabTarget.FrameY.V;
         bool hasPortrait = S.Portrait.Length > 0;
         TabTargetCore.FrameRects r = TabTargetCore.LayoutFrame(vw, vh, scale, placed, savedX, savedY, hasPortrait, TextRig.PortraitAspect);
         S.Rects = r;

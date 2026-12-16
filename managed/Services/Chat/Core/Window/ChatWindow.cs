@@ -14,68 +14,6 @@ public sealed partial class ChatWindow
 {
     public float X, Y, W, H;
 
-    /// <summary>Grid snap: pitch in px (0 = off), and the anchor center for each axis. Set by
-    /// <see cref="Quickbar.QuickbarService.Tick"/> each frame from the live config + viewport.</summary>
-    public static float SnapPx, SnapCX, SnapCY;
-    private static float SnapX(float v) => SnapCX + (float)System.Math.Round((v - SnapCX) / SnapPx) * SnapPx;
-    private static float SnapY(float v) => SnapCY + (float)System.Math.Round((v - SnapCY) / SnapPx) * SnapPx;
-
-    /// <summary>Edge snap: magnet threshold in px (0 = off) and viewport bounds. Set by
-    /// <see cref="Quickbar.QuickbarService.Tick"/> each frame.</summary>
-    public static float EdgeThresh, EdgeVpW, EdgeVpH;
-    internal const float EdgeMagnet = 12f;
-
-    /// <summary>Applies the live grid + edge snap to an externally-owned window rect (top-left x/y, size w/h).
-    /// Lets other extender windows (e.g. the dialog window) obey the same global snap settings.</summary>
-    public static void SnapRect(ref float x, ref float y, float w, float h)
-    {
-        if (SnapPx > 0) { x = SnapX(x); y = SnapY(y); }
-        if (EdgeThresh > 0)
-        {
-            if (System.Math.Abs(x) < EdgeThresh) x = 0;
-            else if (System.Math.Abs(x + w - EdgeVpW) < EdgeThresh) x = EdgeVpW - w;
-            if (System.Math.Abs(y) < EdgeThresh) y = 0;
-            else if (System.Math.Abs(y + h - EdgeVpH) < EdgeThresh) y = EdgeVpH - h;
-        }
-    }
-
-    /// <summary>Window-to-window edge snap: pulls the dragged rect (x/y mutated) flush against nearby window
-    /// rects, on whichever axis has the closer edge. Runs AFTER grid/screen snap so a flush neighbour wins over
-    /// the lattice. Gated by the caller on the edge-snap setting; uses the same <see cref="EdgeMagnet"/>.</summary>
-    public static void SnapToRects(ref float x, ref float y, float w, float h, (float X, float Y, float W, float H)[] rects)
-    {
-        float m = EdgeMagnet;
-        float bestDx = m, snapX = x;
-        float bestDy = m, snapY = y;
-        foreach (var o in rects)
-        {
-            // Only snap on an axis when the perpendicular ranges overlap (or nearly touch) -- i.e. we're actually
-            // beside the other window, not diagonally offset. The +m slack lets flush-stacked edges also align.
-            if (y < o.Y + o.H + m && o.Y < y + h + m)
-            {
-                Consider(x, o.X - w, ref bestDx, ref snapX);          // our right edge to their left (flush before)
-                Consider(x, o.X + o.W, ref bestDx, ref snapX);        // our left edge to their right (flush after)
-                Consider(x, o.X, ref bestDx, ref snapX);              // left edges aligned
-                Consider(x, o.X + o.W - w, ref bestDx, ref snapX);    // right edges aligned
-            }
-            if (x < o.X + o.W + m && o.X < x + w + m)
-            {
-                Consider(y, o.Y - h, ref bestDy, ref snapY);          // our bottom edge to their top (flush above)
-                Consider(y, o.Y + o.H, ref bestDy, ref snapY);        // our top edge to their bottom (flush below)
-                Consider(y, o.Y, ref bestDy, ref snapY);              // top edges aligned
-                Consider(y, o.Y + o.H - h, ref bestDy, ref snapY);    // bottom edges aligned
-            }
-        }
-        x = snapX; y = snapY;
-    }
-
-    /// <summary>Keeps <paramref name="cand"/> if it is the nearest within-magnet candidate seen so far.</summary>
-    private static void Consider(float p, float cand, ref float best, ref float snap)
-    {
-        float d = System.Math.Abs(p - cand);
-        if (d < best) { best = d; snap = cand; }
-    }
-
     /// <summary>This window's tabs, swapped atomically so the ingest thread (which reads <see cref="Active"/>
     /// and iterates <see cref="Tabs"/> during <c>Rebuild</c>) always sees a consistent snapshot even while the
     /// input thread adds/removes tabs. The &gt;=1-tab invariant is enforced by the mutation methods.</summary>
@@ -374,71 +312,101 @@ public sealed partial class ChatWindow
     /// <summary>How far the content can scroll up before the oldest line reaches the top (0 when it all fits).</summary>
     public float MaxScroll => ContentH > ViewH ? ContentH - ViewH : 0f;
 
-    /// <summary>Scrollbar track height: the whole body on a locked window, else the body minus the bottom
-    /// <see cref="WinResizeGrip"/>, so the thumb never enters the resize-grip corner.</summary>
-    private float SbTrackH => System.Math.Max(0f, ViewH - (Locked ? 0f : WinResizeGrip));
-
-    /// <summary>Thumb height (px), proportional to the (grip-reserved) track and floored at
-    /// <see cref="WinSbMinThumb"/>. Only meaningful when the content overflows the body.</summary>
-    private float ThumbHeight()
+    /// <summary>The scrollbar: a bottom-anchored <see cref="ScrollColumn"/> over the body's right gutter, its offset the
+    /// active tab's <see cref="Tab.ScrollPx"/>. <see cref="SyncBar"/> sets it from the window before every use, so the
+    /// draw, the thumb and the hit-test share one geometry. A press on the bare track stays the window's, and every
+    /// arrow press clicks, at the end of the range too.</summary>
+    private readonly ScrollColumn _bar = new()
     {
-        float h = SbTrackH * ViewH / ContentH;
-        return h < WinSbMinThumb ? WinSbMinThumb : h;
+        BottomAnchored = true,
+        TrackPress = ScrollColumn.TrackPressMode.Ignore,
+        ArrowSound = ScrollColumn.ArrowSoundMode.Always,
+        HoldOnZeroTravel = true,
+        TrackAlpha = 0.6f,
+    };
+
+    /// <summary>The flat bar's inset from the body top and the gutter's sides (the renderer's chrome inset).</summary>
+    private float SbInset => 3f * ChromeScale;
+
+    /// <summary>Points the bar at the body (<see cref="BodyRect"/> with the header as the last build drew it), so the
+    /// track starts at the body top under an Input-on-top strip or a hidden tab bar. The track stops one
+    /// <see cref="WinResizeGrip"/> above the body bottom so the thumb never enters the grip corner; a locked window
+    /// has no grip. The flat track is inset by <see cref="SbInset"/> at its top, sides and (locked) bottom, and the
+    /// thumb with it; the native bar fills the gutter.</summary>
+    private void SyncBar(bool native)
+    {
+        BodyRect(out float bx, out float by, out float bw, out _, HeaderShown);
+        float ins = native ? 0f : SbInset;
+        _bar.Native = native;
+        _bar.Scale = ChromeScale;
+        _bar.X = bx; _bar.W = bw;
+        _bar.Y = by + ins;
+        _bar.H = System.Math.Max(0f, ViewH - ins);
+        _bar.View = ViewH;
+        _bar.TrackEndInset = Locked ? ins : WinResizeGrip;
+        _bar.TrackInsetX = ins;
+        _bar.ThumbInsetX = ins;
+        _bar.ContentH = ContentH;
+        _bar.Offset = Active.ScrollPx;
     }
 
-    /// <summary>The scrollbar's rect: the body's right gutter, stopping one <see cref="WinResizeGrip"/> short of
-    /// the body bottom. The one geometry the draw, the thumb and the hit-test share.</summary>
+    /// <summary>Scrollbar track height under the live look (the thumb's travel is this less the thumb).</summary>
+    private float SbTrackH
+    {
+        get
+        {
+            SyncBar(Render.ChatSkin.Native);
+            return _bar.TrackH;
+        }
+    }
+
+    /// <summary>The native scrollbar's rect: the body's right gutter from the body top to one
+    /// <see cref="WinResizeGrip"/> above the body bottom (the body bottom on a locked window), where the renderer lays
+    /// the engine's trough, arrows and thumb and the bar hit-tests.</summary>
     public void ScrollbarRect(out float x0, out float y0, out float x1, out float y1)
     {
+        BodyRect(out _, out float by, out _, out _, HeaderShown);
         x0 = X + W - WinScrollbarW; x1 = X + W;
-        y0 = Y + WinTabBarH; y1 = y0 + SbTrackH;
+        y0 = by; y1 = by + System.Math.Max(0f, ViewH - (Locked ? 0f : WinResizeGrip));
     }
 
     /// <summary>Thumb rect (<paramref name="top"/>, <paramref name="height"/>) in screen px, or false when
     /// nothing scrolls (content fits). Sits at the track bottom (newest, just above the resize grip) at
-    /// ScrollPx 0 and rises to the top as ScrollPx approaches <see cref="MaxScroll"/>; under the native look
-    /// it is the engine's own thumb, between the bar's two arrows.</summary>
+    /// ScrollPx 0 and rises to the top as ScrollPx approaches <see cref="MaxScroll"/>, never past either end of the
+    /// track; under the native look it is the engine's own thumb, between the bar's two arrows.</summary>
     public bool ThumbRect(out float top, out float height)
     {
         top = 0f; height = 0f;
         if (ContentH <= ViewH || ViewH <= 0f) return false;
-        if (Render.ChatSkin.Native)
-        {
-            ScrollbarRect(out float x0, out float y0, out float x1, out float y1);
-            if (!NativeChrome.ThumbRect(x0, y0, x1, y1, MaxScroll - Active.ScrollPx, ViewH, ContentH,
-                                        out _, out float nty0, out _, out float nty1)) return false;
-            top = nty0; height = nty1 - nty0;
-            return true;
-        }
-        height = ThumbHeight();
-        float frac = MaxScroll > 0f ? Active.ScrollPx / MaxScroll : 0f;   // 0 = newest/bottom, 1 = oldest/top
-        top = Y + WinTabBarH + (1f - frac) * (SbTrackH - height);
-        return true;
-    }
-
-    /// <summary>How far a thumb of <paramref name="height"/> travels between newest and oldest: the drag map's
-    /// denominator. Under the native look the arrows and the thumb padding eat into the track.</summary>
-    private float SbTravel(float height)
-    {
-        if (!Render.ChatSkin.Native) return SbTrackH - height;
-        ScrollbarRect(out float x0, out float y0, out float x1, out float y1);
-        return y1 - y0 - 2f * (x1 - x0) - 2f * NativeChrome.PadY - height;
-    }
-
-    /// <summary>Scroll a press on the native bar's arrows asks for: a tenth of the view, up = older; 0 elsewhere.</summary>
-    private float ArrowStep(float mx, float my)
-    {
-        if (!Render.ChatSkin.Native || ContentH <= ViewH) return 0f;
-        ScrollbarRect(out float x0, out float y0, out float x1, out float y1);
-        if (mx < x0 || mx >= x1 || my < y0 || my >= y1) return 0f;
-        return -NativeChrome.Arrow(y0, y1, x1 - x0, my) * ViewH * NativeChrome.ArrowStep;
+        SyncBar(Render.ChatSkin.Native);
+        return _bar.ThumbRect(out top, out height);
     }
 
     /// <summary>True when the pointer is over the scrollbar thumb (the grab zone).</summary>
     public bool OverScrollThumb(float mx, float my)
     {
-        if (!ThumbRect(out float top, out float h)) return false;
-        return mx >= X + W - WinScrollbarW && mx <= X + W && my >= top && my <= top + h;
+        if (ContentH <= ViewH || ViewH <= 0f) return false;
+        SyncBar(Render.ChatSkin.Native);
+        return _bar.OverThumb(mx, my);
+    }
+
+    /// <summary>Draws the flat scrollbar (the renderer's non-native branch): the track and a raised
+    /// <paramref name="thumb"/>-coloured thumb, nothing when the content fits. Allocates nothing.</summary>
+    internal void DrawScrollbar(VertexBatch b, (float r, float g, float b, float a) thumb)
+    {
+        SyncBar(native: false);
+        _bar.Draw(b, thumb);
+    }
+
+    /// <summary>A press on the scrollbar: the thumb starts a drag, an arrow steps a tenth of the view. False off the bar
+    /// and on its bare track, which stay the window's.</summary>
+    private bool BarDown(float mx, float my)
+    {
+        if (ContentH <= ViewH || ViewH <= 0f) return false;
+        SyncBar(Render.ChatSkin.Native);
+        if (!_bar.MouseDown(mx, my)) return false;
+        Active.ScrollPx = _bar.Offset;
+        return true;
     }
 
     /// <summary>Whether the tab bar drew in the last build: an Input-on-top strip takes its place while it hides.</summary>
@@ -470,14 +438,19 @@ public sealed partial class ChatWindow
         return -1;
     }
 
-    private enum Grab { None, Move, Resize, Scroll, TabHold, TabDrag }
+    /// <summary>The tab drags; the move, the resize and the scrollbar drag are <see cref="_frame"/>'s and
+    /// <see cref="_bar"/>'s.</summary>
+    private enum Grab { None, TabHold, TabDrag }
     private Grab _grab;
-    /// <summary>Other windows' rects captured at move-drag start, for window-to-window snapping.</summary>
-    private (float X, float Y, float W, float H)[] _snapRects = System.Array.Empty<(float, float, float, float)>();
     private bool _pressConsumed;        // did we consume the matching mouse-down? (button-pair ownership)
-    private float _gx, _gy, _gw, _gh;   // grab anchor: pointer/rect at mouse-down
-    private float _gsp;                  // scroll-grab anchor: ScrollPx at the thumb grab
+    private float _gx, _gy;             // tab-grab anchor: pointer at mouse-down
     private int _dragTabIdx;             // tab index being dragged
+
+    /// <summary>The move and resize: the tab bar's background moves the window (a tab does not), the bottom-right
+    /// <see cref="WinResizeGrip"/> corner resizes it, the far edge on the grid and at least the minimum. A locked
+    /// window's grip still eats the press; its bar press falls through to the tab path. The chat clamps nothing (a
+    /// window may hang off the screen), and its own regions set the cursor.</summary>
+    private readonly WindowFrame _frame;
     /// <summary>Pixel distance the pointer must travel from the tab press before drag activates.</summary>
     private const float TabDragThreshold = 6f;
 
@@ -489,6 +462,24 @@ public sealed partial class ChatWindow
     {
         if (tabs.Length == 0) throw new System.ArgumentException("a window needs >=1 tab", nameof(tabs));
         X = x; Y = y; W = w; H = h; _tabs = (Tab[])tabs.Clone();
+        _frame = new WindowFrame(() => (X, Y, W, H), (fx, fy, fw, fh) => { X = fx; Y = fy; W = fw; H = fh; })
+        {
+            Locked = () => Locked,
+            SwallowLockedZones = true,
+            Clamp = false,
+            ResizeEdges = (byte)(RustHost.FrameEdgeRight | RustHost.FrameEdgeBottom),
+            GripCorners = RustHost.FrameGripBottomRight,
+            GripPx = 14f,
+            ZoneScale = () => ChromeScale,
+            InclusiveZones = true,
+            ZonesInside = true,
+            MinSize = () => (WinMinW, WinMinH),
+            ResizeSnap = FrameResizeSnap.Far,
+            SnapExclude = this,
+            ShowsGrid = false,
+            Cursor = FrameCursor.None,
+            MoveHandle = (mx, my) => my <= Y + WinTabBarH && TabAt(mx, my) < 0,
+        };
     }
 
     /// <summary>The active tab. Bounds-checks against the snapshot so a stale <see cref="ActiveTab"/>
@@ -586,13 +577,13 @@ public sealed partial class ChatWindow
 
     /// <summary>True while dragging, resizing, or scrubbing the scrollbar -- the shell consumes
     /// pointer-motion only then.</summary>
-    public bool Dragging => _grab != Grab.None;
+    public bool Dragging => _grab != Grab.None || _frame.Active || _bar.Dragging;
 
     /// <summary>True while the window is being moved or resized, the drags that snap to the grid.</summary>
-    public bool Placing => _grab is Grab.Move or Grab.Resize;
+    public bool Placing => _frame.Placing;
 
     /// <summary>True while the scrollbar thumb is being dragged (the shell resets the fade clock as it moves).</summary>
-    public bool ScrollDragging => _grab == Grab.Scroll;
+    public bool ScrollDragging => _bar.Dragging;
 
     private bool Contains(float mx, float my) => mx >= X && mx <= X + W && my >= Y && my <= Y + H;
 
@@ -688,11 +679,10 @@ public sealed partial class ChatWindow
 
         if (!TakesPointer(mx, my)) { _pressConsumed = false; return false; }
         _pressConsumed = true;
-        // Scrollbar track stops one ResizeGrip above the bottom (see SbTrackH), so thumb and grip no longer
-        // share the bottom-right corner -- both stay grabbable regardless of test order.
-        if (OverScrollThumb(mx, my)) { _grab = Grab.Scroll; _gy = my; _gsp = Active.ScrollPx; return true; }
-        if (ArrowStep(mx, my) is float step and not 0f) { ScrollByPx(step); UiSound.PlayScroll(); return true; }
-        if (OverResizeGrip(mx, my)) { if (!Locked) { _grab = Grab.Resize; _gx = mx; _gy = my; _gw = W; _gh = H; } return true; }
+        // Scrollbar track stops one ResizeGrip above the bottom (see SyncBar), so thumb and grip never share the
+        // bottom-right corner -- both stay grabbable regardless of test order.
+        if (BarDown(mx, my)) return true;
+        if (_frame.Press(mx, my)) return true;
         int tab = TabAt(mx, my);
         if (tab >= 0)
         {
@@ -707,53 +697,25 @@ public sealed partial class ChatWindow
             if (!Locked) { _grab = Grab.TabHold; _dragTabIdx = tab; _gx = mx; _gy = my; }
             return true;
         }
-        if (my <= Y + WinTabBarH)
-        {
-            if (!Locked)
-            {
-                _grab = Grab.Move; _gx = mx - X; _gy = my - Y;
-                _snapRects = EdgeThresh > 0 ? Chat.ChatService.GatherSnapRects(this, true)
-                                            : System.Array.Empty<(float, float, float, float)>();
-            }
-            return true;
-        }
-        return true;   // press inside the body/footer: consume so the world doesn't get it
+        return true;   // press inside the body/footer or on a locked bar: consume so the world doesn't get it
     }
 
     /// <summary>Pointer motion. Consumed (true) only mid-drag, where it moves/resizes the window.</summary>
     public bool MouseMove(float mx, float my)
     {
+        // A move snaps to the grid, then the screen edges, then (edge snap on) a neighbour's edge, which wins over both;
+        // a resize puts the far edge on the grid, at least the minimum, flush with the screen edge within the magnet.
+        if (_frame.Motion(mx, my)) return true;
+        if (_bar.Dragging)
+        {
+            // Absolute anchor: the pointer's travel from the grab maps straight to ScrollPx (drag DOWN -> toward newest).
+            SyncBar(Render.ChatSkin.Native);
+            _bar.MouseMove(mx, my);
+            Active.ScrollPx = _bar.Offset;
+            return true;
+        }
         switch (_grab)
         {
-            case Grab.Move:
-                X = mx - _gx; Y = my - _gy;
-                if (SnapPx > 0) { X = SnapX(X); Y = SnapY(Y); }
-                if (EdgeThresh > 0)
-                {
-                    if (System.Math.Abs(X) < EdgeThresh) X = 0;
-                    else if (System.Math.Abs(X + W - EdgeVpW) < EdgeThresh) X = EdgeVpW - W;
-                    if (System.Math.Abs(Y) < EdgeThresh) Y = 0;
-                    else if (System.Math.Abs(Y + H - EdgeVpH) < EdgeThresh) Y = EdgeVpH - H;
-                    SnapToRects(ref X, ref Y, W, H, _snapRects);   // flush-neighbour snap wins over grid/screen
-                }
-                return true;
-            case Grab.Resize:
-                if (SnapPx > 0)
-                {
-                    W = System.Math.Max(WinMinW, SnapX(X + _gw + (mx - _gx)) - X);
-                    H = System.Math.Max(WinMinH, SnapY(Y + _gh + (my - _gy)) - Y);
-                }
-                else
-                {
-                    W = System.Math.Max(WinMinW, _gw + (mx - _gx));
-                    H = System.Math.Max(WinMinH, _gh + (my - _gy));
-                }
-                if (EdgeThresh > 0)
-                {
-                    if (System.Math.Abs(X + W - EdgeVpW) < EdgeThresh) W = EdgeVpW - X;
-                    if (System.Math.Abs(Y + H - EdgeVpH) < EdgeThresh) H = EdgeVpH - Y;
-                }
-                return true;
             case Grab.TabHold:
             {
                 float dx = mx - _gx, dy = my - _gy;
@@ -771,21 +733,6 @@ public sealed partial class ChatWindow
                 if (target != _dragTabIdx) { MoveTab(_dragTabIdx, target); _dragTabIdx = target; }
                 return true;
             }
-            case Grab.Scroll:
-            {
-                // Absolute anchor: map the pointer's travel from the grab straight to ScrollPx (drag DOWN ->
-                // toward newest -> ScrollPx down). Incremental deltas would accumulate error past the clamp.
-                if (ThumbRect(out _, out float th))
-                {
-                    float travel = SbTravel(th);
-                    if (travel > 0f)
-                    {
-                        float sp = _gsp - (my - _gy) * MaxScroll / travel;
-                        Active.ScrollPx = sp < 0f ? 0f : (sp > MaxScroll ? MaxScroll : sp);
-                    }
-                }
-                return true;
-            }
             default: return false;
         }
     }
@@ -795,18 +742,34 @@ public sealed partial class ChatWindow
     /// the up would leave it thinking the button is still held.</summary>
     public bool MouseUp(float mx, float my)
     {
-        bool c = _grab != Grab.None || _pressConsumed;
+        bool c = _frame.Release(mx, my) | _bar.MouseUp() | (_grab != Grab.None) | _pressConsumed;
         _grab = Grab.None;
         _pressConsumed = false;
         return c;
     }
 
-    /// <summary>Scroll by a pixel delta: positive = up, into history. Clamps the low end (bottom) here; the
-    /// renderer clamps the high end once it has measured the content height.</summary>
+    /// <summary>Drops the press in progress with no release (the game window lost focus, the session ended): a move,
+    /// resize, tab or scrollbar drag stops where the last motion left it, and the release that follows is no longer
+    /// the window's to eat. True when the window was moved, resized or had its tabs reordered, which the release would
+    /// have saved.</summary>
+    public bool CancelGrab()
+    {
+        bool placed = _frame.Placing || _grab == Grab.TabDrag;
+        _frame.Cancel();
+        _bar.MouseUp();
+        _grab = Grab.None;
+        _pressConsumed = false;
+        return placed;
+    }
+
+    /// <summary>Scroll by a pixel delta: positive = up, into history. Clamps to the newest line and, once the
+    /// renderer has measured the body (<see cref="ViewH"/> above 0), to the oldest (<see cref="MaxScroll"/>), so a
+    /// wheel or arrow at the top of history applies nothing.</summary>
     public void ScrollByPx(float dpx)
     {
         float o = Active.ScrollPx + dpx;
-        Active.ScrollPx = o < 0f ? 0f : o;
+        float max = ViewH > 0f ? MaxScroll : float.PositiveInfinity;
+        Active.ScrollPx = o < 0f ? 0f : (o > max ? max : o);
     }
 
     /// <summary>Body rectangle: everything between the tab bar and the frame's bottom, less the input strip's row
