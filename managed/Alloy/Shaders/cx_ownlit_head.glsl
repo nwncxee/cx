@@ -139,8 +139,10 @@ layout(rg32f, binding = 7) readonly uniform image2D uDecalSurf;
 #endif
 /// How high above a surface a decal may lie and still fold into it: metres, plus a share of view depth for the
 /// reversed-Z D32F depth buffer's own precision (5e-5 = 0.5 mm at 10 m, ~400x D32F ULP; keeps ~1 cm rugs from
-/// folding lower decals as distance grows).
-const float CX_DECAL_TOL_M = 0.1, CX_DECAL_TOL = 5e-5;
+/// folding lower decals as distance grows). Tileset ground sheets on slopes bridge opposite quad diagonals above
+/// their own tile's terrain (up to ~0.46 m on rural road slopes), so tileset decals and tileset ground surfaces
+/// take CX_DECAL_TILE_M while objects and creatures stay at CX_DECAL_TOL_M.
+const float CX_DECAL_TOL_M = 0.1, CX_DECAL_TILE_M = 0.5, CX_DECAL_TOL = 5e-5;
 /// How far UNDER tileset ground a decal may lie and still fold into it, as a share of view depth. A tileset's road
 /// and splotch sheets are cut coarser than the ground they cover and dip millimetres under it in places (a road
 /// sheet 6 mm under its own tile's ground is ordinary content); at CX_DECAL_TOL alone each dip is a hole in the road.
@@ -151,19 +153,19 @@ const float CX_DECAL_DIP = 0.001;
 const float CX_DECAL_UNWRITTEN = 1.0;
 /// Does a decal at linear view depth <paramref name="d"/> lie on the surface whose window depth is <paramref name="z"/>?
 /// As HEIGHT off that surface (a grazing ray stretches depth without bound), one-sided: a surface over the decal (a foot
-/// on it) never takes it, beyond <paramref name="dip"/>, the share of view depth the decal may lie under it. The writer
-/// and the blended pass ask it of the same inputs, so one of them takes each decal fragment; neither knows whose
-/// surface the prepass depth is, so both ask with CX_DECAL_DIP. A surface folding the layer asks it of the nearest
-/// decal and knows what it is: tileset ground folds a dipping decal, anything else leaves the layer's share unshown,
-/// which is what a decal under an opaque surface looks like.
+/// on it) never takes it, beyond <paramref name="dip"/>, the share of view depth the decal may lie under it, and at most
+/// <paramref name="above"/> metres above it. The writer and the blended pass ask it of the same inputs, so one of them
+/// takes each decal fragment; neither knows whose surface the prepass depth is, so both ask with CX_DECAL_DIP and their
+/// own <c>d.emi.w</c> height cap. A surface folding the layer asks it of the nearest decal and knows what it is: tileset
+/// ground folds a dipping or slope-bridging decal, anything else keeps the tight margins.
 #if !defined(CX_GLOW_WRITE) && !defined(CX_OIT_FOLIAGE)
-bool CxDecalOn(float z, float d, float dip)
+bool CxDecalOn(float z, float d, float dip, float above)
 {
     if (!(z > 0.0 && z < CX_DECAL_UNWRITTEN)) return false;
     float s = CxDepthViewZ(z, uDecalZ);
     float h = (s - d) / max(d, 1e-4) * abs(dot(vWorld - uEyePos, normalize(vNrm)));
     float eps = CX_DECAL_TOL * s;
-    return h > -max(dip, CX_DECAL_TOL) * s && h < CX_DECAL_TOL_M + eps;
+    return h > -max(dip, CX_DECAL_TOL) * s && h < above + eps;
 }
 #endif
 #include "cx_oitout.glsl"

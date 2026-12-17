@@ -42,15 +42,19 @@ A ground decal is not lit at all. `AlloyRenderer.DbDecal` marks a lit, plainly a
 `OneMinusSrcAlpha`), up-facing sheet on a static object with no self-illumination, env map or content vertex half (an
 alpha-tested cover, even one drawing blended: a cover hides its ground's relief and material as well as its colour,
 and a fold keeps both -- see washes below); the blended run puts those first, and before the opaque pass `DecalLayer` draws them with the lit stage built as
-`CX_DECAL_WRITE`, which stops at the albedo. A fragment lying on the prepassed surface (`CxDecalOn`: at most
-0.1 m above it, plus 0.005% of view depth, measured as height off the surface so a grazing view does not stretch it;
+`CX_DECAL_WRITE`, which stops at the albedo. Ground decals are excluded from `CasterPass` (`DbCastAdmission`), because
+the opaque ground beneath them already casts shadows and sloped tileset sheets whose quad diagonals cross the ground's
+would otherwise shadow the terrain they decorate. A fragment lying on the prepassed surface (`CxDecalOn`: at most
+0.1 m above it for non-tile decals/surfaces, `CX_DECAL_TOL_M`, or 0.5 m for tileset sheets/surfaces, `CX_DECAL_TILE_M`,
+because rural slope roads bridge opposite terrain quad diagonals by up to ~0.46 m; plus 0.005% of view depth, measured
+as height off the surface so a grazing view does not stretch it;
 one-sided, so a surface standing over the decal -- a foot on it -- is never taken for its ground; the writer allows 0.1% of view depth under the surface, because it cannot tell whose surface it is) over-blends `albedo * coverage` into an RGBA16F layer whose alpha is the share
 of the surface left showing, and writes an RG32F pair under `MIN`: the prepass depth it was judged on, and the
 nearest decal's view depth. Every other fragment is discarded there. In the opaque pass, the cutout pass and the
 wash interiors, a fragment the nearest decal lies on (`CxDecalOn` again, this surface against that decal depth;
-a tileset's own surface, `emi.w = 1`, takes a decal up to 0.1% of view depth under it, `CX_DECAL_DIP`, because
-tilesets cut road and splotch sheets coarser than their ground and they dip millimetres under it, and any other
-surface takes none past the 0.005%, so a rug lying on a road never shows the road on top of itself)
+a tileset's own surface, `emi.w = 1`, takes a decal up to 0.1% of view depth under it, `CX_DECAL_DIP`, and up to 0.5 m
+above it, `CX_DECAL_TILE_M`, because tilesets cut road and splotch sheets coarser than their ground and they dip millimetres under it or bridge opposite diagonals on slopes, and any other
+surface keeps 0.005% under and 0.1 m above, so a rug lying on a road never shows the road on top of itself and a floating slope sheet never paints over a creature or placeable beneath it)
 folds the layer into its albedo (`albedo * a + rgb`) before anything is lit (the ground itself stays where the
 sheet was laid on it: a part of a tile whose model carries a ground sheet, `AlloyRenderer.DbDecalGround`, draws its
 authored triangles at every distance and joins no `TileHlod` proxy, because a simplified run lifts the ground
