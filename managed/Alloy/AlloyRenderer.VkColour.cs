@@ -86,7 +86,8 @@ public sealed unsafe partial class AlloyRenderer
     private readonly record struct VkLooseKey(
         Matrix4x4 Vp, int VpX, int VpY, int VpW, int VpH, float Near, float Far,
         int Viz, bool Capturing, bool Planar, float MirrorZ, bool LightRec, bool DisplayBlend, bool Oit,
-        bool GbufWritten, bool MoverDebt, bool FbBound, long PassStamp, long FogEpoch, Vector3 TwinColour);
+        bool GbufWritten, bool MoverDebt, bool FbBound, long PassStamp, long FogEpoch, Vector3 TwinColour,
+        Vector4 LightVolMap, int LightVolLive);
 
     /// <summary>Changes of a loose block inside one frame named in the period line, per device.</summary>
     private const int VkLooseChangeNames = 1;
@@ -1070,7 +1071,8 @@ public sealed unsafe partial class AlloyRenderer
         var key = new VkLooseKey(vp, viewport[0], viewport[1], viewport[2], viewport[3], near, far,
                                  viz, _capturing, _planar, _mirrorZ, s.LightRec, s.DisplayBlend, s.Oit,
                                  s.GbufWritten, s.MoverDebt, _vkWater.Ready, stamp, FogVolume.Epoch,
-                                 p.Variant == ContentVariant.Depth ? _vkHl.TwinColour : default);
+                                 p.Variant == ContentVariant.Depth ? _vkHl.TwinColour : default,
+                                 _vkLightVol.FrameMap, _vkLightVol.FrameLive);
         bool cacheable = p.Id is not (VkPrograms.Id.Water or VkPrograms.Id.WaterFluid or VkPrograms.Id.FluidObs) && p.StageA < 0 && p.StageB < 0 && (_frameSeq & 63) != 0;
         int loose;
         if (cacheable && p.HasKey && p.LooseAt >= 0 && p.LooseFrame == _frameSeq && p.LooseGen == s.ArenaGen && p.LastKey == key)
@@ -1151,6 +1153,8 @@ public sealed unsafe partial class AlloyRenderer
                 LooseBlock.Set(L.SsaoHalf, SsaoPassVk.Half ? 1 : 0);
                 LooseBlock.Set(L.MirrorZ, _mirrorZ);
                 LooseBlock.Set(L.LightRecOn, s.LightRec ? 1 : 0);
+                LooseBlock.Set(L.LightVolMap, in _vkLightVol.FrameMap);
+                LooseBlock.Set(L.LightVolLive, _vkLightVol.FrameLive);
                 LooseBlock.Set(L.DisplayBlend, s.DisplayBlend ? 1 : 0);
                 LooseBlock.Set(L.FbBound, _vkWater.Ready ? 1 : 0);
                 LooseBlock.Set(L.Oit, s.Oit ? 1 : 0);
@@ -1328,7 +1332,7 @@ public sealed unsafe partial class AlloyRenderer
     {
         StandIn, TexUnit, TexUnitNoise, Diffuse, PltPal, Probe,
         SunShadow, SunDynShadow, LocalShadow, LocalDynShadow,
-        LightRec, Ssao, SceneDepth, VFogVol, SkyMap, OitDepthOrCoverEsm,
+        LightRec, LightVol, Ssao, SceneDepth, VFogVol, SkyMap, OitDepthOrCoverEsm,
         WaterFbColor, WaterFbDepth, WaterNoise, WaterEnvMap, FluidSim, FluidOceanC0, FluidOceanC0N, FluidOceanC1, FluidEnv, FluidObstacle, FluidFlowMap, FluidFlowField, FluidGroundWet, FluidWaterDep, WxStand, CustomName,
     }
 
@@ -1456,6 +1460,7 @@ public sealed unsafe partial class AlloyRenderer
             "uLocalShadow" or "uLocalShadowRaw" => VkSampledKind.LocalShadow,
             "uLocalDynShadow" or "uLocalDynShadowRaw" => VkSampledKind.LocalDynShadow,
             "uLightRec" => VkSampledKind.LightRec,
+            "uLightVol" => VkSampledKind.LightVol,
             "uSsao" => VkSampledKind.Ssao,
             "uSceneDepth" => VkSampledKind.SceneDepth,
             "uVFogVol" => VkSampledKind.VFogVol,
@@ -1652,6 +1657,9 @@ public sealed unsafe partial class AlloyRenderer
                 break;
             case VkSampledKind.LightRec:
                 if (s.LightRec) return new ImageBinding(e.Binding, _vkdef.LightRec);
+                break;
+            case VkSampledKind.LightVol:
+                if (_vkLightVol.FrameMap.W > 0f && !_vkLightVol.Image.IsNull) return new ImageBinding(e.Binding, _vkLightVol.Image, s.Linear);
                 break;
             case VkSampledKind.Ssao:
                 if (SsaoPassVk.Live) return new ImageBinding(e.Binding, SsaoPassVk.Visibility);

@@ -13,6 +13,7 @@ pub mod fluid_water;
 pub mod hit_grid;
 pub mod lightmap_pack;
 pub mod mesh_arena;
+pub mod leafcut;
 pub mod mesh_bvh;
 pub mod model_cache;
 pub mod model_compile;

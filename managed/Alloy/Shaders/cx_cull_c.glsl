@@ -10,6 +10,8 @@ layout(std430, binding = 14) buffer CxCullRej              { uint uRejBuf[]; };
 struct CxCullBoxRec { vec4 lo; vec4 hi; };
 layout(std430, binding = 15) readonly buffer CxCullBox     { CxCullBoxRec uBox[]; };
 #include "cx_cullblk.glsl"
+// MeshLod.LeafRadius: a leaf-card level is picked by distance alone, as if the part were a sphere this size
+const float CX_LEAF_RADIUS = 12.5;
 layout(binding = 12) uniform sampler2D uPyramid;   // TextureSlots.HiZ: Vulkan has no sampler uniform to set
 
 // One pyramid tap, addressed through the LEVEL-0 grid rather than the level's own.
@@ -173,14 +175,20 @@ void main()
     if (!keep) return;
     uint cnt = uSrc[b];
     uint first = uSrc[b + 1u];
-    if (uLodPx1 > 0.0 && uLodScale > 0.0 && s.w < 1e29 && (uSrc[b + 6u] != 0u || uSrc[b + 8u] != 0u))
+    // A level's count is the low 24 bits; above it rides a leaf-card level's gain (CullPass.Pack), 0 for a
+    // simplified one. The draw takes the gain of the level picked as its baseInstance, which is how its stages
+    // learn it (cx_ownlit_v.glsl): a draw on its base run, or on a simplified one, carries 0.
+    uint cnt1 = uSrc[b + 6u] & 0xffffffu, cnt2 = uSrc[b + 8u] & 0xffffffu;
+    uint gain1 = uSrc[b + 6u] >> 24u, gain2 = uSrc[b + 8u] >> 24u;
+    uint gain = 0u;
+    if (uLodPx1 > 0.0 && uLodScale > 0.0 && s.w < 1e29 && (cnt1 != 0u || cnt2 != 0u))
     {
         float dist = length(s.xyz - uCullEye.xyz);
         if (dist > 0.0)
         {
-            float px = 2.0 * s.w * uLodScale / dist;
-            if (px < uLodPx2 && uSrc[b + 8u] != 0u) { cnt = uSrc[b + 8u]; first = uSrc[b + 9u]; }
-            else if (px < uLodPx1 && uSrc[b + 6u] != 0u) { cnt = uSrc[b + 6u]; first = uSrc[b + 7u]; }
+            float px = 2.0 * ((gain1 | gain2) != 0u ? CX_LEAF_RADIUS : s.w) * uLodScale / dist;
+            if (px < uLodPx2 && cnt2 != 0u) { cnt = cnt2; first = uSrc[b + 9u]; gain = gain2; }
+            else if (px < uLodPx1 && cnt1 != 0u) { cnt = cnt1; first = uSrc[b + 7u]; gain = gain1; }
         }
     }
     uint o = uSrc[b + 5u] + atomicAdd(uCnt[batch], 1u);
@@ -189,6 +197,6 @@ void main()
     uCmd[c + 1u] = 1u;        // instanceCount
     uCmd[c + 2u] = first;     // firstIndex (at selected LOD)
     uCmd[c + 3u] = uSrc[b + 2u];   // baseVertex
-    uCmd[c + 4u] = 0u;        // baseInstance
+    uCmd[c + 4u] = gain;      // baseInstance: the picked level's gain
     uOut[o] = slot;
 }

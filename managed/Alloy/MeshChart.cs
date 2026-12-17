@@ -160,6 +160,8 @@ internal static unsafe partial class MeshChart
         internal uint[] Tan = Array.Empty<uint>(), Paint = Array.Empty<uint>();
         // the charted result
         internal int OutVerts, Out0N, Out1N, Out2N, Charts, Loose;
+        /// <summary>The two levels' opacity gains (<see cref="MeshSimplify.LeafGain"/>), read off the runs whether cut or cached.</summary>
+        internal byte Gain1, Gain2;
         internal ushort W, H;
         internal ushort[] Xref = Array.Empty<ushort>();
         internal float[] ChartUv = Array.Empty<float>();
@@ -263,6 +265,7 @@ internal static unsafe partial class MeshChart
         j.IdxCount = ni; j.HasNrm = true; j.HasUv = true; j.HasPacked = true; j.Format = fmt;
         j.Refused = Refusal.None; j.Hit = false; j.Stale = false;
         j.Out0N = j.Out1N = j.Out2N = 0; j.OutVerts = 0; j.Charts = 0; j.Loose = 0;
+        j.Gain1 = j.Gain2 = 0;
         Grow(ref j.Idx, ni);
         if (j.Pos.Length < nv * 3) j.Pos = new float[nv * 3];
         if (j.Nrm.Length < nv * 3) j.Nrm = new float[nv * 3];
@@ -332,10 +335,18 @@ internal static unsafe partial class MeshChart
         if (useLedger && LedgerLoad(j, out bool hasLods))
         {
             j.Hit = true;
-            if (hasLods) return;
             Expand(j);
+            if (hasLods)
+            {
+                // A mesh cached with no level may be a leaf-card crown filed before those had levels: the one cut
+                // a newer build can still make of it, and a mesh that is no such crown costs one walk of its pieces.
+                if (j.Out1N == 0 && j.Out2N == 0 && LeafCut(j)) LedgerSave(j);
+                LeafGains(j);
+                return;
+            }
             MeshOpt.OptimizeIndices(j.Out0.AsSpan(0, j.Out0N), j.OutPos.AsSpan(0, j.OutVerts));
             Simplify(j);
+            LeafGains(j);
             LedgerSave(j);
             return;
         }
@@ -344,7 +355,24 @@ internal static unsafe partial class MeshChart
         Expand(j);
         MeshOpt.OptimizeIndices(j.Out0.AsSpan(0, j.Out0N), j.OutPos.AsSpan(0, j.OutVerts));
         Simplify(j);
+        LeafGains(j);
         if (useLedger) LedgerSave(j);
+    }
+
+    private static bool LeafCut(Job j)
+    {
+        if (j.Out0N / 3 < MeshLod.MinTris || !MeshLod.On) return false;
+        Grow(ref j.Out1, j.Out0N); Grow(ref j.Out2, j.Out0N);
+        MeshSimplify.LeafCut(j.Out0.AsSpan(0, j.Out0N), j.OutPos.AsSpan(0, j.OutVerts), j.Out1, out j.Out1N, j.Out2, out j.Out2N);
+        return j.Out1N > 0 || j.Out2N > 0;
+    }
+
+    private static void LeafGains(Job j)
+    {
+        ReadOnlySpan<ushort> i0 = j.Out0.AsSpan(0, j.Out0N);
+        ReadOnlySpan<Vector3> pos = j.OutPos.AsSpan(0, j.OutVerts);
+        j.Gain1 = j.Out1N > 0 ? MeshSimplify.LeafGain(i0, j.Out1.AsSpan(0, j.Out1N), pos) : (byte)0;
+        j.Gain2 = j.Out2N > 0 ? MeshSimplify.LeafGain(i0, j.Out2.AsSpan(0, j.Out2N), pos) : (byte)0;
     }
 
     private static void Rebase(Job j)
@@ -597,7 +625,7 @@ internal static unsafe partial class MeshChart
         return CX.Alloy.Db.MeshArena.AcquireRaw(PlacedKey(j.Content, j.Bmin), j.Format, n,
                                                 _stage.AsSpan(0, n * stride),
                                                 j.Out0, j.Out0N, j.Out1, j.Out1N, j.Out2, j.Out2N,
-                                                j.Bmin, j.Bmax);
+                                                j.Bmin, j.Bmax, j.Gain1, j.Gain2);
     }
 
     /// <summary>Give one entry's arena reference back. The arena frees the range at its own frame edge once

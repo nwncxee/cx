@@ -133,17 +133,19 @@ internal static class CullPassVk
                                         out int count, out int firstIndex, out int baseVertex)
     {
         uint cnt = src.IndexCount, first = src.FirstIndex;
+        uint cnt1 = src.IndexCount1 & CullPass.LodCountMask, cnt2 = src.IndexCount2 & CullPass.LodCountMask;
+        bool leaf = (src.IndexCount1 | src.IndexCount2) >> CullPass.LodGainShift != 0u;
         if (ran && !IsSortedBatch(in b, (int)src.Batch)
             && b.LodPx1 > 0f && b.LodScale > 0f && sph.Radius < 1e29f
-            && (src.IndexCount1 != 0u || src.IndexCount2 != 0u))
+            && (cnt1 != 0u || cnt2 != 0u))
         {
             float dx = sph.Center.X - b.Eye.X, dy = sph.Center.Y - b.Eye.Y, dz = sph.Center.Z - b.Eye.Z;
             float dist = MathF.Sqrt(dx * dx + dy * dy + dz * dz);
             if (dist > 0f)
             {
-                float px = 2f * sph.Radius * b.LodScale / dist;
-                if (px < b.LodPx2 && src.IndexCount2 != 0u) { cnt = src.IndexCount2; first = src.FirstIndex2; }
-                else if (px < b.LodPx1 && src.IndexCount1 != 0u) { cnt = src.IndexCount1; first = src.FirstIndex1; }
+                float px = 2f * (leaf ? MeshLod.LeafRadius : sph.Radius) * b.LodScale / dist;
+                if (px < b.LodPx2 && cnt2 != 0u) { cnt = cnt2; first = src.FirstIndex2; }
+                else if (px < b.LodPx1 && cnt1 != 0u) { cnt = cnt1; first = src.FirstIndex1; }
             }
         }
         count = (int)cnt;
@@ -998,9 +1000,14 @@ internal static class CullPassVk
     /// an absent LOD2 falls back cleanly to LOD1.</summary>
     private static bool LodDeviceCheck(VkBackend vk, Checker check, Matrix4x4 vp)
     {
-        const int n = 4;
+        const int n = 6;
         var src = new CullSrcRec[n];
         var sph = new Sphere[n];
+        // 4 and 5: leaf-card levels, picked as a sphere of MeshLod.LeafRadius and handing their gain to the draw as baseInstance
+        CullPass.Pack(ref src[4], 100, 20, 4, 4, 0, 0, 50, 400, 20, 600, 144, 168);
+        CullPass.Pack(ref src[5], 100, 20, 5, 5, 0, 0, 50, 400, 20, 600, 144, 168);
+        sph[4] = new Sphere { Center = new Vector3(0f, 0f, -40f), Radius = 1f };  // as 12.5 m: px = 337 -> LOD0
+        sph[5] = new Sphere { Center = new Vector3(0f, 0f, -95f), Radius = 1f };  // as 12.5 m: px = 142 -> LOD1
         CullPass.Pack(ref src[0], 100, 20, 0, 0, 0, 0, 50, 400, 20, 600);
         CullPass.Pack(ref src[1], 100, 20, 1, 1, 0, 0, 50, 400, 20, 600);
         CullPass.Pack(ref src[2], 100, 20, 2, 2, 0, 0, 50, 400, 20, 600);
@@ -1012,7 +1019,7 @@ internal static class CullPassVk
         var b = new CullBlock
         {
             DrawN = n, Vp = vp, PyrVp = vp, ClipZ = NoClipPlane, CompactBelow = 1, SortEnd = 1,
-            LodScale = 540f, LodPx1 = 100f, LodPx2 = 40f,
+            LodScale = 540f, LodPx1 = 150f, LodPx2 = 40f,
         };
         CullPass.Planes(in vp, b.Planes, Vector3.Zero);
         var cnt = new uint[1];
@@ -1028,14 +1035,17 @@ internal static class CullPassVk
                 0 => (100u, 10u),
                 1 => (50u, 200u),
                 2 => (20u, 300u),
-                3 => (50u, 200u),
+                3 or 5 => (50u, 200u),
+                4 => (100u, 10u),
                 _ => (0u, 0u),
             };
+            uint wantGain = d == 5 ? 144u : 0u;
             ResolveDrawLod(in b, in src[d], in sph[d], ran: true, out int rCnt, out int rFirst, out int rBase);
             ok &= cmd[o].Count == wantCnt && cmd[o].FirstIndex == wantFirst && cmd[o].InstanceCount == 1u
+               && cmd[o].BaseInstance == wantGain
                && rCnt == (int)cmd[o].Count && rFirst == (int)cmd[o].FirstIndex && rBase == (int)cmd[o].BaseVertex;
         }
-        check.Expect(ok, "GPU mesh LOD selects LOD0 near, LOD1 mid, LOD2 far, falls back to LOD1 when LOD2 is absent, and matches ResolveDrawLod");
+        check.Expect(ok, "GPU mesh LOD selects LOD0 near, LOD1 mid, LOD2 far, falls back to LOD1 when LOD2 is absent, picks a leaf-card level by distance and hands the draw its gain, and matches ResolveDrawLod");
         return ok;
     }
 

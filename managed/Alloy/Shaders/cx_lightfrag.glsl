@@ -145,6 +145,9 @@ uint CxClusterLive(uint cl) { return min(uClCount[cl * 3u] >> 16u, CX_CLUSTER_CA
 /// light.relevance's floor candidates: [0, CxClusterLiveCand) and [CxClusterLive, CxClusterColdCand).
 uint CxClusterLiveCand(uint cl) { return min(uClCount[cl * 3u + 1u] >> 16u, CX_CLUSTER_CAP); }
 uint CxClusterColdCand(uint cl) { return min(uClCount[cl * 3u + 2u] & 0xffffu, CX_CLUSTER_CAP); }
+/// The light volume's entries, which end the two live runs: x of them end [0, CxClusterLiveCand), y end
+/// [CxClusterLiveCand, CxClusterLive). A count the build clamped leaves the rest of them ahead of the run it names.
+uvec2 CxClusterVol(uint cl) { uint w = uClCount[cl * 3u + 1u]; return uvec2(w & 0xffu, w >> 8u & 0xffu); }
 /// How far this stage walks the whole list: the kept prefix for a fragment of the view the table was built for,
 /// every entry for a vertex stage or a pass that reuses another view's table (the planar mirror).
 /// Entry <paramref name="k"/> of froxel <paramref name="cl"/>'s list.
@@ -680,10 +683,25 @@ vec3 CxClusteredLightLm(vec3 worldPos, vec3 N, vec3 V, float viewDepth, float on
     return acc * uDayDim;
 }
 #elif defined(CX_BLENDED_LIT)
+// The baked ambient-class tile lights (cx_lightvol_c), read as cx_deferred_cs reads them: LINEAR colour x attenuation on
+// a world-space grid. Their records sit at and past uLightVolLive in the light order, and the froxel table still
+// names them, so the walk below steps over each one and takes their sum from here in one tap. The lit stage's head
+// declares uLightVol and its two terms: the compute stages that compose this library bind a volume of their own.
+
+/// The baked ambient-class light at <paramref name="p"/>, daylight dim applied; zero outside the grid or with no volume.
+vec3 CxLightVolume(vec3 p)
+{
+    if (uLightVolMap.w <= 0.0) return vec3(0.0);
+    vec3 at = (p - uLightVolMap.xyz) * uLightVolMap.w / vec3(textureSize(uLightVol, 0));
+    if (any(lessThan(at, vec3(0.0))) || any(greaterThan(at, vec3(1.0)))) return vec3(0.0);
+    return textureLod(uLightVol, at, 0.0).rgb * uDayDim;
+}
+
 // Lean forward walk for blended/OIT surfaces: keeps baked static-light skipping, ambient-class separation
 // (cxAmbWalk), backlit translucency, and 1-slot ranked cube shadow tap while dropping the relMax pre-walk,
 // culling out-of-range/back-facing lights before gamma decode, and skipping per-light specular on bare matte
-// surfaces (such as soft-alpha foliage).
+// surfaces (such as soft-alpha foliage). The tile lights the volume holds are read from it, as the deferred walk
+// reads them for the solid texels of the same part: every overlapping see-through layer would otherwise add each one again.
 vec3 CxClusteredLightLm(vec3 worldPos, vec3 N, vec3 V, float viewDepth, float onMover,
                         float rough, float specularity, float baked, float lmTexel, vec4 lmMover, vec4 lmPick, out vec3 spec, out vec3 lmSub)
 {
@@ -691,8 +709,17 @@ vec3 CxClusteredLightLm(vec3 worldPos, vec3 N, vec3 V, float viewDepth, float on
     uint cl = CxCluster(viewDepth);
     uint n = baked > 0.5 ? CxListLive(cl) : CxListWalk(cl);
     cxWalkN = n;
+    // ambient class, so it joins both sums; already dimmed, so it stays out of the uDayDim multiply at the end
+    vec3 vol = CxLightVolume(worldPos);
+    cxAmbWalk = vol;
+    if (n == 0u) return vol;
     cxAmbWalk = vec3(0.0);
-    if (n == 0u) return vec3(0.0);
+    uint volLive = uLightVolMap.w > 0.0 ? uint(max(uLightVolLive, 0)) : 0xffffffffu;
+    // the build gathers the volume's entries at the end of each live run: step over both runs whole. The test on
+    // each index below stays, for an entry past a clamped count and a table built for another light order.
+    uint volTo0 = CxClusterLiveCand(cl), volTo1 = CxClusterLive(cl);
+    uvec2 volRun = uLightVolMap.w > 0.0 ? min(CxClusterVol(cl), uvec2(volTo0, volTo1 - volTo0)) : uvec2(0u);
+    uint volAt0 = volTo0 - volRun.x, volAt1 = volTo1 - volRun.y;
     vec3 acc = vec3(0.0);
     float NoV = clamp(dot(N, V), 1e-4, 1.0);
     float dfade = (uLocalPcss.w > 0.0 ? 1.0 - smoothstep(uLocalPcss.w * 0.75, uLocalPcss.w, viewDepth) : 1.0) * cxRecvShadow;
@@ -715,7 +742,11 @@ vec3 CxClusteredLightLm(vec3 worldPos, vec3 N, vec3 V, float viewDepth, float on
     vec3 aLit = vec3(0.0), aSpc = vec3(0.0);
     for (uint k = 0u; k < n; k++)
     {
+        if (k == volAt0) k = volTo0;
+        if (k == volAt1) k = volTo1;
+        if (k >= n) break;
         uint li = CxListIdx(cl, k);
+        if (li >= volLive) continue;
         vec4 pr = uLights[li * 2u];
         vec3 d = pr.xyz - worldPos;
         float dd = dot(d, d);
@@ -787,8 +818,8 @@ vec3 CxClusteredLightLm(vec3 worldPos, vec3 N, vec3 V, float viewDepth, float on
         acc += aLit * mix(uLocalFloor, 1.0, sh); spec += aSpc * sh;
     }
     spec *= uDayDim;
-    cxAmbWalk *= uDayDim;
-    return acc * uDayDim;
+    cxAmbWalk = cxAmbWalk * uDayDim + vol;
+    return acc * uDayDim + vol;
 }
 #else
 // Diffuse AND specular contribution of every light binned into this fragment's cluster, in ONE walk:

@@ -9,6 +9,7 @@ flat in int vDraw;
 #include "cx_idout.glsl"
 uniform sampler2D uTex;
 uniform float uAlphaCut;
+#include "cx_lodalpha.glsl"
 #include "cx_keyhole.glsl"
 #include "cx_plt.glsl"
 void main()
@@ -25,5 +26,5 @@ void main()
     if ((int(uDraw[vDraw].pbr.w) & 64) != 0) return;
     // The colour pass tests the same alpha, or its GL_EQUAL draw finds holes -- a PLT's
     // included: its alpha is the palette's, and the pair texture's own alpha is 1 everywhere
-    if (CxDiffuse(uTex, vUV, uLodBias, vDraw).a * mul <= uAlphaCut) discard;
+    if (CxLodAlpha(CxDiffuse(uTex, vUV, uLodBias, vDraw).a) * mul <= uAlphaCut) discard;
 }

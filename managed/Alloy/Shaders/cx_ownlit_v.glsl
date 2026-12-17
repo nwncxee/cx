@@ -30,6 +30,7 @@ out vec4 vTan;                 // CX-221: world tangent xyz, handedness w (0 = t
 out float vDepth;
 out vec2 vChart;               // #674
 flat out int vDraw;
+flat out float vLodGain;       // cx_lodalpha.glsl: the leaf-card level's gain the cull picked, 0 for none
 #include "cx_bone_v.glsl"
 #ifdef CX_CAST_LAYER
 #include "cx_viewtbl.glsl"
@@ -48,10 +49,14 @@ void main()
     int id = gl_BaseInstance & 0x3ffff;
     gl_Layer = int(uViewTbl[vi].c.w);
     mat4 uVP = uViewTbl[vi].vp;
+    vLodGain = 0.0;
 #elif defined(CX_CAST)
     int id = gl_BaseInstance;
+    vLodGain = 0.0;
 #else
     int id = CxSlot(uDrawBase + gl_DrawID);
+    // the colour cull writes the picked level's gain as baseInstance (cx_cull_c.glsl): eighths under a flag bit
+    vLodGain = float(gl_BaseInstance & 0x7f) * 0.125;
 #endif
     cxVP = uVP;
     CxDraw d = uDraw[id];

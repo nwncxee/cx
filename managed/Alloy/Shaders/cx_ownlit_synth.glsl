@@ -154,12 +154,12 @@ void main()
     {
 #if defined(CX_BLENDED_LIT) || defined(CX_DEFERRED)
         earlyTex = texture(uTex, vUV, uLodBias);
-        earlyA = earlyTex.a;
+        earlyA = CxLodAlpha(earlyTex.a);
 #if !defined(CX_CONTENT_OWN_ALPHA) && !defined(CX_CONTENT_ENVMAP)
         if (CxCoverCut(earlyA, d.rot.w)) discard;
 #endif
 #else
-        earlyA = texture(uTex, vUV, uLodBias).a;
+        earlyA = CxLodAlpha(texture(uTex, vUV, uLodBias).a);
 #if !defined(CX_CONTENT_OWN_ALPHA) && !defined(CX_CONTENT_ENVMAP)
         if (CxCoverCut(earlyA, d.rot.w)) discard;
 #endif
@@ -382,7 +382,8 @@ void main()
     // a content stage's own ENVIRONMENT_MAP 1 is the define stock reads, whatever the material says
     alphaIsEnv = alphaIsEnv || feat >= CX_FEAT_CONTENT0;
 #endif
-    float coverage = alphaIsEnv ? 1.0 : texel.a;
+    // the early alpha already carries a leaf-card level's gain; a PLT's, read here for the first time, takes it now
+    float coverage = alphaIsEnv ? 1.0 : earlyA >= 0.0 ? texel.a : CxLodAlpha(texel.a);
     // #126: the cutout, on the FINAL diffuse alpha and ahead of every other branch -- a discarded
     // fragment must cost neither the material synthesis nor a probe sample, and the probe capture
     // has to punch the same holes the screen does or the cube reflects solid foliage.

@@ -1603,6 +1603,7 @@ public sealed unsafe partial class AlloyRenderer
         public int DissolveClock, WetClock, AnimLodGen;
         public long HandlesZeroed, VkTexGen;
         public float Ghost, MirrorZ, LodScale, LodPx1, LodPx2, LodBias;
+        public bool LeafOn;
         public long BuildPartClock, BuildObjClock, BuildPartRawClock, BuildObjRawClock;
         public Vector3 EyePos, FocusPos, LastEye;
         public readonly CullPlane[] Planes = new CullPlane[6];
@@ -1755,7 +1756,7 @@ public sealed unsafe partial class AlloyRenderer
             || c.BakeEnabled != LightmapBake.Enabled
             || c.NoStaticLights != LightmapBake.NoStaticLights
             || c.ChartArmed != MeshChart.Armed || c.ChartDone != MeshChart.Done || MeshChart.InFlight != 0
-            || c.LodOn != MeshLod.On || c.LodEpoch != MeshArena.StaticLodEpoch
+            || c.LodOn != MeshLod.On || c.LodEpoch != MeshArena.StaticLodEpoch || c.LeafOn != Lod.Leaves.V
             || (!c.FullAreaStatic && (c.LodScale != _lodScale
                                       || c.LodPx1 != Lod.Px1.V || c.LodPx2 != Lod.Px2.V || c.LodBias != Lod.Bias.V
                                       || Vector3.DistanceSquared(_eyePos, c.EyePos) > 1e-8f
@@ -2036,26 +2037,33 @@ public sealed unsafe partial class AlloyRenderer
         bool gpuLod = gpuCull && !(pre ? row.BaseRunOnly : DbBaseRunOnly(i));
         int idxCount1 = 0, idxCount2 = 0;
         nint idxOff1 = 0, idxOff2 = 0;
+        byte gain1 = 0, gain2 = 0;
         if (gpuLod)
         {
+            bool leafOk = LeafOk(cls, lit, row.Feat);
             if (chartArmed && (pre ? row.Bakeable : DbBakeable(i))
                 && DbChart(i, range, 0, ref idxOff, ref baseVertex, ref idxCount, ref drawn))
             {
                 chartedOut = true;
                 int lodRange = MeshChart.RangeOf(MeshChart.DbSlot, range);
-                if (lodRange >= 0 && Db.MeshArena.Levels(lodRange, out nint o1, out int c1, out nint o2, out int c2))
-                { idxOff1 = o1; idxCount1 = c1; idxOff2 = o2; idxCount2 = c2; }
+                if (lodRange >= 0)
+                    LodRuns(lodRange, leafOk, out idxOff1, out idxCount1, out gain1, out idxOff2, out idxCount2, out gain2);
             }
             else
             {
                 chartedOut = false;
                 if (pre)
-                { idxOff1 = row.IdxOff1; idxCount1 = row.IdxCount1; idxOff2 = row.IdxOff2; idxCount2 = row.IdxCount2; }
-                else if (range >= 0 && Db.MeshArena.Levels(range, out nint o1, out int c1, out nint o2, out int c2))
-                { idxOff1 = o1; idxCount1 = c1; idxOff2 = o2; idxCount2 = c2; }
+                {
+                    idxOff1 = row.IdxOff1; idxCount1 = row.IdxCount1; idxOff2 = row.IdxOff2; idxCount2 = row.IdxCount2;
+                    gain1 = row.Gain1; gain2 = row.Gain2;
+                }
+                else if (range >= 0)
+                    LodRuns(range, leafOk, out idxOff1, out idxCount1, out gain1, out idxOff2, out idxCount2, out gain2);
             }
             if (lodOn)
             {
+                // a leaf-card level is picked by distance alone (MeshLod.LeafRadius), as the cull's own pick does
+                if ((gain1 | gain2) != 0) lvl = LeafRowLevel(i);
                 int estLvl = lvl == 2 && idxCount2 > 0 ? 2 : lvl >= 1 && idxCount1 > 0 ? 1 : 0;
                 int estCnt = estLvl == 2 ? idxCount2 : estLvl == 1 ? idxCount1 : idxCount;
                 MeshLod.Drew(estLvl, estCnt);
@@ -2065,7 +2073,26 @@ public sealed unsafe partial class AlloyRenderer
         else
         {
             DbRunsTracked(i, range, lvl, chartArmed, ref idxOff, ref baseVertex, ref idxCount, ref drawn, out chartedOut);
-            if (lodOn) MeshLod.Drew(drawn, idxCount);
+            // Ground a decal sheet lies on keeps its base run because a simplified one lifts it over the sheet
+            // (DbDecalGround), and that rule takes every small part of such a tile with it. A leaf-card level moves
+            // no vertex, so a crown standing in the tile still thins; a model with levels of its own does not.
+            if (gpuCull && lodOn && range >= 0 && LeafOk(cls, lit, row.Feat) && !DbAuthoredLod(i))
+            {
+                int lodRange = chartedOut ? MeshChart.RangeOf(MeshChart.DbSlot, range) : range;
+                if (lodRange >= 0)
+                    LodRuns(lodRange, true, out idxOff1, out idxCount1, out gain1, out idxOff2, out idxCount2, out gain2);
+                if (gain1 == 0) { idxOff1 = 0; idxCount1 = 0; }
+                if (gain2 == 0) { idxOff2 = 0; idxCount2 = 0; }
+                if ((gain1 | gain2) != 0)
+                {
+                    int leafLvl = LeafRowLevel(i);
+                    if (leafLvl == 2 && idxCount2 > 0) { drawn = 2; MeshLod.Drew(2, idxCount2); }
+                    else if (leafLvl >= 1 && idxCount1 > 0) { drawn = 1; MeshLod.Drew(1, idxCount1); }
+                    else MeshLod.Drew(drawn, idxCount);
+                }
+                else MeshLod.Drew(drawn, idxCount);
+            }
+            else if (lodOn) MeshLod.Drew(drawn, idxCount);
         }
         _oLodBit[i] = DbArenaVaoBit;
         int feat = row.Feat;
@@ -2155,7 +2182,7 @@ public sealed unsafe partial class AlloyRenderer
             }
         }
         CullPass.Pack(ref _dSrc[n], idxCount, _dOff[n], _dBase[n], i, cur.Groups - 1, _gStart[cur.Groups - 1],
-                      idxCount1, idxOff1, idxCount2, idxOff2);
+                      idxCount1, idxOff1, idxCount2, idxOff2, gain1, gain2);
         if (cls <= (int)AlloyClass.Cutout)
         {
             ref Sphere sp = ref _dSph[i];
@@ -3020,6 +3047,7 @@ public sealed unsafe partial class AlloyRenderer
             cacheSlot.ChartDone = MeshChart.Done;
             cacheSlot.LodEpoch = MeshArena.StaticLodEpoch;
             cacheSlot.LodOn = lodOn;
+            cacheSlot.LeafOn = Lod.Leaves.V;
             cacheSlot.LodScale = _lodScale;
             cacheSlot.LodPx1 = Lod.Px1.V;
             cacheSlot.LodPx2 = Lod.Px2.V;
@@ -3057,6 +3085,7 @@ public sealed unsafe partial class AlloyRenderer
     {
         public int Slot, Entry, IdxCount, BaseVertex, Vao, Item, Tid, Slots, Feat, Blend, Lvl;
         public int Range, IdxCount1, IdxCount2;
+        public byte Gain1, Gain2;
         public nint IdxOff, IdxOff1, IdxOff2;
         public uint Mode;
         public IntPtr GobKey;
@@ -3105,10 +3134,10 @@ public sealed unsafe partial class AlloyRenderer
         row.Bakeable = db && DbBakeable(i);
         int range = db && _oDbRecipe[i] >= 0 ? Db.DrawRecipe.Range(_oDbRecipe[i]) : -1;
         row.Range = range;
-        if (range >= 0 && !baseRunOnly && Db.MeshArena.Levels(range, out nint lo1, out int lc1, out nint lo2, out int lc2))
-        { row.IdxOff1 = lo1; row.IdxCount1 = lc1; row.IdxOff2 = lo2; row.IdxCount2 = lc2; }
+        if (range >= 0 && !baseRunOnly)
+            LodRuns(range, LeafOk(cls, lit, feat), out row.IdxOff1, out row.IdxCount1, out row.Gain1, out row.IdxOff2, out row.IdxCount2, out row.Gain2);
         else
-        { row.IdxOff1 = 0; row.IdxCount1 = 0; row.IdxOff2 = 0; row.IdxCount2 = 0; }
+        { row.IdxOff1 = 0; row.IdxCount1 = 0; row.IdxOff2 = 0; row.IdxCount2 = 0; row.Gain1 = 0; row.Gain2 = 0; }
         row.Lvl = baseRunOnly ? 0 : RowLevel(i);
         bool posed = _oBone[i] >= 0, dangly = !posed && DanglyPrevNow(i);
         row.Posed = posed; row.Dangly = dangly;
@@ -3135,6 +3164,34 @@ public sealed unsafe partial class AlloyRenderer
 
     /// <summary>The mesh LOD level a row draws at this frame, off the cull's own sphere and the pass's eye; 0 for a
     /// model that ships its own <c>.lod</c> and for ground a decal sheet lies on (<see cref="DbBaseRunOnly"/>).</summary>
+    /// <summary>May this draw take a leaf-card level -- a share of its mesh's cards? Only where the stage pays
+    /// the missing cards back in opacity (cx_lodalpha.glsl): the stock lit stages of the blended class. A content
+    /// stage computes its own alpha, an unlit one never reads the gain, and an opaque part has no alpha to raise.</summary>
+    internal static bool LeafOk(int cls, bool lit, int feat)
+        => cls == (int)AlloyClass.Blended && lit && feat < (int)ShaderFeature.Content0 && Lod.Leaves.V;
+
+    /// <summary>An arena range's two coarse runs for the cull's per-view pick, each with its gain (0 = a simplified
+    /// run). A leaf-card level is left out for a draw that may not take one.</summary>
+    private static void LodRuns(int range, bool leafOk, out nint off1, out int cnt1, out byte gain1,
+                                out nint off2, out int cnt2, out byte gain2)
+    {
+        Db.MeshArena.LeafLevels(range, out off1, out cnt1, out gain1, out off2, out cnt2, out gain2);
+        if (leafOk) return;
+        if (gain1 != 0) { off1 = 0; cnt1 = 0; gain1 = 0; }
+        if (gain2 != 0) { off2 = 0; cnt2 = 0; gain2 = 0; }
+    }
+
+    /// <summary><see cref="RowLevel"/> for a draw on leaf-card levels: the same curve over a sphere of
+    /// <see cref="MeshLod.LeafRadius"/> at the part's distance, which is what cx_cull_c.glsl compares.</summary>
+    internal static int LeafRowLevel(int i)
+    {
+        if (!MeshLod.On || _lodScale <= 0f) return 0;
+        ref Sphere lsp = ref _dSph[i];
+        if (lsp.Radius >= NeverCull) return 0;
+        float dx = lsp.Center.X - _eyePos.X, dy = lsp.Center.Y - _eyePos.Y, dz = lsp.Center.Z - _eyePos.Z;
+        return MeshLod.Level(MeshLod.LeafRadius, MathF.Sqrt(dx * dx + dy * dy + dz * dz), _lodScale);
+    }
+
     internal static int RowLevel(int i)
     {
         if (!MeshLod.On || _lodScale <= 0f || DbBaseRunOnly(i)) return 0;

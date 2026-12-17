@@ -14,7 +14,7 @@ internal static class Lighting
                                          Daylight, DayLow, DayHigh, Flicker, FlickerSpeed, SsrRough, Relevance, Floor, FullModel;
     internal static readonly Knob<int> Fadeout, ProbeSize, BinCap, SsrDetail, SsrPlanarRes;
     internal static readonly Knob<bool> Probe, ReachFade, HiddenLights, Brdf, Grazing, SpecAa, Ssr, SsrPlanar,
-                                        Deferred, DeferredTiles, DeferredWave, LightRec, TileVolume;
+                                        Deferred, DeferredTiles, DeferredWave, LightRec, TileVolume, BlendVolume;
 
     static Lighting()
     {
@@ -103,6 +103,9 @@ internal static class Lighting
                               help: "Tile lights that hold still are added up once into a 3D map of the area, and each pixel reads the "
                                   + "map instead of adding every light again. Lights that flicker or change stay live. Same image, faster "
                                   + "in areas lit by many tiles.").AllowServer();
+        // The A/B for the blended lit stage reading the same volume: 0 has every see-through fragment add each baked
+        // tile light itself again, as it did before the stage read the volume.
+        BlendVolume = G.Toggle("blendvolume", "blendvolume", true, Tier.ChatOnly).AllowServer();
         // CX-188: the fallback light record's A/B -- allows unfurled ground decals to inherit the deferred pass's
         // surface lighting when the decal fold layer is unavailable; independent blended meshes always walk lights.
         LightRec = G.Toggle("lightrec", "lightrec", true, Tier.ChatOnly).AllowServer();

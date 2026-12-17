@@ -9,7 +9,7 @@ internal static class Lod
 {
     internal static readonly KnobGroup G;
     internal static readonly Knob<float> Px1, Px2, Bias, SmallPx, HlodDist;
-    internal static readonly Knob<bool> Hlod;
+    internal static readonly Knob<bool> Hlod, Leaves;
 
     static Lod()
     {
@@ -39,6 +39,7 @@ internal static class Lod
         Hlod = G.Toggle("hlod", "Distant tile chunk merging", true, Tier.Advanced,
                         help: "Merges and simplifies distant 4x4 static tile chunks into coarse proxies to cut draw calls and shading cost on long horizon views.")
                 .AllowServer();
+        Leaves = G.Toggle("leaves", "leaves", true, Tier.ChatOnly).AllowServer();
         HlodDist = G.Slider("hloddist", "Tile chunk merge distance", 40f, 300f, 10f, 90f, "m", Tier.Advanced,
                             help: "Distance from the camera past which static 4x4 tile chunks switch to simplified merged proxies.")
                     .Ladder(Quality.Detail, 60f, 75f, 90f, 130f).AllowServer();
@@ -48,7 +49,7 @@ internal static class Lod
 /// <summary>
 /// Automatic mesh LOD: the thresholds and the level picker. NWN models carry no LOD chain, so a mesh draws its
 /// full triangle count at every distance; <c>MeshArena</c> generates two simplified INDEX RUNS per eligible mesh
-/// -- roughly half and a fifth of its triangles -- beside the base run, and <see cref="Level"/> picks one by the
+/// -- roughly half and a fifth of its triangles (a leaf-card crown: half and three tenths of its cards) -- beside the base run, and <see cref="Level"/> picks one by the
 /// part's projected screen radius via Rust (<c>cx_core::alloy::async_jobs::jobs_lod</c>).
 /// </summary>
 internal static class MeshLod
@@ -67,6 +68,14 @@ internal static class MeshLod
     /// <summary>Triangles under which a mesh is not worth a level of its own: two extra runs and a batch cut
     /// cost more than the triangles they save.</summary>
     internal const int MinTris = 48;
+    /// <summary>A leaf-card level (<see cref="MeshSimplify.LeafCut"/>) is picked by distance alone, as if the part
+    /// were a sphere of this radius whatever its own bound. What decides whether thinning a crown shows is the size
+    /// of a CARD on screen, and a tile's crown part is bounded by the tile, not by its cards. At the default
+    /// thresholds a metre of card is under 22 px at the near level and under 10 px at the far one: at 1378 px of
+    /// height, from about 75 m and 175 m. Measured on a 16x16 forest of rural-tileset crowns seen whole from above,
+    /// 2026-12-16: the blended stage 14.6 -> 8.6 ms, the crowns a little crisper than with every card drawn.
+    /// cx_cull_c.glsl's CX_LEAF_RADIUS is this number.</summary>
+    internal const float LeafRadius = 12.5f;
     /// <summary>A generated run has to retire this fraction of the triangles to be kept at all; otherwise the
     /// level is left absent and the draw stays on the engine's range.</summary>
     internal const float MinSaving = 0.10f;

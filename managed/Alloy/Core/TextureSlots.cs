@@ -184,9 +184,14 @@ internal static class TextureSlots
     /// <summary>Baked 128x128 2D Laplace channel-flow velocity field (<c>uFlFlowField</c>, RGBA16F),
     /// read by <c>cx_flwater_fs</c> and <c>cx_flrip_cs</c> so rivers bend smoothly around banks with zero tile seams.</summary>
     internal const uint FluidFlowField = 20;
-    /// <summary>The baked tile lights' volume (<c>uLightVol</c>), read by the deferred walk alone.
+    /// <summary>The baked tile lights' volume (<c>uLightVol</c>) in the deferred walk.
     /// <see cref="FluidGroundWet"/>'s unit on <see cref="Gbuf0"/>'s argument: no fluid stage runs in that dispatch.</summary>
     internal const uint LightVol = FluidGroundWet;
+    /// <summary>The same volume in the blended lit stage (<c>uLightVol</c> under <c>CX_BLENDED_LIT</c>, declared in
+    /// <c>cx_ownlit_head.glsl</c>), which reads <see cref="FluidGroundWet"/> itself. A program's bindings are planned from
+    /// its text, whatever a define leaves out, and every unit up to <see cref="ContentFbDepth"/> is claimed in the lit
+    /// stage or a content stage spliced from it: so it takes the next one, and <see cref="ResourceBase"/> starts past it.</summary>
+    internal const uint LightVolBlended = ContentFbDepth + 1;
     /// <summary>Fluid water wave-spillage and overflow ground-wetness clipmap (<c>uFlGroundWet</c>, RG16F:
     /// <c>R = wetness [0..1]</c>, <c>G = wetness * wetTopZ</c>), read by the lit stage alongside <see cref="WetMap"/>
     /// so wave-washed shores, splashed quays, and overtopping puddles darken and shine while drying over 60 s.</summary>
@@ -206,7 +211,7 @@ internal static class TextureSlots
     /// <summary>The images native stages declare (<see cref="StageResources"/>): every half on a unit of its own from
     /// here, past the per-stage budget of 32 every driver Alloy has met reports. A sampler's unit may run up to the
     /// driver's combined count; only the samplers one stage ACTIVELY reads count against its own 32.</summary>
-    internal const uint ResourceBase = ContentFbDepth + 1;
+    internal const uint ResourceBase = LightVolBlended + 1;
 
     /// <summary>The sky-visibility map (<see cref="SkyView"/>), read by the lit stage: the highest unit under the
     /// per-stage budget (<see cref="VFog"/> sits past it). Declared behind <c>CX_SKY_VIEW</c>, which <see cref="Programs.WithoutSkyView"/> takes
@@ -296,6 +301,7 @@ internal static class TextureSlots
         // (the sun's raw views were first written onto the weather shelter's and noise's units, which the
         // consts above said nothing about, and two sampler types on one unit is a draw that vanishes).
         string litDecls = ShaderSource.Get(AlloyRenderer.ShdLitFs + ".glsl");
+        check.Expect(AlloyRenderer.OwnedLitFsHead.Contains($"layout(binding = {LightVolBlended}) uniform sampler3D uLightVol;"), $"{LightVolBlended} uLightVol (blended lit program)");
         check.Expect(DoubleClaimed(litDecls) is null, $"two samplers claim one unit in {AlloyRenderer.ShdLitFs}: {DoubleClaimed(litDecls)}");
         const string CommentedClaim = "/* layout(binding = 5) uniform sampler2D uA; */\nlayout(binding = 5) uniform sampler2D uB;\n";
         check.Expect(DoubleClaimed(CommentedClaim) is null, $"a declaration inside a comment claims no unit: {DoubleClaimed(CommentedClaim)}");
@@ -307,7 +313,7 @@ internal static class TextureSlots
         // the plain program's need or one of the soft sun's two on top.
         foreach (uint u in Claimed(litDecls))
             check.Expect(u < Programs.LitUnitsNeed || u == SunShadowRaw || u == SunShadowDynRaw
-                      || u == SkyMap || u == VFog,
+                      || u == SkyMap || u == VFog || u == LightVolBlended,
               $"unit {u} is claimed in {AlloyRenderer.ShdLitFs} but sits above Programs.LitUnitsNeed ({Programs.LitUnitsNeed})");
         // ...and every one of them under the units native stages' images stay bound on, for the whole frame.
         foreach (uint u in Claimed(litDecls))

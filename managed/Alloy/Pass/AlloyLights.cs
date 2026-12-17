@@ -35,7 +35,7 @@ internal static unsafe class AlloyLights
     internal const int SortCap = 32;
     /// <summary>Compute workgroup size; the dispatch is 1D over clusters and decodes (x,y,z) from the id.</summary>
     internal const int GroupSize = 64;
-    /// <summary>Words of header per cluster: n | live, R4's refl | the live floor candidates, the cold candidates'
+    /// <summary>Words of header per cluster: n | live, the light volume's two entry counts (a byte each) | the live floor candidates, the cold candidates'
     /// end | the kept prefix (cx_lightbuild's layout). The <c>CxCluster*</c> accessors are the only readers.</summary>
     internal const int ClusterHeadWords = 3;
     /// <summary>Stats words: the overflow count, then a sampled build's binned / kept / candidate entry totals.</summary>
@@ -634,6 +634,9 @@ internal static unsafe class AlloyLights
     {
         public Matrix4x4 View;
         public int GridX, GridY, GridZ, LightCount, BinCap, Tally;
+        /// <summary>One more than the index of the first light <see cref="Volume"/> holds, 0 with none baked: the build
+        /// gathers those lights' entries where the blended walk steps over them whole.</summary>
+        public int VolLive;
         public float ProjX, ProjY, Near, Far, Reach, Floor, Gain, LightFar;
         public float AttenX, AttenY, HotX, HotY, RelX, RelY, PadX, PadY;
         /// <summary>The build ran this frame: its outputs are this view's and may be read.</summary>
@@ -765,6 +768,7 @@ internal static unsafe class AlloyLights
         _gl.Terms = new BuildTerms
         {
             View = view, GridX = GridX, GridY = GridY, GridZ = GridZ, LightCount = _gl.Uploaded, BinCap = EffectiveBinCap,
+            VolLive = _gl.Volume.Baked > 0 ? _gl.Volume.Live + 1 : 0,
             Tally = tally && _tallyFrame ? 1 : 0, ProjX = p00, ProjY = p11, Near = near, Far = far,
             Reach = _binReach, Floor = LightFloor, Gain = _gain * DayDim, LightFar = tally ? Lighting.FarDist.V : 0f,
             AttenX = _atten.X, AttenY = _atten.Y,
