@@ -1,7 +1,7 @@
 //! Phase 13 Slice 1 FFI exports: Sound vertical (`SoundService`, `SoundStreams`, `SoundExit`,
 //! `SoundScene`, `SoundCore` helpers) and `CrashReport`.
 
-use cx_core::services::sound::{area_material, reverb_mode, should_mute_background};
+use cx_core::services::sound::{area_material, reverb_mode, scale_ui_gain, should_mute_background};
 use cx_host::engine::engine_gen::views::CNWCArea;
 use cx_host::runtime::frame::FrameHost;
 use cx_host::runtime::hooks::HookManager;
@@ -79,6 +79,16 @@ pub extern "C" fn cxrs_sound_push() {
 #[unsafe(no_mangle)]
 pub extern "C" fn cxrs_sound_push_device() {
     sound::push_device();
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn cxrs_sound_push_ui() {
+    sound::push_ui_volume();
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn cxrs_sound_scale_ui_gain(raw_gain: f32, enabled: u8, ui_volume: f32) -> f32 {
+    scale_ui_gain(raw_gain, enabled != 0, ui_volume)
 }
 
 #[unsafe(no_mangle)]
@@ -182,6 +192,10 @@ mod tests {
             cxrs_sound_fail(b"test why".as_ptr(), 8);
             cxrs_sound_push();
             cxrs_sound_push_device();
+            cxrs_sound_push_ui();
+            assert!((cxrs_sound_scale_ui_gain(0.8, 1, 0.5) - 0.4).abs() < 1e-6);
+            assert_eq!(cxrs_sound_scale_ui_gain(0.8, 1, 0.0), 0.0);
+            assert!((cxrs_sound_scale_ui_gain(0.8, 0, 0.0) - 0.8).abs() < 1e-6);
             cxrs_sound_set_resampler(core::ptr::null(), 0);
             cxrs_sound_master();
             assert_eq!(cxrs_sound_test_tone(), 0);

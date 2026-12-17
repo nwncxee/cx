@@ -63,6 +63,12 @@ public static unsafe partial class RustHost
     private static extern void cxrs_sound_push_device();
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    private static extern void cxrs_sound_push_ui();
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    private static extern float cxrs_sound_scale_ui_gain(float rawGain, byte enabled, float uiVolume);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern void cxrs_sound_set_resampler(byte* ptr, nuint len);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
@@ -119,6 +125,9 @@ public static unsafe partial class RustHost
 
     internal static void SoundPush() => cxrs_sound_push();
     internal static void SoundPushDevice() => cxrs_sound_push_device();
+    internal static void SoundPushUi() => cxrs_sound_push_ui();
+    internal static float SoundScaleUiGain(float rawGain, bool enabled, float uiVolume)
+        => cxrs_sound_scale_ui_gain(rawGain, enabled ? (byte)1 : (byte)0, uiVolume);
 
     internal static void SoundSetResampler(string resampler)
     {

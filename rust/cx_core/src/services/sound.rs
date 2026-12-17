@@ -45,6 +45,12 @@ pub const SDL_WEV_FOCUS_LOST: u8 = 13;
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
 pub const AREA_WIDE_LOOP: u8 = 2;
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const GROUP_GUI: u8 = 9;
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const UI_VOLUME_MIN: f32 = 0.0;
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const UI_VOLUME_MAX: f32 = 1.5;
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
 pub const STREAM_CH_MUSIC: i32 = 0;
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
 pub const STREAM_CH_BED: i32 = 1;
@@ -294,6 +300,16 @@ pub fn should_override_2d_loop(place_loops: bool, group: u8) -> bool {
     place_loops && group == AREA_WIDE_LOOP
 }
 
+/// True when `prioritygroups.2da` row `group` is the `GUI` row (interface clicks, NUI cues,
+/// and inventory item pickup/drop sounds).
+#[inline]
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
+    ensures r <==> (group == GROUP_GUI),
+))]
+pub fn is_ui_sound_group(group: u8) -> bool {
+    group == GROUP_GUI
+}
+
 /// Classify `StreamFadeAndStop` target pointer against `CNWCAmbientSound::{music, ambient}`.
 #[inline]
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
@@ -464,6 +480,26 @@ pub fn device_master(enabled: bool, master: f32, bg_muted: bool) -> f32 {
     }
 }
 
+/// Scale a 2D GUI voice's OpenAL `AL_GAIN` by `sound.ui` (`[0.0, 1.5]`), returning `raw_gain`
+/// untouched when CX sound is disabled or `ui_volume == 1.0`.
+#[inline]
+#[cfg_attr(verus_keep_ghost, verifier::external_body)]
+pub fn scale_ui_gain(raw_gain: f32, enabled: bool, ui_volume: f32) -> f32 {
+    if !enabled || !raw_gain.is_finite() || raw_gain <= 0.0 {
+        return raw_gain;
+    }
+    let vol = if ui_volume.is_finite() {
+        ui_volume.clamp(UI_VOLUME_MIN, UI_VOLUME_MAX)
+    } else {
+        1.0
+    };
+    if vol == 1.0 {
+        raw_gain
+    } else {
+        raw_gain * vol
+    }
+}
+
 /// Normalized music level `[0, 1]` fed to ambience ducking.
 #[inline]
 #[cfg_attr(verus_keep_ghost, verifier::external_body)]
@@ -600,6 +636,24 @@ mod tests {
             window_state_from_flags(SDL_WINDOW_INPUT_FOCUS_FLAG | SDL_WINDOW_MINIMIZED_FLAG),
             (true, true)
         );
+    }
+
+    #[test]
+    fn ui_sound_group_and_gain_scaling() {
+        for g in 0u8..=21 {
+            assert_eq!(is_ui_sound_group(g), g == GROUP_GUI);
+        }
+        assert!((scale_ui_gain(0.7, true, 1.0) - 0.7).abs() < 1e-6);
+        assert_eq!(scale_ui_gain(0.7, true, 0.0), 0.0);
+        assert!((scale_ui_gain(0.8, true, 0.5) - 0.4).abs() < 1e-6);
+        assert!((scale_ui_gain(0.8, true, 1.5) - 1.2).abs() < 1e-6);
+        assert_eq!(scale_ui_gain(0.8, true, -0.5), 0.0);
+        assert!((scale_ui_gain(0.8, true, 3.0) - 1.2).abs() < 1e-6);
+        assert!((scale_ui_gain(0.8, true, f32::NAN) - 0.8).abs() < 1e-6);
+        assert!((scale_ui_gain(0.8, true, f32::INFINITY) - 0.8).abs() < 1e-6);
+        assert!((scale_ui_gain(0.7, false, 0.0) - 0.7).abs() < 1e-6);
+        assert!((scale_ui_gain(0.7, false, 0.25) - 0.7).abs() < 1e-6);
+        assert_eq!(scale_ui_gain(0.0, true, 1.5), 0.0);
     }
 
     #[test]
