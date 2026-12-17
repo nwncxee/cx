@@ -30,6 +30,21 @@ internal struct NuiSnapRect
     public float X, Y, W, H;
 }
 
+/// <summary>Content rectangle of a Stage 2 loading server window (<c>cx_core::nui::hydration::LoadingRect</c>).</summary>
+[StructLayout(LayoutKind.Sequential)]
+internal struct RustNuiLoadingRect
+{
+    public float X, Y, W, H;
+    public uint ElapsedMs;
+}
+
+/// <summary>One flat translucent bar or dot in a Stage 2 loading overlay (<c>cx_core::nui::hydration::OverlayFill</c>).</summary>
+[StructLayout(LayoutKind.Sequential)]
+internal struct RustNuiOverlayFill
+{
+    public float X0, Y0, X1, Y1, Alpha;
+}
+
 public static unsafe partial class RustHost
 {
     // ---- NuiService + NuiNuklear ----
@@ -378,4 +393,46 @@ public static unsafe partial class RustHost
     internal static void NuiSpotWatch(int slotIdx, uint tex) => cxrs_nui_spot_watch(slotIdx, tex);
     internal static bool NuiSpotPointerOn(int slotIdx) => cxrs_nui_spot_pointer_on(slotIdx) != 0;
     internal static void NuiSpotTrack() => cxrs_nui_spot_track();
+
+    // ---- NuiHydration ----
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    private static extern nuint cxrs_nui_hydration_rects(RustNuiLoadingRect* outRects, nuint cap);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    private static extern nuint cxrs_nui_hydration_plan(
+        RustNuiLoadingRect* rect, float scale, byte animate, RustNuiOverlayFill* outFills, nuint cap);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    private static extern void cxrs_nui_hydration_status(nuint* outActive, ulong* outHeld, ulong* outOverlay);
+
+    /// <summary>Writes the active frame's Stage 2 loading server window content rectangles; answers how many.</summary>
+    internal static int NuiHydrationRects(Span<RustNuiLoadingRect> rects)
+    {
+        if (rects.IsEmpty) return 0;
+        fixed (RustNuiLoadingRect* p = rects)
+            return (int)Math.Min(cxrs_nui_hydration_rects(p, (nuint)rects.Length), (nuint)rects.Length);
+    }
+
+    /// <summary>Plans subtle loading placeholder rectangles inside <paramref name="rect"/>; answers how many.</summary>
+    internal static int NuiHydrationPlan(in RustNuiLoadingRect rect, float scale, bool animate, Span<RustNuiOverlayFill> fills)
+    {
+        if (fills.IsEmpty) return 0;
+        RustNuiLoadingRect copy = rect;
+        fixed (RustNuiOverlayFill* p = fills)
+            return (int)Math.Min(
+                cxrs_nui_hydration_plan(&copy, scale, animate ? (byte)1 : (byte)0, p, (nuint)fills.Length),
+                (nuint)fills.Length);
+    }
+
+    /// <summary>Returns hydration gate counters: active tracked windows, total Stage 1 holds, and total Stage 2 overlays.</summary>
+    internal static void NuiHydrationStatus(out int active, out ulong held, out ulong overlay)
+    {
+        nuint a = 0;
+        ulong h = 0, o = 0;
+        cxrs_nui_hydration_status(&a, &h, &o);
+        active = (int)a;
+        held = h;
+        overlay = o;
+    }
 }

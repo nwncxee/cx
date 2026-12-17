@@ -659,6 +659,48 @@ pub unsafe extern "C" fn cxrs_nui_spot_track() {
     unsafe { nui_hit_test::track_spots() };
 }
 
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_nui_hydration_rects(
+    out_rects: *mut cx_core::nui::hydration::LoadingRect,
+    cap: usize,
+) -> usize {
+    unsafe { cx_host::services::nui::hydration::loading_rects(out_rects, cap) }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_nui_hydration_plan(
+    rect: *const cx_core::nui::hydration::LoadingRect,
+    scale: f32,
+    animate: u8,
+    out_fills: *mut cx_core::nui::hydration::OverlayFill,
+    cap: usize,
+) -> usize {
+    if rect.is_null() || out_fills.is_null() || cap == 0 {
+        return 0;
+    }
+    let r = unsafe { &*rect };
+    let out = unsafe { core::slice::from_raw_parts_mut(out_fills, cap) };
+    cx_core::nui::hydration::plan_loading_overlay(r, scale, animate != 0, out)
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_nui_hydration_status(
+    out_active: *mut usize,
+    out_held: *mut u64,
+    out_overlay: *mut u64,
+) {
+    let (active, held, overlay) = cx_host::services::nui::hydration::status();
+    if !out_active.is_null() {
+        unsafe { *out_active = active };
+    }
+    if !out_held.is_null() {
+        unsafe { *out_held = held };
+    }
+    if !out_overlay.is_null() {
+        unsafe { *out_overlay = overlay };
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Miri-clean unit tests
 // ---------------------------------------------------------------------------
@@ -699,6 +741,18 @@ mod tests {
         assert_eq!(offset_of!(ColorPiece, length), 4);
         assert_eq!(offset_of!(ColorPiece, x), 8);
         assert_eq!(offset_of!(ColorPiece, color), 12);
+        assert_eq!(size_of::<cx_core::nui::hydration::LoadingRect>(), 20);
+        assert_eq!(offset_of!(cx_core::nui::hydration::LoadingRect, x), 0);
+        assert_eq!(offset_of!(cx_core::nui::hydration::LoadingRect, y), 4);
+        assert_eq!(offset_of!(cx_core::nui::hydration::LoadingRect, w), 8);
+        assert_eq!(offset_of!(cx_core::nui::hydration::LoadingRect, h), 12);
+        assert_eq!(offset_of!(cx_core::nui::hydration::LoadingRect, elapsed_ms), 16);
+        assert_eq!(size_of::<cx_core::nui::hydration::OverlayFill>(), 20);
+        assert_eq!(offset_of!(cx_core::nui::hydration::OverlayFill, x0), 0);
+        assert_eq!(offset_of!(cx_core::nui::hydration::OverlayFill, y0), 4);
+        assert_eq!(offset_of!(cx_core::nui::hydration::OverlayFill, x1), 8);
+        assert_eq!(offset_of!(cx_core::nui::hydration::OverlayFill, y1), 12);
+        assert_eq!(offset_of!(cx_core::nui::hydration::OverlayFill, alpha), 16);
     }
 
     #[test]

@@ -1,6 +1,7 @@
 pub mod color_text;
 pub mod cx_windows;
 pub mod hit;
+pub mod hydration;
 pub mod items;
 pub mod kiwi_solver;
 pub mod layout_err;

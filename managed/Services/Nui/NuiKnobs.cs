@@ -9,7 +9,7 @@ namespace CX.Services.Nui;
 internal static class NuiKnobs
 {
     internal static readonly KnobGroup G;
-    internal static readonly Knob<bool> Enabled, NuiSounds, WindowShadows, PressFeedback, Cull, ItemIcons, ModelView, Smooth, AutoHide, HoverBars, Solve, SolveCheck, Explain, HitDebug, Cards, HeldImage, Drag, CxJson, ColorTokens, Snap, FitScreen;
+    internal static readonly Knob<bool> Enabled, NuiSounds, WindowShadows, PressFeedback, Loader, Cull, ItemIcons, ModelView, Smooth, AutoHide, HoverBars, Solve, SolveCheck, Explain, HitDebug, Cards, HeldImage, Drag, CxJson, ColorTokens, Snap, FitScreen;
     internal static readonly Knob<string> CardFile, CardLateFile, CardForce, HeldProbe;
     internal static readonly Knob<int> CardLateSec;
     internal static readonly Knob<float> Thumb, WindowOpacity;
@@ -29,6 +29,8 @@ internal static class NuiKnobs
             help: "Adds a soft drop shadow behind framed server windows so they feel grounded against the game world.").AllowServer();
         PressFeedback = G.Toggle("pressfeedback", "Instant click feedback", true,
             help: "Shows an immediate pressed inset on server window buttons so clicks feel responsive before the server replies.").AllowServer();
+        Loader = G.Toggle("loader", "Wait for server window data", true,
+            help: "Holds a newly opened server window briefly so its data arrives before it appears, and shows a clean loading placeholder if the server takes longer.").AllowServer();
         WindowOpacity = G.Slider("opacity", "Window background opacity", 0.25f, 1f, 0.05f, 1f, "",
             help: "Background opacity of framed server windows. Text and icons stay fully readable.").AllowServer().NeedsAlloy();
         Snap = G.Toggle("snap", "Snap server windows", true,

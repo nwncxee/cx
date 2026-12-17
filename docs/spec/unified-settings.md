@@ -462,6 +462,7 @@ copy.
 | nui.sounds | Window & button sounds | T | on | U | L | Feel & appearance | Plays classic open, close, click, and scroll sounds when interacting with server windows. |
 | nui.shadows | Window drop shadows | T | on | U | L | Feel & appearance | Adds a soft drop shadow behind framed server windows so they feel grounded against the game world. |
 | nui.pressfeedback | Instant click feedback | T | on | U | L | Feel & appearance | Shows an immediate pressed inset on server window buttons so clicks feel responsive before the server replies. |
+| nui.loader | Wait for server window data | T | on | U | L | Feel & appearance | Holds a newly opened server window briefly so its data arrives before it appears, and shows a clean loading placeholder if the server takes longer. |
 | nui.opacity | Window background opacity | S | 0.25–1 step 0.05 · 1 | U | L | Feel & appearance | Background opacity of framed server windows. Text and icons stay fully readable. Needs Alloy. |
 | nui.snap | Snap server windows | T | on | U | L | Feel & appearance | Moved or resized server windows snap the way CX windows do, to whatever Snap to screen edges and Snap windows to grid allow. |
 | nui.fitscreen | Fit windows to the screen | T | on | U | L | Feel & appearance | Shrinks a movable server window that is larger than your screen, so its title bar cannot end up off-screen and out of reach. |
