@@ -99,7 +99,7 @@ public sealed unsafe class FreeCameraService : IExtenderService
             : FreeCam.Enabled.Enforced ? "disabled by server"
             : "disabled";
         return FormattableString.Invariant(
-            $"{state} | speed {FreeCam.Speed.V:0.##} fov {(FreeCam.Fov.V > 0 ? FreeCam.Fov.V.ToString("0.#", CultureInfo.InvariantCulture) : "keep")} roll {FreeCam.Roll.V:0.#} leash {FreeCam.Leash.V:0.#} sens {FreeCam.Sens.V:0.##} turn {FreeCam.Turn.V:0} | {s.Entries} entr{(s.Entries == 1 ? "y" : "ies")}, {s.LeashHits} leash contact(s)");
+            $"{state} | speed {FreeCam.Speed.V:0.##} fov {(FreeCam.Fov.V > 0 ? FreeCam.Fov.V.ToString("0.#", CultureInfo.InvariantCulture) : "keep")} roll {FreeCam.Roll.V:0.#} leash {FreeCam.Leash.V:0.#} sens {FreeCam.Sens.V:0.##} turn {FreeCam.Turn.V:0} exitoncombat {(FreeCam.ExitOnCombat.V ? "on" : "off")} | {s.Entries} entr{(s.Entries == 1 ? "y" : "ies")}, {s.LeashHits} leash contact(s)");
     }
 
     private static Quaternion PoseRoll(float yawDeg, float pitchDeg, float rollDeg)
@@ -136,6 +136,19 @@ public sealed unsafe class FreeCameraService : IExtenderService
         RustFreeCamToggleResult releasedToggle = RustHost.FreeCamToggle();
         check.Expect(releasedToggle.Outcome == 2 && releasedToggle.RefusalKind == 0,
             "releasing free.enabled falls back to normal armed check off-device");
+        check.Expect(ServerPolicy.Holdable(FreeCam.ExitOnCombat, "0", out _), "free.exitoncombat is holdable by a server");
+        bool heldCombat = ServerPolicy.Set("free.exitoncombat", "0");
+        try
+        {
+            check.Expect(heldCombat && FreeCam.ExitOnCombat.Enforced && !FreeCam.ExitOnCombat.V,
+                "holding free.exitoncombat=0 enforces off");
+        }
+        finally
+        {
+            ServerPolicy.Set("free.exitoncombat", "");
+        }
+        check.Expect(!FreeCam.ExitOnCombat.Enforced && FreeCam.ExitOnCombat.V,
+            "releasing free.exitoncombat restores player value");
         log.Info(check.Ok ? "FreeCamera.SelfCheck: passed" : "FreeCamera.SelfCheck: FAILED");
     }
 }

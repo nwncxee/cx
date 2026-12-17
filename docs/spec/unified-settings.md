@@ -1181,6 +1181,7 @@ mode's master is on. Mouse-look is a per-mode toggle, not a group of its own.
 |---|---|---|---|---|---|---|---|
 | free.enabled | Enable free camera | T | **on** | U | L | — | Allows entering the detached free camera from the button below or /free enter. Off, the free camera cannot be entered (a server may also disable it via policy). |
 | free.enter | Enter the free camera | B | — | U | — | — | Fly the camera freely: move keys fly, Space/C up and down, Z/X roll, Shift is fast, the wheel sets speed, right-drag looks. Escape returns. Closes this panel. |
+| free.exitoncombat | Exit on combat | T | **on** | U | L | — | Exits free camera automatically when entering combat and prevents entering while in combat. Off lets you stay in or enter free camera during combat. |
 | free.speed | Fly speed | S | 0.1–200 m/s step 0.5 · 8 | U | L | Feel | How fast the move keys fly the camera; Shift is four times this. |
 | free.leash | Range from your character | S | 1–25 m step 1 · 25 | U | L | Feel | The camera stops this far from your character. A server that sets its own camera limit overrides it. |
 | free.fov | Field of view | S | 0–120 ° step 1 · 0 | A | L | Feel | 0 keeps the field of view of the mode you came from. |
