@@ -144,8 +144,11 @@ pub fn snap_side(origin: f32, len: f32, vp: f32, rules: &SnapRules) -> f32 {
 
 /// The rectangle a window should have instead, when it has no usable size or is larger than the screen.
 /// The place is left alone unless it is no number: the engine brings a window that fits back on screen itself.
+///
+/// A window of a usable width and no height at all is one the server hid: it keeps the window built, so it can
+/// show it again without sending it again, and gives it no height below the screen's edge. It is left hidden.
 pub fn fit_to_screen(r: PlaceRect, vp_w: f32, vp_h: f32) -> Option<PlaceRect> {
-    if !(vp_w > 0.0 && vp_h > 0.0) {
+    if !(vp_w > 0.0 && vp_h > 0.0) || (r.h == 0.0 && r.w >= DEGENERATE_SIDE) {
         return None;
     }
     let mut o = r;
@@ -443,6 +446,17 @@ mod tests {
         assert_eq!(
             fit_to_screen(rect(0.0, 0.0, 2500.0, 600.0), 1920.0, 1080.0),
             Some(rect(0.0, 0.0, 1920.0, 600.0))
+        );
+    }
+
+    #[test]
+    fn fit_leaves_a_window_the_server_hid() {
+        assert_eq!(fit_to_screen(rect(300.0, 1080.0, 660.0, 0.0), 1920.0, 1080.0), None);
+        assert_eq!(fit_to_screen(rect(300.0, 100_056.0, 660.0, 0.0), 1920.0, 1080.0), None);
+        // Shown again taller than the screen, it is fitted like any other.
+        assert_eq!(
+            fit_to_screen(rect(300.0, 56.0, 660.0, 1200.0), 1920.0, 1080.0),
+            Some(rect(300.0, 56.0, 660.0, 1080.0))
         );
     }
 
