@@ -116,10 +116,13 @@ public sealed unsafe class AtlasSheet
     }
 
 
-    /// <summary>Fills a codepoint the typeface has no glyph for (index 0) from the default typeface's face at the
-    /// same px -- same sheet, so the copied UVs stay valid -- never as a .notdef box, and logs the gap per range.
-    /// A hole in the default itself fills from the icon font's twin when the default is not that font (a picked
-    /// system font missing Cyrillic reads in DejaVu), else stays an advance-only blank. Icon rows always route there.</summary>
+    /// <summary>Codepoints in <see cref="TextRig.Ranges"/> that legitimately have an empty outline.</summary>
+    internal static bool IsBlankCodepoint(int cp) => cp is 0x0020 or 0x00A0 or 0x00AD;
+
+    /// <summary>Fills a codepoint the typeface has no visible glyph for (index 0 or empty outline) from the default
+    /// typeface's face at the same px -- same sheet, so the copied UVs stay valid -- never as a .notdef box, and
+    /// logs the gap per range. When the default itself has no visible glyph (or has not yet been filled), falls back
+    /// to the icon font's twin when distinct, else stays an advance-only blank. Icon rows always route there.</summary>
     private static void FillMissing(IReadOnlyList<FaceRequest> reqs, GlyphAtlas[] faces,
                                     List<(int Face, int Cp, int Range, float Advance)> missing,
                                     Dictionary<float, int> defaultByPx, Dictionary<float, int> iconByPx,
@@ -131,8 +134,9 @@ public sealed unsafe class AtlasSheet
         {
             int d = (ranges[ri].icon ? iconByPx : defaultByPx)[reqs[f].Px];
             if (!ranges[ri].icon || d == f) perFace[f, ri]++;
-            if (d == f && !ranges[ri].icon) d = iconByPx[reqs[f].Px];   // the default's own gap: the embedded twin, if the default is not it
-            if (d != f && faces[d].TryGet(cp, out Glyph g)) faces[f].Store(cp, g);
+            if (d != f && faces[d].TryGet(cp, out Glyph g) && g.W > 0) faces[f].Store(cp, g);
+            else if (!ranges[ri].icon && iconByPx[reqs[f].Px] is int ic && ic != f && faces[ic].TryGet(cp, out Glyph gi) && gi.W > 0)
+                faces[f].Store(cp, gi);
             else faces[f].Store(cp, new Glyph { Advance = adv });
         }
         for (int f = 0; f < reqs.Count; f++)
@@ -216,7 +220,7 @@ public sealed unsafe class AtlasSheet
                                      string iconTypeface, ExtenderLog? log, IntPtr[] infos, IntPtr[] fonts,
                                      GlyphAtlas[] faces, List<Box> boxes, List<(int Face, int Cp, int Range, float Advance)> missing)
     {
-        var work = new List<(int Face, int Cp, float Scale, float Advance)>(reqs.Count * 256);
+        var work = new List<(int Face, int Cp, int Range, float Scale, float Advance)>(reqs.Count * 256);
         for (int f = 0; f < reqs.Count; f++)
         {
             FaceRequest r = reqs[f];
@@ -272,7 +276,7 @@ public sealed unsafe class AtlasSheet
                         log?.Always($"AtlasSheet: refused font '{r.Typeface}' at {r.Px} px -- its glyphs' distance fields pass the bake budget ({sdfBudget} pixel-points)");
                         return false;
                     }
-                    work.Add((f, cp, scale, advance));
+                    work.Add((f, cp, ri, scale, advance));
                 }
         }
         int total = work.Count;
@@ -287,13 +291,15 @@ public sealed unsafe class AtlasSheet
             EngineFn.StbttGetCodepointBitmapBox(fi, item.Cp, item.Scale, item.Scale, &cx0, &cy0, &cx1, &cy1);
             long boxW = (long)cx1 - cx0;
             long boxH = (long)cy1 - cy0;
-            if (boxW <= 0 || boxH <= 0 || boxW + 2L * SdfPad > MaxGlyphDim || boxH + 2L * SdfPad > MaxGlyphDim) return;
+            if (boxW <= 0 || boxH <= 0) return;
+            if (boxW + 2L * SdfPad > MaxGlyphDim || boxH + 2L * SdfPad > MaxGlyphDim) { results[idx].W = -1; return; }
             int gw = 0, gh = 0, x0 = 0, y0 = 0;
             byte* field = EngineFn.StbttGetCodepointSDF(fi, item.Scale, item.Cp, SdfPad, SdfEdge, SdfEdge / (float)SdfPad, &gw, &gh, &x0, &y0);
             if (field == null) return;
             if (gw <= 0 || gh <= 0 || gw > MaxGlyphDim || gh > MaxGlyphDim)
             {
                 EngineFn.StbttFreeSDF(field, null);
+                if (gw > MaxGlyphDim || gh > MaxGlyphDim) results[idx].W = -1;
                 return;
             }
             results[idx] = new Box
@@ -330,8 +336,13 @@ public sealed unsafe class AtlasSheet
         for (int i = 0; i < total; i++)
         {
             Box b = results[i];
-            if (b.Field == IntPtr.Zero) faces[work[i].Face].Store(work[i].Cp, new Glyph { Advance = work[i].Advance });
-            else boxes.Add(b);
+            if (b.Field != IntPtr.Zero) { boxes.Add(b); continue; }
+            var item = work[i];
+            // A non-blank codepoint whose glyph outline is empty (zero contours) falls back like an unmapped glyph.
+            if (b.W == 0 && !reqs[item.Face].IconsOnly && !IsBlankCodepoint(item.Cp))
+                missing.Add((item.Face, item.Cp, item.Range, item.Advance));
+            else
+                faces[item.Face].Store(item.Cp, new Glyph { Advance = item.Advance });
         }
         return true;
     }
@@ -507,10 +518,10 @@ public sealed unsafe class AtlasSheet
                 string target = _ranges[ri].icon ? iconTypeface : _defaultReq.Typeface;
                 if (target == added[f].Typeface && !_ranges[ri].icon && customIcon) target = iconTypeface;
                 GlyphAtlas? src = target != added[f].Typeface ? ResolveFace(target, px, added, faces, _faces) : null;
-                if (src != null && src.TryGet(cp, out Glyph g)) faces[f].Store(cp, g);
+                if (src != null && src.TryGet(cp, out Glyph g) && g.W > 0) faces[f].Store(cp, g);
                 else if (customIcon && !_ranges[ri].icon && iconTypeface != target
                          && ResolveFace(iconTypeface, px, added, faces, _faces) is { } iconSrc
-                         && iconSrc.TryGet(cp, out Glyph gi))
+                         && iconSrc.TryGet(cp, out Glyph gi) && gi.W > 0)
                     faces[f].Store(cp, gi);
                 else faces[f].Store(cp, new Glyph { Advance = adv });
             }
@@ -614,6 +625,42 @@ public sealed unsafe class AtlasSheet
         check.Expect(fc[0].TryGet(0x2699, out Glyph g0) && g0.W == 5 && g0.Advance == 7, "the default face takes its gear from the icon font");
         check.Expect(fc[2].TryGet(0x2699, out Glyph g2) && g2.W == 5, "an extra face takes its gear from the icon font too");
         check.Expect(fc[2].TryGet('a', out Glyph ga) && ga.W == 3, "a text gap still fills from the default face");
+
+        // When both an extra face and its default twin miss the same visible codepoint, the extra face must still
+        // fall back to the embedded icon font regardless of face order or a blank default entry.
+        var rq2 = new[] { new FaceRequest("custom", new byte[1], 30f), new FaceRequest("default", new byte[1], 30f), new FaceRequest("embedded", new byte[1], 30f) };
+        var fc2 = new[] { new GlyphAtlas(), new GlyphAtlas(), new GlyphAtlas() };
+        fc2[1].Store(0x0416, new Glyph { Advance = 8 });   // blank default entry (W == 0) must not shadow embedded
+        fc2[2].Store(0x0414, new Glyph { W = 6, Advance = 9 });
+        fc2[2].Store(0x0416, new Glyph { W = 7, Advance = 10 });
+        var rg2 = new[] { (0x0400, 0x04FF, "Cyrillic", false) };
+        var miss2 = new List<(int, int, int, float)> { (0, 0x0414, 0, 1f), (1, 0x0414, 0, 1f), (0, 0x0416, 0, 1f) };
+        FillMissing(rq2, fc2, miss2, new() { [30f] = 1 }, new() { [30f] = 2 }, rg2, log);
+        check.Expect(fc2[0].TryGet(0x0414, out Glyph gx0) && gx0.W == 6 && gx0.Advance == 9,
+                     "extra face before its default twin fills shared gap from embedded");
+        check.Expect(fc2[1].TryGet(0x0414, out Glyph gx1) && gx1.W == 6,
+                     "default twin also fills from embedded");
+        check.Expect(fc2[0].TryGet(0x0416, out Glyph gx2) && gx2.W == 7,
+                     "extra face skips a zero-width default entry and fills from embedded");
+
+        check.Expect(IsBlankCodepoint(0x0020) && IsBlankCodepoint(0x00A0) && IsBlankCodepoint(0x00AD)
+                  && !IsBlankCodepoint(0x00D7) && !IsBlankCodepoint('x') && !IsBlankCodepoint(0x2014),
+                     "IsBlankCodepoint marks only whitespace/soft-hyphen as legitimately empty");
+
+        // Close button × (U+00D7) must be an icon row so custom fonts cannot hide flat close buttons,
+        // and Latin-1 ranges around it must remain contiguous and non-overlapping.
+        bool closeIsIcon = false, d6IsText = false, d8IsText = false, rangesOrdered = true;
+        int prevHi = -1;
+        foreach (var r in TextRig.Ranges)
+        {
+            if (r.lo > r.hi || r.lo <= prevHi) rangesOrdered = false;
+            prevHi = r.hi;
+            if (r.lo <= 0x00D7 && 0x00D7 <= r.hi) closeIsIcon = r.icon;
+            if (r.lo <= 0x00D6 && 0x00D6 <= r.hi) d6IsText = !r.icon;
+            if (r.lo <= 0x00D8 && 0x00D8 <= r.hi) d8IsText = !r.icon;
+        }
+        check.Expect(rangesOrdered && closeIsIcon && d6IsText && d8IsText,
+                     "TextRig.Ranges routes U+00D7 (×) as an icon row between non-overlapping Latin-1 text ranges");
 
         log.Info(check.Ok ? "AtlasSheet.SelfCheck OK" : "AtlasSheet.SelfCheck FAILED");
     }

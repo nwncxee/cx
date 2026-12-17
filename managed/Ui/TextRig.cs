@@ -36,11 +36,14 @@ public static unsafe partial class TextRig
 
     // ponytail: static ranges; dynamic on-demand atlas is the ceiling. Text rows come from the face's own
     // typeface (no CJK -- DejaVu ships none, so CJK is out of scope for v1); icon rows from Icons, always.
-    // The close button × is U+00D7 inside Latin-1, so it is text: a font that covers Latin-1 has it.
-    private static readonly (int lo, int hi, string name, bool icon)[] Ranges =
+    // Chrome glyphs including × (U+00D7, flat close/remove buttons) are icon rows so a custom typeface with
+    // a missing or empty-outline Latin-1 symbol cannot hide window controls.
+    internal static readonly (int lo, int hi, string name, bool icon)[] Ranges =
     {
         (0x0020, 0x007E, "Basic Latin", false),
-        (0x00A0, 0x00FF, "Latin-1", false),
+        (0x00A0, 0x00D6, "Latin-1", false),
+        (0x00D7, 0x00D7, "× close", true),
+        (0x00D8, 0x00FF, "Latin-1", false),
         (0x0100, 0x017F, "Latin Extended-A", false),
         (0x0400, 0x04FF, "Cyrillic", false),
         (0x2013, 0x2014, "– — dashes", false),
