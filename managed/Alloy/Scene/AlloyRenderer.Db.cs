@@ -1109,7 +1109,7 @@ public sealed unsafe partial class AlloyRenderer
         bool roll = _gate[i].RecFrame != _frameSeq;
         bool moved = WritePerFrame(ref r, in f, roll: roll, fresh: fresh);
         if (fresh || moved || revealMoved || wetMoved) MarkRecordDirty(i);
-        if (casterMoved || enrolledNew) _recMovedAt[i] = _frameSeq;
+        StampCasterMove(i, in f.Model, casterMoved, moverMoved, enrolledNew);
         if (moverMoved) _mvMovedAt[i] = _frameSeq;
         _gate[i].RecGen = _recEpoch; _gate[i].RecEnroll = _gate[i].EnrollGen; _gate[i].RecFrame = _frameSeq;
         if (fresh || casterMoved || moverMoved) DbWriteSphere(i, in f);

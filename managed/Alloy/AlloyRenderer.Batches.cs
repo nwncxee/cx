@@ -1258,9 +1258,9 @@ public sealed unsafe partial class AlloyRenderer
     /// each a record re-send, a moving-caster page under its light, a hot light on every baked fragment in
     /// reach. ponytail: a slower drift accumulates and is written once it crosses the step, never lost.</summary>
     private const float MoveStep = 1e-4f;
-    /// <summary>The caster's step: 1 cm of translation, or 0.01 of a rotation element (0.6 degrees). ponytail: the
-    /// compare is against the record, which follows at the finer step, so a creep under 1 cm a frame never
-    /// re-bakes its shadow; a last-baked matrix per caster is the upgrade if a pushed crate ever needs it.</summary>
+    /// <summary>The caster's step: 1 cm of translation, or 0.01 of a rotation element (0.6 degrees). Measured
+    /// against the last stamped model (<see cref="StampCasterMove"/>), not last frame's record, so a creep
+    /// under the step each frame re-bakes its shadow once it adds up to one.</summary>
     private const float CasterStep = 1e-2f;
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static bool Moved(in Matrix4x4 a, in Matrix4x4 b, float step)
