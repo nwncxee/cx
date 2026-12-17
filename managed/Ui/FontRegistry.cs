@@ -288,10 +288,22 @@ public static class FontRegistry
     /// <summary>The name that actually backs <paramref name="name"/>: itself when loaded, else the default.</summary>
     public static string Effective(string name) => Find(name) is { Bytes: not null } e ? e.Name : DefaultName;
 
-    /// <summary>The OS's own default monospace file: fontconfig's <c>monospace</c> alias on Linux (what a terminal
-    /// that follows the desktop uses), and on Windows -- which has no such setting -- the console hosts' defaults,
-    /// Cascadia Mono then Consolas, then Courier New. Only a single <c>.ttf</c>/<c>.otf</c>: the bake cannot open a
-    /// collection. Cold, once, from <see cref="Load"/>.</summary>
+    private static readonly string[] WinMonospaceCandidates =
+    {
+        "CascadiaMono.ttf", "consola.ttf", "cour.ttf", "lucon.ttf",
+        "LiberationMono-Regular.ttf", "DejaVuSansMono.ttf",
+    };
+
+    private static readonly string[] LinuxMonospaceCandidates =
+    {
+        "DejaVuSansMono.ttf", "truetype/dejavu/DejaVuSansMono.ttf", "dejavu/DejaVuSansMono.ttf", "TTF/DejaVuSansMono.ttf",
+        "LiberationMono-Regular.ttf", "truetype/liberation/LiberationMono-Regular.ttf", "liberation/LiberationMono-Regular.ttf", "TTF/LiberationMono-Regular.ttf",
+        "NotoSansMono-Regular.ttf", "truetype/noto/NotoSansMono-Regular.ttf", "noto/NotoSansMono-Regular.ttf",
+    };
+
+    /// <summary>The OS's own default monospace file: fontconfig's <c>monospace</c> alias on Linux (with a folder-path
+    /// fallback when <c>fc-match</c> is absent or returns a bitmap font), and on Windows/Proton the console hosts'
+    /// defaults across both system and per-user font folders. Cold, once on first ask.</summary>
     private static Entry LoadSystemMonospace()
     {
         var e = new Entry { Name = MonospaceName, Source = "system monospace" };
@@ -310,13 +322,32 @@ public static class FontRegistry
     private static (string Path, int Index)? SystemMonospace()
     {
         if (OperatingSystem.IsWindows())
+            return FindMonospaceInDirs(FontDirs(), WinMonospaceCandidates);
+        if (Fontconfig("fc-match", "-f", FcMatchFormat, "monospace") is string answer && ParseFcMatch(answer) is { } matched)
+            return matched;
+        return FindMonospaceInDirs(FontDirs(), LinuxMonospaceCandidates);
+    }
+
+    /// <summary>First readable, drawable font matching <paramref name="relativeCandidates"/> across <paramref name="dirs"/>.</summary>
+    internal static (string Path, int Index)? FindMonospaceInDirs(IEnumerable<string> dirs, string[] relativeCandidates)
+    {
+        foreach (string dir in dirs)
         {
-            string dir = Environment.GetFolderPath(Environment.SpecialFolder.Fonts);
-            foreach (string f in new[] { "CascadiaMono.ttf", "consola.ttf", "cour.ttf" })
-                if (dir.Length > 0 && File.Exists(Path.Combine(dir, f))) return (Path.Combine(dir, f), 0);
-            return null;
+            if (string.IsNullOrEmpty(dir) || !Directory.Exists(dir)) continue;
+            foreach (string rel in relativeCandidates)
+            {
+                string path = Path.Combine(dir, rel);
+                if (File.Exists(path) && IsDrawableFont(path, 0)) return (path, 0);
+            }
         }
-        return Fontconfig("fc-match", "-f", FcMatchFormat, "monospace") is string answer ? ParseFcMatch(answer) : null;
+        return null;
+    }
+
+    private static bool IsDrawableFont(string path, int index)
+    {
+        byte[] bytes;
+        try { bytes = File.ReadAllBytes(path); } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return false; }
+        return index >= 0 && index < Sfnt.Count(bytes) && Sfnt.Read(bytes, index) is { Drawable: true };
     }
 
     /// <summary>fc-match's answer: the file and the font's index in it, so a font inside a collection is found.</summary>
@@ -535,9 +566,7 @@ public static class FontRegistry
         byte[] utf8 = Encoding.UTF8.GetBytes(output);
         if (!RustHost.UiFontParseFcMatch(utf8, out int pathStart, out int pathEnd, out int index)) return null;
         string path = Encoding.UTF8.GetString(utf8, pathStart, pathEnd - pathStart);
-        byte[] bytes;
-        try { bytes = File.ReadAllBytes(path); } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return null; }
-        return index < Sfnt.Count(bytes) && Sfnt.Read(bytes, index) is { Drawable: true } ? (path, index) : null;
+        return IsDrawableFont(path, index) ? (path, index) : null;
     }
 
     /// <summary>The font's index inside a collection that backs <paramref name="name"/>; 0 for a single font or an unknown name.</summary>

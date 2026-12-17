@@ -66,5 +66,11 @@ internal static partial class FontRegistryApprovedExamples
                 && FontRegistry.ParseFcMatch($"{Path.Combine(dir, "Cantarell-CFF2.ttc")}:0") == null
                 && FontRegistry.ParseFcMatch($"{pcf}:0") == null && FontRegistry.ParseFcMatch("") == null;
         });
+
+        // Monospace folder fallback skips unreadable or non-drawable files (such as CFF2) and picks the first drawable candidate.
+        Example(check, "E46 monospace folder lookup skips non-drawable candidates", () =>
+            FontRegistry.FindMonospaceInDirs(new[] { elsewhere, dir }, new[] { "Cantarell-CFF2.ttc", "DejaVuSans.ttf" })
+                == (Path.Combine(dir, "DejaVuSans.ttf"), 0)
+            && FontRegistry.FindMonospaceInDirs(new[] { elsewhere }, new[] { "DejaVuSans.ttf" }) == null);
     }
 }
