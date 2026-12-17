@@ -481,7 +481,7 @@ internal static class RendererContract
                   && OwnedFs.Contains("if (uAlphaCut >= 0.0 && t.a <= uAlphaCut) discard;")
                   && OwnedLitFsMain.Contains("return uAlphaCut >= 0.0 && coverage <= uAlphaCut")
                   && OwnedLitFsMain.Contains("if (CxCoverCut(coverage, d.rot.w)) discard;")
-                  && DepthFeatFs.Contains("if (CxDiffuse(uTex, vUV, uLodBias, vDraw).a * mul <= uAlphaCut) discard;")
+                  && DepthFeatFs.Contains("if (CxLodAlpha(CxDiffuse(uTex, vUV, uLodBias, vDraw).a) * mul <= uAlphaCut) discard;")
                   // #294: and COVERAGE is what the lit stage cuts and blends on, never the raw texel alpha.
                   // On an env-mapped material that channel is reflectivity (it becomes envLevel), and the
                   // engine spends it once: inc_standard.shd:290 multiplies only .rgb through there. A stage
@@ -489,7 +489,7 @@ internal static class RendererContract
                   // which is invisible in a screenshot of anything that is not shiny, hence the guard.
                   && OwnedLitFsMain.Contains("bool alphaIsEnv = (slots & CX_SLOT_ENV) != 0;")
                   && OwnedLitFsMain.Contains("alphaIsEnv = alphaIsEnv || feat >= CX_FEAT_CONTENT0;")
-                  && OwnedLitFsMain.Contains("float coverage = alphaIsEnv ? 1.0 : texel.a;")
+                  && OwnedLitFsMain.Contains("float coverage = alphaIsEnv ? 1.0 : earlyA >= 0.0 ? texel.a : CxLodAlpha(texel.a);")
                   // ...the other half of that one spend, and the reason the coverage arm above is 1.0: the
                   // channel becomes the reflectivity level, inc_standard.shd:248's own expression. The two
                   // lines are a pair -- a stage that kept one and lost the other either cuts a reflective

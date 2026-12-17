@@ -99,14 +99,14 @@ internal static unsafe class DecalLayer
         check.Expect(ShaderSource.Get("cx_ownlit_v.glsl").Contains("invariant gl_Position;")
           && synth.Contains("|| CxSolidCut(coverage, alpha);"),
           "a split wash's interior and edge draws lay one depth, so GL_LESS drops exactly what the interior drew");
-        check.Expect(synth.IndexOf("earlyA = texture(uTex, vUV, uLodBias).a;") is > 0 and var early
+        check.Expect(synth.IndexOf("earlyA = CxLodAlpha(texture(uTex, vUV, uLodBias).a);") is > 0 and var early
           && early < synth.IndexOf("CxSunShadow(") && early < synth.IndexOf("uNrmTex, uv, tapDx, tapDy).rg")
           && synth.Contains("if (CxCoverCut(coverage, d.rot.w)) discard;"),
           "a plain-diffuse texel a pass discards on coverage never pays for the normal map or the sun's shadow taps");
         check.Expect(synth.IndexOf("if (earlyA >= 0.0) texel.a = earlyA;") is > 0 and var reuse
           && reuse > synth.IndexOf("vec4 texel = ") && reuse < synth.IndexOf("float coverage = "),
           "the full cut tests the alpha sampled before the early discard, the one the depth prepass tested");
-        check.Expect(synth.Contains("earlyA = texture(uTex, vUV, uLodBias).a;\n#if !defined(CX_CONTENT_OWN_ALPHA) && !defined(CX_CONTENT_ENVMAP)\n"),
+        check.Expect(synth.Contains("earlyA = CxLodAlpha(texture(uTex, vUV, uLodBias).a);\n#if !defined(CX_CONTENT_OWN_ALPHA) && !defined(CX_CONTENT_ENVMAP)\n"),
           "a content stage's program takes that sample too: its cut must test the alpha its depth prepass tested");
         // D32F reversed-Z decal height tolerance: tight enough that a 1 cm rug above a ground decal never folds
         // the lower decal at gameplay distances, while still well above D32F ULP + large-coordinate rounding.

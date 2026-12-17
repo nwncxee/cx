@@ -23,6 +23,9 @@ uniform vec2 uLightFloor;
 // light.fardist: camera distance past which a light's effective sphere is dropped from binning (0 = off)
 uniform float uLightFar;
 uniform int uBinCap;
+// light.tilevolume: one more than the index of the first light the volume holds (they sit at the back of the light
+// order), 0 = none. Their entries are gathered at the end of each live run, for the walk that reads the volume instead.
+uniform int uVolLive;
 uniform vec2 uAtten;
 // per cube slot: its dyn page plus one (0 = no mover near the light), as the lit stage's uLocalDynPage
 uniform float uDynPage[$CUBES$];
@@ -39,8 +42,8 @@ const uint CAP = $CAP$u;
 const uint SORT = $SORT$u;
 const int DYNSPH = $DYNSPH$;
 const int CUBES = $CUBES$;
-// Transient entry flags, stripped before the pass ends: a light index never reaches bit 29.
-const uint FLAG_LIVE = 0x80000000u, FLAG_CULL = 0x40000000u, FLAG_CAND = 0x20000000u, IDX_MASK = 0x1fffffffu;
+// Transient entry flags, stripped before the pass ends: a light index never reaches bit 28.
+const uint FLAG_LIVE = 0x80000000u, FLAG_CULL = 0x40000000u, FLAG_CAND = 0x20000000u, FLAG_VOL = 0x10000000u, IDX_MASK = 0x0fffffffu;
 // float slack on both sides of the bounds: the lit stage measures in world space, this pass in view space
 const float SLACK = 1e-3;
 
@@ -139,6 +142,15 @@ uint Partition(uint base, uint a, uint b, uint flag)
     uint m = a;
     for (uint k = a; k < b; k++)
         if ((uClIdx[base + k] & flag) != 0u) { if (k != m) Swap(base + k, base + m); m++; }
+    return m;
+}
+
+// Moves the entries of [a, b) WITHOUT `flag` to its front, in the order they had; returns where they end.
+uint PartitionOut(uint base, uint a, uint b, uint flag)
+{
+    uint m = a;
+    for (uint k = a; k < b; k++)
+        if ((uClIdx[base + k] & flag) == 0u) { if (k != m) Swap(base + k, base + m); m++; }
     return m;
 }
 
@@ -255,7 +267,7 @@ void main()
                 int w = int(cs.w);
                 int set = (w - 128) / 512 - 1;
                 bool live = w < 128 || hotOn && HotReach(w - 256 - 512 * (set + 1), pr.xyz, fcw, fr);
-                uint entry = uint(i) | (live ? FLAG_LIVE : 0u) | FLAG_CAND;
+                uint entry = uint(i) | (live ? FLAG_LIVE : 0u) | FLAG_CAND | (uVolLive > 0 && i >= uVolLive - 1 ? FLAG_VOL : 0u);
                 if (uBinCap <= 0)
                 {
                     if (n >= CAP) { dropped = 1u; full = true; break; }
@@ -314,6 +326,8 @@ void main()
         // [liveCand, live) the rest of the live lights, [live, coldCand) cold floor candidates,
         // [.., kept) the other cold statics, [kept, n) the culled. A fragment walks [0, kept) at most;
         // a vertex stage's position can lie outside its froxel, so it walks [0, n) and the bounds owe it nothing.
+        // The light volume's entries end each of the two live runs (an ambient-class light is always live), counted
+        // in a byte each: the blended walk steps over [liveCand - volCand, liveCand) and [live - volRest, live) whole.
         uint live = 0u, kept = n;
         for (uint mid = 0u; mid < kept;)
         {
@@ -324,10 +338,16 @@ void main()
         }
         uint liveCand = Partition(base, 0u, live, FLAG_CAND);
         uint coldCand = Partition(base, live, kept, FLAG_CAND);
+        uint volCand = 0u, volRest = 0u;
+        if (uVolLive > 0)
+        {
+            volCand = min(liveCand - PartitionOut(base, 0u, liveCand, FLAG_VOL), 255u);
+            volRest = min(live - PartitionOut(base, liveCand, live, FLAG_VOL), 255u);
+        }
         for (uint k = 0u; k < n; k++) uClIdx[base + k] &= IDX_MASK;
 
         uClCount[id * 3u] = n | (live << 16u);
-        uClCount[id * 3u + 1u] = liveCand << 16u;
+        uClCount[id * 3u + 1u] = liveCand << 16u | volRest << 8u | volCand;
         uClCount[id * 3u + 2u] = coldCand | (kept << 16u);
         uint candOut = liveCand + coldCand - live;
         bool overflow = dropped != 0u && uBinCap <= 0;

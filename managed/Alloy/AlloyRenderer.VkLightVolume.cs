@@ -35,6 +35,10 @@ public sealed unsafe partial class AlloyRenderer
         public AlloyLights.VolumeKey Key;
         public int Moves, Fills;
         public bool Live;
+        /// <summary>The grid and the walked light count as this frame's deferred walk read them, for the blended lit
+        /// stage's walk (<c>uLightVolMap</c>, <c>uLightVolLive</c>); W 0 on a frame whose walk kept every light.</summary>
+        public Vector4 FrameMap;
+        public int FrameLive;
     }
 
     private static VkLightVolState _vkLightVol = new();
@@ -129,6 +133,25 @@ public sealed unsafe partial class AlloyRenderer
         loose = VkArena(st.Block);
         if (pass < 0) pass = VkArenaPass();
         return loose >= 0 && pass >= 0;
+    }
+
+    /// <summary>This frame's deferred walk sampled the volume and stopped before <paramref name="v"/>'s baked lights: the
+    /// blended lit stage, drawn after it, does the same unless <c>light.blendvolume</c> is off.</summary>
+    private static void VkLightVolWalked(in RustLightVolumeOut v)
+    {
+        VkLightVolState s = _vkLightVol;
+        if (!s.Filled || s.Image.IsNull || !Lighting.BlendVolume.V) return;
+        s.FrameMap = VkLightVolMap(in v);
+        s.FrameLive = v.Live;
+    }
+
+    /// <summary>No lit draw recorded from here reads the volume, until the next walk that samples it. The scene's
+    /// blended stage is the one reader: a draw recorded outside it (the GUI's models, the next frame's passes ahead of
+    /// the walk) would name an image the next walk is free to replace before that draw's list runs.</summary>
+    private static void VkLightVolUnwalked()
+    {
+        _vkLightVol.FrameMap = default;
+        _vkLightVol.FrameLive = 0;
     }
 
     /// <summary>The grid as both stages read it: texel (0, 0, 0)'s world corner, and one over the cell edge.</summary>

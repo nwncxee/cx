@@ -272,14 +272,33 @@ internal static unsafe class CullPass
         check.Expect(co == 20 && fo == 300 && bo == 10, "ResolveDrawLod selects GPU LOD for order-independent OIT batches");
         check.Expect(ce == 100 && fe == 10 && be == 7, "ResolveDrawLod keeps LOD0 for NeverCull-exempt spheres (skinned/dangly)");
         check.Expect(cr == 100 && fr == 10 && br == 7, "ResolveDrawLod keeps LOD0 when CullPassVk did not run");
+
+        // Given a draw whose two levels are leaf-card levels (a gain above each count)
+        // When it stands where a simplified mesh takes its near and its far level
+        // Then it is whole at both, and takes its levels by distance alone, as a sphere of MeshLod.LeafRadius would
+        CullSrcRec leaf = default;
+        Pack(ref leaf, 100, 20, 11, 4, 0, 0, 50, 400, 20, 600, 144, 168);
+        var leafNear = new Sphere { Center = new Vector3(0f, 0f, -150f), Radius = 30f };   // as 12.5 m: px = 90 -> LOD1
+        var leafFar = new Sphere { Center = new Vector3(0f, 0f, -400f), Radius = 0.1f };   // as 12.5 m: px = 34 -> LOD2
+        CullPassVk.ResolveDrawLod(in blk, in leaf, in far, ran: true, out int lc0, out int lf0, out _);
+        CullPassVk.ResolveDrawLod(in blk, in leaf, in leafNear, ran: true, out int lc1, out int lf1, out _);
+        CullPassVk.ResolveDrawLod(in blk, in leaf, in leafFar, ran: true, out int lc2, out int lf2, out _);
+        check.Expect(leaf.IndexCount1 == (50u | 144u << LodGainShift) && leaf.IndexCount2 == (20u | 168u << LodGainShift),
+                     "a leaf-card level's gain does not ride above its count");
+        check.Expect(lc0 == 100 && lf0 == 10, "a leaf-card level is picked by its part's size");
+        check.Expect(lc1 == 50 && lf1 == 200 && lc2 == 20 && lf2 == 300, "a leaf-card level's count is not read under its gain");
     }
 
     /// <summary>One draw's source record, written where the batch walk already writes the same draw's
     /// count/offset/base. The one place the layout <see cref="CullCs"/> reads back is spelled out.</summary>
+    internal const int LodGainShift = 24;
+    internal const uint LodCountMask = (1u << LodGainShift) - 1u;
+
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal static void Pack(ref CullSrcRec r, int idxCount, nint byteOff, int baseVertex, int slot,
                              int batch, int batchStart,
-                             int idxCount1 = 0, nint byteOff1 = 0, int idxCount2 = 0, nint byteOff2 = 0)
+                             int idxCount1 = 0, nint byteOff1 = 0, int idxCount2 = 0, nint byteOff2 = 0,
+                             byte gain1 = 0, byte gain2 = 0)
     {
         r.IndexCount = (uint)idxCount;
         // The indirect command's firstIndex is in ELEMENTS; two-byte indices, so the halving is exact.
@@ -288,9 +307,10 @@ internal static unsafe class CullPass
         r.Slot = (uint)slot;
         r.Batch = (uint)batch;
         r.OutBase = (uint)batchStart;
-        r.IndexCount1 = (uint)idxCount1;
+        // a leaf-card level's gain rides above its count (LodCountMask): the cull hands it to the draw as baseInstance
+        r.IndexCount1 = (uint)idxCount1 & LodCountMask | (uint)gain1 << LodGainShift;
         r.FirstIndex1 = (uint)((long)byteOff1 >> 1);
-        r.IndexCount2 = (uint)idxCount2;
+        r.IndexCount2 = (uint)idxCount2 & LodCountMask | (uint)gain2 << LodGainShift;
         r.FirstIndex2 = (uint)((long)byteOff2 >> 1);
     }
 

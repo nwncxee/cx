@@ -38,7 +38,7 @@ public sealed unsafe partial class AlloyRenderer
     private struct VkDefLoc
     {
         public int Cubes, Material, LightOcc, LmMovers, Rect, InvVp, Proj, ShSize, ShRes, Tiles;
-        public int View, Grid, ProjXY, Z, LightCount, Reach, LightFloor, LightFar, BinCap, Atten, Hot, Rel, Pad, Tally, DynPage, WalkCount, SlotLight, MoverOccOn, LightVolMap;
+        public int View, Grid, ProjXY, Z, LightCount, Reach, LightFloor, LightFar, BinCap, Atten, Hot, Rel, Pad, Tally, DynPage, WalkCount, SlotLight, MoverOccOn, LightVolMap, VolLive;
         /// <summary>The scene fog's terms, and the sun shadow's volume switch: the air's march fogs and shades its steps.</summary>
         public FeatLoc Feat;
         public int SunMedia;
@@ -165,6 +165,8 @@ public sealed unsafe partial class AlloyRenderer
         if (d.Dev != vk) _vkdef = d = new VkDeferredState { Dev = vk };
         VkColourState s = _vkc;
         d.Wrote = false;
+        // the blended stage reads the volume only on a frame whose walk below did
+        VkLightVolUnwalked();
         int w = viewport[2], h = viewport[3];
         // GbufWritten is this frame's own verdict on light.deferred, the viz modes and the projection: with no
         // G-buffer there is nothing for the walk to shade
@@ -273,6 +275,7 @@ public sealed unsafe partial class AlloyRenderer
                              lightVol: vol ? _vkLightVol.Image : default);
                 cl.Dispatch((w + VkDefGroup - 1) / VkDefGroup, (h + VkDefGroup - 1) / VkDefGroup);
                 cl.EndLabel();
+                if (vol) VkLightVolWalked(in v);
                 d.Wrote = record;
                 if (film)
                 {
@@ -951,6 +954,7 @@ public sealed unsafe partial class AlloyRenderer
             st.L.LightFloor = LooseBlock.Loc("uLightFloor");
             st.L.LightFar = LooseBlock.Loc("uLightFar");
             st.L.BinCap = LooseBlock.Loc("uBinCap");
+            st.L.VolLive = LooseBlock.Loc("uVolLive");
             st.L.Atten = LooseBlock.Loc("uAtten");
             st.L.Hot = LooseBlock.Loc("uHot");
             st.L.Rel = LooseBlock.Loc("uRel");

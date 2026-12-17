@@ -196,6 +196,8 @@ public sealed unsafe partial class AlloyRenderer
         VkPassStart(side, w, h);
         // the record is this frame's deferred walk's, which runs after these draws; a resize remakes it there
         _vkdef.Wrote = false;
+        // ...and so is the light volume's use: a blended draw ahead of the walk adds every light itself
+        VkLightVolUnwalked();
         VkHandOverReads(cl, s);
         bool ok = true;
         var plain = new VkRange(_depthEqual, true, false, false, colour, gbuf, VkDecalFold);
@@ -401,6 +403,7 @@ public sealed unsafe partial class AlloyRenderer
             cl.EndLabel();
         }
         cl.EndLabel();
+        VkLightVolUnwalked();
         long tWater0 = System.Diagnostics.Stopwatch.GetTimestamp();
         rec.Blend = tWater0 - tBlend0;
         if (!FluidWater.Active) VkFluidWaterRelease(vk);

@@ -43,7 +43,7 @@ public static unsafe partial class MeshArena
             }
             if (mesh.Indices.Length < 3 || mesh.Positions.Length == 0) return Refuse(Refusal.Empty);
             if (mesh.Positions.Length > MaxMeshVerts) return Refuse(Refusal.TooManyVerts);
-            return Build(mesh, null, unique, 0, Indices16(mesh), null, 0, null, 0);   // per-instance: no LOD runs, no second key
+            return Build(mesh, null, unique, 0, Indices16(mesh), null, 0, null, 0, 0, 0);   // per-instance: no LOD runs, no second key
         }
     }
 

@@ -461,6 +461,18 @@ internal static class VkPrograms
                      && blFaceCut >= 0 && blGamma > blFaceCut
                      && blWalk.Contains("if (wantSpec)", StringComparison.Ordinal),
             "LitBlended drops relMax pre-walk, culls back-facing lights before gamma decode, and gates bare-matte specular");
+        // Given the tile lights the volume holds, whose records sit at and past uLightVolLive
+        // When the blended walk runs
+        // Then it steps over each before reading its record, and adds the volume's one sample to both sums instead
+        int blSkip = blWalk.IndexOf("if (li >= volLive) continue;", StringComparison.Ordinal);
+        check.Expect(litBlended.Fs.Contains($"layout(binding = {TextureSlots.LightVolBlended}) uniform sampler3D uLightVol;", StringComparison.Ordinal)
+                     && blSkip >= 0 && blSkip < blWalk.IndexOf("vec4 pr = uLights[li * 2u];", StringComparison.Ordinal)
+                     && blWalk.Contains("if (k == volAt0) k = volTo0;", StringComparison.Ordinal)
+                     && blWalk.IndexOf("if (k >= n) break;", StringComparison.Ordinal) < blSkip
+                     && blWalk.Contains("cxAmbWalk = cxAmbWalk * uDayDim + vol;", StringComparison.Ordinal)
+                     && blWalk.Contains("return acc * uDayDim + vol;", StringComparison.Ordinal)
+                     && litBlended.Opaques.Exists(o => o.Name == "uLightVol" && o.Binding == TextureSlots.LightVolBlended),
+            "LitBlended reads the baked tile lights from the light volume on a unit of its own and steps over their records");
         VkProgramText litGlow = Text(Id.LitGlow, log, embeddedOnly: true);
         check.Expect(litGlow.Error == null
                      && litGlow.Fs.Contains("#define CX_BLENDED_LIT 1", StringComparison.Ordinal)

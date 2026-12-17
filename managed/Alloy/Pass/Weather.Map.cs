@@ -156,7 +156,7 @@ internal static unsafe partial class Weather
           && lit.Contains("| (wxFilm > 0.0 && baked && cxCoat > 0.0 && !CxGlossy(rough) ? CX_GB_FILM : 0u)"),
           "the film's static highlights are gated on the film");
         string build = ShaderStages.Source(AlloyLights.ShdClusterCs);
-        check.Expect(build.Contains("uClCount[id * 3u] = n | (live << 16u);") && build.Contains("uClCount[id * 3u + 1u] = liveCand << 16u;")
+        check.Expect(build.Contains("uClCount[id * 3u] = n | (live << 16u);") && build.Contains("uClCount[id * 3u + 1u] = liveCand << 16u | volRest << 8u | volCand;")
           && build.Contains("uClCount[id * 3u + 2u] = coldCand | (kept << 16u);"),
           "the cluster build writes all three header words");
         check.Expect(ShaderSource.Get("cx_wx_int_c.glsl").Contains("if (m.z <= CX_WX_UNVISITED) return;")

@@ -216,10 +216,29 @@ sample of it, scaled by `uDayDim`, in place of walking those lights.
 - **The grid**: 0.4 m cells over the baked lights' reach, coarser (to 1 m) where that passes 8M texels (64 MiB of
   RGBA16F). An area that needs coarser still, or a device that refuses the image, keeps every light in the walk.
 - **The records**: `AlloyLights.Upload` packs the baked lights at the back of the light table. The walk and the film
-  dispatch take the count in front of them; every other reader (forward and blended surfaces, water, fog) sees the whole table.
+  dispatch take the count in front of them; every other reader (forward surfaces, water, fog) sees the whole table.
+- **Blended surfaces** read the volume too (`light.blendvolume`, on by default). The blended lit stage's walk
+  (`CX_BLENDED_LIT` in `cx_lightfrag`) still reads the froxel table, which names every light, so it steps over each
+  record at or past `uLightVolLive` and adds one sample of `uLightVol` instead, on a frame whose deferred walk did the
+  same. A see-through part's soft edge then takes its tile light the way the solid texels of the same part do, and a
+  fragment no longer adds every baked tile light once per overlapping layer. `cx_lightbuild` is given the first baked
+  index (`uVolLive`) and moves the volume's entries to the end of each of a froxel's two live runs, with their two
+  counts in the low bytes of the second header word, so the walk steps over both runs whole instead of testing each
+  entry: from far out a froxel covers many tiles and its list is mostly baked lights. The measurements are in the
+  2026-12-16 note below.
 - **The fill** is `cx_lightvol_c`, through `CxPointLight` itself, when the set, its grid or a term of the light curve changes.
 - **Deviations from the walk**: the sample is trilinear, so a light's rim is smoothed over a cell; `light.fardist` does
   not fade a baked light with distance, and `light.relevance` does not drop it beside a brighter one.
+
+On 2026-12-16, in a play session in an outdoor area with 412 lights, 384 of them were in the volume and the deferred
+walk took 28, while the blended stage cost 1 to 4 ms of GPU time a frame at 2290x1240 on an RTX 3070 (10.75 ms in its
+worst period). In the `perf-forestnight` showcase the same day, with 59 lights, the blended stage's light loop was 1.7 ms
+of the 2.4 ms its accumulation pass cost. With every tile of the `perf-forest` scene given its four tile lights (298 in
+the volume, 7 walked), the blended stage's median went from 2.32 ms with `light.blendvolume` off to 1.24 ms with it on,
+its accumulation pass from 2.01 ms to 0.93 ms; in `perf-forestnight`, where 12 of the 59 lights are tile lights, the two
+settings measured the same (2.41 and 2.44 ms). With the camera pulled out over the whole area (484 trees, the same 298
+lights in the volume), the stage measured 5.41 ms with the knob off, 3.11 ms stepping over each baked entry one at a
+time, and 2.60 ms once the froxel build gathered them (below); with no light loop at all it measured 2.21 ms.
 
 ## Where `lmSub` comes from (step 4)
 

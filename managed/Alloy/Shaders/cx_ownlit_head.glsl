@@ -10,6 +10,7 @@ in vec4 vTan;                  // CX-221: the supplied world tangent, handedness
 in float vDepth;
 in vec2 vChart;                // #674: chart UV in atlas texels
 flat in int vDraw;             // this fragment's CxDraw record: the material colours live there now
+#include "cx_lodalpha.glsl"
 #include "cx_drawbuf.glsl"
 #include "cx_featdecl.glsl"
 #include "cx_keyfogdecl.glsl"
@@ -95,6 +96,11 @@ float cxWxStand = 0.0;
 layout(binding = 26) uniform usampler2D uLightRec;
 #endif
 uniform int uLightRecOn;
+// The baked tile lights' volume, as the blended walk reads it (CX_BLENDED_LIT in cx_lightfrag.glsl):
+// TextureSlots.LightVolBlended, the unit past every one the lit and content stages claim.
+layout(binding = 35) uniform sampler3D uLightVol;
+uniform vec4 uLightVolMap;   // xyz: world corner of texel (0, 0, 0); w: 1 / cell, 0 = no volume this frame
+uniform int uLightVolLive;   // the lights ahead of the baked ones' records: the ones the walk still adds itself
 // Fluid water wave-spillage & overflow ground-wetness clipmap (RG16F: R=wet, G=wet*topZ; 60 s drying).
 #ifndef CX_GLOW_WRITE
 #include "cx_fluidblk.glsl"

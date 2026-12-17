@@ -25,6 +25,8 @@ pub mod model_cache;
 pub mod model_load;
 pub mod nwsync;
 #[cfg(not(verus_keep_ghost))]
+pub mod leafcut;
+#[cfg(not(verus_keep_ghost))]
 pub mod simplify;
 pub mod tables;
 pub mod types;

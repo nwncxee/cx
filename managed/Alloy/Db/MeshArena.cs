@@ -218,6 +218,9 @@ public static unsafe partial class MeshArena
         internal int Base, NV;
         internal nint Off0, Off1, Off2;
         internal int Cnt0, Cnt1, Cnt2;
+        /// <summary>Non-zero for a leaf-card level (<see cref="MeshSimplify.LeafGain"/>): a share of the mesh's
+        /// cards, which only a draw that can pay the gain back in opacity may take.</summary>
+        internal byte Gain1, Gain2;
         internal Vector3 BMin, BMax, Center;
         internal float Radius;
         internal bool Charted;
@@ -309,6 +312,7 @@ public static unsafe partial class MeshArena
         /// <summary>The section this range lives in has its geometry on the device.</summary>
         internal readonly bool Resident;
         internal readonly int Base, Cnt0, Cnt1, Cnt2;
+        internal readonly byte Gain1, Gain2;
         internal readonly nint Off0, Off1, Off2;
         internal readonly Vector3 BMin, BMax, Center;
         internal readonly float Radius;
@@ -323,6 +327,7 @@ public static unsafe partial class MeshArena
         {
             Resident = resident; Base = r.Base; Sig = MeshArena.Sig(content, gen); Format = r.Format;
             Cnt0 = r.Cnt0; Cnt1 = r.Cnt1; Cnt2 = r.Cnt2;
+            Gain1 = r.Cnt1 > 0 ? r.Gain1 : (byte)0; Gain2 = r.Cnt2 > 0 ? r.Gain2 : (byte)0;
             Off0 = r.Off0; Off1 = r.Off1; Off2 = r.Off2;
             BMin = r.BMin; BMax = r.BMax; Center = r.Center; Radius = r.Radius;
             Live = true;
@@ -473,8 +478,12 @@ public static unsafe partial class MeshArena
         ushort[]? i1 = null, i2 = null;
         int n1 = 0, n2 = 0;
         bool asyncLod = !SelfCheckGuard.Enabled && i0.Length / 3 >= MeshLod.MinTris && MeshLod.On;
+        byte g1 = 0, g2 = 0;
         if (!asyncLod)
+        {
             CutLods(i0, mesh.Positions, mesh.Uv[0], out i1, out n1, out i2, out n2);
+            LeafGains(i0, mesh.Positions, i1, n1, i2, n2, out g1, out g2);
+        }
         int id;
         uint gen = 0;
         lock (_gate)
@@ -486,7 +495,7 @@ public static unsafe partial class MeshArena
                 Take(r, mesh);
                 return r;
             }
-            id = Build(mesh, skinned ? skin : null, c1, c2, i0, i1, n1, i2, n2);
+            id = Build(mesh, skinned ? skin : null, c1, c2, i0, i1, n1, i2, n2, g1, g2);
             if (id >= 0)
             {
                 gen = cxrs_arena_book_gen(_book, id);
@@ -659,7 +668,7 @@ public static unsafe partial class MeshArena
     /// <summary>Interleave one mesh into its section and file the range. Under <see cref="_gate"/>; the index
     /// runs were cut by the caller, off the lock.</summary>
     private static int Build(MeshDef mesh, SkinDef? skin, ulong content, ulong content2,
-                            ushort[] i0, ushort[]? i1, int n1, ushort[]? i2, int n2)
+                            ushort[] i0, ushort[]? i1, int n1, ushort[]? i2, int n2, byte g1, byte g2)
     {
         int nv = mesh.Positions.Length;
         Fmt fmt = FormatFor(skin != null, HasUvSets(mesh));
@@ -733,6 +742,7 @@ public static unsafe partial class MeshArena
         // only now that the range is really filed: an upload of a gap nothing owns is state for no mesh
         s.Placed(at, nv);
         rr.Off1 = rr.Off2 = 0; rr.Cnt1 = rr.Cnt2 = 0;
+        rr.Gain1 = g1; rr.Gain2 = g2;
         if (n1 > 0 && i1 != null) PlaceRun(i1, n1, out rr.Off1, out rr.Cnt1, out rr.IA1);
         if (n2 > 0 && i2 != null) PlaceRun(i2, n2, out rr.Off2, out rr.Cnt2, out rr.IA2);
 
@@ -769,6 +779,7 @@ public static unsafe partial class MeshArena
         public readonly Vector2[] Uv = uv;
         public ushort[]? I1, I2;
         public int N1, N2;
+        public byte G1, G2;
     }
 
     private sealed class LodState
@@ -832,6 +843,7 @@ public static unsafe partial class MeshArena
                                 j = _lod.Pending.Dequeue();
                             }
                             CutLods(j.I0, j.Pos, j.Uv, out j.I1, out j.N1, out j.I2, out j.N2);
+                            LeafGains(j.I0, j.Pos, j.I1, j.N1, j.I2, j.N2, out j.G1, out j.G2);
                             if (j.N1 > 0 || j.N2 > 0) _lod.Done.Enqueue(j);
                         }
                     })
@@ -853,6 +865,7 @@ public static unsafe partial class MeshArena
             if (rr.Cnt1 != 0 || rr.Cnt2 != 0) continue;
             bool any = false;
             int added = 0;
+            rr.Gain1 = j.G1; rr.Gain2 = j.G2;
             if (j.N1 > 0 && j.I1 != null && PlaceRun(j.I1, j.N1, out rr.Off1, out rr.Cnt1, out rr.IA1)) { any = true; added += rr.Cnt1; }
             if (j.N2 > 0 && j.I2 != null && PlaceRun(j.I2, j.N2, out rr.Off2, out rr.Cnt2, out rr.IA2)) { any = true; added += rr.Cnt2; }
             if (added > 0 && cxrs_arena_book_refs(_book, j.Id) > 0) _live.Indices += added;
@@ -880,6 +893,13 @@ public static unsafe partial class MeshArena
         if (cb > 0) { o2 = b; c2 = cb; }
     }
 
+    /// <summary>The two levels' opacity gains (<see cref="MeshSimplify.LeafGain"/>), off the lock like the cut.</summary>
+    private static void LeafGains(ushort[] i0, Vector3[] pos, ushort[]? i1, int n1, ushort[]? i2, int n2, out byte g1, out byte g2)
+    {
+        g1 = n1 > 0 && i1 != null ? MeshSimplify.LeafGain(i0, i1.AsSpan(0, n1), pos) : (byte)0;
+        g2 = n2 > 0 && i2 != null ? MeshSimplify.LeafGain(i0, i2.AsSpan(0, n2), pos) : (byte)0;
+    }
+
     // ---------------------------------------------------------------- the charted path (MeshChart's)
 
     /// <summary>A range from vertices the caller has already interleaved in <paramref name="fmt"/>'s layout --
@@ -888,7 +908,7 @@ public static unsafe partial class MeshArena
     /// on a SEPARATE salted key space: the two hashes are computed differently and must never collide.</summary>
     internal static int AcquireRaw(ulong content, Fmt fmt, int nv, ReadOnlySpan<float> interleaved,
                                   ushort[] i0, int n0, ushort[]? i1, int n1, ushort[]? i2, int n2,
-                                  Vector3 bmin, Vector3 bmax)
+                                  Vector3 bmin, Vector3 bmax, byte gain1 = 0, byte gain2 = 0)
     {
         ulong key = content ^ 0x6368_6172_7465_6400UL;   // not-an-offset: "charted" -- the charted key namespace
         lock (_gate)
@@ -978,6 +998,7 @@ public static unsafe partial class MeshArena
             // only now that the range is really filed: an upload of a gap nothing owns is state for no mesh
             s.Placed(at, nv);
             rr.Off1 = rr.Off2 = 0; rr.Cnt1 = rr.Cnt2 = 0;
+            rr.Gain1 = gain1; rr.Gain2 = gain2;
             if (n1 > 0 && r1 != null) PlaceRun(r1, n1, out rr.Off1, out rr.Cnt1, out rr.IA1);
             if (n2 > 0 && r2 != null) PlaceRun(r2, n2, out rr.Off2, out rr.Cnt2, out rr.IA2);
 
@@ -1019,8 +1040,8 @@ public static unsafe partial class MeshArena
         Pub? r = (uint)range < (uint)pub.Length ? pub[range] : null;
         if (r == null || !r.Resident) return false;
         baseVertex = r.Base;
-        if (lod >= 2 && r.Cnt2 > 0) { off = r.Off2; count = r.Cnt2; level = 2; return true; }
-        if (lod >= 1 && r.Cnt1 > 0) { off = r.Off1; count = r.Cnt1; level = 1; return true; }
+        if (lod >= 2 && r.Cnt2 > 0 && r.Gain2 == 0) { off = r.Off2; count = r.Cnt2; level = 2; return true; }
+        if (lod >= 1 && r.Cnt1 > 0 && r.Gain1 == 0) { off = r.Off1; count = r.Cnt1; level = 1; return true; }
         off = r.Off0; count = r.Cnt0;
         return r.Cnt0 > 0;
     }
@@ -1034,8 +1055,8 @@ public static unsafe partial class MeshArena
         Pub? r = (uint)range < (uint)pub.Length ? pub[range] : null;
         if (r == null) return false;
         baseVertex = r.Base;
-        if (lod >= 2 && r.Cnt2 > 0) { off = r.Off2; count = r.Cnt2; level = 2; return true; }
-        if (lod >= 1 && r.Cnt1 > 0) { off = r.Off1; count = r.Cnt1; level = 1; return true; }
+        if (lod >= 2 && r.Cnt2 > 0 && r.Gain2 == 0) { off = r.Off2; count = r.Cnt2; level = 2; return true; }
+        if (lod >= 1 && r.Cnt1 > 0 && r.Gain1 == 0) { off = r.Off1; count = r.Cnt1; level = 1; return true; }
         off = r.Off0; count = r.Cnt0;
         return r.Cnt0 > 0;
     }
@@ -1049,7 +1070,21 @@ public static unsafe partial class MeshArena
         Pub?[] pub = _pub;
         Pub? r = (uint)range < (uint)pub.Length ? pub[range] : null;
         if (r == null) return false;
-        off1 = r.Off1; cnt1 = r.Cnt1; off2 = r.Off2; cnt2 = r.Cnt2;
+        if (r.Gain1 == 0) { off1 = r.Off1; cnt1 = r.Cnt1; }
+        if (r.Gain2 == 0) { off2 = r.Off2; cnt2 = r.Cnt2; }
+        return true;
+    }
+
+    /// <summary><see cref="Levels"/> with the leaf-card levels it leaves out, each with its gain: for the colour
+    /// draw of a part whose shader pays the gain back in opacity, and for nothing else -- a caster, a CPU-picked
+    /// level or an opaque part drawing a share of a mesh's cards just draws a thinner mesh.</summary>
+    internal static bool LeafLevels(int range, out nint off1, out int cnt1, out byte gain1, out nint off2, out int cnt2, out byte gain2)
+    {
+        off1 = 0; cnt1 = 0; off2 = 0; cnt2 = 0; gain1 = 0; gain2 = 0;
+        Pub?[] pub = _pub;
+        Pub? r = (uint)range < (uint)pub.Length ? pub[range] : null;
+        if (r == null) return false;
+        off1 = r.Off1; cnt1 = r.Cnt1; gain1 = r.Gain1; off2 = r.Off2; cnt2 = r.Cnt2; gain2 = r.Gain2;
         return true;
     }
 
@@ -1512,8 +1547,8 @@ public static unsafe partial class MeshArena
             int ic = rr.Cnt0;
             if (coarsestLod)
             {
-                if (rr.Cnt2 > 0) { idxOff = rr.Off2; ic = rr.Cnt2; }
-                else if (rr.Cnt1 > 0) { idxOff = rr.Off1; ic = rr.Cnt1; }
+                if (rr.Cnt2 > 0 && rr.Gain2 == 0) { idxOff = rr.Off2; ic = rr.Cnt2; }
+                else if (rr.Cnt1 > 0 && rr.Gain1 == 0) { idxOff = rr.Off1; ic = rr.Cnt1; }
             }
             long iStartL = (long)idxOff / sizeof(ushort);
             if (floatCountL <= 0 || vStartL < 0 || vStartL + floatCountL > sec.Mirror.Length
