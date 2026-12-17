@@ -19,6 +19,11 @@ public sealed unsafe partial class AlloyRenderer
     /// every build, changed or not). The two being equal is the mover signal: the slot's most recent build
     /// was also a build that moved something.</summary>
     private static readonly int[] _recMovedAt = new int[MaxOwned];
+    /// <summary>The model the slot's record held at its last <see cref="_recMovedAt"/> stamp: the pose the
+    /// shadow bake last saw. The caster step is measured against THIS, not last frame's record, so a wheel
+    /// turning under the step each frame still re-bakes once it has turned past it. Pages are touched only
+    /// for slots that were ever stamped.</summary>
+    private static readonly Matrix4x4[] _recCastModel = new Matrix4x4[MaxOwned];
     /// <summary>The caster's world sphere, written on the same edge as <c>_dSph</c> but always GEOMETRIC:
     /// centred on the part's own vertex box (<c>_oB*</c>), never <see cref="NeverCull"/>. A re-bake predicate
     /// needs bounds that name the views they dirty, which "somewhere" cannot.</summary>
@@ -194,6 +199,19 @@ public sealed unsafe partial class AlloyRenderer
         => (uint)slot < (uint)MaxOwned
            && _recMovedAt[slot] == _gate[slot].RecFrame
            && (_gate[slot].RecFrame == _frameSeq - 1 || _gate[slot].RecFrame == _frameSeq);
+    /// <summary>One record build's caster verdict, stamped: a one-frame jump past the caster step
+    /// (<paramref name="casterMoved"/>), a new tenant (<paramref name="enrolled"/>), or a model that has
+    /// drifted past the step since the last stamp. The drift test runs only when the record consumed a move
+    /// (<paramref name="moverMoved"/>): below that the record itself holds the old matrix and accumulates.
+    /// Hot (per staged part per frame), allocation-free. True when it stamped.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static bool StampCasterMove(int i, in Matrix4x4 now, bool casterMoved, bool moverMoved, bool enrolled)
+    {
+        if (!casterMoved && !enrolled && !(moverMoved && Moved(in _recCastModel[i], in now, CasterStep))) return false;
+        _recMovedAt[i] = _frameSeq;
+        _recCastModel[i] = now;
+        return true;
+    }
     /// <summary>A dangly slot whose solve displaced it within <see cref="DanglyMoveHold"/> frames. A LEVEL:
     /// the stamp is re-read, never consumed.</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]

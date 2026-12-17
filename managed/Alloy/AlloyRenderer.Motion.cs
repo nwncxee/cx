@@ -139,6 +139,28 @@ public sealed unsafe partial class AlloyRenderer
         var (c3, m3) = MoveLevels(in at, in turned);
         check.Expect(!c3 && m3, "a 0,17 degree turn moves the velocity but does not re-bake the shadow");
 
+        {
+            // A mill wheel turning 0,003 rad a frame: every frame is under the caster step, the fourth is 0,012 past the bake.
+            int i = MaxOwned - 1, keepAt = _recMovedAt[i];
+            Matrix4x4 keepModel = _recCastModel[i];
+            _recMovedAt[i] = _frameSeq - 9;
+            check.Expect(StampCasterMove(i, in at, casterMoved: false, moverMoved: false, enrolled: true) && _recMovedAt[i] == _frameSeq,
+                         "a new tenant is stamped a caster move");
+            _recMovedAt[i] = _frameSeq - 9;
+            int stampedOn = 0;
+            for (int n = 1; n <= 4 && stampedOn == 0; n++)
+            {
+                Matrix4x4 now = Matrix4x4.CreateRotationZ(0.003f * n) * at;
+                if (StampCasterMove(i, in now, casterMoved: false, moverMoved: true, enrolled: false)) stampedOn = n;
+            }
+            check.Expect(stampedOn == 4 && _recMovedAt[i] == _frameSeq, "a slow turn re-bakes its shadow once it adds up to the caster step");
+            _recMovedAt[i] = _frameSeq - 9;
+            Matrix4x4 back = Matrix4x4.CreateRotationZ(0.015f) * at;
+            check.Expect(!StampCasterMove(i, in back, casterMoved: false, moverMoved: true, enrolled: false) && _recMovedAt[i] == _frameSeq - 9,
+                         "a sway that stays within the step of the baked pose does not re-bake");
+            _recMovedAt[i] = keepAt; _recCastModel[i] = keepModel;
+        }
+
         check.Expect(EnsureBoneSlots(1) && _boneStage.Length > 0 && _bonePrevStage.Length > 0, "the bone stage holds one slot");
         if (_boneStage.Length > 0 && _bonePrevStage.Length > 0)
         {

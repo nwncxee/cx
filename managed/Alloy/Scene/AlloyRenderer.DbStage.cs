@@ -398,7 +398,7 @@ public sealed unsafe partial class AlloyRenderer
             DbWriteSphere(i, in f);
             NoteCasterTouched(i);
             MarkRecordDirty(i, ref c);
-            if (casterMoved || _gate[i].RecEnroll != _gate[i].EnrollGen) _recMovedAt[i] = _frameSeq;
+            StampCasterMove(i, in f.Model, casterMoved, moverMoved, _gate[i].RecEnroll != _gate[i].EnrollGen);
             if (moverMoved) _mvMovedAt[i] = _frameSeq;
             System.Threading.Interlocked.Increment(ref moverMoved ? ref _dbRecModel : ref _dbRecOther);
         }
