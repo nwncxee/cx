@@ -15,15 +15,11 @@ static ORIG_LOGIN: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
 static ACCEPTED_CB: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
 static ABUSE_CONTACT: LazyGlobal<SpinMutex<Vec<u8>>> = LazyGlobal::new();
 
-pub(crate) const REQUIRED_SYMS: [SymId; 14] = [
+pub(crate) const REQUIRED_SYMS: [SymId; 10] = [
     SymId::HandleServerToPlayerMessage,
     SymId::HandleServerToPlayerLogin,
     SymId::SendPlayerToServerMessage,
     SymId::SendDeviceAdvertiseProperty,
-    SymId::OkCancelCtor,
-    SymId::OkCancelActivate,
-    SymId::GuiMan,
-    SymId::OperatorNew,
     SymId::HandleWMKeyDown,
     SymId::WinMessageHandler,
     SymId::ExoInput,
