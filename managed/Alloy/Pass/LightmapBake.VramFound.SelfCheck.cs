@@ -50,7 +50,7 @@ internal static unsafe partial class LightmapBake
                      $"found: under 80% during hold the scratch took {_vkb.Cols} columns, expected {wantCols}");
         Hold = false;
         bool inc = VkScratch();
-        check.Expect(inc && _vkb.Cols == HalfCols && ActiveCubes == VkCubesHalf && ScratchIdleFrames == 60,
+        check.Expect(inc && _vkb.Cols == HalfCols && ActiveCubes == VkCubesHalf && ScratchIdleFrames == 900,
                      $"found: non-hold incremental bake took {_vkb.Cols} columns / {ActiveCubes} cubes / idle {ScratchIdleFrames}");
     }
 

@@ -55,7 +55,8 @@ internal static partial class GpuGolden
             ? ShaderSource.Expand(System.Text.Encoding.UTF8.GetString(text), "cx_deferred_cs") : null;
         check.Expect(hak.WalkOverride != null, "E9: the hak fixture (main 65203c28's cx_deferred_cs) is embedded");
         if (hak.WalkOverride == null) return;
-        DwMatch(vk, check, log, "wall", hak, "E9 a hak's walk from main 65203c28");
+        // the hak's stage draws the wall as the build it came from did, so it keeps that build's recording
+        DwMatch(vk, check, log, "hakwall", hak, "E9 a hak's walk from main 65203c28");
         check.Expect(hak.WalkFromContent, "E9: the hak's own walk drew the frame, not the shipped stage it falls back to");
     }
 

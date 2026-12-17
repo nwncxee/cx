@@ -60,8 +60,8 @@ internal static partial class GpuGolden
     /// <summary>A value as the scratch planes hold it: RGBA16F, so both sides see the same quantised texel.</summary>
     private static float Half16(double v) => (float)(Half)(float)v;
 
-    /// <summary>The finish's rule over the planes: a covered texel as baked, an uncovered one the nearest covered
-    /// texel within two (nearest first, then in scan order), and no texel at all past that.</summary>
+    /// <summary>The finish's rule over the planes: a covered texel as baked, an uncovered one the mean of the covered
+    /// texels nearest it within two (every one at that distance), and no texel at all past that.</summary>
     private static LmTexel?[] LmWant(float[] pa, float[] pb, float[] pc)
     {
         var want = new LmTexel?[LmN * LmN];
@@ -69,31 +69,35 @@ internal static partial class GpuGolden
             for (int x = 0; x < LmN; x++)
             {
                 int src = (y * LmN + x) * 4;
+                var a = new Vector3(pa[src], pa[src + 1], pa[src + 2]);
+                var b = new Vector3(pb[src], pb[src + 1], pb[src + 2]);
+                var c = new Vector4(pc[src], pc[src + 1], pc[src + 2], pc[src + 3]);
                 if (pa[src + 3] <= 0f)
                 {
-                    int best = int.MaxValue;
-                    int pick = -1;
+                    int best = int.MaxValue, count = 0;
                     for (int dy = -2; dy <= 2; dy++)
                         for (int dx = -2; dx <= 2; dx++)
                         {
                             int qx = x + dx, qy = y + dy;
                             if ((dx == 0 && dy == 0) || qx < 0 || qx >= LmN || qy < 0 || qy >= LmN) continue;
-                            if (pa[(qy * LmN + qx) * 4 + 3] <= 0f || dx * dx + dy * dy >= best) continue;
-                            best = dx * dx + dy * dy;
-                            pick = (qy * LmN + qx) * 4;
+                            int q = (qy * LmN + qx) * 4, k = dx * dx + dy * dy;
+                            if (pa[q + 3] <= 0f || k > best) continue;
+                            if (k < best) { best = k; count = 0; a = Vector3.Zero; b = Vector3.Zero; c = Vector4.Zero; }
+                            a += new Vector3(pa[q], pa[q + 1], pa[q + 2]);
+                            b += new Vector3(pb[q], pb[q + 1], pb[q + 2]);
+                            c += new Vector4(pc[q], pc[q + 1], pc[q + 2], pc[q + 3]);
+                            count++;
                         }
-                    if (pick < 0) continue;
-                    src = pick;
+                    if (count == 0) continue;
+                    a /= count; b /= count; c /= count;
                 }
-                var b = new Vector3(pb[src], pb[src + 1], pb[src + 2]);
                 Vector3 dir = b.Length() > 1e-6f ? Vector3.Normalize(b) : new Vector3(0, 0, 1);
-                double lum = Math.Max(LumR * pa[src] + LumG * pa[src + 1] + LumB * pa[src + 2], 1e-6);
-                var share = new Vector4((float)Math.Clamp(pc[src] / lum, 0.0, 1.0),
-                                        (float)Math.Clamp(pc[src + 1] / lum, 0.0, 1.0),
-                                        (float)Math.Clamp(pc[src + 2] / lum, 0.0, 1.0),
-                                        (float)Math.Clamp(pc[src + 3] / lum, 0.0, 1.0));
-                want[y * LmN + x] = new LmTexel(Vector3.Max(new Vector3(pa[src], pa[src + 1], pa[src + 2]), Vector3.Zero),
-                                                dir * 0.5f + new Vector3(0.5f), share);
+                double lum = Math.Max(LumR * a.X + LumG * a.Y + LumB * a.Z, 1e-6);
+                var share = new Vector4((float)Math.Clamp(c.X / lum, 0.0, 1.0),
+                                        (float)Math.Clamp(c.Y / lum, 0.0, 1.0),
+                                        (float)Math.Clamp(c.Z / lum, 0.0, 1.0),
+                                        (float)Math.Clamp(c.W / lum, 0.0, 1.0));
+                want[y * LmN + x] = new LmTexel(Vector3.Max(a, Vector3.Zero), dir * 0.5f + new Vector3(0.5f), share);
             }
         return want;
     }

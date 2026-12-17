@@ -57,7 +57,7 @@ internal sealed unsafe partial class VkBackend
 
     /// <summary>One block of the staging pool, which every upload that fits one is copied into: sized so a single area
     /// load's blocks fit comfortably under <see cref="StagingBudget"/> and release back to VMA quickly when idle.</summary>
-    private const ulong UploadBlockBytes = 8ul << 20;
+    internal const ulong UploadBlockBytes = 8ul << 20;
     /// <summary>Staging held at once -- the pool's blocks and the allocations of uploads too large for one: past it the
     /// uploads so far go in a submit of their own and their staging is waited out and reused, so an area load (one long
     /// frame) stays inside it.</summary>

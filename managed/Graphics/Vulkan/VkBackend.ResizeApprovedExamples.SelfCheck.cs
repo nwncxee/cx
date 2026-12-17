@@ -71,9 +71,11 @@ internal sealed unsafe partial class VkBackend
             for (int f = 0; f < HeldFrames; f++) last = FsrReady(RestoredW / 2, RestoredH / 2, RestoredW, RestoredH);
         }
         finally { _log.Tap = tap; ForgetUpscalers(); }
-        int ready = Count(heard, "VkBackend: FSR 3.1 ready, ");
+        // the line names the half-float path between "ready" and the sizes on a device that takes it
+        int ready = Count(heard, "VkBackend: FSR 3.1 ready");
         check.Expect(ready == 1, $"E9: one restore made FSR ready {ready} times, not once");
-        check.Expect(heard.Exists(l => l.StartsWith($"VkBackend: FSR 3.1 ready, up to {RestoredW / 2}x{RestoredH / 2} into {RestoredW}x{RestoredH}", StringComparison.Ordinal)),
+        check.Expect(heard.Exists(l => l.StartsWith("VkBackend: FSR 3.1 ready", StringComparison.Ordinal)
+                                         && l.Contains($", up to {RestoredW / 2}x{RestoredH / 2} into {RestoredW}x{RestoredH}", StringComparison.Ordinal)),
             "E9: FSR was not made ready at the restored size");
         check.Expect(last == null && _fsr.Refused == null, $"E9: after the restore FSR is off ({last ?? _fsr.Refused})");
         check.Expect(settling == RestoreSteps.Length, $"settling: {RestoreSteps.Length - settling} of the restore's passing sizes drew with FSR");
