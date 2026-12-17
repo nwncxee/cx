@@ -7,7 +7,7 @@ use cx_core::ui::arbiter::{
 use cx_core::ui::modifiers::{KeyModsState, current_mods, settle};
 use cx_host::runtime::frame::FrameHost;
 use cx_host::runtime::hooks::HookManager;
-use cx_host::platform::sdl::{self, GUI_PRESS_MASK};
+use cx_host::platform::sdl;
 use cx_host::services::ui::ui_input::{self, UiInputRustService, UiManagedCallbacks};
 
 use crate::host::services::init_rust_service;
@@ -258,7 +258,12 @@ pub extern "C" fn cxrs_ui_nui_hovered() -> u8 {
 
 #[unsafe(no_mangle)]
 pub extern "C" fn cxrs_ui_engine_gui_wants_press() -> u8 {
-    u8::from(sdl::nui_hovered() || sdl::vanilla_gui_at(GUI_PRESS_MASK) != 0)
+    u8::from(sdl::engine_gui_wants_press())
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn cxrs_ui_vanilla_radial_open() -> u8 {
+    u8::from(sdl::vanilla_radial_open())
 }
 
 #[unsafe(no_mangle)]

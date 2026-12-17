@@ -103,6 +103,9 @@ public static unsafe partial class RustHost
     private static extern byte cxrs_ui_engine_gui_wants_press();
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    private static extern byte cxrs_ui_vanilla_radial_open();
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern nint cxrs_ui_exo_input();
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
@@ -243,6 +246,7 @@ public static unsafe partial class RustHost
     internal static bool UiNuiOver(nint ctx, nuint hoveredFn, int mx, int my) => cxrs_ui_nui_over(ctx, hoveredFn, mx, my) != 0;
     internal static bool UiNuiHovered() => cxrs_ui_nui_hovered() != 0;
     internal static bool UiEngineGuiWantsPress() => cxrs_ui_engine_gui_wants_press() != 0;
+    internal static bool UiVanillaRadialOpen() => cxrs_ui_vanilla_radial_open() != 0;
     internal static nint UiExoInput() => cxrs_ui_exo_input();
     internal static bool UiNuiEditFocused() => cxrs_ui_nui_edit_focused() != 0;
     internal static bool UiKeyboardModeActive() => cxrs_ui_keyboard_mode_active() != 0;
