@@ -131,23 +131,15 @@ public static partial class WindowRenderer
     /// <summary>Gap (px at chrome scale 1) between the hovered portrait and its player-name tip.</summary>
     private const float NameTipGap = 4f;
 
-    /// <summary>The player (account) name the pointer is asking for, and where its tip hangs: beside the hovered
-    /// portrait of a line a player sent, else under the hovered Tell tab pinned to a player. A tab is labelled with
-    /// the character name and a line shows it too, so this is where the player name can be read. Null when the
-    /// pointer rests on neither, or during a tab drag.</summary>
-    internal static (string Name, float Left, float Right, float Y)? NameTip(ChatWindow win, IReadOnlyList<PortraitHit> hits, bool showHeader)
+    /// <summary>The player (login) name the pointer is asking for, and where its tip hangs: beside the hovered
+    /// portrait of a line a player sent, which itself shows only the character name. Null when the pointer rests
+    /// on no such portrait, or during a tab drag. <c>chat.playertip</c> turns the tip off.</summary>
+    internal static (string Name, float Left, float Right, float Y)? NameTip(ChatWindow win, IReadOnlyList<PortraitHit> hits)
     {
         if (win.TabDragActive) return null;
         int hp = win.HoveredPortrait;
         if ((uint)hp < (uint)hits.Count && hits[hp].Speaker.Length > 0)
             return (hits[hp].Speaker, hits[hp].X, hits[hp].X + hits[hp].W, hits[hp].Y);
-        int ht = win.HoveredTab;
-        var tabs = win.Tabs;
-        if (showHeader && (uint)ht < (uint)tabs.Count && tabs[ht].PinnedName.Length > 0)
-        {
-            float tx = win.X + ht * win.TabWFor(tabs.Count);
-            return (tabs[ht].PinnedName, tx, tx, win.Y + win.WinTabBarH);
-        }
         return null;
     }
 
@@ -481,7 +473,7 @@ public static partial class WindowRenderer
         }
 
         // The player-name tip draws last, over the body and its portraits, like the channel list.
-        if (NameTip(win, hits, showHeader) is { } tip)
+        if (ChatKnobs.PlayerTip.V && NameTip(win, hits) is { } tip)
         {
             string text = NameTipPrefix + Native.EngineText(tip.Name);
             float gap = NameTipGap * chromeScale;

@@ -66,13 +66,7 @@ public sealed unsafe partial class ChatService
     [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
     private static void OnRustOpenTell(byte* namePtr, nuint nameLen, uint playerId)
     {
-        string name = RustHost.ReadLatin1Bytes(namePtr, nameLen);
-        if (name.Length > 0)
-        {
-            StartTellTo(name, playerId, nameIsPlayer: true);
-            return;
-        }
-        Open();
+        StartTellTo(nameLen == 0 ? "" : RustHost.ReadLatin1Bytes(namePtr, nameLen), playerId, nameIsPlayer: true);
     }
 
     /// <summary>Skip-original CGuiInGameChatPrompt::SetFocus(CExoString): the player-list "Tell Player"
@@ -240,15 +234,17 @@ public sealed unsafe partial class ChatService
             }
             else if (_layout?.Focused is ChatWindow win && !string.IsNullOrEmpty(text))
             {
-                var (switchTo, tellTarget, rest) = ChatCommands.Parse(text, out bool tellByPlayer);
+                var (switchTo, tellTarget, rest) = ChatCommands.Parse(text, out bool tellByPlayer, out bool tellByServer);
                 Channel sendCh = switchTo ?? win.SendChannel;
-                bool sent = !string.IsNullOrEmpty(rest);
+                // A typed tell target is looked up even with no message after it, as vanilla does: a name nobody
+                // bears gets the engine's feedback either way.
+                bool sent = !string.IsNullOrEmpty(rest) || (sendCh == Channel.Tell && tellTarget != null);
                 if (sent)
                 {
                     TellTarget.Target tellTo = default;
                     if (sendCh == Channel.Tell)
                     {
-                        tellTo = TellTarget.SendTarget(win.Active, tellTarget, tellByPlayer, _playerResolver);
+                        tellTo = TellTarget.SendTarget(win.Active, tellTarget, tellByPlayer, _playerResolver, tellByServer);
                         _log?.Info($"[chat] tell resolve: target=#{PlayerIdentity.LogTag(tellTarget)} pin=#{PlayerIdentity.LogTag(win.Active.PinnedName)} name=#{PlayerIdentity.LogTag(tellTo.Name)} byPlayer={tellTo.ByPlayer} pid={tellTo.Id}");
                     }
                     _log?.Info($"[chat] submit: ch={sendCh} fi={_layout!.FocusedIndex} tab={win.ActiveTab} pin=#{PlayerIdentity.LogTag(win.Active.PinnedName)} tell=#{PlayerIdentity.LogTag(tellTo.Name)}");

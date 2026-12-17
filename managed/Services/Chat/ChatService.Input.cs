@@ -284,6 +284,8 @@ public sealed unsafe partial class ChatService
                 if (name != null)
                 {
                     _layout!.FocusedIndex = winIndex;
+                    if (pid is uint live && _playerResolver?.CreatureOf(live) is uint creature)
+                        NotifyGuiEvent(GuiEventChatLogPortrait, 0, creature);
                     StartTellTo(name, pid, nameIsPlayer: true);
                 }
                 else _log?.Info($"[chat] portrait click: pid=0x{h.PlayerId:x} names no player (roster {_playerResolver?.OnlineNames().Count ?? -1})");

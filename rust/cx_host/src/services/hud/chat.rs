@@ -46,7 +46,7 @@ pub type IngestCb = unsafe extern "C" fn(
 /// Managed callback invoked by skip-original `SetFocusChatPrompt` and `ShowChatPrompt`.
 pub type OpenCb = unsafe extern "C" fn();
 
-/// Managed callback invoked by skip-original `PrepChatPromptForTell` with the player (account) name, when it is set.
+/// Managed callback invoked by skip-original `PrepChatPromptForTell` with the player (account) name; empty when unset.
 pub type OpenTellCb = unsafe extern "C" fn(name_ptr: *const u8, name_len: usize, player_id: u32);
 
 /// Managed callback invoked by skip-original `ChatPromptSetFocus`.
@@ -276,21 +276,24 @@ unsafe extern "C" fn on_open_show(_self_ptr: isize) {
 }
 
 unsafe extern "C" fn on_open_tell(_self_ptr: isize, player: isize) {
-    if player != 0 {
-        let plr = CNWCPlayer::new(player);
-        // The engine formats the PLAYER (account) name into its `/tp` prefill here, never the character name.
-        let buf = unsafe { plr.player_name() };
-        let len = unsafe { plr.player_name_len() } as usize;
-        if buf != 0 && len > 0 && len <= 128 {
-            let pid = unsafe { plr.player_id() };
-            if let Some(cb) = unsafe { read_trampoline::<OpenTellCb>(&OPEN_TELL_CB) } {
-                let ptr = core::ptr::with_exposed_provenance::<u8>(buf as usize);
-                unsafe { cb(ptr, len, pid) };
-                return;
-            }
-        }
+    // The engine does nothing for a null player, and for any other formats the PLAYER (account) name into its
+    // `/tp` prefill, never the character name; an unset name prefills an empty one.
+    if player == 0 {
+        return;
     }
-    if let Some(cb) = unsafe { read_trampoline::<OpenCb>(&OPEN_CB) } {
+    let plr = CNWCPlayer::new(player);
+    let buf = unsafe { plr.player_name() };
+    let len = unsafe { plr.player_name_len() } as usize;
+    let named = buf != 0 && len > 0 && len <= 128;
+    let pid = unsafe { plr.player_id() };
+    if let Some(cb) = unsafe { read_trampoline::<OpenTellCb>(&OPEN_TELL_CB) } {
+        let ptr = if named {
+            core::ptr::with_exposed_provenance::<u8>(buf as usize)
+        } else {
+            core::ptr::null()
+        };
+        unsafe { cb(ptr, if named { len } else { 0 }, pid) };
+    } else if let Some(cb) = unsafe { read_trampoline::<OpenCb>(&OPEN_CB) } {
         unsafe { cb() };
     }
 }

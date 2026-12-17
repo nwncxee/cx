@@ -61,6 +61,7 @@ global using unsafe SendChatShoutFn = delegate* unmanaged<nint, nint, void>;
 global using unsafe SendChatWhisperFn = delegate* unmanaged<nint, nint, void>;
 global using unsafe SendChatTellFn = delegate* unmanaged<nint, nint, nint, void>;
 global using unsafe SendChatTellIdFn = delegate* unmanaged<nint, uint, nint, void>;
+global using unsafe AddFeedbackMessageFn = delegate* unmanaged<nint, int, nint, nint, void>;
 global using unsafe SendChatPartyFn = delegate* unmanaged<nint, nint, void>;
 global using unsafe SendChatDMFn = delegate* unmanaged<nint, nint, void>;
 global using unsafe FuncInterpFn = delegate* unmanaged<byte*, byte*>;
@@ -5502,6 +5503,10 @@ public static unsafe class EngineFn
     private static bool _SendChatTellIdDone;
     /// <inheritdoc cref="SymbolMap.SendChatTellId"/>
     public static SendChatTellIdFn SendChatTellId => (SendChatTellIdFn)(_SendChatTellIdDone ? _SendChatTellId : Resolve(ref _SendChatTellId, ref _SendChatTellIdDone, SymbolMap.SendChatTellId));
+    private static IntPtr _AddFeedbackMessage;
+    private static bool _AddFeedbackMessageDone;
+    /// <inheritdoc cref="SymbolMap.AddFeedbackMessage"/>
+    public static AddFeedbackMessageFn AddFeedbackMessage => (AddFeedbackMessageFn)(_AddFeedbackMessageDone ? _AddFeedbackMessage : Resolve(ref _AddFeedbackMessage, ref _AddFeedbackMessageDone, SymbolMap.AddFeedbackMessage));
     private static IntPtr _SendChatParty;
     private static bool _SendChatPartyDone;
     /// <inheritdoc cref="SymbolMap.SendChatParty"/>
@@ -8250,6 +8255,12 @@ public static unsafe class EngineHooks
     /// <summary>Chains onto <see cref="SymbolMap.SendChatTellId"/>; returns the slot holding the next layer, or null.</summary>
     public static SendChatTellIdFn* ChainSendChatTellId(this HookService h, SendChatTellIdFn handler, int priority) =>
         (SendChatTellIdFn*)h.Chain(SymbolMap.SendChatTellId, (IntPtr)handler, priority);
+    /// <summary>Hooks <see cref="SymbolMap.AddFeedbackMessage"/>; returns the original, or null.</summary>
+    public static AddFeedbackMessageFn InstallAddFeedbackMessage(this HookService h, AddFeedbackMessageFn handler) =>
+        (AddFeedbackMessageFn)h.Install(SymbolMap.AddFeedbackMessage, (IntPtr)handler);
+    /// <summary>Chains onto <see cref="SymbolMap.AddFeedbackMessage"/>; returns the slot holding the next layer, or null.</summary>
+    public static AddFeedbackMessageFn* ChainAddFeedbackMessage(this HookService h, AddFeedbackMessageFn handler, int priority) =>
+        (AddFeedbackMessageFn*)h.Chain(SymbolMap.AddFeedbackMessage, (IntPtr)handler, priority);
     /// <summary>Hooks <see cref="SymbolMap.SendChatParty"/>; returns the original, or null.</summary>
     public static SendChatPartyFn InstallSendChatParty(this HookService h, SendChatPartyFn handler) =>
         (SendChatPartyFn)h.Install(SymbolMap.SendChatParty, (IntPtr)handler);

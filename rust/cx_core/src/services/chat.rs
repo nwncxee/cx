@@ -1206,6 +1206,9 @@ pub struct ParsedCommand {
     /// `CGuiInGameChatPrompt::ParseChatString` resolves through `GetPlayerByPlayerName` where `/t` and
     /// `/tell` go through `GetPlayerByCreatureName`. Set with or without a target.
     pub target_by_player: u8,
+    /// The target is looked up by the server, not on the client roster: the token was `/o`, which
+    /// `ParseChatString` always sends in the by-name form.
+    pub target_by_server: u8,
     pub target_start: u32,
     pub target_len: u32,
     pub rest_start: u32,
@@ -1288,6 +1291,7 @@ pub fn parse_chat_command_u16(text: &[u16]) -> ParsedCommand {
         channel: CH_TAG_NONE,
         has_target: 0,
         target_by_player: 0,
+        target_by_server: 0,
         target_start: 0,
         target_len: 0,
         rest_start: 0,
@@ -1324,8 +1328,11 @@ pub fn parse_chat_command_u16(text: &[u16]) -> ParsedCommand {
         return passthrough;
     };
 
+    let tell = ch == CH_TAG_TELL;
     let rest_start = match sp {
         None => text.len(),
+        // A tell's target starts right after the one space, as vanilla reads it; other channels trim.
+        Some(pos) if tell => pos + 1,
         Some(pos) => trim_start_u16(text, pos + 1),
     };
     let rest_len = text.len() - rest_start;
@@ -1333,66 +1340,64 @@ pub fn parse_chat_command_u16(text: &[u16]) -> ParsedCommand {
     if ch == CH_TAG_DM && rest_len == 0 {
         return passthrough;
     }
-    if is_o && rest_len > 0 && text[rest_start] != b'"' as u16 {
-        return match find_cmd_ws(text, rest_start) {
-            None => ParsedCommand {
-                channel: ch,
-                has_target: 1,
-                target_by_player: by_player,
-                target_start: rest_start as u32,
-                target_len: rest_len as u32,
-                rest_start: text.len() as u32,
-                rest_len: 0,
-            },
-            Some(end) => {
-                let msg_start = trim_start_u16(text, end + 1);
-                ParsedCommand {
-                    channel: ch,
-                    has_target: 1,
-                    target_by_player: by_player,
-                    target_start: rest_start as u32,
-                    target_len: (end - rest_start) as u32,
-                    rest_start: msg_start as u32,
-                    rest_len: (text.len() - msg_start) as u32,
-                }
-            }
-        };
-    }
-    if ch == CH_TAG_TELL && rest_len > 1 && text[rest_start] == b'"' as u16 {
-        let mut close = None;
-        for (off, &c) in text[rest_start + 1..].iter().enumerate() {
-            if c == b'"' as u16 {
-                close = Some(rest_start + 1 + off);
-                break;
-            }
-        }
-        if let Some(cpos) = close
-            && cpos > rest_start + 1
-        {
-            let msg_start = if cpos + 1 < text.len() {
-                trim_start_u16(text, cpos + 1)
-            } else {
-                text.len()
-            };
-            return ParsedCommand {
-                channel: ch,
-                has_target: 1,
-                target_by_player: by_player,
-                target_start: (rest_start + 1) as u32,
-                target_len: (cpos - rest_start - 1) as u32,
-                rest_start: msg_start as u32,
-                rest_len: (text.len() - msg_start) as u32,
-            };
-        }
+    if tell && sp.is_some() {
+        return parse_tell_target(text, rest_start, by_player, u8::from(is_o));
     }
     ParsedCommand {
         channel: ch,
         has_target: 0,
         target_by_player: by_player,
+        target_by_server: 0,
         target_start: 0,
         target_len: 0,
         rest_start: rest_start as u32,
         rest_len: rest_len as u32,
+    }
+}
+
+/// Split what follows a tell command's one space into target and message, as
+/// `CGuiInGameChatPrompt::ParseChatString` does. A target opening with `"` runs to the next `"`, and the
+/// message starts after it, past one space when one follows; any other target runs to the first space, and
+/// the message starts after that space. Nothing is trimmed. With no closing quote or space, `/t` and `/tp`
+/// send nothing (no target, no message), while `/o` sends the whole remainder to an empty name.
+#[cfg_attr(verus_keep_ghost, verifier::external)]
+fn parse_tell_target(text: &[u16], rest: usize, by_player: u8, by_server: u8) -> ParsedCommand {
+    let len = text.len();
+    let quoted = rest < len && text[rest] == b'"' as u16;
+    let name_start = if quoted { rest + 1 } else { rest };
+    let delim = if quoted { b'"' as u16 } else { b' ' as u16 };
+    let end = text[name_start..]
+        .iter()
+        .position(|&c| c == delim)
+        .map(|off| name_start + off);
+    let Some(end) = end else {
+        let (has_target, msg) = if by_server != 0 { (1, rest) } else { (0, len) };
+        return ParsedCommand {
+            channel: CH_TAG_TELL,
+            has_target,
+            target_by_player: by_player,
+            target_by_server: by_server,
+            target_start: rest as u32,
+            target_len: 0,
+            rest_start: msg as u32,
+            rest_len: (len - msg) as u32,
+        };
+    };
+    let skip = if quoted && end + 1 < len && text[end + 1] == b' ' as u16 {
+        2
+    } else {
+        1
+    };
+    let msg = if end + skip < len { end + skip } else { len };
+    ParsedCommand {
+        channel: CH_TAG_TELL,
+        has_target: 1,
+        target_by_player: by_player,
+        target_by_server: by_server,
+        target_start: name_start as u32,
+        target_len: (end - name_start) as u32,
+        rest_start: msg as u32,
+        rest_len: (len - msg) as u32,
     }
 }
 
@@ -2766,6 +2771,31 @@ mod tests {
             ("hi", 0),
         ] {
             assert_eq!(parse_chat_command_u16(&u16s(line)).target_by_player, by_player, "{line}");
+        }
+        // Vanilla's tell grammar, each case read off ParseChatString: (line, has target, target, message, by server).
+        for (line, has_target, target, msg, by_server) in [
+            ("/t Bob hi there", 1, "Bob", "hi there", 0),
+            ("/t \"Jane Bond\" hi", 1, "Jane Bond", "hi", 0),
+            ("/t \"Bob\"hi", 1, "Bob", "hi", 0),
+            ("/t \"Bob\"  hi", 1, "Bob", " hi", 0),
+            ("/t \"Bob\"", 1, "Bob", "", 0),
+            ("/t \"\" hi", 1, "", "hi", 0),
+            ("/t  Bob hi", 1, "", "Bob hi", 0),
+            ("/t hi", 0, "", "", 0),
+            ("/tp \"Bob hi", 0, "", "", 0),
+            ("/t ", 0, "", "", 0),
+            ("/t", 0, "", "", 0),
+            ("/o Bob hi there", 1, "Bob", "hi there", 1),
+            ("/o \"A B\" hey", 1, "A B", "hey", 1),
+            ("/o Bob", 1, "", "Bob", 1),
+        ] {
+            let s = u16s(line);
+            let p = parse_chat_command_u16(&s);
+            assert_eq!(p.channel, CH_TAG_TELL, "{line}");
+            assert_eq!(p.has_target, has_target, "{line}");
+            assert_eq!(p.target_by_server, by_server, "{line}");
+            assert_eq!(from_u16(&s[p.target_start as usize..(p.target_start + p.target_len) as usize]), target, "{line}");
+            assert_eq!(from_u16(&s[p.rest_start as usize..(p.rest_start + p.rest_len) as usize]), msg, "{line}");
         }
         assert_eq!(parse_chat_command_u16(&u16s("/dm")).channel, CH_TAG_NONE);
         assert_eq!(parse_chat_command_u16(&u16s("/dm secret")).channel, CH_TAG_DM);

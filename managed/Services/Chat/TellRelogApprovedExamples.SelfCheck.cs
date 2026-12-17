@@ -4,7 +4,8 @@ using CX.Services.Chat.Core;
 
 namespace CX.Services.Chat;
 
-/// <summary>A tell tab follows its player through a relog instead of a second tab opening (examples E1 to E7).
+/// <summary>A tell tab follows its player through a relog instead of a second tab opening, and goes when the
+/// player moves to another server (examples E1 to E8).
 /// A relog gives the player a new connection id and may hand the old one to somebody else; the tab is pinned by
 /// player name, which the relog keeps. Drives the service's own incoming-tell routing over a fake roster.
 /// Oracle: the tab count, pin, id and label written by hand per example.</summary>
@@ -37,12 +38,13 @@ internal static class TellRelogApprovedExamples
 
             // Given Alice online under connection 42
             // When she sends the player a tell
-            // Then one tab opens, pinned to her player name and labelled with her character
+            // Then one tab opens, pinned to her player name and labelled with it
+            layout.EnterWorld("10.0.0.1:5121");
             roster.Add(42u, player: "alice_acct", character: "Alice");
             ChatLine first = Arrive(42u, "hello");
             Tab alice = Of("alice_acct");
-            check.Expect(TellTabs() == 1 && alice.PlayerId == 42u && alice.Label == "T:Alice",
-                "E1 a tell opens one tab, pinned to the sender's player name");
+            check.Expect(TellTabs() == 1 && alice.PlayerId == 42u && alice.Label == "T:alice_acct",
+                "E1 a tell opens one tab, pinned to and labelled with the sender's player name");
 
             // Given Alice relogged and came back under connection 57
             // When she sends another tell
@@ -72,12 +74,12 @@ internal static class TellRelogApprovedExamples
 
             // Given Alice relogs onto another character, Alicia, under connection 60
             // When she sends a tell
-            // Then it is still her one tab, now labelled with the character she is playing
+            // Then it is still her one tab, under the same player name
             roster.Remove(57u);
             roster.Add(60u, player: "alice_acct", character: "Alicia");
             Arrive(60u, "new face");
-            check.Expect(TellTabs() == 2 && alice.PlayerId == 60u && alice.Label == "T:Alicia",
-                "E5 the tab follows the player onto another character and takes its name");
+            check.Expect(TellTabs() == 2 && alice.PlayerId == 60u && alice.Label == "T:alice_acct",
+                "E5 the tab follows the player onto another character and keeps her player name");
 
             // Given the player themselves relogs, which forgets every tab's connection id
             // When Alice, now under connection 12, sends a tell
@@ -87,6 +89,7 @@ internal static class TellRelogApprovedExamples
             roster.Remove(42u);
             roster.Add(12u, player: "alice_acct", character: "Alicia");
             check.Expect(alice.PlayerId == null, "E6 the player's own relog forgets the tab's connection id");
+            check.Expect(!layout.EnterWorld("10.0.0.1:5121") && TellTabs() == 2, "E6 coming back to the same server keeps the tell tabs");
             Arrive(12u, "you're back");
             check.Expect(TellTabs() == 2 && alice.PlayerId == 12u, "E6 after the player's own relog her tell finds her tab again");
 
@@ -98,6 +101,13 @@ internal static class TellRelogApprovedExamples
             Arrive(13u, "it's me");
             check.Expect(Pinned("scrambled_9") == 1 && Pinned("alice_acct") == 1 && TellTarget.SendTarget(alice, null, false, roster).Id == null,
                 "E7 a player who returns under another player name is a new tab, and the old one sends to nobody");
+
+            // Given the player leaves for another server
+            // When they enter its module
+            // Then the tell tabs of the server they left are gone, and the window keeps its own tab
+            ChatService.ResetLayoutForSession(layout);
+            check.Expect(layout.WorldPending && layout.EnterWorld("10.0.0.2:5121"), "E8 a module on another server is noticed");
+            check.Expect(TellTabs() == 0 && win.Tabs.Count == 1 && win.Tabs[0].Label == "All", "E8 another server takes the last one's tell tabs with it");
         }
         finally { ChatService.UsePlayerResolver(wasRoster); ChatService.UseLayout(wasLayout); }
         log.Info(check.Ok ? "TellRelogApprovedExamples.SelfCheck: passed" : "TellRelogApprovedExamples.SelfCheck: FAILED");

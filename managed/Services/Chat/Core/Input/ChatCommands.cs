@@ -12,17 +12,24 @@ public static class ChatCommands
     /// <summary>Map a leading <c>/token</c> to a send channel, an optional quoted tell target, and the
     /// remaining message. <c>/t "Alice" hi</c> → <c>(Tell, "Alice", "hi")</c>;
     /// <c>/s hi</c> → <c>(Shout, null, "hi")</c>; plain text → <c>(null, null, original)</c>.</summary>
-    // ponytail: /t takes a quoted target only (the portrait-click prefill); /o's unquoted first word is vanilla's own grammar
-    public static (Channel? channel, string? tellTarget, string rest) Parse(string text) => Parse(text, out _);
+    public static (Channel? channel, string? tellTarget, string rest) Parse(string text) => Parse(text, out _, out _);
 
     /// <summary>As <see cref="Parse(string)"/>, and whether the command names its target by PLAYER name
     /// (<c>/tp</c>, <c>/tellplayer</c>) where <c>/t</c>, <c>/tell</c> and <c>/o</c> name a character.</summary>
     public static (Channel? channel, string? tellTarget, string rest) Parse(string text, out bool tellByPlayer)
+        => Parse(text, out tellByPlayer, out _);
+
+    /// <summary>As <see cref="Parse(string, out bool)"/>, and whether the target is left for the server to look up
+    /// (<c>/o</c>). A tell's target and message split as vanilla's <c>ParseChatString</c> splits them: a quoted
+    /// target or a first word, nothing trimmed; <paramref name="text"/> with a tell command and no target sends
+    /// nothing, so its rest is empty. The target is non-null whenever one was typed, the empty one too.</summary>
+    public static (Channel? channel, string? tellTarget, string rest) Parse(string text, out bool tellByPlayer, out bool tellByServer)
     {
-        tellByPlayer = false;
+        tellByPlayer = tellByServer = false;
         if (string.IsNullOrEmpty(text)) return (null, null, text);
         RustParsedCommand r = RustHost.ChatParseCommand(text);
         tellByPlayer = r.TargetByPlayer != 0;
+        tellByServer = r.TargetByServer != 0;
         Channel? ch = r.Channel switch
         {
             0 => Channel.Talk,
@@ -67,7 +74,9 @@ public static class ChatCommands
         check.Expect(Parse("/dm ") == ((Channel?)null, null, "/dm "), "dm with no message passes through too");
         check.Expect(Parse("/o Bob hi there") == (Channel.Tell, "Bob", "hi there"), "/o names its target unquoted, as vanilla does");
         check.Expect(Parse("/o \"A B\" hey") == (Channel.Tell, "A B", "hey"), "/o takes a quoted target too");
-        check.Expect(Parse("/o Bob") == (Channel.Tell, "Bob", ""), "/o target, no message");
+        check.Expect(Parse("/o Bob") == (Channel.Tell, "", "Bob"), "/o with no space after its word sends the word to an empty name, as vanilla does");
+        check.Expect(Parse("/o Bob hi", out _, out bool byServer) == (Channel.Tell, "Bob", "hi") && byServer, "/o leaves its target to the server");
+        check.Expect(Parse("/t Bob hi", out _, out byServer) == (Channel.Tell, "Bob", "hi") && !byServer, "/t looks its target up on the client");
         check.Expect(Parse("hello") == (null, null, "hello"), "plain text untouched");
         check.Expect(Parse("/unknown x") == (null, null, "/unknown x"), "unknown slash sent verbatim");
         check.Expect(Parse("") == (null, null, ""), "empty");
@@ -76,8 +85,12 @@ public static class ChatCommands
         check.Expect(Parse("/t \"Alice\" hi") == (Channel.Tell, "Alice", "hi"), "tell with quoted target");
         check.Expect(Parse("/tp \"Bob\"") == (Channel.Tell, "Bob", ""), "tell target, no message");
         check.Expect(Parse("/tell \"A B\" hey") == (Channel.Tell, "A B", "hey"), "tell target with space");
-        check.Expect(Parse("/t hi") == (Channel.Tell, null, "hi"), "tell without quotes = no target");
-        check.Expect(Parse("/t \"\" hi") == (Channel.Tell, null, "\"\" hi"), "empty quotes = no target (close at 1, not >1)");
+        check.Expect(Parse("/t Bob hi there") == (Channel.Tell, "Bob", "hi there"), "an unquoted target is the first word, as vanilla reads it");
+        check.Expect(Parse("/t hi") == (Channel.Tell, null, ""), "a lone word after /t is a target with no message: nothing to send");
+        check.Expect(Parse("/t \"Bob hi") == (Channel.Tell, null, ""), "an unclosed quote sends nothing");
+        check.Expect(Parse("/t \"\" hi") == (Channel.Tell, "", "hi"), "empty quotes are an empty target, looked up like any other");
+        check.Expect(Parse("/t \"Bob\"hi") == (Channel.Tell, "Bob", "hi"), "the message starts right after the closing quote");
+        check.Expect(Parse("/t \"Bob\"  hi") == (Channel.Tell, "Bob", " hi"), "only one space after the closing quote is skipped");
         check.Expect(Parse("/tp \"Bob\" hi", out bool byPlayer) == (Channel.Tell, "Bob", "hi") && byPlayer, "/tp names a player");
         check.Expect(Parse("/TELLPLAYER \"Bob\" hi", out byPlayer) == (Channel.Tell, "Bob", "hi") && byPlayer, "/tellplayer names a player");
         check.Expect(Parse("/t \"Bob\" hi", out byPlayer) == (Channel.Tell, "Bob", "hi") && !byPlayer, "/t names a character");

@@ -9,17 +9,20 @@ namespace CX.Services.Chat.Core;
 public static class TellTarget
 {
     /// <summary>Who a submitted Tell goes to. <see cref="Id"/> is the live roster entry, null when nobody answers
-    /// to <see cref="Name"/>; <see cref="ByPlayer"/> says the name is a player name, which only ever sends by id.</summary>
-    public readonly record struct Target(uint? Id, string? Name, bool ByPlayer);
+    /// to <see cref="Name"/>; <see cref="ByPlayer"/> says the name is a player name; <see cref="ByServer"/> says
+    /// the name goes to the server to look up (vanilla's <c>/o</c>), so it has no id here.</summary>
+    public readonly record struct Target(uint? Id, string? Name, bool ByPlayer, bool ByServer = false);
 
     /// <summary>Resolve a submitted Tell the way <c>CGuiInGameChatPrompt::ParseChatString</c> does: a typed target
     /// (<paramref name="typedName"/>) beats the tab pin, <c>/tp</c> (<paramref name="typedByPlayer"/>) looks it up
-    /// among player names and <c>/t</c> among character names. A pin is a player name, so it resolves as
-    /// <c>/tp</c> would: never by a character who happens to bear the same name.</summary>
-    public static Target SendTarget(Tab tab, string? typedName, bool typedByPlayer, IPlayerResolver? roster)
+    /// among player names only and <c>/t</c> among character names only; <c>/o</c>
+    /// (<paramref name="typedByServer"/>) is not looked up here at all. A typed name is a target even when empty.
+    /// A pin is a player name, so it resolves as <c>/tp</c> would: never by a character who bears the same name.</summary>
+    public static Target SendTarget(Tab tab, string? typedName, bool typedByPlayer, IPlayerResolver? roster, bool typedByServer = false)
     {
-        return RustHost.ChatTellTargetKind(!string.IsNullOrEmpty(typedName), tab.PinnedName.Length > 0) switch
+        return RustHost.ChatTellTargetKind(typedName != null, tab.PinnedName.Length > 0) switch
         {
+            1 when typedByServer => new(null, typedName, false, true),
             1 => new(typedByPlayer ? roster?.ResolvePlayer(typedName!) : roster?.Resolve(typedName!), typedName, typedByPlayer),
             2 => new(roster?.ResolvePlayer(tab.PinnedName), tab.PinnedName, true),
             _ => default,
@@ -113,7 +116,9 @@ public static class TellTarget
         check.Expect(Id(SendTarget(pinned, "x2", true, roster)) == 8u, "/tp reaches the second of two same-named characters");
         check.Expect(Id(SendTarget(pinned, "Unknown", false, roster)) == 7u, "/t reaches the first bearer of a shared character name, as vanilla does");
         check.Expect(Id(SendTarget(pinned, "Unknown", true, roster)) == null, "/tp does not take a character name");
-        check.Expect(Id(SendTarget(pinned, "x1", false, roster)) == 7u, "/t falls back to a player name no character bears");
+        check.Expect(Id(SendTarget(pinned, "x1", false, roster)) == null, "/t does not take a player name, as vanilla's does not");
+        check.Expect(SendTarget(pinned, "", false, roster) == new Target(null, "", false), "an empty typed name is still a typed target, and beats the pin");
+        check.Expect(SendTarget(pinned, "Bob", false, roster, typedByServer: true) == new Target(null, "Bob", false, true), "/o is left to the server, on the roster or not");
         check.Expect(Id(SendTarget(pinned, "Eve", false, roster)) == null, "typed offline has no id even with a valid pin");
 
         // Unpinned: no target without a typed one.
@@ -132,6 +137,7 @@ public static class TellTarget
         // The prompt with routing off: vanilla's /tp for a player, /t for a name no player answers to.
         check.Expect(Prefill("x2", "Unknown") == "/tp \"x2\" ", "a known player prefills /tp with the player name");
         check.Expect(Prefill(null, "Guard") == "/t \"Guard\" ", "a name with no player prefills /t");
+        check.Expect(Prefill("", "") == "/tp \"\" ", "a roster entry with no player name prefills vanilla's empty /tp");
 
         // A portrait click: the line's sender is a player name, so the second "Unknown" is told, not the first.
         check.Expect(OfLine("x2", 8u, roster) == ("x2", 8u), "a line's portrait tells its own sender among same-named characters");
@@ -175,6 +181,11 @@ public static class TellTarget
         public uint? LocalIngestId() => Local;
         public IReadOnlyList<string> OnlineNames() => _entries.ConvertAll(e => e.Character);
         public void Add(uint id, string player, string character, uint creature = 0) => _entries.Add((id, player, character, creature));
+        public uint? CreatureOf(uint playerId)
+        {
+            foreach (var e in _entries) if (e.Id == playerId && e.Creature != 0) return e.Creature;
+            return null;
+        }
         public uint? PlayerOfCreature(uint creatureId)
         {
             foreach (var e in _entries) if (creatureId != 0 && e.Creature == creatureId) return e.Id;
@@ -189,7 +200,7 @@ public static class TellTarget
         public uint? Resolve(string name)
         {
             foreach (var e in _entries) if (e.Character == name) return e.Id;
-            return ResolvePlayer(name);
+            return null;
         }
         public string? NameOf(uint playerId)
         {

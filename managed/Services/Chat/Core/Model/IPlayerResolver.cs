@@ -6,8 +6,8 @@ namespace CX.Services.Chat.Core;
 /// name, which <c>/t</c> takes and which several players can share.</summary>
 public interface IPlayerResolver
 {
-    /// <summary>A name somebody typed or clicked → live PlayerId: the first roster entry with that CHARACTER
-    /// name, as vanilla's <c>/t</c> finds it, else the one with that player name. Null when nobody bears it.</summary>
+    /// <summary>A CHARACTER name somebody typed or clicked → live PlayerId: the first roster entry with that
+    /// character name, as vanilla's <c>/t</c> finds it; never a player name. Null when nobody bears it.</summary>
     uint? Resolve(string name);
 
     /// <summary>PLAYER (account) name → live PlayerId, as vanilla's <c>/tp</c> finds it; never a character name.
@@ -25,6 +25,9 @@ public interface IPlayerResolver
     /// <summary>Creature object id → live PlayerId of the player playing that creature, or null when no player
     /// does. Exact where a name is not: several players can share one character name.</summary>
     uint? PlayerOfCreature(uint creatureId) => null;
+
+    /// <summary>PlayerId → the creature object id that player plays, or null when the id is stale / unknown.</summary>
+    uint? CreatureOf(uint playerId) => null;
 
     /// <summary>The local player's ingest-space playerId, or null off-module / pre-load. Used to
     /// distinguish outbound Tell echoes (which carry your own id) from genuine incoming Tells.</summary>

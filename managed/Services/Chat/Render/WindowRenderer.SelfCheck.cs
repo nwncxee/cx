@@ -391,35 +391,38 @@ public static partial class WindowRenderer
             }
         }
 
-        // Player-name tip. Jane Bond is played by the account Gamer123; a guard's line carries a portrait and no
+        // Player-name tip. Jane Bond is played by the login Gamer123; a guard's line carries a portrait and no
         // player. Oracle: the names written here, and a frame that only grows by the tip's box.
         {
-            var tipWin = new ChatWindow(0, 0, 400, 300, new[] { new Tab("All", 0xffffffff), new Tab("T:Jane Bond", 0x002) { PinnedName = "Gamer123" } });
+            var tipWin = new ChatWindow(0, 0, 400, 300, new[] { new Tab("All", 0xffffffff) });
             var tipStore = new ChatStore();
             var one = new[] { new ColorRun("hi", 1, 1, 1) };
             tipStore.Append(new ChatLine(1u, "Gamer123", 5u, "po_x", one, System.DateTime.UtcNow, "hi"));
             tipStore.Append(new ChatLine(1u, "", 0, "po_y", one, System.DateTime.UtcNow, "hi"));
             RenderFrame Frame() => Build(tipWin, settings, tipStore, atlas, showFooter: false, editText: "", caret: 0, showGrip: false);
-            RenderFrame bare = Frame();
-            PortraitHit[] ph = tipWin.PortraitHits;
-            int jane = System.Array.FindIndex(ph, h => h.Speaker == "Gamer123"), guard = System.Array.FindIndex(ph, h => h.Speaker.Length == 0);
-            check.Expect(ph.Length == 2 && jane >= 0 && guard >= 0, "both portrait lines are clickable, one with a player and one without");
-            check.Expect(NameTip(tipWin, ph, showHeader: true) == null, "no tip while the pointer rests on nothing");
-            if (jane >= 0 && guard >= 0)
+            bool savedTip = ChatKnobs.PlayerTip.V;
+            ChatKnobs.PlayerTip.V = true;
+            try
             {
-                tipWin.HoveredPortrait = jane;
-                check.Expect(NameTip(tipWin, ph, showHeader: true)?.Name == "Gamer123", "a hovered portrait names the player who sent the line, not the character");
-                check.Expect(Frame().Count > bare.Count, "the hovered portrait's tip is drawn into the frame");
-                tipWin.HoveredPortrait = guard;
-                check.Expect(NameTip(tipWin, ph, showHeader: true) == null, "a line no player sent has no tip");
-                check.Expect(Frame().Count == bare.Count, "and draws nothing more than the bare frame");
-                tipWin.HoveredPortrait = -1;
+                RenderFrame bare = Frame();
+                PortraitHit[] ph = tipWin.PortraitHits;
+                int jane = System.Array.FindIndex(ph, h => h.Speaker == "Gamer123"), guard = System.Array.FindIndex(ph, h => h.Speaker.Length == 0);
+                check.Expect(ph.Length == 2 && jane >= 0 && guard >= 0, "both portrait lines are clickable, one with a player and one without");
+                check.Expect(NameTip(tipWin, ph) == null, "no tip while the pointer rests on nothing");
+                if (jane >= 0 && guard >= 0)
+                {
+                    tipWin.HoveredPortrait = jane;
+                    check.Expect(NameTip(tipWin, ph)?.Name == "Gamer123", "a hovered portrait names the player who sent the line, not the character");
+                    check.Expect(Frame().Count > bare.Count, "the hovered portrait's tip is drawn into the frame");
+                    ChatKnobs.PlayerTip.V = false;
+                    check.Expect(Frame().Count == bare.Count, "chat.playertip off draws no tip");
+                    ChatKnobs.PlayerTip.V = true;
+                    tipWin.HoveredPortrait = guard;
+                    check.Expect(NameTip(tipWin, ph) == null, "a line no player sent has no tip");
+                    check.Expect(Frame().Count == bare.Count, "and draws nothing more than the bare frame");
+                }
             }
-            tipWin.HoveredTab = 1;
-            check.Expect(NameTip(tipWin, ph, showHeader: true)?.Name == "Gamer123", "a hovered Tell tab names the player it is pinned to, not its character label");
-            check.Expect(NameTip(tipWin, ph, showHeader: false) == null, "a hidden tab bar has no tab tip");
-            tipWin.HoveredTab = 0;
-            check.Expect(NameTip(tipWin, ph, showHeader: true) == null, "a tab pinned to nobody has no tip");
+            finally { ChatKnobs.PlayerTip.V = savedTip; }
         }
 
         log.Info(check.Ok ? "WindowRenderer.SelfCheck: passed" : "WindowRenderer.SelfCheck: FAILED");

@@ -3547,6 +3547,7 @@ pub enum SymId {
     SendChatWhisper,
     SendChatTell,
     SendChatTellId,
+    AddFeedbackMessage,
     SendChatParty,
     SendChatDM,
     FuncInterp,
@@ -4281,7 +4282,7 @@ pub enum SymId {
     FeedbackHitCheck,
 }
 
-pub const SYM_META: [SymMeta; 798] = [
+pub const SYM_META: [SymMeta; 799] = [
     SymMeta { const_name: "HandleWMKeyDown", linux_name: "_Z22HandleWMKeyDownMessagejj", win: WinSpec::Nm("?HandleWMKeyDownMessage@@YAHII@Z"), linux_anchored: false, unique_key: true },
     SymMeta { const_name: "WinMessageHandler", linux_name: "_Z17WinMessageHandlerP9SDL_Event", win: WinSpec::Nm("?WinMessageHandler@@YAHPEATSDL_Event@@@Z"), linux_anchored: false, unique_key: true },
     SymMeta { const_name: "SwapBuffers", linux_name: "_ZN8GLRender11SwapBuffersEP10SDL_Window", win: WinSpec::Nm("?SwapBuffers@GLRender@@CAXPEAUSDL_Window@@@Z"), linux_anchored: false, unique_key: true },
@@ -4348,6 +4349,7 @@ pub const SYM_META: [SymMeta; 798] = [
     SymMeta { const_name: "SendChatWhisper", linux_name: "_ZN11CNWCMessage30SendPlayerToServerChat_WhisperE10CExoString", win: WinSpec::At, linux_anchored: false, unique_key: true },
     SymMeta { const_name: "SendChatTell", linux_name: "_ZN11CNWCMessage31SendPlayerToServerChat_TellNameERK10CExoStringS2_", win: WinSpec::At, linux_anchored: false, unique_key: true },
     SymMeta { const_name: "SendChatTellId", linux_name: "_ZN11CNWCMessage27SendPlayerToServerChat_TellEj10CExoString", win: WinSpec::At, linux_anchored: false, unique_key: true },
+    SymMeta { const_name: "AddFeedbackMessage", linux_name: "_ZN13CClientExoApp18AddFeedbackMessageEtP16CNWCCMessageData10CExoString", win: WinSpec::At, linux_anchored: false, unique_key: true },
     SymMeta { const_name: "SendChatParty", linux_name: "_ZN11CNWCMessage28SendPlayerToServerChat_PartyE10CExoString", win: WinSpec::At, linux_anchored: false, unique_key: true },
     SymMeta { const_name: "SendChatDM", linux_name: "_ZN11CNWCMessage36SendPlayerToServerChat_DungeonMasterE10CExoString", win: WinSpec::At, linux_anchored: false, unique_key: true },
     SymMeta { const_name: "FuncInterp", linux_name: "_Z10FuncInterpPc", win: WinSpec::Nm("?FuncInterp@@YAPEBDPEAD@Z"), linux_anchored: false, unique_key: true },
@@ -5083,7 +5085,7 @@ pub const SYM_META: [SymMeta; 798] = [
 ];
 
 impl SymId {
-    pub const COUNT: usize = 798;
+    pub const COUNT: usize = 799;
     #[inline]
     pub const fn meta(self) -> &'static SymMeta {
         &SYM_META[self as usize]
@@ -5156,6 +5158,7 @@ impl SymId {
             "_ZN11CNWCMessage30SendPlayerToServerChat_WhisperE10CExoString" => Some(Self::SendChatWhisper),
             "_ZN11CNWCMessage31SendPlayerToServerChat_TellNameERK10CExoStringS2_" => Some(Self::SendChatTell),
             "_ZN11CNWCMessage27SendPlayerToServerChat_TellEj10CExoString" => Some(Self::SendChatTellId),
+            "_ZN13CClientExoApp18AddFeedbackMessageEtP16CNWCCMessageData10CExoString" => Some(Self::AddFeedbackMessage),
             "_ZN11CNWCMessage28SendPlayerToServerChat_PartyE10CExoString" => Some(Self::SendChatParty),
             "_ZN11CNWCMessage36SendPlayerToServerChat_DungeonMasterE10CExoString" => Some(Self::SendChatDM),
             "_Z10FuncInterpPc" => Some(Self::FuncInterp),
@@ -5957,6 +5960,7 @@ impl SymId {
             "SendChatWhisper" => Some(Self::SendChatWhisper),
             "SendChatTell" => Some(Self::SendChatTell),
             "SendChatTellId" => Some(Self::SendChatTellId),
+            "AddFeedbackMessage" => Some(Self::AddFeedbackMessage),
             "SendChatParty" => Some(Self::SendChatParty),
             "SendChatDM" => Some(Self::SendChatDM),
             "FuncInterp" => Some(Self::FuncInterp),
@@ -22759,6 +22763,12 @@ pub mod fns {
         let p = crate::engine::symbols::resolve_sym(super::SymId::SendChatTellId);
         if p == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), SendChatTellIdFn>(core::ptr::with_exposed_provenance::<()>(p as usize)) }) }
     }
+    pub type AddFeedbackMessageFn = unsafe extern "C" fn(isize, i32, isize, isize) -> ();
+    #[inline]
+    pub fn add_feedback_message() -> Option<AddFeedbackMessageFn> {
+        let p = crate::engine::symbols::resolve_sym(super::SymId::AddFeedbackMessage);
+        if p == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), AddFeedbackMessageFn>(core::ptr::with_exposed_provenance::<()>(p as usize)) }) }
+    }
     pub type SendChatPartyFn = unsafe extern "C" fn(isize, isize) -> ();
     #[inline]
     pub fn send_chat_party() -> Option<SendChatPartyFn> {
@@ -26713,6 +26723,13 @@ impl crate::runtime::hooks::HookManager {
     }
     pub unsafe fn chain_send_chat_tell_id(&mut self, handler: fns::SendChatTellIdFn, priority: i32) -> *mut fns::SendChatTellIdFn {
         self.chain_sym(SymId::SendChatTellId, handler as *const () as usize as isize, priority) as *mut fns::SendChatTellIdFn
+    }
+    pub unsafe fn install_add_feedback_message(&mut self, handler: fns::AddFeedbackMessageFn) -> Option<fns::AddFeedbackMessageFn> {
+        let t = self.install_sym(SymId::AddFeedbackMessage, handler as *const () as usize as isize);
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::AddFeedbackMessageFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+    }
+    pub unsafe fn chain_add_feedback_message(&mut self, handler: fns::AddFeedbackMessageFn, priority: i32) -> *mut fns::AddFeedbackMessageFn {
+        self.chain_sym(SymId::AddFeedbackMessage, handler as *const () as usize as isize, priority) as *mut fns::AddFeedbackMessageFn
     }
     pub unsafe fn install_send_chat_party(&mut self, handler: fns::SendChatPartyFn) -> Option<fns::SendChatPartyFn> {
         let t = self.install_sym(SymId::SendChatParty, handler as *const () as usize as isize);
