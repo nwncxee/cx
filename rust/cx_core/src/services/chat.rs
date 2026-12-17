@@ -891,15 +891,6 @@ fn trim_range_u16(s: &[u16]) -> (usize, usize) {
     (a, b)
 }
 
-#[inline]
-#[cfg_attr(verus_keep_ghost, verifier::external)]
-fn trim_start_u16(s: &[u16], mut pos: usize) -> usize {
-    while pos < s.len() && is_ws_u16(s[pos]) {
-        pos += 1;
-    }
-    pos
-}
-
 /// Pure `#![no_std]` double-precision `exp(x)` accurate to ~1e-14 across the full finite range.
 #[cfg_attr(verus_keep_ghost, verifier::external)]
 pub fn exp_f64(x: f64) -> f64 {
@@ -1300,7 +1291,8 @@ pub fn parse_chat_command_u16(text: &[u16]) -> ParsedCommand {
     if text.is_empty() || text[0] != b'/' as u16 {
         return passthrough;
     }
-    let sp = find_cmd_ws(text, 0);
+    // The command word ends at the first space and nothing else, as vanilla's `Find(' ')` has it.
+    let sp = text.iter().position(|&c| c == b' ' as u16);
     let tok = match sp {
         Some(pos) => &text[1..pos],
         None => &text[1..],
@@ -1329,11 +1321,10 @@ pub fn parse_chat_command_u16(text: &[u16]) -> ParsedCommand {
     };
 
     let tell = ch == CH_TAG_TELL;
+    // What follows the one space is the message (or a tell's target), untrimmed, as vanilla sends it.
     let rest_start = match sp {
         None => text.len(),
-        // A tell's target starts right after the one space, as vanilla reads it; other channels trim.
-        Some(pos) if tell => pos + 1,
-        Some(pos) => trim_start_u16(text, pos + 1),
+        Some(pos) => pos + 1,
     };
     let rest_len = text.len() - rest_start;
 

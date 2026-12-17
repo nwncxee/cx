@@ -87,8 +87,7 @@ public sealed class CameraModeKnobs
     public readonly KnobGroup G;
     public readonly Knob<bool> Enabled, Drive, Face, SideRun, Recenter;
     /// <summary><see cref="Smooth"/> is <see cref="LagPos"/>, the one panel row for the feel; a set carries the rotation
-    /// and zoom lag along. The mode's User rows are one under <see cref="KnobGroup.MaxUserRows"/>: a new one fills the last, or shows only
-    /// while its switch is on, as Cursor key does under the action camera.</summary>
+    /// and zoom lag along.</summary>
     public readonly Knob<float> PinYaw, PinPitch, PinDist, Fov, Smooth, LagPos, LagRot, LagZoom, PitchCurve, PitchRef, OffsetX, OffsetY;
     /// <summary>The Movement tuning for the drive and the recenter, per mode: every mode has its own toggles.</summary>
     public readonly Knob<float> Rate, DeadZone, Idle, Grace, IdleRate, Hz, Turn, KeyTurn;

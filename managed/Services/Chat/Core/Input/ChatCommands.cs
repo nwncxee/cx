@@ -66,10 +66,10 @@ public static class ChatCommands
 
         check.Expect(Parse("/s hi") == (Channel.Shout, null, "hi"), "shout with message");
         check.Expect(Parse("/s") == (Channel.Shout, null, ""), "bare switch, no message");
-        check.Expect(Parse("/W  Hello") == (Channel.Whisper, null, "Hello"), "case-insensitive + trimmed rest");
+        check.Expect(Parse("/W  Hello") == (Channel.Whisper, null, " Hello"), "case-insensitive, and only the one space after the command is dropped, as vanilla drops it");
         check.Expect(Parse("/party lets go") == (Channel.Party, null, "lets go"), "long alias");
         check.Expect(Parse("/dm secret") == (Channel.DM, null, "secret"), "dm with a message sends it on DM, as vanilla does");
-        check.Expect(Parse("/DM  secret") == (Channel.DM, null, "secret"), "dm is case-insensitive");
+        check.Expect(Parse("/DM  secret") == (Channel.DM, null, " secret"), "dm is case-insensitive");
         check.Expect(Parse("/dm") == ((Channel?)null, null, "/dm"), "bare dm passes through whole, for the server's own /dm command");
         check.Expect(Parse("/dm ") == ((Channel?)null, null, "/dm "), "dm with no message passes through too");
         check.Expect(Parse("/o Bob hi there") == (Channel.Tell, "Bob", "hi there"), "/o names its target unquoted, as vanilla does");
