@@ -68,6 +68,7 @@ public sealed unsafe class UiHostService : IExtenderService
             OnWorldUnderGui = (nuint)(delegate* unmanaged<byte>)&OnWorldUnderGui,
         };
         _ = RustHost.UiHostInit(hooks, in cbs);
+        NativePanelsBridge.Init(log, hooks);
 
         // the gear's window. Its rect is the sprite's; it hits only while the main menu or the in-game Options
         // panel is up, so in play and on the loading screen it is inert for the cursor pick, the click routing and
@@ -388,6 +389,7 @@ public sealed unsafe class UiHostService : IExtenderService
     private static void RefreshGate()
     {
         if (RustHost.UiHostRefreshGate()) ServerPolicy.Clear();
+        NativePanelsBridge.SyncRuntime(GameGate.InModule, GameGate.InGame, CX.Alloy.Renderer.On);
     }
 
     /// <summary>The live <c>CClientExoAppInternal</c>, walked in <c>UiHostRustService</c>, or null.</summary>

@@ -39,9 +39,32 @@ internal static unsafe class DbGui
     private static bool IsGuiScene(DbId scene)
         => (uint)scene.Index < SceneDb.MaxScenes && !SceneDb.SceneIsWorld[scene.Index];
 
+    private struct SceneBoundsAcc
+    {
+        public bool Any;
+        public float X0, Y0, X1, Y1;
+
+        public void Add(in NuiSnapRect r)
+        {
+            float rx1 = r.X + r.W, ry1 = r.Y + r.H;
+            if (!Any) { Any = true; X0 = r.X; Y0 = r.Y; X1 = rx1; Y1 = ry1; }
+            else
+            {
+                if (r.X < X0) X0 = r.X;
+                if (r.Y < Y0) Y0 = r.Y;
+                if (rx1 > X1) X1 = rx1;
+                if (ry1 > Y1) Y1 = ry1;
+            }
+        }
+    }
+
     /// <summary>A new frame's GUI run: the clear latch is per RUN of GUI views, not per view, exactly as the
     /// engine's own <c>DAT_019aa3a4</c> is.</summary>
-    internal static void NewFrame() { _latch = false; }
+    internal static void NewFrame()
+    {
+        _latch = false;
+        RustHost.NativePanelsSceneBoundsBegin();
+    }
 
     /// <summary>Object <paramref name="o"/> joined scene <paramref name="scene"/>: append it, so the draw order
     /// is the order the game created the controls in.</summary>
@@ -130,12 +153,15 @@ internal static unsafe class DbGui
         // Before the depth latch, so a refused bubble does not consume the run's clear.
         fixed (byte* np = name)
         {
-            if (Prefix(np, "sceneGUI_PNL_BUBBLE"u8) && CX.Services.Nameplate.NameplateService.Suppressing
-                && scene.Value != TooltipProbe.Scene)
+            bool isTooltip = TooltipProbe.Scene != 0 && scene.Value == TooltipProbe.Scene;
+            if (Prefix(np, "sceneGUI_PNL_BUBBLE"u8) && CX.Services.Nameplate.NameplateService.Suppressing && !isTooltip)
             { _bubblesRefused++; LastWhy = 'b'; return 0; }
             GuiCapture.DepthOf(np, ref _latch, out near, out far, out clear, v.Fovy);
             lit = GuiCapture.IsLitScene(np);
-            overlay = AlloyCamera.AfterNui(np);
+            // Native GUI tooltips render in the post-NUI/post-CX overlay pass (before sceneGUI_MouseOverlay cursor)
+            // with depth strictly in front of panels [0.021, 0.1] and behind the cursor (~0.0001 in [0, 0.02]).
+            overlay = AlloyCamera.AfterNui(np) || isTooltip;
+            if (isTooltip) { near = 0.018f; far = 0.0205f; }
         }
         if (!GuiCapture.BeginDbLayer(v.X, v.Y, v.W, v.H, near, far, clear, overlay)) { _refusedNoLayer++; LastWhy = 'l'; return 0; }
         CX.Services.Nui.NuiModelDoll.ModelSlot? slot = CX.Services.Nui.NuiModelDoll.OfScene(SceneDb.SceneFacade[s]);
@@ -165,17 +191,25 @@ internal static unsafe class DbGui
         _dumpLayer = dump;
         _dumpObjN = 0; _dumpPartN = 0;
         _lKind = _lOff = _lNoRecipe = _lNoGeom = _lNoPalette = _lNoTex = 0;
+        bool trackBounds = redirect == 0 && CX.Ui.UiKnobs.NativeMove.V;
+        SceneBoundsAcc bounds = default;
         if (members != null)
             for (int k = 0; k < members.Count; k++)
             {
                 DbId m = members[k];
                 if (SceneDb.Objects.Valid(m))
-                    issued += DrawOne(m.Index, s, in v, in viewProj, lit, in light, nowMs, dump, syncScene, ref walked, ref hidden, ref texts);
+                    issued += DrawOne(m.Index, s, in v, in viewProj, lit, in light, nowMs, dump, syncScene, trackBounds, ref bounds, ref walked, ref hidden, ref texts);
             }
         else
             for (int o = head; o >= 0; o = _objNext[o])
                 if (SceneDb.Objects.LiveAt(o))
-                    issued += DrawOne(o, s, in v, in viewProj, lit, in light, nowMs, dump, syncScene, ref walked, ref hidden, ref texts);
+                    issued += DrawOne(o, s, in v, in viewProj, lit, in light, nowMs, dump, syncScene, trackBounds, ref bounds, ref walked, ref hidden, ref texts);
+        if (trackBounds && bounds.Any)
+        {
+            nint sf = SceneDb.SceneFacade[s];
+            if (sf != 0)
+                RustHost.NativePanelsSceneBoundsAdd(sf, bounds.X0, bounds.Y0, bounds.X1 - bounds.X0, bounds.Y1 - bounds.Y0);
+        }
         if (atomic && _lPending != pendingBefore)
         {
             start.Defer();
@@ -190,7 +224,8 @@ internal static unsafe class DbGui
     /// <summary>One member of a GUI scene, in the order <c>RenderOnlyGobs</c> would have reached it. Returns
     /// the draws it issued.</summary>
     private static int DrawOne(int o, int s, in RenderSnapshot.ViewRec v, in Matrix4x4 viewProj, bool lit,
-                               in CX.Services.Nui.ModelLight light, uint nowMs, bool dump, bool syncScene, ref int walked, ref int hidden, ref int texts)
+                               in CX.Services.Nui.ModelLight light, uint nowMs, bool dump, bool syncScene,
+                               bool trackBounds, ref SceneBoundsAcc bounds, ref int walked, ref int hidden, ref int texts)
     {
         int issued = 0;
         {
@@ -226,7 +261,7 @@ internal static unsafe class DbGui
                     var (am, ax, ay) = d.Attached[k];
                     if (!SceneDb.Objects.Valid(am)) continue;
                     Matrix4x4 at = Matrix4x4.CreateTranslation(ax, ay, 0f) * SceneDb.ObjWorld[o];
-                    issued += Parts(am.Index, in v, in viewProj, lit, in light, in at, true, syncScene);
+                    issued += Parts(am.Index, in v, in viewProj, lit, in light, in at, true, syncScene, trackBounds, ref bounds);
                 }
                 if (!glyphs) return issued;
                 Matrix4x4 mvp = SceneDb.ObjWorld[o] * viewProj;
@@ -237,7 +272,7 @@ internal static unsafe class DbGui
                 return issued + runs;
             }
             _controls++;
-            issued += Parts(o, in v, in viewProj, lit, in light, Matrix4x4.Identity, false, syncScene);
+            issued += Parts(o, in v, in viewProj, lit, in light, Matrix4x4.Identity, false, syncScene, trackBounds, ref bounds);
         }
         return issued;
     }
@@ -317,7 +352,8 @@ internal static unsafe class DbGui
     /// this frame -- each drawable part becoming one <see cref="GuiCapture.DbPart"/> record on the panel's own
     /// ortho camera. NOT the world pass, which clears the HDR target and would overwrite the world per panel.</summary>
     private static int Parts(int o, in RenderSnapshot.ViewRec v, in Matrix4x4 viewProj, bool litScene,
-                             in CX.Services.Nui.ModelLight light, in Matrix4x4 over, bool hasOver, bool syncScene)
+                             in CX.Services.Nui.ModelLight light, in Matrix4x4 over, bool hasOver, bool syncScene,
+                             bool trackBounds, ref SceneBoundsAcc bounds)
     {
         int first = SceneDb.ObjPartFirst[o], count = SceneDb.ObjPartCount[o];
         if (count <= 0) return 0;
@@ -443,6 +479,17 @@ internal static unsafe class DbGui
                     + $"m11={pw.M11:F3} m22={pw.M22:F3} {UvProbe(p)}");
             }
             GuiCapture.DbPart(in d);
+            if (trackBounds && alpha > 0.001f)
+            {
+                Box b = DrawRecipe.ModelBox(recipe);
+                if (b.Max.X >= b.Min.X && b.Max.Y >= b.Min.Y && b.Max.Z >= b.Min.Z
+                    && RustHost.NativePanelsProjectBox(
+                        in d.Mvp, b.Min, b.Max, v.X, v.Y, v.W, v.H,
+                        v.AppliedDx, v.AppliedDyGl,
+                        v.BaseVp.X, v.BaseVp.Y, v.BaseVp.Z, v.BaseVp.W,
+                        Seam.SeamFrame.ScreenW, Seam.SeamFrame.ScreenH, out NuiSnapRect pr))
+                    bounds.Add(in pr);
+            }
             _parts++;
             issued++;
         }

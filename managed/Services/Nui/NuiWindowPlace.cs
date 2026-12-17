@@ -11,7 +11,7 @@ namespace CX.Services.Nui;
 internal static unsafe class NuiWindowPlace
 {
     /// <summary>The most rectangles one drag trades either way (<c>MAX_SNAP_RECTS</c>).</summary>
-    private const int MaxRects = 32;
+    private const int MaxRects = 64;
 
     internal static void Init(ExtenderLog log, HookService hooks)
     {

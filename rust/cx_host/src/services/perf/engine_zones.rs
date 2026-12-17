@@ -140,9 +140,10 @@ pub fn init(ctx: &mut HostContext<'_>, boot_enabled: bool) {
         on_ai as *const () as usize as isize,
         100,
     );
-    let gui = ctx.hooks.install_sym(
+    let gui = ctx.hooks.chain_sym(
         SymId::GuiUpdateAndRender,
         on_gui as *const () as usize as isize,
+        100,
     );
     let dem = ctx.hooks.chain_sym(
         SymId::ResManDemand,
@@ -157,7 +158,7 @@ pub fn init(ctx: &mut HostContext<'_>, boot_enabled: bool) {
     NET_ORIG.store(core::ptr::with_exposed_provenance_mut(net as usize), Ordering::Release);
     RES_ORIG.store(core::ptr::with_exposed_provenance_mut(res as usize), Ordering::Release);
     AI_ORIG.store(ai.cast::<c_void>(), Ordering::Release);
-    GUI_ORIG.store(core::ptr::with_exposed_provenance_mut(gui as usize), Ordering::Release);
+    GUI_ORIG.store(gui.cast::<c_void>(), Ordering::Release);
     DEMAND_SLOT.store(dem.cast::<c_void>(), Ordering::Release);
     IMAGE_SLOT.store(img.cast::<c_void>(), Ordering::Release);
     ctx.log.info(
@@ -307,7 +308,7 @@ unsafe extern "C" fn on_ai(self_ptr: isize) -> i64 {
 
 unsafe extern "C" fn on_gui(self_ptr: isize, dt: f32) -> i64 {
     let t = frame_zones::now();
-    let r = if let Some(orig) = unsafe { read_trampoline::<fns::GuiUpdateAndRenderFn>(&GUI_ORIG) } {
+    let r = if let Some(orig) = unsafe { read_slot::<fns::GuiUpdateAndRenderFn>(&GUI_ORIG) } {
         unsafe { orig(self_ptr, dt) }
     } else {
         0

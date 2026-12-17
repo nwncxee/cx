@@ -662,6 +662,31 @@ public static unsafe partial class EngineLayout
     public static readonly int GuiManCapture = Field<IntPtr>("CGuiMan", "mouseCapture");
     /// <summary>CGuiMan's currently highlighted GUI object under the pointer (null when none; +0x60 on both builds).</summary>
     public static readonly int GuiManHiliteObject = Field<IntPtr>("CGuiMan", "hiliteObject");
+    /// <summary>CGuiMan's active panel list (<c>CExoLinkedList&lt;CGuiPanel*&gt;*</c>), scene view array, overlay views, last clicked object, and mouse model.</summary>
+    public static readonly int GuiManActivePanels = Field<IntPtr>("CGuiMan", "activePanels");
+    public static readonly int GuiManSceneViews = Field<IntPtr>("CGuiMan", "sceneViews");
+    public static readonly int GuiManSceneViewCount = Field<int>("CGuiMan", "sceneViewCount");
+    public static readonly int GuiManOverlaySceneView = Field<IntPtr>("CGuiMan", "overlaySceneView");
+    public static readonly int GuiManMouseOverlaySceneView = Field<IntPtr>("CGuiMan", "mouseOverlaySceneView");
+    public static readonly int GuiManLastClicked = Field<IntPtr>("CGuiMan", "lastClickedObject");
+    public static readonly int GuiManMouseModel = Field<IntPtr>("CGuiMan", "mouseModel");
+    /// <summary>CGuiObject parent pointer and virtual slots for panel identification and passive-frame check.</summary>
+    public static readonly int GuiObjectParent = Field<IntPtr>("CGuiObject", "parent");
+    public static readonly int GuiObjectAsGuiPanelSlot = Field("CGuiObject", "vtbl.AsGuiPanel", Expect.VtblSlot, sig: "IntPtr()");
+    public static readonly int GuiObjectHandleLMouseDownSlot = Field("CGuiObject", "vtbl.HandleLMouseDown", Expect.VtblSlot);
+    /// <summary>CGuiPanel's scene view (<c>CSceneView*</c>) and panel-event subscriber list (<c>CExoArrayList&lt;CGuiObject*&gt;</c>).</summary>
+    public static readonly int GuiPanelPanelEventObjects = Field<IntPtr>("CGuiPanel", "panelEventObjects");
+    public static readonly int GuiPanelPanelEventCount = Field<int>("CGuiPanel", "panelEventCount");
+    public static readonly int GuiPanelSceneView = Field<IntPtr>("CGuiPanel", "sceneView");
+    /// <summary>CGuiDragBar's drag offset (scene XY) and dragged model pointer (<c>CAurObject*</c>).</summary>
+    public static readonly int GuiDragBarOffsetX = Field<float>("CGuiDragBar", "dragOffsetX");
+    public static readonly int GuiDragBarOffsetY = Field<float>("CGuiDragBar", "dragOffsetY");
+    public static readonly int GuiDragBarDraggedModel = Field<IntPtr>("CGuiDragBar", "draggedModel");
+    /// <summary>CSceneView fields: scene (<c>CAurScene*</c>), camera (<c>CAurCamera*</c>), active flag, and inline name buffer.</summary>
+    public static readonly int SceneViewScene = Field<IntPtr>("CSceneView", "scene");
+    public static readonly int SceneViewCamera = Field<IntPtr>("CSceneView", "camera");
+    public static readonly int SceneViewActive = Field<byte>("CSceneView", "active");
+    public static readonly int SceneViewName = Field<byte>("CSceneView", "name", count: 0x47);
     /// <summary>CGuiDragSource: the <c>HandleMouseMoveCaptured</c> slot, its drag flag past the slop, and the dragged <c>CGuiIcon*</c>.</summary>
     public static readonly int DragMoveSlot = Field("CGuiDragSource", "vtbl.HandleMouseMoveCaptured", Expect.VtblSlot);
     public static readonly int DragSourceLive = Field<int>("CGuiDragSource", "dragging");

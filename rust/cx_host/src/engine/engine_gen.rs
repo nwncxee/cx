@@ -795,6 +795,26 @@ pub enum LayoutId {
     GuiManHitObject,
     GuiManCapture,
     GuiManHiliteObject,
+    GuiManActivePanels,
+    GuiManSceneViews,
+    GuiManSceneViewCount,
+    GuiManOverlaySceneView,
+    GuiManMouseOverlaySceneView,
+    GuiManLastClicked,
+    GuiManMouseModel,
+    GuiObjectParent,
+    GuiObjectAsGuiPanelSlot,
+    GuiObjectHandleLMouseDownSlot,
+    GuiPanelPanelEventObjects,
+    GuiPanelPanelEventCount,
+    GuiPanelSceneView,
+    GuiDragBarOffsetX,
+    GuiDragBarOffsetY,
+    GuiDragBarDraggedModel,
+    SceneViewScene,
+    SceneViewCamera,
+    SceneViewActive,
+    SceneViewName,
     DragMoveSlot,
     DragSourceLive,
     DragSourceIcon,
@@ -1147,7 +1167,7 @@ pub enum LayoutId {
     MdlcModelAnimScale,
 }
 
-pub const LAYOUT_META: [LayoutMeta; 1119] = [
+pub const LAYOUT_META: [LayoutMeta; 1139] = [
     LayoutMeta { row: "ModulePredictYawImpulse", class_name: "CNWCModule", field_name: "predictYawImpulse", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "ModulePredictPitchImpulse", class_name: "CNWCModule", field_name: "predictPitchImpulse", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "RtModuleMinutesPerHour", class_name: "ShaderExposedRuntimeData", field_name: "moduleMinutesPerHour", probe: ProbeKind::None, embedded: false, count: 0 },
@@ -1917,6 +1937,26 @@ pub const LAYOUT_META: [LayoutMeta; 1119] = [
     LayoutMeta { row: "GuiManHitObject", class_name: "CGuiMan", field_name: "hitObject", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "GuiManCapture", class_name: "CGuiMan", field_name: "mouseCapture", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "GuiManHiliteObject", class_name: "CGuiMan", field_name: "hiliteObject", probe: ProbeKind::None, embedded: false, count: 0 },
+    LayoutMeta { row: "GuiManActivePanels", class_name: "CGuiMan", field_name: "activePanels", probe: ProbeKind::None, embedded: false, count: 0 },
+    LayoutMeta { row: "GuiManSceneViews", class_name: "CGuiMan", field_name: "sceneViews", probe: ProbeKind::None, embedded: false, count: 0 },
+    LayoutMeta { row: "GuiManSceneViewCount", class_name: "CGuiMan", field_name: "sceneViewCount", probe: ProbeKind::None, embedded: false, count: 0 },
+    LayoutMeta { row: "GuiManOverlaySceneView", class_name: "CGuiMan", field_name: "overlaySceneView", probe: ProbeKind::None, embedded: false, count: 0 },
+    LayoutMeta { row: "GuiManMouseOverlaySceneView", class_name: "CGuiMan", field_name: "mouseOverlaySceneView", probe: ProbeKind::None, embedded: false, count: 0 },
+    LayoutMeta { row: "GuiManLastClicked", class_name: "CGuiMan", field_name: "lastClickedObject", probe: ProbeKind::None, embedded: false, count: 0 },
+    LayoutMeta { row: "GuiManMouseModel", class_name: "CGuiMan", field_name: "mouseModel", probe: ProbeKind::None, embedded: false, count: 0 },
+    LayoutMeta { row: "GuiObjectParent", class_name: "CGuiObject", field_name: "parent", probe: ProbeKind::None, embedded: false, count: 0 },
+    LayoutMeta { row: "GuiObjectAsGuiPanelSlot", class_name: "CGuiObject", field_name: "vtbl.AsGuiPanel", probe: ProbeKind::VtblSlot, embedded: false, count: 0 },
+    LayoutMeta { row: "GuiObjectHandleLMouseDownSlot", class_name: "CGuiObject", field_name: "vtbl.HandleLMouseDown", probe: ProbeKind::VtblSlot, embedded: false, count: 0 },
+    LayoutMeta { row: "GuiPanelPanelEventObjects", class_name: "CGuiPanel", field_name: "panelEventObjects", probe: ProbeKind::None, embedded: false, count: 0 },
+    LayoutMeta { row: "GuiPanelPanelEventCount", class_name: "CGuiPanel", field_name: "panelEventCount", probe: ProbeKind::None, embedded: false, count: 0 },
+    LayoutMeta { row: "GuiPanelSceneView", class_name: "CGuiPanel", field_name: "sceneView", probe: ProbeKind::None, embedded: false, count: 0 },
+    LayoutMeta { row: "GuiDragBarOffsetX", class_name: "CGuiDragBar", field_name: "dragOffsetX", probe: ProbeKind::None, embedded: false, count: 0 },
+    LayoutMeta { row: "GuiDragBarOffsetY", class_name: "CGuiDragBar", field_name: "dragOffsetY", probe: ProbeKind::None, embedded: false, count: 0 },
+    LayoutMeta { row: "GuiDragBarDraggedModel", class_name: "CGuiDragBar", field_name: "draggedModel", probe: ProbeKind::None, embedded: false, count: 0 },
+    LayoutMeta { row: "SceneViewScene", class_name: "CSceneView", field_name: "scene", probe: ProbeKind::None, embedded: false, count: 0 },
+    LayoutMeta { row: "SceneViewCamera", class_name: "CSceneView", field_name: "camera", probe: ProbeKind::None, embedded: false, count: 0 },
+    LayoutMeta { row: "SceneViewActive", class_name: "CSceneView", field_name: "active", probe: ProbeKind::None, embedded: false, count: 0 },
+    LayoutMeta { row: "SceneViewName", class_name: "CSceneView", field_name: "name", probe: ProbeKind::None, embedded: false, count: 71 },
     LayoutMeta { row: "DragMoveSlot", class_name: "CGuiDragSource", field_name: "vtbl.HandleMouseMoveCaptured", probe: ProbeKind::VtblSlot, embedded: false, count: 0 },
     LayoutMeta { row: "DragSourceLive", class_name: "CGuiDragSource", field_name: "dragging", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "DragSourceIcon", class_name: "CGuiDragSource", field_name: "icon", probe: ProbeKind::None, embedded: false, count: 0 },
@@ -2270,7 +2310,7 @@ pub const LAYOUT_META: [LayoutMeta; 1119] = [
 ];
 
 impl LayoutId {
-    pub const COUNT: usize = 1119;
+    pub const COUNT: usize = 1139;
     #[inline]
     pub const fn meta(self) -> &'static LayoutMeta {
         &LAYOUT_META[self as usize]
@@ -3046,6 +3086,26 @@ impl LayoutId {
             "GuiManHitObject" => Some(Self::GuiManHitObject),
             "GuiManCapture" => Some(Self::GuiManCapture),
             "GuiManHiliteObject" => Some(Self::GuiManHiliteObject),
+            "GuiManActivePanels" => Some(Self::GuiManActivePanels),
+            "GuiManSceneViews" => Some(Self::GuiManSceneViews),
+            "GuiManSceneViewCount" => Some(Self::GuiManSceneViewCount),
+            "GuiManOverlaySceneView" => Some(Self::GuiManOverlaySceneView),
+            "GuiManMouseOverlaySceneView" => Some(Self::GuiManMouseOverlaySceneView),
+            "GuiManLastClicked" => Some(Self::GuiManLastClicked),
+            "GuiManMouseModel" => Some(Self::GuiManMouseModel),
+            "GuiObjectParent" => Some(Self::GuiObjectParent),
+            "GuiObjectAsGuiPanelSlot" => Some(Self::GuiObjectAsGuiPanelSlot),
+            "GuiObjectHandleLMouseDownSlot" => Some(Self::GuiObjectHandleLMouseDownSlot),
+            "GuiPanelPanelEventObjects" => Some(Self::GuiPanelPanelEventObjects),
+            "GuiPanelPanelEventCount" => Some(Self::GuiPanelPanelEventCount),
+            "GuiPanelSceneView" => Some(Self::GuiPanelSceneView),
+            "GuiDragBarOffsetX" => Some(Self::GuiDragBarOffsetX),
+            "GuiDragBarOffsetY" => Some(Self::GuiDragBarOffsetY),
+            "GuiDragBarDraggedModel" => Some(Self::GuiDragBarDraggedModel),
+            "SceneViewScene" => Some(Self::SceneViewScene),
+            "SceneViewCamera" => Some(Self::SceneViewCamera),
+            "SceneViewActive" => Some(Self::SceneViewActive),
+            "SceneViewName" => Some(Self::SceneViewName),
             "DragMoveSlot" => Some(Self::DragMoveSlot),
             "DragSourceLive" => Some(Self::DragSourceLive),
             "DragSourceIcon" => Some(Self::DragSourceIcon),
@@ -3570,6 +3630,13 @@ pub enum SymId {
     GuiManHideTooltipText,
     GuiManHandleKeyPress,
     GuiManHandleMouseMove,
+    GuiManHandleLMouseDown,
+    GuiManHandleLMouseUp,
+    GuiManReleaseMouse,
+    GuiDragBarHandleLMouseDown,
+    GuiDragBarHandleMouseMoveCaptured,
+    GuiDragBarHandleLMouseUp,
+    GuiObjectHandleLMouseDown,
     GuiManRefreshMouseModel,
     GuiEditHandleLMouseDown,
     GuiEditSetFocus,
@@ -4214,7 +4281,7 @@ pub enum SymId {
     FeedbackHitCheck,
 }
 
-pub const SYM_META: [SymMeta; 791] = [
+pub const SYM_META: [SymMeta; 798] = [
     SymMeta { const_name: "HandleWMKeyDown", linux_name: "_Z22HandleWMKeyDownMessagejj", win: WinSpec::Nm("?HandleWMKeyDownMessage@@YAHII@Z"), linux_anchored: false, unique_key: true },
     SymMeta { const_name: "WinMessageHandler", linux_name: "_Z17WinMessageHandlerP9SDL_Event", win: WinSpec::Nm("?WinMessageHandler@@YAHPEATSDL_Event@@@Z"), linux_anchored: false, unique_key: true },
     SymMeta { const_name: "SwapBuffers", linux_name: "_ZN8GLRender11SwapBuffersEP10SDL_Window", win: WinSpec::Nm("?SwapBuffers@GLRender@@CAXPEAUSDL_Window@@@Z"), linux_anchored: false, unique_key: true },
@@ -4364,6 +4431,13 @@ pub const SYM_META: [SymMeta; 791] = [
     SymMeta { const_name: "GuiManHideTooltipText", linux_name: "_ZN7CGuiMan15HideTooltipTextEv", win: WinSpec::Nm("?HideTooltipText@CGuiMan@@QEAAXXZ"), linux_anchored: false, unique_key: true },
     SymMeta { const_name: "GuiManHandleKeyPress", linux_name: "_ZN7CGuiMan14HandleKeyPressEi", win: WinSpec::Nm("?HandleKeyPress@CGuiMan@@QEAAHH@Z"), linux_anchored: false, unique_key: true },
     SymMeta { const_name: "GuiManHandleMouseMove", linux_name: "_ZN7CGuiMan15HandleMouseMoveEii", win: WinSpec::Nm("?HandleMouseMove@CGuiMan@@QEAAXHH@Z"), linux_anchored: false, unique_key: true },
+    SymMeta { const_name: "GuiManHandleLMouseDown", linux_name: "_ZN7CGuiMan16HandleLMouseDownEi", win: WinSpec::Nm("?HandleLMouseDown@CGuiMan@@QEAAHH@Z"), linux_anchored: false, unique_key: true },
+    SymMeta { const_name: "GuiManHandleLMouseUp", linux_name: "_ZN7CGuiMan14HandleLMouseUpEv", win: WinSpec::Nm("?HandleLMouseUp@CGuiMan@@QEAAXXZ"), linux_anchored: false, unique_key: true },
+    SymMeta { const_name: "GuiManReleaseMouse", linux_name: "_ZN7CGuiMan12ReleaseMouseEP10CGuiObject", win: WinSpec::Nm("?ReleaseMouse@CGuiMan@@QEAAXPEAVCGuiObject@@@Z"), linux_anchored: false, unique_key: true },
+    SymMeta { const_name: "GuiDragBarHandleLMouseDown", linux_name: "_ZN11CGuiDragBar16HandleLMouseDownEv", win: WinSpec::Nm("?HandleLMouseDown@CGuiDragBar@@MEAAXXZ"), linux_anchored: false, unique_key: true },
+    SymMeta { const_name: "GuiDragBarHandleMouseMoveCaptured", linux_name: "_ZN11CGuiDragBar23HandleMouseMoveCapturedEii", win: WinSpec::Nm("?HandleMouseMoveCaptured@CGuiDragBar@@MEAAXHH@Z"), linux_anchored: false, unique_key: true },
+    SymMeta { const_name: "GuiDragBarHandleLMouseUp", linux_name: "_ZN11CGuiDragBar14HandleLMouseUpEv", win: WinSpec::Nm("?HandleLMouseUp@CGuiDragBar@@MEAAXXZ"), linux_anchored: false, unique_key: true },
+    SymMeta { const_name: "GuiObjectHandleLMouseDown", linux_name: "_ZN10CGuiObject16HandleLMouseDownEv", win: WinSpec::Nm("?HandleLMouseDown@CGuiObject@@MEAAXXZ"), linux_anchored: false, unique_key: true },
     SymMeta { const_name: "GuiManRefreshMouseModel", linux_name: "_ZN7CGuiMan17RefreshMouseModelEv", win: WinSpec::Nm("?RefreshMouseModel@CGuiMan@@QEAAXXZ"), linux_anchored: false, unique_key: true },
     SymMeta { const_name: "GuiEditHandleLMouseDown", linux_name: "_ZN8CGuiEdit16HandleLMouseDownEv", win: WinSpec::Nm("?HandleLMouseDown@CGuiEdit@@MEAAXXZ"), linux_anchored: false, unique_key: true },
     SymMeta { const_name: "GuiEditSetFocus", linux_name: "_ZN8CGuiEdit8SetFocusEv", win: WinSpec::Nm("?SetFocus@CGuiEdit@@QEAAXXZ"), linux_anchored: false, unique_key: true },
@@ -5009,7 +5083,7 @@ pub const SYM_META: [SymMeta; 791] = [
 ];
 
 impl SymId {
-    pub const COUNT: usize = 791;
+    pub const COUNT: usize = 798;
     #[inline]
     pub const fn meta(self) -> &'static SymMeta {
         &SYM_META[self as usize]
@@ -5165,6 +5239,13 @@ impl SymId {
             "_ZN7CGuiMan15HideTooltipTextEv" => Some(Self::GuiManHideTooltipText),
             "_ZN7CGuiMan14HandleKeyPressEi" => Some(Self::GuiManHandleKeyPress),
             "_ZN7CGuiMan15HandleMouseMoveEii" => Some(Self::GuiManHandleMouseMove),
+            "_ZN7CGuiMan16HandleLMouseDownEi" => Some(Self::GuiManHandleLMouseDown),
+            "_ZN7CGuiMan14HandleLMouseUpEv" => Some(Self::GuiManHandleLMouseUp),
+            "_ZN7CGuiMan12ReleaseMouseEP10CGuiObject" => Some(Self::GuiManReleaseMouse),
+            "_ZN11CGuiDragBar16HandleLMouseDownEv" => Some(Self::GuiDragBarHandleLMouseDown),
+            "_ZN11CGuiDragBar23HandleMouseMoveCapturedEii" => Some(Self::GuiDragBarHandleMouseMoveCaptured),
+            "_ZN11CGuiDragBar14HandleLMouseUpEv" => Some(Self::GuiDragBarHandleLMouseUp),
+            "_ZN10CGuiObject16HandleLMouseDownEv" => Some(Self::GuiObjectHandleLMouseDown),
             "_ZN7CGuiMan17RefreshMouseModelEv" => Some(Self::GuiManRefreshMouseModel),
             "_ZN8CGuiEdit16HandleLMouseDownEv" => Some(Self::GuiEditHandleLMouseDown),
             "_ZN8CGuiEdit8SetFocusEv" => Some(Self::GuiEditSetFocus),
@@ -5959,6 +6040,13 @@ impl SymId {
             "GuiManHideTooltipText" => Some(Self::GuiManHideTooltipText),
             "GuiManHandleKeyPress" => Some(Self::GuiManHandleKeyPress),
             "GuiManHandleMouseMove" => Some(Self::GuiManHandleMouseMove),
+            "GuiManHandleLMouseDown" => Some(Self::GuiManHandleLMouseDown),
+            "GuiManHandleLMouseUp" => Some(Self::GuiManHandleLMouseUp),
+            "GuiManReleaseMouse" => Some(Self::GuiManReleaseMouse),
+            "GuiDragBarHandleLMouseDown" => Some(Self::GuiDragBarHandleLMouseDown),
+            "GuiDragBarHandleMouseMoveCaptured" => Some(Self::GuiDragBarHandleMouseMoveCaptured),
+            "GuiDragBarHandleLMouseUp" => Some(Self::GuiDragBarHandleLMouseUp),
+            "GuiObjectHandleLMouseDown" => Some(Self::GuiObjectHandleLMouseDown),
             "GuiManRefreshMouseModel" => Some(Self::GuiManRefreshMouseModel),
             "GuiEditHandleLMouseDown" => Some(Self::GuiEditHandleLMouseDown),
             "GuiEditSetFocus" => Some(Self::GuiEditSetFocus),
@@ -10467,6 +10555,54 @@ pub mod views {
 
     #[repr(transparent)]
     #[derive(Copy, Clone)]
+    pub struct CGuiDragBar {
+        pub ptr: isize,
+    }
+    impl CGuiDragBar {
+        #[inline]
+        pub const fn new(ptr: isize) -> Self { Self { ptr } }
+        #[inline]
+        pub const fn is_null(self) -> bool { self.ptr == 0 }
+        #[inline]
+        pub unsafe fn drag_offset_x(&self) -> f32 {
+            unsafe { core::ptr::read_unaligned((self.ptr + crate::engine::builds::offset(super::LayoutId::GuiDragBarOffsetX)) as *const f32) }
+        }
+        #[inline]
+        pub fn drag_offset_x_ptr(&self) -> *mut f32 {
+            (self.ptr + crate::engine::builds::offset(super::LayoutId::GuiDragBarOffsetX)) as *mut f32
+        }
+        #[inline]
+        pub unsafe fn set_drag_offset_x(&self, val: f32) {
+            unsafe { core::ptr::write_unaligned((self.ptr + crate::engine::builds::offset(super::LayoutId::GuiDragBarOffsetX)) as *mut f32, val) };
+        }
+        #[inline]
+        pub unsafe fn drag_offset_y(&self) -> f32 {
+            unsafe { core::ptr::read_unaligned((self.ptr + crate::engine::builds::offset(super::LayoutId::GuiDragBarOffsetY)) as *const f32) }
+        }
+        #[inline]
+        pub fn drag_offset_y_ptr(&self) -> *mut f32 {
+            (self.ptr + crate::engine::builds::offset(super::LayoutId::GuiDragBarOffsetY)) as *mut f32
+        }
+        #[inline]
+        pub unsafe fn set_drag_offset_y(&self, val: f32) {
+            unsafe { core::ptr::write_unaligned((self.ptr + crate::engine::builds::offset(super::LayoutId::GuiDragBarOffsetY)) as *mut f32, val) };
+        }
+        #[inline]
+        pub unsafe fn dragged_model(&self) -> isize {
+            unsafe { core::ptr::read_unaligned((self.ptr + crate::engine::builds::offset(super::LayoutId::GuiDragBarDraggedModel)) as *const isize) }
+        }
+        #[inline]
+        pub fn dragged_model_ptr(&self) -> *mut isize {
+            (self.ptr + crate::engine::builds::offset(super::LayoutId::GuiDragBarDraggedModel)) as *mut isize
+        }
+        #[inline]
+        pub unsafe fn set_dragged_model(&self, val: isize) {
+            unsafe { core::ptr::write_unaligned((self.ptr + crate::engine::builds::offset(super::LayoutId::GuiDragBarDraggedModel)) as *mut isize, val) };
+        }
+    }
+
+    #[repr(transparent)]
+    #[derive(Copy, Clone)]
     pub struct CGuiDragSource {
         pub ptr: isize,
     }
@@ -11209,6 +11345,90 @@ pub mod views {
             unsafe { core::ptr::write_unaligned((self.ptr + crate::engine::builds::offset(super::LayoutId::GuiManHiliteObject)) as *mut isize, val) };
         }
         #[inline]
+        pub unsafe fn active_panels(&self) -> isize {
+            unsafe { core::ptr::read_unaligned((self.ptr + crate::engine::builds::offset(super::LayoutId::GuiManActivePanels)) as *const isize) }
+        }
+        #[inline]
+        pub fn active_panels_ptr(&self) -> *mut isize {
+            (self.ptr + crate::engine::builds::offset(super::LayoutId::GuiManActivePanels)) as *mut isize
+        }
+        #[inline]
+        pub unsafe fn set_active_panels(&self, val: isize) {
+            unsafe { core::ptr::write_unaligned((self.ptr + crate::engine::builds::offset(super::LayoutId::GuiManActivePanels)) as *mut isize, val) };
+        }
+        #[inline]
+        pub unsafe fn scene_views(&self) -> isize {
+            unsafe { core::ptr::read_unaligned((self.ptr + crate::engine::builds::offset(super::LayoutId::GuiManSceneViews)) as *const isize) }
+        }
+        #[inline]
+        pub fn scene_views_ptr(&self) -> *mut isize {
+            (self.ptr + crate::engine::builds::offset(super::LayoutId::GuiManSceneViews)) as *mut isize
+        }
+        #[inline]
+        pub unsafe fn set_scene_views(&self, val: isize) {
+            unsafe { core::ptr::write_unaligned((self.ptr + crate::engine::builds::offset(super::LayoutId::GuiManSceneViews)) as *mut isize, val) };
+        }
+        #[inline]
+        pub unsafe fn scene_view_count(&self) -> i32 {
+            unsafe { core::ptr::read_unaligned((self.ptr + crate::engine::builds::offset(super::LayoutId::GuiManSceneViewCount)) as *const i32) }
+        }
+        #[inline]
+        pub fn scene_view_count_ptr(&self) -> *mut i32 {
+            (self.ptr + crate::engine::builds::offset(super::LayoutId::GuiManSceneViewCount)) as *mut i32
+        }
+        #[inline]
+        pub unsafe fn set_scene_view_count(&self, val: i32) {
+            unsafe { core::ptr::write_unaligned((self.ptr + crate::engine::builds::offset(super::LayoutId::GuiManSceneViewCount)) as *mut i32, val) };
+        }
+        #[inline]
+        pub unsafe fn overlay_scene_view(&self) -> isize {
+            unsafe { core::ptr::read_unaligned((self.ptr + crate::engine::builds::offset(super::LayoutId::GuiManOverlaySceneView)) as *const isize) }
+        }
+        #[inline]
+        pub fn overlay_scene_view_ptr(&self) -> *mut isize {
+            (self.ptr + crate::engine::builds::offset(super::LayoutId::GuiManOverlaySceneView)) as *mut isize
+        }
+        #[inline]
+        pub unsafe fn set_overlay_scene_view(&self, val: isize) {
+            unsafe { core::ptr::write_unaligned((self.ptr + crate::engine::builds::offset(super::LayoutId::GuiManOverlaySceneView)) as *mut isize, val) };
+        }
+        #[inline]
+        pub unsafe fn mouse_overlay_scene_view(&self) -> isize {
+            unsafe { core::ptr::read_unaligned((self.ptr + crate::engine::builds::offset(super::LayoutId::GuiManMouseOverlaySceneView)) as *const isize) }
+        }
+        #[inline]
+        pub fn mouse_overlay_scene_view_ptr(&self) -> *mut isize {
+            (self.ptr + crate::engine::builds::offset(super::LayoutId::GuiManMouseOverlaySceneView)) as *mut isize
+        }
+        #[inline]
+        pub unsafe fn set_mouse_overlay_scene_view(&self, val: isize) {
+            unsafe { core::ptr::write_unaligned((self.ptr + crate::engine::builds::offset(super::LayoutId::GuiManMouseOverlaySceneView)) as *mut isize, val) };
+        }
+        #[inline]
+        pub unsafe fn last_clicked_object(&self) -> isize {
+            unsafe { core::ptr::read_unaligned((self.ptr + crate::engine::builds::offset(super::LayoutId::GuiManLastClicked)) as *const isize) }
+        }
+        #[inline]
+        pub fn last_clicked_object_ptr(&self) -> *mut isize {
+            (self.ptr + crate::engine::builds::offset(super::LayoutId::GuiManLastClicked)) as *mut isize
+        }
+        #[inline]
+        pub unsafe fn set_last_clicked_object(&self, val: isize) {
+            unsafe { core::ptr::write_unaligned((self.ptr + crate::engine::builds::offset(super::LayoutId::GuiManLastClicked)) as *mut isize, val) };
+        }
+        #[inline]
+        pub unsafe fn mouse_model(&self) -> isize {
+            unsafe { core::ptr::read_unaligned((self.ptr + crate::engine::builds::offset(super::LayoutId::GuiManMouseModel)) as *const isize) }
+        }
+        #[inline]
+        pub fn mouse_model_ptr(&self) -> *mut isize {
+            (self.ptr + crate::engine::builds::offset(super::LayoutId::GuiManMouseModel)) as *mut isize
+        }
+        #[inline]
+        pub unsafe fn set_mouse_model(&self, val: isize) {
+            unsafe { core::ptr::write_unaligned((self.ptr + crate::engine::builds::offset(super::LayoutId::GuiManMouseModel)) as *mut isize, val) };
+        }
+        #[inline]
         pub unsafe fn gui_update_and_render(&self, dt: f32) -> Option<i64> {
             super::fns::gui_update_and_render().map(|f| unsafe { f(self.ptr, dt) })
         }
@@ -11219,6 +11439,10 @@ pub mod views {
         #[inline]
         pub unsafe fn gui_man_hide_tooltip_text(&self) {
             if let Some(f) = super::fns::gui_man_hide_tooltip_text() { unsafe { f(self.ptr) } }
+        }
+        #[inline]
+        pub unsafe fn gui_man_release_mouse(&self, obj: isize) {
+            if let Some(f) = super::fns::gui_man_release_mouse() { unsafe { f(self.ptr, obj) } }
         }
         #[inline]
         pub unsafe fn gui_man_refresh_mouse_model(&self) {
@@ -11302,11 +11526,42 @@ pub mod views {
         pub unsafe fn set_model(&self, val: isize) {
             unsafe { core::ptr::write_unaligned((self.ptr + crate::engine::builds::offset(super::LayoutId::GuiObjectModel)) as *mut isize, val) };
         }
+        #[inline]
+        pub unsafe fn parent(&self) -> isize {
+            unsafe { core::ptr::read_unaligned((self.ptr + crate::engine::builds::offset(super::LayoutId::GuiObjectParent)) as *const isize) }
+        }
+        #[inline]
+        pub fn parent_ptr(&self) -> *mut isize {
+            (self.ptr + crate::engine::builds::offset(super::LayoutId::GuiObjectParent)) as *mut isize
+        }
+        #[inline]
+        pub unsafe fn set_parent(&self, val: isize) {
+            unsafe { core::ptr::write_unaligned((self.ptr + crate::engine::builds::offset(super::LayoutId::GuiObjectParent)) as *mut isize, val) };
+        }
+        #[inline]
+        pub unsafe fn as_gui_panel_fn(&self) -> isize {
+            let off = crate::engine::builds::offset(super::LayoutId::GuiObjectAsGuiPanelSlot);
+            let vtbl = unsafe { *(self.ptr as *const isize) };
+            unsafe { *((vtbl + off) as *const isize) }
+        }
+        #[inline]
+        pub unsafe fn handle_l_mouse_down_fn(&self) -> isize {
+            let off = crate::engine::builds::offset(super::LayoutId::GuiObjectHandleLMouseDownSlot);
+            let vtbl = unsafe { *(self.ptr as *const isize) };
+            unsafe { *((vtbl + off) as *const isize) }
+        }
         pub unsafe fn get_gui_obj_type(&self) -> i32 {
             let off = crate::engine::builds::offset(super::LayoutId::GuiObjTypeSlot);
             let vtbl = unsafe { *(self.ptr as *const isize) };
             let fp = unsafe { *((vtbl + off) as *const isize) };
             let f: unsafe extern "C" fn(isize) -> i32 = unsafe { core::mem::transmute(core::ptr::with_exposed_provenance::<()>(fp as usize)) };
+            unsafe { f(self.ptr) }
+        }
+        pub unsafe fn as_gui_panel(&self) -> isize {
+            let off = crate::engine::builds::offset(super::LayoutId::GuiObjectAsGuiPanelSlot);
+            let vtbl = unsafe { *(self.ptr as *const isize) };
+            let fp = unsafe { *((vtbl + off) as *const isize) };
+            let f: unsafe extern "C" fn(isize) -> isize = unsafe { core::mem::transmute(core::ptr::with_exposed_provenance::<()>(fp as usize)) };
             unsafe { f(self.ptr) }
         }
     }
@@ -11336,6 +11591,42 @@ pub mod views {
         #[inline]
         pub unsafe fn set_state(&self, val: u32) {
             unsafe { core::ptr::write_unaligned((self.ptr + crate::engine::builds::offset(super::LayoutId::GuiPanelState)) as *mut u32, val) };
+        }
+        #[inline]
+        pub unsafe fn panel_event_objects(&self) -> isize {
+            unsafe { core::ptr::read_unaligned((self.ptr + crate::engine::builds::offset(super::LayoutId::GuiPanelPanelEventObjects)) as *const isize) }
+        }
+        #[inline]
+        pub fn panel_event_objects_ptr(&self) -> *mut isize {
+            (self.ptr + crate::engine::builds::offset(super::LayoutId::GuiPanelPanelEventObjects)) as *mut isize
+        }
+        #[inline]
+        pub unsafe fn set_panel_event_objects(&self, val: isize) {
+            unsafe { core::ptr::write_unaligned((self.ptr + crate::engine::builds::offset(super::LayoutId::GuiPanelPanelEventObjects)) as *mut isize, val) };
+        }
+        #[inline]
+        pub unsafe fn panel_event_count(&self) -> i32 {
+            unsafe { core::ptr::read_unaligned((self.ptr + crate::engine::builds::offset(super::LayoutId::GuiPanelPanelEventCount)) as *const i32) }
+        }
+        #[inline]
+        pub fn panel_event_count_ptr(&self) -> *mut i32 {
+            (self.ptr + crate::engine::builds::offset(super::LayoutId::GuiPanelPanelEventCount)) as *mut i32
+        }
+        #[inline]
+        pub unsafe fn set_panel_event_count(&self, val: i32) {
+            unsafe { core::ptr::write_unaligned((self.ptr + crate::engine::builds::offset(super::LayoutId::GuiPanelPanelEventCount)) as *mut i32, val) };
+        }
+        #[inline]
+        pub unsafe fn scene_view(&self) -> isize {
+            unsafe { core::ptr::read_unaligned((self.ptr + crate::engine::builds::offset(super::LayoutId::GuiPanelSceneView)) as *const isize) }
+        }
+        #[inline]
+        pub fn scene_view_ptr(&self) -> *mut isize {
+            (self.ptr + crate::engine::builds::offset(super::LayoutId::GuiPanelSceneView)) as *mut isize
+        }
+        #[inline]
+        pub unsafe fn set_scene_view(&self, val: isize) {
+            unsafe { core::ptr::write_unaligned((self.ptr + crate::engine::builds::offset(super::LayoutId::GuiPanelSceneView)) as *mut isize, val) };
         }
         #[inline]
         pub unsafe fn gui_panel_deactivate(&self, arg: i32) {
@@ -16868,6 +17159,59 @@ pub mod views {
         #[inline]
         pub unsafe fn set_compressed(&self, val: i32) {
             unsafe { core::ptr::write_unaligned((self.ptr + crate::engine::builds::offset(super::LayoutId::CResWaveCompressed)) as *mut i32, val) };
+        }
+    }
+
+    #[repr(transparent)]
+    #[derive(Copy, Clone)]
+    pub struct CSceneView {
+        pub ptr: isize,
+    }
+    impl CSceneView {
+        #[inline]
+        pub const fn new(ptr: isize) -> Self { Self { ptr } }
+        #[inline]
+        pub const fn is_null(self) -> bool { self.ptr == 0 }
+        #[inline]
+        pub unsafe fn scene(&self) -> isize {
+            unsafe { core::ptr::read_unaligned((self.ptr + crate::engine::builds::offset(super::LayoutId::SceneViewScene)) as *const isize) }
+        }
+        #[inline]
+        pub fn scene_ptr(&self) -> *mut isize {
+            (self.ptr + crate::engine::builds::offset(super::LayoutId::SceneViewScene)) as *mut isize
+        }
+        #[inline]
+        pub unsafe fn set_scene(&self, val: isize) {
+            unsafe { core::ptr::write_unaligned((self.ptr + crate::engine::builds::offset(super::LayoutId::SceneViewScene)) as *mut isize, val) };
+        }
+        #[inline]
+        pub unsafe fn camera(&self) -> isize {
+            unsafe { core::ptr::read_unaligned((self.ptr + crate::engine::builds::offset(super::LayoutId::SceneViewCamera)) as *const isize) }
+        }
+        #[inline]
+        pub fn camera_ptr(&self) -> *mut isize {
+            (self.ptr + crate::engine::builds::offset(super::LayoutId::SceneViewCamera)) as *mut isize
+        }
+        #[inline]
+        pub unsafe fn set_camera(&self, val: isize) {
+            unsafe { core::ptr::write_unaligned((self.ptr + crate::engine::builds::offset(super::LayoutId::SceneViewCamera)) as *mut isize, val) };
+        }
+        #[inline]
+        pub unsafe fn active(&self) -> u8 {
+            unsafe { core::ptr::read_unaligned((self.ptr + crate::engine::builds::offset(super::LayoutId::SceneViewActive)) as *const u8) }
+        }
+        #[inline]
+        pub fn active_ptr(&self) -> *mut u8 {
+            (self.ptr + crate::engine::builds::offset(super::LayoutId::SceneViewActive)) as *mut u8
+        }
+        #[inline]
+        pub unsafe fn set_active(&self, val: u8) {
+            unsafe { core::ptr::write_unaligned((self.ptr + crate::engine::builds::offset(super::LayoutId::SceneViewActive)) as *mut u8, val) };
+        }
+        pub const NAME_COUNT: usize = 71;
+        #[inline]
+        pub fn name_ptr(&self) -> *mut u8 {
+            (self.ptr + crate::engine::builds::offset(super::LayoutId::SceneViewName)) as *mut u8
         }
     }
 
@@ -22837,6 +23181,48 @@ pub mod fns {
         let p = crate::engine::symbols::resolve_sym(super::SymId::GuiManHandleMouseMove);
         if p == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), GuiManHandleMouseMoveFn>(core::ptr::with_exposed_provenance::<()>(p as usize)) }) }
     }
+    pub type GuiManHandleLMouseDownFn = unsafe extern "C" fn(isize, i32) -> i32;
+    #[inline]
+    pub fn gui_man_handle_l_mouse_down() -> Option<GuiManHandleLMouseDownFn> {
+        let p = crate::engine::symbols::resolve_sym(super::SymId::GuiManHandleLMouseDown);
+        if p == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), GuiManHandleLMouseDownFn>(core::ptr::with_exposed_provenance::<()>(p as usize)) }) }
+    }
+    pub type GuiManHandleLMouseUpFn = unsafe extern "C" fn(isize) -> ();
+    #[inline]
+    pub fn gui_man_handle_l_mouse_up() -> Option<GuiManHandleLMouseUpFn> {
+        let p = crate::engine::symbols::resolve_sym(super::SymId::GuiManHandleLMouseUp);
+        if p == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), GuiManHandleLMouseUpFn>(core::ptr::with_exposed_provenance::<()>(p as usize)) }) }
+    }
+    pub type GuiManReleaseMouseFn = unsafe extern "C" fn(isize, isize) -> ();
+    #[inline]
+    pub fn gui_man_release_mouse() -> Option<GuiManReleaseMouseFn> {
+        let p = crate::engine::symbols::resolve_sym(super::SymId::GuiManReleaseMouse);
+        if p == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), GuiManReleaseMouseFn>(core::ptr::with_exposed_provenance::<()>(p as usize)) }) }
+    }
+    pub type GuiDragBarHandleLMouseDownFn = unsafe extern "C" fn(isize) -> ();
+    #[inline]
+    pub fn gui_drag_bar_handle_l_mouse_down() -> Option<GuiDragBarHandleLMouseDownFn> {
+        let p = crate::engine::symbols::resolve_sym(super::SymId::GuiDragBarHandleLMouseDown);
+        if p == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), GuiDragBarHandleLMouseDownFn>(core::ptr::with_exposed_provenance::<()>(p as usize)) }) }
+    }
+    pub type GuiDragBarHandleMouseMoveCapturedFn = unsafe extern "C" fn(isize, i32, i32) -> ();
+    #[inline]
+    pub fn gui_drag_bar_handle_mouse_move_captured() -> Option<GuiDragBarHandleMouseMoveCapturedFn> {
+        let p = crate::engine::symbols::resolve_sym(super::SymId::GuiDragBarHandleMouseMoveCaptured);
+        if p == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), GuiDragBarHandleMouseMoveCapturedFn>(core::ptr::with_exposed_provenance::<()>(p as usize)) }) }
+    }
+    pub type GuiDragBarHandleLMouseUpFn = unsafe extern "C" fn(isize) -> ();
+    #[inline]
+    pub fn gui_drag_bar_handle_l_mouse_up() -> Option<GuiDragBarHandleLMouseUpFn> {
+        let p = crate::engine::symbols::resolve_sym(super::SymId::GuiDragBarHandleLMouseUp);
+        if p == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), GuiDragBarHandleLMouseUpFn>(core::ptr::with_exposed_provenance::<()>(p as usize)) }) }
+    }
+    pub type GuiObjectHandleLMouseDownFn = unsafe extern "C" fn(isize) -> ();
+    #[inline]
+    pub fn gui_object_handle_l_mouse_down() -> Option<GuiObjectHandleLMouseDownFn> {
+        let p = crate::engine::symbols::resolve_sym(super::SymId::GuiObjectHandleLMouseDown);
+        if p == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), GuiObjectHandleLMouseDownFn>(core::ptr::with_exposed_provenance::<()>(p as usize)) }) }
+    }
     pub type GuiManRefreshMouseModelFn = unsafe extern "C" fn(isize) -> ();
     #[inline]
     pub fn gui_man_refresh_mouse_model() -> Option<GuiManRefreshMouseModelFn> {
@@ -26810,6 +27196,55 @@ impl crate::runtime::hooks::HookManager {
     }
     pub unsafe fn chain_gui_man_handle_mouse_move(&mut self, handler: fns::GuiManHandleMouseMoveFn, priority: i32) -> *mut fns::GuiManHandleMouseMoveFn {
         self.chain_sym(SymId::GuiManHandleMouseMove, handler as *const () as usize as isize, priority) as *mut fns::GuiManHandleMouseMoveFn
+    }
+    pub unsafe fn install_gui_man_handle_l_mouse_down(&mut self, handler: fns::GuiManHandleLMouseDownFn) -> Option<fns::GuiManHandleLMouseDownFn> {
+        let t = self.install_sym(SymId::GuiManHandleLMouseDown, handler as *const () as usize as isize);
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::GuiManHandleLMouseDownFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+    }
+    pub unsafe fn chain_gui_man_handle_l_mouse_down(&mut self, handler: fns::GuiManHandleLMouseDownFn, priority: i32) -> *mut fns::GuiManHandleLMouseDownFn {
+        self.chain_sym(SymId::GuiManHandleLMouseDown, handler as *const () as usize as isize, priority) as *mut fns::GuiManHandleLMouseDownFn
+    }
+    pub unsafe fn install_gui_man_handle_l_mouse_up(&mut self, handler: fns::GuiManHandleLMouseUpFn) -> Option<fns::GuiManHandleLMouseUpFn> {
+        let t = self.install_sym(SymId::GuiManHandleLMouseUp, handler as *const () as usize as isize);
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::GuiManHandleLMouseUpFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+    }
+    pub unsafe fn chain_gui_man_handle_l_mouse_up(&mut self, handler: fns::GuiManHandleLMouseUpFn, priority: i32) -> *mut fns::GuiManHandleLMouseUpFn {
+        self.chain_sym(SymId::GuiManHandleLMouseUp, handler as *const () as usize as isize, priority) as *mut fns::GuiManHandleLMouseUpFn
+    }
+    pub unsafe fn install_gui_man_release_mouse(&mut self, handler: fns::GuiManReleaseMouseFn) -> Option<fns::GuiManReleaseMouseFn> {
+        let t = self.install_sym(SymId::GuiManReleaseMouse, handler as *const () as usize as isize);
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::GuiManReleaseMouseFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+    }
+    pub unsafe fn chain_gui_man_release_mouse(&mut self, handler: fns::GuiManReleaseMouseFn, priority: i32) -> *mut fns::GuiManReleaseMouseFn {
+        self.chain_sym(SymId::GuiManReleaseMouse, handler as *const () as usize as isize, priority) as *mut fns::GuiManReleaseMouseFn
+    }
+    pub unsafe fn install_gui_drag_bar_handle_l_mouse_down(&mut self, handler: fns::GuiDragBarHandleLMouseDownFn) -> Option<fns::GuiDragBarHandleLMouseDownFn> {
+        let t = self.install_sym(SymId::GuiDragBarHandleLMouseDown, handler as *const () as usize as isize);
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::GuiDragBarHandleLMouseDownFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+    }
+    pub unsafe fn chain_gui_drag_bar_handle_l_mouse_down(&mut self, handler: fns::GuiDragBarHandleLMouseDownFn, priority: i32) -> *mut fns::GuiDragBarHandleLMouseDownFn {
+        self.chain_sym(SymId::GuiDragBarHandleLMouseDown, handler as *const () as usize as isize, priority) as *mut fns::GuiDragBarHandleLMouseDownFn
+    }
+    pub unsafe fn install_gui_drag_bar_handle_mouse_move_captured(&mut self, handler: fns::GuiDragBarHandleMouseMoveCapturedFn) -> Option<fns::GuiDragBarHandleMouseMoveCapturedFn> {
+        let t = self.install_sym(SymId::GuiDragBarHandleMouseMoveCaptured, handler as *const () as usize as isize);
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::GuiDragBarHandleMouseMoveCapturedFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+    }
+    pub unsafe fn chain_gui_drag_bar_handle_mouse_move_captured(&mut self, handler: fns::GuiDragBarHandleMouseMoveCapturedFn, priority: i32) -> *mut fns::GuiDragBarHandleMouseMoveCapturedFn {
+        self.chain_sym(SymId::GuiDragBarHandleMouseMoveCaptured, handler as *const () as usize as isize, priority) as *mut fns::GuiDragBarHandleMouseMoveCapturedFn
+    }
+    pub unsafe fn install_gui_drag_bar_handle_l_mouse_up(&mut self, handler: fns::GuiDragBarHandleLMouseUpFn) -> Option<fns::GuiDragBarHandleLMouseUpFn> {
+        let t = self.install_sym(SymId::GuiDragBarHandleLMouseUp, handler as *const () as usize as isize);
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::GuiDragBarHandleLMouseUpFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+    }
+    pub unsafe fn chain_gui_drag_bar_handle_l_mouse_up(&mut self, handler: fns::GuiDragBarHandleLMouseUpFn, priority: i32) -> *mut fns::GuiDragBarHandleLMouseUpFn {
+        self.chain_sym(SymId::GuiDragBarHandleLMouseUp, handler as *const () as usize as isize, priority) as *mut fns::GuiDragBarHandleLMouseUpFn
+    }
+    pub unsafe fn install_gui_object_handle_l_mouse_down(&mut self, handler: fns::GuiObjectHandleLMouseDownFn) -> Option<fns::GuiObjectHandleLMouseDownFn> {
+        let t = self.install_sym(SymId::GuiObjectHandleLMouseDown, handler as *const () as usize as isize);
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::GuiObjectHandleLMouseDownFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+    }
+    pub unsafe fn chain_gui_object_handle_l_mouse_down(&mut self, handler: fns::GuiObjectHandleLMouseDownFn, priority: i32) -> *mut fns::GuiObjectHandleLMouseDownFn {
+        self.chain_sym(SymId::GuiObjectHandleLMouseDown, handler as *const () as usize as isize, priority) as *mut fns::GuiObjectHandleLMouseDownFn
     }
     pub unsafe fn install_gui_man_refresh_mouse_model(&mut self, handler: fns::GuiManRefreshMouseModelFn) -> Option<fns::GuiManRefreshMouseModelFn> {
         let t = self.install_sym(SymId::GuiManRefreshMouseModel, handler as *const () as usize as isize);

@@ -130,6 +130,13 @@ global using unsafe GuiManShowTooltipTextFn = delegate* unmanaged<nint, nint, in
 global using unsafe GuiManHideTooltipTextFn = delegate* unmanaged<nint, void>;
 global using unsafe GuiManHandleKeyPressFn = delegate* unmanaged<nint, int, int>;
 global using unsafe GuiManHandleMouseMoveFn = delegate* unmanaged<nint, int, int, void>;
+global using unsafe GuiManHandleLMouseDownFn = delegate* unmanaged<nint, int, int>;
+global using unsafe GuiManHandleLMouseUpFn = delegate* unmanaged<nint, void>;
+global using unsafe GuiManReleaseMouseFn = delegate* unmanaged<nint, nint, void>;
+global using unsafe GuiDragBarHandleLMouseDownFn = delegate* unmanaged<nint, void>;
+global using unsafe GuiDragBarHandleMouseMoveCapturedFn = delegate* unmanaged<nint, int, int, void>;
+global using unsafe GuiDragBarHandleLMouseUpFn = delegate* unmanaged<nint, void>;
+global using unsafe GuiObjectHandleLMouseDownFn = delegate* unmanaged<nint, void>;
 global using unsafe GuiManRefreshMouseModelFn = delegate* unmanaged<nint, void>;
 global using unsafe GuiEditHandleLMouseDownFn = delegate* unmanaged<nint, void>;
 global using unsafe GuiEditSetFocusFn = delegate* unmanaged<nint, void>;
@@ -1858,6 +1865,21 @@ public readonly unsafe partial struct CGuiContainer(IntPtr ptr)
     public ref int Rows => ref *(int*)(Ptr + EngineLayout.ContainerRows);
 }
 
+/// <summary>Typed view of an engine <c>CGuiDragBar*</c>.</summary>
+public readonly unsafe partial struct CGuiDragBar(IntPtr ptr)
+{
+    /// <summary>The engine object.</summary>
+    public readonly IntPtr Ptr = ptr;
+    /// <summary>No object.</summary>
+    public bool IsNull => Ptr == IntPtr.Zero;
+    /// <inheritdoc cref="EngineLayout.GuiDragBarOffsetX"/>
+    public ref float DragOffsetX => ref *(float*)(Ptr + EngineLayout.GuiDragBarOffsetX);
+    /// <inheritdoc cref="EngineLayout.GuiDragBarOffsetY"/>
+    public ref float DragOffsetY => ref *(float*)(Ptr + EngineLayout.GuiDragBarOffsetY);
+    /// <inheritdoc cref="EngineLayout.GuiDragBarDraggedModel"/>
+    public ref IntPtr DraggedModel => ref *(IntPtr*)(Ptr + EngineLayout.GuiDragBarDraggedModel);
+}
+
 /// <summary>Typed view of an engine <c>CGuiDragSource*</c>.</summary>
 public readonly unsafe partial struct CGuiDragSource(IntPtr ptr)
 {
@@ -2066,12 +2088,16 @@ public readonly unsafe partial struct CGuiMan(IntPtr ptr)
     public readonly IntPtr Ptr = ptr;
     /// <summary>No object.</summary>
     public bool IsNull => Ptr == IntPtr.Zero;
+    /// <inheritdoc cref="EngineLayout.GuiManActivePanels"/>
+    public ref IntPtr ActivePanels => ref *(IntPtr*)(Ptr + EngineLayout.GuiManActivePanels);
     /// <inheritdoc cref="EngineLayout.GuiManDoubleClick"/>
     public ref int DoubleClick => ref *(int*)(Ptr + EngineLayout.GuiManDoubleClick);
     /// <inheritdoc cref="SymbolMap.GuiManHideTooltipText"/>
     public void GuiManHideTooltipText() => EngineFn.GuiManHideTooltipText(Ptr);
     /// <inheritdoc cref="SymbolMap.GuiManRefreshMouseModel"/>
     public void GuiManRefreshMouseModel() => EngineFn.GuiManRefreshMouseModel(Ptr);
+    /// <inheritdoc cref="SymbolMap.GuiManReleaseMouse"/>
+    public void GuiManReleaseMouse(IntPtr obj) => EngineFn.GuiManReleaseMouse(Ptr, obj);
     /// <inheritdoc cref="SymbolMap.GuiObjectHitCheck"/>
     public IntPtr GuiObjectHitCheck(int x, int y, int fresh, int mask) => EngineFn.GuiObjectHitCheck(Ptr, x, y, fresh, mask);
     /// <inheritdoc cref="SymbolMap.GuiUpdateAndRender"/>
@@ -2084,14 +2110,26 @@ public readonly unsafe partial struct CGuiMan(IntPtr ptr)
     public Span<float> HitPoint { [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)] get => new((void*)(Ptr + EngineLayout.GuiManHitPoint), 3); }
     /// <inheritdoc cref="EngineLayout.GuiManKeyboard"/>
     public ref IntPtr KeyboardFocus => ref *(IntPtr*)(Ptr + EngineLayout.GuiManKeyboard);
+    /// <inheritdoc cref="EngineLayout.GuiManLastClicked"/>
+    public ref IntPtr LastClickedObject => ref *(IntPtr*)(Ptr + EngineLayout.GuiManLastClicked);
     /// <inheritdoc cref="EngineLayout.GuiManModalCount"/>
     public ref int ModalCount => ref *(int*)(Ptr + EngineLayout.GuiManModalCount);
     /// <inheritdoc cref="EngineLayout.GuiManCapture"/>
     public ref IntPtr MouseCapture => ref *(IntPtr*)(Ptr + EngineLayout.GuiManCapture);
+    /// <inheritdoc cref="EngineLayout.GuiManMouseModel"/>
+    public ref IntPtr MouseModel => ref *(IntPtr*)(Ptr + EngineLayout.GuiManMouseModel);
+    /// <inheritdoc cref="EngineLayout.GuiManMouseOverlaySceneView"/>
+    public ref IntPtr MouseOverlaySceneView => ref *(IntPtr*)(Ptr + EngineLayout.GuiManMouseOverlaySceneView);
     /// <inheritdoc cref="EngineLayout.GuiManMouseX"/>
     public ref int MouseX => ref *(int*)(Ptr + EngineLayout.GuiManMouseX);
     /// <inheritdoc cref="EngineLayout.GuiManMouseY"/>
     public ref int MouseY => ref *(int*)(Ptr + EngineLayout.GuiManMouseY);
+    /// <inheritdoc cref="EngineLayout.GuiManOverlaySceneView"/>
+    public ref IntPtr OverlaySceneView => ref *(IntPtr*)(Ptr + EngineLayout.GuiManOverlaySceneView);
+    /// <inheritdoc cref="EngineLayout.GuiManSceneViewCount"/>
+    public ref int SceneViewCount => ref *(int*)(Ptr + EngineLayout.GuiManSceneViewCount);
+    /// <inheritdoc cref="EngineLayout.GuiManSceneViews"/>
+    public ref IntPtr SceneViews => ref *(IntPtr*)(Ptr + EngineLayout.GuiManSceneViews);
     /// <inheritdoc cref="EngineLayout.GuiManTipBubble"/>
     public ref IntPtr TooltipBubble => ref *(IntPtr*)(Ptr + EngineLayout.GuiManTipBubble);
     /// <inheritdoc cref="EngineLayout.GuiManTipObject"/>
@@ -2124,14 +2162,22 @@ public readonly unsafe partial struct CGuiObject(IntPtr ptr)
     public readonly IntPtr Ptr = ptr;
     /// <summary>No object.</summary>
     public bool IsNull => Ptr == IntPtr.Zero;
+    /// <inheritdoc cref="EngineLayout.GuiObjectAsGuiPanelSlot"/>
+    public IntPtr AsGuiPanel() => ((delegate* unmanaged<IntPtr, IntPtr>)AsGuiPanelFn)(Ptr);
+    /// <inheritdoc cref="EngineLayout.GuiObjectAsGuiPanelSlot"/>
+    public IntPtr AsGuiPanelFn => *(IntPtr*)(*(IntPtr*)Ptr + EngineLayout.GuiObjectAsGuiPanelSlot);
     /// <inheritdoc cref="EngineLayout.GuiObjectFlags"/>
     public ref uint Flags => ref *(uint*)(Ptr + EngineLayout.GuiObjectFlags);
     /// <inheritdoc cref="EngineLayout.GuiObjTypeSlot"/>
     public int GetGuiObjType() => ((delegate* unmanaged<IntPtr, int>)GetGuiObjTypeFn)(Ptr);
     /// <inheritdoc cref="EngineLayout.GuiObjTypeSlot"/>
     public IntPtr GetGuiObjTypeFn => *(IntPtr*)(*(IntPtr*)Ptr + EngineLayout.GuiObjTypeSlot);
+    /// <inheritdoc cref="EngineLayout.GuiObjectHandleLMouseDownSlot"/>
+    public IntPtr HandleLMouseDownFn => *(IntPtr*)(*(IntPtr*)Ptr + EngineLayout.GuiObjectHandleLMouseDownSlot);
     /// <inheritdoc cref="EngineLayout.GuiObjectModel"/>
     public ref IntPtr Model => ref *(IntPtr*)(Ptr + EngineLayout.GuiObjectModel);
+    /// <inheritdoc cref="EngineLayout.GuiObjectParent"/>
+    public ref IntPtr Parent => ref *(IntPtr*)(Ptr + EngineLayout.GuiObjectParent);
 }
 
 /// <summary>Typed view of an engine <c>CGuiPanel*</c>.</summary>
@@ -2149,6 +2195,12 @@ public readonly unsafe partial struct CGuiPanel(IntPtr ptr)
     public void GuiPanelHide() => EngineFn.GuiPanelHide(Ptr);
     /// <inheritdoc cref="SymbolMap.GuiPanelUnToggleOff"/>
     public void GuiPanelUnToggleOff() => EngineFn.GuiPanelUnToggleOff(Ptr);
+    /// <inheritdoc cref="EngineLayout.GuiPanelPanelEventCount"/>
+    public ref int PanelEventCount => ref *(int*)(Ptr + EngineLayout.GuiPanelPanelEventCount);
+    /// <inheritdoc cref="EngineLayout.GuiPanelPanelEventObjects"/>
+    public ref IntPtr PanelEventObjects => ref *(IntPtr*)(Ptr + EngineLayout.GuiPanelPanelEventObjects);
+    /// <inheritdoc cref="EngineLayout.GuiPanelSceneView"/>
+    public ref IntPtr SceneView => ref *(IntPtr*)(Ptr + EngineLayout.GuiPanelSceneView);
     /// <inheritdoc cref="SymbolMap.SetPositionScreen"/>
     public void SetPositionScreen(int x, int y) => EngineFn.SetPositionScreen(Ptr, x, y);
     /// <inheritdoc cref="EngineLayout.GuiPanelState"/>
@@ -3672,6 +3724,23 @@ public readonly unsafe partial struct CResWave(IntPtr ptr)
     public bool IsNull => Ptr == IntPtr.Zero;
     /// <inheritdoc cref="EngineLayout.CResWaveCompressed"/>
     public ref int Compressed => ref *(int*)(Ptr + EngineLayout.CResWaveCompressed);
+}
+
+/// <summary>Typed view of an engine <c>CSceneView*</c>.</summary>
+public readonly unsafe partial struct CSceneView(IntPtr ptr)
+{
+    /// <summary>The engine object.</summary>
+    public readonly IntPtr Ptr = ptr;
+    /// <summary>No object.</summary>
+    public bool IsNull => Ptr == IntPtr.Zero;
+    /// <inheritdoc cref="EngineLayout.SceneViewActive"/>
+    public ref byte Active => ref *(byte*)(Ptr + EngineLayout.SceneViewActive);
+    /// <inheritdoc cref="EngineLayout.SceneViewCamera"/>
+    public ref IntPtr Camera => ref *(IntPtr*)(Ptr + EngineLayout.SceneViewCamera);
+    /// <inheritdoc cref="EngineLayout.SceneViewName"/>
+    public Span<byte> Name { [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)] get => new((void*)(Ptr + EngineLayout.SceneViewName), 71); }
+    /// <inheritdoc cref="EngineLayout.SceneViewScene"/>
+    public ref IntPtr Scene => ref *(IntPtr*)(Ptr + EngineLayout.SceneViewScene);
 }
 
 /// <summary>Typed view of an engine <c>CSteamInstalledMod*</c>.</summary>
@@ -5718,6 +5787,34 @@ public static unsafe class EngineFn
     private static bool _GuiManHandleMouseMoveDone;
     /// <inheritdoc cref="SymbolMap.GuiManHandleMouseMove"/>
     public static GuiManHandleMouseMoveFn GuiManHandleMouseMove => (GuiManHandleMouseMoveFn)(_GuiManHandleMouseMoveDone ? _GuiManHandleMouseMove : Resolve(ref _GuiManHandleMouseMove, ref _GuiManHandleMouseMoveDone, SymbolMap.GuiManHandleMouseMove));
+    private static IntPtr _GuiManHandleLMouseDown;
+    private static bool _GuiManHandleLMouseDownDone;
+    /// <inheritdoc cref="SymbolMap.GuiManHandleLMouseDown"/>
+    public static GuiManHandleLMouseDownFn GuiManHandleLMouseDown => (GuiManHandleLMouseDownFn)(_GuiManHandleLMouseDownDone ? _GuiManHandleLMouseDown : Resolve(ref _GuiManHandleLMouseDown, ref _GuiManHandleLMouseDownDone, SymbolMap.GuiManHandleLMouseDown));
+    private static IntPtr _GuiManHandleLMouseUp;
+    private static bool _GuiManHandleLMouseUpDone;
+    /// <inheritdoc cref="SymbolMap.GuiManHandleLMouseUp"/>
+    public static GuiManHandleLMouseUpFn GuiManHandleLMouseUp => (GuiManHandleLMouseUpFn)(_GuiManHandleLMouseUpDone ? _GuiManHandleLMouseUp : Resolve(ref _GuiManHandleLMouseUp, ref _GuiManHandleLMouseUpDone, SymbolMap.GuiManHandleLMouseUp));
+    private static IntPtr _GuiManReleaseMouse;
+    private static bool _GuiManReleaseMouseDone;
+    /// <inheritdoc cref="SymbolMap.GuiManReleaseMouse"/>
+    public static GuiManReleaseMouseFn GuiManReleaseMouse => (GuiManReleaseMouseFn)(_GuiManReleaseMouseDone ? _GuiManReleaseMouse : Resolve(ref _GuiManReleaseMouse, ref _GuiManReleaseMouseDone, SymbolMap.GuiManReleaseMouse));
+    private static IntPtr _GuiDragBarHandleLMouseDown;
+    private static bool _GuiDragBarHandleLMouseDownDone;
+    /// <inheritdoc cref="SymbolMap.GuiDragBarHandleLMouseDown"/>
+    public static GuiDragBarHandleLMouseDownFn GuiDragBarHandleLMouseDown => (GuiDragBarHandleLMouseDownFn)(_GuiDragBarHandleLMouseDownDone ? _GuiDragBarHandleLMouseDown : Resolve(ref _GuiDragBarHandleLMouseDown, ref _GuiDragBarHandleLMouseDownDone, SymbolMap.GuiDragBarHandleLMouseDown));
+    private static IntPtr _GuiDragBarHandleMouseMoveCaptured;
+    private static bool _GuiDragBarHandleMouseMoveCapturedDone;
+    /// <inheritdoc cref="SymbolMap.GuiDragBarHandleMouseMoveCaptured"/>
+    public static GuiDragBarHandleMouseMoveCapturedFn GuiDragBarHandleMouseMoveCaptured => (GuiDragBarHandleMouseMoveCapturedFn)(_GuiDragBarHandleMouseMoveCapturedDone ? _GuiDragBarHandleMouseMoveCaptured : Resolve(ref _GuiDragBarHandleMouseMoveCaptured, ref _GuiDragBarHandleMouseMoveCapturedDone, SymbolMap.GuiDragBarHandleMouseMoveCaptured));
+    private static IntPtr _GuiDragBarHandleLMouseUp;
+    private static bool _GuiDragBarHandleLMouseUpDone;
+    /// <inheritdoc cref="SymbolMap.GuiDragBarHandleLMouseUp"/>
+    public static GuiDragBarHandleLMouseUpFn GuiDragBarHandleLMouseUp => (GuiDragBarHandleLMouseUpFn)(_GuiDragBarHandleLMouseUpDone ? _GuiDragBarHandleLMouseUp : Resolve(ref _GuiDragBarHandleLMouseUp, ref _GuiDragBarHandleLMouseUpDone, SymbolMap.GuiDragBarHandleLMouseUp));
+    private static IntPtr _GuiObjectHandleLMouseDown;
+    private static bool _GuiObjectHandleLMouseDownDone;
+    /// <inheritdoc cref="SymbolMap.GuiObjectHandleLMouseDown"/>
+    public static GuiObjectHandleLMouseDownFn GuiObjectHandleLMouseDown => (GuiObjectHandleLMouseDownFn)(_GuiObjectHandleLMouseDownDone ? _GuiObjectHandleLMouseDown : Resolve(ref _GuiObjectHandleLMouseDown, ref _GuiObjectHandleLMouseDownDone, SymbolMap.GuiObjectHandleLMouseDown));
     private static IntPtr _GuiManRefreshMouseModel;
     private static bool _GuiManRefreshMouseModelDone;
     /// <inheritdoc cref="SymbolMap.GuiManRefreshMouseModel"/>
@@ -8567,6 +8664,48 @@ public static unsafe class EngineHooks
     /// <summary>Chains onto <see cref="SymbolMap.GuiManHandleMouseMove"/>; returns the slot holding the next layer, or null.</summary>
     public static GuiManHandleMouseMoveFn* ChainGuiManHandleMouseMove(this HookService h, GuiManHandleMouseMoveFn handler, int priority) =>
         (GuiManHandleMouseMoveFn*)h.Chain(SymbolMap.GuiManHandleMouseMove, (IntPtr)handler, priority);
+    /// <summary>Hooks <see cref="SymbolMap.GuiManHandleLMouseDown"/>; returns the original, or null.</summary>
+    public static GuiManHandleLMouseDownFn InstallGuiManHandleLMouseDown(this HookService h, GuiManHandleLMouseDownFn handler) =>
+        (GuiManHandleLMouseDownFn)h.Install(SymbolMap.GuiManHandleLMouseDown, (IntPtr)handler);
+    /// <summary>Chains onto <see cref="SymbolMap.GuiManHandleLMouseDown"/>; returns the slot holding the next layer, or null.</summary>
+    public static GuiManHandleLMouseDownFn* ChainGuiManHandleLMouseDown(this HookService h, GuiManHandleLMouseDownFn handler, int priority) =>
+        (GuiManHandleLMouseDownFn*)h.Chain(SymbolMap.GuiManHandleLMouseDown, (IntPtr)handler, priority);
+    /// <summary>Hooks <see cref="SymbolMap.GuiManHandleLMouseUp"/>; returns the original, or null.</summary>
+    public static GuiManHandleLMouseUpFn InstallGuiManHandleLMouseUp(this HookService h, GuiManHandleLMouseUpFn handler) =>
+        (GuiManHandleLMouseUpFn)h.Install(SymbolMap.GuiManHandleLMouseUp, (IntPtr)handler);
+    /// <summary>Chains onto <see cref="SymbolMap.GuiManHandleLMouseUp"/>; returns the slot holding the next layer, or null.</summary>
+    public static GuiManHandleLMouseUpFn* ChainGuiManHandleLMouseUp(this HookService h, GuiManHandleLMouseUpFn handler, int priority) =>
+        (GuiManHandleLMouseUpFn*)h.Chain(SymbolMap.GuiManHandleLMouseUp, (IntPtr)handler, priority);
+    /// <summary>Hooks <see cref="SymbolMap.GuiManReleaseMouse"/>; returns the original, or null.</summary>
+    public static GuiManReleaseMouseFn InstallGuiManReleaseMouse(this HookService h, GuiManReleaseMouseFn handler) =>
+        (GuiManReleaseMouseFn)h.Install(SymbolMap.GuiManReleaseMouse, (IntPtr)handler);
+    /// <summary>Chains onto <see cref="SymbolMap.GuiManReleaseMouse"/>; returns the slot holding the next layer, or null.</summary>
+    public static GuiManReleaseMouseFn* ChainGuiManReleaseMouse(this HookService h, GuiManReleaseMouseFn handler, int priority) =>
+        (GuiManReleaseMouseFn*)h.Chain(SymbolMap.GuiManReleaseMouse, (IntPtr)handler, priority);
+    /// <summary>Hooks <see cref="SymbolMap.GuiDragBarHandleLMouseDown"/>; returns the original, or null.</summary>
+    public static GuiDragBarHandleLMouseDownFn InstallGuiDragBarHandleLMouseDown(this HookService h, GuiDragBarHandleLMouseDownFn handler) =>
+        (GuiDragBarHandleLMouseDownFn)h.Install(SymbolMap.GuiDragBarHandleLMouseDown, (IntPtr)handler);
+    /// <summary>Chains onto <see cref="SymbolMap.GuiDragBarHandleLMouseDown"/>; returns the slot holding the next layer, or null.</summary>
+    public static GuiDragBarHandleLMouseDownFn* ChainGuiDragBarHandleLMouseDown(this HookService h, GuiDragBarHandleLMouseDownFn handler, int priority) =>
+        (GuiDragBarHandleLMouseDownFn*)h.Chain(SymbolMap.GuiDragBarHandleLMouseDown, (IntPtr)handler, priority);
+    /// <summary>Hooks <see cref="SymbolMap.GuiDragBarHandleMouseMoveCaptured"/>; returns the original, or null.</summary>
+    public static GuiDragBarHandleMouseMoveCapturedFn InstallGuiDragBarHandleMouseMoveCaptured(this HookService h, GuiDragBarHandleMouseMoveCapturedFn handler) =>
+        (GuiDragBarHandleMouseMoveCapturedFn)h.Install(SymbolMap.GuiDragBarHandleMouseMoveCaptured, (IntPtr)handler);
+    /// <summary>Chains onto <see cref="SymbolMap.GuiDragBarHandleMouseMoveCaptured"/>; returns the slot holding the next layer, or null.</summary>
+    public static GuiDragBarHandleMouseMoveCapturedFn* ChainGuiDragBarHandleMouseMoveCaptured(this HookService h, GuiDragBarHandleMouseMoveCapturedFn handler, int priority) =>
+        (GuiDragBarHandleMouseMoveCapturedFn*)h.Chain(SymbolMap.GuiDragBarHandleMouseMoveCaptured, (IntPtr)handler, priority);
+    /// <summary>Hooks <see cref="SymbolMap.GuiDragBarHandleLMouseUp"/>; returns the original, or null.</summary>
+    public static GuiDragBarHandleLMouseUpFn InstallGuiDragBarHandleLMouseUp(this HookService h, GuiDragBarHandleLMouseUpFn handler) =>
+        (GuiDragBarHandleLMouseUpFn)h.Install(SymbolMap.GuiDragBarHandleLMouseUp, (IntPtr)handler);
+    /// <summary>Chains onto <see cref="SymbolMap.GuiDragBarHandleLMouseUp"/>; returns the slot holding the next layer, or null.</summary>
+    public static GuiDragBarHandleLMouseUpFn* ChainGuiDragBarHandleLMouseUp(this HookService h, GuiDragBarHandleLMouseUpFn handler, int priority) =>
+        (GuiDragBarHandleLMouseUpFn*)h.Chain(SymbolMap.GuiDragBarHandleLMouseUp, (IntPtr)handler, priority);
+    /// <summary>Hooks <see cref="SymbolMap.GuiObjectHandleLMouseDown"/>; returns the original, or null.</summary>
+    public static GuiObjectHandleLMouseDownFn InstallGuiObjectHandleLMouseDown(this HookService h, GuiObjectHandleLMouseDownFn handler) =>
+        (GuiObjectHandleLMouseDownFn)h.Install(SymbolMap.GuiObjectHandleLMouseDown, (IntPtr)handler);
+    /// <summary>Chains onto <see cref="SymbolMap.GuiObjectHandleLMouseDown"/>; returns the slot holding the next layer, or null.</summary>
+    public static GuiObjectHandleLMouseDownFn* ChainGuiObjectHandleLMouseDown(this HookService h, GuiObjectHandleLMouseDownFn handler, int priority) =>
+        (GuiObjectHandleLMouseDownFn*)h.Chain(SymbolMap.GuiObjectHandleLMouseDown, (IntPtr)handler, priority);
     /// <summary>Hooks <see cref="SymbolMap.GuiManRefreshMouseModel"/>; returns the original, or null.</summary>
     public static GuiManRefreshMouseModelFn InstallGuiManRefreshMouseModel(this HookService h, GuiManRefreshMouseModelFn handler) =>
         (GuiManRefreshMouseModelFn)h.Install(SymbolMap.GuiManRefreshMouseModel, (IntPtr)handler);

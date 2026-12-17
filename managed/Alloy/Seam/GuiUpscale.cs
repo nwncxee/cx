@@ -1,4 +1,5 @@
 using System;
+using System.Numerics;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using CX.Alloy.Db;
@@ -58,28 +59,60 @@ internal static unsafe class GuiUpscale
     /// invalid answer when the scale is 1, the function did not resolve, the camera has no shell, or it declined.</summary>
     internal static void Ask(DbId cam, float vx, float vy, float vw, float vh, float guiScale,
                              out DbCamera.ViewUpscale up)
+        => Ask(cam, vx, vy, vw, vh, guiScale, out up, out _, out _, out _);
+
+    internal static void Ask(DbId cam, float vx, float vy, float vw, float vh, float guiScale,
+                             out DbCamera.ViewUpscale up, out float appliedDx, out float appliedDyGl,
+                             out Vector4 baseVp)
     {
         up = default;
-        if (MathF.Abs(guiScale - 1f) < Epsilon) return;
-        var fn = EngineFn.CameraUpscaleViewport;
-        if (fn == null || !SceneDb.Cameras.Valid(cam)) return;
+        appliedDx = 0f;
+        appliedDyGl = 0f;
+        baseVp = new Vector4(vx, vy, vw, vh);
+        bool isScaleOne = MathF.Abs(guiScale - 1f) < Epsilon;
+        bool hasOffsets = RustHost.NativePanelsHasOffsets;
+        if (!SceneDb.Cameras.Valid(cam)) return;
         int i = cam.Index;
+        float cw = SceneDb.CamViewW[i], ch = SceneDb.CamViewH[i];
+        if (cw != 0f || ch != 0f)
+            baseVp = new Vector4(SceneDb.CamViewX[i], SceneDb.CamViewY[i], cw, ch);
+        if (isScaleOne && !hasOffsets) return;
+        var fn = EngineFn.CameraUpscaleViewport;
+        if ((isScaleOne ? false : fn == null) && !hasOffsets) return;
         DbId scene = SceneDb.CamScene[i];
-        if (!SceneDb.Scenes.Valid(scene) || SceneDb.CamFacade[i] == 0) { Said(i, scene, 1, in up); return; }
-        byte* dst = (byte*)Unsafe.AsPointer(ref new Scene(NameBlock).Name);
-        dst[SceneDb.SceneNameBytes(scene, new Span<byte>(dst, NameBytes))] = 0;
-        new Camera(Cam).ParkedShell = SceneDb.CamFacade[i];
+        if (!SceneDb.Scenes.Valid(scene) || SceneDb.CamFacade[i] == 0)
+        {
+            if (!isScaleOne) Said(i, scene, 1, in up);
+            return;
+        }
+        bool isWorld = SceneDb.SceneIsWorld[scene.Index];
+        if (isScaleOne && isWorld) return;
         float* vp = stackalloc float[4] { vx, vy, vw, vh };
-        float* rect = stackalloc float[4] { SceneDb.CamViewX[i], SceneDb.CamViewY[i], SceneDb.CamViewW[i], SceneDb.CamViewH[i] };
+        float* rect = stackalloc float[4] { SceneDb.CamViewX[i], SceneDb.CamViewY[i], cw, ch };
         float* o = stackalloc float[OutFloats];
         for (int k = 0; k < OutFloats; k++) o[k] = 0f;
-        if (fn(Cam, vp, rect, o) != 0)
+        bool valid = false;
+        if (!isScaleOne && fn != null)
+        {
+            byte* dst = (byte*)Unsafe.AsPointer(ref new Scene(NameBlock).Name);
+            dst[SceneDb.SceneNameBytes(scene, new Span<byte>(dst, NameBytes))] = 0;
+            new Camera(Cam).ParkedShell = SceneDb.CamFacade[i];
+            valid = fn(Cam, vp, rect, o) != 0;
+            if (valid && (cw != 0f || ch != 0f))
+                baseVp = new Vector4(o[0], o[1], o[2], o[3]);
+        }
+        if (hasOffsets && !isWorld)
+            valid = RustHost.NativePanelsApplyUpscale(
+                SceneDb.CamFacade[i], SceneDb.SceneFacade[scene.Index], vp, rect, valid, o,
+                out appliedDx, out appliedDyGl);
+        if (valid)
         {
             up.Valid = true;
             up.X = o[0]; up.Y = o[1]; up.W = o[2]; up.H = o[3];
             up.Mode = o[4]; up.OffX = o[5]; up.OffY = o[6]; up.PickX = o[7]; up.PickY = o[8]; up.Scale = o[9];
         }
-        Said(i, scene, up.Valid ? (byte)(Answered + (int)up.Mode) : Declined, in up);
+        if (!isScaleOne)
+            Said(i, scene, up.Valid ? (byte)(Answered + (int)up.Mode) : Declined, in up);
     }
 
     /// <summary>What each camera's last answer was, by <see cref="Said"/>'s code; a change is one cx.log line.</summary>

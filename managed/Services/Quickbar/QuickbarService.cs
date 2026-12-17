@@ -76,7 +76,17 @@ public sealed unsafe partial class QuickbarService : IExtenderService
         _window = new Window(0, 0, 0, 0)
         {
             Focusable = false,
-            DrawContent = () => { if (GameGate.InGame) Tick(Metrics.GameUiScale); else Sleep(); },
+            DrawContent = () =>
+            {
+                if (!GameGate.InGame) { Sleep(); return; }
+                Tick(Metrics.GameUiScale);
+                if (!ChatService.Enabled)
+                {
+                    RenderFrame[] extra = _extraFrames;
+                    for (int i = 0; i < extra.Length; i++)
+                        if (extra[i].Count > 0) TextRig.DrawBatch(extra[i].Verts, extra[i].Count);
+                }
+            },
         };
     }
 
@@ -123,6 +133,7 @@ public sealed unsafe partial class QuickbarService : IExtenderService
     public static bool SnapRectOut(out (float X, float Y, float W, float H) r)
     {
         if (CxActive) return CxRect(out r);
+        if (UiKnobs.NativeMove.V && RustHost.NativePanelsDebugCount() > 0) { r = default; return false; }
         RustHost.QuickbarViewport(out int vpW, out int vpH);
         if ((QuickbarKnobs.Enabled.V && QuickbarKnobs.Hidden.V) || vpW <= 0 || vpH <= 0) { r = default; return false; }
         r = ScreenRect(vpW, vpH, Metrics.GameUiScale, QuickbarKnobs.Enabled.V, QuickbarKnobs.Alignment);
