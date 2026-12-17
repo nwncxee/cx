@@ -447,8 +447,13 @@ public static partial class WindowRenderer
                 {
                     check.Expect(System.MathF.Abs(nh[0].W - nameW) < 0.01f, $"the spot spans the name before the colon: {nh[0].W} of {nameW}");
                     nameWin.HoveredPortrait = 0;
-                    check.Expect(NameTip(nameWin, nh) is { } t && t.Name == "Gamer123" && t.Y == nh[0].Y + nh[0].H,
+                    check.Expect(NameTip(nameWin, nh) is { } t && t.Name == "Gamer123" && t.Y == nh[0].Y + nh[0].H && t.Above == nh[0].Y,
                                  "hovering the name shows the player name, hung under the row");
+                    // A 20px tip in a window spanning 0..300. Oracle: the arithmetic written out.
+                    check.Expect(TipTop(100f, 80f, 20f, 0f, 300f) == 100f, "a tip with room below stays under its row");
+                    check.Expect(TipTop(290f, 270f, 20f, 0f, 300f) == 250f, "a tip that would leave the window's bottom goes above its row");
+                    check.Expect(TipTop(290f, null, 20f, 0f, 300f) == 280f, "a portrait's tip slides up to the bottom edge");
+                    check.Expect(TipTop(10f, 5f, 20f, 0f, 12f) == 0f, "and none goes over the window's top");
                     check.Expect(Build(nameWin, settings, nameStore, atlas, showFooter: false, editText: "", caret: 0, showGrip: false).Count > bare.Count,
                                  "and the tip is drawn into the frame");
                 }
