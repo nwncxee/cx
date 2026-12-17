@@ -2020,9 +2020,10 @@ mod tests {
             let mut out_m = [0.0f32; 16];
             assert_eq!(cxrs_p19_tails_world_depth_fold(m.as_ptr(), out_m.as_mut_ptr()), 1);
 
-            // Unaligned pointer rejection
-            let mut raw = [0u8; 32];
-            let unaligned = raw.as_mut_ptr().add(1) as *mut HlodDecoded;
+            // Unaligned pointer rejection. The backing is i32-aligned, so one byte in is off the record's
+            // alignment wherever the array lands; a byte array's own address is any at all under Miri.
+            let mut raw = [0i32; 8];
+            let unaligned = raw.as_mut_ptr().cast::<u8>().add(1) as *mut HlodDecoded;
             assert_eq!(cxrs_p19_tails_cull_decode_hlod(0.0, unaligned), 0);
 
             // Overlapping slice rejection in text_bake_crop_enhance_rgba
