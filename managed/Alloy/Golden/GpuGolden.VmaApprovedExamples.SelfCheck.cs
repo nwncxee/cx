@@ -180,12 +180,12 @@ internal static partial class GpuGolden
     private const int StagingSide = 5000;
 
     /// <summary>L1 and L2: a lone 100 MB texture, then six more back to back in one frame, each read back whole while
-    /// the staging held stays inside 256 MiB; it stays where the load left it ten frames on and is 64 MiB a thousand on.
+    /// the staging held stays inside 256 MiB; it stays where the load left it ten frames on and is one upload block a thousand on.
     /// On its own suite, which skips on a device too small to hold the load. Oracle: hand-written byte patterns.</summary>
     private static void StagingLoad(VkBackend vk, ExtenderLog log)
     {
         const int Textures = 6;
-        const long Budget = 256 * MiB, OneBlock = 64 * MiB;
+        const long Budget = 256 * MiB, OneBlock = (long)VkBackend.UploadBlockBytes;
         var check = new Checker(log, "GpuGolden.StagingLoad.SelfCheck");
         long want = (long)(Textures + 2) * StagingSide * StagingSide * 4 + Budget;
         vk.DeviceLocalBytes(out long usage, out long budget, out _, out _);
@@ -227,7 +227,7 @@ internal static partial class GpuGolden
             for (int f = 0; f < 1000; f++) vk.Submit(new CommandList("golden idle frame", 1 << 8, log));
             vk.ReadBack(rb, got.AsSpan(0, 4));
             vk.Submit(new CommandList("golden idle frame", 1 << 8, log));
-            check.Expect(vk.Staging.Bytes == (ulong)OneBlock, $"L2: a thousand idle frames on, the staging held is {vk.Staging.Bytes / MiB}MiB, not 64MiB");
+            check.Expect(vk.Staging.Bytes == (ulong)OneBlock, $"L2: a thousand idle frames on, the staging held is {vk.Staging.Bytes / MiB}MiB, not one {OneBlock / MiB}MiB block");
         }
         finally
         {

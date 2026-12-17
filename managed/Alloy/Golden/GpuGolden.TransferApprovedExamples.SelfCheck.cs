@@ -95,7 +95,8 @@ internal static partial class GpuGolden
         finally { vk.Destroy(buf); }
     }
 
-    /// <summary>E3: a new 2x2 texture's base filled, its mips generated; mip 1 is the average of the four texels.
+    /// <summary>E3: a new 2x2 texture's base filled, its mips generated; mip 1 is the average of the four texels. The
+    /// base fill of a texture mipped in the same batch stays on the graphics queue, beside the blits that read it.
     /// Oracle by hand: red 0/100/200/40 -> 85, green 10/20/30/40 -> 25, blue 255/255/1/1 -> 128, alpha 255.</summary>
     private static void TransferMips(VkBackend vk, Checker check, Checker queue, ExtenderLog log)
     {
@@ -119,7 +120,7 @@ internal static partial class GpuGolden
             int worst = 0;
             for (int k = 0; k < 4; k++) worst = Math.Max(worst, Math.Abs(got[k] - want[k]));
             check.Expect(read && worst <= 1, $"E3: mip 1 reads {got[0]},{got[1]},{got[2]},{got[3]}, not the base's average 85,25,128,255");
-            Ships(vk, queue, before, 1, "E3: the base fill");
+            Ships(vk, queue, before, 0, "E3: the base fill of a texture mipped in the same batch");
         }
         finally
         {

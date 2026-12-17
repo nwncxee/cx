@@ -9,7 +9,8 @@ namespace CX.Alloy;
 /// <summary>
 /// A texture index past what the device seats reads the empty texture, and one inside reads its texture. A plain
 /// regression golden: the behaviour held before the bindless cap moved out of the shader text, so it cannot go red
-/// first. Oracle: a white texel uploaded here by hand, and the backend's zero texel.
+/// first. Oracle: a white texel uploaded here by hand, and the backend's zero texel, which is opaque black as an
+/// unbound OpenGL texture samples.
 /// </summary>
 internal static partial class GpuGolden
 {
@@ -45,7 +46,7 @@ internal static partial class GpuGolden
         if (got != null)
         {
             check.Expect(got[0] == 1 && got[1] == 1 && got[2] == 1 && got[3] == 1, $"an index inside the table reads its white texel ({got[0]}, {got[1]}, {got[2]}, {got[3]})");
-            check.Expect(got[4] == 0 && got[5] == 0 && got[6] == 0 && got[7] == 0, $"an index past the table reads the zero texel ({got[4]}, {got[5]}, {got[6]}, {got[7]})");
+            check.Expect(got[4] == 0 && got[5] == 0 && got[6] == 0 && got[7] == 1, $"an index past the table reads the zero texel, opaque black ({got[4]}, {got[5]}, {got[6]}, {got[7]})");
         }
         if (h.Value != 0) vk.Unbind(h);
         vk.Destroy(pipe); vk.Destroy(white);

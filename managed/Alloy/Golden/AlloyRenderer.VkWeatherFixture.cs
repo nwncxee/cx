@@ -28,7 +28,8 @@ public sealed unsafe partial class AlloyRenderer
         VkColourState c = _vkc;
         var s = new VkWxState { Dev = vk };
         int k = kind == 2 ? 1 : 0;
-        bool built = path == Weather.WxPath.Mesh ? VkWxMeshEnsure(vk, s, k, log)
+        // sync: the fixture draws its one frame now, and a pipeline still compiling on the worker would be no frame at all
+        bool built = path == Weather.WxPath.Mesh ? VkWxMeshEnsure(vk, s, k, log, sync: true)
                                                  : VkWxCullEnsure(vk, s, log) && VkWxEnsure(vk, s, k, log);
         ImageId col = VkTarget(vk, Format.Rgba16F, n, n, "golden weather colour", ImageUse.CopySrc);
         ImageId cover = vk.CreateImage(new ImageDesc(ImageKind.Tex2DArray, Format.D32F, n, n, 1, 1, 1, 1,
