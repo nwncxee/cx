@@ -50,6 +50,8 @@ internal static class CameraKnobs
           && FreeCam.G.Knobs[0] == FreeCam.Enabled, "free.enabled is the default-on master row");
         check.Expect(KnobGroup.Find("free.enter") is KnobButton && FreeCam.G.Knobs[1] == FreeCam.Enter
           && FreeCam.Enter.Enabled != null, "free.enter is the second row, a button gated on free.enabled");
+        check.Expect(KnobGroup.Find("free.exitoncombat") == FreeCam.ExitOnCombat && FreeCam.ExitOnCombat.Default
+          && FreeCam.ExitOnCombat.Tier == Tier.User, "free.exitoncombat is a default-on User toggle");
         check.Expect(FreeCam.Fov.Default == 0f && FreeCam.Fov.Min == 0f && FreeCam.Leash.Default == FreeCam.LeashMax && FreeCam.Leash.Max == FreeCam.LeashMax,
           "free.fov keeps 0 = the mode's; the leash never exceeds the engine's 25");
         check.Expect(!MouseLook.Right.Default && MouseLook.Sens.Default == 1f && MouseLook.Threshold.Default == 4 && !MouseLook.Invert.Default, "mouselook defaults are the old boot keys'");
@@ -270,7 +272,7 @@ internal static class ActionCam
 internal static class FreeCam
 {
     internal static readonly KnobGroup G;
-    internal static readonly Knob<bool> Enabled;
+    internal static readonly Knob<bool> Enabled, ExitOnCombat;
     internal static readonly KnobButton Enter;
     internal static readonly Knob<float> Speed, Leash, Fov, Sens, Turn, Roll;
 
@@ -291,6 +293,8 @@ internal static class FreeCam
         Enter = G.Button("enter", "Enter the free camera", FreeCameraService.Toggle,
                          help: "Closes this menu and detaches the camera. Move keys fly, Space/C move up or down, Z/X roll, Shift speeds up, scroll adjusts speed, right-drag looks, Escape exits.");
         Enter.Enabled = CanEnter;
+        ExitOnCombat = G.Toggle("exitoncombat", "Exit on combat", true,
+                                help: "Exits free camera automatically when entering combat and prevents entering while in combat. Off lets you stay in or enter free camera during combat.").AllowServer();
         G.Section("Feel");
         Speed = G.Slider("speed", "Fly speed", 0.1f, 200f, 0.5f, 8f, "m/s",
                          help: "Base movement speed in meters per second while flying the free camera. Hold Shift for 4x speed or scroll the mouse wheel to adjust.").AllowServer();

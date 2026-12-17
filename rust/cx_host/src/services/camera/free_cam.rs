@@ -53,6 +53,7 @@ const TURN_PER_PX: f32 = -288.0;
 const TILT_PER_PX: f32 = -121.5;
 
 static FREE_ENABLED: KnobRef = KnobRef::new(b"free.enabled");
+static FREE_EXIT_ON_COMBAT: KnobRef = KnobRef::new(b"free.exitoncombat");
 static FREE_SPEED: KnobRef = KnobRef::new(b"free.speed");
 static FREE_LEASH: KnobRef = KnobRef::new(b"free.leash");
 static FREE_FOV: KnobRef = KnobRef::new(b"free.fov");
@@ -156,6 +157,11 @@ pub struct FreeCamToggleResult {
 #[inline]
 pub fn active() -> bool {
     ACTIVE.load(Ordering::Acquire)
+}
+
+#[inline]
+fn exit_on_combat() -> bool {
+    FREE_EXIT_ON_COMBAT.bool_or(true)
 }
 
 #[inline]
@@ -265,7 +271,7 @@ pub fn frame(cam: &CamSink, g: u8, dt: f32) {
         leave(WHY_NO_CREATURE);
         return;
     }
-    if unsafe { CNWCCreature::new(cre).combat_state() != 0 } {
+    if exit_on_combat() && unsafe { CNWCCreature::new(cre).combat_state() != 0 } {
         leave(WHY_COMBAT);
         return;
     }
@@ -584,7 +590,7 @@ pub fn toggle() -> FreeCamToggleResult {
             ..Default::default()
         };
     }
-    if unsafe { CNWCCreature::new(cre).combat_state() != 0 } {
+    if exit_on_combat() && unsafe { CNWCCreature::new(cre).combat_state() != 0 } {
         return FreeCamToggleResult {
             outcome: 2,
             refusal_kind: 4,
@@ -725,8 +731,11 @@ pub fn reset_for_test() {
 mod tests {
     use super::*;
 
+    static TEST_LOCK: SpinMutex<()> = SpinMutex::new(());
+
     #[test]
     fn free_enabled_gates_toggle_and_leaves_active_cam() {
+        let _guard = TEST_LOCK.lock();
         reset_for_test();
         let _ = knobs::bind_bool(b"free.enabled", false, true);
         let refused = toggle();
@@ -743,6 +752,18 @@ mod tests {
         let not_armed = toggle();
         assert_eq!(not_armed.outcome, 2);
         assert_eq!(not_armed.refusal_kind, 0);
+        reset_for_test();
+    }
+
+    #[test]
+    fn free_exit_on_combat_knob_controls_combat_break() {
+        let _guard = TEST_LOCK.lock();
+        reset_for_test();
+        assert!(exit_on_combat());
+        let _ = knobs::bind_bool(b"free.exitoncombat", false, false);
+        assert!(!exit_on_combat());
+        let _ = knobs::bind_bool(b"free.exitoncombat", true, true);
+        assert!(exit_on_combat());
         reset_for_test();
     }
 }
