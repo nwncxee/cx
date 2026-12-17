@@ -29,17 +29,18 @@ running without `--beside-client`, a stage built before `tools/live` or the runt
 
 ## NixOS outside the Steam runtime
 
-NixOS runs the client through nix-ld. The harness needs four things a NixOS host may not have:
+NixOS runs the client through nix-ld. The harness needs five things a NixOS host may not have:
 
 - `gamescope` from the host's own nixpkgs, not `nix/pins.lock`'s pin. Its Vulkan driver must match the host's
   glibc, or gamescope stops with "vulkan: failed to find physical device".
 - `libGL.so.1` on the nix-ld library path, from libglvnd.
+- `libvulkan.so.1` on the same path, from vulkan-loader.
 - ICU on the same path. Without it the client dies before its first frame with "Couldn't find a valid ICU package".
 - A `python3` with python-xlib, for keys and screenshots. The dev shell has one; a run without it stops at once (exit 2).
 
 ```sh
 export PATH="$(nix build --no-link --print-out-paths nixpkgs#gamescope)/bin:$PATH"
-export NIX_LD_LIBRARY_PATH="$(nix build --no-link --print-out-paths nixpkgs#libglvnd)/lib:$(nix build --no-link --print-out-paths nixpkgs#icu.out)/lib:/run/opengl-driver/lib:$NIX_LD_LIBRARY_PATH"
+export NIX_LD_LIBRARY_PATH="$(nix build --no-link --print-out-paths nixpkgs#libglvnd)/lib:$(nix build --no-link --print-out-paths nixpkgs#vulkan-loader)/lib:$(nix build --no-link --print-out-paths nixpkgs#icu.out)/lib:/run/opengl-driver/lib:$NIX_LD_LIBRARY_PATH"
 tools/live/run-live.sh --nui
 ```
 
