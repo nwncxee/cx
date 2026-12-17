@@ -95,6 +95,7 @@ public sealed unsafe partial class ChatService : IExtenderService
         InitRender(log, hooks);        // own SwapBuffers -> draw the window (bakes the atlas)
         InitEditControl(log);          // commands, history, player resolver
         InitRustHooks(hooks);          // all inbound tap, minor latch, suppression & opener hooks live in cx_host
+        ChatKnobs.TellName.Changed = RelabelTells;
         _ = SymbolMap.Require(log, "Chat desktop notifications", SymbolMap.SdlGetKeyboardFocus);   // unresolved: never notifies
     }
 

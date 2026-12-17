@@ -5,7 +5,7 @@ using CX.Services.Chat.Core;
 namespace CX.Services.Chat;
 
 /// <summary>A tell tab follows its player through a relog instead of a second tab opening, and goes when the
-/// player moves to another server (examples E1 to E8).
+/// player moves to another server (examples E1 to E9).
 /// A relog gives the player a new connection id and may hand the old one to somebody else; the tab is pinned by
 /// player name, which the relog keeps. Drives the service's own incoming-tell routing over a fake roster.
 /// Oracle: the tab count, pin, id and label written by hand per example.</summary>
@@ -80,6 +80,19 @@ internal static class TellRelogApprovedExamples
             Arrive(60u, "new face");
             check.Expect(TellTabs() == 2 && alice.PlayerId == 60u && alice.Label == "T:alice_acct",
                 "E5 the tab follows the player onto another character and keeps her player name");
+
+            // Given the player would rather see characters on their tell tabs
+            // When they set the tab name to the character name, and back
+            // Then Alice's tab is called by the character she is on now, then by her player name again
+            int wasName = ChatKnobs.TellName.V;
+            try
+            {
+                ChatKnobs.TellName.V = ChatKnobs.TellNameCharacter;
+                ChatService.RelabelTells();
+                check.Expect(alice.Label == "T:Alicia", $"E9 the character choice names the tab by the character she plays: {alice.Label}");
+            }
+            finally { ChatKnobs.TellName.V = wasName; ChatService.RelabelTells(); }
+            check.Expect(alice.Label == "T:alice_acct", "E9 and the login choice names it by her player name again");
 
             // Given the player themselves relogs, which forgets every tab's connection id
             // When Alice, now under connection 12, sends a tell

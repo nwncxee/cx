@@ -205,7 +205,7 @@ public sealed unsafe partial class ChatService
                 }
                 if ((uint)decision.WindowIndex < (uint)wins.Length)
                 {
-                    var tab = new Tab(TellLabel(name), 0x002, line.PlayerId) { PinnedName = name };
+                    var tab = new Tab(TellLabel(name, line.PlayerId), 0x002, line.PlayerId) { PinnedName = name };
                     wins[decision.WindowIndex].AddTab(tab);
                     wins[decision.WindowIndex].Dirty = true;
                     if (TellLog.Allow(Environment.TickCount64, _log)) _log?.Info($"[chat] tell auto-open: new tab peer=#{nameTag} (pid={line.PlayerId}) in window {decision.WindowIndex}");
@@ -222,7 +222,7 @@ public sealed unsafe partial class ChatService
                 }
                 ChatWindow main = _layout.Main;
                 float offset = _layout.Count * 30f;
-                var tab = new Tab(TellLabel(name), 0x002, line.PlayerId) { PinnedName = name };
+                var tab = new Tab(TellLabel(name, line.PlayerId), 0x002, line.PlayerId) { PinnedName = name };
                 var win = new ChatWindow(main.X + offset, main.Y + offset, main.W, main.H, new[] { tab });
                 if (_layout.AddWindow(win) != null)
                 {
@@ -248,19 +248,44 @@ public sealed unsafe partial class ChatService
         if (!string.IsNullOrEmpty(name)) StartTellTo(name, TellTarget.OfPlate(name, creatureId, _playerResolver), nameIsPlayer: false);
     }
 
-    /// <summary>What a Tell tab pinned to player <paramref name="pin"/> is called: the player (login) name, the one
-    /// name that says who is on the other end whatever character they are on.</summary>
-    private static string TellLabel(string pin) => $"T:{Native.EngineText(pin)}";
+    /// <summary>What a Tell tab pinned to player <paramref name="pin"/> is called (<c>chat.tellname</c>): the player
+    /// (login) name, or the character name <paramref name="playerId"/> has on the roster. The character choice
+    /// falls back to the player name when the roster has no character for the id, or gives that character name to
+    /// someone else too, so two such tabs can be told apart.</summary>
+    private static string TellLabel(string pin, uint? playerId)
+    {
+        string? character = ChatKnobs.TellName.V == ChatKnobs.TellNameCharacter && playerId is uint p ? _playerResolver?.NameOf(p) : null;
+        if (!string.IsNullOrEmpty(character))
+        {
+            int bearers = 0;
+            foreach (string n in _playerResolver!.OnlineNames()) if (n == character) bearers++;
+            if (bearers > 1) character = null;
+        }
+        return $"T:{Native.EngineText(string.IsNullOrEmpty(character) ? pin : character)}";
+    }
+
+    /// <summary>Give every Tell tab the label <c>chat.tellname</c> now asks for. Runs when the setting changes.</summary>
+    internal static void RelabelTells()
+    {
+        if (_layout == null) return;
+        foreach (ChatWindow win in _layout.Windows)
+            foreach (Tab tab in win.Tabs)
+            {
+                if (tab.PinnedName.Length == 0) continue;
+                string label = TellLabel(tab.PinnedName, tab.PlayerId);
+                if (tab.Label != label) { tab.Label = label; win.Dirty = true; }
+            }
+    }
 
     /// <summary>The player <paramref name="pin"/> was just seen on the roster under <paramref name="playerId"/>:
-    /// point that player's tab at the id (<see cref="TellRouter.ReconcilePlayerId"/>), so a tab follows its player
-    /// through a relog, onto another character too, instead of a second one opening.</summary>
+    /// point that player's tab at the id (<see cref="TellRouter.ReconcilePlayerId"/>) and relabel it, so a tab
+    /// follows its player through a relog, onto another character too, instead of a second one opening.</summary>
     private static void ReconcileTell(string pin, uint playerId)
     {
         if (_layout == null) return;
         ChatWindow[] wins = _layout.Windows;
         TellRouter.ReconcilePlayerId(wins, pin, playerId);
-        string label = TellLabel(pin);
+        string label = TellLabel(pin, playerId);
         foreach (ChatWindow win in wins)
             foreach (Tab tab in win.Tabs)
                 if (tab.PinnedName == pin && tab.Label != label) { tab.Label = label; win.Dirty = true; }
@@ -312,7 +337,7 @@ public sealed unsafe partial class ChatService
             case TellRoute.NewTab:
             {
                 ChatWindow win = _layout.Windows[decision.WindowIndex];
-                win.AddTab(new Tab(TellLabel(name), 0x002, playerId) { PinnedName = name });
+                win.AddTab(new Tab(TellLabel(name, playerId), 0x002, playerId) { PinnedName = name });
                 win.SelectTab(win.Tabs.Count - 1);
                 _layout.FocusedIndex = decision.WindowIndex;
                 win.SendChannel = Channel.Tell;
@@ -322,7 +347,7 @@ public sealed unsafe partial class ChatService
             {
                 ChatWindow main = _layout.Main;
                 float offset = _layout.Count * 30f;
-                var tab = new Tab(TellLabel(name), 0x002, playerId) { PinnedName = name };
+                var tab = new Tab(TellLabel(name, playerId), 0x002, playerId) { PinnedName = name };
                 var win = new ChatWindow(main.X + offset, main.Y + offset, main.W, main.H, new[] { tab });
                 if (_layout.AddWindow(win) != null)
                 {

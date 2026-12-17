@@ -500,6 +500,7 @@ scrollbar, which the text width reserves and the thumb hit-test shares.
 |---|---|---|---|---|---|---|---|
 | chat.enabled | Enable the CX chatbox | T | on | U | **R** | — | CX's own chat: multiple windows, tabs, portraits, tells routing. Off, the stock chat window runs. Takes effect at the next launch. |
 | chat.tellopen | When a tell arrives | D | nothing / open a tab / open a window · nothing | U | L | — | Where a tell from someone new lands: nowhere special, a new tab in the main window, or its own window. |
+| chat.tellname | Name on tell tabs | D | login name / character name · login name | U | L | — | What a tell tab or window is called: the player's login name, or the character they are playing. Shown while tells open a tab or a window. |
 | chat.behindwindows | Keep chat behind game windows | T | **off** | U | L | — | Let game panels and NUI windows cover the chat and receive clicks and scrolling. Overrides Draw above NUI. |
 | chat.playertip | Player name on portrait hover | T | on | U | L | — | Hovering a portrait in the chat log shows the login name of the player who sent the line. With portraits off, hover the character's name instead. |
 | chat.notify | Desktop notification when a player speaks | T | **off** | U | L | — | While the game window is in the background, a line another player's character says to you (talk, whisper, shout, party, tell, or a DM speaking) shows as a desktop notification. Server messages, combat and feedback never do. At most three a second; lines past that raise none. |
