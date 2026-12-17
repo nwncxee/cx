@@ -228,6 +228,10 @@ internal static unsafe partial class Weather
           && edge.Contains("return clamp(smoothstep(0.15, 0.85, open + n * breakup * 4.0 * open * (1.0 - open)), 0.0, 1.0);"),
           "the shelter test is a world-rotated disk of hardware compares on the cover layer, thresholded through a breakup");
         string shel = ShaderSource.Get("cx_wx_shel_c.glsl");
+        string snowBlur = ShaderSource.Get("cx_wx_snowblur_c.glsl");
+        int snowSampleAt = edge.IndexOf("vec4 CxSnowFieldSample(", StringComparison.Ordinal);
+        int snowOpenAt = edge.IndexOf("float CxSnowOpen(", StringComparison.Ordinal);
+        string snowSampleBody = snowSampleAt >= 0 && snowOpenAt > snowSampleAt ? edge[snowSampleAt..snowOpenAt] : "";
         check.Expect(shel.Contains("open = CxWetOpenShape(open / float(CX_WX_SHEL_TAPS), p.xy, uEdge.z);")
           && shel.Contains("CxCoverPcf(")
           && shel.Contains("float href = d - uHollow * (1.0 + 5.0 * pileWidthM * rr);")
@@ -236,10 +240,14 @@ internal static unsafe partial class Weather
           && edge.Contains("CxWxTop(worldPos, uv) ? textureLod(uWxShelter, uv, 0.0).yzw : vec3(0.0)")
           && edge.Contains("if (N.z >= CX_WX_TOP_UP && CxWxTop(worldPos, uv)) return textureLod(uWxShelter, uv, 0.0).x;")
           && edge.Contains("float CxSnowFieldEval(")
-          && edge.Contains("vec4 CxSnowFieldSample(")
+          && snowSampleBody.Length > 0
+          && !snowSampleBody.Contains("CxWxTop(")
+          && !snowSampleBody.Contains("uWxShelter")
+          && snowSampleBody.Contains("if (ref <= q00.w - softZ) return vec4(1.0, 0.0, 0.0, 0.0);")
+          && snowBlur.Contains("float CxSnowOpenCeiling(")
           && edge.Contains("float CxSnowOpen(")
           && edge.Contains($"layout(binding = {ShelterUnit}) uniform sampler2D uWxShelter;"),
-          "the shelter cache serves rain while snow and wall drift read the bimodal snow field");
+          "the shelter cache serves rain while snow and wall drift read solely from the bimodal snow field (never uWxShelter/CxWxTop)");
         check.Expect(lit.Contains("wxShelFb = wxMapped ? CxWetShelter(wxM, vWorld.z) : 1.0;")
           && lit.Contains("CxSnowFieldSample(vWorld, Ng, wxShelFb, uOit == 0, uSnowLook.z > 0.0 && up > 0.72)")
           && lit.Contains("wxWetExp = CxWetOpenFast(vWorld, Ng, wxShelFb);")

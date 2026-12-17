@@ -150,10 +150,103 @@ internal static partial class GpuGolden
         log.Info(FormattableString.Invariant(
             $"GpuGolden: snow surface: vertical cov={got[o0 + 3]:F2}, curved={got[o4 + 1]:F3}, crevice/stone cov={got[o6 + 3]:F2}/{got[o7 + 3]:F2}, sparkle far/near={got[o0 + 8]:F3}/{got[o1 + 8]:F3}"));
 
+        SnowOpenCeilingSelfCheck(vk, check, log);
         SnowSlotGateSelfCheck(vk, check, log);
         SnowNoiseTileSelfCheck(vk, check, log);
         SnowMaterialUnifySelfCheck(vk, check, log);
         SurfaceTrackSelfCheck(vk, check, log);
+    }
+
+    /// <summary>Shipped <c>cx_wx_snowblur_c</c> <c>CxSnowOpenCeiling</c> paired with <c>cx_wx_edge</c>
+    /// <c>CxSnowFieldEval</c>: verifies on GPU that the conservative 2x2 <c>.w</c> open-ceiling fast path triggers
+    /// only when all four bilinear taps evaluate to open snow (&gt;= 0.99), never falsely across canopy or roof edges.</summary>
+    private static void SnowOpenCeilingSelfCheck(VkBackend vk, Checker check, ExtenderLog log)
+    {
+        const int CeilIn = 14, CeilOut = 3;
+        string blur = ShaderSource.Get("cx_wx_snowblur_c.glsl");
+        string edge = ShaderSource.Get("cx_wx_edge.glsl");
+        string skyCut = Declaration(blur, "const float CX_SNOW_SKY_CUT");
+        string ceilFn = Function(blur, "float CxSnowOpenCeiling(");
+        string evalFn = Function(edge, "float CxSnowFieldEval(");
+        bool have = skyCut.Length > 0 && ceilFn.Length > 0 && evalFn.Length > 0;
+        check.Expect(have, "snow open ceiling: cx_wx_snowblur_c declares CX_SNOW_SKY_CUT and CxSnowOpenCeiling, cx_wx_edge declares CxSnowFieldEval");
+        if (!have) return;
+
+        PipelineId pipe = vk.CreateCompute(Version + "layout(local_size_x = 1) in;\n"
+            + CaseBlocks(CeilIn, CeilOut)
+            + skyCut + ceilFn + evalFn
+            + """
+            void main()
+            {
+                uint i = gl_WorkGroupID.x * uint(CX_GOLD_IN);
+                uint o = gl_WorkGroupID.x * uint(CX_GOLD_OUT);
+                vec3 q00 = vec3(uIn[i + 0u], uIn[i + 1u], uIn[i + 2u]);
+                vec3 q10 = vec3(uIn[i + 3u], uIn[i + 4u], uIn[i + 5u]);
+                vec3 q01 = vec3(uIn[i + 6u], uIn[i + 7u], uIn[i + 8u]);
+                vec3 q11 = vec3(uIn[i + 9u], uIn[i + 10u], uIn[i + 11u]);
+                float ref = uIn[i + 12u], softZ = uIn[i + 13u];
+                float wMin = min(min(CxSnowOpenCeiling(q00), CxSnowOpenCeiling(q10)),
+                                 min(CxSnowOpenCeiling(q01), CxSnowOpenCeiling(q11)));
+                float fast = ref <= wMin - softZ ? 1.0 : 0.0;
+                float o00 = CxSnowFieldEval(vec4(q00, 0.0), ref, softZ);
+                float o10 = CxSnowFieldEval(vec4(q10, 0.0), ref, softZ);
+                float o01 = CxSnowFieldEval(vec4(q01, 0.0), ref, softZ);
+                float o11 = CxSnowFieldEval(vec4(q11, 0.0), ref, softZ);
+                float raw = 0.25 * (o00 + o10 + o01 + o11);
+                uOut[o + 0u] = wMin;
+                uOut[o + 1u] = fast;
+                uOut[o + 2u] = raw;
+            }
+            """, "golden snow open ceiling");
+
+        // 0: unimodal open ground, sample above ground (fast=1, raw=1)
+        // 1: unimodal open ground, sample buried below ground (fast=0, raw=0)
+        // 2: bimodal canopy quad, sample above canopy top (fast=1, raw=1)
+        // 3: bimodal canopy quad, sample on ground under canopy (fast=0, raw=0.35)
+        // 4: roof edge overhanging sky, sample below roof (fast=0, raw=0.30)
+        // 5: mixed 2x2 (3 open ground + 1 canopy texel), sample on ground (fast=0, raw=0.8375)
+        // 6: mixed 2x2 (3 open ground + 1 canopy texel), sample above canopy (fast=1, raw=1)
+        // 7: all sky, sample mid-air (fast=1, raw=1)
+        float[] cases =
+        [
+            0.55f, 0.55f, 1.00f,  0.55f, 0.55f, 1.00f,  0.55f, 0.55f, 1.00f,  0.55f, 0.55f, 1.00f,  0.50f, 0.01f,
+            0.55f, 0.55f, 1.00f,  0.55f, 0.55f, 1.00f,  0.55f, 0.55f, 1.00f,  0.55f, 0.55f, 1.00f,  0.58f, 0.01f,
+            0.40f, 0.70f, 0.35f,  0.40f, 0.70f, 0.35f,  0.40f, 0.70f, 0.35f,  0.40f, 0.70f, 0.35f,  0.35f, 0.01f,
+            0.40f, 0.70f, 0.35f,  0.40f, 0.70f, 0.35f,  0.40f, 0.70f, 0.35f,  0.40f, 0.70f, 0.35f,  0.55f, 0.01f,
+            0.40f, 1.00f, 0.30f,  0.40f, 1.00f, 0.30f,  0.40f, 1.00f, 0.30f,  0.40f, 1.00f, 0.30f,  0.50f, 0.01f,
+            0.55f, 0.55f, 1.00f,  0.55f, 0.55f, 1.00f,  0.55f, 0.55f, 1.00f,  0.40f, 0.70f, 0.35f,  0.50f, 0.01f,
+            0.55f, 0.55f, 1.00f,  0.55f, 0.55f, 1.00f,  0.55f, 0.55f, 1.00f,  0.40f, 0.70f, 0.35f,  0.35f, 0.01f,
+            1.00f, 1.00f, 1.00f,  1.00f, 1.00f, 1.00f,  1.00f, 1.00f, 1.00f,  1.00f, 1.00f, 1.00f,  0.50f, 0.01f,
+        ];
+        const int nCases = 8;
+        float[]? got = pipe.IsNull ? null : RunCases(vk, log, pipe, nCases, cases, nCases * CeilOut, "golden snow open ceiling");
+        vk.Destroy(pipe);
+        check.Expect(got != null, "snow open ceiling: the stage was refused (logged above)");
+        if (got == null) return;
+
+        bool sound = true;
+        for (int c = 0; c < nCases; c++)
+        {
+            int b = c * CeilOut;
+            if (got[b + 1] > 0.5f && got[b + 2] < 0.99f) sound = false;
+        }
+        check.Expect(sound, "snow open ceiling: fast early-out never fires when 4-tap raw < 0.99");
+
+        void AssertCeil(int idx, string name, float wantFast, float wantRaw)
+        {
+            int b = idx * CeilOut;
+            check.Expect(got[b + 1] == wantFast && MathF.Abs(got[b + 2] - wantRaw) < 1e-4f,
+                FormattableString.Invariant($"snow open ceiling: {name} gave fast={got[b + 1]:F0}, raw={got[b + 2]:F4} (want {wantFast:F0}, {wantRaw:F4})"));
+        }
+
+        AssertCeil(0, "open ground", 1f, 1f);
+        AssertCeil(1, "buried ground", 0f, 0f);
+        AssertCeil(2, "canopy top", 1f, 1f);
+        AssertCeil(3, "under canopy", 0f, 0.35f);
+        AssertCeil(4, "roof edge over sky", 0f, 0.30f);
+        AssertCeil(5, "mixed 2x2 ground", 0f, 0.8375f);
+        AssertCeil(6, "mixed 2x2 above canopy", 1f, 1f);
+        AssertCeil(7, "all sky", 1f, 1f);
     }
 
     /// <summary>Shipped <c>cx_wx_litsplice</c> snow and rain-wetness gates and <c>CxSilhouetteAmount</c> on packed float32
