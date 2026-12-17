@@ -153,6 +153,7 @@ fn apply_window_focus_event(kind: u8) {
             FOCUSED.store(false, Ordering::Release);
             keys_down().lock().clear();
             mod_on_focus_lost();
+            crate::services::ui::native_panels::on_focus_lost();
             if let Some(cb) = unsafe { crate::services::read_trampoline::<FocusChangedCb>(&CB_FOCUS_CHANGED) }
             {
                 unsafe { cb(0, 0) };
@@ -377,6 +378,10 @@ unsafe extern "C" fn on_win_message(ev: isize) -> i32 {
             sdl::SDL_MOUSEMOTION => {
                 let mx = unsafe { raw.mouse_x() };
                 let my = unsafe { raw.mouse_y() };
+                if crate::services::ui::native_panels::on_sdl_mouse_motion(mx, my) {
+                    sdl::sync_gui_pointer(mx, my);
+                    return 0;
+                }
                 if let Some(cb) = unsafe { crate::services::read_trampoline::<MouseMotionCb>(&CB_MOUSE_MOTION) }
                     && unsafe { cb(mx, my) } != 0
                 {
@@ -402,11 +407,18 @@ unsafe extern "C" fn on_win_message(ev: isize) -> i32 {
                 {
                     return 0;
                 }
+                if crate::services::ui::native_panels::on_sdl_alt_mouse_down(btn, mods, mx, my) {
+                    return 0;
+                }
             }
             sdl::SDL_MOUSEBUTTONUP => {
                 mod_on_button(sdl::raw_mods(), kb_mode);
+                let btn = unsafe { raw.button() };
+                if crate::services::ui::native_panels::on_sdl_mouse_up(btn) {
+                    return 0;
+                }
                 if let Some(cb) = unsafe { crate::services::read_trampoline::<MouseUpCb>(&CB_MOUSE_UP) }
-                    && unsafe { cb(raw.button(), raw.mouse_x(), raw.mouse_y()) } != 0
+                    && unsafe { cb(btn, raw.mouse_x(), raw.mouse_y()) } != 0
                 {
                     return 0;
                 }
@@ -444,6 +456,7 @@ unsafe extern "C" fn on_lost_focus(this: isize) {
     FOCUSED.store(false, Ordering::Release);
     keys_down().lock().clear();
     mod_on_focus_lost();
+    crate::services::ui::native_panels::on_focus_lost();
     if let Some(cb) = unsafe { crate::services::read_trampoline::<FocusChangedCb>(&CB_FOCUS_CHANGED) } {
         unsafe { cb(0, this) };
     }

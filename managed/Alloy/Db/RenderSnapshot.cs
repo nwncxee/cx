@@ -34,6 +34,9 @@ public static class RenderSnapshot
         /// because the area's fog answers for the area's scene and a GUI panel's scene is not it; see
         /// <see cref="FrameHoist.FoldFog"/>.</summary>
         public FrameHoist.ViewFog Fog;
+        /// <summary>Native panel screen offset applied to this GUI view (0 when unshifted) and its unshifted viewport rect.</summary>
+        public float AppliedDx, AppliedDyGl;
+        public Vector4 BaseVp;
     }
 
     /// <summary>One frame's worth. Two of these ping-pong.</summary>
@@ -101,7 +104,8 @@ public static class RenderSnapshot
         r.Scene = scene;
         r.Camera = camera;
         SeamFrameRect(out float vx, out float vy, out float vw, out float vh, out float gui);
-        Seam.GuiUpscale.Ask(camera, vx, vy, vw, vh, gui, out DbCamera.ViewUpscale up);
+        Seam.GuiUpscale.Ask(camera, vx, vy, vw, vh, gui, out DbCamera.ViewUpscale up,
+                            out float appliedDx, out float appliedDyGl, out Vector4 baseVp);
         if (!DbCamera.BuildView(camera, vx, vy, vw, vh, Seam.SeamFrame.ScreenW, Seam.SeamFrame.ScreenH, in up,
                                 out AlloyView v))
             return;   // a degenerate rect: the engine skips such a view too, and an invalid one is not recorded
@@ -109,6 +113,7 @@ public static class RenderSnapshot
         if (DbCamera.HasGuiModel(in up)) v.View = DbCamera.GuiModel(in up) * v.View;
         r.View = v.View; r.Proj = v.Proj;
         r.X = v.X; r.Y = v.Y; r.W = v.W; r.H = v.H;
+        r.AppliedDx = appliedDx; r.AppliedDyGl = appliedDyGl; r.BaseVp = baseVp;
         r.Near = v.Near; r.Far = v.Far; r.Fovy = v.Fovy; r.Aspect = v.Aspect;
         r.DepthNear = v.DepthNear; r.DepthFar = v.DepthFar;
         r.Perspective = v.Perspective;

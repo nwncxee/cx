@@ -12,9 +12,9 @@ internal static class WindowSnap
     /// <summary>How near, in pixels, a screen edge or a neighbour's edge pulls.</summary>
     internal const float EdgeMagnet = 12f;
 
-    /// <summary>Most rects one gather or fill holds; a server NUI window's own rects come on top, at most
-    /// <see cref="NuiCap"/> of them.</summary>
-    internal const int GatherCap = 128, NuiCap = 32;
+    /// <summary>Most rects one gather or fill holds; server NUI windows and open native game panels come on top,
+    /// at most <see cref="NuiCap"/> and <see cref="NativeCap"/> of each.</summary>
+    internal const int GatherCap = 128, NuiCap = 64, NativeCap = 64;
 
     /// <summary>The order a source's rects are offered in, which settles a tie between equally near edges. The first
     /// eight keep the order the chat service's snap gather listed them in; Workshop and the settings panel
@@ -212,9 +212,10 @@ internal static class WindowSnap
     {
         SnapState s = _s;
         if (s.Injecting) return s.InjectedRects ?? Array.Empty<NuiSnapRect>();
-        Span<NuiSnapRect> buf = stackalloc NuiSnapRect[GatherCap + NuiCap];
+        Span<NuiSnapRect> buf = stackalloc NuiSnapRect[GatherCap + NuiCap + NativeCap];
         int n = Fill(buf[..GatherCap], exclude, skip);
         if (includeNui) n += RustHost.NuiPlaceRects(buf.Slice(n, NuiCap));
+        n += RustHost.NativePanelsRects(buf.Slice(n, NativeCap));
         return n == 0 ? Array.Empty<NuiSnapRect>() : buf[..n].ToArray();
     }
 

@@ -1,4 +1,5 @@
 pub mod knob_panel;
+pub mod native_panels;
 pub mod pointer_capture;
 pub mod stock_tooltip;
 pub mod ui_host;

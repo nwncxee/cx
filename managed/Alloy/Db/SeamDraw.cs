@@ -123,6 +123,7 @@ internal static class SeamDraw
             orderWhys[sigN] = (byte)DbGui.LastWhy;
             sigN++;
         }
+        RustHost.NativePanelsSceneBoundsCommit();
         if (say)
         {
             ulong sig = RustHost.P19TailsSeamDrawOrderSig(orderScenes[..sigN], orderWhys[..sigN]);

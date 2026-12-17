@@ -12,7 +12,7 @@ use crate::math::scalar::{abs_f32, max_f32, min_f32, round_ties_even_f32};
 /// How near, in pixels, an edge pulls: `WindowSnap.EdgeMagnet`.
 pub const EDGE_MAGNET: f32 = 12.0;
 /// The most neighbour rectangles one drag snaps against.
-pub const MAX_SNAP_RECTS: usize = 32;
+pub const MAX_SNAP_RECTS: usize = 64;
 /// `NK_WINDOW_MOVABLE` and `NK_WINDOW_SCALABLE`.
 pub const NK_WIN_MOVABLE: u32 = 0x2;
 pub const NK_WIN_SCALABLE: u32 = 0x4;

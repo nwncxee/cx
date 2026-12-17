@@ -3,6 +3,7 @@ pub mod core;
 pub mod fonts;
 pub mod host;
 pub mod knob_panel;
+pub mod native_panels;
 pub mod registry;
 pub mod widgets;
 pub mod window_frame;

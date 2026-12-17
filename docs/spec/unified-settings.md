@@ -437,14 +437,17 @@ copy.
 | ui.custom_&lt;role&gt; | the role's label (Window, Accent, Text, ...) | Sw | slate's colour per role (opaque `ff`) | U | L | Custom palette (accordion) | 28 compact rows inside the Custom palette accordion directly under Colour palette (RGBA, including alpha); editable while Palette is Custom. Saved/copied palettes emit `#rrggbb` when opaque and `#rrggbbaa` when translucent. |
 | ui.customfrom / customsave / customcopy / custompaste | Copy from previous palette / Save to override folder / Copy palette to clipboard / Paste palette from clipboard | B | | U | | Custom palette (accordion) | Seed Custom from the last palette; write `override/cxpal_<customname>.txt`; copy the palette as file text; import palette text from the clipboard into Custom. |
 | ui.customname | Palette file name | X | mine | U | L | Custom palette (accordion) | The id Custom saves under: 1-10 of a-z, 0-9, _. |
-| ui.edgesnap | Snap to screen edges | T | on | U | L | — | Dragged windows stick to the screen edge and to each other. |
+| ui.edgesnap | Snap to screen edges | T | on | U | L | — | Dragged CX, server, and built-in game windows stick to the screen edge and to each other. |
+| ui.nativemove | Movable game panels | T | off | U | L | — | Drag built-in game panels to reposition them with edge and grid snapping. Hold Alt to drag from anywhere on a panel. Turning this off returns panels to their default positions. Server-holdable. |
+| ui.nativereset | Reset game panel positions | B | | U | | — | Returns all moved built-in game panels to their default positions. |
+| ui.nativepos | — | X | `""` | H | L | — | Serialized saved screen positions for moved built-in game panels. |
 | ui.settingsscale | Settings panel scale | S | 0.75–2 × step 0.05 · 1 | U | L | — | Scales the CX Settings panel relative to the game's UI scale. |
 | ui.settingsopacity | Settings panel opacity | S | 0.25–1 step 0.05 · 0.97 | U | L | — | Background opacity of the CX Settings panel. |
 | ui.textedit | Modern editing in game text boxes | T | on | U | L | — | The game's own text boxes get selection (mouse drag, double-click, Shift+arrows, Ctrl+A), Ctrl+C/X/V, and Ctrl+arrow/Backspace/Delete by word. Needs the Alloy renderer. |
 | ui.streaming | Show streaming progress | T | on | U | L | — | A thin bar at the top of the screen while the area is still arriving after the load screen: textures, geometry and light charts. You can play meanwhile; it hides once everything has landed. Needs the Alloy renderer. |
 | ui.hidehudcursor | Hide cursor when HUD is hidden | T | **off** | U | L | — | Hides the mouse cursor while the HUD is toggled off with H in any camera mode. Camera movement and clicking still work normally; the cursor reappears for dialogs, menus, and when the window loses focus. |
 | ui.hoverfocus | Focus a window by hovering | T | off | A | L | — | A CX window takes the keyboard when the pointer rests on it, without a click. |
-| ui.snap | Snap windows to a grid | T | off | A | L | — | Dragged windows land on grid points. |
+| ui.snap | Snap windows to a grid | T | off | A | L | — | Dragged or resized CX, server, and built-in game windows land on grid points and show an alignment grid. |
 | ui.gridpx | Grid size | D | 25 / 50 / 75 / 100 / 150 / 200 px · 50 | A | L | — | Spacing of the grid points, in screen px. |
 | ui.consolescale | Console text size | S | 1–3 × step 0.25 · 1.5 | A | L | — | Size of the ~ console and the other text the game prints on screen, over the game's own 14 px grid. Needs the Alloy renderer. |
 | ui.consoleoutline | Console text outline | D | Off / Thin / Thick · Thin | A | L | — | A dark edge around the letters of the ~ console and the other text the game prints on screen, so they read over a bright scene. Needs the Alloy renderer. |

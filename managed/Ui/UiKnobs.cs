@@ -19,9 +19,11 @@ internal static class UiKnobs
     /// <summary>The UI's Default weight, 100 to 900, and Default style, Normal or Italic: what text that asks for no
     /// weight or style of its own draws at.</summary>
     internal static readonly Knob<int> FontWeight, FontStyle;
-    /// <summary><see cref="HoverFocus"/> is read by <see cref="UiHost"/>; the two snapping toggles and
+    /// <summary><see cref="HoverFocus"/> is read by <see cref="UiHost"/>; the snapping toggles and
     /// <see cref="GridPx"/> are applied to <see cref="WindowSnap"/> once a frame by <see cref="WindowSnap.Sync"/>.</summary>
-    internal static readonly Knob<bool> HoverFocus, Snap, EdgeSnap, TextEdit, Streaming, HideHudCursor;
+    internal static readonly Knob<bool> HoverFocus, Snap, EdgeSnap, NativeMove, TextEdit, Streaming, HideHudCursor;
+    /// <summary>Serialized saved screen positions for moved built-in native game panels (<c>key=x,y;...</c>).</summary>
+    internal static readonly Knob<string> NativePos;
     /// <summary>Every CX tooltip's dwell, fade times, and background opacity, read live by <see cref="Tooltip"/>.</summary>
     internal static readonly Knob<float> TipDelay, TipFadeIn, TipFadeOut, TipOpacity;
     /// <summary>Draw tooltips on stock game windows with CX's own tooltip box instead of the built-in bubble.</summary>
@@ -105,7 +107,14 @@ internal static class UiKnobs
         G.Place("Interface", "Windows & HUD", 205, "Windows & tooltips");
         G.Section("Windows");
         EdgeSnap = G.Toggle("edgesnap", "Snap to screen edges", true,
-                            help: "Dragged CX and server windows snap cleanly to screen edges and to each other.").AllowServer();
+                            help: "Dragged CX, server, and built-in game windows snap cleanly to screen edges and to each other.").AllowServer();
+        NativeMove = G.Toggle("nativemove", "Movable game panels", false,
+                              help: "Drag built-in game panels to reposition them with edge and grid snapping. Hold Alt to drag from anywhere on a panel. Turning this off returns panels to their default positions.",
+                              changed: NativePanelsBridge.SyncEnabled).AllowServer();
+        G.Button("nativereset", "Reset game panel positions", NativePanelsBridge.Reset, Tier.User,
+                 help: "Returns all moved built-in game panels to their default positions.");
+        NativePos = G.Text("nativepos", "Native panel positions", "", Tier.Hidden,
+                           changed: NativePanelsBridge.SyncSavedPositions);
         SettingsScale = G.Slider("settingsscale", "Settings panel scale", 0.75f, 2f, 0.05f, 1f, "x",
                                  help: "Scales the CX Settings panel relative to the game's UI scale.").AllowServer();
         SettingsOpacity = G.Slider("settingsopacity", "Settings panel opacity", 0.25f, 1f, 0.05f, 0.97f, "",
@@ -117,7 +126,7 @@ internal static class UiKnobs
         HoverFocus = G.Toggle("hoverfocus", "Focus window on hover", false, Tier.Advanced,
                               help: "Moves keyboard focus to a CX window when your pointer rests on it, without needing to click.").AllowServer();
         Snap = G.Toggle("snap", "Snap windows to grid", false, Tier.Advanced,
-                        help: "Shows an alignment grid while moving or resizing CX or server windows and snaps them to it.").AllowServer();
+                        help: "Shows an alignment grid while moving or resizing CX, server, or built-in game windows and snaps them to it.").AllowServer();
         GridPx = G.Dropdown("gridpx", "Grid spacing", new[] { 25, 50, 75, 100, 150, 200 }, 50, tier: Tier.Advanced,
                             help: "Distance between alignment grid lines, in pixels.").AllowServer();
         G.Section("Tooltips");
@@ -203,6 +212,10 @@ internal static class UiCategory
           "ui.stocksounds is an Advanced toggle defaulting off, shown when ui.sounds is on");
         check.Expect(KnobGroup.Find("ui.stocktips") == UiKnobs.StockTips && !UiKnobs.StockTips.Default && UiKnobs.StockTips.Tier == Tier.User,
           "ui.stocktips is a User toggle defaulting off");
+        check.Expect(KnobGroup.Find("ui.nativemove") == UiKnobs.NativeMove && !UiKnobs.NativeMove.Default && UiKnobs.NativeMove.Tier == Tier.User,
+          "ui.nativemove is a User toggle defaulting off");
+        check.Expect(KnobGroup.Find("ui.nativepos") == UiKnobs.NativePos && UiKnobs.NativePos.Tier == Tier.Hidden,
+          "ui.nativepos is Hidden state");
         Theme.SelfCheck(log);
         ThemeTransition.SelfCheck(log);
         PaletteText.SelfCheck(log);

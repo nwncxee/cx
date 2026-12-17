@@ -174,6 +174,13 @@ unsafe fn gather_neighbours(st: &mut WindowPlaceState, ctx: isize, dragged: isiz
         let room = MAX_SNAP_RECTS - n;
         n += unsafe { cb(st.rects.as_mut_ptr().add(n), room) }.min(room);
     }
+    if n < MAX_SNAP_RECTS {
+        let room = MAX_SNAP_RECTS - n;
+        n += unsafe {
+            crate::services::ui::native_panels::window_rects(st.rects.as_mut_ptr().add(n), room)
+        }
+        .min(room);
+    }
     st.rect_count = n;
 }
 

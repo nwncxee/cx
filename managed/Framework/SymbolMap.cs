@@ -597,6 +597,27 @@ internal static unsafe class SymbolMap
     /// at +0x108 and forwards to the mouse-capture object. Text selection chains it for the drag.</summary>
     [Fn("void(IntPtr self, int x, int y)")]
     public const string GuiManHandleMouseMove = "_ZN7CGuiMan15HandleMouseMoveEii";
+    /// <summary><c>CGuiMan::HandleLMouseDown(int doubleClick)</c>: dispatches a left press to the hit GUI object.</summary>
+    [Fn("int(IntPtr self, int dblClick)")]
+    public const string GuiManHandleLMouseDown = "_ZN7CGuiMan16HandleLMouseDownEi";
+    /// <summary><c>CGuiMan::HandleLMouseUp()</c>: finishes mouse capture on left release.</summary>
+    [Fn("void(IntPtr self)")]
+    public const string GuiManHandleLMouseUp = "_ZN7CGuiMan14HandleLMouseUpEv";
+    /// <summary><c>CGuiMan::ReleaseMouse(CGuiObject*)</c>: releases mouse capture held by a GUI object.</summary>
+    [Fn("void(CGuiMan this, IntPtr obj)")]
+    public const string GuiManReleaseMouse = "_ZN7CGuiMan12ReleaseMouseEP10CGuiObject";
+    /// <summary><c>CGuiDragBar::HandleLMouseDown()</c>: begins a native height-handle drag.</summary>
+    [Fn("void(IntPtr self)")]
+    public const string GuiDragBarHandleLMouseDown = "_ZN11CGuiDragBar16HandleLMouseDownEv";
+    /// <summary><c>CGuiDragBar::HandleMouseMoveCaptured(int x, int y)</c>: updates a dragged height handle.</summary>
+    [Fn("void(IntPtr self, int x, int y)")]
+    public const string GuiDragBarHandleMouseMoveCaptured = "_ZN11CGuiDragBar23HandleMouseMoveCapturedEii";
+    /// <summary><c>CGuiDragBar::HandleLMouseUp()</c>: finishes a native height-handle drag.</summary>
+    [Fn("void(IntPtr self)")]
+    public const string GuiDragBarHandleLMouseUp = "_ZN11CGuiDragBar14HandleLMouseUpEv";
+    /// <summary><c>CGuiObject::HandleLMouseDown()</c>: base no-op press handler (vtable identity test for passive panel frames).</summary>
+    [Fn("void(IntPtr self)")]
+    public const string GuiObjectHandleLMouseDown = "_ZN10CGuiObject16HandleLMouseDownEv";
     /// <summary><c>CGuiMan::RefreshMouseModel()</c> @0x57fe30: swaps the pointer model between <c>gui_mouse</c>
     /// (software cursor) and <c>gui_empty</c> (hardware pointer) on every <c>SetMouseMode</c> transition. Chained by
     /// <c>PointerCapture</c> to hold <c>SDL_ShowCursor(0)</c> while software cursor mode is active.</summary>
@@ -3415,6 +3436,13 @@ internal static unsafe class SymbolMap
         [AurPartTriggerSetHighlightParams] = Nm("?AurPartTriggerSetHighlightParams@@YAXPEAVPartTrigger@@AEBVVector@@M_NM@Z"),
         [GuiManHandleKeyPress] = Nm("?HandleKeyPress@CGuiMan@@QEAAHH@Z"),
         [GuiManHandleMouseMove] = Nm("?HandleMouseMove@CGuiMan@@QEAAXHH@Z"),
+        [GuiManHandleLMouseDown] = Nm("?HandleLMouseDown@CGuiMan@@QEAAHH@Z"),
+        [GuiManHandleLMouseUp] = Nm("?HandleLMouseUp@CGuiMan@@QEAAXXZ"),
+        [GuiManReleaseMouse] = Nm("?ReleaseMouse@CGuiMan@@QEAAXPEAVCGuiObject@@@Z"),
+        [GuiDragBarHandleLMouseDown] = Nm("?HandleLMouseDown@CGuiDragBar@@MEAAXXZ"),
+        [GuiDragBarHandleMouseMoveCaptured] = Nm("?HandleMouseMoveCaptured@CGuiDragBar@@MEAAXHH@Z"),
+        [GuiDragBarHandleLMouseUp] = Nm("?HandleLMouseUp@CGuiDragBar@@MEAAXXZ"),
+        [GuiObjectHandleLMouseDown] = Nm("?HandleLMouseDown@CGuiObject@@MEAAXXZ"),
         [GuiManRefreshMouseModel] = Nm("?RefreshMouseModel@CGuiMan@@QEAAXXZ"),
         [GuiEditHandleLMouseDown] = Nm("?HandleLMouseDown@CGuiEdit@@MEAAXXZ"),
         [GuiEditSetFocus] = Nm("?SetFocus@CGuiEdit@@QEAAXXZ"),

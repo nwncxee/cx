@@ -5,6 +5,7 @@ pub mod fonts;
 pub mod host;
 pub mod knob_panel;
 pub mod modifiers;
+pub mod native_panels;
 pub mod pointer_track;
 pub mod registry;
 pub mod sound;
