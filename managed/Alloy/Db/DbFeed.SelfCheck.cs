@@ -31,6 +31,7 @@ public static unsafe partial class DbFeed
             RankOnlyDynFastRoute(check, log);
             RecipeReuse(check);
             ContentDecalPromotion(check);
+            GroundDecalCasterExclusion(check);
             ContentBlendedSkinnedCasterSettle(check);
         }
         finally
@@ -756,6 +757,103 @@ public static unsafe partial class DbFeed
             SceneDb.Objects.Free(o);
             TakeFrame();
             if (m != null) DrawRecipe.Forget(m);
+            DrawRecipe.Pump();
+            DrawRecipe.Pump();
+            MtrDef.Forget();
+            MtrDef.Bytes = savedBytes;
+            MeshArena.FrameEdgeForCheck();
+            AlloyRenderer.DbTableRestore(snap);
+            SceneDb.Objects.TakeDirty();
+            SceneDb.Parts.TakeDirty();
+        }
+    }
+
+    /// <summary>Ground decals (<c>_oDecal == 1</c>) never cast shadows, so sloped road and splotch sheets cannot
+    /// shadow the terrain beneath them; non-decal static blended sheets keep casting, and promoting a slot into
+    /// <see cref="DecalLayer"/> through <see cref="FoldFrame"/> revokes cast admission.</summary>
+    private static void GroundDecalCasterExclusion(Checker check)
+    {
+        AlloyRenderer.DbSnapshot snap = AlloyRenderer.DbTableSnapshot();
+        Func<string, byte[]?>? savedBytes = MtrDef.Bytes;
+        DbId sc = SceneDb.Scenes.Alloc(), oDecal = SceneDb.Objects.Alloc(), hDecal = SceneDb.Parts.Alloc(),
+             oWash = SceneDb.Objects.Alloc(), hWash = SceneDb.Parts.Alloc();
+        ModelDef? mDecal = null, mWash = null;
+        try
+        {
+            SceneDb.SceneIsWorld[sc.Index] = true;
+            MtrDef.Forget();
+            MtrDef.Bytes = n => n == "cx_sc_gdc_con"
+                ? System.Text.Encoding.ASCII.GetBytes("customShaderVS cx_sc_gdc_vs\ncustomShaderFS cx_sc_gdc_fs\n")
+                : null;
+            static MeshDef FlatSheet(int th, string tex, string mtr = "")
+            {
+                var mesh = new MeshDef
+                {
+                    Positions = new[] { Vector3.Zero, Vector3.UnitX, new Vector3(1f, 1f, 0f), Vector3.UnitY },
+                    Normals = new[] { Vector3.UnitZ, Vector3.UnitZ, Vector3.UnitZ, Vector3.UnitZ },
+                    Indices = new uint[] { 0, 1, 2, 0, 2, 3 },
+                    BMin = Vector3.Zero,
+                    BMax = new Vector3(1f, 1f, 0.1f),
+                    Radius = 1f,
+                    TransparencyHint = th,
+                    MaterialName = mtr,
+                    Textures = new[] { tex, "", "", "" },
+                };
+                mesh.Uv[0] = new[] { Vector2.Zero, Vector2.UnitX, Vector2.One, Vector2.UnitY };
+                return mesh;
+            }
+            mDecal = new ModelDef { Name = "cx_sc_gdc_decal_mdl", ContentHash = 0xD3CA_2001UL };
+            mDecal.Nodes = new[] { new NodeDef { Name = "root", Index = 0, Kind = NodeKind.Dummy },
+                                   new NodeDef { Name = "road", Index = 1, Parent = 0, Kind = NodeKind.TriMesh, Mesh = FlatSheet(1, "cx_selfcheck_gdc_road", "cx_sc_gdc_con") } };
+            mWash = new ModelDef { Name = "cx_sc_gdc_wash_mdl", ContentHash = 0xD3CA_2002UL };
+            mWash.Nodes = new[] { new NodeDef { Name = "root", Index = 0, Kind = NodeKind.Dummy },
+                                  new NodeDef { Name = "sheet", Index = 1, Parent = 0, Kind = NodeKind.TriMesh, Mesh = FlatSheet(0, "cx_selfcheck_gdc_wash") } };
+
+            void Wire(DbId o, DbId h, ModelDef m)
+            {
+                SetUp(o, h, m, 1);
+                SceneDb.ObjScene[o.Index] = sc;
+                SceneDb.ObjFlags[o.Index] = ObjFlag.Static | ObjFlag.Tile;
+                SceneDb.ObjTint[o.Index] = Vector4.One;
+                SceneDb.ObjVisible[o.Index] = true;
+                SceneDb.PartEnabled[h.Index] = true;
+                SceneDb.PartAlpha[h.Index] = 1f;
+                SceneDb.PartFade[h.Index] = 1f;
+            }
+            Wire(oDecal, hDecal, mDecal);
+            Wire(oWash, hWash, mWash);
+            TakeFrame();
+            int rDecal = SceneDb.PartRecipe[hDecal.Index], rWash = SceneDb.PartRecipe[hWash.Index];
+            if (rDecal >= 0) TexRegistry.Land(DrawRecipe.Tex(rDecal, 0), 9992u, 16, 1ul, TexCoverage.Blended);
+            if (rWash >= 0) TexRegistry.Land(DrawRecipe.Tex(rWash, 0), 9993u, 16, 1ul, TexCoverage.Blended);
+            SceneDb.Parts.Mark(hDecal.Index, Dirty.Anim);
+            SceneDb.Parts.Mark(hWash.Index, Dirty.Anim);
+            FoldFrame();
+
+            int sDecal = SceneDb.PartSlot[hDecal.Index], sWash = SceneDb.PartSlot[hWash.Index];
+            int feat = rDecal >= 0 ? DrawRecipe.Feat(rDecal) : 0;
+            check.Expect(sWash >= 0 && AlloyRenderer.DbDecalForSelfCheck(sWash) == 0 && AlloyRenderer.CastOk(sWash),
+                         "a non-decal static blended sheet stays admitted to shadow casting");
+            check.Expect(sDecal >= 0 && AlloyRenderer.DbDecalForSelfCheck(sDecal) == 0 && AlloyRenderer.CastOk(sDecal),
+                         "a sheet not yet promoted to DecalLayer casts before settling");
+
+            ContentPrograms.SelfCheckSettle(feat, vsStock: true, cuts: false, setsAlpha: false);
+            FoldFrame();
+            check.Expect(sDecal >= 0 && AlloyRenderer.DbDecalForSelfCheck(sDecal) == 1 && !AlloyRenderer.CastOk(sDecal),
+                         "promoting a ground decal into DecalLayer revokes shadow-caster admission");
+        }
+        finally
+        {
+            DrawRecipe.Assign(hDecal.Index, -1);
+            DrawRecipe.Assign(hWash.Index, -1);
+            SceneDb.Parts.Free(hDecal);
+            SceneDb.Parts.Free(hWash);
+            SceneDb.Objects.Free(oDecal);
+            SceneDb.Objects.Free(oWash);
+            SceneDb.Scenes.Free(sc);
+            TakeFrame();
+            if (mDecal != null) DrawRecipe.Forget(mDecal);
+            if (mWash != null) DrawRecipe.Forget(mWash);
             DrawRecipe.Pump();
             DrawRecipe.Pump();
             MtrDef.Forget();

@@ -561,10 +561,10 @@ public sealed unsafe partial class AlloyRenderer
             DbRouteOf(part, recipe, rf, of, _oLit[i], slotFlags, footprints, out byte decal, out byte cls, out byte wash, out bool env);
             if (_oDecal[i] != decal || _oCls[i] != cls || _oWash[i] != wash)
             {
-                bool clsMoved = _oCls[i] != cls;
+                bool castMoved = _oCls[i] != cls || _oDecal[i] != decal;
                 _oDecal[i] = decal; _oCls[i] = cls; _oWash[i] = wash;
                 if (wash != 0) DbNoteWash(recipe, rf, of, _oLit[i], cls, decal, wash, env, slotFlags, footprints);
-                if (clsMoved) { DbSyncCastOk(i); CasterGen++; CasterPass.ListChanged(); }
+                if (castMoved) { DbSyncCastOk(i); CasterGen++; CasterPass.ListChanged(); }
                 if (!IsMover(i)) InvalidateStaticOrder();
                 DbSetGen++;
                 routeMoved = true;
@@ -768,10 +768,11 @@ public sealed unsafe partial class AlloyRenderer
             return false;
         }
         byte oldCls = _oCls[i];
+        byte oldDecal = _oDecal[i];
         bool oldA2c = _oA2c[i];
         bool oldLit = _oLit[i];
         bool isContent = ShaderFeatures.IsContent(DrawRecipe.Feat(recipe));
-        bool casterFactsMoved = oldCls != cls || oldA2c != a2c || oldLit != lit || isContent;
+        bool casterFactsMoved = oldCls != cls || oldDecal != decal || oldA2c != a2c || oldLit != lit || isContent;
         bool oldCastOk = _castOk[i], oldCastFaded = _castFaded[i];
         bool oldCover = oldCls == (byte)AlloyClass.Cutout && oldA2c;
         bool newCover = cls == (byte)AlloyClass.Cutout && a2c;
@@ -1072,19 +1073,20 @@ public sealed unsafe partial class AlloyRenderer
         DbId sc = SceneDb.ObjScene[o];
         bool world = SceneDb.Scenes.Valid(sc) && SceneDb.SceneIsWorld[sc.Index];
         float castAlpha = partAlpha * unseenAlpha;
-        ushort castKey = (ushort)((1 << 14)
-            | (world ? (1 << 0) : 0)
-            | ((SceneDb.ObjFlags[o] & (ObjFlag.NoShadow | ObjFlag.Sky)) == 0 ? (1 << 1) : 0)
-            | (SceneDb.ObjVisible[o] ? (1 << 2) : 0)
-            | (SceneDb.PartEnabled[part] ? (1 << 3) : 0)
-            | (!SceneDb.PartMerged[part] ? (1 << 4) : 0)
-            | (partFade < 1f ? (1 << 5) : 0)
-            | (tint.W <= 0f ? (1 << 6) : 0)
-            | ((castAlpha <= 0f ? 0 : castAlpha < 1f ? 1 : 2) << 7)
-            | (!SceneDb.LodHidden(SceneDb.PartLodTree[part], SceneDb.ObjLodShown[o]) ? (1 << 9) : 0)
-            | ((_oCls[i] & 7) << 10)
-            | (_oBone[i] >= 0 ? (1 << 13) : 0)
-            | (_oCls[i] == (byte)AlloyClass.Blended && _oBone[i] >= 0 && CasterContentFeature(i, blended: true) != 0 ? (1 << 15) : 0));
+        uint castKey = (1u << 14)
+            | (world ? (1u << 0) : 0u)
+            | ((SceneDb.ObjFlags[o] & (ObjFlag.NoShadow | ObjFlag.Sky)) == 0 ? (1u << 1) : 0u)
+            | (SceneDb.ObjVisible[o] ? (1u << 2) : 0u)
+            | (SceneDb.PartEnabled[part] ? (1u << 3) : 0u)
+            | (!SceneDb.PartMerged[part] ? (1u << 4) : 0u)
+            | (partFade < 1f ? (1u << 5) : 0u)
+            | (tint.W <= 0f ? (1u << 6) : 0u)
+            | ((uint)(castAlpha <= 0f ? 0 : castAlpha < 1f ? 1 : 2) << 7)
+            | (!SceneDb.LodHidden(SceneDb.PartLodTree[part], SceneDb.ObjLodShown[o]) ? (1u << 9) : 0u)
+            | ((uint)(_oCls[i] & 7) << 10)
+            | (_oBone[i] >= 0 ? (1u << 13) : 0u)
+            | (_oCls[i] == (byte)AlloyClass.Blended && _oBone[i] >= 0 && CasterContentFeature(i, blended: true) != 0 ? (1u << 15) : 0u)
+            | (_oDecal[i] != 0 ? (1u << 16) : 0u);
         bool castChanged = fresh || _sphDirty.CastKey[i] != castKey;
 
         float prevExt2Y = r.Ext.Ext2.Y;
@@ -1143,6 +1145,10 @@ public sealed unsafe partial class AlloyRenderer
         faded = castAlpha < 1f && _oCls[i] <= (byte)AlloyClass.Cutout;
         if (fading || tint.W <= 0f || castAlpha <= 0f) return false;
         if (SceneDb.LodHidden(SceneDb.PartLodTree[part], SceneDb.ObjLodShown[o])) return false;
+        // Ground decals (roads, splotches, dirt/shadow overlays) decorate opaque terrain that already casts; on
+        // sloped tiles opposite quad diagonals lift the sheet centimetres above the ground, so admitting it casts a
+        // shadow onto the very terrain it sits on.
+        if (_oDecal[i] != 0) return false;
         return _oCls[i] <= (byte)AlloyClass.Cutout
             || (_oCls[i] == (byte)AlloyClass.Blended && (_oBone[i] < 0 || CasterContentFeature(i, blended: true) != 0));
     }
@@ -1296,7 +1302,7 @@ public sealed unsafe partial class AlloyRenderer
         public readonly int[] Cast = new int[Cap];
         public int CastN;
         public bool CastFull = true;
-        public readonly ushort[] CastKey = new ushort[MaxOwned];
+        public readonly uint[] CastKey = new uint[MaxOwned];
     }
 
     private static readonly SphereDirtyState _sphDirty = new();
