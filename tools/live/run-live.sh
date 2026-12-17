@@ -159,6 +159,7 @@ GAME_BIN="$NWN_DIR/bin/linux-x86/nwmain-linux"
 [ "$STOCK" = 1 ] || stale=$(stage_stale "$STAGE" "$ROOT") || { echo "$stale" >&2; exit 2; }
 [ -f "$GAME_BIN" ]         || { echo "run-live: client not found: $GAME_BIN (set NWN_DIR)" >&2; exit 2; }
 command -v gamescope >/dev/null || { echo "run-live: gamescope not installed" >&2; exit 2; }
+require_xlib run-live || exit 2
 
 # One client at a time: two nwmain processes fight over the GPU and the box has other agents building.
 # Parallel worktree agents queue on one machine-wide lock (up to 40 min) instead of refusing each other.
