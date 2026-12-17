@@ -460,8 +460,9 @@ unsafe extern "C" fn on_update_cursor(this: isize, mut param1: i32) {
         return;
     }
     let (mx, my) = sdl::mouse_state().unwrap_or((0, 0));
-    let over_ui = unsafe { crate::services::read_trampoline::<CursorProbeCb>(&CB_CURSOR_PROBE) }
-        .is_some_and(|cb| unsafe { cb(mx, my) != 0 });
+    let over_ui = !sdl::vanilla_radial_open()
+        && unsafe { crate::services::read_trampoline::<CursorProbeCb>(&CB_CURSOR_PROBE) }
+            .is_some_and(|cb| unsafe { cb(mx, my) != 0 });
     let prev = PREV_OVER_UI.swap(over_ui, Ordering::AcqRel);
     if over_ui != prev {
         crate::runtime::log::global_info(&format!("[cursor] overUi {prev}->{over_ui} at ({mx},{my})"));
@@ -517,6 +518,7 @@ impl RustService for UiInputRustService {
         let _ = ctx.symbols.resolve(ctx.builds, SymId::AppManager);
         let _ = ctx.symbols.resolve(ctx.builds, SymId::Nuklear);
         let _ = ctx.symbols.resolve(ctx.builds, SymId::GuiMan);
+        let _ = ctx.symbols.resolve(ctx.builds, SymId::RadialMenuDepth);
         let _ = ctx.symbols.resolve(ctx.builds, SymId::SdlGetKeyboardFocus);
 
         let key_orig = unsafe { ctx.hooks.install_handle_wm_key_down(on_key_down) };

@@ -411,6 +411,122 @@ internal static class UiInputGuardsSelfCheck
             finally { GameGate.InGame = inGame; GameGate.AtMainMenu = atMenu; GameGate.OptionsOpen = opts; }
         }
 
+        // Given a vanilla engine radial menu active (sceneGUI_Overlay, drawn over every CX band)
+        // over CX Chat (both BelowNui and AboveNui), a pointer-capturing window, and a Popup window
+        // When the player left-clicks, moves, releases, scrolls, or hover-focuses where they overlap
+        // Then every pointer event yields to the engine (even when GuiObjectHitCheck is false) and none of the CX windows consume it
+        {
+            bool inGame = GameGate.InGame, hover = UiHost.HoverToFocus;
+            ChatWindow main = ChatExamplesKit.Window(100, 100);
+            ChatLayout? was = ChatService.UseLayout(new ChatLayout(main));
+            try
+            {
+                GameGate.InGame = true;
+                UiHost.HoverToFocus = true;
+                var radial = new UiInputService.PointerUnder(Nui: false, Gui: false, MenuOurs: false, EngineRadial: true);
+                var bare = new UiInputService.PointerUnder(Nui: false, Gui: false, MenuOurs: false);
+
+                // First: CX Chat alone (BelowNui default and AboveNui), reproducing the chat left-click eat bug directly.
+                UiHost.Alone(() =>
+                {
+                    _ = ChatService.NewSurfaces();
+                    var leftOverChat = UiInputService.RoutePress(UiInputService.SdlButtonLeft, 200, 200, radial);
+                    var relOverChat = UiInputService.RouteRelease(UiInputService.SdlButtonLeft, 200, 200, radial);
+                    var wheelOverChat = UiInputService.RouteWheel(1, 200, 200, radial);
+                    main.AboveNui = true;
+                    var leftOverAboveChat = UiInputService.RoutePress(UiInputService.SdlButtonLeft, 200, 200, radial);
+                    var relOverAboveChat = UiInputService.RouteRelease(UiInputService.SdlButtonLeft, 200, 200, radial);
+                    main.AboveNui = false;
+                    var normalChatClick = UiInputService.RoutePress(UiInputService.SdlButtonLeft, 200, 200, bare);
+                    _ = UiInputService.RouteRelease(UiInputService.SdlButtonLeft, 200, 200, bare);
+                    check.Expect(leftOverChat == UiInputService.PointerOutcome.Engine
+                        && relOverChat == UiInputService.PointerOutcome.Engine
+                        && wheelOverChat == UiInputService.PointerOutcome.Engine
+                        && leftOverAboveChat == UiInputService.PointerOutcome.Engine
+                        && relOverAboveChat == UiInputService.PointerOutcome.Engine
+                        && normalChatClick == UiInputService.PointerOutcome.Taken,
+                        $"vanilla radial yields clicks and wheel over CX Chat (below & above NUI), while normal chat clicks still work: below={leftOverChat}/{relOverChat}/{wheelOverChat} above={leftOverAboveChat}/{relOverAboveChat} normal={normalChatClick}");
+                });
+
+                // Second: AboveNui focusable + modal Popup windows + hover-to-focus + right-click open grab handoff.
+                UiHost.Alone(() =>
+                {
+                    int aboveHits = 0, popupHits = 0, wheelHits = 0, motionHits = 0;
+                    Window focusable = new(100, 100, 300, 300)
+                    {
+                        Focusable = true,
+                        Layer = UiLayer.AboveNui,
+                        CapturesPointer = true,
+                        OnMouseButton = (_, _, _, _) => { aboveHits++; return true; },
+                        OnMouseMotion = (_, _) => { motionHits++; return true; },
+                        OnMouseWheel = _ => { wheelHits++; return true; },
+                    };
+                    _ = new Window(100, 100, 300, 300)
+                    {
+                        Layer = UiLayer.Popup,
+                        CapturesPointer = true,
+                        SuppressChords = true,
+                        OnMouseButton = (_, _, _, _) => { popupHits++; return true; },
+                        OnMouseMotion = (_, _) => { motionHits++; return true; },
+                        OnMouseWheel = _ => { wheelHits++; return true; },
+                    };
+                    UiHost.Focus(focusable);
+                    var press = UiInputService.RoutePress(UiInputService.SdlButtonLeft, 200, 200, radial);
+                    bool blurred = UiHost.Focused == null;
+                    UiInputService.HoverMoved(200, 200, radial);
+                    bool stayedBlurred = UiHost.Focused == null;
+                    var move = UiInputService.RouteMotion(210, 210, radial);
+                    var release = UiInputService.RouteRelease(UiInputService.SdlButtonLeft, 210, 210, radial);
+                    var wheel = UiInputService.RouteWheel(1, 210, 210, radial);
+                    check.Expect(press == UiInputService.PointerOutcome.Engine
+                        && move == UiInputService.PointerOutcome.Engine
+                        && release == UiInputService.PointerOutcome.Engine
+                        && wheel == UiInputService.PointerOutcome.Engine
+                        && blurred && stayedBlurred
+                        && aboveHits == 0 && popupHits == 0 && wheelHits == 0 && motionHits == 0,
+                        $"vanilla radial yields press/motion/release/wheel over overlays and suppresses hover-focus: p={press} m={move} r={release} w={wheel} blur={blurred}/{stayedBlurred} hits={aboveHits}/{popupHits}/{wheelHits}/{motionHits}");
+                });
+
+                // Third: right-click on a CX window that synchronously opens a vanilla radial must not trap the matching right-release or hover motion.
+                UiHost.Alone(() =>
+                {
+                    const byte Right = 3;
+                    int invRelease = 0, motionHits = 0, afterHits = 0;
+                    _ = new Window(500, 100, 200, 200)
+                    {
+                        CapturesPointer = true,
+                        OnMouseButton = (down, btn, _, _) =>
+                        {
+                            if (btn == Right) { if (!down) invRelease++; return true; }
+                            if (down) afterHits++;
+                            return true;
+                        },
+                        OnMouseMotion = (_, _) => { motionHits++; return true; },
+                    };
+                    var openPress = UiInputService.RoutePress(Right, 550, 150, bare);
+                    bool grabbedAtOpen = UiHost.HasPointerGrab;
+                    var dragMotion = UiInputService.RouteMotion(560, 160, radial);
+                    var openRelease = UiInputService.RouteRelease(Right, 560, 160, radial);
+                    bool grabCleared = !UiHost.HasPointerGrab;
+                    var afterClose = UiInputService.RoutePress(UiInputService.SdlButtonLeft, 550, 150, bare);
+                    _ = UiInputService.RouteRelease(UiInputService.SdlButtonLeft, 550, 150, bare);
+                    check.Expect(openPress == UiInputService.PointerOutcome.Taken
+                        && grabbedAtOpen
+                        && dragMotion == UiInputService.PointerOutcome.Engine
+                        && openRelease == UiInputService.PointerOutcome.Engine
+                        && grabCleared && invRelease == 0 && motionHits == 0
+                        && afterClose == UiInputService.PointerOutcome.Taken && afterHits == 1,
+                        $"vanilla radial opened from CX right-click yields motion/release and clears grab: open={openPress}/{grabbedAtOpen} drag={dragMotion} rel={openRelease}/{grabCleared} invRel={invRelease} after={afterClose}/{afterHits}");
+                });
+            }
+            finally
+            {
+                GameGate.InGame = inGame;
+                UiHost.HoverToFocus = hover;
+                ChatService.UseLayout(was);
+            }
+        }
+
         if (check.Ok) log.Info("UiInput.Guards.SelfCheck: passed");
     }
 }

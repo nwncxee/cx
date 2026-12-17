@@ -390,8 +390,24 @@ pub fn gui_tag_u32(gui: isize) -> u32 {
 }
 
 #[inline]
+pub(crate) unsafe fn vanilla_radial_open_ptr(ptr: *const i32) -> bool {
+    !ptr.is_null() && unsafe { core::ptr::read_unaligned(ptr) > 0 }
+}
+
+/// True while an engine (vanilla) `CRadialMenu` is active (`CRadialMenu::static_nMenuDepth > 0`).
+/// Always false under CX's cascade radial (which skips `ActivateInternal`) and off-device.
+#[inline]
+pub fn vanilla_radial_open() -> bool {
+    let slot = resolve_sym(SymId::RadialMenuDepth);
+    if slot == 0 {
+        return false;
+    }
+    unsafe { vanilla_radial_open_ptr(core::ptr::with_exposed_provenance::<i32>(slot as usize)) }
+}
+
+#[inline]
 pub fn engine_gui_wants_press() -> bool {
-    nui_hovered() || vanilla_gui_at(GUI_PRESS_MASK) != 0
+    vanilla_radial_open() || nui_hovered() || vanilla_gui_at(GUI_PRESS_MASK) != 0
 }
 
 #[inline]
@@ -459,5 +475,27 @@ pub fn redraw_quickbar() {
         && let Some(update) = fns::update_quick_bar_appearance()
     {
         unsafe { update(intern.ptr) };
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn vanilla_radial_open_reads_positive_depth_and_is_null_safe() {
+        assert!(!vanilla_radial_open());
+        assert!(!engine_gui_wants_press());
+        unsafe {
+            assert!(!vanilla_radial_open_ptr(core::ptr::null()));
+            let zero = 0i32;
+            let neg = -1i32;
+            let one = 1i32;
+            let sub = 2i32;
+            assert!(!vanilla_radial_open_ptr(&raw const zero));
+            assert!(!vanilla_radial_open_ptr(&raw const neg));
+            assert!(vanilla_radial_open_ptr(&raw const one));
+            assert!(vanilla_radial_open_ptr(&raw const sub));
+        }
     }
 }
