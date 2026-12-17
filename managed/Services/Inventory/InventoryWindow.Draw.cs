@@ -409,8 +409,14 @@ internal sealed partial class InventoryWindow
             {
                 InvAction? a = Drop(h, true, describe: false);
                 Footprint(h, InventoryModel.Cols, InventoryModel.Rows, out int x, out int y);
-                if (a is { Kind: InvActKind.Merge }) { int u = Model.ItemAt(h.X, h.Y); x = Model.Items[u].X; y = Model.Items[u].Y; }
-                FootprintFill(gridOver, x, y, _dragW, _dragH, a is { Kind: InvActKind.Refused } ? Warn : Ok);
+                int w = _dragW, ht = _dragH;
+                if (a is { Kind: InvActKind.Merge }
+                    || a is { Kind: InvActKind.Put or InvActKind.Unequip, X: AutoCell, Other: not 0 })
+                {
+                    int u = Model.ItemAt(h.X, h.Y);
+                    if (u >= 0) { x = Model.Items[u].X; y = Model.Items[u].Y; w = Math.Max(1, Model.Items[u].W); ht = Math.Max(1, Model.Items[u].H); }
+                }
+                FootprintFill(gridOver, x, y, w, ht, a is { Kind: InvActKind.Refused } ? Warn : Ok);
             }
             else if (h.Kind == InvHitKind.Slot)
                 Outline(over, Sx(_slots[h.Index].X0), Sy(_slots[h.Index].Y0), Sx(_slots[h.Index].X1), Sy(_slots[h.Index].Y1),
