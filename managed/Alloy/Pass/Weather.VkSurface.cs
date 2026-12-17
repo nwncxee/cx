@@ -120,7 +120,7 @@ internal static unsafe partial class Weather
         ReadOnlySpan<int> axis = horizontal ? [stride, 0] : [0, stride];
         LooseBlock.Set(Member(n, "uSize"), [size, size]);
         LooseBlock.Set(Member(n, "uAxis"), axis);
-        LooseBlock.Set(Member(n, "uParams"), [inv2s2, (float)r, gap, 0f]);
+        LooseBlock.Set(Member(n, "uParams"), [inv2s2, (float)r, gap, horizontal ? 0f : 1f]);
     }
 
     /// <summary>The bake <paramref name="bake"/> was filtered (<paramref name="ok"/>) on Vulkan: the lit and grass stages'
@@ -229,23 +229,13 @@ internal static unsafe partial class Weather
     /// <summary>The shelter cache's side for a <paramref name="mapSize"/> cover map, or 0 while the cache is off.</summary>
     internal static int ShelterSizeVk(int mapSize) => ShelterCache.V ? Math.Min(mapSize, ShelterSizeMax) : 0;
 
-    private static Vector4 ShelterBakeParams(bool snowNeed)
-    {
-        Vector4 p = ShelterParams();
-        if (snowNeed && SnowPile.V > 0f)
-            p.W = SnowPileWidth.V * 0.5f / MathF.Max(CoverRange.V, 1f);
-        return p;
-    }
-
-    /// <summary>Does the held rain/snow shelter cache want a re-bake: needed while rain/wetness, snow, or shelter viz is active.</summary>
+    /// <summary>Does the held rain shelter cache want a re-bake: only needed while rain/wetness or shelter viz is active.</summary>
     internal static bool ShelterStaleVk
     {
         get
         {
             bool rainNeed = CurrentKind == Kind.Rain || _wet > 0f || Viz.V == 2;
-            bool snowNeed = CurrentKind == Kind.Snow || _snow > 0f;
-            return ShelterCache.V && _vks.EsmValid && (rainNeed || snowNeed)
-                && (!_vks.ShelValid || ShelterBakeParams(snowNeed) != _shelBaked);
+            return ShelterCache.V && _vks.EsmValid && rainNeed && (!_vks.ShelValid || ShelterParams() != _shelBaked);
         }
     }
 
@@ -253,8 +243,7 @@ internal static unsafe partial class Weather
     internal static bool WriteShelterVk(Dictionary<string, int> n, int size)
     {
         if (!Matrix4x4.Invert(CasterPass.CoverVp, out Matrix4x4 inv)) return false;
-        bool snowNeed = CurrentKind == Kind.Snow || _snow > 0f;
-        Vector4 p = ShelterBakeParams(snowNeed);
+        Vector4 p = ShelterParams();
         LooseBlock.Set(Member(n, "uCoverVp"), CasterPass.CoverVp);
         LooseBlock.Set(Member(n, "uCoverVpInv"), inv);
         LooseBlock.Set(Member(n, "uSize"), [size, size]);
