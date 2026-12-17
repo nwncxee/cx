@@ -42,6 +42,8 @@ public sealed unsafe partial class AlloyRenderer
         /// <summary>The scene fog's terms, and the sun shadow's volume switch: the air's march fogs and shades its steps.</summary>
         public FeatLoc Feat;
         public int SunMedia;
+        /// <summary>Terms read by <c>cx_oitfol_cs</c>: sky view, rain wetness, light volume live count, and display-blend mode.</summary>
+        public int SkyVp, SkyTerm, Weather, WeatherLook, CoverVp, CoverLayer, WxEdge, WxMapXf, WxMapP, DisplayBlend, LightVolLive;
     }
 
     /// <summary>The deferred path's resources on one device, replaced whole with the device.</summary>
@@ -425,6 +427,18 @@ public sealed unsafe partial class AlloyRenderer
         return true;
     }
 
+    /// <summary>Ensure <see cref="VkDeferredState.Block"/> exists on <paramref name="vk"/> without building the
+    /// opaque deferred stages (used by <see cref="VkOitFoliageLight"/> when <c>light.deferred 0</c>).</summary>
+    private static bool VkDefEnsureBlock(VkBackend vk)
+    {
+        VkDeferredState d = _vkdef;
+        if (d.Dev != vk) _vkdef = d = new VkDeferredState { Dev = vk };
+        if (d.Block.IsNull)
+            d.Block = vk.CreateBuffer(new BufferDesc(Std140.BlockBytes<DeferredBlock>(), BufferUse.Uniform,
+                                                     MemoryKind.Upload, "vk deferred block"));
+        return !d.Block.IsNull;
+    }
+
     /// <summary>Ensure a lazy G-buffer variant (<see cref="VkPrograms.Id.LitDeferredNoSun"/> or
     /// <see cref="VkPrograms.Id.LitDeferredNoSoft"/>) matches the current <see cref="VkPrograms.Id.LitDeferred"/>
     /// instance and is compiled on <paramref name="vk"/>.</summary>
@@ -676,9 +690,9 @@ public sealed unsafe partial class AlloyRenderer
         return loose >= 0 && pass >= 0;
     }
 
-    private enum VkDefUboKind : byte { Zero, Loose, Pass, Deferred, Impulses }
+    private enum VkDefUboKind : byte { Zero, Loose, Pass, Deferred, Impulses, ProbeSh }
     private enum VkDefSsboKind : byte { Zero, Draw, DrawIdx, Lights, DeferredStats, ClusterCount, ClusterIdx, Movers, Chart }
-    private enum VkDefSampledKind : byte { Colour, MoverOcc, Gbuf0, Gbuf1, Gbuf2, GbufDepth, ShadowVis, ShadowKey, VfHist, LightVol }
+    private enum VkDefSampledKind : byte { Colour, MoverOcc, Gbuf0, Gbuf1, Gbuf2, GbufDepth, ShadowVis, ShadowKey, VfHist, LightVol, FolAlbedo, FolNormal }
 
     private readonly record struct VkDefUboEntry(uint Binding, VkDefUboKind Kind);
     private readonly record struct VkDefSsboEntry(uint Binding, VkDefSsboKind Kind);
@@ -737,6 +751,7 @@ public sealed unsafe partial class AlloyRenderer
             UboSlots.Pass => VkDefUboKind.Pass,
             UboSlots.Deferred => VkDefUboKind.Deferred,
             UboSlots.Impulses => VkDefUboKind.Impulses,
+            UboSlots.ProbeSh => VkDefUboKind.ProbeSh,
             _ => VkDefUboKind.Zero,
         };
 
@@ -755,6 +770,8 @@ public sealed unsafe partial class AlloyRenderer
 
         private static VkDefSampledKind ResolveSampled(in VkOpaque o)
             => o.Name == "uMoverOcc" ? VkDefSampledKind.MoverOcc
+             : o.Name == "uFolAlbedo" ? VkDefSampledKind.FolAlbedo
+             : o.Name == "uFolNormal" ? VkDefSampledKind.FolNormal
              : o.Binding switch
              {
                  TextureSlots.Gbuf0 => VkDefSampledKind.Gbuf0,
@@ -776,7 +793,7 @@ public sealed unsafe partial class AlloyRenderer
     /// unused bindings on zero stand-ins so an unused alias lane stays untouched.</summary>
     private static void VkDefBindSet(CommandList cl, VkDefStage st, ImageId img0, ImageId img1, int loose, int pass, BufferId slots,
                                      ImageId hist = default, bool shadowOn = false, bool moverOccOn = false, bool depthOn = true,
-                                     ImageId lightVol = default)
+                                     ImageId lightVol = default, ImageId folAlbedo = default, ImageId folNormal = default)
     {
         VkColourState s = _vkc;
         VkDeferredState d = _vkdef;
@@ -797,6 +814,7 @@ public sealed unsafe partial class AlloyRenderer
                 VkDefUboKind.Pass => new BufferBinding(e.Binding, s.Arena, pass, PassBytes),
                 VkDefUboKind.Deferred => new BufferBinding(e.Binding, d.Block),
                 VkDefUboKind.Impulses => new BufferBinding(e.Binding, !s.Impulses.IsNull ? s.Impulses : s.ZeroUbo),
+                VkDefUboKind.ProbeSh => VkProbeSh(e.Binding) ?? new BufferBinding(e.Binding, s.ZeroUbo),
                 _ => new BufferBinding(e.Binding, s.ZeroUbo),
             };
         }
@@ -809,8 +827,8 @@ public sealed unsafe partial class AlloyRenderer
             {
                 VkDefSsboKind.Draw => s.Records,
                 VkDefSsboKind.DrawIdx => slots,
-                VkDefSsboKind.Lights => d.Lights,
-                VkDefSsboKind.DeferredStats => d.Stats,
+                VkDefSsboKind.Lights when !d.Lights.IsNull => d.Lights,
+                VkDefSsboKind.DeferredStats when !d.Stats.IsNull => d.Stats,
                 // the froxel table this frame's build wrote, and the spheres its hot partition read
                 VkDefSsboKind.ClusterCount when !VkClusterCounts.IsNull => VkClusterCounts,
                 VkDefSsboKind.ClusterIdx when !VkClusterIdx.IsNull => VkClusterIdx,
@@ -842,6 +860,8 @@ public sealed unsafe partial class AlloyRenderer
                 VkDefSampledKind.ShadowKey when shadowOn => new ImageBinding(e.Binding, d.ShKey),
                 VkDefSampledKind.LightVol when !lightVol.IsNull => new ImageBinding(e.Binding, lightVol, s.Linear),
                 VkDefSampledKind.VfHist when !hist.IsNull => new ImageBinding(e.Binding, hist, s.Linear),
+                VkDefSampledKind.FolAlbedo when !folAlbedo.IsNull => new ImageBinding(e.Binding, folAlbedo, s.Raw),
+                VkDefSampledKind.FolNormal when !folNormal.IsNull => new ImageBinding(e.Binding, folNormal, s.Raw),
                 _ => VkSampled(in e.Fallback, s, 0),
             };
         }
@@ -967,6 +987,17 @@ public sealed unsafe partial class AlloyRenderer
             st.L.LightVolMap = LooseBlock.Loc("uLightVolMap");
             st.L.Feat = Programs.FeatLocs();
             st.L.SunMedia = LooseBlock.Loc("uSunMedia");
+            st.L.SkyVp = LooseBlock.Loc("uSkyVp");
+            st.L.SkyTerm = LooseBlock.Loc("uSkyTerm");
+            st.L.Weather = LooseBlock.Loc("uWeather");
+            st.L.WeatherLook = LooseBlock.Loc("uWeatherLook");
+            st.L.CoverVp = LooseBlock.Loc("uCoverVp");
+            st.L.CoverLayer = LooseBlock.Loc("uCoverLayer");
+            st.L.WxEdge = LooseBlock.Loc("uWxEdge");
+            st.L.WxMapXf = LooseBlock.Loc("uWxMapXf");
+            st.L.WxMapP = LooseBlock.Loc("uWxMapP");
+            st.L.DisplayBlend = LooseBlock.Loc("uDisplayBlend");
+            st.L.LightVolLive = LooseBlock.Loc("uLightVolLive");
         });
         log.Info($"AlloyRenderer: {label} is built -- {st.Members.Length} loose members, {st.Opaques.Length} declarations");
         return st;

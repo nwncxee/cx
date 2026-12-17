@@ -304,13 +304,18 @@ public sealed unsafe partial class AlloyRenderer
         if (oit)
         {
             bool oitDisp = wantDisp && OitPass.Viz == 0;
+            bool oitFoliage = lightingOn && perspective && !_capturing && viz == 0 && Lighting.OitFoliage.V
+                           && !hasSnow && Weather.Viz.V == 0 && VkOitFoliageActive(vk, w, h, log);
             long oitBefore = s.Drawn;
             s.Oit = true;
+            s.OitFoliage = oitFoliage;
             s.OitOut = 0;
             s.DisplayBlend = oitDisp;
-            ok &= VkIssue(side, ref b, _gOpaqueEnd, _gBlendEnd, fwd with { DepthMask = false, Targets = VkTargets.Oit, Oit = VkOitPart.Accum },
+            ok &= VkIssue(side, ref b, _gOpaqueEnd, _gBlendEnd,
+                          fwd with { DepthMask = false, Targets = oitFoliage ? VkTargets.OitFoliage : VkTargets.Oit, Oit = VkOitPart.Accum },
                           vp, viewport, near, far, indirect);
             s.Oit = false;
+            s.OitFoliage = false;
             s.DisplayBlend = false;
             s.LightRec = false;
             b.Prog = null;
@@ -320,8 +325,16 @@ public sealed unsafe partial class AlloyRenderer
             if (oitDrew || OitPass.Viz != 0)
             {
                 cl.BeginLabel("oit accum"u8);
-                VkOitFlush(cl, side, s, arena0);
+                VkOitFlush(cl, side, s, arena0, oitFoliage);
                 cl.EndLabel();
+                if (oitFoliage && oitDrew)
+                {
+                    cl.BeginLabel("oit foliage"u8);
+                    if (!VkOitFoliageLight(vk, cl, s, vp, view, proj, viewport, near, far,
+                                           indirect ? CullPassVk.Slots(CullPassVk.PhaseColour) : s.Slots, oitDisp, log))
+                        return false;
+                    cl.EndLabel();
+                }
                 if (fusedCompute)
                 {
                     cl.BeginLabel("oit resolve"u8);
@@ -1088,7 +1101,7 @@ public sealed unsafe partial class AlloyRenderer
             // forward-only pairs (no deferred twin) run their lean forward variant with G-buffer writes masked off.
             // The multisampled coverage pass has no G-buffer, so deferred-capable pairs also run lean forward there.
             bool blendForward = blend && r.Targets == VkTargets.Forward && !_capturing;
-            bool opaqueForward = !blend && !_capturing && r.Targets != VkTargets.Glow && r.Targets != VkTargets.Oit;
+            bool opaqueForward = !blend && !_capturing && r.Targets is not (VkTargets.Glow or VkTargets.Oit or VkTargets.OitFoliage);
             bool coveragePass = r.Targets == VkTargets.Cover && opaqueForward;
             ContentVariant? variant = Issue.WorldContentVariant(deferred, content, blendForward, altersAlpha, opaqueForward, forwardOnly, coveragePass);
             if (variant == ContentVariant.Forward)
@@ -1107,8 +1120,12 @@ public sealed unsafe partial class AlloyRenderer
             if (!r.Gbuf && !r.Interior && contentProg == null
                 && Issue.SkipPlainBlendedFallback(content, altersAlpha, ContentPrograms.MayMove(feat), split && r.SplitRan))
                 continue;
+            bool oitFoliageBatch = contentProg == null && r.Oit == VkOitPart.Accum && s.OitFoliage
+                                && _gWash[g] == WashFoliage && lit && !ShaderFeatures.IsContent(feat) && !_gDecal[g];
             VkProg p = contentProg
-                       ?? (deferred && r.Targets != VkTargets.Glow && _vkdef.SunGbufActive && _vkdef.SunGbuf != null
+                       ?? (oitFoliageBatch
+                           ? s.Progs[(int)VkPrograms.Id.LitOitFoliage]!
+                           : deferred && r.Targets != VkTargets.Glow && _vkdef.SunGbufActive && _vkdef.SunGbuf != null
                            ? _vkdef.SunGbuf
                            : deferred && r.Targets != VkTargets.Glow && _vkdef.NoSoftGbufActive && _vkdef.NoSoftGbuf != null
                            ? _vkdef.NoSoftGbuf

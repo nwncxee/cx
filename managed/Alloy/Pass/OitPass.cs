@@ -17,6 +17,26 @@ internal static class OitPass
         d.Blend[1] = new AttachmentBlend(true, BlendFactor.Zero, BlendFactor.OneMinusSrcColor, BlendFactor.Zero, BlendFactor.OneMinusSrcColor);
     }
 
+    /// <summary>The 4-attachment OIT pass when deferred foliage lighting (<c>light.oitfoliage</c>) is active:
+    /// <c>oAccum</c> (0, Rgba16F), <c>oReveal</c> (1, R16F), <c>oFolAlbedo</c> (2, Rgba16F), <c>oFolNormal</c>
+    /// (3, Rgba16F). <c>LitOitFoliage</c> masks off <c>oAccum</c> and additively accumulates into the foliage
+    /// pair; every other OIT writer masks off the foliage pair and writes <c>oAccum</c> as usual. Both share
+    /// <c>oReveal</c>.</summary>
+    internal static void FoliageAttachments(ref PipelineDesc d, bool isFoliageWriter)
+    {
+        d.Targets.ColorCount = 4;
+        d.Targets.Colors[0] = Format.Rgba16F;
+        d.Targets.Colors[1] = Format.R16F;
+        d.Targets.Colors[2] = Format.Rgba16F;
+        d.Targets.Colors[3] = Format.Rgba16F;
+        var add = new AttachmentBlend(true, BlendFactor.One, BlendFactor.One, BlendFactor.One, BlendFactor.One);
+        var masked = new AttachmentBlend(Masked: ColorMask.All);
+        d.Blend[0] = isFoliageWriter ? masked : add;
+        d.Blend[1] = new AttachmentBlend(true, BlendFactor.Zero, BlendFactor.OneMinusSrcColor, BlendFactor.Zero, BlendFactor.OneMinusSrcColor);
+        d.Blend[2] = isFoliageWriter ? add : masked;
+        d.Blend[3] = isFoliageWriter ? add : masked;
+    }
+
     /// <summary><c>/alloy oit</c>: 0 = the sorted, depth-writing pass (A/B instrument), 1 = the weighted pair.</summary>
     internal static int Mode => Renderer.Oit.V;
 

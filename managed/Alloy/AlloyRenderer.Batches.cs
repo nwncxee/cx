@@ -900,6 +900,7 @@ public sealed unsafe partial class AlloyRenderer
         check.Expect(OitGrouped(objAlpha: 1f, decal: true, wash: WashWhole), "a ground decal keeps its object");
         check.Expect(OitGrouped(objAlpha: 1f, decal: false, wash: WashSplit), "a split wash's rest keeps its object");
         check.Expect(OitGrouped(objAlpha: 1f, decal: false, wash: WashBody), "a blended body's rest keeps its object");
+        check.Expect(OitGrouped(objAlpha: 1f, decal: false, wash: WashFoliage), "a foliage body's rest keeps its object");
         check.Expect(!OitGrouped(objAlpha: 1f, decal: false, wash: WashWhole), "a whole wash on a fading tile does not");
         check.Expect(GhostCurve(0.5f, 2f) == 0.75f && GhostCurve(0.25f, 1f) == 0.25f,
                      "a ghost draws as n layers of itself: half at two layers is three quarters, one layer is unchanged");
@@ -933,13 +934,15 @@ public sealed unsafe partial class AlloyRenderer
         check.Expect(CompPos(last) == MaxOwned - 1 && CompDis(last)
                      && last < BlendComp(BlendRankOf(false, true, false, 0, false, 6), 0, false),
                      "the last run position and its keyhole bit fit under the rank");
-        int maxState = OitStateRankOf(3, lit: true, noCull: true, vao: 3, feat: 4095);
+        int maxState = OitStateRankOf(7, lit: true, noCull: true, vao: 3, feat: 2047);
         check.Expect(maxState == (1 << SlotBits) - 1
                      && OitStateRankOf(0, lit: false, noCull: false, vao: 0, feat: 0) == 0
                      && OitStateRankOf(0, lit: true, noCull: false, vao: 3, feat: 100)
                         < OitStateRankOf(0, lit: true, noCull: true, vao: 0, feat: 0)
-                     && OitStateRankOf(3, lit: true, noCull: false, vao: 3, feat: 10)
-                        < OitStateRankOf(0, lit: true, noCull: false, vao: 0, feat: 11),
+                     && OitStateRankOf(4, lit: true, noCull: false, vao: 3, feat: 10)
+                        < OitStateRankOf(0, lit: true, noCull: false, vao: 0, feat: 11)
+                     && OitStateRankOf(WashBody, lit: true, noCull: false, vao: 0, feat: 0)
+                        < OitStateRankOf(WashFoliage, lit: true, noCull: false, vao: 0, feat: 0),
                      "OIT state rank fits in SlotBits and orders lit > noCull > feat > vao > wash");
         return check.Ok;
     }
@@ -1054,7 +1057,7 @@ public sealed unsafe partial class AlloyRenderer
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static int OitStateRankOf(int wash, bool lit, bool noCull, int vao, int feat)
         => ((lit ? 1 : 0) << 17) | ((noCull ? 1 : 0) << 16)
-         | (Math.Clamp(feat, 0, 4095) << 4) | ((vao & 3) << 2) | Math.Clamp(wash, 0, 3);
+         | (Math.Clamp(feat, 0, 2047) << 5) | ((vao & 3) << 3) | Math.Clamp(wash, 0, 7);
 
     private static int OitStateRank(int i)
         => _oDbPart[i] >= 0 && (_oLit[i] || UnlitSamplesByHandle)

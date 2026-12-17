@@ -144,7 +144,7 @@ pub const fn blend_tie_of(transparency_hint: i32, part: i32) -> u32 {
 }
 
 /// 18-bit OIT state rank (`AlloyRenderer.OitStateRankOf`):
-/// `lit (bit 17) > no_cull (bit 16) > feat (bits 4..15) > vao (bits 2..3) > wash (bits 0..1)`.
+/// `lit (bit 17) > no_cull (bit 16) > feat (bits 5..15) > vao (bits 3..4) > wash (bits 0..2)`.
 #[inline]
 #[cfg_attr(verus_keep_ghost, verifier::nonlinear)]
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
@@ -156,7 +156,7 @@ pub const fn blend_tie_of(transparency_hint: i32, part: i32) -> u32 {
             let f = if feat < 0 { 0 } else if feat > OIT_FEAT_MAX { OIT_FEAT_MAX } else { feat };
             let v = ((vao as u32) % (OIT_VAO_MOD as u32)) as i32;
             let w = if wash < 0 { 0 } else if wash > OIT_WASH_MAX { OIT_WASH_MAX } else { wash };
-            (r / OIT_FEAT_MUL) % 4_096int == f
+            (r / OIT_FEAT_MUL) % 2_048int == f
                 && ((r as int) / (OIT_VAO_MUL as int)) % (OIT_VAO_MOD as int) == v
                 && r % OIT_VAO_MUL == w
         }),
@@ -912,7 +912,7 @@ verus! {
         let oit_a = oit_state_rank_of(0, true, false, 3, 100);
         let oit_b = oit_state_rank_of(0, true, true, 0, 0);
         assert(oit_a < oit_b);
-        let oit_c = oit_state_rank_of(3, true, false, 3, 10);
+        let oit_c = oit_state_rank_of(OIT_WASH_MAX, true, false, 3, 10);
         let oit_d = oit_state_rank_of(0, true, false, 0, 11);
         assert(oit_c < oit_d);
     }

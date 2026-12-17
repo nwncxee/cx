@@ -120,6 +120,64 @@ public sealed unsafe partial class AlloyRenderer
                      "phase one of the depth prepass stopped taking solid-interior blended batches");
         check.Expect(PrepassBatchEnd(CullPassVk.PhaseRetest, 10, 14) == 10,
                      "the hi-Z retest walks past opaqueEnd into sorted blended batches whose retest commands are never written");
+
+        // CX-786: deferred once-per-pixel OIT foliage eligibility and WashFoliage split/prepass invariants.
+        check.Expect(!WashPulls(WashFoliage) && WashSplits(WashFoliage),
+                     "WashFoliage must split solid interiors without pulling toward the eye");
+        check.Expect(BodyPrepasses(BL, WashFoliage, altersAlpha: false, SA, ISA),
+                     "WashFoliage solid interiors must lay depth in the prepass like WashBody");
+        check.Expect(Issue.SplitsSolid(WashFoliage, twin: false, decal: false, SA, ISA, unhostedAlpha: false),
+                     "WashFoliage must split solid interiors in the colour pass");
+        var white = new System.Numerics.Vector3(1f, 1f, 1f);
+        var zero = System.Numerics.Vector3.Zero;
+        var green = new System.Numerics.Vector3(0.4f, 0.7f, 0.3f);
+        var red = new System.Numerics.Vector3(0.9f, 0.2f, 0.2f);
+        ParamRow bare = default;
+        MtrParams.ResetExt(ref bare.Ext);
+        ParamRow pbrSpec = bare; pbrSpec.Specularity = 0.2f;
+        ParamRow pbrRough = bare; pbrRough.Ext.Ext0.Y = 0.3f;
+        ParamRow pbrCoat = bare; pbrCoat.Ext.Ext0.Z = 0.5f;
+        ParamRow pbrOrm = bare; pbrOrm.SetOrm(true);
+        const int SrcA = DrawRecipe.BlendSrcAlpha, InvSrcA = DrawRecipe.BlendInvSrcAlpha;
+        check.Expect(FoliageOitEligible(lit: true, hasTex: true, plt: false, softAlpha: true, env: false, feat: 0,
+                                        SrcA, InvSrcA, slots: 0, in bare, in white, in white, in zero),
+                     "bare stock matte soft-alpha foliage must be eligible for deferred OIT foliage lighting");
+        check.Expect(FoliageOitEligible(lit: true, hasTex: true, plt: false, softAlpha: true, env: false, feat: 0,
+                                        SrcA, InvSrcA, slots: 1 | NoSnowBit | BorderBit, in bare, in green, in green, in zero),
+                     "normal-mapped, no-snow, or area-border stock matte foliage must remain eligible");
+        check.Expect(!FoliageOitEligible(lit: false, hasTex: true, plt: false, softAlpha: true, env: false, feat: 0,
+                                         SrcA, InvSrcA, slots: 0, in bare, in white, in white, in zero)
+                  && !FoliageOitEligible(lit: true, hasTex: false, plt: false, softAlpha: true, env: false, feat: 0,
+                                         SrcA, InvSrcA, slots: 0, in bare, in white, in white, in zero)
+                  && !FoliageOitEligible(lit: true, hasTex: true, plt: true, softAlpha: true, env: false, feat: 0,
+                                         SrcA, InvSrcA, slots: 0, in bare, in white, in white, in zero)
+                  && !FoliageOitEligible(lit: true, hasTex: true, plt: false, softAlpha: false, env: false, feat: 0,
+                                         SrcA, InvSrcA, slots: 0, in bare, in white, in white, in zero)
+                  && !FoliageOitEligible(lit: true, hasTex: true, plt: false, softAlpha: true, env: true, feat: 0,
+                                         SrcA, InvSrcA, slots: 0, in bare, in white, in white, in zero)
+                  && !FoliageOitEligible(lit: true, hasTex: true, plt: false, softAlpha: true, env: false, feat: (int)ShaderFeature.Content0,
+                                         SrcA, InvSrcA, slots: 0, in bare, in white, in white, in zero),
+                     "unlit, untextured, PLT, non-soft, env-mapped, or custom-shader batches must stay on LitBlended");
+        var dimEmi = new System.Numerics.Vector3(0.1f, 0f, 0f);
+        check.Expect(!FoliageOitEligible(lit: true, hasTex: true, plt: false, softAlpha: true, env: false, feat: 0,
+                                         SrcA, DrawRecipe.BlendOne, slots: 0, in bare, in white, in white, in zero)
+                  && !FoliageOitEligible(lit: true, hasTex: true, plt: false, softAlpha: true, env: false, feat: 0,
+                                         SrcA, InvSrcA, slots: 0, in bare, in white, in white, in dimEmi)
+                  && !FoliageOitEligible(lit: true, hasTex: true, plt: false, softAlpha: true, env: false, feat: 0,
+                                         SrcA, InvSrcA, slots: 0, in bare, in red, in green, in zero)
+                  && !FoliageOitEligible(lit: true, hasTex: true, plt: false, softAlpha: true, env: false, feat: 0,
+                                         SrcA, InvSrcA, slots: 0, in pbrSpec, in white, in white, in zero)
+                  && !FoliageOitEligible(lit: true, hasTex: true, plt: false, softAlpha: true, env: false, feat: 0,
+                                         SrcA, InvSrcA, slots: 0, in pbrRough, in white, in white, in zero)
+                  && !FoliageOitEligible(lit: true, hasTex: true, plt: false, softAlpha: true, env: false, feat: 0,
+                                         SrcA, InvSrcA, slots: 0, in pbrCoat, in white, in white, in zero)
+                  && !FoliageOitEligible(lit: true, hasTex: true, plt: false, softAlpha: true, env: false, feat: 0,
+                                         SrcA, InvSrcA, slots: 0, in pbrOrm, in white, in white, in zero),
+                     "non-SrcAlpha/OneMinusSrcAlpha, emissive, split ambient/diffuse tint, or PBR-overridden materials must stay on LitBlended");
+        foreach (int bit in (ReadOnlySpan<int>)[1, 2, 3, 4, 6, 7, 8, 22])
+            check.Expect(!FoliageOitEligible(lit: true, hasTex: true, plt: false, softAlpha: true, env: false, feat: 0,
+                                             SrcA, InvSrcA, slots: 1 << bit, in bare, in white, in white, in zero),
+                         $"disallowed material slot bit {bit} must exclude a batch from deferred OIT foliage lighting");
         return check.Ok;
     }
 }

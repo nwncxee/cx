@@ -120,6 +120,43 @@ There is no `light.lite` knob. A `#define` cannot be toggled live, and the unifo
 keep the full walk's registers allocated in the very programs the step exists to free -- the same reason
 `cx_ownlit_synth` does not branch into the walk for its viz modes.
 
+### Deferred OIT foliage lighting (`light.oitfoliage`, CX-786)
+
+Stock-shader soft-alpha foliage (`WashFoliage`) accumulates overlapping leaf cards in the weighted-blended
+OIT pass. Lighting every overlapping card in `LitBlended` repeats sun shadows, point lights, sky view, rain
+wetness, and fog once per layer. With `light.oitfoliage 1` (the default; chat-only A/B toggle), eligible
+batches instead accumulate weighted surface properties and are lit **once per covered pixel** before OIT
+resolve:
+
+- **Classification (`AlloyRenderer.FoliageOitEligible`)**: stock-shader (`!IsContent`), lit, textured,
+  non-PLT, non-env-mapped, non-emissive, bare-matte (`amb == dif`, no specular/roughness/height/illum/env/AO/
+  no-shadow/no-wet maps or authored PBR overrides) `SrcAlpha`/`OneMinusSrcAlpha` soft-alpha bodies whose solid
+  interiors (`>= 0.99`) still split into the deferred G-buffer like `WashBody`. Normal maps (`CX_SLOT_NORMAL`),
+  area-border (`CX_SLOT_BORDER`), and no-snow flags remain eligible.
+- **Accumulation (`VkPrograms.Id.LitOitFoliage`, `CX_OIT_FOLIAGE`)**: when a frame has at least one eligible
+  `WashFoliage` batch (and neither snow nor `/alloy viz` nor `/weather viz` is active), the OIT accum pass
+  attaches two zero-extra-VRAM aliased `Rgba16F` targets alongside `oAccum` (`AliasLanes.Wide`) and `oReveal`
+  (`AliasLanes.Second`): `oFolAlbedo` (`AliasLanes.Record`, weighted linear albedo and sum of weights `wa`) and
+  `oFolNormal` (`AliasLanes.Narrow`, weighted world normal and `vDepth * 0.0625 * wa`). `LitOitFoliage` masks
+  off `oAccum`; non-foliage OIT batches (`LitBlended`, `Fullbright`, custom shaders) mask off `oFolAlbedo` and
+  `oFolNormal`. Both write the shared `oReveal` target and honour `uOitDepth` (`CX_OIT_BURIED`).
+- **Once-per-pixel compute lighting (`cx_oitfol_cs.glsl`, optional `CX_WALK_WAVE 1`)**: runs right after
+  `oit accum` and before `oit resolve`. Tiles with no foliage pixels return immediately after the workgroup
+  reduction. Covered pixels reconstruct `worldPos` from the weighted linear depth (`ndcZ = uProj[3].z / viewDepth
+  - uProj[2].z`), normalize the weighted normal, evaluate rain wetness, sun + 1-tap sun shadow, tile-cached
+  point lights + baked tile-light volume (`uLightVol`) + 1-slot cube shadow, ambient + `CxAmbientShape` +
+  `CxSkyView`, matte env reflection, area border haze, scene + volumetric fog, and optional display-space
+  encoding (`uDisplayBlend`), then add `vec4(lit * wOut, wOut)` into `uAccum` (with `ImageUse.Storage`). Both
+  `VkOitResolveCompute` and graphics `VkOitResolve` then composite foliage and forward blended layers together
+  with exact shared revealage.
+- **Stand-downs**: frames with zero `WashFoliage` batches keep the 2-attachment `VkTargets.Oit` pass unchanged;
+  snow frames (`hasSnow || Weather.Viz.V != 0`), captures, `/alloy viz != 0`, `light.oitfoliage 0`, custom
+  shaders, and overrides of `cx_ownlit_fs` that drop `oFolAlbedo` fall back cleanly to `LitBlended`.
+- **Deviations**: overlapping leaf cards at a pixel share one weighted-average surface normal and linear depth
+  for lighting/shadows/fog rather than lighting each card independently; bare-matte roughness (`0.55`) and
+  specularity (`0.04`) are fixed on eligible batches; rain wetness uses single-tap cover exposure rather than
+  the multi-tap Vogel disk.
+
 ## Frame order
 
 `DepthPrepass -> AmbientOcclusion -> OpaqueOwned -> SkyOwned -> CutoutOwned -> DeferredLights -> CoverageOwned -> GrassOwned -> Reflections -> ...`

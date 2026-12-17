@@ -81,6 +81,8 @@ void main()
 #endif
 #ifdef CX_GLOW_WRITE
     CxGlowMain();
+#elif defined(CX_OIT_FOLIAGE)
+    CxOitFolMain();
 #else
     if (uCapture == 2 && vWorld.z < uMirrorZ) discard;
     // inc_standard.shd:182-183: a back face's frame, march and lighting all take the flipped normal

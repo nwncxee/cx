@@ -25,6 +25,7 @@ public sealed unsafe partial class AlloyRenderer
                                             : ContentForwardSets,
         (true, VkPrograms.Id.LitDeferred, _) or (false, _, ContentVariant.Deferred) => GbufSets,
         (true, VkPrograms.Id.LitBlended, _) => BlendedLitSets,
+        (true, VkPrograms.Id.LitOitFoliage, _) => OitFoliageSets,
         (true, VkPrograms.Id.FullbrightGlow or VkPrograms.Id.LitGlow, _) => GlowSets,
         (true, VkPrograms.Id.Depth or VkPrograms.Id.DepthKey, _) => PrepassSets,
         (false, _, ContentVariant.Depth) => ContentDepthSets,
@@ -37,11 +38,12 @@ public sealed unsafe partial class AlloyRenderer
 
     /// <summary>The sets, made once: the switch above runs every frame the hold is up.</summary>
     private static readonly VkTargets[] LitSets =
-        [VkTargets.Colour, VkTargets.ColourDry, VkTargets.ColourRefl, VkTargets.ColourReflDry, VkTargets.Forward, VkTargets.Oit, VkTargets.Cover, VkTargets.Probe],
+        [VkTargets.Colour, VkTargets.ColourDry, VkTargets.ColourRefl, VkTargets.ColourReflDry, VkTargets.Forward, VkTargets.Oit, VkTargets.OitFoliage, VkTargets.Cover, VkTargets.Probe],
         ContentForwardSets = [VkTargets.Forward],
         ContentCoverForwardSets = [VkTargets.Forward, VkTargets.Cover],
         ContentForwardOnlySets = [VkTargets.Colour, VkTargets.ColourDry, VkTargets.ColourRefl, VkTargets.ColourReflDry, VkTargets.Forward, VkTargets.Cover],
-        GbufSets = [VkTargets.Colour, VkTargets.ColourDry, VkTargets.ColourRefl, VkTargets.ColourReflDry], BlendedLitSets = [VkTargets.Oit, VkTargets.Forward],
+        GbufSets = [VkTargets.Colour, VkTargets.ColourDry, VkTargets.ColourRefl, VkTargets.ColourReflDry], BlendedLitSets = [VkTargets.Oit, VkTargets.OitFoliage, VkTargets.Forward],
+        OitFoliageSets = [VkTargets.OitFoliage],
         PrepassSets = [VkTargets.Prepass, VkTargets.OitDepth],
         ContentDepthSets = [VkTargets.Prepass, VkTargets.Mask],
         FeatDepthSets = [VkTargets.Prepass, VkTargets.ForwardDepth, VkTargets.OitDepth], DecalSets = [VkTargets.Decal], MaskSets = [VkTargets.Mask],

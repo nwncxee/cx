@@ -23,7 +23,8 @@ public sealed unsafe partial class AlloyRenderer
                               TextureSlots.LocalShadowDyn, TextureSlots.LocalShadowRaw, TextureSlots.LocalShadowDynRaw,
                               LightmapBake.UnitA, LightmapBake.UnitB, LightmapBake.UnitC,
                               TextureSlots.SunShadow, TextureSlots.SunShadowDyn, TextureSlots.SunShadowRaw,
-                              TextureSlots.SunShadowDynRaw, TextureSlots.VFog, TextureSlots.LightVol]),
+                              TextureSlots.SunShadowDynRaw, TextureSlots.VFog, TextureSlots.LightVol,
+                              TextureSlots.SkyMap, TextureSlots.WetMap, TextureSlots.CoverEsm, Weather.ShelterUnit]),
         (VkBindKind.StorageImage, [0, 1]),
     ];
 
@@ -53,13 +54,17 @@ public sealed unsafe partial class AlloyRenderer
         if (!staged) { check.Skip("the staged shaderc did not load"); return; }
 
         string def = ShaderStages.Source(DeferredLights.ShdCs), sh = ShaderStages.Source(DeferredShadows.ShdCs),
-               sun = ShaderStages.Source(ShdDefSunCs);
+               sun = ShaderStages.Source(ShdDefSunCs), fol = ShaderStages.Source(ShdOitFolCs);
         check.Expect(def.Contains("layout(rgba16f, binding = 0) uniform image2D uHdr;")
                   && def.Contains("layout(rgba32ui, binding = 1) uniform writeonly uimage2D uLightRec;"),
             "the walk stores into an rgba16f scene colour and an rgba32ui light record, the formats the pass allocates");
         check.Expect(sun.Contains("layout(rgba16f, binding = 0) uniform image2D uHdr;")
                   && sun.Contains("cxFragNormal = (g.flags & CX_GB_NORMALMAP) != 0u;"),
             "the deferred sun pass stores into rgba16f uHdr and honours the G-buffer normal-map flag");
+        check.Expect(fol.Contains("layout(rgba16f, binding = 0) uniform image2D uAccum;")
+                  && fol.Contains("layout(binding = 3) uniform sampler2D uFolAlbedo;")
+                  && fol.Contains("layout(binding = 4) uniform sampler2D uFolNormal;"),
+            "the OIT foliage light pass reads uFolAlbedo/uFolNormal and accumulates into rgba16f uAccum");
         check.Expect(sh.Contains("layout(rgba8, binding = 0) uniform writeonly image2D uOutVis;")
                   && sh.Contains("layout(rg32ui, binding = 1) uniform writeonly uimage2D uOutKey;"),
             "the record writer stores into an rgba8 visibility lane and an rg32ui key, the formats the pass allocates");
@@ -74,6 +79,8 @@ public sealed unsafe partial class AlloyRenderer
         foreach ((string Ref, string? Define, string Label) s in (ReadOnlySpan<(string, string?, string)>)
                  [(DeferredLights.ShdCs, null, "deferred walk"), (DeferredLights.ShdCs, "CX_FILM_PASS 1", "deferred film"),
                   (ShdDefSunCs, null, "deferred sun"),
+                  (ShdOitFolCs, null, "oit foliage light"),
+                  (ShdOitFolCs, VkDefWave, "oit foliage light (wave)"),
                   (DeferredShadows.ShdCs, null, "deferred shadow record"),
                   (MoverDebt.ShdCs, null, "mover debt"), (MoverDebt.ApplyCs, null, "mover debt apply"),
                   (AirScene.ShdCs, VkAirDiv, "air dust")])
@@ -100,6 +107,14 @@ public sealed unsafe partial class AlloyRenderer
             if (s.Ref == ShdDefSunCs)
             {
                 foreach (string term in (ReadOnlySpan<string>)["uMaterial", "uSunMedia"])
+                    check.Expect(names.Contains(term), $"{s.Label}'s loose block carries {term}, which the per-frame fill writes");
+                check.Expect(t.Opaques.Exists(o => o.Set == 0 && o.Kind == VkBindKind.UniformBlock && o.Binding == UboSlots.Deferred),
+                    $"{s.Label} reads the CxDeferred block the pass stages");
+                continue;
+            }
+            if (s.Ref == ShdOitFolCs)
+            {
+                foreach (string term in (ReadOnlySpan<string>)["uLocalCubes", "uMaterial", "uLightOcc", "uLightVolMap", "uLightVolLive", "uWeather", "uWeatherLook", "uDisplayBlend", "uSkyTerm"])
                     check.Expect(names.Contains(term), $"{s.Label}'s loose block carries {term}, which the per-frame fill writes");
                 check.Expect(t.Opaques.Exists(o => o.Set == 0 && o.Kind == VkBindKind.UniformBlock && o.Binding == UboSlots.Deferred),
                     $"{s.Label} reads the CxDeferred block the pass stages");

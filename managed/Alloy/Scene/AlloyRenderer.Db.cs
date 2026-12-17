@@ -238,11 +238,38 @@ public sealed unsafe partial class AlloyRenderer
     /// interior, blended rest -- but kept at its depth and under its test.</summary>
     internal const byte WashBody = 3;
 
+    /// <summary>Not a wash: a stock-shader, bare-matte soft-alpha blended body (tree crowns, bushes) whose OIT
+    /// accumulation writes weighted material inputs per layer and lights the average surface once per pixel
+    /// (<c>light.oitfoliage</c>); its solid interior (&gt;= 0.99) splits like <see cref="WashBody"/>.</summary>
+    internal const byte WashFoliage = 4;
+
     /// <summary>Is an <c>_oWash</c> value a wash, pulled toward the eye and maybe drawn without the depth test?</summary>
     internal static bool WashPulls(byte wash) => wash is WashWhole or WashSplit;
 
     /// <summary>Does an <c>_oWash</c> value draw its fully covered texels solid ahead of a blended rest?</summary>
-    internal static bool WashSplits(byte wash) => wash is WashSplit or WashBody;
+    internal static bool WashSplits(byte wash) => wash is WashSplit or WashBody or WashFoliage;
+
+    /// <summary>Slot-mask bits that keep a soft-alpha blended body on the forward <c>LitBlended</c> path instead of
+    /// <see cref="WashFoliage"/>: spec, rough, height, illum, env, AO, no-shadow, and rain-wetness opt-out. Normal
+    /// maps (<c>1 &lt;&lt; 0</c>) stay eligible.</summary>
+    private const int FoliageDisallowBits = (1 << 1) | (1 << 2) | (1 << 3) | IllumBit | (1 << 6) | AoBit | NoShadowBit | NoWetBit;
+
+    /// <summary>May a split blended body accumulate material inputs in OIT and light once per pixel? Stock-shader,
+    /// lit, textured, non-PLT, non-env, non-emissive, bare-matte soft-alpha bodies with matching ambient/diffuse and
+    /// standard SrcAlpha/OneMinusSrcAlpha blending.</summary>
+    internal static bool FoliageOitEligible(bool lit, bool hasTex, bool plt, bool softAlpha, bool env, int feat,
+                                            int src, int dst, int slots, in ParamRow p,
+                                            in Vector3 amb, in Vector3 dif, in Vector3 emi)
+        => lit && hasTex && !plt && softAlpha && !env
+           && !ShaderFeatures.IsContent(feat)
+           && src == DrawRecipe.BlendSrcAlpha && dst == DrawRecipe.BlendInvSrcAlpha
+           && ((slots | p.SlotFlags) & FoliageDisallowBits) == 0
+           && p.Specularity <= 0f && p.Roughness <= 0f && p.Metallicness <= 0f && p.CustomDeclared <= 0f
+           && p.Ext.Ext0.X < 0f && p.Ext.Ext0.Y < 0f && p.Ext.Ext0.Z <= 0f
+           && p.Ext.Ext1.X <= 0f && p.Ext.Ext1.Y <= 0f && p.Ext.Ext1.Z <= 0f
+           && !p.Orm
+           && emi == Vector3.Zero
+           && Vector3.DistanceSquared(amb, dif) <= 1e-4f;
 
     /// <summary>Does a blended body that is no wash or decal draw its fully covered texels solid, deferred-lit and writing
     /// depth? A palette part wearing a graded colour does, and so does a texture whose own alpha blends it (vanilla's
@@ -258,16 +285,27 @@ public sealed unsafe partial class AlloyRenderer
         => cls == (byte)AlloyClass.Blended && !altersAlpha && !WashPulls(wash)
            && Issue.SplitsSolid(wash, twin, decal: false, src, dst);
 
-    /// <summary>The <c>_oWash</c> a slot takes: <see cref="DbWashMode"/>'s, or <see cref="WashBody"/> where
-    /// <see cref="BodySplits"/> says so.</summary>
+    /// <summary>The <c>_oWash</c> a slot takes: <see cref="DbWashMode"/>'s, <see cref="WashFoliage"/> for
+    /// deferred-OIT-eligible matte soft-alpha bodies, or <see cref="WashBody"/> where <see cref="BodySplits"/> says so.</summary>
     private static byte DbWashOf(int part, int recipe, bool washes, byte cls, bool decal)
     {
         byte w = DbWashMode(washes, cls, decal);
         if (w != 0 || decal || cls != (byte)AlloyClass.Blended) return w;
         TexId diffuse = DbTexOf(part, recipe, 0);
-        bool soft = (DrawRecipe.Flags(recipe) & RecipeFlag.SoftAlpha) != 0;
-        return BodySplits(TexRegistry.KindOf(diffuse) == TexKind.Plt, soft, DbEnvMapped(part, diffuse),
-                          ContentPrograms.MayAlterAlpha(DrawRecipe.Feat(recipe))) ? WashBody : w;
+        bool plt = TexRegistry.KindOf(diffuse) == TexKind.Plt;
+        RecipeFlag rf = DrawRecipe.Flags(recipe);
+        bool soft = (rf & RecipeFlag.SoftAlpha) != 0;
+        bool env = DbEnvMapped(part, diffuse);
+        int feat = DrawRecipe.Feat(recipe);
+        if (!BodySplits(plt, soft, env, ContentPrograms.MayAlterAlpha(feat))) return w;
+        ParamRow p = DrawRecipe.Params(recipe);
+        Vector4 a4 = DrawRecipe.Ambient(recipe), d4 = DrawRecipe.Diffuse(recipe);
+        DbId po = SceneDb.PartObj[part];
+        Vector3 emi = SceneDb.PartSelfIllum[part] + (SceneDb.Objects.Valid(po) ? SceneDb.ObjEmissive[po.Index] : Vector3.Zero);
+        return FoliageOitEligible((rf & RecipeFlag.Lit) != 0, !diffuse.IsNull, plt, soft, env, feat,
+                                  DrawRecipe.Src(recipe), DrawRecipe.Dst(recipe), DrawRecipe.Slots(recipe),
+                                  in p, new Vector3(a4.X, a4.Y, a4.Z), new Vector3(d4.X, d4.Y, d4.Z), in emi)
+             ? WashFoliage : WashBody;
     }
 
     /// <summary>Derive the decal, class and wash routing for a DB part from its recipe and effective material flags.</summary>
