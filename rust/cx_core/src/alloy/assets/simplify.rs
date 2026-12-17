@@ -16,11 +16,9 @@ const MIX_Y: i64 = 0x85EB_CA77;
 const MIX_Z: i64 = 0xC2B2_AE3D;
 const MIX: u64 = 0x9E37_79B9_7F4A_7C15;
 
-/// Squared-distance weight for perpendicular penalty planes on true open mesh borders.
-const W_BORDER: f64 = 16.0;
 /// Squared-distance weight (per side) for perpendicular penalty planes on 2-sided seam edges.
 const W_SEAM: f64 = 1.0;
-/// Cosine threshold between a border or seam vertex's two incident boundary edges: smoother than ~32° bend
+/// Cosine threshold between a seam vertex's two incident seam edges: smoother than ~32° bend
 /// (`cos <= -0.85`) is collapsible; sharper bends stay `Locked` corners.
 const BORDER_CORNER_COS: f64 = -0.85;
 /// Normal dot-product threshold below which two triangles sharing a `pc == 2` seam edge are treated as a
@@ -267,7 +265,6 @@ fn splice(head: &mut [i32], tail: &mut [i32], next: &mut [i32], from: usize, to:
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 enum VertKind {
     Interior,
-    Border,
     Seam,
     Locked,
 }
@@ -559,9 +556,6 @@ fn classify_and_penalize(
     let mut has_non_manifold = vec![false; vert_count];
     let mut has_border = vec![false; vert_count];
     let mut has_seam = vec![false; vert_count];
-    let mut border_n0 = vec![usize::MAX; vert_count];
-    let mut border_n1 = vec![usize::MAX; vert_count];
-    let mut border_deg = vec![0u8; vert_count];
 
     let mut pos_non_manifold = vec![false; num_pos];
     let mut pos_border = vec![false; num_pos];
@@ -607,15 +601,6 @@ fn classify_and_penalize(
                 has_border[v] = true;
                 pos_border[pu] = true;
                 pos_border[pv] = true;
-                record_nbr(&mut border_n0, &mut border_n1, &mut border_deg, u, v);
-                record_nbr(&mut border_n0, &mut border_n1, &mut border_deg, v, u);
-                if !pl.is_zero() {
-                    let bp = edge_plane(pos, ox, oy, oz, u, v, pl);
-                    if !bp.is_zero() {
-                        q[u].add_weighted_plane(bp, W_BORDER);
-                        q[v].add_weighted_plane(bp, W_BORDER);
-                    }
-                }
             } else if pc == 2 {
                 if !pl.is_zero() {
                     if let Some(slot) = pos_edges.find_slot(pu, pv) {
@@ -657,16 +642,10 @@ fn classify_and_penalize(
             continue;
         }
         if pos_count[pid] == 1 {
-            if has_non_manifold[v] || has_seam[v] || pos_folded[pid] {
+            // Open borders stay locked so adjacent tiles and multi-part meshes never pull apart or
+            // form T-junction slits across LOD transitions. Interior vertices may still collapse onto them.
+            if has_non_manifold[v] || has_border[v] || has_seam[v] || pos_folded[pid] {
                 kind[v] = VertKind::Locked;
-            } else if has_border[v] {
-                if border_deg[v] == 2
-                    && is_smooth_corner(pos, v, border_n0[v], border_n1[v], BORDER_CORNER_COS)
-                {
-                    kind[v] = VertKind::Border;
-                } else {
-                    kind[v] = VertKind::Locked;
-                }
             } else {
                 kind[v] = VertKind::Interior;
             }
@@ -1234,10 +1213,13 @@ fn pick_symmetric_offer(
         if !(cost <= limit) {
             continue;
         }
-        if uv_distorts(topo, rep, head, next, from, to) {
+        if flips(topo, rep, head, next, from, to) || uv_distorts(topo, rep, head, next, from, to) {
             continue;
         }
-        if from2 != usize::MAX && uv_distorts(topo, rep, head, next, from2, to2) {
+        if from2 != usize::MAX
+            && (flips(topo, rep, head, next, from2, to2)
+                || uv_distorts(topo, rep, head, next, from2, to2))
+        {
             continue;
         }
         return Some((cost, from, to, from2, to2));
@@ -1288,42 +1270,6 @@ fn offer(
             (cost, a, b, usize::MAX, usize::MAX)
         }
         (_, VertKind::Interior) => {
-            let sum = Quadric::sum(&q[a], &q[b]);
-            let cost = sum.at(pax, pay, paz);
-            if !(cost <= limit) || uv_distorts(topo, rep, head, next, b, a) {
-                return n;
-            }
-            (cost, b, a, usize::MAX, usize::MAX)
-        }
-        (VertKind::Border, VertKind::Border) => {
-            if live_edges.get(a, b) != 1 {
-                return n;
-            }
-            let sum = Quadric::sum(&q[a], &q[b]);
-            let ca = sum.at(pax, pay, paz);
-            let cb = sum.at(pbx, pby, pbz);
-            let Some(picked) = pick_symmetric_offer(
-                topo, rep, head, next, limit, ca, cb, a, b, usize::MAX, usize::MAX,
-            ) else {
-                return n;
-            };
-            picked
-        }
-        (VertKind::Border, VertKind::Locked) => {
-            if live_edges.get(a, b) != 1 {
-                return n;
-            }
-            let sum = Quadric::sum(&q[a], &q[b]);
-            let cost = sum.at(pbx, pby, pbz);
-            if !(cost <= limit) || uv_distorts(topo, rep, head, next, a, b) {
-                return n;
-            }
-            (cost, a, b, usize::MAX, usize::MAX)
-        }
-        (VertKind::Locked, VertKind::Border) => {
-            if live_edges.get(a, b) != 1 {
-                return n;
-            }
             let sum = Quadric::sum(&q[a], &q[b]);
             let cost = sum.at(pax, pay, paz);
             if !(cost <= limit) || uv_distorts(topo, rep, head, next, b, a) {
@@ -1734,7 +1680,6 @@ pub fn simplify_with_uv(
                 if rep_find(&mut rep, from) != from || rep_find(&mut rep, to) != to {
                     continue;
                 }
-                let require_boundary = topo.kind[from] == VertKind::Border;
                 if !link_ok(
                     idx,
                     &mut rep,
@@ -1746,7 +1691,7 @@ pub fn simplify_with_uv(
                     &mut nbr_gen,
                     from,
                     to,
-                    require_boundary,
+                    false,
                 ) {
                     continue;
                 }
@@ -1942,14 +1887,14 @@ mod tests {
             let x = v % n;
             let y = v / n;
             wall.push(Vec3 {
-                x: (x * 3) as f32,
-                y: (y * 3) as f32,
+                x: (x * 10) as f32,
+                y: (y * 10) as f32,
                 z: if (5..=6).contains(&x) && (5..=6).contains(&y) { -0.3 } else { 0.0 },
             });
         }
         let mut out = vec![0u16; idx.len()];
-        // Straight borders simplify losslessly (~22 tris with recess intact), so target 4 tris
-        // forces the uncapped run to flatten the 0.3-unit recess while MAX_SHIFT keeps it.
+        // Target 4 tris (well below the locked-border floor) so the uncapped run flattens the
+        // 0.3-unit recess while MAX_SHIFT keeps it.
         let wn = simplify(&idx, &wall, 4, 0.004, &mut out, MAX_SHIFT);
         assert!(wn > 0 && wn < idx.len());
         assert!(out[..wn].iter().any(|&i| wall[i as usize].z < -0.29));
@@ -2073,7 +2018,7 @@ mod tests {
     }
 
     #[test]
-    fn open_grid_simplifies_borders_and_keeps_corners() {
+    fn open_grid_locks_borders_and_simplifies_interior() {
         let n = 10usize;
         let mut pos = Vec::with_capacity(n * n);
         for y in 0..n {
@@ -2091,19 +2036,19 @@ mod tests {
         let mut out = vec![0u16; idx.len()];
         let got = simplify(&idx, &pos, 2, 0.0004, &mut out, 0.08);
         assert!(got > 0 && got.is_multiple_of(3));
-        // Locked borders on a 10x10 grid cannot go below 34 triangles; border collapses reach <= 4 tris.
-        assert!(got / 3 <= 4, "flat open grid did not simplify borders: {} tris", got / 3);
-        let corners = [
-            Vec3 { x: 0.0, y: 0.0, z: 0.0 },
-            Vec3 { x: 9.0, y: 0.0, z: 0.0 },
-            Vec3 { x: 0.0, y: 9.0, z: 0.0 },
-            Vec3 { x: 9.0, y: 9.0, z: 0.0 },
-        ];
-        for corner in corners {
-            assert!(
-                out[..got].iter().any(|&vi| pos[vi as usize] == corner),
-                "corner {corner:?} was lost during border simplification"
-            );
+        // Every interior vertex collapses onto the locked perimeter: a 10x10 grid has 36 border
+        // edges and reduces to exactly 34 triangles with zero border vertices dropped.
+        assert_eq!(got / 3, 34, "flat open grid did not reach locked-border floor: {} tris", got / 3);
+        for y in 0..n {
+            for x in 0..n {
+                if x == 0 || x == n - 1 || y == 0 || y == n - 1 {
+                    let v = (y * n + x) as u16;
+                    assert!(
+                        out[..got].contains(&v),
+                        "open border vertex ({x},{y}) was dropped"
+                    );
+                }
+            }
         }
         let mut area = 0.0f64;
         for tri in out[..got].chunks_exact(3) {
@@ -2117,6 +2062,57 @@ mod tests {
             area += 0.5 * (abx * acy - aby * acx).abs();
         }
         assert!((area - 81.0).abs() < 1e-3, "open grid area drifted: {area}");
+    }
+
+    #[test]
+    fn curved_tile_border_stays_locked_and_crack_free() {
+        // Mirrors a 10m x 10m terrain tile (like trm02_a32_05 / trm02_j02_01) whose outer
+        // boundary undulates in Z along y = +/-5.0. Adjacent tiles at LOD 0 rely on every open
+        // border edge staying untouched; dropping a Z-curved border vertex opens a tapered slit.
+        const N: usize = 9;
+        let mut pos = Vec::with_capacity(N * N);
+        let mut uv = Vec::with_capacity(N * N);
+        for y in 0..N {
+            for x in 0..N {
+                let fx = -5.0 + 10.0 * (x as f32) / ((N - 1) as f32);
+                let fy = -5.0 + 10.0 * (y as f32) / ((N - 1) as f32);
+                // Gentle hill crest along y = +5 (0.20m arch) and dip along y = -5 (-0.17m)
+                let z = 0.20 * (1.0 - (fx / 5.0) * (fx / 5.0)) * ((fy + 5.0) / 10.0)
+                    - 0.17 * (1.0 - (fx / 5.0) * (fx / 5.0)) * ((5.0 - fy) / 10.0);
+                pos.push(Vec3 { x: fx, y: fy, z });
+                uv.push(Vec2 { x: (fx + 5.0) * 0.2, y: (fy + 5.0) * 0.2 });
+            }
+        }
+        let mut idx = Vec::with_capacity((N - 1) * (N - 1) * 6);
+        for y in 0..N - 1 {
+            for x in 0..N - 1 {
+                let v = (y * N + x) as u16;
+                idx.extend_from_slice(&[v, v + 1, v + (N as u16) + 1, v, v + (N as u16) + 1, v + (N as u16)]);
+            }
+        }
+        let orig_tris = idx.len() / 3;
+        let collect_borders = |indices: &[u16]| -> std::collections::BTreeSet<(u16, u16)> {
+            let mut counts: std::collections::BTreeMap<(u16, u16), u32> = std::collections::BTreeMap::new();
+            for tri in indices.chunks_exact(3) {
+                for (a, b) in [(tri[0], tri[1]), (tri[1], tri[2]), (tri[2], tri[0])] {
+                    let k = if a < b { (a, b) } else { (b, a) };
+                    *counts.entry(k).or_insert(0) += 1;
+                }
+            }
+            counts.into_iter().filter(|&(_, c)| c == 1).map(|(k, _)| k).collect()
+        };
+        let b0 = collect_borders(&idx);
+
+        for (target, err, shift, uverr) in [
+            (orig_tris / 2, 0.0004f32, 0.08f64, 0.02f64),
+            (orig_tris / 5, 0.004f32, 0.35f64, 0.05f64),
+        ] {
+            let mut out = vec![0u16; idx.len()];
+            let got = simplify_with_uv(&idx, &pos, Some(&uv), target, err, &mut out, shift, uverr);
+            assert!(got > 0 && got < idx.len(), "interior of terrain tile should still simplify");
+            let b_after = collect_borders(&out[..got]);
+            assert_eq!(b_after, b0, "open tile border changed during LOD simplification");
+        }
     }
 
     #[test]
@@ -2145,8 +2141,9 @@ mod tests {
     }
 
     #[test]
-    fn high_valence_planar_fan_simplifies_rim() {
-        // Non-degenerate triangle fan with hub vertex 0 (degree 8,000) and a straight rim y=1.
+    fn high_valence_planar_fan_keeps_open_rim_and_completes_linearly() {
+        // Non-degenerate triangle fan with hub vertex 0 (degree 8,000) and an open rim y=1.
+        // Every vertex sits on the open boundary, so simplification must stay O(N) and leave the rim intact.
         let rim = 8_001usize;
         let tris = rim - 1;
         let mut pos = Vec::with_capacity(rim + 1);
@@ -2161,21 +2158,7 @@ mod tests {
             idx.push((i + 2) as u16);
         }
         let mut out = vec![0u16; idx.len()];
-        let got = simplify(&idx, &pos, 4, 0.0004, &mut out, MAX_SHIFT);
-        assert!(got > 0 && got.is_multiple_of(3));
-        assert!(got / 3 <= 8, "planar fan rim did not simplify: {} tris", got / 3);
-        let mut area = 0.0f64;
-        for tri in out[..got].chunks_exact(3) {
-            let a = pos[tri[0] as usize];
-            let b = pos[tri[1] as usize];
-            let c = pos[tri[2] as usize];
-            let abx = (b.x - a.x) as f64;
-            let aby = (b.y - a.y) as f64;
-            let acx = (c.x - a.x) as f64;
-            let acy = (c.y - a.y) as f64;
-            area += 0.5 * (abx * acy - aby * acx).abs();
-        }
-        assert!((area - 0.5).abs() < 1e-4, "planar fan area drifted: {area}");
+        assert_eq!(simplify(&idx, &pos, 4, 0.0004, &mut out, MAX_SHIFT), 0);
     }
 
     #[test]
@@ -2388,20 +2371,27 @@ mod tests {
 
     #[test]
     fn trim_sheet_uv_jump_is_preserved() {
-        // Flat strip x in [0, 0.1, 1.0], y in [0, 1] with non-uniform trim UV u in [0.0, 0.4, 0.9]
-        // (same UV winding on both halves, so flip-only would miss it).
-        let xs = [0.0f32, 0.1, 1.0];
-        let us = [0.0f32, 0.4, 0.9];
+        // Flat 3x3 grid x,y in [0, 0.1, 1.0] with non-uniform trim UV u,v in [0.0, 0.4, 0.9]
+        // (same UV winding on every cell, so flip-only would miss it). Interior vertex (0.1, 0.1)
+        // sits on the UV density corner: UV-blind collapses it, UV-aware refuses every direction.
+        let coords = [0.0f32, 0.1, 1.0];
+        let uvs = [0.0f32, 0.4, 0.9];
         let mut pos = Vec::new();
         let mut uv = Vec::new();
-        for y in 0..=1usize {
+        for j in 0..3usize {
             for i in 0..3usize {
-                pos.push(Vec3 { x: xs[i], y: y as f32, z: 0.0 });
-                uv.push(Vec2 { x: us[i], y: y as f32 });
+                pos.push(Vec3 { x: coords[i], y: coords[j], z: 0.0 });
+                uv.push(Vec2 { x: uvs[i], y: uvs[j] });
             }
         }
-        let idx: [u16; 12] = [0, 1, 4, 0, 4, 3, 1, 2, 5, 1, 5, 4];
-        let mut out = [0u16; 12];
+        let mut idx = Vec::new();
+        for y in 0..2usize {
+            for x in 0..2usize {
+                let v = (y * 3 + x) as u16;
+                idx.extend_from_slice(&[v, v + 1, v + 4, v, v + 4, v + 3]);
+            }
+        }
+        let mut out = vec![0u16; idx.len()];
         assert!(simplify(&idx, &pos, 2, 0.004, &mut out, 0.35) > 0);
         assert_eq!(
             simplify_with_uv(&idx, &pos, Some(&uv), 2, 0.004, &mut out, 0.35, 0.05),
@@ -2413,6 +2403,7 @@ mod tests {
     #[test]
     fn linear_and_tiled_uvs_simplify_normally() {
         // 8x8 flat grid with tiled UVs u in [0..4], v in [0..2]: zero affine UV error everywhere.
+        // All 36 interior vertices collapse onto the locked 28-edge perimeter -> 26 triangles (78 indices).
         const N: usize = 8;
         let mut pos = Vec::with_capacity(N * N);
         let mut uv = Vec::with_capacity(N * N);
@@ -2433,7 +2424,7 @@ mod tests {
         }
         let mut out = vec![0u16; idx.len()];
         let got = simplify_with_uv(&idx, &pos, Some(&uv), 2, 0.0004, &mut out, 0.08, 0.02);
-        assert_eq!(got, 6, "uniformly tiled flat sheet should reduce cleanly to 2 triangles");
+        assert_eq!(got, 78, "uniformly tiled flat sheet should reduce to the locked-border floor (26 tris)");
     }
 
     #[test]
