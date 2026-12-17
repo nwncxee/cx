@@ -89,6 +89,12 @@ pub const CH_TAG_PARTY: i32 = 3;
 pub const CH_TAG_DM: i32 = 4;
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
 pub const CH_TAG_TELL: i32 = 5;
+/// `/d`: vanilla's console command for a DM or a client in debug mode. Not a channel; the rest is the command.
+pub const CH_TAG_CONSOLE: i32 = 6;
+/// `/invite`: a party invitation to the character the rest names. Not a channel.
+pub const CH_TAG_INVITE: i32 = 7;
+/// `/accept`: accept the pending party invitation. Not a channel.
+pub const CH_TAG_ACCEPT: i32 = 8;
 
 /// `CGuiInGame::NotifyServerAboutGuiEvent` event ids and invalid object id.
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
@@ -1297,52 +1303,50 @@ pub fn parse_chat_command_u16(text: &[u16]) -> ParsedCommand {
         Some(pos) => &text[1..pos],
         None => &text[1..],
     };
+    // The words vanilla knows, and no others: an unknown one goes out whole on the current channel.
     let is_o = eq_ascii_ci_u16(tok, b"o");
     let by_player = u8::from(eq_ascii_ci_u16(tok, b"tp") || eq_ascii_ci_u16(tok, b"tellplayer"));
-    let ch = if eq_ascii_ci_u16(tok, b"t")
-        || eq_ascii_ci_u16(tok, b"tell")
-        || eq_ascii_ci_u16(tok, b"tp")
-        || eq_ascii_ci_u16(tok, b"tellplayer")
-        || is_o
-    {
-        CH_TAG_TELL
-    } else if eq_ascii_ci_u16(tok, b"s") || eq_ascii_ci_u16(tok, b"shout") {
-        CH_TAG_SHOUT
-    } else if eq_ascii_ci_u16(tok, b"w") || eq_ascii_ci_u16(tok, b"whisper") {
-        CH_TAG_WHISPER
-    } else if eq_ascii_ci_u16(tok, b"p") || eq_ascii_ci_u16(tok, b"party") {
+    let ch = if eq_ascii_ci_u16(tok, b"d") {
+        CH_TAG_CONSOLE
+    } else if eq_ascii_ci_u16(tok, b"p") {
         CH_TAG_PARTY
-    } else if eq_ascii_ci_u16(tok, b"tk") || eq_ascii_ci_u16(tok, b"talk") {
-        CH_TAG_TALK
+    } else if eq_ascii_ci_u16(tok, b"s") {
+        CH_TAG_SHOUT
+    } else if eq_ascii_ci_u16(tok, b"w") {
+        CH_TAG_WHISPER
     } else if eq_ascii_ci_u16(tok, b"dm") {
         CH_TAG_DM
+    } else if is_o || by_player != 0 || eq_ascii_ci_u16(tok, b"t") || eq_ascii_ci_u16(tok, b"tell") {
+        CH_TAG_TELL
+    } else if eq_ascii_ci_u16(tok, b"invite") {
+        CH_TAG_INVITE
+    } else if eq_ascii_ci_u16(tok, b"accept") {
+        CH_TAG_ACCEPT
+    } else if eq_ascii_ci_u16(tok, b"tk") || eq_ascii_ci_u16(tok, b"talk") {
+        CH_TAG_TALK
     } else {
         return passthrough;
     };
 
-    let tell = ch == CH_TAG_TELL;
-    // What follows the one space is the message (or a tell's target), untrimmed, as vanilla sends it.
+    // What follows the one space goes out untrimmed. With no space vanilla takes its substring from index 0,
+    // so a bare command's message is the whole line, slash included.
     let rest_start = match sp {
-        None => text.len(),
+        None => 0,
         Some(pos) => pos + 1,
     };
-    let rest_len = text.len() - rest_start;
-
-    if ch == CH_TAG_DM && rest_len == 0 {
-        return passthrough;
-    }
-    if tell && sp.is_some() {
+    if ch == CH_TAG_TELL {
         return parse_tell_target(text, rest_start, by_player, u8::from(is_o));
     }
     ParsedCommand {
         channel: ch,
-        has_target: 0,
-        target_by_player: by_player,
+        // `/invite` reports a miss only when a space followed the word; this byte carries that.
+        has_target: u8::from(ch == CH_TAG_INVITE && sp.is_some()),
+        target_by_player: 0,
         target_by_server: 0,
         target_start: 0,
         target_len: 0,
         rest_start: rest_start as u32,
-        rest_len: rest_len as u32,
+        rest_len: (text.len() - rest_start) as u32,
     }
 }
 
@@ -2779,6 +2783,8 @@ mod tests {
             ("/o Bob hi there", 1, "Bob", "hi there", 1),
             ("/o \"A B\" hey", 1, "A B", "hey", 1),
             ("/o Bob", 1, "", "Bob", 1),
+            ("/o", 1, "", "/o", 1),
+            ("/tell", 0, "", "", 0),
         ] {
             let s = u16s(line);
             let p = parse_chat_command_u16(&s);
@@ -2788,8 +2794,37 @@ mod tests {
             assert_eq!(from_u16(&s[p.target_start as usize..(p.target_start + p.target_len) as usize]), target, "{line}");
             assert_eq!(from_u16(&s[p.rest_start as usize..(p.rest_start + p.rest_len) as usize]), msg, "{line}");
         }
-        assert_eq!(parse_chat_command_u16(&u16s("/dm")).channel, CH_TAG_NONE);
-        assert_eq!(parse_chat_command_u16(&u16s("/dm secret")).channel, CH_TAG_DM);
+        // The rest of vanilla's words: (line, channel, message, had a space).
+        for (line, channel, msg, spaced) in [
+            ("/s hi", CH_TAG_SHOUT, "hi", 0),
+            ("/S  hi", CH_TAG_SHOUT, " hi", 0),
+            ("/s ", CH_TAG_SHOUT, "", 0),
+            ("/s", CH_TAG_SHOUT, "/s", 0),
+            ("/w", CH_TAG_WHISPER, "/w", 0),
+            ("/p x", CH_TAG_PARTY, "x", 0),
+            ("/tk x", CH_TAG_TALK, "x", 0),
+            ("/talk", CH_TAG_TALK, "/talk", 0),
+            ("/dm", CH_TAG_DM, "/dm", 0),
+            ("/dm ", CH_TAG_DM, "", 0),
+            ("/dm secret", CH_TAG_DM, "secret", 0),
+            ("/d dm_god", CH_TAG_CONSOLE, "dm_god", 0),
+            ("/D", CH_TAG_CONSOLE, "/D", 0),
+            ("/invite Jane Bond", CH_TAG_INVITE, "Jane Bond", 1),
+            ("/invite", CH_TAG_INVITE, "/invite", 0),
+            ("/accept", CH_TAG_ACCEPT, "/accept", 0),
+            ("/accept now", CH_TAG_ACCEPT, "now", 0),
+            ("/shout hi", CH_TAG_NONE, "/shout hi", 0),
+            ("/whisper hi", CH_TAG_NONE, "/whisper hi", 0),
+            ("/party hi", CH_TAG_NONE, "/party hi", 0),
+            ("/s\thi", CH_TAG_NONE, "/s\thi", 0),
+            ("/ hi", CH_TAG_NONE, "/ hi", 0),
+        ] {
+            let s = u16s(line);
+            let p = parse_chat_command_u16(&s);
+            assert_eq!(p.channel, channel, "{line}");
+            assert_eq!(p.has_target, spaced, "{line}");
+            assert_eq!(from_u16(&s[p.rest_start as usize..(p.rest_start + p.rest_len) as usize]), msg, "{line}");
+        }
 
         let m_in = u16s("/t \"Bob\" *waves*");
         let mut cls = vec![0u8; m_in.len()];

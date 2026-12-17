@@ -478,6 +478,12 @@ pub unsafe extern "C" fn cxrs_chat_run_console_utf8(cmd: *const u8, cmd_len: usi
     u8::from(chat::run_console_command(bytes))
 }
 
+/// Whether vanilla's `/d` console command may run for this client (game master, or debug mode).
+#[unsafe(no_mangle)]
+pub extern "C" fn cxrs_chat_console_allowed() -> u8 {
+    u8::from(chat::console_allowed())
+}
+
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn cxrs_chat_classify_markup_u16(
     src: *const u16,

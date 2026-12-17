@@ -26,6 +26,10 @@ public interface IPlayerResolver
     /// does. Exact where a name is not: several players can share one character name.</summary>
     uint? PlayerOfCreature(uint creatureId) => null;
 
+    /// <summary>A CHARACTER name → the object id a party invitation to that player names, as vanilla's
+    /// <c>/invite</c> finds it. Null when nobody bears the name.</summary>
+    uint? PartyObjectOf(string characterName) => null;
+
     /// <summary>PlayerId → the creature object id that player plays, or null when the id is stale / unknown.</summary>
     uint? CreatureOf(uint playerId) => null;
 

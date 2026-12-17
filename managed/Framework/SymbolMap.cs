@@ -269,6 +269,14 @@ internal static unsafe class SymbolMap
     /// empty string when a tell names nobody on the roster.</summary>
     [Fn("void(IntPtr app, int id, IntPtr data, IntPtr text)")]
     public const string AddFeedbackMessage = "_ZN13CClientExoApp18AddFeedbackMessageEtP16CNWCCMessageData10CExoString";
+    /// <summary>CNWCMessage::SendPlayerToServerParty_Action(unsigned int objectId, int action): one party action.
+    /// <c>ParseChatString</c> sends action 4 with the object id at <c>CNWCPlayer+0x38</c> for <c>/invite</c>, and
+    /// action 6 with the invalid object id for <c>/accept</c>.</summary>
+    [Fn("void(IntPtr msg, uint objectId, int action)")]
+    public const string SendPartyAction = "_ZN11CNWCMessage30SendPlayerToServerParty_ActionEji";
+    /// <summary>CClientExoApp::GetDebugMode(): non-zero in debug mode, which lets a non-DM run <c>/d</c>.</summary>
+    [Fn("int(IntPtr app)")]
+    public const string GetDebugMode = "_ZN13CClientExoApp12GetDebugModeEv";
     /// <inheritdoc cref="SendChatTalk"/>
     [Fn("void(IntPtr msg, IntPtr text)")]
     public const string SendChatParty   = "_ZN11CNWCMessage28SendPlayerToServerChat_PartyE10CExoString";        // minor 0x06
@@ -3519,6 +3527,8 @@ internal static unsafe class SymbolMap
         [GetPlayerByPlayerName]  = At(),
         [GetPlayerByCreatureName]= At(),
         [AddFeedbackMessage]     = At(),
+        [SendPartyAction]        = At(),
+        [GetDebugMode]           = At(),
         [GetModule]              = At(),
         [SendChatTalk]           = At(),   // major 9 minor 1
         [SendChatShout]          = At(),   // minor 2

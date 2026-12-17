@@ -132,15 +132,31 @@ public static partial class WindowRenderer
     private const float NameTipGap = 4f;
 
     /// <summary>The player (login) name the pointer is asking for, and where its tip hangs: beside the hovered
-    /// portrait of a line a player sent, which itself shows only the character name. Null when the pointer rests
-    /// on no such portrait, or during a tab drag. <c>chat.playertip</c> turns the tip off.</summary>
+    /// portrait of a line a player sent, which itself shows only the character name; with portraits off, under
+    /// the hovered character name at the head of such a line. Null when the pointer rests on neither, or during a
+    /// tab drag. <c>chat.playertip</c> turns the tip off.</summary>
     internal static (string Name, float Left, float Right, float Y)? NameTip(ChatWindow win, IReadOnlyList<PortraitHit> hits)
     {
         if (win.TabDragActive) return null;
         int hp = win.HoveredPortrait;
-        if ((uint)hp < (uint)hits.Count && hits[hp].Speaker.Length > 0)
-            return (hits[hp].Speaker, hits[hp].X, hits[hp].X + hits[hp].W, hits[hp].Y);
-        return null;
+        if ((uint)hp >= (uint)hits.Count || hits[hp].Speaker.Length == 0) return null;
+        PortraitHit h = hits[hp];
+        return h.TipOnly ? (h.Speaker, h.X, h.X, h.Y + h.H) : (h.Speaker, h.X, h.X + h.W, h.Y);
+    }
+
+    /// <summary>Where the speaker's name sits in a line's first row: the message body's runes before its first
+    /// colon, as the engine writes "Name: text". <paramref name="runes"/> is the whole line, the body last.
+    /// Empty when the body is not drawn, has no colon, or opens past the first row.</summary>
+    internal static (int Start, int End) NameSpan(ChatWindow win, ChatLine line, List<Rune> runes, TextWrapper.LineSpan row)
+    {
+        if ((win.Toggles & ChatToggle.MessageBody) == 0) return (0, 0);
+        int body = 0;
+        foreach (ColorRun run in line.ColorRuns) foreach (Rune _ in run.Text.EnumerateRunes()) body++;
+        int start = runes.Count - body;
+        if (start < row.Start || start >= row.End) return (0, 0);
+        for (int k = start; k < row.End; k++)
+            if (runes[k].Value == ':') return (start, k);
+        return (0, 0);
     }
 
     /// <summary>Assemble a chatbox frame. <paramref name="atlas"/> is the body face (the window's own); <paramref name="chrome"/>
@@ -354,11 +370,13 @@ public static partial class WindowRenderer
                 bool gutterRight = hasPortrait && win.Align == TextAlign.Right;
                 float rowX = bx + win.WinPad + (gutterRight ? 0f : indent);
                 List<TextWrapper.LineSpan> wraps = TextWrapper.WrapRunes(runes, availW, atlas.AdvanceOfCached);
+                float row0X = rowX, row0Extra = 0f;
                 for (int w = 0; w < wraps.Count; w++)
                 {
                     var span = wraps[w];
                     RowAlign.Compute(win.Align, atlas, runes, span, availW, w == wraps.Count - 1,
                              out float xOff, out float spaceExtra);
+                    if (w == 0) { row0X = rowX + xOff; row0Extra = spaceExtra; }
                     EmitRow(b, atlas, runes, cols, span, rowX + xOff, top + w * lh + glyphBaseline, spaceExtra);
                 }
                 if (hasPortrait)
@@ -374,6 +392,17 @@ public static partial class WindowRenderer
                     portraits.Add(new PortraitQuad(px, py, portraitW, portraitH, all[li].PortraitResref, all[li].Timestamp));
                     hits.Add(new PortraitHit(px - PortraitFrameW, py - PortraitFrameW,
                         portraitW + 2 * PortraitFrameW, portraitH + 2 * PortraitFrameW, all[li].PlayerId, all[li].SenderName));
+                }
+                else if (all[li].SenderName.Length > 0 && wraps.Count > 0 && NameSpan(win, all[li], runes, wraps[0]) is var (n0, n1) && n1 > n0)
+                {
+                    // No portrait to hover: the name at the head of the line carries the player-name tip instead.
+                    float nx = row0X, nw = 0f;
+                    for (int k = wraps[0].Start; k < n1; k++)
+                    {
+                        float adv = atlas.AdvanceOf(runes[k]) + (runes[k].Value == ' ' ? row0Extra : 0f);
+                        if (k < n0) nx += adv; else nw += adv;
+                    }
+                    hits.Add(new PortraitHit(nx, top, nw, lh, all[li].PlayerId, all[li].SenderName, TipOnly: true));
                 }
                 if (b.VertexCount > spanStart) spans.Add(new LineSpanVerts(spanStart, b.VertexCount, all[li].Timestamp));
             }

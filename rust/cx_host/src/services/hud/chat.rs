@@ -459,21 +459,42 @@ pub(crate) unsafe fn append_console_exo(gui_ptr: isize, append_addr: isize, exo:
     }
 }
 
-/// Walk `*g_pAppManager -> CClientExoApp::Internal -> InGameGui` without introducing a global static.
-unsafe fn live_in_game_gui() -> CGuiInGame {
+/// Whether vanilla's `/d` would run its console command: the server granted this client game-master
+/// permission, or the client is in debug mode (`CGuiInGameChatPrompt::ParseChatString`). For anyone else
+/// vanilla swallows the line.
+pub fn console_allowed() -> bool {
+    let app = unsafe { live_app() };
+    if app == 0 {
+        return false;
+    }
+    let internal = unsafe { CClientExoApp::new(app).internal() };
+    if !internal.is_null() {
+        let net = unsafe { internal.net_layer() };
+        if !net.is_null() && unsafe { net.net_layer_get_game_master_permision() }.unwrap_or(0) != 0 {
+            return true;
+        }
+    }
+    fns::get_debug_mode().is_some_and(|debug_mode| unsafe { debug_mode(app) } != 0)
+}
+
+/// `*g_pAppManager -> CClientExoApp`, or 0 before the app exists.
+unsafe fn live_app() -> isize {
     let sym = crate::engine::symbols::resolve_sym(SymId::AppManager);
     if sym <= 0 {
-        return CGuiInGame::new(0);
+        return 0;
     }
     let mgr = unsafe {
         core::ptr::read_unaligned(core::ptr::with_exposed_provenance::<isize>(sym as usize))
     };
     if mgr == 0 {
-        return CGuiInGame::new(0);
+        return 0;
     }
-    let app = unsafe {
-        core::ptr::read_unaligned(core::ptr::with_exposed_provenance::<isize>(mgr as usize))
-    };
+    unsafe { core::ptr::read_unaligned(core::ptr::with_exposed_provenance::<isize>(mgr as usize)) }
+}
+
+/// Walk `*g_pAppManager -> CClientExoApp::Internal -> InGameGui` without introducing a global static.
+unsafe fn live_in_game_gui() -> CGuiInGame {
+    let app = unsafe { live_app() };
     if app == 0 {
         return CGuiInGame::new(0);
     }

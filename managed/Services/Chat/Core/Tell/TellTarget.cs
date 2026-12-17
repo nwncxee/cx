@@ -181,6 +181,11 @@ public static class TellTarget
         public uint? LocalIngestId() => Local;
         public IReadOnlyList<string> OnlineNames() => _entries.ConvertAll(e => e.Character);
         public void Add(uint id, string player, string character, uint creature = 0) => _entries.Add((id, player, character, creature));
+        public uint? PartyObjectOf(string characterName)
+        {
+            foreach (var e in _entries) if (e.Character == characterName) return e.Creature;
+            return null;
+        }
         public uint? CreatureOf(uint playerId)
         {
             foreach (var e in _entries) if (e.Id == playerId && e.Creature != 0) return e.Creature;

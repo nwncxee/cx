@@ -278,6 +278,7 @@ public sealed unsafe partial class ChatService
         for (int i = 0; i < ph.Length; i++)
         {
             var h = ph[i];
+            if (h.TipOnly) continue;
             if (x >= h.X && x < h.X + h.W && y >= h.Y && y < h.Y + h.H)
             {
                 (string? name, uint? pid) = TellTarget.OfLine(h.Speaker, h.PlayerId, _playerResolver);

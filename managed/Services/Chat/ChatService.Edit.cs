@@ -232,13 +232,15 @@ public sealed unsafe partial class ChatService
                 // AppendToMsgBuffer (GUIINGAME_MESSAGE_CONSOLE). Never falls through to Send().
                 RustHost.ChatRunConsole(consoleCmd);
             }
+            else if (!string.IsNullOrEmpty(text) && RunAction(text)) { }
             else if (_layout?.Focused is ChatWindow win && !string.IsNullOrEmpty(text))
             {
                 var (switchTo, tellTarget, rest) = ChatCommands.Parse(text, out bool tellByPlayer, out bool tellByServer);
                 Channel sendCh = switchTo ?? win.SendChannel;
-                // A typed tell target is looked up even with no message after it, as vanilla does: a name nobody
-                // bears gets the engine's feedback either way.
-                bool sent = !string.IsNullOrEmpty(rest) || (sendCh == Channel.Tell && tellTarget != null);
+                // A channel word always sends, an empty message too, as vanilla does. A tell word sends only with a
+                // target, which is looked up even with no message after it: a name nobody bears gets the engine's
+                // feedback either way.
+                bool sent = switchTo == null ? !string.IsNullOrEmpty(rest) : sendCh != Channel.Tell || tellTarget != null;
                 if (sent)
                 {
                     TellTarget.Target tellTo = default;

@@ -127,6 +127,7 @@ offset	CNWCPlayer	playerName	0x10	0x10	# PlayerAccountName
 offset	CNWCPlayer	playerNameLen	0x18	0x18	# PlayerAccountNameLen
 offset	CNWCPlayer	playerId	0x8	0x8	# PlayerId
 offset	CNWCPlayer	creatureId	0x34	0x34	# PlayerCreatureId
+offset	CNWCPlayer	partyObjectId	0x38	0x38	# PlayerPartyObjectId
 offset	CClientExoAppInternal	players	0x38	0x38	# InternalPlayers
 offset	CClientExoAppInternal	playerCount	0x40	0x40	# InternalPlayerCount
 offset	CClientExoAppInternal	playerCreatureId	0x48	0x48	# InternalPlayerCreatureId
@@ -893,6 +894,8 @@ rva	_ZN10CGuiInGame25NotifyServerAboutGuiEventEiijRK6Vector	0x6f9bd0	# NotifySer
 rva	_ZN13CClientExoApp21GetPlayerByPlayerNameE10CExoString	0x6ac120	# GetPlayerByPlayerName
 rva	_ZN13CClientExoApp23GetPlayerByCreatureNameE10CExoString	0x6ac080	# GetPlayerByCreatureName
 rva	_ZN13CClientExoApp18AddFeedbackMessageEtP16CNWCCMessageData10CExoString	0x6aaf90	# AddFeedbackMessage
+rva	_ZN11CNWCMessage30SendPlayerToServerParty_ActionEji	0x7c3390	# SendPartyAction
+rva	_ZN13CClientExoApp12GetDebugModeEv	0x6aba10	# GetDebugMode
 rva	_ZN13CClientExoApp9GetModuleEv	0x6abea0	# GetModule
 rva	_ZN11CNWCMessage27SendPlayerToServerChat_TalkE10CExoString	0x7ba7e0	# SendChatTalk
 rva	_ZN11CNWCMessage28SendPlayerToServerChat_ShoutE10CExoString	0x7ba700	# SendChatShout

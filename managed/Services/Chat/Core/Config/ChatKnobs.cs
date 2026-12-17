@@ -42,7 +42,7 @@ internal static class ChatKnobs
         BehindWindows = G.Toggle("behindwindows", "Keep chat behind game windows", false,
                                  help: "Let game panels and NUI windows cover the chat and receive clicks and scrolling. Overrides Draw above NUI.");
         PlayerTip = G.Toggle("playertip", "Player name on portrait hover", true,
-                             help: "Hovering a portrait in the chat log shows the login name of the player who sent the line.");
+                             help: "Hovering a portrait in the chat log shows the login name of the player who sent the line. With portraits off, hover the character's name instead.");
         Notify = G.Toggle("notify", "Desktop chat notifications", false,
                           help: "Shows a desktop notification when another player speaks to you while the game is in the background. Ignores combat and server messages.");
         HistRecall = G.Toggle("histrecall", "Up-arrow history", false,

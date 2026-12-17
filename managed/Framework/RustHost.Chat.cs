@@ -314,6 +314,9 @@ public static unsafe partial class RustHost
     private static extern byte cxrs_chat_run_console_utf8(byte* cmd, nuint cmdLen);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    private static extern byte cxrs_chat_console_allowed();
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern void cxrs_chat_classify_markup_u16(char* src, nuint srcLen, byte* outCls, nuint outLen);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
@@ -370,6 +373,9 @@ public static unsafe partial class RustHost
             return hit != 0;
         }
     }
+
+    /// <summary>Whether vanilla's <c>/d</c> would run its console command here: a game master, or debug mode.</summary>
+    internal static bool ChatConsoleAllowed() => cxrs_chat_console_allowed() != 0;
 
     internal static bool ChatRunConsole(string cmd)
     {

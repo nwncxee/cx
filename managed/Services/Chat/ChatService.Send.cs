@@ -47,6 +47,21 @@ public sealed unsafe partial class ChatService
             finally { Native.FreeExoString(exo); }
         }
 
+        public uint? PartyObjectOf(string characterName)
+        {
+            IntPtr app = App();
+            if (app == IntPtr.Zero || _getByCreatureName == null) return null;
+            IntPtr exo = Native.NewExoString(characterName);
+            try
+            {
+                IntPtr player = _getByCreatureName(app, exo);
+                if (player == IntPtr.Zero) return null;
+                var p = new CNWCPlayer(player);
+                return p.PlayerId == 0xffffffff ? null : p.PartyObjectId;
+            }
+            finally { Native.FreeExoString(exo); }
+        }
+
         public uint? ResolvePlayer(string playerName)
         {
             IntPtr app = App();
@@ -346,6 +361,39 @@ public sealed unsafe partial class ChatService
         pos[0] = 0f; pos[1] = 0f; pos[2] = 0f;
         // `this` is dead in the callee (rdi is clobbered before any read) and the not-in-a-module guard is inside it.
         EngineFn.NotifyServerGuiEvent(IntPtr.Zero, eventType, value, objectId, (IntPtr)pos);
+    }
+
+    /// <summary>Party actions vanilla's <c>ParseChatString</c> sends: <c>/invite</c> and <c>/accept</c>.</summary>
+    private const int PartyActionInvite = 4;  // not-an-offset: party action id
+    private const int PartyActionAccept = 6;  // not-an-offset: party action id
+
+    /// <summary>Run <paramref name="text"/> when it opens with one of vanilla's words that send no chat line
+    /// (<see cref="ChatCommands.ChatAction"/>), as <c>ParseChatString</c> runs it. False for any other line. Cold.</summary>
+    private static bool RunAction(string text)
+    {
+        switch (ChatCommands.Action(text, out string arg, out bool spaced))
+        {
+            case ChatCommands.ChatAction.Console:
+                // A player who is neither a game master nor in debug mode has the line swallowed, as in vanilla.
+                if (RustHost.ChatConsoleAllowed()) RustHost.ChatRunConsole(arg);
+                return true;
+            case ChatCommands.ChatAction.Accept:
+                PartyAction(TypingSignal.ObjectInvalid, PartyActionAccept);
+                return true;
+            case ChatCommands.ChatAction.Invite:
+                if (_playerResolver?.PartyObjectOf(arg) is uint invited) PartyAction(invited, PartyActionInvite);
+                else if (spaced) TellNobody(arg);
+                return true;
+            default:
+                return false;
+        }
+    }
+
+    private static void PartyAction(uint objectId, int action)
+    {
+        IntPtr msg = ClientApi.Message();
+        if (msg == IntPtr.Zero || EngineFn.SendPartyAction == null) { _log?.Info($"[chat] party action {action} dropped: no live CNWCMessage or sender"); return; }
+        EngineFn.SendPartyAction(msg, objectId, action);
     }
 
     /// <summary>A tell named nobody on the roster: nothing is sent and the engine says so in its own words, as

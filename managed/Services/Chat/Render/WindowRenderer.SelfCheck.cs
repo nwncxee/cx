@@ -425,6 +425,37 @@ public static partial class WindowRenderer
             finally { ChatKnobs.PlayerTip.V = savedTip; }
         }
 
+        // Portraits off: the tip moves to the name at the head of the line. Oracle: the line written here, whose
+        // name is the nine characters before its colon, each as wide as the test atlas makes them.
+        {
+            var nameWin = new ChatWindow(0, 0, 400, 300, new[] { new Tab("All", 0xffffffff) });
+            nameWin.Toggles &= ~(ChatToggle.Portrait | ChatToggle.Timestamp);
+            var nameStore = new ChatStore();
+            nameStore.Append(new ChatLine(1u, "Gamer123", 5u, "po_x", new[] { new ColorRun("Jane Bond: hello", 1, 1, 1) }, System.DateTime.UtcNow, "Jane Bond: hello"));
+            nameStore.Append(new ChatLine(1u, "Gamer123", 5u, "po_x", new[] { new ColorRun("no name here", 1, 1, 1) }, System.DateTime.UtcNow, "no name here"));
+            bool savedTip = ChatKnobs.PlayerTip.V;
+            ChatKnobs.PlayerTip.V = true;
+            try
+            {
+                RenderFrame bare = Build(nameWin, settings, nameStore, atlas, showFooter: false, editText: "", caret: 0, showGrip: false);
+                PortraitHit[] nh = nameWin.PortraitHits;
+                float nameW = 0f;
+                foreach (System.Text.Rune r in "Jane Bond".EnumerateRunes()) nameW += atlas.AdvanceOf(r);
+                check.Expect(bare.Portraits.Count == 0 && nh.Length == 1 && nh[0].TipOnly && nh[0].Speaker == "Gamer123",
+                             $"with portraits off, the one line that opens with a name carries a tip-only spot ({nh.Length})");
+                if (nh.Length == 1)
+                {
+                    check.Expect(System.MathF.Abs(nh[0].W - nameW) < 0.01f, $"the spot spans the name before the colon: {nh[0].W} of {nameW}");
+                    nameWin.HoveredPortrait = 0;
+                    check.Expect(NameTip(nameWin, nh) is { } t && t.Name == "Gamer123" && t.Y == nh[0].Y + nh[0].H,
+                                 "hovering the name shows the player name, hung under the row");
+                    check.Expect(Build(nameWin, settings, nameStore, atlas, showFooter: false, editText: "", caret: 0, showGrip: false).Count > bare.Count,
+                                 "and the tip is drawn into the frame");
+                }
+            }
+            finally { ChatKnobs.PlayerTip.V = savedTip; }
+        }
+
         log.Info(check.Ok ? "WindowRenderer.SelfCheck: passed" : "WindowRenderer.SelfCheck: FAILED");
     }
 }
