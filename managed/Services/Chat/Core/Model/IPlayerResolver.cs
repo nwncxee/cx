@@ -22,6 +22,10 @@ public interface IPlayerResolver
     /// every Tell pin lives in: a line's sender, incoming-tell routing and the outbound echo all use it.</summary>
     string? PlayerNameOf(uint playerId) => NameOf(playerId);
 
+    /// <summary>Creature object id → live PlayerId of the player playing that creature, or null when no player
+    /// does. Exact where a name is not: several players can share one character name.</summary>
+    uint? PlayerOfCreature(uint creatureId) => null;
+
     /// <summary>The local player's ingest-space playerId, or null off-module / pre-load. Used to
     /// distinguish outbound Tell echoes (which carry your own id) from genuine incoming Tells.</summary>
     uint? LocalIngestId() => null;

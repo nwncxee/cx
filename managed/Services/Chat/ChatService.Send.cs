@@ -64,6 +64,14 @@ public sealed unsafe partial class ChatService
             finally { Native.FreeExoString(exo); }
         }
 
+        public uint? PlayerOfCreature(uint creatureId)
+        {
+            if (creatureId == 0) return null;
+            foreach (CNWCPlayer player in Roster())
+                if (player.CreatureId == creatureId) { uint id = player.PlayerId; return id == 0xffffffff ? null : id; }
+            return null;
+        }
+
         /// <summary>Read the character name for an ingest PlayerId (+0x8), or null if the player is gone.</summary>
         public string? NameOf(uint playerId)
         {
@@ -211,12 +219,14 @@ public sealed unsafe partial class ChatService
         }
     }
 
-    /// <summary>The one public door onto the Tell entry path, for a second consumer that has a character name
-    /// and no player id (a nameplate click, #click-to-tell). Same flow as the portrait click: the pinned Tell
-    /// tab when routing is on, the <c>/tp "Player" </c> prefill when it is off. Cold (input thread).</summary>
-    // ponytail: a plate knows its creature, so GetPlayerByGameObjectID could name the exact player; by name, two
-    // players with one character name both reach the first of them, as vanilla's /t does.
-    public static void StartTell(string name) { if (!string.IsNullOrEmpty(name)) StartTellTo(name, _playerResolver?.Resolve(name), nameIsPlayer: false); }
+    /// <summary>The one public door onto the Tell entry path, for a second consumer that has a creature and its
+    /// drawn name but no player id (a nameplate click, #click-to-tell): the player is found by
+    /// <see cref="TellTarget.OfPlate"/>. Same flow as the portrait click: the pinned Tell tab when routing is on,
+    /// the <c>/tp "Player" </c> prefill when it is off. Cold (input thread).</summary>
+    public static void StartTell(string name, uint creatureId)
+    {
+        if (!string.IsNullOrEmpty(name)) StartTellTo(name, TellTarget.OfPlate(name, creatureId, _playerResolver), nameIsPlayer: false);
+    }
 
     /// <summary>What a Tell tab pinned to player <paramref name="pin"/> is called: the character name
     /// <paramref name="playerId"/> has on the roster, or the player name when the roster has no character for it

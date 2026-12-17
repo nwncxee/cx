@@ -69,7 +69,7 @@ public sealed unsafe partial class ChatService
         string name = RustHost.ReadLatin1Bytes(namePtr, nameLen);
         if (name.Length > 0)
         {
-            StartTellTo(name, playerId, nameIsPlayer: false);
+            StartTellTo(name, playerId, nameIsPlayer: true);
             return;
         }
         Open();

@@ -37,6 +37,12 @@ public static class TellTarget
         return (name, name != null ? linePlayerId : null);
     }
 
+    /// <summary>Who a click on a nameplate tells: the player playing <paramref name="creatureId"/>, so each of
+    /// several players sharing one character name is reached through their own plate. A creature no player plays
+    /// falls back to whoever <c>/t</c> finds under the plate's <paramref name="name"/>.</summary>
+    public static uint? OfPlate(string name, uint creatureId, IPlayerResolver? roster)
+        => roster?.PlayerOfCreature(creatureId) ?? roster?.Resolve(name);
+
     /// <summary>What the prompt holds when a Tell is started with routing off: <c>/tp "Player" </c> for a known
     /// <paramref name="player"/>, as <c>CGuiInGame::PrepChatPromptForTellToPlayer</c> writes it for the chat-log
     /// portrait, the party-bar portrait and the radial's "send message"; <c>/t "name" </c> for a name no player
@@ -140,6 +146,17 @@ public static class TellTarget
         check.Expect(OfLine("", 7u, relog) == (null, null), "a line with no name and a dead id names nobody");
         check.Expect(OfLine("alice_acct", 42u, null) == ("alice_acct", null), "no roster still names the sender");
 
+        // A nameplate click: the plate's creature names the player, so the second "Unknown" is told through
+        // their own plate; a creature nobody plays goes by the plate's name.
+        var plates = new FakeRoster();
+        plates.Add(7u, player: "x1", character: "Unknown", creature: 0x7ffffff0u);
+        plates.Add(8u, player: "x2", character: "Unknown", creature: 0x7ffffff1u);
+        check.Expect(OfPlate("Unknown", 0x7ffffff1u, plates) == 8u, "a plate tells the player playing its creature, not the first of that name");
+        check.Expect(OfPlate("Unknown", 0x7ffffff0u, plates) == 7u, "the first same-named player's plate still tells them");
+        check.Expect(OfPlate("Unknown", 0x1234u, plates) == 7u, "a creature no player plays goes by its name, as /t does");
+        check.Expect(OfPlate("Guard", 0x1234u, plates) == null, "an NPC's plate names no player");
+        check.Expect(OfPlate("Unknown", 0x7ffffff1u, null) == null, "no roster names no player");
+
         RustHost.ChatTellClear();
         for (int i = 0; i < 8; i++) Sent("Pal", $"echo-{(char)('a' + i)}");
         check.Expect(TakeEcho("Me: [Tell] echo-a") == "Pal", "MaxPending: eight sends keep the first one's echo");
@@ -152,12 +169,17 @@ public static class TellTarget
     /// roster order. Case-sensitive, first match wins (matching the engine's strcmp list walks).</summary>
     internal sealed class FakeRoster : IPlayerResolver
     {
-        private readonly List<(uint Id, string Player, string Character)> _entries = new();
+        private readonly List<(uint Id, string Player, string Character, uint Creature)> _entries = new();
         /// <summary>The id <see cref="LocalIngestId"/> answers with: the player at the keyboard.</summary>
         public uint? Local;
         public uint? LocalIngestId() => Local;
         public IReadOnlyList<string> OnlineNames() => _entries.ConvertAll(e => e.Character);
-        public void Add(uint id, string player, string character) => _entries.Add((id, player, character));
+        public void Add(uint id, string player, string character, uint creature = 0) => _entries.Add((id, player, character, creature));
+        public uint? PlayerOfCreature(uint creatureId)
+        {
+            foreach (var e in _entries) if (creatureId != 0 && e.Creature == creatureId) return e.Id;
+            return null;
+        }
         public void Remove(uint id) => _entries.RemoveAll(e => e.Id == id);
         public uint? ResolvePlayer(string playerName)
         {

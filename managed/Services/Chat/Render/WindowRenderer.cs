@@ -125,6 +125,32 @@ public static partial class WindowRenderer
     /// clears the body's bottom scissor edge instead of being clipped flush against it.</summary>
     public const float BottomPad = 4f;
 
+    /// <summary>What the player-name tip reads before the name.</summary>
+    internal const string NameTipPrefix = "Player: ";
+
+    /// <summary>Gap (px at chrome scale 1) between the hovered portrait and its player-name tip.</summary>
+    private const float NameTipGap = 4f;
+
+    /// <summary>The player (account) name the pointer is asking for, and where its tip hangs: beside the hovered
+    /// portrait of a line a player sent, else under the hovered Tell tab pinned to a player. A tab is labelled with
+    /// the character name and a line shows it too, so this is where the player name can be read. Null when the
+    /// pointer rests on neither, or during a tab drag.</summary>
+    internal static (string Name, float Left, float Right, float Y)? NameTip(ChatWindow win, IReadOnlyList<PortraitHit> hits, bool showHeader)
+    {
+        if (win.TabDragActive) return null;
+        int hp = win.HoveredPortrait;
+        if ((uint)hp < (uint)hits.Count && hits[hp].Speaker.Length > 0)
+            return (hits[hp].Speaker, hits[hp].X, hits[hp].X + hits[hp].W, hits[hp].Y);
+        int ht = win.HoveredTab;
+        var tabs = win.Tabs;
+        if (showHeader && (uint)ht < (uint)tabs.Count && tabs[ht].PinnedName.Length > 0)
+        {
+            float tx = win.X + ht * win.TabWFor(tabs.Count);
+            return (tabs[ht].PinnedName, tx, tx, win.Y + win.WinTabBarH);
+        }
+        return null;
+    }
+
     /// <summary>Assemble a chatbox frame. <paramref name="atlas"/> is the body face (the window's own); <paramref name="chrome"/>
     /// the UI face the tab bar, buttons, input strip and channel list draw in -- null = the body face.
     /// <paramref name="showFooter"/> draws the edit line; <paramref name="showGrip"/> the corner resize grip;
@@ -454,6 +480,26 @@ public static partial class WindowRenderer
             }
         }
 
+        // The player-name tip draws last, over the body and its portraits, like the channel list.
+        if (NameTip(win, hits, showHeader) is { } tip)
+        {
+            string text = NameTipPrefix + Native.EngineText(tip.Name);
+            float gap = NameTipGap * chromeScale;
+            float tw = UiText.Measure(chrome, text) + 2f * win.WinPad, th = win.WinTabBarH;
+            float winRight = win.X + win.W;
+            float tx0 = tip.Right + gap + tw <= winRight ? tip.Right + gap : tip.Left - gap - tw;
+            if (tx0 + tw > winRight) tx0 = winRight - tw;
+            if (tx0 < win.X) tx0 = win.X;
+            float tx1 = tx0 + tw, ty1 = tip.Y + th;
+            DropShadow(b, tx0, tip.Y, tx1, ty1);
+            if (sk != null) Art(NativeChrome.Frame, tx0, tip.Y, tx1, ty1);
+            else
+            {
+                Fill(b, tx0, tip.Y, tx1, ty1, HeaderBg, 0.98f);
+                Outline(b, tx0, tip.Y, tx1, ty1, Border);
+            }
+            UiText.Draw(b, chrome, text, tx0 + win.WinPad, tip.Y + chromeBase, Hi, tx1);
+        }
 
         win.PortraitHits = hits.Count > 0 ? hits.ToArray() : System.Array.Empty<PortraitHit>();
 
