@@ -1,6 +1,14 @@
 # shellcheck shell=bash
 # Helpers run-live.sh and run-proton-live.sh source, kept apart so offline tests can exercise them directly.
 
+# Keys and screenshots go through xtool.py, which needs python-xlib. Without it a run takes minutes and then
+# fails on a session it could not see, so both harnesses ask before they start anything.
+require_xlib() {
+    python3 -c 'import Xlib' 2>/dev/null && return 0
+    echo "$1: python3 has no Xlib module (python-xlib), which keys and screenshots need" >&2
+    return 1
+}
+
 # Names of any game client process currently running (comma-joined), or empty.
 running_clients() {
     local found=""

@@ -56,6 +56,7 @@ STAGE="${STAGE_DIR:-$ROOT/cx-windows-x64}"
 SHOW_DIR="$ROOT/tools/live/showcase"; SHOW_SRC="$SHOW_DIR/$SHOWCASE.nss"
 [ -z "$SHOWCASE" ] || [ -f "$SHOW_SRC" ] || { echo "run-proton-live: no showcase '$SHOWCASE' (needs $SHOW_SRC)" >&2; exit 2; }
 command -v gamescope >/dev/null || { echo "run-proton-live: gamescope not installed" >&2; exit 2; }
+require_xlib run-proton-live || exit 2
 [ -f "$NWN_DIR/bin/win32/nwmain.exe" ] || { echo "run-proton-live: no nwmain.exe under $NWN_DIR/bin/win32" >&2; exit 2; }
 proton_pick || exit 2
 [ -f "$STAGE/version.dll" ] || { echo "run-proton-live: build-win.sh first" >&2; exit 2; }

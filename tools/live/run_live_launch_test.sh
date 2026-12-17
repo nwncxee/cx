@@ -9,6 +9,7 @@
 # - Both harnesses refuse by default when nwmain-linux or nwmain.exe is already running, accept --beside-client
 #   to start anyway while still serializing on live.lock, record the perf warning in their startup output and
 #   summary, and never signal or kill an existing client they did not launch.
+# - Both harnesses refuse before starting anything when python3 cannot import Xlib.
 set -uo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 T=$(mktemp -d)
@@ -16,6 +17,11 @@ HOLDER=""
 OTHER_PID=""
 trap '[ -n "$HOLDER" ] && kill "$HOLDER" 2>/dev/null; [ -n "$OTHER_PID" ] && kill "$OTHER_PID" 2>/dev/null; rm -rf "$T"' EXIT
 
+# Whether this machine has python-xlib is not this test's business either: one stub that imports, one that cannot.
+mkdir -p "$T/xlib/Xlib" "$T/no-xlib/Xlib"
+touch "$T/xlib/Xlib/__init__.py"
+echo 'raise ImportError("stub")' > "$T/no-xlib/Xlib/__init__.py"
+export PYTHONPATH="$T/xlib"
 mkdir -p "$T/stage" "$T/win-stage" "$T/nwn/bin/linux-x86" "$T/nwn/bin/win32" "$T/nwn/data/lcv" "$T/user" "$T/bin" "$T/cache"
 touch "$T/stage/libcx.so" "$T/win-stage/version.dll" \
     "$T/nwn/bin/linux-x86/nwmain-linux" "$T/nwn/bin/win32/nwmain.exe" "$T/nwn/data/lcv/fighter.bic"
@@ -149,6 +155,15 @@ check "a queued run has not started while it waits" '[ ! -f "$T/queued.env" ]'
 release_lock
 wait "$RUNNER"
 check "a queued run starts once the lock is free" '[ -f "$T/queued.env" ]'
+
+# Without python-xlib every key and screenshot fails, minutes in: both harnesses say so up front instead.
+run no-xlib PYTHONPATH="$T/no-xlib"; rc=$?
+check "run-live refuses without python-xlib (exit 2) and names it" '[ "$rc" = 2 ] && grep -q "python-xlib" "$T/no-xlib.log"'
+check "run-live starts nothing without python-xlib" '[ ! -f "$T/no-xlib.env" ]'
+run_proton proton-no-xlib PYTHONPATH="$T/no-xlib"; rc=$?
+check "run-proton-live refuses without python-xlib (exit 2) and names it" \
+    '[ "$rc" = 2 ] && grep -q "python-xlib" "$T/proton-no-xlib.log"'
+check "run-proton-live starts nothing without python-xlib" '[ ! -f "$T/proton-no-xlib.env" ]'
 
 # ---- run-live.sh: --beside-client -----------------------------------------------------------------
 run refuse-linux STUB_OTHER_LINUX=999999; rc=$?

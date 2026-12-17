@@ -29,11 +29,12 @@ running without `--beside-client`, a stage built before `tools/live` or the runt
 
 ## NixOS outside the Steam runtime
 
-NixOS runs the client through nix-ld. The harness needs two things a NixOS host may not have:
+NixOS runs the client through nix-ld. The harness needs three things a NixOS host may not have:
 
 - `gamescope` from the host's own nixpkgs, not `nix/pins.lock`'s pin. Its Vulkan driver must match the host's
   glibc, or gamescope stops with "vulkan: failed to find physical device".
 - `libGL.so.1` on the nix-ld library path, from libglvnd.
+- A `python3` with python-xlib, for keys and screenshots. The dev shell has one; a run without it stops at once (exit 2).
 
 ```sh
 export PATH="$(nix build --no-link --print-out-paths nixpkgs#gamescope)/bin:$PATH"
