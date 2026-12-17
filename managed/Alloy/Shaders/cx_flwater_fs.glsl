@@ -202,25 +202,116 @@ vec2 CxFlRiverSlope(vec2 worldXY, float t, vec2 flowDir, float speed, float turb
     return slope;
 }
 
-/// Scrolling flow slope for tilted/vertical waterfalls only (never used on flat ocean water).
-vec2 CxFlWaterfallSlope(vec2 uv, float t, float speedMult, float strength)
+/// Gravity-accelerated multi-layer waterfall flow: returns (slopeX, slopeY, ribbonFoam).
+/// Evaluates in shear-free waterfall arc-length coordinates (across-width u, downhill v) with a
+/// strictly spatially constant physical fall speed (~2.2..3.6 m/s) and long 4-6 s crossfade cycles
+/// so crests, falling ribbons, and plunge froth tumble gracefully downward with zero strobing.
+vec3 CxFlWaterfallRibbons(vec2 uv, float t, float speedMult, float tFall, float strength)
 {
-    if (strength <= 1e-4) return vec2(0.0);
-    float rate = clamp(0.35 * speedMult, 0.20, 1.45);
+    if (strength <= 1e-4) return vec3(0.0);
+    // Physical world fall speed (m/s): ~2.3 m/s on a 2 m drop, ~3.4 m/s on a 6 m drop.
+    // Long UV cycle amplitudes (6.0 / 7.5) keep phase crossfades slow (~0.17-0.28 Hz) with zero strobing.
+    float worldSpd = clamp(1.35 * speedMult, 1.35, 3.60);
+    float rate = (worldSpd * 0.44) / 6.0;
     float f0 = fract(t * rate);
     float f1 = fract(t * rate + 0.5);
     float blend = abs(2.0 * f0 - 1.0);
-    vec2 p0 = uv - vec2(0.0, f0 * 3.2);
-    vec2 p1 = uv - vec2(0.0, f1 * 3.2) + vec2(2.7, 4.1);
-    const float eps = 0.07;
-    const float sc = 0.22;
+
+    // Anisotropic coordinates: fine across curtain width (x), elongated along fall direction (+y = downhill).
+    // Modest cross-warp keeps streaks gravity-aligned like real falling water rather than curling smoke.
+    vec2 aniso = vec2(uv.x * 1.35, uv.y * 0.40);
+    float tWarp = mod(t * (worldSpd * 0.18 * 0.85), 64.0);
+    float tWarpB = mod(t * (worldSpd * 0.30 * 0.90), 64.0);
+    float warpA = texture(uNoise, vec2(uv.x * 0.28, uv.y * 0.18 - tWarp)).r - 0.5;
+    float warpB = texture(uNoise, vec2(uv.x * 0.52 + 2.3, uv.y * 0.30 - tWarpB)).r - 0.5;
+    vec2 p0 = aniso + vec2(warpA * 0.18 + warpB * 0.08, -f0 * 6.0);
+    vec2 p1 = aniso + vec2(-warpA * 0.16 + warpB * 0.08 + 2.7, -f1 * 6.0 + 4.1);
+
+    const float eps = 0.065;
+    const float sc = 0.26;
     float a0 = texture(uNoise, p0 * sc).r;
     vec2 g0 = vec2(texture(uNoise, (p0 + vec2(eps, 0.0)) * sc).r - a0,
                    texture(uNoise, (p0 + vec2(0.0, eps)) * sc).r - a0) * (1.0 / eps);
     float a1 = texture(uNoise, p1 * sc).r;
     vec2 g1 = vec2(texture(uNoise, (p1 + vec2(eps, 0.0)) * sc).r - a1,
                    texture(uNoise, (p1 + vec2(0.0, eps)) * sc).r - a1) * (1.0 / eps);
-    return mix(g0, g1, blend) * strength;
+
+    // Slightly faster fine droplet/streak veil (~1.28x world speed) layered over the broader falling sheets.
+    float fineRate = (worldSpd * 1.28 * 0.68) / 7.5;
+    float f2 = fract(t * fineRate + 0.23);
+    float f3 = fract(t * fineRate + 0.73);
+    float b2 = abs(2.0 * f2 - 1.0);
+    vec2 fineBase = vec2(uv.x * 2.6 + warpA * 0.20, uv.y * 0.68);
+    float s0 = texture(uNoise, (fineBase + vec2(0.0, -f2 * 7.5)) * 0.32).r;
+    float s1 = texture(uNoise, (fineBase + vec2(1.9, -f3 * 7.5 + 3.1)) * 0.32).r;
+    float broad = mix(a0, a1, blend);
+    float fine = mix(s0, s1, b2);
+    // Slightly fuller aeration as the sheet accelerates toward the plunge base.
+    float aero = mix(0.86, 1.12, clamp(tFall, 0.0, 1.0));
+    float rib = clamp(smoothstep(0.32, 0.86, (broad * 0.56 + fine * 0.52) * aero), 0.0, 1.0);
+
+    vec2 grad = mix(g0, g1, blend) * strength;
+    return vec3(grad, rib);
+}
+
+/// Tumbling downhill cellular foam lace in shear-free waterfall (u=across, v=downhill) coordinates.
+/// Velocity-matched to CxFlWaterfallRibbons (~2.3..3.6 m/s) so foam wisps and normals move as one body.
+float CxFlWaterfallFoamLace(vec2 fallUV, float t, float speedMult)
+{
+    float worldSpd = clamp(1.35 * speedMult, 1.35, 3.60);
+    float rate = (worldSpd * 0.46) / 6.0;
+    float f0 = fract(t * rate);
+    float f1 = fract(t * rate + 0.5);
+    float blend = abs(2.0 * f0 - 1.0);
+
+    float tWarp = mod(t * (worldSpd * 0.22 * 0.85), 64.0);
+    float wX = texture(uNoise, vec2(fallUV.x * 0.32, fallUV.y * 0.22 - tWarp)).r - 0.5;
+    vec2 baseA = vec2(fallUV.x * 1.25 + wX * 0.18, fallUV.y * 0.46);
+    vec2 p0 = baseA + vec2(0.0, -f0 * 6.0);
+    vec2 p1 = baseA + vec2(2.9, -f1 * 6.0 + 4.3);
+    const mat2 rotW = mat2(0.86, -0.51, 0.51, 0.86);
+    float c0 = texture(uNoise, p0 * 0.30).r * 0.46
+             + texture(uNoise, (rotW * p0) * 0.82).r * 0.34
+             + texture(uNoise, p0 * vec2(1.95, 1.15)).r * 0.20;
+    float c1 = texture(uNoise, p1 * 0.30).r * 0.46
+             + texture(uNoise, (rotW * p1) * 0.82).r * 0.34
+             + texture(uNoise, p1 * vec2(1.95, 1.15)).r * 0.20;
+    float raw = mix(c0, c1, blend);
+    float web = 1.0 - abs(raw * 2.0 - 1.0);
+    return clamp(mix(raw, web * web, 0.42), 0.0, 1.0);
+}
+
+/// Lively outward-boiling frothy foam for waterfall plunge pools: scrolls actively away from
+/// the waterfall foot (~1.65 m/s) with soft bubbly texture (no harsh dark cow-spot holes).
+float CxFlPlungeFoamLace(vec2 relXY, vec2 outDir, float t, out float surgeWarp)
+{
+    vec2 tang = vec2(-outDir.y, outDir.x);
+    vec2 plUV = vec2(dot(relXY, tang), dot(relXY, outDir));
+
+    // Outward-surging edge warp (~1.5 m/s) makes the scalloped foam rim continuously billow & pulse.
+    float tEdge = mod(t * 0.45, 64.0);
+    float eA = texture(uNoise, vec2(plUV.x * 0.40, plUV.y * 0.34 - tEdge)).r - 0.5;
+    float eB = texture(uNoise, vec2(plUV.x * 0.82 + 3.1, plUV.y * 0.58 - tEdge * 1.45)).r - 0.5;
+    surgeWarp = eA * 0.65 + eB * 0.35;
+
+    // Two phase-blended frothy bubble layers rushing outward along +outDir (~1.65 m/s).
+    const float outRate = (1.65 * 0.55) / 5.5;
+    float f0 = fract(t * outRate);
+    float f1 = fract(t * outRate + 0.5);
+    float blend = abs(2.0 * f0 - 1.0);
+    vec2 baseP = vec2(plUV.x * 0.78 + surgeWarp * 0.35, plUV.y * 0.55);
+    vec2 p0 = baseP + vec2(0.0, -f0 * 5.5);
+    vec2 p1 = baseP + vec2(2.7, -f1 * 5.5 + 3.9);
+    const mat2 rotP = mat2(0.82, -0.57, 0.57, 0.82);
+    float n0 = texture(uNoise, p0 * 0.45).r * 0.46
+             + texture(uNoise, (rotP * p0) * 1.15).r * 0.34
+             + texture(uNoise, p0 * vec2(2.4, 2.0)).r * 0.20;
+    float n1 = texture(uNoise, p1 * 0.45).r * 0.46
+             + texture(uNoise, (rotP * p1) * 1.15).r * 0.34
+             + texture(uNoise, p1 * vec2(2.4, 2.0)).r * 0.20;
+    float raw = mix(n0, n1, blend);
+    float web = 1.0 - abs(raw * 2.0 - 1.0);
+    return clamp(mix(raw, web, 0.28), 0.0, 1.0);
 }
 
 /// Crisp dual-sample animated underwater caustic filaments (4 taps with chromatic shift).
@@ -345,7 +436,7 @@ void main()
     if (uViz == 4) { frag = vec4(0.0, 0.0, 1.0, 1.0); fragReact = 0.0; return; }
 
     vec3 baseNrm = normalize(vNrm);
-    float flatFactor = smoothstep(0.72, 0.94, abs(baseNrm.z));
+    float flatFactor = smoothstep(0.76, 0.96, abs(baseNrm.z));
 
     vec3 V = normalize(uEyePos - vWorld);
     float viewDist = length(uEyePos - vWorld);
@@ -369,11 +460,101 @@ void main()
     bool fftReady = (uFlCounts.z & 4) != 0;
     bool obsReady = (uFlCounts.z & 8) != 0;
     int flMode = int(uFlFlowTune.z + 0.5);
+    bool isWaterfall = flMode == 4;
+    // Backfaces of horizontal/mixed water tiles are only legitimately visible when the camera is
+    // genuinely submerged under that same water tier (Snell's window). Reject backfaces viewed from
+    // dry land, from a lower waterfall tier, or from tile wings buried inside dry cliff banks.
+    if (!gl_FrontFacing && !isWaterfall)
+    {
+        if (uEyePos.z >= vWorld.z + 0.15) discard;
+        if (obsReady)
+        {
+            vec2 eyeUv = CxFluidObsUv(uEyePos.xy);
+            if (CxFluidObsMask(eyeUv) > 1e-4)
+            {
+                ivec2 etc = clamp(ivec2(floor(eyeUv * CX_FL_OBS_RES)), ivec2(0), ivec2(511));
+                vec4 eyeObs = texelFetch(uFlObstacle, etc, 0);
+                if (eyeObs.a < -0.5 || abs(vWorld.z - eyeObs.r) > 0.65)
+                    discard;
+            }
+            vec2 sUv = CxFluidObsUv(vWorld.xy);
+            if (CxFluidObsMask(sUv) > 1e-4)
+            {
+                vec2 sfc = clamp(sUv * CX_FL_OBS_RES - 0.5, vec2(0.0), vec2(CX_FL_OBS_RES - 1.001));
+                ivec2 sc0 = ivec2(floor(sfc));
+                bool anyWet = texelFetch(uFlObstacle, sc0, 0).a >= -0.5
+                           || texelFetch(uFlObstacle, sc0 + ivec2(1, 0), 0).a >= -0.5
+                           || texelFetch(uFlObstacle, sc0 + ivec2(0, 1), 0).a >= -0.5
+                           || texelFetch(uFlObstacle, sc0 + ivec2(1, 1), 0).a >= -0.5;
+                if (!anyWet) discard;
+            }
+        }
+    }
     float flowTurb = clamp(uFlFlowTune.x, 0.0, 2.0);
     float flowFoamMult = clamp(uFlFlowTune.y, 0.0, 2.0);
-    bool hasFlowMap = uFlFlowTune.w > 0.5;
-    float baseFlowSpd = max(uFlFlow.z, 0.0);
-    bool hasAuthFlow = (baseFlowSpd > 0.01 || hasFlowMap);
+    bool hasFlowMap = !isWaterfall && uFlFlowTune.w > 0.5;
+    float baseFlowSpd = isWaterfall ? 0.0 : max(uFlFlow.z, 0.0);
+    bool hasAuthFlow = !isWaterfall && (baseFlowSpd > 0.01 || hasFlowMap);
+
+    // Unified waterfall weight: 1.0 for dedicated waterfall runs (flMode == 4) and smoothly 0->1
+    // across curved crests and vertical curtains on mixed AlloyClass.Water tiles (e.g. tno01_b82_01).
+    float fallW = isWaterfall ? 1.0 : (1.0 - flatFactor);
+    int wfIdx = -1;
+    float fallTopZ = vWorld.z;
+    float fallBotZ = vWorld.z - 1.0;
+    float fallSpd = 1.25;
+    float tFall = 0.0;
+    vec2 fallUV = vec2(0.0);
+    float wfRibbon = 0.0;
+    if (fallW > 0.005)
+    {
+        if (isWaterfall)
+        {
+            fallTopZ = uFlFlow.x;
+            fallBotZ = uFlFlow.y;
+            fallSpd = clamp(uFlFlow.z, 0.75, 2.8);
+            int idx = int(uFlFlowTune.w + 0.5);
+            if (idx >= 0 && idx < uFlFallCtrl.x) wfIdx = idx;
+            float fallDrop = max(fallTopZ - fallBotZ, 0.35);
+            tFall = clamp((fallTopZ - vWorld.z) / fallDrop, 0.0, 1.0);
+        }
+        else if (uFlFallCtrl.x > 0)
+        {
+            int fallCount = min(uFlFallCtrl.x, CX_FLUID_MAX_WATERFALLS);
+            float bestD2 = 3.5 * 3.5;
+            for (int f = 0; f < fallCount; f++)
+            {
+                vec4 meta = uFlFallMeta[f];
+                if (vWorld.z < meta.y - 1.0 || vWorld.z > meta.x + 0.6) continue;
+                float segT;
+                vec2 cp = CxFlClosestOnSeg(vWorld.xy, uFlFallSeg[f].xy, uFlFallSeg[f].zw, segT);
+                vec2 diff = vWorld.xy - cp;
+                float d2 = dot(diff, diff);
+                if (d2 < bestD2)
+                {
+                    bestD2 = d2;
+                    wfIdx = f;
+                }
+            }
+            if (wfIdx >= 0)
+            {
+                vec4 meta = uFlFallMeta[wfIdx];
+                fallTopZ = meta.x;
+                fallBotZ = meta.y;
+                float fallDrop = max(fallTopZ - fallBotZ, 0.35);
+                fallSpd = clamp(sqrt(2.0 * 9.81 * fallDrop) * 0.26, 0.85, 2.8);
+                tFall = clamp((fallTopZ - vWorld.z) / fallDrop, 0.0, 1.0);
+            }
+            else
+            {
+                tFall = clamp(1.0 - abs(baseNrm.z), 0.0, 1.0);
+            }
+        }
+        else
+        {
+            tFall = clamp(1.0 - abs(baseNrm.z), 0.0, 1.0);
+        }
+    }
 
     // In auto mode (0), gate river behavior by basin openness: once openness reaches open harbor/sea
     // range (>= 0.58), stop reading river-specific data (flow field, flowmap, river ripples/foam) so
@@ -586,24 +767,60 @@ void main()
     if (sLen > 1.25) oceanSlope *= 1.25 / sLen;
     vec3 oceanN = normalize(vec3(-oceanSlope.x, -oceanSlope.y, 1.0));
 
-    // Blend vertical/tilted waterfall flow normals cleanly when baseNrm is not horizontal.
+    // Blend shear-free waterfall ribbon normals cleanly on both standalone waterfalls and sloped/vertical
+    // faces of mixed AlloyClass.Water tiles. Never project vWorld onto a varying vertex normal (which
+    // shears by |vWorld| across curved lips); derive fallUV strictly from constant waterfall-frame axes!
     vec3 N = oceanN;
-    if (flatFactor < 0.995)
+    if (fallW > 0.005)
     {
-        vec3 surfT = vec3(1.0, 0.0, 0.0);
-        vec3 surfB = vec3(0.0, 1.0, 0.0);
-        if (abs(baseNrm.z) < 0.99)
+        vec3 surfT;
+        vec3 surfB;
+        if (wfIdx >= 0 && wfIdx < uFlFallCtrl.x)
         {
-            float zSign = baseNrm.z < 0.0 ? -1.0 : 1.0;
-            surfT = normalize(zSign * vec3(-baseNrm.y, baseNrm.x, 0.0));
-            surfB = cross(baseNrm, surfT);
+            vec4 wfMeta = uFlFallMeta[wfIdx];
+            vec2 wfOut = dot(wfMeta.zw, wfMeta.zw) > 1e-4 ? normalize(wfMeta.zw) : vec2(0.0, 1.0);
+            vec2 wfT = vec2(-wfOut.y, wfOut.x);
+            vec2 relXY = vWorld.xy - uFlFallSeg[wfIdx].xy;
+            // Arc-length downhill coordinate: strictly continuous across flat lip -> curve -> vertical curtain.
+            fallUV = vec2(dot(relXY, wfT), dot(relXY, wfOut) + (fallTopZ - vWorld.z));
+
+            vec3 tProj = vec3(wfT, 0.0) - baseNrm * dot(vec3(wfT, 0.0), baseNrm);
+            surfT = dot(tProj, tProj) > 1e-5 ? normalize(tProj) : vec3(wfT, 0.0);
+            surfB = normalize(cross(baseNrm, surfT));
+            if (dot(surfB, vec3(wfOut, -1.0)) < 0.0) surfB = -surfB;
         }
-        vec2 fallUV = vec2(dot(vWorld, surfT), dot(vWorld, surfB));
-        float fallFade = 1.0 - smoothstep(18.0, 56.0, viewDist);
-        float fallSpd = flowSpeed > 0.05 ? clamp(flowSpeed * 0.65, 0.6, 3.0) : 1.0;
-        vec2 fallGrad = CxFlWaterfallSlope(fallUV, simT, fallSpd, 0.22 * fallFade * clamp(flowTurb, 0.4, 1.6));
-        vec3 fallN = normalize(baseNrm - surfT * fallGrad.x - surfB * fallGrad.y);
-        N = normalize(mix(fallN, oceanN, flatFactor));
+        else
+        {
+            // Constant world-axis fallback when no plunge line matched: completely free of normal-shear.
+            fallUV = vec2(vWorld.x * 0.70710678 - vWorld.y * 0.70710678,
+                          -vWorld.z + (vWorld.x + vWorld.y) * 0.35);
+            if (abs(baseNrm.z) < 0.99)
+            {
+                vec2 horizN = normalize(baseNrm.xy);
+                surfT = vec3(-horizN.y, horizN.x, 0.0);
+                surfB = normalize(cross(baseNrm, surfT));
+                if (surfB.z > 0.0) { surfB = -surfB; surfT = -surfT; }
+            }
+            else
+            {
+                surfT = vec3(1.0, 0.0, 0.0);
+                surfB = vec3(0.0, 1.0, 0.0);
+            }
+        }
+        float fallFade = 1.0 - smoothstep(24.0, 72.0, viewDist);
+        vec3 wfSample = CxFlWaterfallRibbons(fallUV, simT, fallSpd, tFall, 0.20 * fallFade * clamp(flowTurb, 0.5, 1.8));
+        wfRibbon = wfSample.z;
+        vec3 fallN = normalize(baseNrm - surfT * wfSample.x - surfB * wfSample.y);
+        if (isWaterfall)
+        {
+            float lipBlend = flatFactor * (1.0 - smoothstep(0.0, 0.28, tFall)) * 0.60;
+            N = normalize(mix(fallN, oceanN, lipBlend));
+        }
+        else
+        {
+            // Quadratic flatFactor suppresses horizontal ripples smoothly as water accelerates over the lip.
+            N = normalize(mix(fallN, oceanN, flatFactor * flatFactor));
+        }
     }
 
     // Active raindrop impact rings (Alloy weather.splash).
@@ -678,7 +895,12 @@ void main()
         }
     }
 
-    vec3 transmittance = exp(-sigma * optPath);
+    // Keep falling curtains visibly filled with aerated aqua-emerald water body from cliff wall to
+    // cliff wall (effective optical thickness ~0.55..1.45 m) while still letting wet cliff rock behind
+    // thinner spots refract softly through.
+    float wfOptPath = clamp(optPath, 0.55, mix(1.45, 0.78, wfRibbon));
+    float effOptPath = mix(optPath, wfOptPath, fallW);
+    vec3 transmittance = exp(-sigma * effOptPath);
     float rawTr = dot(transmittance, vec3(0.30, 0.50, 0.20));
 
     // ---- 3. Smooth Single-Lobe GGX Roughness with Toksvig AA & Analytic Sub-Pixel Floor -----
@@ -693,6 +915,8 @@ void main()
     vec3 dNdy = dFdy(N);
     float nVar = clamp(dot(dNdx, dNdx) + dot(dNdy, dNdy), 0.0, 0.45);
     rough = sqrt(clamp(rough * rough + nVar * 0.22 + unresolvedCap * 0.024, 0.0012, 0.34));
+    if (fallW > 0.01)
+        rough = mix(rough, clamp(rough, 0.055, 0.18), fallW);
     if (uSplash > 0.01 && flatFactor > 0.5)
         rough = CxWeatherRippleRough(rough, splashFade, 0.85, uSplash);
 
@@ -751,6 +975,12 @@ void main()
     float sssDot = clamp(dot(V, normalize(-uAreaDir + N * 0.45)), 0.0, 1.0);
     float sssView = sssDot * sssDot * sssDot;
     float sssCrest = smoothstep(0.05, 0.26, vDispZ) * smoothstep(0.15, 1.2, waterDepth) * flatFactor;
+    if (fallW > 0.01)
+    {
+        // Luminous backlit emerald-teal glow through thin aerated falling sheets.
+        float fallGlow = mix(0.24, 0.58, wfRibbon) * fallW * (0.45 + 0.55 * smoothstep(0.06, 0.34, tFall));
+        sssCrest = max(sssCrest, fallGlow);
+    }
     vec3 sssTint = vec3(0.022, 0.21, 0.19) + shallowBody * vec3(0.18, 0.78, 0.74);
     vec3 sssLight = uAreaDiffuse * (sunBodyVis * (0.30 + 1.25 * sssView))
                   + pointDiffuse * 0.55
@@ -833,9 +1063,13 @@ void main()
     if (foamGain > 0.005)
     {
         // Domain-warped lookup of advected wall-impact/wake foam (uFlSim.b) erases all 256x256 grid squares.
+        // Gate 2D XY sim foam off vertical waterfall sheets (re-enabling near the plunge base tFall > 0.72)
+        // so plunge-pool foam never smears vertically up the falling curtain.
         float advEdge;
         float advRaw = CxFluidRead(uFlSim, vWorld.xy + foamWarp, advEdge).b;
         if (isnan(advRaw) || isinf(advRaw)) advRaw = 0.0;
+        if (fallW > 0.01)
+            advRaw *= max(flatFactor, smoothstep(0.72, 0.94, tFall));
 
         // Open harbors/seas carry natural coastal collision foam around columns, pilings, and walls even in calm wind,
         // growing stronger with wind gusts, while narrow creeks and small ponds (openness ~ 0) stay clean and clear.
@@ -875,11 +1109,69 @@ void main()
                 seaFoam = clamp(pf, 0.0, 1.0) * openSurf;
         }
 
-        // Fast early-out skips 6-tap multi-octave lace & foam shading on calm deep open water (~65% of pixels).
-        if (advRaw > 0.03 || contactMask > 0.03 || riverFoamMask > 0.03 || seaFoam > 0.08 || flatFactor < 0.99)
+        // Plunge-pool impact foam collar & lively outward-drifting lacy whitewater apron on the lower
+        // horizontal pool right where a waterfall hits, erasing the straight curtain-to-pool seam.
+        float poolPlungeMask = 0.0;
+        float poolPlungeCollar = 0.0;
+        float poolPlungeLace = 0.0;
+        if (flatFactor > 0.25 && uFlFallCtrl.x > 0)
         {
-            float lace = CxFlFoamLace(vBaseXY + foamWarp * 0.35, drift, simT);
+            int fallCount = min(uFlFallCtrl.x, CX_FLUID_MAX_WATERFALLS);
+            for (int f = 0; f < fallCount; f++)
+            {
+                vec4 meta = uFlFallMeta[f];
+                if (abs(vWorld.z - meta.y) > 0.65) continue;
+                vec4 seg = uFlFallSeg[f];
+                float segT;
+                vec2 cp = CxFlClosestOnSeg(vWorld.xy, seg.xy, seg.zw, segT);
+                vec2 off = vWorld.xy - cp;
+                float d2 = dot(off, off);
+                if (d2 > 3.2 * 3.2) continue;
+
+                vec2 outDir = dot(meta.zw, meta.zw) > 1e-4 ? normalize(meta.zw) : vec2(0.0, 1.0);
+                float fwd = dot(off, outDir);
+                if (fwd < -0.95) continue;
+                float dist = sqrt(max(d2, 1e-6));
+
+                float surgeWarp;
+                float plLace = CxFlPlungeFoamLace(vWorld.xy - seg.xy, outDir, simT, surgeWarp);
+                // Tight churning boil collar right across the curtain-to-pool seam (actively pulsing with surgeWarp).
+                float collar = 1.0 - smoothstep(0.05, 0.82, dist + surgeWarp * 0.48);
+                // Lacy downstream foam filaments fanning outward ~2.2 m into the pool (never a solid blanket).
+                // Gently taper near dry side/back walls (obsEdge) so foam wraps naturally around boulders & rocks
+                // instead of painting a hard white triangle at the mesh border of Water23.
+                float sideDist = length(off - outDir * fwd);
+                float apron = smoothstep(-0.35, 0.20, fwd)
+                            * (1.0 - smoothstep(0.25, 2.15, fwd + sideDist * 0.55 + surgeWarp * 0.72));
+                float wallSoft = 1.0 - smoothstep(0.62, 0.96, obsEdge) * 0.55;
+                float dropBoost = clamp(sqrt(max(meta.x - meta.y, 0.45)) * 0.60, 0.60, 1.10);
+                float fMask = clamp(max(collar * 0.86, apron * 0.62) * dropBoost * flatFactor * wallSoft, 0.0, 0.95);
+                if (fMask > poolPlungeMask)
+                {
+                    poolPlungeMask = fMask;
+                    poolPlungeCollar = clamp(collar * dropBoost * flatFactor * wallSoft, 0.0, 0.92);
+                    poolPlungeLace = plLace;
+                }
+            }
+        }
+
+        // Fast early-out skips 6-tap multi-octave lace & foam shading on calm deep open water (~65% of pixels).
+        if (advRaw > 0.03 || contactMask > 0.03 || riverFoamMask > 0.03 || seaFoam > 0.08 || fallW > 0.01 || poolPlungeMask > 0.02)
+        {
+            float flatLace = flatFactor > 0.01 ? CxFlFoamLace(vBaseXY + foamWarp * 0.35, drift, simT) : 0.0;
+            float fallLace = fallW > 0.01 ? CxFlWaterfallFoamLace(fallUV, simT, fallSpd) : 0.0;
+            float lace = mix(flatLace, fallLace, fallW);
+            if (poolPlungeMask > 0.02 && fallW < 0.5)
+                lace = mix(lace, poolPlungeLace, clamp(poolPlungeMask * 1.15, 0.0, 1.0));
             float advFoam = clamp(advRaw, 0.0, 1.0) * (0.58 + 0.58 * lace) * 1.15;
+            // Soft frothy boiling foam: airy bubbly core right at the seam, breaking into drifting wisps outward.
+            float poolPlungeFoam = 0.0;
+            if (poolPlungeMask > 0.02)
+            {
+                float coreFroth = poolPlungeCollar * smoothstep(0.14, 0.72, poolPlungeLace * 0.86 + 0.16);
+                float laceWeb = poolPlungeMask * smoothstep(0.28, 0.82, poolPlungeLace);
+                poolPlungeFoam = max(coreFroth * 0.88, laceWeb * 0.68);
+            }
 
             float surge = clamp(0.68 + vDispZ * 3.8 + 0.28 * sin(simT * 2.2 - vertDepth * 10.0), 0.25, 1.45);
             float contactFoam = contactMask * surge * smoothstep(0.20, 0.76, lace) * 0.95;
@@ -918,10 +1210,29 @@ void main()
                            * seaWindGate * distFoam * 0.52;
             float crestFoam = max(crestCrown, foamVeil);
 
-            // Source 4: Vertical waterfall cascade foam (boosted by MTR flow speed & foam multiplier).
-            float fallFoam = (1.0 - flatFactor) * (0.34 + 0.46 * lace) * clamp(flowFoamMult, 0.2, 2.0);
+            // Source 4: Unified waterfall start/middle/end foam profile (both standalone & mixed water tiles).
+            float fallFoam = 0.0;
+            if (fallW > 0.01)
+            {
+                // Start (top lip): glossy accelerating emerald roll-over with delicate translucent streaks (no white band).
+                float lipFroth = smoothstep(0.04, 0.24, tFall) * (1.0 - smoothstep(0.20, 0.45, tFall))
+                               * mix(0.06, 0.36, wfRibbon) * fallLace;
+                // Middle (falling curtain): continuous aerated water veil + lively falling whitewater ribbons
+                // across the full width so edges next to cliff walls never look empty or missing water.
+                float curtainRamp = smoothstep(0.05, 0.26, tFall);
+                float midFroth = fallW * curtainRamp * mix(0.24, 0.84, wfRibbon) * (0.48 + 0.72 * fallLace);
+                // End (plunge base): organic scalloped whitewater tongues joining the lower pool's plunge collar.
+                float tPlunge = tFall + (fallLace - 0.5) * 0.18;
+                float plungeFroth = fallW * smoothstep(0.68, 0.96, tPlunge) * (0.48 + 0.44 * fallLace);
+                // Broken frothy rock-bounce foam where the falling sheet strikes protruding boulders or
+                // jutting cliff shelves (modulated by fallLace so it breaks organically instead of a hard white border).
+                float rockHit = 1.0 - smoothstep(0.0, 0.46, rawDepth + (0.5 - fallLace) * 0.24);
+                float rockBounceFroth = fallW * rockHit * smoothstep(0.12, 0.30, tFall) * smoothstep(0.18, 0.76, fallLace) * 0.85;
+                fallFoam = max(max(lipFroth, midFroth), max(plungeFroth, rockBounceFroth)) * clamp(flowFoamMult, 0.2, 2.0);
+            }
 
-            float rawFoam = clamp((max(max(advFoam, contactFoam), max(crestFoam, riverFoam)) + fallFoam) * foamGain, 0.0, 1.35);
+            float baseFoam = max(max(advFoam, contactFoam), max(max(crestFoam, riverFoam), poolPlungeFoam));
+            float rawFoam = clamp((baseFoam + fallFoam) * foamGain, 0.0, 1.35);
             foamAlpha = clamp(smoothstep(0.16, 0.84, rawFoam * (0.44 + 0.88 * lace)) * min(rawFoam, 1.0), 0.0, 0.86);
 
             // Crisp cellular foam lit by sun + ambient + warm firelight (golden-cream near braziers, clean bright white in snow/daylight).
@@ -929,7 +1240,11 @@ void main()
             float frothShade = mix(0.88, 1.14, lace);
             vec3 foamAlbedo = mix(vec3(0.88, 0.93, 0.96), waterBase.rgb * 0.18 + vec3(0.78), 0.14) * frothShade;
             vec3 foamSkyFill = envFallback * 0.20;
-            foamLit = foamAlbedo * (uAreaDiffuse * (sunFoam * sunVis) + pointDiffuse * 1.12 + uAreaAmbient * 1.22 + foamSkyFill);
+            vec3 foamLight = uAreaDiffuse * (sunFoam * sunVis) + pointDiffuse * 1.05 + uAreaAmbient * 1.22 + foamSkyFill;
+            // Gentle HDR rolloff on waterfall plunge foam keeps frothy whitewater crisp under bright local lights.
+            float wfFoamSoft = clamp(max(fallW, poolPlungeMask), 0.0, 1.0);
+            vec3 foamLightSoft = foamLight / (vec3(1.0) + foamLight * 0.30);
+            foamLit = foamAlbedo * mix(foamLight, foamLightSoft, wfFoamSoft);
         }
     }
 
@@ -1046,15 +1361,33 @@ void main()
     // and sparkling sun/firelight specular glints.
     float roughMask = clamp(1.0 - rough * 1.45, 0.32, 1.0);
     float distSkyCap = mix(0.46, 0.34, smoothstep(10.0, 55.0, viewDist));
-    float envFresnel = clamp(fresnel * roughMask * 0.68, 0.02, distSkyCap);
-    float ssrFresnel = clamp(fresnel * roughMask * 0.92, 0.04, 0.62);
+    float envFresnel = clamp(fresnel * roughMask * 0.68, 0.02, distSkyCap) * mix(1.0, 0.52, fallW);
+    float ssrFresnel = clamp(fresnel * roughMask * 0.92, 0.04, 0.62) * mix(1.0, 0.65, fallW);
     float effFresnel = mix(envFresnel, ssrFresnel, ssrWeight) * (1.0 - foamAlpha * 0.85);
     float specFresnel = clamp(0.04 + 0.58 * (om2 * om2), 0.04, 0.62) * (1.0 - foamAlpha * 0.85);
     vec3 waterLit = CxLitFloor(mix(colorLiquid, colorReflection, effFresnel) + directSpec * specFresnel);
     vec3 lit = mix(waterLit, foamLit, foamAlpha);
 
-    // Smooth 3 cm shoreline edge feathering so water meets stone edges cleanly with zero stair-stepping.
-    if (flatFactor > 0.5 && rawDepth < 0.035)
+    // Smooth edge feathering: 3 cm shoreline feathering on flat water; soft depth + authored alpha
+    // feathering on waterfall curtains so side rock intersections and plunge seams melt cleanly.
+    float outAlpha = d.rot.w;
+    if (isWaterfall)
+    {
+        float texAlpha = uFlFlow.w > 0.5 ? texture(uFlFlowMap, vUV).a : 1.0;
+        float fadeDepth = mix(0.26, 0.05, flatFactor);
+        float depthSoft = smoothstep(0.0, fadeDepth, rawDepth);
+        // Keep crest/plunge slightly solid when foam is thick, while still softening hard rock cuts.
+        float bodyOpacity = mix(0.76, 0.96, clamp(foamAlpha * 1.15, 0.0, 1.0));
+        outAlpha = clamp(texAlpha * depthSoft * bodyOpacity * d.rot.w, 0.0, 1.0);
+    }
+    else if (fallW > 0.12 && rawDepth < 0.14)
+    {
+        // Soften the exact rock/ground intersection crease so the falling sheet dissolves into
+        // the rebounding 3D spray & bounce foam instead of showing a razor-sharp geometric cut.
+        float feather = smoothstep(0.0, 0.12, rawDepth);
+        lit = mix(texture(uFbColor, screenUv).rgb, lit, mix(feather, 1.0, foamAlpha * 0.45));
+    }
+    else if (flatFactor > 0.5 && rawDepth < 0.035)
     {
         float feather = smoothstep(0.0, 0.030, rawDepth);
         lit = mix(texture(uFbColor, screenUv).rgb, lit, feather);
@@ -1088,7 +1421,7 @@ void main()
     float kh = CxKeyhole(d.rot.z, vWorld, vDepth);
     if (kh < 0.0) discard;
 
-    frag = vec4(CxDisplayContent(CxFogReveal(lit * kh, vWorld, vDepth, d.ext2.w)), d.rot.w);
+    frag = vec4(CxDisplayContent(CxFogReveal(lit * kh, vWorld, vDepth, d.ext2.w)), outAlpha);
     // Mark animated 3D FFT water reactive for FSR 3.1 / TAA so moving crests & reflections never ghost.
-    fragReact = clamp(mix(0.80, 0.90, max(foamAlpha, effFresnel)) * kh * (1.0 - CxFogRevealFactor(vWorld, vDepth, d.ext2.w)), 0.0, 0.90);
+    fragReact = clamp(mix(0.80, 0.90, max(foamAlpha, effFresnel)) * kh * outAlpha * (1.0 - CxFogRevealFactor(vWorld, vDepth, d.ext2.w)), 0.0, 0.90);
 }

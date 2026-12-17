@@ -9,15 +9,21 @@ use core::mem::size_of;
 
 use cx_core::alloy::sims::fluid_water::{
     FluidBlockRaw, FluidFlowParamsRaw, FluidFrameSummary, FluidWaterCore, MAX_MOVERS,
-    MAX_SUBSTEPS_CAP, MAX_UBO_BLOCK_BYTES, OBS_WALL_SLICE_RES, QualitySpec, SubdivWaterVert,
-    WaterSliceBand, WaterWallSegment, WetObjectStepOut, camera_submerge_frac_milli,
-    camera_underwater_active, count_subdiv_water_verts, extract_waterline_local_segments,
+    MAX_SUBSTEPS_CAP, MAX_UBO_BLOCK_BYTES, MAX_WATERFALLS, OBS_WALL_SLICE_RES, QualitySpec,
+    SubdivWaterVert, WaterSliceBand, WaterWallSegment, WetObjectStepOut,
+    camera_submerge_frac_milli, camera_underwater_active, count_subdiv_water_verts,
+    count_subdiv_waterfall_verts, extract_waterline_local_segments,
     extract_waterline_world_segments, fluid_flow_solver_iters, fluid_openness_diff_sweeps,
     pack_fluid_flow_params, pack_wet_ext2_y_f32, quality_spec, rasterize_waterline_segments,
     rasterize_waterline_slice_mesh, step_camera_lens_wet, step_wet_object_f32,
     subdiv_next_edge_mm, subdiv_stride_valid, subdivide_water_triangles,
-    transform_waterline_local_segments, ubo_slice_offset, ubo_slice_stride,
-    underwater_audio_muffle_milli, wall_slice_mask_ready, wall_slice_stride_valid,
+    subdivide_waterfall_triangles, transform_waterline_local_segments, ubo_slice_offset,
+    ubo_slice_stride, underwater_audio_muffle_milli, wall_slice_mask_ready,
+    wall_slice_stride_valid,
+};
+use cx_core::alloy::sims::waterfall::{
+    WaterBoxInput, WaterfallCandInput, WaterfallCandMatch, WaterfallLineRaw,
+    classify_waterfall_name, detect_waterfalls, sample_waterfall_spray, waterfall_drop_speed,
 };
 
 #[inline]
@@ -695,6 +701,195 @@ pub unsafe extern "C" fn cxrs_fluid_water_rasterize_segments(
     rasterize_waterline_segments(seg_slice, obs_ox, obs_oy, obs_span, grid_res, mask_slice)
 }
 
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_fluid_water_set_waterfalls(
+    ptr: *mut FluidWaterCore,
+    segs: *const [f32; 4],
+    metas: *const [f32; 4],
+    count: u32,
+) {
+    if ptr.is_null() || !ptr.is_aligned() {
+        return;
+    }
+    let core = unsafe { &mut *ptr };
+    if count == 0 {
+        core.clear_waterfalls();
+        return;
+    }
+    let n = (count as usize).min(MAX_WATERFALLS);
+    let Some(seg_slice) = (unsafe { slice_from_raw(segs, n) }) else {
+        return;
+    };
+    let Some(meta_slice) = (unsafe { slice_from_raw(metas, n) }) else {
+        return;
+    };
+    core.set_waterfalls(seg_slice, meta_slice);
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_fluid_water_subdiv_waterfall_count(
+    verts: *const f32,
+    vert_stride_floats: u32,
+    vert_count: u32,
+    indices: *const u16,
+    index_count: u32,
+    world_scale: f32,
+    max_edge_m: f32,
+) -> u32 {
+    if !subdiv_stride_valid(vert_stride_floats) || vert_count == 0 || index_count < 3 {
+        return 0;
+    }
+    let Some(total_floats) = (vert_count as usize).checked_mul(vert_stride_floats as usize) else {
+        return 0;
+    };
+    let Some(verts_slice) = (unsafe { slice_from_raw(verts, total_floats) }) else {
+        return 0;
+    };
+    let Some(idx_slice) = (unsafe { slice_from_raw(indices, index_count as usize) }) else {
+        return 0;
+    };
+    count_subdiv_waterfall_verts(
+        verts_slice,
+        vert_stride_floats as usize,
+        vert_count as usize,
+        idx_slice,
+        world_scale,
+        max_edge_m,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_fluid_water_subdivide_waterfall(
+    verts: *const f32,
+    vert_stride_floats: u32,
+    vert_count: u32,
+    indices: *const u16,
+    index_count: u32,
+    world_scale: f32,
+    max_edge_m: f32,
+    draw_slot: f32,
+    out_verts: *mut SubdivWaterVert,
+    out_cap_verts: u32,
+) -> u32 {
+    if !subdiv_stride_valid(vert_stride_floats)
+        || vert_count == 0
+        || index_count < 3
+        || out_cap_verts < 3
+    {
+        return 0;
+    }
+    let Some(total_floats) = (vert_count as usize).checked_mul(vert_stride_floats as usize) else {
+        return 0;
+    };
+    let Some(verts_slice) = (unsafe { slice_from_raw(verts, total_floats) }) else {
+        return 0;
+    };
+    let Some(idx_slice) = (unsafe { slice_from_raw(indices, index_count as usize) }) else {
+        return 0;
+    };
+    let Some(out_slice) = (unsafe { slice_from_raw_mut(out_verts, out_cap_verts as usize) })
+    else {
+        return 0;
+    };
+    let written = subdivide_waterfall_triangles(
+        verts_slice,
+        vert_stride_floats as usize,
+        vert_count as usize,
+        idx_slice,
+        world_scale,
+        max_edge_m,
+        draw_slot,
+        out_slice,
+    );
+    written.min(u32::MAX as usize) as u32
+}
+
+#[allow(clippy::too_many_arguments)]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_fluid_water_detect_waterfalls(
+    boxes: *const WaterBoxInput,
+    box_count: u32,
+    cands: *const WaterfallCandInput,
+    cand_count: u32,
+    out_matches: *mut WaterfallCandMatch,
+    match_cap: u32,
+    out_lines: *mut WaterfallLineRaw,
+    line_cap: u32,
+    out_match_count: *mut u32,
+    out_line_count: *mut u32,
+) -> u8 {
+    if out_match_count.is_null()
+        || !out_match_count.is_aligned()
+        || out_line_count.is_null()
+        || !out_line_count.is_aligned()
+    {
+        return 0;
+    }
+    unsafe {
+        *out_match_count = 0;
+        *out_line_count = 0;
+    }
+    let Some(box_slice) = (unsafe { slice_from_raw(boxes, box_count as usize) }) else {
+        return 0;
+    };
+    let Some(cand_slice) = (unsafe { slice_from_raw(cands, cand_count as usize) }) else {
+        return 0;
+    };
+    let Some(match_slice) = (unsafe { slice_from_raw_mut(out_matches, match_cap as usize) }) else {
+        return 0;
+    };
+    let Some(line_slice) = (unsafe { slice_from_raw_mut(out_lines, line_cap as usize) }) else {
+        return 0;
+    };
+    let (mc, lc) = detect_waterfalls(box_slice, cand_slice, match_slice, line_slice);
+    unsafe {
+        *out_match_count = mc.min(u32::MAX as usize) as u32;
+        *out_line_count = lc.min(u32::MAX as usize) as u32;
+    }
+    1
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_fluid_water_waterfall_name_class(
+    name: *const u8,
+    name_len: u32,
+) -> i32 {
+    if name_len == 0 {
+        return 0;
+    }
+    let Some(bytes) = (unsafe { slice_from_raw(name, name_len as usize) }) else {
+        return 0;
+    };
+    classify_waterfall_name(bytes)
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn cxrs_fluid_water_waterfall_drop_speed(top_z: f32, bot_z: f32) -> f32 {
+    waterfall_drop_speed(top_z, bot_z)
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_fluid_water_sample_waterfall_spray(
+    x: f32,
+    y: f32,
+    z: f32,
+    lines: *const WaterfallLineRaw,
+    line_count: u32,
+    wind_x: f32,
+    wind_y: f32,
+    wind_speed: f32,
+) -> f32 {
+    if line_count == 0 {
+        return 0.0;
+    }
+    let n = (line_count as usize).min(MAX_WATERFALLS);
+    let Some(line_slice) = (unsafe { slice_from_raw(lines, n) }) else {
+        return 0.0;
+    };
+    sample_waterfall_spray(x, y, z, line_slice, wind_x, wind_y, wind_speed)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -729,10 +924,10 @@ mod tests {
         assert_eq!(spec.snap_cells, 8);
         assert_eq!(spec.max_edge_mm, 380);
 
-        assert_eq!(FLUID_BLOCK_BYTES, 656);
+        assert_eq!(FLUID_BLOCK_BYTES, 928);
         assert_eq!(size_of::<SubdivWaterVert>(), SUBDIV_VERT_BYTES);
-        assert_eq!(cxrs_fluid_water_ubo_stride(FLUID_BLOCK_BYTES), 768);
-        assert_eq!(cxrs_fluid_water_ubo_offset(2, FLUID_BLOCK_BYTES), 1536);
+        assert_eq!(cxrs_fluid_water_ubo_stride(FLUID_BLOCK_BYTES), 1024);
+        assert_eq!(cxrs_fluid_water_ubo_offset(2, FLUID_BLOCK_BYTES), 2048);
         assert_eq!(cxrs_fluid_water_ubo_offset(99, FLUID_BLOCK_BYTES), 0);
 
         let core = cxrs_fluid_water_new();
@@ -1364,6 +1559,58 @@ mod tests {
                 wall_stamped
             );
             assert_eq!(seg_mask, slice_mask);
+
+            // Waterfall FFI lifecycle, detection, subdivision, and spray sampling (Miri-safe).
+            let wf_core = cxrs_fluid_water_new();
+            assert!(!wf_core.is_null());
+            let wf_boxes = [
+                WaterBoxInput { min_x: 0.0, max_x: 10.0, min_y: 5.0, max_y: 15.0, water_z: 4.0, tex_id: 11 },
+                WaterBoxInput { min_x: 0.0, max_x: 10.0, min_y: -10.0, max_y: 4.2, water_z: 0.0, tex_id: 22 },
+            ];
+            let wf_cands = [WaterfallCandInput {
+                slot: 77,
+                flags: (1 << 3) | (1 << 4),
+                min_x: 2.0, max_x: 8.0, min_y: 4.3, max_y: 4.9, min_z: 0.0, max_z: 4.0,
+                avg_nx: 0.0, avg_ny: -1.0, avg_nz: 0.0, non_horiz_frac: 0.95,
+                span_p0_x: 2.0, span_p0_y: 4.6, span_p1_x: 8.0, span_p1_y: 4.6,
+            }];
+            let mut wf_matches = [WaterfallCandMatch::default(); 4];
+            let mut wf_lines = [WaterfallLineRaw::default(); MAX_WATERFALLS];
+            let mut mc = 0u32;
+            let mut lc = 0u32;
+            assert_eq!(
+                cxrs_fluid_water_detect_waterfalls(
+                    wf_boxes.as_ptr(), 2, wf_cands.as_ptr(), 1,
+                    wf_matches.as_mut_ptr(), 4, wf_lines.as_mut_ptr(), MAX_WATERFALLS as u32,
+                    &raw mut mc, &raw mut lc,
+                ),
+                1
+            );
+            assert_eq!(mc, 1);
+            assert_eq!(lc, 1);
+            assert_eq!(wf_matches[0].slot, 77);
+
+            let segs_in = [wf_lines[0].seg];
+            let metas_in = [wf_lines[0].meta];
+            cxrs_fluid_water_set_waterfalls(wf_core, segs_in.as_ptr(), metas_in.as_ptr(), 1);
+            let mut fb = FluidBlockRaw::default();
+            assert_eq!(
+                cxrs_fluid_water_pack_block(wf_core, 0, 0, 1, 1.0, 1.0, 1.0, 1.0, &raw mut fb),
+                1
+            );
+            assert_eq!(fb.fall_ctrl[0], 1);
+            assert_eq!(fb.fall_seg[0], wf_lines[0].seg);
+            assert_eq!(fb.fall_meta[0], wf_lines[0].meta);
+
+            let name = b"ttr01_wfall01";
+            assert_eq!(cxrs_fluid_water_waterfall_name_class(name.as_ptr(), name.len() as u32), 1);
+            assert!(cxrs_fluid_water_waterfall_drop_speed(4.0, 0.0) > 1.5);
+            assert!(
+                cxrs_fluid_water_sample_waterfall_spray(
+                    5.0, 3.6, 0.5, wf_lines.as_ptr(), 1, 0.0, 0.0, 0.0
+                ) > 0.5
+            );
+            cxrs_fluid_water_free(wf_core);
         }
     }
 }

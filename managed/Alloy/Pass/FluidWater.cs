@@ -14,6 +14,13 @@ internal struct FluidVec4x16
     private Vector4 _e0;
 }
 
+/// <summary>Fixed 8-element <see cref="Vector4"/> array for waterfall plunge-line std140 UBO packing.</summary>
+[InlineArray(FluidWater.MaxWaterfalls)]
+internal struct FluidVec4x8
+{
+    private Vector4 _e0;
+}
+
 /// <summary>The <c>CxFluid</c> std140 uniform block (<c>cx_fluidblk.glsl</c>, <see cref="UboSlots.Fluid"/>),
 /// staged per fluid substep and read by the FFT ocean cascade, ripple solver, splash particles, and water shader.</summary>
 [StructLayout(LayoutKind.Sequential)]
@@ -30,20 +37,27 @@ internal struct FluidBlock
     public Vector4 River;         // xy = focus river world velocity (m/s), z = turbulence, w = foamMult
     public FluidVec4x16 MoverPos; // xyz = world pos, w = radius (m)
     public FluidVec4x16 MoverVel; // xyz = velocity (m/s), w = strength
+    public Int4 FallCtrl;         // x = waterfallCount (0..8), yzw = reserved
+    public FluidVec4x8 FallSeg;   // xy = plunge p0 (m), zw = plunge p1 (m)
+    public FluidVec4x8 FallMeta;  // x = topZ (m), y = botZ (m), z = outDir.x, w = outDir.y
 
     /// <summary>Pin the C# staging layout to <c>cx_fluidblk.glsl</c>'s <c>CxFluid</c> declaration and Rust <see cref="CxFluidBlockRaw"/>.</summary>
     internal static void Pin(Checker check)
     {
         var b = default(FluidBlock);
         int size = Unsafe.SizeOf<FluidBlock>();
-        check.Expect(size == 656, $"FluidBlock is 656 B (got {size} B)");
+        check.Expect(size == 928, $"FluidBlock is 928 B (got {size} B)");
         check.Expect(size == Unsafe.SizeOf<CxFluidBlockRaw>(),
             $"FluidBlock ({size} B) matches Rust CxFluidBlockRaw ({Unsafe.SizeOf<CxFluidBlockRaw>()} B)");
         int oceanOff = Std140.At(ref b, ref b.Ocean);
         int obsOff = Std140.At(ref b, ref b.ObsBounds);
         int riverOff = Std140.At(ref b, ref b.River);
-        check.Expect(oceanOff == 96 && obsOff == 112 && riverOff == 128,
-            $"uFlOcean=96, uFlObsBounds=112, uFlRiver=128 (got {oceanOff}, {obsOff}, {riverOff})");
+        int fallCtrlOff = Std140.At(ref b, ref b.FallCtrl);
+        int fallSegOff = Std140.At(ref b, ref b.FallSeg);
+        int fallMetaOff = Std140.At(ref b, ref b.FallMeta);
+        check.Expect(oceanOff == 96 && obsOff == 112 && riverOff == 128
+                  && fallCtrlOff == 656 && fallSegOff == 672 && fallMetaOff == 800,
+            $"uFlOcean=96, uFlObsBounds=112, uFlRiver=128, uFlFallCtrl=656, uFlFallSeg=672, uFlFallMeta=800 (got {oceanOff}, {obsOff}, {riverOff}, {fallCtrlOff}, {fallSegOff}, {fallMetaOff})");
         Std140.Pin(check, ShaderSource.Get("cx_fluidblk.glsl"), "CxFluid", UboSlots.Fluid, size,
         [
             ("uFlOrigin", Std140.At(ref b, ref b.Origin)),
@@ -57,6 +71,9 @@ internal struct FluidBlock
             ("uFlRiver", riverOff),
             ("uFlMoverPos", Std140.At(ref b, ref b.MoverPos)),
             ("uFlMoverVel", Std140.At(ref b, ref b.MoverVel)),
+            ("uFlFallCtrl", fallCtrlOff),
+            ("uFlFallSeg", fallSegOff),
+            ("uFlFallMeta", fallMetaOff),
         ]);
     }
 }
@@ -68,6 +85,7 @@ internal struct FluidWaterBox
     public float MinX, MaxX, MinY, MaxY, WaterZ;
     public float FlowVx, FlowVy, FlowTurb, FlowFoam;
     public int FlowMode;
+    public int TexId;
 }
 
 /// <summary>Live per-object water submersion wetness and drying state tracked by <see cref="FluidWater"/>.</summary>
@@ -124,6 +142,15 @@ internal sealed class FluidWaterState
     public float ObsOriginX, ObsOriginY, ObsSpanM;
     public Vector4 FocusRiver;
 
+    public readonly CxFluidWaterfallLine[] WaterfallLines = new CxFluidWaterfallLine[FluidWater.MaxWaterfalls];
+    public readonly Vector4[] WaterfallSegs = new Vector4[FluidWater.MaxWaterfalls];
+    public readonly Vector4[] WaterfallMetas = new Vector4[FluidWater.MaxWaterfalls];
+    public int WaterfallCount;
+    public ulong[] CapturedWaterfallMask = [];
+    public int CapturedWaterfallCount;
+    public int WaterfallClock;
+    public float LastWindX, LastWindY, LastWindSpeed;
+
     public nint EnsureCore()
     {
         if (Core == 0) Core = RustHost.FluidWaterNew();
@@ -136,6 +163,23 @@ internal sealed class FluidWaterState
 internal static partial class FluidWater
 {
     internal const int MaxMovers = 16;
+    internal const int MaxWaterfalls = 8;
+    internal const int FlowModeWaterfall = 4;
+    internal const uint WfCandExplicitWaterfall = 1u << 0;
+    internal const uint WfCandExplicitOptOut = 1u << 1;
+    internal const uint WfCandHasWaterClass = 1u << 2;
+    internal const uint WfCandAnimUv = 1u << 3;
+    internal const uint WfCandSoftAlpha = 1u << 4;
+    internal const uint WfCandNameHint = 1u << 5;
+    internal const uint WfCandRejectEmissive = 1u << 6;
+    internal const uint WfCandIsTile = 1u << 7;
+    internal const uint WfCandMixedWaterMesh = 1u << 8;
+    internal const uint WfMatchHasUpper = 1u << 0;
+    internal const uint WfMatchHasLower = 1u << 1;
+    internal const uint WfMatchSoftAlpha = 1u << 2;
+    internal const uint WfMatchIsLip = 1u << 3;
+    internal const uint WfMatchCapturedNonWater = 1u << 4;
+    internal const uint WfMatchMixedWaterMesh = 1u << 5;
     internal const int FftSize = 256;
     internal const int FftTiles = 4;
     internal const int FlowFieldSize = 128;
@@ -257,6 +301,130 @@ internal static partial class FluidWater
         s.ObsOriginY = 0f;
         s.ObsSpanM = ObsWorldSpanM;
         s.FocusRiver = Vector4.Zero;
+        ClearWaterfallsInternal(s);
+    }
+
+    /// <summary>Number of active waterfall plunge lines packed into <c>CxFluid</c>.</summary>
+    internal static int WaterfallCount => _s.WaterfallCount;
+
+    /// <summary>True when at least one non-water slot was captured into the fluid waterfall pass.</summary>
+    internal static bool HasCapturedWaterfalls => _s.CapturedWaterfallCount > 0;
+
+    /// <summary>Monotonic clock bumped whenever captured non-water waterfall slots change so static batch caches rebuild.</summary>
+    internal static int WaterfallClock => _s.WaterfallClock;
+
+    /// <summary>True when <paramref name="slot"/> is a non-water slot currently routed into the fluid waterfall pass.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static bool IsCapturedWaterfallSlot(int slot)
+    {
+        FluidWaterState s = _s;
+        if (s.CapturedWaterfallCount == 0 || slot < 0) return false;
+        int w = slot >> 6;
+        ulong[] mask = s.CapturedWaterfallMask;
+        return (uint)w < (uint)mask.Length && (mask[w] & (1UL << (slot & 63))) != 0;
+    }
+
+    private static void ClearWaterfallsInternal(FluidWaterState s)
+    {
+        if (s.CapturedWaterfallCount > 0)
+        {
+            Array.Clear(s.CapturedWaterfallMask);
+            s.CapturedWaterfallCount = 0;
+            s.WaterfallClock++;
+        }
+        if (s.WaterfallCount > 0)
+        {
+            Array.Clear(s.WaterfallLines);
+            Array.Clear(s.WaterfallSegs);
+            Array.Clear(s.WaterfallMetas);
+            s.WaterfallCount = 0;
+            if (s.Core != 0) RustHost.FluidWaterSetWaterfalls(s.Core, default, default);
+        }
+    }
+
+    /// <summary>Clear active waterfall lines and release any captured non-water slots (e.g. when <c>water.fluid</c> turns off).</summary>
+    internal static void ClearWaterfalls() => ClearWaterfallsInternal(_s);
+
+    /// <summary>Publish detected waterfall plunge lines to Rust and update the captured non-water slot bitset.
+    /// Returns true if the plunge lines changed (so the baked 2D Laplace channel flow re-solves).</summary>
+    internal static bool SetWaterfalls(ReadOnlySpan<CxFluidWaterfallLine> lines, ReadOnlySpan<int> capturedNonWaterSlots)
+    {
+        FluidWaterState s = _s;
+        int n = Math.Min(lines.Length, MaxWaterfalls);
+        bool linesChanged = n != s.WaterfallCount;
+        if (!linesChanged)
+        {
+            for (int i = 0; i < n; i++)
+            {
+                if (Vector4.DistanceSquared(s.WaterfallLines[i].Seg, lines[i].Seg) > 1e-4f
+                    || Vector4.DistanceSquared(s.WaterfallLines[i].Meta, lines[i].Meta) > 1e-4f)
+                {
+                    linesChanged = true;
+                    break;
+                }
+            }
+        }
+        if (linesChanged)
+        {
+            for (int i = 0; i < n; i++)
+            {
+                s.WaterfallLines[i] = lines[i];
+                s.WaterfallSegs[i] = lines[i].Seg;
+                s.WaterfallMetas[i] = lines[i].Meta;
+            }
+            for (int i = n; i < MaxWaterfalls; i++)
+            {
+                s.WaterfallLines[i] = default;
+                s.WaterfallSegs[i] = Vector4.Zero;
+                s.WaterfallMetas[i] = Vector4.Zero;
+            }
+            s.WaterfallCount = n;
+            nint core = s.EnsureCore();
+            if (core != 0)
+                RustHost.FluidWaterSetWaterfalls(core, s.WaterfallSegs.AsSpan(0, n), s.WaterfallMetas.AsSpan(0, n));
+        }
+
+        int maxSlot = -1;
+        for (int i = 0; i < capturedNonWaterSlots.Length; i++)
+            if (capturedNonWaterSlots[i] > maxSlot) maxSlot = capturedNonWaterSlots[i];
+        int needWords = maxSlot >= 0 ? (maxSlot >> 6) + 1 : 0;
+        if (s.CapturedWaterfallMask.Length < needWords)
+            Array.Resize(ref s.CapturedWaterfallMask, Math.Max(64, Math.Max(needWords, s.CapturedWaterfallMask.Length * 2)));
+
+        bool maskChanged = capturedNonWaterSlots.Length != s.CapturedWaterfallCount;
+        if (!maskChanged)
+        {
+            for (int i = 0; i < capturedNonWaterSlots.Length; i++)
+            {
+                int sl = capturedNonWaterSlots[i];
+                if (sl < 0 || (s.CapturedWaterfallMask[sl >> 6] & (1UL << (sl & 63))) == 0)
+                {
+                    maskChanged = true;
+                    break;
+                }
+            }
+        }
+        if (maskChanged)
+        {
+            if (s.CapturedWaterfallMask.Length > 0)
+                Array.Clear(s.CapturedWaterfallMask);
+            int added = 0;
+            for (int i = 0; i < capturedNonWaterSlots.Length; i++)
+            {
+                int sl = capturedNonWaterSlots[i];
+                if (sl < 0) continue;
+                int w = sl >> 6;
+                ulong bit = 1UL << (sl & 63);
+                if ((s.CapturedWaterfallMask[w] & bit) == 0)
+                {
+                    s.CapturedWaterfallMask[w] |= bit;
+                    added++;
+                }
+            }
+            s.CapturedWaterfallCount = added;
+            s.WaterfallClock++;
+        }
+        return linesChanged;
     }
 
     /// <summary>Resolve developer-authored <c>cx_fluid_*</c> MTR parameters into sanitized shader uniforms
@@ -526,6 +694,7 @@ internal static partial class FluidWater
             s.Last.Substeps = 0;
             s.LastFrameDt = 0f;
             if (s.WetCount > 0) ClearWetness(s);
+            if (s.WaterfallCount > 0 || s.CapturedWaterfallCount > 0) ClearWaterfallsInternal(s);
             ClearCameraUnderwater(s);
             return;
         }
@@ -550,7 +719,23 @@ internal static partial class FluidWater
             s.ObsAreaLocked = false;
             s.ObsForceDirty = true;
             s.FocusRiver = Vector4.Zero;
+            ClearWaterfallsInternal(s);
             if (hadPrevScene) s.WaterBoxCount = 0;
+        }
+
+        if (float.IsFinite(wind.X + wind.Y))
+        {
+            float wLen = MathF.Sqrt(wind.X * wind.X + wind.Y * wind.Y);
+            if (wLen > 1e-4f)
+            {
+                s.LastWindX = wind.X / wLen;
+                s.LastWindY = wind.Y / wLen;
+                s.LastWindSpeed = Math.Clamp(wLen, 0f, 4f);
+            }
+            else
+            {
+                s.LastWindSpeed = 0f;
+            }
         }
 
         if (!RustHost.FluidWaterFrame(
@@ -657,6 +842,6 @@ internal static partial class FluidWater
         QualitySpec(out int g, out float span, out int maxSub, out int pCap);
         return $"fluid on ({Water.FluidQuality.V}: FFT {FftSize}x{FftSize} {(FftReady ? "ready" : "pending")}, "
              + $"ripples {g}x{g} over {span:F0}m, edge {MaxEdgeMeters:F2}m, substeps {s.Last.Substeps}/{maxSub}, "
-             + $"splashes {(Water.Splashes.V ? $"on/{pCap}" : "off")}, movers {s.MoverCount}/{MaxMovers})";
+             + $"splashes {(Water.Splashes.V ? $"on/{pCap}" : "off")}, movers {s.MoverCount}/{MaxMovers}, waterfalls {s.WaterfallCount}/{MaxWaterfalls})";
     }
 }

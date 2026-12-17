@@ -125,6 +125,7 @@ void main()
         float ang = atan(vQuad.y, vQuad.x);
         float puff = 0.78 + 0.13 * sin(ang * 3.0 + vSeed * 19.3) + 0.08 * cos(ang * 5.0 - vSeed * 11.7);
         float baseMask = smoothstep(puff, 0.06, r);
+        if (baseMask <= 0.01) discard;
         float wisp = CxFlPartLace(vQuad * 2.2 + vec2(vSeed * 13.7, vAgeNorm * 1.4));
         float mask = baseMask * baseMask * mix(0.62, 1.25, wisp);
 
@@ -133,14 +134,16 @@ void main()
         float fwdScatter = pow(max(dot(-V, uAreaDir), 0.0), 3.0);
         vec3 skyFill = CxFlPartSky(vec3(0.0, 0.0, 1.0)) * 0.42;
 
-        vec3 sprayLight = uAreaAmbient * 1.08 + skyFill
-                        + uAreaDiffuse * (0.46 + 0.56 * fwdScatter)
-                        + pointDiffuse * 1.12;
+        vec3 sprayRaw = uAreaAmbient * 1.02 + skyFill
+                      + uAreaDiffuse * (0.44 + 0.50 * fwdScatter)
+                      + pointDiffuse * 0.95;
+        vec3 sprayLight = sprayRaw / (vec3(1.0) + sprayRaw * 0.45);
         rgb = vec3(0.86, 0.91, 0.95) * sprayLight;
 
-        float lifeFade = smoothstep(0.0, 0.10, vAgeNorm) * (1.0 - smoothstep(0.28, 1.0, vAgeNorm));
-        float softDepth = smoothstep(-0.02, 0.32, depthGap);
-        alpha = clamp(mask * lifeFade * softDepth * 0.42, 0.0, 0.78);
+        float lifeFade = smoothstep(0.0, 0.08, vAgeNorm) * (1.0 - smoothstep(0.32, 1.0, vAgeNorm));
+        // Tight soft-depth window lets rock-bounce spray sit crisply right on boulders & rock ledges.
+        float softDepth = smoothstep(-0.04, 0.14, depthGap);
+        alpha = clamp(mask * lifeFade * softDepth * 0.42, 0.0, 0.62);
     }
     else if (vKind < 2.5)
     {
@@ -232,7 +235,7 @@ void main()
         float softDepth = smoothstep(-0.02, 0.14, depthGap);
         alpha = ringMask * lifeFade * softDepth * 0.18;
     }
-    else
+    else if (vKind < 4.5)
     {
         // ---- Kind 4: Horizontal lacy frothy overtopping foam wash on quay / ship deck -------
         float r = length(vQuad);
@@ -263,6 +266,31 @@ void main()
         // Fade cleanly off steep sloped boulders/walls so foam wash only hugs flat quay ledges & decks.
         float surfaceFit = smoothstep(-0.08, 0.02, depthGap) * (1.0 - smoothstep(0.08, 0.24, depthGap));
         alpha = clamp(washMask * lifeFade * surfaceFit * 0.56, 0.0, 0.68);
+    }
+    else
+    {
+        // ---- Kind 5: Delicate airy waterfall plunge mist wisp ------------------------------
+        float r = length(vQuad);
+        if (r >= 1.0) discard;
+        float radial = smoothstep(1.0, 0.12, r);
+        if (radial <= 0.01) discard;
+        float wisp = CxFlPartLace(vQuad * 1.85 + vec2(vSeed * 17.3, -vAgeNorm * 0.85));
+        float cloud = radial * radial * mix(0.45, 1.15, wisp);
+
+        vec3 N = normalize(mix(vec3(0.0, 0.0, 1.0), V, 0.55));
+        vec3 pointDiffuse = CxClusteredDiffuse(vWorld, N, vDepth);
+        float fwdScatter = pow(max(dot(-V, uAreaDir), 0.0), 2.5);
+        vec3 skyFill = CxFlPartSky(vec3(0.0, 0.0, 1.0)) * 0.35;
+        vec3 mistRaw = uAreaAmbient * 0.90 + skyFill
+                     + uAreaDiffuse * (0.36 + 0.45 * fwdScatter)
+                     + pointDiffuse * 0.75;
+        // Soft HDR rolloff prevents point lights near waterfalls from blooming into white orbs.
+        vec3 mistLight = mistRaw / (vec3(1.0) + mistRaw * 0.55);
+        rgb = vec3(0.82, 0.89, 0.94) * mistLight;
+
+        float lifeFade = smoothstep(0.0, 0.22, vAgeNorm) * (1.0 - smoothstep(0.32, 1.0, vAgeNorm));
+        float softDepth = smoothstep(-0.05, 0.55, depthGap);
+        alpha = clamp(cloud * lifeFade * softDepth * 0.13, 0.0, 0.16);
     }
 
     if (alpha <= 0.002) discard;

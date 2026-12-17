@@ -57,7 +57,14 @@ public struct CxFluidMoverArray
     private Vector4 _element0;
 }
 
-/// <summary>Exact 656-byte (<c>(9 + 32) * 16</c>) std140 <c>CxFluid</c> UBO matching Rust <c>FluidBlockRaw</c> and <c>cx_fluidblk.glsl</c>.</summary>
+/// <summary>8-element waterfall plunge-line vector table for <see cref="CxFluidBlockRaw"/>.</summary>
+[InlineArray(8)]
+public struct CxFluidWaterfallArray
+{
+    private Vector4 _element0;
+}
+
+/// <summary>Exact 928-byte (<c>(9 + 32 + 1 + 16) * 16</c>) std140 <c>CxFluid</c> UBO matching Rust <c>FluidBlockRaw</c> and <c>cx_fluidblk.glsl</c>.</summary>
 [StructLayout(LayoutKind.Sequential)]
 public struct CxFluidBlockRaw
 {
@@ -83,6 +90,50 @@ public struct CxFluidBlockRaw
     public CxFluidMoverArray MoverPos;
     /// <summary>Mover velocities and wake strengths: (vx, vy, vz, strength) -> uFlMoverVel</summary>
     public CxFluidMoverArray MoverVel;
+    /// <summary>(waterfallCount, flags, 0, 0) -> uFlFallCtrl</summary>
+    public CxFluidInt4 FallCtrl;
+    /// <summary>Waterfall plunge segments: (p0x, p0y, p1x, p1y) -> uFlFallSeg</summary>
+    public CxFluidWaterfallArray FallSeg;
+    /// <summary>Waterfall metadata: (topZ, botZ, outDirX, outDirY) -> uFlFallMeta</summary>
+    public CxFluidWaterfallArray FallMeta;
+}
+
+/// <summary>Horizontal water surface box passed to Rust waterfall detection.</summary>
+[StructLayout(LayoutKind.Sequential)]
+public struct CxFluidWaterBoxInput
+{
+    public float MinX, MaxX, MinY, MaxY, WaterZ;
+    public int TexId;
+}
+
+/// <summary>Candidate static/tile/placeable mesh summary passed to Rust waterfall detection.</summary>
+[StructLayout(LayoutKind.Sequential)]
+public struct CxFluidWaterfallCandInput
+{
+    public int Slot;
+    public uint Flags;
+    public float MinX, MaxX, MinY, MaxY, MinZ, MaxZ;
+    public float AvgNx, AvgNy, AvgNz, NonHorizFrac;
+    public float SpanP0X, SpanP0Y, SpanP1X, SpanP1Y;
+}
+
+/// <summary>Per-slot waterfall detection match emitted by Rust.</summary>
+[StructLayout(LayoutKind.Sequential)]
+public struct CxFluidWaterfallCandMatch
+{
+    public int Slot;
+    public int WaterfallIdx;
+    public int PoolTex;
+    public uint Flags;
+    public float TopZ, BotZ, OutX, OutY;
+}
+
+/// <summary>Packed GPU waterfall plunge-line descriptor matching <c>uFlFallSeg</c> + <c>uFlFallMeta</c>.</summary>
+[StructLayout(LayoutKind.Sequential)]
+public struct CxFluidWaterfallLine
+{
+    public Vector4 Seg;
+    public Vector4 Meta;
 }
 
 /// <summary>Sanitized per-run MTR river/fluid flow uniforms (<c>uFlFlow</c> + <c>uFlFlowTune</c>, 32 bytes).</summary>
@@ -381,6 +432,66 @@ public static unsafe partial class RustHost
         uint gridRes,
         byte* outMask,
         uint outMaskLen);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    private static extern void cxrs_fluid_water_set_waterfalls(
+        nint ptr,
+        Vector4* segs,
+        Vector4* metas,
+        uint count);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    private static extern uint cxrs_fluid_water_subdiv_waterfall_count(
+        float* verts,
+        uint vertStrideFloats,
+        uint vertCount,
+        ushort* indices,
+        uint indexCount,
+        float worldScale,
+        float maxEdgeM);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    private static extern uint cxrs_fluid_water_subdivide_waterfall(
+        float* verts,
+        uint vertStrideFloats,
+        uint vertCount,
+        ushort* indices,
+        uint indexCount,
+        float worldScale,
+        float maxEdgeM,
+        float drawSlot,
+        CxFluidWaterVert* outVerts,
+        uint outCapVerts);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    private static extern byte cxrs_fluid_water_detect_waterfalls(
+        CxFluidWaterBoxInput* boxes,
+        uint boxCount,
+        CxFluidWaterfallCandInput* cands,
+        uint candCount,
+        CxFluidWaterfallCandMatch* outMatches,
+        uint matchCap,
+        CxFluidWaterfallLine* outLines,
+        uint lineCap,
+        uint* outMatchCount,
+        uint* outLineCount);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    private static extern int cxrs_fluid_water_waterfall_name_class(byte* name, uint nameLen);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    private static extern float cxrs_fluid_water_waterfall_drop_speed(float topZ, float botZ);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    private static extern float cxrs_fluid_water_sample_waterfall_spray(
+        float x,
+        float y,
+        float z,
+        CxFluidWaterfallLine* lines,
+        uint lineCount,
+        float windX,
+        float windY,
+        float windSpeed);
 
     /// <summary>Allocate a new Rust <c>FluidWaterCore</c> simulation controller.</summary>
     public static nint FluidWaterNew() => cxrs_fluid_water_new();
@@ -852,5 +963,119 @@ public static unsafe partial class RustHost
                 mp,
                 (uint)outMask.Length);
         }
+    }
+
+    /// <summary>Publish active waterfall plunge-line segments and metadata into the Rust fluid controller.</summary>
+    public static void FluidWaterSetWaterfalls(nint ptr, ReadOnlySpan<Vector4> segs, ReadOnlySpan<Vector4> metas)
+    {
+        if (ptr == 0) return;
+        int n = Math.Min(segs.Length, metas.Length);
+        if (n <= 0)
+        {
+            cxrs_fluid_water_set_waterfalls(ptr, null, null, 0);
+            return;
+        }
+        fixed (Vector4* sp = segs)
+        fixed (Vector4* mp = metas)
+            cxrs_fluid_water_set_waterfalls(ptr, sp, mp, (uint)n);
+    }
+
+    /// <summary>Count subdivided vertices for a waterfall mesh (subdividing vertical/sloped triangles too).</summary>
+    public static uint FluidWaterSubdivWaterfallCount(
+        ReadOnlySpan<float> verts,
+        int vertStrideFloats,
+        int vertCount,
+        ReadOnlySpan<ushort> indices,
+        float worldScale,
+        float maxEdgeM)
+    {
+        if (vertStrideFloats < 8 || vertCount <= 0 || indices.Length < 3) return 0;
+        if ((long)vertCount * vertStrideFloats > verts.Length) return 0;
+        fixed (float* vp = verts)
+        fixed (ushort* ip = indices)
+            return cxrs_fluid_water_subdiv_waterfall_count(
+                vp, (uint)vertStrideFloats, (uint)vertCount, ip, (uint)indices.Length, worldScale, maxEdgeM);
+    }
+
+    /// <summary>Subdivide a waterfall mesh (including vertical curtain triangles) into 36-byte water vertices.</summary>
+    public static int FluidWaterSubdivideWaterfall(
+        ReadOnlySpan<float> verts,
+        int vertStrideFloats,
+        int vertCount,
+        ReadOnlySpan<ushort> indices,
+        float worldScale,
+        float maxEdgeM,
+        float drawSlot,
+        Span<CxFluidWaterVert> outVerts)
+    {
+        if (vertStrideFloats < 8 || vertCount <= 0 || indices.Length < 3 || outVerts.Length < 3) return 0;
+        if ((long)vertCount * vertStrideFloats > verts.Length) return 0;
+        fixed (float* vp = verts)
+        fixed (ushort* ip = indices)
+        fixed (CxFluidWaterVert* op = outVerts)
+            return (int)cxrs_fluid_water_subdivide_waterfall(
+                vp, (uint)vertStrideFloats, (uint)vertCount, ip, (uint)indices.Length,
+                worldScale, maxEdgeM, drawSlot, op, (uint)outVerts.Length);
+    }
+
+    /// <summary>Detect waterfall meshes against horizontal water boxes and extract plunge-line segments via Rust.</summary>
+    public static bool FluidWaterDetectWaterfalls(
+        ReadOnlySpan<CxFluidWaterBoxInput> boxes,
+        ReadOnlySpan<CxFluidWaterfallCandInput> cands,
+        Span<CxFluidWaterfallCandMatch> outMatches,
+        Span<CxFluidWaterfallLine> outLines,
+        out int matchCount,
+        out int lineCount)
+    {
+        matchCount = 0;
+        lineCount = 0;
+        if (cands.IsEmpty || outMatches.IsEmpty || outLines.IsEmpty) return false;
+        uint mc = 0, lc = 0;
+        fixed (CxFluidWaterBoxInput* bp = boxes)
+        fixed (CxFluidWaterfallCandInput* cp = cands)
+        fixed (CxFluidWaterfallCandMatch* mp = outMatches)
+        fixed (CxFluidWaterfallLine* lp = outLines)
+        {
+            byte ok = cxrs_fluid_water_detect_waterfalls(
+                bp, (uint)boxes.Length, cp, (uint)cands.Length,
+                mp, (uint)outMatches.Length, lp, (uint)outLines.Length, &mc, &lc);
+            matchCount = (int)mc;
+            lineCount = (int)lc;
+            return ok != 0;
+        }
+    }
+
+    /// <summary>Classify a texture/node/material name via Rust (<c>+1</c> hint, <c>-1</c> excluded, <c>0</c> neutral).</summary>
+    public static int FluidWaterWaterfallNameClass(string? name)
+    {
+        if (string.IsNullOrEmpty(name)) return 0;
+        Span<byte> buf = stackalloc byte[128];
+        int len = Math.Min(name.Length, buf.Length);
+        for (int i = 0; i < len; i++)
+        {
+            char ch = name[i];
+            buf[i] = ch < 128 ? (byte)ch : (byte)'_';
+        }
+        fixed (byte* p = buf)
+            return cxrs_fluid_water_waterfall_name_class(p, (uint)len);
+    }
+
+    /// <summary>Compute normalized gravity-driven flow speed scale for a waterfall drop via Rust.</summary>
+    public static float FluidWaterWaterfallDropSpeed(float topZ, float botZ)
+        => cxrs_fluid_water_waterfall_drop_speed(topZ, botZ);
+
+    /// <summary>Evaluate waterfall spray intensity in <c>[0, 1]</c> at world position <c>(x, y, z)</c> via Rust.</summary>
+    public static float FluidWaterSampleWaterfallSpray(
+        float x,
+        float y,
+        float z,
+        ReadOnlySpan<CxFluidWaterfallLine> lines,
+        float windX,
+        float windY,
+        float windSpeed)
+    {
+        if (lines.IsEmpty) return 0f;
+        fixed (CxFluidWaterfallLine* lp = lines)
+            return cxrs_fluid_water_sample_waterfall_spray(x, y, z, lp, (uint)lines.Length, windX, windY, windSpeed);
     }
 }

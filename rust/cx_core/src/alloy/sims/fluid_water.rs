@@ -25,6 +25,8 @@ pub const QUALITY_HIGH: u8 = 2;
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
 pub const MAX_MOVERS: usize = 16;
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const MAX_WATERFALLS: usize = 8;
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
 pub const FFT_SIZE: u32 = 256;
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
 pub const FFT_TILES: u32 = 4;
@@ -55,7 +57,7 @@ pub const UBO_ALIGN: usize = 256;
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
 pub const MAX_UBO_BLOCK_BYTES: usize = 1_048_576;
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
-pub const FLUID_BLOCK_BYTES: usize = 656;
+pub const FLUID_BLOCK_BYTES: usize = 928;
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
 pub const FLUID_PART_BYTES: usize = 48;
 
@@ -83,6 +85,8 @@ pub const FLOW_MODE_CALM: u32 = 1;
 pub const FLOW_MODE_RIVER: u32 = 2;
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
 pub const FLOW_MODE_OCEAN: u32 = 3;
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const FLOW_MODE_WATERFALL: u32 = 4;
 
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
 pub const FLOW_AUTO_RIVER_SPEED_MILLI: u32 = 50;
@@ -269,7 +273,7 @@ pub struct FluidFrameSummary {
     pub _pad1: u8,
 }
 
-/// Exact 656-byte (`(9 + 32) * 16`) std140 UBO matching GLSL `CxFluid` (`cx_fluidblk.glsl`).
+/// Exact 928-byte (`(9 + 32 + 1 + 16) * 16`) std140 UBO matching GLSL `CxFluid` (`cx_fluidblk.glsl`).
 #[repr(C)]
 #[derive(Copy, Clone, Debug, Default, PartialEq)]
 pub struct FluidBlockRaw {
@@ -295,6 +299,12 @@ pub struct FluidBlockRaw {
     pub mover_pos: [[f32; 4]; MAX_MOVERS],
     /// `(vx, vy, vz, strength)` per active mover -> `uFlMoverVel`
     pub mover_vel: [[f32; 4]; MAX_MOVERS],
+    /// `(waterfall_count, flags, 0, 0)` -> `uFlFallCtrl`
+    pub fall_ctrl: [i32; 4],
+    /// `(p0x, p0y, p1x, p1y)` per active waterfall plunge segment -> `uFlFallSeg`
+    pub fall_seg: [[f32; 4]; MAX_WATERFALLS],
+    /// `(top_z, bot_z, out_dir_x, out_dir_y)` per active waterfall -> `uFlFallMeta`
+    pub fall_meta: [[f32; 4]; MAX_WATERFALLS],
 }
 
 /// Sanitized per-run MTR river/fluid flow uniforms (`uFlFlow` + `uFlFlowTune`, 32 bytes).
@@ -376,6 +386,9 @@ pub struct FluidWaterArea {
     pub mover_count: u32,
     pub mover_pos: [[f32; 4]; MAX_MOVERS],
     pub mover_vel: [[f32; 4]; MAX_MOVERS],
+    pub fall_count: u32,
+    pub fall_seg: [[f32; 4]; MAX_WATERFALLS],
+    pub fall_meta: [[f32; 4]; MAX_WATERFALLS],
 }
 
 impl FluidWaterArea {
@@ -411,6 +424,9 @@ impl FluidWaterArea {
             mover_count: 0,
             mover_pos: [[0.0; 4]; MAX_MOVERS],
             mover_vel: [[0.0; 4]; MAX_MOVERS],
+            fall_count: 0,
+            fall_seg: [[0.0; 4]; MAX_WATERFALLS],
+            fall_meta: [[0.0; 4]; MAX_WATERFALLS],
         }
     }
 }
@@ -1267,6 +1283,33 @@ pub fn count_subdiv_water_verts(
     world_scale: f32,
     max_edge_m: f32,
 ) -> u32 {
+    count_subdiv_verts_inner(verts, vert_stride_floats, vert_count, indices, world_scale, max_edge_m, false)
+}
+
+/// Exact dry-run vertex counter for `subdivide_waterfall_triangles` (subdivides vertical and
+/// sloped waterfall triangles as well as horizontal lip triangles).
+#[cfg_attr(verus_keep_ghost, verifier::external_body)]
+pub fn count_subdiv_waterfall_verts(
+    verts: &[f32],
+    vert_stride_floats: usize,
+    vert_count: usize,
+    indices: &[u16],
+    world_scale: f32,
+    max_edge_m: f32,
+) -> u32 {
+    count_subdiv_verts_inner(verts, vert_stride_floats, vert_count, indices, world_scale, max_edge_m, true)
+}
+
+#[cfg_attr(verus_keep_ghost, verifier::external_body)]
+fn count_subdiv_verts_inner(
+    verts: &[f32],
+    vert_stride_floats: usize,
+    vert_count: usize,
+    indices: &[u16],
+    world_scale: f32,
+    max_edge_m: f32,
+    include_vertical: bool,
+) -> u32 {
     if vert_stride_floats > (u32::MAX as usize)
         || !subdiv_stride_valid(vert_stride_floats as u32)
         || vert_count == 0
@@ -1331,7 +1374,7 @@ pub fn count_subdiv_water_verts(
         let v1 = read_vert(i1);
         let v2 = read_vert(i2);
 
-        if !subdiv_tri_is_horizontal(&v0, &v1, &v2) {
+        if !include_vertical && !subdiv_tri_is_horizontal(&v0, &v1, &v2) {
             emitted_tris = emitted_tris.saturating_add(1).min(SUBDIV_MAX_OUT_TRIS);
             continue;
         }
@@ -1389,6 +1432,44 @@ pub fn subdivide_water_triangles(
     max_edge_m: f32,
     draw_slot: f32,
     out_verts: &mut [SubdivWaterVert],
+) -> usize {
+    subdivide_triangles_inner(
+        verts, vert_stride_floats, vert_count, indices, world_scale, max_edge_m, draw_slot, out_verts, false,
+    )
+}
+
+/// Pure `#![no_std]` longest-edge midpoint bisection subdivider for waterfall meshes, subdividing
+/// vertical/sloped curtain triangles as well as horizontal crest triangles so waterfalls support
+/// smooth normal interpolation and subtle 3D vertex billow.
+#[allow(clippy::too_many_arguments)]
+#[cfg_attr(verus_keep_ghost, verifier::external_body)]
+pub fn subdivide_waterfall_triangles(
+    verts: &[f32],
+    vert_stride_floats: usize,
+    vert_count: usize,
+    indices: &[u16],
+    world_scale: f32,
+    max_edge_m: f32,
+    draw_slot: f32,
+    out_verts: &mut [SubdivWaterVert],
+) -> usize {
+    subdivide_triangles_inner(
+        verts, vert_stride_floats, vert_count, indices, world_scale, max_edge_m, draw_slot, out_verts, true,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+#[cfg_attr(verus_keep_ghost, verifier::external_body)]
+fn subdivide_triangles_inner(
+    verts: &[f32],
+    vert_stride_floats: usize,
+    vert_count: usize,
+    indices: &[u16],
+    world_scale: f32,
+    max_edge_m: f32,
+    draw_slot: f32,
+    out_verts: &mut [SubdivWaterVert],
+    include_vertical: bool,
 ) -> usize {
     if vert_stride_floats > (u32::MAX as usize)
         || !subdiv_stride_valid(vert_stride_floats as u32)
@@ -1469,7 +1550,7 @@ pub fn subdivide_water_triangles(
         let v1 = read_vert(i1);
         let v2 = read_vert(i2);
 
-        if !subdiv_tri_is_horizontal(&v0, &v1, &v2) {
+        if !include_vertical && !subdiv_tri_is_horizontal(&v0, &v1, &v2) {
             let o = emitted_tris * 3;
             out_verts[o] = v0;
             out_verts[o + 1] = v1;
@@ -1649,6 +1730,37 @@ impl FluidWaterCore {
             self.area.mover_vel[i] = [0.0; 4];
         }
         self.area.mover_count = n as u32;
+    }
+
+    #[cfg_attr(verus_keep_ghost, verifier::external_body)]
+    pub fn clear_waterfalls(&mut self) {
+        self.area.fall_count = 0;
+        self.area.fall_seg = [[0.0; 4]; MAX_WATERFALLS];
+        self.area.fall_meta = [[0.0; 4]; MAX_WATERFALLS];
+    }
+
+    #[cfg_attr(verus_keep_ghost, verifier::external_body)]
+    pub fn set_waterfalls(&mut self, segs: &[[f32; 4]], metas: &[[f32; 4]]) {
+        let n = segs.len().min(metas.len()).min(MAX_WATERFALLS);
+        for i in 0..n {
+            self.area.fall_seg[i] = [
+                sanitize_f32(segs[i][0]),
+                sanitize_f32(segs[i][1]),
+                sanitize_f32(segs[i][2]),
+                sanitize_f32(segs[i][3]),
+            ];
+            self.area.fall_meta[i] = [
+                sanitize_f32(metas[i][0]),
+                sanitize_f32(metas[i][1]),
+                sanitize_f32(metas[i][2]),
+                sanitize_f32(metas[i][3]),
+            ];
+        }
+        for i in n..MAX_WATERFALLS {
+            self.area.fall_seg[i] = [0.0; 4];
+            self.area.fall_meta[i] = [0.0; 4];
+        }
+        self.area.fall_count = n as u32;
     }
 
     #[cfg_attr(verus_keep_ghost, verifier::external_body)]
@@ -1924,6 +2036,9 @@ impl FluidWaterCore {
             river: [0.0; 4],
             mover_pos: self.area.mover_pos,
             mover_vel: self.area.mover_vel,
+            fall_ctrl: [self.area.fall_count.min(MAX_WATERFALLS as u32) as i32, 0, 0, 0],
+            fall_seg: self.area.fall_seg,
+            fall_meta: self.area.fall_meta,
         }
     }
 }
@@ -2423,19 +2538,20 @@ pub fn fluid_flow_solver_iters(grid_size: u32) -> u32 {
     }
 }
 
-/// Resolve an MTR `cx_fluid_mode` integer into `{0=auto, 1=calm, 2=river, 3=ocean}`.
+/// Resolve an MTR `cx_fluid_mode` integer into `{0=auto, 1=calm, 2=river, 3=ocean, 4=waterfall}`.
 /// `0` (`auto`, default) stays `FLOW_MODE_AUTO` even when `cx_fluid_flow` is authored so the GPU
 /// can gate river flow and ocean swells smoothly by basin `openness` (`uFlObstacle.b`): narrow
 /// channels behave as flowing rivers while open harbors and seas sharing the same `.mtr` stop
-/// reading river-specific data and run full 3D ocean swells. Explicit `1=calm`, `2=river`, and
-/// `3=ocean` remain hard overrides.
+/// reading river-specific data and run full 3D ocean swells. Explicit `1=calm`, `2=river`,
+/// `3=ocean`, and `4=waterfall` remain hard overrides.
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(m =>
     ensures
-        m <= FLOW_MODE_OCEAN,
+        m <= FLOW_MODE_WATERFALL,
         mode_raw == 1 ==> m == FLOW_MODE_CALM,
         mode_raw == 2 ==> m == FLOW_MODE_RIVER,
         mode_raw == 3 ==> m == FLOW_MODE_OCEAN,
-        (mode_raw <= 0 || mode_raw > 3) ==> m == FLOW_MODE_AUTO,
+        mode_raw == 4 ==> m == FLOW_MODE_WATERFALL,
+        (mode_raw <= 0 || mode_raw > 4) ==> m == FLOW_MODE_AUTO,
 ))]
 pub fn fluid_flow_mode_resolve(mode_raw: i32, _speed_milli: u32) -> u32 {
     if mode_raw == 1 {
@@ -2444,6 +2560,8 @@ pub fn fluid_flow_mode_resolve(mode_raw: i32, _speed_milli: u32) -> u32 {
         FLOW_MODE_RIVER
     } else if mode_raw == 3 {
         FLOW_MODE_OCEAN
+    } else if mode_raw == 4 {
+        FLOW_MODE_WATERFALL
     } else {
         FLOW_MODE_AUTO
     }
@@ -4094,18 +4212,21 @@ mod tests {
     #[test]
     fn ubo_and_subdiv_vert_layouts_match_contracts() {
         assert_eq!(size_of::<FluidBlockRaw>(), FLUID_BLOCK_BYTES);
-        assert_eq!(FLUID_BLOCK_BYTES, 656);
+        assert_eq!(FLUID_BLOCK_BYTES, 928);
         assert_eq!(core::mem::offset_of!(FluidBlockRaw, ocean), 96);
         assert_eq!(core::mem::offset_of!(FluidBlockRaw, obs_bounds), 112);
         assert_eq!(core::mem::offset_of!(FluidBlockRaw, river), 128);
         assert_eq!(core::mem::offset_of!(FluidBlockRaw, mover_pos), 144);
         assert_eq!(core::mem::offset_of!(FluidBlockRaw, mover_vel), 400);
+        assert_eq!(core::mem::offset_of!(FluidBlockRaw, fall_ctrl), 656);
+        assert_eq!(core::mem::offset_of!(FluidBlockRaw, fall_seg), 672);
+        assert_eq!(core::mem::offset_of!(FluidBlockRaw, fall_meta), 800);
         assert_eq!(size_of::<FluidFlowParamsRaw>(), 32);
         assert_eq!(size_of::<SubdivWaterVert>(), SUBDIV_VERT_BYTES);
         assert_eq!(SUBDIV_VERT_BYTES, 36);
 
         let stride = ubo_slice_stride(FLUID_BLOCK_BYTES);
-        assert_eq!(stride, 768);
+        assert_eq!(stride, 1024);
         assert_eq!(stride % UBO_ALIGN, 0);
         for i in 0..=MAX_SUBSTEPS_CAP {
             let off = ubo_slice_offset(i, FLUID_BLOCK_BYTES);
@@ -4561,6 +4682,7 @@ mod tests {
         assert_eq!(fluid_flow_mode_resolve(1, 3_000), FLOW_MODE_CALM);
         assert_eq!(fluid_flow_mode_resolve(2, 0), FLOW_MODE_RIVER);
         assert_eq!(fluid_flow_mode_resolve(3, 2_000), FLOW_MODE_OCEAN);
+        assert_eq!(fluid_flow_mode_resolve(4, 0), FLOW_MODE_WATERFALL);
         assert_eq!(fluid_flow_mode_resolve(-1, 500), FLOW_MODE_AUTO);
         assert_eq!(fluid_flow_mode_resolve(99, 0), FLOW_MODE_AUTO);
 

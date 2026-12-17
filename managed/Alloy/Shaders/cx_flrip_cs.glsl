@@ -84,13 +84,15 @@ vec4 CxRipReadPrev(ivec2 coord, ivec2 shift, int gridN)
     return s;
 }
 
-/// Read neighbor ripple height with exact Neumann reflection (dh/dn = 0) at dry solid boundaries.
-float CxRipReadNbH(ivec2 nbCoord, ivec2 shift, int gridN, float hCenter, bool obsReady, float refWaterZ, float invN)
+/// Read neighbor ripple height with exact Neumann reflection (dh/dn = 0) at dry solid boundaries
+/// and across water elevation cliffs (upper waterfall tier vs. lower plunge pool).
+float CxRipReadNbH(ivec2 nbCoord, ivec2 shift, int gridN, float hCenter, bool obsReady, float refWaterZ, float selfWaterZ, float invN)
 {
     if (obsReady)
     {
         vec2 nbUv = clamp((vec2(nbCoord) + 0.5) * invN, vec2(0.001), vec2(0.999));
-        if (CxRipFetchObs(nbUv, refWaterZ).a < -0.5)
+        vec4 nbObs = CxRipFetchObs(nbUv, refWaterZ);
+        if (nbObs.a < -0.5 || abs(nbObs.r - selfWaterZ) > 0.45)
             return hCenter;
     }
     return clamp(CxRipReadPrev(nbCoord, shift, gridN).r, -0.28, 0.28);
@@ -232,10 +234,10 @@ void main()
             }
         }
     }
-    float hL  = CxRipReadNbH(tc - ivec2(1, 0), shift, gridN, hC, obsReady, refWaterZ, invN);
-    float hR  = CxRipReadNbH(tc + ivec2(1, 0), shift, gridN, hC, obsReady, refWaterZ, invN);
-    float hD  = CxRipReadNbH(tc - ivec2(0, 1), shift, gridN, hC, obsReady, refWaterZ, invN);
-    float hU  = CxRipReadNbH(tc + ivec2(0, 1), shift, gridN, hC, obsReady, refWaterZ, invN);
+    float hL  = CxRipReadNbH(tc - ivec2(1, 0), shift, gridN, hC, obsReady, refWaterZ, localWaterZ, invN);
+    float hR  = CxRipReadNbH(tc + ivec2(1, 0), shift, gridN, hC, obsReady, refWaterZ, localWaterZ, invN);
+    float hD  = CxRipReadNbH(tc - ivec2(0, 1), shift, gridN, hC, obsReady, refWaterZ, localWaterZ, invN);
+    float hU  = CxRipReadNbH(tc + ivec2(0, 1), shift, gridN, hC, obsReady, refWaterZ, localWaterZ, invN);
 
     // ---- 1. Strictly CFL-Safe Damped 2D Verlet Wave Integration -----------------------------
     const float waveSpeed = 2.4;
@@ -446,6 +448,45 @@ void main()
             vh -= 0.14 + 0.12 * rainRate;
     }
 
+    // (d) Continuous waterfall plunge boil, radiating ripples, high-density churn foam, and outward plunge drift.
+    vec2 fallOutVel = vec2(0.0);
+    int fallCount = clamp(uFlFallCtrl.x, 0, CX_FLUID_MAX_WATERFALLS);
+    if (fallCount > 0 && sponge > 0.05)
+    {
+        for (int f = 0; f < fallCount; f++)
+        {
+            vec4 seg = uFlFallSeg[f];
+            vec4 meta = uFlFallMeta[f];
+            float topZ = meta.x;
+            float botZ = meta.y;
+            if (abs(localWaterZ - botZ) > 0.85) continue;
+            vec2 outDir = dot(meta.zw, meta.zw) > 1e-4 ? normalize(meta.zw) : vec2(0.0, 1.0);
+            float segT;
+            vec2 closest = CxFlClosestOnSeg(worldXY, seg.xy, seg.zw, segT);
+            vec2 off = worldXY - closest;
+            float dist = length(off);
+            if (dist > 3.2) continue;
+
+            float drop = max(topZ - botZ, 0.45);
+            float fallE = clamp(sqrt(drop) * 0.46, 0.40, 1.50);
+            float boilBand = exp(-(dist * dist) / (0.95 * 0.95));
+            float foamApron = 1.0 - smoothstep(0.45, 3.15, dist);
+
+            if (boilBand > 0.02)
+            {
+                float rChop = CxRipRand(uvec3(uvec2(tc), uint(uFlCounts.w) * 29u + uint(f) * 71u + 3u)) * 2.0 - 1.0;
+                float osc = sin(segT * 19.0 + uFlTime.y * 11.5 + float(f) * 2.3) * 0.55 + rChop * 0.85;
+                vh += osc * boilBand * fallE * (5.2 * dt);
+            }
+            if (foamApron > 0.01)
+            {
+                float targetFoam = clamp(0.92 * boilBand + 0.48 * foamApron * fallE, 0.0, 0.98);
+                foamAdd += (4.4 * boilBand + 1.35 * foamApron) * fallE * max(0.0, 1.0 - prevC.b / max(targetFoam, 0.05));
+                fallOutVel += outDir * (foamApron * 1.25 * fallE);
+            }
+        }
+    }
+
     vh = clamp(vh, -3.5, 3.5);
     float hNew = clamp(hC + vh * dt, -0.28, 0.28);
 
@@ -458,7 +499,7 @@ void main()
     // ---- 3. Diffused Semi-Lagrangian Advected Persistent Physical Foam ----------------------
     // Backtrace along live river current + ocean orbital velocity + outward wall backwash with gentle 5-tap diffusion
     // so foam drifts into silky organic wisps rather than sitting in 1-texel grid blocks.
-    vec2 advVel = (riverSpd > 0.05 ? riverVel * 0.85 : velXY * 0.52) + wallN * (wallEdge * 0.42);
+    vec2 advVel = (riverSpd > 0.05 ? riverVel * 0.85 : velXY * 0.52) + wallN * (wallEdge * 0.42) + fallOutVel;
     vec2 prevUv = uv + vec2(shift) * invN - advVel * (dt * uFlOrigin.w);
     float prevFoam = 0.0;
     if (prevUv.x > 0.004 && prevUv.x < 0.996 && prevUv.y > 0.004 && prevUv.y < 0.996)

@@ -28,10 +28,11 @@ public sealed unsafe partial class AlloyRenderer
     /// <summary>One subdivided water tile run sharing texture, blend mode, cull, and MTR flow state.</summary>
     private struct SubdivRun
     {
-        public int Slot, Tex, BlendKey, FirstVert, VertCount, FlowMapTex;
+        public int Slot, Tex, AlphaTex, BlendKey, FirstVert, VertCount, FlowMapTex;
         public CullMode Cull;
         public Vector4 Flow, FlowTune;
         public string FlowMapName;
+        public bool IsWaterfall;
     }
 
     /// <summary>Per-area fluid water state stored in <see cref="AreaSlot{T}"/>: every field defaults to a safe,
@@ -43,13 +44,13 @@ public sealed unsafe partial class AlloyRenderer
         public bool ObsCaptured, FlowSolved;
         public Vector2 FlowSolvedBias;
         public Vector4 CapturedObsBounds;
-        public int ObsCandGen, ObsCandBoxGen;
+        public int ObsCandGen, ObsCandBoxGen, ObsCandWfClock;
         public int ObsCandOpaqueEnd, ObsCandCutoutEnd, ObsCandWaterEnd;
         public bool ObsCandBuilt;
         public ulong WallCacheSig;
         public int LocalSegUsed, WorldSegUsed;
         public ulong SubdivSig;
-        public int SubdivRunCount, SubdivVertCount;
+        public int SubdivRunCount, WaterfallRunCount, SubdivVertCount;
         public float SubdivMaxEdge;
         public bool SubdivReady;
         public int CurrentUboOffset, UboBlockBytes, UboFrame;
@@ -141,15 +142,22 @@ public sealed unsafe partial class AlloyRenderer
         public readonly Dictionary<int, SegSlice> WorldPartMap = new();
         public SegSlice[] WarmSliceScratch = [];
         public SliceWork[] DynSliceScratch = [];
-        public CommandList? ObsSide, WaterSide;
+        public CommandList? ObsSide, WaterSide, WaterfallSide;
 
         public VertexLayoutId SubdivLayout;
         public readonly Dictionary<int, PipelineId> SubdivPipes = new();
+        public PipelineId WaterfallPipe;
         public BufferId SubdivVbo;
         public long SubdivVboCap;
         public SubdivRun[] SubdivRuns = [];
         public CxFluidWaterVert[] SubdivVerts = [];
         public int[] SubdivSlotScratch = [];
+        public CxFluidWaterBoxInput[] WfBoxScratch = [];
+        public CxFluidWaterfallCandInput[] WfCandScratch = [];
+        public CxFluidWaterfallCandMatch[] WfMatchScratch = [];
+        public readonly CxFluidWaterfallLine[] WfLineScratch = new CxFluidWaterfallLine[FluidWater.MaxWaterfalls];
+        public int[] WfCapturedSlotsScratch = [];
+        public readonly Dictionary<int, int> WfMatchBySlot = new();
         public readonly Dictionary<SubdivCacheKey, uint> SubdivCountCache = new();
         public readonly Dictionary<SubdivCacheKey, CxFluidWaterVert[]> SubdivMeshCache = new();
         public int SubdivMeshCacheVerts;
@@ -212,6 +220,7 @@ public sealed unsafe partial class AlloyRenderer
         VkProgFree(vk, s.WaterProg); s.WaterProg = null;
         foreach (PipelineId pipe in s.SubdivPipes.Values) vk.Destroy(pipe);
         s.SubdivPipes.Clear();
+        vk.Destroy(s.WaterfallPipe); s.WaterfallPipe = default;
         if (contentEdge) return;
         VkDefStageFree(vk, ref s.FftInitCs);
         VkDefStageFree(vk, ref s.FftSpecCs);
@@ -300,6 +309,7 @@ public sealed unsafe partial class AlloyRenderer
         s.Area.Reset();
         VkFluidClearSubdivCaches(s);
         VkFluidClearWallCaches(s);
+        s.WfMatchBySlot.Clear();
         s.Logged = false;
         foreach (TexId tid in s.FlowMapCache.Values)
             if (!tid.IsNull) TexRegistry.Release(tid);
@@ -325,6 +335,7 @@ public sealed unsafe partial class AlloyRenderer
         _vkFluid.Area.Reset();
         VkFluidClearSubdivCaches(_vkFluid);
         VkFluidClearWallCaches(_vkFluid);
+        _vkFluid.WfMatchBySlot.Clear();
     }
 
     /// <summary>Drop cached dry-run counts and subdivided local-space water meshes.</summary>
@@ -736,6 +747,7 @@ public sealed unsafe partial class AlloyRenderer
             Array.Sort(s.SubdivSlotScratch, 0, slotCount);
 
         ulong sig = FluidSigMix(14695981039346656037UL, (ulong)FluidWater.QualityTier);
+        sig = FluidSigMix(sig, (uint)StaticDbSetGen);
         for (int si = 0; si < slotCount; si++)
         {
             int slot = s.SubdivSlotScratch[si];
@@ -862,8 +874,12 @@ public sealed unsafe partial class AlloyRenderer
 
                 // Extract horizontal water tile XY AABB and surface Z for per-object submersion detection,
                 // filtering out vertical waterfall vertices (|worldNormal.Z| <= 0.75).
+                // When one tile stitches both an upper and lower water plane (e.g., waterfall tiles like
+                // tno01_b82_01), split horizontal vertices into two separate elevation boxes so submersion
+                // and waterfall upper/lower tier matching both see exact pool planes.
                 float bMinX = float.MaxValue, bMaxX = float.MinValue;
                 float bMinY = float.MaxValue, bMaxY = float.MinValue;
+                float bMinZ = float.MaxValue, bMaxZ = float.MinValue;
                 double bZSum = 0.0;
                 int bZCount = 0;
                 for (int v = 0; v < mirrorVertCount; v++)
@@ -883,6 +899,8 @@ public sealed unsafe partial class AlloyRenderer
                     if (vpW.X > bMaxX) bMaxX = vpW.X;
                     if (vpW.Y < bMinY) bMinY = vpW.Y;
                     if (vpW.Y > bMaxY) bMaxY = vpW.Y;
+                    if (vpW.Z < bMinZ) bMinZ = vpW.Z;
+                    if (vpW.Z > bMaxZ) bMaxZ = vpW.Z;
                     bZSum += vpW.Z;
                     bZCount++;
                 }
@@ -893,21 +911,89 @@ public sealed unsafe partial class AlloyRenderer
                     Vector2 boxFlow = allowFlow
                         ? FluidComputeBoxWorldFlow(runFlow, in m, s.MirrorVertScratch, mirrorStride, mirrorVertCount, s.MirrorIdxScratch, mirrorIdxCount)
                         : Vector2.Zero;
-                    if (boxCount >= s.WaterBoxScratch.Length)
-                        Array.Resize(ref s.WaterBoxScratch, Math.Max(32, s.WaterBoxScratch.Length * 2));
-                    s.WaterBoxScratch[boxCount++] = new FluidWaterBox
+                    if (bMaxZ - bMinZ > 0.50f)
                     {
-                        MinX = bMinX,
-                        MaxX = bMaxX,
-                        MinY = bMinY,
-                        MaxY = bMaxY,
-                        WaterZ = (float)(bZSum / bZCount),
-                        FlowVx = boxFlow.X,
-                        FlowVy = boxFlow.Y,
-                        FlowTurb = runTune.X,
-                        FlowFoam = runTune.Y,
-                        FlowMode = boxMode,
-                    };
+                        float splitZ = 0.5f * (bMinZ + bMaxZ);
+                        float hiMinX = float.MaxValue, hiMaxX = float.MinValue, hiMinY = float.MaxValue, hiMaxY = float.MinValue;
+                        float loMinX = float.MaxValue, loMaxX = float.MinValue, loMinY = float.MaxValue, loMaxY = float.MinValue;
+                        double hiZSum = 0.0, loZSum = 0.0;
+                        int hiCnt = 0, loCnt = 0;
+                        for (int v = 0; v < mirrorVertCount; v++)
+                        {
+                            int vo = v * mirrorStride;
+                            if (mirrorStride >= 6)
+                            {
+                                var nLocal = new Vector3(s.MirrorVertScratch[vo + 3], s.MirrorVertScratch[vo + 4], s.MirrorVertScratch[vo + 5]);
+                                Vector3 nWorld = Vector3.TransformNormal(nLocal, m);
+                                float nLen = nWorld.Length();
+                                if (nLen > 1e-4f && MathF.Abs(nWorld.Z) <= 0.75f * nLen) continue;
+                            }
+                            Vector3 vpW = Vector3.Transform(
+                                new Vector3(s.MirrorVertScratch[vo], s.MirrorVertScratch[vo + 1], s.MirrorVertScratch[vo + 2]), m);
+                            if (!float.IsFinite(vpW.X + vpW.Y + vpW.Z)) continue;
+                            if (vpW.Z >= splitZ)
+                            {
+                                if (vpW.X < hiMinX) hiMinX = vpW.X;
+                                if (vpW.X > hiMaxX) hiMaxX = vpW.X;
+                                if (vpW.Y < hiMinY) hiMinY = vpW.Y;
+                                if (vpW.Y > hiMaxY) hiMaxY = vpW.Y;
+                                hiZSum += vpW.Z;
+                                hiCnt++;
+                            }
+                            else
+                            {
+                                if (vpW.X < loMinX) loMinX = vpW.X;
+                                if (vpW.X > loMaxX) loMaxX = vpW.X;
+                                if (vpW.Y < loMinY) loMinY = vpW.Y;
+                                if (vpW.Y > loMaxY) loMaxY = vpW.Y;
+                                loZSum += vpW.Z;
+                                loCnt++;
+                            }
+                        }
+                        if (hiCnt > 0 && hiMaxX > hiMinX + 0.05f && hiMaxY > hiMinY + 0.05f)
+                        {
+                            if (boxCount >= s.WaterBoxScratch.Length)
+                                Array.Resize(ref s.WaterBoxScratch, Math.Max(32, s.WaterBoxScratch.Length * 2));
+                            s.WaterBoxScratch[boxCount++] = new FluidWaterBox
+                            {
+                                MinX = hiMinX, MaxX = hiMaxX, MinY = hiMinY, MaxY = hiMaxY,
+                                WaterZ = (float)(hiZSum / hiCnt),
+                                FlowVx = boxFlow.X, FlowVy = boxFlow.Y, FlowTurb = runTune.X, FlowFoam = runTune.Y,
+                                FlowMode = boxMode, TexId = tex,
+                            };
+                        }
+                        if (loCnt > 0 && loMaxX > loMinX + 0.05f && loMaxY > loMinY + 0.05f)
+                        {
+                            if (boxCount >= s.WaterBoxScratch.Length)
+                                Array.Resize(ref s.WaterBoxScratch, Math.Max(32, s.WaterBoxScratch.Length * 2));
+                            s.WaterBoxScratch[boxCount++] = new FluidWaterBox
+                            {
+                                MinX = loMinX, MaxX = loMaxX, MinY = loMinY, MaxY = loMaxY,
+                                WaterZ = (float)(loZSum / loCnt),
+                                FlowVx = boxFlow.X, FlowVy = boxFlow.Y, FlowTurb = runTune.X, FlowFoam = runTune.Y,
+                                FlowMode = boxMode, TexId = tex,
+                            };
+                        }
+                    }
+                    else
+                    {
+                        if (boxCount >= s.WaterBoxScratch.Length)
+                            Array.Resize(ref s.WaterBoxScratch, Math.Max(32, s.WaterBoxScratch.Length * 2));
+                        s.WaterBoxScratch[boxCount++] = new FluidWaterBox
+                        {
+                            MinX = bMinX,
+                            MaxX = bMaxX,
+                            MinY = bMinY,
+                            MaxY = bMaxY,
+                            WaterZ = (float)(bZSum / bZCount),
+                            FlowVx = boxFlow.X,
+                            FlowVy = boxFlow.Y,
+                            FlowTurb = runTune.X,
+                            FlowFoam = runTune.Y,
+                            FlowMode = boxMode,
+                            TexId = tex,
+                        };
+                    }
                 }
             }
             if (activeWaterBox && float.IsFinite(wz))
@@ -941,6 +1027,7 @@ public sealed unsafe partial class AlloyRenderer
                 {
                     Slot = slot,
                     Tex = tex,
+                    AlphaTex = 0,
                     BlendKey = blendKey,
                     Cull = cull,
                     FirstVert = firstVert,
@@ -949,9 +1036,14 @@ public sealed unsafe partial class AlloyRenderer
                     FlowTune = runTune,
                     FlowMapTex = flowMapTex,
                     FlowMapName = flowMapName,
+                    IsWaterfall = false,
                 };
             }
         }
+
+        VkFluidSyncWaterfalls(s, boxCount, fallbackTex, maxEdge, ref totalVerts, ref runCount,
+            ref lastMirrorRange, ref lastMirrorSig, ref mirrorStride, ref mirrorVertCount, ref mirrorIdxCount,
+            out int waterfallRunCount);
 
         if (nearestWaterDistSq < float.MaxValue)
             FluidWater.SetReferenceWaterZ(nearestWaterZ);
@@ -971,12 +1063,14 @@ public sealed unsafe partial class AlloyRenderer
                 a.SubdivSig = 0;
                 a.SubdivReady = false;
                 a.SubdivRunCount = 0;
+                a.WaterfallRunCount = 0;
                 a.SubdivVertCount = 0;
                 log.Always("AlloyRenderer: vk fluid subdivided water VBO upload refused -- falling back to stock water");
                 return;
             }
             a.SubdivSig = sig;
             a.SubdivRunCount = runCount;
+            a.WaterfallRunCount = waterfallRunCount;
             a.SubdivVertCount = totalVerts;
             a.SubdivMaxEdge = maxEdge;
             a.SubdivReady = true;
@@ -986,6 +1080,7 @@ public sealed unsafe partial class AlloyRenderer
             a.SubdivSig = sig;
             a.SubdivReady = false;
             a.SubdivRunCount = 0;
+            a.WaterfallRunCount = 0;
             a.SubdivVertCount = 0;
             a.SubdivMaxEdge = 0f;
         }
@@ -2098,7 +2193,8 @@ public sealed unsafe partial class AlloyRenderer
     private static void VkFluidEnsureObsStaticCands(VkFluidWaterState s)
     {
         ref VkFluidArea a = ref s.Area.Current;
-        if (a.ObsCandBuilt && a.ObsCandGen == StaticDbSetGen && a.ObsCandBoxGen == StaticBoxGen)
+        if (a.ObsCandBuilt && a.ObsCandGen == StaticDbSetGen && a.ObsCandBoxGen == StaticBoxGen
+            && a.ObsCandWfClock == FluidWater.WaterfallClock)
             return;
         int n = 0;
         VkFluidAppendStaticCandRange(s, _clsStart[(int)AlloyClass.Opaque], _clsEnd[(int)AlloyClass.Opaque],
@@ -2112,6 +2208,7 @@ public sealed unsafe partial class AlloyRenderer
         a.ObsCandWaterEnd = n;
         a.ObsCandGen = StaticDbSetGen;
         a.ObsCandBoxGen = StaticBoxGen;
+        a.ObsCandWfClock = FluidWater.WaterfallClock;
         a.ObsCandBuilt = true;
     }
 
@@ -2122,6 +2219,7 @@ public sealed unsafe partial class AlloyRenderer
         {
             int slot = _order[k];
             if (_oTri[slot] == IntPtr.Zero || !DbSlot(slot)) continue;
+            if (!waterPass && FluidWater.IsCapturedWaterfallSlot(slot)) continue;
             int recipe = _oDbRecipe[slot];
             if (waterPass)
             {
@@ -2240,6 +2338,7 @@ public sealed unsafe partial class AlloyRenderer
         {
             int slot = dyn[k];
             if (_oCls[slot] != targetCls || _oTri[slot] == IntPtr.Zero || !DbSlot(slot)) continue;
+            if (!waterPass && FluidWater.IsCapturedWaterfallSlot(slot)) continue;
             int recipe = _oDbRecipe[slot];
             if (waterPass)
             {
@@ -2639,6 +2738,7 @@ public sealed unsafe partial class AlloyRenderer
         int coalFirst = 0, coalCount = 0;
         bool drewAny = false;
         bool nearWater = FluidWater.CameraNearWater;
+        float camWaterZ = FluidWater.CameraWaterZ;
         bool blend = AlloyClasses.Blends((byte)AlloyClass.Water);
         int fallbackTex = 0;
         for (int g = _gBlendEnd; g < _gWaterEnd; g++)
@@ -2654,10 +2754,10 @@ public sealed unsafe partial class AlloyRenderer
         for (int r = 0; r < a.SubdivRunCount; r++)
         {
             ref SubdivRun run = ref s.SubdivRuns[r];
-            if (run.VertCount <= 0) continue;
+            if (run.IsWaterfall || run.VertCount <= 0) continue;
             if (!VkFluidRunVisible(run.Slot, out int part, out int recipe)) continue;
-            if (VkFluidTryPartWorldSphere(recipe, in SceneDb.PartWorld[part], out Vector3 runCenter, out float runRad)
-                && !FluidSphereInFrustum(planes, runCenter, runRad + FluidWaveCullMargin))
+            bool hasSphere = VkFluidTryPartWorldSphere(recipe, in SceneDb.PartWorld[part], out Vector3 runCenter, out float runRad);
+            if (hasSphere && !FluidSphereInFrustum(planes, runCenter, runRad + FluidWaveCullMargin))
                 continue;
 
             int runTex = VkFluidResolveSlotTex(run.Slot, part, recipe, run.Tex > 0 ? run.Tex : fallbackTex);
@@ -2672,7 +2772,11 @@ public sealed unsafe partial class AlloyRenderer
             }
             Vector4 runTune = runFlowMap != 0 ? run.FlowTune : new Vector4(run.FlowTune.X, run.FlowTune.Y, run.FlowTune.Z, 0f);
 
-            CullMode effCull = nearWater ? CullMode.None : runCull;
+            // Only disable backface culling on water runs near the camera's own water elevation so
+            // looking up from a lower plunge pool never exposes undersides of upper-tier water planes.
+            bool runNearCamWater = nearWater && (!hasSphere
+                || (runCenter.Z - runRad <= camWaterZ + 0.85f && runCenter.Z + runRad >= camWaterZ - 0.85f));
+            CullMode effCull = runNearCamWater ? CullMode.None : runCull;
             bool sameState = runTex == boundTex && runBlend == boundBlend && effCull == boundCull
                           && runFlowMap == boundFlowMap && run.Flow == boundFlow && runTune == boundFlowTune;
             if (coalCount > 0 && sameState && run.FirstVert == coalFirst + coalCount)
@@ -2743,10 +2847,15 @@ public sealed unsafe partial class AlloyRenderer
             Counters._drawsByClass[(byte)AlloyClass.Water]++;
         }
 
-        if (!drewAny) return;
-        ReadOnlySpan<ColorAttachment> colors = [new(c.Hdr, 0, 0, LoadOp.Load, StoreOp.Store, default), VkReactiveAttach(c)];
-        var depth = new DepthAttachment(c.Depth, 0, 0, LoadOp.Load, StoreOp.Store, WorldDepth.Clear);
-        VkFlushPass(cl, side, arena0, new RenderPassDesc(colors, depth), writesDepth: true);
+        if (drewAny)
+        {
+            ReadOnlySpan<ColorAttachment> colors = [new(c.Hdr, 0, 0, LoadOp.Load, StoreOp.Store, default), VkReactiveAttach(c)];
+            var depth = new DepthAttachment(c.Depth, 0, 0, LoadOp.Load, StoreOp.Store, WorldDepth.Clear);
+            VkFlushPass(cl, side, arena0, new RenderPassDesc(colors, depth), writesDepth: true);
+        }
+
+        if (a.WaterfallRunCount > 0)
+            VkFluidWaterfallPass(vk, cl, c, s, p, in vp, viewport, near, far, planes, fallbackTex, log);
     }
 
     /// <summary>Ensure the ballistic splash particle graphics program and pipeline exist.</summary>
@@ -2922,10 +3031,12 @@ public sealed unsafe partial class AlloyRenderer
                 a.SubdivReady = false;
                 a.SubdivSig = 0;
                 a.SubdivRunCount = 0;
+                a.WaterfallRunCount = 0;
                 a.SubdivVertCount = 0;
                 a.WaterBoxCount = 0;
             }
             if (FluidWater.WaterBoxCount > 0) FluidWater.SetWaterBoxes(default);
+            if (FluidWater.WaterfallCount > 0 || FluidWater.HasCapturedWaterfalls) FluidWater.ClearWaterfalls();
             return false;
         }
         if (a.SubdivReady && FluidWater.WaterBoxCount == 0 && a.WaterBoxCount > 0)

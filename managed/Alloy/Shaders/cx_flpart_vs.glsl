@@ -111,7 +111,7 @@ void main()
         float rad = baseSize * mix(0.20, 1.55, sqrt(ageNorm));
         worldPos = p.posAge.xyz + vec3(corner.x * rad, corner.y * rad, 0.0);
     }
-    else
+    else if (kind < 4.5)
     {
         // Kind 4: horizontal overtopping frothy foam wash sheet sliding over stone quay / ship deck.
         float vLen = length(p.velLife.xy);
@@ -124,6 +124,15 @@ void main()
         float radFwd  = radSide * mix(1.32, 1.08, ageNorm);
         vec2 offXY = side * (corner.x * radSide) + fwd * (corner.y * radFwd);
         worldPos = p.posAge.xyz + vec3(offXY, 0.0);
+    }
+    else
+    {
+        // Kind 5: compact, airy atmospheric waterfall mist wisp hugging the plunge base.
+        float ang = p.aux.z * 6.2831853 + ageNorm * 0.28 * (p.aux.z > 0.5 ? 1.0 : -1.0);
+        float cs = cos(ang), sn = sin(ang);
+        vec2 rotC = vec2(corner.x * cs - corner.y * sn, corner.x * sn + corner.y * cs);
+        float rad = baseSize * mix(0.65, 1.40, sqrt(ageNorm));
+        worldPos = p.posAge.xyz + uCamRight * (rotC.x * rad) + uCamUp * (rotC.y * rad);
     }
 
     vec4 clip = uVP * vec4(worldPos, 1.0);
