@@ -36,6 +36,8 @@ umask 077
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 # shellcheck source=tools/live/isolate.sh
 . "$ROOT/tools/live/isolate.sh"
+# shellcheck source=tools/live/live-turn.sh
+. "$ROOT/tools/live/live-turn.sh"
 NWN_DIR="${NWN_DIR:-$(python3 "$ROOT/tools/paths.py" NWN_DIR)}"
 REAL_USER_DIR="${NWN_USER_DIR:-$HOME/.local/share/Neverwinter Nights}"
 
@@ -53,6 +55,7 @@ OUT=""
 KEYS=""
 KEEP=0
 BESIDE_CLIENT=0
+LONG_SLOT=""
 CFG_LINES=()
 MOVE_ALIASES=()
 CHAR="${LIVE_CHAR:-fighter}"
@@ -133,6 +136,8 @@ while [ $# -gt 0 ]; do
         # Harness runs still queue on live.lock, and only this run's tagged processes are ever signalled;
         # timing and perf numbers are not comparable while sharing the GPU.
         --beside-client) BESIDE_CLIENT=1; shift ;;
+        # Hold the client lock for up to N seconds instead of the usual turn: everyone else on the box waits it out.
+        --long-slot)     LONG_SLOT="$2"; shift 2 ;;
         -h|--help)       sed -n '2,20p' "${BASH_SOURCE[0]}"; exit 0 ;;
         *) echo "run-live: unknown option $1" >&2; exit 2 ;;
     esac
@@ -161,15 +166,22 @@ GAME_BIN="$NWN_DIR/bin/linux-x86/nwmain-linux"
 command -v gamescope >/dev/null || { echo "run-live: gamescope not installed" >&2; exit 2; }
 require_xlib run-live || exit 2
 
+# What the run will take: its soak, and its key script. A showcase's own script runs inside the soak.
+[ -n "$OUT" ] || OUT="$ROOT/.scratch/live/$(date +%Y%m%d-%H%M%S)"
+OUT=$(realpath -m -- "$OUT")
+planned_keys=$KEYS
+[ -n "$SHOWCASE" ] && [ -z "$KEYS" ] && [ -f "$SHOWCASE_DIR/$SHOWCASE.keys" ] && planned_keys=$(cat "$SHOWCASE_DIR/$SHOWCASE.keys")
+planned=$(live_key_seconds "$planned_keys")
+if [ -z "$SHOWCASE" ]; then planned=$((planned + SECONDS_IN))
+elif [ "$SECONDS_IN" -gt "$planned" ]; then planned=$SECONDS_IN; fi
+live_plan run-live "$planned" "$LONG_SLOT" || exit 2
+
 # One client at a time: two nwmain processes fight over the GPU and the box has other agents building.
 # Parallel worktree agents queue on one machine-wide lock (up to 40 min) instead of refusing each other.
-LIVE_LOCK="${XDG_CACHE_HOME:-$HOME/.cache}/cx-build-slots/live.lock"
-mkdir -p "$(dirname "$LIVE_LOCK")"
-exec 9>"$LIVE_LOCK"
-if ! flock -n 9; then
-    echo "run-live: another live run holds $LIVE_LOCK -- waiting for it (up to 40 min)"
-fi
-flock -w 2400 9 || { echo "run-live: waited 40 min for $LIVE_LOCK -- giving up" >&2; exit 2; }
+# However the run ends, the copied CD key and player credentials go with it, even with --keep.
+RUN_TAG="run-live:$$:$OUT"
+USER_DIR="$OUT/home/.local/share/Neverwinter Nights"
+live_take_turn run-live "$RUN_TAG" "$OUT" "$USER_DIR/cdkey.ini" "$USER_DIR/nwnplayer.ini"
 other_clients=$(running_clients)
 if [ -n "$other_clients" ] && [ "$BESIDE_CLIENT" != 1 ]; then
     echo "run-live: a client is already running ($other_clients) -- refusing to start a second (pass --beside-client to allow)" >&2
@@ -179,14 +191,10 @@ if [ "$BESIDE_CLIENT" = 1 ]; then
     echo "run-live: beside     $(beside_client_note "$other_clients")"
 fi
 
-[ -n "$OUT" ] || OUT="$ROOT/.scratch/live/$(date +%Y%m%d-%H%M%S)"
 mkdir -p "$OUT" || exit 2
 chmod 700 "$OUT"
-OUT="$(cd "$OUT" && pwd)"
-RUN_TAG="run-live:$$:$OUT"
 
 FAKE_HOME="$OUT/home"
-USER_DIR="$FAKE_HOME/.local/share/Neverwinter Nights"
 # CX writes cx.log into the game's LOGS folder: the user directory's logs/, or where --move-alias LOGS puts it.
 LOG_DIR="$USER_DIR/logs"
 CX_LOG="$LOG_DIR/cx.log"
@@ -335,6 +343,7 @@ fi
 if [ -n "$SHOWCASE" ]; then
     (
         for _ in $(seq 1 $(( BOOT_TIMEOUT + 120 ))); do
+            kill -0 "$$" 2>/dev/null || exit 0
             resolved=$(cat "$SHOW_POLICY")
             for k in $(grep -o '@[A-Za-z0-9_]*@' "$SHOW_POLICY" | sort -u | tr -d @); do
                 id=$(grep -h "CXSHOW: id $k " "$USER_DIR"/logs/*.txt "$ENGINE_OUT" 2>/dev/null | head -1 | awk '{print $NF}')
@@ -426,13 +435,9 @@ cleanup() {
     for pid in $(tree_pids "${GS_PID:-}") ${CLIENT_PID:-} ${GS_PID:-} ${SHOW_PID:-}; do
         kill -KILL "$pid" 2>/dev/null
     done
-    live_sweep "$RUN_TAG"
-    # Never leave copied CD keys or player credentials in run directories, even with --keep.
-    if [ -n "${USER_DIR:-}" ]; then
-        rm -f "$USER_DIR/cdkey.ini" "$USER_DIR/nwnplayer.ini" 2>/dev/null
-    fi
+    live_release
 }
-trap cleanup EXIT INT TERM
+trap cleanup EXIT
 
 # A crashed client can sit as a zombie its parent never reaps, and `kill -0` succeeds on a zombie: test
 # the /proc state so a dead client ends the run instead of holding the machine-wide lock to the timeout.
@@ -556,10 +561,10 @@ if [ "$reached" = 1 ] && [ "$LADDER" = 1 ]; then
     echo "run-live: reached the area -- running the ladder, ${SECONDS_IN}s soak"
     python3 "$ROOT/tools/live/xtool.py" shot "$DISP" "$SHOTS/01-early.png" >> "$OUT/xtool.log" 2>&1
     ladder_start=$(date +%s)
-    python3 "$ROOT/tools/live/xtool.py" keys "$DISP" "$LADDER_KEYS" >> "$OUT/xtool.log" 2>&1 \
+    live_wait python3 "$ROOT/tools/live/xtool.py" keys "$DISP" "$LADDER_KEYS" >> "$OUT/xtool.log" 2>&1 \
         || echo "run-live: the ladder key/shot script failed (see $OUT/xtool.log)"
     rest=$(( SECONDS_IN - ($(date +%s) - ladder_start) ))
-    [ "$rest" -gt 0 ] && sleep "$rest"
+    [ "$rest" -gt 0 ] && live_wait sleep "$rest"
     python3 "$ROOT/tools/live/xtool.py" shot "$DISP" "$SHOTS/02-settled.png" >> "$OUT/xtool.log" 2>&1
     shots=$(find "$SHOTS" -name '*.png' | wc -l)
     [ -r "/proc/$CLIENT_PID/status" ] && peak_rss=$(awk '/VmHWM/{print $2}' "/proc/$CLIENT_PID/status" 2>/dev/null || echo "$peak_rss")
@@ -568,12 +573,12 @@ elif [ "$MENU" = 1 ] && [ "$menu_up" = 1 ]; then
     # build and settle. Both shots are of the menu, so a diff between them catches a half-built one.
     echo "run-live: the main menu has presented -- settling ${SECONDS_IN}s"
     half=$(( SECONDS_IN / 2 )); [ "$half" -lt 3 ] && half=3
-    sleep "$half"
+    live_wait sleep "$half"
     python3 "$ROOT/tools/live/xtool.py" shot "$DISP" "$SHOTS/01-early.png" >> "$OUT/xtool.log" 2>&1 \
         && shots=$((shots + 1))
     if [ -n "$KEYS" ]; then
         echo "run-live: keys       $KEYS"
-        python3 "$ROOT/tools/live/xtool.py" keys "$DISP" "$KEYS" >> "$OUT/xtool.log" 2>&1 \
+        live_wait python3 "$ROOT/tools/live/xtool.py" keys "$DISP" "$KEYS" >> "$OUT/xtool.log" 2>&1 \
             || echo "run-live: key injection failed (see $OUT/xtool.log)"
     fi
     if [ "$EXPECT_EXIT" -gt 0 ]; then
@@ -584,7 +589,7 @@ elif [ "$MENU" = 1 ] && [ "$menu_up" = 1 ]; then
         done
         echo "run-live: click test  $([ "$clicked_exit" = 1 ] && echo 'the client quit -- picking took' || echo 'the client is still up -- NOT PICKED')"
     fi
-    sleep "$half"
+    live_wait sleep "$half"
     python3 "$ROOT/tools/live/xtool.py" shot "$DISP" "$SHOTS/02-settled.png" >> "$OUT/xtool.log" 2>&1 \
         && shots=$((shots + 1))
     [ -r "/proc/$CLIENT_PID/status" ] && peak_rss=$(awk '/VmHWM/{print $2}' "/proc/$CLIENT_PID/status" 2>/dev/null || echo "$peak_rss")
@@ -594,18 +599,18 @@ elif [ "$reached" = 1 ]; then
     half=$(( SECONDS_IN / 2 )); [ "$half" -lt 1 ] && half=1
     # A showcase's script times its steps from the login, so its keys start at once and --seconds only adds soak after them.
     lead=$half; [ -n "$SHOWCASE" ] && lead=1
-    sleep "$lead"
+    live_wait sleep "$lead"
     if python3 "$ROOT/tools/live/xtool.py" shot "$DISP" "$SHOTS/01-early.png" >> "$OUT/xtool.log" 2>&1; then
         shots=$((shots + 1))
     fi
     if [ -n "$KEYS" ]; then
         echo "run-live: keys       $KEYS"
-        python3 "$ROOT/tools/live/xtool.py" keys "$DISP" "$KEYS" >> "$OUT/xtool.log" 2>&1 \
+        live_wait python3 "$ROOT/tools/live/xtool.py" keys "$DISP" "$KEYS" >> "$OUT/xtool.log" 2>&1 \
             || echo "run-live: key injection failed (see $OUT/xtool.log)"
     fi
     rest=$half
     if [ -n "$SHOWCASE" ]; then rest=$(( SECONDS_IN - ($(date +%s) - soak_start) )); [ "$rest" -lt 1 ] && rest=1; fi
-    sleep "$rest"
+    live_wait sleep "$rest"
     if python3 "$ROOT/tools/live/xtool.py" shot "$DISP" "$SHOTS/02-settled.png" >> "$OUT/xtool.log" 2>&1; then
         shots=$((shots + 1))
     fi
@@ -635,12 +640,12 @@ if [ "$alive_before_shutdown" = 1 ]; then
     yes_click="click:$((WIDTH / 2 - 160)),$((HEIGHT / 2 + 97))"
     menu_quit="click:$((WIDTH / 2)),$((HEIGHT - 65));sleep:1500;$yes_click;sleep:3000"
     if [ "$reached" = 1 ]; then
-        python3 "$ROOT/tools/live/xtool.py" keys "$DISP" \
+        live_wait python3 "$ROOT/tools/live/xtool.py" keys "$DISP" \
             "key:Escape;sleep:1200;click:$((WIDTH / 2)),$((HEIGHT / 2 + 127));sleep:1500;$yes_click;sleep:1500;$menu_quit" \
             >> "$OUT/xtool.log" 2>&1
     else
         # Never got in: the client is sitting at the main menu, so only the menu's own Exit applies.
-        python3 "$ROOT/tools/live/xtool.py" keys "$DISP" "$menu_quit" >> "$OUT/xtool.log" 2>&1
+        live_wait python3 "$ROOT/tools/live/xtool.py" keys "$DISP" "$menu_quit" >> "$OUT/xtool.log" 2>&1
     fi
     python3 "$ROOT/tools/live/xtool.py" shot "$DISP" "$SHOTS/03-quit.png" >> "$OUT/xtool.log" 2>&1
     python3 "$ROOT/tools/live/xtool.py" close "$DISP" >> "$OUT/xtool.log" 2>&1

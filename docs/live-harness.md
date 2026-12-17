@@ -12,7 +12,7 @@ runs the framework in a stub host with no GPU and no engine, cannot tell you.
     tools/live/run-live.sh --ladder                    # the scripted ladder below (70 s)
 
 Options: `--module NAME` `--seconds N` `--cfg 'key=value'` (repeatable) `--out DIR` `--keys SCRIPT`
-`--char NAME` `--width W` `--height H` `--boot-timeout N` `--min-lit N` `--keep` `--beside-client` `--ladder` `--camera-mode N` (0 chase, 1 top-down, 2 driving).
+`--char NAME` `--width W` `--height H` `--boot-timeout N` `--min-lit N` `--keep` `--beside-client` `--long-slot SECONDS` `--ladder` `--camera-mode N` (0 chase, 1 top-down, 2 driving).
 `--beside-client` lets a run start when another game client (`nwmain-linux` or `nwmain.exe`) the harness did not launch is already running, such as a developer's own open game. Harness runs still queue on the machine-wide `live.lock`, and only the run's own tagged processes are ever signalled or cleaned up; because the two clients share the GPU, the run notes at start and in `summary.txt` that its timing and perf numbers are not comparable.
 `--move-alias NAME` (repeatable) moves the run's folder for that `nwn.ini` alias (`NWSYNC`, `OVERRIDE`) to `$OUT/moved/` and points
 the alias there, as a player who keeps it off the default drive does. `--stage DIR` runs another staged `cx-linux-x64/`, such as an
@@ -25,7 +25,7 @@ under the player name `CX Harness` when `settings.tml` has none. It is graded as
 A `--keys` step `waitlog:<regex>:<timeout ms>` blocks until a `cx.log` line after the last match matches, so a login with uneven timing waits on the client rather than a guess; a timeout stops the script. `perf-save.sh --connect HOST:PORT --login SCRIPT` measures on a server.
 In a `--connect` run the start camera differs per login, so a fixed `scroll:` can land inside the character or do nothing. Frame a shot with several `hold:Left:700` turns and zoom notches, one shot each. Never send `key:Escape` to close chat: with chat already closed it opens the Options panel over every later shot.
 Exit code 0 is PASS, 1 is FAIL, 2 is a setup problem (no build staged, no client, a client already
-running without `--beside-client`, a stage built before `tools/live` or the runtime sources changed). It works from any worktree: it runs the `cx-linux-x64/` staged next to it, so build first.
+running without `--beside-client`, a stage built before `tools/live` or the runtime sources changed, a run longer than its turn). It works from any worktree: it runs the `cx-linux-x64/` staged next to it, so build first.
 
 ## NixOS outside the Steam runtime
 
@@ -43,7 +43,22 @@ tools/live/run-live.sh --nui
 ```
 
 The caller's `LD_LIBRARY_PATH` reaches the client and never gamescope, so a run from a dev shell (whose libstdc++ comes
-first on that path) still starts. A run queued behind another run's machine-wide lock says so, then waits up to 40 minutes.
+first on that path) still starts.
+
+## Taking turns
+
+Runs on one machine take turns on `live.lock`, whichever checkout they start from. A queued run waits up to 40 minutes. Once a
+minute it says who holds the lock (pid, the folder it was started in, its output folder), for how long, for about how long in
+all, and how many runs are queued. `CX_LIVE_LABEL` adds a name of your own to that line; without it, an agent's session id is used
+when its tool sets one.
+
+A turn is 5 minutes, counted from getting the lock. A run whose `--seconds` and `--keys` need more is refused before it queues
+(exit 2), and one that runs over is cut (exit 2, no verdict). Split the work into several runs, or pass `--long-slot SECONDS` and
+everyone else waits that long. `perf-save.sh` asks for the slot its `--soak` needs.
+
+A small keeper process holds the lock (`tools/live/live-turn.sh`). When the run is gone, even killed with SIGKILL, the keeper stops
+the client, removes the copied `cdkey.ini` and `nwnplayer.ini`, and frees the lock. INT and TERM end a run at once (exit 130
+and 143).
 
 `tools/live/run-proton-live.sh` and `run-proton.sh` pick Proton the same way (`tools/live/proton.sh`): `PROTON` when set,
 else Steam's Proton Experimental, else the GE-Proton `nix/pins.lock` pins (the `win` shell's, or fetched with
@@ -60,7 +75,7 @@ tools/live/run-proton-live.sh --nui
 ```
 
 `--ladder` and `--showcase NAME` host the same modules as `run-live.sh`, and their marks are in the run's `nwclientLog1.txt`.
-Like `run-live.sh`, `run-proton-live.sh` queues on `live.lock`, refuses by default when `nwmain-linux` or `nwmain.exe` is already running, and accepts `--beside-client` (printing the same perf warning at start and in its summary) and `--stage DIR`.
+Like `run-live.sh`, `run-proton-live.sh` queues on `live.lock`, refuses by default when `nwmain-linux` or `nwmain.exe` is already running, and accepts `--beside-client` (printing the same perf warning at start and in its summary), `--long-slot SECONDS` and `--stage DIR`.
 Under Proton a shot can read back the frame from before the last one the client presented, so take the pair again before two
 shots that match exactly count as evidence.
 

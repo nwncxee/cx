@@ -21,6 +21,8 @@
 set -uo pipefail
 umask 077
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+# shellcheck source=tools/live/live-turn.sh
+. "$ROOT/tools/live/live-turn.sh"
 SAVES=""; SHOW=""; SOAK=90; LABEL="run"; OVERRIDES=(); EXTRA=""; OVR=""; LIVE=(); PASSTIME=0; CONNECT=""; LOGIN=""
 while [ $# -gt 0 ]; do
     case "$1" in
@@ -88,6 +90,10 @@ if [ "$PASSTIME" = 1 ]; then
     ( while sleep 2; do grep -q '^vulkan frame' "$OUT/passtime.txt" 2>/dev/null && cp "$OUT/passtime.txt" "$OUT/passtime-world.txt"; done ) &
     keeper=$!
 fi
+# A soak longer than one turn on the client lock has to ask for it. A login may wait out its 300 s waitlog first.
+slot=$(( SOAK + $(live_key_seconds "$LOGIN;$EXTRA") + 120 ))
+[ -n "$CONNECT" ] && slot=$(( slot + 300 ))
+[ "$slot" -gt "$LIVE_TURN_SECONDS" ] && LIVE+=(--long-slot "$slot")
 "$ROOT/tools/live/run-live.sh" "${mode[@]}" --width 2544 --height 1378 --out "$OUT" --keep \
     ${args+"${args[@]}"} ${LIVE+"${LIVE[@]}"} --keys "$script" > "$OUT.harness.log" 2>&1
 rc=$?

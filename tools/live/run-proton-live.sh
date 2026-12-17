@@ -9,6 +9,7 @@
 #
 #   tools/live/run-proton-live.sh [--seconds N] [--width W] [--height H] [--cfg k=v]... [--menu] [--out DIR]
 #                                 [--stage DIR] [--nui | --ladder | --showcase NAME] [--keys 'script'] [--beside-client]
+#                                 [--long-slot SECONDS]
 #
 # --nui hosts the fixed NUI window module of run-live.sh (tools/live/ladder/cxnui.nss) built into the prefix's user
 # directory; --ladder hosts run-live.sh's verification ladder (tools/live/ladder/cxladder.nss) the same way, and its
@@ -21,13 +22,15 @@ set -u
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 # shellcheck source=tools/live/isolate.sh
 . "$ROOT/tools/live/isolate.sh"
+# shellcheck source=tools/live/live-turn.sh
+. "$ROOT/tools/live/live-turn.sh"
 # shellcheck source=tools/live/harness-lib.sh
 . "$ROOT/tools/live/harness-lib.sh"
 NWN_DIR="${NWN_DIR:-$(python3 "$ROOT/tools/paths.py" NWN_DIR)}"
 # shellcheck source=tools/live/proton.sh
 . "$ROOT/tools/live/proton.sh"
 MODULE="The Dark Ranger's Treasure"
-WIDTH=1280; HEIGHT=720; SECONDS_TO_RUN=60; MENU=0; REUSE=0; NUI=0; KEYS=""; KEYS_AT=60; SHOWCASE=""; BESIDE_CLIENT=0
+WIDTH=1280; HEIGHT=720; SECONDS_TO_RUN=60; MENU=0; REUSE=0; NUI=0; KEYS=""; KEYS_AT=60; SHOWCASE=""; BESIDE_CLIENT=0; LONG_SLOT=""
 OUT="$ROOT/.scratch/live/proton"
 STAGE_DIR=""
 CFGS=()
@@ -48,6 +51,7 @@ while [ $# -gt 0 ]; do
         --showcase) SHOWCASE="$2"; NUI=1; MODULE="cxshow"; shift 2 ;;
         --keys)    KEYS="$2"; shift 2 ;;
         --beside-client) BESIDE_CLIENT=1; shift ;;
+        --long-slot) LONG_SLOT="$2"; shift 2 ;;
         *) echo "run-proton-live: unknown option $1" >&2; exit 2 ;;
     esac
 done
@@ -61,14 +65,19 @@ require_xlib run-proton-live || exit 2
 proton_pick || exit 2
 [ -f "$STAGE/version.dll" ] || { echo "run-proton-live: build-win.sh first" >&2; exit 2; }
 
+# What the run will take: its clock, or its key script and the wait before it, whichever is longer.
+planned_keys=$KEYS
+[ -n "$SHOWCASE" ] && [ -z "$KEYS" ] && [ -f "$SHOW_DIR/$SHOWCASE.keys" ] && planned_keys=$(cat "$SHOW_DIR/$SHOWCASE.keys")
+planned=$(live_key_seconds "$planned_keys")
+[ "$planned" -gt 0 ] && [ "$NUI" = 0 ] && planned=$((planned + KEYS_AT))
+[ "$SECONDS_TO_RUN" -gt "$planned" ] && planned=$SECONDS_TO_RUN
+live_plan run-proton-live "$planned" "$LONG_SLOT" || exit 2
+
 # The machine-wide live lock: one client on this box at a time, Linux or Windows.
-LIVE_LOCK="${XDG_CACHE_HOME:-$HOME/.cache}/cx-build-slots/live.lock"
-mkdir -p "$(dirname "$LIVE_LOCK")"
-exec 9>"$LIVE_LOCK"
-if ! flock -n 9; then
-    echo "run-proton-live: another live run holds $LIVE_LOCK -- waiting for it (up to 40 min)"
-fi
-flock -w 2400 9 || { echo "run-proton-live: waited 40 min for $LIVE_LOCK -- giving up" >&2; exit 2; }
+# Absolute from here on: Proton resolves STEAM_COMPAT_DATA_PATH from its own cwd, not ours.
+OUT=$(realpath -m -- "$OUT")
+RUN_TAG="run-proton-live:$$:$OUT"
+live_take_turn run-proton-live "$RUN_TAG" "$OUT"
 other_clients=$(running_clients)
 if [ -n "$other_clients" ] && [ "$BESIDE_CLIENT" != 1 ]; then
     echo "run-proton-live: a client is already running ($other_clients) -- refusing to start a second (pass --beside-client to allow)" >&2
@@ -81,9 +90,6 @@ fi
 # --reuse keeps the Proton prefix, which costs a minute to build on every fresh run.
 [ "$REUSE" = 1 ] && [ -d "$OUT/pfx" ] || rm -rf "$OUT"
 mkdir -p "$OUT"
-# Absolute from here on: Proton resolves STEAM_COMPAT_DATA_PATH from its own cwd, not ours.
-OUT="$(cd "$OUT" && pwd)"
-RUN_TAG="run-proton-live:$$:$OUT"
 rm -rf "$OUT/shots" "$OUT/game" "$OUT/cx.log"
 SHOTS="$OUT/shots"; mkdir -p "$SHOTS"
 GS_LOG="$OUT/gamescope.log"
@@ -156,7 +162,7 @@ cleanup() {
     for pid in $(tree_pids "${GS_PID:-}") ${GS_PID:-}; do kill -KILL "$pid" 2>/dev/null; done
     live_sweep "$RUN_TAG"
 }
-trap cleanup EXIT INT TERM
+trap 'cleanup; live_release' EXIT
 
 DISP=""
 for _ in $(seq 1 200); do
@@ -185,7 +191,7 @@ while [ "$(date +%s)" -lt "$end" ] && kill -0 "$GS_PID" 2>/dev/null; do
         if [ -n "$KEYS" ] && [ "$keys_done" = 0 ] && keys_due; then
             keys_done=1
             sleep 1
-            python3 "$ROOT/tools/live/xtool.py" keys "$DISP" "$KEYS" >> "$OUT/xtool.log" 2>&1 \
+            live_wait python3 "$ROOT/tools/live/xtool.py" keys "$DISP" "$KEYS" >> "$OUT/xtool.log" 2>&1 \
                 || echo "run-proton-live: key injection failed (see $OUT/xtool.log)"
         fi
     done
