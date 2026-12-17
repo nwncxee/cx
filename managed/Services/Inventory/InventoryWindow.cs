@@ -715,8 +715,12 @@ internal sealed partial class InventoryWindow
             bool other = under >= 0 && below.Oid != oid;
             if (other && Mergeable(below, it)) return new InvAction(InvActKind.Merge, below.Oid, Other: oid);
             if (Model.Blank(y / InventoryModel.Rows)) return new InvAction(InvActKind.Refused, oid, Text: describe ? Loading : "");
-            if (other && below.Container && !it.Container && below.Oid != Loot.Oid)
+            if (other && below.Container && !it.Container)
+            {
+                if (_dragFromLoot && below.Oid == Loot.Oid)
+                    return new InvAction(InvActKind.Refused, oid, Text: describe ? "Already in that container." : "");
                 return new InvAction(_dragFromSlot >= 0 ? InvActKind.Unequip : InvActKind.Put, oid, X: AutoCell, Y: AutoCell, Other: below.Oid);
+            }
             if (!Model.Fits(x, y, _dragW, _dragH, oid, PageLimit))
                 return inBag ? new InvAction(InvActKind.Refused, oid, Text: describe ? "No room there." : "")
                              : new InvAction(toBag, oid, X: AutoCell, Y: AutoCell, Other: from);
@@ -925,7 +929,7 @@ internal sealed partial class InventoryWindow
         {
             case InvActKind.Move or InvActKind.Unequip or InvActKind.Take or InvActKind.Put when a.X == AutoCell:
                 TouchAt(a.Oid); Model.Stale(now);
-                if (a.Kind is InvActKind.Take or InvActKind.Put) Loot.Stale(now);
+                if (a.Kind is InvActKind.Take or InvActKind.Put || (Loot.Open && a.Other == Loot.Oid)) Loot.Stale(now);
                 return;
             case InvActKind.Buy when a.X == AutoCell: Model.Stale(now); return;
             case InvActKind.Buy: Model.Touch(a.Y / InventoryModel.Rows); Model.Stale(now); return;

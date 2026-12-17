@@ -230,20 +230,43 @@ internal sealed partial class InventoryWindow
                      $"a chest item dropped on a bag goes into it, ghosted where it was ({Said(acts)}, at {l.Items[0].X},{l.Items[0].Y})");
         l.Reset(InventoryModel.Invalid, b.Now);
 
-        // Given a bag open in the loot pane
-        // When the player drops a dagger on that bag in the backpack
-        // Then it is refused, as in the stock client
-        l.Reset(Bag, b.Now);
+        // Given a bag open in the loot pane (holding a gem)
+        // When the player drops a backpack dagger or worn helmet on that bag in the backpack
+        // Then it goes into that bag, matching stock CGuiMultiInvbox::HandleDragDropAsDest
+        l.Reset(Bag, b.Now); l.IsItem = true; l.Pages = 2; l.Fresh[0] = l.Fresh[1] = true;
+        l.Items[0] = new InvItem { Oid = Gem, X = 0, Y = 0, W = 1, H = 1, BaseId = 30 };
+        l.Count = 1;
         b.Drag(b.Cx(0), b.Cy(3), b.Cx(5), b.Cy(0));
-        check.Expect(acts.Count == 1 && acts[0].Kind == InvActKind.Refused, $"a drop on the bag open in the loot pane is refused ({Said(acts)})");
+        check.Expect(acts.Count == 1 && acts[0] == new InvAction(InvActKind.Put, Dagger, X: AutoCell, Y: AutoCell, Other: Bag),
+                     $"a backpack dagger dropped on the open bag goes into it ({Said(acts)})");
+
+        b.Drag(b.SlotX("head"), b.SlotY("head"), b.Cx(5), b.Cy(0));
+        bool unequipToOpen = acts.Count == 1 && acts[0] == new InvAction(InvActKind.Unequip, WornHelm, X: AutoCell, Y: AutoCell, Other: Bag);
+        if (unequipToOpen) w.MarkPending(acts[0]);
+        check.Expect(unequipToOpen && l.Fresh[0] && !l.Fresh[1],
+                     $"a worn helmet dropped on the open bag unequips into it and stales off-stream loot pages ({Said(acts)}, p0={l.Fresh[0]}, p1={l.Fresh[1]})");
+
+        // Given the same open bag holding a gem
+        // When the player drags the gem from the open bag onto that same bag's icon in the backpack
+        // Then it is refused (neither put into itself nor taken into the backpack), as in stock HandleDragDropAsDest
+        b.Drag(lx, ly, b.Cx(5), b.Cy(0));
+        check.Expect(acts.Count == 1 && acts[0].Kind == InvActKind.Refused,
+                     $"an item from the open bag dropped back onto that bag's icon is refused ({Said(acts)})");
+
+        // Given two bags in the backpack while the first bag is open
+        // When the player drags the gem from the open bag onto the second bag
+        // Then it goes into the second bag
+        InventoryModel m = w.Model;
+        m.Items[6] = new InvItem { Oid = Pouch, X = 1, Y = 3, W = 1, H = 1, BaseId = 66, Container = true };
+        m.Count = 7;
+        b.Drag(lx, ly, b.Cx(1), b.Cy(3));
+        check.Expect(acts.Count == 1 && acts[0] == new InvAction(InvActKind.Put, Gem, X: AutoCell, Y: AutoCell, Other: Pouch),
+                     $"an item from the open bag dropped onto a different bag goes into that bag ({Said(acts)})");
         l.Reset(InventoryModel.Invalid, b.Now);
 
         // Given two bags in the backpack
         // When the player drops one bag on the other
         // Then it is refused: a bag does not go inside a bag
-        InventoryModel m = w.Model;
-        m.Items[6] = new InvItem { Oid = Pouch, X = 1, Y = 3, W = 1, H = 1, BaseId = 66, Container = true };
-        m.Count = 7;
         b.Drag(b.Cx(1), b.Cy(3), b.Cx(5), b.Cy(0));
         check.Expect(acts.Count == 1 && acts[0].Kind == InvActKind.Refused, $"a bag dropped on a bag is refused ({Said(acts)})");
         m.Count = 6;
