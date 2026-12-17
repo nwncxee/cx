@@ -65,11 +65,12 @@ require_xlib run-proton-live || exit 2
 proton_pick || exit 2
 [ -f "$STAGE/version.dll" ] || { echo "run-proton-live: build-win.sh first" >&2; exit 2; }
 
-# What the run will take: its clock, or its key script and the wait before it, whichever is longer.
+# What the run will take: its clock, or its key script and the wait before it, whichever is longer. A module's keys wait
+# for its "enter" mark instead of KEYS_AT, which comes about as late.
 planned_keys=$KEYS
 [ -n "$SHOWCASE" ] && [ -z "$KEYS" ] && [ -f "$SHOW_DIR/$SHOWCASE.keys" ] && planned_keys=$(cat "$SHOW_DIR/$SHOWCASE.keys")
 planned=$(live_key_seconds "$planned_keys")
-[ "$planned" -gt 0 ] && [ "$NUI" = 0 ] && planned=$((planned + KEYS_AT))
+[ "$planned" -gt 0 ] && planned=$((planned + KEYS_AT))
 [ "$SECONDS_TO_RUN" -gt "$planned" ] && planned=$SECONDS_TO_RUN
 live_plan run-proton-live "$planned" "$LONG_SLOT" || exit 2
 

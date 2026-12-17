@@ -167,7 +167,7 @@ command -v gamescope >/dev/null || { echo "run-live: gamescope not installed" >&
 require_xlib run-live || exit 2
 
 # What the run will take: its soak, and its key script. A showcase's own script runs inside the soak.
-[ -n "$OUT" ] || OUT="$ROOT/.scratch/live/$(date +%Y%m%d-%H%M%S)"
+[ -n "$OUT" ] || OUT="$ROOT/.scratch/live/$(date +%Y%m%d-%H%M%S)-$$"
 OUT=$(realpath -m -- "$OUT")
 planned_keys=$KEYS
 [ -n "$SHOWCASE" ] && [ -z "$KEYS" ] && [ -f "$SHOWCASE_DIR/$SHOWCASE.keys" ] && planned_keys=$(cat "$SHOWCASE_DIR/$SHOWCASE.keys")
