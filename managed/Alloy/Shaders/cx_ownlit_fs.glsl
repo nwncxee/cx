@@ -1,4 +1,5 @@
 #include "cx_ownlit_head.glsl"
+#ifndef CX_OIT_FOLIAGE
 #ifndef CX_GLOW_WRITE
 #include "cx_localshadow.glsl"
 #endif
@@ -15,5 +16,9 @@
 #include "cx_overlays.glsl"
 #ifndef CX_GLOW_WRITE
 #include "cx_host_f.glsl"
+#endif
+#else
+#include "cx_surfaceframe.glsl"
+#include "cx_keyhole.glsl"
 #endif
 #include "cx_ownlit_main.glsl"

@@ -36,6 +36,9 @@ public sealed unsafe partial class AlloyRenderer
         /// <summary>Writes the reactive mask (<c>fragReact</c>, from <c>cx_reactive.glsl</c>); a content override of
         /// an effect stage that declares no second output leaves the mask alone.</summary>
         public bool React;
+        /// <summary>Writes the deferred foliage OIT targets (<c>oFolAlbedo</c>/<c>oFolNormal</c>); false if an
+        /// override of <c>cx_ownlit_fs</c> dropped the <c>CX_OIT_FOLIAGE</c> branch.</summary>
+        public bool OitFoliage;
         /// <summary>A content pair's program: its feature id and the pair's build generation it came from; 0 otherwise.</summary>
         public int Feat, Epoch;
         /// <summary>The variant a content program was built as; <see cref="ContentVariant.Forward"/> for a stock one.</summary>
@@ -253,7 +256,8 @@ public sealed unsafe partial class AlloyRenderer
         ReadOnlySpan<VkPrograms.Id> spliced =
         [
             VkPrograms.Id.Fullbright, VkPrograms.Id.Lit, VkPrograms.Id.LitDeferred, VkPrograms.Id.LitBlended,
-            VkPrograms.Id.DepthFeat, VkPrograms.Id.FullbrightGlow, VkPrograms.Id.LitGlow, VkPrograms.Id.SkyDome,
+            VkPrograms.Id.LitOitFoliage, VkPrograms.Id.DepthFeat, VkPrograms.Id.FullbrightGlow, VkPrograms.Id.LitGlow,
+            VkPrograms.Id.SkyDome,
         ];
         foreach (VkPrograms.Id id in spliced)
         {
@@ -364,6 +368,9 @@ public sealed unsafe partial class AlloyRenderer
         public bool HdrSpaceTried;
         /// <summary>The OIT accumulation is being issued: the lit and unlit stages write the weighted pair (<c>uOit</c> 1).</summary>
         public bool Oit;
+        /// <summary>The current OIT accumulation pass attaches the 4-target foliage pair (<c>oFolAlbedo</c>/<c>oFolNormal</c>)
+        /// so <see cref="WashFoliage"/> batches route through <see cref="VkPrograms.Id.LitOitFoliage"/>.</summary>
+        public bool OitFoliage;
         /// <summary>The blended batches this frame's accumulation stepped over, for the pass after the resolve.</summary>
         public int OitOut;
         /// <summary>The shadow terms a lit bind was handed have been said once.</summary>
@@ -401,7 +408,7 @@ public sealed unsafe partial class AlloyRenderer
     private const int ColourTargets = 8;
 
     /// <summary>Which attachment set a pipeline draws into.</summary>
-    private enum VkTargets : byte { Prepass, Colour, Forward, Decal, Mask, Velocity, ColourRefl, Probe, Oit, ForwardDepth, Cover, Glow, OitDepth, CoverDepth, ColourDry, ColourReflDry }
+    private enum VkTargets : byte { Prepass, Colour, Forward, Decal, Mask, Velocity, ColourRefl, Probe, Oit, ForwardDepth, Cover, Glow, OitDepth, CoverDepth, ColourDry, ColourReflDry, OitFoliage }
 
     /// <summary>The eight per-batch values, in <c>VkGlsl.Push</c>'s order; <see cref="Pull"/> is a wash batch's
     /// <see cref="WorldDepth.Pull"/> and zero for every other.</summary>
@@ -597,6 +604,7 @@ public sealed unsafe partial class AlloyRenderer
         ReadOnlySpan<VkPrograms.Id> ids =
         [
             VkPrograms.Id.Fullbright, VkPrograms.Id.Lit, VkPrograms.Id.LitDeferred, VkPrograms.Id.LitBlended,
+            VkPrograms.Id.LitOitFoliage,
             VkPrograms.Id.Depth, VkPrograms.Id.DepthKey, VkPrograms.Id.DepthFeat,
             VkPrograms.Id.FullbrightGlow, VkPrograms.Id.LitGlow, VkPrograms.Id.SkyDome,
             VkPrograms.Id.Decal, VkPrograms.Id.Water, VkPrograms.Id.WaterFluid, VkPrograms.Id.FluidObs, VkPrograms.Id.HighlightMask, VkPrograms.Id.Motion,
@@ -619,10 +627,12 @@ public sealed unsafe partial class AlloyRenderer
         AddDef(DeferredShadows.ShdCs, VkDefWaveOr(vk, null), "vk deferred shadow record");
         AddDef(DeferredLights.ShdCs, null, "vk deferred walk");
         AddDef(DeferredLights.ShdCs, "CX_FILM_PASS 1", "vk deferred film");
+        AddDef(ShdOitFolCs, null, "vk oit foliage light");
         if (vk.WaveOps)
         {
             AddDef(DeferredLights.ShdCs, VkDefWave, "vk deferred walk with wave lockstep");
             AddDef(DeferredLights.ShdCs, "CX_FILM_PASS 1\n" + VkDefWave, "vk deferred film with wave lockstep");
+            AddDef(ShdOitFolCs, VkDefWave, "vk oit foliage light with wave lockstep");
         }
         AddDef(MoverDebt.ShdCs, VkDefWaveOr(vk, null), "vk mover debt");
         AddDef(AlloyLights.ShdClusterCs, null, "vk froxel build");
@@ -745,7 +755,7 @@ public sealed unsafe partial class AlloyRenderer
     private static VkProg? VkBuild(VkBackend vk, VkPrograms.Id id, ExtenderLog log,
                                    bool embeddedOnly = false, bool allowEmbeddedFallback = true, VkProg? reuse = null)
     {
-        bool lit = id is VkPrograms.Id.Lit or VkPrograms.Id.LitDeferred or VkPrograms.Id.LitBlended or VkPrograms.Id.LitGlow or VkPrograms.Id.Decal;
+        bool lit = id is VkPrograms.Id.Lit or VkPrograms.Id.LitDeferred or VkPrograms.Id.LitBlended or VkPrograms.Id.LitOitFoliage or VkPrograms.Id.LitGlow or VkPrograms.Id.Decal;
         (string Vs, string Fs)? gl = VkPrograms.GlText(id, log, embeddedOnly);
         if (reuse != null && gl is { } g && reuse.Embedded == embeddedOnly
             && string.Equals(reuse.GlVs, g.Vs, StringComparison.Ordinal)
@@ -1006,7 +1016,8 @@ public sealed unsafe partial class AlloyRenderer
         if (vs == null || fs == null) { log.Always($"AlloyRenderer: the Vulkan {label} program did not compile -- {(vs == null ? ve : fe)}"); return null; }
         var p = new VkProg { Lit = lit, Label = label, SrcVs = t.Vs, SrcFs = t.Fs, Opaques = t.Opaques.ToArray(),
                           Refl = t.Fs.Contains("oReflN", StringComparison.Ordinal) && !t.Fs.Contains("#define CX_BLENDED_LIT", StringComparison.Ordinal),
-                          React = t.Fs.Contains("fragReact", StringComparison.Ordinal) };
+                          React = t.Fs.Contains("fragReact", StringComparison.Ordinal),
+                          OitFoliage = t.Fs.Contains("oFolAlbedo", StringComparison.Ordinal) };
         p.ReadsEngine = Array.Exists(p.Opaques, o => o.Set == 0 && o.Kind == VkBindKind.UniformBlock && o.Binding == UboSlots.Engine);
         p.ReadsPass = Array.Exists(p.Opaques, o => o.Set == 0 && o.Kind == VkBindKind.UniformBlock && o.Binding == UboSlots.Pass);
         p.TexBound = Array.Exists(p.Opaques, o => o.Set == 0 && o.Name == "uTex");
@@ -1774,7 +1785,7 @@ public sealed unsafe partial class AlloyRenderer
     private static bool VkTryPipeline(VkProg p, int fmt, VkTargets targets, int blend, out PipelineId id, bool asyncOnly)
     {
         int samples = targets == VkTargets.Cover ? _vkCover.Samples : 1;
-        long key = fmt | (long)targets << 4 | (long)blend << 8 | (long)samples << 24;
+        long key = fmt | (long)targets << 4 | (long)blend << 10 | (long)samples << 24;
         if (p.Pipes.TryGetValue(key, out id)) return !id.IsNull;
         VkColourState s = _vkc;
         var d = new PipelineDesc
@@ -1807,6 +1818,10 @@ public sealed unsafe partial class AlloyRenderer
         else if (targets == VkTargets.Oit)
         {
             OitPass.Attachments(ref d);
+        }
+        else if (targets == VkTargets.OitFoliage)
+        {
+            OitPass.FoliageAttachments(ref d, p.Id == VkPrograms.Id.LitOitFoliage);
         }
         // a probe face: alpha is the lit stage's 1 / distance, which every other stage leaves at the clear's "far"
         else if (targets == VkTargets.Probe)

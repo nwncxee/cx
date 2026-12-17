@@ -19,15 +19,17 @@ public sealed unsafe partial class AlloyRenderer
     private sealed class VkOitState
     {
         public VkBackend? Dev;
-        public ImageId Accum, Reveal, FrontDepth;
-        public int W, H;
+        public ImageId Accum, Reveal, FrontDepth, FolAlbedo, FolNormal;
+        public int W, H, FolW, FolH;
         public GuiVkProg? Resolve, ReactProg;
         /// <summary>The composite's blend, the plain one a <c>/alloy oitviz</c> view draws with,
         /// the fused compute composite (when <c>s.OitOut == 0</c>), and the reactive-only R8 pass.</summary>
         public PipelineId Blended, Plain, ResolveCs, ReactPipe;
+        /// <summary>Deferred once-per-pixel foliage lighting compute stages (<c>cx_oitfol_cs</c>), scalar and wave-lockstep.</summary>
+        public VkDefStage? FolLight, FolWave;
         public int Viz = -1, BlendDepth = -1, ReactBlendDepth = -1, ResolveCsGroup;
         public int FrontDepthMoves;
-        public bool Tried, ComputeTried, Live, FrontDepthCleared;
+        public bool Tried, ComputeTried, Live, FrontDepthCleared, FolTried, FolWaveFailed, FolLive;
     }
 
     private static VkOitState _vkOit = new();
@@ -43,8 +45,12 @@ public sealed unsafe partial class AlloyRenderer
         vk.Destroy(o.ReactPipe); o.ReactPipe = default;
         o.Resolve?.Destroy(vk); o.Resolve = null;
         o.ReactProg?.Destroy(vk); o.ReactProg = null;
+        VkDefStageFree(vk, ref o.FolLight);
+        VkDefStageFree(vk, ref o.FolWave);
         o.Tried = false;
         o.ComputeTried = false;
+        o.FolTried = false;
+        o.FolWaveFailed = false;
     }
 
     /// <summary>Does the blended range go through the pair this frame? GL's gate -- something blended, no capture,
@@ -80,8 +86,11 @@ public sealed unsafe partial class AlloyRenderer
         if (o.Accum.IsNull || o.W != w || o.H != h)
         {
             vk.Destroy(o.Accum); vk.Destroy(o.Reveal); vk.Destroy(o.FrontDepth);
+            vk.Destroy(o.FolAlbedo); vk.Destroy(o.FolNormal);
+            o.FolAlbedo = default; o.FolNormal = default;
+            o.FolW = 0; o.FolH = 0;
             o.Accum = vk.CreateImage(new ImageDesc(ImageKind.Tex2D, Format.Rgba16F, w, h, 1, 1, 1, 1,
-                                                   ImageUse.Sampled | ImageUse.ColorTarget, "vk oit accum", AliasLanes.Wide));
+                                                   ImageUse.Sampled | ImageUse.ColorTarget | ImageUse.Storage, "vk oit accum", AliasLanes.Wide));
             o.Reveal = vk.CreateImage(new ImageDesc(ImageKind.Tex2D, Format.R16F, w, h, 1, 1, 1, 1,
                                                     ImageUse.Sampled | ImageUse.ColorTarget, "vk oit reveal", AliasLanes.Second));
             o.FrontDepth = vk.CreateImage(new ImageDesc(ImageKind.Tex2D, Format.D32F, w, h, 1, 1, 1, 1,
@@ -211,16 +220,152 @@ public sealed unsafe partial class AlloyRenderer
         return true;
     }
 
-    /// <summary>The accumulation's own pass: the pair cleared to (0, 1), the scene depth tested and not written.</summary>
-    private static void VkOitFlush(CommandList cl, CommandList side, VkColourState s, int arena0)
+    /// <summary>The accumulation's own pass: the pair cleared to (0, 1) — plus the aliased foliage albedo/normal
+    /// pair cleared to 0 when deferred foliage lighting is active — against the scene depth tested and not written.</summary>
+    private static void VkOitFlush(CommandList cl, CommandList side, VkColourState s, int arena0, bool foliage = false)
     {
         VkOitState o = _vkOit;
+        if (foliage)
+        {
+            ReadOnlySpan<ColorAttachment> quad =
+            [
+                new(o.Accum, 0, 0, LoadOp.Clear, StoreOp.Store, Vector4.Zero),
+                new(o.Reveal, 0, 0, LoadOp.Clear, StoreOp.Store, Vector4.One),
+                new(o.FolAlbedo, 0, 0, LoadOp.Clear, StoreOp.Store, Vector4.Zero),
+                new(o.FolNormal, 0, 0, LoadOp.Clear, StoreOp.Store, Vector4.Zero),
+            ];
+            VkFlushPass(cl, side, arena0, new RenderPassDesc(quad, new DepthAttachment(s.Depth, 0, 0, LoadOp.Load, StoreOp.Store, WorldDepth.Clear)));
+            return;
+        }
         ReadOnlySpan<ColorAttachment> pair =
         [
             new(o.Accum, 0, 0, LoadOp.Clear, StoreOp.Store, Vector4.Zero),
             new(o.Reveal, 0, 0, LoadOp.Clear, StoreOp.Store, Vector4.One),
         ];
         VkFlushPass(cl, side, arena0, new RenderPassDesc(pair, new DepthAttachment(s.Depth, 0, 0, LoadOp.Load, StoreOp.Store, WorldDepth.Clear)));
+    }
+
+    /// <summary>True when at least one eligible <see cref="WashFoliage"/> batch sits in the blended range and the
+    /// deferred foliage targets (<c>oFolAlbedo</c> on <see cref="AliasLanes.Record"/>, <c>oFolNormal</c> on
+    /// <see cref="AliasLanes.Narrow"/>) and <c>cx_oitfol_cs</c> pipeline are ready on <paramref name="vk"/>.</summary>
+    private static bool VkOitFoliageActive(VkBackend vk, int w, int h, ExtenderLog log)
+    {
+        VkOitState o = _vkOit;
+        if (o.Dev != vk) return false;
+        VkProg? folProg = _vkc.Progs[(int)VkPrograms.Id.LitOitFoliage];
+        if (folProg == null || !folProg.OitFoliage) return false;
+        bool any = false;
+        for (int g = _gOpaqueEnd; g < _gBlendEnd; g++)
+        {
+            if (_gWash[g] == WashFoliage && _gLit[g] && !ShaderFeatures.IsContent(_gFeat[g]) && !_gDecal[g]
+                && !Issue.SitsOitOut(false, _gSrc[g], _gDst[g]))
+            {
+                any = true;
+                break;
+            }
+        }
+        if (!any) return false;
+        if (!o.FolTried)
+        {
+            o.FolTried = true;
+            o.FolLight = VkDefBuild(vk, ShdOitFolCs, null, "vk oit foliage light", log);
+            if (o.FolLight == null)
+                log.Always("AlloyRenderer: the Vulkan OIT foliage lighting stage was REFUSED (logged above) -- "
+                         + "soft-alpha foliage stays on forward LitBlended this session");
+        }
+        if (o.FolLight == null) return false;
+        if (vk.WaveOps && Lighting.DeferredWave.V && o.FolWave == null && !o.FolWaveFailed)
+        {
+            o.FolWave = VkDefBuild(vk, ShdOitFolCs, VkDefWave, "vk oit foliage light (wave)", log);
+            if (o.FolWave == null) o.FolWaveFailed = true;
+        }
+        if (o.FolAlbedo.IsNull || o.FolNormal.IsNull || o.FolW != w || o.FolH != h)
+        {
+            vk.Destroy(o.FolAlbedo); vk.Destroy(o.FolNormal);
+            o.FolAlbedo = vk.CreateImage(new ImageDesc(ImageKind.Tex2D, Format.Rgba16F, w, h, 1, 1, 1, 1,
+                                                       ImageUse.Sampled | ImageUse.ColorTarget, "vk oit foliage albedo", AliasLanes.Record));
+            o.FolNormal = vk.CreateImage(new ImageDesc(ImageKind.Tex2D, Format.Rgba16F, w, h, 1, 1, 1, 1,
+                                                       ImageUse.Sampled | ImageUse.ColorTarget, "vk oit foliage normal", AliasLanes.Narrow));
+            o.FolW = w; o.FolH = h;
+        }
+        return !o.FolAlbedo.IsNull && !o.FolNormal.IsNull;
+    }
+
+    /// <summary>Light the weighted-average foliage surface accumulated in <c>o.FolAlbedo</c>/<c>o.FolNormal</c> once
+    /// per covered pixel (<c>cx_oitfol_cs</c>) and add the weighted lit colour into <c>o.Accum</c> ahead of OIT resolve.</summary>
+    private static bool VkOitFoliageLight(VkBackend vk, CommandList cl, VkColourState s, in Matrix4x4 vp, in Matrix4x4 view,
+                                          in Matrix4x4 proj, int* viewport, float near, float far, BufferId slots,
+                                          bool displayBlend, ExtenderLog log)
+    {
+        VkOitState o = _vkOit;
+        int w = viewport[2], h = viewport[3];
+        if (w <= 0 || h <= 0) return true;
+        if (!Matrix4x4.Invert(vp, out Matrix4x4 invVp) || !Matrix4x4.Invert(view, out Matrix4x4 camToWorld)) return true;
+        if (!VkDefEnsureBlock(vk)) return false;
+        ReadOnlySpan<byte> rig = MemoryMarshal.AsBytes(AlloyLights.Staged);
+        if (!VkDefLights(vk, cl, rig, AlloyLights.UploadGen, log)) return false;
+
+        VkDefStage st = vk.WaveOps && Lighting.DeferredWave.V && o.FolWave != null ? o.FolWave : o.FolLight!;
+        bool table = !VkClusterCounts.IsNull;
+        bool volOn = _vkLightVol.FrameMap.W > 0f && !_vkLightVol.Image.IsNull;
+        int lights = volOn ? _vkLightVol.FrameLive : AlloyLights.UploadedLights;
+        int tiles = VkDefTiles(Lighting.DeferredTiles.V, table, lights);
+
+        int arena0 = s.ArenaUsed;
+        Array.Clear(st.Block);
+        LooseBlock.Capture(st.Members, st.Block);
+        try
+        {
+            BindPass(st.L.Cubes, viewport, near, far);
+            UploadMaterialModel(st.L.Material);
+            LooseBlock.Set(st.L.LightOcc, [Lighting.HiddenLights.V ? 1f : 0f, GlossyRough]);
+            LooseBlock.Set(st.L.LightVolMap, volOn ? _vkLightVol.FrameMap : Vector4.Zero);
+            LooseBlock.Set(st.L.LightVolLive, volOn ? _vkLightVol.FrameLive : 0);
+            LooseBlock.Set(st.L.SunMedia, 0f);
+            LooseBlock.Set(st.L.DisplayBlend, displayBlend ? 1 : 0);
+            if (st.L.Feat.Fog >= 0) UploadFog(st.L.Feat);
+            SkyView.UploadLitVk(st.L.SkyVp, st.L.SkyTerm, VkSkyMap, capturing: false);
+            Weather.UploadLit(st.L.Weather, st.L.WeatherLook, st.L.CoverVp, st.L.CoverLayer,
+                              -1, -1, -1, st.L.WxEdge, -1, -1, -1, capturing: false);
+            Weather.UploadMap(st.L.WxMapXf, st.L.WxMapP, capturing: false);
+        }
+        finally { LooseBlock.EndCapture(); }
+        int loose = VkArena(st.Block);
+        int pass = VkArenaPass();
+        if (loose < 0 || pass < 0) return false;
+
+        VkDeferredState d = _vkdef;
+        ref DeferredBlock b = ref d.Blk;
+        b.Rect = new Int4(viewport[0], viewport[1], w, h);
+        b.InvVp = invVp;
+        b.Proj = proj;
+        b.View = view;
+        b.EyePos = camToWorld.Translation;
+        b.LightCount = lights;
+        b.Tiles = tiles;
+        b.ShSize = default;
+        b.ShRes = 0;
+        Span<byte> blk = stackalloc byte[Std140.BlockBytes<DeferredBlock>()];
+        blk.Clear();
+        MemoryMarshal.Write(blk, in b);
+        cl.UpdateBuffer(d.Block, 0, blk);
+        int len = (s.ArenaUsed - arena0 + 3) & ~3;
+        if (len > 0) cl.UpdateBuffer(s.Arena, arena0, s.ArenaBytes.AsSpan(arena0, Math.Min(len, ArenaCap - arena0)));
+
+        ReadOnlySpan<ImageId> read = [o.FolAlbedo, o.FolNormal];
+        cl.ReadImages(read);
+        cl.SetPipeline(st.Pipe);
+        VkDefBindSet(cl, st, o.Accum, default, loose, pass, slots, depthOn: false,
+                     lightVol: volOn ? _vkLightVol.Image : default,
+                     folAlbedo: o.FolAlbedo, folNormal: o.FolNormal);
+        cl.Dispatch((w + VkDefGroup - 1) / VkDefGroup, (h + VkDefGroup - 1) / VkDefGroup);
+
+        if (!o.FolLive)
+        {
+            o.FolLive = true;
+            log.Always($"AlloyRenderer: deferred OIT foliage lighting is LIVE at {w}x{h} (light.oitfoliage)");
+        }
+        return true;
     }
 
     /// <summary>The composite over the scene colour, in a pass of its own. False only when the uniform arena is full.</summary>

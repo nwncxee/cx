@@ -134,15 +134,15 @@ pub const OIT_LIT_MUL: i32 = 131_072; // 1 << 17
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
 pub const OIT_NOCULL_MUL: i32 = 65_536; // 1 << 16
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
-pub const OIT_FEAT_MUL: i32 = 16; // 1 << 4
+pub const OIT_FEAT_MUL: i32 = 32; // 1 << 5
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
-pub const OIT_FEAT_MAX: i32 = 4_095;
+pub const OIT_FEAT_MAX: i32 = 2_047;
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
-pub const OIT_VAO_MUL: i32 = 4; // 1 << 2
+pub const OIT_VAO_MUL: i32 = 8; // 1 << 3
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
 pub const OIT_VAO_MOD: i32 = 4;
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
-pub const OIT_WASH_MAX: i32 = 3;
+pub const OIT_WASH_MAX: i32 = 7;
 
 /// `PackBlendKey` byte-lane multipliers (`wash << 16 | src << 8 | dst`).
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]

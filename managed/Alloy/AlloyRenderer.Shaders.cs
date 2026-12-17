@@ -22,6 +22,9 @@ public sealed unsafe partial class AlloyRenderer
     /// <summary>The dedicated deferred sun compute stage: evaluates sun shadows and direct sun diffuse/SSS/specular
     /// over visible G-buffer pixels on dry/rain outdoor frames.</summary>
     internal const string ShdDefSunCs = "cx_defsun_cs";
+    /// <summary>Once-per-pixel deferred lighting compute stage for stock-shader soft-alpha foliage accumulated into
+    /// OIT material buffers (<c>LitOitFoliage</c>, <c>light.oitfoliage</c>).</summary>
+    internal const string ShdOitFolCs = "cx_oitfol_cs";
 
     /// <summary>The per-draw block, reached through <c>uDrawIdx[uDrawBase + gl_DrawID]</c>: everything that
     /// varies per part, so one multidraw covers a group. Records persist by ownership slot; its binding

@@ -13,10 +13,21 @@ flat in int vDraw;             // this fragment's CxDraw record: the material co
 #include "cx_lodalpha.glsl"
 #include "cx_drawbuf.glsl"
 #include "cx_featdecl.glsl"
+#ifndef CX_OIT_FOLIAGE
 #include "cx_keyfogdecl.glsl"
 #include "cx_chartbuf.glsl"
 #include "cx_plt.glsl"
 #include "cx_conbuf.glsl"
+#else
+uniform vec4 uFogParams;
+uniform vec4 uFogColor;
+uniform vec3 uFogSky;
+uniform vec3 uFogSkyColor;
+uniform vec3 uEyePos;
+uniform vec3 uKeyholeDia;
+uniform vec2 uKeyholeCam;
+uniform vec3 uPixel;
+#endif
 uniform sampler2D uTex;
 #define CX_ARRIVE_SECONDS 0.6   // CX-52: a streamed diffuse's fade-in, see the diffuse sample
 #define CX_ARRIVE_MIPS 6.0      // ...starting this many mips blurred
@@ -31,7 +42,7 @@ uniform sampler2D uIllumTex;   // slot 5: self-illumination
 uniform sampler2D uAoTex;      // #146 slot 7: baked ambient occlusion in r
 // CX-43: uAreaAmbient / uAreaDiffuse / uAreaDir ride the pass block.
 #include "cx_pass.glsl"
-#ifndef CX_GLOW_WRITE
+#if !defined(CX_GLOW_WRITE) && !defined(CX_OIT_FOLIAGE)
 #include "cx_skyview.glsl"
 #endif
 uniform mat4 uVP;              // this frame's view-projection, shared with cx_ownlit_v for content m_vp / m_vp_inv
@@ -39,18 +50,18 @@ uniform int uViz;              // /alloy viz, see OwnedLitFsMain
 // #121: the per-area IBL probe, holding LINEAR radiance (EnvProbe captures with uCapture = 1, which
 // is what skips the display-space encode below). uProbeMips 0 = nothing captured yet, so no ambient
 // specular at all -- the pre-#121 behaviour, never a half-written cube.
-#ifndef CX_GLOW_WRITE
+#if !defined(CX_GLOW_WRITE) && !defined(CX_OIT_FOLIAGE)
 uniform samplerCube uProbe;
 #endif
 // uProbeMips / uProbeGain / uSceneEnv ride the pass block (cx_pass).
 uniform int uCapture;          // 1 = this draw IS the probe capture: stay linear, never sample uProbe; 2 = the planar reflection's mirrored draw
 uniform float uMirrorZ;        // uCapture 2: the mirror plane's world z -- what lies under it would mirror up over the reflection
-#ifndef CX_GLOW_WRITE
+#if !defined(CX_GLOW_WRITE) && !defined(CX_OIT_FOLIAGE)
 uniform sampler2D uSsao;       // #379: this frame's screen-space visibility (SsaoPass), at gl_FragCoord
 #endif
 uniform int uSsaoOn;           // >0 when this BATCH is in the depth SsaoPass read; <0 names why not (viz 35)
 uniform int uSsaoHalf;         // post.halfres: 1 = uSsao is half the frame's extent, read bilaterally
-#ifndef CX_GLOW_WRITE
+#if !defined(CX_GLOW_WRITE) && !defined(CX_OIT_FOLIAGE)
 uniform sampler2D uSceneDepth; // the prepass depth SsaoPass read, to check the pixel is OURS (viz 37)
 #endif
 uniform float uAoDirect;       // /ao direct: how much of the screen-space occlusion the DIRECT terms take (ADR 0061)
@@ -65,6 +76,10 @@ uniform float uAlphaCut;
 uniform int uSolid;
 const float CX_SOLID_ALPHA = 0.99;
 layout(location = 0) out vec4 frag;
+#ifdef CX_OIT_FOLIAGE
+layout(location = 2) out vec4 oFolAlbedo;
+layout(location = 3) out vec4 oFolNormal;
+#endif
 #if defined(CX_DEPTH_ONLY) && !defined(CX_CAST)
 // a content pair's depth twin doubles as its outline-highlight mask: location 0 takes the root's colour
 // there, and nothing in the prepass, whose draw buffer 0 is NONE or masked off
@@ -80,7 +95,7 @@ float CxCastHash(uvec2 p)
     return (m[(p.y & 3u) * 4u + (p.x & 3u)] + 0.5) / 16.0;
 }
 #endif
-#ifndef CX_GLOW_WRITE
+#if !defined(CX_GLOW_WRITE) && !defined(CX_OIT_FOLIAGE)
 #include "cx_ssr.glsl"
 #include "cx_depthlin.glsl"
 #include "cx_reflrec.glsl"
@@ -92,17 +107,19 @@ float CxCastHash(uvec2 p)
 /// deferred twin records it for the rain splash that lands here.
 float cxWxStand = 0.0;
 // CX-188: the deferred pass's light record, read by a forward fragment lying on a deferred surface (blended only)
-#ifndef CX_GLOW_WRITE
+#if !defined(CX_GLOW_WRITE) && !defined(CX_OIT_FOLIAGE)
 layout(binding = 26) uniform usampler2D uLightRec;
 #endif
 uniform int uLightRecOn;
 // The baked tile lights' volume, as the blended walk reads it (CX_BLENDED_LIT in cx_lightfrag.glsl):
 // TextureSlots.LightVolBlended, the unit past every one the lit and content stages claim.
+#ifndef CX_OIT_FOLIAGE
 layout(binding = 35) uniform sampler3D uLightVol;
+#endif
 uniform vec4 uLightVolMap;   // xyz: world corner of texel (0, 0, 0); w: 1 / cell, 0 = no volume this frame
 uniform int uLightVolLive;   // the lights ahead of the baked ones' records: the ones the walk still adds itself
 // Fluid water wave-spillage & overflow ground-wetness clipmap (RG16F: R=wet, G=wet*topZ; 60 s drying).
-#ifndef CX_GLOW_WRITE
+#if !defined(CX_GLOW_WRITE) && !defined(CX_OIT_FOLIAGE)
 #include "cx_fluidblk.glsl"
 layout(binding = 28) uniform sampler2D uFlGroundWet;
 #endif
@@ -116,7 +133,7 @@ uniform int uLmMoverOff;
 // prepassed ground, a cutout drawn over it, a wash's interior -- folds the layer into its albedo and is lit once.
 uniform int uDecal;      // 1 = fold the layer into this surface; 2 = a decal batch whose on-surface fragments the layer took
 uniform vec2 uDecalZ;    // the folded projection's (M33, M43), as CxDepthViewZ takes them
-#ifndef CX_GLOW_WRITE
+#if !defined(CX_GLOW_WRITE) && !defined(CX_OIT_FOLIAGE)
 layout(rgba16f, binding = 6) readonly uniform image2D uDecalLayer;
 layout(rg32f, binding = 7) readonly uniform image2D uDecalSurf;
 #endif
@@ -139,7 +156,7 @@ const float CX_DECAL_UNWRITTEN = 1.0;
 /// surface the prepass depth is, so both ask with CX_DECAL_DIP. A surface folding the layer asks it of the nearest
 /// decal and knows what it is: tileset ground folds a dipping decal, anything else leaves the layer's share unshown,
 /// which is what a decal under an opaque surface looks like.
-#ifndef CX_GLOW_WRITE
+#if !defined(CX_GLOW_WRITE) && !defined(CX_OIT_FOLIAGE)
 bool CxDecalOn(float z, float d, float dip)
 {
     if (!(z > 0.0 && z < CX_DECAL_UNWRITTEN)) return false;
@@ -152,7 +169,7 @@ bool CxDecalOn(float z, float d, float dip)
 #include "cx_oitout.glsl"
 #include "cx_slotbits.glsl"
 #include "cx_border.glsl"
-#ifndef CX_GLOW_WRITE
+#if !defined(CX_GLOW_WRITE) && !defined(CX_OIT_FOLIAGE)
 #include "cx_silhouettemix.glsl"
 #endif
 /// the depth encode's own rounding, nothing more: #119 makes a prepassed fragment's depth EQUAL
@@ -182,7 +199,7 @@ const float CX_ENV_PAT_MAX = 4.0;
 // a plain bilinear upsample drags a wall's occlusion out over the floor in front of it. The
 // tolerance is the fragment's own depth slope (a steep surface accepts what a flat one rejects), and
 // where no tap agrees at all the nearest one is taken whole rather than a blend of four wrong ones.
-#ifndef CX_GLOW_WRITE
+#if !defined(CX_GLOW_WRITE) && !defined(CX_OIT_FOLIAGE)
 float CxSsaoAt(ivec2 pix, float myDepth, float slope)
 {
     if (uSsaoHalf == 0) return texelFetch(uSsao, pix, 0).r;

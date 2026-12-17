@@ -99,6 +99,7 @@ internal static class ShaderStages
         (AlloyLights.ShdClusterCs,         Banner),
         (DeferredLights.ShdCs,             Banner + Record),
         (AlloyRenderer.ShdDefSunCs,        Banner + Record),
+        (AlloyRenderer.ShdOitFolCs,        Banner),
         (DeferredShadows.ShdCs,            Banner),
         (MoverDebt.ShdCs,                  Banner),
         (MoverDebt.ApplyCs,                Banner),
@@ -215,7 +216,7 @@ internal static class ShaderStages
     /// that declares it. A missing switch arm is otherwise invisible until a program builds from "".</summary>
     internal static bool SelfCheck(ExtenderLog log)
     {
-        bool ok = All.Length == 52 && BindlessRef.Length <= ShaderResource.ResRefBytes;
+        bool ok = All.Length == 53 && BindlessRef.Length <= ShaderResource.ResRefBytes;
         foreach ((string r, string header) in All)
         {
             string src = Source(r);

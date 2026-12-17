@@ -17,7 +17,7 @@ internal static class VkPrograms
     /// that pass down rather than failing the frame.</summary>
     internal enum Id
     {
-        Fullbright, Lit, LitDeferred, LitBlended, Depth, DepthKey, DepthFeat, FullbrightGlow, LitGlow, SkyDome, LitDeferredNoSun, LitDeferredNoSoft, Decal, Water, WaterFluid, FluidObs, HighlightMask, Motion, Grass,
+        Fullbright, Lit, LitDeferred, LitBlended, LitOitFoliage, Depth, DepthKey, DepthFeat, FullbrightGlow, LitGlow, SkyDome, LitDeferredNoSun, LitDeferredNoSoft, Decal, Water, WaterFluid, FluidObs, HighlightMask, Motion, Grass,
         GrassBlade, GrassDepth, GrassBladeDepth, GrassMotion, GrassBladeMotion,
     }
 
@@ -25,7 +25,7 @@ internal static class VkPrograms
     private const string GlowWrite = "CX_GLOW_WRITE 1";
 
     internal static readonly Id[] All =
-        [Id.Fullbright, Id.Lit, Id.LitDeferred, Id.LitBlended, Id.Depth, Id.DepthKey, Id.DepthFeat, Id.FullbrightGlow, Id.LitGlow, Id.SkyDome];
+        [Id.Fullbright, Id.Lit, Id.LitDeferred, Id.LitBlended, Id.LitOitFoliage, Id.Depth, Id.DepthKey, Id.DepthFeat, Id.FullbrightGlow, Id.LitGlow, Id.SkyDome];
 
     /// <summary>The glow-layer twin of a colour program: the additive class draws through it into the 8-bit
     /// display-space layer.</summary>
@@ -114,7 +114,7 @@ internal static class VkPrograms
                 if (id == Id.FullbrightGlow) f = ShaderStages.WithDefine(f, GlowWrite);
                 return (Final(v, log, what, true), Final(f, log, what, true));
             }
-            case Id.Lit or Id.LitDeferred or Id.LitDeferredNoSun or Id.LitDeferredNoSoft or Id.LitBlended or Id.LitGlow or Id.Decal:
+            case Id.Lit or Id.LitDeferred or Id.LitDeferredNoSun or Id.LitDeferredNoSoft or Id.LitBlended or Id.LitOitFoliage or Id.LitGlow or Id.Decal:
             {
                 (string v, string f) = LitTexts(log, what, embeddedOnly);
                 if (id == Id.LitDeferred) f = Programs.WithDeferred(f);
@@ -126,6 +126,11 @@ internal static class VkPrograms
                 else if (id == Id.LitDeferredNoSoft)
                 {
                     f = Programs.WithDeferred(Programs.WithoutSunSoft(f));
+                }
+                else if (id == Id.LitOitFoliage)
+                {
+                    f = Programs.WithoutSunSoft(f);
+                    f = ShaderStages.WithDefine(f, "CX_OIT_FOLIAGE 1");
                 }
                 else if (id is Id.LitBlended or Id.LitGlow)
                 {
@@ -202,7 +207,7 @@ internal static class VkPrograms
     /// <summary>Does program <paramref name="id"/> draw wash batches, and so take <see cref="WorldDepth.Pull"/>? The
     /// colour phase's programs, the alpha-tested depth stage (for blended front/back depth sweeps), and the highlight
     /// mask; the prepass pushes zero pull.</summary>
-    internal static bool Pulled(Id id) => id is Id.Fullbright or Id.Lit or Id.LitDeferred or Id.LitDeferredNoSun or Id.LitDeferredNoSoft or Id.LitBlended or Id.DepthFeat or Id.FullbrightGlow or Id.LitGlow or Id.HighlightMask;
+    internal static bool Pulled(Id id) => id is Id.Fullbright or Id.Lit or Id.LitDeferred or Id.LitDeferredNoSun or Id.LitDeferredNoSoft or Id.LitBlended or Id.LitOitFoliage or Id.DepthFeat or Id.FullbrightGlow or Id.LitGlow or Id.HighlightMask;
 
     /// <summary>Content pair <paramref name="feat"/>'s <paramref name="v"/> program translated for Vulkan, from the text
     /// its GL program compiled (library swaps, then the hosted splice); null when that variant is not built on GL.</summary>
@@ -381,7 +386,7 @@ internal static class VkPrograms
 
     /// <summary>The programs whose vertex stage takes the wash's pull, written out from the spec: those that draw a
     /// wash's colour or blended depth, and the highlight mask that tests against its depth.</summary>
-    private static readonly Id[] PulledIds = [Id.Fullbright, Id.Lit, Id.LitDeferred, Id.LitDeferredNoSun, Id.LitDeferredNoSoft, Id.LitBlended, Id.DepthFeat, Id.FullbrightGlow, Id.LitGlow, Id.HighlightMask];
+    private static readonly Id[] PulledIds = [Id.Fullbright, Id.Lit, Id.LitDeferred, Id.LitDeferredNoSun, Id.LitDeferredNoSoft, Id.LitBlended, Id.LitOitFoliage, Id.DepthFeat, Id.FullbrightGlow, Id.LitGlow, Id.HighlightMask];
 
     /// <summary>Every program here, translated and compiled for Vulkan 1.3, its loose block reflected. Oracles:
     /// shaderc's verdict on each stage; the push block's offsets against the hand-written 0, 4 .. 28 its eight
@@ -489,6 +494,25 @@ internal static class VkPrograms
                          && !glowBinds.Contains(VulkanToolchain.SampledBase + EnvProbe.ProbeUnit)
                          && !glowBinds.Contains(VulkanToolchain.SampledBase + TextureSlots.Ssao),
                 "LitGlow SPIR-V drops local cube shadows, sun shadows, env probe, and SSAO bindings");
+        }
+        VkProgramText litFol = Text(Id.LitOitFoliage, log, embeddedOnly: true);
+        check.Expect(litFol.Error == null
+                     && litFol.Fs.Contains("#define CX_OIT_FOLIAGE 1", StringComparison.Ordinal)
+                     && litFol.Fs.Contains("oFolAlbedo", StringComparison.Ordinal)
+                     && litFol.Fs.Contains("oFolNormal", StringComparison.Ordinal)
+                     && !litFol.Fs.Contains(Programs.SunSoftDefine, StringComparison.Ordinal),
+            "LitOitFoliage compiles with CX_OIT_FOLIAGE and writes weighted foliage material targets");
+        if (frags.TryGetValue(Id.LitOitFoliage, out byte[]? folSpv))
+        {
+            List<uint> folBinds = Bindings(folSpv);
+            check.Expect(!folBinds.Contains(VulkanToolchain.SampledBase + AlloyRenderer.CubeUnit)
+                         && !folBinds.Contains(VulkanToolchain.SampledBase + AlloyRenderer.SunUnit)
+                         && !folBinds.Contains(VulkanToolchain.SampledBase + EnvProbe.ProbeUnit)
+                         && !folBinds.Contains(VulkanToolchain.SampledBase + TextureSlots.Ssao)
+                         && !folBinds.Contains(VulkanToolchain.SampledBase + TextureSlots.SkyMap)
+                         && !folBinds.Contains(VulkanToolchain.SampledBase + TextureSlots.LightVolBlended)
+                         && !folBinds.Contains(VulkanToolchain.SampledBase + TextureSlots.VFog),
+                "LitOitFoliage SPIR-V drops shadow, probe, SSAO, sky, light-volume, and volumetric-fog bindings");
         }
         VkProgramText litDefNoSun = Text(Id.LitDeferredNoSun, log, embeddedOnly: true);
         check.Expect(litDefNoSun.Error == null

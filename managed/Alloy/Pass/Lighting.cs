@@ -14,7 +14,7 @@ internal static class Lighting
                                          Daylight, DayLow, DayHigh, Flicker, FlickerSpeed, SsrRough, Relevance, Floor, FullModel;
     internal static readonly Knob<int> Fadeout, ProbeSize, BinCap, SsrDetail, SsrPlanarRes;
     internal static readonly Knob<bool> Probe, ReachFade, HiddenLights, Brdf, Grazing, SpecAa, Ssr, SsrPlanar,
-                                        Deferred, DeferredTiles, DeferredWave, LightRec, TileVolume, BlendVolume;
+                                        Deferred, DeferredTiles, DeferredWave, LightRec, TileVolume, BlendVolume, OitFoliage;
 
     static Lighting()
     {
@@ -106,6 +106,9 @@ internal static class Lighting
         // The A/B for the blended lit stage reading the same volume: 0 has every see-through fragment add each baked
         // tile light itself again, as it did before the stage read the volume.
         BlendVolume = G.Toggle("blendvolume", "blendvolume", true, Tier.ChatOnly).AllowServer();
+        // CX-786: light stock-shader soft-alpha foliage once per pixel after OIT material accumulation instead of once
+        // per overlapping leaf layer; 0 restores per-layer forward lighting (LitBlended) for A/B parity comparison.
+        OitFoliage = G.Toggle("oitfoliage", "oitfoliage", true, Tier.ChatOnly).AllowServer();
         // CX-188: the fallback light record's A/B -- allows unfurled ground decals to inherit the deferred pass's
         // surface lighting when the decal fold layer is unavailable; independent blended meshes always walk lights.
         LightRec = G.Toggle("lightrec", "lightrec", true, Tier.ChatOnly).AllowServer();

@@ -52,10 +52,11 @@ fn sort_keys_roundtrip_order_and_clamp_edge_cases() {
     assert_eq!(blend_tie_of(2000, MAX_PARTS), blend_tie_of(1023, MAX_PARTS));
 
     // OitStateRankOf parity with OitOrderSelfCheck.
-    assert_eq!(oit_state_rank_of(3, true, true, 3, 4095), SLOT_MAX);
+    assert_eq!(oit_state_rank_of(7, true, true, 3, 2047), SLOT_MAX);
     assert_eq!(oit_state_rank_of(0, false, false, 0, 0), 0);
     assert!(oit_state_rank_of(0, true, false, 3, 100) < oit_state_rank_of(0, true, true, 0, 0));
-    assert!(oit_state_rank_of(3, true, false, 3, 10) < oit_state_rank_of(0, true, false, 0, 11));
+    assert!(oit_state_rank_of(4, true, false, 3, 10) < oit_state_rank_of(0, true, false, 0, 11));
+    assert!(oit_state_rank_of(3, true, false, 0, 0) < oit_state_rank_of(4, true, false, 0, 0));
 }
 
 #[test]

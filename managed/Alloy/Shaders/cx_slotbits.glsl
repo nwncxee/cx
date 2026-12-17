@@ -9,7 +9,9 @@ const int CX_SLOT_NOSHADOW = 256;
 // bits 9..12, .mtr texture7..texture10 -- set only on a content pair's material, the stages that can name them, which
 // is the same reading the flow slot's bit takes. CX_SLOT_PAL0 is the first, declared in cx_conbuf.glsl because that
 // library is included ahead of this block.
+#ifdef CX_SLOT_PAL0
 const int CX_SLOT_PAL_LAST = CX_SLOT_PAL0 << 3;
+#endif
 // bits 13..20: how far into its silhouette the record is, 255 the whole way. CX_SLOT_SILHOUETTE, the field's lowest
 // bit, is declared in cx_silhouettein.glsl, which a golden compiles on its own. All 24 exact float32 bits (0..23) are claimed.
 // bit 21: no weather snow cover lands on this record (.mtr `parameter int CxSnowCover 0`)
