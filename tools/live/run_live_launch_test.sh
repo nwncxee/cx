@@ -10,6 +10,8 @@
 #   to start anyway while still serializing on live.lock, record the perf warning in their startup output and
 #   summary, and never signal or kill an existing client they did not launch.
 # - Both harnesses refuse before starting anything when python3 cannot import Xlib.
+# - A queued run names the run it waits for. A run that is killed, told to stop or past its turn stops its client,
+#   removes the keys it copied and lets the next one start.
 set -uo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 T=$(mktemp -d)
@@ -44,6 +46,9 @@ env > "$STUB_OUT.client"
 if [ -n "${STUB_LIFECYCLE:-}" ]; then
     mkdir -p "$STEAM_COMPAT_DATA_PATH/pfx/drive_c/cxuser/logs"
     echo "first frame presented -- hook is LIVE" > "$STEAM_COMPAT_DATA_PATH/pfx/drive_c/cxuser/logs/cx.log"
+    echo "$$" > "$STUB_OUT.client_pid"
+    [ "$STUB_LIFECYCLE" = keepalive ] && exec sleep 60
+    exit 0
 fi
 SH
 cat > "$T/bin/steam-run" <<'SH'
@@ -254,5 +259,75 @@ check "run-proton-live --beside-client prints startup and summary perf notice (n
 run_proton proton-normal STUB_LIFECYCLE=1; rc=$?
 check "run-proton-live without --beside-client exits 0 and omits beside notice" \
     '[ "$rc" = 0 ] && ! grep -q "run-proton-live: beside" "$T/proton-normal.log"'
+
+# ---- a turn on the lock: who holds it, how it ends ----------------------------------------------
+# The pid of the harness itself behind a run started with "run NAME &" (the job is a wrapper around it).
+harness_pid() {
+    local pid
+    for _ in $(seq 1 50); do
+        for pid in $(PATH=${PATH#"$T/bin:"} pgrep -f -- "run-(proton-)?live.sh .*--out $T/out-$1( |\$)"); do
+            [ "$(cat "/proc/$pid/comm" 2>/dev/null)" != env ] && [ -f "$T/$1.client_pid" ] && { echo "$pid"; return; }
+        done
+        sleep 0.2
+    done
+}
+lock_free() { flock -n "$T/cache/cx-build-slots/live.lock" true; }
+# until_true SECONDS CONDITION
+until_true() { for _ in $(seq 1 $(($1 * 5))); do eval "$2" && return 0; sleep 0.2; done; return 1; }
+
+run named STUB_LIFECYCLE=keepalive CX_LIVE_LABEL=first-session -- --seconds 60 &
+RUNNER=$!
+NAMED=$(harness_pid named)
+run waiter LIVE_TICK_SECONDS=1 &
+WAITER=$!
+sleep 4
+check "a queued run names the holder's label, folder and pid" \
+    'grep -q "first-session" "$T/waiter.log" && grep -qF "$PWD" "$T/waiter.log" && grep -q "pid $NAMED" "$T/waiter.log"'
+check "a queued run says how many are queued, and says it again" '[ "$(grep -c "1 queued" "$T/waiter.log")" -ge 2 ]'
+
+# The holder is killed outright: no trap of its own runs.
+touch "$T/out-named/home/.local/share/Neverwinter Nights/cdkey.ini"
+kill -KILL "$NAMED"; wait "$RUNNER" 2>/dev/null
+check "a killed run's client is stopped" 'until_true 10 "! kill -0 \$(cat \"$T/named.client_pid\") 2>/dev/null"'
+check "a killed run's copied cd key is removed" \
+    'until_true 5 "[ ! -e \"$T/out-named/home/.local/share/Neverwinter Nights/cdkey.ini\" ]"'
+check "the next in the queue starts after a killed run" 'until_true 10 "[ -f \"$T/waiter.env\" ]"'
+wait "$WAITER"
+
+run termed STUB_LIFECYCLE=keepalive -- --seconds 60 &
+RUNNER=$!
+TERMED=$(harness_pid termed)
+until_true 20 'grep -q settling "$T/termed.log"'
+before=$SECONDS
+kill -TERM "$TERMED"; wait "$RUNNER"; rc=$?
+check "TERM ends a run within 5 s, as a failure" '[ "$rc" = 143 ] && [ $((SECONDS - before)) -lt 5 ]'
+check "TERM frees the lock and stops the client" 'lock_free && ! kill -0 "$(cat "$T/termed.client_pid")" 2>/dev/null'
+
+run too-long -- --seconds 400; rc=$?
+check "a run longer than a turn is refused and told of --long-slot (exit 2)" \
+    '[ "$rc" = 2 ] && grep -q -- "--long-slot" "$T/too-long.log" && [ ! -f "$T/too-long.env" ]'
+
+# A wait that outlasts the turn, which no estimate sees coming.
+run cut STUB_LIFECYCLE=keepalive LIVE_TURN_SECONDS=40 -- --seconds 6 --expect-exit 90; rc=$?
+check "a run past its turn is cut (exit 2) and says so" '[ "$rc" = 2 ] && grep -q "cut at 40 s" "$T/cut.log"'
+check "a cut run frees the lock and stops the client" 'lock_free && ! kill -0 "$(cat "$T/cut.client_pid")" 2>/dev/null'
+
+run long-slot STUB_LIFECYCLE=1 LIVE_TURN_SECONDS=1 -- --seconds 1 --expect-exit 6 --long-slot 60
+check "--long-slot runs past the usual turn" '[ -f "$T/out-long-slot/summary.txt" ]'
+
+run_proton proton-named STUB_LIFECYCLE=keepalive CX_LIVE_LABEL=windows-session -- --seconds 100 &
+RUNNER=$!
+NAMED=$(harness_pid proton-named)
+run proton-waiter LIVE_TICK_SECONDS=1 &
+WAITER=$!
+sleep 3
+check "a run queued behind the Windows harness names its holder" 'grep -q "windows-session" "$T/proton-waiter.log"'
+kill -KILL "$NAMED"; wait "$RUNNER" 2>/dev/null
+check "a killed Windows run's client is stopped" 'until_true 10 "! kill -0 \$(cat \"$T/proton-named.client_pid\") 2>/dev/null"'
+check "the next in the queue starts after a killed Windows run" 'until_true 10 "[ -f \"$T/proton-waiter.env\" ]"'
+wait "$WAITER"
+run_proton proton-too-long -- --seconds 400; rc=$?
+check "the Windows harness refuses a run longer than a turn (exit 2)" '[ "$rc" = 2 ] && grep -q -- "--long-slot" "$T/proton-too-long.log"'
+check "nothing holds the lock at the end" 'lock_free'
 
 exit $fail
