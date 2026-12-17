@@ -47,6 +47,8 @@ internal static unsafe class NuiHapticsService
         public IntPtr* CtxSlot;
         public readonly FramedRect[] Framed = new FramedRect[MaxTracked];
         public int FramedCount;
+        public readonly RustNuiLoadingRect[] LoadingRects = new RustNuiLoadingRect[16];
+        public int LoadingCount;
         public readonly ulong[] PrevOpen = new ulong[MaxTracked];
         public int PrevOpenCount;
         public readonly ulong[] CurrOpen = new ulong[MaxTracked];
@@ -64,6 +66,7 @@ internal static unsafe class NuiHapticsService
         public void ResetTransient()
         {
             FramedCount = 0;
+            LoadingCount = 0;
             PrevOpenCount = 0;
             CurrOpenCount = 0;
             InGameWarmup = 0;
@@ -78,7 +81,7 @@ internal static unsafe class NuiHapticsService
 
     internal static void Init(ExtenderLog log, HookService hooks)
     {
-        _ = (NuiKnobs.Enabled, NuiKnobs.NuiSounds, NuiKnobs.WindowShadows, NuiKnobs.PressFeedback, NuiKnobs.WindowOpacity);
+        _ = (NuiKnobs.Enabled, NuiKnobs.NuiSounds, NuiKnobs.WindowShadows, NuiKnobs.PressFeedback, NuiKnobs.Loader, NuiKnobs.WindowOpacity);
         if (_s.ShadowWin == null)
         {
             _s.ShadowWin = new Window(0, 0, 0, 0)
@@ -99,7 +102,7 @@ internal static unsafe class NuiHapticsService
                 CapturesPointer = false,
                 AboveScreenFade = true,
                 HitTestOverride = static (_, _) => false,
-                DrawContent = DrawPressFeedback,
+                DrawContent = DrawAboveNui,
             };
             UiHost.SendToBack(_s.PressWin);
         }
@@ -126,6 +129,7 @@ internal static unsafe class NuiHapticsService
     private static void CaptureLive()
     {
         _s.FramedCount = 0;
+        _s.LoadingCount = 0;
         if (!NuiKnobs.Enabled.V || _s.CtxSlot == null)
         {
             ResetOpenTracking();
@@ -138,6 +142,10 @@ internal static unsafe class NuiHapticsService
             Cancel();
             return;
         }
+        // Snapshot Stage 2 loading rects here at NkPriority=25 (before NuiFlush calls nk_clear and advances ctx.seq).
+        _s.LoadingCount = (GameGate.InGame && NuiKnobs.Loader.V)
+            ? RustHost.NuiHydrationRects(_s.LoadingRects)
+            : 0;
         SnapshotContext(ctx, trackSounds: GameGate.InGame, _s.Clock());
     }
 
@@ -369,16 +377,37 @@ internal static unsafe class NuiHapticsService
         }
     }
 
-    private static void DrawPressFeedback()
+    private static void DrawAboveNui()
     {
-        if (!NuiKnobs.Enabled.V || !NuiKnobs.PressFeedback.V || !GameGate.InGame) return;
-        if (!(_s.Pressed && _s.Inside) && _s.PulseDurSec <= 0f) return;
+        if (!NuiKnobs.Enabled.V || !GameGate.InGame || LoadScreen.PanelUp || MovieService.OnScreen) return;
+        bool drawPress = NuiKnobs.PressFeedback.V && ((_s.Pressed && _s.Inside) || _s.PulseDurSec > 0f);
+        int loadingCount = NuiKnobs.Loader.V ? _s.LoadingCount : 0;
+        if (!drawPress && loadingCount == 0) return;
+
         GlyphAtlas? atlas = TextRig.Atlas;
         if (atlas == null || !TextRig.Ready) return;
         VertexBatch b = _s.PressBatch ??= new VertexBatch(atlas.SolidU, atlas.SolidV);
         b.Reset(atlas.SolidU, atlas.SolidV);
-        EmitPressFeedback(b, _s.Clock());
+        if (loadingCount > 0)
+            EmitLoadingOverlays(b, _s.LoadingRects.AsSpan(0, loadingCount), MathF.Max(1f, Metrics.GameUiScale), UiMotion.Enabled);
+        if (drawPress)
+            EmitPressFeedback(b, _s.Clock());
         if (b.VertexCount > 0) TextRig.DrawBatch(b.AsSpan(), b.VertexCount);
+    }
+
+    internal static void EmitLoadingOverlays(VertexBatch b, ReadOnlySpan<RustNuiLoadingRect> rects, float scale, bool animate)
+    {
+        Span<RustNuiOverlayFill> fills = stackalloc RustNuiOverlayFill[48];
+        ChromeCol col = PanelChrome.Tx;
+        for (int i = 0; i < rects.Length; i++)
+        {
+            int n = RustHost.NuiHydrationPlan(in rects[i], scale, animate, fills);
+            for (int j = 0; j < n; j++)
+            {
+                ref readonly RustNuiOverlayFill f = ref fills[j];
+                PanelChrome.Fill(b, f.X0, f.Y0, f.X1, f.Y1, col, f.Alpha);
+            }
+        }
     }
 
     internal static void EmitPressFeedback(VertexBatch b, long now)
@@ -619,6 +648,20 @@ internal static unsafe class NuiHapticsService
             OnPressHit(in btn, 120, 130);
             OnRelease(120, 130);
             check.Expect(_s.PulseDurSec == 0f, "ui.motion=off skips post-release fade pulse");
+
+            // 3. Stage 2 loading overlay emission (normal framed window + compact dot fallback + invalid rect).
+            Span<RustNuiLoadingRect> loadRects = stackalloc RustNuiLoadingRect[2];
+            loadRects[0] = new RustNuiLoadingRect { X = 100f, Y = 80f, W = 420f, H = 260f, ElapsedMs = 300 };
+            loadRects[1] = new RustNuiLoadingRect { X = 20f, Y = 20f, W = 64f, H = 36f, ElapsedMs = 240 };
+            pb.Reset(0f, 0f);
+            EmitLoadingOverlays(pb, loadRects, 1f, animate: true);
+            check.Expect(pb.VertexCount >= 42, $"loading overlay emits placeholder bars + compact dots (got {pb.VertexCount} verts)");
+
+            Span<RustNuiLoadingRect> tinyRect = stackalloc RustNuiLoadingRect[1];
+            tinyRect[0] = new RustNuiLoadingRect { X = 0f, Y = 0f, W = 8f, H = 8f, ElapsedMs = 300 };
+            pb.Reset(0f, 0f);
+            EmitLoadingOverlays(pb, tinyRect, 1f, animate: true);
+            check.Expect(pb.VertexCount == 0, "tiny invalid loading rect emits no placeholder geometry");
         }
         finally
         {

@@ -200,7 +200,9 @@ pub fn init(ctx: &mut HostContext<'_>) -> bool {
 unsafe extern "C" fn on_window_render(self_ptr: isize) {
     let outer = CUR_WINDOW.swap(self_ptr, Ordering::AcqRel);
     unsafe { super::window_place::before_render() };
-    if let Some(orig) = unsafe { read_trampoline::<NuiJsonWindowRenderFn>(&WINDOW_ORIG) } {
+    if !unsafe { super::hydration::on_render(self_ptr) }
+        && let Some(orig) = unsafe { read_trampoline::<NuiJsonWindowRenderFn>(&WINDOW_ORIG) }
+    {
         unsafe { orig(self_ptr) };
     }
     CUR_WINDOW.store(outer, Ordering::Release);

@@ -2,6 +2,7 @@ pub mod color;
 pub mod cx_windows;
 pub mod fast_solver;
 pub mod hit_test;
+pub mod hydration;
 pub mod layout_errors;
 pub mod scrollbars;
 pub mod solver;

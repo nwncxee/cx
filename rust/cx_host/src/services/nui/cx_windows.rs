@@ -152,6 +152,7 @@ unsafe extern "C" fn on_ctor(self_ptr: isize, id: i32, name: isize, json: isize)
     if ARMED.load(Ordering::Acquire) {
         let allow_window_cx = K_ENABLED.bool_or(true) && K_CX_JSON.bool_or(true);
         unsafe { open_window(self_ptr, allow_window_cx) };
+        unsafe { super::hydration::on_ctor(self_ptr) };
     }
     r
 }
@@ -161,9 +162,11 @@ unsafe extern "C" fn on_update(self_ptr: isize) {
     if has_windows {
         unsafe { tick_window(self_ptr) };
     }
+    let hyd_action = unsafe { super::hydration::on_update_before(self_ptr) };
     if let Some(orig) = unsafe { read_trampoline::<NuiJsonWindowUpdateFn>(&UPDATE_ORIG) } {
         unsafe { orig(self_ptr) };
     }
+    unsafe { super::hydration::on_update_after(self_ptr, hyd_action) };
 }
 
 #[inline]
@@ -669,7 +672,7 @@ unsafe fn write_isize(addr: isize, v: isize) {
 }
 
 #[inline]
-unsafe fn std_string_slice<'a>(s: isize, abi: StdAbiLayout) -> Option<&'a [u8]> {
+pub(super) unsafe fn std_string_slice<'a>(s: isize, abi: StdAbiLayout) -> Option<&'a [u8]> {
     if s == 0 {
         return None;
     }
@@ -959,6 +962,183 @@ unsafe fn find_bind_in_map(
     }
     let right = unsafe { read_isize(n + abi.node_right_at as isize) };
     unsafe { find_bind_in_map(right, head, owner, name, abi, depth, level + 1, budget) }
+}
+
+/// Summary extracted from a `JsonWindow`'s `nlohmann::json` at construction for hydration gating.
+pub(super) struct WindowHydrationScan {
+    pub declared: BTreeSet<u64>,
+    pub declared_overflow: bool,
+    pub is_hud: bool,
+    pub groups: u32,
+}
+
+/// Scan a top-level NUI window JSON object for HUD flags (`transparent`, `border`, `accepts_input`)
+/// and unique content `{"bind": "..."}` hashes inside `root` and `title`.
+///
+/// Top-level `geometry` / `collapsed` watched binds are intentionally excluded so static windows
+/// that only persist geometry open on frame 1 with zero hold.
+///
+/// # Safety
+/// `json` and referenced C++ containers must be readable memory matching `abi`.
+pub(super) unsafe fn scan_window_hydration(json: isize, abi: StdAbiLayout) -> WindowHydrationScan {
+    let mut scan = WindowHydrationScan {
+        declared: BTreeSet::new(),
+        declared_overflow: false,
+        is_hud: false,
+        groups: 0,
+    };
+    if json == 0 || unsafe { read_u8(json) } != JTYPE_OBJECT {
+        return scan;
+    }
+    let map = unsafe { read_isize(json + 8) };
+    if map == 0 {
+        return scan;
+    }
+    let (root, head) = unsafe { map_root_and_head(map, abi) };
+    let mut budget = cx_core::nui::hydration::HYDRATION_SCAN_MAX_NODES;
+    unsafe { scan_top_level_map(root, head, abi, 0, &mut budget, &mut scan) };
+    scan
+}
+
+unsafe fn scan_top_level_map(
+    n: isize,
+    head: isize,
+    abi: StdAbiLayout,
+    level: usize,
+    budget: &mut i32,
+    scan: &mut WindowHydrationScan,
+) {
+    if unsafe { map_node_is_end(n, head, abi) } {
+        return;
+    }
+    *budget -= 1;
+    if *budget < 0 || level > JSON_MAX_DEPTH {
+        scan.declared_overflow = true;
+        return;
+    }
+    let left = unsafe { read_isize(n + abi.node_left_at as isize) };
+    unsafe { scan_top_level_map(left, head, abi, level + 1, budget, scan) };
+
+    let key_ptr = n + 32;
+    let val = n + 64;
+    if unsafe { string_is(key_ptr, abi, b"transparent") } {
+        if unsafe { read_u8(val) } == JTYPE_BOOL && unsafe { read_u8(val + 8) } != 0 {
+            scan.is_hud = true;
+        }
+    } else if unsafe { string_is(key_ptr, abi, b"border") } {
+        if unsafe { read_u8(val) } == JTYPE_BOOL && unsafe { read_u8(val + 8) } == 0 {
+            scan.is_hud = true;
+        }
+    } else if unsafe { string_is(key_ptr, abi, b"accepts_input") } {
+        if unsafe { read_u8(val) } == JTYPE_BOOL && unsafe { read_u8(val + 8) } == 0 {
+            scan.is_hud = true;
+        }
+    } else if unsafe { string_is(key_ptr, abi, b"root") }
+        || unsafe { string_is(key_ptr, abi, b"title") }
+    {
+        unsafe { collect_binds_val(val, abi, 1, budget, scan) };
+    }
+
+    let right = unsafe { read_isize(n + abi.node_right_at as isize) };
+    unsafe { scan_top_level_map(right, head, abi, level + 1, budget, scan) };
+}
+
+unsafe fn collect_binds_val(
+    v: isize,
+    abi: StdAbiLayout,
+    depth: usize,
+    budget: &mut i32,
+    scan: &mut WindowHydrationScan,
+) {
+    if v == 0 {
+        return;
+    }
+    *budget -= 1;
+    if *budget < 0 || depth > JSON_MAX_DEPTH {
+        scan.declared_overflow = true;
+        return;
+    }
+    let ty = unsafe { read_u8(v) };
+    let payload = v + 8;
+    if ty == JTYPE_ARRAY {
+        let vec = unsafe { read_isize(payload) };
+        if vec == 0 {
+            return;
+        }
+        let first = unsafe { read_isize(vec) } as usize;
+        let last = unsafe { read_isize(vec + 8) } as usize;
+        if last < first || ((last - first) / JSON_VALUE_BYTES) > 65_536 {
+            scan.declared_overflow = true;
+            return;
+        }
+        let mut e = first;
+        while e < last && *budget > 0 {
+            unsafe { collect_binds_val(e as isize, abi, depth + 1, budget, scan) };
+            e += JSON_VALUE_BYTES;
+        }
+        if e < last {
+            scan.declared_overflow = true;
+        }
+        return;
+    }
+    if ty != JTYPE_OBJECT {
+        return;
+    }
+    let map = unsafe { read_isize(payload) };
+    if map == 0 {
+        return;
+    }
+    let (root, head) = unsafe { map_root_and_head(map, abi) };
+    unsafe { collect_binds_map(root, head, abi, depth, 0, budget, scan) };
+}
+
+unsafe fn collect_binds_map(
+    n: isize,
+    head: isize,
+    abi: StdAbiLayout,
+    depth: usize,
+    level: usize,
+    budget: &mut i32,
+    scan: &mut WindowHydrationScan,
+) {
+    if unsafe { map_node_is_end(n, head, abi) } {
+        return;
+    }
+    *budget -= 1;
+    if *budget < 0 || level > JSON_MAX_DEPTH {
+        scan.declared_overflow = true;
+        return;
+    }
+    let left = unsafe { read_isize(n + abi.node_left_at as isize) };
+    unsafe { collect_binds_map(left, head, abi, depth, level + 1, budget, scan) };
+
+    let val = n + 64;
+    if unsafe { string_is(n + 32, abi, b"bind") } && unsafe { read_u8(val) } == JTYPE_STRING {
+        let s = unsafe { read_isize(val + 8) };
+        if let Some(bytes) = unsafe { std_string_slice(s, abi) }
+            && !bytes.is_empty()
+        {
+            let h = cx_core::nui::hydration::fnv1a64(bytes);
+            if scan.declared.contains(&h) {
+                // already tracked
+            } else if scan.declared.len() < cx_core::nui::hydration::MAX_DECLARED_BINDS {
+                scan.declared.insert(h);
+            } else {
+                scan.declared_overflow = true;
+            }
+        }
+    } else if unsafe { string_is(n + 32, abi, b"type") } && unsafe { read_u8(val) } == JTYPE_STRING
+    {
+        let s = unsafe { read_isize(val + 8) };
+        if s != 0 && unsafe { string_is(s, abi, b"group") } {
+            scan.groups = scan.groups.saturating_add(1);
+        }
+    } else {
+        unsafe { collect_binds_val(val, abi, depth + 1, budget, scan) };
+    }
+
+    let right = unsafe { read_isize(n + abi.node_right_at as isize) };
+    unsafe { collect_binds_map(right, head, abi, depth, level + 1, budget, scan) };
 }
 
 /// Owned temporary C++ string + `nlohmann::json` string array block for `NuiEventPush` / tests.
