@@ -465,7 +465,7 @@ copy.
 | nui.loader | Wait for server window data | T | on | U | L | Feel & appearance | Holds a newly opened server window briefly so its data arrives before it appears, and shows a clean loading placeholder if the server takes longer. |
 | nui.opacity | Window background opacity | S | 0.25–1 step 0.05 · 1 | U | L | Feel & appearance | Background opacity of framed server windows. Text and icons stay fully readable. Needs Alloy. |
 | nui.snap | Snap server windows | T | on | U | L | Feel & appearance | Moved or resized server windows snap the way CX windows do, to whatever Snap to screen edges and Snap windows to grid allow. |
-| nui.fitscreen | Fit windows to the screen | T | on | U | L | Feel & appearance | Shrinks a movable server window that is larger than your screen, so its title bar cannot end up off-screen and out of reach. |
+| nui.fitscreen | Fit windows to the screen | T | on | U | L | Feel & appearance | Shrinks a movable server window that is larger than your screen, so its title bar cannot end up off-screen and out of reach. A window the server hides by giving it no height stays hidden. |
 | nui.smooth | Smooth scrolling | T | on | U | L | — | The mouse wheel glides a NUI list to its new position instead of jumping there. |
 | nui.autohide | Hide scrollbars with nothing to scroll | T | on | U | L | — | A NUI list whose content fits shows no scrollbar, instead of a full-length one that does nothing. |
 | nui.hoverbars | Show scrollbars only under the mouse | T | off | A | L | — | A NUI list's scrollbar fades out while the pointer is elsewhere and back in when it is over the list. Text boxes keep theirs. |

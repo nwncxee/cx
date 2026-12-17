@@ -125,7 +125,8 @@ unsafe fn in_play(win: NkWindow, seq: u32) -> Option<u32> {
     (live && (flags & (NK_WIN_HIDDEN | NK_WIN_CLOSED)) == 0 && has_json_window_prefix(name)).then_some(flags)
 }
 
-/// Writes the shown, unminimized server windows' rectangles into `out`, leaving `skip` out.
+/// Writes the shown, unminimized server windows' rectangles into `out`, leaving `skip` out, and any window of no
+/// height: the server hid it, and nothing should snap to what the player cannot see.
 unsafe fn collect_rects(ctx: isize, skip: isize, out: &mut [PlaceRect]) -> usize {
     if ctx == 0 {
         return 0;
@@ -140,8 +141,11 @@ unsafe fn collect_rects(ctx: isize, skip: isize, out: &mut [PlaceRect]) -> usize
             && let Some(flags) = unsafe { in_play(win, seq) }
             && (flags & NK_WIN_MINIMIZED) == 0
         {
-            out[n] = unsafe { bounds_of(win) };
-            n += 1;
+            let b = unsafe { bounds_of(win) };
+            if b.h > 0.0 {
+                out[n] = b;
+                n += 1;
+            }
         }
         w = unsafe { win.next() };
         seen += 1;
