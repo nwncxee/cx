@@ -41,7 +41,7 @@ public sealed class MtrDef
     public float FluidFlowX, FluidFlowY, FluidFlowSpeed;
     /// <summary><c>cx_fluid_flow_space</c>: 0 = UV (default), 1 = mesh-local XY, 2 = world XY.</summary>
     public int FluidFlowSpace;
-    /// <summary><c>cx_fluid_mode</c>: 0 = auto, 1 = calm, 2 = river, 3 = ocean.</summary>
+    /// <summary><c>cx_fluid_mode</c>: 0 = auto, 1 = calm, 2 = river, 3 = ocean, 4 = waterfall, -1 = opt-out.</summary>
     public int FluidMode;
     public float FluidTurbulence = 1f, FluidFoam = 1f;
     /// <summary>Optional <c>texture12</c> RG flowmap (<c>RG</c>=dir, <c>B</c>=speed, <c>A</c>=foam mask).</summary>

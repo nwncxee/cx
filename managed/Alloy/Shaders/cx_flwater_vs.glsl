@@ -119,7 +119,7 @@ void main()
     vec3 rawNrm = mat3(d.model) * aNrm;
     vec3 baseNrm = dot(rawNrm, rawNrm) > 1e-8 ? normalize(rawNrm) : vec3(0.0, 0.0, 1.0);
 
-    float flatFactor = smoothstep(0.72, 0.94, abs(baseNrm.z));
+    float flatFactor = smoothstep(0.76, 0.96, abs(baseNrm.z));
     float camDist = length(baseWorld.xy - uCamPos.xy);
     float distFade = 1.0 - smoothstep(45.0, 95.0, camDist);
 
@@ -136,15 +136,16 @@ void main()
 
     // Resolve basin openness and wall proximity once: in auto mode (0) with authored flow, narrow
     // channels (openness <= 0.18) run pure river physics while open harbors/seas (openness >= 0.58)
-    // ignore river data and heave with FFT swells.
+    // ignore river data and heave with FFT swells. Mode 4 = waterfall (boundary-pinned curtain billow).
+    bool isWaterfall = flMode == 4;
     float wallProx = 0.0;
     float openness = flMode == 3 ? 1.0
-                   : (flMode == 1 || flMode == 2) ? 0.0
+                   : (flMode == 1 || flMode == 2 || isWaterfall) ? 0.0
                    : (flatFactor > 0.01 ? CxFlVsOpenness(baseWorld.xy, wallProx) : 0.0);
     float riverW = flMode == 2 ? 1.0
                  : (flMode == 0 && hasAuthFlow) ? (1.0 - smoothstep(0.18, 0.58, openness))
                  : 0.0;
-    float oceanAmp = (flMode == 1 || flMode == 2) ? 0.0 : openness * (1.0 - riverW);
+    float oceanAmp = (flMode == 1 || flMode == 2 || isWaterfall) ? 0.0 : openness * (1.0 - riverW);
 
     vec3 oceanDisp = vec3(0.0);
     if ((uFlCounts.z & 4) != 0 && oceanAmp > 1e-4)
@@ -172,7 +173,17 @@ void main()
         riffZ = riff * clamp(flowSpd * 0.006 * flowTurb, 0.0, 0.018) * riverW;
     }
 
-    disp = (oceanDisp + vec3(0.0, 0.0, riffZ + rip.r)) * (flatFactor * distFade);
+    if (isWaterfall)
+    {
+        // Keep vertical/sloped waterfall curtain vertices at their exact authored positions so
+        // mesh wings tucked behind canyon cliff walls never poke out through grazing rock faces;
+        // horizontal lip vertices still ride the interactive ripple field.
+        disp = vec3(0.0, 0.0, rip.r * flatFactor * distFade);
+    }
+    else
+    {
+        disp = (oceanDisp + vec3(0.0, 0.0, riffZ + rip.r)) * (flatFactor * distFade);
+    }
 
     vWorld  = baseWorld + disp;
     vBaseXY = baseWorld.xy;

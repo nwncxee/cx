@@ -187,6 +187,41 @@ void main()
             }
         }
 
+        // Waterfall spray-zone rock soaking: damp plunge boulders and lower gorge rocks around active falls
+        // (strictly below the crest elevation so upper dry cliff rims & grass never get soaked).
+        int fallCount = clamp(uFlFallCtrl.x, 0, CX_FLUID_MAX_WATERFALLS);
+        if (fallCount > 0)
+        {
+            vec2 windShift = uFlWind.xy * (clamp(uFlWind.z, 0.0, 4.0) * 0.25);
+            for (int f = 0; f < fallCount; f++)
+            {
+                vec4 seg = uFlFallSeg[f];
+                vec4 meta = uFlFallMeta[f];
+                float topZ = meta.x;
+                float botZ = meta.y;
+                if (solidZ < botZ - 0.50 || solidZ > topZ + 0.12) continue;
+                vec2 outDir = dot(meta.zw, meta.zw) > 1e-4 ? normalize(meta.zw) : vec2(0.0, 1.0);
+                vec2 shift = outDir * 0.55 + windShift;
+                // Trim 15% from each segment endpoint so buried tile wings inside canyon walls do not soak dry banks.
+                vec2 sA = mix(seg.xy, seg.zw, 0.15) + shift;
+                vec2 sB = mix(seg.xy, seg.zw, 0.85) + shift;
+                float segT;
+                vec2 closest = CxFlClosestOnSeg(worldXY, sA, sB, segT);
+                float dist = length(worldXY - closest);
+                float drop = max(topZ - botZ, 0.45);
+                float rad = clamp(1.5 + drop * 0.16, 1.5, 2.8);
+                if (dist >= rad) continue;
+                float radial = 1.0 - dist / rad;
+                float zNorm = clamp((solidZ - botZ) / max(drop, 0.45), 0.0, 1.0);
+                float fallSoak = clamp(radial * radial * mix(0.82, 0.22, zNorm), 0.0, 0.85);
+                if (fallSoak > soak)
+                {
+                    soak = fallSoak;
+                    bestCrestZ = max(bestCrestZ, solidZ + 0.12);
+                }
+            }
+        }
+
         if (soak > 0.01)
         {
             wet = max(wet, soak);

@@ -128,6 +128,20 @@ internal static partial class FluidWater
         uint nextWetMs = Water.WetLens.V
             ? RustHost.FluidWaterStepCameraLensWet(s.CamLensWetMs, subMilli, dtMs)
             : 0u;
+        if (Water.WetLens.V && s.WaterfallCount > 0 && subMilli < 50u)
+        {
+            float camSpray = RustHost.FluidWaterSampleWaterfallSpray(
+                eyePos.X, eyePos.Y, eyePos.Z,
+                s.WaterfallLines.AsSpan(0, s.WaterfallCount),
+                s.LastWindX, s.LastWindY, s.LastWindSpeed);
+            if (camSpray > 0.18f)
+            {
+                uint targetMs = (uint)MathF.Round(Math.Clamp(camSpray * 2400f, 0f, 2600f));
+                uint sprayGain = (uint)MathF.Round(dtMs * (0.85f + camSpray * 2.2f));
+                if (nextWetMs < targetMs)
+                    nextWetMs = Math.Min(targetMs, nextWetMs + sprayGain);
+            }
+        }
         bool active = RustHost.FluidWaterCameraUnderwaterActive(
             overWater, camZMm, waterZMm, nearHalfHMm, waveAmpMm, nextWetMs);
 
@@ -388,9 +402,12 @@ internal static partial class FluidWater
             ? SceneDb.SceneObjects[scene.Index]
             : null;
 
-        if (objs != null && (boxCount > 0 || s.WetCount > 0))
+        if (objs != null && (boxCount > 0 || s.WaterfallCount > 0 || s.WetCount > 0))
         {
             int nObjs = objs.Count;
+            ReadOnlySpan<CxFluidWaterfallLine> wfLines = s.WaterfallCount > 0
+                ? s.WaterfallLines.AsSpan(0, s.WaterfallCount)
+                : default;
             for (int k = 0; k < nObjs; k++)
             {
                 DbId id = objs[k];
@@ -411,6 +428,16 @@ internal static partial class FluidWater
 
                 float subM = 0f;
                 bool inWater = boxCount > 0 && SampleWaterSubmersion(s, pos.X, pos.Y, baseZ, out subM);
+                if (!inWater && !wfLines.IsEmpty)
+                {
+                    float spray = RustHost.FluidWaterSampleWaterfallSpray(
+                        pos.X, pos.Y, baseZ + 0.65f, wfLines, s.LastWindX, s.LastWindY, s.LastWindSpeed);
+                    if (spray > 0.15f)
+                    {
+                        inWater = true;
+                        subM = isCreature ? 1.75f : 1.15f;
+                    }
+                }
                 if (!inWater && !tracked) continue;
 
                 int slot = tracked ? existing : AllocWetSlot(s, isCreature);

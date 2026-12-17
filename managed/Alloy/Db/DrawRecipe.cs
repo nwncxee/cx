@@ -850,6 +850,7 @@ internal static unsafe partial class DrawRecipe
     /// than as water.</summary>
     private static bool DeclaredWater(MeshDef mesh, MtrDef? mtr, int feat)
     {
+        if (mtr != null && mtr.HasFluidParams && mtr.FluidMode < 0) return false;
         if (mesh.RenderHint.Equals("water", StringComparison.OrdinalIgnoreCase)) return true;
         if (mtr != null && mtr.SampleFramebuffer == AlloyCensus.SampleFbWater && ShaderFeatures.IsContent(feat)) return true;
         return mtr != null && mtr.HasFluidParams && mtr.ShaderFs.Length == 0;

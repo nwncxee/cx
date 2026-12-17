@@ -57,6 +57,9 @@ internal static unsafe partial class TexRegistry
     /// engine draw the part fullbright.</summary>
     internal static bool TxiDecal(TexId id) => Valid(id) && _txiDecal[id.Index];
 
+    /// <summary>Does this texture run a procedural <c>.txi</c> flipbook (<c>cycle</c>) or wave warp (<c>arturo</c>)?</summary>
+    internal static bool Animated(TexId id) => Valid(id) && (_cycle[id.Index] != null || _artState.Slots[id.Index] != null);
+
     /// <summary>The <c>.txi</c> words this file owns, parsed line by line as <c>CAurTextureBasic::ParseField</c>
     /// @0x5881e0 and <c>Material::ParseField</c> @0x5c5850 do: the first word is the key, so a <c>#</c> line is nothing. <c>fps</c>
     /// reaches the cycle only once a <c>proceduretype cycle</c> line has created it, and a later <c>proceduretype</c> replaces

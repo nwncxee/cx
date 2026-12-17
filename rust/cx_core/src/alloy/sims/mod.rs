@@ -16,6 +16,7 @@
 
 pub mod emitter_pool;
 pub mod fluid_water;
+pub mod waterfall;
 
 pub mod air;
 pub mod anim_behavior;

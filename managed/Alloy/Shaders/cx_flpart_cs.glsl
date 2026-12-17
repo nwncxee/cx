@@ -14,6 +14,7 @@ layout(rg16f, binding = 0) uniform image2D uFlGroundWetOut;
 uniform sampler2D uFlOceanC0;   // FFT Cascade 0: (Dx0, Dy0, Dz0, fold)
 uniform sampler2D uFlSim;       // Local interactive ripple state: (h, vh, foam, energy)
 uniform sampler2D uFlObstacle;  // Top-down obstacle map: dry=(solidZ,0,0,-1), wet=(localWaterZ,wallNx,wallNy,wallEdge>=0)
+uniform sampler2D uFlSolidDep;  // Top-down solid terrain/rock depth (512x512 D32F) for exact waterfall rock-ledge impacts
 
 struct CxFluidPart
 {
@@ -193,6 +194,137 @@ void main()
                 }
             }
         }
+        // Race-free per-thread waterfall plunge & rock-bounce spawner: probes uFlSolidDep directly
+        // across the full curved curtain band (so overhead Water24 never hides rock ledges/boulders
+        // underneath it) and launches frothy spray plumes (kind 1), arcing droplets (kind 0), and
+        // wispy mist (kind 5) directly off the exact 3D rock surface or lower plunge pool.
+        int fallCount = clamp(uFlFallCtrl.x, 0, CX_FLUID_MAX_WATERFALLS);
+        if (fallCount > 0 && (uFlCounts.z & 2) != 0 && uFlLook.w > 0.01 && dt > 1e-4)
+        {
+            uint fallBase = (uint(uFlCounts.w) * 53u + 19u) % cap;
+            uint fRel = (id + cap - fallBase) % cap;
+            uint slotsPerFall = 5u;
+            if (fRel < uint(fallCount) * slotsPerFall)
+            {
+                uint fIdx = fRel / slotsPerFall;
+                vec4 seg = uFlFallSeg[fIdx];
+                vec4 meta = uFlFallMeta[fIdx];
+                float topZ = meta.x;
+                float botZ = meta.y;
+                float drop = max(topZ - botZ, 0.45);
+                vec2 outDir = dot(meta.zw, meta.zw) > 1e-4 ? normalize(meta.zw) : vec2(0.0, 1.0);
+                vec2 tang = vec2(-outDir.y, outDir.x);
+                float fallE = clamp(sqrt(drop) * 0.48, 0.45, 1.45);
+
+                uint fSeed = uint(uFlCounts.w) * 1664525u + id * 1013904223u + fIdx * 2246822519u;
+                float rProb = CxPartRand(uvec3(id, fIdx, fSeed + 1u));
+                float spawnProb = clamp(dt * 11.5 * uFlLook.w * clamp(fallE, 0.5, 1.3), 0.0, 0.42);
+                if (rProb < spawnProb)
+                {
+                    float rSeg  = CxPartRand(uvec3(id, fIdx, fSeed + 2u));
+                    float rPick = CxPartRand(uvec3(id, fIdx, fSeed + 3u));
+                    float rSpd  = CxPartRand(uvec3(id, fIdx, fSeed + 4u));
+                    float rSide = CxPartRand(uvec3(id, fIdx, fSeed + 5u)) * 2.0 - 1.0;
+                    float rSz   = CxPartRand(uvec3(id, fIdx, fSeed + 6u));
+                    float rOff  = CxPartRand(uvec3(id, fIdx, fSeed + 7u));
+                    // Span across the curtain width, probing both slightly behind the straight chord
+                    // (where curved side wings hit jutting rock ledges) and right on the plunge line.
+                    float segU = mix(0.04, 0.96, rSeg);
+                    float curveBack = 4.0 * (segU - 0.5) * (segU - 0.5); // 0 at center, 1 at curved side wings
+                    float fwdProbe = mix(0.05, -0.58, curveBack) + (rOff - 0.5) * 0.42;
+                    vec2 baseXY = mix(seg.xy, seg.zw, segU) + outDir * fwdProbe;
+
+                    // Read exact solid terrain/rock height directly from uFlSolidDep (never masked by
+                    // overhead Water24 in uFlObstacle!), falling back to uFlObstacle when needed.
+                    float impactZ = botZ;
+                    bool isRockBounce = false;
+                    bool spawnObsReady = (uFlCounts.z & 8) != 0;
+                    if (spawnObsReady)
+                    {
+                        vec2 sUv = CxFluidObsUv(baseXY);
+                        if (sUv.x <= 0.002 || sUv.x >= 0.998 || sUv.y <= 0.002 || sUv.y >= 0.998)
+                        {
+                            p.velLife.w = 0.0;
+                            uFlParts[id] = p;
+                            return;
+                        }
+                        ivec2 stc = clamp(ivec2(floor(sUv * CX_FL_OBS_RES)), ivec2(0), ivec2(511));
+                        float sD = texelFetch(uFlSolidDep, stc, 0).r;
+                        float refZ = uFlOcean.w;
+                        float solidZ = (!isnan(sD) && !isinf(sD) && sD > 1e-4)
+                            ? mix(refZ - CX_FL_OBS_Z_BELOW, refZ + CX_FL_OBS_Z_ABOVE, clamp(sD, 0.0, 1.0))
+                            : (botZ - 2.0);
+                        vec4 spObs = texelFetch(uFlObstacle, stc, 0);
+                        // High dry canyon wall above the waterfall crest -> reject cleanly.
+                        if (solidZ >= topZ - 0.28 || (spObs.a < -0.5 && spObs.r >= topZ - 0.28))
+                        {
+                            p.velLife.w = 0.0;
+                            uFlParts[id] = p;
+                            return;
+                        }
+                        if (solidZ > botZ + 0.08)
+                        {
+                            // Mid-fall rock ledge or protruding boulder under the falling curtain!
+                            impactZ = solidZ;
+                            isRockBounce = true;
+                            CxPartStampWet(baseXY, solidZ, 0.94, 0.60);
+                        }
+                        else if (spObs.a < -0.5 && spObs.r > botZ + 0.08 && spObs.r < topZ - 0.28)
+                        {
+                            impactZ = spObs.r;
+                            isRockBounce = true;
+                            CxPartStampWet(baseXY, spObs.r, 0.94, 0.60);
+                        }
+                        else if (spObs.a < -0.5 || abs(spObs.r - botZ) > 0.85)
+                        {
+                            // Neither a mid-fall rock ledge nor the lower plunge pool (e.g., upper flat pool).
+                            p.velLife.w = 0.0;
+                            uFlParts[id] = p;
+                            return;
+                        }
+                    }
+
+                    // Rock impacts rebound briskly outward & upward off the ledge and cascade down into the pool.
+                    float bounceOut = isRockBounce ? 1.45 : 1.0;
+                    float bounceUp  = isRockBounce ? 1.30 : 1.0;
+
+                    if (rPick < 0.16)
+                    {
+                        // Subtle airy mist hugging the plunge pool or curling off rock bounce ledges (kind 5).
+                        vec3 sp = vec3(baseXY + outDir * (isRockBounce ? 0.18 : 0.06), impactZ + 0.14 + rSpd * 0.20);
+                        vec3 sv = vec3(outDir * (0.45 + 0.50 * rSpd) * bounceOut + tang * (rSide * 0.22),
+                                       (0.08 + 0.16 * rSz) * bounceUp);
+                        p.posAge  = vec4(sp, 0.0);
+                        p.velLife = vec4(sv, mix(1.0, 1.7, rSz));
+                        p.aux     = vec4(mix(0.24, 0.42, rSz), 5.0, rSeg, botZ);
+                    }
+                    else if (rPick < 0.56)
+                    {
+                        // Frothy whitewater spray plume bursting directly off the rock ledge or plunge seam (kind 1).
+                        vec3 sp = vec3(baseXY + outDir * (isRockBounce ? 0.20 : 0.08), impactZ + 0.10 + rSpd * 0.16);
+                        vec3 sv = vec3(outDir * (0.75 + 1.05 * rSpd) * fallE * bounceOut + tang * (rSide * 0.32),
+                                       (0.68 + 1.05 * rSz) * fallE * bounceUp);
+                        p.posAge  = vec4(sp, 0.0);
+                        p.velLife = vec4(sv, mix(0.45, 0.85, rSz));
+                        p.aux     = vec4(mix(0.18, 0.34, rSz), 1.0, rSeg, botZ);
+                    }
+                    else
+                    {
+                        // Sparkling splash droplet (kind 0) rebounding off rock/boulder & arcing into the lower pool.
+                        vec3 sp = vec3(baseXY + outDir * (isRockBounce ? 0.16 : 0.06), impactZ + 0.10 + rSpd * 0.18);
+                        vec3 sv = vec3(outDir * (1.05 + 1.75 * rSpd) * fallE * bounceOut + tang * (rSide * 0.45),
+                                       (1.35 + 1.95 * rSz) * fallE * bounceUp);
+                        p.posAge  = vec4(sp, 0.0);
+                        p.velLife = vec4(sv, mix(0.50, 1.05, rSz));
+                        p.aux     = vec4(mix(0.030, 0.056, rSz), 0.0, rSeg, botZ);
+                    }
+                    uFlParts[id] = p;
+                    uint slot = atomicAdd(uFlInstanceCount, 1u);
+                    if (slot < cap) uFlLiveIdx[slot] = id;
+                    return;
+                }
+            }
+        }
         p.velLife.w = 0.0;
         uFlParts[id] = p;
         return;
@@ -206,7 +338,7 @@ void main()
     {
         // Overtopping foam wash (kind 4) settles seamlessly into a lingering standing water puddle (kind 2)
         // on flat dry quays/decks instead of simply disappearing.
-        if (kind >= 3.5)
+        if (kind >= 3.5 && kind < 4.5)
         {
             bool inBounds;
             vec4 obs = CxPartObs(p.posAge.xy, obsReady, inBounds);
@@ -356,7 +488,7 @@ void main()
         // Kind 3: water impact ring rides smoothly on top of the live 3D FFT + ripple surface.
         p.posAge.z = CxPartWaterZ(p.posAge.xy, p.aux.w) + 0.015;
     }
-    else
+    else if (kind < 4.5)
     {
         // Kind 4: overtopping frothy foam wash sheet slides gently inland over solidTopZ and decelerates.
         vec2 nextXY = p.posAge.xy + p.velLife.xy * dt;
@@ -389,6 +521,14 @@ void main()
             p.posAge.z = p.aux.w + 0.022;
         }
         p.velLife.xy *= exp(-1.55 * dt);
+    }
+    else
+    {
+        // Kind 5: airy waterfall plunge mist drifting softly outward with wind.
+        vec2 windPush = uFlWind.xy * (clamp(uFlWind.z, 0.0, 4.0) * 0.65);
+        p.velLife.xy += (windPush - p.velLife.xy * 1.15) * dt;
+        p.velLife.z *= exp(-1.1 * dt);
+        p.posAge.xyz += p.velLife.xyz * dt;
     }
 
     uFlParts[id] = p;

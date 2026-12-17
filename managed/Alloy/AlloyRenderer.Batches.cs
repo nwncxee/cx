@@ -24,6 +24,7 @@ public sealed unsafe partial class AlloyRenderer
         int n = 0, nb = 0, na = 0;
         bool free = OitPass.OrderFree;
         if (prepare) PrepareVisible();
+        bool skipCapturedFall = !_capturing && FluidWater.Active && FluidWater.HasCapturedWaterfalls;
         for (int c = (int)AlloyClass.Opaque; c <= (int)AlloyClass.Cutout; c++)
         {
             int nd = 0;   // _orderTmp is the enrollment radix's scratch, idle during a pass
@@ -31,6 +32,7 @@ public sealed unsafe partial class AlloyRenderer
             for (int k = from; k < to; k++)
             {
                 if (!RouteLive(list[k], k, out int i, out IntPtr _, out int part, out int objIdx)) continue;
+                if (skipCapturedFall && FluidWater.IsCapturedWaterfallSlot(i)) continue;
                 bool samp = (k & (ChaseEvery - 1)) == 0;
                 long tFade = samp ? FrameZones.Now : 0;
                 if (!EvalSolidRoute(i, part, objIdx, free, ref nb, out bool dis, out float _, out float _))
@@ -111,6 +113,7 @@ public sealed unsafe partial class AlloyRenderer
     {
         if (!skipBlendedScan)
         {
+            bool skipCapturedFall = !_capturing && FluidWater.Active && FluidWater.HasCapturedWaterfalls;
             int from, to;
             int[] list = useOrderTail ? OrderRange((int)AlloyClass.Blended, out from, out to)
                                       : RouteRange((int)AlloyClass.Blended, out from, out to);
@@ -118,6 +121,7 @@ public sealed unsafe partial class AlloyRenderer
             {
                 int slot = list[k];
                 if (skipBlendMask != null && (skipBlendMask[slot >> 6] & (1UL << (slot & 63))) != 0) continue;
+                if (skipCapturedFall && FluidWater.IsCapturedWaterfallSlot(slot)) continue;
                 if (!RouteLive(slot, k, out int i, out IntPtr _, out int part, out int objIdx)) continue;
                 float alpha = LiveAlphaFor(i, part, objIdx);
                 if (alpha <= 0f && _oTile[i] != IntPtr.Zero) continue;   // #546
@@ -340,6 +344,7 @@ public sealed unsafe partial class AlloyRenderer
         staticBlendOwnFade = 0;
         bool free = OitPass.OrderFree;
         bool skipDynFrustum = gpuCull && fullAreaStatic && _dynN <= MaxGpuCullDynCount;
+        bool skipCapturedFall = !_capturing && FluidWater.Active && FluidWater.HasCapturedWaterfalls;
         Span<int> sc = stackalloc int[StaticCacheBuckets];
         Span<int> dc = stackalloc int[StaticOcBuckets];
         for (int c = (int)AlloyClass.Opaque; c <= (int)AlloyClass.Cutout; c++)
@@ -351,6 +356,7 @@ public sealed unsafe partial class AlloyRenderer
                 {
                     int i = _order[k];
                     if (_oTri[i] == IntPtr.Zero) continue;
+                    if (skipCapturedFall && FluidWater.IsCapturedWaterfallSlot(i)) continue;
                     int part = _oDbPart[i];
                     if (part < 0) continue;
                     DbId obj = SceneDb.PartObj[part];
@@ -440,6 +446,7 @@ public sealed unsafe partial class AlloyRenderer
             for (int k = rfrom; k < rto; k++)
             {
                 if (!RouteLive(list[k], k, out int i, out IntPtr _, out int part, out int objIdx)) continue;
+                if (skipCapturedFall && FluidWater.IsCapturedWaterfallSlot(i)) continue;
                 bool samp = (k & (ChaseEvery - 1)) == 0;
                 long tFade = samp ? FrameZones.Now : 0;
                 if (!EvalSolidRoute(i, part, objIdx, free, ref nb, out bool dis, out float fade, out float objAlpha))
@@ -473,6 +480,7 @@ public sealed unsafe partial class AlloyRenderer
                 {
                     int i = _order[k];
                     if (_oTri[i] == IntPtr.Zero) continue;
+                    if (skipCapturedFall && FluidWater.IsCapturedWaterfallSlot(i)) continue;
                     int part = _oDbPart[i];
                     if (part < 0) continue;
                     DbId obj = SceneDb.PartObj[part];
@@ -538,6 +546,7 @@ public sealed unsafe partial class AlloyRenderer
                 for (int k = bfrom; k < bto; k++)
                 {
                     if (!RouteLive(list[k], k, out int i, out IntPtr _, out int part, out int objIdx)) continue;
+                    if (skipCapturedFall && FluidWater.IsCapturedWaterfallSlot(i)) continue;
                     float fade = SceneDb.PartFade[part];
                     float objAlpha = Unseen.Alpha(objIdx, SceneDb.ObjTint[objIdx].W, _oLit[i]);
                     float partAlpha = SceneDb.PartAlpha[part];
@@ -1603,7 +1612,7 @@ public sealed unsafe partial class AlloyRenderer
         public bool OitOrderFree, OitDedupes, PrepassFeat, BlendDepth, BakeEnabled, ChartArmed, LodOn;
         public bool Prepass, DepthEqual;
         public int RecEpoch, DbSetGen, StaticDbSetGen, StaticKeyGen, StaticBatchGen, VisBuiltAt, VisIndexGen, EnrollGen, TexSerial, ChartDone, LodEpoch;
-        public int DissolveClock, WetClock, AnimLodGen;
+        public int DissolveClock, WetClock, WaterfallClock, AnimLodGen;
         public long HandlesZeroed, VkTexGen;
         public float Ghost, MirrorZ, LodScale, LodPx1, LodPx2, LodBias;
         public bool LeafOn;
@@ -1746,6 +1755,7 @@ public sealed unsafe partial class AlloyRenderer
             || c.SceneEnv != _sceneEnv
             || _recDirtyAll || _ownCount > _recOwnCap
             || c.RecEpoch != _recEpoch || c.StaticBatchGen != StaticBatchGen
+            || c.WaterfallClock != FluidWater.WaterfallClock
             || c.VisIndexGen != _visIndexGen
             || (c.FullAreaStatic
                 ? (c.StaticDbSetGen != StaticDbSetGen || c.StaticKeyGen != _orderSort.StaticKeyGen)
@@ -3013,6 +3023,7 @@ public sealed unsafe partial class AlloyRenderer
             cacheSlot.BuildObjRawClock = SceneDb.Objects.MarkClock;
             cacheSlot.DissolveClock = DbKeyhole.DissolveClock;
             cacheSlot.WetClock = FluidWater.WetClock;
+            cacheSlot.WaterfallClock = FluidWater.WaterfallClock;
             cacheSlot.AnimLodGen = DbAnim.LodGen;
             if (captureFullArea)
             {

@@ -41,6 +41,7 @@ internal static partial class FluidWater
             CheckMtrRiverFlow(check);
             CheckGroundWetness(check);
             CheckWaterlineGeometryAndAntiGlueing(check);
+            CheckWaterfalls(check);
         }
         finally
         {
@@ -752,6 +753,148 @@ internal static partial class FluidWater
             "cx_flwater_fs computes contact shoreBand from unrefracted 3D vertical depth");
         check.Expect(ripCs.Contains("dryH"),
             "cx_flrip_cs mirrors adjacent wet ripple height on immediate dry borders for Neumann zero-slope boundaries");
+    }
+
+    private static void CheckWaterfalls(Checker check)
+    {
+        // 1. MTR cx_fluid_mode 4 (waterfall) and -1 (opt-out) resolution.
+        MtrDef mFall = MtrDef.Parse("parameter int cx_fluid_mode 4\nparameter float cx_fluid_foam 1.4\n"u8, "cliff_fall");
+        ResolveFlow(mFall, out _, out Vector4 fallTune, out _);
+        check.Expect(mFall.HasFluidParams && mFall.FluidMode == FlowModeWaterfall
+                  && MathF.Abs(fallTune.Z - 4f) < 1e-4f && MathF.Abs(fallTune.Y - 1.4f) < 1e-4f,
+            $"cx_fluid_mode 4 resolves to waterfall mode with foam 1.4 (got mode={fallTune.Z}, foam={fallTune.Y})");
+
+        // 2. Rust waterfall detection: bridges upper & lower pools, attaches curled top lip, rejects lava/opaque rock.
+        ReadOnlySpan<CxFluidWaterBoxInput> boxes =
+        [
+            new CxFluidWaterBoxInput { MinX = 0f, MaxX = 10f, MinY = 5f, MaxY = 15f, WaterZ = 4f, TexId = 11 },
+            new CxFluidWaterBoxInput { MinX = 0f, MaxX = 10f, MinY = -10f, MaxY = 4.2f, WaterZ = 0f, TexId = 22 },
+        ];
+        ReadOnlySpan<CxFluidWaterfallCandInput> cands =
+        [
+            new CxFluidWaterfallCandInput
+            {
+                Slot = 200, Flags = WfCandAnimUv | WfCandSoftAlpha | WfCandIsTile,
+                MinX = 2f, MaxX = 8f, MinY = 4.3f, MaxY = 4.9f, MinZ = -0.1f, MaxZ = 4.0f,
+                AvgNx = 0f, AvgNy = -1f, AvgNz = 0.05f, NonHorizFrac = 0.95f,
+                SpanP0X = 2f, SpanP0Y = 4.6f, SpanP1X = 8f, SpanP1Y = 4.6f,
+            },
+            new CxFluidWaterfallCandInput
+            {
+                Slot = 201, Flags = WfCandSoftAlpha | WfCandNameHint | WfCandIsTile,
+                MinX = 2f, MaxX = 8f, MinY = 4.5f, MaxY = 5.2f, MinZ = 3.7f, MaxZ = 4.1f,
+                AvgNx = 0f, AvgNy = -0.3f, AvgNz = 0.92f, NonHorizFrac = 0.20f,
+                SpanP0X = 2f, SpanP0Y = 4.8f, SpanP1X = 8f, SpanP1Y = 4.8f,
+            },
+            // Static Blended grassrim overhang bridging the cliff (no anim/name hint): must NEVER be captured.
+            new CxFluidWaterfallCandInput
+            {
+                Slot = 203, Flags = WfCandSoftAlpha | WfCandIsTile,
+                MinX = 1.5f, MaxX = 8.5f, MinY = 4.2f, MaxY = 5.2f, MinZ = 0f, MaxZ = 4.0f,
+                AvgNx = 0f, AvgNy = -0.9f, AvgNz = 0.3f, NonHorizFrac = 0.85f,
+                SpanP0X = 1.5f, SpanP0Y = 4.6f, SpanP1X = 8.5f, SpanP1Y = 4.6f,
+            },
+            new CxFluidWaterfallCandInput
+            {
+                Slot = 202, Flags = WfCandAnimUv | WfCandRejectEmissive,
+                MinX = 2f, MaxX = 4f, MinY = 4.3f, MaxY = 4.9f, MinZ = 0f, MaxZ = 4f,
+                AvgNx = 0f, AvgNy = -1f, AvgNz = 0f, NonHorizFrac = 0.95f,
+                SpanP0X = 2f, SpanP0Y = 4.6f, SpanP1X = 4f, SpanP1Y = 4.6f,
+            },
+        ];
+        Span<CxFluidWaterfallCandMatch> matches = stackalloc CxFluidWaterfallCandMatch[4];
+        Span<CxFluidWaterfallLine> lines = stackalloc CxFluidWaterfallLine[MaxWaterfalls];
+        bool ok = RustHost.FluidWaterDetectWaterfalls(boxes, cands, matches, lines, out int mc, out int lc);
+        check.Expect(ok && lc == 1 && mc == 2 && matches[0].Slot == 200 && matches[1].Slot == 201
+                  && matches[0].PoolTex == 22 && (matches[1].Flags & WfMatchIsLip) != 0,
+            $"Rust detects curtain+lip waterfall cluster, inherits pool tex 22, and rejects emissive lava (ok={ok}, mc={mc}, lc={lc})");
+
+        // 2b. Mixed AlloyClass.Water tile (stitched flat pool + curved lip + vertical curtain, e.g. tno01_b82_01):
+        //     emits a plunge line snapped to exact pool planes while keeping WfMatchMixedWaterMesh set.
+        ReadOnlySpan<CxFluidWaterfallCandInput> mixedCands =
+        [
+            new CxFluidWaterfallCandInput
+            {
+                Slot = 210, Flags = WfCandHasWaterClass | WfCandMixedWaterMesh | WfCandIsTile,
+                MinX = 2f, MaxX = 8f, MinY = 4.3f, MaxY = 4.9f, MinZ = -0.35f, MaxZ = 4.0f,
+                AvgNx = 0f, AvgNy = -0.95f, AvgNz = 0.25f, NonHorizFrac = 1.0f,
+                SpanP0X = 2f, SpanP0Y = 4.6f, SpanP1X = 8f, SpanP1Y = 4.6f,
+            },
+        ];
+        Span<CxFluidWaterfallCandMatch> mixedMatches = stackalloc CxFluidWaterfallCandMatch[2];
+        Span<CxFluidWaterfallLine> mixedLines = stackalloc CxFluidWaterfallLine[MaxWaterfalls];
+        bool okMixed = RustHost.FluidWaterDetectWaterfalls(boxes, mixedCands, mixedMatches, mixedLines, out int mmc, out int mlc);
+        check.Expect(okMixed && mlc == 1 && mmc == 1
+                  && (mixedMatches[0].Flags & WfMatchMixedWaterMesh) != 0
+                  && (mixedMatches[0].Flags & WfMatchCapturedNonWater) == 0
+                  && MathF.Abs(mixedLines[0].Meta.X - 4f) < 0.02f
+                  && MathF.Abs(mixedLines[0].Meta.Y - 0f) < 0.02f,
+            $"mixed AlloyClass.Water tile extracts plunge line snapped to pool planes (ok={okMixed}, topZ={mixedLines[0].Meta.X:F2}, botZ={mixedLines[0].Meta.Y:F2})");
+
+        // 3. Waterfall vertical subdivision subdivides vertical quads while default water subdivider skips them.
+        float[] vertQuad =
+        [
+            0f, 0f, 0f,  0f, -1f, 0f,  0f, 0f,
+            4f, 0f, 0f,  0f, -1f, 0f,  1f, 0f,
+            4f, 0f, 4f,  0f, -1f, 0f,  1f, 1f,
+            0f, 0f, 4f,  0f, -1f, 0f,  0f, 1f,
+        ];
+        ushort[] quadIdx = [0, 1, 2, 0, 2, 3];
+        uint wfVertCount = RustHost.FluidWaterSubdivWaterfallCount(vertQuad, 8, 4, quadIdx, 1f, 0.75f);
+        var wfVerts = new CxFluidWaterVert[Math.Max((int)wfVertCount, 6)];
+        int wfWritten = RustHost.FluidWaterSubdivideWaterfall(vertQuad, 8, 4, quadIdx, 1f, 0.75f, 200f, wfVerts);
+        check.Expect(wfVertCount > 6u && wfWritten == (int)wfVertCount,
+            $"FluidWaterSubdivideWaterfall subdivides 4x4m vertical curtain (verts={wfWritten})");
+
+        // 4. UBO packing + captured slot mask + camera mist spray integration.
+        Reset();
+        Water.Enabled.SetTransient(true);
+        Water.Fluid.SetTransient(true);
+        Water.WetLens.SetTransient(true);
+        int clk0 = WaterfallClock;
+        ReadOnlySpan<int> capSlots = [200, 201];
+        bool changed = SetWaterfalls(lines[..lc], capSlots);
+        check.Expect(changed && WaterfallCount == 1 && HasCapturedWaterfalls
+                  && IsCapturedWaterfallSlot(200) && IsCapturedWaterfallSlot(201) && !IsCapturedWaterfallSlot(202)
+                  && WaterfallClock == clk0 + 1,
+            "SetWaterfalls publishes plunge lines, marks captured slots, and bumps WaterfallClock");
+        PackBlock(out FluidBlock fb, 0, consumeReset: false);
+        check.Expect(fb.FallCtrl.X == 1 && MathF.Abs(fb.FallMeta[0].X - 4f) < 0.05f && fb.FallMeta[0].W < -0.9f,
+            $"FluidBlock packs uFlFallCtrl/Seg/Meta (count={fb.FallCtrl.X}, topZ={fb.FallMeta[0].X:F2}, outY={fb.FallMeta[0].W:F2})");
+
+        float sprayNear = RustHost.FluidWaterSampleWaterfallSpray(5f, 3.6f, 0.5f, lines[..lc], 0f, 0f, 0f);
+        float sprayFar = RustHost.FluidWaterSampleWaterfallSpray(5f, -20f, 0.5f, lines[..lc], 0f, 0f, 0f);
+        check.Expect(sprayNear > 0.5f && sprayFar == 0f,
+            $"waterfall spray peaks near plunge and vanishes far away (near={sprayNear:F2}, far={sprayFar:F2})");
+
+        UpdateCamera(new Vector3(5f, 3.6f, 1.0f), 0.25f, 1.0f, dt: 0.5f);
+        check.Expect(CameraLensWet > 0.05f && CameraUnderwaterActive,
+            $"camera passing through waterfall plunge mist activates wet-lens droplets (lensWet={CameraLensWet:F2})");
+
+        ClearWaterfalls();
+        check.Expect(WaterfallCount == 0 && !HasCapturedWaterfalls && !IsCapturedWaterfallSlot(200),
+            "ClearWaterfalls releases captured slots and clears active waterfall lines");
+
+        // 5. Pin shader contracts for full waterfall sim coupling.
+        string blk = ShaderSource.Get("cx_fluidblk.glsl");
+        string flowIt = ShaderSource.Get(ShdFlowIterCs + ".glsl");
+        string ripCs = ShaderSource.Get(ShdRipCs + ".glsl");
+        string wetCs = ShaderSource.Get(ShdWetCs + ".glsl");
+        string partCs = ShaderSource.Get(ShdPartCs + ".glsl");
+        string partFs = ShaderSource.Get(ShdPartFs + ".glsl");
+        string waterFs = ShaderSource.Get(ShdWaterFs + ".glsl");
+        check.Expect(blk.Contains("uFlFallCtrl") && blk.Contains("uFlFallSeg") && blk.Contains("uFlFallMeta"),
+            "cx_fluidblk declares waterfall plunge-line UBO arrays");
+        check.Expect(flowIt.Contains("uFlFallCtrl") && flowIt.Contains("abs(nbWaterZ - selfWaterZ)"),
+            "cx_flflow_it_cs isolates elevation cliffs and applies waterfall sink/source potential forcing");
+        check.Expect(ripCs.Contains("uFlFallCtrl") && ripCs.Contains("abs(nbObs.r - selfWaterZ)"),
+            "cx_flrip_cs isolates elevation tiers and injects continuous plunge boil & advected foam");
+        check.Expect(wetCs.Contains("uFlFallCtrl"), "cx_flwet_cs soaks rocks inside waterfall spray zones");
+        check.Expect(partCs.Contains("uFlFallCtrl") && partFs.Contains("vKind < 4.5"),
+            "cx_flpart_cs/fs emit and shade waterfall droplets, spray, and kind-5 buoyant mist");
+        check.Expect(waterFs.Contains("CxFlWaterfallRibbons") && waterFs.Contains("CxFlWaterfallFoamLace")
+                  && waterFs.Contains("isWaterfall") && waterFs.Contains("fallW"),
+            "cx_flwater_fs shades unified shear-free start/middle/end waterfalls on both standalone and mixed water tiles");
     }
 
     private static byte SliceCell(byte[] mask, int x, int y, int width) => mask.AsSpan(y * width, width)[x];

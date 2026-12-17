@@ -4,7 +4,8 @@
 #ifndef CX_FLUID_BLOCK
 #define CX_FLUID_BLOCK
 
-const int   CX_FLUID_MAX_MOVERS   = 16;
+const int   CX_FLUID_MAX_MOVERS     = 16;
+const int   CX_FLUID_MAX_WATERFALLS = 8;
 const float CX_FL_OBS_Z_BELOW     = 6.0;
 const float CX_FL_OBS_Z_ABOVE     = 10.0;
 const float CX_FL_OBS_SLAB_ABOVE  = 0.60;
@@ -24,7 +25,19 @@ layout(std140, binding = 6) uniform CxFluid
     vec4  uFlRiver;       // xy = focus river world velocity (m/s), z = turbulence, w = foamMult
     vec4  uFlMoverPos[16];
     vec4  uFlMoverVel[16];
+    ivec4 uFlFallCtrl;    // x = waterfall count (0..8), yzw = reserved
+    vec4  uFlFallSeg[8];  // xy = plunge p0 (m), zw = plunge p1 (m)
+    vec4  uFlFallMeta[8]; // x = topZ (m), y = botZ (m), z = outDir.x, w = outDir.y
 };
+
+/// Closest point on 2D line segment [a, b] to p, returning parameter t in [0, 1].
+vec2 CxFlClosestOnSeg(vec2 p, vec2 a, vec2 b, out float segT)
+{
+    vec2 ab = b - a;
+    float ab2 = dot(ab, ab);
+    segT = ab2 > 1e-6 ? clamp(dot(p - a, ab) / ab2, 0.0, 1.0) : 0.0;
+    return a + ab * segT;
+}
 
 /// World XY (metres) to local interactive ripple clipmap UV in [0, 1].
 vec2 CxFluidUv(vec2 worldXY)

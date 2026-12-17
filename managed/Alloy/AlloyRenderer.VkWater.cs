@@ -118,6 +118,8 @@ public sealed unsafe partial class AlloyRenderer
             if (VkWaterIsHostedContent(_gFeat[g])) anyHosted = true;
             else anyStock = true;
         }
+        if (!anyStock && FluidWater.Active && _vkFluid.Area.Current.WaterfallRunCount > 0)
+            anyStock = true;
         bool fluidReady = anyStock && FluidWater.Active && VkFluidWaterProgramEnsure(vk, log);
         if (fluidReady && s.Noise.IsNull)
             s.Noise = vk.CreateSampler(new SamplerDesc(Filter.Linear, Filter.Linear, MipMode.None, Wrap.Repeat));
