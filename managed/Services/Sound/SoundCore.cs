@@ -132,6 +132,12 @@ internal static unsafe class SoundCore
         check.Expect(SoundService.ShouldMuteBackground(SoundKnobs.MuteBgUnfocused, focused: false, minimized: true), "When unfocused mutes while minimized");
         check.Expect(!SoundService.ShouldMuteBackground(SoundKnobs.MuteBgMinimized, focused: false, minimized: false), "When minimized stays audible when merely unfocused");
         check.Expect(SoundService.ShouldMuteBackground(SoundKnobs.MuteBgMinimized, focused: false, minimized: true), "When minimized mutes while minimized");
+        check.Expect(KnobGroup.Find("sound.ui") == SoundKnobs.Ui && SoundKnobs.Ui.Default == 1f && SoundKnobs.Ui.Min == 0f && SoundKnobs.Ui.Max == 1.5f, "sound.ui slider binds with 0..1.5 range and 1.0 default");
+        check.Expect(Math.Abs(SoundService.ScaleUiGain(0.8f, enabled: true, uiVolume: 1f) - 0.8f) < 1e-6f, "UI gain passes through at 1.0");
+        check.Expect(Math.Abs(SoundService.ScaleUiGain(0.8f, enabled: true, uiVolume: 0.5f) - 0.4f) < 1e-6f, "UI gain scales linearly when enabled");
+        check.Expect(SoundService.ScaleUiGain(0.8f, enabled: true, uiVolume: 0f) == 0f, "UI gain mutes at 0.0");
+        check.Expect(Math.Abs(SoundService.ScaleUiGain(0.8f, enabled: true, uiVolume: 1.5f) - 1.2f) < 1e-6f, "UI gain boosts up to 1.5x");
+        check.Expect(Math.Abs(SoundService.ScaleUiGain(0.8f, enabled: false, uiVolume: 0f) - 0.8f) < 1e-6f, "UI gain returns stock gain when sound.enabled is off");
         if (!check.Ok) ok = 0;
         log.Info(ok != 0 ? "SoundCore.SelfCheck: passed" : $"SoundCore.SelfCheck: FAILED -- {msg}");
     }

@@ -60,7 +60,9 @@ except a **placed non-Positional loop** (group 2, `Looping_AreaWide_Ambients`): 
 2D source, so such a loop plays area-wide at one volume. `sound.placeloops` renders it at its object with the
 builder's min/max distances instead (the anti-scry case in the CX-57 comments). It is **off by default**: area-wide rain is commonly exactly such a
 loop on purpose (non-positional, volume 127, the toolset's default 1/10 m), and on it faded out 10 m from the
-object -- nothing in the data tells the two apart.
+object -- nothing in the data tells the two apart. 2D voices in `prioritygroups.2da` row 9 (`GUI` -- button clicks,
+NUI cues, CX UI sounds, and inventory item pickup/drop) still play through OpenAL, with their `AL_GAIN` scaled
+by `sound.ui` (0 to mute, 1 stock, up to 1.5x).
 
 Rain soaks up echoes: while the engine's weather is a rain row, the reverb (room, per-sound and area preset alike)
 drops by `sound.rainreverb` (-9 dB) scaled by the rain's density, so it follows the 6 s ramps. The density is

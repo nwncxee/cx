@@ -11,7 +11,7 @@ internal static class SoundKnobs
     internal static readonly KnobGroup G;
     internal static readonly Knob<bool> Enabled, Crossfade, Pathing, PitchVariance, RandomStart, Fix3d, Compressor, Limiter, PlaceLoops;
     internal static readonly Knob<int> Output, Layout, Occlusion, Reverb, Curve, Rays, Bounces, Order, DupCap, Voices3d, Voices2d, MuteBackground;
-    internal static readonly Knob<float> ReverbDb, RainDb, Duration, Rolloff, Taper, Air, Detune, DriftDb, Normalize, ShelfDb, DuckDb, Master;
+    internal static readonly Knob<float> ReverbDb, RainDb, Duration, Rolloff, Taper, Air, Detune, DriftDb, Normalize, ShelfDb, DuckDb, Master, Ui;
     internal static readonly Knob<float> Ambient, Footsteps, Combat, Spells, Voices, Other;
     internal static readonly Knob<string> Resampler;
 
@@ -36,6 +36,8 @@ internal static class SoundKnobs
         G.Section("Volume mix");
         Master = G.Slider("master", "Master volume", 0f, 1.5f, 0.05f, 1f, changed: SoundService.PushDevice,
             help: "Overall volume for all game audio, including music and UI.");
+        Ui = G.Slider("ui", "UI sounds", 0f, 1.5f, 0.05f, 1f, changed: SoundService.PushUi,
+            help: "Volume for interface and inventory sounds (button clicks, panels, item pickup and drop). Set to 0 to mute.");
         MuteBackground = G.Dropdown("mutebg", "Mute in background",
             new[] { MuteBgOff, MuteBgUnfocused, MuteBgMinimized }, MuteBgOff,
             new[] { "Off", "When unfocused", "When minimized" }, changed: SoundService.PushDevice,

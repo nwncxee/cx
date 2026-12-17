@@ -17,9 +17,10 @@ use cx_core::framework::frame_plan::PHASE_COUNT;
 use cx_core::services::sound::{
     CATEGORY_TARGETS_DB, CxaConfig, CxaMeta, CxaStats, EMPTY_SECONDS, FADE_RAMP, MUTE_BG_OFF,
     SCENE_SAMPLE_EVERY, STREAM_CH_BED, area_material, db_to_lin, device_hrtf, device_layout,
-    device_limiter, device_master, music_duck_level, rain_wet_scale, reverb_mode,
-    should_mute_background, should_override_2d_loop, sound_scene_should_send, step_window_state,
-    stream_channel, stream_should_crossfade, voice_budget_bytes, window_state_from_flags,
+    device_limiter, device_master, is_ui_sound_group, music_duck_level, rain_wet_scale,
+    reverb_mode, scale_ui_gain, should_mute_background, should_override_2d_loop,
+    sound_scene_should_send, step_window_state, stream_channel, stream_should_crossfade,
+    voice_budget_bytes, window_state_from_flags,
 };
 use cx_core::ui::sound::{
     ACTION_PLAY_RAW, ACTION_SUBSTITUTE_CLOSE, ACTION_SUBSTITUTE_OPEN, ACTION_SUPPRESS, CUE_NONE,
@@ -160,6 +161,7 @@ static K_SPELLS: KnobRef = KnobRef::new(b"sound.spells");
 static K_VOICES: KnobRef = KnobRef::new(b"sound.voices");
 static K_OTHER: KnobRef = KnobRef::new(b"sound.other");
 static K_MASTER: KnobRef = KnobRef::new(b"sound.master");
+static K_UI: KnobRef = KnobRef::new(b"sound.ui");
 static K_MUTE_BG: KnobRef = KnobRef::new(b"sound.mutebg");
 static K_COMPRESSOR: KnobRef = KnobRef::new(b"sound.compressor");
 static K_LIMITER: KnobRef = KnobRef::new(b"sound.limiter");
@@ -172,6 +174,8 @@ static K_TAPER: KnobRef = KnobRef::new(b"sound.fade");
 static K_VOICES_3D: KnobRef = KnobRef::new(b"sound.voices3d");
 static K_VOICES_2D: KnobRef = KnobRef::new(b"sound.voices2d");
 static K_UI_STOCK_SOUNDS: KnobRef = KnobRef::new(b"ui.stocksounds");
+
+const MAX_UI_SOURCES: usize = 64;
 
 struct SoundRuntimeState {
     api: CxAudioApi,
@@ -191,6 +195,10 @@ struct SoundRuntimeState {
     scene_was_off: bool,
     ui_open_pcm: Option<Arc<[i16]>>,
     ui_close_pcm: Option<Arc<[i16]>>,
+    // Live 2D GUI voice gain tracking (zero-alloc fixed table; cleared on alDeleteSources / teardown):
+    ui_play_tid: u64,
+    ui_sources: [(u32, f32); MAX_UI_SOURCES],
+    ui_source_count: usize,
 }
 
 impl SoundRuntimeState {
@@ -242,7 +250,60 @@ impl SoundRuntimeState {
             scene_was_off: false,
             ui_open_pcm: None,
             ui_close_pcm: None,
+            ui_play_tid: 0,
+            ui_sources: [(0, 0.0); MAX_UI_SOURCES],
+            ui_source_count: 0,
         }
+    }
+
+    fn track_ui_source(&mut self, src: u32, raw_gain: f32) {
+        if src == 0 {
+            return;
+        }
+        for slot in &mut self.ui_sources[..self.ui_source_count] {
+            if slot.0 == src {
+                slot.1 = raw_gain;
+                return;
+            }
+        }
+        if self.ui_source_count < MAX_UI_SOURCES {
+            self.ui_sources[self.ui_source_count] = (src, raw_gain);
+            self.ui_source_count += 1;
+        } else {
+            self.ui_sources[0] = (src, raw_gain);
+        }
+    }
+
+    fn update_tracked_ui_source(&mut self, src: u32, raw_gain: f32) -> bool {
+        if src == 0 {
+            return false;
+        }
+        for slot in &mut self.ui_sources[..self.ui_source_count] {
+            if slot.0 == src {
+                slot.1 = raw_gain;
+                return true;
+            }
+        }
+        false
+    }
+
+    fn untrack_ui_source(&mut self, src: u32) {
+        if src == 0 {
+            return;
+        }
+        for i in 0..self.ui_source_count {
+            if self.ui_sources[i].0 == src {
+                self.ui_source_count -= 1;
+                self.ui_sources[i] = self.ui_sources[self.ui_source_count];
+                self.ui_sources[self.ui_source_count] = (0, 0.0);
+                return;
+            }
+        }
+    }
+
+    fn clear_ui_sources(&mut self) {
+        self.ui_play_tid = 0;
+        self.ui_source_count = 0;
     }
 }
 
@@ -269,11 +330,23 @@ static STREAM_THREAD_SYM: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut
 static MAIN_WINDOW_SYM: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
 static RES_MAN_SYM: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
 
-// Rust alBufferData wrapper around cxaudio.cpp's sh_alBufferData for one-shot 2D UI cue substitution.
+// Rust OpenAL wrappers around cxaudio.cpp's shims:
+// - `alBufferData` (SH_BufferData = 0): one-shot 2D UI cue PCM substitution
+// - `alSourcef` (SH_Sourcef = 2) & `alDeleteSources` (SH_DeleteSources = 6): `sound.ui` gain scaling
 type AlBufferDataFn = unsafe extern "C" fn(u32, i32, *const c_void, i32, i32);
+type AlSourcefFn = unsafe extern "C" fn(u32, i32, f32);
+type AlDeleteSourcesFn = unsafe extern "C" fn(i32, *const u32);
+const SH_BUFFER_DATA: usize = 0;
+const SH_SOURCEF: usize = 2;
+const SH_DELETE_SOURCES: usize = 6;
 const AL_FORMAT_MONO16: i32 = 0x1101;
+const AL_GAIN: i32 = 0x100A;
 static AL_BUFFER_DATA_ORIG: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
 static CXA_AL_BUFFER_DATA: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
+static AL_SOURCEF_ORIG: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
+static CXA_AL_SOURCEF: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
+static AL_DELETE_SOURCES_ORIG: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
+static CXA_AL_DELETE_SOURCES: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
 static SHUTTING_DOWN: AtomicBool = AtomicBool::new(false);
 static UI_PCM_TID: AtomicU64 = AtomicU64::new(0);
 static UI_PCM_PTR: AtomicPtr<i16> = AtomicPtr::new(core::ptr::null_mut());
@@ -421,6 +494,11 @@ unsafe extern "C" fn on_play_2d(sound: isize, source: isize, voice: isize) {
         unsafe { src.group() }
     };
     if !should_override_2d_loop(K_PLACE_LOOPS.bool_or(false), group) {
+        let _ui_guard = if is_ui_sound_group(group) {
+            Some(UiGainGuard::arm())
+        } else {
+            None
+        };
         if let Some(orig) =
             unsafe { crate::services::read_trampoline::<SoundPlayOn2DVoiceFn>(&PLAY_2D_ORIG) }
         {
@@ -664,6 +742,7 @@ fn tick_streams() {
 unsafe extern "C" fn on_shut_down(sound: isize) {
     SHUTTING_DOWN.store(true, Ordering::Release);
     UI_PCM_TID.store(0, Ordering::Release);
+    STATE.lock().clear_ui_sources();
     let live = cxa_al_live_now();
     let mut made = 0i32;
     let parked = park_streams(&mut made);
@@ -888,10 +967,39 @@ pub fn push_resampler_current() {
     RESAMPLER_PUSHED.store(true, Ordering::Release);
 }
 
+pub fn push_ui_volume() {
+    if !ARMED.load(Ordering::Acquire)
+        || SHUTTING_DOWN.load(Ordering::Acquire)
+        || cxa_al_live_now() == 0
+    {
+        return;
+    }
+    let mut snap = [(0u32, 0.0f32); MAX_UI_SOURCES];
+    let count = {
+        let st = STATE.lock();
+        let n = st.ui_source_count.min(MAX_UI_SOURCES);
+        snap[..n].copy_from_slice(&st.ui_sources[..n]);
+        n
+    };
+    if count == 0 {
+        return;
+    }
+    let enabled = K_ENABLED.bool_or(true);
+    let ui_vol = K_UI.f32_or(1.0);
+    let Some(cxa) = (unsafe { crate::services::read_trampoline::<AlSourcefFn>(&CXA_AL_SOURCEF) })
+    else {
+        return;
+    };
+    for &(src, raw_gain) in &snap[..count] {
+        unsafe { cxa(src, AL_GAIN, scale_ui_gain(raw_gain, enabled, ui_vol)) };
+    }
+}
+
 pub fn master() {
     push();
     push_device();
     push_resampler_current();
+    push_ui_volume();
 }
 
 pub fn test_tone() -> bool {
@@ -1242,6 +1350,80 @@ pub unsafe extern "C" fn on_tick(_ctx: usize) {
     ));
 }
 
+// ---- UI sound volume (`alSourcef` + `alDeleteSources` wrappers around cxaudio.cpp) ----
+
+struct UiGainGuard {
+    prev_tid: u64,
+}
+
+impl UiGainGuard {
+    fn arm() -> Self {
+        let tid = crate::platform::image::current_thread_id();
+        let mut st = STATE.lock();
+        let prev_tid = st.ui_play_tid;
+        st.ui_play_tid = tid;
+        Self { prev_tid }
+    }
+}
+
+impl Drop for UiGainGuard {
+    fn drop(&mut self) {
+        STATE.lock().ui_play_tid = self.prev_tid;
+    }
+}
+
+unsafe extern "C" fn on_al_sourcef(src: u32, param: i32, value: f32) {
+    let out_val = if param == AL_GAIN {
+        let tid = crate::platform::image::current_thread_id();
+        let is_ui = {
+            let mut st = STATE.lock();
+            if st.ui_play_tid != 0 && st.ui_play_tid == tid {
+                st.track_ui_source(src, value);
+                true
+            } else if st.ui_source_count > 0 {
+                st.update_tracked_ui_source(src, value)
+            } else {
+                false
+            }
+        };
+        if is_ui {
+            scale_ui_gain(value, K_ENABLED.bool_or(true), K_UI.f32_or(1.0))
+        } else {
+            value
+        }
+    } else {
+        value
+    };
+    if let Some(cxa) = unsafe { crate::services::read_trampoline::<AlSourcefFn>(&CXA_AL_SOURCEF) } {
+        unsafe { cxa(src, param, out_val) };
+    } else if let Some(orig) =
+        unsafe { crate::services::read_trampoline::<AlSourcefFn>(&AL_SOURCEF_ORIG) }
+    {
+        unsafe { orig(src, param, out_val) };
+    }
+}
+
+unsafe extern "C" fn on_al_delete_sources(n: i32, srcs: *const u32) {
+    if n > 0 && !srcs.is_null() {
+        let mut st = STATE.lock();
+        if st.ui_source_count > 0 {
+            let slice = unsafe { core::slice::from_raw_parts(srcs, n as usize) };
+            for &src in slice {
+                st.untrack_ui_source(src);
+            }
+        }
+    }
+    if let Some(cxa) =
+        unsafe { crate::services::read_trampoline::<AlDeleteSourcesFn>(&CXA_AL_DELETE_SOURCES) }
+    {
+        unsafe { cxa(n, srcs) };
+    } else if let Some(orig) =
+        unsafe { crate::services::read_trampoline::<AlDeleteSourcesFn>(&AL_DELETE_SOURCES_ORIG) }
+    {
+        unsafe { orig(n, srcs) };
+    }
+}
+
 // ---- UI sound PCM substitution (`alBufferData` wrapper + `play_ui_sound`) ----
 
 unsafe extern "C" fn on_al_buffer_data(
@@ -1502,27 +1684,56 @@ pub fn arm(
     for i in 0..al_targets.len() {
         let target = al_targets[i] as isize;
         let cxa_handler = unsafe { shim_cb(i as i32) };
-        let install_handler = if i == 0 {
-            CXA_AL_BUFFER_DATA.store(
-                core::ptr::with_exposed_provenance_mut(cxa_handler as usize),
-                Ordering::Release,
-            );
-            on_al_buffer_data as *const () as usize as isize
-        } else {
-            cxa_handler
+        let install_handler = match i {
+            SH_BUFFER_DATA => {
+                CXA_AL_BUFFER_DATA.store(
+                    core::ptr::with_exposed_provenance_mut(cxa_handler as usize),
+                    Ordering::Release,
+                );
+                on_al_buffer_data as *const () as usize as isize
+            }
+            SH_SOURCEF => {
+                CXA_AL_SOURCEF.store(
+                    core::ptr::with_exposed_provenance_mut(cxa_handler as usize),
+                    Ordering::Release,
+                );
+                on_al_sourcef as *const () as usize as isize
+            }
+            SH_DELETE_SOURCES => {
+                CXA_AL_DELETE_SOURCES.store(
+                    core::ptr::with_exposed_provenance_mut(cxa_handler as usize),
+                    Ordering::Release,
+                );
+                on_al_delete_sources as *const () as usize as isize
+            }
+            _ => cxa_handler,
         };
         let mut rc = 0;
         let tramp = ctx.hooks.install_at(target, install_handler, &mut rc);
         if tramp <= 0 {
-            if i == 0 {
-                CXA_AL_BUFFER_DATA.store(core::ptr::null_mut(), Ordering::Release);
+            match i {
+                SH_BUFFER_DATA => CXA_AL_BUFFER_DATA.store(core::ptr::null_mut(), Ordering::Release),
+                SH_SOURCEF => CXA_AL_SOURCEF.store(core::ptr::null_mut(), Ordering::Release),
+                SH_DELETE_SOURCES => {
+                    CXA_AL_DELETE_SOURCES.store(core::ptr::null_mut(), Ordering::Release)
+                }
+                _ => {}
             }
             let name = al_names.get(i).copied().unwrap_or("OpenAL");
             record_failure(&format!("could not hook {name}"));
             return false;
         }
-        if i == 0 {
-            let _ = crate::services::store_trampoline(&AL_BUFFER_DATA_ORIG, tramp);
+        match i {
+            SH_BUFFER_DATA => {
+                let _ = crate::services::store_trampoline(&AL_BUFFER_DATA_ORIG, tramp);
+            }
+            SH_SOURCEF => {
+                let _ = crate::services::store_trampoline(&AL_SOURCEF_ORIG, tramp);
+            }
+            SH_DELETE_SOURCES => {
+                let _ = crate::services::store_trampoline(&AL_DELETE_SOURCES_ORIG, tramp);
+            }
+            _ => {}
         }
         unsafe { set_orig_cb(i as i32, tramp) };
     }
@@ -1620,6 +1831,10 @@ pub fn reset_for_test() {
     RES_MAN_SYM.store(core::ptr::null_mut(), Ordering::Release);
     AL_BUFFER_DATA_ORIG.store(core::ptr::null_mut(), Ordering::Release);
     CXA_AL_BUFFER_DATA.store(core::ptr::null_mut(), Ordering::Release);
+    AL_SOURCEF_ORIG.store(core::ptr::null_mut(), Ordering::Release);
+    CXA_AL_SOURCEF.store(core::ptr::null_mut(), Ordering::Release);
+    AL_DELETE_SOURCES_ORIG.store(core::ptr::null_mut(), Ordering::Release);
+    CXA_AL_DELETE_SOURCES.store(core::ptr::null_mut(), Ordering::Release);
     SHUTTING_DOWN.store(false, Ordering::Release);
     UI_PCM_TID.store(0, Ordering::Release);
     UI_PCM_PTR.store(core::ptr::null_mut(), Ordering::Release);
@@ -1931,6 +2146,124 @@ mod tests {
         play_ui_sound_with(b"gui_button", false, |_| 1, |_| called_after_exit = true);
         assert!(!called_after_exit);
 
+        reset_for_test();
+    }
+
+    static TEST_SF_CALLS: AtomicU32 = AtomicU32::new(0);
+    static TEST_SF_SRC: AtomicU32 = AtomicU32::new(0);
+    static TEST_SF_PARAM: AtomicI32 = AtomicI32::new(0);
+    static TEST_SF_VAL_BITS: AtomicU32 = AtomicU32::new(0);
+    static TEST_DEL_CALLS: AtomicU32 = AtomicU32::new(0);
+
+    unsafe extern "C" fn fake_cxa_al_sourcef(src: u32, param: i32, value: f32) {
+        TEST_SF_CALLS.fetch_add(1, Ordering::AcqRel);
+        TEST_SF_SRC.store(src, Ordering::Release);
+        TEST_SF_PARAM.store(param, Ordering::Release);
+        TEST_SF_VAL_BITS.store(value.to_bits(), Ordering::Release);
+    }
+
+    unsafe extern "C" fn fake_cxa_al_delete_sources(_n: i32, _srcs: *const u32) {
+        TEST_DEL_CALLS.fetch_add(1, Ordering::AcqRel);
+    }
+
+    unsafe extern "C" fn fake_al_live_yes() -> i32 {
+        1
+    }
+
+    fn last_sf_val() -> f32 {
+        f32::from_bits(TEST_SF_VAL_BITS.load(Ordering::Acquire))
+    }
+
+    #[test]
+    fn ui_volume_scales_only_tracked_gui_sources_and_updates_live_under_miri() {
+        let _lock = TEST_LOCK.lock();
+        reset_for_test();
+        TEST_SF_CALLS.store(0, Ordering::Release);
+        TEST_SF_SRC.store(0, Ordering::Release);
+        TEST_SF_PARAM.store(0, Ordering::Release);
+        TEST_SF_VAL_BITS.store(0, Ordering::Release);
+        TEST_DEL_CALLS.store(0, Ordering::Release);
+
+        let _ = bind_bool(b"sound.enabled", true, true);
+        let _ = bind_f32(b"sound.ui", 0.5, 0.5);
+
+        CXA_AL_SOURCEF.store(
+            fake_cxa_al_sourcef as *const () as *mut c_void,
+            Ordering::Release,
+        );
+        CXA_AL_DELETE_SOURCES.store(
+            fake_cxa_al_delete_sources as *const () as *mut c_void,
+            Ordering::Release,
+        );
+        CXA_AL_LIVE.store(
+            fake_al_live_yes as *const () as *mut c_void,
+            Ordering::Release,
+        );
+        ARMED.store(true, Ordering::Release);
+
+        // Non-GUI 2D/3D source passes through untouched.
+        unsafe { on_al_sourcef(10, AL_GAIN, 0.8) };
+        assert_eq!(TEST_SF_SRC.load(Ordering::Acquire), 10);
+        assert!((last_sf_val() - 0.8).abs() < 1e-6);
+
+        // Inside GROUP_GUI PlaySourceOn2DVoice: AL_GAIN is scaled, non-AL_GAIN passes untouched.
+        {
+            let _guard = UiGainGuard::arm();
+            unsafe { on_al_sourcef(42, 0x1003, 1.25) }; // AL_PITCH untouched
+            assert_eq!(TEST_SF_PARAM.load(Ordering::Acquire), 0x1003);
+            assert!((last_sf_val() - 1.25).abs() < 1e-6);
+
+            unsafe { on_al_sourcef(42, AL_GAIN, 0.8) };
+            assert_eq!(TEST_SF_SRC.load(Ordering::Acquire), 42);
+            assert_eq!(TEST_SF_PARAM.load(Ordering::Acquire), AL_GAIN);
+            assert!((last_sf_val() - 0.4).abs() < 1e-6);
+        }
+
+        // Subsequent engine SetVolume on the still-playing GUI source stays scaled.
+        unsafe { on_al_sourcef(42, AL_GAIN, 0.6) };
+        assert!((last_sf_val() - 0.3).abs() < 1e-6);
+
+        // Live slider drag re-applies sound.ui against stored raw_gain (0.6), not double-scaled!
+        let _ = bind_f32(b"sound.ui", 0.25, 0.25);
+        push_ui_volume();
+        assert_eq!(TEST_SF_SRC.load(Ordering::Acquire), 42);
+        assert!((last_sf_val() - 0.15).abs() < 1e-6);
+
+        // Mute to 0 silences live GUI source.
+        let _ = bind_f32(b"sound.ui", 0.0, 0.0);
+        push_ui_volume();
+        assert_eq!(last_sf_val(), 0.0);
+
+        // Master sound.enabled off restores stock raw gain (0.6).
+        let _ = bind_bool(b"sound.enabled", false, false);
+        master();
+        assert!((last_sf_val() - 0.6).abs() < 1e-6);
+        let _ = bind_bool(b"sound.enabled", true, true);
+        let _ = bind_f32(b"sound.ui", 0.5, 0.5);
+
+        // Foreign thread ID never scales a non-GUI source.
+        let foreign_tid = crate::platform::image::current_thread_id().wrapping_add(1).max(1);
+        STATE.lock().ui_play_tid = foreign_tid;
+        unsafe { on_al_sourcef(99, AL_GAIN, 0.9) };
+        assert!((last_sf_val() - 0.9).abs() < 1e-6);
+        STATE.lock().ui_play_tid = 0;
+
+        // Deleting source 42 untracks it; later reuse of ID 42 for non-GUI sound is unscaled.
+        let del = [42u32];
+        unsafe { on_al_delete_sources(1, del.as_ptr()) };
+        assert_eq!(TEST_DEL_CALLS.load(Ordering::Acquire), 1);
+        unsafe { on_al_sourcef(42, AL_GAIN, 0.7) };
+        assert!((last_sf_val() - 0.7).abs() < 1e-6);
+
+        // Null / non-positive alDeleteSources arguments are safe under Miri.
+        unsafe {
+            on_al_delete_sources(0, core::ptr::null());
+            on_al_delete_sources(-1, core::ptr::null());
+        }
+
+        // Restore defaults for other tests.
+        let _ = bind_bool(b"sound.enabled", true, true);
+        let _ = bind_f32(b"sound.ui", 1.0, 1.0);
         reset_for_test();
     }
 }
