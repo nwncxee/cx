@@ -26,7 +26,7 @@ Repo skills under `.agents/skills/` (symlinked at `.claude/skills` for Claude Co
 
 | When | Command |
 | --- | --- |
-| Iterating on C# (`managed/`) | `tools/selfcheck/run.sh --build-only` (fast IL compile + `BannedSymbols.txt` + CX0001–CX0013; no NativeAOT, no suite boot) and `tools/gates/run.sh --for <path>` |
+| Iterating on C# (`managed/`) | `tools/selfcheck/run.sh --build-only` (fast IL compile + `BannedSymbols.txt` + CX0001–CX0015; no NativeAOT, no suite boot) and `tools/gates/run.sh --for <path>` |
 | Iterating on Rust (`rust/`) | `cargo test --manifest-path rust/Cargo.toml --offline` (+ `tools/verify-verus.sh` when touching verified `cx_core` proofs) |
 | Iterating on shaders (`managed/Alloy/Shaders/`) | `./check-shaders.py` |
 | Adding/changing hooks or offsets (`SymbolMap.cs`, `EngineLayout*.cs`, `Builds/*.tsv`) | `tools/abi/check-win-symbols.py` (<1s; checks `_win` exports, RVAs, `sret`) |
@@ -42,7 +42,7 @@ End reports of code work in a worktree or unchecked-out branch with `tools/where
 
 ## Coding invariants
 
-Read [`CODING_STANDARDS.md`](CODING_STANDARDS.md) and [`ARCHITECTURE.md`](ARCHITECTURE.md) before editing managed or native code. Compile-time checks live in `managed/BannedSymbols.txt` (RS0030) and `tools/analyzers/` (CX0001–CX0013); repo safety gates run via `tools/gates/run.sh`.
+Read [`CODING_STANDARDS.md`](CODING_STANDARDS.md) and [`ARCHITECTURE.md`](ARCHITECTURE.md) before editing managed or native code. Compile-time checks live in `managed/BannedSymbols.txt` (RS0030) and `tools/analyzers/` (CX0001–CX0015); repo safety gates run via `tools/gates/run.sh`.
 
 - Read engine fields through typed views in `CX.Engine`, never `*(T*)(ptr + EngineLayout.X)` ([`ARCHITECTURE.md`](ARCHITECTURE.md#engine-memory-reads)).
 - Declare every setting as one `Knob<T>` in a `KnobGroup`, never a `CX_*` env var ([`DESIGN.md`](DESIGN.md#tuning-knobs-adr-0025-amending-0013)).
@@ -53,7 +53,7 @@ Read [`CODING_STANDARDS.md`](CODING_STANDARDS.md) and [`ARCHITECTURE.md`](ARCHIT
 - **New code is Rust-only unless C# is necessary.** Write new features, services, state machines, parsers, and hook logic in `rust/` (`cx_core` for pure/Verus-verified logic, `cx_host` for live hooks/runtime, `cx_ffi` for the C ABI). Only edit `managed/` when touching an existing unmigrated C# subsystem (e.g., `Alloy/`, `Graphics/Vulkan/`, `Rhi/`), adding a thin `RustHost` bridge / `Knob<T>` declaration / self-check, or when a C#-only runtime surface makes C# unavoidable — do not add new standalone logic or services in C#.
 - **No decompiled code in the repository, ever.** Read the dump locally; write what it shows as prose, symbol names, addresses, and constants — never a quoted listing, pseudo-C, or Ghidra `param_N`/`iVarN` names.
 - **Internal planning and research notes live privately in Plane (`CX`)** via `bin/plane` ([`docs/agents/workflow.md`](docs/agents/workflow.md)), never in `docs/` or public GitHub/Discord.
-- **NEVER GUESS.** Verify engine behavior in Ghidra / the decomp.
+- **Engine behavior is verified, not assumed.** Before code or a diagnosis depends on how the engine behaves, check it in Ghidra / the decomp.
 - **Hook with funchook, NOT NativeHookRegistry.** Take Before/After/SkipOriginal semantics, not the server C# API.
 - **Hot hooks allocate nothing.** Frame, render, and GL-stub hooks run on the render/main loop; input/network hooks are cold.
 - **Reuse an existing message opcode; don't invent one.** Unknown packets are ignored server-side, keeping the extender optional.
