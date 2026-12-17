@@ -15,7 +15,7 @@ case "${1:-}" in
     *) echo "step-guard: unknown argument $1" >&2; exit 2 ;;
 esac
 mkdir -p "$(dirname "$OUT")"
-"$ROOT/tools/live/run-live.sh" --out "$OUT" --showcase stepguard --camera-mode 0 --seconds 290 --long-slot 360 \
+"$ROOT/tools/live/run-live.sh" --out "$OUT" --showcase stepguard --camera-mode 0 --seconds 290 --long-slot 480 \
     --cfg 'chat.enabled=0' --cfg 'general.steplog=1' > "$OUT.txt" 2>&1
 [ $? = 2 ] && { echo "the run could not be made (see $OUT.txt)"; exit 2; }
 grep '^CXSHOW: sg-FAILED' "$OUT/showcase-markers.txt" 2>/dev/null && exit 2
