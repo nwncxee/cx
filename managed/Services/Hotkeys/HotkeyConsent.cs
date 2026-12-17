@@ -1,139 +1,205 @@
-using System.Runtime.InteropServices;
-using CX.Engine;
+using System;
+using System.Collections.Generic;
+using System.Globalization;
 using CX.Framework;
+using CX.Ui;
 
 namespace CX.Services.Hotkeys;
 
 /// <summary>
-/// Client-owned consent gate: a server ArmSet that ADDS keys raises the engine's own native yes/no modal
-/// (CPanelOkCancel, as "quit to main menu" uses). The client draws and owns it, so a server can neither forge
-/// nor auto-confirm it -- only OK arms the keys, Esc/Cancel/close deny. The panel self-frees through its
-/// deleting dtor, so it MUST come from the engine's operator new (the game's own on Windows -- static CRT).
+/// Client-owned consent gate: a server ArmSet that ADDS keys raises a client-drawn CX UI modal in
+/// <see cref="UiLayer.Popup"/> (above every server NUI window, vanilla panel, and CX window). Because the client
+/// draws and owns it, a server can neither cover, forge, nor auto-confirm it -- only an explicit Yes click arms
+/// the keys; No, close, or Esc deny.
 /// </summary>
-internal static unsafe class HotkeyConsent
+internal static class HotkeyConsent
 {
-    // OK / Cancel button label strrefs -- the exact pair HandleQuitClick passes to Activate.
+    // Yes / No button label strrefs -- the exact pair HandleQuitClick passes to CPanelOkCancel::Activate.
     private const uint OkStrRef = 0x2052, CancelStrRef = 0x2053;  // not-an-offset: a TLK strref
 
-    private static ExtenderLog? _log;
-    private static IntPtr _guiManSym;                    // &g_pGuiMan -- read its value, never deref as an object
-    private static bool _ready;
+    private sealed class ConsentState
+    {
+        public ExtenderLog? Log;
+        public bool Ready;
+        public HashSet<int>? Pending;
+        public bool Probe;
+        public readonly HotkeyConsentModal Modal = new();
+        public readonly ThemedSkin Skin = new();
+        public Window? Window;
+        public VertexBatch? Batch;
+    }
 
-    // The keys awaiting the player's answer. Non-null == a modal is currently open.
-    private static HashSet<int>? _pending;
-    // /hotkeys consent probe open: the answer is logged, never granted/revoked (no cfg write, no packet).
-    private static bool _probe;
+    private static readonly ConsentState _s = new();
 
     public static void Init(ExtenderLog log)
     {
-        _log = log;
-        _guiManSym = Native.Sym(SymbolMap.GuiMan);
-
-        _ready = EngineFn.OperatorNew != null && EngineFn.OkCancelCtor != null && EngineFn.OkCancelActivate != null
-                 && _guiManSym != IntPtr.Zero
-                 && EngineLayout.Require(log, "HotkeyConsent", "CPanelOkCancel", "CGuiPanel", "CGuiCallback");
-        if (!_ready)
-            _log?.Info("HotkeyConsent: native modal unavailable on this client -- new binds will be refused");
+        _s.Log = log;
+        _s.Ready = true;
+        _s.Window ??= NewWindow(_s.Modal, OnOutcome, DrawModal, IsVisible);
     }
 
-    /// <summary>Called on login and on the master's off edge; fail-closed -- any pending (unconfirmed) keys are
-    /// dropped, never armed: an open modal's answer lands on a null <c>_pending</c> and is ignored.</summary>
-    public static void Reset() { _pending = null; _probe = false; }
+    /// <summary>Build a registered <see cref="Window"/> hosting <paramref name="modal"/> in <see cref="UiLayer.Popup"/>
+    /// so it renders and captures input above every server NUI window and vanilla GUI panel.</summary>
+    internal static Window NewWindow(
+        HotkeyConsentModal modal,
+        Action<byte> onOutcome,
+        Action draw,
+        Func<bool> isVisible)
+    {
+        return new Window(0, 0, 0, 0)
+        {
+            Layer = UiLayer.Popup,
+            Focusable = false,
+            CapturesPointer = true,
+            AboveScreenFade = true,
+            DrawContent = draw,
+            HitTestOverride = (_, _) => isVisible() && modal.Open,
+            OnMouseMotion = (x, y) => isVisible() && modal.OnMouseMotion(x, y),
+            OnMouseButton = (down, button, x, y) =>
+            {
+                if (!isVisible() || !modal.OnMouseButton(down, button, x, y, out byte outcome)) return false;
+                if (outcome != HotkeyConsentModal.OutcomeNone) onOutcome(outcome);
+                return true;
+            },
+            OnMouseWheel = _ => isVisible() && modal.Open,
+            OnKey = (sdlKey, _) =>
+            {
+                if (!isVisible() || !modal.OnKey(sdlKey, out byte outcome)) return false;
+                if (outcome != HotkeyConsentModal.OutcomeNone) onOutcome(outcome);
+                return true;
+            },
+            OnEscape = () =>
+            {
+                if (!isVisible() || !modal.OnEscape(out byte outcome)) return false;
+                if (outcome != HotkeyConsentModal.OutcomeNone) onOutcome(outcome);
+                return true;
+            },
+            OnFocusLost = modal.FocusLost,
+        };
+    }
 
-    /// <summary>The <c>/hotkeys consent</c> body: spawn the modal with a fake key set so the whole native round
-    /// trip (operator new, ctor, Activate, on-close callback, self-free) runs without a server. The answer is
-    /// only logged. The one place the port touches the engine allocator, so it gets its own probe.</summary>
+    private static bool IsVisible() => !LoadScreen.PanelUp && !CX.Alloy.MovieService.OnScreen;
+
+    /// <summary>Called on login and on the master's off edge; fail-closed -- any pending (unconfirmed) keys are
+    /// dropped, never armed, and an open modal closes immediately.</summary>
+    public static void Reset()
+    {
+        _s.Pending = null;
+        _s.Probe = false;
+        CloseWindow(_s.Modal, _s.Window);
+    }
+
+    /// <summary>The <c>/hotkeys consent</c> body: spawn the modal with a fake key set so the whole round trip runs
+    /// without a server. The answer is only logged, never granted or revoked.</summary>
     public static string Probe()
     {
         var fake = new HashSet<int> { 'f' | HotkeyProtocol.ModCtrl, HotkeyProtocol.MouseBase + 3 };
         if (!Prompt(fake)) return "[consent] modal not shown -- see the log";
-        _probe = true;
+        _s.Probe = true;
         return "[consent] modal up: answer it, then read the log";
     }
 
     /// <summary>
-    /// Ask the player to consent to arming `additions`. Returns true only if the modal was shown.
-    /// Every false path (missing symbol, not in-game, a prompt already open) means "not armed"; the
-    /// caller must not arm on false.
+    /// Ask the player to consent to arming <paramref name="additions"/>. Returns true only if the modal was shown.
+    /// Every false path (not initialized, disabled, a prompt already open) means "not armed"; the caller must not
+    /// arm on false.
     /// </summary>
     public static bool Prompt(HashSet<int> additions)
     {
-        if (!_ready || additions.Count == 0) return false;
+        if (!_s.Ready || additions.Count == 0) return false;
         if (!Hotkeys.Enabled.V)
         {
-            _log?.Info("HotkeyConsent: hotkeys.enabled is off; no approval asked, proposal dropped");
+            _s.Log?.Info("HotkeyConsent: hotkeys.enabled is off; no approval asked, proposal dropped");
             return false;
         }
-        if (_pending != null)
+        if (_s.Pending != null)
         {
-            _log?.Info("HotkeyConsent: a consent prompt is already open; dropping this proposal");
-            return false;
-        }
-        if (!GuiReady())
-        {
-            _log?.Info("HotkeyConsent: GUI not up yet; refusing bind proposal");
+            _s.Log?.Info("HotkeyConsent: a consent prompt is already open; dropping this proposal");
             return false;
         }
 
-        IntPtr panel = EngineFn.OperatorNew((nuint)EngineLayout.OkCancelSize);
-        if (panel == IntPtr.Zero) return false;
-        EngineFn.OkCancelCtor(panel);                    // seeds the callback; ours overwrites it after
-        CGuiCallback onClose = new CGuiPanel(panel).CloseCallback;
-        onClose.Obj = panel;                             // benign non-null context; our callback ignores it
-        // Left raw: a callback pointer stored INTO an engine struct field, tied to no symbol.
-        onClose.Fn = (IntPtr)(delegate* unmanaged<IntPtr, int, void>)&OnAnswer;
-        onClose.Adj = IntPtr.Zero;                       // Itanium invokes fn(obj + adj, ...); a no-op on MSVC
-
-        IntPtr msg = Native.NewExoString(Describe(additions));
-        EngineFn.OkCancelActivate(panel, msg, OkStrRef, CancelStrRef);   // Linux overload copies the text; does not own msg
-        Native.FreeExoString(msg);
-
-        _pending = additions;
-        _log?.Info($"HotkeyConsent: prompting to arm {additions.Count} key(s)");
+        _s.Pending = additions;
+        _s.Modal.Show(FormatKeyList(additions), TlkLabel(OkStrRef, "Yes"), TlkLabel(CancelStrRef, "No"));
+        OpenWindow(_s.Window);
+        _s.Log?.Info($"HotkeyConsent: prompting to arm {additions.Count} key(s)");
         return true;
     }
 
-    /// <summary>
-    /// Is the GUI manager up? g_pGuiMan is the exact global CGuiModalPanel::Activate uses, so non-null
-    /// == safe to attach a modal. We only READ its value (never deref as an object), so a wrong
-    /// resolution can't fault.
-    /// </summary>
-    private static bool GuiReady() => *(IntPtr*)_guiManSym != IntPtr.Zero;
-
-    // The engine's on-close callback: 1 = OK, anything else = deny. Clear _pending FIRST -- the panel
-    // self-frees right after this returns, and a new proposal must be able to prompt again.
-    [UnmanagedCallersOnly]
-    private static void OnAnswer(IntPtr context, int result)
+    internal static void OpenWindow(Window? win)
     {
-        var answered = _pending;
-        _pending = null;
-        // The engine's modal leaves keyboard mode ON after it closes, which eats the next Enter;
-        // release it unless one of our windows is typing.
-        if (!CX.Ui.UiHost.AnyKeyboardOwner) CX.Ui.UiHost.KeyboardGate?.Invoke(false);
+        if (win == null) return;
+        win.SuppressChords = true;
+        UiHost.RequestKeyboard(win, true);
+        UiHost.BringToFront(win);
+    }
+
+    internal static void CloseWindow(HotkeyConsentModal modal, Window? win)
+    {
+        modal.Close();
+        if (win == null) return;
+        win.SuppressChords = false;
+        if (win.WantsKeyboard) UiHost.RequestKeyboard(win, false);
+    }
+
+    private static void OnOutcome(byte outcome)
+    {
+        var answered = _s.Pending;
+        _s.Pending = null;
+        CloseWindow(_s.Modal, _s.Window);
         if (answered == null) return;
-        if (_probe)
+
+        bool allowed = outcome == HotkeyConsentModal.OutcomeAllow;
+        if (_s.Probe)
         {
-            _probe = false;
-            _log?.Info($"HotkeyConsent: probe answered result={result} ({(result == 1 ? "OK" : "deny")}); nothing granted");
+            _s.Probe = false;
+            _s.Log?.Info($"HotkeyConsent: probe answered result={(allowed ? 1 : 0)} ({(allowed ? "OK" : "deny")}); nothing granted");
             return;
         }
-        if (result == 1)
+        if (allowed)
         {
-            // Record consent under this server's token (minting one if none), then hand the token +
-            // consented keys back so the server can present it next login.
-            string token = HotkeyStore.Grant(answered, _log!);
+            string token = HotkeyStore.Grant(answered, _s.Log!);
             SendGrantToken(token);
         }
         else
         {
-            // Deny -> tell the server to forget the binding, or it re-pushes these every login and
-            // re-prompts forever. The client revoking consent it never granted.
             Revoke(answered);
-            _log?.Info("HotkeyConsent: player declined; revoked on the server");
+            _s.Log?.Info("HotkeyConsent: player declined; revoked on the server");
         }
     }
 
-    /// <summary>Send a Revoke for `keys` so the server drops the binding. Used by deny and by client-initiated unbind.</summary>
+    private static void DrawModal()
+    {
+        if (!_s.Modal.Open) return;
+        if (!Hotkeys.Enabled.V) { Reset(); return; }
+        if (!TextRig.Ready || TextRig.Atlas is not { } body) return;
+
+        int vw = TextRig.ViewportW > 0 ? TextRig.ViewportW : 1280;
+        int vh = TextRig.ViewportH > 0 ? TextRig.ViewportH : 720;
+        Skin? skin = _s.Skin.Begin(_s.Log, "HotkeyConsent");
+        VertexBatch b = _s.Batch ??= new VertexBatch(body.SolidU, body.SolidV);
+
+        // Flush backdrop scrim BEFORE native skin chrome so the scrim sits behind the modal card.
+        b.Reset(body.SolidU, body.SolidV);
+        _s.Modal.DrawScrim(b, vw, vh);
+        if (b.VertexCount > 0)
+            TextRig.DrawBatch(b.AsSpan(), b.VertexCount);
+
+        b.Reset(body.SolidU, body.SolidV);
+        _s.Modal.Emit(b, skin, body, vw, vh, Metrics.Scale, TextRig.AtlasEpoch);
+        skin?.Flush();
+        if (b.VertexCount > 0)
+            TextRig.DrawBatch(b.AsSpan(), b.VertexCount);
+    }
+
+    private static string TlkLabel(uint strRef, string fallback)
+    {
+        string text = Native.TlkText(strRef);
+        if (string.IsNullOrWhiteSpace(text) || text == strRef.ToString(CultureInfo.InvariantCulture))
+            return fallback;
+        return text;
+    }
+
+    /// <summary>Send a Revoke for <paramref name="keys"/> so the server drops the binding. Used by deny and by client-initiated unbind.</summary>
     public static void Revoke(IEnumerable<int> keys)
     {
         string csv = string.Join(",", keys);
@@ -141,21 +207,17 @@ internal static unsafe class HotkeyConsent
         ClientApi.SendAscii(HotkeyProtocol.RevokeMajor, HotkeyProtocol.RevokeMinor, csv);
     }
 
-    // Hand the server the consent receipt: the token this consent is stored under + the consented
-    // keys. The server persists it per player and presents it back next login (PresentToken).
     private static void SendGrantToken(string tokenHex)
     {
         string csv = string.Join(",", HotkeyStore.Consented);
         ClientApi.SendAscii(HotkeyProtocol.GrantTokenMajor, HotkeyProtocol.GrantTokenMinor, $"{tokenHex};{csv}");
     }
 
-    private static string Describe(HashSet<int> keys)
+    internal static string FormatKeyList(HashSet<int> keys)
     {
         var names = new List<string>(keys.Count);
         foreach (int code in keys) names.Add(KeyName(code));
-        return "This server wants permission to track these keys as hotkeys:\n\n"
-             + string.Join(", ", names)
-             + "\n\nAllow?";
+        return string.Join(", ", names);
     }
 
     /// <summary>

@@ -5,6 +5,7 @@ pub mod chat_voice;
 pub mod combat_text;
 pub mod day_night;
 pub mod dialog;
+pub mod hotkey_consent;
 pub mod hotkey_store;
 pub mod interact;
 pub mod inventory;

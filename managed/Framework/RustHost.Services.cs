@@ -9,6 +9,32 @@ namespace CX.Framework;
 public static unsafe partial class RustHost
 {
     [StructLayout(LayoutKind.Sequential)]
+    internal struct RustConsentRect
+    {
+        public float X0, Y0, X1, Y1;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct RustConsentTextWidths
+    {
+        public float CardW, BodyW, KeyW;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct RustConsentLayout
+    {
+        public RustConsentRect Card, Header, Well, Footer, YesBtn, NoBtn, CloseBtn;
+        public float PadX, PadY, WellPadX, WellPadY, IntroY, IntroStep, KeyY, KeyStep, QuestionY;
+        public uint VisibleKeyLines;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct RustConsentModalState
+    {
+        public byte Open, HoverBtn, PressBtn, Pad;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
     internal struct RustVec3
     {
         public float X, Y, Z;
@@ -156,6 +182,36 @@ public static unsafe partial class RustHost
     private static extern byte cxrs_hotkey_plan_arm_set(
         int* consPtr, nuint consLen, int* propPtr, nuint propLen, nuint capMax,
         int* outCap, nuint capCap, nuint* outCapLen, int* outAdd, nuint addCap, nuint* outAddLen);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    private static extern void cxrs_hotkey_consent_open(RustConsentModalState* state);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    private static extern void cxrs_hotkey_consent_close(RustConsentModalState* state);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    private static extern void cxrs_hotkey_consent_focus_lost(RustConsentModalState* state);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    private static extern void cxrs_hotkey_consent_text_widths(float vpW, float scale, float lineH, RustConsentTextWidths* outWidths);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    private static extern void cxrs_hotkey_consent_layout(
+        float vpW, float vpH, float scale, float lineH,
+        uint introLines, uint keyLines, float yesTextW, float noTextW,
+        RustConsentLayout* outLayout);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    private static extern byte cxrs_hotkey_consent_hit_button(RustConsentLayout* layout, float px, float py);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    private static extern byte cxrs_hotkey_consent_step_motion(RustConsentModalState* state, byte hitBtn);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    private static extern byte cxrs_hotkey_consent_step_button(RustConsentModalState* state, byte down, int button, byte hitBtn);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    private static extern byte cxrs_hotkey_consent_step_key(RustConsentModalState* state, uint sdlKey);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern byte cxrs_update_parse3(byte* ptr, nuint len, int* outA, int* outB, int* outC);
@@ -507,6 +563,57 @@ public static unsafe partial class RustHost
         var addSet = new HashSet<int>((int)al);
         for (int i = 0; i < (int)al; i++) addSet.Add(addBuf[i]);
         return (rej != 0, capSet, addSet);
+    }
+
+    internal static void HotkeyConsentOpen(ref RustConsentModalState state)
+    {
+        fixed (RustConsentModalState* p = &state) cxrs_hotkey_consent_open(p);
+    }
+
+    internal static void HotkeyConsentClose(ref RustConsentModalState state)
+    {
+        fixed (RustConsentModalState* p = &state) cxrs_hotkey_consent_close(p);
+    }
+
+    internal static void HotkeyConsentFocusLost(ref RustConsentModalState state)
+    {
+        fixed (RustConsentModalState* p = &state) cxrs_hotkey_consent_focus_lost(p);
+    }
+
+    internal static RustConsentTextWidths HotkeyConsentTextWidths(float vpW, float scale, float lineH)
+    {
+        RustConsentTextWidths w = default;
+        cxrs_hotkey_consent_text_widths(vpW, scale, lineH, &w);
+        return w;
+    }
+
+    internal static RustConsentLayout HotkeyConsentLayout(
+        float vpW, float vpH, float scale, float lineH,
+        uint introLines, uint keyLines, float yesTextW, float noTextW)
+    {
+        RustConsentLayout l = default;
+        cxrs_hotkey_consent_layout(vpW, vpH, scale, lineH, introLines, keyLines, yesTextW, noTextW, &l);
+        return l;
+    }
+
+    internal static byte HotkeyConsentHitButton(in RustConsentLayout layout, float px, float py)
+    {
+        fixed (RustConsentLayout* p = &layout) return cxrs_hotkey_consent_hit_button(p, px, py);
+    }
+
+    internal static bool HotkeyConsentStepMotion(ref RustConsentModalState state, byte hitBtn)
+    {
+        fixed (RustConsentModalState* p = &state) return cxrs_hotkey_consent_step_motion(p, hitBtn) != 0;
+    }
+
+    internal static byte HotkeyConsentStepButton(ref RustConsentModalState state, bool down, int button, byte hitBtn)
+    {
+        fixed (RustConsentModalState* p = &state) return cxrs_hotkey_consent_step_button(p, down ? (byte)1 : (byte)0, button, hitBtn);
+    }
+
+    internal static byte HotkeyConsentStepKey(ref RustConsentModalState state, uint sdlKey)
+    {
+        fixed (RustConsentModalState* p = &state) return cxrs_hotkey_consent_step_key(p, sdlKey);
     }
 
     private static int[] SetToArray(HashSet<int> set)

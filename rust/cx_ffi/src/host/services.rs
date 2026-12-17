@@ -7,6 +7,11 @@ use cx_core::services::day_night::{
     DayNightMemory, DayNightReading, DayNightStep, LightFrame, LightSet, Vec3, advance, mix,
     phase_from_u8, progress, steady, turn, vanilla,
 };
+use cx_core::services::hotkey_consent::{
+    ConsentLayout, ConsentModalState, ConsentTextWidths, consent_close, consent_focus_lost,
+    consent_hit_button, consent_layout, consent_open, consent_step_button, consent_step_key,
+    consent_step_motion, consent_text_widths,
+};
 use cx_core::services::hotkey_store::{
     is_valid_token, parse_arm_set_payload, parse_cfg_text, plan_arm_set,
 };
@@ -528,6 +533,116 @@ pub unsafe extern "C" fn cxrs_hotkey_plan_arm_set(
         unsafe { *out_add_len = alen };
     }
     u8::from(plan.rejected)
+}
+
+// ---- HotkeyConsent modal ----
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_hotkey_consent_open(state: *mut ConsentModalState) {
+    if !state.is_null() {
+        consent_open(unsafe { &mut *state });
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_hotkey_consent_close(state: *mut ConsentModalState) {
+    if !state.is_null() {
+        consent_close(unsafe { &mut *state });
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_hotkey_consent_focus_lost(state: *mut ConsentModalState) {
+    if !state.is_null() {
+        consent_focus_lost(unsafe { &mut *state });
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_hotkey_consent_text_widths(
+    vp_w: f32,
+    scale: f32,
+    line_h: f32,
+    out: *mut ConsentTextWidths,
+) {
+    if !out.is_null() {
+        unsafe { *out = consent_text_widths(vp_w, scale, line_h) };
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_hotkey_consent_layout(
+    vp_w: f32,
+    vp_h: f32,
+    scale: f32,
+    line_h: f32,
+    intro_lines: u32,
+    key_lines: u32,
+    yes_text_w: f32,
+    no_text_w: f32,
+    out: *mut ConsentLayout,
+) {
+    if !out.is_null() {
+        unsafe {
+            *out = consent_layout(
+                vp_w,
+                vp_h,
+                scale,
+                line_h,
+                intro_lines,
+                key_lines,
+                yes_text_w,
+                no_text_w,
+            );
+        }
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_hotkey_consent_hit_button(
+    layout: *const ConsentLayout,
+    px: f32,
+    py: f32,
+) -> u8 {
+    if layout.is_null() {
+        return 0;
+    }
+    consent_hit_button(unsafe { &*layout }, px, py)
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_hotkey_consent_step_motion(
+    state: *mut ConsentModalState,
+    hit_btn: u8,
+) -> u8 {
+    if state.is_null() {
+        return 0;
+    }
+    u8::from(consent_step_motion(unsafe { &mut *state }, hit_btn))
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_hotkey_consent_step_button(
+    state: *mut ConsentModalState,
+    down: u8,
+    button: i32,
+    hit_btn: u8,
+) -> u8 {
+    if state.is_null() {
+        return 0;
+    }
+    consent_step_button(unsafe { &mut *state }, down != 0, button, hit_btn)
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_hotkey_consent_step_key(
+    state: *mut ConsentModalState,
+    sdl_key: u32,
+) -> u8 {
+    if state.is_null() {
+        return 0;
+    }
+    consent_step_key(unsafe { &mut *state }, sdl_key)
 }
 
 // ---- UpdateNotice & Capabilities ----

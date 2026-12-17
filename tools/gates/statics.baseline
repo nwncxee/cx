@@ -230,7 +230,6 @@
 5 managed/Services/Chat/Render/WindowRenderer.cs
 10 managed/Services/CombatText/CombatTextService.cs
 47 managed/Services/Dialog/DialogService.cs
-5 managed/Services/Hotkeys/HotkeyConsent.cs
 1 managed/Services/Hotkeys/Hotkeys.cs
 1 managed/Services/Hotkeys/HotkeyServerLinkService.cs
 2 managed/Services/Hotkeys/HotkeyStore.cs
