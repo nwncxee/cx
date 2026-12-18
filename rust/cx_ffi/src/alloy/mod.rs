@@ -24,6 +24,7 @@ pub mod pass_light;
 pub mod pass_motion;
 pub mod pass_ssao;
 pub mod post;
+pub mod reflected;
 pub mod renderer_batches;
 pub mod renderer_host;
 pub mod renderer_scene;

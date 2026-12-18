@@ -1,0 +1,84 @@
+using System;
+using System.Collections.Generic;
+using System.Text;
+using CX.Framework;
+using CX.Graphics;
+using CX.Graphics.Rhi;
+using CX.Rhi;
+
+namespace CX.Alloy;
+
+/// <summary>Hands a Rust pass one content-overridable program (&lt;c&gt;cx_alloy::reflect&lt;/c&gt;): the override lookup
+/// stays with the caller, the text is translated by &lt;see cref="VkGlsl"/&gt; and compiled here, and Rust gets the two
+/// modules with the translator's declarations, reflects &lt;c&gt;CxLoose&lt;/c&gt; from those very modules and plans its
+/// bindings. A program whose text did not translate or compile reaches Rust as empty modules, so the pass's slot
+/// learns of the refusal the same way. Cold: once per program load.</summary>
+internal static unsafe class ReflectedProgram
+{
+    /// <summary>Slot &lt;paramref name="slot"/&gt; of pass &lt;paramref name="pass"/&gt; (&lt;c&gt;RustHost.Pass*&lt;/c&gt;) from the
+    /// two stage texts. &lt;paramref name="last"/&gt;: the caller has no other text for the slot (an override failed and
+    /// the shipped text did too), so a refusal is final. 0, or the refusal code Rust answered.</summary>
+    internal static byte Load(VkBackend vk, byte pass, byte slot, string vs, string fs, IReadOnlyDictionary<string, uint> units,
+                              string label, bool last, ExtenderLog log, VkPushTail pushTail = default)
+    {
+        VkProgramText t = VkGlsl.Translate(vs, fs, units, pushTail: pushTail);
+        byte[]? vb = null, fb = null;
+        if (t.Error != null) log.Always($"ReflectedProgram: {label} did not translate -- {t.Error}");
+        else
+        {
+            vb = VulkanToolchain.Compile(VkBackend.Translate(t.Vs), $"vk {label} vs", ShaderStage.Vertex, out string ve);
+            fb = VulkanToolchain.Compile(VkBackend.Translate(t.Fs), $"vk {label} fs", ShaderStage.Fragment, out string fe);
+            if (vb == null || fb == null) log.Always($"ReflectedProgram: {label} did not compile -- {(vb == null ? ve : fe)}");
+        }
+        if (vb == null || fb == null) { vb = []; fb = []; }
+
+        var names = new StringBuilder();
+        uint at = 0;
+        RustAlloySpan Put(string s)
+        {
+            var span = new RustAlloySpan { At = at, Len = (uint)Encoding.UTF8.GetByteCount(s) };
+            names.Append(s);
+            at += span.Len;
+            return span;
+        }
+        var loose = new RustAlloyLoose[t.Error == null ? t.Loose.Count : 0];
+        for (int i = 0; i < loose.Length; i++)
+            loose[i] = new RustAlloyLoose { Name = Put(t.Loose[i].Name), Type = Put(t.Loose[i].Type), Count = t.Loose[i].Count };
+        var opaques = new RustAlloyOpaque[t.Error == null ? t.Opaques.Count : 0];
+        for (int i = 0; i < opaques.Length; i++)
+        {
+            VkOpaque o = t.Opaques[i];
+            opaques[i] = new RustAlloyOpaque { Name = Put(o.Name), Type = Put(o.Type), Set = o.Set, Binding = o.Binding, Kind = (byte)o.Kind };
+        }
+        byte[] nameBytes = Encoding.UTF8.GetBytes(names.ToString());
+        byte[] labelBytes = Encoding.UTF8.GetBytes(label);
+        byte rc;
+        fixed (byte* pv = vb, pf = fb, pn = nameBytes, pl = labelBytes)
+        fixed (RustAlloyLoose* plo = loose)
+        fixed (RustAlloyOpaque* po = opaques)
+        {
+            var src = new RustAlloyReflected
+            {
+                Vs = pv, VsLen = (nuint)vb.Length, Fs = pf, FsLen = (nuint)fb.Length,
+                Loose = plo, LooseN = (nuint)loose.Length, Opaques = po, OpaqueN = (nuint)opaques.Length,
+                Names = pn, NamesLen = (nuint)nameBytes.Length, Label = pl, LabelLen = (nuint)labelBytes.Length,
+            };
+            rc = RustHost.cxrs_alloy_program_load_reflected(vk.Handle, pass, slot, &src, last ? (byte)1 : (byte)0);
+        }
+        if (rc != 0 && vb.Length != 0) log.Always($"ReflectedProgram: {label} was REFUSED by its pass ({rc})");
+        return rc;
+    }
+
+    /// <summary>The handed-over structs match Rust's.</summary>
+    internal static bool SelfCheck(ExtenderLog log)
+    {
+        var check = new Checker(log, "ReflectedProgram.SelfCheck");
+        check.Expect(RustHost.cxrs_alloy_reflected_abi_size(0) == (nuint)sizeof(RustAlloyReflected)
+                  && RustHost.cxrs_alloy_reflected_abi_size(1) == (nuint)sizeof(RustAlloyLoose)
+                  && RustHost.cxrs_alloy_reflected_abi_size(2) == (nuint)sizeof(RustAlloyOpaque),
+            $"a reflected program, loose uniform and declaration are {sizeof(RustAlloyReflected)}, {sizeof(RustAlloyLoose)} and "
+          + $"{sizeof(RustAlloyOpaque)} bytes here and {RustHost.cxrs_alloy_reflected_abi_size(0)}, "
+          + $"{RustHost.cxrs_alloy_reflected_abi_size(1)} and {RustHost.cxrs_alloy_reflected_abi_size(2)} in Rust");
+        return check.Ok;
+    }
+}

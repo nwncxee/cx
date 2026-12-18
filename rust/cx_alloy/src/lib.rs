@@ -66,6 +66,7 @@ pub mod bloom;
 pub mod device;
 pub mod encoded;
 pub mod motion;
+pub mod reflect;
 pub mod ssao;
 
 #[cfg(test)]
@@ -105,6 +106,13 @@ pub fn load_program(dev: &impl PassDevice, pass: u8, slot: u8, a: &[u8], b: &[u8
         PASS_BLOOM => bloom::BLOOM.lock().load_program(dev, slot, a, b, last),
         _ => status::BAD_SLOT,
     }
+}
+
+/// Loads one reflected program slot of `pass` (a content-overridable stage, `reflect`). 0 or a refusal code;
+/// [`status::BAD_SLOT`] for a pass or slot that has none.
+pub fn load_reflected(dev: &impl PassDevice, pass: u8, slot: u8, src: &reflect::Source<'_>, last: bool) -> u8 {
+    let _ = (dev, pass, slot, src, last);
+    status::BAD_SLOT
 }
 
 /// Drops `pass`'s pipelines on `dev` (a shader reload); false for an unknown pass.
