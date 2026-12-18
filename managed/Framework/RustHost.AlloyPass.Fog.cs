@@ -95,6 +95,16 @@ internal struct RustAlloyFogView
 }
 
 /// <summary>One stage's set 0 as the shim filled it, matching <c>cx_ffi::alloy::pass_fog::FogBindSet</c>.</summary>
+/// <summary>SceneFog's sky inputs for the skyfade band (Rust <c>SceneSkyIn</c>): the author's display-space fog colour,
+/// the volume's LINEAR horizon (read when <see cref="HasHorizon"/>), the staged LINEAR sky, the storm's tint and flash.</summary>
+[StructLayout(LayoutKind.Sequential)]
+internal struct RustAlloySceneSkyIn
+{
+    public Vector3 Fog, Horizon, Sky, StormTint, FlashFog;
+    public float SkyMix, StormStrength, FlashNow;
+    public byte HasHorizon, HaveSky, Blind, Pad;
+}
+
 [StructLayout(LayoutKind.Sequential)]
 internal unsafe struct RustAlloyFogBindSet
 {
@@ -136,4 +146,8 @@ public static unsafe partial class RustHost
     internal static extern nuint cxrs_alloy_fog_stats(int frames, byte enabled, int w, int h, int d, byte* buf, nuint cap);
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
     internal static extern nuint cxrs_alloy_fog_abi_size(byte which);
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
+    internal static extern void cxrs_alloy_scene_fog_skyfade_tint(RustAlloySceneSkyIn* input, float* rgb);
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
+    internal static extern byte cxrs_alloy_scene_fog_end_sky(float x, float y, float z, float w, float* mean);
 }

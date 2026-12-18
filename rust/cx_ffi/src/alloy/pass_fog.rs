@@ -5,6 +5,7 @@
 //! **Thread:** every export is the game thread's.
 
 use cx_alloy::fog::{FOG, FogBegin, FogFrame, FogOut, FogTerms, FogView, Knobs};
+use cx_core::alloy::pass::lighting::{SKY_END_KEEP, SKY_END_SET, scene_fog_end_sky, scene_fog_skyfade_tint};
 use cx_vk::Device;
 use cx_vk::error::TextOut;
 use cx_vk::execute::encode::Bindings;
@@ -190,8 +191,83 @@ pub unsafe extern "C" fn cxrs_alloy_fog_stats(frames: i32, enabled: u8, w: i32, 
     t.total()
 }
 
+/// `SceneFog`'s sky inputs for the skyfade band (C# mirror `RustAlloySceneSkyIn`): the author's display-space
+/// fog colour, the volume's linear horizon (read when `has_horizon`), the staged linear sky, the storm's tint
+/// and flash, and the dials.
+#[derive(Clone, Copy, Debug, Default)]
+#[repr(C)]
+pub struct SceneSkyIn {
+    pub fog: [f32; 3],
+    pub horizon: [f32; 3],
+    pub sky: [f32; 3],
+    pub storm_tint: [f32; 3],
+    pub flash_fog: [f32; 3],
+    pub sky_mix: f32,
+    pub storm_strength: f32,
+    pub flash_now: f32,
+    pub has_horizon: u8,
+    pub have_sky: u8,
+    pub blind: u8,
+    pub _pad: u8,
+}
+
+/// The skyfade band's display colour into `rgb[0..3]` (`scene_fog_skyfade_tint`); a null or misaligned
+/// pointer writes nothing.
+///
+/// # Safety
+/// `inp` is null or valid for one read; `rgb` is null or valid for three `f32` writes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_alloy_scene_fog_skyfade_tint(inp: *const SceneSkyIn, rgb: *mut f32) {
+    if inp.is_null() || !inp.is_aligned() || rgb.is_null() || !rgb.is_aligned() {
+        return;
+    }
+    // SAFETY: non-null and aligned, valid for one read by the caller's contract
+    let s = unsafe { *inp };
+    let c = scene_fog_skyfade_tint(
+        s.fog,
+        if s.has_horizon != 0 { Some(s.horizon) } else { None },
+        s.sky_mix,
+        s.have_sky != 0,
+        s.blind != 0,
+        s.sky,
+        s.storm_tint,
+        s.flash_fog,
+        s.storm_strength,
+        s.flash_now,
+    );
+    // SAFETY: non-null and aligned, valid for three writes by the caller's contract
+    unsafe {
+        rgb.write(c.x);
+        rgb.add(1).write(c.y);
+        rgb.add(2).write(c.z);
+    }
+}
+
+/// A frame's sky accounting closed (`scene_fog_end_sky`): 0 keep, 1 clear, 2 set with the mean in
+/// `mean[0..3]`; a null or misaligned `mean` reads as keep.
+///
+/// # Safety
+/// `mean` is null or valid for three `f32` writes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_alloy_scene_fog_end_sky(x: f32, y: f32, z: f32, w: f32, mean: *mut f32) -> u8 {
+    if mean.is_null() || !mean.is_aligned() {
+        return SKY_END_KEEP;
+    }
+    let mut m = [0.0f32; 3];
+    let r = scene_fog_end_sky([x, y, z], w, &mut m);
+    if r == SKY_END_SET {
+        // SAFETY: non-null and aligned, valid for three writes by the caller's contract
+        unsafe {
+            mean.write(m[0]);
+            mean.add(1).write(m[1]);
+            mean.add(2).write(m[2]);
+        }
+    }
+    r
+}
+
 /// The byte size of a shared struct, for the shim's mirror check: 0 `FogFrame`, 1 `FogTerms`, 2 `FogBegin`,
-/// 3 `FogOut`, 4 `FogView`, 5 `FogBindSet`; 0 for another.
+/// 3 `FogOut`, 4 `FogView`, 5 `FogBindSet`, 6 `SceneSkyIn`; 0 for another.
 #[unsafe(no_mangle)]
 pub extern "C" fn cxrs_alloy_fog_abi_size(which: u8) -> usize {
     match which {
@@ -201,6 +277,7 @@ pub extern "C" fn cxrs_alloy_fog_abi_size(which: u8) -> usize {
         3 => size_of::<FogOut>(),
         4 => size_of::<FogView>(),
         5 => size_of::<FogBindSet>(),
+        6 => size_of::<SceneSkyIn>(),
         _ => 0,
     }
 }
@@ -231,9 +308,15 @@ mod tests {
         assert_eq!(unsafe { cxrs_alloy_fog_stats(1, 1, 1, 1, 1, core::ptr::null_mut(), 4) }, 0);
         assert_eq!(unsafe { cxrs_alloy_fog_follow(core::ptr::null(), 1, 2, 3, 4, core::ptr::null_mut()) }, 0);
         assert_eq!(
-            (0..6u8).map(|w| cxrs_alloy_fog_abi_size(w)).collect::<std::vec::Vec<_>>(),
-            [312, 340, 356, 12, 144, 48]
+            (0..7u8).map(|w| cxrs_alloy_fog_abi_size(w)).collect::<std::vec::Vec<_>>(),
+            [312, 340, 356, 12, 144, 48, 76]
         );
-        assert_eq!(cxrs_alloy_fog_abi_size(6), 0);
+        assert_eq!(cxrs_alloy_fog_abi_size(7), 0);
+        assert_eq!(unsafe { cxrs_alloy_scene_fog_end_sky(0.1, 0.1, 0.1, 1.0, core::ptr::null_mut()) }, 0);
+        unsafe { cxrs_alloy_scene_fog_skyfade_tint(core::ptr::null(), core::ptr::null_mut()) };
+        let mut rgb = [0.0f32; 3];
+        let s = SceneSkyIn { fog: [0.5, 0.25, 0.125], storm_tint: [1.0; 3], ..SceneSkyIn::default() };
+        unsafe { cxrs_alloy_scene_fog_skyfade_tint(&s, rgb.as_mut_ptr()) };
+        assert_eq!(rgb, [0.5, 0.25, 0.125]);
     }
 }

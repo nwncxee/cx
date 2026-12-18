@@ -332,8 +332,9 @@ internal static unsafe partial class FogVolume
                      && RustHost.cxrs_alloy_fog_abi_size(2) == (nuint)sizeof(RustAlloyFogBegin)
                      && RustHost.cxrs_alloy_fog_abi_size(3) == (nuint)sizeof(RustAlloyFogOut)
                      && RustHost.cxrs_alloy_fog_abi_size(4) == (nuint)sizeof(RustAlloyFogView)
-                     && RustHost.cxrs_alloy_fog_abi_size(5) == (nuint)sizeof(RustAlloyFogBindSet),
-                     "the Rust fog's frame, terms, answers, view and bind set are the sizes their C# mirrors are");
+                     && RustHost.cxrs_alloy_fog_abi_size(5) == (nuint)sizeof(RustAlloyFogBindSet)
+                     && RustHost.cxrs_alloy_fog_abi_size(6) == (nuint)sizeof(RustAlloySceneSkyIn),
+                     "the Rust fog's frame, terms, answers, view, bind set and sky inputs are the sizes their C# mirrors are");
         Medium m = MediumFor(true, 15f, 60f, 0f, 0.12f, -1f);
         check.Expect(MathF.Abs(m.Haze * 60f - 0.552620f) < 1e-4f, "the haze takes its share of ln 100 over the fog's end distance");
         check.Expect(MathF.Abs(MathF.Exp(-RadialDepth(m, 60f)) - 0.01f) < 2e-4f, "a ray out from the player keeps 1% at the area's fog end");

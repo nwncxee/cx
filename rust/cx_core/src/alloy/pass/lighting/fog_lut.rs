@@ -1004,6 +1004,73 @@ pub fn scene_fog_is_black_sky(linear: [f32; 3]) -> bool {
     max_f32(linear[0], max_f32(linear[1], linear[2])) <= FOG_BLACK_SKY_MAX
 }
 
+/// `scene_fog_end_sky`: nothing staged this frame, so the last sky colour stays.
+pub const SKY_END_KEEP: u8 = 0;
+/// `scene_fog_end_sky`: a pure-black void dome, so the sky term stands down.
+pub const SKY_END_CLEAR: u8 = 1;
+/// `scene_fog_end_sky`: the mean is the sky colour now.
+pub const SKY_END_SET: u8 = 2;
+
+/// A frame's sky accounting closed (`SceneFog.EndSky`): the alpha-weighted sum `acc` of the linear dome
+/// means over weight `acc_w`. Nothing staged (`acc_w <= 0`) keeps the last colour, since one refused
+/// frame is not a new sky; a mean that is black or not finite clears the term; anything else is the
+/// colour, written to `mean`.
+#[inline]
+#[cfg_attr(verus_keep_ghost, verifier::external)]
+pub fn scene_fog_end_sky(acc: [f32; 3], acc_w: f32, mean: &mut [f32; 3]) -> u8 {
+    if acc_w <= 0.0 {
+        return SKY_END_KEEP;
+    }
+    let m = [acc[0] / acc_w, acc[1] / acc_w, acc[2] / acc_w];
+    if scene_fog_is_black_sky(m) {
+        return SKY_END_CLEAR;
+    }
+    *mean = m;
+    SKY_END_SET
+}
+
+/// The display-space colour the skyfade band is painted in (`SceneFog.SkyfadeTint`): what fully fogged
+/// geometry converges to at the horizon. The volume's direction-averaged light (`horizon`, linear) while
+/// it draws; else the author's colour `fog_disp` mixed toward the linear `sky` by `sky_mix` (the
+/// shader's horizon weight is 1 at elevation 0) when a sky is staged and the view is not blind, under
+/// the storm's tint and flash; else that colour under the storm alone while one runs; else `fog_disp`
+/// untouched, byte for byte. The encode and decode clamp a negative or non-finite channel to 0.
+#[inline]
+#[cfg_attr(verus_keep_ghost, verifier::external)]
+#[allow(clippy::too_many_arguments)]
+pub fn scene_fog_skyfade_tint(
+    fog_disp: [f32; 3],
+    horizon: Option<[f32; 3]>,
+    sky_mix: f32,
+    have_sky: bool,
+    blind: bool,
+    sky: [f32; 3],
+    storm_tint: [f32; 3],
+    flash_fog: [f32; 3],
+    storm_strength: f32,
+    flash_now: f32,
+) -> Vec3Out {
+    if let Some(v) = horizon {
+        return Vec3Out { x: lin_to_disp(v[0]), y: lin_to_disp(v[1]), z: lin_to_disp(v[2]) };
+    }
+    let mixed = sky_mix > 0.0 && have_sky && !blind;
+    if !mixed && !(storm_strength > 0.0 || flash_now > 0.0) {
+        return Vec3Out { x: fog_disp[0], y: fog_disp[1], z: fog_disp[2] };
+    }
+    let mut out = [0.0f32; 3];
+    let mut i = 0;
+    while i < 3 {
+        let mut lin = srgb_to_lin(fog_disp[i]);
+        if mixed {
+            // System.Numerics.Vector3.Lerp's form, for the same rounding as the C# it replaces
+            lin = lin * (1.0 - sky_mix) + sky[i] * sky_mix;
+        }
+        out[i] = lin_to_disp(lin * storm_tint[i] + flash_fog[i]);
+        i += 1;
+    }
+    Vec3Out { x: out[0], y: out[1], z: out[2] }
+}
+
 /// Effective fog start distance (`SceneFog.EffectiveStart`), NaN-safe.
 #[inline]
 #[cfg_attr(verus_keep_ghost, verifier::external)]
