@@ -28,7 +28,7 @@ internal static class UboSlots
 
     /// <summary>A pass's own terms, on the first shared point: one block per pass, read by every program that
     /// pass runs and rebound before each of its dispatches.</summary>
-    internal const uint Cull = 3, Deferred = 3, Ssao = 3, Gather = 3;
+    internal const uint Cull = 3, Deferred = 3, Ssao = 3, Gather = 3, MotionCam = 3;
 
     /// <summary>Vulkan only: the block a translated stage's loose uniforms are gathered into (<c>VkGlsl</c>). No
     /// embedded text declares it; the colour pass binds it with each program, so it shares no point with a pass's
@@ -52,6 +52,7 @@ internal static class UboSlots
         ["CxSsao"] = (Ssao, ["cx_ssaolib.glsl", "cx_ssao_f.glsl", "cx_ssao_fs.glsl", "cx_ssaoblur_f.glsl",
                              "cx_ssaoblur_fs.glsl", "cx_aoaccum_f.glsl"]),
         ["CxGather"] = (Gather, ["cx_gatherblk.glsl", "CasterGather.GatherCs", "CasterGather.LayerCs"]),
+        ["CxMotionCam"] = (MotionCam, ["cx_motioncam_f.glsl"]),
     };
 
     /// <summary>A uniform block's declaration: std140, scalar block layout, or the macro a block whose layout
@@ -101,6 +102,7 @@ internal static class UboSlots
         DeferredBlock.Pin(check);
         SsaoBlock.Pin(check);
         GatherBlock.Pin(check);
+        MotionCamBlock.Pin(check);
         ImpulseBlock.Pin(check);
         FluidBlock.Pin(check);
         // ...and the override guard's own predicate, against hand-written texts: an override of a stage that
