@@ -73,7 +73,7 @@ internal static unsafe class MotionVectors
     internal static void RollHistory() => RustHost.cxrs_alloy_motion_roll(AreaClock.Epoch);
 
     /// <summary>The velocity pass did not build on <paramref name="vk"/>: TAA and FSR sit the session out.</summary>
-    internal static bool FailedOn(VkBackend vk) => _view.FailedOn == vk.Handle;
+    internal static bool FailedOn(VkBackend vk) => _view.FailedOn != 0 && _view.FailedOn == vk.Handle;
 
     /// <summary>This frame's velocity, render size, with the movers in it; null on a frame nothing painted one.</summary>
     internal static ImageId Velocity => _view.Seq == AlloyRenderer.FrameSeq ? _view.Vel : default;
