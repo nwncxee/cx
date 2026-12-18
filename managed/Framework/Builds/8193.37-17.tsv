@@ -180,7 +180,7 @@ offset	CGuiMan	sceneViews	0x18	0x18	# GuiManSceneViews
 offset	CGuiMan	sceneViewCount	0x20	0x20	# GuiManSceneViewCount
 offset	CGuiMan	overlaySceneView	0x40	0x40	# GuiManOverlaySceneView
 offset	CGuiMan	mouseOverlaySceneView	0x48	0x48	# GuiManMouseOverlaySceneView
-offset	CGuiMan	lastClickedObject	0x80	0x80	# GuiManLastClicked
+# CGuiMan +0x80 (m_pLastClickedObject) is intentionally omitted: CleanupDanglingPointers never nulls it (Linux & Windows).
 offset	CGuiMan	mouseModel	0xc0	0xc0	# GuiManMouseModel
 offset	CGuiObject	parent	0x68	0x68	# GuiObjectParent
 offset	CGuiObject	vtbl.AsGuiPanel	0x48	0x40	# GuiObjectAsGuiPanelSlot

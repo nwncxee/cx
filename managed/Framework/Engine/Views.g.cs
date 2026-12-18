@@ -2125,8 +2125,6 @@ public readonly unsafe partial struct CGuiMan(IntPtr ptr)
     public Span<float> HitPoint { [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)] get => new((void*)(Ptr + EngineLayout.GuiManHitPoint), 3); }
     /// <inheritdoc cref="EngineLayout.GuiManKeyboard"/>
     public ref IntPtr KeyboardFocus => ref *(IntPtr*)(Ptr + EngineLayout.GuiManKeyboard);
-    /// <inheritdoc cref="EngineLayout.GuiManLastClicked"/>
-    public ref IntPtr LastClickedObject => ref *(IntPtr*)(Ptr + EngineLayout.GuiManLastClicked);
     /// <inheritdoc cref="EngineLayout.GuiManModalCount"/>
     public ref int ModalCount => ref *(int*)(Ptr + EngineLayout.GuiManModalCount);
     /// <inheritdoc cref="EngineLayout.GuiManCapture"/>

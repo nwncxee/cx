@@ -812,7 +812,6 @@ pub enum LayoutId {
     GuiManSceneViewCount,
     GuiManOverlaySceneView,
     GuiManMouseOverlaySceneView,
-    GuiManLastClicked,
     GuiManMouseModel,
     GuiObjectParent,
     GuiObjectAsGuiPanelSlot,
@@ -1179,7 +1178,7 @@ pub enum LayoutId {
     MdlcModelAnimScale,
 }
 
-pub const LAYOUT_META: [LayoutMeta; 1151] = [
+pub const LAYOUT_META: [LayoutMeta; 1150] = [
     LayoutMeta { row: "ModulePredictYawImpulse", class_name: "CNWCModule", field_name: "predictYawImpulse", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "ModulePredictPitchImpulse", class_name: "CNWCModule", field_name: "predictPitchImpulse", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "RtModuleMinutesPerHour", class_name: "ShaderExposedRuntimeData", field_name: "moduleMinutesPerHour", probe: ProbeKind::None, embedded: false, count: 0 },
@@ -1966,7 +1965,6 @@ pub const LAYOUT_META: [LayoutMeta; 1151] = [
     LayoutMeta { row: "GuiManSceneViewCount", class_name: "CGuiMan", field_name: "sceneViewCount", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "GuiManOverlaySceneView", class_name: "CGuiMan", field_name: "overlaySceneView", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "GuiManMouseOverlaySceneView", class_name: "CGuiMan", field_name: "mouseOverlaySceneView", probe: ProbeKind::None, embedded: false, count: 0 },
-    LayoutMeta { row: "GuiManLastClicked", class_name: "CGuiMan", field_name: "lastClickedObject", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "GuiManMouseModel", class_name: "CGuiMan", field_name: "mouseModel", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "GuiObjectParent", class_name: "CGuiObject", field_name: "parent", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "GuiObjectAsGuiPanelSlot", class_name: "CGuiObject", field_name: "vtbl.AsGuiPanel", probe: ProbeKind::VtblSlot, embedded: false, count: 0 },
@@ -2334,7 +2332,7 @@ pub const LAYOUT_META: [LayoutMeta; 1151] = [
 ];
 
 impl LayoutId {
-    pub const COUNT: usize = 1151;
+    pub const COUNT: usize = 1150;
     #[inline]
     pub const fn meta(self) -> &'static LayoutMeta {
         &LAYOUT_META[self as usize]
@@ -3127,7 +3125,6 @@ impl LayoutId {
             "GuiManSceneViewCount" => Some(Self::GuiManSceneViewCount),
             "GuiManOverlaySceneView" => Some(Self::GuiManOverlaySceneView),
             "GuiManMouseOverlaySceneView" => Some(Self::GuiManMouseOverlaySceneView),
-            "GuiManLastClicked" => Some(Self::GuiManLastClicked),
             "GuiManMouseModel" => Some(Self::GuiManMouseModel),
             "GuiObjectParent" => Some(Self::GuiObjectParent),
             "GuiObjectAsGuiPanelSlot" => Some(Self::GuiObjectAsGuiPanelSlot),
@@ -11495,18 +11492,6 @@ pub mod views {
         #[inline]
         pub unsafe fn set_mouse_overlay_scene_view(&self, val: isize) {
             unsafe { core::ptr::write_unaligned((self.ptr + crate::engine::builds::offset(super::LayoutId::GuiManMouseOverlaySceneView)) as *mut isize, val) };
-        }
-        #[inline]
-        pub unsafe fn last_clicked_object(&self) -> isize {
-            unsafe { core::ptr::read_unaligned((self.ptr + crate::engine::builds::offset(super::LayoutId::GuiManLastClicked)) as *const isize) }
-        }
-        #[inline]
-        pub fn last_clicked_object_ptr(&self) -> *mut isize {
-            (self.ptr + crate::engine::builds::offset(super::LayoutId::GuiManLastClicked)) as *mut isize
-        }
-        #[inline]
-        pub unsafe fn set_last_clicked_object(&self, val: isize) {
-            unsafe { core::ptr::write_unaligned((self.ptr + crate::engine::builds::offset(super::LayoutId::GuiManLastClicked)) as *mut isize, val) };
         }
         #[inline]
         pub unsafe fn mouse_model(&self) -> isize {
