@@ -23,10 +23,10 @@ the cleanup that earned it.
   than `statics.baseline` allows fails; a static auto-property with a `set` or `init` accessor counts as one. Free:
   `static readonly`, `const`, static methods and computed properties, an `AreaSlot<T>` epoch-guarded per-area owner,
   and a lifetime owner -- a plain field whose type is a `...State` class declared under `managed/`.
-- `rust-statics.sh`: mirrors `statics.sh` for `rust/cx_host/src/services/` and `rust/cx_vk/src/`. Their mutable state
+- `rust-statics.sh`: mirrors `statics.sh` for `rust/cx_host/src/services/`, `rust/cx_vk/src/` and `rust/cx_alloy/src/`. Their mutable state
   belongs to a single lifetime owner (`LazyGlobal<SpinMutex<...State>>`, `SpinMutex<...State>`, `...Hooks`, or
   `AreaSlot<T>` / `AreaOwned<T>`), not loose top-level `Atomic*` or `static mut` globals; `AtomicPtr` trampolines
-  and `KnobRef` keys are free, and cx_vk may name the owners through `cx_host::platform::sync::`. Counts against
+  and `KnobRef` keys are free, and cx_vk and cx_alloy may name the owners through `cx_host::platform::sync::`. Counts against
   `rust-statics.baseline`, which may only shrink (new files start at 0); `python3 tools/gates/rust-statics.py -v`
   lists each counted static.
 - `rust-test-locks.sh`: inside any `#[cfg(test)]` module under `rust/` (cx_vk included), when two or more `#[test]`
