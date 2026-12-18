@@ -251,6 +251,27 @@ fn a_capture_or_a_flat_viewport_builds_nothing_and_drops_the_history() {
 }
 
 #[test]
+fn a_capture_before_any_main_frame_makes_no_volume() {
+    let _g = TEST_SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    let dev = FakeDevice::new(1);
+    let mut s = FogState::fresh(0);
+    load(&mut s, &dev, 3);
+    let (b, _) = run(&mut s, &dev, &FogFrame { main: 0, ..frame() }, &Knobs::DEFAULT);
+    assert_eq!((b.status, dev.live("image")), (status::IDLE, 0));
+}
+
+#[test]
+fn prepare_alone_gives_a_frames_terms_without_a_device() {
+    let _g = TEST_SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    let mut s = FogState::fresh(0);
+    let (mut a, mut b) = (FogTerms::default(), FogTerms::default());
+    assert!(s.prepare(&frame(), &Knobs::DEFAULT, &mut a));
+    assert!(s.prepare(&frame(), &Knobs::DEFAULT, &mut b));
+    assert_eq!((a.w, a.h, a.d, a.height, a.noise, a.phase), (b.w, b.h, b.d, b.height, b.noise, b.phase));
+    assert!(!s.prepare(&FogFrame { main: 0, ..frame() }, &Knobs::DEFAULT, &mut a));
+}
+
+#[test]
 fn the_veil_carries_rain_alone_and_crossing_forms_drops_the_history() {
     let _g = TEST_SERIAL.lock().unwrap_or_else(|e| e.into_inner());
     let dev = FakeDevice::new(1);

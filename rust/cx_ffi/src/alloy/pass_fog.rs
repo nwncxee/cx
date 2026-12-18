@@ -107,6 +107,35 @@ pub unsafe extern "C" fn cxrs_alloy_fog_view(out: *mut FogView) {
     }
 }
 
+/// This frame's terms without a device (the Air self-checks compare two): the clocks step as a build's would.
+/// 1 when a volume would build, 0 otherwise or for a bad argument.
+///
+/// # Safety
+/// `frame` readable, `out` writable, both aligned.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_alloy_fog_prepare(frame: *const FogFrame, out: *mut FogTerms) -> u8 {
+    if frame.is_null() || !frame.is_aligned() || !out_ok(out) {
+        return 0;
+    }
+    let f = unsafe { frame.read() };
+    let mut t = FogTerms::default();
+    let r = FOG.lock().prepare(&f, &Knobs::live(), &mut t);
+    unsafe { out.write(t) };
+    u8::from(r)
+}
+
+/// The froxel grid's near, far and log(far / near) for a view whose far plane is `far`, `eye_to_player` metres
+/// from the player (negative: no player), into `out[0..3]`.
+///
+/// # Safety
+/// `out` writable for three floats and aligned.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_alloy_fog_grid_z(far: f32, eye_to_player: f32, out: *mut [f32; 3]) {
+    if out_ok(out) {
+        unsafe { out.write(cx_core::alloy::pass::lighting::fog_grid_z(far, eye_to_player)) };
+    }
+}
+
 /// An area edge: no history, nothing built.
 #[unsafe(no_mangle)]
 pub extern "C" fn cxrs_alloy_fog_revoke() {

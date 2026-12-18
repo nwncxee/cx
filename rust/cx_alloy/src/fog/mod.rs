@@ -591,8 +591,9 @@ impl FogState {
     }
 
     /// This frame's terms for the main view, the clocks stepped (C# `FogVolume.Prepare`); false (history dropped)
-    /// when no volume is built this frame: a capture, an empty viewport, a camera that does not invert.
-    fn prepare(&mut self, f: &FogFrame, k: &Knobs, t: &mut FogTerms) -> bool {
+    /// when no volume is built this frame: a capture, an empty viewport, a camera that does not invert. [`Self::begin`]
+    /// calls it; the Air self-checks call it alone, off the device, to compare two frames' terms.
+    pub fn prepare(&mut self, f: &FogFrame, k: &Knobs, t: &mut FogTerms) -> bool {
         *t = FogTerms::default();
         let cams = if f.main != 0 && f.vw > 0 && f.vh > 0 {
             mat4_invert(&f.vp_clean).zip(mat4_invert(&f.view))
@@ -726,6 +727,12 @@ impl FogState {
             return;
         }
         self.follow(dev);
+        // a capture or a flat viewport builds nothing, and makes nothing to build into
+        if f.main == 0 || f.vw <= 0 || f.vh <= 0 {
+            self.area.history = false;
+            out.status = status::IDLE;
+            return;
+        }
         // the volumes before the terms: a new grid starts the history over before this frame's flash is measured
         match self.volumes(dev, f.w, f.h, f.d, f.last_try != 0) {
             Ok(()) => {}
