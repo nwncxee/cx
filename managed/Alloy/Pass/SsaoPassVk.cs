@@ -5,7 +5,6 @@ using CX.Framework;
 using CX.Graphics;
 using CX.Graphics.Rhi;
 using CX.Rhi;
-using Vortice.ShaderCompiler;
 
 namespace CX.Alloy;
 
@@ -287,8 +286,8 @@ internal static unsafe class SsaoPassVk
                      + "the pass fills the CxSsao block alone, so it stands down rather than blend with zeros");
             return default;
         }
-        byte[]? v = VulkanToolchain.Compile(VkBackend.Translate(x.Vs), $"{Label} vs", ShaderKind.VertexShader, out string ve);
-        byte[]? f = VulkanToolchain.Compile(VkBackend.Translate(x.Fs), $"{Label} fs", ShaderKind.FragmentShader, out string fe);
+        byte[]? v = VulkanToolchain.Compile(VkBackend.Translate(x.Vs), $"{Label} vs", ShaderStage.Vertex, out string ve);
+        byte[]? f = VulkanToolchain.Compile(VkBackend.Translate(x.Fs), $"{Label} fs", ShaderStage.Fragment, out string fe);
         if (v == null || f == null) { log.Always($"SsaoPassVk: {Label} did not compile -- {(v == null ? ve : fe)}"); return default; }
         vs = vk.CreateShader(ShaderStage.Vertex, v, $"{Label} vs");
         fs = vk.CreateShader(ShaderStage.Fragment, f, $"{Label} fs");
@@ -346,7 +345,7 @@ internal static unsafe class SsaoPassVk
                      + "the pass fills the CxSsao block alone, so it stands down rather than draw with zeros");
             return default;
         }
-        byte[]? v = VulkanToolchain.Compile(VkBackend.Translate(t.Vs), $"{label} vs", ShaderKind.VertexShader, out string ve);
+        byte[]? v = VulkanToolchain.Compile(VkBackend.Translate(t.Vs), $"{label} vs", ShaderStage.Vertex, out string ve);
         byte[]? f = ShaderBinary.Stage(fsRef, ShaderStage.Fragment, t.Opaques, VkBackend.Translate(t.Fs),
                                        $"{label} fs", log, out string fe);
         if (v == null || f == null) { log.Always($"SsaoPassVk: {label} did not compile -- {(v == null ? ve : fe)}"); return default; }

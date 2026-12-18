@@ -21,26 +21,39 @@
 # Each mutant names the pass it belongs to: the four transfer ones are synchronization validation's (pass a), the
 # bindless one GPU-assisted validation's (pass b), whose instrumented shaders are what see a descriptor read.
 #
-# Measured on an RTX 3070, layer 1.4.341, with the goldens otherwise clean:
-#   acquire   CAUGHT  VUID-vkCmdDraw-None-09600, and run-demo passes -- the layer alone sees it
-#   wait      CAUGHT  SYNC-HAZARD-READ-RACING-WRITE and six more
-#   release   CAUGHT  VUID-vkQueueSubmit2-commandBuffer-03879, and run-demo passes -- the layer alone sees it
-#   order     NOT     the pass stays silent and the transfer golden still reads the later fill, so nothing holds
-#                     the order of repeat fills of one buffer on this hardware
-#   bindless  NOT     by the pass: VkGlsl.SelfCheck fails on the emitted text first, so GPU-AV's own control is
-#                     still owed -- it wants a mutant that leaves the text alone and reads past the table
-# So the sweep exits non-zero as it stands, on those last two. Read it as the record of which faults each pass
-# sees, not as a check to make green by weakening a mutant.
+# Each mutant keeps the build warning-free, so a line that would leave a function unused is turned off by its
+# condition instead of removed. What each one breaks, in rust/cx_vk and rust/cx_core:
+#   acquire   update.rs flush_acquires returns at once: an image the transfer queue released is never acquired
+#   wait      sync.rs: the graphics submit waits on value 0 of the transfer timeline, which has always passed
+#   order     transfer.rs record_fills: a repeat fill of one buffer is no longer ordered after the first
+#   release   transfer.rs record_fills returns before its release barriers, as if there were one queue family
+#   bindless  translator.rs: the emitted index guard returns the index unclamped
+#
+# Measured on these sites on an RTX 3070 (driver 595.112.07) under layer 1.4.341:
+#   acquire   NOT     by the pass, and run-demo fails: GpuGolden.MoveBackFound reads the image still tracked in its
+#                     transfer layout. The tracker only settles an image where it acquires it, so every later use
+#                     transitions from the layout the image is really in and no layout fault is left for the layer;
+#                     what stays wrong is the queue family that owns it, which the layer does not check. The golden
+#                     is what holds this one.
+#   wait      CAUGHT  SYNC-HAZARD-READ-RACING-WRITE, SYNC-HAZARD-WRITE-RACING-WRITE, VUID-vkCmdDraw-None-09600
+#   release   CAUGHT  VUID-vkQueueSubmit2-commandBuffer-03879
+#   order     NOT     the pass stays silent, so nothing holds the order of repeat fills of one buffer on this hardware
+#   bindless  NOT     by the pass: GPU-AV's own control is still owed -- it wants a mutant that leaves the emitted
+#                     text alone and reads past the table
+# So the sweep exits non-zero on three. Read it as the record of which faults each pass sees, not as a check to make
+# green by weakening a mutant.
 set -uo pipefail
 cd "$(dirname "$0")/../.." || exit 2
 
-# name ~ pass ~ file ~ the line to change ~ what it becomes (empty: the line is removed)
+# name ~ pass ~ file ~ anchor ~ the line to change ~ what it becomes (empty: the line is removed)
+# The anchor is empty when the line is in the file once. Where two functions hold the same line it is the signature
+# of the one meant (mutate.py --after), so the mutant cannot land in the other.
 MUTANTS=(
-  "acquire~a~managed/Graphics/Vulkan/VkBackend.Images.cs~                Queue(Handover(img, acquire: true));~"
-  "wait~a~managed/Graphics/Vulkan/VkBackend.Sync.cs~        if (shipped) w[nw++] = new VkSemaphoreSubmitInfo { semaphore = _transfer!.Timeline, value = (ulong)_shippedJoin, stageMask = VkPipelineStageFlags2.AllCommands };~"
-  "order~a~managed/Graphics/Vulkan/VkBackend.Transfer.cs~                if (!u.Seen.Add(p.Buffer.Value)) { CopyOrder(cb); u.Seen.Clear(); u.Seen.Add(p.Buffer.Value); }~"
-  "release~a~managed/Graphics/Vulkan/VkBackend.Transfer.cs~        Barriers(cb, release: true);~"
-  "bindless~b~managed/Graphics/Vulkan/VkGlsl.cs~              .Append(\$\"uint {BindlessAt}(uint i) {{ return i < cxBindlessCap ? i : 0u; }}\\n\");~              .Append(\$\"uint {BindlessAt}(uint i) {{ return i; }}\\n\");"
+  "acquire~a~rust/cx_vk/src/execute/update.rs~~    if b.exec.update.acquire.is_empty() {~    if b.exec.update.acquire.is_empty() || !b.exec.update.acquire.is_empty() {"
+  "wait~a~rust/cx_vk/src/device/sync.rs~~                .value(plan.join_transfer as u64)~                .value(0)"
+  "order~a~rust/cx_vk/src/resources/transfer.rs~~            if s.sent[run..i].iter().any(|q| q.buffer == p.buffer) {~            if s.sent[run..i].iter().any(|q| q.buffer == p.buffer) && false {"
+  "release~a~rust/cx_vk/src/resources/transfer.rs~fn record_fills(sh: &Shared, b: &mut Backend, cmd: vk::CommandBuffer, s: &ShipScratch) {~    if tfam == gfam {~    if tfam == gfam || tfam != gfam {"
+  "bindless~b~rust/cx_core/src/graphics/vk/glsl/translator.rs~~        sb.push_str(\"uint cxTex2DAt(uint i) { return i < cxBindlessCap ? i : 0u; }\\n\");~        sb.push_str(\"uint cxTex2DAt(uint i) { return i; }\\n\");"
 )
 
 out=""; only=""
@@ -48,7 +61,7 @@ while [ $# -gt 0 ]; do
   case "$1" in
     --out) out=$2; shift 2 ;;
     --only) only=$2; shift 2 ;;
-    --list) for m in "${MUTANTS[@]}"; do IFS='~' read -r n p f _ _ <<<"$m"; printf '%-9s pass %s  %s\n' "$n" "$p" "$f"; done; exit 0 ;;
+    --list) for m in "${MUTANTS[@]}"; do IFS='~' read -r n p f _ _ _ <<<"$m"; printf '%-9s pass %s  %s\n' "$n" "$p" "$f"; done; exit 0 ;;
     -h|--help) awk 'NR > 1 { if (!/^#/) exit; print }' "$0"; exit 0 ;;
     *) echo ">> unknown argument: $1" >&2; exit 2 ;;
   esac
@@ -56,7 +69,7 @@ done
 # A name that is no mutant would skip every one of them and leave rc 0, which reads as a clean sweep of nothing.
 if [ -n "$only" ]; then
   named=0
-  for m in "${MUTANTS[@]}"; do IFS='~' read -r n _ _ _ _ <<<"$m"; [ "$only" = "$n" ] && named=1; done
+  for m in "${MUTANTS[@]}"; do IFS='~' read -r n _ _ _ _ _ <<<"$m"; [ "$only" = "$n" ] && named=1; done
   [ "$named" = 1 ] || { echo ">> refusing: --only $only names no mutant; tools/vk/mutants.sh --list has them" >&2; exit 2; }
 fi
 [ -n "${IN_NIX_SHELL:-}" ] && { echo ">> refusing: run this outside the Nix dev shell, where the goldens SKIP" >&2; exit 2; }
@@ -112,13 +125,13 @@ echo ">>   pass a left $(wc -l < "$out/base-ids-a") distinct id(s), pass b $(wc 
 
 rc=0
 for m in "${MUTANTS[@]}"; do
-  IFS='~' read -r name pass file old new <<<"$m"
+  IFS='~' read -r name pass file anchor old new <<<"$m"
   [ -z "$only" ] || [ "$only" = "$name" ] || continue
   echo
   echo ">> mutant $name (pass $pass): $file"
   cp "$file" "$out/$name.orig" 2>/dev/null || { echo ">>   FAIL: no $file -- the control is stale" >&2; rc=1; continue; }
   mutated_name=$name; mutated_file=$file
-  if ! python3 -I tools/vk/mutate.py "$file" "$old" ${new:+"$new"}; then
+  if ! python3 -I tools/vk/mutate.py ${anchor:+--after "$anchor"} "$file" "$old" ${new:+"$new"}; then
     echo ">>   FAIL: the mutant did not apply, so this control checks nothing" >&2
     unmutate; rc=1; continue
   fi

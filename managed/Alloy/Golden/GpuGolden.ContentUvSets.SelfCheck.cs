@@ -7,7 +7,6 @@ using CX.Framework;
 using CX.Graphics;
 using CX.Graphics.Rhi;
 using CX.Rhi;
-using Vortice.ShaderCompiler;
 
 namespace CX.Alloy;
 
@@ -77,8 +76,8 @@ internal static partial class GpuGolden
         check.Expect(text.Error == null, $"content uv sets: VkGlsl translated ({text.Error})");
         if (text.Error != null) return;
 
-        byte[]? vsSpv = VulkanToolchain.Compile(VkBackend.Translate(text.Vs), "golden uvsets vs", ShaderKind.VertexShader, out string ve);
-        byte[]? fsSpv = VulkanToolchain.Compile(VkBackend.Translate(text.Fs), "golden uvsets fs", ShaderKind.FragmentShader, out string fe);
+        byte[]? vsSpv = VulkanToolchain.Compile(VkBackend.Translate(text.Vs), "golden uvsets vs", ShaderStage.Vertex, out string ve);
+        byte[]? fsSpv = VulkanToolchain.Compile(VkBackend.Translate(text.Fs), "golden uvsets fs", ShaderStage.Fragment, out string fe);
         check.Expect(vsSpv != null && fsSpv != null, $"content uv sets: SPIR-V compiled ({(vsSpv == null ? ve : fe)})");
         if (vsSpv == null || fsSpv == null) return;
 

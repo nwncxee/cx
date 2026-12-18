@@ -266,10 +266,14 @@ internal static unsafe partial class LightmapBake
             bool ensured = VkEnsure(() => { readyCalls++; return true; });
             check.Expect(ensured && readyCalls == 1,
                 "VkEnsure must verify lightmap programs even when BakeVkState.Built is already true (shader hot-reload)");
-            check.Expect(!AlloyRenderer.VkLmBake(null!, default, default, default, default, 0, default, default, 0, default, 0, 0, default),
-                "VkLmBake must return false rather than throw when bake programs are dropped");
-            check.Expect(!AlloyRenderer.VkLmEncode(null!, default, default, default, default, default, default, 0, 0, 0, 0, 0, 0),
-                "VkLmEncode must return false rather than throw when encoder program is dropped");
+            // the programs really dropped: a GPU golden earlier in the run may have built them, and the calls below pass no list
+            AlloyRenderer.VkLmDroppedForCheck(() =>
+            {
+                check.Expect(!AlloyRenderer.VkLmBake(null!, default, default, default, default, 0, default, default, 0, default, 0, 0, default),
+                    "VkLmBake must return false rather than throw when bake programs are dropped");
+                check.Expect(!AlloyRenderer.VkLmEncode(null!, default, default, default, default, default, default, 0, 0, 0, 0, 0, 0),
+                    "VkLmEncode must return false rather than throw when encoder program is dropped");
+            });
         }
         finally { _vkb = vkbWas; }
         log.Info(check.Ok ? "LightmapBake.SelfCheck: passed" : "LightmapBake.SelfCheck: FAILED -- see above");

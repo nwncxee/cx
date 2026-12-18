@@ -6,7 +6,6 @@ using CX.Alloy.Db;
 using CX.Framework;
 using CX.Graphics;
 using CX.Rhi;
-using Vortice.Vulkan;
 
 namespace CX.Alloy;
 
@@ -194,8 +193,8 @@ public sealed unsafe partial class AlloyRenderer
                      "an opaque mover whose content pair cuts its own coverage tests EQUAL, so the gaps between strands keep the camera field");
         check.Expect(MoverDepthOf((int)AlloyClass.Opaque, ownCoverage: false) == CompareOp.GreaterEqual, "an opaque mover keeps the nearer-or-equal test");
 
-        check.Expect(sizeof(VkDrawIndexedIndirectCommand) == CullPass.CmdUints * sizeof(uint),
-                     "VkDrawIndexedIndirectCommand matches the five-word indirect command stride");
+        check.Expect(sizeof(MoverDrawCommand) == CullPass.CmdUints * sizeof(uint),
+                     "MoverDrawCommand matches the five-word indirect command stride");
         check.Expect(MoverBucketCount == MeshArena.Formats * MoverDepthKinds,
                      "mover MDI bucket count covers every arena format and depth test");
         bool bucketBijection = true;
@@ -210,9 +209,9 @@ public sealed unsafe partial class AlloyRenderer
             }
         check.Expect(bucketBijection, "every (arenaFormat, depthCompare) pair maps to a unique mover MDI bucket");
 
-        VkDrawIndexedIndirectCommand sampleCmd = MoverIndirectCommand(360, 1200, 4096);
-        check.Expect(sampleCmd.indexCount == 360u && sampleCmd.instanceCount == 1u && sampleCmd.firstIndex == 1200u
-                     && sampleCmd.vertexOffset == 4096 && sampleCmd.firstInstance == 0u,
+        MoverDrawCommand sampleCmd = MoverIndirectCommand(360, 1200, 4096);
+        check.Expect(sampleCmd.IndexCount == 360u && sampleCmd.InstanceCount == 1u && sampleCmd.FirstIndex == 1200u
+                     && sampleCmd.VertexOffset == 4096 && sampleCmd.FirstInstance == 0u,
                      "MoverIndirectCommand populates all five indirect draw fields");
 
         // Interleaved movers across formats and depth ops scatter stably into contiguous bucket runs with aligned slot/cmd pairs.
@@ -222,7 +221,7 @@ public sealed unsafe partial class AlloyRenderer
         int bUvEq = MoverBucket((int)MeshArena.Fmt.SkinnedUv, CompareOp.Equal);
         ReadOnlySpan<int> srcSlots = [101, 202, 303, 404, 505, 606];
         ReadOnlySpan<byte> srcBuckets = [(byte)bSkinNear, (byte)bStatNear, (byte)bUvEq, (byte)bSkinNear, (byte)bStatEq, (byte)bStatNear];
-        ReadOnlySpan<VkDrawIndexedIndirectCommand> srcCmds =
+        ReadOnlySpan<MoverDrawCommand> srcCmds =
         [
             MoverIndirectCommand(10, 1, 100), MoverIndirectCommand(20, 2, 200), MoverIndirectCommand(30, 3, 300),
             MoverIndirectCommand(40, 4, 400), MoverIndirectCommand(50, 5, 500), MoverIndirectCommand(60, 6, 600),
@@ -231,7 +230,7 @@ public sealed unsafe partial class AlloyRenderer
         for (int m = 0; m < srcBuckets.Length; m++) bucketCount[srcBuckets[m]]++;
         Span<int> bucketStart = stackalloc int[MoverBucketCount];
         Span<int> dstSlots = stackalloc int[srcSlots.Length];
-        Span<VkDrawIndexedIndirectCommand> dstCmds = stackalloc VkDrawIndexedIndirectCommand[srcSlots.Length];
+        Span<MoverDrawCommand> dstCmds = stackalloc MoverDrawCommand[srcSlots.Length];
         int scattered = ScatterMoverBuckets(srcSlots.Length, srcSlots, srcBuckets, srcCmds, bucketCount, bucketStart, dstSlots, dstCmds);
         check.Expect(scattered == 6
                      && bucketStart[bStatNear] == 0 && bucketCount[bStatNear] == 2
@@ -239,12 +238,12 @@ public sealed unsafe partial class AlloyRenderer
                      && bucketStart[bSkinNear] == 3 && bucketCount[bSkinNear] == 2
                      && bucketStart[bUvEq] == 5 && bucketCount[bUvEq] == 1,
                      "ScatterMoverBuckets computes exact contiguous bucket starts and counts");
-        check.Expect(dstSlots[0] == 202 && dstCmds[0].indexCount == 20u && dstCmds[0].vertexOffset == 200
-                     && dstSlots[1] == 606 && dstCmds[1].indexCount == 60u && dstCmds[1].vertexOffset == 600
-                     && dstSlots[2] == 505 && dstCmds[2].indexCount == 50u && dstCmds[2].vertexOffset == 500
-                     && dstSlots[3] == 101 && dstCmds[3].indexCount == 10u && dstCmds[3].vertexOffset == 100
-                     && dstSlots[4] == 404 && dstCmds[4].indexCount == 40u && dstCmds[4].vertexOffset == 400
-                     && dstSlots[5] == 303 && dstCmds[5].indexCount == 30u && dstCmds[5].vertexOffset == 300,
+        check.Expect(dstSlots[0] == 202 && dstCmds[0].IndexCount == 20u && dstCmds[0].VertexOffset == 200
+                     && dstSlots[1] == 606 && dstCmds[1].IndexCount == 60u && dstCmds[1].VertexOffset == 600
+                     && dstSlots[2] == 505 && dstCmds[2].IndexCount == 50u && dstCmds[2].VertexOffset == 500
+                     && dstSlots[3] == 101 && dstCmds[3].IndexCount == 10u && dstCmds[3].VertexOffset == 100
+                     && dstSlots[4] == 404 && dstCmds[4].IndexCount == 40u && dstCmds[4].VertexOffset == 400
+                     && dstSlots[5] == 303 && dstCmds[5].IndexCount == 30u && dstCmds[5].VertexOffset == 300,
                      "ScatterMoverBuckets preserves stable per-bucket order and 1:1 slot-to-command pairing");
         return check.Ok;
     }

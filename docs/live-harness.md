@@ -439,7 +439,12 @@ dirty baseline already holds reads NOT CAUGHT; run it on a baseline that validat
 A sweep cut short puts its mutant back on the way out, so Ctrl-C does not leave a mutated file for the next
 build to stage.
 
-What the sweep measured on an RTX 3070 under layer 1.4.341: sync validation catches the dropped acquire, the
+The five sites are in `rust/cx_vk` (the acquire in `execute/update.rs`, the wait in `device/sync.rs`, the order and
+the release in `resources/transfer.rs`) and `rust/cx_core` (the translator's guard). The sweep has not been run on
+them yet: the results below were measured on the same five faults when that code was C#, and stand as what a
+sweep is expected to show until one confirms or corrects them.
+
+What that sweep measured on an RTX 3070 under layer 1.4.341: sync validation catches the dropped acquire, the
 dropped timeline wait and the dropped release barrier, and for the acquire and the release it is the only
 thing that does -- `run-demo.sh` passes on both. Two do not trip their pass. The missing order between repeat
 fills of one buffer leaves the layer silent and the transfer golden still reads the later fill, so nothing
@@ -447,7 +452,7 @@ holds that order on this hardware. The bindless-guard mutant is caught by `VkGls
 emitted text before any GPU work, so GPU-assisted validation still has no control of its own: that wants a
 mutant which leaves the translated text alone and reads past the table at runtime.
 
-So the sweep exits non-zero as it stands, on those two. It is the record of which faults each pass sees, not
+So the sweep is expected to exit non-zero, on those two. It is the record of which faults each pass sees, not
 a check to make green by weakening a mutant.
 
 Seven builds and seven passes -- the baseline, which runs both, one per mutant, and the restore build -- so set

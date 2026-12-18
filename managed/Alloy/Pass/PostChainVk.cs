@@ -5,7 +5,6 @@ using CX.Framework;
 using CX.Graphics;
 using CX.Graphics.Rhi;
 using CX.Rhi;
-using Vortice.Vulkan;
 
 namespace CX.Alloy;
 
@@ -134,7 +133,7 @@ internal static unsafe partial class PostChainVk
 
     /// <summary>What a level asks of no format though <see cref="BloomUse"/> stands for it: level 0 is copied out
     /// whole into a buffer and nothing blits it, so a device that cannot scale the format need not be refused.</summary>
-    private const VkFormatFeatureFlags BloomUnneeded = VkFormatFeatureFlags.BlitSrc;
+    private const uint BloomUnneeded = VkNumbers.VK_FORMAT_FEATURE_BLIT_SRC_BIT;
 
     /// <summary>The loose blocks one frame's post programs fill: the bloom levels, the resolve and the stack.</summary>
     private const int UboBytes = 32 << 10;

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Census of loose mutable statics in Rust host services: per .rs file under
-rust/cx_host/src/services/, the number of top-level mutable `static` items that are
+"""Census of loose mutable statics in Rust host services and the Vulkan backend: per .rs file under
+rust/cx_host/src/services/ and rust/cx_vk/src/, the number of top-level mutable `static` items that are
 not a lifetime owner (`...State` / `...Hooks` / `AreaSlot` / `AreaOwned`), a hook
 trampoline (`AtomicPtr`), or an immutable `KnobRef`.
 
@@ -11,7 +11,7 @@ import os
 import re
 import sys
 
-ROOTS = ("rust/cx_host/src/services",)
+ROOTS = ("rust/cx_host/src/services", "rust/cx_vk/src")
 
 STATIC_RE = re.compile(
     r"^\s*(?:pub(?:\([^)]*\))?\s+)?static\s+(mut\s+)?([A-Za-z_]\w*)\s*:\s*([^=;]+?)\s*=",
@@ -23,7 +23,7 @@ MUTABLE_TYPE_RE = re.compile(
     r"|SpinMutex|LazyGlobal|UnsafeCell|OnceCell|OnceLock|Mutex|RwLock|RefCell|Cell)\b"
 )
 OWNER_TYPE_RE = re.compile(
-    r"^(?:(?:crate::platform::sync::|crate::sync::)?(?:LazyGlobal|SpinMutex)\s*<\s*)*"
+    r"^(?:(?:crate::platform::sync::|crate::sync::|cx_host::platform::sync::)?(?:LazyGlobal|SpinMutex)\s*<\s*)*"
     r"(?:(?:[A-Za-z_]\w*::)*[A-Za-z_]\w*(?:State|Hooks)|AreaSlot<[^>]+>|AreaOwned<[^>]+>)"
     r"(?:\s*>)*$"
 )

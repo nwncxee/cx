@@ -118,6 +118,14 @@ internal static class CacheFile
         return got;
     }
 
+    /// <summary>Counts a damaged cache file the Rust toolchain threw away (a shader module, the pipeline cache), so
+    /// one line names every cache's damage.</summary>
+    internal static void NoteDamaged(string leaf)
+    {
+        var st = _st;
+        lock (st.Damaged) { st.Damaged.Add(leaf); st.LastDamage = System.Diagnostics.Stopwatch.GetTimestamp(); }
+    }
+
     private static void HandleBadFile(string path, byte v)
     {
         try { File.Delete(path); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }

@@ -138,8 +138,11 @@ run_pass() {
 
   demo_cx=$(sed -n 's/^>> \(.*cx\.log\) (written from C#):$/\1/p' "$dir/demo.log")
   goldens=$(grep -c 'GpuGolden' "$demo_cx" 2>/dev/null); goldens=${goldens:-0}
-  skipped=$(grep -c 'GpuGolden.*SKIPPED' "$demo_cx" 2>/dev/null); skipped=${skipped:-0}
-  echo ">>   $goldens GpuGolden lines, $skipped SKIPPED"
+  # The suite standing down whole (no device) is what proves nothing. One example of it standing down for what this
+  # card is -- no integrated GPU, a driver that has the extension the example needs absent -- is that card's answer.
+  skipped=$(grep -c 'GpuGolden\.SelfCheck SKIPPED' "$demo_cx" 2>/dev/null); skipped=${skipped:-0}
+  examples=$(grep -c 'GpuGolden\..*\.SelfCheck SKIPPED' "$demo_cx" 2>/dev/null); examples=${examples:-0}
+  echo ">>   $goldens GpuGolden lines, the suite SKIPPED $skipped time(s), $examples example(s) stood down for this card"
 
   python3 -I tools/vk/report.py "$log" "pass $name" "$expect"
   rc=$?

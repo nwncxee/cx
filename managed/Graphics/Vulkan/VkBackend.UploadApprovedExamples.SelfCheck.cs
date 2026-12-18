@@ -7,6 +7,10 @@ namespace CX.Graphics.Rhi;
 
 internal sealed unsafe partial class VkBackend
 {
+    /// <summary>The staging the device keeps for uploads, transcribed from <c>cx_core</c>'s
+    /// <c>STAGING_BUDGET_BYTES</c>: a write larger than it must land through more than one pass over it.</summary>
+    private const long StagingBudget = 256L << 20;
+
     /// <summary>A buffer write larger than the whole staging budget lands in full. Oracle: each word holds its own
     /// byte offset, read back on both sides of a staging block's edge and at the far end.</summary>
     internal void UploadApprovedExamples(Checker check)

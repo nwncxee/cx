@@ -15,6 +15,7 @@ both=(
   tools/deps.json
   tools/deps.py
   tools/build-cache.sh
+  tools/cargo-src.sh
   tools/nuget-native.sha256
   tools/rust-key.sh
   global.json

@@ -555,9 +555,6 @@ public static unsafe partial class RustHost
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern byte cxrs_p16_tc_spirv_header_valid(byte* bytes, nuint len);
 
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern byte cxrs_p16_tc_cache_key_header(uint cacheVersion, uint shaderKind, byte* out8, nuint outCap);
-
     internal static uint P16TcVersionPack(uint variant, uint major, uint minor, uint patch)
         => cxrs_p16_tc_version_pack(variant, major, minor, patch);
 
@@ -622,11 +619,5 @@ public static unsafe partial class RustHost
     {
         fixed (byte* p = bytes)
             return cxrs_p16_tc_spirv_header_valid(p, (nuint)bytes.Length) != 0;
-    }
-
-    internal static bool P16TcWriteCacheKeyHeader(uint cacheVersion, uint shaderKind, Span<byte> dst)
-    {
-        fixed (byte* p = dst)
-            return cxrs_p16_tc_cache_key_header(cacheVersion, shaderKind, p, (nuint)dst.Length) != 0;
     }
 }

@@ -3,7 +3,6 @@ using CX.Framework;
 using CX.Graphics;
 using CX.Graphics.Rhi;
 using CX.Rhi;
-using Vortice.ShaderCompiler;
 
 namespace CX.Alloy;
 
@@ -70,8 +69,8 @@ public sealed unsafe partial class AlloyRenderer
         if (!staged) { check.Skip("the staged shaderc did not load, so the velocity arm is not compiled here"); return; }
         if (m.Error == null)
         {
-            byte[]? vs = VulkanToolchain.Compile(VkBackend.Translate(m.Vs), "particle velocity vs", ShaderKind.VertexShader, out string ve);
-            byte[]? fs = VulkanToolchain.Compile(VkBackend.Translate(m.Fs), "particle velocity fs", ShaderKind.FragmentShader, out string fe);
+            byte[]? vs = VulkanToolchain.Compile(VkBackend.Translate(m.Vs), "particle velocity vs", ShaderStage.Vertex, out string ve);
+            byte[]? fs = VulkanToolchain.Compile(VkBackend.Translate(m.Fs), "particle velocity fs", ShaderStage.Fragment, out string fe);
             check.Expect(vs != null && fs != null, $"the particle velocity stages compile for Vulkan -- {(vs == null ? ve : fe)}");
         }
         log.Info(check.Ok ? "AlloyRenderer.VkParticlesSelfCheck: passed" : "AlloyRenderer.VkParticlesSelfCheck: FAILED");

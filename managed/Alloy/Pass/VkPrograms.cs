@@ -3,7 +3,7 @@ using System.Collections.Generic;
 using CX.Framework;
 using CX.Graphics;
 using CX.Graphics.Rhi;
-using Vortice.ShaderCompiler;
+using CX.Rhi;
 
 namespace CX.Alloy;
 
@@ -405,9 +405,9 @@ internal static class VkPrograms
         foreach (Id id in Enum.GetValues<Id>())
         {
             VkProgramText t = Text(id, log);
-            var spirv = new Dictionary<ShaderKind, byte[]>();
+            var spirv = new Dictionary<ShaderStage, byte[]>();
             if (!VkGlsl.Compiles(check, $"VkPrograms {id}", t, spirv)) continue;
-            frags[id] = spirv[ShaderKind.FragmentShader];
+            frags[id] = spirv[ShaderStage.Fragment];
             bool pulled = Array.IndexOf(PulledIds, id) >= 0;
             check.Expect(t.Vs.Contains("cxPullMain();", StringComparison.Ordinal) == pulled,
                 $"{id}'s vertex stage {(pulled ? "is" : "is not")} pulled toward the eye");
@@ -417,12 +417,12 @@ internal static class VkPrograms
                 string[] names = t.Loose.ConvertAll(l => l.Name).ToArray();
                 // a stage that reads no member keeps no block at all; one that keeps it keeps every member, where both declare it
                 int kept = 0;
-                foreach (ShaderKind k in (ReadOnlySpan<ShaderKind>)[ShaderKind.VertexShader, ShaderKind.FragmentShader])
+                foreach (ShaderStage k in (ReadOnlySpan<ShaderStage>)[ShaderStage.Vertex, ShaderStage.Fragment])
                     if (VkSpirv.Block(spirv[k], 0, VulkanToolchain.UniformBase + VkGlsl.LooseBinding, names) is { } b)
                         kept += b.Members.Count == names.Length ? 1 : 0;
                 check.Expect(kept > 0, $"{id}'s compiled loose block carries every one of the {names.Length} members the translator gathered");
             }
-            if (VkSpirv.Push(spirv[ShaderKind.VertexShader], Array.ConvertAll(VkGlsl.Push, p => p.Name)) is { } push)
+            if (VkSpirv.Push(spirv[ShaderStage.Vertex], Array.ConvertAll(VkGlsl.Push, p => p.Name)) is { } push)
             {
                 int[] want = [0, 4, 8, 12, 16, 20, 24, 28];
                 bool at = push.Members.Count == want.Length;
@@ -433,7 +433,7 @@ internal static class VkPrograms
             else if (id < Id.Grass && id != Id.WaterFluid) check.Expect(false, $"{id}'s vertex stage declares the push block");
             // every set-0 binding a compiled stage decorates is one the host binds: a missing one is an unwritten
             // descriptor the device reads, which hangs it
-            foreach (ShaderKind k in (ReadOnlySpan<ShaderKind>)[ShaderKind.VertexShader, ShaderKind.FragmentShader])
+            foreach (ShaderStage k in (ReadOnlySpan<ShaderStage>)[ShaderStage.Vertex, ShaderStage.Fragment])
                 foreach (uint bound in Bindings(spirv[k]))
                     check.Expect(t.Opaques.Exists(o => o.Set == 0 && Shifted(o) == bound),
                         $"{id}'s {k} declares set 0 binding {bound}, which no opaque the host binds names");
@@ -552,7 +552,7 @@ internal static class VkPrograms
         VkGlsl.Compiles(check, "VkPrograms oit resolve (reactive)", oitReact);
         string oitCsSrc = ShaderStages.WithDefine(ShaderResource.Tokens(ShaderSource.Get("cx_oitresolve_cs.glsl")), "CX_OITRESOLVE_GROUP 16");
         byte[]? oitCsSpv = VulkanToolchain.Compile(VkBackend.Translate(oitCsSrc), "vk oit resolve compute check",
-                                                   ShaderKind.ComputeShader, out string oitCsErr);
+                                                   ShaderStage.Compute, out string oitCsErr);
         check.Expect(oitCsSpv != null, $"cx_oitresolve_cs translates and compiles to SPIR-V ({oitCsErr})");
         ContentVariants(check, log);
         SkyVariants(check, log);
@@ -563,7 +563,7 @@ internal static class VkPrograms
         if (splashCs.Error == null)
         {
             byte[]? spv = VulkanToolchain.Compile(VkBackend.Translate(splashCs.Cs), "vk weather splash prepass check",
-                                                  ShaderKind.ComputeShader, out string err);
+                                                  ShaderStage.Compute, out string err);
             check.Expect(spv != null, $"cx_splash_cs compiles to SPIR-V ({err})");
         }
         log.Info(check.Ok ? $"VkPrograms.SelfCheck: passed -- loose members {string.Join(", ", counts)}" : "VkPrograms.SelfCheck: FAILED");
@@ -651,7 +651,7 @@ internal static class VkPrograms
         string fullFs = string.Concat(skyAhead, VanillaShader.SkyMark + "cx_fixskyf cx_fixskyv\n", fr.Host, skyFsBase.AsSpan(fsEnd));
         VkProgramText pairT = WorldDepth.Translate(ShaderResource.Tokens(ShaderTexts.Lib(fullVs, log, "VkPrograms sky pair")),
                                                    ShaderResource.Tokens(ShaderTexts.Lib(fullFs, log, "VkPrograms sky pair")), SkyUnits);
-        var spirv = new Dictionary<ShaderKind, byte[]>();
+        var spirv = new Dictionary<ShaderStage, byte[]>();
         if (VkGlsl.Compiles(check, "VkPrograms sky fixture (custom vs+fs)", pairT, spirv))
         {
             var mVs = System.Text.RegularExpressions.Regex.Match(pairT.Vs, @"layout\s*\(\s*location\s*=\s*(\d+)\s*\)[^;]*\bout\b[^;]*\bvSkyDir\b");
@@ -669,10 +669,10 @@ internal static class VkPrograms
                       && pairT.Loose.Exists(l => l.Name == "cxSkyP1") && pairT.Loose.Exists(l => l.Name == "cxSkyOn1")
                       && !pairT.Loose.Exists(l => l.Name is "fSkyScale" or "vSkyTint"),
                 "sky fixture maps .mtr params to cxSkyP*/cxSkyOn* with no stray parameter uniforms");
-            check.Expect(LooseBlock.Layout(pairT, spirv[ShaderKind.VertexShader], spirv[ShaderKind.FragmentShader]) is { } lb
+            check.Expect(LooseBlock.Layout(pairT, spirv[ShaderStage.Vertex], spirv[ShaderStage.Fragment]) is { } lb
                       && lb.Reflected.ContainsKey("uSkyTexMask") && lb.Reflected.ContainsKey("cxSkyP0") && lb.Reflected.ContainsKey("cxSkyOn1"),
                 "sky fixture loose block layout reflects uSkyTexMask and cxSkyP*/cxSkyOn*");
-            foreach (ShaderKind sk in (ReadOnlySpan<ShaderKind>)[ShaderKind.VertexShader, ShaderKind.FragmentShader])
+            foreach (ShaderStage sk in (ReadOnlySpan<ShaderStage>)[ShaderStage.Vertex, ShaderStage.Fragment])
                 foreach (uint bound in Bindings(spirv[sk]))
                     check.Expect(pairT.Opaques.Exists(o => o.Set == 0 && Shifted(o) == bound),
                         $"sky fixture {sk} binding {bound} exists in Opaques");
@@ -696,13 +696,13 @@ internal static class VkPrograms
         var natUnits = new Dictionary<string, uint>(SkyUnits) { ["uSkyLut"] = TextureSlots.ResourceBase };
         VkProgramText natT = WorldDepth.Translate(ShaderResource.Tokens(ShaderTexts.Lib(ShaderStages.Source(AlloyRenderer.ShdFullbrightVs), log, "VkPrograms sky native")),
                                                   ShaderResource.Tokens(ShaderTexts.Lib(natFs, log, "VkPrograms sky native")), natUnits);
-        var natSpv = new Dictionary<ShaderKind, byte[]>();
+        var natSpv = new Dictionary<ShaderStage, byte[]>();
         if (VkGlsl.Compiles(check, "VkPrograms sky native fixture", natT, natSpv))
         {
             check.Expect(natT.Opaques.Exists(o => o.Name == "uSkyLut" && o.Kind == VkBindKind.StorageImage && o.Binding == TextureSlots.ResourceBase)
                       && natT.Opaques.Exists(o => o.Set == 0 && o.Kind == VkBindKind.UniformBlock && o.Binding == UboSlots.Pass),
                 "native sky keeps cx_image binding at ResourceBase and CxPass binding");
-            foreach (ShaderKind sk in (ReadOnlySpan<ShaderKind>)[ShaderKind.VertexShader, ShaderKind.FragmentShader])
+            foreach (ShaderStage sk in (ReadOnlySpan<ShaderStage>)[ShaderStage.Vertex, ShaderStage.Fragment])
                 foreach (uint bound in Bindings(natSpv[sk]))
                     check.Expect(natT.Opaques.Exists(o => o.Set == 0 && Shifted(o) == bound),
                         $"native sky fixture {sk} binding {bound} exists in Opaques");

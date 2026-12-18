@@ -5,7 +5,6 @@ using CX.Framework;
 using CX.Graphics;
 using CX.Graphics.Rhi;
 using CX.Rhi;
-using Vortice.ShaderCompiler;
 
 namespace CX.Alloy;
 
@@ -55,9 +54,9 @@ internal static partial class GpuGolden
         const int bpp = 8;
         const string laneWide = "golden oit wide", laneSecond = "golden oit second";
 
-        byte[]? vsSpv = VulkanToolchain.Compile(BlendVs, "golden oit vs", ShaderKind.VertexShader, out string ve);
-        byte[]? accSpv = VulkanToolchain.Compile(OitAccumFs, "golden oit accum fs", ShaderKind.FragmentShader, out string ae);
-        byte[]? resSpv = VulkanToolchain.Compile(OitResolveTestFs, "golden oit resolve fs", ShaderKind.FragmentShader, out string re);
+        byte[]? vsSpv = VulkanToolchain.Compile(BlendVs, "golden oit vs", ShaderStage.Vertex, out string ve);
+        byte[]? accSpv = VulkanToolchain.Compile(OitAccumFs, "golden oit accum fs", ShaderStage.Fragment, out string ae);
+        byte[]? resSpv = VulkanToolchain.Compile(OitResolveTestFs, "golden oit resolve fs", ShaderStage.Fragment, out string re);
         ShaderId vs = vsSpv == null ? default : vk.CreateShader(ShaderStage.Vertex, vsSpv, "golden oit vs");
         ShaderId accFs = accSpv == null ? default : vk.CreateShader(ShaderStage.Fragment, accSpv, "golden oit accum fs");
         ShaderId resFs = resSpv == null ? default : vk.CreateShader(ShaderStage.Fragment, resSpv, "golden oit resolve fs");

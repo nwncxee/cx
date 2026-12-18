@@ -17,8 +17,9 @@ here=$(cd "$(dirname "$0")/.." && pwd)
   echo "libphonon.so / phonon.dll, https://github.com/ValveSoftware/steam-audio), Google"
   echo "shaderc (Apache-2.0: libshaderc_shared.so / shaderc_shared.dll, which carries glslang"
   echo "and SPIRV-Tools inside it) and the Vulkan Memory Allocator (MIT: libvma.so / vma.dll)."
-  echo "It links the Vortice.Vulkan, Vortice.ShaderCompiler and Vortice.VulkanMemoryAllocator"
-  echo "bindings (MIT). Their notices follow in full."
+  echo "It links these Rust crates from crates.io: ash (the Vulkan bindings),"
+  echo "arrayvec, bitflags, bytemuck, hashbrown, rustc-hash and smallvec, each offered under"
+  echo "MIT or Apache-2.0 (bytemuck also Zlib) and used here under MIT. Their notices follow in full."
   echo
   echo "----- NWNCX:EE (MIT) -----"; echo
   cat "$here/LICENSE"; echo
@@ -49,8 +50,6 @@ here=$(cd "$(dirname "$0")/.." && pwd)
   echo "----- Steam Audio (https://github.com/ValveSoftware/steam-audio) -----"; echo
   cat "$here/third_party/steamaudio/LICENSE.md"; echo
   cat "$here/third_party/steamaudio/THIRDPARTY.md"; echo
-  echo "----- Vortice.Vulkan (https://github.com/amerkoleci/Vortice.Vulkan) -----"; echo
-  cat "$here/third_party/vortice/LICENSE.txt"; echo
   echo "----- shaderc (https://github.com/google/shaderc) -----"; echo
   cat "$here/third_party/shaderc/LICENSE.txt"; echo
   echo "shaderc carries these inside it:"; echo
@@ -61,5 +60,25 @@ here=$(cd "$(dirname "$0")/.." && pwd)
   echo "SPIRV-Headers (https://github.com/KhronosGroup/SPIRV-Headers):"; echo
   cat "$here/third_party/shaderc/LICENSE-spirv-headers.txt"; echo
   echo "----- Vulkan Memory Allocator (https://github.com/GPUOpen-LibrariesAndSDKs/VulkanMemoryAllocator) -----"; echo
-  cat "$here/third_party/vma/LICENSE.txt"
+  cat "$here/third_party/vma/LICENSE.txt"; echo
+  # libvma.so / vma.dll are copied unchanged out of the Vortice.VulkanMemoryAllocator NuGet package, whose nuspec
+  # puts the whole package under MIT with its packager's copyright. The file shipped is a part of that package, so
+  # the packager's notice goes with it, beside the notice of the allocator it was built from.
+  echo "The libvma.so / vma.dll shipped are the builds inside the Vortice.VulkanMemoryAllocator package"
+  echo "(https://github.com/amerkoleci/Vortice.Vulkan), unmodified:"; echo
+  cat "$here/third_party/vortice/LICENSE.txt"; echo
+  # The crates linked into libcx_rs / cx_rs.lib (rust/Cargo.lock), each under the MIT option of its licence; the
+  # other licence texts they offer sit beside the MIT one in third_party/rust-crates/<crate>/. The proc-macro and
+  # build-time crates (bytemuck_derive, proc-macro2, quote, syn, unicode-ident) run in the compiler only and ship
+  # in no binary, so they need no notice.
+  for crate in ash:https://github.com/ash-rs/ash \
+    arrayvec:https://github.com/bluss/arrayvec \
+    bitflags:https://github.com/bitflags/bitflags \
+    bytemuck:https://github.com/Lokathor/bytemuck \
+    hashbrown:https://github.com/rust-lang/hashbrown \
+    rustc-hash:https://github.com/rust-lang/rustc-hash \
+    smallvec:https://github.com/smallvec/smallvec; do
+    echo; echo "----- ${crate%%:*} (${crate#*:}) -----"; echo
+    cat "$here/third_party/rust-crates/${crate%%:*}/LICENSE-MIT"
+  done
 } > "$1"

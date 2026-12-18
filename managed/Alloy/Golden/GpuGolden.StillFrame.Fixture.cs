@@ -5,7 +5,6 @@ using CX.Framework;
 using CX.Graphics;
 using CX.Graphics.Rhi;
 using CX.Rhi;
-using Vortice.ShaderCompiler;
 
 namespace CX.Alloy;
 
@@ -189,8 +188,8 @@ internal static partial class GpuGolden
         ImageId fbCol = PostImage(vk, Format.Rgba16F, rw, rh, ImageUse.Sampled | ImageUse.CopyDst, "golden still fb colour");
         ImageId fbDep = PostImage(vk, Format.D32F, rw, rh, ImageUse.Sampled | ImageUse.CopyDst, "golden still fb depth");
         SamplerId fbSamp = vk.CreateSampler(new SamplerDesc(Filter.Linear, Filter.Linear, MipMode.None, Wrap.Clamp));
-        byte[]? fbVsSpv = VulkanToolchain.Compile(StillFbVs, "golden still fb vs", ShaderKind.VertexShader, out string fbVsErr);
-        byte[]? fbFsSpv = VulkanToolchain.Compile(StillFbFs, "golden still fb fs", ShaderKind.FragmentShader, out string fbFsErr);
+        byte[]? fbVsSpv = VulkanToolchain.Compile(StillFbVs, "golden still fb vs", ShaderStage.Vertex, out string fbVsErr);
+        byte[]? fbFsSpv = VulkanToolchain.Compile(StillFbFs, "golden still fb fs", ShaderStage.Fragment, out string fbFsErr);
         if (fbVsSpv == null || fbFsSpv == null) log.Always($"GpuGolden: still frame fb stage did not compile -- {(fbVsSpv == null ? fbVsErr : fbFsErr)}");
         ShaderId fbVs = fbVsSpv == null ? default : vk.CreateShader(ShaderStage.Vertex, fbVsSpv, "golden still fb vs");
         ShaderId fbFs = fbFsSpv == null ? default : vk.CreateShader(ShaderStage.Fragment, fbFsSpv, "golden still fb fs");

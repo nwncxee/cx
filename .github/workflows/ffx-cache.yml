@@ -11,6 +11,7 @@ on:
       - tools/deps.json
       - tools/deps.py
       - tools/rust-key.sh
+      - tools/cargo-src.sh
       - 'native/ffx/**'
       - 'native/xatlas/**'
       - native/cxatlas.cpp
@@ -107,8 +108,9 @@ jobs:
             set -euo pipefail
             mkdir -p build
             rust_key=$(bash tools/rust-key.sh)
-            cargo build --manifest-path rust/Cargo.toml --target-dir build/rust-target --release --offline --quiet -p cx_ffi
-            cargo rustc --manifest-path rust/Cargo.toml --target-dir build/rust-target --release --offline --quiet -p cx_ffi --lib --crate-type cdylib
+            . tools/cargo-src.sh
+            cargo build --manifest-path rust/Cargo.toml --target-dir build/rust-target "${CX_CARGO_SRC[@]}" --release --offline --quiet -p cx_ffi "${CX_CARGO_SHIP[@]}"
+            cargo rustc --manifest-path rust/Cargo.toml --target-dir build/rust-target "${CX_CARGO_SRC[@]}" --release --offline --quiet -p cx_ffi "${CX_CARGO_SHIP[@]}" --lib --crate-type cdylib "${CX_CDYLIB_LINK[@]}"
             cp build/rust-target/release/libcx_rs.a build/libcx_rs.a
             cp build/rust-target/release/libcx_rs.so build/libcxrs.so
             echo "$rust_key" > build/libcx_rs.a.key
@@ -205,8 +207,12 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p build
-          rust_key=$(bash tools/rust-key.sh)
-          RUSTFLAGS="-C target-feature=+crt-static" cargo build --manifest-path rust/Cargo.toml --target-dir build/rust-target --release --offline --quiet -p cx_ffi
+          # the flags build-win-native.sh builds with and keys on, so the seeded key is the one it looks for
+          rust_flags="-C target-feature=+crt-static"
+          rust_key=$(RUSTFLAGS="$rust_flags" bash tools/rust-key.sh)
+          . tools/cargo-src.sh
+          cx_cargo_fetch
+          RUSTFLAGS="$rust_flags" cargo build --manifest-path rust/Cargo.toml --target-dir build/rust-target "${CX_CARGO_SRC[@]}" --release --offline --quiet -p cx_ffi "${CX_CARGO_SHIP[@]}"
           cp build/rust-target/release/cx_rs.lib build/cx_rs.lib
           echo "$rust_key" > build/cx_rs.lib.key
 

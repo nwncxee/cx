@@ -3,7 +3,7 @@ using System.Collections.Generic;
 using CX.Framework;
 using CX.Graphics;
 using CX.Graphics.Rhi;
-using Vortice.ShaderCompiler;
+using CX.Rhi;
 
 namespace CX.Alloy;
 
@@ -87,7 +87,7 @@ public sealed unsafe partial class AlloyRenderer
         {
             if (VkDefText(s.Ref, s.Define, s.Label, log) is not ({ } t, { } src)) { check.Expect(false, $"{s.Label}: its record contract holds"); continue; }
             if (t.Error != null) { check.Expect(false, $"{s.Label} translates -- {t.Error}"); continue; }
-            byte[]? spirv = VulkanToolchain.Compile(VkBackend.Translate(t.Cs), s.Label, ShaderKind.ComputeShader, out string e);
+            byte[]? spirv = VulkanToolchain.Compile(VkBackend.Translate(t.Cs), s.Label, ShaderStage.Compute, out string e);
             check.Expect(spirv != null, $"{s.Label} compiles for Vulkan -- {e}");
             if (spirv == null) continue;
             foreach (VkOpaque o in t.Opaques)
@@ -140,8 +140,8 @@ public sealed unsafe partial class AlloyRenderer
                                                     ShaderResource.Tokens(fsSrc), VkPrograms.Units);
             check.Expect(gt.Error == null, $"{g.Label} translates -- {gt.Error}");
             if (gt.Error != null) continue;
-            byte[]? vsSpv = VulkanToolchain.Compile(VkBackend.Translate(gt.Vs), g.Label + " vs", ShaderKind.VertexShader, out string ve);
-            byte[]? fsSpv = VulkanToolchain.Compile(VkBackend.Translate(gt.Fs), g.Label + " fs", ShaderKind.FragmentShader, out string fe);
+            byte[]? vsSpv = VulkanToolchain.Compile(VkBackend.Translate(gt.Vs), g.Label + " vs", ShaderStage.Vertex, out string ve);
+            byte[]? fsSpv = VulkanToolchain.Compile(VkBackend.Translate(gt.Fs), g.Label + " fs", ShaderStage.Fragment, out string fe);
             check.Expect(vsSpv != null, $"{g.Label} VS compiles for Vulkan -- {ve}");
             check.Expect(fsSpv != null, $"{g.Label} FS compiles for Vulkan -- {fe}");
         }

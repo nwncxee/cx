@@ -1,6 +1,6 @@
 using System;
 using CX.Framework;
-using Vortice.ShaderCompiler;
+using CX.Rhi;
 
 namespace CX.Graphics.Rhi;
 
@@ -44,8 +44,8 @@ internal static partial class VkGlsl
         VkProgramText t = Translate(BindlessVs.Replace("\r\n", "\n"), BindlessFsText.Replace("\r\n", "\n"), FixtureUnits);
         check.Expect(t.Error == null, $"the bindless fixture translates under {seats} seats ({t.Error})");
         if (t.Error != null) return false;
-        byte[]? v = VulkanToolchain.Compile(VkBackend.Translate(t.Vs) + Salt, $"bindless cap {seats} vs", ShaderKind.VertexShader, out _);
-        byte[]? f = VulkanToolchain.Compile(VkBackend.Translate(t.Fs) + Salt, $"bindless cap {seats} fs", ShaderKind.FragmentShader, out _);
+        byte[]? v = VulkanToolchain.Compile(VkBackend.Translate(t.Vs) + Salt, $"bindless cap {seats} vs", ShaderStage.Vertex, out _);
+        byte[]? f = VulkanToolchain.Compile(VkBackend.Translate(t.Fs) + Salt, $"bindless cap {seats} fs", ShaderStage.Fragment, out _);
         return v != null && f != null;
     }
 }

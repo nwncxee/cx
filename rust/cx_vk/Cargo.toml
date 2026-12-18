@@ -1,0 +1,30 @@
+[package]
+name = "cx_vk"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+publish = false
+
+[lib]
+name = "cx_vk"
+path = "src/lib.rs"
+
+[features]
+# Resolves the FidelityFX leaf (native/ffx/cxfsr.cpp) at link time. Only the shipped artifacts turn it on: the
+# build puts libcxfsr.a / cxfsr.lib on their link lines. Without it FSR and depth of field refuse, so
+# `cargo test` and Miri link with no archive.
+ffx = []
+
+[dependencies]
+cx_core = { path = "../cx_core" }
+cx_host = { path = "../cx_host" }
+ash = { version = "=0.38.0", default-features = false, features = ["debug"] }
+arrayvec = { version = "0.7", default-features = false }
+bitflags = { version = "2", default-features = false }
+bytemuck = { version = "1", default-features = false, features = ["derive", "min_const_generics"] }
+hashbrown = { version = "0.15", default-features = false }
+rustc-hash = { version = "2", default-features = false }
+smallvec = { version = "1", default-features = false, features = ["const_generics", "union"] }
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(miri)'] }

@@ -23,6 +23,8 @@ internal static partial class GpuGolden
         check.Expect(capped != null, $"system RAM: a device capped at {SysRamCapMib}MiB was refused: {string.Join(" | ", heard)}");
         if (capped == null) return;
         BufferId rb = capped.CreateBuffer(new BufferDesc(64, BufferUse.CopyDst | BufferUse.CopySrc, MemoryKind.Device, "golden sysram read"));
+        // the system-RAM warning is Rust's, on the process log: the tap hears it there
+        ExtenderLog? was = RustHost.Redirect(ear);
         try
         {
             if (rb.IsNull) { check.Expect(false, "system RAM: the capped device's readback was refused"); return; }
@@ -35,6 +37,7 @@ internal static partial class GpuGolden
         }
         finally
         {
+            RustHost.Redirect(was);
             if (!rb.IsNull) capped.Destroy(rb);
             capped.Dispose();
         }
@@ -60,7 +63,7 @@ internal static partial class GpuGolden
         {
             check.Expect(!up.IsNull && !down.IsNull, "system RAM staging: a 96MiB upload or readback buffer was refused");
             heard.Clear();
-            string line = AlloyRenderer.FrameVram(vk, ear);
+            string line = AlloyRenderer.FrameVram(vk);
             check.Expect(AlloyRenderer.ClauseMiB(line, "in system RAM") == 0,
                          $"system RAM staging: with only 96MiB of upload and 96MiB of readback in system RAM the line does not show in system RAM 0 MiB: \"{line}\"");
             check.Expect(Count(heard, "golden sysram upload") == 0 && Count(heard, "golden sysram readback") == 0,
@@ -85,8 +88,8 @@ internal static partial class GpuGolden
             check.Expect(!big.IsNull, $"system RAM spill: a 96MiB buffer past the {SysRamCapMib}MiB cap was refused rather than placed in system RAM");
             if (big.IsNull) return;
             heard.Clear();
-            string line = AlloyRenderer.FrameVram(vk, ear);
-            string again = AlloyRenderer.FrameVram(vk, ear);
+            string line = AlloyRenderer.FrameVram(vk);
+            string again = AlloyRenderer.FrameVram(vk);
             check.Expect(AlloyRenderer.ClauseMiB(line, "in system RAM") >= 96 && AlloyRenderer.ClauseMiB(again, "in system RAM") >= 96,
                          $"system RAM spill: a 96MiB buffer past the cap, and the line does not show at least 96 MiB in system RAM: \"{line}\"");
             check.Expect(Count(heard, "golden sysram spill") == 1 && NamesSize(heard, "golden sysram spill", 96),
@@ -111,13 +114,13 @@ internal static partial class GpuGolden
             check.Expect(!first.IsNull, "system RAM second: the first 96MiB buffer was refused");
             if (first.IsNull) return;
             heard.Clear();
-            AlloyRenderer.FrameVram(vk, ear);
+            AlloyRenderer.FrameVram(vk);
             check.Expect(Count(heard, "golden sysram first") == 1, $"system RAM second: the first allocation in system RAM was not warned about once: {string.Join(" | ", heard)}");
             second = vk.CreateBuffer(new BufferDesc(96 * MiB, BufferUse.Storage, MemoryKind.Device, "golden sysram second"));
             check.Expect(!second.IsNull, "system RAM second: the second 96MiB buffer was refused");
             if (second.IsNull) return;
             heard.Clear();
-            AlloyRenderer.FrameVram(vk, ear);
+            AlloyRenderer.FrameVram(vk);
             check.Expect(Count(heard, "golden sysram second") == 1 && Count(heard, "golden sysram first") == 0,
                          $"system RAM second: the next frame line's warnings are not about the second allocation only: {string.Join(" | ", heard)}");
         }
@@ -146,8 +149,8 @@ internal static partial class GpuGolden
             check.Expect(!a.IsNull && !b.IsNull, "system RAM group: a 128MiB member of the group past the cap was refused");
             if (a.IsNull || b.IsNull) return;
             heard.Clear();
-            string line = AlloyRenderer.FrameVram(vk, ear);
-            AlloyRenderer.FrameVram(vk, ear);
+            string line = AlloyRenderer.FrameVram(vk);
+            AlloyRenderer.FrameVram(vk);
             check.Expect(AlloyRenderer.ClauseMiB(line, "in system RAM") >= 128,
                          $"system RAM group: a 128MiB alias group past the cap, and the line does not show at least 128 MiB in system RAM: \"{line}\"");
             check.Expect(Count(heard, "golden sysram group") == 1 && NamesSize(heard, "golden sysram group", 128),
@@ -172,14 +175,14 @@ internal static partial class GpuGolden
         {
             check.Expect(!small.IsNull && !big.IsNull, "system RAM back: a member of the 128MiB group was refused");
             if (small.IsNull || big.IsNull) return;
-            string spilled = AlloyRenderer.FrameVram(vk, ear);
+            string spilled = AlloyRenderer.FrameVram(vk);
             check.Expect(AlloyRenderer.ClauseMiB(spilled, "in system RAM") >= 128,
                          $"system RAM back: the 128MiB group past the cap does not first show in system RAM: \"{spilled}\"");
             vk.Destroy(big);
             big = default;
             vk.EndAliasFrame();
             Settle(vk, ear, rb);
-            string line = AlloyRenderer.FrameVram(vk, ear);
+            string line = AlloyRenderer.FrameVram(vk);
             check.Expect(AlloyRenderer.ClauseMiB(line, "in system RAM") == 0,
                          $"system RAM back: the group moved onto the 4MiB its last member needs, within the cap, and the line does not show in system RAM 0 MiB: \"{line}\"");
         }

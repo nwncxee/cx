@@ -5,7 +5,7 @@ each part were found by writing the table, not by playing.
 
 **Alloy is Vulkan-only** (ADR 0033), and that moved the GPU half of every row below. An Alloy resource is a
 Vulkan object — an image, a buffer, a pipeline — destroyed through the backend, which holds it past the
-frames in flight (`VkBackend.Destroy` → `Later`) and so covers the hazard this document was written around.
+frames in flight (`VkBackend.Destroy` → the retire queue of the Rust backend, `rust/cx_vk/src/resources/retire.rs`) and so covers the hazard this document was written around.
 The GL machinery the rows grew from is gone. What is left of it is the `ContextLost` walk `PassRegistry`
 still carries, which a Vulkan session can never fire, and the rows below say where that changes the answer.
 
@@ -109,8 +109,8 @@ what makes the drop-only `ContextLost` handlers safe rather than leaks.
 **On Vulkan the edge cannot fire at all.** `FramePump.Available` is set true at the first present
 ("the render device is up"), and nothing after that can make it false, so `AlloyRenderer.EndFrame`'s
 `lost` term is permanently false and the whole `ContextLost` walk is dead code. Vulkan device loss is **not**
-wired to it: a lost device shows up as a fault on the submit (`VK_ERROR_DEVICE_LOST` in
-`VkBackend.Execute`), which calls none of these handlers. Recovering from a lost device is open work, and
+wired to it: a lost device shows up as a fault on the submit or a wait (`VK_ERROR_DEVICE_LOST` in
+`rust/cx_vk/src/device/sync.rs`, which marks the device lost so every later call is refused), which calls none of these handlers. Recovering from a lost device is open work, and
 this section is its checklist. The handlers as written:
 
 - `MeshArena.ContextLost` marks every section non-resident and zeroes the uploaded counts, destroys nothing,
@@ -133,8 +133,8 @@ texture slot was evicted: the object is ours to destroy and the GPU is still rea
 into it. GL covered this on its own — `glDeleteTextures` freed the *name* at once and kept the object alive
 until no command referenced it. Vulkan does not: `vkDestroyImage` on an image a submitted command buffer
 touches is undefined, which is why the deferral is now the backend's own rule rather than a queue in front
-of it. `VkBackend.Destroy` hands every object to `Later`, and the drain frees it once the frames in flight
-are past it.
+of it. `VkBackend.Destroy` hands every object to the backend's retire queue (`rust/cx_vk/src/resources/retire.rs`),
+which frees it once the submits that could still touch it have completed.
 
 The resized targets a queue of CX's own used to hold — the HDR and bloom pair, the depth pyramid, the
 coverage layer, the froxel grids, the weather ESM pair, the present image, the movie plate, the SSR history

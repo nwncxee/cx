@@ -2,8 +2,6 @@ using System;
 using System.Numerics;
 using CX.Framework;
 using CX.Rhi;
-using Vortice.ShaderCompiler;
-using Vortice.Vulkan;
 
 namespace CX.Graphics.Rhi;
 
@@ -11,6 +9,10 @@ internal sealed unsafe partial class VkBackend
 {
     /// <summary>The screen's edge in pixels: halves split on a row boundary.</summary>
     private const int ScreenSide = 4;
+
+    /// <summary><c>VK_IMAGE_USAGE_TRANSFER_DST_BIT</c> and <c>VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT</c>, from the Vulkan
+    /// specification.</summary>
+    private const uint UsageTransferDst = 0x2, UsageColorAttachment = 0x10;
 
     /// <summary>A full-screen triangle, counter-clockwise in GL's terms, handing its clip-space height to the fragment.</summary>
     private const string ScreenVs = "#version 460 core\nlayout(location = 0) out float vY;\n"
@@ -29,16 +31,16 @@ internal sealed unsafe partial class VkBackend
     /// refusals are checked against hand-written usage bits.</summary>
     internal void ScreenCheck(Checker check, ExtenderLog log)
     {
-        check.Expect(SurfaceRefusal(VkImageUsageFlags.TransferDst)?.Contains("drawn into", StringComparison.Ordinal) == true,
+        check.Expect(SurfaceRefusal(UsageTransferDst)?.Contains("drawn into", StringComparison.Ordinal) == true,
             "a surface whose images can only be copied into is refused as one that cannot be drawn into");
-        check.Expect(SurfaceRefusal(VkImageUsageFlags.ColorAttachment) != null && SurfaceRefusal(VkImageUsageFlags.ColorAttachment | VkImageUsageFlags.TransferDst) == null,
+        check.Expect(SurfaceRefusal(UsageColorAttachment) != null && SurfaceRefusal(UsageColorAttachment | UsageTransferDst) == null,
             "a surface is taken once its images can be drawn and blitted into, and not before");
         check.Expect(FlipRows(4, 0, 2) == (2, 2) && FlipRows(4, 3, 1) == (0, 1) && FlipRows(4, 2, 5) == (0, 2),
             "GL's rows from the bottom as rows from the top: the lower half is rows 2-3, the top row is row 0, a clip past the top stops at it");
 
-        byte[]? vs = VulkanToolchain.Compile(ScreenVs, "screen check vs", ShaderKind.VertexShader, out string ve);
-        byte[]? fs = VulkanToolchain.Compile(ScreenFs, "screen check fs", ShaderKind.FragmentShader, out string fe);
-        byte[]? ws = VulkanToolchain.Compile(WhiteFs, "screen check white", ShaderKind.FragmentShader, out string we);
+        byte[]? vs = VulkanToolchain.Compile(ScreenVs, "screen check vs", ShaderStage.Vertex, out string ve);
+        byte[]? fs = VulkanToolchain.Compile(ScreenFs, "screen check fs", ShaderStage.Fragment, out string fe);
+        byte[]? ws = VulkanToolchain.Compile(WhiteFs, "screen check white", ShaderStage.Fragment, out string we);
         check.Expect(vs != null && fs != null && ws != null, $"the screen check's stages compile ({ve}{fe}{we})");
         if (vs == null || fs == null || ws == null || !Resize(ScreenSide, ScreenSide)) return;
         ShaderId v = CreateShader(ShaderStage.Vertex, vs, "screen check vs"), f = CreateShader(ShaderStage.Fragment, fs, "screen check fs");
@@ -88,7 +90,7 @@ internal sealed unsafe partial class VkBackend
             Vs = vs, Fs = fs, Topo = Topology.Triangles, Raster = new RasterState(CullMode.Back),
             Depth = new DepthState(false, false, CompareOp.Always), Label = label,
         };
-        d.Targets.ColorCount = 1; d.Targets.Colors[0] = _scr.Fmt; d.Targets.Depth = Format.Unknown; d.Targets.Samples = 1;
+        d.Targets.ColorCount = 1; d.Targets.Colors[0] = ScreenFormat; d.Targets.Depth = Format.Unknown; d.Targets.Samples = 1;
         return CreatePipeline(d);
     }
 

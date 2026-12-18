@@ -23,6 +23,8 @@ internal static partial class GpuGolden
         check.Expect(capped != null, $"system RAM found: a device capped at {SysRamCapMib}MiB was refused: {string.Join(" | ", heard)}");
         if (capped == null) return;
         BufferId rb = capped.CreateBuffer(new BufferDesc(64, BufferUse.CopyDst | BufferUse.CopySrc, MemoryKind.Device, "golden sysram found read"));
+        // the system-RAM warning is Rust's, on the process log: the tap hears it there
+        ExtenderLog? was = RustHost.Redirect(ear);
         try
         {
             if (rb.IsNull) { check.Expect(false, "system RAM found: the capped device's readback was refused"); return; }
@@ -32,6 +34,7 @@ internal static partial class GpuGolden
         }
         finally
         {
+            RustHost.Redirect(was);
             if (!rb.IsNull) capped.Destroy(rb);
             capped.Dispose();
         }
@@ -50,20 +53,20 @@ internal static partial class GpuGolden
             check.Expect(!small.IsNull && !big.IsNull, "system RAM again: a member of the 128MiB group was refused");
             if (small.IsNull || big.IsNull) return;
             heard.Clear();
-            AlloyRenderer.FrameVram(vk, ear);
+            AlloyRenderer.FrameVram(vk);
             check.Expect(Count(heard, Group) == 1, $"system RAM again: the group past the cap was not warned about once: {string.Join(" | ", heard)}");
             vk.Destroy(big);
             big = default;
             vk.EndAliasFrame();
             Settle(vk, ear, rb);
-            string back = AlloyRenderer.FrameVram(vk, ear);
+            string back = AlloyRenderer.FrameVram(vk);
             check.Expect(AlloyRenderer.ClauseMiB(back, "in system RAM") == 0, $"system RAM again: the shrunk group is not back in VRAM: \"{back}\"");
             big = HalfTarget(vk, "golden sysram again big", Group);
             check.Expect(!big.IsNull, "system RAM again: the regrown member was refused");
             if (big.IsNull) return;
             heard.Clear();
-            string line = AlloyRenderer.FrameVram(vk, ear);
-            AlloyRenderer.FrameVram(vk, ear);
+            string line = AlloyRenderer.FrameVram(vk);
+            AlloyRenderer.FrameVram(vk);
             check.Expect(AlloyRenderer.ClauseMiB(line, "in system RAM") >= 128 && Count(heard, Group) == 1,
                          $"system RAM again: the regrown group in system RAM was not warned about once more: \"{line}\" | {string.Join(" | ", heard)}");
         }

@@ -7,7 +7,6 @@ using CX.Graphics;
 using CX.Graphics.Rhi;
 using CX.Rhi;
 using CX.Ui;
-using Vortice.ShaderCompiler;
 
 namespace CX.Alloy;
 
@@ -257,14 +256,14 @@ internal static unsafe partial class GuiPassVk
         string vs = Vk460(TextRig.VertexText);
         if (!w.Layout.IsNull)
         {
-            var batch = new List<(string Source, string Name, ShaderKind Kind)>(KindCount * 2);
+            var batch = new List<(string Source, string Name, ShaderStage Kind)>(KindCount * 2);
             for (int k = 0; k < KindCount; k++)
             {
                 string label = $"{PipeFeatures.CxWindowProgram}{(UiDrawKind)k}";
                 VkProgramText t = VkGlsl.Translate(vs, Vk460(TextRig.FragmentText((UiDrawKind)k)), units);
                 if (t.Error != null) continue;
-                batch.Add((VkBackend.Translate(t.Vs), $"vk {label} vs", ShaderKind.VertexShader));
-                batch.Add((VkBackend.Translate(t.Fs), $"vk {label} fs", ShaderKind.FragmentShader));
+                batch.Add((VkBackend.Translate(t.Vs), $"vk {label} vs", ShaderStage.Vertex));
+                batch.Add((VkBackend.Translate(t.Fs), $"vk {label} fs", ShaderStage.Fragment));
             }
             VulkanToolchain.PrecompileBatch(CollectionsMarshal.AsSpan(batch));
         }

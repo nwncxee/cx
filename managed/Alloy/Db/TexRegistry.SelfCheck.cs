@@ -1007,7 +1007,12 @@ internal static unsafe partial class TexRegistry
             // 5. Missing Vulkan device (headless / pre-device) leaves the slot Loading rather than Failed.
             _urg.SyncUploadStandIn = null;
             noDevSlot = Insert("cx_sync_nodev", TexKind.Plain);
-            bool ok5 = EnsureResidentSync(noDevSlot);
+            // no log is no device to the mirror: on a box with a card, an earlier golden may have left the real one up
+            ExtenderLog? logWas = _log;
+            _log = null;
+            bool ok5;
+            try { ok5 = EnsureResidentSync(noDevSlot); }
+            finally { _log = logWas; }
             check.Expect(!ok5 && StateOf(noDevSlot) == TexState.Loading,
                          "EnsureResidentSync failed a slot instead of leaving it Loading when no Vulkan device exists");
 

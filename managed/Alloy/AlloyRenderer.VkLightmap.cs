@@ -6,7 +6,6 @@ using CX.Framework;
 using CX.Graphics;
 using CX.Graphics.Rhi;
 using CX.Rhi;
-using Vortice.ShaderCompiler;
 
 namespace CX.Alloy;
 
@@ -32,6 +31,16 @@ public sealed unsafe partial class AlloyRenderer
     }
 
     private static VkLmState _vkLm = new();
+
+    /// <summary>Runs <paramref name="body"/> with the lightmap programs dropped, as a shader hot-reload leaves them, and
+    /// puts them back: the self-check's way to reach that state whatever an earlier suite built.</summary>
+    internal static void VkLmDroppedForCheck(Action body)
+    {
+        VkLmState was = _vkLm;
+        _vkLm = new VkLmState();
+        try { body(); }
+        finally { _vkLm = was; }
+    }
 
     /// <summary>Drop compiled lightmap bake and encoder programs on <paramref name="vk"/> while preserving page arrays and charts.</summary>
     private static void VkLmDropPrograms(VkBackend vk)
@@ -60,7 +69,7 @@ public sealed unsafe partial class AlloyRenderer
         s.Tried = true;
         s.Side ??= new CommandList("vulkan lightmap bake", 1 << 16, log);
         VkProg? p = VkBuild(vk, VkLmText(log, out string gs), "lightmap bake", false, log);
-        byte[]? g = VulkanToolchain.Compile(VkBackend.Translate(gs), "vk lightmap bake gs", ShaderKind.GeometryShader, out string ge);
+        byte[]? g = VulkanToolchain.Compile(VkBackend.Translate(gs), "vk lightmap bake gs", ShaderStage.Geometry, out string ge);
         if (g == null) log.Always($"AlloyRenderer: the Vulkan lightmap bake's geometry stage did not compile -- {ge}");
         ShaderId gid = g == null ? default : vk.CreateShader(ShaderStage.Geometry, g, "vk lightmap bake gs");
         s.Enc = VkDefBuild(vk, "cx_bakeenc_c", "CX_BAKEENC_LAYER 1", "vk lightmap encoder", log);

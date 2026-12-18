@@ -40,8 +40,8 @@ LOG="$(logs_of "$DEMOHOME")/cx.log"
 STUB="$DEMOHOME/nwmain-demo"
 bash tools/stub-host.sh "$STUB" || exit 1
 
-# Prepare all four isolated stub-host homes up front, then boot them in parallel: each home has its own
-# HOME/XDG_DATA_HOME so the four processes share nothing mutable, cutting wall time ~3x.
+# Prepare all four isolated stub-host homes up front, then boot them one at a time: each host runs the whole
+# suite with its GPU goldens, and four at once starve a desktop of memory and VRAM. Each home has its own HOME/XDG_DATA_HOME.
 
 # 1. Clean demo home: runs every SelfCheck suite in the staged NativeAOT image.
 rm -rf "$DEMOHOME/.local"
@@ -94,20 +94,11 @@ EOF
 cp "$CFGFILE" "$CFGHOME/cx.cfg.before"
 CFGLOG="$(logs_of "$CFGHOME")/cx.log"
 
-echo ">> launching the demo hosts with the extender preloaded (4 cases in parallel)..."
-HOME="$DEMOHOME" XDG_DATA_HOME="$DEMOHOME/.local/share" CX_MANAGED="$B/cx_managed.so" LD_LIBRARY_PATH="$LIBS" LD_PRELOAD="$B/libcx.so" "$STUB" >/dev/null &
-pid_demo=$!
-HOME="$ROTHOME" XDG_DATA_HOME="$ROTHOME/.local/share" CX_MANAGED="$B/cx_managed.so" LD_LIBRARY_PATH="$LIBS" LD_PRELOAD="$B/libcx.so" "$ROTHOME/nwmain-rot" -c true >/dev/null &
-pid_rot=$!
-HOME="$OFFHOME" XDG_DATA_HOME="$OFFHOME/.local/share" CX_MANAGED="$B/cx_managed.so" LD_LIBRARY_PATH="$LIBS" LD_PRELOAD="$B/libcx.so" "$STUB" >/dev/null &
-pid_off=$!
-HOME="$CFGHOME" XDG_DATA_HOME="$CFGHOME/.local/share" CX_MANAGED="$B/cx_managed.so" LD_LIBRARY_PATH="$LIBS" LD_PRELOAD="$B/libcx.so" "$STUB" >/dev/null &
-pid_cfg=$!
-
-wait "$pid_demo"
-wait "$pid_rot"
-wait "$pid_off"
-wait "$pid_cfg"
+echo ">> launching the demo hosts with the extender preloaded (4 cases, one at a time: each host boots the whole suite, and four at once starve the box)..."
+HOME="$DEMOHOME" XDG_DATA_HOME="$DEMOHOME/.local/share" CX_MANAGED="$B/cx_managed.so" LD_LIBRARY_PATH="$LIBS" LD_PRELOAD="$B/libcx.so" "$STUB" >/dev/null
+HOME="$ROTHOME" XDG_DATA_HOME="$ROTHOME/.local/share" CX_MANAGED="$B/cx_managed.so" LD_LIBRARY_PATH="$LIBS" LD_PRELOAD="$B/libcx.so" "$ROTHOME/nwmain-rot" -c true >/dev/null
+HOME="$OFFHOME" XDG_DATA_HOME="$OFFHOME/.local/share" CX_MANAGED="$B/cx_managed.so" LD_LIBRARY_PATH="$LIBS" LD_PRELOAD="$B/libcx.so" "$STUB" >/dev/null
+HOME="$CFGHOME" XDG_DATA_HOME="$CFGHOME/.local/share" CX_MANAGED="$B/cx_managed.so" LD_LIBRARY_PATH="$LIBS" LD_PRELOAD="$B/libcx.so" "$STUB" >/dev/null
 
 mkdir -p "$PWD/build/demo"
 SAVED_LOG="$PWD/build/demo/cx.log"

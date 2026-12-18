@@ -161,10 +161,14 @@ jobs:
         run: |
           set -euo pipefail
           rustup toolchain install nightly-2026-04-14 --component miri,rust-src --profile minimal --no-self-update
-          MIRI=(cargo +nightly-2026-04-14 miri test --manifest-path rust/Cargo.toml --target-dir build/rust-target)
-          "${MIRI[@]}" -p cx_ffi -p cx_host --lib --no-run
+          # No Nix vendor on this runner: the crates rust/Cargo.lock pins come from crates.io, checked against
+          # the lock's checksums, and --locked keeps the run on that lock. Not --offline: cargo-miri builds its
+          # own sysroot and fetches std's dependencies for it.
+          cargo +nightly-2026-04-14 fetch --locked --manifest-path rust/Cargo.toml
+          MIRI=(cargo +nightly-2026-04-14 miri test --manifest-path rust/Cargo.toml --target-dir build/rust-target --locked)
+          "${MIRI[@]}" -p cx_ffi -p cx_host -p cx_vk --lib --no-run
 
-          # Miri interprets each test binary on one host core; run cx_ffi alongside sharded cx_host
+          # Miri interprets each test binary on one host core; run cx_ffi and cx_vk alongside sharded cx_host
           # processes with --test-threads=1 so all runner vCPUs stay busy without spin-lock contention.
           tmpdir=$(mktemp -d)
           trap 'rm -rf "$tmpdir"' EXIT
@@ -174,6 +178,12 @@ jobs:
           "${MIRI[@]}" -p cx_ffi --lib -- --test-threads=1 > "$tmpdir/ffi.out" 2>&1 &
           pids+=($!)
           outs+=("$tmpdir/ffi.out")
+
+          # cx_vk's unsafe is the Vulkan, shaderc and VMA FFI: its tests run what needs no driver (the command
+          # stream decoder, handle tables, staging and retire books), about half a minute here.
+          "${MIRI[@]}" -p cx_vk --lib -- --test-threads=1 > "$tmpdir/vk.out" 2>&1 &
+          pids+=($!)
+          outs+=("$tmpdir/vk.out")
 
           "${MIRI[@]}" -p cx_host --lib -- --list --format terse > "$tmpdir/host_list.txt"
           mapfile -t host_tests < <(sed -n 's/: test$//p' "$tmpdir/host_list.txt")

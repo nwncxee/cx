@@ -2,12 +2,10 @@ using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Numerics;
-using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Threading;
 using CX.Alloy.Mdl;
 using CX.Framework;
-using Vortice.Vulkan;
 
 namespace CX.Alloy.Db;
 
@@ -239,7 +237,7 @@ public static unsafe partial class MeshArena
         internal List<MeshDef>? Keys;
         /// <summary>The placements this range holds: its vertices in its section's block, and one per index
         /// run in the shared element arena's. Given back at the free, which is what reopens the gap.</summary>
-        internal VmaVirtualAllocation VA, IA0, IA1, IA2;
+        internal ArenaPlace VA, IA0, IA1, IA2;
     }
 
     private static readonly IntPtr _book = cxrs_arena_book_new();
@@ -257,7 +255,7 @@ public static unsafe partial class MeshArena
         internal readonly MirrorPages<T> Mirror = new(stride, pageShift);
         /// <summary>Elements the block holds, which is what it is made over on first use.</summary>
         internal long Cap;
-        internal VmaVirtualBlock Block;
+        internal ArenaBlock Block;
         /// <summary>VMA would not give this store a block, which stood Alloy down: asked once, never again.</summary>
         internal bool BlockRefused;
         /// <summary>One past the highest element any placement has reached: how far the mirror and the device
@@ -674,7 +672,7 @@ public static unsafe partial class MeshArena
         Fmt fmt = FormatFor(skin != null, HasUvSets(mesh));
         int stride = StrideOf[(int)fmt];
         Section s = _sect[(int)fmt];
-        if (!Place(s, nv, out VmaVirtualAllocation va, out int at))
+        if (!Place(s, nv, out ArenaPlace va, out int at))
             return Refuse(s.Block.IsNull ? Refusal.NoBlock : Refusal.Section);
 
         int id = NewRange();
@@ -928,7 +926,7 @@ public static unsafe partial class MeshArena
             if (nv <= 0 || n0 < 3 || interleaved.Length < nv * stride) return Refuse(Refusal.Empty);
             if (nv > MaxMeshVerts) return Refuse(Refusal.TooManyVerts);
             Section s = _sect[(int)fmt];
-            if (!Place(s, nv, out VmaVirtualAllocation va, out int at))
+            if (!Place(s, nv, out ArenaPlace va, out int at))
                 return Refuse(s.Block.IsNull ? Refusal.NoBlock : Refusal.Section);
             int id = NewRange();
             if (id < 0) { Unplace(s.Block, ref va); return Refuse(Refusal.Table); }
@@ -1183,17 +1181,17 @@ public static unsafe partial class MeshArena
         NativeParkOutcome res;
         cxrs_arena_book_flight_park(
             _book, stamp, (byte)r.Format,
-            Unsafe.BitCast<VmaVirtualAllocation, ulong>(r.VA),
-            Unsafe.BitCast<VmaVirtualAllocation, ulong>(r.IA0),
-            Unsafe.BitCast<VmaVirtualAllocation, ulong>(r.IA1),
-            Unsafe.BitCast<VmaVirtualAllocation, ulong>(r.IA2),
+            r.VA.Handle,
+            r.IA0.Handle,
+            r.IA1.Handle,
+            r.IA2.Handle,
             &res);
         if (res.Immediate != 0)
         {
             GiveBack(r.Format, ref r.VA, ref r.IA0, ref r.IA1, ref r.IA2);
             return;
         }
-        r.VA = r.IA0 = r.IA1 = r.IA2 = VmaVirtualAllocation.Null;
+        r.VA = r.IA0 = r.IA1 = r.IA2 = ArenaPlace.Null;
         if (res.NeedAsk != 0) VkAskPassed(stamp, res.AskGen);
     }
 
@@ -1221,10 +1219,10 @@ public static unsafe partial class MeshArena
             if (n == 0) break;
             for (int i = 0; i < n; i++)
             {
-                var va = Unsafe.BitCast<ulong, VmaVirtualAllocation>(batch[i].Va);
-                var ia0 = Unsafe.BitCast<ulong, VmaVirtualAllocation>(batch[i].Ia0);
-                var ia1 = Unsafe.BitCast<ulong, VmaVirtualAllocation>(batch[i].Ia1);
-                var ia2 = Unsafe.BitCast<ulong, VmaVirtualAllocation>(batch[i].Ia2);
+                var va = new ArenaPlace(batch[i].Va);
+                var ia0 = new ArenaPlace(batch[i].Ia0);
+                var ia1 = new ArenaPlace(batch[i].Ia1);
+                var ia2 = new ArenaPlace(batch[i].Ia2);
                 GiveBack((Fmt)batch[i].Fmt, ref va, ref ia0, ref ia1, ref ia2);
             }
         }
@@ -1285,8 +1283,8 @@ public static unsafe partial class MeshArena
     }
 
     /// <summary>One range's vertex block and its three index runs back to their blocks.</summary>
-    private static void GiveBack(Fmt fmt, ref VmaVirtualAllocation va, ref VmaVirtualAllocation ia0,
-                                ref VmaVirtualAllocation ia1, ref VmaVirtualAllocation ia2)
+    private static void GiveBack(Fmt fmt, ref ArenaPlace va, ref ArenaPlace ia0,
+                                ref ArenaPlace ia1, ref ArenaPlace ia2)
     {
         bool any = !va.IsNull || !ia0.IsNull || !ia1.IsNull || !ia2.IsNull;
         Unplace(_sect[(int)fmt].Block, ref va);
@@ -1351,9 +1349,9 @@ public static unsafe partial class MeshArena
     /// <summary>Place one index run in the shared element arena and copy it into the mirror; <paramref name="at"/>
     /// is the placement the free gives back. False = it does not fit (the element-full refusal), nothing
     /// placed.</summary>
-    private static bool PlaceRun(ushort[] run, int n, out nint off, out int count, out VmaVirtualAllocation at)
+    private static bool PlaceRun(ushort[] run, int n, out nint off, out int count, out ArenaPlace at)
     {
-        off = 0; count = 0; at = VmaVirtualAllocation.Null;
+        off = 0; count = 0; at = ArenaPlace.Null;
         if (n <= 0) return false;
         if (!Place(_idx, n, out at, out int first)) return false;
         if (_idx.Mirror.Length < first + n)

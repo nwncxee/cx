@@ -5,7 +5,6 @@ using CX.Framework;
 using CX.Graphics;
 using CX.Graphics.Rhi;
 using CX.Rhi;
-using Vortice.ShaderCompiler;
 
 namespace CX.Alloy;
 
@@ -506,7 +505,7 @@ internal static unsafe partial class StageResources
             if (o.Set == 0 && (o.Kind == VkBindKind.StorageBlock
                                || o.Kind == VkBindKind.UniformBlock && o.Binding != UboSlots.Engine && o.Binding != VkGlsl.LooseBinding))
             { log?.Always($"StageResources: {what} declares block {o.Name}, which a pass has no buffer for on Vulkan"); return null; }
-        byte[]? spirv = VulkanToolchain.Compile(VkBackend.Translate(t.Cs), what, ShaderKind.ComputeShader, out string e);
+        byte[]? spirv = VulkanToolchain.Compile(VkBackend.Translate(t.Cs), what, ShaderStage.Compute, out string e);
         if (spirv == null) { log?.Always($"StageResources: {what} did not compile -- {e}"); return null; }
         List<uint> used = VkPrograms.Bindings(spirv);
         var q = new VkPassProg { Opaques = t.Opaques.FindAll(o => o.Set != 0 || used.Contains(VkPrograms.Shifted(o))).ToArray() };

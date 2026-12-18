@@ -29,15 +29,16 @@ the cleanup that earned it.
   than `statics.baseline` allows fails; a static auto-property with a `set` or `init` accessor counts as one. Free:
   `static readonly`, `const`, static methods and computed properties, an `AreaSlot<T>` epoch-guarded per-area owner,
   and a lifetime owner -- a plain field whose type is a `...State` class declared under `managed/`.
-- `rust-statics.sh`: mirrors `statics.sh` for `rust/cx_host/src/services/`. A service's mutable state belongs to a
-  single lifetime owner (`LazyGlobal<SpinMutex<...State>>`, `SpinMutex<...State>`, `...Hooks`, or `AreaSlot<T>` /
-  `AreaOwned<T>`), not loose top-level `Atomic*` or `static mut` globals; `AtomicPtr` trampolines and `KnobRef` keys
-  are free. Counts against `rust-statics.baseline`, which may only shrink (new service files start at 0);
-  `python3 tools/gates/rust-statics.py -v` lists each counted static.
-- `rust-test-locks.sh`: inside any `#[cfg(test)]` module under `rust/`, when two or more `#[test]` functions call
-  `reset_for_test()` (directly or through a local test helper), every such test must acquire a shared test mutex
-  (`static TEST_LOCK: SpinMutex<()> = SpinMutex::new(());` / `.lock()`) so parallel `cargo test` cannot race on
-  global state.
+- `rust-statics.sh`: mirrors `statics.sh` for `rust/cx_host/src/services/` and `rust/cx_vk/src/`. Their mutable state
+  belongs to a single lifetime owner (`LazyGlobal<SpinMutex<...State>>`, `SpinMutex<...State>`, `...Hooks`, or
+  `AreaSlot<T>` / `AreaOwned<T>`), not loose top-level `Atomic*` or `static mut` globals; `AtomicPtr` trampolines
+  and `KnobRef` keys are free, and cx_vk may name the owners through `cx_host::platform::sync::`. Counts against
+  `rust-statics.baseline`, which may only shrink (new files start at 0); `python3 tools/gates/rust-statics.py -v`
+  lists each counted static.
+- `rust-test-locks.sh`: inside any `#[cfg(test)]` module under `rust/` (cx_vk included), when two or more `#[test]`
+  functions call `reset_for_test()` (directly or through a local test helper), every such test must acquire a shared
+  test mutex (`static TEST_LOCK: SpinMutex<()> = SpinMutex::new(());` / `.lock()`) so parallel `cargo test` cannot
+  race on global state.
 - `gl-confined.sh`: a file named in CX0003's `Allowed` that is not in the tree fails. The RULE -- GL only in
   the files that keep it -- is CX0003 (`tools/analyzers/EngineGl.cs`), which the compiler checks because it can
   tell a constant from an entry point and an `Init` guard from a call; this gate does the one thing the compiler
@@ -46,11 +47,24 @@ the cleanup that earned it.
   stubs for the entry points the engine itself imports; new work records on the seam (`managed/Rhi/`, `CX.Rhi`).
   GL enum numbers the engine's own data speaks are `EngineTokens`, not an entry point, and need no permission.
 - `vma-confined.sh`: a file named in CX0005's `Allowed` that is not in the tree fails. The RULE -- the device is
-  the backend's -- is CX0005 (`tools/analyzers/VulkanDevice.cs`), which the compiler checks because it can tell a
-  `vk*`/`vma*` entry point from an enum member: outside `managed/Graphics/` a Vulkan or VMA call is refused, and
-  the one exception is VMA's virtual-block family, which touches no device, in the files that keep books on it
-  (the mesh arena). This gate refuses a permission that outlived its file; the list is read out of
-  `VulkanDevice.cs`, never restated. Vulkan's enums, structs and handle types are data, and are free anywhere.
+  the backend's -- is CX0005 (`tools/analyzers/VulkanDevice.cs`), which the compiler checks because it can tell an
+  extern from a managed wrapper of the same prefix: outside `managed/Graphics/` a call to a `cxrs_vk_*` export, the
+  Rust backend's C ABI, is refused, and the one exception is VMA's virtual-block family (`cxrs_vk_tc_vblock_*`),
+  which touches no device, in the files that keep books on it (the mesh arena). This gate refuses a permission that
+  outlived its file; the list is read out of `VulkanDevice.cs`, never restated. The seam's types are data, and are
+  free anywhere.
+- `rust-queue-sync.sh`: a `queue_submit2`, a queue, device, fence or timeline wait, an `acquire_next_image`, a
+  `queue_present` or a `latency_sleep` call under `rust/cx_vk/src/` outside `device/sync.rs`, `device/latency.rs`
+  and `device/present.rs` fails. Those files own the timelines every lifetime waits on and the acquire ring, so a
+  second path hands out signals nothing waits on; it is the Rust half of CX0004, which holds the C# shim to the
+  exports that reach them. `rust-queue-sync.py` names the calls, the homes and each exception with its reason
+  (today one: `api.rs` idles the device before a self-check drops the FSR and DoF contexts), and an exception whose
+  call is gone fails too.
+- `vk-native-versions.sh`: the shaderc or VMA NuGet package version in `default.nix` (`nugetShaderc`, `nugetVma`)
+  differing from the one in `managed/cx_managed.csproj` (the `PackageReference`, the `PackageDownload`, and the
+  version inside the path the VMA library is copied from) fails. A Nix shell stages the libraries from
+  `default.nix` and a release runner from the csproj's publish, so PR CI never runs the second: a bump in one
+  file alone would first fail on a tag.
 - `alias-lanes.sh`: an alias argument under `managed/` that is a string literal rather than an `AliasLanes`
   member fails, as does `Alias = "..."`. Equal alias strings make two render targets SHARE one allocation, so a
   lane is a declaration in `Alloy/Core/AliasLanes.cs` (which says which targets are in which lane, in frame
@@ -113,9 +127,9 @@ the cleanup that earned it.
   `managed/Framework/` or with no `// <reason>` on its line, or a `NoWarn`/severity override lowering either in build config, fails.
 - `local-paths.sh`: a home directory, mount point or personal checkout path in a tracked file fails
   (`docs/adr/` exempt); a machine's paths go through `tools/paths.py`.
-- `compute-pipes.sh`: a `ShaderDesc(ShaderStage.Compute ...)` or a `CreateShader(ShaderStage.Compute ...)` under
-  `managed/` outside `VkBackend.Pipeline.cs` fails; a compute pipeline, from GLSL or from SPIR-V, is
-  `VkBackend.CreateCompute`, which frees the module the pipeline no longer needs.
+- `compute-pipes.sh`: a `ShaderDesc(ShaderStage.Compute ...)` or a `CreateShader(ShaderStage.Compute ...)` anywhere
+  under `managed/` fails; a compute pipeline, from GLSL or from SPIR-V, is `VkBackend.CreateCompute`, which hands
+  Rust the SPIR-V to build the stage and the pipeline from and to free the module.
 - `piece-links.sh`: a raw `ObjSeamAppendHead`/`ObjSeamAppendNext`/`ObjSeamAppendOwner` read or write under
   `managed/` outside `SceneDb.Pieces.cs` and its self-check fails. The columns are keyed by record INDEX, so a
   second link of one index rings the list and every walk over it then runs forever on the game thread:

@@ -9,7 +9,6 @@ using CX.Framework;
 using CX.Graphics;
 using CX.Graphics.Rhi;
 using CX.Rhi;
-using Vortice.ShaderCompiler;
 
 namespace CX.Alloy;
 
@@ -238,8 +237,8 @@ internal static class VkContentCompile
 
     private static CompiledContent CompileSync(int feat, ContentVariant cv, int epoch, int na, int nb, string label, VkProgramText t)
     {
-        byte[]? vs = VulkanToolchain.Compile(VkBackend.Translate(t.Vs), $"vk {label} vs", ShaderKind.VertexShader, out string ve);
-        byte[]? fs = VulkanToolchain.Compile(VkBackend.Translate(t.Fs), $"vk {label} fs", ShaderKind.FragmentShader, out string fe);
+        byte[]? vs = VulkanToolchain.Compile(VkBackend.Translate(t.Vs), $"vk {label} vs", ShaderStage.Vertex, out string ve);
+        byte[]? fs = VulkanToolchain.Compile(VkBackend.Translate(t.Fs), $"vk {label} fs", ShaderStage.Fragment, out string fe);
         return FinalizeCompiled(feat, cv, epoch, na, nb, label, t, vs, fs, ve, fe);
     }
 
@@ -256,13 +255,13 @@ internal static class VkContentCompile
                 Error = $"AlloyRenderer: the Vulkan {w.Label} program did not translate -- {t.Error}",
             };
         }
-        byte[]? vs = CompileStageOffThread(VkBackend.Translate(t.Vs), $"vk {w.Label} vs", ShaderKind.VertexShader, out string ve);
-        byte[]? fs = CompileStageOffThread(VkBackend.Translate(t.Fs), $"vk {w.Label} fs", ShaderKind.FragmentShader, out string fe);
+        byte[]? vs = CompileStageOffThread(VkBackend.Translate(t.Vs), $"vk {w.Label} vs", ShaderStage.Vertex, out string ve);
+        byte[]? fs = CompileStageOffThread(VkBackend.Translate(t.Fs), $"vk {w.Label} fs", ShaderStage.Fragment, out string fe);
         return FinalizeCompiled(w.Feat, cv, w.Epoch, w.NativeVs, w.NativeFs, w.Label, t, vs, fs, ve, fe);
     }
 
     /// <summary>Matches <see cref="VulkanToolchain.Compile"/> without invoking UI <c>CompileNotice</c> off the render thread.</summary>
-    private static byte[]? CompileStageOffThread(string source, string name, ShaderKind kind, out string error)
+    private static byte[]? CompileStageOffThread(string source, string name, ShaderStage kind, out string error)
         => VulkanToolchain.CompileOffThread(source, name, kind, out error);
 
     private static CompiledContent FinalizeCompiled(int feat, ContentVariant cv, int epoch, int na, int nb, string label,

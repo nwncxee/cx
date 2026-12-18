@@ -10,6 +10,11 @@ name = "cx_rs"
 path = "src/lib.rs"
 crate-type = ["staticlib", "rlib"]
 
+[features]
+# See cx_vk's `ffx`: on for the artifacts build.sh and build-win*.sh link beside libcxfsr.a / cxfsr.lib.
+ffx = ["cx_vk/ffx"]
+
 [dependencies]
 cx_core = { path = "../cx_core" }
 cx_host = { path = "../cx_host" }
+cx_vk = { path = "../cx_vk" }

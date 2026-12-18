@@ -5,7 +5,6 @@ using CX.Framework;
 using CX.Graphics;
 using CX.Graphics.Rhi;
 using CX.Rhi;
-using Vortice.ShaderCompiler;
 
 namespace CX.Alloy;
 
@@ -135,9 +134,9 @@ public sealed unsafe partial class AlloyRenderer
     private static VkProg? VkBuildMesh(VkBackend vk, VkProgramText t, string label, ExtenderLog log)
     {
         if (t.Error != null) { log.Always($"AlloyRenderer: the Vulkan {label} program did not translate -- {t.Error}"); return null; }
-        byte[]? ts = VulkanToolchain.Compile(t.Ts, $"vk {label} ts", ShaderKind.TaskShader, out string te);
-        byte[]? ms = VulkanToolchain.Compile(t.Ms, $"vk {label} ms", ShaderKind.MeshShader, out string me);
-        byte[]? fs = VulkanToolchain.Compile(VkBackend.Translate(t.Fs), $"vk {label} fs", ShaderKind.FragmentShader, out string fe);
+        byte[]? ts = VulkanToolchain.Compile(t.Ts, $"vk {label} ts", ShaderStage.Task, out string te);
+        byte[]? ms = VulkanToolchain.Compile(t.Ms, $"vk {label} ms", ShaderStage.Mesh, out string me);
+        byte[]? fs = VulkanToolchain.Compile(VkBackend.Translate(t.Fs), $"vk {label} fs", ShaderStage.Fragment, out string fe);
         if (ts == null || ms == null || fs == null)
         {
             log.Always($"AlloyRenderer: the Vulkan {label} program did not compile -- {(ts == null ? te : ms == null ? me : fe)}");

@@ -59,10 +59,8 @@ P:CX.Engine.EngineFn.EncodingSingleCharToUtf8;Map a codepage byte through Native
 P:CX.Engine.CGuiPanel.State;Ask CGuiPanel.Shown whether a panel is on screen
 P:CX.Engine.CNWCCreature.IsAssociate;Ask CNWCCreature.IsAnyAssociate or IsFamiliar
 M:CX.Framework.Native.DefaultUserDirectory;CX's own folders come from UserFolders (Logs, Cache), a path in the user directory from Native.ConfigPath
-M:Vortice.Vulkan.Vulkan.vkShutdown;Unloads the Vulkan loader the backend holds entry points into for the session
 T:System.Security.Cryptography.SHA256;.NET hashes through OpenSSL on Linux and aborts where no libssl loads: use CX.Framework.Sha256
 T:System.Security.Cryptography.IncrementalHash;.NET hashes through OpenSSL on Linux and aborts where no libssl loads: use CX.Framework.Sha256
 P:CX.Engine.EngineFn.SdlGetKeyFromName;Read a stored key name through CX.Framework.KeyNames.Code, the one key-name parser
 P:CX.Engine.EngineFn.SdlGetKeyName;Name a press code through CX.Framework.KeyNames.Name, the one key-name writer
-T:Vortice.ShaderCompiler.Compiler;Compile shaders through VulkanToolchain (Vortice.ShaderCompiler.Compiler installs a live filesystem #include resolver)
 M:System.GC.GetAllocatedBytesForCurrentThread;Measure self-check allocations through CX.Framework.AllocMark.Start (flushes SOH alloc context against dotnet/runtime#134724), or AllocMark.TelemetryBytes for live telemetry

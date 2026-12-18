@@ -4,7 +4,6 @@ using CX.Framework;
 using CX.Graphics;
 using CX.Graphics.Rhi;
 using CX.Rhi;
-using Vortice.ShaderCompiler;
 
 namespace CX.Alloy;
 
@@ -42,7 +41,7 @@ internal static class ShaderBinary
             return m;
         }
         binary = false;
-        return VulkanToolchain.Compile(source, label, Kind(stage), out error);
+        return VulkanToolchain.Compile(source, label, stage, out error);
     }
 
     /// <summary>The validated module a content author shipped for <paramref name="resref"/>, or null -- nothing
@@ -106,14 +105,6 @@ internal static class ShaderBinary
         ShaderStage.Geometry => 1,
         ShaderStage.Fragment => 2,
         _ => 3,
-    };
-
-    private static ShaderKind Kind(ShaderStage stage) => stage switch
-    {
-        ShaderStage.Vertex => ShaderKind.VertexShader,
-        ShaderStage.Geometry => ShaderKind.GeometryShader,
-        ShaderStage.Compute => ShaderKind.ComputeShader,
-        _ => ShaderKind.FragmentShader,
     };
 
     /// <summary>A minimal GLCompute module whose every word is hand-written from the SPIR-V specification's
@@ -188,7 +179,7 @@ internal static class ShaderBinary
         bool staged = true;
         foreach (string leaf in VulkanToolchain.Libraries) staged &= VulkanToolchain.Load(leaf);
         string ce = "the staged shaderc did not load";
-        byte[]? real = staged ? VulkanToolchain.Compile(Source, "spirv override fixture", ShaderKind.ComputeShader, out ce) : null;
+        byte[]? real = staged ? VulkanToolchain.Compile(Source, "spirv override fixture", ShaderStage.Compute, out ce) : null;
         if (real != null)
             check.Expect(Validate(real, ShaderStage.Compute, none, out string rw), $"shaderc's own module is taken ({rw})");
         else

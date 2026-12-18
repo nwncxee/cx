@@ -99,6 +99,13 @@ public static class ServiceHost
         {
             CX.Alloy.Db.DbSceneSelfCheck.NoFixtureOutlived(log);   // the game has made no scene yet, so one still live is a suite's
             CX.Services.Chat.ChatSaveRegressions.NoFixtureOutlived(log);   // nor a chat line, so one in the chat is a suite's
+            // nor, off the client, a Vulkan device: one up here is a suite's, and a host that exits with it open leaves
+            // its objects to the driver's and the validation layer's exit handlers
+            if (!EngineLink.InClient() && CX.Alloy.AlloyDevice.VulkanMade != null)
+            {
+                CX.Alloy.AlloyDevice.Forget();
+                log.Info("host: the Vulkan device a self-check left open is closed");
+            }
         }
 
         // the frame walk must be immutable before the present hook can fire. Sealing here is the

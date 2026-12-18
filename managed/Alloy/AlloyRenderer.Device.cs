@@ -99,7 +99,7 @@ public sealed unsafe partial class AlloyRenderer
     internal static string FrameVram()
     {
         if (_log == null || !_vram.Probed || AlloyDevice.VulkanMade is not VkBackend vk) return "";
-        string line = FrameVram(vk, _log) + "; " + TexRegistry.BudgetLine();
+        string line = FrameVram(vk) + "; " + TexRegistry.BudgetLine();
         vk.DeviceLocalBytes(out long usage, out long budget, out _, out _);
         VramLadder.Period(usage >> 20, budget >> 20);
         BeginTexPeriod(vk);
@@ -107,11 +107,11 @@ public sealed unsafe partial class AlloyRenderer
     }
 
     /// <summary>The frame line's memory part as <paramref name="vk"/> reads now; an allocation first seen in system
-    /// RAM is warned about on <paramref name="log"/>.</summary>
-    internal static string FrameVram(VkBackend vk, ExtenderLog log)
+    /// RAM is warned about by Rust, on the process log.</summary>
+    internal static string FrameVram(VkBackend vk)
     {
         vk.DeviceLocalBytes(out long usage, out long budget, out _, out long held);
-        return FrameVram(held, usage, budget, vk.SystemRamBytes(log), vk.Largest(3)) + $"; host-visible {vk.HostHeldBytes() >> 20}MiB; device blocks {vk.DeviceBlockBytes() >> 20}MiB; owners {vk.Owners(VramOwnerRows)}";
+        return FrameVram(held, usage, budget, vk.SystemRamBytes(), vk.Largest(3)) + $"; host-visible {vk.HostHeldBytes() >> 20}MiB; device blocks {vk.DeviceBlockBytes() >> 20}MiB; owners {vk.Owners(VramOwnerRows)}";
     }
 
     /// <summary>The frame line's memory part from the device's figures, bytes, and <paramref name="systemRamBytes"/> of

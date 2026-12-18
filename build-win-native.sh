@@ -30,10 +30,16 @@ cl -nologo -c -O2 -MT -GS- -Ithird_party/monocypher third_party/monocypher/monoc
 cl -nologo -c -O2 -MT -GS- -Ithird_party/monocypher third_party/monocypher/monocypher-ed25519.c -Fobuild/monocypher-ed25519_win.obj
 lib -nologo -out:build/cxsig.lib build/monocypher_win.obj build/monocypher-ed25519_win.obj
 # Verified Rust worker core (rust/cx_ffi): static CRT (/MT) to match NativeAOT.
-rust_key=$(bash tools/rust-key.sh)
+# One value for the key and the build, so a changed flag is a changed key.
+rust_flags="-C target-feature=+crt-static"
+rust_key=$(RUSTFLAGS="$rust_flags" bash tools/rust-key.sh)
 if [ ! -f build/cx_rs.lib ] || [ "$(cat build/cx_rs.lib.key 2>/dev/null)" != "$rust_key" ]; then
   echo ">> building Rust core (cx_rs.lib, MSVC)..."
-  RUSTFLAGS="-C target-feature=+crt-static" cargo build --manifest-path rust/Cargo.toml --target-dir build/rust-target --release --offline --quiet -p cx_ffi
+  # No Nix here, so no vendor: fetch the crates.io crates rust/Cargo.lock pins, then build offline from them.
+  # shellcheck source=tools/cargo-src.sh
+  . tools/cargo-src.sh
+  cx_cargo_fetch
+  RUSTFLAGS="$rust_flags" cargo build --manifest-path rust/Cargo.toml --target-dir build/rust-target "${CX_CARGO_SRC[@]}" --release --offline --quiet -p cx_ffi "${CX_CARGO_SHIP[@]}"
   cp build/rust-target/release/cx_rs.lib build/cx_rs.lib
   echo "$rust_key" > build/cx_rs.lib.key
 fi

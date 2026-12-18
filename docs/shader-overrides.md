@@ -98,7 +98,7 @@ them. Ship GLSL for those; the log says which it is when a module turns up for o
 #### What the module has to match
 
 Compile the **translated** stage, not the dumped one. `VkGlsl` (`managed/Graphics/Vulkan/VkGlsl.cs`) rewrites
-GL GLSL into Vulkan GLSL before shaderc sees it, and `VulkanToolchain.CompileFresh` is the exact
+GL GLSL into Vulkan GLSL before shaderc sees it, and `compile_fresh` (`rust/cx_vk/src/toolchain/shaderc.rs`) is the exact
 invocation: target environment Vulkan 1.3, locations auto-mapped, and GL's binding spaces shifted apart into
 the one descriptor set — samplers from 0, uniform blocks from 48, storage blocks from 64, storage images from
 80. Set 1 is the bindless sampler array, and the per-draw handle table (`uTexH`) is one `uint` per material
