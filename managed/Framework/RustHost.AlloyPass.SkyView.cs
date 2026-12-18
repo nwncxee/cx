@@ -41,7 +41,7 @@ internal struct RustAlloySkyOut
 public static unsafe partial class RustHost
 {
     /// <summary><c>cx_alloy::PASS_SKY_VIEW</c>: its programs drop through <c>cxrs_alloy_programs_drop</c>.</summary>
-    internal const byte PassSkyView = 0x21;
+    internal const byte PassSkyView = 33;
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     internal static extern byte cxrs_alloy_sky_view_load(nint dev, byte* spirv, nuint len, RustAlloySkyLayout* layout, byte last);
