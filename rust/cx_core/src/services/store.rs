@@ -6,6 +6,8 @@
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 
+use crate::services::inventory::INVALID_OID;
+
 /// Fast-buy mode (`store.fastbuy`).
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
 pub const FAST_BUY_OFF: u8 = 0;
@@ -205,11 +207,15 @@ pub const BACKPACK_ROWS: u64 = 6;
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
 pub const BACKPACK_PAGES: u64 = 6;
 
-/// Default hard ceiling on one multi-buy batch and per-step server reply timeout.
+/// Default hard ceiling on one multi-buy batch, per-step server reply timeout, and minimum
+/// multiplayer request spacing (`TakePaceSec = 0.5f` in `InventoryWindow.Loot.cs`: no faster
+/// than a player clicking).
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
 pub const MULTI_BUY_MAX_QTY: i32 = 999;
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
 pub const MULTI_BUY_TIMEOUT_MS: i64 = 5_000;
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const MULTI_BUY_MP_PACE_MS: i64 = 500;
 
 /// Quantity stepper numeric state (`BuyPrompt`), `#[repr(C)]` for direct FFI.
 #[repr(C)]
@@ -243,10 +249,11 @@ pub struct MultiBuyQueue {
 
 /// Paced bulk-sell state machine for selling all or part of a player inventory stack.
 ///
-/// For a partial stack (`1 <= sell_qty < orig_stack`), sends `SplitItem(oid, orig_stack - sell_qty)`
-/// so `oid` itself shrinks in-place to `sell_qty` (guaranteed visible on the current inventory/bag
-/// page even when the split-off remainder lands on another backpack page), waits until `oid`'s
-/// stack size settles to `sell_qty`, and then sends `RequestSell(oid)`.
+/// For a full stack (`sell_qty == orig_stack`), sells `oid` directly (`sell_oid = oid`).
+/// For a partial stack (`1 <= sell_qty < orig_stack`), sends `SplitItem(oid, sell_qty)` so
+/// `oid` itself shrinks in-place at its original inventory slot to `orig_stack - sell_qty`,
+/// discovers the newly split-off stack `split_oid` of size `sell_qty`, and then sends
+/// `RequestSell(split_oid)` (paced by `min_pace_ms` on multiplayer servers).
 #[repr(C)]
 #[derive(Copy, Clone, Debug, Default, Eq, PartialEq)]
 pub struct BulkSellQueue {
@@ -261,6 +268,7 @@ pub struct BulkSellQueue {
     pub fail_feedback: u16,
     pub _pad2: u16,
     pub oid: u32,
+    pub sell_oid: u32,
     pub orig_stack: i32,
     pub sell_qty: i32,
     pub sent_at_ms: i64,
@@ -1041,6 +1049,9 @@ impl MultiBuyQueue {
 
     /// Advance the queue once per main-loop frame, returning whether to send the next buy
     /// request or report completion / early stop.
+    ///
+    /// When `min_pace_ms > 0` (multiplayer), consecutive sends after the first are paced at least
+    /// `min_pace_ms` apart (matching Take All's human-click cadence).
     #[inline]
     #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(act =>
         requires
@@ -1058,6 +1069,8 @@ impl MultiBuyQueue {
                 && item_in_store
                 && !item_ghost
                 && old(self).bought < old(self).total
+                && (old(self).bought == 0 || min_pace_ms <= 0
+                    || ((now_ms as int) - (old(self).sent_at_ms as int) >= (min_pace_ms as int)))
             ),
             (act == QUEUE_STEP_DONE || act == QUEUE_STEP_STOPPED) ==> (
                 final(self).state == QUEUE_STATE_IDLE && final(self).waiting_confirm == 0
@@ -1066,6 +1079,7 @@ impl MultiBuyQueue {
     pub fn step(
         &mut self,
         now_ms: i64,
+        min_pace_ms: i64,
         store_open: bool,
         item_in_store: bool,
         item_ghost: bool,
@@ -1117,6 +1131,12 @@ impl MultiBuyQueue {
         if item_ghost {
             return QUEUE_STEP_NONE;
         }
+        if self.bought > 0 && min_pace_ms > 0 {
+            let since_send: i128 = (now_ms as i128) - (self.sent_at_ms as i128);
+            if since_send < (min_pace_ms as i128) {
+                return QUEUE_STEP_NONE;
+            }
+        }
         self.waiting_confirm = 1;
         self.saw_tx_ok = 0;
         self.saw_tx_fail = 0;
@@ -1137,11 +1157,14 @@ impl BulkSellQueue {
             (orig_stack > 0 && 1 <= sell_qty && sell_qty <= orig_stack) ==> (
                 ok
                 && final(self).state == QUEUE_STATE_RUNNING
+                && final(self).oid == oid
                 && final(self).orig_stack == orig_stack
                 && final(self).sell_qty == sell_qty
                 && final(self).waiting_confirm == 0
                 && final(self).split_sent == 0
                 && (final(self).need_split != 0 <==> sell_qty < orig_stack)
+                && (sell_qty == orig_stack ==> final(self).sell_oid == oid)
+                && (sell_qty < orig_stack ==> final(self).sell_oid == INVALID_OID)
             ),
     ))]
     pub fn start(&mut self, oid: u32, orig_stack: i32, sell_qty: i32) -> bool {
@@ -1154,12 +1177,14 @@ impl BulkSellQueue {
             self.saw_tx_fail = 0;
             self.last_stop = STOP_NONE;
             self.fail_feedback = 0;
+            self.sell_oid = INVALID_OID;
             self.orig_stack = 0;
             self.sell_qty = 0;
             return false;
         }
+        let partial = sell_qty < orig_stack;
         self.state = QUEUE_STATE_RUNNING;
-        self.need_split = if sell_qty < orig_stack { 1 } else { 0 };
+        self.need_split = if partial { 1 } else { 0 };
         self.split_sent = 0;
         self.waiting_confirm = 0;
         self.saw_tx_ok = 0;
@@ -1167,6 +1192,7 @@ impl BulkSellQueue {
         self.last_stop = STOP_NONE;
         self.fail_feedback = 0;
         self.oid = oid;
+        self.sell_oid = if partial { INVALID_OID } else { oid };
         self.orig_stack = orig_stack;
         self.sell_qty = sell_qty;
         self.sent_at_ms = 0;
@@ -1190,23 +1216,31 @@ impl BulkSellQueue {
         self.saw_tx_ok = 0;
         self.saw_tx_fail = 0;
         self.fail_feedback = 0;
+        self.sell_oid = INVALID_OID;
         if was_active {
             self.last_stop = STOP_CANCELLED;
         }
         was_active
     }
 
-    /// Count to split off (`orig_stack - sell_qty`) so `oid` itself retains `sell_qty`.
+    /// Count to split off (`sell_qty` when partial, `0` when full) so `oid` keeps
+    /// `orig_stack - sell_qty` in-place at its original inventory slot and the newly
+    /// created stack of `sell_qty` is sold instead.
     #[inline]
     #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
         requires
             0 <= self.sell_qty <= self.orig_stack,
         ensures
-            r == self.orig_stack - self.sell_qty,
+            (self.need_split != 0) ==> r == self.sell_qty,
+            (self.need_split == 0) ==> r == 0,
             r >= 0,
     ))]
-    pub const fn split_off(&self) -> i32 {
-        self.orig_stack - self.sell_qty
+    pub const fn split_count(&self) -> i32 {
+        if self.need_split != 0 {
+            self.sell_qty
+        } else {
+            0
+        }
     }
 
     /// Observe an inbound classified store packet. Zero-alloc.
@@ -1256,9 +1290,12 @@ impl BulkSellQueue {
 
     /// Advance the bulk-sell queue once per frame.
     ///
-    /// Safety invariant verified here:
-    /// - Never emits `SELL_STEP_SEND_SELL` unless `store_open && item_present && !item_ghost && item_stack == self.sell_qty`.
-    /// - Never emits `SELL_STEP_SEND_SPLIT` unless `self.sell_qty < self.orig_stack` and `item_stack == self.orig_stack`.
+    /// Safety invariants verified here:
+    /// - Never emits `SELL_STEP_SEND_SPLIT` unless `sell_qty < orig_stack`, `orig_present`, `!orig_ghost`, and `orig_stack_now == orig_stack`.
+    /// - For a partial sell, never emits `SELL_STEP_SEND_SELL` for `oid` itself: always sells a distinct newly split-off
+    ///   `split_oid` (`split_oid != INVALID_OID && split_oid != oid && split_stack == sell_qty && !split_ghost`), leaving
+    ///   `oid` untouched at its original inventory slot, and respects `min_pace_ms` after splitting on multiplayer servers.
+    /// - For a full sell (`need_split == 0`), never emits `SELL_STEP_SEND_SELL` unless `orig_present && !orig_ghost && orig_stack_now == sell_qty`.
     #[inline]
     #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(act =>
         requires
@@ -1273,30 +1310,47 @@ impl BulkSellQueue {
                 final(self).state == QUEUE_STATE_RUNNING
                 && final(self).split_sent == 1
                 && store_open
-                && item_present
-                && !item_ghost
+                && orig_present
+                && !orig_ghost
                 && old(self).sell_qty < old(self).orig_stack
-                && item_stack == old(self).orig_stack
+                && orig_stack_now == old(self).orig_stack
             ),
-            (act == SELL_STEP_SEND_SELL) ==> (
+            (act == SELL_STEP_SEND_SELL && old(self).need_split != 0 && old(self).sell_qty < old(self).orig_stack) ==> (
                 final(self).state == QUEUE_STATE_RUNNING
                 && final(self).waiting_confirm == 1
                 && store_open
-                && item_present
-                && !item_ghost
-                && item_stack == old(self).sell_qty
+                && final(self).sell_oid == split_oid
+                && split_oid != INVALID_OID
+                && split_oid != old(self).oid
+                && split_stack == old(self).sell_qty
+                && !split_ghost
+                && (min_pace_ms <= 0 || ((now_ms as int) - (old(self).sent_at_ms as int) >= (min_pace_ms as int)))
+            ),
+            (act == SELL_STEP_SEND_SELL && old(self).need_split == 0) ==> (
+                final(self).state == QUEUE_STATE_RUNNING
+                && final(self).waiting_confirm == 1
+                && store_open
+                && final(self).sell_oid == old(self).oid
+                && orig_present
+                && !orig_ghost
+                && orig_stack_now == old(self).sell_qty
             ),
             (act == SELL_STEP_DONE || act == SELL_STEP_STOPPED) ==> (
                 final(self).state == QUEUE_STATE_IDLE && final(self).waiting_confirm == 0
             ),
     ))]
+    #[allow(clippy::too_many_arguments)]
     pub fn step(
         &mut self,
         now_ms: i64,
+        min_pace_ms: i64,
         store_open: bool,
-        item_present: bool,
-        item_stack: i32,
-        item_ghost: bool,
+        orig_present: bool,
+        orig_stack_now: i32,
+        orig_ghost: bool,
+        split_oid: u32,
+        split_stack: i32,
+        split_ghost: bool,
     ) -> u8 {
         if self.state == QUEUE_STATE_PENDING_DONE {
             self.state = QUEUE_STATE_IDLE;
@@ -1327,17 +1381,17 @@ impl BulkSellQueue {
             }
             return SELL_STEP_NONE;
         }
-        if !item_present {
-            self.state = QUEUE_STATE_IDLE;
-            self.last_stop = STOP_DECLINED;
-            return SELL_STEP_STOPPED;
-        }
         if self.need_split != 0 && self.sell_qty < self.orig_stack {
             if self.split_sent == 0 {
-                if item_ghost {
+                if !orig_present {
+                    self.state = QUEUE_STATE_IDLE;
+                    self.last_stop = STOP_DECLINED;
+                    return SELL_STEP_STOPPED;
+                }
+                if orig_ghost {
                     return SELL_STEP_NONE;
                 }
-                if item_stack != self.orig_stack {
+                if orig_stack_now != self.orig_stack {
                     self.state = QUEUE_STATE_IDLE;
                     self.last_stop = STOP_DECLINED;
                     return SELL_STEP_STOPPED;
@@ -1346,8 +1400,26 @@ impl BulkSellQueue {
                 self.sent_at_ms = now_ms;
                 return SELL_STEP_SEND_SPLIT;
             }
-            // Waiting for the server to shrink `oid` from `orig_stack` to `sell_qty`.
-            if item_stack == self.sell_qty && !item_ghost {
+            let remain = self.orig_stack - self.sell_qty;
+            if orig_present && orig_stack_now != self.orig_stack && orig_stack_now != remain {
+                // Unexpected stack mutation; abort rather than selling the wrong count.
+                self.state = QUEUE_STATE_IDLE;
+                self.last_stop = STOP_DECLINED;
+                return SELL_STEP_STOPPED;
+            }
+            // Waiting for the newly split-off stack `split_oid` (size `sell_qty`) to arrive.
+            if split_oid != INVALID_OID
+                && split_oid != self.oid
+                && split_stack == self.sell_qty
+                && !split_ghost
+            {
+                if min_pace_ms > 0 {
+                    let since_split: i128 = (now_ms as i128) - (self.sent_at_ms as i128);
+                    if since_split < (min_pace_ms as i128) {
+                        return SELL_STEP_NONE;
+                    }
+                }
+                self.sell_oid = split_oid;
                 self.need_split = 0;
                 self.waiting_confirm = 1;
                 self.saw_tx_ok = 0;
@@ -1355,12 +1427,6 @@ impl BulkSellQueue {
                 self.fail_feedback = 0;
                 self.sent_at_ms = now_ms;
                 return SELL_STEP_SEND_SELL;
-            }
-            if item_stack != self.orig_stack && item_stack != self.sell_qty {
-                // Unexpected stack mutation; abort rather than selling the wrong count.
-                self.state = QUEUE_STATE_IDLE;
-                self.last_stop = STOP_DECLINED;
-                return SELL_STEP_STOPPED;
             }
             let elapsed: i128 = (now_ms as i128) - (self.sent_at_ms as i128);
             if elapsed >= MULTI_BUY_TIMEOUT_MS as i128 {
@@ -1370,14 +1436,20 @@ impl BulkSellQueue {
             }
             return SELL_STEP_NONE;
         }
-        if item_ghost {
-            return SELL_STEP_NONE;
-        }
-        if item_stack != self.sell_qty {
+        if !orig_present {
             self.state = QUEUE_STATE_IDLE;
             self.last_stop = STOP_DECLINED;
             return SELL_STEP_STOPPED;
         }
+        if orig_ghost {
+            return SELL_STEP_NONE;
+        }
+        if orig_stack_now != self.sell_qty {
+            self.state = QUEUE_STATE_IDLE;
+            self.last_stop = STOP_DECLINED;
+            return SELL_STEP_STOPPED;
+        }
+        self.sell_oid = self.oid;
         self.waiting_confirm = 1;
         self.saw_tx_ok = 0;
         self.saw_tx_fail = 0;
@@ -1594,78 +1666,108 @@ mod tests {
 
     #[test]
     fn multibuy_and_bulksell_queues_pace_and_handle_stops() {
-        // Full 3-item multi-buy happy path
+        // Full 3-item multi-buy happy path (single-player: min_pace_ms = 0)
         let mut q = MultiBuyQueue::default();
         assert!(q.start(0x1234, 0x7f00_0000, 3));
         for i in 0..3 {
-            assert_eq!(q.step(1000 + i * 100, true, true, false), QUEUE_STEP_SEND);
-            assert_eq!(q.step(1010 + i * 100, true, true, true), QUEUE_STEP_NONE);
+            assert_eq!(q.step(1000 + i * 100, 0, true, true, false), QUEUE_STEP_SEND);
+            assert_eq!(q.step(1010 + i * 100, 0, true, true, true), QUEUE_STEP_NONE);
             q.on_inbound(INBOUND_STORE_TX_OK, FEEDBACK_TX_SUCCEEDED);
             q.on_inbound(INBOUND_STORE_CONFIRM, 0);
         }
         assert_eq!(q.bought, 3);
-        assert_eq!(q.step(2000, true, true, false), QUEUE_STEP_DONE);
+        assert_eq!(q.step(2000, 0, true, true, false), QUEUE_STEP_DONE);
         assert_eq!(q.state, QUEUE_STATE_IDLE);
 
-        // Finite item disappears after 1 purchase -> STOP_OUT_OF_STOCK even if Confirm raced GuiStore 'D'
-        assert!(q.start(0x5555, 0x7f00_0000, 5));
-        assert_eq!(q.step(1000, true, true, false), QUEUE_STEP_SEND);
+        // Multiplayer pacing: buy #1 immediate, buy #2 waits until MULTI_BUY_MP_PACE_MS (500ms) after buy #1
+        assert!(q.start(0x1235, 0x7f00_0000, 2));
+        assert_eq!(q.step(1000, MULTI_BUY_MP_PACE_MS, true, true, false), QUEUE_STEP_SEND);
         q.on_inbound(INBOUND_STORE_TX_OK, FEEDBACK_TX_SUCCEEDED);
         q.on_inbound(INBOUND_STORE_CONFIRM, 0);
         assert_eq!(q.bought, 1);
-        assert_eq!(q.step(1010, true, true, false), QUEUE_STEP_SEND);
+        assert_eq!(q.step(1200, MULTI_BUY_MP_PACE_MS, true, true, false), QUEUE_STEP_NONE);
+        assert_eq!(q.step(1499, MULTI_BUY_MP_PACE_MS, true, true, false), QUEUE_STEP_NONE);
+        assert_eq!(q.step(1500, MULTI_BUY_MP_PACE_MS, true, true, false), QUEUE_STEP_SEND);
+        q.on_inbound(INBOUND_STORE_TX_OK, FEEDBACK_TX_SUCCEEDED);
+        q.on_inbound(INBOUND_STORE_CONFIRM, 0);
+        assert_eq!(q.step(1600, MULTI_BUY_MP_PACE_MS, true, true, false), QUEUE_STEP_DONE);
+
+        // Finite item disappears after 1 purchase -> STOP_OUT_OF_STOCK even if Confirm raced GuiStore 'D'
+        assert!(q.start(0x5555, 0x7f00_0000, 5));
+        assert_eq!(q.step(1000, 0, true, true, false), QUEUE_STEP_SEND);
+        q.on_inbound(INBOUND_STORE_TX_OK, FEEDBACK_TX_SUCCEEDED);
+        q.on_inbound(INBOUND_STORE_CONFIRM, 0);
+        assert_eq!(q.bought, 1);
+        assert_eq!(q.step(1010, 0, true, true, false), QUEUE_STEP_SEND);
         q.on_inbound(INBOUND_STORE_CONFIRM, 0); // silent reject because item already removed
-        assert_eq!(q.step(1050, true, false, false), QUEUE_STEP_STOPPED);
+        assert_eq!(q.step(1050, 0, true, false, false), QUEUE_STEP_STOPPED);
         assert_eq!(q.last_stop, STOP_OUT_OF_STOCK);
 
         // Server declines with gold feedback -> STOP_DECLINED preserving feedback id
         assert!(q.start(0x6666, 0x7f00_0000, 5));
-        assert_eq!(q.step(1000, true, true, false), QUEUE_STEP_SEND);
+        assert_eq!(q.step(1000, 0, true, true, false), QUEUE_STEP_SEND);
         q.on_inbound(INBOUND_STORE_TX_FAIL, FEEDBACK_NOT_ENOUGH_GOLD);
         q.on_inbound(INBOUND_STORE_CONFIRM, 0);
-        assert_eq!(q.step(1050, true, true, false), QUEUE_STEP_STOPPED);
+        assert_eq!(q.step(1050, 0, true, true, false), QUEUE_STEP_STOPPED);
         assert_eq!(q.last_stop, STOP_DECLINED);
         assert_eq!(q.fail_feedback, FEEDBACK_NOT_ENOUGH_GOLD);
         assert_eq!(q.bought, 0);
 
         // Timeout
         assert!(q.start(0x7777, 0x7f00_0000, 2));
-        assert_eq!(q.step(1000, true, true, false), QUEUE_STEP_SEND);
-        assert_eq!(q.step(1000 + MULTI_BUY_TIMEOUT_MS, true, true, true), QUEUE_STEP_STOPPED);
+        assert_eq!(q.step(1000, 0, true, true, false), QUEUE_STEP_SEND);
+        assert_eq!(q.step(1000 + MULTI_BUY_TIMEOUT_MS, 0, true, true, true), QUEUE_STEP_STOPPED);
         assert_eq!(q.last_stop, STOP_TIMEOUT);
 
-        // Bulk-sell full stack (no split needed)
+        // Bulk-sell full stack (no split needed; sells original oid directly)
         let mut sq = BulkSellQueue::default();
         assert!(sq.start(0x2001, 20, 20));
         assert_eq!(sq.need_split, 0);
-        assert_eq!(sq.step(1000, true, true, 20, false), SELL_STEP_SEND_SELL);
+        assert_eq!(sq.split_count(), 0);
+        assert_eq!(sq.step(1000, 0, true, true, 20, false, INVALID_OID, 0, false), SELL_STEP_SEND_SELL);
+        assert_eq!(sq.sell_oid, 0x2001);
         sq.on_inbound(INBOUND_STORE_TX_OK, FEEDBACK_TX_SUCCEEDED);
         sq.on_inbound(INBOUND_STORE_CONFIRM, 0);
-        assert_eq!(sq.step(1050, true, false, 0, false), SELL_STEP_DONE);
+        assert_eq!(sq.step(1050, 0, true, false, 0, false, INVALID_OID, 0, false), SELL_STEP_DONE);
 
-        // Bulk-sell partial stack: split off (50 - 15 = 35), wait until oid has stack 15, then sell oid
+        // Bulk-sell partial stack (SP): split off sell_qty (15) so orig oid keeps 35 in-place,
+        // discover new split_oid (0x2099, stack 15), and sell split_oid instead of orig oid.
         assert!(sq.start(0x2002, 50, 15));
         assert_eq!(sq.need_split, 1);
-        assert_eq!(sq.split_off(), 35);
-        assert_eq!(sq.step(2000, true, true, 50, false), SELL_STEP_SEND_SPLIT);
-        assert_eq!(sq.step(2050, true, true, 50, false), SELL_STEP_NONE);
-        assert_eq!(sq.step(2100, true, true, 15, false), SELL_STEP_SEND_SELL);
+        assert_eq!(sq.split_count(), 15);
+        assert_eq!(sq.step(2000, 0, true, true, 50, false, INVALID_OID, 0, false), SELL_STEP_SEND_SPLIT);
+        // Before split_oid arrives, orig may still read 50 (other page) or 35 (same page) — neither stops
+        assert_eq!(sq.step(2050, 0, true, true, 35, false, INVALID_OID, 0, false), SELL_STEP_NONE);
+        // Once split_oid (0x2099) arrives with stack 15, sells 0x2099 (leaving 0x2002 in its original slot!)
+        assert_eq!(sq.step(2100, 0, true, true, 35, false, 0x2099, 15, false), SELL_STEP_SEND_SELL);
+        assert_eq!(sq.sell_oid, 0x2099);
         sq.on_inbound(INBOUND_STORE_TX_OK, FEEDBACK_TX_SUCCEEDED);
         sq.on_inbound(INBOUND_STORE_CONFIRM, 0);
-        assert_eq!(sq.step(2150, true, false, 0, false), SELL_STEP_DONE);
+        assert_eq!(sq.step(2150, 0, true, true, 35, false, INVALID_OID, 0, false), SELL_STEP_DONE);
+
+        // Bulk-sell partial stack on MP: paces RequestSell at least 500ms after SplitItem
+        assert!(sq.start(0x2005, 20, 5));
+        assert_eq!(sq.step(3000, MULTI_BUY_MP_PACE_MS, true, true, 20, false, INVALID_OID, 0, false), SELL_STEP_SEND_SPLIT);
+        assert_eq!(sq.step(3200, MULTI_BUY_MP_PACE_MS, true, true, 15, false, 0x20aa, 5, false), SELL_STEP_NONE);
+        assert_eq!(sq.step(3499, MULTI_BUY_MP_PACE_MS, true, true, 15, false, 0x20aa, 5, false), SELL_STEP_NONE);
+        assert_eq!(sq.step(3500, MULTI_BUY_MP_PACE_MS, true, true, 15, false, 0x20aa, 5, false), SELL_STEP_SEND_SELL);
+        assert_eq!(sq.sell_oid, 0x20aa);
+        sq.on_inbound(INBOUND_STORE_TX_OK, FEEDBACK_TX_SUCCEEDED);
+        sq.on_inbound(INBOUND_STORE_CONFIRM, 0);
+        assert_eq!(sq.step(3650, MULTI_BUY_MP_PACE_MS, true, true, 15, false, INVALID_OID, 0, false), SELL_STEP_DONE);
 
         // Unexpected stack mutation mid-split aborts cleanly without selling
         assert!(sq.start(0x2003, 50, 15));
-        assert_eq!(sq.step(3000, true, true, 50, false), SELL_STEP_SEND_SPLIT);
-        assert_eq!(sq.step(3050, true, true, 42, false), SELL_STEP_STOPPED);
+        assert_eq!(sq.step(4000, 0, true, true, 50, false, INVALID_OID, 0, false), SELL_STEP_SEND_SPLIT);
+        assert_eq!(sq.step(4050, 0, true, true, 42, false, INVALID_OID, 0, false), SELL_STEP_STOPPED);
         assert_eq!(sq.last_stop, STOP_DECLINED);
 
         // Merchant ran out of gold on sell -> preserves feedback 0xf9
         assert!(sq.start(0x2004, 10, 10));
-        assert_eq!(sq.step(4000, true, true, 10, false), SELL_STEP_SEND_SELL);
+        assert_eq!(sq.step(5000, 0, true, true, 10, false, INVALID_OID, 0, false), SELL_STEP_SEND_SELL);
         sq.on_inbound(INBOUND_STORE_TX_FAIL, FEEDBACK_MERCHANT_NOT_ENOUGH_GOLD);
         sq.on_inbound(INBOUND_STORE_CONFIRM, 0);
-        assert_eq!(sq.step(4050, true, true, 10, false), SELL_STEP_STOPPED);
+        assert_eq!(sq.step(5050, 0, true, true, 10, false, INVALID_OID, 0, false), SELL_STEP_STOPPED);
         assert_eq!(sq.last_stop, STOP_DECLINED);
         assert_eq!(sq.fail_feedback, FEEDBACK_MERCHANT_NOT_ENOUGH_GOLD);
     }

@@ -468,18 +468,29 @@ unsafe extern "C" fn on_multi_invbox_add_item(
     y: i32,
     ghost: i32,
 ) {
-    if oid != INVALID_OID
-        && box_ptr != 0
-        && unsafe { CGuiObject::new(box_ptr).get_gui_obj_type() } == BARTER_BOX_TAG
-    {
-        track_barter_add(oid);
+    let mut notify_store = false;
+    if oid != INVALID_OID && box_ptr != 0 {
+        if unsafe { CGuiObject::new(box_ptr).get_gui_obj_type() } == BARTER_BOX_TAG {
+            track_barter_add(oid);
+        } else {
+            let panel = my_panel();
+            if panel != 0 {
+                let p = CPanelInventory::new(panel);
+                notify_store =
+                    box_ptr == p.backpack_grid().ptr || box_ptr == p.container_grid().ptr;
+            }
+        }
     }
     if let Some(next) = unsafe { read_slot::<MultiInvboxAddItemFn>(&SLOT_MULTI_ADD) } {
         unsafe { next(box_ptr, oid, x, y, ghost) };
     }
+    if notify_store {
+        super::store::observe_inv_item_added(oid);
+    }
 }
 
 unsafe extern "C" fn on_add_item(box_ptr: isize, oid: u32, x: i32, y: i32, ghost: i32) {
+    let mut notify_store = false;
     if oid != INVALID_OID {
         let stack = stack_of(oid);
         crate::runtime::log::global_info(&format!(
@@ -487,6 +498,7 @@ unsafe extern "C" fn on_add_item(box_ptr: isize, oid: u32, x: i32, y: i32, ghost
         ));
         let panel = my_panel();
         let bag = panel != 0 && box_ptr == CPanelInventory::new(panel).backpack_grid().ptr;
+        let cont = panel != 0 && box_ptr == CPanelInventory::new(panel).container_grid().ptr;
         if !bag
             && box_ptr != 0
             && unsafe { CGuiObject::new(box_ptr).get_gui_obj_type() } == BARTER_BOX_TAG
@@ -497,6 +509,7 @@ unsafe extern "C" fn on_add_item(box_ptr: isize, oid: u32, x: i32, y: i32, ghost
             }
             return;
         }
+        notify_store = bag || cont;
         let mut notify_full = false;
         {
             let mut st = state().lock();
@@ -533,6 +546,9 @@ unsafe extern "C" fn on_add_item(box_ptr: isize, oid: u32, x: i32, y: i32, ghost
     }
     if let Some(next) = unsafe { read_slot::<InvboxAddItemFn>(&SLOT_ADD) } {
         unsafe { next(box_ptr, oid, x, y, ghost) };
+    }
+    if notify_store {
+        super::store::observe_inv_item_added(oid);
     }
 }
 
@@ -1636,6 +1652,126 @@ pub fn send_select_panel(page: i32) {
     }
 }
 
+/// Snapshot every currently known player backpack and open-container item OID into sorted `out`
+/// so partial bulk-sell can identify the newly created stack returned by `SplitItem`.
+pub fn snapshot_known_item_oids(out: &mut Vec<u32>) {
+    out.clear();
+    {
+        let st = state().lock();
+        out.reserve(st.seen.len().saturating_add(st.loot.len()));
+        for &oid in st.seen.keys() {
+            if oid != INVALID_OID {
+                out.push(oid);
+            }
+        }
+        for &oid in st.loot.iter() {
+            if oid != INVALID_OID {
+                out.push(oid);
+            }
+        }
+    }
+    let panel = my_panel();
+    if panel != 0 {
+        let p = CPanelInventory::new(panel);
+        if unsafe { p.container_mode() } != 0 {
+            let g = p.container_grid();
+            let cols = unsafe { g.cols() };
+            let rows = unsafe { g.rows() };
+            let ids_raw = unsafe { g.item_ids() };
+            if cols == LOOT_COLS && rows == LOOT_ROWS && ids_raw != 0 {
+                let ids = core::ptr::with_exposed_provenance::<u32>(ids_raw as usize);
+                let cells = (LOOT_COLS * LOOT_ROWS) as usize;
+                for i in 0..cells {
+                    let oid = unsafe { core::ptr::read_unaligned(ids.add(i)) };
+                    if oid != INVALID_OID {
+                        out.push(oid);
+                    }
+                }
+            }
+        }
+    }
+    out.sort_unstable();
+    out.dedup();
+}
+
+/// Scan known backpack or open-container OIDs for a newly split-off stack matching the original
+/// item's identity and target `want_stack` that was not present in sorted `pre_split_oids`.
+/// Prefers the highest OID if multiple unstreamed stacks ever match on a freshly probed page.
+#[allow(clippy::too_many_arguments)]
+pub fn find_split_child(
+    orig_oid: u32,
+    orig_base_item: i32,
+    orig_possessor: u32,
+    orig_in_container: bool,
+    orig_stolen: bool,
+    orig_identified: bool,
+    want_stack: i32,
+    pre_split_oids: &[u32],
+) -> u32 {
+    let app = app_ptr();
+    if app == 0 || want_stack <= 0 {
+        return INVALID_OID;
+    }
+    let mut best = INVALID_OID;
+    let mut consider = |oid: u32| {
+        if oid == INVALID_OID || oid == orig_oid || pre_split_oids.binary_search(&oid).is_ok() {
+            return;
+        }
+        let it = item_ptr(app, oid);
+        if it == 0 {
+            return;
+        }
+        let item = CNWCItem::new(it);
+        if unsafe { item.ghost() } != 0
+            || unsafe { item.stack_size() } != want_stack
+            || unsafe { item.base_item() } != orig_base_item
+            || unsafe { item.possessor() } != orig_possessor
+            || (unsafe { item.in_container() } != 0) != orig_in_container
+            || (unsafe { item.stolen() } != 0) != orig_stolen
+            || (unsafe { item.identified() } != 0) != orig_identified
+        {
+            return;
+        }
+        if best == INVALID_OID || oid > best {
+            best = oid;
+        }
+    };
+    {
+        // Non-reentrancy invariant: `item_ptr` (`GetGameObject` + `AsNWCItem`) is an unhooked,
+        // non-reentrant engine lookup that never re-enters `inventory` hooks or acquires `STATE`.
+        let st = state().lock();
+        if orig_in_container {
+            for &oid in st.loot.iter() {
+                consider(oid);
+            }
+        } else {
+            for &oid in st.seen.keys() {
+                consider(oid);
+            }
+        }
+    }
+    if orig_in_container {
+        let panel = my_panel();
+        if panel != 0 {
+            let p = CPanelInventory::new(panel);
+            if unsafe { p.container_mode() } != 0 {
+                let g = p.container_grid();
+                let cols = unsafe { g.cols() };
+                let rows = unsafe { g.rows() };
+                let ids_raw = unsafe { g.item_ids() };
+                if cols == LOOT_COLS && rows == LOOT_ROWS && ids_raw != 0 {
+                    let ids = core::ptr::with_exposed_provenance::<u32>(ids_raw as usize);
+                    let cells = (LOOT_COLS * LOOT_ROWS) as usize;
+                    for i in 0..cells {
+                        consider(unsafe { core::ptr::read_unaligned(ids.add(i)) });
+                    }
+                }
+            }
+        }
+    }
+    best
+}
+
 /// Ensure the server streams backpack `page` for an in-flight trade split (`BulkSellQueue`),
 /// keeping CX Inventory's `Model.Selected` synchronized via `server_panel_seq`.
 pub fn select_bag_page_for_trade(page: i32) {
@@ -1790,6 +1926,16 @@ pub fn pick_world(sx: i32, sy: i32) -> WorldHitData {
 
     let info = CHitInfo::new(hit_ptr);
     unsafe { info.hit_info_reset(0, HIT_MASK, 0) };
+    // Populate the engine's hitcheck ignore list (non-usable placeables/decor registered via
+    // CNWCObject::SetUseable(0) and area ignore entries) just like normal world mouse picks so
+    // clicks pass through decorative floor placeables to the walkable ground underneath.
+    let app = app_ptr();
+    if app != 0 {
+        let intern = unsafe { CClientExoApp::new(app).internal() };
+        if !intern.is_null() {
+            unsafe { intern.set_hitcheck_ignore_list(info.ignore_list_ptr() as usize as isize) };
+        }
+    }
     if let Some(cam_hit) = fns::game_camera_hit_check() {
         unsafe { cam_hit(gx, gy, 0, hit_ptr) };
     }
@@ -2077,7 +2223,12 @@ pub fn send_drop_on(verb: u8, oid: u32, w: &WorldHitData) {
     }
 }
 
-pub fn gold_target(w: &WorldHitData, out_target: &mut u32) -> bool {
+fn gold_target_with_player(
+    w: &WorldHitData,
+    pid: u32,
+    is_container: bool,
+    out_target: &mut u32,
+) -> bool {
     *out_target = INVALID_OID;
     if w.kind == WORLD_GROUND {
         return true;
@@ -2085,7 +2236,25 @@ pub fn gold_target(w: &WorldHitData, out_target: &mut u32) -> bool {
     if w.kind != WORLD_OBJECT {
         return false;
     }
-    let is_container = if w.obj_type == cx_core::services::inventory::HIT_ITEM {
+    if w.obj_type == cx_core::services::inventory::HIT_CREATURE
+        && pid != INVALID_OID
+        && w.oid == pid
+    {
+        // Dropping gold onto the player's own model drops it on the ground at their feet instead
+        // of starting a self-barter (which CNWSCreature::StartBarter silently refuses).
+        return true;
+    }
+    if !gold_target_allowed(w.kind, w.obj_type, is_container) {
+        return false;
+    }
+    *out_target = w.oid;
+    true
+}
+
+pub fn gold_target(w: &WorldHitData, out_target: &mut u32) -> bool {
+    let is_container = if w.kind == WORLD_OBJECT
+        && w.obj_type == cx_core::services::inventory::HIT_ITEM
+    {
         let app = app_ptr();
         let bases = base_items_ptr();
         let it = item_ptr(app, w.oid);
@@ -2101,11 +2270,7 @@ pub fn gold_target(w: &WorldHitData, out_target: &mut u32) -> bool {
     } else {
         false
     };
-    if !gold_target_allowed(w.kind, w.obj_type, is_container) {
-        return false;
-    }
-    *out_target = w.oid;
-    true
+    gold_target_with_player(w, player_id(), is_container, out_target)
 }
 
 pub fn send_gold(target: u32, amount: i32, w: &WorldHitData) {
@@ -2222,6 +2387,22 @@ mod tests {
         let none = WorldHitData::default();
         assert_eq!(drop_verb(0x10, false, &none), VERB_NONE);
         assert!(!gold_target(&none, &mut target));
+
+        // Dropping gold on own creature falls back to ground drop (INVALID_OID) instead of self-barter;
+        // dropping on another creature targets that creature for barter.
+        let hit_self = WorldHitData {
+            kind: WORLD_OBJECT,
+            _pad: [0; 3],
+            oid: 0x100,
+            obj_type: cx_core::services::inventory::HIT_CREATURE,
+            px: 4.0,
+            py: 5.0,
+            pz: 0.5,
+        };
+        assert!(gold_target_with_player(&hit_self, 0x100, false, &mut target));
+        assert_eq!(target, INVALID_OID);
+        assert!(gold_target_with_player(&hit_self, 0x200, false, &mut target));
+        assert_eq!(target, 0x100);
     }
 
     #[test]

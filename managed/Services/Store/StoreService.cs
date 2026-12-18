@@ -238,12 +238,19 @@ public sealed unsafe class StoreService : IExtenderService
     {
         SyncModal();
         if (qty <= 0) return;
+        int hintPage = -1;
+        if (qty < S.Prompt.StackSize && !InventoryService.CheckSplitSpace(oid, out hintPage))
+        {
+            UiSound.Play(InventoryWindow.CannotEquip);
+            Notice.Show(S.Log, "Need a free inventory slot to sell part of a stack.");
+            return;
+        }
         S.BatchItemName = CleanItemName(oid);
         S.ProgressDone = -1;
         S.ProgressTotal = -1;
         S.ProgressIsSell = true;
-        if (RustHost.StoreStartBulkSell(oid, qty))
-            S.Log?.Info($"[store] bulk-sell started oid=0x{oid:x} qty={qty}");
+        if (RustHost.StoreStartBulkSell(oid, qty, hintPage))
+            S.Log?.Info($"[store] bulk-sell started oid=0x{oid:x} qty={qty} hint_page={hintPage}");
     }
 
     private static string DescribeStopReason(byte stopReason, ushort failFeedback, bool isSell)

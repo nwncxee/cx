@@ -89,6 +89,7 @@ global using unsafe SdlGetScancodeFromKeyFn = delegate* unmanaged<int, int>;
 global using unsafe WalkPlayerToPointFn = delegate* unmanaged<nint, float, float, float, int, uint, int, int>;
 global using unsafe FeedbackHitCheckHostileFn = delegate* unmanaged<nint, nint*, nint, int*, int, int>;
 global using unsafe FeedbackHitCheckNonHostileFn = delegate* unmanaged<nint, nint*, nint, int*, int, int>;
+global using unsafe SetHitcheckIgnoreListFn = delegate* unmanaged<nint, nint, void>;
 global using unsafe SdlGetModStateFn = delegate* unmanaged<int>;
 global using unsafe SdlGetKeyboardFocusFn = delegate* unmanaged<nint>;
 global using unsafe SdlGetMouseStateFn = delegate* unmanaged<int*, int*, uint>;
@@ -771,6 +772,17 @@ public readonly unsafe partial struct CActionTarget(IntPtr ptr)
     public ref int AllowedCount => ref *(int*)(Ptr + EngineLayout.ActionTargetAllowedCount);
 }
 
+/// <summary>Typed view of an engine <c>CAppManager*</c>.</summary>
+public readonly unsafe partial struct CAppManager(IntPtr ptr)
+{
+    /// <summary>The engine object.</summary>
+    public readonly IntPtr Ptr = ptr;
+    /// <summary>No object.</summary>
+    public bool IsNull => Ptr == IntPtr.Zero;
+    /// <inheritdoc cref="EngineLayout.AppManagerMultiplayerEnabled"/>
+    public ref int MultiplayerEnabled => ref *(int*)(Ptr + EngineLayout.AppManagerMultiplayerEnabled);
+}
+
 /// <summary>Typed view of an engine <c>CArmorIcon*</c>.</summary>
 public readonly unsafe partial struct CArmorIcon(IntPtr ptr)
 {
@@ -1316,6 +1328,8 @@ public readonly unsafe partial struct CClientExoAppInternal(IntPtr ptr)
     public ref CQuickChat QuickChat => ref *(CQuickChat*)(Ptr + EngineLayout.InternalQuickChat);
     /// <inheritdoc cref="EngineLayout.InternalReachedMainMenu"/>
     public ref int ReachedMainMenu => ref *(int*)(Ptr + EngineLayout.InternalReachedMainMenu);
+    /// <inheritdoc cref="SymbolMap.SetHitcheckIgnoreList"/>
+    public void SetHitcheckIgnoreList(IntPtr ignoreList) => EngineFn.SetHitcheckIgnoreList(Ptr, ignoreList);
     /// <inheritdoc cref="SymbolMap.UpdateDriveMode"/>
     public void UpdateDriveMode() => EngineFn.UpdateDriveMode(Ptr);
     /// <inheritdoc cref="SymbolMap.UpdateMouseCursorAppearance"/>
@@ -5662,6 +5676,10 @@ public static unsafe class EngineFn
     private static bool _FeedbackHitCheckNonHostileDone;
     /// <inheritdoc cref="SymbolMap.FeedbackHitCheckNonHostile"/>
     public static FeedbackHitCheckNonHostileFn FeedbackHitCheckNonHostile => (FeedbackHitCheckNonHostileFn)(_FeedbackHitCheckNonHostileDone ? _FeedbackHitCheckNonHostile : Resolve(ref _FeedbackHitCheckNonHostile, ref _FeedbackHitCheckNonHostileDone, SymbolMap.FeedbackHitCheckNonHostile));
+    private static IntPtr _SetHitcheckIgnoreList;
+    private static bool _SetHitcheckIgnoreListDone;
+    /// <inheritdoc cref="SymbolMap.SetHitcheckIgnoreList"/>
+    public static SetHitcheckIgnoreListFn SetHitcheckIgnoreList => (SetHitcheckIgnoreListFn)(_SetHitcheckIgnoreListDone ? _SetHitcheckIgnoreList : Resolve(ref _SetHitcheckIgnoreList, ref _SetHitcheckIgnoreListDone, SymbolMap.SetHitcheckIgnoreList));
     private static IntPtr _SdlGetModState;
     private static bool _SdlGetModStateDone;
     /// <inheritdoc cref="SymbolMap.SdlGetModState"/>
@@ -8502,6 +8520,12 @@ public static unsafe class EngineHooks
     /// <summary>Chains onto <see cref="SymbolMap.FeedbackHitCheckNonHostile"/>; returns the slot holding the next layer, or null.</summary>
     public static FeedbackHitCheckNonHostileFn* ChainFeedbackHitCheckNonHostile(this HookService h, FeedbackHitCheckNonHostileFn handler, int priority) =>
         (FeedbackHitCheckNonHostileFn*)h.Chain(SymbolMap.FeedbackHitCheckNonHostile, (IntPtr)handler, priority);
+    /// <summary>Hooks <see cref="SymbolMap.SetHitcheckIgnoreList"/>; returns the original, or null.</summary>
+    public static SetHitcheckIgnoreListFn InstallSetHitcheckIgnoreList(this HookService h, SetHitcheckIgnoreListFn handler) =>
+        (SetHitcheckIgnoreListFn)h.Install(SymbolMap.SetHitcheckIgnoreList, (IntPtr)handler);
+    /// <summary>Chains onto <see cref="SymbolMap.SetHitcheckIgnoreList"/>; returns the slot holding the next layer, or null.</summary>
+    public static SetHitcheckIgnoreListFn* ChainSetHitcheckIgnoreList(this HookService h, SetHitcheckIgnoreListFn handler, int priority) =>
+        (SetHitcheckIgnoreListFn*)h.Chain(SymbolMap.SetHitcheckIgnoreList, (IntPtr)handler, priority);
     /// <summary>Hooks <see cref="SymbolMap.SdlGetModState"/>; returns the original, or null.</summary>
     public static SdlGetModStateFn InstallSdlGetModState(this HookService h, SdlGetModStateFn handler) =>
         (SdlGetModStateFn)h.Install(SymbolMap.SdlGetModState, (IntPtr)handler);

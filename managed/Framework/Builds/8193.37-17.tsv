@@ -115,6 +115,7 @@ offset	CExoBase	userDir	0x38	0x38	# ExoBaseUserDir
 offset	CExoConfig	initializing	0x0	0x0	# ExoConfigInitializing
 offset	CExoConfig	workingTable	0x28	0x28	# ExoConfigWorkingTable
 offset	CExoMoviePlayerInternal	texture	0x78	0x78	# MovieTexture
+offset	CAppManager	multiplayerEnabled	0x28	0x28	# AppManagerMultiplayerEnabled
 offset	CClientExoApp	internal	0x8	0x8	# ExoAppInternal
 offset	CClientExoAppInternal	inGameGui	0x90	0x90	# InternalInGameGui
 offset	CClientExoAppInternal	mainMenuPanel	0x98	0x98	# InternalMainMenuPanel
@@ -861,6 +862,7 @@ rva	_ZdlPv	0xc10370	# OperatorDelete
 rva	_ZN21CClientExoAppInternal17WalkPlayerToPointEfffiji	0x6f3650	# WalkPlayerToPoint
 rva	_ZN21CClientExoAppInternal23FeedbackHitCheckHostileEPP10CNWCObjectP6VectorPii	0x6eae20	# FeedbackHitCheckHostile
 rva	_ZN21CClientExoAppInternal26FeedbackHitCheckNonHostileEPP10CNWCObjectP6VectorPii	0x6ebcf0	# FeedbackHitCheckNonHostile
+rva	_ZN21CClientExoAppInternal21SetHitcheckIgnoreListEP4ListIP10CAurObjectE	0x6e1700	# SetHitcheckIgnoreList
 rva	_ZN12CNWCCreature12UpdateLookAtEv	0x80fa60	# UpdateLookAt
 rva	_ZN12CNWCCreature12PlayFootstepEv	0x8057c0	# PlayFootstep
 rva	_ZN8CNWCArea18GetSurfaceMaterialE6Vector	0x7db100	# AreaGetSurfaceMaterial

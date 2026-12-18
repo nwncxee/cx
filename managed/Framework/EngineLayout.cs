@@ -487,6 +487,11 @@ public static unsafe partial class EngineLayout
     /// <c>CExoMoviePlayer::GetTexture</c> is this load behind one indirection on both builds.</summary>
     public static readonly int MovieTexture = Field<uint>("CExoMoviePlayerInternal", "texture");
 
+    /// <summary>CAppManager -&gt; <c>m_bMultiplayerEnabled</c> (int 0/1): 0 in single-player, 1 in multiplayer
+    /// (including hosted LAN). Verified identical at +0x28 on Linux (<c>CClientExoApp::GetIsMultiPlayer</c> @0x736200)
+    /// and Windows (<c>CServerExoApp::GetIsMultiPlayer</c> rva 0x55b630).</summary>
+    public static readonly int AppManagerMultiplayerEnabled = Field<int>("CAppManager", "multiplayerEnabled", Expect.Byte01);
+
     /// <summary>CClientExoApp -&gt; CClientExoAppInternal*. <c>CClientExoApp::GetInGameGui</c> (Linux
     /// @0x737c70, Windows rva 0x6abbc0) is the same one line on both builds.</summary>
     public static readonly int ExoAppInternal = Field<CX.Engine.CClientExoAppInternal>("CClientExoApp", "internal");

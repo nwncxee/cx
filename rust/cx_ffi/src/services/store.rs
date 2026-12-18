@@ -113,8 +113,8 @@ pub unsafe extern "C" fn cxrs_store_multi_buy_progress(out_status: *mut MultiBuy
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn cxrs_store_start_bulk_sell(oid: u32, qty: i32) -> u8 {
-    u8::from(host_store::start_bulk_sell(oid, qty))
+pub extern "C" fn cxrs_store_start_bulk_sell(oid: u32, qty: i32, hint_page: i32) -> u8 {
+    u8::from(host_store::start_bulk_sell(oid, qty, hint_page))
 }
 
 #[unsafe(no_mangle)]

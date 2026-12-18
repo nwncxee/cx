@@ -6,19 +6,20 @@
 //! `CCMessage / Feedback` (`0x67`) and `Store / ConfirmTransaction` (`0x07 / 0x03`).
 
 use alloc::format;
+use alloc::vec::Vec;
 use core::ffi::c_void;
 use core::sync::atomic::{AtomicPtr, Ordering};
 
 use cx_core::services::inventory::{BAG_PAGES, BAG_ROWS, EQUIPPED_ITEMS_COUNT, INVALID_OID, LOOT_ROWS, TYPE_ITEM};
 use cx_core::services::store::{
-    BulkSellQueue, FAST_BUY_OFF, MultiBuyQueue, QUEUE_STATE_IDLE, QUEUE_STEP_SEND,
-    QUICK_SELL_SHIFT_RIGHT, RADIAL_FLAG_EQUIPPED, RADIAL_FLAG_POSSESSED, RADIAL_FLAG_QUICKBAR,
-    RADIAL_FLAG_STORE, SDL_KMOD_ALT, SDL_KMOD_CTRL, SDL_KMOD_SHIFT, SELL_STATUS_OK,
-    SELL_STEP_SEND_SELL, SELL_STEP_SEND_SPLIT, SELL_STEP_STOPPED, STOP_STORE_CLOSED,
-    STORE_ACT_BUY_MULTI, STORE_ACT_BUY_ONE, STORE_ACT_REFUSE_EQUIPPED, STORE_ACT_SELL,
-    STORE_ACT_SELL_MULTI, TAG_CONTAINER, TAG_INV_REPO, calc_buy_cap, calc_buy_price, calc_sell_cap,
-    calc_sell_price, calc_sell_status, classify_inbound_store_packet, classify_inv_trade_click,
-    classify_store_click,
+    BulkSellQueue, FAST_BUY_OFF, MULTI_BUY_MP_PACE_MS, MultiBuyQueue, QUEUE_STATE_IDLE,
+    QUEUE_STATE_RUNNING, QUEUE_STEP_SEND, QUICK_SELL_SHIFT_RIGHT, RADIAL_FLAG_EQUIPPED,
+    RADIAL_FLAG_POSSESSED, RADIAL_FLAG_QUICKBAR, RADIAL_FLAG_STORE, SDL_KMOD_ALT, SDL_KMOD_CTRL,
+    SDL_KMOD_SHIFT, SELL_STATUS_OK, SELL_STEP_DONE, SELL_STEP_NONE, SELL_STEP_SEND_SELL,
+    SELL_STEP_SEND_SPLIT, SELL_STEP_STOPPED, STOP_STORE_CLOSED, STORE_ACT_BUY_MULTI,
+    STORE_ACT_BUY_ONE, STORE_ACT_REFUSE_EQUIPPED, STORE_ACT_SELL, STORE_ACT_SELL_MULTI,
+    TAG_CONTAINER, TAG_INV_REPO, calc_buy_cap, calc_buy_price, calc_sell_cap, calc_sell_price,
+    calc_sell_status, classify_inbound_store_packet, classify_inv_trade_click, classify_store_click,
 };
 
 use crate::engine::abi::ResRef;
@@ -27,8 +28,8 @@ use crate::engine::engine_gen::fns::{
     ItemActivateRadialMenuFn, MultiInvboxLMouseUpFn, StoreBoxSingleClickFn,
 };
 use crate::engine::engine_gen::views::{
-    CClientExoApp, CGuiDragSource, CGuiInvbox, CGuiObject, CGuiPanel, CNWBaseItem, CNWCCreature,
-    CNWCItem, CNWCStore, CNWRules, CPanelInventory,
+    CAppManager, CClientExoApp, CGuiDragSource, CGuiInvbox, CGuiObject, CGuiPanel, CNWBaseItem,
+    CNWCCreature, CNWCItem, CNWCStore, CNWRules, CPanelInventory,
 };
 use crate::engine::engine_gen::{SymId, fns};
 use crate::platform::sync::{LazyGlobal, SpinMutex};
@@ -141,6 +142,17 @@ struct StoreState {
     radial_passthrough_depth: u32,
     queue: MultiBuyQueue,
     sell_queue: BulkSellQueue,
+    sell_pre_split_oids: Vec<u32>,
+    sell_candidate_oid: u32,
+    sell_orig_base_item: i32,
+    sell_orig_possessor: u32,
+    sell_orig_in_container: bool,
+    sell_orig_stolen: bool,
+    sell_orig_identified: bool,
+    sell_orig_page: i32,
+    sell_probe_page: i32,
+    sell_probe_count: i32,
+    sell_probe_at_ms: i64,
 }
 
 impl StoreState {
@@ -152,7 +164,32 @@ impl StoreState {
             radial_passthrough_depth: 0,
             queue: MultiBuyQueue::default(),
             sell_queue: BulkSellQueue::default(),
+            sell_pre_split_oids: Vec::new(),
+            sell_candidate_oid: INVALID_OID,
+            sell_orig_base_item: -1,
+            sell_orig_possessor: INVALID_OID,
+            sell_orig_in_container: false,
+            sell_orig_stolen: false,
+            sell_orig_identified: false,
+            sell_orig_page: 0,
+            sell_probe_page: 0,
+            sell_probe_count: 0,
+            sell_probe_at_ms: 0,
         }
+    }
+
+    fn clear_sell_tracking(&mut self) {
+        self.sell_pre_split_oids.clear();
+        self.sell_candidate_oid = INVALID_OID;
+        self.sell_orig_base_item = -1;
+        self.sell_orig_possessor = INVALID_OID;
+        self.sell_orig_in_container = false;
+        self.sell_orig_stolen = false;
+        self.sell_orig_identified = false;
+        self.sell_orig_page = 0;
+        self.sell_probe_page = 0;
+        self.sell_probe_count = 0;
+        self.sell_probe_at_ms = 0;
     }
 }
 
@@ -205,6 +242,7 @@ const REQUIRED_SYMS: &[SymId] = &[
 ];
 
 const REQUIRED_CLASSES: &[&str] = &[
+    "CAppManager",
     "CClientExoApp",
     "CClientExoAppInternal",
     "CGuiPanel",
@@ -312,6 +350,29 @@ pub fn set_modes(fast_buy_mode: u8, quick_sell_mode: u8) {
 #[inline]
 fn app_ptr() -> isize {
     unsafe { live_exo_app(&APP_MANAGER_SYM) }
+}
+
+/// True while connected to a multiplayer server (`CAppManager::m_bMultiplayerEnabled != 0`),
+/// matching `CClientExoApp::GetIsMultiPlayer`.
+#[inline]
+fn is_multiplayer() -> bool {
+    let sym = APP_MANAGER_SYM.load(Ordering::Acquire);
+    if sym.is_null() {
+        return false;
+    }
+    let mgr = unsafe { core::ptr::read_unaligned(sym.cast::<isize>()) };
+    mgr != 0 && unsafe { CAppManager::new(mgr).multiplayer_enabled() } != 0
+}
+
+/// Minimum spacing between consecutive bulk-trade server requests: `MULTI_BUY_MP_PACE_MS` (500 ms,
+/// matching Take All's human-click cadence) on multiplayer servers, `0` in single-player.
+#[inline]
+fn trade_pace_ms() -> i64 {
+    if is_multiplayer() {
+        MULTI_BUY_MP_PACE_MS
+    } else {
+        0
+    }
 }
 
 #[inline]
@@ -515,32 +576,13 @@ fn send_sell_now(oid: u32) -> bool {
 }
 
 #[inline]
-fn ensure_item_page_streamed(oid: u32) {
-    let it = item_ptr(oid);
-    if it == 0 {
-        return;
-    }
-    let item = CNWCItem::new(it);
-    let in_container = unsafe { item.in_container() } != 0;
-    let ry = unsafe { item.repo_y() } as i32;
-    if in_container {
-        let page = ry / LOOT_ROWS;
-        crate::services::hud::inventory::select_container_page_for_trade(page);
-    } else if unsafe { item.possessor() } == player_id() {
-        let page = (ry / BAG_ROWS).clamp(0, BAG_PAGES - 1);
-        crate::services::hud::inventory::select_bag_page_for_trade(page);
-    }
-}
-
-#[inline]
-fn send_split_now(oid: u32, split_off: i32) -> bool {
+fn send_split_now(oid: u32, split_count: i32) -> bool {
     let msg = msg_ptr();
-    if msg == 0 || split_off <= 0 {
+    if msg == 0 || split_count <= 0 {
         return false;
     }
     if let Some(f) = fns::send_input_split_item() {
-        ensure_item_page_streamed(oid);
-        unsafe { f(msg, oid, split_off) };
+        unsafe { f(msg, oid, split_count) };
         true
     } else {
         false
@@ -721,6 +763,7 @@ pub fn start_multi_buy(oid: u32, qty: i32, target_owner: u32) -> bool {
     };
     let mut s = state().lock();
     let _ = s.sell_queue.cancel();
+    s.clear_sell_tracking();
     s.queue.start(oid, owner, qty)
 }
 
@@ -747,7 +790,10 @@ pub fn multi_buy_progress() -> MultiBuyStatus {
 }
 
 /// Start selling `qty` units (`1..=stack_size`) from player inventory stack `oid`.
-pub fn start_bulk_sell(oid: u32, qty: i32) -> bool {
+/// For partial stacks (`qty < stack_size`), `hint_page` (`0..BAG_PAGES`, or `-1` when unknown)
+/// hints which backpack page is expected to receive the newly split-off stack so `oid` stays in
+/// its original inventory slot and the split child is streamed on the first tick.
+pub fn start_bulk_sell(oid: u32, qty: i32, hint_page: i32) -> bool {
     if !is_store_open() || oid == INVALID_OID || qty <= 0 {
         return false;
     }
@@ -758,18 +804,128 @@ pub fn start_bulk_sell(oid: u32, qty: i32) -> bool {
     if it == 0 {
         return false;
     }
-    let orig_stack = unsafe { CNWCItem::new(it).stack_size() }.max(1);
+    let item = CNWCItem::new(it);
+    let orig_stack = unsafe { item.stack_size() }.max(1);
     if qty > orig_stack {
         return false;
     }
+    let partial = qty < orig_stack;
+    let orig_base_item = unsafe { item.base_item() };
+    let orig_possessor = unsafe { item.possessor() };
+    let orig_in_container = unsafe { item.in_container() } != 0;
+    let orig_stolen = unsafe { item.stolen() } != 0;
+    let orig_identified = unsafe { item.identified() } != 0;
+    let ry = unsafe { item.repo_y() } as i32;
+    let orig_page = if orig_in_container {
+        ry / LOOT_ROWS
+    } else {
+        (ry / BAG_ROWS).clamp(0, BAG_PAGES - 1)
+    };
+    let probe_page = if (0..BAG_PAGES).contains(&hint_page) {
+        hint_page
+    } else {
+        0
+    };
+    let mut pre_split = Vec::new();
+    if partial {
+        crate::services::hud::inventory::snapshot_known_item_oids(&mut pre_split);
+    }
+
     let mut s = state().lock();
     let _ = s.queue.cancel();
-    s.sell_queue.start(oid, orig_stack, qty)
+    s.clear_sell_tracking();
+    let started = s.sell_queue.start(oid, orig_stack, qty);
+    if started && partial {
+        s.sell_pre_split_oids = pre_split;
+        s.sell_orig_base_item = orig_base_item;
+        s.sell_orig_possessor = orig_possessor;
+        s.sell_orig_in_container = orig_in_container;
+        s.sell_orig_stolen = orig_stolen;
+        s.sell_orig_identified = orig_identified;
+        s.sell_orig_page = orig_page;
+        s.sell_probe_page = probe_page;
+    }
+    started
 }
 
-/// Cancel any active bulk-sell batch.
+/// Cancel any active bulk-sell batch, restoring the original backpack page if probing switched away.
 pub fn cancel_bulk_sell() -> bool {
-    state().lock().sell_queue.cancel()
+    let (was_active, restore_page) = {
+        let mut s = state().lock();
+        let restore = if !s.sell_orig_in_container
+            && s.sell_probe_count > 0
+            && s.sell_probe_page != s.sell_orig_page
+        {
+            Some(s.sell_orig_page)
+        } else {
+            None
+        };
+        let was = s.sell_queue.cancel();
+        s.clear_sell_tracking();
+        (was, restore)
+    };
+    if let Some(p) = restore_page {
+        crate::services::hud::inventory::select_bag_page_for_trade(p);
+    }
+    was_active
+}
+
+/// Zero-alloc hook notification from `inventory::on_add_item` / `on_multi_invbox_add_item`
+/// to latch the newly created split child stack as soon as the server streams it.
+#[inline]
+pub fn observe_inv_item_added(oid: u32) {
+    if oid == INVALID_OID {
+        return;
+    }
+    let Some(lock) = STATE.get() else {
+        return;
+    };
+    let criteria = {
+        let s = lock.lock();
+        if s.sell_queue.state != QUEUE_STATE_RUNNING
+            || s.sell_queue.need_split == 0
+            || s.sell_queue.split_sent == 0
+            || s.sell_candidate_oid != INVALID_OID
+            || oid == s.sell_queue.oid
+            || s.sell_pre_split_oids.binary_search(&oid).is_ok()
+        {
+            return;
+        }
+        (
+            s.sell_queue.oid,
+            s.sell_queue.sell_qty,
+            s.sell_orig_base_item,
+            s.sell_orig_possessor,
+            s.sell_orig_in_container,
+            s.sell_orig_stolen,
+            s.sell_orig_identified,
+        )
+    };
+    let (orig_oid, want_stack, base_item, possessor, in_container, stolen, identified) = criteria;
+    let it = item_ptr(oid);
+    if it == 0 {
+        return;
+    }
+    let item = CNWCItem::new(it);
+    if unsafe { item.ghost() } != 0
+        || unsafe { item.stack_size() } != want_stack
+        || unsafe { item.base_item() } != base_item
+        || unsafe { item.possessor() } != possessor
+        || (unsafe { item.in_container() } != 0) != in_container
+        || (unsafe { item.stolen() } != 0) != stolen
+        || (unsafe { item.identified() } != 0) != identified
+    {
+        return;
+    }
+    let mut s = lock.lock();
+    if s.sell_queue.state == QUEUE_STATE_RUNNING
+        && s.sell_queue.oid == orig_oid
+        && s.sell_queue.need_split != 0
+        && s.sell_queue.split_sent != 0
+        && s.sell_candidate_oid == INVALID_OID
+    {
+        s.sell_candidate_oid = oid;
+    }
 }
 
 /// Snapshot current bulk-sell progress without advancing the state machine.
@@ -828,9 +984,10 @@ pub fn tick_multi_buy(now_ms: i64) -> MultiBuyStatus {
         (false, false)
     };
 
+    let pace = trade_pace_ms();
     let (act, stop_reason, fail_feedback, bought, total, still_active) = {
         let mut s = state().lock();
-        let act = s.queue.step(now_ms, open, in_store, ghost);
+        let act = s.queue.step(now_ms, pace, open, in_store, ghost);
         (
             act,
             s.queue.last_stop,
@@ -877,46 +1034,164 @@ pub fn tick_multi_buy(now_ms: i64) -> MultiBuyStatus {
 }
 
 /// Advance the bulk-sell queue once per main-loop frame (`FramePhase.Start`).
-/// Splits off `orig_stack - sell_qty` if needed, waits for `oid`'s stack to shrink to `sell_qty`,
-/// then sends `SendPlayerToServerStore_RequestSell(oid)` and awaits server confirmation.
+///
+/// For partial sells, splits `sell_qty` off `oid` so `oid` shrinks in-place at its original
+/// inventory slot, discovers the newly created stack `split_oid`, waits for `trade_pace_ms()`
+/// on multiplayer servers, sells `split_oid`, and restores `orig_page` if probing switched pages.
 pub fn tick_bulk_sell(now_ms: i64) -> BulkSellStatus {
-    let (oid, active) = {
+    let snap = {
         let s = state().lock();
-        (s.sell_queue.oid, s.sell_queue.state != QUEUE_STATE_IDLE)
+        if s.sell_queue.state == QUEUE_STATE_IDLE {
+            return BulkSellStatus::default();
+        }
+        let need_fallback = s.sell_queue.need_split != 0
+            && s.sell_queue.split_sent != 0
+            && s.sell_candidate_oid == INVALID_OID;
+        (
+            s.sell_queue.oid,
+            s.sell_queue.need_split != 0,
+            s.sell_queue.split_sent != 0,
+            s.sell_queue.sell_qty,
+            s.sell_candidate_oid,
+            s.sell_orig_base_item,
+            s.sell_orig_possessor,
+            s.sell_orig_in_container,
+            s.sell_orig_stolen,
+            s.sell_orig_identified,
+            if need_fallback {
+                Some(s.sell_pre_split_oids.clone())
+            } else {
+                None
+            },
+        )
     };
-    if !active {
-        return BulkSellStatus::default();
-    }
+    let (
+        oid,
+        need_split,
+        split_sent,
+        want_stack,
+        candidate_oid,
+        orig_base_item,
+        orig_possessor,
+        orig_in_container,
+        orig_stolen,
+        orig_identified,
+        fallback_pre,
+    ) = snap;
+
     let open = is_store_open();
+    let pace = trade_pace_ms();
     let it = item_ptr(oid);
-    let (present, stack, ghost) = if it != 0 {
+    let (orig_present, orig_stack_now, orig_ghost) = if it != 0 {
         let item = CNWCItem::new(it);
         (true, unsafe { item.stack_size() }.max(1), unsafe { item.ghost() } != 0)
     } else {
         (false, 0, false)
     };
 
-    let (act, stop_reason, fail_feedback, sell_qty, orig_stack, split_off, still_active) = {
+    let mut split_oid = INVALID_OID;
+    let mut split_stack = 0i32;
+    let mut split_ghost = false;
+    let mut newly_discovered = INVALID_OID;
+    if need_split && split_sent {
+        let cand = if candidate_oid != INVALID_OID {
+            candidate_oid
+        } else if let Some(ref pre) = fallback_pre {
+            let found = crate::services::hud::inventory::find_split_child(
+                oid,
+                orig_base_item,
+                orig_possessor,
+                orig_in_container,
+                orig_stolen,
+                orig_identified,
+                want_stack,
+                pre,
+            );
+            newly_discovered = found;
+            found
+        } else {
+            INVALID_OID
+        };
+        if cand != INVALID_OID {
+            let sit = item_ptr(cand);
+            if sit != 0 {
+                let sitem = CNWCItem::new(sit);
+                split_oid = cand;
+                split_stack = unsafe { sitem.stack_size() }.max(1);
+                split_ghost = unsafe { sitem.ghost() } != 0;
+            }
+        }
+    }
+
+    let mut send_probe_page: Option<i32> = None;
+    let mut restore_page: Option<i32> = None;
+    let (act, stop_reason, fail_feedback, sell_qty, orig_stack, split_count, sell_oid, still_active) = {
         let mut s = state().lock();
-        let split_off = s.sell_queue.split_off();
-        let act = s.sell_queue.step(now_ms, open, present, stack, ghost);
+        if newly_discovered != INVALID_OID && s.sell_candidate_oid == INVALID_OID {
+            s.sell_candidate_oid = newly_discovered;
+        }
+        let split_count = s.sell_queue.split_count();
+        let act = s.sell_queue.step(
+            now_ms,
+            pace,
+            open,
+            orig_present,
+            orig_stack_now,
+            orig_ghost,
+            split_oid,
+            split_stack,
+            split_ghost,
+        );
+        if act == SELL_STEP_SEND_SPLIT {
+            if !s.sell_orig_in_container {
+                s.sell_probe_count = 1;
+                s.sell_probe_at_ms = now_ms;
+                send_probe_page = Some(s.sell_probe_page);
+            }
+        } else if act == SELL_STEP_NONE
+            && s.sell_queue.state == QUEUE_STATE_RUNNING
+            && s.sell_queue.need_split != 0
+            && s.sell_queue.split_sent != 0
+            && split_oid == INVALID_OID
+            && !s.sell_orig_in_container
+            && s.sell_probe_count < BAG_PAGES
+            && (now_ms as i128) - (s.sell_probe_at_ms as i128) >= MULTI_BUY_MP_PACE_MS as i128
+        {
+            s.sell_probe_page = (s.sell_probe_page + 1) % BAG_PAGES;
+            s.sell_probe_count += 1;
+            s.sell_probe_at_ms = now_ms;
+            send_probe_page = Some(s.sell_probe_page);
+        } else if act == SELL_STEP_DONE || act == SELL_STEP_STOPPED {
+            if !s.sell_orig_in_container
+                && s.sell_probe_count > 0
+                && s.sell_probe_page != s.sell_orig_page
+            {
+                restore_page = Some(s.sell_orig_page);
+            }
+            s.clear_sell_tracking();
+        }
         (
             act,
             s.sell_queue.last_stop,
             s.sell_queue.fail_feedback,
             s.sell_queue.sell_qty,
             s.sell_queue.orig_stack,
-            split_off,
+            split_count,
+            s.sell_queue.sell_oid,
             s.sell_queue.state != QUEUE_STATE_IDLE,
         )
     };
 
     if act == SELL_STEP_SEND_SPLIT {
         crate::runtime::log::global_info(&format!(
-            "[store] bulk-sell split oid=0x{oid:x} stack={stack} orig={orig_stack} sell={sell_qty} split_off={split_off}"
+            "[store] bulk-sell split oid=0x{oid:x} stack={orig_stack_now} orig={orig_stack} sell={sell_qty} split_count={split_count} probe_page={send_probe_page:?}"
         ));
-        if !send_split_now(oid, split_off) {
-            state().lock().sell_queue.cancel();
+        if !send_split_now(oid, split_count) {
+            {
+                let mut s = state().lock();
+                let _ = s.sell_queue.cancel();
+                s.clear_sell_tracking();
+            }
             return BulkSellStatus {
                 act: SELL_STEP_STOPPED,
                 stop_reason: STOP_STORE_CLOSED,
@@ -929,12 +1204,38 @@ pub fn tick_bulk_sell(now_ms: i64) -> BulkSellStatus {
                 orig_stack,
             };
         }
+        // Send SplitItem FIRST, then stream the expected landing page so server FIFO execution
+        // creates the split child before WriteRepositoryUpdate runs.
+        if let Some(p) = send_probe_page {
+            crate::services::hud::inventory::select_bag_page_for_trade(p);
+        }
+    } else if let Some(p) = send_probe_page {
+        crate::runtime::log::global_info(&format!(
+            "[store] bulk-sell probing bag page {p} for split child of oid=0x{oid:x}"
+        ));
+        crate::services::hud::inventory::select_bag_page_for_trade(p);
     } else if act == SELL_STEP_SEND_SELL {
         crate::runtime::log::global_info(&format!(
-            "[store] bulk-sell request oid=0x{oid:x} stack={stack} sell={sell_qty}"
+            "[store] bulk-sell request orig=0x{oid:x} sell_oid=0x{sell_oid:x} sell={sell_qty} pace={pace}"
         ));
-        if !send_sell_now(oid) {
-            state().lock().sell_queue.cancel();
+        if !send_sell_now(sell_oid) {
+            let cancel_restore = {
+                let mut s = state().lock();
+                let r = if !s.sell_orig_in_container
+                    && s.sell_probe_count > 0
+                    && s.sell_probe_page != s.sell_orig_page
+                {
+                    Some(s.sell_orig_page)
+                } else {
+                    None
+                };
+                let _ = s.sell_queue.cancel();
+                s.clear_sell_tracking();
+                r
+            };
+            if let Some(p) = cancel_restore {
+                crate::services::hud::inventory::select_bag_page_for_trade(p);
+            }
             return BulkSellStatus {
                 act: SELL_STEP_STOPPED,
                 stop_reason: STOP_STORE_CLOSED,
@@ -949,8 +1250,15 @@ pub fn tick_bulk_sell(now_ms: i64) -> BulkSellStatus {
         }
     } else if act == SELL_STEP_STOPPED {
         crate::runtime::log::global_info(&format!(
-            "[store] bulk-sell stopped oid=0x{oid:x} stack={stack} orig={orig_stack} sell={sell_qty} reason={stop_reason} fb=0x{fail_feedback:x} present={present} ghost={ghost}"
+            "[store] bulk-sell stopped oid=0x{oid:x} stack={orig_stack_now} orig={orig_stack} sell={sell_qty} split_oid=0x{split_oid:x} reason={stop_reason} fb=0x{fail_feedback:x} present={orig_present} ghost={orig_ghost}"
         ));
+    }
+
+    if let Some(p) = restore_page {
+        crate::runtime::log::global_info(&format!(
+            "[store] bulk-sell restoring bag page {p} for orig=0x{oid:x}"
+        ));
+        crate::services::hud::inventory::select_bag_page_for_trade(p);
     }
 
     BulkSellStatus {

@@ -754,6 +754,7 @@ pub enum LayoutId {
     ExoConfigInitializing,
     ExoConfigWorkingTable,
     MovieTexture,
+    AppManagerMultiplayerEnabled,
     ExoAppInternal,
     InternalInGameGui,
     InternalMainMenuPanel,
@@ -1178,7 +1179,7 @@ pub enum LayoutId {
     MdlcModelAnimScale,
 }
 
-pub const LAYOUT_META: [LayoutMeta; 1150] = [
+pub const LAYOUT_META: [LayoutMeta; 1151] = [
     LayoutMeta { row: "ModulePredictYawImpulse", class_name: "CNWCModule", field_name: "predictYawImpulse", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "ModulePredictPitchImpulse", class_name: "CNWCModule", field_name: "predictPitchImpulse", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "RtModuleMinutesPerHour", class_name: "ShaderExposedRuntimeData", field_name: "moduleMinutesPerHour", probe: ProbeKind::None, embedded: false, count: 0 },
@@ -1907,6 +1908,7 @@ pub const LAYOUT_META: [LayoutMeta; 1150] = [
     LayoutMeta { row: "ExoConfigInitializing", class_name: "CExoConfig", field_name: "initializing", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "ExoConfigWorkingTable", class_name: "CExoConfig", field_name: "workingTable", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "MovieTexture", class_name: "CExoMoviePlayerInternal", field_name: "texture", probe: ProbeKind::None, embedded: false, count: 0 },
+    LayoutMeta { row: "AppManagerMultiplayerEnabled", class_name: "CAppManager", field_name: "multiplayerEnabled", probe: ProbeKind::Byte01, embedded: false, count: 0 },
     LayoutMeta { row: "ExoAppInternal", class_name: "CClientExoApp", field_name: "internal", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "InternalInGameGui", class_name: "CClientExoAppInternal", field_name: "inGameGui", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "InternalMainMenuPanel", class_name: "CClientExoAppInternal", field_name: "mainMenuPanel", probe: ProbeKind::None, embedded: false, count: 0 },
@@ -2332,7 +2334,7 @@ pub const LAYOUT_META: [LayoutMeta; 1150] = [
 ];
 
 impl LayoutId {
-    pub const COUNT: usize = 1150;
+    pub const COUNT: usize = 1151;
     #[inline]
     pub const fn meta(self) -> &'static LayoutMeta {
         &LAYOUT_META[self as usize]
@@ -3067,6 +3069,7 @@ impl LayoutId {
             "ExoConfigInitializing" => Some(Self::ExoConfigInitializing),
             "ExoConfigWorkingTable" => Some(Self::ExoConfigWorkingTable),
             "MovieTexture" => Some(Self::MovieTexture),
+            "AppManagerMultiplayerEnabled" => Some(Self::AppManagerMultiplayerEnabled),
             "ExoAppInternal" => Some(Self::ExoAppInternal),
             "InternalInGameGui" => Some(Self::InternalInGameGui),
             "InternalMainMenuPanel" => Some(Self::InternalMainMenuPanel),
@@ -3608,6 +3611,7 @@ pub enum SymId {
     WalkPlayerToPoint,
     FeedbackHitCheckHostile,
     FeedbackHitCheckNonHostile,
+    SetHitcheckIgnoreList,
     SdlGetModState,
     SdlGetKeyboardFocus,
     SdlGetMouseState,
@@ -4325,7 +4329,7 @@ pub enum SymId {
     FeedbackHitCheck,
 }
 
-pub const SYM_META: [SymMeta; 809] = [
+pub const SYM_META: [SymMeta; 810] = [
     SymMeta { const_name: "HandleWMKeyDown", linux_name: "_Z22HandleWMKeyDownMessagejj", win: WinSpec::Nm("?HandleWMKeyDownMessage@@YAHII@Z"), linux_anchored: false, unique_key: true },
     SymMeta { const_name: "WinMessageHandler", linux_name: "_Z17WinMessageHandlerP9SDL_Event", win: WinSpec::Nm("?WinMessageHandler@@YAHPEATSDL_Event@@@Z"), linux_anchored: false, unique_key: true },
     SymMeta { const_name: "SwapBuffers", linux_name: "_ZN8GLRender11SwapBuffersEP10SDL_Window", win: WinSpec::Nm("?SwapBuffers@GLRender@@CAXPEAUSDL_Window@@@Z"), linux_anchored: false, unique_key: true },
@@ -4420,6 +4424,7 @@ pub const SYM_META: [SymMeta; 809] = [
     SymMeta { const_name: "WalkPlayerToPoint", linux_name: "_ZN21CClientExoAppInternal17WalkPlayerToPointEfffiji", win: WinSpec::At, linux_anchored: false, unique_key: true },
     SymMeta { const_name: "FeedbackHitCheckHostile", linux_name: "_ZN21CClientExoAppInternal23FeedbackHitCheckHostileEPP10CNWCObjectP6VectorPii", win: WinSpec::At, linux_anchored: false, unique_key: true },
     SymMeta { const_name: "FeedbackHitCheckNonHostile", linux_name: "_ZN21CClientExoAppInternal26FeedbackHitCheckNonHostileEPP10CNWCObjectP6VectorPii", win: WinSpec::At, linux_anchored: false, unique_key: true },
+    SymMeta { const_name: "SetHitcheckIgnoreList", linux_name: "_ZN21CClientExoAppInternal21SetHitcheckIgnoreListEP4ListIP10CAurObjectE", win: WinSpec::At, linux_anchored: false, unique_key: true },
     SymMeta { const_name: "SdlGetModState", linux_name: "SDL_GetModState", win: WinSpec::Nm("SDL_GetModState"), linux_anchored: false, unique_key: true },
     SymMeta { const_name: "SdlGetKeyboardFocus", linux_name: "SDL_GetKeyboardFocus", win: WinSpec::Nm("SDL_GetKeyboardFocus"), linux_anchored: false, unique_key: true },
     SymMeta { const_name: "SdlGetMouseState", linux_name: "SDL_GetMouseState", win: WinSpec::Nm("SDL_GetMouseState"), linux_anchored: false, unique_key: true },
@@ -5138,7 +5143,7 @@ pub const SYM_META: [SymMeta; 809] = [
 ];
 
 impl SymId {
-    pub const COUNT: usize = 809;
+    pub const COUNT: usize = 810;
     #[inline]
     pub const fn meta(self) -> &'static SymMeta {
         &SYM_META[self as usize]
@@ -5239,6 +5244,7 @@ impl SymId {
             "_ZN21CClientExoAppInternal17WalkPlayerToPointEfffiji" => Some(Self::WalkPlayerToPoint),
             "_ZN21CClientExoAppInternal23FeedbackHitCheckHostileEPP10CNWCObjectP6VectorPii" => Some(Self::FeedbackHitCheckHostile),
             "_ZN21CClientExoAppInternal26FeedbackHitCheckNonHostileEPP10CNWCObjectP6VectorPii" => Some(Self::FeedbackHitCheckNonHostile),
+            "_ZN21CClientExoAppInternal21SetHitcheckIgnoreListEP4ListIP10CAurObjectE" => Some(Self::SetHitcheckIgnoreList),
             "SDL_GetModState" => Some(Self::SdlGetModState),
             "SDL_GetKeyboardFocus" => Some(Self::SdlGetKeyboardFocus),
             "SDL_GetMouseState" => Some(Self::SdlGetMouseState),
@@ -6051,6 +6057,7 @@ impl SymId {
             "WalkPlayerToPoint" => Some(Self::WalkPlayerToPoint),
             "FeedbackHitCheckHostile" => Some(Self::FeedbackHitCheckHostile),
             "FeedbackHitCheckNonHostile" => Some(Self::FeedbackHitCheckNonHostile),
+            "SetHitcheckIgnoreList" => Some(Self::SetHitcheckIgnoreList),
             "SdlGetModState" => Some(Self::SdlGetModState),
             "SdlGetKeyboardFocus" => Some(Self::SdlGetKeyboardFocus),
             "SdlGetMouseState" => Some(Self::SdlGetMouseState),
@@ -7156,6 +7163,30 @@ pub mod views {
         #[inline]
         pub unsafe fn action_target_update(&self, dt: f32) -> Option<i32> {
             super::fns::action_target_update().map(|f| unsafe { f(self.ptr, dt) })
+        }
+    }
+
+    #[repr(transparent)]
+    #[derive(Copy, Clone)]
+    pub struct CAppManager {
+        pub ptr: isize,
+    }
+    impl CAppManager {
+        #[inline]
+        pub const fn new(ptr: isize) -> Self { Self { ptr } }
+        #[inline]
+        pub const fn is_null(self) -> bool { self.ptr == 0 }
+        #[inline]
+        pub unsafe fn multiplayer_enabled(&self) -> i32 {
+            unsafe { core::ptr::read_unaligned((self.ptr + crate::engine::builds::offset(super::LayoutId::AppManagerMultiplayerEnabled)) as *const i32) }
+        }
+        #[inline]
+        pub fn multiplayer_enabled_ptr(&self) -> *mut i32 {
+            (self.ptr + crate::engine::builds::offset(super::LayoutId::AppManagerMultiplayerEnabled)) as *mut i32
+        }
+        #[inline]
+        pub unsafe fn set_multiplayer_enabled(&self, val: i32) {
+            unsafe { core::ptr::write_unaligned((self.ptr + crate::engine::builds::offset(super::LayoutId::AppManagerMultiplayerEnabled)) as *mut i32, val) };
         }
     }
 
@@ -9088,6 +9119,10 @@ pub mod views {
         #[inline]
         pub unsafe fn feedback_hit_check_non_hostile(&self, obj: *mut isize, point: isize, ground: *mut i32, mask: i32) -> Option<i32> {
             super::fns::feedback_hit_check_non_hostile().map(|f| unsafe { f(self.ptr, obj, point, ground, mask) })
+        }
+        #[inline]
+        pub unsafe fn set_hitcheck_ignore_list(&self, ignore_list: isize) {
+            if let Some(f) = super::fns::set_hitcheck_ignore_list() { unsafe { f(self.ptr, ignore_list) } }
         }
         #[inline]
         pub unsafe fn perform_default_action_on_object(&self, obj: isize) -> Option<i32> {
@@ -23164,6 +23199,12 @@ pub mod fns {
         let p = crate::engine::symbols::resolve_sym(super::SymId::FeedbackHitCheckNonHostile);
         if p == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), FeedbackHitCheckNonHostileFn>(core::ptr::with_exposed_provenance::<()>(p as usize)) }) }
     }
+    pub type SetHitcheckIgnoreListFn = unsafe extern "C" fn(isize, isize) -> ();
+    #[inline]
+    pub fn set_hitcheck_ignore_list() -> Option<SetHitcheckIgnoreListFn> {
+        let p = crate::engine::symbols::resolve_sym(super::SymId::SetHitcheckIgnoreList);
+        if p == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), SetHitcheckIgnoreListFn>(core::ptr::with_exposed_provenance::<()>(p as usize)) }) }
+    }
     pub type SdlGetModStateFn = unsafe extern "C" fn() -> i32;
     #[inline]
     pub fn sdl_get_mod_state() -> Option<SdlGetModStateFn> {
@@ -27200,6 +27241,13 @@ impl crate::runtime::hooks::HookManager {
     }
     pub unsafe fn chain_feedback_hit_check_non_hostile(&mut self, handler: fns::FeedbackHitCheckNonHostileFn, priority: i32) -> *mut fns::FeedbackHitCheckNonHostileFn {
         self.chain_sym(SymId::FeedbackHitCheckNonHostile, handler as *const () as usize as isize, priority) as *mut fns::FeedbackHitCheckNonHostileFn
+    }
+    pub unsafe fn install_set_hitcheck_ignore_list(&mut self, handler: fns::SetHitcheckIgnoreListFn) -> Option<fns::SetHitcheckIgnoreListFn> {
+        let t = self.install_sym(SymId::SetHitcheckIgnoreList, handler as *const () as usize as isize);
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::SetHitcheckIgnoreListFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+    }
+    pub unsafe fn chain_set_hitcheck_ignore_list(&mut self, handler: fns::SetHitcheckIgnoreListFn, priority: i32) -> *mut fns::SetHitcheckIgnoreListFn {
+        self.chain_sym(SymId::SetHitcheckIgnoreList, handler as *const () as usize as isize, priority) as *mut fns::SetHitcheckIgnoreListFn
     }
     pub unsafe fn install_sdl_get_mod_state(&mut self, handler: fns::SdlGetModStateFn) -> Option<fns::SdlGetModStateFn> {
         let t = self.install_sym(SymId::SdlGetModState, handler as *const () as usize as isize);

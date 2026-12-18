@@ -146,6 +146,10 @@ public sealed unsafe partial class InventoryService : IExtenderService
         return _inv.Open && !_inv.Moving;
     }
 
+    /// <summary>Check whether splitting <paramref name="oid"/> for a partial bulk-sell has room in its repository,
+    /// and return the expected landing backpack page (<c>0..5</c>) or <c>-1</c> if unknown.</summary>
+    internal static bool CheckSplitSpace(uint oid, out int hintPage) => _inv.CheckSplitSpace(oid, out hintPage);
+
     /// <summary>The item currently hovered in the CX inventory or loot pane and its screen rect (for rich cards). Zero-alloc.</summary>
     internal static bool TryGetHoveredItem(out uint oid, out float x, out float y, out float w, out float h)
     {

@@ -365,6 +365,11 @@ internal static unsafe class SymbolMap
     /// <inheritdoc cref="FeedbackHitCheckHostile"/>
     [Fn("int(CClientExoAppInternal this, IntPtr* obj, IntPtr point, int* ground, int mask)")]
     public const string FeedbackHitCheckNonHostile = "_ZN21CClientExoAppInternal26FeedbackHitCheckNonHostileEPP10CNWCObjectP6VectorPii";
+    /// <summary><c>CClientExoAppInternal::SetHitcheckIgnoreList(List&lt;CAurObject*&gt;*)</c> @0x645970 (Windows rva 0x6e1700):
+    /// appends every non-usable/ignored world object's model to <c>CHitInfo+0x10</c> before a camera pick so decor and
+    /// non-usable placeables are skipped, matching <c>FeedbackHitCheck</c>.</summary>
+    [Fn("void(CClientExoAppInternal this, IntPtr ignoreList)")]
+    public const string SetHitcheckIgnoreList = "_ZN21CClientExoAppInternal21SetHitcheckIgnoreListEP4ListIP10CAurObjectE";
     [Fn("int()")]
     public const string SdlGetModState  = "SDL_GetModState";                            // live Ctrl/Shift/Alt state at capture
     /// <summary><c>SDL_GetKeyboardFocus()</c>: the window holding keyboard focus, null while the game is in the
@@ -3417,6 +3422,7 @@ internal static unsafe class SymbolMap
         [WalkPlayerToPoint] = At(),          // action camera: "gui_nowalk" string, unique on both builds
         [FeedbackHitCheckHostile] = At(),    // action camera: the picker with GetHeightTransition (Callees)
         [FeedbackHitCheckNonHostile] = At(), // action camera: the other picker, same caller cluster
+        [SetHitcheckIgnoreList] = At(),      // called from FeedbackHitCheckHostile right before raycast (0x458 ignore list)
         [SdlGetModState]  = Nm("SDL_GetModState"),
         [SdlGetKeyboardFocus] = Nm("SDL_GetKeyboardFocus"),
         // head tracking: the three Gob/Part/LookAtAnimation symbols are shared-engine exports; only the

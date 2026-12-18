@@ -133,7 +133,7 @@ public static unsafe partial class RustHost
     private static extern void cxrs_store_multi_buy_progress(RustStoreMultiBuyStatus* outStatus);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern byte cxrs_store_start_bulk_sell(uint oid, int qty);
+    private static extern byte cxrs_store_start_bulk_sell(uint oid, int qty, int hintPage);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern byte cxrs_store_cancel_bulk_sell();
@@ -232,8 +232,8 @@ public static unsafe partial class RustHost
         return st;
     }
 
-    internal static bool StoreStartBulkSell(uint oid, int qty)
-        => cxrs_store_start_bulk_sell(oid, qty) != 0;
+    internal static bool StoreStartBulkSell(uint oid, int qty, int hintPage = -1)
+        => cxrs_store_start_bulk_sell(oid, qty, hintPage) != 0;
 
     internal static bool StoreCancelBulkSell() => cxrs_store_cancel_bulk_sell() != 0;
 
