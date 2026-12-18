@@ -1221,7 +1221,8 @@ public sealed unsafe partial class AlloyRenderer
     }
 
     /// <summary>The content table into its Vulkan copy, its palette handles as bindless indices (an empty slot the
-    /// transparent-black stand-in, as GL's null-handle rule has it), sent when the bytes moved. False when refused.</summary>
+    /// opaque-black <c>(0, 0, 0, 1)</c> stand-in matching OpenGL's unbound <c>GL_TEXTURE_2D</c>), sent when the bytes
+    /// moved. False when refused.</summary>
     private static bool VkContentRows(VkBackend vk, CommandList cl)
     {
         VkColourState s = _vkc;
@@ -1635,6 +1636,8 @@ public sealed unsafe partial class AlloyRenderer
             case VkSampledKind.TexUnit:
                 if ((uint)(e.Unit - 1) < (uint)extra.Length && extra[e.Unit - 1] != 0 && !VkTextures.Image(extra[e.Unit - 1]).IsNull)
                     return new ImageBinding(e.Binding, VkTextures.Image(extra[e.Unit - 1]), VkTextures.SamplerId(extra[e.Unit - 1]));
+                if (OwnedTextures.NullName is > 0 and int nullTid && VkTextures.Image(nullTid) is { IsNull: false } nullImg)
+                    return new ImageBinding(e.Binding, nullImg, VkTextures.SamplerId(nullTid));
                 break;
             case VkSampledKind.TexUnitNoise:
                 int noise = FrameSnapshot.Noise;

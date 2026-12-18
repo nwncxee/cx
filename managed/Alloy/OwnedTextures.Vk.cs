@@ -77,7 +77,11 @@ internal static unsafe partial class OwnedTextures
 
     private static void MirrorSolid(uint dst, int w, int h, uint rgba, in SamplerDesc s)
     {
-        if (VkTextures.Device(_log) is not VkBackend vk) return;
+        if (VkTextures.Device(_log) is VkBackend vk) MirrorSolid(vk, dst, w, h, rgba, in s);
+    }
+
+    internal static void MirrorSolid(VkBackend vk, uint dst, int w, int h, uint rgba, in SamplerDesc s)
+    {
         int bytes = RustHost.P19TexValidateSolidBytes(w, h, MaxTexSize());
         if (bytes <= 0) return;
         ImageId id = VkTextures.Create(vk, dst, Format.Rgba8, w, h, 1, false, s, $"owned {dst}");
