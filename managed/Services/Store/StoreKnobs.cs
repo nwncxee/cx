@@ -43,7 +43,7 @@ internal static class StoreKnobs
     {
         G = KnobGroup.Declare("store", "Interface", "Inventory",
             master: "Enable fast buying & selling",
-            masterHelp: "Skips buy/sell confirmation popups, adds quick-sell shortcuts for both stock and CX inventory, and enables Shift+Click multi-buy in merchant stores.",
+            masterHelp: "Adds quick-sell shortcuts for both stock and CX inventory, live sell-price tooltips, and optional fast-buy / Shift+Click multi-buy in merchant stores.",
             masterDefault: true,
             order: 244,
             title: "Fast buying & selling");
@@ -51,12 +51,12 @@ internal static class StoreKnobs
 
         G.Section("Buying");
         FastBuy = G.Dropdown("fastbuy", "Store click to buy",
-            new[] { FastBuyClick, FastBuyModifier, FastBuyOff },
-            FastBuyClick,
-            new[] { "Single click buys instantly", "Shift+Right-click only (keep confirm)", "Stock confirm dialog" },
-            help: "Single click buys an item immediately without the confirmation dialog (dragging still places it in a specific slot). Shift+Right-click always buys immediately unless set to Stock confirm dialog.",
+            new[] { FastBuyOff, FastBuyModifier, FastBuyClick },
+            FastBuyOff,
+            new[] { "Stock confirm dialog", "Shift+Right-click only (keep confirm)", "Single click buys instantly" },
+            help: "Stock confirm dialog keeps vanilla click behaviour. Shift+Right-click only buys immediately on Shift+Right-click. Single click buys immediately without the confirmation dialog (dragging still places in a specific slot).",
             changed: StoreService.SyncModes).AllowServer();
-        MultiBuy = G.Toggle("multibuy", "Shift+Left-click to buy multiple", true,
+        MultiBuy = G.Toggle("multibuy", "Shift+Left-click to buy multiple", false,
             help: "Hold Shift and left-click a store item to open a quantity picker and buy multiple copies in a row.").AllowServer();
 
         G.Section("Selling");

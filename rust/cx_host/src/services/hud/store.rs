@@ -10,7 +10,7 @@ use core::sync::atomic::{AtomicPtr, Ordering};
 
 use cx_core::services::inventory::{EQUIPPED_ITEMS_COUNT, INVALID_OID, TYPE_ITEM};
 use cx_core::services::store::{
-    FAST_BUY_CLICK, MULTI_BUY_MAX_QTY, MultiBuyQueue, QUEUE_STATE_IDLE, QUEUE_STEP_SEND,
+    FAST_BUY_OFF, MULTI_BUY_MAX_QTY, MultiBuyQueue, QUEUE_STATE_IDLE, QUEUE_STEP_SEND,
     QUICK_SELL_SHIFT_RIGHT, RADIAL_FLAG_EQUIPPED, RADIAL_FLAG_POSSESSED, RADIAL_FLAG_QUICKBAR,
     RADIAL_FLAG_STORE, SDL_KMOD_ALT, SDL_KMOD_CTRL, SDL_KMOD_SHIFT, SELL_STATUS_OK,
     STORE_ACT_BUY_MULTI, STORE_ACT_BUY_ONE, STORE_ACT_REFUSE_EQUIPPED, STORE_ACT_SELL,
@@ -107,7 +107,7 @@ impl StoreState {
     fn new() -> Self {
         Self {
             ready: false,
-            fast_buy_mode: FAST_BUY_CLICK,
+            fast_buy_mode: FAST_BUY_OFF,
             quick_sell_mode: QUICK_SELL_SHIFT_RIGHT,
             radial_passthrough_depth: 0,
             queue: MultiBuyQueue::default(),
@@ -699,7 +699,7 @@ unsafe extern "C" fn on_store_box_single_click(box_ptr: isize, item_ptr_raw: isi
             let ctrl = (m & SDL_KMOD_CTRL) != 0;
             let alt = (m & SDL_KMOD_ALT) != 0;
             let fast_buy_mode = state().lock().fast_buy_mode;
-            let multibuy = K_MULTIBUY.bool_or(true);
+            let multibuy = K_MULTIBUY.bool_or(false);
             let act = classify_store_click(true, fast_buy_mode, multibuy, shift, ctrl, alt, false);
             if act == STORE_ACT_BUY_MULTI {
                 let oid = unsafe { item.as_object().id() };
@@ -817,7 +817,7 @@ unsafe extern "C" fn on_item_activate_radial(item_ptr_raw: isize, flags: i32) {
         let alt = (m & SDL_KMOD_ALT) != 0;
 
         if (flags & RADIAL_FLAG_STORE) != 0 {
-            let (fast_buy_mode, multibuy) = (state().lock().fast_buy_mode, K_MULTIBUY.bool_or(true));
+            let (fast_buy_mode, multibuy) = (state().lock().fast_buy_mode, K_MULTIBUY.bool_or(false));
             let act = classify_store_click(true, fast_buy_mode, multibuy, shift, ctrl, alt, true);
             if act == STORE_ACT_BUY_ONE && ghost == 0 && send_buy_now(oid, resolve_buy_target_owner()) {
                 return;

@@ -347,6 +347,8 @@ public sealed unsafe class StoreService : IExtenderService
     internal static void SelfCheck(ExtenderLog log)
     {
         var check = new Checker(log, "StoreService.SelfCheck");
+        check.Expect(StoreKnobs.FastBuy.Default == StoreKnobs.FastBuyOff && !StoreKnobs.MultiBuy.Default,
+            "fast buying options default to off so plain clicks never surprise players");
         var okQuote = new RustStoreSellQuote { Ok = 1, Status = RustHost.SellStatusOk, Equipped = 0, Price = 250, StoreGold = -1 };
         string line = FormatSellTooltip(in okQuote, true, true, "Shift+Right-click");
         check.Expect(line.Contains("250 gp") && line.Contains("Shift+Right-click to sell"), $"ok tooltip ({line})");
