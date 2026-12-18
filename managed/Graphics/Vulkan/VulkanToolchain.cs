@@ -1,21 +1,18 @@
 using System;
-using System.Buffers;
-using System.Buffers.Binary;
-using System.Collections.Concurrent;
-using System.Collections.Generic;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
 using CX.Framework;
+using CX.Graphics.Rhi;
 using CX.Rhi;
-using Vortice.ShaderCompiler;
 
 namespace CX.Graphics;
 
-/// <summary>The GPU toolchain shipped beside the extender: shaderc, which turns a stage's GLSL into SPIR-V
-/// while the game runs, and the Vulkan memory allocator. Nothing here renders -- the Vulkan backend is its
-/// own work, and this is the loader and the compiler call it will be built on.</summary>
+/// <summary>The GPU toolchain shipped beside the extender: shaderc, which turns a stage's GLSL into SPIR-V while the
+/// game runs, and the Vulkan memory allocator. The Rust toolchain (<c>cxrs_vk_tc_*</c>) loads and calls both; this
+/// names the on-disk SPIR-V cache folder to it (Rust keys, reads, writes and sweeps the module files) and runs the
+/// precompile workers its entry points are called on.</summary>
 public static unsafe partial class VulkanToolchain
 {
     /// <summary>The memory allocator's own leaf, named apart because its VIRTUAL blocks are CPU bookkeeping a
@@ -26,7 +23,7 @@ public static unsafe partial class VulkanToolchain
     internal static readonly string ShadercLibrary = OperatingSystem.IsWindows() ? "shaderc_shared.dll" : "libshaderc_shared.so";
 
     /// <summary>The native libraries the build scripts stage beside us, by the leaf name each OS loads.
-    /// The Vulkan loader itself is not here: it belongs to the machine, and the bindings find it.</summary>
+    /// The Vulkan loader itself is not here: it belongs to the machine, and the Rust toolchain finds it.</summary>
     internal static readonly string[] Libraries = [ShadercLibrary, VmaLibrary];
 
     /// <summary>The folder the extender was installed into: the one the launcher loaded it from, or the
@@ -36,10 +33,14 @@ public static unsafe partial class VulkanToolchain
             ? Path.GetDirectoryName(Path.GetFullPath(m)) ?? AppContext.BaseDirectory
             : AppContext.BaseDirectory;
 
-    /// <summary>Loads one staged library by absolute path, so the by-soname load inside the bindings finds
-    /// ours and no system copy can answer instead. Idempotent; the handle lives for the session.</summary>
-    internal static bool Load(string leaf) =>
-        NativeLibrary.TryLoad(Path.Combine(InstallFolder, leaf), out _);
+    /// <summary>True when the staged <paramref name="leaf"/> loads from the install folder. Also hands that folder
+    /// to the Rust toolchain once (<see cref="Init"/>), which opens the same files for every compile and device.</summary>
+    internal static bool Load(string leaf)
+    {
+        bool staged = NativeLibrary.TryLoad(Path.Combine(InstallFolder, leaf), out _);
+        Init();
+        return staged;
+    }
 
     /// <summary>Where each kind of GL binding point lands in the one descriptor set: GL numbers samplers, uniform
     /// blocks, storage blocks and images apart, Vulkan in one space, so each kind is shifted past the last.</summary>
@@ -49,231 +50,204 @@ public static unsafe partial class VulkanToolchain
     /// (<c>VkBackend.Bindless</c>). Set 0 is the per-bind set the binding bases above lay out.</summary>
     internal const uint BindlessSet = 1;
 
-    /// <summary>Direct C API bindings into the staged <c>shaderc_shared</c> library. Calling shaderc directly
-    /// without <c>shaderc_compile_options_set_include_callbacks</c> guarantees shaderc can never open files on
-    /// disk, unlike <see cref="Vortice.ShaderCompiler.Compiler"/> which always installs a filesystem resolver.</summary>
-    private sealed class ShadercApi
-    {
-        public readonly delegate* unmanaged[Cdecl]<IntPtr> CompilerInitialize;
-        public readonly delegate* unmanaged[Cdecl]<IntPtr, void> CompilerRelease;
-        public readonly delegate* unmanaged[Cdecl]<IntPtr> OptionsInitialize;
-        public readonly delegate* unmanaged[Cdecl]<IntPtr, void> OptionsRelease;
-        public readonly delegate* unmanaged[Cdecl]<IntPtr, int, uint, void> OptionsSetTargetEnv;
-        public readonly delegate* unmanaged[Cdecl]<IntPtr, byte, void> OptionsSetAutoMapLocations;
-        public readonly delegate* unmanaged[Cdecl]<IntPtr, int, uint, void> OptionsSetBindingBase;
-        public readonly delegate* unmanaged[Cdecl]<IntPtr, byte*, nuint, int, byte*, byte*, IntPtr, IntPtr> CompileIntoSpv;
-        public readonly delegate* unmanaged[Cdecl]<IntPtr, int> ResultGetStatus;
-        public readonly delegate* unmanaged[Cdecl]<IntPtr, nuint> ResultGetLength;
-        public readonly delegate* unmanaged[Cdecl]<IntPtr, byte*> ResultGetBytes;
-        public readonly delegate* unmanaged[Cdecl]<IntPtr, byte*> ResultGetErrorMessage;
-        public readonly delegate* unmanaged[Cdecl]<IntPtr, void> ResultRelease;
-
-        public ShadercApi(IntPtr lib)
-        {
-            CompilerInitialize = (delegate* unmanaged[Cdecl]<IntPtr>)NativeLibrary.GetExport(lib, "shaderc_compiler_initialize");
-            CompilerRelease = (delegate* unmanaged[Cdecl]<IntPtr, void>)NativeLibrary.GetExport(lib, "shaderc_compiler_release");
-            OptionsInitialize = (delegate* unmanaged[Cdecl]<IntPtr>)NativeLibrary.GetExport(lib, "shaderc_compile_options_initialize");
-            OptionsRelease = (delegate* unmanaged[Cdecl]<IntPtr, void>)NativeLibrary.GetExport(lib, "shaderc_compile_options_release");
-            OptionsSetTargetEnv = (delegate* unmanaged[Cdecl]<IntPtr, int, uint, void>)NativeLibrary.GetExport(lib, "shaderc_compile_options_set_target_env");
-            OptionsSetAutoMapLocations = (delegate* unmanaged[Cdecl]<IntPtr, byte, void>)NativeLibrary.GetExport(lib, "shaderc_compile_options_set_auto_map_locations");
-            OptionsSetBindingBase = (delegate* unmanaged[Cdecl]<IntPtr, int, uint, void>)NativeLibrary.GetExport(lib, "shaderc_compile_options_set_binding_base");
-            CompileIntoSpv = (delegate* unmanaged[Cdecl]<IntPtr, byte*, nuint, int, byte*, byte*, IntPtr, IntPtr>)NativeLibrary.GetExport(lib, "shaderc_compile_into_spv");
-            ResultGetStatus = (delegate* unmanaged[Cdecl]<IntPtr, int>)NativeLibrary.GetExport(lib, "shaderc_result_get_compilation_status");
-            ResultGetLength = (delegate* unmanaged[Cdecl]<IntPtr, nuint>)NativeLibrary.GetExport(lib, "shaderc_result_get_length");
-            ResultGetBytes = (delegate* unmanaged[Cdecl]<IntPtr, byte*>)NativeLibrary.GetExport(lib, "shaderc_result_get_bytes");
-            ResultGetErrorMessage = (delegate* unmanaged[Cdecl]<IntPtr, byte*>)NativeLibrary.GetExport(lib, "shaderc_result_get_error_message");
-            ResultRelease = (delegate* unmanaged[Cdecl]<IntPtr, void>)NativeLibrary.GetExport(lib, "shaderc_result_release");
-        }
-    }
-
     private sealed class ToolchainState
     {
-        public int FreshCompiles;
-        public readonly ConcurrentDictionary<string, byte[]> MemCache = new(StringComparer.Ordinal);
-        public readonly object ShadercLock = new();
-        public ShadercApi? Shaderc;
+        /// <summary>0 before <see cref="Init"/>, 1 when the loader, shaderc and VMA all loaded, 2 when one was refused.</summary>
+        public int Loaded;
+        public string Refusal = "";
+        public readonly object InitLock = new();
+        /// <summary>The cache folder last handed to the Rust toolchain (<see cref="SyncCacheDir"/>).</summary>
+        public string? CacheDir;
     }
 
     private static readonly ToolchainState _state = new();
 
-    private static ShadercApi? ResolveShaderc()
+    /// <summary>Hands the install folder to the Rust toolchain, once per process (its first call wins). True when the
+    /// Vulkan loader, shaderc and VMA all loaded; <see cref="Refusal"/> says why not.</summary>
+    internal static bool Init()
     {
-        ShadercApi? api = Volatile.Read(ref _state.Shaderc);
-        if (api != null) return api;
-        lock (_state.ShadercLock)
+        int loaded = Volatile.Read(ref _state.Loaded);
+        if (loaded != 0) return loaded == 1;
+        lock (_state.InitLock)
         {
-            api = _state.Shaderc;
-            if (api != null) return api;
-            if (!NativeLibrary.TryLoad(Path.Combine(InstallFolder, ShadercLibrary), out IntPtr lib))
-                return null;
-            api = new ShadercApi(lib);
-            Volatile.Write(ref _state.Shaderc, api);
-            return api;
+            if (_state.Loaded != 0) return _state.Loaded == 1;
+            byte[] folder = Encoding.UTF8.GetBytes(InstallFolder);
+            byte ok;
+            fixed (byte* p = folder) ok = VkNative.cxrs_vk_tc_init(p, (nuint)folder.Length);
+            _state.Refusal = ok != 0 ? "" : VkNative.Text(&VkNative.cxrs_vk_tc_refusal);
+            Volatile.Write(ref _state.Loaded, ok != 0 ? 1 : 2);
         }
+        // shaderc and the module cache need no Vulkan loader: the folder is named whatever else was refused
+        SyncCacheDir();
+        return Volatile.Read(ref _state.Loaded) == 1;
     }
 
-    /// <summary>GLSL to a SPIR-V module through the staged shaderc, for the Vulkan 1.3 environment -- which
-    /// the specification pins to SPIR-V 1.6 -- with GL's binding spaces shifted apart (<see cref="UniformBase"/>)
-    /// and unlocated stage inputs and outputs numbered in declaration order. Returns null and fills
-    /// <paramref name="error"/> with shaderc's own diagnostic when the source is refused.</summary>
-    internal static byte[]? Compile(string source, string name, ShaderKind kind, out string error)
+    /// <summary>Why the toolchain refused a library, empty when it loaded every one (or before <see cref="Init"/>).</summary>
+    internal static string Refusal => _state.Refusal;
+
+    /// <summary>GLSL to a SPIR-V module for the Vulkan 1.3 environment -- which the specification pins to SPIR-V
+    /// 1.6 -- with GL's binding spaces shifted apart (<see cref="UniformBase"/>) and unlocated stage inputs and
+    /// outputs numbered in declaration order. Returns null and fills <paramref name="error"/> with shaderc's own
+    /// diagnostic when the source is refused.</summary>
+    internal static byte[]? Compile(string source, string name, ShaderStage kind, out string error)
         => CompileCore(source, name, kind, notify: true, out error);
 
-    /// <summary>Background-thread variant of <see cref="Compile"/> that skips UI <c>CompileNotice</c> while
-    /// enforcing the exact same cache key, <c>#include</c> rejection, and callback-free shaderc invocation.</summary>
-    internal static byte[]? CompileOffThread(string source, string name, ShaderKind kind, out string error)
+    /// <summary>Background-thread variant of <see cref="Compile"/> that skips the UI <c>CompileNotice</c>; the same
+    /// Rust cache key, <c>#include</c> refusal and callback-free shaderc invocation.</summary>
+    internal static byte[]? CompileOffThread(string source, string name, ShaderStage kind, out string error)
         => CompileCore(source, name, kind, notify: false, out error);
 
-    private static byte[]? CompileCore(string source, string name, ShaderKind kind, bool notify, out string error)
+    private static byte[]? CompileCore(string source, string name, ShaderStage kind, bool notify, out string error)
     {
-        if (HasUnresolvedInclude(source))
+        Init();
+        SyncCacheDir();
+        byte[] src = Encoding.UTF8.GetBytes(source), label = Encoding.UTF8.GetBytes(name);
+        IntPtr r = CompileNative(src, label, kind, notify);
+        // A stage no cache holds comes back uncompiled with a notice owed: the notice goes up before the compile.
+        if (notify && r != IntPtr.Zero && VkNative.cxrs_vk_tc_result_notice(r) != 0)
         {
-            error = $"refused '{name}': unresolved #include directive after CX splice";
-            return null;
+            VkNative.cxrs_vk_tc_result_free(r);
+            CX.Alloy.LightmapBake.CompileNotice();
+            r = CompileNative(src, label, kind, notify: false);
         }
-        string key = CacheKey(source, kind);
-        // PrecompileBatch already verified or compiled this exact source and kind.
-        // Keep ordinary one-off content out of the resident cache.
-        if (_state.MemCache.TryGetValue(key, out byte[]? resident))
-        {
-            error = "";
-            return resident;
-        }
-        string cached = Path.Combine(ShaderCache.Dir, $"vk-{key}.spv");
-        if (Cached(cached) is { } hit)
-        {
-            error = "";
-            return hit;
-        }
-        if (notify) CX.Alloy.LightmapBake.CompileNotice();
-        Interlocked.Increment(ref _state.FreshCompiles);
-        byte[]? spirv = CompileFresh(source, name, kind, out error);
-        if (spirv != null)
-            CacheFile.Write(cached, spirv);
+        byte[]? spirv = Take(r, out error);
+        DrainCacheDamage();
         return spirv;
     }
 
-    /// <summary>Compiles every uncached stage in <paramref name="stages"/> in parallel across CPU worker threads,
-    /// populating both the in-memory and on-disk SPIR-V caches so subsequent <see cref="Compile"/> calls hit
-    /// immediately. No-op when every stage is already cached.</summary>
-    internal static void PrecompileBatch(ReadOnlySpan<(string Source, string Name, ShaderKind Kind)> stages)
+    /// <summary>Moves the names of the damaged files the Rust toolchain threw away into <see cref="CacheFile"/>'s
+    /// tally, which says them in its one line. Allocates nothing when there are none.</summary>
+    private static void DrainCacheDamage()
+    {
+        const int cap = 1024;
+        byte* buf = stackalloc byte[cap];
+        for (nuint len; (len = VkNative.cxrs_vk_tc_take_cache_damage(buf, cap)) != 0;)
+            foreach (string leaf in VkNative.Utf8(buf, len).Split('\n', StringSplitOptions.RemoveEmptyEntries)) CacheFile.NoteDamaged(leaf);
+    }
+
+    /// <summary>One <c>cxrs_vk_tc_compile</c>: the Rust toolchain refuses an unresolved <c>#include</c>, answers from its
+    /// resident cache and then the module file in <see cref="ShaderCache.Dir"/>, and only then compiles and writes
+    /// that file. <paramref name="notify"/> asks it to stop short of a compile so the notice can go up first.</summary>
+    private static IntPtr CompileNative(byte[] src, byte[] label, ShaderStage kind, bool notify)
+    {
+        fixed (byte* s = src)
+        fixed (byte* l = label)
+            return VkNative.cxrs_vk_tc_compile(s, (nuint)src.Length, l, (nuint)label.Length, (byte)kind, notify ? (byte)1 : (byte)0);
+    }
+
+    /// <summary>Names <see cref="ShaderCache.Dir"/> to the Rust toolchain when it is not the folder it was last given:
+    /// before the first compile, and again after the user folders move (Rust sweeps a folder it is newly given).
+    /// Needs only <see cref="Init"/> to have run, not every library to have loaded: a machine with no Vulkan loader
+    /// still compiles and caches.</summary>
+    private static void SyncCacheDir()
+    {
+        if (Volatile.Read(ref _state.Loaded) == 0) return;
+        string dir = ShaderCache.Dir;
+        if (string.Equals(Volatile.Read(ref _state.CacheDir), dir, StringComparison.Ordinal)) return;
+        byte[] utf8 = Encoding.UTF8.GetBytes(dir);
+        byte ok;
+        fixed (byte* p = utf8) ok = VkNative.cxrs_vk_tc_set_cache_dir(p, (nuint)utf8.Length);
+        if (ok != 0) Volatile.Write(ref _state.CacheDir, dir);
+    }
+
+    /// <summary>Once a frame, on the main thread: damaged modules handed to <see cref="CacheFile"/>'s tally, and the
+    /// "Compiling shaders" notice for compiles Rust ran without asking first. Allocates nothing when there is
+    /// nothing to say.</summary>
+    internal static void AfterFrame()
+    {
+        DrainCacheDamage();
+        if (VkNative.cxrs_vk_tc_take_notices() != 0) CX.Alloy.LightmapBake.CompileNotice();
+    }
+
+    /// <summary>Compiles every uncached stage in <paramref name="stages"/> in parallel across CPU worker threads into
+    /// the Rust toolchain's resident cache (which also writes each module file), so later <see cref="Compile"/>
+    /// calls hit at once. Rust says which stages miss; no-op when none does.</summary>
+    internal static void PrecompileBatch(ReadOnlySpan<(string Source, string Name, ShaderStage Kind)> stages)
     {
         if (stages.Length == 0) return;
-        string dir = ShaderCache.Dir;
-        List<(string Key, string Path, string Source, string Name, ShaderKind Kind)>? misses = null;
-        HashSet<string>? seen = null;
-        for (int i = 0; i < stages.Length; i++)
-        {
-            var s = stages[i];
-            if (string.IsNullOrEmpty(s.Source) || HasUnresolvedInclude(s.Source)) continue;
-            string key = CacheKey(s.Source, s.Kind);
-            if (_state.MemCache.ContainsKey(key)) continue;
-            if (seen != null && !seen.Add(key)) continue;
-            string cached = Path.Combine(dir, $"vk-{key}.spv");
-            if (Cached(cached) is { } hit)
-            {
-                _state.MemCache.TryAdd(key, hit);
-                continue;
-            }
-            seen ??= new HashSet<string>(StringComparer.Ordinal) { key };
-            misses ??= new();
-            misses.Add((key, cached, s.Source, s.Name, s.Kind));
-        }
-        if (misses == null || misses.Count == 0) return;
-        if (ResolveShaderc() is not { } api) return;
-        CX.Alloy.LightmapBake.CompileNotice();
-        int workers = RustHost.P16TcPrecompileWorkers(misses.Count, Environment.ProcessorCount);
-        if (workers == 1)
-        {
-            IntPtr compiler = api.CompilerInitialize();
-            if (compiler == IntPtr.Zero) return;
-            try
-            {
-                for (int i = 0; i < misses.Count; i++)
-                    CompileOne(api, compiler, misses[i]);
-            }
-            finally { api.CompilerRelease(compiler); }
-            return;
-        }
-        int next = -1;
-        var threads = new Thread[workers];
-        for (int w = 0; w < workers; w++)
-        {
-            threads[w] = new Thread(() =>
-            {
-                IntPtr compiler = api.CompilerInitialize();
-                if (compiler == IntPtr.Zero) return;
-                try
-                {
-                    while (true)
-                    {
-                        int idx = Interlocked.Increment(ref next);
-                        if (idx >= misses.Count) break;
-                        CompileOne(api, compiler, misses[idx]);
-                    }
-                }
-                finally { api.CompilerRelease(compiler); }
-            })
-            { Name = $"cx-shaderc-{w}", IsBackground = true };
-            threads[w].Start();
-        }
-        for (int w = 0; w < workers; w++) threads[w].Join();
-    }
-
-    private static void CompileOne(ShadercApi api, IntPtr compiler, (string Key, string Path, string Source, string Name, ShaderKind Kind) item)
-    {
-        Interlocked.Increment(ref _state.FreshCompiles);
-        byte[]? spirv = CompileWith(api, compiler, item.Source, item.Name, item.Kind, out _);
-        if (spirv != null)
-        {
-            _state.MemCache.TryAdd(item.Key, spirv);
-            CacheFile.Write(item.Path, spirv);
-        }
-    }
-
-    /// <summary>Returns cached SPIR-V bytes for (<paramref name="source"/>, <paramref name="kind"/>) from the
-    /// in-memory cache without compiling, or null if not present.</summary>
-    internal static byte[]? TryGetCached(string source, ShaderKind kind)
-        => _state.MemCache.TryGetValue(CacheKey(source, kind), out byte[]? spirv) ? spirv : null;
-
-    /// <summary>Stages shaderc compiled this session, the disk cache having none.</summary>
-    internal static int FreshCompiles => Volatile.Read(ref _state.FreshCompiles);
-
-    /// <summary>Bumped whenever <see cref="CompileFresh"/>'s options or hash format change: a module cached under
-    /// the old ones is then never read.</summary>
-    private const uint CacheVersion = 2;
-
-    /// <summary>Collision-resistant SHA-256 cache key of one stage: <see cref="CacheVersion"/>, its kind, and its
-    /// exact UTF-8 source text.</summary>
-    private static string CacheKey(string source, ShaderKind kind)
-    {
-        int total = 8 + Encoding.UTF8.GetByteCount(source);
-        byte[] buf = ArrayPool<byte>.Shared.Rent(total);
+        Init();   // shaderc alone compiles the batch: a refused loader or VMA does not stop it
+        SyncCacheDir();
+        int n = stages.Length;
+        var all = new VkNative.StageSourceFfi[n];
+        var srcPins = new GCHandle[n];
+        var namePins = new GCHandle[n];
         try
         {
-            Span<byte> span = buf.AsSpan(0, total);
-            RustHost.P16TcWriteCacheKeyHeader(CacheVersion, (uint)kind, span);
-            Encoding.UTF8.GetBytes(source, span.Slice(8));
-            Span<byte> digest = stackalloc byte[32];
-            Sha256.HashData(span, digest);
-            return Convert.ToHexStringLower(digest);
+            for (int i = 0; i < n; i++)
+            {
+                var s = stages[i];
+                byte[] src = Encoding.UTF8.GetBytes(s.Source ?? ""), name = Encoding.UTF8.GetBytes(s.Name ?? "");
+                srcPins[i] = GCHandle.Alloc(src, GCHandleType.Pinned);
+                namePins[i] = GCHandle.Alloc(name, GCHandleType.Pinned);
+                all[i] = new VkNative.StageSourceFfi
+                {
+                    Source = srcPins[i].AddrOfPinnedObject(), SourceLen = (nuint)src.Length,
+                    Name = namePins[i].AddrOfPinnedObject(), NameLen = (nuint)name.Length, Kind = (byte)s.Kind,
+                };
+            }
+            var missed = new byte[n];
+            uint count;
+            fixed (VkNative.StageSourceFfi* p = all)
+            fixed (byte* m = missed)
+                count = VkNative.cxrs_vk_tc_precompile_misses(p, (nuint)n, m);
+            if (count == 0) return;
+            var todo = new VkNative.StageSourceFfi[count];
+            for (int i = 0, k = 0; i < n && k < todo.Length; i++) if (missed[i] != 0) todo[k++] = all[i];
+            CX.Alloy.LightmapBake.CompileNotice();
+            int workers = Math.Max(1, RustHost.P16TcPrecompileWorkers(todo.Length, Environment.ProcessorCount));
+            if (workers == 1) PrecompileShare(todo, 0, 1);
+            else
+            {
+                var threads = new Thread[workers];
+                for (int w = 0; w < workers; w++)
+                {
+                    int share = w;
+                    threads[w] = new Thread(() => PrecompileShare(todo, share, workers)) { Name = $"cx-shaderc-{w}", IsBackground = true };
+                    threads[w].Start();
+                }
+                for (int w = 0; w < workers; w++) threads[w].Join();
+            }
         }
         finally
         {
-            ArrayPool<byte>.Shared.Return(buf);
+            for (int k = 0; k < n; k++)
+            {
+                if (srcPins[k].IsAllocated) srcPins[k].Free();
+                if (namePins[k].IsAllocated) namePins[k].Free();
+            }
         }
     }
 
-    /// <summary>A cached module, touched so the sweep keeps it; null when there is none, or CacheFile refused the file.</summary>
-    private static byte[]? Cached(string path)
+    /// <summary>Every <paramref name="of"/>-th stage from <paramref name="share"/>, compiled into the Rust resident cache in
+    /// one <c>cxrs_vk_tc_precompile</c> call. Runs on a precompile worker; the caller keeps the strings pinned.</summary>
+    private static void PrecompileShare(VkNative.StageSourceFfi[] todo, int share, int of)
     {
-        try
-        {
-            if (CacheFile.Read(path) is not { } b) return null;
-            File.SetLastWriteTimeUtc(path, DateTime.UtcNow);
-            return b;
-        }
-        catch (IOException) { return null; } catch (UnauthorizedAccessException) { return null; }
+        int n = (todo.Length - share + of - 1) / of;
+        if (n <= 0) return;
+        var mine = new VkNative.StageSourceFfi[n];
+        for (int k = 0, i = share; k < n; k++, i += of) mine[k] = todo[i];
+        fixed (VkNative.StageSourceFfi* p = mine) VkNative.cxrs_vk_tc_precompile(p, (nuint)n);
+    }
+
+    /// <summary>Returns cached SPIR-V bytes for (<paramref name="source"/>, <paramref name="kind"/>) without compiling,
+    /// from the Rust toolchain's resident cache. Null if it does not hold it.</summary>
+    internal static byte[]? TryGetCached(string source, ShaderStage kind) => TryCachedNative(source, kind);
+
+    /// <summary>Stages shaderc compiled this session, the caches having none (the Rust toolchain's count).</summary>
+    internal static int FreshCompiles => (int)Math.Min(VkNative.cxrs_vk_tc_fresh_compiles(), int.MaxValue);
+
+    /// <summary>Where the module for this source and kind lives on disk, as the Rust toolchain keys it; empty before
+    /// <see cref="Init"/>. For the cache self-checks, which plant and damage that file.</summary>
+    internal static string CachePath(string source, ShaderStage kind)
+    {
+        Init();
+        SyncCacheDir();
+        byte[] src = Encoding.UTF8.GetBytes(source);
+        const int cap = 1024;
+        byte* buf = stackalloc byte[cap];
+        nuint len;
+        fixed (byte* s = src) len = VkNative.cxrs_vk_tc_cache_path(s, (nuint)src.Length, (byte)kind, buf, cap);
+        return len <= cap ? VkNative.Utf8(buf, len) : "";
     }
 
     /// <summary>True when <paramref name="source"/> contains a preprocessor <c>#include</c> directive outside GLSL
@@ -301,92 +275,37 @@ public static unsafe partial class VulkanToolchain
     /// <summary>True iff <paramref name="bytes"/> carries a valid SPIR-V 1.6 module header.</summary>
     internal static bool SpirvHeaderValid(ReadOnlySpan<byte> bytes) => RustHost.P16TcSpirvHeaderValid(bytes);
 
-    /// <summary>The compile itself, uncached.</summary>
-    private static byte[]? CompileFresh(string source, string name, ShaderKind kind, out string error)
+    /// <summary>The Rust toolchain's resident module for this stage, or null on a miss.</summary>
+    private static byte[]? TryCachedNative(string source, ShaderStage kind)
     {
-        if (ResolveShaderc() is not { } api)
-        {
-            error = $"shaderc library '{ShadercLibrary}' could not be loaded";
-            return null;
-        }
-        IntPtr compiler = api.CompilerInitialize();
-        if (compiler == IntPtr.Zero)
-        {
-            error = "shaderc_compiler_initialize returned null";
-            return null;
-        }
-        try { return CompileWith(api, compiler, source, name, kind, out error); }
-        finally { api.CompilerRelease(compiler); }
+        if (Volatile.Read(ref _state.Loaded) == 0) return null;
+        byte[] src = Encoding.UTF8.GetBytes(source);
+        IntPtr r;
+        fixed (byte* s = src) r = VkNative.cxrs_vk_tc_try_cached(s, (nuint)src.Length, (byte)kind);
+        return r == IntPtr.Zero ? null : Take(r, out _);
     }
 
-    /// <summary>The single shaderc invocation choke point. Refuses unresolved <c>#include</c> directives before
-    /// invoking shaderc and never registers include callbacks so shaderc cannot touch the filesystem.</summary>
-    private static byte[]? CompileWith(ShadercApi api, IntPtr compiler, string source, string name, ShaderKind kind, out string error)
+    /// <summary>A compile result's module copied out (null when refused, with the toolchain's reason), the result freed.</summary>
+    private static byte[]? Take(IntPtr r, out string error)
     {
-        if (HasUnresolvedInclude(source))
+        if (r == IntPtr.Zero)
         {
-            error = $"refused '{name}': unresolved #include directive after CX splice";
-            return null;
-        }
-        return CompileRawNoIncludes(api, compiler, source, name, kind, out error);
-    }
-
-    /// <summary>Low-level shaderc compile with zero include callbacks installed (also exercised directly by
-    /// <see cref="SelfCheck"/> to verify shaderc itself cannot open files on disk).</summary>
-    private static byte[]? CompileRawNoIncludes(ShadercApi api, IntPtr compiler, string source, string name, ShaderKind kind, out string error)
-    {
-        IntPtr options = api.OptionsInitialize();
-        if (options == IntPtr.Zero)
-        {
-            error = "shaderc_compile_options_initialize returned null";
+            error = "the toolchain refused the compile's arguments";
             return null;
         }
         try
         {
-            api.OptionsSetTargetEnv(options, (int)TargetEnvironment.Vulkan, (uint)TargetEnvironmentVersion.Vulkan_1_3);
-            api.OptionsSetAutoMapLocations(options, 1);
-            api.OptionsSetBindingBase(options, (int)UniformKind.Buffer, UniformBase);
-            api.OptionsSetBindingBase(options, (int)UniformKind.StorageBuffer, StorageBase);
-            api.OptionsSetBindingBase(options, (int)UniformKind.Image, ImageBase);
-
-            byte[] srcBytes = Encoding.UTF8.GetBytes(source);
-            RustHost.P16TcSanitizeAscii(srcBytes);
-            byte[] nameBytes = Encoding.UTF8.GetBytes(name + "\0");
-            byte[] entryBytes = "main\0"u8.ToArray();
-            IntPtr result;
-            fixed (byte* pSrc = srcBytes)
-            fixed (byte* pName = nameBytes)
-            fixed (byte* pEntry = entryBytes)
-                result = api.CompileIntoSpv(compiler, pSrc, (nuint)srcBytes.Length, (int)kind, pName, pEntry, options);
-            if (result == IntPtr.Zero)
+            nuint len;
+            byte* spv = VkNative.cxrs_vk_tc_result_spirv(r, &len);
+            if (spv != null && len > 0 && len <= int.MaxValue)
             {
-                error = "shaderc_compile_into_spv returned null";
-                return null;
+                error = "";
+                return Native.Bytes((IntPtr)spv, (int)len).ToArray();
             }
-            try
-            {
-                var status = (CompilationStatus)api.ResultGetStatus(result);
-                if (status == CompilationStatus.Success)
-                {
-                    nuint len = api.ResultGetLength(result);
-                    byte* ptr = api.ResultGetBytes(result);
-                    if (ptr == null || len == 0 || len > int.MaxValue)
-                    {
-                        error = "shaderc returned empty bytecode";
-                        return null;
-                    }
-                    byte[] spirv = new byte[(int)len];
-                    Marshal.Copy((IntPtr)ptr, spirv, 0, (int)len);
-                    error = "";
-                    return spirv;
-                }
-                byte* errPtr = api.ResultGetErrorMessage(result);
-                string? msg = errPtr != null ? Marshal.PtrToStringUTF8((IntPtr)errPtr) : null;
-                error = string.IsNullOrEmpty(msg) ? status.ToString() : msg;
-                return null;
-            }
-            finally { api.ResultRelease(result); }
+            error = VkNative.Text(r, &VkNative.cxrs_vk_tc_result_error);
+            if (error.Length == 0) error = "shaderc returned empty bytecode";
+            return null;
         }
-        finally { api.OptionsRelease(options); }
+        finally { VkNative.cxrs_vk_tc_result_free(r); }
     }
 }

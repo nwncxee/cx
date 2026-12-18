@@ -3,7 +3,6 @@ using System.Collections.Generic;
 using CX.Framework;
 using CX.Graphics.Rhi;
 using CX.Rhi;
-using Vortice.ShaderCompiler;
 
 namespace CX.Alloy;
 
@@ -120,8 +119,8 @@ public sealed unsafe partial class AlloyRenderer
         var units = new Dictionary<string, uint>(StringComparer.Ordinal) { ["uId"] = 0 };
         VkProgramText t = VkGlsl.Translate(ShaderSource.Get("cx_fullscreen_v.glsl"), IdTarget.VizFs, units);
         string ve = "", fe = "";
-        byte[]? vs = t.Error == null ? CX.Graphics.VulkanToolchain.Compile(VkBackend.Translate(t.Vs), "vk id viz vs", ShaderKind.VertexShader, out ve) : null;
-        byte[]? fs = t.Error == null ? CX.Graphics.VulkanToolchain.Compile(VkBackend.Translate(t.Fs), "vk id viz fs", ShaderKind.FragmentShader, out fe) : null;
+        byte[]? vs = t.Error == null ? CX.Graphics.VulkanToolchain.Compile(VkBackend.Translate(t.Vs), "vk id viz vs", ShaderStage.Vertex, out ve) : null;
+        byte[]? fs = t.Error == null ? CX.Graphics.VulkanToolchain.Compile(VkBackend.Translate(t.Fs), "vk id viz fs", ShaderStage.Fragment, out fe) : null;
         if (vs == null || fs == null)
         {
             s.VizRefused = true;

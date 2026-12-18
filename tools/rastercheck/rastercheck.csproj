@@ -15,7 +15,8 @@
     <Compile Include="../../managed/Alloy/Core/Texel.cs" />
   </ItemGroup>
   <Target Name="EnsureCxRs" BeforeTargets="Build" Condition="!Exists('../../build/libcxrs.so')">
-    <Exec Command="cargo rustc --manifest-path ../../rust/Cargo.toml --target-dir ../../build/rust-target --release --offline --quiet -p cx_ffi --lib --crate-type cdylib" />
+    <!-- tools/cargo-src.sh: the locked crates, from the Nix shell's vendor or fetched first. -->
+    <Exec WorkingDirectory="../.." Command="bash -c '. tools/cargo-src.sh &amp;&amp; cx_cargo_fetch &amp;&amp; cargo rustc --manifest-path rust/Cargo.toml --target-dir build/rust-target &quot;${CX_CARGO_SRC[@]}&quot; --release --offline --quiet -p cx_ffi &quot;${CX_CARGO_SHIP[@]}&quot; --lib --crate-type cdylib &quot;${CX_CDYLIB_LINK[@]}&quot;'" />
     <Copy SourceFiles="../../build/rust-target/release/libcx_rs.so" DestinationFiles="../../build/libcxrs.so" />
   </Target>
   <ItemGroup>

@@ -5,7 +5,6 @@ using CX.Framework;
 using CX.Graphics;
 using CX.Graphics.Rhi;
 using CX.Rhi;
-using Vortice.ShaderCompiler;
 
 namespace CX.Alloy;
 
@@ -27,8 +26,8 @@ internal static partial class GpuGolden
 
     private static void LinkedVerticesSelfCheck(VkBackend vk, Checker check, ExtenderLog log)
     {
-        byte[]? v = VulkanToolchain.Compile(VertsVs, "golden verts vs", ShaderKind.VertexShader, out string ve);
-        byte[]? f = VulkanToolchain.Compile(VertsFs, "golden verts fs", ShaderKind.FragmentShader, out string fe);
+        byte[]? v = VulkanToolchain.Compile(VertsVs, "golden verts vs", ShaderStage.Vertex, out string ve);
+        byte[]? f = VulkanToolchain.Compile(VertsFs, "golden verts fs", ShaderStage.Fragment, out string fe);
         if (v == null || f == null) { check.Expect(false, $"the vertex fixture did not compile -- {(v == null ? ve : fe)}"); return; }
         ShaderId vs = vk.CreateShader(ShaderStage.Vertex, v, "golden verts vs"), fs = vk.CreateShader(ShaderStage.Fragment, f, "golden verts fs");
         VertexLayoutId layout = vk.CreateVertexLayout(new VertexLayoutDesc(

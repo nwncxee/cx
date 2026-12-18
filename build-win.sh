@@ -77,11 +77,17 @@ clang-cl -c -O2 -MT -GS- $WINC -Ithird_party/monocypher third_party/monocypher/m
 clang-cl -c -O2 -MT -GS- $WINC -Ithird_party/monocypher third_party/monocypher/monocypher-ed25519.c -Fo:build/monocypher-ed25519_win.obj
 llvm-lib -out:build/cxsig.lib build/monocypher_win.obj build/monocypher-ed25519_win.obj
 # Verified Rust worker core (rust/cx_ffi): static CRT (/MT) to match NativeAOT, offline sysroot from `nix develop -f . win`.
+# The crates.io crates come from the same shell's vendor (tools/cargo-src.sh). They need only core and alloc, all
+# the sysroot holds; RUSTFLAGS reaches target crates only when --target is given, so build scripts and proc
+# macros (bytemuck_derive) still build against the host std.
 [ -n "${RUST_WIN_SYSROOT:-}" ] || { echo "!! RUST_WIN_SYSROOT is unset -- run inside nix develop -f . win" >&2; exit 1; }
+[ -n "${CX_CARGO_VENDOR:-}" ] || { echo "!! CX_CARGO_VENDOR is unset -- run inside nix develop -f . win" >&2; exit 1; }
+# shellcheck source=tools/cargo-src.sh
+. tools/cargo-src.sh
 echo ">> building Rust core (cx_rs.lib, x86_64-pc-windows-msvc cross)..."
 RUSTFLAGS="--sysroot $RUST_WIN_SYSROOT -C target-feature=+crt-static" \
-  cargo build --manifest-path rust/Cargo.toml --target-dir build/rust-target --release --offline --quiet \
-    --target x86_64-pc-windows-msvc -p cx_ffi
+  cargo build --manifest-path rust/Cargo.toml --target-dir build/rust-target "${CX_CARGO_SRC[@]}" --release --offline --quiet \
+    --target x86_64-pc-windows-msvc -p cx_ffi "${CX_CARGO_SHIP[@]}"
 cp build/rust-target/x86_64-pc-windows-msvc/release/cx_rs.lib build/cx_rs.lib
 # #673: xatlas for version.dll, the same flags as build.sh's (see there); /MT to match NativeAOT's static CRT.
 if [ ! -f build/cxatlas.lib ] || [ native/xatlas/xatlas.cpp -nt build/cxatlas.lib ] || [ native/cxatlas.cpp -nt build/cxatlas.lib ]; then
@@ -162,15 +168,18 @@ rm -rf "$OUT" && mkdir -p "$OUT"
 cp build/win/cx_managed.dll "$OUT/version.dll"
 cp build/deps/win/soft_oal.dll "$OUT/cx_openal.dll"
 cp build/deps/sa/phonon.dll "$OUT/phonon.dll"
-# CX-320: the Vulkan toolchain's native halves, dropped in build/win/ by the publish above (NuGet
-# runtimes/win-x64/native). They ship beside version.dll, the way the audio runtime does. Named, not
-# globbed: a publish that stops copying one has to fail here rather than ship an install missing it.
+# CX-320: the Vulkan toolchain's native halves. They ship beside version.dll, the way the audio runtime does.
+# The win shell fetches them out of their NuGet packages (default.nix, CX_VK_NATIVE_WIN); without it the
+# publish above drops them in build/win/ (NuGet runtimes/win-x64/native). Named, not globbed: a source that
+# stops providing one has to fail here rather than ship an install missing it.
+vk_native=${CX_VK_NATIVE_WIN:-build/win}
 for lib in shaderc_shared.dll vma.dll; do
-  [ -f "build/win/$lib" ] || { echo "!! build/win/$lib is missing -- the Vulkan toolchain packages did not restore" >&2; exit 1; }
+  [ -f "$vk_native/$lib" ] || { echo "!! $vk_native/$lib is missing -- the Vulkan toolchain libraries did not restore" >&2; exit 1; }
   want=$(awk -v f="$lib" '$2 == f { print $1; exit }' tools/nuget-native.sha256)
   [ -n "$want" ] || { echo "!! tools/nuget-native.sha256 has no entry for $lib" >&2; exit 1; }
-  printf '%s  %s\n' "$want" "build/win/$lib" | sha256sum -c - >/dev/null || { echo "!! build/win/$lib SHA-256 mismatch against tools/nuget-native.sha256" >&2; exit 1; }
-  cp "build/win/$lib" "$OUT/"
+  printf '%s  %s\n' "$want" "$vk_native/$lib" | sha256sum -c - >/dev/null || { echo "!! $vk_native/$lib SHA-256 mismatch against tools/nuget-native.sha256" >&2; exit 1; }
+  # The store copy is read-only; the staged one stays writable like the rest of the folder.
+  cp "$vk_native/$lib" "$OUT/" && chmod u+w "$OUT/$lib"
 done
 BUILDS=$(awk -F'\t' '$1 == "name" { printf "%s%s", sep, $2; sep = ", " }' managed/Framework/Builds/*.tsv)
 sed "s/@VERSION@/$CX_VERSION/g; s/@BUILDS@/$BUILDS/g" packaging/README-win.txt > "$OUT/README.txt"

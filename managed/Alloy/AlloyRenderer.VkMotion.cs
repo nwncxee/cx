@@ -6,7 +6,6 @@ using CX.Framework;
 using CX.Graphics;
 using CX.Graphics.Rhi;
 using CX.Rhi;
-using Vortice.Vulkan;
 
 namespace CX.Alloy;
 
@@ -38,10 +37,22 @@ public sealed unsafe partial class AlloyRenderer
         public int PrevVp = -1, Jitter = -1, Size = -1, DanglyLoc = -1;
         public int[] StageSlot = [], StageDangly = [], OrderSlots = [];
         public byte[] StageBucket = [];
-        public VkDrawIndexedIndirectCommand[] StageCmd = [], OrderCmds = [];
+        public MoverDrawCommand[] StageCmd = [], OrderCmds = [];
     }
 
     private static VkMvState _vkMv = new();
+
+    /// <summary>One indexed indirect draw as the device reads it from the mover command buffer: Vulkan's
+    /// <c>VkDrawIndexedIndirectCommand</c>, five words with the vertex offset signed.</summary>
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct MoverDrawCommand
+    {
+        public uint IndexCount;
+        public uint InstanceCount;
+        public uint FirstIndex;
+        public int VertexOffset;
+        public uint FirstInstance;
+    }
 
     /// <summary>Bucket index for arena format <paramref name="fmt"/> and depth compare <paramref name="test"/>.</summary>
     internal static int MoverBucket(int fmt, CompareOp test)
@@ -51,24 +62,24 @@ public sealed unsafe partial class AlloyRenderer
     internal static CompareOp MoverDepthFromBucket(int depthKind)
         => depthKind == 1 ? CompareOp.Equal : WorldDepth.NearerOrEqual;
 
-    /// <summary>Build one <see cref="VkDrawIndexedIndirectCommand"/> for a mover draw.</summary>
-    internal static VkDrawIndexedIndirectCommand MoverIndirectCommand(int count, int firstIndex, int baseVertex)
+    /// <summary>Build one <see cref="MoverDrawCommand"/> for a mover draw.</summary>
+    internal static MoverDrawCommand MoverIndirectCommand(int count, int firstIndex, int baseVertex)
         => new()
         {
-            indexCount = (uint)count,
-            instanceCount = 1u,
-            firstIndex = (uint)firstIndex,
-            vertexOffset = baseVertex,
-            firstInstance = 0u,
+            IndexCount = (uint)count,
+            InstanceCount = 1u,
+            FirstIndex = (uint)firstIndex,
+            VertexOffset = baseVertex,
+            FirstInstance = 0u,
         };
 
     /// <summary>Stable counting-scatter of <paramref name="count"/> staged non-dangly movers into contiguous
     /// <c>(format, depthTest)</c> bucket runs, writing per-bucket starts into <paramref name="bucketStart"/> and
     /// returning the total scattered count.</summary>
     internal static int ScatterMoverBuckets(int count, ReadOnlySpan<int> srcSlots, ReadOnlySpan<byte> srcBuckets,
-                                            ReadOnlySpan<VkDrawIndexedIndirectCommand> srcCmds,
+                                            ReadOnlySpan<MoverDrawCommand> srcCmds,
                                             ReadOnlySpan<int> bucketCount, Span<int> bucketStart,
-                                            Span<int> dstSlots, Span<VkDrawIndexedIndirectCommand> dstCmds)
+                                            Span<int> dstSlots, Span<MoverDrawCommand> dstCmds)
     {
         Span<int> cursor = stackalloc int[MoverBucketCount];
         int total = 0;
@@ -169,7 +180,7 @@ public sealed unsafe partial class AlloyRenderer
             if (!HeldBuffer.Doubled(vk, ref s.Slots, ref s.SlotCap, slotBytes,
                                     BufferUse.Storage, MemoryKind.Upload, "vk mover slots"))
                 return;
-            long cmdBytes = Math.Max((long)batchedN * sizeof(VkDrawIndexedIndirectCommand), 4096);
+            long cmdBytes = Math.Max((long)batchedN * sizeof(MoverDrawCommand), 4096);
             if (!HeldBuffer.Doubled(vk, ref s.Cmds, ref s.CmdCap, cmdBytes,
                                     BufferUse.Indirect, MemoryKind.Upload, "vk mover indirect"))
                 return;
@@ -216,7 +227,7 @@ public sealed unsafe partial class AlloyRenderer
                         int at = start + off;
                         push.DrawBase = at;
                         side.PushConstants(0, MemoryMarshal.AsBytes(new ReadOnlySpan<VkBatchPush>(in push)));
-                        side.DrawIndexedIndirect(s.Cmds, (long)at * sizeof(VkDrawIndexedIndirectCommand), take);
+                        side.DrawIndexedIndirect(s.Cmds, (long)at * sizeof(MoverDrawCommand), take);
                         mdiCalls++;
                     }
                     drawn += len;
@@ -298,9 +309,9 @@ public sealed unsafe partial class AlloyRenderer
         int cap = Math.Max(256, Math.Max(need, s.StageSlot.Length * 2));
         s.StageSlot = new int[cap];
         s.StageBucket = new byte[cap];
-        s.StageCmd = new VkDrawIndexedIndirectCommand[cap];
+        s.StageCmd = new MoverDrawCommand[cap];
         s.OrderSlots = new int[cap];
-        s.OrderCmds = new VkDrawIndexedIndirectCommand[cap];
+        s.OrderCmds = new MoverDrawCommand[cap];
     }
 
     private static void VkMvEnsureDanglyCap(VkMvState s, int need)

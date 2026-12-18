@@ -228,6 +228,7 @@ public sealed unsafe class UiHostService : IExtenderService
         }
         RustHost.UiHostResizeTick(window, General.ResizeAt.Boot);
         if (CX.Graphics.CacheFile.ReportSettled(System.Diagnostics.Stopwatch.GetTimestamp()) is { } damaged) _log?.Always(damaged);
+        CX.Graphics.VulkanToolchain.AfterFrame();
         CX.Graphics.SdlWindow.Note(window);
         FrameRegistry.Global.Run(FramePhase.Start);
         if (nkHooked == 0 && !CX.Alloy.Renderer.On)

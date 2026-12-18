@@ -1,4 +1,4 @@
-//! Verus-verified pure `#![no_std]` domain cores for Phase 16 Slice 4 (`vk_backend_core`):
+//! Verus-verified pure `#![no_std]` domain cores of the Vulkan backend:
 //! - **Latency pacing (`VkBackend.Latency`)**: vendor/extension selection, monotonic present & submit
 //!   IDs, NV hardware timing report accumulation, FPS-cap interval calculation, and sleep/marker/sync
 //!   state transitions.

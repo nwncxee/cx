@@ -5,7 +5,6 @@ using CX.Framework;
 using CX.Graphics;
 using CX.Graphics.Rhi;
 using CX.Rhi;
-using Vortice.ShaderCompiler;
 
 namespace CX.Alloy;
 
@@ -78,8 +77,8 @@ internal static partial class GpuGolden
     private static void DisplayBlendSelfCheck(VkBackend vk, Checker check, ExtenderLog log)
     {
         PipelineId space = AlloyRenderer.VkBuildHdrSpace(vk, out int group);
-        byte[]? vsSpv = VulkanToolchain.Compile(BlendVs, "golden disp blend vs", ShaderKind.VertexShader, out string ve);
-        byte[]? fsSpv = VulkanToolchain.Compile(DisplayBlendFs, "golden disp blend fs", ShaderKind.FragmentShader, out string fe);
+        byte[]? vsSpv = VulkanToolchain.Compile(BlendVs, "golden disp blend vs", ShaderStage.Vertex, out string ve);
+        byte[]? fsSpv = VulkanToolchain.Compile(DisplayBlendFs, "golden disp blend fs", ShaderStage.Fragment, out string fe);
         ShaderId vs = vsSpv == null ? default : vk.CreateShader(ShaderStage.Vertex, vsSpv, "golden disp blend vs");
         ShaderId fs = fsSpv == null ? default : vk.CreateShader(ShaderStage.Fragment, fsSpv, "golden disp blend fs");
         PipelineId draw = !vs.IsNull && !fs.IsNull

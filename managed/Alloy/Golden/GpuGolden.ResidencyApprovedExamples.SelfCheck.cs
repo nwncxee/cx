@@ -175,11 +175,14 @@ internal static partial class GpuGolden
             VkTextures.Index((int)busy);
             BufferId fill = Filler(dev, 8 * MiB, "golden residency texture filler");
             check.Expect(!fill.IsNull, "E2: the filler that leaves 8MiB of room was refused");
+            // E1's freed textures leave their blocks behind them, part empty: without these the refused texture seats there
+            List<BufferId> slack = HoleFillers(dev, "golden residency block slack", 16 * MiB, CapMib / 16);
             uint refused = 0;
             Example(check, log, "E2", c => refused = RefusedOnce(dev, c, heard));
             Example(check, log, "E10", c => EachNamedOnce(dev, c, heard));
             Example(check, log, "BusySpared", c => c.Expect(VkTextures.Resident(busy), "BusySpared: a texture drawn this frame was evicted to make room for a refused one"));
             dev.Destroy(fill);
+            foreach (BufferId b in slack) dev.Destroy(b);
             Settle(dev, log, rb);
             Example(check, log, "E11", c => OwnImageBack(dev, c, log, refused));
         }
@@ -408,14 +411,18 @@ internal static partial class GpuGolden
 
     /// <summary>MiB buffers in the device-local heaps until one is refused, with no texture evicted to seat them: the
     /// room the largest filler leaves between VMA's blocks.</summary>
-    private static List<BufferId> HoleFillers(VkBackend vk, string label)
+    private static List<BufferId> HoleFillers(VkBackend vk, string label) => HoleFillers(vk, label, MiB, MaxHoles);
+
+    /// <summary>The same with buffers of <paramref name="each"/> bytes: above the room a filler left, they seat only in
+    /// the space VMA keeps inside blocks whose textures were freed, which the block figure a filler reads counts as taken.</summary>
+    private static List<BufferId> HoleFillers(VkBackend vk, string label, long each, int most)
     {
         var holes = new List<BufferId>();
         VkBackend.IResidents? residents = vk.Residents;
         vk.Residents = null;
-        for (int i = 0; i < MaxHoles; i++)
+        for (int i = 0; i < most; i++)
         {
-            BufferId b = vk.CreateBuffer(new BufferDesc(MiB, BufferUse.Vertex, MemoryKind.Device, label));
+            BufferId b = vk.CreateBuffer(new BufferDesc(each, BufferUse.Vertex, MemoryKind.Device, label));
             if (b.IsNull) break;
             holes.Add(b);
         }

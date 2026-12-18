@@ -2,7 +2,7 @@ using System;
 using System.IO;
 using System.Linq;
 using CX.Framework;
-using Vortice.ShaderCompiler;
+using CX.Rhi;
 
 namespace CX.Graphics;
 
@@ -24,7 +24,7 @@ internal static class CacheFileRegression
         Directory.CreateDirectory(ud);
         UserFolders.Settle(UserFoldersApprovedExamples.Aliases(ud), ud, Path.Combine(ud, "logs"), log);
         CacheFile.Reset();
-        byte[]? Compile(string source) => VulkanToolchain.Compile(source, "cachefile-still-probe", ShaderKind.ComputeShader, out _);
+        byte[]? Compile(string source) => VulkanToolchain.Compile(source, "cachefile-still-probe", ShaderStage.Compute, out _);
         try
         {
             // Given no damaged cache file

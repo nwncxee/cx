@@ -5,7 +5,7 @@ using System.Linq;
 using CX.Alloy;
 using CX.Framework;
 using CX.Graphics.Rhi;
-using Vortice.ShaderCompiler;
+using CX.Rhi;
 
 namespace CX.Graphics;
 
@@ -72,7 +72,7 @@ internal static class CacheFilesApprovedExamples
         Directory.CreateDirectory(ud);
         UserFolders.Settle(UserFoldersApprovedExamples.Aliases(ud), ud, Path.Combine(ud, "logs"), log);
         CacheFile.Reset();
-        byte[]? Compile(string source) => VulkanToolchain.Compile(source, "cachefiles-probe", ShaderKind.ComputeShader, out _);
+        byte[]? Compile(string source) => VulkanToolchain.Compile(source, "cachefiles-probe", ShaderStage.Compute, out _);
         (byte[]? Good, string? File) Cached(string source)
         {
             var before = Listing(ShaderCache.Dir);
@@ -200,14 +200,23 @@ internal static class CacheFilesApprovedExamples
                 // Given the disk holding the cache folder is full
                 // When CX tries to save a cache file
                 // Then no part of that file is left in the cache folder, and the area still draws
-                var before = Listing(ShaderCache.Dir);
-                CacheFile.Sink = p => new FullDisk(p, 16);
-                byte[]? drawn = Compile(UserFoldersApprovedExamples.Probe("e20"));
-                CacheFile.Sink = null;
-                string[] left = Added(ShaderCache.Dir, before);
-                check.Expect(drawn != null, "E20 the stage still compiles on a full disk");
-                check.Expect(left.Length == 0, $"E20 no part of the file is left: {string.Join(", ", left.Select(Path.GetFileName))}");
             }
+
+            // Given the disk holding the cache folder is full
+            // When CX tries to save a cache file
+            // Then no part of that file is left in the cache folder, and the area still draws
+            // The seam is C#'s own write, which the chart ledger and the bake cache use; the shader modules are written
+            // by Rust (temporary, sync, rename), past this seam.
+            var full = MeshChart.Cube(5);
+            MeshChart.Chart(full, useLedger: false);
+            var before = Listing(MeshChart.LedgerDir());
+            var drawn = MeshChart.Cube(5);
+            CacheFile.Sink = p => new FullDisk(p, 16);
+            try { MeshChart.Chart(drawn); }
+            finally { CacheFile.Sink = null; }
+            string[] left = Added(MeshChart.LedgerDir(), before);
+            check.Expect(SameChart(full, drawn), "E20 the chart still comes out whole on a full disk");
+            check.Expect(left.Length == 0, $"E20 no part of the file is left: {string.Join(", ", left.Select(Path.GetFileName))}");
         }
         finally
         {

@@ -49,15 +49,21 @@
     <ProjectReference Include="../tools/analyzers/cx_analyzers.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
   </ItemGroup>
 
-  <!-- CX-320: the Vulkan toolchain, pinned to an exact version each, because one person maintains it and
-       a range would move under us. Vortice.Vulkan is managed only and loads the platform loader itself. The
-       other two carry native libraries, libshaderc_shared.so/shaderc_shared.dll and libvma.so/vma.dll,
-       which the publish drops in the output folder and the build scripts stage BESIDE the extender rather
-       than linking in: shaderc alone is 9 MB with notices of its own (packaging/licenses.sh). -->
+  <!-- CX-320: the Vulkan toolchain's native libraries, libshaderc_shared.so/shaderc_shared.dll and
+       libvma.so/vma.dll, pinned to an exact version each. The Rust toolchain (cxrs_vk_tc_*) loads and calls
+       both; nothing managed binds them. The publish drops them in the output folder and the build scripts stage
+       them BESIDE the extender rather than linking them in: shaderc alone is 9 MB with notices of its own
+       (packaging/licenses.sh). shaderc's package is native only, so it is a plain reference; VMA's native
+       library ships only inside a package that also carries managed bindings, so it is downloaded, not
+       referenced, and its one file copied out. The digests both are checked against are in
+       tools/nuget-native.sha256, and default.nix fetches the same two packages. -->
   <ItemGroup>
-    <PackageReference Include="Vortice.Vulkan" Version="3.4.0" />
-    <PackageReference Include="Vortice.ShaderCompiler" Version="1.10.0" />
-    <PackageReference Include="Vortice.VulkanMemoryAllocator" Version="1.9.0" />
+    <PackageReference Include="Silk.NET.Shaderc.Native" Version="2.23.0" />
+    <PackageDownload Include="Vortice.VulkanMemoryAllocator" Version="[1.9.0]" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(RuntimeIdentifier)' != ''">
+    <None Include="$(NuGetPackageRoot)vortice.vulkanmemoryallocator/1.9.0/runtimes/$(RuntimeIdentifier)/native/*"
+          Link="%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" Visible="false" />
   </ItemGroup>
 
   <!-- The leg replay console (tools/anim) reads the engine-free leg core and the recording format as internals. -->
@@ -141,7 +147,8 @@
     <DirectPInvoke Include="cxsig" />
     <NativeLibrary Condition="'$(RuntimeIdentifier)' != 'win-x64'" Include="$(MSBuildThisFileDirectory)../build/libcxsig.a" />
     <NativeLibrary Condition="'$(RuntimeIdentifier)' == 'win-x64'" Include="$(MSBuildThisFileDirectory)../build/cxsig.lib" />
-    <!-- Verified Rust worker core (rust/cx_ffi): zero-crate no_std+alloc staticlib; symbols stay hidden from RTLD_GLOBAL. -->
+    <!-- The Rust core (rust/cx_ffi with cx_core, cx_host and the Vulkan backend cx_vk): a no_std+alloc staticlib
+         holding the crates.io crates rust/Cargo.lock pins; symbols stay hidden from RTLD_GLOBAL. -->
     <DirectPInvoke Include="cxrs" />
     <NativeLibrary Condition="'$(RuntimeIdentifier)' != 'win-x64'" Include="$(MSBuildThisFileDirectory)../build/libcx_rs.a" />
     <LinkerArg Condition="'$(RuntimeIdentifier)' != 'win-x64'" Include="-Wl,--exclude-libs,libcx_rs.a" />
@@ -150,8 +157,9 @@
     <DirectPInvoke Include="cxthunk" />
     <NativeLibrary Condition="'$(RuntimeIdentifier)' != 'win-x64'" Include="$(MSBuildThisFileDirectory)../build/libcxthunk.a" />
     <NativeLibrary Condition="'$(RuntimeIdentifier)' == 'win-x64'" Include="$(MSBuildThisFileDirectory)../build/cxthunk_win.obj" />
-    <!-- CX-394: FSR 3.1 upscaling, AMD's upscaler and Vulkan backend behind native/ffx/cxfsr.cpp's C API. -->
-    <DirectPInvoke Include="cxfsr" />
+    <!-- CX-394: FSR 3.1 upscaling, AMD's upscaler and Vulkan backend behind native/ffx/cxfsr.cpp's C API. Only the
+         Rust core calls it (cx_vk's ffx feature), so nothing managed imports it: the archive is here to resolve
+         the symbols libcx_rs.a / cx_rs.lib leaves to this link. -->
     <NativeLibrary Condition="'$(RuntimeIdentifier)' != 'win-x64'" Include="$(MSBuildThisFileDirectory)../build/libcxfsr.a" />
     <NativeLibrary Condition="'$(RuntimeIdentifier)' == 'win-x64'" Include="$(MSBuildThisFileDirectory)../build/cxfsr.lib" />
     <!-- The pinned-OpenAL redirect lives in the proxy half (native/bootstrap_win.c); Windows only. -->

@@ -9,7 +9,6 @@ using CX.Framework;
 using CX.Graphics;
 using CX.Graphics.Rhi;
 using CX.Rhi;
-using Vortice.ShaderCompiler;
 
 namespace CX.Alloy;
 
@@ -168,8 +167,8 @@ internal static partial class GpuGolden
                   + $" gl_Position = {by} * vec4(cxPos[gl_VertexID], 1.0); }}\n";
         VkProgramText t = WorldDepth.Translate(vs, ZFs, new Dictionary<string, uint>());
         if (t.Error != null) { log.Always($"GpuGolden: {label} did not translate -- {t.Error}"); return null; }
-        byte[]? vb = VulkanToolchain.Compile(VkBackend.Translate(t.Vs), $"{label} vs", ShaderKind.VertexShader, out string ve);
-        byte[]? fb = VulkanToolchain.Compile(VkBackend.Translate(t.Fs), $"{label} fs", ShaderKind.FragmentShader, out string fe);
+        byte[]? vb = VulkanToolchain.Compile(VkBackend.Translate(t.Vs), $"{label} vs", ShaderStage.Vertex, out string ve);
+        byte[]? fb = VulkanToolchain.Compile(VkBackend.Translate(t.Fs), $"{label} fs", ShaderStage.Fragment, out string fe);
         if (vb == null || fb == null) { log.Always($"GpuGolden: {label} did not compile -- {(vb == null ? ve : fe)}"); return null; }
         ShaderId v = vk.CreateShader(ShaderStage.Vertex, vb, $"{label} vs"), f = vk.CreateShader(ShaderStage.Fragment, fb, $"{label} fs");
         BufferId engine = hak ? EngineBlockFor(vk, proj, ZHakQuad, label) : default;

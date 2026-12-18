@@ -1,7 +1,7 @@
 using CX.Alloy;
 using CX.Graphics;
 using CX.Graphics.Rhi;
-using Vortice.ShaderCompiler;
+using CX.Rhi;
 
 namespace CX.Framework;
 
@@ -53,7 +53,7 @@ internal static class UserFoldersApprovedExamples
             Directory.CreateDirectory(d);
             return d;
         }
-        bool Compile(string source) => VulkanToolchain.Compile(source, "userfolders-probe", ShaderKind.ComputeShader, out _) != null;
+        bool Compile(string source) => VulkanToolchain.Compile(source, "userfolders-probe", ShaderStage.Compute, out _) != null;
         try
         {
             // Given nwn.ini's [Alias] section sets CACHE to D:\NWNCache

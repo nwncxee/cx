@@ -65,6 +65,14 @@ pub fn write_file_atomic(path: &str, data: &[u8]) -> bool {
     imp::write_file_atomic(path, data)
 }
 
+/// Deletes the file at `path`. `Err` carries the OS error (`errno`, or `GetLastError` on Windows) for the
+/// caller's log line; a file that is already gone is an error like any other. Miri runs no file system and
+/// answers `Err(0)`.
+#[inline]
+pub fn remove_file(path: &str) -> Result<(), i32> {
+    imp::remove_file(path)
+}
+
 #[inline]
 pub fn read_dir(path: &str) -> Option<Vec<DirEntry>> {
     imp::read_dir(path)
@@ -236,6 +244,10 @@ mod imp {
 
     pub fn read_dir(_path: &str) -> Option<Vec<DirEntry>> {
         None
+    }
+
+    pub fn remove_file(_path: &str) -> Result<(), i32> {
+        Err(0)
     }
 
     pub fn path_exists(_path: &str) -> bool {
@@ -673,6 +685,19 @@ mod imp {
             return false;
         }
         true
+    }
+
+    pub fn remove_file(path: &str) -> Result<(), i32> {
+        // SAFETY: `with_cstr` hands `unlink` a NUL-terminated copy of `path` that outlives the call, which only
+        // reads it; a path holding a NUL of its own names no file.
+        let Some(rc) = with_cstr(path, |p| unsafe { unlink(p) }) else {
+            return Err(EINVAL);
+        };
+        if rc == 0 {
+            return Ok(());
+        }
+        // SAFETY: glibc's thread-local errno slot, a valid pointer on the calling thread.
+        Err(unsafe { *__errno_location() })
     }
 
     pub fn read_dir(path: &str) -> Option<Vec<DirEntry>> {
@@ -1751,6 +1776,21 @@ mod imp {
             return false;
         }
         true
+    }
+
+    pub fn remove_file(path: &str) -> Result<(), i32> {
+        /// `ERROR_INVALID_NAME`: an empty path, or one holding a NUL, names no file.
+        const INVALID_NAME: i32 = 123;
+        if path.is_empty() || path.contains('\0') {
+            return Err(INVALID_NAME);
+        }
+        let wide = to_wide_long_nul(path);
+        // SAFETY: `wide` is NUL-terminated and outlives the call, which only reads it.
+        if unsafe { DeleteFileW(wide.as_ptr()) } != 0 {
+            return Ok(());
+        }
+        // SAFETY: reads this thread's last-error value; no preconditions.
+        Err(unsafe { GetLastError() } as i32)
     }
 
     pub fn read_dir(path: &str) -> Option<Vec<DirEntry>> {

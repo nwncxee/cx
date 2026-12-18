@@ -4,7 +4,6 @@ using CX.Framework;
 using CX.Graphics;
 using CX.Graphics.Rhi;
 using CX.Rhi;
-using Vortice.ShaderCompiler;
 
 namespace CX.Alloy;
 
@@ -42,8 +41,8 @@ internal sealed class GuiVkProg
     {
         VkProgramText t = VkGlsl.Translate(vs, fs, units, pushTail: pushTail);
         if (t.Error != null) { log.Always($"GuiVkProg: {label} did not translate -- {t.Error}"); return null; }
-        byte[]? vb = VulkanToolchain.Compile(VkBackend.Translate(t.Vs), $"vk {label} vs", ShaderKind.VertexShader, out string ve);
-        byte[]? fb = VulkanToolchain.Compile(VkBackend.Translate(t.Fs), $"vk {label} fs", ShaderKind.FragmentShader, out string fe);
+        byte[]? vb = VulkanToolchain.Compile(VkBackend.Translate(t.Vs), $"vk {label} vs", ShaderStage.Vertex, out string ve);
+        byte[]? fb = VulkanToolchain.Compile(VkBackend.Translate(t.Fs), $"vk {label} fs", ShaderStage.Fragment, out string fe);
         if (vb == null || fb == null) { log.Always($"GuiVkProg: {label} did not compile -- {(vb == null ? ve : fe)}"); return null; }
         var p = new GuiVkProg { Label = label, Opaques = t.Opaques.ToArray() };
         if (fs.Contains("out vec4 frag;", StringComparison.Ordinal) && fs.Contains("uGui[", StringComparison.Ordinal))

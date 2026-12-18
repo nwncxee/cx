@@ -12,6 +12,8 @@ bash tools/no-loaded-runtime.sh
 mkdir -p build
 # shellcheck source=tools/build-cache.sh
 . tools/build-cache.sh
+# shellcheck source=tools/cargo-src.sh
+. tools/cargo-src.sh
 # Bare `-j` is unbounded under make: OpenAL Soft then forks every TU at once and OOMs the host.
 JOBS=${JOBS:-$(nproc)}
 
@@ -128,15 +130,21 @@ fi
 # are generated from EngineLayout*/SymbolMap/Builds BEFORE Cargo builds cx_host.
 python3 tools/engine/views.py
 
+# FSR 3.1 upscaling: AMD's FidelityFX SDK fetched, patched and its shaders generated, then libcxfsr.a built from it.
+# Before the Rust build: the cdylib below links the archive in (tools/cargo-src.sh).
+bash tools/ffx/prepare.sh python3 glslang
+bash tools/ffx/build-lib.sh
+
 # Verified Rust worker decoders and compute cores (rust/, DirectPInvoke "cxrs"). Cargo targets live under build/
 # so tools/codehash.py never hashes build outputs; cdylib feeds tools/selfcheck/run.sh and tools/rastercheck.
 rust_key=$(bash tools/rust-key.sh)
 if [ ! -f build/libcx_rs.a ] || [ ! -f build/libcxrs.so ] || [ "$(cat build/libcx_rs.a.key 2>/dev/null)" != "$rust_key" ]; then
   _build_rust() {
     echo ">> building Rust core (libcx_rs.a, libcxrs.so)..."
-    cargo test --manifest-path rust/Cargo.toml --target-dir build/rust-target --offline --quiet
-    cargo build --manifest-path rust/Cargo.toml --target-dir build/rust-target --release --offline --quiet -p cx_ffi
-    cargo rustc --manifest-path rust/Cargo.toml --target-dir build/rust-target --release --offline --quiet -p cx_ffi --lib --crate-type cdylib
+    cx_cargo_fetch
+    cargo test --manifest-path rust/Cargo.toml --target-dir build/rust-target "${CX_CARGO_SRC[@]}" --offline --quiet
+    cargo build --manifest-path rust/Cargo.toml --target-dir build/rust-target "${CX_CARGO_SRC[@]}" --release --offline --quiet -p cx_ffi "${CX_CARGO_SHIP[@]}"
+    cargo rustc --manifest-path rust/Cargo.toml --target-dir build/rust-target "${CX_CARGO_SRC[@]}" --release --offline --quiet -p cx_ffi "${CX_CARGO_SHIP[@]}" --lib --crate-type cdylib "${CX_CDYLIB_LINK[@]}"
     cp build/rust-target/release/libcx_rs.a build/libcx_rs.a
     cp build/rust-target/release/libcx_rs.so build/libcxrs.so
     echo "$rust_key" > build/libcx_rs.a.key
@@ -173,10 +181,6 @@ if [ ! -f build/libcxssl.a ] || [ native/cxssl.c -nt build/libcxssl.a ]; then
   cc -O2 -fPIC -c native/cxssl.c -o build/cxssl.o
   rm -f build/libcxssl.a && ar rcs build/libcxssl.a build/cxssl.o
 fi
-
-# FSR 3.1 upscaling: AMD's FidelityFX SDK fetched, patched and its shaders generated, then libcxfsr.a built from it.
-bash tools/ffx/prepare.sh python3 glslang
-bash tools/ffx/build-lib.sh
 
 # Typed engine views (Views.g.cs + engine_gen.rs) were already regenerated before the Rust build above.
 
@@ -238,16 +242,25 @@ bash tools/no-loaded-runtime.sh
 rm -rf "$OUT" && mkdir -p "$OUT"
 cp -a build/libcx.so build/cx_managed.so "$OUT/"
 cp build/openal/libopenal.so.1 build/deps/sa/libphonon.so "$OUT/"
-# CX-320: the Vulkan toolchain's native halves, dropped in build/ by the publish above (NuGet
-# runtimes/linux-x64/native) and shipped beside us like the audio runtime -- shaderc because it is 9 MB
-# with its own notices, VMA because it is a C++ TU we do not compile. Named, not globbed: a publish that
-# stops copying one of them has to fail here rather than ship an install that is missing it.
+# CX-320: the Vulkan toolchain's native halves, shipped beside us like the audio runtime -- shaderc because it
+# is 9 MB with its own notices, VMA because it is a C++ TU we do not compile. The Nix shells fetch them out of
+# their NuGet packages (default.nix, CX_VK_NATIVE); without Nix the publish above drops them in build/ (NuGet
+# runtimes/linux-x64/native). Named, not globbed: a source that stops providing one of them has to fail here
+# rather than ship an install that is missing it.
+vk_native=${CX_VK_NATIVE:-build}
 for lib in libshaderc_shared.so libvma.so; do
-  [ -f "build/$lib" ] || { echo "!! build/$lib is missing -- the Vulkan toolchain packages did not restore" >&2; exit 1; }
+  [ -f "$vk_native/$lib" ] || { echo "!! $vk_native/$lib is missing -- the Vulkan toolchain libraries did not restore" >&2; exit 1; }
   want=$(awk -v f="$lib" '$2 == f { print $1; exit }' tools/nuget-native.sha256)
   [ -n "$want" ] || { echo "!! tools/nuget-native.sha256 has no entry for $lib" >&2; exit 1; }
-  printf '%s  %s\n' "$want" "build/$lib" | sha256sum -c - >/dev/null || { echo "!! build/$lib SHA-256 mismatch against tools/nuget-native.sha256" >&2; exit 1; }
-  cp "build/$lib" "$OUT/"
+  printf '%s  %s\n' "$want" "$vk_native/$lib" | sha256sum -c - >/dev/null || { echo "!! $vk_native/$lib SHA-256 mismatch against tools/nuget-native.sha256" >&2; exit 1; }
+  # Inside a Nix shell the copy staged is the store's, so the one the publish dropped in build/ -- what a runner
+  # without Nix stages, the release's -- is checked too: a csproj that stops providing it fails here, not on a tag.
+  if [ "$vk_native" != build ]; then
+    [ -f "build/$lib" ] || { echo "!! the publish dropped no build/$lib -- managed/cx_managed.csproj no longer provides it" >&2; exit 1; }
+    printf '%s  %s\n' "$want" "build/$lib" | sha256sum -c - >/dev/null || { echo "!! build/$lib (from the publish) SHA-256 mismatch against tools/nuget-native.sha256" >&2; exit 1; }
+  fi
+  # The store copy is read-only; the staged one stays writable like the rest of the folder.
+  cp "$vk_native/$lib" "$OUT/" && chmod u+w "$OUT/$lib"
 done
 cp packaging/cx-launch "$OUT/cx-launch"
 sed "s/@VERSION@/$CX_VERSION/g" packaging/README.txt > "$OUT/README.txt"

@@ -1119,6 +1119,119 @@ impl BarrierBatch {
     }
 }
 
+/// Alias group of an image that belongs to none.
+pub const NO_ALIAS_GROUP: i32 = -1;
+
+/// An image's layout before the recording first moved it, and its alias group (or
+/// [`NO_ALIAS_GROUP`]) to hand the claim back to.
+#[derive(Copy, Clone, Debug, Eq, PartialEq)]
+pub struct UndoEntry {
+    pub image: u32,
+    pub layout: u32,
+    pub group: i32,
+}
+
+/// The layouts one recording moved, kept so a refused recording or a failed end/submit can
+/// put every tracked image back (invariant 5). A recording logs an image on its first transition
+/// only (`first_touch` against the image's stamp); replay pops newest first, so even a duplicate
+/// entry leaves the image in the layout logged first, the one it had before the recording.
+#[derive(Clone, Debug)]
+pub struct LayoutUndo {
+    pub entries: Vec<UndoEntry>,
+    /// The current recording's stamp; never 0 once a recording began, so a never-stamped image
+    /// (stamp 0) always counts as a first touch.
+    pub recording: u64,
+}
+
+#[cfg(verus_keep_ghost)]
+verus! {
+    #[verifier::external_type_specification]
+    pub struct ExUndoEntry(UndoEntry);
+
+    #[verifier::external_type_specification]
+    pub struct ExLayoutUndo(LayoutUndo);
+}
+
+impl Default for LayoutUndo {
+    #[cfg_attr(verus_keep_ghost, verifier::external)]
+    fn default() -> Self {
+        new_layout_undo()
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
+    ensures
+        r.entries@.len() == 0,
+        r.recording == 0,
+))]
+pub fn new_layout_undo() -> LayoutUndo {
+    LayoutUndo { entries: Vec::new(), recording: 0 }
+}
+
+impl LayoutUndo {
+    #[cfg_attr(verus_keep_ghost, verifier::external)]
+    pub fn new() -> Self {
+        new_layout_undo()
+    }
+
+    /// Open a recording: forget the last one's log and move to a fresh, non-zero stamp.
+    #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(
+        ensures
+            final(self).entries@.len() == 0,
+            final(self).recording >= 1,
+            old(self).recording < u64::MAX ==> final(self).recording == old(self).recording + 1,
+    ))]
+    pub fn begin(&mut self) {
+        self.entries.clear();
+        if self.recording < u64::MAX {
+            self.recording = self.recording + 1;
+        }
+    }
+
+    /// Whether an image stamped `stamp` has not been moved yet in this recording.
+    #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
+        ensures
+            r == (stamp != self.recording),
+    ))]
+    pub fn first_touch(&self, stamp: u64) -> bool {
+        stamp != self.recording
+    }
+
+    /// Log an image's pre-recording layout.
+    #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(
+        ensures
+            final(self).entries@ == old(self).entries@.push(e),
+            final(self).recording == old(self).recording,
+    ))]
+    pub fn note(&mut self, e: UndoEntry) {
+        self.entries.push(e);
+    }
+
+    /// The newest entry not yet replayed, or `None` once the log is empty.
+    #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
+        ensures
+            old(self).entries@.len() == 0 ==> (r.is_none() && final(self).entries@ == old(self).entries@),
+            old(self).entries@.len() > 0 ==> (
+                r == Some(old(self).entries@.last())
+                    && final(self).entries@ == old(self).entries@.drop_last()
+            ),
+            final(self).recording == old(self).recording,
+    ))]
+    pub fn pop(&mut self) -> Option<UndoEntry> {
+        self.entries.pop()
+    }
+
+    /// Keep the recording's layouts: it was submitted, so nothing will be replayed.
+    #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(
+        ensures
+            final(self).entries@.len() == 0,
+            final(self).recording == old(self).recording,
+    ))]
+    pub fn commit(&mut self) {
+        self.entries.clear();
+    }
+}
+
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
     ensures
         true,
@@ -1350,6 +1463,55 @@ pub fn spirv_writable_storage_mask(words: &[u32], storage_base: u32) -> u32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Replays a log onto a small layout table the way `cx_vk` does: newest first.
+    fn replay(undo: &mut LayoutUndo, layouts: &mut [u32]) {
+        while let Some(e) = undo.pop() {
+            layouts[e.image as usize] = e.layout;
+        }
+    }
+
+    #[test]
+    fn layout_undo_restores_the_pre_recording_layout() {
+        let mut undo = LayoutUndo::new();
+        let mut layouts = [LAYOUT_UNDEFINED; 4];
+        let mut stamps = [0u64; 4];
+        undo.begin();
+        assert_eq!(undo.recording, 1);
+        // image 1: UNDEFINED -> COLOR -> SHADER_READ; logged once.
+        for to in [LAYOUT_COLOR_ATTACHMENT_OPTIMAL, LAYOUT_SHADER_READ_ONLY_OPTIMAL] {
+            if undo.first_touch(stamps[1]) {
+                undo.note(UndoEntry { image: 1, layout: layouts[1], group: NO_ALIAS_GROUP });
+                stamps[1] = undo.recording;
+            }
+            layouts[1] = to;
+        }
+        assert_eq!(undo.entries.len(), 1);
+        layouts[2] = LAYOUT_GENERAL;
+        undo.commit();
+        assert!(undo.entries.is_empty());
+
+        undo.begin();
+        assert!(undo.first_touch(stamps[1]), "a new recording logs again");
+        undo.note(UndoEntry { image: 2, layout: LAYOUT_GENERAL, group: 3 });
+        layouts[2] = LAYOUT_TRANSFER_DST_OPTIMAL;
+        // a duplicate entry (caller skipped the stamp) still restores the first-logged layout
+        undo.note(UndoEntry { image: 2, layout: LAYOUT_TRANSFER_DST_OPTIMAL, group: 3 });
+        layouts[2] = LAYOUT_TRANSFER_SRC_OPTIMAL;
+        replay(&mut undo, &mut layouts);
+        assert_eq!(layouts[2], LAYOUT_GENERAL);
+        assert_eq!(layouts[1], LAYOUT_SHADER_READ_ONLY_OPTIMAL, "a committed recording stays");
+        assert_eq!(undo.pop(), None);
+    }
+
+    #[test]
+    fn layout_undo_stamp_saturates() {
+        let mut undo = LayoutUndo::new();
+        undo.recording = u64::MAX;
+        undo.begin();
+        assert_eq!(undo.recording, u64::MAX);
+        assert!(!undo.first_touch(u64::MAX));
+    }
 
     #[test]
     fn scope_and_to_async_match_vulkan_spec() {

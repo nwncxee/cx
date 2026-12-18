@@ -15,6 +15,8 @@ public static unsafe partial class RustHost
     private const string Lib = "cxrs";
 
     private static ExtenderLog? _log;
+    /// <summary>Where the bridge sends what Rust logs from this thread, ahead of <see cref="_log"/>; null: nowhere else.</summary>
+    [ThreadStatic] private static ExtenderLog? _threadLog;
     private static bool _attached;
 
     /// <summary>Last PE TimeDateStamp observed during image identity detection.</summary>
@@ -154,10 +156,39 @@ public static unsafe partial class RustHost
     [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
     private static void LogBridge(nuint ctx, byte always, byte* msg, nuint len)
     {
-        if (_log == null || msg == null || len == 0) return;
+        ExtenderLog? log = BridgeLog;
+        if (log == null || msg == null || len == 0) return;
         string text = Encoding.UTF8.GetString(msg, checked((int)len));
-        if (always != 0) _log.Always(text);
-        else _log.Info(text);
+        if (always != 0) log.Always(text);
+        else log.Info(text);
+    }
+
+    /// <summary>The log the Rust log bridge writes to, for every thread that has no log of its own.</summary>
+    internal static ExtenderLog? ProcessLog => _log;
+
+    /// <summary>Where a line Rust logs on the calling thread goes: the thread's own log when it has one
+    /// (<see cref="RedirectThread"/>), else the process log.</summary>
+    internal static ExtenderLog? BridgeLog => _threadLog ?? _log;
+
+    /// <summary>Points the Rust log bridge at <paramref name="log"/> for EVERY thread and returns the log it wrote
+    /// to before: for a self-check that hears, on a tapped log, what Rust writes to the process log (pass the
+    /// returned log back to restore it). A line another thread logs meanwhile lands there too, so shipped code
+    /// takes <see cref="RedirectThread"/>.</summary>
+    internal static ExtenderLog? Redirect(ExtenderLog? log)
+    {
+        ExtenderLog? was = _log;
+        _log = log;
+        return was;
+    }
+
+    /// <summary>Sends what Rust logs from the calling thread, and no other, to <paramref name="log"/> (null: the
+    /// process log again) and returns what the thread had before, to pass back. Rust logs on the thread that
+    /// called it, so this covers one call's lines and leaves a worker's where they were.</summary>
+    internal static ExtenderLog? RedirectThread(ExtenderLog? log)
+    {
+        ExtenderLog? was = _threadLog;
+        _threadLog = log;
+        return was;
     }
 
     /// <summary>Wire the managed log callback into the Rust host and ensure image identity is cached.</summary>

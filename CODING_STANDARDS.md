@@ -1,6 +1,6 @@
 # Coding standards
 
-The rules every change to `managed/` follows. **New code is Rust-only (`rust/`) unless C# is necessary** — `managed/` is in active migration to Rust, so only touch C# when modifying an unmigrated subsystem (`Alloy/`, `Graphics/`, `Rhi/`), exposing a thin `RustHost` bridge / `Knob<T>` / self-check, or when a C#-only runtime surface requires it. A rule the compiler can check is a build error (ADR 0031), and the rest are checked in review. `AGENTS.md` holds the workflow, the hard rules, the Windows rule, and the gates.
+The rules every change to `managed/` follows. **New code is Rust-only (`rust/`) unless C# is necessary** — `managed/` is in active migration to Rust, so only touch C# when modifying an unmigrated subsystem (`Alloy/`, `Rhi/`, and what `Graphics/` holds besides the Vulkan backend, which is `rust/cx_vk` behind the `VkBackend` shim), exposing a thin `RustHost` bridge / `Knob<T>` / self-check, or when a C#-only runtime surface requires it. A rule the compiler can check is a build error (ADR 0031), and the rest are checked in review. `AGENTS.md` holds the workflow, the hard rules, the Windows rule, and the gates.
 
 ## A bad pattern fails the build
 
@@ -70,14 +70,19 @@ The rules every change to `managed/` follows. **New code is Rust-only (`rust/`) 
   or a captured entry point, and constants, `Gl.Init` and a null check are fine. The list is the bindings, CX's
   own UI windows on the vanilla renderer, the engine's model views and texture path, and the uniform shim with
   its callers; it lives in `tools/analyzers/EngineGl.cs` and `tools/gates/gl-confined.sh` keeps it honest.
-- **The Vulkan queues submit and wait in `VkBackend.Sync.cs` alone (CX0004).** There are three timelines: the
-  graphics one, which every submit there signals and every lifetime waits on, and the async compute queue's and the
-  transfer queue's, which only a graphics submit's join waits on. A submit, a fence or a semaphore wait elsewhere is
-  refused: go through `QueueSubmit`, `AsyncSubmit`, `TransferSubmit`, or `WaitFor`; CPU work that waits on a submit is `CommandList.WhenDone`.
-- **The device is the backend's (CX0005).** A `vk*` or `vma*` entry point outside `managed/Graphics/` is
-  refused: record the work on the seam (`managed/Rhi/`). VMA's virtual blocks touch no device, so the family is
-  the one exception, in the files CX0005's `Allowed` names -- the mesh arena, which places meshes in a number
-  line. Vulkan's enums, structs and handle types are data, not calls, and are free anywhere.
+- **The Vulkan queues submit and wait in Rust (`rust/cx_vk/src/device/sync.rs`), reached from `VkBackend.Execute.cs`,
+  `VkBackend.Diagnostics.cs` and `VkBackend.Present.cs` alone (CX0004).** There are three timelines: the graphics
+  one, which every submit signals and every lifetime waits on, and the async compute queue's and the transfer queue's,
+  which only a graphics submit's join waits on. A submit, hold, wait, readback, low-latency sleep, screen acquire or
+  present export called elsewhere is refused: go through `Submit`, `HoldForPresent`, `WaitSubmitted`, `WaitFor`,
+  `FinishInFlight`, `Screen` or `Present`; CPU work that waits on a submit is `CommandList.WhenDone`. In Rust,
+  `tools/gates/rust-queue-sync.sh` keeps the Vulkan calls themselves (submit, wait, acquire, present) to
+  `rust/cx_vk/src/device/{sync,latency,present}.rs`.
+- **The device is the backend's (CX0005).** A `cxrs_vk_*` export -- the Rust backend's C ABI, which is how every
+  Vulkan, VMA and FidelityFX call leaves managed code -- called outside `managed/Graphics/` is refused: record the
+  work on the seam (`managed/Rhi/`). VMA's virtual blocks (`cxrs_vk_tc_vblock_*`) touch no device, so the family
+  is the one exception, in the files CX0005's `Allowed` names -- the mesh arena, which places meshes in a number
+  line. The seam's types are data, not calls, and are free anywhere.
 - **The world's depth is reversed (CX0006).** A world pass tests `WorldDepth.Nearer` or `NearerOrEqual` and clears
   to `WorldDepth.Clear`. GL's less and less-or-equal tests, a clear to a literal 1 and a depth test that names no
   comparison are refused outside the backend; the casters, shadow cascades and the GUI keep GL's depth through
@@ -115,7 +120,7 @@ Keep `.cs` files focused by responsibility; split overgrown files into `partial`
 
 ## Rust module layout and state ownership
 
-The Rust workspace enforces inward dependency direction at the crate boundary (`cx_core` <- `cx_host` <- `cx_ffi`):
+The Rust workspace enforces inward dependency direction at the crate boundary (`cx_core` <- `cx_host` <- `cx_vk` <- `cx_ffi`):
 
 - **`rust/cx_core/src/`** (pure `#![no_std]` + `alloc`, Verus-verified domain logic) is organized by domain folder:
   `alloy/{assets,core,db,pass,seam,sims}/`, `anim/`, `camera/`, `formats/`, `framework/`, `graphics/{rhi,vk}/`,
@@ -128,7 +133,14 @@ The Rust workspace enforces inward dependency direction at the crate boundary (`
   `platform/` (clock, filesystem, OS image identity, random, SDL, sync), `runtime/` (service host, hooks, frames,
   knobs, logging, policy), and `services/<domain>/` (`alloy/`, `anim/`, `camera/`, `graphics/`, `hotkeys/`, `hud/`,
   `nui/`, `perf/`, `system/`, `ui/`, `workshop/`, `world/`).
-- **One lifetime owner per Rust host service (`tools/gates/rust-statics.sh`).** Put a service's mutable state in a
+- **`rust/cx_vk/src/`** (`#![no_std]` + `alloc`, the Vulkan backend on `ash`) is split into `device/` (open and probe,
+  the queues' timelines, present, latency, timing, faults), `resources/` (images, buffers, memory, aliasing, the
+  transfer queue, retirement), `pipeline/` (shader modules, layouts, pipelines and their cache, descriptor sets),
+  `execute/` (the recorded list's translation, barriers, uploads, FSR and depth of field) and `toolchain/` (the
+  Vulkan loader, shaderc, VMA), with `api.rs` the surface `cx_ffi` exports. Its pure rules live in
+  `cx_core::graphics::{vk,rhi}` and are called, never restated; it owns no thread, so the C# shim schedules workers
+  onto its thread-safe entry points.
+- **One lifetime owner per Rust host service and per `cx_vk` module (`tools/gates/rust-statics.sh`).** Put a service's mutable state in a
   `...State` struct (`LazyGlobal<SpinMutex<FooState>>`, `SpinMutex<FooState>`, or `AreaSlot<T>` / `AreaOwned<T>` for
   area-scoped state) and trampolines in `AtomicPtr` / `...Hooks`, rather than loose top-level `Atomic*` or `static mut`
   globals. New service files start at baseline 0.

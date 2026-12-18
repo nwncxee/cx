@@ -1,7 +1,7 @@
 using System;
 using System.Collections.Generic;
 using CX.Framework;
-using Vortice.ShaderCompiler;
+using CX.Rhi;
 
 namespace CX.Graphics.Rhi;
 
@@ -88,7 +88,7 @@ internal static partial class VkGlsl
         Compiles(check, "the loose fixture", loose);
         Compiles(check, "the bindless fixture", bl);
         Compiles(check, "the push-tail fixture", TailText(TailSound()));
-        var vizSpirv = new Dictionary<ShaderKind, byte[]>();
+        var vizSpirv = new Dictionary<ShaderStage, byte[]>();
         if (Compiles(check, "the viz fixture", viz, vizSpirv)) VizReflects(check, viz, vizSpirv);
         Compiles(check, "the viz fixture's own-define variant",
                  VkGlsl.Translate(VizVs, VizFs.Replace("\r\n", "\n").Replace("#version 460 core\n", "#version 460 core\n#define CX_DECAL_WRITE 1\n",
@@ -254,9 +254,9 @@ internal static partial class VkGlsl
     /// <summary>The selector's member is found in the compiled module and lands in the capture table under the name
     /// the stage declared: a host writing it by that name reaches the bytes the block reserves for it. Oracle: the
     /// module's own reflection, read back by <see cref="VkSpirv"/>.</summary>
-    private static void VizReflects(Checker check, VkProgramText r, Dictionary<ShaderKind, byte[]> spirv)
+    private static void VizReflects(Checker check, VkProgramText r, Dictionary<ShaderStage, byte[]> spirv)
     {
-        var l = CX.Graphics.Rhi.LooseBlock.Layout(r, spirv[ShaderKind.VertexShader], spirv[ShaderKind.FragmentShader]);
+        var l = CX.Graphics.Rhi.LooseBlock.Layout(r, spirv[ShaderStage.Vertex], spirv[ShaderStage.Fragment]);
         check.Expect(l != null, "the viz fixture's loose block reflects out of its module");
         if (l is not { } got) return;
         // the fixture's block by hand: the int at 0, four bytes, the vec4 that follows it aligned to 16
@@ -292,14 +292,14 @@ internal static partial class VkGlsl
     }
 
     /// <summary>Both translated stages compile for Vulkan 1.3. Oracle: shaderc, an independent compiler.</summary>
-    internal static bool Compiles(Checker check, string what, VkProgramText r, Dictionary<ShaderKind, byte[]>? spirv = null)
+    internal static bool Compiles(Checker check, string what, VkProgramText r, Dictionary<ShaderStage, byte[]>? spirv = null)
     {
         if (r.Error != null) { check.Expect(false, $"{what} translates ({r.Error})"); return false; }
         bool ok = true;
-        foreach ((ShaderKind kind, string text) in (ReadOnlySpan<(ShaderKind, string)>)[(ShaderKind.VertexShader, r.Vs), (ShaderKind.FragmentShader, r.Fs)])
+        foreach ((ShaderStage kind, string text) in (ReadOnlySpan<(ShaderStage, string)>)[(ShaderStage.Vertex, r.Vs), (ShaderStage.Fragment, r.Fs)])
         {
             byte[]? b = VulkanToolchain.Compile(text, what, kind, out string error);
-            check.Expect(b != null, $"{what}'s {(kind == ShaderKind.VertexShader ? "vertex" : "fragment")} stage compiles for Vulkan ({Clip(error)})");
+            check.Expect(b != null, $"{what}'s {(kind == ShaderStage.Vertex ? "vertex" : "fragment")} stage compiles for Vulkan ({Clip(error)})");
             ok &= b != null;
             if (b != null && spirv != null) spirv[kind] = b;
         }
@@ -326,13 +326,13 @@ internal static partial class VkGlsl
     private static void Utf8(Checker check)
     {
         const string Cs = "#version 460\nlayout(local_size_x = 1) in;\n// dawn — dusk — noon — night\nvoid main()\n{\n}\n";
-        byte[]? b = VulkanToolchain.Compile(Cs, "vkglsl utf-8 fixture", ShaderKind.ComputeShader, out string error);
+        byte[]? b = VulkanToolchain.Compile(Cs, "vkglsl utf-8 fixture", ShaderStage.Compute, out string error);
         check.Expect(b != null, $"a shader with em dashes in a comment compiles whole ({error})");
     }
 
     private static void Layout(Checker check)
     {
-        byte[]? b = VulkanToolchain.Compile(LayoutFs.Replace("\r\n", "\n"), "vkglsl layout fixture", ShaderKind.FragmentShader, out string error);
+        byte[]? b = VulkanToolchain.Compile(LayoutFs.Replace("\r\n", "\n"), "vkglsl layout fixture", ShaderStage.Fragment, out string error);
         check.Expect(b != null, $"the layout fixture compiles ({error})");
         if (b == null) return;
         var blk = VkSpirv.Block(b, 0, VulkanToolchain.UniformBase + LooseBinding, ["a", "b", "m", "arr", "c", "d"]);

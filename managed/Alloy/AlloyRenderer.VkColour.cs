@@ -8,7 +8,6 @@ using CX.Framework;
 using CX.Graphics;
 using CX.Graphics.Rhi;
 using CX.Rhi;
-using Vortice.ShaderCompiler;
 
 namespace CX.Alloy;
 
@@ -600,7 +599,7 @@ public sealed unsafe partial class AlloyRenderer
 
     private static void VkWarmupColdInner(VkBackend vk, ExtenderLog log, bool embeddedOnly, bool mergeNow)
     {
-        var batch = new List<(string Source, string Name, ShaderKind Kind)>(80);
+        var batch = new List<(string Source, string Name, ShaderStage Kind)>(80);
         ReadOnlySpan<VkPrograms.Id> ids =
         [
             VkPrograms.Id.Fullbright, VkPrograms.Id.Lit, VkPrograms.Id.LitDeferred, VkPrograms.Id.LitBlended,
@@ -615,14 +614,14 @@ public sealed unsafe partial class AlloyRenderer
         {
             VkProgramText t = VkPrograms.Text(ids[i], log, embeddedOnly);
             if (t.Error != null) continue;
-            if (!string.IsNullOrEmpty(t.Vs)) batch.Add((VkBackend.Translate(t.Vs), $"vk {ids[i]} vs", ShaderKind.VertexShader));
-            if (!string.IsNullOrEmpty(t.Fs)) batch.Add((VkBackend.Translate(t.Fs), $"vk {ids[i]} fs", ShaderKind.FragmentShader));
+            if (!string.IsNullOrEmpty(t.Vs)) batch.Add((VkBackend.Translate(t.Vs), $"vk {ids[i]} vs", ShaderStage.Vertex));
+            if (!string.IsNullOrEmpty(t.Fs)) batch.Add((VkBackend.Translate(t.Fs), $"vk {ids[i]} fs", ShaderStage.Fragment));
         }
         void AddDef(string resref, string? define, string label, VkPushTail pushTail = default)
         {
             string? over = embeddedOnly ? null : ShaderResource.Override(resref, log);
             if (VkDefText(resref, define, label, log, over, out _, pushTail) is ({ } t, _) && t.Error == null)
-                batch.Add((VkBackend.Translate(t.Cs), label, ShaderKind.ComputeShader));
+                batch.Add((VkBackend.Translate(t.Cs), label, ShaderStage.Compute));
         }
         AddDef(DeferredShadows.ShdCs, VkDefWaveOr(vk, null), "vk deferred shadow record");
         AddDef(DeferredLights.ShdCs, null, "vk deferred walk");
@@ -668,21 +667,21 @@ public sealed unsafe partial class AlloyRenderer
         AddDef("cx_wx_snowdn_c", null, "vk weather snow downsample");
         AddDef("cx_wx_snowblur_c", null, "vk weather snow blur");
         // Pure embedded compute stages for cull, caster gather and hi-Z.
-        batch.Add((VkBackend.Translate(CullPass.CullCs), "CullPassVk frustum cull", ShaderKind.ComputeShader));
-        batch.Add((VkBackend.Translate(CullPass.SortCs), "CullPassVk back-to-front rank sort", ShaderKind.ComputeShader));
+        batch.Add((VkBackend.Translate(CullPass.CullCs), "CullPassVk frustum cull", ShaderStage.Compute));
+        batch.Add((VkBackend.Translate(CullPass.SortCs), "CullPassVk back-to-front rank sort", ShaderStage.Compute));
         string hiz = ShaderSource.Get("cx_hiz_c.glsl");
-        batch.Add((VkBackend.Translate(hiz.Replace(VkGlsl.Version, VkGlsl.Version + "#define CX_HIZ_FIRST\n")), "CullPassVk hi-Z first level", ShaderKind.ComputeShader));
-        batch.Add((VkBackend.Translate(hiz), "CullPassVk hi-Z level", ShaderKind.ComputeShader));
-        batch.Add((VkBackend.Translate(CasterGather.GatherCs), "CasterGatherVk caster cull", ShaderKind.ComputeShader));
-        batch.Add((VkBackend.Translate(CasterGather.LayerCs), "CasterGatherVk layered caster cull", ShaderKind.ComputeShader));
-        batch.Add((VkBackend.Translate(SsaoPassVk.HalfDepthCs()), "vk ssao half depth", ShaderKind.ComputeShader));
+        batch.Add((VkBackend.Translate(hiz.Replace(VkGlsl.Version, VkGlsl.Version + "#define CX_HIZ_FIRST\n")), "CullPassVk hi-Z first level", ShaderStage.Compute));
+        batch.Add((VkBackend.Translate(hiz), "CullPassVk hi-Z level", ShaderStage.Compute));
+        batch.Add((VkBackend.Translate(CasterGather.GatherCs), "CasterGatherVk caster cull", ShaderStage.Compute));
+        batch.Add((VkBackend.Translate(CasterGather.LayerCs), "CasterGatherVk layered caster cull", ShaderStage.Compute));
+        batch.Add((VkBackend.Translate(SsaoPassVk.HalfDepthCs()), "vk ssao half depth", ShaderStage.Compute));
         // SSAO fullscreen stages (embedded).
         void AddPair(string vsGlsl, string fsGlsl, IReadOnlyDictionary<string, uint> units, string label)
         {
             VkProgramText t = VkGlsl.Translate(vsGlsl, fsGlsl, units);
             if (t.Error != null) return;
-            batch.Add((VkBackend.Translate(t.Vs), $"{label} vs", ShaderKind.VertexShader));
-            batch.Add((VkBackend.Translate(t.Fs), $"{label} fs", ShaderKind.FragmentShader));
+            batch.Add((VkBackend.Translate(t.Vs), $"{label} vs", ShaderStage.Vertex));
+            batch.Add((VkBackend.Translate(t.Fs), $"{label} fs", ShaderStage.Fragment));
         }
         string postVs = ShaderStages.Source(PostChain.ShdPostVs);
         AddPair(postVs, ShaderStages.Source(SsaoPass.ShdSsaoFs), VkPrograms.Units, "vk SSAO visibility");
@@ -692,8 +691,8 @@ public sealed unsafe partial class AlloyRenderer
             ShaderResource.Tokens(ShaderSource.Get(FluidWater.ShdUnderFs + ".glsl")), VkPrograms.Units);
         if (under.Error == null)
         {
-            batch.Add((VkBackend.Translate(under.Vs), "fluid underwater vs", ShaderKind.VertexShader));
-            batch.Add((VkBackend.Translate(under.Fs), "fluid underwater fs", ShaderKind.FragmentShader));
+            batch.Add((VkBackend.Translate(under.Vs), "fluid underwater vs", ShaderStage.Vertex));
+            batch.Add((VkBackend.Translate(under.Fs), "fluid underwater fs", ShaderStage.Fragment));
         }
         // Both coverage programs are embedded and use no content-stage images. Match
         // PostChainVk.Program's tokens and bindings without creating targets or touching history.
@@ -709,8 +708,8 @@ public sealed unsafe partial class AlloyRenderer
         {
             VkProgramText t = WorldDepth.Translate(ShaderResource.Tokens(vsGlsl), ShaderResource.Tokens(fsGlsl), units);
             if (t.Error != null) return;
-            batch.Add((VkBackend.Translate(t.Vs), $"{label} vs", ShaderKind.VertexShader));
-            batch.Add((VkBackend.Translate(t.Fs), $"{label} fs", ShaderKind.FragmentShader));
+            batch.Add((VkBackend.Translate(t.Vs), $"{label} vs", ShaderStage.Vertex));
+            batch.Add((VkBackend.Translate(t.Fs), $"{label} fs", ShaderStage.Fragment));
         }
         AddWorldPair(postVs, ShaderStages.Source(Weather.ShdStormSkyFs), VkPrograms.Units, "vk storm sky");
         AddWorldPair(ShaderStages.Source(Weather.ShdStormVs), ShaderStages.Source(Weather.ShdStormFs), VkPrograms.Units, "vk storm bolts");
@@ -720,7 +719,7 @@ public sealed unsafe partial class AlloyRenderer
         VulkanToolchain.PrecompileBatch(CollectionsMarshal.AsSpan(batch));
         var compSpirvs = new List<byte[]>(32);
         for (int i = 0; i < batch.Count; i++)
-            if (batch[i].Kind == ShaderKind.ComputeShader && VulkanToolchain.TryGetCached(batch[i].Source, ShaderKind.ComputeShader) is { } spv)
+            if (batch[i].Kind == ShaderStage.Compute && VulkanToolchain.TryGetCached(batch[i].Source, ShaderStage.Compute) is { } spv)
                 compSpirvs.Add(spv);
         vk.WarmComputePipelines(compSpirvs, mergeNow);
     }
@@ -1011,8 +1010,8 @@ public sealed unsafe partial class AlloyRenderer
     private static VkProg? VkBuild(VkBackend vk, VkProgramText t, string label, bool lit, ExtenderLog log)
     {
         if (t.Error != null) { log.Always($"AlloyRenderer: the Vulkan {label} program did not translate -- {t.Error}"); return null; }
-        byte[]? vs = VulkanToolchain.Compile(VkBackend.Translate(t.Vs), $"vk {label} vs", ShaderKind.VertexShader, out string ve);
-        byte[]? fs = VulkanToolchain.Compile(VkBackend.Translate(t.Fs), $"vk {label} fs", ShaderKind.FragmentShader, out string fe);
+        byte[]? vs = VulkanToolchain.Compile(VkBackend.Translate(t.Vs), $"vk {label} vs", ShaderStage.Vertex, out string ve);
+        byte[]? fs = VulkanToolchain.Compile(VkBackend.Translate(t.Fs), $"vk {label} fs", ShaderStage.Fragment, out string fe);
         if (vs == null || fs == null) { log.Always($"AlloyRenderer: the Vulkan {label} program did not compile -- {(vs == null ? ve : fe)}"); return null; }
         var p = new VkProg { Lit = lit, Label = label, SrcVs = t.Vs, SrcFs = t.Fs, Opaques = t.Opaques.ToArray(),
                           Refl = t.Fs.Contains("oReflN", StringComparison.Ordinal) && !t.Fs.Contains("#define CX_BLENDED_LIT", StringComparison.Ordinal),

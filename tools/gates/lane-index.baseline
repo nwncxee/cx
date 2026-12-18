@@ -80,7 +80,6 @@
 1 managed/Alloy/Scene/AlloyWind.cs
 6 managed/Alloy/Seam/TexSeam.cs
 6 managed/Graphics/NullGl.Snapshot.cs
-10 managed/Graphics/Vulkan/VkBackend.Copy.cs
 7 managed/Services/Anim/KeyCurves.cs
 1 managed/Services/Camera/AimAssist.cs
 5 managed/Services/Nui/NuiItemIcons.cs

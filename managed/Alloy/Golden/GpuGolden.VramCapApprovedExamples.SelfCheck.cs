@@ -69,7 +69,7 @@ internal static partial class GpuGolden
             // Given cx.cfg sets alloy.vramcap 3072 on an 8 GB card
             // When the client boots
             // Then the frame line's budget reads 3072 MiB, and cx.log says once that the cap is in force
-            string line = AlloyRenderer.FrameVram(capped, log);
+            string line = AlloyRenderer.FrameVram(capped);
             check.Expect(line.Contains($"/{CapMib}MiB of the budget", StringComparison.Ordinal),
                          $"vramcap E1: with alloy.vramcap 3072 the frame line's budget does not read 3072MiB: \"{line}\"");
             int said = Count(heard, VkBackend.CapTag(CapMib));

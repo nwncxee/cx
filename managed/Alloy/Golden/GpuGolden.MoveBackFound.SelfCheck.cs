@@ -2,7 +2,6 @@ using System;
 using CX.Framework;
 using CX.Graphics.Rhi;
 using CX.Rhi;
-using Vortice.Vulkan;
 
 namespace CX.Alloy;
 
@@ -128,11 +127,11 @@ internal static partial class GpuGolden
         {
             bool sent = vk.Upload(id, 0, 0, new byte[MovedSide * MovedSide * MovedTexel]);
             vk.Submit(new CommandList("golden moveback layout", 1 << 8, log));
-            VkImageLayout filled = vk.LayoutForCheck(id);
+            int filled = vk.LayoutForCheck(id);
             bool moved = vk.MoveBackForCheck(id);
-            check.Expect(sent && filled == VkImageLayout.ShaderReadOnlyOptimal && moved,
+            check.Expect(sent && filled == VkNumbers.VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL && moved,
                          $"move back layout: precondition: uploaded {sent}, then tracked {filled}, then moved {moved}");
-            check.Expect(vk.LayoutForCheck(id) == VkImageLayout.Undefined,
+            check.Expect(vk.LayoutForCheck(id) == VkNumbers.VK_IMAGE_LAYOUT_UNDEFINED,
                          $"move back layout: the remade image is tracked {vk.LayoutForCheck(id)}, not undefined");
         }
         finally { vk.Destroy(id); }

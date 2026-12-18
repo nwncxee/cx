@@ -236,6 +236,16 @@ public sealed class CommandList : IDisposable
         return new CommandReader(_buf.AsSpan(span.Start, span.Len));
     }
 
+    /// <summary>The commands recorded since the last call as the encoded bytes, for a device that decodes them itself
+    /// (the Vulkan backend hands them to Rust in one call). Each command is handed out once, as by
+    /// <see cref="TakePending"/>.</summary>
+    internal ReadOnlySpan<byte> TakePendingBytes()
+    {
+        SyncArena();
+        CommandArenaNative.cxrs_cmd_arena_take_pending(_arena, out var span);
+        return _buf.AsSpan(span.Start, span.Len);
+    }
+
     public void BeginRenderPass(in RenderPassDesc d)
     {
         Head(Op.BeginRenderPass);

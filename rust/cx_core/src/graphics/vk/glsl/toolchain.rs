@@ -445,7 +445,7 @@ pub fn tc_spirv_header_valid(bytes: &[u8]) -> bool {
     magic == SPIRV_MAGIC && version == SPIRV_VERSION_1_6 && id_bound > 0
 }
 
-/// Write the 8-byte little-endian `(cache_version, shader_kind)` header for `VulkanToolchain.CacheKey`.
+/// Write the 8-byte little-endian `(cache_version, shader_kind)` header of the shader cache key.
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
     ensures
         final(out8)@.len() == old(out8)@.len(),

@@ -5,7 +5,6 @@ using CX.Framework;
 using CX.Graphics;
 using CX.Graphics.Rhi;
 using CX.Rhi;
-using Vortice.ShaderCompiler;
 
 namespace CX.Alloy;
 
@@ -42,8 +41,8 @@ public sealed unsafe partial class AlloyRenderer
                      $"LitOitFoliage translated cleanly ({folProgTxt.Error ?? "ok"})");
         if (folProgTxt.Error != null) return;
 
-        byte[]? folVsSpv = VulkanToolchain.Compile(VkBackend.Translate(folProgTxt.Vs), "golden fol vs", ShaderKind.VertexShader, out string fve);
-        byte[]? folFsSpv = VulkanToolchain.Compile(VkBackend.Translate(folProgTxt.Fs), "golden fol fs", ShaderKind.FragmentShader, out string ffe);
+        byte[]? folVsSpv = VulkanToolchain.Compile(VkBackend.Translate(folProgTxt.Vs), "golden fol vs", ShaderStage.Vertex, out string fve);
+        byte[]? folFsSpv = VulkanToolchain.Compile(VkBackend.Translate(folProgTxt.Fs), "golden fol fs", ShaderStage.Fragment, out string ffe);
         ShaderId folVs = folVsSpv == null ? default : vk.CreateShader(ShaderStage.Vertex, folVsSpv, "golden fol vs");
         ShaderId folFs = folFsSpv == null ? default : vk.CreateShader(ShaderStage.Fragment, folFsSpv, "golden fol fs");
         PipelineId folGfxPipe = default;

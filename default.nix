@@ -3,11 +3,12 @@
 #   nix-shell                              # default dev shell (or `direnv allow`)
 #   nix develop -f shell.nix -c <cmd>      # one command in the default shell
 #   nix develop -f . ci -c <cmd>           # CI / gates / win shells (default, ci, gates, win)
-#   nix build -f . openal --no-link        # packages (openal, winsdk, osslsigncode)
+#   nix build -f . openal --no-link        # packages (openal, winsdk, cargoVendor, vkNative, vkNativeWin, osslsigncode)
 #
 # Never add a flake.nix: Nix copies every tracked file of a flake's repository
 # into the store, again for each commit and each edit. A plain file copies only
-# the paths it reads (nix/pins.lock, tools/deps.json, tools/build-openal.sh).
+# the paths it reads (nix/pins.lock, tools/deps.json, tools/build-openal.sh, rust/Cargo.lock,
+# tools/nuget-native.sha256).
 {
   system ? "x86_64-linux",
 }:
@@ -162,6 +163,51 @@ let
     dontFixup = true;
   };
 
+  # rust/'s crates.io dependencies, one fixed-output fetch per Cargo.lock entry and each pinned by that entry's
+  # checksum, so cargo builds --offline with no vendor/ directory in the repository. tools/cargo-src.sh points
+  # cargo at it through CX_CARGO_VENDOR. Git dependencies would need outputHashes here; rust/ has none.
+  cargoVendor = pkgs.rustPlatform.importCargoLock { lockFile = ./rust/Cargo.lock; };
+
+  # The renderer's native libraries (shaderc, VMA), taken out of the NuGet packages that ship them, each pinned
+  # by the SHA-256 of the extracted file in tools/nuget-native.sha256 -- the digest build.sh already checks --
+  # rather than of the .nupkg, which nuget.org may re-sign. A version bump here goes with new digests there.
+  nugetNativeSums =
+    let
+      rows = map (builtins.match "([0-9a-f]{64})  (.+)") (
+        lib.splitString "\n" (builtins.readFile ./tools/nuget-native.sha256)
+      );
+    in
+    lib.listToAttrs (
+      map (m: lib.nameValuePair (lib.elemAt m 1) (lib.elemAt m 0)) (lib.filter (m: m != null) rows)
+    );
+  nugetNative =
+    { id, version }:
+    rid: file:
+    pkgs.fetchurl {
+      name = file;
+      url = "https://api.nuget.org/v3-flatcontainer/${id}/${version}/${id}.${version}.nupkg";
+      downloadToTemp = true;
+      nativeBuildInputs = [ pkgs.unzip ];
+      postFetch = ''unzip -p "$downloadedFile" "runtimes/${rid}/native/${file}" > "$out"'';
+      sha256 = nugetNativeSums.${file};
+    };
+  nugetShaderc = {
+    id = "silk.net.shaderc.native";
+    version = "2.23.0";
+  };
+  nugetVma = {
+    id = "vortice.vulkanmemoryallocator";
+    version = "1.9.0";
+  };
+  vkNative = pkgs.linkFarm "cx-vk-native-linux-x64" {
+    "libshaderc_shared.so" = nugetNative nugetShaderc "linux-x64" "libshaderc_shared.so";
+    "libvma.so" = nugetNative nugetVma "linux-x64" "libvma.so";
+  };
+  vkNativeWin = pkgs.linkFarm "cx-vk-native-win-x64" {
+    "shaderc_shared.dll" = nugetNative nugetShaderc "win-x64" "shaderc_shared.dll";
+    "vma.dll" = nugetNative nugetVma "win-x64" "vma.dll";
+  };
+
   # build-win.sh's Windows 10 SDK and MSVC libraries, fetched from Microsoft by xwin and pinned by hash.
   # Building it accepts Microsoft's licence for whoever builds it, so it stays out of the binary cache.
   winSdkVersion = "10.0.19041";
@@ -189,6 +235,10 @@ let
     DOTNET_NOLOGO = "1";
     DOTNET_SKIP_FIRST_TIME_EXPERIENCE = "1";
     RUST_SRC_PATH = "${pkgs.rustPlatform.rustLibSrc}";
+    # tools/cargo-src.sh: cargo reads crates.io sources from here instead of the network.
+    CX_CARGO_VENDOR = "${cargoVendor}";
+    # build.sh stages libshaderc_shared.so and libvma.so from here when it is set.
+    CX_VK_NATIVE = "${vkNative}";
   };
 
   devShell = shellEnv // {
@@ -206,7 +256,7 @@ in
 assert pinned;
 {
   # The pinned package set, for scripts that pull one more tool without a flake.
-  inherit pkgs openal winsdk;
+  inherit pkgs openal winsdk cargoVendor vkNative vkNativeWin;
   # tools/release/sign.sh builds this when osslsigncode is not on PATH, so it runs outside the dev shell.
   inherit (pkgs) osslsigncode nixfmt;
 
@@ -233,6 +283,8 @@ assert pinned;
       SDK = "${winsdk}/Windows Kits/10";
       SDKVER = winSdkVersion;
       MSVC = "${winsdk}/VC/Tools/MSVC/${winMsvcVersion}";
+      # build-win.sh stages shaderc_shared.dll and vma.dll from here.
+      CX_VK_NATIVE_WIN = "${vkNativeWin}";
     }
   );
 }

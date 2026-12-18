@@ -3,9 +3,9 @@ using System.Collections.Generic;
 using CX.Framework;
 using CX.Graphics;
 using CX.Graphics.Rhi;
+using CX.Rhi;
 using CX.Ui;
 using NuiModelDoll = CX.Services.Nui.NuiModelDoll;
-using Vortice.ShaderCompiler;
 
 namespace CX.Alloy;
 
@@ -117,8 +117,8 @@ internal static unsafe partial class GuiPassVk
     {
         VkProgramText t = VkGlsl.Translate(vs, fs, units);
         if (t.Error != null) { check.Expect(false, $"{what} translates ({t.Error})"); return null; }
-        byte[]? vb = VulkanToolchain.Compile(VkBackend.Translate(t.Vs), $"{what} vs", ShaderKind.VertexShader, out string ve);
-        byte[]? fb = VulkanToolchain.Compile(VkBackend.Translate(t.Fs), $"{what} fs", ShaderKind.FragmentShader, out string fe);
+        byte[]? vb = VulkanToolchain.Compile(VkBackend.Translate(t.Vs), $"{what} vs", ShaderStage.Vertex, out string ve);
+        byte[]? fb = VulkanToolchain.Compile(VkBackend.Translate(t.Fs), $"{what} fs", ShaderStage.Fragment, out string fe);
         check.Expect(vb != null, $"{what}'s vertex stage compiles ({ve})");
         check.Expect(fb != null, $"{what}'s fragment stage compiles ({fe})");
         if (vb == null || fb == null) return null;

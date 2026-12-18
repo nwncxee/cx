@@ -28,7 +28,7 @@ has the hook + trampoline mechanics.
 
 Trampolines must be static; mutable state must not be loose. New state goes in the one **lifetime owner**
 for its lifetime -- a `static` field holding a `...State` class in C#, or a `...State` / `...Hooks` / `AreaSlot<T>`
-owner in Rust (`rust/cx_host/src/services/<domain>/`) -- so a reset (context loss, stand-down, area change) replaces
+owner in Rust (`rust/cx_host/src/services/<domain>/`, `rust/cx_vk/src/`) -- so a reset (context loss, stand-down, area change) replaces
 the object instead of remembering forty fields. `static readonly`, `const`, `KnobRef`, `AtomicPtr` trampolines, and
 the owner itself are free; loose mutable statics are refused by `tools/gates/statics.sh` (C#) and
 `tools/gates/rust-statics.sh` (Rust).
@@ -68,9 +68,15 @@ offset hunting.
 
 The engine renders via OpenGL/GLX/X11 (SDL is static -- symbols appear, no `libSDL` in ldd), and goes on
 running that code with Alloy on: `NullGl` makes SDL open a Vulkan window and routes every GL entry nwmain
-imports to a CX stub, so the session has no GL context and Vulkan presents (`VkBackend.Present`). Alloy is
+imports to a CX stub, so the session has no GL context and Vulkan presents (`VkBackend.Present`, a shim over the
+Rust backend `rust/cx_vk`, which owns the device and the swapchain). Alloy is
 Vulkan's alone -- a refused probe (`VkBackend.Refusal`) stands it down and the engine's own GL renderer draws
 (ADR 0033).
+
+The window's Vulkan surface is `VK_KHR_win32_surface` on Windows and `VK_KHR_xlib_surface` on Linux, and on Linux
+that is deliberately the only one: the engine's SDL opens an X11 window, so a Wayland desktop reaches CX through
+XWayland, and a window on any other SDL subsystem gets no surface: there is no Wayland or XCB path, which nothing
+here could exercise.
 
 ## The server side
 
