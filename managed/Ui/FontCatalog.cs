@@ -200,6 +200,9 @@ internal static unsafe class VarFontNative
 
     [DllImport("cxrs")] internal static extern int cxrs_sfnt_count(byte* b, nuint len);
     [DllImport("cxrs")] internal static extern byte cxrs_sfnt_validate_for_stb(byte* b, nuint len, int index);
+    [DllImport("cxrs")] internal static extern uint cxrs_sfnt_stb_refusal(byte* b, nuint len, int index);
+    [DllImport("cxrs")] internal static extern byte* cxrs_sfnt_refusal_text(uint code, out nuint len);
+    [DllImport("cxrs")] internal static extern int cxrs_sfnt_refusal_glyph(uint code);
     [DllImport("cxrs")] internal static extern byte cxrs_sfnt_validate_untrusted_for_stb(byte* b, nuint len);
     [DllImport("cxrs")] internal static extern long cxrs_sfnt_font_offset(byte* b, nuint len, int index);
     [DllImport("cxrs")] internal static extern IntPtr cxrs_sfnt_tables_new(byte* b, nuint len, int index, out nuint count);
@@ -233,8 +236,11 @@ internal static unsafe class Sfnt
     /// <summary>The weight axis's tag in <c>fvar</c>.</summary>
     internal const string WeightAxis = "wght";
 
-    /// <summary>Maximum font file size accepted before passing to <c>stb_truetype</c> (16 MiB).</summary>
-    internal const int MaxFontBytes = 16 * 1024 * 1024;
+    /// <summary>Maximum font file size accepted before passing to <c>stb_truetype</c> (96 MiB): the player's own installed
+    /// fonts, whose CJK collections run to tens of MiB.</summary>
+    internal const int MaxFontBytes = 96 * 1024 * 1024;
+    /// <summary>Maximum size of a font a server, hak, module or override supplies (16 MiB); the Rust check refuses more too.</summary>
+    internal const int MaxUntrustedFontBytes = 16 * 1024 * 1024;
 
     /// <summary>The fonts in <paramref name="b"/>: a collection's count, 1 for a single font, 0 for anything else.</summary>
     internal static int Count(byte[] b)
@@ -254,19 +260,35 @@ internal static unsafe class Sfnt
             return VarFontNative.cxrs_sfnt_validate_for_stb(p, (nuint)b.Length, index) != 0;
     }
 
+    /// <summary>Why <see cref="ValidateForStb(byte[], int)"/> refuses the font, or null when it passes: the step that
+    /// failed in the Rust reader's own fixed words, and the glyph when the step is about one. No text of the font's.</summary>
+    internal static string? RefusalForStb(byte[]? b, int index = 0)
+    {
+        if (b == null) return "it has no bytes";
+        fixed (byte* p = b)
+        {
+            uint code = VarFontNative.cxrs_sfnt_stb_refusal(p, (nuint)b.Length, index);
+            if (code == 0) return null;
+            byte* words = VarFontNative.cxrs_sfnt_refusal_text(code, out nuint len);
+            string text = System.Text.Encoding.UTF8.GetString(words, (int)len);
+            int glyph = VarFontNative.cxrs_sfnt_refusal_glyph(code);
+            return glyph < 0 ? text : $"glyph {glyph}: {text}";
+        }
+    }
+
     /// <summary>The check for font bytes a hak, the module, NWSync, or a local override can supply:
     /// <see cref="ValidateForStb(byte[], int)"/> narrowed to a single TrueType or OpenType/CFF v1 font at offset 0,
     /// with full CFF structure/CharString validation and glyph budgets. Collections and CFF2 are refused.</summary>
     internal static bool ValidateUntrustedForStb(byte[]? b)
     {
-        if (b == null || b.Length < 12 || b.Length > MaxFontBytes) return false;
+        if (b == null || b.Length < 12 || b.Length > MaxUntrustedFontBytes) return false;
         fixed (byte* p = b)
             return VarFontNative.cxrs_sfnt_validate_untrusted_for_stb(p, (nuint)b.Length) != 0;
     }
 
     /// <summary>Native-buffer overload of <see cref="ValidateUntrustedForStb(byte[])"/> for engine font hooks.</summary>
     internal static bool ValidateUntrustedForStb(byte* b, int len)
-        => b != null && len >= 12 && len <= MaxFontBytes
+        => b != null && len >= 12 && len <= MaxUntrustedFontBytes
         && VarFontNative.cxrs_sfnt_validate_untrusted_for_stb(b, (nuint)len) != 0;
 
     /// <summary>Where font <paramref name="index"/> of <paramref name="b"/> starts: its offset table's position.</summary>

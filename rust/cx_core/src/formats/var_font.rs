@@ -25,8 +25,11 @@ pub const TAG_TTCF: u32 = 0x7474_6366;
 pub const MAX_TTC_FONTS: usize = 256;
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
 pub const MAX_COMPONENTS: usize = 4096;
+/// Largest font file read: the player's own installed fonts, whose CJK collections run to tens of MiB.
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
-pub const MAX_FONT_BYTES: usize = 16 * 1024 * 1024;
+pub const MAX_FONT_BYTES: usize = 96 * 1024 * 1024;
+/// Largest font a server, hak, module or override may supply: `sfnt_validate_untrusted_font` refuses more.
+pub const MAX_UNTRUSTED_FONT_BYTES: usize = 16 * 1024 * 1024;
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
 pub const MAX_SFNT_TABLES: usize = 256;
 /// Deepest compound-glyph nesting accepted: `stb_truetype` recurses once per level with no limit of its own.
@@ -44,6 +47,120 @@ pub const MAX_CMAP_WORK: usize = 1 << 20;
 /// Marks a compound glyph whose nesting level is not known yet.
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
 pub const LEVEL_OPEN: u8 = 255;
+
+/// The steps `sfnt_stb_refusal` names, in the order it takes them; `sfnt_refusal_text` says each in words.
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const REFUSED_SIZE: u32 = 1;
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const REFUSED_COLLECTION: u32 = 2;
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const REFUSED_OFFSET: u32 = 3;
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const REFUSED_KIND: u32 = 4;
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const REFUSED_TABLE_DIR: u32 = 5;
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const REFUSED_HEAD: u32 = 6;
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const REFUSED_HEAD_UNITS: u32 = 7;
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const REFUSED_HEAD_BOX: u32 = 8;
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const REFUSED_HEAD_LOCA: u32 = 9;
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const REFUSED_HHEA: u32 = 10;
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const REFUSED_HHEA_METRICS: u32 = 11;
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const REFUSED_MAXP: u32 = 12;
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const REFUSED_MAXP_GLYPHS: u32 = 13;
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const REFUSED_HMTX: u32 = 14;
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const REFUSED_CMAP: u32 = 15;
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const REFUSED_CMAP_NONE: u32 = 16;
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const REFUSED_CMAP_SUB: u32 = 17;
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const REFUSED_CMAP_GLYPHS: u32 = 18;
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const REFUSED_CFF_GLYF: u32 = 19;
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const REFUSED_CFF: u32 = 20;
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const REFUSED_LOCA: u32 = 21;
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const REFUSED_GLYPH_RANGE: u32 = 22;
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const REFUSED_GLYPH_SHORT: u32 = 23;
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const REFUSED_GLYPH_BOX: u32 = 24;
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const REFUSED_GLYPH_CONTOURS: u32 = 25;
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const REFUSED_COMPOUND_PARTS: u32 = 26;
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const REFUSED_SIMPLE_ENDS: u32 = 27;
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const REFUSED_SIMPLE_INSTR: u32 = 28;
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const REFUSED_SIMPLE_FLAGS: u32 = 29;
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const REFUSED_SIMPLE_LONE: u32 = 30;
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const REFUSED_SIMPLE_COORDS: u32 = 31;
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const REFUSED_COMPOUND_NEST: u32 = 32;
+/// The first and last step that is about one glyph, whose index `sfnt_stb_refusal` adds as 256 times it.
+pub const REFUSED_GLYPH_FIRST: u32 = REFUSED_GLYPH_RANGE;
+pub const REFUSED_GLYPH_LAST: u32 = REFUSED_SIMPLE_COORDS;
+
+/// What `sfnt_stb_refusal` refused the font for, in words fixed here: nothing of the font is in them.
+pub fn sfnt_refusal_text(code: u32) -> &'static str {
+    match code % 256 {
+        REFUSED_SIZE => "the file is under 12 bytes or over 96 MiB",
+        REFUSED_COLLECTION => "the collection header is not version 1 or 2, or holds no font at that index",
+        REFUSED_OFFSET => "the font starts outside the file",
+        REFUSED_KIND => "it is neither a TrueType nor an OpenType/CFF font",
+        REFUSED_TABLE_DIR => "the table directory is unreadable, empty, or lists over 256 tables",
+        REFUSED_HEAD => "the head table is missing or short",
+        REFUSED_HEAD_UNITS => "head gives units per em outside 16..16384",
+        REFUSED_HEAD_BOX => "head's bounding box is inside out",
+        REFUSED_HEAD_LOCA => "head names a loca format that is neither short nor long",
+        REFUSED_HHEA => "the hhea table is missing or short",
+        REFUSED_HHEA_METRICS => "hhea puts the ascent at or below the descent, or counts no horizontal metrics",
+        REFUSED_MAXP => "the maxp table is missing or short",
+        REFUSED_MAXP_GLYPHS => "maxp counts no glyphs, or fewer glyphs than horizontal metrics",
+        REFUSED_HMTX => "the hmtx table is missing or shorter than its metrics",
+        REFUSED_CMAP => "the cmap table is missing, short, or lists over 64 encodings",
+        REFUSED_CMAP_NONE => "cmap has no Unicode encoding",
+        REFUSED_CMAP_SUB => "the cmap subtable in use lies outside the table or is shorter than its format",
+        REFUSED_CMAP_GLYPHS => "the cmap subtable in use maps to a glyph the font has not got, or is too large to check",
+        REFUSED_CFF_GLYF => "an OpenType/CFF font also carries a glyf table",
+        REFUSED_CFF => "the CFF table is missing, short, or not version 1 (a CFF2 variable font is not supported)",
+        REFUSED_LOCA => "loca or glyf is missing, or loca is shorter than the glyph count",
+        REFUSED_GLYPH_RANGE => "its loca offsets run backwards or past the glyf table",
+        REFUSED_GLYPH_SHORT => "its record is shorter than a glyph header",
+        REFUSED_GLYPH_BOX => "its bounding box is inside out",
+        REFUSED_GLYPH_CONTOURS => "its contour count is below -1",
+        REFUSED_COMPOUND_PARTS => "its component list is cut short, over 4096 long, or names a glyph the font has not got",
+        REFUSED_SIMPLE_ENDS => "its contour end points do not fit the record or do not increase",
+        REFUSED_SIMPLE_INSTR => "its instructions run past the record",
+        REFUSED_SIMPLE_FLAGS => "its point flags run past the record or repeat past its points",
+        REFUSED_SIMPLE_LONE => "its last contour is a single off-curve point",
+        REFUSED_SIMPLE_COORDS => "its coordinates run past the record",
+        REFUSED_COMPOUND_NEST => "compound glyphs loop, nest over 8 deep, or expand past 4096 parts",
+        _ => "",
+    }
+}
+
+/// The glyph a `sfnt_stb_refusal` code is about, or -1 for a step that is about the whole font.
+pub fn sfnt_refusal_glyph(code: u32) -> i32 {
+    let step = code % 256;
+    if step >= REFUSED_GLYPH_FIRST && step <= REFUSED_GLYPH_LAST { (code / 256) as i32 } else { -1 }
+}
 
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
 pub const TAG_HEAD: u32 = 0x6865_6164;
@@ -1166,18 +1283,18 @@ fn find_sfnt_table(tables: &[SfntTableRec], tag: u32, b_len: usize) -> Option<(u
     requires
         start <= end && end <= b.len(),
     ensures
-        true,
+        r < 256,
 ))]
-fn validate_simple_glyph_bounds(b: &[u8], start: usize, end: usize, contours: usize) -> bool {
-    if contours == 0 {
-        return end - start >= 10;
-    }
+fn validate_simple_glyph_bounds(b: &[u8], start: usize, end: usize, contours: usize) -> u32 {
     if end - start < 10 {
-        return false;
+        return REFUSED_GLYPH_SHORT;
+    }
+    if contours == 0 {
+        return 0;
     }
     let ends_start = start + 10;
     if contours > (end - ends_start) / 2 {
-        return false;
+        return REFUSED_SIMPLE_ENDS;
     }
     let mut ci: usize = 0;
     let mut prev_end: i32 = -1;
@@ -1195,24 +1312,24 @@ fn validate_simple_glyph_bounds(b: &[u8], start: usize, end: usize, contours: us
         });
         let e = read_u16_be(b, ends_start + ci * 2) as i32;
         if ci > 0 && e <= prev_end {
-            return false;
+            return REFUSED_SIMPLE_ENDS;
         }
         last_start = prev_end + 1;
         prev_end = e;
         ci = ci + 1;
     }
     if prev_end < 0 {
-        return false;
+        return REFUSED_SIMPLE_ENDS;
     }
     let count = (prev_end as usize) + 1;
     let mut p = ends_start + contours * 2;
     if end - p < 2 {
-        return false;
+        return REFUSED_SIMPLE_INSTR;
     }
     let instr_len = read_u16_be(b, p) as usize;
     p = p + 2;
     if instr_len > end - p {
-        return false;
+        return REFUSED_SIMPLE_INSTR;
     }
     p = p + instr_len;
 
@@ -1234,7 +1351,7 @@ fn validate_simple_glyph_bounds(b: &[u8], start: usize, end: usize, contours: us
             verus_builtin::decreases(count - i);
         });
         if p >= end {
-            return false;
+            return REFUSED_SIMPLE_FLAGS;
         }
         let fb = b[p];
         p = p + 1;
@@ -1244,12 +1361,12 @@ fn validate_simple_glyph_bounds(b: &[u8], start: usize, end: usize, contours: us
         let mut run: usize = 1;
         if (fb & 8) != 0 {
             if p >= end {
-                return false;
+                return REFUSED_SIMPLE_FLAGS;
             }
             let rep = b[p] as usize;
             p = p + 1;
             if rep > count - i - 1 {
-                return false;
+                return REFUSED_SIMPLE_FLAGS;
             }
             run = run + rep;
         }
@@ -1260,9 +1377,9 @@ fn validate_simple_glyph_bounds(b: &[u8], start: usize, end: usize, contours: us
     // A contour that opens on an off-curve point makes stb_truetype look at the point after it, so the
     // glyph's last point cannot be such a contour on its own.
     if last_start == prev_end && (last_flags & 1) == 0 {
-        return false;
+        return REFUSED_SIMPLE_LONE;
     }
-    x_bytes <= end - p && y_bytes <= (end - p) - x_bytes
+    if x_bytes <= end - p && y_bytes <= (end - p) - x_bytes { 0 } else { REFUSED_SIMPLE_COORDS }
 }
 
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
@@ -1835,39 +1952,50 @@ fn composites_resolve(b: &[u8], starts: &[usize], ends: &[usize], levels: &[u8],
         r ==> index >= 0 && spec_font_ok(b@, index as int),
 ))]
 pub fn sfnt_validate_for_stb(b: &[u8], index: i32) -> bool {
+    sfnt_stb_refusal(b, index) == 0
+}
+
+/// `sfnt_validate_for_stb` saying which step refused the font: 0 when the font passes, else one of the
+/// `REFUSED_*` steps, plus 256 times the glyph's index for a step that is about one glyph (`sfnt_refusal_glyph`).
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
+    ensures
+        r == 0 ==> (b.len() >= 12 && b.len() <= MAX_FONT_BYTES),
+        r == 0 ==> index >= 0 && spec_font_ok(b@, index as int),
+))]
+pub fn sfnt_stb_refusal(b: &[u8], index: i32) -> u32 {
     if b.len() < 12 || b.len() > MAX_FONT_BYTES {
-        return false;
+        return REFUSED_SIZE;
     }
     if read_u32_be(b, 0) == TAG_TTCF {
         // stb_truetype's own offset lookup fails for any other version or an index at or past the font count.
         let version = read_u32_be(b, 4);
         if version != 0x0001_0000 && version != 0x0002_0000 {
-            return false;
+            return REFUSED_COLLECTION;
         }
         let count = read_u32_be(b, 8);
         if index < 0 || count > i32::MAX as u32 || (index as u32) >= count {
-            return false;
+            return REFUSED_COLLECTION;
         }
     }
     let at = match sfnt_font_offset(b, index) {
         Some(v) => v,
-        None => return false,
+        None => return REFUSED_OFFSET,
     };
     let sfnt_tag = read_u32_be(b, at);
     if sfnt_tag != TAG_TRUETYPE && sfnt_tag != TAG_TRUEMAC && sfnt_tag != TAG_OTTO {
-        return false;
+        return REFUSED_KIND;
     }
     let tables = match sfnt_table_dir(b, index) {
         Some(v) => v,
-        None => return false,
+        None => return REFUSED_TABLE_DIR,
     };
     if tables.is_empty() || tables.len() > MAX_SFNT_TABLES {
-        return false;
+        return REFUSED_TABLE_DIR;
     }
 
     let (head_off, head_len) = match find_sfnt_table(&tables, TAG_HEAD, b.len()) {
         Some(v) => v,
-        None => return false,
+        None => return REFUSED_HEAD,
     };
     #[cfg(verus_keep_ghost)]
     proof! {
@@ -1878,25 +2006,25 @@ pub fn sfnt_validate_for_stb(b: &[u8], index: i32) -> bool {
     }
     // stb_truetype reads a table offset of 0 as "no such table"; nothing real sits inside the 12-byte header.
     if head_off < 12 {
-        return false;
+        return REFUSED_HEAD;
     }
     if head_len < 54 {
-        return false;
+        return REFUSED_HEAD;
     }
     let units_per_em = read_u16_be(b, head_off + 18);
     if units_per_em < 16 || units_per_em > 16384 {
-        return false;
+        return REFUSED_HEAD_UNITS;
     }
     let hx0 = read_i16_be(b, head_off + 36);
     let hy0 = read_i16_be(b, head_off + 38);
     let hx1 = read_i16_be(b, head_off + 40);
     let hy1 = read_i16_be(b, head_off + 42);
     if hx0 > hx1 || hy0 > hy1 {
-        return false;
+        return REFUSED_HEAD_BOX;
     }
     let loca_fmt = read_i16_be(b, head_off + 50);
     if loca_fmt != 0 && loca_fmt != 1 {
-        return false;
+        return REFUSED_HEAD_LOCA;
     }
     #[cfg(verus_keep_ghost)]
     proof! {
@@ -1906,7 +2034,7 @@ pub fn sfnt_validate_for_stb(b: &[u8], index: i32) -> bool {
 
     let (hhea_off, hhea_len) = match find_sfnt_table(&tables, TAG_HHEA, b.len()) {
         Some(v) => v,
-        None => return false,
+        None => return REFUSED_HHEA,
     };
     #[cfg(verus_keep_ghost)]
     proof! {
@@ -1917,24 +2045,24 @@ pub fn sfnt_validate_for_stb(b: &[u8], index: i32) -> bool {
     }
     // stb_truetype reads a table offset of 0 as "no such table"; nothing real sits inside the 12-byte header.
     if hhea_off < 12 {
-        return false;
+        return REFUSED_HHEA;
     }
     if hhea_len < 36 {
-        return false;
+        return REFUSED_HHEA;
     }
     let ascent = read_i16_be(b, hhea_off + 4) as i32;
     let descent = read_i16_be(b, hhea_off + 6) as i32;
     if ascent - descent <= 0 {
-        return false;
+        return REFUSED_HHEA_METRICS;
     }
     let num_hmetrics = read_u16_be(b, hhea_off + 34) as usize;
     if num_hmetrics == 0 {
-        return false;
+        return REFUSED_HHEA_METRICS;
     }
 
     let (maxp_off, maxp_len) = match find_sfnt_table(&tables, TAG_MAXP, b.len()) {
         Some(v) => v,
-        None => return false,
+        None => return REFUSED_MAXP,
     };
     #[cfg(verus_keep_ghost)]
     proof! {
@@ -1945,19 +2073,19 @@ pub fn sfnt_validate_for_stb(b: &[u8], index: i32) -> bool {
     }
     // stb_truetype reads a table offset of 0 as "no such table"; nothing real sits inside the 12-byte header.
     if maxp_off < 12 {
-        return false;
+        return REFUSED_MAXP;
     }
     if maxp_len < 6 {
-        return false;
+        return REFUSED_MAXP;
     }
     let num_glyphs = read_u16_be(b, maxp_off + 4) as usize;
     if num_glyphs == 0 || num_hmetrics > num_glyphs {
-        return false;
+        return REFUSED_MAXP_GLYPHS;
     }
 
     let (hmtx_off, hmtx_len) = match find_sfnt_table(&tables, TAG_HMTX, b.len()) {
         Some(v) => v,
-        None => return false,
+        None => return REFUSED_HMTX,
     };
     #[cfg(verus_keep_ghost)]
     proof! {
@@ -1968,16 +2096,16 @@ pub fn sfnt_validate_for_stb(b: &[u8], index: i32) -> bool {
     }
     // stb_truetype reads a table offset of 0 as "no such table"; nothing real sits inside the 12-byte header.
     if hmtx_off < 12 {
-        return false;
+        return REFUSED_HMTX;
     }
     let need_hmtx = num_hmetrics * 4 + (num_glyphs - num_hmetrics) * 2;
     if hmtx_len < need_hmtx {
-        return false;
+        return REFUSED_HMTX;
     }
 
     let (cmap_off, cmap_len) = match find_sfnt_table(&tables, TAG_CMAP, b.len()) {
         Some(v) => v,
-        None => return false,
+        None => return REFUSED_CMAP,
     };
     #[cfg(verus_keep_ghost)]
     proof! {
@@ -1988,14 +2116,14 @@ pub fn sfnt_validate_for_stb(b: &[u8], index: i32) -> bool {
     }
     // stb_truetype reads a table offset of 0 as "no such table"; nothing real sits inside the 12-byte header.
     if cmap_off < 12 {
-        return false;
+        return REFUSED_CMAP;
     }
     if cmap_len < 4 {
-        return false;
+        return REFUSED_CMAP;
     }
     let cmap_tables = read_u16_be(b, cmap_off + 2) as usize;
     if cmap_tables > (cmap_len - 4) / 8 || cmap_tables > MAX_CMAP_RECORDS {
-        return false;
+        return REFUSED_CMAP;
     }
     // stb_truetype picks the LAST encoding record with Unicode platform (0) or Windows Unicode (3/1 or 3/10)
     // and never reads any other record. Select that exact record, then validate its subtable.
@@ -2028,12 +2156,12 @@ pub fn sfnt_validate_for_stb(b: &[u8], index: i32) -> bool {
     }
     let sel = match selected {
         Some(v) => v,
-        None => return false,
+        None => return REFUSED_CMAP_NONE,
     };
     let sel_rec = cmap_off + 4 + sel * 8;
     let sub_rel = read_u32_be(b, sel_rec + 4) as usize;
     if sub_rel > cmap_len || cmap_len - sub_rel < 2 {
-        return false;
+        return REFUSED_CMAP_SUB;
     }
     let sub_rem = cmap_len - sub_rel;
     let sub_at = cmap_off + sub_rel;
@@ -2041,29 +2169,29 @@ pub fn sfnt_validate_for_stb(b: &[u8], index: i32) -> bool {
     // Any other format maps every code point to glyph 0 in stb_truetype.
     let checked: Option<usize> = if fmt == 0 {
         if sub_rem < 262 {
-            return false;
+            return REFUSED_CMAP_SUB;
         }
         cmap_format0_ok(b, sub_at, sub_rem, num_glyphs, MAX_CMAP_WORK)
     } else if fmt == 4 {
         if sub_rem < 16 {
-            return false;
+            return REFUSED_CMAP_SUB;
         }
         cmap_format4_ok(b, sub_at, sub_rem, num_glyphs, MAX_CMAP_WORK)
     } else if fmt == 6 {
         if sub_rem < 10 {
-            return false;
+            return REFUSED_CMAP_SUB;
         }
         cmap_format6_ok(b, sub_at, sub_rem, num_glyphs, MAX_CMAP_WORK)
     } else if fmt == 12 || fmt == 13 {
         if sub_rem < 16 {
-            return false;
+            return REFUSED_CMAP_SUB;
         }
         cmap_format12_ok(b, sub_at, sub_rem, num_glyphs, fmt == 13, MAX_CMAP_WORK)
     } else {
         Some(MAX_CMAP_WORK)
     };
     if checked.is_none() {
-        return false;
+        return REFUSED_CMAP_GLYPHS;
     }
     #[cfg(verus_keep_ghost)]
     proof! {
@@ -2074,11 +2202,11 @@ pub fn sfnt_validate_for_stb(b: &[u8], index: i32) -> bool {
     if sfnt_tag == TAG_OTTO {
         // stb_truetype checks for a `glyf` table before checking for `CFF `, regardless of the sfnt tag.
         if find_sfnt_table(&tables, TAG_GLYF, b.len()).is_some() {
-            return false;
+            return REFUSED_CFF_GLYF;
         }
         let (cff_off, cff_len) = match find_sfnt_table(&tables, TAG_CFF, b.len()) {
             Some(v) => v,
-            None => return false,
+            None => return REFUSED_CFF,
         };
         #[cfg(verus_keep_ghost)]
         proof! {
@@ -2089,19 +2217,19 @@ pub fn sfnt_validate_for_stb(b: &[u8], index: i32) -> bool {
             assert(cff_off as int == spec_table_off(b@, at as int, TAG_CFF));
         }
         if cff_off < 12 || cff_len < 4 {
-            return false;
+            return REFUSED_CFF;
         }
         // Only CFF version 1 is supported by stb_truetype.
         if b[cff_off] != 1 {
-            return false;
+            return REFUSED_CFF;
         }
         let hdr_size = b[cff_off + 2] as usize;
-        return hdr_size >= 4 && hdr_size <= cff_len;
+        return if hdr_size >= 4 && hdr_size <= cff_len { 0 } else { REFUSED_CFF };
     }
 
     let (loca_off, loca_len) = match find_sfnt_table(&tables, TAG_LOCA, b.len()) {
         Some(v) => v,
-        None => return false,
+        None => return REFUSED_LOCA,
     };
     #[cfg(verus_keep_ghost)]
     proof! {
@@ -2112,11 +2240,11 @@ pub fn sfnt_validate_for_stb(b: &[u8], index: i32) -> bool {
     }
     // stb_truetype reads a table offset of 0 as "no such table"; nothing real sits inside the 12-byte header.
     if loca_off < 12 {
-        return false;
+        return REFUSED_LOCA;
     }
     let (glyf_off, glyf_len) = match find_sfnt_table(&tables, TAG_GLYF, b.len()) {
         Some(v) => v,
-        None => return false,
+        None => return REFUSED_LOCA,
     };
     #[cfg(verus_keep_ghost)]
     proof! {
@@ -2127,12 +2255,12 @@ pub fn sfnt_validate_for_stb(b: &[u8], index: i32) -> bool {
     }
     // stb_truetype reads a table offset of 0 as "no such table"; nothing real sits inside the 12-byte header.
     if glyf_off < 12 {
-        return false;
+        return REFUSED_LOCA;
     }
     let entry_size: usize = if loca_fmt == 1 { 4 } else { 2 };
     let loca_entries = num_glyphs + 1;
     if loca_entries > loca_len / entry_size {
-        return false;
+        return REFUSED_LOCA;
     }
 
     #[cfg(verus_keep_ghost)]
@@ -2188,7 +2316,7 @@ pub fn sfnt_validate_for_stb(b: &[u8], index: i32) -> bool {
             (read_u16_be(b, loca_off + (g + 1) * 2) as usize) * 2
         };
         if off0 > off1 || off1 > glyf_len {
-            return false;
+            return REFUSED_GLYPH_RANGE + (g as u32) * 256;
         }
         #[cfg(verus_keep_ghost)]
         proof! {
@@ -2202,7 +2330,7 @@ pub fn sfnt_validate_for_stb(b: &[u8], index: i32) -> bool {
             let g_start = glyf_off + off0;
             let g_end = glyf_off + off1;
             if g_end - g_start < 10 {
-                return false;
+                return REFUSED_GLYPH_SHORT + (g as u32) * 256;
             }
             let contours = read_i16_be(b, g_start);
             #[cfg(verus_keep_ghost)]
@@ -2215,22 +2343,23 @@ pub fn sfnt_validate_for_stb(b: &[u8], index: i32) -> bool {
             let gx1 = read_i16_be(b, g_start + 6);
             let gy1 = read_i16_be(b, g_start + 8);
             if gx0 > gx1 || gy0 > gy1 {
-                return false;
+                return REFUSED_GLYPH_BOX + (g as u32) * 256;
             }
             if contours >= 0 {
-                if !validate_simple_glyph_bounds(b, g_start, g_end, contours as usize) {
-                    return false;
+                let simple = validate_simple_glyph_bounds(b, g_start, g_end, contours as usize);
+                if simple != 0 {
+                    return simple + (g as u32) * 256;
                 }
             } else if contours == -1 {
                 if !validate_composite_glyph_bounds(b, g_start + 10, g_end, num_glyphs) {
-                    return false;
+                    return REFUSED_COMPOUND_PARTS + (g as u32) * 256;
                 }
                 level = LEVEL_OPEN;
                 part_start = g_start + 10;
                 part_end = g_end;
                 any_compound = true;
             } else {
-                return false;
+                return REFUSED_GLYPH_CONTOURS + (g as u32) * 256;
             }
         }
         #[cfg(verus_keep_ghost)]
@@ -2260,7 +2389,7 @@ pub fn sfnt_validate_for_stb(b: &[u8], index: i32) -> bool {
             }
         }
     }
-    ok
+    if ok { 0 } else { REFUSED_COMPOUND_NEST }
 }
 
 /// The check for TrueType font bytes a server can supply (a hak, the module, NWSync): a single TrueType-outline
@@ -3344,10 +3473,10 @@ pub fn sfnt_untrusted_glyphs_ok(b: &[u8]) -> bool {
 /// - TrueType (`0x00010000` / `true`): Verus-verified `sfnt_validate_untrusted_for_stb`, then `sfnt_untrusted_glyphs_ok`.
 /// - OpenType/CFF v1 (`OTTO`): Verus-verified `sfnt_validate_for_stb`, then full CFF structural, Type 2 CharString,
 ///   and glyph/op budget validation via `sfnt_untrusted_cff_ok`.
-/// Collections (`ttcf`) and CFF2 are refused.
+/// Collections (`ttcf`), CFF2 and anything over `MAX_UNTRUSTED_FONT_BYTES` are refused.
 #[cfg_attr(verus_keep_ghost, verifier::external)]
 pub fn sfnt_validate_untrusted_font(b: &[u8]) -> bool {
-    if b.len() < 12 {
+    if b.len() < 12 || b.len() > MAX_UNTRUSTED_FONT_BYTES {
         return false;
     }
     match be_u32(b, 0) {
@@ -3503,6 +3632,24 @@ mod tests {
         assert!(!sfnt_validate_for_stb(&build_minimal_ttf(1000, 100, 100, None), 0));
         assert!(!sfnt_validate_for_stb(&build_minimal_ttf(1000, 800, -200, Some(999)), 0));
         assert!(!sfnt_validate_for_stb(&[], 0));
+        // the step that refused is named, and only a glyph step names a glyph
+        assert_eq!(sfnt_stb_refusal(&build_minimal_ttf(1000, 800, -200, None), 0), 0);
+        assert_eq!(sfnt_stb_refusal(&[], 0), REFUSED_SIZE);
+        // a server's font keeps the smaller ceiling: a file between the two is past its size step, yet never untrusted-valid
+        let big = vec![0u8; MAX_UNTRUSTED_FONT_BYTES + 1];
+        assert!(sfnt_stb_refusal(&big, 0) != REFUSED_SIZE && !sfnt_validate_untrusted_font(&big));
+        assert_eq!(sfnt_stb_refusal(&vec![0u8; MAX_FONT_BYTES + 1], 0), REFUSED_SIZE);
+        assert_eq!(sfnt_stb_refusal(&build_minimal_ttf(0, 800, -200, None), 0), REFUSED_HEAD_UNITS);
+        assert_eq!(sfnt_stb_refusal(&build_minimal_ttf(1000, 100, 100, None), 0), REFUSED_HHEA_METRICS);
+        let range = sfnt_stb_refusal(&build_minimal_ttf(1000, 800, -200, Some(999)), 0);
+        assert_eq!((range, sfnt_refusal_glyph(range)), (REFUSED_GLYPH_RANGE, 0));
+        assert_eq!(sfnt_refusal_glyph(REFUSED_HEAD_UNITS), -1);
+        assert_eq!(sfnt_refusal_glyph(REFUSED_COMPOUND_NEST), -1);
+        assert_eq!(sfnt_refusal_text(REFUSED_SIMPLE_LONE + 7 * 256), sfnt_refusal_text(REFUSED_SIMPLE_LONE));
+        for step in 1..=REFUSED_COMPOUND_NEST {
+            assert!(!sfnt_refusal_text(step).is_empty(), "step {step} has words");
+        }
+        assert!(sfnt_refusal_text(0).is_empty() && sfnt_refusal_text(REFUSED_COMPOUND_NEST + 1).is_empty());
     }
     /// A TrueType font of `glyphs` (each one's `glyf` bytes) with `cmap` as its character map.
     fn build_ttf(glyphs: &[Vec<u8>], cmap: &[u8]) -> Vec<u8> {
@@ -3719,6 +3866,8 @@ mod tests {
         };
         assert!(sfnt_validate_for_stb(&build_ttf(&[lone(1)], &empty_cmap()), 0));
         assert!(!sfnt_validate_for_stb(&build_ttf(&[lone(0)], &empty_cmap()), 0));
+        let second = sfnt_stb_refusal(&build_ttf(&[lone(1), lone(0)], &empty_cmap()), 0);
+        assert_eq!((second % 256, sfnt_refusal_glyph(second)), (REFUSED_SIMPLE_LONE, 1));
         // two contours, the second the lone last point: on-curve passes, off-curve does not
         let pair = |flags: u8| {
             let mut g = vec![0u8; 10];

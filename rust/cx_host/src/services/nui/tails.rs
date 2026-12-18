@@ -244,7 +244,7 @@ unsafe fn guard_ttf_datablock(ret: isize, res_type: u16) {
     let valid = !data_ptr.is_null()
         && used >= 12
         && used <= alloc
-        && used <= cx_core::formats::var_font::MAX_FONT_BYTES
+        && used <= cx_core::formats::var_font::MAX_UNTRUSTED_FONT_BYTES
         && cx_core::formats::var_font::sfnt_validate_untrusted_font(unsafe {
             core::slice::from_raw_parts(data_ptr, used)
         });

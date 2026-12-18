@@ -376,6 +376,10 @@ internal static unsafe class SymbolMap
     /// background. What chat reads to notify only when nobody is looking.</summary>
     [Fn("IntPtr()")]
     public const string SdlGetKeyboardFocus = "SDL_GetKeyboardFocus";
+    /// <summary><c>SDL_ShowSimpleMessageBox(flags, title, message, window)</c>: a modal OS message box that returns once
+    /// the player dismisses it, 0 on success. What <see cref="OsDialog"/> raises a warning with.</summary>
+    [Fn("int(uint flags, byte* title, byte* message, IntPtr window)")]
+    public const string SdlShowSimpleMessageBox = "SDL_ShowSimpleMessageBox";
     [Fn("uint(int* x, int* y)")]
     public const string SdlGetMouseState = "SDL_GetMouseState";
     /// <summary><c>SDL_CaptureMouse(SDL_bool)</c>: while on, SDL keeps reporting the pointer and its buttons outside the window.</summary>
@@ -3425,6 +3429,7 @@ internal static unsafe class SymbolMap
         [SetHitcheckIgnoreList] = At(),      // called from FeedbackHitCheckHostile right before raycast (0x458 ignore list)
         [SdlGetModState]  = Nm("SDL_GetModState"),
         [SdlGetKeyboardFocus] = Nm("SDL_GetKeyboardFocus"),
+        [SdlShowSimpleMessageBox] = Nm("SDL_ShowSimpleMessageBox"),
         // head tracking: the three Gob/Part/LookAtAnimation symbols are shared-engine exports; only the
         // CNWC* chooser needs an anchor (its Windows caller-of-"HEADTRACK" chain, docs/windows-symbols.md).
         [UpdateLookAt]       = At(),

@@ -224,9 +224,11 @@ public sealed unsafe class AtlasSheet
         for (int f = 0; f < reqs.Count; f++)
         {
             FaceRequest r = reqs[f];
-            if (!float.IsFinite(r.Px) || r.Px <= 0f || r.Px > MaxFontPx || !Sfnt.ValidateForStb(r.Font, r.Index))
+            string? refusal = !float.IsFinite(r.Px) || r.Px <= 0f || r.Px > MaxFontPx ? $"its size is not within {MaxFontPx} px"
+                            : Sfnt.RefusalForStb(r.Font, r.Index);
+            if (refusal != null)
             {
-                log?.Always($"AtlasSheet: refused invalid font '{r.Typeface}' (index {r.Index}, {r.Font.Length} bytes, {r.Px} px)");
+                log?.Always($"AtlasSheet: refused invalid font '{r.Typeface}' (index {r.Index}, {r.Font.Length} bytes, {r.Px} px): {refusal}");
                 return false;
             }
             byte* fi = (byte*)(infos[f] = Marshal.AllocHGlobal(FontInfoBytes));

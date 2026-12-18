@@ -140,7 +140,7 @@ pub const MAX_ENGINE_CODEPOINTS: i32 = 65_536;
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
 pub const MIN_TTF_RES_BYTES: i32 = 12;
 
-/// Maximum untrusted `.ttf` resource size accepted (`16 MiB`, matching `var_font::MAX_FONT_BYTES`).
+/// Maximum untrusted `.ttf` resource size accepted (`16 MiB`, matching `var_font::MAX_UNTRUSTED_FONT_BYTES`).
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
 pub const MAX_TTF_RES_BYTES: i32 = 16_777_216;
 
