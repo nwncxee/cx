@@ -4,13 +4,14 @@ use core::mem::size_of;
 
 use cx_core::services::store::{
     BuyPromptCore, buy_affordable_max, buy_apply_backspace, buy_apply_digit, buy_chip_qty,
-    buy_clamp_qty, buy_step_mods, buy_total_cost, classify_inv_trade_click, classify_store_click,
+    buy_clamp_qty, buy_step_mods, buy_total_cost, calc_buy_cap, calc_sell_cap,
+    calc_sell_stack_price, classify_inv_trade_click, classify_store_click,
 };
 use cx_host::runtime::frame::FrameHost;
 use cx_host::runtime::hooks::HookManager;
 use cx_host::services::hud::store::{
-    self as host_store, MultiBuyStatus, OpenBuyPromptCb, StoreBuyQuote, StoreNoticeCb,
-    StoreSellQuote,
+    self as host_store, BulkSellStatus, MultiBuyStatus, OpenBuyPromptCb, OpenSellPromptCb,
+    StoreBuyQuote, StoreNoticeCb, StoreSellQuote,
 };
 
 use crate::host::services::with_ffi_host_ctx;
@@ -30,11 +31,13 @@ pub unsafe extern "C" fn cxrs_store_init(
     hooks: *mut HookManager,
     frames: *mut FrameHost,
     open_buy_prompt_cb: usize,
+    open_sell_prompt_cb: usize,
     notice_cb: usize,
 ) -> u8 {
-    let prompt_cb = unsafe { opt_fn::<OpenBuyPromptCb>(open_buy_prompt_cb) };
+    let buy_cb = unsafe { opt_fn::<OpenBuyPromptCb>(open_buy_prompt_cb) };
+    let sell_cb = unsafe { opt_fn::<OpenSellPromptCb>(open_sell_prompt_cb) };
     let notice = unsafe { opt_fn::<StoreNoticeCb>(notice_cb) };
-    unsafe { with_ffi_host_ctx(hooks, frames, |ctx| host_store::init(ctx, prompt_cb, notice)) }
+    unsafe { with_ffi_host_ctx(hooks, frames, |ctx| host_store::init(ctx, buy_cb, sell_cb, notice)) }
         .unwrap_or(0)
 }
 
@@ -109,6 +112,32 @@ pub unsafe extern "C" fn cxrs_store_multi_buy_progress(out_status: *mut MultiBuy
     }
 }
 
+#[unsafe(no_mangle)]
+pub extern "C" fn cxrs_store_start_bulk_sell(oid: u32, qty: i32) -> u8 {
+    u8::from(host_store::start_bulk_sell(oid, qty))
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn cxrs_store_cancel_bulk_sell() -> u8 {
+    u8::from(host_store::cancel_bulk_sell())
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_store_tick_bulk_sell(now_ms: i64, out_status: *mut BulkSellStatus) {
+    let st = host_store::tick_bulk_sell(now_ms);
+    if !out_status.is_null() && out_status.is_aligned() {
+        unsafe { *out_status = st };
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_store_bulk_sell_progress(out_status: *mut BulkSellStatus) {
+    let st = host_store::bulk_sell_progress();
+    if !out_status.is_null() && out_status.is_aligned() {
+        unsafe { *out_status = st };
+    }
+}
+
 // ---- pure cx_core::services::store exports ----
 
 #[unsafe(no_mangle)]
@@ -137,6 +166,7 @@ pub extern "C" fn cxrs_store_classify_inv_click(
     enabled: u8,
     store_open: u8,
     quick_sell_mode: u8,
+    multi_sell: u8,
     guard_equipped: u8,
     is_equipped: u8,
     is_container: u8,
@@ -149,6 +179,7 @@ pub extern "C" fn cxrs_store_classify_inv_click(
         enabled != 0,
         store_open != 0,
         quick_sell_mode,
+        multi_sell != 0,
         guard_equipped != 0,
         is_equipped != 0,
         is_container != 0,
@@ -163,6 +194,70 @@ pub extern "C" fn cxrs_store_classify_inv_click(
 pub extern "C" fn cxrs_store_buy_affordable_max(unit_price: u32, player_gold: u32, cap: i32) -> i32 {
     let clamped_cap = cap.clamp(0, cx_core::services::store::MULTI_BUY_MAX_QTY);
     buy_affordable_max(unit_price, player_gold, clamped_cap)
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_store_buy_cap(
+    unit_price: u32,
+    player_gold: u32,
+    max_stack: i32,
+    store_stack: i32,
+    inv_w: u8,
+    inv_h: u8,
+    out_reason: *mut u8,
+) -> i32 {
+    let (cap, reason) = calc_buy_cap(unit_price, player_gold, max_stack, store_stack, inv_w, inv_h);
+    if !out_reason.is_null() {
+        unsafe { *out_reason = reason };
+    }
+    cap
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn cxrs_store_sell_stack_price(
+    qty: i32,
+    stack_size: i32,
+    total_base_cost: u32,
+    stolen: u8,
+    mark_down: u8,
+    bm_mark_down: u8,
+    max_buy_price: i32,
+) -> u32 {
+    calc_sell_stack_price(
+        qty,
+        stack_size,
+        total_base_cost,
+        stolen != 0,
+        mark_down,
+        bm_mark_down,
+        max_buy_price,
+    )
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_store_sell_cap(
+    stack_size: i32,
+    total_base_cost: u32,
+    stolen: u8,
+    mark_down: u8,
+    bm_mark_down: u8,
+    max_buy_price: i32,
+    store_gold: i32,
+    out_reason: *mut u8,
+) -> i32 {
+    let (cap, reason) = calc_sell_cap(
+        stack_size,
+        total_base_cost,
+        stolen != 0,
+        mark_down,
+        bm_mark_down,
+        max_buy_price,
+        store_gold,
+    );
+    if !out_reason.is_null() {
+        unsafe { *out_reason = reason };
+    }
+    cap
 }
 
 #[unsafe(no_mangle)]
@@ -217,20 +312,27 @@ mod tests {
         let mut bad_q = MisalignedBuf::<64>::zeroed();
         let mut bad_sq = MisalignedBuf::<64>::zeroed();
         let mut bad_c = MisalignedBuf::<64>::zeroed();
+        let mut bad_st = MisalignedBuf::<64>::zeroed();
         unsafe {
             assert_eq!(cxrs_store_buy_quote(1, core::ptr::null_mut()), 0);
             assert_eq!(cxrs_store_buy_quote(1, bad_q.mut_ptr::<StoreBuyQuote>()), 0);
             assert_eq!(cxrs_store_sell_quote(1, core::ptr::null_mut()), 0);
             assert_eq!(cxrs_store_sell_quote(1, bad_sq.mut_ptr::<StoreSellQuote>()), 0);
+            cxrs_store_tick_bulk_sell(0, core::ptr::null_mut());
+            cxrs_store_tick_bulk_sell(0, bad_st.mut_ptr::<BulkSellStatus>());
+            cxrs_store_bulk_sell_progress(core::ptr::null_mut());
+            cxrs_store_bulk_sell_progress(bad_st.mut_ptr::<BulkSellStatus>());
             cxrs_store_buy_apply_digit(core::ptr::null_mut(), 5);
             cxrs_store_buy_apply_digit(bad_c.mut_ptr::<BuyPromptCore>(), 5);
             cxrs_store_buy_apply_backspace(core::ptr::null_mut());
             cxrs_store_buy_apply_backspace(bad_c.mut_ptr::<BuyPromptCore>());
+            assert_eq!(cxrs_store_buy_cap(50, 1000, 1, 1, 2, 2, core::ptr::null_mut()), 0);
+            assert_eq!(cxrs_store_sell_cap(20, 1000, 0, 50, 25, -1, 200, core::ptr::null_mut()), 8);
         }
     }
 
     #[test]
-    fn ffi_buy_prompt_roundtrip() {
+    fn ffi_buy_and_sell_roundtrip() {
         let mut core = BuyPromptCore {
             max_qty: 20,
             qty: 1,
@@ -247,5 +349,15 @@ mod tests {
         assert_eq!(cxrs_store_buy_total_cost(core.qty, core.unit_price), 600);
         unsafe { cxrs_store_buy_apply_backspace(&mut core) };
         assert_eq!(core.qty, 1);
+
+        let mut reason = 0u8;
+        let max_buy = unsafe { cxrs_store_buy_cap(50, 1250, 10, 1, 1, 1, &mut reason) };
+        assert_eq!(max_buy, 25);
+        assert_eq!(reason, cx_core::services::store::CAP_REASON_GOLD);
+
+        let max_sell = unsafe { cxrs_store_sell_cap(50, 2500, 0, 50, 25, -1, 310, &mut reason) };
+        assert_eq!(max_sell, 12);
+        assert_eq!(reason, cx_core::services::store::CAP_REASON_MERCHANT_GOLD);
+        assert_eq!(cxrs_store_sell_stack_price(12, 50, 2500, 0, 50, 25, -1), 300);
     }
 }

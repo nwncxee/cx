@@ -10,7 +10,7 @@ namespace CX.Services.Inventory;
 
 /// <summary>What the player asked the inventory to do; the service turns each into an engine send (or a
 /// <see cref="ServerPolicy"/> route).</summary>
-internal enum InvActKind { Equip, Unequip, Move, Merge, Split, Drop, Use, Radial, Close, Refused, Gold, Take, Put, CloseLoot, Target, Aim, Buy, Sell, Refresh }
+internal enum InvActKind { Equip, Unequip, Move, Merge, Split, Drop, Use, Radial, Close, Refused, Gold, Take, Put, CloseLoot, Target, Aim, Buy, Sell, SellMulti, Refresh }
 
 /// <summary>One request out of the window. <see cref="Mask"/>: an equip-slot bitmask (a Drop's source slot, 0 from the
 /// backpack); <see cref="X"/>/<see cref="Y"/>: a cell (global row; <see cref="InventoryWindow.AutoCell"/> when the server
@@ -524,6 +524,11 @@ internal sealed partial class InventoryWindow
                     if (!ReadOnly && !Info(oid).Ghost) Act?.Invoke(new InvAction(InvActKind.Sell, oid));
                     return true;
                 }
+                if (tradeAct == RustHost.StoreActSellMulti)
+                {
+                    if (!ReadOnly && !Info(oid).Ghost) Act?.Invoke(new InvAction(InvActKind.SellMulti, oid));
+                    return true;
+                }
                 Act?.Invoke(new InvAction(InvActKind.Radial, oid, X: (int)px, Y: (int)py));
             }
             return true;
@@ -567,6 +572,11 @@ internal sealed partial class InventoryWindow
             if (tradeAct == RustHost.StoreActSell)
             {
                 if (!ReadOnly && !Info(oid).Ghost) Act?.Invoke(new InvAction(InvActKind.Sell, oid));
+                return true;
+            }
+            if (tradeAct == RustHost.StoreActSellMulti)
+            {
+                if (!ReadOnly && !Info(oid).Ghost) Act?.Invoke(new InvAction(InvActKind.SellMulti, oid));
                 return true;
             }
         }
@@ -856,6 +866,7 @@ internal sealed partial class InventoryWindow
             Store.StoreKnobs.Enabled.V,
             StoreOpen(),
             Store.StoreKnobs.QuickSellMode,
+            Store.StoreKnobs.MultiSell.V,
             Store.StoreKnobs.GuardEquipped.V,
             isEquipped,
             isContainer,

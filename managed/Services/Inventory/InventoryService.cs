@@ -307,6 +307,14 @@ public sealed unsafe partial class InventoryService : IExtenderService
                 _inv.MarkPending(a);
                 return;
             case InvActKind.Refresh: Refresh(); return;
+            case InvActKind.SellMulti:
+                if (ServerPolicy.Route("inventory.sell") == PolicyRoute.Deny)
+                {
+                    InventoryNative.Feedback("The server does not allow that here.");
+                    return;
+                }
+                Store.StoreService.OpenSellPrompt(a.Oid);
+                return;
         }
         string name = a.Kind.ToString().ToLowerInvariant();
         int h = Math.Max(1, a.Kind == InvActKind.Buy ? _inv.StoreDrag().H : _inv.Info(a.Oid).H);

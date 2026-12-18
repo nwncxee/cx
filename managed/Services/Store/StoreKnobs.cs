@@ -11,7 +11,7 @@ internal static class StoreKnobs
                           QuickSellCtrlLeft = "ctrlleft", QuickSellClick = "click", QuickSellOff = "off";
 
     internal static readonly KnobGroup G;
-    internal static readonly Knob<bool> Enabled, MultiBuy, GuardEquipped, Tooltips;
+    internal static readonly Knob<bool> Enabled, MultiBuy, MultiSell, GuardEquipped, Tooltips;
     internal static readonly Knob<string> FastBuy, QuickSell;
 
     internal static byte FastBuyMode => FastBuy.V switch
@@ -39,11 +39,13 @@ internal static class StoreKnobs
         _ => "",
     };
 
+    internal static string MultiSellHint => QuickSell.V == QuickSellShiftLeft ? "Shift+Right-click" : "Shift+Click";
+
     static StoreKnobs()
     {
         G = KnobGroup.Declare("store", "Interface", "Inventory",
             master: "Enable fast buying & selling",
-            masterHelp: "Adds quick-sell shortcuts for both stock and CX inventory, live sell-price tooltips, and optional fast-buy / Shift+Click multi-buy in merchant stores.",
+            masterHelp: "Adds quick-sell shortcuts for both stock and CX inventory, live sell-price tooltips, bulk stack selling, and optional fast-buy / Shift+Click multi-buy in merchant stores.",
             masterDefault: true,
             order: 244,
             title: "Fast buying & selling");
@@ -57,7 +59,7 @@ internal static class StoreKnobs
             help: "Stock confirm keeps vanilla click behaviour. Shift + Right-click buys immediately on Shift+Right-click while keeping the confirm dialog on plain clicks. Single click buys immediately on left-click (dragging still places in a specific slot).",
             changed: StoreService.SyncModes).AllowServer();
         MultiBuy = G.Toggle("multibuy", "Shift+Left-click to buy multiple", false,
-            help: "Hold Shift and left-click a store item to open a quantity picker and buy multiple copies in a row.").AllowServer();
+            help: "Hold Shift and left-click a stackable store item to open a quantity picker and buy multiple copies in a row.").AllowServer();
 
         G.Section("Selling");
         QuickSell = G.Dropdown("quicksell", "Inventory quick-sell",
@@ -66,9 +68,11 @@ internal static class StoreKnobs
             new[] { "Shift + Right-click", "Shift + Left-click", "Ctrl + Left-click", "Single Left-click", "Off" },
             help: "Shortcut to sell an item straight to an open merchant without dragging or using the radial menu. Works in both the stock inventory and CX inventory, including open bags.",
             changed: StoreService.SyncModes).AllowServer();
+        MultiSell = G.Toggle("multisell", "Shift+Left-click to sell multiple", true,
+            help: "Hold Shift and left-click a stacked item while a merchant store is open (or Shift+Right-click if quick-sell uses Shift+Left-click) to open a quantity picker and sell part or all of the stack.").AllowServer();
         GuardEquipped = G.Toggle("guardequipped", "Protect equipped items from quick-sell", true,
-            help: "Prevents quick-sell shortcuts from selling worn equipment so you never accidentally sell your gear.").AllowServer();
+            help: "Prevents quick-sell and bulk-sell shortcuts from selling worn equipment so you never accidentally sell your gear.").AllowServer();
         Tooltips = G.Toggle("tooltips", "Show sell prices in inventory tooltips", true,
-            help: "While a merchant store is open, appends the merchant's offer price (or refusal reason) and your quick-sell shortcut to CX inventory tooltips.").AllowServer();
+            help: "While a merchant store is open, appends the merchant's offer price (or refusal reason) and your selling shortcuts to CX inventory tooltips.").AllowServer();
     }
 }

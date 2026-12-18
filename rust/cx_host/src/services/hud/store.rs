@@ -10,12 +10,13 @@ use core::sync::atomic::{AtomicPtr, Ordering};
 
 use cx_core::services::inventory::{EQUIPPED_ITEMS_COUNT, INVALID_OID, TYPE_ITEM};
 use cx_core::services::store::{
-    FAST_BUY_OFF, MULTI_BUY_MAX_QTY, MultiBuyQueue, QUEUE_STATE_IDLE, QUEUE_STEP_SEND,
+    BulkSellQueue, FAST_BUY_OFF, MultiBuyQueue, QUEUE_STATE_IDLE, QUEUE_STEP_SEND,
     QUICK_SELL_SHIFT_RIGHT, RADIAL_FLAG_EQUIPPED, RADIAL_FLAG_POSSESSED, RADIAL_FLAG_QUICKBAR,
     RADIAL_FLAG_STORE, SDL_KMOD_ALT, SDL_KMOD_CTRL, SDL_KMOD_SHIFT, SELL_STATUS_OK,
+    SELL_STEP_SEND_SELL, SELL_STEP_SEND_SPLIT, SELL_STEP_STOPPED, STOP_STORE_CLOSED,
     STORE_ACT_BUY_MULTI, STORE_ACT_BUY_ONE, STORE_ACT_REFUSE_EQUIPPED, STORE_ACT_SELL,
-    TAG_CONTAINER, TAG_INV_REPO, buy_affordable_max, calc_buy_price, calc_sell_price,
-    calc_sell_status, classify_inbound_store_packet, classify_inv_trade_click,
+    STORE_ACT_SELL_MULTI, TAG_CONTAINER, TAG_INV_REPO, calc_buy_cap, calc_buy_price, calc_sell_cap,
+    calc_sell_price, calc_sell_status, classify_inbound_store_packet, classify_inv_trade_click,
     classify_store_click,
 };
 
@@ -38,6 +39,8 @@ use crate::services::{
 
 /// Managed callback invoked when `Shift+Left-click` on a store item opens the Buy Multiple popover.
 pub type OpenBuyPromptCb = unsafe extern "C" fn(oid: u32, target_owner: u32);
+/// Managed callback invoked when bulk-sell is triggered on a player inventory item.
+pub type OpenSellPromptCb = unsafe extern "C" fn(oid: u32);
 /// Managed callback for player-visible refusal / status notices.
 pub type StoreNoticeCb = unsafe extern "C" fn(msg: *const u8, len: usize);
 
@@ -46,23 +49,39 @@ pub type StoreNoticeCb = unsafe extern "C" fn(msg: *const u8, len: usize);
 #[derive(Copy, Clone, Debug, Default, Eq, PartialEq)]
 pub struct StoreBuyQuote {
     pub ok: u8,
-    pub _pad: [u8; 3],
+    pub cap_reason: u8,
+    pub stackable: u8,
+    pub _pad: u8,
     pub unit_price: u32,
     pub base_cost: u32,
     pub player_gold: u32,
     pub affordable_max: i32,
+    pub max_stack: i32,
+    pub store_stack: i32,
+    pub inv_w: u8,
+    pub inv_h: u8,
+    pub _pad2: [u8; 2],
 }
 
-/// Live sell quote for a player inventory item (tooltip & quick-sell status).
+/// Live sell quote for a player inventory item (tooltip, quick-sell status & bulk-sell prompt).
 #[repr(C)]
 #[derive(Copy, Clone, Debug, Default, Eq, PartialEq)]
 pub struct StoreSellQuote {
     pub ok: u8,
     pub status: u8,
     pub equipped: u8,
-    pub _pad: u8,
+    pub cap_reason: u8,
     pub price: u32,
+    pub base_cost: u32,
     pub store_gold: i32,
+    pub max_buy_price: i32,
+    pub stack_size: i32,
+    pub max_stack: i32,
+    pub sell_max: i32,
+    pub mark_down: u8,
+    pub bm_mark_down: u8,
+    pub stolen: u8,
+    pub _pad: u8,
 }
 
 /// Snapshot / tick verdict of the multi-buy queue.
@@ -73,13 +92,31 @@ pub struct MultiBuyStatus {
     pub stop_reason: u8,
     pub active: u8,
     pub _pad: u8,
+    pub fail_feedback: u16,
+    pub _pad2: u16,
     pub oid: u32,
     pub bought: i32,
     pub total: i32,
 }
 
+/// Snapshot / tick verdict of the bulk-sell (split + sell) queue.
+#[repr(C)]
+#[derive(Copy, Clone, Debug, Default, Eq, PartialEq)]
+pub struct BulkSellStatus {
+    pub act: u8,
+    pub stop_reason: u8,
+    pub active: u8,
+    pub _pad: u8,
+    pub fail_feedback: u16,
+    pub _pad2: u16,
+    pub oid: u32,
+    pub sell_qty: i32,
+    pub orig_stack: i32,
+}
+
 static K_ENABLED: KnobRef = KnobRef::new(b"store.enabled");
 static K_MULTIBUY: KnobRef = KnobRef::new(b"store.multibuy");
+static K_MULTISELL: KnobRef = KnobRef::new(b"store.multisell");
 static K_GUARD_EQUIPPED: KnobRef = KnobRef::new(b"store.guardequipped");
 
 static APP_MANAGER_SYM: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
@@ -93,6 +130,7 @@ static ORIG_MULTI_LMOUSE_UP: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_
 static ORIG_ITEM_RADIAL: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
 
 static CB_OPEN_BUY_PROMPT: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
+static CB_OPEN_SELL_PROMPT: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
 static CB_NOTICE: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
 
 struct StoreState {
@@ -101,6 +139,7 @@ struct StoreState {
     quick_sell_mode: u8,
     radial_passthrough_depth: u32,
     queue: MultiBuyQueue,
+    sell_queue: BulkSellQueue,
 }
 
 impl StoreState {
@@ -111,6 +150,7 @@ impl StoreState {
             quick_sell_mode: QUICK_SELL_SHIFT_RIGHT,
             radial_passthrough_depth: 0,
             queue: MultiBuyQueue::default(),
+            sell_queue: BulkSellQueue::default(),
         }
     }
 }
@@ -155,6 +195,7 @@ const REQUIRED_SYMS: &[SymId] = &[
     SymId::ActiveStorePanel,
     SymId::SendStoreRequestBuy,
     SymId::SendStoreRequestSell,
+    SymId::SendInputSplitItem,
     SymId::StoreBoxSingleClick,
     SymId::MultiInvboxLMouseUp,
     SymId::DragSourceCancelDrag,
@@ -184,9 +225,11 @@ const REQUIRED_CLASSES: &[&str] = &[
 pub fn init(
     ctx: &mut HostContext<'_>,
     open_buy_prompt: Option<OpenBuyPromptCb>,
+    open_sell_prompt: Option<OpenSellPromptCb>,
     notice: Option<StoreNoticeCb>,
 ) -> u8 {
     store_opt_fn(&CB_OPEN_BUY_PROMPT, open_buy_prompt);
+    store_opt_fn(&CB_OPEN_SELL_PROMPT, open_sell_prompt);
     store_opt_fn(&CB_NOTICE, notice);
 
     // Resolve Buy/Sell radial callbacks even if store hooks stand down (for radial promotion).
@@ -373,20 +416,32 @@ fn item_ptr(oid: u32) -> isize {
 }
 
 #[inline]
-fn is_item_container(item: isize) -> bool {
+fn item_base_metrics(item: isize) -> (i32, u8, u8, bool) {
     if item == 0 {
-        return false;
+        return (1, 1, 1, false);
     }
     let bases = base_items_ptr();
     let Some(get_base) = fns::get_base_item() else {
-        return false;
+        return (1, 1, 1, false);
     };
     if bases == 0 {
-        return false;
+        return (1, 1, 1, false);
     }
     let base_id = unsafe { CNWCItem::new(item).base_item() };
     let b = CNWBaseItem::new(unsafe { get_base(bases, base_id) });
-    !b.is_null() && unsafe { b.container() } != 0
+    if b.is_null() {
+        return (1, 1, 1, false);
+    }
+    let stacking = unsafe { b.stacking() }.max(1) as i32;
+    let w = unsafe { b.inv_slot_width() }.max(1);
+    let h = unsafe { b.inv_slot_height() }.max(1);
+    let container = unsafe { b.container() } != 0;
+    (stacking, w, h, container)
+}
+
+#[inline]
+fn is_item_container(item: isize) -> bool {
+    item_base_metrics(item).3
 }
 
 #[inline]
@@ -458,6 +513,20 @@ fn send_sell_now(oid: u32) -> bool {
     }
 }
 
+#[inline]
+fn send_split_now(oid: u32, split_off: i32) -> bool {
+    let msg = msg_ptr();
+    if msg == 0 || split_off <= 0 {
+        return false;
+    }
+    if let Some(f) = fns::send_input_split_item() {
+        unsafe { f(msg, oid, split_off) };
+        true
+    } else {
+        false
+    }
+}
+
 // ---- public queries ----
 
 /// True while a merchant store is currently open.
@@ -514,7 +583,8 @@ pub fn item_gui_icon(oid: u32) -> isize {
     }
 }
 
-/// Compute a live buy quote for store item `oid` (unit price, player gold, max affordable).
+/// Compute a live buy quote for store item `oid` (unit price, player gold, base-item stacking
+/// limit, and exact bulk-buy cap with reason).
 pub fn buy_quote(oid: u32) -> StoreBuyQuote {
     let it = item_ptr(oid);
     let st = world_store_ptr();
@@ -532,14 +602,24 @@ pub fn buy_quote(oid: u32) -> StoreBuyQuote {
     } else {
         unsafe { CNWCCreature::new(cre).gold() }
     };
-    let affordable_max = buy_affordable_max(unit_price, player_gold, MULTI_BUY_MAX_QTY);
+    let (max_stack, inv_w, inv_h, _) = item_base_metrics(it);
+    let store_stack = unsafe { item.stack_size() }.max(1);
+    let (affordable_max, cap_reason) =
+        calc_buy_cap(unit_price, player_gold, max_stack, store_stack, inv_w, inv_h);
     StoreBuyQuote {
         ok: 1,
-        _pad: [0; 3],
+        cap_reason,
+        stackable: u8::from(max_stack > 1),
+        _pad: 0,
         unit_price,
         base_cost,
         player_gold,
         affordable_max,
+        max_stack,
+        store_stack,
+        inv_w,
+        inv_h,
+        _pad2: [0; 2],
     }
 }
 
@@ -569,21 +649,49 @@ pub fn sell_quote(oid: u32) -> StoreSellQuote {
     let price = calc_sell_price(base_cost, stolen, mark_down, bm_mark_down, max_buy_price);
     let status = calc_sell_status(price, stolen, black_market, restricted, store_gold);
     let equipped = u8::from(is_item_equipped(oid));
+    let (max_stack, _, _, _) = item_base_metrics(it);
+    let stack_size = unsafe { item.stack_size() }.max(1);
+    let (sell_max, cap_reason) = calc_sell_cap(
+        stack_size,
+        base_cost,
+        stolen,
+        mark_down,
+        bm_mark_down,
+        max_buy_price,
+        store_gold,
+    );
     StoreSellQuote {
         ok: 1,
         status: if status == SELL_STATUS_OK { SELL_STATUS_OK } else { status },
         equipped,
-        _pad: 0,
+        cap_reason,
         price,
+        base_cost,
         store_gold,
+        max_buy_price,
+        stack_size,
+        max_stack,
+        sell_max,
+        mark_down,
+        bm_mark_down,
+        stolen: u8::from(stolen),
+        _pad: 0,
     }
 }
 
-// ---- multi-buy pacing ----
+// ---- multi-buy & bulk-sell pacing ----
 
 /// Start buying `qty` copies of store item `oid` (paced by server confirmations).
+/// Refuses non-stackable items (`CNWBaseItem.stacking <= 1`) when `qty > 1`.
 pub fn start_multi_buy(oid: u32, qty: i32, target_owner: u32) -> bool {
     if !is_store_open() || oid == INVALID_OID || qty <= 0 {
+        return false;
+    }
+    let it = item_ptr(oid);
+    if it == 0 {
+        return false;
+    }
+    if qty > 1 && item_base_metrics(it).0 <= 1 {
         return false;
     }
     let owner = if target_owner == 0 {
@@ -591,7 +699,9 @@ pub fn start_multi_buy(oid: u32, qty: i32, target_owner: u32) -> bool {
     } else {
         target_owner
     };
-    state().lock().queue.start(oid, owner, qty)
+    let mut s = state().lock();
+    let _ = s.sell_queue.cancel();
+    s.queue.start(oid, owner, qty)
 }
 
 /// Cancel any active multi-buy batch.
@@ -608,22 +718,70 @@ pub fn multi_buy_progress() -> MultiBuyStatus {
         stop_reason: q.last_stop,
         active: u8::from(q.state != QUEUE_STATE_IDLE),
         _pad: 0,
+        fail_feedback: q.fail_feedback,
+        _pad2: 0,
         oid: q.oid,
         bought: q.bought,
         total: q.total,
     }
 }
 
+/// Start selling `qty` units (`1..=stack_size`) from player inventory stack `oid`.
+pub fn start_bulk_sell(oid: u32, qty: i32) -> bool {
+    if !is_store_open() || oid == INVALID_OID || qty <= 0 {
+        return false;
+    }
+    if K_GUARD_EQUIPPED.bool_or(true) && is_item_equipped(oid) {
+        return false;
+    }
+    let it = item_ptr(oid);
+    if it == 0 {
+        return false;
+    }
+    let orig_stack = unsafe { CNWCItem::new(it).stack_size() }.max(1);
+    if qty > orig_stack {
+        return false;
+    }
+    let mut s = state().lock();
+    let _ = s.queue.cancel();
+    s.sell_queue.start(oid, orig_stack, qty)
+}
+
+/// Cancel any active bulk-sell batch.
+pub fn cancel_bulk_sell() -> bool {
+    state().lock().sell_queue.cancel()
+}
+
+/// Snapshot current bulk-sell progress without advancing the state machine.
+pub fn bulk_sell_progress() -> BulkSellStatus {
+    let s = state().lock();
+    let q = s.sell_queue;
+    BulkSellStatus {
+        act: 0,
+        stop_reason: q.last_stop,
+        active: u8::from(q.state != QUEUE_STATE_IDLE),
+        _pad: 0,
+        fail_feedback: q.fail_feedback,
+        _pad2: 0,
+        oid: q.oid,
+        sell_qty: q.sell_qty,
+        orig_stack: q.orig_stack,
+    }
+}
+
 /// Observe an inbound packet from `server_link::on_inbound`. Strictly zero-alloc.
 #[inline]
 pub fn observe_inbound_packet(bytes: &[u8]) {
-    let (kind, _) = classify_inbound_store_packet(bytes);
+    let (kind, feedback_id) = classify_inbound_store_packet(bytes);
     if kind == 0 {
         return;
     }
     let mut s = state().lock();
     if s.queue.state != QUEUE_STATE_IDLE {
-        s.queue.on_inbound(kind);
+        s.queue.on_inbound(kind, feedback_id);
+    }
+    if s.sell_queue.state != QUEUE_STATE_IDLE {
+        s.sell_queue.on_inbound(kind, feedback_id);
     }
 }
 
@@ -650,12 +808,13 @@ pub fn tick_multi_buy(now_ms: i64) -> MultiBuyStatus {
         (false, false)
     };
 
-    let (act, stop_reason, bought, total, still_active) = {
+    let (act, stop_reason, fail_feedback, bought, total, still_active) = {
         let mut s = state().lock();
         let act = s.queue.step(now_ms, open, in_store, ghost);
         (
             act,
             s.queue.last_stop,
+            s.queue.fail_feedback,
             s.queue.bought,
             s.queue.total,
             s.queue.state != QUEUE_STATE_IDLE,
@@ -667,9 +826,11 @@ pub fn tick_multi_buy(now_ms: i64) -> MultiBuyStatus {
             state().lock().queue.cancel();
             return MultiBuyStatus {
                 act: cx_core::services::store::QUEUE_STEP_STOPPED,
-                stop_reason: cx_core::services::store::STOP_STORE_CLOSED,
+                stop_reason: STOP_STORE_CLOSED,
                 active: 0,
                 _pad: 0,
+                fail_feedback: 0,
+                _pad2: 0,
                 oid,
                 bought,
                 total,
@@ -682,9 +843,91 @@ pub fn tick_multi_buy(now_ms: i64) -> MultiBuyStatus {
         stop_reason,
         active: u8::from(still_active),
         _pad: 0,
+        fail_feedback,
+        _pad2: 0,
         oid,
         bought,
         total,
+    }
+}
+
+/// Advance the bulk-sell queue once per main-loop frame (`FramePhase.Start`).
+/// Splits off `orig_stack - sell_qty` if needed, waits for `oid`'s stack to shrink to `sell_qty`,
+/// then sends `SendPlayerToServerStore_RequestSell(oid)` and awaits server confirmation.
+pub fn tick_bulk_sell(now_ms: i64) -> BulkSellStatus {
+    let (oid, active) = {
+        let s = state().lock();
+        (s.sell_queue.oid, s.sell_queue.state != QUEUE_STATE_IDLE)
+    };
+    if !active {
+        return BulkSellStatus::default();
+    }
+    let open = is_store_open();
+    let it = item_ptr(oid);
+    let (present, stack, ghost) = if it != 0 {
+        let item = CNWCItem::new(it);
+        (true, unsafe { item.stack_size() }.max(1), unsafe { item.ghost() } != 0)
+    } else {
+        (false, 0, false)
+    };
+
+    let (act, stop_reason, fail_feedback, sell_qty, orig_stack, split_off, still_active) = {
+        let mut s = state().lock();
+        let split_off = s.sell_queue.split_off();
+        let act = s.sell_queue.step(now_ms, open, present, stack, ghost);
+        (
+            act,
+            s.sell_queue.last_stop,
+            s.sell_queue.fail_feedback,
+            s.sell_queue.sell_qty,
+            s.sell_queue.orig_stack,
+            split_off,
+            s.sell_queue.state != QUEUE_STATE_IDLE,
+        )
+    };
+
+    if act == SELL_STEP_SEND_SPLIT {
+        if !send_split_now(oid, split_off) {
+            state().lock().sell_queue.cancel();
+            return BulkSellStatus {
+                act: SELL_STEP_STOPPED,
+                stop_reason: STOP_STORE_CLOSED,
+                active: 0,
+                _pad: 0,
+                fail_feedback: 0,
+                _pad2: 0,
+                oid,
+                sell_qty,
+                orig_stack,
+            };
+        }
+    } else if act == SELL_STEP_SEND_SELL {
+        if !send_sell_now(oid) {
+            state().lock().sell_queue.cancel();
+            return BulkSellStatus {
+                act: SELL_STEP_STOPPED,
+                stop_reason: STOP_STORE_CLOSED,
+                active: 0,
+                _pad: 0,
+                fail_feedback: 0,
+                _pad2: 0,
+                oid,
+                sell_qty,
+                orig_stack,
+            };
+        }
+    }
+
+    BulkSellStatus {
+        act,
+        stop_reason,
+        active: u8::from(still_active),
+        _pad: 0,
+        fail_feedback,
+        _pad2: 0,
+        oid,
+        sell_qty,
+        orig_stack,
     }
 }
 
@@ -726,6 +969,7 @@ unsafe extern "C" fn on_store_box_single_click(box_ptr: isize, item_ptr_raw: isi
 
 unsafe extern "C" fn on_multi_invbox_lmouse_up(box_ptr: isize) {
     let mut sell_oid = INVALID_OID;
+    let mut sell_multi_oid = INVALID_OID;
     let mut refuse_equipped = false;
 
     if box_ptr != 0 && K_ENABLED.bool_or(true) && is_store_open() {
@@ -762,6 +1006,7 @@ unsafe extern "C" fn on_multi_invbox_lmouse_up(box_ptr: isize) {
                     let ctrl = (m & SDL_KMOD_CTRL) != 0;
                     let alt = (m & SDL_KMOD_ALT) != 0;
                     let quick_sell_mode = state().lock().quick_sell_mode;
+                    let multi_sell = K_MULTISELL.bool_or(true);
                     let guard_equipped = K_GUARD_EQUIPPED.bool_or(true);
                     let is_eq = is_item_equipped(dragged_oid);
                     let is_cont = is_item_container(it);
@@ -769,6 +1014,7 @@ unsafe extern "C" fn on_multi_invbox_lmouse_up(box_ptr: isize) {
                         true,
                         true,
                         quick_sell_mode,
+                        multi_sell,
                         guard_equipped,
                         is_eq,
                         is_cont,
@@ -779,6 +1025,8 @@ unsafe extern "C" fn on_multi_invbox_lmouse_up(box_ptr: isize) {
                     );
                     if act == STORE_ACT_SELL {
                         sell_oid = dragged_oid;
+                    } else if act == STORE_ACT_SELL_MULTI {
+                        sell_multi_oid = dragged_oid;
                     } else if act == STORE_ACT_REFUSE_EQUIPPED {
                         refuse_equipped = true;
                     }
@@ -795,6 +1043,13 @@ unsafe extern "C" fn on_multi_invbox_lmouse_up(box_ptr: isize) {
         let _ = send_sell_now(sell_oid);
         if let Some(cancel) = fns::drag_source_cancel_drag() {
             unsafe { cancel(box_ptr) };
+        }
+    } else if sell_multi_oid != INVALID_OID {
+        if let Some(cancel) = fns::drag_source_cancel_drag() {
+            unsafe { cancel(box_ptr) };
+        }
+        if let Some(cb) = unsafe { read_trampoline::<OpenSellPromptCb>(&CB_OPEN_SELL_PROMPT) } {
+            unsafe { cb(sell_multi_oid) };
         }
     } else if refuse_equipped {
         if let Some(cancel) = fns::drag_source_cancel_drag() {
@@ -831,12 +1086,14 @@ unsafe extern "C" fn on_item_activate_radial(item_ptr_raw: isize, flags: i32) {
             let belongs_to_player = is_eq || poss == pid;
             if belongs_to_player {
                 let quick_sell_mode = state().lock().quick_sell_mode;
+                let multi_sell = K_MULTISELL.bool_or(true);
                 let guard_equipped = K_GUARD_EQUIPPED.bool_or(true);
                 let is_cont = is_item_container(item_ptr_raw);
                 let act = classify_inv_trade_click(
                     true,
                     true,
                     quick_sell_mode,
+                    multi_sell,
                     guard_equipped,
                     is_eq,
                     is_cont,
@@ -852,6 +1109,14 @@ unsafe extern "C" fn on_item_activate_radial(item_ptr_raw: isize, flags: i32) {
                 }
                 if act == STORE_ACT_SELL && ghost == 0 && send_sell_now(oid) {
                     return;
+                }
+                if act == STORE_ACT_SELL_MULTI && ghost == 0 {
+                    if let Some(cb) =
+                        unsafe { read_trampoline::<OpenSellPromptCb>(&CB_OPEN_SELL_PROMPT) }
+                    {
+                        unsafe { cb(oid) };
+                        return;
+                    }
                 }
             }
         }
@@ -882,13 +1147,14 @@ mod tests {
     }
 
     #[test]
-    fn inbound_observation_drives_queue_state() {
-        let mut s = state().lock();
-        assert!(s.queue.start(0x1111, INVALID_OID, 2));
-        s.queue.waiting_confirm = 1;
-        drop(s);
-
-        observe_inbound_packet(&[b'P', 0x12, 0x0b, 9, 0, 0, 0, 0x67, 0x00]);
+    fn inbound_observation_drives_buy_and_sell_queues() {
+        // Test single-player type-tagged feedback (3, 5, 0x67, 0x00) on MultiBuyQueue
+        {
+            let mut s = state().lock();
+            assert!(s.queue.start(0x1111, INVALID_OID, 2));
+            s.queue.waiting_confirm = 1;
+        }
+        observe_inbound_packet(&[b'P', 0x12, 0x0b, 11, 0, 0, 0, 3, 5, 0x67, 0x00, 0x60]);
         observe_inbound_packet(&[b'P', 0x07, 0x03, 15, 0, 0, 0]);
 
         let prog = multi_buy_progress();
@@ -897,5 +1163,19 @@ mod tests {
         assert_eq!(prog.total, 2);
         assert!(cancel_multi_buy());
         assert_eq!(multi_buy_progress().active, 0);
+
+        // Test BulkSellQueue receiving single-player 0x67 + ConfirmTransaction
+        {
+            let mut s = state().lock();
+            assert!(s.sell_queue.start(0x2222, 10, 10));
+            s.sell_queue.waiting_confirm = 1;
+        }
+        observe_inbound_packet(&[b'P', 0x12, 0x0b, 11, 0, 0, 0, 3, 5, 0x67, 0x00, 0x60]);
+        observe_inbound_packet(&[b'P', 0x07, 0x03, 15, 0, 0, 0]);
+        let sprog = bulk_sell_progress();
+        assert_eq!(sprog.active, 1);
+        assert_eq!(sprog.sell_qty, 10);
+        assert!(cancel_bulk_sell());
+        assert_eq!(bulk_sell_progress().active, 0);
     }
 }

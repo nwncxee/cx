@@ -761,12 +761,13 @@ flow in slot order; no rows is vanilla order, *Reset layout* drops the root kind
 | inventory.abovenui | Draw above NUI | T | off | U | L | — | Draws over the server's NUI windows and takes the clicks where they overlap. Off, a NUI window covers it. |
 | inventory.typeface / outline | — | D | default · off | C | L | Text | the inventory's element text rows; its text size follows its own *Size* row |
 | inventory.x / y / placed | — | S, T | window state | H | | — | |
-| store.enabled | Enable fast buying & selling | T | on | U | L | — | Adds quick-sell shortcuts for both stock and CX inventory, live sell-price tooltips, and optional fast-buy / Shift+Click multi-buy in merchant stores. |
+| store.enabled | Enable fast buying & selling | T | on | U | L | — | Adds quick-sell shortcuts for both stock and CX inventory, live sell-price tooltips, bulk stack selling, and optional fast-buy / Shift+Click multi-buy in merchant stores. |
 | store.fastbuy | Store click to buy | D | Stock confirm / Shift + Right-click / Single click · **off** | U | L | Buying | Stock confirm keeps vanilla click behaviour. Shift + Right-click buys immediately on Shift+Right-click while keeping the confirm dialog on plain clicks. Single click buys immediately on left-click (dragging still places in a specific slot). |
-| store.multibuy | Shift+Left-click to buy multiple | T | **off** | U | L | Buying | Hold Shift and left-click a store item to open a quantity picker and buy multiple copies in a row. |
+| store.multibuy | Shift+Left-click to buy multiple | T | **off** | U | L | Buying | Hold Shift and left-click a stackable store item to open a quantity picker and buy multiple copies in a row. |
 | store.quicksell | Inventory quick-sell | D | Shift + Right-click / Shift + Left-click / Ctrl + Left-click / Single Left-click / Off · shiftright | U | L | Selling | Shortcut to sell an item straight to an open merchant without dragging or using the radial menu. Works in both the stock inventory and CX inventory, including open bags. |
-| store.guardequipped | Protect equipped items from quick-sell | T | on | U | L | Selling | Prevents quick-sell shortcuts from selling worn equipment so you never accidentally sell your gear. |
-| store.tooltips | Show sell prices in inventory tooltips | T | on | U | L | Selling | While a merchant store is open, appends the merchant's offer price (or refusal reason) and your quick-sell shortcut to CX inventory tooltips. |
+| store.multisell | Shift+Left-click to sell multiple | T | on | U | L | Selling | Hold Shift and left-click a stacked item while a merchant store is open (or Shift+Right-click if quick-sell uses Shift+Left-click) to open a quantity picker and sell part or all of the stack. |
+| store.guardequipped | Protect equipped items from quick-sell | T | on | U | L | Selling | Prevents quick-sell and bulk-sell shortcuts from selling worn equipment so you never accidentally sell your gear. |
+| store.tooltips | Show sell prices in inventory tooltips | T | on | U | L | Selling | While a merchant store is open, appends the merchant's offer price (or refusal reason) and your selling shortcuts to CX inventory tooltips. |
 
 #### Spellbook (`spellbook`)
 

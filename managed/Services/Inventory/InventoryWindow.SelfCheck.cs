@@ -622,6 +622,7 @@ internal sealed partial class InventoryWindow
             // Fast-trade quick-sell while a store is open: Shift+Right backpack/bag sell, equipped-item guard,
             // ground-chest exclusion, single-click mode (skips containers & drags & Alt), and live tooltip price line.
             bool wasStoreEn = Store.StoreKnobs.Enabled.V, wasGuard = Store.StoreKnobs.GuardEquipped.V, wasTips = Store.StoreKnobs.Tooltips.V;
+            bool wasMultiSell = Store.StoreKnobs.MultiSell.V;
             string wasSell = Store.StoreKnobs.QuickSell.V;
             var savedStoreOpen = w.StoreOpen;
             var savedStoreTip = w.StoreTipOf;
@@ -632,6 +633,7 @@ internal sealed partial class InventoryWindow
                 w.StoreOpen = static () => true;
                 w.StoreTipOf = oid => oid == 101 ? "Sell: 50 gp (Shift+Right-click)" : "";
                 Store.StoreKnobs.Enabled.V = true;
+                Store.StoreKnobs.MultiSell.V = true;
                 Store.StoreKnobs.GuardEquipped.V = true;
                 Store.StoreKnobs.Tooltips.V = true;
                 Store.StoreKnobs.QuickSell.V = Store.StoreKnobs.QuickSellShiftRight;
@@ -639,6 +641,14 @@ internal sealed partial class InventoryWindow
                 acts.Clear();
                 w.MouseButton(true, 3, Cx(0), Cy(0), 0x1); w.MouseButton(false, 3, Cx(0), Cy(0), 0);   // not-an-offset: KMOD_LSHIFT
                 check.Expect(acts.Count == 1 && acts[0] == new InvAction(InvActKind.Sell, 101), "fast-trade: Shift+Right-click on a backpack item emits Sell");
+
+                acts.Clear();
+                w.MouseButton(true, 1, Cx(0), Cy(0), 0x1); w.MouseButton(false, 1, Cx(0), Cy(0), 0);   // not-an-offset: KMOD_LSHIFT
+                check.Expect(acts.Count == 1 && acts[0] == new InvAction(InvActKind.SellMulti, 101), "fast-trade: Shift+Left-click on a backpack item while store open emits SellMulti");
+
+                acts.Clear();
+                w.MouseButton(true, 1, SlotX("head"), SlotY("head"), 0x1); w.MouseButton(false, 1, SlotX("head"), SlotY("head"), 0);   // not-an-offset: KMOD_LSHIFT
+                check.Expect(acts.Count == 1 && acts[0].Kind == InvActKind.Refused && acts[0].Sound == CannotEquip, "fast-trade: Shift+Left-click on a worn item is refused by guardequipped");
 
                 acts.Clear();
                 w.MouseButton(true, 3, SlotX("head"), SlotY("head"), 0x1); w.MouseButton(false, 3, SlotX("head"), SlotY("head"), 0);   // not-an-offset: KMOD_LSHIFT
@@ -652,6 +662,10 @@ internal sealed partial class InventoryWindow
                 acts.Clear();
                 w.MouseButton(true, 3, Lx(0), Ly(0), 0x1); w.MouseButton(false, 3, Lx(0), Ly(0), 0);   // not-an-offset: KMOD_LSHIFT
                 check.Expect(acts.Count == 1 && acts[0] == new InvAction(InvActKind.Sell, 210), "fast-trade: Shift+Right-click inside an open player item bag emits Sell");
+
+                acts.Clear();
+                w.MouseButton(true, 1, Lx(0), Ly(0), 0x1); w.MouseButton(false, 1, Lx(0), Ly(0), 0);   // not-an-offset: KMOD_LSHIFT
+                check.Expect(acts.Count == 1 && acts[0] == new InvAction(InvActKind.SellMulti, 210), "fast-trade: Shift+Left-click inside an open player item bag emits SellMulti");
 
                 l.Reset(0x503, now); l.IsItem = false; l.Pages = 1; l.Title = "Chest";   // not-an-offset: an object id
                 l.Items[0] = new InvItem { Oid = 211, X = 0, Y = 0, W = 1, H = 1 }; l.Count = 1;
@@ -698,6 +712,7 @@ internal sealed partial class InventoryWindow
             finally
             {
                 Store.StoreKnobs.Enabled.V = wasStoreEn;
+                Store.StoreKnobs.MultiSell.V = wasMultiSell;
                 Store.StoreKnobs.GuardEquipped.V = wasGuard;
                 Store.StoreKnobs.Tooltips.V = wasTips;
                 Store.StoreKnobs.QuickSell.V = wasSell;
