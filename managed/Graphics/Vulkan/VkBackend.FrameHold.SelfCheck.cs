@@ -130,6 +130,23 @@ internal sealed unsafe partial class VkBackend
         if (!full.IsNull) Destroy(full);
         if (!wide.IsNull) Destroy(wide);
 
+        // a held frame refused where nobody is told: a side submit queues the held list first and goes on without it.
+        // The frame's caller was told it was held, so the present must say the frame was not drawn -- once.
+        buf = Made(out key);
+        frame.Reset();
+        BeginFrameRecording(frame);
+        frame.UpdateBuffer(buf, 8, word);   // past the buffer's 4 bytes: refused when the list is recorded
+        held = HoldForPresent(frame);
+        EndFrameRecording(held);
+        side.Reset();
+        side.ClearImage(spare);
+        sideRan = held && Submit(side) && WaitSubmitted();
+        bool told = !Present(0, log);
+        bool clean = Present(0, log);
+        check.Expect(sideRan && told && clean,
+            $"a held frame refused under a side submit is reported by the next present, and only that one (held {held}, side ran {sideRan}, told {told}, the present after it {clean})");
+        if (!buf.IsNull) Destroy(buf);
+
         BufferId Made(out ulong k)
         {
             BufferId b = CreateBuffer(new BufferDesc(4, BufferUse.Storage | BufferUse.CopyDst, MemoryKind.Device, "frame hold check buffer"));
