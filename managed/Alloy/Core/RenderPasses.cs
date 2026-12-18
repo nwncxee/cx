@@ -280,7 +280,6 @@ internal static class RenderPasses
         Reg(new PassLifecycle
         {
             Name = "motion",
-            Attach = MotionVectors.Attach,
             SelfCheck = l => MotionVectors.SelfCheck(l),
             Revoke = MotionVectors.Revoke,
             Stats = MotionVectors.Stats,
