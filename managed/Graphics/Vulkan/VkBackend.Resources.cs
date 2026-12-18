@@ -30,8 +30,14 @@ internal sealed unsafe partial class VkBackend
     /// <summary>Whether a create refused with id 0 should try again: true after <see cref="Residents"/> freed something
     /// for it, or once (setting <paramref name="lastTry"/>) when nothing more frees, so the overflow policy may spill.</summary>
     private bool TryAgain(long bytes, ref int evictions, ref bool lastTry)
+        => cxrs_vk_dev_last_refusal_was_room(_dev) != 0 && MakeRoom(bytes, ref evictions, ref lastTry);
+
+    /// <summary>The no-room protocol's step for a create already refused for room (a Rust pass answered so): ask
+    /// <see cref="Residents"/> for the room Rust wants (or <paramref name="bytes"/>), or set
+    /// <paramref name="lastTry"/> when nothing more frees. False once the last try was spent.</summary>
+    internal bool MakeRoom(long bytes, ref int evictions, ref bool lastTry)
     {
-        if (lastTry || cxrs_vk_dev_last_refusal_was_room(_dev) == 0) return false;
+        if (lastTry) return false;
         long wanted = cxrs_vk_res_evict_wanted(_dev);
         if (evictions++ < MaxEvictions && Residents != null && Residents.Evict(wanted > 0 ? wanted : bytes)) return true;
         lastTry = true;

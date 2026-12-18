@@ -204,6 +204,20 @@ public sealed class CommandList : IDisposable
         Sent();
     }
 
+    /// <summary>The pass a Rust Alloy pass just recorded (<paramref name="bytes"/>, what its record answered),
+    /// copied in after this list's own: the commands keep their place in the frame, and the device decodes them
+    /// with the rest. A length Rust does not hold is a recorder bug, and throws as an arena overflow does.</summary>
+    internal unsafe void AppendRust(int bytes)
+    {
+        if (bytes <= 0) return;
+        if ((bytes & 7) != 0) throw new InvalidOperationException($"CommandList {_name}: a Rust pass recorded {bytes} bytes, not whole words");
+        Span<byte> dst = Reserve(bytes);
+        byte ok;
+        fixed (byte* p = dst) ok = CX.Framework.RustHost.cxrs_alloy_take(p, (nuint)bytes);
+        if (ok == 0) throw new InvalidOperationException($"CommandList {_name}: Rust held no {bytes}-byte pass to splice");
+        Sent();
+    }
+
     /// <summary>Forget every recorded command; the arena stays. Work no submit took is told it never ran.</summary>
     public void Reset()
     {

@@ -50,7 +50,7 @@ internal sealed unsafe partial class VkBackend
     /// <summary>Wake <c>cx-pipelines</c> when Rust holds a queued link. Every call that can queue one ends with this:
     /// a pipeline linked from libraries queues its optimised link, and a changed diagnostic view queues one per
     /// rebuilt pipeline. Allocates nothing once the thread runs.</summary>
-    private void WakeLinkerIfQueued()
+    internal void WakeLinkerIfQueued()
     {
         if (cxrs_vk_pipe_jobs_pending(_dev) != 0) WakeLinker();
     }
