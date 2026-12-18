@@ -62,6 +62,7 @@ extern crate alloc;
 #[cfg(test)]
 extern crate std;
 
+pub mod caster_gather;
 pub mod device;
 pub mod encoded;
 pub mod sky_view;
@@ -95,11 +96,14 @@ pub mod status {
 pub const PASS_SSAO: u8 = 1;
 /// The sky bake loads through `cxrs_alloy_sky_view_load` (its program carries a reflected layout); it drops here.
 pub const PASS_SKY_VIEW: u8 = 0x21;
+/// The caster cull's two embedded stages (slots `caster_gather::SLOT_VIEW`, `SLOT_LAYER`).
+pub const PASS_CASTER_GATHER: u8 = 0x22;
 
 /// Loads one program slot of `pass`. 0 or a refusal code; [`status::BAD_SLOT`] for an unknown pass or slot.
 pub fn load_program(dev: &impl PassDevice, pass: u8, slot: u8, a: &[u8], b: &[u8], last: bool) -> u8 {
     match pass {
         PASS_SSAO => ssao::SSAO.lock().load_program(dev, slot, a, b, last),
+        PASS_CASTER_GATHER => caster_gather::CASTER_GATHER.lock().load_program(dev, slot, a),
         _ => status::BAD_SLOT,
     }
 }
@@ -118,6 +122,7 @@ pub fn drop_programs(dev: &impl PassDevice, pass: u8) -> bool {
 pub fn forget_device(key: usize) {
     ssao::SSAO.lock().forget(key);
     sky_view::SKY_VIEW.lock().forget(key);
+    caster_gather::CASTER_GATHER.lock().forget(key);
 }
 
 /// Serialises tests that share the process-wide owners (a test module, so the statics gate does not count it).
