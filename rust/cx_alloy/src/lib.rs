@@ -95,9 +95,9 @@ pub mod status {
 /// The passes `cxrs_alloy_program_load` and `cxrs_alloy_programs_drop` name.
 pub const PASS_SSAO: u8 = 1;
 /// The sky bake loads through `cxrs_alloy_sky_view_load` (its program carries a reflected layout); it drops here.
-pub const PASS_SKY_VIEW: u8 = 0x21;
+pub const PASS_SKY_VIEW: u8 = 10;
 /// The caster cull's two embedded stages (slots `caster_gather::SLOT_VIEW`, `SLOT_LAYER`).
-pub const PASS_CASTER_GATHER: u8 = 0x22;
+pub const PASS_CASTER_GATHER: u8 = 11;
 
 /// Loads one program slot of `pass`. 0 or a refusal code; [`status::BAD_SLOT`] for an unknown pass or slot.
 pub fn load_program(dev: &impl PassDevice, pass: u8, slot: u8, a: &[u8], b: &[u8], last: bool) -> u8 {
