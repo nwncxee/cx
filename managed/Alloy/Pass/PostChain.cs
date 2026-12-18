@@ -102,8 +102,8 @@ internal static unsafe class PostChain
 
     /// <summary>The texture LOD bias every owned material sample takes: <c>log2(scale)</c>, so a frame
     /// rendered at fewer pixels picks the mips the DISPLAY footprint would have, clamped at 0 so supersampling
-    /// keeps its detail. FSR takes the same: AMD's further -1 makes distant textures shimmer in motion.</summary>
-    internal static float LodBias => MathF.Min(MathF.Log2(_scale), 0f);
+    /// keeps its detail. FSR takes the same: AMD's further -1 makes distant textures shimmer in motion (Rust's).</summary>
+    internal static float LodBias => RustHost.cxrs_alloy_post_lod_bias(_scale);
 
     /// <summary>TAA draws and its stage can build: <c>post.aa</c> picks FSR while FSR cannot draw (a render scale
     /// above 1, or a refusal) -- the gate the jitter and the accumulator share.</summary>

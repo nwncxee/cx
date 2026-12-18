@@ -161,6 +161,17 @@ pub fn render_size(display: i32, scale: f32) -> i32 {
     if r < 1 { 1 } else { r }
 }
 
+/// The texture LOD bias every owned material sample takes at render `scale`: `log2(scale)`, so a frame rendered at
+/// fewer pixels picks the mips the display footprint would have, clamped at 0 so supersampling keeps its detail.
+/// A scale that is not a positive finite number takes none (C# answered -inf or NaN for one).
+#[cfg_attr(verus_keep_ghost, verifier::external)]
+pub fn lod_bias(scale: f32) -> f32 {
+    if !scale.is_finite() || scale <= 0.0 || scale >= 1.0 {
+        return 0.0;
+    }
+    crate::alloy::pass::env::types::log2_f32(scale)
+}
+
 /// The radical inverse of `i` in base `b`: Halton's `i`th point.
 #[cfg_attr(verus_keep_ghost, verifier::external)]
 fn halton(mut i: i32, b: i32) -> f32 {
@@ -186,6 +197,16 @@ pub fn jitter(seq: i32, w: i32, h: i32, phases: i32) -> (f32, f32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_lod_bias_is_log2_of_the_scale_below_one_and_none_above() {
+        assert!((lod_bias(0.67) + 0.5778).abs() < 1e-3, "{}", lod_bias(0.67));
+        assert!((lod_bias(0.25) + 2.0).abs() < 1e-4, "{}", lod_bias(0.25));
+        assert!((lod_bias(0.5) + 1.0).abs() < 1e-4);
+        for s in [1.0, 1.5, 2.0, 0.0, -1.0, f32::NAN, f32::INFINITY] {
+            assert_eq!(lod_bias(s), 0.0, "{s}");
+        }
+    }
 
     #[test]
     fn levels_halve_and_floor_at_one() {
