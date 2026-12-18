@@ -175,8 +175,8 @@ public sealed partial class CascadeMenu
     public float MaxW => 360f * S;
     /// <summary>Inset of the icon square inside its row-height cell.</summary>
     public float IconInset => 2f * S;
-    /// <summary>Keycap badge box size (linear in <see cref="S"/> so radial scaling stays exact).</summary>
-    private float KeyBadgeW => 16f * S;
+    /// <summary>Keycap badge box size (homogeneous linear in <see cref="S"/> and <see cref="ItemH"/> so radial scaling stays exact while framing the digit cleanly at any font size).</summary>
+    private float BadgeSize => MathF.Max(16f * S, ItemH - 4f * S);
     private static readonly string[] HotkeyLabels = { "1", "2", "3", "4", "5", "6", "7", "8", "9" };
     /// <summary>Narrowest level, in row heights, so a list of one-letter labels still reads as a menu.</summary>
     private const float MinWRows = 4f;
@@ -192,8 +192,16 @@ public sealed partial class CascadeMenu
 
     /// <summary>Off, a left press never becomes a row drag (the owner's layout is locked); a click still activates.</summary>
     public bool DragEnabled = true;
-    /// <summary>Show subtle 1-9 keycap badges on actionable rows of the menu (off for context edit popups).</summary>
-    public bool ShowHotkeys;
+    /// <summary>Number-key activation mode (<see cref="RustHost.RadialHotkeysOff"/>, <see cref="RustHost.RadialHotkeysAll"/>,
+    /// or <see cref="RustHost.RadialHotkeysNumpad"/>). Set by <see cref="ContextMenu"/> / <c>ConfigureCascade</c> so every
+    /// CX context menu shares the same 1-9 keycap badges and keyboard hotkeys automatically.</summary>
+    public byte HotkeyMode;
+    /// <summary>Show subtle 1-9 keycap badges on actionable rows of the menu (true whenever <see cref="HotkeyMode"/> is enabled).</summary>
+    public bool ShowHotkeys
+    {
+        get => HotkeyMode != RustHost.RadialHotkeysOff;
+        set => HotkeyMode = value ? RustHost.RadialHotkeysAll : RustHost.RadialHotkeysOff;
+    }
     /// <summary>Drill-down mode: a child replaces its parent in place, under a Back band that returns to it (rows,
     /// scroll and hover kept); only the deepest level shows, takes input and reports icons. Submenu rows open on the
     /// click's release, never on the dwell (the pointer would land on the new list and descend again), and a drag
@@ -298,7 +306,7 @@ public sealed partial class CascadeMenu
     }
 
     private float BadgeCol(CascadeItem[] items)
-        => ShowHotkeys && Row == null && LeadOf(items) < items.Length ? KeyBadgeW + Pad : 0f;
+        => ShowHotkeys && Row == null && LeadOf(items) < items.Length ? BadgeSize + Pad : 0f;
 
     /// <summary>Measure a level: optional hotkey badge, icon column, widest label + count + mark, the gutter when it scrolls. Cold.</summary>
     private float Layout(CascadeLevel lv, CascadeItem[] items, bool hasBack = false)
@@ -498,16 +506,36 @@ public sealed partial class CascadeMenu
     /// game's, as it is with the game's own radial menu open.</summary>
     public static bool Takes(uint sdlKey) => RustHost.UiCascadeTakesKey(sdlKey);
 
-    /// <summary>Keys act on the deepest level: Up/Down move the hover (wrapping, scrolled into view);
-    /// Right/Enter open a submenu row or activate a leaf; Left closes one level; Esc closes one level, or the
-    /// menu at the root (CloseAll). While a row drags, Esc cancels the drag and every other key is inert.</summary>
-    public CascadeAction Key(uint sdlKey)
+    /// <summary>True when this open menu consumes (<paramref name="sdlKey"/>, <paramref name="mods"/>): either the
+    /// built-in navigation keys (<see cref="Takes"/>) or an enabled 1-9 / Numpad 1-9 row hotkey.</summary>
+    public bool TakesKey(uint sdlKey, int mods = 0)
+    {
+        if (!Open) return false;
+        if (Takes(sdlKey)) return true;
+        return !RowDrag && HotkeyMode != RustHost.RadialHotkeysOff
+            && RustHost.RadialHotkeyDigit(sdlKey, mods, HotkeyMode) > 0;
+    }
+
+    /// <summary>Keys act on the deepest level: enabled 1-9 / Numpad hotkeys trigger the matching actionable row directly;
+    /// Up/Down move the hover (wrapping, scrolled into view); Right/Enter open a submenu row or activate a leaf;
+    /// Left closes one level; Esc closes one level, or the menu at the root (CloseAll). While a row drags, Esc cancels
+    /// the drag and every other key is inert.</summary>
+    public CascadeAction Key(uint sdlKey, int mods = 0)
     {
         if (!Open) return CascadeAction.None;
         if (RowDrag) { if (sdlKey == KeyEscape) ResetPress(); return CascadeAction.None; }
         int l = Depth - 1;
         var lv = _lv[l];
         int n = lv.Items.Length;
+        if (HotkeyMode != RustHost.RadialHotkeysOff)
+        {
+            int digit = RustHost.RadialHotkeyDigit(sdlKey, mods, HotkeyMode);
+            if (digit > 0)
+            {
+                int row = RustHost.RadialHotkeyRow(digit, LeadOf(lv.Items), n);
+                return row >= 0 ? HotkeyRow(row) : CascadeAction.None;
+            }
+        }
         switch (sdlKey)
         {
             case KeyDown:
@@ -650,7 +678,7 @@ public sealed partial class CascadeMenu
             int owning = i + 1 < Depth ? _lv[i + 1].ParentRow : -1;
             int lead = ShowHotkeys && Row == null ? LeadOf(lv.Items) : 0;
             float badgeCol = BadgeCol(lv.Items);
-            float badgeSize = KeyBadgeW;
+            float badgeSize = BadgeSize;
             bool activeLevel = i == Depth - 1;
             b.ClipY(y0, y1);
             for (int r = 0; r < lv.Items.Length; r++)

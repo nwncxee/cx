@@ -263,7 +263,7 @@ public sealed class SpellbookService : IExtenderService
             OnMouseButton = (down, btn, x, y) => !Native.ModalPanelUp() && OnCtxMouseButton(down, btn, x, y),
             OnMouseMotion = (x, y) => { _s.LastMouseX = x; _s.LastMouseY = y; return !Native.ModalPanelUp() && OnCtxMouseMove(x, y); },
             OnMouseWheel = dy => !Native.ModalPanelUp() && OnCtxMouseWheel(dy),
-            OnKey = (k, m) => !Native.ModalPanelUp() && OnCtxKey((int)k),
+            OnKey = (k, m) => !Native.ModalPanelUp() && OnCtxKey((int)k, m),
             HitTestOverride = (px, py) => _s.CtxMenu.Open && (!_s.CtxDragActive || _s.CtxMenu.Contains(px, py)) && !Native.ModalPanelUp(),
         };
     }
@@ -1400,14 +1400,14 @@ public sealed class SpellbookService : IExtenderService
         return true;
     }
 
-    private static bool OnCtxKey(int sdlKey)
-        => DispatchCtxKey(_s.CtxMenu, _s.CtxDragActive || _s.CtxDragArmed, sdlKey, ClearCtxDrag, HandleCtxAction);
+    private static bool OnCtxKey(int sdlKey, int mods = 0)
+        => DispatchCtxKey(_s.CtxMenu, _s.CtxDragActive || _s.CtxDragArmed, sdlKey, ClearCtxDrag, HandleCtxAction, mods);
 
-    /// <summary>Route a key while a Spellbook/Quickcast/Radial context menu is open: keeps Escape (including drag cancel)
-    /// and Enter, passing every other key through to the game so keyboard movement stays live.</summary>
+    /// <summary>Route a key while a Spellbook/Quickcast/Radial context menu is open: keeps Escape (including drag cancel),
+    /// Enter, and enabled 1-9 context-menu hotkeys, passing every other key through to the game so keyboard movement stays live.</summary>
     internal static bool DispatchCtxKey(
         CascadeMenu menu, bool dragActiveOrArmed, int sdlKey,
-        Action clearDrag, Action<CascadeAction> handleAction)
+        Action clearDrag, Action<CascadeAction> handleAction, int mods = 0)
     {
         if (!menu.Open) return false;
         if (sdlKey == 0x1B && dragActiveOrArmed) // not-an-offset: SDLK_ESCAPE
@@ -1415,8 +1415,8 @@ public sealed class SpellbookService : IExtenderService
             clearDrag();
             return true;
         }
-        if (!CascadeMenu.Takes((uint)sdlKey)) return false;
-        CascadeAction a = menu.Key((uint)sdlKey);
+        if (!menu.TakesKey((uint)sdlKey, mods)) return false;
+        CascadeAction a = menu.Key((uint)sdlKey, mods);
         handleAction(a);
         return true;
     }

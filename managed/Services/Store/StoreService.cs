@@ -3,6 +3,7 @@ using System.Globalization;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Text;
+using System.Threading;
 using CX.Engine;
 using CX.Framework;
 using CX.Services.Inventory;
@@ -20,7 +21,7 @@ namespace CX.Services.Store;
 public sealed unsafe class StoreService : IExtenderService
 {
     private const uint KeyEscape = 0x1B;   // not-an-offset: SDLK_ESCAPE
-    private const float TextPx = 15f, SmallPx = 12f;
+    private const float TextPx = 18f, SmallPx = 15f;
     private const string FaceOwner = "store";
 
     private sealed class RuntimeState
@@ -68,6 +69,14 @@ public sealed unsafe class StoreService : IExtenderService
         }
 
         RadialIcons.Init(log);
+        {
+            float s = MathF.Max(0.5f, Metrics.Scale);
+            string face = InventoryKnobs.Text.Typeface.V;
+            float tp = FacePx(TextPx, s), sp = FacePx(SmallPx, s);
+            TextRig.DeferFace(face, tp, FaceOwner);
+            TextRig.DeferFace(face, sp, FaceOwner);
+            S.TextPx = tp; S.SmallPx = sp; S.Typeface = face;
+        }
         S.Prompt.Confirm = StartMultiBuy;
         S.Win = new Window(0, 0, 0, 0)
         {
@@ -255,21 +264,29 @@ public sealed unsafe class StoreService : IExtenderService
 
     // ---- draw ----
 
+    private static float FacePx(float designPx, float scale)
+        => MathF.Round(Math.Clamp(designPx * scale, TextRig.MinFontPx, TextRig.AtlasMaxPx));
+
     private static bool EnsureFaces()
     {
-        float s = Math.Max(0.5f, Metrics.Scale);
-        float tp = Math.Clamp(MathF.Round(TextPx * s), TextRig.MinFontPx, TextRig.AtlasMaxPx);
-        float sp = Math.Clamp(MathF.Round(SmallPx * s), TextRig.MinFontPx, TextRig.AtlasMaxPx);
+        float s = MathF.Max(0.5f, Metrics.Scale);
+        float tp = FacePx(TextPx, s), sp = FacePx(SmallPx, s);
         string face = InventoryKnobs.Text.Typeface.V;
-        if (S.Text == null || S.Small == null || S.AtlasEpoch != TextRig.AtlasEpoch
-            || S.TextPx != tp || S.SmallPx != sp || S.Typeface != face)
+        if (tp != S.TextPx || sp != S.SmallPx || face != S.Typeface)
         {
-            if (S.TextPx > 0f) TextRig.ReleaseFace(S.Typeface, S.TextPx, FaceOwner);
-            if (S.SmallPx > 0f) TextRig.ReleaseFace(S.Typeface, S.SmallPx, FaceOwner);
-            S.Text = TextRig.Face(face, tp, FaceOwner) ?? TextRig.Atlas;
-            S.Small = TextRig.Face(face, sp, FaceOwner) ?? TextRig.Atlas;
+            string oldFace = S.Typeface;
+            float oldTp = S.TextPx, oldSp = S.SmallPx;
             S.TextPx = tp; S.SmallPx = sp; S.Typeface = face;
+            S.AtlasEpoch = -1;
+            if (oldTp > 0f && (oldFace != face || (oldTp != tp && oldTp != sp))) TextRig.ReleaseFace(oldFace, oldTp, FaceOwner);
+            if (oldSp > 0f && oldSp != oldTp && (oldFace != face || (oldSp != tp && oldSp != sp))) TextRig.ReleaseFace(oldFace, oldSp, FaceOwner);
+            ThreadPool.QueueUserWorkItem(static a => TextRig.Faces(a.Face, a.Tp, a.Sp, FaceOwner), (Face: face, Tp: tp, Sp: sp), preferLocal: false);
+        }
+        if (S.Text == null || S.Small == null || S.AtlasEpoch != TextRig.AtlasEpoch)
+        {
             S.AtlasEpoch = TextRig.AtlasEpoch;
+            S.Text = TextRig.BakedFace(face, tp) ?? TextRig.Atlas;
+            S.Small = TextRig.BakedFace(face, sp) ?? S.Text;
         }
         return S.Text != null && S.Small != null;
     }
@@ -290,6 +307,7 @@ public sealed unsafe class StoreService : IExtenderService
         float iconX = 0f, iconY = 0f, iconSize = 0f;
         if (S.Prompt.Open)
         {
+            S.Prompt.SyncScale(Metrics.Scale, TextRig.ViewportW, TextRig.ViewportH);
             S.Prompt.Emit(S.Batch, skin, text, small, out iconX, out iconY, out iconSize);
         }
         if (prog.Active != 0 && prog.Total > 0)
@@ -301,9 +319,10 @@ public sealed unsafe class StoreService : IExtenderService
 
         if (S.Prompt.Open && iconSize > 0f)
         {
-            IntPtr guiIcon = RustHost.StoreItemGuiIcon(S.Prompt.Oid);
-            if (guiIcon != IntPtr.Zero) RadialIcons.Draw(guiIcon, iconX, iconY, iconSize, 1f);
-            else TextRig.DrawIcon("ir_buy", iconX, iconY, iconSize, iconSize, 1f);
+            if (RustHost.StoreItemGuiIcon(S.Prompt.Oid) != IntPtr.Zero)
+                RadialIcons.Draw((IntPtr)S.Prompt.Oid, iconX, iconY, iconSize, 1f);
+            else
+                TextRig.DrawIcon("ir_buy", iconX, iconY, iconSize, iconSize, 1f);
         }
     }
 
@@ -315,26 +334,17 @@ public sealed unsafe class StoreService : IExtenderService
             S.ProgressTotal = total;
             S.ProgressText = $"Buying {S.BatchItemName} ({bought}/{total})  -  Esc to cancel";
         }
-        float s = Math.Max(0.5f, Metrics.Scale);
-        float padX = 12f * s, padY = 6f * s, barH = 3f * s;
+        float s = MathF.Max(0.5f, Metrics.Scale);
+        float padX = 14f * s, padY = 8f * s, barH = 4f * s;
         float tw = UiText.Measure(small, S.ProgressText);
-        float w = MathF.Max(180f * s, tw + 2f * padX);
-        float h = small.LineHeight + 2f * padY + barH + 3f * s;
+        float w = MathF.Max(220f * s, tw + 2f * padX);
+        float h = small.LineHeight + 2f * padY + barH + 5f * s;
         int vw = TextRig.ViewportW;
         float x0 = vw > 0 ? MathF.Round((vw - w) / 2f) : 200f;
         float y0 = MathF.Round(18f * s);
         float x1 = x0 + w, y1 = y0 + h;
 
-        DropShadow(b, x0, y0, x1, y1, 0.9f);
-        if (skin != null)
-        {
-            skin.Draw(NativeChrome.Frame, x0, y0, x1, y1, NativeChrome.White(0.95f));
-        }
-        else
-        {
-            Fill(b, x0, y0, x1, y1, PanelBg, 0.94f);
-            Outline(b, x0, y0, x1, y1, Border);
-        }
+        UiChrome.Frame(b, skin, x0, y0, x1, y1, 0.95f);
         UiText.Draw(b, small, S.ProgressText, x0 + padX, y0 + padY + small.Ascent, Hi, x1 - padX);
         float frac = Math.Clamp((float)bought / Math.Max(1, total), 0f, 1f);
         float bx0 = x0 + padX, bx1 = x1 - padX, by0 = y1 - padY - barH, by1 = y1 - padY;

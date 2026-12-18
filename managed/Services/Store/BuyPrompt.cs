@@ -3,29 +3,29 @@ using System.Globalization;
 using CX.Engine;
 using CX.Framework;
 using CX.Services.Inventory;
-using CX.Services.Radial;
 using CX.Ui;
 using static CX.Ui.PanelChrome;
 
 namespace CX.Services.Store;
 
 /// <summary>
-/// Compact quantity picker for buying multiple copies of a store item (<c>Shift+Left-click</c> in a merchant store).
-/// Modelled after <see cref="GoldPrompt"/>: item icon &amp; name, unit price, editable quantity box, slider with
-/// <c>-</c>/<c>+</c>, quick preset chips (<c>1, 5, 10, 20, 50, Max</c>), live total &amp; remaining gold, and
-/// <c>Cancel</c> / <c>Buy</c>. GL- and engine-free: all state transitions run through <c>cx_core::services::store</c>.
+/// Quantity picker for buying multiple copies of a store item (<c>Shift+Left-click</c> in a merchant store).
+/// Uses CX's standard <see cref="UiChrome"/> primitives at the UI design scale (<c>18px</c>/<c>15px</c>):
+/// item icon &amp; name, unit price, full-width editable quantity box, slider with <c>-</c>/<c>+</c>, quick
+/// preset chips (<c>1, 5, 10, 20, 50, Max</c>), live total &amp; remaining gold, and <c>Cancel</c> / <c>Buy</c>.
+/// GL- and engine-free: all state transitions run through <c>cx_core::services::store</c>.
 /// </summary>
 internal sealed class BuyPrompt
 {
-    private const float WDesign = 324f, HDesign = 248f, TitleH = 24f, Pad = 10f, Row = 26f, Btn = 22f, ChipGap = 4f,
-                        ActionW = 102f, CancelW = 80f, CloseW = 20f, IconSize = 32f, HeaderH = 36f;
+    private const float WDesign = 408f, HDesign = 324f, TitleH = 32f, Pad = 14f, CloseW = 24f,
+                        IconWell = 50f, IconInset = 5f, QtyH = 34f, Btn = 30f, ChipH = 30f, ChipGap = 6f,
+                        SummaryH = 24f, ActionH = 34f, CancelW = 104f, ActionW = 136f;
     private const int ButtonLeft = 1;
     private const uint KeyEscape = 0x1B, KeyReturn = 0x0D, KeyBackspace = 0x08, KeyDelete = 0x7F;          // not-an-offset: SDL keycodes
     private const uint KeyUp = 0x40000052, KeyDown = 0x40000051, KeyPageUp = 0x4000004B, KeyPageDown = 0x4000004E; // not-an-offset: SDL keycodes
     private const uint KeyHome = 0x4000004A, KeyEnd = 0x4000004D, KeyKpEnter = 0x40000058;                  // not-an-offset: SDL keycodes
     private const uint KeyKp1 = 0x40000059, KeyKp0 = 0x40000062;                                            // not-an-offset: SDL keycodes
-    private const float Inset = InventoryWindow.FrameInset;
-    private const float BarH = 6f;
+    private const float BarH = 8f;
 
     private static readonly string[] ChipText = { "1", "5", "10", "20", "50", "Max" };
 
@@ -45,6 +45,7 @@ internal sealed class BuyPrompt
 
     private RustStoreBuyPromptCore _core;
     private bool _sliding;
+    private int _pressId;
     private float _mx = -1f, _my = -1f, _vw, _vh;
     private readonly WindowFrame _frame;
 
@@ -59,6 +60,17 @@ internal sealed class BuyPrompt
         Viewport = () => (_vw, _vh),
         Cursor = FrameCursor.None,
     };
+
+    private static float FitScale(float want, float vw, float vh)
+    {
+        float s = MathF.Max(0.5f, want);
+        if (vw > 0f && vh > 0f)
+        {
+            float maxS = MathF.Min((vw - 24f) / WDesign, (vh - 24f) / HDesign);
+            if (maxS > 0.4f && s > maxS) s = maxS;
+        }
+        return s;
+    }
 
     /// <summary>Open the prompt for store item <paramref name="oid"/> centred around (<paramref name="cx"/>, <paramref name="cy"/>).</summary>
     public void Show(uint oid, uint targetOwner, string name, uint unitPrice, uint playerGold, int maxQty,
@@ -77,21 +89,37 @@ internal sealed class BuyPrompt
             PlayerGold = playerGold,
             Replace = 1,
         };
-        S = Math.Max(0.5f, scale);
+        S = FitScale(scale, vw, vh);
         Open = true;
         _sliding = false;
+        _pressId = 0;
         _frame.Cancel();
         _qtyFor = -1; _maxFor = -1; _unitFor = uint.MaxValue; _goldFor = uint.MaxValue;
-        X = cx - W / 2f;
-        Y = cy - H / 2f;
+        X = MathF.Round(cx - W / 2f);
+        Y = MathF.Round(cy - H / 2f);
         _vw = vw;
         _vh = vh;
         Clamp(vw, vh);
     }
 
-    public void Hide() { Open = false; _sliding = false; _frame.Cancel(); }
+    public void Hide() { Open = false; _sliding = false; _pressId = 0; _frame.Cancel(); }
 
-    public void CancelGestures() { _sliding = false; _frame.Cancel(); }
+    public void CancelGestures() { _sliding = false; _pressId = 0; _frame.Cancel(); }
+
+    /// <summary>Keep the prompt fitted and inside the screen if UI scale or viewport size changes while open.</summary>
+    public void SyncScale(float scale, float vw, float vh)
+    {
+        if (!Open) return;
+        float want = FitScale(scale, vw, vh);
+        if (MathF.Abs(want - S) > 0.005f)
+        {
+            float cx = X + W * 0.5f, cy = Y + H * 0.5f;
+            S = want;
+            X = MathF.Round(cx - W * 0.5f);
+            Y = MathF.Round(cy - H * 0.5f);
+        }
+        Clamp(vw, vh);
+    }
 
     /// <summary>Refresh player gold / affordable max if gold changes while the prompt is open.</summary>
     public void RefreshGold(uint playerGold)
@@ -105,8 +133,8 @@ internal sealed class BuyPrompt
 
     public void Clamp(float vw, float vh)
     {
-        if (vw > 0) { _vw = vw; X = Window.ClampAxis(X, W, vw); }
-        if (vh > 0) { _vh = vh; Y = Window.ClampAxis(Y, H, vh); }
+        if (vw > 0) { _vw = vw; X = MathF.Round(Window.ClampAxis(X, W, vw)); }
+        if (vh > 0) { _vh = vh; Y = MathF.Round(Window.ClampAxis(Y, H, vh)); }
     }
 
     public bool Contains(float px, float py) => Open && px >= X && py >= Y && px < X + W && py < Y + H;
@@ -120,16 +148,20 @@ internal sealed class BuyPrompt
     private bool In(float x0, float y0, float x1, float y1, float px, float py)
         => px >= Sx(x0) && px < Sx(x1) && py >= Sy(y0) && py < Sy(y1);
 
+    private const float CloseY0 = (TitleH - CloseW) * 0.5f, CloseY1 = CloseY0 + CloseW;
+    private const float CloseX1 = WDesign - 6f, CloseX0 = CloseX1 - CloseW;
     private const float HeaderY = TitleH + Pad;
-    private const float QtyY = HeaderY + HeaderH + 8f;
-    private const float SliderY = QtyY + Row + 10f;
-    private const float ChipY = SliderY + Btn + 10f;
-    private const float SummaryY = ChipY + Row + 10f;
-    private const float ActionY = SummaryY + 20f + 8f;
-    private const float BoxX0 = Pad, BoxX1 = WDesign - Pad - 68f;
+    private const float QtyY = HeaderY + IconWell + 12f;
+    private const float SliderY = QtyY + QtyH + 12f;
+    private const float ChipY = SliderY + Btn + 12f;
+    private const float DividerY = ChipY + ChipH + 9f;
+    private const float SummaryY = ChipY + ChipH + 16f;
+    private const float ActionY = SummaryY + SummaryH + 12f;
+
+    private const float BoxX0 = Pad, BoxX1 = WDesign - Pad;
     private const float MinusX0 = Pad, MinusX1 = Pad + Btn, PlusX0 = WDesign - Pad - Btn, PlusX1 = WDesign - Pad;
-    private const float TrackX0 = MinusX1 + 10f, TrackX1 = PlusX0 - 10f;
-    private const float BuyX1 = WDesign - Pad, BuyX0 = BuyX1 - ActionW, CancelX1 = BuyX0 - 8f, CancelX0 = CancelX1 - CancelW;
+    private const float TrackX0 = MinusX1 + 12f, TrackX1 = PlusX0 - 12f;
+    private const float BuyX1 = WDesign - Pad, BuyX0 = BuyX1 - ActionW, CancelX1 = BuyX0 - 10f, CancelX0 = CancelX1 - CancelW;
     private static float ChipW => (WDesign - 2f * Pad - (ChipText.Length - 1) * ChipGap) / ChipText.Length;
     private static float ChipX0(int i) => Pad + i * (ChipW + ChipGap);
 
@@ -150,25 +182,25 @@ internal sealed class BuyPrompt
     {
         if (!Open) return false;
         _mx = px; _my = py;
-        if (!down) { _sliding = false; _frame.Release(px, py); return true; }
+        if (!down) { _sliding = false; _pressId = 0; _frame.Release(px, py); return true; }
         if (!Contains(px, py)) { Hide(); return true; }
         if (button != ButtonLeft) return true;
-        if (In(WDesign - Pad - CloseW, 2f, WDesign - Pad, 2f + CloseW, px, py)) { UiSound.PlayButton(); Hide(); return true; }
+        if (In(CloseX0, CloseY0, CloseX1, CloseY1, px, py)) { UiSound.PlayButton(); Hide(); return true; }
         if (In(0f, 0f, WDesign, TitleH, px, py)) { _frame.Grab(px, py, 0); return true; }
-        if (In(MinusX0, SliderY, MinusX1, SliderY + Btn, px, py)) { if (Max > 0) UiSound.PlayButton(); Set(Qty - Step(mods)); return true; }
-        if (In(PlusX0, SliderY, PlusX1, SliderY + Btn, px, py)) { if (Max > 0) UiSound.PlayButton(); Set(Qty + Step(mods)); return true; }
-        if (In(TrackX0 - 6f, SliderY, TrackX1 + 6f, SliderY + Btn, px, py) && Max > 0) { _sliding = true; SlideTo(px); return true; }
+        if (In(MinusX0, SliderY, MinusX1, SliderY + Btn, px, py)) { _pressId = 1; if (Max > 0 && Qty > 1) UiSound.PlayButton(); Set(Qty - Step(mods)); return true; }
+        if (In(PlusX0, SliderY, PlusX1, SliderY + Btn, px, py)) { _pressId = 2; if (Max > 0 && Qty < Max) UiSound.PlayButton(); Set(Qty + Step(mods)); return true; }
+        if (In(TrackX0 - 8f, SliderY, TrackX1 + 8f, SliderY + Btn, px, py) && Max > 0) { _sliding = true; SlideTo(px); return true; }
         for (int i = 0; i < ChipText.Length; i++)
         {
-            if (In(ChipX0(i), ChipY, ChipX0(i) + ChipW, ChipY + Row, px, py))
+            if (In(ChipX0(i), ChipY, ChipX0(i) + ChipW, ChipY + ChipH, px, py))
             {
                 int q = ChipQty(i);
-                if (q >= 1 && q <= Max) { UiSound.PlayButton(); Set(q); }
+                if (q >= 1 && q <= Max) { _pressId = 10 + i; UiSound.PlayButton(); Set(q); }
                 return true;
             }
         }
-        if (In(CancelX0, ActionY, CancelX1, ActionY + Row, px, py)) { UiSound.PlayButton(); Hide(); return true; }
-        if (In(BuyX0, ActionY, BuyX1, ActionY + Row, px, py)) { if (Qty >= 1 && Max >= 1) UiSound.PlayButton(); Commit(); return true; }
+        if (In(CancelX0, ActionY, CancelX1, ActionY + ActionH, px, py)) { UiSound.PlayButton(); Hide(); return true; }
+        if (In(BuyX0, ActionY, BuyX1, ActionY + ActionH, px, py)) { if (Qty >= 1 && Max >= 1) UiSound.PlayButton(); Commit(); return true; }
         return true;
     }
 
@@ -226,13 +258,16 @@ internal sealed class BuyPrompt
 
     // ---- draw ----
 
-    /// <summary>Emit one frame into <paramref name="under"/> (zero-alloc once warm). Returns the icon square rect
-    /// so the caller can paint the live item icon after flushing chrome.</summary>
+    /// <summary>Emit one frame into <paramref name="under"/> using <see cref="UiChrome"/> (zero-alloc once warm).
+    /// Returns the icon art rect inside the icon well so the caller can paint the live item icon after flushing chrome.</summary>
     public void Emit(VertexBatch under, Skin? skin, GlyphAtlas text, GlyphAtlas small,
                      out float iconX, out float iconY, out float iconSize)
     {
-        iconX = Sx(Pad); iconY = Sy(HeaderY + 2f); iconSize = IconSize * S;
+        iconX = Sx(Pad + IconInset);
+        iconY = Sy(HeaderY + IconInset);
+        iconSize = (IconWell - 2f * IconInset) * S;
         if (!Open) return;
+
         float s = S, lh = text.LineHeight, slh = small.LineHeight;
         bool dirtySummary = _qtyFor != Qty || _unitFor != UnitPrice || _goldFor != PlayerGold;
         if (_qtyFor != Qty)
@@ -244,7 +279,7 @@ internal sealed class BuyPrompt
         if (_maxFor != Max)
         {
             _maxFor = Max;
-            _maxText = Max > 0 ? $"max {Max.ToString("N0", CultureInfo.CurrentCulture)}" : "can't afford";
+            _maxText = Max > 0 ? $"max {Max.ToString("N0", CultureInfo.CurrentCulture)}" : "Can't afford";
         }
         if (_unitFor != UnitPrice)
         {
@@ -263,74 +298,64 @@ internal sealed class BuyPrompt
         }
 
         float x0 = X, y0 = Y, x1 = X + W, y1 = Y + H;
-        float bgAlpha = InventoryKnobs.Opacity.V;
-        DropShadow(under, x0, y0, x1, y1, bgAlpha);
-        if (skin != null)
-        {
-            uint tint = NativeChrome.White(bgAlpha);
-            skin.Draw(NativeChrome.Frame, x0, y0, x1, y1, tint);
-            skin.Draw(NativeChrome.Header, x0, y0, x1, Sy(TitleH), tint);
-        }
-        else
-        {
-            Fill(under, x0 + 1f, Sy(TitleH), x1 - 1f, y1 - 1f, PanelBg, bgAlpha);
-            Outline(under, x0, y0, x1, y1, Border);
-            Bevel(under, x0, y0, x1, y1, raised: true, bgAlpha);
-            Fill(under, x0 + 1f, y0 + 1f, x1 - 1f, Sy(TitleH), HeaderBg, bgAlpha);
-            Fill(under, x0 + 1f, y0 + 1f, x1 - 1f, y0 + 2f, 0xFFFFFF, 0.09f * bgAlpha);
-            Fill(under, x0 + 1f, Sy(TitleH) - 1f, x1 - 1f, Sy(TitleH), Border, bgAlpha);
-        }
-        UiText.Draw(under, text, "Buy multiple", Sx(Pad), y0 + (TitleH * s - lh) / 2f + text.Ascent, Tx, Sx(WDesign - Pad - CloseW));
-        bool closeHot = In(WDesign - Pad - CloseW, 2f, WDesign - Pad, 2f + CloseW, _mx, _my);
-        if (skin != null)
-        {
-            skin.Draw(NativeChrome.Close, Sx(WDesign - Pad - CloseW) + Inset, Sy(2f) + Inset,
-                      Sx(WDesign - Pad) - Inset, Sy(2f + CloseW) - Inset, InventoryWindow.ArtTint(closeHot));
-        }
-        else
-        {
-            if (closeHot)
-            {
-                Fill(under, Sx(WDesign - Pad - CloseW), Sy(2f), Sx(WDesign - Pad), Sy(2f + CloseW), Accent);
-                Bevel(under, Sx(WDesign - Pad - CloseW), Sy(2f), Sx(WDesign - Pad), Sy(2f + CloseW), raised: true);
-            }
-            UiText.Draw(under, text, "x", Sx(WDesign - Pad - CloseW / 2f) - UiText.Measure(text, "x") / 2f,
-                        Sy(2f) + (CloseW * s - lh) / 2f + text.Ascent, Hi, float.MaxValue);
-        }
+        float bgAlpha = Math.Clamp(InventoryKnobs.Opacity.V, 0.75f, 1f);
+        UiChrome.Frame(under, skin, x0, y0, x1, y1, bgAlpha);
+        UiChrome.Header(under, skin, x0, y0, x1, Sy(TitleH), bgAlpha);
+        UiText.Draw(under, text, "Buy multiple", Sx(Pad), y0 + (TitleH * s - lh) * 0.5f + text.Ascent, Hi, Sx(CloseX0 - 6f));
+        bool closeHot = In(CloseX0, CloseY0, CloseX1, CloseY1, _mx, _my);
+        UiChrome.Close(under, skin, small, Sx(CloseX0), Sy(CloseY0), Sx(CloseX1), Sy(CloseY1), closeHot);
 
-        // Item header: icon frame, item name, unit price
-        Fill(under, iconX - 1f, iconY - 1f, iconX + iconSize + 1f, iconY + iconSize + 1f, Input, 0.7f);
-        Outline(under, iconX - 1f, iconY - 1f, iconX + iconSize + 1f, iconY + iconSize + 1f, Border);
-        float nameX = Sx(Pad + IconSize + 10f);
+        // Item header: recessed icon well + item name & unit price
+        UiChrome.Panel(under, skin, Sx(Pad), Sy(HeaderY), Sx(Pad + IconWell), Sy(HeaderY + IconWell), alpha: bgAlpha);
+        float nameX = Sx(Pad + IconWell + 12f);
         float nameMax = Sx(WDesign - Pad);
-        UiText.Draw(under, text, ItemName, nameX, Sy(HeaderY + 2f) + text.Ascent, Hi, nameMax);
-        UiText.Draw(under, small, _unitText, nameX, Sy(HeaderY + 20f) + small.Ascent, Warn, nameMax);
+        UiText.Draw(under, text, ItemName, nameX, Sy(HeaderY + 4f) + text.Ascent, Hi, nameMax);
+        UiText.Draw(under, small, _unitText, nameX, Sy(HeaderY + 29f) + small.Ascent, Warn, nameMax);
 
-        // Quantity input box + "max N"
-        float bx0 = Sx(BoxX0), by0 = Sy(QtyY), bx1 = Sx(BoxX1), by1 = Sy(QtyY + Row);
-        if (skin != null) skin.Draw(NativeChrome.Edit, bx0, by0, bx1, by1);
-        else { Fill(under, bx0, by0, bx1, by1, Input); Outline(under, bx0, by0, bx1, by1, Accent2); Bevel(under, bx0, by0, bx1, by1, raised: false); }
+        // Full-width quantity input box: left muted max hint, right editable quantity
+        float bx0 = Sx(BoxX0), by0 = Sy(QtyY), bx1 = Sx(BoxX1), by1 = Sy(QtyY + QtyH);
+        UiChrome.Edit(under, skin, bx0, by0, bx1, by1, focused: true, alpha: bgAlpha);
         float qw = UiText.Measure(text, _qtyText);
-        float qx = bx1 - 8f * s - qw, qbase = by0 + (by1 - by0 - lh) / 2f + text.Ascent;
+        float qx = bx1 - 10f * s - qw;
+        float qbase = by0 + (by1 - by0 - lh) * 0.5f + text.Ascent;
         if (_core.Replace != 0 && Qty > 0)
-            Fill(under, qx - 2f * s, by0 + 3f * s, qx + qw + 2f * s, by1 - 3f * s, Selected, 0.7f);
-        UiText.Draw(under, text, _qtyText, qx, qbase, Hi, bx1 - 4f * s);
-        if (_core.Replace == 0) Fill(under, bx1 - 7f * s, qbase - text.Ascent, bx1 - 6f * s, qbase - text.Ascent + lh, Hi);
-        UiText.Draw(under, small, _maxText, bx1 + 8f * s, by0 + (by1 - by0 - slh) / 2f + small.Ascent, Max > 0 ? Tx2 : Off, Sx(WDesign - Pad));
+            Fill(under, qx - 3f * s, by0 + 4f * s, qx + qw + 3f * s, by1 - 4f * s, Selected, 0.72f);
+        UiText.Draw(under, text, _qtyText, qx, qbase, Max > 0 ? Hi : Off, bx1 - 4f * s);
+        if (_core.Replace == 0)
+            Fill(under, bx1 - 8f * s, qbase - text.Ascent, bx1 - 7f * s, qbase - text.Ascent + lh, Hi);
+        UiText.Draw(under, small, _maxText, bx0 + 10f * s, by0 + (by1 - by0 - slh) * 0.5f + small.Ascent,
+                    Max > 0 ? Tx2 : Off, qx - 10f * s);
 
-        // Slider with - / + buttons
-        DrawSmallButton(under, skin, text, MinusX0, SliderY, MinusX1, SliderY + Btn, "-", Max > 0 && Qty > 1);
-        DrawSmallButton(under, skin, text, PlusX0, SliderY, PlusX1, SliderY + Btn, "+", Max > 0 && Qty < Max);
-        float tx0 = Sx(TrackX0), tx1 = Sx(TrackX1), ty = Sy(SliderY + Btn / 2f), th = BarH * s;
-        Fill(under, tx0, ty - th / 2f, tx1, ty + th / 2f, Track);
-        Bevel(under, tx0, ty - th / 2f, tx1, ty + th / 2f, raised: false, 0.8f);
+        // Slider row: - button, track (split around native thumb so it never draws through it), + button
+        DrawButton(under, skin, text, MinusX0, SliderY, MinusX1, SliderY + Btn, "-", Max > 0 && Qty > 1, primary: false, pressed: _pressId == 1);
+        DrawButton(under, skin, text, PlusX0, SliderY, PlusX1, SliderY + Btn, "+", Max > 0 && Qty < Max, primary: false, pressed: _pressId == 2);
+        float tx0 = Sx(TrackX0), tx1 = Sx(TrackX1), ty = Sy(SliderY + Btn * 0.5f), th = BarH * s;
         float knobX = tx0 + Frac * (tx1 - tx0);
-        if (knobX > tx0 + 1f) Fill(under, tx0, ty - th / 2f + 1f, knobX, ty + th / 2f - 1f, Accent, 0.8f);
-        bool knobHot = _sliding || In(TrackX0 - 6f, SliderY, TrackX1 + 6f, SliderY + Btn, _mx, _my);
-        float kh = Btn * s / 2f, aspect = skin?.Aspect(NativeChrome.Slider) ?? 0f;
-        float kw2 = aspect > 0f ? kh * aspect : 7f * s;
-        if (skin != null) skin.Draw(NativeChrome.Slider, knobX - kw2, ty - kh, knobX + kw2, ty + kh, InventoryWindow.ArtTint(knobHot));
-        else { Fill(under, knobX - kw2, ty - kh, knobX + kw2, ty + kh, knobHot ? Accent2 : Accent); Bevel(under, knobX - kw2, ty - kh, knobX + kw2, ty + kh, raised: !_sliding); }
+        bool knobHot = _sliding || In(TrackX0 - 8f, SliderY, TrackX1 + 8f, SliderY + Btn, _mx, _my);
+        float kh = 13f * s, aspect = skin?.Aspect(NativeChrome.Slider) ?? 0f;
+        float kw2 = aspect > 0f ? kh * aspect : 8f * s;
+        if (skin != null)
+        {
+            float leftEnd = MathF.Min(tx1, knobX - kw2);
+            float rightStart = MathF.Max(tx0, knobX + kw2);
+            if (leftEnd > tx0 + 0.5f)
+            {
+                Fill(under, tx0, ty - th * 0.5f, leftEnd, ty + th * 0.5f, Track, 0.9f);
+                Fill(under, tx0 + 1f, ty - th * 0.5f + 1f, leftEnd, ty + th * 0.5f - 1f, Accent, 0.85f);
+            }
+            if (tx1 > rightStart + 0.5f)
+                Fill(under, rightStart, ty - th * 0.5f, tx1, ty + th * 0.5f, Track, 0.9f);
+            skin.Draw(NativeChrome.Slider, knobX - kw2, ty - kh, knobX + kw2, ty + kh, InventoryWindow.ArtTint(knobHot));
+        }
+        else
+        {
+            Fill(under, tx0, ty - th * 0.5f, tx1, ty + th * 0.5f, Track);
+            Bevel(under, tx0, ty - th * 0.5f, tx1, ty + th * 0.5f, raised: false, 0.8f);
+            if (knobX > tx0 + 1f)
+                Fill(under, tx0 + 1f, ty - th * 0.5f + 1f, knobX, ty + th * 0.5f - 1f, Accent, 0.85f);
+            Fill(under, knobX - kw2, ty - kh, knobX + kw2, ty + kh, knobHot ? Accent2 : Accent);
+            Bevel(under, knobX - kw2, ty - kh, knobX + kw2, ty + kh, raised: !_sliding);
+        }
 
         // Quick preset chips: 1, 5, 10, 20, 50, Max
         for (int i = 0; i < ChipText.Length; i++)
@@ -339,42 +364,35 @@ internal sealed class BuyPrompt
             int q = ChipQty(i);
             bool enabled = q >= 1 && q <= Max;
             bool selected = enabled && Qty == q && (i < ChipText.Length - 1 || (Max != 1 && Max != 5 && Max != 10 && Max != 20 && Max != 50));
-            DrawSmallButton(under, skin, small, cx0, ChipY, cx1, ChipY + Row, ChipText[i], enabled, selected);
+            DrawButton(under, skin, small, cx0, ChipY, cx1, ChipY + ChipH, ChipText[i], enabled, primary: selected, pressed: _pressId == 10 + i);
         }
 
-        // Total cost & remaining gold summary
-        float sumBase = Sy(SummaryY) + small.Ascent;
+        // Subtle divider + total cost & remaining gold summary
+        Fill(under, Sx(Pad), Sy(DividerY), Sx(WDesign - Pad), Sy(DividerY) + 1f, Border, 0.6f);
+        float sumBase = Sy(SummaryY) + (SummaryH * s - slh) * 0.5f + small.Ascent;
         bool affordable = RustHost.StoreBuyTotalCost(Qty, UnitPrice) <= PlayerGold && Max > 0;
-        UiText.Draw(under, small, _totalText, Sx(Pad), sumBase, Warn, Sx(WDesign / 2f + 10f));
         float remW = UiText.Measure(small, _remainText);
-        UiText.Draw(under, small, _remainText, Sx(WDesign - Pad) - remW, sumBase, affordable ? Tx2 : Off, Sx(WDesign - Pad));
+        float remX = Sx(WDesign - Pad) - remW;
+        UiText.Draw(under, small, _totalText, Sx(Pad), sumBase, Warn, remX - 10f * s);
+        UiText.Draw(under, small, _remainText, remX, sumBase, affordable ? Tx2 : Off, Sx(WDesign - Pad));
 
         // Cancel & Buy buttons
-        DrawSmallButton(under, skin, text, CancelX0, ActionY, CancelX1, ActionY + Row, "Cancel", true);
-        DrawSmallButton(under, skin, text, BuyX0, ActionY, BuyX1, ActionY + Row, _buyBtnText, Qty >= 1 && Max >= 1, primary: true);
+        DrawButton(under, skin, text, CancelX0, ActionY, CancelX1, ActionY + ActionH, "Cancel", true, primary: false, pressed: false);
+        DrawButton(under, skin, text, BuyX0, ActionY, BuyX1, ActionY + ActionH, _buyBtnText, Qty >= 1 && Max >= 1, primary: true, pressed: false);
     }
 
-    private void DrawSmallButton(VertexBatch under, Skin? skin, GlyphAtlas font, float x0, float y0, float x1, float y1,
-                                 string label, bool enabled, bool primary = false)
+    private void DrawButton(VertexBatch under, Skin? skin, GlyphAtlas font, float x0, float y0, float x1, float y1,
+                            string label, bool enabled, bool primary, bool pressed)
     {
         float rx0 = Sx(x0), ry0 = Sy(y0), rx1 = Sx(x1), ry1 = Sy(y1);
         bool hot = enabled && In(x0, y0, x1, y1, _mx, _my);
-        bool off = !enabled;
-        if (skin != null)
-        {
-            skin.Draw(InventoryWindow.ButtonFace(primary, hot), rx0, ry0, rx1, ry1,
-                      off ? 0x80808080u : 0xffffffffu);   // not-an-offset: rgba tints
-        }
-        else
-        {
-            Fill(under, rx0, ry0, rx1, ry1, primary ? NavOn : hot ? Frame2 : CatBg, off ? 0.5f : 1f);
-            Outline(under, rx0, ry0, rx1, ry1, primary ? Accent2 : ColBorder);
-            Bevel(under, rx0, ry0, rx1, ry1, raised: !primary, off ? 0.5f : 1f);
-        }
+        bool down = enabled && pressed && hot;
+        UiChrome.Button(under, skin, rx0, ry0, rx1, ry1, active: primary, hot: hot, alpha: enabled ? 1f : 0.5f, pressed: down);
+        float po = UiChrome.PressOffset(down);
         float tw = UiText.Measure(font, label);
-        float tx = rx0 + (rx1 - rx0 - tw) / 2f;
-        float ty = ry0 + (ry1 - ry0 - font.LineHeight) / 2f + font.Ascent;
-        UiText.Draw(under, font, label, tx, ty, off ? Tx3 : primary ? Hi : Tx, rx1 - 2f);
+        float tx = rx0 + (rx1 - rx0 - tw) * 0.5f + po;
+        float ty = ry0 + (ry1 - ry0 - font.LineHeight) * 0.5f + font.Ascent + po;
+        UiText.Draw(under, font, label, tx, ty, !enabled ? Tx3 : primary || hot ? Hi : Tx, rx1 - 2f);
     }
 
     // ---- self-check ----
@@ -406,15 +424,15 @@ internal sealed class BuyPrompt
         float Cx(float d) => p.X + d * p.S;
         float Cy(float d) => p.Y + d * p.S;
         // Click "10" chip (index 2)
-        p.MouseButton(true, ButtonLeft, Cx(ChipX0(2) + 2f), Cy(ChipY + 2f), 0);
+        p.MouseButton(true, ButtonLeft, Cx(ChipX0(2) + 4f), Cy(ChipY + 4f), 0);
         p.MouseButton(false, ButtonLeft, 0, 0, 0);
         check.Expect(p.Qty == 10, "chip 10 sets qty=10");
         // Click "50" chip (index 4) exceeds max=25 -> inert
-        p.MouseButton(true, ButtonLeft, Cx(ChipX0(4) + 2f), Cy(ChipY + 2f), 0);
+        p.MouseButton(true, ButtonLeft, Cx(ChipX0(4) + 4f), Cy(ChipY + 4f), 0);
         p.MouseButton(false, ButtonLeft, 0, 0, 0);
         check.Expect(p.Qty == 10, "chip above max does nothing");
         // Click "Max" chip (index 5) -> 25
-        p.MouseButton(true, ButtonLeft, Cx(ChipX0(5) + 2f), Cy(ChipY + 2f), 0);
+        p.MouseButton(true, ButtonLeft, Cx(ChipX0(5) + 4f), Cy(ChipY + 4f), 0);
         p.MouseButton(false, ButtonLeft, 0, 0, 0);
         check.Expect(p.Qty == 25, "Max chip sets qty=25");
 
@@ -433,13 +451,17 @@ internal sealed class BuyPrompt
         p.Key(KeyReturn, 0);
         check.Expect(p.Open && gotQty == -1, "unaffordable prompt cannot confirm");
 
+        // Large UI scale fits inside a 1280x720 viewport
+        p.Show(0x1234, 0x7f000000, "Healing Potion", 50, 1250, 25, 3f, 640f, 360f, 1280f, 720f);
+        check.Expect(p.W <= 1280f && p.H <= 720f && p.X >= 0f && p.Y >= 0f, "3x scale fits cleanly inside 1280x720");
+
         // Warm emit is zero-alloc
         p.Show(0x1234, 0x7f000000, "Healing Potion", 50, 1250, 25, 1f, 500f, 400f, 1920f, 1080f);
         var b = new VertexBatch(0f, 0f);
-        var atlas = new GlyphAtlas { LineHeight = 14f, Ascent = 11f };
-        p.Emit(b, null, atlas, atlas, out _, out _, out _);
+        var atlas = new GlyphAtlas { LineHeight = 20f, Ascent = 15f };
+        p.Emit(b, UiChrome.FlatOnly, atlas, atlas, out _, out _, out _);
         AllocMark before = AllocMark.Start();
-        for (int i = 0; i < 50; i++) { b.Clear(); p.Emit(b, null, atlas, atlas, out _, out _, out _); }
+        for (int i = 0; i < 50; i++) { b.Clear(); p.Emit(b, UiChrome.FlatOnly, atlas, atlas, out _, out _, out _); }
         check.Expect(before.Delta() == 0, "warm Emit allocates nothing");
         p.Hide();
         log.Info(check.Ok ? "BuyPrompt.SelfCheck: passed" : "BuyPrompt.SelfCheck: FAILED");

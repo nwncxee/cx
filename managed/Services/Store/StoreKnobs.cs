@@ -53,8 +53,8 @@ internal static class StoreKnobs
         FastBuy = G.Dropdown("fastbuy", "Store click to buy",
             new[] { FastBuyOff, FastBuyModifier, FastBuyClick },
             FastBuyOff,
-            new[] { "Stock confirm dialog", "Shift+Right-click only (keep confirm)", "Single click buys instantly" },
-            help: "Stock confirm dialog keeps vanilla click behaviour. Shift+Right-click only buys immediately on Shift+Right-click. Single click buys immediately without the confirmation dialog (dragging still places in a specific slot).",
+            new[] { "Stock confirm", "Shift + Right-click", "Single click" },
+            help: "Stock confirm keeps vanilla click behaviour. Shift + Right-click buys immediately on Shift+Right-click while keeping the confirm dialog on plain clicks. Single click buys immediately on left-click (dragging still places in a specific slot).",
             changed: StoreService.SyncModes).AllowServer();
         MultiBuy = G.Toggle("multibuy", "Shift+Left-click to buy multiple", false,
             help: "Hold Shift and left-click a store item to open a quantity picker and buy multiple copies in a row.").AllowServer();

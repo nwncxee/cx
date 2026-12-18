@@ -318,6 +318,20 @@ public sealed partial class CascadeMenu
         st.AnimMs = 0; m.Close(); m.OpenAt(root, 100f, 100f, atlas, vpW, vpH);
         b.Clear(); m.Draw(b, atlas, 15f, in st, UiChrome.FlatOnly);
         check.Expect(m.Icons[0].Alpha == 1f && m.Icons[0].Y == m.RowTop(0, 1) + m.IconInset, "AnimMs 0 draws settled at once");
+
+        // Shared framework number hotkeys: skipped when HotkeyMode is Off, active across any CascadeMenu/ContextMenu when on.
+        var tagged = new[] { new CascadeItem("header"), new CascadeItem("first", tag: 1), new CascadeItem("sub", hasChildren: true, tag: 2) };
+        m.HotkeyMode = RustHost.RadialHotkeysOff;
+        m.OpenAt(tagged, 100f, 100f, atlas, vpW, vpH);
+        check.Expect(!m.TakesKey('1', 0) && !m.ShowHotkeys, "hotkeys off: digit keys pass through and badges stay hidden");
+        m.HotkeyMode = RustHost.RadialHotkeysAll;
+        m.OpenAt(tagged, 100f, 100f, atlas, vpW, vpH);
+        check.Expect(m.ShowHotkeys && m.TakesKey('1', 0) && !m.TakesKey('1', 0x40), "hotkeys on: bare digit taken, Ctrl+digit passes through");   // not-an-offset: KMOD_LCTRL
+        check.Expect(m.Key('1', 0) is { Kind: CascadeActionKind.Activate, Level: 0, Row: 1 }, "hotkey 1 skips leading null-tag header and activates row 1");
+        check.Expect(m.Key('2', 0) is { Kind: CascadeActionKind.RequestChildren, Level: 0, Row: 2 }, "hotkey 2 expands submenu row 2");
+        m.HotkeyMode = RustHost.RadialHotkeysNumpad;
+        check.Expect(!m.TakesKey('1', 0) && m.TakesKey(0x40000059, 0), "numpad-only mode ignores top-row 1 and takes Numpad 1");   // not-an-offset: SDLK_KP_1
+        m.HotkeyMode = RustHost.RadialHotkeysOff;
         m.Close();
 
         log.Info(check.Ok ? "CascadeMenu.SelfCheck: passed" : "CascadeMenu.SelfCheck: FAILED");

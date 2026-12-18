@@ -238,8 +238,8 @@ public sealed unsafe partial class RadialService : IExtenderService
         _epoch = TextRig.AtlasEpoch;
         _pressOwned = false; _deferLevel = _deferRow = -1; _deferClose = null;
         _menu.DragEnabled = !RadialKnobs.Lock.V; _menu.DwellMs = RadialKnobs.Dwell.V; _menu.Drill = RadialKnobs.Mode.V == RadialKnobs.ModeDrill;
-        _menu.ShowHotkeys = RadialKnobs.HotkeysMode != RustHost.RadialHotkeysOff;
-        _ctx.ShowHotkeys = false;
+        _menu.HotkeyMode = RadialKnobs.HotkeysMode;
+        _ctx.HotkeyMode = RustHost.RadialHotkeysOff;
         _menu.OpenAt(items, x, y, atlas, vpW, vpH);
         _window.SuppressChords = true;
         UiHost.BringToFront(_window);
@@ -261,6 +261,7 @@ public sealed unsafe partial class RadialService : IExtenderService
         menu.Scale = size;
         menu.DwellMs = RadialKnobs.Dwell.V;
         menu.Drill = RadialKnobs.Mode.V == RadialKnobs.ModeDrill;
+        menu.HotkeyMode = RadialKnobs.HotkeysMode;
         float px = MenuPx(size);
         halo = TextStyle.HaloOf(RadialKnobs.Font.Outline.V, px);
         return MenuFace(px) ?? baseFace ?? TextRig.Atlas;
@@ -387,20 +388,16 @@ public sealed unsafe partial class RadialService : IExtenderService
         if (!_menu.Open) return false;
         if (!RadialKnobs.Enabled.V) { Close(CloseOff); return true; }
         if (_naming != null) { NameKey(sdlKey, mods); return true; }
-        if (!_ctx.Open)
+        if (_ctx.Open)
         {
-            int digit = RustHost.RadialHotkeyDigit(sdlKey, mods, RadialKnobs.HotkeysMode);
-            if (digit > 0)
-            {
-                CascadeLevel lv = _menu.Level(_menu.Depth - 1);
-                int row = RustHost.RadialHotkeyRow(digit, Lead(lv.Items), lv.Items.Length);
-                if (row >= 0) Act(_menu.HotkeyRow(row), CloseEsc);
-                return true;
-            }
+            _ctx.HotkeyMode = RustHost.RadialHotkeysOff;
+            if (!_ctx.TakesKey(sdlKey, mods)) return false;
+            CtxAct(_ctx.Key(sdlKey, mods));
+            return true;
         }
-        if (!CascadeMenu.Takes(sdlKey)) return false;
-        if (_ctx.Open) { CtxAct(_ctx.Key(sdlKey)); return true; }
-        Act(_menu.Key(sdlKey), CloseEsc);
+        _menu.HotkeyMode = RadialKnobs.HotkeysMode;
+        if (!_menu.TakesKey(sdlKey, mods)) return false;
+        Act(_menu.Key(sdlKey, mods), CloseEsc);
         return true;
     }
 

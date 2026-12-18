@@ -41,7 +41,7 @@ internal static class RadialKnobs
             help: "Cascade opens submenus beside the hovered item. Drill down replaces the list in place with a Back item at the top.").AllowServer();
         Hotkeys = G.Dropdown("hotkeys", "Number hotkeys", new[] { HotkeysNumbers, HotkeysNumpad, HotkeysOff }, HotkeysNumbers,
             new[] { "1-9 & Numpad", "Numpad only", "Off" },
-            help: "Press 1-9 or Numpad 1-9 to pick a menu row immediately and show keycap numbers on rows.").AllowServer();
+            help: "Press 1-9 or Numpad 1-9 to pick a row in any CX radial or context menu, showing keycap numbers on rows.").AllowServer();
         PromoteTrade = G.Toggle("tradetop", "Promote Buy / Sell in stores", true,
             help: "Moves Buy and Sell to the top of an item's right-click menu (hotkey 1) while a store is open, except on equipped items. Respects custom pinned layouts.").AllowServer();
         Lock = G.Toggle("lock", "Lock menu layout", false,
