@@ -16,16 +16,16 @@ use cx_vk::types::Format;
 use super::*;
 use crate::fake::FakeDevice;
 
-const T_FLOAT: u32 = 1;
-const T_INT: u32 = 2;
-const T_VEC4: u32 = 3;
+pub(crate) const T_FLOAT: u32 = 1;
+pub(crate) const T_INT: u32 = 2;
+pub(crate) const T_VEC4: u32 = 3;
 const C_TWO: u32 = 5;
 const T_ARR2: u32 = 6;
 const T_MAT4: u32 = 7;
 const T_BLOCK: u32 = 10;
 
 /// A module holding one uniform block at set 0, \`binding\`, of members typed \`types\` at \`offsets\`.
-fn module(binding: u32, types: &[u32], offsets: &[u32]) -> Vec<u8> {
+pub(crate) fn module(binding: u32, types: &[u32], offsets: &[u32]) -> Vec<u8> {
     let mut w = vec![0x0723_0203u32, 0x0001_0000, 0, 32, 0];
     let mut op = |op: u32, args: &[u32]| {
         w.push(((args.len() as u32 + 1) << 16) | op);
@@ -54,7 +54,7 @@ fn module(binding: u32, types: &[u32], offsets: &[u32]) -> Vec<u8> {
     w.iter().flat_map(|x| x.to_le_bytes()).collect()
 }
 
-const LOOSE_AT: u32 = VK_UNIFORM_BASE + GLSL_LOOSE_BINDING;
+pub(crate) const LOOSE_AT: u32 = VK_UNIFORM_BASE + GLSL_LOOSE_BINDING;
 const TYPES: [u32; 5] = [T_FLOAT, T_VEC4, T_ARR2, T_INT, T_MAT4];
 
 /// The embedded text's layout, and an override's that declares the same uniforms in another order.
@@ -65,12 +65,12 @@ fn moved() -> Vec<u8> {
     module(LOOSE_AT, &TYPES, &[128, 0, 16, 48, 64])
 }
 /// A module that keeps no loose block (a vertex stage).
-fn bare() -> Vec<u8> {
+pub(crate) fn bare() -> Vec<u8> {
     module(9, &[T_FLOAT], &[0])
 }
 
 /// The translator's declarations, as the shim packs them.
-struct Decl {
+pub(crate) struct Decl {
     names: Vec<u8>,
     loose: Vec<LooseFfi>,
     opaques: Vec<OpaqueFfi>,
@@ -82,16 +82,19 @@ impl Decl {
         self.names.extend_from_slice(s.as_bytes());
         Span { at, len: s.len() as u32 }
     }
-    fn loose(&mut self, ty: &str, name: &str, count: i32) {
+    pub(crate) fn loose(&mut self, ty: &str, name: &str, count: i32) {
         let (name, ty) = (self.span(name), self.span(ty));
         self.loose.push(LooseFfi { name, ty, count });
     }
-    fn opaque(&mut self, ty: &str, name: &str, binding: u32, kind: u8) {
+    pub(crate) fn opaque(&mut self, ty: &str, name: &str, binding: u32, kind: u8) {
         let (name, ty) = (self.span(name), self.span(ty));
         self.opaques.push(OpaqueFfi { name, ty, set: 0, binding, kind, _pad: [0; 3] });
     }
+    pub(crate) fn empty() -> Self {
+        Decl { names: Vec::new(), loose: Vec::new(), opaques: Vec::new() }
+    }
     fn new() -> Self {
-        let mut d = Decl { names: Vec::new(), loose: Vec::new(), opaques: Vec::new() };
+        let mut d = Self::empty();
         d.loose("float", "uA", 1);
         d.loose("vec4", "uV", 1);
         d.loose("float", "uArr", 2);
@@ -104,7 +107,7 @@ impl Decl {
         d.opaque("image2D", "uOut", 1, BIND_STORAGE_IMAGE);
         d
     }
-    fn source<'a>(&'a self, vs: &'a [u8], fs: &'a [u8]) -> Source<'a> {
+    pub(crate) fn source<'a>(&'a self, vs: &'a [u8], fs: &'a [u8]) -> Source<'a> {
         Source { vs, fs, loose: &self.loose, opaques: &self.opaques, names: &self.names, label: "post test" }
     }
 }

@@ -69,6 +69,18 @@ internal static unsafe class ReflectedProgram
         return rc;
     }
 
+    /// <summary>Tells slot &lt;paramref name="slot"/&gt; the caller has no program for it this time (a text refused before
+    /// translation): empty modules, which Rust refuses as any failed text. The refusal code.</summary>
+    internal static byte Refuse(VkBackend vk, byte pass, byte slot, string label, bool last)
+    {
+        byte[] labelBytes = Encoding.UTF8.GetBytes(label);
+        fixed (byte* pl = labelBytes)
+        {
+            var src = new RustAlloyReflected { Label = pl, LabelLen = (nuint)labelBytes.Length };
+            return RustHost.cxrs_alloy_program_load_reflected(vk.Handle, pass, slot, &src, last ? (byte)1 : (byte)0);
+        }
+    }
+
     /// <summary>The handed-over structs match Rust's.</summary>
     internal static bool SelfCheck(ExtenderLog log)
     {

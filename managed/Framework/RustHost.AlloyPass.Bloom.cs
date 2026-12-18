@@ -4,7 +4,7 @@ using System.Runtime.InteropServices;
 
 namespace CX.Framework;
 
-/// <summary>One frame's bloom inputs, matching <c>cx_alloy::bloom::BloomFrame</c> (44 bytes; checked against
+/// <summary>One frame's bloom inputs, matching <c>cx_alloy::bloom::BloomFrame</c> (56 bytes; checked against
 /// <c>cxrs_alloy_bloom_abi_size</c> by <c>PostChainVk.SelfCheck</c>).</summary>
 [StructLayout(LayoutKind.Sequential)]
 internal struct RustAlloyBloomFrame
@@ -16,6 +16,8 @@ internal struct RustAlloyBloomFrame
     private byte _p0, _p1, _p2;
     public Vector2 Thresh;
     public float Exposure;
+    public uint Seq;
+    public uint StandIn2D, StandIn3D;
 }
 
 /// <summary>The bloom levels' image ids, one per level.</summary>
@@ -55,6 +57,8 @@ public static unsafe partial class RustHost
 {
     /// <summary><c>cx_alloy::PASS_BLOOM</c>.</summary>
     internal const byte PassBloom = 3;
+    /// <summary><c>cx_alloy::bloom::SLOT_*</c>: the compute chain and the fragment chain's two stages.</summary>
+    internal const byte BloomSlotChain = 0, BloomSlotDown = 1, BloomSlotUp = 2;
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     internal static extern byte cxrs_alloy_bloom_record(nint dev, RustAlloyBloomFrame* frame, RustAlloyBloomOut* output);

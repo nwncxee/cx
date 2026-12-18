@@ -1,5 +1,5 @@
 //! The bloom chain's C ABI (`cx_alloy::bloom`), for the shim's `PostChainVk`: the frame's levels, and the chain
-//! recorded into them as compute where the shim asks for it.
+//! recorded into them, as compute where the shim asks for it and as the fragment stages' draws otherwise.
 //!
 //! **Thread:** every export is the game thread's.
 
@@ -10,8 +10,8 @@ use super::pass::{dev_in, out_ok};
 
 /// Makes the frame's levels and, with `frame.compute`, records the chain into the shared encoder; answers what the
 /// shim does next in `*out` (a `cx_alloy::status` code, also returned): splice `out.bytes` with `cxrs_alloy_take`
-/// when `out.computed`, else draw the chain as fragments into `out.level`; load the program built with
-/// `out.group`; or make room and record again with `last_try`. `cx_alloy::status::FAILED` for a bad argument.
+/// (the chain as compute when `out.computed`, else as the fragment stages' draws); load the programs `out.need`
+/// names (the compute one built with `out.group`); or make room and record again with `last_try`. `cx_alloy::status::FAILED` for a bad argument.
 ///
 /// # Safety
 /// `dev` as [`dev_in`]; `frame` readable, `out` writable, both aligned.
@@ -47,7 +47,7 @@ mod tests {
         let f = BloomFrame::default();
         let mut o = BloomOut::default();
         assert_eq!(unsafe { cxrs_alloy_bloom_record(core::ptr::null(), &f, &mut o) }, cx_alloy::status::FAILED);
-        assert_eq!(cxrs_alloy_bloom_abi_size(0), 44);
+        assert_eq!(cxrs_alloy_bloom_abi_size(0), 56);
         assert_eq!(cxrs_alloy_bloom_abi_size(1), 96);
         assert_eq!(cxrs_alloy_bloom_abi_size(2), 0);
     }

@@ -1,9 +1,11 @@
 //! The bloom chain's targets and its compute form on Vulkan: the level images every bloom path writes (the
 //! resolve adds level 0), and, where both bloom stages are the embedded ones, the chain as one `cx_bloom_cs`
 //! dispatch per level -- the 13-tap downsample through every level (the Karis average and the soft-knee threshold
-//! on the first), then the tent upsample back, adding. The C# side (`managed/Alloy/Pass/PostChainVk.cs`) compiles
-//! the stage with the tile and packed-format defines this pass answers, and draws the chain as fragments into the
-//! same levels when a content override reached a bloom stage or the compute stage was refused.
+//! on the first), then the tent upsample back, adding. Where a content override reached a bloom stage or the
+//! compute stage was refused, the same chain is drawn here as fragments from the two overridable stages
+//! (`cx_bloomdn_fs`, `cx_bloomup_fs`), handed over as reflected programs (`crate::reflect`). The C# side
+//! (`managed/Alloy/Pass/PostChainVk.cs`) reads the overrides, compiles the stages (the compute one with the tile and
+//! packed-format defines this pass answers) and splices what this pass records.
 //!
 //! The sizes are `cx_core::alloy::pass::post` (Verus).
 
@@ -15,15 +17,48 @@ use cx_host::platform::sync::SpinMutex;
 use cx_host::runtime::log::global_always;
 use cx_vk::execute::encode::{Bindings, Encoder};
 use cx_vk::types::{
-    Filter, ImageBinding, ImageDescFfi, ImageId, ImageKind, ImageUse, MipMode, PipelineId, SAMPLER_UNSET, SamplerDescFfi,
-    SamplerId, Wrap,
+    Filter, ImageBinding, ImageDescFfi, ImageId, ImageKind, ImageUse, LoadOp, MipMode, PipelineId, Rect, SAMPLER_UNSET,
+    SamplerDescFfi, SamplerId, Wrap,
 };
 
 use crate::device::{Made, PassDevice, Program, ProgramKind};
+use crate::reflect::{Blend, Inputs, Loc, NO_ROLE, Reflected, Slot, Source, UniformArena};
 use crate::{encoded, status};
 
-/// The one program slot (the compute chain), the bit it sets in [`BloomOut::need`].
+/// The program slots, each the bit it sets in [`BloomOut::need`]: the compute chain, and the fragment chain's
+/// downsample and upsample (reflected programs, `load_reflected`).
 pub const SLOT_CHAIN: u8 = 0;
+pub const SLOT_DOWN: u8 = 1;
+pub const SLOT_UP: u8 = 2;
+
+/// The one role a bloom stage's sampler can take: the level (or scene) it reads.
+const ROLE_SRC: u8 = 0;
+
+/// A fragment bloom stage's role for sampler `name`, as C# `PostChainVk.Images` names the source.
+fn role_of(name: &str) -> u8 {
+    match name {
+        "uSrc" | "uHdr" | "uCur" | "texFBColor" => ROLE_SRC,
+        _ => NO_ROLE,
+    }
+}
+
+/// Where the downsample's and the upsample's loose terms sit, resolved once per load.
+#[derive(Clone, Copy)]
+struct Locs {
+    lod: Loc,
+    texel: Loc,
+    first: Loc,
+    thresh: Loc,
+    exposure: Loc,
+}
+
+impl Locs {
+    const NONE: Self = Self { lod: Loc::NONE, texel: Loc::NONE, first: Loc::NONE, thresh: Loc::NONE, exposure: Loc::NONE };
+
+    fn of(p: &Reflected) -> Self {
+        Self { lod: p.loc("uLod"), texel: p.loc("uTexel"), first: p.loc("uFirst"), thresh: p.loc("uThresh"), exposure: p.loc("uExposure") }
+    }
+}
 
 const LEVELS: usize = MAX_LEVELS as usize;
 
@@ -66,6 +101,10 @@ pub struct BloomFrame {
     /// `post.threshold` and the knee (already floored by the shim).
     pub thresh: [f32; 2],
     pub exposure: f32,
+    /// The frame's number: the fragment chain's uniform arena starts over on a new one.
+    pub seq: u32,
+    /// What a fragment stage samples where it declares an image this pass does not supply: 2D and 3D.
+    pub stand_in: [ImageId; 2],
 }
 
 /// What [`BloomState::record`] answers (C# mirror `RustAlloyBloomOut`).
@@ -77,7 +116,7 @@ pub struct BloomOut {
     pub status: u8,
     /// [`status::NEED_PROGRAMS`]: a bit per slot the shim should load, built with `group`.
     pub need: u8,
-    /// The chain ran as compute: splice `bytes`. 0: the shim draws the chain as fragments.
+    /// The chain ran as compute; 0: as the fragment stages' draws. Either way `bytes` are spliced.
     pub computed: u8,
     /// How many levels there are.
     pub levels: u8,
@@ -119,6 +158,12 @@ pub struct BloomState {
     linear_refused: bool,
     /// The base and format a create was refused at for good: not asked again until they or the programs change.
     refused_at: (i32, i32, u8),
+    /// The fragment chain: its two stages, their terms, and the uniform blocks one frame's draws read.
+    down: Slot,
+    up: Slot,
+    down_at: Locs,
+    up_at: Locs,
+    arena: UniformArena,
 }
 
 impl BloomState {
@@ -135,7 +180,27 @@ impl BloomState {
             linear: SamplerId(0),
             linear_refused: false,
             refused_at: (0, 0, 0),
+            down: Slot::Wanted,
+            up: Slot::Wanted,
+            down_at: Locs::NONE,
+            up_at: Locs::NONE,
+            arena: UniformArena::new(),
         }
+    }
+
+    /// Loads a fragment stage (`SLOT_DOWN`, `SLOT_UP`) from the shim's reflected program.
+    pub fn load_reflected(&mut self, dev: &impl PassDevice, slot: u8, src: &Source<'_>, last: bool) -> u8 {
+        self.adopt(dev.key());
+        let (s, at) = match slot {
+            SLOT_DOWN => (&mut self.down, &mut self.down_at),
+            SLOT_UP => (&mut self.up, &mut self.up_at),
+            _ => return status::BAD_SLOT,
+        };
+        let code = s.load(dev, src, role_of, last);
+        *at = s.get().map_or(Locs::NONE, |p| Locs::of(p));
+        // a stage that loaded lifts a refusal of the base it could not draw
+        self.refused_at = (0, 0, 0);
+        code
     }
 
     /// A different device: the ids held belong to the old one, so start over without destroying them.
@@ -176,6 +241,9 @@ impl BloomState {
             return;
         }
         self.prog.drop_on(dev);
+        self.down.drop_on(dev);
+        self.up.drop_on(dev);
+        (self.down_at, self.up_at) = (Locs::NONE, Locs::NONE);
         self.refused_at = (0, 0, 0);
     }
 
@@ -278,27 +346,121 @@ impl BloomState {
         let group = bloom_group_for(f.max_invocations);
         out.group = group;
         out.status = status::RECORDED;
-        if f.compute == 0 || self.linear.is_null() {
+        if self.linear.is_null() {
+            // said when it was refused; the levels hold nothing, so the frame resolves without bloom
+            out.status = status::FAILED;
             return;
         }
-        if self.asked != (group, f.fmt) && self.prog != Program::Wanted {
-            self.prog.drop_on(dev);
+        if f.compute != 0 {
+            if self.asked != (group, f.fmt) && self.prog != Program::Wanted {
+                self.prog.drop_on(dev);
+            }
+            if self.prog == Program::Wanted {
+                self.asked = (group, f.fmt);
+                out.status = status::NEED_PROGRAMS;
+                out.need = 1 << SLOT_CHAIN;
+                return;
+            }
+            if let Some(pipe) = self.prog.id() {
+                let mut binds = 0;
+                let Some(bytes) =
+                    encoded::record(|e| binds = encode(e, pipe, self.linear, f, &self.levels[..self.n], w, h, group))
+                else {
+                    out.status = status::FAILED;
+                    return;
+                };
+                (out.computed, out.bytes, out.binds) = (1, bytes as i32, binds);
+                return;
+            }
         }
-        if self.prog == Program::Wanted {
-            self.asked = (group, f.fmt);
+        self.fragments(dev, f, w, h, out);
+    }
+
+    /// The chain as the fragment stages' draws: down from `f.src` through every level, then the tent back up,
+    /// adding. Asks for a stage not yet loaded; a stage refused for good resolves the frame without bloom.
+    fn fragments(&mut self, dev: &impl PassDevice, f: &BloomFrame, w: i32, h: i32, out: &mut BloomOut) {
+        let need = u8::from(self.down.is_wanted()) << SLOT_DOWN | u8::from(self.up.is_wanted()) << SLOT_UP;
+        if need != 0 {
             out.status = status::NEED_PROGRAMS;
-            out.need = 1 << SLOT_CHAIN;
+            out.need = need;
             return;
         }
-        let Some(pipe) = self.prog.id() else { return };
-        let mut binds = 0;
-        let Some(bytes) = encoded::record(|e| binds = encode(e, pipe, self.linear, f, &self.levels[..self.n], w, h, group))
-        else {
+        match self.arena.ensure(dev, "vk bloom blocks", f.last_try != 0) {
+            Ok(()) => {}
+            Err(Made::Room) => {
+                out.status = status::NEED_ROOM;
+                return;
+            }
+            Err(Made::Refused) => {
+                self.refused_at = (w, h, f.fmt);
+                global_always("PostChainVk: the bloom's uniform blocks were REFUSED (logged above) -- the frame resolves without bloom");
+                out.status = status::FAILED;
+                return;
+            }
+        }
+        let (Slot::Ready(down), Slot::Ready(up)) = (&mut self.down, &mut self.up) else {
+            // a stage refused for good: said when it was
             out.status = status::FAILED;
             return;
         };
-        (out.computed, out.bytes, out.binds) = (1, bytes as i32, binds);
+        self.arena.begin(f.seq);
+        let (arena, linear, levels, n) = (&mut self.arena, self.linear, &self.levels, self.n);
+        let (da, ua) = (self.down_at, self.up_at);
+        let mut binds = 0;
+        let recorded = encoded::record(|e| {
+            for i in 0..n {
+                let (sw, sh) = if i == 0 { (w, h) } else { (level(w, i as i32 - 1), level(h, i as i32 - 1)) };
+                let Ok(block) = down.fill(e, arena, |b| {
+                    b.f32(da.exposure, f.exposure);
+                    b.i32(da.lod, 0);
+                    b.i32(da.first, i32::from(i == 0));
+                    b.vec2(da.texel, [1.0 / sw as f32, 1.0 / sh as f32]);
+                    b.vec2(da.thresh, f.thresh);
+                }) else {
+                    continue;
+                };
+                let src = if i == 0 { f.src } else { levels[i - 1] };
+                let rect = Rect { x: 0, y: 0, w: level(w, i as i32), h: level(h, i as i32) };
+                binds += draw(dev, e, down, levels[i], f, Blend::None, LoadOp::DontCare, rect, block, src, linear);
+            }
+            for i in (1..n).rev() {
+                let Ok(block) = up.fill(e, arena, |b| {
+                    b.i32(ua.lod, 0);
+                    b.vec2(ua.texel, [1.0 / level(w, i as i32) as f32, 1.0 / level(h, i as i32) as f32]);
+                }) else {
+                    continue;
+                };
+                let rect = Rect { x: 0, y: 0, w: level(w, i as i32 - 1), h: level(h, i as i32 - 1) };
+                binds += draw(dev, e, up, levels[i - 1], f, Blend::Add, LoadOp::Load, rect, block, levels[i], linear);
+            }
+        });
+        let Some(bytes) = recorded else {
+            out.status = status::FAILED;
+            return;
+        };
+        (out.bytes, out.binds) = (bytes as i32, binds);
     }
+}
+
+/// One fragment bloom draw of `p` into level `into`, reading `src`; the sets bound (0 when it sat out, said by
+/// `reflect`).
+#[allow(clippy::too_many_arguments)]
+fn draw(
+    dev: &impl PassDevice,
+    e: &mut Encoder,
+    p: &mut Reflected,
+    into: ImageId,
+    f: &BloomFrame,
+    blend: Blend,
+    load: LoadOp,
+    rect: Rect,
+    block: Option<cx_vk::types::BufferBinding>,
+    src: ImageId,
+    linear: SamplerId,
+) -> i32 {
+    let roles = [(src, linear)];
+    let t = Inputs { roles: &roles, stand_in: f.stand_in, fallback: linear, ..Inputs::default() };
+    p.draw(dev, e, into, f.fmt, blend, load, rect, block, &t).unwrap_or(0)
 }
 
 /// The chain as dispatches: down from `f.src` through every level, then up, adding. Returns the sets bound.

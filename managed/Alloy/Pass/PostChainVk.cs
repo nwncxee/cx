@@ -56,18 +56,11 @@ internal static unsafe partial class PostChainVk
             VkPush.Of("float", "uVibrance", ref p, ref p.Vibrance));
     }
 
-    /// <summary>The bloom stages' loose terms.</summary>
-    private sealed class BloomLocs
-    {
-        public int Lod = -1, Texel = -1, First = -1, Thresh = -1, Exposure = -1;
-    }
-
     /// <summary>Everything on one device, replaced whole when the device is.</summary>
     private sealed class PostVkState
     {
         public VkBackend? Dev;
-        public GuiVkProg? Down, Up, Resolve;
-        public readonly BloomLocs D = new(), U = new();
+        public GuiVkProg? Resolve;
         public readonly ResolveLocs R = new();
         public bool Tried, Failed;
         /// <summary>The levels' format on this device, settled once: both chains write it, and
@@ -80,7 +73,8 @@ internal static unsafe partial class PostChainVk
         public int UboUsed;
         public SamplerId Linear, Nearest, Repeat;
         public bool Said, VizSaid, EngineSaid;
-        /// <summary>Both bloom stages built from the embedded texts: no content override reached either.</summary>
+        /// <summary>Both bloom stages are the embedded texts: no content override reached either, so the chain may run
+        /// as compute. Rust draws them as fragments otherwise.</summary>
         public bool BloomStock;
         /// <summary>The resolve stage built from the embedded texts: no content override reached it.</summary>
         public bool ResolveStock;
@@ -94,8 +88,6 @@ internal static unsafe partial class PostChainVk
     internal static void DropPrograms(VkBackend vk)
     {
         if (_s.Dev != vk) return;
-        _s.Down?.Destroy(vk); _s.Down = null;
-        _s.Up?.Destroy(vk); _s.Up = null;
         _s.Resolve?.Destroy(vk); _s.Resolve = null;
         RustHost.cxrs_alloy_programs_drop(vk.Handle, RustHost.PassBloom);
         _s.Tried = false;
@@ -286,6 +278,9 @@ internal static unsafe partial class PostChainVk
             Compute = compute ? (byte)1 : (byte)0,
             Thresh = new Vector2(Post.Threshold.V, MathF.Max(Post.Knee.V, 1e-4f)),
             Exposure = Post.Exposure.V,
+            Seq = (uint)AlloyRenderer.FrameSeq,
+            StandIn2D = AlloyRenderer.VkStandIn2D.Value,
+            StandIn3D = AlloyRenderer.VkStandIn3D.Value,
         };
         RustAlloyBloomOut o;
         int evictions = 0;
@@ -298,15 +293,17 @@ internal static unsafe partial class PostChainVk
             {
                 case RustHost.PassRecorded:
                     s.Out = o;
-                    if (o.Computed != 0)
+                    if (o.Bytes > 0)
                     {
                         cl.AppendRust(o.Bytes);
                         VkBindTally.Count(VkBindBy.Post, o.Binds);
                     }
-                    else Bloom(cl, s, hdr);
+                    vk.WakeLinkerIfQueued();   // the fragment chain makes its pipelines as it records
                     return LevelImg(s, 0);
                 case RustHost.PassNeedPrograms:
-                    LoadChain(vk, s.BloomFmt, o.Group, log);
+                    if ((o.Need & 1 << RustHost.BloomSlotChain) != 0) LoadChain(vk, s.BloomFmt, o.Group, log);
+                    if ((o.Need & 1 << RustHost.BloomSlotDown) != 0) LoadStage(vk, RustHost.BloomSlotDown, PostChain.ShdBloomDownFs, "bloom downsample", log);
+                    if ((o.Need & 1 << RustHost.BloomSlotUp) != 0) LoadStage(vk, RustHost.BloomSlotUp, PostChain.ShdBloomUpFs, "bloom upsample", log);
                     break;
                 case RustHost.PassNeedRoom:
                     // the levels come to a third of level 0 past it, which is a quarter of the base
@@ -319,33 +316,35 @@ internal static unsafe partial class PostChainVk
         return default;
     }
 
-    /// <summary>The downsample from the scene colour through every level, then the tent upsample back, adding.</summary>
-    private static void Bloom(CommandList cl, PostVkState s, ImageId hdr)
+    /// <summary>Fragment bloom stage &lt;paramref name="fsRef"/&gt; over the full-screen vertex stage, handed to Rust's bloom
+    /// slot &lt;paramref name="slot"/&gt;: the override first, then (logged) the embedded texts when it did not build. Cold:
+    /// once per device and shader reload.</summary>
+    private static void LoadStage(VkBackend vk, byte slot, string fsRef, string label, ExtenderLog log)
     {
-        BloomLocs d = s.D, u = s.U;
-        int levels = s.Out.Levels;
-        for (int i = 0; i < levels; i++)
+        string embVs = ShaderStages.Source(PostChain.ShdPostVs);
+        string embFs = ShaderStages.Source(fsRef);
+        bool stock = ShaderTexts.Pair(PostChain.ShdPostVs, embVs, fsRef, embFs, log, $"PostChainVk {label}", out string vs, out string fs);
+        if (LoadReflected(vk, RustHost.PassBloom, slot, vs, fs, label, stock, log) == 0 || stock) return;
+        log.Always($"PostChainVk: {label}'s override did not build (logged above) -- building the embedded stage");
+        AlloyRenderer.NotePassShaderFallback($"post {label}");
+        LoadReflected(vk, RustHost.PassBloom, slot, embVs, embFs, label, last: true, log);
+    }
+
+    /// &lt;summary&gt;A post program as a Rust pass's reflected slot: its sizing tokens expanded as GL's compile expands them,
+    /// its unbound samplers given units, then &lt;see cref="ReflectedProgram.Load"/&gt;. 0, or the refusal Rust answered (a
+    /// text whose units clash reaches Rust as refused).&lt;/summary&gt;
+    internal static byte LoadReflected(VkBackend vk, byte pass, byte slot, string vs, string fs, string label, bool last,
+                                       ExtenderLog log, VkPushTail pushTail = default)
+    {
+        vs = ShaderResource.Tokens(vs);
+        fs = ShaderResource.Tokens(fs);
+        if (SharedUnit(fs) is { } clash) log.Always($"PostChainVk: post {label} puts {clash} -- BOTH read whichever image binds last");
+        if (StageResources.VkUnits(UnitsFor(fs), fs, -1, -1, StageResources.DrawImgUnits, out string why) is not { } units)
         {
-            int sw = i == 0 ? s.Out.BaseW : LevelW(s, i - 1), sh = i == 0 ? s.Out.BaseH : LevelH(s, i - 1);
-            Open(s.Down!);
-            LooseBlock.Set(d.Exposure, Post.Exposure.V);
-            LooseBlock.Set(d.Lod, 0);
-            LooseBlock.Set(d.First, i == 0 ? 1 : 0);
-            LooseBlock.Set(d.Texel, [1f / sw, 1f / sh]);
-            LooseBlock.Set(d.Thresh, [Post.Threshold.V, MathF.Max(Post.Knee.V, 1e-4f)]);
-            int at = Close(cl, s.Down!);
-            Draw(cl, s.Down!, s.BloomFmt, Blend.None, LevelImg(s, i), LoadOp.DontCare, new Rect(0, 0, LevelW(s, i), LevelH(s, i)),
-                 at, new Inputs(i == 0 ? hdr : LevelImg(s, i - 1)), null);
+            log.Always($"PostChainVk: post {label} -- {why}");
+            return ReflectedProgram.Refuse(vk, pass, slot, $"post {label}", last);
         }
-        for (int i = levels - 1; i > 0; i--)
-        {
-            Open(s.Up!);
-            LooseBlock.Set(u.Lod, 0);
-            LooseBlock.Set(u.Texel, [1f / LevelW(s, i), 1f / LevelH(s, i)]);
-            int at = Close(cl, s.Up!);
-            Draw(cl, s.Up!, s.BloomFmt, Blend.Add, LevelImg(s, i - 1), LoadOp.Load, new Rect(0, 0, LevelW(s, i - 1), LevelH(s, i - 1)),
-                 at, new Inputs(LevelImg(s, i)), null);
-        }
+        return ReflectedProgram.Load(vk, pass, slot, vs, fs, units, $"post {label}", last, log, pushTail);
     }
 
     /// <summary>The defines that hand <c>cx_bloom_cs</c> the tile the dispatch counts groups by and, where the
@@ -670,13 +669,7 @@ internal static unsafe partial class PostChainVk
         if (s.Repeat.IsNull) s.Repeat = vk.CreateSampler(new SamplerDesc(Filter.Linear, Filter.Linear, MipMode.Linear, Wrap.Repeat));
         // the chain carries three never-negative channels and no alpha: the threshold floors it and the tent adds
         if (s.BloomFmt == Format.Unknown) s.BloomFmt = PackedColour.Or16F(vk, BloomUse, "the bloom levels", log, BloomUnneeded);
-        s.Down = Make(vk, PostChain.ShdBloomDownFs, "bloom downsample", out bool downStock, p =>
-        {
-            s.D.Lod = p.Loc("uLod"); s.D.Texel = p.Loc("uTexel"); s.D.First = p.Loc("uFirst");
-            s.D.Thresh = p.Loc("uThresh"); s.D.Exposure = p.Loc("uExposure");
-        }, log);
-        s.Up = Make(vk, PostChain.ShdBloomUpFs, "bloom upsample", out bool upStock, p => { s.U.Lod = p.Loc("uLod"); s.U.Texel = p.Loc("uTexel"); }, log);
-        s.BloomStock = downStock && upStock;
+        s.BloomStock = StockStage(PostChain.ShdBloomDownFs, "bloom downsample", log) && StockStage(PostChain.ShdBloomUpFs, "bloom upsample", log);
         s.Resolve = Make(vk, PostChain.ShdResolveFs, "resolve", out bool resolveStock, p =>
         {
             ResolveLocs r = s.R;
@@ -686,16 +679,20 @@ internal static unsafe partial class PostChainVk
             r.LutPrevScale = p.Loc("uLutPrevScale"); r.LutPrevBias = p.Loc("uLutPrevBias");
         }, log, ResolveTail());
         s.ResolveStock = resolveStock && ShaderResource.Override(PostChain.ShdResolveFs, null) == null;
-        s.Failed = s.Down == null || s.Up == null || s.Resolve == null || s.Ubo.IsNull;
+        s.Failed = s.Resolve == null || s.Ubo.IsNull;
         if (s.Failed)
         {
-            s.Down?.Destroy(vk); s.Down = null;
-            s.Up?.Destroy(vk); s.Up = null;
             s.Resolve?.Destroy(vk); s.Resolve = null;
             log.Always("PostChainVk: a post program or its block was REFUSED (logged above) -- the Vulkan frame cannot reach the screen");
         }
         return !s.Failed;
     }
+
+    /// <summary>No content override reaches post stage <paramref name="fsRef"/> or the full-screen vertex stage, as
+    /// &lt;see cref="Make"/&gt; would read the pair.</summary>
+    private static bool StockStage(string fsRef, string label, ExtenderLog log)
+        => ShaderTexts.Pair(PostChain.ShdPostVs, ShaderStages.Source(PostChain.ShdPostVs), fsRef, ShaderStages.Source(fsRef),
+                            log, $"PostChainVk {label}", out _, out _);
 
     /// <summary>Post stage <paramref name="fsRef"/> over the full-screen vertex stage, as GL compiles the pair;
     /// <paramref name="stock"/> when the embedded texts are built: no override reached either, or one was refused.</summary>
