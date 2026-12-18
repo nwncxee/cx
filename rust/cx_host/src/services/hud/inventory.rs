@@ -1636,6 +1636,45 @@ pub fn send_select_panel(page: i32) {
     }
 }
 
+/// Ensure the server streams backpack `page` for an in-flight trade split (`BulkSellQueue`),
+/// keeping CX Inventory's `Model.Selected` synchronized via `server_panel_seq`.
+pub fn select_bag_page_for_trade(page: i32) {
+    if !(0..BAG_PAGES).contains(&page) {
+        return;
+    }
+    send_select_panel(page);
+    let mut st = state().lock();
+    st.server_panel_page = page;
+    st.server_panel_seq = st.server_panel_seq.wrapping_add(1);
+}
+
+/// Ensure the server streams open container `page` for an in-flight trade split (`BulkSellQueue`).
+pub fn select_container_page_for_trade(page: i32) {
+    let panel = my_panel();
+    if !container_mode(panel) || page < 0 {
+        return;
+    }
+    let p = CPanelInventory::new(panel);
+    let is_item = unsafe { p.container_is_item() } != 0;
+    let pages = loot_pages_of(is_item, p);
+    if pages <= 1 || page >= pages {
+        return;
+    }
+    let cur = unsafe { p.container_grid().page() };
+    if cur == page {
+        return;
+    }
+    let (bounce, forward, steps) = cx_core::services::inventory::loot_step_plan(cur, page, pages);
+    if bounce {
+        loot_step(panel, true);
+        loot_step(panel, false);
+    } else {
+        for _ in 0..steps {
+            loot_step(panel, forward);
+        }
+    }
+}
+
 pub fn send_equip(oid: u32, mask: u32) {
     let msg = msg_ptr();
     if msg != 0

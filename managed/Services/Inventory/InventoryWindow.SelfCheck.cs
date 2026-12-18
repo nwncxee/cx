@@ -555,13 +555,14 @@ internal sealed partial class InventoryWindow
             ClearAll();
             int ln = w.Emit(bu, bo, bgu, bgo, blu, blo, null, latlas, latlas, licons);
             check.Expect(ln == 5 && Array.FindAll(licons[..ln], q => q.Clip == ClipLoot).Length == 2, "the loot's two items draw, clipped to the loot grid");
+            int expectedCountQuads = 2 * (TextStyle.HaloOffsets(TextStyle.HaloOf(2, latlas.LineHeight), stackalloc float[TextStyle.MaxHaloFloats]).Length / 2 + 1);
             InvIcon arrows = Array.Find(licons[..ln], q => q.Oid == 102);
-            check.Expect(Glyphs(bgo, arrows.X + arrows.W * 0.25f, arrows.Y + arrows.H * 0.6f, arrows.X + arrows.W, arrows.Y + arrows.H) == 4,
-                         "a stack of 20 shows its count in the icon's bottom-right corner (two glyphs over their shadow)");
+            check.Expect(Glyphs(bgo, arrows.X + arrows.W * 0.25f, arrows.Y + arrows.H * 0.6f, arrows.X + arrows.W, arrows.Y + arrows.H) == expectedCountQuads,
+                         "a stack of 20 shows its count in the icon's bottom-right corner (two glyphs over their dark halo outline)");
             InvIcon gem = Array.Find(licons[..ln], q => q.Oid == 201), loose = Array.Find(licons[..ln], q => q.Oid == 202);
             check.Expect(Glyphs(blo, gem.X + gem.W / 2f, gem.Y + gem.H / 2f, gem.X + gem.W, gem.Y + gem.H) == 0
-                         && Glyphs(blo, loose.X, loose.Y + loose.H / 2f, loose.X + loose.W, loose.Y + loose.H) == 4,
-                         "in the loot too: a single item shows no count, a stack of 10 does");
+                         && Glyphs(blo, loose.X, loose.Y + loose.H / 2f, loose.X + loose.W, loose.Y + loose.H) == expectedCountQuads,
+                         "in the loot too: a single item shows no count, a stack of 10 shows its outlined count");
             int lootVerts = blo.VertexCount;
             l.Unsee(2);
             ClearAll();
@@ -719,6 +720,58 @@ internal sealed partial class InventoryWindow
                 w.StoreOpen = savedStoreOpen;
                 w.StoreTipOf = savedStoreTip;
             }
+
+            // Stack counts always render with a crisp dark halo outline (both backpack and equipped ammo) even when
+            // the window's general text outline is off, and restore batch.Outline afterward.
+            {
+                var digitAtlas = new GlyphAtlas { LineHeight = 14f, Ascent = 11f };
+                var dg = new Glyph { W = 6, H = 10, U1 = 1f, V1 = 1f, Advance = 7f };
+                for (int d = '0'; d <= '9'; d++) digitAtlas.Store(d, dg);
+                int arrowsSlot = Array.FindIndex(InventoryModel.Slots, sl => sl.Id == "arrows");
+                InvItem savedArrows = m.Equipped[arrowsSlot];
+                m.Equipped[arrowsSlot] = new InvItem { Oid = 301, W = 1, H = 1, Stackable = true, Stack = 20 };
+                try
+                {
+                    under.Clear(); over.Clear(); gu.Clear(); go.Clear(); lu.Clear(); lo.Clear();
+                    go.Outline = 0f; over.Outline = 0f;
+                    w.Emit(under, over, gu, go, lu, lo, null, digitAtlas, digitAtlas, icons);
+                    // 2 digits ("20") with halo >= 2px emits 16 halo quads + 1 body quad = 17 * 6 = 102 verts per digit = 204 verts
+                    check.Expect(go.VertexCount >= 200 && go.Outline == 0f,
+                        $"backpack stack count emits dark halo outline and restores batch.Outline (verts={go.VertexCount}, outline={go.Outline})");
+                    check.Expect(over.VertexCount >= 200 && over.Outline == 0f,
+                        $"equipped stack count emits dark halo outline and restores batch.Outline (verts={over.VertexCount}, outline={over.Outline})");
+                }
+                finally { m.Equipped[arrowsSlot] = savedArrows; }
+            }
+
+            // First-click Drop Gold regression: clicking inside Inventory (which has RaiseOnPress = true) opens the
+            // gold prompt on UiLayer.Popup so UiHost.BringToFront(inv) on return cannot bury the prompt behind inv.
+            UiHost.Alone(() =>
+            {
+                Window invW = InventoryService.NewWindow(w);
+                Window goldW = InventoryService.NewGoldWindow();
+                bool goldOpen = false;
+                invW.HitTestOverride = (px, py) => px >= 0 && px < 400 && py >= 0 && py < 450;
+                goldW.HitTestOverride = (px, py) => goldOpen && px >= 50 && px < 350 && py >= 100 && py < 350;
+                invW.OnMouseButton = (down, _, _, _) =>
+                {
+                    if (!down) return false;
+                    goldOpen = true;
+                    goldW.SuppressChords = true;
+                    UiHost.BringToFront(goldW);
+                    return true;
+                };
+                var order = new System.Text.StringBuilder();
+                invW.DrawContent = () => order.Append('i');
+                goldW.DrawContent = () => { if (goldOpen) order.Append('g'); };
+
+                // Single click on inv opens gold; ButtonOffer raises invW right after invW.OnMouseButton returns.
+                UiHost.DispatchMouseButton(true, 1, 350, 420);
+                UiHost.DispatchMouseButton(false, 1, 350, 420);
+                UiHost.DrawFrame();
+                check.Expect(goldOpen && order.ToString() == "ig" && UiHost.HitTest(200, 200) == goldW,
+                    $"first click on Drop Gold opens prompt above inventory immediately (draw={order}, hit={UiHost.HitTest(200, 200) == goldW})");
+            });
 
             w.Hide();
             check.Expect(w.Emit(under, over, gu, go, lu, lo, null, atlas, atlas, icons) == 0 && !w.Contains(w.X + 1f, w.Y + 1f), "a hidden window emits nothing and hits nothing");

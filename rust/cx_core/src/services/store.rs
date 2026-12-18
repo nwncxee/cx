@@ -143,11 +143,13 @@ pub const MSG_MAJOR_CCMESSAGE: u8 = 0x12;
 pub const MSG_CC_FEEDBACK: u8 = 0x0b;
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
 pub const MSG_BYTE_STREAM_START: usize = 7;
-/// `CNWMessage::WriteType` tag written by `CreateWriteMessage`'s initial `WriteBYTE(0, 3, 1)` when
-/// `CAppManager::m_bMultiplayerEnabled == 0` (single-player).
+/// `CNWMessage::WriteType` tags written when `CAppManager::m_bMultiplayerEnabled == 0` (single-player):
+/// `CreateWriteMessage` calls `WriteBYTE(0, 3, 1)` which emits `MSG_TYPE_BYTE` (`3`) followed by
+/// `WriteBits(0, 3)` emitting `MSG_TYPE_BITS` (`1`); then `WriteWORD` emits `MSG_TYPE_WORD` (`5`).
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const MSG_TYPE_BITS: u8 = 1;
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
 pub const MSG_TYPE_BYTE: u8 = 3;
-/// `CNWMessage::WriteType` tag written before `WriteWORD` when `m_bMultiplayerEnabled == 0`.
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
 pub const MSG_TYPE_WORD: u8 = 5;
 
@@ -846,10 +848,10 @@ pub fn buy_total_cost(qty: i32, unit_price: u32) -> u64 {
 /// - `Store / Close` (`0x07, 0x06`) -> `INBOUND_STORE_CLOSE`
 /// - `CCMessage / Feedback` (`0x12, 0x0b`): reads the 16-bit feedback ID at the start of the
 ///   byte stream across both wire encodings verified in `CNWMessage::CreateWriteMessage` /
-///   `WriteType`:
-///   - Single-player (`m_bMultiplayerEnabled == 0`): `CreateWriteMessage` writes `MSG_TYPE_BYTE`
-///     (`3`) at `[7]` and `WriteWORD` writes `MSG_TYPE_WORD` (`5`) at `[8]`, placing the u16 ID
-///     at `[9..11]` (`end >= 11`).
+///   `WriteBYTE` / `WriteBits` / `WriteType` / `WriteWORD`:
+///   - Single-player (`m_bMultiplayerEnabled == 0`): `CreateWriteMessage` emits `MSG_TYPE_BYTE`
+///     (`3`) at `[7]` and `MSG_TYPE_BITS` (`1`) at `[8]` (from `WriteBYTE(0, 3, 1)` -> `WriteBits`),
+///     then `WriteWORD` emits `MSG_TYPE_WORD` (`5`) at `[9]`, placing the u16 ID at `[10..12]` (`end >= 12`).
 ///   - Multiplayer (`m_bMultiplayerEnabled != 0`): untagged u16 ID directly at `[7..9]` (`end >= 9`).
 #[inline]
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(res =>
@@ -889,19 +891,14 @@ pub fn classify_inbound_store_packet(bytes: &[u8]) -> (u8, u16) {
         if end < MSG_BYTE_STREAM_START + 2 || end > bytes.len() {
             return (INBOUND_STORE_NONE, 0);
         }
-        let id = if end >= MSG_BYTE_STREAM_START + 4
-            && bytes.len() >= MSG_BYTE_STREAM_START + 4
+        let id = if end >= MSG_BYTE_STREAM_START + 5
+            && bytes.len() >= MSG_BYTE_STREAM_START + 5
             && bytes[MSG_BYTE_STREAM_START] == MSG_TYPE_BYTE
-            && bytes[MSG_BYTE_STREAM_START + 1] == MSG_TYPE_WORD
+            && bytes[MSG_BYTE_STREAM_START + 1] == MSG_TYPE_BITS
+            && bytes[MSG_BYTE_STREAM_START + 2] == MSG_TYPE_WORD
         {
-            (bytes[MSG_BYTE_STREAM_START + 2] as u16)
-                | ((bytes[MSG_BYTE_STREAM_START + 3] as u16) << 8)
-        } else if end == MSG_BYTE_STREAM_START + 3
-            && bytes.len() >= MSG_BYTE_STREAM_START + 3
-            && bytes[MSG_BYTE_STREAM_START] == MSG_TYPE_WORD
-        {
-            (bytes[MSG_BYTE_STREAM_START + 1] as u16)
-                | ((bytes[MSG_BYTE_STREAM_START + 2] as u16) << 8)
+            (bytes[MSG_BYTE_STREAM_START + 3] as u16)
+                | ((bytes[MSG_BYTE_STREAM_START + 4] as u16) << 8)
         } else {
             (bytes[MSG_BYTE_STREAM_START] as u16)
                 | ((bytes[MSG_BYTE_STREAM_START + 1] as u16) << 8)
@@ -1561,27 +1558,34 @@ mod tests {
             classify_inbound_store_packet(&[b'P', 0x12, 0x0b, 9, 0, 0, 0, 0x67, 0x00, 0x60]),
             (INBOUND_STORE_TX_OK, FEEDBACK_TX_SUCCEEDED)
         );
-        // Single-player (type-tagged: MSG_TYPE_BYTE=3 from CreateWriteMessage + MSG_TYPE_WORD=5 + u16)
+        // Single-player (type-tagged: MSG_TYPE_BYTE=3 + MSG_TYPE_BITS=1 from CreateWriteMessage, then MSG_TYPE_WORD=5 + u16)
         assert_eq!(
-            classify_inbound_store_packet(&[b'P', 0x12, 0x0b, 11, 0, 0, 0, 3, 5, 0x67, 0x00, 0x60]),
+            classify_inbound_store_packet(&[b'P', 0x12, 0x0b, 12, 0, 0, 0, 3, 1, 5, 0x67, 0x00, 0x60]),
+            (INBOUND_STORE_TX_OK, FEEDBACK_TX_SUCCEEDED)
+        );
+        // Single-player with trailing OBJECTID payload (end = 17)
+        assert_eq!(
+            classify_inbound_store_packet(&[
+                b'P', 0x12, 0x0b, 17, 0, 0, 0, 3, 1, 5, 0x67, 0x00, 16, 0x01, 0x00, 0x00, 0x00, 0x60
+            ]),
             (INBOUND_STORE_TX_OK, FEEDBACK_TX_SUCCEEDED)
         );
         // Single-player failure feedback 0xf9 (merchant not enough gold)
         assert_eq!(
-            classify_inbound_store_packet(&[b'P', 0x12, 0x0b, 11, 0, 0, 0, 3, 5, 0xf9, 0x00, 0x60]),
+            classify_inbound_store_packet(&[b'P', 0x12, 0x0b, 12, 0, 0, 0, 3, 1, 5, 0xf9, 0x00, 0x60]),
             (INBOUND_STORE_TX_FAIL, FEEDBACK_MERCHANT_NOT_ENOUGH_GOLD)
         );
-        // Legacy single-tag fallback (tag 5 + u16)
+        // Single-player unrelated feedback 0x95 (lost gold)
         assert_eq!(
-            classify_inbound_store_packet(&[b'P', 0x12, 0x0b, 10, 0, 0, 0, 5, 0x67, 0x00]),
-            (INBOUND_STORE_TX_OK, FEEDBACK_TX_SUCCEEDED)
+            classify_inbound_store_packet(&[b'P', 0x12, 0x0b, 12, 0, 0, 0, 3, 1, 5, 0x95, 0x00, 0x60]),
+            (INBOUND_STORE_NONE, 0)
         );
-        // Failure feedback 0x66 (not enough gold)
+        // Failure feedback 0x66 (not enough gold) in multiplayer
         assert_eq!(
             classify_inbound_store_packet(&[b'P', 0x12, 0x0b, 9, 0, 0, 0, 0x66, 0x00]),
             (INBOUND_STORE_TX_FAIL, FEEDBACK_NOT_ENOUGH_GOLD)
         );
-        // Unrelated feedback 0x95 (lost gold)
+        // Unrelated feedback 0x95 (lost gold) in multiplayer
         assert_eq!(
             classify_inbound_store_packet(&[b'P', 0x12, 0x0b, 13, 0, 0, 0, 0x95, 0x00, 10, 0, 0, 0]),
             (INBOUND_STORE_NONE, 0)

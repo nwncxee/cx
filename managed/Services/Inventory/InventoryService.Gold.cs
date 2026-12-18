@@ -7,14 +7,16 @@ using CX.Ui;
 namespace CX.Services.Inventory;
 
 /// <summary>
-/// The gold button and the world drops. The button opens the CX <see cref="GoldPrompt"/>; its Drop puts the amount "on
-/// the cursor" (the stock <c>CGuiPlayerGoldSource</c> drag, drawn with the same <c>ir_buy</c> icon) and the next left
-/// click in the world sends it where it lands, by the stock drop's rules (<see cref="InventoryNative.GoldTarget"/>).
-/// Items dragged out land the same way; both run the <c>inventory.gold</c> / <c>.drop</c> / <c>.barter</c> / <c>.use</c> routes.
+/// The gold button and the world drops. The button opens the shared <see cref="QuantityPrompt"/> in Gold mode; its
+/// Drop puts the amount "on the cursor" (the stock <c>CGuiPlayerGoldSource</c> drag, drawn with the same <c>ir_buy</c>
+/// icon) and the next left click in the world sends it where it lands, by the stock drop's rules
+/// (<see cref="InventoryNative.GoldTarget"/>). Items dragged out land the same way; both run the
+/// <c>inventory.gold</c> / <c>.drop</c> / <c>.barter</c> / <c>.use</c> routes.
 /// </summary>
 public sealed unsafe partial class InventoryService
 {
-    private static readonly GoldPrompt _gold = new();
+    private static readonly QuantityPrompt _gold = new();
+    private static readonly QuantityPrompt.FacePair _goldFaces = new("inventory.gold");
     private static Window? _goldWin;
     private static VertexBatch? _goldBatch;
     /// <summary>Gold on the cursor, 0 when none.</summary>
@@ -23,23 +25,30 @@ public sealed unsafe partial class InventoryService
 
     private static void InitGold()
     {
-        _gold.Confirm = n => { _carry = n; _carryText = n.ToString("N0", CultureInfo.CurrentCulture) + " gp"; SyncGoldModal(); };
+        _gold.ConfirmGold = n => { _carry = n; _carryText = n.ToString("N0", CultureInfo.CurrentCulture) + " gp"; SyncGoldModal(); };
         _goldWin = NewGoldWindow();
+        _gold.AttachWindow(_goldWin);
+        if (InventoryKnobs.Enabled.V)
+            _goldFaces.DeferInitial(InventoryKnobs.Text.Typeface.V);
     }
 
-    /// <summary>The framework Window the gold prompt draws in, made after the inventory's so it paints over it.</summary>
+    /// <summary>The framework Window the gold prompt draws in, on <see cref="UiLayer.Popup"/> so opening it from a
+    /// click inside the inventory window (whose <see cref="Window.RaiseOnPress"/> bumps its own Z on press) never
+    /// buries the modal dialog behind the inventory or behind NUI.</summary>
     internal static Window NewGoldWindow() => new(0, 0, 0, 0)
     {
+        Layer = UiLayer.Popup,
         Focusable = false,
         CapturesPointer = true,
         RaiseOnPress = true,
-        RaiseAboveNui = static () => InventoryKnobs.AboveNui.V,
+        DropUnderGui = Native.ModalPanelUp,
         DrawContent = DrawGold,
         OnMouseButton = GoldMouseButton,
-        OnMouseMotion = (x, y) => _gold.Open ? _gold.MouseMove(x, y) : false,
-        OnMouseWheel = dy => _gold.Open && _gold.MouseWheel(dy),
+        OnMouseMotion = (x, y) => _gold.Open && _gold.MouseMove(x, y),
+        OnMouseWheel = dy => _gold.Open && _gold.MouseWheel(dy, InventoryNative.Mods()),
         OnKey = GoldKey,
-        HitTestOverride = (px, py) => _gold.Contains(px, py),
+        OnEscape = GoldEscape,
+        HitTestOverride = (px, py) => _gold.Contains(px, py) && !Native.ModalPanelUp(),
         EscArea = () => _gold.Open ? (_gold.X, _gold.Y, _gold.W, _gold.H) : null,
         OnFocusLost = static () => _gold.CancelGestures(),
     };
@@ -53,14 +62,15 @@ public sealed unsafe partial class InventoryService
 
     private static void EndCarry() { _carry = 0; SyncGoldModal(); }
 
-    /// <summary>The gold button: refused by the policy route, or an empty purse; else the prompt, centred on the window.</summary>
+    /// <summary>The gold button: refused by the policy route, or an empty purse; else the shared quantity prompt in Gold
+    /// mode, centred on the inventory window.</summary>
     private static void OpenGold()
     {
         if (ServerPolicy.Route("inventory.gold") == PolicyRoute.Deny) { InventoryNative.Feedback("The server does not allow that here."); return; }
         int purse = InventoryNative.Gold();
         if (purse <= 0) { InventoryNative.Feedback("You have no gold to drop."); return; }
         EndCarry();
-        _gold.Show(purse, _inv.S, _inv.X + _inv.W / 2f, _inv.Y + _inv.H / 2f, TextRig.ViewportW, TextRig.ViewportH);
+        _gold.ShowGold(purse, Metrics.Scale, _inv.X + _inv.W * 0.5f, _inv.Y + _inv.H * 0.5f, TextRig.ViewportW, TextRig.ViewportH);
         if (_goldWin != null) UiHost.BringToFront(_goldWin);
         SyncGoldModal();
     }
@@ -80,6 +90,13 @@ public sealed unsafe partial class InventoryService
     {
         if (_gold.Open) { _gold.Key(key, mods); SyncGoldModal(); return true; }
         if (_carry > 0 && key == 0x1B) { EndCarry(); return true; }   // not-an-offset: SDLK_ESCAPE
+        return false;
+    }
+
+    private static bool GoldEscape()
+    {
+        if (_gold.Open) { _gold.Hide(); SyncGoldModal(); return true; }
+        if (_carry > 0) { EndCarry(); return true; }
         return false;
     }
 
@@ -164,22 +181,31 @@ public sealed unsafe partial class InventoryService
     {
         if (!_gold.Open && _carry <= 0) return;
         if (!GameGate.InGame) { _gold.Hide(); EndCarry(); return; }
-        if (_gold.Open) _gold.SetMax(InventoryNative.Gold());
-        if (!Faces()) return;
-        _goldBatch ??= new VertexBatch(_text!.SolidU, _text.SolidV);
-        _goldBatch.Reset(_text!.SolidU, _text.SolidV);
-        _goldBatch.Outline = Halo;
+        if (_gold.Open)
+        {
+            _gold.SetGoldMax(InventoryNative.Gold());
+            _gold.SyncScale(Metrics.Scale, TextRig.ViewportW, TextRig.ViewportH);
+        }
+        if (!_goldFaces.Ensure(InventoryKnobs.Text.Typeface.V)) return;
+        GlyphAtlas text = _goldFaces.Text!, small = _goldFaces.Small!;
+        _goldBatch ??= new VertexBatch(text.SolidU, text.SolidV);
+        _goldBatch.Reset(text.SolidU, text.SolidV);
+        _goldBatch.Outline = TextStyle.HaloOf(InventoryKnobs.Text.Outline.V, _goldFaces.TextPx);
         Skin? skin = _skin.Begin(_log, "");
-        _gold.Emit(_goldBatch, skin, _text, _small!);
+        float iconX = 0f, iconY = 0f, iconSize = 0f;
+        if (_gold.Open)
+            _gold.Emit(_goldBatch, skin, text, small, out iconX, out iconY, out iconSize, InventoryKnobs.Opacity.V);
         if (_carry > 0 && EngineFn.SdlGetMouseState != null)
         {
             int mx = 0, my = 0;
             EngineFn.SdlGetMouseState(&mx, &my);
             float s = _inv.S, size = 32f * s, ix = mx + 10f * s, iy = my + 10f * s;
             if (skin != null) skin.Draw(InventoryWindow.KGoldCursor, ix, iy, ix + size, iy + size);
-            UiText.Draw(_goldBatch, _small!, _carryText, ix + size + 4f * s, iy + size - _small!.LineHeight + _small.Ascent, PanelChrome.Warn, float.MaxValue);
+            UiText.Draw(_goldBatch, small, _carryText, ix + size + 4f * s, iy + size - small.LineHeight + small.Ascent, PanelChrome.Warn, float.MaxValue);
         }
         skin?.Flush();
         TextRig.DrawBatch(_goldBatch.AsSpan(), _goldBatch.VertexCount);
+        if (_gold.Open && iconSize > 0f)
+            TextRig.DrawIcon("ir_buy", iconX, iconY, iconSize, iconSize, 1f);
     }
 }

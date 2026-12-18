@@ -5,10 +5,11 @@
 //! Buy/Sell radial callback identification, and the paced multi-buy queue driven by inbound
 //! `CCMessage / Feedback` (`0x67`) and `Store / ConfirmTransaction` (`0x07 / 0x03`).
 
+use alloc::format;
 use core::ffi::c_void;
 use core::sync::atomic::{AtomicPtr, Ordering};
 
-use cx_core::services::inventory::{EQUIPPED_ITEMS_COUNT, INVALID_OID, TYPE_ITEM};
+use cx_core::services::inventory::{BAG_PAGES, BAG_ROWS, EQUIPPED_ITEMS_COUNT, INVALID_OID, LOOT_ROWS, TYPE_ITEM};
 use cx_core::services::store::{
     BulkSellQueue, FAST_BUY_OFF, MultiBuyQueue, QUEUE_STATE_IDLE, QUEUE_STEP_SEND,
     QUICK_SELL_SHIFT_RIGHT, RADIAL_FLAG_EQUIPPED, RADIAL_FLAG_POSSESSED, RADIAL_FLAG_QUICKBAR,
@@ -514,12 +515,31 @@ fn send_sell_now(oid: u32) -> bool {
 }
 
 #[inline]
+fn ensure_item_page_streamed(oid: u32) {
+    let it = item_ptr(oid);
+    if it == 0 {
+        return;
+    }
+    let item = CNWCItem::new(it);
+    let in_container = unsafe { item.in_container() } != 0;
+    let ry = unsafe { item.repo_y() } as i32;
+    if in_container {
+        let page = ry / LOOT_ROWS;
+        crate::services::hud::inventory::select_container_page_for_trade(page);
+    } else if unsafe { item.possessor() } == player_id() {
+        let page = (ry / BAG_ROWS).clamp(0, BAG_PAGES - 1);
+        crate::services::hud::inventory::select_bag_page_for_trade(page);
+    }
+}
+
+#[inline]
 fn send_split_now(oid: u32, split_off: i32) -> bool {
     let msg = msg_ptr();
     if msg == 0 || split_off <= 0 {
         return false;
     }
     if let Some(f) = fns::send_input_split_item() {
+        ensure_item_page_streamed(oid);
         unsafe { f(msg, oid, split_off) };
         true
     } else {
@@ -821,6 +841,11 @@ pub fn tick_multi_buy(now_ms: i64) -> MultiBuyStatus {
         )
     };
 
+    if act == cx_core::services::store::QUEUE_STEP_STOPPED {
+        crate::runtime::log::global_info(&format!(
+            "[store] multi-buy stopped oid=0x{oid:x} bought={bought}/{total} reason={stop_reason} fb=0x{fail_feedback:x} in_store={in_store} ghost={ghost}"
+        ));
+    }
     if act == QUEUE_STEP_SEND {
         if !send_buy_now(oid, target_owner) {
             state().lock().queue.cancel();
@@ -887,6 +912,9 @@ pub fn tick_bulk_sell(now_ms: i64) -> BulkSellStatus {
     };
 
     if act == SELL_STEP_SEND_SPLIT {
+        crate::runtime::log::global_info(&format!(
+            "[store] bulk-sell split oid=0x{oid:x} stack={stack} orig={orig_stack} sell={sell_qty} split_off={split_off}"
+        ));
         if !send_split_now(oid, split_off) {
             state().lock().sell_queue.cancel();
             return BulkSellStatus {
@@ -902,6 +930,9 @@ pub fn tick_bulk_sell(now_ms: i64) -> BulkSellStatus {
             };
         }
     } else if act == SELL_STEP_SEND_SELL {
+        crate::runtime::log::global_info(&format!(
+            "[store] bulk-sell request oid=0x{oid:x} stack={stack} sell={sell_qty}"
+        ));
         if !send_sell_now(oid) {
             state().lock().sell_queue.cancel();
             return BulkSellStatus {
@@ -916,6 +947,10 @@ pub fn tick_bulk_sell(now_ms: i64) -> BulkSellStatus {
                 orig_stack,
             };
         }
+    } else if act == SELL_STEP_STOPPED {
+        crate::runtime::log::global_info(&format!(
+            "[store] bulk-sell stopped oid=0x{oid:x} stack={stack} orig={orig_stack} sell={sell_qty} reason={stop_reason} fb=0x{fail_feedback:x} present={present} ghost={ghost}"
+        ));
     }
 
     BulkSellStatus {
@@ -1148,13 +1183,13 @@ mod tests {
 
     #[test]
     fn inbound_observation_drives_buy_and_sell_queues() {
-        // Test single-player type-tagged feedback (3, 5, 0x67, 0x00) on MultiBuyQueue
+        // Test single-player type-tagged feedback (3, 1, 5, 0x67, 0x00) on MultiBuyQueue
         {
             let mut s = state().lock();
             assert!(s.queue.start(0x1111, INVALID_OID, 2));
             s.queue.waiting_confirm = 1;
         }
-        observe_inbound_packet(&[b'P', 0x12, 0x0b, 11, 0, 0, 0, 3, 5, 0x67, 0x00, 0x60]);
+        observe_inbound_packet(&[b'P', 0x12, 0x0b, 12, 0, 0, 0, 3, 1, 5, 0x67, 0x00, 0x60]);
         observe_inbound_packet(&[b'P', 0x07, 0x03, 15, 0, 0, 0]);
 
         let prog = multi_buy_progress();
@@ -1170,7 +1205,7 @@ mod tests {
             assert!(s.sell_queue.start(0x2222, 10, 10));
             s.sell_queue.waiting_confirm = 1;
         }
-        observe_inbound_packet(&[b'P', 0x12, 0x0b, 11, 0, 0, 0, 3, 5, 0x67, 0x00, 0x60]);
+        observe_inbound_packet(&[b'P', 0x12, 0x0b, 12, 0, 0, 0, 3, 1, 5, 0x67, 0x00, 0x60]);
         observe_inbound_packet(&[b'P', 0x07, 0x03, 15, 0, 0, 0]);
         let sprog = bulk_sell_progress();
         assert_eq!(sprog.active, 1);

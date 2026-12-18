@@ -3,7 +3,6 @@ using System.Globalization;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Text;
-using System.Threading;
 using CX.Engine;
 using CX.Framework;
 using CX.Services.Inventory;
@@ -15,27 +14,22 @@ using static CX.Ui.PanelChrome;
 namespace CX.Services.Store;
 
 /// <summary>
-/// Fast-trade service: wires <see cref="StoreKnobs"/>, Rust's store/inventory hooks, the <see cref="BuyPrompt"/>
-/// quantity picker (for both buying stackable items and selling stacks), the non-blocking progress pill,
-/// and live sell-price tooltips for CX Inventory.
+/// Fast-trade service: wires <see cref="StoreKnobs"/>, Rust's store/inventory hooks, the shared
+/// <see cref="QuantityPrompt"/> picker (for both buying stackable items and selling stacks), the non-blocking
+/// progress pill, and live sell-price tooltips for CX Inventory.
 /// </summary>
 public sealed unsafe class StoreService : IExtenderService
 {
     private const uint KeyEscape = 0x1B;   // not-an-offset: SDLK_ESCAPE
-    private const float TextPx = 18f, SmallPx = 15f;
-    private const string FaceOwner = "store";
 
     private sealed class RuntimeState
     {
         public ExtenderLog? Log;
         public Window? Win;
-        public readonly BuyPrompt Prompt = new();
+        public readonly QuantityPrompt Prompt = new();
+        public readonly QuantityPrompt.FacePair Faces = new("store");
         public readonly ThemedSkin Skin = new();
         public VertexBatch? Batch;
-        public GlyphAtlas? Text, Small;
-        public float TextPx, SmallPx;
-        public string Typeface = FontRegistry.DefaultName;
-        public int AtlasEpoch = -1;
         public string BatchItemName = "Item";
         public string ProgressText = "";
         public int ProgressDone = -1, ProgressTotal = -1;
@@ -54,7 +48,6 @@ public sealed unsafe class StoreService : IExtenderService
 
         SelfCheckGuard.Run("StoreService", log, () =>
         {
-            BuyPrompt.SelfCheck(log);
             SelfCheck(log);
         });
 
@@ -72,15 +65,8 @@ public sealed unsafe class StoreService : IExtenderService
         }
 
         RadialIcons.Init(log);
-        {
-            float s = MathF.Max(0.5f, Metrics.Scale);
-            string face = InventoryKnobs.Text.Typeface.V;
-            float tp = FacePx(TextPx, s), sp = FacePx(SmallPx, s);
-            TextRig.DeferFace(face, tp, FaceOwner);
-            TextRig.DeferFace(face, sp, FaceOwner);
-            S.TextPx = tp; S.SmallPx = sp; S.Typeface = face;
-        }
-        S.Prompt.Confirm = StartMultiBuy;
+        S.Faces.DeferInitial(InventoryKnobs.Text.Typeface.V);
+        S.Prompt.ConfirmBuy = StartMultiBuy;
         S.Prompt.ConfirmSell = StartBulkSell;
         S.Win = new Window(0, 0, 0, 0)
         {
@@ -94,10 +80,12 @@ public sealed unsafe class StoreService : IExtenderService
             OnMouseMotion = (x, y) => S.Prompt.Open && S.Prompt.MouseMove(x, y),
             OnMouseWheel = dy => S.Prompt.Open && S.Prompt.MouseWheel(dy, InventoryNative.Mods()),
             OnKey = OnKey,
+            OnEscape = OnEscape,
             HitTestOverride = (px, py) => S.Prompt.Contains(px, py) && !Native.ModalPanelUp(),
             EscArea = () => S.Prompt.Open ? (S.Prompt.X, S.Prompt.Y, S.Prompt.W, S.Prompt.H) : null,
             OnFocusLost = static () => S.Prompt.CancelGestures(),
         };
+        S.Prompt.AttachWindow(S.Win);
         FrameRegistry.Global.Register(FramePhase.Start, 52, Tick, "Store.tick", log);
         log.Info($"StoreService: armed hooks=0x{wired:x} (store.enabled={(StoreKnobs.Enabled.V ? "on" : "off")}, " +
                  $"fastbuy={StoreKnobs.FastBuy.V}, quicksell={StoreKnobs.QuickSell.V}, multisell={(StoreKnobs.MultiSell.V ? "on" : "off")})");
@@ -292,7 +280,7 @@ public sealed unsafe class StoreService : IExtenderService
                 S.Prompt.Hide();
                 SyncModal();
             }
-            else if (S.Prompt.Mode == TradePromptMode.Buy)
+            else if (S.Prompt.Mode == QuantityPromptMode.Buy)
             {
                 if (RustHost.StoreBuyQuote(S.Prompt.Oid, out RustStoreBuyQuote q))
                     S.Prompt.RefreshBuy(in q);
@@ -348,6 +336,29 @@ public sealed unsafe class StoreService : IExtenderService
         return r;
     }
 
+    private static bool OnEscape()
+    {
+        if (S.Prompt.Open)
+        {
+            S.Prompt.Hide();
+            SyncModal();
+            return true;
+        }
+        RustStoreMultiBuyStatus prog = RustHost.StoreMultiBuyProgress();
+        if (prog.Active != 0 && RustHost.StoreCancelMultiBuy())
+        {
+            Notice.Show(S.Log, $"Cancelled buying {S.BatchItemName} ({prog.Bought}/{prog.Total} bought).");
+            return true;
+        }
+        RustStoreBulkSellStatus sprog = RustHost.StoreBulkSellProgress();
+        if (sprog.Active != 0 && RustHost.StoreCancelBulkSell())
+        {
+            Notice.Show(S.Log, $"Cancelled selling {sprog.SellQty}x {S.BatchItemName}.");
+            return true;
+        }
+        return false;
+    }
+
     private static bool OnKey(uint key, int mods)
     {
         if (S.Prompt.Open)
@@ -356,22 +367,7 @@ public sealed unsafe class StoreService : IExtenderService
             SyncModal();
             return true;
         }
-        if (key == KeyEscape)
-        {
-            RustStoreMultiBuyStatus prog = RustHost.StoreMultiBuyProgress();
-            if (prog.Active != 0 && RustHost.StoreCancelMultiBuy())
-            {
-                Notice.Show(S.Log, $"Cancelled buying {S.BatchItemName} ({prog.Bought}/{prog.Total} bought).");
-                return true;
-            }
-            RustStoreBulkSellStatus sprog = RustHost.StoreBulkSellProgress();
-            if (sprog.Active != 0 && RustHost.StoreCancelBulkSell())
-            {
-                Notice.Show(S.Log, $"Cancelled selling {sprog.SellQty}x {S.BatchItemName}.");
-                return true;
-            }
-        }
-        return false;
+        return key == KeyEscape && OnEscape();
     }
 
     // ---- tooltip helper for CX Inventory ----
@@ -411,52 +407,25 @@ public sealed unsafe class StoreService : IExtenderService
 
     // ---- draw ----
 
-    private static float FacePx(float designPx, float scale)
-        => MathF.Round(Math.Clamp(designPx * scale, TextRig.MinFontPx, TextRig.AtlasMaxPx));
-
-    private static bool EnsureFaces()
-    {
-        float s = MathF.Max(0.5f, Metrics.Scale);
-        float tp = FacePx(TextPx, s), sp = FacePx(SmallPx, s);
-        string face = InventoryKnobs.Text.Typeface.V;
-        if (tp != S.TextPx || sp != S.SmallPx || face != S.Typeface)
-        {
-            string oldFace = S.Typeface;
-            float oldTp = S.TextPx, oldSp = S.SmallPx;
-            S.TextPx = tp; S.SmallPx = sp; S.Typeface = face;
-            S.AtlasEpoch = -1;
-            if (oldTp > 0f && (oldFace != face || (oldTp != tp && oldTp != sp))) TextRig.ReleaseFace(oldFace, oldTp, FaceOwner);
-            if (oldSp > 0f && oldSp != oldTp && (oldFace != face || (oldSp != tp && oldSp != sp))) TextRig.ReleaseFace(oldFace, oldSp, FaceOwner);
-            ThreadPool.QueueUserWorkItem(static a => TextRig.Faces(a.Face, a.Tp, a.Sp, FaceOwner), (Face: face, Tp: tp, Sp: sp), preferLocal: false);
-        }
-        if (S.Text == null || S.Small == null || S.AtlasEpoch != TextRig.AtlasEpoch)
-        {
-            S.AtlasEpoch = TextRig.AtlasEpoch;
-            S.Text = TextRig.BakedFace(face, tp) ?? TextRig.Atlas;
-            S.Small = TextRig.BakedFace(face, sp) ?? S.Text;
-        }
-        return S.Text != null && S.Small != null;
-    }
-
     private static void Draw()
     {
         if (!GameGate.InGame) return;
         RustStoreMultiBuyStatus prog = RustHost.StoreMultiBuyProgress();
         RustStoreBulkSellStatus sprog = RustHost.StoreBulkSellProgress();
         if (!S.Prompt.Open && prog.Active == 0 && sprog.Active == 0) return;
-        if (!EnsureFaces()) return;
+        if (!S.Faces.Ensure(InventoryKnobs.Text.Typeface.V)) return;
 
-        GlyphAtlas text = S.Text!, small = S.Small!;
+        GlyphAtlas text = S.Faces.Text!, small = S.Faces.Small!;
         S.Batch ??= new VertexBatch(text.SolidU, text.SolidV);
         S.Batch.Reset(text.SolidU, text.SolidV);
-        S.Batch.Outline = TextStyle.HaloOf(InventoryKnobs.Text.Outline.V, S.TextPx);
+        S.Batch.Outline = TextStyle.HaloOf(InventoryKnobs.Text.Outline.V, S.Faces.TextPx);
 
         Skin? skin = S.Skin.Begin(S.Log, "");
         float iconX = 0f, iconY = 0f, iconSize = 0f;
         if (S.Prompt.Open)
         {
             S.Prompt.SyncScale(Metrics.Scale, TextRig.ViewportW, TextRig.ViewportH);
-            S.Prompt.Emit(S.Batch, skin, text, small, out iconX, out iconY, out iconSize);
+            S.Prompt.Emit(S.Batch, skin, text, small, out iconX, out iconY, out iconSize, InventoryKnobs.Opacity.V);
         }
         if (prog.Active != 0 && prog.Total > 0)
         {
@@ -474,7 +443,7 @@ public sealed unsafe class StoreService : IExtenderService
             if (RustHost.StoreItemGuiIcon(S.Prompt.Oid) != IntPtr.Zero)
                 RadialIcons.Draw((IntPtr)S.Prompt.Oid, iconX, iconY, iconSize, 1f);
             else
-                TextRig.DrawIcon(S.Prompt.Mode == TradePromptMode.Sell ? "ir_sell" : "ir_buy", iconX, iconY, iconSize, iconSize, 1f);
+                TextRig.DrawIcon(S.Prompt.Mode == QuantityPromptMode.Sell ? "ir_sell" : "ir_buy", iconX, iconY, iconSize, iconSize, 1f);
         }
     }
 

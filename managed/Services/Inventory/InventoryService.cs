@@ -66,7 +66,6 @@ public sealed unsafe partial class InventoryService : IExtenderService
             ServerPolicy.SelfCheck(log);
             Skin.SelfCheck(log);
             InventoryWindow.SelfCheck(log);
-            GoldPrompt.SelfCheck(log);
             WornSlotCheck.SelfCheck(log);
             WornIdsCheck.SelfCheck(log);
             WornWarmup.SelfCheck(log);
@@ -492,8 +491,11 @@ public sealed unsafe partial class InventoryService : IExtenderService
             _scale.EquipSeq = equipSeq;
             _inv.RefreshBackpackForEquip();
         }
-        BagStream(now);
-        LootStream(panel, now);
+        if (RustHost.StoreBulkSellProgress().Active == 0)
+        {
+            BagStream(now);
+            LootStream(panel, now);
+        }
         _inv.ApplyPending();
         _inv.Tick();
         InventoryNative.RefreshLabels(_inv.Model);

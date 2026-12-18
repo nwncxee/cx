@@ -1,25 +1,28 @@
 using System;
 using System.Globalization;
+using System.Threading;
 using CX.Engine;
 using CX.Framework;
-using CX.Services.Inventory;
-using CX.Ui;
 using static CX.Ui.PanelChrome;
 
-namespace CX.Services.Store;
+namespace CX.Ui;
 
-internal enum TradePromptMode : byte { Buy = 0, Sell = 1 }
+/// <summary>Mode of the shared modal <see cref="QuantityPrompt"/> dialog.</summary>
+internal enum QuantityPromptMode : byte
+{
+    Buy = 0,
+    Sell = 1,
+    Gold = 2,
+}
 
 /// <summary>
-/// Quantity picker for bulk buying stackable store items (<c>Shift+Left-click</c> in a merchant store)
-/// and bulk selling partial or full player stacks (<c>Shift+Left-click</c> in inventory while a store is open).
-/// Uses CX's standard <see cref="UiChrome"/> primitives at the UI design scale (<c>18px</c>/<c>15px</c>):
-/// item icon &amp; name, unit price + stack limit, full-width editable quantity box with explicit cap reason,
-/// slider with <c>-</c>/<c>+</c>, quick preset chips (<c>1, 5, 10, 20, 50, Max/All</c>), live gold summary,
-/// and <c>Cancel</c> / <c>Buy</c> or <c>Sell</c>.
-/// GL- and engine-free: all state transitions and pricing run through <c>cx_core::services::store</c>.
+/// Shared modal quantity picker used across CX for buying stackable store items, selling partial or full
+/// inventory stacks, and dropping gold. Built directly on <see cref="CX.Ui"/> primitives: <see cref="UiChrome"/>,
+/// <see cref="WindowFrame"/> (with alignment-grid, screen-edge, and neighbour snapping plus title-bar move cursor),
+/// and Verus-verified Rust cores (<c>cx_core::services::store</c> and <c>cx_core::services::inventory</c>).
+/// GL- and engine-free; warm <see cref="Emit"/> allocates nothing.
 /// </summary>
-internal sealed class BuyPrompt
+internal sealed class QuantityPrompt
 {
     private const float WDesign = 408f, HDesign = 324f, TitleH = 32f, Pad = 14f, CloseW = 24f,
                         IconWell = 50f, IconInset = 5f, QtyH = 34f, Btn = 30f, ChipH = 30f, ChipGap = 6f,
@@ -29,31 +32,41 @@ internal sealed class BuyPrompt
     private const uint KeyUp = 0x40000052, KeyDown = 0x40000051, KeyPageUp = 0x4000004B, KeyPageDown = 0x4000004E; // not-an-offset: SDL keycodes
     private const uint KeyHome = 0x4000004A, KeyEnd = 0x4000004D, KeyKpEnter = 0x40000058;                  // not-an-offset: SDL keycodes
     private const uint KeyKp1 = 0x40000059, KeyKp0 = 0x40000062;                                            // not-an-offset: SDL keycodes
+    private const uint CancelStrRef = 67, DropStrRef = 553;
     private const float BarH = 8f;
 
-    private static readonly string[] ChipText = { "1", "5", "10", "20", "50", "Max" };
+    /// <summary>Standard design pixel heights for <see cref="QuantityPrompt"/> text and secondary labels.</summary>
+    public const float TextDesignPx = 18f, SmallDesignPx = 15f;
+
+    private static readonly string[] TradeChipText = { "1", "5", "10", "20", "50", "Max" };
+    private static readonly string[] GoldChipText = { "1", "10", "100", "1000", "Half", "All" };
 
     public bool Open { get; private set; }
-    public TradePromptMode Mode { get; private set; }
+    public QuantityPromptMode Mode { get; private set; }
     public uint Oid { get; private set; }
     public uint TargetOwner { get; private set; }
     public string ItemName { get; private set; } = "";
-    public int Max => _core.MaxQty;
-    public int Qty => _core.Qty;
-    public uint UnitPrice => _core.UnitPrice;
-    public uint PlayerGold => _core.PlayerGold;
+    public int Max => Mode == QuantityPromptMode.Gold ? _goldCore.Max : _tradeCore.MaxQty;
+    public int Qty => Mode == QuantityPromptMode.Gold ? _goldCore.Amount : _tradeCore.Qty;
+    public uint UnitPrice => _tradeCore.UnitPrice;
+    public uint PlayerGold => _tradeCore.PlayerGold;
     public byte CapReason { get; private set; }
     public int MaxStack { get; private set; } = 1;
     public int StackSize { get; private set; } = 1;
     public float X, Y, S = 1f;
     public float W => WDesign * S;
     public float H => HDesign * S;
+    public bool Placing => _frame.Placing;
+
     /// <summary>Invoked when the player confirms a buy: <c>(oid, qty, targetOwner)</c>.</summary>
-    public Action<uint, int, uint>? Confirm;
+    public Action<uint, int, uint>? ConfirmBuy;
     /// <summary>Invoked when the player confirms a sell: <c>(oid, qty)</c>.</summary>
     public Action<uint, int>? ConfirmSell;
+    /// <summary>Invoked when the player confirms a gold drop: <c>(amount)</c>.</summary>
+    public Action<int>? ConfirmGold;
 
-    private RustStoreBuyPromptCore _core;
+    private RustStoreBuyPromptCore _tradeCore;
+    private RustInvGoldCore _goldCore;
     private uint _sellBaseCost;
     private int _storeGold = -1, _maxBuyPrice = -1;
     private byte _markDown, _bmMarkDown;
@@ -62,19 +75,46 @@ internal sealed class BuyPrompt
     private int _pressId;
     private float _mx = -1f, _my = -1f, _vw, _vh;
     private readonly WindowFrame _frame;
+    private Window? _hostWindow;
 
+    private string _cancelWord = "Cancel", _dropWord = "Drop";
     private string _qtyText = "", _maxText = "", _unitText = "", _totalText = "", _remainText = "", _actBtnText = "Buy";
     private int _qtyFor = -1, _maxFor = -1, _storeGoldFor = int.MinValue, _stackFor = -1, _maxStackFor = -1;
     private uint _unitFor = uint.MaxValue, _goldFor = uint.MaxValue;
     private byte _reasonFor = byte.MaxValue, _modeFor = byte.MaxValue;
 
-    public BuyPrompt() => _frame = new WindowFrame(() => (X, Y, W, H), (x, y, _, _) => { X = x; Y = y; })
+    public QuantityPrompt()
     {
-        Snap = false,
-        ShowsGrid = false,
-        Viewport = () => (_vw, _vh),
-        Cursor = FrameCursor.None,
-    };
+        _frame = new WindowFrame(() => (X, Y, W, H), (x, y, _, _) => { X = x; Y = y; SyncHostRect(); })
+        {
+            Snap = true,
+            SnapNeighbours = true,
+            ShowsGrid = true,
+            Clamp = true,
+            Viewport = () => _vw > 0f && _vh > 0f ? (_vw, _vh) : WindowSnap.Viewport,
+            Cursor = FrameCursor.Zones,
+            MoveHandle = (px, py) => Open && In(0f, 0f, WDesign, TitleH, px, py),
+            CursorVeto = (px, py) => Open && In(CloseX0, CloseY0, CloseX1, CloseY1, px, py),
+        };
+    }
+
+    /// <summary>Bind this prompt's <see cref="WindowFrame"/> to <paramref name="win"/> so the UI framework supplies
+    /// its move cursor over the title bar (vetoed on the close button) and keeps <paramref name="win"/>'s rect in sync.</summary>
+    public void AttachWindow(Window win)
+    {
+        _hostWindow = win;
+        win.Frame = _frame;
+        SyncHostRect();
+    }
+
+    private void SyncHostRect()
+    {
+        if (_hostWindow is not { } w) return;
+        w.X = X;
+        w.Y = Y;
+        w.W = W;
+        w.H = H;
+    }
 
     private static float FitScale(float want, float vw, float vh)
     {
@@ -97,26 +137,27 @@ internal sealed class BuyPrompt
         _qtyFor = -1; _maxFor = -1; _unitFor = uint.MaxValue; _goldFor = uint.MaxValue;
         _storeGoldFor = int.MinValue; _stackFor = -1; _maxStackFor = -1;
         _reasonFor = byte.MaxValue; _modeFor = byte.MaxValue;
-        X = MathF.Round(cx - W / 2f);
-        Y = MathF.Round(cy - H / 2f);
+        X = MathF.Round(cx - W * 0.5f);
+        Y = MathF.Round(cy - H * 0.5f);
         _vw = vw;
         _vh = vh;
         Clamp(vw, vh);
     }
 
-    /// <summary>Open the prompt in Buy mode for store item <paramref name="oid"/> centred around (<paramref name="cx"/>, <paramref name="cy"/>).</summary>
+    /// <summary>Open in Buy mode for store item <paramref name="oid"/> centred around (<paramref name="cx"/>, <paramref name="cy"/>).</summary>
     public void ShowBuy(uint oid, uint targetOwner, string name, in RustStoreBuyQuote q,
                         float scale, float cx, float cy, float vw, float vh)
     {
         int clampedMax = Math.Clamp(q.AffordableMax, 0, RustHost.MultiBuyMaxQty);
-        Mode = TradePromptMode.Buy;
+        Mode = QuantityPromptMode.Buy;
         Oid = oid;
         TargetOwner = targetOwner;
         ItemName = string.IsNullOrEmpty(name) ? "Item" : name;
         CapReason = q.CapReason;
         MaxStack = Math.Max(1, q.MaxStack);
         StackSize = Math.Max(1, q.StoreStack);
-        _core = new RustStoreBuyPromptCore
+        _cancelWord = "Cancel";
+        _tradeCore = new RustStoreBuyPromptCore
         {
             MaxQty = clampedMax,
             Qty = clampedMax > 0 ? 1 : 0,
@@ -127,26 +168,27 @@ internal sealed class BuyPrompt
         ResetCacheAndPlace(scale, cx, cy, vw, vh);
     }
 
-    /// <summary>Open the prompt in Sell mode for player stack <paramref name="oid"/> centred around (<paramref name="cx"/>, <paramref name="cy"/>).</summary>
+    /// <summary>Open in Sell mode for player stack <paramref name="oid"/> centred around (<paramref name="cx"/>, <paramref name="cy"/>).</summary>
     public void ShowSell(uint oid, string name, in RustStoreSellQuote q,
                          float scale, float cx, float cy, float vw, float vh)
     {
         int stack = Math.Max(1, q.StackSize);
         int clampedMax = Math.Clamp(q.SellMax, 0, Math.Min(stack, RustHost.MultiBuyMaxQty));
-        Mode = TradePromptMode.Sell;
+        Mode = QuantityPromptMode.Sell;
         Oid = oid;
         TargetOwner = 0;
         ItemName = string.IsNullOrEmpty(name) ? "Item" : name;
         CapReason = q.CapReason;
         MaxStack = Math.Max(1, q.MaxStack);
         StackSize = stack;
+        _cancelWord = "Cancel";
         _sellBaseCost = q.BaseCost;
         _storeGold = q.StoreGold;
         _maxBuyPrice = q.MaxBuyPrice;
         _markDown = q.MarkDown;
         _bmMarkDown = q.BmMarkDown;
         _stolen = q.Stolen != 0;
-        _core = new RustStoreBuyPromptCore
+        _tradeCore = new RustStoreBuyPromptCore
         {
             MaxQty = clampedMax,
             Qty = clampedMax > 0 ? 1 : 0,
@@ -154,6 +196,26 @@ internal sealed class BuyPrompt
             PlayerGold = 0,
             Replace = 1,
         };
+        ResetCacheAndPlace(scale, cx, cy, vw, vh);
+    }
+
+    /// <summary>Open in Drop Gold mode with the full purse preselected (matching the stock panel's default),
+    /// centred around (<paramref name="cx"/>, <paramref name="cy"/>).</summary>
+    public void ShowGold(int maxGold, float scale, float cx, float cy, float vw, float vh)
+    {
+        int clamped = Math.Max(0, maxGold);
+        Mode = QuantityPromptMode.Gold;
+        Oid = 0;
+        TargetOwner = 0;
+        ItemName = "Gold";
+        CapReason = 0;
+        MaxStack = 1;
+        StackSize = 1;
+        string cancel = Native.TlkText(CancelStrRef);
+        string drop = Native.TlkText(DropStrRef);
+        _cancelWord = string.IsNullOrWhiteSpace(cancel) ? "Cancel" : cancel;
+        _dropWord = string.IsNullOrWhiteSpace(drop) ? "Drop" : drop;
+        _goldCore = new RustInvGoldCore { Max = clamped, Amount = clamped, Replace = 1 };
         ResetCacheAndPlace(scale, cx, cy, vw, vh);
     }
 
@@ -176,42 +238,67 @@ internal sealed class BuyPrompt
         Clamp(vw, vh);
     }
 
-    /// <summary>Refresh player gold &amp; buy cap if gold changes while the buy prompt is open.</summary>
+    /// <summary>Refresh player gold &amp; buy cap if gold changes while open in Buy mode.</summary>
     public void RefreshBuy(in RustStoreBuyQuote q)
     {
-        if (Mode != TradePromptMode.Buy) return;
-        if (q.PlayerGold == _core.PlayerGold && q.AffordableMax == _core.MaxQty && q.CapReason == CapReason) return;
-        _core.PlayerGold = q.PlayerGold;
+        if (Mode != QuantityPromptMode.Buy) return;
+        if (q.PlayerGold == _tradeCore.PlayerGold && q.AffordableMax == _tradeCore.MaxQty && q.CapReason == CapReason) return;
+        _tradeCore.PlayerGold = q.PlayerGold;
         int max = Math.Clamp(q.AffordableMax, 0, RustHost.MultiBuyMaxQty);
-        _core.MaxQty = max;
+        _tradeCore.MaxQty = max;
         CapReason = q.CapReason;
-        if (_core.Qty > max) _core.Qty = max;
+        if (_tradeCore.Qty > max) _tradeCore.Qty = max;
     }
 
-    /// <summary>Refresh merchant gold &amp; stack size if either changes while the sell prompt is open.</summary>
+    /// <summary>Refresh merchant gold &amp; stack size if either changes while open in Sell mode.</summary>
     public void RefreshSell(in RustStoreSellQuote q)
     {
-        if (Mode != TradePromptMode.Sell) return;
+        if (Mode != QuantityPromptMode.Sell) return;
         int stack = Math.Max(1, q.StackSize);
         int max = Math.Clamp(q.SellMax, 0, Math.Min(stack, RustHost.MultiBuyMaxQty));
-        if (q.StoreGold == _storeGold && stack == StackSize && max == _core.MaxQty && q.CapReason == CapReason) return;
+        if (q.StoreGold == _storeGold && stack == StackSize && max == _tradeCore.MaxQty && q.CapReason == CapReason) return;
         _storeGold = q.StoreGold;
         _sellBaseCost = q.BaseCost;
         StackSize = stack;
-        _core.MaxQty = max;
+        _tradeCore.MaxQty = max;
         CapReason = q.CapReason;
-        if (_core.Qty > max) _core.Qty = max;
+        if (_tradeCore.Qty > max) _tradeCore.Qty = max;
+    }
+
+    /// <summary>Refresh purse ceiling if gold arrives or leaves while open in Gold mode.</summary>
+    public void SetGoldMax(int maxGold)
+    {
+        if (Mode != QuantityPromptMode.Gold) return;
+        int clamped = Math.Max(0, maxGold);
+        if (clamped == _goldCore.Max) return;
+        _goldCore.Max = clamped;
+        _goldCore.Amount = Math.Min(_goldCore.Amount, clamped);
     }
 
     public void Clamp(float vw, float vh)
     {
         if (vw > 0) { _vw = vw; X = MathF.Round(Window.ClampAxis(X, W, vw)); }
         if (vh > 0) { _vh = vh; Y = MathF.Round(Window.ClampAxis(Y, H, vh)); }
+        SyncHostRect();
     }
 
     public bool Contains(float px, float py) => Open && px >= X && py >= Y && px < X + W && py < Y + H;
 
-    private void Set(int v) { _core.Qty = RustHost.StoreBuyClampQty(_core.MaxQty, v); _core.Replace = 0; }
+    private bool IsReplacing => Mode == QuantityPromptMode.Gold ? _goldCore.Replace != 0 : _tradeCore.Replace != 0;
+
+    private void Set(int v)
+    {
+        if (Mode == QuantityPromptMode.Gold)
+        {
+            _goldCore.Amount = RustHost.InvGoldClampSet(_goldCore.Max, v);
+            _goldCore.Replace = 0;
+        }
+        else
+        {
+            _tradeCore.Qty = RustHost.StoreBuyClampQty(_tradeCore.MaxQty, v);
+            _tradeCore.Replace = 0;
+        }
+    }
 
     private uint SellPayout(int qty)
         => RustHost.StoreSellStackPrice(qty, StackSize, _sellBaseCost, _stolen, _markDown, _bmMarkDown, _maxBuyPrice);
@@ -219,7 +306,8 @@ internal sealed class BuyPrompt
     private bool CanCommit()
     {
         if (Qty < 1 || Max < 1) return false;
-        if (Mode == TradePromptMode.Buy)
+        if (Mode == QuantityPromptMode.Gold) return Qty <= Max;
+        if (Mode == QuantityPromptMode.Buy)
             return RustHost.StoreBuyTotalCost(Qty, UnitPrice) <= PlayerGold;
         uint payout = SellPayout(Qty);
         return payout > 0 && (_storeGold < 0 || payout <= (uint)_storeGold);
@@ -245,11 +333,16 @@ internal sealed class BuyPrompt
     private const float BoxX0 = Pad, BoxX1 = WDesign - Pad;
     private const float MinusX0 = Pad, MinusX1 = Pad + Btn, PlusX0 = WDesign - Pad - Btn, PlusX1 = WDesign - Pad;
     private const float TrackX0 = MinusX1 + 12f, TrackX1 = PlusX0 - 12f;
-    private const float BuyX1 = WDesign - Pad, BuyX0 = BuyX1 - ActionW, CancelX1 = BuyX0 - 10f, CancelX0 = CancelX1 - CancelW;
-    private static float ChipW => (WDesign - 2f * Pad - (ChipText.Length - 1) * ChipGap) / ChipText.Length;
+    private const float ConfirmX1 = WDesign - Pad, ConfirmX0 = ConfirmX1 - ActionW, CancelX1 = ConfirmX0 - 10f, CancelX0 = CancelX1 - CancelW;
+    private const int ChipCount = 6;
+    private static float ChipW => (WDesign - 2f * Pad - (ChipCount - 1) * ChipGap) / ChipCount;
     private static float ChipX0(int i) => Pad + i * (ChipW + ChipGap);
 
-    private int ChipQty(int i) => RustHost.StoreBuyChipQty(i, _core.MaxQty);
+    private int ChipQty(int i)
+        => Mode == QuantityPromptMode.Gold
+            ? RustHost.InvGoldChipAmount(i, _goldCore.Max)
+            : RustHost.StoreBuyChipQty(i, _tradeCore.MaxQty);
+
     private float Frac => Max <= 1 ? 1f : (Qty - 1f) / (Max - 1f);
 
     private void SlideTo(float px)
@@ -258,7 +351,10 @@ internal sealed class BuyPrompt
         Set(Max <= 1 ? Max : 1 + (int)MathF.Round(t * (Max - 1)));
     }
 
-    private static int Step(int mods) => RustHost.StoreBuyStepMods(mods);
+    private int Step(int mods)
+        => Mode == QuantityPromptMode.Gold
+            ? RustHost.InvGoldStepMods(mods)
+            : RustHost.StoreBuyStepMods(mods);
 
     // ---- input ----
 
@@ -270,11 +366,11 @@ internal sealed class BuyPrompt
         if (!Contains(px, py)) { Hide(); return true; }
         if (button != ButtonLeft) return true;
         if (In(CloseX0, CloseY0, CloseX1, CloseY1, px, py)) { UiSound.PlayButton(); Hide(); return true; }
-        if (In(0f, 0f, WDesign, TitleH, px, py)) { _frame.Grab(px, py, 0); return true; }
+        if (_frame.Press(px, py)) return true;
         if (In(MinusX0, SliderY, MinusX1, SliderY + Btn, px, py)) { _pressId = 1; if (Max > 0 && Qty > 1) UiSound.PlayButton(); Set(Qty - Step(mods)); return true; }
         if (In(PlusX0, SliderY, PlusX1, SliderY + Btn, px, py)) { _pressId = 2; if (Max > 0 && Qty < Max) UiSound.PlayButton(); Set(Qty + Step(mods)); return true; }
         if (In(TrackX0 - 8f, SliderY, TrackX1 + 8f, SliderY + Btn, px, py) && Max > 0) { _sliding = true; SlideTo(px); return true; }
-        for (int i = 0; i < ChipText.Length; i++)
+        for (int i = 0; i < ChipCount; i++)
         {
             if (In(ChipX0(i), ChipY, ChipX0(i) + ChipW, ChipY + ChipH, px, py))
             {
@@ -284,7 +380,7 @@ internal sealed class BuyPrompt
             }
         }
         if (In(CancelX0, ActionY, CancelX1, ActionY + ActionH, px, py)) { UiSound.PlayButton(); Hide(); return true; }
-        if (In(BuyX0, ActionY, BuyX1, ActionY + ActionH, px, py)) { if (CanCommit()) UiSound.PlayButton(); Commit(); return true; }
+        if (In(ConfirmX0, ActionY, ConfirmX1, ActionY + ActionH, px, py)) { if (CanCommit()) UiSound.PlayButton(); Commit(); return true; }
         return true;
     }
 
@@ -300,7 +396,11 @@ internal sealed class BuyPrompt
     public bool MouseWheel(int dy, int mods = 0)
     {
         if (!Open) return false;
-        if (dy != 0 && Contains(_mx, _my)) Set(Qty + Math.Sign(dy) * Step(mods));
+        if (dy != 0 && Contains(_mx, _my))
+        {
+            int delta = Mode == QuantityPromptMode.Gold ? Math.Max(1, Max / 100) : Step(mods);
+            Set(Qty + Math.Sign(dy) * delta);
+        }
         return true;
     }
 
@@ -312,19 +412,26 @@ internal sealed class BuyPrompt
                   : key == KeyKp0 ? 0 : -1;
         if (digit >= 0)
         {
-            RustHost.StoreBuyApplyDigit(ref _core, digit);
+            if (Mode == QuantityPromptMode.Gold) RustHost.InvGoldApplyDigit(ref _goldCore, digit);
+            else RustHost.StoreBuyApplyDigit(ref _tradeCore, digit);
             return true;
         }
         switch (key)
         {
             case KeyEscape: Hide(); break;
             case KeyReturn or KeyKpEnter: Commit(); break;
-            case KeyBackspace: RustHost.StoreBuyApplyBackspace(ref _core); break;
-            case KeyDelete: _core.Qty = 0; _core.Replace = 0; break;
+            case KeyBackspace:
+                if (Mode == QuantityPromptMode.Gold) RustHost.InvGoldApplyBackspace(ref _goldCore);
+                else RustHost.StoreBuyApplyBackspace(ref _tradeCore);
+                break;
+            case KeyDelete:
+                if (Mode == QuantityPromptMode.Gold) { _goldCore.Amount = 0; _goldCore.Replace = 0; }
+                else { _tradeCore.Qty = 0; _tradeCore.Replace = 0; }
+                break;
             case KeyUp: Set(Qty + Step(mods)); break;
             case KeyDown: Set(Qty - Step(mods)); break;
-            case KeyPageUp: Set(Qty + 10); break;
-            case KeyPageDown: Set(Qty - 10); break;
+            case KeyPageUp: Set(Qty + (Mode == QuantityPromptMode.Gold ? Math.Max(1, Max / 10) : 10)); break;
+            case KeyPageDown: Set(Qty - (Mode == QuantityPromptMode.Gold ? Math.Max(1, Max / 10) : 10)); break;
             case KeyHome: Set(1); break;
             case KeyEnd: Set(Max); break;
         }
@@ -334,19 +441,22 @@ internal sealed class BuyPrompt
     private void Commit()
     {
         if (!CanCommit()) return;
-        TradePromptMode mode = Mode;
+        QuantityPromptMode mode = Mode;
         uint oid = Oid, owner = TargetOwner;
         int n = Qty;
         Hide();
-        if (mode == TradePromptMode.Sell) ConfirmSell?.Invoke(oid, n);
-        else Confirm?.Invoke(oid, n, owner);
+        if (mode == QuantityPromptMode.Gold) ConfirmGold?.Invoke(n);
+        else if (mode == QuantityPromptMode.Sell) ConfirmSell?.Invoke(oid, n);
+        else ConfirmBuy?.Invoke(oid, n, owner);
     }
 
     // ---- draw ----
 
     private string FormatCapHint()
     {
-        if (Mode == TradePromptMode.Sell)
+        if (Mode == QuantityPromptMode.Gold)
+            return $"of {Max.ToString("N0", CultureInfo.CurrentCulture)} gp";
+        if (Mode == QuantityPromptMode.Sell)
         {
             if (Max <= 0)
                 return CapReason == RustHost.CapReasonMerchantGold ? "Merchant lacks gold" : "Can't sell";
@@ -371,7 +481,9 @@ internal sealed class BuyPrompt
 
     private string FormatSubtitle()
     {
-        if (Mode == TradePromptMode.Sell)
+        if (Mode == QuantityPromptMode.Gold)
+            return $"Purse: {Max.ToString("N0", CultureInfo.CurrentCulture)} gp";
+        if (Mode == QuantityPromptMode.Sell)
         {
             uint unit = SellPayout(1);
             if (unit > 0)
@@ -388,9 +500,9 @@ internal sealed class BuyPrompt
     }
 
     /// <summary>Emit one frame into <paramref name="under"/> using <see cref="UiChrome"/> (zero-alloc once warm).
-    /// Returns the icon art rect inside the icon well so the caller can paint the live item icon after flushing chrome.</summary>
+    /// Returns the icon art rect inside the icon well so the caller can paint the live item or gold icon after flushing chrome.</summary>
     public void Emit(VertexBatch under, Skin? skin, GlyphAtlas text, GlyphAtlas small,
-                     out float iconX, out float iconY, out float iconSize)
+                     out float iconX, out float iconY, out float iconSize, float bgAlpha = 0.97f)
     {
         iconX = Sx(Pad + IconInset);
         iconY = Sy(HeaderY + IconInset);
@@ -398,17 +510,18 @@ internal sealed class BuyPrompt
         if (!Open) return;
 
         float s = S, lh = text.LineHeight, slh = small.LineHeight;
-        bool sell = Mode == TradePromptMode.Sell;
+        bool gold = Mode == QuantityPromptMode.Gold;
+        bool sell = Mode == QuantityPromptMode.Sell;
         bool modeChanged = _modeFor != (byte)Mode;
-        bool dirtySummary = modeChanged || _qtyFor != Qty || _unitFor != UnitPrice || _goldFor != PlayerGold
-                         || _storeGoldFor != _storeGold || _stackFor != StackSize;
+        bool dirtySummary = modeChanged || _qtyFor != Qty || _maxFor != Max || _unitFor != UnitPrice
+                         || _goldFor != PlayerGold || _storeGoldFor != _storeGold || _stackFor != StackSize;
 
         if (modeChanged || _qtyFor != Qty)
         {
             _qtyFor = Qty;
             _qtyText = Qty.ToString("N0", CultureInfo.CurrentCulture);
-            _actBtnText = sell
-                ? (Qty >= 1 ? $"Sell x{Qty}" : "Sell")
+            _actBtnText = gold ? _dropWord
+                : sell ? (Qty >= 1 ? $"Sell x{Qty}" : "Sell")
                 : (Qty >= 1 ? $"Buy x{Qty}" : "Buy");
         }
         if (modeChanged || _maxFor != Max || _reasonFor != CapReason)
@@ -416,6 +529,7 @@ internal sealed class BuyPrompt
             _maxFor = Max;
             _reasonFor = CapReason;
             _maxText = FormatCapHint();
+            if (gold) _unitText = FormatSubtitle();
         }
         if (modeChanged || _unitFor != UnitPrice || _stackFor != StackSize || _maxStackFor != MaxStack)
         {
@@ -429,7 +543,13 @@ internal sealed class BuyPrompt
             _modeFor = (byte)Mode;
             _goldFor = PlayerGold;
             _storeGoldFor = _storeGold;
-            if (sell)
+            if (gold)
+            {
+                int rem = Math.Max(0, Max - Qty);
+                _totalText = $"Drop: {Qty.ToString("N0", CultureInfo.CurrentCulture)} gp";
+                _remainText = $"Left: {rem.ToString("N0", CultureInfo.CurrentCulture)} gp";
+            }
+            else if (sell)
             {
                 uint payout = SellPayout(Qty);
                 _totalText = payout > 0
@@ -455,30 +575,32 @@ internal sealed class BuyPrompt
         }
 
         float x0 = X, y0 = Y, x1 = X + W, y1 = Y + H;
-        float bgAlpha = Math.Clamp(InventoryKnobs.Opacity.V, 0.75f, 1f);
-        UiChrome.Frame(under, skin, x0, y0, x1, y1, bgAlpha);
-        UiChrome.Header(under, skin, x0, y0, x1, Sy(TitleH), bgAlpha);
-        UiText.Draw(under, text, sell ? "Sell multiple" : "Buy multiple", Sx(Pad), y0 + (TitleH * s - lh) * 0.5f + text.Ascent, Hi, Sx(CloseX0 - 6f));
+        float alpha = Math.Clamp(bgAlpha, 0.75f, 1f);
+        UiChrome.Frame(under, skin, x0, y0, x1, y1, alpha);
+        UiChrome.Header(under, skin, x0, y0, x1, Sy(TitleH), alpha);
+        string title = gold ? "Drop gold" : sell ? "Sell multiple" : "Buy multiple";
+        UiText.Draw(under, text, title, Sx(Pad), y0 + (TitleH * s - lh) * 0.5f + text.Ascent, Hi, Sx(CloseX0 - 6f));
         bool closeHot = In(CloseX0, CloseY0, CloseX1, CloseY1, _mx, _my);
         UiChrome.Close(under, skin, small, Sx(CloseX0), Sy(CloseY0), Sx(CloseX1), Sy(CloseY1), closeHot);
 
-        // Item header: recessed icon well + item name & unit price / stack limit
-        UiChrome.Panel(under, skin, Sx(Pad), Sy(HeaderY), Sx(Pad + IconWell), Sy(HeaderY + IconWell), alpha: bgAlpha);
+        // Header: recessed icon well + item/gold name & subtitle
+        UiChrome.Panel(under, skin, Sx(Pad), Sy(HeaderY), Sx(Pad + IconWell), Sy(HeaderY + IconWell), alpha: alpha);
         float nameX = Sx(Pad + IconWell + 12f);
         float nameMax = Sx(WDesign - Pad);
         UiText.Draw(under, text, ItemName, nameX, Sy(HeaderY + 4f) + text.Ascent, Hi, nameMax);
         UiText.Draw(under, small, _unitText, nameX, Sy(HeaderY + 29f) + small.Ascent, Warn, nameMax);
 
-        // Full-width quantity input box: left muted explicit cap hint, right editable quantity
+        // Full-width editable quantity box: left muted cap hint, right editable quantity
         float bx0 = Sx(BoxX0), by0 = Sy(QtyY), bx1 = Sx(BoxX1), by1 = Sy(QtyY + QtyH);
-        UiChrome.Edit(under, skin, bx0, by0, bx1, by1, focused: true, alpha: bgAlpha);
+        UiChrome.Edit(under, skin, bx0, by0, bx1, by1, focused: true, alpha: alpha);
         float qw = UiText.Measure(text, _qtyText);
         float qx = bx1 - 10f * s - qw;
         float qbase = by0 + (by1 - by0 - lh) * 0.5f + text.Ascent;
-        if (_core.Replace != 0 && Qty > 0)
+        bool replacing = IsReplacing;
+        if (replacing && Qty > 0)
             Fill(under, qx - 3f * s, by0 + 4f * s, qx + qw + 3f * s, by1 - 4f * s, Selected, 0.72f);
-        UiText.Draw(under, text, _qtyText, qx, qbase, Max > 0 ? Hi : Off, bx1 - 4f * s);
-        if (_core.Replace == 0)
+        UiText.Draw(under, text, _qtyText, qx, qbase, Max > 0 ? (gold ? Warn : Hi) : Off, bx1 - 4f * s);
+        if (!replacing)
             Fill(under, bx1 - 8f * s, qbase - text.Ascent, bx1 - 7f * s, qbase - text.Ascent + lh, Hi);
         UiText.Draw(under, small, _maxText, bx0 + 10f * s, by0 + (by1 - by0 - slh) * 0.5f + small.Ascent,
                     Max > 0 ? Tx2 : Off, qx - 10f * s);
@@ -502,7 +624,7 @@ internal sealed class BuyPrompt
             }
             if (tx1 > rightStart + 0.5f)
                 Fill(under, rightStart, ty - th * 0.5f, tx1, ty + th * 0.5f, Track, 0.9f);
-            skin.Draw(NativeChrome.Slider, knobX - kw2, ty - kh, knobX + kw2, ty + kh, InventoryWindow.ArtTint(knobHot));
+            skin.Draw(NativeChrome.Slider, knobX - kw2, ty - kh, knobX + kw2, ty + kh, Theme.Rgba(knobHot ? Role.Hi : Role.Tx2));
         }
         else
         {
@@ -514,14 +636,15 @@ internal sealed class BuyPrompt
             Bevel(under, knobX - kw2, ty - kh, knobX + kw2, ty + kh, raised: !_sliding);
         }
 
-        // Quick preset chips: 1, 5, 10, 20, 50, Max (or All in sell mode when full stack fits)
-        for (int i = 0; i < ChipText.Length; i++)
+        // Quick preset chips
+        string[] chips = gold ? GoldChipText : TradeChipText;
+        for (int i = 0; i < ChipCount; i++)
         {
             float cx0 = ChipX0(i), cx1 = cx0 + ChipW;
             int q = ChipQty(i);
             bool enabled = q >= 1 && q <= Max;
-            bool selected = enabled && Qty == q && (i < ChipText.Length - 1 || (Max != 1 && Max != 5 && Max != 10 && Max != 20 && Max != 50));
-            string lbl = i == ChipText.Length - 1 && sell && Max > 0 && Max == StackSize ? "All" : ChipText[i];
+            bool selected = enabled && Qty == q && (gold || i < ChipCount - 1 || (Max != 1 && Max != 5 && Max != 10 && Max != 20 && Max != 50));
+            string lbl = !gold && i == ChipCount - 1 && sell && Max > 0 && Max == StackSize ? "All" : chips[i];
             DrawButton(under, skin, small, cx0, ChipY, cx1, ChipY + ChipH, lbl, enabled, primary: selected, pressed: _pressId == 10 + i);
         }
 
@@ -529,18 +652,18 @@ internal sealed class BuyPrompt
         Fill(under, Sx(Pad), Sy(DividerY), Sx(WDesign - Pad), Sy(DividerY) + 1f, Border, 0.6f);
         float sumBase = Sy(SummaryY) + (SummaryH * s - slh) * 0.5f + small.Ascent;
         bool okCommit = CanCommit();
-        bool leftOk = !sell || SellPayout(Qty) > 0;
-        bool rightOk = sell
-            ? (_storeGold < 0 || SellPayout(Qty) <= (uint)_storeGold)
+        bool leftOk = gold ? Qty >= 1 : (!sell || SellPayout(Qty) > 0);
+        bool rightOk = gold ? Qty <= Max
+            : sell ? (_storeGold < 0 || SellPayout(Qty) <= (uint)_storeGold)
             : (RustHost.StoreBuyTotalCost(Qty, UnitPrice) <= PlayerGold && Max > 0);
         float remW = UiText.Measure(small, _remainText);
         float remX = Sx(WDesign - Pad) - remW;
         UiText.Draw(under, small, _totalText, Sx(Pad), sumBase, leftOk ? Warn : Off, remX - 10f * s);
         UiText.Draw(under, small, _remainText, remX, sumBase, rightOk ? Tx2 : Off, Sx(WDesign - Pad));
 
-        // Cancel & Buy/Sell buttons
-        DrawButton(under, skin, text, CancelX0, ActionY, CancelX1, ActionY + ActionH, "Cancel", true, primary: false, pressed: false);
-        DrawButton(under, skin, text, BuyX0, ActionY, BuyX1, ActionY + ActionH, _actBtnText, okCommit, primary: true, pressed: false);
+        // Cancel & primary action buttons
+        DrawButton(under, skin, text, CancelX0, ActionY, CancelX1, ActionY + ActionH, _cancelWord, true, primary: false, pressed: false);
+        DrawButton(under, skin, text, ConfirmX0, ActionY, ConfirmX1, ActionY + ActionH, _actBtnText, okCommit, primary: true, pressed: false);
     }
 
     private void DrawButton(VertexBatch under, Skin? skin, GlyphAtlas font, float x0, float y0, float x1, float y1,
@@ -557,17 +680,75 @@ internal sealed class BuyPrompt
         UiText.Draw(under, font, label, tx, ty, !enabled ? Tx3 : primary || hot ? Hi : Tx, rx1 - 2f);
     }
 
+    // ---- shared face cache for prompt owners ----
+
+    /// <summary>Holds the standard 18px / 15px UI-scaled faces for a <see cref="QuantityPrompt"/> owner without
+    /// duplicating deferred-bake and release bookkeeping across services.</summary>
+    public sealed class FacePair
+    {
+        private readonly string _owner;
+        private string _typeface = FontRegistry.DefaultName;
+        private float _textPx, _smallPx;
+        private int _atlasEpoch = -1;
+        public GlyphAtlas? Text { get; private set; }
+        public GlyphAtlas? Small { get; private set; }
+        public float TextPx => _textPx;
+
+        public FacePair(string owner) => _owner = owner;
+
+        private static float FacePx(float designPx, float scale)
+            => MathF.Round(Math.Clamp(designPx * scale, TextRig.MinFontPx, TextRig.AtlasMaxPx));
+
+        public void DeferInitial(string typeface)
+        {
+            float s = MathF.Max(0.5f, Metrics.Scale);
+            float tp = FacePx(TextDesignPx, s), sp = FacePx(SmallDesignPx, s);
+            TextRig.DeferFace(typeface, tp, _owner);
+            TextRig.DeferFace(typeface, sp, _owner);
+            _textPx = tp; _smallPx = sp; _typeface = typeface;
+        }
+
+        public bool Ensure(string typeface)
+        {
+            float s = MathF.Max(0.5f, Metrics.Scale);
+            float tp = FacePx(TextDesignPx, s), sp = FacePx(SmallDesignPx, s);
+            if (tp != _textPx || sp != _smallPx || typeface != _typeface)
+            {
+                string oldFace = _typeface;
+                float oldTp = _textPx, oldSp = _smallPx;
+                _typeface = typeface; _textPx = tp; _smallPx = sp;
+                _atlasEpoch = -1;
+                if (oldTp > 0f && (oldFace != typeface || (oldTp != tp && oldTp != sp))) TextRig.ReleaseFace(oldFace, oldTp, _owner);
+                if (oldSp > 0f && oldSp != oldTp && (oldFace != typeface || (oldSp != tp && oldSp != sp))) TextRig.ReleaseFace(oldFace, oldSp, _owner);
+                ThreadPool.QueueUserWorkItem(static a => TextRig.Faces(a.Face, a.Tp, a.Sp, a.Owner), (Face: typeface, Tp: tp, Sp: sp, Owner: _owner), preferLocal: false);
+            }
+            if (Text == null || Small == null || _atlasEpoch != TextRig.AtlasEpoch)
+            {
+                _atlasEpoch = TextRig.AtlasEpoch;
+                Text = TextRig.BakedFace(typeface, tp) ?? TextRig.Atlas;
+                Small = TextRig.BakedFace(typeface, sp) ?? Text;
+            }
+            return Text != null && Small != null;
+        }
+    }
+
     // ---- self-check ----
 
+    [SelfCheckSuite(SuitePhase.BeforeServices)]
     internal static void SelfCheck(ExtenderLog log)
     {
-        var check = new Checker(log, "BuyPrompt.SelfCheck");
-        var p = new BuyPrompt();
+        var check = new Checker(log, "QuantityPrompt.SelfCheck");
+        var p = new QuantityPrompt();
         uint gotOid = 0, gotOwner = 0, gotSellOid = 0;
-        int gotQty = -1, gotSellQty = -1;
-        p.Confirm = (oid, qty, owner) => { gotOid = oid; gotQty = qty; gotOwner = owner; };
+        int gotQty = -1, gotSellQty = -1, dropped = -1;
+        p.ConfirmBuy = (oid, qty, owner) => { gotOid = oid; gotQty = qty; gotOwner = owner; };
         p.ConfirmSell = (oid, qty) => { gotSellOid = oid; gotSellQty = qty; };
+        p.ConfirmGold = n => dropped = n;
 
+        float Cx(float d) => p.X + d * p.S;
+        float Cy(float d) => p.Y + d * p.S;
+
+        // 1. Buy mode
         var buyQ = new RustStoreBuyQuote
         {
             Ok = 1, CapReason = RustHost.CapReasonGold, Stackable = 1,
@@ -575,37 +756,35 @@ internal sealed class BuyPrompt
             MaxStack = 10, StoreStack = 1, InvW = 1, InvH = 1,
         };
         p.ShowBuy(0x1234, 0x7f000000, "Healing Potion", in buyQ, 1f, 500f, 400f, 1920f, 1080f);
-        check.Expect(p.Open && p.Mode == TradePromptMode.Buy && p.Qty == 1 && p.Max == 25, "buy mode opens on qty 1 with max 25");
+        check.Expect(p.Open && p.Mode == QuantityPromptMode.Buy && p.Qty == 1 && p.Max == 25, "buy mode opens on qty 1 with max 25");
 
         p.Key('1', 0); p.Key('5', 0);
-        check.Expect(p.Qty == 15, "first digit replaces 1, second appends -> 15");
+        check.Expect(p.Qty == 15, "buy: first digit replaces 1, second appends -> 15");
         p.Key('9', 0);
-        check.Expect(p.Qty == 25, "typing past affordable max clamps to 25");
+        check.Expect(p.Qty == 25, "buy: typing past affordable max clamps to 25");
         p.Key(KeyBackspace, 0);
-        check.Expect(p.Qty == 2, "Backspace drops last digit -> 2");
+        check.Expect(p.Qty == 2, "buy: Backspace drops last digit -> 2");
         p.Key(KeyUp, SdlKeymod.Shift);
-        check.Expect(p.Qty == 7, "Shift+Up adds 5 -> 7");
+        check.Expect(p.Qty == 7, "buy: Shift+Up adds 5 -> 7");
         p.Key(KeyUp, SdlKeymod.Ctrl);
-        check.Expect(p.Qty == 17, "Ctrl+Up adds 10 -> 17");
+        check.Expect(p.Qty == 17, "buy: Ctrl+Up adds 10 -> 17");
         p.Key(KeyDown, 0);
-        check.Expect(p.Qty == 16, "Down subtracts 1 -> 16");
+        check.Expect(p.Qty == 16, "buy: Down subtracts 1 -> 16");
 
-        float Cx(float d) => p.X + d * p.S;
-        float Cy(float d) => p.Y + d * p.S;
         p.MouseButton(true, ButtonLeft, Cx(ChipX0(2) + 4f), Cy(ChipY + 4f), 0);
         p.MouseButton(false, ButtonLeft, 0, 0, 0);
-        check.Expect(p.Qty == 10, "chip 10 sets qty=10");
+        check.Expect(p.Qty == 10, "buy: chip 10 sets qty=10");
         p.MouseButton(true, ButtonLeft, Cx(ChipX0(4) + 4f), Cy(ChipY + 4f), 0);
         p.MouseButton(false, ButtonLeft, 0, 0, 0);
-        check.Expect(p.Qty == 10, "chip above max does nothing");
+        check.Expect(p.Qty == 10, "buy: chip above max does nothing");
         p.MouseButton(true, ButtonLeft, Cx(ChipX0(5) + 4f), Cy(ChipY + 4f), 0);
         p.MouseButton(false, ButtonLeft, 0, 0, 0);
-        check.Expect(p.Qty == 25, "Max chip sets qty=25");
+        check.Expect(p.Qty == 25, "buy: Max chip sets qty=25");
 
         p.Key(KeyReturn, 0);
-        check.Expect(!p.Open && gotOid == 0x1234 && gotQty == 25 && gotOwner == 0x7f000000, "Enter confirms buy and closes");
+        check.Expect(!p.Open && gotOid == 0x1234 && gotQty == 25 && gotOwner == 0x7f000000, "buy: Enter confirms and closes");
 
-        // Sell mode with merchant gold cap (50 potions at 25 gp each, merchant has 310 gp -> max 12)
+        // 2. Sell mode (merchant gold cap + 0-gp partial refusal)
         var sellQ = new RustStoreSellQuote
         {
             Ok = 1, Status = RustHost.SellStatusOk, Equipped = 0, CapReason = RustHost.CapReasonMerchantGold,
@@ -613,13 +792,11 @@ internal sealed class BuyPrompt
             StackSize = 50, MaxStack = 99, SellMax = 12, MarkDown = 50, BmMarkDown = 25, Stolen = 0,
         };
         p.ShowSell(0x4321, "Healing Potion", in sellQ, 1f, 500f, 400f, 1920f, 1080f);
-        check.Expect(p.Open && p.Mode == TradePromptMode.Sell && p.Qty == 1 && p.Max == 12, "sell mode opens capped by merchant gold (12)");
+        check.Expect(p.Open && p.Mode == QuantityPromptMode.Sell && p.Qty == 1 && p.Max == 12, "sell: opens capped by merchant gold (12)");
         p.Key(KeyEnd, 0);
-        check.Expect(p.Qty == 12, "End jumps to merchant gold cap (12)");
         p.Key(KeyReturn, 0);
-        check.Expect(!p.Open && gotSellOid == 0x4321 && gotSellQty == 12, "Enter confirms sell and closes");
+        check.Expect(!p.Open && gotSellOid == 0x4321 && gotSellQty == 12, "sell: End + Enter confirms 12");
 
-        // Zero-unit-cost partial stack (99 arrows worth 1 gp total) refuses partial qty 50, allows full stack 99
         gotSellQty = -1;
         var arrowQ = new RustStoreSellQuote
         {
@@ -630,37 +807,118 @@ internal sealed class BuyPrompt
         p.ShowSell(0x4322, "Arrows", in arrowQ, 1f, 500f, 400f, 1920f, 1080f);
         p.Key('5', 0); p.Key('0', 0);
         p.Key(KeyReturn, 0);
-        check.Expect(p.Open && gotSellQty == -1, "0-gp partial stack refuses commit");
+        check.Expect(p.Open && gotSellQty == -1, "sell: 0-gp partial stack refuses commit");
         p.Key(KeyEnd, 0);
         p.Key(KeyReturn, 0);
-        check.Expect(!p.Open && gotSellOid == 0x4322 && gotSellQty == 99, "full stack worth 1 gp commits");
+        check.Expect(!p.Open && gotSellOid == 0x4322 && gotSellQty == 99, "sell: full stack worth 1 gp commits");
 
-        // Esc cancels without firing Confirm
-        gotQty = -1;
-        p.ShowBuy(0x5555, 0x7f000000, "Arrow", in buyQ, 1f, 500f, 400f, 1920f, 1080f);
+        // 3. Drop Gold mode (replaces GoldPrompt: preselected purse, Shift/Ctrl x10/x100, Half/1000 chips, slider, Esc, focus loss)
+        p.ShowGold(1234, 1f, 500f, 400f, 1920f, 1080f);
+        check.Expect(p.Open && p.Mode == QuantityPromptMode.Gold && p.Qty == 1234 && MathF.Abs(p.X + p.W * 0.5f - 500f) <= 1f,
+            "gold: opens on full purse centred on anchor");
+        p.Key('5', 0); p.Key('0', 0);
+        check.Expect(p.Qty == 50, "gold: first digit replaces preselected purse, second appends -> 50");
+        p.Key('9', 0); p.Key('9', 0);
+        check.Expect(p.Qty == 1234, "gold: typing past purse clamps to purse");
+        p.Key(KeyBackspace, 0);
+        check.Expect(p.Qty == 123, "gold: Backspace -> 123");
+        p.Key(KeyUp, 0); p.Key(KeyUp, SdlKeymod.Shift); p.Key(KeyDown, SdlKeymod.Ctrl);
+        check.Expect(p.Qty == 34, "gold: Up +1, Shift+Up +10, Ctrl+Down -100");
+        p.Key(KeyEnd, 0);
+        check.Expect(p.Qty == 1234, "gold: End = all");
+        p.Key(KeyHome, 0); p.Key(KeyDown, 0);
+        check.Expect(p.Qty == 1, "gold: Home = 1, floor at 1");
+
+        p.MouseButton(true, ButtonLeft, Cx(ChipX0(4) + 4f), Cy(ChipY + 4f), 0); p.MouseButton(false, ButtonLeft, 0, 0, 0);
+        check.Expect(p.Qty == 617, "gold: Half chip -> 617");
+        p.MouseButton(true, ButtonLeft, Cx(ChipX0(3) + 4f), Cy(ChipY + 4f), 0); p.MouseButton(false, ButtonLeft, 0, 0, 0);
+        check.Expect(p.Qty == 1000, "gold: 1000 chip -> 1000");
+        p.MouseButton(true, ButtonLeft, Cx(TrackX1 + 3f), Cy(SliderY + Btn * 0.5f), 0);
+        check.Expect(p.Qty == 1234, "gold: slider right end = purse");
+        p.MouseMove(Cx(TrackX0 - 50f), Cy(SliderY));
+        check.Expect(p.Qty == 1, "gold: sliding past left end = 1");
+        p.MouseButton(false, ButtonLeft, 0, 0, 0);
+        p.MouseButton(true, ButtonLeft, Cx(PlusX0 + 4f), Cy(SliderY + 4f), SdlKeymod.Shift); p.MouseButton(false, ButtonLeft, 0, 0, 0);
+        check.Expect(p.Qty == 11, "gold: Shift+click + steps 10 -> 11");
+        p.MouseButton(true, ButtonLeft, Cx(ConfirmX0 + 4f), Cy(ActionY + 4f), 0);
+        check.Expect(dropped == 11 && !p.Open, "gold: Drop confirms and closes");
+
+        dropped = -1;
+        p.ShowGold(40, 1f, 500f, 400f, 1920f, 1080f);
+        p.MouseButton(true, ButtonLeft, Cx(ChipX0(3) + 4f), Cy(ChipY + 4f), 0); p.MouseButton(false, ButtonLeft, 0, 0, 0);
+        check.Expect(p.Qty == 40, "gold: chip beyond purse does nothing");
         p.Key(KeyEscape, 0);
-        check.Expect(!p.Open && gotQty == -1, "Esc cancels without buying");
-
-        // Unaffordable buy prompt cannot confirm
-        var poorQ = buyQ;
-        poorQ.AffordableMax = 0;
-        poorQ.PlayerGold = 10;
-        p.ShowBuy(0x5555, 0x7f000000, "Expensive Potion", in poorQ, 1f, 500f, 400f, 1920f, 1080f);
+        check.Expect(!p.Open && dropped == -1, "gold: Esc cancels without dropping");
+        p.ShowGold(0, 1f, 500f, 400f, 1920f, 1080f);
         p.Key(KeyReturn, 0);
-        check.Expect(p.Open && gotQty == -1, "unaffordable prompt cannot confirm");
+        check.Expect(p.Open && dropped == -1, "gold: empty purse cannot drop");
+        p.Hide();
 
-        // Large UI scale fits inside 1280x720
+        // 4. UI Framework integration: WindowFrame snapping (grid + neighbour + edge), AnyPlacing, and title-bar Move cursor
+        RustUiSnapSettings savedSnap = WindowSnap.Settings;
+        try
+        {
+            UiHost.Alone(() =>
+            {
+                var win = new Window(0, 0, 0, 0) { Layer = UiLayer.Popup, Focusable = false, CapturesPointer = true };
+                p.AttachWindow(win);
+                p.ShowBuy(0x1234, 0x7f000000, "Healing Potion", in buyQ, 1f, 500f, 400f, 1920f, 1080f);
+
+                check.Expect(win.CursorAt(Cx(Pad + 10f), Cy(TitleH * 0.5f)) == CursorKind.Move,
+                    "title bar reports Move cursor through attached WindowFrame");
+                check.Expect(win.CursorAt(Cx(CloseX0 + 4f), Cy(CloseY0 + 4f)) == CursorKind.Default,
+                    "close button vetoes Move cursor");
+
+                // Snap to alignment grid (20px) and neighbour right edge (x = 300)
+                WindowSnap.Settings = new RustUiSnapSettings { GridPx = 20f, CentreX = 0f, CentreY = 0f, EdgeThresh = 12f, VpW = 1920f, VpH = 1080f };
+                WindowSnap.Inject(new[] { new NuiSnapRect { X = 100f, Y = 200f, W = 200f, H = 300f } }, (1920f, 1080f));
+                try
+                {
+                    float startX = p.X, startY = p.Y;
+                    float grabX = Cx(Pad + 10f), grabY = Cy(TitleH * 0.5f);
+                    p.MouseButton(true, ButtonLeft, grabX, grabY, 0);
+                    check.Expect(p.Placing && WindowFrame.AnyPlacing, "title drag marks WindowFrame.AnyPlacing so alignment grid shows");
+                    // Drag near neighbour's right edge (300) -> snaps flush to 300
+                    p.MouseMove(grabX + (305f - startX), grabY + (203f - startY));
+                    check.Expect(MathF.Abs(p.X - 300f) < 0.01f && MathF.Abs(p.Y - 200f) < 0.01f,
+                        $"title drag snaps to neighbour & grid (got {p.X},{p.Y})");
+                    // Drag near screen left edge (4px) -> snaps flush to 0
+                    p.MouseMove(grabX + (4f - startX), grabY + (4f - startY));
+                    check.Expect(p.X == 0f && p.Y == 0f, $"title drag snaps to screen edge (got {p.X},{p.Y})");
+                    p.MouseButton(false, ButtonLeft, 0, 0, 0);
+                    check.Expect(!p.Placing && !WindowFrame.AnyPlacing, "release ends placing and hides alignment grid");
+
+                    // Focus loss cancels title & slider drags while keeping prompt open
+                    p.MouseButton(true, ButtonLeft, Cx(Pad + 10f), Cy(TitleH * 0.5f), 0);
+                    float heldX = p.X, heldY = p.Y;
+                    p.CancelGestures();
+                    p.MouseMove(Cx(Pad + 10f) + 120f, Cy(TitleH * 0.5f) + 80f);
+                    check.Expect(p.Open && p.X == heldX && p.Y == heldY && !WindowFrame.AnyPlacing,
+                        "focus loss cancels title drag cleanly");
+                }
+                finally
+                {
+                    WindowSnap.EndInject();
+                }
+                p.Hide();
+            });
+        }
+        finally
+        {
+            WindowSnap.Settings = savedSnap;
+        }
+
+        // 5. Large scale shrink-to-fit & zero-alloc warm Emit in all three modes
         p.ShowBuy(0x1234, 0x7f000000, "Healing Potion", in buyQ, 3f, 640f, 360f, 1280f, 720f);
         check.Expect(p.W <= 1280f && p.H <= 720f && p.X >= 0f && p.Y >= 0f, "3x scale fits cleanly inside 1280x720");
 
-        // Warm emit is zero-alloc in both Buy and Sell modes
         var b = new VertexBatch(0f, 0f);
         var atlas = new GlyphAtlas { LineHeight = 20f, Ascent = 15f };
         p.ShowBuy(0x1234, 0x7f000000, "Healing Potion", in buyQ, 1f, 500f, 400f, 1920f, 1080f);
         p.Emit(b, UiChrome.FlatOnly, atlas, atlas, out _, out _, out _);
-        AllocMark before = AllocMark.Start();
+        AllocMark beforeBuy = AllocMark.Start();
         for (int i = 0; i < 50; i++) { b.Clear(); p.Emit(b, UiChrome.FlatOnly, atlas, atlas, out _, out _, out _); }
-        check.Expect(before.Delta() == 0, "warm Buy Emit allocates nothing");
+        check.Expect(beforeBuy.Delta() == 0, "warm Buy Emit allocates nothing");
 
         p.ShowSell(0x4321, "Healing Potion", in sellQ, 1f, 500f, 400f, 1920f, 1080f);
         p.Emit(b, UiChrome.FlatOnly, atlas, atlas, out _, out _, out _);
@@ -668,7 +926,13 @@ internal sealed class BuyPrompt
         for (int i = 0; i < 50; i++) { b.Clear(); p.Emit(b, UiChrome.FlatOnly, atlas, atlas, out _, out _, out _); }
         check.Expect(beforeSell.Delta() == 0, "warm Sell Emit allocates nothing");
 
+        p.ShowGold(5000, 1f, 500f, 400f, 1920f, 1080f);
+        p.Emit(b, UiChrome.FlatOnly, atlas, atlas, out _, out _, out _);
+        AllocMark beforeGold = AllocMark.Start();
+        for (int i = 0; i < 50; i++) { b.Clear(); p.Emit(b, UiChrome.FlatOnly, atlas, atlas, out _, out _, out _); }
+        check.Expect(beforeGold.Delta() == 0, "warm Gold Emit allocates nothing");
+
         p.Hide();
-        log.Info(check.Ok ? "BuyPrompt.SelfCheck: passed" : "BuyPrompt.SelfCheck: FAILED");
+        log.Info(check.Ok ? "QuantityPrompt.SelfCheck: passed" : "QuantityPrompt.SelfCheck: FAILED");
     }
 }
