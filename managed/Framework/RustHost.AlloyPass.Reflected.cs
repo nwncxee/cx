@@ -2,14 +2,14 @@ using System.Runtime.InteropServices;
 
 namespace CX.Framework;
 
-/// <summary>A byte range of &lt;see cref="RustAlloyReflected.Names"/&gt;, matching &lt;c&gt;cx_alloy::reflect::Span&lt;/c&gt;.</summary>
+/// <summary>A byte range of <see cref="RustAlloyReflected.Names"/>, matching <c>cx_alloy::reflect::Span</c>.</summary>
 [StructLayout(LayoutKind.Sequential)]
 internal struct RustAlloySpan
 {
     public uint At, Len;
 }
 
-/// <summary>One loose uniform the translator gathered, matching &lt;c&gt;cx_alloy::reflect::LooseFfi&lt;/c&gt; (20 bytes).</summary>
+/// <summary>One loose uniform the translator gathered, matching <c>cx_alloy::reflect::LooseFfi</c> (20 bytes).</summary>
 [StructLayout(LayoutKind.Sequential)]
 internal struct RustAlloyLoose
 {
@@ -17,7 +17,7 @@ internal struct RustAlloyLoose
     public int Count;
 }
 
-/// <summary>One sampler, image or block a program declares, matching &lt;c&gt;cx_alloy::reflect::OpaqueFfi&lt;/c&gt;
+/// <summary>One sampler, image or block a program declares, matching <c>cx_alloy::reflect::OpaqueFfi</c>
 /// (28 bytes).</summary>
 [StructLayout(LayoutKind.Sequential)]
 internal struct RustAlloyOpaque
@@ -28,8 +28,8 @@ internal struct RustAlloyOpaque
     private byte _p0, _p1, _p2;
 }
 
-/// <summary>One program handed to a pass, matching &lt;c&gt;cx_ffi::alloy::reflected::ReflectedFfi&lt;/c&gt; (96 bytes;
-/// checked against &lt;c&gt;cxrs_alloy_reflected_abi_size&lt;/c&gt; by &lt;c&gt;ReflectedProgram.SelfCheck&lt;/c&gt;).</summary>
+/// <summary>One program handed to a pass, matching <c>cx_ffi::alloy::reflected::ReflectedFfi</c> (96 bytes;
+/// checked against <c>cxrs_alloy_reflected_abi_size</c> by <c>ReflectedProgram.SelfCheck</c>).</summary>
 [StructLayout(LayoutKind.Sequential)]
 internal unsafe struct RustAlloyReflected
 {
@@ -47,7 +47,7 @@ internal unsafe struct RustAlloyReflected
     public nuint LabelLen;
 }
 
-/// <summary>The reflected-program exports (&lt;c&gt;rust/cx_ffi/src/alloy/reflected.rs&lt;/c&gt;).</summary>
+/// <summary>The reflected-program exports (<c>rust/cx_ffi/src/alloy/reflected.rs</c>).</summary>
 public static unsafe partial class RustHost
 {
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]

@@ -8,15 +8,15 @@ using CX.Rhi;
 
 namespace CX.Alloy;
 
-/// <summary>Hands a Rust pass one content-overridable program (&lt;c&gt;cx_alloy::reflect&lt;/c&gt;): the override lookup
-/// stays with the caller, the text is translated by &lt;see cref="VkGlsl"/&gt; and compiled here, and Rust gets the two
-/// modules with the translator's declarations, reflects &lt;c&gt;CxLoose&lt;/c&gt; from those very modules and plans its
+/// <summary>Hands a Rust pass one content-overridable program (<c>cx_alloy::reflect</c>): the override lookup
+/// stays with the caller, the text is translated by <see cref="VkGlsl"/> and compiled here, and Rust gets the two
+/// modules with the translator's declarations, reflects <c>CxLoose</c> from those very modules and plans its
 /// bindings. A program whose text did not translate or compile reaches Rust as empty modules, so the pass's slot
 /// learns of the refusal the same way. Cold: once per program load.</summary>
 internal static unsafe class ReflectedProgram
 {
-    /// <summary>Slot &lt;paramref name="slot"/&gt; of pass &lt;paramref name="pass"/&gt; (&lt;c&gt;RustHost.Pass*&lt;/c&gt;) from the
-    /// two stage texts. &lt;paramref name="last"/&gt;: the caller has no other text for the slot (an override failed and
+    /// <summary>Slot <paramref name="slot"/> of pass <paramref name="pass"/> (<c>RustHost.Pass*</c>) from the
+    /// two stage texts. <paramref name="last"/>: the caller has no other text for the slot (an override failed and
     /// the shipped text did too), so a refusal is final. 0, or the refusal code Rust answered.</summary>
     internal static byte Load(VkBackend vk, byte pass, byte slot, string vs, string fs, IReadOnlyDictionary<string, uint> units,
                               string label, bool last, ExtenderLog log, VkPushTail pushTail = default)
@@ -69,7 +69,7 @@ internal static unsafe class ReflectedProgram
         return rc;
     }
 
-    /// <summary>Tells slot &lt;paramref name="slot"/&gt; the caller has no program for it this time (a text refused before
+    /// <summary>Tells slot <paramref name="slot"/> the caller has no program for it this time (a text refused before
     /// translation): empty modules, which Rust refuses as any failed text. The refusal code.</summary>
     internal static byte Refuse(VkBackend vk, byte pass, byte slot, string label, bool last)
     {

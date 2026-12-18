@@ -316,8 +316,8 @@ internal static unsafe partial class PostChainVk
         return default;
     }
 
-    /// <summary>Fragment bloom stage &lt;paramref name="fsRef"/&gt; over the full-screen vertex stage, handed to Rust's bloom
-    /// slot &lt;paramref name="slot"/&gt;: the override first, then (logged) the embedded texts when it did not build. Cold:
+    /// <summary>Fragment bloom stage <paramref name="fsRef"/> over the full-screen vertex stage, handed to Rust's bloom
+    /// slot <paramref name="slot"/>: the override first, then (logged) the embedded texts when it did not build. Cold:
     /// once per device and shader reload.</summary>
     private static void LoadStage(VkBackend vk, byte slot, string fsRef, string label, ExtenderLog log)
     {
@@ -330,9 +330,9 @@ internal static unsafe partial class PostChainVk
         LoadReflected(vk, RustHost.PassBloom, slot, embVs, embFs, label, last: true, log);
     }
 
-    /// &lt;summary&gt;A post program as a Rust pass's reflected slot: its sizing tokens expanded as GL's compile expands them,
-    /// its unbound samplers given units, then &lt;see cref="ReflectedProgram.Load"/&gt;. 0, or the refusal Rust answered (a
-    /// text whose units clash reaches Rust as refused).&lt;/summary&gt;
+    /// <summary>A post program as a Rust pass's reflected slot: its sizing tokens expanded as GL's compile expands them,
+    /// its unbound samplers given units, then <see cref="ReflectedProgram.Load"/>. 0, or the refusal Rust answered (a
+    /// text whose units clash reaches Rust as refused).</summary>
     internal static byte LoadReflected(VkBackend vk, byte pass, byte slot, string vs, string fs, string label, bool last,
                                        ExtenderLog log, VkPushTail pushTail = default)
     {
@@ -689,7 +689,7 @@ internal static unsafe partial class PostChainVk
     }
 
     /// <summary>No content override reaches post stage <paramref name="fsRef"/> or the full-screen vertex stage, as
-    /// &lt;see cref="Make"/&gt; would read the pair.</summary>
+    /// <see cref="Make"/> would read the pair.</summary>
     private static bool StockStage(string fsRef, string label, ExtenderLog log)
         => ShaderTexts.Pair(PostChain.ShdPostVs, ShaderStages.Source(PostChain.ShdPostVs), fsRef, ShaderStages.Source(fsRef),
                             log, $"PostChainVk {label}", out _, out _);
