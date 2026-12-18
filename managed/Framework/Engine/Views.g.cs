@@ -92,6 +92,7 @@ global using unsafe FeedbackHitCheckNonHostileFn = delegate* unmanaged<nint, nin
 global using unsafe SetHitcheckIgnoreListFn = delegate* unmanaged<nint, nint, void>;
 global using unsafe SdlGetModStateFn = delegate* unmanaged<int>;
 global using unsafe SdlGetKeyboardFocusFn = delegate* unmanaged<nint>;
+global using unsafe SdlShowSimpleMessageBoxFn = delegate* unmanaged<uint, byte*, byte*, nint, int>;
 global using unsafe SdlGetMouseStateFn = delegate* unmanaged<int*, int*, uint>;
 global using unsafe SdlCaptureMouseFn = delegate* unmanaged<int, int>;
 global using unsafe SdlSetWindowSizeFn = delegate* unmanaged<nint, int, int, void>;
@@ -5688,6 +5689,10 @@ public static unsafe class EngineFn
     private static bool _SdlGetKeyboardFocusDone;
     /// <inheritdoc cref="SymbolMap.SdlGetKeyboardFocus"/>
     public static SdlGetKeyboardFocusFn SdlGetKeyboardFocus => (SdlGetKeyboardFocusFn)(_SdlGetKeyboardFocusDone ? _SdlGetKeyboardFocus : Resolve(ref _SdlGetKeyboardFocus, ref _SdlGetKeyboardFocusDone, SymbolMap.SdlGetKeyboardFocus));
+    private static IntPtr _SdlShowSimpleMessageBox;
+    private static bool _SdlShowSimpleMessageBoxDone;
+    /// <inheritdoc cref="SymbolMap.SdlShowSimpleMessageBox"/>
+    public static SdlShowSimpleMessageBoxFn SdlShowSimpleMessageBox => (SdlShowSimpleMessageBoxFn)(_SdlShowSimpleMessageBoxDone ? _SdlShowSimpleMessageBox : Resolve(ref _SdlShowSimpleMessageBox, ref _SdlShowSimpleMessageBoxDone, SymbolMap.SdlShowSimpleMessageBox));
     private static IntPtr _SdlGetMouseState;
     private static bool _SdlGetMouseStateDone;
     /// <inheritdoc cref="SymbolMap.SdlGetMouseState"/>
@@ -8538,6 +8543,12 @@ public static unsafe class EngineHooks
     /// <summary>Chains onto <see cref="SymbolMap.SdlGetKeyboardFocus"/>; returns the slot holding the next layer, or null.</summary>
     public static SdlGetKeyboardFocusFn* ChainSdlGetKeyboardFocus(this HookService h, SdlGetKeyboardFocusFn handler, int priority) =>
         (SdlGetKeyboardFocusFn*)h.Chain(SymbolMap.SdlGetKeyboardFocus, (IntPtr)handler, priority);
+    /// <summary>Hooks <see cref="SymbolMap.SdlShowSimpleMessageBox"/>; returns the original, or null.</summary>
+    public static SdlShowSimpleMessageBoxFn InstallSdlShowSimpleMessageBox(this HookService h, SdlShowSimpleMessageBoxFn handler) =>
+        (SdlShowSimpleMessageBoxFn)h.Install(SymbolMap.SdlShowSimpleMessageBox, (IntPtr)handler);
+    /// <summary>Chains onto <see cref="SymbolMap.SdlShowSimpleMessageBox"/>; returns the slot holding the next layer, or null.</summary>
+    public static SdlShowSimpleMessageBoxFn* ChainSdlShowSimpleMessageBox(this HookService h, SdlShowSimpleMessageBoxFn handler, int priority) =>
+        (SdlShowSimpleMessageBoxFn*)h.Chain(SymbolMap.SdlShowSimpleMessageBox, (IntPtr)handler, priority);
     /// <summary>Hooks <see cref="SymbolMap.SdlGetMouseState"/>; returns the original, or null.</summary>
     public static SdlGetMouseStateFn InstallSdlGetMouseState(this HookService h, SdlGetMouseStateFn handler) =>
         (SdlGetMouseStateFn)h.Install(SymbolMap.SdlGetMouseState, (IntPtr)handler);

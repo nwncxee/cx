@@ -3614,6 +3614,7 @@ pub enum SymId {
     SetHitcheckIgnoreList,
     SdlGetModState,
     SdlGetKeyboardFocus,
+    SdlShowSimpleMessageBox,
     SdlGetMouseState,
     SdlCaptureMouse,
     SdlSetWindowSize,
@@ -4329,7 +4330,7 @@ pub enum SymId {
     FeedbackHitCheck,
 }
 
-pub const SYM_META: [SymMeta; 810] = [
+pub const SYM_META: [SymMeta; 811] = [
     SymMeta { const_name: "HandleWMKeyDown", linux_name: "_Z22HandleWMKeyDownMessagejj", win: WinSpec::Nm("?HandleWMKeyDownMessage@@YAHII@Z"), linux_anchored: false, unique_key: true },
     SymMeta { const_name: "WinMessageHandler", linux_name: "_Z17WinMessageHandlerP9SDL_Event", win: WinSpec::Nm("?WinMessageHandler@@YAHPEATSDL_Event@@@Z"), linux_anchored: false, unique_key: true },
     SymMeta { const_name: "SwapBuffers", linux_name: "_ZN8GLRender11SwapBuffersEP10SDL_Window", win: WinSpec::Nm("?SwapBuffers@GLRender@@CAXPEAUSDL_Window@@@Z"), linux_anchored: false, unique_key: true },
@@ -4427,6 +4428,7 @@ pub const SYM_META: [SymMeta; 810] = [
     SymMeta { const_name: "SetHitcheckIgnoreList", linux_name: "_ZN21CClientExoAppInternal21SetHitcheckIgnoreListEP4ListIP10CAurObjectE", win: WinSpec::At, linux_anchored: false, unique_key: true },
     SymMeta { const_name: "SdlGetModState", linux_name: "SDL_GetModState", win: WinSpec::Nm("SDL_GetModState"), linux_anchored: false, unique_key: true },
     SymMeta { const_name: "SdlGetKeyboardFocus", linux_name: "SDL_GetKeyboardFocus", win: WinSpec::Nm("SDL_GetKeyboardFocus"), linux_anchored: false, unique_key: true },
+    SymMeta { const_name: "SdlShowSimpleMessageBox", linux_name: "SDL_ShowSimpleMessageBox", win: WinSpec::Nm("SDL_ShowSimpleMessageBox"), linux_anchored: false, unique_key: true },
     SymMeta { const_name: "SdlGetMouseState", linux_name: "SDL_GetMouseState", win: WinSpec::Nm("SDL_GetMouseState"), linux_anchored: false, unique_key: true },
     SymMeta { const_name: "SdlCaptureMouse", linux_name: "SDL_CaptureMouse", win: WinSpec::Nm("SDL_CaptureMouse"), linux_anchored: false, unique_key: true },
     SymMeta { const_name: "SdlSetWindowSize", linux_name: "SDL_SetWindowSize", win: WinSpec::Nm("SDL_SetWindowSize"), linux_anchored: false, unique_key: true },
@@ -5143,7 +5145,7 @@ pub const SYM_META: [SymMeta; 810] = [
 ];
 
 impl SymId {
-    pub const COUNT: usize = 810;
+    pub const COUNT: usize = 811;
     #[inline]
     pub const fn meta(self) -> &'static SymMeta {
         &SYM_META[self as usize]
@@ -5247,6 +5249,7 @@ impl SymId {
             "_ZN21CClientExoAppInternal21SetHitcheckIgnoreListEP4ListIP10CAurObjectE" => Some(Self::SetHitcheckIgnoreList),
             "SDL_GetModState" => Some(Self::SdlGetModState),
             "SDL_GetKeyboardFocus" => Some(Self::SdlGetKeyboardFocus),
+            "SDL_ShowSimpleMessageBox" => Some(Self::SdlShowSimpleMessageBox),
             "SDL_GetMouseState" => Some(Self::SdlGetMouseState),
             "SDL_CaptureMouse" => Some(Self::SdlCaptureMouse),
             "SDL_SetWindowSize" => Some(Self::SdlSetWindowSize),
@@ -6060,6 +6063,7 @@ impl SymId {
             "SetHitcheckIgnoreList" => Some(Self::SetHitcheckIgnoreList),
             "SdlGetModState" => Some(Self::SdlGetModState),
             "SdlGetKeyboardFocus" => Some(Self::SdlGetKeyboardFocus),
+            "SdlShowSimpleMessageBox" => Some(Self::SdlShowSimpleMessageBox),
             "SdlGetMouseState" => Some(Self::SdlGetMouseState),
             "SdlCaptureMouse" => Some(Self::SdlCaptureMouse),
             "SdlSetWindowSize" => Some(Self::SdlSetWindowSize),
@@ -23217,6 +23221,12 @@ pub mod fns {
         let p = crate::engine::symbols::resolve_sym(super::SymId::SdlGetKeyboardFocus);
         if p == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), SdlGetKeyboardFocusFn>(core::ptr::with_exposed_provenance::<()>(p as usize)) }) }
     }
+    pub type SdlShowSimpleMessageBoxFn = unsafe extern "C" fn(u32, *mut u8, *mut u8, isize) -> i32;
+    #[inline]
+    pub fn sdl_show_simple_message_box() -> Option<SdlShowSimpleMessageBoxFn> {
+        let p = crate::engine::symbols::resolve_sym(super::SymId::SdlShowSimpleMessageBox);
+        if p == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), SdlShowSimpleMessageBoxFn>(core::ptr::with_exposed_provenance::<()>(p as usize)) }) }
+    }
     pub type SdlGetMouseStateFn = unsafe extern "C" fn(*mut i32, *mut i32) -> u32;
     #[inline]
     pub fn sdl_get_mouse_state() -> Option<SdlGetMouseStateFn> {
@@ -27262,6 +27272,13 @@ impl crate::runtime::hooks::HookManager {
     }
     pub unsafe fn chain_sdl_get_keyboard_focus(&mut self, handler: fns::SdlGetKeyboardFocusFn, priority: i32) -> *mut fns::SdlGetKeyboardFocusFn {
         self.chain_sym(SymId::SdlGetKeyboardFocus, handler as *const () as usize as isize, priority) as *mut fns::SdlGetKeyboardFocusFn
+    }
+    pub unsafe fn install_sdl_show_simple_message_box(&mut self, handler: fns::SdlShowSimpleMessageBoxFn) -> Option<fns::SdlShowSimpleMessageBoxFn> {
+        let t = self.install_sym(SymId::SdlShowSimpleMessageBox, handler as *const () as usize as isize);
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::SdlShowSimpleMessageBoxFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+    }
+    pub unsafe fn chain_sdl_show_simple_message_box(&mut self, handler: fns::SdlShowSimpleMessageBoxFn, priority: i32) -> *mut fns::SdlShowSimpleMessageBoxFn {
+        self.chain_sym(SymId::SdlShowSimpleMessageBox, handler as *const () as usize as isize, priority) as *mut fns::SdlShowSimpleMessageBoxFn
     }
     pub unsafe fn install_sdl_get_mouse_state(&mut self, handler: fns::SdlGetMouseStateFn) -> Option<fns::SdlGetMouseStateFn> {
         let t = self.install_sym(SymId::SdlGetMouseState, handler as *const () as usize as isize);

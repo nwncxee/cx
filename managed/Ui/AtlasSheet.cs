@@ -224,9 +224,11 @@ public sealed unsafe class AtlasSheet
         for (int f = 0; f < reqs.Count; f++)
         {
             FaceRequest r = reqs[f];
-            if (!float.IsFinite(r.Px) || r.Px <= 0f || r.Px > MaxFontPx || !Sfnt.ValidateForStb(r.Font, r.Index))
+            string? refusal = !float.IsFinite(r.Px) || r.Px <= 0f || r.Px > MaxFontPx ? $"its size is not within {MaxFontPx} px"
+                            : Sfnt.RefusalForStb(r.Font, r.Index);
+            if (refusal != null)
             {
-                log?.Always($"AtlasSheet: refused invalid font '{r.Typeface}' (index {r.Index}, {r.Font.Length} bytes, {r.Px} px)");
+                log?.Always($"AtlasSheet: refused invalid font '{r.Typeface}' (index {r.Index}, {r.Font.Length} bytes, {r.Px} px): {refusal}");
                 return false;
             }
             byte* fi = (byte*)(infos[f] = Marshal.AllocHGlobal(FontInfoBytes));
@@ -291,6 +293,8 @@ public sealed unsafe class AtlasSheet
             EngineFn.StbttGetCodepointBitmapBox(fi, item.Cp, item.Scale, item.Scale, &cx0, &cy0, &cx1, &cy1);
             long boxW = (long)cx1 - cx0;
             long boxH = (long)cy1 - cy0;
+            // Load-bearing: the font check passes a blank single-point glyph on the strength of this return, since the
+            // engine's stb_truetype reads past its buffer shaping one (sfnt_local_stb_refusal).
             if (boxW <= 0 || boxH <= 0) return;
             if (boxW + 2L * SdfPad > MaxGlyphDim || boxH + 2L * SdfPad > MaxGlyphDim) { results[idx].W = -1; return; }
             int gw = 0, gh = 0, x0 = 0, y0 = 0;

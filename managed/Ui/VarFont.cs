@@ -24,8 +24,8 @@ internal static unsafe class VarFont
     private const int MaxAxes = 64;
     private const int MaxTuplesPerGlyph = 4096;
     private const long MaxTupleAxisSteps = 8_000_000;
-    /// <summary>Points read across every glyph, phantoms included: real fonts spend a couple of bytes a point, so a
-    /// 16 MiB font holds far fewer, while glyphs sharing one outline through loca could otherwise read it 65,535 times.
+    /// <summary>Points read across every glyph, phantoms included: real fonts spend a couple of bytes a point, so an
+    /// ordinary font holds far fewer, while glyphs sharing one outline through loca could otherwise read it 65,535 times.
     /// Each point holds about 33 bytes while instancing, so this keeps that to a few hundred MiB.</summary>
     internal const long MaxPoints = 8_000_000;
     /// <summary>Points visited across every gvar tuple, each tuple costing its glyph's point count: the heaviest local

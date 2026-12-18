@@ -341,7 +341,7 @@ public static unsafe partial class TextRig
             {
                 if (_log != null && _requests.Count > 0)
                 {
-                    _sheet = FirstBake(_requests, r => AtlasSheet.Bake(r, Ranges, Icons, StartSide, _log, BuildCpuMips));
+                    _sheet = FirstSheet(_log);
                     _log.Info(_sheet != null ? "TextRig: atlas ready" : "TextRig: atlas bake unavailable");
                 }
                 ok = _sheet != null;
@@ -706,9 +706,68 @@ public static unsafe partial class TextRig
                 _batchFullRebake = true;
                 return;
             }
-            _sheet = FirstBake(_requests, r => AtlasSheet.Bake(r, Ranges, Icons, StartSide, log, BuildCpuMips));
+            _sheet = FirstSheet(log);
             log.Info(_sheet != null ? "TextRig: atlas ready" : "TextRig: atlas bake unavailable");
         }
+    }
+
+    /// <summary>The bindings <c>default</c> falls back through when the first bake refuses its font: the load-time one
+    /// (the embedded font or <c>font.default=</c>), then the embedded font itself.</summary>
+    private static readonly string[] FallbackBindings = { DefaultFace, FontRegistry.EmbeddedName };
+
+    /// <summary>The first sheet, baked from <see cref="_requests"/>. A <c>ui.typeface</c> or <c>font.default=</c> font the
+    /// bake refuses does not leave the UI without a sheet: <c>default</c> is rebound down <see cref="FallbackBindings"/>
+    /// and baked again, so the knob may say a name the screen does not show -- logged, and said in a dialog.</summary>
+    private static AtlasSheet? FirstSheet(ExtenderLog log)
+    {
+        AtlasSheet? Bake() => FirstBake(_requests, r => AtlasSheet.Bake(r, Ranges, Icons, StartSide, log, BuildCpuMips));
+        AtlasSheet? sheet = Bake();
+        if (sheet != null) return sheet;
+        string asked = _typeface;
+        string why = Sfnt.RefusalForStb(_requests[0].Font, _requests[0].Index) ?? "its glyphs could not be drawn";
+        sheet = RescueBake(FallbackBindings, Rebind, Bake, out string? drawn);
+        if (sheet == null) return null;
+        log.Always($"TextRig: the first bake refused typeface {asked} ({why}); drawing the {drawn} font instead");
+        OsDialog.Warn(log, RefusedFontText(asked == DefaultFace ? "font.default" : UiKnobs.Typeface.V, why));
+        return sheet;
+    }
+
+    /// <summary>The longest font name the refused-font dialog shows.</summary>
+    private const int DialogNameChars = 64;
+
+    /// <summary>What the dialog says when the UI's font is refused. <paramref name="name"/> may be a font's own text, so it
+    /// is shown without control characters and cut to <see cref="DialogNameChars"/>; <paramref name="why"/> is CX's words.
+    /// No file path: a dialog gets screenshotted, and the path is in cx.log.</summary>
+    internal static string RefusedFontText(string name, string why)
+    {
+        string shown = string.Concat(name.Where(c => !char.IsControl(c)).Take(DialogNameChars));
+        return $"The UI font \"{shown}\" is not valid and cannot be used: {why}.\n\n"
+             + "The built-in font is used instead. To stop this message, pick another font under Typeface in the CX settings "
+             + "(the gear in the Options menu).\n\nDetails are in cx.log.";
+    }
+
+    /// <summary>Bind <c>default</c> to <paramref name="name"/> and point its requests there. False when that is unknown,
+    /// refused, or the very font the requests already hold, which the bake has just refused.</summary>
+    private static bool Rebind(string name)
+    {
+        if (!FontRegistry.Bind(name) || FontRegistry.Bytes(DefaultFace) is not byte[] bytes) return false;
+        _typeface = DefaultFace;
+        if (ReferenceEquals(bytes, _requests[0].Font)) return false;
+        Retarget(bytes, FontRegistry.Index(DefaultFace));
+        return true;
+    }
+
+    /// <summary>After a refused first bake: <paramref name="bake"/> again on each of <paramref name="bindings"/> that
+    /// <paramref name="rebind"/> says is another font, until one gives a sheet; <paramref name="drawn"/> names it.</summary>
+    internal static T? RescueBake<T>(string[] bindings, Func<string, bool> rebind, Func<T?> bake, out string? drawn) where T : class
+    {
+        foreach (string name in bindings)
+        {
+            if (!rebind(name)) continue;
+            if (bake() is T sheet) { drawn = name; return sheet; }
+        }
+        drawn = null;
+        return null;
     }
 
     /// <summary>The first sheet: <paramref name="bake"/> over <paramref name="reqs"/>, and when that refuses, over the
