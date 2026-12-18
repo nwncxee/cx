@@ -610,6 +610,8 @@ internal static unsafe partial class PostChainVk
           + $"{sizeof(RustAlloyResolvePush)} and {sizeof(RustAlloyPostImages)} bytes here and "
           + $"{RustHost.cxrs_alloy_resolve_abi_size(0)}, {RustHost.cxrs_alloy_resolve_abi_size(1)}, "
           + $"{RustHost.cxrs_alloy_resolve_abi_size(2)} and {RustHost.cxrs_alloy_resolve_abi_size(3)} in Rust");
+        check.Expect(RustHost.cxrs_alloy_post_aux_abi_size() == (nuint)sizeof(RustAlloyPostAuxFrame),
+            $"the post programs' frame is {sizeof(RustAlloyPostAuxFrame)} bytes here and {RustHost.cxrs_alloy_post_aux_abi_size()} in Rust");
         return check.Ok;
     }
 

@@ -48,28 +48,22 @@ internal static unsafe partial class PostStack
         public bool FsrReset;
         /// <summary>This frame's bare sky already carries the volumetric fog, laid ahead of the blended passes.</summary>
         public bool SkyFogged;
-        /// <summary>The bare-sky fog laid before FSR: its program and its loose terms.</summary>
-        public GuiVkProg? SkyFog;
-        public bool SkyFogTried, SkyFogSaid;
-        public int FJitter = -1, FVFog = -1, FVFogVp = -1;
-        /// <summary>The DoF-blurred sky coverage: its program, target on <see cref="AliasLanes.Narrow"/>, and loose terms.</summary>
-        public GuiVkProg? DofSky;
-        public bool DofSkyTried, DofSkySaid;
+        /// <summary>The post chain's own programs Rust draws (<c>cx_alloy::post_aux</c>), a bit per
+        /// <c>RustHost.PostAux*</c> slot: handed over since the device or the last shader reload, and refused.</summary>
+        public int AuxTried, AuxRefused;
+        /// <summary>The bare-sky fog's refusal was said.</summary>
+        public bool SkyFogSaid;
+        /// <summary>The DoF-blurred sky coverage: its target on <see cref="AliasLanes.Narrow"/>.</summary>
+        public bool DofSkySaid;
         public ImageId DofSkyImg;
         public int DofSkyW, DofSkyH;
-        public int DSize = -1, DJitter = -1, DDepthLin = -1, DFocus = -1, DCoc = -1;
-        /// <summary>The sky coverage under FSR: its program, its two display-size images taking turns, and whether
-        /// the one last written holds a history.</summary>
-        public GuiVkProg? Cover;
-        public bool CoverTried, CoverValid, CoverSaid;
+        /// <summary>The sky coverage under FSR: its two display-size images taking turns, and whether the one last
+        /// written holds a history.</summary>
+        public bool CoverValid, CoverSaid;
         public ImageId Cover0, Cover1;
         public int CoverW, CoverH, CoverCur;
         /// <summary>The coverage pair's move-backs as last seen.</summary>
         public int CoverMoves;
-        public int CRender = -1, CJitter = -1, CBlend = -1;
-        public GuiVkProg? Taa;
-        public bool TaaTried;
-        public int TBlend = -1, TJitterPx = -1, TUpsample = -1;
         /// <summary>The live stages Vulkan cannot draw yet, as last said; null before the first frame.</summary>
         public string? Missing;
         /// <summary>The stages drawn, one bit per stage, as last said; -1 before the first frame.</summary>
@@ -138,11 +132,10 @@ internal static unsafe partial class PostStack
         }
         _vk.SharpVib.P?.Destroy(vk);
         _vk.SharpVib = new StageVk();
-        _vk.SkyFog?.Destroy(vk); _vk.SkyFog = null; _vk.SkyFogTried = false; _vk.SkyFogSaid = false;
-        _vk.DofSky?.Destroy(vk); _vk.DofSky = null; _vk.DofSkyTried = false; _vk.DofSkySaid = false;
-        _vk.Cover?.Destroy(vk); _vk.Cover = null; _vk.CoverTried = false; _vk.CoverSaid = false;
+        RustHost.cxrs_alloy_programs_drop(vk.Handle, RustHost.PassPostAux);
+        _vk.AuxTried = _vk.AuxRefused = 0;
+        _vk.SkyFogSaid = _vk.DofSkySaid = _vk.CoverSaid = false;
         MotionVectors.DropPrograms(vk);
-        _vk.Taa?.Destroy(vk); _vk.Taa = null; _vk.TaaTried = false;
         FbPostStage.DropProgram();
     }
 
@@ -154,7 +147,7 @@ internal static unsafe partial class PostStack
     internal static bool StagesDraw => Post.Stack.V && _gspI != null;
 
     /// <summary>Is the Vulkan taa stage refused on this device? The frame then draws unjittered.</summary>
-    internal static bool TaaVkFailed => (_vk.TaaTried && _vk.Taa == null) || (_vk.Dev is VkBackend d && MotionVectors.FailedOn(d));
+    internal static bool TaaVkFailed => (_vk.AuxRefused & 1 << RustHost.PostAuxTaa) != 0 || (_vk.Dev is VkBackend d && MotionVectors.FailedOn(d));
 
     /// <summary>The post chain and the stack on Vulkan: the resolve into the stack's first image (or the screen
     /// when no stage is live), each live stage after it, the last into the screen with the dither. The taa stage
@@ -308,7 +301,7 @@ internal static unsafe partial class PostStack
             bool last = --left == 0;
             ImageId into = last ? vk.Screen() : write;
             cl.BeginLabel(fused ? "stage sharpen+vibrance"u8 : st.Label ??= System.Text.Encoding.UTF8.GetBytes("stage " + st.Name));
-            ImageId hist = st.Name == "taa" ? TaaResolve(cl, s, read, depth, log) : default;
+            ImageId hist = st.Name == "taa" ? TaaResolve(vk, cl, s, read, depth, log) : default;
             bool aa = st.Name == "aa";
             if (aa) SmaaStage.PassesVk(cl, read, depth, log);
             PostChainVk.Open(v.P!);
@@ -485,18 +478,7 @@ internal static unsafe partial class PostStack
     private static bool TaaReady(VkBackend vk, StackVkState s, int* viewport, int dw, int dh, Matrix4x4* vp,
                                  Matrix4x4* vpClean, ImageId depth, CommandList cl, ExtenderLog log)
     {
-        if (!s.TaaTried)
-        {
-            s.TaaTried = true;
-            s.Taa = PostChainVk.Program(vk, PostChain.FullscreenVs, TaaStage.TaaFs, "TAA resolve", p =>
-            {
-                s.TBlend = p.Loc("uBlend"); s.TJitterPx = p.Loc("uJitterPx"); s.TUpsample = p.Loc("uUpsample");
-            }, log);
-            if (s.Taa == null)
-                log.Always("PostStack: the Vulkan TAA resolve did not build (logged above) -- the taa stage sits the session "
-                         + "out and the frame draws unjittered");
-        }
-        if (s.Taa == null) return false;
+        if (!AuxReady(vk, s, RustHost.PostAuxTaa, log)) return false;
         if (s.Hist0.IsNull || s.HistW != dw || s.HistH != dh)
         {
             vk.Destroy(s.Hist0); vk.Destroy(s.Hist1);
@@ -560,25 +542,19 @@ internal static unsafe partial class PostStack
     {
         if (_vk.Dev != vk) _vk = new StackVkState { Dev = vk };
         StackVkState s = _vk;
-        if (!s.CoverTried)
-        {
-            s.CoverTried = true;
-            s.Cover = PostChainVk.Program(vk, PostChain.FullscreenVs, ShaderSource.Get(SkyCoverFs), "sky coverage", p =>
-            {
-                s.CRender = p.Loc("uRenderSize"); s.CJitter = p.Loc("uJitterPx"); s.CBlend = p.Loc("uBlend");
-            }, log);
-        }
-        if (s.Cover == null || !CoverPair(vk, s, dw, dh)) return SkyRefused(s, depth, "its program or its images were refused", log);
+        if (!AuxReady(vk, s, RustHost.PostAuxCover, log) || !CoverPair(vk, s, dw, dh))
+            return SkyRefused(s, depth, "its program or its images were refused", log);
         CoverFollow(vk, s);
         ImageId read = s.CoverCur == 0 ? s.Cover0 : s.Cover1, write = s.CoverCur == 0 ? s.Cover1 : s.Cover0;
         cl.BeginLabel("fsr sky coverage"u8);
-        PostChainVk.Open(s.Cover);
-        LooseBlock.Set(s.CRender, new Vector2(rw, rh));
-        LooseBlock.Set(s.CJitter, new Vector2(PostChain.JitterX * rw * 0.5f, PostChain.JitterY * rh * 0.5f));
-        LooseBlock.Set(s.CBlend, reset || !s.CoverValid ? 1f : SkyCoverBlend);
-        int at = PostChainVk.Close(cl, s.Cover);
-        bool drew = PostChainVk.Draw(cl, s.Cover, Format.R16F, PostChainVk.Blend.None, write, LoadOp.DontCare, new Rect(0, 0, dw, dh), at,
-                                     new PostChainVk.Inputs(default, default, depth, read, vel, HistLinear: true), log);
+        var f = new RustAlloyPostAuxFrame
+        {
+            Size = new Vector2(rw, rh),
+            Jitter = new Vector2(PostChain.JitterX * rw * 0.5f, PostChain.JitterY * rh * 0.5f),
+            Blend = reset || !s.CoverValid ? 1f : SkyCoverBlend,
+            Images = PostChainVk.PostImages(new PostChainVk.Inputs(default, default, depth, read, vel, HistLinear: true)),
+        };
+        bool drew = Aux(vk, cl, s, RustHost.PostAuxCover, ref f, write, Format.R16F, LoadOp.DontCare, dw, dh, log) == AuxDrawn.Drew;
         cl.EndLabel();
         if (!drew) return SkyRefused(s, depth, "its pipeline was refused", log);
         s.CoverCur ^= 1;
@@ -596,24 +572,17 @@ internal static unsafe partial class PostStack
         StackVkState s = _vk;
         s.SkyFogged = false;
         if (dome || !FogVolume.Built || !PostChainVk.Ensure(vk, log)) return false;
-        if (!s.SkyFogTried)
-        {
-            s.SkyFogTried = true;
-            s.SkyFog = PostChainVk.Program(vk, PostChain.FullscreenVs, ShaderSource.Get(SkyFogFs), "bare-sky fog", p =>
-            {
-                s.FJitter = p.Loc("uJitterUv"); s.FVFog = p.Loc("uVFog"); s.FVFogVp = p.Loc("uVFogVp");
-            }, log);
-        }
         bool drew = false;
-        if (s.SkyFog != null)
+        if (AuxReady(vk, s, RustHost.PostAuxSkyFog, log))
         {
             cl.BeginLabel("bare-sky fog"u8);
-            PostChainVk.Open(s.SkyFog);
-            LooseBlock.Set(s.FJitter, PostChain.JitterUv);
-            FogVolume.Upload(s.FVFog, s.FVFogVp, capture: false);
-            int at = PostChainVk.Close(cl, s.SkyFog);
-            drew = PostChainVk.Draw(cl, s.SkyFog, Format.Rgba16F, PostChainVk.Blend.Fog, hdr, LoadOp.Load, new Rect(0, 0, rw, rh), at,
-                                    new PostChainVk.Inputs(default, default, depth), log);
+            var f = new RustAlloyPostAuxFrame
+            {
+                Jitter = PostChain.JitterUv,
+                Images = PostChainVk.PostImages(new PostChainVk.Inputs(default, default, depth)),
+            };
+            f.VFog = FogVolume.Terms(capture: false, out f.VFogVp);
+            drew = Aux(vk, cl, s, RustHost.PostAuxSkyFog, ref f, hdr, Format.Rgba16F, LoadOp.Load, rw, rh, log) == AuxDrawn.Drew;
             cl.EndLabel();
         }
         if (!drew && !s.SkyFogSaid)
@@ -633,15 +602,6 @@ internal static unsafe partial class PostStack
         if (_vk.Dev != vk) _vk = new StackVkState { Dev = vk };
         StackVkState s = _vk;
         if (!PostChainVk.Ensure(vk, log)) return sky;
-        if (!s.DofSkyTried)
-        {
-            s.DofSkyTried = true;
-            s.DofSky = PostChainVk.Program(vk, PostChain.FullscreenVs, ShaderSource.Get(DofSkyFs), "dof sky coverage", p =>
-            {
-                s.DSize = p.Loc("uSize"); s.DJitter = p.Loc("uJitterUv"); s.DDepthLin = p.Loc("uDepthLin");
-                s.DFocus = p.Loc("uFocus"); s.DCoc = p.Loc("uCoc");
-            }, log);
-        }
         if (s.DofSkyImg.IsNull || s.DofSkyW != w || s.DofSkyH != h)
         {
             vk.Destroy(s.DofSkyImg);
@@ -649,19 +609,19 @@ internal static unsafe partial class PostStack
             s.DofSkyW = w; s.DofSkyH = h;
         }
         bool drew = false;
-        if (s.DofSky != null && !s.DofSkyImg.IsNull)
+        if (!s.DofSkyImg.IsNull && AuxReady(vk, s, RustHost.PostAuxDofSky, log))
         {
             cl.BeginLabel("dof sky coverage"u8);
-            PostChainVk.Open(s.DofSky);
-            LooseBlock.Set(s.DSize, new Vector2(w, h));
-            LooseBlock.Set(s.DJitter, new Vector2(cmd.JitterUvX, cmd.JitterUvY));
-            LooseBlock.Set(s.DDepthLin, new Vector2(cmd.DepthB, cmd.DepthA));
-            LooseBlock.Set(s.DFocus, new Vector4(cmd.FocusNear, cmd.FocusFar, cmd.DepthMin, cmd.DepthMax));
-            LooseBlock.Set(s.DCoc, new Vector4(cmd.CocScale, 0.5f * DepthOfField.CocLimitFactor * h, sky.Cover ? 1f : 0f, 0f));
-            int at = PostChainVk.Close(cl, s.DofSky);
-            drew = PostChainVk.Draw(cl, s.DofSky, Format.R16F, PostChainVk.Blend.None, s.DofSkyImg, LoadOp.DontCare,
-                                    new Rect(0, 0, w, h), at,
-                                    new PostChainVk.Inputs(default, default, depth, sky.Cover ? sky.Image : default, HistLinear: true), log);
+            var f = new RustAlloyPostAuxFrame
+            {
+                Size = new Vector2(w, h),
+                Jitter = new Vector2(cmd.JitterUvX, cmd.JitterUvY),
+                DepthLin = new Vector2(cmd.DepthB, cmd.DepthA),
+                Focus = new Vector4(cmd.FocusNear, cmd.FocusFar, cmd.DepthMin, cmd.DepthMax),
+                Coc = new Vector4(cmd.CocScale, 0.5f * DepthOfField.CocLimitFactor * h, sky.Cover ? 1f : 0f, 0f),
+                Images = PostChainVk.PostImages(new PostChainVk.Inputs(default, default, depth, sky.Cover ? sky.Image : default, HistLinear: true)),
+            };
+            drew = Aux(vk, cl, s, RustHost.PostAuxDofSky, ref f, s.DofSkyImg, Format.R16F, LoadOp.DontCare, w, h, log) == AuxDrawn.Drew;
             cl.EndLabel();
         }
         if (!drew)
@@ -747,22 +707,112 @@ internal static unsafe partial class PostStack
     }
 
     /// <summary>The accumulator: this frame against the reprojected, clipped history into the other history image,
-    /// which the stage draw then copies out with the sharpen. Its image.</summary>
-    private static ImageId TaaResolve(CommandList cl, StackVkState s, ImageId cur, ImageId depth, ExtenderLog log)
+    /// which the stage draw then copies out with the sharpen. Its image; <paramref name="cur"/> itself, with the
+    /// history started over, when the accumulator did not draw.</summary>
+    private static ImageId TaaResolve(VkBackend vk, CommandList cl, StackVkState s, ImageId cur, ImageId depth, ExtenderLog log)
     {
         ImageId read = s.Cur == 0 ? s.Hist0 : s.Hist1, write = s.Cur == 0 ? s.Hist1 : s.Hist0;
         cl.BeginLabel("taa accumulate"u8);
-        PostChainVk.Open(s.Taa!);
-        LooseBlock.Set(s.TBlend, s.HistValid ? PostChain.TaaBlend : 1f);
-        LooseBlock.Set(s.TUpsample, s.Up ? 1 : 0);
-        LooseBlock.Set(s.TJitterPx, [PostChain.JitterX * 0.5f * s.W, PostChain.JitterY * 0.5f * s.H]);
-        int at = PostChainVk.Close(cl, s.Taa!);
-        PostChainVk.Draw(cl, s.Taa!, Format.Rgba16F, PostChainVk.Blend.None, write, LoadOp.DontCare, new Rect(0, 0, s.HistW, s.HistH), at,
-                         new PostChainVk.Inputs(cur, default, depth, read, VkVelocity, HistLinear: true,
-                                                React: AlloyRenderer.VkReactiveMask), log);
+        var f = new RustAlloyPostAuxFrame
+        {
+            Blend = s.HistValid ? PostChain.TaaBlend : 1f,
+            Upsample = s.Up ? 1 : 0,
+            Jitter = new Vector2(PostChain.JitterX * 0.5f * s.W, PostChain.JitterY * 0.5f * s.H),
+            Images = PostChainVk.PostImages(new PostChainVk.Inputs(cur, default, depth, read, VkVelocity, HistLinear: true,
+                                                                   React: AlloyRenderer.VkReactiveMask)),
+        };
+        bool drew = Aux(vk, cl, s, RustHost.PostAuxTaa, ref f, write, Format.Rgba16F, LoadOp.DontCare, s.HistW, s.HistH, log) == AuxDrawn.Drew;
         cl.EndLabel();
+        if (!drew)
+        {
+            s.HistValid = false;
+            return cur;
+        }
         s.Cur ^= 1;
         s.HistValid = true;
         return write;
+    }
+
+    /// <summary>How one of the post chain's own draws went.</summary>
+    private enum AuxDrawn : byte { Drew, Skipped, Failed }
+
+    /// <summary>The rounds one draw takes at most: a program load and the evictions making room for the block.</summary>
+    private const int AuxRounds = 72;
+
+    /// <summary>The bytes the programs' uniform arena asks of the device (<c>cx_alloy::reflect::UniformArena</c>).</summary>
+    private const long AuxBlockBytes = 32 << 10;
+
+    /// <summary>Program <paramref name="slot"/> handed to Rust once per device and shader reload; false when it was refused
+    /// (said once).</summary>
+    private static bool AuxReady(VkBackend vk, StackVkState s, byte slot, ExtenderLog log)
+    {
+        int bit = 1 << slot;
+        if ((s.AuxTried & bit) == 0)
+        {
+            s.AuxTried |= bit;
+            (string fs, string label) = slot switch
+            {
+                RustHost.PostAuxTaa => (TaaStage.TaaFs, "TAA resolve"),
+                RustHost.PostAuxCover => (ShaderSource.Get(SkyCoverFs), "sky coverage"),
+                RustHost.PostAuxSkyFog => (ShaderSource.Get(SkyFogFs), "bare-sky fog"),
+                _ => (ShaderSource.Get(DofSkyFs), "dof sky coverage"),
+            };
+            if (PostChainVk.LoadReflected(vk, RustHost.PassPostAux, slot, PostChain.FullscreenVs, fs, label, last: true, log) == 0)
+            {
+                s.AuxRefused &= ~bit;
+            }
+            else
+            {
+                s.AuxRefused |= bit;
+                if (slot == RustHost.PostAuxTaa)
+                    log.Always("PostStack: the Vulkan TAA resolve did not build (logged above) -- the taa stage sits the session "
+                             + "out and the frame draws unjittered");
+            }
+        }
+        return (s.AuxRefused & bit) == 0;
+    }
+
+    /// <summary>One draw of program <paramref name="slot"/> over <paramref name="w"/> x <paramref name="h"/> of
+    /// <paramref name="into"/>, recorded in Rust and spliced; the terms and images in <paramref name="f"/>.</summary>
+    private static AuxDrawn Aux(VkBackend vk, CommandList cl, StackVkState s, byte slot, ref RustAlloyPostAuxFrame f, ImageId into,
+                                Format fmt, LoadOp load, int w, int h, ExtenderLog log)
+    {
+        f.Slot = slot;
+        f.Seq = (uint)AlloyRenderer.FrameSeq;
+        f.RectW = w; f.RectH = h;
+        f.Into = into.Value;
+        f.Fmt = (byte)fmt;
+        f.Load = (byte)load;
+        RustAlloyResolveOut o;
+        int evictions = 0;
+        bool lastTry = false;
+        for (int round = 0; round < AuxRounds; round++)
+        {
+            f.LastTry = lastTry ? (byte)1 : (byte)0;
+            fixed (RustAlloyPostAuxFrame* pf = &f)
+            {
+                switch (RustHost.cxrs_alloy_post_aux_record(vk.Handle, pf, &o))
+                {
+                    case RustHost.PassRecorded:
+                        if (o.Bytes > 0)
+                        {
+                            cl.AppendRust(o.Bytes);
+                            VkBindTally.Count(VkBindBy.Post, o.Binds);
+                        }
+                        vk.WakeLinkerIfQueued();   // the pipeline is made per target format as it records
+                        return o.Skipped != 0 ? AuxDrawn.Skipped : AuxDrawn.Drew;
+                    case RustHost.PassNeedPrograms:
+                        s.AuxTried &= ~(int)o.Need;
+                        if (!AuxReady(vk, s, slot, log)) return AuxDrawn.Failed;
+                        break;
+                    case RustHost.PassNeedRoom:
+                        if (!vk.MakeRoom(AuxBlockBytes, ref evictions, ref lastTry)) return AuxDrawn.Failed;
+                        break;
+                    default:
+                        return AuxDrawn.Failed;
+                }
+            }
+        }
+        return AuxDrawn.Failed;
     }
 }
