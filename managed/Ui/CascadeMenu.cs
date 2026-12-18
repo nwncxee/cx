@@ -175,6 +175,9 @@ public sealed partial class CascadeMenu
     public float MaxW => 360f * S;
     /// <summary>Inset of the icon square inside its row-height cell.</summary>
     public float IconInset => 2f * S;
+    /// <summary>Keycap badge box size (linear in <see cref="S"/> so radial scaling stays exact).</summary>
+    private float KeyBadgeW => 16f * S;
+    private static readonly string[] HotkeyLabels = { "1", "2", "3", "4", "5", "6", "7", "8", "9" };
     /// <summary>Narrowest level, in row heights, so a list of one-letter labels still reads as a menu.</summary>
     private const float MinWRows = 4f;
 
@@ -189,6 +192,8 @@ public sealed partial class CascadeMenu
 
     /// <summary>Off, a left press never becomes a row drag (the owner's layout is locked); a click still activates.</summary>
     public bool DragEnabled = true;
+    /// <summary>Show subtle 1-9 keycap badges on actionable rows of the menu (off for context edit popups).</summary>
+    public bool ShowHotkeys;
     /// <summary>Drill-down mode: a child replaces its parent in place, under a Back band that returns to it (rows,
     /// scroll and hover kept); only the deepest level shows, takes input and reports icons. Submenu rows open on the
     /// click's release, never on the dwell (the pointer would land on the new list and descend again), and a drag
@@ -285,7 +290,17 @@ public sealed partial class CascadeMenu
 
     private static bool HasIcon(in CascadeItem it) => it.IconHandle != IntPtr.Zero || !string.IsNullOrEmpty(it.Icon);
 
-    /// <summary>Measure a level: icon column, widest label + count + mark, the gutter when it scrolls. Cold.</summary>
+    private static int LeadOf(CascadeItem[] items)
+    {
+        int n = 0;
+        while (n < items.Length && items[n].Tag == null) n++;
+        return n;
+    }
+
+    private float BadgeCol(CascadeItem[] items)
+        => ShowHotkeys && Row == null && LeadOf(items) < items.Length ? KeyBadgeW + Pad : 0f;
+
+    /// <summary>Measure a level: optional hotkey badge, icon column, widest label + count + mark, the gutter when it scrolls. Cold.</summary>
     private float Layout(CascadeLevel lv, CascadeItem[] items, bool hasBack = false)
     {
         var atlas = _atlas!;
@@ -294,13 +309,15 @@ public sealed partial class CascadeMenu
         for (int i = 0; i < items.Length; i++) if (HasIcon(in items[i])) { lv.HasIcons = true; break; }
         lv.Mark = atlas.TryGet(0x203A, out Glyph mg) ? 0x203A : '>';
         float markW = atlas.TryGet(lv.Mark, out mg) ? mg.Advance : 0f;
-        float w = 0f, iconCol = lv.HasIcons ? ItemH : 0f;
+        float w = 0f, iconCol = lv.HasIcons ? ItemH : 0f, badgeCol = BadgeCol(items);
+        int lead = ShowHotkeys && Row == null ? LeadOf(items) : 0;
         for (int i = 0; i < items.Length; i++)
         {
             ref CascadeItem it = ref items[i];
+            float bCol = i >= lead ? badgeCol : 0f;
             float rw = Row is { } row
                 ? row.Lead + (lv.HasIcons ? ItemH - 2f * row.IconInset + row.Gap : 0f) + UiText.Measure(atlas, it.Label ?? "", TextSpacing) + row.Trail
-                : iconCol + Pad + UiText.Measure(atlas, it.Label ?? "") + Pad;
+                : bCol + iconCol + Pad + UiText.Measure(atlas, it.Label ?? "") + Pad;
             if (!string.IsNullOrEmpty(it.Count)) rw += UiText.Measure(atlas, it.Count) + Pad;
             if (it.HasChildren) rw += markW + Pad;
             if (rw > w) w = rw;
@@ -520,6 +537,25 @@ public sealed partial class CascadeMenu
         return CascadeAction.None;
     }
 
+    /// <summary>Trigger row <paramref name="row"/> on the deepest open level via a number hotkey (leaf activates,
+    /// submenu opens its children, disabled row is inert).</summary>
+    public CascadeAction HotkeyRow(int row)
+    {
+        if (!Open || RowDrag) return CascadeAction.None;
+        int l = Depth - 1;
+        var lv = _lv[l];
+        if ((uint)row >= (uint)lv.Items.Length) return CascadeAction.None;
+        ref CascadeItem it = ref lv.Items[row];
+        if (it.Disabled) return CascadeAction.None;
+        if (it.HasChildren)
+        {
+            UiSound.PlayButton();
+            return CascadeAction.RequestChildren(l, row);
+        }
+        UiSound.PlayRadialSelect();
+        return CascadeAction.Activate(l, row);
+    }
+
     /// <summary>One row under a <see cref="CascadeStyle.Rows"/> look: its fill, stripe and outline, the hover's fill and
     /// outline over them when <paramref name="lit"/>, and a group's rule along the top, inset by <paramref name="pad"/>.</summary>
     private void DrawRow(VertexBatch b, in CascadeStyle st, in CascadeItem it, float x0, float top, float x1, bool lit, float pad, float alpha)
@@ -612,6 +648,10 @@ public sealed partial class CascadeMenu
                 b.Rect(x0, y0 - 1f, x1, y0, frame.r, frame.g, frame.b, frame.a * alpha);
             }
             int owning = i + 1 < Depth ? _lv[i + 1].ParentRow : -1;
+            int lead = ShowHotkeys && Row == null ? LeadOf(lv.Items) : 0;
+            float badgeCol = BadgeCol(lv.Items);
+            float badgeSize = KeyBadgeW;
+            bool activeLevel = i == Depth - 1;
             b.ClipY(y0, y1);
             for (int r = 0; r < lv.Items.Length; r++)
             {
@@ -626,14 +666,33 @@ public sealed partial class CascadeMenu
                 else if (r == lv.Hover) b.Rect(x0, top, fillR, top + ItemH, active.r, active.g, active.b, active.a * 0.55f * alpha);
                 float a = (it.Disabled ? DisabledAlpha : 1f) * st.TextAlpha * alpha;
                 if (RowDrag && i == _pressLevel && r == _pressRow) a *= DragSourceAlpha;
+                float rowBadge = badgeCol > 0f && r >= lead ? badgeCol : 0f;
+                int hkDigit = rowBadge > 0f ? RustHost.RadialRowHotkeyDigit(r, lead) : 0;
+                if (hkDigit > 0)
+                {
+                    float bx0 = x0 + pad + po;
+                    float by0 = top + (ItemH - badgeSize) / 2f + po;
+                    float bx1 = bx0 + badgeSize, by1 = by0 + badgeSize;
+                    bool lit = activeLevel && (r == lv.Hover || rowPressed);
+                    float keyMul = activeLevel ? 1f : 0.35f;
+                    float ka = (it.Disabled ? DisabledAlpha : 1f) * alpha * keyMul;
+                    if (lit) b.Rect(bx0, by0, bx1, by1, tr, tg, tb, 0.22f * ka);
+                    else b.Rect(bx0, by0, bx1, by1, tr, tg, tb, 0.10f * ka);
+                    Outline(b, bx0, by0, bx1, by1, (tr, tg, tb, lit ? 0.55f : 0.28f), ka);
+                    string kstr = HotkeyLabels[hkDigit - 1];
+                    float kw = UiText.Measure(atlas, kstr);
+                    float kx = bx0 + (badgeSize - kw) / 2f;
+                    float kbase = top + baseDrop + vpad + po;
+                    UiText.Draw(b, atlas, kstr, kx, kbase, textRgb, bx1, (lit ? 1f : 0.82f) * a * keyMul);
+                }
                 // Icons draw unclipped in the owner's pass, so only a square wholly inside the band is reported.
-                float iconX = (Row is { } rl ? x0 + rl.Lead : x0 + inset) + po, iconY = Row is { } rt ? rt.IconInset : inset;
+                float iconX = (Row is { } rl ? x0 + rl.Lead : x0 + rowBadge + inset) + po, iconY = Row is { } rt ? rt.IconInset : inset;
                 float iconSize = ItemH - 2f * iconY;
                 if (iconCol > 0f && HasIcon(in it) && top >= y0 && top + ItemH <= y1 && _iconN < _icons.Length)
                     _icons[_iconN++] = new IconQuad(it.Icon, iconX, top + iconY + po, iconSize, a, it.IconHandle);
                 float baseline = top + baseDrop + vpad + po, right = textClip;
                 if (it.HasChildren && hasMark) { right -= markW; b.Glyph(mg, right + po, baseline, tr, tg, tb, a); right -= pad; }
-                float labelX = (Row is { } lr ? x0 + lr.Lead + (iconCol > 0f ? iconSize + lr.Gap : 0f) : x0 + iconCol + pad) + po;
+                float labelX = (Row is { } lr ? x0 + lr.Lead + (iconCol > 0f ? iconSize + lr.Gap : 0f) : x0 + rowBadge + iconCol + pad) + po;
                 if (!string.IsNullOrEmpty(it.Count))
                 {
                     float cw = UiText.Measure(atlas, it.Count);

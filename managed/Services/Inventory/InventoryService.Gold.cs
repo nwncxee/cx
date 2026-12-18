@@ -121,7 +121,7 @@ public sealed unsafe partial class InventoryService
             if (Routed("inventory.offer", a.Oid, a.Mask, 0, default)) InventoryNative.Offer(box, a.Oid);
             return;
         }
-        if (InventoryWindow.SellsOn(a, tag == InventoryNative.StoreBoxTag))
+        if (InventoryWindow.SellsOn(a, tag == InventoryNative.StoreBoxTag, fromBag))
         {
             if (!Routed("inventory.sell", a.Oid, a.Mask, 0, default)) return;
             InventoryNative.Sell(a.Oid);

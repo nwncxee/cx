@@ -1509,3 +1509,23 @@ rva	_ZN21CGuiInGamePopUpBubble17s_nChatBubbleModeE	0x1296de8	# ChatBubbleModeGlo
 rva	g_bDoBubbleBump	0x1296df0	# DoBubbleBumpGlobal
 rva	_ZN21CGuiInGamePopUpBubble21s_lstAllInGameBubblesE	0x14232f0	# AllInGameBubblesList
 rva	_ZN21CClientExoAppInternal16FeedbackHitCheckEPP10CNWCObjectP6VectorPii	0x6eada0	# FeedbackHitCheck
+
+# ---- Fast-trade / Store pricing & hooks ----
+offset	CGuiPanel	activeNode	0xa8	0xa0	# GuiPanelActive
+offset	CNWCStore	storePanel	0x190	0x170	# StorePanel
+offset	CNWCStore	open	0x198	0x178	# StoreOpen
+offset	CNWCStore	markDown	0x19c	0x17c	# StoreMarkDown
+offset	CNWCStore	markUp	0x19e	0x17e	# StoreMarkUp
+offset	CNWCStore	blackMarketMarkDown	0x1a0	0x180	# StoreBlackMarketMarkDown
+offset	CNWCStore	blackMarket	0x1a4	0x184	# StoreBlackMarket
+offset	CNWCStore	maxBuyPrice	0x1ac	0x18c	# StoreMaxBuyPrice
+offset	CNWCStore	storeGold	0x1b0	0x190	# StoreGold
+offset	CNWCItem	stolen	0x1e4	0x1c4	# ItemStolen
+offset	CNWCItem	cost	0x2a0	0x280	# ItemCost
+rva	_ZN13CClientExoApp13GetWorldStoreEv	0x6ac320	# GetWorldStore
+rva	_ZN13CClientExoApp22GetOtherInventoryPanelEv	0x6abfd0	# GetOtherInventoryPanel
+rva	_ZN9CNWCStore22GetIsRestrictedBuyItemEi	0x841890	# StoreIsRestrictedBuyItem
+rva	_ZN15CGuiStoreInvBox26HandleInventorySingleClickEP8CNWCItem	0x97bb90	# StoreBoxSingleClick
+rva	_ZN15CGuiMultiInvbox14HandleLMouseUpEv	0x881ec0	# MultiInvboxLMouseUp
+rva	_ZN12CGuiItemMenu17RadialMenuItemBuyEl	0x9a8240	# ItemMenuBuy
+rva	_ZN12CGuiItemMenu18RadialMenuItemSellEl	0x9a84a0	# ItemMenuSell

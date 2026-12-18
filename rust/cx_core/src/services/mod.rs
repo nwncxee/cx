@@ -22,6 +22,7 @@ pub mod radial;
 pub mod sound;
 pub mod spellbook;
 pub mod sshsig;
+pub mod store;
 pub mod update_notice;
 #[cfg(not(verus_keep_ghost))]
 pub mod workshop;

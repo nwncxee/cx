@@ -17,9 +17,9 @@ use cx_core::services::quickbar::{
 };
 use cx_core::services::radial::{
     IconFrame, armor_should_fallback, compose_positions, content_frac, fit_frame, fit_size,
-    from_extent, menu_px, name_key_action, params_match, pin_row_valid, read_order, scan_plt,
-    scan_raster, shift_at_after_add, shift_at_after_move, shift_at_after_remove, snap_to_cells,
-    union_frames,
+    from_extent, menu_px, name_key_action, params_match, pin_row_valid, radial_hotkey_digit,
+    radial_hotkey_row, radial_row_hotkey_digit, read_order, scan_plt, scan_raster,
+    shift_at_after_add, shift_at_after_move, shift_at_after_remove, snap_to_cells, union_frames,
 };
 use cx_host::runtime::frame::FrameHost;
 use cx_host::runtime::hooks::HookManager;
@@ -124,6 +124,21 @@ pub unsafe extern "C" fn cxrs_radial_name_key(
         unsafe { *out_ch = ch };
     }
     act
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn cxrs_radial_hotkey_digit(sdl_key: u32, mods: i32, mode: u8) -> i32 {
+    radial_hotkey_digit(sdl_key, mods, mode)
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn cxrs_radial_hotkey_row(digit: i32, lead: i32, items_len: i32) -> i32 {
+    radial_hotkey_row(digit, lead, items_len)
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn cxrs_radial_row_hotkey_digit(row: i32, lead: i32) -> i32 {
+    radial_row_hotkey_digit(row, lead)
 }
 
 #[unsafe(no_mangle)]

@@ -7,4 +7,5 @@ pub mod prompt_command;
 pub mod quickbar;
 pub mod radial;
 pub mod spellbook_hooks;
+pub mod store;
 pub mod voice_menu;

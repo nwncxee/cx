@@ -171,6 +171,7 @@ internal sealed partial class InventoryWindow
             check.Expect(!SellsOn(new InvAction(InvActKind.Drop, 101, 0, 5000, 5000), false), "released anywhere else it does not");
             check.Expect(!SellsOn(acts[0], true), "a worn item released over the store box does not sell");
             check.Expect(!SellsOn(new InvAction(InvActKind.Drop, 201, 0, 5000, 5000, Other: 0x500), true), "nor does a looted one");   // not-an-offset: the container
+            check.Expect(SellsOn(new InvAction(InvActKind.Drop, 201, 0, 5000, 5000, Other: 0x500), true, fromItemBag: true), "an item dragged from an open player bag over the store box sells");   // not-an-offset: the container
 
             // the player's own item under the pointer goes to an open store, once per change, as the stock hover prices it
             var hovers = new List<uint>();
@@ -618,6 +619,92 @@ internal sealed partial class InventoryWindow
                     $"scale 3.0 with loot on {vp.W}x{vp.H}: loot pane inside viewport ({w.LootX},{w.Y} {w.LootW}x{w.LootH})");
             }
             l.Reset(InventoryModel.Invalid, now);
+            // Fast-trade quick-sell while a store is open: Shift+Right backpack/bag sell, equipped-item guard,
+            // ground-chest exclusion, single-click mode (skips containers & drags & Alt), and live tooltip price line.
+            bool wasStoreEn = Store.StoreKnobs.Enabled.V, wasGuard = Store.StoreKnobs.GuardEquipped.V, wasTips = Store.StoreKnobs.Tooltips.V;
+            string wasSell = Store.StoreKnobs.QuickSell.V;
+            var savedStoreOpen = w.StoreOpen;
+            var savedStoreTip = w.StoreTipOf;
+            try
+            {
+                w.Layout(1f, false, true, 4000, 4000);
+                w.X = 0f; w.Y = 0f;
+                w.StoreOpen = static () => true;
+                w.StoreTipOf = oid => oid == 101 ? "Sell: 50 gp (Shift+Right-click)" : "";
+                Store.StoreKnobs.Enabled.V = true;
+                Store.StoreKnobs.GuardEquipped.V = true;
+                Store.StoreKnobs.Tooltips.V = true;
+                Store.StoreKnobs.QuickSell.V = Store.StoreKnobs.QuickSellShiftRight;
+
+                acts.Clear();
+                w.MouseButton(true, 3, Cx(0), Cy(0), 0x1); w.MouseButton(false, 3, Cx(0), Cy(0), 0);   // not-an-offset: KMOD_LSHIFT
+                check.Expect(acts.Count == 1 && acts[0] == new InvAction(InvActKind.Sell, 101), "fast-trade: Shift+Right-click on a backpack item emits Sell");
+
+                acts.Clear();
+                w.MouseButton(true, 3, SlotX("head"), SlotY("head"), 0x1); w.MouseButton(false, 3, SlotX("head"), SlotY("head"), 0);   // not-an-offset: KMOD_LSHIFT
+                check.Expect(acts.Count == 1 && acts[0].Kind == InvActKind.Refused && acts[0].Sound == CannotEquip, "fast-trade: Shift+Right-click on a worn item is refused by guardequipped");
+
+                // Open player item bag vs ground chest
+                l.Reset(0x502, now); l.IsItem = true; l.Pages = 1; l.Title = "Bag";   // not-an-offset: an object id
+                l.Items[0] = new InvItem { Oid = 210, X = 0, Y = 0, W = 1, H = 1 }; l.Count = 1;
+                Array.Fill(l.Fresh, true);
+                w.Layout(1f, false, true, 4000, 4000); w.X = 0f; w.Y = 0f;
+                acts.Clear();
+                w.MouseButton(true, 3, Lx(0), Ly(0), 0x1); w.MouseButton(false, 3, Lx(0), Ly(0), 0);   // not-an-offset: KMOD_LSHIFT
+                check.Expect(acts.Count == 1 && acts[0] == new InvAction(InvActKind.Sell, 210), "fast-trade: Shift+Right-click inside an open player item bag emits Sell");
+
+                l.Reset(0x503, now); l.IsItem = false; l.Pages = 1; l.Title = "Chest";   // not-an-offset: an object id
+                l.Items[0] = new InvItem { Oid = 211, X = 0, Y = 0, W = 1, H = 1 }; l.Count = 1;
+                Array.Fill(l.Fresh, true);
+                w.Layout(1f, false, true, 4000, 4000); w.X = 0f; w.Y = 0f;
+                acts.Clear();
+                w.MouseButton(true, 3, Lx(0), Ly(0), 0x1); w.MouseButton(false, 3, Lx(0), Ly(0), 0);   // not-an-offset: KMOD_LSHIFT
+                check.Expect(acts.Count == 1 && acts[0].Kind == InvActKind.Radial && acts[0].Oid == 211, "fast-trade: ground chest item opens radial, never sells");
+                l.Reset(InventoryModel.Invalid, now);
+
+                // Single-click quick-sell mode: undragged click sells non-container, skips container, drag still moves, Alt does not sell
+                Store.StoreKnobs.QuickSell.V = Store.StoreKnobs.QuickSellClick;
+                acts.Clear();
+                w.MouseButton(true, 1, Cx(0), Cy(0), 0); w.MouseButton(false, 1, Cx(0), Cy(0), 0);
+                check.Expect(acts.Count == 1 && acts[0] == new InvAction(InvActKind.Sell, 101), "fast-trade click mode: undragged click sells item");
+
+                acts.Clear();
+                w.MouseButton(true, 1, Cx(0), Cy(0), 0x100); w.MouseButton(false, 1, Cx(0), Cy(0), 0x100);   // not-an-offset: KMOD_LALT
+                check.Expect(acts.Count == 0, "fast-trade click mode: Alt+click never sells");
+
+                m.Items[0].Container = true;
+                acts.Clear();
+                w.MouseButton(true, 1, Cx(0), Cy(0), 0); w.MouseButton(false, 1, Cx(0), Cy(0), 0);
+                check.Expect(acts.Count == 0, "fast-trade click mode: single-clicking a bag/container never sells it");
+                m.Items[0].Container = false;
+
+                acts.Clear();
+                w.MouseButton(true, 1, Cx(0), Cy(0), 0); w.MouseMove(Cx(5), Cy(0)); w.MouseButton(false, 1, Cx(5), Cy(0), 0);
+                check.Expect(acts.Count == 1 && acts[0].Kind == InvActKind.Move, "fast-trade click mode: dragging still moves instead of selling");
+
+                // Pending sell ghosts the item
+                w.MarkPending(new InvAction(InvActKind.Sell, 101));
+                w.ApplyPending();
+                check.Expect(m.Items[0].Ghost, "fast-trade: MarkPending(Sell) ghosts the item until the server confirms");
+                now += Stopwatch.Frequency * 4;
+                w.ApplyPending();
+                m.Items[0].Ghost = false;
+
+                // Tooltip includes the store price line when store is open
+                w.MouseMove(Cx(0), Cy(0));
+                check.Expect(w._tip.Text.Contains("Sell: 50 gp"), $"fast-trade: hover tooltip appends store sell line (\"{w._tip.Text}\")");
+                w.MouseMove(5000f, 5000f);
+            }
+            finally
+            {
+                Store.StoreKnobs.Enabled.V = wasStoreEn;
+                Store.StoreKnobs.GuardEquipped.V = wasGuard;
+                Store.StoreKnobs.Tooltips.V = wasTips;
+                Store.StoreKnobs.QuickSell.V = wasSell;
+                w.StoreOpen = savedStoreOpen;
+                w.StoreTipOf = savedStoreTip;
+            }
+
             w.Hide();
             check.Expect(w.Emit(under, over, gu, go, lu, lo, null, atlas, atlas, icons) == 0 && !w.Contains(w.X + 1f, w.Y + 1f), "a hidden window emits nothing and hits nothing");
         }

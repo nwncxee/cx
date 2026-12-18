@@ -1,0 +1,901 @@
+//! Pure-Rust fast-trade / store service (`managed/Services/Store/StoreService.cs`).
+//!
+//! Owns the three store/inventory click hooks (`StoreBoxSingleClick`, `MultiInvboxLMouseUp`,
+//! `ItemActivateRadialMenu`), live store pricing queries, equipped-item safety checks,
+//! Buy/Sell radial callback identification, and the paced multi-buy queue driven by inbound
+//! `CCMessage / Feedback` (`0x67`) and `Store / ConfirmTransaction` (`0x07 / 0x03`).
+
+use core::ffi::c_void;
+use core::sync::atomic::{AtomicPtr, Ordering};
+
+use cx_core::services::inventory::{EQUIPPED_ITEMS_COUNT, INVALID_OID, TYPE_ITEM};
+use cx_core::services::store::{
+    FAST_BUY_CLICK, MULTI_BUY_MAX_QTY, MultiBuyQueue, QUEUE_STATE_IDLE, QUEUE_STEP_SEND,
+    QUICK_SELL_SHIFT_RIGHT, RADIAL_FLAG_EQUIPPED, RADIAL_FLAG_POSSESSED, RADIAL_FLAG_QUICKBAR,
+    RADIAL_FLAG_STORE, SDL_KMOD_ALT, SDL_KMOD_CTRL, SDL_KMOD_SHIFT, SELL_STATUS_OK,
+    STORE_ACT_BUY_MULTI, STORE_ACT_BUY_ONE, STORE_ACT_REFUSE_EQUIPPED, STORE_ACT_SELL,
+    TAG_CONTAINER, TAG_INV_REPO, buy_affordable_max, calc_buy_price, calc_sell_price,
+    calc_sell_status, classify_inbound_store_packet, classify_inv_trade_click,
+    classify_store_click,
+};
+
+use crate::engine::abi::ResRef;
+use crate::engine::abi::ResRefArg;
+use crate::engine::engine_gen::fns::{
+    ItemActivateRadialMenuFn, MultiInvboxLMouseUpFn, StoreBoxSingleClickFn,
+};
+use crate::engine::engine_gen::views::{
+    CClientExoApp, CGuiDragSource, CGuiInvbox, CGuiObject, CGuiPanel, CNWBaseItem, CNWCCreature,
+    CNWCItem, CNWCStore, CNWRules, CPanelInventory,
+};
+use crate::engine::engine_gen::{SymId, fns};
+use crate::platform::sync::{LazyGlobal, SpinMutex};
+use crate::runtime::knobs::KnobRef;
+use crate::runtime::service::HostContext;
+use crate::services::{
+    live_exo_app, read_trampoline, require_classes, require_syms, store_opt_fn, store_trampoline,
+};
+
+/// Managed callback invoked when `Shift+Left-click` on a store item opens the Buy Multiple popover.
+pub type OpenBuyPromptCb = unsafe extern "C" fn(oid: u32, target_owner: u32);
+/// Managed callback for player-visible refusal / status notices.
+pub type StoreNoticeCb = unsafe extern "C" fn(msg: *const u8, len: usize);
+
+/// Live buy quote for a store item (`BuyPrompt`).
+#[repr(C)]
+#[derive(Copy, Clone, Debug, Default, Eq, PartialEq)]
+pub struct StoreBuyQuote {
+    pub ok: u8,
+    pub _pad: [u8; 3],
+    pub unit_price: u32,
+    pub base_cost: u32,
+    pub player_gold: u32,
+    pub affordable_max: i32,
+}
+
+/// Live sell quote for a player inventory item (tooltip & quick-sell status).
+#[repr(C)]
+#[derive(Copy, Clone, Debug, Default, Eq, PartialEq)]
+pub struct StoreSellQuote {
+    pub ok: u8,
+    pub status: u8,
+    pub equipped: u8,
+    pub _pad: u8,
+    pub price: u32,
+    pub store_gold: i32,
+}
+
+/// Snapshot / tick verdict of the multi-buy queue.
+#[repr(C)]
+#[derive(Copy, Clone, Debug, Default, Eq, PartialEq)]
+pub struct MultiBuyStatus {
+    pub act: u8,
+    pub stop_reason: u8,
+    pub active: u8,
+    pub _pad: u8,
+    pub oid: u32,
+    pub bought: i32,
+    pub total: i32,
+}
+
+static K_ENABLED: KnobRef = KnobRef::new(b"store.enabled");
+static K_MULTIBUY: KnobRef = KnobRef::new(b"store.multibuy");
+static K_GUARD_EQUIPPED: KnobRef = KnobRef::new(b"store.guardequipped");
+
+static APP_MANAGER_SYM: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
+static RULES_SYM: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
+static ACTIVE_STORE_PANEL_SYM: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
+static ITEM_MENU_BUY_SYM: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
+static ITEM_MENU_SELL_SYM: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
+
+static ORIG_STORE_CLICK: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
+static ORIG_MULTI_LMOUSE_UP: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
+static ORIG_ITEM_RADIAL: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
+
+static CB_OPEN_BUY_PROMPT: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
+static CB_NOTICE: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
+
+struct StoreState {
+    ready: bool,
+    fast_buy_mode: u8,
+    quick_sell_mode: u8,
+    radial_passthrough_depth: u32,
+    queue: MultiBuyQueue,
+}
+
+impl StoreState {
+    fn new() -> Self {
+        Self {
+            ready: false,
+            fast_buy_mode: FAST_BUY_CLICK,
+            quick_sell_mode: QUICK_SELL_SHIFT_RIGHT,
+            radial_passthrough_depth: 0,
+            queue: MultiBuyQueue::default(),
+        }
+    }
+}
+
+static STATE: LazyGlobal<SpinMutex<StoreState>> = LazyGlobal::new();
+
+#[inline]
+fn state() -> &'static SpinMutex<StoreState> {
+    STATE.get_or_init(|| SpinMutex::new(StoreState::new()))
+}
+
+/// RAII guard so CX Inventory's own explicit radial opens are never re-intercepted as quick-sell.
+pub struct RadialPassthroughGuard;
+
+impl RadialPassthroughGuard {
+    #[inline]
+    pub fn enter() -> Self {
+        let mut s = state().lock();
+        s.radial_passthrough_depth = s.radial_passthrough_depth.saturating_add(1);
+        Self
+    }
+}
+
+impl Drop for RadialPassthroughGuard {
+    #[inline]
+    fn drop(&mut self) {
+        let mut s = state().lock();
+        s.radial_passthrough_depth = s.radial_passthrough_depth.saturating_sub(1);
+    }
+}
+
+const REQUIRED_SYMS: &[SymId] = &[
+    SymId::AppManager,
+    SymId::Rules,
+    SymId::GetBaseItem,
+    SymId::GetGameObject,
+    SymId::GetNWCMessage,
+    SymId::GetInventoryPanel,
+    SymId::GetOtherInventoryPanel,
+    SymId::GetWorldStore,
+    SymId::StoreIsRestrictedBuyItem,
+    SymId::ActiveStorePanel,
+    SymId::SendStoreRequestBuy,
+    SymId::SendStoreRequestSell,
+    SymId::StoreBoxSingleClick,
+    SymId::MultiInvboxLMouseUp,
+    SymId::DragSourceCancelDrag,
+    SymId::ItemActivateRadialMenu,
+    SymId::PlayGuiSound,
+];
+
+const REQUIRED_CLASSES: &[&str] = &[
+    "CClientExoApp",
+    "CClientExoAppInternal",
+    "CGuiPanel",
+    "CGuiObject",
+    "CGuiDragSource",
+    "CGuiInvbox",
+    "CPanelInventory",
+    "CNWCStore",
+    "CNWCItem",
+    "CNWCObject",
+    "CNWCCreature",
+    "CNWBaseItem",
+    "CNWRules",
+];
+
+/// Install fast-trade hooks and resolve store/radial symbols.
+/// Returns a bitmask: bit 0 (`1`) = StoreBoxSingleClick, bit 1 (`2`) = MultiInvboxLMouseUp,
+/// bit 2 (`4`) = ItemActivateRadialMenu.
+pub fn init(
+    ctx: &mut HostContext<'_>,
+    open_buy_prompt: Option<OpenBuyPromptCb>,
+    notice: Option<StoreNoticeCb>,
+) -> u8 {
+    store_opt_fn(&CB_OPEN_BUY_PROMPT, open_buy_prompt);
+    store_opt_fn(&CB_NOTICE, notice);
+
+    // Resolve Buy/Sell radial callbacks even if store hooks stand down (for radial promotion).
+    let buy_fn = ctx.symbols.resolve(ctx.builds, SymId::ItemMenuBuy);
+    ITEM_MENU_BUY_SYM.store(
+        if buy_fn > 0 {
+            core::ptr::with_exposed_provenance_mut(buy_fn as usize)
+        } else {
+            core::ptr::null_mut()
+        },
+        Ordering::Release,
+    );
+    let sell_fn = ctx.symbols.resolve(ctx.builds, SymId::ItemMenuSell);
+    ITEM_MENU_SELL_SYM.store(
+        if sell_fn > 0 {
+            core::ptr::with_exposed_provenance_mut(sell_fn as usize)
+        } else {
+            core::ptr::null_mut()
+        },
+        Ordering::Release,
+    );
+
+    if !require_syms(ctx, REQUIRED_SYMS, "StoreService")
+        || !require_classes(ctx, REQUIRED_CLASSES, "StoreService")
+    {
+        return 0;
+    }
+
+    let app_mgr = ctx.symbols.resolve(ctx.builds, SymId::AppManager);
+    let rules = ctx.symbols.resolve(ctx.builds, SymId::Rules);
+    let active_panel = ctx.symbols.resolve(ctx.builds, SymId::ActiveStorePanel);
+    if app_mgr <= 0 || rules <= 0 || active_panel <= 0 {
+        return 0;
+    }
+    APP_MANAGER_SYM.store(
+        core::ptr::with_exposed_provenance_mut(app_mgr as usize),
+        Ordering::Release,
+    );
+    RULES_SYM.store(
+        core::ptr::with_exposed_provenance_mut(rules as usize),
+        Ordering::Release,
+    );
+    ACTIVE_STORE_PANEL_SYM.store(
+        core::ptr::with_exposed_provenance_mut(active_panel as usize),
+        Ordering::Release,
+    );
+
+    let orig_click = ctx.hooks.install_sym(
+        SymId::StoreBoxSingleClick,
+        on_store_box_single_click as *const () as usize as isize,
+    );
+    let h_click = store_trampoline(&ORIG_STORE_CLICK, orig_click);
+
+    let orig_up = ctx.hooks.install_sym(
+        SymId::MultiInvboxLMouseUp,
+        on_multi_invbox_lmouse_up as *const () as usize as isize,
+    );
+    let h_up = store_trampoline(&ORIG_MULTI_LMOUSE_UP, orig_up);
+
+    let orig_rad = ctx.hooks.install_sym(
+        SymId::ItemActivateRadialMenu,
+        on_item_activate_radial as *const () as usize as isize,
+    );
+    let h_rad = store_trampoline(&ORIG_ITEM_RADIAL, orig_rad);
+
+    state().lock().ready = h_click || h_up || h_rad;
+    u8::from(h_click) | (u8::from(h_up) << 1) | (u8::from(h_rad) << 2)
+}
+
+/// Update live dropdown mode codes from C# `StoreKnobs`.
+pub fn set_modes(fast_buy_mode: u8, quick_sell_mode: u8) {
+    let mut s = state().lock();
+    s.fast_buy_mode = fast_buy_mode;
+    s.quick_sell_mode = quick_sell_mode;
+}
+
+// ---- live engine helpers ----
+
+#[inline]
+fn app_ptr() -> isize {
+    unsafe { live_exo_app(&APP_MANAGER_SYM) }
+}
+
+#[inline]
+fn msg_ptr() -> isize {
+    let app = app_ptr();
+    if app == 0 {
+        return 0;
+    }
+    fns::get_nwc_message().map(|f| unsafe { f(app) }).unwrap_or(0)
+}
+
+#[inline]
+fn rules_ptr() -> isize {
+    let sym = RULES_SYM.load(Ordering::Acquire);
+    if sym.is_null() {
+        return 0;
+    }
+    unsafe { core::ptr::read_unaligned(sym.cast::<isize>()) }
+}
+
+#[inline]
+fn base_items_ptr() -> isize {
+    let r = rules_ptr();
+    if r == 0 {
+        0
+    } else {
+        unsafe { CNWRules::new(r).base_items() }
+    }
+}
+
+#[inline]
+fn active_store_panel_ptr() -> isize {
+    let sym = ACTIVE_STORE_PANEL_SYM.load(Ordering::Acquire);
+    if sym.is_null() {
+        return 0;
+    }
+    unsafe { core::ptr::read_unaligned(sym.cast::<isize>()) }
+}
+
+#[inline]
+fn world_store_ptr() -> isize {
+    let app = app_ptr();
+    if app == 0 {
+        return 0;
+    }
+    fns::get_world_store()
+        .map(|f| unsafe { f(app) })
+        .unwrap_or(0)
+}
+
+#[inline]
+fn player_id() -> u32 {
+    let app = app_ptr();
+    if app == 0 {
+        return INVALID_OID;
+    }
+    let internal = unsafe { CClientExoApp::new(app).internal() };
+    if internal.is_null() {
+        INVALID_OID
+    } else {
+        unsafe { internal.player_creature_id() }
+    }
+}
+
+#[inline]
+fn creature_ptr(oid: u32) -> isize {
+    let app = app_ptr();
+    if app == 0 || oid == INVALID_OID {
+        return 0;
+    }
+    let Some(get_obj) = fns::get_game_object() else {
+        return 0;
+    };
+    let go = unsafe { get_obj(app, oid) };
+    if go == 0 {
+        return 0;
+    }
+    let g = crate::engine::engine_gen::views::CGameObject::new(go);
+    if unsafe { g.r#type() } != cx_core::services::inventory::TYPE_CREATURE {
+        return 0;
+    }
+    unsafe { g.as_nwc_creature().ptr }
+}
+
+#[inline]
+fn item_ptr(oid: u32) -> isize {
+    let app = app_ptr();
+    if app == 0 || oid == INVALID_OID {
+        return 0;
+    }
+    let Some(get_obj) = fns::get_game_object() else {
+        return 0;
+    };
+    let go = unsafe { get_obj(app, oid) };
+    if go == 0 {
+        return 0;
+    }
+    let g = crate::engine::engine_gen::views::CGameObject::new(go);
+    if unsafe { g.r#type() } != TYPE_ITEM {
+        return 0;
+    }
+    unsafe { g.as_nwc_item() }
+}
+
+#[inline]
+fn is_item_container(item: isize) -> bool {
+    if item == 0 {
+        return false;
+    }
+    let bases = base_items_ptr();
+    let Some(get_base) = fns::get_base_item() else {
+        return false;
+    };
+    if bases == 0 {
+        return false;
+    }
+    let base_id = unsafe { CNWCItem::new(item).base_item() };
+    let b = CNWBaseItem::new(unsafe { get_base(bases, base_id) });
+    !b.is_null() && unsafe { b.container() } != 0
+}
+
+#[inline]
+fn mods() -> i32 {
+    fns::sdl_get_mod_state().map(|f| unsafe { f() }).unwrap_or(0)
+}
+
+#[inline]
+fn gui_sound(resref: &[u8]) {
+    if let Some(play) = fns::play_gui_sound() {
+        let rr = ResRef::of_bytes(resref, true);
+        unsafe { play(ResRefArg::of(&rr), 0) };
+    }
+}
+
+#[inline]
+fn emit_notice(msg: &str) {
+    if let Some(cb) = unsafe { read_trampoline::<StoreNoticeCb>(&CB_NOTICE) } {
+        unsafe { cb(msg.as_ptr(), msg.len()) };
+    }
+}
+
+/// Match `CGuiStoreInvBox::HandleInventorySingleClick` / `CGuiItemMenu::RadialMenuItemBuy`
+/// target-owner resolution (henchman inventory when open alone, else `INVALID_OID` = player).
+fn resolve_buy_target_owner() -> u32 {
+    let app = app_ptr();
+    if app == 0 {
+        return INVALID_OID;
+    }
+    let other = fns::get_other_inventory_panel()
+        .map(|f| unsafe { f(app) })
+        .unwrap_or(0);
+    if other != 0 && unsafe { CGuiPanel::new(other).active_node() } != 0 {
+        let mine = fns::get_inventory_panel()
+            .map(|f| unsafe { f(app) })
+            .unwrap_or(0);
+        if mine != 0 && unsafe { CGuiPanel::new(mine).active_node() } == 0 {
+            return unsafe { CPanelInventory::new(other).shown_oid() };
+        }
+    }
+    INVALID_OID
+}
+
+#[inline]
+fn send_buy_now(oid: u32, target_owner: u32) -> bool {
+    let msg = msg_ptr();
+    if msg == 0 {
+        return false;
+    }
+    if let Some(f) = fns::send_store_request_buy() {
+        unsafe { f(msg, oid, 0xff, 0xff, target_owner) };
+        true
+    } else {
+        false
+    }
+}
+
+#[inline]
+fn send_sell_now(oid: u32) -> bool {
+    let msg = msg_ptr();
+    if msg == 0 {
+        return false;
+    }
+    if let Some(f) = fns::send_store_request_sell() {
+        unsafe { f(msg, oid) };
+        true
+    } else {
+        false
+    }
+}
+
+// ---- public queries ----
+
+/// True while a merchant store is currently open.
+pub fn is_store_open() -> bool {
+    if active_store_panel_ptr() != 0 {
+        return true;
+    }
+    let st = world_store_ptr();
+    st != 0 && unsafe { CNWCStore::new(st).open() } != 0
+}
+
+/// True when `oid` is currently equipped in any of the player's 18 equipment slots.
+pub fn is_item_equipped(oid: u32) -> bool {
+    if oid == INVALID_OID {
+        return false;
+    }
+    let cre = creature_ptr(player_id());
+    if cre == 0 {
+        return false;
+    }
+    let ptr = CNWCCreature::new(cre).equipped_items_ptr();
+    for i in 0..EQUIPPED_ITEMS_COUNT {
+        if unsafe { core::ptr::read_unaligned(ptr.add(i)) } == oid {
+            return true;
+        }
+    }
+    false
+}
+
+/// Identify whether a radial slot's callback function pointer is `CGuiItemMenu::RadialMenuItemBuy` (`1`),
+/// `CGuiItemMenu::RadialMenuItemSell` (`2`), or neither (`0`). Language-independent across all TLKs.
+pub fn trade_radial_fn_kind(fn_ptr: isize) -> u8 {
+    if fn_ptr == 0 {
+        return 0;
+    }
+    let buy = ITEM_MENU_BUY_SYM.load(Ordering::Acquire) as usize as isize;
+    if buy != 0 && fn_ptr == buy {
+        return 1;
+    }
+    let sell = ITEM_MENU_SELL_SYM.load(Ordering::Acquire) as usize as isize;
+    if sell != 0 && fn_ptr == sell {
+        return 2;
+    }
+    0
+}
+
+/// Fresh read of an item's live `CGuiIcon*` (never cached across frames per `ItemGuiIcon` invariant).
+pub fn item_gui_icon(oid: u32) -> isize {
+    let it = item_ptr(oid);
+    if it == 0 {
+        0
+    } else {
+        unsafe { CNWCItem::new(it).gui_icon() }
+    }
+}
+
+/// Compute a live buy quote for store item `oid` (unit price, player gold, max affordable).
+pub fn buy_quote(oid: u32) -> StoreBuyQuote {
+    let it = item_ptr(oid);
+    let st = world_store_ptr();
+    if it == 0 || st == 0 {
+        return StoreBuyQuote::default();
+    }
+    let item = CNWCItem::new(it);
+    let store = CNWCStore::new(st);
+    let base_cost = unsafe { item.cost() };
+    let markup = unsafe { store.mark_up() };
+    let unit_price = calc_buy_price(base_cost, markup);
+    let cre = creature_ptr(player_id());
+    let player_gold = if cre == 0 {
+        0
+    } else {
+        unsafe { CNWCCreature::new(cre).gold() }
+    };
+    let affordable_max = buy_affordable_max(unit_price, player_gold, MULTI_BUY_MAX_QTY);
+    StoreBuyQuote {
+        ok: 1,
+        _pad: [0; 3],
+        unit_price,
+        base_cost,
+        player_gold,
+        affordable_max,
+    }
+}
+
+/// Compute a live sell quote for player item `oid` while a store is open.
+pub fn sell_quote(oid: u32) -> StoreSellQuote {
+    if !is_store_open() {
+        return StoreSellQuote::default();
+    }
+    let it = item_ptr(oid);
+    let st = world_store_ptr();
+    if it == 0 || st == 0 {
+        return StoreSellQuote::default();
+    }
+    let item = CNWCItem::new(it);
+    let store = CNWCStore::new(st);
+    let base_cost = unsafe { item.cost() };
+    let base_item = unsafe { item.base_item() };
+    let stolen = unsafe { item.stolen() } != 0;
+    let mark_down = unsafe { store.mark_down() };
+    let bm_mark_down = unsafe { store.black_market_mark_down() };
+    let black_market = unsafe { store.black_market() } != 0;
+    let max_buy_price = unsafe { store.max_buy_price() };
+    let store_gold = unsafe { store.store_gold() };
+    let restricted = fns::store_is_restricted_buy_item()
+        .map(|f| unsafe { f(st, base_item) } != 0)
+        .unwrap_or(false);
+    let price = calc_sell_price(base_cost, stolen, mark_down, bm_mark_down, max_buy_price);
+    let status = calc_sell_status(price, stolen, black_market, restricted, store_gold);
+    let equipped = u8::from(is_item_equipped(oid));
+    StoreSellQuote {
+        ok: 1,
+        status: if status == SELL_STATUS_OK { SELL_STATUS_OK } else { status },
+        equipped,
+        _pad: 0,
+        price,
+        store_gold,
+    }
+}
+
+// ---- multi-buy pacing ----
+
+/// Start buying `qty` copies of store item `oid` (paced by server confirmations).
+pub fn start_multi_buy(oid: u32, qty: i32, target_owner: u32) -> bool {
+    if !is_store_open() || oid == INVALID_OID || qty <= 0 {
+        return false;
+    }
+    let owner = if target_owner == 0 {
+        resolve_buy_target_owner()
+    } else {
+        target_owner
+    };
+    state().lock().queue.start(oid, owner, qty)
+}
+
+/// Cancel any active multi-buy batch.
+pub fn cancel_multi_buy() -> bool {
+    state().lock().queue.cancel()
+}
+
+/// Snapshot current multi-buy progress without advancing the state machine.
+pub fn multi_buy_progress() -> MultiBuyStatus {
+    let s = state().lock();
+    let q = s.queue;
+    MultiBuyStatus {
+        act: 0,
+        stop_reason: q.last_stop,
+        active: u8::from(q.state != QUEUE_STATE_IDLE),
+        _pad: 0,
+        oid: q.oid,
+        bought: q.bought,
+        total: q.total,
+    }
+}
+
+/// Observe an inbound packet from `server_link::on_inbound`. Strictly zero-alloc.
+#[inline]
+pub fn observe_inbound_packet(bytes: &[u8]) {
+    let (kind, _) = classify_inbound_store_packet(bytes);
+    if kind == 0 {
+        return;
+    }
+    let mut s = state().lock();
+    if s.queue.state != QUEUE_STATE_IDLE {
+        s.queue.on_inbound(kind);
+    }
+}
+
+/// Advance the multi-buy queue once per main-loop frame (`FramePhase.Start`).
+/// Sends at most one `SendPlayerToServerStore_RequestBuy` when the previous purchase settled.
+pub fn tick_multi_buy(now_ms: i64) -> MultiBuyStatus {
+    let (oid, target_owner, active) = {
+        let s = state().lock();
+        (s.queue.oid, s.queue.target_owner, s.queue.state != QUEUE_STATE_IDLE)
+    };
+    if !active {
+        return MultiBuyStatus::default();
+    }
+    let open = is_store_open();
+    let pid = player_id();
+    let it = item_ptr(oid);
+    let (in_store, ghost) = if it != 0 {
+        let item = CNWCItem::new(it);
+        let poss = unsafe { item.possessor() };
+        let moved_to_buyer =
+            poss == pid || (target_owner != INVALID_OID && poss == target_owner);
+        (!moved_to_buyer, unsafe { item.ghost() } != 0)
+    } else {
+        (false, false)
+    };
+
+    let (act, stop_reason, bought, total, still_active) = {
+        let mut s = state().lock();
+        let act = s.queue.step(now_ms, open, in_store, ghost);
+        (
+            act,
+            s.queue.last_stop,
+            s.queue.bought,
+            s.queue.total,
+            s.queue.state != QUEUE_STATE_IDLE,
+        )
+    };
+
+    if act == QUEUE_STEP_SEND {
+        if !send_buy_now(oid, target_owner) {
+            state().lock().queue.cancel();
+            return MultiBuyStatus {
+                act: cx_core::services::store::QUEUE_STEP_STOPPED,
+                stop_reason: cx_core::services::store::STOP_STORE_CLOSED,
+                active: 0,
+                _pad: 0,
+                oid,
+                bought,
+                total,
+            };
+        }
+    }
+
+    MultiBuyStatus {
+        act,
+        stop_reason,
+        active: u8::from(still_active),
+        _pad: 0,
+        oid,
+        bought,
+        total,
+    }
+}
+
+// ---- hooks ----
+
+unsafe extern "C" fn on_store_box_single_click(box_ptr: isize, item_ptr_raw: isize) -> i32 {
+    if item_ptr_raw != 0 && K_ENABLED.bool_or(true) {
+        let item = CNWCItem::new(item_ptr_raw);
+        if unsafe { item.ghost() } == 0 {
+            let m = mods();
+            let shift = (m & SDL_KMOD_SHIFT) != 0;
+            let ctrl = (m & SDL_KMOD_CTRL) != 0;
+            let alt = (m & SDL_KMOD_ALT) != 0;
+            let fast_buy_mode = state().lock().fast_buy_mode;
+            let multibuy = K_MULTIBUY.bool_or(true);
+            let act = classify_store_click(true, fast_buy_mode, multibuy, shift, ctrl, alt, false);
+            if act == STORE_ACT_BUY_MULTI {
+                let oid = unsafe { item.as_object().id() };
+                let target_owner = resolve_buy_target_owner();
+                if let Some(cb) = unsafe { read_trampoline::<OpenBuyPromptCb>(&CB_OPEN_BUY_PROMPT) } {
+                    unsafe { cb(oid, target_owner) };
+                    return 1;
+                }
+            } else if act == STORE_ACT_BUY_ONE {
+                let oid = unsafe { item.as_object().id() };
+                let target_owner = resolve_buy_target_owner();
+                if send_buy_now(oid, target_owner) {
+                    return 1;
+                }
+            }
+        }
+    }
+    if let Some(orig) = unsafe { read_trampoline::<StoreBoxSingleClickFn>(&ORIG_STORE_CLICK) } {
+        unsafe { orig(box_ptr, item_ptr_raw) }
+    } else {
+        0
+    }
+}
+
+unsafe extern "C" fn on_multi_invbox_lmouse_up(box_ptr: isize) {
+    let mut sell_oid = INVALID_OID;
+    let mut refuse_equipped = false;
+
+    if box_ptr != 0 && K_ENABLED.bool_or(true) && is_store_open() {
+        let was_dragging = unsafe { CGuiDragSource::new(box_ptr).dragging() };
+        if was_dragging == 0 {
+            let tag = unsafe { CGuiObject::new(box_ptr).get_gui_obj_type() };
+            let is_player_box = if tag == TAG_INV_REPO {
+                true
+            } else if tag == TAG_CONTAINER {
+                let app = app_ptr();
+                let inv_panel = if app != 0 {
+                    fns::get_inventory_panel()
+                        .map(|f| unsafe { f(app) })
+                        .unwrap_or(0)
+                } else {
+                    0
+                };
+                if inv_panel != 0 {
+                    let p = CPanelInventory::new(inv_panel);
+                    unsafe { p.container_is_item() != 0 && p.container_grid().ptr == box_ptr }
+                } else {
+                    false
+                }
+            } else {
+                false
+            };
+
+            if is_player_box {
+                let dragged_oid = unsafe { CGuiInvbox::new(box_ptr).dragged_id() };
+                let it = item_ptr(dragged_oid);
+                if it != 0 && unsafe { CNWCItem::new(it).ghost() } == 0 {
+                    let m = mods();
+                    let shift = (m & SDL_KMOD_SHIFT) != 0;
+                    let ctrl = (m & SDL_KMOD_CTRL) != 0;
+                    let alt = (m & SDL_KMOD_ALT) != 0;
+                    let quick_sell_mode = state().lock().quick_sell_mode;
+                    let guard_equipped = K_GUARD_EQUIPPED.bool_or(true);
+                    let is_eq = is_item_equipped(dragged_oid);
+                    let is_cont = is_item_container(it);
+                    let act = classify_inv_trade_click(
+                        true,
+                        true,
+                        quick_sell_mode,
+                        guard_equipped,
+                        is_eq,
+                        is_cont,
+                        false,
+                        shift,
+                        ctrl,
+                        alt,
+                    );
+                    if act == STORE_ACT_SELL {
+                        sell_oid = dragged_oid;
+                    } else if act == STORE_ACT_REFUSE_EQUIPPED {
+                        refuse_equipped = true;
+                    }
+                }
+            }
+        }
+    }
+
+    if let Some(orig) = unsafe { read_trampoline::<MultiInvboxLMouseUpFn>(&ORIG_MULTI_LMOUSE_UP) } {
+        unsafe { orig(box_ptr) };
+    }
+
+    if sell_oid != INVALID_OID {
+        let _ = send_sell_now(sell_oid);
+        if let Some(cancel) = fns::drag_source_cancel_drag() {
+            unsafe { cancel(box_ptr) };
+        }
+    } else if refuse_equipped {
+        if let Some(cancel) = fns::drag_source_cancel_drag() {
+            unsafe { cancel(box_ptr) };
+        }
+        gui_sound(b"gui_cannotequip");
+        emit_notice("Unequip this item before quick-selling.");
+    }
+}
+
+unsafe extern "C" fn on_item_activate_radial(item_ptr_raw: isize, flags: i32) {
+    let passthrough = state().lock().radial_passthrough_depth > 0;
+    if !passthrough && item_ptr_raw != 0 && K_ENABLED.bool_or(true) && is_store_open() {
+        let item = CNWCItem::new(item_ptr_raw);
+        let oid = unsafe { item.as_object().id() };
+        let ghost = unsafe { item.ghost() };
+        let m = mods();
+        let shift = (m & SDL_KMOD_SHIFT) != 0;
+        let ctrl = (m & SDL_KMOD_CTRL) != 0;
+        let alt = (m & SDL_KMOD_ALT) != 0;
+
+        if (flags & RADIAL_FLAG_STORE) != 0 {
+            let (fast_buy_mode, multibuy) = (state().lock().fast_buy_mode, K_MULTIBUY.bool_or(true));
+            let act = classify_store_click(true, fast_buy_mode, multibuy, shift, ctrl, alt, true);
+            if act == STORE_ACT_BUY_ONE && ghost == 0 && send_buy_now(oid, resolve_buy_target_owner()) {
+                return;
+            }
+        } else if (flags & RADIAL_FLAG_QUICKBAR) == 0
+            && ((flags & RADIAL_FLAG_POSSESSED) != 0 || (flags & RADIAL_FLAG_EQUIPPED) != 0)
+        {
+            let pid = player_id();
+            let poss = unsafe { item.possessor() };
+            let is_eq = (flags & RADIAL_FLAG_EQUIPPED) != 0 || is_item_equipped(oid);
+            let belongs_to_player = is_eq || poss == pid;
+            if belongs_to_player {
+                let quick_sell_mode = state().lock().quick_sell_mode;
+                let guard_equipped = K_GUARD_EQUIPPED.bool_or(true);
+                let is_cont = is_item_container(item_ptr_raw);
+                let act = classify_inv_trade_click(
+                    true,
+                    true,
+                    quick_sell_mode,
+                    guard_equipped,
+                    is_eq,
+                    is_cont,
+                    true,
+                    shift,
+                    ctrl,
+                    alt,
+                );
+                if act == STORE_ACT_REFUSE_EQUIPPED {
+                    gui_sound(b"gui_cannotequip");
+                    emit_notice("Unequip this item before quick-selling.");
+                    return;
+                }
+                if act == STORE_ACT_SELL && ghost == 0 && send_sell_now(oid) {
+                    return;
+                }
+            }
+        }
+    }
+
+    if let Some(orig) = unsafe { read_trampoline::<ItemActivateRadialMenuFn>(&ORIG_ITEM_RADIAL) } {
+        unsafe { orig(item_ptr_raw, flags) };
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn passthrough_guard_nests_and_restores() {
+        assert_eq!(state().lock().radial_passthrough_depth, 0);
+        {
+            let _g1 = RadialPassthroughGuard::enter();
+            assert_eq!(state().lock().radial_passthrough_depth, 1);
+            {
+                let _g2 = RadialPassthroughGuard::enter();
+                assert_eq!(state().lock().radial_passthrough_depth, 2);
+            }
+            assert_eq!(state().lock().radial_passthrough_depth, 1);
+        }
+        assert_eq!(state().lock().radial_passthrough_depth, 0);
+    }
+
+    #[test]
+    fn inbound_observation_drives_queue_state() {
+        let mut s = state().lock();
+        assert!(s.queue.start(0x1111, INVALID_OID, 2));
+        s.queue.waiting_confirm = 1;
+        drop(s);
+
+        observe_inbound_packet(&[b'P', 0x12, 0x0b, 9, 0, 0, 0, 0x67, 0x00]);
+        observe_inbound_packet(&[b'P', 0x07, 0x03, 15, 0, 0, 0]);
+
+        let prog = multi_buy_progress();
+        assert_eq!(prog.active, 1);
+        assert_eq!(prog.bought, 1);
+        assert_eq!(prog.total, 2);
+        assert!(cancel_multi_buy());
+        assert_eq!(multi_buy_progress().active, 0);
+    }
+}

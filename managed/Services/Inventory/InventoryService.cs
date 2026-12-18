@@ -83,6 +83,8 @@ public sealed unsafe partial class InventoryService : IExtenderService
         _inv.Targeting = static () => TargetFire.Live() != IntPtr.Zero;
         _inv.HoverItem = InventoryNative.PriceInStore;
         _inv.StoreDrag = InventoryNative.StoreDrag;
+        _inv.StoreOpen = RustHost.StoreIsOpen;
+        _inv.StoreTipOf = Store.StoreService.SellTooltipLine;
         _inv.EngineDragging = Quickbar.QuickbarNative.EngineDragging;
         _inv.Mover.SnapNeighbours = true;
         TargetFire.SetCover(static (out IntPtr obj) => InventoryNative.Cover(_inv, out obj));
@@ -334,6 +336,7 @@ public sealed unsafe partial class InventoryService : IExtenderService
                 break;
             case InvActKind.Put: InventoryNative.Move(a.Oid, a.X, wireY, a.Other); break;
             case InvActKind.Buy: InventoryNative.Buy(a.Oid, a.X, wireY); break;
+            case InvActKind.Sell: InventoryNative.Sell(a.Oid); break;
             case InvActKind.Merge: InventoryNative.Merge(a.Oid, a.Other); break;
             case InvActKind.Split: InventoryNative.Split(a.Oid, a.X); break;
             case InvActKind.Use: InventoryNative.DoubleClick(a.Oid); break;

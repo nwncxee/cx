@@ -93,6 +93,15 @@ public static unsafe partial class RustHost
     private static extern byte cxrs_radial_name_key(uint key, int mods, int curLen, byte* outCh);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    private static extern int cxrs_radial_hotkey_digit(uint sdlKey, int mods, byte mode);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    private static extern int cxrs_radial_hotkey_row(int digit, int lead, int itemsLen);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    private static extern int cxrs_radial_row_hotkey_digit(int row, int lead);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern byte cxrs_radial_params_match(long pinParam, long slotParam);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
@@ -174,6 +183,17 @@ public static unsafe partial class RustHost
         ch = c;
         return act;
     }
+
+    internal const byte RadialHotkeysOff = 0, RadialHotkeysAll = 1, RadialHotkeysNumpad = 2;
+
+    internal static int RadialHotkeyDigit(uint sdlKey, int mods, byte mode)
+        => cxrs_radial_hotkey_digit(sdlKey, mods, mode);
+
+    internal static int RadialHotkeyRow(int digit, int lead, int itemsLen)
+        => cxrs_radial_hotkey_row(digit, lead, itemsLen);
+
+    internal static int RadialRowHotkeyDigit(int row, int lead)
+        => cxrs_radial_row_hotkey_digit(row, lead);
 
     internal static bool RadialParamsMatch(long pinParam, long slotParam)
         => cxrs_radial_params_match(pinParam, slotParam) != 0;

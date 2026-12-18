@@ -1723,6 +1723,7 @@ pub fn activate_radial(oid: u32, flags_override: i32) {
         }
         if worn { RADIAL_EQUIPPED } else { RADIAL_POSSESSED }
     };
+    let _passthrough = super::store::RadialPassthroughGuard::enter();
     unsafe { CNWCItem::new(it).item_activate_radial_menu(flags) };
 }
 

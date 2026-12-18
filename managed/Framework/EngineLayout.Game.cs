@@ -927,4 +927,31 @@ public static unsafe partial class EngineLayout
     public static readonly int MemSpellMetaType = Field<byte>("CNWCStats_Spell", "metaType");
     /// <inheritdoc cref="MemSpellId"/>
     public static readonly int MemSpellIsDomain = Field<int>("CNWCStats_Spell", "isDomain");
+
+    // ---- Fast-trade / Store pricing & active panel state ----
+
+    /// <summary>CGuiPanel: active panel node pointer (non-null while the panel is active). Checked by
+    /// <c>CGuiStoreInvBox::HandleInventorySingleClick</c> and <c>CGuiItemMenu::RadialMenuItemBuy</c>
+    /// (Linux <c>+0xa8</c>, Windows <c>+0xa0</c>).</summary>
+    public static readonly int GuiPanelActive = Field<IntPtr>("CGuiPanel", "activeNode");
+    /// <summary>CNWCStore: <c>CPanelStore*</c> (<c>+0x190</c> Linux, <c>+0x170</c> Windows; cleared in <c>CPanelStore::OnDeactivate</c>).</summary>
+    public static readonly int StorePanel = Field<IntPtr>("CNWCStore", "storePanel");
+    /// <summary>CNWCStore: non-zero while the store is open (<c>+0x198</c> Linux, <c>+0x178</c> Windows; cleared in <c>OnDeactivate</c>).</summary>
+    public static readonly int StoreOpen = Field<int>("CNWCStore", "open");
+    /// <summary>CNWCStore: normal sell markdown percentage (<c>byte</c>, <c>+0x19c</c> Linux, <c>+0x17c</c> Windows; read in <c>HandleMouseoverInventoryItem</c>).</summary>
+    public static readonly int StoreMarkDown = Field<byte>("CNWCStore", "markDown");
+    /// <summary>CNWCStore: buy markup percentage (<c>short</c>, <c>+0x19e</c> Linux, <c>+0x17e</c> Windows; read in <c>HandleMouseoverStoreItem</c>).</summary>
+    public static readonly int StoreMarkUp = Field<short>("CNWCStore", "markUp");
+    /// <summary>CNWCStore: black-market stolen-item markdown percentage (<c>byte</c>, <c>+0x1a0</c> Linux, <c>+0x180</c> Windows).</summary>
+    public static readonly int StoreBlackMarketMarkDown = Field<byte>("CNWCStore", "blackMarketMarkDown");
+    /// <summary>CNWCStore: non-zero when merchant buys stolen items (<c>int</c>, <c>+0x1a4</c> Linux, <c>+0x184</c> Windows).</summary>
+    public static readonly int StoreBlackMarket = Field<int>("CNWCStore", "blackMarket");
+    /// <summary>CNWCStore: maximum buy price cap, <c>-1</c> = unlimited (<c>int</c>, <c>+0x1ac</c> Linux, <c>+0x18c</c> Windows).</summary>
+    public static readonly int StoreMaxBuyPrice = Field<int>("CNWCStore", "maxBuyPrice");
+    /// <summary>CNWCStore: merchant's available gold, <c>-1</c> = unlimited (<c>int</c>, <c>+0x1b0</c> Linux, <c>+0x190</c> Windows).</summary>
+    public static readonly int StoreGold = Field<int>("CNWCStore", "storeGold");
+    /// <summary>CNWCItem: non-zero when flagged stolen (<c>int</c>, <c>+0x1e4</c> Linux, <c>+0x1c4</c> Windows; read in <c>HandleMouseoverInventoryItem</c>).</summary>
+    public static readonly int ItemStolen = Field<int>("CNWCItem", "stolen");
+    /// <summary>CNWCItem: base item value in gold pieces (<c>uint</c>, <c>+0x2a0</c> Linux, <c>+0x280</c> Windows; read in <c>HandleMouseoverStoreItem</c> / <c>HandleMouseoverInventoryItem</c>).</summary>
+    public static readonly int ItemCost = Field<uint>("CNWCItem", "cost");
 }

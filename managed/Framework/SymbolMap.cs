@@ -2853,6 +2853,28 @@ internal static unsafe class SymbolMap
     /// for an inventory item, its name and sell price (TLK 61619), or blank for an id that is no item.</summary>
     [Fn("void(IntPtr panel, uint item)")]
     public const string StoreMouseoverInventoryItem = "_ZN11CPanelStore28HandleMouseoverInventoryItemEj";
+    /// <summary><c>CClientExoApp::GetWorldStore()</c> @0x6371e0 (Windows rva 0x6ac320): the client's active <c>CNWCStore*</c>.</summary>
+    [Fn("CNWCStore(CClientExoApp this)")]
+    public const string GetWorldStore = "_ZN13CClientExoApp13GetWorldStoreEv";
+    /// <summary><c>CClientExoApp::GetOtherInventoryPanel()</c> @0x637ca0 (Windows rva 0x6abfd0): henchman/associate inventory panel.</summary>
+    [Fn("CPanelInventory(CClientExoApp this)")]
+    public const string GetOtherInventoryPanel = "_ZN13CClientExoApp22GetOtherInventoryPanelEv";
+    /// <summary><c>CNWCStore::GetIsRestrictedBuyItem(int baseItem)</c> @0x80bb20 (Windows rva 0x841890): non-zero when the store refuses to buy items of this base type.</summary>
+    [Fn("int(CNWCStore this, int baseItem)")]
+    public const string StoreIsRestrictedBuyItem = "_ZN9CNWCStore22GetIsRestrictedBuyItemEi";
+    /// <summary><c>CGuiStoreInvBox::HandleInventorySingleClick(CNWCItem*)</c> @0x9c5200 (Windows rva 0x97bb90): called by <c>CGuiMultiInvbox::HandleLMouseUp</c> on an undragged click in the store grid; opens the buy confirm modal in vanilla.</summary>
+    [Fn("int(IntPtr box, CNWCItem item)")]
+    public const string StoreBoxSingleClick = "_ZN15CGuiStoreInvBox26HandleInventorySingleClickEP8CNWCItem";
+    /// <summary><c>CGuiMultiInvbox::HandleLMouseUp()</c> @0x690940 (Windows rva 0x881ec0): ends drag or invokes <c>HandleInventorySingleClick</c> when undragged.</summary>
+    [Fn("void(IntPtr box)")]
+    public const string MultiInvboxLMouseUp = "_ZN15CGuiMultiInvbox14HandleLMouseUpEv";
+    /// <summary><c>CGuiDragSource::CancelDrag()</c> @0x596c30 (Windows name-exported): cancels click-drag capture cleanly after an instant quick-sell click.</summary>
+    [Fn("void(CGuiDragSource this)")]
+    public const string DragSourceCancelDrag = "_ZN14CGuiDragSource10CancelDragEv";
+    /// <summary><c>CGuiItemMenu::RadialMenuItemBuy(long)</c> @0x7d0ae0 (Windows rva 0x9a8240): compared against <c>RadialSlot.Fn</c> to detect the Buy row independent of TLK language.</summary>
+    public const string ItemMenuBuy = "_ZN12CGuiItemMenu17RadialMenuItemBuyEl";
+    /// <summary><c>CGuiItemMenu::RadialMenuItemSell(long)</c> @0x7d0b80 (Windows rva 0x9a84a0): compared against <c>RadialSlot.Fn</c> to detect the Sell row independent of TLK language.</summary>
+    public const string ItemMenuSell = "_ZN12CGuiItemMenu18RadialMenuItemSellEl";
     /// <summary><c>..._Drop(uint item, float x, float y, float z)</c> @0x800b20 (rva 0x7c0c90), major 12 minor 3.
     /// The world point for "at my feet" is the player creature's own position,
     /// <see cref="EngineLayout.ObjPosition"/> (<c>new CNWCObject(playerCreature).Position</c>).</summary>
@@ -4107,6 +4129,14 @@ internal static unsafe class SymbolMap
         [SendStoreRequestSell]   = At(),   // 7 / 2: the one 7 / 2 send; sets the item's sell flag (+0x240) first, as Linux (+0x260)
         [ActiveStorePanel]       = At(),   // OnDeactivate zeroes it, then the store's +0x178 and panel +0x170 (Linux +0x198, +0x190)
         [StoreMouseoverInventoryItem] = At(), // TLK 61619, the 33-char name cut, markup +0x17c/+0x180, cap +0x18c, label +0x468
+        [GetWorldStore]          = At(),   // called by HandleMouseoverInventoryItem, HandleMouseoverStoreItem, and OnDeactivate
+        [GetOtherInventoryPanel] = At(),   // called by RadialMenuItemBuy, HandleInventorySingleClick, and OnActivate
+        [StoreIsRestrictedBuyItem] = At(), // called by HandleMouseoverInventoryItem (rva 0x97bc20)
+        [StoreBoxSingleClick]    = At(),   // CGuiStoreInvBox::HandleInventorySingleClick: calls RequestBuy (rva 0x882cc0)
+        [MultiInvboxLMouseUp]    = At(),   // CGuiMultiInvbox::HandleLMouseUp: checks +0x118, calls DragSource::HandleLMouseUp + slot +0x100
+        [DragSourceCancelDrag]   = Nm("?CancelDrag@CGuiDragSource@@IEAAXXZ"),
+        [ItemMenuBuy]            = At(),   // CGuiItemMenu::RadialMenuItemBuy: calls SendStoreRequestBuy (rva 0x7c3c10)
+        [ItemMenuSell]           = At(),   // CGuiItemMenu::RadialMenuItemSell: calls SendStoreRequestSell (rva 0x7c3d00)
         [SendInvDrop]            = At(),   // 12 / 3
         [SendGuiInvStatus]       = At(),   // 13 / 1
         [SendGuiInvSelectPanel]  = At(),   // 13 / 2
