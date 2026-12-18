@@ -48,6 +48,8 @@ pub struct StagingRing {
     pub(crate) transfer: bool,
     /// The floor block was refused once: not asked for again (each refusal logs).
     pub(crate) no_floor: bool,
+    /// The ring went past its budget once ([`Self::alloc_past_budget`]): said, and not said again.
+    pub(crate) said_past_budget: bool,
 }
 
 impl StagingRing {
@@ -59,6 +61,7 @@ impl StagingRing {
             now: 0,
             transfer: false,
             no_floor: false,
+            said_past_budget: false,
         }
     }
 
@@ -94,6 +97,37 @@ impl StagingRing {
         // SAFETY: `offset + len <= bytes`, the block's persistently mapped size, so the pointer stays inside it.
         let mapped = unsafe { blk.mapped.add(offset as usize) };
         Some(StagingSlice { buffer: blk.buffer, offset, mapped, len })
+    }
+
+    /// [`Self::alloc`] with the budget raised by the one block the cut needs, for a cut that found no room
+    /// under it and has nothing to wait out. [`Self::trim`] takes the ring back under its budget. `None` when
+    /// the device refuses the block.
+    pub(crate) fn alloc_past_budget(&mut self, sh: &Shared, len: u64, align: u64) -> Option<StagingSlice> {
+        let want = len.checked_add(align.saturating_sub(UPLOAD_ALIGN))?;
+        let raised = self.model.held.checked_add(want.max(STAGING_BLOCK_BYTES))?;
+        self.model.set_budget(raised);
+        let s = self.alloc(sh, len, align);
+        if s.is_none() {
+            self.model.set_budget(STAGING_BUDGET_BYTES);
+        }
+        s
+    }
+
+    /// A ring [`Self::alloc_past_budget`] took past its budget gives up spares, oldest first, until it is back
+    /// under, and the budget returns. Blocks a submit still reads keep it over until they come back.
+    fn settle_budget(&mut self, sh: &Shared) {
+        if self.model.budget <= STAGING_BUDGET_BYTES {
+            return;
+        }
+        while self.model.held > STAGING_BUDGET_BYTES {
+            let Some(i) = self.model.oldest_spare() else {
+                break;
+            };
+            if !self.drop_block(sh, i) {
+                break;
+            }
+        }
+        self.model.set_budget(STAGING_BUDGET_BYTES);
     }
 
     /// Makes a block with room for `want` the filling one: the newest spare that holds it, else a new one.
@@ -137,8 +171,10 @@ impl StagingRing {
     }
 
     /// Frees spare blocks idle for a while, at most [`STAGING_TRIM_PER_SUBMIT`] a call so a burst of unmaps
-    /// cannot hitch one frame. With `floor` the ring's last block of the standard size stays.
+    /// cannot hitch one frame. With `floor` the ring's last block of the standard size stays. A ring past its
+    /// budget is taken back under it first.
     pub(crate) fn trim(&mut self, sh: &Shared, floor: bool) {
+        self.settle_budget(sh);
         for _ in 0..STAGING_TRIM_PER_SUBMIT {
             let Some(i) = self.idle_victim(floor) else {
                 return;
@@ -288,7 +324,9 @@ pub(crate) fn stage(sh: &Shared, b: &mut Backend, bytes: &[u8]) -> Outcome<Stagi
 
 /// `len` bytes of staging at `align` (a power of two) for the next graphics submit, or the one being recorded:
 /// what [`stage`] does short of the copy. A recording cannot send the queued uploads ahead of itself, so it
-/// only waits earlier submits out. Refusals are logged here.
+/// only waits earlier submits out, and when that makes no room the budget gives way for it: a refusal there
+/// refuses the command, and one refused command drops the whole list -- a frame, with every write it carried
+/// that the caller makes once and never again. Refusals are logged here.
 pub(crate) fn reserve(sh: &Shared, b: &mut Backend, len: u64, align: u64) -> Outcome<StagingSlice> {
     if len == 0 || !align.is_power_of_two() {
         return Err(b.faults.note(Refusal::BadArg, format_args!("upload staging: {len} bytes at alignment {align}")));
@@ -328,11 +366,37 @@ pub(crate) fn reserve(sh: &Shared, b: &mut Backend, len: u64, align: u64) -> Out
             return Ok(s);
         }
     }
+    // Every block left is filling for the list being recorded (the uploads queued ahead of it, flushed at its
+    // head, can fill the budget on their own), so no wait and no spare makes room.
+    if b.exec.record.recording {
+        if let Some(s) = b.res.staging.alloc_past_budget(sh, len, align) {
+            said_past_budget(&mut b.res.staging);
+            return Ok(s);
+        }
+    }
     let budget = b.res.staging.model.budget;
     Err(b.faults.note(
         Refusal::NoRoom,
         format_args!("upload staging: no block for {} MiB inside the {} MiB budget", len >> 20, budget >> 20),
     ))
+}
+
+/// Says, once a session, that the ring went past its budget for a list being recorded.
+fn said_past_budget(ring: &mut StagingRing) {
+    if ring.said_past_budget {
+        return;
+    }
+    ring.said_past_budget = true;
+    let mut l = LineBuf::new();
+    let _ = write!(
+        l,
+        "VkBackend: upload staging holds {} MiB, past its {} MiB budget -- the list being recorded found every block \
+         filling for its own submit, so the budget gave way instead of refusing the list (logged once; the ring comes \
+         back under as its blocks are freed)",
+        ring.model.held >> 20,
+        STAGING_BUDGET_BYTES >> 20,
+    );
+    global_always(l.as_str());
 }
 
 /// Records and submits one graphics list outside the frame: the queued uploads, then `record` (which returns

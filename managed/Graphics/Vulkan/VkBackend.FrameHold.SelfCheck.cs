@@ -105,6 +105,48 @@ internal sealed unsafe partial class VkBackend
             $"uploads past the staging budget inside a frame's recording all land ({landed} of {Uploads}, frame sent {sent})");
         if (!big.IsNull) Destroy(big);
 
+        // uploads that fill the staging budget to the byte, then a write the frame's own list stages. Every block is
+        // filling for that list's submit, which cannot go out ahead of itself, so nothing can be waited out: the list
+        // must still be sent, since a list refused for want of staging is a frame dropped with every write it carried.
+        // An area whose cached lightmap comes to the budget met this on the first frame after the load.
+        const int BlockSide = 2048, BlockRows = 1024;   // 8 MiB of Rgba8: one staging block
+        const int Fill = (int)(StagingBudget / (long)UploadBlockBytes);
+        const int Staged = 128 << 10;   // past what an UpdateBuffer carries inline
+        ImageId full = CreateImage(new ImageDesc(ImageKind.Tex2D, Format.Rgba8, BlockSide, BlockRows, 1, 1, 1, 1,
+                                                 ImageUse.Sampled | ImageUse.CopyDst, "frame hold check budget target"));
+        BufferId wide = CreateBuffer(new BufferDesc(Staged, BufferUse.Storage | BufferUse.CopyDst, MemoryKind.Device, "frame hold check staged write"));
+        var wideFrame = new CommandList("frame hold check staged frame", Staged + 4096, log);
+        byte[] block = new byte[BlockSide * BlockRows * 4];
+        wideFrame.Reset();
+        BeginFrameRecording(wideFrame);
+        landed = 0;
+        for (int i = 0; i < Fill && !full.IsNull; i++)
+            if (Upload(full, 0, 0, block)) landed++;
+        wideFrame.UpdateBuffer(wide, 0, new byte[Staged]);
+        sent = !wide.IsNull && Submit(wideFrame);
+        EndFrameRecording(sent);
+        check.Expect(landed == Fill && sent && WaitSubmitted(),
+            $"a frame that stages a write after uploads filled the staging budget is still sent ({landed} of {Fill} uploads, frame sent {sent})");
+        if (!full.IsNull) Destroy(full);
+        if (!wide.IsNull) Destroy(wide);
+
+        // a held frame refused where nobody is told: a side submit queues the held list first and goes on without it.
+        // The frame's caller was told it was held, so the present must say the frame was not drawn -- once.
+        buf = Made(out key);
+        frame.Reset();
+        BeginFrameRecording(frame);
+        frame.UpdateBuffer(buf, 8, word);   // past the buffer's 4 bytes: refused when the list is recorded
+        held = HoldForPresent(frame);
+        EndFrameRecording(held);
+        side.Reset();
+        side.ClearImage(spare);
+        sideRan = held && Submit(side) && WaitSubmitted();
+        bool told = !Present(0, log);
+        bool clean = Present(0, log);
+        check.Expect(sideRan && told && clean,
+            $"a held frame refused under a side submit is reported by the next present, and only that one (held {held}, side ran {sideRan}, told {told}, the present after it {clean})");
+        if (!buf.IsNull) Destroy(buf);
+
         BufferId Made(out ulong k)
         {
             BufferId b = CreateBuffer(new BufferDesc(4, BufferUse.Storage | BufferUse.CopyDst, MemoryKind.Device, "frame hold check buffer"));

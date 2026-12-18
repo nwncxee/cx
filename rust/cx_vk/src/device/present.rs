@@ -451,7 +451,17 @@ pub(crate) fn present(
     }
     end_screen(b);
     sync::end_frame(sh, b);
-    ok
+    // A held list refused anywhere since the last present, here or where something queued it early and went on
+    // without it, is a frame the caller believes was drawn, with every write it carried. The present is where
+    // the caller hears of it.
+    let dropped = b.exec.record.held_dropped.take();
+    match (ok, dropped) {
+        (Ok(()), Some(e)) => Err(b.faults.note(
+            e,
+            format_args!("Present: the list held for this frame was refused before it reached the queue ({e:?}, logged above) -- the frame was not drawn"),
+        )),
+        (ok, _) => ok,
+    }
 }
 
 /// The shim names the window on each present: a new one drops the chain and surface over the old (after the

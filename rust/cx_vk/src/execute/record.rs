@@ -92,6 +92,9 @@ pub struct Recorder {
     /// The held list was handed over on a timed frame. It is recorded at the present, after the frame's timing
     /// has ended, so the recording reads this and not the latch.
     pub(crate) held_timed: bool,
+    /// A held list was refused, and why. Whatever queued it may have gone on without it (a side submit, a
+    /// destroy, a wait), so the present takes this and answers for the frame that was not drawn.
+    pub(crate) held_dropped: Option<Refusal>,
     pub(crate) recording: bool,
     /// A copy of a stream that did not arrive on a word boundary (capacity kept).
     align: Vec<u64>,
@@ -161,6 +164,7 @@ impl Recorder {
             held: Vec::new(),
             held_tokens: Vec::new(),
             held_timed: false,
+            held_dropped: None,
             recording: false,
             align: Vec::new(),
             multi: Vec::new(),
@@ -2213,6 +2217,10 @@ pub(crate) fn submit_held(sh: &Shared, b: &mut Backend, _swap: Option<u32>) -> O
         b.exec.record.held_tokens = tokens;
     }
     sync::held_submitted(b, r.is_ok());
+    if let Err(e) = r {
+        // the first refusal is the cause; a later one is downstream of it
+        b.exec.record.held_dropped.get_or_insert(e);
+    }
     r.map(|_| ())
 }
 
@@ -2300,6 +2308,7 @@ pub(crate) fn close(sh: &Shared, b: &mut Backend) {
     }
     rec.held.clear();
     rec.held_timed = false;
+    rec.held_dropped = None;
     rec.touched_bufs.clear();
     rec.touched_imgs.clear();
     rec.recording = false;
