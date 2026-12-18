@@ -17,7 +17,7 @@ use vstd::prelude::*;
 
 use super::types::{
     FOG_AIR_FLOOR, FOG_AREA_START_OFFSET, FOG_BLACK_SKY_MAX, FOG_END_TRANSMITTANCE, FOG_MASK_EDGE,
-    FOG_MAX_HAZE, FOG_MAX_HUE, FOG_MIN_AREA_RAMP, FOG_MIN_RAMP, FOG_RADIAL_REF_CAM_DIST,
+    FOG_MAX_HAZE, FOG_MAX_HUE, FOG_MIN_AREA_RAMP, FOG_NEAR, FOG_MIN_RAMP, FOG_RADIAL_REF_CAM_DIST,
     FOG_BANK_FLOOR, FOG_BANK_REF_END, FOG_BANK_SCALE, FOG_BANK_STRETCH, FOG_ZOOM_LIMIT, FogBankOut,
     FogCullReachOut, FogMediumOut, FogSunShareOut, FogTileMaskOut, LIGHTS_SRGB_GAMMA,
     LUT_DOMAIN_EPS, LUT_ERR_1D_UNSUPPORTED, LUT_ERR_BAD_DOMAIN, LUT_ERR_BAD_SIZE,
@@ -700,6 +700,16 @@ pub fn fog_zoom(eye_to_player: f32) -> f32 {
         return 1.0;
     }
     max_f32(1.0, eye_to_player / FOG_ZOOM_LIMIT)
+}
+
+/// The froxel grid's depth range for a view whose far plane is `far` (`FogVolume.Grid`): `[near, far, ln(far / near)]`,
+/// the slices spaced evenly in log depth. The near distance stretches by [`fog_zoom`] as the fog does, so the slices
+/// fall across the wall as they do at the camera limit; the far distance is at least twice the near one.
+#[cfg_attr(verus_keep_ghost, verifier::external)]
+pub fn fog_grid_z(far: f32, eye_to_player: f32) -> [f32; 3] {
+    let near = FOG_NEAR * fog_zoom(eye_to_player);
+    let f = if far.is_finite() { max_f32(far, near * 2.0) } else { near * 2.0 };
+    [near, f, ln_f64((f / near) as f64) as f32]
 }
 
 /// Exact integral of `smoothstep(s, e, r)` from `0` to `e` (`FogVolume.WallSpan`).
