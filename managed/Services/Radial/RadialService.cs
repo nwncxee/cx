@@ -238,6 +238,8 @@ public sealed unsafe partial class RadialService : IExtenderService
         _epoch = TextRig.AtlasEpoch;
         _pressOwned = false; _deferLevel = _deferRow = -1; _deferClose = null;
         _menu.DragEnabled = !RadialKnobs.Lock.V; _menu.DwellMs = RadialKnobs.Dwell.V; _menu.Drill = RadialKnobs.Mode.V == RadialKnobs.ModeDrill;
+        _menu.HotkeyMode = RadialKnobs.HotkeysMode;
+        _ctx.HotkeyMode = RustHost.RadialHotkeysOff;
         _menu.OpenAt(items, x, y, atlas, vpW, vpH);
         _window.SuppressChords = true;
         UiHost.BringToFront(_window);
@@ -259,6 +261,7 @@ public sealed unsafe partial class RadialService : IExtenderService
         menu.Scale = size;
         menu.DwellMs = RadialKnobs.Dwell.V;
         menu.Drill = RadialKnobs.Mode.V == RadialKnobs.ModeDrill;
+        menu.HotkeyMode = RadialKnobs.HotkeysMode;
         float px = MenuPx(size);
         halo = TextStyle.HaloOf(RadialKnobs.Font.Outline.V, px);
         return MenuFace(px) ?? baseFace ?? TextRig.Atlas;
@@ -378,16 +381,23 @@ public sealed unsafe partial class RadialService : IExtenderService
         return true;
     }
 
-    /// <summary>While open the menu keeps Enter and Escape (Esc never reaches the engine menu), and every key while a name
-    /// is typed; every other key goes on to the game, so the player can walk with the menu open.</summary>
+    /// <summary>While open the menu keeps Enter, Escape, enabled row hotkeys (1-9 / Numpad 1-9), and every key while a
+    /// name is typed; every other key goes on to the game, so the player can walk with the menu open.</summary>
     private static bool OnKey(uint sdlKey, int mods)
     {
         if (!_menu.Open) return false;
         if (!RadialKnobs.Enabled.V) { Close(CloseOff); return true; }
         if (_naming != null) { NameKey(sdlKey, mods); return true; }
-        if (!CascadeMenu.Takes(sdlKey)) return false;
-        if (_ctx.Open) { CtxAct(_ctx.Key(sdlKey)); return true; }
-        Act(_menu.Key(sdlKey), CloseEsc);
+        if (_ctx.Open)
+        {
+            _ctx.HotkeyMode = RustHost.RadialHotkeysOff;
+            if (!_ctx.TakesKey(sdlKey, mods)) return false;
+            CtxAct(_ctx.Key(sdlKey, mods));
+            return true;
+        }
+        _menu.HotkeyMode = RadialKnobs.HotkeysMode;
+        if (!_menu.TakesKey(sdlKey, mods)) return false;
+        Act(_menu.Key(sdlKey, mods), CloseEsc);
         return true;
     }
 
@@ -556,6 +566,16 @@ public sealed unsafe partial class RadialService : IExtenderService
         }
         var rows = RadialPins.ForList(_kind, path);
         var filed = path.Length == 0 ? RadialPins.Filed(_kind) : null;
+        if (path.Length == 0 && _kind == RootKind.Item && RadialKnobs.PromoteTrade.V && RustHost.StoreIsOpen())
+        {
+            uint targetOid = RadialTree.TargetId(menu, RootKind.Item);
+            if (!RustHost.StoreIsEquipped(targetOid))
+            {
+                int tradeSlot = FindTradeSlot(menu);
+                if (tradeSlot >= 0 && !HasUserRuleForSlot(rows, filed, tradeSlot))
+                    vanilla = PromoteTradeRow(vanilla, tradeSlot);
+            }
+        }
         if (rows.Count == 0 && (filed == null || filed.Count == 0)) return vanilla;
         var fixedRows = new List<(RadialPin, CascadeItem)>(rows.Count);
         CascadeItem[] shown = vanilla;
@@ -626,6 +646,46 @@ public sealed unsafe partial class RadialService : IExtenderService
                 : SlotRow(vanilla ??= RadialTree.BuildItems(root), pin.Path[^1]) ?? RadialPins.Greyed(pin)));
         }
         return RadialPins.Compose(Array.Empty<CascadeItem>(), fixedRows);
+    }
+
+    /// <summary>The vanilla slot holding <c>RadialMenuItemBuy</c> or <c>RadialMenuItemSell</c> on <paramref name="menu"/>,
+    /// or -1 when none. Language-independent: matches resolved engine callback pointers.</summary>
+    private static int FindTradeSlot(IntPtr menu)
+    {
+        for (int i = 0; i < RadialTree.SlotCount; i++)
+        {
+            RadialSlot s = RadialTree.ReadSlot(menu, i);
+            if (s.Kind == SlotKind.Entry && !s.Disabled && RustHost.StoreTradeRadialFnKind(s.Fn) != 0)
+                return i;
+        }
+        return -1;
+    }
+
+    private static bool HasUserRuleForSlot(List<RadialPin> rows, List<RadialPin>? filed, int slot)
+    {
+        for (int i = 0; i < rows.Count; i++)
+            if (!rows[i].IsHoist && !rows[i].IsFolder && rows[i].Path.Length == 1 && rows[i].Path[0] == slot) return true;
+        if (filed != null)
+            for (int i = 0; i < filed.Count; i++)
+                if (!filed[i].IsHoist && !filed[i].IsFolder && filed[i].Path.Length == 1 && filed[i].Path[0] == slot) return true;
+        return false;
+    }
+
+    /// <summary>Move the row carrying vanilla <paramref name="tradeSlot"/> right after any leading header rows
+    /// so Buy / Sell sits at hotkey 1 while a store is open.</summary>
+    internal static CascadeItem[] PromoteTradeRow(CascadeItem[] items, int tradeSlot)
+    {
+        int lead = Lead(items);
+        int idx = -1;
+        for (int i = lead; i < items.Length; i++)
+            if (items[i].Tag is int s && s == tradeSlot) { idx = i; break; }
+        if (idx <= lead) return items;
+        var reordered = new CascadeItem[items.Length];
+        Array.Copy(items, reordered, lead);
+        reordered[lead] = items[idx];
+        Array.Copy(items, lead, reordered, lead + 1, idx - lead);
+        if (idx + 1 < items.Length) Array.Copy(items, idx + 1, reordered, idx + 1, items.Length - idx - 1);
+        return reordered;
     }
 
     /// <summary>The vanilla row of slot <paramref name="slot"/> among <paramref name="items"/>, if the menu has one.</summary>

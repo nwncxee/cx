@@ -171,6 +171,7 @@ internal sealed partial class InventoryWindow
             check.Expect(!SellsOn(new InvAction(InvActKind.Drop, 101, 0, 5000, 5000), false), "released anywhere else it does not");
             check.Expect(!SellsOn(acts[0], true), "a worn item released over the store box does not sell");
             check.Expect(!SellsOn(new InvAction(InvActKind.Drop, 201, 0, 5000, 5000, Other: 0x500), true), "nor does a looted one");   // not-an-offset: the container
+            check.Expect(SellsOn(new InvAction(InvActKind.Drop, 201, 0, 5000, 5000, Other: 0x500), true, fromItemBag: true), "an item dragged from an open player bag over the store box sells");   // not-an-offset: the container
 
             // the player's own item under the pointer goes to an open store, once per change, as the stock hover prices it
             var hovers = new List<uint>();
@@ -554,13 +555,14 @@ internal sealed partial class InventoryWindow
             ClearAll();
             int ln = w.Emit(bu, bo, bgu, bgo, blu, blo, null, latlas, latlas, licons);
             check.Expect(ln == 5 && Array.FindAll(licons[..ln], q => q.Clip == ClipLoot).Length == 2, "the loot's two items draw, clipped to the loot grid");
+            int expectedCountQuads = 2 * (TextStyle.HaloOffsets(TextStyle.HaloOf(2, latlas.LineHeight), stackalloc float[TextStyle.MaxHaloFloats]).Length / 2 + 1);
             InvIcon arrows = Array.Find(licons[..ln], q => q.Oid == 102);
-            check.Expect(Glyphs(bgo, arrows.X + arrows.W * 0.25f, arrows.Y + arrows.H * 0.6f, arrows.X + arrows.W, arrows.Y + arrows.H) == 4,
-                         "a stack of 20 shows its count in the icon's bottom-right corner (two glyphs over their shadow)");
+            check.Expect(Glyphs(bgo, arrows.X + arrows.W * 0.25f, arrows.Y + arrows.H * 0.6f, arrows.X + arrows.W, arrows.Y + arrows.H) == expectedCountQuads,
+                         "a stack of 20 shows its count in the icon's bottom-right corner (two glyphs over their dark halo outline)");
             InvIcon gem = Array.Find(licons[..ln], q => q.Oid == 201), loose = Array.Find(licons[..ln], q => q.Oid == 202);
             check.Expect(Glyphs(blo, gem.X + gem.W / 2f, gem.Y + gem.H / 2f, gem.X + gem.W, gem.Y + gem.H) == 0
-                         && Glyphs(blo, loose.X, loose.Y + loose.H / 2f, loose.X + loose.W, loose.Y + loose.H) == 4,
-                         "in the loot too: a single item shows no count, a stack of 10 does");
+                         && Glyphs(blo, loose.X, loose.Y + loose.H / 2f, loose.X + loose.W, loose.Y + loose.H) == expectedCountQuads,
+                         "in the loot too: a single item shows no count, a stack of 10 shows its outlined count");
             int lootVerts = blo.VertexCount;
             l.Unsee(2);
             ClearAll();
@@ -618,6 +620,159 @@ internal sealed partial class InventoryWindow
                     $"scale 3.0 with loot on {vp.W}x{vp.H}: loot pane inside viewport ({w.LootX},{w.Y} {w.LootW}x{w.LootH})");
             }
             l.Reset(InventoryModel.Invalid, now);
+            // Fast-trade quick-sell while a store is open: Shift+Right backpack/bag sell, equipped-item guard,
+            // ground-chest exclusion, single-click mode (skips containers & drags & Alt), and live tooltip price line.
+            bool wasStoreEn = Store.StoreKnobs.Enabled.V, wasGuard = Store.StoreKnobs.GuardEquipped.V, wasTips = Store.StoreKnobs.Tooltips.V;
+            bool wasMultiSell = Store.StoreKnobs.MultiSell.V;
+            string wasSell = Store.StoreKnobs.QuickSell.V;
+            var savedStoreOpen = w.StoreOpen;
+            var savedStoreTip = w.StoreTipOf;
+            try
+            {
+                w.Layout(1f, false, true, 4000, 4000);
+                w.X = 0f; w.Y = 0f;
+                w.StoreOpen = static () => true;
+                w.StoreTipOf = oid => oid == 101 ? "Sell: 50 gp (Shift+Right-click)" : "";
+                Store.StoreKnobs.Enabled.V = true;
+                Store.StoreKnobs.MultiSell.V = true;
+                Store.StoreKnobs.GuardEquipped.V = true;
+                Store.StoreKnobs.Tooltips.V = true;
+                Store.StoreKnobs.QuickSell.V = Store.StoreKnobs.QuickSellShiftRight;
+
+                acts.Clear();
+                w.MouseButton(true, 3, Cx(0), Cy(0), 0x1); w.MouseButton(false, 3, Cx(0), Cy(0), 0);   // not-an-offset: KMOD_LSHIFT
+                check.Expect(acts.Count == 1 && acts[0] == new InvAction(InvActKind.Sell, 101), "fast-trade: Shift+Right-click on a backpack item emits Sell");
+
+                acts.Clear();
+                w.MouseButton(true, 1, Cx(0), Cy(0), 0x1); w.MouseButton(false, 1, Cx(0), Cy(0), 0);   // not-an-offset: KMOD_LSHIFT
+                check.Expect(acts.Count == 1 && acts[0] == new InvAction(InvActKind.SellMulti, 101), "fast-trade: Shift+Left-click on a backpack item while store open emits SellMulti");
+
+                acts.Clear();
+                w.MouseButton(true, 1, SlotX("head"), SlotY("head"), 0x1); w.MouseButton(false, 1, SlotX("head"), SlotY("head"), 0);   // not-an-offset: KMOD_LSHIFT
+                check.Expect(acts.Count == 1 && acts[0].Kind == InvActKind.Refused && acts[0].Sound == CannotEquip, "fast-trade: Shift+Left-click on a worn item is refused by guardequipped");
+
+                acts.Clear();
+                w.MouseButton(true, 3, SlotX("head"), SlotY("head"), 0x1); w.MouseButton(false, 3, SlotX("head"), SlotY("head"), 0);   // not-an-offset: KMOD_LSHIFT
+                check.Expect(acts.Count == 1 && acts[0].Kind == InvActKind.Refused && acts[0].Sound == CannotEquip, "fast-trade: Shift+Right-click on a worn item is refused by guardequipped");
+
+                // Open player item bag vs ground chest
+                l.Reset(0x502, now); l.IsItem = true; l.Pages = 1; l.Title = "Bag";   // not-an-offset: an object id
+                l.Items[0] = new InvItem { Oid = 210, X = 0, Y = 0, W = 1, H = 1 }; l.Count = 1;
+                Array.Fill(l.Fresh, true);
+                w.Layout(1f, false, true, 4000, 4000); w.X = 0f; w.Y = 0f;
+                acts.Clear();
+                w.MouseButton(true, 3, Lx(0), Ly(0), 0x1); w.MouseButton(false, 3, Lx(0), Ly(0), 0);   // not-an-offset: KMOD_LSHIFT
+                check.Expect(acts.Count == 1 && acts[0] == new InvAction(InvActKind.Sell, 210), "fast-trade: Shift+Right-click inside an open player item bag emits Sell");
+
+                acts.Clear();
+                w.MouseButton(true, 1, Lx(0), Ly(0), 0x1); w.MouseButton(false, 1, Lx(0), Ly(0), 0);   // not-an-offset: KMOD_LSHIFT
+                check.Expect(acts.Count == 1 && acts[0] == new InvAction(InvActKind.SellMulti, 210), "fast-trade: Shift+Left-click inside an open player item bag emits SellMulti");
+
+                l.Reset(0x503, now); l.IsItem = false; l.Pages = 1; l.Title = "Chest";   // not-an-offset: an object id
+                l.Items[0] = new InvItem { Oid = 211, X = 0, Y = 0, W = 1, H = 1 }; l.Count = 1;
+                Array.Fill(l.Fresh, true);
+                w.Layout(1f, false, true, 4000, 4000); w.X = 0f; w.Y = 0f;
+                acts.Clear();
+                w.MouseButton(true, 3, Lx(0), Ly(0), 0x1); w.MouseButton(false, 3, Lx(0), Ly(0), 0);   // not-an-offset: KMOD_LSHIFT
+                check.Expect(acts.Count == 1 && acts[0].Kind == InvActKind.Radial && acts[0].Oid == 211, "fast-trade: ground chest item opens radial, never sells");
+                l.Reset(InventoryModel.Invalid, now);
+
+                // Single-click quick-sell mode: undragged click sells non-container, skips container, drag still moves, Alt does not sell
+                Store.StoreKnobs.QuickSell.V = Store.StoreKnobs.QuickSellClick;
+                acts.Clear();
+                w.MouseButton(true, 1, Cx(0), Cy(0), 0); w.MouseButton(false, 1, Cx(0), Cy(0), 0);
+                check.Expect(acts.Count == 1 && acts[0] == new InvAction(InvActKind.Sell, 101), "fast-trade click mode: undragged click sells item");
+
+                acts.Clear();
+                w.MouseButton(true, 1, Cx(0), Cy(0), 0x100); w.MouseButton(false, 1, Cx(0), Cy(0), 0x100);   // not-an-offset: KMOD_LALT
+                check.Expect(acts.Count == 0, "fast-trade click mode: Alt+click never sells");
+
+                m.Items[0].Container = true;
+                acts.Clear();
+                w.MouseButton(true, 1, Cx(0), Cy(0), 0); w.MouseButton(false, 1, Cx(0), Cy(0), 0);
+                check.Expect(acts.Count == 0, "fast-trade click mode: single-clicking a bag/container never sells it");
+                m.Items[0].Container = false;
+
+                acts.Clear();
+                w.MouseButton(true, 1, Cx(0), Cy(0), 0); w.MouseMove(Cx(5), Cy(0)); w.MouseButton(false, 1, Cx(5), Cy(0), 0);
+                check.Expect(acts.Count == 1 && acts[0].Kind == InvActKind.Move, "fast-trade click mode: dragging still moves instead of selling");
+
+                // Pending sell ghosts the item
+                w.MarkPending(new InvAction(InvActKind.Sell, 101));
+                w.ApplyPending();
+                check.Expect(m.Items[0].Ghost, "fast-trade: MarkPending(Sell) ghosts the item until the server confirms");
+                now += Stopwatch.Frequency * 4;
+                w.ApplyPending();
+                m.Items[0].Ghost = false;
+
+                // Tooltip includes the store price line when store is open
+                w.MouseMove(Cx(0), Cy(0));
+                check.Expect(w._tip.Text.Contains("Sell: 50 gp"), $"fast-trade: hover tooltip appends store sell line (\"{w._tip.Text}\")");
+                w.MouseMove(5000f, 5000f);
+            }
+            finally
+            {
+                Store.StoreKnobs.Enabled.V = wasStoreEn;
+                Store.StoreKnobs.MultiSell.V = wasMultiSell;
+                Store.StoreKnobs.GuardEquipped.V = wasGuard;
+                Store.StoreKnobs.Tooltips.V = wasTips;
+                Store.StoreKnobs.QuickSell.V = wasSell;
+                w.StoreOpen = savedStoreOpen;
+                w.StoreTipOf = savedStoreTip;
+            }
+
+            // Stack counts always render with a crisp dark halo outline (both backpack and equipped ammo) even when
+            // the window's general text outline is off, and restore batch.Outline afterward.
+            {
+                var digitAtlas = new GlyphAtlas { LineHeight = 14f, Ascent = 11f };
+                var dg = new Glyph { W = 6, H = 10, U1 = 1f, V1 = 1f, Advance = 7f };
+                for (int d = '0'; d <= '9'; d++) digitAtlas.Store(d, dg);
+                int arrowsSlot = Array.FindIndex(InventoryModel.Slots, sl => sl.Id == "arrows");
+                InvItem savedArrows = m.Equipped[arrowsSlot];
+                m.Equipped[arrowsSlot] = new InvItem { Oid = 301, W = 1, H = 1, Stackable = true, Stack = 20 };
+                try
+                {
+                    under.Clear(); over.Clear(); gu.Clear(); go.Clear(); lu.Clear(); lo.Clear();
+                    go.Outline = 0f; over.Outline = 0f;
+                    w.Emit(under, over, gu, go, lu, lo, null, digitAtlas, digitAtlas, icons);
+                    // 2 digits ("20") with halo >= 2px emits 16 halo quads + 1 body quad = 17 * 6 = 102 verts per digit = 204 verts
+                    check.Expect(go.VertexCount >= 200 && go.Outline == 0f,
+                        $"backpack stack count emits dark halo outline and restores batch.Outline (verts={go.VertexCount}, outline={go.Outline})");
+                    check.Expect(over.VertexCount >= 200 && over.Outline == 0f,
+                        $"equipped stack count emits dark halo outline and restores batch.Outline (verts={over.VertexCount}, outline={over.Outline})");
+                }
+                finally { m.Equipped[arrowsSlot] = savedArrows; }
+            }
+
+            // First-click Drop Gold regression: clicking inside Inventory (which has RaiseOnPress = true) opens the
+            // gold prompt on UiLayer.Popup so UiHost.BringToFront(inv) on return cannot bury the prompt behind inv.
+            UiHost.Alone(() =>
+            {
+                Window invW = InventoryService.NewWindow(w);
+                Window goldW = InventoryService.NewGoldWindow();
+                bool goldOpen = false;
+                invW.HitTestOverride = (px, py) => px >= 0 && px < 400 && py >= 0 && py < 450;
+                goldW.HitTestOverride = (px, py) => goldOpen && px >= 50 && px < 350 && py >= 100 && py < 350;
+                invW.OnMouseButton = (down, _, _, _) =>
+                {
+                    if (!down) return false;
+                    goldOpen = true;
+                    goldW.SuppressChords = true;
+                    UiHost.BringToFront(goldW);
+                    return true;
+                };
+                var order = new System.Text.StringBuilder();
+                invW.DrawContent = () => order.Append('i');
+                goldW.DrawContent = () => { if (goldOpen) order.Append('g'); };
+
+                // Single click on inv opens gold; ButtonOffer raises invW right after invW.OnMouseButton returns.
+                UiHost.DispatchMouseButton(true, 1, 350, 420);
+                UiHost.DispatchMouseButton(false, 1, 350, 420);
+                UiHost.DrawFrame();
+                check.Expect(goldOpen && order.ToString() == "ig" && UiHost.HitTest(200, 200) == goldW,
+                    $"first click on Drop Gold opens prompt above inventory immediately (draw={order}, hit={UiHost.HitTest(200, 200) == goldW})");
+            });
+
             w.Hide();
             check.Expect(w.Emit(under, over, gu, go, lu, lo, null, atlas, atlas, icons) == 0 && !w.Contains(w.X + 1f, w.Y + 1f), "a hidden window emits nothing and hits nothing");
         }

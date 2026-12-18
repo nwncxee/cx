@@ -366,7 +366,7 @@ public sealed unsafe class MapService : IExtenderService
             OnMouseButton = (down, btn, x, y) => !Native.ModalPanelUp() && _s.CtxMenu.MouseButton(down, btn, x, y),
             OnMouseMotion = (x, y) => !Native.ModalPanelUp() && _s.CtxMenu.MouseMove(x, y),
             OnMouseWheel = dy => !Native.ModalPanelUp() && _s.CtxMenu.MouseWheel(dy),
-            OnKey = (k, m) => !Native.ModalPanelUp() && _s.CtxMenu.Key(k),
+            OnKey = (k, m) => !Native.ModalPanelUp() && _s.CtxMenu.Key(k, m),
             HitTestOverride = (px, py) => _s.CtxMenu.Open && !Native.ModalPanelUp(),
         };
 

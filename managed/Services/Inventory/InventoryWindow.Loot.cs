@@ -239,6 +239,33 @@ internal sealed partial class InventoryWindow
         return true;
     }
 
+    /// <summary>Check whether splitting <paramref name="oid"/> into a temporary stack for a partial bulk-sell has room
+    /// in its repository (preventing <c>CNWSCreature::SplitItem</c> from dropping the split item on the ground), and
+    /// report the expected backpack landing page (<c>0..5</c>) or <c>-1</c> when unknown.</summary>
+    internal bool CheckSplitSpace(uint oid, out int hintPage)
+    {
+        hintPage = -1;
+        if (!Open) return true;
+        int li = LootShown ? Loot.Find(oid) : -1;
+        if (li >= 0)
+        {
+            ref InvItem it = ref Loot.Items[li];
+            return !LootFull(it.W, it.H);
+        }
+        int bi = Model.Find(oid);
+        if (bi >= 0)
+        {
+            ref InvItem it = ref Model.Items[bi];
+            if (Model.FirstFree(it.W, it.H, 0, PageLimit, out _, out int freeY))
+            {
+                hintPage = freeY / InventoryModel.Rows;
+                return true;
+            }
+            return !BackpackFull(it.W, it.H);
+        }
+        return true;
+    }
+
     /// <summary>Take all stops short, and says how far it got.</summary>
     private void TakeAllStopped()
     {

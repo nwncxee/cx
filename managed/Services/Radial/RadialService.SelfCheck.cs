@@ -36,6 +36,7 @@ public sealed unsafe partial class RadialService
             _menu.OpenAt(items ?? rows, 100f, 100f, atlas, 1920f, 1080f);
         }
         bool wasEnabled = RadialKnobs.Enabled.V, wasLocked = RadialKnobs.Lock.V;
+        string wasHotkeys = RadialKnobs.Hotkeys.V;
         var savedLog = _log;
         _log = null;   // Close's reason line is the live instrument; the harness only checks state
         RadialKnobs.Enabled.V = true;   // the field, not Set(): no Changed, no writer armed
@@ -218,6 +219,34 @@ public sealed unsafe partial class RadialService
             Close(CloseEsc);
             check.Expect(!_ctx.Open && _ctxLevel == -1, "Close drops the popup");
 
+            // Number / numpad hotkeys and trade-row promotion.
+            const uint KeyKp1 = 0x40000059;   // not-an-offset: SDLK_KP_1
+            RadialKnobs.Hotkeys.V = RadialKnobs.HotkeysNumbers;
+            OpenFake();
+            check.Expect(OnKey('1', 0) && !_menu.Open, "hotkey 1 activates the first leaf and closes");
+            OpenFake();
+            check.Expect(OnKey(KeyKp1, 0) && !_menu.Open, "numpad 1 also activates row 1 in numbers mode");
+            OpenFake(headed);
+            check.Expect(OnKey('1', 0) && !_menu.Open, "hotkey 1 skips a leading header and activates the first actionable row");
+            OpenFake();
+            check.Expect(!OnKey('1', 0x40) && _menu.Open, "Ctrl+1 passes through to the game while the radial is open");   // not-an-offset: KMOD_LCTRL
+            check.Expect(!OnKey('1', 0x100) && _menu.Open, "Alt+1 passes through to the game while the radial is open");   // not-an-offset: KMOD_LALT
+            check.Expect(OnKey('9', 0) && _menu.Open, "an in-range hotkey past the last row is swallowed without closing");
+            RadialKnobs.Hotkeys.V = RadialKnobs.HotkeysNumpad;
+            check.Expect(!OnKey('1', 0) && _menu.Open, "numpad-only mode lets top-row 1 pass through");
+            check.Expect(OnKey(KeyKp1, 0) && !_menu.Open, "numpad-only mode still activates on numpad 1");
+            RadialKnobs.Hotkeys.V = RadialKnobs.HotkeysOff;
+            OpenFake();
+            check.Expect(!OnKey('1', 0) && !OnKey(KeyKp1, 0) && _menu.Open, "hotkeys off lets both top-row and numpad digits pass through");
+            Close(CloseEsc);
+            RadialKnobs.Hotkeys.V = wasHotkeys;
+
+            var promoted = PromoteTradeRow(headed, 1);
+            check.Expect(promoted.Length == 3 && promoted[0].Tag == null && promoted[1].Tag is int ps && ps == 1 && promoted[2].Tag is int ps2 && ps2 == 2,
+                "PromoteTradeRow hoists the trade slot right behind the header");
+            check.Expect(ReferenceEquals(PromoteTradeRow(headed, 2), headed) && ReferenceEquals(PromoteTradeRow(headed, 9), headed),
+                "PromoteTradeRow returns the array unchanged when already first or absent");
+
             OpenFake();
             Close(CloseArea);
             check.Expect(!_menu.Open && _levelMenu[0] == IntPtr.Zero && _deferLevel == -1, "the area-edge close clears the widget and the handles");
@@ -230,7 +259,7 @@ public sealed unsafe partial class RadialService
             _pressOwned = false; _deferLevel = _deferRow = -1; _deferClose = null; _kind = RootKind.Unknown; _atlas = null;
             _nullChildWarned = false;
             _log = savedLog;
-            RadialKnobs.Enabled.V = wasEnabled; RadialKnobs.Lock.V = wasLocked; _menu.DragEnabled = true;
+            RadialKnobs.Enabled.V = wasEnabled; RadialKnobs.Lock.V = wasLocked; RadialKnobs.Hotkeys.V = wasHotkeys; _menu.DragEnabled = true;
         }
         log.Info(check.Ok ? "RadialService.SelfCheck: passed" : "RadialService.SelfCheck: FAILED");
     }

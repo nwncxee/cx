@@ -89,6 +89,7 @@ global using unsafe SdlGetScancodeFromKeyFn = delegate* unmanaged<int, int>;
 global using unsafe WalkPlayerToPointFn = delegate* unmanaged<nint, float, float, float, int, uint, int, int>;
 global using unsafe FeedbackHitCheckHostileFn = delegate* unmanaged<nint, nint*, nint, int*, int, int>;
 global using unsafe FeedbackHitCheckNonHostileFn = delegate* unmanaged<nint, nint*, nint, int*, int, int>;
+global using unsafe SetHitcheckIgnoreListFn = delegate* unmanaged<nint, nint, void>;
 global using unsafe SdlGetModStateFn = delegate* unmanaged<int>;
 global using unsafe SdlGetKeyboardFocusFn = delegate* unmanaged<nint>;
 global using unsafe SdlGetMouseStateFn = delegate* unmanaged<int*, int*, uint>;
@@ -526,6 +527,12 @@ global using unsafe SendInvRepositoryMoveFn = delegate* unmanaged<nint, uint, by
 global using unsafe SendStoreRequestSellFn = delegate* unmanaged<nint, uint, void>;
 global using unsafe SendStoreRequestBuyFn = delegate* unmanaged<nint, uint, byte, byte, uint, void>;
 global using unsafe StoreMouseoverInventoryItemFn = delegate* unmanaged<nint, uint, void>;
+global using unsafe GetWorldStoreFn = delegate* unmanaged<nint, nint>;
+global using unsafe GetOtherInventoryPanelFn = delegate* unmanaged<nint, nint>;
+global using unsafe StoreIsRestrictedBuyItemFn = delegate* unmanaged<nint, int, int>;
+global using unsafe StoreBoxSingleClickFn = delegate* unmanaged<nint, nint, int>;
+global using unsafe MultiInvboxLMouseUpFn = delegate* unmanaged<nint, void>;
+global using unsafe DragSourceCancelDragFn = delegate* unmanaged<nint, void>;
 global using unsafe SendInvDropFn = delegate* unmanaged<nint, uint, float, float, float, void>;
 global using unsafe SendGuiInvStatusFn = delegate* unmanaged<nint, int, uint, void>;
 global using unsafe SendGuiInvSelectPanelFn = delegate* unmanaged<nint, byte, int, void>;
@@ -763,6 +770,17 @@ public readonly unsafe partial struct CActionTarget(IntPtr ptr)
     public ref IntPtr Allowed => ref *(IntPtr*)(Ptr + EngineLayout.ActionTargetAllowed);
     /// <inheritdoc cref="EngineLayout.ActionTargetAllowedCount"/>
     public ref int AllowedCount => ref *(int*)(Ptr + EngineLayout.ActionTargetAllowedCount);
+}
+
+/// <summary>Typed view of an engine <c>CAppManager*</c>.</summary>
+public readonly unsafe partial struct CAppManager(IntPtr ptr)
+{
+    /// <summary>The engine object.</summary>
+    public readonly IntPtr Ptr = ptr;
+    /// <summary>No object.</summary>
+    public bool IsNull => Ptr == IntPtr.Zero;
+    /// <inheritdoc cref="EngineLayout.AppManagerMultiplayerEnabled"/>
+    public ref int MultiplayerEnabled => ref *(int*)(Ptr + EngineLayout.AppManagerMultiplayerEnabled);
 }
 
 /// <summary>Typed view of an engine <c>CArmorIcon*</c>.</summary>
@@ -1237,10 +1255,14 @@ public readonly unsafe partial struct CClientExoApp(IntPtr ptr)
     public IntPtr GetNWCMessage() => EngineFn.GetNWCMessage(Ptr);
     /// <inheritdoc cref="SymbolMap.GetObjectName"/>
     public void GetObjectName(uint objId, IntPtr name) => EngineFn.GetObjectName(Ptr, objId, name);
+    /// <inheritdoc cref="SymbolMap.GetOtherInventoryPanel"/>
+    public CPanelInventory GetOtherInventoryPanel() => new CPanelInventory(EngineFn.GetOtherInventoryPanel(Ptr));
     /// <inheritdoc cref="SymbolMap.GetPlayerByCreatureName"/>
     public IntPtr GetPlayerByCreatureName(IntPtr name) => EngineFn.GetPlayerByCreatureName(Ptr, name);
     /// <inheritdoc cref="SymbolMap.GetPlayerByPlayerName"/>
     public IntPtr GetPlayerByPlayerName(IntPtr name) => EngineFn.GetPlayerByPlayerName(Ptr, name);
+    /// <inheritdoc cref="SymbolMap.GetWorldStore"/>
+    public CNWCStore GetWorldStore() => new CNWCStore(EngineFn.GetWorldStore(Ptr));
     /// <inheritdoc cref="EngineLayout.ExoAppInternal"/>
     public ref CClientExoAppInternal Internal => ref *(CClientExoAppInternal*)(Ptr + EngineLayout.ExoAppInternal);
     /// <inheritdoc cref="SymbolMap.OnGainFocus"/>
@@ -1306,6 +1328,8 @@ public readonly unsafe partial struct CClientExoAppInternal(IntPtr ptr)
     public ref CQuickChat QuickChat => ref *(CQuickChat*)(Ptr + EngineLayout.InternalQuickChat);
     /// <inheritdoc cref="EngineLayout.InternalReachedMainMenu"/>
     public ref int ReachedMainMenu => ref *(int*)(Ptr + EngineLayout.InternalReachedMainMenu);
+    /// <inheritdoc cref="SymbolMap.SetHitcheckIgnoreList"/>
+    public void SetHitcheckIgnoreList(IntPtr ignoreList) => EngineFn.SetHitcheckIgnoreList(Ptr, ignoreList);
     /// <inheritdoc cref="SymbolMap.UpdateDriveMode"/>
     public void UpdateDriveMode() => EngineFn.UpdateDriveMode(Ptr);
     /// <inheritdoc cref="SymbolMap.UpdateMouseCursorAppearance"/>
@@ -1890,6 +1914,8 @@ public readonly unsafe partial struct CGuiDragSource(IntPtr ptr)
     public readonly IntPtr Ptr = ptr;
     /// <summary>No object.</summary>
     public bool IsNull => Ptr == IntPtr.Zero;
+    /// <inheritdoc cref="SymbolMap.DragSourceCancelDrag"/>
+    public void DragSourceCancelDrag() => EngineFn.DragSourceCancelDrag(Ptr);
     /// <inheritdoc cref="EngineLayout.DragSourceLive"/>
     public ref int Dragging => ref *(int*)(Ptr + EngineLayout.DragSourceLive);
     /// <inheritdoc cref="EngineLayout.DragMoveSlot"/>
@@ -2113,8 +2139,6 @@ public readonly unsafe partial struct CGuiMan(IntPtr ptr)
     public Span<float> HitPoint { [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)] get => new((void*)(Ptr + EngineLayout.GuiManHitPoint), 3); }
     /// <inheritdoc cref="EngineLayout.GuiManKeyboard"/>
     public ref IntPtr KeyboardFocus => ref *(IntPtr*)(Ptr + EngineLayout.GuiManKeyboard);
-    /// <inheritdoc cref="EngineLayout.GuiManLastClicked"/>
-    public ref IntPtr LastClickedObject => ref *(IntPtr*)(Ptr + EngineLayout.GuiManLastClicked);
     /// <inheritdoc cref="EngineLayout.GuiManModalCount"/>
     public ref int ModalCount => ref *(int*)(Ptr + EngineLayout.GuiManModalCount);
     /// <inheritdoc cref="EngineLayout.GuiManCapture"/>
@@ -2190,6 +2214,8 @@ public readonly unsafe partial struct CGuiPanel(IntPtr ptr)
     public readonly IntPtr Ptr = ptr;
     /// <summary>No object.</summary>
     public bool IsNull => Ptr == IntPtr.Zero;
+    /// <inheritdoc cref="EngineLayout.GuiPanelActive"/>
+    public ref IntPtr ActiveNode => ref *(IntPtr*)(Ptr + EngineLayout.GuiPanelActive);
     /// <inheritdoc cref="EngineLayout.GuiPanelCloseCallback"/>
     public CGuiCallback CloseCallback => new(Ptr + EngineLayout.GuiPanelCloseCallback);
     /// <inheritdoc cref="SymbolMap.GuiPanelDeactivate"/>
@@ -2783,6 +2809,8 @@ public readonly unsafe partial struct CNWCItem(IntPtr ptr)
     public ref int BaseItem => ref *(int*)(Ptr + EngineLayout.ItemBaseItem);
     /// <inheritdoc cref="EngineLayout.ItemColors"/>
     public Span<byte> Colors { [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)] get => new((void*)(Ptr + EngineLayout.ItemColors), 6); }
+    /// <inheritdoc cref="EngineLayout.ItemCost"/>
+    public ref uint Cost => ref *(uint*)(Ptr + EngineLayout.ItemCost);
     /// <inheritdoc cref="EngineLayout.ItemDeleteSlot"/>
     public IntPtr DeleteFn => *(IntPtr*)(*(IntPtr*)Ptr + EngineLayout.ItemDeleteSlot);
     /// <inheritdoc cref="EngineLayout.ItemEquipSlot"/>
@@ -2821,6 +2849,8 @@ public readonly unsafe partial struct CNWCItem(IntPtr ptr)
     public ref byte RepoY => ref *(byte*)(Ptr + EngineLayout.ItemRepoY);
     /// <inheritdoc cref="EngineLayout.ItemStackSize"/>
     public ref int StackSize => ref *(int*)(Ptr + EngineLayout.ItemStackSize);
+    /// <inheritdoc cref="EngineLayout.ItemStolen"/>
+    public ref int Stolen => ref *(int*)(Ptr + EngineLayout.ItemStolen);
     /// <inheritdoc cref="EngineLayout.ItemUsable"/>
     public ref int Usable => ref *(int*)(Ptr + EngineLayout.ItemUsable);
 }
@@ -3060,6 +3090,33 @@ public readonly unsafe partial struct CNWCStats_Spell(IntPtr ptr)
     public ref int Readied => ref *(int*)(Ptr + EngineLayout.MemSpellReadied);
     /// <inheritdoc cref="EngineLayout.MemSpellId"/>
     public ref uint SpellId => ref *(uint*)(Ptr + EngineLayout.MemSpellId);
+}
+
+/// <summary>Typed view of an engine <c>CNWCStore*</c>.</summary>
+public readonly unsafe partial struct CNWCStore(IntPtr ptr)
+{
+    /// <summary>The engine object.</summary>
+    public readonly IntPtr Ptr = ptr;
+    /// <summary>No object.</summary>
+    public bool IsNull => Ptr == IntPtr.Zero;
+    /// <inheritdoc cref="EngineLayout.StoreBlackMarket"/>
+    public ref int BlackMarket => ref *(int*)(Ptr + EngineLayout.StoreBlackMarket);
+    /// <inheritdoc cref="EngineLayout.StoreBlackMarketMarkDown"/>
+    public ref byte BlackMarketMarkDown => ref *(byte*)(Ptr + EngineLayout.StoreBlackMarketMarkDown);
+    /// <inheritdoc cref="EngineLayout.StoreMarkDown"/>
+    public ref byte MarkDown => ref *(byte*)(Ptr + EngineLayout.StoreMarkDown);
+    /// <inheritdoc cref="EngineLayout.StoreMarkUp"/>
+    public ref short MarkUp => ref *(short*)(Ptr + EngineLayout.StoreMarkUp);
+    /// <inheritdoc cref="EngineLayout.StoreMaxBuyPrice"/>
+    public ref int MaxBuyPrice => ref *(int*)(Ptr + EngineLayout.StoreMaxBuyPrice);
+    /// <inheritdoc cref="EngineLayout.StoreOpen"/>
+    public ref int Open => ref *(int*)(Ptr + EngineLayout.StoreOpen);
+    /// <inheritdoc cref="EngineLayout.StoreGold"/>
+    public ref int StoreGold => ref *(int*)(Ptr + EngineLayout.StoreGold);
+    /// <inheritdoc cref="SymbolMap.StoreIsRestrictedBuyItem"/>
+    public int StoreIsRestrictedBuyItem(int baseItem) => EngineFn.StoreIsRestrictedBuyItem(Ptr, baseItem);
+    /// <inheritdoc cref="EngineLayout.StorePanel"/>
+    public ref IntPtr StorePanel => ref *(IntPtr*)(Ptr + EngineLayout.StorePanel);
 }
 
 /// <summary>Typed view of an engine <c>CNWCTrigger*</c>.</summary>
@@ -5619,6 +5676,10 @@ public static unsafe class EngineFn
     private static bool _FeedbackHitCheckNonHostileDone;
     /// <inheritdoc cref="SymbolMap.FeedbackHitCheckNonHostile"/>
     public static FeedbackHitCheckNonHostileFn FeedbackHitCheckNonHostile => (FeedbackHitCheckNonHostileFn)(_FeedbackHitCheckNonHostileDone ? _FeedbackHitCheckNonHostile : Resolve(ref _FeedbackHitCheckNonHostile, ref _FeedbackHitCheckNonHostileDone, SymbolMap.FeedbackHitCheckNonHostile));
+    private static IntPtr _SetHitcheckIgnoreList;
+    private static bool _SetHitcheckIgnoreListDone;
+    /// <inheritdoc cref="SymbolMap.SetHitcheckIgnoreList"/>
+    public static SetHitcheckIgnoreListFn SetHitcheckIgnoreList => (SetHitcheckIgnoreListFn)(_SetHitcheckIgnoreListDone ? _SetHitcheckIgnoreList : Resolve(ref _SetHitcheckIgnoreList, ref _SetHitcheckIgnoreListDone, SymbolMap.SetHitcheckIgnoreList));
     private static IntPtr _SdlGetModState;
     private static bool _SdlGetModStateDone;
     /// <inheritdoc cref="SymbolMap.SdlGetModState"/>
@@ -7421,6 +7482,30 @@ public static unsafe class EngineFn
     private static bool _StoreMouseoverInventoryItemDone;
     /// <inheritdoc cref="SymbolMap.StoreMouseoverInventoryItem"/>
     public static StoreMouseoverInventoryItemFn StoreMouseoverInventoryItem => (StoreMouseoverInventoryItemFn)(_StoreMouseoverInventoryItemDone ? _StoreMouseoverInventoryItem : Resolve(ref _StoreMouseoverInventoryItem, ref _StoreMouseoverInventoryItemDone, SymbolMap.StoreMouseoverInventoryItem));
+    private static IntPtr _GetWorldStore;
+    private static bool _GetWorldStoreDone;
+    /// <inheritdoc cref="SymbolMap.GetWorldStore"/>
+    public static GetWorldStoreFn GetWorldStore => (GetWorldStoreFn)(_GetWorldStoreDone ? _GetWorldStore : Resolve(ref _GetWorldStore, ref _GetWorldStoreDone, SymbolMap.GetWorldStore));
+    private static IntPtr _GetOtherInventoryPanel;
+    private static bool _GetOtherInventoryPanelDone;
+    /// <inheritdoc cref="SymbolMap.GetOtherInventoryPanel"/>
+    public static GetOtherInventoryPanelFn GetOtherInventoryPanel => (GetOtherInventoryPanelFn)(_GetOtherInventoryPanelDone ? _GetOtherInventoryPanel : Resolve(ref _GetOtherInventoryPanel, ref _GetOtherInventoryPanelDone, SymbolMap.GetOtherInventoryPanel));
+    private static IntPtr _StoreIsRestrictedBuyItem;
+    private static bool _StoreIsRestrictedBuyItemDone;
+    /// <inheritdoc cref="SymbolMap.StoreIsRestrictedBuyItem"/>
+    public static StoreIsRestrictedBuyItemFn StoreIsRestrictedBuyItem => (StoreIsRestrictedBuyItemFn)(_StoreIsRestrictedBuyItemDone ? _StoreIsRestrictedBuyItem : Resolve(ref _StoreIsRestrictedBuyItem, ref _StoreIsRestrictedBuyItemDone, SymbolMap.StoreIsRestrictedBuyItem));
+    private static IntPtr _StoreBoxSingleClick;
+    private static bool _StoreBoxSingleClickDone;
+    /// <inheritdoc cref="SymbolMap.StoreBoxSingleClick"/>
+    public static StoreBoxSingleClickFn StoreBoxSingleClick => (StoreBoxSingleClickFn)(_StoreBoxSingleClickDone ? _StoreBoxSingleClick : Resolve(ref _StoreBoxSingleClick, ref _StoreBoxSingleClickDone, SymbolMap.StoreBoxSingleClick));
+    private static IntPtr _MultiInvboxLMouseUp;
+    private static bool _MultiInvboxLMouseUpDone;
+    /// <inheritdoc cref="SymbolMap.MultiInvboxLMouseUp"/>
+    public static MultiInvboxLMouseUpFn MultiInvboxLMouseUp => (MultiInvboxLMouseUpFn)(_MultiInvboxLMouseUpDone ? _MultiInvboxLMouseUp : Resolve(ref _MultiInvboxLMouseUp, ref _MultiInvboxLMouseUpDone, SymbolMap.MultiInvboxLMouseUp));
+    private static IntPtr _DragSourceCancelDrag;
+    private static bool _DragSourceCancelDragDone;
+    /// <inheritdoc cref="SymbolMap.DragSourceCancelDrag"/>
+    public static DragSourceCancelDragFn DragSourceCancelDrag => (DragSourceCancelDragFn)(_DragSourceCancelDragDone ? _DragSourceCancelDrag : Resolve(ref _DragSourceCancelDrag, ref _DragSourceCancelDragDone, SymbolMap.DragSourceCancelDrag));
     private static IntPtr _SendInvDrop;
     private static bool _SendInvDropDone;
     /// <inheritdoc cref="SymbolMap.SendInvDrop"/>
@@ -8435,6 +8520,12 @@ public static unsafe class EngineHooks
     /// <summary>Chains onto <see cref="SymbolMap.FeedbackHitCheckNonHostile"/>; returns the slot holding the next layer, or null.</summary>
     public static FeedbackHitCheckNonHostileFn* ChainFeedbackHitCheckNonHostile(this HookService h, FeedbackHitCheckNonHostileFn handler, int priority) =>
         (FeedbackHitCheckNonHostileFn*)h.Chain(SymbolMap.FeedbackHitCheckNonHostile, (IntPtr)handler, priority);
+    /// <summary>Hooks <see cref="SymbolMap.SetHitcheckIgnoreList"/>; returns the original, or null.</summary>
+    public static SetHitcheckIgnoreListFn InstallSetHitcheckIgnoreList(this HookService h, SetHitcheckIgnoreListFn handler) =>
+        (SetHitcheckIgnoreListFn)h.Install(SymbolMap.SetHitcheckIgnoreList, (IntPtr)handler);
+    /// <summary>Chains onto <see cref="SymbolMap.SetHitcheckIgnoreList"/>; returns the slot holding the next layer, or null.</summary>
+    public static SetHitcheckIgnoreListFn* ChainSetHitcheckIgnoreList(this HookService h, SetHitcheckIgnoreListFn handler, int priority) =>
+        (SetHitcheckIgnoreListFn*)h.Chain(SymbolMap.SetHitcheckIgnoreList, (IntPtr)handler, priority);
     /// <summary>Hooks <see cref="SymbolMap.SdlGetModState"/>; returns the original, or null.</summary>
     public static SdlGetModStateFn InstallSdlGetModState(this HookService h, SdlGetModStateFn handler) =>
         (SdlGetModStateFn)h.Install(SymbolMap.SdlGetModState, (IntPtr)handler);
@@ -11057,6 +11148,42 @@ public static unsafe class EngineHooks
     /// <summary>Chains onto <see cref="SymbolMap.StoreMouseoverInventoryItem"/>; returns the slot holding the next layer, or null.</summary>
     public static StoreMouseoverInventoryItemFn* ChainStoreMouseoverInventoryItem(this HookService h, StoreMouseoverInventoryItemFn handler, int priority) =>
         (StoreMouseoverInventoryItemFn*)h.Chain(SymbolMap.StoreMouseoverInventoryItem, (IntPtr)handler, priority);
+    /// <summary>Hooks <see cref="SymbolMap.GetWorldStore"/>; returns the original, or null.</summary>
+    public static GetWorldStoreFn InstallGetWorldStore(this HookService h, GetWorldStoreFn handler) =>
+        (GetWorldStoreFn)h.Install(SymbolMap.GetWorldStore, (IntPtr)handler);
+    /// <summary>Chains onto <see cref="SymbolMap.GetWorldStore"/>; returns the slot holding the next layer, or null.</summary>
+    public static GetWorldStoreFn* ChainGetWorldStore(this HookService h, GetWorldStoreFn handler, int priority) =>
+        (GetWorldStoreFn*)h.Chain(SymbolMap.GetWorldStore, (IntPtr)handler, priority);
+    /// <summary>Hooks <see cref="SymbolMap.GetOtherInventoryPanel"/>; returns the original, or null.</summary>
+    public static GetOtherInventoryPanelFn InstallGetOtherInventoryPanel(this HookService h, GetOtherInventoryPanelFn handler) =>
+        (GetOtherInventoryPanelFn)h.Install(SymbolMap.GetOtherInventoryPanel, (IntPtr)handler);
+    /// <summary>Chains onto <see cref="SymbolMap.GetOtherInventoryPanel"/>; returns the slot holding the next layer, or null.</summary>
+    public static GetOtherInventoryPanelFn* ChainGetOtherInventoryPanel(this HookService h, GetOtherInventoryPanelFn handler, int priority) =>
+        (GetOtherInventoryPanelFn*)h.Chain(SymbolMap.GetOtherInventoryPanel, (IntPtr)handler, priority);
+    /// <summary>Hooks <see cref="SymbolMap.StoreIsRestrictedBuyItem"/>; returns the original, or null.</summary>
+    public static StoreIsRestrictedBuyItemFn InstallStoreIsRestrictedBuyItem(this HookService h, StoreIsRestrictedBuyItemFn handler) =>
+        (StoreIsRestrictedBuyItemFn)h.Install(SymbolMap.StoreIsRestrictedBuyItem, (IntPtr)handler);
+    /// <summary>Chains onto <see cref="SymbolMap.StoreIsRestrictedBuyItem"/>; returns the slot holding the next layer, or null.</summary>
+    public static StoreIsRestrictedBuyItemFn* ChainStoreIsRestrictedBuyItem(this HookService h, StoreIsRestrictedBuyItemFn handler, int priority) =>
+        (StoreIsRestrictedBuyItemFn*)h.Chain(SymbolMap.StoreIsRestrictedBuyItem, (IntPtr)handler, priority);
+    /// <summary>Hooks <see cref="SymbolMap.StoreBoxSingleClick"/>; returns the original, or null.</summary>
+    public static StoreBoxSingleClickFn InstallStoreBoxSingleClick(this HookService h, StoreBoxSingleClickFn handler) =>
+        (StoreBoxSingleClickFn)h.Install(SymbolMap.StoreBoxSingleClick, (IntPtr)handler);
+    /// <summary>Chains onto <see cref="SymbolMap.StoreBoxSingleClick"/>; returns the slot holding the next layer, or null.</summary>
+    public static StoreBoxSingleClickFn* ChainStoreBoxSingleClick(this HookService h, StoreBoxSingleClickFn handler, int priority) =>
+        (StoreBoxSingleClickFn*)h.Chain(SymbolMap.StoreBoxSingleClick, (IntPtr)handler, priority);
+    /// <summary>Hooks <see cref="SymbolMap.MultiInvboxLMouseUp"/>; returns the original, or null.</summary>
+    public static MultiInvboxLMouseUpFn InstallMultiInvboxLMouseUp(this HookService h, MultiInvboxLMouseUpFn handler) =>
+        (MultiInvboxLMouseUpFn)h.Install(SymbolMap.MultiInvboxLMouseUp, (IntPtr)handler);
+    /// <summary>Chains onto <see cref="SymbolMap.MultiInvboxLMouseUp"/>; returns the slot holding the next layer, or null.</summary>
+    public static MultiInvboxLMouseUpFn* ChainMultiInvboxLMouseUp(this HookService h, MultiInvboxLMouseUpFn handler, int priority) =>
+        (MultiInvboxLMouseUpFn*)h.Chain(SymbolMap.MultiInvboxLMouseUp, (IntPtr)handler, priority);
+    /// <summary>Hooks <see cref="SymbolMap.DragSourceCancelDrag"/>; returns the original, or null.</summary>
+    public static DragSourceCancelDragFn InstallDragSourceCancelDrag(this HookService h, DragSourceCancelDragFn handler) =>
+        (DragSourceCancelDragFn)h.Install(SymbolMap.DragSourceCancelDrag, (IntPtr)handler);
+    /// <summary>Chains onto <see cref="SymbolMap.DragSourceCancelDrag"/>; returns the slot holding the next layer, or null.</summary>
+    public static DragSourceCancelDragFn* ChainDragSourceCancelDrag(this HookService h, DragSourceCancelDragFn handler, int priority) =>
+        (DragSourceCancelDragFn*)h.Chain(SymbolMap.DragSourceCancelDrag, (IntPtr)handler, priority);
     /// <summary>Hooks <see cref="SymbolMap.SendInvDrop"/>; returns the original, or null.</summary>
     public static SendInvDropFn InstallSendInvDrop(this HookService h, SendInvDropFn handler) =>
         (SendInvDropFn)h.Install(SymbolMap.SendInvDrop, (IntPtr)handler);

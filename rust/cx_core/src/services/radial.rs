@@ -56,7 +56,7 @@ pub const TRANSIENT_BIT: i64 = 1i64 << 37;
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
 pub const NAME_MAX: usize = 24;
 
-/// SDL keycodes handled by the inline name editor.
+/// SDL keycodes handled by the inline name editor and radial row hotkeys.
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
 pub const KEY_RETURN: u32 = 0x0D;
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
@@ -65,12 +65,32 @@ pub const KEY_KP_ENTER: u32 = 0x4000_0058;
 pub const KEY_ESCAPE: u32 = 0x1B;
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
 pub const KEY_BACKSPACE: u32 = 0x08;
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const KEY_DIGIT_1: u32 = 0x31;
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const KEY_DIGIT_9: u32 = 0x39;
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const KEY_KP_1: u32 = 0x4000_0059;
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const KEY_KP_9: u32 = 0x4000_0061;
 
-/// SDL modifier masks handled by the inline name editor.
+/// SDL modifier masks handled by the inline name editor and radial hotkeys.
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
 pub const MOD_SHIFT: i32 = 0x0003;
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const MOD_CTRL: i32 = 0x00c0;
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const MOD_ALT: i32 = 0x0300;
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
 pub const MOD_CAPS: i32 = 0x2000;
+
+/// Radial row hotkey modes (`radial.hotkeys`).
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const RADIAL_HOTKEYS_OFF: u8 = 0;
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const RADIAL_HOTKEYS_ALL: u8 = 1;
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const RADIAL_HOTKEYS_NUMPAD: u8 = 2;
 
 /// Name-editor key action codes returned by [`name_key_action`].
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
@@ -689,6 +709,75 @@ pub fn fit_size(line_h: f32, vp_w: i32, vp_h: i32, metrics_scale: f32, max_visib
     by_h.min(by_w)
 }
 
+/// Map an SDL keycode + modifier mask to a 1-based radial menu row hotkey (`1..=9`), or `0`
+/// when the key should pass through to the game (letters like W/I, arrows, Ctrl/Alt chords,
+/// or when `mode` is off / numpad-only for top-row digits).
+#[inline]
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(d =>
+    ensures
+        0 <= d <= 9,
+        mode == RADIAL_HOTKEYS_OFF ==> d == 0,
+        (mods & (MOD_CTRL | MOD_ALT)) != 0 ==> d == 0,
+        (sdl_key == 0x77u32 || sdl_key == 0x69u32 || sdl_key == 0x4000_0051u32) ==> d == 0,
+        (mode == RADIAL_HOTKEYS_NUMPAD && KEY_DIGIT_1 <= sdl_key <= KEY_DIGIT_9) ==> d == 0,
+))]
+pub const fn radial_hotkey_digit(sdl_key: u32, mods: i32, mode: u8) -> i32 {
+    if mode == RADIAL_HOTKEYS_OFF || (mods & (MOD_CTRL | MOD_ALT)) != 0 {
+        return 0;
+    }
+    if sdl_key >= KEY_KP_1 && sdl_key <= KEY_KP_9 {
+        if mode == RADIAL_HOTKEYS_ALL || mode == RADIAL_HOTKEYS_NUMPAD {
+            return (sdl_key - KEY_KP_1) as i32 + 1;
+        }
+        return 0;
+    }
+    if mode == RADIAL_HOTKEYS_ALL && sdl_key >= KEY_DIGIT_1 && sdl_key <= KEY_DIGIT_9 {
+        return (sdl_key - KEY_DIGIT_1) as i32 + 1;
+    }
+    0
+}
+
+/// Map a 1-based radial hotkey digit (`1..=9`) to its row index after `lead` non-actionable
+/// leading rows (e.g. an item menu header), or `-1` when out of range.
+#[inline]
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
+    ensures
+        r == -1 || (lead <= r && r < items_len && r - lead == digit - 1),
+        (digit < 1 || digit > 9 || lead < 0 || items_len <= lead) ==> r == -1,
+))]
+pub const fn radial_hotkey_row(digit: i32, lead: i32, items_len: i32) -> i32 {
+    if digit < 1 || digit > 9 || lead < 0 || items_len <= lead {
+        return -1;
+    }
+    let idx: i64 = (lead as i64) + (digit as i64) - 1;
+    if idx >= items_len as i64 {
+        -1
+    } else {
+        idx as i32
+    }
+}
+
+/// Return the 1-based hotkey badge digit (`1..=9`) for visible `row` after `lead` header rows,
+/// or `0` when the row is a header or past hotkey `9`.
+#[inline]
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(d =>
+    ensures
+        0 <= d <= 9,
+        row < lead ==> d == 0,
+        d > 0 ==> (row - lead + 1 == d),
+))]
+pub const fn radial_row_hotkey_digit(row: i32, lead: i32) -> i32 {
+    if lead < 0 || row < lead {
+        return 0;
+    }
+    let off: i64 = (row as i64) - (lead as i64);
+    if off >= 9 {
+        0
+    } else {
+        (off as i32) + 1
+    }
+}
+
 /// Menu text px at `size`, clamped into `[min_px, max_px]`.
 #[cfg_attr(verus_keep_ghost, verifier::external)]
 pub fn menu_px(base_px: f32, size: f32, min_px: f32, max_px: f32) -> f32 {
@@ -787,5 +876,25 @@ mod tests {
         assert_eq!(name_key_action(b'b' as u32, MOD_SHIFT, 0), (NAME_ACT_APPEND, b'B'));
         assert_eq!(name_key_action(b'b' as u32, MOD_SHIFT | MOD_CAPS, 0), (NAME_ACT_APPEND, b'b'));
         assert_eq!(name_key_action(b'a' as u32, 0, NAME_MAX), (NAME_ACT_NONE, 0));
+
+        // Radial row hotkeys (1-9 & Numpad 1-9); never swallow W/I/Down or Ctrl/Alt chords.
+        assert_eq!(radial_hotkey_digit(KEY_DIGIT_1, 0, RADIAL_HOTKEYS_ALL), 1);
+        assert_eq!(radial_hotkey_digit(KEY_DIGIT_9, 0, RADIAL_HOTKEYS_ALL), 9);
+        assert_eq!(radial_hotkey_digit(KEY_KP_1, 0, RADIAL_HOTKEYS_ALL), 1);
+        assert_eq!(radial_hotkey_digit(KEY_KP_9, 0, RADIAL_HOTKEYS_NUMPAD), 9);
+        assert_eq!(radial_hotkey_digit(KEY_DIGIT_1, 0, RADIAL_HOTKEYS_NUMPAD), 0);
+        assert_eq!(radial_hotkey_digit(KEY_KP_1, 0, RADIAL_HOTKEYS_OFF), 0);
+        assert_eq!(radial_hotkey_digit(KEY_DIGIT_1, MOD_CTRL, RADIAL_HOTKEYS_ALL), 0);
+        assert_eq!(radial_hotkey_digit(KEY_DIGIT_1, MOD_ALT, RADIAL_HOTKEYS_ALL), 0);
+        assert_eq!(radial_hotkey_digit(b'w' as u32, 0, RADIAL_HOTKEYS_ALL), 0);
+        assert_eq!(radial_hotkey_digit(b'i' as u32, 0, RADIAL_HOTKEYS_ALL), 0);
+        assert_eq!(radial_hotkey_digit(0x4000_0051, 0, RADIAL_HOTKEYS_ALL), 0);
+        assert_eq!(radial_hotkey_row(1, 0, 3), 0);
+        assert_eq!(radial_hotkey_row(1, 1, 3), 1);
+        assert_eq!(radial_hotkey_row(3, 1, 3), -1);
+        assert_eq!(radial_row_hotkey_digit(0, 1), 0);
+        assert_eq!(radial_row_hotkey_digit(1, 1), 1);
+        assert_eq!(radial_row_hotkey_digit(9, 1), 9);
+        assert_eq!(radial_row_hotkey_digit(10, 1), 0);
     }
 }

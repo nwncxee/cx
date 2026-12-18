@@ -246,8 +246,7 @@ internal sealed partial class InventoryWindow
         {
             InvItem held = Model.Equipped[i];
             if (!_slots[i].On || !held.Stackable || held.Stack < 2) continue;
-            string t = CountText(held.Stack);
-            UiText.Draw(over, small, t, Sx(_slots[i].X1) - UiText.Measure(small, t) - 3f * s, Sy(_slots[i].Y1) - 3f * s - slh + small.Ascent, Hi, float.MaxValue);
+            StackCount(over, small, held, Sx(_slots[i].X1), Sy(_slots[i].Y1), s);
         }
 
         if (_tabs.On)
@@ -333,15 +332,22 @@ internal sealed partial class InventoryWindow
     }
 
     /// <summary>A stack's count in the bottom-right corner of its icon, whose bottom-right is (<paramref name="x1"/>,
-    /// <paramref name="y1"/>): light on a one-pixel black shadow, so it reads over any icon art.</summary>
+    /// <paramref name="y1"/>): light digits with a full dark halo outline (<see cref="VertexBatch.Outline"/> via
+    /// <see cref="TextStyle.HaloOf"/>) so counts remain legible over any bright item artwork even when the window's
+    /// general text outline is off.</summary>
     private void StackCount(VertexBatch b, GlyphAtlas small, in InvItem it, float x1, float y1, float s)
     {
         if (!it.Stackable || it.Stack < 2) return;
         string t = CountText(it.Stack);
-        float a = ItemAlpha(it), sh = Math.Max(1f, MathF.Round(s));
-        float x = x1 - UiText.Measure(small, t) - 2f * s - sh, y = y1 - 2f * s - sh - small.LineHeight + small.Ascent;
-        UiText.Draw(b, small, t, x + sh, y + sh, 0x000000, float.MaxValue, a);   // not-an-offset: a colour
+        float a = ItemAlpha(it);
+        float prev = b.Outline;
+        float halo = MathF.Max(prev, TextStyle.HaloOf(2, small.LineHeight));
+        float pad = 2f * s + MathF.Ceiling(halo);
+        float x = x1 - UiText.Measure(small, t) - pad;
+        float y = y1 - pad - small.LineHeight + small.Ascent;
+        b.Outline = halo;
         UiText.Draw(b, small, t, x, y, Hi, float.MaxValue, a);
+        b.Outline = prev;
     }
 
     /// <summary>The skin tint of a cell on a page the server has not sent yet.</summary>

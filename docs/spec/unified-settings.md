@@ -613,6 +613,8 @@ takes no pointer. *Click-through* (`w<N>.clickthrough`) is a row of every window
 | radial.enabled | Enable the CX radial menu | T | on | U | L | — | Right-click menus as a nested dropdown drawn by CX. Off, the stock radial menu runs. |
 | radial.lock | Lock the layout | T | off | U | L | — | Rows cannot be dragged and right-clicking one opens no edit popup. Turn off to rearrange again. |
 | radial.mode | Submenus | D | Cascade beside the row / Drill down in place · cascade | U | L | — | Cascade: a submenu opens beside its row, on hover. Drill down: it replaces the list where it is, on click, with a Back row on top -- the pointer never travels. |
+| radial.hotkeys | Number hotkeys | D | 1-9 & Numpad / Numpad only / Off · numbers | U | L | Behavior | Press 1-9 or Numpad 1-9 to pick a row in any CX radial or context menu, showing keycap numbers on rows. |
+| radial.tradetop | Promote Buy / Sell in stores | T | on | U | L | Behavior | Moves Buy and Sell to the top of an item's right-click menu (hotkey 1) while a store is open, except on equipped items. Respects custom pinned layouts. |
 | radial.opacity | Opacity | S | 0.2–1 step 0.05 · 1 | U | L | Look | The whole menu's opacity. Its colours follow Interface > Look. |
 | radial.size | Size | S | 0.75–3 × step 0.05 · 1 | U | L | Look | Scale over the UI scale for the whole menu: rows, icons, text and margins. The menu shrinks itself to fit the screen. |
 | radial.anim | Animate | T | on | U | L | Animation | Lists fade and slide in as they open. |
@@ -731,7 +733,7 @@ greyed -- its leaf label, the parents' breadcrumb in the count column -- and is 
 Positions: a row claims `at` (first free index at or after it), the unclaimed vanilla rows
 flow in slot order; no rows is vanilla order, *Reset layout* drops the root kind's rows.
 
-**Game windows** — groups `dialog` (240, *Dialog*), `inventory` (242, *Inventory*).
+**Game windows** — groups `dialog` (240, *Dialog*), `inventory` (242, *Inventory*), `store` (244, *Fast buying & selling*).
 
 | key | label | kind | range · default | tier | eff | section | help |
 |---|---|---|---|---|---|---|---|
@@ -759,6 +761,13 @@ flow in slot order; no rows is vanilla order, *Reset layout* drops the root kind
 | inventory.abovenui | Draw above NUI | T | off | U | L | — | Draws over the server's NUI windows and takes the clicks where they overlap. Off, a NUI window covers it. |
 | inventory.typeface / outline | — | D | default · off | C | L | Text | the inventory's element text rows; its text size follows its own *Size* row |
 | inventory.x / y / placed | — | S, T | window state | H | | — | |
+| store.enabled | Enable fast buying & selling | T | on | U | L | — | Adds quick-sell shortcuts for both stock and CX inventory, live sell-price tooltips, bulk stack selling, and optional fast-buy / Shift+Click multi-buy in merchant stores. |
+| store.fastbuy | Store click to buy | D | Stock confirm / Shift + Right-click / Single click · **off** | U | L | Buying | Stock confirm keeps vanilla click behaviour. Shift + Right-click buys immediately on Shift+Right-click while keeping the confirm dialog on plain clicks. Single click buys immediately on left-click (dragging still places in a specific slot). |
+| store.multibuy | Shift+Left-click to buy multiple | T | **off** | U | L | Buying | Hold Shift and left-click a stackable store item to open a quantity picker and buy multiple copies in a row. |
+| store.quicksell | Inventory quick-sell | D | Shift + Right-click / Shift + Left-click / Ctrl + Left-click / Single Left-click / Off · shiftright | U | L | Selling | Shortcut to sell an item straight to an open merchant without dragging or using the radial menu. Works in both the stock inventory and CX inventory, including open bags. |
+| store.multisell | Shift+Left-click to sell multiple | T | on | U | L | Selling | Hold Shift and left-click a stacked item while a merchant store is open (or Shift+Right-click if quick-sell uses Shift+Left-click) to open a quantity picker and sell part or all of the stack. |
+| store.guardequipped | Protect equipped items from quick-sell | T | on | U | L | Selling | Prevents quick-sell and bulk-sell shortcuts from selling worn equipment so you never accidentally sell your gear. |
+| store.tooltips | Show sell prices in inventory tooltips | T | on | U | L | Selling | While a merchant store is open, appends the merchant's offer price (or refusal reason) and your selling shortcuts to CX inventory tooltips. |
 
 #### Spellbook (`spellbook`)
 

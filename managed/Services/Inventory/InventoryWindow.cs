@@ -10,7 +10,7 @@ namespace CX.Services.Inventory;
 
 /// <summary>What the player asked the inventory to do; the service turns each into an engine send (or a
 /// <see cref="ServerPolicy"/> route).</summary>
-internal enum InvActKind { Equip, Unequip, Move, Merge, Split, Drop, Use, Radial, Close, Refused, Gold, Take, Put, CloseLoot, Target, Aim, Buy, Refresh }
+internal enum InvActKind { Equip, Unequip, Move, Merge, Split, Drop, Use, Radial, Close, Refused, Gold, Take, Put, CloseLoot, Target, Aim, Buy, Sell, SellMulti, Refresh }
 
 /// <summary>One request out of the window. <see cref="Mask"/>: an equip-slot bitmask (a Drop's source slot, 0 from the
 /// backpack); <see cref="X"/>/<see cref="Y"/>: a cell (global row; <see cref="InventoryWindow.AutoCell"/> when the server
@@ -84,6 +84,10 @@ internal sealed partial class InventoryWindow
     public Func<uint, string>? TipOf;
     /// <summary>True when a richer card covers item <c>oid</c>, so the plain tooltip stands down.</summary>
     public Func<uint, bool>? SuppressItemTip;
+    /// <summary>True while a merchant store is open (enables quick-sell shortcuts and sell-price tooltips).</summary>
+    public Func<bool> StoreOpen = static () => false;
+    /// <summary>Extra sell-price / shortcut line appended to item tooltips while a merchant store is open.</summary>
+    public Func<uint, string>? StoreTipOf;
     /// <summary>The title-bar mover (<see cref="NewFrame"/>). Its neighbour snap starts off, so a self-check's window snaps
     /// to nothing; the service's window turns it on.</summary>
     public readonly WindowFrame Mover;
@@ -138,6 +142,7 @@ internal sealed partial class InventoryWindow
     private bool _press, _drag, _scrolling, _dragFromLoot, _passedRight;
     private uint _ownedButtons;
     private float _pressX, _pressY;
+    private int _pressMods;
     private uint _dragOid;
     private int _dragFromSlot = -1, _dragW = 1, _dragH = 1, _grabCx, _grabCy;
     private float _mx = -1f, _my = -1f;
@@ -145,6 +150,7 @@ internal sealed partial class InventoryWindow
     private long _tabHoverAt;
     private uint _lastClickOid = InventoryModel.Invalid, _hovered = InventoryModel.Invalid;
     private readonly Tooltip _tip = new();
+    private bool _tipHasStore;
     /// <summary>The service's batch for <see cref="DrawTip"/>, kept across frames.</summary>
     internal VertexBatch? TipBatch;
     private readonly HashSet<uint> _dim = new();
@@ -442,9 +448,9 @@ internal sealed partial class InventoryWindow
     // ---- input ----
 
     /// <summary>A drop released over an open store's item box sells, as the stock box's <c>ProcessItemDrop</c> does with no
-    /// confirm. Backpack items only: which stock drag sources reach that sell for a worn or looted item is not read yet.</summary>
-    internal static bool SellsOn(in InvAction drop, bool overStoreBox)
-        => overStoreBox && drop.Mask == 0 && drop.Other == 0;
+    /// confirm. Backpack items and open player bags (<paramref name="fromItemBag"/>) sell; worn slots stay protected.</summary>
+    internal static bool SellsOn(in InvAction drop, bool overStoreBox, bool fromItemBag = false)
+        => overStoreBox && drop.Mask == 0 && (drop.Other == 0 || fromItemBag);
 
     /// <summary><c>CGuiBarterInvBox::GetGuiObjType</c>'s tag: the player's own side of an open trade.</summary>
     internal const int BarterBoxTag = 0x42617274;   // not-an-offset: 'Bart'
@@ -484,7 +490,7 @@ internal sealed partial class InventoryWindow
     {
         if (!Open) return false;
         _mx = px; _my = py;
-        if (!down) return Release(button, px, py);
+        if (!down) return Release(button, px, py, mods);
         if (!Contains(px, py)) { if (SearchFocused) SearchFocused = false; return false; }
         _tip.Cut();
         InvHit h = HitTest(px, py);
@@ -505,7 +511,26 @@ internal sealed partial class InventoryWindow
         if (button == ButtonRight)
         {
             OwnButton(button);
-            if (oid != InventoryModel.Invalid) Act?.Invoke(new InvAction(InvActKind.Radial, oid, X: (int)px, Y: (int)py));
+            if (oid != InventoryModel.Invalid)
+            {
+                byte tradeAct = ClassifyQuickSell(h, oid, rightClick: true, mods);
+                if (tradeAct == RustHost.StoreActRefuseEquipped)
+                {
+                    Act?.Invoke(new InvAction(InvActKind.Refused, oid, Text: "Unequip this item before quick-selling.", Sound: CannotEquip));
+                    return true;
+                }
+                if (tradeAct == RustHost.StoreActSell)
+                {
+                    if (!ReadOnly && !Info(oid).Ghost) Act?.Invoke(new InvAction(InvActKind.Sell, oid));
+                    return true;
+                }
+                if (tradeAct == RustHost.StoreActSellMulti)
+                {
+                    if (!ReadOnly && !Info(oid).Ghost) Act?.Invoke(new InvAction(InvActKind.SellMulti, oid));
+                    return true;
+                }
+                Act?.Invoke(new InvAction(InvActKind.Radial, oid, X: (int)px, Y: (int)py));
+            }
             return true;
         }
         if (button != ButtonLeft) { OwnButton(button); return true; }
@@ -536,6 +561,26 @@ internal sealed partial class InventoryWindow
         if (oid == InventoryModel.Invalid) return true;
         bool loot = h.Kind == InvHitKind.LootCell;
 
+        if ((mods & (SdlKeymod.Shift | SdlKeymod.Ctrl)) != 0)
+        {
+            byte tradeAct = ClassifyQuickSell(h, oid, rightClick: false, mods);
+            if (tradeAct == RustHost.StoreActRefuseEquipped)
+            {
+                Act?.Invoke(new InvAction(InvActKind.Refused, oid, Text: "Unequip this item before quick-selling.", Sound: CannotEquip));
+                return true;
+            }
+            if (tradeAct == RustHost.StoreActSell)
+            {
+                if (!ReadOnly && !Info(oid).Ghost) Act?.Invoke(new InvAction(InvActKind.Sell, oid));
+                return true;
+            }
+            if (tradeAct == RustHost.StoreActSellMulti)
+            {
+                if (!ReadOnly && !Info(oid).Ghost) Act?.Invoke(new InvAction(InvActKind.SellMulti, oid));
+                return true;
+            }
+        }
+
         if (clicks >= 2 && oid == _lastClickOid)
         {
             _lastClickOid = InventoryModel.Invalid;
@@ -556,7 +601,7 @@ internal sealed partial class InventoryWindow
             return true;
         }
 
-        _press = true; _pressX = px; _pressY = py; _dragOid = oid;
+        _press = true; _pressX = px; _pressY = py; _pressMods = mods; _dragOid = oid;
         _dragFromLoot = loot;
         _dragFromSlot = h.Kind == InvHitKind.Slot ? h.Index : -1;
         InvItem it = Info(oid);
@@ -644,7 +689,7 @@ internal sealed partial class InventoryWindow
         if ((uint)button < 32u) _ownedButtons |= 1u << button;
     }
 
-    private bool Release(int button, float px, float py)
+    private bool Release(int button, float px, float py, int mods)
     {
         if (button == ButtonRight && _passedRight) { _passedRight = false; return false; }
         if (button != ButtonLeft)
@@ -659,8 +704,27 @@ internal sealed partial class InventoryWindow
         if (_lootScrolling) { _lootScrolling = false; return true; }
         if (!_press) return StoreRelease(px, py);
         bool wasDrag = _drag;
+        int effMods = _pressMods | mods;
         _press = _drag = false;
-        if (!wasDrag) { _lastClickOid = _dragOid; return true; }
+        _pressMods = 0;
+        if (!wasDrag)
+        {
+            _lastClickOid = _dragOid;
+            if (StoreOpen() && Store.StoreKnobs.QuickSellMode == RustHost.QuickSellClick)
+            {
+                InvHit rh = HitTest(px, py);
+                uint roid = ItemUnder(rh);
+                if (roid == _dragOid && roid != InventoryModel.Invalid)
+                {
+                    byte tradeAct = ClassifyQuickSell(rh, roid, rightClick: false, effMods);
+                    if (tradeAct == RustHost.StoreActRefuseEquipped)
+                        Act?.Invoke(new InvAction(InvActKind.Refused, roid, Text: "Unequip this item before quick-selling.", Sound: CannotEquip));
+                    else if (tradeAct == RustHost.StoreActSell && !ReadOnly && !Info(roid).Ghost)
+                        Act?.Invoke(new InvAction(InvActKind.Sell, roid));
+                }
+            }
+            return true;
+        }
         InvAction? a = Drop(HitTest(px, py), Contains(px, py));
         if (a is { } act) Act?.Invoke(act);
         return true;
@@ -791,6 +855,27 @@ internal sealed partial class InventoryWindow
         return true;
     }
 
+    private byte ClassifyQuickSell(InvHit h, uint oid, bool rightClick, int mods)
+    {
+        if (oid == InventoryModel.Invalid) return RustHost.StoreActNone;
+        bool isEquipped = h.Kind == InvHitKind.Slot;
+        if (!isEquipped && h.Kind != InvHitKind.Cell && !(h.Kind == InvHitKind.LootCell && Loot.IsItem))
+            return RustHost.StoreActNone;
+        bool isContainer = !isEquipped && Info(oid).Container;
+        return RustHost.StoreClassifyInvClick(
+            Store.StoreKnobs.Enabled.V,
+            StoreOpen(),
+            Store.StoreKnobs.QuickSellMode,
+            Store.StoreKnobs.MultiSell.V,
+            Store.StoreKnobs.GuardEquipped.V,
+            isEquipped,
+            isContainer,
+            rightClick,
+            (mods & SdlKeymod.Shift) != 0,
+            (mods & SdlKeymod.Ctrl) != 0,
+            (mods & (SdlKeymod.LAlt | SdlKeymod.RAlt)) != 0);
+    }
+
     /// <summary>The item under a hit, from the backpack, a slot or the loot.</summary>
     private uint ItemUnder(InvHit h)
     {
@@ -862,14 +947,22 @@ internal sealed partial class InventoryWindow
         if (Targeting()) { _tip.Cut(); Hovered(InventoryModel.Invalid); return; }
         InvHit h = HitTest(px, py);
         uint oid = ItemUnder(h);
-        Hovered(h.Kind is InvHitKind.Cell or InvHitKind.Slot ? oid : InventoryModel.Invalid);
+        bool playerOwnedHit = h.Kind is InvHitKind.Cell or InvHitKind.Slot || (h.Kind == InvHitKind.LootCell && Loot.IsItem);
+        Hovered(playerOwnedHit ? oid : InventoryModel.Invalid);
         if (oid != InventoryModel.Invalid)
         {
             if (SuppressItemTip != null && SuppressItemTip(oid)) { _tip.Cut(); return; }
-            if (_tip.Key is uint k && k == oid) return;
+            bool showStore = playerOwnedHit && StoreOpen() && Store.StoreKnobs.Tooltips.V && StoreTipOf != null;
+            if (_tip.Key is uint k && k == oid && _tipHasStore == showStore) return;
+            _tipHasStore = showStore;
             InvItem it = Info(oid);
             string raw = (TipOf ?? NameOf)?.Invoke(oid) ?? "";
             string text = InsertStack(ColorTokens.DecodeEngineText(raw), it.Stack);
+            if (showStore)
+            {
+                string extra = StoreTipOf!(oid);
+                if (extra.Length > 0) text = text.Length > 0 ? $"{text}\n{extra}" : extra;
+            }
             _tip.Hover(oid, text, px, py, py + 16f * S);
             return;
         }
@@ -901,7 +994,7 @@ internal sealed partial class InventoryWindow
     {
         Touch(a);
         if (a.Kind is not (InvActKind.Move or InvActKind.Unequip or InvActKind.Equip or InvActKind.Merge or InvActKind.Split
-                           or InvActKind.Drop or InvActKind.Take or InvActKind.Put)) return;
+                           or InvActKind.Drop or InvActKind.Take or InvActKind.Put or InvActKind.Sell)) return;
         uint oid = a.Kind == InvActKind.Merge ? a.Other : a.Oid;
         InvItem it = Info(oid);
         if (a.Kind == InvActKind.Equip && it.Unusable) return;
@@ -939,6 +1032,10 @@ internal sealed partial class InventoryWindow
             case InvActKind.Split or InvActKind.Merge or InvActKind.Use or InvActKind.Radial or InvActKind.Aim or InvActKind.Target:
                 TouchAt(a.Oid); Model.Stale(now); return;
             case InvActKind.Drop: TouchAt(a.Oid); Model.Stale(now); return;
+            case InvActKind.Sell:
+                TouchAt(a.Oid); Model.Stale(now);
+                if (Loot.Open) Loot.Stale(now);
+                return;
         }
     }
 

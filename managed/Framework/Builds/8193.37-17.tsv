@@ -115,6 +115,7 @@ offset	CExoBase	userDir	0x38	0x38	# ExoBaseUserDir
 offset	CExoConfig	initializing	0x0	0x0	# ExoConfigInitializing
 offset	CExoConfig	workingTable	0x28	0x28	# ExoConfigWorkingTable
 offset	CExoMoviePlayerInternal	texture	0x78	0x78	# MovieTexture
+offset	CAppManager	multiplayerEnabled	0x28	0x28	# AppManagerMultiplayerEnabled
 offset	CClientExoApp	internal	0x8	0x8	# ExoAppInternal
 offset	CClientExoAppInternal	inGameGui	0x90	0x90	# InternalInGameGui
 offset	CClientExoAppInternal	mainMenuPanel	0x98	0x98	# InternalMainMenuPanel
@@ -180,7 +181,7 @@ offset	CGuiMan	sceneViews	0x18	0x18	# GuiManSceneViews
 offset	CGuiMan	sceneViewCount	0x20	0x20	# GuiManSceneViewCount
 offset	CGuiMan	overlaySceneView	0x40	0x40	# GuiManOverlaySceneView
 offset	CGuiMan	mouseOverlaySceneView	0x48	0x48	# GuiManMouseOverlaySceneView
-offset	CGuiMan	lastClickedObject	0x80	0x80	# GuiManLastClicked
+# CGuiMan +0x80 (m_pLastClickedObject) is intentionally omitted: CleanupDanglingPointers never nulls it (Linux & Windows).
 offset	CGuiMan	mouseModel	0xc0	0xc0	# GuiManMouseModel
 offset	CGuiObject	parent	0x68	0x68	# GuiObjectParent
 offset	CGuiObject	vtbl.AsGuiPanel	0x48	0x40	# GuiObjectAsGuiPanelSlot
@@ -861,6 +862,7 @@ rva	_ZdlPv	0xc10370	# OperatorDelete
 rva	_ZN21CClientExoAppInternal17WalkPlayerToPointEfffiji	0x6f3650	# WalkPlayerToPoint
 rva	_ZN21CClientExoAppInternal23FeedbackHitCheckHostileEPP10CNWCObjectP6VectorPii	0x6eae20	# FeedbackHitCheckHostile
 rva	_ZN21CClientExoAppInternal26FeedbackHitCheckNonHostileEPP10CNWCObjectP6VectorPii	0x6ebcf0	# FeedbackHitCheckNonHostile
+rva	_ZN21CClientExoAppInternal21SetHitcheckIgnoreListEP4ListIP10CAurObjectE	0x6e1700	# SetHitcheckIgnoreList
 rva	_ZN12CNWCCreature12UpdateLookAtEv	0x80fa60	# UpdateLookAt
 rva	_ZN12CNWCCreature12PlayFootstepEv	0x8057c0	# PlayFootstep
 rva	_ZN8CNWCArea18GetSurfaceMaterialE6Vector	0x7db100	# AreaGetSurfaceMaterial
@@ -1509,3 +1511,23 @@ rva	_ZN21CGuiInGamePopUpBubble17s_nChatBubbleModeE	0x1296de8	# ChatBubbleModeGlo
 rva	g_bDoBubbleBump	0x1296df0	# DoBubbleBumpGlobal
 rva	_ZN21CGuiInGamePopUpBubble21s_lstAllInGameBubblesE	0x14232f0	# AllInGameBubblesList
 rva	_ZN21CClientExoAppInternal16FeedbackHitCheckEPP10CNWCObjectP6VectorPii	0x6eada0	# FeedbackHitCheck
+
+# ---- Fast-trade / Store pricing & hooks ----
+offset	CGuiPanel	activeNode	0xa8	0xa0	# GuiPanelActive
+offset	CNWCStore	storePanel	0x190	0x170	# StorePanel
+offset	CNWCStore	open	0x198	0x178	# StoreOpen
+offset	CNWCStore	markDown	0x19c	0x17c	# StoreMarkDown
+offset	CNWCStore	markUp	0x19e	0x17e	# StoreMarkUp
+offset	CNWCStore	blackMarketMarkDown	0x1a0	0x180	# StoreBlackMarketMarkDown
+offset	CNWCStore	blackMarket	0x1a4	0x184	# StoreBlackMarket
+offset	CNWCStore	maxBuyPrice	0x1ac	0x18c	# StoreMaxBuyPrice
+offset	CNWCStore	storeGold	0x1b0	0x190	# StoreGold
+offset	CNWCItem	stolen	0x1e4	0x1c4	# ItemStolen
+offset	CNWCItem	cost	0x2a0	0x280	# ItemCost
+rva	_ZN13CClientExoApp13GetWorldStoreEv	0x6ac320	# GetWorldStore
+rva	_ZN13CClientExoApp22GetOtherInventoryPanelEv	0x6abfd0	# GetOtherInventoryPanel
+rva	_ZN9CNWCStore22GetIsRestrictedBuyItemEi	0x841890	# StoreIsRestrictedBuyItem
+rva	_ZN15CGuiStoreInvBox26HandleInventorySingleClickEP8CNWCItem	0x97bb90	# StoreBoxSingleClick
+rva	_ZN15CGuiMultiInvbox14HandleLMouseUpEv	0x881ec0	# MultiInvboxLMouseUp
+rva	_ZN12CGuiItemMenu17RadialMenuItemBuyEl	0x9a8240	# ItemMenuBuy
+rva	_ZN12CGuiItemMenu18RadialMenuItemSellEl	0x9a84a0	# ItemMenuSell

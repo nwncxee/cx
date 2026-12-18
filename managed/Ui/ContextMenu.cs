@@ -142,10 +142,10 @@ public sealed class ContextMenu
         return _menu.MouseWheel(dy);
     }
 
-    public bool Key(uint sdlKey)
+    public bool Key(uint sdlKey, int mods = 0)
     {
-        if (!_menu.Open || !CascadeMenu.Takes(sdlKey)) return false;
-        Handle(_menu.Key(sdlKey));
+        if (!_menu.Open || !_menu.TakesKey(sdlKey, mods)) return false;
+        Handle(_menu.Key(sdlKey, mods));
         return true;
     }
 
@@ -188,6 +188,7 @@ public sealed class ContextMenu
         _menu.Scale = 1f;
         _menu.DwellMs = CascadeMenu.DefaultDwellMs;
         _menu.Drill = false;
+        _menu.HotkeyMode = RustHost.RadialHotkeysOff;
         halo = 0f;
         return TextRig.Atlas;
     }
@@ -246,6 +247,7 @@ public sealed class ContextMenu
                     m.Scale = 1.5f;
                     m.Drill = true;
                     m.DwellMs = 110;
+                    m.HotkeyMode = RustHost.RadialHotkeysAll;
                     halo = 1.25f;
                     return atlas;
                 },
@@ -285,6 +287,14 @@ public sealed class ContextMenu
             cm.OpenAt(items, 100f, 100f, 1920, 1080, t => picked = t, onClosed: () => closed = true);
             check.Expect(cm.Key(0x1B) && !cm.Open && picked == null && closed,
                          "Escape closes cleanly without firing pick");
+
+            // Provider-propagated number hotkeys work globally across every ContextMenu consumer; Ctrl+1 passes through.
+            picked = null; closed = false;
+            cm.OpenAt(items, 100f, 100f, 1920, 1080, t => picked = t, onClosed: () => closed = true);
+            check.Expect(cm.Inner.ShowHotkeys && !cm.Key('1', 0x40) && cm.Open,   // not-an-offset: KMOD_LCTRL
+                         "Ctrl+1 passes through without closing ContextMenu");
+            check.Expect(cm.Key('2', 0) && !cm.Open && Equals(picked, "b") && closed,
+                         "Hotkey 2 activates the second row and closes ContextMenu");
         }
         finally
         {

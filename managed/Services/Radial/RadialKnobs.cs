@@ -9,16 +9,24 @@ namespace CX.Services.Radial;
 internal static class RadialKnobs
 {
     internal const string ModeCascade = "cascade", ModeDrill = "drill";
+    internal const string HotkeysNumbers = "numbers", HotkeysNumpad = "numpad", HotkeysOff = "off";
     internal static readonly KnobGroup G;
-    internal static readonly Knob<bool> Enabled, Lock, Anim;
+    internal static readonly Knob<bool> Enabled, Lock, Anim, PromoteTrade;
     internal static readonly Knob<int> Dwell, AnimMs;
     internal static readonly Knob<float> Opacity;
     /// <summary>The whole menu's size over the UI scale, as the inventory Size is; 1 draws it as the UI scale alone does.</summary>
     internal static readonly Knob<float> MenuSize;
-    internal static readonly Knob<string> Mode;
+    internal static readonly Knob<string> Mode, Hotkeys;
     /// <summary>The menu's own text size / typeface / outline (<c>radial.font</c>, <c>radial.typeface</c>, <c>radial.outline</c>).</summary>
     internal static readonly TextStyle Font;
     internal static readonly KnobBag Layout;
+
+    internal static byte HotkeysMode => Hotkeys.V switch
+    {
+        HotkeysNumbers => RustHost.RadialHotkeysAll,
+        HotkeysNumpad => RustHost.RadialHotkeysNumpad,
+        _ => RustHost.RadialHotkeysOff,
+    };
 
     static RadialKnobs()
     {
@@ -31,6 +39,11 @@ internal static class RadialKnobs
         G.Section("Behavior");
         Mode = G.Dropdown("mode", "Submenu style", new[] { ModeCascade, ModeDrill }, ModeCascade, new[] { "Cascade beside the row", "Drill down in place" },
             help: "Cascade opens submenus beside the hovered item. Drill down replaces the list in place with a Back item at the top.").AllowServer();
+        Hotkeys = G.Dropdown("hotkeys", "Number hotkeys", new[] { HotkeysNumbers, HotkeysNumpad, HotkeysOff }, HotkeysNumbers,
+            new[] { "1-9 & Numpad", "Numpad only", "Off" },
+            help: "Press 1-9 or Numpad 1-9 to pick a row in any CX radial or context menu, showing keycap numbers on rows.").AllowServer();
+        PromoteTrade = G.Toggle("tradetop", "Promote Buy / Sell in stores", true,
+            help: "Moves Buy and Sell to the top of an item's right-click menu (hotkey 1) while a store is open, except on equipped items. Respects custom pinned layouts.").AllowServer();
         Lock = G.Toggle("lock", "Lock menu layout", false,
             help: "Prevents accidentally dragging items or opening the right-click edit menu. Turn off to customize again.").AllowServer();
         Dwell = G.Slider("dwell", "Submenu hover delay", 0, 600, 10, (int)CascadeMenu.DefaultDwellMs, "ms", Tier.Advanced,

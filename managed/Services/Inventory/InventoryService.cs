@@ -66,7 +66,6 @@ public sealed unsafe partial class InventoryService : IExtenderService
             ServerPolicy.SelfCheck(log);
             Skin.SelfCheck(log);
             InventoryWindow.SelfCheck(log);
-            GoldPrompt.SelfCheck(log);
             WornSlotCheck.SelfCheck(log);
             WornIdsCheck.SelfCheck(log);
             WornWarmup.SelfCheck(log);
@@ -83,6 +82,8 @@ public sealed unsafe partial class InventoryService : IExtenderService
         _inv.Targeting = static () => TargetFire.Live() != IntPtr.Zero;
         _inv.HoverItem = InventoryNative.PriceInStore;
         _inv.StoreDrag = InventoryNative.StoreDrag;
+        _inv.StoreOpen = RustHost.StoreIsOpen;
+        _inv.StoreTipOf = Store.StoreService.SellTooltipLine;
         _inv.EngineDragging = Quickbar.QuickbarNative.EngineDragging;
         _inv.Mover.SnapNeighbours = true;
         TargetFire.SetCover(static (out IntPtr obj) => InventoryNative.Cover(_inv, out obj));
@@ -144,6 +145,10 @@ public sealed unsafe partial class InventoryService : IExtenderService
         r = (_inv.X, _inv.Y, _inv.W, _inv.H);
         return _inv.Open && !_inv.Moving;
     }
+
+    /// <summary>Check whether splitting <paramref name="oid"/> for a partial bulk-sell has room in its repository,
+    /// and return the expected landing backpack page (<c>0..5</c>) or <c>-1</c> if unknown.</summary>
+    internal static bool CheckSplitSpace(uint oid, out int hintPage) => _inv.CheckSplitSpace(oid, out hintPage);
 
     /// <summary>The item currently hovered in the CX inventory or loot pane and its screen rect (for rich cards). Zero-alloc.</summary>
     internal static bool TryGetHoveredItem(out uint oid, out float x, out float y, out float w, out float h)
@@ -305,6 +310,14 @@ public sealed unsafe partial class InventoryService : IExtenderService
                 _inv.MarkPending(a);
                 return;
             case InvActKind.Refresh: Refresh(); return;
+            case InvActKind.SellMulti:
+                if (ServerPolicy.Route("inventory.sell") == PolicyRoute.Deny)
+                {
+                    InventoryNative.Feedback("The server does not allow that here.");
+                    return;
+                }
+                Store.StoreService.OpenSellPrompt(a.Oid);
+                return;
         }
         string name = a.Kind.ToString().ToLowerInvariant();
         int h = Math.Max(1, a.Kind == InvActKind.Buy ? _inv.StoreDrag().H : _inv.Info(a.Oid).H);
@@ -334,6 +347,7 @@ public sealed unsafe partial class InventoryService : IExtenderService
                 break;
             case InvActKind.Put: InventoryNative.Move(a.Oid, a.X, wireY, a.Other); break;
             case InvActKind.Buy: InventoryNative.Buy(a.Oid, a.X, wireY); break;
+            case InvActKind.Sell: InventoryNative.Sell(a.Oid); break;
             case InvActKind.Merge: InventoryNative.Merge(a.Oid, a.Other); break;
             case InvActKind.Split: InventoryNative.Split(a.Oid, a.X); break;
             case InvActKind.Use: InventoryNative.DoubleClick(a.Oid); break;
@@ -481,8 +495,11 @@ public sealed unsafe partial class InventoryService : IExtenderService
             _scale.EquipSeq = equipSeq;
             _inv.RefreshBackpackForEquip();
         }
-        BagStream(now);
-        LootStream(panel, now);
+        if (RustHost.StoreBulkSellProgress().Active == 0)
+        {
+            BagStream(now);
+            LootStream(panel, now);
+        }
         _inv.ApplyPending();
         _inv.Tick();
         InventoryNative.RefreshLabels(_inv.Model);

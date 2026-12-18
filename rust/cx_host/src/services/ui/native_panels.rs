@@ -23,8 +23,9 @@ use core::sync::atomic::AtomicPtr;
 use cx_core::math::scalar::{abs_f32, max_f32, min_f32};
 use cx_core::nui::window_place::PlaceRect;
 use cx_core::ui::native_panels::{
-    MAX_NEIGHBOURS, MAX_PANELS, MAX_SCENES, NativePanelManager, PanelKey, apply_upscale_offset,
-    is_excluded_scene_name, is_valid_panel_rect, union_rect,
+    CLICK_TARGET_CAPTOR, CLICK_TARGET_PASSIVE, MAX_NEIGHBOURS, MAX_PANELS, MAX_SCENES,
+    NativePanelManager, PanelKey, apply_upscale_offset, is_excluded_scene_name,
+    is_valid_panel_rect, pick_l_mouse_down_target, union_rect,
 };
 use cx_core::ui::window_frame::{SnapSettings, sync_snap_settings};
 
@@ -1025,14 +1026,16 @@ unsafe extern "C" fn on_gui_l_mouse_down(gm_ptr: isize, dbl_click: i32) -> i32 {
     let Some(next) = (unsafe { read_slot::<GuiManHandleLMouseDownFn>(&SLOT_L_MOUSE_DOWN) }) else {
         return 0;
     };
+    let had_captor = gm_ptr != 0 && unsafe { CGuiMan::new(gm_ptr).mouse_capture() } != 0;
     let ret = unsafe { next(gm_ptr, dbl_click) };
-    if ret == 0 || gm_ptr == 0 || !enabled() {
+    if ret == 0 || gm_ptr == 0 || had_captor || !enabled() {
         return ret;
     }
 
     let (vp_w, vp_h) = viewport_size();
     let gm = CGuiMan::new(gm_ptr);
     let captor = unsafe { gm.mouse_capture() };
+    let hit = unsafe { gm.hit_object() };
     let px = unsafe { gm.mouse_x() } as f32;
     let py = (vp_h - unsafe { gm.mouse_y() }) as f32;
 
@@ -1042,26 +1045,25 @@ unsafe extern "C" fn on_gui_l_mouse_down(gm_ptr: isize, dbl_click: i32) -> i32 {
     }
     let base_down = st.gui_obj_base_down_fn;
 
-    if captor != 0 {
-        // Allow dragging a panel that captures mouse on its own frame (e.g. CPanelAreaMap),
-        // cancelling its capture only if the pointer actually passes the drag deadzone.
-        let as_panel = unsafe { CGuiObject::new(captor).as_gui_panel() };
-        if as_panel == captor && st.mgr.arm_pending(captor, px, py) {
-            st.pending_release_captor = captor;
+    match pick_l_mouse_down_target(had_captor, captor, hit) {
+        (CLICK_TARGET_CAPTOR, c) => {
+            // Allow dragging a panel that captures mouse on its own frame (e.g. CPanelAreaMap),
+            // cancelling its capture only if the pointer actually passes the drag deadzone.
+            let as_panel = unsafe { CGuiObject::new(c).as_gui_panel() };
+            if as_panel == c && st.mgr.arm_pending(c, px, py) {
+                st.pending_release_captor = c;
+            }
         }
-        return ret;
-    }
-
-    let mut clicked = unsafe { gm.last_clicked_object() };
-    if clicked == 0 {
-        clicked = unsafe { gm.hit_object() };
-    }
-    if clicked != 0 && unsafe { is_passive_frame(clicked, base_down) } {
-        let panel = unsafe { root_panel_of(clicked) };
-        if panel != 0 {
-            st.pending_release_captor = 0;
-            let _ = st.mgr.arm_pending(panel, px, py);
+        (CLICK_TARGET_PASSIVE, clicked) => {
+            if unsafe { is_passive_frame(clicked, base_down) } {
+                let panel = unsafe { root_panel_of(clicked) };
+                if panel != 0 {
+                    st.pending_release_captor = 0;
+                    let _ = st.mgr.arm_pending(panel, px, py);
+                }
+            }
         }
+        _ => {}
     }
     let _ = vp_w;
     ret

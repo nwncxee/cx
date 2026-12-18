@@ -8,6 +8,9 @@
 use alloc::string::String;
 use alloc::vec::Vec;
 
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+
 use crate::math::scalar::{abs_f32, clamp_f32, max_f32, min_f32, round_ties_even_f32};
 use crate::nui::window_place::PlaceRect;
 use crate::ui::window_frame::{EDGE_MAGNET, SnapSettings, drag_passed, grid_line, snap_move};
@@ -1120,6 +1123,49 @@ impl NativePanelManager {
     }
 }
 
+/// Target kind returned by [`pick_l_mouse_down_target`].
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const CLICK_TARGET_NONE: u8 = 0;
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const CLICK_TARGET_CAPTOR: u8 = 1;
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const CLICK_TARGET_PASSIVE: u8 = 2;
+
+/// Decide which live `CGuiObject*` (if any) may arm a native panel drag after
+/// `CGuiMan::HandleLMouseDown` returns `1`.
+///
+/// If `had_captor` was true before `HandleLMouseDown` ran (for example a DM or spell targeting
+/// cursor such as `dm_givegold`), `CGuiMan::HandleLMouseDown` dispatches straight to the captor
+/// and never runs `GuiObjectHitCheck`, so this click must never arm a panel drag even if the
+/// captor released itself during the callback. Otherwise only pointers cleared by
+/// `CGuiMan::CleanupDanglingPointers` (`m_pMouseCapture` and `m_pHitObject`) are returned.
+#[inline]
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
+    ensures
+        r.0 == CLICK_TARGET_NONE || r.0 == CLICK_TARGET_CAPTOR || r.0 == CLICK_TARGET_PASSIVE,
+        had_captor ==> (r.0 == CLICK_TARGET_NONE && r.1 == 0),
+        (!had_captor && post_captor != 0) ==> (r.0 == CLICK_TARGET_CAPTOR && r.1 == post_captor),
+        (!had_captor && post_captor == 0 && hit_obj != 0) ==> (r.0 == CLICK_TARGET_PASSIVE && r.1 == hit_obj),
+        (!had_captor && post_captor == 0 && hit_obj == 0) ==> (r.0 == CLICK_TARGET_NONE && r.1 == 0),
+        r.0 != CLICK_TARGET_NONE ==> r.1 != 0,
+))]
+pub const fn pick_l_mouse_down_target(
+    had_captor: bool,
+    post_captor: isize,
+    hit_obj: isize,
+) -> (u8, isize) {
+    if had_captor {
+        return (CLICK_TARGET_NONE, 0);
+    }
+    if post_captor != 0 {
+        return (CLICK_TARGET_CAPTOR, post_captor);
+    }
+    if hit_obj != 0 {
+        return (CLICK_TARGET_PASSIVE, hit_obj);
+    }
+    (CLICK_TARGET_NONE, 0)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1461,5 +1507,22 @@ mod tests {
         .expect("visible");
         assert!(near(base.x, 1200.0) && near(base.w, 79.0));
         assert!(near(base.y, 0.0) && near(base.h, 183.0));
+    }
+
+    #[test]
+    fn l_mouse_down_target_skips_preexisting_captor_and_destroyed_hit() {
+        // DM/spell targeting cursor (e.g. dm_givegold) was capturing before the press and released
+        // capture during HandleLMouseDown: never arm a panel drag even if hit_obj is non-zero.
+        assert_eq!(pick_l_mouse_down_target(true, 0, 0x1234), (CLICK_TARGET_NONE, 0));
+        assert_eq!(pick_l_mouse_down_target(true, 0x2000, 0x1234), (CLICK_TARGET_NONE, 0));
+
+        // Self-destroying widget cleared m_pHitObject via CleanupDanglingPointers -> None.
+        assert_eq!(pick_l_mouse_down_target(false, 0, 0), (CLICK_TARGET_NONE, 0));
+
+        // Fresh capture acquired on this press (e.g. CPanelAreaMap) -> Captor.
+        assert_eq!(pick_l_mouse_down_target(false, 0x2000, 0x1000), (CLICK_TARGET_CAPTOR, 0x2000));
+
+        // Plain click on a live non-capturing control/frame -> PassiveCandidate(hit_obj).
+        assert_eq!(pick_l_mouse_down_target(false, 0, 0x1000), (CLICK_TARGET_PASSIVE, 0x1000));
     }
 }

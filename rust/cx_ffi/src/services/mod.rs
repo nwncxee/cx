@@ -6,4 +6,5 @@ pub mod radial_quickbar;
 pub mod service_tails;
 pub mod sound;
 pub mod spellbook;
+pub mod store;
 pub mod workshop;

@@ -487,6 +487,11 @@ public static unsafe partial class EngineLayout
     /// <c>CExoMoviePlayer::GetTexture</c> is this load behind one indirection on both builds.</summary>
     public static readonly int MovieTexture = Field<uint>("CExoMoviePlayerInternal", "texture");
 
+    /// <summary>CAppManager -&gt; <c>m_bMultiplayerEnabled</c> (int 0/1): 0 in single-player, 1 in multiplayer
+    /// (including hosted LAN). Verified identical at +0x28 on Linux (<c>CClientExoApp::GetIsMultiPlayer</c> @0x736200)
+    /// and Windows (<c>CServerExoApp::GetIsMultiPlayer</c> rva 0x55b630).</summary>
+    public static readonly int AppManagerMultiplayerEnabled = Field<int>("CAppManager", "multiplayerEnabled", Expect.Byte01);
+
     /// <summary>CClientExoApp -&gt; CClientExoAppInternal*. <c>CClientExoApp::GetInGameGui</c> (Linux
     /// @0x737c70, Windows rva 0x6abbc0) is the same one line on both builds.</summary>
     public static readonly int ExoAppInternal = Field<CX.Engine.CClientExoAppInternal>("CClientExoApp", "internal");
@@ -666,13 +671,14 @@ public static unsafe partial class EngineLayout
     public static readonly int GuiManCapture = Field<IntPtr>("CGuiMan", "mouseCapture");
     /// <summary>CGuiMan's currently highlighted GUI object under the pointer (null when none; +0x60 on both builds).</summary>
     public static readonly int GuiManHiliteObject = Field<IntPtr>("CGuiMan", "hiliteObject");
-    /// <summary>CGuiMan's active panel list (<c>CExoLinkedList&lt;CGuiPanel*&gt;*</c>), scene view array, overlay views, last clicked object, and mouse model.</summary>
+    /// <summary>CGuiMan's active panel list (<c>CExoLinkedList&lt;CGuiPanel*&gt;*</c>), scene view array, overlay views, and mouse model.
+    /// <c>m_pLastClickedObject</c> (+0x80 on both builds) is deliberately NOT exposed: <c>CGuiMan::CleanupDanglingPointers</c>
+    /// never nulls it on destruction, so dereferencing it after a targeting cursor or self-closing widget causes a UAF; use <see cref="GuiManHitObject"/> (+0x78) instead.</summary>
     public static readonly int GuiManActivePanels = Field<IntPtr>("CGuiMan", "activePanels");
     public static readonly int GuiManSceneViews = Field<IntPtr>("CGuiMan", "sceneViews");
     public static readonly int GuiManSceneViewCount = Field<int>("CGuiMan", "sceneViewCount");
     public static readonly int GuiManOverlaySceneView = Field<IntPtr>("CGuiMan", "overlaySceneView");
     public static readonly int GuiManMouseOverlaySceneView = Field<IntPtr>("CGuiMan", "mouseOverlaySceneView");
-    public static readonly int GuiManLastClicked = Field<IntPtr>("CGuiMan", "lastClickedObject");
     public static readonly int GuiManMouseModel = Field<IntPtr>("CGuiMan", "mouseModel");
     /// <summary>CGuiObject parent pointer and virtual slots for panel identification and passive-frame check.</summary>
     public static readonly int GuiObjectParent = Field<IntPtr>("CGuiObject", "parent");
