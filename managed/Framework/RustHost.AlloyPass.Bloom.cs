@@ -1,0 +1,63 @@
+using System.Numerics;
+using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
+
+namespace CX.Framework;
+
+/// <summary>One frame's bloom inputs, matching <c>cx_alloy::bloom::BloomFrame</c> (44 bytes; checked against
+/// <c>cxrs_alloy_bloom_abi_size</c> by <c>PostChainVk.SelfCheck</c>).</summary>
+[StructLayout(LayoutKind.Sequential)]
+internal struct RustAlloyBloomFrame
+{
+    public uint Src;
+    public int SrcW, SrcH, DstW, DstH;
+    public uint MaxInvocations;
+    public byte Fmt, Half, Upscaled, Compute, LastTry;
+    private byte _p0, _p1, _p2;
+    public Vector2 Thresh;
+    public float Exposure;
+}
+
+/// <summary>The bloom levels' image ids, one per level.</summary>
+[InlineArray(6)]
+internal struct RustAlloyBloomLevels
+{
+    private uint _element0;
+}
+
+/// <summary>One bloom level's sides.</summary>
+[StructLayout(LayoutKind.Sequential)]
+internal struct RustAlloyBloomSize
+{
+    public int W, H;
+}
+
+/// <summary>The bloom levels' sizes, one per level.</summary>
+[InlineArray(6)]
+internal struct RustAlloyBloomSizes
+{
+    private RustAlloyBloomSize _element0;
+}
+
+/// <summary>What a bloom record answers, matching <c>cx_alloy::bloom::BloomOut</c> (96 bytes).</summary>
+[StructLayout(LayoutKind.Sequential)]
+internal struct RustAlloyBloomOut
+{
+    public byte Status, Need, Computed, Levels;
+    public int Bytes, Binds, Group;
+    public int BaseW, BaseH;
+    public RustAlloyBloomLevels Level;
+    public RustAlloyBloomSizes Size;
+}
+
+/// <summary>The bloom chain's exports (<c>rust/cx_ffi/src/alloy/pass_bloom.rs</c>).</summary>
+public static unsafe partial class RustHost
+{
+    /// <summary><c>cx_alloy::PASS_BLOOM</c>.</summary>
+    internal const byte PassBloom = 3;
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern byte cxrs_alloy_bloom_record(nint dev, RustAlloyBloomFrame* frame, RustAlloyBloomOut* output);
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
+    internal static extern nuint cxrs_alloy_bloom_abi_size(byte which);
+}

@@ -1,134 +1,183 @@
 using System;
 using System.Numerics;
+using System.Runtime.CompilerServices;
+using System.Text;
 using CX.Framework;
 using CX.Graphics;
+using CX.Graphics.Rhi;
+using CX.Rhi;
 
 namespace CX.Alloy;
 
+/// <summary>The <c>CxMotionCam</c> block as the camera stage reads it; Rust fills it
+/// (<c>cx_alloy::motion::MotionBlock</c>), so this struct is the GLSL's pin and the ABI check's size.</summary>
+internal struct MotionCamBlock
+{
+    public Matrix4x4 Reproj;
+    public Vector2 Size, Jitter;
+
+    /// <summary>The GLSL against this struct: a member moved in either file reads the size as the jitter.</summary>
+    internal static void Pin(Checker check)
+    {
+        var b = default(MotionCamBlock);
+        Std140.Pin(check, ShaderSource.Get("cx_motioncam_f.glsl"), "CxMotionCam", UboSlots.MotionCam, Unsafe.SizeOf<MotionCamBlock>(),
+        [
+            ("uReproj", Std140.At(ref b, ref b.Reproj)), ("uSize", Std140.At(ref b, ref b.Size)),
+            ("uJitter", Std140.At(ref b, ref b.Jitter)),
+        ]);
+    }
+}
+
 /// <summary>
-/// The camera history every velocity pass reprojects through, and the convention its stages share: once per frame
-/// the previous frame's unjittered view-projection is handed out and this frame's queued, so a pixel whose model
-/// matrix did not move is exact and the mover, skinmesh and dangly sweeps correct the rest. Convention:
-/// <c>prev - cur</c>, in RENDER pixels, y-up, UNJITTERED, so a still camera under TAA paints exactly zero.
+/// The shim over the Rust velocity pass (<c>rust/cx_alloy/src/motion</c>): the camera velocity and the camera history
+/// every velocity pass reprojects through. Once per frame the previous frame's unjittered view-projection is handed
+/// out and this frame's queued, so a pixel whose model matrix did not move is exact and the mover, grass, weather and
+/// particle sweeps correct the rest. Convention: <c>prev - cur</c>, in RENDER pixels, y-up, UNJITTERED, so a still
+/// camera under TAA paints exactly zero. Rust owns the target, the block, the pipeline, the history and the recording;
+/// this class compiles the stage, makes room, splices the camera stage and draws the sweeps after it.
 /// </summary>
 internal static unsafe class MotionVectors
 {
+    /// <summary><c>cx_alloy::motion::SLOT_CAMERA</c>.</summary>
+    private const byte SlotCamera = 0;
 
-    private static ExtenderLog? _log;
+    /// <summary>A record's rounds, as <c>SsaoPassVk</c>'s: a program load, the evictions, the last try, the record.</summary>
+    private const int MaxRounds = 72;
 
-    /// <summary>The camera history, which the area owns: advancing <see cref="AreaClock"/> resets every field to
-    /// <c>default</c> automatically so the first frame in a new area paints zero motion.</summary>
-    [AreaState]
-    private struct MotionHistoryArea
+    /// <summary>The <c>[alloy]</c> stats line's mover term is the sweep's (C#); the pass term is Rust's.</summary>
+    private const string Idle = "motion idle";
+
+    /// <summary>What the last record published, copied once per record: TAA, FSR, the glow resolve, the highlight
+    /// and the grass sweep read it several times a frame, and a field read costs no FFI call and no lock.</summary>
+    private sealed class MotionViewState
     {
-        /// <summary>Last frame's UNJITTERED view-projection, and whether one has been taken at all.</summary>
-        public Matrix4x4 PrevVp;
-        public bool HasPrev;
-        public bool HasLastSeq;
-        public int LastSeq;
-        /// <summary>This frame's clean camera, waiting for the frame's consumers: adopted once, by
-        /// <see cref="RollHistory"/>, so a second armed pass in the same frame cannot roll it again.</summary>
-        public Matrix4x4 PendingPrev;
-        public bool HasPending;
-        public int PendingSeq;
-        /// <summary>The previous camera THIS frame's field was reprojected against, held past
-        /// <see cref="RollHistory"/> for the late sweep that corrects the field over grass and particles.</summary>
-        public Matrix4x4 FieldPrevVp;
-        /// <summary>This frame's world clock, kept so the next frame has one to be the previous of.</summary>
-        public int Clock;
-        /// <summary>The world clock of the frame <see cref="FieldPrevVp"/> came from: what a late sweep
-        /// evaluates the analytic sway at to put last frame's blade back.</summary>
-        public int FieldPrevClock;
-        public bool HasClock;
-        /// <summary>The frame both of the two above were taken on. A second armed pass in one frame must not
-        /// re-take either: by then <see cref="RollHistory"/> has advanced the camera to this frame's.</summary>
-        public bool HasClockSeq;
-        public int ClockSeq;
+        /// <summary>The frame <see cref="Vel"/> holds; -1 before the first.</summary>
+        public int Seq = -1;
+        public ImageId Vel;
+        /// <summary>The field's previous clock the record took (<c>MotionOut.field_clock</c>).</summary>
+        public int FieldClock;
+        /// <summary>The device the pass stood down on, 0 for none: a new device gets its own try, as Rust's state.</summary>
+        public nint FailedOn;
     }
 
-    /// <summary>The wrap <c>CxClock</c> applies to the world clock, mirrored here because the previous clock
-    /// rides over as the same int: across the wrap last frame's number is the larger one.</summary>
-    private const int ClockWrap = 3600000;
+    private static readonly MotionViewState _view = new();
 
-    private static readonly AreaSlot<MotionHistoryArea> _hist = new();
-    private static int _runs;
-    /// <summary>The clean camera of the last frame's first run, for the period's camera-steadiness term: how many
-    /// frames the view-projection changed at all, and the largest element change.</summary>
-    private static Matrix4x4 _camLast;
-    private static int _camSeq = -1, _camMoved, _camStill;
-    private static float _camMax;
-
-    /// <inheritdoc cref="MotionHistoryArea.FieldPrevVp"/>
-    internal static Matrix4x4 FieldPrevVp => _hist.Current.FieldPrevVp;
-    /// <inheritdoc cref="MotionHistoryArea.FieldPrevClock"/>
-    internal static int FieldPrevClock => _hist.Current.FieldPrevClock;
-    internal static void Attach(ExtenderLog log) => _log = log;
+    /// <summary>The world clock of the frame this frame's field is reprojected against: what the grass sweep evaluates
+    /// the analytic sway at to put last frame's blade back. Taken once per frame by the velocity record.</summary>
+    internal static int FieldPrevClock => _view.FieldClock;
 
     /// <summary>World edge or camera cut: drop the previous camera so the next frame paints zero motion.</summary>
-    internal static void Revoke() => _hist.Reset();
-
-    /// <summary>The camera history for the Vulkan frame's own velocity pass: this frame
-    /// queued for <see cref="RollHistory"/>, and last frame's camera returned.</summary>
-    internal static Matrix4x4 NoteVk(Matrix4x4* vpClean, int frameSeq)
-    {
-        ref MotionHistoryArea h = ref _hist.Current;
-        if (!h.HasPrev) { h.PrevVp = *vpClean; h.HasPrev = true; }
-        NoteField(AlloyRenderer.TimeOfDay, frameSeq);
-        if (frameSeq != _camSeq) NoteCamera(vpClean, frameSeq);
-        h.PendingPrev = *vpClean; h.PendingSeq = frameSeq; h.HasPending = true;
-        _runs++;
-        return h.PrevVp;
-    }
+    internal static void Revoke() => RustHost.cxrs_alloy_motion_revoke();
 
     /// <summary>Adopt this frame's clean view-projection as the next frame's history, once per frame.</summary>
-    internal static void RollHistory()
+    internal static void RollHistory() => RustHost.cxrs_alloy_motion_roll(AreaClock.Epoch);
+
+    /// <summary>The velocity pass did not build on <paramref name="vk"/>: TAA and FSR sit the session out.</summary>
+    internal static bool FailedOn(VkBackend vk) => _view.FailedOn != 0 && _view.FailedOn == vk.Handle;
+
+    /// <summary>This frame's velocity, render size, with the movers in it; null on a frame nothing painted one.</summary>
+    internal static ImageId Velocity => _view.Seq == AlloyRenderer.FrameSeq ? _view.Vel : default;
+
+    /// <summary>Drop the pipeline on <paramref name="vk"/> (a shader reload) and lift a stand-down.</summary>
+    internal static void DropPrograms(VkBackend vk)
     {
-        ref MotionHistoryArea h = ref _hist.Current;
-        if (h.HasPending && (!h.HasLastSeq || h.PendingSeq != h.LastSeq))
-        {
-            h.PrevVp = h.PendingPrev;
-            h.LastSeq = h.PendingSeq;
-            h.HasLastSeq = true;
-        }
-        h.HasPending = false;
+        RustHost.cxrs_alloy_programs_drop(vk.Handle, RustHost.PassMotion);
+        _view.FailedOn = 0;
     }
 
-    /// <summary>Adopt the camera and the world clock this frame's field is reprojected against, ONCE per
-    /// frame, so a reconstructed previous position and the camera it goes through are one frame's -- a second
-    /// armed pass must re-take neither, <see cref="RollHistory"/> having advanced the camera by then. A reset
-    /// frame, and the frame the clock wraps on, take a zero step rather than a whole sway period.</summary>
-    internal static void NoteField(int clock, int frameSeq)
+    /// <summary>The camera velocity, painted off the finished depth into the render-size velocity target, with the
+    /// movers, the grass and the precipitation over it: what TAA and FSR both reproject through. A camera that will
+    /// not invert paints zero motion for the frame. False when the pass did not build or its target was refused.</summary>
+    internal static bool Record(VkBackend vk, CommandList cl, int* viewport, Matrix4x4* vp, Matrix4x4* vpClean, ImageId depth,
+                                ExtenderLog log)
     {
-        ref MotionHistoryArea h = ref _hist.Current;
-        if (h.HasClockSeq && frameSeq == h.ClockSeq) return;
-        h.HasClockSeq = true;
-        h.ClockSeq = frameSeq;
-        h.FieldPrevVp = h.PrevVp;
-        int prev = h.HasClock ? h.Clock : clock;
-        if (clock % ClockWrap < prev % ClockWrap) prev = clock;
-        h.FieldPrevClock = prev;
-        h.Clock = clock;
-        h.HasClock = true;
+        var f = new RustAlloyMotionFrame
+        {
+            Epoch = AreaClock.Epoch,
+            Seq = AlloyRenderer.FrameSeq,
+            Depth = depth.Value,
+            W = viewport[2], H = viewport[3],
+            Clock = AlloyRenderer.TimeOfDay,
+            Jitter = new Vector2(PostChain.JitterX, PostChain.JitterY),
+            Vp = *vp, VpClean = *vpClean,
+        };
+        RustAlloyMotionOut o;
+        int evictions = 0;
+        bool lastTry = false;
+        for (int round = 0; round < MaxRounds; round++)
+        {
+            f.LastTry = lastTry ? (byte)1 : (byte)0;
+            switch (RustHost.cxrs_alloy_motion_record(vk.Handle, &f, &o))
+            {
+                case RustHost.PassRecorded:
+                    (_view.Seq, _view.Vel, _view.FieldClock, _view.FailedOn) = (f.Seq, new ImageId(o.Vel), o.FieldClock, 0);
+                    cl.BeginLabel("velocity"u8);
+                    cl.AppendRust(o.Bytes);
+                    VkBindTally.Count(VkBindBy.Post, o.Binds);
+                    if (o.Cleared == 0)
+                    {
+                        ImageId vel = _view.Vel;
+                        int w = f.W, h = f.H;
+                        AlloyRenderer.VkMoverMotion(vk, cl, vel, w, h, vp, o.Prev, log);
+                        AlloyRenderer.VkGrassMotion(vk, cl, vel, w, h, vp, o.Prev);
+                        AlloyRenderer.VkWeatherMotion(vk, cl, vel, w, h, vp, o.Prev, log);
+                        AlloyRenderer.VkParticleMotion(vk, cl, vel, w, h, o.Prev, log);
+                    }
+                    cl.EndLabel();
+                    return true;
+                case RustHost.PassNeedPrograms:
+                    LoadPrograms(vk, o.Need, log);
+                    break;
+                case RustHost.PassNeedRoom:
+                    if (!vk.MakeRoom((long)f.W * f.H * 4, ref evictions, ref lastTry)) return false;
+                    break;
+                case RustHost.PassFailed:
+                    if (RustHost.cxrs_alloy_motion_failed() != 0) _view.FailedOn = vk.Handle;
+                    return false;
+                default:
+                    return false;
+            }
+        }
+        return false;
     }
 
-    private static void NoteCamera(Matrix4x4* vpClean, int frameSeq)
+    /// <summary>The camera stage compiled and handed over; an empty pair for a text that did not compile, which Rust
+    /// marks refused. Embedded only: the stage is no <c>.shd</c> override point. Cold: once per device and reload.</summary>
+    private static void LoadPrograms(VkBackend vk, byte need, ExtenderLog log)
     {
-        if (_camSeq >= 0)
+        if ((need & (1 << SlotCamera)) == 0) return;
+        Compile(log, out byte[] v, out byte[] f);
+        fixed (byte* pa = v) fixed (byte* pb = f)
+            RustHost.cxrs_alloy_program_load(vk.Handle, RustHost.PassMotion, SlotCamera, pa, (nuint)v.Length, pb, (nuint)f.Length, 1);
+        vk.WakeLinkerIfQueued();
+    }
+
+    private static bool Compile(ExtenderLog log, out byte[] vs, out byte[] fs)
+    {
+        const string Label = "vk camera velocity";
+        vs = []; fs = [];
+        VkProgramText t = VkGlsl.Translate(PostChain.FullscreenVs, CameraFs, VkPrograms.Units);
+        if (t.Error != null) { log.Always($"MotionVectors: {Label} did not translate -- {t.Error}"); return false; }
+        if (t.Loose.Count > 0)
         {
-            float m = 0f;
-            float* a = (float*)vpClean;
-            fixed (Matrix4x4* pb = &_camLast) { float* b = (float*)pb; for (int k = 0; k < 16; k++) m = MathF.Max(m, MathF.Abs(a[k] - b[k])); }
-            if (m > 1e-6f) { _camMoved++; _camMax = MathF.Max(_camMax, m); } else _camStill++;
+            log.Always($"MotionVectors: {Label} declares {t.Loose.Count} loose uniforms ({t.Loose[0].Name} first) -- "
+                     + "the pass fills the CxMotionCam block alone");
+            return false;
         }
-        _camLast = *vpClean; _camSeq = frameSeq;
+        byte[]? v = VulkanToolchain.Compile(VkBackend.Translate(t.Vs), $"{Label} vs", ShaderStage.Vertex, out string ve);
+        byte[]? f = VulkanToolchain.Compile(VkBackend.Translate(t.Fs), $"{Label} fs", ShaderStage.Fragment, out string fe);
+        if (v == null || f == null) { log.Always($"MotionVectors: {Label} did not compile -- {(v == null ? ve : fe)}"); return false; }
+        vs = v; fs = f;
+        return true;
     }
 
     internal static string Stats(int frames)
     {
-        int n = _runs; _runs = 0;
-        string cam = $", camera moved {_camMoved}/{_camMoved + _camStill} frames (max element step {_camMax:G3})";
-        _camMoved = 0; _camStill = 0; _camMax = 0f;
-        return n == 0 ? "motion idle" : $"motion {(float)n / MathF.Max(frames, 1):F2} runs/frame" + cam + AlloyRenderer.MoverStats(frames);
+        Span<byte> buf = stackalloc byte[256];
+        nuint n;
+        fixed (byte* p = buf) n = RustHost.cxrs_alloy_motion_stats(frames, p, (nuint)buf.Length);
+        string s = Encoding.UTF8.GetString(buf[..(int)Math.Min(n, (nuint)buf.Length)]);
+        return s == Idle ? s : s + AlloyRenderer.MoverStats(frames);
     }
 
     /// <summary>Depth to NDC (default depth range, so z = 2d-1), through the inverse of this frame's
@@ -140,8 +189,8 @@ internal static unsafe class MotionVectors
     /// class -- grass and particles. One text, so a late writer cannot disagree with the two stages above.</summary>
     internal static string MotionOut => ShaderSource.Get("cx_motionout.glsl");
 
-    /// <summary>Off-device: the stage text carries its convention and its bounds, and the history edge
-    /// resets.</summary>
+    /// <summary>Off-device: the stage text carries its convention and its bounds, and the shared structs match
+    /// Rust's. The history's literal sequences are Rust's tests (<c>cx_alloy::motion::tests</c>).</summary>
     internal static bool SelfCheck(ExtenderLog log)
     {
         var check = new Checker(log);
@@ -158,44 +207,18 @@ internal static unsafe class MotionVectors
           "a dangly mover (CX-26) reads its own vertex's pre-solve position, bounded by the snapshot");
         check.Expect(RendererContract.RecordSafe(AlloyRenderer.MotionVs),
           "the mover stage's CxDraw declaration does not add up to the record stride C# stages");
-        _hist.Current.PendingPrev = Matrix4x4.CreateTranslation(1f, 0f, 0f); _hist.Current.PendingSeq = 3; _hist.Current.HasPending = true; _hist.Current.LastSeq = 2; _hist.Current.HasLastSeq = true;
-        RollHistory();
-        check.Expect(_hist.Current.PrevVp.M41 == 1f && _hist.Current.LastSeq == 3, "the history rolls once the frame's consumers are done");
-        _hist.Current.PendingPrev = Matrix4x4.CreateTranslation(2f, 0f, 0f); _hist.Current.PendingSeq = 3; _hist.Current.HasPending = true;
-        RollHistory();
-        check.Expect(_hist.Current.PrevVp.M41 == 1f, "...and a second pass in the same frame does not roll it again");
         check.Expect(CameraFs.Contains("abs(prev.w) < 1e-6") && CameraFs.Contains("isnan(v)") && CameraFs.Contains("clamp(v, -uSize, uSize)"),
           "no NaN and no unbounded value leaves the stage");
         check.Expect(CameraFs.Contains("vec4(vUV * 2.0 - 1.0, d, 1.0)"), "the reversed depth is the folded projection's NDC z");
-        _hist.Current.HasPrev = true; _hist.Current.HasLastSeq = true; _hist.Current.LastSeq = 7;
-        Revoke();
-        check.Expect(!_hist.Current.HasPrev && !_hist.Current.HasLastSeq, "Revoke drops the previous camera");
-        // CX-48: the field's previous frame, off a hand-written sequence of world clocks and cameras. Every
-        // expected value here is a literal from that sequence, not a second computation of the roll.
-        _hist.Current.PrevVp = Matrix4x4.CreateTranslation(1f, 0f, 0f);
-        NoteField(1000, 1);
-        check.Expect(FieldPrevClock == 1000, "the first frame's previous clock is its own: a zero sway step, not a jump from zero");
-        check.Expect(FieldPrevVp.M41 == 1f, "...and the camera the field is reprojected against is the history's");
-        _hist.Current.PrevVp = Matrix4x4.CreateTranslation(2f, 0f, 0f);
-        NoteField(1040, 2);
-        check.Expect(FieldPrevClock == 1000 && FieldPrevVp.M41 == 2f, "...then the previous FRAME's clock, and the camera beside it");
-        // The roll has by now advanced the camera, which is exactly what a second pass must not pick up.
-        _hist.Current.PrevVp = Matrix4x4.CreateTranslation(9f, 0f, 0f);
-        NoteField(1080, 2);
-        check.Expect(FieldPrevClock == 1000 && FieldPrevVp.M41 == 2f,
-          "...and a second armed pass inside one frame re-takes neither the clock nor the camera");
-        NoteField(1080, 3);
-        check.Expect(FieldPrevClock == 1040 && FieldPrevVp.M41 == 9f, "...the next frame takes both again");
-        NoteField(3600040, 4);
-        check.Expect(FieldPrevClock == 3600040, "the hourly wrap takes a zero step rather than a whole sway period");
-        Revoke();
-        NoteField(5000, 5);
-        check.Expect(FieldPrevClock == 5000, "an area transition takes a zero step: the grass of another area is not this blade's history");
         check.Expect(MotionOut.Contains("(prev.xy / prev.w - (cur.xy / cur.w - uJitter)) * 0.5 * uSize")
           && MotionOut.Contains("isnan(v)") && MotionOut.Contains("clamp(v, -uSize, uSize)"),
           "the library the late writers share carries the two fullscreen stages' convention and their bounds");
         check.Expect((int)PassId.GrassOwned < (int)PassId.PostProcess && (int)PassId.ParticlesOwned < (int)PassId.PostProcess,
           "grass and particles draw before the one site that corrects the field, so the sweep there sees this frame's own");
+        check.Expect(RustHost.cxrs_alloy_motion_abi_size(0) == (nuint)sizeof(RustAlloyMotionFrame)
+          && RustHost.cxrs_alloy_motion_abi_size(1) == (nuint)sizeof(RustAlloyMotionOut)
+          && RustHost.cxrs_alloy_motion_abi_size(2) == (nuint)Unsafe.SizeOf<MotionCamBlock>(),
+          "the frame, the answer and the block are the size Rust reads and writes");
         log.Info(check.Ok ? "MotionVectors.SelfCheck: passed" : "MotionVectors.SelfCheck: FAILED");
         return check.Ok;
     }

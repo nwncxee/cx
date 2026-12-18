@@ -97,8 +97,8 @@ internal static unsafe class PostChain
     /// last stage otherwise -- so the frame is quantised exactly once.</summary>
     internal static float DitherLsb => Post.Dither.V / 255f;
 
-    /// <summary>A display extent at the render scale, never below one pixel.</summary>
-    internal static int RenderSize(int display) => Math.Max((int)MathF.Round(display * _scale), 1);
+    /// <summary>A display extent at the render scale, rounded half to even, never below one pixel (Rust's).</summary>
+    internal static int RenderSize(int display) => RustHost.cxrs_alloy_post_render_size(display, _scale);
 
     /// <summary>The texture LOD bias every owned material sample takes: <c>log2(scale)</c>, so a frame
     /// rendered at fewer pixels picks the mips the DISPLAY footprint would have, clamped at 0 so supersampling
@@ -163,18 +163,12 @@ internal static unsafe class PostChain
     }
     /// <summary>This frame's sub-pixel jitter in NDC for a render target of <paramref name="w"/> x
     /// <paramref name="h"/>: Halton(2,3) over <paramref name="phases"/> frames, centred on zero, one render
-    /// pixel of spread. Pure, so the self-check can walk the sequence.</summary>
+    /// pixel of spread (Rust's). Pure, so the self-check can walk the sequence.</summary>
     internal static void Jitter(int frameSeq, int w, int h, int phases, out float jx, out float jy)
     {
-        int i = (frameSeq & 0x7fffffff) % Math.Max(phases, 1) + 1;
-        jx = (Halton(i, 2) - 0.5f) * 2f / Math.Max(w, 1);
-        jy = (Halton(i, 3) - 0.5f) * 2f / Math.Max(h, 1);
-    }
-    private static float Halton(int i, int b)
-    {
-        float f = 1f, r = 0f;
-        while (i > 0) { f /= b; r += f * (i % b); i /= b; }
-        return r;
+        float x = 0f, y = 0f;
+        RustHost.cxrs_alloy_post_jitter(frameSeq, w, h, phases, &x, &y);
+        (jx, jy) = (x, y);
     }
     /// <summary><c>/post viz 4</c>: the velocity target, painted by the resolve in place of the frame.</summary>
     internal const int VizMotion = 4;

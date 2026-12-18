@@ -301,6 +301,36 @@ fn no_room_gives_back_the_half_set_and_asks_again() {
 }
 
 #[test]
+fn a_refused_half_depth_copy_degrades_to_full_depth_instead_of_standing_down() {
+    let _serial = TEST_SERIAL.lock();
+    let dev = FakeDevice::new(1);
+    let mut s = SsaoState::fresh(0);
+    let mut out = SsaoOut::default();
+    s.record(&dev, &frame(0, 64, 64), &Knobs::DEFAULT, &mut out);
+    load(&mut s, &dev, out.need);
+    dev.refuse("vk ssao half depth", Refusal::NoRoom);
+    s.record(&dev, &frame(0, 64, 64), &Knobs::DEFAULT, &mut out);
+    assert_eq!(out.status, status::NEED_ROOM, "room that eviction can make is still asked for");
+    assert_eq!(dev.live("image"), 0, "a half set is never kept");
+    let mut f = frame(0, 64, 64);
+    f.last_try = 1;
+    s.record(&dev, &f, &Knobs::DEFAULT, &mut out);
+    assert_eq!(out.status, status::RECORDED, "the last try runs without the copy");
+    assert!(!s.failed());
+    assert_eq!(dev.live("image"), 4, "raw, out and the history pair");
+    let got = seen(&take(&out));
+    assert!(!got.iter().any(|c| matches!(c, Seen::Dispatch(..))), "no half-depth dispatch");
+    assert_eq!(got[4], Seen::Bind(vec![(0, ImageId(900), SamplerId::NULL)], vec![]), "the raw stage reads full depth");
+    let v = s.view(0);
+    assert_eq!((v.live, v.half), (1, 0), "accumulated to full resolution as with the copy");
+    take(&run(&mut s, &dev, &frame(1, 64, 64), &Knobs::DEFAULT));
+    assert_eq!(dev.live("image"), 4, "the same extent does not retry the copy every frame");
+    dev.s.borrow_mut().refuse.clear();
+    take(&run(&mut s, &dev, &frame(2, 96, 64), &Knobs::DEFAULT));
+    assert!(!s.half_depth.is_null(), "a resize tries again");
+}
+
+#[test]
 fn a_refused_program_is_final_only_on_the_last_text() {
     let dev = FakeDevice::new(1);
     let mut s = SsaoState::fresh(0);

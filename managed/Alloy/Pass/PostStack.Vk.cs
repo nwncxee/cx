@@ -37,12 +37,10 @@ internal static unsafe partial class PostStack
         public bool SharpVibStock;
         /// <summary>Cached stock-override flags for folding gamma/vibrance into the resolve without per-frame allocations.</summary>
         public bool FoldChecked, FoldChainUp, GammaStock, VibFsStock, VibStock;
-        public ImageId A, B, Vel, Hist0, Hist1, FsrOut, FsrExposure;
+        public ImageId A, B, Hist0, Hist1, FsrOut, FsrExposure;
         /// <summary>The history images' move-back count the resolve last saw: a move starts their contents over.</summary>
         public int HistMoves;
-        public int W, H, VelW, VelH, HistW, HistH, Cur, FsrW, FsrH;
-        /// <summary>The frame whose velocity <see cref="Vel"/> holds; -1 before the first.</summary>
-        public int VelSeq = -1;
+        public int W, H, HistW, HistH, Cur, FsrW, FsrH;
         /// <summary>The exposure last written into <see cref="FsrExposure"/>; NaN before the first.</summary>
         public float FsrExposureSet = float.NaN;
         public bool HistValid, Up;
@@ -69,9 +67,8 @@ internal static unsafe partial class PostStack
         /// <summary>The coverage pair's move-backs as last seen.</summary>
         public int CoverMoves;
         public int CRender = -1, CJitter = -1, CBlend = -1;
-        public GuiVkProg? Motion, Taa;
-        public bool MotionTried, TaaTried;
-        public int MReproj = -1, MSize = -1, MJitter = -1;
+        public GuiVkProg? Taa;
+        public bool TaaTried;
         public int TBlend = -1, TJitterPx = -1, TUpsample = -1;
         /// <summary>The live stages Vulkan cannot draw yet, as last said; null before the first frame.</summary>
         public string? Missing;
@@ -144,20 +141,20 @@ internal static unsafe partial class PostStack
         _vk.SkyFog?.Destroy(vk); _vk.SkyFog = null; _vk.SkyFogTried = false; _vk.SkyFogSaid = false;
         _vk.DofSky?.Destroy(vk); _vk.DofSky = null; _vk.DofSkyTried = false; _vk.DofSkySaid = false;
         _vk.Cover?.Destroy(vk); _vk.Cover = null; _vk.CoverTried = false; _vk.CoverSaid = false;
-        _vk.Motion?.Destroy(vk); _vk.Motion = null; _vk.MotionTried = false;
+        MotionVectors.DropPrograms(vk);
         _vk.Taa?.Destroy(vk); _vk.Taa = null; _vk.TaaTried = false;
         FbPostStage.DropProgram();
     }
 
     /// <summary>This frame's velocity, render size, with the movers in it; null on a frame neither TAA nor FSR painted one.</summary>
-    internal static ImageId VkVelocity => _vk.VelSeq == AlloyRenderer.FrameSeq ? _vk.Vel : default;
+    internal static ImageId VkVelocity => MotionVectors.Velocity;
 
     /// <summary>Can the stack draw its stages this frame: switched on, with the engine's shader parameters to read? The
     /// taa stage is one, so a frame without them draws unjittered.</summary>
     internal static bool StagesDraw => Post.Stack.V && _gspI != null;
 
     /// <summary>Is the Vulkan taa stage refused on this device? The frame then draws unjittered.</summary>
-    internal static bool TaaVkFailed => (_vk.TaaTried && _vk.Taa == null) || (_vk.MotionTried && _vk.Motion == null);
+    internal static bool TaaVkFailed => (_vk.TaaTried && _vk.Taa == null) || (_vk.Dev is VkBackend d && MotionVectors.FailedOn(d));
 
     /// <summary>The post chain and the stack on Vulkan: the resolve into the stack's first image (or the screen
     /// when no stage is live), each live stage after it, the last into the screen with the dither. The taa stage
@@ -267,7 +264,7 @@ internal static unsafe partial class PostStack
         bool over = !wx.IsNull, wide = fsr || over;
         if (!AlloyRenderer.VkWeatherLate(vk, cl, over ? wx : hdr, over, wide ? dw : viewport[2], wide ? dh : viewport[3], near, far, log))
             return false;
-        ImageId vel = taa || fsr ? s.Vel : default;
+        ImageId vel = taa || fsr ? VkVelocity : default;
         ImageId layer = AlloyRenderer.VkGlowLayer;
         ImageId held = (fsr || taa) && !layer.IsNull
             ? AlloyRenderer.VkGlowResolve(vk, cl, layer, depth, depthW, depthH, *vpClean, fsr ? s.FsrReset : !s.HistValid, log)
@@ -278,7 +275,7 @@ internal static unsafe partial class PostStack
                        || (AlloyRenderer.SkyInvVp == default && !s.SkyFogged && FogVolume.Built);
         bool skyCover = fsr && !FrameInputs.Interior && skyNeed;
         if (!skyCover) s.CoverValid = false;
-        PostChainVk.SkyInput sky = (skyCover ? FsrSkyVk(vk, cl, depth, s.Vel, depthW, depthH, dw, dh, s.FsrReset, log)
+        PostChainVk.SkyInput sky = (skyCover ? FsrSkyVk(vk, cl, depth, VkVelocity, depthW, depthH, dw, dh, s.FsrReset, log)
                                              : new PostChainVk.SkyInput(depth)) with { Fogged = s.SkyFogged };
         if (dofRan && skyNeed)
             sky = DofSkyVk(vk, cl, depth, sky, in dofCmd, viewport[2], viewport[3], log);
@@ -511,52 +508,7 @@ internal static unsafe partial class PostStack
         }
         int moves = vk.MovesOf(s.Hist0) + vk.MovesOf(s.Hist1);
         if (moves != s.HistMoves) { s.HistMoves = moves; s.HistValid = false; }
-        return VelocityReady(vk, s, viewport, vp, vpClean, depth, cl, log);
-    }
-
-    /// <summary>The camera velocity, painted off the finished depth into the render-size velocity target, with the
-    /// movers, the grass and the precipitation over it: what TAA and FSR both reproject through. False when its pass did not build.</summary>
-    private static bool VelocityReady(VkBackend vk, StackVkState s, int* viewport, Matrix4x4* vp, Matrix4x4* vpClean,
-                                      ImageId depth, CommandList cl, ExtenderLog log)
-    {
-        if (!s.MotionTried)
-        {
-            s.MotionTried = true;
-            s.Motion = PostChainVk.Program(vk, PostChain.FullscreenVs, MotionVectors.CameraFs, "camera velocity", p =>
-            {
-                s.MReproj = p.Loc("uReproj"); s.MSize = p.Loc("uSize"); s.MJitter = p.Loc("uJitter");
-            }, log);
-            if (s.Motion == null)
-                log.Always("PostStack: the Vulkan velocity pass did not build (logged above) -- TAA and FSR sit the session out "
-                         + "and the frame draws unjittered");
-        }
-        if (s.Motion == null) return false;
-        int w = viewport[2], h = viewport[3];
-        if (s.Vel.IsNull || s.VelW != w || s.VelH != h)
-        {
-            vk.Destroy(s.Vel);
-            s.Vel = vk.CreateImage(new ImageDesc(ImageKind.Tex2D, Format.Rg16F, w, h, 1, 1, 1, 1,
-                                                 ImageUse.Sampled | ImageUse.ColorTarget, "vk velocity", AliasLanes.Record));
-            s.VelW = w; s.VelH = h;
-            if (s.Vel.IsNull) return false;
-        }
-        if (!Matrix4x4.Invert(*vp, out Matrix4x4 inv)) return false;
-        Matrix4x4 prev = MotionVectors.NoteVk(vpClean, AlloyRenderer.FrameSeq);
-        cl.BeginLabel("velocity"u8);
-        PostChainVk.Open(s.Motion);
-        LooseBlock.Set(s.MReproj, inv * prev);
-        LooseBlock.Set(s.MSize, [(float)w, h]);
-        LooseBlock.Set(s.MJitter, [PostChain.JitterX, PostChain.JitterY]);
-        int at = PostChainVk.Close(cl, s.Motion);
-        PostChainVk.Draw(cl, s.Motion, Format.Rg16F, PostChainVk.Blend.None, s.Vel, LoadOp.DontCare, new Rect(0, 0, w, h), at,
-                         new PostChainVk.Inputs(default, default, depth), log);
-        AlloyRenderer.VkMoverMotion(vk, cl, s.Vel, w, h, vp, prev, log);
-        AlloyRenderer.VkGrassMotion(vk, cl, s.Vel, w, h, vp, prev);
-        AlloyRenderer.VkWeatherMotion(vk, cl, s.Vel, w, h, vp, prev, log);
-        AlloyRenderer.VkParticleMotion(vk, cl, s.Vel, w, h, prev, log);
-        cl.EndLabel();
-        s.VelSeq = AlloyRenderer.FrameSeq;
-        return true;
+        return MotionVectors.Record(vk, cl, viewport, vp, vpClean, depth, log);
     }
 
     /// <summary>FSR 3.1 on this frame's full-window perspective view: the velocity, then the upscale into a display-size
@@ -588,11 +540,11 @@ internal static unsafe partial class PostStack
         float exposure = Post.Exposure.V;
         if (exposure != s.FsrExposureSet && vk.Upload(s.FsrExposure, 0, 0, MemoryMarshal.AsBytes(new ReadOnlySpan<float>(in exposure))))
             s.FsrExposureSet = exposure;
-        if (!VelocityReady(vk, s, viewport, vp, vpClean, depth, cl, log)) { Fsr.Refuse("the velocity pass did not build", log); return false; }
+        if (!MotionVectors.Record(vk, cl, viewport, vp, vpClean, depth, log)) { Fsr.Refuse("the velocity pass did not build", log); return false; }
         Fsr.Note(rw, rh, dw, dh, log);
         cl.BeginLabel("fsr"u8);
         s.FsrReset = Fsr.TakeReset();
-        cl.Upscale(Fsr.Command(hdr, depth, s.Vel, s.FsrExposure, s.FsrOut, rw, rh, PostChain.JitterX, PostChain.JitterY,
+        cl.Upscale(Fsr.Command(hdr, depth, VkVelocity, s.FsrExposure, s.FsrOut, rw, rh, PostChain.JitterX, PostChain.JitterY,
                                Fsr.FrameMs(), near, far, fovY, s.FsrReset, AlloyRenderer.VkReactiveMask));
         cl.EndLabel();
         hdr = s.FsrOut;
@@ -806,7 +758,7 @@ internal static unsafe partial class PostStack
         LooseBlock.Set(s.TJitterPx, [PostChain.JitterX * 0.5f * s.W, PostChain.JitterY * 0.5f * s.H]);
         int at = PostChainVk.Close(cl, s.Taa!);
         PostChainVk.Draw(cl, s.Taa!, Format.Rgba16F, PostChainVk.Blend.None, write, LoadOp.DontCare, new Rect(0, 0, s.HistW, s.HistH), at,
-                         new PostChainVk.Inputs(cur, default, depth, read, s.Vel, HistLinear: true,
+                         new PostChainVk.Inputs(cur, default, depth, read, VkVelocity, HistLinear: true,
                                                 React: AlloyRenderer.VkReactiveMask), log);
         cl.EndLabel();
         s.Cur ^= 1;

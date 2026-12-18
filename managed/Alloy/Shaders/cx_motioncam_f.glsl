@@ -1,10 +1,14 @@
 #version 460 core
 in vec2 vUV;
 out vec2 frag;
-uniform sampler2D uDepth;
-uniform mat4 uReproj;    // this frame's inverse view-projection folded into last frame's
-uniform vec2 uSize;      // the render size, pixels
-uniform vec2 uJitter;    // #389: this frame's sub-pixel jitter, NDC (0 with TAA off)
+layout(binding = 0) uniform sampler2D uDepth;
+// Filled by Rust (cx_alloy::motion::MotionBlock); pinned by MotionCamBlock.Pin.
+layout(std140, binding = 3) uniform CxMotionCam
+{
+    mat4 uReproj;    // this frame's inverse view-projection folded into last frame's
+    vec2 uSize;      // the render size, pixels
+    vec2 uJitter;    // #389: this frame's sub-pixel jitter, NDC (0 with TAA off)
+};
 
 void main()
 {
