@@ -115,7 +115,7 @@ public sealed unsafe partial class AlloyRenderer
         }
         else
         {
-            // Keep retired-resource cleanup and FogVolume.NotBuilt() updated without emitting empty async/graphics submits.
+            // Keep retired-resource cleanup and the not-built view updated without emitting empty async/graphics submits.
             VkFogPass(vk, cl, view, vpClean, viewport, near, far, perspective, lightingOn, log);
         }
         bool indirect = CullPassVk.Ran;

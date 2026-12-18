@@ -74,8 +74,7 @@ internal static partial class GpuGolden
                     v[i + 3] = (Half)0.25f;
                 }
                 if (!vk.Upload(vol, 0, 0, MemoryMarshal.AsBytes(v.AsSpan()))) return null;
-                AlloyRenderer.VkFogFixture(vk, vol);
-                FogVolume.FixtureBuilt(SkyFogSide);
+                AlloyRenderer.VkFogFixture(vol, SkyFogSide);
             }
 
             var px = new DofPx[DofSide * DofSide];
@@ -121,7 +120,7 @@ internal static partial class GpuGolden
         }
         finally
         {
-            if (fogVol) { FogVolume.NotBuilt(); AlloyRenderer.VkFogFixture(vk, default); }
+            if (fogVol) AlloyRenderer.VkFogFixture(default, 0);
             DepthOfField.Drop(vk);
             vk.Destroy(rb); vk.Destroy(vol); vk.Destroy(into); vk.Destroy(depth); vk.Destroy(hdr);
             Post.Bloom.V = keepBloom; Post.Exposure.V = keepExp; Post.Tonemap.V = keepTone;
