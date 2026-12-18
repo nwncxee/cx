@@ -125,6 +125,50 @@ public static partial class WindowRenderer
     /// clears the body's bottom scissor edge instead of being clipped flush against it.</summary>
     public const float BottomPad = 4f;
 
+    /// <summary>What the player-name tip reads before the name.</summary>
+    internal const string NameTipPrefix = "Player: ";
+
+    /// <summary>Gap (px at chrome scale 1) between the hovered portrait and its player-name tip.</summary>
+    private const float NameTipGap = 4f;
+
+    /// <summary>The player (login) name the pointer is asking for, and where its tip hangs: beside the hovered
+    /// portrait of a line a player sent, which itself shows only the character name; with portraits off, under
+    /// the hovered character name at the head of such a line. Null when the pointer rests on neither, or during a
+    /// tab drag. <c>chat.playertip</c> turns the tip off.</summary>
+    /// <c>Above</c> is the top of what the tip hangs under, where it goes instead when there is no room below.
+    internal static (string Name, float Left, float Right, float Y, float? Above)? NameTip(ChatWindow win, IReadOnlyList<PortraitHit> hits)
+    {
+        if (win.TabDragActive) return null;
+        int hp = win.HoveredPortrait;
+        if ((uint)hp >= (uint)hits.Count || hits[hp].Speaker.Length == 0) return null;
+        PortraitHit h = hits[hp];
+        return h.TipOnly ? (h.Speaker, h.X, h.X, h.Y + h.H, h.Y) : (h.Speaker, h.X, h.X + h.W, h.Y, null);
+    }
+
+    /// <summary>The top edge of a tip <paramref name="height"/> tall that wants to sit at <paramref name="y"/>,
+    /// kept inside the window: one that would run past the bottom goes above <paramref name="above"/> when it
+    /// has one, else slides up to the bottom edge; never over the window's top.</summary>
+    internal static float TipTop(float y, float? above, float height, float winTop, float winBottom)
+    {
+        if (y + height > winBottom) y = above is float a ? a - height : winBottom - height;
+        return y < winTop ? winTop : y;
+    }
+
+    /// <summary>Where the speaker's name sits in a line's first row: the message body's runes before its first
+    /// colon, as the engine writes "Name: text". <paramref name="runes"/> is the whole line, the body last.
+    /// Empty when the body is not drawn, has no colon, or opens past the first row.</summary>
+    internal static (int Start, int End) NameSpan(ChatWindow win, ChatLine line, List<Rune> runes, TextWrapper.LineSpan row)
+    {
+        if ((win.Toggles & ChatToggle.MessageBody) == 0) return (0, 0);
+        int body = 0;
+        foreach (ColorRun run in line.ColorRuns) foreach (Rune _ in run.Text.EnumerateRunes()) body++;
+        int start = runes.Count - body;
+        if (start < row.Start || start >= row.End) return (0, 0);
+        for (int k = start; k < row.End; k++)
+            if (runes[k].Value == ':') return (start, k);
+        return (0, 0);
+    }
+
     /// <summary>Assemble a chatbox frame. <paramref name="atlas"/> is the body face (the window's own); <paramref name="chrome"/>
     /// the UI face the tab bar, buttons, input strip and channel list draw in -- null = the body face.
     /// <paramref name="showFooter"/> draws the edit line; <paramref name="showGrip"/> the corner resize grip;
@@ -336,11 +380,13 @@ public static partial class WindowRenderer
                 bool gutterRight = hasPortrait && win.Align == TextAlign.Right;
                 float rowX = bx + win.WinPad + (gutterRight ? 0f : indent);
                 List<TextWrapper.LineSpan> wraps = TextWrapper.WrapRunes(runes, availW, atlas.AdvanceOfCached);
+                float row0X = rowX, row0Extra = 0f;
                 for (int w = 0; w < wraps.Count; w++)
                 {
                     var span = wraps[w];
                     RowAlign.Compute(win.Align, atlas, runes, span, availW, w == wraps.Count - 1,
                              out float xOff, out float spaceExtra);
+                    if (w == 0) { row0X = rowX + xOff; row0Extra = spaceExtra; }
                     EmitRow(b, atlas, runes, cols, span, rowX + xOff, top + w * lh + glyphBaseline, spaceExtra);
                 }
                 if (hasPortrait)
@@ -356,6 +402,17 @@ public static partial class WindowRenderer
                     portraits.Add(new PortraitQuad(px, py, portraitW, portraitH, all[li].PortraitResref, all[li].Timestamp));
                     hits.Add(new PortraitHit(px - PortraitFrameW, py - PortraitFrameW,
                         portraitW + 2 * PortraitFrameW, portraitH + 2 * PortraitFrameW, all[li].PlayerId, all[li].SenderName));
+                }
+                else if (all[li].SenderName.Length > 0 && wraps.Count > 0 && NameSpan(win, all[li], runes, wraps[0]) is var (n0, n1) && n1 > n0)
+                {
+                    // No portrait to hover: the name at the head of the line carries the player-name tip instead.
+                    float nx = row0X, nw = 0f;
+                    for (int k = wraps[0].Start; k < n1; k++)
+                    {
+                        float adv = atlas.AdvanceOf(runes[k]) + (runes[k].Value == ' ' ? row0Extra : 0f);
+                        if (k < n0) nx += adv; else nw += adv;
+                    }
+                    hits.Add(new PortraitHit(nx, top, nw, lh, all[li].PlayerId, all[li].SenderName, TipOnly: true));
                 }
                 if (b.VertexCount > spanStart) spans.Add(new LineSpanVerts(spanStart, b.VertexCount, all[li].Timestamp));
             }
@@ -454,6 +511,27 @@ public static partial class WindowRenderer
             }
         }
 
+        // The player-name tip draws last, over the body and its portraits, like the channel list.
+        if (ChatKnobs.PlayerTip.V && NameTip(win, hits) is { } tip)
+        {
+            string text = NameTipPrefix + Native.EngineText(tip.Name);
+            float gap = NameTipGap * chromeScale;
+            float tw = UiText.Measure(chrome, text) + 2f * win.WinPad, th = win.WinTabBarH;
+            float winRight = win.X + win.W;
+            float tx0 = tip.Right + gap + tw <= winRight ? tip.Right + gap : tip.Left - gap - tw;
+            if (tx0 + tw > winRight) tx0 = winRight - tw;
+            if (tx0 < win.X) tx0 = win.X;
+            float ty0 = TipTop(tip.Y, tip.Above, th, win.Y, win.Y + win.H);
+            float tx1 = tx0 + tw, ty1 = ty0 + th;
+            DropShadow(b, tx0, ty0, tx1, ty1);
+            if (sk != null) Art(NativeChrome.Frame, tx0, ty0, tx1, ty1);
+            else
+            {
+                Fill(b, tx0, ty0, tx1, ty1, HeaderBg, 0.98f);
+                Outline(b, tx0, ty0, tx1, ty1, Border);
+            }
+            UiText.Draw(b, chrome, text, tx0 + win.WinPad, ty0 + chromeBase, Hi, tx1);
+        }
 
         win.PortraitHits = hits.Count > 0 ? hits.ToArray() : System.Array.Empty<PortraitHit>();
 

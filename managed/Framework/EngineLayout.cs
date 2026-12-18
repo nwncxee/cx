@@ -530,6 +530,10 @@ public static unsafe partial class EngineLayout
     /// <summary>CNWCPlayer -&gt; that player's creature object id. <c>CClientExoAppInternal::GetPlayerByGameObjectID</c>
     /// (Linux nm 0x63f280, Windows rva 0x6d89c0) compares <c>*(player+0x34)</c> on both builds.</summary>
     public static readonly int PlayerCreatureId = Field<uint>("CNWCPlayer", "creatureId");
+    /// <summary>CNWCPlayer -&gt; the object id a party invitation names. <c>CGuiInGameChatPrompt::ParseChatString</c>
+    /// (Linux nm 0x6780b0, Windows rva 0x87b590) passes <c>*(player+0x38)</c> to
+    /// <c>SendPlayerToServerParty_Action</c> for <c>/invite</c> on both builds.</summary>
+    public static readonly int PlayerPartyObjectId = Field<uint>("CNWCPlayer", "partyObjectId");
     /// <summary>CClientExoAppInternal -&gt; CNWCPlayer** roster base; count at <see cref="InternalPlayerCount"/>. Every
     /// GetPlayerBy* walker above reads <c>*(internal+0x38)</c> .. <c>+ *(int*)(internal+0x40)</c> on both builds.</summary>
     public static readonly int InternalPlayers = Field<IntPtr>("CClientExoAppInternal", "players");

@@ -167,6 +167,13 @@ public sealed unsafe partial class ChatService
         bool inModule = GameGate.InModule;
         if (_wasInModule && !inModule) ResetSession();
         _wasInModule = inModule;
+        // First frame in a module: a server other than the last one takes the old server's Tell tabs with it.
+        if (inModule && _layout is { WorldPending: true } entered && entered.EnterWorld(PlayerIdentity.ServerAddress()))
+        {
+            _log?.Info("[chat] another server: the last one's tell tabs are closed");
+            DirtyAll();
+            Rebuild();
+        }
 
         if (Owns(IsTyping, _settings) && _layout != null && UnusableTypingReason(_layout.Focused) is string closeWhy)
         {
@@ -480,6 +487,7 @@ public sealed unsafe partial class ChatService
     /// drops any press left held. Idempotent and zero-alloc.</summary>
     internal static void ResetLayoutForSession(ChatLayout layout)
     {
+        layout.WorldPending = true;
         ChatWindow[] wins = layout.Windows;
         for (int wi = 0; wi < wins.Length; wi++)
         {

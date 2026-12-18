@@ -391,6 +391,76 @@ public static partial class WindowRenderer
             }
         }
 
+        // Player-name tip. Jane Bond is played by the login Gamer123; a guard's line carries a portrait and no
+        // player. Oracle: the names written here, and a frame that only grows by the tip's box.
+        {
+            var tipWin = new ChatWindow(0, 0, 400, 300, new[] { new Tab("All", 0xffffffff) });
+            var tipStore = new ChatStore();
+            var one = new[] { new ColorRun("hi", 1, 1, 1) };
+            tipStore.Append(new ChatLine(1u, "Gamer123", 5u, "po_x", one, System.DateTime.UtcNow, "hi"));
+            tipStore.Append(new ChatLine(1u, "", 0, "po_y", one, System.DateTime.UtcNow, "hi"));
+            RenderFrame Frame() => Build(tipWin, settings, tipStore, atlas, showFooter: false, editText: "", caret: 0, showGrip: false);
+            bool savedTip = ChatKnobs.PlayerTip.V;
+            ChatKnobs.PlayerTip.V = true;
+            try
+            {
+                RenderFrame bare = Frame();
+                PortraitHit[] ph = tipWin.PortraitHits;
+                int jane = System.Array.FindIndex(ph, h => h.Speaker == "Gamer123"), guard = System.Array.FindIndex(ph, h => h.Speaker.Length == 0);
+                check.Expect(ph.Length == 2 && jane >= 0 && guard >= 0, "both portrait lines are clickable, one with a player and one without");
+                check.Expect(NameTip(tipWin, ph) == null, "no tip while the pointer rests on nothing");
+                if (jane >= 0 && guard >= 0)
+                {
+                    tipWin.HoveredPortrait = jane;
+                    check.Expect(NameTip(tipWin, ph)?.Name == "Gamer123", "a hovered portrait names the player who sent the line, not the character");
+                    check.Expect(Frame().Count > bare.Count, "the hovered portrait's tip is drawn into the frame");
+                    ChatKnobs.PlayerTip.V = false;
+                    check.Expect(Frame().Count == bare.Count, "chat.playertip off draws no tip");
+                    ChatKnobs.PlayerTip.V = true;
+                    tipWin.HoveredPortrait = guard;
+                    check.Expect(NameTip(tipWin, ph) == null, "a line no player sent has no tip");
+                    check.Expect(Frame().Count == bare.Count, "and draws nothing more than the bare frame");
+                }
+            }
+            finally { ChatKnobs.PlayerTip.V = savedTip; }
+        }
+
+        // Portraits off: the tip moves to the name at the head of the line. Oracle: the line written here, whose
+        // name is the nine characters before its colon, each as wide as the test atlas makes them.
+        {
+            var nameWin = new ChatWindow(0, 0, 400, 300, new[] { new Tab("All", 0xffffffff) });
+            nameWin.Toggles &= ~(ChatToggle.Portrait | ChatToggle.Timestamp);
+            var nameStore = new ChatStore();
+            nameStore.Append(new ChatLine(1u, "Gamer123", 5u, "po_x", new[] { new ColorRun("Jane Bond: hello", 1, 1, 1) }, System.DateTime.UtcNow, "Jane Bond: hello"));
+            nameStore.Append(new ChatLine(1u, "Gamer123", 5u, "po_x", new[] { new ColorRun("no name here", 1, 1, 1) }, System.DateTime.UtcNow, "no name here"));
+            bool savedTip = ChatKnobs.PlayerTip.V;
+            ChatKnobs.PlayerTip.V = true;
+            try
+            {
+                RenderFrame bare = Build(nameWin, settings, nameStore, atlas, showFooter: false, editText: "", caret: 0, showGrip: false);
+                PortraitHit[] nh = nameWin.PortraitHits;
+                float nameW = 0f;
+                foreach (System.Text.Rune r in "Jane Bond".EnumerateRunes()) nameW += atlas.AdvanceOf(r);
+                check.Expect(bare.Portraits.Count == 0 && nh.Length == 1 && nh[0].TipOnly && nh[0].Speaker == "Gamer123",
+                             $"with portraits off, the one line that opens with a name carries a tip-only spot ({nh.Length})");
+                if (nh.Length == 1)
+                {
+                    check.Expect(System.MathF.Abs(nh[0].W - nameW) < 0.01f, $"the spot spans the name before the colon: {nh[0].W} of {nameW}");
+                    nameWin.HoveredPortrait = 0;
+                    check.Expect(NameTip(nameWin, nh) is { } t && t.Name == "Gamer123" && t.Y == nh[0].Y + nh[0].H && t.Above == nh[0].Y,
+                                 "hovering the name shows the player name, hung under the row");
+                    // A 20px tip in a window spanning 0..300. Oracle: the arithmetic written out.
+                    check.Expect(TipTop(100f, 80f, 20f, 0f, 300f) == 100f, "a tip with room below stays under its row");
+                    check.Expect(TipTop(290f, 270f, 20f, 0f, 300f) == 250f, "a tip that would leave the window's bottom goes above its row");
+                    check.Expect(TipTop(290f, null, 20f, 0f, 300f) == 280f, "a portrait's tip slides up to the bottom edge");
+                    check.Expect(TipTop(10f, 5f, 20f, 0f, 12f) == 0f, "and none goes over the window's top");
+                    check.Expect(Build(nameWin, settings, nameStore, atlas, showFooter: false, editText: "", caret: 0, showGrip: false).Count > bare.Count,
+                                 "and the tip is drawn into the frame");
+                }
+            }
+            finally { ChatKnobs.PlayerTip.V = savedTip; }
+        }
+
         log.Info(check.Ok ? "WindowRenderer.SelfCheck: passed" : "WindowRenderer.SelfCheck: FAILED");
     }
 }

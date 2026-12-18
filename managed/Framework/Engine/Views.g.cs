@@ -61,6 +61,9 @@ global using unsafe SendChatShoutFn = delegate* unmanaged<nint, nint, void>;
 global using unsafe SendChatWhisperFn = delegate* unmanaged<nint, nint, void>;
 global using unsafe SendChatTellFn = delegate* unmanaged<nint, nint, nint, void>;
 global using unsafe SendChatTellIdFn = delegate* unmanaged<nint, uint, nint, void>;
+global using unsafe AddFeedbackMessageFn = delegate* unmanaged<nint, int, nint, nint, void>;
+global using unsafe SendPartyActionFn = delegate* unmanaged<nint, uint, int, void>;
+global using unsafe GetDebugModeFn = delegate* unmanaged<nint, int>;
 global using unsafe SendChatPartyFn = delegate* unmanaged<nint, nint, void>;
 global using unsafe SendChatDMFn = delegate* unmanaged<nint, nint, void>;
 global using unsafe FuncInterpFn = delegate* unmanaged<byte*, byte*>;
@@ -3032,6 +3035,8 @@ public readonly unsafe partial struct CNWCPlayer(IntPtr ptr)
     public ref IntPtr CreatureName => ref *(IntPtr*)(Ptr + EngineLayout.PlayerCreatureName);
     /// <inheritdoc cref="EngineLayout.PlayerCreatureNameLen"/>
     public ref uint CreatureNameLen => ref *(uint*)(Ptr + EngineLayout.PlayerCreatureNameLen);
+    /// <inheritdoc cref="EngineLayout.PlayerPartyObjectId"/>
+    public ref uint PartyObjectId => ref *(uint*)(Ptr + EngineLayout.PlayerPartyObjectId);
     /// <inheritdoc cref="EngineLayout.PlayerId"/>
     public ref uint PlayerId => ref *(uint*)(Ptr + EngineLayout.PlayerId);
     /// <inheritdoc cref="EngineLayout.PlayerAccountName"/>
@@ -5502,6 +5507,18 @@ public static unsafe class EngineFn
     private static bool _SendChatTellIdDone;
     /// <inheritdoc cref="SymbolMap.SendChatTellId"/>
     public static SendChatTellIdFn SendChatTellId => (SendChatTellIdFn)(_SendChatTellIdDone ? _SendChatTellId : Resolve(ref _SendChatTellId, ref _SendChatTellIdDone, SymbolMap.SendChatTellId));
+    private static IntPtr _AddFeedbackMessage;
+    private static bool _AddFeedbackMessageDone;
+    /// <inheritdoc cref="SymbolMap.AddFeedbackMessage"/>
+    public static AddFeedbackMessageFn AddFeedbackMessage => (AddFeedbackMessageFn)(_AddFeedbackMessageDone ? _AddFeedbackMessage : Resolve(ref _AddFeedbackMessage, ref _AddFeedbackMessageDone, SymbolMap.AddFeedbackMessage));
+    private static IntPtr _SendPartyAction;
+    private static bool _SendPartyActionDone;
+    /// <inheritdoc cref="SymbolMap.SendPartyAction"/>
+    public static SendPartyActionFn SendPartyAction => (SendPartyActionFn)(_SendPartyActionDone ? _SendPartyAction : Resolve(ref _SendPartyAction, ref _SendPartyActionDone, SymbolMap.SendPartyAction));
+    private static IntPtr _GetDebugMode;
+    private static bool _GetDebugModeDone;
+    /// <inheritdoc cref="SymbolMap.GetDebugMode"/>
+    public static GetDebugModeFn GetDebugMode => (GetDebugModeFn)(_GetDebugModeDone ? _GetDebugMode : Resolve(ref _GetDebugMode, ref _GetDebugModeDone, SymbolMap.GetDebugMode));
     private static IntPtr _SendChatParty;
     private static bool _SendChatPartyDone;
     /// <inheritdoc cref="SymbolMap.SendChatParty"/>
@@ -8250,6 +8267,24 @@ public static unsafe class EngineHooks
     /// <summary>Chains onto <see cref="SymbolMap.SendChatTellId"/>; returns the slot holding the next layer, or null.</summary>
     public static SendChatTellIdFn* ChainSendChatTellId(this HookService h, SendChatTellIdFn handler, int priority) =>
         (SendChatTellIdFn*)h.Chain(SymbolMap.SendChatTellId, (IntPtr)handler, priority);
+    /// <summary>Hooks <see cref="SymbolMap.AddFeedbackMessage"/>; returns the original, or null.</summary>
+    public static AddFeedbackMessageFn InstallAddFeedbackMessage(this HookService h, AddFeedbackMessageFn handler) =>
+        (AddFeedbackMessageFn)h.Install(SymbolMap.AddFeedbackMessage, (IntPtr)handler);
+    /// <summary>Chains onto <see cref="SymbolMap.AddFeedbackMessage"/>; returns the slot holding the next layer, or null.</summary>
+    public static AddFeedbackMessageFn* ChainAddFeedbackMessage(this HookService h, AddFeedbackMessageFn handler, int priority) =>
+        (AddFeedbackMessageFn*)h.Chain(SymbolMap.AddFeedbackMessage, (IntPtr)handler, priority);
+    /// <summary>Hooks <see cref="SymbolMap.SendPartyAction"/>; returns the original, or null.</summary>
+    public static SendPartyActionFn InstallSendPartyAction(this HookService h, SendPartyActionFn handler) =>
+        (SendPartyActionFn)h.Install(SymbolMap.SendPartyAction, (IntPtr)handler);
+    /// <summary>Chains onto <see cref="SymbolMap.SendPartyAction"/>; returns the slot holding the next layer, or null.</summary>
+    public static SendPartyActionFn* ChainSendPartyAction(this HookService h, SendPartyActionFn handler, int priority) =>
+        (SendPartyActionFn*)h.Chain(SymbolMap.SendPartyAction, (IntPtr)handler, priority);
+    /// <summary>Hooks <see cref="SymbolMap.GetDebugMode"/>; returns the original, or null.</summary>
+    public static GetDebugModeFn InstallGetDebugMode(this HookService h, GetDebugModeFn handler) =>
+        (GetDebugModeFn)h.Install(SymbolMap.GetDebugMode, (IntPtr)handler);
+    /// <summary>Chains onto <see cref="SymbolMap.GetDebugMode"/>; returns the slot holding the next layer, or null.</summary>
+    public static GetDebugModeFn* ChainGetDebugMode(this HookService h, GetDebugModeFn handler, int priority) =>
+        (GetDebugModeFn*)h.Chain(SymbolMap.GetDebugMode, (IntPtr)handler, priority);
     /// <summary>Hooks <see cref="SymbolMap.SendChatParty"/>; returns the original, or null.</summary>
     public static SendChatPartyFn InstallSendChatParty(this HookService h, SendChatPartyFn handler) =>
         (SendChatPartyFn)h.Install(SymbolMap.SendChatParty, (IntPtr)handler);

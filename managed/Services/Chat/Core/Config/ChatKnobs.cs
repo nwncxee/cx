@@ -10,8 +10,11 @@ internal static class ChatKnobs
 {
     internal static readonly KnobGroup G;
     internal static readonly Knob<bool> Enabled;
-    internal static readonly Knob<int> TellOpen;
+    internal static readonly Knob<int> TellOpen, TellName;
+    /// <summary><see cref="TellName"/>'s values: what a Tell tab is called.</summary>
+    internal const int TellNameLogin = 0, TellNameCharacter = 1;
     internal static readonly Knob<bool> Notify;
+    internal static readonly Knob<bool> PlayerTip;
     internal static readonly Knob<bool> BehindWindows;
     internal static readonly Knob<bool> Pairs, Markup, Counter;
     internal static readonly Knob<int> Tab;
@@ -38,8 +41,14 @@ internal static class ChatKnobs
         TellOpen = G.Dropdown("tellopen", "When a tell arrives", new[] { 0, 1, 2 }, 0,
                               new[] { "nothing", "open a tab", "open a window" },
                               help: "Chooses whether a tell from a new player stays in the main chat, opens a new tab, or pops out its own window.").AllowServer();
+        TellName = G.Dropdown("tellname", "Name on tell tabs", new[] { TellNameLogin, TellNameCharacter }, TellNameLogin,
+                              new[] { "login name", "character name" },
+                              help: "What a tell tab or window is called: the player's login name, or the character they are playing. Pick the character name on a server that hides login names.").AllowServer();
+        TellName.ShowIf = static () => TellOpen.V != 0;
         BehindWindows = G.Toggle("behindwindows", "Keep chat behind game windows", false,
                                  help: "Let game panels and NUI windows cover the chat and receive clicks and scrolling. Overrides Draw above NUI.");
+        PlayerTip = G.Toggle("playertip", "Player name on portrait hover", true,
+                             help: "Hovering a portrait in the chat log shows the login name of the player who sent the line. With portraits off, hover the character's name instead.");
         Notify = G.Toggle("notify", "Desktop chat notifications", false,
                           help: "Shows a desktop notification when another player speaks to you while the game is in the background. Ignores combat and server messages.");
         HistRecall = G.Toggle("histrecall", "Up-arrow history", false,

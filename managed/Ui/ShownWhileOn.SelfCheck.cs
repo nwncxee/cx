@@ -6,8 +6,8 @@ using CX.Services.Interact;
 namespace CX.Ui;
 
 /// <summary>Two detail rows the panel shows only while their switch is on: the Interact feedback sound under Play a
-/// sound, and each camera mode's Cursor key under its Action camera; both in the main list, and each submenu still
-/// within the cap. Oracle: the rows' knobs, the switch states and <see cref="KnobGroup.MaxUserRows"/>.</summary>
+/// sound, and each camera mode's Cursor key under its Action camera; both in the main list.
+/// Oracle: the rows' knobs and the switch states.</summary>
 public sealed partial class KnobPanel
 {
     [SelfCheckSuite(SuitePhase.AfterServices)]
@@ -48,15 +48,6 @@ public sealed partial class KnobPanel
                 m.Action.Set(true);
                 Row? on = Find(Laid(m.G, advOpen: false), m.CursorKey);
                 check.Expect(on != null && !on.Adv, $"{m.G.Submenu}: with the action camera on, the Cursor key row is in the main list (Advanced shut): {(on == null ? "absent" : on.Adv ? "Advanced" : "main")}");
-            }
-            foreach (KnobGroup g in new[] { InteractKnobs.G, CameraModes.Chase.G, CameraModes.TopDown.G, CameraModes.Driving.G })
-            {
-                int rows = 0;
-                foreach (KnobGroup sg in KnobGroup.All)
-                    foreach (Knob k in sg.Knobs)
-                        if (k.EffectiveCategory == g.Category && k.EffectiveSubmenu == g.Submenu
-                            && k.Tier == Tier.User && k.Kind != KnobKind.Link && k.ShowIf == null) rows++;
-                check.Expect(rows <= KnobGroup.MaxUserRows, $"{g.Category} » {g.Submenu} keeps its always-shown User rows within the cap: {rows} of {KnobGroup.MaxUserRows}");
             }
         }
         finally

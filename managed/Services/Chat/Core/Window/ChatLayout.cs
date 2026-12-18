@@ -79,6 +79,41 @@ public sealed class ChatLayout
         return -1;
     }
 
+    /// <summary>The server the ephemeral Tell tabs were opened on ("" for a local game), null before the first module.</summary>
+    public string? World { get; private set; }
+
+    /// <summary>True from a module boundary until <see cref="EnterWorld"/> has read the next module's server.</summary>
+    public bool WorldPending = true;
+
+    /// <summary>The player is in a module on <paramref name="world"/>: a relog to the same server keeps the Tell
+    /// tabs, which follow their players by name; another server's players are other people, so there the
+    /// ephemeral tabs and the windows holding nothing else go. Returns whether anything was dropped.</summary>
+    public bool EnterWorld(string world)
+    {
+        WorldPending = false;
+        bool moved = World != null && World != world;
+        World = world;
+        return moved && DropEphemeral();
+    }
+
+    /// <summary>Remove every ephemeral tab, and close each non-Main window that held nothing else. A window's last
+    /// tab stays, so Main always keeps one. Returns whether anything went.</summary>
+    public bool DropEphemeral()
+    {
+        bool dropped = false;
+        for (int i = _windows.Length - 1; i >= 0; i--)
+        {
+            ChatWindow w = _windows[i];
+            var tabs = w.Tabs;
+            bool only = true;
+            for (int t = 0; t < tabs.Count; t++) if (!tabs[t].Ephemeral) { only = false; break; }
+            if (only && CloseWindow(i)) { dropped = true; continue; }
+            for (int t = tabs.Count - 1; t >= 0; t--)
+                if (tabs[t].Ephemeral && w.RemoveTab(t)) { dropped = true; w.Dirty = true; }
+        }
+        return dropped;
+    }
+
     /// <summary>Append a window and return it, or null when the <see cref="MaxWindows"/> cap is reached.
     /// Atomic array swap; <see cref="FocusedIndex"/> is unaffected.</summary>
     public ChatWindow? AddWindow(ChatWindow w)

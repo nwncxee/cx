@@ -256,7 +256,7 @@ Deliberate divergences from vanilla, to be stated in the commit message:
   larger, party/tell tinted), driven by the latched channel byte. `ChannelStyle` off ⇒
   one neutral style.
 - **Distance fade** — `MaxDistance` / `FadeDistance`.
-- **Click-to-tell** — clicking a plate's **name text** prefills the chat entry with `/tell <name> `.
+- **Click-to-tell** — clicking a plate's **name text** starts a tell to the player playing that creature (`/tp "<player name>" `, or their Tell tab when tell routing is on); a plate no player plays prefills `/t "<name>" `.
   Reuse the chat's existing entry/tell path; do not invent a second one. **Off by default**, and the plate
   window publishes **no `HitTestOverride`**: a plate must never take the cursor from the engine's contextual
   pointer, nor take a click the game world would have had.

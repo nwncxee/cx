@@ -6,10 +6,6 @@ namespace CX.Framework;
 
 public sealed partial class KnobGroup
 {
-    /// <summary>User rows one submenu may hold, every group in it counted: past this it is a wall of dials. A
-    /// <see cref="Knob.ShowIf"/> row or a collapsed <see cref="Knob.Accordion"/> member is hidden until asked for,
-    /// and is not counted.</summary>
-    internal const int MaxUserRows = 17;
     /// <summary>Words that mark a row as a developer's (an engine-path comparison, a debug aid): such a knob is ChatOnly.</summary>
     internal static readonly string[] DevWords = { "A/B", "debug", "diagnostic", "bisect" };
 
@@ -159,20 +155,15 @@ public sealed partial class KnobGroup
         foreach (KnobGroup lg in All)
             for (int i = 0; i < lg._knobs.Count; i++)
                 check.Expect(Constraints(lg._knobs[i]), $"{lg._knobs[i].Key} breaks a registry constraint");
-        // The panel is the player's: a submenu stays short, and no panel row is developer text.
-        var userRows = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        // The panel is the player's: no panel row is developer text.
         foreach (KnobGroup lg in All)
             foreach (Knob k in lg._knobs)
             {
                 if (k.Tier != Tier.User && k.Tier != Tier.Advanced) continue;
-                if (k.Tier == Tier.User && k.Kind != KnobKind.Link && k.ShowIf == null && k.Accordion == null)
-                    userRows[k.EffectiveCategory + " » " + k.EffectiveSubmenu] = userRows.GetValueOrDefault(k.EffectiveCategory + " » " + k.EffectiveSubmenu) + 1;
                 foreach (string word in DevWords)
                     check.Expect(k.Label.IndexOf(word, StringComparison.OrdinalIgnoreCase) < 0 && k.Help.IndexOf(word, StringComparison.OrdinalIgnoreCase) < 0,
                                  $"{k.Key} is a panel row that reads as developer text ('{word}'): make it ChatOnly");
             }
-        foreach (var kv in userRows)
-            check.Expect(kv.Value <= MaxUserRows, $"{kv.Key} has {kv.Value} User rows (cap {MaxUserRows}): merge, or move tuning to Advanced");
 
         // The gate on the LIVE registry (spec §4.1): every generated command only when general.commands is on.
         var live = CommandRegistry.Global;

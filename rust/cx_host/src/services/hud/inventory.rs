@@ -2107,8 +2107,12 @@ pub fn gui_sound(resref: &[u8]) {
 mod tests {
     use super::*;
 
+    /// `reset_labels` clears the bartered set too, so the tests that touch the one shared state take turns.
+    static TEST_LOCK: SpinMutex<()> = SpinMutex::new(());
+
     #[test]
     fn barter_tracking_roundtrip() {
+        let _lock = TEST_LOCK.lock();
         clear_bartered();
         assert!(!is_bartered(0x42));
         track_barter_add(INVALID_OID);
@@ -2150,6 +2154,7 @@ mod tests {
 
     #[test]
     fn bag_arrived_bounds_and_label_reset() {
+        let _lock = TEST_LOCK.lock();
         assert!(!bag_arrived(-1, 0));
         assert!(!bag_arrived(BAG_PAGES, 0));
         invalidate_labels();

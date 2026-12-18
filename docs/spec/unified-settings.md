@@ -148,9 +148,6 @@ The suite walks every LIVE declaration, not a throwaway group only, so a real kn
 rule fails `run-demo.sh` (ADR 0030 §5):
 
 - the three constraints above, over every declared knob;
-- **`MaxUserRows = 17`**: User rows one submenu may hold, every group in it counted (link rows
-  and `ShowIf` rows excepted: a row shown only while its switch asks for it is that switch's detail).
-  Past that it is a wall of dials -- merge, or move tuning to Advanced.
 - **`DevWords = { "A/B", "debug", "diagnostic", "bisect" }`**: no User or Advanced row's label or
   help may contain one. A knob that needs those words is ChatOnly.
 - the command gate: `/settings` always dispatches; every generated `/<group>` only when
@@ -503,7 +500,9 @@ scrollbar, which the text width reserves and the thumb hit-test shares.
 |---|---|---|---|---|---|---|---|
 | chat.enabled | Enable the CX chatbox | T | on | U | **R** | — | CX's own chat: multiple windows, tabs, portraits, tells routing. Off, the stock chat window runs. Takes effect at the next launch. |
 | chat.tellopen | When a tell arrives | D | nothing / open a tab / open a window · nothing | U | L | — | Where a tell from someone new lands: nowhere special, a new tab in the main window, or its own window. |
+| chat.tellname | Name on tell tabs | D | login name / character name · login name | U | L | — | What a tell tab or window is called: the player's login name, or the character they are playing. Shown while tells open a tab or a window. |
 | chat.behindwindows | Keep chat behind game windows | T | **off** | U | L | — | Let game panels and NUI windows cover the chat and receive clicks and scrolling. Overrides Draw above NUI. |
+| chat.playertip | Player name on portrait hover | T | on | U | L | — | Hovering a portrait in the chat log shows the login name of the player who sent the line. With portraits off, hover the character's name instead. |
 | chat.notify | Desktop notification when a player speaks | T | **off** | U | L | — | While the game window is in the background, a line another player's character says to you (talk, whisper, shout, party, tell, or a DM speaking) shows as a desktop notification. Server messages, combat and feedback never do. At most three a second; lines past that raise none. |
 | chat.voicemenu | Voice command menu | D | over the chat window / in its own window · over the chat window | U | L | — | Where the menu V opens shows. Over the chat window, it fades in on top of the main chat window. In its own window, drag it by its title to anywhere on the screen and it opens there from then on. |
 | chat.voicegrow | Voice command menu grows | D | down / up · down | U | L | — | In its own window, which way the menu grows when a longer list opens. Up keeps its bottom edge where you put it. |

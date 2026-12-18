@@ -278,12 +278,15 @@ public sealed unsafe partial class ChatService
         for (int i = 0; i < ph.Length; i++)
         {
             var h = ph[i];
+            if (h.TipOnly) continue;
             if (x >= h.X && x < h.X + h.W && y >= h.Y && y < h.Y + h.H)
             {
                 (string? name, uint? pid) = TellTarget.OfLine(h.Speaker, h.PlayerId, _playerResolver);
                 if (name != null)
                 {
                     _layout!.FocusedIndex = winIndex;
+                    if (pid is uint live && _playerResolver?.CreatureOf(live) is uint creature)
+                        NotifyGuiEvent(GuiEventChatLogPortrait, 0, creature);
                     StartTellTo(name, pid, nameIsPlayer: true);
                 }
                 else _log?.Info($"[chat] portrait click: pid=0x{h.PlayerId:x} names no player (roster {_playerResolver?.OnlineNames().Count ?? -1})");
