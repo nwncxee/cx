@@ -19,6 +19,7 @@ pub mod model_cache;
 pub mod model_compile;
 pub mod pass;
 pub mod pass_env;
+pub mod pass_bloom;
 pub mod pass_light;
 pub mod pass_motion;
 pub mod pass_ssao;

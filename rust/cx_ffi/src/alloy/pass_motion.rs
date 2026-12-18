@@ -1,5 +1,6 @@
 //! The velocity pass's C ABI (`cx_alloy::motion`), for the shim's `MotionVectors`: record a frame's camera
-//! velocity, read the target, roll and revoke the camera history, the grass's previous clock, and the period stats.
+//! velocity (the answer carries the target and the grass's previous clock, which the shim keeps for the frame),
+//! roll and revoke the camera history, the stand-down, and the period stats.
 //!
 //! **Thread:** every export is the game thread's.
 

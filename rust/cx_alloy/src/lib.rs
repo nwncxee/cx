@@ -62,6 +62,7 @@ extern crate alloc;
 #[cfg(test)]
 extern crate std;
 
+pub mod bloom;
 pub mod device;
 pub mod encoded;
 pub mod motion;
@@ -94,12 +95,14 @@ pub mod status {
 /// The passes `cxrs_alloy_program_load` and `cxrs_alloy_programs_drop` name.
 pub const PASS_SSAO: u8 = 1;
 pub const PASS_MOTION: u8 = 2;
+pub const PASS_BLOOM: u8 = 3;
 
 /// Loads one program slot of `pass`. 0 or a refusal code; [`status::BAD_SLOT`] for an unknown pass or slot.
 pub fn load_program(dev: &impl PassDevice, pass: u8, slot: u8, a: &[u8], b: &[u8], last: bool) -> u8 {
     match pass {
         PASS_SSAO => ssao::SSAO.lock().load_program(dev, slot, a, b, last),
         PASS_MOTION => motion::MOTION.lock().load_program(dev, slot, a, b, last),
+        PASS_BLOOM => bloom::BLOOM.lock().load_program(dev, slot, a, b, last),
         _ => status::BAD_SLOT,
     }
 }
@@ -109,6 +112,7 @@ pub fn drop_programs(dev: &impl PassDevice, pass: u8) -> bool {
     match pass {
         PASS_SSAO => ssao::SSAO.lock().drop_programs(dev),
         PASS_MOTION => motion::MOTION.lock().drop_programs(dev),
+        PASS_BLOOM => bloom::BLOOM.lock().drop_programs(dev),
         _ => return false,
     }
     true
@@ -118,6 +122,7 @@ pub fn drop_programs(dev: &impl PassDevice, pass: u8) -> bool {
 pub fn forget_device(key: usize) {
     ssao::SSAO.lock().forget(key);
     motion::MOTION.lock().forget(key);
+    bloom::BLOOM.lock().forget(key);
 }
 
 /// Serialises tests that share the process-wide owners (a test module, so the statics gate does not count it).
