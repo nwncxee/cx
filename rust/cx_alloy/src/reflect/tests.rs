@@ -21,7 +21,7 @@ pub(crate) const T_INT: u32 = 2;
 pub(crate) const T_VEC4: u32 = 3;
 const C_TWO: u32 = 5;
 const T_ARR2: u32 = 6;
-const T_MAT4: u32 = 7;
+pub(crate) const T_MAT4: u32 = 7;
 const T_BLOCK: u32 = 10;
 
 /// A module holding one uniform block at set 0, \`binding\`, of members typed \`types\` at \`offsets\`.

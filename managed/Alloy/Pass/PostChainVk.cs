@@ -14,40 +14,20 @@ namespace CX.Alloy;
 /// helpers every post program on Vulkan draws through.</summary>
 internal static unsafe partial class PostChainVk
 {
-    /// <summary>The resolve's loose terms: the view and the fog, whose matrices and vectors a block carries. Its
-    /// scalars are <see cref="ResolvePush"/>'s.</summary>
-    private sealed class ResolveLocs
-    {
-        public int SkyBand = -1, InvVp = -1, Eye = -1, VFog = -1, VFogVp = -1, GlowUv = -1;
-        public int LutScale = -1, LutBias = -1, LutPrevScale = -1, LutPrevBias = -1;
-    }
-
-    /// <summary>The resolve's per-pass scalars, pushed rather than staged: the sky's gates and what tells it, the bloom strength,
-    /// the grade, the output dither and the stage view.</summary>
-    private struct ResolvePush
-    {
-        public int SkyRaw, SkyBare, SkyCover, SkyFogged;
-        public float Strength;
-        public PostChain.GradeTerms Grade;
-        public float Dither;
-        public int Viz, OverlayOn, GlowOn;
-        public float Gamma, Vibrance;
-    }
-
     /// <summary><c>cx_resolve_f</c>'s own push members, each beside the field that fills it.</summary>
     private static VkPushTail ResolveTail()
     {
-        var p = new ResolvePush();
-        return VkPushTail.Of<ResolvePush>(
+        var p = new RustAlloyResolvePush();
+        return VkPushTail.Of<RustAlloyResolvePush>(
             VkPush.Of("int", "uSkyRaw", ref p, ref p.SkyRaw),
             VkPush.Of("int", "uSkyBare", ref p, ref p.SkyBare),
             VkPush.Of("int", "uSkyCover", ref p, ref p.SkyCover),
             VkPush.Of("int", "uSkyFogged", ref p, ref p.SkyFogged),
             VkPush.Of("float", "uStrength", ref p, ref p.Strength),
-            VkPush.Of("int", "uMode", ref p, ref p.Grade.Mode),
-            VkPush.Of("float", "uKnee", ref p, ref p.Grade.Knee),
-            VkPush.Of("float", "uExposure", ref p, ref p.Grade.Exposure),
-            VkPush.Of("float", "uAcesMix", ref p, ref p.Grade.AcesMix),
+            VkPush.Of("int", "uMode", ref p, ref p.Mode),
+            VkPush.Of("float", "uKnee", ref p, ref p.Knee),
+            VkPush.Of("float", "uExposure", ref p, ref p.Exposure),
+            VkPush.Of("float", "uAcesMix", ref p, ref p.AcesMix),
             VkPush.Of("float", "uDither", ref p, ref p.Dither),
             VkPush.Of("int", "uViz", ref p, ref p.Viz),
             VkPush.Of("int", "uOverlayOn", ref p, ref p.OverlayOn),
@@ -60,8 +40,6 @@ internal static unsafe partial class PostChainVk
     private sealed class PostVkState
     {
         public VkBackend? Dev;
-        public GuiVkProg? Resolve;
-        public readonly ResolveLocs R = new();
         public bool Tried, Failed;
         /// <summary>The levels' format on this device, settled once: both chains write it, and
         /// <c>cx_bloom_cs</c>'s storage qualifier is built against it.</summary>
@@ -72,7 +50,7 @@ internal static unsafe partial class PostChainVk
         public BufferId Ubo;
         public int UboUsed;
         public SamplerId Linear, Nearest, Repeat;
-        public bool Said, VizSaid, EngineSaid;
+        public bool Said, VizSaid, EngineSaid, ResolveSaid;
         /// <summary>Both bloom stages are the embedded texts: no content override reached either, so the chain may run
         /// as compute. Rust draws them as fragments otherwise.</summary>
         public bool BloomStock;
@@ -88,8 +66,8 @@ internal static unsafe partial class PostChainVk
     internal static void DropPrograms(VkBackend vk)
     {
         if (_s.Dev != vk) return;
-        _s.Resolve?.Destroy(vk); _s.Resolve = null;
         RustHost.cxrs_alloy_programs_drop(vk.Handle, RustHost.PassBloom);
+        RustHost.cxrs_alloy_programs_drop(vk.Handle, RustHost.PassResolve);
         _s.Tried = false;
         _s.Failed = false;
         _s.BloomStock = false;
@@ -188,36 +166,9 @@ internal static unsafe partial class PostChainVk
             bloom = !level0.IsNull;
         }
 
-        ResolveLocs r = s.R;
         LutPass.LutBind lut = lutOverride ?? LutPass.PrepareVk(vk, LutPass.NowSec, log);
         Matrix4x4 skyInvVp = AlloyRenderer.SkyInvVp;
         bool hasSky = skyInvVp != default;
-        Matrix4x4 invVp = hasSky ? skyInvVp : AlloyRenderer.MainInvVp;
-        Vector3 eye = AlloyRenderer.EyePos;
-        Open(s.Resolve!);
-        LooseBlock.Set(r.SkyBand, FrameInputs.FogOn && hasSky ? SceneFog.SkyBand : 0f);
-        LooseBlock.Set(r.InvVp, invVp);
-        LooseBlock.Set(r.Eye, [eye.X, eye.Y, eye.Z]);
-        FogVolume.Upload(r.VFog, r.VFogVp, capture: false);
-        LooseBlock.Set(r.GlowUv, glow.Uv);
-        LooseBlock.Set(r.LutScale, lut.CurScaleW);
-        LooseBlock.Set(r.LutBias, lut.CurBias);
-        LooseBlock.Set(r.LutPrevScale, lut.PrevScaleW);
-        LooseBlock.Set(r.LutPrevBias, lut.PrevBias);
-        var push = new ResolvePush
-        {
-            SkyRaw = Post.SkyRaw.V && hasSky ? 1 : 0,
-            SkyBare = hasSky ? 0 : 1,
-            SkyCover = sky.Cover ? 1 : 0,
-            SkyFogged = sky.Fogged ? 1 : 0,
-            OverlayOn = StageResources.VkOverlay.IsNull ? 0 : 1,
-            GlowOn = glow.Layer.IsNull ? 0 : 1,
-            Strength = bloom ? Post.Bloom.V : 0f,
-            Grade = PostChain.GradeTerms.Now,
-            Dither = last ? PostChain.DitherLsb : 0f,
-            Gamma = gamma,
-            Vibrance = vibrance,
-        };
         bool motion = Post.Viz.V == PostChain.VizMotion;
         if (motion && vel.IsNull && !s.VizSaid)
         {
@@ -225,16 +176,48 @@ internal static unsafe partial class PostChainVk
             log.Always("PostChainVk: /post viz 4 shows NOTHING -- the velocity target is the taa stage's, and taa is not "
                      + "drawing this frame; the frame resolves as viz 0");
         }
-        push.Viz = motion && vel.IsNull ? 0 : Post.Viz.V;
+        PostChain.GradeTerms grade = PostChain.GradeTerms.Now;
+        var f = new RustAlloyResolveFrame
+        {
+            InvVp = hasSky ? skyInvVp : AlloyRenderer.MainInvVp,
+            LutScale = lut.CurScaleW, LutBias = lut.CurBias, LutPrevScale = lut.PrevScaleW, LutPrevBias = lut.PrevBias,
+            VFog = FogVolume.Terms(capture: false, out Matrix4x4 vfogVp),
+            Eye = AlloyRenderer.EyePos,
+            SkyBand = FrameInputs.FogOn && hasSky ? SceneFog.SkyBand : 0f,
+            GlowUv = glow.Uv,
+            Push = new RustAlloyResolvePush
+            {
+                SkyRaw = Post.SkyRaw.V && hasSky ? 1 : 0,
+                SkyBare = hasSky ? 0 : 1,
+                SkyCover = sky.Cover ? 1 : 0,
+                SkyFogged = sky.Fogged ? 1 : 0,
+                Strength = bloom ? Post.Bloom.V : 0f,
+                Mode = grade.Mode, Knee = grade.Knee, Exposure = grade.Exposure, AcesMix = grade.AcesMix,
+                Dither = last ? PostChain.DitherLsb : 0f,
+                Viz = motion && vel.IsNull ? 0 : Post.Viz.V,
+                OverlayOn = StageResources.VkOverlay.IsNull ? 0 : 1,
+                GlowOn = glow.Layer.IsNull ? 0 : 1,
+                Gamma = gamma,
+                Vibrance = vibrance,
+            },
+            Seq = (uint)AlloyRenderer.FrameSeq,
+            RectX = rect[0], RectY = rect[1], RectW = rect[2], RectH = rect[3],
+            // the velocity viz rides the bloom input: the two views are exclusive by construction
+            Images = PostImages(new Inputs(hdr, motion && !vel.IsNull ? vel : level0, sky.Image, Glow: glow.Layer,
+                                           Lut: lut.Cur, LutPrev: lut.Prev)),
+            Impulses = AlloyRenderer.VkImpulsesBuf().Value,
+            Into = into.Value,
+            Fmt = (byte)FormatOf(into),
+            Load = (byte)load,
+        };
+        f.VFogVp = vfogVp;
+        // the stock stage reads no engine block; an override may, so it is staged for one
+        if (!s.ResolveStock && AlloyRenderer.VkStageEngine(cl, out BufferId engine, out int engineLen) is int e and >= 0)
+            f.Engine = new BufferBinding(UboSlots.Engine, engine, e, engineLen);
         cl.BeginLabel("resolve"u8);
-        int at = Close(cl, s.Resolve!);
-        // push constants are command-buffer state the render pass Draw opens does not reset
-        cl.PushConstants(VkGlsl.PushTailAt, System.Runtime.InteropServices.MemoryMarshal.AsBytes(new ReadOnlySpan<ResolvePush>(in push)));
-        // the velocity viz rides the bloom input: the two views are exclusive by construction
-        Draw(cl, s.Resolve!, FormatOf(into), Blend.None, into, load, new Rect(rect[0], rect[1], rect[2], rect[3]), at,
-             new Inputs(hdr, motion && !vel.IsNull ? vel : level0, sky.Image, Glow: glow.Layer,
-                        Lut: lut.Cur, LutPrev: lut.Prev), log);
+        bool resolved = Resolve(vk, cl, ref f, srcW, srcH, log);
         cl.EndLabel();
+        if (!resolved) return false;
         if (!s.Said)
         {
             s.Said = true;
@@ -314,6 +297,99 @@ internal static unsafe partial class PostChainVk
             }
         }
         return default;
+    }
+
+    /// <summary>Records the resolve of <paramref name="f"/> in Rust and splices it, loading its stage when Rust asks.
+    /// False (logged) when the stage or its block was refused for good: the frame has no other way to the screen.</summary>
+    private static bool Resolve(VkBackend vk, CommandList cl, ref RustAlloyResolveFrame f, int srcW, int srcH, ExtenderLog log)
+    {
+        PostVkState s = _s;
+        RustAlloyResolveOut o;
+        int evictions = 0;
+        bool lastTry = false;
+        for (int round = 0; round < MaxRounds; round++)
+        {
+            f.LastTry = lastTry ? (byte)1 : (byte)0;
+            fixed (RustAlloyResolveFrame* pf = &f)
+            {
+                switch (RustHost.cxrs_alloy_resolve_record(vk.Handle, pf, &o))
+                {
+                    case RustHost.PassRecorded:
+                        if (o.Bytes > 0)
+                        {
+                            cl.AppendRust(o.Bytes);
+                            VkBindTally.Count(VkBindBy.Post, o.Binds);
+                        }
+                        vk.WakeLinkerIfQueued();   // the resolve makes its pipeline per target format as it records
+                        return true;
+                    case RustHost.PassNeedPrograms:
+                        LoadResolve(vk, log);
+                        break;
+                    case RustHost.PassNeedRoom:
+                        if (!vk.MakeRoom(ResolveBlockBytes, ref evictions, ref lastTry)) return Refused(s, log);
+                        break;
+                    default:
+                        return Refused(s, log);
+                }
+            }
+        }
+        return Refused(s, log);
+
+        static bool Refused(PostVkState s, ExtenderLog log)
+        {
+            if (!s.ResolveSaid) log.Always("PostChainVk: the resolve or its block was REFUSED (logged above) -- the Vulkan frame cannot reach the screen");
+            s.ResolveSaid = true;
+            return false;
+        }
+    }
+
+    /// <summary>What a resolve record asks room for: its one uniform arena.</summary>
+    private const long ResolveBlockBytes = 32 << 10;
+
+    /// <summary>The resolve stage (<c>cx_resolve_fs</c> over the full-screen vertex stage), handed to Rust: the override
+    /// first, then (logged) the embedded texts when it did not build. Cold: once per device and shader reload.</summary>
+    private static void LoadResolve(VkBackend vk, ExtenderLog log)
+    {
+        const string Label = "resolve";
+        string embVs = ShaderStages.Source(PostChain.ShdPostVs);
+        string embFs = ShaderStages.Source(PostChain.ShdResolveFs);
+        bool stock = ShaderTexts.Pair(PostChain.ShdPostVs, embVs, PostChain.ShdResolveFs, embFs, log, $"PostChainVk {Label}", out string vs, out string fs);
+        if (LoadReflected(vk, RustHost.PassResolve, 0, vs, fs, Label, stock, log, ResolveTail()) == 0 || stock) return;
+        log.Always($"PostChainVk: the {Label}'s override did not build (logged above) -- building the embedded stage");
+        AlloyRenderer.NotePassShaderFallback($"post {Label}");
+        LoadReflected(vk, RustHost.PassResolve, 0, embVs, embFs, Label, last: true, log, ResolveTail());
+    }
+
+    /// <summary><paramref name="t"/> by role for a Rust post pass, with the frame's noise, fog volume and overlay, this
+    /// device's samplers and the stand-ins (what <see cref="Images"/> binds by name).</summary>
+    internal static RustAlloyPostImages PostImages(in Inputs t)
+    {
+        PostVkState s = _s;
+        var p = new RustAlloyPostImages
+        {
+            Linear = s.Linear.Value, Nearest = s.Nearest.Value, Repeat = s.Repeat.Value,
+            StandIn2D = AlloyRenderer.VkStandIn2D.Value, StandIn3D = AlloyRenderer.VkStandIn3D.Value,
+            HistLinear = t.HistLinear ? 1u : 0u,
+        };
+        p.Image[RustHost.PostRoleSrc] = t.Src.Value;
+        p.Image[RustHost.PostRoleBloom] = t.Bloom.Value;
+        p.Image[RustHost.PostRoleDepth] = t.Depth.Value;
+        p.Image[RustHost.PostRoleNoise] = VkTextures.Image(FrameSnapshot.Noise).Value;
+        p.Image[RustHost.PostRoleHist] = t.Hist.Value;
+        p.Image[RustHost.PostRoleVel] = t.Vel.Value;
+        p.Image[RustHost.PostRoleReact] = t.React.Value;
+        p.Image[RustHost.PostRoleWx] = t.Wx.Value;
+        p.Image[RustHost.PostRoleGlow] = t.Glow.Value;
+        p.Image[RustHost.PostRoleLut] = t.Lut.Value;
+        p.Image[RustHost.PostRoleLutPrev] = t.LutPrev.Value;
+        p.Image[RustHost.PostRoleMask] = t.Mask.Value;
+        p.Image[RustHost.PostRoleEdges] = t.Edges.Value;
+        p.Image[RustHost.PostRoleArea] = t.Area.Value;
+        p.Image[RustHost.PostRoleSearch] = t.Search.Value;
+        p.Image[RustHost.PostRoleWeights] = t.Weights.Value;
+        p.Image[RustHost.PostRoleVFogVol] = AlloyRenderer.VkFogVolume.Value;
+        p.Image[RustHost.PostRoleOverlay] = StageResources.VkOverlay.Value;
+        return p;
     }
 
     /// <summary>Fragment bloom stage <paramref name="fsRef"/> over the full-screen vertex stage, handed to Rust's bloom
@@ -526,6 +602,14 @@ internal static unsafe partial class PostChainVk
                   && RustHost.cxrs_alloy_bloom_abi_size(1) == (nuint)sizeof(RustAlloyBloomOut),
             $"the bloom frame and answer are {sizeof(RustAlloyBloomFrame)} and {sizeof(RustAlloyBloomOut)} bytes here and "
           + $"{RustHost.cxrs_alloy_bloom_abi_size(0)} and {RustHost.cxrs_alloy_bloom_abi_size(1)} in Rust");
+        check.Expect(RustHost.cxrs_alloy_resolve_abi_size(0) == (nuint)sizeof(RustAlloyResolveFrame)
+                  && RustHost.cxrs_alloy_resolve_abi_size(1) == (nuint)sizeof(RustAlloyResolveOut)
+                  && RustHost.cxrs_alloy_resolve_abi_size(2) == (nuint)sizeof(RustAlloyResolvePush)
+                  && RustHost.cxrs_alloy_resolve_abi_size(3) == (nuint)sizeof(RustAlloyPostImages),
+            $"the resolve frame, answer, push and images are {sizeof(RustAlloyResolveFrame)}, {sizeof(RustAlloyResolveOut)}, "
+          + $"{sizeof(RustAlloyResolvePush)} and {sizeof(RustAlloyPostImages)} bytes here and "
+          + $"{RustHost.cxrs_alloy_resolve_abi_size(0)}, {RustHost.cxrs_alloy_resolve_abi_size(1)}, "
+          + $"{RustHost.cxrs_alloy_resolve_abi_size(2)} and {RustHost.cxrs_alloy_resolve_abi_size(3)} in Rust");
         return check.Ok;
     }
 
@@ -670,20 +754,11 @@ internal static unsafe partial class PostChainVk
         // the chain carries three never-negative channels and no alpha: the threshold floors it and the tent adds
         if (s.BloomFmt == Format.Unknown) s.BloomFmt = PackedColour.Or16F(vk, BloomUse, "the bloom levels", log, BloomUnneeded);
         s.BloomStock = StockStage(PostChain.ShdBloomDownFs, "bloom downsample", log) && StockStage(PostChain.ShdBloomUpFs, "bloom upsample", log);
-        s.Resolve = Make(vk, PostChain.ShdResolveFs, "resolve", out bool resolveStock, p =>
-        {
-            ResolveLocs r = s.R;
-            r.SkyBand = p.Loc("uSkyBand"); r.InvVp = p.Loc("uInvVP"); r.Eye = p.Loc("uEyePos");
-            r.VFog = p.Loc("uVFog"); r.VFogVp = p.Loc("uVFogVp"); r.GlowUv = p.Loc("uGlowUv");
-            r.LutScale = p.Loc("uLutScale"); r.LutBias = p.Loc("uLutBias");
-            r.LutPrevScale = p.Loc("uLutPrevScale"); r.LutPrevBias = p.Loc("uLutPrevBias");
-        }, log, ResolveTail());
-        s.ResolveStock = resolveStock && ShaderResource.Override(PostChain.ShdResolveFs, null) == null;
-        s.Failed = s.Resolve == null || s.Ubo.IsNull;
+        s.ResolveStock = StockStage(PostChain.ShdResolveFs, "resolve", log) && ShaderResource.Override(PostChain.ShdResolveFs, null) == null;
+        s.Failed = s.Ubo.IsNull;
         if (s.Failed)
         {
-            s.Resolve?.Destroy(vk); s.Resolve = null;
-            log.Always("PostChainVk: a post program or its block was REFUSED (logged above) -- the Vulkan frame cannot reach the screen");
+            log.Always("PostChainVk: the post programs' uniform block was REFUSED (logged above) -- the Vulkan frame cannot reach the screen");
         }
         return !s.Failed;
     }
@@ -693,23 +768,6 @@ internal static unsafe partial class PostChainVk
     private static bool StockStage(string fsRef, string label, ExtenderLog log)
         => ShaderTexts.Pair(PostChain.ShdPostVs, ShaderStages.Source(PostChain.ShdPostVs), fsRef, ShaderStages.Source(fsRef),
                             log, $"PostChainVk {label}", out _, out _);
-
-    /// <summary>Post stage <paramref name="fsRef"/> over the full-screen vertex stage, as GL compiles the pair;
-    /// <paramref name="stock"/> when the embedded texts are built: no override reached either, or one was refused.</summary>
-    private static GuiVkProg? Make(VkBackend vk, string fsRef, string label, out bool stock, Action<GuiVkProg> locate,
-                                   ExtenderLog log, VkPushTail pushTail = default)
-    {
-        string embVs = ShaderStages.Source(PostChain.ShdPostVs);
-        string embFs = ShaderStages.Source(fsRef);
-        stock = ShaderTexts.Pair(PostChain.ShdPostVs, embVs, fsRef, embFs,
-                                 log, $"PostChainVk {label}", out string vs, out string fs);
-        GuiVkProg? p = Program(vk, vs, fs, label, locate, log, pushTail: pushTail);
-        if (p != null || stock) return p;
-        log.Always($"PostChainVk: {label}'s override did not build (logged above) -- building the embedded stage");
-        AlloyRenderer.NotePassShaderFallback($"post {label}");
-        stock = true;
-        return Program(vk, embVs, embFs, label, locate, log, pushTail: pushTail);
-    }
 
     /// <summary>A post image of <paramref name="f"/> a pass renders and a later one samples, with
     /// <paramref name="extra"/> uses.</summary>

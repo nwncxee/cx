@@ -282,6 +282,16 @@ internal static unsafe partial class FogVolume
         if (on) LooseBlock.Set(vfogVp, a.Vp);
     }
 
+    /// <summary>What <see cref="Upload"/> writes, for a pass drawn in Rust: <c>uVFog</c>, and <c>uVFogVp</c> in
+    /// <paramref name="vp"/> (identity where the volume stands down).</summary>
+    internal static Vector4 Terms(bool capture, out Matrix4x4 vp)
+    {
+        ref readonly RustAlloyFogView a = ref View;
+        bool on = a.Built != 0 && !capture;
+        vp = on ? a.Vp : Matrix4x4.Identity;
+        return new Vector4(on ? (a.Veil != 0 ? VeilMode : WholeMode) : 0f, a.D, a.NearZ, a.InvLog);
+    }
+
     private static GridLocs TakeGrid() => new()
     {
         Size = LooseBlock.Loc("uVfGrid"), Z = LooseBlock.Loc("uVfZ"), InvVp = LooseBlock.Loc("uVfInvVp"),

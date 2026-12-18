@@ -28,6 +28,7 @@ pub mod pass_sky_view;
 pub mod pass_ssao;
 pub mod post;
 pub mod reflected;
+pub mod pass_resolve;
 pub mod renderer_batches;
 pub mod renderer_host;
 pub mod renderer_scene;
