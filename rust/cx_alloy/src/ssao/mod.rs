@@ -401,7 +401,16 @@ impl SsaoState {
             if half {
                 // half-res raw depth so both stages' textureSize(uDepth, 0) == sz fast path match
                 let storage = (ImageUse::SAMPLED | ImageUse::STORAGE).bits();
-                keep(&mut self.half_depth, image(dev, Format::R32F, storage, w, h, "vk ssao half depth", "", last_try))?;
+                match image(dev, Format::R32F, storage, w, h, "vk ssao half depth", "", last_try) {
+                    Ok(id) => self.half_depth = id,
+                    Err(r) if Made::of(r, last_try) == Made::Room => return Err(r),
+                    // Only a speed-up: without it the stages read full depth, so a final refusal degrades the
+                    // pass instead of standing it down. Logged once, at this extent; a resize tries again.
+                    Err(_) => global_always(&format!(
+                        "SsaoPassVk: the {w}x{h} half-res depth copy was REFUSED (logged above) -- the half-res \
+                         stages read full depth"
+                    )),
+                }
             }
             // full-res (upsampled here rather than in every lit fragment) and read a frame later: no alias lane
             keep(&mut self.hist[0], image(dev, Format::Rg16F, colour, src_w, src_h, "vk ssao history 0", "", last_try))?;
