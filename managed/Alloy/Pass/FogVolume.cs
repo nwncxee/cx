@@ -1,10 +1,12 @@
 using System;
 using System.Diagnostics;
 using System.Numerics;
+using System.Text;
 using CX.Alloy.Db;
 using CX.Framework;
 using CX.Graphics;
 using CX.Graphics.Rhi;
+using CX.Rhi;
 
 namespace CX.Alloy;
 
@@ -17,25 +19,6 @@ internal static unsafe partial class FogVolume
     internal const string ShdLightCs = "cx_vfog_cs", ShdSumCs = "cx_vfogsum_cs";
     /// <summary>The transmittance the fog leaves at the area's fog end, out from the player: the far plane sits past it.</summary>
     internal const float EndTransmittance = 0.01f;
-    /// <summary>The largest share of that opacity the haze takes; the wall keeps the rest, so the far plane stays hidden.</summary>
-    internal const float MaxHaze = 0.9f;
-    /// <summary>The narrowest ramp the wall takes, metres: an area whose fog starts at its end gets a wall this thin.</summary>
-    private const float MinRamp = 0.5f;
-    /// <summary>In an area with no fog of its own, the haze spends its share over the view's far distance, or this if longer.</summary>
-    private const float AirFloor = 150f;
-    /// <summary>The volume's near distance inside the camera limit, metres: the grid's first slice starts here.</summary>
-    private const float Near = 1f;
-    /// <summary>The engine's default camera limit, metres from the player: out to here the fog keeps the area's distances,
-    /// and past it the fog stretches whatever limit a server sets, since the area's fog was drawn for this one.</summary>
-    private const float ZoomLimit = 25f;
-    /// <summary>Invocations per group along x and y, matching both stages' <c>local_size</c>.</summary>
-    private const int Group = 8;
-    /// <summary>Seconds over which the sun's share of the air eases in at dawn and out at dusk.</summary>
-    private const float DayEase = 2f;
-    /// <summary>The most a channel of the sun's hue (its colour over its luminance) may weigh: a red dusk stays red, not a flare.</summary>
-    private const float MaxHue = 2f;
-    /// <summary>The haze's patches rise this fraction of their drift speed, so the air churns on a still day too.</summary>
-    private const float Rise = 0.1f;
     /// <summary>The ramp's horizon band a pass that cannot read the volume (a probe face, a reflection) fogs its sky with.</summary>
     internal const float CaptureBand = 0.15f;
     /// <summary><c>uVFog.x</c> where the volume IS the fog: the area's ramp is replaced by it.</summary>
@@ -58,56 +41,19 @@ internal static unsafe partial class FogVolume
     /// <summary>Locations of the grid and medium uniforms both passes declare (<c>cx_vfogmed.glsl</c>).</summary>
     internal struct GridLocs { internal int Size, Z, InvVp, Eye, Fwd, Med, Origin, Bank, Aerial; }
 
-    /// <summary>Device-lifetime froxel state that stays monotonic across areas.</summary>
-    [DeviceState]
-    private sealed class FogVolumeBuildState
-    {
-        public bool CurA;
-        public long Frame;
-    }
-
-    /// <summary>Per-area froxel history and flash-flush state: automatically zeroed at every area edge so
-    /// another area's volume or storm flash can never blend into the new area.</summary>
-    [AreaState]
-    private struct FogVolumeArea
-    {
-        public int D;
-        public bool History;
-        /// <summary>The last build carried the rain veil alone, with no haze and no lamps.</summary>
-        public bool Veil;
-        public Matrix4x4 PrevVp;
-        public float PrevInvLog;
-        /// <summary>This frame's volume is built, for the main view whose unjittered view-projection is <see cref="Vp"/>.</summary>
-        public bool Built;
-        public Matrix4x4 Vp;
-        public float InvLog;
-        /// <summary>The near distance of the last grid built: this frame's readers' and the next build's history's.</summary>
-        public float NearZ;
-        /// <summary>Last frame's lightning flash intensity and post-flash flush decay.</summary>
-        public float PrevStormFlash;
-        public float FlashFlush;
-    }
-
-    /// <summary>What outlives a context: the log, the day/night easing, the drift, the counters.</summary>
+    /// <summary>What outlives a context: the log, the dark tiles, and the copy of what the Rust pass published.</summary>
     [SessionState]
     private sealed class FogVolumeSessionState
     {
         public ExtenderLog? Log;
-        public float Day = 1f;
-        public long LastTicks;
-        /// <summary>How far the haze's patches have travelled, metres; double, since it grows all session.</summary>
-        public double DriftX, DriftY, DriftZ;
-        public int Runs;
-        public Medium Last;
-        public RustFogBankOut LastBank;
-        public Vector3 LastAmbient;
         /// <summary>The world's dark tiles, as <see cref="DarkTiles"/> fills them each build.</summary>
         public readonly int[] Hidden = new int[MaskEdge];
-        public Vector4 LastSun;
+        /// <summary>The Rust pass's view as last read (<see cref="Refresh"/>): every reader this frame reads this copy.</summary>
+        public RustAlloyFogView View;
+        /// <summary>The <see cref="AreaClock"/> epoch the Rust pass's history belongs to; 0 before the first read.</summary>
+        public ulong Area;
     }
 
-    private static FogVolumeBuildState _b = new();
-    private static readonly AreaSlot<FogVolumeArea> _area = new();
     private static FogVolumeSessionState _s = new();
     /// <summary>The mode is chosen: the far plane, the cull and the sky band follow the volume's shape rather
     /// than the ramp's.</summary>
@@ -139,13 +85,6 @@ internal static unsafe partial class FogVolume
     internal static float FarView(float far, bool on, float eyeToPlayer)
         => RustHost.P18PassLightFogFarView(far, On, on, VolumetricFog.FarView.V, eyeToPlayer);
 
-    private static float WallSpan(float s, float e) => RustHost.P18PassLightFogWallSpan(s, e);
-
-    /// <summary>How far the fog's lengths stretch for a camera <paramref name="eyeToPlayer"/> metres from the player
-    /// (negative: no player): 1 inside <see cref="ZoomLimit"/>, then in proportion, so a camera zoomed out past the
-    /// limit never looks through the wall at the player and frames the same fog it framed at the limit.</summary>
-    private static float Zoom(float eyeToPlayer) => RustHost.P18PassLightFogZoom(eyeToPlayer);
-
     /// <summary>The distance from the player past which the fog hides everything below the eye: where the wall alone
     /// spends the whole opacity, since the haze thins with height and the bank is whole below the eye. Infinity with
     /// no area fog or zero intensity.</summary>
@@ -164,115 +103,74 @@ internal static unsafe partial class FogVolume
     internal static Vector4 SunShare(bool interior, bool blind, bool haveDiffuse, Vector3 diffuse, float day, float strength)
         => RustHost.P18PassLightFogSunShare(interior, blind, haveDiffuse, diffuse, AlloyLights.SunScale, day, strength);
 
-    private static float Lin(float v) => MathF.Pow(MathF.Max(v, 0f), AlloyLights.SrgbGamma);
-    private static float Disp(float v) => MathF.Pow(MathF.Max(v, 0f), 1f / AlloyLights.SrgbGamma);
-
     /// <summary>The froxel grid's depth range for a view whose far plane is <paramref name="far"/>: its slices are
-    /// spaced evenly in log(view depth) from Near to Far, and LogZ is log(Far / Near). The near distance stretches by
-    /// <see cref="Zoom"/> as the fog does, so the slices fall across the wall as they do at the camera limit.</summary>
+    /// spaced evenly in log(view depth) from Near to Far, and LogZ is log(Far / Near). The near distance stretches with
+    /// the camera's distance from the player as the fog does (<c>cx_core::alloy::lighting::fog_lut::fog_grid_z</c>).</summary>
     private static (float Near, float Far, float LogZ) Grid(float far, float eyeToPlayer)
     {
-        float near = Near * Zoom(eyeToPlayer), f = MathF.Max(far, near * 2f);
-        return (near, f, MathF.Log(f / near));
+        float* z = stackalloc float[3];
+        RustHost.cxrs_alloy_fog_grid_z(far, eyeToPlayer, z);
+        return (z[0], z[1], z[2]);
     }
 
-    /// <summary>One build's terms, decided on the CPU and pushed identically by both renderers' dispatches.</summary>
-    internal struct Terms
+    private static byte B(bool v) => v ? (byte)1 : (byte)0;
+
+    /// <summary>One frame's inputs as the Rust pass takes them: the area's fog, the weather, the clocks and the dark
+    /// tiles (into <see cref="FogVolumeSessionState.Hidden"/>, which <see cref="WriteLight"/> pushes). Only the gates
+    /// are read for a frame that builds nothing: the mode is off and no rain asks, or the view is not the main one.</summary>
+    internal static void Gather(in Matrix4x4 view, in Matrix4x4 vpClean, int* viewport, float far, bool main, bool lightingOn,
+                                float rain, out RustAlloyFogFrame f)
     {
-        public int W, H, D;
-        public float LogZ, Near, Far;
-        public Matrix4x4 InvVp;
-        public Vector3 Eye, Fwd, Origin, Ambient, Jit, Drift, Local;
-        public Medium M;
-        public RustFogBankOut Bank;
-        public Vector4 SkyColor, Sun, PrevZ;
-        public Vector2 Height, Noise;
-        public float Phase;
-        public Matrix4x4 PrevVp;
-        /// <summary>The share of one whole rain the far veil carries, 0..1.</summary>
-        public float Rain;
-        /// <summary>This build is the veil alone: no haze, no fog wall, no lamp gather.</summary>
-        public bool Veil;
-        /// <summary>The area's tile grid, tiles; zero when no tile is dark.</summary>
-        public int TilesW, TilesH;
-        /// <summary>The air past the grid's edge is dark too.</summary>
-        public bool OutsideDark;
+        f = default;
+        bool on = VolumetricFog.Enabled.V;
+        f.Runs = B(Runs(rain > 0f, on));
+        f.Enabled = B(on);
+        f.Main = B(main);
+        f.Vw = viewport[2]; f.Vh = viewport[3];
+        if (f.Runs == 0 || !main || f.Vw <= 0 || f.Vh <= 0) return;
+        f.View = view; f.VpClean = vpClean; f.Far = far; f.Rain = rain;
+        f.Origin = SceneFog.Origin(out bool radial);
+        f.Radial = B(radial);
+        f.FogOn = B(FrameInputs.FogOn);
+        f.FogColor = FrameInputs.FogColor;
+        f.FogStart = SceneFog.EffectiveStart(FrameInputs.FogStart, FrameInputs.FogEnd, radial);
+        f.FogEnd = FrameInputs.FogEnd;
+        f.Interior = B(FrameInputs.Interior); f.Blind = B(FrameInputs.Blind); f.Night = B(FrameInputs.Night);
+        f.Intensity = SceneFog.Intensity(FrameInputs.Interior);
+        f.HasDiffuse = B(FrameInputs.HasAreaDiffuse);
+        f.Diffuse = FrameInputs.AreaDiffuse;
+        f.AreaAmbient = (FrameInputs.HasAreaAmbient ? FrameInputs.AreaAmbient : default) * AlloyLights.AmbientScale;
+        f.HaveSky = B(SceneFog.TrySky(out f.Sky));
+        f.StormTint = Weather.StormFogTint; f.FlashFog = Weather.StormFlashFog;
+        f.SunDim = Weather.StormSunDim; f.FlashNow = Weather.StormFlashNow;
+        f.SunScale = AlloyLights.SunScale;
+        f.Wind = AlloyRenderer.AreaWind();
+        f.LightingOn = B(lightingOn);
+        (f.W, f.H, f.D) = VolumetricFog.Grid;
+        (f.TilesW, f.TilesH) = DarkTiles(DbScene.World(), _s.Hidden);
+        bool outside = OutsideDark(DbScene.World(), FrameInputs.Interior, out int gridW, out int gridH);
+        f.OutsideDark = B(outside);
+        if (outside) (f.TilesW, f.TilesH) = (gridW, gridH);
+        f.NowTicks = Stopwatch.GetTimestamp();
+        f.TickFreq = Stopwatch.Frequency;
     }
 
     /// <summary>This frame's terms for the main view, the drift and the dawn stepped, carrying <paramref name="rain"/>
-    /// of a whole rain; false (history dropped) when no volume is built this frame -- a capture, no perspective, a
-    /// camera that does not invert.</summary>
+    /// of a whole rain, as the Rust pass decides them off the device; false (history dropped) when no volume is built
+    /// this frame -- a capture, no perspective, a camera that does not invert.</summary>
     internal static bool Prepare(in Matrix4x4 view, in Matrix4x4 vpClean, int* viewport, float far, bool main, bool lightingOn,
-                                 float rain, out Terms t)
+                                 float rain, out RustAlloyFogTerms t)
     {
-        t = default;
-        ref FogVolumeArea a = ref _area.Current;
-        // a frame without a volume leaves last frame's medium describing a camera from frames ago
-        if (!main || viewport[2] <= 0 || viewport[3] <= 0
-            || !Matrix4x4.Invert(vpClean, out Matrix4x4 invVp) || !Matrix4x4.Invert(view, out Matrix4x4 camToWorld))
-        { a.History = false; return false; }
-        t.Rain = Math.Clamp(rain, 0f, 1f);
-        t.Veil = !VolumetricFog.Enabled.V;
-        // the two forms are different air: last frame's volume is not this one's history across the edge
-        if (t.Veil != a.Veil) a.History = false;
-        (t.W, t.H, t.D) = VolumetricFog.Grid;
-        float dt = Tick();
-        t.InvVp = invVp;
-        t.Eye = camToWorld.Translation;
-        t.Fwd = -Vector3.Normalize(new Vector3(view.M13, view.M23, view.M33));
-        t.Origin = SceneFog.Origin(out bool radial);
-        (t.TilesW, t.TilesH) = DarkTiles(DbScene.World(), _s.Hidden);
-        t.OutsideDark = OutsideDark(DbScene.World(), FrameInputs.Interior, out int gridW, out int gridH);
-        if (t.OutsideDark) (t.TilesW, t.TilesH) = (gridW, gridH);
-        float toPlayer = t.Veil ? -1f : SceneFog.EyeToPlayer(t.Eye);
-        (t.Near, t.Far, t.LogZ) = Grid(far, toPlayer);
-        // a veil build holds neither haze nor fog wall: the area's own ramp still draws, under the veil
-        float fogStart = SceneFog.EffectiveStart(FrameInputs.FogStart, FrameInputs.FogEnd, radial);
-        float fogIntensity = SceneFog.Intensity(FrameInputs.Interior);
-        t.M = t.Veil ? MediumFor(false, 0f, 0f, t.Far, 0f, -1f)
-                     : MediumFor(FrameInputs.FogOn, fogStart, FrameInputs.FogEnd, t.Far, VolumetricFog.Haze.V, toPlayer, fogIntensity);
-        t.Bank = BankFor(FrameInputs.FogOn && !t.Veil, FrameInputs.FogEnd);
-        _s.LastBank = t.Bank;
-        bool outdoors = !FrameInputs.Interior && !FrameInputs.Blind;
-        bool haveSky = SceneFog.TrySky(out Vector3 sky) && outdoors;
-        t.Ambient = Ambient(FrameInputs.FogOn, FrameInputs.FogColor, haveSky, sky,
-                            (FrameInputs.HasAreaAmbient ? FrameInputs.AreaAmbient : default) * AlloyLights.AmbientScale,
-                            VolumetricFog.Sky.V);
-        t.Ambient = t.Ambient * Weather.StormFogTint + Weather.StormFlashFog;
-        float skyPull = haveSky && VolumetricFog.Sky.V > 0f ? Math.Clamp(VolumetricFog.Sky.V * 1.5f, 0f, 1f) : 0f;
-        Vector3 skyLit = sky * Weather.StormFogTint + Weather.StormFlashFog;
-        t.SkyColor = skyPull > 0f ? new Vector4(skyLit, skyPull) : new Vector4(t.Ambient, 0f);
-        _s.Day += ((FrameInputs.Night ? 0f : 1f) - _s.Day) * MathF.Min(dt / DayEase, 1f);
-        t.Sun = SunShare(FrameInputs.Interior, FrameInputs.Blind, FrameInputs.HasAreaDiffuse, FrameInputs.AreaDiffuse,
-                         _s.Day, VolumetricFog.Sun.V * Weather.StormSunDim);
-        _s.Last = t.M; _s.LastAmbient = t.Ambient; _s.LastSun = t.Sun;
-        Vector2 wind = AlloyRenderer.AreaWind();
-        Vector2 dir = wind.LengthSquared() > 1e-6f ? Vector2.Normalize(wind) : new Vector2(0.8f, 0.6f);
-        float step = VolumetricFog.Wind.V * dt;
-        _s.DriftX += dir.X * step; _s.DriftY += dir.Y * step; _s.DriftZ += Rise * step;
-        t.Drift = new Vector3((float)_s.DriftX, (float)_s.DriftY, (float)_s.DriftZ);
-        bool temporal = VolumetricFog.Temporal.V > 0f;
-        t.Jit = temporal ? Jitter(_b.Frame) : new Vector3(0f, 0f, 0.5f);
-        t.Height = new Vector2(t.Origin.Z + VolumetricFog.Floor.V, VolumetricFog.Height.V);
-        t.Noise = new Vector2(VolumetricFog.Noise.V, 1f / MathF.Max(VolumetricFog.NoiseSize.V, 0.5f));
-        t.Local = new Vector3(lightingOn && !t.Veil ? VolumetricFog.Lights.V : 0f, VolumetricFog.LightShadows.V ? 1f : 0f, VolumetricFog.Reach.V);
-        t.Phase = VolumetricFog.Aniso.V;
-        t.PrevVp = a.PrevVp;
-        // Drop temporal history weight on both rising and falling edges of a lightning flash (with a short post-flash
-        // flush window) so flashes light the air crisply and never linger trapped in froxel history after the stroke ends.
-        float flashNow = Weather.StormFlashNow;
-        float flashDelta = MathF.Abs(flashNow - a.PrevStormFlash);
-        a.PrevStormFlash = flashNow;
-        a.FlashFlush = MathF.Max(MathF.Max(flashNow * 1.4f, flashDelta * 3.5f), MathF.Max(0f, a.FlashFlush - dt * 5.5f));
-        float histWeight = VolumetricFog.Temporal.V * MathF.Max(0.12f, 1f - Math.Clamp(a.FlashFlush, 0f, 1f));
-        float nearZ = a.NearZ > 0f ? a.NearZ : Near;
-        t.PrevZ = new Vector4(nearZ, a.PrevInvLog, histWeight,
-                              a.History && temporal ? ((_b.Frame & 1) == 0 ? 1f : 2f) : 0f);
-        return true;
+        Gather(view, vpClean, viewport, far, main, lightingOn, rain, out RustAlloyFogFrame f);
+        RustAlloyFogTerms r;
+        bool built = RustHost.cxrs_alloy_fog_prepare(&f, &r) != 0;
+        t = r;
+        Refresh();
+        return built;
     }
 
     /// <summary>The light pass's terms into the open loose block.</summary>
-    internal static void WriteLight(in Terms t, in LightLocs l, int* viewport, float near, float far)
+    internal static void WriteLight(in RustAlloyFogTerms t, in LightLocs l, int* viewport, float near, float far)
     {
         AlloyRenderer.BindPass(l.Cubes, viewport, near, far);
         PushGrid(in l.Grid, in t);
@@ -287,39 +185,53 @@ internal static unsafe partial class FogVolume
         LooseBlock.Set(l.Jitter, t.Jit.X, t.Jit.Y, t.Jit.Z);
         LooseBlock.Set(l.PrevVp, t.PrevVp);
         LooseBlock.Set(l.PrevZ, t.PrevZ.X, t.PrevZ.Y, t.PrevZ.Z, t.PrevZ.W);
-        LooseBlock.Set(l.Rain, t.Rain, t.Veil ? 0f : 1f);
+        LooseBlock.Set(l.Rain, t.Rain, t.Veil != 0 ? 0f : 1f);
         // the precipitation pass's own map and layer: outside it, and with none baked, the shader reads open sky
         bool cover = t.Rain > 0f && Weather.Cover.V && CasterPass.CoverFresh;
         LooseBlock.Set(l.CoverVp, cover ? CasterPass.CoverVp : default);
         LooseBlock.Set(l.CoverLayer, (float)CasterPass.CoverLayer);
         LooseBlock.SetEach(l.Hidden, _s.Hidden);
-        LooseBlock.Set(l.Tiles, t.TilesW, t.TilesH, t.OutsideDark ? 1 : 0);
+        LooseBlock.Set(l.Tiles, t.TilesW, t.TilesH, t.OutsideDark != 0 ? 1 : 0);
     }
 
     /// <summary>The integration pass's terms, into the open loose block.</summary>
-    internal static void WriteSum(in Terms t, in GridLocs g) => PushGrid(in g, in t);
+    internal static void WriteSum(in RustAlloyFogTerms t, in GridLocs g) => PushGrid(in g, in t);
 
-    /// <summary>A built volume: the readers' camera and slice mapping, and next frame's history.</summary>
-    internal static void Finish(in Terms t, in Matrix4x4 vpClean)
+    /// <summary>Read what the Rust pass published into the copy every reader serves from; an area edge first drops the
+    /// pass's history (its froxels and flash window are another area's). The pass calls it once per frame and after
+    /// every change it makes; a reader between them only re-reads when the area changed under it.</summary>
+    internal static void Refresh()
     {
-        ref FogVolumeArea a = ref _area.Current;
-        a.Vp = vpClean; a.InvLog = 1f / t.LogZ; a.NearZ = t.Near; a.D = t.D; a.Built = true; a.Veil = t.Veil;
-        a.PrevVp = vpClean; a.PrevInvLog = a.InvLog; a.History = true;
-        _b.CurA = !_b.CurA; _b.Frame++;
-        _s.Runs++;
+        FogVolumeSessionState s = _s;
+        if (s.Area != AreaClock.Epoch)
+        {
+            s.Area = AreaClock.Epoch;
+            RustHost.cxrs_alloy_fog_revoke();
+        }
+        fixed (RustAlloyFogView* v = &s.View) RustHost.cxrs_alloy_fog_view(v);
     }
 
-    /// <summary>No volume this frame: every reader stays on the ramp.</summary>
-    internal static void NotBuilt() => _area.Current.Built = false;
+    /// <summary>The published view, as last read.</summary>
+    private static ref readonly RustAlloyFogView View
+    {
+        get
+        {
+            if (_s.Area != AreaClock.Epoch) Refresh();
+            return ref _s.View;
+        }
+    }
 
     /// <summary>This frame's volume is built: a reader that binds it fogs.</summary>
-    internal static bool Built => _area.Current.Built;
+    internal static bool Built => View.Built != 0;
 
     /// <summary>Monotonic fog-volume state version across built/not-built transitions inside a frame.</summary>
-    internal static long Epoch => (_b.Frame << 1) | (_area.Current.Built ? 1L : 0L);
+    internal static long Epoch => View.Epoch;
 
-    /// <summary>Which of the ping-pong pair this build writes; the other holds last frame's medium.</summary>
-    internal static bool CurrentIsA => _b.CurA;
+    /// <summary>This frame's summed volume, or the null id where none was built (a golden's fixture stands in for it).</summary>
+    internal static ImageId Total => new(View.Total);
+
+    /// <summary>Whether the next volume blends last frame's as its history.</summary>
+    internal static bool HasHistory => View.History != 0;
 
     /// <summary>The two programs' members of the loose block being resolved.</summary>
     internal static LightLocs LightLocsOf() => new()
@@ -335,44 +247,28 @@ internal static unsafe partial class FogVolume
     /// <inheritdoc cref="LightLocsOf"/>
     internal static GridLocs GridLocsOf() => TakeGrid();
 
-    /// <summary>The grid's workgroup edge, as both stages declare it.</summary>
-    internal const int VkGroup = Group;
-
     /// <summary>The grid and medium uniforms, into whichever pass is bound.</summary>
-    private static void PushGrid(in GridLocs g, in Terms t)
+    private static void PushGrid(in GridLocs g, in RustAlloyFogTerms t)
     {
         LooseBlock.Set(g.Size, t.W, t.H, t.D);
         LooseBlock.Set(g.Z, t.Near, t.Far, t.LogZ);
         LooseBlock.Set(g.InvVp, t.InvVp);
         LooseBlock.Set(g.Eye, t.Eye.X, t.Eye.Y, t.Eye.Z);
         LooseBlock.Set(g.Fwd, t.Fwd.X, t.Fwd.Y, t.Fwd.Z);
-        LooseBlock.Set(g.Med, t.M.Haze, t.M.Wall, t.M.Start, t.M.End);
+        LooseBlock.Set(g.Med, t.Medium.X, t.Medium.Y, t.Medium.Z, t.Medium.W);
         LooseBlock.Set(g.Origin, t.Origin.X, t.Origin.Y, t.Origin.Z);
         LooseBlock.Set(g.Bank, t.Bank.Floor, t.Bank.Scale, t.Bank.Height, t.Bank.Top);
         LooseBlock.Set(g.Aerial, VolumetricFog.Aerial.V);
     }
-
-    /// <summary>Seconds since the last build, at most a tenth: a hitch does not throw the drift or the dawn ahead.</summary>
-    private static float Tick()
-    {
-        long now = Stopwatch.GetTimestamp();
-        float dt = _s.LastTicks == 0 ? 0f : (float)((now - _s.LastTicks) / (double)Stopwatch.Frequency);
-        _s.LastTicks = now;
-        return Math.Clamp(dt, 0f, 0.1f);
-    }
-
-    /// <summary>Frame <paramref name="f"/>'s sample point inside its froxel: the R2 sequence across, the golden ratio's
-    /// along the slice -- low-discrepancy, so a few frames already cover the froxel evenly.</summary>
-    private static Vector3 Jitter(long f) => RustHost.P18PassLightFogJitter(f);
 
     /// <summary>The LINEAR light fully fogged geometry converges to, averaged over view directions, while this frame's
     /// volume is the whole fog: the area's fog colour as the medium scatters it. False under the veil alone, where
     /// the area's ramp still decides what the horizon converges to.</summary>
     internal static bool Horizon(out Vector3 lin)
     {
-        lin = _s.LastAmbient;
-        ref FogVolumeArea a = ref _area.Current;
-        return a.Built && !a.Veil;
+        ref readonly RustAlloyFogView a = ref View;
+        lin = a.Ambient;
+        return a.Built != 0 && a.Veil == 0;
     }
 
     /// <summary>Push this frame's volume at one program (its <c>uVFog</c> and <c>uVFogVp</c>), as the whole fog or as
@@ -380,10 +276,9 @@ internal static unsafe partial class FogVolume
     /// <paramref name="capture"/> says the pass is another camera's.</summary>
     internal static void Upload(int vfog, int vfogVp, bool capture)
     {
-        ref FogVolumeArea a = ref _area.Current;
-        bool on = a.Built && !capture;
-        float nearZ = a.NearZ > 0f ? a.NearZ : Near;
-        LooseBlock.Set(vfog, on ? (a.Veil ? VeilMode : WholeMode) : 0f, a.D, nearZ, a.InvLog);
+        ref readonly RustAlloyFogView a = ref View;
+        bool on = a.Built != 0 && !capture;
+        LooseBlock.Set(vfog, on ? (a.Veil != 0 ? VeilMode : WholeMode) : 0f, a.D, a.NearZ, a.InvLog);
         if (on) LooseBlock.Set(vfogVp, a.Vp);
     }
 
@@ -394,26 +289,35 @@ internal static unsafe partial class FogVolume
         Origin = LooseBlock.Loc("uVfOrigin"), Bank = LooseBlock.Loc("uVfBank"), Aerial = LooseBlock.Loc("uVfAerial"),
     };
 
-    /// <summary>A new area or resized froxel volume: drop temporal history and flash-flush state.</summary>
-    internal static void Revoke() => _area.Reset();
-
-    /// <summary>Whether the next volume blends last frame's as its history.</summary>
-    internal static bool HasHistory => _area.Current.History;
+    /// <summary>A new area or a camera cut: drop the temporal history and the flash window.</summary>
+    internal static void Revoke()
+    {
+        RustHost.cxrs_alloy_fog_revoke();
+        Refresh();
+    }
 
     /// <summary>Sets the history flag as a built frame would leave it, for a self-check that puts it back after.</summary>
-    internal static void HistoryForCheck(bool history) => _area.Current.History = history;
+    internal static void HistoryForCheck(bool history)
+    {
+        RustHost.cxrs_alloy_fog_set_history(B(history));
+        Refresh();
+    }
 
     /// <summary>A device edge: the history belongs to the volumes that went with it.</summary>
-    internal static void Forget() { _b = new FogVolumeBuildState(); _area.Reset(); }
+    internal static void Forget()
+    {
+        RustHost.cxrs_alloy_fog_forget_history();
+        Refresh();
+    }
 
     /// <summary>The period line's clause: nothing while the mode is off and no rain asked for the veil.</summary>
     internal static string Stats(int frames)
     {
         (int gw, int gh, int gd) = VolumetricFog.Grid;
-        string s = !VolumetricFog.Enabled.V && _s.Runs == 0 ? ""
-                 : $"vfog {gw}x{gh}x{gd} ({_s.Runs} builds in {frames} frames{(VolumetricFog.Enabled.V ? "" : ", rain veil only")})";
-        _s.Runs = 0;
-        return s;
+        Span<byte> buf = stackalloc byte[256];
+        nuint len;
+        fixed (byte* p = buf) len = RustHost.cxrs_alloy_fog_stats(frames, B(VolumetricFog.Enabled.V), gw, gh, gd, p, (nuint)buf.Length);
+        return Encoding.UTF8.GetString(buf[..(int)Math.Min(len, (nuint)buf.Length)]);
     }
 
     /// <summary>Off-device: the medium's opacity budget, the far distance it implies, both colours, the grid ladder, the
@@ -423,6 +327,14 @@ internal static unsafe partial class FogVolume
     internal static void SelfCheck(ExtenderLog log)
     {
         var check = new Checker(log);
+        check.Expect(RustHost.cxrs_alloy_fog_abi_size(0) == (nuint)sizeof(RustAlloyFogFrame)
+                     && RustHost.cxrs_alloy_fog_abi_size(1) == (nuint)sizeof(RustAlloyFogTerms)
+                     && RustHost.cxrs_alloy_fog_abi_size(2) == (nuint)sizeof(RustAlloyFogBegin)
+                     && RustHost.cxrs_alloy_fog_abi_size(3) == (nuint)sizeof(RustAlloyFogOut)
+                     && RustHost.cxrs_alloy_fog_abi_size(4) == (nuint)sizeof(RustAlloyFogView)
+                     && RustHost.cxrs_alloy_fog_abi_size(5) == (nuint)sizeof(RustAlloyFogBindSet)
+                     && RustHost.cxrs_alloy_fog_abi_size(6) == (nuint)sizeof(RustAlloySceneSkyIn),
+                     "the Rust fog's frame, terms, answers, view, bind set and sky inputs are the sizes their C# mirrors are");
         Medium m = MediumFor(true, 15f, 60f, 0f, 0.12f, -1f);
         check.Expect(MathF.Abs(m.Haze * 60f - 0.552620f) < 1e-4f, "the haze takes its share of ln 100 over the fog's end distance");
         check.Expect(MathF.Abs(MathF.Exp(-RadialDepth(m, 60f)) - 0.01f) < 2e-4f, "a ray out from the player keeps 1% at the area's fog end");
@@ -556,14 +468,15 @@ internal static unsafe partial class FogVolume
     {
         (int gw, int gh, int gd) = VolumetricFog.Grid;
         if (!VolumetricFog.Enabled.V)
-            return _area.Current.Built && _area.Current.Veil
+            return Built && View.Veil != 0
                  ? $"OFF -- the fog group draws the fog; the {gw}x{gh}x{gd} froxels carry the far rain veil alone"
                  : "OFF -- the fog group draws the fog";
-        Medium m = _s.Last;
+        ref readonly RustAlloyFogView v = ref View;
+        var m = new Medium(v.Medium.X, v.Medium.Y, v.Medium.Z, v.Medium.W);
         float opaque = SceneFog.OpaqueDistance();
         return $"{gw}x{gh}x{gd}  haze {m.Haze:F4}/m  wall {m.Wall:F3}/m over {m.Start:F0}..{m.End:F0} m, bank top {_s.LastBank.Height:F0} m, aerial {VolumetricFog.Aerial.V:F2}, far view {VolumetricFog.FarView.V:F0} m  "
              + $"[opaque {(float.IsInfinity(opaque) ? "--" : opaque.ToString("F0"))} m]  "
-             + $"ambient {_s.LastAmbient.X:F2},{_s.LastAmbient.Y:F2},{_s.LastAmbient.Z:F2}  "
-             + $"sun share {_s.LastSun.W:F2} hue {_s.LastSun.X:F2},{_s.LastSun.Y:F2},{_s.LastSun.Z:F2} (day {_s.Day:F2})";
+             + $"ambient {v.Ambient.X:F2},{v.Ambient.Y:F2},{v.Ambient.Z:F2}  "
+             + $"sun share {v.Sun.W:F2} hue {v.Sun.X:F2},{v.Sun.Y:F2},{v.Sun.Z:F2} (day {v.Day:F2})";
     }
 }

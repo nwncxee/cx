@@ -65,6 +65,7 @@ extern crate std;
 pub mod bloom;
 pub mod device;
 pub mod encoded;
+pub mod fog;
 pub mod motion;
 pub mod ssao;
 
@@ -88,6 +89,8 @@ pub mod status {
     pub const NEED_ROOM: u8 = 3;
     /// The pass stood down on this device (said in the log).
     pub const FAILED: u8 = 4;
+    /// A two-call pass's begin: the terms are ready; write the blocks and call its record.
+    pub const READY: u8 = 5;
     /// `cxrs_alloy_program_load`: no such pass or slot.
     pub const BAD_SLOT: u8 = 0xFE;
 }
@@ -96,6 +99,7 @@ pub mod status {
 pub const PASS_SSAO: u8 = 1;
 pub const PASS_MOTION: u8 = 2;
 pub const PASS_BLOOM: u8 = 3;
+pub const PASS_FOG: u8 = 4;
 
 /// Loads one program slot of `pass`. 0 or a refusal code; [`status::BAD_SLOT`] for an unknown pass or slot.
 pub fn load_program(dev: &impl PassDevice, pass: u8, slot: u8, a: &[u8], b: &[u8], last: bool) -> u8 {
@@ -103,6 +107,7 @@ pub fn load_program(dev: &impl PassDevice, pass: u8, slot: u8, a: &[u8], b: &[u8
         PASS_SSAO => ssao::SSAO.lock().load_program(dev, slot, a, b, last),
         PASS_MOTION => motion::MOTION.lock().load_program(dev, slot, a, b, last),
         PASS_BLOOM => bloom::BLOOM.lock().load_program(dev, slot, a, b, last),
+        PASS_FOG => fog::FOG.lock().load_program(dev, slot, a, b, last),
         _ => status::BAD_SLOT,
     }
 }
@@ -113,6 +118,7 @@ pub fn drop_programs(dev: &impl PassDevice, pass: u8) -> bool {
         PASS_SSAO => ssao::SSAO.lock().drop_programs(dev),
         PASS_MOTION => motion::MOTION.lock().drop_programs(dev),
         PASS_BLOOM => bloom::BLOOM.lock().drop_programs(dev),
+        PASS_FOG => fog::FOG.lock().drop_programs(dev),
         _ => return false,
     }
     true
@@ -123,6 +129,7 @@ pub fn forget_device(key: usize) {
     ssao::SSAO.lock().forget(key);
     motion::MOTION.lock().forget(key);
     bloom::BLOOM.lock().forget(key);
+    fog::FOG.lock().forget(key);
 }
 
 /// Serialises tests that share the process-wide owners (a test module, so the statics gate does not count it).
