@@ -1174,12 +1174,13 @@ post-Control Adjust/SettleCollision; FOV `Camera+0x4c4` has no engine restorer, 
 mode's master is on. Mouse-look is a per-mode toggle, not a group of its own.
 
 **Camera** — group `free` (512, *Free camera*). Master `free.enabled` (default on) allows entering the free camera;
-`free`'s header: "Entered from the button below (or /free enter) and left with Escape."
+`free`'s header: "Entered from the button below (or /free enter) and left with Escape." `free.togglekey` binds a key that does both.
 
 | key | label | kind | range · default | tier | eff | section | help |
 |---|---|---|---|---|---|---|---|
 | free.enabled | Enable free camera | T | **on** | U | L | — | Allows entering the detached free camera from the button below or /free enter. Off, the free camera cannot be entered (a server may also disable it via policy). |
 | free.enter | Enter the free camera | B | — | U | — | — | Fly the camera freely: move keys fly, Space/C up and down, Z/X roll, Shift is fast, the wheel sets speed, right-drag looks. Escape returns. Closes this panel. |
+| free.togglekey | Toggle free camera key | K | unbound | U | L | — | Optional key that enters the free camera, and leaves it when pressed again. Keys only; the player's own, a server cannot hold it. Ignored while typing or while free.enabled is off. |
 | free.exitoncombat | Exit on combat | T | **on** | U | L | — | Exits free camera automatically when entering combat and prevents entering while in combat. Off lets you stay in or enter free camera during combat. |
 | free.speed | Fly speed | S | 0.1–200 m/s step 0.5 · 8 | U | L | Feel | How fast the move keys fly the camera; Shift is four times this. |
 | free.leash | Range from your character | S | 1–25 m step 1 · 25 | U | L | Feel | The camera stops this far from your character. A server that sets its own camera limit overrides it. |

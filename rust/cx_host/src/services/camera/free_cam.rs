@@ -26,10 +26,10 @@ use crate::platform::sdl::{
 use crate::runtime::service::HostContext;
 use crate::services::camera::service::{CamSink, gate_name, mode_invert, mode_sens};
 use crate::services::camera::bridge::{
-    chat_wants_key, notify_camera_cut, sync_free_cam_speed, ui_hit_test,
+    chat_wants_key, keyboard_free, notify_camera_cut, sync_free_cam_speed, ui_hit_test,
 };
 use crate::services::{read_slot, read_trampoline, store_opt_fn};
-use crate::services::ui::pointer_capture;
+use crate::services::ui::{pointer_capture, ui_input};
 use crate::platform::sync::SpinMutex;
 
 const REQUIRED_CLASSES: [&str; 6] = [
@@ -62,6 +62,8 @@ static FREE_TURN: KnobRef = KnobRef::new(b"free.turn");
 static FREE_ROLL: KnobRef = KnobRef::new(b"free.roll");
 
 pub type NoticeCb = unsafe extern "C" fn(why: u8, leash_r: f32, server_max: f32, gate: u8);
+/// The host's toggle: it calls [`toggle`] and shows the player the outcome.
+pub type ToggleCb = unsafe extern "C" fn();
 
 struct FreeCamState {
     armed: bool,
@@ -87,6 +89,8 @@ struct FreeCamState {
     my: i32,
     entries: i32,
     leash_hits: i32,
+    /// SDL keycode of `free.togglekey`; 0 = unbound.
+    toggle_code: i32,
 }
 
 impl FreeCamState {
@@ -115,6 +119,7 @@ impl FreeCamState {
             my: 0,
             entries: 0,
             leash_hits: 0,
+            toggle_code: 0,
         }
     }
 }
@@ -124,6 +129,7 @@ static ACTIVE: AtomicBool = AtomicBool::new(false);
 static PENDING_WHY: AtomicU8 = AtomicU8::new(WHY_NONE);
 static NEXT_WIN_MSG: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
 static NOTICE_CB: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
+static TOGGLE_CB: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
 
 #[repr(C)]
 #[derive(Copy, Clone, Default)]
@@ -361,7 +367,45 @@ unsafe fn forward_win(ev: isize) -> i32 {
     }
 }
 
+/// Whether a key-down's `sym` is the bound toggle key (`code` 0 = unbound, never a hit).
+#[inline]
+const fn toggle_key_hit(code: i32, sym: i32) -> bool {
+    code != 0 && sym == code
+}
+
+/// Handles a press of `free.togglekey`, entering or leaving the free camera. Returns true when
+/// the event was the toggle key's and is swallowed (its repeats too, so a held key fires once and
+/// never reaches the key's stock binding). Typing, a CX keyboard owner or `free.enabled` off
+/// leaves the key alone.
+unsafe fn toggle_key_press(ev: isize) -> bool {
+    let code = STATE.lock().toggle_code;
+    if code == 0 {
+        return false;
+    }
+    let raw = SdlRawEvent::new(ev);
+    if unsafe { raw.ev_type() } != SDL_KEYDOWN || !toggle_key_hit(code, unsafe { raw.sym() }) {
+        return false;
+    }
+    if !FREE_ENABLED.bool_or(true)
+        || chat_wants_key()
+        || !ui_input::chord_gate_clear(false, !keyboard_free())
+    {
+        return false;
+    }
+    if unsafe { raw.repeat() } == 0 {
+        if let Some(cb) = unsafe { read_trampoline::<ToggleCb>(&TOGGLE_CB) } {
+            unsafe { cb() };
+        } else {
+            let _ = toggle();
+        }
+    }
+    true
+}
+
 unsafe extern "C" fn on_win_message(ev: isize) -> i32 {
+    if ev != 0 && unsafe { toggle_key_press(ev) } {
+        return 0;
+    }
     if !active() || ev == 0 {
         return unsafe { forward_win(ev) };
     }
@@ -682,6 +726,15 @@ pub fn set_notice_cb(cb: Option<NoticeCb>) {
     store_opt_fn(&NOTICE_CB, cb);
 }
 
+pub fn set_toggle_cb(cb: Option<ToggleCb>) {
+    store_opt_fn(&TOGGLE_CB, cb);
+}
+
+/// Binds `free.togglekey` to SDL keycode `code`; 0 unbinds it.
+pub fn set_toggle_key(code: i32) {
+    STATE.lock().toggle_code = code.max(0);
+}
+
 pub fn init(ctx: &mut HostContext<'_>) -> bool {
     if !ctx.builds.require_classes(&REQUIRED_CLASSES) {
         return false;
@@ -725,6 +778,7 @@ pub fn reset_for_test() {
     PENDING_WHY.store(WHY_NONE, Ordering::Release);
     NEXT_WIN_MSG.store(core::ptr::null_mut(), Ordering::Release);
     NOTICE_CB.store(core::ptr::null_mut(), Ordering::Release);
+    TOGGLE_CB.store(core::ptr::null_mut(), Ordering::Release);
 }
 
 #[cfg(test)]
@@ -764,6 +818,20 @@ mod tests {
         assert!(!exit_on_combat());
         let _ = knobs::bind_bool(b"free.exitoncombat", true, true);
         assert!(exit_on_combat());
+        reset_for_test();
+    }
+
+    #[test]
+    fn toggle_key_is_unbound_by_default_and_hits_only_its_own_key() {
+        let _guard = TEST_LOCK.lock();
+        reset_for_test();
+        assert_eq!(STATE.lock().toggle_code, 0);
+        assert!(!toggle_key_hit(0, 0) && !toggle_key_hit(0, b'f' as i32));
+        set_toggle_key(b'f' as i32);
+        let code = STATE.lock().toggle_code;
+        assert!(toggle_key_hit(code, b'f' as i32) && !toggle_key_hit(code, b'g' as i32));
+        set_toggle_key(-4);
+        assert_eq!(STATE.lock().toggle_code, 0, "a mouse button code binds nothing");
         reset_for_test();
     }
 }

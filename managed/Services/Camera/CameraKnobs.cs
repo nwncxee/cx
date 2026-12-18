@@ -50,6 +50,8 @@ internal static class CameraKnobs
           && FreeCam.G.Knobs[0] == FreeCam.Enabled, "free.enabled is the default-on master row");
         check.Expect(KnobGroup.Find("free.enter") is KnobButton && FreeCam.G.Knobs[1] == FreeCam.Enter
           && FreeCam.Enter.Enabled != null, "free.enter is the second row, a button gated on free.enabled");
+        check.Expect(KnobGroup.Find("free.togglekey") == FreeCam.ToggleKey && FreeCam.ToggleKey.Kind == KnobKind.Key
+          && FreeCam.ToggleKey.Default == "" && FreeCam.ToggleKey.KeysOnly, "free.togglekey is a keys-only bind, unbound by default");
         check.Expect(KnobGroup.Find("free.exitoncombat") == FreeCam.ExitOnCombat && FreeCam.ExitOnCombat.Default
           && FreeCam.ExitOnCombat.Tier == Tier.User, "free.exitoncombat is a default-on User toggle");
         check.Expect(FreeCam.Fov.Default == 0f && FreeCam.Fov.Min == 0f && FreeCam.Leash.Default == FreeCam.LeashMax && FreeCam.Leash.Max == FreeCam.LeashMax,
@@ -274,6 +276,7 @@ internal static class FreeCam
     internal static readonly Knob<bool> Enabled, ExitOnCombat;
     internal static readonly KnobButton Enter;
     internal static readonly Knob<float> Speed, Leash, Fov, Sens, Turn, Roll;
+    internal static readonly Knob<string> ToggleKey;
 
     /// <summary>The engine's own 25 m max-dist default; a server raises it through <c>SetCameraLimits</c>, never the client.</summary>
     internal const float LeashMax = 25f;
@@ -292,6 +295,8 @@ internal static class FreeCam
         Enter = G.Button("enter", "Enter the free camera", FreeCameraService.Toggle,
                          help: "Closes this menu and detaches the camera. Move keys fly, Space/C move up or down, Z/X roll, Shift speeds up, scroll adjusts speed, right-drag looks, Escape exits.");
         Enter.Enabled = CanEnter;
+        ToggleKey = G.KeyBind("togglekey", "Toggle free camera key", changed: FreeCameraService.ToggleKeyChanged, buttons: false,
+                              help: "Optional key that enters the free camera, and leaves it when pressed again. Unbound by default.");
         ExitOnCombat = G.Toggle("exitoncombat", "Exit on combat", true,
                                 help: "Exits free camera automatically when entering combat and prevents entering while in combat. Off lets you stay in or enter free camera during combat.").AllowServer();
         G.Section("Feel");
