@@ -219,7 +219,10 @@ public static unsafe partial class RustHost
     // ---- FreeCameraService ----
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern byte cxrs_free_cam_init(nint hooks, nint frames, nuint noticeCb);
+    private static extern byte cxrs_free_cam_init(nint hooks, nint frames, nuint noticeCb, nuint toggleCb);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    private static extern void cxrs_free_cam_set_toggle_key(int code);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern byte cxrs_free_cam_active();
@@ -570,8 +573,10 @@ public static unsafe partial class RustHost
         return s;
     }
 
-    internal static bool FreeCamInit(HookService hooks, nuint noticeCb)
-        => cxrs_free_cam_init(hooks.RustHandle, FrameRegistry.Global.RustHandle, noticeCb) != 0;
+    internal static bool FreeCamInit(HookService hooks, nuint noticeCb, nuint toggleCb)
+        => cxrs_free_cam_init(hooks.RustHandle, FrameRegistry.Global.RustHandle, noticeCb, toggleCb) != 0;
+
+    internal static void FreeCamSetToggleKey(int code) => cxrs_free_cam_set_toggle_key(code);
 
     internal static bool FreeCamActive => cxrs_free_cam_active() != 0;
 

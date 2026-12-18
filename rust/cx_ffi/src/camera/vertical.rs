@@ -11,7 +11,9 @@ use cx_host::services::camera::service as camera;
 use cx_host::services::camera::service::{CameraPeriodStats, CameraReportStats};
 use cx_host::services::camera::bridge as camera_bridge;
 use cx_host::services::camera::bridge::{CameraUiBridgeConfig};
-use cx_host::services::camera::free_cam::{self, FreeCamStats, FreeCamToggleResult, NoticeCb};
+use cx_host::services::camera::free_cam::{
+    self, FreeCamStats, FreeCamToggleResult, NoticeCb, ToggleCb,
+};
 use cx_host::services::camera::head_track::{self, DbAimCb, DbApplyAimCb, HeadRigLookupCb, HeadTrackStats};
 use cx_host::services::hotkeys::input as hotkey_input;
 use cx_host::services::world::interact::{self, AreaLoadedCb, InteractInitResult, KeyDownCb, KeyUpCb};
@@ -294,8 +296,10 @@ pub unsafe extern "C" fn cxrs_free_cam_init(
     hooks: *mut HookManager,
     frames: *mut FrameHost,
     notice_cb: usize,
+    toggle_cb: usize,
 ) -> u8 {
     free_cam::set_notice_cb(unsafe { opt_fn::<NoticeCb>(notice_cb) });
+    free_cam::set_toggle_cb(unsafe { opt_fn::<ToggleCb>(toggle_cb) });
     u8::from(unsafe { with_ffi_host_ctx(hooks, frames, free_cam::init) }.unwrap_or(false))
 }
 
@@ -310,6 +314,11 @@ pub unsafe extern "C" fn cxrs_free_cam_toggle(out: *mut FreeCamToggleResult) {
     if !out.is_null() {
         unsafe { *out = r };
     }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn cxrs_free_cam_set_toggle_key(code: i32) {
+    free_cam::set_toggle_key(code);
 }
 
 #[unsafe(no_mangle)]

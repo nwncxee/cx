@@ -29,7 +29,9 @@ public sealed unsafe class FreeCameraService : IExtenderService
                                   "CClientExoApp", "CClientExoAppInternal")) return;
         if (!SymbolMap.Require(log, "FreeCamera", SymbolMap.WinMessageHandler, SymbolMap.GuiInGameToggleOff, SymbolMap.GuiInGameUnToggleOff)) return;
 
-        if (!RustHost.FreeCamInit(hooks, (nuint)(delegate* unmanaged[Cdecl]<byte, float, float, byte, void>)&OnNotice)) return;
+        if (!RustHost.FreeCamInit(hooks, (nuint)(delegate* unmanaged[Cdecl]<byte, float, float, byte, void>)&OnNotice,
+                                  (nuint)(delegate* unmanaged[Cdecl]<void>)&OnToggleKey)) return;
+        ToggleKeyChanged();
         KnobSurface.Note(Report);
     }
 
@@ -54,6 +56,19 @@ public sealed unsafe class FreeCameraService : IExtenderService
             ? CameraService.GateNames[Math.Clamp(gate, 0, CameraService.GateNames.Length - 1)]
             : WhyNames[Math.Clamp(w, 0, WhyNames.Length - 1)];
         Notice.Show(log, $"[camera] free camera off: {why}");
+    }
+
+    [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
+    private static void OnToggleKey() => Toggle();
+
+    /// <summary>Hands Rust the SDL code of <c>free.togglekey</c>; unbound or an unknown name binds nothing.</summary>
+    internal static void ToggleKeyChanged()
+    {
+        string name = FreeCam.ToggleKey.V;
+        int code = Math.Max(KeyNames.Code(name), 0);
+        if (code == 0 && !string.IsNullOrWhiteSpace(name))
+            S.Log?.Info($"FreeCamera: '{name}' is not an SDL key name; nothing bound");
+        RustHost.FreeCamSetToggleKey(code);
     }
 
     internal static void MasterChanged() => RustHost.FreeCamEnabledChanged();
