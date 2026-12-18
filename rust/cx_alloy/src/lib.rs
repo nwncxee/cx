@@ -64,6 +64,7 @@ extern crate std;
 
 pub mod device;
 pub mod encoded;
+pub mod sky_view;
 pub mod ssao;
 
 #[cfg(test)]
@@ -92,6 +93,8 @@ pub mod status {
 
 /// The passes `cxrs_alloy_program_load` and `cxrs_alloy_programs_drop` name.
 pub const PASS_SSAO: u8 = 1;
+/// The sky bake loads through `cxrs_alloy_sky_view_load` (its program carries a reflected layout); it drops here.
+pub const PASS_SKY_VIEW: u8 = 0x21;
 
 /// Loads one program slot of `pass`. 0 or a refusal code; [`status::BAD_SLOT`] for an unknown pass or slot.
 pub fn load_program(dev: &impl PassDevice, pass: u8, slot: u8, a: &[u8], b: &[u8], last: bool) -> u8 {
@@ -105,6 +108,7 @@ pub fn load_program(dev: &impl PassDevice, pass: u8, slot: u8, a: &[u8], b: &[u8
 pub fn drop_programs(dev: &impl PassDevice, pass: u8) -> bool {
     match pass {
         PASS_SSAO => ssao::SSAO.lock().drop_programs(dev),
+        PASS_SKY_VIEW => sky_view::SKY_VIEW.lock().drop_programs(dev),
         _ => return false,
     }
     true
@@ -113,6 +117,7 @@ pub fn drop_programs(dev: &impl PassDevice, pass: u8) -> bool {
 /// The device with this key was destroyed: every pass forgets what it held on it.
 pub fn forget_device(key: usize) {
     ssao::SSAO.lock().forget(key);
+    sky_view::SKY_VIEW.lock().forget(key);
 }
 
 /// Serialises tests that share the process-wide owners (a test module, so the statics gate does not count it).

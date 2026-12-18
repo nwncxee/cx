@@ -20,6 +20,7 @@ pub mod model_compile;
 pub mod pass;
 pub mod pass_env;
 pub mod pass_light;
+pub mod pass_sky_view;
 pub mod pass_ssao;
 pub mod renderer_batches;
 pub mod renderer_host;
