@@ -794,13 +794,26 @@ public sealed unsafe partial class AlloyRenderer
                                      ImageId hist = default, bool shadowOn = false, bool moverOccOn = false, bool depthOn = true,
                                      ImageId lightVol = default, ImageId folAlbedo = default, ImageId folNormal = default)
     {
-        VkColourState s = _vkc;
-        VkDeferredState d = _vkdef;
-        VkDefBindPlan plan = st.Plan ??= VkDefBindPlan.Build(st.Opaques);
         Span<BufferBinding> ubo = stackalloc BufferBinding[(int)UboSlots.Budget];
         Span<BufferBinding> ssbo = stackalloc BufferBinding[(int)SsboSlots.Budget];
         Span<ImageBinding> sampled = stackalloc ImageBinding[(int)VkBackend.SampledSlots];
         Span<ImageBinding> images = stackalloc ImageBinding[(int)VkBackend.ImageSlots];
+        (int nu, int ns, int nt, int ni) = VkDefBindFill(st, img0, img1, loose, pass, slots, ubo, ssbo, sampled, images, hist, shadowOn,
+                                                         moverOccOn, depthOn, lightVol, folAlbedo, folNormal);
+        VkBindTally.Count(VkBindBy.Compute);
+        cl.BindSet(0, new BindSet(ubo[..nu], ssbo[..ns], sampled[..nt], images[..ni]));
+    }
+
+    /// <summary><see cref="VkDefBindSet"/>'s bindings into the caller's spans (each at least its budget long), for a
+    /// pass that records in Rust; the counts filled.</summary>
+    private static (int Nu, int Ns, int Nt, int Ni) VkDefBindFill(VkDefStage st, ImageId img0, ImageId img1, int loose, int pass,
+        BufferId slots, Span<BufferBinding> ubo, Span<BufferBinding> ssbo, Span<ImageBinding> sampled, Span<ImageBinding> images,
+        ImageId hist = default, bool shadowOn = false, bool moverOccOn = false, bool depthOn = true,
+        ImageId lightVol = default, ImageId folAlbedo = default, ImageId folNormal = default)
+    {
+        VkColourState s = _vkc;
+        VkDeferredState d = _vkdef;
+        VkDefBindPlan plan = st.Plan ??= VkDefBindPlan.Build(st.Opaques);
         int nu = 0, ns = 0, nt = 0, ni = 0;
 
         VkDefUboEntry[] ubos = plan.Ubos;
@@ -864,9 +877,7 @@ public sealed unsafe partial class AlloyRenderer
                 _ => VkSampled(in e.Fallback, s, 0),
             };
         }
-
-        VkBindTally.Count(VkBindBy.Compute);
-        cl.BindSet(0, new BindSet(ubo[..nu], ssbo[..ns], sampled[..nt], images[..ni]));
+        return (nu, ns, nt, ni);
     }
 
     /// <summary>Stage <paramref name="resref"/>'s text as GL would compile it -- its override, the library swaps inside
@@ -918,31 +929,39 @@ public sealed unsafe partial class AlloyRenderer
     /// <summary><see cref="VkDefBuild(VkBackend, string, string?, string, ExtenderLog, VkPushTail)"/> over <paramref name="content"/>
     /// (null = the embedded stage): an override that does not build falls back, logged, to the embedded stage.</summary>
     private static VkDefStage? VkDefBuild(VkBackend vk, string resref, string? define, string label, ExtenderLog log,
-                                          string? content, out bool fromContent, VkPushTail pushTail = default)
+                                          string? content, out bool fromContent, VkPushTail pushTail = default,
+                                          Func<byte[], bool, bool>? load = null)
     {
         if (VkDefText(resref, define, label, log, content, out fromContent, pushTail) is not ({ } t, { } src)) return null;
         // a SPIR-V stand-in is for the stage as shipped: the wave define alone leaves its contract as it was
-        VkDefStage? st = VkDefCompile(vk, t, src, label, log, define is null || define == VkDefWave || define == VkAirDiv ? resref : null);
+        bool last = !fromContent;
+        VkDefStage? st = VkDefCompile(vk, t, src, label, log, define is null || define == VkDefWave || define == VkAirDiv ? resref : null,
+                                      load == null ? null : spirv => load(spirv, last));
         if (st != null) st.External |= fromContent;
         if (st != null || !fromContent) return st;
         log.Always($"AlloyRenderer: {label}'s override did not build (logged above) -- building the embedded stage");
         NotePassShaderFallback(label);
-        return VkDefBuild(vk, resref, define, label, log, null, out fromContent, pushTail);
+        return VkDefBuild(vk, resref, define, label, log, null, out fromContent, pushTail, load);
     }
 
     /// <summary>A translated compute stage compiled and linked, its loose block reflected against
     /// <paramref name="src"/> (the text it came from) and its locations resolved. A SPIR-V <c>&lt;resref&gt;.shd</c>
-    /// stands in for the compile where <paramref name="binRef"/> names one. Null, logged, when refused.</summary>
+    /// stands in for the compile where <paramref name="binRef"/> names one. Null, logged, when refused. A pass whose
+    /// pipeline Rust owns hands the SPIR-V to <paramref name="make"/> (false: refused) and keeps only the reflection.</summary>
     private static VkDefStage? VkDefCompile(VkBackend vk, VkProgramText t, string src, string label, ExtenderLog log,
-                                            string? binRef = null)
+                                            string? binRef = null, Func<byte[], bool>? make = null)
     {
         if (t.Error != null) { log.Always($"AlloyRenderer: {label} did not translate -- {t.Error}"); return null; }
         byte[]? spirv = ShaderBinary.Stage(binRef, ShaderStage.Compute, t.Opaques, VkBackend.Translate(t.Cs),
                                            label, log, out string e, out bool binary);
         if (spirv == null) { log.Always($"AlloyRenderer: {label} did not compile -- {e}"); return null; }
         var st = new VkDefStage { Opaques = t.Opaques.ToArray(), External = binary };
-        st.Pipe = vk.CreateCompute(spirv, label);
-        if (st.Pipe.IsNull) return null;
+        if (make != null) { if (!make(spirv)) return null; }
+        else
+        {
+            st.Pipe = vk.CreateCompute(spirv, label);
+            if (st.Pipe.IsNull) return null;
+        }
         st.Plan = VkDefBindPlan.Build(st.Opaques);
         var names = new List<string>(t.Loose.Count);
         foreach (VkLoose u in t.Loose) names.Add(u.Name);
