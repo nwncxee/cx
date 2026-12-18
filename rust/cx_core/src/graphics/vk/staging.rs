@@ -647,6 +647,25 @@ impl StagingModel {
         self.in_flight = 0;
     }
 
+    /// Moves the budget to `budget`, held between what the blocks already hold and the size limit: a
+    /// ring taken past its budget comes back under it only as its blocks are freed.
+    #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(
+        requires
+            staging_wf(old(self)),
+        ensures
+            staging_wf(final(self)),
+            final(self).blocks@ == old(self).blocks@,
+            final(self).current == old(self).current,
+            final(self).held == old(self).held,
+            final(self).in_flight == old(self).in_flight,
+            final(self).budget >= old(self).held,
+            old(self).held <= budget && budget <= STAGING_SIZE_LIMIT ==> final(self).budget == budget,
+    ))]
+    pub fn set_budget(&mut self, budget: u64) {
+        let capped = if budget > STAGING_SIZE_LIMIT { STAGING_SIZE_LIMIT } else { budget };
+        self.budget = if capped < self.held { self.held } else { capped };
+    }
+
     /// Count and bytes of the blocks in `state` (bytes saturate).
     #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
         requires
@@ -742,6 +761,29 @@ mod tests {
         assert_eq!(m.remove(0).map(|b| b.size), Some(STAGING_BLOCK_BYTES));
         assert_eq!(m.held, 2 * STAGING_BLOCK_BYTES);
         assert!(m.add_block(STAGING_BLOCK_BYTES).is_some());
+    }
+
+    #[test]
+    fn a_raised_budget_takes_one_more_block_and_comes_back_as_blocks_are_freed() {
+        let mut m = StagingModel::new(2 * STAGING_BLOCK_BYTES);
+        m.add_block(2 * STAGING_BLOCK_BYTES).unwrap();
+        // every byte of the budget is filling for the submit being recorded: nothing to wait out
+        assert_eq!(m.place(2 * STAGING_BLOCK_BYTES), Some(0));
+        assert_eq!(m.add_block(STAGING_BLOCK_BYTES), None);
+        assert_eq!(m.oldest_sealed_fitting(16), None);
+        m.set_budget(m.held + STAGING_BLOCK_BYTES);
+        assert_eq!(m.add_block(STAGING_BLOCK_BYTES), Some(1));
+        assert_eq!(m.place(16), Some(0));
+        // the budget never drops under what is held
+        m.set_budget(2 * STAGING_BLOCK_BYTES);
+        assert_eq!((m.held, m.budget), (3 * STAGING_BLOCK_BYTES, 3 * STAGING_BLOCK_BYTES));
+        m.seal(1);
+        m.release(1, 0);
+        assert_eq!(m.remove(1).map(|b| b.size), Some(STAGING_BLOCK_BYTES));
+        m.set_budget(2 * STAGING_BLOCK_BYTES);
+        assert_eq!((m.held, m.budget), (2 * STAGING_BLOCK_BYTES, 2 * STAGING_BLOCK_BYTES));
+        m.set_budget(u64::MAX);
+        assert_eq!(m.budget, STAGING_SIZE_LIMIT);
     }
 
     #[test]
