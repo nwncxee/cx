@@ -1,0 +1,129 @@
+//! A device for pass tests: hands out ids, remembers what lives, and refuses what a test tells it to.
+
+use alloc::string::String;
+use alloc::vec::Vec;
+use core::cell::RefCell;
+
+use cx_vk::error::{Outcome, Refusal};
+use cx_vk::types::{
+    BufferDescFfi, BufferId, ImageDescFfi, ImageId, PipelineDescFfi, PipelineId, SamplerDescFfi, SamplerId,
+    ShaderId, ShaderKind,
+};
+
+use crate::device::PassDevice;
+
+#[derive(Default)]
+pub struct Fake {
+    next: u32,
+    /// Live objects: (kind, id, label).
+    pub live: Vec<(&'static str, u32, String)>,
+    /// Labels whose create refuses, with what.
+    pub refuse: Vec<(String, Refusal)>,
+    /// The last pipeline desc made.
+    pub last_pipe: Option<PipelineDescFfi>,
+    /// The last image descs made, by label.
+    pub images: Vec<(String, ImageDescFfi, String)>,
+    /// `moved_back` answers this once, then false.
+    pub moved: bool,
+}
+
+pub struct FakeDevice {
+    pub key: usize,
+    pub s: RefCell<Fake>,
+}
+
+impl FakeDevice {
+    pub fn new(key: usize) -> Self {
+        Self { key, s: RefCell::new(Fake::default()) }
+    }
+
+    pub fn refuse(&self, label: &str, r: Refusal) {
+        self.s.borrow_mut().refuse.push((String::from(label), r));
+    }
+
+    pub fn live(&self, kind: &str) -> usize {
+        self.s.borrow().live.iter().filter(|o| o.0 == kind).count()
+    }
+
+    pub fn has(&self, label: &str) -> bool {
+        self.s.borrow().live.iter().any(|o| o.2 == label)
+    }
+
+    fn make(&self, kind: &'static str, label: &str) -> Outcome<u32> {
+        let mut s = self.s.borrow_mut();
+        if let Some(&(_, r)) = s.refuse.iter().find(|(l, _)| l == label) {
+            return Err(r);
+        }
+        s.next += 1;
+        let id = s.next;
+        s.live.push((kind, id, String::from(label)));
+        Ok(id)
+    }
+
+    fn kill(&self, kind: &str, id: u32) {
+        let mut s = self.s.borrow_mut();
+        let at = s.live.iter().position(|o| o.0 == kind && o.1 == id);
+        assert!(at.is_some(), "destroyed a {kind} {id} that is not live");
+        s.live.remove(at.unwrap());
+    }
+}
+
+impl PassDevice for FakeDevice {
+    fn key(&self) -> usize {
+        self.key
+    }
+    fn buffer(&self, _d: &BufferDescFfi, label: &str, _last_try: bool) -> Outcome<BufferId> {
+        self.make("buffer", label).map(BufferId)
+    }
+    fn image(&self, d: &ImageDescFfi, label: &str, alias: &str, _last_try: bool) -> Outcome<ImageId> {
+        let id = self.make("image", label)?;
+        self.s.borrow_mut().images.push((String::from(label), *d, String::from(alias)));
+        Ok(ImageId(id))
+    }
+    fn sampler(&self, _d: &SamplerDescFfi) -> Outcome<SamplerId> {
+        self.make("sampler", "sampler").map(SamplerId)
+    }
+    fn shader(&self, _spirv: &[u8], _kind: ShaderKind, label: &str) -> Outcome<ShaderId> {
+        self.make("shader", label).map(ShaderId)
+    }
+    fn pipeline(&self, d: &PipelineDescFfi, label: &str) -> Outcome<PipelineId> {
+        self.s.borrow_mut().last_pipe = Some(*d);
+        self.make("pipeline", label).map(PipelineId)
+    }
+    fn compute(&self, _spirv: &[u8], label: &str) -> Outcome<PipelineId> {
+        self.make("pipeline", label).map(PipelineId)
+    }
+    fn drop_buffer(&self, id: BufferId) {
+        if !id.is_null() {
+            self.kill("buffer", id.0);
+        }
+    }
+    fn drop_image(&self, id: ImageId) {
+        if !id.is_null() {
+            self.kill("image", id.0);
+        }
+    }
+    fn drop_sampler(&self, id: SamplerId) {
+        if !id.is_null() {
+            self.kill("sampler", id.0);
+        }
+    }
+    fn drop_shader(&self, id: ShaderId) {
+        if !id.is_null() {
+            self.kill("shader", id.0);
+        }
+    }
+    fn drop_pipeline(&self, id: PipelineId) {
+        if !id.is_null() {
+            self.kill("pipeline", id.0);
+        }
+    }
+    fn moved_back(&self, seen: &mut i32, _ids: &[ImageId]) -> bool {
+        let mut s = self.s.borrow_mut();
+        let m = core::mem::take(&mut s.moved);
+        if m {
+            *seen += 1;
+        }
+        m
+    }
+}

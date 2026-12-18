@@ -1,0 +1,124 @@
+//! Alloy's render passes written in Rust, above the Vulkan backend (`cx_vk`) and below the C ABI (`cx_ffi`).
+//! The frame is still ordered by C# (`AlloyRenderer`); a Rust pass is one call at its place in that frame.
+//!
+//! # Writing a pass (the how-to)
+//!
+//! **Where.** Pure decisions (sizes, grids, frame-order predicates, anything integer or boolean) go in
+//! `cx_core::alloy::pass::<pass>`, Verus-specified, with unit tests. Device objects and recording go here, in
+//! `src/<pass>/mod.rs`, tests in `src/<pass>/tests.rs`. Exports go in `cx_ffi/src/alloy/pass_<pass>.rs`, the C#
+//! bridge in `managed/Framework/RustHost.AlloyPass.cs` (or a sibling `RustHost.AlloyPass<Pass>.cs` once it grows).
+//!
+//! **State.** One lifetime owner per pass: `pub static <PASS>: SpinMutex<<Pass>State>`, made by a `const fn
+//! fresh(key)` (`tools/gates/rust-statics.sh` counts anything else). The state is keyed by
+//! [`PassDevice::key`]. Its three resets, matching the C# `...State` classes:
+//! - *device replaced*: the first call with another key starts over from `fresh` without destroying (the ids
+//!   belong to the old device), and `cxrs_vk_dev_destroy` calls [`forget_device`] so a later device at the same
+//!   address is not taken for the old one;
+//! - *programs dropped* (a shader reload): `drop_programs` destroys the pipelines and wants them again, keeping
+//!   targets and history;
+//! - *resize*: the pass compares the extent it holds with the frame's and remakes its targets, destroying every
+//!   one it made when any create fails (a half set is never kept).
+//!
+//! **Device.** Write the pass generic over [`PassDevice`] (implemented for `cx_vk::Device` as direct `api`
+//! calls, and by [`fake::FakeDevice`] in tests). A create refused for room before the shim's last try is
+//! [`Made::Room`]: answer [`status::NEED_ROOM`] and the shim evicts and records the pass again (its last try
+//! may spill to system RAM); any other refusal is final.
+//!
+//! **Programs.** The shim keeps text resolution and compilation (`.shd` overrides, translation, the toolchain,
+//! the embedded fallback) and hands the pass SPIR-V through `cxrs_alloy_program_load(dev, pass, slot, a, b, last)`.
+//! The pass makes the pipeline ([`device::load_program`]) and destroys the modules. A record that finds a
+//! slot it needs still [`Program::Wanted`] answers [`status::NEED_PROGRAMS`] with the slots' bits; the shim
+//! loads them, wakes the pipeline linker (`VkBackend.WakeLinkerIfQueued`: a linked pipeline queues its optimised
+//! link) and records again. Add the pass to [`load_program`] and [`drop_programs`] below.
+//!
+//! **Recording.** A pass records into the shared encoder ([`encoded::record`]) and answers the byte count;
+//! the shim reserves that many bytes in its `CommandList` (`AppendRust`) and `cxrs_alloy_take` copies them in.
+//! The bytes are the shim's own stream format, so they go through `cx_vk`'s verified decode, the barrier
+//! tracker and the alias rules exactly as a C# pass's commands do, in list order: a mixed C# and Rust frame
+//! records in the order the C# frame calls its passes. Never call the executor directly.
+//!
+//! **Inputs.** Knobs through `static K_X: KnobRef` (lock-free; read once per record into a `Knobs` value the
+//! record takes, so tests pass their own). Frame inputs (frame number, matrices, the viewport, engine state C#
+//! reads) through one `#[repr(C)]` frame struct the C# side mirrors. Another pass's output through its
+//! exported view (`SsaoView`: an image id and whether it is this frame's); the C# frame passes ids between C#
+//! passes and Rust ones.
+//!
+//! **Hot path.** A record allocates nothing once warm: the encoder's buffer is reused, the bindings are arrays on
+//! the stack, and logging (which formats) happens only on a change.
+//!
+//! **Tests.** Drive the state with [`fake::FakeDevice`] and read the encoded stream back through
+//! `cx_vk::execute::stream::Reader`: assert the command order, the bindings, what is created and destroyed on
+//! resize, room and device change. Tests touching the shared encoder hold `TEST_SERIAL`. The GPU goldens in
+//! `managed/Alloy/Golden/` drive the pass's encode helpers on the device.
+//!
+//! **Fix, don't copy.** Port what the C# means, not what it does: a bug or inefficiency found in the C# is fixed in
+//! the port, also when the fix changes what the player sees (then update the golden deliberately and say why the
+//! new image is right). Only when it cannot be told whether something is a bug or intended (builder intent,
+//! vanilla parity, an ADR) keep the C# behaviour and raise it as an open question. List every deviation.
+
+#![no_std]
+
+extern crate alloc;
+#[cfg(test)]
+extern crate std;
+
+pub mod device;
+pub mod encoded;
+pub mod ssao;
+
+#[cfg(test)]
+pub mod fake;
+
+pub use device::{Made, PassDevice, Program, ProgramKind};
+
+/// The alias lane short-lived screen targets share (C# `AliasLanes.Small`).
+pub const LANE_SMALL: &str = "lane small";
+
+/// What a pass's record answers.
+pub mod status {
+    /// Commands are pending for `cxrs_alloy_take`.
+    pub const RECORDED: u8 = 0;
+    /// Nothing to do this frame (off, no depth, an empty viewport).
+    pub const IDLE: u8 = 1;
+    /// Load the programs in the answer's mask, then record again.
+    pub const NEED_PROGRAMS: u8 = 2;
+    /// A create was refused for room: evict and record again, the last time with `last_try`.
+    pub const NEED_ROOM: u8 = 3;
+    /// The pass stood down on this device (said in the log).
+    pub const FAILED: u8 = 4;
+    /// `cxrs_alloy_program_load`: no such pass or slot.
+    pub const BAD_SLOT: u8 = 0xFE;
+}
+
+/// The passes `cxrs_alloy_program_load` and `cxrs_alloy_programs_drop` name.
+pub const PASS_SSAO: u8 = 1;
+
+/// Loads one program slot of `pass`. 0 or a refusal code; [`status::BAD_SLOT`] for an unknown pass or slot.
+pub fn load_program(dev: &impl PassDevice, pass: u8, slot: u8, a: &[u8], b: &[u8], last: bool) -> u8 {
+    match pass {
+        PASS_SSAO => ssao::SSAO.lock().load_program(dev, slot, a, b, last),
+        _ => status::BAD_SLOT,
+    }
+}
+
+/// Drops `pass`'s pipelines on `dev` (a shader reload); false for an unknown pass.
+pub fn drop_programs(dev: &impl PassDevice, pass: u8) -> bool {
+    match pass {
+        PASS_SSAO => ssao::SSAO.lock().drop_programs(dev),
+        _ => return false,
+    }
+    true
+}
+
+/// The device with this key was destroyed: every pass forgets what it held on it.
+pub fn forget_device(key: usize) {
+    ssao::SSAO.lock().forget(key);
+}
+
+/// Serialises tests that share the process-wide owners (a test module, so the statics gate does not count it).
+#[cfg(test)]
+mod serial {
+    pub(crate) static TEST_SERIAL: std::sync::Mutex<()> = std::sync::Mutex::new(());
+}
+#[cfg(test)]
+pub(crate) use serial::TEST_SERIAL;
