@@ -3,7 +3,7 @@ use alloc::vec::Vec;
 use cx_core::formats::var_font::{
     decode_composite_glyph, decode_gvar_deltas, decode_gvar_points, decode_simple_glyph,
     sfnt_count, sfnt_font_offset, sfnt_header_params, sfnt_table_checksum, sfnt_table_dir,
-    sfnt_glyph_points, sfnt_refusal_glyph, sfnt_refusal_text, sfnt_stb_refusal, sfnt_validate_for_stb, sfnt_validate_untrusted_font, CompositePart, SfntHeaderParams, SfntTableRec, SimpleGlyphOut,
+    sfnt_glyph_points, sfnt_refusal_glyph, sfnt_local_stb_refusal, sfnt_refusal_text, sfnt_validate_untrusted_font, CompositePart, SfntHeaderParams, SfntTableRec, SimpleGlyphOut,
 };
 
 use crate::bytes_from_raw;
@@ -17,14 +17,15 @@ pub unsafe extern "C" fn cxrs_sfnt_count(b: *const u8, len: usize) -> i32 {
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn cxrs_sfnt_validate_for_stb(b: *const u8, len: usize, index: i32) -> u8 {
     let slice = unsafe { bytes_from_raw(b, len) };
-    u8::from(sfnt_validate_for_stb(slice, index))
+    u8::from(sfnt_local_stb_refusal(slice, index) == 0)
 }
 
-/// 0 when `cxrs_sfnt_validate_for_stb` would pass the font, else the code of the step that refuses it.
+/// 0 when `cxrs_sfnt_validate_for_stb` would pass the font, else the code of the step that refuses it. Both are the
+/// UI atlas bake's check of a font on the player's own machine (`sfnt_local_stb_refusal`).
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn cxrs_sfnt_stb_refusal(b: *const u8, len: usize, index: i32) -> u32 {
     let slice = unsafe { bytes_from_raw(b, len) };
-    sfnt_stb_refusal(slice, index)
+    sfnt_local_stb_refusal(slice, index)
 }
 
 /// The words for a `cxrs_sfnt_stb_refusal` code: static UTF-8, `len` bytes, not NUL-terminated.

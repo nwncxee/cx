@@ -151,7 +151,7 @@ pub fn sfnt_refusal_text(code: u32) -> &'static str {
         REFUSED_SIMPLE_FLAGS => "its point flags run past the record or repeat past its points",
         REFUSED_SIMPLE_LONE => "its last contour is a single off-curve point",
         REFUSED_SIMPLE_COORDS => "its coordinates run past the record",
-        REFUSED_COMPOUND_NEST => "compound glyphs loop, nest over 8 deep, or expand past 4096 parts",
+        REFUSED_COMPOUND_NEST => "compound glyphs loop, nest over 8 deep, expand past 4096 parts, or build on a blank single-point glyph",
         _ => "",
     }
 }
@@ -1376,10 +1376,11 @@ fn validate_simple_glyph_bounds(b: &[u8], start: usize, end: usize, contours: us
     }
     // A contour that opens on an off-curve point makes stb_truetype look at the point after it, so the
     // glyph's last point cannot be such a contour on its own.
-    if last_start == prev_end && (last_flags & 1) == 0 {
-        return REFUSED_SIMPLE_LONE;
+    // Reported last, so a glyph refused for it is sound in every other respect.
+    if x_bytes > end - p || y_bytes > (end - p) - x_bytes {
+        return REFUSED_SIMPLE_COORDS;
     }
-    if x_bytes <= end - p && y_bytes <= (end - p) - x_bytes { 0 } else { REFUSED_SIMPLE_COORDS }
+    if last_start == prev_end && (last_flags & 1) == 0 { REFUSED_SIMPLE_LONE } else { 0 }
 }
 
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
@@ -1957,12 +1958,36 @@ pub fn sfnt_validate_for_stb(b: &[u8], index: i32) -> bool {
 
 /// `sfnt_validate_for_stb` saying which step refused the font: 0 when the font passes, else one of the
 /// `REFUSED_*` steps, plus 256 times the glyph's index for a step that is about one glyph (`sfnt_refusal_glyph`).
+/// For a caller that may hand `stb_truetype` any glyph of the font, as the engine's own font pack does.
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
     ensures
         r == 0 ==> (b.len() >= 12 && b.len() <= MAX_FONT_BYTES),
         r == 0 ==> index >= 0 && spec_font_ok(b@, index as int),
 ))]
 pub fn sfnt_stb_refusal(b: &[u8], index: i32) -> u32 {
+    stb_refusal(b, index, false)
+}
+
+/// `sfnt_stb_refusal` for the UI atlas bake, which asks `stb_truetype` for the outline of no glyph whose scaled box
+/// is empty. It passes a blank glyph made the way Microsoft's fonts make their spaces: one off-curve point, an
+/// all-zero header box, and no compound glyph built on it. Calibri, Consolas, SimSun, Malgun Gothic and Yu Gothic
+/// all carry such glyphs. Any other glyph ending on a lone off-curve point is refused as before.
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
+    ensures
+        r == 0 ==> (b.len() >= 12 && b.len() <= MAX_FONT_BYTES),
+        r == 0 ==> index >= 0 && spec_font_ok(b@, index as int),
+))]
+pub fn sfnt_local_stb_refusal(b: &[u8], index: i32) -> u32 {
+    stb_refusal(b, index, true)
+}
+
+/// The check behind `sfnt_stb_refusal` and `sfnt_local_stb_refusal`; `blank_lone_ok` is the latter's allowance.
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
+    ensures
+        r == 0 ==> (b.len() >= 12 && b.len() <= MAX_FONT_BYTES),
+        r == 0 ==> index >= 0 && spec_font_ok(b@, index as int),
+))]
+fn stb_refusal(b: &[u8], index: i32, blank_lone_ok: bool) -> u32 {
     if b.len() < 12 || b.len() > MAX_FONT_BYTES {
         return REFUSED_SIZE;
     }
@@ -2324,6 +2349,7 @@ pub fn sfnt_stb_refusal(b: &[u8], index: i32) -> u32 {
             assert(off1 as int == spec_glyph_off(b@, at as int, g + 1));
         }
         let mut level: u8 = 0;
+        let mut cost: u32 = 1;
         let mut part_start: usize = 0;
         let mut part_end: usize = 0;
         if off1 > off0 {
@@ -2347,7 +2373,11 @@ pub fn sfnt_stb_refusal(b: &[u8], index: i32) -> u32 {
             }
             if contours >= 0 {
                 let simple = validate_simple_glyph_bounds(b, g_start, g_end, contours as usize);
-                if simple != 0 {
+                if simple == REFUSED_SIMPLE_LONE && blank_lone_ok && gx0 == 0 && gx1 == 0 && gy0 == 0 && gy1 == 0 {
+                    // The engine's stb_truetype reads one vertex past its buffer shaping this glyph. The bake never
+                    // shapes a glyph with an empty box, and a compound glyph would: at this cost none can hold it.
+                    cost = MAX_EXPANDED_PARTS;
+                } else if simple != 0 {
                     return simple + (g as u32) * 256;
                 }
             } else if contours == -1 {
@@ -2368,7 +2398,7 @@ pub fn sfnt_stb_refusal(b: &[u8], index: i32) -> u32 {
             assert(level == LEVEL_OPEN ==> part_start == glyf_off + off0 + 10 && part_end == glyf_off + off1);
         }
         levels.push(level);
-        costs.push(1);
+        costs.push(cost);
         part_starts.push(part_start);
         part_ends.push(part_end);
         g = g + 1;
@@ -3868,6 +3898,18 @@ mod tests {
         assert!(!sfnt_validate_for_stb(&build_ttf(&[lone(0)], &empty_cmap()), 0));
         let second = sfnt_stb_refusal(&build_ttf(&[lone(1), lone(0)], &empty_cmap()), 0);
         assert_eq!((second % 256, sfnt_refusal_glyph(second)), (REFUSED_SIMPLE_LONE, 1));
+        // The UI bake's check passes that glyph while its box is all zero, as Microsoft's fonts make their spaces
+        // (Calibri glyph 1408, SimSun's space), and nothing else: not with a box, not under a compound glyph.
+        let blank = build_ttf(&[lone(1), lone(0)], &empty_cmap());
+        assert_eq!(sfnt_local_stb_refusal(&blank, 0), 0);
+        assert!(!sfnt_validate_for_stb(&blank, 0));
+        let mut boxed = lone(0);
+        boxed[7] = 1;
+        let boxed = sfnt_local_stb_refusal(&build_ttf(&[lone(1), boxed], &empty_cmap()), 0);
+        assert_eq!((boxed % 256, sfnt_refusal_glyph(boxed)), (REFUSED_SIMPLE_LONE, 1));
+        let built_on = build_ttf(&[lone(0), compound_glyph(&[0])], &empty_cmap());
+        assert_eq!(sfnt_local_stb_refusal(&built_on, 0), REFUSED_COMPOUND_NEST);
+        assert_eq!(sfnt_local_stb_refusal(&build_ttf(&[lone(1), compound_glyph(&[0])], &empty_cmap()), 0), 0);
         // two contours, the second the lone last point: on-curve passes, off-curve does not
         let pair = |flags: u8| {
             let mut g = vec![0u8; 10];
