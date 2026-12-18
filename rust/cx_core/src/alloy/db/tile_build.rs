@@ -2,7 +2,7 @@
 //! index validation, tag encoding, settle state machine, and NaN/Inf-safe coordinate math
 //! (`managed/Alloy/Db/TileBuild.cs`, `TileBuild.Stitch.cs`, `TileHlod.cs`).
 
-use crate::math::{abs_f32, floor_f32};
+use crate::math::{abs_f32, ceil_f32, floor_f32};
 
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
@@ -527,6 +527,9 @@ pub fn tile_cell_pos(gx: i32, gy: i32) -> TilePosF32 {
 }
 
 /// World XY -> tile grid cell (`TileBuild.Cell`), rejecting NaN/Inf/out-of-i32-range coords.
+/// A point exactly on a grid line names the LOWER cell, as the engine's `SceneBSPGetTileData` does:
+/// `BSPFitSphere` @0x5b25b0 descends to the low child when the split plane (normal +axis, offset minus the
+/// split coordinate) evaluates to zero. A placeable whose origin is a tile corner depends on it.
 #[inline]
 #[cfg_attr(verus_keep_ghost, verifier::external)]
 pub fn tile_cell_from_pos(wx: f32, wy: f32) -> TileGridCoord {
@@ -540,8 +543,8 @@ pub fn tile_cell_from_pos(wx: f32, wy: f32) -> TileGridCoord {
             _pad2: 0,
         };
     }
-    let fx = floor_f32((wx - TILE_HALF) / TILE_SIZE + 0.5);
-    let fy = floor_f32((wy - TILE_HALF) / TILE_SIZE + 0.5);
+    let fx = ceil_f32((wx - TILE_HALF) / TILE_SIZE + 0.5) - 1.0;
+    let fy = ceil_f32((wy - TILE_HALF) / TILE_SIZE + 0.5) - 1.0;
     if !fx.is_finite()
         || !fy.is_finite()
         || fx < (i32::MIN as f32)

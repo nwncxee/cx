@@ -157,6 +157,15 @@ fn tile_stitch_and_hlod_overflow_guards() {
     assert_eq!(tile_cell_from_pos(f32::NAN, 5.0).valid, 0);
     let c = tile_cell_from_pos(-0.1, 10.1);
     assert_eq!((c.valid, c.gx, c.gy), (1, -1, 1));
+    // A tile centre names its own cell; a point on a grid line names the lower one, on both axes.
+    let centre = tile_cell_from_pos(245.0, 135.0);
+    assert_eq!((centre.gx, centre.gy), (24, 13));
+    let corner = tile_cell_from_pos(240.0, 130.0);
+    assert_eq!((corner.gx, corner.gy), (23, 12));
+    let origin = tile_cell_from_pos(0.0, -10.0);
+    assert_eq!((origin.gx, origin.gy), (-1, -2));
+    let edge = tile_cell_from_pos(240.0, 135.0);
+    assert_eq!((edge.gx, edge.gy), (23, 13));
 
     // Stitch bounds & overflow checks.
     assert_eq!(stitch_neighbor_coord(i32::MAX, 0, 1, 0).valid, 0);
