@@ -727,19 +727,25 @@ public sealed unsafe partial class CasterPass
                     && VkTryDrawCaster(feat, in pc, fmt, clamp, out PipelineId cPipe))
                 {
                     if (cPipe.IsNull) { _mdiSkipped++; continue; }
-                    if (mode != boundMode || cut != boundCut || feat != boundTex)
+                    // a twin that cannot bind takes the fallback below: drawn over the set an earlier batch
+                    // bound, its stage would read that set's bindings, not its own records and bones
+                    bool bound = mode == boundMode && cut == boundCut && feat == boundTex;
+                    if (!bound && AlloyRenderer.VkBindContentCaster(cl, feat, pc.LooseAt, pc.EngAt, CasterGatherVk.Views))
                     {
-                        AlloyRenderer.VkBindContentCaster(cl, feat, pc.LooseAt, pc.EngAt, CasterGatherVk.Views);
                         boundMode = mode; boundCut = cut; boundTex = feat;
+                        bound = true;
                     }
-                    if (cPipe != pipe) { cl.SetPipeline(cPipe); pipe = cPipe; }
-                    if (fmt != boundFmt) { cl.BindVertexBuffer(MeshArena.VkVbo((MeshArena.Fmt)fmt)); boundFmt = fmt; }
-                    var cPush = new VkContentPush { AlphaCut = Threshold((CasterCut)cut) };
-                    cl.PushConstants(0, MemoryMarshal.AsBytes(new ReadOnlySpan<VkContentPush>(in cPush)));
-                    cl.DrawIndexedIndirect(CasterGatherVk.LayerCommands, (long)_gStart[g] * vn * CasterGather.CmdBytes,
-                                           _gLen[g] * vn, CasterGatherVk.LayerCounts, (long)g * sizeof(uint));
-                    _mdiCalls++;
-                    continue;
+                    if (bound)
+                    {
+                        if (cPipe != pipe) { cl.SetPipeline(cPipe); pipe = cPipe; }
+                        if (fmt != boundFmt) { cl.BindVertexBuffer(MeshArena.VkVbo((MeshArena.Fmt)fmt)); boundFmt = fmt; }
+                        var cPush = new VkContentPush { AlphaCut = Threshold((CasterCut)cut) };
+                        cl.PushConstants(0, MemoryMarshal.AsBytes(new ReadOnlySpan<VkContentPush>(in cPush)));
+                        cl.DrawIndexedIndirect(CasterGatherVk.LayerCommands, (long)_gStart[g] * vn * CasterGather.CmdBytes,
+                                               _gLen[g] * vn, CasterGatherVk.LayerCounts, (long)g * sizeof(uint));
+                        _mdiCalls++;
+                        continue;
+                    }
                 }
                 if (mode == StageContentBlend) { _mdiSkipped++; continue; }
                 mode = StageSolid;

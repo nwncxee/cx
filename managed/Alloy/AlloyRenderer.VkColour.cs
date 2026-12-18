@@ -933,11 +933,12 @@ public sealed unsafe partial class AlloyRenderer
     }
 
     /// <summary>Bind set 0 for a prepared content caster twin inside the shadow render pass, routing scene/shadow
-    /// samplers to type-matched stand-ins so the active depth target is never read while written.</summary>
-    internal static void VkBindContentCaster(CommandList cl, int feat, int looseAt, int engAt, BufferId viewTbl)
+    /// samplers to type-matched stand-ins so the active depth target is never read while written. False, binding
+    /// nothing, when the twin is gone: the caller must not draw it over whatever set is bound.</summary>
+    internal static bool VkBindContentCaster(CommandList cl, int feat, int looseAt, int engAt, BufferId viewTbl)
     {
         VkColourState s = _vkc;
-        if (!s.Content.TryGetValue(VkContentKey(feat, ContentVariant.CasterLayer), out VkProg? p) || p == null) return;
+        if (!s.Content.TryGetValue(VkContentKey(feat, ContentVariant.CasterLayer), out VkProg? p) || p == null) return false;
         VkBindTally.Count(VkBindBy.Casters);
         VkBindPlan plan = p.Plan ??= VkBindPlan.Build(p.Opaques);
         Span<BufferBinding> ubo = stackalloc BufferBinding[(int)UboSlots.Budget];
@@ -1006,6 +1007,7 @@ public sealed unsafe partial class AlloyRenderer
         }
 
         cl.BindSet(0, new BindSet(ubo[..nu], ssbo[..ns], sampled[..nt], images[..ni]));
+        return true;
     }
 
     /// <summary>One program: translated, compiled once to SPIR-V for both its module and its reflection, its loose
