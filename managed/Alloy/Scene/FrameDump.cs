@@ -141,6 +141,8 @@ internal static unsafe class FrameDump
         // can cut the line at the bar instead of reading around it.
         d.Append(" | dissolve="); F(d, r.Dissolve);
         d.Append(" alpha="); F(d, r.Alpha);
+        // fog of war: 0 explored, 1 hidden -- the one lane that blacks a draw out with every other column unchanged
+        d.Append(" hidden="); F(d, r.Ext.Ext2.W);
 
         _rows.Add(new Row { Key = k.ToString(), Draw = d.ToString(), Vao = vao, Off = off, Base = baseVertex });
     }

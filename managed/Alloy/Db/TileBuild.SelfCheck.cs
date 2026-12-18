@@ -266,6 +266,41 @@ public static partial class TileBuildCheck
         fadePart.Mesh!.TileFade = 1;
         ModelDef fadeProp = MakeModel("cxtest_fow_fade_prop",
             Quad("base", 1, 0, "cx_prop_a", -0.5f, -0.5f, 0.5f, 0.5f, 0f), fadePart);
+        // A water-sheet shaped static: one collapsed quad under the root, one under the <model>a node.
+        ModelDef sheetProp = MakeModel("cxtest_fow_sheet",
+            Quad("rim", 1, 0, "cx_prop_a", -0.5f, -0.5f, 0.5f, 0.5f, 0f),
+            new NodeDef { Name = "cxtest_fow_sheeta", Index = 2, Parent = 0, Kind = NodeKind.Dummy, Children = [3] },
+            Quad("sheet", 3, 2, "cx_prop_b", -0.5f, -0.5f, 0.5f, 0.5f, 1f));
+        sheetProp.Nodes[0].Children = [1, 2];
+        ModelDef sheetNear = Sheet("cxtest_fow_sheet_px", 10f), sheetFar = Sheet("cxtest_fow_sheet_nx", -10f);
+        ModelDef Sheet(string name, float dx)
+        {
+            NodeDef q = Quad("sheet", 3, 2, "cx_prop_b", -0.5f, -0.5f, 0.5f, 0.5f, 1f);
+            q.Position = new Vector3(dx, 0f, 0f);
+            ModelDef m = MakeModel(name,
+                Quad("rim", 1, 0, "cx_prop_a", -0.5f, -0.5f, 0.5f, 0.5f, 0f),
+                new NodeDef { Name = name + "a", Index = 2, Parent = 0, Kind = NodeKind.Dummy, Children = [3] }, q);
+            m.Nodes[0].Children = [1, 2];
+            return m;
+        }
+        static float KeptReveal(DbId s)
+        {
+            for (int k = 0; k < SceneDb.ObjPartCount[s.Index]; k++)
+            {
+                int pk = SceneDb.ObjPartFirst[s.Index] + k;
+                if (SceneDb.PartParent[pk] >= 0 && SceneDb.PartKindOf[pk] == PartKind.Mesh) return SceneDb.PartReveal[pk];
+            }
+            return -1f;
+        }
+        static float RimReveal(DbId s)
+        {
+            for (int k = 0; k < SceneDb.ObjPartCount[s.Index]; k++)
+            {
+                int pk = SceneDb.ObjPartFirst[s.Index] + k;
+                if (SceneDb.PartParent[pk] < 0 && SceneDb.PartKindOf[pk] != PartKind.Dummy) return SceneDb.PartReveal[pk];
+            }
+            return -1f;
+        }
         try
         {
             Vector3 c = TileBuild.CellPos(AX, AY, 0);
@@ -277,6 +312,13 @@ public static partial class TileBuildCheck
             // 1. Placeable and flame spawned BEFORE SetFoggedByWar.
             DbId beforeProp = TileBuild.PlaceStatic(default, propOld, c + new Vector3(1.5f, -2f, 0f), Quaternion.Identity);
             DbId otherProp = TileBuild.PlaceStatic(default, propOld, cOther + new Vector3(1f, 1f, 0f), Quaternion.Identity);
+            // Origins exactly on the tile's corners: the high corner is this cell's, the low corner the diagonal neighbour's.
+            DbId highCorner = TileBuild.PlaceStatic(default, propOld, c + new Vector3(5f, 5f, 0f), Quaternion.Identity);
+            DbId lowCorner = TileBuild.PlaceStatic(default, propOld, c + new Vector3(-5f, -5f, 0f), Quaternion.Identity);
+            DbId sheet = TileBuild.PlaceStatic(default, sheetProp, c + new Vector3(2f, 2f, 0f), Quaternion.Identity);
+            // origin on the fogged cell, sheet over the explored neighbour -- and the mirror of it
+            DbId sheetOut = TileBuild.PlaceStatic(default, sheetNear, c + new Vector3(2f, 2f, 0f), Quaternion.Identity);
+            DbId sheetIn = TileBuild.PlaceStatic(default, sheetFar, cOther + new Vector3(-2f, -2f, 0f), Quaternion.Identity);
             DbId flame = SceneDb.Objects.Alloc();
             DbFeed.InitObject(flame.Index);
             SceneDb.ObjKindOf[flame.Index] = ObjKind.Model;
@@ -300,6 +342,20 @@ public static partial class TileBuildCheck
                          "a tile flame on a fogged tile receives PartReveal == 0");
             check.Expect(SceneDb.PartReveal[pOther] == 1f,
                          "a static placeable on an explored neighbour tile stays fully revealed");
+            check.Expect(SceneDb.PartReveal[SceneDb.ObjPartFirst[highCorner.Index]] == 0f
+                         && SceneDb.PartReveal[SceneDb.ObjPartFirst[lowCorner.Index]] == 1f,
+                         "a static whose origin is a tile corner belongs to the cell below that corner, as the engine files it");
+
+            // CX fogs a static's <model>a subtree too (vanilla leaves it lit, which shows unexplored cells), each
+            // part by the cell under its own centre: the collapsed rim goes by the origin cell.
+            check.Expect(KeptReveal(sheet) == 0f && KeptReveal(sheetOut) == 1f && KeptReveal(sheetIn) == 0f,
+                         "a static's <model>a part is fogged by the cell under it, not by the origin cell "
+                         + $"(own={KeptReveal(sheet)} over-explored={KeptReveal(sheetOut)} over-fogged={KeptReveal(sheetIn)})");
+            check.Expect(RimReveal(sheetOut) == 0f && RimReveal(sheetIn) == 1f,
+                         "a spanning static's collapsed parts still go by its origin cell");
+            DbId sheetAfter = TileBuild.PlaceStatic(default, sheetFar, cOther + new Vector3(2f, 2f, 0f), Quaternion.Identity);
+            check.Expect(KeptReveal(sheetAfter) == 0f,
+                         "a <model>a part spawned over an already-fogged neighbour cell starts unrevealed");
 
             // 2. Placeable spawned AFTER the cell is already fogged.
             DbId afterProp = TileBuild.PlaceStatic(default, propOld, c + new Vector3(-2f, 1.5f, 0f), Quaternion.Identity);
@@ -328,6 +384,8 @@ public static partial class TileBuildCheck
             check.Expect(SceneDb.TileReveal[t] == 1f && SceneDb.PartReveal[pBefore] == 1f
                          && SceneDb.PartReveal[pAfter] == 1f && SceneDb.PartReveal[pFlame] == 1f,
                          "fully exploring a tile restores static placeables and flames to reveal == 1");
+            check.Expect(KeptReveal(sheetIn) == 1f && KeptReveal(sheetAfter) == 1f,
+                         "exploring a cell reveals the <model>a parts other cells' statics hang over it");
 
             // 5. Camera roof fade reaches tilefade-1 parts on a static placeable without fading non-fade parts.
             DbId fadeStatic = TileBuild.PlaceStatic(default, fadeProp, c, Quaternion.Identity);
@@ -353,6 +411,9 @@ public static partial class TileBuildCheck
             TileBuild.Forget(propOld);
             TileBuild.Forget(propNew);
             TileBuild.Forget(fadeProp);
+            TileBuild.Forget(sheetProp);
+            TileBuild.Forget(sheetNear);
+            TileBuild.Forget(sheetFar);
         }
     }
 

@@ -135,7 +135,9 @@ public static partial class TileBuild
         return new(xy.X, xy.Y, _heightTransition * height);
     }
 
-    /// <summary>The grid cell a world position names (the inverse of <see cref="CellPos"/>, NaN-safe in Rust).</summary>
+    /// <summary>The grid cell a world position names (the inverse of <see cref="CellPos"/>, NaN-safe in Rust). A
+    /// point on a grid line names the lower cell, the engine's own tie: a static whose origin is a tile corner
+    /// (a 2x2 water sheet) takes that cell's fade and fog of war.</summary>
     public static void Cell(Vector3 p, out int gx, out int gy)
         => RustHost.P17DbTileCellFromPos(p.X, p.Y, out gx, out gy);
 
@@ -441,7 +443,7 @@ public static partial class TileBuild
                 for (int pk = p0; pk < p0 + pn; pk++)
                 {
                     SceneDb.PartFade[pk] = SceneDb.PartMtl[pk].TileFade == TileFadeFades ? cellFade : 1f;
-                    SceneDb.PartReveal[pk] = cellReveal;
+                    SceneDb.PartReveal[pk] = RevealOf(o, pk, cellReveal);
                 }
                 Seam.PartShell.Rebind(obj, savedShells, Seam.Facade.ObjectShell(obj));
                 Hold(newDef);
@@ -455,9 +457,11 @@ public static partial class TileBuild
                 DbAnim.ObjectWorld(obj);
                 for (int pk = p0; pk < p0 + pn; pk++) HitBounds.PartBox(pk);
                 HitBounds.Refresh(o);
+                NoteSpanning(obj);
                 swapped++;
             }
         }
+        RefreshSpanning();
 
         for (int u = 0; u < unholdCount; u++)
             Unhold(oldDef);
@@ -496,7 +500,7 @@ public static partial class TileBuild
         if (obj.IsNull) return default;
         if (cellTile >= 0)
         {
-            PublishObject(obj, SceneDb.TileFade[cellTile], SceneDb.TileReveal[cellTile]);
+            PublishObject(obj, SceneDb.TileFade[cellTile], SceneDb.TileReveal[cellTile], placed: true);
             if (plan.FadeLo.Length > 0)
             {
                 int cur = SceneDb.TileFadeBoxN[cellTile];
@@ -521,6 +525,8 @@ public static partial class TileBuild
         if (!_statics.TryGetValue(key, out List<DbId>? list)) _statics[key] = list = new List<DbId>(2);
         list.Add(obj);
         _statics0++;
+        NoteSpanning(obj);
+        RefreshSpanning();
         return obj;
     }
 
@@ -983,6 +989,8 @@ public static partial class TileBuild
         for (int t = 1; t < SceneDb.Tiles.High; t++) if (SceneDb.Tiles.LiveAt(t)) Drop(t);
         foreach (List<DbId> statics in _statics.Values) foreach (DbId s in statics) FreeObject(s);
         _statics.Clear();
+        _spanning.Clear();
+        _fadeList.RevealMoved = false;
         _byCell.Clear();
         Array.Clear(_replaceOldTex);
         StitchClearAll();
