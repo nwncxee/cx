@@ -85,9 +85,10 @@ internal static unsafe partial class GuiPassVk
         /// <summary>The master palette's Vulkan copy and the send count it came from.</summary>
         public ImageId Palette;
         public long PaletteSends = -1;
-        /// <summary>One transparent-black texel, for a draw whose texture has no Vulkan image, and the cube a twin
-        /// declares for the probe a GUI scene does not have.</summary>
-        public ImageId StandIn, StandInCube;
+        /// <summary>One transparent-black texel, for a draw whose texture has no Vulkan image, the opaque-black
+        /// <c>(0, 0, 0, 1)</c> stand-in for unset content map units (<c>texUnit1..10</c>, matching OpenGL's unbound
+        /// <c>GL_TEXTURE_2D</c>), and the cube a twin declares for the probe a GUI scene does not have.</summary>
+        public ImageId StandIn, MapStandIn, StandInCube;
         /// <summary>Bindless descriptor index for <see cref="StandIn"/>, stamped into records whose draw has no texture.</summary>
         public uint StandInIdx;
         /// <summary>Staged GUI records with resolved bindless texture indices stamped before upload.</summary>
@@ -433,13 +434,16 @@ internal static unsafe partial class GuiPassVk
         s.Nearest = vk.CreateSampler(new SamplerDesc(Filter.Nearest, Filter.Nearest, MipMode.None, Wrap.Clamp));
         s.StandIn = vk.CreateImage(new ImageDesc(ImageKind.Tex2D, Format.Rgba8, 1, 1, 1, 1, 1, 1,
                                                  ImageUse.Sampled | ImageUse.CopyDst, "vk gui stand-in"));
+        s.MapStandIn = vk.CreateImage(new ImageDesc(ImageKind.Tex2D, Format.Rgba8, 1, 1, 1, 1, 1, 1,
+                                                    ImageUse.Sampled | ImageUse.CopyDst, "vk gui map stand-in"));
         s.StandInCube = vk.CreateImage(new ImageDesc(ImageKind.Cube, Format.Rgba8, 1, 1, 1, 1, 1, 1,
                                                      ImageUse.Sampled | ImageUse.CopyDst, "vk gui stand-in cube"));
-        if (s.Linear.IsNull || s.Nearest.IsNull || s.StandIn.IsNull || s.StandInCube.IsNull)
+        if (s.Linear.IsNull || s.Nearest.IsNull || s.StandIn.IsNull || s.MapStandIn.IsNull || s.StandInCube.IsNull)
         {
             vk.Destroy(s.Linear); s.Linear = default;
             vk.Destroy(s.Nearest); s.Nearest = default;
             vk.Destroy(s.StandIn); s.StandIn = default;
+            vk.Destroy(s.MapStandIn); s.MapStandIn = default;
             vk.Destroy(s.StandInCube); s.StandInCube = default;
             Array.Clear(s.ArenaLayout);
             s.Prog?.Destroy(vk); s.Prog = null;
@@ -450,6 +454,8 @@ internal static unsafe partial class GuiPassVk
         Span<byte> texel = stackalloc byte[4];
         texel.Clear();
         vk.Upload(s.StandIn, 0, 0, texel);
+        ReadOnlySpan<byte> mapTexel = [0, 0, 0, 255];
+        vk.Upload(s.MapStandIn, 0, 0, mapTexel);
         for (int face = 0; face < 6; face++) vk.Upload(s.StandInCube, 0, face, texel);
         s.StandInIdx = (uint)vk.Bindless(s.StandIn, s.Nearest).Value;
         s.Cmds = new CommandList("vulkan gui", 1 << 18, log);

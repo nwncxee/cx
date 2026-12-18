@@ -951,8 +951,9 @@ public sealed unsafe partial class AlloyRenderer
     }
 
     /// <summary>Record <paramref name="r"/>'s handles as Vulkan descriptor indices, no index left zero: the diffuse
-    /// falls to the white stand-in a record means by none, every map slot to the transparent-black one. True when any
-    /// handle in the slot differed from the table last uploaded.</summary>
+    /// falls to the white stand-in a record means by none, every map slot to the opaque-black <c>(0, 0, 0, 1)</c>
+    /// stand-in matching OpenGL's unbound <c>GL_TEXTURE_2D</c>. True when any handle in the slot differed from the
+    /// table last uploaded.</summary>
     private static bool VkHandles(int r)
     {
         VkTexHCacheState hc = _vkTexHCache;

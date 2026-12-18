@@ -62,11 +62,14 @@ internal static unsafe partial class GuiPassVk
             _ => new ImageBinding(o.Binding, s.StandIn, s.Nearest),
         } with { Slot = o.Binding };
 
-    /// <summary>Material unit <paramref name="unit"/> of a content draw: <c>texUnit1</c> is 1. An empty unit takes the stand-in.</summary>
+    /// <summary>Material unit <paramref name="unit"/> of a content draw: <c>texUnit1</c> is 1. An empty or
+    /// unresolved unit takes <see cref="GuiVkState.MapStandIn"/> (<c>(0, 0, 0, 1)</c>).</summary>
     private static ImageBinding Map(GuiVkState s, in GuiCapture.Draw d, int unit)
     {
         int gl = d.ConAt >= 0 ? GuiCapture.Con.Draws[d.ConAt].Maps[unit - 1] : 0;
-        return gl != 0 ? Texture(s, gl) : new ImageBinding(0, s.StandIn, s.Nearest);
+        if (gl == 0) return new ImageBinding(0, s.MapStandIn, s.Nearest);
+        ImageBinding b = Texture(s, gl);
+        return b.Image == s.StandIn ? new ImageBinding(0, s.MapStandIn, s.Nearest) : b;
     }
 
     /// <summary>GL texture name <paramref name="tex"/>'s Vulkan image: a CX font atlas, a model view's target, an

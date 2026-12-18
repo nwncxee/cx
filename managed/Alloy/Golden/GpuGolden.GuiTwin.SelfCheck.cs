@@ -16,8 +16,9 @@ internal static unsafe partial class GpuGolden
     /// term set ahead of it under <c>CX_SELFILLUM</c>.</summary>
     private const string GuiTwinStage =
         "#define SHADER_TYPE 2\n#define LIGHTING 1\n#include \"inc_standard\"\n"
-      + "uniform float pick; uniform float glow; uniform float illum;\nuniform lowp int texture8Bound;\nuniform sampler2D texUnit8;\n"
+      + "uniform float pick; uniform float glow; uniform float illum;\nuniform lowp int texture8Bound;\nuniform sampler2D texUnit1;\nuniform sampler2D texUnit8;\n"
       + "void main()\n{\n    FragmentColor = vec4(1.0);\n    SetupStandardShaderInputs();\n"
+      + "    if (texture2D(texUnit1, vTexCoords.xy).a < 0.2) discard;\n"
       + "    vec3 display = RevertColorSpace(FragmentColor.rgb);\n"
       + "    if (pick >= 0.0) display = texture8Bound != 0 ? texelFetch(texUnit8, ivec2(0, int(pick)), 0).rgb : vec3(1.0, 0.0, 1.0);\n"
       + "    FragmentColor.rgb = ApplyColorSpace(display);\n"
