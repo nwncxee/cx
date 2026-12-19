@@ -63,9 +63,9 @@ internal static partial class GpuGolden
         check.Expect(still == System.Numerics.Vector2.Zero, $"world golden {what}: the keyhole batch is no mover ({still.X}, {still.Y})");
         int col = WorldPassColumn(1.75f, 1f), moving = 0, rest = 0, other = 0;
         float cut = WorldMoverParallax(1f);
-        for (int y = 0; y < side; y++)
+        for (int at = col; at < f.Vel.Length; at += side)
         {
-            System.Numerics.Vector2 v = f.Vel[y * side + col];
+            System.Numerics.Vector2 v = f.Vel[at];
             if (v == System.Numerics.Vector2.Zero) rest++;
             else if (MathF.Abs(v.X - cut) < 0.01f && MathF.Abs(v.Y) < 0.01f) moving++;
             else other++;

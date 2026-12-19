@@ -51,6 +51,12 @@ public sealed unsafe partial class AlloyRenderer
     /// depth z, the full frame tall. The camera sits at z = 10 looking down -z; nearer is larger z.</summary>
     private readonly record struct WorldFixtureDraw(int Group, float X0, float X1, float Z);
 
+    /// <summary>One velocity texel as the Rg16F target stores it.</summary>
+    private readonly record struct WorldFixtureVelTexel(Half X, Half Y);
+
+    /// <summary>One decal-readback texel: the layer's alpha, then its depth.</summary>
+    private readonly record struct WorldFixtureDecalTexel(float A, float Z);
+
     /// <summary>The scene, in draw order. Batch 0's two draws overlap on x -6..-5, the second nearer; the cutout
     /// (2) and the coverage tail (3) sample the checker; the split wash (4) draws its solid texels as an interior.</summary>
     private static readonly WorldFixtureDraw[] WorldFixturePlan =
@@ -303,16 +309,16 @@ public sealed unsafe partial class AlloyRenderer
                                   default));
         cl.Dispatch(side / 8, side / 8);
         var bytes = new byte[px * (sizeof(float) + 4 * 2)];
-        var vel = new Half[px * 2];
+        var vel = new WorldFixtureVelTexel[px];
         if (!vk.Submit(cl) || !vk.ReadBack(rb, bytes) || !vk.ReadBack(lanes, MemoryMarshal.AsBytes(f.Lanes.AsSpan()))
             || !vk.ReadBack(io.VelRb, MemoryMarshal.AsBytes(vel.AsSpan())))
             return false;
-        for (int i = 0; i < px; i++) f.Vel[i] = new Vector2((float)vel[i * 2], (float)vel[i * 2 + 1]);
+        for (int i = 0; i < px; i++) f.Vel[i] = new Vector2((float)vel[i].X, (float)vel[i].Y);
         if (f.DecalLive)
         {
-            var dec = new float[px * 2];
+            var dec = new WorldFixtureDecalTexel[px];
             if (!vk.ReadBack(io.Decal, MemoryMarshal.AsBytes(dec.AsSpan()))) return false;
-            for (int i = 0; i < px; i++) { f.DecalA[i] = dec[i * 2]; f.DecalZ[i] = dec[i * 2 + 1]; }
+            for (int i = 0; i < px; i++) { f.DecalA[i] = dec[i].A; f.DecalZ[i] = dec[i].Z; }
         }
         MemoryMarshal.Cast<byte, float>(bytes.AsSpan(0, (int)px * sizeof(float))).CopyTo(f.Depth);
         MemoryMarshal.Cast<byte, ulong>(bytes.AsSpan((int)px * sizeof(float))).CopyTo(f.Hdr);
