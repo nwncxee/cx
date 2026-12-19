@@ -1,8 +1,10 @@
 //! The world's geometry on Vulkan: every render pass of the frame that draws the world's batches (C#
 //! `AlloyRenderer.VkPasses.cs` and the passes it calls, [`kind`]) -- the depth prepass, the G-buffer pass, the
 //! decal layer, the coverage tail, the blended class (its OIT accumulation, its front depth, what sat the pair
-//! out and the depth it lays), water, glow, a probe face and the planar mirror. Each is one render pass of
-//! indexed batches over the mesh arena, drawn by the shim's colour programs ([`crate::colour`]).
+//! out and the depth it lays), water, glow, a probe face and the planar mirror; then the mover sweep and the grass
+//! (its colour, its sun cascade casts and its velocity). Each is one render pass of indexed batches over the mesh
+//! arena, drawn by the shim's colour programs ([`crate::colour`]), or of plain batches (the grass's): non-indexed
+//! commands the shim's own buffer holds, with no vertex input.
 //!
 //! The shim still decides everything per batch, as its issue loop always has: which program, the depth rule, the
 //! cut, the blend pair, which batches sit out, and each program's loose block (filled and staged in the frame's
@@ -47,6 +49,8 @@ pub mod targets {
     pub const COLOUR_DRY: u8 = 14;
     pub const COLOUR_REFL_DRY: u8 = 15;
     pub const OIT_FOLIAGE: u8 = 16;
+    /// A sun cascade layer's depth: no colour, both faces, the depth clamp a directional view needs (the grass casts).
+    pub const CAST: u8 = 17;
 }
 
 /// What a bind's program writes, for the variants that depend on it ([`WorldBind::flags`]).
@@ -76,8 +80,11 @@ pub mod kind {
     pub const PROBE: u8 = 9;
     pub const MIRROR: u8 = 10;
     pub const MOVER: u8 = 11;
+    pub const GRASS: u8 = 12;
+    pub const GRASS_CAST: u8 = 13;
+    pub const GRASS_MOTION: u8 = 14;
     /// One past the last.
-    pub const COUNT: u8 = 12;
+    pub const COUNT: u8 = 15;
 
     /// `k`'s name in a LIVE line.
     pub const fn name(k: u8) -> &'static str {
@@ -94,6 +101,9 @@ pub mod kind {
             PROBE => "a probe face",
             MIRROR => "the planar mirror",
             MOVER => "the mover sweep",
+            GRASS => "the grass",
+            GRASS_CAST => "the grass cascade casts",
+            GRASS_MOTION => "the grass velocity",
             _ => "a world pass",
         }
     }
@@ -189,7 +199,7 @@ pub struct WorldPush {
     pub pull: f32,
 }
 
-/// One batch: a run of the draw table drawn by one bind under one state (C# mirror `RustAlloyWorldBatch`, 68
+/// One batch: a run of the draw table drawn by one bind under one state (C# mirror `RustAlloyWorldBatch`, 72
 /// bytes).
 #[derive(Clone, Copy, Debug, Default, Pod, Zeroable)]
 #[repr(C)]
@@ -216,6 +226,12 @@ pub struct WorldBatch {
     pub drawn: u8,
     /// The shim's own (what to undo for a batch that sat out); not read here.
     pub tag: u8,
+    /// A plain batch reads no vertices, no index and no push: its `len` non-indexed commands (16 bytes each) from
+    /// [`WorldFrame::commands`] at its `start`, with no count, `layout` and `vertices` null.
+    pub plain: u8,
+    /// Its triangles are a strip.
+    pub strip: u8,
+    pub _pad: [u8; 2],
 }
 
 /// What a record answers (C# mirror `RustAlloyWorldOut`, 24 bytes).
@@ -309,7 +325,9 @@ impl WorldState {
             let pipe = input
                 .binds
                 .get(usize::try_from(b.bind).unwrap_or(usize::MAX))
-                .filter(|_| !f.index.is_null() && !b.layout.is_null() && !b.vertices.is_null())
+                .filter(|_| {
+                    if b.plain != 0 { !f.commands.is_null() } else { !f.index.is_null() && !b.layout.is_null() && !b.vertices.is_null() }
+                })
                 .and_then(|bind| Some((bind.prog, pipe_state(f, b, bind.flags)?)))
                 .and_then(|(prog, st)| match memo {
                     Some((p, s, id)) if p == prog && s == st => Some(id),
@@ -354,7 +372,7 @@ impl WorldState {
                 }
                 let at = usize::try_from(b.start).unwrap_or(usize::MAX);
                 let len = b.len as usize;
-                let direct = f.indirect == 0;
+                let direct = f.indirect == 0 && b.plain == 0;
                 if direct && at.checked_add(len).is_none_or(|end| end > input.counts.len() || end > input.offsets.len() || end > input.bases.len()) {
                     continue;
                 }
@@ -384,14 +402,17 @@ impl WorldState {
                 r.pipeline(pipe);
                 r.depth_state(b.depth);
                 r.raster_state(b.raster);
-                r.vertex_buffer(b.vertices, 0);
-                let push = WorldPush { draw_base: b.start, ..b.push };
-                r.push(0, bytemuck::bytes_of(&push));
-                if direct {
+                if b.plain != 0 {
+                    r.draw(Draw::PlainIndirect { commands: f.commands, offset: i64::from(b.start) * PLAIN_CMD_BYTES, max_draws: b.len });
+                } else if direct {
+                    r.vertex_buffer(b.vertices, 0);
+                    r.push(0, bytemuck::bytes_of(&WorldPush { draw_base: b.start, ..b.push }));
                     firsts.clear();
                     firsts.extend(input.offsets[at..at + len].iter().map(|&o| (o / 2) as i32));
                     r.draw_multi(&input.counts[at..at + len], firsts, &input.bases[at..at + len]);
                 } else {
+                    r.vertex_buffer(b.vertices, 0);
+                    r.push(0, bytemuck::bytes_of(&WorldPush { draw_base: b.start, ..b.push }));
                     r.draw(Draw::Indirect(IndirectCmd {
                         commands: f.commands,
                         offset: i64::from(b.start) * i64::from(f.cmd_stride),
@@ -527,7 +548,7 @@ pub fn pipe_state(f: &WorldFrame, b: &WorldBatch, prog_flags: u8) -> Option<Pipe
             blend[2] = if foliage { add } else { off };
             blend[3] = blend[2];
         }
-        targets::COVER_DEPTH => {
+        targets::COVER_DEPTH | targets::CAST => {
             t.color_count = 0;
             raster = RasterState { cull: CullMode::None as u8, depth_clamp: f.depth_clamp, ..RasterState::default() };
         }
@@ -563,7 +584,7 @@ pub fn pipe_state(f: &WorldFrame, b: &WorldBatch, prog_flags: u8) -> Option<Pipe
     }
     Some(PipeState {
         layout: b.layout,
-        topo: Topology::Triangles as u8,
+        topo: if b.strip != 0 { Topology::TriangleStrip as u8 } else { Topology::Triangles as u8 },
         raster,
         depth: DepthState { test: 1, write: 1, compare: f.compare },
         blend,
@@ -572,6 +593,15 @@ pub fn pipe_state(f: &WorldFrame, b: &WorldBatch, prog_flags: u8) -> Option<Pipe
         prewarmed: 1,
     })
 }
+
+/// Builds the pipeline batch `b` of program `prog` (its bind's [`flags`] `prog_flags`) draws with under frame `f`,
+/// ahead of its first record (a prewarm step): true when it is made, or was. Cold.
+pub fn prewarm(colours: &mut ColourState, dev: &impl PassDevice, prog: ProgHandle, f: &WorldFrame, b: &WorldBatch, prog_flags: u8) -> bool {
+    pipe_state(f, b, prog_flags).is_some_and(|st| colours.pipeline(dev, prog, &st, "world").is_some())
+}
+
+/// A plain batch's command: `VkDrawIndirectCommand`.
+const PLAIN_CMD_BYTES: i64 = 16;
 
 /// `items[at..at + n]`, empty when that is not inside.
 fn slice<T>(items: &[T], at: i32, n: i32) -> &[T] {

@@ -51,10 +51,10 @@ internal struct RustAlloyWorldPush
     public float Pull;
 }
 
-/// <summary>One batch of the world pass, matching <c>cx_alloy::world::WorldBatch</c> (68 bytes): its push, its bind,
+/// <summary>One batch of the world pass, matching <c>cx_alloy::world::WorldBatch</c> (72 bytes): its push, its bind,
 /// its format's layout and vertices, its run of the draw table and its group, its depth and raster state, its target
-/// set (<c>VkTargets</c>) and blend key, whether the cull sorted it, whether it drew (written by Rust) and the shim's
-/// own tag.</summary>
+/// set (<c>VkTargets</c>) and blend key, whether the cull sorted it, whether it drew (written by Rust), the shim's
+/// own tag, and whether it is plain (no vertices, index or push: its non-indexed commands at its start) and a strip.</summary>
 [StructLayout(LayoutKind.Sequential)]
 internal struct RustAlloyWorldBatch
 {
@@ -65,7 +65,8 @@ internal struct RustAlloyWorldBatch
     public int Start, Len, Group;
     public DepthState Depth;
     public RasterState Raster;
-    public byte Targets, Blend, Sorted, Drawn, Tag;
+    public byte Targets, Blend, Sorted, Drawn, Tag, Plain, Strip;
+    private byte _p0, _p1;
 }
 
 /// <summary>What a world record answers, matching <c>cx_alloy::world::WorldOut</c> (24 bytes).</summary>
@@ -104,4 +105,7 @@ public static unsafe partial class RustHost
                                                         RustAlloyFrameBinds* binds, RustAlloyArena* arena, RustAlloyWorldOut* output);
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
     internal static extern nuint cxrs_alloy_world_abi_size(byte which);
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern byte cxrs_alloy_world_pipeline(nint dev, ulong prog, RustAlloyWorldFrame* frame, RustAlloyWorldBatch* batch,
+                                                          byte flags);
 }

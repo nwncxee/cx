@@ -461,3 +461,64 @@ fn a_pass_without_depth_opens_none_and_an_inside_one_opens_nothing() {
         "the shim opened the pass and uploaded the arena");
     assert!(v.iter().any(|c| matches!(c, Cmd::DrawIndexedMulti { .. })));
 }
+
+/// A plain batch (the grass's): no vertex input, no index buffer, no push.
+fn plain(bind: i32, cmd: i32, targets: u8, strip: bool) -> WorldBatch {
+    WorldBatch {
+        layout: VertexLayoutId::default(),
+        vertices: BufferId::NULL,
+        sorted: 1,
+        plain: 1,
+        strip: u8::from(strip),
+        raster: RasterState { cull: CullMode::None as u8, ..RasterState::default() },
+        ..batch(bind, cmd, 1, targets)
+    }
+}
+
+#[test]
+fn plain_batches_draw_their_own_commands_with_no_vertices_index_or_push() {
+    let _serial = TEST_SERIAL.lock();
+    let dev = FakeDevice::new(1);
+    let (mut s, mut c) = (WorldState::fresh(0), ColourState::fresh(0));
+    let h = c.add(&dev, ShaderId(1), ShaderId(2), &plan(), "grass");
+    let f = WorldFrame { index: BufferId::NULL, counts: BufferId::NULL, kind: kind::GRASS, ..frame() };
+    let mut batches = [plain(0, 1, targets::FORWARD, true), plain(0, 3, targets::FORWARD, false)];
+    let r = run(&mut s, &mut c, &dev, &f, &mut batches, &[bind(h)]);
+    assert_eq!((r.out.status, r.out.drawn, r.out.draws, r.out.sat_out), (status::RECORDED, 2, 2, 0));
+    assert_eq!(dev.live("pipeline"), 2, "a strip and a list");
+    let p = dev.s.borrow().last_pipe.unwrap();
+    assert_eq!((p.topo, p.layout), (Topology::Triangles as u8, VertexLayoutId::default()));
+    let mut draws = Vec::new();
+    for c in cmds(&r.words) {
+        match c {
+            Cmd::DrawIndirect(d) => draws.push((d.commands, d.offset, d.max_draws)),
+            Cmd::BindIndexBuffer(_) | Cmd::BindVertexBuffer(_) | Cmd::PushConstants { .. } => panic!("a plain batch binds none: {c:?}"),
+            Cmd::DrawIndexedIndirect(_) | Cmd::DrawIndexedMulti { .. } => panic!("a plain batch draws no index"),
+            _ => {}
+        }
+    }
+    assert_eq!(draws, vec![(BufferId(30), 16, 1), (BufferId(30), 48, 1)]);
+}
+
+#[test]
+fn a_plain_batch_with_no_commands_sits_out_and_a_cast_clamps() {
+    let _serial = TEST_SERIAL.lock();
+    let dev = FakeDevice::new(1);
+    let (mut s, mut c) = (WorldState::fresh(0), ColourState::fresh(0));
+    let h = c.add(&dev, ShaderId(1), ShaderId(2), &plan(), "grass depth");
+    let f = WorldFrame { commands: BufferId::NULL, ..frame() };
+    let mut batches = [plain(0, 0, targets::CAST, false)];
+    let r = run(&mut s, &mut c, &dev, &f, &mut batches, &[bind(h)]);
+    assert_eq!((r.out.drawn, r.out.sat_out), (0, 1));
+    let f = WorldFrame { depth_clamp: 1, ..frame() };
+    assert!(prewarm(&mut c, &dev, h, &f, &plain(0, 0, targets::CAST, true), 0));
+    let p = dev.s.borrow().last_pipe.unwrap();
+    assert_eq!(
+        (p.targets.color_count, p.raster.depth_clamp, p.raster.cull, p.topo),
+        (0, 1, CullMode::None as u8, Topology::TriangleStrip as u8)
+    );
+    let pipes = dev.live("pipeline");
+    let mut batches = [plain(0, 0, targets::CAST, true)];
+    let r = run(&mut s, &mut c, &dev, &f, &mut batches, &[bind(h)]);
+    assert_eq!((r.out.drawn, dev.live("pipeline")), (1, pipes), "the record takes the prewarmed pipeline");
+}

@@ -4,7 +4,7 @@
 //! **Thread:** every export is the game thread's.
 
 use cx_alloy::colour::{Arena, ArenaView, COLOUR, FrameBinds};
-use cx_alloy::world::{WORLD, WorldBatch, WorldBind, WorldFrame, WorldInputs, WorldOut, WorldPush};
+use cx_alloy::world::{WORLD, WorldBatch, WorldBind, WorldFrame, WorldInputs, WorldOut, WorldPush, prewarm};
 use cx_vk::Device;
 use cx_vk::types::{BufferBinding, ImageBinding};
 
@@ -117,6 +117,28 @@ pub unsafe extern "C" fn cxrs_alloy_world_record(
     o.status
 }
 
+/// Builds the pipeline `*batch` of program `prog` (its bind's flags `flags`) draws with under `*frame`, ahead of its
+/// first record (the grass's prewarm steps): 1 when made (or already), 0 when refused or for a bad argument.
+///
+/// # Safety
+/// `dev` as [`dev_in`]; `frame` and `batch` readable and aligned.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_alloy_world_pipeline(
+    dev: *const Device,
+    prog: u64,
+    frame: *const WorldFrame,
+    batch: *const WorldBatch,
+    flags: u8,
+) -> u8 {
+    let Some(d) = (unsafe { dev_in(dev) }) else { return 0 };
+    if frame.is_null() || !frame.is_aligned() || batch.is_null() || !batch.is_aligned() {
+        return 0;
+    }
+    let (f, b) = unsafe { (*frame, *batch) };
+    let mut colours = COLOUR.lock();
+    u8::from(prewarm(&mut colours, d, prog, &f, &b, flags))
+}
+
 /// The byte size of a shared struct, for the shim's mirror check: 0 `WorldFrame`, 1 `WorldBind`, 2 `WorldBatch`,
 /// 3 `WorldOut`, 4 `WorldLists`, 5 `WorldPush`; 0 for another.
 #[unsafe(no_mangle)]
@@ -171,10 +193,16 @@ mod tests {
     }
 
     #[test]
+    fn a_bad_prewarm_is_refused() {
+        let (f, b) = (WorldFrame::default(), WorldBatch::default());
+        assert_eq!(unsafe { cxrs_alloy_world_pipeline(core::ptr::null(), 1, &f, &b, 0) }, 0);
+    }
+
+    #[test]
     fn the_mirrors_have_their_sizes() {
         assert_eq!(cxrs_alloy_world_abi_size(0), 336);
         assert_eq!(cxrs_alloy_world_abi_size(1), 56);
-        assert_eq!(cxrs_alloy_world_abi_size(2), 68);
+        assert_eq!(cxrs_alloy_world_abi_size(2), 72);
         assert_eq!(cxrs_alloy_world_abi_size(3), 24);
         assert_eq!(cxrs_alloy_world_abi_size(4), 88);
         assert_eq!(cxrs_alloy_world_abi_size(5), 32);
