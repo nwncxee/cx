@@ -230,7 +230,7 @@ fn a_batch_that_cannot_draw_sits_out_and_the_pass_still_clears() {
     dev.refuse("vk lit world", Refusal::Driver);
     let mut batches = [
         batch(1, 0, 1, targets::FORWARD),  // a program Rust does not hold
-        batch(0, 0, 1, targets::DECAL),    // a target this pass does not draw
+        batch(0, 0, 1, 99),                // a target no world pass draws
         batch(0, 14, 4, targets::FORWARD), // past the draw table
         batch(9, 0, 1, targets::FORWARD),  // no such bind
         refused,
@@ -332,5 +332,74 @@ fn the_colour_targets_write_the_lanes_their_program_does() {
     assert_eq!(pipe_state(&f, &a, 0).unwrap().blend[0], AttachmentBlend::default(), "the prepass takes no blend");
     let cover = pipe_state(&WorldFrame { samples: 4, ..f }, &batch(0, 0, 1, targets::COVER), 0).unwrap();
     assert_eq!((cover.targets.samples, cover.alpha_to_coverage), (4, 1));
-    assert!(pipe_state(&f, &batch(0, 0, 1, targets::OIT), 0).is_none());
+    assert!(pipe_state(&f, &batch(0, 0, 1, 99), 0).is_none());
+}
+
+#[test]
+fn the_decal_and_oit_targets_take_their_layers_blends() {
+    let f = frame();
+    let add = AttachmentBlend {
+        enable: 1,
+        src_rgb: BlendFactor::One as u8,
+        dst_rgb: BlendFactor::One as u8,
+        src_a: BlendFactor::One as u8,
+        dst_a: BlendFactor::One as u8,
+        op: BlendOp::Add as u8,
+        masked: 0,
+    };
+    let reveal = AttachmentBlend {
+        src_rgb: BlendFactor::Zero as u8,
+        dst_rgb: BlendFactor::OneMinusSrcColor as u8,
+        src_a: BlendFactor::Zero as u8,
+        dst_a: BlendFactor::OneMinusSrcColor as u8,
+        ..add
+    };
+    let decal = pipe_state(&f, &batch(0, 0, 1, targets::DECAL), 0).unwrap();
+    assert_eq!(decal.targets.depth, Format::Unknown as u8, "the layer draws without a depth attachment");
+    assert_eq!(
+        (decal.targets.color_count, decal.targets.colors[0], decal.targets.colors[1]),
+        (2, Format::Rgba16F as u8, Format::Rg32F as u8)
+    );
+    assert_eq!(
+        decal.blend[0],
+        AttachmentBlend {
+            dst_rgb: BlendFactor::OneMinusSrcAlpha as u8,
+            src_a: BlendFactor::Zero as u8,
+            dst_a: BlendFactor::OneMinusSrcAlpha as u8,
+            ..add
+        }
+    );
+    assert_eq!(decal.blend[1], AttachmentBlend { op: BlendOp::Min as u8, ..add });
+    let oit = pipe_state(&f, &batch(0, 0, 1, targets::OIT), 0).unwrap();
+    assert_eq!((oit.targets.color_count, oit.targets.colors[1]), (2, Format::R16F as u8));
+    assert_eq!((oit.blend[0], oit.blend[1]), (add, reveal));
+    let off = AttachmentBlend { enable: 0, src_rgb: 1, dst_rgb: 0, src_a: 1, dst_a: 0, masked: ColorMask::all().bits(), ..add };
+    let other = pipe_state(&f, &batch(0, 0, 1, targets::OIT_FOLIAGE), 0).unwrap();
+    assert_eq!(other.targets.color_count, 4);
+    assert_eq!(&other.blend[..4], &[add, reveal, off, off], "every other writer keeps out of the foliage pair");
+    let foliage = pipe_state(&f, &batch(0, 0, 1, targets::OIT_FOLIAGE), flags::OIT_FOLIAGE).unwrap();
+    assert_eq!(&foliage.blend[..4], &[off, reveal, add, add], "the foliage writer keeps out of the accumulation");
+}
+
+#[test]
+fn a_pass_without_depth_opens_none_and_an_inside_one_opens_nothing() {
+    let _serial = TEST_SERIAL.lock();
+    let dev = FakeDevice::new(1);
+    let (mut s, mut c) = (WorldState::fresh(0), ColourState::fresh(0));
+    let h = c.add(&dev, ShaderId(1), ShaderId(2), &plan(), "lit");
+    let mut f = WorldFrame { kind: kind::DECAL, n_colors: 2, ..frame() };
+    f.depth.image = ImageId::NULL;
+    let mut batches = [batch(0, 0, 1, targets::DECAL)];
+    let r = run(&mut s, &mut c, &dev, &f, &mut batches, &[bind(h)]);
+    assert_eq!((r.out.status, r.out.drawn), (status::RECORDED, 1));
+    let v = cmds(&r.words);
+    assert!(v.iter().any(|c| matches!(c, Cmd::BeginRenderPass { pass, colors } if pass.has_depth == 0 && colors.len() == 2)));
+    let inside = WorldFrame { inside: 1, kind: kind::COVER, ..frame() };
+    let mut batches = [batch(0, 0, 1, targets::FORWARD)];
+    let r = run(&mut s, &mut c, &dev, &inside, &mut batches, &[bind(h)]);
+    assert_eq!(r.out.drawn, 1);
+    let v = cmds(&r.words);
+    assert!(!v.iter().any(|c| matches!(c, Cmd::BeginRenderPass { .. } | Cmd::EndRenderPass | Cmd::UpdateBuffer { .. })),
+        "the shim opened the pass and uploaded the arena");
+    assert!(v.iter().any(|c| matches!(c, Cmd::DrawIndexedMulti { .. })));
 }
