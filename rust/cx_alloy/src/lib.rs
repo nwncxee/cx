@@ -69,6 +69,7 @@ extern crate std;
 pub mod bloom;
 pub mod caster_gather;
 pub mod colour;
+pub mod cull;
 pub mod device;
 pub mod encoded;
 pub mod fog;
@@ -125,6 +126,8 @@ pub const PASS_POST_AUX: u8 = 31;
 pub const PASS_STACK: u8 = 32;
 /// The sky dome: its programs are the shim's colour programs ([`colour::program`]); it only drops here.
 pub const PASS_SKY: u8 = 20;
+/// The colour cull's four embedded stages (`cull::SLOT_*`).
+pub const PASS_CULL: u8 = 50;
 
 /// Loads one program slot of `pass`. 0 or a refusal code; [`status::BAD_SLOT`] for an unknown pass or slot.
 pub fn load_program(dev: &impl PassDevice, pass: u8, slot: u8, a: &[u8], b: &[u8], last: bool) -> u8 {
@@ -134,6 +137,7 @@ pub fn load_program(dev: &impl PassDevice, pass: u8, slot: u8, a: &[u8], b: &[u8
         PASS_BLOOM => bloom::BLOOM.lock().load_program(dev, slot, a, b, last),
         PASS_FOG => fog::FOG.lock().load_program(dev, slot, a, b, last),
         PASS_CASTER_GATHER => caster_gather::CASTER_GATHER.lock().load_program(dev, slot, a),
+        PASS_CULL => cull::CULL.lock().load_program(dev, slot, a),
         _ => status::BAD_SLOT,
     }
 }
@@ -175,6 +179,7 @@ pub fn forget_device(key: usize) {
     fog::FOG.lock().forget(key);
     sky_view::SKY_VIEW.lock().forget(key);
     caster_gather::CASTER_GATHER.lock().forget(key);
+    cull::CULL.lock().forget(key);
     resolve::RESOLVE.lock().forget(key);
     post_aux::POST_AUX.lock().forget(key);
     stack::STACK.lock().forget(key);

@@ -20,6 +20,7 @@ pub mod model_compile;
 pub mod pass;
 pub mod pass_caster_gather;
 pub mod pass_colour;
+pub mod pass_cull;
 pub mod pass_env;
 pub mod pass_bloom;
 pub mod pass_fog;
