@@ -31,6 +31,7 @@ pub mod pass_light;
 pub mod pass_light_grid;
 pub mod pass_lightmap;
 pub mod pass_motion;
+pub mod pass_oit;
 pub mod pass_sky;
 pub mod pass_sky_view;
 pub mod pass_ssao;
