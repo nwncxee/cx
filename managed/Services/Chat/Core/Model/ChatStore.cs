@@ -259,22 +259,39 @@ public sealed class ChatStore
         sf.Append(Line(0x080, 0, "Acquired Item: Rope"));
         sf.Append(Line(0x001, 5, "Acquired Item: Rope"));
         sf.Append(Line(0x080, 0, "Experience Gained: 25"));
-        TabFilters? xpOnly = TabFilters.With(null, 0x080, "^Experience Gained:");
+        TabFilters? xpOnly = TabFilters.With(null, 0x080, FilterKind.Regex, false, "^Experience Gained:");
         int nf = sf.View(0xffffffff, null, buf, null, xpOnly);
         ok &= nf == 3 && buf[0].RawText == "Experience Gained: 25" && buf[1].Channel == 0x001 && buf[2].RawText == "Experience Gained: 10";
         ok &= sf.View(0xffffffff, null, buf, null, xpOnly) == 3;                 // the remembered answers agree with the first walk
         ok &= sf.View(0x080, null, buf, skip: 1, null, xpOnly) == 1 && buf[0].RawText == "Experience Gained: 10";
-        ok &= sf.View(0xffffffff, null, buf, null, TabFilters.With(xpOnly, 0x080, "")) == 4;   // filter removed
-        ok &= TabFilters.With(xpOnly, 0x080, "") == null && TabFilters.With(null, 0x180, "x") == null;   // one channel flag a filter
-        TabFilters? both = TabFilters.With(xpOnly, 0x001, "(?i)ROPE$");
-        ok &= sf.View(0xffffffff, null, buf, null, both) == 3 && sf.View(0x001, null, buf, null, TabFilters.With(both, 0x001, "sword")) == 0;
+        ok &= sf.View(0xffffffff, null, buf, null, TabFilters.With(xpOnly, 0x080, FilterKind.Contains, false, "")) == 4;   // filter removed
+        ok &= TabFilters.With(xpOnly, 0x080, FilterKind.Contains, false, "") == null && TabFilters.With(null, 0x180, FilterKind.Regex, false, "x") == null;   // one channel flag a filter
+        TabFilters? both = TabFilters.With(xpOnly, 0x001, FilterKind.Regex, false, "(?i)ROPE$");
+        ok &= sf.View(0xffffffff, null, buf, null, both) == 3 && sf.View(0x001, null, buf, null, TabFilters.With(both, 0x001, FilterKind.Regex, false, "sword")) == 0;
         // A line on two channels shows when either lets it: DM|Tell (0x402) with only DM filtered still shows.
         var dmTell = Line(0x402, 9, "psst");
-        ok &= TabFilters.With(null, 0x400, "^never$")!.Passes(0x402, dmTell) && !TabFilters.With(null, 0x400, "^never$")!.Passes(0x400, dmTell);
+        ok &= TabFilters.With(null, 0x400, FilterKind.Regex, false, "^never$")!.Passes(0x402, dmTell) && !TabFilters.With(null, 0x400, FilterKind.Regex, false, "^never$")!.Passes(0x400, dmTell);
         // The filter reads the text as shown, colour tokens gone.
         var coloured = new ChatLine(0x080, "", 0, "", new[] { new ColorRun("Experience ", 1, 1, 1), new ColorRun("Gained: 5", 1, 0, 0) },
                                     DateTime.UtcNow, "Experience <cabc>Gained: 5</c>");
-        ok &= xpOnly!.Passes(0x080, coloured) && !TabFilters.With(null, 0x080, "<c")!.Passes(0x080, coloured);
+        ok &= xpOnly!.Passes(0x080, coloured) && !TabFilters.With(null, 0x080, FilterKind.Regex, false, "<c")!.Passes(0x080, coloured);
+
+        // The plain kinds: literal text, capitals ignored, read on the message -- past the speaker's name on a speech channel.
+        var talk = Line(0x001, 5, "Loxley: Test");
+        var item = Line(0x080, 0, "Acquired Item: Rope (10)");
+        ok &= !TabFilters.With(null, 0x001, FilterKind.Regex, false, "[lox]")!.Passes(0x001, talk);          // the name's letters are not the message's
+        ok &= TabFilters.With(null, 0x001, FilterKind.Regex, false, "^Test$")!.Passes(0x001, talk);
+        ok &= TabFilters.With(null, 0x001, FilterKind.StartsWith, false, "test")!.Passes(0x001, talk) && !TabFilters.With(null, 0x001, FilterKind.StartsWith, false, "lox")!.Passes(0x001, talk);
+        ok &= TabFilters.With(null, 0x080, FilterKind.StartsWith, false, "acquired item")!.Passes(0x080, item) && !TabFilters.With(null, 0x080, FilterKind.StartsWith, false, "item")!.Passes(0x080, item);
+        ok &= TabFilters.With(null, 0x080, FilterKind.Contains, false, "ROPE")!.Passes(0x080, item) && !TabFilters.With(null, 0x080, FilterKind.Contains, false, "R.pe")!.Passes(0x080, item);
+        ok &= TabFilters.With(null, 0x080, FilterKind.EndsWith, false, "(10)")!.Passes(0x080, item) && !TabFilters.With(null, 0x080, FilterKind.EndsWith, false, "rope")!.Passes(0x080, item);
+        // Told to read the name too, a filter sees the line as written; a channel with no speaker has no name to read.
+        ok &= TabFilters.With(null, 0x001, FilterKind.Regex, true, "[lox]")!.Passes(0x001, talk) && TabFilters.With(null, 0x001, FilterKind.StartsWith, true, "loxley:")!.Passes(0x001, talk);
+        ok &= TabFilters.With(null, 0x001, FilterKind.StartsWith, true, "")?.Of(0x001) is { WithName: true, Valid: false } && TabFilters.With(null, 0x080, FilterKind.Contains, true, "") == null;
+        // A kind with no text yet is remembered and filters nothing; the default kind with no text is no filter at all.
+        TabFilters? kindOnly = TabFilters.With(null, 0x080, FilterKind.EndsWith, false, "");
+        ok &= kindOnly?.Of(0x080) is { Kind: FilterKind.EndsWith, Valid: false, Error: "" } && kindOnly.Passes(0x080, item);
+        ok &= TabFilters.With(kindOnly, 0x080, FilterKind.Contains, false, "") == null && TabFilters.With(null, 0x080, (FilterKind)9, false, "x") == null;
 
         // Tell backlog caps cleanly at MaxTells, retaining the newest tells.
         var s4 = new ChatStore();

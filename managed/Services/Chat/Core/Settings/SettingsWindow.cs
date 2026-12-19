@@ -238,8 +238,8 @@ public sealed partial class SettingsWindow
         }
     }
 
-    /// <summary>The tab editor: label, the channel filter with a text filter box under each channel that is on,
-    /// remove. Tell tabs are ephemeral and hidden from settings.</summary>
+    /// <summary>The tab editor: label, the channel filter with a text filter under each channel that is on (what
+    /// kind it is, its text, and on a speech channel whether it reads the speaker's name too), remove. Tell tabs are ephemeral and hidden from settings.</summary>
     private static void LayoutTab(List<Row> rows, ChatWindow win, int ti)
     {
         Tab tab = win.Tabs[ti];
@@ -248,34 +248,52 @@ public sealed partial class SettingsWindow
         rows.Add(new Row { Ctl = KnobKind.Text, Act = SetAct.TabLabel, Text = "Label", Value = tab.Label, Key = tk,
                            HelpText = "The name on the tab." });
         AddSection(rows, "Channels");
-        bool explained = false;
+        bool explained = false, named = false;
         foreach (var (bit, chLabel) in FilterChannel.Editable())
         {
             bool on = (tab.ChannelMask & bit) != 0;
             rows.Add(new Row { Ctl = KnobKind.Toggle, Act = SetAct.TabChannel, Text = chLabel, On = on, Bit = bit, Key = tk });
             if (!on) continue;
-            // The first box explains the boxes; one holding a pattern that did not compile says so instead.
+            // The first filter explains them all; a box holding a regular expression that did not compile says so.
             ChannelFilter? filter = tab.Filters?.Of(bit);
-            string help = filter is { Valid: false } ? FilterErrorHelp(filter.Error) : explained ? "" : FilterHelp;
+            FilterKind kind = filter?.Kind ?? ChannelFilter.DefaultKind;
+            rows.Add(new Row { Ctl = KnobKind.Dropdown, Act = SetAct.TabFilterKind, Text = chLabel + FilterKindLabelSuffix,
+                               Choices = FilterKindNames, Selected = System.Array.IndexOf(FilterKinds, kind), Bit = bit, Key = tk,
+                               HelpText = explained ? "" : FilterHelp });
             explained = true;
             rows.Add(new Row { Ctl = KnobKind.Text, Act = SetAct.TabFilter, Text = chLabel + FilterLabelSuffix,
-                               Value = filter?.Pattern ?? "", Bit = bit, Key = tk, AllowEmpty = true, HelpText = help });
+                               Value = filter?.Pattern ?? "", Bit = bit, Key = tk, AllowEmpty = true,
+                               HelpText = filter is { Error.Length: > 0 } ? FilterErrorHelp(filter.Error) : "" });
+            if (RustHost.ChatFilterNamesSpeaker(bit))
+                rows.Add(new Row { Ctl = KnobKind.Toggle, Act = SetAct.TabFilterName, Text = chLabel + FilterNameLabelSuffix,
+                                   On = filter?.WithName ?? false, Bit = bit, Key = tk, HelpText = named ? "" : FilterNameHelp });
+            named |= RustHost.ChatFilterNamesSpeaker(bit);
         }
         if (win.Tabs.Count > 1)
             rows.Add(new Row { Ctl = KnobKind.Button, Act = SetAct.TabRemove, Text = "Remove tab", Key = tk });
     }
 
-    /// <summary>What follows the channel's name on its text filter row.</summary>
-    public const string FilterLabelSuffix = ": only matching";
+    /// <summary>What follows the channel's name on its filter kind row and on its filter text row.</summary>
+    public const string FilterKindLabelSuffix = ": show only if it";
+    public const string FilterLabelSuffix = ": filter text";
+    public const string FilterNameLabelSuffix = ": filter reads the name too";
+
+    /// <summary>The filter kinds in the order the list offers them, the plain ones first, and their names there.</summary>
+    internal static readonly FilterKind[] FilterKinds = { FilterKind.Contains, FilterKind.StartsWith, FilterKind.EndsWith, FilterKind.Regex };
+    private static readonly string[] FilterKindNames = { "Contains", "Starts with", "Ends with", "Matches regex (advanced)" };
 
     private const string FilterHelp =
-        "A regular expression: this tab shows only the channel's lines it matches, anywhere in the line. Empty shows "
-      + "every line. A plain word works: gold keeps lines containing gold. ^Experience keeps lines that start with "
-      + "Experience, and (?i) in front ignores case.";
+        "With a filter text below, this tab shows only the channel's messages that contain, start with or end with "
+      + "it; capitals do not matter, and an empty text shows everything. Matches regex reads the text as a regular expression instead: ^Lost|^Acquired keeps messages "
+      + "starting with either word.";
 
-    /// <summary>The help under a filter box whose pattern did not compile.</summary>
+    private const string FilterNameHelp =
+        "Off, the filter reads only what was said. On, it reads the line as shown, the speaker's name in front: "
+      + "Starts with can then keep one speaker's lines.";
+
+    /// <summary>The help under a filter box whose regular expression did not compile.</summary>
     public static string FilterErrorHelp(string error)
-        => "Not a pattern this can read (" + error + "), so every line still shows.";
+        => "Not a regular expression this can read (" + error + "), so every line still shows.";
 
     private static void AddSection(List<Row> rows, string label)
         => rows.Add(new Row { Kind = KnobPanel.RowKind.Section, Act = SetAct.None, Text = label.ToUpperInvariant() });
@@ -420,6 +438,29 @@ public sealed partial class SettingsWindow
                 }
                 break;
             }
+            case SetAct.TabFilterKind:
+            {
+                // The channel's text stays and is read the new way; with none yet, the kind waits for it.
+                int ti = ParseIndex(row.Key);
+                if ((uint)ti < (uint)win.Tabs.Count && (uint)row.Selected < (uint)FilterKinds.Length)
+                {
+                    Tab tab = win.Tabs[ti];
+                    ChannelFilter? f = tab.Filters?.Of(row.Bit);
+                    tab.Filters = TabFilters.With(tab.Filters, row.Bit, FilterKinds[row.Selected], f?.WithName ?? false, f?.Pattern ?? "");
+                }
+                break;
+            }
+            case SetAct.TabFilterName:
+            {
+                int ti = ParseIndex(row.Key);
+                if ((uint)ti < (uint)win.Tabs.Count)
+                {
+                    Tab tab = win.Tabs[ti];
+                    ChannelFilter? f = tab.Filters?.Of(row.Bit);
+                    tab.Filters = TabFilters.With(tab.Filters, row.Bit, f?.Kind ?? ChannelFilter.DefaultKind, !(f?.WithName ?? false), f?.Pattern ?? "");
+                }
+                break;
+            }
             case SetAct.CopyFrom:
                 CopyRequested = ParseIndex(row.Key);
                 break;
@@ -489,8 +530,9 @@ public sealed partial class SettingsWindow
     }
 
     /// <summary>Commit a text row. A tab label: the trimmed text goes on the tab (empty keeps the old one) and its
-    /// category entry is renamed. A channel's text filter: the pattern replaces that channel's on the tab, and an
-    /// empty one removes it; a pattern that does not compile is kept so it can be fixed, and filters nothing.</summary>
+    /// category entry is renamed. A channel's filter text: it replaces that channel's on the tab, read as the kind
+    /// picked above it, and an empty one stops the filtering; a regular expression that does not compile is kept so
+    /// it can be fixed, and filters nothing.</summary>
     private void OnCommitLabel(Row r, string t)
     {
         ChatWindow? win = _win;
@@ -501,8 +543,9 @@ public sealed partial class SettingsWindow
         if (r.Act == SetAct.TabFilter)
         {
             Tab tab = win.Tabs[ti];
-            tab.Filters = TabFilters.With(tab.Filters, r.Bit, trimmed);
-            Layout(win);   // the row's value, and its help when the pattern did not compile
+            ChannelFilter? f = tab.Filters?.Of(r.Bit);
+            tab.Filters = TabFilters.With(tab.Filters, r.Bit, f?.Kind ?? ChannelFilter.DefaultKind, f?.WithName ?? false, trimmed);
+            Layout(win);   // the row's value, and its help when the regular expression did not compile
             return;
         }
         if (trimmed.Length == 0) return;

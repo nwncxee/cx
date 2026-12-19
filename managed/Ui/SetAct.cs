@@ -7,6 +7,6 @@ public enum SetAct
 {
     None, ToggleBit, InputTop, AutoHideHdr, AutoHideFrame, LockWin, TellsHere, AnimOn, SliderHold, SliderFade, SliderTau, SliderFont, Typeface, FontWeight, FontStyle, OutlineOn,
     CycleFmt, CycleSrc, CycleAlign, CycleTellOpen, CycleBgMode, SliderBgOpacity, SliderBgAngle, SliderBgStart, SliderBgEnd,
-    TabRemove, TabLabel, TabChannel, TabFilter, CloseWindow,
+    TabRemove, TabLabel, TabChannel, TabFilter, TabFilterKind, TabFilterName, CloseWindow,
     CopyFrom, ClickThrough, AboveNui,
 }

@@ -19,7 +19,7 @@ use cx_core::services::chat_voice::{
 use cx_host::runtime::frame::FrameHost;
 use cx_host::runtime::hooks::HookManager;
 use cx_host::services::hud::chat::{self, IngestCb, OpenCb, OpenSetFocusCb, OpenTellCb};
-use cx_host::services::hud::chat_filter::{FilterError, LineFilter};
+use cx_host::services::hud::chat_filter::{FilterError, FilterKind, LineFilter, names_speaker};
 use cx_host::services::hud::voice_menu::{self, OpenedCb};
 
 use crate::host::services::with_ffi_host_ctx;
@@ -653,17 +653,20 @@ pub unsafe extern "C" fn cxrs_chat_wrap_runes(
 // ============================================================================
 
 /// `cxrs_chat_filter_new` results past success: the pattern is not a regular expression (`err` holds why),
-/// is too long or compiles too large, or is not UTF-16 text.
+/// is too long or compiles too large, is not UTF-16 text, or `kind` is no `FilterKind`.
 pub const CHAT_FILTER_OK: i32 = 0;
 pub const CHAT_FILTER_SYNTAX: i32 = 1;
 pub const CHAT_FILTER_TOO_BIG: i32 = 2;
 pub const CHAT_FILTER_NOT_TEXT: i32 = 3;
+pub const CHAT_FILTER_BAD_KIND: i32 = 4;
 
-/// Compile a pattern into a filter the caller frees with `cxrs_chat_filter_free`; null when it does not
-/// compile. `status` takes a `CHAT_FILTER_*` value, and on a syntax error `err` takes the parser's reason as
+/// Compile a pattern, read as `kind` (a `FilterKind` value: a regular expression, or a text the message starts
+/// with, contains or ends with), into a filter the caller frees with `cxrs_chat_filter_free`; null when it does
+/// not compile. `status` takes a `CHAT_FILTER_*` value, and on a syntax error `err` takes the parser's reason as
 /// ASCII, cut to `err_cap`; the return of `err_len` is the bytes written.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn cxrs_chat_filter_new(
+    kind: i32,
     pattern: *const u16,
     pattern_len: usize,
     status: *mut i32,
@@ -673,11 +676,13 @@ pub unsafe extern "C" fn cxrs_chat_filter_new(
 ) -> *mut LineFilter {
     let pattern = unsafe { slice_u16_or_empty(pattern, pattern_len) };
     let mut message = alloc::string::String::new();
-    let (filter, code) = match LineFilter::compile(pattern, &mut message) {
-        Ok(filter) => (Box::into_raw(Box::new(filter)), CHAT_FILTER_OK),
-        Err(FilterError::Syntax) => (core::ptr::null_mut(), CHAT_FILTER_SYNTAX),
-        Err(FilterError::TooBig) => (core::ptr::null_mut(), CHAT_FILTER_TOO_BIG),
-        Err(FilterError::NotText) => (core::ptr::null_mut(), CHAT_FILTER_NOT_TEXT),
+    let compiled = FilterKind::from_i32(kind).map(|kind| LineFilter::compile(kind, pattern, &mut message));
+    let (filter, code) = match compiled {
+        Some(Ok(filter)) => (Box::into_raw(Box::new(filter)), CHAT_FILTER_OK),
+        Some(Err(FilterError::Syntax)) => (core::ptr::null_mut(), CHAT_FILTER_SYNTAX),
+        Some(Err(FilterError::TooBig)) => (core::ptr::null_mut(), CHAT_FILTER_TOO_BIG),
+        Some(Err(FilterError::NotText)) => (core::ptr::null_mut(), CHAT_FILTER_NOT_TEXT),
+        None => (core::ptr::null_mut(), CHAT_FILTER_BAD_KIND),
     };
     let mut written = 0;
     if !err.is_null() {
@@ -702,17 +707,27 @@ pub unsafe extern "C" fn cxrs_chat_filter_free(h: *mut LineFilter) {
     }
 }
 
-/// Whether the filter matches anywhere in the UTF-16 `text`; a null filter matches nothing.
+/// Whether the filter passes the UTF-16 line `text` that arrived on `channel`: its message, which on a speech
+/// channel is what follows the speaker's name, or with a non-zero `with_name` the whole line. A null filter
+/// passes nothing.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn cxrs_chat_filter_matches(
     h: *const LineFilter,
     text: *const u16,
     text_len: usize,
+    channel: u32,
+    with_name: u8,
 ) -> u8 {
     if h.is_null() {
         return 0;
     }
-    u8::from(unsafe { (*h).matches(slice_u16_or_empty(text, text_len)) })
+    u8::from(unsafe { (*h).matches(slice_u16_or_empty(text, text_len), channel, with_name != 0) })
+}
+
+/// Whether a line on `channel` opens with its speaker's name, so a filter there can be told to read it too.
+#[unsafe(no_mangle)]
+pub extern "C" fn cxrs_chat_filter_names_speaker(channel: u32) -> u8 {
+    u8::from(names_speaker(channel))
 }
 
 // ============================================================================
@@ -1283,42 +1298,64 @@ mod tests {
 
     #[test]
     fn line_filter_handle_compiles_matches_and_reports() {
+        const FEEDBACK: u32 = 0x080;
+        const TALK: u32 = 0x001;
         let pat: Vec<u16> = "^Experience Gained:".encode_utf16().collect();
         let xp: Vec<u16> = "Experience Gained: 25".encode_utf16().collect();
         let loot: Vec<u16> = "Acquired Item: Rope".encode_utf16().collect();
         let (mut status, mut err, mut err_len) = (-1i32, [0u8; 64], usize::MAX);
         unsafe {
-            let h = cxrs_chat_filter_new(pat.as_ptr(), pat.len(), &mut status, err.as_mut_ptr(), err.len(), &mut err_len);
+            let h = cxrs_chat_filter_new(0, pat.as_ptr(), pat.len(), &mut status, err.as_mut_ptr(), err.len(), &mut err_len);
             assert!(!h.is_null());
             assert_eq!((status, err_len), (CHAT_FILTER_OK, 0));
-            assert_eq!(cxrs_chat_filter_matches(h, xp.as_ptr(), xp.len()), 1);
-            assert_eq!(cxrs_chat_filter_matches(h, loot.as_ptr(), loot.len()), 0);
-            assert_eq!(cxrs_chat_filter_matches(h, ptr::null(), 0), 0);
+            assert_eq!(cxrs_chat_filter_matches(h, xp.as_ptr(), xp.len(), FEEDBACK, 0), 1);
+            assert_eq!(cxrs_chat_filter_matches(h, loot.as_ptr(), loot.len(), FEEDBACK, 0), 0);
+            assert_eq!(cxrs_chat_filter_matches(h, ptr::null(), 0, FEEDBACK, 0), 0);
+            cxrs_chat_filter_free(h);
+
+            // Kind 1 = starts with: plain text, capitals ignored, and on Talk read after the speaker's name.
+            let acq: Vec<u16> = "acquired item".encode_utf16().collect();
+            let said: Vec<u16> = "Bob: Acquired Item: Rope".encode_utf16().collect();
+            let h = cxrs_chat_filter_new(1, acq.as_ptr(), acq.len(), &mut status, ptr::null_mut(), 0, ptr::null_mut());
+            assert_eq!(status, CHAT_FILTER_OK);
+            assert_eq!(cxrs_chat_filter_matches(h, loot.as_ptr(), loot.len(), FEEDBACK, 0), 1);
+            assert_eq!(cxrs_chat_filter_matches(h, xp.as_ptr(), xp.len(), FEEDBACK, 0), 0);
+            assert_eq!(cxrs_chat_filter_matches(h, said.as_ptr(), said.len(), TALK, 0), 1);
+            assert_eq!(cxrs_chat_filter_matches(h, said.as_ptr(), said.len(), FEEDBACK, 0), 0);
+            // With the name read too, the Talk line starts with its speaker.
+            assert_eq!(cxrs_chat_filter_matches(h, said.as_ptr(), said.len(), TALK, 1), 0);
+            assert_eq!((cxrs_chat_filter_names_speaker(TALK), cxrs_chat_filter_names_speaker(FEEDBACK)), (1, 0));
             cxrs_chat_filter_free(h);
 
             let bad: Vec<u16> = "ab(cd".encode_utf16().collect();
-            let h = cxrs_chat_filter_new(bad.as_ptr(), bad.len(), &mut status, err.as_mut_ptr(), err.len(), &mut err_len);
+            let h = cxrs_chat_filter_new(0, bad.as_ptr(), bad.len(), &mut status, err.as_mut_ptr(), err.len(), &mut err_len);
             assert!(h.is_null());
             assert_eq!(status, CHAT_FILTER_SYNTAX);
             assert_eq!(&err[..err_len], b"unclosed group");
             // The reason is cut to the buffer, and every out pointer may be null.
-            let h = cxrs_chat_filter_new(bad.as_ptr(), bad.len(), &mut status, err.as_mut_ptr(), 4, &mut err_len);
+            let h = cxrs_chat_filter_new(0, bad.as_ptr(), bad.len(), &mut status, err.as_mut_ptr(), 4, &mut err_len);
             assert!(h.is_null());
             assert_eq!(&err[..err_len], b"uncl");
-            assert!(cxrs_chat_filter_new(bad.as_ptr(), bad.len(), ptr::null_mut(), ptr::null_mut(), 0, ptr::null_mut()).is_null());
+            assert!(cxrs_chat_filter_new(0, bad.as_ptr(), bad.len(), ptr::null_mut(), ptr::null_mut(), 0, ptr::null_mut()).is_null());
+            // The same text is no error as plain text (kind 2 = contains).
+            let h = cxrs_chat_filter_new(2, bad.as_ptr(), bad.len(), &mut status, ptr::null_mut(), 0, ptr::null_mut());
+            assert_eq!(status, CHAT_FILTER_OK);
+            cxrs_chat_filter_free(h);
 
             let lone = [0x61u16, 0xdc00];
-            assert!(cxrs_chat_filter_new(lone.as_ptr(), lone.len(), &mut status, ptr::null_mut(), 0, ptr::null_mut()).is_null());
+            assert!(cxrs_chat_filter_new(0, lone.as_ptr(), lone.len(), &mut status, ptr::null_mut(), 0, ptr::null_mut()).is_null());
             assert_eq!(status, CHAT_FILTER_NOT_TEXT);
+            assert!(cxrs_chat_filter_new(9, pat.as_ptr(), pat.len(), &mut status, ptr::null_mut(), 0, ptr::null_mut()).is_null());
+            assert_eq!(status, CHAT_FILTER_BAD_KIND);
 
             // An empty pattern is a filter that passes every line.
-            let h = cxrs_chat_filter_new(ptr::null(), 0, &mut status, ptr::null_mut(), 0, ptr::null_mut());
+            let h = cxrs_chat_filter_new(0, ptr::null(), 0, &mut status, ptr::null_mut(), 0, ptr::null_mut());
             assert_eq!(status, CHAT_FILTER_OK);
-            assert_eq!(cxrs_chat_filter_matches(h, loot.as_ptr(), loot.len()), 1);
+            assert_eq!(cxrs_chat_filter_matches(h, loot.as_ptr(), loot.len(), FEEDBACK, 0), 1);
             cxrs_chat_filter_free(h);
 
             cxrs_chat_filter_free(ptr::null_mut());
-            assert_eq!(cxrs_chat_filter_matches(ptr::null(), xp.as_ptr(), xp.len()), 0);
+            assert_eq!(cxrs_chat_filter_matches(ptr::null(), xp.as_ptr(), xp.len(), FEEDBACK, 0), 0);
         }
     }
 

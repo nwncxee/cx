@@ -97,9 +97,9 @@ public sealed unsafe partial class ChatService
                 var tab = new Tab(wc.Tabs[j].Label, wc.Tabs[j].Mask);
                 if (!tab.Ephemeral) { kept.Add(tab); byIndex[j] = tab; }
             }
-            foreach (var (ti, bit, pattern) in wc.Filters)
+            foreach (var (ti, bit, kind, withName, pattern) in wc.Filters)
                 if ((uint)ti < (uint)byIndex.Length && byIndex[ti] is Tab filtered)
-                    filtered.Filters = TabFilters.With(filtered.Filters, bit, pattern);
+                    filtered.Filters = TabFilters.With(filtered.Filters, bit, kind, withName, pattern);
             if (i > 0 && wc.Tabs.Count > 0 && kept.Count == 0) continue;
 
             ChatWindow win;
@@ -145,7 +145,8 @@ public sealed unsafe partial class ChatService
             {
                 if (win.Tabs[j].Ephemeral) continue;
                 if (win.Tabs[j].Filters is TabFilters filters)
-                    foreach (ChannelFilter f in filters.Items) wc.Filters.Add((wc.Tabs.Count, f.Bit, f.Pattern));
+                    foreach (ChannelFilter f in filters.Items)
+                        if (f.Pattern.Length > 0) wc.Filters.Add((wc.Tabs.Count, f.Bit, f.Kind, f.WithName, f.Pattern));
                 wc.Tabs.Add((win.Tabs[j].Label, win.Tabs[j].ChannelMask));
             }
             config.Windows.Add(wc);
