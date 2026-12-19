@@ -18,7 +18,7 @@ Servers cannot override:
 
 - **General** and **Audio** settings (`general.*`, `sound.*`).
 - **Restart-only (`[restart]`)** settings, hardware quality ladders (`quality.*`, `mdl.*`, `models.*`, `dbtiles.*`), saved window coordinates/state (`*.x`, `*.y`, `*.placed`), and local diagnostic keys (`nui.cardfile`, `ui.customname`, `hotkeys.keydiag`, etc.).
-- **Forcing hotkeys or map exploration assists on:** A server can turn `hotkeys.enabled` and exploration-assist map knobs (`map.minimap`, `map.coords`, `map.transitions`, `map.trail`, `map.clickwalk`) **off (`0`)** or release them, never force them on against a player's preference. `map.lock`, `map.clickthrough`, and `map.minimapkey` stay strictly the player's own.
+- **Forcing hotkeys or map exploration assists on:** A server can turn `hotkeys.enabled` and exploration-assist map knobs (`map.minimap`, `map.coords`, `map.trail`, `map.clickwalk`) **off (`0`)** or release them, never force them on against a player's preference. `map.lock`, `map.clickthrough`, and `map.minimapkey` stay strictly the player's own.
 
 ## Volumetric fog (`vfog.*`)
 

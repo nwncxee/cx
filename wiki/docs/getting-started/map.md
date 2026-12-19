@@ -11,12 +11,11 @@ Opening your area map (with `M` or the stock HUD button) opens the CX Area Map i
 
 - **Smooth pan & cursor-centered zoom:** Drag anywhere on the map to pan, scroll the mouse wheel to zoom toward the cursor, or press **`Home`** (or click **Follow**) to recenter and lock onto your character.
 - **Seam-free tile grid & custom tilesets:** Explored tiles render on a shared pixel lattice with exact tile orientation and no limit on distinct tile textures per area. Turn on **Show tile grid** (`map.grid`) for subtle 10-metre tile boundaries.
-- **Collapsible searchable sidebar:** Toggle the pin & marker drawer to search across area pins, player pins, party members, explored area transitions, and server-pushed markers. Clicking an entry centers the map on it.
+- **Collapsible searchable sidebar:** Toggle the pin & marker drawer to search across area pins, player pins, party members, and server-pushed markers. Clicking an entry centers the map on it.
 - **Markers & interactions:**
   - **Area pins** (revealed only once their tile is explored, matching vanilla) send the standard click event when clicked.
   - **Player pins** can be added, edited, deleted, or **dragged to reposition** directly on the map.
   - **Party members & associates** stay visible over fog of war (red for party members, green for your own associates), matching vanilla.
-  - **Explored transitions** (`map.transitions`) mark area-transition doors and triggers once their tile is explored.
   - **Ctrl+Click** (or right-click **Walk Here**) walks toward that point (`map.clickwalk`).
   - **Alt+Click** (or right-click **Ping Location**) drops a temporary sonar ping visible on your map (and notifies CX-aware servers so they can relay party pings).
   - **DM jump:** Dungeon Masters can click (or right-click **DM Jump** / **DM Jump All Players**) exactly as in the stock map.
@@ -67,7 +66,7 @@ This works seamlessly on servers — including older pre-EE style servers — th
 Both the full map and the persistent minimap respect server map restrictions:
 
 - If a server disables the area map via `SetGuiPanelDisabled(..., GUI_PANEL_MINIMAP, TRUE)`, attempting to open the full map is refused (firing the standard disabled-panel event to the server), and the persistent minimap is hidden until the server re-enables the map. A server can also disable the map for one area only; then both come back when you leave it.
-- A CX-aware server can also hold specific exploration-assist knobs off (such as `map.minimap=0`, `map.coords=0`, `map.transitions=0`, `map.trail=0`, or `map.clickwalk=0`) for the current session without touching your `cx.cfg`. See [Area Map & Minimap (Server Policy)](../server/map-and-minimap.md).
+- A CX-aware server can also hold specific exploration-assist knobs off (such as `map.minimap=0`, `map.coords=0`, `map.trail=0`, or `map.clickwalk=0`) for the current session without touching your `cx.cfg`. See [Area Map & Minimap (Server Policy)](../server/map-and-minimap.md).
 
 ## Chat Commands
 
@@ -105,7 +104,6 @@ All settings live under **`/settings` → Interface → Map** and apply live:
 | `map.anim` | Tile discovery animation | `Wavefront` (`Wavefront` / `Soft fade` / `Off`) | Holdable | Discovery animation style for newly explored tiles. |
 | `map.coords` | Show coordinates | `on` | Disable-only | Shows world coordinates and tile indices on the map and minimap. |
 | `map.clock` | Minimap clock | `Local time` (`Local time` / `Server time` / `Module time` / `Off`) | Holdable | Selects the clock shown on the minimap label bar. |
-| `map.transitions` | Show explored transitions | `on` | Disable-only | Marks area-transition doors and triggers once their tile is explored. |
 | `map.trail` | Show breadcrumb trail | `off` | Disable-only | Draws a fading trail of recent footsteps in the current area. |
 | `map.grid` | Show tile grid | `off` | Holdable | Draws 10-metre tile boundaries over explored tiles on the full map. |
 | `map.edgeindicators` | Off-screen rim indicators | `on` | Holdable | Shows border pips pointing toward off-screen party members and server markers. |

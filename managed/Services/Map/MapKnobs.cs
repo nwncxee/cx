@@ -14,7 +14,7 @@ internal static class MapKnobs
 
     internal static readonly KnobGroup G;
     internal static readonly Knob<bool> Enabled, Minimap, Rotate, Lock, ClickThrough;
-    internal static readonly Knob<bool> Coords, Transitions, Trail, Grid, CameraCone, EdgeIndicators, ClickWalk, AboveNui;
+    internal static readonly Knob<bool> Coords, Trail, Grid, CameraCone, EdgeIndicators, ClickWalk, AboveNui;
     internal static readonly Knob<string> Shape, LabelPos, Clock, Anim, MinimapKey;
     internal static readonly Knob<float> MinimapSize, MinimapZoom, Opacity, MoveFade, Scale, FullOpacity;
     internal static readonly TextStyle Text;
@@ -75,8 +75,6 @@ internal static class MapKnobs
             new[] { "Local time", "Server time", "Module time", "Off" },
             parse: ParseClock,
             help: "Clock shown on the minimap: your local system time (default), server-pushed time with automatic timescale progression (falls back to module time), NWN module time, or off.").AllowServer();
-        Transitions = G.Toggle("transitions", "Show explored transitions", true,
-            help: "Marks doors and triggers with area transitions once their tile has been explored.").AllowServerDisableOnly();
         Trail = G.Toggle("trail", "Show breadcrumb trail", false,
             help: "Draws a fading trail of your recent footsteps within the current area.").AllowServerDisableOnly();
         CameraCone = G.Toggle("cameracone", "Show camera view cone", true,

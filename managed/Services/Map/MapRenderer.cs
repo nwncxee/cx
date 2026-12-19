@@ -10,7 +10,7 @@ namespace CX.Services.Map;
 /// Shared zero-alloc map renderer & hit-tester used by both the Full Area Map and the HUD Minimap.
 /// Draws seam-free lattice tiles via <see cref="TextRig.DrawSkin"/>, supports custom illustrated
 /// <c>map.overlay</c> artwork with optional per-tile fog masking, discovery wavefront rings,
-/// breadcrumb trails, transitions, area/player pins, party markers, custom server markers,
+/// breadcrumb trails, area/player pins, party markers, custom server markers,
 /// sonar pings, player arrow + camera cone, and clamped off-screen rim indicators.
 /// </summary>
 internal sealed class MapRenderer
@@ -175,24 +175,6 @@ internal sealed class MapRenderer
                     }
                     prevX = px;
                     prevY = py;
-                }
-            }
-
-            // 7. Explored area transitions
-            if (MapKnobs.Transitions.V)
-            {
-                for (int i = 0; i < snap.Transitions.Count; i++)
-                {
-                    TransitionMarker tr = snap.Transitions[i];
-                    xf.WorldToScreen(tr.Wx, tr.Wy, out float tx, out float ty);
-                    bool hot = hovered.Kind == MapHitKind.Transition && hovered.Index == i;
-                    float r = (hot ? 5.2f : 4.0f) * s;
-                    fg.QuadSolid(tx - r, ty - r, tx + r, ty - r, tx + r, ty + r, tx - r, ty + r, 0.08f, 0.12f, 0.16f, opacity * 0.90f);
-                    float ir = r - 1.2f * s;
-                    float cr = tr.IsDoor ? 0.92f : 0.45f;
-                    float cg = tr.IsDoor ? 0.68f : 0.85f;
-                    float cb = tr.IsDoor ? 0.30f : 0.80f;
-                    fg.QuadSolid(tx - ir, ty - ir, tx + ir, ty - ir, tx + ir, ty + ir, tx - ir, ty + ir, cr, cg, cb, opacity * 0.95f);
                 }
             }
 
@@ -535,7 +517,7 @@ internal sealed class MapRenderer
         }
     }
 
-    /// <summary>Hit-test markers, pins, party members, and transitions at screen point (<paramref name="mx"/>, <paramref name="my"/>),
+    /// <summary>Hit-test markers, pins, and party members at screen point (<paramref name="mx"/>, <paramref name="my"/>),
     /// rejecting items clipped outside the visible viewport.</summary>
     public static MapHit HitTest(
         MapModel model, in MapViewTransform xf, float mx, float my,
@@ -559,7 +541,7 @@ internal sealed class MapRenderer
         float bestD2 = hitR * hitR;
         MapHit best = default;
 
-        // Priority: Player pins -> Server markers -> Area pins -> Party -> Transitions
+        // Priority: Player pins -> Server markers -> Area pins -> Party
         for (int i = 0; i < snap.Pins.Count; i++)
         {
             MapPinEntry p = snap.Pins[i];
@@ -642,26 +624,6 @@ internal sealed class MapRenderer
         }
         if (best.Kind != MapHitKind.None) return best;
 
-        if (MapKnobs.Transitions.V)
-        {
-            for (int i = 0; i < snap.Transitions.Count; i++)
-            {
-                TransitionMarker tr = snap.Transitions[i];
-                xf.WorldToScreen(tr.Wx, tr.Wy, out float sx, out float sy);
-                if (!InClip(sx, sy)) continue;
-                float d2 = (mx - sx) * (mx - sx) + (my - sy) * (my - sy);
-                if (d2 <= bestD2)
-                {
-                    bestD2 = d2;
-                    best = new MapHit
-                    {
-                        Kind = MapHitKind.Transition, Index = i, Id = tr.ObjectId,
-                        Wx = tr.Wx, Wy = tr.Wy, Wz = snap.PlayerZ,
-                        Title = tr.Name, Detail = tr.IsDoor ? "Area Transition (Door)" : "Area Transition",
-                    };
-                }
-            }
-        }
         return best;
     }
 

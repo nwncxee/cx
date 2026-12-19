@@ -13,7 +13,6 @@ internal enum MapHitKind : byte
     AreaPin = 2,
     ServerMarker = 3,
     PartyMember = 4,
-    Transition = 5,
 }
 
 /// <summary>Result of hit-testing a map viewport.</summary>
