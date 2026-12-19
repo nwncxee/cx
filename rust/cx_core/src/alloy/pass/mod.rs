@@ -17,5 +17,6 @@ pub mod oit;
 pub mod post;
 pub mod sky_view;
 pub mod ssao;
+pub mod water;
 pub mod weather;
 pub mod wx_surface;
