@@ -354,6 +354,8 @@ struct Publish {
     boxed: bool,
     /// The moved slots sit sorted in the scratch, this many; none: scan every slot against the mirror.
     listed: Option<usize>,
+    /// A delta publish keeps the ring slot's mirrors; a full one leaves them unseeded, as the C# did.
+    mirror: bool,
 }
 
 /// Everything the cull holds on one device; replaced whole when the device is.
@@ -1003,7 +1005,7 @@ impl CullState {
         }
         let ni = n as i32;
         let Some(overflow) = delta else {
-            return Ok(Publish { at, n, copied, full_sph: true, full_box: true, boxed, listed: Some(0) });
+            return Ok(Publish { at, n, copied, full_sph: true, full_box: true, boxed, listed: Some(0), mirror: false });
         };
         let full_sph = self.sph[at].fresh || self.slots[at] < ni || !self.sph_valid[at] || self.sph_mirror[at].len() < n * SPHERE_BYTES;
         let full_box = !boxed
@@ -1028,7 +1030,7 @@ impl CullState {
                 m.resize(want, 0);
             }
         }
-        Ok(Publish { at, n, copied, full_sph, full_box, boxed, listed })
+        Ok(Publish { at, n, copied, full_sph, full_box, boxed, listed, mirror: true })
     }
 
     fn send_publish(&mut self, e: &mut Encoder, p: &Publish, inp: &Inputs) {
@@ -1039,7 +1041,9 @@ impl CullState {
             if sb > 0 {
                 e.update_buffer(sbuf, 0, sph);
             }
-            self.sph_mirror[p.at][..sb].copy_from_slice(sph);
+            if p.mirror {
+                self.sph_mirror[p.at][..sb].copy_from_slice(sph);
+            }
         }
         if p.full_box {
             if p.copied == 0 {
@@ -1051,7 +1055,7 @@ impl CullState {
                     e.zero_buffer(bbuf, boxes.len() as i64, (bb - boxes.len()) as i64);
                 }
             }
-            if p.boxed {
+            if p.boxed && p.mirror {
                 self.box_mirror[p.at][..bb].copy_from_slice(boxes);
             }
         }
@@ -1070,8 +1074,8 @@ impl CullState {
     fn commit_publish(&mut self, p: &Publish) {
         self.sph[p.at].fresh = false;
         self.boxes[p.at].fresh = false;
-        self.sph_valid[p.at] = true;
-        self.box_valid[p.at] = p.boxed;
+        self.sph_valid[p.at] = p.mirror;
+        self.box_valid[p.at] = p.mirror && p.boxed;
         self.slots[p.at] = p.n as i32;
         self.sph_at = p.at;
     }

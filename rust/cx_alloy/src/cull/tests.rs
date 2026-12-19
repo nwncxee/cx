@@ -164,6 +164,35 @@ fn a_delta_publish_sends_only_the_moved_runs_into_the_other_ring_slot() {
 }
 
 #[test]
+fn a_full_publish_leaves_its_mirror_behind_so_the_next_delta_into_it_goes_whole() {
+    let _serial = TEST_SERIAL.lock();
+    let dev = FakeDevice::new(1);
+    let mut s = CullState::fresh(0);
+    let mut d = data(100);
+    for _ in 0..2 {
+        cmds(&run(&mut s, &dev, &frame(2, 100, 0), &inputs(&d, &[], &[])));
+    }
+    // a full publish alone (the caster check's): its slot's mirror is not brought level
+    d.sph[10 * 16] = 7;
+    let mut p = args(OP_PUBLISH, 0, 0);
+    (p.sphere_slots, p.box_n) = (100, 100);
+    let out = run(&mut s, &dev, &p, &inputs(&d, &[], &[]));
+    assert_eq!(cmds(&out)[0].3, 1600, "whole");
+    let full_at = s.sph_at;
+    assert!(!s.sph_valid[full_at] && !s.box_valid[full_at]);
+    let mut a = frame(2, 100, 0);
+    a.flags &= !FLAG_FULL;
+    cmds(&run(&mut s, &dev, &a, &inputs(&d, &[10], &[10])));
+    assert_eq!(s.sph_at, full_at ^ 1);
+    let c = cmds(&run(&mut s, &dev, &a, &inputs(&d, &[], &[])));
+    assert_eq!(s.sph_at, full_at);
+    let sph = s.sph[full_at].id.0;
+    let ups: Vec<_> = c.iter().filter(|c| c.0 == "update" && c.1 == sph).copied().collect();
+    assert_eq!(ups, [("update", sph, 0, 1600)], "its mirror was never levelled: sent whole, not as runs");
+    assert!(s.sph_valid[full_at] && s.box_valid[full_at]);
+}
+
+#[test]
 fn a_grown_table_retires_the_old_bounds_until_the_next_publish() {
     let _serial = TEST_SERIAL.lock();
     let dev = FakeDevice::new(1);
