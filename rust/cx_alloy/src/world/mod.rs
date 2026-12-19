@@ -1,6 +1,6 @@
-//! The opaque world (C# \`AlloyRenderer.VkPasses.cs\`: \`VkPrepass\` and the G-buffer pass): the depth prepass, and
+//! The opaque world (C# `AlloyRenderer.VkPasses.cs`: `VkPrepass` and the G-buffer pass): the depth prepass, and
 //! the colour pass's opaque, cutout, coverage-tail and solid-wash ranges. Each is one render pass of indexed
-//! batches over the mesh arena, drawn by the shim's colour programs ([\`crate::colour\`]).
+//! batches over the mesh arena, drawn by the shim's colour programs ([`crate::colour`]).
 //!
 //! The shim still decides everything per batch, as its issue loop always has: which program, the depth rule, the
 //! cut, the blend pair, which batches sit out, and each program's loose block (filled and staged in the frame's
@@ -26,7 +26,7 @@ use crate::{encoded, status};
 #[cfg(test)]
 mod tests;
 
-/// The attachment sets a batch draws into (C# \`VkTargets\`, by value).
+/// The attachment sets a batch draws into (C# `VkTargets`, by value).
 pub mod targets {
     pub const PREPASS: u8 = 0;
     pub const COLOUR: u8 = 1;
@@ -47,7 +47,7 @@ pub mod targets {
     pub const OIT_FOLIAGE: u8 = 16;
 }
 
-/// What a bind's program writes, for the variants that depend on it ([\`WorldBind::flags\`]).
+/// What a bind's program writes, for the variants that depend on it ([`WorldBind::flags`]).
 pub mod flags {
     /// Writes the G-buffer (the deferred lit program, a deferred twin): its G-buffer lanes are written.
     pub const DEFERRED: u8 = 1;
@@ -57,17 +57,17 @@ pub mod flags {
     pub const PROBE_ALPHA: u8 = 4;
 }
 
-/// The colour pass's lanes (C# \`GbufFirst\`, \`SsrRecFirst\`, \`ColourTargets\`, \`PrepassTargets\`).
+/// The colour pass's lanes (C# `GbufFirst`, `SsrRecFirst`, `ColourTargets`, `PrepassTargets`).
 const GBUF_FIRST: usize = 4;
 const SSR_REC_FIRST: usize = 2;
 const COLOUR_TARGETS: i32 = 8;
 const PREPASS_TARGETS: i32 = 2;
 
-/// The pass's frame inputs (C# mirror \`RustAlloyWorldFrame\`, 336 bytes).
+/// The pass's frame inputs (C# mirror `RustAlloyWorldFrame`, 336 bytes).
 #[derive(Clone, Copy, Debug, Default, Pod, Zeroable)]
 #[repr(C)]
 pub struct WorldFrame {
-    /// The render pass: \`n_colors\` colour attachments and the scene depth.
+    /// The render pass: `n_colors` colour attachments and the scene depth.
     pub colors: [ColorAttachment; MAX_COLORS],
     pub depth: DepthAttachment,
     pub n_colors: i32,
@@ -75,37 +75,39 @@ pub struct WorldFrame {
     pub viewport_h: i32,
     /// The mesh arena's 16-bit index buffer; null and nothing draws.
     pub index: BufferId,
-    /// The cull's command and count buffers for this phase, when \`indirect\`; a command is \`cmd_stride\` bytes.
+    /// The cull's command and count buffers for this phase, when `indirect`; a command is `cmd_stride` bytes.
     pub commands: BufferId,
     pub counts: BufferId,
     pub cmd_stride: i32,
     /// The pass and engine blocks' sizes, the range a bind's staged copy is bound with.
     pub pass_bytes: i32,
     pub engine_bytes: i32,
-    /// The deferred walk's surface record, for a bind that inherits it ([\`WorldBind::light_rec\`]); a null image
+    /// The deferred walk's surface record, for a bind that inherits it ([`WorldBind::light_rec`]); a null image
     /// leaves such a bind the stand-in.
     pub light_rec: ImageBinding,
-    /// The coverage layer's sample count (for [\`targets::COVER\`]).
+    /// The coverage layer's sample count (for [`targets::COVER`]).
     pub samples: u8,
-    /// The reflection record's second lane (a [\`Format\`]).
+    /// The reflection record's second lane (a [`Format`]).
     pub ssr_rec_w: u8,
-    /// The device clamps depth (for [\`targets::COVER_DEPTH\`]).
+    /// The device clamps depth (for [`targets::COVER_DEPTH`]).
     pub depth_clamp: u8,
     /// Draw each batch from the cull's commands, rather than from the draw table's lists.
     pub indirect: u8,
-    /// The depth compare a pipeline is made with (\`WorldDepth.NearerOrEqual\`); each batch sets its own.
+    /// The depth compare a pipeline is made with (`WorldDepth.NearerOrEqual`); each batch sets its own.
     pub compare: u8,
-    pub _pad: [u8; 3],
+    /// The pass is the depth prepass (or its retest), not the G-buffer pass: named in the LIVE line.
+    pub prepass: u8,
+    pub _pad: [u8; 2],
 }
 
 /// One program bind: what the shim's issue loop bound when the program or the diffuse changed (C# mirror
-/// \`RustAlloyWorldBind\`, 48 bytes).
+/// `RustAlloyWorldBind`, 48 bytes).
 #[derive(Clone, Copy, Debug, Default, Pod, Zeroable)]
 #[repr(C)]
 pub struct WorldBind {
-    /// Its program (\`VkProg.Rust\`).
+    /// Its program (`VkProg.Rust`).
     pub prog: ProgHandle,
-    /// Its loose block, staged in the arena by the shim; \`loose_at\` -1 is none (the zero buffer).
+    /// Its loose block, staged in the arena by the shim; `loose_at` -1 is none (the zero buffer).
     pub loose_at: i32,
     pub loose_len: i32,
     /// The pass and engine blocks it reads, staged in the arena; -1 binds the zero buffer.
@@ -116,18 +118,18 @@ pub struct WorldBind {
     pub own_n: i32,
     pub images_at: i32,
     pub images_n: i32,
-    /// Reads the deferred walk's surface record ([\`WorldFrame::light_rec\`]) rather than the stand-in.
+    /// Reads the deferred walk's surface record ([`WorldFrame::light_rec`]) rather than the stand-in.
     pub light_rec: u8,
-    /// [\`flags\`]
+    /// [`flags`]
     pub flags: u8,
     pub _pad: [u8; 6],
 }
 
-/// The per-batch push the colour programs read (C# \`VkBatchPush\`, \`VkGlsl.Push\`'s order).
+/// The per-batch push the colour programs read (C# `VkBatchPush`, `VkGlsl.Push`'s order).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Pod, Zeroable)]
 #[repr(C)]
 pub struct WorldPush {
-    /// The batch's first draw-table slot; the pass writes it from [\`WorldBatch::start\`].
+    /// The batch's first draw-table slot; the pass writes it from [`WorldBatch::start`].
     pub draw_base: i32,
     pub alpha_cut: f32,
     pub ssao_on: i32,
@@ -138,7 +140,7 @@ pub struct WorldPush {
     pub pull: f32,
 }
 
-/// One batch: a run of the draw table drawn by one bind under one state (C# mirror \`RustAlloyWorldBatch\`, 68
+/// One batch: a run of the draw table drawn by one bind under one state (C# mirror `RustAlloyWorldBatch`, 68
 /// bytes).
 #[derive(Clone, Copy, Debug, Default, Pod, Zeroable)]
 #[repr(C)]
@@ -155,9 +157,9 @@ pub struct WorldBatch {
     pub group: i32,
     pub depth: DepthState,
     pub raster: RasterState,
-    /// [\`targets\`]
+    /// [`targets`]
     pub targets: u8,
-    /// 0 for none, else \`1 + src * 8 + dst\` over the engine's blend-mode indices.
+    /// 0 for none, else `1 + src * 8 + dst` over the engine's blend-mode indices.
     pub blend: u8,
     /// A sorted batch draws all of its commands, with no count.
     pub sorted: u8,
@@ -167,7 +169,7 @@ pub struct WorldBatch {
     pub tag: u8,
 }
 
-/// What a record answers (C# mirror \`RustAlloyWorldOut\`, 24 bytes).
+/// What a record answers (C# mirror `RustAlloyWorldOut`, 24 bytes).
 #[derive(Clone, Copy, Debug, Default, Pod, Zeroable)]
 #[repr(C)]
 pub struct WorldOut {
@@ -179,9 +181,9 @@ pub struct WorldOut {
     /// Batches that did not draw: a program Rust does not hold, a refused pipeline, a bind with a block the frame
     /// lacks, a run outside the lists, no index buffer.
     pub sat_out: i32,
-    /// The bytes pending for \`cxrs_alloy_take\`.
+    /// The bytes pending for `cxrs_alloy_take`.
     pub bytes: i32,
-    /// The arena's end, for the shim's \`ArenaUsed\`.
+    /// The arena's end, for the shim's `ArenaUsed`.
     pub used: i32,
 }
 
@@ -198,7 +200,7 @@ pub struct WorldInputs<'a> {
     pub frame_binds: &'a FrameBinds,
 }
 
-/// The world's lifetime owner. Its pipelines belong to the programs ([\`colour::COLOUR\`]).
+/// The world's lifetime owner. Its pipelines belong to the programs ([`colour::COLOUR`]).
 pub struct WorldState {
     key: usize,
     /// Said LIVE (once per device and shader reload).
@@ -237,8 +239,8 @@ impl WorldState {
     }
 
     /// Records the pass into the shared encoder: the arena's range uploaded, then the render pass with every batch
-    /// that can draw. The render pass is recorded with no batch too: it clears. \`FAILED\` when the device refused
-    /// the recording; each batch's \`drawn\` says whether it drew.
+    /// that can draw. The render pass is recorded with no batch too: it clears. `FAILED` when the device refused
+    /// the recording; each batch's `drawn` says whether it drew.
     pub fn record(
         &mut self,
         colours: &mut ColourState,
@@ -370,20 +372,22 @@ impl WorldState {
         if drawn > 0 && out.status == status::RECORDED && !self.live {
             self.live = true;
             let said = if self.sat_out > 0 { alloc::format!(", {} sat out", self.sat_out) } else { alloc::string::String::new() };
+            // one record's count, not the frame's: the prepass records first, and only the batches it takes
+            let which = if f.prepass != 0 { "the depth prepass" } else { "the G-buffer pass" };
             global_always(&alloc::format!(
-                "AlloyRenderer: the Vulkan world pass is LIVE (Rust) -- {drawn} of {} batches drawn{said}",
+                "AlloyRenderer: the Vulkan world pass is LIVE (Rust) -- its first drawing record, {which}, drew {drawn} of its {} batches{said} (the frame's totals are on the [alloy] stats line)",
                 batches.len()
             ));
         }
     }
 }
 
-/// The arena range \`[at, at + bytes)\`, \`None\` for \`at\` -1 (or any negative).
+/// The arena range `[at, at + bytes)`, `None` for `at` -1 (or any negative).
 fn staged(arena: &Arena<'_>, at: i32, bytes: i32) -> Option<BufferBinding> {
     (at >= 0).then(|| BufferBinding { slot: 0, buffer: arena.buffer(), offset: i64::from(at), bytes: i64::from(bytes.max(0)) })
 }
 
-/// A disabled blend that masks \`masked\` (C# \`new AttachmentBlend(Masked: ...)\`: one and zero factors).
+/// A disabled blend that masks `masked` (C# `new AttachmentBlend(Masked: ...)`: one and zero factors).
 const fn masked(masked: ColorMask) -> AttachmentBlend {
     AttachmentBlend {
         enable: 0,
@@ -396,8 +400,8 @@ const fn masked(masked: ColorMask) -> AttachmentBlend {
     }
 }
 
-/// The pipeline a batch draws with (C# \`VkTryPipeline\`'s description): its format, its targets' shape and
-/// blend, with the depth and raster state each batch sets after it. \`None\` for targets this pass does not draw
+/// The pipeline a batch draws with (C# `VkTryPipeline`'s description): its format, its targets' shape and
+/// blend, with the depth and raster state each batch sets after it. `None` for targets this pass does not draw
 /// (the decal layer and the OIT targets, whose shapes are their own passes').
 pub fn pipe_state(f: &WorldFrame, b: &WorldBatch, prog_flags: u8) -> Option<PipeState> {
     let mut t = AttachmentFormats { depth: Format::D32F as u8, samples: 1, ..AttachmentFormats::default() };
@@ -473,7 +477,7 @@ pub fn pipe_state(f: &WorldFrame, b: &WorldBatch, prog_flags: u8) -> Option<Pipe
     })
 }
 
-/// \`items[at..at + n]\`, empty when that is not inside.
+/// `items[at..at + n]`, empty when that is not inside.
 fn slice<T>(items: &[T], at: i32, n: i32) -> &[T] {
     match (usize::try_from(at), usize::try_from(n)) {
         (Ok(a), Ok(n)) => a.checked_add(n).and_then(|e| items.get(a..e)).unwrap_or(&[]),
@@ -481,5 +485,5 @@ fn slice<T>(items: &[T], at: i32, n: i32) -> &[T] {
     }
 }
 
-/// The lifetime owner. Lock order: [\`colour::COLOUR\`], this, then [\`crate::encoded\`].
+/// The lifetime owner. Lock order: [`colour::COLOUR`], this, then [`crate::encoded`].
 pub static WORLD: SpinMutex<WorldState> = SpinMutex::new(WorldState::fresh(0));
