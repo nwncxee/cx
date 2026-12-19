@@ -84,6 +84,7 @@ pub mod hdr_space;
 pub mod highlight;
 pub mod light_grid;
 pub mod lightmap;
+pub mod lut;
 pub mod motion;
 pub mod oit;
 pub mod post;
@@ -284,6 +285,7 @@ pub fn forget_device(key: usize) {
     highlight::HIGHLIGHT.lock().forget(key);
     dof::DOF.lock().forget(key);
     fsr::FSR.lock().forget(key);
+    lut::LUT.lock().forget(key);
 }
 
 /// Serialises tests that share the process-wide owners (a test module, so the statics gate does not count it).

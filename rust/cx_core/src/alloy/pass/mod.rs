@@ -18,6 +18,7 @@ pub mod light_grid;
 pub mod lighting;
 pub mod lightmap_gpu;
 pub mod lightmap_pack;
+pub mod lut;
 pub mod motion;
 pub mod oit;
 pub mod post;

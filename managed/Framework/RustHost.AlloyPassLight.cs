@@ -200,50 +200,6 @@ internal struct RustVec3Out
     public float X, Y, Z;
 }
 
-/// <summary>Parsed `.cube` header matching `cx_core::alloy::pass::lighting::LutCubeHeaderOut`.</summary>
-[StructLayout(LayoutKind.Sequential)]
-internal struct RustLutCubeHeaderOut
-{
-    public byte Err;
-    private byte _p0, _p1, _p2;
-    public int Size;
-    public int EntryCount;
-    public int ErrLine;
-    public float DomMinX, DomMinY, DomMinZ;
-    public float DomMaxX, DomMaxY, DomMaxZ;
-    public float ScaleX, ScaleY, ScaleZ;
-    public float BiasX, BiasY, BiasZ;
-}
-
-/// <summary>POD crossfade state matching `cx_core::alloy::pass::lighting::LutFadeStatePod`.</summary>
-[StructLayout(LayoutKind.Sequential)]
-internal struct RustLutFadeStatePod
-{
-    public ulong CurId;
-    public ulong PrevId;
-    public ulong LastWantId;
-    public double LastSec;
-    public float CurStartW;
-    public float CurTargetW;
-    public float PrevStartW;
-    public float LastWantStrength;
-    public float Elapsed;
-    public float Duration;
-    public byte HasTarget;
-    public byte HasTime;
-    private byte _p0, _p1, _p2, _p3, _p4, _p5;
-}
-
-/// <summary>LUT crossfade output matching `cx_core::alloy::pass::lighting::LutFadeStepOut`.</summary>
-[StructLayout(LayoutKind.Sequential)]
-internal struct RustLutFadeStepOut
-{
-    public ulong CurId;
-    public ulong PrevId;
-    public float CurW;
-    public float PrevW;
-}
-
 public static unsafe partial class RustHost
 {
     // =======================================================================
@@ -817,22 +773,6 @@ public static unsafe partial class RustHost
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     [SuppressGCTransition]
-    private static extern int cxrs_p18_pass_light_lut_cube_texel_count(int size);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    [SuppressGCTransition]
-    private static extern int cxrs_p18_pass_light_lut_cube_float_count(int size);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    [SuppressGCTransition]
-    private static extern int cxrs_p18_pass_light_lut_hald_cube_size(int w, int h);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    [SuppressGCTransition]
-    private static extern byte cxrs_p18_pass_light_lut_tga_is_strip(int w, int h);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    [SuppressGCTransition]
     private static extern nuint cxrs_p18_pass_light_lut_sanitize_resref(byte* rawPtr, nuint rawLen, byte* outPtr, nuint outCap);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
@@ -851,16 +791,6 @@ public static unsafe partial class RustHost
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     [SuppressGCTransition]
     private static extern byte cxrs_p18_pass_light_lut_policy_can_insert(byte exists, nuint count);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern byte cxrs_p18_pass_light_lut_parse_cube(
-        byte* rawPtr, nuint rawLen, float* outRgbPtr, nuint outRgbLen, RustLutCubeHeaderOut* outHdr);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    [SuppressGCTransition]
-    private static extern byte cxrs_p18_pass_light_lut_step_fade(
-        RustLutFadeStatePod* state, ulong wantId, float wantStrength, float fadeSec, double nowSec,
-        RustLutFadeStepOut* outStep);
 
     // =======================================================================
     // Managed Wrappers
@@ -1424,11 +1354,6 @@ public static unsafe partial class RustHost
 
     // ---- LutFormat, LutPass & LutPolicy ----
 
-    internal static int P18PassLightLutCubeTexelCount(int size) => cxrs_p18_pass_light_lut_cube_texel_count(size);
-    internal static int P18PassLightLutCubeFloatCount(int size) => cxrs_p18_pass_light_lut_cube_float_count(size);
-    internal static int P18PassLightLutHaldCubeSize(int w, int h) => cxrs_p18_pass_light_lut_hald_cube_size(w, h);
-    internal static bool P18PassLightLutTgaIsStrip(int w, int h) => cxrs_p18_pass_light_lut_tga_is_strip(w, h) != 0;
-
     internal static string? P18PassLightLutSanitizeResRef(string? raw)
     {
         if (string.IsNullOrEmpty(raw)) return null;
@@ -1474,30 +1399,4 @@ public static unsafe partial class RustHost
 
     internal static bool P18PassLightLutPolicyCanInsert(bool exists, int count)
         => count >= 0 && cxrs_p18_pass_light_lut_policy_can_insert(exists ? (byte)1 : (byte)0, (nuint)count) != 0;
-
-    internal static RustLutCubeHeaderOut P18PassLightLutParseCubeHeader(ReadOnlySpan<byte> raw)
-    {
-        RustLutCubeHeaderOut h = default;
-        fixed (byte* p = raw)
-            cxrs_p18_pass_light_lut_parse_cube(p, (nuint)raw.Length, null, 0, &h);
-        return h;
-    }
-
-    internal static RustLutCubeHeaderOut P18PassLightLutParseCube(ReadOnlySpan<byte> raw, Span<float> outRgb)
-    {
-        RustLutCubeHeaderOut h = default;
-        fixed (byte* p = raw)
-        fixed (float* rp = outRgb)
-            cxrs_p18_pass_light_lut_parse_cube(p, (nuint)raw.Length, rp, (nuint)outRgb.Length, &h);
-        return h;
-    }
-
-    internal static RustLutFadeStepOut P18PassLightLutStepFade(
-        ref RustLutFadeStatePod state, ulong wantId, float wantStrength, float fadeSec, double nowSec)
-    {
-        RustLutFadeStepOut o = default;
-        fixed (RustLutFadeStatePod* sp = &state)
-            cxrs_p18_pass_light_lut_step_fade(sp, wantId, wantStrength, fadeSec, nowSec, &o);
-        return o;
-    }
 }

@@ -1350,7 +1350,7 @@ fn parse_pair(mut s: &[u8]) -> Option<(f32, f32)> {
     Some((parse_finite_f32(t0)?, parse_finite_f32(t1)?))
 }
 
-/// Zero-allocation `#![no_std]` Adobe/Iridas `.cube` 3D LUT parser (`LutFormat.TryParseCube`).
+/// Zero-allocation `#![no_std]` Adobe/Iridas `.cube` 3D LUT parser (`lut::lut_decode`).
 /// Validates UTF-8/ASCII syntax, cube size (`2..=65`), finite non-degenerate domain, and exact
 /// `N^3` entry count. Clamps decoded RGB channels to finite `binary16` range `[-65504, 65504]`
 /// to prevent `Rgba16F` `+Inf` fireflies from malformed `.cube` assets.
@@ -1486,7 +1486,8 @@ pub fn lut_parse_cube(mut raw: &[u8], mut out_rgb: Option<&mut [f32]>) -> LutCub
         return fail(LUT_ERR_MISSING_SIZE, 0);
     }
     if count != expected {
-        return fail(LUT_ERR_TRUNCATED, count);
+        // the side and what it held, for the refusal's wording
+        return LutCubeHeaderOut { size, entry_count: count, ..fail(LUT_ERR_TRUNCATED, count) };
     }
     let Some((scale, bias)) = lut_scale_bias(size, dom_min, dom_max) else {
         return fail(LUT_ERR_INVERTED_DOMAIN, 0);

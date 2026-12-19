@@ -38,6 +38,7 @@ pub mod pass_probe;
 pub mod pass_light;
 pub mod pass_light_grid;
 pub mod pass_lightmap;
+pub mod pass_lut;
 pub mod pass_motion;
 pub mod pass_oit;
 pub mod pass_sky;
