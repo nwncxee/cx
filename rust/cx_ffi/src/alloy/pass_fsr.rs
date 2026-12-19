@@ -119,7 +119,8 @@ mod tests {
         assert_eq!(unsafe { cxrs_alloy_fsr_begin(core::ptr::null(), &f, &mut o) }, failed);
         assert_eq!(unsafe { cxrs_alloy_fsr_record(core::ptr::null(), &f, &mut o) }, failed);
         let no = core::ptr::null_mut();
-        assert_eq!(unsafe { cxrs_alloy_fsr_command(core::ptr::null(), 8, 8, 0.0, 0.0, 16.0, 0.1, 100.0, 1.0, 1, no) }, 0);
+        let none = core::ptr::null();
+        assert_eq!(unsafe { cxrs_alloy_fsr_command(none, 8, 8, 0.0, 0.0, 16.0, 0.1, 100.0, 1.0, 1, no) }, 0);
         let mut c = UpscaleCmd::default();
         let ids = [1, 2, 3, 4, 5, 6];
         assert_eq!(unsafe { cxrs_alloy_fsr_command(&ids, 8, 8, 0.5, 0.0, 16.0, 0.1, 100.0, 1.0, 1, &mut c) }, 1);

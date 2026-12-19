@@ -74,7 +74,7 @@ pub extern "C" fn cxrs_alloy_dof_revoke() {
     DOF.lock().revoke();
 }
 
-/// Context loss: the focus, its reads and the device's names start over.
+/// Context loss: the focus and its reads start over; the device's objects stay with it.
 #[unsafe(no_mangle)]
 pub extern "C" fn cxrs_alloy_dof_reset() {
     DOF.lock().reset();
@@ -172,7 +172,8 @@ mod tests {
         assert_eq!(unsafe { cxrs_alloy_dof_focus(core::ptr::null(), &mut b) }, 0);
         assert_eq!(unsafe { cxrs_alloy_dof_focus(&s, core::ptr::null_mut()) }, 0);
         assert_eq!(unsafe { cxrs_alloy_dof_ease(&b, core::ptr::null(), 0.1, &mut b) }, 0);
-        assert_eq!(unsafe { cxrs_alloy_dof_command(1, 2, 3, core::ptr::null(), 8, 0.1, 100.0, 0.0, 0.0, core::ptr::null_mut()) }, 0);
+        let no = core::ptr::null_mut();
+        assert_eq!(unsafe { cxrs_alloy_dof_command(1, 2, 3, core::ptr::null(), 8, 0.1, 100.0, 0.0, 0.0, no) }, 0);
         assert_eq!(unsafe { cxrs_alloy_dof_landed(-5, 1, core::ptr::null()) }, 0);
         let sizes = [0, 1, 2, 3].map(|w| cxrs_alloy_dof_abi_size(w));
         assert_eq!(sizes, [92, 64, 28, 0]);

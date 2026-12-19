@@ -177,9 +177,12 @@ impl DofState {
         }
     }
 
-    /// Context loss (C# `DepthOfField.Forget`): start over without destroying, the device's objects being gone.
+    /// Context loss (C# `DepthOfField.Forget`): the focus and its reads start over. The output and the read buffer are
+    /// the device's and stay with it ([`DofState::forget`] drops them with it); a read still in flight lands unheard.
     pub fn reset(&mut self) {
-        *self = Self::fresh(0);
+        self.band = Band { near: 0.0, far: 0.0, reference: 0.0 };
+        (self.has_band, self.reading, self.ahead) = (false, false, [0.0; 3]);
+        self.read_gen = self.read_gen.wrapping_add(1);
     }
 
     /// Destroys what the pass made on `dev`, and forgets it.
@@ -188,7 +191,7 @@ impl DofState {
             dev.drop_image(self.out);
             dev.drop_buffer(self.read);
         }
-        self.reset();
+        *self = Self::fresh(0);
     }
 
     /// World edge, or a camera cut: the next frame takes its focus whole.

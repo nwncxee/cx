@@ -198,6 +198,28 @@ fn a_mouse_focus_reads_the_texel_under_it_once_at_a_time() {
 }
 
 #[test]
+fn context_loss_starts_the_focus_over_and_keeps_the_device_objects() {
+    let _g = TEST_SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    let dev = FakeDevice::new(1);
+    let mut s = DofState::fresh(0);
+    let f = frame(64, 64);
+    let r = recorded(&mut s, &dev, &f, &KNOBS, 1.0);
+    let _ = seen(r.bytes);
+    let a = asked(&mut s, &dev, &f, FOCUS_MOUSE);
+    let _ = seen(a.bytes);
+    s.reset();
+    assert!(!s.landed(a.ticket, true, [0.5; 3]), "a read from before is not heard");
+    assert!(!s.has_band && s.mouse_depth() == 0.0);
+    let again = asked(&mut s, &dev, &f, FOCUS_MOUSE);
+    let _ = seen(again.bytes);
+    assert_eq!((again.status, again.read), (status::RECORDED, a.read), "the read buffer is kept");
+    let r2 = recorded(&mut s, &dev, &f, &KNOBS, 1.0);
+    let _ = seen(r2.bytes);
+    assert_eq!(r2.cmd.output, r.cmd.output, "the output is kept");
+    assert_eq!((dev.live("image"), dev.live("buffer")), (1, 1));
+}
+
+#[test]
 fn the_live_frame_focuses_on_what_landed() {
     let _g = TEST_SERIAL.lock().unwrap_or_else(|e| e.into_inner());
     let dev = FakeDevice::new(1);
