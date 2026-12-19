@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using CX.Framework;
+using CX.Services.Interact;
 using CX.Ui;
 
 namespace CX.Services.Spellbook;
@@ -9,7 +10,12 @@ namespace CX.Services.Spellbook;
 /// its own copy of the steps, so editing a sequence never changes what is already being cast.</summary>
 internal sealed class AutoBuffState
 {
+    /// <summary>One sequence's hotkey: the stored chord and what it parses to.</summary>
+    internal readonly record struct KeyBind(string Name, string Chord, int Code, int Mods);
+
     public readonly List<string> Names = new();
+    /// <summary>The sequences that have a hotkey; one without is not listed.</summary>
+    public readonly List<KeyBind> Keys = new();
     public string Active = "";
     public readonly List<CxBuffStep> Steps = new(SpellbookStore.MaxBuffSteps);
     public CxBuffRun Run;
@@ -19,6 +25,17 @@ internal sealed class AutoBuffState
     public long NextPollMs;
 
     public bool Running => Run.Phase != 0;
+
+    /// <summary>The selected sequence's hotkey as stored, or "" when it has none.</summary>
+    public string ActiveKey
+    {
+        get
+        {
+            foreach (KeyBind k in Keys)
+                if (string.Equals(k.Name, Active, StringComparison.OrdinalIgnoreCase)) return k.Chord;
+            return "";
+        }
+    }
 
     /// <summary>The step being cast when the running sequence is the selected one, else -1.</summary>
     public int RunningStep
@@ -37,7 +54,10 @@ public sealed partial class SpellbookService
     private const long BuffStallMs = 15000;
     private const string DefaultBuffSeq = "Buffs";
 
-    internal sealed record BuffAddTag(uint SpellId, byte ClassIdx, byte DomainLevel, byte Meta, bool Spontaneous);
+    /// <summary>Add this spell to sequence <see cref="Seq"/>; "" asks for a new sequence.</summary>
+    internal sealed record BuffAddTag(string Seq, uint SpellId, byte ClassIdx, byte DomainLevel, byte Meta, bool Spontaneous);
+    /// <summary>A sequence picked for a spell that still has to say which of its sub-spells is meant.</summary>
+    internal sealed record BuffSeqPickTag(string Seq, SpellInfo Parent, byte ClassIdx, byte DomainLevel, byte Meta, bool Spontaneous);
 
     private static void WireBuffCallbacks()
     {
@@ -48,6 +68,7 @@ public sealed partial class SpellbookService
         _s.Book.OnBuffRunToggle = BuffRunToggle;
         _s.Book.OnBuffMove = BuffMove;
         _s.Book.OnBuffRemove = BuffRemove;
+        _s.Book.OnBuffKey = BuffSetKey;
     }
 
     /// <summary>The key sequences are filed under, or "" while the roster has not named the character yet.</summary>
@@ -61,13 +82,109 @@ public sealed partial class SpellbookService
     {
         AutoBuffState b = _s.Buffs;
         b.Names.Clear();
+        b.Keys.Clear();
         b.Steps.Clear();
         b.Active = "";
         string ck = BuffCharKey();
         if (ck.Length == 0) return;
         b.Names.AddRange(SpellbookStore.ListBuffSeqs(ck));
+        BuffReloadKeys(ck);
         b.Active = FindBuffName(b.Names, SpellbookStore.LoadActiveBuffSeq(ck)) ?? (b.Names.Count > 0 ? b.Names[0] : "");
         BuffLoadSteps(ck);
+    }
+
+    private static void BuffReloadKeys(string ck)
+    {
+        AutoBuffState b = _s.Buffs;
+        b.Keys.Clear();
+        foreach (string name in b.Names)
+        {
+            string chord = SpellbookStore.LoadBuffKey(ck, name);
+            if (chord.Length == 0) continue;
+            KeyNames.ParseChord(chord, out int code, out int mods);
+            if (code != 0) b.Keys.Add(new AutoBuffState.KeyBind(name, chord, code, mods));
+        }
+    }
+
+    /// <summary>The sequence whose hotkey is this press, or null.</summary>
+    private static string? BuffSeqForKey(int code, int sdlMods)
+    {
+        foreach (AutoBuffState.KeyBind k in _s.Buffs.Keys)
+            if (k.Code == code && KeyNames.ModsMatch(sdlMods, k.Mods)) return k.Name;
+        return null;
+    }
+
+    private static bool BuffHasKeyCode(int code)
+    {
+        foreach (AutoBuffState.KeyBind k in _s.Buffs.Keys)
+            if (k.Code == code) return true;
+        return false;
+    }
+
+    /// <summary>Give the selected sequence hotkey <paramref name="chord"/>, or take its hotkey away for "". A chord
+    /// another sequence had moves here; one a Spellbook key setting holds is refused.</summary>
+    private static void BuffSetKey(string chord)
+    {
+        AutoBuffState b = _s.Buffs;
+        string ck = BuffCharKey();
+        if (ck.Length == 0 || b.Active.Length == 0) return;
+        if (chord.Length > 0)
+        {
+            KeyNames.ParseChord(chord, out int code, out int mods);
+            if (code == 0) return;
+            if ((code == _s.QcKeyCode && mods == _s.QcKeyMods) || (code == _s.RadialKeyCode && mods == _s.RadialKeyMods)
+                || (code == _s.BuffKeyCode && mods == _s.BuffKeyMods))
+            {
+                SpellbookNative.PlaySound(SpellSounds.Empty);
+                Notice.Show(_s.Log, $"Auto-buff: {chord} is already a Spellbook key");
+                return;
+            }
+            foreach (AutoBuffState.KeyBind k in b.Keys)
+            {
+                if (k.Code != code || k.Mods != mods || string.Equals(k.Name, b.Active, StringComparison.OrdinalIgnoreCase)) continue;
+                SpellbookStore.SaveBuffKey(ck, k.Name, "");
+                Notice.Show(_s.Log, $"Auto-buff: {chord} moved from '{k.Name}' to '{b.Active}'");
+                break;
+            }
+        }
+        SpellbookStore.SaveBuffKey(ck, b.Active, chord);
+        BuffReloadKeys(ck);
+        SpellbookNative.PlaySound(SpellSounds.Button);
+    }
+
+    /// <summary>A hotkey press for sequence <paramref name="name"/>, or for the selected one for "": it starts the
+    /// sequence, stops it when it is the one running, and is refused in red while another one runs.</summary>
+    private static void BuffHotkey(string name)
+    {
+        AutoBuffState b = _s.Buffs;
+        string target = name.Length == 0 ? b.Active : name;
+        bool same = b.Running && string.Equals(b.RunName, target, StringComparison.OrdinalIgnoreCase);
+        switch (RustHost.SpellBuffKeyAction(b.Running, same))
+        {
+            case RustHost.BuffKeyAct.Stop:
+                BuffStop("stopped");
+                break;
+            case RustHost.BuffKeyAct.Busy:
+                SpellbookNative.PlaySound(SpellSounds.Empty);
+                _s.Log?.Info($"[notice] Auto-buff: '{target}' not started, '{b.RunName}' is still running");
+                FeedbackLine.Show($"Buff sequence '{b.RunName}' is still running");
+                break;
+            default:
+                string msg = BuffStart(name);
+                if (msg.Length > 0) Notice.Show(_s.Log, msg);
+                break;
+        }
+    }
+
+    /// <summary>The name a sequence made from a spell's menu gets: the default one, numbered when it is taken.</summary>
+    internal static string NextBuffSeqName(List<string> names)
+    {
+        if (FindBuffName(names, DefaultBuffSeq) == null) return DefaultBuffSeq;
+        for (int i = 2; ; i++)
+        {
+            string name = DefaultBuffSeq + "_" + i.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            if (FindBuffName(names, name) == null) return name;
+        }
     }
 
     internal static string? FindBuffName(List<string> names, string name)
@@ -157,6 +274,7 @@ public sealed partial class SpellbookService
         if (b.Running && string.Equals(b.RunName, gone, StringComparison.OrdinalIgnoreCase)) BuffStop("stopped");
         SpellbookStore.DeleteBuffSeq(ck, gone);
         b.Names.Remove(gone);
+        BuffReloadKeys(ck);
         b.Active = b.Names.Count > 0 ? b.Names[0] : "";
         SpellbookStore.SaveActiveBuffSeq(ck, b.Active);
         BuffLoadSteps(ck);
@@ -164,7 +282,9 @@ public sealed partial class SpellbookService
         Notice.Show(_s.Log, $"Auto-buff: deleted sequence '{gone}'");
     }
 
-    private static void BuffAddStep(uint spellId, byte classIdx, byte domainLevel, byte meta, bool spontaneous)
+    /// <summary>Append a spell to sequence <paramref name="seq"/>, which need not be the selected one; "" makes a
+    /// new sequence for it.</summary>
+    private static void BuffAddStep(string seq, uint spellId, byte classIdx, byte domainLevel, byte meta, bool spontaneous)
     {
         AutoBuffState b = _s.Buffs;
         EnsureCharLoaded();
@@ -179,24 +299,48 @@ public sealed partial class SpellbookService
                 : $"Auto-buff: {spell} is not a spell to cast on yourself");
             return;
         }
-        if (b.Active.Length == 0 && !BuffNew(DefaultBuffSeq, quiet: true)) return;
-        if (b.Steps.Count >= SpellbookStore.MaxBuffSteps)
+        string? target = seq.Length == 0 ? null : FindBuffName(b.Names, seq);
+        if (target == null)
         {
-            SpellbookNative.PlaySound(SpellSounds.Empty);
-            Notice.Show(_s.Log, $"Auto-buff: '{b.Active}' is full ({SpellbookStore.MaxBuffSteps} spells)");
-            return;
+            if (!BuffNew(seq.Length == 0 ? NextBuffSeqName(b.Names) : seq, quiet: true)) return;
+            target = b.Active;
         }
-        b.Steps.Add(new CxBuffStep
+        var step = new CxBuffStep
         {
             SpellId = spellId,
             ClassIdx = classIdx,
             DomainLevel = domainLevel,
             Meta = meta,
             Flags = spontaneous ? (byte)1 : (byte)0,
-        });
-        BuffSaveSteps(ck);
+        };
+        int count;
+        if (string.Equals(target, b.Active, StringComparison.OrdinalIgnoreCase))
+        {
+            count = b.Steps.Count + 1;
+            if (count <= SpellbookStore.MaxBuffSteps)
+            {
+                b.Steps.Add(step);
+                BuffSaveSteps(ck);
+            }
+        }
+        else
+        {
+            Span<CxBuffStep> buf = stackalloc CxBuffStep[SpellbookStore.MaxBuffSteps + 1];
+            count = SpellbookStore.LoadBuffSeq(ck, target, buf[..SpellbookStore.MaxBuffSteps]) + 1;
+            if (count <= SpellbookStore.MaxBuffSteps)
+            {
+                buf[count - 1] = step;
+                SpellbookStore.SaveBuffSeq(ck, target, buf[..count]);
+            }
+        }
+        if (count > SpellbookStore.MaxBuffSteps)
+        {
+            SpellbookNative.PlaySound(SpellSounds.Empty);
+            Notice.Show(_s.Log, $"Auto-buff: '{target}' is full ({SpellbookStore.MaxBuffSteps} spells)");
+            return;
+        }
         SpellbookNative.PlaySound(SpellSounds.QuickAdd);
-        Notice.Show(_s.Log, $"Auto-buff: added {spell} to '{b.Active}' ({b.Steps.Count})");
+        Notice.Show(_s.Log, $"Auto-buff: added {spell} to '{target}' ({count})");
     }
 
     private static void BuffRemove(int index)
@@ -317,16 +461,37 @@ public sealed partial class SpellbookService
         }
     }
 
-    private static CascadeItem[] BuildBuffAddSubItems(SpellInfo parent, byte classIdx, byte domainLevel, byte meta, bool spontaneous)
+    /// <summary>The "Add to Buff Sequence" submenu: every sequence, then a new one. A spell with sub-spells asks
+    /// which of them under the sequence picked.</summary>
+    private static CascadeItem[] BuildBuffSeqItems(SpellInfo? info, uint spellId, byte classIdx, byte domainLevel, byte meta, bool spontaneous)
     {
-        uint[] subs = parent.SubSpells;
+        List<string> names = _s.Buffs.Names;
+        bool subs = info is { HasSubSpells: true };
+        var items = new CascadeItem[names.Count + 1];
+        for (int i = 0; i <= names.Count; i++)
+        {
+            string seq = i < names.Count ? names[i] : "";
+            object tag = subs
+                ? new BuffSeqPickTag(seq, info!, classIdx, domainLevel, meta, spontaneous)
+                : new BuffAddTag(seq, spellId, classIdx, domainLevel, meta, spontaneous);
+            items[i] = new CascadeItem(i < names.Count ? seq : "New Sequence", hasChildren: subs, tag: tag)
+            {
+                RuleAbove = i == names.Count && i > 0,
+            };
+        }
+        return items;
+    }
+
+    private static CascadeItem[] BuildBuffAddSubItems(BuffSeqPickTag pick)
+    {
+        uint[] subs = pick.Parent.SubSpells;
         var items = new CascadeItem[subs.Length];
         for (int i = 0; i < subs.Length; i++)
         {
             SpellInfo? sub = SpellbookNative.GetSpellInfo(subs[i]);
             items[i] = new CascadeItem(sub?.Name ?? $"Spell #{subs[i]}", icon: sub?.Icon ?? "",
                 disabled: sub is { Hostile: true },
-                tag: new BuffAddTag(subs[i], classIdx, domainLevel, meta, spontaneous));
+                tag: new BuffAddTag(pick.Seq, subs[i], pick.ClassIdx, pick.DomainLevel, pick.Meta, pick.Spontaneous));
         }
         return items;
     }

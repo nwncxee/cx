@@ -21,6 +21,8 @@ internal sealed partial class SpellbookWindow
     public Action? OnBuffRunToggle;
     public Action<int, int>? OnBuffMove;
     public Action<int>? OnBuffRemove;
+    /// <summary>The selected sequence gets this key or chord as its hotkey; "" takes its hotkey away.</summary>
+    public Action<string>? OnBuffKey;
 
     /// <summary>True while the Buffs tab, not a class tab, is the one shown.</summary>
     public bool BuffTabShown => _buffTab;
@@ -28,6 +30,45 @@ internal sealed partial class SpellbookWindow
     private readonly ScrollColumn _buffScroll = new();
     private bool _buffTab;
     private bool _modalForBuff;
+    /// <summary>True while the tab's Key button waits for the press that becomes the selected sequence's hotkey.</summary>
+    private bool _buffKeyCapture;
+    private string _buffKeyLabel = NoBuffKeyLabel;
+    private string _buffKeyLabelChord = "";
+    private const string NoBuffKeyLabel = "Key: none", BuffKeyPrompt = "Press a key...";
+    private const int SdlKBackspace = 0x08, SdlKDelete = 0x7F;   // not-an-offset: SDL key codes
+
+    /// <summary>The Key button's text for <paramref name="chord"/>, rebuilt only when the chord changes.</summary>
+    private string BuffKeyLabel(string chord)
+    {
+        if (!string.Equals(chord, _buffKeyLabelChord, StringComparison.Ordinal))
+        {
+            _buffKeyLabelChord = chord;
+            _buffKeyLabel = chord.Length == 0 ? NoBuffKeyLabel : "Key: " + chord;
+        }
+        return _buffKeyLabel;
+    }
+
+    /// <summary>The press that ends a hotkey capture: Escape leaves the hotkey as it was, Backspace or Delete takes
+    /// it away, and any other key becomes it with the Ctrl, Shift and Alt held. A modifier alone keeps waiting.</summary>
+    private bool BuffKeyCaptureKey(int sdlKey, int sdlMods)
+    {
+        if (!_buffTab)
+        {
+            _buffKeyCapture = false;
+            return false;
+        }
+        if (KeyNames.IsModifier(sdlKey)) return true;
+        _buffKeyCapture = false;
+        if (sdlKey == SdlKEscape) return true;
+        if (sdlKey is SdlKBackspace or SdlKDelete)
+        {
+            OnBuffKey?.Invoke("");
+            return true;
+        }
+        string chord = KeyNames.FormatChord(sdlKey, sdlMods);
+        if (chord.Length > 0) OnBuffKey?.Invoke(chord);
+        return true;
+    }
 
     private static string[] BuildBuffCountLabels()
     {
@@ -43,14 +84,12 @@ internal sealed partial class SpellbookWindow
         return arr;
     }
 
-    /// <summary>Make the next frame re-read the active loadout, after the key the store files it under changed.</summary>
-    public void ForgetLoadout() => _loadedCharKey = "";
-
     /// <summary>Show the Buffs tab (true) or go back to the class tabs (false).</summary>
     public void ShowBuffTab(bool show)
     {
         if (_buffTab == show) return;
         _buffTab = show;
+        _buffKeyCapture = false;
         _loadoutDrop.Close();
         _buffScroll.Reset();
     }
@@ -110,6 +149,18 @@ internal sealed partial class SpellbookWindow
         DrawButton(skin, bg, fg, small, delX0, y0, xRight, y0 + barH, "Del", HitKind.BuffDel, enabled: has, warn: true);
 
         float pillMaxX = newX0 - gap;
+        if (has)
+        {
+            string keyLabel = _buffKeyCapture ? BuffKeyPrompt : BuffKeyLabel(m.ActiveKey);
+            float keyX1 = newX0 - gap;
+            float keyX0 = keyX1 - (UiText.Measure(small, keyLabel) + 10f * _s);
+            DrawButton(skin, bg, fg, small, keyX0, y0, keyX1, y0 + barH, keyLabel, HitKind.BuffKey, forceWarn: _buffKeyCapture);
+            pillMaxX = keyX0 - gap;
+        }
+        else
+        {
+            _buffKeyCapture = false;
+        }
         float px = xLeft;
         for (int i = 0; i < m.Names.Count; i++)
         {
@@ -153,7 +204,7 @@ internal sealed partial class SpellbookWindow
             float ty = listY + 18f * _s;
             UiText.Draw(fg, small, "Right-click a spell in the spellbook or Quickcast and choose Add to Buff Sequence.",
                 xLeft + 8f * _s, ty, Tx3, xRight - 8f * _s, _openAlpha);
-            UiText.Draw(fg, small, "Run casts each spell on yourself in order, one after the other.",
+            UiText.Draw(fg, small, "Run casts each spell on yourself in order. Key gives this sequence its own hotkey.",
                 xLeft + 8f * _s, ty + small.LineHeight, Tx3, xRight - 8f * _s, _openAlpha);
             return false;
         }
@@ -261,8 +312,13 @@ internal sealed partial class SpellbookWindow
     {
         if (h.Kind < HitKind.BuffTab) return false;
         if (button != ButtonLeft) return true;
+        if (h.Kind != HitKind.BuffKey) _buffKeyCapture = false;
         switch (h.Kind)
         {
+            case HitKind.BuffKey:
+                _buffKeyCapture = !_buffKeyCapture;
+                OnSound?.Invoke(SpellSounds.Button);
+                break;
             case HitKind.BuffTab:
                 if (!_buffTab)
                 {

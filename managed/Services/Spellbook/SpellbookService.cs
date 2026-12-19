@@ -1123,7 +1123,7 @@ public sealed partial class SpellbookService : IExtenderService
         items.Add(new CascadeItem("Examine Spell", hasChildren: hasSubs, tag: "examine"));
         items.Add(new CascadeItem("Add to Spell Radial", hasChildren: true, tag: "add_radial"));
         if (info is not { Hostile: true })
-            items.Add(new CascadeItem("Add to Buff Sequence", hasChildren: hasSubs, tag: "add_buff"));
+            items.Add(new CascadeItem("Add to Buff Sequence", hasChildren: true, tag: "add_buff"));
         items.Add(new CascadeItem(excluded ? "Show in Quickcast" : "Hide from Quickcast", tag: "exclude"));
         if (req.IsMemSlot)
         {
@@ -1150,7 +1150,6 @@ public sealed partial class SpellbookService : IExtenderService
                         case "cast": SpellbookNative.CastSpell(_s.Snap, req.SpellId, req.MultiClassIdx, req.DomainLevel, req.Meta, req.Spontaneous, forceSelf: false); break;
                         case "self": SpellbookNative.CastSpell(_s.Snap, req.SpellId, req.MultiClassIdx, req.DomainLevel, req.Meta, req.Spontaneous, forceSelf: true); break;
                         case "examine": SpellbookNative.ExamineSpell(req.SpellId); break;
-                        case "add_buff": BuffAddStep(req.SpellId, req.MultiClassIdx, req.DomainLevel, req.Meta, req.Spontaneous); break;
                         case "exclude": ToggleExclusion(req.SpellId); break;
                         case "forget":
                             if (_s.Book.SelectedLevel >= 0 && SpellbookNative.SendUnmemorize(req.MultiClassIdx, (byte)_s.Book.SelectedLevel, req.MemSlotIdx))
@@ -1164,7 +1163,7 @@ public sealed partial class SpellbookService : IExtenderService
                 }
                 else if (tag is BuffAddTag bt)
                 {
-                    BuffAddStep(bt.SpellId, bt.ClassIdx, bt.DomainLevel, bt.Meta, bt.Spontaneous);
+                    BuffAddStep(bt.Seq, bt.SpellId, bt.ClassIdx, bt.DomainLevel, bt.Meta, bt.Spontaneous);
                 }
             },
             onChildren: tag =>
@@ -1172,8 +1171,8 @@ public sealed partial class SpellbookService : IExtenderService
                 if (tag is string s)
                 {
                     if (s == "add_radial") return BuildRadialCategoryItems(req.SpellId, req.MultiClassIdx, req.DomainLevel, req.Meta);
-                    if (s == "add_buff" && hasSubs && info != null)
-                        return BuildBuffAddSubItems(info, req.MultiClassIdx, req.DomainLevel, req.Meta, req.Spontaneous);
+                    if (s == "add_buff")
+                        return BuildBuffSeqItems(info, req.SpellId, req.MultiClassIdx, req.DomainLevel, req.Meta, req.Spontaneous);
                     if (s == "cast_meta" && info != null)
                         return BuildSpontaneousMetaCastItems(_s.Snap, SpellbookNative.GetSpellInfo, info, req.MultiClassIdx, req.DomainLevel, fromQuickcast: false);
                     if (hasSubs && info != null)
@@ -1188,7 +1187,7 @@ public sealed partial class SpellbookService : IExtenderService
                     return BuildSubSpellCastItems(msr.ParentInfo, msr.ClassIdx, msr.DomainLevel, msr.Meta,
                         spontaneous: false, msr.UsesLeft, forceSelf: false, fromQuickcast: msr.FromQuickcast);
                 }
-                return ResolveRadialAddSubChildren(tag);
+                return tag is BuffSeqPickTag bp ? BuildBuffAddSubItems(bp) : ResolveRadialAddSubChildren(tag);
             });
     }
 
@@ -1206,7 +1205,7 @@ public sealed partial class SpellbookService : IExtenderService
         items.Add(new CascadeItem("Examine Spell", hasChildren: hasSubs, tag: "examine"));
         items.Add(new CascadeItem("Add to Spell Radial", hasChildren: true, tag: "add_radial"));
         if (!entry.Info.Hostile)
-            items.Add(new CascadeItem("Add to Buff Sequence", hasChildren: hasSubs, tag: "add_buff"));
+            items.Add(new CascadeItem("Add to Buff Sequence", hasChildren: true, tag: "add_buff"));
         items.Add(new CascadeItem(excluded ? "Show in Quickcast" : "Hide from Quickcast", tag: "exclude"));
         items.Add(new CascadeItem("Spellbook Settings...", tag: "settings") { RuleAbove = true });
 
@@ -1230,7 +1229,6 @@ public sealed partial class SpellbookService : IExtenderService
                         case "cast": SpellbookNative.CastSpell(_s.Snap, entry.SpellId, entry.MultiClassIdx, entry.DomainLevel, entry.Meta, entry.Spontaneous, forceSelf: false); break;
                         case "self": SpellbookNative.CastSpell(_s.Snap, entry.SpellId, entry.MultiClassIdx, entry.DomainLevel, entry.Meta, entry.Spontaneous, forceSelf: true); break;
                         case "examine": SpellbookNative.ExamineSpell(entry.SpellId); break;
-                        case "add_buff": BuffAddStep(entry.SpellId, entry.MultiClassIdx, entry.DomainLevel, entry.Meta, entry.Spontaneous); break;
                         case "exclude": ToggleExclusion(entry.SpellId); break;
                         case "settings": SpellbookNative.PlaySound(SpellSounds.Button); KnobPanelService.Open(SpellbookKnobs.G); break;
                     }
@@ -1241,7 +1239,7 @@ public sealed partial class SpellbookService : IExtenderService
                 }
                 else if (tag is BuffAddTag bt)
                 {
-                    BuffAddStep(bt.SpellId, bt.ClassIdx, bt.DomainLevel, bt.Meta, bt.Spontaneous);
+                    BuffAddStep(bt.Seq, bt.SpellId, bt.ClassIdx, bt.DomainLevel, bt.Meta, bt.Spontaneous);
                 }
             },
             onChildren: tag =>
@@ -1249,8 +1247,8 @@ public sealed partial class SpellbookService : IExtenderService
                 if (tag is string s)
                 {
                     if (s == "add_radial") return BuildRadialCategoryItems(entry.SpellId, entry.MultiClassIdx, entry.DomainLevel, entry.Meta);
-                    if (s == "add_buff" && hasSubs)
-                        return BuildBuffAddSubItems(entry.Info, entry.MultiClassIdx, entry.DomainLevel, entry.Meta, entry.Spontaneous);
+                    if (s == "add_buff")
+                        return BuildBuffSeqItems(entry.Info, entry.SpellId, entry.MultiClassIdx, entry.DomainLevel, entry.Meta, entry.Spontaneous);
                     if (s == "cast_meta")
                         return BuildSpontaneousMetaCastItems(_s.Snap, SpellbookNative.GetSpellInfo, entry.Info, entry.MultiClassIdx, entry.DomainLevel, fromQuickcast: true);
                     if (hasSubs)
@@ -1265,7 +1263,7 @@ public sealed partial class SpellbookService : IExtenderService
                     return BuildSubSpellCastItems(msr.ParentInfo, msr.ClassIdx, msr.DomainLevel, msr.Meta,
                         spontaneous: false, msr.UsesLeft, forceSelf: false, fromQuickcast: msr.FromQuickcast);
                 }
-                return ResolveRadialAddSubChildren(tag);
+                return tag is BuffSeqPickTag bp ? BuildBuffAddSubItems(bp) : ResolveRadialAddSubChildren(tag);
             });
     }
 
@@ -1716,19 +1714,7 @@ public sealed partial class SpellbookService : IExtenderService
         BuffReload();
     }
 
-    /// <summary><c>spellbook.sharechar</c> changed: everything filed per character is read again under the new key.</summary>
-    internal static void IdentityScopeChanged()
-    {
-        SpellbookStore.ResetAdoption();
-        _s.LoadedCharKey = "";
-        _s.Book.ForgetLoadout();
-        string ck = _s.Snap.CharacterKey;
-        if (!_s.Ready || string.IsNullOrEmpty(ck)) return;
-        EnsureCharLoaded();
-        _s.Radial.SwitchProfile(ck, SpellbookStore.LoadActiveProfile(ck));
-    }
-
-    private static void FireBuffKey() => BuffRunToggle();
+    private static void FireBuffKey() => BuffHotkey("");
 
     private static void ToggleExclusion(uint spellId)
     {
@@ -1872,7 +1858,8 @@ public sealed partial class SpellbookService : IExtenderService
             if (!_s.Ready || !SpellbookKnobs.Enabled.V || !GameGate.InGame) return false;
             return (SpellbookKnobs.QuickcastEnabled.V && _s.QcKeyCode > 0 && key == _s.QcKeyCode)
                 || (SpellbookKnobs.RadialEnabled.V && _s.RadialKeyCode > 0 && key == _s.RadialKeyCode)
-                || (_s.BuffKeyCode > 0 && key == _s.BuffKeyCode);
+                || (_s.BuffKeyCode > 0 && key == _s.BuffKeyCode)
+                || BuffHasKeyCode(key);
         }
         public void Fire(uint key, int sdlMods)
         {
@@ -1882,6 +1869,8 @@ public sealed partial class SpellbookService : IExtenderService
                 OpenRadialAt(_s.LastMouseX, _s.LastMouseY);
             else if (_s.BuffKeyCode > 0 && key == (uint)_s.BuffKeyCode && KeyNames.ModsMatch(sdlMods, _s.BuffKeyMods))
                 FireBuffKey();
+            else if (BuffSeqForKey((int)key, sdlMods) is { } seq)
+                BuffHotkey(seq);
         }
         public void FireMouse(int button, int sdlMods) { }
     }

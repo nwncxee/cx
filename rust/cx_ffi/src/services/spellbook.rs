@@ -1,5 +1,6 @@
 use cx_core::services::autobuff::{
-    BuffRun, BuffStep, buff_run_start, buff_run_tick, decode_buff_seq, encode_buff_seq,
+    BuffRun, BuffStep, buff_key_action, buff_run_start, buff_run_tick, decode_buff_seq,
+    encode_buff_seq,
 };
 use cx_core::services::spellbook::{
     DesiredSpell, LoadoutEntry, MemOp, MemSlot, QbSlotEntry, QuickcastChromeBands,
@@ -436,6 +437,12 @@ pub unsafe extern "C" fn cxrs_spell_decode_buff_seq(
     decode_buff_seq(src, dst) as u32
 }
 
+/// What a sequence's hotkey does: a `BUFF_KEY_*` action.
+#[unsafe(no_mangle)]
+pub extern "C" fn cxrs_spell_buff_key_action(running: u8, same_sequence: u8) -> u8 {
+    buff_key_action(running != 0, same_sequence != 0)
+}
+
 /// Start a run over `count` steps in `out_run`.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn cxrs_spell_buff_run_start(count: u16, out_run: *mut BuffRun) {
@@ -482,6 +489,9 @@ mod tests {
             assert_eq!(cxrs_spell_buff_run_tick(&mut run, 10, 0, 1000), BUFF_ACT_NONE);
             assert_eq!(cxrs_spell_buff_run_tick(&mut run, 20, 0, 1000), BUFF_ACT_DONE);
             cxrs_spell_buff_run_start(1, core::ptr::null_mut());
+            assert_eq!(cxrs_spell_buff_key_action(0, 0), 0);
+            assert_eq!(cxrs_spell_buff_key_action(1, 1), 1);
+            assert_eq!(cxrs_spell_buff_key_action(1, 0), 2);
             assert_eq!(cxrs_spell_quickcast_right_click_self(1, 0, 2, 0x02, 0), 1);
             assert_eq!(cxrs_spell_quickcast_right_click_self(1, 1, 2, 0x02, 0), 0);
             assert_eq!(cxrs_spell_buff_run_tick(core::ptr::null_mut(), 0, 1, 1000), BUFF_ACT_NONE);

@@ -793,7 +793,6 @@ flow in slot order; no rows is vanilla order, *Reset layout* drops the root kind
 | spellbook.size | Size | S | 0.75–3 × step 0.05 · 1 | U | L | — | Scale over the UI font scale for the spellbook, quickcast, and spell radial. |
 | spellbook.opacity | Background opacity | S | 0.25–1 step 0.05 · 0.97 | A | L | — | Background opacity of the spellbook and spell radial windows. |
 | spellbook.abovenui | Draw above NUI | T | off | U | L | — | Draws over the server's NUI windows and takes the clicks where they overlap. Off, a NUI window covers it. |
-| spellbook.sharechar | Share a character's data across servers | T | off | U | L | — | Saves loadouts, radial profiles, buff sequences, and Quickcast exclusions under the character's name alone, so one character keeps them on every server of a multi-server world. The first time, the current server's data is copied over. |
 | spellbook.sounds | UI sound effects | T | on | U | L | — | Play crisp GUI audio cues on hover sweep, page switch, assignment, and cast. |
 | spellbook.anim | Smooth animations | T | on | A | L | — | Fast tactile command-center animations for radial bloom, hover spring, and cast pulse. |
 | spellbook.quickcast | Enable Quickcast widget | T | on | U | L | Quickcast widget | Floating NWN2-style quickcast widget showing currently castable spells grouped by level with remaining uses, search, exclusions, and contextual target filtering. |
@@ -808,17 +807,19 @@ flow in slot order; no rows is vanilla order, *Reset layout* drops the root kind
 | spellbook.qcopacity | Background opacity | S | 0–1 step 0.05 · 0.9 | U | L | Quickcast widget | Background opacity of the Quickcast widget (0 = transparent background, 1 = opaque). |
 | spellbook.radial | Enable Spell Radial | T | on | U | L | Spell radial | Dedicated pie-ring spellcasting radial with custom pages, infinite-sector mouse flick casting, and 1-8 keybind casting. |
 | spellbook.radkey | Open Spell Radial | K | unbound | U | L | Spell radial | Key or modifier+mouse chord to open the Spell Radial at the cursor (e.g. Shift+Mouse3, Mouse4, R). |
-| spellbook.buffkey | Run buff sequence key | K | unbound | U | L | Auto-buff | Key or modifier+mouse chord that runs the buff sequence selected on the spellbook's Buffs tab, or stops it while it runs. |
+| spellbook.buffkey | Run buff sequence key | K | unbound | U | L | Auto-buff | Key or modifier+mouse chord that runs the buff sequence selected on the spellbook's Buffs tab, or stops it while it runs. Each sequence can also have a hotkey of its own, set on the tab. |
 | spellbook.radcontext | Radial target awareness | D | Off / Dim incompatible / Highlight recommended · Dim incompatible | U | L | Spell radial | Dim incompatible wedges or highlight recommended ones based on your hovered/locked target. |
 | spellbook.radradius | Radial radius | S | 90–220 px step 5 · 135 | U | L | Spell radial | Outer radius of the Spell Radial ring in design pixels. |
 | spellbook.typeface / outline | — | D | default · off | C | L | Text | the spellbook's element text rows; its text size follows its own *Size* row |
 | spellbook.x / y / placed / qcx / qcy / qcw / qch / qcplaced / qcopen | — | S, T | window state | H | | — | |
-| `spellbook.ml<key>.*` | — | memorization loadouts (`KnobBag "ml"`) | | H | | — | per-(server, character) saved spellbook spreads |
-| `spellbook.rp<key>.*` | — | radial profiles (`KnobBag "rp"`) | | H | | — | per-(server, character) configured multi-page spell radial wedges |
-| `spellbook.rn<key>.*` | — | radial page names (`KnobBag "rn"`) | | H | | — | per-(server, character) custom page names for each radial profile |
-| `spellbook.ex<key>.*` | — | quickcast exclusions (`KnobBag "ex"`) | | H | | — | per-(server, character) excluded spell IDs for Quickcast |
+| `spellbook.ml<key>.*` | — | memorization loadouts (`KnobBag "ml"`) | | H | | — | per-(server host, character) saved spellbook spreads |
+| `spellbook.rp<key>.*` | — | radial profiles (`KnobBag "rp"`) | | H | | — | per-(server host, character) configured multi-page spell radial wedges |
+| `spellbook.rn<key>.*` | — | radial page names (`KnobBag "rn"`) | | H | | — | per-(server host, character) custom page names for each radial profile |
+| `spellbook.ex<key>.*` | — | quickcast exclusions (`KnobBag "ex"`) | | H | | — | per-(server host, character) excluded spell IDs for Quickcast |
 | `spellbook.bs<key>.*` | — | buff sequences (`KnobBag "bs"`) | | H | | — | per-character auto-buff sequences: `spell,class,domain,meta,flags` steps separated by `;` |
 | `spellbook.ba<key>` | — | selected buff sequence (`KnobBag "ba"`) | | H | | — | per-character name of the sequence the Buffs tab has selected |
+| `spellbook.bk<key>.*` | — | buff sequence hotkeys (`KnobBag "bk"`) | | H | | — | per-(server host, character) key or chord that runs each sequence, set from the Buffs tab |
+| `spellbook.mg<key>` | — | storage migration marks (`KnobBag "mg"`) | | H | | — | per-(server host, character) mark that older per-port entries were copied to the port-less key, so a later delete is not undone |
 
 #### Map (`map`)
 

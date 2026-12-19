@@ -48,7 +48,7 @@ internal sealed partial class SpellbookWindow
     public bool Open { get; set; }
     public float X, Y, W, H;
     public bool Placing => Mover is { Placing: true };
-    public bool WantsKeyboard => _searchFocused || _newLoadoutModal;
+    public bool WantsKeyboard => _searchFocused || _newLoadoutModal || _buffKeyCapture;
     public bool HasOverlay => _loadoutDrop.Open || _newLoadoutModal;
     public int SelectedLevel => _selectedLevel;
     public byte SelectedMeta => _selectedMeta;
@@ -97,6 +97,7 @@ internal sealed partial class SpellbookWindow
         BuffUp,
         BuffDown,
         BuffRemove,
+        BuffKey,
     }
 
     private readonly record struct HitRect(
@@ -543,6 +544,8 @@ internal sealed partial class SpellbookWindow
     {
         if (!Open) return false;
 
+        if (_buffKeyCapture && BuffKeyCaptureKey(sdlKey, sdlMods)) return true;
+
         if (_newLoadoutModal)
         {
             if (sdlKey == SdlKEscape)
@@ -626,6 +629,7 @@ internal sealed partial class SpellbookWindow
             _tooltip.Leave();
             _loadoutDrop.Close();
             _newLoadoutModal = false;
+            _buffKeyCapture = false;
             _lastFrameTick = 0;
             return;
         }

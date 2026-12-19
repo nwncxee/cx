@@ -169,6 +169,19 @@ public static unsafe partial class RustHost
             return cxrs_spell_buff_run_tick(p, nowMs, usesLeft, stallMs);
     }
 
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    private static extern byte cxrs_spell_buff_key_action(byte running, byte sameSequence);
+
+    /// <summary>What a sequence's hotkey does given the run in progress; returns a <see cref="BuffKeyAct"/> value.</summary>
+    internal static byte SpellBuffKeyAction(bool running, bool sameSequence)
+        => cxrs_spell_buff_key_action(running ? (byte)1 : (byte)0, sameSequence ? (byte)1 : (byte)0);
+
+    /// <summary>What <see cref="SpellBuffKeyAction"/> answers (<c>BUFF_KEY_*</c> in <c>cx_core</c>).</summary>
+    internal static class BuffKeyAct
+    {
+        internal const byte Start = 0, Stop = 1, Busy = 2;
+    }
+
     /// <summary>What <see cref="SpellBuffRunTick"/> asks for (<c>BUFF_ACT_*</c> in <c>cx_core</c>).</summary>
     internal static class BuffAct
     {

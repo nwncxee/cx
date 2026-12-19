@@ -172,35 +172,65 @@ internal static class SpellbookSelfCheck
         panel.Close();
 
         // 9. Per-(server, character) IdentityKey never collides across servers or long hostnames
-        string idSrvA = SpellbookStore.ServerIdentityKey("play.very-long-persistent-world-hostname.example:5121" + PlayerIdentity.Sep + "Elminster");
-        string idSrvB = SpellbookStore.ServerIdentityKey("play.very-long-persistent-world-hostname.example:5121" + PlayerIdentity.Sep + "Drizzt");
-        string idOtherSrv = SpellbookStore.ServerIdentityKey("other.server.example:5121" + PlayerIdentity.Sep + "Elminster");
+        string idSrvA = SpellbookStore.HostIdentityKey("play.very-long-persistent-world-hostname.example:5121" + PlayerIdentity.Sep + "Elminster");
+        string idSrvB = SpellbookStore.HostIdentityKey("play.very-long-persistent-world-hostname.example:5121" + PlayerIdentity.Sep + "Drizzt");
+        string idOtherSrv = SpellbookStore.HostIdentityKey("other.server.example:5121" + PlayerIdentity.Sep + "Elminster");
         check.Expect(idSrvA != idSrvB && idSrvA != idOtherSrv && idSrvA.Contains("elminster") && idSrvB.Contains("drizzt"),
             $"SpellbookStore.IdentityKey preserves both server and character without truncation collisions ('{idSrvA}' vs '{idSrvB}' vs '{idOtherSrv}')");
 
-        // 9b. spellbook.sharechar files a character under one key on every server, and its first use copies the
-        // current server's entries (oracle: the key and names as cx.cfg holds them, lower-cased with '_' for a
-        // space, and the values saved by hand below).
-        string shardA = "selfcheck_shard_a" + PlayerIdentity.Sep + "Elminster";
-        string shardB = "selfcheck_shard_b" + PlayerIdentity.Sep + "Elminster";
-        var savedShareEx = SpellbookKnobs.Exclusions.Pairs;
-        var savedShareSeq = SpellbookKnobs.BuffSeqs.Pairs;
-        var savedShareAct = SpellbookKnobs.BuffActive.Pairs;
-        bool savedShare = SpellbookKnobs.ShareServers.V;
+        // 9b. A character's data is keyed by the server's host without its port, so the servers one world runs on
+        // one address share it, and what older builds filed per port is copied over once. Oracle: the key and entry
+        // names as cx.cfg holds them (lower case, '_' for punctuation), seeded below by hand in the per-port form.
+        string shardA = "203.0.113.7:5121" + PlayerIdentity.Sep + "Elminster";
+        string shardB = "203.0.113.7:5122" + PlayerIdentity.Sep + "Elminster";
+        string elsewhere = "203.0.113.8:5121" + PlayerIdentity.Sep + "Elminster";
+        var savedMigEx = SpellbookKnobs.Exclusions.Pairs;
+        var savedMigMl = SpellbookKnobs.MemLoadouts.Pairs;
+        var savedMigSeq = SpellbookKnobs.BuffSeqs.Pairs;
+        var savedMigAct = SpellbookKnobs.BuffActive.Pairs;
+        var savedMigKeys = SpellbookKnobs.BuffKeys.Pairs;
+        var savedMigDone = SpellbookKnobs.Migrated.Pairs;
         try
         {
-            SpellbookKnobs.ShareServers.Set(false);
-            SpellbookStore.SaveExclusions(shardA, new HashSet<uint> { 58 });
+            string mlP = SpellbookKnobs.MemLoadouts.Prefix + ".", exP = SpellbookKnobs.Exclusions.Prefix + ".";
+            var seedMl = new List<KeyValuePair<string, string>>(savedMigMl)
+            {
+                new(mlP + "203_0_113_7_5121__elminster.c10.boss", "1:32:0:0"),
+                new(mlP + "203_0_113_7_5122__elminster.c10.boss", "2:10:0:0"),
+                new(mlP + "203_0_113_7_5121__elminster.c10.travel", "3:58:1:0"),
+                new(mlP + "203_0_113_8_5121__elminster.c10.far", "4:99:0:0"),
+                new(mlP + "203_0_113_7_5121__elminsterx.c10.other", "5:77:0:0"),
+            };
+            SpellbookKnobs.MemLoadouts.Replace(seedMl);
+            var seedEx = new List<KeyValuePair<string, string>>(savedMigEx)
+            {
+                new(exP + "203_0_113_7_5121__elminster", RustHost.SpellEncodeExclusions(new uint[] { 58 })),
+            };
+            SpellbookKnobs.Exclusions.Replace(seedEx);
+            SpellbookStore.ForgetMigrationCache();
+
+            string keyB = SpellbookStore.IdentityKey(shardB), keyA = SpellbookStore.IdentityKey(shardA);
+            string keyElsewhere = SpellbookStore.HostIdentityKey(elsewhere);
+            List<string> migrated = SpellbookStore.ListMemLoadouts(shardA, 10);
+            Span<CxLoadoutEntry> boss = stackalloc CxLoadoutEntry[4];
+            int bossN = SpellbookStore.LoadMemLoadout(shardA, 10, "boss", boss);
             var seen = new HashSet<uint>();
             SpellbookStore.LoadExclusions(shardB, seen);
-            bool apartWhenOff = seen.Count == 0;
+            check.Expect(keyB == "203_0_113_7__elminster" && keyA == keyB && keyElsewhere == "203_0_113_8__elminster",
+                $"IdentityKey drops the port and keeps the host, so two ports of one address share a character and another address does not (B='{keyB}', A='{keyA}', other='{keyElsewhere}')");
+            check.Expect(migrated.Count == 2 && migrated[0] == "boss" && migrated[1] == "travel"
+                      && bossN == 1 && boss[0].Level == 2 && boss[0].SpellId == 10
+                      && seen.Count == 1 && seen.Contains(58),
+                $"per-port entries of every port of the host are copied over, the current server's winning a shared name, and no other host's or character's (names={string.Join(",", migrated)}, boss=L{boss[0].Level}:{boss[0].SpellId}, excl={seen.Count})");
 
-            SpellbookKnobs.ShareServers.Set(true);
-            string sharedA = SpellbookStore.IdentityKey(shardA), sharedB = SpellbookStore.IdentityKey(shardB);
-            SpellbookStore.LoadExclusions(shardA, seen);
-            bool adopted = seen.Count == 1 && seen.Contains(58);
-            SpellbookStore.LoadExclusions(shardB, seen);
-            bool seenOnB = seen.Count == 1 && seen.Contains(58);
+            SpellbookStore.DeleteMemLoadout(shardA, 10, "travel");
+            SpellbookStore.ForgetMigrationCache();
+            List<string> afterDelete = SpellbookStore.ListMemLoadouts(shardB, 10);
+            bool legacyKept = false;
+            foreach (var kv in SpellbookKnobs.MemLoadouts.Pairs)
+                legacyKept |= kv.Key == mlP + "203_0_113_7_5121__elminster.c10.travel";
+            check.Expect(afterDelete.Count == 1 && afterDelete[0] == "boss" && legacyKept,
+                $"the copy runs once: a loadout deleted afterwards stays deleted in a new session, and the per-port entry is left in place (names={string.Join(",", afterDelete)}, legacy={legacyKept})");
 
             ReadOnlySpan<CxBuffStep> stored = stackalloc CxBuffStep[]
             {
@@ -213,29 +243,35 @@ internal static class SpellbookSelfCheck
             int storedN = SpellbookStore.LoadBuffSeq(shardA, "Pre Fight", storedBack);
             int emptyN = SpellbookStore.LoadBuffSeq(shardA, "Empty", storedBack[4..]);
             List<string> seqNames = SpellbookStore.ListBuffSeqs(shardA);
-
-            SpellbookKnobs.ShareServers.Set(false);
-            SpellbookStore.LoadExclusions(shardB, seen);
-            bool apartAgain = seen.Count == 0;
-            SpellbookStore.LoadExclusions(shardA, seen);
-            bool sourceKept = seen.Count == 1 && seen.Contains(58);
-
-            check.Expect(apartWhenOff && sharedA == "all_servers__elminster" && sharedB == sharedA && adopted && seenOnB,
-                $"sharechar keys a character alike on every server and adopts the first server's entries (key='{sharedA}', off={apartWhenOff}, adopted={adopted}, onB={seenOnB})");
             check.Expect(storedN == 2 && storedBack[0].SpellId == 358 && storedBack[0].ClassIdx == 1 && storedBack[0].Meta == MetaMagicDef.Extend
                       && storedBack[1].SpellId == 74 && storedBack[1].DomainLevel == 3 && storedBack[1].Flags == 1
                       && emptyN == 0 && seqNames.Count == 2 && seqNames.Contains("empty") && seqNames.Contains("pre_fight"),
-                $"a buff sequence saved on one server reads back on another, and an empty one keeps its name (n={storedN}, empty={emptyN}, names={string.Join(",", seqNames)})");
-            check.Expect(apartAgain && sourceKept,
-                $"turning sharechar off goes back to per-server entries, which the copy left in place (apart={apartAgain}, kept={sourceKept})");
+                $"a buff sequence saved on one port reads back on another, and an empty one keeps its name (n={storedN}, empty={emptyN}, names={string.Join(",", seqNames)})");
+            SpellbookStore.SaveBuffKey(shardB, "Pre Fight", "Shift+F5");
+            string keyOnA = SpellbookStore.LoadBuffKey(shardA, "pre_fight"), keyUnset = SpellbookStore.LoadBuffKey(shardA, "Empty");
+            SpellbookStore.DeleteBuffSeq(shardA, "Pre Fight");
+            string keyGone = SpellbookStore.LoadBuffKey(shardB, "Pre Fight");
+            var taken = new List<string> { "buffs", "buffs_2", "travel" };
+            check.Expect(keyOnA == "Shift+F5" && keyUnset == "" && keyGone == ""
+                      && SpellbookService.NextBuffSeqName(new List<string> { "travel" }) == "Buffs"
+                      && SpellbookService.NextBuffSeqName(taken) == "Buffs_3"
+                      && RustHost.SpellBuffKeyAction(false, false) == 0 && RustHost.SpellBuffKeyAction(true, true) == 1
+                      && RustHost.SpellBuffKeyAction(true, false) == 2,
+                $"a sequence keeps its own hotkey until it is deleted, a menu-made sequence takes the next free default name, and a hotkey is refused while another sequence runs (key='{keyOnA}', unset='{keyUnset}', gone='{keyGone}')");
+            check.Expect(SpellbookStore.StripPort("203.0.113.7:5121") == "203.0.113.7" && SpellbookStore.StripPort("203.0.113.7") == "203.0.113.7"
+                      && SpellbookStore.StripPort("host:") == "host:" && SpellbookStore.StripPort("host:123456") == "host:123456"
+                      && SpellbookStore.StripPort("Singleplayer") == "Singleplayer" && SpellbookStore.StripPort("") == "",
+                "StripPort drops only a trailing :port of one to five digits");
         }
         finally
         {
-            SpellbookKnobs.ShareServers.Set(savedShare);
-            SpellbookKnobs.Exclusions.Replace(savedShareEx);
-            SpellbookKnobs.BuffSeqs.Replace(savedShareSeq);
-            SpellbookKnobs.BuffActive.Replace(savedShareAct);
-            SpellbookStore.ResetAdoption();
+            SpellbookKnobs.Exclusions.Replace(savedMigEx);
+            SpellbookKnobs.MemLoadouts.Replace(savedMigMl);
+            SpellbookKnobs.BuffSeqs.Replace(savedMigSeq);
+            SpellbookKnobs.BuffActive.Replace(savedMigAct);
+            SpellbookKnobs.BuffKeys.Replace(savedMigKeys);
+            SpellbookKnobs.Migrated.Replace(savedMigDone);
+            SpellbookStore.ForgetMigrationCache();
         }
 
         // 9c. Auto-buff codec and paced run (oracle: the documented record text, and a run walked by hand:
@@ -300,6 +336,9 @@ internal static class SpellbookSelfCheck
             buffBook.OnBuffMove = (i, d) => { movedIdx = i; movedBy = d; };
             buffBook.OnBuffRemove = i => removedIdx = i;
             buffBook.OnBuffRunToggle = () => runToggles++;
+            string boundKey = "unset";
+            int keySets = 0;
+            buffBook.OnBuffKey = k => { boundKey = k; keySets++; };
             buffBook.Layout(1280, 720, 1f);
             var tabBg = new VertexBatch(body.SolidU, body.SolidV);
             var tabFg = new VertexBatch(small.SolidU, small.SolidV);
@@ -343,6 +382,26 @@ internal static class SpellbookSelfCheck
             bool modalUp = buffBook.WantsKeyboard;
             buffBook.Type("Dungeon");
             buffBook.Key(0x0D, 0);
+            // The Key button ("Key: none", 72 px of text + 10) ends 4 px left of New, so its middle is 189 px inside
+            // the right pad; SDL codes: 'f' 0x66, Left Shift 0x400000E1, Backspace 0x08, Escape 0x1B; Shift mods 0x0003.
+            DrawTab();
+            float keyBtnX = right - 8f - 189f;
+            Click(keyBtnX, barMidY);
+            bool waiting = buffBook.WantsKeyboard;
+            buffBook.Key(0x400000E1, 0x0001);
+            bool modifierWaits = buffBook.WantsKeyboard && keySets == 0;
+            buffBook.Key(0x66, 0x0001);
+            string chordKey = boundKey;
+            bool captureEnds = !buffBook.WantsKeyboard;
+            DrawTab();
+            Click(keyBtnX, barMidY);
+            buffBook.Key(0x1B, 0);
+            bool escapeKeeps = keySets == 1 && !buffBook.WantsKeyboard && buffBook.Open;
+            DrawTab();
+            Click(keyBtnX, barMidY);
+            buffBook.Key(0x08, 0);
+            check.Expect(waiting && modifierWaits && chordKey == "Shift+F" && captureEnds && escapeKeeps && boundKey == "" && keySets == 2,
+                $"Buffs tab's Key button takes the next press with its modifiers as the sequence's hotkey, Escape keeps the old one and Backspace clears it (waiting={waiting}, mod={modifierWaits}, chord='{chordKey}', ended={captureEnds}, esc={escapeKeeps}, cleared='{boundKey}', sets={keySets})");
             check.Expect(modalUp && createdSeq == "Dungeon" && !buffBook.WantsKeyboard,
                 $"Buffs tab's New asks for a name and hands it over on Enter (modal={modalUp}, created='{createdSeq}')");
         }

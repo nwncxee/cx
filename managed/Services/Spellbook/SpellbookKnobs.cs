@@ -8,7 +8,7 @@ namespace CX.Services.Spellbook;
 internal static class SpellbookKnobs
 {
     internal static readonly KnobGroup G;
-    internal static readonly Knob<bool> Enabled, AboveNui, Placed, Sounds, Anim, ShareServers;
+    internal static readonly Knob<bool> Enabled, AboveNui, Placed, Sounds, Anim;
     internal static readonly Knob<bool> QuickcastEnabled, QuickcastReadyOnly, QuickcastCompact, QuickcastGrowBottom, QuickcastClickThrough, QuickcastLocked, QuickcastRightSelf, QcPlaced, QcOpen;
     internal static readonly Knob<bool> RadialEnabled;
     internal static readonly Knob<string> QuickcastKey, QuickcastContext, RadialKey, RadialContext, BuffKey;
@@ -17,7 +17,9 @@ internal static class SpellbookKnobs
     internal static readonly WindowPlacement BookPlacement, QuickcastPlacement;
 
     /// <summary>Per-character persisted bags in <c>cx.cfg</c>, keyed by <see cref="SpellbookStore.IdentityKey"/>.</summary>
-    internal static readonly KnobBag MemLoadouts, RadialProfiles, RadialPages, Exclusions, BuffSeqs, BuffActive;
+    internal static readonly KnobBag MemLoadouts, RadialProfiles, RadialPages, Exclusions, BuffSeqs, BuffActive, BuffKeys;
+    /// <summary>Which keys have had older builds' per-port entries copied to them (<see cref="SpellbookStore.IdentityKey"/>).</summary>
+    internal static readonly KnobBag Migrated;
 
     internal const string ContextOff = "off", ContextDim = "dim", ContextHide = "hide", ContextHighlight = "highlight";
 
@@ -40,9 +42,6 @@ internal static class SpellbookKnobs
         Anim = G.Toggle("anim", "Smooth animations", true, Tier.Advanced,
             help: "Animates radial opening, hover highlights, and cast pulses.").AllowServer();
         AboveNui = G.Toggle("abovenui", Window.AboveNuiLabel, false, help: Window.AboveNuiHelp).AllowServer();
-        ShareServers = G.Toggle("sharechar", "Share a character's data across servers", false,
-            help: "Saves loadouts, radial profiles, buff sequences, and Quickcast exclusions under the character's name alone, so one character keeps them on every server of a multi-server world. The first time, the current server's data is copied over.",
-            changed: SpellbookService.IdentityScopeChanged).AllowServer();
 
         G.Section("Quickcast widget");
         QuickcastEnabled = G.Toggle("quickcast", "Enable Quickcast widget", true,
@@ -107,5 +106,7 @@ internal static class SpellbookKnobs
         Exclusions = G.Bag("ex");
         BuffSeqs = G.Bag("bs");
         BuffActive = G.Bag("ba");
+        BuffKeys = G.Bag("bk");
+        Migrated = G.Bag("mg");
     }
 }

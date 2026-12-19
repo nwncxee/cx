@@ -6,8 +6,8 @@ using CX.Framework;
 namespace CX.Services.Spellbook;
 
 /// <summary>Per-character persistence for Spellbook Memorization Loadouts, Multi-Page Spell Radial Profiles,
-/// Quickcast Exclusions, and Auto-buff Sequences, backed by Rust codecs and <see cref="KnobBag"/>. The key is
-/// <see cref="PlayerIdentity.Key"/> (server and character) unless <c>spellbook.sharechar</c> drops the server.</summary>
+/// Quickcast Exclusions, and Auto-buff Sequences, backed by Rust codecs and <see cref="KnobBag"/>. Entries
+/// are keyed by <see cref="IdentityKey"/>: the server's host, without its port, and the character.</summary>
 internal static class SpellbookStore
 {
     internal const int MaxRadialPages = 8;
@@ -16,15 +16,15 @@ internal static class SpellbookStore
     internal const int MaxRadialSlots = MaxRadialPages * RadialWedges;
     internal const int CodecBufSize = 4096;
     internal const int MaxBuffSteps = 64;
-    /// <summary>The server half of a key shared by every server; no address sanitizes to it.</summary>
-    internal const string SharedServerSeg = "all_servers";
     /// <summary>What an empty sequence is stored as, so a bag entry never holds an empty value; it decodes to no steps.</summary>
     private const string EmptySeq = "-";
 
+    private const int MaxPortDigits = 5;
+
     private sealed class StoreState
     {
-        /// <summary>The shared key whose first-use copy has already been looked at.</summary>
-        public string AdoptedId = "";
+        /// <summary>The key whose per-port entries this session has already looked for.</summary>
+        public string MigratedId = "";
     }
 
     private static readonly StoreState _st = new();
@@ -32,92 +32,39 @@ internal static class SpellbookStore
     /// <summary>Sanitize a profile or loadout name into a safe <c>cx.cfg</c> bag key segment.</summary>
     internal static string SafeKey(string raw, int maxLen = 48) => RustHost.SpellSafeKey(raw, maxLen);
 
-    /// <summary>Build a collision-free <c>cx.cfg</c> key segment preserving BOTH server and character from
-    /// <see cref="PlayerIdentity.Key"/> (<c>server|character</c>), appending a short FNV-1a hash whenever either
-    /// segment is truncated.</summary>
-    /// <remarks>With <c>spellbook.sharechar</c> on and a character in the key, the server half is
-    /// <see cref="SharedServerSeg"/> for every server, and the first use of that key copies this server's entries to it.</remarks>
+    /// <summary>The <c>cx.cfg</c> key segment a character's data is filed under: the server's host and the
+    /// character of <see cref="PlayerIdentity.Key"/> (<c>host:port|character</c>). The port is left out, so the
+    /// servers one world runs on one address share a character's data. A short FNV-1a hash is appended whenever
+    /// either half is truncated. The first use of a key in a session brings over what older builds filed per port.</summary>
     internal static string IdentityKey(string charKey)
     {
-        string own = ServerIdentityKey(charKey);
-        if (!SpellbookKnobs.ShareServers.V) return own;
-        string shared = SharedIdentityKey(charKey);
-        if (shared.Length == 0) return own;
-        if (!string.Equals(_st.AdoptedId, shared, StringComparison.Ordinal))
+        string id = HostIdentityKey(charKey);
+        if (!string.Equals(_st.MigratedId, id, StringComparison.Ordinal))
         {
-            _st.AdoptedId = shared;
-            AdoptInto(shared, own);
+            _st.MigratedId = id;
+            MigrateLegacy(charKey, id);
         }
-        return shared;
+        return id;
     }
 
-    /// <summary>The key every server shares for <paramref name="charKey"/>'s character, or "" when the key names none.</summary>
-    internal static string SharedIdentityKey(string charKey)
+    /// <summary><see cref="IdentityKey"/> without the migration: the key alone, touching no bag.</summary>
+    internal static string HostIdentityKey(string charKey)
     {
-        if (string.IsNullOrWhiteSpace(charKey)) return "";
+        if (string.IsNullOrWhiteSpace(charKey)) return "default";
         int sep = charKey.IndexOf(PlayerIdentity.Sep, StringComparison.Ordinal);
-        if (sep < 0) return "";
+        if (sep < 0)
+            return SafeKey(charKey);
+        string host = StripPort(charKey[..sep]);
         string chr = charKey[(sep + PlayerIdentity.Sep.Length)..];
-        if (string.IsNullOrWhiteSpace(chr)) return "";
-        string combined = SharedServerSeg + "__" + SafeKey(chr, 24);
-        if (chr.Length > 24)
-            combined += "_" + Fnv1aHex(chr);
+        string combined = SafeKey(host, 24) + "__" + SafeKey(chr, 24);
+        if (host.Length > 24 || chr.Length > 24)
+            combined += "_" + Fnv1aHex(host + PlayerIdentity.Sep + chr);
         return combined;
     }
 
-    /// <summary>Forget which shared key was last looked at, so the next <see cref="IdentityKey"/> looks again.</summary>
-    internal static void ResetAdoption() => _st.AdoptedId = "";
-
-    /// <summary>Copy <paramref name="fromId"/>'s entries to <paramref name="toId"/> in every bag where
-    /// <paramref name="toId"/> has none yet. The source keeps its entries, so turning sharing off loses nothing.</summary>
-    internal static void AdoptInto(string toId, string fromId)
-    {
-        if (string.Equals(toId, fromId, StringComparison.OrdinalIgnoreCase)) return;
-        AdoptBag(SpellbookKnobs.MemLoadouts, toId, fromId);
-        AdoptRadial(toId, fromId);
-        AdoptBag(SpellbookKnobs.Exclusions, toId, fromId);
-        AdoptBag(SpellbookKnobs.BuffSeqs, toId, fromId);
-        AdoptBag(SpellbookKnobs.BuffActive, toId, fromId);
-    }
-
-    /// <summary>Radial slots and page names are one record in two bags, so they are copied together or not at all.</summary>
-    private static void AdoptRadial(string toId, string fromId)
-    {
-        if (BagHasIdentity(SpellbookKnobs.RadialProfiles, toId) || BagHasIdentity(SpellbookKnobs.RadialPages, toId)) return;
-        AdoptBag(SpellbookKnobs.RadialProfiles, toId, fromId);
-        AdoptBag(SpellbookKnobs.RadialPages, toId, fromId);
-    }
-
-    private static bool OwnedBy(string key, string full)
-        => key.Length == full.Length
-            ? string.Equals(key, full, StringComparison.OrdinalIgnoreCase)
-            : key.Length > full.Length && key[full.Length] == '.' && key.StartsWith(full, StringComparison.OrdinalIgnoreCase);
-
-    private static bool BagHasIdentity(KnobBag bag, string id)
-    {
-        string full = bag.Prefix + "." + id;
-        foreach (var kv in bag.Pairs)
-            if (OwnedBy(kv.Key, full)) return true;
-        return false;
-    }
-
-    private static void AdoptBag(KnobBag bag, string toId, string fromId)
-    {
-        if (BagHasIdentity(bag, toId)) return;
-        string from = bag.Prefix + "." + fromId;
-        string to = bag.Prefix + "." + toId;
-        List<KeyValuePair<string, string>>? list = null;
-        foreach (var kv in bag.Pairs)
-        {
-            if (!OwnedBy(kv.Key, from)) continue;
-            list ??= new List<KeyValuePair<string, string>>(bag.Pairs);
-            list.Add(new KeyValuePair<string, string>(to + kv.Key[from.Length..], kv.Value));
-        }
-        if (list != null) bag.Replace(list);
-    }
-
-    /// <summary>The per-server key: both server and character of <paramref name="charKey"/>.</summary>
-    internal static string ServerIdentityKey(string charKey)
+    /// <summary>The key builds before the port was dropped filed the same character under: server address with
+    /// its port, and character.</summary>
+    internal static string LegacyIdentityKey(string charKey)
     {
         if (string.IsNullOrWhiteSpace(charKey)) return "default";
         int sep = charKey.IndexOf(PlayerIdentity.Sep, StringComparison.Ordinal);
@@ -125,12 +72,116 @@ internal static class SpellbookStore
             return SafeKey(charKey);
         string srv = charKey[..sep];
         string chr = charKey[(sep + PlayerIdentity.Sep.Length)..];
-        string sSeg = SafeKey(srv, 24);
-        string cSeg = SafeKey(chr, 24);
-        string combined = sSeg + "__" + cSeg;
+        string combined = SafeKey(srv, 24) + "__" + SafeKey(chr, 24);
         if (srv.Length > 24 || chr.Length > 24)
             combined += "_" + Fnv1aHex(charKey);
         return combined;
+    }
+
+    /// <summary><paramref name="server"/> without a trailing <c>:port</c> (one to five digits), else unchanged.</summary>
+    internal static string StripPort(string server)
+    {
+        int colon = server.LastIndexOf(':');
+        int digits = server.Length - colon - 1;
+        if (colon <= 0 || digits < 1 || digits > MaxPortDigits) return server;
+        for (int i = colon + 1; i < server.Length; i++)
+            if (!char.IsAsciiDigit(server[i])) return server;
+        return server[..colon];
+    }
+
+    /// <summary>Make the next <see cref="IdentityKey"/> look for per-port entries again, as a new session does.</summary>
+    internal static void ForgetMigrationCache() => _st.MigratedId = "";
+
+    /// <summary>Copy what older builds filed under this host's per-port keys for the same character to
+    /// <paramref name="id"/>, once per character: the <c>mg</c> bag records that it ran, so an entry the player
+    /// deletes later is not copied back. The current server's entries are copied first and an entry already under
+    /// <paramref name="id"/> is never replaced, so on a name both servers used the current server's wins. The
+    /// per-port entries stay where they were.</summary>
+    private static void MigrateLegacy(string charKey, string id)
+    {
+        int sep = charKey.IndexOf(PlayerIdentity.Sep, StringComparison.Ordinal);
+        if (sep < 0) return;
+        string srv = charKey[..sep];
+        string host = StripPort(srv);
+        string chr = charKey[(sep + PlayerIdentity.Sep.Length)..];
+        if (host.Length == srv.Length || string.IsNullOrWhiteSpace(chr)) return;
+        if (BagGet(SpellbookKnobs.Migrated, id) != null) return;
+
+        var legacy = new List<string>();
+        string own = LegacyIdentityKey(charKey);
+        string hostSeg = SafeKey(host, 24), chrSeg = SafeKey(chr, 24);
+        foreach (KnobBag bag in MigratedBags())
+        {
+            string prefix = bag.Prefix + ".";
+            foreach (var kv in bag.Pairs)
+            {
+                if (!kv.Key.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)) continue;
+                int end = kv.Key.IndexOf('.', prefix.Length);
+                string cand = end < 0 ? kv.Key[prefix.Length..] : kv.Key[prefix.Length..end];
+                if (!IsPerPortKeyOf(cand, hostSeg, chrSeg) && !string.Equals(cand, own, StringComparison.OrdinalIgnoreCase)) continue;
+                if (string.Equals(cand, id, StringComparison.OrdinalIgnoreCase)) continue;
+                if (!legacy.Exists(l => string.Equals(l, cand, StringComparison.OrdinalIgnoreCase))) legacy.Add(cand);
+            }
+        }
+        if (legacy.Count == 0) return;
+        legacy.Sort((a, b) =>
+        {
+            bool aOwn = string.Equals(a, own, StringComparison.OrdinalIgnoreCase), bOwn = string.Equals(b, own, StringComparison.OrdinalIgnoreCase);
+            return aOwn != bOwn ? (aOwn ? -1 : 1) : string.Compare(a, b, StringComparison.OrdinalIgnoreCase);
+        });
+        foreach (KnobBag bag in MigratedBags())
+            foreach (string from in legacy)
+                CopyMissing(bag, id, from);
+        BagSet(SpellbookKnobs.Migrated, id, "1");
+    }
+
+    private static KnobBag[] MigratedBags() => new[]
+    {
+        SpellbookKnobs.MemLoadouts, SpellbookKnobs.RadialProfiles, SpellbookKnobs.RadialPages,
+        SpellbookKnobs.Exclusions, SpellbookKnobs.BuffSeqs, SpellbookKnobs.BuffActive, SpellbookKnobs.BuffKeys,
+    };
+
+    /// <summary>True when <paramref name="cand"/> is a key older builds made for this character on some port of
+    /// this host: <c>host_port__character</c>, with the hash a truncated character name carries.</summary>
+    internal static bool IsPerPortKeyOf(string cand, string hostSeg, string chrSeg)
+    {
+        int split = cand.IndexOf("__", StringComparison.Ordinal);
+        if (split < 0) return false;
+        ReadOnlySpan<char> srv = cand.AsSpan(0, split), rest = cand.AsSpan(split + 2);
+        int digits = srv.Length - hostSeg.Length - 1;
+        if (digits < 1 || digits > MaxPortDigits || srv[hostSeg.Length] != '_'
+            || !srv.StartsWith(hostSeg, StringComparison.OrdinalIgnoreCase)) return false;
+        for (int i = hostSeg.Length + 1; i < srv.Length; i++)
+            if (!char.IsAsciiDigit(srv[i])) return false;
+        if (rest.Equals(chrSeg, StringComparison.OrdinalIgnoreCase)) return true;
+        return rest.Length == chrSeg.Length + 9 && rest[chrSeg.Length] == '_'
+            && rest.StartsWith(chrSeg, StringComparison.OrdinalIgnoreCase) && IsHex8(rest[^8..]);
+    }
+
+    private static bool OwnedBy(string key, string full)
+        => key.Length == full.Length
+            ? string.Equals(key, full, StringComparison.OrdinalIgnoreCase)
+            : key.Length > full.Length && key[full.Length] == '.' && key.StartsWith(full, StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>Copy each of <paramref name="fromId"/>'s entries whose name <paramref name="toId"/> does not hold yet.</summary>
+    private static void CopyMissing(KnobBag bag, string toId, string fromId)
+    {
+        string from = bag.Prefix + "." + fromId;
+        string to = bag.Prefix + "." + toId;
+        KeyValuePair<string, string>[] pairs = bag.Pairs;
+        List<KeyValuePair<string, string>>? list = null;
+        foreach (var kv in pairs)
+        {
+            if (!OwnedBy(kv.Key, from)) continue;
+            string target = to + kv.Key[from.Length..];
+            bool held = false;
+            foreach (var have in (IEnumerable<KeyValuePair<string, string>>?)list ?? pairs)
+                if (string.Equals(have.Key, target, StringComparison.OrdinalIgnoreCase)) { held = true; break; }
+            if (held) continue;
+            list ??= new List<KeyValuePair<string, string>>(pairs);
+            list.Add(new KeyValuePair<string, string>(target, kv.Value));
+        }
+        if (list != null) bag.Replace(list);
     }
 
     private static string Fnv1aHex(string s)
@@ -376,7 +427,21 @@ internal static class SpellbookStore
     }
 
     internal static void DeleteBuffSeq(string charKey, string name)
-        => BagRemove(SpellbookKnobs.BuffSeqs, Prefix(charKey) + SafeKey(name));
+    {
+        BagRemove(SpellbookKnobs.BuffSeqs, Prefix(charKey) + SafeKey(name));
+        BagRemove(SpellbookKnobs.BuffKeys, Prefix(charKey) + SafeKey(name));
+    }
+
+    /// <summary>The key or chord that runs sequence <paramref name="name"/>, as <see cref="KeyNames.ParseChord"/>
+    /// reads it, or "" when it has none.</summary>
+    internal static string LoadBuffKey(string charKey, string name)
+        => BagGet(SpellbookKnobs.BuffKeys, Prefix(charKey) + SafeKey(name)) ?? "";
+
+    internal static void SaveBuffKey(string charKey, string name, string chord)
+    {
+        if (chord.Length == 0) BagRemove(SpellbookKnobs.BuffKeys, Prefix(charKey) + SafeKey(name));
+        else BagSet(SpellbookKnobs.BuffKeys, Prefix(charKey) + SafeKey(name), chord);
+    }
 
     /// <summary>The sequence the Buffs tab last had selected, or "" when none was saved.</summary>
     internal static string LoadActiveBuffSeq(string charKey)

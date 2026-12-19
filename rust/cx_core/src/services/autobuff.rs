@@ -27,6 +27,25 @@ pub const BUFF_ACT_DONE: u8 = 3;
 /// the run is over and `BuffRun::step` still names that step.
 pub const BUFF_ACT_STALLED: u8 = 4;
 
+/// A sequence's hotkey with no run in progress: start that sequence.
+pub const BUFF_KEY_START: u8 = 0;
+/// A sequence's hotkey while that same sequence runs: stop it.
+pub const BUFF_KEY_STOP: u8 = 1;
+/// A sequence's hotkey while another sequence runs: refuse, and tell the player.
+pub const BUFF_KEY_BUSY: u8 = 2;
+
+/// What a sequence's hotkey does: one run at a time, so a press for another sequence never cuts a run short.
+#[must_use]
+pub const fn buff_key_action(running: bool, same_sequence: bool) -> u8 {
+    if !running {
+        BUFF_KEY_START
+    } else if same_sequence {
+        BUFF_KEY_STOP
+    } else {
+        BUFF_KEY_BUSY
+    }
+}
+
 /// One step of a sequence: a spell cast on the caster, as the spellbook's own "Cast on Self" sends it.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -295,6 +314,14 @@ mod tests {
         assert_eq!(buff_run_tick(&mut run, 12_200, 0, 15_000), BUFF_ACT_DONE);
         assert_eq!((run.phase, run.cast, run.skipped), (BUFF_PHASE_IDLE, 2, 0));
         assert_eq!(buff_run_tick(&mut run, 13_000, 5, 15_000), BUFF_ACT_NONE);
+    }
+
+    #[test]
+    fn a_hotkey_starts_stops_its_own_run_and_is_refused_during_another() {
+        assert_eq!(buff_key_action(false, false), 0);
+        assert_eq!(buff_key_action(false, true), 0);
+        assert_eq!(buff_key_action(true, true), 1);
+        assert_eq!(buff_key_action(true, false), 2);
     }
 
     #[test]

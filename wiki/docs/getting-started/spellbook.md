@@ -19,16 +19,16 @@ Opening your spellbook (using NWN's normal spellbook key or button) brings up th
 - **Class tabs & 0–9 level strip:** Switch between spellcasting classes and spell circles in one click, supporting both prepared and spontaneous casters (including spontaneous metamagic).
 - **Global search:** Type in the search box to filter spells across all spell levels at once — level pills highlight where matches live so you don't have to hunt circle by circle.
 - **Live metamagic pills:** Toggle metamagic feats directly while browsing or memorizing spells.
-- **Memorization loadouts:** Save, apply, or delete named memorization presets from the loadout dropdown. Loadouts are stored **per server and per character** in `cx.cfg` (or per character alone, see [One character on several servers](#one-character-on-several-servers)), and applying a loadout preserves matching readied slots instead of needlessly wiping them.
+- **Memorization loadouts:** Save, apply, or delete named memorization presets from the loadout dropdown. Loadouts are stored **per server and per character** in `cx.cfg` (servers that share an address share them, see [One character on several servers](#one-character-on-several-servers)), and applying a loadout preserves matching readied slots instead of needlessly wiping them.
 - **Drag-and-drop & right-click actions:** Drag spells straight onto your quickbar, or right-click any spell to cast, cast on self, examine its description, assign it to a Spell Radial page, or add it to a buff sequence. Sub-spell abilities (such as *Shadow Conjuration* or *Protection from Alignment*) expand cleanly into sub-menus.
 
 ### One character on several servers
 
-CX files loadouts, Spell Radial profiles, buff sequences, and Quickcast exclusions under the server's address and the character's name. A world that runs several servers gives each of them its own address, so by default the same character starts empty on each one.
+CX files loadouts, Spell Radial profiles, buff sequences, and Quickcast exclusions under the server's address and the character's name. The port is not part of that address, so a world that runs several servers on one address and different ports shows the same data for a character on all of them.
 
-Turn on **Share a character's data across servers** (`spellbook.sharechar`) to file all of it under the character's name alone. The first time you do, the data of the server you are on is copied over; from then on every server shows the same loadouts, profiles, sequences, and exclusions for that character. The per-server copies stay in `cx.cfg`, so turning the setting off brings them back.
+Earlier versions did include the port, which gave the same character a separate, empty set on each of those servers. The first time such a character logs in after updating, CX copies what was saved under every port of that address into the shared set. Where two servers both had an entry of the same name, the one from the server you are logging in to is kept. The copy happens once per character, and the old per-port entries are left in `cx.cfg`.
 
-Two different characters that share a name on unrelated servers also share this data while the setting is on.
+Servers on different addresses still keep separate data.
 
 ## NWN2-Style Quickcast Widget
 
@@ -73,15 +73,22 @@ A buff sequence is a named list of spells that CX casts on you in order. Sequenc
 
 ### Building a sequence
 
-1. Right-click a spell in the CX Spellbook or in Quickcast and choose **Add to Buff Sequence**. The first spell you add creates a sequence called `buffs`. A spell with sub-spells asks which one to add; metamagic comes along with the spell you right-clicked.
+1. Right-click a spell in the CX Spellbook or in Quickcast and open **Add to Buff Sequence**. The submenu lists your sequences; pick the one the spell goes to, or **New Sequence** to start another (named `buffs`, `buffs_2`, and so on). A spell with sub-spells then asks which one to add; metamagic comes along with the spell you right-clicked.
 2. Open the spellbook's **Buffs** tab, next to the class tabs. Each sequence is a pill; click one to select it, or **+ New** to name another (names are stored in lower case, with `_` for a space).
 3. Each row shows the spell and how many casts of it you have left. Use **^** and **v** to reorder, and **x** to remove a step. **Del** deletes the selected sequence.
 
 Hostile spells cannot be added. A sequence holds up to 64 spells and is saved per character in `cx.cfg`.
 
+### Hotkeys
+
+Every sequence can have its own hotkey. Select the sequence on the Buffs tab, click **Key**, and press the key, with Ctrl, Shift or Alt held if you want a chord. **Escape** leaves the hotkey as it was; **Backspace** or **Delete** removes it. A chord another sequence already used moves to the selected one.
+
+The **Run buff sequence key** setting (`spellbook.buffkey`) is one more hotkey, for whichever sequence is selected on the tab.
+
 ### Running a sequence
 
-- Click **Run** on the Buffs tab, press the **Run buff sequence key** (`spellbook.buffkey`), or type `/autobuff` in chat. `/autobuff <name>` runs a sequence by name, `/autobuff list` names them, and `/autobuff stop` stops the run. Run, the key, and the tab's **Stop** button all stop a run in progress.
+- Press the sequence's hotkey, click **Run** on the Buffs tab, or type `/autobuff` in chat. `/autobuff <name>` runs a sequence by name, `/autobuff list` names them, and `/autobuff stop` stops the run.
+- Only one sequence runs at a time. Pressing a hotkey while a different sequence is running starts nothing: a red line at the top of the screen names the sequence still running. Pressing the running sequence's own hotkey stops it, as does the tab's **Stop** button.
 - CX sends one cast at a time and waits until the server has spent it before sending the next, so the run keeps pace with your character and never floods the action queue.
 - A spell with no casts left is skipped, and the closing message says how many were.
 - Moving, or anything else that cancels the cast in progress, ends the run: CX reports the spell that was not cast after about 15 seconds. An area change ends it at once.
@@ -97,7 +104,6 @@ All settings live under **`/settings` → Interface → Spellbook** (and apply l
 | `spellbook.enabled` | Enable the Spellbook & casting tools | `off` | Master switch for the CX Spellbook, Quickcast widget, and Spell Radial. |
 | `spellbook.size` | Size | `1.0×` (`0.75`–`3.0`) | Scales the Spellbook, Quickcast, and Spell Radial over the base UI font scale. |
 | `spellbook.abovenui` | Draw above NUI | `off` | Draws Spellbook windows above server NUI windows when they overlap. |
-| `spellbook.sharechar` | Share a character's data across servers | `off` | Files loadouts, radial profiles, buff sequences, and Quickcast exclusions under the character's name alone, so they follow the character to every server. |
 | `spellbook.sounds` | UI sound effects | `on` | Plays UI audio cues on hover sweep, page switch, assignment, and cast. |
 | `spellbook.anim` | Smooth animations | `on` | Enables radial bloom, hover spring, and cast pulse animations. |
 | `spellbook.quickcast` | Enable Quickcast widget | `on` | Enables the floating NWN2-style Quickcast HUD widget. |
@@ -112,4 +118,4 @@ All settings live under **`/settings` → Interface → Spellbook** (and apply l
 | `spellbook.radkey` | Open Spell Radial | unbound | Key or modifier+mouse chord to open the Spell Radial at the cursor. |
 | `spellbook.radcontext` | Radial target awareness | `Dim incompatible` (`Off` / `Dim incompatible` / `Highlight recommended`) | Dims incompatible wedges or highlights recommended ones for your current target. |
 | `spellbook.radradius` | Radial radius | `135 px` (`90`–`220`) | Outer radius of the Spell Radial ring in design pixels. |
-| `spellbook.buffkey` | Run buff sequence key | unbound | Key or modifier+mouse chord that runs the selected buff sequence, or stops it while it runs. |
+| `spellbook.buffkey` | Run buff sequence key | unbound | Key or modifier+mouse chord that runs the buff sequence selected on the Buffs tab, or stops it while it runs. Each sequence can also have its own hotkey, set on the tab. |
