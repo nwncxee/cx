@@ -140,7 +140,7 @@ public sealed unsafe partial class CasterPass
             long px = (long)side * side;
             rb = vk.CreateBuffer(new BufferDesc(px * views * sizeof(float), BufferUse.CopyDst, MemoryKind.Readback, "golden layered readback"));
             depth = vk.CreateImage(new ImageDesc(ImageKind.Tex2DArray, Format.D32F, side, side, 1, 1, views, 1,
-                                                 ImageUse.DepthTarget | ImageUse.Sampled | ImageUse.CopySrc, "golden layered depth"));
+                                                 ImageUse.DepthTarget | ImageUse.Sampled | ImageUse.CopySrc | ImageUse.CopyDst, "golden layered depth"));
             if (records.IsNull || texH.IsNull || viewTbl.IsNull || cmds.IsNull || counts.IsNull || rb.IsNull || depth.IsNull)
             {
                 why = "a list, table or target was refused";
@@ -153,12 +153,13 @@ public sealed unsafe partial class CasterPass
             {
                 var f = new LayeredFixtureFrame();
                 var cl = new CommandList("golden layered frame", 1 << 16, log);
-                for (int l = 0; l < views; l++)
+                // both layers through the bake's own clear, queued out of order and once twice
+                Span<int> stale = [1, 0, 1];
+                if (!VkClearLayers(cl, depth, stale) || !VkCutBlocks(cl))
                 {
-                    cl.BeginRenderPass(new RenderPassDesc(default, VkDepthClearForCheck(depth, l)));
-                    cl.EndRenderPass();
+                    why = "Rust refused the layer clears or the cut blocks";
+                    return null;
                 }
-                VkCutBlocks(cl);
                 long drawn = _mdiCalls, skipped = _mdiSkipped;
                 if (!VkRecordChunk(vk, cl, depth, side, views, 1 << CasterGather.SetStatic, false, cmds, counts, viewTbl))
                 {
