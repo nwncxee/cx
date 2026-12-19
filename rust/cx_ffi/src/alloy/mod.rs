@@ -28,6 +28,7 @@ pub mod pass_deferred;
 pub mod pass_env;
 pub mod pass_air;
 pub mod pass_bloom;
+pub mod pass_fluid_fx;
 pub mod pass_fog;
 pub mod pass_light;
 pub mod pass_light_grid;
