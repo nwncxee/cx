@@ -74,8 +74,6 @@ public sealed unsafe partial class AlloyRenderer
         public BufferId Lights, Stats, Block;
         /// <summary>The light record the walk writes, the visibility record's two lanes, and the mover occlusion.</summary>
         public ImageId LightRec, ShVis, ShKey, MoverOcc;
-        /// <summary>The blended foliage's block terms (<see cref="VkOitFoliageLight"/>).</summary>
-        public DeferredBlock Blk;
     }
 
     private static VkDeferredState _vkdef = new();
@@ -395,14 +393,16 @@ public sealed unsafe partial class AlloyRenderer
     /// the caller's pinned stack memory, as Rust reads a bind set.</summary>
     private static RustAlloyFogBindSet VkDefSet(ref VkDefSetMem m, int i, VkDefStage st, ImageId img0, ImageId img1, int loose,
                                                 int pass, BufferId slots, bool shadowOn = false, bool moverOccOn = false,
-                                                ImageId lightVol = default)
+                                                ImageId lightVol = default, bool depthOn = true, ImageId folAlbedo = default,
+                                                ImageId folNormal = default)
     {
         int u = i * (int)UboSlots.Budget, sv = i * (int)SsboSlots.Budget;
         int tv = i * (int)VkBackend.SampledSlots, iv = i * (int)VkBackend.ImageSlots;
         (int nu, int ns, int nt, int ni) = VkDefBindFill(st, img0, img1, loose, pass, slots,
             m.Ub.Slice(u, (int)UboSlots.Budget), m.Sb.Slice(sv, (int)SsboSlots.Budget),
             m.Tb.Slice(tv, (int)VkBackend.SampledSlots), m.Ib.Slice(iv, (int)VkBackend.ImageSlots),
-            shadowOn: shadowOn, moverOccOn: moverOccOn, lightVol: lightVol);
+            shadowOn: shadowOn, moverOccOn: moverOccOn, depthOn: depthOn, lightVol: lightVol, folAlbedo: folAlbedo,
+            folNormal: folNormal);
         return new RustAlloyFogBindSet { Uniforms = m.Pu + u, Storage = m.Ps + sv, Sampled = m.Pt + tv, StorageImages = m.Pi + iv,
                                          Nu = (uint)nu, Ns = (uint)ns, Nt = (uint)nt, Ni = (uint)ni };
     }

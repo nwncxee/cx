@@ -570,6 +570,36 @@ impl DeferredState {
         }
     }
 
+    /// Encodes the block the blended foliage's light walk reads (`crate::oit`): `v`, `lights` lights listed as
+    /// [`tiles`] picks from `tiles_knob` and `table`, and no shadow record. False, nothing encoded, when no block was
+    /// made on `dev` ([`Self::block`] first).
+    pub fn foliage_block(
+        &self,
+        dev: &impl PassDevice,
+        e: &mut Encoder,
+        v: &DeferredView,
+        lights: i32,
+        tiles_knob: bool,
+        table: bool,
+    ) -> bool {
+        if self.key != dev.key() || self.block.is_null() {
+            return false;
+        }
+        let blk = DeferredBlock {
+            inv_vp: v.inv_vp,
+            proj: v.proj,
+            view: v.view,
+            eye: v.eye,
+            tiles: tiles(tiles_knob, table, lights),
+            rect: v.rect,
+            sh_size: [0, 0],
+            light_count: lights,
+            sh_res: 0,
+        };
+        e.update_buffer(self.block, 0, bytemuck::bytes_of(&blk));
+        true
+    }
+
     /// The light record buffer for `len` staged bytes, grown when a denser area arrives; whether the staged records go
     /// up this time. A refusal stands the path down, said.
     fn light_plan(&mut self, dev: &impl PassDevice, len: i64, generation: i32, last_try: bool) -> Step<bool> {

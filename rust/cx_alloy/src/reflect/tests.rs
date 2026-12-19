@@ -348,6 +348,35 @@ fn a_draw_binds_by_role_own_image_and_stand_in() {
 }
 
 #[test]
+fn a_draw_beside_writes_both_targets_under_their_blends() {
+    let dev = FakeDevice::new(1);
+    let mut r = loaded(&dev, &bare(), &embedded());
+    let (hdr, react) = (Format::Rgba16F as u8, Format::R8 as u8);
+    let one = r.pipe(&dev, hdr, Blend::Reveal).unwrap();
+    let side = Beside { image: ImageId(2), fmt: react, blend: Blend::Cover };
+    let t = Inputs { beside: Some(side), ..Inputs::default() };
+    let mut e = Encoder::new();
+    let rect = Rect { x: 0, y: 0, w: 8, h: 8 };
+    assert_eq!(r.draw(&dev, &mut e, ImageId(1), hdr, Blend::Reveal, LoadOp::Load, rect, None, &t), Ok(1));
+    let d = dev.s.borrow().last_pipe.unwrap();
+    assert_eq!((d.targets.color_count, d.targets.colors[0], d.targets.colors[1]), (2, hdr, react));
+    let (rv, cv) = (d.blend[0], d.blend[1]);
+    assert_eq!((rv.src_rgb, rv.dst_rgb, rv.src_a, rv.dst_a), (3, 2, 3, 2), "the revealage weighs the target");
+    assert_eq!((cv.src_rgb, cv.dst_rgb, cv.src_a, cv.dst_a), (1, 5, 1, 5), "coverage over coverage");
+    assert_eq!(dev.live("pipeline"), 2, "the pair is its own pipeline beside the single target's");
+    assert_eq!(r.pipe(&dev, hdr, Blend::Reveal), Some(one), "the single target's is kept");
+    let mut begun = 0;
+    each(&e, |c| {
+        if let Cmd::BeginRenderPass { colors, .. } = c {
+            begun += 1;
+            let got: Vec<(u32, u8)> = colors.iter().map(|a| (a.image.0, a.load)).collect();
+            assert_eq!(got, vec![(1, LoadOp::Load as u8), (2, LoadOp::Load as u8)]);
+        }
+    });
+    assert_eq!(begun, 1);
+}
+
+#[test]
 fn a_program_that_reads_the_engine_block_draws_only_with_it() {
     let dev = FakeDevice::new(1);
     let mut d = Decl::new();

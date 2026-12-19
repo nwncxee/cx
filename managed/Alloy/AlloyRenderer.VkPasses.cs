@@ -218,13 +218,13 @@ public sealed unsafe partial class AlloyRenderer
         cl.BeginLabel("reactive clear"u8);
         VkReactiveBegin(cl, s, log);
         cl.EndLabel();
-        // the fog over bare sky ahead of the coverage layer, grass, reflections and blended passes: A2C seeds its MSAA
-        // samples from s.Hdr, grass blits it and blends soft fringes over it, and fogging later leaves dark silhouettes
+        // the fog over bare sky ahead of the coverage layer, grass, reflections and blended passes: A2C resolves its MSAA
+        // samples over s.Hdr, grass blits it and blends soft fringes over it, and fogging later leaves dark silhouettes
         // on partial coverage or double-fogs fragments that kept depth 0
         PostStack.SkyFogVk(vk, cl, s.Hdr, s.Depth, w, h, SkyDomeDrew || _capturing, log);
         // the coverage layer at the graph's own place: seeded from the frame the deferred walk just lit
         cl.BeginLabel("coverage"u8);
-        if (cover && !VkCoverPass(cl, s, vp, viewport, near, far, indirect, log)) return false;
+        if (cover && !VkCoverPass(cl, s, vp, viewport, near, far, indirect)) return false;
         cl.EndLabel();
         // the grass class where GL's graph has it: after the deferred lights it is lit beside, before the blended one
         long tGrass0 = System.Diagnostics.Stopwatch.GetTimestamp();
@@ -242,7 +242,6 @@ public sealed unsafe partial class AlloyRenderer
         long tBlend0 = System.Diagnostics.Stopwatch.GetTimestamp();
         rec.Reflections = tBlend0 - tRest0;
         cl.BeginLabel("blended"u8);
-        CommandList side = s.Side!;
         bool washes = _gOpaqueEnd < _gBlendEnd;
         Span<ColorAttachment> colors = stackalloc ColorAttachment[ColourTargets];
         bool ok = true;
@@ -291,42 +290,15 @@ public sealed unsafe partial class AlloyRenderer
             b.Prog = null;
             if (!ok) return false;
             bool oitDrew = s.Drawn > oitBefore;
-            bool fusedCompute = oitDrew && s.OitOut == 0 && OitPass.Viz == 0 && VkOitComputeReady(vk, log);
-            if (oitDrew || OitPass.Viz != 0)
+            if (oitFoliage && oitDrew)
             {
-                if (oitFoliage && oitDrew)
-                {
-                    cl.BeginLabel("oit foliage"u8);
-                    if (!VkOitFoliageLight(vk, cl, s, vp, view, proj, viewport, near, far,
-                                           indirect ? CullPassVk.Slots(CullPassVk.PhaseColour) : s.Slots, oitDisp, log))
-                        return false;
-                    cl.EndLabel();
-                }
-                if (fusedCompute)
-                {
-                    cl.BeginLabel("oit resolve"u8);
-                    if (!VkOitResolveCompute(cl, side, s, w, h, oitDisp, log)) return false;
-                    cl.EndLabel();
-                }
-                else
-                {
-                    disp = oitDisp && (oitDrew || s.OitOut > 0);
-                    if (disp)
-                    {
-                        cl.BeginLabel("hdr to display"u8);
-                        VkHdrSpaceDispatch(cl, s.HdrSpace, s.HdrSpaceGroup, s.Hdr, w, h, toDisplay: true);
-                        cl.EndLabel();
-                        hdrDisplayed = true;
-                    }
-                    cl.BeginLabel("oit resolve"u8);
-                    if (!VkOitResolve(cl, side, s, w, h, log)) return false;
-                    cl.EndLabel();
-                }
+                cl.BeginLabel("oit foliage"u8);
+                if (!VkOitFoliageLight(vk, cl, s, vp, view, proj, viewport, near, far,
+                                       indirect ? CullPassVk.Slots(CullPassVk.PhaseColour) : s.Slots, oitDisp, log))
+                    return false;
+                cl.EndLabel();
             }
-            else
-            {
-                disp = oitDisp && s.OitOut > 0;
-            }
+            if (!VkOitResolve(vk, cl, s, w, h, oitDrew, oitDisp, ref disp, ref hdrDisplayed, log)) return false;
             arena0 = s.ArenaUsed;
             b = new VkBound { Tex = -1 };
             VkWorldBegin(WorldKindBlended);

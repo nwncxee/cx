@@ -137,6 +137,12 @@ pub enum Blend {
     Over = 2,
     /// The colour adds onto the target scaled by the source alpha; the target's alpha is kept (sky fog).
     Fog = 3,
+    /// The target scaled by the source alpha, the source by what is left, colour and alpha: a weighted-blended mean
+    /// whose alpha is the revealage (the OIT composite).
+    Reveal = 4,
+    /// Coverage over coverage, `src + dst * (1 - src)` per channel: the reactive mask's blend, which two effects on
+    /// one pixel cannot take past 1.
+    Cover = 5,
 }
 
 /// The attachment state [\`Blend\`] stands for.
@@ -159,6 +165,15 @@ pub fn blend_state(b: Blend) -> AttachmentBlend {
             BlendFactor::OneMinusSrcAlpha,
         ),
         Blend::Fog => on(BlendFactor::One, BlendFactor::SrcAlpha, BlendFactor::Zero, BlendFactor::One),
+        Blend::Reveal => on(
+            BlendFactor::OneMinusSrcAlpha,
+            BlendFactor::SrcAlpha,
+            BlendFactor::OneMinusSrcAlpha,
+            BlendFactor::SrcAlpha,
+        ),
+        Blend::Cover => {
+            on(BlendFactor::One, BlendFactor::OneMinusSrcColor, BlendFactor::One, BlendFactor::OneMinusSrcColor)
+        }
     }
 }
 
@@ -184,7 +199,16 @@ struct Sampled {
     dim3: bool,
 }
 
-/// A pipeline made for one (format, blend); \`key\` 0 is an empty entry.
+/// A second colour target a draw writes beside the first, at location 1: loaded and stored, under its own blend.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Beside {
+    pub image: ImageId,
+    /// The image's [`cx_vk::types::Format`].
+    pub fmt: u8,
+    pub blend: Blend,
+}
+
+/// A pipeline made for one (format, blend) and its [`Beside`] target's; `key` 0 is an empty entry.
 #[derive(Clone, Copy, Debug, Default)]
 struct Pipe {
     key: u32,
@@ -239,6 +263,8 @@ pub struct Inputs<'a> {
     pub storage: Option<BufferBinding>,
     pub engine: Option<BufferBinding>,
     pub impulses: Option<BufferBinding>,
+    /// A second target the draw writes (`None`: one target).
+    pub beside: Option<Beside>,
 }
 
 /// SPIR-V bytes as words, or \`None\` off a word.
@@ -393,7 +419,19 @@ impl Reflected {
     /// The pipeline into one \`fmt\` target under \`blend\`, made on first ask. \`None\` when the device refused it
     /// (said, and not asked again until the program reloads).
     pub fn pipe(&mut self, dev: &impl PassDevice, fmt: u8, blend: Blend) -> Option<PipelineId> {
-        let key = 1 << 16 | (blend as u32) << 8 | u32::from(fmt);
+        self.pipe_beside(dev, fmt, blend, None)
+    }
+
+    /// [`Self::pipe`] with a second target of `beside`'s format under its blend.
+    pub fn pipe_beside(
+        &mut self,
+        dev: &impl PassDevice,
+        fmt: u8,
+        blend: Blend,
+        beside: Option<(u8, Blend)>,
+    ) -> Option<PipelineId> {
+        let (bf, bb) = beside.map_or((0, 0), |(f, b)| (u32::from(f), b as u32));
+        let key = 1 << 31 | bb << 24 | bf << 16 | (blend as u32) << 8 | u32::from(fmt);
         if let Some(p) = self.pipes.iter().find(|p| p.key == key) {
             return (!p.id.is_null()).then_some(p.id);
         }
@@ -402,6 +440,11 @@ impl Reflected {
         d.targets.color_count = 1;
         d.targets.samples = 1;
         d.blend[0] = blend_state(blend);
+        if let Some((f, b)) = beside {
+            d.targets.colors[1] = f;
+            d.targets.color_count = 2;
+            d.blend[1] = blend_state(b);
+        }
         let id = match dev.pipeline(&d, &self.label) {
             Ok(id) => id,
             Err(_) => {
@@ -426,8 +469,8 @@ impl Reflected {
         (!id.is_null()).then_some(id)
     }
 
-    /// One full-screen triangle into \`into\` (\`fmt\`) at \`rect\`, reading \`block\` and the images of \`t\` as the
-    /// plan made at load binds them. Answers the sets bound (1).
+    /// One full-screen triangle into \`into\` (\`fmt\`) at \`rect\`, and into \`t.beside\` when given, reading
+    /// \`block\` and the images of \`t\` as the plan made at load binds them. Answers the sets bound (1).
     #[allow(clippy::too_many_arguments)]
     pub fn draw(
         &mut self,
@@ -444,7 +487,50 @@ impl Reflected {
         if self.engine && t.engine.is_none() {
             return Err(Skip::NoEngine);
         }
-        let pipe = self.pipe(dev, fmt, blend).ok_or(Skip::NoPipeline)?;
+        let pipe = self.pipe_beside(dev, fmt, blend, t.beside.map(|b| (b.fmt, b.blend))).ok_or(Skip::NoPipeline)?;
+        let mut colors = [ColorAttachment {
+            image: into,
+            load: load as u8,
+            store: StoreOp::Store as u8,
+            clear: [0.0, 0.0, 0.0, 1.0],
+            ..ColorAttachment::default()
+        }; 2];
+        let nc = match t.beside {
+            Some(b) => {
+                colors[1] = ColorAttachment { image: b.image, load: LoadOp::Load as u8, ..colors[0] };
+                2
+            }
+            None => 1,
+        };
+        e.begin_render_pass(&colors[..nc], None);
+        e.set_pipeline(pipe);
+        e.set_viewport(rect);
+        self.bind_set(e, block, t);
+        e.draw(3, 1, 0, 0);
+        e.end_render_pass();
+        Ok(1)
+    }
+
+    /// A pipeline of this program's two modules under a pass's own `d` (depth, samples, targets, blends; its modules
+    /// are replaced): made fresh, outside the cache [`Self::pipe`] keeps, so the pass owns and destroys it.
+    pub fn pipeline(&self, dev: &impl PassDevice, d: &PipelineDescFfi, label: &str) -> Outcome<PipelineId> {
+        dev.pipeline(&PipelineDescFfi { vs: self.vs, fs: self.fs, ..*d }, label)
+    }
+
+    /// Binds `pipe` and set 0 as [`Self::draw`] does, for a draw inside a render pass the pass opened itself (or
+    /// one the shim opens around the bytes). Answers the sets bound (1).
+    pub fn bind(&self, e: &mut Encoder, pipe: PipelineId, block: Option<BufferBinding>, t: &Inputs<'_>) -> Result<i32, Skip> {
+        if self.engine && t.engine.is_none() {
+            return Err(Skip::NoEngine);
+        }
+        e.set_pipeline(pipe);
+        self.bind_set(e, block, t);
+        Ok(1)
+    }
+
+    /// Set 0 as the plan made at load binds it: `block`, the engine and impulse blocks the program reads, the sampled
+    /// images of `t` and the storage it declares.
+    fn bind_set(&self, e: &mut Encoder, block: Option<BufferBinding>, t: &Inputs<'_>) {
         let mut ubo = [BufferBinding::default(); 3];
         let mut nu = 0;
         for b in [block, if self.engine { t.engine } else { None }, if self.impulses { t.impulses } else { None }]
@@ -465,20 +551,7 @@ impl Reflected {
             }
         }
         let sto = t.storage.as_slice();
-        let colors = [ColorAttachment {
-            image: into,
-            load: load as u8,
-            store: StoreOp::Store as u8,
-            clear: [0.0, 0.0, 0.0, 1.0],
-            ..ColorAttachment::default()
-        }];
-        e.begin_render_pass(&colors, None);
-        e.set_pipeline(pipe);
-        e.set_viewport(rect);
         e.bind_set(0, &Bindings { uniforms: &ubo[..nu], storage: sto, sampled: &img[..n], storage_images: &sti[..ns] });
-        e.draw(3, 1, 0, 0);
-        e.end_render_pass();
-        Ok(1)
     }
 
     /// The sampled bindings into \`img\`: the image a binding owns, else its role's, else the stand-in.
