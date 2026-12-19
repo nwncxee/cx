@@ -15,7 +15,7 @@ namespace CX.Alloy;
 internal static partial class GpuGolden
 {
     /// <summary>The mask's words: red, green, blue at full alpha, and the clear.</summary>
-    private const uint MaskRed = 0xff0000ffu, MaskGreen = 0xff00ff00u, MaskBlue = 0xffff0000u;
+    private const uint MaskRed = 0xff0000ffu, MaskGreen = 0xff00ff00u, MaskBlue = 0xffff0000u; // not-an-offset: RGBA8 pixel words
 
     private static void HighlightMaskSelfCheck(VkBackend vk, Checker check, ExtenderLog log)
     {

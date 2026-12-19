@@ -37,7 +37,7 @@ internal static partial class GpuGolden
         check.Expect(px != null, $"glow golden: the fixture recorded through the world pass ({why})");
         if (px == null) return;
         const int side = AlloyRenderer.GlowFixtureSide;
-        const uint grey = 0xff40_4040u;
+        const uint grey = 0xff40_4040u; // not-an-offset: an RGBA8 pixel word
         int off = 0, stray = 0;
         for (int y = 0; y < side; y++)
             for (int x = 0; x < side; x++)
