@@ -83,6 +83,7 @@ pub mod lightmap;
 pub mod motion;
 pub mod oit;
 pub mod post;
+pub mod probe;
 pub mod reflect;
 pub mod resolve;
 pub mod post_aux;
@@ -165,6 +166,9 @@ pub const PASS_COVER: u8 = 61;
 pub const PASS_SSR: u8 = 62;
 /// The HDR colour-space bracket ([`hdr_space`]): one compute slot.
 pub const PASS_HDR_SPACE: u8 = 63;
+/// The environment probe ([`probe`]): three compute slots, loaded through `cxrs_alloy_probe_load` (each carries a
+/// reflected layout); they drop here.
+pub const PASS_PROBE: u8 = 64;
 
 /// Loads one program slot of `pass`. 0 or a refusal code; [`status::BAD_SLOT`] for an unknown pass or slot.
 pub fn load_program(dev: &impl PassDevice, pass: u8, slot: u8, a: &[u8], b: &[u8], last: bool) -> u8 {
@@ -227,6 +231,7 @@ pub fn drop_programs(dev: &impl PassDevice, pass: u8) -> bool {
         PASS_COVER => cover::COVER.lock().drop_programs(dev),
         PASS_SSR => ssr::SSR.lock().drop_programs(dev),
         PASS_HDR_SPACE => hdr_space::HDR_SPACE.lock().drop_programs(dev),
+        PASS_PROBE => probe::PROBE.lock().drop_programs(dev),
         _ => return false,
     }
     true
@@ -258,6 +263,7 @@ pub fn forget_device(key: usize) {
     cover::COVER.lock().forget(key);
     ssr::SSR.lock().forget(key);
     hdr_space::HDR_SPACE.lock().forget(key);
+    probe::PROBE.lock().forget(key);
 }
 
 /// Serialises tests that share the process-wide owners (a test module, so the statics gate does not count it).

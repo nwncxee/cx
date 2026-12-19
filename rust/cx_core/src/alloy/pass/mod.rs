@@ -16,6 +16,7 @@ pub mod lightmap_pack;
 pub mod motion;
 pub mod oit;
 pub mod post;
+pub mod probe;
 pub mod sky_view;
 pub mod ssao;
 pub mod ssr;
