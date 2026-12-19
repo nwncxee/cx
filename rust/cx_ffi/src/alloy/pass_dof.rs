@@ -171,7 +171,9 @@ mod tests {
         let (s, mut b) = (Scene::default(), Band::default());
         assert_eq!(unsafe { cxrs_alloy_dof_focus(core::ptr::null(), &mut b) }, 0);
         assert_eq!(unsafe { cxrs_alloy_dof_focus(&s, core::ptr::null_mut()) }, 0);
-        assert_eq!(unsafe { cxrs_alloy_dof_ease(&b, core::ptr::null(), 0.1, &mut b) }, 0);
+        // the band read from and the one written are distinct: one borrowed both ways at once is undefined behaviour
+        let mut eased = Band::default();
+        assert_eq!(unsafe { cxrs_alloy_dof_ease(&b, core::ptr::null(), 0.1, &mut eased) }, 0);
         let no = core::ptr::null_mut();
         assert_eq!(unsafe { cxrs_alloy_dof_command(1, 2, 3, core::ptr::null(), 8, 0.1, 100.0, 0.0, 0.0, no) }, 0);
         assert_eq!(unsafe { cxrs_alloy_dof_landed(-5, 1, core::ptr::null()) }, 0);
