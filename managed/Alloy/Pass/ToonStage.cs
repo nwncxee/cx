@@ -108,6 +108,14 @@ internal static unsafe class ToonStage
         LooseBlock.Set(l.Hardness, hard);
     }
 
+    /// <summary><see cref="Prepare"/>'s terms into Rust's stage frame (the stack draws the stage there). Hot: allocates nothing.</summary>
+    internal static void TermsVk(ref RustAlloyStageFrame f)
+    {
+        (float ink, float depth, float colour, float hard) = Dials();
+        f.Proj = _proj;
+        (f.Bands, f.Ink, f.Edge, f.DepthThresh, f.ColorThresh, f.Hardness) = (Post.ToonBands.V, ink, Post.ToonEdge.V, depth, colour, hard);
+    }
+
     /// <summary>The stage text. Display space in, display space out; depth taps step by <c>uDepth</c> texels and
     /// colour taps step by <c>uSrc</c> texels so upscaled frames stay aligned on both.</summary>
     internal static string StageFs => ShaderSource.Get("cx_toon_f.glsl");

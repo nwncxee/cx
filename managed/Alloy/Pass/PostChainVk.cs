@@ -612,6 +612,10 @@ internal static unsafe partial class PostChainVk
           + $"{RustHost.cxrs_alloy_resolve_abi_size(2)} and {RustHost.cxrs_alloy_resolve_abi_size(3)} in Rust");
         check.Expect(RustHost.cxrs_alloy_post_aux_abi_size() == (nuint)sizeof(RustAlloyPostAuxFrame),
             $"the post programs' frame is {sizeof(RustAlloyPostAuxFrame)} bytes here and {RustHost.cxrs_alloy_post_aux_abi_size()} in Rust");
+        check.Expect(RustHost.cxrs_alloy_stack_abi_size() == (nuint)sizeof(RustAlloyStageFrame),
+            $"the stack stage frame is {sizeof(RustAlloyStageFrame)} bytes here and {RustHost.cxrs_alloy_stack_abi_size()} in Rust");
+        check.Expect(PostStack.StageCount <= RustHost.StackSharpVib,
+            $"the stack's {PostStack.StageCount} stages run into Rust's fused slot {RustHost.StackSharpVib}");
         return check.Ok;
     }
 

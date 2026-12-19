@@ -72,6 +72,7 @@ pub mod post;
 pub mod reflect;
 pub mod resolve;
 pub mod post_aux;
+pub mod stack;
 pub mod sky_view;
 pub mod ssao;
 
@@ -114,6 +115,8 @@ pub const PASS_CASTER_GATHER: u8 = 11;
 pub const PASS_RESOLVE: u8 = 30;
 /// The post chain's own programs: TAA's accumulator and the sky's coverage and fog (`post_aux::SLOT_*`).
 pub const PASS_POST_AUX: u8 = 31;
+/// The post stack's stages and SMAA's passes, in slots the shim picks (`stack::SLOTS`).
+pub const PASS_STACK: u8 = 32;
 
 /// Loads one program slot of `pass`. 0 or a refusal code; [`status::BAD_SLOT`] for an unknown pass or slot.
 pub fn load_program(dev: &impl PassDevice, pass: u8, slot: u8, a: &[u8], b: &[u8], last: bool) -> u8 {
@@ -134,6 +137,7 @@ pub fn load_reflected(dev: &impl PassDevice, pass: u8, slot: u8, src: &reflect::
         PASS_BLOOM => bloom::BLOOM.lock().load_reflected(dev, slot, src, last),
         PASS_RESOLVE => resolve::RESOLVE.lock().load_reflected(dev, slot, src, last),
         PASS_POST_AUX => post_aux::POST_AUX.lock().load_reflected(dev, slot, src, last),
+        PASS_STACK => stack::STACK.lock().load_reflected(dev, slot, src, last),
         _ => status::BAD_SLOT,
     }
 }
@@ -148,6 +152,7 @@ pub fn drop_programs(dev: &impl PassDevice, pass: u8) -> bool {
         PASS_SKY_VIEW => sky_view::SKY_VIEW.lock().drop_programs(dev),
         PASS_RESOLVE => resolve::RESOLVE.lock().drop_programs(dev),
         PASS_POST_AUX => post_aux::POST_AUX.lock().drop_programs(dev),
+        PASS_STACK => stack::STACK.lock().drop_programs(dev),
         _ => return false,
     }
     true
@@ -163,6 +168,7 @@ pub fn forget_device(key: usize) {
     caster_gather::CASTER_GATHER.lock().forget(key);
     resolve::RESOLVE.lock().forget(key);
     post_aux::POST_AUX.lock().forget(key);
+    stack::STACK.lock().forget(key);
 }
 
 /// Serialises tests that share the process-wide owners (a test module, so the statics gate does not count it).

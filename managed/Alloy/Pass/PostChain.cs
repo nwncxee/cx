@@ -107,16 +107,6 @@ internal static unsafe class PostChain
 
     /// <summary>TAA draws and its stage can build: <c>post.aa</c> picks FSR while FSR cannot draw (a render scale
     /// above 1, or a refusal) -- the gate the jitter and the accumulator share.</summary>
-    /// <summary>A program's grade terms: the tone curve, its knee, the exposure before it and the ACES mix.</summary>
-    internal readonly record struct GradeLocs(int Mode, int Knee, int Exposure, int AcesMix)
-    {
-        internal static readonly GradeLocs None = new(-1, -1, -1, -1);
-    }
-
-    /// <summary>...resolved through <paramref name="loc"/> inside the program's open resolve.</summary>
-    internal static GradeLocs LocateGrade(Func<string, int> loc)
-        => new(loc("uMode"), loc("uKnee"), loc("uExposure"), loc("uAcesMix"));
-
     /// <summary>A program's grade values, in the order the stages declare them: the tone curve, its knee, the
     /// exposure before it and the ACES mix.</summary>
     internal struct GradeTerms
@@ -128,17 +118,6 @@ internal static unsafe class PostChain
         /// reactive mask and the taa copy-out.</summary>
         internal static GradeTerms Now
             => new() { Mode = Post.Tonemap.V, Knee = Post.TmKnee.V, Exposure = Post.Exposure.V, AcesMix = Post.AcesMix.V };
-    }
-
-    /// <summary>The frame's grade into the open capture: the reactive mask and the taa copy-out take it here, the
-    /// resolve pushes <see cref="GradeTerms"/> instead.</summary>
-    internal static void WriteGrade(GradeLocs l)
-    {
-        GradeTerms g = GradeTerms.Now;
-        LooseBlock.Set(l.Mode, g.Mode);
-        LooseBlock.Set(l.Knee, g.Knee);
-        LooseBlock.Set(l.Exposure, g.Exposure);
-        LooseBlock.Set(l.AcesMix, g.AcesMix);
     }
 
     internal static bool TaaOn => PostStack.StagesDraw && !PostStack.TaaVkFailed && Post.Aa.V == Post.AaFsr && !Fsr.On;

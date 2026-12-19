@@ -30,6 +30,7 @@ pub mod post;
 pub mod reflected;
 pub mod pass_resolve;
 pub mod pass_post_aux;
+pub mod pass_stack;
 pub mod renderer_batches;
 pub mod renderer_host;
 pub mod renderer_scene;

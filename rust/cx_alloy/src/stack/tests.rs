@@ -1,0 +1,147 @@
+//! The stack's stages against a fake device.
+
+use alloc::vec;
+use alloc::vec::Vec;
+
+use cx_core::graphics::vk::glsl::types::BIND_SAMPLED;
+use cx_vk::execute::stream::{Cmd, Reader};
+use cx_vk::types::{Format, ImageBinding, SamplerId};
+
+use super::*;
+use crate::fake::FakeDevice;
+use crate::post::role;
+use crate::reflect::tests::{Decl, LOOSE_AT, T_FLOAT, T_INT, T_VEC4, bare, module};
+use crate::{TEST_SERIAL, status};
+
+const SRC: ImageId = ImageId(900);
+const INTO: ImageId = ImageId(950);
+
+fn frame(slot: u8) -> StageFrame {
+    let mut images = PostImages { linear: SamplerId(5), nearest: SamplerId(6), repeat: SamplerId(7), stand_in: [ImageId(70), ImageId(71)], ..PostImages::default() };
+    images.image[role::SRC as usize] = SRC;
+    StageFrame {
+        dither: 1.0 / 255.0,
+        param: 2.2,
+        param_at: 1,
+        wx_on: 1,
+        mode: 3,
+        rt: [0.5, 0.25, 2.0, 4.0],
+        seq: 1,
+        rect: [0, 0, 320, 200],
+        images,
+        into: INTO,
+        slot,
+        fmt: Format::Rgba8 as u8,
+        load: LoadOp::DontCare as u8,
+        ..StageFrame::default()
+    }
+}
+
+/// A stage declaring `uDither`, `uGamma`, `uWxOn` and `uRt`, sampling `uSrc`.
+fn load(s: &mut StackState, dev: &FakeDevice, slot: u8) -> u8 {
+    let mut d = Decl::empty();
+    d.loose("float", "uDither", 1);
+    d.loose("float", "uGamma", 1);
+    d.loose("int", "uWxOn", 1);
+    d.loose("vec4", "uRt", 1);
+    d.opaque("sampler2D", "uSrc", 1, BIND_SAMPLED);
+    let fs = module(LOOSE_AT, &[T_FLOAT, T_FLOAT, T_INT, T_VEC4], &[0, 4, 8, 16]);
+    s.load_reflected(dev, slot, &d.source(&bare(), &fs), true)
+}
+
+fn rec(s: &mut StackState, dev: &FakeDevice, f: &StageFrame) -> ResolveOut {
+    let mut out = ResolveOut::default();
+    s.record(dev, f, &mut out);
+    out
+}
+
+#[derive(Default)]
+struct Seen {
+    block: Vec<u8>,
+    colors: Vec<(ImageId, u8)>,
+    sampled: Vec<ImageBinding>,
+    draws: usize,
+}
+
+fn seen(out: &ResolveOut) -> Seen {
+    let mut w = vec![0u64; out.bytes as usize / 8];
+    assert!(encoded::take(bytemuck::cast_slice_mut(&mut w)));
+    let mut r = Reader::new(bytemuck::cast_slice(&w)).unwrap();
+    let mut v = Seen::default();
+    while let Some(c) = r.next().unwrap() {
+        match c {
+            Cmd::UpdateBuffer { bytes, .. } => v.block = bytes.to_vec(),
+            Cmd::BeginRenderPass { colors, .. } => v.colors = colors.iter().map(|c| (c.image, c.load)).collect(),
+            Cmd::BindSet { sampled, .. } => v.sampled = sampled.to_vec(),
+            Cmd::Draw(_) => v.draws += 1,
+            _ => {}
+        }
+    }
+    v
+}
+
+fn at(b: &[u8], i: usize) -> [u8; 4] {
+    b[i..i + 4].try_into().unwrap()
+}
+
+#[test]
+fn a_stage_is_asked_for_then_draws_its_dither_and_param() {
+    let _serial = TEST_SERIAL.lock();
+    let dev = FakeDevice::new(1);
+    let mut s = StackState::fresh(0);
+    assert_eq!((rec(&mut s, &dev, &frame(0)).status, rec(&mut s, &dev, &frame(0)).need), (status::NEED_PROGRAMS, 1));
+    assert_eq!(load(&mut s, &dev, 0), 0);
+    let out = rec(&mut s, &dev, &frame(0));
+    assert_eq!((out.status, out.skipped, out.binds), (status::RECORDED, 0, 1));
+    let v = seen(&out);
+    assert_eq!(v.draws, 1);
+    assert_eq!(v.colors, [(INTO, LoadOp::DontCare as u8)]);
+    assert_eq!(at(&v.block, 0), (1.0f32 / 255.0).to_le_bytes(), "uDither");
+    assert_eq!(at(&v.block, 4), 2.2f32.to_le_bytes(), "uGamma");
+    assert_eq!(v.sampled.iter().find(|i| i.slot == 1).map(|i| (i.image, i.sampler)), Some((SRC, SamplerId(5))));
+    assert_eq!(dev.s.borrow().last_pipe.unwrap().blend[0].enable, 0);
+    assert!(s.declares(dev.key(), 0, "uWxOn") && !s.declares(dev.key(), 0, "uSharp") && !s.declares(dev.key(), 1, "uWxOn"));
+}
+
+#[test]
+fn the_stage_terms_are_written_only_where_the_draw_asks() {
+    let _serial = TEST_SERIAL.lock();
+    let dev = FakeDevice::new(1);
+    let mut s = StackState::fresh(0);
+    assert_eq!(load(&mut s, &dev, 9), 0);
+    let mut f = frame(9);
+    f.param_at = 2;
+    let v = seen(&rec(&mut s, &dev, &f));
+    assert!(v.block[4..32].iter().all(|&b| b == 0), "no uVibrance declared, no terms asked: uGamma, uWxOn and uRt stay 0");
+    f.terms = terms::WX | terms::RT;
+    let v = seen(&rec(&mut s, &dev, &f));
+    assert_eq!(at(&v.block, 8), 1i32.to_le_bytes(), "uWxOn");
+    assert_eq!((at(&v.block, 16), at(&v.block, 28)), (0.5f32.to_le_bytes(), 4.0f32.to_le_bytes()), "uRt");
+}
+
+#[test]
+fn a_refused_stage_fails_its_draws_and_a_reload_asks_again() {
+    let _serial = TEST_SERIAL.lock();
+    let dev = FakeDevice::new(1);
+    let mut s = StackState::fresh(0);
+    let d = Decl::empty();
+    assert_ne!(s.load_reflected(&dev, 3, &d.source(&[], &[]), true), 0);
+    assert_eq!(rec(&mut s, &dev, &frame(3)).status, status::FAILED);
+    assert_eq!(load(&mut s, &dev, 0), 0);
+    s.drop_programs(&dev);
+    assert_eq!(dev.live("shader") + dev.live("pipeline"), 0, "the reload destroyed what was loaded");
+    assert_eq!(rec(&mut s, &dev, &frame(3)).status, status::NEED_PROGRAMS);
+    assert_eq!(s.load_reflected(&dev, SLOTS as u8, &d.source(&[], &[]), true), status::BAD_SLOT);
+}
+
+#[test]
+fn a_malformed_frame_records_nothing() {
+    let _serial = TEST_SERIAL.lock();
+    let dev = FakeDevice::new(1);
+    let mut s = StackState::fresh(0);
+    assert_eq!(load(&mut s, &dev, 0), 0);
+    for f in [StageFrame { into: ImageId::NULL, ..frame(0) }, StageFrame { load: 9, ..frame(0) }, StageFrame { param_at: 4, ..frame(0) }, frame(SLOTS as u8)] {
+        assert_eq!(rec(&mut s, &dev, &f).status, status::FAILED);
+    }
+    assert_eq!(size_of::<StageFrame>(), 272);
+}
