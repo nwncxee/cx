@@ -55,12 +55,10 @@ public sealed unsafe partial class AlloyRenderer
         return got;
     }
 
-    /// <summary>Everything the fixture's own <see cref="VkWxState"/> made on <paramref name="vk"/>: the cull stage and its
-    /// buffers, and each program's shaders and pipelines on either path.</summary>
+    /// <summary>Everything the fixture's own <see cref="VkWxState"/> made on <paramref name="vk"/>: each program's shaders
+    /// and pipelines on either path. The cull's stage and buffers are Rust's, the live pass's too, and stay.</summary>
     private static void VkWxFixtureFree(VkBackend vk, VkWxState s)
     {
-        if (s.Cull != null) vk.Destroy(s.Cull.Pipe);
-        vk.Destroy(s.Drops); vk.Destroy(s.Cmd); vk.Destroy(s.CmdRead);
         foreach (PipelineId pipe in s.Pipe) vk.Destroy(pipe);
         foreach (VkProg? p in s.Prog) VkWxFixtureFree(vk, p);
         if (s.MeshState is not { } m) return;
@@ -105,8 +103,8 @@ public sealed unsafe partial class AlloyRenderer
         if (path == Weather.WxPath.Mesh)
             ok = VkWxMeshDraw(vk, side, s, c, k, kind, kind == 3 ? drips : fall, false, &view, &proj, viewport, 0.1f, 100f, false, log, own);
         else
-            ok = VkWxCull(cl, s, c, kind == 3 ? 1 : kind, fall, drips, 0f, view, proj, viewport, 0.1f, 100f, false, own)
-                 && VkWxDraw(side, s, c, k, kind, kind == 3 ? 1 : 0, view, proj, viewport, 0.1f, 100f, false, own);
+            ok = VkWxCull(cl, s, c, kind == 3 ? 1 : kind, fall, drips, 0f, view, proj, viewport, 0.1f, 100f, false, out bool culled, own)
+                 && culled && VkWxDraw(side, s, c, k, kind, kind == 3 ? 1 : 0, view, proj, viewport, 0.1f, 100f, false, own);
         if (!ok) return null;
         ReadOnlySpan<ColorAttachment> colors = [new(col, 0, 0, LoadOp.Clear, StoreOp.Store, default)];
         VkFlushPass(cl, side, 0, new RenderPassDesc(colors, new DepthAttachment(c.Depth, 0, 0, LoadOp.Load, StoreOp.Store, WorldDepth.Clear)));
