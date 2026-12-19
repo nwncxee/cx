@@ -169,6 +169,7 @@ public sealed unsafe partial class AlloyRenderer
         System.Threading.Volatile.Write(ref _vkReload.ReloadFallbacks, 0);
         (int guiRebuilt, int guiKept, _) = GuiPassVk.DropContentPrograms(vk, log, fromWorldReload: true);
         VkDropSkyHosted(vk);
+        VkWorldDropPrograms(vk);
         VkDefDropPrograms(vk);
         VkClusterDropPrograms(vk);
         VkFogDropPrograms(vk);
@@ -1085,6 +1086,15 @@ public sealed unsafe partial class AlloyRenderer
     private static bool VkBindProgram(CommandList cl, VkProg p, in Matrix4x4 vp, int* viewport, float near, float far,
                                       BufferId slots, int tex)
     {
+        if (!VkStageProgram(p, in vp, viewport, near, far, out int loose, out int pass)) return false;
+        VkBindSet(cl, p, _vkc, loose, pass, slots, tex, by: VkBindBy.Colour);
+        return true;
+    }
+
+    /// <summary><see cref="VkBindProgram"/>'s staging: the loose block's offset in the frame's arena and the pass
+    /// block's (-1 for a program that takes none). False when the arena had no room for one the program reads.</summary>
+    private static bool VkStageProgram(VkProg p, in Matrix4x4 vp, int* viewport, float near, float far, out int loose, out int pass)
+    {
         VkColourState s = _vkc;
         int viz = _capturing ? 0 : _lightViz;
         bool lit = p.Lit;
@@ -1097,7 +1107,6 @@ public sealed unsafe partial class AlloyRenderer
                                  p.Variant == ContentVariant.Depth ? _vkHl.TwinColour : default,
                                  _vkLightVol.FrameMap, _vkLightVol.FrameLive);
         bool cacheable = p.Id is not (VkPrograms.Id.Water or VkPrograms.Id.WaterFluid or VkPrograms.Id.FluidObs) && p.StageA < 0 && p.StageB < 0 && (_frameSeq & 63) != 0;
-        int loose;
         if (cacheable && p.HasKey && p.LooseAt >= 0 && p.LooseFrame == _frameSeq && p.LooseGen == s.ArenaGen && p.LastKey == key)
         {
             loose = p.LooseAt;
@@ -1111,10 +1120,8 @@ public sealed unsafe partial class AlloyRenderer
             if (loose >= 0) { p.LastKey = passed ? key with { PassStamp = _ps.Stamp } : key; p.HasKey = true; }
             else p.HasKey = false;
         }
-        int pass = passed ? VkArenaPass() : -1;
-        if (loose < 0 || (passed && pass < 0) || (p.ReadsEngine && VkEngine() < 0)) return false;
-        VkBindSet(cl, p, s, loose, pass, slots, tex, by: VkBindBy.Colour);
-        return true;
+        pass = passed ? VkArenaPass() : -1;
+        return loose >= 0 && !(passed && pass < 0) && !(p.ReadsEngine && VkEngine() < 0);
     }
 
     /// <summary>The just-filled block of <paramref name="p"/> in the frame's arena: its own slice again when the fill

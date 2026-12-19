@@ -341,6 +341,14 @@ internal static unsafe class SkyStage
                   && RustHost.cxrs_alloy_sky_abi_size(2) == (nuint)Unsafe.SizeOf<RustAlloySkyPassOut>()
                   && RustHost.cxrs_alloy_sky_abi_size(3) == (nuint)Unsafe.SizeOf<RustAlloySkyPassLists>(),
                      "the sky pass's frame, dome, answer and lists mirror Rust's byte for byte");
+        // --- ...and the opaque world pass's (cx_alloy::world), which draws with the same machinery
+        check.Expect(RustHost.cxrs_alloy_world_abi_size(0) == (nuint)Unsafe.SizeOf<RustAlloyWorldFrame>()
+                  && RustHost.cxrs_alloy_world_abi_size(1) == (nuint)Unsafe.SizeOf<RustAlloyWorldBind>()
+                  && RustHost.cxrs_alloy_world_abi_size(2) == (nuint)Unsafe.SizeOf<RustAlloyWorldBatch>()
+                  && RustHost.cxrs_alloy_world_abi_size(3) == (nuint)Unsafe.SizeOf<RustAlloyWorldOut>()
+                  && RustHost.cxrs_alloy_world_abi_size(4) == (nuint)Unsafe.SizeOf<RustAlloyWorldLists>()
+                  && RustHost.cxrs_alloy_world_abi_size(5) == (nuint)Unsafe.SizeOf<RustAlloyWorldPush>(),
+                     "the world pass's frame, bind, batch, answer, lists and push mirror Rust's byte for byte");
         log.Info(check.Ok ? "SkyStage.SelfCheck: passed" : "SkyStage.SelfCheck: FAILED");
     }
 }

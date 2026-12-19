@@ -190,10 +190,10 @@ public sealed unsafe partial class AlloyRenderer
 
         cl.BeginLabel("G-buffer"u8);
         CommandList side = s.Side!;
-        side.Reset();
         int arena0 = s.ArenaUsed;
         var b = new VkBound { Fmt = -1, Tex = -1 };
-        VkPassStart(side, w, h);
+        // the batches gather for Rust, which records the whole pass in one call (VkWorldFlush)
+        VkWorldBegin(prepass: false);
         // the record is this frame's deferred walk's, which runs after these draws; a resize remakes it there
         _vkdef.Wrote = false;
         // ...and so is the light volume's use: a blended draw ahead of the walk adds every light itself
@@ -208,7 +208,7 @@ public sealed unsafe partial class AlloyRenderer
         if (!cover) ok &= VkIssue(side, ref b, _gA2cStart, _gOpaqueEnd, plain with { MatchDepth = false }, vp, viewport, near, far, indirect);
         bool washes = _gOpaqueEnd < _gBlendEnd;
         if (washes) ok &= VkIssue(side, ref b, _gOpaqueEnd, _gBlendEnd, plain with { Interior = true }, vp, viewport, near, far, indirect);
-        if (!ok) return false;
+        if (!ok) { _vkWorld.Collecting = false; return false; }
         Span<ColorAttachment> colors = stackalloc ColorAttachment[ColourTargets];
         Vector3 c = PostChain.LastClear;
         var clear = new Vector4(MathF.Pow(MathF.Max(c.X, 0f), AlloyLights.SrgbGamma), MathF.Pow(MathF.Max(c.Y, 0f), AlloyLights.SrgbGamma),
@@ -229,7 +229,8 @@ public sealed unsafe partial class AlloyRenderer
             if (wantG3) colors[GbufFirst + 3] = new ColorAttachment(s.G3, 0, 0, LoadOp.Clear, StoreOp.Store, default);
             if (refl) VkSsrAttachments(colors);
         }
-        VkFlushPass(cl, side, arena0, new RenderPassDesc(colors[..n], new DepthAttachment(s.Depth, 0, 0, LoadOp.Load, StoreOp.Store, WorldDepth.Clear)));
+        var gbufDepth = new DepthAttachment(s.Depth, 0, 0, LoadOp.Load, StoreOp.Store, WorldDepth.Clear);
+        if (!VkWorldFlush(cl, s, arena0, colors[..n], in gbufDepth, w, h, indirect, CullPassVk.PhaseColour)) return false;
         cl.EndLabel();
 
         // the sky after the G-buffer writers rather than between them as GL's graph has it: the dome draws only
@@ -996,10 +997,10 @@ public sealed unsafe partial class AlloyRenderer
         int groups = PrepassBatchEnd(phase, _gOpaqueEnd, _gBlendEnd);
         if (!retest) Array.Clear(_gPrepassed, 0, groups);
         CommandList side = s.Side!;
-        side.Reset();
         int arena0 = s.ArenaUsed;
         var b = new VkBound { Fmt = -1, Tex = -1 };
-        VkPassStart(side, viewport[2], viewport[3]);
+        // the batches gather for Rust, which records the whole pass in one call (VkWorldFlush)
+        VkWorldBegin(prepass: true);
         var depth = new DepthState(true, true, WorldDepth.Nearer);
         var push = new VkBatchPush { AlphaCut = -1f };
         BufferId slots = indirect ? CullPassVk.Slots(phase) : s.Slots;
@@ -1042,12 +1043,10 @@ public sealed unsafe partial class AlloyRenderer
         // #493: the vis-ID attachment rides these draws on slot 1, slot 0 routed nowhere, as GL's draw-buffer
         // list has it; cleared on the first phase and loaded by the retest, which lands on the same image
         Span<ColorAttachment> ids = stackalloc ColorAttachment[PrepassTargets];
-        var rp = new RenderPassDesc(VkIdAttachments(ids, !retest),
-                                    new DepthAttachment(s.Depth, 0, 0, retest ? LoadOp.Load : LoadOp.Clear, StoreOp.Store, WorldDepth.Clear));
+        var prepassDepth = new DepthAttachment(s.Depth, 0, 0, retest ? LoadOp.Load : LoadOp.Clear, StoreOp.Store, WorldDepth.Clear);
         // a feature program may bind the depth copy after a plain draw, where no barrier can move it
         if (_depthPrepass && s.Snapshot.Filled) cl.ReadImages([s.DepthRead]);
-        VkFlushPass(cl, side, arena0, in rp);
-        return true;
+        return VkWorldFlush(cl, s, arena0, VkIdAttachments(ids, !retest), in prepassDepth, viewport[2], viewport[3], indirect, phase);
     }
 
     /// <summary><see cref="IssueClass"/>'s split: the plain run, then the keyhole dissolve partition at the class's tail.</summary>
@@ -1182,6 +1181,8 @@ public sealed unsafe partial class AlloyRenderer
                                 RasterState raster, BufferId slots, int tex, ref VkBatchPush push, in Matrix4x4 vp, int* viewport,
                                 float near, float far, int phase, bool indirect)
     {
+        if (_vkWorld.Collecting)
+            return VkWorldBatch(ref b, p, g, targets, blend, depth, raster, slots, tex, in push, in vp, viewport, near, far, indirect);
         VkColourState s = _vkc;
         int fmt = _gVao[g] & ~DbArenaVaoBit;
         if ((uint)fmt >= MeshArena.Formats || MeshArena.VkVbo((MeshArena.Fmt)fmt).IsNull) { s.Skipped += _gLen[g]; return false; }
