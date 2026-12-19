@@ -20,6 +20,17 @@ internal static unsafe class ReflectedProgram
     /// the shipped text did too), so a refusal is final. 0, or the refusal code Rust answered.</summary>
     internal static byte Load(VkBackend vk, byte pass, byte slot, string vs, string fs, IReadOnlyDictionary<string, uint> units,
                               string label, bool last, ExtenderLog log, VkPushTail pushTail = default)
+        => Hand(vk, pass, slot, 0, false, vs, fs, units, label, last, log, pushTail);
+
+    /// <summary>Program <paramref name="id"/> of the GUI pass (<c>cx_alloy::gui</c>'s ids, <see cref="RustHost.GuiProgGui"/>
+    /// and on) from the two stage texts, as <see cref="Load"/> does; <paramref name="accum"/>: a weighted variant, which
+    /// writes the accumulation targets. 0, or the refusal code Rust answered.</summary>
+    internal static byte LoadGui(VkBackend vk, uint id, string vs, string fs, IReadOnlyDictionary<string, uint> units,
+                                 string label, bool accum, bool last, ExtenderLog log)
+        => Hand(vk, RustHost.PassGui, 0, id, accum, vs, fs, units, label, last, log, default);
+
+    private static byte Hand(VkBackend vk, byte pass, byte slot, uint guiId, bool accum, string vs, string fs,
+                             IReadOnlyDictionary<string, uint> units, string label, bool last, ExtenderLog log, VkPushTail pushTail)
     {
         VkProgramText t = VkGlsl.Translate(vs, fs, units, pushTail: pushTail);
         byte[]? vb = null, fb = null;
@@ -63,7 +74,9 @@ internal static unsafe class ReflectedProgram
                 Loose = plo, LooseN = (nuint)loose.Length, Opaques = po, OpaqueN = (nuint)opaques.Length,
                 Names = pn, NamesLen = (nuint)nameBytes.Length, Label = pl, LabelLen = (nuint)labelBytes.Length,
             };
-            rc = RustHost.cxrs_alloy_program_load_reflected(vk.Handle, pass, slot, &src, last ? (byte)1 : (byte)0);
+            rc = pass == RustHost.PassGui
+                ? RustHost.cxrs_alloy_gui_load(vk.Handle, guiId, &src, accum ? (byte)1 : (byte)0, last ? (byte)1 : (byte)0)
+                : RustHost.cxrs_alloy_program_load_reflected(vk.Handle, pass, slot, &src, last ? (byte)1 : (byte)0);
         }
         if (rc != 0 && vb.Length != 0) log.Always($"ReflectedProgram: {label} was REFUSED by its pass ({rc})");
         return rc;

@@ -12,53 +12,38 @@ using NuiModelDoll = CX.Services.Nui.NuiModelDoll;
 namespace CX.Alloy;
 
 /// <summary>
-/// The GUI path on Vulkan, on Vulkan: the layers <see cref="GuiCapture"/> listed and CX's own
-/// windows either side of NUI are recorded into the <see cref="CX.Rhi"/> command list and drawn into the screen
-/// Vulkan presents, over the same depth stacking GL Alloy's <see cref="GuiPass"/> uses. One flush is one submit, the
+/// The GUI path on Vulkan: the layers <see cref="GuiCapture"/> listed and CX's own windows either side of NUI, drawn
+/// into the screen Vulkan presents over the same depth stacking GL Alloy's <see cref="GuiPass"/> uses. The recording
+/// is <c>cx_alloy</c>'s GUI pass (pass 70): this shim resolves the capture into one compact list per flush (its
+/// layers, its draws with their geometry, programs and textures, the model views' targets), hands it over once per
+/// run of layers, and splices the commands Rust answers into the flush's list. One flush is one submit, the
 /// present's when it draws into the screen.
 /// </summary>
 internal static unsafe partial class GuiPassVk
 {
     /// <summary>One model view's targets on Vulkan: the colour image standing in for the view's GL texture (both the
-    /// draws' target and what a later panel samples), its depth, and the solve's two scratch images.</summary>
+    /// draws' target and what a later panel samples), its depth, and the solve's two scratch images. The weighted and
+    /// coverage targets beside them are the Rust pass's.</summary>
     private sealed class View
     {
         public uint Tex;
         public int W, H;
         public ImageId Colour, Depth, Black, White;
-        public ImageId Front, FrontDepth, Accum, Reveal;
-        public bool OitFailed;
-        public ImageId MsColour, MsDepth;
-        public int MsSamples;
-        /// <summary>A pass of this flush has written the colour image -- and, with <see cref="Solved"/>, the solve's
-        /// two scratches -- so a later pass that may sample them is handed them first.</summary>
-        public bool Drawn, Solved;
     }
 
     /// <summary>Everything the device owns, in one object: a new device replaces it whole.</summary>
     private sealed class GuiVkState
     {
         public readonly HashSet<(uint Target, int Recipe, uint Gen, int Key, int Failed, AlloyClass Class, bool Alpha, ModelRoute Route, int Mode)> ModelRoutes = new();
-        public GuiVkProg? ModelResolve, CoverSeed, CoverResolve;
-        public PipelineId ModelResolvePipe, CoverSeedPipe, CoverResolvePipe;
-        public bool CoverFailed;
-        public bool ResolveFailed;
-        public ImageId FrontSample;
         public VkBackend? Dev;
-        public bool Failed, Live, OffThreadSaid, PrimSaid, BlendSaid, SolveSaid, DropSaid;
+        public bool Failed, Live, OffThreadSaid, DropSaid, Made;
         public volatile bool ReloadWanted;
         public int PendingRebuilt, PendingKept, PendingFallbacks;
-        /// <summary>The colour format of the pass open now: the screen's, or a model view's.</summary>
-        public Format Fmt = ViewFormat;
-        /// <summary>Alloy's own GUI program and the two loose terms it reads per flush.</summary>
-        public GuiVkProg? Prog;
-        public int BoneStart = -1, Gamma = -1;
-        /// <summary>The model-view solve's program and its background term.</summary>
-        public GuiVkProg? Solve;
-        public int SolveBg = -1;
-        /// <summary>Fullscreen theme reveal program, its loose terms, and the lazy pre-change screen snapshot.</summary>
-        public GuiVkProg? ThemeProg;
-        public int ThemeWave = -1, ThemeGlow = -1, ThemeView = -1;
+        /// <summary>The weighted resolve and the coverage pair were asked for once (a refusal stays for the session,
+        /// or until a shader reload).</summary>
+        public bool ResolveTried, ResolveFailed, CoverTried;
+        /// <summary>Alloy's GUI program as a pair: its text, kept for a model view's weighted variants.</summary>
+        public readonly GuiContent.VkPair GuiPair = new() { Id = RustHost.GuiProgGui, Label = "Alloy GUI" };
         public ImageId ThemeSnap;
         public int ThemeSnapW, ThemeSnapH, ThemeCapW, ThemeCapH;
         public Format ThemeSnapFmt;
@@ -67,14 +52,8 @@ internal static unsafe partial class GuiPassVk
         /// <summary>The records-and-bones storage buffer, the stream vertex and index buffers, and the growable loose arena.</summary>
         public BufferId Recs, Vtx, Idx, Loose;
         public long RecCap, VtxCap, IdxCap, LooseCap;
-        public byte[] Arena = new byte[LooseInit];
-        public int ArenaUsed, ArenaNeed;
-        /// <summary>Alloy's GUI program's block in this flush's arena, -1 until a draw through it stages it.</summary>
-        public int GuiBlockAt = -1;
-        /// <summary>Where the open render pass's arena bytes start, and the attachment treatment it begins with.</summary>
-        public int Arena0;
-        public bool ClearOwed, ClearDepth, ClearColour;
-        public System.Numerics.Vector4 Clear;
+        public int ArenaNeed;
+        public bool ClearOwed;
         /// <summary>Where this flush's screen layers land (the null id = the screen), and whether its first pass
         /// clears that image to opaque black: the A/B's terms, not a frame's.</summary>
         public ImageId Into;
@@ -101,20 +80,25 @@ internal static unsafe partial class GuiPassVk
         public long ConCap, ConVersion = -1;
         public int ConSentN;
         public byte[] ConStage = [];
-        /// <summary>The engine block in this flush's arena, -1 until a twin stages it.</summary>
-        public int EngineAt = -1;
         public SamplerId Linear, Nearest;
         public readonly VertexLayoutId[] ArenaLayout = new VertexLayoutId[MeshArena.Formats];
         /// <summary>Stream layouts by (format, stride); a format the table cannot lay out has none.</summary>
         public readonly Dictionary<long, VertexLayoutId> Stream = new(8);
         public readonly View[] Views = new View[NuiModelDoll.MaxViews];
+        /// <summary>The list handed to the Rust pass, grown by doubling and reused: the capture's layers, its draws by
+        /// capture index, the material units content draws name, the views' terms and a window list's textures.</summary>
+        public RustAlloyGuiLayer[] Layers = [];
+        public RustAlloyGuiDraw[] Draws = [];
+        public RustAlloyGuiBind[] Maps = [];
+        public int MapN;
+        public readonly RustAlloyGuiView[] ViewTerms = new RustAlloyGuiView[RustHost.GuiMaxViews];
+        public RustAlloyGuiWinBind[] WinBinds = [];
         public CommandList? Cmds, Now;
         /// <summary>A flush is recording: <see cref="ReplayNow"/> must not reuse its lists and arena.</summary>
         public bool Busy;
         public bool NowSaid;
-        public CommandList? Side;
         public long Drawn, Skipped, NoLayout, NoTexture, Submits, Dropped;
-        /// <summary>CX's own windows' programs and buffers.</summary>
+        /// <summary>CX's own windows' buffers.</summary>
         public readonly WinState Win = new();
 
         public GuiVkState() { for (int i = 0; i < Views.Length; i++) Views[i] = new View(); }
@@ -177,19 +161,7 @@ internal static unsafe partial class GuiPassVk
         }
         if (!Ensure(vk, into, log)) return false;
         GuiVkState s = _s;
-        s.ArenaUsed = 0;
-        s.GuiBlockAt = -1;
-        s.EngineAt = -1;
         s.ThemeCapW = s.ThemeCapH = 0;
-        foreach (View v in s.Views)
-        {
-            v.Drawn = v.Solved = false;
-            bool closed = NuiModelDoll.OfTexture(v.Tex) == null;
-            if (v.MsSamples != 0 && (!CoverageLayer.Armed || closed))
-                ReleaseCoverage(vk, v);
-            if (!v.Accum.IsNull && (!OitPass.OrderFree || closed))
-                ReleaseWeighted(vk, v);
-        }
         s.Into = into;
         s.Black = clearBlack;
         // the latch is taken whichever way it falls: on the A/B the GL half must not clear again, over black
@@ -204,7 +176,9 @@ internal static unsafe partial class GuiPassVk
             CommandList cl = s.Cmds!;
             cl.Reset();
             Uploads(cl, log);
-            ok = FrameClear(vk, cl) && CX.Ui.GuiFrame.Draw(new FlushSink(vk, cl, from, mid, front, to, windows, log), windows) && Submit(vk, cl, log);
+            Fill(vk, from, to, log);
+            ok = BeginFrame(vk, s.Into.IsNull ? vk.Screen() : s.Into) && FrameClear(vk, cl, log)
+              && CX.Ui.GuiFrame.Draw(new FlushSink(vk, cl, from, mid, front, to, windows, log), windows) && Submit(vk, cl, log);
             if (s.ThemeCapW > 0)
             {
                 if (ok) CX.Ui.ThemeTransition.CompleteCapture(s.ThemeCapW, s.ThemeCapH);
@@ -261,6 +235,24 @@ internal static unsafe partial class GuiPassVk
         return true;
     }
 
+    /// <summary>What a Rust step answered, taken: its commands spliced into <paramref name="cl"/> in place, its
+    /// counts added. False = the flush refuses; a full loose arena asks for a bigger one next flush.</summary>
+    private static bool Took(CommandList cl, in RustAlloyGuiOut o, ExtenderLog log)
+    {
+        GuiVkState s = _s;
+        if (o.Bytes > 0) cl.AppendRust(o.Bytes);
+        s.Drawn += o.Drawn;
+        s.Skipped += o.Skipped;
+        s.NoLayout += o.NoLayout;
+        if (o.Status is RustHost.PassRecorded or RustHost.PassIdle) return true;
+        if (o.Status == RustHost.PassFailed && o.ArenaNeed > 0)
+        {
+            s.ArenaNeed = Math.Min(Math.Max(s.ArenaNeed, o.ArenaNeed), LooseMax);
+            log.Always($"GuiPassVk: the GUI's loose arena is full at {s.LooseCap} bytes -- growing next flush (up to {LooseMax} bytes); this frame's GUI is NOT DRAWN");
+        }
+        return false;
+    }
+
     /// <summary>Request GUI shader rebuild on the next GUI flush (for main-menu or in-game live shader edits).</summary>
     internal static void RequestReload() => _s.ReloadWanted = true;
 
@@ -272,72 +264,26 @@ internal static unsafe partial class GuiPassVk
         if (s.Dev != vk) return (0, 0, 0);
         s.ReloadWanted = false;
         foreach (GuiContent.VkPair? pair in s.Content.Values)
-            pair?.Program.Destroy(vk);
+            pair?.Release(vk);
         s.Content.Clear();
         s.ModelRoutes.Clear();
-        vk.Destroy(s.CoverSeedPipe);
-        vk.Destroy(s.CoverResolvePipe);
-        s.CoverSeedPipe = s.CoverResolvePipe = default;
-        s.CoverSeed?.Destroy(vk);
-        s.CoverResolve?.Destroy(vk);
-        s.CoverSeed = s.CoverResolve = null;
-        s.CoverFailed = false;
-        foreach (View view in s.Views) ReleaseCoverage(vk, view);
-        vk.Destroy(s.ModelResolvePipe);
-        s.ModelResolvePipe = default;
-        s.ModelResolve?.Destroy(vk);
-        s.ModelResolve = null;
-        s.ResolveFailed = false;
-        foreach (View view in s.Views) ReleaseWeighted(vk, view);
+        s.GuiPair.DropVariants(vk);
+        foreach (uint id in (ReadOnlySpan<uint>)[RustHost.GuiProgModelResolve, RustHost.GuiProgCoverSeed, RustHost.GuiProgCoverResolve])
+            RustHost.cxrs_alloy_gui_drop(vk.Handle, id);
+        s.ResolveTried = s.ResolveFailed = s.CoverTried = false;
+        RustHost.cxrs_alloy_gui_release(vk.Handle);
 
         int rebuilt = 0, kept = 0, fallbacks = 0;
-        if (s.Prog != null)
+        if (s.Made)
         {
-            var none = new Dictionary<string, uint>(StringComparer.Ordinal);
-            int boneStart = s.BoneStart, gamma = s.Gamma;
-            GuiVkProg? nextProg = BuildProg(vk, "cx_gui_v.glsl", "cx_gui_f.glsl", none, "Alloy GUI",
-                                            p => { boneStart = p.Loc("uBoneStart"); gamma = p.Loc("uGamma"); }, log, out bool fbProg);
-            if (fbProg) fallbacks++;
-            if (nextProg != null)
+            for (int i = 0; i < Stages.Length; i++)
             {
-                s.Prog.Destroy(vk);
-                s.Prog = nextProg;
-                s.BoneStart = boneStart;
-                s.Gamma = gamma;
-                s.Failed = false;
+                (uint id, string vsRef, string fsRef, string label) = Stages[i];
+                byte rc = LoadStage(vk, id, vsRef, fsRef, EmptyUnits, label, false, log, out bool fb, out string vs, out string fs);
+                if (fb) fallbacks++;
+                if (rc != 0) { kept++; continue; }
                 rebuilt++;
-            }
-            else
-            {
-                kept++;
-            }
-            int solveBg = s.SolveBg;
-            GuiVkProg? nextSolve = BuildProg(vk, "cx_fullscreen_v.glsl", "cx_mvsolve_f.glsl", none,
-                                             "Alloy model view solve", p => solveBg = p.Loc("uBg"), log, out bool fbSolve);
-            if (fbSolve) fallbacks++;
-            if (nextSolve != null)
-            {
-                s.Solve?.Destroy(vk);
-                s.Solve = nextSolve;
-                s.SolveBg = solveBg;
-                rebuilt++;
-            }
-            else
-            {
-                kept++;
-            }
-            GuiVkProg? nextTheme = BuildThemeProg(vk, log, out int tw, out int tg, out int tv, out bool fbTheme);
-            if (fbTheme) fallbacks++;
-            if (nextTheme != null)
-            {
-                s.ThemeProg?.Destroy(vk);
-                s.ThemeProg = nextTheme;
-                s.ThemeWave = tw; s.ThemeGlow = tg; s.ThemeView = tv;
-                rebuilt++;
-            }
-            else
-            {
-                kept++;
+                if (id == RustHost.GuiProgGui) s.GuiPair.Keep(vs, fs);
             }
         }
         s.Failed = false;
@@ -375,7 +321,7 @@ internal static unsafe partial class GuiPassVk
         GuiVkState s = _s;
         if (s.ReloadWanted) DropContentPrograms(vk, log, fromWorldReload: false);
         if (s.Failed) return false;
-        if (s.Prog == null && !Make(vk, s, log)) { s.Failed = true; return false; }
+        if (!s.Made && !Make(vk, s, log)) { s.Failed = true; return false; }
         int w = PresentTarget.Width, h = PresentTarget.Height;
         if (!into.IsNull && vk.DescOf(into, out ImageDesc id)) { w = id.W; h = id.H; }
         if (w <= 0 || h <= 0) return false;
@@ -403,29 +349,37 @@ internal static unsafe partial class GuiPassVk
         return true;
     }
 
-    /// <summary>Everything that does not follow the frame: the two programs, the arena layouts, the samplers, the
-    /// stand-in texel, the buffers and the two command lists.</summary>
+    /// <summary>The pass's three fixed programs: Alloy's GUI program, the model-view solve and the theme reveal.</summary>
+    private static readonly (uint Id, string Vs, string Fs, string Label)[] Stages =
+    [
+        (RustHost.GuiProgGui, "cx_gui_v.glsl", "cx_gui_f.glsl", "Alloy GUI"),
+        (RustHost.GuiProgSolve, "cx_fullscreen_v.glsl", "cx_mvsolve_f.glsl", "Alloy model view solve"),
+        (RustHost.GuiProgTheme, "cx_fullscreen_v.glsl", "cx_theme_f.glsl", "Alloy theme transition"),
+    ];
+
+    /// <summary>Everything that does not follow the frame: the three programs, the arena layouts, the samplers, the
+    /// stand-in texels and the flush's command list.</summary>
     private static bool Make(VkBackend vk, GuiVkState s, ExtenderLog log)
     {
-        var none = new Dictionary<string, uint>(StringComparer.Ordinal);
-        s.Prog = BuildProg(vk, "cx_gui_v.glsl", "cx_gui_f.glsl", none, "Alloy GUI",
-                           p => { s.BoneStart = p.Loc("uBoneStart"); s.Gamma = p.Loc("uGamma"); }, log, out _);
-        if (s.Prog == null) { Fail("the Vulkan GUI program did not build (logged above)", log); return false; }
-        s.Solve = BuildProg(vk, "cx_fullscreen_v.glsl", "cx_mvsolve_f.glsl", none,
-                            "Alloy model view solve", p => s.SolveBg = p.Loc("uBg"), log, out _);
-        if (s.Solve == null) log.Always("GuiPassVk: the Vulkan model-view solve did not build (logged above) -- a view "
-                                      + "with additive draws keeps the single pass, so its background shows through them");
-        s.ThemeProg = BuildThemeProg(vk, log, out s.ThemeWave, out s.ThemeGlow, out s.ThemeView, out _);
-        if (s.ThemeProg == null) log.Always("GuiPassVk: the Vulkan theme transition shader did not build (logged above) -- theme switches apply immediately");
+        nint dev = vk.Handle;
+        if (LoadStage(vk, RustHost.GuiProgGui, Stages[0].Vs, Stages[0].Fs, EmptyUnits, Stages[0].Label, false, log, out _, out string vs, out string fs) != 0)
+        {
+            Fail("the Vulkan GUI program did not build (logged above)", log);
+            return false;
+        }
+        s.GuiPair.Keep(vs, fs);
+        if (LoadStage(vk, RustHost.GuiProgSolve, Stages[1].Vs, Stages[1].Fs, EmptyUnits, Stages[1].Label, false, log, out _, out _, out _) != 0)
+            log.Always("GuiPassVk: the Vulkan model-view solve did not build (logged above) -- a view "
+                     + "with additive draws keeps the single pass, so its background shows through them");
+        if (LoadStage(vk, RustHost.GuiProgTheme, Stages[2].Vs, Stages[2].Fs, EmptyUnits, Stages[2].Label, false, log, out _, out _, out _) != 0)
+            log.Always("GuiPassVk: the Vulkan theme transition shader did not build (logged above) -- theme switches apply immediately");
         for (int f = 0; f < MeshArena.Formats; f++)
         {
             s.ArenaLayout[f] = vk.CreateVertexLayout(ArenaLayout((MeshArena.Fmt)f));
             if (s.ArenaLayout[f].IsNull)
             {
                 Array.Clear(s.ArenaLayout, 0, f);
-                s.Prog?.Destroy(vk); s.Prog = null;
-                s.Solve?.Destroy(vk); s.Solve = null;
-                s.ThemeProg?.Destroy(vk); s.ThemeProg = null;
+                foreach (var stage in Stages) RustHost.cxrs_alloy_gui_drop(dev, stage.Id);
                 Fail($"the Vulkan device refused GUI arena layout {(MeshArena.Fmt)f}", log);
                 return false;
             }
@@ -446,8 +400,7 @@ internal static unsafe partial class GuiPassVk
             vk.Destroy(s.MapStandIn); s.MapStandIn = default;
             vk.Destroy(s.StandInCube); s.StandInCube = default;
             Array.Clear(s.ArenaLayout);
-            s.Prog?.Destroy(vk); s.Prog = null;
-            s.Solve?.Destroy(vk); s.Solve = null;
+            foreach (var stage in Stages) RustHost.cxrs_alloy_gui_drop(dev, stage.Id);
             Fail("the Vulkan GUI pass's constant resources were refused (logged above)", log);
             return false;
         }
@@ -459,7 +412,7 @@ internal static unsafe partial class GuiPassVk
         for (int face = 0; face < 6; face++) vk.Upload(s.StandInCube, 0, face, texel);
         s.StandInIdx = (uint)vk.Bindless(s.StandIn, s.Nearest).Value;
         s.Cmds = new CommandList("vulkan gui", 1 << 18, log);
-        s.Side = new CommandList("vulkan gui draws", 1 << 19, log);
+        s.Made = true;
         log.Info($"GuiPassVk: programs built -- the GUI is Vulkan's from this flush ({MeshArena.Formats} arena layouts)");
         return true;
     }
@@ -474,19 +427,25 @@ internal static unsafe partial class GuiPassVk
         return ShaderResource.Tokens(VanillaShader.Splice(raw, log, what, true, true));
     }
 
-    private static GuiVkProg? BuildProg(VkBackend vk, string vsRef, string fsRef, IReadOnlyDictionary<string, uint> units,
-                                        string label, Action<GuiVkProg> locate, ExtenderLog log, out bool fellBack)
+    /// <summary>Program <paramref name="id"/> of the Rust pass from stages <paramref name="vsRef"/> and
+    /// <paramref name="fsRef"/>, overrides first and the embedded stages when an override does not build: 0 or the
+    /// refusal code, and the texts it loaded. A failed reload keeps the program that drew.</summary>
+    private static byte LoadStage(VkBackend vk, uint id, string vsRef, string fsRef, IReadOnlyDictionary<string, uint> units, string label,
+                                  bool accum, ExtenderLog log, out bool fellBack, out string vs, out string fs)
     {
         fellBack = false;
-        string vs = Text(vsRef, log), fs = Text(fsRef, log);
-        GuiVkProg? prog = GuiVkProg.Build(vk, vs, fs, units, label, locate, log);
-        if (prog != null) return prog;
+        vs = Text(vsRef, log);
+        fs = Text(fsRef, log);
         string embVs = Text(vsRef, log, embeddedOnly: true), embFs = Text(fsRef, log, embeddedOnly: true);
-        if (embVs == vs && embFs == fs) return null;
+        bool same = embVs == vs && embFs == fs;
+        byte rc = ReflectedProgram.LoadGui(vk, id, vs, fs, units, label, accum, same, log);
+        if (rc == 0 || same) return rc;
         log.Always($"GuiPassVk: {label}'s shader override did not build (logged above) -- falling back to the embedded stage");
         AlloyRenderer.NotePassShaderFallback(label);
         fellBack = true;
-        return GuiVkProg.Build(vk, embVs, embFs, units, label, locate, log);
+        vs = embVs;
+        fs = embFs;
+        return ReflectedProgram.LoadGui(vk, id, vs, fs, units, label, accum, true, log);
     }
 
     /// <summary>Nothing draws the game's panels after this -- the scene database has no engine traversal underneath --
@@ -518,10 +477,12 @@ internal static unsafe partial class GuiPassVk
         _s.Content[key] = pair;
     }
 
-    /// <summary>GL names and the Vulkan device both die with the context: the state goes whole.</summary>
+    /// <summary>GL names and the Vulkan device both die with the context: the state goes whole, and the program ids
+    /// handed out with it.</summary>
     internal static void ContextLost()
     {
         CX.Ui.ThemeTransition.Cancel();
         _s = new GuiVkState();
+        GuiContent.ForgetIds();
     }
 }
