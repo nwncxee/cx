@@ -128,6 +128,8 @@ pub mod kind {
     pub const STORM: u8 = 26;
     /// One past the last.
     pub const COUNT: u8 = 27;
+    /// The water planes stamped into a cover layer (`weather.waterroof`), past the run the colour pass numbers.
+    pub const WATER_COVER: u8 = 30;
 
     /// `k`'s name in a LIVE line.
     pub const fn name(k: u8) -> &'static str {
@@ -159,6 +161,7 @@ pub mod kind {
             WEATHER_MOTION => "the precipitation velocity",
             STORM_SKY => "the storm clouds",
             STORM => "the storm flash and bolts",
+            WATER_COVER => "the water cover",
             _ => "a world pass",
         }
     }
@@ -526,7 +529,8 @@ impl WorldState {
                 status::RECORDED
             }
         };
-        let bit = 1u32 << f.kind.min(kind::COUNT);
+        // a kind past the run takes its own bit up to the word's last, which the rest share
+        let bit = 1u32 << f.kind.min(31);
         if drawn > 0 && out.status == status::RECORDED && self.live & bit == 0 {
             self.live |= bit;
             let said = if self.sat_out > 0 { alloc::format!(", {} sat out", self.sat_out) } else { alloc::string::String::new() };

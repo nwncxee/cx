@@ -825,3 +825,62 @@ fn the_storm_draws_its_sky_and_bolts_keeping_the_scene_alpha() {
     );
     assert_eq!(kind::name(kind::STORM_SKY), "the storm clouds");
 }
+
+#[test]
+fn the_water_cover_draws_its_own_table_by_format_into_a_cover_layer_under_gl_depth() {
+    let _serial = TEST_SERIAL.lock();
+    let dev = FakeDevice::new(1);
+    let (mut s, mut c) = (WorldState::fresh(0), ColourState::fresh(0));
+    let h = c.add(&dev, ShaderId(1), ShaderId(2), &plan(), "depth");
+    let mut f = WorldFrame {
+        indirect: 0,
+        commands: BufferId::NULL,
+        counts: BufferId::NULL,
+        kind: kind::WATER_COVER,
+        depth_clamp: 1,
+        samples: 4,
+        viewport_w: 512,
+        viewport_h: 512,
+        ..frame()
+    };
+    f.depth = DepthAttachment { image: ImageId(9), layer: 2, load: LoadOp::Load as u8, store: StoreOp::Store as u8, depth: 1.0, ..DepthAttachment::default() };
+    let gl = DepthState { test: 1, write: 1, compare: CompareOp::LessEqual as u8 };
+    let run_of = |layout, start, len| WorldBatch {
+        push: WorldPush { draw_base: start, alpha_cut: -1.0, ..WorldPush::default() },
+        layout: VertexLayoutId(layout),
+        depth: gl,
+        raster: RasterState { cull: CullMode::None as u8, depth_clamp: 1, ..RasterState::default() },
+        sorted: 1,
+        ..batch(0, start, len, targets::COVER_DEPTH)
+    };
+    let mut batches = [run_of(4, 0, 2), run_of(6, 2, 3)];
+    let r = run(&mut s, &mut c, &dev, &f, &mut batches, &[bind(h)]);
+    assert_eq!((r.out.status, r.out.drawn, r.out.draws), (status::RECORDED, 2, 5));
+    let v = cmds(&r.words);
+    let (mut pushes, mut multi, mut depths) = (Vec::new(), Vec::new(), Vec::new());
+    for c in &v {
+        match c {
+            Cmd::BeginRenderPass { pass, colors } => {
+                assert!(colors.is_empty());
+                assert_eq!((pass.depth.image, pass.depth.layer, pass.depth.load), (ImageId(9), 2, LoadOp::Load as u8), "the layer kept");
+            }
+            Cmd::SetDepthState(d) => depths.push(d.compare),
+            Cmd::PushConstants { bytes, .. } => pushes.push(bytemuck::pod_read_unaligned::<WorldPush>(bytes).draw_base),
+            Cmd::DrawIndexedMulti { counts, first_indices, base_vertices, .. } => {
+                multi.push((counts.to_vec(), first_indices.to_vec(), base_vertices.to_vec()))
+            }
+            Cmd::DrawIndexedIndirect(_) => panic!("the cover draws direct"),
+            _ => {}
+        }
+    }
+    assert_eq!(depths, vec![CompareOp::LessEqual as u8; 2], "the GL cover's depth, with each format's pipeline");
+    assert_eq!(pushes, vec![0, 2], "each run's slots from its start");
+    assert_eq!(multi, vec![(vec![3, 4], vec![10, 11], vec![100, 101]), (vec![5, 6, 7], vec![12, 13, 14], vec![102, 103, 104])]);
+    let p = dev.s.borrow().last_pipe.unwrap();
+    assert_eq!(
+        (p.layout, p.targets.color_count, p.targets.depth, p.targets.samples, p.raster.depth_clamp, p.raster.cull),
+        (VertexLayoutId(6), 0, Format::D32F as u8, 1, 1, CullMode::None as u8),
+        "a single-sampled clamped depth-only pipeline whatever the coverage's samples"
+    );
+    assert_eq!(kind::name(kind::WATER_COVER), "the water cover");
+}
