@@ -532,11 +532,11 @@ impl SsrState {
     }
 
     /// The planar mirror's targets at 1/`div` of the `vw` x `vh` viewport, remade on a resize (after
-    /// [`Self::arm`] this frame: the chain is never deeper than the colour copy's). `READY` with them; `NEED_ROOM`;
+    /// [`Self::arm`] this frame, before or after [`Self::begin`]: the chain is never deeper than the colour copy's). `READY` with them; `NEED_ROOM`;
     /// `FAILED` once refused, and the mirror sits the session out.
     pub fn planar(&mut self, dev: &impl PassDevice, vw: i32, vh: i32, div: i32, last_try: bool, out: &mut SsrOut) {
         self.adopt(dev.key());
-        if self.pl_failed || !self.armed {
+        if self.pl_failed || !(self.armed || self.begun) {
             return self.answer(out, status::FAILED);
         }
         let (w, h) = (planar_side(vw, div), planar_side(vh, div));

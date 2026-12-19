@@ -168,6 +168,10 @@ public sealed unsafe partial class AlloyRenderer
                   && RustHost.cxrs_alloy_cover_abi_size(1) == (nuint)sizeof(RustAlloyCoverFrame)
                   && RustHost.cxrs_alloy_cover_abi_size(2) == (nuint)sizeof(RustAlloyCoverOut),
                      "the coverage layer's mirrors are the sizes Rust reads");
+        check.Expect(RustHost.cxrs_alloy_ssr_abi_size(0) == (nuint)sizeof(RustAlloySsrArm)
+                  && RustHost.cxrs_alloy_ssr_abi_size(1) == (nuint)sizeof(RustAlloySsrFrame)
+                  && RustHost.cxrs_alloy_ssr_abi_size(2) == (nuint)sizeof(RustAlloySsrOut),
+                     "the reflections' mirrors are the sizes Rust reads");
         log.Info(check.Ok ? "AlloyRenderer.VkDeferredSelfCheck: passed" : "AlloyRenderer.VkDeferredSelfCheck: FAILED");
     }
 }

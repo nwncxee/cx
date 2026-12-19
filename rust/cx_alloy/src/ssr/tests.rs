@@ -408,6 +408,8 @@ fn a_mirror_frame_reads_its_chain_and_a_refused_mirror_sits_the_session_out() {
     s.pending = [true; DRY_SLOTS as usize];
     let f = SsrFrame { pl_on: 1, pl_z: 4.0, ..frame(1) };
     let _ = call(&mut s, &dev, &f, SsrState::begin);
+    s.planar(&dev, 64, 32, 2, true, &mut o);
+    assert_eq!(o.status, status::READY, "between begin and record, where the shim draws the mirror");
     let o = call(&mut s, &dev, &f, SsrState::record);
     assert_eq!((o.status, o.compute_binds), (status::RECORDED, 3));
     let v = seen(o.bytes);
