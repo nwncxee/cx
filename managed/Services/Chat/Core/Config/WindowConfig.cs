@@ -44,6 +44,9 @@ public sealed class WindowConfig
     /// <summary>Persisted tabs: (label, channel mask as hex). Empty = use the hardcoded defaults.</summary>
     public readonly List<(string Label, uint Mask)> Tabs = new();
 
+    /// <summary>Persisted per-channel text filters: the index into <see cref="Tabs"/>, the channel flag, how the text is read, whether the speaker's name is read too, the text.</summary>
+    public readonly List<(int Tab, uint Bit, FilterKind Kind, bool WithName, string Pattern)> Filters = new();
+
     /// <summary>The window's persisted fields, tabs aside: the caller adds the tabs it keeps.</summary>
     public static WindowConfig Capture(ChatWindow win)
     {

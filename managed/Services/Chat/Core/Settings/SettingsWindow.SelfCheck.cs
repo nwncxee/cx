@@ -196,7 +196,112 @@ public sealed partial class SettingsWindow
         s.CommitEdit(win);
         check.Expect(win.Tabs[1].Label == "Custom" && !s.Editing, "empty label commit keeps old label");
 
-        check.Expect(s.Rows.Find(r => r.Ctl == KnobKind.Text && r.Act != SetAct.TabLabel) == null, "the tell pin is not a setting (no pin row)");
+        check.Expect(s.Rows.Find(r => r.Ctl == KnobKind.Text && r.Act != SetAct.TabLabel && r.Act != SetAct.TabFilter) == null, "the tell pin is not a setting (no pin row)");
+
+        // Text filters: a channel that is on (Talk went off above, so eight) has a Filter button beside its toggle; a press
+        // on it opens that channel's filter under it, one at a time, and leaves the toggle alone.
+        var chans = s.Rows.FindAll(r => r.Act == SetAct.TabChannel && r.Key == "1");
+        check.Expect(chans.FindAll(r => r.Side == SettingsWindow.FilterButton && !r.SideOn && r.SideW > 0f).Count == 8 && chans.Find(r => r.Bit == 0x001)!.Side == "",
+          "each channel that is on has a Filter button, a channel that is off has none");
+        check.Expect(!s.Rows.Exists(r => r.Act is SetAct.TabFilter or SetAct.TabFilterKind or SetAct.TabFilterName), "no filter is open until its button is pressed");
+        Row Chan(uint bit) => s.Rows.Find(r => r.Act == SetAct.TabChannel && r.Key == "1" && r.Bit == bit)!;
+        void PressSide(uint bit)
+        {
+            Row r = Chan(bit); Reveal(s, r);
+            s.Panel.SideRect(r, s.Panel.RowTop(r), out float x0, out float x1, out float y0, out float y1);
+            s.MouseDown((x0 + x1) / 2f, (y0 + y1) / 2f, win); s.MouseUp();
+        }
+        uint filterMask = win.Tabs[1].ChannelMask;
+        PressSide(0x080);
+        int at = s.Rows.IndexOf(Chan(0x080));
+        check.Expect(win.Tabs[1].ChannelMask == filterMask && Chan(0x080).On && Chan(0x080).SideOn, "the button opens the filter and does not flip the channel");
+        check.Expect(s.Rows[at + 1] is { Act: SetAct.TabFilterKind, Ctl: KnobKind.Dropdown, InAccordion: true, Bit: 0x080 } k0 && k0.Choices!.Length == 4
+                     && k0.Selected == 0 && k0.Help.Length > 0
+                     && s.Rows[at + 2] is { Act: SetAct.TabFilter, Ctl: KnobKind.Text, InAccordion: true, Value: "" }
+                     && s.Rows[at + 3].Act == SetAct.TabChannel,
+          "the open filter sits under its channel: the kind list, on the first kind, and an empty text box; Feedback has no speaker to match");
+        Row Box(uint bit) => s.Rows.Find(r => r.Act == SetAct.TabFilter && r.Key == "1" && r.Bit == bit)!;
+        Row Kind(uint bit) => s.Rows.Find(r => r.Act == SetAct.TabFilterKind && r.Key == "1" && r.Bit == bit)!;
+        void PickKind(uint bit, FilterKind k)
+        {
+            PressBox(s, win, Kind(bit));
+            s.Panel.Drop.List.Offset = 0f;
+            s.MouseDown(s.Panel.Drop.X + 5, s.Panel.Drop.ItemTop(System.Array.IndexOf(SettingsWindow.FilterKinds, k)) + 2, win); s.MouseUp();
+        }
+        var xp = new ChatLine(0x080, "", 0, "", System.Array.Empty<ColorRun>(), System.DateTime.UtcNow, "Experience Gained: 25");
+        var loot = new ChatLine(0x080, "", 0, "", System.Array.Empty<ColorRun>(), System.DateTime.UtcNow, "Acquired Item: Rope");
+        var said = new ChatLine(0x004, "", 0, "", System.Array.Empty<ColorRun>(), System.DateTime.UtcNow, "Acquired Item: Rope");
+        PressBox(s, win, Box(0x080));
+        check.Expect(s.Editing && s.EditText == "", "pressing a filter box starts an empty edit");
+        s.EditInsert("experience"); s.CommitEdit(win);
+        check.Expect(win.Tabs[1].Filters?.Of(0x080) is { Valid: true, Kind: FilterKind.Contains, Pattern: "experience" } && Box(0x080).Value == "experience",
+          "a committed text is the channel's filter, a Contains one, and shows in its box");
+        check.Expect(win.Tabs[1].Matches(xp) && !win.Tabs[1].Matches(loot) && win.Tabs[1].Matches(said),
+          "the tab keeps the Feedback lines containing the text whatever their capitals, drops the rest, and leaves other channels alone");
+        check.Expect(win.Tabs[0].Matches(loot), "another tab of the window is not filtered");
+        check.Expect(Chan(0x080).Side == SettingsWindow.FilterButtonOn && Chan(0x080).SideOn, "the button says the channel is filtered");
+        PickKind(0x080, FilterKind.EndsWith);
+        check.Expect(!s.Panel.Drop.Open && win.Tabs[1].Filters?.Of(0x080) is { Kind: FilterKind.EndsWith, Pattern: "experience" } && !win.Tabs[1].Matches(xp)
+                     && SettingsWindow.FilterKinds[Kind(0x080).Selected] == FilterKind.EndsWith,
+          "picking another kind keeps the text and reads it the new way");
+        PickKind(0x080, FilterKind.StartsWith);
+        check.Expect(win.Tabs[1].Matches(xp) && !win.Tabs[1].Matches(loot), "Starts with keeps the lines that open with the text");
+        // A kind picked on an empty box waits for its text.
+        var shout = new ChatLine(0x004, "", 0, "", System.Array.Empty<ColorRun>(), System.DateTime.UtcNow, "Bob: [Shout] Rope for sale");
+        PressSide(0x004);
+        check.Expect(s.Rows.FindAll(r => r.Act == SetAct.TabFilter).Count == 1 && Box(0x004) != null && Chan(0x080).Side == SettingsWindow.FilterButtonOn,
+          "opening another channel's filter closes the first, whose button still says it is filtered");
+        PickKind(0x004, FilterKind.StartsWith);
+        check.Expect(win.Tabs[1].Filters?.Of(0x004) is { Kind: FilterKind.StartsWith, Pattern: "", Valid: false } && win.Tabs[1].Matches(shout) && Box(0x004).Help.Length == 0,
+          "a kind picked before any text is remembered and filters nothing");
+        PressBox(s, win, Box(0x004));
+        s.EditInsert("for"); s.CommitEdit(win);
+        check.Expect(win.Tabs[1].Filters?.Of(0x004) is { Kind: FilterKind.StartsWith, Valid: true } && !win.Tabs[1].Matches(shout), "the text typed next is read as that kind");
+        PickKind(0x004, FilterKind.Contains);
+        check.Expect(win.Tabs[1].Matches(shout), "Contains finds the same text inside the line");
+        // A speech channel's filter reads what was said unless told to read the name too; Feedback has no name to read.
+        var names = s.Rows.FindAll(r => r.Act == SetAct.TabFilterName && r.Key == "1");
+        check.Expect(names.Count == 1 && names[0] is { Ctl: KnobKind.Toggle, On: false, Bit: 0x004, InAccordion: true } && names[0].Help.Length > 0,
+          "a speech channel's open filter ends in the toggle that matches the speaker's name too, off");
+        Row Name(uint bit) => s.Rows.Find(r => r.Act == SetAct.TabFilterName && r.Key == "1" && r.Bit == bit)!;
+        PressBox(s, win, Box(0x004));
+        for (int i = 0; i < 3; i++) s.EditBackspace();
+        s.EditInsert("bob"); s.CommitEdit(win);
+        check.Expect(!win.Tabs[1].Matches(shout), "the speaker's name is not part of the message");
+        PressRow(s, win, Name(0x004));
+        check.Expect(win.Tabs[1].Filters?.Of(0x004) is { WithName: true, Kind: FilterKind.Contains, Pattern: "bob" } && Name(0x004).On && win.Tabs[1].Matches(shout),
+          "with the toggle on the filter reads the name too, its kind and text kept");
+        PressRow(s, win, Name(0x004));
+        check.Expect(win.Tabs[1].Filters?.Of(0x004) is { WithName: false } && !win.Tabs[1].Matches(shout), "and off again it reads the message alone");
+        PressBox(s, win, Box(0x004));
+        for (int i = 0; i < 3; i++) s.EditBackspace();
+        s.CommitEdit(win);
+        check.Expect(win.Tabs[1].Filters?.Of(0x004) == null && Chan(0x004).Side == SettingsWindow.FilterButton, "emptying a Contains box leaves no filter on the channel");
+        PressSide(0x004);
+        check.Expect(!s.Rows.Exists(r => r.Act is SetAct.TabFilter or SetAct.TabFilterKind or SetAct.TabFilterName) && !Chan(0x004).SideOn, "a second press on the button closes the filter");
+        PressSide(0x080);
+        // The advanced kind: the text is a regular expression.
+        PickKind(0x080, FilterKind.Regex);
+        PressBox(s, win, Box(0x080));
+        check.Expect(s.EditText == "experience", "the box edits the text it holds");
+        for (int i = 0; i < 10; i++) s.EditBackspace();
+        s.EditInsert("^Experience Gained:"); s.CommitEdit(win);
+        check.Expect(win.Tabs[1].Filters?.Of(0x080) is { Valid: true, Kind: FilterKind.Regex, Pattern: "^Experience Gained:" } && win.Tabs[1].Matches(xp) && !win.Tabs[1].Matches(loot),
+          "under Matches regex the text is a regular expression");
+        PressBox(s, win, Box(0x080));
+        for (int i = 0; i < 19; i++) s.EditBackspace();
+        s.EditInsert("ab(cd"); s.CommitEdit(win);
+        check.Expect(win.Tabs[1].Filters?.Of(0x080) is { Valid: false, Pattern: "ab(cd" } && win.Tabs[1].Matches(loot),
+          "a regular expression that does not compile is kept to be fixed and filters nothing");
+        check.Expect(string.Join(" ", Box(0x080).Help).Contains("unclosed group"), "its box says what is wrong with it");
+        PickKind(0x080, FilterKind.Contains);
+        check.Expect(win.Tabs[1].Filters?.Of(0x080) is { Valid: true, Pattern: "ab(cd" } && Box(0x080).Help.Length == 0 && !win.Tabs[1].Matches(loot),
+          "the same text is no error as plain text");
+        PressBox(s, win, Box(0x080));
+        for (int i = 0; i < 5; i++) s.EditBackspace();
+        s.CommitEdit(win);
+        check.Expect(win.Tabs[1].Filters == null && Box(0x080).Value == "" && win.Tabs[1].Matches(loot), "an empty commit removes the filter");
+        PressSide(0x080);
 
         // The header's Copy this window hands the shell a request.
         s.Panel.HeaderButtonRect(out float cbx0, out float cbx1, out float cby0, out float cby1);

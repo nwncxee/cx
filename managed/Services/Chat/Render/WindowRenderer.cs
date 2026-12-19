@@ -321,7 +321,8 @@ public static partial class WindowRenderer
         int storeVer = store.Version;
         ChatLine[] all = RingScratch(store.Count);
         string? pin = active.PinnedName.Length > 0 ? active.PinnedName : null;
-        int nAll = store.View(active.ChannelMask, active.PlayerId, all, pin);
+        TabFilters? filters = active.Filters;   // read once: the view and the cache key must agree
+        int nAll = store.View(active.ChannelMask, active.PlayerId, all, pin, filters);
         System.Array.Clear(all, nAll, all.Length - nAll);  // the shared buffer must not keep a cleared session's lines alive
         List<Rune> runes = _runesScratch ??= new List<Rune>();
         List<uint> cols = _colsScratch ??= new List<uint>();
@@ -331,7 +332,7 @@ public static partial class WindowRenderer
         float[] blockH;
         float contentH;
         if (lc != null && lc.Hit(maxTextW, active.ChannelMask, active.PlayerId, active.PinnedName,
-                win.Toggles, storeVer, (int)win.TimeFormat, (int)win.TimeSource, atlas, nAll))
+                win.Toggles, storeVer, (int)win.TimeFormat, (int)win.TimeSource, atlas, nAll, filters))
         {
             blockH = lc.BlockH;
             contentH = lc.ContentH;
@@ -351,7 +352,7 @@ public static partial class WindowRenderer
             if (nAll > 1) contentH += (nAll - 1) * MsgGap;
             contentH += BottomPad;
             win.WrapCache = new LayoutCache(blockH, contentH, nAll, maxTextW, active.ChannelMask,
-                active.PlayerId, active.PinnedName, win.Toggles, storeVer, (int)win.TimeFormat, (int)win.TimeSource, atlas);
+                active.PlayerId, active.PinnedName, win.Toggles, storeVer, (int)win.TimeFormat, (int)win.TimeSource, atlas, filters);
         }
 
         // Clamp the scroll to the measured content, then hand the metrics to the window (scrollbar + drag map).

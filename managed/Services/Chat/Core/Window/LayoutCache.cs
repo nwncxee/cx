@@ -14,20 +14,23 @@ internal sealed class LayoutCache
     public readonly uint Toggles;
     public readonly int StoreVer, TimeFormat, TimeSource;
     public readonly object AtlasRef;
+    /// <summary>The tab's text filters the lines were picked through; a changed filter is a new instance.</summary>
+    public readonly TabFilters? Filters;
 
     public LayoutCache(float[] blockH, float contentH, int count, float maxTextW, uint tabMask,
                        uint? tabPlayerId, string pinnedName, uint toggles, int storeVer, int timeFormat,
-                       int timeSource, object atlasRef)
+                       int timeSource, object atlasRef, TabFilters? filters = null)
     {
         BlockH = blockH; ContentH = contentH; Count = count; MaxTextW = maxTextW;
         TabMask = tabMask; TabPlayerId = tabPlayerId; PinnedName = pinnedName; Toggles = toggles;
         StoreVer = storeVer; TimeFormat = timeFormat; TimeSource = timeSource; AtlasRef = atlasRef;
+        Filters = filters;
     }
 
     public bool Hit(float maxTextW, uint tabMask, uint? tabPlayerId, string pinnedName, uint toggles,
-                    int storeVer, int timeFormat, int timeSource, object atlasRef, int count)
+                    int storeVer, int timeFormat, int timeSource, object atlasRef, int count, TabFilters? filters = null)
         => Count == count && MaxTextW == maxTextW && TabMask == tabMask
            && TabPlayerId == tabPlayerId && PinnedName == pinnedName && Toggles == toggles
            && StoreVer == storeVer && TimeFormat == timeFormat && TimeSource == timeSource
-           && AtlasRef == atlasRef;
+           && AtlasRef == atlasRef && ReferenceEquals(Filters, filters);
 }

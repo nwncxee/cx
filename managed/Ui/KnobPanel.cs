@@ -80,6 +80,15 @@ public sealed partial class KnobPanel
         public string[] Help = Array.Empty<string>();
         /// <summary>A consumer row's help before wrapping; "" = none.</summary>
         public string HelpText = "";
+        /// <summary>A consumer text row whose box may be committed empty (<see cref="CommitLabel"/> then gets ""); without
+        /// it an empty commit keeps the old value.</summary>
+        public bool AllowEmpty;
+        /// <summary>A consumer toggle row's side button: its caption, drawn left of the toggle ("" = none). A press on
+        /// it goes to <see cref="SidePressed"/> and leaves the toggle alone. <see cref="SideOn"/> draws it accented;
+        /// <see cref="SideW"/> is its width, set at layout.</summary>
+        public string Side = "";
+        public bool SideOn;
+        public float SideW;
         // A consumer row's identity + extras: the panel never interprets them beyond Min/Max/Choices.
         public SetAct Act;
         public string Key = "";
@@ -287,6 +296,8 @@ public sealed partial class KnobPanel
     /// button's box, or a dropdown after its pick with <see cref="Row.Selected"/> set): the consumer mutates
     /// its model.</summary>
     public Action<Row>? RowPressed;
+    /// <summary>A press on a consumer toggle row's side button (<see cref="Row.Side"/>); the consumer relays out after.</summary>
+    public Action<Row>? SidePressed;
     /// <summary>Write a raw value for a consumer slider / channel row (in the row's Min..Max units) onto the
     /// consumer's model, and mirror it back onto the row's <see cref="Row.Norm"/>.</summary>
     public Action<Row, float>? ApplyValue;
@@ -823,6 +834,7 @@ public sealed partial class KnobPanel
             else
             {
                 r.Kind = RowKind.Knob;
+                r.SideW = r.Side.Length > 0 && Small != null ? UiText.Measure(Small, r.Side) + 1.1f * Em : 0f;
                 r.CtlW = ControlW(r);
                 float labelW = LabelW(r);
                 if (r.Ctl != KnobKind.Button) r.Label = Wrap(Body, r.Text, labelW);
@@ -956,7 +968,7 @@ public sealed partial class KnobPanel
         Knob? k = r.K;
         switch (r.Ctl)
         {
-            case KnobKind.Toggle: return ToggleW;
+            case KnobKind.Toggle: return r.SideW > 0f ? ToggleW + Gap + r.SideW : ToggleW;
             case KnobKind.Slider:
             case KnobKind.Dropdown:
             case KnobKind.Text:
@@ -1153,6 +1165,14 @@ public sealed partial class KnobPanel
         ControlAnchor(r, top, out float right, out float cy);
         x1 = right; x0 = right - r.CtlW;
         if (r.Ctl == KnobKind.Swatch && r.K != null) x0 = right - HexW;
+        y0 = cy - CtlH * 0.5f; y1 = cy + CtlH * 0.5f;
+    }
+
+    /// <summary>A toggle row's side button (<see cref="Row.Side"/>), left of the toggle.</summary>
+    internal void SideRect(Row r, float top, out float x0, out float x1, out float y0, out float y1)
+    {
+        ControlAnchor(r, top, out float right, out float cy);
+        x1 = right - ToggleW - Gap; x0 = x1 - r.SideW;
         y0 = cy - CtlH * 0.5f; y1 = cy + CtlH * 0.5f;
     }
 
@@ -1417,6 +1437,11 @@ public sealed partial class KnobPanel
     /// button fires only from its box, anything else (toggle, swatch) anywhere -- then the consumer relays out.</summary>
     private void ConsumerPress(Row r, float top, float mx, float my)
     {
+        if (r.SideW > 0f)
+        {
+            SideRect(r, top, out float sx0, out float sx1, out float sy0, out float sy1);
+            if (In(mx, my, sx0, sx1, sy0, sy1)) { UiSound.PlayButton(); SidePressed?.Invoke(r); Relayout(); return; }
+        }
         if (r.Ctl == KnobKind.Text || r.Ctl == KnobKind.Button)
         {
             BoxRect(r, top, out float bx0, out float bx1, out float by0, out float by1);
@@ -1971,6 +1996,13 @@ public sealed partial class KnobPanel
                     float offX = tx0 + 0.17f * em, onX = right - 0.17f * em - kd;
                     float kx0 = offX + tt * (onX - offX);
                     FillLerp(b, kx0, cy - kd * 0.5f, kx0 + kd, cy + kd * 0.5f, Grip, Hi, tt, alpha);
+                    if (r.SideW > 0f)
+                    {
+                        SideRect(r, top, out float sx0, out float sx1, out float sy0, out float sy1);
+                        Fill(b, sx0, sy0, sx1, sy1, MasterBg, alpha);
+                        Outline(b, sx0, sy0, sx1, sy1, r.SideOn ? Accent2 : Frame2, alpha);
+                        UiText.Draw(b, small, r.Side, sx0 + 0.55f * em, cy - small.LineHeight * 0.5f + small.Ascent, r.SideOn ? Hi : Tx2, sx1, alpha);
+                    }
                     break;
                 }
                 case KnobKind.Slider:

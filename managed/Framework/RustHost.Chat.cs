@@ -542,6 +542,19 @@ public static unsafe partial class RustHost
     private static extern nint cxrs_chat_edit_new();
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern void cxrs_chat_edit_free(nint h);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    private static extern nint cxrs_chat_filter_new(int kind, char* pattern, nuint patternLen, int* status, byte* err, nuint errCap, nuint* errLen);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    private static extern void cxrs_chat_filter_free(nint h);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    private static extern byte cxrs_chat_filter_matches(nint h, char* text, nuint textLen, uint channel, byte withName);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    private static extern byte cxrs_chat_filter_names_speaker(uint channel);
+
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern int cxrs_chat_edit_cursor(nint h);
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
@@ -613,6 +626,41 @@ public static unsafe partial class RustHost
 
     internal static nint ChatEditNew() => cxrs_chat_edit_new();
     internal static void ChatEditFree(nint h) => cxrs_chat_edit_free(h);
+
+    /// <summary>Compile a chat tab filter into a handle <see cref="ChatFilterFree"/> releases. <paramref name="kind"/> is
+    /// Rust's <c>FilterKind</c>: 0 a <c>regex</c> crate regular expression, 1 / 2 / 3 a plain text the message starts
+    /// with / contains / ends with. Zero when it does not compile, with <paramref name="error"/> saying why.</summary>
+    internal static nint ChatFilterNew(int kind, string pattern, out string error)
+    {
+        const int ErrCap = 160; // not-an-offset: byte count of the reason buffer
+        byte* err = stackalloc byte[ErrCap];
+        int status; nuint errLen;
+        nint h;
+        fixed (char* p = pattern) h = cxrs_chat_filter_new(kind, p, (nuint)pattern.Length, &status, err, ErrCap, &errLen);
+        error = status switch
+        {
+            0 => "",
+            1 => Encoding.ASCII.GetString(err, (int)errLen),
+            2 => "too long or too complex",
+            3 => "not valid text",
+            _ => "not a kind of filter",
+        };
+        return h;
+    }
+
+    internal static void ChatFilterFree(nint h) => cxrs_chat_filter_free(h);
+
+    /// <summary>Whether a line on <paramref name="channel"/> opens with its speaker's name, so a filter there can be
+    /// told to read the name too.</summary>
+    internal static bool ChatFilterNamesSpeaker(uint channel) => cxrs_chat_filter_names_speaker(channel) != 0;
+
+    /// <summary>Whether the compiled filter passes the line <paramref name="text"/> that arrived on <paramref name="channel"/>:
+    /// Rust reads its message, which on a speech channel is what follows the speaker's name, or with
+    /// <paramref name="withName"/> the whole line. No managed allocation.</summary>
+    internal static bool ChatFilterMatches(nint h, string text, uint channel, bool withName)
+    {
+        fixed (char* t = text) return cxrs_chat_filter_matches(h, t, (nuint)text.Length, channel, withName ? (byte)1 : (byte)0) != 0;
+    }
     internal static int ChatEditCursor(nint h) => cxrs_chat_edit_cursor(h);
     internal static int ChatEditLength(nint h) => cxrs_chat_edit_length(h);
 
