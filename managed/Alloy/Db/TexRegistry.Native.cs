@@ -128,6 +128,7 @@ internal static unsafe partial class TexRegistry
     {
         MaskSettled(i);
         _streamMask.Watch[i] = 0;
+        _resetSource[i] = false;
         if (queueResources)
         {
             if (_handle[i] != 0) _dyingHandles.Enqueue(_handle[i]);
