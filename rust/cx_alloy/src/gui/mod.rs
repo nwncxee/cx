@@ -758,6 +758,8 @@ pub struct GuiState {
     skipped: i32,
     no_layout: i32,
     said: u16,
+    /// Said LIVE (once per device and shader reload).
+    live: bool,
 }
 
 pub static GUI: SpinMutex<GuiState> = SpinMutex::new(GuiState::fresh(0));
@@ -817,6 +819,7 @@ impl GuiState {
             skipped: 0,
             no_layout: 0,
             said: 0,
+            live: false,
         }
     }
 
@@ -898,12 +901,13 @@ impl GuiState {
         }
     }
 
-    /// Every program and pipeline goes (a shader reload); the views' targets stay.
+    /// Every program and pipeline goes (a shader reload); the views' targets stay. The next draw says LIVE again.
     pub fn drop_programs(&mut self, dev: &impl PassDevice) {
         self.adopt(dev.key());
         for id in 0..self.progs.len() as u32 {
             self.drop_one(dev, id);
         }
+        self.live = false;
     }
 
     /// Is program `id` loaded (or refused for good)? The shim's `Ensure` asks before it compiles.
@@ -993,7 +997,8 @@ impl GuiState {
         v.ms_samples = 0;
     }
 
-    /// Every target the pass made goes (the GUI's state is let go, or the device is closing).
+    /// Every target the pass made goes (the GUI's state is let go, or the device is closing). The shim's shader
+    /// reload ends here, so the next draw says LIVE again.
     pub fn release(&mut self, dev: &impl PassDevice) {
         self.adopt(dev.key());
         for k in 0..MAX_VIEWS {
@@ -1001,6 +1006,7 @@ impl GuiState {
             self.release_coverage(dev, k);
             self.views[k] = NO_VIEW;
         }
+        self.live = false;
     }
 
     fn answer(&mut self, out: &mut GuiOut, st: u8, bytes: Option<usize>) {
@@ -1165,7 +1171,16 @@ impl GuiState {
         let to = to.min(layers.len());
         let mut ok = true;
         let n = encoded::record(|e| ok = self.layers(dev, e, layers, draws, maps, recs, from, to));
-        self.answer(out, if ok { status::RECORDED } else { status::FAILED }, n)
+        self.answer(out, if ok { status::RECORDED } else { status::FAILED }, n);
+        if out.status == status::RECORDED && out.drawn > 0 && !self.live {
+            self.live = true;
+            global_always(&format!(
+                "GuiPassVk: the Vulkan GUI pass is LIVE (Rust) -- its first drawing record drew {} draw(s) over layers \
+                 {from}..{to}, {} sat out",
+                out.drawn,
+                out.skipped + out.no_layout
+            ));
+        }
     }
 
     #[allow(clippy::too_many_arguments)]

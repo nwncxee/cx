@@ -390,6 +390,25 @@ fn dropping_the_programs_lets_every_pipeline_go() {
 }
 
 #[test]
+fn the_first_drawing_record_says_live_and_a_reload_says_it_again() {
+    let _serial = TEST_SERIAL.lock();
+    let dev = FakeDevice::new(1);
+    let mut s = begun(&dev, &[]);
+    assert!(!s.live);
+    let o = record(&mut s, &dev, &[layer(7, VIEW_RELEASED, 0, 1)], &mut [draw(1)]);
+    assert_eq!((o.status, o.drawn, s.live), (status::RECORDED, 0, false), "a record that drew nothing is not LIVE");
+    let o = record(&mut s, &dev, &[layer(0, VIEW_SCREEN, 0, 1)], &mut [draw(1)]);
+    assert_eq!((o.status, o.drawn, s.live), (status::RECORDED, 1, true));
+    s.drop_programs(&dev);
+    assert!(!s.live, "dropping the programs says LIVE again");
+    let mut s = begun(&dev, &[]);
+    let _ = record(&mut s, &dev, &[layer(0, VIEW_SCREEN, 0, 1)], &mut [draw(1)]);
+    assert!(s.live);
+    s.release(&dev);
+    assert!(!s.live, "the shim's shader reload releases the pass and says LIVE again");
+}
+
+#[test]
 fn a_failed_reload_keeps_the_program_that_drew() {
     let _serial = TEST_SERIAL.lock();
     let dev = FakeDevice::new(1);
