@@ -133,14 +133,14 @@ public sealed unsafe partial class AlloyRenderer
             ws.Ready = true;
             Span<FluidDraw> draws = stackalloc FluidDraw[5];
             FluidFxFixtureDraws(draws, new ImageBinding(TextureSlots.FluidFlowMap, ws.Col, ws.Snap));
-            VkFluidWaterDraws(vk, cl, c, s, wp, in vp, viewport, near, far, draws[..3], falls: false, log);
+            VkFluidWaterDraws(cl, c, s, wp, in vp, viewport, near, far, draws[..3], falls: false);
             if (!VkWaterSnapshot(vk, cl, ws, RustHost.WaterCopyColour | RustHost.WaterCopyDepth | RustHost.WaterRead, n, n))
             {
                 why = "the waterfalls' snapshot was refused";
                 return null;
             }
             FluidFxFixtureDraws(draws, new ImageBinding(TextureSlots.FluidFlowMap, ws.Col, ws.Snap));
-            VkFluidWaterDraws(vk, cl, c, s, wp, in vp, viewport, near, far, draws[3..], falls: true, log);
+            VkFluidWaterDraws(cl, c, s, wp, in vp, viewport, near, far, draws[3..], falls: true);
             VkWaterDone();
             if (!FluidFxFixtureRead(vk, cl, c, rb, water, log)) { why = "the water's readback was refused"; return null; }
             return (lens, splash, water);

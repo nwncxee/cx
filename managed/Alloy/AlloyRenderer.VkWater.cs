@@ -289,9 +289,6 @@ public sealed unsafe partial class AlloyRenderer
         return true;
     }
 
-    /// <summary>Room for the class's binds and draws; a growth is one allocation and one log line.</summary>
-    private const int WaterArenaBytes = 1 << 18;
-
     /// <summary>The stage's own uniforms, resolved against its loose block.</summary>
     private static void VkWaterLocs(VkProg p, VkWaterState s)
     {

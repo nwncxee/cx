@@ -552,33 +552,6 @@ public sealed unsafe partial class AlloyRenderer
         }
     }
 
-    /// <summary>Pipeline for the post-horizontal-water waterfall pass: depth-tested (no depth write),
-    /// standard alpha blending for soft rock/pool edge feathering, and two-sided culling.</summary>
-    private static PipelineId VkFluidWaterfallPipe(VkBackend vk, VkFluidWaterState s, VkProg p)
-    {
-        if (!s.WaterfallPipe.IsNull) return s.WaterfallPipe;
-        var d = new PipelineDesc
-        {
-            Vs = p.Vs,
-            Fs = p.Fs,
-            Layout = s.SubdivLayout,
-            Topo = Topology.Triangles,
-            Raster = new RasterState(CullMode.None),
-            Depth = new DepthState(true, false, WorldDepth.NearerOrEqual),
-            Label = "vk fluid waterfall",
-        };
-        d.Targets.ColorCount = 2;
-        d.Targets.Colors[0] = Format.Rgba16F;
-        d.Targets.Colors[1] = Format.R8;
-        d.Targets.Depth = Format.D32F;
-        d.Targets.Samples = 1;
-        d.Blend[0] = new AttachmentBlend(true, BlendFactor.SrcAlpha, BlendFactor.OneMinusSrcAlpha,
-                                         BlendFactor.One, BlendFactor.OneMinusSrcAlpha);
-        d.Blend[1] = ReactiveBlend(p);
-        s.WaterfallPipe = vk.CreatePipeline(in d);
-        return s.WaterfallPipe;
-    }
-
     /// <summary>Draw frustum-visible waterfall runs right after horizontal fluid water, capturing a
     /// conditional HDR color + depth snapshot first so crests, curtains, and plunge bases refract and
     /// depth-feather seamlessly against both terrain and the live horizontal fluid pools.</summary>
@@ -593,8 +566,7 @@ public sealed unsafe partial class AlloyRenderer
         float near,
         float far,
         ReadOnlySpan<Vector4> planes,
-        int fallbackTex,
-        ExtenderLog log)
+        int fallbackTex)
     {
         ref VkFluidArea a = ref s.Area.Current;
         if (a.WaterfallRunCount <= 0) return;
@@ -638,7 +610,7 @@ public sealed unsafe partial class AlloyRenderer
 
         cl.BeginLabel("fluid waterfalls"u8);
         if (VkWaterSnapshot(vk, cl, w, RustHost.WaterCopyColour | RustHost.WaterCopyDepth | RustHost.WaterRead, vw, vh))
-            VkFluidWaterDraws(vk, cl, c, s, p, in vp, viewport, near, far, s.Draws.AsSpan(0, n), falls: true, log);
+            VkFluidWaterDraws(cl, c, s, p, in vp, viewport, near, far, s.Draws.AsSpan(0, n), falls: true);
         cl.EndLabel();
     }
 }

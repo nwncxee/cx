@@ -378,7 +378,7 @@ public sealed unsafe partial class AlloyRenderer
             if (!ok || !drewStockWater) VkWorldAbandon(arena0);
             if (!ok) return false;
             if (drewStockWater && !VkWorldFlush(cl, s, arena0, colors[..1], in sceneDepth, w, h, indirect, CullPassVk.PhaseColour)) return false;
-            VkFluidWaterPass(vk, cl, s, in vp, viewport, near, far, log);
+            VkFluidWaterPass(vk, cl, s, in vp, viewport, near, far);
             cl.EndLabel();
             if (FluidWater.SplashesActive)
             {

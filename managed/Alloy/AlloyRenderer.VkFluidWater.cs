@@ -148,11 +148,9 @@ public sealed unsafe partial class AlloyRenderer
         public readonly Dictionary<int, SegSlice> WorldPartMap = new();
         public SegSlice[] WarmSliceScratch = [];
         public SliceWork[] DynSliceScratch = [];
-        public CommandList? ObsSide, WaterSide, WaterfallSide;
+        public CommandList? ObsSide;
 
         public VertexLayoutId SubdivLayout;
-        public readonly Dictionary<int, PipelineId> SubdivPipes = new();
-        public PipelineId WaterfallPipe;
         public BufferId SubdivVbo;
         public long SubdivVboCap;
         public SubdivRun[] SubdivRuns = [];
@@ -240,9 +238,6 @@ public sealed unsafe partial class AlloyRenderer
                 return;
         }
         VkProgFree(vk, s.WaterProg); s.WaterProg = null;
-        foreach (PipelineId pipe in s.SubdivPipes.Values) vk.Destroy(pipe);
-        s.SubdivPipes.Clear();
-        vk.Destroy(s.WaterfallPipe); s.WaterfallPipe = default;
         if (contentEdge) return;
         VkDefStageFree(vk, ref s.FftInitCs);
         VkDefStageFree(vk, ref s.FftSpecCs);
@@ -3005,37 +3000,6 @@ public sealed unsafe partial class AlloyRenderer
         cl.BindSet(0, new BindSet(ubo[..nu], ssbo[..ns], sampled[..nt], images[..ni]));
     }
 
-    /// <summary>Get or build the subdivided fluid water graphics pipeline for (<paramref name="blendKey"/>, <paramref name="cull"/>).</summary>
-    private static PipelineId VkFluidSubdivPipe(VkBackend vk, VkFluidWaterState s, VkProg p, int blendKey, CullMode cull)
-    {
-        int key = (blendKey << 2) | (int)cull;
-        if (s.SubdivPipes.TryGetValue(key, out PipelineId pipe)) return pipe;
-        var d = new PipelineDesc
-        {
-            Vs = p.Vs,
-            Fs = p.Fs,
-            Layout = s.SubdivLayout,
-            Topo = Topology.Triangles,
-            Raster = new RasterState(cull),
-            Depth = new DepthState(true, true, WorldDepth.NearerOrEqual),
-            Label = $"vk fluid subdiv blend {blendKey} {cull}",
-        };
-        d.Targets.ColorCount = 2;
-        d.Targets.Colors[0] = Format.Rgba16F;
-        d.Targets.Colors[1] = Format.R8;
-        d.Targets.Depth = Format.D32F;
-        d.Targets.Samples = 1;
-        if (blendKey != 0)
-        {
-            BlendFactor src = VkFactor((blendKey - 1) >> 3), dst = VkFactor((blendKey - 1) & 7);
-            d.Blend[0] = new AttachmentBlend(true, src, dst, src, dst);
-        }
-        d.Blend[1] = ReactiveBlend(p);
-        pipe = vk.CreatePipeline(in d);
-        s.SubdivPipes[key] = pipe;
-        return pipe;
-    }
-
     /// <summary>Extra world-space radius (metres) added to fluid water frustum culling for Gerstner/FFT wave displacement.</summary>
     private const float FluidWaveCullMargin = 3.0f;
 
@@ -3109,7 +3073,7 @@ public sealed unsafe partial class AlloyRenderer
     /// <summary>Draw frustum-visible cached subdivided fluid water tiles into <c>c.Hdr</c> + FSR reactive mask <c>c.React</c>,
     /// coalescing contiguous visible runs with matching state so zero off-screen water vertices are shaded.</summary>
     private static void VkFluidWaterPass(VkBackend vk, CommandList cl, VkColourState c, in Matrix4x4 vp, int* viewport,
-                                         float near, float far, ExtenderLog log)
+                                         float near, float far)
     {
         VkWaterState w = _vkWater;
         VkFluidWaterState s = _vkFluid;
@@ -3205,53 +3169,49 @@ public sealed unsafe partial class AlloyRenderer
             Counters._drawsByClass[(byte)AlloyClass.Water]++;
         }
 
-        if (n > 0) VkFluidWaterDraws(vk, cl, c, s, p, in vp, viewport, near, far, s.Draws.AsSpan(0, n), falls: false, log);
+        if (n > 0) VkFluidWaterDraws(cl, c, s, p, in vp, viewport, near, far, s.Draws.AsSpan(0, n), falls: false);
 
         if (a.WaterfallRunCount > 0)
-            VkFluidWaterfallPass(vk, cl, c, s, p, in vp, viewport, near, far, planes, fallbackTex, log);
+            VkFluidWaterfallPass(vk, cl, c, s, p, in vp, viewport, near, far, planes, fallbackTex);
     }
 
+    /// <summary><c>cx_alloy::world::kind</c>'s fluid water and waterfalls, and <c>world::plain::VERTICES</c>: a plain batch
+    /// that draws its own vertices.</summary>
+    private const byte WorldKindFluidWater = 31, WorldKindFluidFalls = 32, WorldPlainVertices = 4;
+
     /// <summary>The draws <paramref name="draws"/> of the fluid water (written depth, each blend and cull its own) or,
-    /// <paramref name="falls"/>, of the waterfalls (tested depth, alpha blended, both faces, every draw bound afresh) from
-    /// <c>s.SubdivVbo</c> into <c>c.Hdr</c>, the mask and the scene depth, program <paramref name="p"/>'s terms staged
-    /// once and its flow terms again where a draw's change.</summary>
-    private static void VkFluidWaterDraws(VkBackend vk, CommandList cl, VkColourState c, VkFluidWaterState s, VkProg p,
-                                          in Matrix4x4 vp, int* viewport, float near, float far, ReadOnlySpan<FluidDraw> draws,
-                                          bool falls, ExtenderLog log)
+    /// <paramref name="falls"/>, of the waterfalls (tested depth, alpha blended over a separate alpha, both faces) from
+    /// <c>s.SubdivVbo</c> into <c>c.Hdr</c>, the mask and the scene depth, through the Rust world pass: program
+    /// <paramref name="p"/>'s terms staged once, its flow terms again where a draw's change, a bind where a draw's state
+    /// does.</summary>
+    private static void VkFluidWaterDraws(CommandList cl, VkColourState c, VkFluidWaterState s, VkProg p, in Matrix4x4 vp,
+                                          int* viewport, float near, float far, ReadOnlySpan<FluidDraw> draws, bool falls)
     {
-        int vw = viewport[2], vh = viewport[3];
         int arena0 = c.ArenaUsed;
+        VkWorldBegin(falls ? WorldKindFluidFalls : WorldKindFluidWater);
         Array.Clear(p.Block);
         LooseBlock.Capture(p.Members, p.Block);
         try { VkFluidWaterTerms(p, in vp, viewport, near, far); }
         finally { LooseBlock.EndCapture(); }
         int loose = VkArena(p.Block);
         int pass = VkArenaPass();
-        if (loose < 0 || pass < 0) return;
-        PipelineId fallPipe = falls ? VkFluidWaterfallPipe(vk, s, p) : default;
-        if (falls && fallPipe.IsNull) return;
-
-        CommandList side = falls ? s.WaterfallSide ??= new CommandList("vulkan fluid waterfalls", WaterArenaBytes, log)
-                                 : s.WaterSide ??= new CommandList("vulkan fluid water", WaterArenaBytes, log);
-        side.Reset();
-        side.SetViewport(0, 0, vw, vh);
-        var push = new VkBatchPush { AlphaCut = AlloyClasses.Discard((byte)AlloyClass.Water) };
-        side.PushConstants(0, MemoryMarshal.AsBytes(new ReadOnlySpan<VkBatchPush>(in push)));
-        side.BindVertexBuffer(s.SubdivVbo);
-        var depthState = new DepthState(true, !falls, WorldDepth.NearerOrEqual);
-        // the terms staged the still flow; the waterfalls stage their own on their first draw
-        Vector4 stagedFlow = falls ? new(float.NaN) : Vector4.Zero, stagedTune = falls ? new(float.NaN) : new(1f, 1f, 0f, 0f);
-        Vector4 stagedMatter = falls ? new(float.NaN) : FluidWater.WaterMatter;
+        if (loose < 0 || pass < 0)
+        {
+            VkWorldAbandon(arena0);
+            return;
+        }
+        float cut = AlloyClasses.Discard((byte)AlloyClass.Water);
+        // the terms staged the still flow
+        Vector4 stagedFlow = Vector4.Zero, stagedTune = new(1f, 1f, 0f, 0f);
+        Vector4 stagedMatter = FluidWater.WaterMatter;
         Span<ImageBinding> own = stackalloc ImageBinding[1];
-        bool haveBound = false, drewAny = false;
+        bool haveBound = false;
         FluidDraw bound = default;
         foreach (ref readonly FluidDraw d in draws)
         {
-            if (falls || !haveBound || !FluidSameState(in bound, in d))
+            if (!haveBound || !FluidSameState(in bound, in d))
             {
                 haveBound = false;
-                PipelineId pipe = falls ? fallPipe : VkFluidSubdivPipe(vk, s, p, d.Blend, d.Cull);
-                if (pipe.IsNull) continue;
                 if (d.Flow != stagedFlow || d.Tune != stagedTune || d.Matter != stagedMatter)
                 {
                     LooseBlock.Capture(p.Members, p.Block);
@@ -3270,24 +3230,43 @@ public sealed unsafe partial class AlloyRenderer
                     stagedMatter = d.Matter;
                 }
                 own[0] = d.FlowMap;
-                VkBindSet(side, p, c, loose, pass, c.Slots, d.Tex, default, default, d.FlowMap.Image.IsNull ? default : own,
-                          VkBindBy.Colour);
-                side.SetPipeline(pipe);
-                side.SetDepthState(depthState);
-                side.SetRasterState(new RasterState(d.Cull));
+                if (!VkWorldOwnBind(p, loose, default, pass, d.Tex, d.FlowMap.Image.IsNull ? default : own)) continue;
                 bound = d;
                 haveBound = true;
             }
-            side.Draw(d.Count, 1, d.First);
-            drewAny = true;
+            VkFluidWaterBatch(s, in d, falls, cut);
         }
 
-        if (drewAny)
+        if (_vkWorld.NBatches == 0)
         {
-            ReadOnlySpan<ColorAttachment> colors = [new(c.Hdr, 0, 0, LoadOp.Load, StoreOp.Store, default), VkReactiveAttach(c)];
-            var depth = new DepthAttachment(c.Depth, 0, 0, LoadOp.Load, StoreOp.Store, WorldDepth.Clear);
-            VkFlushPass(cl, side, arena0, new RenderPassDesc(colors, depth), writesDepth: !falls);
+            VkWorldAbandon(arena0);
+            return;
         }
+        ReadOnlySpan<ColorAttachment> colors = [new(c.Hdr, 0, 0, LoadOp.Load, StoreOp.Store, default), VkReactiveAttach(c)];
+        var depth = new DepthAttachment(c.Depth, 0, 0, LoadOp.Load, StoreOp.Store, WorldDepth.Clear);
+        VkWorldFlush(cl, c, arena0, colors, in depth, viewport[2], viewport[3], indirect: false, phase: 0, writesDepth: !falls);
+    }
+
+    /// <summary>Draw <paramref name="d"/> joins the pass on the last bind: its vertices of <c>s.SubdivVbo</c>, cut at
+    /// <paramref name="cut"/>, the water's blend and cull its own or the waterfalls' layer under a tested depth.</summary>
+    private static void VkFluidWaterBatch(VkFluidWaterState s, in FluidDraw d, bool falls, float cut)
+    {
+        VkWorldState w = _vkWorld;
+        VkRustRoom(ref w.Batches, w.NBatches + 1);
+        ref RustAlloyWorldBatch o = ref w.Batches[w.NBatches++];
+        o = default;
+        o.Push.AlphaCut = cut;
+        o.Bind = w.NBinds - 1;
+        o.Layout = s.SubdivLayout;
+        o.Vertices = s.SubdivVbo;
+        o.Start = d.First;
+        o.Len = d.Count;
+        o.Depth = new DepthState(true, !falls, WorldDepth.NearerOrEqual);
+        o.Raster = new RasterState(d.Cull);
+        o.Targets = (byte)(falls ? VkTargets.Falls : VkTargets.Particles);
+        o.Blend = falls ? (byte)0 : (byte)d.Blend;
+        o.Sorted = 1;
+        o.Plain = WorldPlainVertices;
     }
 
     /// <summary>Two draws bind and draw alike: the same diffuse, blend, cull, flow map and flow terms.</summary>
