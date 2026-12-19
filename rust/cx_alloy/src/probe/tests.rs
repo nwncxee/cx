@@ -84,7 +84,7 @@ fn asks_for_the_stages_then_makes_the_cubes_once() {
     let want = (ImageKind::Cube as u8, Format::Rgba16F as u8, 128, 8, 1);
     assert_eq!((cap.kind, cap.fmt, cap.w, cap.mips, cap.layers), want);
     assert_eq!(cap.usage, (ImageUse::SAMPLED | ImageUse::STORAGE | ImageUse::COLOR_TARGET).bits());
-    assert_eq!(img("vk probe").usage, (ImageUse::SAMPLED | ImageUse::STORAGE).bits());
+    assert_eq!(img("vk probe").usage, (ImageUse::SAMPLED | ImageUse::STORAGE | ImageUse::COPY_SRC).bits());
     assert_eq!((img("vk probe depth").fmt, img("vk probe depth").mips), (Format::D32F as u8, 1));
     let live = dev.live("image");
     let mut again = ProbeOut::default();

@@ -324,7 +324,10 @@ impl ProbeState {
             self.cap = dev.image(&d, "vk probe capture", "", last_try).map_err(|r| Made::of(r, last_try))?;
         }
         if self.tex.is_null() {
-            self.tex = dev.image(&cube(face), "vk probe", "", last_try).map_err(|r| Made::of(r, last_try))?;
+            // a copy source so the probe's golden reads what the filter published; it is no colour target, so no
+            // framebuffer compression rides on its usage
+            let d = cube(face | ImageUse::COPY_SRC);
+            self.tex = dev.image(&d, "vk probe", "", last_try).map_err(|r| Made::of(r, last_try))?;
         }
         if self.depth.is_null() {
             let d = ImageDescFfi {
@@ -343,7 +346,8 @@ impl ProbeState {
         if self.sh.is_null() {
             let d = BufferDescFfi {
                 bytes: SH_BYTES as i64,
-                usage: (BufferUse::STORAGE | BufferUse::UNIFORM).bits(),
+                // a copy source, as the published cube is, for the probe's golden
+                usage: (BufferUse::STORAGE | BufferUse::UNIFORM | BufferUse::COPY_SRC).bits(),
                 memory: MemoryKind::Device as u8,
                 ..BufferDescFfi::default()
             };
