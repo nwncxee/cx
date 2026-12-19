@@ -8,7 +8,7 @@ use cx_vk::execute::stream::{Cmd, Reader};
 use cx_vk::types::{CompareOp, ImageId, LoadOp, SamplerId, ShaderId, StoreOp};
 
 use super::*;
-use crate::colour::plan::{class, sampled, ubo};
+use crate::colour::plan::{class, sampled, ssbo, ubo};
 use crate::colour::{FrameBinds, PlanEntry};
 use crate::fake::FakeDevice;
 use crate::{TEST_SERIAL, status};
@@ -52,6 +52,8 @@ fn plan() -> Vec<PlanEntry> {
 fn frame_binds() -> FrameBinds {
     let mut t = FrameBinds::default();
     t.ubo[ubo::ZERO as usize].buffer = ZERO;
+    t.ssbo[ssbo::ZERO as usize].buffer = BufferId(41);
+    t.ssbo[ssbo::DRAW_IDX as usize].buffer = BufferId(40);
     t.stand_in[0] = ImageBinding { slot: 0, image: STAND_IN, sampler: SamplerId(1), mip: 0 };
     t
 }
@@ -83,6 +85,19 @@ struct Run {
 
 /// The draw table: slot k has count 3 + k, byte offset 2 * (10 + k), base vertex 100 + k.
 fn run(s: &mut WorldState, c: &mut ColourState, dev: &FakeDevice, f: &WorldFrame, batches: &mut [WorldBatch], binds: &[WorldBind]) -> Run {
+    run_with(s, c, dev, f, batches, binds, &[])
+}
+
+/// [`run`], the binds' own storage buffers in `storage`.
+fn run_with(
+    s: &mut WorldState,
+    c: &mut ColourState,
+    dev: &FakeDevice,
+    f: &WorldFrame,
+    batches: &mut [WorldBatch],
+    binds: &[WorldBind],
+    storage: &[BufferBinding],
+) -> Run {
     let mut bytes = vec![0u8; 4096];
     let arena = Arena::new(&mut bytes, 0, 448, 64, ARENA).unwrap();
     let counts: Vec<i32> = (0..16).map(|k| 3 + k).collect();
@@ -94,6 +109,7 @@ fn run(s: &mut WorldState, c: &mut ColourState, dev: &FakeDevice, f: &WorldFrame
         binds,
         sampled: &own,
         images: &[],
+        storage,
         counts: &counts,
         offsets: &offsets,
         bases: &bases,
@@ -198,6 +214,47 @@ fn each_bind_carries_its_own_blocks_and_record() {
 }
 
 #[test]
+fn a_bind_carries_its_own_storage_and_the_rest_take_the_frames() {
+    let _serial = TEST_SERIAL.lock();
+    let dev = FakeDevice::new(1);
+    let (mut s, mut c) = (WorldState::fresh(0), ColourState::fresh(0));
+    // the mover sweep's program: the previous palette and dangly positions are its own, the draw order the frame's
+    let mut p = plan();
+    p.push(PlanEntry { binding: 2, class: class::SSBO, kind: ssbo::DRAW_IDX, ..PlanEntry::default() });
+    p.push(PlanEntry { binding: 9, class: class::SSBO, kind: ssbo::ZERO, ..PlanEntry::default() });
+    p.push(PlanEntry { binding: 10, class: class::SSBO, kind: ssbo::ZERO, ..PlanEntry::default() });
+    let h = c.add(&dev, ShaderId(1), ShaderId(2), &p, "motion");
+    let own = [
+        BufferBinding { slot: 9, buffer: BufferId(61), offset: 0, bytes: 0 },
+        BufferBinding { slot: 10, buffer: BufferId(62), offset: 0, bytes: 0 },
+    ];
+    let movers = WorldBind { storage_at: 0, storage_n: 2, ..bind(h) };
+    let only_dangly = WorldBind { storage_at: 1, storage_n: 1, ..bind(h) };
+    let mut batches = [batch(0, 0, 1, targets::VELOCITY), batch(1, 1, 1, targets::VELOCITY), batch(2, 2, 1, targets::VELOCITY)];
+    let r = run_with(&mut s, &mut c, &dev, &frame(), &mut batches, &[movers, only_dangly, bind(h)], &own);
+    assert_eq!(r.out.drawn, 3);
+    let sets: Vec<Vec<_>> = cmds(&r.words)
+        .iter()
+        .filter_map(|c| match c {
+            Cmd::BindSet { storage, .. } => Some(storage.iter().map(|b| (b.slot, b.buffer)).collect()),
+            _ => None,
+        })
+        .collect();
+    let (draw_idx, zero) = (BufferId(40), BufferId(41));
+    assert_eq!(
+        sets,
+        vec![
+            vec![(2, draw_idx), (9, BufferId(61)), (10, BufferId(62))],
+            vec![(2, draw_idx), (9, zero), (10, BufferId(62))],
+            vec![(2, draw_idx), (9, zero), (10, zero)],
+        ],
+        "each bind's own storage by slot, the frame's draw order for all, the zero buffer where a bind has none"
+    );
+    let p = dev.s.borrow().last_pipe.unwrap();
+    assert_eq!((p.targets.color_count, p.targets.colors[0]), (1, Format::Rg16F as u8), "the velocity target");
+}
+
+#[test]
 fn indirect_batches_read_the_cull_and_a_sorted_one_has_no_count() {
     let _serial = TEST_SERIAL.lock();
     let dev = FakeDevice::new(1);
@@ -265,6 +322,7 @@ fn a_bind_missing_its_pass_block_sits_its_batches_out() {
         binds: &binds,
         sampled: &[],
         images: &[],
+        storage: &[],
         counts: &[1, 1],
         offsets: &[0, 0],
         bases: &[0, 0],

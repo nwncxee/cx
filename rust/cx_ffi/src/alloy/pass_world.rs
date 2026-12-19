@@ -6,13 +6,13 @@
 use cx_alloy::colour::{Arena, ArenaView, COLOUR, FrameBinds};
 use cx_alloy::world::{WORLD, WorldBatch, WorldBind, WorldFrame, WorldInputs, WorldOut, WorldPush};
 use cx_vk::Device;
-use cx_vk::types::ImageBinding;
+use cx_vk::types::{BufferBinding, ImageBinding};
 
 use super::pass::{bytes_out, dev_in, out_ok};
 
-/// The lists one record reads (C# mirror `RustAlloyWorldLists`, 80 bytes): the batches (written back: each one's
-/// `drawn`), the binds they name, the binds' own sampled and storage images, and the draw table's index counts,
-/// index byte offsets and base vertices.
+/// The lists one record reads (C# mirror `RustAlloyWorldLists`, 88 bytes): the batches (written back: each one's
+/// `drawn`), the binds they name, the binds' own sampled and storage images and storage buffers, and the draw
+/// table's index counts, index byte offsets and base vertices.
 #[derive(Clone, Copy, Debug)]
 #[repr(C)]
 pub struct WorldLists {
@@ -20,6 +20,7 @@ pub struct WorldLists {
     pub binds: *const WorldBind,
     pub sampled: *const ImageBinding,
     pub images: *const ImageBinding,
+    pub storage: *const BufferBinding,
     pub counts: *const i32,
     pub offsets: *const isize,
     pub bases: *const i32,
@@ -29,7 +30,7 @@ pub struct WorldLists {
     pub n_images: i32,
     /// The draw table's length, the count of each of `counts`, `offsets` and `bases`.
     pub n_draws: i32,
-    pub _pad: i32,
+    pub n_storage: i32,
 }
 
 /// `n` aligned items at `p`, `None` when not (`n` 0 accepts null).
@@ -88,11 +89,12 @@ pub unsafe extern "C" fn cxrs_alloy_world_record(
     }
     let (f, l, mut view) = unsafe { (frame.read(), lists.read(), arena.read()) };
     let frame_binds = unsafe { &*binds };
-    let (Some(batches), Some(binds), Some(sampled), Some(images), Some(counts), Some(offsets), Some(bases)) = (
+    let (Some(batches), Some(binds), Some(sampled), Some(images), Some(storage), Some(counts), Some(offsets), Some(bases)) = (
         unsafe { items_mut(l.batches, l.n_batches) },
         unsafe { items(l.binds, l.n_binds) },
         unsafe { items(l.sampled, l.n_sampled) },
         unsafe { items(l.images, l.n_images) },
+        unsafe { items(l.storage, l.n_storage) },
         unsafe { items(l.counts, l.n_draws) },
         unsafe { items(l.offsets, l.n_draws) },
         unsafe { items(l.bases, l.n_draws) },
@@ -103,7 +105,7 @@ pub unsafe extern "C" fn cxrs_alloy_world_record(
         return FAILED;
     };
     let Some(a) = Arena::new(bytes, view.from, view.used, view.align, view.buffer) else { return FAILED };
-    let mut input = WorldInputs { batches, binds, sampled, images, counts, offsets, bases, frame_binds };
+    let mut input = WorldInputs { batches, binds, sampled, images, storage, counts, offsets, bases, frame_binds };
     let mut o = WorldOut::default();
     let mut colours = COLOUR.lock();
     WORLD.lock().record(&mut colours, d, &f, &mut input, &a, &mut o);
@@ -140,6 +142,7 @@ mod tests {
             binds: core::ptr::null(),
             sampled: core::ptr::null(),
             images: core::ptr::null(),
+            storage: core::ptr::null(),
             counts: core::ptr::null(),
             offsets: core::ptr::null(),
             bases: core::ptr::null(),
@@ -148,7 +151,7 @@ mod tests {
             n_sampled: 0,
             n_images: 0,
             n_draws,
-            _pad: 0,
+            n_storage: 0,
         }
     }
 
@@ -159,7 +162,7 @@ mod tests {
         let mut bytes = [0u8; 64];
         let mut v = ArenaView { bytes: bytes.as_mut_ptr(), cap: 64, from: 0, used: 0, align: 16, buffer: cx_vk::types::BufferId(1), _pad: 0 };
         let mut o = WorldOut::default();
-        for l in [lists(0, 0), lists(1, 0), lists(0, 2), lists(-1, 0)] {
+        for l in [lists(0, 0), lists(1, 0), lists(0, 2), lists(-1, 0), WorldLists { n_storage: 1, ..lists(0, 0) }] {
             assert_eq!(unsafe { cxrs_alloy_world_record(core::ptr::null(), &f, &l, &b, &mut v, &mut o) }, cx_alloy::status::FAILED);
         }
         assert!(unsafe { items_mut::<WorldBatch>(core::ptr::null_mut(), 1) }.is_none());
@@ -170,10 +173,10 @@ mod tests {
     #[test]
     fn the_mirrors_have_their_sizes() {
         assert_eq!(cxrs_alloy_world_abi_size(0), 336);
-        assert_eq!(cxrs_alloy_world_abi_size(1), 48);
+        assert_eq!(cxrs_alloy_world_abi_size(1), 56);
         assert_eq!(cxrs_alloy_world_abi_size(2), 68);
         assert_eq!(cxrs_alloy_world_abi_size(3), 24);
-        assert_eq!(cxrs_alloy_world_abi_size(4), 80);
+        assert_eq!(cxrs_alloy_world_abi_size(4), 88);
         assert_eq!(cxrs_alloy_world_abi_size(5), 32);
         assert_eq!(cxrs_alloy_world_abi_size(6), 0);
     }

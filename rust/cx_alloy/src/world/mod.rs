@@ -75,8 +75,9 @@ pub mod kind {
     pub const GLOW: u8 = 8;
     pub const PROBE: u8 = 9;
     pub const MIRROR: u8 = 10;
+    pub const MOVER: u8 = 11;
     /// One past the last.
-    pub const COUNT: u8 = 11;
+    pub const COUNT: u8 = 12;
 
     /// `k`'s name in a LIVE line.
     pub const fn name(k: u8) -> &'static str {
@@ -92,6 +93,7 @@ pub mod kind {
             GLOW => "the glow layer",
             PROBE => "a probe face",
             MIRROR => "the planar mirror",
+            MOVER => "the mover sweep",
             _ => "a world pass",
         }
     }
@@ -145,7 +147,7 @@ pub struct WorldFrame {
 }
 
 /// One program bind: what the shim's issue loop bound when the program or the diffuse changed (C# mirror
-/// `RustAlloyWorldBind`, 48 bytes).
+/// `RustAlloyWorldBind`, 56 bytes).
 #[derive(Clone, Copy, Debug, Default, Pod, Zeroable)]
 #[repr(C)]
 pub struct WorldBind {
@@ -162,6 +164,9 @@ pub struct WorldBind {
     pub own_n: i32,
     pub images_at: i32,
     pub images_n: i32,
+    /// Its own storage buffers in the call's lists (the mover sweep's previous palettes and dangly positions).
+    pub storage_at: i32,
+    pub storage_n: i32,
     /// Reads the deferred walk's surface record ([`WorldFrame::light_rec`]) rather than the stand-in.
     pub light_rec: u8,
     /// [`flags`]
@@ -237,6 +242,7 @@ pub struct WorldInputs<'a> {
     pub binds: &'a [WorldBind],
     pub sampled: &'a [ImageBinding],
     pub images: &'a [ImageBinding],
+    pub storage: &'a [BufferBinding],
     /// The draw table's index counts, index byte offsets and base vertices (for a direct draw).
     pub counts: &'a [i32],
     pub offsets: &'a [isize],
@@ -362,7 +368,7 @@ impl WorldState {
                         let own = Own {
                             sampled: slice(input.sampled, bind.own_at, bind.own_n),
                             images: slice(input.images, bind.images_at, bind.images_n),
-                            storage: &[],
+                            storage: slice(input.storage, bind.storage_at, bind.storage_n),
                         };
                         let loose = staged(arena, bind.loose_at, bind.loose_len);
                         plan::resolve(p.plan(), &fb, loose, &own, &mut set).is_ok()
