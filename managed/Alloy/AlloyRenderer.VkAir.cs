@@ -258,6 +258,41 @@ public sealed unsafe partial class AlloyRenderer
 
         if (!dust && ribbonCount == 0 && partCount == 0) return true;
 
+        if (dust) VkAirUploadField(cl, s);
+        int lights = VkDeferredLights().IsNull ? 0 : AlloyLights.UploadedLights;
+        var blk = new DeferredBlock
+        {
+            Rect = new Int4(viewport[0], viewport[1], w, h),
+            InvVp = invVp,
+            Proj = proj,
+            View = view,
+            EyePos = eye,
+            LightCount = lights,
+            Tiles = VkDefTiles(Lighting.DeferredTiles.V, !VkClusterCounts.IsNull, lights),
+            ShSize = default,
+            ShRes = 0,
+        };
+        Vector2 wdir = AirScene.WindDir.LengthSquared() > 1e-4f ? AirScene.WindDir : Vector2.UnitX;
+        var windDir = new Vector4(wdir.X, wdir.Y, AirScene.WindSpeed, AirScene.GustUniform.W);
+        if (!VkAirRecord(cl, s, c, VkReactiveAttach(c), dust, ribbonCount, partCount, in blk, in windDir,
+                         GroundMist.ActiveBoundsXY, TexStream.Clock, in view, in proj, viewport, near, far, log))
+            return false;
+        if (dust) VkAirMark();
+        return true;
+    }
+
+    /// <summary>The air pass's recording, once <paramref name="s"/>'s stages stand and its records are packed: the scene
+    /// depth copied for the stages to sample, the records and the dust's deferred block uploaded, the dust marched at
+    /// a quarter of the frame and lifted onto the scene colour, then the ribbons and the particles over it, all in
+    /// one render pass over the scene colour, <paramref name="react"/> and the scene depth. The dust is clipped to
+    /// <paramref name="boundsXY"/> and the particles move on clock <paramref name="now"/>. False when a block did not
+    /// fit the arena.</summary>
+    private static bool VkAirRecord(CommandList cl, VkAirState s, VkColourState c, in ColorAttachment react, bool dust,
+                                    int ribbonCount, int partCount, in DeferredBlock blk, in Vector4 windDir,
+                                    Vector4 boundsXY, float now, in Matrix4x4 view, in Matrix4x4 proj, int* viewport, float near, float far, ExtenderLog log)
+    {
+        VkBackend vk = s.Dev!;
+        int w = viewport[2], h = viewport[3];
         VkCopyDepth(cl, c);
         ImageId depthTex = !c.DepthRead.IsNull ? c.DepthRead : c.Depth;
         if (!c.DepthRead.IsNull) cl.ReadImages([c.DepthRead]);
@@ -278,35 +313,15 @@ public sealed unsafe partial class AlloyRenderer
         }
         if (dust)
         {
-            int lights = VkDeferredLights().IsNull ? 0 : AlloyLights.UploadedLights;
-            var blk = new DeferredBlock
-            {
-                Rect = new Int4(viewport[0], viewport[1], w, h),
-                InvVp = invVp,
-                Proj = proj,
-                View = view,
-                EyePos = eye,
-                LightCount = lights,
-                Tiles = VkDefTiles(Lighting.DeferredTiles.V, !VkClusterCounts.IsNull, lights),
-                ShSize = default,
-                ShRes = 0,
-            };
             Span<byte> blkBytes = stackalloc byte[Std140.BlockBytes<DeferredBlock>()];
             blkBytes.Clear();
             MemoryMarshal.Write(blkBytes, in blk);
             cl.UpdateBuffer(s.Def, 0, blkBytes);
-
-            VkAirUploadField(cl, s);
         }
 
         int arena0 = c.ArenaUsed, pass = -1, looseDust = -1;
-        if (dust)
-        {
-            Vector2 wdir = AirScene.WindDir.LengthSquared() > 1e-4f ? AirScene.WindDir : Vector2.UnitX;
-            var windDir = new Vector4(wdir.X, wdir.Y, AirScene.WindSpeed, AirScene.GustUniform.W);
-            if (!VkAirDustBlocks(s, s.Dust!, windDir, viewport, near, far, out looseDust, ref pass))
-                return false;
-        }
+        if (dust && !VkAirDustBlocks(s, s.Dust!, windDir, boundsXY, viewport, near, far, out looseDust, ref pass))
+            return false;
 
         s.Side ??= new CommandList("vulkan air", 1 << 12, log);
         CommandList side = s.Side;
@@ -322,12 +337,12 @@ public sealed unsafe partial class AlloyRenderer
         }
         if (ribbonCount > 0)
         {
-            drew |= VkAirDrawGfx(side, s.Ribbons, c, SsboSlots.AirRibbons, in view, in proj, viewport, near, far, ref pass,
+            drew |= VkAirDrawGfx(side, s.Ribbons, c, SsboSlots.AirRibbons, in view, in proj, now, viewport, near, far, ref pass,
                                  AirScene.RibbonSegs * 2, ribbonCount);
         }
         if (partCount > 0)
         {
-            drew |= VkAirDrawGfx(side, s.Parts, c, SsboSlots.AirParts, in view, in proj, viewport, near, far, ref pass,
+            drew |= VkAirDrawGfx(side, s.Parts, c, SsboSlots.AirParts, in view, in proj, now, viewport, near, far, ref pass,
                                  4, partCount);
         }
         int len = (c.ArenaUsed - arena0 + 3) & ~3;
@@ -346,13 +361,11 @@ public sealed unsafe partial class AlloyRenderer
         {
             cl.BeginLabel("air gfx"u8);
             if (dust) cl.ReadImages(c.DepthRead.IsNull ? [s.DustLo, s.DustDepth, depthTex] : [s.DustLo, s.DustDepth]);
-            ReadOnlySpan<ColorAttachment> colors = [new(c.Hdr, 0, 0, LoadOp.Load, StoreOp.Store, default), VkReactiveAttach(c)];
+            ReadOnlySpan<ColorAttachment> colors = [new(c.Hdr, 0, 0, LoadOp.Load, StoreOp.Store, default), react];
             var depth = new DepthAttachment(c.Depth, 0, 0, LoadOp.Load, StoreOp.Store, WorldDepth.Clear);
             VkFlushPass(cl, side, c.ArenaUsed, new RenderPassDesc(colors, depth), writesDepth: false);
             cl.EndLabel();
         }
-
-        if (dust) VkAirMark();
         return true;
     }
 
@@ -488,7 +501,7 @@ public sealed unsafe partial class AlloyRenderer
     }
 
     private static bool VkAirDrawGfx(CommandList side, VkAirGfxSlot g, VkColourState c, uint ssboBinding, in Matrix4x4 view, in Matrix4x4 proj,
-                                     int* viewport, float near, float far, ref int pass, int vertsPerInst, int instCount)
+                                     float now, int* viewport, float near, float far, ref int pass, int vertsPerInst, int instCount)
     {
         VkProg p = g.Prog!;
         Array.Clear(p.Block);
@@ -497,6 +510,7 @@ public sealed unsafe partial class AlloyRenderer
         {
             BindPass(g.CubesLoc, viewport, near, far);
             UploadFeatureTerms(g.Feat, viewport);
+            LooseBlock.Set(g.Feat.Now, now);
             UploadMaterialModel(g.MaterialLoc);
             LooseBlock.Set(g.LightOccLoc, [Lighting.HiddenLights.V ? 1f : 0f, GlossyRough]);
             LooseBlock.Set(g.LmMoversLoc, LightmapBake.MoverMode);
@@ -520,7 +534,7 @@ public sealed unsafe partial class AlloyRenderer
         return true;
     }
 
-    private static bool VkAirDustBlocks(VkAirState s, VkDefStage st, in Vector4 windDir,
+    private static bool VkAirDustBlocks(VkAirState s, VkDefStage st, in Vector4 windDir, in Vector4 boundsXY,
                                         int* viewport, float near, float far, out int loose, ref int pass)
     {
         Array.Clear(st.Block);
@@ -538,7 +552,7 @@ public sealed unsafe partial class AlloyRenderer
             LooseBlock.Set(s.AirPlaceTintLoc, AirScene.GroundTint);
             LooseBlock.SetEach(s.AirHiddenLoc, AirScene.DarkRows);
             LooseBlock.Set(s.AirTilesLoc, AirScene.DarkW, AirScene.DarkH, AirScene.DarkOutside ? 1 : 0);
-            LooseBlock.Set(s.AirBoundsXYLoc, GroundMist.ActiveBoundsXY);
+            LooseBlock.Set(s.AirBoundsXYLoc, in boundsXY);
         }
         finally { LooseBlock.EndCapture(); }
         loose = VkArena(st.Block);
