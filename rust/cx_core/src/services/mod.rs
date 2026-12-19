@@ -2,6 +2,8 @@ pub mod area_settings;
 pub mod cards;
 pub mod chat;
 pub mod chat_voice;
+#[cfg(not(verus_keep_ghost))]
+pub mod chatlog;
 pub mod combat_text;
 pub mod day_night;
 pub mod dialog;

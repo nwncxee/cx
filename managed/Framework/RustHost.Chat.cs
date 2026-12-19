@@ -113,6 +113,12 @@ public static unsafe partial class RustHost
     private static extern byte cxrs_chat_init(nint hooks, nint frames, nuint ingestCb, nuint openCb, nuint openTellCb, nuint openSetFocusCb);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    private static extern byte cxrs_chat_init_tap(nint hooks, nint frames);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    private static extern void cxrs_chat_set_log_ingest_cb(nuint cb);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern int cxrs_chat_server_minor();
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
@@ -126,6 +132,12 @@ public static unsafe partial class RustHost
 
     internal static bool ChatInit(HookService hooks, nuint ingestCb, nuint openCb, nuint openTellCb, nuint openSetFocusCb)
         => cxrs_chat_init(hooks.RustHandle, FrameRegistry.Global.RustHandle, ingestCb, openCb, openTellCb, openSetFocusCb) != 0;
+
+    internal static bool ChatInitTap(HookService hooks)
+        => cxrs_chat_init_tap(hooks.RustHandle, FrameRegistry.Global.RustHandle) != 0;
+
+    internal static void ChatSetLogIngestCb(nuint cb)
+        => cxrs_chat_set_log_ingest_cb(cb);
 
     internal static int ChatServerMinor() => cxrs_chat_server_minor();
 
@@ -176,6 +188,9 @@ public static unsafe partial class RustHost
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern nuint cxrs_chat_tell_take_echo(char* raw, nuint rawLen, char* dst, nuint dstCap);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    private static extern nuint cxrs_chat_tell_peek_echo(char* raw, nuint rawLen, char* dst, nuint dstCap);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern void cxrs_chat_tell_clear();
@@ -231,6 +246,17 @@ public static unsafe partial class RustHost
         fixed (char* dp = buf)
         {
             nuint n = cxrs_chat_tell_take_echo(sp, (nuint)raw.Length, dp, (nuint)buf.Length);
+            return n == 0 ? "" : new string(buf[..(int)n]);
+        }
+    }
+
+    internal static string ChatTellPeekEcho(string raw)
+    {
+        Span<char> buf = stackalloc char[512];
+        fixed (char* sp = raw)
+        fixed (char* dp = buf)
+        {
+            nuint n = cxrs_chat_tell_peek_echo(sp, (nuint)raw.Length, dp, (nuint)buf.Length);
             return n == 0 ? "" : new string(buf[..(int)n]);
         }
     }

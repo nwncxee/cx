@@ -17,6 +17,7 @@ public sealed partial class SettingsWindow
     /// <summary>The default typeface / text size entry: the window follows <c>ui.typeface</c> / <c>ui.font</c>.</summary>
     public const string FollowUi = "UI default";
     private const string ScaleRowKey = "scale";
+    private const string LogBrowserRowKey = "open_log_browser";
 
     /// <summary>The shared panel this window's rows are drawn and hit-tested by (the renderer calls
     /// <see cref="KnobPanel.Emit"/> on it): two columns, modal, its rows from <see cref="Layout"/>.</summary>
@@ -229,6 +230,11 @@ public sealed partial class SettingsWindow
                                Key = wi.ToString(System.Globalization.CultureInfo.InvariantCulture) });
         }
 
+        AddSection(rows, "Logs");
+        rows.Add(new Row { Ctl = KnobKind.Button, Act = SetAct.None, Key = LogBrowserRowKey,
+                           Text = "Open Log Browser",
+                           HelpText = "Opens the in-game chat log browser to search, filter, and copy live or archived sessions." });
+
         // Closing lives here, not on the tab bar; Main is undeletable, so it gets no row.
         if (win.Closeable)
         {
@@ -414,6 +420,12 @@ public sealed partial class SettingsWindow
         if (win == null) return;
         bool armed = CloseArmed;
         CloseArmed = false;
+        if (row.Act == SetAct.None && row.Key == LogBrowserRowKey)
+        {
+            Reset();
+            CX.Services.ChatLog.ChatLogKnobs.Callbacks.OnOpenRequested?.Invoke();
+            return;
+        }
         switch (row.Act)
         {
             case SetAct.CloseWindow:

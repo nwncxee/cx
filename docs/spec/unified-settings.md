@@ -487,7 +487,7 @@ tableau rows the layout solves visited of how many. The `@item:` contract: a NUI
 resref string is `"@item:" + ObjectToString(oItem)` draws that item's own inventory icon
 (CX-155).
 
-**Chat** — groups `chat` (210), `snippets` (212, *Shortcuts*, parent `chat.enabled`). Chat's
+**Chat** — groups `chat` (210), `snippets` (212, *Shortcuts*, parent `chat.enabled`), `chatlog` (214, *Chat logging*). Chat's
 header: "Window animation, background opacity and shape, and tabs are on each window's own gear." The chrome
 colours are not chat's: every chat window reads the shared look (`ui.look` / `ui.palette`), so its
 background is `PanelBg`, a gradient runs to `NavOn`, the header band is `HeaderBg`, the accent
@@ -528,6 +528,21 @@ scrollbar, which the text width reserves and the thumb hit-test shares.
 | `chat.w<N>.*` (rect, toggles, inputtop, sendch, anim, hold, fade, tau, outline, font, typeface, weight, style, tsfmt, tssrc, align, bgmode, bgopacity, bgangle, bgstart, bgend, autohide, autohideframe, locked, tellshere, clickthrough, abovenui, t<M>.*) | — | per-window state (`KnobBag "w"`) | | H | | — | edited on the window; a submenu reset leaves it alone. A per-window colour key from an older file is counted, logged once and dropped |
 | snippets.enabled | Expand chat shortcuts | T | on | U | L | — | Type a shortcut, then a space (or Enter), and it turns into its text. Ctrl+Z right after takes it back. |
 | snippets.list | Shortcuts | L | empty, hint `;bow *bows deeply*` | U | L | — | Each entry is the word to type, a space, then what it becomes. Enter adds the next one; clear an entry or press × to remove it. |
+| chatlog.enabled | Enable chat log rotator | T | on | U | L | — | Records every chat session to dated plain-text logs (both CX format for the in-game browser and legacy NWN format for DMs and external tools). Never server-holdable. |
+| chatlog.open | Open Log Browser (/logs) | B | — | U | — | — | Opens the in-game chat log browser to search, filter, and copy live or archived sessions. |
+| chatlog.folder | Open Logs Folder | B | — | U | — | — | Opens your chat logs folder in your file manager and copies its path to the clipboard. |
+| chatlog.key | Log Browser hotkey | K | empty (chords) | U | L | — | Key or modifier chord to open or close the in-game chat log browser (works with vanilla chat too). |
+| chatlog.layout | Folder layout | D | By server / By server & character / Flat · server | U | L | — | How rotated session log files are organized inside the chat logs folder. |
+| chatlog.split | New file per | D | Session / Day · session | U | L | — | Starts a fresh log file on each login or character switch, or appends same-day relogs into one daily file. |
+| chatlog.combat | Log combat & feedback | T | on | U | L | — | Includes combat rolls and system feedback lines in saved log files. Turn off for RP-only files. |
+| chatlog.areas | Log area transitions | T | on | U | L | — | Inserts area-change dividers into CX logs for easier navigation (legacy NWN logs stay untouched). |
+| chatlog.maxmb | Max file size (MB) | S | 0–512 MB step 16 · 512 | A | L | — | Maximum size per log file before rolling to a new part (0 = unlimited). Default 512 MB. |
+| chatlog.keepdays | Auto-delete after | D | Forever / 7 days / 30 days / 90 days / 180 days / 1 year · 0 | A | L | — | Automatically deletes archived logs older than this. Forever keeps every session. |
+| chatlog.maxtotalmb | Total archive cap | D | Unlimited / 256 MB / 512 MB / 1 GB / 2 GB / 4 GB · 0 | A | L | — | Deletes oldest archived logs when total chat log storage exceeds this cap. |
+| chatlog.scale | Browser scale | S | 0.75–2 × step 0.05 · 1 | A | L | — | Scales the in-game chat log browser window. |
+| chatlog.opacity | Browser opacity | S | 0.25–1 step 0.05 · 0.96 | A | L | — | Background opacity of the in-game chat log browser window. |
+| chatlog.abovenui | Draw above NUI | T | off | A | L | — | The chat log browser draws over server NUI windows and takes clicks where they overlap. |
+| chatlog.x / y / w / h / placed | — | S, T | 0 / 0 / 920 / 600 / off | H | L | — | saved position, size (min 520×340), and placement flag for the chat log browser window |
 
 **List** (kind **L**, `KnobKind.List`, `Knob<TextList>`): an immutable string list with value equality. The
 panel lays one item row per entry under the label -- a text box and a remove × -- and a trailing empty box

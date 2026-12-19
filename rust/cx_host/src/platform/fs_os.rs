@@ -65,6 +65,22 @@ pub fn write_file_atomic(path: &str, data: &[u8]) -> bool {
     imp::write_file_atomic(path, data)
 }
 
+/// Append `data` to `path`, creating it with private (`0600` on Linux) permissions if missing.
+/// Refuses symlinks on Linux (`O_NOFOLLOW`). Returns `true` only when all bytes are written.
+#[inline]
+pub fn append_file_private(path: &str, data: &[u8]) -> bool {
+    imp::append_file_private(path, data)
+}
+
+/// Create a brand-new file at `path` with private (`0600` on Linux) permissions and write `data`.
+/// Fails with `Err(EEXIST)` (`17` on Linux) / `Err(ERROR_FILE_EXISTS)` (`80` on Windows) if `path`
+/// already exists, without modifying the existing file. On write failure the newly created file is
+/// removed before returning `Err(os_err)`. Miri runs no file system and returns `Err(0)`.
+#[inline]
+pub fn create_file_private_new(path: &str, data: &[u8]) -> Result<(), i32> {
+    imp::create_file_private_new(path, data)
+}
+
 /// Deletes the file at `path`. `Err` carries the OS error (`errno`, or `GetLastError` on Windows) for the
 /// caller's log line; a file that is already gone is an error like any other. Miri runs no file system and
 /// answers `Err(0)`.
@@ -242,6 +258,14 @@ mod imp {
         false
     }
 
+    pub fn append_file_private(_path: &str, _data: &[u8]) -> bool {
+        false
+    }
+
+    pub fn create_file_private_new(_path: &str, _data: &[u8]) -> Result<(), i32> {
+        Err(0)
+    }
+
     pub fn read_dir(_path: &str) -> Option<Vec<DirEntry>> {
         None
     }
@@ -301,9 +325,11 @@ mod imp {
     const O_WRONLY: i32 = 1;
     const O_CREAT: i32 = 0o100;
     const O_EXCL: i32 = 0o200;
+    const O_APPEND: i32 = 0o2000;
     const O_NOFOLLOW: i32 = 0o400000;
     const O_CLOEXEC: i32 = 0o2000000;
     const EINTR: i32 = 4;
+    const EIO: i32 = 5;
     const EEXIST: i32 = 17;
     const EINVAL: i32 = 22;
     const ENOSPC: i32 = 28;
@@ -685,6 +711,54 @@ mod imp {
             return false;
         }
         true
+    }
+
+    fn write_all_fd(fd: i32, data: &[u8]) -> Result<(), i32> {
+        let mut off = 0usize;
+        while off < data.len() {
+            let r = unsafe { write(fd, data[off..].as_ptr(), data.len() - off) };
+            if r < 0 {
+                let err = unsafe { *__errno_location() };
+                if err == EINTR {
+                    continue;
+                }
+                return Err(err);
+            }
+            if r == 0 {
+                return Err(EIO);
+            }
+            off += r as usize;
+        }
+        Ok(())
+    }
+
+    pub fn append_file_private(path: &str, data: &[u8]) -> bool {
+        let Some(fd) = open_cloexec(path, O_WRONLY | O_CREAT | O_APPEND | O_NOFOLLOW, 0o600) else {
+            return false;
+        };
+        if fd < 0 {
+            return false;
+        }
+        let _guard = Fd(fd);
+        write_all_fd(fd, data).is_ok()
+    }
+
+    pub fn create_file_private_new(path: &str, data: &[u8]) -> Result<(), i32> {
+        let Some(fd) = open_cloexec(path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, 0o600) else {
+            return Err(EINVAL);
+        };
+        if fd < 0 {
+            return Err(unsafe { *__errno_location() });
+        }
+        let res = {
+            let _guard = Fd(fd);
+            write_all_fd(fd, data)
+        };
+        if let Err(err) = res {
+            let _ = with_cstr(path, |p| unsafe { unlink(p) });
+            return Err(err);
+        }
+        Ok(())
     }
 
     pub fn remove_file(path: &str) -> Result<(), i32> {
@@ -1162,6 +1236,7 @@ mod imp {
         | FILE_NOTIFY_CHANGE_CREATION;
     const GENERIC_READ: u32 = 0x8000_0000;
     const GENERIC_WRITE: u32 = 0x4000_0000;
+    const FILE_APPEND_DATA: u32 = 0x0000_0004;
     const FILE_READ_ATTRIBUTES: u32 = 0x0000_0080;
     const FILE_SHARE_READ: u32 = 1;
     const FILE_SHARE_WRITE: u32 = 2;
@@ -1169,6 +1244,7 @@ mod imp {
     const FILE_BEGIN: u32 = 0;
     const CREATE_NEW: u32 = 1;
     const OPEN_EXISTING: u32 = 3;
+    const OPEN_ALWAYS: u32 = 4;
     const FILE_ATTRIBUTE_NORMAL: u32 = 0x80;
     const FILE_ATTRIBUTE_DIRECTORY: u32 = 0x10;
     const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
@@ -1776,6 +1852,86 @@ mod imp {
             return false;
         }
         true
+    }
+
+    fn write_all_handle(h: isize, data: &[u8]) -> Result<(), i32> {
+        const ERROR_WRITE_FAULT: i32 = 29;
+        let mut off = 0usize;
+        while off < data.len() {
+            let want = (data.len() - off).min(u32::MAX as usize) as u32;
+            let mut written = 0u32;
+            let res = unsafe {
+                WriteFile(
+                    h,
+                    data[off..].as_ptr(),
+                    want,
+                    &mut written,
+                    core::ptr::null_mut(),
+                )
+            };
+            if res == 0 {
+                return Err(unsafe { GetLastError() } as i32);
+            }
+            if written == 0 {
+                return Err(ERROR_WRITE_FAULT);
+            }
+            off += written as usize;
+        }
+        Ok(())
+    }
+
+    pub fn append_file_private(path: &str, data: &[u8]) -> bool {
+        if path.is_empty() || path.contains('\0') {
+            return false;
+        }
+        let wide = to_wide_long_nul(path);
+        let h = unsafe {
+            CreateFileW(
+                wide.as_ptr(),
+                FILE_APPEND_DATA,
+                FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                core::ptr::null_mut(),
+                OPEN_ALWAYS,
+                FILE_ATTRIBUTE_NORMAL,
+                0,
+            )
+        };
+        if h == INVALID_HANDLE_VALUE || h == 0 {
+            return false;
+        }
+        let _guard = HandleGuard(h);
+        write_all_handle(h, data).is_ok()
+    }
+
+    pub fn create_file_private_new(path: &str, data: &[u8]) -> Result<(), i32> {
+        const ERROR_INVALID_NAME: i32 = 123;
+        if path.is_empty() || path.contains('\0') {
+            return Err(ERROR_INVALID_NAME);
+        }
+        let wide = to_wide_long_nul(path);
+        let h = unsafe {
+            CreateFileW(
+                wide.as_ptr(),
+                GENERIC_WRITE,
+                FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                core::ptr::null_mut(),
+                CREATE_NEW,
+                FILE_ATTRIBUTE_NORMAL,
+                0,
+            )
+        };
+        if h == INVALID_HANDLE_VALUE || h == 0 {
+            return Err(unsafe { GetLastError() } as i32);
+        }
+        let res = {
+            let _guard = HandleGuard(h);
+            write_all_handle(h, data)
+        };
+        if let Err(err) = res {
+            unsafe { DeleteFileW(wide.as_ptr()) };
+            return Err(err);
+        }
+        Ok(())
     }
 
     pub fn remove_file(path: &str) -> Result<(), i32> {
@@ -2633,6 +2789,49 @@ mod tests {
         assert_eq!(file_identity_of_path(&base), None);
         assert_eq!(file_identity_of_path(&format!("{base}/missing.log")), None);
         assert_eq!(file_identity_of_handle(-1), None);
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn linux_private_create_and_append_enforce_mode_and_excl() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let base = format!(
+            "/tmp/cx-fs-private-test-{}",
+            crate::platform::clock::monotonic_ticks()
+        );
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&base).unwrap();
+
+        let p = format!("{base}/session.txt");
+        assert_eq!(create_file_private_new(&p, b"header\n"), Ok(()));
+        let mode = std::fs::metadata(&p).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600);
+
+        // Second create_file_private_new must fail with EEXIST without clobbering.
+        assert_eq!(create_file_private_new(&p, b"overwrite"), Err(17));
+        assert_eq!(std::fs::read(&p).unwrap(), b"header\n");
+
+        // Append extends cleanly and preserves 0600 mode.
+        assert!(append_file_private(&p, b"line1\n"));
+        assert!(append_file_private(&p, b"line2\n"));
+        assert_eq!(std::fs::read(&p).unwrap(), b"header\nline1\nline2\n");
+        let mode_after = std::fs::metadata(&p).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode_after, 0o600);
+
+        // Append on a brand-new file creates it with 0600.
+        let p2 = format!("{base}/created_by_append.txt");
+        assert!(append_file_private(&p2, b"first\n"));
+        assert_eq!(std::fs::read(&p2).unwrap(), b"first\n");
+        let mode2 = std::fs::metadata(&p2).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode2, 0o600);
+
+        // Symlink refusal (O_NOFOLLOW).
+        let link = format!("{base}/link.txt");
+        std::os::unix::fs::symlink(&p, &link).unwrap();
+        assert!(!append_file_private(&link, b"nope\n"));
+        assert!(create_file_private_new(&link, b"nope\n").is_err());
 
         let _ = std::fs::remove_dir_all(&base);
     }

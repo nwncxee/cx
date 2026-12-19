@@ -105,6 +105,22 @@ pub unsafe extern "C" fn cxrs_chat_init(
 }
 
 #[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_chat_init_tap(
+    hooks: *mut HookManager,
+    frames: *mut FrameHost,
+) -> u8 {
+    unsafe { with_ffi_host_ctx(hooks, frames, |ctx| chat::init_tap(ctx)) }
+        .map(u8::from)
+        .unwrap_or(0)
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn cxrs_chat_set_log_ingest_cb(cb: usize) {
+    let f = unsafe { opt_fn::<IngestCb>(cb) };
+    chat::set_log_ingest_cb(f);
+}
+
+#[unsafe(no_mangle)]
 pub extern "C" fn cxrs_chat_server_minor() -> i32 {
     chat::server_chat_minor()
 }
@@ -251,6 +267,29 @@ pub unsafe extern "C" fn cxrs_chat_tell_sent(
     let r = unsafe { slice_u16_or_empty(recip, recip_len) };
     let w = unsafe { slice_u16_or_empty(wire, wire_len) };
     chat::tell_sent(r, w);
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_chat_tell_peek_echo(
+    raw: *const u16,
+    raw_len: usize,
+    dst: *mut u16,
+    dst_cap: usize,
+) -> usize {
+    if dst.is_null() || dst_cap == 0 {
+        return 0;
+    }
+    let s = unsafe { slice_u16_or_empty(raw, raw_len) };
+    match chat::tell_peek_echo(s) {
+        Some(name) => {
+            let n = name.len().min(dst_cap);
+            if n > 0 {
+                unsafe { core::ptr::copy_nonoverlapping(name.as_ptr(), dst, n) };
+            }
+            n
+        }
+        None => 0,
+    }
 }
 
 #[unsafe(no_mangle)]

@@ -17,6 +17,8 @@ public static unsafe class PlayerIdentity
     /// <summary>Present iff the client exports <see cref="SymbolMap.GetServerNetworkAddress"/>; the by-value call
     /// itself has no pointer to null-check, the generator hides the per-OS sret order behind it.</summary>
     private static readonly IntPtr _serverAddress = Native.Sym(SymbolMap.GetServerNetworkAddress);
+    /// <summary>Present iff the client exports <see cref="SymbolMap.GetSessionName"/>.</summary>
+    private static readonly IntPtr _sessionName = Native.Sym(SymbolMap.GetSessionName);
     private const byte TypeCreature = 5;
 
     /// <summary>The live CClientExoApp, or zero before the app exists.</summary>
@@ -50,6 +52,29 @@ public static unsafe class PlayerIdentity
         string s = SanitizePart(Text(*(byte**)exo, *(uint*)(exo + 8)));
         Native.DestroyExoString((IntPtr)exo);
         return s;
+    }
+
+    /// <summary>Human-readable connected server/session name from <c>CNetLayer::GetSessionName</c>, falling back to
+    /// <see cref="ServerAddress"/>, and <c>"Singleplayer"</c> when in a module with neither.</summary>
+    public static string ServerName()
+    {
+        CClientExoAppInternal intern = Internal();
+        if (!intern.IsNull && _sessionName != IntPtr.Zero)
+        {
+            CNetLayer net = intern.NetLayer;
+            if (!net.IsNull)
+            {
+                byte* exo = stackalloc byte[16];
+                for (int i = 0; i < 16; i++) exo[i] = 0;
+                net.GetSessionName(exo);
+                string s = SanitizePart(Text(*(byte**)exo, *(uint*)(exo + 8))).Trim();
+                Native.DestroyExoString((IntPtr)exo);
+                if (s.Length > 0) return s;
+            }
+        }
+        string addr = ServerAddress();
+        if (addr.Length > 0) return addr;
+        return GameGate.InModule ? "Singleplayer" : "";
     }
 
     /// <summary>The local player's roster entry (CNWCPlayer*): the one whose creature id is the local creature's.
