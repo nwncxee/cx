@@ -57,6 +57,8 @@ pub mod targets {
     pub const PARTICLES_GLOW: u8 = 19;
     /// The particles' scene layer with no depth attachment: the halos, occluded by a depth copy they sample.
     pub const HALOS: u8 = 20;
+    /// The precipitation after the temporal resolve: the display frame alone, with no mask and no depth.
+    pub const WEATHER_LATE: u8 = 22;
 }
 
 /// What a bind's program writes, for the variants that depend on it ([`WorldBind::flags`]).
@@ -109,8 +111,11 @@ pub mod kind {
     pub const PARTICLE_MOTION: u8 = 17;
     pub const BEAMS: u8 = 18;
     pub const HALOS: u8 = 19;
+    pub const WEATHER: u8 = 21;
+    pub const WEATHER_LATE: u8 = 22;
+    pub const WEATHER_MOTION: u8 = 23;
     /// One past the last.
-    pub const COUNT: u8 = 20;
+    pub const COUNT: u8 = 24;
 
     /// `k`'s name in a LIVE line.
     pub const fn name(k: u8) -> &'static str {
@@ -135,6 +140,9 @@ pub mod kind {
             PARTICLE_MOTION => "the particle velocity",
             BEAMS => "the light shafts",
             HALOS => "the light halos",
+            WEATHER => "the precipitation",
+            WEATHER_LATE => "the precipitation after the resolve",
+            WEATHER_MOTION => "the precipitation velocity",
             _ => "a world pass",
         }
     }
@@ -547,6 +555,10 @@ pub fn pipe_state(f: &WorldFrame, b: &WorldBatch, prog_flags: u8) -> Option<Pipe
             t.colors[1] = Format::R32Ui as u8;
         }
         targets::FORWARD => one(&mut t, Format::Rgba16F),
+        targets::WEATHER_LATE => {
+            one(&mut t, Format::Rgba16F);
+            t.depth = Format::Unknown as u8;
+        }
         targets::GLOW | targets::MASK => one(&mut t, Format::Rgba8),
         targets::VELOCITY => one(&mut t, Format::Rg16F),
         targets::COVER => {
