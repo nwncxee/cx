@@ -13,7 +13,8 @@ namespace CX.Alloy;
 /// coverage-tail cutout and a split wash -- staged in the batch tables as the route stages them, then the depth
 /// prepass and the G-buffer pass recorded through <see cref="VkPrepass"/> and <see cref="VkGbufPass"/> as a frame
 /// records them, off the frame's draw order or off cull-shaped indirect lists, and every target the two write read
-/// back.</summary>
+/// back. After them the opaque pair goes through <see cref="VkDecalPass"/> as ground decals lying on their own
+/// prepassed surfaces, and the decal layer it writes is read back too.</summary>
 public sealed unsafe partial class AlloyRenderer
 {
     /// <summary>The fixture frame's side, in pixels.</summary>
@@ -65,6 +66,12 @@ public sealed unsafe partial class AlloyRenderer
         public readonly ulong[] Hdr = new ulong[WorldFixtureSide * WorldFixtureSide];
         public readonly WorldFixtureTexel[] Lanes = new WorldFixtureTexel[WorldFixtureSide * WorldFixtureSide];
         public long Drawn, Skipped;
+        /// <summary>Each pixel's decal layer alpha (what of the surface shows through: 1 with no decal) and its surface
+        /// pair's decal view depth, after the decal pass drew the
+        /// opaque pair into the layer; the draws it counted, and whether the layer went live.</summary>
+        public readonly float[] DecalA = new float[WorldFixtureSide * WorldFixtureSide], DecalZ = new float[WorldFixtureSide * WorldFixtureSide];
+        public long DecalDrawn;
+        public bool DecalLive;
 
         /// <summary>Row <paramref name="y"/> of <see cref="Depth"/>, top first.</summary>
         public ReadOnlySpan<float> DepthRow(int y) => Depth.AsSpan(y * WorldFixtureSide, WorldFixtureSide);
@@ -84,8 +91,8 @@ public sealed unsafe partial class AlloyRenderer
         int range = 0;
         uint tex = 0;
         var placed = new bool[draws];
-        BufferId cmd = default, cnt = default, slot = default, lanes = default, rb = default;
-        PipelineId lanePipe = default;
+        BufferId cmd = default, cnt = default, slot = default, lanes = default, rb = default, decal = default;
+        PipelineId lanePipe = default, decalPipe = default;
         Knob<bool>[] onKnobs = [Renderer.Prepass, Renderer.PrepassFeat, Renderer.PrepassKey, Renderer.DepthEqual, Renderer.IdTarget];
         var knobWas = new bool[onKnobs.Length];
         int a2cWas = Renderer.A2c.V;
@@ -136,7 +143,10 @@ public sealed unsafe partial class AlloyRenderer
             rb = vk.CreateBuffer(new BufferDesc((long)side * side * (sizeof(float) + 4 * 2), BufferUse.CopyDst, MemoryKind.Readback,
                                                 "golden world readback"));
             lanePipe = vk.CreateCompute(WorldFixtureLaneCs, "golden world lanes");
-            if (cmd.IsNull || cnt.IsNull || slot.IsNull || lanes.IsNull || rb.IsNull || lanePipe.IsNull)
+            decal = vk.CreateBuffer(new BufferDesc((long)side * side * 2 * sizeof(float), BufferUse.Storage | BufferUse.CopySrc,
+                                                   MemoryKind.Device, "golden world decal lanes"));
+            decalPipe = vk.CreateCompute(WorldFixtureDecalCs, "golden world decal lanes");
+            if (cmd.IsNull || cnt.IsNull || slot.IsNull || lanes.IsNull || rb.IsNull || lanePipe.IsNull || decal.IsNull || decalPipe.IsNull)
             {
                 why = "a readback or list resource was refused";
                 return null;
@@ -155,8 +165,9 @@ public sealed unsafe partial class AlloyRenderer
                 for (int pass = 0; pass < 2; pass++)
                 {
                     var f = new WorldFixtureFrame();
-                    bool ok = ind ? CullPassVk.WithFixtureLists(cmd, cnt, slot, in block, () => WorldFixtureRecordFrame(vk, f, true, lanes, rb, lanePipe, log))
-                                  : WorldFixtureRecordFrame(vk, f, false, lanes, rb, lanePipe, log);
+                    var io = new WorldFixtureIo(lanes, rb, lanePipe, decal, decalPipe);
+                    bool ok = ind ? CullPassVk.WithFixtureLists(cmd, cnt, slot, in block, () => WorldFixtureRecordFrame(vk, f, true, io, log))
+                                  : WorldFixtureRecordFrame(vk, f, false, io, log);
                     if (!ok) { why = $"recording {(ind ? "indirect" : "direct")} was refused"; return null; }
                     frames[m] = f;
                 }
@@ -168,6 +179,9 @@ public sealed unsafe partial class AlloyRenderer
             _vkWorld.Collecting = false;
             vk.WaitSubmitted();
             vk.Destroy(cmd); vk.Destroy(cnt); vk.Destroy(slot); vk.Destroy(lanes); vk.Destroy(rb); vk.Destroy(lanePipe);
+            vk.Destroy(decal); vk.Destroy(decalPipe);
+            _vkDecals.LiveAt = -1;
+            _vkDecals.Writing = false;
             for (int d = 0; d < draws; d++)
                 if (placed[d]) ClearFixture(WorldFixtureSlot + d);
             if (tex != 0) VkTextures.Forget(tex);
@@ -182,11 +196,17 @@ public sealed unsafe partial class AlloyRenderer
         }
     }
 
+    /// <summary>The fixture's readback buffers and dispatches.</summary>
+    private readonly record struct WorldFixtureIo(BufferId Lanes, BufferId Rb, PipelineId LanePipe, BufferId Decal, PipelineId DecalPipe);
+
     /// <summary>One frame of the fixture: the lead-in, the prepass, the depth copy and the G-buffer pass as
-    /// <see cref="VkRecordFrame"/> records them, then the targets read back into <paramref name="f"/>.</summary>
-    private static bool WorldFixtureRecordFrame(VkBackend vk, WorldFixtureFrame f, bool indirect, BufferId lanes, BufferId rb,
-                                                PipelineId lanePipe, ExtenderLog log)
+    /// <see cref="VkRecordFrame"/> records them, then the decal pass over the opaque pair, then the targets read back
+    /// into <paramref name="f"/>. The decal pass runs after the G-buffer pass (a frame runs it before), so the G-buffer
+    /// folds no layer and reads as it does without one.</summary>
+    private static bool WorldFixtureRecordFrame(VkBackend vk, WorldFixtureFrame f, bool indirect, in WorldFixtureIo io, ExtenderLog log)
     {
+        BufferId lanes = io.Lanes, rb = io.Rb;
+        PipelineId lanePipe = io.LanePipe;
         const int side = WorldFixtureSide;
         VkColourState s = _vkc;
         var cl = new CommandList("golden world frame", 1 << 18, log);
@@ -198,11 +218,33 @@ public sealed unsafe partial class AlloyRenderer
         Matrix4x4 vp = view * proj;
         int* viewport = stackalloc int[4] { 0, 0, side, side };
         bool ids = VkIdBegin(vk, side, side, log);
+        _vkDecals.LiveAt = -1;
         if (!VkPrepass(cl, s, vp, viewport, 0.5f, 100f, indirect, CullPassVk.PhasePrepass)) return false;
         VkCopyDepth(cl, s);
         if (!VkGbufPass(vk, cl, s, vp, viewport, 0.5f, 100f, indirect, VkTargets.ColourDry, gbuf: true, wantG3: false, refl: false,
                         keep: true, log, out _))
             return false;
+        long drawn = s.Drawn, skipped = s.Skipped;
+        // the opaque pair as ground decals, each on its own prepassed surface where it is the nearest
+        _gDecal[0] = true;
+        float z0 = DecalLayer.Z0, z1 = DecalLayer.Z1;
+        DecalLayer.SetCamera(proj);
+        bool decalOk = VkDecalPass(vk, cl, 0, 1, vp, viewport, 0.5f, 100f, can: true, indirect, log);
+        DecalLayer.SetCamera(new Matrix4x4 { M33 = z0, M43 = z1 });
+        _gDecal[0] = false;
+        if (!decalOk) return false;
+        VkDecalState d = _vkDecals;
+        f.DecalLive = d.Live;
+        f.DecalDrawn = s.Drawn - drawn;
+        if (f.DecalLive)
+        {
+            ReadOnlySpan<ImageId> pair = [d.Layer, d.Surf];
+            cl.ReadImages(pair, Access.StorageRead);
+            cl.SetPipeline(io.DecalPipe);
+            cl.BindSet(0, new BindSet(default, [new BufferBinding(SsboSlots.GoldenOut, io.Decal)], default,
+                                      [new ImageBinding(0, d.Layer), new ImageBinding(1, d.Surf)]));
+            cl.Dispatch(side / 8, side / 8);
+        }
         long px = (long)side * side;
         cl.CopyImageToBuffer(new CopyToBufferCmd(s.Depth, new ImageRegion(0, 0, 0, 0), side, side, rb, 0));
         cl.CopyImageToBuffer(new CopyToBufferCmd(s.Hdr, new ImageRegion(0, 0, 0, 0), side, side, rb, px * sizeof(float)));
@@ -216,10 +258,16 @@ public sealed unsafe partial class AlloyRenderer
         cl.Dispatch(side / 8, side / 8);
         var bytes = new byte[px * (sizeof(float) + 4 * 2)];
         if (!vk.Submit(cl) || !vk.ReadBack(rb, bytes) || !vk.ReadBack(lanes, MemoryMarshal.AsBytes(f.Lanes.AsSpan()))) return false;
+        if (f.DecalLive)
+        {
+            var dec = new float[px * 2];
+            if (!vk.ReadBack(io.Decal, MemoryMarshal.AsBytes(dec.AsSpan()))) return false;
+            for (int i = 0; i < px; i++) { f.DecalA[i] = dec[i * 2]; f.DecalZ[i] = dec[i * 2 + 1]; }
+        }
         MemoryMarshal.Cast<byte, float>(bytes.AsSpan(0, (int)px * sizeof(float))).CopyTo(f.Depth);
         MemoryMarshal.Cast<byte, ulong>(bytes.AsSpan((int)px * sizeof(float))).CopyTo(f.Hdr);
-        f.Drawn = s.Drawn;
-        f.Skipped = s.Skipped;
+        f.Drawn = drawn;
+        f.Skipped = skipped;
         Array.Copy(_gPrepassed, f.Prepassed, WorldFixtureGroups);
         return true;
     }
@@ -338,6 +386,22 @@ public sealed unsafe partial class AlloyRenderer
             uOut[o + 4u] = b.x; uOut[o + 5u] = b.y; uOut[o + 6u] = b.z; uOut[o + 7u] = b.w;
             uOut[o + 8u] = c.x; uOut[o + 9u] = c.y;
             uOut[o + 10u] = texelFetch(uIds, p, 0).x;
+        }
+        """;
+
+    /// <summary>The decal layer's alpha and its surface pair's decal view depth into <see cref="SsboSlots.GoldenOut"/>:
+    /// both are storage images with no copy or sampled use, so a dispatch loads them.</summary>
+    private static readonly string WorldFixtureDecalCs = VkGlsl.Version + $$"""
+        layout(local_size_x = 8, local_size_y = 8) in;
+        layout(rgba16f, binding = 0) readonly uniform image2D uLayer;
+        layout(rg32f, binding = 1) readonly uniform image2D uSurf;
+        layout(std430, binding = {{SsboSlots.GoldenOut}}) writeonly buffer CxGoldenOut { float uOut[]; };
+        void main()
+        {
+            ivec2 p = ivec2(gl_GlobalInvocationID.xy);
+            uint o = uint(p.y * {{WorldFixtureSide}} + p.x) * 2u;
+            uOut[o] = imageLoad(uLayer, p).a;
+            uOut[o + 1u] = imageLoad(uSurf, p).g;
         }
         """;
 

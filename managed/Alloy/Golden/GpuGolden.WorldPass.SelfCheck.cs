@@ -10,7 +10,9 @@ namespace CX.Alloy;
 /// G-buffer pass off the frame's draw order and off cull-shaped indirect lists, which must agree bit for bit on the
 /// scene depth and on every G-buffer lane and vis-ID the scene covers, draw every batch, skip none, and show the
 /// cutout's holes and the overlap's nearer quad. Both recordings matched VkBatch's C# body bit for bit before it
-/// stopped recording these passes.
+/// stopped recording these passes. The decal pass (the same pass, its decal kind) then takes the opaque pair as ground
+/// decals on their own prepassed surfaces: both recordings must fill the layer over the pair and nowhere else, and
+/// agree on it bit for bit.
 /// </summary>
 internal static partial class GpuGolden
 {
@@ -23,6 +25,42 @@ internal static partial class GpuGolden
         WorldPassInvariants(check, rs[0]!, "direct");
         WorldPassInvariants(check, rs[1]!, "indirect");
         WorldPassSame(check, rs[0]!, rs[1]!, "direct", "indirect");
+        WorldDecalInvariants(check, rs[0]!, "direct");
+        WorldDecalInvariants(check, rs[1]!, "indirect");
+        WorldDecalSame(check, rs[0]!, rs[1]!);
+    }
+
+    /// <summary>The decal layer over the opaque pair: live, both draws drawn, a decal at each quad's column with its
+    /// view depth (the far quad's deeper than the near one's), and none over the keyhole batch or the cutout.</summary>
+    private static void WorldDecalInvariants(Checker check, AlloyRenderer.WorldFixtureFrame f, string what)
+    {
+        const int side = AlloyRenderer.WorldFixtureSide;
+        check.Expect(f.DecalLive && f.DecalDrawn == 2, $"world golden {what}: the decal layer went live over both draws (live {f.DecalLive}, drawn {f.DecalDrawn})");
+        if (!f.DecalLive) return;
+        int row = side / 2 * side;
+        int far = row + WorldPassColumn(-8f, 0f), near = row + WorldPassColumn(-3.5f, 2f);
+        // the layer's alpha is what of the surface shows through, cleared to 1: an opaque decal leaves 0
+        check.Expect(f.DecalA[far] < 0.01f && f.DecalA[near] < 0.01f,
+                     $"world golden {what}: the layer covers both quads of the pair (alpha {f.DecalA[far]} far, {f.DecalA[near]} near)");
+        check.Expect(f.DecalZ[near] > 0f && f.DecalZ[near] < f.DecalZ[far] && f.DecalZ[far] < DecalLayer.NoDecal,
+                     $"world golden {what}: the surface pair holds each quad's view depth (near {f.DecalZ[near]}, far {f.DecalZ[far]})");
+        ReadOnlySpan<float> ox = [-0.5f, 2.5f], oz = [0.5f, 1f];
+        for (int k = 0; k < ox.Length; k++)
+        {
+            int at = row + WorldPassColumn(ox[k], oz[k]);
+            check.Expect(f.DecalA[at] == 1f && f.DecalZ[at] == DecalLayer.NoDecal,
+                         $"world golden {what}: no decal over batch {k + 1} (alpha {f.DecalA[at]}, depth {f.DecalZ[at]})");
+        }
+    }
+
+    private static void WorldDecalSame(Checker check, AlloyRenderer.WorldFixtureFrame a, AlloyRenderer.WorldFixtureFrame b)
+    {
+        int differ = 0;
+        for (int i = 0; i < a.DecalA.Length; i++)
+            if (BitConverter.SingleToUInt32Bits(a.DecalA[i]) != BitConverter.SingleToUInt32Bits(b.DecalA[i])
+                || BitConverter.SingleToUInt32Bits(a.DecalZ[i]) != BitConverter.SingleToUInt32Bits(b.DecalZ[i]))
+                differ++;
+        check.Expect(differ == 0, $"world golden: direct and indirect decal layers agree ({differ} pixels differ)");
     }
 
     /// <summary>The fixture's column for x at depth z: the camera at z = 10 with a 90 degree field of view.</summary>
