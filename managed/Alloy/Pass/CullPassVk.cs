@@ -126,6 +126,19 @@ internal static class CullPassVk
     /// <inheritdoc cref="IsSortedBatch(in CullBlock, int)"/>
     internal static bool IsSortedBatch(int g) => IsSortedBatch(in _s.Block, g);
 
+    /// <summary>Self-check only: <paramref name="run"/> as though this frame's cull had written
+    /// <paramref name="cmd"/>, <paramref name="cnt"/> and <paramref name="slot"/> for every phase, its sorted batches
+    /// where <paramref name="block"/> places them. The frame's own state is back when it returns.</summary>
+    internal static bool WithFixtureLists(BufferId cmd, BufferId cnt, BufferId slot, in CullBlock block, Func<bool> run)
+    {
+        CullVkState saved = _s;
+        var f = new CullVkState { Dev = saved.Dev, Ran = true, Block = block };
+        for (int p = 0; p < Phases; p++) { f.Cmd[p] = cmd; f.Cnt[p] = cnt; f.Slot[p] = slot; }
+        _s = f;
+        try { return run(); }
+        finally { _s = saved; }
+    }
+
     /// <summary>Resolve the draw run <c>cx_cull_c.glsl</c> selected for staged draw <paramref name="src"/> against
     /// <paramref name="sph"/> and <paramref name="box"/> under <paramref name="b"/>, so direct passes depth-testing
     /// against the culled scene depth (highlight mask, glow occluder, mover velocity) draw the same LOD run as the

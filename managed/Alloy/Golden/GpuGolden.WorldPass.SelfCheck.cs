@@ -1,0 +1,80 @@
+using System;
+using CX.Framework;
+using CX.Graphics.Rhi;
+
+namespace CX.Alloy;
+
+/// <summary>
+/// The world pass (pass 40) against its own invariants: the fixture scene of <see cref="AlloyRenderer.VkWorldFixture"/>
+/// -- opaque, keyhole, cutout, coverage-tail and split-wash batches -- recorded through the depth prepass and the
+/// G-buffer pass off the frame's draw order and off cull-shaped indirect lists, which must agree bit for bit on the
+/// scene depth and on every G-buffer lane and vis-ID the scene covers, draw every batch, skip none, and show the
+/// cutout's holes and the overlap's nearer quad.
+/// </summary>
+internal static partial class GpuGolden
+{
+    private static void WorldPassSelfCheck(VkBackend vk, Checker check, ExtenderLog log)
+    {
+        ReadOnlySpan<bool> modes = [false, true];
+        AlloyRenderer.WorldFixtureFrame?[]? cs = AlloyRenderer.VkWorldFixture(vk, log, modes, csRecord: true, out string whyCs);
+        AlloyRenderer.WorldFixtureFrame?[]? rs = AlloyRenderer.VkWorldFixture(vk, log, modes, csRecord: false, out string whyRs);
+        check.Expect(cs != null, $"world golden: the C# recording ran ({whyCs})");
+        check.Expect(rs != null, $"world golden: the Rust recording ran ({whyRs})");
+        if (cs == null || rs == null) return;
+        AlloyRenderer.WorldFixtureFrame rd = rs[0]!, ri = rs[1]!;
+        WorldPassInvariants(check, rd, "Rust direct");
+        WorldPassSame(check, rd, ri, "Rust direct", "Rust indirect");
+        WorldPassSame(check, cs[0]!, rd, "C# direct", "Rust direct");
+        WorldPassSame(check, cs[1]!, ri, "C# indirect", "Rust indirect");
+    }
+
+    /// <summary>The fixture's column for x at depth z: the camera at z = 10 with a 90 degree field of view.</summary>
+    private static int WorldPassColumn(float x, float z)
+        => (int)((x / (10f - z) * 0.5f + 0.5f) * AlloyRenderer.WorldFixtureSide);
+
+    private static void WorldPassInvariants(Checker check, AlloyRenderer.WorldFixtureFrame f, string what)
+    {
+        const int side = AlloyRenderer.WorldFixtureSide;
+        // the prepass draws the batches ahead of the coverage tail (four draws), the G-buffer pass all six
+        check.Expect(f.Drawn == AlloyRenderer.WorldFixtureDrawN + 4 && f.Skipped == 0,
+                     $"world golden {what}: every draw drawn, none skipped (drawn {f.Drawn}, skipped {f.Skipped})");
+        // the plain and feature sweeps take the opaque and cut batches; the coverage tail (its edge is a coverage
+        // mask, not a depth one) and the wash stay out of the prepass
+        for (int g = 0; g < AlloyRenderer.WorldFixtureGroups; g++)
+            check.Expect(f.Prepassed[g] == (g < AlloyRenderer.WorldFixtureA2c), $"world golden {what}: batch {g} prepassed is {f.Prepassed[g]}");
+        // the overlap x -6..-5: the nearer quad (z 2) over the farther (z 0), both nearer than the clear
+        ReadOnlySpan<float> mid = f.DepthRow(side / 2);
+        float far = mid[WorldPassColumn(-8f, 0f)], near = mid[WorldPassColumn(-5.5f, 2f)];
+        check.Expect(far > WorldDepth.Clear && near > far, $"world golden {what}: the nearer quad holds the overlap ({near} over {far})");
+        // each batch's column: covered somewhere; the cutout's also open somewhere
+        ReadOnlySpan<float> cx = [-3.5f, -0.5f, 2.5f, 5.5f, 8.25f], cz = [2f, 0.5f, 1f, 0.5f, 0f];
+        for (int g = 0; g < cx.Length; g++)
+        {
+            int col = WorldPassColumn(cx[g], cz[g]), hit = 0;
+            for (int y = 0; y < side; y++)
+                if (f.DepthRow(y)[col] > WorldDepth.Clear) hit++;
+            check.Expect(hit > 0, $"world golden {what}: batch {g} covers column {col} ({hit} px)");
+            if (g == AlloyRenderer.WorldFixtureCutout)
+                check.Expect(hit < side, $"world golden {what}: the cutout shows the clear through its holes ({hit} of {side} px covered)");
+        }
+    }
+
+    /// <summary>Do two recordings agree: depth everywhere, and the HDR target, the G-buffer lanes and the vis-ID on every
+    /// pixel the scene covers (the G-buffer loads as don't-care, so an uncovered pixel holds nothing either wrote).</summary>
+    private static void WorldPassSame(Checker check, AlloyRenderer.WorldFixtureFrame a, AlloyRenderer.WorldFixtureFrame b, string an, string bn)
+    {
+        const int px = AlloyRenderer.WorldFixtureSide * AlloyRenderer.WorldFixtureSide;
+        int depth = 0, lane = 0, hdr = 0, first = -1;
+        for (int i = 0; i < px; i++)
+        {
+            if (BitConverter.SingleToUInt32Bits(a.Depth[i]) != BitConverter.SingleToUInt32Bits(b.Depth[i])) { depth++; if (first < 0) first = i; }
+            if (a.Depth[i] <= WorldDepth.Clear) continue;
+            if (a.Lanes[i] != b.Lanes[i]) { lane++; if (first < 0) first = i; }
+            if (a.Hdr[i] != b.Hdr[i]) hdr++;
+        }
+        check.Expect(depth == 0 && lane == 0 && hdr == 0,
+                     $"world golden: {an} and {bn} agree (pixels differing: depth {depth}, G-buffer or vis-ID {lane}, HDR {hdr}; first at {first})");
+        check.Expect(a.Drawn == b.Drawn && a.Skipped == b.Skipped && a.Prepassed.AsSpan().SequenceEqual(b.Prepassed),
+                     $"world golden: {an} and {bn} count alike (drawn {a.Drawn}/{b.Drawn}, skipped {a.Skipped}/{b.Skipped})");
+    }
+}

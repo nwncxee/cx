@@ -25,6 +25,9 @@ public sealed unsafe partial class AlloyRenderer
         public bool Collecting;
         /// <summary>The pass is the depth prepass, whose batches measure <see cref="_gPrepassed"/>.</summary>
         public bool Prepass;
+        /// <summary>The world golden's other side: the batches record through <see cref="VkBatch"/>'s C# body, as
+        /// before the pass moved to Rust. Never set outside the golden.</summary>
+        public bool CsRecord;
         /// <summary>The draw order the pass's draws read (the cull's slots, or the frame's).</summary>
         public BufferId Slots;
         public int NBatches, NBinds, NSampled, NImages;
@@ -47,7 +50,13 @@ public sealed unsafe partial class AlloyRenderer
     private static void VkWorldBegin(bool prepass)
     {
         VkWorldState w = _vkWorld;
-        w.Collecting = true;
+        if (w.CsRecord)
+        {
+            VkColourState s = _vkc;
+            s.Side!.Reset();
+            VkPassStart(s.Side, s.W, s.H);
+        }
+        w.Collecting = !w.CsRecord;
         w.Prepass = prepass;
         w.Slots = default;
         w.NBatches = w.NBinds = w.NSampled = w.NImages = 0;
@@ -138,6 +147,11 @@ public sealed unsafe partial class AlloyRenderer
     {
         VkWorldState k = _vkWorld;
         k.Collecting = false;
+        if (k.CsRecord)
+        {
+            VkFlushPass(cl, s.Side!, arena0, new RenderPassDesc(colors, depth));
+            return true;
+        }
         // the binds were made before the pass's depth was written, so the frame's resources are read before that too
         VkRustBinds(s, in k.Reads, -1, -1, k.Slots.IsNull ? s.Slots : k.Slots, out RustAlloyFrameBinds binds);
         var f = new RustAlloyWorldFrame
