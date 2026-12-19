@@ -316,7 +316,7 @@ public sealed unsafe partial class AlloyRenderer
         if ((r.Display & RustHost.OitDisplayFirst) != 0)
         {
             cl.BeginLabel("hdr to display"u8);
-            VkHdrSpaceDispatch(cl, s.HdrSpace, s.HdrSpaceGroup, s.Hdr, w, h, toDisplay: true);
+            VkHdrSpaceDispatch(vk, cl, s.Hdr, w, h, toDisplay: true);
             cl.EndLabel();
             hdrDisplayed = true;
         }

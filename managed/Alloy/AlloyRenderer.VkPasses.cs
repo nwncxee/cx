@@ -340,7 +340,7 @@ public sealed unsafe partial class AlloyRenderer
         if (disp && !hdrDisplayed)
         {
             cl.BeginLabel("hdr to display"u8);
-            VkHdrSpaceDispatch(cl, s.HdrSpace, s.HdrSpaceGroup, s.Hdr, w, h, toDisplay: true);
+            VkHdrSpaceDispatch(vk, cl, s.Hdr, w, h, toDisplay: true);
             cl.EndLabel();
         }
         if (needForwardPass)
@@ -352,7 +352,7 @@ public sealed unsafe partial class AlloyRenderer
         if (disp)
         {
             cl.BeginLabel("hdr to linear"u8);
-            VkHdrSpaceDispatch(cl, s.HdrSpace, s.HdrSpaceGroup, s.Hdr, w, h, toDisplay: false);
+            VkHdrSpaceDispatch(vk, cl, s.Hdr, w, h, toDisplay: false);
             cl.EndLabel();
         }
         cl.EndLabel();
@@ -493,50 +493,38 @@ public sealed unsafe partial class AlloyRenderer
         }
         return true;
     }
+    /// <summary>Square workgroup side for <c>cx_hdrspace_cs</c> that stays within the device's invocation limit
+    /// (<c>cx_core::alloy::pass::hdr_space::group_for</c>).</summary>
+    internal static int VkHdrSpaceGroupFor(int maxInvocations) => RustHost.cxrs_alloy_hdr_space_group((uint)Math.Max(maxInvocations, 0));
 
-    /// <summary><c>cx_hdrspace_cs</c>'s push block: non-zero encodes linear HDR to display space, zero decodes back.</summary>
-    [StructLayout(LayoutKind.Sequential)]
-    private struct VkHdrSpacePush { public int ToDisplay; }
-
-    private const int HdrSpaceGroupWide = 16, HdrSpaceGroupNarrow = 8;
-
-    /// <summary>Square workgroup side for <c>cx_hdrspace_cs</c> that stays within the device's invocation limit.</summary>
-    internal static int VkHdrSpaceGroupFor(int maxInvocations)
-        => maxInvocations >= HdrSpaceGroupWide * HdrSpaceGroupWide ? HdrSpaceGroupWide : HdrSpaceGroupNarrow;
-
-    /// <summary>Compile the in-place HDR colour-space bracket stage for <paramref name="vk"/>.</summary>
-    internal static PipelineId VkBuildHdrSpace(VkBackend vk, out int group)
+    /// <summary>Is Rust's in-place HDR colour-space bracket there on <paramref name="vk"/>: its text is compiled, at the
+    /// side Rust asks for, the first time it is wanted (again after a shader reload).</summary>
+    internal static bool VkHdrSpaceReady(VkBackend vk, ExtenderLog log)
     {
-        group = VkHdrSpaceGroupFor(vk.Caps.MaxComputeInvocations);
-        string src = ShaderStages.WithDefine(ShaderResource.Tokens(ShaderSource.Get("cx_hdrspace_cs.glsl")),
-                                             $"CX_HDRSPACE_GROUP {group}");
-        return vk.CreateCompute(src, "vk hdr space bracket");
-    }
-
-    private static bool VkHdrSpaceReady(VkBackend vk, ExtenderLog log)
-    {
-        VkColourState s = _vkc;
-        if (!s.HdrSpaceTried)
+        RustAlloyHdrSpaceOut o = default;
+        uint inv = (uint)Math.Max(vk.Caps.MaxComputeInvocations, 0);
+        if (RustHost.cxrs_alloy_hdr_space_arm(vk.Handle, inv, &o) == RustHost.PassNeedPrograms)
         {
-            s.HdrSpaceTried = true;
-            s.HdrSpace = VkBuildHdrSpace(vk, out s.HdrSpaceGroup);
-            if (s.HdrSpace.IsNull)
-                log.Always("AlloyRenderer: the Vulkan HDR colour-space bracket was REFUSED (logged above) -- "
-                         + "hosted blended passes blend linearly this session");
+            const string label = "vk hdr space bracket";
+            string src = ShaderStages.WithDefine(ShaderResource.Tokens(ShaderSource.Get("cx_hdrspace_cs.glsl")),
+                                                 $"CX_HDRSPACE_GROUP {o.Group}");
+            byte[]? cs = CX.Graphics.VulkanToolchain.Compile(VkBackend.Translate(src), label, ShaderStage.Compute, out string error);
+            if (cs == null) log.Always($"AlloyRenderer: {label} did not compile -- {error}");
+            cs ??= [];
+            fixed (byte* p = cs)
+                RustHost.cxrs_alloy_program_load(vk.Handle, RustHost.PassHdrSpace, RustHost.HdrSpaceSlot, p, (nuint)cs.Length, null, 0, 1);
+            RustHost.cxrs_alloy_hdr_space_arm(vk.Handle, inv, &o);
         }
-        return !s.HdrSpace.IsNull;
+        return o.Status == RustHost.PassReady;
     }
 
-    /// <summary>Convert <paramref name="hdr"/> in place between linear HDR and display-encoded values.</summary>
-    internal static void VkHdrSpaceDispatch(CommandList cl, PipelineId pipe, int group, ImageId hdr, int w, int h, bool toDisplay)
+    /// <summary>Convert <paramref name="hdr"/> in place between linear HDR and display-encoded values (Rust's record).</summary>
+    internal static void VkHdrSpaceDispatch(VkBackend vk, CommandList cl, ImageId hdr, int w, int h, bool toDisplay)
     {
-        ReadOnlySpan<ImageBinding> storage = [new(0, hdr)];
-        var push = new VkHdrSpacePush { ToDisplay = toDisplay ? 1 : 0 };
-        cl.SetPipeline(pipe);
+        RustAlloyHdrSpaceOut o = default;
+        if (RustHost.cxrs_alloy_hdr_space_record(vk.Handle, hdr.Value, w, h, toDisplay ? (byte)1 : (byte)0, &o) != RustHost.PassRecorded) return;
+        cl.AppendRust(o.Bytes);
         VkBindTally.Count(VkBindBy.Post);
-        cl.BindSet(0, new BindSet(default, default, default, storage));
-        cl.PushConstants(0, MemoryMarshal.AsBytes(new ReadOnlySpan<VkHdrSpacePush>(in push)));
-        cl.Dispatch((w + group - 1) / group, (h + group - 1) / group);
     }
 
     /// <summary>Viewport and index buffer for a pass recorded aside.</summary>

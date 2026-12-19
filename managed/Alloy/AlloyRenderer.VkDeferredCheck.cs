@@ -172,6 +172,8 @@ public sealed unsafe partial class AlloyRenderer
                   && RustHost.cxrs_alloy_ssr_abi_size(1) == (nuint)sizeof(RustAlloySsrFrame)
                   && RustHost.cxrs_alloy_ssr_abi_size(2) == (nuint)sizeof(RustAlloySsrOut),
                      "the reflections' mirrors are the sizes Rust reads");
+        check.Expect(RustHost.cxrs_alloy_hdr_space_abi_size() == (nuint)sizeof(RustAlloyHdrSpaceOut),
+                     "the HDR colour-space bracket's mirror is the size Rust reads");
         log.Info(check.Ok ? "AlloyRenderer.VkDeferredSelfCheck: passed" : "AlloyRenderer.VkDeferredSelfCheck: FAILED");
     }
 }

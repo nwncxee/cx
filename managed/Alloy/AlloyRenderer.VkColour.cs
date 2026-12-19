@@ -236,9 +236,7 @@ public sealed unsafe partial class AlloyRenderer
         foreach (VkProg? cp in s.Content.Values) VkProgFree(vk, cp);
         s.Content.Clear();
         s.ContentFailed.Clear();
-        vk.Destroy(s.HdrSpace);
-        s.HdrSpace = default;
-        s.HdrSpaceTried = false;
+        RustHost.cxrs_alloy_programs_drop(vk.Handle, RustHost.PassHdrSpace);
         int fallbacks = System.Threading.Volatile.Read(ref _vkReload.ReloadFallbacks);
         int gen = System.Threading.Interlocked.Increment(ref _vkReload.Gen);
         System.Threading.Volatile.Write(ref _vkReload.Outcome, new ReloadOutcome(gen, rebuilt, kept, fallbacks));
@@ -369,10 +367,6 @@ public sealed unsafe partial class AlloyRenderer
         public bool LightRec;
         /// <summary>The scene HDR target is display-encoded for this pass, so blended shaders emit display-space colour.</summary>
         public bool DisplayBlend;
-        /// <summary>In-place linear &lt;-&gt; display bracket compute pipeline for <see cref="Hdr"/>.</summary>
-        public PipelineId HdrSpace;
-        public int HdrSpaceGroup;
-        public bool HdrSpaceTried;
         /// <summary>The OIT accumulation is being issued: the lit and unlit stages write the weighted pair (<c>uOit</c> 1).</summary>
         public bool Oit;
         /// <summary>The current OIT accumulation pass attaches the 4-target foliage pair (<c>oFolAlbedo</c>/<c>oFolNormal</c>)
