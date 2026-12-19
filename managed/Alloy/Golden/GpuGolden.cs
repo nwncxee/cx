@@ -121,6 +121,7 @@ internal static partial class GpuGolden
         OitFoliageSelfCheck(vk, check, log);
         WorldPassSelfCheck(vk, check, log);
         GrassPassSelfCheck(vk, check, log);
+        ParticlePassSelfCheck(vk, check, log);
         DisplayBlendSelfCheck(vk, check, log);
         PipelineLibrarySelfCheck(vk, check, log);
         PipelineLibraryLifetimeSelfCheck(vk, check, log);
