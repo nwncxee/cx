@@ -1612,7 +1612,7 @@ public sealed unsafe partial class AlloyRenderer
         public bool OitOrderFree, OitDedupes, PrepassFeat, BlendDepth, BakeEnabled, ChartArmed, LodOn;
         public bool Prepass, DepthEqual;
         public int RecEpoch, DbSetGen, StaticDbSetGen, StaticKeyGen, StaticBatchGen, VisBuiltAt, VisIndexGen, EnrollGen, TexSerial, ChartDone, LodEpoch;
-        public int DissolveClock, WetClock, WaterfallClock, AnimLodGen;
+        public int DissolveClock, WetClock, WaterfallClock, WaterOwnClock, AnimLodGen;
         public long HandlesZeroed, VkTexGen;
         public float Ghost, MirrorZ, LodScale, LodPx1, LodPx2, LodBias;
         public bool LeafOn;
@@ -1702,7 +1702,7 @@ public sealed unsafe partial class AlloyRenderer
         public int Groups, N;
         public int KeyVao, KeyTex, KeyFeat, KeyCls, KeyBlend;
         public uint KeyMode;
-        public bool KeyLit, KeyDis, KeyNoCull, KeyA2c, KeyDecal;
+        public bool KeyLit, KeyDis, KeyNoCull, KeyA2c, KeyDecal, KeyFluid;
         public IntPtr KeyGob;
         public float Lox, Loy, Loz, Hix, Hiy, Hiz, MaxR;
 
@@ -1717,7 +1717,7 @@ public sealed unsafe partial class AlloyRenderer
         {
             KeyVao = -1; KeyTex = -1; KeyFeat = -1; KeyCls = -1; KeyBlend = -1;
             KeyMode = 0; KeyLit = false; KeyDis = false; KeyNoCull = false;
-            KeyA2c = false; KeyDecal = false; KeyGob = IntPtr.Zero;
+            KeyA2c = false; KeyDecal = false; KeyFluid = false; KeyGob = IntPtr.Zero;
         }
     }
 
@@ -1755,7 +1755,7 @@ public sealed unsafe partial class AlloyRenderer
             || c.SceneEnv != _sceneEnv
             || _recDirtyAll || _ownCount > _recOwnCap
             || c.RecEpoch != _recEpoch || c.StaticBatchGen != StaticBatchGen
-            || c.WaterfallClock != FluidWater.WaterfallClock
+            || c.WaterfallClock != FluidWater.WaterfallClock || c.WaterOwnClock != FluidWater.WaterOwnClock
             || c.VisIndexGen != _visIndexGen
             || (c.FullAreaStatic
                 ? (c.StaticDbSetGen != StaticDbSetGen || c.StaticKeyGen != _orderSort.StaticKeyGen)
@@ -2114,6 +2114,8 @@ public sealed unsafe partial class AlloyRenderer
         IntPtr gobKey = row.GobKey;
         bool a2c = cls == (int)AlloyClass.Cutout && _oA2c[i];
         bool decal = row.Decal;
+        // water the fluid path draws batches apart from water stock water still draws (VkWaterIssue)
+        bool fluidOwned = cls == (int)AlloyClass.Water && FluidWater.IsFluidOwnedSlot(i);
         bool merge = MergesTextures(lit, cls, unlitByHandle);
         int tidKey = merge ? -2 : tid;
         bool sameSlots = cur.Groups != 0;
@@ -2130,11 +2132,12 @@ public sealed unsafe partial class AlloyRenderer
         }
         if (!sameSlots || lit != cur.KeyLit || vKey != cur.KeyVao || tidKey != cur.KeyTex || mode != cur.KeyMode
             || feat != cur.KeyFeat || dis != cur.KeyDis || cls != cur.KeyCls || blend != cur.KeyBlend
-            || noCull != cur.KeyNoCull || gobKey != cur.KeyGob || a2c != cur.KeyA2c || decal != cur.KeyDecal)
+            || noCull != cur.KeyNoCull || gobKey != cur.KeyGob || a2c != cur.KeyA2c || decal != cur.KeyDecal
+            || fluidOwned != cur.KeyFluid)
         {
             if (cur.Groups != 0 && noCull != cur.KeyNoCull && sameSlots && lit == cur.KeyLit && vKey == cur.KeyVao
                 && tidKey == cur.KeyTex && mode == cur.KeyMode && feat == cur.KeyFeat && dis == cur.KeyDis
-                && cls == cur.KeyCls && blend == cur.KeyBlend) Counters._cullCuts++;
+                && cls == cur.KeyCls && blend == cur.KeyBlend && fluidOwned == cur.KeyFluid) Counters._cullCuts++;
             long[]? by = cur.Groups == 0 || cls != cur.KeyCls ? null
                        : cls <= (int)AlloyClass.Cutout ? Counters._cutBy
                        : cls == (int)AlloyClass.Blended ? Counters._cutByBlend : null;
@@ -2167,7 +2170,7 @@ public sealed unsafe partial class AlloyRenderer
             cur.Groups = g + 1;
             cur.KeyLit = lit; cur.KeyVao = vKey; cur.KeyTex = tidKey; cur.KeyMode = mode; cur.KeyFeat = feat;
             cur.KeyDis = dis; cur.KeyCls = cls; cur.KeyBlend = blend; cur.KeyNoCull = noCull;
-            cur.KeyGob = gobKey; cur.KeyA2c = a2c; cur.KeyDecal = decal;
+            cur.KeyGob = gobKey; cur.KeyA2c = a2c; cur.KeyDecal = decal; cur.KeyFluid = fluidOwned;
         }
         int n = cur.N;
         _dCount[n] = idxCount;
@@ -3024,6 +3027,7 @@ public sealed unsafe partial class AlloyRenderer
             cacheSlot.DissolveClock = DbKeyhole.DissolveClock;
             cacheSlot.WetClock = FluidWater.WetClock;
             cacheSlot.WaterfallClock = FluidWater.WaterfallClock;
+            cacheSlot.WaterOwnClock = FluidWater.WaterOwnClock;
             cacheSlot.AnimLodGen = DbAnim.LodGen;
             if (captureFullArea)
             {

@@ -19,7 +19,7 @@ use cx_core::alloy::sims::fluid_water::{
     subdiv_next_edge_mm, subdiv_stride_valid, subdivide_water_triangles,
     subdivide_waterfall_triangles, transform_waterline_local_segments, ubo_slice_offset,
     ubo_slice_stride, underwater_audio_muffle_milli, wall_slice_mask_ready,
-    wall_slice_stride_valid,
+    wall_slice_stride_valid, water_mesh_upright_only,
 };
 use cx_core::alloy::sims::waterfall::{
     WaterBoxInput, WaterfallCandInput, WaterfallCandMatch, WaterfallLineRaw,
@@ -756,6 +756,41 @@ pub unsafe extern "C" fn cxrs_fluid_water_subdiv_waterfall_count(
         world_scale,
         max_edge_m,
     )
+}
+
+/// 1 when the water mesh has no world-horizontal triangle under the row-vector 3x3 `linear`
+/// (9 floats, `Matrix4x4` M11..M33); 0 otherwise, and for any bad pointer or length.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_fluid_water_mesh_upright_only(
+    verts: *const f32,
+    vert_stride_floats: u32,
+    vert_count: u32,
+    indices: *const u16,
+    index_count: u32,
+    linear: *const f32,
+) -> u32 {
+    if !subdiv_stride_valid(vert_stride_floats) || vert_count == 0 || index_count < 3 {
+        return 0;
+    }
+    let Some(total_floats) = (vert_count as usize).checked_mul(vert_stride_floats as usize) else {
+        return 0;
+    };
+    let Some(verts_slice) = (unsafe { slice_from_raw(verts, total_floats) }) else {
+        return 0;
+    };
+    let Some(idx_slice) = (unsafe { slice_from_raw(indices, index_count as usize) }) else {
+        return 0;
+    };
+    let Some(lin) = (unsafe { slice_from_raw(linear, 9) }).and_then(|s| <&[f32; 9]>::try_from(s).ok()) else {
+        return 0;
+    };
+    u32::from(water_mesh_upright_only(
+        verts_slice,
+        vert_stride_floats as usize,
+        vert_count as usize,
+        idx_slice,
+        lin,
+    ))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1612,5 +1647,26 @@ mod tests {
             );
             cxrs_fluid_water_free(wf_core);
         }
+    }
+
+    #[test]
+    fn mesh_upright_only_ffi_rejects_bad_pointers() {
+        let pane: [f32; 24] = [
+            1.0, 0.0, 0.0,   0.0, -1.0, 0.0,  0.0, 0.0,
+            -1.0, 0.0, 0.0,  0.0, -1.0, 0.0,  1.0, 0.0,
+            0.0, 0.0, 2.0,   0.0, -1.0, 0.0,  0.0, 1.0,
+        ];
+        let idx = [0u16, 1, 2];
+        let lin: [f32; 9] = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0];
+        let call = |v: *const f32, i: *const u16, l: *const f32| unsafe {
+            cxrs_fluid_water_mesh_upright_only(v, 8, 3, i, 3, l)
+        };
+        assert_eq!(call(pane.as_ptr(), idx.as_ptr(), lin.as_ptr()), 1);
+        assert_eq!(call(core::ptr::null(), idx.as_ptr(), lin.as_ptr()), 0);
+        assert_eq!(call(pane.as_ptr(), core::ptr::null(), lin.as_ptr()), 0);
+        assert_eq!(call(pane.as_ptr(), idx.as_ptr(), core::ptr::null()), 0);
+        let bad = MisalignedBuf::<64>::zeroed();
+        assert_eq!(call(pane.as_ptr(), idx.as_ptr(), bad.ptr::<f32>()), 0);
+        assert_eq!(unsafe { cxrs_fluid_water_mesh_upright_only(pane.as_ptr(), 4, 3, idx.as_ptr(), 3, lin.as_ptr()) }, 0);
     }
 }

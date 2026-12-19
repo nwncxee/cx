@@ -379,9 +379,13 @@ pub fn detect_waterfalls(
 
         // Never capture non-water static Blended meshes (e.g. tno01_grassrim02 cliff fringes,
         // vines, foliage) on soft_alpha alone -- require anim_uv or a positive water/fall name hint.
+        // A steep water-class sheet is no waterfall on steepness alone either: bumpy-shiny panes
+        // (portal doors, magic screens) borrow the water look standing upright in dry rooms. It
+        // needs a pool plane to fall from or into, or a name that says it falls.
+        let touches_pool = has_upper || has_lower;
         let accepted = explicit
-            || (is_water_cls && dz >= MIN_PRIMARY_DZ_M && non_horiz >= 0.35)
-            || ((bridges || has_upper || has_lower) && (anim_uv || (soft_alpha && name_hint)));
+            || (is_water_cls && dz >= MIN_PRIMARY_DZ_M && non_horiz >= 0.35 && (touches_pool || name_hint))
+            || ((bridges || touches_pool) && (anim_uv || (soft_alpha && name_hint)));
 
         if !accepted {
             continue;
@@ -892,5 +896,64 @@ mod tests {
         assert!(near > 0.7);
         assert_eq!(far, 0.0);
         assert_eq!(high, 0.0);
+    }
+
+    /// A water-class curtain candidate shaped like the reported portal panes (dag_prtlgrn "Doors":
+    /// four 63-degree sloped faces, 2.25 m tall, 3.3 m wide), positioned by the caller.
+    fn upright_water_sheet(slot: i32, flags: u32, x0: f32, y0: f32, z0: f32) -> WaterfallCandInput {
+        WaterfallCandInput {
+            slot,
+            flags: WF_CAND_HAS_WATER_CLASS | flags,
+            min_x: x0 - 1.64, max_x: x0 + 1.64, min_y: y0 - 1.64, max_y: y0 + 1.64,
+            min_z: z0, max_z: z0 + 2.25,
+            avg_nx: 0.0, avg_ny: 0.0, avg_nz: 0.447,
+            non_horiz_frac: 1.0,
+            span_p0_x: x0 - 1.64, span_p0_y: y0, span_p1_x: x0 + 1.64, span_p1_y: y0,
+        }
+    }
+
+    #[test]
+    fn standalone_upright_water_sheet_without_pool_or_hint_is_not_a_waterfall() {
+        // A bumpy-shiny water-look pane standing in a dry room: steep and water-class, but nothing
+        // says it is falling water. A pool 20 m away is outside the adjacency pad.
+        let boxes = [WaterBoxInput { min_x: 30.0, max_x: 40.0, min_y: 30.0, max_y: 40.0, water_z: 0.0, tex_id: 9 }];
+        let cands = [upright_water_sheet(400, 0, 0.0, 0.0, 0.0)];
+        let mut matches = [WaterfallCandMatch::default(); 4];
+        let mut lines = [WaterfallLineRaw::default(); MAX_WATERFALLS];
+        assert_eq!(detect_waterfalls(&[], &cands, &mut matches, &mut lines), (0, 0));
+        assert_eq!(detect_waterfalls(&boxes, &cands, &mut matches, &mut lines), (0, 0));
+        // An animated-UV water sheet with no pool is still no waterfall: anim UVs only count beside a pool.
+        let anim = [upright_water_sheet(401, WF_CAND_ANIM_UV | WF_CAND_SOFT_ALPHA, 0.0, 0.0, 0.0)];
+        assert_eq!(detect_waterfalls(&boxes, &anim, &mut matches, &mut lines), (0, 0));
+    }
+
+    #[test]
+    fn upright_water_sheet_is_a_waterfall_beside_a_pool_or_with_a_name_hint() {
+        // Plunge pool on a NEIGHBOURING tile: its box starts 1.2 m past the sheet's edge, inside the 1.65 m pad.
+        let neighbour_pool = [WaterBoxInput { min_x: -5.0, max_x: 5.0, min_y: 2.84, max_y: 12.0, water_z: 0.1, tex_id: 5 }];
+        let cands = [upright_water_sheet(410, 0, 0.0, 0.0, 0.0)];
+        let mut matches = [WaterfallCandMatch::default(); 4];
+        let mut lines = [WaterfallLineRaw::default(); MAX_WATERFALLS];
+        let (mc, lc) = detect_waterfalls(&neighbour_pool, &cands, &mut matches, &mut lines);
+        assert_eq!((mc, lc), (1, 1));
+        assert_eq!(matches[0].slot, 410);
+        assert_ne!(matches[0].flags & WF_MATCH_HAS_LOWER, 0);
+        assert_eq!(matches[0].pool_tex, 5);
+
+        // The same pool 1.7 m past the edge is outside the pad: no waterfall.
+        let far_pool = [WaterBoxInput { min_x: -5.0, max_x: 5.0, min_y: 3.34, max_y: 12.0, water_z: 0.1, tex_id: 5 }];
+        assert_eq!(detect_waterfalls(&far_pool, &cands, &mut matches, &mut lines), (0, 0));
+
+        // A curtain feeding FROM a pool above (upper only) and falling into a dry pit still matches.
+        let upper_only = [WaterBoxInput { min_x: -5.0, max_x: 5.0, min_y: -12.0, max_y: -1.0, water_z: 2.25, tex_id: 6 }];
+        let (mc, _) = detect_waterfalls(&upper_only, &cands, &mut matches, &mut lines);
+        assert_eq!(mc, 1);
+        assert_ne!(matches[0].flags & WF_MATCH_HAS_UPPER, 0);
+
+        // A named curtain falling into a pit with no pool anywhere still matches on its name.
+        let named = [upright_water_sheet(411, WF_CAND_NAME_HINT, 0.0, 0.0, 0.0)];
+        let (mc, lc) = detect_waterfalls(&[], &named, &mut matches, &mut lines);
+        assert_eq!((mc, lc), (1, 1));
+        assert_eq!(matches[0].slot, 411);
     }
 }
