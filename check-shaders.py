@@ -59,15 +59,21 @@ NAMED = re.compile(r'"(cx_\w+\.glsl)"')
 
 # --- the SPIR-V compile -------------------------------------------------------------------------------------
 # The runtime hands each stage to shaderc for one Vulkan environment, after VkGlsl has rewritten the text; the
-# numbers that say which environment and where the bindless array sits are read off that C# so the two cannot
-# drift. Offline the same text goes through glslangValidator's Vulkan target: its relaxed rules gather a
+# numbers that say which environment and where the bindless array sits are read off that code so the two cannot
+# drift: the environment off cx_vk's shaderc toolchain, which makes the compile, the rest off the C# beside it.
+# Offline the same text goes through glslangValidator's Vulkan target: its relaxed rules gather a
 # stage's loose uniforms into one block, as VkGlsl's own CxLoose block does, and --amb/--aml stand in for the
 # sampler units and varying locations VkGlsl hands shaderc. A module the compiler accepts is then validated.
 # What only a device can answer -- a pipeline refused at creation -- is VkBackend.SelfCheck.Stage's job, which
 # ./run-demo.sh runs.
 VK_TOOLCHAIN_CS = os.path.join(MANAGED, "Graphics/Vulkan/VulkanToolchain.cs")
 _VK_SRC = open(VK_TOOLCHAIN_CS).read()
-VK_ENV = "vulkan" + re.search(r"TargetEnvironmentVersion\.Vulkan_(\d+)_(\d+)", _VK_SRC).expand(r"\1.\2")
+VK_TOOLCHAIN_RS = os.path.join(ROOT, "rust/cx_vk/src/toolchain/shaderc.rs")
+_VK_ENV = re.search(r"\(options, TARGET_ENV_VULKAN, ENV_VERSION_VULKAN_(\d+)_(\d+)\)", open(VK_TOOLCHAIN_RS).read())
+if _VK_ENV is None:
+    sys.exit(f"{VK_TOOLCHAIN_RS}: no options_set_target_env(options, TARGET_ENV_VULKAN, ENV_VERSION_VULKAN_x_y) "
+             "to read the compile's Vulkan environment from")
+VK_ENV = "vulkan" + _VK_ENV.expand(r"\1.\2")
 VK_UNIFORM_BASE, VK_STORAGE_BASE, VK_IMAGE_BASE = (
     re.search(r"UniformBase = (\d+), StorageBase = (\d+), ImageBase = (\d+)", _VK_SRC).groups())
 VK_BINDLESS_SET = re.search(r"BindlessSet = (\d+)", _VK_SRC).group(1)

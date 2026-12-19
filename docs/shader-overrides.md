@@ -637,7 +637,7 @@ clause names each stage with what it runs, or `FELL BACK:` and the reason.
 The native stages, their images and their passes have a **module** lifetime — a module change drops them, and
 they die with the device.
 
-Offline, `./check-shaders.py` always compiles and driver-links the fixture under `tools/native/fixture/` — a
+Offline, `./check-shaders.py` always compiles the fixture under `tools/native/fixture/` — a
 native sky, its fallback stage and its three passes; a native material pair whose vertex half reads the image its
 fragment half declares, with its pass; a shim of a material half; and a native post chain with its pass — and does the
 same for every native stage it finds under `CX_CONTENT_SHD` and `CX_CONTENT_STAGES`, each the way its host
