@@ -416,3 +416,25 @@ fn the_arena_aligns_fills_and_starts_over_each_frame() {
     a.destroy(&dev);
     assert_eq!(dev.live("buffer"), 0);
 }
+
+#[test]
+fn load_with_sees_bindings_lists_storage_and_writes_a_bare_block() {
+    let dev = FakeDevice::new(1);
+    let mut d = Decl::new();
+    d.opaque("buffer", "GuiRecs", 4, BIND_STORAGE_BLOCK);
+    let by_binding = |name: &str, binding: u32| if name == "uOwn" { binding as u8 } else { NO_ROLE };
+    let mut r = Reflected::load_with(&dev, &d.source(&bare(), &embedded()), by_binding).unwrap();
+    let roles: Vec<(u32, u8)> = r.sampled().map(|(b, role, _)| (b, role)).collect();
+    assert!(roles.contains(&(5, 5)) && roles.contains(&(0, NO_ROLE)));
+    assert!(r.declares_storage(4) && !r.declares_storage(3));
+    let (a, i) = (r.loc("uA"), r.loc("uI"));
+    let bytes = r.write_block(|b| {
+        b.f32(a, 2.0);
+        b.i32(i, 7);
+    });
+    assert_eq!(bytes.len(), 144);
+    assert_eq!(floats(bytes)[0], 2.0);
+    assert_eq!(i32::from_le_bytes([bytes[64], bytes[65], bytes[66], bytes[67]]), 7);
+    let again = r.write_block(|_| {}).to_vec();
+    assert!(again.iter().all(|&b| b == 0), "each write starts from zero");
+}

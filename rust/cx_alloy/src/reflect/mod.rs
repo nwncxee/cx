@@ -230,6 +230,8 @@ pub struct Reflected {
     block: Vec<u8>,
     sampled: Vec<Sampled>,
     storage_images: Vec<u32>,
+    /// The storage blocks set 0 declares, by binding.
+    storage_blocks: Vec<u32>,
     engine: bool,
     impulses: bool,
     pipes: [Pipe; PIPES],
@@ -284,6 +286,11 @@ impl Reflected {
     /// Builds the program from \`src\`: reflects \`CxLoose\` (fragment module first, as C#), plans the bindings with
     /// \`role_of\`, and makes the two modules the pipelines are later made from. A refusal destroys what it made.
     pub fn load(dev: &impl PassDevice, src: &Source<'_>, role_of: impl Fn(&str) -> u8) -> Outcome<Self> {
+        Self::load_with(dev, src, |name, _| role_of(name))
+    }
+
+    /// [`Self::load`] for a pass whose roles hang on the binding as well as the name.
+    pub fn load_with(dev: &impl PassDevice, src: &Source<'_>, role_of: impl Fn(&str, u32) -> u8) -> Outcome<Self> {
         if src.vs.is_empty() || src.fs.is_empty() {
             return Err(Refusal::BadArg);
         }
@@ -318,6 +325,7 @@ impl Reflected {
             }
         }
         let (mut sampled, mut storage_images, mut engine, mut impulses) = (Vec::new(), Vec::new(), false, false);
+        let mut storage_blocks = Vec::new();
         for o in src.opaques {
             let name = text(names, o.name).ok_or(Refusal::BadArg)?;
             let ty = text(names, o.ty).ok_or(Refusal::BadArg)?;
@@ -326,14 +334,15 @@ impl Reflected {
             }
             match o.kind {
                 BIND_SAMPLED if o.binding < SAMPLED_SLOTS => {
-                    sampled.push(Sampled { binding: o.binding, role: role_of(name), dim3: ty == "sampler3D" });
+                    sampled.push(Sampled { binding: o.binding, role: role_of(name, o.binding), dim3: ty == "sampler3D" });
                 }
                 BIND_STORAGE_IMAGE if o.binding < IMAGE_SLOTS => storage_images.push(o.binding),
                 BIND_UNIFORM_BLOCK => {
                     engine |= o.binding == ENGINE_SLOT;
                     impulses |= o.binding == IMPULSES_SLOT;
                 }
-                BIND_SAMPLED | BIND_STORAGE_IMAGE | BIND_STORAGE_BLOCK => {}
+                BIND_STORAGE_BLOCK => storage_blocks.push(o.binding),
+                BIND_SAMPLED | BIND_STORAGE_IMAGE => {}
                 _ => return Err(Refusal::BadArg),
             }
         }
@@ -354,6 +363,7 @@ impl Reflected {
             block,
             sampled,
             storage_images,
+            storage_blocks,
             engine,
             impulses,
             pipes: [Pipe::default(); PIPES],
@@ -414,6 +424,28 @@ impl Reflected {
         let mut b = Block { bytes: &mut self.block, stats: &mut self.stats, names: &self.names, members: &self.members, label: &self.label };
         write(&mut b);
         arena.put(e, LOOSE_SLOT, &self.block).map(Some).ok_or(())
+    }
+
+    /// Zeroes the block and lets `write` fill it, for a pass that stages blocks in its own buffer: the block's
+    /// bytes (empty for a program with no block, and `write` is not called).
+    pub fn write_block(&mut self, write: impl FnOnce(&mut Block<'_>)) -> &[u8] {
+        if self.block.is_empty() {
+            return &[];
+        }
+        self.block.fill(0);
+        let mut b = Block { bytes: &mut self.block, stats: &mut self.stats, names: &self.names, members: &self.members, label: &self.label };
+        write(&mut b);
+        &self.block
+    }
+
+    /// Each sampled binding set 0 declares, with the role `role_of` gave it at load and whether it is 3D.
+    pub fn sampled(&self) -> impl Iterator<Item = (u32, u8, bool)> + '_ {
+        self.sampled.iter().map(|s| (s.binding, s.role, s.dim3))
+    }
+
+    /// Does set 0 declare a storage block at `binding`?
+    pub fn declares_storage(&self, binding: u32) -> bool {
+        self.storage_blocks.contains(&binding)
     }
 
     /// The pipeline into one \`fmt\` target under \`blend\`, made on first ask. \`None\` when the device refused it

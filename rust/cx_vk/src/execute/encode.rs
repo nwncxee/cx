@@ -95,6 +95,14 @@ impl Encoder {
         self.bad = true;
     }
 
+    /// Append another encoder's commands after this one's; a poisoned `other` poisons this one.
+    pub fn append(&mut self, other: &Encoder) {
+        match other.bytes() {
+            None => self.bad = true,
+            Some(b) => self.put_bytes(b),
+        }
+    }
+
     /// Room for `bytes` more (padded to 8), zeroed; `None` (poisoned) on an overflow.
     fn reserve(&mut self, bytes: usize) -> Option<&mut [u8]> {
         let padded = bytes.checked_add(7)? & !7;
@@ -468,6 +476,20 @@ mod tests {
         e.draw_indexed_multi(&[], &[], &[]);
         assert!(e.is_empty());
         assert!(!e.is_bad());
+    }
+
+    #[test]
+    fn append_follows_and_a_poisoned_source_poisons() {
+        let (mut a, mut b) = (Encoder::new(), Encoder::new());
+        a.draw(3, 1, 0, 0);
+        b.draw(6, 2, 0, 0);
+        a.append(&b);
+        let got: Vec<Cmd<'_>> = read(&a);
+        assert_eq!(got.len(), 2);
+        assert_eq!(a.len(), 2 * b.len());
+        b.push_constants(2, &[0; 4]);
+        a.append(&b);
+        assert!(a.is_bad());
     }
 
     #[test]
