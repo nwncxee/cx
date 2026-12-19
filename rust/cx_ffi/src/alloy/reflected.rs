@@ -31,7 +31,7 @@ pub struct ReflectedFfi {
 ///
 /// # Safety
 /// When accepted, \`p\` is valid for reads of \`n\` elements for \`'a\`.
-unsafe fn slice_in<'a, T>(p: *const T, n: usize) -> Option<&'a [T]> {
+pub(super) unsafe fn slice_in<'a, T>(p: *const T, n: usize) -> Option<&'a [T]> {
     if n == 0 {
         return Some(&[]);
     }
@@ -58,8 +58,17 @@ pub unsafe extern "C" fn cxrs_alloy_program_load_reflected(
 ) -> u8 {
     const BAD: u8 = cx_vk::error::Refusal::BadArg.code();
     let Some(d) = (unsafe { dev_in(dev) }) else { return BAD };
+    let Some(src) = (unsafe { source_in(src) }) else { return BAD };
+    cx_alloy::load_reflected(d, pass, slot, &src, last != 0)
+}
+
+/// `*src` as a [`Source`]: None for a bad pointer, a bad part or a label that is not UTF-8.
+///
+/// # Safety
+/// `src` null or readable and aligned, its pointers as [`ReflectedFfi`] says, valid for `'a`.
+pub(super) unsafe fn source_in<'a>(src: *const ReflectedFfi) -> Option<Source<'a>> {
     if src.is_null() || !src.is_aligned() {
-        return BAD;
+        return None;
     }
     let s = unsafe { src.read() };
     let parts = unsafe {
@@ -72,9 +81,9 @@ pub unsafe extern "C" fn cxrs_alloy_program_load_reflected(
             bytes_in(s.label, s.label_len),
         )
     };
-    let (Some(vs), Some(fs), Some(loose), Some(opaques), Some(names), Some(label)) = parts else { return BAD };
-    let Ok(label) = core::str::from_utf8(label) else { return BAD };
-    cx_alloy::load_reflected(d, pass, slot, &Source { vs, fs, loose, opaques, names, label }, last != 0)
+    let (Some(vs), Some(fs), Some(loose), Some(opaques), Some(names), Some(label)) = parts else { return None };
+    let label = core::str::from_utf8(label).ok()?;
+    Some(Source { vs, fs, loose, opaques, names, label })
 }
 
 /// The byte size of a shared struct, for the shim's mirror check: 0 \`ReflectedFfi\`, 1 \`LooseFfi\`, 2 \`OpaqueFfi\`;
