@@ -488,6 +488,49 @@ impl Reflected {
             return Err(Skip::NoEngine);
         }
         let pipe = self.pipe_beside(dev, fmt, blend, t.beside.map(|b| (b.fmt, b.blend))).ok_or(Skip::NoPipeline)?;
+        let mut colors = [ColorAttachment {
+            image: into,
+            load: load as u8,
+            store: StoreOp::Store as u8,
+            clear: [0.0, 0.0, 0.0, 1.0],
+            ..ColorAttachment::default()
+        }; 2];
+        let nc = match t.beside {
+            Some(b) => {
+                colors[1] = ColorAttachment { image: b.image, load: LoadOp::Load as u8, ..colors[0] };
+                2
+            }
+            None => 1,
+        };
+        e.begin_render_pass(&colors[..nc], None);
+        e.set_pipeline(pipe);
+        e.set_viewport(rect);
+        self.bind_set(e, block, t);
+        e.draw(3, 1, 0, 0);
+        e.end_render_pass();
+        Ok(1)
+    }
+
+    /// A pipeline of this program's two modules under a pass's own `d` (depth, samples, targets, blends; its modules
+    /// are replaced): made fresh, outside the cache [`Self::pipe`] keeps, so the pass owns and destroys it.
+    pub fn pipeline(&self, dev: &impl PassDevice, d: &PipelineDescFfi, label: &str) -> Outcome<PipelineId> {
+        dev.pipeline(&PipelineDescFfi { vs: self.vs, fs: self.fs, ..*d }, label)
+    }
+
+    /// Binds `pipe` and set 0 as [`Self::draw`] does, for a draw inside a render pass the pass opened itself (or
+    /// one the shim opens around the bytes). Answers the sets bound (1).
+    pub fn bind(&self, e: &mut Encoder, pipe: PipelineId, block: Option<BufferBinding>, t: &Inputs<'_>) -> Result<i32, Skip> {
+        if self.engine && t.engine.is_none() {
+            return Err(Skip::NoEngine);
+        }
+        e.set_pipeline(pipe);
+        self.bind_set(e, block, t);
+        Ok(1)
+    }
+
+    /// Set 0 as the plan made at load binds it: `block`, the engine and impulse blocks the program reads, the sampled
+    /// images of `t` and the storage it declares.
+    fn bind_set(&self, e: &mut Encoder, block: Option<BufferBinding>, t: &Inputs<'_>) {
         let mut ubo = [BufferBinding::default(); 3];
         let mut nu = 0;
         for b in [block, if self.engine { t.engine } else { None }, if self.impulses { t.impulses } else { None }]
@@ -508,27 +551,7 @@ impl Reflected {
             }
         }
         let sto = t.storage.as_slice();
-        let mut colors = [ColorAttachment {
-            image: into,
-            load: load as u8,
-            store: StoreOp::Store as u8,
-            clear: [0.0, 0.0, 0.0, 1.0],
-            ..ColorAttachment::default()
-        }; 2];
-        let nc = match t.beside {
-            Some(b) => {
-                colors[1] = ColorAttachment { image: b.image, load: LoadOp::Load as u8, ..colors[0] };
-                2
-            }
-            None => 1,
-        };
-        e.begin_render_pass(&colors[..nc], None);
-        e.set_pipeline(pipe);
-        e.set_viewport(rect);
         e.bind_set(0, &Bindings { uniforms: &ubo[..nu], storage: sto, sampled: &img[..n], storage_images: &sti[..ns] });
-        e.draw(3, 1, 0, 0);
-        e.end_render_pass();
-        Ok(1)
     }
 
     /// The sampled bindings into \`img\`: the image a binding owns, else its role's, else the stand-in.
