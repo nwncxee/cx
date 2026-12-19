@@ -644,9 +644,11 @@ internal static unsafe partial class PostStack
         // draws unsmoothed. Per-view contexts if those views ever matter.
         if (fovY <= 0f || vk.FrameSize != (dw, dh)) return false;
         if (vk.FsrReady(rw, rh, dw, dh) is string why) { if (why != VkBackend.Settling) Fsr.Refuse(why, log); return false; }
-        RustAlloyFsrFrame f = Fsr.Frame(vk, hdr, depth, VkVelocity, AlloyRenderer.VkReactiveMask, rw, rh, dw, dh, near, far, fovY);
+        RustAlloyFsrFrame f = Fsr.Frame(vk, hdr, depth, default, AlloyRenderer.VkReactiveMask, rw, rh, dw, dh, near, far, fovY);
         if (!Fsr.Begin(vk, ref f, log)) return false;
         if (!MotionVectors.Record(vk, cl, viewport, vp, vpClean, depth, log)) { Fsr.Refuse("the velocity pass did not build", log); return false; }
+        // the velocity image is made (and resized) by its pass, so only after it is the frame's motion known
+        f.Motion = VkVelocity.Value;
         Fsr.Note(rw, rh, dw, dh, log);
         if (!Fsr.Record(vk, cl, ref f, log, out s.FsrReset, ref hdr)) return false;
         viewport = full;
