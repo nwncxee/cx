@@ -348,8 +348,8 @@ pub struct WorldInputs<'a> {
 /// The world's lifetime owner. Its pipelines belong to the programs ([`colour::COLOUR`]).
 pub struct WorldState {
     key: usize,
-    /// The kinds said LIVE (bit per [`kind`]; once per device and shader reload).
-    live: u32,
+    /// The kinds said LIVE ([`live_bit`]; once per device and shader reload).
+    live: u64,
     /// Batches that sat out since the device came up, named in the LIVE line.
     sat_out: u64,
     /// Each batch's pipeline for the record under way (null: sits out), kept for its capacity.
@@ -542,8 +542,7 @@ impl WorldState {
                 status::RECORDED
             }
         };
-        // a kind past the run takes its own bit up to the word's last, which the rest share
-        let bit = 1u32 << f.kind.min(31);
+        let bit = live_bit(f.kind);
         if drawn > 0 && out.status == status::RECORDED && self.live & bit == 0 {
             self.live |= bit;
             let said = if self.sat_out > 0 { alloc::format!(", {} sat out", self.sat_out) } else { alloc::string::String::new() };
@@ -555,6 +554,13 @@ impl WorldState {
             ));
         }
     }
+}
+
+/// The bit of [`WorldState::live`] a kind is said under: its own up to the word's last, which any later kind shares.
+/// Every kind [`kind`] names, the ones past the run included (the fluid water's and the waterfalls' at 31 and 32),
+/// has a bit of its own.
+const fn live_bit(kind: u8) -> u64 {
+    1u64 << if kind < 63 { kind } else { 63 }
 }
 
 /// The arena range `[at, at + bytes)`, `None` for `at` -1 (or any negative).

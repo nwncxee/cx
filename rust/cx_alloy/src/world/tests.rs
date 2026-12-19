@@ -926,3 +926,26 @@ fn the_fluid_water_draws_its_own_vertices_and_the_waterfalls_blend_over_a_separa
     assert_eq!((falls.blend[1].enable, falls.blend[1].dst_rgb), (1, BlendFactor::OneMinusSrcColor as u8), "the mask takes coverage");
     assert_eq!((kind::name(kind::FLUID_WATER), kind::name(kind::FLUID_FALLS)), ("the fluid water", "the waterfalls"));
 }
+
+#[test]
+fn every_kind_is_said_live_under_a_bit_of_its_own_the_fluid_pair_included() {
+    // the kinds the module names, by value: the run 0..=26 and the three past it
+    let named: Vec<u8> = (0..27).chain([30, 31, 32]).collect();
+    for (i, &a) in named.iter().enumerate() {
+        for &b in &named[i + 1..] {
+            assert_ne!(live_bit(a), live_bit(b), "kinds {a} and {b} share a LIVE bit");
+        }
+    }
+    let _serial = TEST_SERIAL.lock();
+    let dev = FakeDevice::new(1);
+    let (mut s, mut c) = (WorldState::fresh(0), ColourState::fresh(0));
+    let h = c.add(&dev, ShaderId(1), ShaderId(2), &plan(), "fluid water");
+    let tile = WorldBatch { plain: plain::VERTICES, layout: VertexLayoutId(7), vertices: BufferId(44), ..plain(0, 0, targets::PARTICLES, false) }
+        .with_len(6);
+    for k in [kind::FLUID_WATER, kind::FLUID_FALLS] {
+        let f = WorldFrame { index: BufferId::NULL, commands: BufferId::NULL, counts: BufferId::NULL, kind: k, ..frame() };
+        let r = run(&mut s, &mut c, &dev, &f, &mut [tile], &[bind(h)]);
+        assert_eq!((r.out.status, r.out.drawn), (status::RECORDED, 1));
+    }
+    assert_eq!(s.live, live_bit(kind::FLUID_WATER) | live_bit(kind::FLUID_FALLS), "the waterfalls are said after the fluid water");
+}
