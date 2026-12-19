@@ -1,0 +1,234 @@
+//! The colour machinery against a fake device: programs and their pipelines, the bind plan, the arena and the
+//! recorder.
+
+use alloc::vec;
+use alloc::vec::Vec;
+
+use cx_vk::error::Refusal;
+use cx_vk::execute::encode::Encoder;
+use cx_vk::execute::stream::{Cmd, Reader};
+use cx_vk::types::{
+    BufferBinding, BufferId, DepthAttachment, DrawIndexedCmd, ImageBinding, ImageId, IndirectCmd, PipelineId, Rect,
+    SamplerId, ShaderId, VertexLayoutId,
+};
+
+use super::plan::{self, FLAG_DECAL_SURF, FLAG_SHADOW, class, sampled, ssbo, ubo};
+use super::*;
+use crate::fake::FakeDevice;
+
+fn e(binding: u32, class: u8, kind: u8) -> PlanEntry {
+    PlanEntry { binding, class, kind, ..PlanEntry::default() }
+}
+
+fn table() -> FrameBinds {
+    let mut t = FrameBinds::default();
+    t.ubo[ubo::ZERO as usize].buffer = BufferId(1);
+    t.ubo[ubo::PASS as usize] = BufferBinding { slot: 0, buffer: BufferId(9), offset: 256, bytes: 3664 };
+    t.ssbo[ssbo::ZERO as usize].buffer = BufferId(2);
+    t.ssbo[ssbo::DRAW as usize].buffer = BufferId(20);
+    t.sampled[sampled::SUN_SHADOW as usize] = ImageBinding { slot: 0, image: ImageId(30), sampler: SamplerId(3), mip: 0 };
+    for (k, s) in t.stand_in.iter_mut().enumerate() {
+        *s = ImageBinding { slot: 0, image: ImageId(100 + k as u32), sampler: SamplerId(4), mip: 0 };
+    }
+    t.decal = [ImageId(40), ImageId(41)];
+    t.shadow = SamplerId(5);
+    t
+}
+
+#[test]
+fn the_plan_resolves_own_then_frame_then_stand_in() {
+    let plan = [
+        e(5, class::UBO, ubo::LOOSE),
+        e(6, class::UBO, ubo::PASS),
+        e(7, class::UBO, ubo::FLUID),
+        e(64, class::SSBO, ssbo::DRAW),
+        e(65, class::SSBO, ssbo::LIGHTS),
+        e(66, class::SSBO, ssbo::BONES),
+        PlanEntry { binding: 1, class: class::STORAGE_IMAGE, flags: FLAG_DECAL_SURF, ..PlanEntry::default() },
+        PlanEntry { binding: 3, class: class::SAMPLED, kind: sampled::SUN_SHADOW, stand_in: 3, flags: FLAG_SHADOW },
+        PlanEntry { binding: 4, class: class::SAMPLED, kind: sampled::SUN_DYN_SHADOW, stand_in: 3, flags: FLAG_SHADOW },
+        PlanEntry { binding: 8, class: class::SAMPLED, kind: sampled::DIFFUSE, stand_in: 0, flags: 0 },
+        PlanEntry { binding: 9, class: class::SAMPLED, kind: sampled::DIFFUSE, stand_in: 1, flags: 0 },
+    ];
+    assert!(plan::usable(&plan));
+    let t = table();
+    let loose = BufferBinding { slot: 0, buffer: BufferId(9), offset: 512, bytes: 96 };
+    let own_img = [ImageBinding { slot: 8, image: ImageId(77), sampler: SamplerId(7), mip: 0 }];
+    let own_ssbo = [BufferBinding { slot: 66, buffer: BufferId(88), offset: 0, bytes: 0 }];
+    let own = Own { sampled: &own_img, storage: &own_ssbo, ..Own::default() };
+    let mut s = SetScratch::default();
+    plan::resolve(&plan, &t, Some(loose), &own, &mut s).unwrap();
+    let b = s.bindings();
+    assert_eq!(b.uniforms, &[
+        BufferBinding { slot: 5, ..loose },
+        BufferBinding { slot: 6, buffer: BufferId(9), offset: 256, bytes: 3664 },
+        BufferBinding { slot: 7, buffer: BufferId(1), offset: 0, bytes: 0 },
+    ]);
+    assert_eq!(b.storage.iter().map(|x| (x.slot, x.buffer.0)).collect::<Vec<_>>(), vec![(64, 20), (65, 2), (66, 88)]);
+    assert_eq!(b.storage_images, &[ImageBinding { slot: 1, image: ImageId(41), ..ImageBinding::default() }]);
+    let smp: Vec<_> = b.sampled.iter().map(|x| (x.slot, x.image.0, x.sampler.0)).collect();
+    assert_eq!(smp, vec![(3, 30, 5), (4, 103, 4), (8, 77, 7), (9, 101, 4)], "shadow sampler, stand-ins by type, own wins");
+}
+
+#[test]
+fn a_block_the_frame_could_not_stage_sits_the_draw_out() {
+    let plan = [e(6, class::UBO, ubo::ENGINE)];
+    let mut s = SetScratch::default();
+    assert_eq!(plan::check(&plan, &table()), Err(Missing::Engine));
+    assert_eq!(plan::resolve(&plan, &table(), None, &Own::default(), &mut s), Err(Missing::Engine));
+    let mut t = table();
+    t.ubo[ubo::PASS as usize].buffer = BufferId::NULL;
+    assert_eq!(plan::check(&[e(6, class::UBO, ubo::PASS)], &t), Err(Missing::Pass));
+    plan::resolve(&[e(5, class::UBO, ubo::LOOSE)], &t, None, &Own::default(), &mut s).unwrap();
+    assert_eq!(s.bindings().uniforms[0].buffer, BufferId(1), "an unstaged loose block reads zero, as the C# bind");
+}
+
+#[test]
+fn a_plan_the_set_cannot_hold_is_refused() {
+    assert!(!plan::usable(&[e(0, 9, 0)]));
+    assert!(!plan::usable(&[e(0, class::UBO, ubo::KINDS as u8)]));
+    assert!(!plan::usable(&[PlanEntry { class: class::SAMPLED, stand_in: 8, ..PlanEntry::default() }]));
+    let many: Vec<_> = (0..13).map(|i| e(i, class::UBO, ubo::ZERO)).collect();
+    assert!(!plan::usable(&many));
+    assert!(plan::usable(&many[..12]));
+}
+
+#[test]
+fn a_program_makes_each_pipeline_once_and_takes_them_with_it() {
+    let dev = FakeDevice::new(1);
+    let mut c = ColourState::fresh(0);
+    let plan = [e(5, class::UBO, ubo::LOOSE)];
+    assert_eq!(c.add(&dev, ShaderId::NULL, ShaderId(2), &plan, "x"), 0);
+    assert_eq!(c.add(&dev, ShaderId(1), ShaderId(2), &[e(0, 7, 0)], "x"), 0);
+    let h = c.add(&dev, ShaderId(1), ShaderId(2), &plan, "dome");
+    assert_ne!(h, 0);
+    let st = PipeState { layout: VertexLayoutId(3), ..PipeState::default() };
+    let p = c.pipeline(&dev, h, &st, "sky").unwrap();
+    assert_eq!(c.pipeline(&dev, h, &st, "sky"), Some(p), "made once");
+    assert!(dev.has("vk dome sky"));
+    let d = dev.s.borrow().last_pipe.unwrap();
+    assert_eq!((d.vs, d.fs, d.layout), (ShaderId(1), ShaderId(2), VertexLayoutId(3)));
+    let st2 = PipeState { alpha_to_coverage: 1, ..st };
+    assert_ne!(c.pipeline(&dev, h, &st2, "sky").unwrap(), p);
+    assert_eq!(dev.live("pipeline"), 2);
+    assert!(c.remove(&dev, h));
+    assert_eq!(dev.live("pipeline"), 0);
+    assert!(!c.remove(&dev, h), "once");
+    assert_eq!(c.pipeline(&dev, h, &st, "sky"), None);
+    let h2 = c.add(&dev, ShaderId(1), ShaderId(2), &plan, "dome");
+    assert_eq!(h2 & 0xFFFF_FFFF, h & 0xFFFF_FFFF, "the slot is reused");
+    assert_ne!(h2, h, "under a new serial");
+}
+
+#[test]
+fn a_refused_pipeline_stays_refused() {
+    let dev = FakeDevice::new(1);
+    let mut c = ColourState::fresh(0);
+    let h = c.add(&dev, ShaderId(1), ShaderId(2), &[], "dome");
+    dev.refuse("vk dome sky", Refusal::Driver);
+    assert_eq!(c.pipeline(&dev, h, &PipeState::default(), "sky"), None);
+    dev.s.borrow_mut().refuse.clear();
+    assert_eq!(c.pipeline(&dev, h, &PipeState::default(), "sky"), None, "not asked again");
+    assert_eq!(dev.live("pipeline"), 0);
+}
+
+#[test]
+fn another_device_finds_none_of_the_old_programs() {
+    let (a, b) = (FakeDevice::new(1), FakeDevice::new(2));
+    let mut c = ColourState::fresh(0);
+    let h = c.add(&a, ShaderId(1), ShaderId(2), &[], "dome");
+    assert!(c.prog(&b, h).is_none());
+    let h2 = c.add(&b, ShaderId(1), ShaderId(2), &[], "dome");
+    assert_eq!(c.count(), 1, "the old device's programs went with it");
+    assert_ne!(h, h2);
+    assert!(c.prog(&b, h).is_none());
+    c.forget(2);
+    assert!(c.prog(&b, h2).is_none());
+}
+
+#[test]
+fn the_arena_aligns_reuses_and_uploads_the_call_s_range() {
+    let mut bytes = vec![0u8; 1024];
+    let mut a = Arena::new(&mut bytes, 100, 120, 64, BufferId(9)).unwrap();
+    let x = a.stage(&[1u8; 20]).unwrap();
+    assert_eq!((x.buffer, x.offset, x.bytes), (BufferId(9), 128, 20));
+    assert_eq!(a.stage(&[1u8; 20]).unwrap().offset, 128, "the same block again is the same offset");
+    assert_eq!(a.stage(&[2u8; 8]).unwrap().offset, 192);
+    assert!(a.stage(&[0u8; 900]).is_none(), "full");
+    assert_eq!(a.used(), 200);
+    let mut enc = Encoder::new();
+    a.upload(&mut enc);
+    let mut r = Reader::new(enc.bytes().unwrap()).unwrap();
+    match r.next().unwrap() {
+        Some(Cmd::UpdateBuffer { head, bytes }) => {
+            assert_eq!((head.buffer, head.offset, bytes.len()), (BufferId(9), 100, 100));
+            assert_eq!(bytes[28..48], [1u8; 20]);
+        }
+        other => panic!("{other:?}"),
+    }
+    assert!(Arena::new(&mut [0u8; 8], 4, 2, 16, BufferId(1)).is_none());
+    assert!(Arena::new(&mut [0u8; 8], 0, 0, 12, BufferId(1)).is_none());
+}
+
+#[test]
+fn the_recorder_elides_repeats_and_draws_layered_indirect_counts() {
+    let mut enc = Encoder::new();
+    let depth = DepthAttachment { image: ImageId(7), layer: -1, ..DepthAttachment::default() };
+    let mut r = Recorder::open(&mut enc, &[], Some(depth), Rect { x: 0, y: 0, w: 512, h: 512 }, (0.0, 1.0));
+    let set = SetScratch::default();
+    for i in 0..2 {
+        r.pipeline(PipelineId(5));
+        r.vertex_buffer(BufferId(3), 0);
+        r.bind(&set);
+        r.push(64, &[1u8; 16]);
+        r.draw(Draw::Indirect(IndirectCmd {
+            commands: BufferId(10),
+            offset: i * 200,
+            max_draws: 12,
+            count: BufferId(11),
+            count_offset: i * 4,
+            ..IndirectCmd::default()
+        }));
+    }
+    r.pipeline(PipelineId(6));
+    r.push(64, &[1u8; 16]);
+    r.draw(Draw::Indexed(DrawIndexedCmd { indices: 3, insts: 1, ..DrawIndexedCmd::default() }));
+    r.close();
+    let mut r = Reader::new(enc.bytes().unwrap()).unwrap();
+    let mut seen = Vec::new();
+    while let Some(c) = r.next().unwrap() {
+        seen.push(match c {
+            Cmd::BeginRenderPass { pass, colors } => {
+                assert!(colors.is_empty());
+                assert_eq!(pass.depth.layer, -1);
+                "begin"
+            }
+            Cmd::SetViewport(_) => "viewport",
+            Cmd::SetDepthRange(_) => "range",
+            Cmd::SetPipeline(_) => "pipe",
+            Cmd::BindVertexBuffer(_) => "vbo",
+            Cmd::BindSet { .. } => "set",
+            Cmd::PushConstants { .. } => "push",
+            Cmd::DrawIndexedIndirect(c) => {
+                assert_eq!(c.count, BufferId(11));
+                "indirect"
+            }
+            Cmd::DrawIndexed(_) => "draw",
+            Cmd::EndRenderPass => "end",
+            other => panic!("{other:?}"),
+        });
+    }
+    assert_eq!(seen, [
+        "begin", "viewport", "range", "pipe", "vbo", "set", "push", "indirect", "set", "indirect", "pipe", "push",
+        "draw", "end",
+    ]);
+}
+
+#[test]
+fn engine_blend_indices_map_as_the_shim_s() {
+    use cx_vk::types::BlendFactor as F;
+    let want = [F::SrcAlpha, F::OneMinusSrcAlpha, F::One, F::Zero, F::DstColor, F::SrcColor, F::OneMinusDstAlpha, F::SrcAlpha];
+    for (i, f) in want.iter().enumerate() {
+        assert_eq!(engine_factor(i as u8), *f as u8);
+    }
+}

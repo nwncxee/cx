@@ -43,6 +43,10 @@
 //! exported view (`SsaoView`: an image id and whether it is this frame's); the C# frame passes ids between C#
 //! passes and Rust ones.
 //!
+//! **Colour programs.** A pass that draws world geometry with the shim's colour programs (reflected loose
+//! blocks, the shared bind plan, the frame's uniform arena) uses [`colour`]; its docs hold that how-to, and the
+//! sky ([`sky`]) is the worked example.
+//!
 //! **Hot path.** A record allocates nothing once warm: the encoder's buffer is reused, the bindings are arrays on
 //! the stack, and logging (which formats) happens only on a change.
 //!
@@ -64,6 +68,7 @@ extern crate std;
 
 pub mod bloom;
 pub mod caster_gather;
+pub mod colour;
 pub mod device;
 pub mod encoded;
 pub mod fog;
@@ -73,6 +78,7 @@ pub mod reflect;
 pub mod resolve;
 pub mod post_aux;
 pub mod stack;
+pub mod sky;
 pub mod sky_view;
 pub mod ssao;
 
@@ -117,6 +123,8 @@ pub const PASS_RESOLVE: u8 = 30;
 pub const PASS_POST_AUX: u8 = 31;
 /// The post stack's stages and SMAA's passes, in slots the shim picks (`stack::SLOTS`).
 pub const PASS_STACK: u8 = 32;
+/// The sky dome: its programs are the shim's colour programs ([`colour::program`]); it only drops here.
+pub const PASS_SKY: u8 = 20;
 
 /// Loads one program slot of `pass`. 0 or a refusal code; [`status::BAD_SLOT`] for an unknown pass or slot.
 pub fn load_program(dev: &impl PassDevice, pass: u8, slot: u8, a: &[u8], b: &[u8], last: bool) -> u8 {
@@ -153,6 +161,7 @@ pub fn drop_programs(dev: &impl PassDevice, pass: u8) -> bool {
         PASS_RESOLVE => resolve::RESOLVE.lock().drop_programs(dev),
         PASS_POST_AUX => post_aux::POST_AUX.lock().drop_programs(dev),
         PASS_STACK => stack::STACK.lock().drop_programs(dev),
+        PASS_SKY => sky::SKY.lock().drop_programs(dev),
         _ => return false,
     }
     true
@@ -169,6 +178,8 @@ pub fn forget_device(key: usize) {
     resolve::RESOLVE.lock().forget(key);
     post_aux::POST_AUX.lock().forget(key);
     stack::STACK.lock().forget(key);
+    colour::COLOUR.lock().forget(key);
+    sky::SKY.lock().forget(key);
 }
 
 /// Serialises tests that share the process-wide owners (a test module, so the statics gate does not count it).

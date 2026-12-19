@@ -24,7 +24,11 @@ internal static unsafe class SsaoPassVk
 
     /// <summary>Drop the SSAO pipelines on <paramref name="vk"/> (a shader reload), keeping the targets, block and
     /// history, and lift a stand-down.</summary>
-    internal static void DropPrograms(VkBackend vk) => RustHost.cxrs_alloy_programs_drop(vk.Handle, RustHost.PassSsao);
+    internal static void DropPrograms(VkBackend vk)
+    {
+        RustHost.cxrs_alloy_programs_drop(vk.Handle, RustHost.PassSsao);
+        Stale();
+    }
 
     /// <summary>Did the device refuse this pass? The SSAO video option is then inert.</summary>
     internal static bool Failed => RustHost.cxrs_alloy_ssao_failed() != 0;
@@ -38,9 +42,34 @@ internal static unsafe class SsaoPassVk
         return Encoding.UTF8.GetString(buf[..(int)Math.Min(n, (nuint)buf.Length)]);
     }
 
-    private static RustAlloySsaoView View
+    /// <summary>The published view, read from Rust once per frame and after each record or program change: the lit
+    /// binds read it up to twice a program, and each read was a call and the pass's lock.</summary>
+    private sealed class ViewState
     {
-        get { RustAlloySsaoView v; RustHost.cxrs_alloy_ssao_view(AlloyRenderer.FrameSeq, &v); return v; }
+        /// <summary>The frame <see cref="View"/> was read for; <see cref="int.MinValue"/> = read again.</summary>
+        public int Seq = int.MinValue;
+        public RustAlloySsaoView View;
+    }
+
+    private static readonly ViewState _view = new();
+
+    /// <summary>The next read asks Rust again: a record (whatever it answered) or a program change may have moved
+    /// what the lit stage reads.</summary>
+    private static void Stale() => _view.Seq = int.MinValue;
+
+    private static ref readonly RustAlloySsaoView View
+    {
+        get
+        {
+            ViewState s = _view;
+            int seq = AlloyRenderer.FrameSeq;
+            if (s.Seq != seq)
+            {
+                fixed (RustAlloySsaoView* v = &s.View) RustHost.cxrs_alloy_ssao_view(seq, v);
+                s.Seq = seq;
+            }
+            return ref s.View;
+        }
     }
 
     /// <summary>This frame's visibility is in <see cref="Visibility"/>: the lit stage may read it. False before the
@@ -96,6 +125,7 @@ internal static unsafe class SsaoPassVk
             Proj = *proj, Vp = vp, VpClean = vpClean,
         };
         RustAlloySsaoOut o;
+        Stale();
         int evictions = 0;
         bool lastTry = false;
         for (int round = 0; round < MaxRounds; round++)
