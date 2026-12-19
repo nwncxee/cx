@@ -884,3 +884,45 @@ fn the_water_cover_draws_its_own_table_by_format_into_a_cover_layer_under_gl_dep
     );
     assert_eq!(kind::name(kind::WATER_COVER), "the water cover");
 }
+
+#[test]
+fn the_fluid_water_draws_its_own_vertices_and_the_waterfalls_blend_over_a_separate_alpha() {
+    let _serial = TEST_SERIAL.lock();
+    let dev = FakeDevice::new(1);
+    let (mut s, mut c) = (WorldState::fresh(0), ColourState::fresh(0));
+    let h = c.add(&dev, ShaderId(1), ShaderId(2), &plan(), "fluid water");
+    // no commands and no index: the tiles' own vertices
+    let f = WorldFrame { index: BufferId::NULL, commands: BufferId::NULL, counts: BufferId::NULL, kind: kind::FLUID_WATER, ..frame() };
+    let tile = |first, verts, targets, blend| WorldBatch {
+        push: WorldPush { alpha_cut: 0.1, ..WorldPush::default() },
+        plain: plain::VERTICES,
+        layout: VertexLayoutId(7),
+        vertices: BufferId(44),
+        blend,
+        ..plain(0, first, targets, false)
+    }
+    .with_len(verts);
+    let bare = WorldBatch { vertices: BufferId::NULL, ..tile(0, 6, targets::PARTICLES, 0) };
+    let mut batches = [tile(0, 12, targets::PARTICLES, 2), bare, tile(18, 6, targets::FALLS, 0)];
+    let r = run(&mut s, &mut c, &dev, &f, &mut batches, &[WorldBind { flags: flags::REACT, ..bind(h) }]);
+    assert_eq!((r.out.status, r.out.drawn, r.out.draws, r.out.sat_out), (status::RECORDED, 2, 2, 1), "one with no vertices sits out");
+    let (mut draws, mut vbos) = (Vec::new(), Vec::new());
+    for c in cmds(&r.words) {
+        match c {
+            Cmd::Draw(d) => draws.push((d.verts, d.insts, d.first_vert, d.first_inst)),
+            Cmd::BindVertexBuffer(b) => vbos.push(b.buffer),
+            Cmd::BindIndexBuffer(_) | Cmd::DrawIndexedIndirect(_) | Cmd::DrawIndexedMulti { .. } => panic!("the tiles draw no index"),
+            _ => {}
+        }
+    }
+    assert_eq!(draws, vec![(12, 1, 0, 0), (6, 1, 18, 0)]);
+    assert_eq!(vbos, vec![BufferId(44)], "the tiles' vertices, bound once for both");
+    let falls = dev.s.borrow().last_pipe.unwrap();
+    assert_eq!((falls.layout, falls.targets.color_count, falls.targets.depth), (VertexLayoutId(7), 2, Format::D32F as u8));
+    assert_eq!(
+        (falls.blend[0].src_rgb, falls.blend[0].dst_rgb, falls.blend[0].src_a, falls.blend[0].dst_a),
+        (BlendFactor::SrcAlpha as u8, BlendFactor::OneMinusSrcAlpha as u8, BlendFactor::One as u8, BlendFactor::OneMinusSrcAlpha as u8)
+    );
+    assert_eq!((falls.blend[1].enable, falls.blend[1].dst_rgb), (1, BlendFactor::OneMinusSrcColor as u8), "the mask takes coverage");
+    assert_eq!((kind::name(kind::FLUID_WATER), kind::name(kind::FLUID_FALLS)), ("the fluid water", "the waterfalls"));
+}
