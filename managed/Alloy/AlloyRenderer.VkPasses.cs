@@ -377,8 +377,6 @@ public sealed unsafe partial class AlloyRenderer
             ok &= VkWaterIssue(ref b, _gBlendEnd, _gWaterEnd, vp, viewport, near, far, indirect, out bool drewStockWater);
             if (!ok || !drewStockWater) VkWorldAbandon(arena0);
             if (!ok) return false;
-            ReadOnlySpan<ImageId> snap = [_vkWater.Col, _vkWater.Dep];
-            if (_vkWater.Ready) cl.ReadImages(snap);
             if (drewStockWater && !VkWorldFlush(cl, s, arena0, colors[..1], in sceneDepth, w, h, indirect, CullPassVk.PhaseColour)) return false;
             VkFluidWaterPass(vk, cl, s, in vp, viewport, near, far, log);
             cl.EndLabel();

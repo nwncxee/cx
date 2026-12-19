@@ -618,15 +618,16 @@ public sealed unsafe partial class AlloyRenderer
         if (!anyVisible) return;
 
         VkWaterState w = _vkWater;
-        if (!w.Ready || w.Col.IsNull || w.Dep.IsNull) return;
+        if (!w.Ready || w.Col.IsNull || w.Dep.IsNull || w.W != vw || w.H != vh) return;
         PipelineId wfPipe = VkFluidWaterfallPipe(vk, s, p);
         if (wfPipe.IsNull) return;
 
         cl.BeginLabel("fluid waterfalls"u8);
-        var region = new ImageRegion(0, 0, 0, 0);
-        cl.CopyImage(new CopyImageCmd(c.Hdr, region, w.Col, region, vw, vh, 1));
-        cl.CopyImage(new CopyImageCmd(c.Depth, region, w.Dep, region, vw, vh, 1));
-        cl.ReadImages([w.Col, w.Dep]);
+        if (!VkWaterSnapshot(vk, cl, w, RustHost.WaterCopyColour | RustHost.WaterCopyDepth | RustHost.WaterRead, vw, vh))
+        {
+            cl.EndLabel();
+            return;
+        }
 
         int arena0 = c.ArenaUsed;
         Array.Clear(p.Block);

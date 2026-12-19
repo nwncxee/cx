@@ -3408,12 +3408,8 @@ public sealed unsafe partial class AlloyRenderer
         }
         cl.EndLabel();
 
-        VkWaterState ws = _vkWater;
-        if (ws.Dev != vk) _vkWater = ws = new VkWaterState { Dev = vk, View = ws.View, Proj = ws.Proj };
-        if (!VkWaterTargetsEnsure(vk, ws, w, h, log)) return;
-        var region = new ImageRegion(0, 0, 0, 0);
-        cl.CopyImage(new CopyImageCmd(c.Depth, region, ws.Dep, region, w, h, 1));
-        cl.ReadImages([ws.Dep]);
+        VkWaterState ws = VkWaterOn(vk);
+        if (!VkWaterSnapshot(vk, cl, ws, RustHost.WaterCopyDepth | RustHost.WaterRead, w, h)) return;
         ws.Ready = true;
 
         cl.BeginLabel("fluid drips"u8);
@@ -3528,12 +3524,8 @@ public sealed unsafe partial class AlloyRenderer
         if (!VkFluidWaterProgramEnsure(vk, log) || !VkFluidUnderwaterEnsure(vk, s, log))
             return;
 
-        VkWaterState ws = _vkWater;
-        if (ws.Dev != vk) _vkWater = ws = new VkWaterState { Dev = vk, View = ws.View, Proj = ws.Proj };
-        if (!VkWaterTargetsEnsure(vk, ws, w, h, log)) return;
-        if (ws.Noise.IsNull)
-            ws.Noise = vk.CreateSampler(new SamplerDesc(Filter.Linear, Filter.Linear, MipMode.None, Wrap.Repeat));
-        if (ws.Noise.IsNull) return;
+        VkWaterState ws = VkWaterOn(vk);
+        if (!VkWaterSamplers(vk, ws)) return;
 
         // Ensure CxFluid UBO is fresh this frame even when no water tile ran earlier (e.g. looking straight down or surfacing).
         ref VkFluidArea a = ref s.Area.Current;
@@ -3563,10 +3555,11 @@ public sealed unsafe partial class AlloyRenderer
         camUp = ul > 1e-6f ? camUp / ul : Vector3.UnitZ;
 
         cl.BeginLabel("fluid underwater"u8);
-        var region = new ImageRegion(0, 0, 0, 0);
-        cl.CopyImage(new CopyImageCmd(c.Hdr, region, ws.Col, region, w, h, 1));
-        cl.CopyImage(new CopyImageCmd(c.Depth, region, ws.Dep, region, w, h, 1));
-        cl.ReadImages([ws.Col, ws.Dep]);
+        if (!VkWaterSnapshot(vk, cl, ws, RustHost.WaterCopyColour | RustHost.WaterCopyDepth | RustHost.WaterRead, w, h))
+        {
+            cl.EndLabel();
+            return;
+        }
         ws.Ready = true;
 
         int arena0 = c.ArenaUsed;
