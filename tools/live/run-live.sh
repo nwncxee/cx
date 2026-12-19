@@ -539,16 +539,14 @@ done
 # xtool.py), and the time it started is kept beside the time the wave file appeared, to line the two up.
 REC_PID=""
 if [ -n "$RECORD" ] && alive "$CLIENT_PID"; then
-    winid=$(python3 "$ROOT/tools/live/xtool.py" winid "$DISP" 2>/dev/null)
-    if [ -n "$winid" ]; then
-        date +%s.%N > "$OUT/record-video.start"
-        ffmpeg -nostdin -v error -y -f x11grab -framerate 30 -window_id "$winid" -i "$DISP" \
-            -c:v libx264 -preset veryfast -crf 20 -pix_fmt yuv420p "$OUT/record-video.mkv" > "$OUT/record-ffmpeg.log" 2>&1 &
-        REC_PID=$!
-        echo "run-live: recording  window $winid to $RECORD"
-    else
-        echo "run-live: --record found no client window to grab"
-    fi
+    # xtool.py film streams the window's frames (the stock ffmpeg build has no x11grab); ffmpeg stamps each with the
+    # wall clock, so a slow grab costs smoothness, never sync.
+    date +%s.%N > "$OUT/record-video.start"
+    ( python3 "$ROOT/tools/live/xtool.py" film "$DISP" 20 2>>"$OUT/record-ffmpeg.log" \
+        | ffmpeg -nostdin -v error -y -use_wallclock_as_timestamps 1 -f rawvideo -pix_fmt bgr0 -video_size "${WIDTH}x${HEIGHT}" -i - \
+            -c:v libx264 -preset veryfast -crf 20 -pix_fmt yuv420p -fps_mode vfr "$OUT/record-video.mkv" ) >> "$OUT/record-ffmpeg.log" 2>&1 &
+    REC_PID=$!
+    echo "run-live: recording  the client window to $RECORD"
 fi
 
 thread_states=""
@@ -658,8 +656,8 @@ alive_before_shutdown=0
 alive "$CLIENT_PID" && alive_before_shutdown=1
 audio_clients=$(live_audio_clients "$RUN_TAG")
 if [ -n "$REC_PID" ]; then
-    # SIGINT, not KILL: ffmpeg writes the container's index on the way out.
-    kill -INT "$REC_PID" 2>/dev/null
+    # End the frame stream: ffmpeg sees its input close and writes the container's index on the way out.
+    pkill -INT -f "xtool.py film $DISP" 2>/dev/null
     for _ in $(seq 1 20); do kill -0 "$REC_PID" 2>/dev/null || break; sleep 0.5; done
 fi
 

@@ -20,7 +20,9 @@ Xwayland server gamescope nests for the client:
                                        cursor:<tag> (log which pointer shape the X server shows: its size, hotspot and a
                                                      hash of its pixels, so a held cursor and the arrow tell apart)
     xtool.py close :N                WM_DELETE_WINDOW to the client window -- SDL turns it into SDL_QUIT
-    xtool.py winid :N                the client window's id, in hex, for a recorder that grabs it (exit 1 if none yet)
+    xtool.py film  :N <fps>          raw BGRX frames of the client window to stdout, one every 1/fps s, until the display
+                                       or the pipe goes; the size goes to stderr first as WxH (ffmpeg's x11grab is not
+                                       in every build, so the harness's recorder reads these)
 
 `shot` prefers the client's own window: under gamescope the root window is composited by gamescope
 itself and can read back blank, while the redirected client window still holds the frame it presented.
@@ -305,11 +307,31 @@ def cmd_close(dpy):
     print("WM_DELETE_WINDOW sent")
 
 
-def cmd_winid(dpy):
+def cmd_film(dpy, fps):
     win = client_window(dpy)
     if win is None:
-        raise SystemExit(1)
-    print(hex(win.id))
+        raise SystemExit("xtool film: no client window")
+    geom = win.get_geometry()
+    size = geom.width * geom.height * 4
+    sys.stderr.write(f"{geom.width}x{geom.height}\n")
+    sys.stderr.flush()
+    out = sys.stdout.buffer
+    period = 1.0 / fps
+    due = time.monotonic()
+    while True:
+        frame = grab(win, geom)[:size]
+        try:
+            out.write(frame)
+            out.flush()
+        except BrokenPipeError:
+            return
+        due += period
+        # A slow grab drops frames rather than drifting: the reader stamps each with the wall clock.
+        lag = due - time.monotonic()
+        if lag > 0:
+            time.sleep(lag)
+        else:
+            due = time.monotonic()
 
 
 def main():
@@ -329,8 +351,8 @@ def main():
             cmd_keys(dpy, sys.argv[3])
         elif cmd == "close":
             cmd_close(dpy)
-        elif cmd == "winid":
-            cmd_winid(dpy)
+        elif cmd == "film":
+            cmd_film(dpy, float(sys.argv[3]))
         else:
             raise SystemExit(f"xtool: unknown command {cmd!r}")
     except (ConnectionResetError, BrokenPipeError, OSError) as e:
