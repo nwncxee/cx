@@ -358,3 +358,19 @@ fn another_device_starts_over() {
     s.forget(1);
     assert_eq!(s.view(), LightmapView::default());
 }
+
+#[test]
+fn a_second_device_keeps_the_first_ones_state() {
+    let _serial = TEST_SERIAL.lock();
+    let (game, capped) = (FakeDevice::new(1), FakeDevice::new(2));
+    let mut all = LightmapDevices::new();
+    let mut out = LightmapOut::default();
+    all.on(1).scratch(&game, HALF, true, &mut out);
+    assert_eq!(out.status, status::READY);
+    let held = all.on(1).view();
+    all.on(2).scratch(&capped, HALF, true, &mut out);
+    assert_eq!(all.on(1).view(), held);
+    all.forget(2);
+    assert_eq!(all.on(2).view(), LightmapView::default());
+    assert_eq!(all.on(1).view(), held);
+}

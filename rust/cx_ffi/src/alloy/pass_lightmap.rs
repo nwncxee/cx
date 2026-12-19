@@ -62,8 +62,9 @@ unsafe fn with(
         return FAILED;
     }
     let mut o = LightmapOut::default();
-    let mut s = LIGHTMAP.lock();
-    op(d, &mut s, &mut o);
+    let mut all = LIGHTMAP.lock();
+    let s = all.on(cx_alloy::device::PassDevice::key(d));
+    op(d, s, &mut o);
     unsafe {
         view.write(s.view());
         out.write(o);

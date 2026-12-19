@@ -44,8 +44,14 @@ const PAGE_C: i32 = PAGE / 2;
 /// The mesh arena's vertex formats (C# `MeshArena.Formats`); format 0 is `Static`.
 pub const FORMATS: usize = 4;
 
-/// The format names a bake pipeline's label carries (C# `MeshArena.Fmt`).
-const FMT_NAMES: [&str; FORMATS] = ["Static", "Skinned", "StaticUv", "SkinnedUv"];
+/// A bake pipeline's label tail per format (C# `MeshArena.Fmt`), coverage then light: a table, so a bake frame
+/// that makes its pipelines formats no label.
+const LABELS: [[&str; 2]; FORMATS] = [
+    ["Static coverage", "Static light"],
+    ["Skinned coverage", "Skinned light"],
+    ["StaticUv coverage", "StaticUv light"],
+    ["SkinnedUv coverage", "SkinnedUv light"],
+];
 
 /// Superseded page arrays held until the next frame: the frame's list still copies out of them.
 const PRIOR: usize = 4;
@@ -612,7 +618,7 @@ impl LightmapState {
         *out = LightmapOut::default();
         self.adopt(dev.key());
         let ok = !layout.is_null()
-            && [false, true].into_iter().all(|light| colours.pipeline(dev, prog, &pipe_state(layout, light), &what(0, light)).is_some());
+            && [false, true].into_iter().all(|light| colours.pipeline(dev, prog, &pipe_state(layout, light), what(0, light)).is_some());
         out.status = if ok { status::READY } else { status::FAILED };
     }
 
@@ -641,12 +647,12 @@ impl LightmapState {
             if i >= FORMATS || !pipes[i].is_null() || f.vertices[i].is_null() || f.layouts[i].is_null() {
                 continue;
             }
-            pipes[i] = colours.pipeline(dev, f.prog, &pipe_state(f.layouts[i], light), &what(i, light)).unwrap_or(PipelineId::NULL);
+            pipes[i] = colours.pipeline(dev, f.prog, &pipe_state(f.layouts[i], light), what(i, light)).unwrap_or(PipelineId::NULL);
         }
         let first = if f.layouts[0].is_null() {
             None
         } else {
-            colours.pipeline(dev, f.prog, &pipe_state(f.layouts[0], light), &what(0, light))
+            colours.pipeline(dev, f.prog, &pipe_state(f.layouts[0], light), what(0, light))
         };
         let Some(first) = first else {
             out.status = status::FAILED;
@@ -828,8 +834,8 @@ fn finish(r: Option<usize>, out: &mut LightmapOut) {
 }
 
 /// A bake pipeline's label tail: `{format} light|coverage` (`vk lightmap bake Static light`).
-fn what(fmt: usize, light: bool) -> alloc::string::String {
-    alloc::format!("{} {}", FMT_NAMES[fmt.min(FORMATS - 1)], if light { "light" } else { "coverage" })
+fn what(fmt: usize, light: bool) -> &'static str {
+    LABELS[fmt.min(FORMATS - 1)][usize::from(light)]
 }
 
 /// A bake step's pipeline: three RGBA16F planes summed (one/one) over a D16 depth, no culling (a chart's faces
@@ -864,5 +870,57 @@ pub fn pipe_state(layout: VertexLayoutId, light: bool) -> PipeState {
     }
 }
 
+/// Devices whose bake state is held at once: the game's, and a second the self-checks open beside it (a capped
+/// device for the VRAM examples) without the first one's objects being forgotten undestroyed.
+const DEVICES: usize = 2;
+
+/// The bake's state per open device. A third device takes the slot not used last, which starts over as
+/// [`LightmapState::adopt`] does.
+pub struct LightmapDevices {
+    slots: [LightmapState; DEVICES],
+    last: usize,
+}
+
+impl LightmapDevices {
+    pub const fn new() -> Self {
+        Self { slots: [LightmapState::fresh(0), LightmapState::fresh(0)], last: 0 }
+    }
+
+    /// The state for the device `key`: its own slot, else an empty one, else the one not used last.
+    pub fn on(&mut self, key: usize) -> &mut LightmapState {
+        let i = self
+            .slots
+            .iter()
+            .position(|s| s.key == key)
+            .or_else(|| self.slots.iter().position(|s| s.key == 0))
+            .unwrap_or((self.last + 1) % DEVICES);
+        self.last = i;
+        &mut self.slots[i]
+    }
+
+    /// [`LightmapState::load_program`] on `dev`'s state.
+    pub fn load_program(&mut self, dev: &impl PassDevice, slot: u8, a: &[u8], b: &[u8], last: bool) -> u8 {
+        self.on(dev.key()).load_program(dev, slot, a, b, last)
+    }
+
+    /// [`LightmapState::drop_programs`] on `dev`'s state.
+    pub fn drop_programs(&mut self, dev: &impl PassDevice) {
+        self.on(dev.key()).drop_programs(dev);
+    }
+
+    /// [`LightmapState::forget`] on every slot.
+    pub fn forget(&mut self, key: usize) {
+        for s in &mut self.slots {
+            s.forget(key);
+        }
+    }
+}
+
+impl Default for LightmapDevices {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 /// The lifetime owner. Lock order: [`crate::colour::COLOUR`], this, then [`crate::encoded`].
-pub static LIGHTMAP: SpinMutex<LightmapState> = SpinMutex::new(LightmapState::fresh(0));
+pub static LIGHTMAP: SpinMutex<LightmapDevices> = SpinMutex::new(LightmapDevices::new());
