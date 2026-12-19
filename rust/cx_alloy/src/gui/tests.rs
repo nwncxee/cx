@@ -387,3 +387,17 @@ fn dropping_the_programs_lets_every_pipeline_go() {
     assert_eq!((dev.live("pipeline"), dev.live("shader")), (0, 0));
     assert_eq!(s.has(PROG_GUI), 0);
 }
+
+#[test]
+fn a_failed_reload_keeps_the_program_that_drew() {
+    let _serial = TEST_SERIAL.lock();
+    let dev = FakeDevice::new(1);
+    let mut s = begun(&dev, &[]);
+    let d = Decl::empty();
+    // a refused text on a slot holding a program: the program stays, nothing is remembered as refused
+    assert_ne!(s.load(&dev, PROG_GUI, &d.source(&bare(), &[1, 2, 3]), false, true), 0);
+    assert_eq!(s.has(PROG_GUI), 1);
+    // the same on an empty slot, last: refused
+    assert_ne!(s.load(&dev, PROG_SOLVE, &d.source(&bare(), &[1, 2, 3]), false, true), 0);
+    assert_eq!(s.has(PROG_SOLVE), 2);
+}

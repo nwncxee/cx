@@ -830,26 +830,28 @@ impl GuiState {
         }
     }
 
-    /// Loads program `id` from the shim's reflected text (replacing what was there): 0 or the refusal code. A
-    /// refusal that is `last` is said and remembered; `accum` marks an order-free accumulation variant.
+    /// Loads program `id` from the shim's reflected text (replacing what was there only once it reflected): 0 or the
+    /// refusal code. A refusal that is `last` on a slot holding no program is said and remembered; `accum` marks an
+    /// order-free accumulation variant.
     pub fn load(&mut self, dev: &impl PassDevice, id: u32, src: &Source<'_>, accum: bool, last: bool) -> u8 {
         self.adopt(dev.key());
         if id == NO_PROG || id as usize >= 1 << 16 {
             return status::BAD_SLOT;
         }
-        self.drop_one(dev, id);
         let i = id as usize;
         if self.progs.len() <= i {
             self.progs.resize_with(i + 1, || Entry::Empty);
         }
         match Reflected::load_with(dev, src, role_of) {
             Ok(r) => {
+                self.drop_one(dev, id);
                 let t = Terms::of(&r);
                 self.progs[i] = Entry::Ready(Prog { r, t, pipes: Vec::new(), accum });
                 0
             }
             Err(r) => {
-                if last {
+                // A failed reload keeps the program that drew before it; only a slot with none is refused.
+                if last && !matches!(self.progs[i], Entry::Ready(_)) {
                     self.progs[i] = Entry::Refused;
                     global_always(&format!("reflected program {}: REFUSED (logged above) -- its stage sits out", src.label));
                 }
