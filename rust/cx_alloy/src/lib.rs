@@ -43,6 +43,10 @@
 //! exported view (`SsaoView`: an image id and whether it is this frame's); the C# frame passes ids between C#
 //! passes and Rust ones.
 //!
+//! **Colour programs.** A pass that draws world geometry with the shim's colour programs (reflected loose
+//! blocks, the shared bind plan, the frame's uniform arena) uses [`colour`]; its docs hold that how-to, and the
+//! sky ([`sky`]) is the worked example.
+//!
 //! **Hot path.** A record allocates nothing once warm: the encoder's buffer is reused, the bindings are arrays on
 //! the stack, and logging (which formats) happens only on a change.
 //!
@@ -64,10 +68,12 @@ extern crate std;
 
 pub mod bloom;
 pub mod caster_gather;
+pub mod colour;
 pub mod device;
 pub mod encoded;
 pub mod fog;
 pub mod motion;
+pub mod sky;
 pub mod sky_view;
 pub mod ssao;
 
@@ -106,6 +112,8 @@ pub const PASS_FOG: u8 = 4;
 pub const PASS_SKY_VIEW: u8 = 10;
 /// The caster cull's two embedded stages (slots `caster_gather::SLOT_VIEW`, `SLOT_LAYER`).
 pub const PASS_CASTER_GATHER: u8 = 11;
+/// The sky dome: its programs are the shim's colour programs ([`colour::program`]); it only drops here.
+pub const PASS_SKY: u8 = 20;
 
 /// Loads one program slot of `pass`. 0 or a refusal code; [`status::BAD_SLOT`] for an unknown pass or slot.
 pub fn load_program(dev: &impl PassDevice, pass: u8, slot: u8, a: &[u8], b: &[u8], last: bool) -> u8 {
@@ -127,6 +135,7 @@ pub fn drop_programs(dev: &impl PassDevice, pass: u8) -> bool {
         PASS_BLOOM => bloom::BLOOM.lock().drop_programs(dev),
         PASS_FOG => fog::FOG.lock().drop_programs(dev),
         PASS_SKY_VIEW => sky_view::SKY_VIEW.lock().drop_programs(dev),
+        PASS_SKY => sky::SKY.lock().drop_programs(dev),
         _ => return false,
     }
     true
@@ -140,6 +149,8 @@ pub fn forget_device(key: usize) {
     fog::FOG.lock().forget(key);
     sky_view::SKY_VIEW.lock().forget(key);
     caster_gather::CASTER_GATHER.lock().forget(key);
+    colour::COLOUR.lock().forget(key);
+    sky::SKY.lock().forget(key);
 }
 
 /// Serialises tests that share the process-wide owners (a test module, so the statics gate does not count it).
