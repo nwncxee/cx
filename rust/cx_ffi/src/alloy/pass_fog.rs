@@ -44,7 +44,7 @@ unsafe fn items<'a, T>(p: *const T, n: u32) -> Option<&'a [T]> {
 
 /// # Safety
 /// `s` readable and aligned, its arrays as [`items`].
-unsafe fn set_in<'a>(s: *const FogBindSet) -> Option<Bindings<'a>> {
+pub(crate) unsafe fn set_in<'a>(s: *const FogBindSet) -> Option<Bindings<'a>> {
     if s.is_null() || !s.is_aligned() {
         return None;
     }

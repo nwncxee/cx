@@ -71,6 +71,7 @@ pub mod caster;
 pub mod caster_gather;
 pub mod colour;
 pub mod cull;
+pub mod deferred;
 pub mod device;
 pub mod encoded;
 pub mod fog;
@@ -135,6 +136,8 @@ pub const PASS_WORLD: u8 = 40;
 pub const PASS_CULL: u8 = 50;
 /// The layered shadow caster bake's draw loop: colour programs too; it only drops here.
 pub const PASS_CASTER: u8 = 41;
+/// The deferred path: sun, visibility record, mover debt, walk and film.
+pub const PASS_DEFERRED: u8 = 51;
 
 /// Loads one program slot of `pass`. 0 or a refusal code; [`status::BAD_SLOT`] for an unknown pass or slot.
 pub fn load_program(dev: &impl PassDevice, pass: u8, slot: u8, a: &[u8], b: &[u8], last: bool) -> u8 {
@@ -145,6 +148,7 @@ pub fn load_program(dev: &impl PassDevice, pass: u8, slot: u8, a: &[u8], b: &[u8
         PASS_FOG => fog::FOG.lock().load_program(dev, slot, a, b, last),
         PASS_CASTER_GATHER => caster_gather::CASTER_GATHER.lock().load_program(dev, slot, a),
         PASS_CULL => cull::CULL.lock().load_program(dev, slot, a),
+        PASS_DEFERRED => deferred::DEFERRED.lock().load_program(dev, slot, a, b, last),
         _ => status::BAD_SLOT,
     }
 }
@@ -175,6 +179,7 @@ pub fn drop_programs(dev: &impl PassDevice, pass: u8) -> bool {
         PASS_SKY => sky::SKY.lock().drop_programs(dev),
         PASS_WORLD => world::WORLD.lock().drop_programs(dev),
         PASS_CASTER => caster::CASTER.lock().drop_programs(dev),
+        PASS_DEFERRED => deferred::DEFERRED.lock().drop_programs(dev),
         _ => return false,
     }
     true
@@ -189,6 +194,7 @@ pub fn forget_device(key: usize) {
     sky_view::SKY_VIEW.lock().forget(key);
     caster_gather::CASTER_GATHER.lock().forget(key);
     cull::CULL.lock().forget(key);
+    deferred::DEFERRED.lock().forget(key);
     resolve::RESOLVE.lock().forget(key);
     post_aux::POST_AUX.lock().forget(key);
     stack::STACK.lock().forget(key);

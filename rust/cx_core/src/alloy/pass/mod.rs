@@ -2,6 +2,7 @@ pub mod area_border;
 pub mod bake_cache;
 pub mod caster_gather;
 pub mod cull;
+pub mod deferred;
 pub mod env;
 pub mod fog;
 pub mod lighting;
