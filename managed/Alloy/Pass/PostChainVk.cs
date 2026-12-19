@@ -48,9 +48,7 @@ internal static unsafe partial class PostChainVk
         /// the resolve and the log without asking again.</summary>
         public RustAlloyBloomOut Out;
         public BufferId Ubo;
-        public int UboUsed;
-        /// <summary>Post frames begun on this device: the Rust post passes' uniform arenas start over on a new one, as
-        /// <see cref="UboUsed"/> does.</summary>
+        /// <summary>Post frames begun on this device: the Rust post passes' uniform arenas start over on a new one.</summary>
         public uint Gen;
         public SamplerId Linear, Nearest, Repeat;
         public bool Said, VizSaid, EngineSaid, ResolveSaid;
@@ -628,33 +626,9 @@ internal static unsafe partial class PostChainVk
         return decl > 0 && src[at..decl].Contains($"layout({qualifier}, binding = 0) ", StringComparison.Ordinal);
     }
 
-    /// <summary>Open a capture into <paramref name="p"/>'s loose block: the <c>LooseBlock.Set</c> calls until
-    /// <see cref="Close"/> fill it.</summary>
-    internal static void Open(GuiVkProg p)
-    {
-        Array.Clear(p.Block);
-        if (p.Block.Length > 0) LooseBlock.Capture(p.Members, p.Block);
-    }
-
-    /// <summary>Close <see cref="Open"/>'s capture and append the block to the frame's post uniforms; its offset,
-    /// or -1 (said once) when they are full, which <see cref="Draw"/> then reads as zeros at 0.</summary>
-    internal static int Close(CommandList cl, GuiVkProg p)
-    {
-        if (p.Block.Length == 0) return 0;
-        LooseBlock.EndCapture();
-        PostVkState s = _s;
-        int align = Math.Max(s.Dev!.UniformAlign, 16);
-        int at = (s.UboUsed + align - 1) & ~(align - 1);
-        if (UboOver(at, p.Block.Length)) return 0;
-        cl.UpdateBuffer(s.Ubo, at, p.Block);
-        s.UboUsed = at + p.Block.Length;
-        return at;
-    }
-
     /// <summary>The frame's post uniforms start over; once per Vulkan frame, ahead of the first post draw.</summary>
     internal static void BeginFrame()
     {
-        _s.UboUsed = 0;
         _s.Gen++;
     }
 
