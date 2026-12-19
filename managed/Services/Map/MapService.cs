@@ -819,7 +819,7 @@ public sealed unsafe class MapService : IExtenderService
     {
         if (_s.LastSnapSec >= 0.0 && nowSec - _s.LastSnapSec < 0.001) return;
         _s.LastSnapSec = nowSec;
-        MapNative.FillSnapshot(_s.Model.Snap, nowSec, scanTransitions: MapKnobs.Transitions.V);
+        MapNative.FillSnapshot(_s.Model.Snap, nowSec);
         _s.Model.Tick(nowSec);
     }
 

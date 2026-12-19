@@ -821,7 +821,6 @@ flow in slot order; no rows is vanilla order, *Reset layout* drops the root kind
 | map.anim | Tile discovery animation | D | Wavefront / Soft fade / Off · Wavefront | U | L | Display & animations | Animates newly discovered tiles with an organic radial wavefront and golden shimmer, a gentle fade, or instant reveal. |
 | map.coords | Show coordinates | T | on | U | L | Display & animations | Displays player and cursor world coordinates and tile indices on the map and minimap. |
 | map.clock | Minimap clock | D | Local time / Server time / Module time / Off · Local time | U | L | Display & animations | Clock shown on the minimap: your local system time (default), server-pushed time with automatic timescale progression (falls back to module time), NWN module time, or off. |
-| map.transitions | Show explored transitions | T | on | U | L | Display & animations | Marks doors and triggers with area transitions once their tile has been explored. |
 | map.trail | Show breadcrumb trail | T | off | U | L | Display & animations | Draws a fading trail of your recent footsteps within the current area. |
 | map.cameracone | Show camera view cone | T | on | U | L | Display & animations | Draws the camera's field-of-view cone on the full area map. |
 | map.grid | Show tile grid | T | off | A | L | Display & animations | Draws subtle 10-metre tile boundaries over explored tiles on the full map. |

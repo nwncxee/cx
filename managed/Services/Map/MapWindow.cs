@@ -7,7 +7,7 @@ using static CX.Ui.PanelChrome;
 
 namespace CX.Services.Map;
 
-/// <summary>Sidebar row descriptor for the searchable full-map pin/marker/party/transition drawer.</summary>
+/// <summary>Sidebar row descriptor for the searchable full-map pin/marker/party drawer.</summary>
 internal struct MapSidebarEntry
 {
     public MapHitKind Kind;
@@ -485,21 +485,6 @@ internal sealed class MapWindow
                 Label = pm.Name, Badge = pm.IsOwnAssociate ? "Assoc" : "Party",
                 Color = pm.IsOwnAssociate ? (0.25f, 0.86f, 0.42f) : (0.92f, 0.28f, 0.28f),
             });
-        }
-        if (MapKnobs.Transitions.V)
-        {
-            for (int i = 0; i < snap.Transitions.Count; i++)
-            {
-                TransitionMarker tr = snap.Transitions[i];
-                if (!Matches(tr.Name, "transition")) continue;
-                _sideEntries.Add(new MapSidebarEntry
-                {
-                    Kind = MapHitKind.Transition, SourceIndex = i, Id = tr.ObjectId,
-                    Wx = tr.Wx, Wy = tr.Wy, Wz = snap.PlayerZ,
-                    Label = tr.Name, Badge = tr.IsDoor ? "Door" : "Exit",
-                    Color = tr.IsDoor ? (0.92f, 0.68f, 0.30f) : (0.45f, 0.85f, 0.80f),
-                });
-            }
         }
     }
 
@@ -992,7 +977,6 @@ internal sealed class MapWindow
                 ? (hit.Clickable ? $"{hit.Title}\n[Click to interact]" : hit.Title)
                 : $"{hit.Title}\n{TruncateTip(hit.Detail)}",
             MapHitKind.PartyMember => hit.Detail,
-            MapHitKind.Transition => $"{hit.Title}\n{hit.Detail}",
             _ => hit.Title ?? "",
         };
     }

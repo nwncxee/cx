@@ -21,10 +21,9 @@ internal static class MapSelfCheck
         check.Expect(MapKnobs.Minimap.Default && MapKnobs.Minimap.ServerHold == ServerHoldPolicy.DisableOnly,
                      "map.minimap defaults on and is DisableOnly for servers");
         check.Expect(MapKnobs.Coords.ServerHold == ServerHoldPolicy.DisableOnly
-                     && MapKnobs.Transitions.ServerHold == ServerHoldPolicy.DisableOnly
                      && MapKnobs.Trail.ServerHold == ServerHoldPolicy.DisableOnly
                      && MapKnobs.ClickWalk.ServerHold == ServerHoldPolicy.DisableOnly,
-                     "gameplay-assist knobs (coords/transitions/trail/clickwalk) are server DisableOnly");
+                     "gameplay-assist knobs (coords/trail/clickwalk) are server DisableOnly");
         check.Expect(MapKnobs.Shape.Default == MapKnobs.ShapeCircle && MapKnobs.Anim.Default == MapKnobs.AnimWave
                      && MapKnobs.LabelPos.Default == MapKnobs.LabelBelow && MapKnobs.LabelPos.ServerHold == ServerHoldPolicy.Allow,
                      "minimap defaults to circle shape, label below, and wavefront animation");
