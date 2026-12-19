@@ -158,6 +158,7 @@ const CLEAR: u8 = LoadOp::Clear as u8;
 fn the_records_keep_the_size_the_shim_mirrors() {
     use core::mem::size_of;
     assert_eq!(size_of::<GuiBind>(), 8);
+    assert_eq!(size_of::<GuiWinBind>(), 16);
     assert_eq!(size_of::<GuiLayer>(), 60);
     assert_eq!(size_of::<GuiDraw>(), 120);
     assert_eq!(size_of::<GuiView>(), 48);
@@ -329,7 +330,7 @@ fn windows_share_a_block_and_a_bind_while_their_fill_holds() {
     clip.cw = 30;
     clip.ch = 40;
     let cmds = [cmd(1.0), cmd(1.0), cmd(0.5), clip];
-    let binds = [GuiBind { image: TEX, sampler: LIN }, GuiBind::default()].repeat(cmds.len());
+    let binds = [GuiWinBind { tex: GuiBind { image: TEX, sampler: LIN }, pal: GuiBind::default() }; 4];
     let mut o = GuiOut::default();
     s.windows(&dev, &win(), &cmds, &binds, &[], &mut o);
     assert_eq!((o.drawn, o.skipped), (4, 0));

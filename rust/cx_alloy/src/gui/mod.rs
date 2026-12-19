@@ -167,6 +167,15 @@ pub struct GuiBind {
     pub sampler: SamplerId,
 }
 
+/// A window command's two binds, its texture and its palette (C# mirror `RustAlloyGuiWinBind`, 16 bytes); a null
+/// image reads the stand-in.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Pod, Zeroable)]
+#[repr(C)]
+pub struct GuiWinBind {
+    pub tex: GuiBind,
+    pub pal: GuiBind,
+}
+
 /// One captured layer (C# mirror `RustAlloyGuiLayer`, 60 bytes).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Pod, Zeroable)]
 #[repr(C)]
@@ -287,7 +296,8 @@ pub struct GuiFrame {
     pub engine_bytes: i32,
     /// The records' bone base (C# `DrawN * RecFloats / 4`).
     pub bone_start: i32,
-    pub time_of_day: f32,
+    /// The engine's `worldtimerTimeOfDay`, an int as the twin's `uTimeOfDay` declares it.
+    pub time_of_day: i32,
     /// The coverage layer's cut (`CoverageLayer.Cut`), and the `alloy.a2c` samples and the device's limit.
     pub cover_cut: f32,
     pub a2c: i32,
@@ -776,7 +786,7 @@ impl GuiState {
                 nearest: SamplerId::NULL,
                 engine_bytes: 0,
                 bone_start: 0,
-                time_of_day: 0.0,
+                time_of_day: 0,
                 cover_cut: 0.0,
                 a2c: 0,
                 max_samples: 0,
@@ -1577,7 +1587,7 @@ impl GuiState {
                 b.i32(t.row, d.row);
                 b.i32(t.slots, d.slots);
                 b.vec2(t.coverage, [cut, solid]);
-                b.f32(t.time, f.time_of_day);
+                b.i32(t.time, f.time_of_day);
                 b.vec2(t.screen, size);
             });
         }
@@ -1803,9 +1813,9 @@ impl GuiState {
     }
 
     /// CX's windows over the screen in a pass of their own (C# `Windows`): display space, depth off, one draw per
-    /// command under its scissor. `binds` holds two per command (its texture, its palette), resolved by the shim, and
+    /// command under its scissor. `binds` holds each command's texture and palette, resolved by the shim, and
     /// `rows` the palette icons' PLT rows. The shim uploads the vertices before.
-    pub fn windows(&mut self, dev: &impl PassDevice, w: &GuiWin, cmds: &[UiCmd], binds: &[GuiBind], rows: &[i32], out: &mut GuiOut) {
+    pub fn windows(&mut self, dev: &impl PassDevice, w: &GuiWin, cmds: &[UiCmd], binds: &[GuiWinBind], rows: &[i32], out: &mut GuiOut) {
         self.adopt(dev.key());
         if !self.begun || w.screen.is_null() {
             return self.answer(out, status::BAD_SLOT, None);
@@ -1815,7 +1825,7 @@ impl GuiState {
         self.answer(out, if ok { status::RECORDED } else { status::FAILED }, n)
     }
 
-    fn window_list(&mut self, dev: &impl PassDevice, e: &mut Encoder, w: &GuiWin, cmds: &[UiCmd], binds: &[GuiBind], rows: &[i32]) -> bool {
+    fn window_list(&mut self, dev: &impl PassDevice, e: &mut Encoder, w: &GuiWin, cmds: &[UiCmd], binds: &[GuiWinBind], rows: &[i32]) -> bool {
         let f = self.frame;
         self.open(e, w.screen, w.depth, w.present_w, w.present_h, w.fmt, false, false, [0.0; 4]);
         self.side.set_viewport(Rect { x: 0, y: 0, w: w.view_w, h: w.view_h });
@@ -1867,7 +1877,7 @@ impl GuiState {
                 let mut img = [ImageBinding::default(); 4];
                 let mut nt = 0;
                 let stand_in = (f.stand_in, f.nearest);
-                let bind = |k: usize| match binds.get(2 * i + k) {
+                let bind = |k: usize| match binds.get(i).map(|b| if k == 0 { b.tex } else { b.pal }) {
                     Some(b) if !b.image.is_null() => (b.image, b.sampler),
                     _ => stand_in,
                 };

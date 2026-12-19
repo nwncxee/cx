@@ -5,7 +5,7 @@
 //!
 //! **Thread:** every export is the game thread's.
 
-use cx_alloy::gui::{GUI, GuiBind, GuiDraw, GuiFrame, GuiLayer, GuiOut, GuiTheme, GuiView, GuiWin, UiCmd};
+use cx_alloy::gui::{GUI, GuiBind, GuiDraw, GuiFrame, GuiLayer, GuiOut, GuiTheme, GuiView, GuiWin, GuiWinBind, UiCmd};
 use cx_vk::Device;
 use cx_vk::types::VertexLayoutId;
 
@@ -172,7 +172,7 @@ pub unsafe extern "C" fn cxrs_alloy_gui_record(dev: *const Device, a: *const Gui
     unsafe { answer(out, o) }
 }
 
-/// Records CX's window list over `*win`: `cmds` (C#'s `UiCmd` list, read in place), two binds per command (its
+/// Records CX's window list over `*win`: `cmds` (C#'s `UiCmd` list, read in place), each command's binds (its
 /// texture, its palette) and the palette icons' PLT rows. As [`cxrs_alloy_gui_record`] answers.
 ///
 /// # Safety
@@ -185,7 +185,7 @@ pub unsafe extern "C" fn cxrs_alloy_gui_windows(
     win: *const GuiWin,
     cmds: *const UiCmd,
     cmd_n: usize,
-    binds: *const GuiBind,
+    binds: *const GuiWinBind,
     bind_n: usize,
     rows: *const i32,
     row_n: usize,
@@ -221,8 +221,8 @@ pub unsafe extern "C" fn cxrs_alloy_gui_theme(dev: *const Device, theme: *const 
 }
 
 /// The byte size of the mirrored struct `which` names, for the shim's mirror check: 0 `GuiBind`, 1 `GuiLayer`,
-/// 2 `GuiDraw`, 3 `GuiView`, 4 `GuiFrame`, 5 `UiCmd`, 6 `GuiWin`, 7 `GuiTheme`, 8 `GuiOut`, 9 `GuiArrays`; 0 for
-/// another.
+/// 2 `GuiDraw`, 3 `GuiView`, 4 `GuiFrame`, 5 `UiCmd`, 6 `GuiWin`, 7 `GuiTheme`, 8 `GuiOut`, 9 `GuiArrays`,
+/// 10 `GuiWinBind`; 0 for another.
 #[unsafe(no_mangle)]
 pub extern "C" fn cxrs_alloy_gui_abi_size(which: u8) -> usize {
     match which {
@@ -236,6 +236,7 @@ pub extern "C" fn cxrs_alloy_gui_abi_size(which: u8) -> usize {
         7 => size_of::<GuiTheme>(),
         8 => size_of::<GuiOut>(),
         9 => size_of::<GuiArrays>(),
+        10 => size_of::<GuiWinBind>(),
         _ => 0,
     }
 }
@@ -269,8 +270,8 @@ mod tests {
         assert_eq!(unsafe { slice_mut_in::<GuiDraw>(core::ptr::null_mut(), 2) }.map(|s| s.len()), None);
         assert_eq!(unsafe { slice_mut_in::<GuiDraw>(core::ptr::null_mut(), 0) }.map(|s| s.len()), Some(0));
         assert_eq!(unsafe { read_in::<GuiFrame>(core::ptr::null()) }, None);
-        let sizes: [usize; 10] = core::array::from_fn(|i| cxrs_alloy_gui_abi_size(i as u8));
-        assert_eq!(sizes, [8, 60, 120, 48, 96, 104, 180, 56, 24, 64]);
-        assert_eq!(cxrs_alloy_gui_abi_size(10), 0);
+        let sizes: [usize; 11] = core::array::from_fn(|i| cxrs_alloy_gui_abi_size(i as u8));
+        assert_eq!(sizes, [8, 60, 120, 48, 96, 104, 180, 56, 24, 64, 16]);
+        assert_eq!(cxrs_alloy_gui_abi_size(11), 0);
     }
 }
