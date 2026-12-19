@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using CX.Engine;
 using CX.Framework;
 using CX.Ui;
 using static CX.Ui.PanelChrome;
@@ -22,7 +23,6 @@ internal sealed class QuickcastWindow
 
     private const int MouseLeft = 1;
     private const int MouseRight = 3;
-
     private static readonly string[] RomanLevels = { "0", "I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX" };
     private static readonly string[] LevelHeaders = { "Level 0", "Level 1", "Level 2", "Level 3", "Level 4", "Level 5", "Level 6", "Level 7", "Level 8", "Level 9" };
     private static readonly string[] UsesLabels = CreateUsesLabels(33, prefix: "");
@@ -380,7 +380,22 @@ internal sealed class QuickcastWindow
                     _spellDragArmed = false;
                     _spellDragActive = false;
                     _tip.Cut();
-                    OnSpellContextMenu?.Invoke(x, y, hit.Entry, hit.Excluded);
+                    ReadySpellEntry e = hit.Entry;
+                    if (!RustHost.SpellQuickcastRightClickSelf(SpellbookKnobs.QuickcastRightSelf.V, (mods & SdlKeymod.Shift) != 0,
+                            e.UsesLeft, e.Info.TargetType, e.Info.Hostile))
+                    {
+                        OnSpellContextMenu?.Invoke(x, y, e, hit.Excluded);
+                    }
+                    else if (e.Info.HasSubSpells)
+                    {
+                        OnSound?.Invoke(SpellSounds.Button);
+                        OnSubSpellMenu?.Invoke(x, y, e, true);
+                    }
+                    else
+                    {
+                        FlashSpell(e.SpellId, e.Meta);
+                        OnCast?.Invoke(e, true);
+                    }
                     return true;
                 }
                 if (!clickThrough)

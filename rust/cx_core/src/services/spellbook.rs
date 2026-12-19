@@ -531,6 +531,16 @@ verus! {
     ) -> bool {
         pointer_hits && (overflows || !click_through)
     }
+
+    pub open spec fn spec_quickcast_right_click_self(
+        enabled: bool,
+        shift: bool,
+        uses_left: u8,
+        target_type: u16,
+        hostile: bool,
+    ) -> bool {
+        enabled && !shift && uses_left > 0 && (!hostile || (target_type & TARGET_SELF) != 0u16)
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -1462,6 +1472,28 @@ pub const fn quickcast_wheel_consumes(
     overflows: bool,
 ) -> bool {
     pointer_hits && (overflows || !click_through)
+}
+
+/// Decide whether a right-click on a Quickcast spell casts it on the caster at once instead of opening
+/// the spell's menu. Shift always asks for the menu, a spent spell has nothing to cast, and a hostile
+/// spell is cast on self only when `spells.2da` lets it target the caster.
+#[inline]
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
+    ensures
+        r == spec_quickcast_right_click_self(enabled, shift, uses_left, target_type, hostile),
+        !enabled ==> !r,
+        shift ==> !r,
+        uses_left == 0 ==> !r,
+        (enabled && !shift && uses_left > 0 && !hostile) ==> r,
+))]
+pub const fn quickcast_right_click_self(
+    enabled: bool,
+    shift: bool,
+    uses_left: u8,
+    target_type: u16,
+    hostile: bool,
+) -> bool {
+    enabled && !shift && uses_left > 0 && (!hostile || (target_type & TARGET_SELF) != 0)
 }
 
 /// Partition Quickcast's vertical interior (`[content_top, content_bottom]`) into the optional
@@ -2559,6 +2591,15 @@ mod tests {
         // Click-through on & unlocked: unlocked chrome (title/close/resize) captures.
         assert!(quickcast_hit_takes_pointer(true, true, false, false, false, false, true));
         assert!(!quickcast_hit_takes_pointer(true, true, false, false, false, false, false));
+
+        // Right-click self-cast: off, Shift and a spent spell all leave the menu; a buff casts; a hostile
+        // spell casts only when it may target the caster.
+        assert!(!quickcast_right_click_self(false, false, 3, TARGET_SELF, false));
+        assert!(!quickcast_right_click_self(true, true, 3, TARGET_SELF, false));
+        assert!(!quickcast_right_click_self(true, false, 0, TARGET_SELF, false));
+        assert!(quickcast_right_click_self(true, false, 1, TARGET_CREATURE, false));
+        assert!(!quickcast_right_click_self(true, false, 1, TARGET_CREATURE | TARGET_GROUND, true));
+        assert!(quickcast_right_click_self(true, false, 1, TARGET_SELF | TARGET_GROUND, true));
 
         // Wheel policy
         assert!(!quickcast_wheel_consumes(false, false, true));

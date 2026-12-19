@@ -5,10 +5,9 @@ using CX.Framework;
 
 namespace CX.Services.Spellbook;
 
-/// <summary>Per-(server, character) persistence (keyed by <see cref="PlayerIdentity.Key"/>, matching
-/// <c>RadialPins</c> context menu reordering) for Spellbook Memorization Loadouts, Quickbar Loadouts,
-/// Multi-Page Spell Radial Profiles, and Quickcast Exclusions, backed by Verus-verified Rust codecs
-/// and <see cref="KnobBag"/>.</summary>
+/// <summary>Per-character persistence for Spellbook Memorization Loadouts, Multi-Page Spell Radial Profiles,
+/// Quickcast Exclusions, and Auto-buff Sequences, backed by Rust codecs and <see cref="KnobBag"/>. The key is
+/// <see cref="PlayerIdentity.Key"/> (server and character) unless <c>spellbook.sharechar</c> drops the server.</summary>
 internal static class SpellbookStore
 {
     internal const int MaxRadialPages = 8;
@@ -16,6 +15,19 @@ internal static class SpellbookStore
     internal const int MaxLoadoutEntries = SpellbookSnapshot.MaxLevels * SpellbookSnapshot.MaxLevelSlots;
     internal const int MaxRadialSlots = MaxRadialPages * RadialWedges;
     internal const int CodecBufSize = 4096;
+    internal const int MaxBuffSteps = 64;
+    /// <summary>The server half of a key shared by every server; no address sanitizes to it.</summary>
+    internal const string SharedServerSeg = "all_servers";
+    /// <summary>What an empty sequence is stored as, so a bag entry never holds an empty value; it decodes to no steps.</summary>
+    private const string EmptySeq = "-";
+
+    private sealed class StoreState
+    {
+        /// <summary>The shared key whose first-use copy has already been looked at.</summary>
+        public string AdoptedId = "";
+    }
+
+    private static readonly StoreState _st = new();
 
     /// <summary>Sanitize a profile or loadout name into a safe <c>cx.cfg</c> bag key segment.</summary>
     internal static string SafeKey(string raw, int maxLen = 48) => RustHost.SpellSafeKey(raw, maxLen);
@@ -23,7 +35,89 @@ internal static class SpellbookStore
     /// <summary>Build a collision-free <c>cx.cfg</c> key segment preserving BOTH server and character from
     /// <see cref="PlayerIdentity.Key"/> (<c>server|character</c>), appending a short FNV-1a hash whenever either
     /// segment is truncated.</summary>
+    /// <remarks>With <c>spellbook.sharechar</c> on and a character in the key, the server half is
+    /// <see cref="SharedServerSeg"/> for every server, and the first use of that key copies this server's entries to it.</remarks>
     internal static string IdentityKey(string charKey)
+    {
+        string own = ServerIdentityKey(charKey);
+        if (!SpellbookKnobs.ShareServers.V) return own;
+        string shared = SharedIdentityKey(charKey);
+        if (shared.Length == 0) return own;
+        if (!string.Equals(_st.AdoptedId, shared, StringComparison.Ordinal))
+        {
+            _st.AdoptedId = shared;
+            AdoptInto(shared, own);
+        }
+        return shared;
+    }
+
+    /// <summary>The key every server shares for <paramref name="charKey"/>'s character, or "" when the key names none.</summary>
+    internal static string SharedIdentityKey(string charKey)
+    {
+        if (string.IsNullOrWhiteSpace(charKey)) return "";
+        int sep = charKey.IndexOf(PlayerIdentity.Sep, StringComparison.Ordinal);
+        if (sep < 0) return "";
+        string chr = charKey[(sep + PlayerIdentity.Sep.Length)..];
+        if (string.IsNullOrWhiteSpace(chr)) return "";
+        string combined = SharedServerSeg + "__" + SafeKey(chr, 24);
+        if (chr.Length > 24)
+            combined += "_" + Fnv1aHex(chr);
+        return combined;
+    }
+
+    /// <summary>Forget which shared key was last looked at, so the next <see cref="IdentityKey"/> looks again.</summary>
+    internal static void ResetAdoption() => _st.AdoptedId = "";
+
+    /// <summary>Copy <paramref name="fromId"/>'s entries to <paramref name="toId"/> in every bag where
+    /// <paramref name="toId"/> has none yet. The source keeps its entries, so turning sharing off loses nothing.</summary>
+    internal static void AdoptInto(string toId, string fromId)
+    {
+        if (string.Equals(toId, fromId, StringComparison.OrdinalIgnoreCase)) return;
+        AdoptBag(SpellbookKnobs.MemLoadouts, toId, fromId);
+        AdoptRadial(toId, fromId);
+        AdoptBag(SpellbookKnobs.Exclusions, toId, fromId);
+        AdoptBag(SpellbookKnobs.BuffSeqs, toId, fromId);
+        AdoptBag(SpellbookKnobs.BuffActive, toId, fromId);
+    }
+
+    /// <summary>Radial slots and page names are one record in two bags, so they are copied together or not at all.</summary>
+    private static void AdoptRadial(string toId, string fromId)
+    {
+        if (BagHasIdentity(SpellbookKnobs.RadialProfiles, toId) || BagHasIdentity(SpellbookKnobs.RadialPages, toId)) return;
+        AdoptBag(SpellbookKnobs.RadialProfiles, toId, fromId);
+        AdoptBag(SpellbookKnobs.RadialPages, toId, fromId);
+    }
+
+    private static bool OwnedBy(string key, string full)
+        => key.Length == full.Length
+            ? string.Equals(key, full, StringComparison.OrdinalIgnoreCase)
+            : key.Length > full.Length && key[full.Length] == '.' && key.StartsWith(full, StringComparison.OrdinalIgnoreCase);
+
+    private static bool BagHasIdentity(KnobBag bag, string id)
+    {
+        string full = bag.Prefix + "." + id;
+        foreach (var kv in bag.Pairs)
+            if (OwnedBy(kv.Key, full)) return true;
+        return false;
+    }
+
+    private static void AdoptBag(KnobBag bag, string toId, string fromId)
+    {
+        if (BagHasIdentity(bag, toId)) return;
+        string from = bag.Prefix + "." + fromId;
+        string to = bag.Prefix + "." + toId;
+        List<KeyValuePair<string, string>>? list = null;
+        foreach (var kv in bag.Pairs)
+        {
+            if (!OwnedBy(kv.Key, from)) continue;
+            list ??= new List<KeyValuePair<string, string>>(bag.Pairs);
+            list.Add(new KeyValuePair<string, string>(to + kv.Key[from.Length..], kv.Value));
+        }
+        if (list != null) bag.Replace(list);
+    }
+
+    /// <summary>The per-server key: both server and character of <paramref name="charKey"/>.</summary>
+    internal static string ServerIdentityKey(string charKey)
     {
         if (string.IsNullOrWhiteSpace(charKey)) return "default";
         int sep = charKey.IndexOf(PlayerIdentity.Sep, StringComparison.Ordinal);
@@ -260,6 +354,38 @@ internal static class SpellbookStore
         DeleteRadialProfile(charKey, oldSafe);
         SaveActiveProfile(charKey, newSafe);
         return true;
+    }
+
+    // ---- Auto-buff Sequences ----
+
+    internal static List<string> ListBuffSeqs(string charKey)
+        => BagSubKeysWithPrefix(SpellbookKnobs.BuffSeqs, Prefix(charKey));
+
+    internal static void SaveBuffSeq(string charKey, string name, ReadOnlySpan<CxBuffStep> steps)
+    {
+        Span<byte> buf = stackalloc byte[CodecBufSize];
+        int n = RustHost.SpellEncodeBuffSeq(steps, buf);
+        BagSet(SpellbookKnobs.BuffSeqs, Prefix(charKey) + SafeKey(name), n == 0 ? EmptySeq : Encoding.ASCII.GetString(buf[..n]));
+    }
+
+    internal static int LoadBuffSeq(string charKey, string name, Span<CxBuffStep> dst)
+    {
+        string? raw = BagGet(SpellbookKnobs.BuffSeqs, Prefix(charKey) + SafeKey(name));
+        if (string.IsNullOrEmpty(raw)) return 0;
+        return RustHost.SpellDecodeBuffSeq(Encoding.ASCII.GetBytes(raw), dst);
+    }
+
+    internal static void DeleteBuffSeq(string charKey, string name)
+        => BagRemove(SpellbookKnobs.BuffSeqs, Prefix(charKey) + SafeKey(name));
+
+    /// <summary>The sequence the Buffs tab last had selected, or "" when none was saved.</summary>
+    internal static string LoadActiveBuffSeq(string charKey)
+        => BagGet(SpellbookKnobs.BuffActive, IdentityKey(charKey)) ?? "";
+
+    internal static void SaveActiveBuffSeq(string charKey, string name)
+    {
+        if (name.Length == 0) BagRemove(SpellbookKnobs.BuffActive, IdentityKey(charKey));
+        else BagSet(SpellbookKnobs.BuffActive, IdentityKey(charKey), SafeKey(name));
     }
 
     // ---- Quickcast Exclusions (for Sorcerers/casters hiding adventure-irrelevant spells) ----

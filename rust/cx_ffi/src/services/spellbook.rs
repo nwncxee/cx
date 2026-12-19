@@ -1,10 +1,14 @@
+use cx_core::services::autobuff::{
+    BuffRun, BuffStep, buff_run_start, buff_run_tick, decode_buff_seq, encode_buff_seq,
+};
 use cx_core::services::spellbook::{
     DesiredSpell, LoadoutEntry, MemOp, MemSlot, QbSlotEntry, QuickcastChromeBands,
     RadialSlotEntry, ascii_contains_ci, classify_spell_for_target, decode_loadout,
     decode_qb_loadout, decode_radial, effective_spell_level, encode_loadout, encode_qb_loadout,
     encode_radial, is_valid_single_meta, meta_level_cost, pack_spell_id, plan_level_diff,
     quickcast_adjust_scroll_offset, quickcast_chrome_bands, quickcast_content_start_y,
-    quickcast_hit_takes_pointer, quickcast_measure_content_height, quickcast_visibility,
+    quickcast_hit_takes_pointer, quickcast_measure_content_height, quickcast_right_click_self,
+    quickcast_visibility,
     quickcast_wheel_consumes, radial_cycle_page, radial_hit_test, radial_key_to_wedge,
     radial_wedge_center, unpack_spell_id,
 };
@@ -390,9 +394,99 @@ pub unsafe extern "C" fn cxrs_spell_decode_radial(
     decode_radial(src, dst) as u32
 }
 
+/// Whether a right-click on a Quickcast spell casts it on the caster at once (1) or opens its menu (0).
+#[unsafe(no_mangle)]
+pub extern "C" fn cxrs_spell_quickcast_right_click_self(
+    enabled: u8,
+    shift: u8,
+    uses_left: u8,
+    target_type: u16,
+    hostile: u8,
+) -> u8 {
+    if quickcast_right_click_self(enabled != 0, shift != 0, uses_left, target_type, hostile != 0) {
+        1
+    } else {
+        0
+    }
+}
+
+/// Encode an auto-buff sequence to compact ASCII; returns the bytes written.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_spell_encode_buff_seq(
+    steps: *const BuffStep,
+    count: u32,
+    out_buf: *mut u8,
+    out_cap: u32,
+) -> u32 {
+    let src = unsafe { slice_from_raw(steps, count) };
+    let dst = unsafe { bytes_from_raw_mut(out_buf, out_cap as usize) };
+    encode_buff_seq(src, dst) as u32
+}
+
+/// Decode an auto-buff sequence; returns the steps written.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_spell_decode_buff_seq(
+    data: *const u8,
+    len: u32,
+    out_steps: *mut BuffStep,
+    out_cap: u32,
+) -> u32 {
+    let src = unsafe { bytes_from_raw(data, len as usize) };
+    let dst = unsafe { slice_from_raw_mut(out_steps, out_cap) };
+    decode_buff_seq(src, dst) as u32
+}
+
+/// Start a run over `count` steps in `out_run`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_spell_buff_run_start(count: u16, out_run: *mut BuffRun) {
+    if !out_run.is_null() {
+        unsafe { *out_run = buff_run_start(count) };
+    }
+}
+
+/// Advance a run; returns a `BUFF_ACT_*` action (none for a null run).
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_spell_buff_run_tick(
+    run: *mut BuffRun,
+    now_ms: i64,
+    uses_left: u8,
+    stall_ms: i64,
+) -> u8 {
+    match unsafe { run.as_mut() } {
+        Some(r) => buff_run_tick(r, now_ms, uses_left, stall_ms),
+        None => 0,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ffi_buff_seq_codec_and_run_are_null_safe() {
+        use cx_core::services::autobuff::{BUFF_ACT_CAST, BUFF_ACT_DONE, BUFF_ACT_NONE};
+        unsafe {
+            let steps = [BuffStep { spell_id: 102, class_idx: 1, domain_level: 0, meta: 2, flags: 0 }];
+            let mut buf = [0u8; 32];
+            let n = cxrs_spell_encode_buff_seq(steps.as_ptr(), 1, buf.as_mut_ptr(), 32);
+            assert_eq!(&buf[..n as usize], b"102,1,0,2,0");
+            let mut back = [BuffStep::default(); 2];
+            assert_eq!(cxrs_spell_decode_buff_seq(buf.as_ptr(), n, back.as_mut_ptr(), 2), 1);
+            assert_eq!(back[0], steps[0]);
+            assert_eq!(cxrs_spell_encode_buff_seq(core::ptr::null(), 0, core::ptr::null_mut(), 0), 0);
+            assert_eq!(cxrs_spell_decode_buff_seq(core::ptr::null(), 0, core::ptr::null_mut(), 0), 0);
+
+            let mut run = BuffRun::default();
+            cxrs_spell_buff_run_start(1, &mut run);
+            assert_eq!(cxrs_spell_buff_run_tick(&mut run, 0, 1, 1000), BUFF_ACT_CAST);
+            assert_eq!(cxrs_spell_buff_run_tick(&mut run, 10, 0, 1000), BUFF_ACT_NONE);
+            assert_eq!(cxrs_spell_buff_run_tick(&mut run, 20, 0, 1000), BUFF_ACT_DONE);
+            cxrs_spell_buff_run_start(1, core::ptr::null_mut());
+            assert_eq!(cxrs_spell_quickcast_right_click_self(1, 0, 2, 0x02, 0), 1);
+            assert_eq!(cxrs_spell_quickcast_right_click_self(1, 1, 2, 0x02, 0), 0);
+            assert_eq!(cxrs_spell_buff_run_tick(core::ptr::null_mut(), 0, 1, 1000), BUFF_ACT_NONE);
+        }
+    }
     use cx_core::services::spellbook::{
         DISPATCH_ON_TARGET, MEM_OP_MEMORIZE, MEM_OP_UNMEMORIZE, QC_HIGHLIGHTED,
         RELEVANCE_RECOMMENDED, TARGET_CREATURE, TARGET_KIND_HOSTILE,
