@@ -8,12 +8,12 @@ namespace CX.Framework;
 [InlineArray(8)]
 internal struct RustAlloyWorldColors { private ColorAttachment _e; }
 
-/// <summary>The opaque world pass's frame, matching <c>cx_alloy::world::WorldFrame</c> (336 bytes; checked against
+/// <summary>A world pass's frame, matching <c>cx_alloy::world::WorldFrame</c> (336 bytes; checked against
 /// <c>cxrs_alloy_world_abi_size</c> by <c>SkyStage.SelfCheck</c>): the render pass's attachments and viewport, the mesh
 /// arena's index buffer, the cull's command and count buffers for an indirect pass, the staged pass and engine
 /// blocks' sizes, the deferred walk's surface record, and what the pipelines are made with (the coverage samples, the
-/// reflection record's second lane as a <c>Format</c>, depth clamp, the <c>CompareOp</c>), and whether it is the depth
-/// prepass.</summary>
+/// reflection record's second lane as a <c>Format</c>, depth clamp, the <c>CompareOp</c>), whether it is the depth
+/// prepass, which pass it is (<c>cx_alloy::world::kind</c>), and whether the shim opens the render pass around it.</summary>
 [StructLayout(LayoutKind.Sequential)]
 internal struct RustAlloyWorldFrame
 {
@@ -23,18 +23,17 @@ internal struct RustAlloyWorldFrame
     public BufferId Index, Commands, Counts;
     public int CmdStride, PassBytes, EngineBytes;
     public ImageBinding LightRec;
-    public byte Samples, SsrRecW, DepthClamp, Indirect, Compare, Prepass;
-    private byte _p0, _p1;
+    public byte Samples, SsrRecW, DepthClamp, Indirect, Compare, Prepass, Kind, Inside;
 }
 
-/// <summary>One program bind of the world pass, matching <c>cx_alloy::world::WorldBind</c> (48 bytes): the program
-/// (<c>VkProg.Rust</c>), its loose, pass and engine blocks staged in the arena (-1: none), its own images in the call's
-/// lists, whether it reads the deferred walk's record, and what its program writes (<c>cx_alloy::world::flags</c>).</summary>
+/// <summary>One program bind of the world pass, matching <c>cx_alloy::world::WorldBind</c> (56 bytes): the program
+/// (<c>VkProg.Rust</c>), its loose, pass and engine blocks staged in the arena (-1: none), its own images and storage
+/// buffers in the call's lists, whether it reads the deferred walk's record, and what its program writes (<c>cx_alloy::world::flags</c>).</summary>
 [StructLayout(LayoutKind.Sequential)]
 internal struct RustAlloyWorldBind
 {
     public ulong Prog;
-    public int LooseAt, LooseLen, PassAt, EngineAt, OwnAt, OwnN, ImagesAt, ImagesN;
+    public int LooseAt, LooseLen, PassAt, EngineAt, OwnAt, OwnN, ImagesAt, ImagesN, StorageAt, StorageN;
     public byte LightRec, Flags;
     private byte _p0, _p1, _p2, _p3, _p4, _p5;
 }
@@ -78,20 +77,20 @@ internal struct RustAlloyWorldOut
     public int Drawn, Draws, SatOut, Bytes, Used;
 }
 
-/// <summary>The lists one world record reads, matching <c>cx_ffi::alloy::pass_world::WorldLists</c> (80 bytes): the
-/// batches (each one's <c>Drawn</c> written back), the binds, the binds' own images, and the draw table's index
-/// counts, index byte offsets and base vertices, <c>NDraws</c> long.</summary>
+/// <summary>The lists one world record reads, matching <c>cx_ffi::alloy::pass_world::WorldLists</c> (88 bytes): the
+/// batches (each one's <c>Drawn</c> written back), the binds, the binds' own images and storage buffers, and the draw
+/// table's index counts, index byte offsets and base vertices, <c>NDraws</c> long.</summary>
 [StructLayout(LayoutKind.Sequential)]
 internal unsafe struct RustAlloyWorldLists
 {
     public RustAlloyWorldBatch* Batches;
     public RustAlloyWorldBind* Binds;
     public ImageBinding* Sampled, Images;
+    public BufferBinding* Storage;
     public int* Counts;
     public nint* Offsets;
     public int* Bases;
-    public int NBatches, NBinds, NSampled, NImages, NDraws;
-    private int _pad;
+    public int NBatches, NBinds, NSampled, NImages, NDraws, NStorage;
 }
 
 /// <summary>The opaque world pass's exports (<c>rust/cx_ffi/src/alloy/pass_world.rs</c>). Game thread only.</summary>

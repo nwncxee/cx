@@ -508,11 +508,10 @@ public sealed unsafe partial class AlloyRenderer
         {
             // the mirror's own verdicts, recorded ahead of the draws that read them; a stood-down cull draws the list
             bool indirect = CullPassVk.RecordMirror(cl, mVp, _eyePos, z, _lodScale / div);
-            CommandList side = c.Side!;
-            side.Reset();
             int arena0 = c.ArenaUsed;
-            var b = new VkBound { Fmt = -1, Tex = -1 };
-            VkPassStart(side, pw, ph);
+            var b = new VkBound { Tex = -1 };
+            // the mirror's batches gather for Rust, recorded while _capturing and _planar still steer their binds
+            VkWorldBegin(WorldKindMirror);
             if (!s.PlSourceSaid || s.PlCulled != indirect)
             {
                 s.PlSourceSaid = true;
@@ -521,11 +520,12 @@ public sealed unsafe partial class AlloyRenderer
                     ? "AlloyRenderer: the planar mirror draws what its own cull phase kept"
                     : "AlloyRenderer: the planar mirror draws the staged opaque list -- the cull has nothing staged for this frame");
             }
-            ok = VkIssue(side, ref b, 0, _gOpaqueEnd, new VkRange(false, true, false, false, VkTargets.Forward, false), mVp, pvp,
+            ok = VkIssue(ref b, 0, _gOpaqueEnd, new VkRange(false, true, false, false, VkTargets.Forward, false), mVp, pvp,
                          near, far, indirect, CullPassVk.PhaseMirror);
             // alpha 0 where nothing mirrored: the trace keeps its own answer there
             ReadOnlySpan<ColorAttachment> colors = [new(s.PlCol, 0, 0, LoadOp.Clear, StoreOp.Store, default)];
-            VkFlushPass(cl, side, arena0, new RenderPassDesc(colors, new DepthAttachment(s.PlDepth, 0, 0, LoadOp.Clear, StoreOp.DontCare, WorldDepth.Clear)));
+            var mirrorDepth = new DepthAttachment(s.PlDepth, 0, 0, LoadOp.Clear, StoreOp.DontCare, WorldDepth.Clear);
+            ok &= VkWorldFlush(cl, c, arena0, colors, in mirrorDepth, pw, ph, indirect, CullPassVk.PhaseMirror);
         }
         finally
         {

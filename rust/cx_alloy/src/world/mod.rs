@@ -1,6 +1,8 @@
-//! The opaque world (C# `AlloyRenderer.VkPasses.cs`: `VkPrepass` and the G-buffer pass): the depth prepass, and
-//! the colour pass's opaque, cutout, coverage-tail and solid-wash ranges. Each is one render pass of indexed
-//! batches over the mesh arena, drawn by the shim's colour programs ([`crate::colour`]).
+//! The world's geometry on Vulkan: every render pass of the frame that draws the world's batches (C#
+//! `AlloyRenderer.VkPasses.cs` and the passes it calls, [`kind`]) -- the depth prepass, the G-buffer pass, the
+//! decal layer, the coverage tail, the blended class (its OIT accumulation, its front depth, what sat the pair
+//! out and the depth it lays), water, glow, a probe face and the planar mirror. Each is one render pass of
+//! indexed batches over the mesh arena, drawn by the shim's colour programs ([`crate::colour`]).
 //!
 //! The shim still decides everything per batch, as its issue loop always has: which program, the depth rule, the
 //! cut, the blend pair, which batches sit out, and each program's loose block (filled and staged in the frame's
@@ -55,6 +57,46 @@ pub mod flags {
     pub const REFL: u8 = 2;
     /// The stock lit program, which alone writes a probe face's alpha.
     pub const PROBE_ALPHA: u8 = 4;
+    /// The OIT foliage writer (`LitOitFoliage`): of [`targets::OIT_FOLIAGE`]'s four lanes it writes the foliage
+    /// pair and the revealage, where every other writer writes the accumulation and the revealage.
+    pub const OIT_FOLIAGE: u8 = 8;
+}
+
+/// Which of the frame's world passes a record is ([`WorldFrame::kind`]): named in its LIVE line, said once each.
+pub mod kind {
+    pub const GBUF: u8 = 0;
+    pub const PREPASS: u8 = 1;
+    pub const DECAL: u8 = 2;
+    pub const COVER: u8 = 3;
+    pub const OIT_FRONT: u8 = 4;
+    pub const OIT: u8 = 5;
+    pub const BLENDED: u8 = 6;
+    pub const WATER: u8 = 7;
+    pub const GLOW: u8 = 8;
+    pub const PROBE: u8 = 9;
+    pub const MIRROR: u8 = 10;
+    pub const MOVER: u8 = 11;
+    /// One past the last.
+    pub const COUNT: u8 = 12;
+
+    /// `k`'s name in a LIVE line.
+    pub const fn name(k: u8) -> &'static str {
+        match k {
+            GBUF => "the G-buffer pass",
+            PREPASS => "the depth prepass",
+            DECAL => "the decal layer",
+            COVER => "the coverage tail",
+            OIT_FRONT => "the OIT front depth",
+            OIT => "the OIT accumulation",
+            BLENDED => "the blended pass (hosted, laid depth)",
+            WATER => "the water pass",
+            GLOW => "the glow layer",
+            PROBE => "a probe face",
+            MIRROR => "the planar mirror",
+            MOVER => "the mover sweep",
+            _ => "a world pass",
+        }
+    }
 }
 
 /// The colour pass's lanes (C# `GbufFirst`, `SsrRecFirst`, `ColourTargets`, `PrepassTargets`).
@@ -95,13 +137,17 @@ pub struct WorldFrame {
     pub indirect: u8,
     /// The depth compare a pipeline is made with (`WorldDepth.NearerOrEqual`); each batch sets its own.
     pub compare: u8,
-    /// The pass is the depth prepass (or its retest), not the G-buffer pass: named in the LIVE line.
+    /// The pass is the depth prepass (or its retest).
     pub prepass: u8,
-    pub _pad: [u8; 2],
+    /// Which pass it is ([`kind`]).
+    pub kind: u8,
+    /// Record into the render pass the shim opened around the bytes (its attachments, viewport and scissor, and
+    /// the arena already uploaded), rather than opening one: the coverage tail draws after the shim's seed.
+    pub inside: u8,
 }
 
 /// One program bind: what the shim's issue loop bound when the program or the diffuse changed (C# mirror
-/// `RustAlloyWorldBind`, 48 bytes).
+/// `RustAlloyWorldBind`, 56 bytes).
 #[derive(Clone, Copy, Debug, Default, Pod, Zeroable)]
 #[repr(C)]
 pub struct WorldBind {
@@ -118,6 +164,9 @@ pub struct WorldBind {
     pub own_n: i32,
     pub images_at: i32,
     pub images_n: i32,
+    /// Its own storage buffers in the call's lists (the mover sweep's previous palettes and dangly positions).
+    pub storage_at: i32,
+    pub storage_n: i32,
     /// Reads the deferred walk's surface record ([`WorldFrame::light_rec`]) rather than the stand-in.
     pub light_rec: u8,
     /// [`flags`]
@@ -193,6 +242,7 @@ pub struct WorldInputs<'a> {
     pub binds: &'a [WorldBind],
     pub sampled: &'a [ImageBinding],
     pub images: &'a [ImageBinding],
+    pub storage: &'a [BufferBinding],
     /// The draw table's index counts, index byte offsets and base vertices (for a direct draw).
     pub counts: &'a [i32],
     pub offsets: &'a [isize],
@@ -203,8 +253,8 @@ pub struct WorldInputs<'a> {
 /// The world's lifetime owner. Its pipelines belong to the programs ([`colour::COLOUR`]).
 pub struct WorldState {
     key: usize,
-    /// Said LIVE (once per device and shader reload).
-    live: bool,
+    /// The kinds said LIVE (bit per [`kind`]; once per device and shader reload).
+    live: u32,
     /// Batches that sat out since the device came up, named in the LIVE line.
     sat_out: u64,
     /// Each batch's pipeline for the record under way (null: sits out), kept for its capacity.
@@ -215,7 +265,7 @@ pub struct WorldState {
 
 impl WorldState {
     pub const fn fresh(key: usize) -> Self {
-        Self { key, live: false, sat_out: 0, pipes: Vec::new(), firsts: Vec::new() }
+        Self { key, live: 0, sat_out: 0, pipes: Vec::new(), firsts: Vec::new() }
     }
 
     fn adopt(&mut self, key: usize) {
@@ -235,7 +285,7 @@ impl WorldState {
     /// A shader reload: the shim frees the programs (and so their pipelines); the next draw says LIVE again.
     pub fn drop_programs(&mut self, dev: &impl PassDevice) {
         self.adopt(dev.key());
-        self.live = false;
+        self.live = 0;
     }
 
     /// Records the pass into the shared encoder: the arena's range uploaded, then the render pass with every batch
@@ -280,10 +330,15 @@ impl WorldState {
         let (mut drawn, mut draws) = (0i32, 0i32);
         let batches = &mut *input.batches;
         let bytes = encoded::record(|e| {
-            arena.upload(e);
-            let n = usize::try_from(f.n_colors).unwrap_or(0).min(MAX_COLORS);
-            let viewport = Rect { x: 0, y: 0, w: f.viewport_w, h: f.viewport_h };
-            let mut r = Recorder::open(e, &f.colors[..n], Some(f.depth), viewport, (0.0, 1.0));
+            let mut r = if f.inside != 0 {
+                Recorder::inside(e)
+            } else {
+                arena.upload(e);
+                let n = usize::try_from(f.n_colors).unwrap_or(0).min(MAX_COLORS);
+                let viewport = Rect { x: 0, y: 0, w: f.viewport_w, h: f.viewport_h };
+                let depth = (!f.depth.image.is_null()).then_some(f.depth);
+                Recorder::open(e, &f.colors[..n], depth, viewport, (0.0, 1.0))
+            };
             if !f.index.is_null() {
                 r.index_buffer(IndexBufferCmd { buffer: f.index, index_type: IndexType::U16 as u8, ..IndexBufferCmd::default() });
             }
@@ -313,7 +368,7 @@ impl WorldState {
                         let own = Own {
                             sampled: slice(input.sampled, bind.own_at, bind.own_n),
                             images: slice(input.images, bind.images_at, bind.images_n),
-                            storage: &[],
+                            storage: slice(input.storage, bind.storage_at, bind.storage_n),
                         };
                         let loose = staged(arena, bind.loose_at, bind.loose_len);
                         plan::resolve(p.plan(), &fb, loose, &own, &mut set).is_ok()
@@ -369,13 +424,14 @@ impl WorldState {
                 status::RECORDED
             }
         };
-        if drawn > 0 && out.status == status::RECORDED && !self.live {
-            self.live = true;
+        let bit = 1u32 << f.kind.min(kind::COUNT);
+        if drawn > 0 && out.status == status::RECORDED && self.live & bit == 0 {
+            self.live |= bit;
             let said = if self.sat_out > 0 { alloc::format!(", {} sat out", self.sat_out) } else { alloc::string::String::new() };
             // one record's count, not the frame's: the prepass records first, and only the batches it takes
-            let which = if f.prepass != 0 { "the depth prepass" } else { "the G-buffer pass" };
+            let which = kind::name(if f.prepass != 0 { kind::PREPASS } else { f.kind });
             global_always(&alloc::format!(
-                "AlloyRenderer: the Vulkan world pass is LIVE (Rust) -- its first drawing record, {which}, drew {drawn} of its {} batches{said} (the frame's totals are on the [alloy] stats line)",
+                "AlloyRenderer: the Vulkan world pass is LIVE (Rust) for {which} -- its first drawing record drew {drawn} of its {} batches{said} (the frame's totals are on the [alloy] stats line)",
                 batches.len()
             ));
         }
@@ -385,6 +441,15 @@ impl WorldState {
 /// The arena range `[at, at + bytes)`, `None` for `at` -1 (or any negative).
 fn staged(arena: &Arena<'_>, at: i32, bytes: i32) -> Option<BufferBinding> {
     (at >= 0).then(|| BufferBinding { slot: 0, buffer: arena.buffer(), offset: i64::from(at), bytes: i64::from(bytes.max(0)) })
+}
+
+/// Blending on, `src` and `dst` for colour and alpha alike, added.
+const fn blend_of(src: BlendFactor, dst: BlendFactor) -> AttachmentBlend {
+    blend_raw(src as u8, dst as u8)
+}
+
+const fn blend_raw(src: u8, dst: u8) -> AttachmentBlend {
+    AttachmentBlend { enable: 1, src_rgb: src, dst_rgb: dst, src_a: src, dst_a: dst, op: BlendOp::Add as u8, masked: 0 }
 }
 
 /// A disabled blend that masks `masked` (C# `new AttachmentBlend(Masked: ...)`: one and zero factors).
@@ -401,8 +466,7 @@ const fn masked(masked: ColorMask) -> AttachmentBlend {
 }
 
 /// The pipeline a batch draws with (C# `VkTryPipeline`'s description): its format, its targets' shape and
-/// blend, with the depth and raster state each batch sets after it. `None` for targets this pass does not draw
-/// (the decal layer and the OIT targets, whose shapes are their own passes').
+/// blend, with the depth and raster state each batch sets after it. `None` for targets no world pass draws.
 pub fn pipe_state(f: &WorldFrame, b: &WorldBatch, prog_flags: u8) -> Option<PipeState> {
     let mut t = AttachmentFormats { depth: Format::D32F as u8, samples: 1, ..AttachmentFormats::default() };
     let mut blend = [AttachmentBlend::default(); MAX_COLORS];
@@ -430,6 +494,39 @@ pub fn pipe_state(f: &WorldFrame, b: &WorldBatch, prog_flags: u8) -> Option<Pipe
             blend[0] = masked(ColorMask::all());
         }
         targets::OIT_DEPTH => t.color_count = 0,
+        // the layer's pair (VkDecalBlend): the albedo blends premultiplied over, the depths take a MIN (whose
+        // factors the equation ignores); no depth attachment
+        targets::DECAL => {
+            t.depth = Format::Unknown as u8;
+            t.color_count = 2;
+            t.colors[0] = Format::Rgba16F as u8;
+            t.colors[1] = Format::Rg32F as u8;
+            blend[0] = AttachmentBlend { src_a: BlendFactor::Zero as u8, ..blend_of(BlendFactor::One, BlendFactor::OneMinusSrcAlpha) };
+            blend[1] = AttachmentBlend { op: BlendOp::Min as u8, ..blend_of(BlendFactor::One, BlendFactor::One) };
+        }
+        // the weighted pair (OitPass.Attachments): accumulation adds, revealage multiplies by 1 - a
+        targets::OIT => {
+            t.color_count = 2;
+            t.colors[0] = Format::Rgba16F as u8;
+            t.colors[1] = Format::R16F as u8;
+            blend[0] = blend_of(BlendFactor::One, BlendFactor::One);
+            blend[1] = blend_of(BlendFactor::Zero, BlendFactor::OneMinusSrcColor);
+        }
+        // with the deferred foliage pair (OitPass.FoliageAttachments): the foliage writer adds into the pair and
+        // not the accumulation, every other writer the other way round; both multiply the revealage
+        targets::OIT_FOLIAGE => {
+            t.color_count = 4;
+            t.colors[0] = Format::Rgba16F as u8;
+            t.colors[1] = Format::R16F as u8;
+            t.colors[2] = Format::Rgba16F as u8;
+            t.colors[3] = Format::Rgba16F as u8;
+            let (add, off) = (blend_of(BlendFactor::One, BlendFactor::One), masked(ColorMask::all()));
+            let foliage = prog_flags & flags::OIT_FOLIAGE != 0;
+            blend[0] = if foliage { off } else { add };
+            blend[1] = blend_of(BlendFactor::Zero, BlendFactor::OneMinusSrcColor);
+            blend[2] = if foliage { add } else { off };
+            blend[3] = blend[2];
+        }
         targets::COVER_DEPTH => {
             t.color_count = 0;
             raster = RasterState { cull: CullMode::None as u8, depth_clamp: f.depth_clamp, ..RasterState::default() };
@@ -462,8 +559,7 @@ pub fn pipe_state(f: &WorldFrame, b: &WorldBatch, prog_flags: u8) -> Option<Pipe
     }
     if b.blend != 0 && b.targets != targets::PREPASS {
         let k = b.blend - 1;
-        let (src, dst) = (colour::engine_factor(k >> 3), colour::engine_factor(k & 7));
-        blend[0] = AttachmentBlend { enable: 1, src_rgb: src, dst_rgb: dst, src_a: src, dst_a: dst, op: BlendOp::Add as u8, masked: 0 };
+        blend[0] = blend_raw(colour::engine_factor(k >> 3), colour::engine_factor(k & 7));
     }
     Some(PipeState {
         layout: b.layout,

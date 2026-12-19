@@ -87,11 +87,19 @@ public sealed unsafe partial class AlloyRenderer
         if (!VkCoverDraw(side, s, c.Seed!, c.SeedPipe, s.Depth, default)) return false;
         cl.ReadImages([s.Depth]);
         VkHandOverReads(cl, s);
-        var b = new VkBound { Fmt = -1, Tex = -1 };
+        var b = new VkBound { Tex = -1 };
         var cover = new VkRange(false, true, false, false, VkTargets.Cover, false, VkDecalFold);
-        if (!VkIssue(side, ref b, _gA2cStart, _gOpaqueEnd, cover, vp, viewport, near, far, indirect)) return false;
+        // the tail gathers for Rust, which records its batches after the seed, inside the pass opened here
+        VkWorldBegin(WorldKindCover);
+        if (!VkIssue(ref b, _gA2cStart, _gOpaqueEnd, cover, vp, viewport, near, far, indirect))
+        {
+            VkWorldAbandon(arena0);
+            return false;
+        }
         ReadOnlySpan<ColorAttachment> ms = [new(c.Col, 0, 0, LoadOp.Clear, StoreOp.Store, default)];
-        VkFlushPass(cl, side, arena0, new RenderPassDesc(ms, new DepthAttachment(c.Dep, 0, 0, LoadOp.DontCare, StoreOp.Store, WorldDepth.Clear)));
+        var msDepth = new DepthAttachment(c.Dep, 0, 0, LoadOp.DontCare, StoreOp.Store, WorldDepth.Clear);
+        if (!VkWorldRecord(s, arena0, ms, in msDepth, w, h, indirect, CullPassVk.PhaseColour, inside: true)) return false;
+        VkFlushPass(cl, side, arena0, new RenderPassDesc(ms, msDepth), rust: _vkWorld.Bytes);
 
         side.Reset();
         arena0 = s.ArenaUsed;

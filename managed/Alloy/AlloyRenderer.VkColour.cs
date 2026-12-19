@@ -386,8 +386,6 @@ public sealed unsafe partial class AlloyRenderer
         /// and the first one named: its program, the byte that differed and the member holding it.</summary>
         public int LooseChanges;
         public string LooseChangeNote = "";
-        /// <summary>A CPU multi-draw's index-buffer byte offsets as element indices, per call.</summary>
-        public int[] Firsts = new int[4096];
     }
 
     private static VkColourState _vkc = new();

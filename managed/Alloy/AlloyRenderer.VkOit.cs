@@ -220,29 +220,21 @@ public sealed unsafe partial class AlloyRenderer
         return true;
     }
 
-    /// <summary>The accumulation's own pass: the pair cleared to (0, 1) — plus the aliased foliage albedo/normal
-    /// pair cleared to 0 when deferred foliage lighting is active — against the scene depth tested and not written.</summary>
-    private static void VkOitFlush(CommandList cl, CommandList side, VkColourState s, int arena0, bool foliage = false)
+    /// <summary>The accumulation's own pass, gathered for Rust: the pair cleared to (0, 1) — plus the aliased foliage
+    /// albedo/normal pair cleared to 0 when deferred foliage lighting is active — against the scene depth tested and
+    /// not written (the accumulation range masks depth, so the snapshot stays fresh).</summary>
+    private static bool VkOitFlush(CommandList cl, VkColourState s, int arena0, int w, int h, bool foliage, bool indirect)
     {
         VkOitState o = _vkOit;
-        if (foliage)
-        {
-            ReadOnlySpan<ColorAttachment> quad =
-            [
-                new(o.Accum, 0, 0, LoadOp.Clear, StoreOp.Store, Vector4.Zero),
-                new(o.Reveal, 0, 0, LoadOp.Clear, StoreOp.Store, Vector4.One),
-                new(o.FolAlbedo, 0, 0, LoadOp.Clear, StoreOp.Store, Vector4.Zero),
-                new(o.FolNormal, 0, 0, LoadOp.Clear, StoreOp.Store, Vector4.Zero),
-            ];
-            VkFlushPass(cl, side, arena0, new RenderPassDesc(quad, new DepthAttachment(s.Depth, 0, 0, LoadOp.Load, StoreOp.Store, WorldDepth.Clear)));
-            return;
-        }
-        ReadOnlySpan<ColorAttachment> pair =
+        ReadOnlySpan<ColorAttachment> quad =
         [
             new(o.Accum, 0, 0, LoadOp.Clear, StoreOp.Store, Vector4.Zero),
             new(o.Reveal, 0, 0, LoadOp.Clear, StoreOp.Store, Vector4.One),
+            new(o.FolAlbedo, 0, 0, LoadOp.Clear, StoreOp.Store, Vector4.Zero),
+            new(o.FolNormal, 0, 0, LoadOp.Clear, StoreOp.Store, Vector4.Zero),
         ];
-        VkFlushPass(cl, side, arena0, new RenderPassDesc(pair, new DepthAttachment(s.Depth, 0, 0, LoadOp.Load, StoreOp.Store, WorldDepth.Clear)));
+        var depth = new DepthAttachment(s.Depth, 0, 0, LoadOp.Load, StoreOp.Store, WorldDepth.Clear);
+        return VkWorldFlush(cl, s, arena0, foliage ? quad : quad[..2], in depth, w, h, indirect, CullPassVk.PhaseColour, writesDepth: false);
     }
 
     /// <summary>True when at least one eligible <see cref="WashFoliage"/> batch sits in the blended range and the
@@ -428,14 +420,15 @@ public sealed unsafe partial class AlloyRenderer
     /// <summary>Nearest dense blended depth ahead of OIT accumulation, sampled through <c>uOitDepth</c> so lower
     /// crown layers behind a dense upper leaf cannot bleed through it. Seeded with the scene depth, so foliage behind a wall
     /// fails early: a blended fragment that passes the scene test lies nearer than that depth, so the decay sees no change.</summary>
-    private static void VkOitFrontDepth(CommandList cl, CommandList side, VkColourState s, int w, int h,
+    private static void VkOitFrontDepth(CommandList cl, VkColourState s, int w, int h,
                                         in Matrix4x4 vp, int* viewport, float near, float far, bool indirect)
     {
         VkOitState o = _vkOit;
         if (s.Dev!.MovedBack(ref o.FrontDepthMoves, o.FrontDepth)) o.FrontDepthCleared = false;
         int arena0 = s.ArenaUsed;
-        var b = new VkBound { Fmt = -1, Tex = -1 };
+        var b = new VkBound { Tex = -1 };
         bool any = false;
+        VkWorldBegin(WorldKindOitFront);
         if (_prepassFeat)
         {
             VkProg p = s.Progs[(int)VkPrograms.Id.DepthFeat]!;
@@ -451,31 +444,28 @@ public sealed unsafe partial class AlloyRenderer
                 if (!any)
                 {
                     cl.CopyImage(new CopyImageCmd(s.Depth, new ImageRegion(0, 0, 0, 0), o.FrontDepth, new ImageRegion(0, 0, 0, 0), w, h, 1));
-                    side.Reset();
-                    VkPassStart(side, w, h);
                     any = true;
                 }
                 push.Pull = WashPulls(_gWash[g]) ? pull : 0f;
-                VkBatch(side, ref b, p, g, VkTargets.OitDepth, 0, depth, VkRaster(g), slots, 0, ref push, vp, viewport,
-                        near, far, CullPassVk.PhaseColour, indirect);
+                VkWorldBatch(ref b, p, g, VkTargets.OitDepth, 0, depth, VkRaster(g), slots, 0, in push, in vp, viewport,
+                             near, far, indirect);
             }
         }
-        if (any)
-            VkFlushPass(cl, side, arena0, new RenderPassDesc(default, new DepthAttachment(o.FrontDepth, 0, 0, LoadOp.Load, StoreOp.Store, WorldDepth.Clear)));
-        else if (!o.FrontDepthCleared)
+        // the seeded copy with the class's depth over it, or with no batch a clear the next frames can keep
+        if (any || !o.FrontDepthCleared)
         {
-            side.Reset();
-            VkFlushPass(cl, side, arena0, new RenderPassDesc(default, new DepthAttachment(o.FrontDepth, 0, 0, LoadOp.Clear, StoreOp.Store, WorldDepth.Clear)));
+            var front = new DepthAttachment(o.FrontDepth, 0, 0, any ? LoadOp.Load : LoadOp.Clear, StoreOp.Store, WorldDepth.Clear);
+            bool recorded = VkWorldFlush(cl, s, arena0, default, in front, w, h, indirect, CullPassVk.PhaseColour);
+            o.FrontDepthCleared = !any && recorded;
         }
-        o.FrontDepthCleared = !any;
+        else VkWorldAbandon(arena0);
         ReadOnlySpan<ImageId> read = [o.FrontDepth];
         cl.ReadImages(read);
     }
 
     /// <summary>The depth the blended class lays once the composite is down, as GL's sweep lays it: the colour phase's
     /// draws through the depth-feature program, colour masked, inside the forward pass. True when at least one batch drew.</summary>
-    private static bool VkBlendDepth(CommandList side, ref VkBound b, in Matrix4x4 vp, int* viewport, float near, float far,
-                                     bool indirect)
+    private static bool VkBlendDepth(ref VkBound b, in Matrix4x4 vp, int* viewport, float near, float far, bool indirect)
     {
         if (!_blendDepth || !_prepassFeat) return false;
         VkColourState s = _vkc;
@@ -491,8 +481,8 @@ public sealed unsafe partial class AlloyRenderer
             if (Issue.SitsOitOut(Issue.BlendedAlphaHost(_gLit[g], _gFeat[g]), _gSrc[g], _gDst[g])) continue;
             push.AlphaCut = AlloyClasses.Discard(_gCls[g]);
             push.Pull = WashPulls(_gWash[g]) ? pull : 0f;
-            if (VkBatch(side, ref b, p, g, VkTargets.ForwardDepth, 0, depth, VkRaster(g), slots, 0, ref push, vp, viewport,
-                        near, far, CullPassVk.PhaseColour, indirect))
+            if (VkWorldBatch(ref b, p, g, VkTargets.ForwardDepth, 0, depth, VkRaster(g), slots, 0, in push, in vp, viewport,
+                             near, far, indirect))
                 any = true;
         }
         return any;

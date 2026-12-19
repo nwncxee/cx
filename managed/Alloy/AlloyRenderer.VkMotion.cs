@@ -33,7 +33,6 @@ public sealed unsafe partial class AlloyRenderer
         public bool Tried, Live;
         public BufferId Dangly, Slots, Cmds;
         public long DanglyCap, SlotCap, CmdCap;
-        public CommandList? Side;
         public int PrevVp = -1, Jitter = -1, Size = -1, DanglyLoc = -1;
         public int[] StageSlot = [], StageDangly = [], OrderSlots = [];
         public byte[] StageBucket = [];
@@ -106,9 +105,10 @@ public sealed unsafe partial class AlloyRenderer
         s.Tried = false;
     }
 
-    /// <summary>The movers into <paramref name="vel"/>, after the camera field painted it. Non-dangly movers batch
-    /// into one <c>DrawIndexedIndirect</c> per <c>(format, depthTest)</c> bucket; dangly movers draw individually at
-    /// the tail with their per-part snapshot offsets.</summary>
+    /// <summary>The movers into <paramref name="vel"/>, after the camera field painted it, recorded by the Rust world
+    /// pass (<see cref="VkWorldFlush"/>) from the sweep's own command buffer. Non-dangly movers batch into one indirect
+    /// run per <c>(format, depthTest)</c> bucket under one bind; dangly movers follow as one-command runs, each part
+    /// under a bind carrying its snapshot offsets.</summary>
     internal static void VkMoverMotion(VkBackend vk, CommandList cl, ImageId vel, int w, int h, Matrix4x4* vp,
                                        in Matrix4x4 prevVp, ExtenderLog log)
     {
@@ -119,8 +119,6 @@ public sealed unsafe partial class AlloyRenderer
         VkProg p = s.Prog!;
         VkMvEnsureStageCap(s, n);
 
-        Span<PipelineId> pipes = stackalloc PipelineId[MeshArena.Formats];
-        Span<bool> pipeTried = stackalloc bool[MeshArena.Formats];
         Span<int> bucketCount = stackalloc int[MoverBucketCount];
         bool cullRan = CullPassVk.Ran;
         bool frustumCull = _passFrustumOk;
@@ -134,12 +132,7 @@ public sealed unsafe partial class AlloyRenderer
             if (frustumCull && !SphereInPass(i)) continue;
             int f = DbVaoKey(i);
             if ((uint)f >= MeshArena.Formats) continue;
-            if (!pipeTried[f])
-            {
-                pipeTried[f] = true;
-                pipes[f] = !MeshArena.VkVbo((MeshArena.Fmt)f).IsNull ? VkPipeline(p, f, VkTargets.Velocity, 0) : default;
-            }
-            if (pipes[f].IsNull) continue;
+            if (MeshArena.VkVbo((MeshArena.Fmt)f).IsNull) continue;
             if (anyDangly && DanglyPrevNow(i))
             {
                 if (danglyN >= s.StageDangly.Length) VkMvEnsureDanglyCap(s, danglyN + 1);
@@ -170,69 +163,41 @@ public sealed unsafe partial class AlloyRenderer
             return;
         if (danglyN > 0 && _dpUsed > 0)
             cl.UpdateBuffer(s.Dangly, 0, MemoryMarshal.AsBytes(_dpStage.Span[.._dpUsed]));
-
+        // the dangly parts' commands follow the buckets', so one command buffer holds every draw
+        int most = batchedN + danglyN;
+        if (!HeldBuffer.Doubled(vk, ref s.Slots, ref s.SlotCap, Math.Max((long)most * sizeof(int), 1024),
+                                BufferUse.Storage, MemoryKind.Upload, "vk mover slots"))
+            return;
+        if (!HeldBuffer.Doubled(vk, ref s.Cmds, ref s.CmdCap, Math.Max((long)most * sizeof(MoverDrawCommand), 4096),
+                                BufferUse.Indirect, MemoryKind.Upload, "vk mover indirect"))
+            return;
         Span<int> bucketStart = stackalloc int[MoverBucketCount];
-        if (batchedN > 0)
-        {
-            ScatterMoverBuckets(batchedN, s.StageSlot, s.StageBucket, s.StageCmd, bucketCount, bucketStart,
-                                s.OrderSlots, s.OrderCmds);
-            long slotBytes = Math.Max((long)batchedN * sizeof(int), 1024);
-            if (!HeldBuffer.Doubled(vk, ref s.Slots, ref s.SlotCap, slotBytes,
-                                    BufferUse.Storage, MemoryKind.Upload, "vk mover slots"))
-                return;
-            long cmdBytes = Math.Max((long)batchedN * sizeof(MoverDrawCommand), 4096);
-            if (!HeldBuffer.Doubled(vk, ref s.Cmds, ref s.CmdCap, cmdBytes,
-                                    BufferUse.Indirect, MemoryKind.Upload, "vk mover indirect"))
-                return;
-            cl.UpdateBuffer(s.Slots, 0, MemoryMarshal.AsBytes(s.OrderSlots.AsSpan(0, batchedN)));
-            cl.UpdateBuffer(s.Cmds, 0, MemoryMarshal.AsBytes(s.OrderCmds.AsSpan(0, batchedN)));
-        }
+        int total = batchedN > 0
+            ? ScatterMoverBuckets(batchedN, s.StageSlot, s.StageBucket, s.StageCmd, bucketCount, bucketStart, s.OrderSlots, s.OrderCmds)
+            : 0;
 
         ReadOnlySpan<BufferBinding> own = [new(BindBonesPrev, VkPrevBones), new(BindDanglyPrev, s.Dangly)];
-        CommandList side = s.Side!;
-        side.Reset();
         int arena0 = c.ArenaUsed;
-        VkPassStart(side, w, h);
+        VkWorldBegin(WorldKindMover);
         var push = new VkBatchPush { AlphaCut = -1f };
-        int boundFmt = -1, drawn = 0, mdiCalls = 0;
-        CompareOp? boundTest = null;
-
+        var raster = new RasterState(CullMode.None);
+        int mdiCalls = 0;
         if (batchedN > 0)
         {
             int loose = VkMvStageLoose(p, s, vp, in prevVp, w, h, 0, 0);
-            if (loose < 0) return;
-            VkBindSet(side, p, c, loose, -1, s.Slots, 0, default, own);
+            if (loose < 0 || !VkWorldOwnBind(p, loose, own)) { VkWorldAbandon(arena0); return; }
             for (int f = 0; f < MeshArena.Formats; f++)
-            {
-                int bNear = MoverBucket(f, WorldDepth.NearerOrEqual);
-                int bEq = MoverBucket(f, CompareOp.Equal);
-                if (bucketCount[bNear] == 0 && bucketCount[bEq] == 0) continue;
-                side.SetPipeline(pipes[f]);
-                side.SetRasterState(new RasterState(CullMode.None));
-                side.BindVertexBuffer(MeshArena.VkVbo((MeshArena.Fmt)f));
-                boundFmt = f;
-                boundTest = null;
                 for (int di = 0; di < MoverDepthKinds; di++)
                 {
                     CompareOp test = MoverDepthFromBucket(di);
-                    int b = MoverBucket(f, test);
-                    int len = bucketCount[b];
-                    if (len == 0) continue;
-                    side.SetDepthState(new DepthState(true, false, test));
-                    boundTest = test;
-                    int start = bucketStart[b];
-                    for (int off = 0; off < len; off += MaxMoverIndirectChunk)
+                    int bk = MoverBucket(f, test);
+                    for (int off = 0; off < bucketCount[bk]; off += MaxMoverIndirectChunk)
                     {
-                        int take = Math.Min(len - off, MaxMoverIndirectChunk);
-                        int at = start + off;
-                        push.DrawBase = at;
-                        side.PushConstants(0, MemoryMarshal.AsBytes(new ReadOnlySpan<VkBatchPush>(in push)));
-                        side.DrawIndexedIndirect(s.Cmds, (long)at * sizeof(MoverDrawCommand), take);
+                        VkWorldRun(f, bucketStart[bk] + off, Math.Min(bucketCount[bk] - off, MaxMoverIndirectChunk), s.Slots,
+                                   new DepthState(true, false, test), raster, VkTargets.Velocity, in push);
                         mdiCalls++;
                     }
-                    drawn += len;
                 }
-            }
         }
 
         int boundDangly = -1;
@@ -250,39 +215,29 @@ public sealed unsafe partial class AlloyRenderer
                 baseVtx = _dBase[d];
             }
             if (count <= 0) continue;
-            int f = DbVaoKey(i);
-            if (f != boundFmt)
-            {
-                boundFmt = f;
-                side.SetPipeline(pipes[f]);
-                side.SetRasterState(new RasterState(CullMode.None));
-                side.BindVertexBuffer(MeshArena.VkVbo((MeshArena.Fmt)f));
-                boundTest = null;
-            }
-            CompareOp test = _mvDraw[k].Test;
-            if (test != boundTest)
-            {
-                boundTest = test;
-                side.SetDepthState(new DepthState(true, false, test));
-            }
             if (i != boundDangly)
             {
                 boundDangly = i;
                 int loose = VkMvStageLoose(p, s, vp, in prevVp, w, h, _oDpBase[i], _oDpN[i]);
-                if (loose < 0) return;
-                VkBindSet(side, p, c, loose, -1, c.Slots, 0, default, own);
+                if (loose < 0 || !VkWorldOwnBind(p, loose, own)) { VkWorldAbandon(arena0); return; }
             }
-            push.DrawBase = d;
-            side.PushConstants(0, MemoryMarshal.AsBytes(new ReadOnlySpan<VkBatchPush>(in push)));
-            side.DrawIndexed(count, 1, first, baseVtx);
-            drawn++;
+            s.OrderSlots[total] = i;
+            s.OrderCmds[total] = MoverIndirectCommand(count, first, baseVtx);
+            VkWorldRun(DbVaoKey(i), total++, 1, s.Slots, new DepthState(true, false, _mvDraw[k].Test), raster,
+                       VkTargets.Velocity, in push);
         }
+        if (total == 0) { VkWorldAbandon(arena0); return; }
 
-        if (drawn == 0) return;
+        cl.UpdateBuffer(s.Slots, 0, MemoryMarshal.AsBytes(s.OrderSlots.AsSpan(0, total)));
+        cl.UpdateBuffer(s.Cmds, 0, MemoryMarshal.AsBytes(s.OrderCmds.AsSpan(0, total)));
         ReadOnlySpan<ColorAttachment> colors = [new(vel, 0, 0, LoadOp.Load, StoreOp.Store, default)];
-        VkFlushPass(cl, side, arena0, new RenderPassDesc(colors, new DepthAttachment(c.Depth, 0, 0, LoadOp.Load, StoreOp.Store, WorldDepth.Clear)));
+        // the sweep tests the scene depth and writes none of it, so the snapshot stays good
+        if (!VkWorldFlush(cl, c, arena0, colors, new DepthAttachment(c.Depth, 0, 0, LoadOp.Load, StoreOp.Store, WorldDepth.Clear),
+                          w, h, indirect: true, phase: 0, writesDepth: false, commands: s.Cmds))
+            return;
+        int drawn = _vkWorld.DrawnDraws;
         _mvDrawn += drawn;
-        if (!s.Live)
+        if (!s.Live && drawn > 0)
         {
             s.Live = true;
             log.Always($"AlloyRenderer: the Vulkan mover velocities are LIVE -- {drawn} moving record(s) over the camera field ({mdiCalls} indirect, {danglyN} dangly)");
@@ -334,7 +289,6 @@ public sealed unsafe partial class AlloyRenderer
     {
         if (s.Tried) return s.Prog != null;
         s.Tried = true;
-        s.Side ??= new CommandList("vulkan mover motion", 1 << 16, log);
         s.Prog = VkBuild(vk, VkPrograms.Id.Motion, log);
         if (s.Prog != null)
             LooseBlock.Resolve(s.Prog.Names, () =>
