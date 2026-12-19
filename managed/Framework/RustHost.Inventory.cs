@@ -74,6 +74,13 @@ internal struct RustInvGoldCore
 }
 
 [StructLayout(LayoutKind.Sequential)]
+internal struct RustInvGrabState
+{
+    public byte Phase;
+    private byte _p0, _p1, _p2;
+}
+
+[StructLayout(LayoutKind.Sequential)]
 internal struct RustInvWorldHit
 {
     public byte Kind;
@@ -130,6 +137,10 @@ internal struct RustInvStoreDrag
 public static unsafe partial class RustHost
 {
     // ---- Pure inventory_core exports ----
+
+    internal const byte InvGrabIdle = 0, InvGrabPressed = 1, InvGrabDragging = 2, InvGrabSticky = 3, InvGrabEatUp = 4;
+    internal const byte InvGrabActNone = 0, InvGrabActArmed = 1, InvGrabActClick = 2, InvGrabActPickUp = 3,
+                        InvGrabActDrop = 4, InvGrabActDoubleClick = 5, InvGrabActCancel = 6, InvGrabActEat = 7;
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern int cxrs_inv_flip_row(int y, int h, int rows);
@@ -205,7 +216,57 @@ public static unsafe partial class RustHost
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern int cxrs_inv_drop_cell(float hit, float origin, int size, int count);
 
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    private static extern byte cxrs_inv_grab_press_left(RustInvGrabState* state, byte onItem, byte sameItem, int clicks);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    private static extern byte cxrs_inv_grab_motion(RustInvGrabState* state, byte crossedSlop, byte isGhost);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    private static extern byte cxrs_inv_grab_release_left(
+        RustInvGrabState* state, byte clickGrab, byte canSticky, byte quickSellHandled);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    private static extern byte cxrs_inv_grab_press_other(RustInvGrabState* state);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    private static extern byte cxrs_inv_grab_cancel(RustInvGrabState* state);
+
     internal static int InvFlipRow(int y, int h, int rows) => cxrs_inv_flip_row(y, h, rows);
+
+    internal static byte InvGrabPressLeft(ref RustInvGrabState state, bool onItem, bool sameItem, int clicks)
+    {
+        fixed (RustInvGrabState* sp = &state)
+            return cxrs_inv_grab_press_left(sp, onItem ? (byte)1 : (byte)0, sameItem ? (byte)1 : (byte)0, clicks);
+    }
+
+    internal static bool InvGrabMotion(ref RustInvGrabState state, bool crossedSlop, bool isGhost)
+    {
+        fixed (RustInvGrabState* sp = &state)
+            return cxrs_inv_grab_motion(sp, crossedSlop ? (byte)1 : (byte)0, isGhost ? (byte)1 : (byte)0) != 0;
+    }
+
+    internal static byte InvGrabReleaseLeft(ref RustInvGrabState state, bool clickGrab, bool canSticky, bool quickSellHandled)
+    {
+        fixed (RustInvGrabState* sp = &state)
+            return cxrs_inv_grab_release_left(
+                sp,
+                clickGrab ? (byte)1 : (byte)0,
+                canSticky ? (byte)1 : (byte)0,
+                quickSellHandled ? (byte)1 : (byte)0);
+    }
+
+    internal static byte InvGrabPressOther(ref RustInvGrabState state)
+    {
+        fixed (RustInvGrabState* sp = &state)
+            return cxrs_inv_grab_press_other(sp);
+    }
+
+    internal static bool InvGrabCancel(ref RustInvGrabState state)
+    {
+        fixed (RustInvGrabState* sp = &state)
+            return cxrs_inv_grab_cancel(sp) != 0;
+    }
 
     internal static void InvFootprintClamp(
         int hx, int hy, int grabCx, int grabCy, int w, int h, int cols, int rows,
