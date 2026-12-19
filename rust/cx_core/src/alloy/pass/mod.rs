@@ -16,4 +16,5 @@ pub mod oit;
 pub mod post;
 pub mod sky_view;
 pub mod ssao;
+pub mod ssr;
 pub mod weather;
