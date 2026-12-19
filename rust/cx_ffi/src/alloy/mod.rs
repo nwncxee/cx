@@ -41,6 +41,7 @@ pub mod pass_post_aux;
 pub mod pass_stack;
 pub mod pass_world;
 pub mod pass_weather;
+pub mod pass_wx_surface;
 pub mod renderer_batches;
 pub mod renderer_host;
 pub mod renderer_scene;

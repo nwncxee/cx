@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.Numerics;
 using CX.Engine;
+using CX.Framework;
 using CX.Graphics;
 using CX.Graphics.Rhi;
 
@@ -295,18 +296,8 @@ internal static unsafe partial class Weather
     /// into up to two wrapped contiguous row spans inside <c>0..<paramref name="size"/></c>.</summary>
     internal static void TrackRowSpans(int lo, int hi, bool all, int size, out int y0, out int h0, out int y1, out int h1)
     {
-        y0 = h0 = y1 = h1 = 0;
-        if (size <= 0) return;
-        if (all) { y0 = 0; h0 = size; return; }
-        if (hi < lo) return;
-        long count = (long)hi - lo + 1;
-        if (count >= size) { y0 = 0; h0 = size; return; }
-        int start = lo % size;
-        if (start < 0) start += size;
-        int n = (int)count;
-        int first = Math.Min(n, size - start);
-        y0 = start; h0 = first;
-        if (n > first) { y1 = 0; h1 = n - first; }
+        RustP18TrackRowSpanOut r = RustHost.P18EnvTrackRowSpans(lo, hi, all, size);
+        (y0, h0, y1, h1) = (r.Y0, r.H0, r.Y1, r.H1);
     }
 
     /// <summary>The print field's side.</summary>
