@@ -51,6 +51,21 @@ pub const FLAG_SPLASHES: i32 = 2;
 pub const FLAG_FFT_READY: i32 = 4;
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
 pub const FLAG_OBS_READY: i32 = 8;
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const FLAG_NS_READY: i32 = 32;
+
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const NS_GRID_SIZE: u32 = 256;
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const NS_SOR_SWEEPS_LOW: u32 = 6;
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const NS_SOR_SWEEPS_MED: u32 = 8;
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const NS_SOR_SWEEPS_HIGH: u32 = 10;
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const NS_SOR_SWEEPS_MIN: u32 = 4;
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const NS_SOR_SWEEPS_MAX: u32 = 16;
 
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
 pub const UBO_ALIGN: usize = 256;
@@ -155,6 +170,33 @@ pub const LENS_SOAK_RATE: u32 = 15;
 pub const LENS_SUBMERGE_THRESHOLD_MILLI: u32 = 50;
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
 pub const CAM_UNDERWATER_MARGIN_MM: i32 = 200;
+
+// ---- Wave buoyancy & bobbing constants (Verus-verified integer domains) ----
+
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const MAX_BUOYANCY_OBJECTS: usize = 128;
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const BUOYANCY_MODE_OFF: u32 = 0;
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const BUOYANCY_MODE_CREATURES: u32 = 1;
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const BUOYANCY_MODE_ALL: u32 = 2;
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const CREATURE_BOB_DEPTH_NUM: u32 = 75;
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const CREATURE_BOB_RAMP_FULL_NUM: u32 = 95;
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const CREATURE_BOB_DEPTH_DEN: u32 = 100;
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const CREATURE_HEIGHT_MIN_MM: u32 = 400;
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const CREATURE_HEIGHT_MAX_MM: u32 = 6_000;
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const BUOYANCY_STRENGTH_MAX_MILLI: u32 = 2_000;
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const BUOYANCY_MAX_BOB_MM: i32 = 1_500;
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const BUOYANCY_MAX_TILT_MILLIRAD: u32 = 260;
 
 pub const OCEAN_L0_M: f32 = 48.0;
 pub const OCEAN_L1_M: f32 = 9.0;
@@ -269,7 +311,7 @@ pub struct FluidFrameSummary {
     pub quality_changed: u8,
     pub obs_dirty: u8,
     pub obs_ready: u8,
-    pub _pad0: u8,
+    pub ns_ready: u8,
     pub _pad1: u8,
 }
 
@@ -299,7 +341,7 @@ pub struct FluidBlockRaw {
     pub mover_pos: [[f32; 4]; MAX_MOVERS],
     /// `(vx, vy, vz, strength)` per active mover -> `uFlMoverVel`
     pub mover_vel: [[f32; 4]; MAX_MOVERS],
-    /// `(waterfall_count, flags, 0, 0)` -> `uFlFallCtrl`
+    /// `(waterfall_count, focus_x_bits, focus_y_bits, has_focus)` -> `uFlFallCtrl`
     pub fall_ctrl: [i32; 4],
     /// `(p0x, p0y, p1x, p1y)` per active waterfall plunge segment -> `uFlFallSeg`
     pub fall_seg: [[f32; 4]; MAX_WATERFALLS],
@@ -329,6 +371,20 @@ pub struct WetObjectStepOut {
     pub wet_top_z: f32,
     pub drip_rate: f32,
     pub active: u32,
+}
+
+/// Per-object wave buoyancy spring-damper step result returned across FFI to `FluidWater.Buoyancy.cs` (32 bytes).
+#[repr(C)]
+#[derive(Copy, Clone, Debug, Default, PartialEq)]
+pub struct BuoyancyStepOut {
+    pub bob_z: f32,
+    pub bob_vel_z: f32,
+    pub tilt_x: f32,
+    pub tilt_vel_x: f32,
+    pub tilt_y: f32,
+    pub tilt_vel_y: f32,
+    pub active: u32,
+    pub _pad: u32,
 }
 
 /// World-space XY extent and elevation of one merged water level band for exact 3D waterline slicing.
@@ -381,6 +437,7 @@ pub struct FluidWaterArea {
     pub prev_fft_wind_spd_q: i32,
     pub obs_dirty: bool,
     pub obs_ready: bool,
+    pub ns_ready: bool,
     pub prev_fft_wave_scale_q: i32,
     pub water_z: f32,
     pub prev_focus: [f32; 3],
@@ -422,6 +479,7 @@ impl FluidWaterArea {
             prev_fft_wind_spd_q: 0,
             obs_dirty: true,
             obs_ready: false,
+            ns_ready: false,
             prev_fft_wave_scale_q: 1000,
             water_z: 0.0,
             prev_focus: [0.0; 3],
@@ -497,6 +555,10 @@ verus! {
 
     #[verifier::external_type_specification]
     #[verifier::external_body]
+    pub struct ExBuoyancyStepOut(BuoyancyStepOut);
+
+    #[verifier::external_type_specification]
+    #[verifier::external_body]
     pub struct ExWaterSliceBand(WaterSliceBand);
 
     #[verifier::external_type_specification]
@@ -523,28 +585,32 @@ verus! {
         }
     }
 
-    proof fn lemma_pack_flags(b_reset: i32, b_splashes: i32, b_fft: i32, b_obs: i32)
+    proof fn lemma_pack_flags(b_reset: i32, b_splashes: i32, b_fft: i32, b_obs: i32, b_ns: i32)
         requires
             b_reset == 0i32 || b_reset == FLAG_RESET,
             b_splashes == 0i32 || b_splashes == FLAG_SPLASHES,
             b_fft == 0i32 || b_fft == FLAG_FFT_READY,
             b_obs == 0i32 || b_obs == FLAG_OBS_READY,
+            b_ns == 0i32 || b_ns == FLAG_NS_READY,
         ensures
-            ((((b_reset | b_splashes) | b_fft) | b_obs) & FLAG_RESET) == b_reset,
-            ((((b_reset | b_splashes) | b_fft) | b_obs) & FLAG_SPLASHES) == b_splashes,
-            ((((b_reset | b_splashes) | b_fft) | b_obs) & FLAG_FFT_READY) == b_fft,
-            ((((b_reset | b_splashes) | b_fft) | b_obs) & FLAG_OBS_READY) == b_obs,
+            (((((b_reset | b_splashes) | b_fft) | b_obs) | b_ns) & FLAG_RESET) == b_reset,
+            (((((b_reset | b_splashes) | b_fft) | b_obs) | b_ns) & FLAG_SPLASHES) == b_splashes,
+            (((((b_reset | b_splashes) | b_fft) | b_obs) | b_ns) & FLAG_FFT_READY) == b_fft,
+            (((((b_reset | b_splashes) | b_fft) | b_obs) | b_ns) & FLAG_OBS_READY) == b_obs,
+            (((((b_reset | b_splashes) | b_fft) | b_obs) | b_ns) & FLAG_NS_READY) == b_ns,
     {
         assert(
             (b_reset == 0i32 || b_reset == FLAG_RESET)
                 && (b_splashes == 0i32 || b_splashes == FLAG_SPLASHES)
                 && (b_fft == 0i32 || b_fft == FLAG_FFT_READY)
                 && (b_obs == 0i32 || b_obs == FLAG_OBS_READY)
+                && (b_ns == 0i32 || b_ns == FLAG_NS_READY)
                 ==> (
-                    (((((b_reset | b_splashes) | b_fft) | b_obs) & FLAG_RESET) == b_reset)
-                    && (((((b_reset | b_splashes) | b_fft) | b_obs) & FLAG_SPLASHES) == b_splashes)
-                    && (((((b_reset | b_splashes) | b_fft) | b_obs) & FLAG_FFT_READY) == b_fft)
-                    && (((((b_reset | b_splashes) | b_fft) | b_obs) & FLAG_OBS_READY) == b_obs)
+                    ((((((b_reset | b_splashes) | b_fft) | b_obs) | b_ns) & FLAG_RESET) == b_reset)
+                    && ((((((b_reset | b_splashes) | b_fft) | b_obs) | b_ns) & FLAG_SPLASHES) == b_splashes)
+                    && ((((((b_reset | b_splashes) | b_fft) | b_obs) | b_ns) & FLAG_FFT_READY) == b_fft)
+                    && ((((((b_reset | b_splashes) | b_fft) | b_obs) | b_ns) & FLAG_OBS_READY) == b_obs)
+                    && ((((((b_reset | b_splashes) | b_fft) | b_obs) | b_ns) & FLAG_NS_READY) == b_ns)
                 )
         ) by (bit_vector);
     }
@@ -636,31 +702,32 @@ verus! {
 /// a quality tier (`0` = Low, `1` = Medium / fallback, `2` = High).
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
     ensures
-        r.grid_size == 128 || r.grid_size == 256,
-        r.world_span_m == 32 || r.world_span_m == 64,
+        r.grid_size == 128 || r.grid_size == 256 || r.grid_size == 512,
+        r.world_span_m == 64 || r.world_span_m == 128,
         1 <= r.max_substeps && r.max_substeps <= MAX_SUBSTEPS_CAP,
         1 <= r.particle_cap && r.particle_cap <= MAX_PARTICLES,
         r.snap_cells >= 1 && r.snap_cells < r.grid_size / 2,
         (r.grid_size as int) * (SNAP_METERS as int) == (r.snap_cells as int) * (r.world_span_m as int),
+        ((r.snap_cells as int) * (NS_GRID_SIZE as int)) % (r.grid_size as int) == 0,
         250 <= r.max_edge_mm && r.max_edge_mm <= 1000,
-        tier == QUALITY_LOW ==> (r.grid_size == 128 && r.world_span_m == 32 && r.max_substeps == 1 && r.particle_cap == 2048 && r.snap_cells == 8 && r.max_edge_mm == 750),
-        tier == QUALITY_HIGH ==> (r.grid_size == 256 && r.world_span_m == 64 && r.max_substeps == 2 && r.particle_cap == 8192 && r.snap_cells == 8 && r.max_edge_mm == 380),
-        (tier != QUALITY_LOW && tier != QUALITY_HIGH) ==> (r.grid_size == 256 && r.world_span_m == 32 && r.max_substeps == 2 && r.particle_cap == 4096 && r.snap_cells == 16 && r.max_edge_mm == 500),
+        tier == QUALITY_LOW ==> (r.grid_size == 128 && r.world_span_m == 64 && r.max_substeps == 1 && r.particle_cap == 2048 && r.snap_cells == 4 && r.max_edge_mm == 750),
+        tier == QUALITY_HIGH ==> (r.grid_size == 512 && r.world_span_m == 128 && r.max_substeps == 2 && r.particle_cap == 8192 && r.snap_cells == 8 && r.max_edge_mm == 380),
+        (tier != QUALITY_LOW && tier != QUALITY_HIGH) ==> (r.grid_size == 256 && r.world_span_m == 64 && r.max_substeps == 2 && r.particle_cap == 4096 && r.snap_cells == 8 && r.max_edge_mm == 500),
 ))]
 pub fn quality_spec(tier: u8) -> QualitySpec {
-    if tier == QUALITY_LOW {
+    let r = if tier == QUALITY_LOW {
         QualitySpec {
             grid_size: 128,
-            world_span_m: 32,
+            world_span_m: 64,
             max_substeps: 1,
             particle_cap: 2048,
-            snap_cells: 8,
+            snap_cells: 4,
             max_edge_mm: 750,
         }
     } else if tier == QUALITY_HIGH {
         QualitySpec {
-            grid_size: 256,
-            world_span_m: 64,
+            grid_size: 512,
+            world_span_m: 128,
             max_substeps: 2,
             particle_cap: 8192,
             snap_cells: 8,
@@ -669,13 +736,20 @@ pub fn quality_spec(tier: u8) -> QualitySpec {
     } else {
         QualitySpec {
             grid_size: 256,
-            world_span_m: 32,
+            world_span_m: 64,
             max_substeps: 2,
             particle_cap: 4096,
-            snap_cells: 16,
+            snap_cells: 8,
             max_edge_mm: 500,
         }
+    };
+    #[cfg(verus_keep_ghost)]
+    proof! {
+        assert((4int * 256int) % 128int == 0) by (compute_only);
+        assert((8int * 256int) % 512int == 0) by (compute_only);
+        assert((8int * 256int) % 256int == 0) by (compute_only);
     }
+    r
 }
 
 /// Advance the microsecond fixed-timestep accumulator, clamping frame delta to `MAX_FRAME_DT_US`,
@@ -781,35 +855,319 @@ pub fn step_clipmap(
     }
 }
 
-/// Pack the four independent simulation control flags into `uFlCounts.z`.
+/// Verified Red-Black SOR sweep count for the live 128x128 2D incompressible Navier-Stokes
+/// pressure Poisson solver, scaled by quality tier.
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
+    ensures
+        NS_SOR_SWEEPS_MIN <= r && r <= NS_SOR_SWEEPS_MAX,
+        tier == QUALITY_LOW ==> r == NS_SOR_SWEEPS_LOW,
+        tier == QUALITY_HIGH ==> r == NS_SOR_SWEEPS_HIGH,
+        (tier != QUALITY_LOW && tier != QUALITY_HIGH) ==> r == NS_SOR_SWEEPS_MED,
+))]
+pub fn fluid_ns_sor_sweeps(tier: u8) -> u32 {
+    if tier == QUALITY_LOW {
+        NS_SOR_SWEEPS_LOW
+    } else if tier == QUALITY_HIGH {
+        NS_SOR_SWEEPS_HIGH
+    } else {
+        NS_SOR_SWEEPS_MED
+    }
+}
+
+/// Convert a ripple clipmap integer shift (`sim_shift` on `sim_grid_size` = 128, 256, or 512) into
+/// the exact corresponding integer shift on the fixed 256x256 Navier-Stokes velocity clipmap.
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
+    requires
+        sim_grid_size == 128 || sim_grid_size == 256 || sim_grid_size == 512,
+        -MAX_CELL_COORD <= sim_shift && sim_shift <= MAX_CELL_COORD,
+    ensures
+        sim_grid_size == 128 ==> r as int == (sim_shift as int) * 2,
+        sim_grid_size == 256 ==> r == sim_shift,
+        sim_grid_size == 512 ==> (
+            (sim_shift >= 0 ==> r as int == (sim_shift as int) / 2)
+            && (sim_shift < 0 ==> r as int == -((-(sim_shift as int)) / 2))
+        ),
+        sim_shift == 0 ==> r == 0,
+        (sim_grid_size == 512 && sim_shift % 2 == 0) ==> (r as int) * 2 == sim_shift as int,
+        (-(sim_grid_size as int) / 2 < sim_shift && sim_shift < (sim_grid_size as int) / 2) ==> (
+            -(NS_GRID_SIZE as int) / 2 < r && r < (NS_GRID_SIZE as int) / 2
+        ),
+))]
+pub fn fluid_ns_clipmap_shift(sim_shift: i32, sim_grid_size: u32) -> i32 {
+    if sim_grid_size == 128 {
+        sim_shift * 2
+    } else if sim_grid_size == NS_GRID_SIZE {
+        sim_shift
+    } else {
+        sim_shift / 2
+    }
+}
+
+// ---- Verus-verified wave buoyancy & bobbing controller ----
+
+/// Resolve effective buoyancy strength in `[0..=BUOYANCY_STRENGTH_MAX_MILLI]` milli-units from
+/// the active knob mode (`Off` / `Creatures` / `All`), object class, and optional `.mtr` override.
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
+    ensures
+        r <= BUOYANCY_STRENGTH_MAX_MILLI,
+        mode == BUOYANCY_MODE_OFF ==> r == 0,
+        (!is_creature && !is_placeable) ==> r == 0,
+        (has_mtr_override && mtr_strength_milli == 0) ==> r == 0,
+        (mode == BUOYANCY_MODE_CREATURES && !is_creature && !has_mtr_override) ==> r == 0,
+        (mode == BUOYANCY_MODE_ALL && is_placeable && !has_mtr_override) ==> r == 1_000,
+        (mode != BUOYANCY_MODE_OFF && is_creature && !has_mtr_override) ==> r == 1_000,
+))]
+pub fn buoyancy_resolve_strength_milli(
+    mode: u32,
+    is_creature: bool,
+    is_placeable: bool,
+    has_mtr_override: bool,
+    mtr_strength_milli: u32,
+) -> u32 {
+    if mode == BUOYANCY_MODE_OFF || (!is_creature && !is_placeable) {
+        return 0;
+    }
+    if has_mtr_override {
+        if mtr_strength_milli > BUOYANCY_STRENGTH_MAX_MILLI {
+            return BUOYANCY_STRENGTH_MAX_MILLI;
+        }
+        return mtr_strength_milli;
+    }
+    if is_creature {
+        1_000
+    } else if mode == BUOYANCY_MODE_ALL && is_placeable {
+        1_000
+    } else {
+        0
+    }
+}
+
+/// Linearly ramp creature buoyancy from `0` at `<= 75%` of reference standing height to `1_000`
+/// at `>= 95%` of reference standing height (baseline water Z, not wave height).
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
+    ensures
+        r <= 1_000,
+        (submersion_mm as int) <= (((if height_mm < CREATURE_HEIGHT_MIN_MM {
+            CREATURE_HEIGHT_MIN_MM
+        } else if height_mm > CREATURE_HEIGHT_MAX_MM {
+            CREATURE_HEIGHT_MAX_MM
+        } else {
+            height_mm
+        }) as int) * (CREATURE_BOB_DEPTH_NUM as int)) / (CREATURE_BOB_DEPTH_DEN as int) ==> r == 0,
+        (submersion_mm as int) >= (((if height_mm < CREATURE_HEIGHT_MIN_MM {
+            CREATURE_HEIGHT_MIN_MM
+        } else if height_mm > CREATURE_HEIGHT_MAX_MM {
+            CREATURE_HEIGHT_MAX_MM
+        } else {
+            height_mm
+        }) as int) * (CREATURE_BOB_RAMP_FULL_NUM as int)) / (CREATURE_BOB_DEPTH_DEN as int) ==> r == 1_000,
+))]
+pub fn creature_buoyancy_ramp_milli(submersion_mm: i32, height_mm: u32) -> u32 {
+    let h: u32 = if height_mm < CREATURE_HEIGHT_MIN_MM {
+        CREATURE_HEIGHT_MIN_MM
+    } else if height_mm > CREATURE_HEIGHT_MAX_MM {
+        CREATURE_HEIGHT_MAX_MM
+    } else {
+        height_mm
+    };
+    let thresh: u32 = (h * CREATURE_BOB_DEPTH_NUM) / CREATURE_BOB_DEPTH_DEN;
+    let full: u32 = (h * CREATURE_BOB_RAMP_FULL_NUM) / CREATURE_BOB_DEPTH_DEN;
+    #[cfg(verus_keep_ghost)]
+    proof! {
+        assert(CREATURE_HEIGHT_MIN_MM <= h && h <= CREATURE_HEIGHT_MAX_MM);
+        assert(300 <= thresh && thresh <= 4_500);
+        assert(380 <= full && full <= 5_700);
+        assert(full > thresh);
+    }
+    if submersion_mm <= (thresh as i32) {
+        return 0;
+    }
+    if submersion_mm >= (full as i32) {
+        return 1_000;
+    }
+    let rel: u64 = (submersion_mm as u64) - (thresh as u64);
+    let span: u64 = (full - thresh) as u64;
+    let num: u64 = rel * 1_000u64;
+    let q: u64 = num / span;
+    #[cfg(verus_keep_ghost)]
+    proof! {
+        let r: int = rel as int;
+        let s: int = span as int;
+        let n: int = num as int;
+        assert(s > 0);
+        assert(0 < r && r < s);
+        assert(n == r * 1_000);
+        assert(0 <= n && n < 1_000 * s);
+        assert(0 <= n / s && n / s <= 1_000) by (nonlinear_arith)
+            requires
+                s > 0,
+                0 <= n && n < 1_000 * s;
+    }
+    q as u32
+}
+
+/// Clamp a creature's wave bob offset so it can never be pushed down below ground (`-ground_clearance_mm`)
+/// or exceed `BUOYANCY_MAX_BOB_MM`.
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
+    ensures
+        r >= -(if ground_clearance_mm > (BUOYANCY_MAX_BOB_MM as u32) {
+            BUOYANCY_MAX_BOB_MM
+        } else {
+            ground_clearance_mm as i32
+        }),
+        r <= BUOYANCY_MAX_BOB_MM,
+        ground_clearance_mm == 0 ==> r >= 0,
+))]
+pub fn clamp_creature_bob_mm(raw_bob_mm: i32, ground_clearance_mm: u32) -> i32 {
+    let clear: i32 = if ground_clearance_mm > (BUOYANCY_MAX_BOB_MM as u32) {
+        BUOYANCY_MAX_BOB_MM
+    } else {
+        ground_clearance_mm as i32
+    };
+    let lo: i32 = -clear;
+    if raw_bob_mm < lo {
+        lo
+    } else if raw_bob_mm > BUOYANCY_MAX_BOB_MM {
+        BUOYANCY_MAX_BOB_MM
+    } else {
+        raw_bob_mm
+    }
+}
+
+/// Advance one creature or placeable's critically damped wave buoyancy spring-damper.
+/// Creatures are strictly vertical-only (`tilt == 0`) and hard-clamped `bob_z >= -ground_clearance_m`
+/// both on the target and after integration so wave troughs can never push feet beneath the ground.
+#[allow(clippy::too_many_arguments)]
+#[cfg_attr(verus_keep_ghost, verifier::external_body)]
+pub fn step_buoyancy_f32(
+    prev_bob_z: f32,
+    prev_bob_vel_z: f32,
+    prev_tilt_x: f32,
+    prev_tilt_vel_x: f32,
+    prev_tilt_y: f32,
+    prev_tilt_vel_y: f32,
+    wave_z: f32,
+    slope_x: f32,
+    slope_y: f32,
+    eff_weight: f32,
+    dt_sec: f32,
+    is_creature: bool,
+    ground_clearance_m: f32,
+) -> BuoyancyStepOut {
+    let dt = clamp_f32(sanitize_f32(dt_sec), 0.0, 0.05);
+    let w = clamp_f32(sanitize_f32(eff_weight), 0.0, 2.0);
+    let max_bob = (BUOYANCY_MAX_BOB_MM as f32) * 0.001;
+    let max_tilt = (BUOYANCY_MAX_TILT_MILLIRAD as f32) * 0.001;
+    let clear = clamp_f32(sanitize_f32(ground_clearance_m), 0.0, max_bob);
+
+    let wz = sanitize_f32(wave_z);
+    let sx = sanitize_f32(slope_x);
+    let sy = sanitize_f32(slope_y);
+
+    let raw_target_z = clamp_f32(wz * w, -max_bob, max_bob);
+    let target_z = if is_creature {
+        let clear_mm = ((clear * 1000.0) + 0.5).max(0.0) as u32;
+        let clamped_mm = clamp_creature_bob_mm(meters_to_mm_i32(raw_target_z), clear_mm);
+        clamp_f32((clamped_mm as f32) * 0.001, -clear, max_bob)
+    } else {
+        raw_target_z
+    };
+
+    let pos = clamp_f32(sanitize_f32(prev_bob_z), -max_bob, max_bob);
+    let vel = clamp_f32(sanitize_f32(prev_bob_vel_z), -4.0, 4.0);
+    let omega = if is_creature { 6.5 } else { 4.5 };
+    let zeta = 0.85;
+    let omega2 = omega * omega;
+    let damp = 2.0 * zeta * omega;
+
+    let acc_z = omega2 * (target_z - pos) - damp * vel;
+    let mut vel_new = clamp_f32(vel + acc_z * dt, -4.0, 4.0);
+    let mut pos_new = clamp_f32(pos + vel_new * dt, -max_bob, max_bob);
+    if is_creature && pos_new < -clear {
+        pos_new = -clear;
+        if vel_new < 0.0 {
+            vel_new = 0.0;
+        }
+    }
+
+    let (tx_new, tvx_new, ty_new, tvy_new) = if is_creature {
+        (0.0, 0.0, 0.0, 0.0)
+    } else {
+        let atan_y = sy / (1.0 + 0.28 * sy * sy);
+        let atan_x = sx / (1.0 + 0.28 * sx * sx);
+        let target_tx = clamp_f32(atan_y * 0.70 * w, -max_tilt, max_tilt);
+        let target_ty = clamp_f32(-atan_x * 0.70 * w, -max_tilt, max_tilt);
+
+        let tx = clamp_f32(sanitize_f32(prev_tilt_x), -max_tilt, max_tilt);
+        let tvx = clamp_f32(sanitize_f32(prev_tilt_vel_x), -4.0, 4.0);
+        let acc_tx = omega2 * (target_tx - tx) - damp * tvx;
+        let tvx_n = clamp_f32(tvx + acc_tx * dt, -4.0, 4.0);
+        let tx_n = clamp_f32(tx + tvx_n * dt, -max_tilt, max_tilt);
+
+        let ty = clamp_f32(sanitize_f32(prev_tilt_y), -max_tilt, max_tilt);
+        let tvy = clamp_f32(sanitize_f32(prev_tilt_vel_y), -4.0, 4.0);
+        let acc_ty = omega2 * (target_ty - ty) - damp * tvy;
+        let tvy_n = clamp_f32(tvy + acc_ty * dt, -4.0, 4.0);
+        let ty_n = clamp_f32(ty + tvy_n * dt, -max_tilt, max_tilt);
+
+        (tx_n, tvx_n, ty_n, tvy_n)
+    };
+
+    let active = if w > 1e-4
+        || pos_new.abs() > 1e-4
+        || vel_new.abs() > 1e-3
+        || tx_new.abs() > 1e-4
+        || ty_new.abs() > 1e-4
+    {
+        1
+    } else {
+        0
+    };
+
+    BuoyancyStepOut {
+        bob_z: if active == 0 { 0.0 } else { pos_new },
+        bob_vel_z: if active == 0 { 0.0 } else { vel_new },
+        tilt_x: if active == 0 { 0.0 } else { tx_new },
+        tilt_vel_x: if active == 0 { 0.0 } else { tvx_new },
+        tilt_y: if active == 0 { 0.0 } else { ty_new },
+        tilt_vel_y: if active == 0 { 0.0 } else { tvy_new },
+        active,
+        _pad: 0,
+    }
+}
+
+/// Pack the five independent simulation control flags into `uFlCounts.z`.
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
     ensures
         ((r & FLAG_RESET) != 0) == reset,
         ((r & FLAG_SPLASHES) != 0) == splashes_on,
         ((r & FLAG_FFT_READY) != 0) == fft_ready,
         ((r & FLAG_OBS_READY) != 0) == obs_ready,
+        ((r & FLAG_NS_READY) != 0) == ns_ready,
 ))]
 pub fn pack_flags(
     reset: bool,
     splashes_on: bool,
     fft_ready: bool,
     obs_ready: bool,
+    ns_ready: bool,
 ) -> i32 {
     let b_reset: i32 = if reset { FLAG_RESET } else { 0 };
     let b_splashes: i32 = if splashes_on { FLAG_SPLASHES } else { 0 };
     let b_fft: i32 = if fft_ready { FLAG_FFT_READY } else { 0 };
     let b_obs: i32 = if obs_ready { FLAG_OBS_READY } else { 0 };
-    let flags = ((b_reset | b_splashes) | b_fft) | b_obs;
+    let b_ns: i32 = if ns_ready { FLAG_NS_READY } else { 0 };
+    let flags = (((b_reset | b_splashes) | b_fft) | b_obs) | b_ns;
     #[cfg(verus_keep_ghost)]
     proof! {
-        lemma_pack_flags(b_reset, b_splashes, b_fft, b_obs);
+        lemma_pack_flags(b_reset, b_splashes, b_fft, b_obs, b_ns);
     }
     flags
 }
 
 /// Produce per-substep texel shift and flag mask: clipmap shifts and `FLAG_RESET` apply only
-/// on `substep_idx == 0`, while `FLAG_SPLASHES`, `FLAG_FFT_READY`, and `FLAG_OBS_READY` apply
-/// to every substep.
+/// on `substep_idx == 0`, while `FLAG_SPLASHES`, `FLAG_FFT_READY`, `FLAG_OBS_READY`, and
+/// `FLAG_NS_READY` apply to every substep.
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
     ensures
         substep_idx > 0 ==> (r.shift_x == 0 && r.shift_y == 0 && (r.flags & FLAG_RESET) == 0),
@@ -817,6 +1175,7 @@ pub fn pack_flags(
         ((r.flags & FLAG_SPLASHES) != 0) == splashes_on,
         ((r.flags & FLAG_FFT_READY) != 0) == fft_ready,
         ((r.flags & FLAG_OBS_READY) != 0) == obs_ready,
+        ((r.flags & FLAG_NS_READY) != 0) == ns_ready,
 ))]
 pub fn substep_control(
     substep_idx: u32,
@@ -826,9 +1185,10 @@ pub fn substep_control(
     splashes_on: bool,
     fft_ready: bool,
     obs_ready: bool,
+    ns_ready: bool,
 ) -> SubstepControl {
     let apply_shift = substep_idx == 0;
-    let flags = pack_flags(apply_shift && reset, splashes_on, fft_ready, obs_ready);
+    let flags = pack_flags(apply_shift && reset, splashes_on, fft_ready, obs_ready, ns_ready);
     SubstepControl {
         shift_x: if apply_shift { shift_x } else { 0 },
         shift_y: if apply_shift { shift_y } else { 0 },
@@ -1757,6 +2117,12 @@ impl FluidWaterCore {
         self.area.obs_ready = ready;
     }
 
+    /// Record whether the live 128x128 2D incompressible Navier-Stokes velocity field is ready.
+    #[cfg_attr(verus_keep_ghost, verifier::external_body)]
+    pub fn set_ns_ready(&mut self, ready: bool) {
+        self.area.ns_ready = ready;
+    }
+
     #[cfg_attr(verus_keep_ghost, verifier::external_body)]
     pub fn clear_movers(&mut self) {
         self.area.mover_count = 0;
@@ -1892,7 +2258,7 @@ impl FluidWaterCore {
                 quality_changed: 0,
                 obs_dirty: u8::from(self.area.obs_dirty),
                 obs_ready: u8::from(self.area.obs_ready),
-                _pad0: 0,
+                ns_ready: u8::from(self.area.ns_ready),
                 _pad1: 0,
             };
         }
@@ -1910,6 +2276,7 @@ impl FluidWaterCore {
             self.area.accum_us = 0;
             self.area.needs_reset = true;
             self.area.obs_dirty = true;
+            self.area.ns_ready = false;
             self.area.has_prev_focus = false;
             self.clear_movers();
         }
@@ -2060,7 +2427,7 @@ impl FluidWaterCore {
             quality_changed: u8::from(quality_changed),
             obs_dirty: u8::from(self.area.obs_dirty),
             obs_ready: u8::from(self.area.obs_ready),
-            _pad0: 0,
+            ns_ready: u8::from(self.area.ns_ready),
             _pad1: 0,
         }
     }
@@ -2135,6 +2502,7 @@ impl FluidWaterCore {
             splashes_on,
             self.area.fft_ready,
             self.area.obs_ready,
+            self.area.ns_ready,
         );
         let (sim_wx, sim_wy) = if held { self.gpu_origin_world() } else { self.origin_world() };
         if consume_reset {
@@ -2176,7 +2544,12 @@ impl FluidWaterCore {
             river: [0.0; 4],
             mover_pos: self.area.mover_pos,
             mover_vel: self.area.mover_vel,
-            fall_ctrl: [self.area.fall_count.min(MAX_WATERFALLS as u32) as i32, 0, 0, 0],
+            fall_ctrl: [
+                self.area.fall_count.min(MAX_WATERFALLS as u32) as i32,
+                self.area.prev_focus[0].to_bits() as i32,
+                self.area.prev_focus[1].to_bits() as i32,
+                i32::from(self.area.has_prev_focus),
+            ],
             fall_seg: self.area.fall_seg,
             fall_meta: self.area.fall_meta,
         }
@@ -4225,25 +4598,25 @@ mod tests {
     fn quality_specs_cover_all_tiers_and_exact_snap_invariant() {
         let low = quality_spec(QUALITY_LOW);
         assert_eq!(low.grid_size, 128);
-        assert_eq!(low.world_span_m, 32);
+        assert_eq!(low.world_span_m, 64);
         assert_eq!(low.max_substeps, 1);
         assert_eq!(low.particle_cap, 2048);
-        assert_eq!(low.snap_cells, 8);
+        assert_eq!(low.snap_cells, 4);
         assert_eq!(low.max_edge_mm, 750);
         assert_eq!(low.grid_size * SNAP_METERS, low.snap_cells * low.world_span_m);
 
         let med = quality_spec(QUALITY_MEDIUM);
         assert_eq!(med.grid_size, 256);
-        assert_eq!(med.world_span_m, 32);
+        assert_eq!(med.world_span_m, 64);
         assert_eq!(med.max_substeps, 2);
         assert_eq!(med.particle_cap, 4096);
-        assert_eq!(med.snap_cells, 16);
+        assert_eq!(med.snap_cells, 8);
         assert_eq!(med.max_edge_mm, 500);
         assert_eq!(med.grid_size * SNAP_METERS, med.snap_cells * med.world_span_m);
 
         let high = quality_spec(QUALITY_HIGH);
-        assert_eq!(high.grid_size, 256);
-        assert_eq!(high.world_span_m, 64);
+        assert_eq!(high.grid_size, 512);
+        assert_eq!(high.world_span_m, 128);
         assert_eq!(high.max_substeps, 2);
         assert_eq!(high.particle_cap, 8192);
         assert_eq!(high.snap_cells, 8);
@@ -4319,7 +4692,7 @@ mod tests {
         // Next 8 ms frame hits substeps == 1 and delivers the exact deferred shift + obs refresh.
         let f2 = core.advance_frame(1, 3, QUALITY_MEDIUM, 12.5, 10.0, 0.0, 1.0, 0.0, 0.0, 0.009);
         assert_eq!(f2.substeps, 1);
-        assert_eq!(f2.shift_x, 16);
+        assert_eq!(f2.shift_x, 8);
         assert_eq!(f2.obs_dirty, 1);
         assert!((f2.origin_wx - f0.origin_wx - 2.0).abs() < 1e-4);
     }
@@ -4334,17 +4707,17 @@ mod tests {
         // Water out of view: two stepping frames each cross one 2 m snap cell and nobody consumes a block.
         // The held block keeps the origin the GPU clipmaps sit at and shifts nothing.
         let f1 = core.advance_frame(1, 2, QUALITY_MEDIUM, 12.5, 10.0, 0.0, 1.0, 0.0, 0.0, 0.017);
-        assert_eq!(f1.shift_x, 16);
+        assert_eq!(f1.shift_x, 8);
         let h1 = core.pack_block_held(true, 1.0, 1.0, 1.0, 1.0);
         assert_eq!(h1.origin[0], f0.origin_wx);
         assert_eq!((h1.shift[0], h1.shift[1]), (0.0, 0.0));
         let f2 = core.advance_frame(1, 3, QUALITY_MEDIUM, 14.5, 10.0, 0.0, 1.0, 0.0, 0.0, 0.017);
-        assert_eq!(f2.shift_x, 32);
+        assert_eq!(f2.shift_x, 16);
         assert_eq!(f2.needs_reset, 0);
 
         // Water back in view: substep 0 carries the whole owed shift with the current origin, once.
         let b2 = core.pack_block(0, true, true, 1.0, 1.0, 1.0, 1.0);
-        assert_eq!(b2.shift[0], 32.0);
+        assert_eq!(b2.shift[0], 16.0);
         assert_eq!(b2.origin[0], f2.origin_wx);
         assert_eq!(b2.counts[2] & FLAG_RESET, 0);
         let h2 = core.pack_block_held(true, 1.0, 1.0, 1.0, 1.0);
@@ -4359,13 +4732,13 @@ mod tests {
         let _ = core.advance_frame(1, 1, QUALITY_MEDIUM, 10.0, 10.0, 0.0, 1.0, 0.0, 0.0, 0.017);
         let _ = core.pack_block(0, true, true, 1.0, 1.0, 1.0, 1.0);
 
-        // 2 m a frame is 16 texels of Medium's 256: no single step is a teleport, the held sum is at 128.
+        // 2 m a frame is 8 texels of Medium's 256 over 64 m: no single step is a teleport, the held sum is at 128.
         let mut last = FluidFrameSummary::default();
-        for i in 1..=8 {
+        for i in 1..=16 {
             last = core.advance_frame(1, 1 + i, QUALITY_MEDIUM, 10.0 + 2.0 * i as f32, 10.0, 0.0, 1.0, 0.0, 0.0, 0.017);
-            if i < 8 {
+            if i < 16 {
                 assert_eq!(last.needs_reset, 0);
-                assert_eq!(last.shift_x, 16 * i);
+                assert_eq!(last.shift_x, 8 * i);
             }
         }
         assert_eq!(last.needs_reset, 1);
@@ -4378,26 +4751,76 @@ mod tests {
     #[test]
     fn substep_control_isolates_shift_and_reset_to_substep_zero() {
         assert_eq!(
-            pack_flags(true, true, true, true),
-            FLAG_RESET | FLAG_SPLASHES | FLAG_FFT_READY | FLAG_OBS_READY
+            pack_flags(true, true, true, true, true),
+            FLAG_RESET | FLAG_SPLASHES | FLAG_FFT_READY | FLAG_OBS_READY | FLAG_NS_READY
         );
-        assert_eq!(pack_flags(false, false, false, true), FLAG_OBS_READY);
-        assert_eq!(pack_flags(false, false, false, false), 0);
+        assert_eq!(pack_flags(false, false, false, true, false), FLAG_OBS_READY);
+        assert_eq!(pack_flags(false, false, false, false, true), FLAG_NS_READY);
+        assert_eq!(pack_flags(false, false, false, false, false), 0);
 
-        let s0 = substep_control(0, 16, -16, true, true, true, true);
+        let s0 = substep_control(0, 16, -16, true, true, true, true, true);
         assert_eq!((s0.shift_x, s0.shift_y), (16, -16));
         assert_eq!(
             s0.flags,
-            FLAG_RESET | FLAG_SPLASHES | FLAG_FFT_READY | FLAG_OBS_READY
+            FLAG_RESET | FLAG_SPLASHES | FLAG_FFT_READY | FLAG_OBS_READY | FLAG_NS_READY
         );
 
-        let s1 = substep_control(1, 16, -16, true, true, false, true);
+        let s1 = substep_control(1, 16, -16, true, true, false, true, true);
         assert_eq!((s1.shift_x, s1.shift_y), (0, 0));
-        assert_eq!(s1.flags, FLAG_SPLASHES | FLAG_OBS_READY);
+        assert_eq!(s1.flags, FLAG_SPLASHES | FLAG_OBS_READY | FLAG_NS_READY);
 
-        let s2 = substep_control(2, -8, 8, true, false, true, false);
+        let s2 = substep_control(2, -8, 8, true, false, true, false, false);
         assert_eq!((s2.shift_x, s2.shift_y), (0, 0));
         assert_eq!(s2.flags, FLAG_FFT_READY);
+    }
+
+    #[test]
+    fn ns_helpers_and_ready_state_behave_as_specified() {
+        assert_eq!(fluid_ns_sor_sweeps(QUALITY_LOW), NS_SOR_SWEEPS_LOW);
+        assert_eq!(fluid_ns_sor_sweeps(QUALITY_MEDIUM), NS_SOR_SWEEPS_MED);
+        assert_eq!(fluid_ns_sor_sweeps(QUALITY_HIGH), NS_SOR_SWEEPS_HIGH);
+        assert_eq!(fluid_ns_sor_sweeps(99), NS_SOR_SWEEPS_MED);
+
+        for tier in [QUALITY_LOW, QUALITY_MEDIUM, QUALITY_HIGH] {
+            let spec = quality_spec(tier);
+            assert_eq!((spec.snap_cells * NS_GRID_SIZE) % spec.grid_size, 0);
+            let s = spec.snap_cells as i32;
+            let pos = fluid_ns_clipmap_shift(s, spec.grid_size);
+            let neg = fluid_ns_clipmap_shift(-s, spec.grid_size);
+            assert_eq!(pos, -neg);
+            assert_eq!(pos * (spec.grid_size as i32), s * (NS_GRID_SIZE as i32));
+        }
+        assert_eq!(fluid_ns_clipmap_shift(4, 128), 8);
+        assert_eq!(fluid_ns_clipmap_shift(-4, 128), -8);
+        assert_eq!(fluid_ns_clipmap_shift(8, 256), 8);
+        assert_eq!(fluid_ns_clipmap_shift(-8, 256), -8);
+        assert_eq!(fluid_ns_clipmap_shift(8, 512), 4);
+        assert_eq!(fluid_ns_clipmap_shift(-8, 512), -4);
+        assert_eq!(fluid_ns_clipmap_shift(0, 256), 0);
+
+        let mut core = FluidWaterCore::new();
+        let f0 = core.advance_frame(1, 1, QUALITY_MEDIUM, 10.5, 11.25, 0.0, 1.0, 0.0, 0.0, 0.017);
+        assert_eq!(f0.ns_ready, 0);
+        core.set_ns_ready(true);
+        let b0 = core.pack_block(0, true, false, 1.0, 1.0, 1.0, 1.0);
+        assert_ne!(b0.counts[2] & FLAG_NS_READY, 0);
+        assert_eq!(b0.fall_ctrl[3], 1);
+        assert_eq!(f32::from_bits(b0.fall_ctrl[1] as u32), 10.5);
+        assert_eq!(f32::from_bits(b0.fall_ctrl[2] as u32), 11.25);
+        let h0 = core.pack_block_held(false, 1.0, 1.0, 1.0, 1.0);
+        assert_eq!(h0.fall_ctrl[3], 1);
+        assert_eq!(f32::from_bits(h0.fall_ctrl[1] as u32), 10.5);
+        assert_eq!(f32::from_bits(h0.fall_ctrl[2] as u32), 11.25);
+        let f1 = core.advance_frame(1, 2, QUALITY_MEDIUM, 10.0, 10.0, 0.0, 1.0, 0.0, 0.0, 0.017);
+        assert_eq!(f1.ns_ready, 1);
+
+        // Quality change clears ns_ready so the resized clipmap cold-seeds cleanly.
+        let fq = core.advance_frame(1, 3, QUALITY_HIGH, 10.0, 10.0, 0.0, 1.0, 0.0, 0.0, 0.017);
+        assert_eq!(fq.ns_ready, 0);
+        core.set_ns_ready(true);
+        // Scene change clears ns_ready too.
+        let fs = core.advance_frame(2, 4, QUALITY_HIGH, 10.0, 10.0, 0.0, 1.0, 0.0, 0.0, 0.017);
+        assert_eq!(fs.ns_ready, 0);
     }
 
     #[test]
@@ -4609,7 +5032,7 @@ mod tests {
         // Frame 0: initial reset forces >= 1 substep and marks FFT init + obstacle capture dirty.
         let f0 = core.advance_frame(1, 0, QUALITY_MEDIUM, 10.0, 20.0, 0.0, 3.0, 4.0, 0.5, 0.008);
         assert_eq!(f0.grid_size, 256);
-        assert_eq!(f0.world_span_m, 32);
+        assert_eq!(f0.world_span_m, 64);
         assert_eq!(f0.particle_cap, 4096);
         assert_eq!(f0.max_edge_mm, 500);
         assert_eq!(f0.substeps, 1);
@@ -4673,8 +5096,8 @@ mod tests {
         // Frame 3: quality change to High resets clipmap, dirties obstacle capture, and updates max_edge_mm.
         let f3 = core.advance_frame(1, 3, QUALITY_HIGH, 10.0, 20.0, 0.0, 0.0, 2.0, 0.0, 0.05);
         assert_eq!(f3.quality_changed, 1);
-        assert_eq!(f3.grid_size, 256);
-        assert_eq!(f3.world_span_m, 64);
+        assert_eq!(f3.grid_size, 512);
+        assert_eq!(f3.world_span_m, 128);
         assert_eq!(f3.particle_cap, 8192);
         assert_eq!(f3.max_edge_mm, 380);
         assert_eq!(f3.needs_reset, 1);
@@ -5492,5 +5915,61 @@ mod tests {
         );
         assert_eq!(far_stamped, 0);
         assert!(far_mask.iter().all(|&b| b == 0));
+    }
+
+    #[test]
+    fn buoyancy_resolve_ramp_clamp_and_spring() {
+        // Mode / class / MTR resolution matrix.
+        assert_eq!(buoyancy_resolve_strength_milli(BUOYANCY_MODE_OFF, true, false, false, 0), 0);
+        assert_eq!(buoyancy_resolve_strength_milli(BUOYANCY_MODE_OFF, false, true, true, 1500), 0);
+        assert_eq!(buoyancy_resolve_strength_milli(BUOYANCY_MODE_CREATURES, false, false, true, 1500), 0);
+        assert_eq!(buoyancy_resolve_strength_milli(BUOYANCY_MODE_CREATURES, true, false, false, 0), 1000);
+        assert_eq!(buoyancy_resolve_strength_milli(BUOYANCY_MODE_CREATURES, true, false, true, 0), 0);
+        assert_eq!(buoyancy_resolve_strength_milli(BUOYANCY_MODE_CREATURES, false, true, false, 0), 0);
+        assert_eq!(buoyancy_resolve_strength_milli(BUOYANCY_MODE_CREATURES, false, true, true, 1500), 1500);
+        assert_eq!(buoyancy_resolve_strength_milli(BUOYANCY_MODE_CREATURES, false, true, true, 9999), 2000);
+        assert_eq!(buoyancy_resolve_strength_milli(BUOYANCY_MODE_ALL, false, true, false, 0), 1000);
+        assert_eq!(buoyancy_resolve_strength_milli(BUOYANCY_MODE_ALL, false, true, true, 0), 0);
+
+        // Creature 75%..95% depth ramp (human 1800 mm -> 1350..1710 mm, halfling 1100 mm -> 825..1045 mm).
+        assert_eq!(creature_buoyancy_ramp_milli(1350, 1800), 0);
+        assert_eq!(creature_buoyancy_ramp_milli(1530, 1800), 500);
+        assert_eq!(creature_buoyancy_ramp_milli(1710, 1800), 1000);
+        assert_eq!(creature_buoyancy_ramp_milli(2500, 1800), 1000);
+        assert_eq!(creature_buoyancy_ramp_milli(825, 1100), 0);
+        assert_eq!(creature_buoyancy_ramp_milli(1045, 1100), 1000);
+
+        // Ground-floor invariant.
+        assert_eq!(clamp_creature_bob_mm(-350, 0), 0);
+        assert_eq!(clamp_creature_bob_mm(300, 0), 300);
+        assert_eq!(clamp_creature_bob_mm(-250, 400), -250);
+        assert_eq!(clamp_creature_bob_mm(-600, 400), -400);
+        assert_eq!(clamp_creature_bob_mm(3000, 0), BUOYANCY_MAX_BOB_MM);
+
+        // Creature trough never pushes below ground; crest lifts smoothly; tilt stays 0.
+        let mut c = BuoyancyStepOut::default();
+        for _ in 0..60 {
+            c = step_buoyancy_f32(c.bob_z, c.bob_vel_z, c.tilt_x, c.tilt_vel_x, c.tilt_y, c.tilt_vel_y,
+                                  -0.4, 0.2, -0.2, 1.0, 1.0 / 60.0, true, 0.0);
+            assert!(c.bob_z >= 0.0 && c.tilt_x == 0.0 && c.tilt_y == 0.0);
+        }
+        for _ in 0..120 {
+            c = step_buoyancy_f32(c.bob_z, c.bob_vel_z, c.tilt_x, c.tilt_vel_x, c.tilt_y, c.tilt_vel_y,
+                                  0.35, 0.2, -0.2, 1.0, 1.0 / 60.0, true, 0.0);
+        }
+        assert!((c.bob_z - 0.35).abs() < 0.02, "creature spring converges to crest: {}", c.bob_z);
+
+        // Placeable tilts and converges to wave height, then settles cleanly to inactive when dry.
+        let mut p = BuoyancyStepOut::default();
+        for _ in 0..180 {
+            p = step_buoyancy_f32(p.bob_z, p.bob_vel_z, p.tilt_x, p.tilt_vel_x, p.tilt_y, p.tilt_vel_y,
+                                  0.25, 0.20, -0.15, 1.0, 1.0 / 60.0, false, 0.0);
+        }
+        assert!((p.bob_z - 0.25).abs() < 0.02 && p.tilt_x < -0.05 && p.tilt_y < -0.05 && p.active == 1);
+        for _ in 0..400 {
+            p = step_buoyancy_f32(p.bob_z, p.bob_vel_z, p.tilt_x, p.tilt_vel_x, p.tilt_y, p.tilt_vel_y,
+                                  0.0, 0.0, 0.0, 0.0, 1.0 / 60.0, false, 0.0);
+        }
+        assert_eq!(p.active, 0);
     }
 }

@@ -175,6 +175,7 @@ internal static partial class GpuGolden
         ContentSelfIllumSelfCheck(vk, check, log);
         RainRingSelfCheck(vk, check, log);
         WeatherImpulseSelfCheck(vk, check, log);
+        FluidNsSelfCheck(vk, check, log);
         AoMapApprovedSelfCheck(vk, check, log);
         UnseenSilhouetteApprovedSelfCheck(vk, check, log);
         UnseenFadeApprovedSelfCheck(vk, check, log);

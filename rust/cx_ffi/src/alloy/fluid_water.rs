@@ -8,18 +8,20 @@ use alloc::boxed::Box;
 use core::mem::size_of;
 
 use cx_core::alloy::sims::fluid_water::{
-    FluidBlockRaw, FluidFlowParamsRaw, FluidFrameSummary, FluidWaterCore, MAX_MOVERS,
-    MAX_SUBSTEPS_CAP, MAX_UBO_BLOCK_BYTES, MAX_WATERFALLS, OBS_WALL_SLICE_RES, QualitySpec,
-    SubdivWaterVert, WaterSliceBand, WaterWallSegment, WetObjectStepOut,
-    camera_submerge_frac_milli, camera_underwater_active, count_subdiv_water_verts,
-    count_subdiv_waterfall_verts, extract_waterline_local_segments,
-    extract_waterline_world_segments, fluid_flow_solver_iters, fluid_openness_diff_sweeps,
-    pack_fluid_flow_params, pack_wet_ext2_y_f32, quality_spec, rasterize_waterline_segments,
-    rasterize_waterline_slice_mesh, step_camera_lens_wet, step_wet_object_f32,
-    subdiv_next_edge_mm, subdiv_stride_valid, subdivide_water_triangles,
-    subdivide_waterfall_triangles, transform_waterline_local_segments, ubo_slice_offset,
-    ubo_slice_stride, underwater_audio_muffle_milli, wall_slice_mask_ready,
-    wall_slice_stride_valid, water_mesh_upright_only,
+    BuoyancyStepOut, FluidBlockRaw, FluidFlowParamsRaw, FluidFrameSummary, FluidWaterCore,
+    MAX_CELL_COORD, MAX_MOVERS, MAX_SUBSTEPS_CAP, MAX_UBO_BLOCK_BYTES, MAX_WATERFALLS,
+    OBS_WALL_SLICE_RES, QualitySpec, SubdivWaterVert, WaterSliceBand, WaterWallSegment,
+    WetObjectStepOut, buoyancy_resolve_strength_milli, camera_submerge_frac_milli,
+    camera_underwater_active, clamp_creature_bob_mm, count_subdiv_water_verts,
+    count_subdiv_waterfall_verts, creature_buoyancy_ramp_milli, extract_waterline_local_segments,
+    extract_waterline_world_segments, fluid_flow_solver_iters, fluid_ns_clipmap_shift,
+    fluid_ns_sor_sweeps, fluid_openness_diff_sweeps, pack_fluid_flow_params, pack_wet_ext2_y_f32,
+    quality_spec, rasterize_waterline_segments, rasterize_waterline_slice_mesh,
+    step_buoyancy_f32, step_camera_lens_wet, step_wet_object_f32, subdiv_next_edge_mm,
+    subdiv_stride_valid, subdivide_water_triangles, subdivide_waterfall_triangles,
+    transform_waterline_local_segments, ubo_slice_offset, ubo_slice_stride,
+    underwater_audio_muffle_milli, wall_slice_mask_ready, wall_slice_stride_valid,
+    water_mesh_upright_only,
 };
 use cx_core::alloy::sims::waterfall::{
     WaterBoxInput, WaterfallCandInput, WaterfallCandMatch, WaterfallLineRaw,
@@ -450,6 +452,108 @@ pub extern "C" fn cx_fluid_flow_solver_iters(grid_size: u32) -> u32 {
 #[unsafe(no_mangle)]
 pub extern "C" fn cxrs_fluid_water_openness_diff_sweeps(grid_size: u32) -> u32 {
     fluid_openness_diff_sweeps(grid_size)
+}
+
+/// Verified Red-Black SOR sweep count for the live 128x128 2D incompressible Navier-Stokes solver.
+#[unsafe(no_mangle)]
+pub extern "C" fn cxrs_fluid_water_ns_sor_sweeps(tier: u8) -> u32 {
+    fluid_ns_sor_sweeps(tier)
+}
+
+/// Convert a ripple clipmap integer shift into the exact corresponding shift on the 256x256 NS grid.
+#[unsafe(no_mangle)]
+pub extern "C" fn cxrs_fluid_water_ns_clipmap_shift(sim_shift: i32, sim_grid_size: u32) -> i32 {
+    if sim_grid_size != 128 && sim_grid_size != 256 && sim_grid_size != 512 {
+        return 0;
+    }
+    let clamped = sim_shift.clamp(-MAX_CELL_COORD, MAX_CELL_COORD);
+    fluid_ns_clipmap_shift(clamped, sim_grid_size)
+}
+
+/// Record whether the live 128x128 2D incompressible Navier-Stokes velocity field is ready.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_fluid_water_set_ns_ready(ptr: *mut FluidWaterCore, ready: u8) {
+    if !ptr.is_null() && ptr.is_aligned() {
+        unsafe { (*ptr).set_ns_ready(ready != 0) };
+    }
+}
+
+/// Resolve effective buoyancy strength in `[0..=2000]` milli-units from knob mode, class, and MTR override.
+#[unsafe(no_mangle)]
+pub extern "C" fn cxrs_fluid_water_buoyancy_resolve_strength_milli(
+    mode: u32,
+    is_creature: u8,
+    is_placeable: u8,
+    has_mtr_override: u8,
+    mtr_strength_milli: u32,
+) -> u32 {
+    buoyancy_resolve_strength_milli(
+        mode,
+        is_creature != 0,
+        is_placeable != 0,
+        has_mtr_override != 0,
+        mtr_strength_milli,
+    )
+}
+
+/// Linearly ramp creature buoyancy from `0` at `<= 75%` standing height to `1000` at `>= 95%`.
+#[unsafe(no_mangle)]
+pub extern "C" fn cxrs_fluid_water_creature_buoyancy_ramp_milli(
+    submersion_mm: i32,
+    height_mm: u32,
+) -> u32 {
+    creature_buoyancy_ramp_milli(submersion_mm, height_mm)
+}
+
+/// Clamp a creature's wave bob offset above `-ground_clearance_mm` and below `1500 mm`.
+#[unsafe(no_mangle)]
+pub extern "C" fn cxrs_fluid_water_clamp_creature_bob_mm(
+    raw_bob_mm: i32,
+    ground_clearance_mm: u32,
+) -> i32 {
+    clamp_creature_bob_mm(raw_bob_mm, ground_clearance_mm)
+}
+
+/// Advance one creature or placeable's critically damped wave buoyancy spring-damper.
+/// Returns `1` on success, `0` when `out` is null or misaligned.
+#[allow(clippy::too_many_arguments)]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_fluid_water_step_buoyancy(
+    prev_bob_z: f32,
+    prev_bob_vel_z: f32,
+    prev_tilt_x: f32,
+    prev_tilt_vel_x: f32,
+    prev_tilt_y: f32,
+    prev_tilt_vel_y: f32,
+    wave_z: f32,
+    slope_x: f32,
+    slope_y: f32,
+    eff_weight: f32,
+    dt_sec: f32,
+    is_creature: u8,
+    ground_clearance_m: f32,
+    out: *mut BuoyancyStepOut,
+) -> u8 {
+    if out.is_null() || !out.is_aligned() {
+        return 0;
+    }
+    let res = step_buoyancy_f32(
+        prev_bob_z,
+        prev_bob_vel_z,
+        prev_tilt_x,
+        prev_tilt_vel_x,
+        prev_tilt_y,
+        prev_tilt_vel_y,
+        wave_z,
+        slope_x,
+        slope_y,
+        eff_weight,
+        dt_sec,
+        is_creature != 0,
+        ground_clearance_m,
+    );
+    unsafe { out.write(res) };
+    1
 }
 
 /// Sanitize and pack MTR `cx_fluid_*` parameters into shader-ready `uFlFlow` and `uFlFlowTune`.
@@ -951,7 +1055,8 @@ mod tests {
     use crate::test_util::MisalignedBuf;
     use alloc::vec;
     use cx_core::alloy::sims::fluid_water::{
-        FLAG_FFT_READY, FLAG_OBS_READY, FLAG_RESET, FLAG_SPLASHES, FLUID_BLOCK_BYTES,
+        FLAG_FFT_READY, FLAG_NS_READY, FLAG_OBS_READY, FLAG_RESET, FLAG_SPLASHES,
+        FLUID_BLOCK_BYTES,
         OCEAN_CHOP_SCALE, OCEAN_L0_M, OCEAN_L1_M, QUALITY_HIGH, QUALITY_LOW, QUALITY_MEDIUM,
         SUBDIV_VERT_BYTES,
     };
@@ -964,17 +1069,17 @@ mod tests {
             1
         );
         assert_eq!(spec.grid_size, 128);
-        assert_eq!(spec.world_span_m, 32);
+        assert_eq!(spec.world_span_m, 64);
         assert_eq!(spec.particle_cap, 2048);
-        assert_eq!(spec.snap_cells, 8);
+        assert_eq!(spec.snap_cells, 4);
         assert_eq!(spec.max_edge_mm, 750);
 
         assert_eq!(
             unsafe { cxrs_fluid_water_quality_spec(QUALITY_HIGH, &raw mut spec) },
             1
         );
-        assert_eq!(spec.grid_size, 256);
-        assert_eq!(spec.world_span_m, 64);
+        assert_eq!(spec.grid_size, 512);
+        assert_eq!(spec.world_span_m, 128);
         assert_eq!(spec.particle_cap, 8192);
         assert_eq!(spec.snap_cells, 8);
         assert_eq!(spec.max_edge_mm, 380);
@@ -1008,7 +1113,7 @@ mod tests {
                 1
             );
             assert_eq!(summary.grid_size, 256);
-            assert_eq!(summary.world_span_m, 32);
+            assert_eq!(summary.world_span_m, 64);
             assert_eq!(summary.max_edge_mm, 500);
             assert_eq!(summary.substeps, 1);
             assert_eq!(summary.needs_reset, 1);
@@ -1016,6 +1121,7 @@ mod tests {
             assert_eq!(summary.fft_ready, 0);
             assert_eq!(summary.obs_dirty, 1);
             assert_eq!(summary.obs_ready, 0);
+            assert_eq!(summary.ns_ready, 0);
 
             assert_eq!(cxrs_fluid_water_take_fft_init_dirty(core), 1);
             assert_eq!(cxrs_fluid_water_take_fft_init_dirty(core), 0);
@@ -1033,7 +1139,18 @@ mod tests {
 
             cxrs_fluid_water_set_fft_ready(core, 1);
             cxrs_fluid_water_set_obs_ready(core, 1);
+            cxrs_fluid_water_set_ns_ready(core, 1);
+            cxrs_fluid_water_set_ns_ready(core::ptr::null_mut(), 0);
             cxrs_fluid_water_set_water_z(core, 1.5);
+
+            assert_eq!(cxrs_fluid_water_ns_sor_sweeps(0), 6);
+            assert_eq!(cxrs_fluid_water_ns_sor_sweeps(1), 8);
+            assert_eq!(cxrs_fluid_water_ns_sor_sweeps(2), 10);
+            assert_eq!(cxrs_fluid_water_ns_sor_sweeps(99), 8);
+            assert_eq!(cxrs_fluid_water_ns_clipmap_shift(4, 128), 8);
+            assert_eq!(cxrs_fluid_water_ns_clipmap_shift(-8, 256), -8);
+            assert_eq!(cxrs_fluid_water_ns_clipmap_shift(8, 512), 4);
+            assert_eq!(cxrs_fluid_water_ns_clipmap_shift(16, 1024), 0);
 
             let pos = [[12.0, 24.0, 0.5, 0.5]];
             let vel = [[2.0, 0.0, 0.0, 1.0]];
@@ -1046,7 +1163,7 @@ mod tests {
             );
             assert_eq!(
                 block.counts[2],
-                FLAG_RESET | FLAG_SPLASHES | FLAG_FFT_READY | FLAG_OBS_READY
+                FLAG_RESET | FLAG_SPLASHES | FLAG_FFT_READY | FLAG_OBS_READY | FLAG_NS_READY
             );
             assert_eq!(block.counts[0], 1);
             assert!((block.wind[3] - 2.25).abs() < 1e-4);
@@ -1063,12 +1180,13 @@ mod tests {
                 1
             );
             assert_eq!(block.counts[0], 0);
-            assert_eq!(block.counts[2], FLAG_FFT_READY | FLAG_OBS_READY);
+            assert_eq!(block.counts[2], FLAG_FFT_READY | FLAG_OBS_READY | FLAG_NS_READY);
 
             let mut held = FluidBlockRaw::default();
             assert_eq!(cxrs_fluid_water_pack_block_held(core, 1, 0.9, 0.7, 0.5, 0.8, &raw mut held), 1);
             assert_eq!(held.origin, block.origin);
             assert_eq!((held.shift[0], held.shift[1]), (0.0, 0.0));
+            assert_ne!(held.counts[2] & FLAG_NS_READY, 0);
             assert_eq!(cxrs_fluid_water_pack_block_held(core::ptr::null_mut(), 1, 0.9, 0.7, 0.5, 0.8, &raw mut held), 0);
             assert_eq!(cxrs_fluid_water_pack_block_held(core, 1, 0.9, 0.7, 0.5, 0.8, core::ptr::null_mut()), 0);
 
@@ -1695,5 +1813,51 @@ mod tests {
         let bad = MisalignedBuf::<64>::zeroed();
         assert_eq!(call(pane.as_ptr(), idx.as_ptr(), bad.ptr::<f32>()), 0);
         assert_eq!(unsafe { cxrs_fluid_water_mesh_upright_only(pane.as_ptr(), 4, 3, idx.as_ptr(), 3, lin.as_ptr()) }, 0);
+    }
+
+    #[test]
+    fn buoyancy_ffi_roundtrip_and_rejects_bad_pointers() {
+        assert_eq!(cxrs_fluid_water_buoyancy_resolve_strength_milli(0, 1, 0, 0, 0), 0);
+        assert_eq!(cxrs_fluid_water_buoyancy_resolve_strength_milli(1, 1, 0, 0, 0), 1000);
+        assert_eq!(cxrs_fluid_water_buoyancy_resolve_strength_milli(1, 0, 1, 0, 0), 0);
+        assert_eq!(cxrs_fluid_water_buoyancy_resolve_strength_milli(1, 0, 1, 1, 1200), 1200);
+        assert_eq!(cxrs_fluid_water_buoyancy_resolve_strength_milli(2, 0, 1, 0, 0), 1000);
+        assert_eq!(cxrs_fluid_water_buoyancy_resolve_strength_milli(2, 0, 1, 1, 0), 0);
+        assert_eq!(cxrs_fluid_water_creature_buoyancy_ramp_milli(1350, 1800), 0);
+        assert_eq!(cxrs_fluid_water_creature_buoyancy_ramp_milli(1710, 1800), 1000);
+        assert_eq!(cxrs_fluid_water_clamp_creature_bob_mm(-300, 0), 0);
+        assert_eq!(cxrs_fluid_water_clamp_creature_bob_mm(-300, 500), -300);
+
+        let mut out = BuoyancyStepOut::default();
+        let bad = MisalignedBuf::<64>::zeroed();
+        assert_eq!(
+            unsafe {
+                cxrs_fluid_water_step_buoyancy(
+                    0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.3, 0.1, -0.1, 1.0, 1.0 / 60.0, 1, 0.0,
+                    core::ptr::null_mut(),
+                )
+            },
+            0
+        );
+        assert_eq!(
+            unsafe {
+                cxrs_fluid_water_step_buoyancy(
+                    0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.3, 0.1, -0.1, 1.0, 1.0 / 60.0, 1, 0.0,
+                    bad.ptr::<BuoyancyStepOut>() as *mut BuoyancyStepOut,
+                )
+            },
+            0
+        );
+        assert_eq!(
+            unsafe {
+                cxrs_fluid_water_step_buoyancy(
+                    0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.3, 0.1, -0.1, 1.0, 1.0 / 60.0, 1, 0.0,
+                    &raw mut out,
+                )
+            },
+            1
+        );
+        assert_eq!(out.active, 1);
+        assert!(out.bob_z > 0.0 && out.tilt_x == 0.0 && out.tilt_y == 0.0);
     }
 }

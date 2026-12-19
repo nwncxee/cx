@@ -1204,4 +1204,7 @@ public enum ObjFlag : ushort
     /// <c>_Edge.2da</c> or replayed outward by <see cref="AreaBorder"/>). Playable tiles and static placeables
     /// leave this clear.</summary>
     Border = 1 << 9,
+    /// <summary>A placeable object (static placement from <c>TileBuild.PlaceStatic</c> or a dynamic gob whose
+    /// <c>SetExternalDataType</c> is <c>GobKindPlaceable</c>). Used by fluid wave buoyancy so tilesets never bob.</summary>
+    Placeable = 1 << 10,
 }

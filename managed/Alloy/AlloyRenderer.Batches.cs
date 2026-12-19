@@ -246,6 +246,7 @@ public sealed unsafe partial class AlloyRenderer
         && !SlotMoverNow(i, false, false)
         && !CoolingStatic(i, objIdx)
         && (!FluidWater.HasAnyWet || !FluidWater.IsObjectWet(WetRootObj(objIdx)))
+        && (!FluidWater.HasAnyBob || !FluidWater.IsObjectBobbing(WetRootObj(objIdx)))
         && ((int)_dData[i].Ext.Ext2.Y >> 4) == 0;
 
     /// <summary>Escalate a volatile static slot's cache-exclusion backoff (<c>120 -> area-permanent</c>)
@@ -1612,7 +1613,7 @@ public sealed unsafe partial class AlloyRenderer
         public bool OitOrderFree, OitDedupes, PrepassFeat, BlendDepth, BakeEnabled, ChartArmed, LodOn;
         public bool Prepass, DepthEqual;
         public int RecEpoch, DbSetGen, StaticDbSetGen, StaticKeyGen, StaticBatchGen, VisBuiltAt, VisIndexGen, EnrollGen, TexSerial, ChartDone, LodEpoch;
-        public int DissolveClock, WetClock, WaterfallClock, WaterOwnClock, AnimLodGen;
+        public int DissolveClock, WetClock, BuoyancyClock, WaterfallClock, WaterOwnClock, AnimLodGen;
         public long HandlesZeroed, VkTexGen;
         public float Ghost, MirrorZ, LodScale, LodPx1, LodPx2, LodBias;
         public bool LeafOn;
@@ -1794,6 +1795,7 @@ public sealed unsafe partial class AlloyRenderer
         bool dissolveOverflow = disDelta > (uint)DbKeyhole.DissolveRingCap;
         bool lodChanged = DbAnim.LodGen != c.AnimLodGen;
         bool wetChanged = FluidWater.HasAnyWet && FluidWater.WetClock != c.WetClock;
+        bool bobChanged = FluidWater.HasAnyBob && FluidWater.BuoyancyClock != c.BuoyancyClock;
         bool unseenAny = Unseen.HasAny;
         long bPartRaw = c.BuildPartRawClock, bObjRaw = c.BuildObjRawClock;
         StaticWatch[] ws = c.Watch;
@@ -1801,7 +1803,7 @@ public sealed unsafe partial class AlloyRenderer
         bool ok = true;
 
         int firstDirty = -1, dirtyTick = 0;
-        if (lodChanged || wetChanged || unseenAny || objOverflow)
+        if (lodChanged || wetChanged || bobChanged || unseenAny || objOverflow)
         {
             ObjWatch[] ows = c.ObjWatch;
             int oc = c.ObjWatchCount;
@@ -1813,6 +1815,7 @@ public sealed unsafe partial class AlloyRenderer
                              || (lodChanged && SceneDb.ObjLodShown[o] != ow.LodShown)
                              || (objMoved && SceneDb.Objects.MarkAt(o) > bObjRaw)
                              || (wetChanged && FluidWater.IsObjectWet(ow.WetRoot))
+                             || (bobChanged && FluidWater.IsObjectBobbing(ow.WetRoot))
                              || (unseenAny && (SceneDb.ObjUnseen[ow.WetRoot].Amount != 0f || SceneDb.ObjUnseen[ow.WetRoot].In));
                 if (!dirtyObj) continue;
                 if (firstDirty < 0) { firstDirty = o; continue; }
@@ -1981,6 +1984,7 @@ public sealed unsafe partial class AlloyRenderer
             c.BuildObjRawClock = curRawObj;
             c.DissolveClock = curDissolve;
             if (wetChanged) c.WetClock = FluidWater.WetClock;
+            if (bobChanged) c.BuoyancyClock = FluidWater.BuoyancyClock;
             if (lodChanged) c.AnimLodGen = DbAnim.LodGen;
         }
         return ok;
@@ -3026,6 +3030,7 @@ public sealed unsafe partial class AlloyRenderer
             cacheSlot.BuildObjRawClock = SceneDb.Objects.MarkClock;
             cacheSlot.DissolveClock = DbKeyhole.DissolveClock;
             cacheSlot.WetClock = FluidWater.WetClock;
+            cacheSlot.BuoyancyClock = FluidWater.BuoyancyClock;
             cacheSlot.WaterfallClock = FluidWater.WaterfallClock;
             cacheSlot.WaterOwnClock = FluidWater.WaterOwnClock;
             cacheSlot.AnimLodGen = DbAnim.LodGen;

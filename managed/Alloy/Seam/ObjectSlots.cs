@@ -860,8 +860,10 @@ public sealed unsafe partial class ObjectSlots : ISeamProvider
         DbId id = Facade.Object(self, 44);
         if (id.IsNull) return;
         bool creature = type == CX.Framework.EngineLayout.GobKindCreature;
+        bool placeable = type == CX.Framework.EngineLayout.GobKindPlaceable;
         ObjFlag was = SceneDb.ObjFlags[id.Index];
         ObjFlag now = creature ? was | ObjFlag.Creature : was & ~ObjFlag.Creature;
+        now = placeable ? now | ObjFlag.Placeable : now & ~ObjFlag.Placeable;
         if (now == was) return;
         SceneDb.ObjFlags[id.Index] = now;
         SceneDb.Touch(id, Dirty.Material);

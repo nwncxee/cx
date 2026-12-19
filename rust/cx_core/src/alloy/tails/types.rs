@@ -166,6 +166,12 @@ pub const TEX_SLOT_PLT_PALETTE: u32 = 19;
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
 pub const TEX_SLOT_FLUID_FLOW_FIELD: u32 = 20;
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const TEX_SLOT_FLUID_VEL: u32 = 23;
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const TEX_SLOT_FLUID_NS_PRES: u32 = 24;
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const TEX_SLOT_FLUID_NS_DIV: u32 = 25;
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
 pub const TEX_SLOT_LIGHT_REC: u32 = 26;
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
 pub const TEX_SLOT_FLUID_GROUND_WET: u32 = 28;

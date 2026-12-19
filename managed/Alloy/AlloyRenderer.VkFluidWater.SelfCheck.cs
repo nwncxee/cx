@@ -40,6 +40,7 @@ public sealed unsafe partial class AlloyRenderer
             a0.FftInitialized = true;
             a0.ObsCaptured = true;
             a0.FlowSolved = true;
+            a0.NsReady = true;
             a0.FlowSolvedBias = new Vector2(1f, 0f);
             a0.SubdivReady = true;
             a0.SubdivSig = 0x1234ul;
@@ -63,7 +64,7 @@ public sealed unsafe partial class AlloyRenderer
             PassRegistry.Global.Revoke();
             ref VkFluidArea a1 = ref _vkFluid.Area.Current;
             check.Expect(!a1.SubdivReady && a1.WaterBoxCount == 0 && a1.SubdivRunCount == 0
-                      && !a1.ObsCaptured && !a1.FlowSolved && !a1.FftInitialized
+                      && !a1.ObsCaptured && !a1.FlowSolved && !a1.NsReady && !a1.FftInitialized
                       && !a1.GroundWetReady && a1.UboBlockBytes == 0 && a1.UboFrame == 0
                       && a1.DripTailFrames == 0 && FluidWater.WaterBoxCount == 0 && !FluidWater.CameraUnderwaterActive,
                 "PassRegistry.Global.Revoke resets all per-area fluid CPU/GPU state and UBO markers");
@@ -72,10 +73,11 @@ public sealed unsafe partial class AlloyRenderer
             _vkFluid.Area.Current.SubdivReady = true;
             _vkFluid.Area.Current.WaterBoxCount = 1;
             _vkFluid.Area.Current.GroundWetReady = true;
+            _vkFluid.Area.Current.NsReady = true;
             _vkFluid.Area.Current.UboBlockBytes = 656;
             AreaClock.Advance();
             ref VkFluidArea a2 = ref _vkFluid.Area.Current;
-            check.Expect(!a2.SubdivReady && a2.WaterBoxCount == 0 && !a2.GroundWetReady && a2.UboBlockBytes == 0,
+            check.Expect(!a2.SubdivReady && a2.WaterBoxCount == 0 && !a2.GroundWetReady && !a2.NsReady && a2.UboBlockBytes == 0,
                 "AreaClock.Advance alone zeroes VkFluidArea structurally without a manual reset call");
 
             // 4. Entering a water-free area does not re-inject boxes or trigger underwater optics.
@@ -128,6 +130,7 @@ public sealed unsafe partial class AlloyRenderer
             //    and Water.Fluid.Note surfaces the surface-shader refusal while latched.
             _vkFluid.WaterFailed = true;
             _vkFluid.FftFailed = true;
+            _vkFluid.NsFailed = true;
             _vkFluid.SimFailed = true;
             _vkFluid.PartFailed = true;
             Water.Fluid.SetTransient(true);
@@ -139,7 +142,7 @@ public sealed unsafe partial class AlloyRenderer
                 "VkFluidWaterOnToggle while fluid is off leaves latched failure flags intact");
             Water.Fluid.SetTransient(true);
             VkFluidWaterOnToggle();
-            check.Expect(!VkFluidWaterSurfaceFailed && !_vkFluid.FftFailed && !_vkFluid.SimFailed && !_vkFluid.PartFailed
+            check.Expect(!VkFluidWaterSurfaceFailed && !_vkFluid.FftFailed && !_vkFluid.NsFailed && !_vkFluid.SimFailed && !_vkFluid.PartFailed
                          && Water.Fluid.Note?.Invoke() == null,
                 "re-enabling water.fluid clears latched failure flags and its warning note");
 

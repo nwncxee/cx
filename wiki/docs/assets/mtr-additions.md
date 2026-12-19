@@ -3,7 +3,7 @@
 !!! info "Good to know first"
     You should recognize a Neverwinter Nights `.mtr` material file. Reading [Alloy and Vulkan](alloy-and-vulkan.md) first helps explain how materials sit beneath shaders.
 
-NWN uses `.mtr` material files to describe how a surface should be drawn. CX extends `.mtr` files with optional `parameter` lines for weather response, surface footprints, physically based (PBR) surface properties, and smooth alpha cut-outs.
+NWN uses `.mtr` material files to describe how a surface should be drawn. CX extends `.mtr` files with optional `parameter` lines for weather response, surface footprints, fluid water & wave buoyancy, physically based (PBR) surface properties, and smooth alpha cut-outs.
 
 **One file works everywhere:** You can put stock NWN fields and CX parameters in the same `.mtr`. The vanilla client silently ignores unknown `parameter` lines, while Alloy reads them. Parameter names are case-insensitive.
 
@@ -97,6 +97,19 @@ parameter float cx_fluid_foam 0.75
 ```
 
 See [Fluid Simulation — Opt-in river and flow materials](fluid-simulation.md#opt-in-river-and-flow-materials-mtr) for the full parameter reference, flow spaces (`channel`, `local`, `world`, `uv`), and `texture12` flowmap layout.
+
+## Wave buoyancy
+
+When Alloy's [Fluid Simulation](fluid-simulation.md) (`water.fluid`) and wave buoyancy (`water.buoyancy`) are enabled, `cx_fluid_buoyancy` controls whether static/dynamic placeables and creatures bob with the simulated waves (vanilla NWN:EE ignores the line):
+
+```text
+parameter float cx_fluid_buoyancy 1.0   // opt in / natural wave bobbing (boats, barrels, buoys)
+parameter float cx_fluid_buoyancy 0     // pin fixed (piers, pilings, boulders, bridges)
+```
+
+Accepts `float` or `int` values in `0`–`2` (case-insensitive): `1.0` opts a placeable into bobbing under the default `Creatures` mode, values above `1.0` increase liveliness for light flotsam, and `0` pins the object even in `All` mode. On multi-material objects, any material declaring `0` pins the whole object; otherwise the highest declared value wins.
+
+See [Fluid Simulation — Wave buoyancy and floating placeables](fluid-simulation.md#wave-buoyancy-and-floating-placeables-mtr) for creature depth ramping, tilt behavior, and mode rules.
 
 For the full materials specification — including examples and how every parameter interacts with stock `.mtr` texture slots — see [`docs/spec/materials.md`](https://github.com/nwncxee/cx/blob/main/docs/spec/materials.md).
 

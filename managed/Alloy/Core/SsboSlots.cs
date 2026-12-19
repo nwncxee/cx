@@ -51,6 +51,8 @@ internal static class SsboSlots
     internal const uint AirRibbons = 14, AirParts = 15;
     /// <summary>Fluid water ballistic splash particle pool (14) and indirect draw/spawn command buffer (15).</summary>
     internal const uint FluidParts = 14, FluidCmd = 15;
+    /// <summary>Fluid water buoyancy wave-probe requests (12) and GPU sampled height/slope outputs (13).</summary>
+    internal const uint FluidBobIn = 12, FluidBobOut = 13;
     /// <summary>3D procedural thunderstorm lightning bolt segments.</summary>
     internal const uint StormSegs = 14;
     /// <summary>Single-pass draws that read no rig.</summary>
@@ -69,6 +71,7 @@ internal static class SsboSlots
         ["ClusterIdx"] = ClusterIdx, ["CxClusterIdx"] = ClusterIdx, ["DynMovers"] = Movers, ["CxDynMovers"] = Movers,
         ["CxChartBuf"] = Chart, ["CxAirBuf"] = Air, ["CxAirRibbons"] = AirRibbons, ["CxAirParts"] = AirParts,
         ["CxFluidParts"] = FluidParts, ["CxFluidCmd"] = FluidCmd,
+        ["CxFluidBobIn"] = FluidBobIn, ["CxFluidBobOut"] = FluidBobOut,
         ["CxStormSegs"] = StormSegs,
         ["Stats"] = LightStats, ["CxDeferredStats"] = DeferredStats, ["CxGrassMats"] = GrassMats,
         ["CxParticleBuf"] = ParticleRecs, ["CxParticleIdx"] = ParticleIdx,

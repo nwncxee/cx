@@ -36,7 +36,7 @@ public struct CxFluidFrameSummary
     public byte QualityChanged;
     public byte ObsDirty;
     public byte ObsReady;
-    private byte _pad0;
+    public byte NsReady;
     private byte _pad1;
 }
 
@@ -200,6 +200,20 @@ public struct CxFluidWaterWallSegment
     private byte _pad2;
 }
 
+/// <summary>Per-object wave buoyancy spring-damper output returned from Rust (32 bytes).</summary>
+[StructLayout(LayoutKind.Sequential)]
+public struct CxFluidBuoyancyStep
+{
+    public float BobZ;
+    public float BobVelZ;
+    public float TiltX;
+    public float TiltVelX;
+    public float TiltY;
+    public float TiltVelY;
+    public uint Active;
+    private uint _pad;
+}
+
 public static unsafe partial class RustHost
 {
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
@@ -289,6 +303,15 @@ public static unsafe partial class RustHost
     private static extern void cxrs_fluid_water_set_obs_ready(nint core, byte ready);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    private static extern void cxrs_fluid_water_set_ns_ready(nint core, byte ready);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    private static extern uint cxrs_fluid_water_ns_sor_sweeps(byte tier);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    private static extern int cxrs_fluid_water_ns_clipmap_shift(int simShift, uint simGridSize);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern uint cxrs_fluid_water_subdiv_count(
         float* verts,
         uint vertStrideFloats,
@@ -363,6 +386,27 @@ public static unsafe partial class RustHost
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern uint cxrs_fluid_water_openness_diff_sweeps(uint gridSize);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
+    private static extern uint cxrs_fluid_water_buoyancy_resolve_strength_milli(
+        uint mode, byte isCreature, byte isPlaceable, byte hasMtrOverride, uint mtrStrengthMilli);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
+    private static extern uint cxrs_fluid_water_creature_buoyancy_ramp_milli(
+        int submersionMm, uint heightMm);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
+    private static extern int cxrs_fluid_water_clamp_creature_bob_mm(
+        int rawBobMm, uint groundClearanceMm);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
+    private static extern byte cxrs_fluid_water_step_buoyancy(
+        float prevBobZ, float prevBobVelZ,
+        float prevTiltX, float prevTiltVelX,
+        float prevTiltY, float prevTiltVelY,
+        float waveZ, float slopeX, float slopeY,
+        float effWeight, float dtSec, byte isCreature, float groundClearanceM,
+        CxFluidBuoyancyStep* outStep);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern byte cx_fluid_pack_flow_params(
@@ -670,6 +714,59 @@ public static unsafe partial class RustHost
     public static void FluidWaterSetObsReady(nint core, bool ready)
     {
         if (core != 0) cxrs_fluid_water_set_obs_ready(core, ready ? (byte)1 : (byte)0);
+    }
+
+    /// <summary>Record whether the live 128x128 2D incompressible Navier-Stokes velocity field is ready to sample.</summary>
+    public static void FluidWaterSetNsReady(nint core, bool ready)
+    {
+        if (core != 0) cxrs_fluid_water_set_ns_ready(core, ready ? (byte)1 : (byte)0);
+    }
+
+    /// <summary>Verified Red-Black SOR sweep count for the live 128x128 Navier-Stokes pressure solver.</summary>
+    public static int FluidWaterNsSorSweeps(byte tier)
+        => (int)cxrs_fluid_water_ns_sor_sweeps(tier);
+
+    /// <summary>Convert a ripple clipmap integer shift into the exact integer shift on the 128x128 NS grid.</summary>
+    public static int FluidWaterNsClipmapShift(int simShift, uint simGridSize)
+        => cxrs_fluid_water_ns_clipmap_shift(simShift, simGridSize);
+
+    /// <summary>Resolve effective buoyancy strength in <c>[0..2000]</c> milli-units via Verus-verified Rust.</summary>
+    public static uint FluidWaterBuoyancyResolveStrengthMilli(
+        uint mode, bool isCreature, bool isPlaceable, bool hasMtrOverride, uint mtrStrengthMilli)
+        => cxrs_fluid_water_buoyancy_resolve_strength_milli(
+            mode,
+            isCreature ? (byte)1 : (byte)0,
+            isPlaceable ? (byte)1 : (byte)0,
+            hasMtrOverride ? (byte)1 : (byte)0,
+            mtrStrengthMilli);
+
+    /// <summary>Linearly ramp creature buoyancy from <c>0</c> at <c>&lt;= 75%</c> height to <c>1000</c> at <c>&gt;= 95%</c>.</summary>
+    public static uint FluidWaterCreatureBuoyancyRampMilli(int submersionMm, uint heightMm)
+        => cxrs_fluid_water_creature_buoyancy_ramp_milli(submersionMm, heightMm);
+
+    /// <summary>Clamp a creature wave bob offset above <c>-groundClearanceMm</c> and below <c>1500 mm</c>.</summary>
+    public static int FluidWaterClampCreatureBobMm(int rawBobMm, uint groundClearanceMm)
+        => cxrs_fluid_water_clamp_creature_bob_mm(rawBobMm, groundClearanceMm);
+
+    /// <summary>Advance one creature or placeable's critically damped wave buoyancy spring-damper via Rust.</summary>
+    public static bool FluidWaterStepBuoyancy(
+        float prevBobZ, float prevBobVelZ,
+        float prevTiltX, float prevTiltVelX,
+        float prevTiltY, float prevTiltVelY,
+        float waveZ, float slopeX, float slopeY,
+        float effWeight, float dtSec, bool isCreature, float groundClearanceM,
+        out CxFluidBuoyancyStep step)
+    {
+        CxFluidBuoyancyStep tmp = default;
+        byte ok = cxrs_fluid_water_step_buoyancy(
+            prevBobZ, prevBobVelZ,
+            prevTiltX, prevTiltVelX,
+            prevTiltY, prevTiltVelY,
+            waveZ, slopeX, slopeY,
+            effWeight, dtSec, isCreature ? (byte)1 : (byte)0, groundClearanceM,
+            &tmp);
+        step = tmp;
+        return ok != 0;
     }
 
     /// <summary>Count exact subdivided water vertices that <see cref="FluidWaterSubdivide"/> will emit for one mesh at
