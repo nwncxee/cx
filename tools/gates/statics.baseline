@@ -210,7 +210,7 @@
 8 managed/Alloy/Seam/SeamShell.cs
 2 managed/Alloy/Seam/StringSlots.cs
 10 managed/Alloy/Seam/TexSeam.cs
-2 managed/Alloy/Seam/TileSetSeam.cs
+1 managed/Alloy/Seam/TileSetSeam.cs
 2 managed/Alloy/Seam/VisualXform.cs
 9 managed/Alloy/StaleAudit.cs
 22 managed/Alloy/TexLoad.cs

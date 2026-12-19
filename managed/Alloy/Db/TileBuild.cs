@@ -52,7 +52,9 @@ public static partial class TileBuild
 
     private static int _arenaAsks, _mergedNodes, _litRegistered, _swaps;
     private static int _gridW, _gridH, _ring = EngineRing;
-    private static float _heightTransition;
+    /// <summary>The tileset's height step, or null until the seam names one. Known is its own state, not `> 0`:
+    /// a tileset's `Transition=0` is a legal step (`CNWTileSet::LoadTileSet` stores the parsed float as it is).</summary>
+    private static float? _heightTransition;
     private static bool _borderWindow;
 
     /// <summary>Tile placements the DB holds, and the models they came from.</summary>
@@ -111,16 +113,24 @@ public static partial class TileBuild
 
     /// <summary>The area's tileset height step: <c>CNWTileSet::GetHeightTransition</c> @0x5e10c0, the
     /// multiplier <c>CNWCArea::LoadArea</c> passes to <c>CNWCTile::SetPosition</c> for the record's height
-    /// index. There is NO sane default -- a wrong step puts every raised tile at the wrong altitude -- so
-    /// until the seam calls this, every spawn refuses loudly and the step is reported unset.</summary>
-    public static void SetTileset(float heightTransition)
+    /// index. Zero is a step (a flat tileset); NaN, an infinity or a negative is not, and leaves the step
+    /// UNKNOWN rather than the previous tileset's, so every spawn refuses loudly until the seam names one.
+    /// <paramref name="from"/> names the caller in the refusal line.</summary>
+    public static void SetTileset(float heightTransition, string from = "CNWTileSet::GetHeightTransition")
     {
-        if (heightTransition > 0f) { _heightTransition = heightTransition; return; }
-        Refuse($"CNWTileSet::GetHeightTransition answered {heightTransition} -- a tile's height index cannot be placed");
+        if (IsHeightStep(heightTransition)) { _heightTransition = heightTransition; return; }
+        _heightTransition = null;
+        Refuse($"{from} answered {heightTransition} -- a tile's height index cannot be placed");
     }
 
-    /// <summary>The height step, or 0 when the seam has not named one yet.</summary>
-    public static float HeightTransition => _heightTransition;
+    /// <summary>A value the engine's multiply can use as a height step: finite and not negative.</summary>
+    internal static bool IsHeightStep(float h) => float.IsFinite(h) && h >= 0f;
+
+    /// <summary>The height step, or 0 when the seam has not named one yet (see <see cref="HeightKnown"/>).</summary>
+    public static float HeightTransition => _heightTransition ?? 0f;
+
+    /// <summary>True once the seam has named the current tileset's step, zero included.</summary>
+    public static bool HeightKnown => _heightTransition.HasValue;
 
     /// <summary>Open or close the <c>LoadBorder</c>/<c>ReloadBorder</c> window: inside it a spawn is a ring
     /// tile and replays outward to the widened ring. <see cref="AreaBorder"/> calls this from inside its own
@@ -132,7 +142,7 @@ public static partial class TileBuild
     public static Vector3 CellPos(int gx, int gy, int height)
     {
         Vector2 xy = RustHost.P17DbTileCellPos(gx, gy);
-        return new(xy.X, xy.Y, _heightTransition * height);
+        return new(xy.X, xy.Y, HeightTransition * height);
     }
 
     /// <summary>The grid cell a world position names (the inverse of <see cref="CellPos"/>, NaN-safe in Rust). A
@@ -617,7 +627,7 @@ public static partial class TileBuild
     /// and <see cref="ReplayOutward"/> call this (one <see cref="ModelCache"/> reference serves the whole strip).</summary>
     public static int Place(DbId scene, ModelDef def, Vector3 pos, int orient, int border, Quaternion? rot = null)
     {
-        if (_heightTransition <= 0f)
+        if (_heightTransition is not { } step)
         { _refusedHeight++; Refuse("no tileset height step yet (TileBuild.SetTileset) -- a tile cannot be placed"); return -1; }
         Cell(pos, out int gx, out int gy);
         var cellKey = CellKey(scene, gx, gy);
@@ -635,7 +645,7 @@ public static partial class TileBuild
         SceneDb.TileModel[t] = def;
         SceneDb.TileGridX[t] = gx;
         SceneDb.TileGridY[t] = gy;
-        SceneDb.TileHeight[t] = _heightTransition > 0f ? (int)MathF.Round(pos.Z / _heightTransition) : 0;
+        SceneDb.TileHeight[t] = step > 0f ? (int)MathF.Round(pos.Z / step) : 0;   // a flat tileset has one level
         SceneDb.TileOrient[t] = orient & 3;
         SceneDb.TilePos[t] = pos;
         SceneDb.TileIsBorder[t] = border != 0;
@@ -871,7 +881,7 @@ public static partial class TileBuild
                  + $", {FadeCapable()} can fade, target {_fadeTarget:0.#})"
                : ", FADE NOT TICKED")
            + (_veiled > 0 ? $", {_veiled} fogged" : "")
-           + (_heightTransition <= 0f ? ", HEIGHT STEP UNSET" : "")
+           + (!HeightKnown ? ", HEIGHT STEP UNSET" : "")
            + (_statics0 > 0 ? $", {_statics0} off-grid statics" : "")
            + (_flames > 0 ? $", {_flames} flames placed" : "")
            + (_replayed > 0 ? $", {_replayed} ring replays" : "")
@@ -964,7 +974,7 @@ public static partial class TileBuild
 
     /// <summary>Drop every placement whatever the mode: the off-device suites' teardown between cases, and
     /// the one entry that is not a lifetime edge. Nothing in a session calls it.</summary>
-    internal readonly record struct GridSnapshot(int GridW, int GridH, int Ring, float HeightTransition, bool BorderWindow);
+    internal readonly record struct GridSnapshot(int GridW, int GridH, int Ring, float? HeightTransition, bool BorderWindow);
 
     /// <summary>Snapshot and restore grid/tileset parameters across isolated off-device test fixtures.</summary>
     internal static GridSnapshot SnapshotGridState() => new(_gridW, _gridH, _ring, _heightTransition, _borderWindow);
