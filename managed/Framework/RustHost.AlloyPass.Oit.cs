@@ -61,11 +61,12 @@ public static unsafe partial class RustHost
     /// and the hosted batches blend there after it.</summary>
     internal const byte OitDisplayFirst = 1, OitDisplayHosted = 2;
 
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
+    // these make pipelines and say lines through the log callback, so they keep the GC transition
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     internal static extern byte cxrs_alloy_oit_arm(nint dev, RustAlloyOitOut* output);
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     internal static extern byte cxrs_alloy_oit_resolve(nint dev, RustAlloyOitFrame* frame, RustAlloyOitOut* output);
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     internal static extern byte cxrs_alloy_oit_foliage(nint dev, RustAlloyOitFoliageFrame* frame, RustAlloyFogBindSet* set,
                                                        RustAlloyOitOut* output);
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
