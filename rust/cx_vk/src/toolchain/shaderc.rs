@@ -28,6 +28,7 @@ use cx_core::graphics::infra::{
 use cx_core::graphics::vk::glsl::{
     tc_cache_key_header, tc_has_unresolved_include, tc_sanitize_ascii_in_place, tc_spirv_header_valid,
 };
+use cx_core::graphics::vk::spirv_exact::{source_wants_exact_arithmetic, spirv_exact_arithmetic};
 use cx_host::platform::{clock, fs_os};
 use cx_host::runtime::log;
 
@@ -624,7 +625,9 @@ fn compile_fresh(sh: &Shaderc, source: &str, name: &str, kind: ShaderKind) -> Re
 
 /// One shaderc invocation with NO include callback installed: Vulkan 1.3, auto-mapped locations, the binding
 /// bases, the source ASCII-sanitized, entry point `main`. The module must also pass `cx_core`'s SPIR-V 1.6 header
-/// check. Callers have already refused unresolved includes.
+/// check. Callers have already refused unresolved includes. A source carrying `cx_core`'s `EXACT_PRAGMA` (a
+/// server's own stage) has every float arithmetic result decorated `NoContraction`, so the driver evaluates it as
+/// written, the way the engine's GL compile does.
 fn compile_raw(
     sh: &Shaderc,
     compiler: *mut c_void,
@@ -671,7 +674,13 @@ fn compile_raw(
         let read = read_result(sh, result);
         // SAFETY: `result` is the non-null result above, not used after this release.
         unsafe { (sh.result_release)(result) };
-        read
+        read.and_then(|spirv| {
+            if !source_wants_exact_arithmetic(source) {
+                return Ok(spirv);
+            }
+            spirv_exact_arithmetic(&spirv)
+                .ok_or_else(|| format!("refused '{name}': its SPIR-V could not be decorated for exact arithmetic"))
+        })
     };
     // SAFETY: `options` is the live options object from above, released once, after its last use.
     unsafe { (sh.options_release)(options) };
@@ -1303,6 +1312,45 @@ mod tests {
         assert!(compiled.is_ok(), "the same stage without the include compiles: {compiled:?}");
         let error = refused.err().unwrap_or_default();
         assert!(!error.is_empty() && !error.contains(SENTINEL), "shaderc compiled an unresolved #include, or read it: {error}");
+    }
+
+    /// A source carrying the pragma comes back with its float arithmetic decorated `NoContraction` (SPIR-V
+    /// decoration 42), and the same source without it does not: the lattice hash below is the shape a driver
+    /// regroups. Needs the staged library, as the include test does.
+    #[cfg(not(miri))]
+    #[test]
+    fn a_source_with_the_exact_pragma_compiles_to_no_contraction() {
+        let Ok(folder) = std::env::var("CX_VK_NATIVE") else {
+            std::eprintln!("skipped: CX_VK_NATIVE names no staged shaderc");
+            return;
+        };
+        let mut why = LineBuf::new();
+        let Some(sh) = Shaderc::load(&folder, &mut why) else {
+            std::eprintln!("skipped: {}", why.as_str());
+            return;
+        };
+        let no_contraction = |spirv: &[u8]| -> usize {
+            let w: Vec<u32> = spirv.chunks_exact(4).map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]])).collect();
+            let (mut at, mut found) = (5usize, 0usize);
+            while at < w.len() && (w[at] >> 16) != 0 {
+                if w[at] & 0xFFFF == 71 && (w[at] >> 16) >= 3 && w[at + 2] == 42 {
+                    found += 1;
+                }
+                at += (w[at] >> 16) as usize;
+            }
+            found
+        };
+        let plain = "#version 460 core\nlayout(location = 0) in vec2 uv;\nlayout(location = 0) out vec4 o;\n\
+                     float hash(vec2 p) { p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }\n\
+                     void main() { vec2 i = floor(uv); o = vec4(hash(i), hash(i + vec2(1.0, 0.0)), 0.0, 1.0); }\n";
+        let exact = format!("{plain}{}\n", cx_core::graphics::vk::spirv_exact::EXACT_PRAGMA);
+        let plain_spv = compile_fresh(&sh, plain, "cx_vk_exact_plain.frag", ShaderKind::Fragment).unwrap_or_default();
+        let exact_spv = compile_fresh(&sh, &exact, "cx_vk_exact.frag", ShaderKind::Fragment).unwrap_or_default();
+        assert!(tc_spirv_header_valid(&plain_spv) && tc_spirv_header_valid(&exact_spv));
+        assert_eq!(no_contraction(&plain_spv), 0);
+        // the multiply, the dot, the two adds and the product in the hash, and the add at the call
+        assert!(no_contraction(&exact_spv) >= 6, "{} decorated", no_contraction(&exact_spv));
+        assert_eq!(exact_spv.len(), plain_spv.len() + no_contraction(&exact_spv) * 12);
     }
 
     #[cfg(not(miri))]

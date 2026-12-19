@@ -282,6 +282,11 @@ forward one and a deferred twin, plus a depth twin and two caster twins when its
 below). They compile in the background from the first time a part on the pair draws, and are saved to the
 shader cache. Until then that part draws the plain lit path.
 
+**Arithmetic.** A content fragment half, a sky's included, compiles with exact float arithmetic: every float
+operation is marked `NoContraction`, so the driver evaluates an expression as you wrote it, which is what the stock
+renderer's GL compile does. A hash such as `fract(p.x * p.y)` then gives one value for one input wherever it is
+evaluated, and lattice noise built on it stays continuous across its cells. Alloy's own stages compile without it.
+
 **The vertex half** runs after Alloy's own vertex work. The stock outputs (`gl_Position`, `vPosView`,
 `vPosWorld`, `vVertexNormal`, `vVertexTangent`, `fTextureHandedness`, `vVertexTexCoords`) start out holding
 Alloy's own values, so a half that never touches one hands Alloy's back. Whatever it leaves is what Alloy draws
