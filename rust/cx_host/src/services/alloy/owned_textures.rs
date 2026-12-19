@@ -2485,8 +2485,13 @@ mod tests {
     use super::*;
     use cx_core::alloy::tex_owned::{MAX_BUDGET_BYTES, ONE_MIB};
 
+    // Both tests start by resetting the one host state and then read it back, and cargo runs them on two
+    // threads. Each holds this for its whole length, so neither resets the state under the other.
+    static TEST_GUARD: SpinMutex<()> = SpinMutex::new(());
+
     #[test]
     fn owned_residency_cache_evict_and_drain_lifecycle() {
+        let _g = TEST_GUARD.lock();
         reset_for_tests();
         owned_configure_boot(true, true, 1, 1, true, -1, true);
         owned_set_budget_override(ONE_MIB);
@@ -2548,6 +2553,7 @@ mod tests {
 
     #[test]
     fn vk_residency_clone_evict_restore_lifecycle() {
+        let _g = TEST_GUARD.lock();
         reset_for_tests();
         vk_attach_device();
         let n1 = vk_alloc_name();
