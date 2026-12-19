@@ -235,8 +235,17 @@ pub fn metres(a: f32, b: f32, got: f32) -> Option<f32> {
 mod tests {
     use super::*;
 
-    const PITCHED: Scene =
-        Scene { cam_dist: 8.0, pitch_deg: 70.0, mouse_depth: 0.0, ahead_u: 20.0, ahead_l: 18.0, ahead_r: 25.0, dialog: 0, cutscene: 0, _pad: [0; 2] };
+    const PITCHED: Scene = Scene {
+        cam_dist: 8.0,
+        pitch_deg: 70.0,
+        mouse_depth: 0.0,
+        ahead_u: 20.0,
+        ahead_l: 18.0,
+        ahead_r: 25.0,
+        dialog: 0,
+        cutscene: 0,
+        _pad: [0; 2],
+    };
 
     fn knobs(focus: i32) -> Knobs {
         Knobs { focus, dead_zone: 3.0, never_blur: false }

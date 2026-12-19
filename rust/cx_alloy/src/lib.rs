@@ -75,8 +75,10 @@ pub mod cover;
 pub mod cull;
 pub mod deferred;
 pub mod device;
+pub mod dof;
 pub mod encoded;
 pub mod fog;
+pub mod fsr;
 pub mod hdr_space;
 pub mod highlight;
 pub mod light_grid;
@@ -270,6 +272,8 @@ pub fn forget_device(key: usize) {
     hdr_space::HDR_SPACE.lock().forget(key);
     probe::PROBE.lock().forget(key);
     highlight::HIGHLIGHT.lock().forget(key);
+    dof::DOF.lock().forget(key);
+    fsr::FSR.lock().forget(key);
 }
 
 /// Serialises tests that share the process-wide owners (a test module, so the statics gate does not count it).

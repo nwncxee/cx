@@ -32,6 +32,8 @@ pub trait PassDevice {
     fn drop_pipeline(&self, id: PipelineId);
     /// Did any of `ids` move back to device memory (and so lose its contents) since `seen`?
     fn moved_back(&self, seen: &mut i32, ids: &[ImageId]) -> bool;
+    /// Writes `bytes` into mip 0, layer 0 of `id` now; false when refused (logged by `cx_vk`).
+    fn upload(&self, id: ImageId, bytes: &[u8]) -> bool;
 }
 
 impl PassDevice for Device {
@@ -83,6 +85,9 @@ impl PassDevice for Device {
     }
     fn moved_back(&self, seen: &mut i32, ids: &[ImageId]) -> bool {
         api::res_moved_back(self, seen, ids).unwrap_or(false)
+    }
+    fn upload(&self, id: ImageId, bytes: &[u8]) -> bool {
+        api::img_upload(self, id, 0, 0, bytes).is_ok()
     }
 }
 
