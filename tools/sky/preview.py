@@ -30,6 +30,7 @@ from PIL import Image
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.join(ROOT, "tools"))
+import content_stage  # noqa: E402
 import paths  # noqa: E402
 
 
@@ -60,7 +61,56 @@ def sky_decls(cs, text):
     return out, [("once" if p["once"] else "frame", p["ref"], p["image"]) for p in passes], overlay
 
 
-# --- GL through the headless EGL context check-shaders.py makes ----------------------------------------------------
+# --- GL through a headless EGL context ------------------------------------------------------------------------------
+# check-shaders.py made this context while it linked every program on the GL driver. Alloy is Vulkan-only now and
+# the checker compiles to SPIR-V, so the context lives here, with the one tool that still draws through GL.
+NV_EGL = ("/usr/share/glvnd/egl_vendor.d/10_nvidia.json", "/run/opengl-driver/share/glvnd/egl_vendor.d/10_nvidia.json")
+
+def gl_context():
+    """(fn, None) for a current GL 4.6 context on the NVIDIA driver through a headless EGL device, where fn is its
+    proc lookup `fn(name, restype, *argtypes)`; (None, why) when there is none."""
+    vendor = os.environ.get("__EGL_VENDOR_LIBRARY_FILENAMES") or next((f for f in NV_EGL if os.path.exists(f)), None)
+    if not vendor:
+        return None, "no NVIDIA EGL vendor file (looked for " + ", ".join(NV_EGL) + ")"
+    os.environ["__EGL_VENDOR_LIBRARY_FILENAMES"] = vendor
+    lib = paths.get("LIBEGL") or "libEGL.so.1"
+    try:
+        egl = C.CDLL(lib)
+    except OSError as e:
+        return None, f"{lib} did not load ({e}); name libglvnd's with LIBEGL (local.env.example)"
+    egl.eglGetProcAddress.restype = C.c_void_p
+    egl.eglGetProcAddress.argtypes = [C.c_char_p]
+
+    def fn(name, res, *args):
+        p = egl.eglGetProcAddress(name.encode())
+        return C.CFUNCTYPE(res, *args)(p) if p else None
+    qd = fn("eglQueryDevicesEXT", C.c_uint, C.c_int, C.POINTER(C.c_void_p), C.POINTER(C.c_int))
+    gpd = fn("eglGetPlatformDisplayEXT", C.c_void_p, C.c_uint, C.c_void_p, C.c_void_p)
+    devs = (C.c_void_p * 8)()
+    n = C.c_int(0)
+    if not qd or not gpd or not qd(8, devs, C.byref(n)) or n.value == 0:
+        return None, "no EGL device"
+    egl.eglInitialize.argtypes = [C.c_void_p, C.c_void_p, C.c_void_p]
+    egl.eglCreateContext.restype = C.c_void_p
+    egl.eglCreateContext.argtypes = [C.c_void_p, C.c_void_p, C.c_void_p, C.POINTER(C.c_int)]
+    egl.eglMakeCurrent.argtypes = [C.c_void_p] * 4
+    dpy = gpd(0x313F, devs[0], None)   # not-an-offset: EGL_PLATFORM_DEVICE_EXT
+    if not dpy or not egl.eglInitialize(dpy, None, None):
+        return None, "the EGL device did not initialise"
+    egl.eglBindAPI(0x30A2)   # not-an-offset: EGL_OPENGL_API
+    attrs = (C.c_int * 5)(0x3098, 4, 0x30FB, 6, 0x3038)   # not-an-offset: MAJOR 4, MINOR 6, EGL_NONE
+    ctx = egl.eglCreateContext(dpy, None, None, attrs)
+    if not ctx or not egl.eglMakeCurrent(dpy, None, None, ctx):
+        return None, "no 4.6 context on the EGL device"
+    return fn, None
+
+
+class Member:
+    """A uniform inside a uniform block: the block's buffer, the member's byte offset and its matrix stride."""
+    def __init__(self, buffer, offset, stride):
+        self.buffer, self.offset, self.stride = buffer, offset, stride
+
+
 class GL:
     def __init__(self, fn):
         u, i, f, p, vp = C.c_uint, C.c_int, C.c_float, C.c_char_p, C.c_void_p
@@ -93,6 +143,8 @@ class GL:
             "glVertexArrayAttribBinding": (None, u, u, u), "glEnableVertexArrayAttrib": (None, u, u),
             "glBindVertexArray": (None, u), "glDrawArrays": (None, u, i, i),
             "glDispatchCompute": (None, u, u, u), "glMemoryBarrier": (None, u), "glFinish": (None,),
+            "glGetActiveUniformBlockiv": (None, u, u, u, C.POINTER(i)), "glUniformBlockBinding": (None, u, u, u),
+            "glBindBufferBase": (None, u, u, u), "glNamedBufferSubData": (None, u, C.c_ssize_t, C.c_ssize_t, vp),
             "glGetError": (u,), "glGenQueries": (None, i, C.POINTER(u)), "glBeginQuery": (None, u, u),
             "glEndQuery": (None, u), "glGetQueryObjectui64v": (None, u, u, C.POINTER(C.c_uint64)),
         }
@@ -101,6 +153,32 @@ class GL:
             if h is None:
                 sys.exit(f"no {name} on this context")
             setattr(self, name[2:], h)
+        # A stage reads the engine's and the pass's terms out of uniform blocks (CxEngine, CxPass) and the rest as
+        # loose uniforms; loc() answers for either, and these setters write whichever it names.
+        self.block_points = 0
+        self.members = {}
+        for n in ("1i", "2i", "3i", "4i", "1f", "2f", "3f", "4f"):
+            setattr(self, "Uniform" + n, self.routed(getattr(self, "Uniform" + n), "i" if n[1] == "i" else "f"))
+        for n in ("Matrix3fv", "Matrix4fv"):
+            setattr(self, "Uniform" + n, self.routed_matrix(getattr(self, "Uniform" + n), int(n[6])))
+
+    def routed(self, loose, kind):
+        def put(at, *vals):
+            if not isinstance(at, Member):
+                return loose(at, *vals)
+            data = ((C.c_int if kind == "i" else C.c_float) * len(vals))(*vals)
+            self.NamedBufferSubData(at.buffer, at.offset, C.sizeof(data), data)
+        return put
+
+    def routed_matrix(self, loose, n):
+        def put(at, count, transpose, values):
+            if not isinstance(at, Member):
+                return loose(at, count, transpose, values)
+            # std140: each column starts on the member's matrix stride
+            for col in range(n):
+                data = (C.c_float * n)(*values[col * n:col * n + n])
+                self.NamedBufferSubData(at.buffer, at.offset + col * at.stride, C.sizeof(data), data)
+        return put
 
     def gen(self, call, *a):
         x = C.c_uint(0)
@@ -130,10 +208,38 @@ class GL:
             log = C.create_string_buffer(16384)
             self.GetProgramInfoLog(prog, 16384, None, log)
             sys.exit(f"{what}: link failed\n" + log.value.decode(errors="replace")[:4000])
+        # one zeroed buffer per uniform block, on a binding point of its own
+        n = C.c_int(0)
+        self.GetProgramiv(prog, 0x8A36, C.byref(n))   # not-an-offset: GL_ACTIVE_UNIFORM_BLOCKS
+        buffers = []
+        for b in range(n.value):
+            size = C.c_int(0)
+            self.GetActiveUniformBlockiv(prog, b, 0x8A40, C.byref(size))   # not-an-offset: GL_UNIFORM_BLOCK_DATA_SIZE
+            buf = self.gen(self.CreateBuffers)
+            self.NamedBufferData(buf, size.value, C.create_string_buffer(size.value), 0x88E8)   # not-an-offset: GL_DYNAMIC_DRAW
+            self.UniformBlockBinding(prog, b, self.block_points)
+            self.BindBufferBase(0x8A11, self.block_points, buf)   # not-an-offset: GL_UNIFORM_BUFFER
+            self.block_points += 1
+            buffers.append(buf)
+        self.members[prog] = (buffers, {})
         return prog
 
     def loc(self, prog, name):
-        return self.GetUniformLocation(prog, name.encode())
+        """Where a uniform is set: its location, a Member when a uniform block holds it, -1 when the program has none."""
+        at = self.GetUniformLocation(prog, name.encode())
+        if at >= 0:
+            return at
+        buffers, known = self.members[prog]
+        if name not in known:
+            known[name] = -1
+            idx = self.GetProgramResourceIndex(prog, 0x92E1, name.encode())   # not-an-offset: GL_UNIFORM
+            if idx != 0xFFFFFFFF:
+                props = (C.c_uint * 3)(0x92FD, 0x92FC, 0x92FF)   # not-an-offset: GL_BLOCK_INDEX, GL_OFFSET, GL_MATRIX_STRIDE
+                out = (C.c_int * 3)()
+                self.GetProgramResourceiv(prog, 0x92E1, idx, 3, props, 3, None, out)   # not-an-offset: GL_UNIFORM
+                if out[0] >= 0:
+                    known[name] = Member(buffers[out[0]], out[1], out[2])
+        return known[name]
 
     def utype(self, prog, name):
         """The GL type of a uniform, or None when the program does not use it."""
@@ -290,17 +396,18 @@ class Sky:
     def __init__(self, gl, cs, content, stage, native, size, assets):
         self.gl, self.cs, self.content, self.size = gl, cs, content, size
         self.g = cs.shaders()
-        self.read = lambda name: self.find(name)
+        # the resource chain the game reads the stage from: the content folder over the game's own shaders
+        self.read = content_stage.Chain([content], content_stage.stock_shaders(paths.get("NWN_DIR") or ""))
         self.stage = stage
         self.native = native
         self.images_decl, self.passes_decl, self.overlay = sky_decls(cs, self.read(stage) or "") if native else ({}, [], None)
         self.last_overlay = None
-        fs = self.wrap("cx_sky_f", "$SKYFS$", stage, "CX_NATIVE 1" if native else None)
+        fs = self.dome(stage, native)
         self.prog = gl.program([(0x8B31, VS), (0x8B30, fs)], stage)   # not-an-offset: GL_VERTEX_SHADER, GL_FRAGMENT_SHADER
         self.images = {}
         self.passes = []
         for when, ref, img in self.passes_decl:
-            src = self.wrap("cx_pass_cs", "$PASSCS$", ref, None)
+            src = self.sized(cs.splice(self.g["cx_pass_cs"].replace("$PASSCS$", ref), {}, self.g, read=self.read))
             p = gl.program([(0x91B9, src)], ref)   # not-an-offset: GL_COMPUTE_SHADER
             grp = (C.c_int * 3)()
             gl.GetProgramiv(p, 0x8267, grp)   # not-an-offset: GL_COMPUTE_WORK_GROUP_SIZE
@@ -314,27 +421,18 @@ class Sky:
         self.frame = 0
         self.prev_vp = None
 
-    def find(self, name):
-        for base in (self.content, self.cs.STOCK_SHD):
-            for root, _, files in os.walk(base):
-                if name + ".shd" in files:
-                    return open(os.path.join(root, name + ".shd"), encoding="latin1").read()
-        return None
+    def dome(self, stage, native):
+        """The dome's fragment stage as Alloy hosts it (check-shaders' sky_pair, which mirrors SkyStage): the content
+        stage translated whole into cx_sky_fs, under CX_NATIVE for a native one."""
+        if self.read(stage) is None:
+            sys.exit(f"{stage}.shd not found under {self.content} or the game's shaders")
+        _, fs, _, res = self.cs.sky_pair(self.g, None, stage, self.read, native_fs=native)
+        if res is not None and res.refused:
+            sys.exit(f"{stage}.shd is refused as a sky stage: {res.refused}")
+        return self.sized(fs)
 
-    def wrap(self, wrapper, token, resref, define):
-        src = self.g[wrapper].replace(token, resref)
-        if define:
-            at = src.index("\n", src.index("#version")) + 1
-            src = src[:at] + f"#define {define}\n" + src[at:]
-        m = self.cs.VANILLA.search(src)
-        stock = self.read(resref)
-        if stock is None:
-            sys.exit(f"{resref}.shd not found under {self.content} or the game's shaders")
-        body = self.cs.main_text(stock, {resref}, self.g, src[:m.start()], self.read)
-        if body is None:
-            sys.exit(f"{resref}.shd has no main()")
-        src = src[:m.start()] + m.group(1) + f"// $VANILLA-MAIN {resref}\n" + body + src[m.end():]
-        for tok, val in self.cs.DRIVER_TOKENS.items():
+    def sized(self, src):
+        for tok, val in self.cs.TOKENS.items():
             src = src.replace(tok, val)
         return src
 
@@ -657,9 +755,9 @@ def main():
     a = ap.parse_args()
     size = tuple(int(x) for x in a.size.split("x"))
     cs = load_check_shaders(a.content)
-    fn = cs.nv_context()
+    fn, why = gl_context()
     if fn is None:
-        sys.exit("no NVIDIA EGL device")
+        sys.exit(f"no GL context to draw with: {why}")
     gl = GL(fn)
     assets_dir = a.assets or os.path.join(os.path.dirname(a.content.rstrip("/")), "skyboxes")
     mtr = read_mtr(os.path.join(assets_dir, a.mtr + ".mtr"))
