@@ -356,6 +356,9 @@ internal static unsafe class SkyStage
                   && RustHost.cxrs_alloy_caster_abi_size(3) == (nuint)Unsafe.SizeOf<RustAlloyCasterOut>()
                   && RustHost.cxrs_alloy_caster_abi_size(4) == (nuint)Unsafe.SizeOf<RustAlloyCasterLists>(),
                      "the caster loop's frame, batch, bind, answer and lists mirror Rust's byte for byte");
+        check.Expect(RustHost.cxrs_alloy_caster_layers_abi_size(0) == (nuint)Unsafe.SizeOf<RustAlloyCasterCuts>()
+                  && RustHost.cxrs_alloy_caster_layers_abi_size(1) == (nuint)Unsafe.SizeOf<RustAlloyCasterLayersOut>(),
+                     "the caster cut blocks and layer clears' inputs and answer mirror Rust's byte for byte");
         log.Info(check.Ok ? "SkyStage.SelfCheck: passed" : "SkyStage.SelfCheck: FAILED");
     }
 }

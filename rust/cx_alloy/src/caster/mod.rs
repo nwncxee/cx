@@ -22,6 +22,7 @@ use crate::device::PassDevice;
 use crate::world::WorldPush;
 use crate::{encoded, status};
 
+pub mod layers;
 #[cfg(test)]
 mod tests;
 

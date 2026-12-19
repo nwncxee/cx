@@ -132,6 +132,7 @@ internal static partial class GpuGolden
         LinkedVerticesSelfCheck(vk, check, log);
         BindlessPastSelfCheck(vk, check, log);
         DeferredWalkSelfCheck(vk, check, log);
+        LightGridSelfCheck(vk, check, log);
         DeferredWalkApprovedSelfCheck(vk, check, log);
         DeferredTileRegressionsSelfCheck(vk, check, log);
         ReactiveApprovedSelfCheck(vk, check, log);

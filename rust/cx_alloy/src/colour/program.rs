@@ -44,6 +44,8 @@ pub struct PipeState {
 pub struct ColourProg {
     serial: u32,
     vs: ShaderId,
+    /// A geometry stage between them (the lightmap bake's), or null.
+    gs: ShaderId,
     fs: ShaderId,
     plan: Vec<PlanEntry>,
     label: String,
@@ -90,6 +92,19 @@ impl ColourState {
     /// Registers a program built of `vs` and `fs` (the shim's modules) binding as `plan` says; its handle, or 0
     /// when the plan holds what the bind cannot place or a module is null.
     pub fn add(&mut self, dev: &impl PassDevice, vs: ShaderId, fs: ShaderId, plan: &[PlanEntry], label: &str) -> ProgHandle {
+        self.add_with(dev, vs, ShaderId(0), fs, plan, label)
+    }
+
+    /// [`Self::add`] with a geometry stage `gs` (the shim's module too) between the two.
+    pub fn add_with(
+        &mut self,
+        dev: &impl PassDevice,
+        vs: ShaderId,
+        gs: ShaderId,
+        fs: ShaderId,
+        plan: &[PlanEntry],
+        label: &str,
+    ) -> ProgHandle {
         self.adopt(dev.key());
         if vs.is_null() || fs.is_null() || !plan::usable(plan) {
             return 0;
@@ -98,6 +113,7 @@ impl ColourState {
         let p = ColourProg {
             serial: self.serial,
             vs,
+            gs,
             fs,
             plan: plan.to_vec(),
             label: String::from(label),
@@ -159,6 +175,7 @@ impl ColourState {
         }
         let d = PipelineDescFfi {
             vs: p.vs,
+            gs: p.gs,
             fs: p.fs,
             layout: st.layout,
             topo: st.topo,

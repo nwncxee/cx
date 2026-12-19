@@ -359,7 +359,7 @@ public sealed unsafe partial class AlloyRenderer
             cl.AppendRust(o.Bytes);
             VkBindTally.Count(VkBindBy.Compute, o.Binds);
             if (!anyPoint) return;
-            if (fillVol) VkLightVolFill(cl, in v, looseVol, pass, slots, log);
+            if (fillVol) VkLightVolFill(cl, looseVol, pass, slots);
 
             ImageId lightRecord = new(p.LightRecord);
             if (shadowOn) shSet = VkDefSet(ref bs, 1, d.Stages[RustHost.DefSlotShadow]!, d.ShVis, d.ShKey, looseSh, pass, slots);

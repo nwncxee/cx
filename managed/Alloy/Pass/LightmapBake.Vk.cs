@@ -1,5 +1,4 @@
 using System;
-using System.Collections.Generic;
 using System.Numerics;
 using CX.Framework;
 using CX.Graphics.Rhi;
@@ -8,7 +7,8 @@ using CX.Rhi;
 namespace CX.Alloy;
 
 /// <summary>The bake on Vulkan: the same flow as GL's -- the cache, the pack, page-major and light-major steps, the
-/// finish and the readback -- over Vulkan images. A light step's static cube is queued in the shadow bracket and
+/// finish and the readback -- over Vulkan images, which <c>cx_alloy::lightmap</c> makes, holds and records into
+/// (<see cref="BakeVkState.View"/> is its answer to every call). A light step's static cube is queued in the shadow bracket and
 /// baked with the frame's own views, so the steps run one frame behind the queue that names them.</summary>
 internal static unsafe partial class LightmapBake
 {
@@ -48,8 +48,9 @@ internal static unsafe partial class LightmapBake
     {
         public VkBackend? Dev;
         public bool Built, Failed, Live;
-        public ImageId PageA, PageB, PageC, ScrA, ScrB, ScrC, ScrZ, BlkA, BlkB;
-        public SamplerId Clamp;
+        /// <summary>Rust's pages, scratch, sampler and buffers on <see cref="Dev"/>, as its last call left them.</summary>
+        public RustAlloyLightmapView View;
+        /// <summary>The resident layers: <see cref="View"/>'s after each call, set by hand only by a self-check with no device.</summary>
         public int Layers, PoolLimit, PoolMib;
         /// <summary>Resident pool MiB snapshot taken across <see cref="Revoke"/> during an area edge so
         /// <see cref="VramLadder.AreaChanged"/> still accounts for deferred-free page memory.</summary>
@@ -63,24 +64,18 @@ internal static unsafe partial class LightmapBake
         /// <summary>True on a frame whose command list recorded a clear of plane C, so host staging uploads defer by
         /// one frame instead of running ahead of the clear at submit head.</summary>
         public bool PagesClearFrame;
-        /// <summary>Previous page arrays kept alive through the submit that copies their layers into grown arrays.</summary>
-        public readonly List<ImageId> PriorPages = new();
-        public BufferId Chart;
         public bool ChartFilled;
-        /// <summary>The readback buffer, the generation of the copy last queued into it, and whether one is in flight
-        /// (fenced) or being copied out (draining).</summary>
-        public BufferId Read;
-        public long ReadBytes;
+        /// <summary>The generation of the readback copy last queued, and whether one is in flight (fenced) or being
+        /// copied out (draining).</summary>
         public int ReadGen;
         public bool ReadQueued, Draining;
-        /// <summary>The bake's scratch planes and blocks exist, and the frames since anything last needed them.</summary>
-        public bool Scratched;
+        /// <summary>The frames since anything last needed the scratch.</summary>
         public int ScratchIdle;
         /// <summary>The device bytes the last scratch made took, as the allocator counted them.</summary>
         public long ScratchTook;
-        /// <summary>The scratch's columns, the page column its column 0 holds for the page open now, and whether a
-        /// page waits for room for it.</summary>
-        public int Cols, BandX;
+        /// <summary>The page column the scratch's column 0 holds for the page open now, and whether a page waits for
+        /// room for it.</summary>
+        public int BandX;
         public bool Waits;
         /// <summary>While a page waits: the ladder's eased periods and the device frame its last try saw.</summary>
         public int WaitEased;
@@ -92,7 +87,19 @@ internal static unsafe partial class LightmapBake
         public ulong QSet;
         /// <summary>This frame's list while <see cref="VkRun"/> records.</summary>
         public CommandList? Cl;
-        public readonly List<AlloyRenderer.VkLmDraw> Draws = new();
+        /// <summary>A step's draws and a finish's cells, the first <see cref="DrawN"/> and <see cref="CellN"/> live;
+        /// grown only past their high water.</summary>
+        public RustAlloyLightmapDraw[] Draws = new RustAlloyLightmapDraw[64];
+        public RustAlloyLightmapCell[] Cells = new RustAlloyLightmapCell[16];
+        public int DrawN, CellN;
+        /// <summary>The scratch's columns, 0 with none (a self-check with no device sets them by hand).</summary>
+        public int Cols
+        {
+            get => View.Cols;
+            set => View.Cols = value;
+        }
+        /// <summary>The bake's scratch planes and blocks exist.</summary>
+        public bool Scratched => View.Cols != 0;
     }
 
     private static BakeVkState _vkb = new();
@@ -119,7 +126,7 @@ internal static unsafe partial class LightmapBake
 
     /// <summary>The record buffer the Vulkan lit and deferred stages read on <see cref="BindChart"/>; null before the
     /// first upload, and in the A/B's frames, whose GL half has no records to read.</summary>
-    internal static BufferId VkChart => _vkb.ChartFilled ? _vkb.Chart : default;
+    internal static BufferId VkChart => _vkb.ChartFilled ? _vkb.View.Chart : default;
 
     /// <summary><c>uLmPages</c> for a Vulkan lit bind: the resident layers when the lightmap reads this frame, else 0.
     /// The A/B's frames read none, as GL's half does.</summary>
@@ -129,8 +136,9 @@ internal static unsafe partial class LightmapBake
     /// <summary>The page array a lit stage's sampler <paramref name="name"/> reads, and its sampler; null for any other name.</summary>
     internal static ImageId VkPage(string name, out SamplerId sampler)
     {
-        sampler = _vkb.Clamp;
-        return _vkb.Layers == 0 ? default : name switch { "uLmA" => _vkb.PageA, "uLmB" => _vkb.PageB, "uLmC" => _vkb.PageC, _ => default };
+        ref RustAlloyLightmapView v = ref _vkb.View;
+        sampler = v.Clamp;
+        return _vkb.Layers == 0 ? default : name switch { "uLmA" => v.PageA, "uLmB" => v.PageB, "uLmC" => v.PageC, _ => default };
     }
 
     /// <summary>From the shadow bracket, after its own views: queue the static cubes of the page's next light steps,
@@ -162,11 +170,9 @@ internal static unsafe partial class LightmapBake
         if (_vkb.Dev != vk) _vkb = new BakeVkState { Dev = vk };
         BakeVkState st = _vkb;
         st.PagesClearFrame = false;
-        if (st.PriorPages.Count > 0)
-        {
-            for (int i = 0; i < st.PriorPages.Count; i++) vk.Destroy(st.PriorPages[i]);
-            st.PriorPages.Clear();
-        }
+        RustAlloyLightmapOut o;
+        fixed (RustAlloyLightmapView* v = &st.View) RustHost.cxrs_alloy_lightmap_frame(vk.Handle, v, &o);
+        st.Layers = st.View.Layers;
         if (!Enabled) { AbortReadback(); return; }
         if (capturing) return;
         long a0 = AllocMark.TelemetryBytes();
@@ -179,7 +185,7 @@ internal static unsafe partial class LightmapBake
             else if (++_vkb.ScratchIdle >= ScratchIdleFrames) VkFreeScratch();
             // the pages leave this slot readable: a lit bind inside the colour pass cannot place their barrier
             BakeVkState s = _vkb;
-            if (s.Layers > 0) cl.ReadImages([s.PageA, s.PageB, s.PageC]);
+            if (s.Layers > 0) cl.ReadImages([s.View.PageA, s.View.PageB, s.View.PageC]);
         }
         finally { _vkb.Cl = null; _allocRun += AllocMark.TelemetryBytes() - a0; }
     }
@@ -202,9 +208,15 @@ internal static unsafe partial class LightmapBake
         if (!lmReady()) { s.Failed = true; return _down.Fail(_log, "the Vulkan bake or encoder program was refused", "every surface keeps the real-time loop"); }
         if (s.Built) return true;
         if (s.Dev is not VkBackend vk) return false;
-        s.Clamp = vk.CreateSampler(new SamplerDesc(Filter.Linear, Filter.Linear, MipMode.Nearest, Wrap.Clamp));
-        s.Chart = vk.CreateBuffer(new BufferDesc((long)_rec.Length * 4, BufferUse.Storage, MemoryKind.Upload, "vk lightmap records"));
-        if (s.Clamp.IsNull || s.Chart.IsNull)
+        long chart = (long)_rec.Length * 4;
+        RustAlloyLightmapOut o;
+        byte st;
+        int ev = 0;
+        bool last = false;
+        fixed (RustAlloyLightmapView* v = &s.View)
+            do st = RustHost.cxrs_alloy_lightmap_ensure(vk.Handle, chart, last ? (byte)1 : (byte)0, v, &o);
+            while (st == RustHost.PassNeedRoom && vk.MakeRoom(chart, ref ev, ref last));
+        if (st != RustHost.PassReady)
         {
             s.Failed = true;
             return _down.Fail(_log, "the Vulkan record buffer could not be allocated (out of video memory?)", "every surface keeps the real-time loop");
@@ -237,28 +249,23 @@ internal static unsafe partial class LightmapBake
         if (s.Scratched) return true;
         VkBackend vk = s.Dev!;
         if (s.Waits && VramLadder.Eased == s.WaitEased && vk.Frame < s.WaitFrame + VkBackend.MoveBackPeriod) return false;
-        const ImageUse plane = ImageUse.ColorTarget | ImageUse.Sampled | ImageUse.NoSpill;
-        const ImageUse blocks = ImageUse.Storage | ImageUse.CopySrc | ImageUse.NoSpill;
-        bool made = true;
-        long before = vk.Allocations.Bytes;
-        s.ScrA = Made(Format.Rgba16F, cols, PageSize, plane, "vk lightmap scratch A");
-        s.ScrB = Made(Format.Rgba16F, cols, PageSize, plane, "vk lightmap scratch B");
-        s.ScrC = Made(Format.Rgba16F, cols, PageSize, plane, "vk lightmap scratch C");
-        s.ScrZ = Made(Format.D16, cols, PageSize, ImageUse.DepthTarget | ImageUse.NoSpill, "vk lightmap scratch depth");
-        s.BlkA = Made(Format.Rgba32Ui, cols / Block, PageSize / Block, blocks, "vk lightmap blocks A");
-        s.BlkB = Made(Format.Rgba32Ui, cols / Block, PageSize / Block, blocks, "vk lightmap blocks B");
-        if (made)
+        long before = vk.Allocations.Bytes, bytes = ScratchBytes(cols);
+        RustAlloyLightmapOut o;
+        byte st;
+        int ev = 0;
+        bool last = false;
+        fixed (RustAlloyLightmapView* v = &s.View)
+            do st = RustHost.cxrs_alloy_lightmap_scratch(vk.Handle, cols, last ? (byte)1 : (byte)0, v, &o);
+            while (st == RustHost.PassNeedRoom && vk.MakeRoom(bytes, ref ev, ref last));
+        if (st == RustHost.PassReady)
         {
             s.ScratchTook = vk.Allocations.Bytes - before;
-            s.Scratched = true; s.Cols = cols;
             if (s.Waits) _log?.Always($"LightmapBake: {ScratchRoomTag} -- the waiting bake goes on with its {cols}-column scratch");
             s.Waits = false;
             return true;
         }
-        bool room = vk.LastRefusalWasRoom;
-        vk.Destroy(s.ScrA); vk.Destroy(s.ScrB); vk.Destroy(s.ScrC); vk.Destroy(s.ScrZ); vk.Destroy(s.BlkA); vk.Destroy(s.BlkB);
-        s.ScrA = s.ScrB = s.ScrC = s.ScrZ = s.BlkA = s.BlkB = default;
-        if (room)
+        // Rust made none of it; the room flag is its first refusal's
+        if (o.Room != 0)
         {
             if (!s.Waits) _log?.Always($"LightmapBake: {ScratchWaitTag} -- no room for the bake's {ScratchBytes(cols) >> 20} MiB scratch; "
                                      + "the area draws with the lightmaps it has until the budget holds it");
@@ -267,15 +274,6 @@ internal static unsafe partial class LightmapBake
         }
         s.Failed = true;
         return _down.Fail(_log, "the Vulkan scratch pages or blocks could not be allocated (out of video memory?)", "every surface keeps the real-time loop");
-
-        // past the first refusal nothing more is asked for: the room flag is that refusal's
-        ImageId Made(Format f, int w, int h, ImageUse use, string label)
-        {
-            if (!made) return default;
-            ImageId i = VkImage(vk, f, w, h, use, label);
-            made = !i.IsNull;
-            return i;
-        }
     }
 
     /// <summary>The marker of the line that says a page waits for room for the bake's scratch.</summary>
@@ -294,20 +292,13 @@ internal static unsafe partial class LightmapBake
         BakeVkState s = _vkb;
         if (s.Dev == null || _bakePage >= 0 || s.ReadQueued || s.Draining) return;
         s.ScratchIdle = 0;
-        if (!s.Read.IsNull) { s.Dev.Destroy(s.Read); s.Read = default; s.ReadBytes = 0; }
-        if (!s.Scratched) return;
-        s.Dev.Destroy(s.ScrA); s.Dev.Destroy(s.ScrB); s.Dev.Destroy(s.ScrC); s.Dev.Destroy(s.ScrZ); s.Dev.Destroy(s.BlkA); s.Dev.Destroy(s.BlkB);
-        s.ScrA = s.ScrB = s.ScrC = s.ScrZ = s.BlkA = s.BlkB = default;
-        s.Scratched = false; s.Cols = 0;
+        bool had = s.Scratched;
+        RustAlloyLightmapOut o;
+        fixed (RustAlloyLightmapView* v = &s.View) RustHost.cxrs_alloy_lightmap_free_scratch(s.Dev.Handle, v, &o);
+        if (!had) return;
         CasterPass.VkDropBakeCubes();
         _log?.Info("LightmapBake: the bake's scratch, cubes and readback buffer freed until the next bake");
     }
-
-    private static ImageId VkImage(VkBackend vk, ImageKind kind, Format f, int size, int layers, ImageUse use, string label)
-        => vk.CreateImage(new ImageDesc(kind, f, size, size, 1, 1, layers, 1, use, label));
-
-    private static ImageId VkImage(VkBackend vk, Format f, int w, int h, ImageUse use, string label)
-        => vk.CreateImage(new ImageDesc(ImageKind.Tex2D, f, w, h, 1, 1, 1, 1, use, label));
 
     /// <summary>Pages the pool takes for <c>lightmap.vram</c> on the device as last probed, under the ladder's cap.</summary>
     internal static int PoolPagesNow() => VramLadder.PoolPages(Lightmap.Vram.V);
@@ -325,7 +316,7 @@ internal static unsafe partial class LightmapBake
         if (!_areaEdge) s.AreaEdgeHeldMib = 0;
         if (s.Layers > 0)
         {
-            int moves = vk.MovesOf(s.PageA) + vk.MovesOf(s.PageB) + vk.MovesOf(s.PageC);
+            int moves = VkPoolMoves(vk, s);
             if (moves != s.PoolMoves)
             {
                 s.PoolMoves = moves;
@@ -353,8 +344,8 @@ internal static unsafe partial class LightmapBake
     }
 
     /// <summary>Ensure resident Vulkan page arrays hold at least <paramref name="need"/> layers (clamped to
-    /// <see cref="PoolLimit"/>), allocating lazily on first demand and copying layers <c>0..oldLayers</c> via
-    /// <c>CopyImage</c> on step-2 growth.</summary>
+    /// <see cref="PoolLimit"/>), allocating lazily on first demand; Rust copies layers <c>0..oldLayers</c> over on
+    /// step-2 growth and clears plane C's new ones.</summary>
     private static bool VkEnsurePages(int need, bool exact)
     {
         BakeVkState s = _vkb;
@@ -370,71 +361,59 @@ internal static unsafe partial class LightmapBake
         int target = PoolAllocLayers(need, s.Layers, cap, exact);
         if (target <= 0) return false;
         if (target <= s.Layers) { VkClearPages(); return true; }
-        ImageId nextA = VkImage(vk, ImageKind.Tex2DArray, Format.Bc6U, PageSize, target, ImageUse.Sampled | ImageUse.CopyDst | ImageUse.CopySrc, "vk lightmap irradiance");
-        ImageId nextB = VkImage(vk, ImageKind.Tex2DArray, Format.Bc7, PageSize, target, ImageUse.Sampled | ImageUse.CopyDst | ImageUse.CopySrc, "vk lightmap direction");
-        ImageId nextC = VkImage(vk, ImageKind.Tex2DArray, Format.Rgba8, PageCSize, target,
-                                ImageUse.Sampled | ImageUse.Storage | ImageUse.ColorTarget | ImageUse.CopyDst | ImageUse.CopySrc, "vk lightmap mover shares");
-        if (nextA.IsNull || nextB.IsNull || nextC.IsNull)
+        bool record = s.Cl != null, carry = record && !s.ClearDue && s.Layers > 0;
+        long bytes = (long)target * PageMiB << 20;
+        RustAlloyLightmapOut o;
+        byte st;
+        int ev = 0;
+        bool last = false;
+        fixed (RustAlloyLightmapView* v = &s.View)
+            do st = RustHost.cxrs_alloy_lightmap_grow(vk.Handle, target, record ? (byte)1 : (byte)0, s.ClearDue ? (byte)1 : (byte)0,
+                                                      last ? (byte)1 : (byte)0, v, &o);
+            while (st == RustHost.PassNeedRoom && vk.MakeRoom(bytes, ref ev, ref last));
+        if (st != RustHost.PassRecorded && st != RustHost.PassReady)
         {
-            vk.Destroy(nextA); vk.Destroy(nextB); vk.Destroy(nextC);
+            // a refused pool keeps the old one
             _log?.Always($"LightmapBake: a {target}-page pool ({target * PageMiB} MiB) was refused by the Vulkan device ({AlloyRenderer.VramFreeMib} MiB free)");
             return _down.Fail(_log, "the page pool could not be allocated (out of video memory?)", "every surface keeps the real-time loop");
         }
-        int oldLayers = s.Layers;
-        if (oldLayers > 0)
-        {
-            if (s.Cl != null && !s.ClearDue)
-            {
-                for (int l = 0; l < oldLayers; l++)
-                {
-                    var reg = new ImageRegion(0, 0, 0, l);
-                    s.Cl.CopyImage(new CopyImageCmd(s.PageA, reg, nextA, reg, PageSize, PageSize, 1));
-                    s.Cl.CopyImage(new CopyImageCmd(s.PageB, reg, nextB, reg, PageSize, PageSize, 1));
-                    s.Cl.CopyImage(new CopyImageCmd(s.PageC, reg, nextC, reg, PageCSize, PageCSize, 1));
-                }
-                s.PriorPages.Add(s.PageA);
-                s.PriorPages.Add(s.PageB);
-                s.PriorPages.Add(s.PageC);
-            }
-            else
-            {
-                vk.Destroy(s.PageA); vk.Destroy(s.PageB); vk.Destroy(s.PageC);
-                oldLayers = 0;
-            }
-        }
-        s.PageA = nextA; s.PageB = nextB; s.PageC = nextC;
-        s.Layers = target;
-        s.PoolMoves = vk.MovesOf(nextA) + vk.MovesOf(nextB) + vk.MovesOf(nextC);
-        if (s.Cl != null)
-        {
-            int clearFrom = s.ClearDue ? 0 : oldLayers;
-            s.ClearDue = false;
-            for (int l = clearFrom; l < target; l++)
-            {
-                ReadOnlySpan<ColorAttachment> c = [new(nextC, 0, l, LoadOp.Clear, StoreOp.Store, default)];
-                s.Cl.BeginRenderPass(new RenderPassDesc(c));
-                s.Cl.EndRenderPass();
-            }
-            if (clearFrom < target) s.PagesClearFrame = true;
-        }
-        else s.ClearDue = true;
-        _log?.Info($"LightmapBake: page pool {oldLayers} -> {target}/{cap} x {PageMiB} MiB = {target * PageMiB} MiB resident on Vulkan ({(exact ? "exact" : "lazy")}, lightmap.vram {Lightmap.Vram.V})");
+        if (st == RustHost.PassRecorded) s.Cl!.AppendRust(o.Bytes);
+        s.Layers = s.View.Layers;
+        if (o.Cleared != 0) s.PagesClearFrame = true;
+        s.ClearDue = o.Cleared == 0;
+        // a carry-over the list could not take lost the old layers: the next pool check revokes and relands them
+        s.PoolMoves = carry && o.Kept == 0 ? -1 : VkPoolMoves(vk, s);
+        _log?.Info($"LightmapBake: page pool {o.Kept} -> {target}/{cap} x {PageMiB} MiB = {target * PageMiB} MiB resident on Vulkan ({(exact ? "exact" : "lazy")}, lightmap.vram {Lightmap.Vram.V})");
         return true;
     }
+
+    /// <summary><paramref name="s"/>'s view and resident layers read back from Rust, which holds one bake state per
+    /// device: a state made fresh or put back over a device (a self-check's) starts from what Rust holds there.</summary>
+    private static void VkSync(BakeVkState s)
+    {
+        if (s.Dev == null) return;
+        RustAlloyLightmapOut o;
+        // growing to no layers changes nothing and writes the view back
+        fixed (RustAlloyLightmapView* v = &s.View) RustHost.cxrs_alloy_lightmap_grow(s.Dev.Handle, 0, 0, 0, 0, v, &o);
+        s.Layers = s.View.Layers;
+    }
+
+    /// <summary>The device moves of the three page arrays, which a pool check compares against the last one.</summary>
+    private static int VkPoolMoves(VkBackend vk, BakeVkState s)
+        => vk.MovesOf(s.View.PageA) + vk.MovesOf(s.View.PageB) + vk.MovesOf(s.View.PageC);
 
     /// <summary>Plane C's layers to no mover share, once the pages are re-packed. ponytail: A and B are not zeroed --
     /// no record points outside a landed cell and every cell is encoded whole, so only a readback's gaps see them.</summary>
     private static void VkClearPages()
     {
         BakeVkState s = _vkb;
-        if (!s.ClearDue || s.Cl == null || s.Layers <= 0) return;
+        if (!s.ClearDue || s.Cl == null || s.Layers <= 0 || s.Dev == null) return;
+        RustAlloyLightmapOut o;
+        byte st;
+        fixed (RustAlloyLightmapView* v = &s.View) st = RustHost.cxrs_alloy_lightmap_clear(s.Dev.Handle, v, &o);
+        if (st != RustHost.PassRecorded) return;
+        s.Cl.AppendRust(o.Bytes);
         s.ClearDue = false;
-        for (int l = 0; l < s.Layers; l++)
-        {
-            ReadOnlySpan<ColorAttachment> c = [new(s.PageC, 0, l, LoadOp.Clear, StoreOp.Store, default)];
-            s.Cl.BeginRenderPass(new RenderPassDesc(c));
-            s.Cl.EndRenderPass();
-        }
         s.PagesClearFrame = true;
     }
 
@@ -443,25 +422,13 @@ internal static unsafe partial class LightmapBake
         BakeVkState s = _vkb;
         if (s.Dev != null)
         {
-            if (s.Layers > 0)
-            {
-                if (s.Cl != null)
-                {
-                    s.PriorPages.Add(s.PageA); s.PriorPages.Add(s.PageB); s.PriorPages.Add(s.PageC);
-                }
-                else
-                {
-                    s.Dev.Destroy(s.PageA); s.Dev.Destroy(s.PageB); s.Dev.Destroy(s.PageC);
-                }
-                _log?.Info($"LightmapBake: {s.Layers} Vulkan pages freed ({s.Layers * PageMiB} MiB)");
-            }
-            if (s.Cl == null && s.PriorPages.Count > 0)
-            {
-                for (int i = 0; i < s.PriorPages.Count; i++) s.Dev.Destroy(s.PriorPages[i]);
-                s.PriorPages.Clear();
-            }
+            int had = s.View.Layers;
+            RustAlloyLightmapOut o;
+            fixed (RustAlloyLightmapView* v = &s.View)
+                RustHost.cxrs_alloy_lightmap_free_pages(s.Dev.Handle, s.Cl != null ? (byte)1 : (byte)0, v, &o);
+            if (had > 0) _log?.Info($"LightmapBake: {had} Vulkan pages freed ({had * PageMiB} MiB)");
         }
-        s.PageA = s.PageB = s.PageC = default; s.Layers = 0; s.ClearDue = false;
+        s.Layers = 0; s.ClearDue = false;
     }
 
     /// <summary>The page's light steps whose cubes this frame's flush baked, then its finish bands, then the next
@@ -483,15 +450,13 @@ internal static unsafe partial class LightmapBake
     }
 
     /// <summary>The page's coverage on Vulkan: the scratch planes cleared and every rect drawn at coverage. False when
-    /// the uniform arena refused it, and the page reopens next frame.</summary>
+    /// the uniform arena or Rust refused it, and the page reopens next frame.</summary>
     private static bool VkCoverage()
     {
         BakeVkState s = _vkb;
-        List<AlloyRenderer.VkLmDraw> d = s.Draws;
-        d.Clear();
-        for (int k = 0; k < _bakeRects.Count; k++) VkDraw(_bakeRects[k], Channels, d);
-        return AlloyRenderer.VkLmBake(s.Cl!, s.ScrA, s.ScrB, s.ScrC, s.ScrZ, 0, default, default, 0, default, s.CubeSize, s.BandX,
-                               System.Runtime.InteropServices.CollectionsMarshal.AsSpan(d));
+        s.DrawN = 0;
+        for (int k = 0; k < _bakeRects.Count; k++) VkDraw(_bakeRects[k], Channels);
+        return AlloyRenderer.VkLmBake(s.Cl!, ref s.View, 0, default, default, 0, default, s.CubeSize, s.BandX, s.Draws.AsSpan(0, s.DrawN));
     }
 
     /// <summary>Light <paramref name="l"/> over the page against slot <paramref name="cube"/> of the bake's cubes.</summary>
@@ -499,43 +464,63 @@ internal static unsafe partial class LightmapBake
     {
         BakeVkState s = _vkb;
         Vector4 pr = _setPosR[l];
-        List<AlloyRenderer.VkLmDraw> d = s.Draws;
-        d.Clear();
+        s.DrawN = 0;
         for (int k = 0; k < _bakeRects.Count; k++)
         {
             ref Rect r = ref _rects[_bakeRects[k]];
-            if (Touches(l, r.C, r.R)) VkDraw(_bakeRects[k], _bakePicks[k].ChannelOf(l), d);
+            if (Touches(l, r.C, r.R)) VkDraw(_bakeRects[k], _bakePicks[k].ChannelOf(l));
         }
-        return AlloyRenderer.VkLmBake(s.Cl!, s.ScrA, s.ScrB, s.ScrC, s.ScrZ, _bakeLight + 1, pr, _setCol[l], cube,
-                                      CasterPass.VkBakeCubes, s.CubeSize, s.BandX, System.Runtime.InteropServices.CollectionsMarshal.AsSpan(d));
+        return AlloyRenderer.VkLmBake(s.Cl!, ref s.View, _bakeLight + 1, pr, _setCol[l], cube, CasterPass.VkBakeCubes, s.CubeSize,
+                                      s.BandX, s.Draws.AsSpan(0, s.DrawN));
     }
 
-    /// <summary><see cref="DrawRect"/>'s draw on Vulkan, into <paramref name="d"/>.</summary>
-    private static void VkDraw(int ri, int chan, List<AlloyRenderer.VkLmDraw> d)
+    /// <summary><see cref="DrawRect"/>'s draw on Vulkan, appended to the state's draws.</summary>
+    private static void VkDraw(int ri, int chan)
     {
         ref Rect r = ref _rects[ri];
         if (r.Slot < 0 || !MeshChart.Range(r.Vao, r.Item, 0, out int baseVertex, out nint off, out int count, out _)) return;
         int range = MeshChart.RangeOf(r.Vao, r.Item);
         if (range < 0) return;
-        d.Add(new AlloyRenderer.VkLmDraw(r.Slot, r.X, r.Y, r.W, r.H, r.S, 1f / (MeshChart.AtlasTexelsPerUnit * r.S), chan,
-                                         (int)Db.MeshArena.PubFormat(range), baseVertex, (int)(off / sizeof(ushort)), count));
+        BakeVkState s = _vkb;
+        if (s.DrawN == s.Draws.Length) Array.Resize(ref s.Draws, s.Draws.Length * 2);
+        s.Draws[s.DrawN++] = new RustAlloyLightmapDraw
+        {
+            Slot = r.Slot, X = r.X, Y = r.Y, W = r.W, H = r.H, S = r.S, SoftWorld = 1f / (MeshChart.AtlasTexelsPerUnit * r.S), Chan = chan,
+            Fmt = (int)Db.MeshArena.PubFormat(range), BaseVertex = baseVertex, FirstIndex = (int)(off / sizeof(ushort)), Count = count,
+        };
     }
 
     /// <summary>One encode band of the finish on Vulkan, page block column <paramref name="bx"/> read from the scratch's
-    /// own columns; false when the uniform arena refused it.</summary>
+    /// own columns; false when the uniform arena or Rust refused it.</summary>
     private static bool VkEncode(int page, int bx, int by, int bw, int bh)
     {
         BakeVkState s = _vkb;
-        return AlloyRenderer.VkLmEncode(s.Cl!, s.ScrA, s.ScrB, s.ScrC, s.BlkA, s.BlkB, s.PageC, page, bx - s.BandX / Block, by, bw, bh, s.BandX);
+        return AlloyRenderer.VkLmEncode(s.Cl!, ref s.View, page, bx - s.BandX / Block, by, bw, bh, s.BandX);
     }
 
-    /// <summary>A baked rect's cell from the block images (whose column 0 is the band's) into the pages, block for texel-block.</summary>
+    /// <summary>A baked rect's cell, gathered for <see cref="VkCopyCells"/>.</summary>
     private static void VkCopyCell(int page, int cx, int cy, int cw, int ch)
     {
         BakeVkState s = _vkb;
-        int sx = (cx - s.BandX) / Block;
-        s.Cl!.CopyImage(new CopyImageCmd(s.BlkA, new ImageRegion(0, sx, cy / Block, 0), s.PageA, new ImageRegion(0, cx, cy, page), cw / Block, ch / Block, 1));
-        s.Cl.CopyImage(new CopyImageCmd(s.BlkB, new ImageRegion(0, sx, cy / Block, 0), s.PageB, new ImageRegion(0, cx, cy, page), cw / Block, ch / Block, 1));
+        if (s.CellN == s.Cells.Length) Array.Resize(ref s.Cells, s.Cells.Length * 2);
+        s.Cells[s.CellN++] = new RustAlloyLightmapCell { Page = page, X = cx, Y = cy, W = cw, H = ch };
+    }
+
+    /// <summary>The gathered cells from the block images (whose column 0 is the band's) into the pages, block for
+    /// texel-block, in one call.</summary>
+    private static void VkCopyCells()
+    {
+        BakeVkState s = _vkb;
+        int n = s.CellN;
+        s.CellN = 0;
+        if (n == 0 || s.Cl == null || s.Dev == null) return;
+        RustAlloyLightmapOut o;
+        byte st;
+        fixed (RustAlloyLightmapCell* c = s.Cells)
+        fixed (RustAlloyLightmapView* v = &s.View)
+            st = RustHost.cxrs_alloy_lightmap_cells(s.Dev.Handle, c, n, s.BandX, v, &o);
+        if (st == RustHost.PassRecorded) s.Cl.AppendRust(o.Bytes);
+        if (o.Skipped > 0) _log?.Always($"LightmapBake: {o.Skipped} cells lay outside the scratch band and were not copied");
     }
 
     /// <summary>The page region's three planes into the readback buffer, A and B as raw blocks and C as half-res texels:
@@ -543,18 +528,18 @@ internal static unsafe partial class LightmapBake
     private static void VkQueueReadback(int page, int x0, int y0, int w, int h)
     {
         BakeVkState s = _vkb;
-        long bytes = (long)w * h * TexelBytes, plane = (long)w * h;
-        if (s.Cl == null) return;
-        if (s.Read.IsNull || s.ReadBytes < bytes)
-        {
-            s.Dev!.Destroy(s.Read);
-            s.ReadBytes = Math.Max(bytes, 16L << 20);
-            s.Read = s.Dev.CreateBuffer(new BufferDesc(s.ReadBytes, BufferUse.CopyDst, MemoryKind.Readback, "vk lightmap readback"));
-            if (s.Read.IsNull) { s.ReadBytes = 0; return; }
-        }
-        s.Cl.CopyImageToBuffer(new CopyToBufferCmd(s.PageA, new ImageRegion(0, x0, y0, page), w, h, s.Read, 0));
-        s.Cl.CopyImageToBuffer(new CopyToBufferCmd(s.PageB, new ImageRegion(0, x0, y0, page), w, h, s.Read, plane));
-        s.Cl.CopyImageToBuffer(new CopyToBufferCmd(s.PageC, new ImageRegion(0, x0 >> 1, y0 >> 1, page), w >> 1, h >> 1, s.Read, 2 * plane));
+        if (s.Cl == null || s.Dev is not VkBackend vk) return;
+        long bytes = Math.Max((long)w * h * TexelBytes, 16L << 20);
+        var region = new RustAlloyLightmapCell { Page = page, X = x0, Y = y0, W = w, H = h };
+        RustAlloyLightmapOut o;
+        byte st;
+        int ev = 0;
+        bool last = false;
+        fixed (RustAlloyLightmapView* v = &s.View)
+            do st = RustHost.cxrs_alloy_lightmap_readback(vk.Handle, &region, last ? (byte)1 : (byte)0, v, &o);
+            while (st == RustHost.PassNeedRoom && vk.MakeRoom(bytes, ref ev, ref last));
+        if (st != RustHost.PassRecorded) return;
+        s.Cl.AppendRust(o.Bytes);
         s.ReadQueued = true;
         s.Cl.WhenDone(ReadLanded, ++s.ReadGen);
     }
@@ -575,7 +560,7 @@ internal static unsafe partial class LightmapBake
 
     /// <summary>One slice of the finished readback out of the buffer into the ring slot; false = refused (logged).</summary>
     private static bool VkReadSlice(long from, long end)
-        => _vkb.Dev!.ReadMapped(_vkb.Read, from, _readBufs[_uBuf].AsSpan((int)from, (int)(end - from)));
+        => _vkb.Dev!.ReadMapped(_vkb.View.Read, from, _readBufs[_uBuf].AsSpan((int)from, (int)(end - from)));
 
     /// <summary>A cache hit's cell (or an adopted union's band) into the pages: A and B as block rows, C as half-res texels,
     /// each read out of a union <paramref name="uw"/> full-res texels wide from (<paramref name="ux"/>, <paramref name="uy"/>).</summary>
@@ -587,9 +572,9 @@ internal static unsafe partial class LightmapBake
         // a block row is uw * Block bytes apart; C is half-res (uw / 2 texels per row, 4 bytes per texel)
         int cw = w >> 1, ch = h >> 1, cuw = uw >> 1;
         int blk = (h / Block - 1) * uw * Block + w * Block, tex = ((ch - 1) * cuw + cw) * 4;
-        vk.UploadRegion(s.PageA, page, x, y, w, h, uw, data.Slice((int)a, blk));
-        vk.UploadRegion(s.PageB, page, x, y, w, h, uw, data.Slice((int)b, blk));
-        vk.UploadRegion(s.PageC, page, x >> 1, y >> 1, cw, ch, cuw, data.Slice((int)c, tex));
+        vk.UploadRegion(s.View.PageA, page, x, y, w, h, uw, data.Slice((int)a, blk));
+        vk.UploadRegion(s.View.PageB, page, x, y, w, h, uw, data.Slice((int)b, blk));
+        vk.UploadRegion(s.View.PageC, page, x >> 1, y >> 1, cw, ch, cuw, data.Slice((int)c, tex));
     }
 
     /// <summary><see cref="UploadRecords"/> on Vulkan: the whole table staged once, then the dirty range -- staged
@@ -597,14 +582,15 @@ internal static unsafe partial class LightmapBake
     private static void VkUploadRecords()
     {
         BakeVkState s = _vkb;
-        if (s.Chart.IsNull || s.Cl == null) return;
+        BufferId chart = s.View.Chart;
+        if (chart.IsNull || s.Cl == null) return;
         ReadOnlySpan<byte> all = System.Runtime.InteropServices.MemoryMarshal.AsBytes(_rec.AsSpan());
-        if (!s.ChartFilled) s.ChartFilled = s.Dev!.Upload(s.Chart, 0, all);
+        if (!s.ChartFilled) s.ChartFilled = s.Dev!.Upload(chart, 0, all);
         else if (_dirtyHi >= _dirtyLo)
         {
             int at = _dirtyLo * RecFloats * 4, n = (_dirtyHi - _dirtyLo + 1) * RecFloats * 4;
-            if (n > InlineRecordBytes) s.Dev!.Upload(s.Chart, at, all.Slice(at, n));
-            else s.Cl.UpdateBuffer(s.Chart, at, all.Slice(at, n));
+            if (n > InlineRecordBytes) s.Dev!.Upload(chart, at, all.Slice(at, n));
+            else s.Cl.UpdateBuffer(chart, at, all.Slice(at, n));
         }
         _dirtyLo = int.MaxValue; _dirtyHi = -1;
         if (!s.Live && s.ChartFilled && _landed > 0)

@@ -1,13 +1,17 @@
 pub mod area_border;
 pub mod bake_cache;
 pub mod caster_gather;
+pub mod caster_layers;
 pub mod cull;
 pub mod deferred;
 pub mod env;
 pub mod fog;
+pub mod light_grid;
 pub mod lighting;
+pub mod lightmap_gpu;
 pub mod lightmap_pack;
 pub mod motion;
 pub mod post;
 pub mod sky_view;
 pub mod ssao;
+pub mod weather;

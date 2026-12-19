@@ -25,6 +25,25 @@ pub unsafe extern "C" fn cxrs_alloy_colour_prog_add(
     label: *const u8,
     label_len: usize,
 ) -> u64 {
+    unsafe { cxrs_alloy_colour_prog_add_gs(dev, vs, 0, fs, plan, n, label, label_len) }
+}
+
+/// [`cxrs_alloy_colour_prog_add`] with a geometry stage `gs` between the two (0 for none): the lightmap bake's.
+///
+/// # Safety
+/// As [`cxrs_alloy_colour_prog_add`].
+#[unsafe(no_mangle)]
+#[allow(clippy::too_many_arguments)]
+pub unsafe extern "C" fn cxrs_alloy_colour_prog_add_gs(
+    dev: *const Device,
+    vs: u32,
+    gs: u32,
+    fs: u32,
+    plan: *const PlanEntry,
+    n: usize,
+    label: *const u8,
+    label_len: usize,
+) -> u64 {
     let (Some(d), Some(l)) = (unsafe { dev_in(dev) }, unsafe { bytes_in(label, label_len) }) else { return 0 };
     let plan: &[PlanEntry] = if n == 0 {
         &[]
@@ -34,7 +53,7 @@ pub unsafe extern "C" fn cxrs_alloy_colour_prog_add(
         unsafe { core::slice::from_raw_parts(plan, n) }
     };
     let label = core::str::from_utf8(l).unwrap_or("colour");
-    COLOUR.lock().add(d, ShaderId(vs), ShaderId(fs), plan, label)
+    COLOUR.lock().add_with(d, ShaderId(vs), ShaderId(gs), ShaderId(fs), plan, label)
 }
 
 /// Removes program `h`, destroying its pipelines. 1 when it was registered on `dev`.

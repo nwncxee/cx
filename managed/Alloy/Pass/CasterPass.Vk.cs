@@ -378,9 +378,20 @@ public sealed unsafe partial class CasterPass
         var s = _vk;
         if (!VkArmed || s.Cmds == null) return false;
         ImageId img = VkMapOf(map);
-        if (img.IsNull) return false;
-        s.Cmds.BeginRenderPass(new RenderPassDesc(default, new DepthAttachment(img, 0, layer, LoadOp.Clear, StoreOp.Store, GlDepth.Clear)));
-        s.Cmds.EndRenderPass();
+        return !img.IsNull && VkClearLayers(s.Cmds, img, new Span<int>(ref layer));
+    }
+
+    /// <summary>Layers <paramref name="layers"/> of <paramref name="img"/> cleared to the far plane, recorded by Rust
+    /// (<c>cx_alloy::caster::layers</c>): sorted in place, one transfer clear per contiguous run. True with no layer;
+    /// false when Rust refused the recording.</summary>
+    private static bool VkClearLayers(CommandList cl, ImageId img, Span<int> layers)
+    {
+        RustAlloyCasterLayersOut o = default;
+        byte rec;
+        fixed (int* p = layers) rec = RustHost.cxrs_alloy_caster_clears(img.Value, p, layers.Length, GlDepth.Clear, &o);
+        if (rec == RustHost.PassIdle) return true;
+        if (rec != RustHost.PassRecorded) return false;
+        cl.AppendRust(o.Bytes);
         return true;
     }
 
@@ -448,9 +459,8 @@ public sealed unsafe partial class CasterPass
 
     private static bool VkEnsureCuts(VkBackend vk, CasterVkState s)
     {
-        int align = Math.Max(vk.UniformAlign, 16);
-        int stride = Math.Max(Math.Max(s.Plain?.Bytes ?? 0, s.Mask?.Bytes ?? 0), 16);
-        stride = (stride + align - 1) & ~(align - 1);
+        int stride = RustHost.cxrs_alloy_caster_cut_stride(s.Plain?.Bytes ?? 0, s.Mask?.Bytes ?? 0, vk.UniformAlign);
+        if (stride <= 0) return false;
         s.CutStride = stride;
         long need = (long)stride * CutKinds;
         if (s.Cuts.IsNull || need > s.CutCap)
@@ -542,23 +552,18 @@ public sealed unsafe partial class CasterPass
         return p;
     }
 
-    /// <summary>The three cut kinds' loose blocks for this frame -- the dither block and the env-alpha flag each kind
-    /// asks for -- into the device's copy, once per flush.</summary>
-    private static void VkCutBlocks(CommandList cl)
+    /// <summary>The three cut kinds' loose blocks for this frame -- the dither each kind asks for and the env-alpha
+    /// flag -- into the device's copy, once per flush, recorded by Rust (<c>cx_alloy::caster::layers</c>). False when
+    /// Rust refused them (a block past the masked program's layout), and the flush bakes nothing.</summary>
+    private static bool VkCutBlocks(CommandList cl)
     {
         var s = _vk;
-        int stride = s.CutStride;
-        Span<byte> all = stackalloc byte[stride * CutKinds];
-        all.Clear();
-        for (int k = 0; k < CutKinds; k++)
-        {
-            var kind = (CasterCut)k;
-            Span<byte> one = all.Slice(k * stride, stride);
-            // the three loose members a masked stage reads; the solid stage declares none and reads this block never
-            if (s.Mask!.AtDither >= 0) MemoryMarshal.Write(one[s.Mask.AtDither..], DitherFor(kind));
-            if (s.Mask.AtEnv >= 0) MemoryMarshal.Write(one[s.Mask.AtEnv..], kind == CasterCut.EnvAlpha ? 1 : 0);
-        }
-        cl.UpdateBuffer(s.Cuts, 0, all);
+        var c = new RustAlloyCasterCuts { Cuts = s.Cuts, Stride = s.CutStride, AtDither = s.Mask!.AtDither, AtEnv = s.Mask.AtEnv };
+        for (int k = 0; k < CutKinds; k++) c.Dither[k] = DitherFor((CasterCut)k);
+        RustAlloyCasterLayersOut o = default;
+        if (RustHost.cxrs_alloy_caster_cuts(&c, &o) != RustHost.PassRecorded) return false;
+        cl.AppendRust(o.Bytes);
+        return true;
     }
 
     /// <summary>The queued views on Vulkan, one layered pass per distinct target. False = nothing usable was
@@ -567,7 +572,12 @@ public sealed unsafe partial class CasterPass
     {
         var s = _vk;
         if (!VkArmed || _vk.Dev is not VkBackend vk) return false;
-        VkCutBlocks(cl);
+        if (!VkCutBlocks(cl))
+        {
+            s.Failed = true;
+            _log?.Always("CasterPass: Rust REFUSED the Vulkan caster cut blocks -- no Alloy shadow is baked this session");
+            return false;
+        }
         VkPrepareContentCasters(vk, cl);
         AlloyRenderer.VkRustCasterBinds(out s.FrameBinds);
         if (VkRustCast(vk, s.Plain!) == 0 || VkRustCast(vk, s.Mask!) == 0)
@@ -620,24 +630,6 @@ public sealed unsafe partial class CasterPass
         cl.ReadImages(maps);
     }
 
-    /// <summary>The queued layers folded into ascending contiguous runs, duplicates dropped. Returns the run count;
-    /// -1 = more runs than <paramref name="first"/> holds, which the caller must refuse.</summary>
-    private static int ClearRuns(Span<int> layers, Span<int> first, Span<int> count)
-    {
-        layers.Sort();
-        int runs = 0;
-        for (int i = 0; i < layers.Length; i++)
-        {
-            if (i > 0 && layers[i] == layers[i - 1]) continue;
-            if (runs > 0 && layers[i] == first[runs - 1] + count[runs - 1]) { count[runs - 1]++; continue; }
-            if (runs == first.Length || runs == count.Length) return -1;
-            first[runs] = layers[i];
-            count[runs] = 1;
-            runs++;
-        }
-        return runs;
-    }
-
     /// <summary>One target's queued views: the stale layers cleared by one transfer clear per contiguous run, then one
     /// layered pass per chunk over the whole array, the stages routing by <c>gl_Layer</c> out of the chunk's view
     /// table. A layered attachment clears every layer at once, fresh ones included, so the stale set cannot be a
@@ -662,10 +654,7 @@ public sealed unsafe partial class CasterPass
             size = _qSize[k];
             _clrLayer[views++] = _qLayer[k];
         }
-        int runs = ClearRuns(_clrLayer.AsSpan(0, views), _clrFirst, _clrCount);
-        if (runs < 0) return false;
-        for (int r = 0; r < runs; r++)
-            cl.ClearDepthLayers(new ClearDepthCmd(img, _clrFirst[r], _clrCount[r], GlDepth.Clear));
+        if (!VkClearLayers(cl, img, _clrLayer.AsSpan(0, views))) return false;
         _vk.Baked += views;
         if ((_vk.Said & (1 << (int)map)) == 0)
         {

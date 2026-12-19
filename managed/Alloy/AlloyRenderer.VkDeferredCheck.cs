@@ -155,6 +155,11 @@ public sealed unsafe partial class AlloyRenderer
                   && VkLitTable(SsboSlots.ClusterCount, false, lights, default, idx, movers) == null
                   && VkLitTable(SsboSlots.Draw, false, lights, counts, idx, movers) == null,
                      "a capture, a frame with no table and every other binding keep the stand-in");
+        check.Expect(RustHost.cxrs_alloy_light_grid_abi_size(0) == (nuint)sizeof(RustAlloyClusterFrame)
+                  && RustHost.cxrs_alloy_light_grid_abi_size(1) == (nuint)sizeof(RustAlloyVolumeFrame)
+                  && RustHost.cxrs_alloy_light_grid_abi_size(2) == (nuint)sizeof(RustAlloyLightGridOut)
+                  && RustHost.cxrs_alloy_light_grid_abi_size(3) == (nuint)sizeof(RustAlloyLightGridView),
+                     "the light grid's mirrors are the sizes Rust reads");
         log.Info(check.Ok ? "AlloyRenderer.VkDeferredSelfCheck: passed" : "AlloyRenderer.VkDeferredSelfCheck: FAILED");
     }
 }

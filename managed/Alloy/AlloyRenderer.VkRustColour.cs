@@ -37,9 +37,9 @@ public sealed unsafe partial class AlloyRenderer
         return p.Rust;
     }
 
-    /// <summary>Modules <paramref name="vs"/> and <paramref name="fs"/> handed to Rust with <paramref name="plan"/>; its
-    /// handle, 0 when Rust refused them. Cold.</summary>
-    private static ulong VkRustAdd(VkBackend vk, ShaderId vs, ShaderId fs, VkBindPlan plan, string label)
+    /// <summary>Modules <paramref name="vs"/> and <paramref name="fs"/> (and <paramref name="gs"/>, when not null) handed
+    /// to Rust with <paramref name="plan"/>; its handle, 0 when Rust refused them. Cold.</summary>
+    private static ulong VkRustAdd(VkBackend vk, ShaderId vs, ShaderId fs, VkBindPlan plan, string label, ShaderId gs = default)
     {
         var e = new RustAlloyPlanEntry[plan.Ubos.Length + plan.Ssbos.Length + plan.Images.Length + plan.Sampled.Length];
         int n = 0;
@@ -58,7 +58,9 @@ public sealed unsafe partial class AlloyRenderer
         byte[] name = Encoding.UTF8.GetBytes(label.Length > 0 ? label : "colour");
         fixed (RustAlloyPlanEntry* pe = e)
         fixed (byte* pl = name)
-            return RustHost.cxrs_alloy_colour_prog_add(vk.Handle, vs.Value, fs.Value, pe, (nuint)n, pl, (nuint)name.Length);
+            return gs.IsNull
+                ? RustHost.cxrs_alloy_colour_prog_add(vk.Handle, vs.Value, fs.Value, pe, (nuint)n, pl, (nuint)name.Length)
+                : RustHost.cxrs_alloy_colour_prog_add_gs(vk.Handle, vs.Value, gs.Value, fs.Value, pe, (nuint)n, pl, (nuint)name.Length);
     }
 
     /// <summary><c>cx_alloy::colour::plan</c>'s entry flags.</summary>

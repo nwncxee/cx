@@ -1,7 +1,6 @@
 using System;
 using System.Diagnostics;
 using System.Numerics;
-using System.Runtime.InteropServices;
 using CX.Framework;
 using CX.Graphics;
 using CX.Graphics.Rhi;
@@ -27,17 +26,15 @@ public sealed unsafe partial class AlloyRenderer
         public Weather.SpLoc Sp;
         public readonly bool[] Tried = new bool[3];
         public CommandList? Side;
+        /// <summary>The cull stage's reflection; its pipeline is Rust's (<c>cx_alloy::weather</c>).</summary>
         public VkDefStage? Cull;
         public Weather.Loc CullL;
-        public bool CullTried;
-        /// <summary>The cull's survivors, three vec4 each, and its two draw commands: the fall, then the drips.</summary>
-        public BufferId Drops, Cmd;
+        /// <summary>Rust's cull survivors, five vec4 each, its two draw commands (the fall, then the drips) and their
+        /// readback copy, as this frame's begin answered them.</summary>
+        public BufferId Drops, Cmd, CmdRead;
         /// <summary>This frame's cull kept a fall of <see cref="Kind"/> and drips, so the velocity can draw them again.</summary>
         public bool Fell, Dripped;
         public int Kind;
-        /// <summary>The phase the last cull saw, and whether a cull ran then: a frame after none takes no fall step.</summary>
-        public double LastPhase;
-        public bool CulledLast;
         /// <summary>The mesh path's programs, made the first time the device offers it.</summary>
         public VkWxMeshState? MeshState;
         /// <summary>This frame drew through the mesh path, and the lattice points and drips it walked and the fall step it
@@ -77,31 +74,22 @@ public sealed unsafe partial class AlloyRenderer
         /// nothing: it lives from the late draw to the taa stage, inside the post pair's lanes.</summary>
         public ImageId Over;
         public int OverW, OverH;
-        /// <summary>The commands' readback copy, the frame whose copy is in flight (0 = none), and whether the
-        /// record cap has been reported.</summary>
-        public BufferId CmdRead;
-        public int SampleGen, Frames;
-        public bool CapLogged;
-        /// <summary>The last sampled frame's drops kept by the fall's command and the lattice points it walked; the walk
-        /// the copy in flight was taken over. Both clear when nothing falls.</summary>
-        public uint Kept, Walked, SampleWalked;
     }
 
-    /// <summary>The command buffer's words: two four-word draw commands, then what each wanted before the cap.</summary>
+    /// <summary>The command buffer's words (<c>cx_core::alloy::pass::weather::CMD_WORDS</c>): two four-word draw commands,
+    /// then what each wanted before the cap.</summary>
     private const int VkWxCmdWords = 10;
 
-    /// <summary>How often, in frames that culled, the commands are read back to see whether the cap bound.</summary>
-    private const int VkWxSamplePeriod = 30;
-
-    /// <summary>The bytes of one cull survivor's record: five vec4s (<c>CxWxPlace</c>).</summary>
-    private const int VkWxRecordBytes = 5 * 16;
-
-    /// <summary>The most survivors one command keeps: a ceiling on the drops drawn, not on the field. ponytail: a frame
-    /// that would keep more draws an arbitrary subset; raise it, or cap by distance, if a real area reaches it.</summary>
+    /// <summary>The most survivors one command keeps, the cull's define (<c>cx_core::alloy::pass::weather::REC_CAP</c>,
+    /// which sizes the records). ponytail: a frame that would keep more draws an arbitrary subset; raise it, or cap by
+    /// distance, if a real area reaches it.</summary>
     private const int VkWxRecCap = 1 << 17;
 
-    /// <summary>The first record the roof drips take: past the most the fall can keep.</summary>
-    private const int VkWxDripBase = VkWxRecCap;
+    /// <summary>Both commands' records, the room a refused begin asks for: five vec4s each.</summary>
+    private const long VkWxDropsBytes = 2L * VkWxRecCap * 5 * 16;
+
+    /// <summary>One weather compute set's bindings, as <see cref="VkWxComputeFill"/> fills them.</summary>
+    private const int VkWxUbos = 12, VkWxSsbos = 16, VkWxTextures = 48;
 
     /// <summary>Every precipitation pipeline's depth: tested against the scene's target, never written. The pass
     /// hands <see cref="DepthState.Write"/> to the flush, so this is the one place it is decided.</summary>
@@ -113,9 +101,9 @@ public sealed unsafe partial class AlloyRenderer
     private static void VkWxDropPrograms(VkBackend vk)
     {
         VkWxState s = _vkWx;
+        RustHost.cxrs_alloy_programs_drop(vk.Handle, RustHost.PassWeather);
         if (s.Dev != vk) return;
-        VkDefStageFree(vk, ref s.Cull);
-        s.CullTried = false;
+        s.Cull = null;
         VkDefStageFree(vk, ref s.SplashPre);
         s.SplashPreTried = false;
         for (int i = 0; i < s.Pipe.Length; i++)
@@ -151,10 +139,10 @@ public sealed unsafe partial class AlloyRenderer
         VkWxState s = _vkWx;
         if (s.Dev != vk) _vkWx = s = new VkWxState { Dev = vk };
         s.Fell = s.Dripped = s.Splashed = false;
-        if (_capturing || c.DepthRead.IsNull) { s.CulledLast = false; return true; }
+        if (_capturing || c.DepthRead.IsNull) { RustHost.cxrs_alloy_weather_step(Weather.Phase, Weather.PhaseWrap, 0); return true; }
         int count = Weather.StageVk(AreaWind(), out bool snow, out int drips);
         int k = snow ? 1 : 0;
-        if (count < 0) { s.CulledLast = false; s.Walked = 0; return true; }
+        if (count < 0) { RustHost.cxrs_alloy_weather_quiet(); return true; }
         // FSR and TAA reconstruct from history, and a drop or a crown in it smears over the ground: hold them for after the resolve
         bool late = Weather.DrawsWhere(Fsr.On, PostChain.TaaOn) != Weather.Site.Scene && !s.LateFailed;
         bool any = count > 0 || drips > 0;
@@ -164,9 +152,12 @@ public sealed unsafe partial class AlloyRenderer
         bool fall = count > 0 && (mesh || culls && VkWxEnsure(vk, s, k, log));
         bool drip = drips > 0 && (mesh || culls && VkWxEnsure(vk, s, 0, log));
         bool lit = lightingOn && AlloyLights.Ready;
-        float step = VkWxFallStep(s, fall || drip);
-        if (!mesh && (fall || drip) && !VkWxCull(cl, s, c, snow ? 2 : 1, fall ? count : 0, drip ? drips : 0, step, view, proj, viewport, near, far, lit))
+        float step = RustHost.cxrs_alloy_weather_step(Weather.Phase, Weather.PhaseWrap, fall || drip ? (byte)1 : (byte)0);
+        bool culled = true;
+        if (!mesh && (fall || drip) && !VkWxCull(cl, s, c, snow ? 2 : 1, fall ? count : 0, drip ? drips : 0, step, view, proj, viewport, near, far, lit, out culled))
             return false;
+        // the records were not written this frame: nothing draws from them
+        if (!culled) fall = drip = false;
         s.Fell = fall; s.Dripped = drip; s.Kind = snow ? 2 : 1;
         s.Mesh = mesh; s.Count = count; s.Drips = drips; s.Step = step;
         s.View = view; s.Proj = proj;
@@ -232,13 +223,15 @@ public sealed unsafe partial class AlloyRenderer
         return true;
     }
 
-    /// <summary>The cull into <paramref name="cl"/>: both commands reset, then one dispatch for the fall's
-    /// <paramref name="count"/> lattice points and one for the <paramref name="drips"/>; false only when the arena is full.</summary>
+    /// <summary>The cull into <paramref name="cl"/>: both loose blocks staged here, then Rust's reset of both commands, one
+    /// dispatch for the fall's <paramref name="count"/> lattice points and one for the <paramref name="drips"/>, and every
+    /// thirtieth cull the commands copied back; false only when the arena is full, <paramref name="culled"/> false when
+    /// nothing was recorded.</summary>
     private static bool VkWxCull(CommandList cl, VkWxState s, VkColourState c, int kind, int count, int drips, float step, in Matrix4x4 view,
-                                 in Matrix4x4 proj, int* viewport, float near, float far, bool lit, ReadOnlySpan<ImageBinding> own = default)
+                                 in Matrix4x4 proj, int* viewport, float near, float far, bool lit, out bool culled,
+                                 ReadOnlySpan<ImageBinding> own = default)
     {
-        ReadOnlySpan<uint> cmd = [4, 0, 0, 0, 4, 0, 0, VkWxDripBase, 0, 0];
-        cl.UpdateBuffer(s.Cmd, 0, MemoryMarshal.AsBytes(cmd));
+        culled = false;
         int arena0 = c.ArenaUsed;
         int fall = count > 0 ? VkWxCullBlock(s, kind, count, 0, step, view, proj, viewport, near, far, lit) : 0;
         int fallPass = count > 0 ? VkArenaPass() : 0;
@@ -247,40 +240,48 @@ public sealed unsafe partial class AlloyRenderer
         if (fall < 0 || fallPass < 0 || drip < 0 || dripPass < 0) return false;
         int len = (c.ArenaUsed - arena0 + 3) & ~3;
         cl.UpdateBuffer(c.Arena, arena0, c.ArenaBytes.AsSpan(arena0, Math.Min(len, ArenaCap - arena0)));
-        cl.SetPipeline(s.Cull!.Pipe);
-        if (count > 0) { VkWxCullBind(cl, s, c, fall, fallPass, own); cl.Dispatch((count + 63) / 64); }
-        if (drips > 0) { VkWxCullBind(cl, s, c, drip, dripPass, own); cl.Dispatch((drips + 63) / 64); }
-        if (++s.Frames % VkWxSamplePeriod == 0 && s.SampleGen == 0)
+        Span<BufferBinding> fu = stackalloc BufferBinding[VkWxUbos], du = stackalloc BufferBinding[VkWxUbos];
+        Span<BufferBinding> fs = stackalloc BufferBinding[VkWxSsbos], ds = stackalloc BufferBinding[VkWxSsbos];
+        Span<ImageBinding> ft = stackalloc ImageBinding[VkWxTextures], dt = stackalloc ImageBinding[VkWxTextures];
+        ReadOnlySpan<BufferBinding> storage = [new(SsboSlots.WxCmd, s.Cmd), new(SsboSlots.WxDrops, s.Drops)];
+        (int fnu, int fns, int fnt) = count > 0 ? VkWxComputeFill(s.Cull!, c, fall, fallPass, storage, own, fu, fs, ft) : default;
+        (int dnu, int dns, int dnt) = drips > 0 ? VkWxComputeFill(s.Cull!, c, drip, dripPass, storage, own, du, ds, dt) : default;
+        RustAlloyWeatherOut o;
+        byte rec;
+        fixed (BufferBinding* pfu = fu, pfs = fs, pdu = du, pds = ds)
+        fixed (ImageBinding* pft = ft, pdt = dt)
         {
-            s.SampleWalked = (uint)count;
-            cl.CopyBuffer(new CopyBufferCmd(s.Cmd, 0, s.CmdRead, 0, VkWxCmdWords * sizeof(uint)));
-            s.SampleGen = s.Frames;
-            cl.WhenDone(VkWxSampleLanded, s.SampleGen);
+            var f = new RustAlloyFogBindSet { Uniforms = pfu, Storage = pfs, Sampled = pft, Nu = (uint)fnu, Ns = (uint)fns, Nt = (uint)fnt };
+            var d = new RustAlloyFogBindSet { Uniforms = pdu, Storage = pds, Sampled = pdt, Nu = (uint)dnu, Ns = (uint)dns, Nt = (uint)dnt };
+            rec = RustHost.cxrs_alloy_weather_record(&f, &d, count, drips, &o);
         }
+        if (rec != RustHost.PassRecorded) return true;
+        cl.AppendRust(o.Bytes);
+        VkBindTally.Count(VkBindBy.Effects, o.Binds);
+        if (o.Sample != 0) cl.WhenDone(VkWxSampleLanded, o.Sample);
+        culled = true;
         return true;
     }
 
     private static readonly Action<int, bool> VkWxSampleLanded = OnVkWxSample;
 
     /// <summary>The period line's cull figure: of the lattice points the fall walked, how many drops it kept.</summary>
-    internal static string VkWxKept() => _vkWx.Walked == 0 ? "" : $", the cull kept {_vkWx.Kept} of {_vkWx.Walked}";
+    internal static string VkWxKept()
+    {
+        uint* kw = stackalloc uint[2];
+        RustHost.cxrs_alloy_weather_kept(kw);
+        return kw[1] == 0 ? "" : $", the cull kept {kw[0]} of {kw[1]}";
+    }
 
-    /// <summary>A sampled frame's commands landed: when a command wanted more survivors than the records keep, say so
-    /// once, loudly, since the drops past the cap are simply not drawn.</summary>
+    /// <summary>A sampled frame's list ran: its commands read back and handed to Rust, which takes the period line's
+    /// figure from them and, when a command wanted more survivors than the records keep, says so once.</summary>
     private static void OnVkWxSample(int gen, bool ran)
     {
         VkWxState s = _vkWx;
-        if (s.SampleGen != gen) return;
-        s.SampleGen = 0;
         Span<uint> words = stackalloc uint[VkWxCmdWords];
-        if (!ran || s.Dev == null || !s.Dev.ReadMapped(s.CmdRead, 0, MemoryMarshal.AsBytes(words))) return;
-        s.Kept = words[1];
-        s.Walked = s.SampleWalked;
-        uint wanted = Math.Max(words[8], words[9]);
-        if (s.CapLogged || wanted <= VkWxRecCap) return;
-        s.CapLogged = true;
-        _log?.Always($"AlloyRenderer: the precipitation kept {VkWxRecCap} of {wanted} visible drops in one draw -- the rest are "
-                   + "NOT drawn; lower weather.count or weather.density, or raise the record cap");
+        bool read = ran && s.Dev != null && !s.CmdRead.IsNull
+                    && s.Dev.ReadMapped(s.CmdRead, 0, System.Runtime.InteropServices.MemoryMarshal.AsBytes(words));
+        fixed (uint* w = words) RustHost.cxrs_alloy_weather_sampled(gen, read ? w : null);
     }
 
     /// <summary>One cull dispatch's loose block, the pass block staged inside it: <paramref name="kind"/>'s terms, the
@@ -302,26 +303,26 @@ public sealed unsafe partial class AlloyRenderer
         return VkArena(st.Block);
     }
 
-    /// <summary>Metres the field fell since the last frame's cull at speed 1, across the phase's wrap; 0 when
-    /// <paramref name="culls"/> is false or no cull ran last frame, so a drop that just appeared does not streak.</summary>
-    private static float VkWxFallStep(VkWxState s, bool culls)
-    {
-        double now = Weather.Phase, d = now - s.LastPhase;
-        if (d < 0) d += Weather.PhaseWrap;
-        bool had = s.CulledLast;
-        s.LastPhase = now;
-        s.CulledLast = culls;
-        return had && culls && d < Weather.PhaseWrap * 0.5 ? (float)d : 0f;
-    }
-
     /// <summary>Binds set 0 for a weather compute dispatch: uniform blocks (probe SH, loose and pass), caller-provided
     /// plus global storage buffers, and sampled textures/stand-ins.</summary>
     private static void VkWxComputeBind(CommandList cl, VkDefStage st, VkColourState c, int loose, int pass,
                                         ReadOnlySpan<BufferBinding> storage, ReadOnlySpan<ImageBinding> own = default)
     {
-        Span<BufferBinding> ubo = stackalloc BufferBinding[12];
-        Span<BufferBinding> ssbo = stackalloc BufferBinding[16];
-        Span<ImageBinding> sampled = stackalloc ImageBinding[48];
+        Span<BufferBinding> ubo = stackalloc BufferBinding[VkWxUbos];
+        Span<BufferBinding> ssbo = stackalloc BufferBinding[VkWxSsbos];
+        Span<ImageBinding> sampled = stackalloc ImageBinding[VkWxTextures];
+        (int nu, int ns, int nt) = VkWxComputeFill(st, c, loose, pass, storage, own, ubo, ssbo, sampled);
+        VkBindTally.Count(VkBindBy.Effects);
+        cl.BindSet(0, new BindSet(ubo[..nu], ssbo[..ns], sampled[..nt], default));
+    }
+
+    /// <summary>Set 0 of a weather compute stage into <paramref name="ubo"/>, <paramref name="ssbo"/> and
+    /// <paramref name="sampled"/>, answering how many of each: <see cref="VkWxComputeBind"/>'s bindings, for a set
+    /// Rust binds.</summary>
+    private static (int Nu, int Ns, int Nt) VkWxComputeFill(VkDefStage st, VkColourState c, int loose, int pass,
+                                                           ReadOnlySpan<BufferBinding> storage, ReadOnlySpan<ImageBinding> own,
+                                                           Span<BufferBinding> ubo, Span<BufferBinding> ssbo, Span<ImageBinding> sampled)
+    {
         int nu = 0, ns = 0, nt = 0;
         BufferId lights = VkDeferredLights();
         foreach (VkOpaque o in st.Opaques)
@@ -353,42 +354,53 @@ public sealed unsafe partial class AlloyRenderer
                     break;
             }
         }
-        VkBindTally.Count(VkBindBy.Effects);
-        cl.BindSet(0, new BindSet(ubo[..nu], ssbo[..ns], sampled[..nt], default));
+        return (nu, ns, nt);
     }
 
-    /// <summary>The cull's set: its two blocks, the probe's SH where it is live, the light rig, the records and commands
-    /// it writes, and each sampler by name as the draws bind it.</summary>
-    private static void VkWxCullBind(CommandList cl, VkWxState s, VkColourState c, int loose, int pass,
-                                     ReadOnlySpan<ImageBinding> own = default)
-    {
-        ReadOnlySpan<BufferBinding> storage = [new(SsboSlots.WxCmd, s.Cmd), new(SsboSlots.WxDrops, s.Drops)];
-        VkWxComputeBind(cl, s.Cull!, c, loose, pass, storage, own);
-    }
-
-    /// <summary>The cull stage and its buffers, made once per device through the compute path every resref takes, so a
-    /// content override gets its guards and its fallback to the embedded stage; refused, nothing falls this session,
-    /// said once, and nothing it made is kept.</summary>
+    /// <summary>Rust's cull stage and buffers on <paramref name="vk"/>, this frame's ids in <paramref name="s"/>: the stage
+    /// compiled here (through the compute path every resref takes, so a content override gets its guards and its
+    /// fallback to the embedded stage) when Rust asks, room made when it asks. Refused, nothing falls until a shader
+    /// reload, said once by Rust.</summary>
     private static bool VkWxCullEnsure(VkBackend vk, VkWxState s, ExtenderLog log)
     {
-        if (s.CullTried) return s.Cull != null;
-        s.CullTried = true;
-        string define = $"CX_WX_REC_CAP {VkWxRecCap}u" + (vk.WaveOps ? "\nCX_WX_WAVE 1" : "");
-        s.Cull = VkDefBuild(vk, Weather.ShdWeatherCull, define, "vk weather cull", log);
-        if (s.Drops.IsNull) s.Drops = vk.CreateBuffer(new BufferDesc(2L * VkWxRecCap * VkWxRecordBytes, BufferUse.Storage, MemoryKind.Device, "vk weather drops"));
-        if (s.Cmd.IsNull) s.Cmd = vk.CreateBuffer(new BufferDesc(VkWxCmdWords * sizeof(uint), BufferUse.Storage | BufferUse.Indirect | BufferUse.CopyDst
-                                                                   | BufferUse.CopySrc, MemoryKind.Device, "vk weather commands"));
-        if (s.CmdRead.IsNull) s.CmdRead = vk.CreateBuffer(new BufferDesc(VkWxCmdWords * sizeof(uint), BufferUse.CopyDst, MemoryKind.Readback,
-                                                                         "vk weather commands readback"));
-        if (s.Cull == null || s.Drops.IsNull || s.Cmd.IsNull || s.CmdRead.IsNull)
+        RustAlloyWeatherBegin b;
+        int evictions = 0;
+        bool lastTry = false;
+        for (int round = 0; ; round++)
         {
-            VkDefStageFree(vk, ref s.Cull);
-            log.Always("AlloyRenderer: the Vulkan weather cull or its buffers were REFUSED (logged above) -- nothing falls on Vulkan this session");
-            return false;
+            if (round == VkFogMaxRounds) return false;
+            byte st = RustHost.cxrs_alloy_weather_begin(vk.Handle, lastTry ? (byte)1 : (byte)0, &b);
+            // a state that never saw the stage (a new device here, the golden's own) has no reflection for Rust's pipeline
+            if (st == RustHost.PassReady && s.Cull != null) break;
+            if (st == RustHost.PassNeedPrograms || st == RustHost.PassReady) VkWxCullLoad(vk, s, log);
+            else if (st == RustHost.PassNeedRoom)
+            {
+                if (!vk.MakeRoom(VkWxDropsBytes, ref evictions, ref lastTry)) return false;
+            }
+            else return false;
         }
+        s.Drops = new BufferId(b.Drops); s.Cmd = new BufferId(b.Cmd); s.CmdRead = new BufferId(b.CmdRead);
+        return true;
+    }
+
+    /// <summary>The cull stage compiled and handed to Rust, its reflection kept here; it ends loaded or refused, so the
+    /// next begin does not ask again. Cold: once per device and shader reload.</summary>
+    private static void VkWxCullLoad(VkBackend vk, VkWxState s, ExtenderLog log)
+    {
+        nint dev = vk.Handle;
+        bool Load(byte[] spirv, bool last)
+        {
+            fixed (byte* p = spirv)
+                return RustHost.cxrs_alloy_program_load(dev, RustHost.PassWeather, 0, p, (nuint)spirv.Length, null, 0,
+                                                        last ? (byte)1 : (byte)0) == 0;
+        }
+        string define = $"CX_WX_REC_CAP {VkWxRecCap}u" + (vk.WaveOps ? "\nCX_WX_WAVE 1" : "");
+        s.Cull = VkDefBuild(vk, Weather.ShdWeatherCull, define, "vk weather cull", log, ShaderResource.Override(Weather.ShdWeatherCull, log),
+                            out _, default, Load);
+        if (s.Cull == null) { Load([], true); return; }
         VkWxState w = s;
         LooseBlock.Resolve(s.Cull.Names, () => w.CullL = Weather.VkLocs());
-        return true;
+        vk.WakeLinkerIfQueued();
     }
 
     /// <summary>The splash program's slot in <see cref="VkWxState"/>, past rain's and snow's.</summary>
@@ -591,7 +603,7 @@ public sealed unsafe partial class AlloyRenderer
         VkWxState s = _vkWx;
         if (s.Dev != vk) _vkWx = s = new VkWxState { Dev = vk };
         if (vk.MeshShaders && !VkWxMeshPrewarmStep(vk, deadlineTicks, log)) return false;
-        if (!s.CullTried)
+        if (s.Cull == null)
         {
             VkWxCullEnsure(vk, s, log);
             if (Stopwatch.GetTimestamp() >= deadlineTicks) return false;
