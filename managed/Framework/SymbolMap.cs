@@ -31,6 +31,10 @@ internal static unsafe class SymbolMap
     /// <see cref="PlayerIdentity"/> for the radial layout's key and by <c>ServerPing</c> for the /fps readout.</summary>
     [Fn("sret(CNetLayer this)")]
     public const string GetServerNetworkAddress = "_ZN9CNetLayer23GetServerNetworkAddressEv";
+    /// <summary>CNetLayer::GetSessionName() @0x6b9d30 returns a CExoString BY VALUE (the human-readable server
+    /// session name): Itanium <c>(CExoString* sret, CNetLayer* this)</c>, Win64 <c>(this, sret)</c>.</summary>
+    [Fn("sret(CNetLayer this)")]
+    public const string GetSessionName = "_ZN9CNetLayer14GetSessionNameEv";
     [Fn("long(IntPtr master)")]
     public const string ClientAiUpdateState = "_ZN15CClientAIMaster11UpdateStateEv";
     [Fn("long(CGuiMan this, float dt)")]
@@ -3734,6 +3738,7 @@ internal static unsafe class SymbolMap
         [ForceDialogVisible] = LinuxOnly("empty body on both builds; nothing to skip"),
         [FullDynamicLighting] = Nm("?g_bFullDynamicLighting@@3HA"),
         [GetServerNetworkAddress] = Nm("?GetServerNetworkAddress@CNetLayer@@QEAA?AVCExoString@@XZ"),
+        [GetSessionName] = Nm("?GetSessionName@CNetLayer@@QEAA?AVCExoString@@XZ"),
         [GlActiveTextureStage] = Nm("?m_activeTextureStage@GLRender@@0IA"),
         [GlBoundTextures] = Nm("?m_boundTextures@GLRender@@0PAUBoundTexture@1@A"),
         [GlEnabledTextureStages] = Nm("?m_bEnabledTextureStages@GLRender@@0IA"),

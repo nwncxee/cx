@@ -3461,6 +3461,8 @@ public readonly unsafe partial struct CNetLayer(IntPtr ptr)
     public bool IsNull => Ptr == IntPtr.Zero;
     /// <inheritdoc cref="SymbolMap.GetServerNetworkAddress"/>
     public void GetServerNetworkAddress(void* ret) => EngineFn.GetServerNetworkAddress(ret, Ptr);
+    /// <inheritdoc cref="SymbolMap.GetSessionName"/>
+    public void GetSessionName(void* ret) => EngineFn.GetSessionName(ret, Ptr);
     /// <inheritdoc cref="SymbolMap.NetLayerGetGameMasterPermision"/>
     public int NetLayerGetGameMasterPermision() => EngineFn.NetLayerGetGameMasterPermision(Ptr);
     /// <inheritdoc cref="SymbolMap.NetProcessReceivedFrames"/>
@@ -5323,6 +5325,15 @@ public static unsafe class EngineFn
     public static void GetServerNetworkAddress(void* ret, IntPtr self)
     {
         IntPtr fn = _GetServerNetworkAddressDone ? _GetServerNetworkAddress : Resolve(ref _GetServerNetworkAddress, ref _GetServerNetworkAddressDone, SymbolMap.GetServerNetworkAddress);
+        if (OperatingSystem.IsWindows()) ((delegate* unmanaged<IntPtr, IntPtr, void>)fn)(self, (IntPtr)ret);
+        else ((delegate* unmanaged<IntPtr, IntPtr, void>)fn)((IntPtr)ret, self);
+    }
+    private static IntPtr _GetSessionName;
+    private static bool _GetSessionNameDone;
+    /// <inheritdoc cref="SymbolMap.GetSessionName"/>
+    public static void GetSessionName(void* ret, IntPtr self)
+    {
+        IntPtr fn = _GetSessionNameDone ? _GetSessionName : Resolve(ref _GetSessionName, ref _GetSessionNameDone, SymbolMap.GetSessionName);
         if (OperatingSystem.IsWindows()) ((delegate* unmanaged<IntPtr, IntPtr, void>)fn)(self, (IntPtr)ret);
         else ((delegate* unmanaged<IntPtr, IntPtr, void>)fn)((IntPtr)ret, self);
     }

@@ -1,5 +1,6 @@
 pub mod chat;
 pub mod chat_filter;
+pub mod chatlog;
 pub mod combat_text;
 pub mod dialog;
 pub mod inventory;

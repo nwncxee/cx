@@ -30,6 +30,7 @@ public sealed unsafe class ClientExit : IExtenderService
     private static void OnQuit()
     {
         KnobFile.Flush();
+        CX.Services.ChatLog.ChatLogService.Quit();
         CX.Services.Anim.LegRecorder.Quit();
         AlloyDevice.VulkanMade?.ReleaseWindow();
     }

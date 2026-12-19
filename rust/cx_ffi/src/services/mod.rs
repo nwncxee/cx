@@ -1,4 +1,5 @@
 pub mod chat;
+pub mod chatlog;
 pub mod inventory;
 pub mod map;
 pub mod overlays;

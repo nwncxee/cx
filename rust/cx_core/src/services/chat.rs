@@ -1169,6 +1169,16 @@ impl TellEchoLedger {
     }
 
     #[cfg_attr(verus_keep_ghost, verifier::external)]
+    pub fn peek_echo(&self, raw: &[u16]) -> Option<Vec<u16>> {
+        for (recip, wire) in &self.entries {
+            if contains_exact_u16(raw, wire) {
+                return Some(recip.clone());
+            }
+        }
+        None
+    }
+
+    #[cfg_attr(verus_keep_ghost, verifier::external)]
     pub fn take_echo(&mut self, raw: &[u16]) -> Option<Vec<u16>> {
         let mut found = None;
         for (idx, (_, wire)) in self.entries.iter().enumerate() {

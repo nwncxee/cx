@@ -110,6 +110,10 @@ public static class UiText
     public static float Measure(GlyphAtlas atlas, string s, float spacing)
         => RustHost.UiTextMeasureColored(s.AsSpan(), spacing, atlas.DenseAdv, atlas.DenseOk, atlas.SparseCp, atlas.SparseAdv, atlas.SpaceAdvance);
 
+    /// <summary>Advance width of a coloured span (no draw); zero-alloc.</summary>
+    public static float Measure(GlyphAtlas atlas, ReadOnlySpan<char> s, float spacing = 0f)
+        => RustHost.UiTextMeasureColored(s, spacing, atlas.DenseAdv, atlas.DenseOk, atlas.SparseCp, atlas.SparseAdv, atlas.SpaceAdvance);
+
     /// <summary>Advance width of typed text (no colour-token stripping, matching <see cref="DrawTyped"/>). Zero-alloc.</summary>
     public static float MeasureTyped(GlyphAtlas atlas, ReadOnlySpan<char> s)
         => RustHost.UiTextMeasureTyped(s, atlas.DenseAdv, atlas.DenseOk, atlas.SparseCp, atlas.SparseAdv, atlas.SpaceAdvance);

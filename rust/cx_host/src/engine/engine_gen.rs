@@ -3529,6 +3529,7 @@ pub enum SymId {
     NetProcessReceivedFrames,
     ResManUpdate,
     GetServerNetworkAddress,
+    GetSessionName,
     ClientAiUpdateState,
     GuiUpdateAndRender,
     OnGainFocus,
@@ -4334,13 +4335,14 @@ pub enum SymId {
     FeedbackHitCheck,
 }
 
-pub const SYM_META: [SymMeta; 809] = [
+pub const SYM_META: [SymMeta; 810] = [
     SymMeta { const_name: "HandleWMKeyDown", linux_name: "_Z22HandleWMKeyDownMessagejj", win: WinSpec::Nm("?HandleWMKeyDownMessage@@YAHII@Z"), linux_anchored: false, unique_key: true },
     SymMeta { const_name: "WinMessageHandler", linux_name: "_Z17WinMessageHandlerP9SDL_Event", win: WinSpec::Nm("?WinMessageHandler@@YAHPEATSDL_Event@@@Z"), linux_anchored: false, unique_key: true },
     SymMeta { const_name: "SwapBuffers", linux_name: "_ZN8GLRender11SwapBuffersEP10SDL_Window", win: WinSpec::Nm("?SwapBuffers@GLRender@@CAXPEAUSDL_Window@@@Z"), linux_anchored: false, unique_key: true },
     SymMeta { const_name: "NetProcessReceivedFrames", linux_name: "_ZN9CNetLayer21ProcessReceivedFramesEi", win: WinSpec::Nm("?ProcessReceivedFrames@CNetLayer@@QEAAXH@Z"), linux_anchored: false, unique_key: true },
     SymMeta { const_name: "ResManUpdate", linux_name: "_ZN10CExoResMan6UpdateEj", win: WinSpec::Nm("?Update@CExoResMan@@QEAAXI@Z"), linux_anchored: false, unique_key: true },
     SymMeta { const_name: "GetServerNetworkAddress", linux_name: "_ZN9CNetLayer23GetServerNetworkAddressEv", win: WinSpec::Nm("?GetServerNetworkAddress@CNetLayer@@QEAA?AVCExoString@@XZ"), linux_anchored: false, unique_key: true },
+    SymMeta { const_name: "GetSessionName", linux_name: "_ZN9CNetLayer14GetSessionNameEv", win: WinSpec::Nm("?GetSessionName@CNetLayer@@QEAA?AVCExoString@@XZ"), linux_anchored: false, unique_key: true },
     SymMeta { const_name: "ClientAiUpdateState", linux_name: "_ZN15CClientAIMaster11UpdateStateEv", win: WinSpec::Hole("CClientAIMaster is not exported (only CServerAIMaster is)"), linux_anchored: false, unique_key: true },
     SymMeta { const_name: "GuiUpdateAndRender", linux_name: "_ZN7CGuiMan15UpdateAndRenderEf", win: WinSpec::Nm("?UpdateAndRender@CGuiMan@@QEAAXM@Z"), linux_anchored: false, unique_key: true },
     SymMeta { const_name: "OnGainFocus", linux_name: "_ZN13CClientExoApp11OnGainFocusEv", win: WinSpec::LinuxOnly("empty stub reached by indirect dispatch; OS focus handling covers it"), linux_anchored: false, unique_key: true },
@@ -5147,7 +5149,7 @@ pub const SYM_META: [SymMeta; 809] = [
 ];
 
 impl SymId {
-    pub const COUNT: usize = 809;
+    pub const COUNT: usize = 810;
     #[inline]
     pub const fn meta(self) -> &'static SymMeta {
         &SYM_META[self as usize]
@@ -5160,6 +5162,7 @@ impl SymId {
             "_ZN9CNetLayer21ProcessReceivedFramesEi" => Some(Self::NetProcessReceivedFrames),
             "_ZN10CExoResMan6UpdateEj" => Some(Self::ResManUpdate),
             "_ZN9CNetLayer23GetServerNetworkAddressEv" => Some(Self::GetServerNetworkAddress),
+            "_ZN9CNetLayer14GetSessionNameEv" => Some(Self::GetSessionName),
             "_ZN15CClientAIMaster11UpdateStateEv" => Some(Self::ClientAiUpdateState),
             "_ZN7CGuiMan15UpdateAndRenderEf" => Some(Self::GuiUpdateAndRender),
             "_ZN13CClientExoApp11OnGainFocusEv" => Some(Self::OnGainFocus),
@@ -5972,6 +5975,7 @@ impl SymId {
             "NetProcessReceivedFrames" => Some(Self::NetProcessReceivedFrames),
             "ResManUpdate" => Some(Self::ResManUpdate),
             "GetServerNetworkAddress" => Some(Self::GetServerNetworkAddress),
+            "GetSessionName" => Some(Self::GetSessionName),
             "ClientAiUpdateState" => Some(Self::ClientAiUpdateState),
             "GuiUpdateAndRender" => Some(Self::GuiUpdateAndRender),
             "OnGainFocus" => Some(Self::OnGainFocus),
@@ -16445,6 +16449,10 @@ pub mod views {
             unsafe { super::fns::get_server_network_address(ret, self.ptr) }
         }
         #[inline]
+        pub unsafe fn get_session_name(&self, ret: *mut core::ffi::c_void) {
+            unsafe { super::fns::get_session_name(ret, self.ptr) }
+        }
+        #[inline]
         pub unsafe fn net_layer_get_game_master_permision(&self) -> Option<i32> {
             super::fns::net_layer_get_game_master_permision().map(|f| unsafe { f(self.ptr) })
         }
@@ -22693,6 +22701,14 @@ pub mod fns {
     }
     pub unsafe fn get_server_network_address(ret: *mut core::ffi::c_void, self_ptr: isize) {
         let p = crate::engine::symbols::resolve_sym(super::SymId::GetServerNetworkAddress);
+        if p == 0 { return; }
+        #[cfg(target_os = "windows")]
+        unsafe { core::mem::transmute::<*const (), unsafe extern "C" fn(isize, *mut core::ffi::c_void)>(core::ptr::with_exposed_provenance::<()>(p as usize))(self_ptr, ret) };
+        #[cfg(not(target_os = "windows"))]
+        unsafe { core::mem::transmute::<*const (), unsafe extern "C" fn(*mut core::ffi::c_void, isize)>(core::ptr::with_exposed_provenance::<()>(p as usize))(ret, self_ptr) };
+    }
+    pub unsafe fn get_session_name(ret: *mut core::ffi::c_void, self_ptr: isize) {
+        let p = crate::engine::symbols::resolve_sym(super::SymId::GetSessionName);
         if p == 0 { return; }
         #[cfg(target_os = "windows")]
         unsafe { core::mem::transmute::<*const (), unsafe extern "C" fn(isize, *mut core::ffi::c_void)>(core::ptr::with_exposed_provenance::<()>(p as usize))(self_ptr, ret) };
