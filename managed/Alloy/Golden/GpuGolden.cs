@@ -123,6 +123,7 @@ internal static partial class GpuGolden
         GrassPassSelfCheck(vk, check, log);
         ParticlePassSelfCheck(vk, check, log);
         BeamPassSelfCheck(vk, check, log);
+        HaloPassSelfCheck(vk, check, log);
         DisplayBlendSelfCheck(vk, check, log);
         PipelineLibrarySelfCheck(vk, check, log);
         PipelineLibraryLifetimeSelfCheck(vk, check, log);
