@@ -140,7 +140,8 @@ public sealed unsafe partial class AlloyRenderer
         if (fluidReady)
         {
             VkFluidWaterStep(vk, cl, _vkc, log);
-            if ((!_vkFluid.Area.Current.SubdivReady || _vkFluid.Area.Current.SubdivRunCount <= 0) && !s.Failed)
+            ref VkFluidArea fa = ref _vkFluid.Area.Current;
+            if (!s.Failed && (!fa.SubdivReady || fa.SubdivRunCount <= 0 || VkWaterAnyStockGroup()))
                 VkWaterProgramEnsure(vk, s, log);
         }
         VkColourState c = _vkc;
@@ -276,14 +277,38 @@ public sealed unsafe partial class AlloyRenderer
 
     /// <summary>The routing verdict for one <see cref="AlloyClass.Water"/> batch: stock water requires both the
     /// snapshot and <c>solid_noise</c>, whereas custom <c>sample_framebuffer 2</c> content shaders route strictly to
-    /// <see cref="ContentPrograms"/> and skip rather than falling back to stock water while compiling.</summary>
-    internal enum VkWaterRoute : byte { Skip, HostedContent, StockWater }
+    /// <see cref="ContentPrograms"/> and skip rather than falling back to stock water while compiling. While the
+    /// subdivided fluid surface draws, a batch it owns is left to it (<see cref="VkWaterRoute.Fluid"/>); a water batch
+    /// it does not own (an upright bumpy-shiny pane, a slot past the vertex budget) still draws stock.</summary>
+    internal enum VkWaterRoute : byte { Skip, HostedContent, StockWater, Fluid }
 
     /// <inheritdoc cref="VkWaterRoute"/>
-    internal static VkWaterRoute VkWaterRouteFor(bool isContent, bool hostedReady, bool snapshotReady, bool noiseReady)
+    internal static VkWaterRoute VkWaterRouteFor(bool isContent, bool hostedReady, bool snapshotReady, bool noiseReady,
+                                                 bool fluidDraws = false, bool fluidOwned = false)
         => !snapshotReady ? VkWaterRoute.Skip
          : isContent ? (hostedReady ? VkWaterRoute.HostedContent : VkWaterRoute.Skip)
+         : fluidDraws && fluidOwned ? VkWaterRoute.Fluid
          : noiseReady ? VkWaterRoute.StockWater : VkWaterRoute.Skip;
+
+    /// <summary>Does the subdivided fluid surface draw this frame? Then <see cref="FluidWater.IsFluidOwnedSlot"/>
+    /// splits the water class between it and stock water.</summary>
+    private static bool VkWaterFluidDraws(VkWaterState s)
+        => FluidWater.Active && s.NoiseReady && _vkFluid.WaterProg != null
+        && _vkFluid.Area.Current.SubdivReady && _vkFluid.Area.Current.SubdivRunCount > 0;
+
+    /// <summary>Is water group <paramref name="g"/> one the fluid path owns? Batches cut water groups on ownership
+    /// (<c>KeyFluid</c>), so the first draw's slot speaks for the group.</summary>
+    private static bool VkWaterGroupFluidOwned(int g)
+        => _gLen[g] > 0 && FluidWater.IsFluidOwnedSlot(_dSlot[_gStart[g]]);
+
+    /// <summary>Is any non-hosted water group left for the stock program while the fluid surface draws?</summary>
+    private static bool VkWaterAnyStockGroup()
+    {
+        for (int g = _gBlendEnd; g < _gWaterEnd; g++)
+            if (_gCls[g] == (byte)AlloyClass.Water && !VkWaterIsHostedContent(_gFeat[g]) && !VkWaterGroupFluidOwned(g))
+                return true;
+        return false;
+    }
 
     /// <summary>The water class into <paramref name="side"/>: hosted <c>sample_framebuffer 2</c> content shaders draw
     /// through <see cref="ContentPrograms"/>, subdivided fluid water draws through <see cref="VkPrograms.Id.WaterFluid"/>,
@@ -297,22 +322,23 @@ public sealed unsafe partial class AlloyRenderer
         if (!s.Ready) return true;
         BufferId slots = indirect ? CullPassVk.Slots(CullPassVk.PhaseColour) : c.Slots;
         var push = new VkBatchPush();
-        bool drawFluidSubdiv = FluidWater.Active && s.NoiseReady && _vkFluid.WaterProg != null
-                            && _vkFluid.Area.Current.SubdivReady && _vkFluid.Area.Current.SubdivRunCount > 0;
+        bool drawFluidSubdiv = VkWaterFluidDraws(s);
         for (int g = from; g < to; g++)
         {
             byte cls = _gCls[g];
             if (cls != (byte)AlloyClass.Water) { c.Skipped += _gLen[g]; continue; }
             int feat = _gFeat[g];
             bool isContent = VkWaterIsHostedContent(feat);
-            if (!isContent && drawFluidSubdiv) continue;
+            bool fluidOwned = drawFluidSubdiv && !isContent && VkWaterGroupFluidOwned(g);
             bool blend = AlloyClasses.Blends(cls);
             int blendKey = blend ? 1 + Math.Min((int)_gSrc[g], 7) * 8 + Math.Min((int)_gDst[g], 7) : 0;
             push.AlphaCut = AlloyClasses.Discard(cls);
             VkProg? cp = null;
             if (isContent && ContentPrograms.AskReady(feat))
                 cp = VkContent(feat, ContentVariant.Forward);
-            VkWaterRoute route = VkWaterRouteFor(isContent, cp != null, s.Ready, s.NoiseReady && s.Prog != null);
+            VkWaterRoute route = VkWaterRouteFor(isContent, cp != null, s.Ready, s.NoiseReady && s.Prog != null,
+                                                 drawFluidSubdiv, fluidOwned);
+            if (route == VkWaterRoute.Fluid) continue;
             if (route == VkWaterRoute.Skip) { c.Skipped += _gLen[g]; continue; }
             VkProg prog = route == VkWaterRoute.HostedContent ? cp! : s.Prog!;
             bool depthWrite = route == VkWaterRoute.HostedContent ? VkWaterContentDepthWrite(_gDst[g]) : true;
@@ -378,6 +404,17 @@ public sealed unsafe partial class AlloyRenderer
         check.Expect(VkWaterRouteFor(isContent: false, hostedReady: false, snapshotReady: true, noiseReady: false) == VkWaterRoute.Skip
                   && VkWaterRouteFor(isContent: false, hostedReady: false, snapshotReady: true, noiseReady: true) == VkWaterRoute.StockWater,
             "stock water requires both the snapshot and solid_noise");
+        check.Expect(VkWaterRouteFor(isContent: false, hostedReady: false, snapshotReady: true, noiseReady: true,
+                                     fluidDraws: true, fluidOwned: true) == VkWaterRoute.Fluid,
+            "a water batch the subdivided fluid surface owns is left to it while the surface draws");
+        check.Expect(VkWaterRouteFor(isContent: false, hostedReady: false, snapshotReady: true, noiseReady: true,
+                                     fluidDraws: true, fluidOwned: false) == VkWaterRoute.StockWater,
+            "a water batch the fluid surface does not own (an upright bumpy-shiny pane) still draws stock water in fluid mode");
+        check.Expect(VkWaterRouteFor(isContent: false, hostedReady: false, snapshotReady: true, noiseReady: true,
+                                     fluidDraws: false, fluidOwned: true) == VkWaterRoute.StockWater
+                  && VkWaterRouteFor(isContent: true, hostedReady: true, snapshotReady: true, noiseReady: false,
+                                     fluidDraws: true, fluidOwned: true) == VkWaterRoute.HostedContent,
+            "ownership only matters while the fluid surface draws, and hosted content ignores it");
         check.Expect(!VkWaterContentDepthWrite(Issue.AuroraOne) && VkWaterContentDepthWrite(Issue.AuroraOneMinusSrcAlpha),
             "additive sample_framebuffer 2 content disables depth write while non-additive refraction/volume content writes depth");
         check.Expect(VkWaterShedsCover((byte)AlloyClass.Water, Issue.AuroraOneMinusSrcAlpha)

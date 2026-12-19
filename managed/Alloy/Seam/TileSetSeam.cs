@@ -13,7 +13,6 @@ namespace CX.Alloy.Seam;
 internal static unsafe class TileSetSeam
 {
     private static TileSetGetFn* _slot;
-    private static float _last;
 
     /// <summary>Chain the tileset resolve. False = the symbol or the layout row is missing, which stands DB
     /// mode's tile build down rather than letting every tile refuse one at a time with no cause named.</summary>
@@ -39,12 +38,9 @@ internal static unsafe class TileSetSeam
         IntPtr tileset = (*_slot)(mgr, resref);
         if (tileset != IntPtr.Zero && Renderer.On)
         {
-            float step = new CNWTileSet(tileset).HeightTransition;
-            if (step != _last)
-            {
-                _last = step;
-                TileBuild.SetTileset(step);
-            }
+            // Every resolve, not only a change from the last: a first tileset whose step is 0 (a flat
+            // tileset's legal Transition=0) would otherwise never reach TileBuild, and every tile would refuse.
+            TileBuild.SetTileset(new CNWTileSet(tileset).HeightTransition);
         }
         return tileset;
     }

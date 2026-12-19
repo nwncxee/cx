@@ -149,6 +149,9 @@ internal sealed class FluidWaterState
     public ulong[] CapturedWaterfallMask = [];
     public int CapturedWaterfallCount;
     public int WaterfallClock;
+    public ulong[] FluidOwnedMask = [];
+    public int FluidOwnedCount;
+    public int WaterOwnClock;
     public float LastWindX, LastWindY, LastWindSpeed;
 
     public nint EnsureCore()
@@ -302,6 +305,7 @@ internal static partial class FluidWater
         s.ObsSpanM = ObsWorldSpanM;
         s.FocusRiver = Vector4.Zero;
         ClearWaterfallsInternal(s);
+        ClearFluidOwnedInternal(s);
     }
 
     /// <summary>Number of active waterfall plunge lines packed into <c>CxFluid</c>.</summary>
@@ -384,48 +388,94 @@ internal static partial class FluidWater
                 RustHost.FluidWaterSetWaterfalls(core, s.WaterfallSegs.AsSpan(0, n), s.WaterfallMetas.AsSpan(0, n));
         }
 
-        int maxSlot = -1;
-        for (int i = 0; i < capturedNonWaterSlots.Length; i++)
-            if (capturedNonWaterSlots[i] > maxSlot) maxSlot = capturedNonWaterSlots[i];
-        int needWords = maxSlot >= 0 ? (maxSlot >> 6) + 1 : 0;
-        if (s.CapturedWaterfallMask.Length < needWords)
-            Array.Resize(ref s.CapturedWaterfallMask, Math.Max(64, Math.Max(needWords, s.CapturedWaterfallMask.Length * 2)));
+        if (PublishSlotMask(ref s.CapturedWaterfallMask, ref s.CapturedWaterfallCount, capturedNonWaterSlots))
+            s.WaterfallClock++;
+        return linesChanged;
+    }
 
-        bool maskChanged = capturedNonWaterSlots.Length != s.CapturedWaterfallCount;
-        if (!maskChanged)
+    /// <summary>Replace a slot bitset with exactly <paramref name="slots"/> (negative entries ignored). True when the
+    /// set changed. Grows <paramref name="mask"/> only when a slot lands past its end.</summary>
+    private static bool PublishSlotMask(ref ulong[] mask, ref int count, ReadOnlySpan<int> slots)
+    {
+        int maxSlot = -1;
+        for (int i = 0; i < slots.Length; i++)
+            if (slots[i] > maxSlot) maxSlot = slots[i];
+        int needWords = maxSlot >= 0 ? (maxSlot >> 6) + 1 : 0;
+        if (mask.Length < needWords)
+            Array.Resize(ref mask, Math.Max(64, Math.Max(needWords, mask.Length * 2)));
+
+        bool changed = slots.Length != count;
+        if (!changed)
         {
-            for (int i = 0; i < capturedNonWaterSlots.Length; i++)
+            for (int i = 0; i < slots.Length; i++)
             {
-                int sl = capturedNonWaterSlots[i];
-                if (sl < 0 || (s.CapturedWaterfallMask[sl >> 6] & (1UL << (sl & 63))) == 0)
+                int sl = slots[i];
+                if (sl < 0 || (mask[sl >> 6] & (1UL << (sl & 63))) == 0)
                 {
-                    maskChanged = true;
+                    changed = true;
                     break;
                 }
             }
         }
-        if (maskChanged)
+        if (!changed) return false;
+        if (mask.Length > 0)
+            Array.Clear(mask);
+        int added = 0;
+        for (int i = 0; i < slots.Length; i++)
         {
-            if (s.CapturedWaterfallMask.Length > 0)
-                Array.Clear(s.CapturedWaterfallMask);
-            int added = 0;
-            for (int i = 0; i < capturedNonWaterSlots.Length; i++)
+            int sl = slots[i];
+            if (sl < 0) continue;
+            int w = sl >> 6;
+            ulong bit = 1UL << (sl & 63);
+            if ((mask[w] & bit) == 0)
             {
-                int sl = capturedNonWaterSlots[i];
-                if (sl < 0) continue;
-                int w = sl >> 6;
-                ulong bit = 1UL << (sl & 63);
-                if ((s.CapturedWaterfallMask[w] & bit) == 0)
-                {
-                    s.CapturedWaterfallMask[w] |= bit;
-                    added++;
-                }
+                mask[w] |= bit;
+                added++;
             }
-            s.CapturedWaterfallCount = added;
-            s.WaterfallClock++;
         }
-        return linesChanged;
+        count = added;
+        return true;
     }
+
+    /// <summary>Monotonic clock bumped whenever the set of fluid-owned water slots changes, so static batch caches
+    /// regroup water batches into fluid-owned and stock halves.</summary>
+    internal static int WaterOwnClock => _s.WaterOwnClock;
+
+    /// <summary>Number of water slots the fluid surface or waterfall pass currently draws.</summary>
+    internal static int FluidOwnedCount => _s.FluidOwnedCount;
+
+    /// <summary>True when <paramref name="slot"/> is a water slot the fluid path draws (it has a subdivided run), so
+    /// the stock water program must leave it alone. Every other water slot keeps the stock program in fluid mode.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static bool IsFluidOwnedSlot(int slot)
+    {
+        FluidWaterState s = _s;
+        if (s.FluidOwnedCount == 0 || slot < 0) return false;
+        int w = slot >> 6;
+        ulong[] mask = s.FluidOwnedMask;
+        return (uint)w < (uint)mask.Length && (mask[w] & (1UL << (slot & 63))) != 0;
+    }
+
+    /// <summary>Publish the water slots the fluid path draws. True (and <see cref="WaterOwnClock"/> bumped) when
+    /// the set changed.</summary>
+    internal static bool SetFluidOwnedSlots(ReadOnlySpan<int> slots)
+    {
+        FluidWaterState s = _s;
+        if (!PublishSlotMask(ref s.FluidOwnedMask, ref s.FluidOwnedCount, slots)) return false;
+        s.WaterOwnClock++;
+        return true;
+    }
+
+    private static void ClearFluidOwnedInternal(FluidWaterState s)
+    {
+        if (s.FluidOwnedCount == 0) return;
+        Array.Clear(s.FluidOwnedMask);
+        s.FluidOwnedCount = 0;
+        s.WaterOwnClock++;
+    }
+
+    /// <summary>Release every fluid-owned water slot back to the stock water program.</summary>
+    internal static void ClearFluidOwned() => ClearFluidOwnedInternal(_s);
 
     /// <summary>Resolve developer-authored <c>cx_fluid_*</c> MTR parameters into sanitized shader uniforms
     /// (<c>uFlFlow</c>, <c>uFlFlowTune</c>) and optional <c>texture12</c> flowmap resref via Verus-verified Rust.</summary>

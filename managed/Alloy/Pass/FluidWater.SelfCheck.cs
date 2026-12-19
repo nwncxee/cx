@@ -831,6 +831,24 @@ internal static partial class FluidWater
                   && MathF.Abs(mixedLines[0].Meta.Y - 0f) < 0.02f,
             $"mixed AlloyClass.Water tile extracts plunge line snapped to pool planes (ok={okMixed}, topZ={mixedLines[0].Meta.X:F2}, botZ={mixedLines[0].Meta.Y:F2})");
 
+        // 2c. A water-class pane standing upright with no pool beside it and no name hint (the bumpy-shiny portal
+        //     "Doors" of dag_prtlgrn: a frustum sloped 63 degrees, 3.28 m across, 2.25 m tall) is no waterfall.
+        ReadOnlySpan<CxFluidWaterfallCandInput> paneCands =
+        [
+            new CxFluidWaterfallCandInput
+            {
+                Slot = 220, Flags = WfCandHasWaterClass,
+                MinX = 48.36f, MaxX = 51.64f, MinY = 48.36f, MaxY = 51.64f, MinZ = 0f, MaxZ = 2.25f,
+                AvgNx = 0f, AvgNy = 0f, AvgNz = 0.447f, NonHorizFrac = 1.0f,
+                SpanP0X = 48.36f, SpanP0Y = 50f, SpanP1X = 51.64f, SpanP1Y = 50f,
+            },
+        ];
+        Span<CxFluidWaterfallCandMatch> paneMatches = stackalloc CxFluidWaterfallCandMatch[2];
+        Span<CxFluidWaterfallLine> paneLines = stackalloc CxFluidWaterfallLine[MaxWaterfalls];
+        bool okPane = RustHost.FluidWaterDetectWaterfalls(boxes, paneCands, paneMatches, paneLines, out int pmc, out int plc);
+        check.Expect(okPane && pmc == 0 && plc == 0,
+            $"an upright water-class pane with no pool in reach and no name hint is not captured as a waterfall (mc={pmc}, lc={plc})");
+
         // 3. Waterfall vertical subdivision subdivides vertical quads while default water subdivider skips them.
         float[] vertQuad =
         [
@@ -874,6 +892,21 @@ internal static partial class FluidWater
         ClearWaterfalls();
         check.Expect(WaterfallCount == 0 && !HasCapturedWaterfalls && !IsCapturedWaterfallSlot(200),
             "ClearWaterfalls releases captured slots and clears active waterfall lines");
+
+        // 4b. Fluid-owned water slots: water batches cut on this set, so the clock moves only when the set does.
+        int own0 = WaterOwnClock;
+        ReadOnlySpan<int> ownSlots = [200, 70];
+        ReadOnlySpan<int> ownSame = [70, 200];
+        bool ownChanged = SetFluidOwnedSlots(ownSlots);
+        check.Expect(ownChanged && FluidOwnedCount == 2 && WaterOwnClock == own0 + 1
+                  && IsFluidOwnedSlot(200) && IsFluidOwnedSlot(70) && !IsFluidOwnedSlot(201) && !IsFluidOwnedSlot(-1),
+            "SetFluidOwnedSlots marks exactly the published water slots and bumps WaterOwnClock");
+        bool ownRepeat = SetFluidOwnedSlots(ownSame);
+        check.Expect(!ownRepeat && WaterOwnClock == own0 + 1,
+            "republishing the same owned set leaves WaterOwnClock alone so batch caches stay valid");
+        ClearFluidOwned();
+        check.Expect(FluidOwnedCount == 0 && !IsFluidOwnedSlot(200) && WaterOwnClock == own0 + 2,
+            "ClearFluidOwned hands every water slot back to stock water and bumps WaterOwnClock");
 
         // 5. Pin shader contracts for full waterfall sim coupling.
         string blk = ShaderSource.Get("cx_fluidblk.glsl");

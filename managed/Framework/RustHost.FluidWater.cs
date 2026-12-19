@@ -441,6 +441,15 @@ public static unsafe partial class RustHost
         uint count);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    private static extern uint cxrs_fluid_water_mesh_upright_only(
+        float* verts,
+        uint vertStrideFloats,
+        uint vertCount,
+        ushort* indices,
+        uint indexCount,
+        float* linear);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern uint cxrs_fluid_water_subdiv_waterfall_count(
         float* verts,
         uint vertStrideFloats,
@@ -978,6 +987,28 @@ public static unsafe partial class RustHost
         fixed (Vector4* sp = segs)
         fixed (Vector4* mp = metas)
             cxrs_fluid_water_set_waterfalls(ptr, sp, mp, (uint)n);
+    }
+
+    /// <summary>True when no triangle of a water mesh lies horizontal once <paramref name="world"/>'s rotation and
+    /// scale are applied (the same test the regular subdivider uses), so the fluid surface has nothing to own.
+    /// False for a malformed mesh or matrix, which keeps the caller's old routing.</summary>
+    public static bool FluidWaterMeshUprightOnly(
+        ReadOnlySpan<float> verts,
+        int vertStrideFloats,
+        int vertCount,
+        ReadOnlySpan<ushort> indices,
+        in Matrix4x4 world)
+    {
+        if (vertStrideFloats < 8 || vertCount <= 0 || indices.Length < 3) return false;
+        if ((long)vertCount * vertStrideFloats > verts.Length) return false;
+        float* lin = stackalloc float[9];
+        lin[0] = world.M11; lin[1] = world.M12; lin[2] = world.M13;
+        lin[3] = world.M21; lin[4] = world.M22; lin[5] = world.M23;
+        lin[6] = world.M31; lin[7] = world.M32; lin[8] = world.M33;
+        fixed (float* vp = verts)
+        fixed (ushort* ip = indices)
+            return cxrs_fluid_water_mesh_upright_only(
+                vp, (uint)vertStrideFloats, (uint)vertCount, ip, (uint)indices.Length, lin) != 0;
     }
 
     /// <summary>Count subdivided vertices for a waterfall mesh (subdividing vertical/sloped triangles too).</summary>

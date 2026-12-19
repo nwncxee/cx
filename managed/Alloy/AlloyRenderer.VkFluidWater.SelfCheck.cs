@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Numerics;
 using CX.Alloy.Db;
 using CX.Framework;
@@ -145,6 +146,9 @@ public sealed unsafe partial class AlloyRenderer
             // 10. Two-level waterline wall-segment cache (L1 upright local dedup + L2 per-area world segments)
             //     matches direct 3D mesh slicing bit-for-bit across recenters and clears cleanly on reset.
             CheckFluidWallSliceCache(check);
+
+            // 11. Upright water-look panes leave the fluid path and keep stock water; ownership survives a reset.
+            CheckFluidUprightRelease(check);
         }
         finally
         {
@@ -157,6 +161,68 @@ public sealed unsafe partial class AlloyRenderer
             FluidWater.Reset();
         }
         log.Info(check.Ok ? "AlloyRenderer.SelfCheckFluidWaterReset: passed" : "AlloyRenderer.SelfCheckFluidWaterReset: FAILED");
+    }
+
+    /// <summary>Regression check for upright water-look panes drawn as fluid waterfalls (the portal "Doors" node of
+    /// <c>dag_prtlgrn</c>, a sloped frustum whose txi names <c>bumpyshinytexture</c>, so it classes as water): a slot
+    /// with no horizontal triangle in world space and no waterfall match is released to stock water, and a
+    /// <see cref="FluidWater.Reset"/> under cached runs republishes ownership so nothing draws twice. Oracles:
+    /// hand-written triangles with known normals, <see cref="Matrix4x4.CreateRotationX"/>, and hand-listed run orders.</summary>
+    private static void CheckFluidUprightRelease(Checker check)
+    {
+        // One face of the portal: sloped 63 degrees, normal (0, -0.894, 0.447), as in the shipped model.
+        float[] pane =
+        [
+            1.64f, -1.64f, 0f,     0f, -0.894f, 0.447f,  0f, 0f,
+            -0.515f, -0.515f, 2.25f, 0f, -0.894f, 0.447f,  0f, 1f,
+            -1.64f, -1.64f, 0f,    0f, -0.894f, 0.447f,  1f, 0f,
+        ];
+        float[] pool =
+        [
+            0f, 0f, 0f,   0f, 0f, 1f,  0f, 0f,
+            10f, 0f, 0f,  0f, 0f, 1f,  1f, 0f,
+            0f, 10f, 0f,  0f, 0f, 1f,  0f, 1f,
+        ];
+        ushort[] tri = [0, 1, 2];
+        Matrix4x4 placed = Matrix4x4.CreateTranslation(120f, 40f, 3f);
+        Matrix4x4 tipped = Matrix4x4.CreateRotationX(MathF.PI * 0.5f);
+        check.Expect(RustHost.FluidWaterMeshUprightOnly(pane, 8, 3, tri, in placed)
+                  && !RustHost.FluidWaterMeshUprightOnly(pool, 8, 3, tri, in placed)
+                  && RustHost.FluidWaterMeshUprightOnly(pool, 8, 3, tri, in tipped)
+                  && !RustHost.FluidWaterMeshUprightOnly(pane, 4, 3, tri, in placed),
+            "the portal pane is upright-only and a pool is not, judged after the part's rotation; a bad stride keeps fluid ownership");
+
+        SubdivRun[] runs =
+        [
+            new SubdivRun { Slot = 10, VertCount = 6 },
+            new SubdivRun { Slot = 11, VertCount = 6, Upright = true },
+            new SubdivRun { Slot = 12, VertCount = 6, Upright = true, IsWaterfall = true },
+            new SubdivRun { Slot = 13, VertCount = 6, Upright = true },
+            new SubdivRun { Slot = 14, VertCount = 6 },
+        ];
+        var matched = new Dictionary<int, int> { [13] = 0 };
+        int kept = VkFluidReleaseUprightRuns(runs, runs.Length, matched);
+        check.Expect(kept == 4 && runs[0].Slot == 10 && runs[1].Slot == 12 && runs[2].Slot == 13 && runs[3].Slot == 14
+                  && runs[4].Slot == 0 && runs[4].VertCount == 0,
+            $"only the unmatched upright run (slot 11) leaves the fluid path, in order (kept={kept})");
+
+        VkFluidWaterState keep = _vkFluid;
+        try
+        {
+            _vkFluid = new VkFluidWaterState { OwnedSlotScratch = [200, 0] };
+            _vkFluid.Area.Current.OwnedSlotCount = 1;
+            FluidWater.Reset();
+            bool droppedByReset = !FluidWater.IsFluidOwnedSlot(200);
+            VkFluidRepublishOwnedSlots(_vkFluid);
+            check.Expect(droppedByReset && FluidWater.IsFluidOwnedSlot(200) && !FluidWater.IsFluidOwnedSlot(0)
+                      && FluidWater.FluidOwnedCount == 1,
+                "a FluidWater reset under cached runs republishes the owned slots, so stock water does not draw them too");
+        }
+        finally
+        {
+            _vkFluid = keep;
+            FluidWater.ClearFluidOwned();
+        }
     }
 
     /// <summary>Regression check for the Saltspar fluid-water subdiv thrash: <c>VkFluidComputeSubdivGeomSig</c> must

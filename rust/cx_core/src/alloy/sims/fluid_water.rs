@@ -1268,6 +1268,76 @@ fn subdiv_bisect_tri(tri: &SubdivWorkTri, best_edge: u8, slot: f32) -> (SubdivWo
     }
 }
 
+/// Is a water mesh upright-only once placed in the world? True when it has at least one in-bounds
+/// triangle and none that `subdiv_tri_is_horizontal` would call a pool face after the part's world
+/// rotation `linear` is applied to its positions and normals. `linear` is the row-vector 3x3
+/// (`world = local * linear`), laid out as System.Numerics' `Matrix4x4` `M11..M33`; translation
+/// cannot change a normal, so it is left out.
+///
+/// The fluid path cannot simulate a pool on such a mesh: the regular subdivider passes every one of
+/// its triangles through unsubdivided. Unless waterfall detection claims it, the slot stays with the
+/// stock water stage (a bumpy-shiny portal pane, say). False for a bad stride or no usable triangle, so
+/// unreadable meshes keep the fluid path's old ownership.
+#[cfg_attr(verus_keep_ghost, verifier::external_body)]
+pub fn water_mesh_upright_only(
+    verts: &[f32],
+    vert_stride_floats: usize,
+    vert_count: usize,
+    indices: &[u16],
+    linear: &[f32; 9],
+) -> bool {
+    if vert_stride_floats > (u32::MAX as usize) || !subdiv_stride_valid(vert_stride_floats as u32) {
+        return false;
+    }
+    let effective_verts = vert_count.min(verts.len() / vert_stride_floats);
+    let idx_len_u32 = indices.len().min(u32::MAX as usize) as u32;
+    let in_tris = subdiv_index_tri_count(idx_len_u32) as usize;
+    let l = [
+        sanitize_f32(linear[0]), sanitize_f32(linear[1]), sanitize_f32(linear[2]),
+        sanitize_f32(linear[3]), sanitize_f32(linear[4]), sanitize_f32(linear[5]),
+        sanitize_f32(linear[6]), sanitize_f32(linear[7]), sanitize_f32(linear[8]),
+    ];
+    let world_vert = |vi: usize| -> SubdivWaterVert {
+        let b = vi * vert_stride_floats;
+        let (x, y, z) = (sanitize_f32(verts[b]), sanitize_f32(verts[b + 1]), sanitize_f32(verts[b + 2]));
+        let (nx, ny, nz) = (sanitize_f32(verts[b + 3]), sanitize_f32(verts[b + 4]), sanitize_f32(verts[b + 5]));
+        SubdivWaterVert {
+            px: x * l[0] + y * l[3] + z * l[6],
+            py: x * l[1] + y * l[4] + z * l[7],
+            pz: x * l[2] + y * l[5] + z * l[8],
+            u: 0.0,
+            v: 0.0,
+            nx: nx * l[0] + ny * l[3] + nz * l[6],
+            ny: nx * l[1] + ny * l[4] + nz * l[7],
+            nz: nx * l[2] + ny * l[5] + nz * l[8],
+            draw_slot: 0.0,
+        }
+    };
+    let mut any_tri = false;
+    for t in 0..in_tris {
+        let i0 = indices[t * 3] as usize;
+        let i1 = indices[t * 3 + 1] as usize;
+        let i2 = indices[t * 3 + 2] as usize;
+        if i0 >= effective_verts || i1 >= effective_verts || i2 >= effective_verts {
+            continue;
+        }
+        let (a, b, c) = (world_vert(i0), world_vert(i1), world_vert(i2));
+        if subdiv_tri_is_horizontal(&a, &b, &c) {
+            return false;
+        }
+        // A triangle that collapsed to no face and no normal (zero-area, or a degenerate transform)
+        // says nothing about which way the mesh faces.
+        let (e1x, e1y, e1z) = (b.px - a.px, b.py - a.py, b.pz - a.pz);
+        let (e2x, e2y, e2z) = (c.px - a.px, c.py - a.py, c.pz - a.pz);
+        let (fx, fy, fz) = (e1y * e2z - e1z * e2y, e1z * e2x - e1x * e2z, e1x * e2y - e1y * e2x);
+        let (nx, ny, nz) = (a.nx + b.nx + c.nx, a.ny + b.ny + c.ny, a.nz + b.nz + c.nz);
+        if fx * fx + fy * fy + fz * fz > 1e-16 || nx * nx + ny * ny + nz * nz > 1e-12 {
+            any_tri = true;
+        }
+    }
+    any_tri
+}
+
 /// Exact dry-run vertex counter for `subdivide_water_triangles`.
 ///
 /// Runs the identical waterfall filter, longest-edge bisection predicate, and `SUBDIV_MAX_DEPTH`
@@ -4326,6 +4396,49 @@ mod tests {
         seam_y_b.dedup();
         assert!(!seam_y_a.is_empty());
         assert_eq!(seam_y_a, seam_y_b, "shared seam vertices must match bitwise");
+    }
+
+    #[test]
+    fn upright_only_water_mesh_is_judged_in_world_space() {
+        const IDENTITY: [f32; 9] = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0];
+        // +90 degrees about X, row-vector form: local +Z turns to world -Y, local +Y to world +Z.
+        const TIP_X: [f32; 9] = [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, -1.0, 0.0];
+
+        // One face of the reported portal ("Doors" in dag_prtlgrn): sloped 63 degrees, normal (0, -0.894, 0.447).
+        let pane: [f32; 24] = [
+            1.64, -1.64, 0.0,    0.0, -0.894, 0.447,  0.0, 0.0,
+            -0.515, -0.515, 2.25, 0.0, -0.894, 0.447, 0.0, 1.0,
+            -1.64, -1.64, 0.0,   0.0, -0.894, 0.447,  1.0, 0.0,
+        ];
+        let flat: [f32; 24] = [
+            0.0, 0.0, 0.0,   0.0, 0.0, 1.0,  0.0, 0.0,
+            10.0, 0.0, 0.0,  0.0, 0.0, 1.0,  1.0, 0.0,
+            0.0, 10.0, 0.0,  0.0, 0.0, 1.0,  0.0, 1.0,
+        ];
+        // Lies in local XZ with a -Y normal: upright as authored, a pool once tipped by TIP_X.
+        let wall: [f32; 24] = [
+            0.0, 0.0, 0.0,   0.0, -1.0, 0.0,  0.0, 0.0,
+            10.0, 0.0, 0.0,  0.0, -1.0, 0.0,  1.0, 0.0,
+            0.0, 0.0, 10.0,  0.0, -1.0, 0.0,  0.0, 1.0,
+        ];
+        let tri = [0u16, 1, 2];
+        assert!(water_mesh_upright_only(&pane, 8, 3, &tri, &IDENTITY));
+        assert!(!water_mesh_upright_only(&flat, 8, 3, &tri, &IDENTITY));
+        assert!(water_mesh_upright_only(&flat, 8, 3, &tri, &TIP_X));
+        assert!(water_mesh_upright_only(&wall, 8, 3, &tri, &IDENTITY));
+        assert!(!water_mesh_upright_only(&wall, 8, 3, &tri, &TIP_X));
+
+        // A mixed pool + curtain mesh is not upright-only: one pool face is enough.
+        let mut mixed = [0f32; 48];
+        mixed[..24].copy_from_slice(&wall);
+        mixed[24..].copy_from_slice(&flat);
+        assert!(!water_mesh_upright_only(&mixed, 8, 6, &[0, 1, 2, 3, 4, 5], &IDENTITY));
+
+        // Nothing readable keeps the old ownership: bad stride, no triangle, out-of-bounds indices.
+        assert!(!water_mesh_upright_only(&pane, 6, 4, &tri, &IDENTITY));
+        assert!(!water_mesh_upright_only(&pane, 8, 3, &[], &IDENTITY));
+        assert!(!water_mesh_upright_only(&pane, 8, 3, &[0, 1, 9], &IDENTITY));
+        assert!(!water_mesh_upright_only(&pane, 8, 3, &tri, &[f32::NAN; 9]));
     }
 
     #[test]

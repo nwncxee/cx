@@ -33,6 +33,9 @@ public sealed unsafe partial class AlloyRenderer
         public Vector4 Flow, FlowTune;
         public string FlowMapName;
         public bool IsWaterfall;
+        /// <summary>No triangle of the slot's mesh lies horizontal in world space: the fluid surface owns it only as
+        /// a matched waterfall, else stock water draws it (see <see cref="VkFluidReleaseUprightRuns"/>).</summary>
+        public bool Upright;
     }
 
     /// <summary>Per-area fluid water state stored in <see cref="AreaSlot{T}"/>: every field defaults to a safe,
@@ -50,7 +53,7 @@ public sealed unsafe partial class AlloyRenderer
         public ulong WallCacheSig;
         public int LocalSegUsed, WorldSegUsed;
         public ulong SubdivSig;
-        public int SubdivRunCount, WaterfallRunCount, SubdivVertCount;
+        public int SubdivRunCount, WaterfallRunCount, SubdivVertCount, OwnedSlotCount;
         public float SubdivMaxEdge;
         public bool SubdivReady;
         public int CurrentUboOffset, UboBlockBytes, UboFrame;
@@ -152,6 +155,7 @@ public sealed unsafe partial class AlloyRenderer
         public SubdivRun[] SubdivRuns = [];
         public CxFluidWaterVert[] SubdivVerts = [];
         public int[] SubdivSlotScratch = [];
+        public int[] OwnedSlotScratch = [];
         public CxFluidWaterBoxInput[] WfBoxScratch = [];
         public CxFluidWaterfallCandInput[] WfCandScratch = [];
         public CxFluidWaterfallCandMatch[] WfMatchScratch = [];
@@ -773,6 +777,7 @@ public sealed unsafe partial class AlloyRenderer
         {
             if (FluidWater.WaterBoxCount == 0 && a.WaterBoxCount > 0)
                 FluidWater.SetWaterBoxes(s.WaterBoxScratch.AsSpan(0, a.WaterBoxCount));
+            VkFluidRepublishOwnedSlots(s);
             return;
         }
 
@@ -1021,6 +1026,12 @@ public sealed unsafe partial class AlloyRenderer
             if (written > 0)
             {
                 totalVerts += written;
+                // Judged in world space: a part rotation can stand a flat pool up or lay a curtain down.
+                bool upright = VkFluidEnsureRangeMirror(s, range, rangeSig, ref lastMirrorRange, ref lastMirrorSig,
+                                                        ref mirrorStride, ref mirrorVertCount, ref mirrorIdxCount)
+                            && RustHost.FluidWaterMeshUprightOnly(
+                                   s.MirrorVertScratch.AsSpan(0, mirrorVertCount * mirrorStride), mirrorStride, mirrorVertCount,
+                                   s.MirrorIdxScratch.AsSpan(0, mirrorIdxCount), in m);
                 if (runCount >= s.SubdivRuns.Length)
                     Array.Resize(ref s.SubdivRuns, Math.Max(32, s.SubdivRuns.Length * 2));
                 s.SubdivRuns[runCount++] = new SubdivRun
@@ -1037,6 +1048,7 @@ public sealed unsafe partial class AlloyRenderer
                     FlowMapTex = flowMapTex,
                     FlowMapName = flowMapName,
                     IsWaterfall = false,
+                    Upright = upright,
                 };
             }
         }
@@ -1044,6 +1056,7 @@ public sealed unsafe partial class AlloyRenderer
         VkFluidSyncWaterfalls(s, boxCount, fallbackTex, maxEdge, ref totalVerts, ref runCount,
             ref lastMirrorRange, ref lastMirrorSig, ref mirrorStride, ref mirrorVertCount, ref mirrorIdxCount,
             out int waterfallRunCount);
+        runCount = VkFluidReleaseUprightRuns(s.SubdivRuns, runCount, s.WfMatchBySlot);
 
         if (nearestWaterDistSq < float.MaxValue)
             FluidWater.SetReferenceWaterZ(nearestWaterZ);
@@ -1065,6 +1078,7 @@ public sealed unsafe partial class AlloyRenderer
                 a.SubdivRunCount = 0;
                 a.WaterfallRunCount = 0;
                 a.SubdivVertCount = 0;
+                VkFluidPublishOwnedSlots(s, 0);
                 log.Always("AlloyRenderer: vk fluid subdivided water VBO upload refused -- falling back to stock water");
                 return;
             }
@@ -1074,6 +1088,7 @@ public sealed unsafe partial class AlloyRenderer
             a.SubdivVertCount = totalVerts;
             a.SubdivMaxEdge = maxEdge;
             a.SubdivReady = true;
+            VkFluidPublishOwnedSlots(s, runCount);
         }
         else
         {
@@ -1083,7 +1098,52 @@ public sealed unsafe partial class AlloyRenderer
             a.WaterfallRunCount = 0;
             a.SubdivVertCount = 0;
             a.SubdivMaxEdge = 0f;
+            VkFluidPublishOwnedSlots(s, 0);
         }
+    }
+
+    /// <summary>Drop the regular runs of upright-only water slots that did not match as waterfalls, keeping run order.
+    /// Such a slot (a bumpy-shiny portal pane, a magic screen) has no surface for the fluid shader to own: drawn
+    /// through it, the sloped faces pick up waterfall shading. Released, it draws through stock water as with
+    /// <c>water.fluid</c> off. Its vertices stay in the VBO unread. Returns the new run count.</summary>
+    private static int VkFluidReleaseUprightRuns(SubdivRun[] runs, int runCount, Dictionary<int, int> wfMatchBySlot)
+    {
+        int kept = 0;
+        for (int r = 0; r < runCount; r++)
+        {
+            ref SubdivRun run = ref runs[r];
+            if (run.Upright && !run.IsWaterfall && !wfMatchBySlot.ContainsKey(run.Slot)) continue;
+            if (kept != r) runs[kept] = run;
+            kept++;
+        }
+        for (int r = kept; r < runCount; r++) runs[r] = default;
+        return kept;
+    }
+
+    /// <summary>Publish the water slots the first <paramref name="runCount"/> runs draw as fluid-owned, so
+    /// <see cref="VkWaterIssue"/> leaves exactly those to the fluid path and draws every other water slot stock.</summary>
+    private static void VkFluidPublishOwnedSlots(VkFluidWaterState s, int runCount)
+    {
+        if (s.OwnedSlotScratch.Length < runCount)
+            Array.Resize(ref s.OwnedSlotScratch, Math.Max(64, Math.Max(runCount, s.OwnedSlotScratch.Length * 2)));
+        int n = 0;
+        for (int r = 0; r < runCount; r++)
+        {
+            ref readonly SubdivRun run = ref s.SubdivRuns[r];
+            if (run.VertCount <= 0 || _oCls[run.Slot] != (byte)AlloyClass.Water) continue;
+            s.OwnedSlotScratch[n++] = run.Slot;
+        }
+        s.Area.Current.OwnedSlotCount = n;
+        FluidWater.SetFluidOwnedSlots(s.OwnedSlotScratch.AsSpan(0, n));
+    }
+
+    /// <summary>Restore published ownership after <see cref="FluidWater.Reset"/> dropped it while this area's runs
+    /// stayed cached: without it the fluid path and stock water would both draw every owned slot.</summary>
+    private static void VkFluidRepublishOwnedSlots(VkFluidWaterState s)
+    {
+        int n = s.Area.Current.OwnedSlotCount;
+        if (n > 0 && FluidWater.FluidOwnedCount == 0)
+            FluidWater.SetFluidOwnedSlots(s.OwnedSlotScratch.AsSpan(0, n));
     }
 
     /// <summary>Advance GPU dual-cascade FFT ocean, interactive ripple/wake sim, and ballistic splash particle compute stages.</summary>
@@ -3037,10 +3097,13 @@ public sealed unsafe partial class AlloyRenderer
             }
             if (FluidWater.WaterBoxCount > 0) FluidWater.SetWaterBoxes(default);
             if (FluidWater.WaterfallCount > 0 || FluidWater.HasCapturedWaterfalls) FluidWater.ClearWaterfalls();
+            a.OwnedSlotCount = 0;
+            if (FluidWater.FluidOwnedCount > 0) FluidWater.ClearFluidOwned();
             return false;
         }
         if (a.SubdivReady && FluidWater.WaterBoxCount == 0 && a.WaterBoxCount > 0)
             FluidWater.SetWaterBoxes(s.WaterBoxScratch.AsSpan(0, a.WaterBoxCount));
+        if (a.SubdivReady) VkFluidRepublishOwnedSlots(s);
         return !a.SubdivReady;
     }
 
