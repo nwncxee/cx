@@ -451,7 +451,9 @@ internal static unsafe partial class TexRegistry
             else
             {
                 uint* resId = stackalloc uint[ResLocate.ResIdWords];
-                if (!LocateFor(resref, reqKind, isRaw, resId, out j.Loc, out TexKind found, out string? locateWhy))
+                bool located = LocateFor(resref, reqKind, isRaw, resId, out j.Loc, out TexKind found, out string? locateWhy);
+                ResetSourceNote(i, resref, located, in j.Loc, locateWhy);
+                if (!located)
                 {
                     FailSync(id, rev, locateWhy ?? "no resource", retry: false);
                     return false;
@@ -649,7 +651,9 @@ internal static unsafe partial class TexRegistry
         }
         j.Clamp = _clamp[i]; j.Nearest = _nearest[i]; j.Mip = _mipmap[i];
         uint* resId = stackalloc uint[ResLocate.ResIdWords];
-        if (!LocateFor(resref, j.Kind, isRaw, resId, out j.Loc, out TexKind found, out string? why))
+        bool located = LocateFor(resref, j.Kind, isRaw, resId, out j.Loc, out TexKind found, out string? why);
+        ResetSourceNote(i, resref, located, in j.Loc, why);
+        if (!located)
         {
             Recycle(j);
             lock (_lock)
@@ -857,6 +861,43 @@ internal static unsafe partial class TexRegistry
             _ => "no DDS, TGA or PLT resource of that name",
         };
         return false;
+    }
+
+    /// <summary>The <c>texreset:</c> note, once per reload a server's override reset caused: the file the name
+    /// reads NOW -- the key entry's own resref (the override's target when one is set), its restype and the
+    /// container that won -- or that nothing answers to it. The reset line names only what was reset, and a
+    /// <c>texcov:</c> line only the decode, so without this a log cannot say which file an override put on a
+    /// part. Game thread.</summary>
+    private static void ResetSourceNote(int i, string resref, bool located, in TexLocation loc, string? why)
+    {
+        lock (_lock)
+        {
+            if (!_resetSource[i]) return;
+            _resetSource[i] = false;
+        }
+        if (_log == null) return;
+        if (!located) { _log.Info($"texreset: \"{resref}\" now reads nothing -- {why ?? "no resource"}"); return; }
+        string target = resref;
+        Span<byte> name = stackalloc byte[ShaderResource.ResRefBytes + 1];
+        TexRegistry.ResRef(resref, name);
+        fixed (byte* p = name)
+            if (ResLocate.Find(p, loc.ResType, out _, out IntPtr entry))
+            {
+                Span<byte> r = new CX.Engine.CKeyTableEntry(entry).ResRef;
+                int n = r.IndexOf((byte)0);
+                target = System.Text.Encoding.ASCII.GetString(n < 0 ? r : r[..n]);
+            }
+        string container = loc.Kind switch
+        {
+            KindBif => "BIF",
+            KindErf => "hak/erf",
+            KindLoose => "directory",
+            KindNwSync => "NWSync",
+            _ => $"kind {loc.Kind}",
+        };
+        string where = loc.Kind == KindNwSync ? container : $"{container} {loc.Path}";
+        string alias = string.Equals(target, resref, StringComparison.OrdinalIgnoreCase) ? "its own file" : $"OVERRIDE -> \"{target}\"";
+        _log.Info($"texreset: \"{resref}\" now reads {alias}, restype {loc.ResType}, from {where}");
     }
 
     private static Job Rent()

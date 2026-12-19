@@ -387,6 +387,7 @@ internal static unsafe partial class TexRegistry
                 BumpInvalidateLocked();
                 MarkDependents(i);
                 _maskWatch[i] = true;
+                _resetSource[i] = true;
                 reloaded = true;
             }
             _resetApplied.Clear();
@@ -396,6 +397,10 @@ internal static unsafe partial class TexRegistry
         _cubeCache.ByName.Clear();
         OverrideReset.Apply(_resetApplied, reloaded);
     }
+
+    /// <summary>Slots a reset reloaded whose next located file is still to be named on a <c>texreset:</c> line.
+    /// Cleared when the reload is located, fails to locate, or the slot retires.</summary>
+    private static readonly bool[] _resetSource = new bool[MaxSlots];
 
     /// <summary>Slots whose next landing or failure changes what a caster masks with: a reset's reloads, and the
     /// diffuse a material reset named afresh. Cleared when it lands, fails or retires.</summary>
