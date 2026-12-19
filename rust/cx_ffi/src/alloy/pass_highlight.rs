@@ -48,6 +48,13 @@ pub extern "C" fn cxrs_alloy_highlight_out_size() -> usize {
     size_of::<HlOut>()
 }
 
+/// The share of last frame's resolved mask each frame keeps (`cx_core::alloy::pass::highlight::HISTORY_KEEP`), for the
+/// shim's resolve golden.
+#[unsafe(no_mangle)]
+pub extern "C" fn cxrs_alloy_highlight_keep() -> f32 {
+    cx_core::alloy::pass::highlight::HISTORY_KEEP
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -61,5 +68,6 @@ mod tests {
         assert_eq!(unsafe { cxrs_alloy_highlight_record(null, &f, none, 0, core::ptr::null_mut()) }, cx_alloy::status::FAILED);
         assert_eq!(unsafe { cxrs_alloy_highlight_record(null, &f, none, 4, &mut o) }, cx_alloy::status::FAILED);
         assert_eq!((cxrs_alloy_highlight_abi_size(), cxrs_alloy_highlight_out_size()), (296, 16));
+        assert_eq!(cxrs_alloy_highlight_keep(), 0.9);
     }
 }

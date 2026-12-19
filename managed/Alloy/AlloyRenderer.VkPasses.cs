@@ -33,7 +33,7 @@ public sealed unsafe partial class AlloyRenderer
         cl.BeginLabel("post"u8);
         if (!PostStack.RecordVk(vk, cl, hdr, depth, vp, vpClean, viewport, display, near, far, proj.M34 != 0f ? 2f * MathF.Atan(1f / proj.M22) : 0f, log)) return false;
         VkWarmGlow(vk, screen, log);
-        VkHighlightComposite(cl, screen, depth, *vpClean, display, log);
+        VkHighlightComposite(vk, cl, screen, depth, *vpClean, display, log);
         if (!VkGlowPass(vk, cl, _vkc, screen, view, proj, display, log)) return false;
         TriggerHighlight.DrawVk(vk, cl, screen, depth, *vpClean, display, log);
         cl.EndLabel();

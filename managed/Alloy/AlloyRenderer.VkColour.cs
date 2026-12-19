@@ -192,7 +192,6 @@ public sealed unsafe partial class AlloyRenderer
         VkMvDropPrograms(vk);
         VkOitDropPrograms(vk);
         VkGlowDropPrograms(vk);
-        VkGlowResDropPrograms(vk);
         VkCoverDropPrograms(vk);
         VkLmDropPrograms(vk);
         VkIdDropPrograms(vk);
@@ -204,7 +203,6 @@ public sealed unsafe partial class AlloyRenderer
         Weather.MapLostVk();
         Weather.ShelterLostVk();
         Weather.NoiseLostVk();
-        TriggerHighlight.DropPrograms(vk);
         SsaoPassVk.DropPrograms(vk);
         SmaaStage.VkDropPrograms(vk);
         PostChainVk.DropPrograms(vk);
