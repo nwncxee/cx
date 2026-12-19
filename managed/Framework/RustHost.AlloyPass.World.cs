@@ -8,7 +8,7 @@ namespace CX.Framework;
 [InlineArray(8)]
 internal struct RustAlloyWorldColors { private ColorAttachment _e; }
 
-/// <summary>A world pass's frame, matching <c>cx_alloy::world::WorldFrame</c> (352 bytes; checked against
+/// <summary>A world pass's frame, matching <c>cx_alloy::world::WorldFrame</c> (360 bytes; checked against
 /// <c>cxrs_alloy_world_abi_size</c> by <c>SkyStage.SelfCheck</c>): the render pass's attachments and viewport, the mesh
 /// arena's index buffer, the cull's command and count buffers for an indirect pass, the staged pass and engine
 /// blocks' sizes, the deferred walk's surface record, and what the pipelines are made with (the coverage samples, the
@@ -27,7 +27,9 @@ internal struct RustAlloyWorldFrame
     public byte Samples, SsrRecW, DepthClamp, Indirect, Compare, Prepass, Kind, Inside;
     public int ViewportX, ViewportY;
     public byte Screen;
-    private byte _p0, _p1, _p2, _p3, _p4, _p5, _p6;
+    private byte _p0, _p1, _p2;
+    public float BiasFactor, BiasUnits;
+    private int _p3;
 }
 
 /// <summary>One program bind of the world pass, matching <c>cx_alloy::world::WorldBind</c> (56 bytes): the program

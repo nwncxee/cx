@@ -670,6 +670,52 @@ fn the_highlight_glow_draws_at_the_display_into_the_screen_in_its_format() {
 }
 
 #[test]
+fn the_highlight_mask_sets_its_bias_once_and_draws_each_entry_biased_under_its_own_test() {
+    let _serial = TEST_SERIAL.lock();
+    let dev = FakeDevice::new(1);
+    let (mut s, mut c) = (WorldState::fresh(0), ColourState::fresh(0));
+    let h = c.add(&dev, ShaderId(1), ShaderId(2), &plan(), "highlight mask");
+    let f = WorldFrame { indirect: 0, commands: BufferId::NULL, counts: BufferId::NULL, kind: kind::HIGHLIGHT_MASK, bias: [-1.5, -4.0], ..frame() };
+    let entry = |draw, cutout: bool| WorldBatch {
+        depth: DepthState { test: 1, write: 0, compare: if cutout { CompareOp::Equal } else { CompareOp::GreaterEqual } as u8 },
+        raster: RasterState { depth_bias: u8::from(!cutout), ..RasterState::default() },
+        sorted: 1,
+        ..batch(0, draw, 1, targets::MASK)
+    };
+    let mut batches = [entry(2, false), entry(5, true)];
+    let r = run(&mut s, &mut c, &dev, &f, &mut batches, &[bind(h)]);
+    assert_eq!((r.out.status, r.out.drawn, r.out.draws), (status::RECORDED, 2, 2));
+    let seen: Vec<_> = cmds(&r.words)
+        .into_iter()
+        .filter_map(|c| match c {
+            Cmd::SetDepthBias(b) => Some((b.factor, b.units, 0, 0)),
+            Cmd::SetDepthState(d) => Some((0.0, 0.0, 1, i32::from(d.compare))),
+            Cmd::SetRasterState(r) => Some((0.0, 0.0, 2, i32::from(r.depth_bias))),
+            Cmd::DrawIndexedMulti { counts, .. } => Some((0.0, 0.0, 3, counts[0])),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        seen,
+        vec![
+            (-1.5, -4.0, 0, 0),
+            (0.0, 0.0, 1, CompareOp::GreaterEqual as i32),
+            (0.0, 0.0, 2, 1),
+            (0.0, 0.0, 3, 5),
+            (0.0, 0.0, 1, CompareOp::Equal as i32),
+            (0.0, 0.0, 2, 0),
+            (0.0, 0.0, 3, 8),
+        ],
+        "the bias once as the pass opens; a solid entry biased and nearer-or-equal, a cutout one unbiased and equal"
+    );
+    let p = dev.s.borrow().last_pipe.unwrap();
+    assert_eq!((p.targets.color_count, p.targets.colors[0], p.targets.depth), (1, Format::Rgba8 as u8, Format::D32F as u8));
+    let f = WorldFrame { bias: [0.0; 2], ..f };
+    let r = run(&mut s, &mut c, &dev, &f, &mut batches, &[bind(h)]);
+    assert!(!cmds(&r.words).iter().any(|c| matches!(c, Cmd::SetDepthBias(_))), "no bias, none set");
+}
+
+#[test]
 fn a_plain_batch_with_no_commands_sits_out_and_a_cast_clamps() {
     let _serial = TEST_SERIAL.lock();
     let dev = FakeDevice::new(1);

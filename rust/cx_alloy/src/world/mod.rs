@@ -113,8 +113,10 @@ pub mod kind {
     pub const BEAMS: u8 = 18;
     pub const HALOS: u8 = 19;
     pub const HIGHLIGHT_GLOW: u8 = 20;
+    /// The highlight's outline mask and the glow's occluder mask: the highlighted draws again, biased toward the eye.
+    pub const HIGHLIGHT_MASK: u8 = 21;
     /// One past the last.
-    pub const COUNT: u8 = 21;
+    pub const COUNT: u8 = 22;
 
     /// `k`'s name in a LIVE line.
     pub const fn name(k: u8) -> &'static str {
@@ -140,6 +142,7 @@ pub mod kind {
             BEAMS => "the light shafts",
             HALOS => "the light halos",
             HIGHLIGHT_GLOW => "the highlight glow",
+            HIGHLIGHT_MASK => "the highlight mask",
             _ => "a world pass",
         }
     }
@@ -151,7 +154,7 @@ const SSR_REC_FIRST: usize = 2;
 const COLOUR_TARGETS: i32 = 8;
 const PREPASS_TARGETS: i32 = 2;
 
-/// The pass's frame inputs (C# mirror `RustAlloyWorldFrame`, 352 bytes).
+/// The pass's frame inputs (C# mirror `RustAlloyWorldFrame`, 360 bytes).
 #[derive(Clone, Copy, Debug, Default, Pod, Zeroable)]
 #[repr(C)]
 pub struct WorldFrame {
@@ -195,7 +198,11 @@ pub struct WorldFrame {
     pub viewport_y: i32,
     /// The screen's [`Format`] (for [`targets::SCREEN`]).
     pub screen: u8,
-    pub _pad: [u8; 7],
+    pub _pad: [u8; 3],
+    /// The depth bias a batch whose raster enables it draws under: its slope factor and its constant, set once as
+    /// the pass opens; both 0 sets none.
+    pub bias: [f32; 2],
+    pub _pad2: [u8; 4],
 }
 
 /// One program bind: what the shim's issue loop bound when the program or the diffuse changed (C# mirror
@@ -405,6 +412,9 @@ impl WorldState {
                 let depth = (!f.depth.image.is_null()).then_some(f.depth);
                 Recorder::open(e, &f.colors[..n], depth, viewport, (0.0, 1.0))
             };
+            if f.bias != [0.0; 2] {
+                r.depth_bias(f.bias[0], f.bias[1]);
+            }
             if !f.index.is_null() {
                 r.index_buffer(IndexBufferCmd { buffer: f.index, index_type: IndexType::U16 as u8, ..IndexBufferCmd::default() });
             }

@@ -63,7 +63,7 @@ public sealed unsafe partial class AlloyRenderer
                        WorldKindOit = 5, WorldKindBlended = 6, WorldKindWater = 7, WorldKindGlow = 8, WorldKindProbe = 9,
                        WorldKindMirror = 10, WorldKindMover = 11, WorldKindGrass = 12, WorldKindGrassCast = 13, WorldKindGrassMotion = 14,
                        WorldKindParticles = 15, WorldKindParticlesGlow = 16, WorldKindParticleMotion = 17, WorldKindBeams = 18,
-                       WorldKindHalos = 19, WorldKindHighlightGlow = 20;
+                       WorldKindHalos = 19, WorldKindHighlightGlow = 20, WorldKindHighlightMask = 21;
 
     /// <summary>A plain batch's draw (Rust `world::plain`): one of the commands the record is handed, its vertices, or
     /// its instances.</summary>
@@ -246,8 +246,10 @@ public sealed unsafe partial class AlloyRenderer
     /// <summary>Entry <paramref name="draw"/> of the pass's own draw table (<see cref="VkWorldOwnDraws"/>), indexed in
     /// arena format <paramref name="fmt"/>, joins the pass on the last bind (<see cref="VkWorldOwnBind"/>): both faces
     /// drawn under <paramref name="depth"/> into <paramref name="targets"/>, blended by engine pair
-    /// <paramref name="blend"/> (0 none). The pass records direct.</summary>
-    private static void VkWorldIndexed(int fmt, int draw, DepthState depth, VkTargets targets, int blend)
+    /// <paramref name="blend"/> (0 none), its fragments under <paramref name="cut"/> discarded and its wash pulled by
+    /// <paramref name="pull"/>, under the pass's depth bias when <paramref name="bias"/>. The pass records direct.</summary>
+    private static void VkWorldIndexed(int fmt, int draw, DepthState depth, VkTargets targets, int blend, float cut = 0f, float pull = 0f,
+                                       bool bias = false)
     {
         VkWorldState w = _vkWorld;
         VkRustRoom(ref w.Batches, w.NBatches + 1);
@@ -256,10 +258,12 @@ public sealed unsafe partial class AlloyRenderer
         o.Bind = w.NBinds - 1;
         o.Layout = _vkc.Layouts[fmt];
         o.Vertices = MeshArena.VkVbo((MeshArena.Fmt)fmt);
+        o.Push.AlphaCut = cut;
+        o.Push.Pull = pull;
         o.Start = draw;
         o.Len = 1;
         o.Depth = depth;
-        o.Raster = new RasterState(CullMode.None);
+        o.Raster = new RasterState(CullMode.None, false, bias);
         o.Targets = (byte)targets;
         o.Blend = (byte)blend;
         o.Sorted = 1;
@@ -367,9 +371,11 @@ public sealed unsafe partial class AlloyRenderer
     /// (logged by Rust) when the device refused the recording.</summary>
     private static bool VkWorldFlush(CommandList cl, VkColourState s, int arena0, ReadOnlySpan<ColorAttachment> colors,
                                      in DepthAttachment depth, int w, int h, bool indirect, int phase, bool writesDepth = true,
-                                     BufferId commands = default, int x = 0, int y = 0, Format screen = default)
+                                     BufferId commands = default, int x = 0, int y = 0, Format screen = default, float biasFactor = 0f,
+                                     float biasUnits = 0f)
     {
-        if (!VkWorldRecord(s, arena0, colors, in depth, w, h, indirect, phase, writesDepth, commands: commands, x: x, y: y, screen: screen))
+        if (!VkWorldRecord(s, arena0, colors, in depth, w, h, indirect, phase, writesDepth, commands: commands, x: x, y: y, screen: screen,
+                           biasFactor: biasFactor, biasUnits: biasUnits))
             return false;
         cl.AppendRust(_vkWorld.Bytes);
         return true;
@@ -385,10 +391,12 @@ public sealed unsafe partial class AlloyRenderer
     /// the recording. An indirect pass reads the cull's commands and counts for <paramref name="phase"/>, or the caller's
     /// own <paramref name="commands"/> (with sorted runs only, which read no count). The viewport is <paramref name="w"/> x
     /// <paramref name="h"/> at (<paramref name="x"/>, <paramref name="y"/>); a pass over the screen names its format
-    /// <paramref name="screen"/>.</summary>
+    /// <paramref name="screen"/>. A batch whose raster enables the depth bias draws under <paramref name="biasFactor"/> and
+    /// <paramref name="biasUnits"/>.</summary>
     private static bool VkWorldRecord(VkColourState s, int arena0, ReadOnlySpan<ColorAttachment> colors, in DepthAttachment depth,
                                       int w, int h, bool indirect, int phase, bool writesDepth = true, bool inside = false,
-                                      BufferId commands = default, int x = 0, int y = 0, Format screen = default)
+                                      BufferId commands = default, int x = 0, int y = 0, Format screen = default,
+                                      float biasFactor = 0f, float biasUnits = 0f)
     {
         VkWorldState k = _vkWorld;
         k.Collecting = false;
@@ -404,6 +412,7 @@ public sealed unsafe partial class AlloyRenderer
             SsrRecW = (byte)s.SsrRecW, DepthClamp = s.Dev!.HasDepthClamp ? (byte)1 : (byte)0,
             Indirect = indirect ? (byte)1 : (byte)0, Compare = (byte)WorldDepth.NearerOrEqual, Prepass = k.Prepass ? (byte)1 : (byte)0,
             Kind = k.Kind, Inside = inside ? (byte)1 : (byte)0, ViewportX = x, ViewportY = y, Screen = (byte)screen,
+            BiasFactor = biasFactor, BiasUnits = biasUnits,
         };
         for (int i = 0; i < colors.Length; i++) f.Colors[i] = colors[i];
         if (!depth.Image.IsNull && depth.Image == s.Depth)
