@@ -47,6 +47,10 @@ internal static unsafe class NuiHapticsService
         public IntPtr* CtxSlot;
         public readonly FramedRect[] Framed = new FramedRect[MaxTracked];
         public int FramedCount;
+        public readonly nint[] ShadowWins = new nint[MaxWalk];
+        public readonly FramedRect[] ShadowBox = new FramedRect[MaxWalk];
+        public readonly bool[] ShadowMin = new bool[MaxWalk];
+        public readonly RustNuiShadow[] ShadowAnswers = new RustNuiShadow[MaxWalk];
         public readonly RustNuiLoadingRect[] LoadingRects = new RustNuiLoadingRect[16];
         public int LoadingCount;
         public readonly ulong[] PrevOpen = new ulong[MaxTracked];
@@ -167,6 +171,7 @@ internal static unsafe class NuiHapticsService
         ulong allocated = c.MemAllocated;
         uint seq = c.Seq;
         bool wantShadows = NuiKnobs.WindowShadows.V && mem != null;
+        int asked = 0;
 
         int walked = 0;
         for (IntPtr w = c.WindowBegin; w != IntPtr.Zero && walked < MaxWalk; w = new NkWindow(w).Next, walked++)
@@ -185,21 +190,29 @@ internal static unsafe class NuiHapticsService
             if (trackSounds && isServerNui && _s.CurrOpenCount < MaxTracked && !ContainsHash(_s.CurrOpen, _s.CurrOpenCount, hash))
                 _s.CurrOpen[_s.CurrOpenCount++] = hash;
 
-            if (wantShadows && _s.FramedCount < MaxTracked)
+            if (wantShadows)
             {
                 float bx = win.Bounds[0], by = win.Bounds[1], bw = win.Bounds[2], bh = win.Bounds[3];
                 bool minimized = (win.Flags & WinMinimized) != 0;
-                if ((minimized || ShadowBounds(bx, by, bw, bh))
-                    && RustHost.NuiWindowShadow(mem, allocated, w, CX.Alloy.GuiPass.Capturing, out float chromeBottom, out float alpha))
+                if (minimized || ShadowBounds(bx, by, bw, bh))
                 {
-                    if (minimized) bh = chromeBottom - by;
-                    if (ShadowBounds(bx, by, bw, bh))
-                    {
-                        if (alpha > 0.05f)
-                            _s.Framed[_s.FramedCount++] = new FramedRect { X = bx, Y = by, W = bw, H = bh, Alpha = alpha };
-                    }
+                    _s.ShadowWins[asked] = w;
+                    _s.ShadowBox[asked] = new FramedRect { X = bx, Y = by, W = bw, H = bh };
+                    _s.ShadowMin[asked++] = minimized;
                 }
             }
+        }
+
+        // every candidate's chrome and alpha in one call, then the framed ones in walk order as before
+        RustHost.NuiWindowShadows(mem, allocated, _s.ShadowWins, _s.ShadowAnswers, asked, CX.Alloy.GuiPass.Capturing);
+        for (int i = 0; i < asked && _s.FramedCount < MaxTracked; i++)
+        {
+            ref readonly RustNuiShadow a = ref _s.ShadowAnswers[i];
+            if (a.Found == 0) continue;
+            FramedRect r = _s.ShadowBox[i];
+            if (_s.ShadowMin[i]) r.H = a.Bottom - r.Y;
+            if (ShadowBounds(r.X, r.Y, r.W, r.H) && a.Alpha > 0.05f)
+                _s.Framed[_s.FramedCount++] = r with { Alpha = a.Alpha };
         }
 
         DiffOpenClose(trackSounds);
@@ -441,6 +454,7 @@ internal static unsafe class NuiHapticsService
     internal static void SelfCheck(ExtenderLog log)
     {
         var check = new Checker(log, "NuiHapticsService.SelfCheck");
+        check.Expect(RustHost.NuiShadowAbiOk(), "the drop-shadow answer's layout matches cx_host's");
         _s.ResetTransient();
         bool prevEnabled = NuiKnobs.Enabled.V;
         bool prevSounds = NuiKnobs.NuiSounds.V;

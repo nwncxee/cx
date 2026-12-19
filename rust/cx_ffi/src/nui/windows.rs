@@ -59,6 +59,33 @@ pub unsafe extern "C" fn cxrs_nui_windows_shadow(
     u8::from(found)
 }
 
+/// [`cxrs_nui_windows_shadow`] for a frame's framed windows at once: `out[i]` answers `wins[i]` for `n` windows,
+/// under one lock — one call per frame, not one per window.
+///
+/// # Safety
+/// `mem` is nuklear's queue base and each of `wins` a live window in it; `wins` and `out` hold `n` entries.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_nui_windows_shadows(
+    mem: isize,
+    allocated: u64,
+    wins: *const isize,
+    out: *mut ws::Shadow,
+    n: usize,
+    capturing: u8,
+) {
+    if mem == 0 || wins.is_null() || out.is_null() || n == 0 {
+        return;
+    }
+    let (wins, out) = unsafe { (core::slice::from_raw_parts(wins, n), core::slice::from_raw_parts_mut(out, n)) };
+    unsafe { ws::shadows(&NkOffs::live(), mem, allocated, wins, capturing != 0, out) };
+}
+
+/// The size of [`ws::Shadow`], for the managed mirror's check.
+#[unsafe(no_mangle)]
+pub extern "C" fn cxrs_nui_windows_shadow_size() -> usize {
+    core::mem::size_of::<ws::Shadow>()
+}
+
 /// A window's key: FNV-1a 64 over its 64-byte name up to the terminator.
 ///
 /// # Safety

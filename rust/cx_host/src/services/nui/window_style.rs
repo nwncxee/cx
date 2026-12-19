@@ -723,11 +723,18 @@ pub unsafe fn shadow_alpha(o: &NkOffs, win: isize, capturing: bool) -> f32 {
     }
     let global_bg = g::global_background(K_OPACITY.f32_or(1.0));
     let mut guard = state().lock();
-    let s = &mut *guard;
+    unsafe { alpha_in(&mut guard, o, win, global_bg, policy::epoch()) }
+}
+
+/// [`shadow_alpha`] under a held lock, the global background and the policy epoch read once by the caller.
+///
+/// # Safety
+/// As [`shadow_alpha`].
+unsafe fn alpha_in(s: &mut WindowStyleState, o: &NkOffs, win: isize, global_bg: f32, epoch: i32) -> f32 {
     if !any_keys(s) {
         return global_bg;
     }
-    let at = unsafe { style_of(s, o, win, policy::epoch()) };
+    let at = unsafe { style_of(s, o, win, epoch) };
     let st = &s.styles[at];
     let fade_in_ms = st.fade_in_ms * crate::services::nui::scrollbars::motion_dur_scale();
     let fade_in = (fade_in_ms > 0.0).then(|| {
@@ -736,6 +743,37 @@ pub unsafe fn shadow_alpha(o: &NkOffs, win: isize, capturing: bool) -> f32 {
     });
     let shown = st.opened_at != 0 && st.last_frame == s.frame;
     g::shadow_alpha(st.opacity, st.background * global_bg, fade_in, shown)
+}
+
+/// One window's drop-shadow answer: [`has_chrome`]'s found flag and bottom edge, and [`shadow_alpha`] (zero without
+/// chrome). The C ABI's record; `NuiHapticsService` reads a frame's worth at once.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Shadow {
+    pub bottom: f32,
+    pub alpha: f32,
+    pub found: u8,
+    pub pad: [u8; 3],
+}
+
+/// [`has_chrome`] and [`shadow_alpha`] for every window of a frame at once: one lock, one knob read and one policy
+/// epoch for all of them. `out` takes one answer per window in `wins`; extra entries on either side are left alone.
+///
+/// # Safety
+/// As [`has_chrome`] for each of `wins`.
+pub unsafe fn shadows(o: &NkOffs, mem: isize, allocated: u64, wins: &[isize], capturing: bool, out: &mut [Shadow]) {
+    let global_bg = if capturing { g::global_background(K_OPACITY.f32_or(1.0)) } else { 1.0 };
+    let epoch = if capturing { policy::epoch() } else { 0 };
+    let mut guard = capturing.then(|| state().lock());
+    for (&win, slot) in wins.iter().zip(out.iter_mut()) {
+        let (found, bottom) = unsafe { has_chrome(o, mem, allocated, win) };
+        let alpha = match (&mut guard, found) {
+            (_, false) => 0.0,
+            (None, true) => 1.0,
+            (Some(s), true) => unsafe { alpha_in(s, o, win, global_bg, epoch) },
+        };
+        *slot = Shadow { bottom, alpha, found: u8::from(found), pad: [0; 3] };
+    }
 }
 
 /// Oracle: commands laid out byte by byte from nuklear's structs at literal offsets (type @0, next @8; a filled
@@ -1073,5 +1111,42 @@ mod tests {
         assert_eq!(unsafe { shadow_alpha(&o, w.ptr(), true) }, 0.0, "background 0 hides the shadow");
         set_probe(b"nui.shady.background=0.5;nui.shady.opacity=0.5");
         assert_eq!(unsafe { shadow_alpha(&o, w.ptr(), true) }, 0.25);
+    }
+
+    #[test]
+    fn a_frame_of_shadows_answers_as_each_window_alone() {
+        let _g = TEST_LOCK.lock();
+        reset();
+        let o = offs();
+        let mut q = Queue::new();
+        q.head(0, 17);
+        q.boxed(0, 0x10, 100, 200, 300, 6);
+        q.head(1, 16);
+        q.head(2, 1);
+        let mut framed = Win::new(b"JsonWindow::shady\0", 0, 3 * S as u64);
+        let mut empty = Win::new(b"JsonWindow::bare\0", 0, 0);
+        let mem = q.base();
+        set_probe(b"nui.shady.background=0.5;nui.shady.opacity=0.5");
+        let wins = [framed.ptr(), empty.ptr()];
+        for capturing in [false, true] {
+            let mut out = [Shadow::default(); 3];
+            out[2].alpha = 7.0;
+            unsafe { shadows(&o, mem, 8 * S as u64, &wins, capturing, &mut out) };
+            for (i, &w) in wins.iter().enumerate() {
+                let (found, bottom) = unsafe { has_chrome(&o, mem, 8 * S as u64, w) };
+                let alpha = if found { unsafe { shadow_alpha(&o, w, capturing) } } else { 0.0 };
+                assert_eq!(out[i].found, u8::from(found), "window {i}, capturing {capturing}");
+                assert_eq!(out[i].bottom.to_bits(), bottom.to_bits());
+                assert_eq!(out[i].alpha, alpha);
+            }
+            assert_eq!(out[2].alpha, 7.0, "an answer past the windows is left alone");
+        }
+        assert_eq!(out_alpha(&o, mem, framed.ptr()), 0.25, "the framed window's own properties");
+    }
+
+    fn out_alpha(o: &NkOffs, mem: isize, win: isize) -> f32 {
+        let mut out = [Shadow::default()];
+        unsafe { shadows(o, mem, 8 * S as u64, &[win], true, &mut out) };
+        out[0].alpha
     }
 }
