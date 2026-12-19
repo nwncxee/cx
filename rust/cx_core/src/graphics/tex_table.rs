@@ -1188,6 +1188,47 @@ impl TexTable {
         true
     }
 
+    /// Bump `table_serial` for a change to what a slot answers that this table does not hold itself: a `.txi`
+    /// blend or decal word filed on a slot, or a slot's discovered kind. The serial is the one stamp readers memo
+    /// on, so a change the table cannot see still has to move it here rather than in a copy of it. Returns the
+    /// new serial.
+    #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
+        requires
+            old(self).wf(),
+        ensures
+            final(self).wf(),
+            final(self).table_serial == old(self).table_serial.wrapping_add(1),
+            final(self).table_serial != old(self).table_serial,
+            r == final(self).table_serial,
+            final(self).high == old(self).high,
+            final(self).state@ == old(self).state@,
+            final(self).slot_gen@ == old(self).slot_gen@,
+            final(self).refs@ == old(self).refs@,
+            final(self).bytes@ == old(self).bytes@,
+            final(self).has_name@ == old(self).has_name@,
+            final(self).has_handle@ == old(self).has_handle@,
+            final(self).preview@ == old(self).preview@,
+            final(self).detached@ == old(self).detached@,
+            final(self).pend@ == old(self).pend@,
+            final(self).image_revision@ == old(self).image_revision@,
+            final(self).retry_at@ == old(self).retry_at@,
+            final(self).key@ == old(self).key@,
+            final(self).cell@ == old(self).cell@,
+            final(self).slot_bucket@ == old(self).slot_bucket@,
+            final(self).hash@ == old(self).hash@,
+            final(self).free_list@ == old(self).free_list@,
+            final(self).in_free@ == old(self).in_free@,
+            final(self).idle == old(self).idle,
+            final(self).live == old(self).live,
+            final(self).resident_bytes == old(self).resident_bytes,
+            final(self).idle_bytes == old(self).idle_bytes,
+            final(self).peak_bytes == old(self).peak_bytes,
+    ))]
+    pub fn bump_serial(&mut self) -> i32 {
+        self.table_serial = self.table_serial.wrapping_add(1);
+        self.table_serial
+    }
+
     /// Retire slot `slot`: unlink if idle, remove from hash index, advance generation
     /// (invalidating every outstanding `TexId`), return slot to `free_list`, bump `table_serial`.
     #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(out =>
@@ -2262,5 +2303,89 @@ mod tests {
 
         // Already Loading -> no-op.
         assert_eq!(t.retry_failed(a.tex_id, 6_000), 0);
+    }
+
+    /// Every field but the serial, as one comparable value.
+    fn all_but_serial(t: &TexTable) -> TexTable {
+        let mut c = t.clone();
+        c.table_serial = 0;
+        c
+    }
+
+    fn same_table(a: &TexTable, b: &TexTable) -> bool {
+        a.state == b.state
+            && a.slot_gen == b.slot_gen
+            && a.refs == b.refs
+            && a.bytes == b.bytes
+            && a.has_name == b.has_name
+            && a.has_handle == b.has_handle
+            && a.preview == b.preview
+            && a.detached == b.detached
+            && a.pend == b.pend
+            && a.image_revision == b.image_revision
+            && a.retry_at == b.retry_at
+            && a.key == b.key
+            && a.cell == b.cell
+            && a.slot_bucket == b.slot_bucket
+            && a.hash == b.hash
+            && a.free_list == b.free_list
+            && a.in_free == b.in_free
+            && a.idle.prev == b.idle.prev
+            && a.idle.next == b.idle.next
+            && a.idle.in_list == b.idle.in_list
+            && a.idle.head == b.idle.head
+            && a.idle.tail == b.idle.tail
+            && a.high == b.high
+            && a.live == b.live
+            && a.resident_bytes == b.resident_bytes
+            && a.idle_bytes == b.idle_bytes
+            && a.peak_bytes == b.peak_bytes
+            && a.table_serial == b.table_serial
+    }
+
+    #[test]
+    fn bump_serial_moves_the_serial_by_one_and_nothing_else() {
+        let mut t = TexTable::new();
+        let k = key_ascii("tex_txi", 0);
+        let a = t.acquire_new(k, 0, hash_bucket(k));
+        assert_eq!(a.ok, 1);
+        assert_eq!(t.land(a.tex_id, 256, true).accepted, 1);
+        let before = t.clone();
+        let r = t.bump_serial();
+        assert_eq!(t.table_serial, before.table_serial + 1);
+        assert_eq!(r, t.table_serial);
+        assert!(same_table(&all_but_serial(&t), &all_but_serial(&before)));
+    }
+
+    #[test]
+    fn bump_serial_wraps_like_every_other_transition() {
+        let mut t = TexTable::new();
+        t.table_serial = i32::MAX;
+        assert_eq!(t.bump_serial(), i32::MIN);
+        assert_eq!(t.table_serial, i32::MIN);
+    }
+
+    /// The fault the transition exists for: a bump kept outside the table was followed by the table's own next
+    /// serial, which repeated it. Through the table, a bump and any later transition each show a serial never
+    /// shown since the starting stamp.
+    #[test]
+    fn bump_then_transition_never_repeats_a_shown_serial() {
+        let mut t = TexTable::new();
+        let mut seen = vec![t.table_serial];
+        let k = key_ascii("tex_txi_then_land", 0);
+        let a = t.acquire_new(k, 0, hash_bucket(k));
+        assert_eq!(a.ok, 1);
+        assert!(!seen.contains(&t.table_serial));
+        seen.push(t.table_serial);
+        for _ in 0..3 {
+            t.bump_serial();
+            assert!(!seen.contains(&t.table_serial));
+            seen.push(t.table_serial);
+        }
+        assert_eq!(t.land(a.tex_id, 64, true).accepted, 1);
+        assert!(!seen.contains(&t.table_serial), "a transition after a bump repeated serial {}", t.table_serial);
+        seen.push(t.table_serial);
+        assert!(t.drop_handle(a.slot as usize));
+        assert!(!seen.contains(&t.table_serial));
     }
 }
