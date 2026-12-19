@@ -160,6 +160,10 @@ public sealed unsafe partial class AlloyRenderer
                   && RustHost.cxrs_alloy_light_grid_abi_size(2) == (nuint)sizeof(RustAlloyLightGridOut)
                   && RustHost.cxrs_alloy_light_grid_abi_size(3) == (nuint)sizeof(RustAlloyLightGridView),
                      "the light grid's mirrors are the sizes Rust reads");
+        check.Expect(RustHost.cxrs_alloy_oit_abi_size(0) == (nuint)sizeof(RustAlloyOitFrame)
+                  && RustHost.cxrs_alloy_oit_abi_size(1) == (nuint)sizeof(RustAlloyOitFoliageFrame)
+                  && RustHost.cxrs_alloy_oit_abi_size(2) == (nuint)sizeof(RustAlloyOitOut),
+                     "the OIT composite's and foliage walk's mirrors are the sizes Rust reads");
         log.Info(check.Ok ? "AlloyRenderer.VkDeferredSelfCheck: passed" : "AlloyRenderer.VkDeferredSelfCheck: FAILED");
     }
 }

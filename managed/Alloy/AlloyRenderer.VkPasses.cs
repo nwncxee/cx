@@ -242,7 +242,6 @@ public sealed unsafe partial class AlloyRenderer
         long tBlend0 = System.Diagnostics.Stopwatch.GetTimestamp();
         rec.Reflections = tBlend0 - tRest0;
         cl.BeginLabel("blended"u8);
-        CommandList side = s.Side!;
         bool washes = _gOpaqueEnd < _gBlendEnd;
         Span<ColorAttachment> colors = stackalloc ColorAttachment[ColourTargets];
         bool ok = true;
@@ -291,42 +290,15 @@ public sealed unsafe partial class AlloyRenderer
             b.Prog = null;
             if (!ok) return false;
             bool oitDrew = s.Drawn > oitBefore;
-            bool fusedCompute = oitDrew && s.OitOut == 0 && OitPass.Viz == 0 && VkOitComputeReady(vk, log);
-            if (oitDrew || OitPass.Viz != 0)
+            if (oitFoliage && oitDrew)
             {
-                if (oitFoliage && oitDrew)
-                {
-                    cl.BeginLabel("oit foliage"u8);
-                    if (!VkOitFoliageLight(vk, cl, s, vp, view, proj, viewport, near, far,
-                                           indirect ? CullPassVk.Slots(CullPassVk.PhaseColour) : s.Slots, oitDisp, log))
-                        return false;
-                    cl.EndLabel();
-                }
-                if (fusedCompute)
-                {
-                    cl.BeginLabel("oit resolve"u8);
-                    if (!VkOitResolveCompute(cl, side, s, w, h, oitDisp, log)) return false;
-                    cl.EndLabel();
-                }
-                else
-                {
-                    disp = oitDisp && (oitDrew || s.OitOut > 0);
-                    if (disp)
-                    {
-                        cl.BeginLabel("hdr to display"u8);
-                        VkHdrSpaceDispatch(cl, s.HdrSpace, s.HdrSpaceGroup, s.Hdr, w, h, toDisplay: true);
-                        cl.EndLabel();
-                        hdrDisplayed = true;
-                    }
-                    cl.BeginLabel("oit resolve"u8);
-                    if (!VkOitResolve(cl, side, s, w, h, log)) return false;
-                    cl.EndLabel();
-                }
+                cl.BeginLabel("oit foliage"u8);
+                if (!VkOitFoliageLight(vk, cl, s, vp, view, proj, viewport, near, far,
+                                       indirect ? CullPassVk.Slots(CullPassVk.PhaseColour) : s.Slots, oitDisp, log))
+                    return false;
+                cl.EndLabel();
             }
-            else
-            {
-                disp = oitDisp && s.OitOut > 0;
-            }
+            if (!VkOitResolve(vk, cl, s, w, h, oitDrew, oitDisp, ref disp, ref hdrDisplayed, log)) return false;
             arena0 = s.ArenaUsed;
             b = new VkBound { Tex = -1 };
             VkWorldBegin(WorldKindBlended);
