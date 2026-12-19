@@ -82,6 +82,10 @@ public sealed unsafe partial class AlloyRenderer
         public VkLooseKey LastKey;
         /// <summary>Pre-resolved set-0 bindings built once from <see cref="Opaques"/>, deduplicated per sampled slot.</summary>
         public VkBindPlan? Plan;
+        /// <summary>The program as Rust's colour machinery holds it on device <see cref="RustDev"/>
+        /// (<see cref="VkRustProg"/>): 0 until a Rust pass first draws it.</summary>
+        public ulong Rust;
+        public nint RustDev;
     }
 
     /// <summary>Per-bind inputs that can change a world <see cref="VkProg"/>'s loose block within one frame.</summary>
@@ -146,6 +150,9 @@ public sealed unsafe partial class AlloyRenderer
     private static void VkProgFree(VkBackend vk, VkProg? p)
     {
         if (p == null) return;
+        if (p.Rust != 0 && p.RustDev == vk.Handle) RustHost.cxrs_alloy_colour_prog_remove(vk.Handle, p.Rust);
+        p.Rust = 0;
+        p.RustDev = 0;
         foreach (PipelineId pipe in p.Pipes.Values) vk.Destroy(pipe);
         p.Pipes.Clear();
         vk.Destroy(p.Vs);
@@ -1636,137 +1643,150 @@ public sealed unsafe partial class AlloyRenderer
 
     /// <summary>Pre-resolved fast path for <see cref="VkSampled(in VkOpaque, VkColourState, int, ReadOnlySpan{int})"/>.</summary>
     private static ImageBinding VkSampled(in VkSampledEntry e, VkColourState s, int tex, ReadOnlySpan<int> extra = default)
+        => VkSampledLive(in e, s, tex, extra, out ImageBinding b) ? b : VkStandInOf(e.StandIn, e.Binding, s);
+
+    /// <summary>What <see cref="VkSampled(in VkSampledEntry, VkColourState, int, ReadOnlySpan{int})"/> binds when the
+    /// declaration's resource is live, without the stand-in: false (and <paramref name="b"/> default) when it is not.
+    /// Rust's bind (<c>cx_alloy::colour::plan</c>) takes the stand-in itself.</summary>
+    private static bool VkSampledLive(in VkSampledEntry e, VkColourState s, int tex, ReadOnlySpan<int> extra, out ImageBinding b)
     {
         switch (e.Kind)
         {
             case VkSampledKind.TexUnit:
                 if ((uint)(e.Unit - 1) < (uint)extra.Length && extra[e.Unit - 1] != 0 && !VkTextures.Image(extra[e.Unit - 1]).IsNull)
-                    return new ImageBinding(e.Binding, VkTextures.Image(extra[e.Unit - 1]), VkTextures.SamplerId(extra[e.Unit - 1]));
+                    return VkHit(out b, new ImageBinding(e.Binding, VkTextures.Image(extra[e.Unit - 1]), VkTextures.SamplerId(extra[e.Unit - 1])));
                 if (OwnedTextures.NullName is > 0 and int nullTid && VkTextures.Image(nullTid) is { IsNull: false } nullImg)
-                    return new ImageBinding(e.Binding, nullImg, VkTextures.SamplerId(nullTid));
+                    return VkHit(out b, new ImageBinding(e.Binding, nullImg, VkTextures.SamplerId(nullTid)));
                 break;
             case VkSampledKind.TexUnitNoise:
                 int noise = FrameSnapshot.Noise;
-                if (noise != 0) return new ImageBinding(e.Binding, VkTextures.Image(noise), VkTextures.SamplerId(noise));
+                if (noise != 0) return VkHit(out b, new ImageBinding(e.Binding, VkTextures.Image(noise), VkTextures.SamplerId(noise)));
                 break;
             case VkSampledKind.Diffuse:
                 if (tex != 0 && !VkTextures.Image(tex).IsNull)
-                    return new ImageBinding(e.Binding, VkTextures.Image(tex), VkTextures.SamplerId(tex));
+                    return VkHit(out b, new ImageBinding(e.Binding, VkTextures.Image(tex), VkTextures.SamplerId(tex)));
                 break;
             case VkSampledKind.PltPal:
-                if (!s.Palette.IsNull) return new ImageBinding(e.Binding, s.Palette);
+                if (!s.Palette.IsNull) return VkHit(out b, new ImageBinding(e.Binding, s.Palette));
                 break;
             case VkSampledKind.Probe:
-                if (VkProbeLive) return new ImageBinding(e.Binding, _vkProbe.Tex, _vkProbe.Trilinear);
+                if (VkProbeLive) return VkHit(out b, new ImageBinding(e.Binding, _vkProbe.Tex, _vkProbe.Trilinear));
                 break;
             case VkSampledKind.SunShadow:
                 if (CasterPass.VkCascadeMap is { IsNull: false } sun)
-                    return new ImageBinding(e.Binding, sun, e.ShadowSampler ? s.Shadow : s.Raw);
+                    return VkHit(out b, new ImageBinding(e.Binding, sun, e.ShadowSampler ? s.Shadow : s.Raw));
                 break;
             case VkSampledKind.SunDynShadow:
                 if (CasterPass.VkSunDynMap is { IsNull: false } sunDyn)
-                    return new ImageBinding(e.Binding, sunDyn, e.ShadowSampler ? s.Shadow : s.Raw);
+                    return VkHit(out b, new ImageBinding(e.Binding, sunDyn, e.ShadowSampler ? s.Shadow : s.Raw));
                 break;
             case VkSampledKind.LocalShadow:
                 if (CasterPass.VkCubeMap is { IsNull: false } cube)
-                    return new ImageBinding(e.Binding, cube, e.ShadowSampler ? s.Shadow : s.Raw);
+                    return VkHit(out b, new ImageBinding(e.Binding, cube, e.ShadowSampler ? s.Shadow : s.Raw));
                 break;
             case VkSampledKind.LocalDynShadow:
                 if (CasterPass.VkCubeDynMap is { IsNull: false } cubeDyn)
-                    return new ImageBinding(e.Binding, cubeDyn, e.ShadowSampler ? s.Shadow : s.Raw);
+                    return VkHit(out b, new ImageBinding(e.Binding, cubeDyn, e.ShadowSampler ? s.Shadow : s.Raw));
                 break;
             case VkSampledKind.LightRec:
-                if (s.LightRec) return new ImageBinding(e.Binding, _vkdef.LightRec);
+                if (s.LightRec) return VkHit(out b, new ImageBinding(e.Binding, _vkdef.LightRec));
                 break;
             case VkSampledKind.LightVol:
-                if (_vkLightVol.FrameMap.W > 0f && !_vkLightVol.Image.IsNull) return new ImageBinding(e.Binding, _vkLightVol.Image, s.Linear);
+                if (_vkLightVol.FrameMap.W > 0f && !_vkLightVol.Image.IsNull) return VkHit(out b, new ImageBinding(e.Binding, _vkLightVol.Image, s.Linear));
                 break;
             case VkSampledKind.Ssao:
-                if (SsaoPassVk.Live) return new ImageBinding(e.Binding, SsaoPassVk.Visibility);
+                if (SsaoPassVk.Live) return VkHit(out b, new ImageBinding(e.Binding, SsaoPassVk.Visibility));
                 break;
             case VkSampledKind.SceneDepth:
-                if (!VkDecalDepth.IsNull) return new ImageBinding(e.Binding, VkDecalDepth);
-                if (s.Snapshot.Filled) return new ImageBinding(e.Binding, s.DepthRead);
+                if (!VkDecalDepth.IsNull) return VkHit(out b, new ImageBinding(e.Binding, VkDecalDepth));
+                if (s.Snapshot.Filled) return VkHit(out b, new ImageBinding(e.Binding, s.DepthRead));
                 break;
             case VkSampledKind.VFogVol:
-                if (!VkFogVolume.IsNull) return new ImageBinding(e.Binding, VkFogVolume, s.Linear);
+                if (!VkFogVolume.IsNull) return VkHit(out b, new ImageBinding(e.Binding, VkFogVolume, s.Linear));
                 break;
             case VkSampledKind.SkyMap:
-                if (!VkSkyMap.IsNull) return new ImageBinding(e.Binding, VkSkyMap, s.Linear);
+                if (!VkSkyMap.IsNull) return VkHit(out b, new ImageBinding(e.Binding, VkSkyMap, s.Linear));
                 break;
             case VkSampledKind.OitDepthOrCoverEsm:
-                if (s.Oit && !_vkOit.FrontDepth.IsNull) return new ImageBinding(e.Binding, _vkOit.FrontDepth, s.Raw);
-                if (VkWxSampled("uCoverEsm", out ImageId esm, out SamplerId esms)) return new ImageBinding(e.Binding, esm, esms);
+                if (s.Oit && !_vkOit.FrontDepth.IsNull) return VkHit(out b, new ImageBinding(e.Binding, _vkOit.FrontDepth, s.Raw));
+                if (VkWxSampled("uCoverEsm", out ImageId esm, out SamplerId esms)) return VkHit(out b, new ImageBinding(e.Binding, esm, esms));
                 break;
             case VkSampledKind.WaterFbColor:
-                if (_vkWater.Ready && !_vkWater.Col.IsNull) return new ImageBinding(e.Binding, _vkWater.Col, _vkWater.Snap);
+                if (_vkWater.Ready && !_vkWater.Col.IsNull) return VkHit(out b, new ImageBinding(e.Binding, _vkWater.Col, _vkWater.Snap));
                 break;
             case VkSampledKind.WaterFbDepth:
                 // Vulkan 1.3 does not guarantee VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT on D32F, and
                 // linear filtering of non-linear depth smears silhouette edges in GetDepth/GetNormalVector.
-                if (_vkWater.Ready && !_vkWater.Dep.IsNull) return new ImageBinding(e.Binding, _vkWater.Dep, s.Raw);
-                if (!VkDecalDepth.IsNull) return new ImageBinding(e.Binding, VkDecalDepth, s.Raw);
-                if (!_capturing && s.Snapshot.Filled) return new ImageBinding(e.Binding, s.DepthRead, s.Raw);
+                if (_vkWater.Ready && !_vkWater.Dep.IsNull) return VkHit(out b, new ImageBinding(e.Binding, _vkWater.Dep, s.Raw));
+                if (!VkDecalDepth.IsNull) return VkHit(out b, new ImageBinding(e.Binding, VkDecalDepth, s.Raw));
+                if (!_capturing && s.Snapshot.Filled) return VkHit(out b, new ImageBinding(e.Binding, s.DepthRead, s.Raw));
                 break;
             case VkSampledKind.WaterNoise:
                 if (_vkWater.Ready && VkTextures.Image(FrameSnapshot.Noise) is { IsNull: false } wn)
-                    return new ImageBinding(e.Binding, wn, _vkWater.Noise);
+                    return VkHit(out b, new ImageBinding(e.Binding, wn, _vkWater.Noise));
                 break;
             case VkSampledKind.WaterEnvMap:
                 if (_vkWater.Ready && _vkWater.EnvLive && VkTextures.Image(AlloyEnvMap.Tid()) is { IsNull: false } we)
-                    return new ImageBinding(e.Binding, we, _vkWater.Snap);
+                    return VkHit(out b, new ImageBinding(e.Binding, we, _vkWater.Snap));
                 break;
             case VkSampledKind.FluidSim:
                 if (VkFluidSampleSim() is { IsNull: false } flSim)
-                    return new ImageBinding(e.Binding, flSim, !_vkFluid.LinearClamp.IsNull ? _vkFluid.LinearClamp : s.Linear);
+                    return VkHit(out b, new ImageBinding(e.Binding, flSim, !_vkFluid.LinearClamp.IsNull ? _vkFluid.LinearClamp : s.Linear));
                 break;
             case VkSampledKind.FluidOceanC0:
                 if (VkFluidSampleOceanC0() is { IsNull: false } flC0)
-                    return new ImageBinding(e.Binding, flC0, !_vkFluid.LinearRepeat.IsNull ? _vkFluid.LinearRepeat : s.Linear);
+                    return VkHit(out b, new ImageBinding(e.Binding, flC0, !_vkFluid.LinearRepeat.IsNull ? _vkFluid.LinearRepeat : s.Linear));
                 break;
             case VkSampledKind.FluidOceanC0N:
                 if (VkFluidSampleOceanC0N() is { IsNull: false } flC0N)
-                    return new ImageBinding(e.Binding, flC0N, !_vkFluid.LinearRepeat.IsNull ? _vkFluid.LinearRepeat : s.Linear);
+                    return VkHit(out b, new ImageBinding(e.Binding, flC0N, !_vkFluid.LinearRepeat.IsNull ? _vkFluid.LinearRepeat : s.Linear));
                 break;
             case VkSampledKind.FluidOceanC1:
                 if (VkFluidSampleOceanC1() is { IsNull: false } flC1)
-                    return new ImageBinding(e.Binding, flC1, !_vkFluid.LinearRepeat.IsNull ? _vkFluid.LinearRepeat : s.Linear);
+                    return VkHit(out b, new ImageBinding(e.Binding, flC1, !_vkFluid.LinearRepeat.IsNull ? _vkFluid.LinearRepeat : s.Linear));
                 break;
             case VkSampledKind.FluidEnv:
                 if (FluidWater.Active && VkWaterTex("uEnvMap") is { IsNull: false } fle)
-                    return new ImageBinding(e.Binding, fle, !_vkFluid.LinearClamp.IsNull ? _vkFluid.LinearClamp : s.Linear);
+                    return VkHit(out b, new ImageBinding(e.Binding, fle, !_vkFluid.LinearClamp.IsNull ? _vkFluid.LinearClamp : s.Linear));
                 break;
             case VkSampledKind.FluidObstacle:
                 if (VkFluidSampleObstacle() is { IsNull: false } flObs)
-                    return new ImageBinding(e.Binding, flObs, !_vkFluid.LinearClamp.IsNull ? _vkFluid.LinearClamp : s.Linear);
+                    return VkHit(out b, new ImageBinding(e.Binding, flObs, !_vkFluid.LinearClamp.IsNull ? _vkFluid.LinearClamp : s.Linear));
                 break;
             case VkSampledKind.FluidFlowField:
                 if (VkFluidSampleFlowField() is { IsNull: false } flField)
-                    return new ImageBinding(e.Binding, flField, !_vkFluid.LinearClamp.IsNull ? _vkFluid.LinearClamp : s.Linear);
+                    return VkHit(out b, new ImageBinding(e.Binding, flField, !_vkFluid.LinearClamp.IsNull ? _vkFluid.LinearClamp : s.Linear));
                 break;
             case VkSampledKind.FluidVel:
                 if (VkFluidSampleVel() is { IsNull: false } flVel)
-                    return new ImageBinding(e.Binding, flVel, !_vkFluid.LinearClamp.IsNull ? _vkFluid.LinearClamp : s.Linear);
+                    return VkHit(out b, new ImageBinding(e.Binding, flVel, !_vkFluid.LinearClamp.IsNull ? _vkFluid.LinearClamp : s.Linear));
                 break;
             case VkSampledKind.FluidGroundWet:
                 if (VkFluidSampleGroundWet() is { IsNull: false } flGwet)
-                    return new ImageBinding(e.Binding, flGwet, !_vkFluid.LinearClamp.IsNull ? _vkFluid.LinearClamp : s.Linear);
+                    return VkHit(out b, new ImageBinding(e.Binding, flGwet, !_vkFluid.LinearClamp.IsNull ? _vkFluid.LinearClamp : s.Linear));
                 break;
             case VkSampledKind.FluidWaterDep:
                 if (FluidWater.Active && !_vkFluid.WaterDep.IsNull)
-                    return new ImageBinding(e.Binding, _vkFluid.WaterDep, s.Raw);
+                    return VkHit(out b, new ImageBinding(e.Binding, _vkFluid.WaterDep, s.Raw));
                 break;
             case VkSampledKind.WxStand:
-                if (!s.G3.IsNull && s.G3Written) return new ImageBinding(e.Binding, s.G3, s.Raw);
+                if (!s.G3.IsNull && s.G3Written) return VkHit(out b, new ImageBinding(e.Binding, s.G3, s.Raw));
                 break;
             case VkSampledKind.CustomName:
                 if (LightmapBake.VkPage(e.Name, out SamplerId lms) is { IsNull: false } lm)
-                    return new ImageBinding(e.Binding, lm, lms);
+                    return VkHit(out b, new ImageBinding(e.Binding, lm, lms));
                 if (VkWxSampled(e.Name, out ImageId wx, out SamplerId wxs))
-                    return new ImageBinding(e.Binding, wx, wxs);
+                    return VkHit(out b, new ImageBinding(e.Binding, wx, wxs));
                 break;
         }
-        return VkStandInOf(e.StandIn, e.Binding, s);
+        b = default;
+        return false;
+    }
+
+    private static bool VkHit(out ImageBinding b, ImageBinding v)
+    {
+        b = v;
+        return true;
     }
 
     /// <summary>The stand-in of a sampler declaration's type, which reads as zero.</summary>
