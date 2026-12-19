@@ -224,6 +224,19 @@ internal static partial class FluidWater
                   && TakeObstacleCapture(out _, out _, out _, out _, out _),
             "teleport past half span sets FlagReset, zeroes Shift, and triggers obstacle capture");
 
+        // Water out of view: a frame whose block nobody consumes keeps uFlOrigin where the GPU clipmaps sit, and the
+        // shift it owed is added to the next stepping frame's instead of being dropped.
+        Frame(scene, 8, basePos + new Vector3(26f, 0f, 0f), new Vector2(0f, 2f), 0f, FixedDt);
+        PackHeldBlock(out FluidBlock bHeld);
+        Frame(scene, 9, basePos + new Vector3(28f, 0f, 0f), new Vector2(0f, 2f), 0f, FixedDt);
+        PackBlock(out FluidBlock bOwed, 0, consumeReset: true);
+        check.Expect(bHeld.Origin.X == bJump.Origin.X && bHeld.Origin.Y == bJump.Origin.Y
+                  && bHeld.Shift.X == 0f && bHeld.Shift.Y == 0f
+                  && bOwed.Shift.X == 32f && bOwed.Shift.Y == 0f && (bOwed.Counts.Z & FlagReset) == 0
+                  && MathF.Abs(bOwed.Origin.X - bJump.Origin.X - 4f) < 1e-4f
+                  && TakeObstacleCapture(out _, out _, out _, out _, out _),
+            $"a held block keeps the clipmaps' origin and the next stepping block carries both frames' shift (got {bOwed.Shift.X})");
+
         // Decoupled 128 m obstacle bounds: area-wide lock for <= 112 m water keeps fountains covered at any player/camera distance.
         ReadOnlySpan<FluidWaterBox> fountainBoxes =
         [

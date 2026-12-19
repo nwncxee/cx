@@ -1446,7 +1446,7 @@ public sealed unsafe partial class AlloyRenderer
         bool fftCold = !a.FftInitialized;
         if (substeps == 0)
         {
-            FluidWater.PackBlock(out lastFb, 0, consumeReset: false);
+            FluidWater.PackHeldBlock(out lastFb);
             if (pinCapturedObsBounds) lastFb.ObsBounds = a.CapturedObsBounds;
             if (simCleared) lastFb.Counts.Z |= FluidWater.FlagReset;
             if (fftCold) lastFb.Counts.Z |= FluidWater.FlagFftReset;
@@ -3040,7 +3040,7 @@ public sealed unsafe partial class AlloyRenderer
 
         int blockBytes = Std140.BlockBytes<FluidBlock>();
         int substeps = Math.Max(FluidWater.PendingSubsteps, 0);
-        FluidWater.PackBlock(out FluidBlock partFb, 0, consumeReset: false);
+        FluidWater.PackHeldBlock(out FluidBlock partFb);
         partFb.Time.X = substeps > 0 ? Math.Clamp(partFb.Time.X * substeps, 0f, 0.05f) : 0f;
         partFb.Counts.Z &= ~FluidWater.FlagReset;
         if (s.UboStage.Length < blockBytes) s.UboStage = new byte[blockBytes];
@@ -3200,7 +3200,7 @@ public sealed unsafe partial class AlloyRenderer
             if (HeldBuffer.Doubled(vk, ref s.Ubo, ref s.UboCap, blockBytes, BufferUse.Uniform, MemoryKind.Upload, "vk fluid ubo"))
             {
                 if (s.UboStage.Length < blockBytes) s.UboStage = new byte[blockBytes];
-                FluidWater.PackBlock(out FluidBlock fb, 0, consumeReset: false);
+                FluidWater.PackHeldBlock(out FluidBlock fb);
                 fb.Counts.Z &= ~FluidWater.FlagReset;
                 Span<byte> dst = s.UboStage.AsSpan(0, blockBytes);
                 dst.Clear();

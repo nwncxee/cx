@@ -368,6 +368,11 @@ pub struct FluidWaterArea {
     pub pending_substeps: u32,
     pub shift_x: i32,
     pub shift_y: i32,
+    /// The origin the GPU clipmaps (`uFlSim`, `uFlGroundWet`) were last shifted to: set when a packed block
+    /// consumes the shift, so `shift_*` is always the whole distance from it to `origin_cell_*`.
+    pub has_gpu_origin: bool,
+    pub gpu_cell_x: i32,
+    pub gpu_cell_y: i32,
     pub needs_reset: bool,
     pub fft_init_dirty: bool,
     pub fft_ready: bool,
@@ -406,6 +411,9 @@ impl FluidWaterArea {
             pending_substeps: 0,
             shift_x: 0,
             shift_y: 0,
+            has_gpu_origin: false,
+            gpu_cell_x: 0,
+            gpu_cell_y: 0,
             needs_reset: true,
             fft_init_dirty: true,
             fft_ready: false,
@@ -1898,6 +1906,7 @@ impl FluidWaterCore {
         } else if quality_changed {
             self.quality_tier = quality_tier;
             self.area.has_origin = false;
+            self.area.has_gpu_origin = false;
             self.area.accum_us = 0;
             self.area.needs_reset = true;
             self.area.obs_dirty = true;
@@ -1991,19 +2000,27 @@ impl FluidWaterCore {
             self.area.has_origin = true;
             self.area.origin_cell_x = clip.origin_cell_x;
             self.area.origin_cell_y = clip.origin_cell_y;
-            self.area.shift_x = clip.shift_x;
-            self.area.shift_y = clip.shift_y;
-            clip_reset = clip.reset;
-            if clip.reset {
+            // The shift the GPU owes is measured from the origin its clipmaps hold, not from last frame's:
+            // frames whose block nobody consumed (water out of view) add up instead of being dropped, and
+            // a held distance of half the grid or more resets like a teleport.
+            let held = step_clipmap(
+                self.area.has_gpu_origin,
+                self.area.gpu_cell_x.clamp(-MAX_CELL_COORD, MAX_CELL_COORD),
+                self.area.gpu_cell_y.clamp(-MAX_CELL_COORD, MAX_CELL_COORD),
+                clip.origin_cell_x,
+                clip.origin_cell_y,
+                spec.grid_size,
+            );
+            self.area.shift_x = held.shift_x;
+            self.area.shift_y = held.shift_y;
+            clip_reset = clip.reset || held.reset;
+            if clip_reset {
                 self.area.needs_reset = true;
                 if self.area.pending_substeps == 0 {
                     self.area.pending_substeps = 1;
                 }
             }
-            self.area.obs_dirty = obs_capture_needed(self.area.obs_dirty, clip.moved, clip.reset);
-        } else {
-            self.area.shift_x = 0;
-            self.area.shift_y = 0;
+            self.area.obs_dirty = obs_capture_needed(self.area.obs_dirty, clip.moved, clip_reset);
         }
         self.area.sim_time_sec += dt_clamped;
         self.frame_seed = self
@@ -2048,6 +2065,24 @@ impl FluidWaterCore {
         }
     }
 
+    /// The world origin the GPU clipmaps are aligned to: where the last consumed block left them, or the
+    /// current origin before any block was consumed.
+    #[cfg_attr(verus_keep_ghost, verifier::external_body)]
+    pub fn gpu_origin_world(&self) -> (f32, f32) {
+        if !self.area.has_gpu_origin {
+            return self.origin_world();
+        }
+        let spec = quality_spec(self.quality_tier);
+        let cell_m = (spec.world_span_m as f32) / (spec.grid_size as f32);
+        (
+            (self.area.gpu_cell_x as f32) * cell_m,
+            (self.area.gpu_cell_y as f32) * cell_m,
+        )
+    }
+
+    /// The block for substep `substep_idx` of a frame that steps the simulation: the current origin, and on
+    /// substep 0 the whole shift the clipmaps owe. `consume_reset` (the frame's last substep) records that
+    /// the GPU clipmaps now sit at the current origin.
     #[allow(clippy::too_many_arguments)]
     #[cfg_attr(verus_keep_ghost, verifier::external_body)]
     pub fn pack_block(
@@ -2060,20 +2095,55 @@ impl FluidWaterCore {
         foam: f32,
         splash_strength: f32,
     ) -> FluidBlockRaw {
+        self.pack_block_at(substep_idx, consume_reset, false, splashes_on, clarity, caustics, foam, splash_strength)
+    }
+
+    /// The block for a frame that shifts no clipmap (no substep due, or only the drip or underwater pass
+    /// runs): the origin the GPU clipmaps still hold and a zero shift, so every reader of `uFlOrigin`
+    /// stays aligned with the textures. The owed shift is kept for the next stepping frame.
+    #[cfg_attr(verus_keep_ghost, verifier::external_body)]
+    pub fn pack_block_held(
+        &mut self,
+        splashes_on: bool,
+        clarity: f32,
+        caustics: f32,
+        foam: f32,
+        splash_strength: f32,
+    ) -> FluidBlockRaw {
+        self.pack_block_at(0, false, true, splashes_on, clarity, caustics, foam, splash_strength)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    #[cfg_attr(verus_keep_ghost, verifier::external_body)]
+    fn pack_block_at(
+        &mut self,
+        substep_idx: u32,
+        consume_reset: bool,
+        held: bool,
+        splashes_on: bool,
+        clarity: f32,
+        caustics: f32,
+        foam: f32,
+        splash_strength: f32,
+    ) -> FluidBlockRaw {
         let spec = quality_spec(self.quality_tier);
         let ctrl = substep_control(
             substep_idx,
-            self.area.shift_x,
-            self.area.shift_y,
+            if held { 0 } else { self.area.shift_x },
+            if held { 0 } else { self.area.shift_y },
             self.area.needs_reset,
             splashes_on,
             self.area.fft_ready,
             self.area.obs_ready,
         );
+        let (sim_wx, sim_wy) = if held { self.gpu_origin_world() } else { self.origin_world() };
         if consume_reset {
             self.area.needs_reset = false;
             self.area.shift_x = 0;
             self.area.shift_y = 0;
+            self.area.has_gpu_origin = true;
+            self.area.gpu_cell_x = self.area.origin_cell_x;
+            self.area.gpu_cell_y = self.area.origin_cell_y;
         }
 
         let (origin_wx, origin_wy) = self.origin_world();
@@ -2085,7 +2155,7 @@ impl FluidWaterCore {
             .wrapping_add(substep_idx.wrapping_mul(0x9E37_79B9));
 
         FluidBlockRaw {
-            origin: [origin_wx, origin_wy, span_f, 1.0 / span_f],
+            origin: [sim_wx, sim_wy, span_f, 1.0 / span_f],
             time: [FIXED_DT_SEC, self.area.sim_time_sec, cell_size, self.area.rain_rate],
             shift: [ctrl.shift_x as f32, ctrl.shift_y as f32, grid_f, 1.0 / grid_f],
             wind: [self.area.wind_dir[0], self.area.wind_dir[1], self.area.wind_speed, self.wave_scale],
@@ -4252,6 +4322,57 @@ mod tests {
         assert_eq!(f2.shift_x, 16);
         assert_eq!(f2.obs_dirty, 1);
         assert!((f2.origin_wx - f0.origin_wx - 2.0).abs() < 1e-4);
+    }
+
+    #[test]
+    fn clipmap_shift_adds_up_while_no_block_is_consumed() {
+        let mut core = FluidWaterCore::new();
+        let f0 = core.advance_frame(1, 1, QUALITY_MEDIUM, 10.0, 10.0, 0.0, 1.0, 0.0, 0.0, 0.017);
+        let b0 = core.pack_block(0, true, true, 1.0, 1.0, 1.0, 1.0);
+        assert_eq!(b0.origin[0], f0.origin_wx);
+
+        // Water out of view: two stepping frames each cross one 2 m snap cell and nobody consumes a block.
+        // The held block keeps the origin the GPU clipmaps sit at and shifts nothing.
+        let f1 = core.advance_frame(1, 2, QUALITY_MEDIUM, 12.5, 10.0, 0.0, 1.0, 0.0, 0.0, 0.017);
+        assert_eq!(f1.shift_x, 16);
+        let h1 = core.pack_block_held(true, 1.0, 1.0, 1.0, 1.0);
+        assert_eq!(h1.origin[0], f0.origin_wx);
+        assert_eq!((h1.shift[0], h1.shift[1]), (0.0, 0.0));
+        let f2 = core.advance_frame(1, 3, QUALITY_MEDIUM, 14.5, 10.0, 0.0, 1.0, 0.0, 0.0, 0.017);
+        assert_eq!(f2.shift_x, 32);
+        assert_eq!(f2.needs_reset, 0);
+
+        // Water back in view: substep 0 carries the whole owed shift with the current origin, once.
+        let b2 = core.pack_block(0, true, true, 1.0, 1.0, 1.0, 1.0);
+        assert_eq!(b2.shift[0], 32.0);
+        assert_eq!(b2.origin[0], f2.origin_wx);
+        assert_eq!(b2.counts[2] & FLAG_RESET, 0);
+        let h2 = core.pack_block_held(true, 1.0, 1.0, 1.0, 1.0);
+        assert_eq!(h2.origin[0], f2.origin_wx);
+        let f3 = core.advance_frame(1, 4, QUALITY_MEDIUM, 14.6, 10.0, 0.0, 1.0, 0.0, 0.0, 0.017);
+        assert_eq!(f3.shift_x, 0);
+    }
+
+    #[test]
+    fn clipmap_resets_once_the_held_shift_reaches_half_the_grid() {
+        let mut core = FluidWaterCore::new();
+        let _ = core.advance_frame(1, 1, QUALITY_MEDIUM, 10.0, 10.0, 0.0, 1.0, 0.0, 0.0, 0.017);
+        let _ = core.pack_block(0, true, true, 1.0, 1.0, 1.0, 1.0);
+
+        // 2 m a frame is 16 texels of Medium's 256: no single step is a teleport, the held sum is at 128.
+        let mut last = FluidFrameSummary::default();
+        for i in 1..=8 {
+            last = core.advance_frame(1, 1 + i, QUALITY_MEDIUM, 10.0 + 2.0 * i as f32, 10.0, 0.0, 1.0, 0.0, 0.0, 0.017);
+            if i < 8 {
+                assert_eq!(last.needs_reset, 0);
+                assert_eq!(last.shift_x, 16 * i);
+            }
+        }
+        assert_eq!(last.needs_reset, 1);
+        assert_eq!(last.shift_x, 0);
+        let b = core.pack_block(0, true, true, 1.0, 1.0, 1.0, 1.0);
+        assert_ne!(b.counts[2] & FLAG_RESET, 0);
+        assert_eq!(b.origin[0], last.origin_wx);
     }
 
     #[test]
