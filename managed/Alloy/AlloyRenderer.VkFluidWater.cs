@@ -282,6 +282,8 @@ public sealed unsafe partial class AlloyRenderer
         s.WaterFailed = false;
         s.UnderFailed = false;
         s.UnderWarmAttempted = false;
+        // the particle, under-water and lens steps record in Rust: their next drawing record says LIVE again
+        RustHost.cxrs_alloy_programs_drop(vk.Handle, RustHost.PassFluidFx);
     }
 
     /// <summary>Release persistent fluid simulation textures and buffers when fluid water is turned off.</summary>
