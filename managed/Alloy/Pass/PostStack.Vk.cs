@@ -552,7 +552,7 @@ internal static unsafe partial class PostStack
     private static AuxDrawn DrawStage(VkBackend vk, CommandList cl, ref RustAlloyStageFrame f, ImageId into, Format fmt, LoadOp load,
                                       Rect to, ExtenderLog log)
     {
-        f.Seq = (uint)AlloyRenderer.FrameSeq;
+        f.Seq = PostChainVk.Gen;
         (f.RectX, f.RectY, f.RectW, f.RectH) = (to.X, to.Y, to.W, to.H);
         f.Into = into.Value;
         f.Fmt = (byte)fmt;
@@ -919,7 +919,7 @@ internal static unsafe partial class PostStack
                                 Format fmt, LoadOp load, int w, int h, ExtenderLog log)
     {
         f.Slot = slot;
-        f.Seq = (uint)AlloyRenderer.FrameSeq;
+        f.Seq = PostChainVk.Gen;
         f.RectW = w; f.RectH = h;
         f.Into = into.Value;
         f.Fmt = (byte)fmt;

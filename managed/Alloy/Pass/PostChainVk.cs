@@ -49,6 +49,9 @@ internal static unsafe partial class PostChainVk
         public RustAlloyBloomOut Out;
         public BufferId Ubo;
         public int UboUsed;
+        /// <summary>Post frames begun on this device: the Rust post passes' uniform arenas start over on a new one, as
+        /// <see cref="UboUsed"/> does.</summary>
+        public uint Gen;
         public SamplerId Linear, Nearest, Repeat;
         public bool Said, VizSaid, EngineSaid, ResolveSaid;
         /// <summary>Both bloom stages are the embedded texts: no content override reached either, so the chain may run
@@ -200,7 +203,7 @@ internal static unsafe partial class PostChainVk
                 Gamma = gamma,
                 Vibrance = vibrance,
             },
-            Seq = (uint)AlloyRenderer.FrameSeq,
+            Seq = Gen,
             RectX = rect[0], RectY = rect[1], RectW = rect[2], RectH = rect[3],
             // the velocity viz rides the bloom input: the two views are exclusive by construction
             Images = PostImages(new Inputs(hdr, motion && !vel.IsNull ? vel : level0, sky.Image, Glow: glow.Layer,
@@ -261,7 +264,7 @@ internal static unsafe partial class PostChainVk
             Compute = compute ? (byte)1 : (byte)0,
             Thresh = new Vector2(Post.Threshold.V, MathF.Max(Post.Knee.V, 1e-4f)),
             Exposure = Post.Exposure.V,
-            Seq = (uint)AlloyRenderer.FrameSeq,
+            Seq = Gen,
             StandIn2D = AlloyRenderer.VkStandIn2D.Value,
             StandIn3D = AlloyRenderer.VkStandIn3D.Value,
         };
@@ -653,7 +656,15 @@ internal static unsafe partial class PostChainVk
     }
 
     /// <summary>The frame's post uniforms start over; once per Vulkan frame, ahead of the first post draw.</summary>
-    internal static void BeginFrame() => _s.UboUsed = 0;
+    internal static void BeginFrame()
+    {
+        _s.UboUsed = 0;
+        _s.Gen++;
+    }
+
+    /// <summary>The post frame being recorded, the sequence the Rust post passes start their uniform arenas over by. A
+    /// golden records several in one engine frame.</summary>
+    internal static uint Gen => _s.Gen;
 
     /// <summary>Post program <paramref name="label"/> from its two stages' GL text, its sizing tokens expanded as GL's
     /// compile expands them, translated and compiled. Null (logged) when a step refused.</summary>
