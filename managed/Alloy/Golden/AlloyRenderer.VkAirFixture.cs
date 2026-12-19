@@ -98,10 +98,9 @@ public sealed unsafe partial class AlloyRenderer
         };
         var windDir = new Vector4(1f, 0f, 1f, 0f);
         int* viewport = stackalloc int[4] { 0, 0, n, n };
-        var mask = new ColorAttachment(react, 0, 0, LoadOp.Load, StoreOp.Store, default);
         // the dust unclipped and the particles on a fixed clock, so the frame hashes the same on every run
-        return VkAirRecord(cl, s, c, in mask, true, ribbons, parts, in blk, in windDir, Vector4.Zero, AirFixtureNow, in view, in proj,
-                           viewport, 0.5f, 200f, log);
+        return VkAirRecord(cl, s, c, react, true, ribbons, parts, in blk, in windDir, Vector4.Zero, AirFixtureNow, in view, in proj,
+                           viewport, 0.5f, 200f, out bool laid) && laid;
     }
 
     /// <summary>A level floor at height 0 under the whole field, holding dust to 1.5 m and mist to 1 m, with no wind
@@ -166,15 +165,15 @@ public sealed unsafe partial class AlloyRenderer
         return true;
     }
 
-    /// <summary>Everything the fixture's own air state holds: its stages, buffers, images and sampler.</summary>
+    /// <summary>Everything the fixture's own air state holds: its stages, buffers, images and sampler. Rust's march goes
+    /// with it, so a live pass on this device loads its own again.</summary>
     private static void VkAirFixtureFree(VkBackend vk, VkAirState s)
     {
         VkDefStageFree(vk, ref s.Dust);
-        vk.Destroy(s.DustUpPipe);
+        RustHost.cxrs_alloy_programs_drop(vk.Handle, RustHost.PassAir);
         VkProgFree(vk, s.DustUpProg);
         foreach (VkAirGfxSlot g in (ReadOnlySpan<VkAirGfxSlot>)[s.Ribbons, s.Parts])
         {
-            vk.Destroy(g.Pipe);
             VkProgFree(vk, g.Prog);
             vk.Destroy(g.Buf);
         }
