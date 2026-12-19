@@ -176,12 +176,6 @@ pub const CAM_UNDERWATER_MARGIN_MM: i32 = 200;
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
 pub const MAX_BUOYANCY_OBJECTS: usize = 128;
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
-pub const BUOYANCY_MODE_OFF: u32 = 0;
-#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
-pub const BUOYANCY_MODE_CREATURES: u32 = 1;
-#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
-pub const BUOYANCY_MODE_ALL: u32 = 2;
-#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
 pub const CREATURE_BOB_DEPTH_NUM: u32 = 75;
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
 pub const CREATURE_BOB_RAMP_FULL_NUM: u32 = 95;
@@ -1002,23 +996,21 @@ pub fn clamp_buoyancy_milli(raw_milli: u32) -> u32 {
 }
 
 /// Resolve effective buoyancy strength in `[0..=BUOYANCY_STRENGTH_MAX_MILLI]` milli-units from
-/// the active knob mode (`Off` / `Creatures` / `All`), object class, per-instance `CxBuoyancy`
-/// override, `placeables.2da` model override, and `cx_water.2da` zone default.
+/// the object class, per-instance `CxBuoyancy` override, `placeables.2da` model override, and
+/// `cx_water.2da` zone default. What bobs is the server's to say, never the player's: a placeable
+/// nothing names stays still, and a swimming creature bobs unless its instance says otherwise.
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
     ensures
         r <= BUOYANCY_STRENGTH_MAX_MILLI,
-        mode == BUOYANCY_MODE_OFF ==> r == 0,
         (!is_creature && !is_placeable) ==> r == 0,
-        (mode != BUOYANCY_MODE_OFF && (is_creature || is_placeable) && has_inst && inst_milli == 0) ==> r == 0,
-        (mode != BUOYANCY_MODE_OFF && (is_creature || is_placeable) && has_inst && inst_milli <= BUOYANCY_STRENGTH_MAX_MILLI) ==> r == inst_milli,
-        (mode != BUOYANCY_MODE_OFF && is_placeable && !has_inst && has_model && model_milli == 0) ==> r == 0,
-        (mode != BUOYANCY_MODE_OFF && is_placeable && !has_inst && has_zone && zone_milli == 0) ==> r == 0,
-        (mode != BUOYANCY_MODE_OFF && is_creature && !is_placeable && !has_inst) ==> r == 1_000,
-        (mode == BUOYANCY_MODE_CREATURES && !is_creature && is_placeable && !has_inst && !has_model && !has_zone) ==> r == 0,
-        (mode == BUOYANCY_MODE_ALL && is_placeable && !has_inst && !has_model && !has_zone) ==> r == 1_000,
+        ((is_creature || is_placeable) && has_inst && inst_milli == 0) ==> r == 0,
+        ((is_creature || is_placeable) && has_inst && inst_milli <= BUOYANCY_STRENGTH_MAX_MILLI) ==> r == inst_milli,
+        (is_placeable && !has_inst && has_model && model_milli == 0) ==> r == 0,
+        (is_placeable && !has_inst && has_zone && zone_milli == 0) ==> r == 0,
+        (is_creature && !is_placeable && !has_inst) ==> r == 1_000,
+        (!is_creature && is_placeable && !has_inst && !has_model && !has_zone) ==> r == 0,
 ))]
 pub fn buoyancy_resolve_strength_milli(
-    mode: u32,
     is_creature: bool,
     is_placeable: bool,
     has_inst: bool,
@@ -1028,7 +1020,7 @@ pub fn buoyancy_resolve_strength_milli(
     has_zone: bool,
     zone_milli: u32,
 ) -> u32 {
-    if mode == BUOYANCY_MODE_OFF || (!is_creature && !is_placeable) {
+    if !is_creature && !is_placeable {
         return 0;
     }
     if has_inst {
@@ -1047,8 +1039,6 @@ pub fn buoyancy_resolve_strength_milli(
         return clamp_buoyancy_milli(zone_milli);
     }
     if is_creature {
-        1_000
-    } else if mode == BUOYANCY_MODE_ALL && is_placeable {
         1_000
     } else {
         0
@@ -6780,23 +6770,20 @@ mod tests {
 
     #[test]
     fn buoyancy_resolve_ramp_clamp_and_spring() {
-        // 4-tier precedence matrix: Off/neither -> inst -> model==0 -> zone==0 -> model -> zone -> creature -> All+placeable -> 0.
-        assert_eq!(buoyancy_resolve_strength_milli(BUOYANCY_MODE_OFF, true, false, true, 1500, false, 0, false, 0), 0);
-        assert_eq!(buoyancy_resolve_strength_milli(BUOYANCY_MODE_OFF, false, true, true, 1500, true, 1200, true, 800), 0);
-        assert_eq!(buoyancy_resolve_strength_milli(BUOYANCY_MODE_CREATURES, false, false, true, 1500, true, 1200, true, 800), 0);
-        assert_eq!(buoyancy_resolve_strength_milli(BUOYANCY_MODE_CREATURES, true, false, false, 0, false, 0, false, 0), 1000);
-        assert_eq!(buoyancy_resolve_strength_milli(BUOYANCY_MODE_CREATURES, true, false, true, 0, false, 0, false, 0), 0);
-        assert_eq!(buoyancy_resolve_strength_milli(BUOYANCY_MODE_CREATURES, true, false, true, 1400, false, 0, false, 0), 1400);
-        assert_eq!(buoyancy_resolve_strength_milli(BUOYANCY_MODE_CREATURES, false, true, false, 0, false, 0, false, 0), 0);
-        assert_eq!(buoyancy_resolve_strength_milli(BUOYANCY_MODE_CREATURES, false, true, false, 0, false, 0, true, 750), 750);
-        assert_eq!(buoyancy_resolve_strength_milli(BUOYANCY_MODE_CREATURES, false, true, false, 0, true, 1500, true, 750), 1500);
-        assert_eq!(buoyancy_resolve_strength_milli(BUOYANCY_MODE_CREATURES, false, true, false, 0, true, 1500, true, 0), 0);
-        assert_eq!(buoyancy_resolve_strength_milli(BUOYANCY_MODE_CREATURES, false, true, false, 0, true, 0, true, 900), 0);
-        assert_eq!(buoyancy_resolve_strength_milli(BUOYANCY_MODE_CREATURES, false, true, true, 1800, true, 0, true, 0), 1800);
-        assert_eq!(buoyancy_resolve_strength_milli(BUOYANCY_MODE_CREATURES, false, true, true, 9999, false, 0, false, 0), 2000);
-        assert_eq!(buoyancy_resolve_strength_milli(BUOYANCY_MODE_ALL, false, true, false, 0, false, 0, false, 0), 1000);
-        assert_eq!(buoyancy_resolve_strength_milli(BUOYANCY_MODE_ALL, false, true, false, 0, true, 0, false, 0), 0);
-        assert_eq!(buoyancy_resolve_strength_milli(BUOYANCY_MODE_ALL, false, true, false, 0, false, 0, true, 0), 0);
+        // Precedence matrix: neither -> inst -> model==0 -> zone==0 -> model -> zone -> creature -> 0.
+        assert_eq!(buoyancy_resolve_strength_milli(false, false, true, 1500, true, 1200, true, 800), 0);
+        assert_eq!(buoyancy_resolve_strength_milli(true, false, false, 0, false, 0, false, 0), 1000);
+        assert_eq!(buoyancy_resolve_strength_milli(true, false, true, 0, false, 0, false, 0), 0);
+        assert_eq!(buoyancy_resolve_strength_milli(true, false, true, 1400, false, 0, false, 0), 1400);
+        assert_eq!(buoyancy_resolve_strength_milli(false, true, false, 0, false, 0, false, 0), 0);
+        assert_eq!(buoyancy_resolve_strength_milli(false, true, false, 0, false, 0, true, 750), 750);
+        assert_eq!(buoyancy_resolve_strength_milli(false, true, false, 0, true, 1500, true, 750), 1500);
+        assert_eq!(buoyancy_resolve_strength_milli(false, true, false, 0, true, 1500, true, 0), 0);
+        assert_eq!(buoyancy_resolve_strength_milli(false, true, false, 0, true, 0, true, 900), 0);
+        assert_eq!(buoyancy_resolve_strength_milli(false, true, true, 1800, true, 0, true, 0), 1800);
+        assert_eq!(buoyancy_resolve_strength_milli(false, true, true, 9999, false, 0, false, 0), 2000);
+        assert_eq!(buoyancy_resolve_strength_milli(false, true, false, 0, true, 0, false, 0), 0);
+        assert_eq!(buoyancy_resolve_strength_milli(false, true, false, 0, false, 0, true, 0), 0);
 
         // Creature 75%..95% depth ramp (human 1800 mm -> 1350..1710 mm, halfling 1100 mm -> 825..1045 mm).
         assert_eq!(creature_buoyancy_ramp_milli(1350, 1800), 0);

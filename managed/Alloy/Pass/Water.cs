@@ -9,14 +9,11 @@ internal static class Water
 {
     internal static readonly KnobGroup G;
     internal static readonly Knob<bool> Enabled, Fluid, Splashes, WetLens;
-    internal static readonly Knob<string> FluidQuality, Buoyancy, Area;
+    internal static readonly Knob<string> FluidQuality, Area;
     internal static readonly Knob<float> Caustics, Foam, Clarity;
 
     /// <summary>The <see cref="FluidQuality"/> dropdown values, cheapest first.</summary>
     internal static readonly string[] QualityLevels = ["Low", "Medium", "High"];
-
-    /// <summary>The <see cref="Buoyancy"/> dropdown values.</summary>
-    internal static readonly string[] BuoyancyModes = ["Off", "Creatures", "All"];
 
     static Water()
     {
@@ -59,10 +56,6 @@ internal static class Water
             tier: Tier.Advanced, effect: Effect.Live,
             help: "How far light penetrates before deep-water absorption takes over. Lower = murky river or swamp; higher = clear coastal sea.")
             .AllowServer();
-        Buoyancy = G.Dropdown("buoyancy", "Wave buoyancy", BuoyancyModes, "Creatures",
-            tier: Tier.User, effect: Effect.Live,
-            help: "Bobs swimming creatures (above 75% of standing height, never below ground) and optional placeables with simulated waves. Creatures = auto for creatures, placeables.2da CxBuoyancy opt-in for placeables; All = auto for both unless CxBuoyancy 0 pins them.")
-            .AllowServer();
         Area = G.Text("area", "Water area alias", "",
             tier: Tier.ChatOnly, effect: Effect.Live,
             help: "Optional template area resref for instanced areas (CreateArea/CopyArea) so they inherit cx_water.2da rows. Empty uses the live area resref.",
@@ -76,7 +69,6 @@ internal static class Water
         Caustics.ShowIf = FluidOn;
         Foam.ShowIf = FluidOn;
         Clarity.ShowIf = FluidOn;
-        Buoyancy.ShowIf = FluidOn;
     }
 
     private static string Describe()

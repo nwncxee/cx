@@ -20,7 +20,6 @@ internal static partial class FluidWater
         bool wasEnabled = Water.Enabled.V;
         bool wasFluid = Water.Fluid.V;
         string wasQuality = Water.FluidQuality.V;
-        string wasBuoyancy = Water.Buoyancy.V;
         string wasArea = Water.Area.V;
         bool wasSplashes = Water.Splashes.V;
         float wasCaustics = Water.Caustics.V;
@@ -55,7 +54,6 @@ internal static partial class FluidWater
             Water.Enabled.SetTransient(wasEnabled);
             Water.Fluid.SetTransient(wasFluid);
             Water.FluidQuality.SetTransient(wasQuality);
-            Water.Buoyancy.SetTransient(wasBuoyancy);
             Water.Area.SetTransient(wasArea);
             Water.Splashes.SetTransient(wasSplashes);
             Water.Caustics.SetTransient(wasCaustics);
@@ -93,22 +91,14 @@ internal static partial class FluidWater
         check.Expect(Water.Splashes.ShowIf != null && !Water.Splashes.ShowIf()
                   && Water.WetLens.ShowIf != null && !Water.WetLens.ShowIf()
                   && Water.FluidQuality.ShowIf != null && !Water.FluidQuality.ShowIf()
-                  && Water.Buoyancy.ShowIf != null && !Water.Buoyancy.ShowIf()
                   && Water.Caustics.ShowIf != null && !Water.Caustics.ShowIf()
                   && Water.Foam.ShowIf != null && !Water.Foam.ShowIf()
                   && Water.Clarity.ShowIf != null && !Water.Clarity.ShowIf(),
             "fluid-dependent water controls stay hidden while water.fluid is off");
-        check.Expect(Water.Buoyancy.Default == "Creatures"
-                  && Water.Buoyancy.ChoiceCount == 3
-                  && Water.BuoyancyModes[0] == "Off"
-                  && Water.BuoyancyModes[1] == "Creatures"
-                  && Water.BuoyancyModes[2] == "All",
-            "water.buoyancy defaults to Creatures with Off/Creatures/All choices");
         Water.Fluid.SetTransient(true);
         Water.Splashes.SetTransient(true);
         check.Expect(Active && SplashesActive, "Active and SplashesActive turn on live");
         check.Expect(Water.Splashes.ShowIf!() && Water.WetLens.ShowIf!() && Water.FluidQuality.ShowIf!()
-                  && Water.Buoyancy.ShowIf!()
                   && Water.Caustics.ShowIf!() && Water.Foam.ShowIf!() && Water.Clarity.ShowIf!(),
             "fluid-dependent water controls become visible when water.fluid is on");
         Water.Splashes.SetTransient(false);
@@ -1038,19 +1028,17 @@ internal static partial class FluidWater
             "placeables.2da LowGore model inherits CxBuoyancy strength");
 
         // 2. Rust FFI 4-tier mode/inst/model/zone matrix & depth ramp + ground floor contract.
-        check.Expect(RustHost.FluidWaterBuoyancyResolveStrengthMilli(0u, true, false, true, 1500u, false, 0u, false, 0u) == 0u
-                  && RustHost.FluidWaterBuoyancyResolveStrengthMilli(1u, true, false, false, 0u, false, 0u, false, 0u) == 1000u
-                  && RustHost.FluidWaterBuoyancyResolveStrengthMilli(1u, false, true, false, 0u, false, 0u, false, 0u) == 0u
-                  && RustHost.FluidWaterBuoyancyResolveStrengthMilli(1u, false, true, false, 0u, false, 0u, true, 750u) == 750u
-                  && RustHost.FluidWaterBuoyancyResolveStrengthMilli(1u, false, true, false, 0u, true, 1200u, true, 750u) == 1200u
-                  && RustHost.FluidWaterBuoyancyResolveStrengthMilli(1u, false, true, false, 0u, true, 1200u, true, 0u) == 0u
-                  && RustHost.FluidWaterBuoyancyResolveStrengthMilli(1u, false, true, false, 0u, true, 0u, true, 900u) == 0u
-                  && RustHost.FluidWaterBuoyancyResolveStrengthMilli(1u, false, true, true, 1800u, true, 0u, true, 0u) == 1800u
-                  && RustHost.FluidWaterBuoyancyResolveStrengthMilli(2u, false, true, false, 0u, false, 0u, false, 0u) == 1000u
-                  && RustHost.FluidWaterBuoyancyResolveStrengthMilli(2u, false, true, false, 0u, true, 0u, false, 0u) == 0u
-                  && RustHost.FluidWaterBuoyancyResolveStrengthMilli(2u, false, true, false, 0u, false, 0u, true, 0u) == 0u
-                  && RustHost.FluidWaterBuoyancyResolveStrengthMilli(2u, false, false, true, 1500u, true, 1200u, true, 800u) == 0u,
-            "FluidWaterBuoyancyResolveStrengthMilli enforces 4-tier Off/Creatures/All + inst/model/zone rules");
+        check.Expect(RustHost.FluidWaterBuoyancyResolveStrengthMilli(true, false, false, 0u, false, 0u, false, 0u) == 1000u
+                  && RustHost.FluidWaterBuoyancyResolveStrengthMilli(false, true, false, 0u, false, 0u, false, 0u) == 0u
+                  && RustHost.FluidWaterBuoyancyResolveStrengthMilli(false, true, false, 0u, false, 0u, true, 750u) == 750u
+                  && RustHost.FluidWaterBuoyancyResolveStrengthMilli(false, true, false, 0u, true, 1200u, true, 750u) == 1200u
+                  && RustHost.FluidWaterBuoyancyResolveStrengthMilli(false, true, false, 0u, true, 1200u, true, 0u) == 0u
+                  && RustHost.FluidWaterBuoyancyResolveStrengthMilli(false, true, false, 0u, true, 0u, true, 900u) == 0u
+                  && RustHost.FluidWaterBuoyancyResolveStrengthMilli(false, true, true, 1800u, true, 0u, true, 0u) == 1800u
+                  && RustHost.FluidWaterBuoyancyResolveStrengthMilli(false, true, false, 0u, true, 0u, false, 0u) == 0u
+                  && RustHost.FluidWaterBuoyancyResolveStrengthMilli(false, true, false, 0u, false, 0u, true, 0u) == 0u
+                  && RustHost.FluidWaterBuoyancyResolveStrengthMilli(false, false, true, 1500u, true, 1200u, true, 800u) == 0u,
+            "FluidWaterBuoyancyResolveStrengthMilli enforces inst/model/zone rules and leaves an unnamed placeable still");
         check.Expect(RustHost.FluidWaterCreatureBuoyancyRampMilli(1350, 1800u) == 0u
                   && RustHost.FluidWaterCreatureBuoyancyRampMilli(1530, 1800u) == 500u
                   && RustHost.FluidWaterCreatureBuoyancyRampMilli(1710, 1800u) == 1000u
@@ -1066,7 +1054,6 @@ internal static partial class FluidWater
         check.Expect(LoadBuoyancyTableForTest(buoy2da) == 4, "reloaded placeables.2da CxBuoyancy table after Reset");
         Water.Enabled.SetTransient(true);
         Water.Fluid.SetTransient(true);
-        Water.Buoyancy.SetTransient("Creatures");
 
         DbId sc = SceneDb.Scenes.Alloc();
         DbId swimmer = SceneDb.Objects.Alloc();
@@ -1185,8 +1172,7 @@ internal static partial class FluidWater
             check.Expect(!boatPinProbe && boulderInstProbe && boatRestoredProbe,
                 $"per-instance CxBuoyancy pins boat ({boatPinProbe}), enables boulder ({boulderInstProbe}), and clears on reset ({boatRestoredProbe})");
 
-            // Mode 'All' lets un-annotated placeables bob while CxBuoyancy 0 keeps pinned boulder still.
-            Water.Buoyancy.SetTransient("All");
+            // A placeable no server data names never bobs, and the player has no setting that makes it.
             DbId crate = SceneDb.Objects.Alloc();
             if (!crate.IsNull)
             {
@@ -1194,9 +1180,9 @@ internal static partial class FluidWater
                 SetupObj(cri, crate, ObjFlag.Placeable | ObjFlag.Static, new Vector3(16f, 5f, 2.0f), new Vector3(15.5f, 4.5f, 1.6f), new Vector3(16.5f, 5.5f, 2.4f), new ModelDef { Name = "plc_crate01" });
                 list.Add(crate);
                 Frame(sc, 700, new Vector3(5f, 5f, 0.1f), Vector2.Zero, 0f, 0.016f);
-                check.Expect(TryGetBuoyancyState(cri, out _, out _, out _, out _, out bool crProbe, out _) && crProbe
+                check.Expect(!TryGetBuoyancyState(cri, out _, out _, out _, out _, out _, out _)
                           && !TryGetBuoyancyState(bli, out _, out _, out _, out _, out _, out _),
-                    "All mode probes un-annotated placeables while keeping placeables.2da CxBuoyancy 0 pinned");
+                    "an un-annotated placeable touching water is never tracked, nor is a placeables.2da CxBuoyancy 0 pin");
                 SceneDb.ObjVisible[cri] = false;
                 SceneDb.ObjFlags[cri] = ObjFlag.None;
                 SceneDb.ObjKindOf[cri] = ObjKind.Free;
