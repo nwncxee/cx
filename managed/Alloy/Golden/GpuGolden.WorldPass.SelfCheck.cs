@@ -12,7 +12,10 @@ namespace CX.Alloy;
 /// cutout's holes and the overlap's nearer quad. Both recordings matched VkBatch's C# body bit for bit before it
 /// stopped recording these passes. The decal pass (the same pass, its decal kind) then takes the opaque pair as ground
 /// decals on their own prepassed surfaces: both recordings must fill the layer over the pair and nowhere else, and
-/// agree on it bit for bit; the layer and the passes before it matched VkBatch's C# decal recording bit for bit.
+/// agree on it bit for bit; the layer and the passes before it matched VkBatch's C# decal recording bit for bit. Last
+/// the mover sweep (its mover kind, from the sweep's own command buffer) draws the opaque pair and the cutout as movers
+/// under a camera that moved: each must carry the parallax of its depth, the cutout none through its holes, the keyhole
+/// batch none at all, both recordings bit for bit alike.
 /// </summary>
 internal static partial class GpuGolden
 {
@@ -28,6 +31,57 @@ internal static partial class GpuGolden
         WorldDecalInvariants(check, rs[0]!, "direct");
         WorldDecalInvariants(check, rs[1]!, "indirect");
         WorldDecalSame(check, rs[0]!, rs[1]!);
+        WorldMoverInvariants(check, rs[0]!, "direct");
+        WorldMoverInvariants(check, rs[1]!, "indirect");
+        WorldMoverSame(check, rs[0]!, rs[1]!);
+    }
+
+    /// <summary>The velocity a still surface at depth z shows when the camera moved: the camera stood
+    /// <see cref="AlloyRenderer.WorldFixtureCameraWas"/> to the right, so the surface stood that far left of it, which
+    /// at z's distance is a shift of that much over the half-width of the view there, in pixels.</summary>
+    private static float WorldMoverParallax(float z)
+        => -AlloyRenderer.WorldFixtureCameraWas / (10f - z) * 0.5f * AlloyRenderer.WorldFixtureSide;
+
+    /// <summary>The mover sweep: its three movers drawn, the opaque pair's columns moving with their own parallax (the
+    /// nearer quad more), the cutout's column moving on its solid texels and still through its holes (an EQUAL test
+    /// against the depth behind them), and the keyhole batch, no mover, left at rest.</summary>
+    private static void WorldMoverInvariants(Checker check, AlloyRenderer.WorldFixtureFrame f, string what)
+    {
+        const int side = AlloyRenderer.WorldFixtureSide;
+        check.Expect(f.MoverDrawn == AlloyRenderer.WorldFixtureMovers.Length,
+                     $"world golden {what}: the mover sweep drew its {AlloyRenderer.WorldFixtureMovers.Length} movers (drew {f.MoverDrawn})");
+        int row = side / 2 * side;
+        ReadOnlySpan<float> px = [-8f, -3.5f], pz = [0f, 2f];
+        for (int k = 0; k < px.Length; k++)
+        {
+            System.Numerics.Vector2 v = f.Vel[row + WorldPassColumn(px[k], pz[k])];
+            float want = WorldMoverParallax(pz[k]);
+            check.Expect(MathF.Abs(v.X - want) < 0.01f && MathF.Abs(v.Y) < 0.01f,
+                         $"world golden {what}: the {(k == 0 ? "far" : "near")} quad moves with its parallax ({v.X}, {v.Y}; want {want}, 0)");
+        }
+        System.Numerics.Vector2 still = f.Vel[row + WorldPassColumn(-0.5f, 0.5f)];
+        check.Expect(still == System.Numerics.Vector2.Zero, $"world golden {what}: the keyhole batch is no mover ({still.X}, {still.Y})");
+        int col = WorldPassColumn(1.75f, 1f), moving = 0, rest = 0, other = 0;
+        float cut = WorldMoverParallax(1f);
+        for (int y = 0; y < side; y++)
+        {
+            System.Numerics.Vector2 v = f.Vel[y * side + col];
+            if (v == System.Numerics.Vector2.Zero) rest++;
+            else if (MathF.Abs(v.X - cut) < 0.01f && MathF.Abs(v.Y) < 0.01f) moving++;
+            else other++;
+        }
+        check.Expect(moving > 0 && rest > 0 && other == 0,
+                     $"world golden {what}: the cutout moves on its texels and not through its holes ({moving} moving, {rest} at rest, {other} else)");
+    }
+
+    private static void WorldMoverSame(Checker check, AlloyRenderer.WorldFixtureFrame a, AlloyRenderer.WorldFixtureFrame b)
+    {
+        int differ = 0;
+        for (int i = 0; i < a.Vel.Length; i++)
+            if (BitConverter.SingleToUInt32Bits(a.Vel[i].X) != BitConverter.SingleToUInt32Bits(b.Vel[i].X)
+                || BitConverter.SingleToUInt32Bits(a.Vel[i].Y) != BitConverter.SingleToUInt32Bits(b.Vel[i].Y))
+                differ++;
+        check.Expect(differ == 0, $"world golden: direct and indirect mover velocities agree ({differ} pixels differ)");
     }
 
     /// <summary>The decal layer over the opaque pair: live, both draws drawn, a decal at each quad's column with its
