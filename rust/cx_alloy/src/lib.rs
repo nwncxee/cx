@@ -77,6 +77,7 @@ pub mod deferred;
 pub mod device;
 pub mod dof;
 pub mod encoded;
+pub mod fluid_fx;
 pub mod fog;
 pub mod fsr;
 pub mod hdr_space;
@@ -95,6 +96,7 @@ pub mod sky;
 pub mod sky_view;
 pub mod ssao;
 pub mod ssr;
+pub mod water;
 pub mod weather;
 pub mod world;
 pub mod wx_surface;
@@ -161,6 +163,11 @@ pub const PASS_WEATHER: u8 = 54;
 pub const PASS_WX_SURFACE: u8 = 55;
 /// The air pass ([`air`]): the dust march (its lift and draws are colour programs).
 pub const PASS_AIR: u8 = 56;
+/// The water snapshot ([`water`]): the framebuffer copy the water stages read; no programs.
+pub const PASS_WATER: u8 = 57;
+/// The fluid effects ([`fluid_fx`]): the splash particles and the underwater lens (colour programs; it only drops
+/// here).
+pub const PASS_FLUID_FX: u8 = 58;
 /// Order-independent transparency's composite ([`oit`]): two reflected slots, three compute ones.
 pub const PASS_OIT: u8 = 60;
 /// The alpha-to-coverage layer ([`cover`]): its seed and resolve, two reflected slots.
@@ -233,6 +240,7 @@ pub fn drop_programs(dev: &impl PassDevice, pass: u8) -> bool {
         PASS_WEATHER => weather::WEATHER.lock().drop_programs(dev),
         PASS_WX_SURFACE => wx_surface::WX_SURFACE.lock().drop_programs(dev),
         PASS_AIR => air::AIR.lock().drop_programs(dev),
+        PASS_FLUID_FX => fluid_fx::FLUID_FX.lock().drop_programs(dev),
         PASS_OIT => oit::OIT.lock().drop_programs(dev),
         PASS_COVER => cover::COVER.lock().drop_programs(dev),
         PASS_SSR => ssr::SSR.lock().drop_programs(dev),
@@ -266,6 +274,8 @@ pub fn forget_device(key: usize) {
     weather::WEATHER.lock().forget(key);
     wx_surface::WX_SURFACE.lock().forget(key);
     air::AIR.lock().forget(key);
+    water::WATER.lock().forget(key);
+    fluid_fx::FLUID_FX.lock().forget(key);
     oit::OIT.lock().forget(key);
     cover::COVER.lock().forget(key);
     ssr::SSR.lock().forget(key);

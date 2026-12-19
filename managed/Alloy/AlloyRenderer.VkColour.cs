@@ -405,7 +405,7 @@ public sealed unsafe partial class AlloyRenderer
     private const int ColourTargets = 8;
 
     /// <summary>Which attachment set a pipeline draws into.</summary>
-    private enum VkTargets : byte { Prepass, Colour, Forward, Decal, Mask, Velocity, ColourRefl, Probe, Oit, ForwardDepth, Cover, Glow, OitDepth, CoverDepth, ColourDry, ColourReflDry, OitFoliage, Cast, Particles, ParticlesGlow, Halos, Screen, WeatherLate, StormSky, Storm }
+    private enum VkTargets : byte { Prepass, Colour, Forward, Decal, Mask, Velocity, ColourRefl, Probe, Oit, ForwardDepth, Cover, Glow, OitDepth, CoverDepth, ColourDry, ColourReflDry, OitFoliage, Cast, Particles, ParticlesGlow, Halos, Screen, WeatherLate, StormSky, Storm, Falls }
 
     /// <summary>The eight per-batch values, in <c>VkGlsl.Push</c>'s order; <see cref="Pull"/> is a wash batch's
     /// <see cref="WorldDepth.Pull"/> and zero for every other.</summary>
@@ -1846,7 +1846,7 @@ public sealed unsafe partial class AlloyRenderer
     {
         VkColourState s = _vkc;
         if (s.Dev != vk || cascades.IsNull || MeshArena.VkEbo.IsNull || size <= 0) return;
-        if (s.Progs[(int)VkPrograms.Id.Depth] is not { } p) return;
+        if (s.Progs[(int)VkPrograms.Id.Depth] is null) return;
         int wFrom = _clsStart[(int)AlloyClass.Water], wTo = _clsEnd[(int)AlloyClass.Water];
         if (wTo <= wFrom) return;
         VkWaterState w = _vkWater;
@@ -1881,13 +1881,13 @@ public sealed unsafe partial class AlloyRenderer
                 Array.Resize(ref w.CoverSlotList, cap);
                 Array.Resize(ref w.CoverFmt, cap);
                 Array.Resize(ref w.CoverCount, cap);
-                Array.Resize(ref w.CoverFirst, cap);
+                Array.Resize(ref w.CoverOff, cap);
                 Array.Resize(ref w.CoverBase, cap);
             }
             w.CoverSlotList[n] = slot;
             w.CoverFmt[n] = (byte)fmt;
             w.CoverCount[n] = idxCount;
-            w.CoverFirst[n] = (int)((long)off / sizeof(ushort));
+            w.CoverOff[n] = off;
             w.CoverBase[n] = baseVert;
             fmtCount[fmt]++;
             n++;
@@ -1898,7 +1898,7 @@ public sealed unsafe partial class AlloyRenderer
             int cap = Math.Max(64, n);
             w.CoverOrderSlot = new int[cap];
             w.CoverOrderCount = new int[cap];
-            w.CoverOrderFirst = new int[cap];
+            w.CoverOrderOff = new nint[cap];
             w.CoverOrderBase = new int[cap];
         }
         Span<int> fmtStart = stackalloc int[MeshArena.Formats];
@@ -1910,47 +1910,10 @@ public sealed unsafe partial class AlloyRenderer
             int dst = fmtCursor[w.CoverFmt[i]]++;
             w.CoverOrderSlot[dst] = w.CoverSlotList[i];
             w.CoverOrderCount[dst] = w.CoverCount[i];
-            w.CoverOrderFirst[dst] = w.CoverFirst[i];
+            w.CoverOrderOff[dst] = w.CoverOff[i];
             w.CoverOrderBase[dst] = w.CoverBase[i];
         }
-        if (!HeldBuffer.Doubled(vk, ref w.CoverSlots, ref w.CoverSlotCap, (long)n * sizeof(int),
-                                BufferUse.Storage, MemoryKind.Upload, "vk water cover slots"))
-            return;
-        cl.UpdateBuffer(w.CoverSlots, 0, MemoryMarshal.AsBytes(w.CoverOrderSlot.AsSpan(0, n)));
-        CommandList side = s.Side!;
-        side.Reset();
-        int arena0 = s.ArenaUsed;
-        int* viewport = stackalloc int[4] { 0, 0, size, size };
-        Matrix4x4 vp = WorldDepth.FoldGl(coverVp);
-        var depth = new DepthState(true, true, GlDepth.NearerOrEqual);
-        var raster = new RasterState(CullMode.None, DepthClamp: vk.HasDepthClamp);
-        var push = new VkBatchPush { AlphaCut = -1f };
-        bool any = false, bound = false;
-        VkPassStart(side, size, size);
-        for (int f = 0; f < MeshArena.Formats; f++)
-        {
-            int len = fmtCount[f];
-            if (len == 0) continue;
-            PipelineId pipe = VkPipeline(p, f, VkTargets.CoverDepth, 0);
-            if (pipe.IsNull) continue;
-            if (!bound)
-            {
-                if (!VkBindProgram(side, p, vp, viewport, 0f, 0f, w.CoverSlots, 0)) return;
-                bound = true;
-            }
-            side.SetPipeline(pipe);
-            side.SetDepthState(depth);
-            side.SetRasterState(raster);
-            side.BindVertexBuffer(MeshArena.VkVbo((MeshArena.Fmt)f));
-            int start = fmtStart[f];
-            push.DrawBase = start;
-            side.PushConstants(0, MemoryMarshal.AsBytes(new ReadOnlySpan<VkBatchPush>(in push)));
-            side.DrawIndexedMulti(w.CoverOrderCount.AsSpan(start, len), w.CoverOrderFirst.AsSpan(start, len),
-                                  w.CoverOrderBase.AsSpan(start, len));
-            any = true;
-        }
-        if (!any) return;
-        VkFlushPass(cl, side, arena0, new RenderPassDesc(default, new DepthAttachment(cascades, 0, layer, LoadOp.Load, StoreOp.Store, GlDepth.Clear)));
+        VkWaterCoverRecord(vk, cl, w, fmtCount, n, cascades, layer, size, in coverVp);
     }
 
     /// <summary>Depth-only <c>D32F</c> pipeline for the top-down fluid obstacle and water depth captures.

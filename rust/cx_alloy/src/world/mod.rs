@@ -66,6 +66,9 @@ pub mod targets {
     pub const STORM_SKY: u8 = 23;
     /// The storm's flash scatter and bolts: the scene colour (its alpha kept) and the mask, over the scene depth.
     pub const STORM: u8 = 24;
+    /// The waterfalls: [`PARTICLES`]'s layer over the scene depth, alpha-blended over a separate alpha (one over
+    /// one minus source alpha).
+    pub const FALLS: u8 = 25;
 }
 
 /// What a bind's program writes, for the variants that depend on it ([`WorldBind::flags`]).
@@ -94,6 +97,8 @@ pub mod plain {
     pub const DIRECT: u8 = 2;
     /// `len` instances from instance `start` (read as the base instance), of `group` vertices each.
     pub const INSTANCED: u8 = 3;
+    /// `len` vertices from vertex `start` of the batch's own `vertices` laid out by its `layout`, one instance.
+    pub const VERTICES: u8 = 4;
 }
 
 /// Which of the frame's world passes a record is ([`WorldFrame::kind`]): named in its LIVE line, said once each.
@@ -128,6 +133,10 @@ pub mod kind {
     pub const STORM: u8 = 26;
     /// One past the last.
     pub const COUNT: u8 = 27;
+    /// The water planes stamped into a cover layer (`weather.waterroof`), past the run the colour pass numbers.
+    pub const WATER_COVER: u8 = 30;
+    pub const FLUID_WATER: u8 = 31;
+    pub const FLUID_FALLS: u8 = 32;
 
     /// `k`'s name in a LIVE line.
     pub const fn name(k: u8) -> &'static str {
@@ -159,6 +168,9 @@ pub mod kind {
             WEATHER_MOTION => "the precipitation velocity",
             STORM_SKY => "the storm clouds",
             STORM => "the storm flash and bolts",
+            WATER_COVER => "the water cover",
+            FLUID_WATER => "the fluid water",
+            FLUID_FALLS => "the waterfalls",
             _ => "a world pass",
         }
     }
@@ -292,9 +304,9 @@ pub struct WorldBatch {
     pub drawn: u8,
     /// The shim's own (what to undo for a batch that sat out); not read here.
     pub tag: u8,
-    /// A plain batch ([`plain`]) reads no vertices and no index, `layout` and `vertices` null, and pushes its
-    /// `push` as it is: [`plain::COMMANDS`] draws its commands with no count, [`plain::DIRECT`] its vertices,
-    /// [`plain::INSTANCED`] its instances.
+    /// A plain batch ([`plain`]) reads no index, and no vertices but [`plain::VERTICES`]'s own, and pushes its
+    /// `push` as it is: [`plain::COMMANDS`] draws its commands with no count, [`plain::DIRECT`] and
+    /// [`plain::VERTICES`] their vertices, [`plain::INSTANCED`] its instances.
     pub plain: u8,
     /// Its triangles are a strip.
     pub strip: u8,
@@ -396,6 +408,7 @@ impl WorldState {
                     match b.plain {
                         plain::NO => !f.index.is_null() && !b.layout.is_null() && !b.vertices.is_null(),
                         plain::COMMANDS => !f.commands.is_null(),
+                        plain::VERTICES => !b.layout.is_null() && !b.vertices.is_null(),
                         _ => matches!(b.plain, plain::DIRECT | plain::INSTANCED),
                     }
                 })
@@ -477,8 +490,11 @@ impl WorldState {
                 r.depth_state(b.depth);
                 r.raster_state(b.raster);
                 if b.plain != plain::NO {
+                    if b.plain == plain::VERTICES {
+                        r.vertex_buffer(b.vertices, 0);
+                    }
                     r.push(0, bytemuck::bytes_of(&b.push));
-                    r.draw(if b.plain == plain::DIRECT {
+                    r.draw(if matches!(b.plain, plain::DIRECT | plain::VERTICES) {
                         Draw::Plain { verts: b.len, insts: 1, first_vert: b.start, first_inst: 0 }
                     } else if b.plain == plain::INSTANCED {
                         Draw::Plain { verts: b.group, insts: b.len, first_vert: 0, first_inst: b.start }
@@ -505,7 +521,7 @@ impl WorldState {
                 }
                 b.drawn = 1;
                 drawn += 1;
-                draws += if matches!(b.plain, plain::DIRECT | plain::INSTANCED) { 1 } else { b.len };
+                draws += if matches!(b.plain, plain::DIRECT | plain::INSTANCED | plain::VERTICES) { 1 } else { b.len };
             }
             r.close();
         });
@@ -526,7 +542,8 @@ impl WorldState {
                 status::RECORDED
             }
         };
-        let bit = 1u32 << f.kind.min(kind::COUNT);
+        // a kind past the run takes its own bit up to the word's last, which the rest share
+        let bit = 1u32 << f.kind.min(31);
         if drawn > 0 && out.status == status::RECORDED && self.live & bit == 0 {
             self.live |= bit;
             let said = if self.sat_out > 0 { alloc::format!(", {} sat out", self.sat_out) } else { alloc::string::String::new() };
@@ -642,7 +659,7 @@ pub fn pipe_state(f: &WorldFrame, b: &WorldBatch, prog_flags: u8) -> Option<Pipe
             blend[3] = blend[2];
         }
         // the particles' class blend over the layer (the batch's pair), the mask coverage over coverage
-        targets::PARTICLES | targets::PARTICLES_GLOW | targets::HALOS => {
+        targets::PARTICLES | targets::PARTICLES_GLOW | targets::HALOS | targets::FALLS => {
             if b.targets == targets::HALOS {
                 t.depth = Format::Unknown as u8;
             }
@@ -694,6 +711,9 @@ pub fn pipe_state(f: &WorldFrame, b: &WorldBatch, prog_flags: u8) -> Option<Pipe
     if b.blend != 0 && b.targets != targets::PREPASS {
         let k = b.blend - 1;
         blend[0] = blend_raw(colour::engine_factor(k >> 3), colour::engine_factor(k & 7));
+    }
+    if b.targets == targets::FALLS {
+        blend[0] = AttachmentBlend { src_a: BlendFactor::One as u8, ..blend_of(BlendFactor::SrcAlpha, BlendFactor::OneMinusSrcAlpha) };
     }
     if matches!(b.targets, targets::STORM_SKY | targets::STORM) {
         blend[0].src_a = BlendFactor::Zero as u8;
