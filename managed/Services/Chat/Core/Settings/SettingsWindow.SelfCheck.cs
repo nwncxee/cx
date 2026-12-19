@@ -198,13 +198,28 @@ public sealed partial class SettingsWindow
 
         check.Expect(s.Rows.Find(r => r.Ctl == KnobKind.Text && r.Act != SetAct.TabLabel && r.Act != SetAct.TabFilter) == null, "the tell pin is not a setting (no pin row)");
 
-        // Text filters: a kind list and a text box under each channel that is on (Talk went off above, so eight), the first explaining them.
-        var boxes = s.Rows.FindAll(r => r.Act == SetAct.TabFilter && r.Key == "1");
-        var kinds = s.Rows.FindAll(r => r.Act == SetAct.TabFilterKind && r.Key == "1");
-        check.Expect(boxes.Count == 8 && boxes.TrueForAll(r => r.Bit != 0x001 && r.Value == ""), "an empty filter box sits under each channel that is on, none under one that is off");
-        check.Expect(kinds.Count == 8 && kinds.TrueForAll(r => r.Ctl == KnobKind.Dropdown && r.Choices!.Length == 4 && r.Choices[r.Selected] == "Contains"),
-          "each box has its kind list above it, on Contains until another is picked");
-        check.Expect(kinds[0].Help.Length > 0 && kinds[1].Help.Length == 0 && boxes[0].Help.Length == 0, "the first kind list carries the explanation, the rest stay compact");
+        // Text filters: a channel that is on (Talk went off above, so eight) has a Filter button beside its toggle; a press
+        // on it opens that channel's filter under it, one at a time, and leaves the toggle alone.
+        var chans = s.Rows.FindAll(r => r.Act == SetAct.TabChannel && r.Key == "1");
+        check.Expect(chans.FindAll(r => r.Side == SettingsWindow.FilterButton && !r.SideOn && r.SideW > 0f).Count == 8 && chans.Find(r => r.Bit == 0x001)!.Side == "",
+          "each channel that is on has a Filter button, a channel that is off has none");
+        check.Expect(!s.Rows.Exists(r => r.Act is SetAct.TabFilter or SetAct.TabFilterKind or SetAct.TabFilterName), "no filter is open until its button is pressed");
+        Row Chan(uint bit) => s.Rows.Find(r => r.Act == SetAct.TabChannel && r.Key == "1" && r.Bit == bit)!;
+        void PressSide(uint bit)
+        {
+            Row r = Chan(bit); Reveal(s, r);
+            s.Panel.SideRect(r, s.Panel.RowTop(r), out float x0, out float x1, out float y0, out float y1);
+            s.MouseDown((x0 + x1) / 2f, (y0 + y1) / 2f, win); s.MouseUp();
+        }
+        uint filterMask = win.Tabs[1].ChannelMask;
+        PressSide(0x080);
+        int at = s.Rows.IndexOf(Chan(0x080));
+        check.Expect(win.Tabs[1].ChannelMask == filterMask && Chan(0x080).On && Chan(0x080).SideOn, "the button opens the filter and does not flip the channel");
+        check.Expect(s.Rows[at + 1] is { Act: SetAct.TabFilterKind, Ctl: KnobKind.Dropdown, InAccordion: true, Bit: 0x080 } k0 && k0.Choices!.Length == 4
+                     && k0.Selected == 0 && k0.Help.Length > 0
+                     && s.Rows[at + 2] is { Act: SetAct.TabFilter, Ctl: KnobKind.Text, InAccordion: true, Value: "" }
+                     && s.Rows[at + 3].Act == SetAct.TabChannel,
+          "the open filter sits under its channel: the kind list, on the first kind, and an empty text box; Feedback has no speaker to match");
         Row Box(uint bit) => s.Rows.Find(r => r.Act == SetAct.TabFilter && r.Key == "1" && r.Bit == bit)!;
         Row Kind(uint bit) => s.Rows.Find(r => r.Act == SetAct.TabFilterKind && r.Key == "1" && r.Bit == bit)!;
         void PickKind(uint bit, FilterKind k)
@@ -224,14 +239,18 @@ public sealed partial class SettingsWindow
         check.Expect(win.Tabs[1].Matches(xp) && !win.Tabs[1].Matches(loot) && win.Tabs[1].Matches(said),
           "the tab keeps the Feedback lines containing the text whatever their capitals, drops the rest, and leaves other channels alone");
         check.Expect(win.Tabs[0].Matches(loot), "another tab of the window is not filtered");
+        check.Expect(Chan(0x080).Side == SettingsWindow.FilterButtonOn && Chan(0x080).SideOn, "the button says the channel is filtered");
         PickKind(0x080, FilterKind.EndsWith);
         check.Expect(!s.Panel.Drop.Open && win.Tabs[1].Filters?.Of(0x080) is { Kind: FilterKind.EndsWith, Pattern: "experience" } && !win.Tabs[1].Matches(xp)
-                     && Kind(0x080).Choices![Kind(0x080).Selected] == "Ends with",
+                     && SettingsWindow.FilterKinds[Kind(0x080).Selected] == FilterKind.EndsWith,
           "picking another kind keeps the text and reads it the new way");
         PickKind(0x080, FilterKind.StartsWith);
         check.Expect(win.Tabs[1].Matches(xp) && !win.Tabs[1].Matches(loot), "Starts with keeps the lines that open with the text");
         // A kind picked on an empty box waits for its text.
         var shout = new ChatLine(0x004, "", 0, "", System.Array.Empty<ColorRun>(), System.DateTime.UtcNow, "Bob: [Shout] Rope for sale");
+        PressSide(0x004);
+        check.Expect(s.Rows.FindAll(r => r.Act == SetAct.TabFilter).Count == 1 && Box(0x004) != null && Chan(0x080).Side == SettingsWindow.FilterButtonOn,
+          "opening another channel's filter closes the first, whose button still says it is filtered");
         PickKind(0x004, FilterKind.StartsWith);
         check.Expect(win.Tabs[1].Filters?.Of(0x004) is { Kind: FilterKind.StartsWith, Pattern: "", Valid: false } && win.Tabs[1].Matches(shout) && Box(0x004).Help.Length == 0,
           "a kind picked before any text is remembered and filters nothing");
@@ -242,8 +261,8 @@ public sealed partial class SettingsWindow
         check.Expect(win.Tabs[1].Matches(shout), "Contains finds the same text inside the line");
         // A speech channel's filter reads what was said unless told to read the name too; Feedback has no name to read.
         var names = s.Rows.FindAll(r => r.Act == SetAct.TabFilterName && r.Key == "1");
-        check.Expect(names.Count == 5 && names.TrueForAll(r => r.Ctl == KnobKind.Toggle && !r.On && r.Bit != 0x080) && names[0].Help.Length > 0 && names[1].Help.Length == 0,
-          "each speech channel that is on has a name toggle, off, the first explaining it");
+        check.Expect(names.Count == 1 && names[0] is { Ctl: KnobKind.Toggle, On: false, Bit: 0x004, InAccordion: true } && names[0].Help.Length > 0,
+          "a speech channel's open filter ends in the toggle that matches the speaker's name too, off");
         Row Name(uint bit) => s.Rows.Find(r => r.Act == SetAct.TabFilterName && r.Key == "1" && r.Bit == bit)!;
         PressBox(s, win, Box(0x004));
         for (int i = 0; i < 3; i++) s.EditBackspace();
@@ -257,7 +276,10 @@ public sealed partial class SettingsWindow
         PressBox(s, win, Box(0x004));
         for (int i = 0; i < 3; i++) s.EditBackspace();
         s.CommitEdit(win);
-        check.Expect(win.Tabs[1].Filters?.Of(0x004) == null, "emptying a Contains box leaves no filter on the channel");
+        check.Expect(win.Tabs[1].Filters?.Of(0x004) == null && Chan(0x004).Side == SettingsWindow.FilterButton, "emptying a Contains box leaves no filter on the channel");
+        PressSide(0x004);
+        check.Expect(!s.Rows.Exists(r => r.Act is SetAct.TabFilter or SetAct.TabFilterKind or SetAct.TabFilterName) && !Chan(0x004).SideOn, "a second press on the button closes the filter");
+        PressSide(0x080);
         // The advanced kind: the text is a regular expression.
         PickKind(0x080, FilterKind.Regex);
         PressBox(s, win, Box(0x080));
@@ -279,6 +301,7 @@ public sealed partial class SettingsWindow
         for (int i = 0; i < 5; i++) s.EditBackspace();
         s.CommitEdit(win);
         check.Expect(win.Tabs[1].Filters == null && Box(0x080).Value == "" && win.Tabs[1].Matches(loot), "an empty commit removes the filter");
+        PressSide(0x080);
 
         // The header's Copy this window hands the shell a request.
         s.Panel.HeaderButtonRect(out float cbx0, out float cbx1, out float cby0, out float cby1);

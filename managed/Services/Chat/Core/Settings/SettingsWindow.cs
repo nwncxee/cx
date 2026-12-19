@@ -82,6 +82,7 @@ public sealed partial class SettingsWindow
             Source = () => { if (_win != null) Layout(_win); },
             CategoryPicked = OnCategoryPicked,
             RowPressed = OnRowPressed,
+            SidePressed = OnSidePressed,
             ApplyValue = OnApplyValue,
             CommitLabel = OnCommitLabel,
         };
@@ -239,8 +240,9 @@ public sealed partial class SettingsWindow
     }
 
     /// <summary>The tab editor: label, the channel filter with a text filter under each channel that is on (what
-    /// kind it is, its text, and on a speech channel whether it reads the speaker's name too), remove. Tell tabs are ephemeral and hidden from settings.</summary>
-    private static void LayoutTab(List<Row> rows, ChatWindow win, int ti)
+    /// kind it is, its text, and on a speech channel whether it reads the speaker's name too) behind the button
+    /// beside the channel's toggle, remove. Tell tabs are ephemeral and hidden from settings.</summary>
+    private void LayoutTab(List<Row> rows, ChatWindow win, int ti)
     {
         Tab tab = win.Tabs[ti];
         string tk = ti.ToString(System.Globalization.CultureInfo.InvariantCulture);
@@ -248,48 +250,60 @@ public sealed partial class SettingsWindow
         rows.Add(new Row { Ctl = KnobKind.Text, Act = SetAct.TabLabel, Text = "Label", Value = tab.Label, Key = tk,
                            HelpText = "The name on the tab." });
         AddSection(rows, "Channels");
-        bool explained = false, named = false;
         foreach (var (bit, chLabel) in FilterChannel.Editable())
         {
             bool on = (tab.ChannelMask & bit) != 0;
-            rows.Add(new Row { Ctl = KnobKind.Toggle, Act = SetAct.TabChannel, Text = chLabel, On = on, Bit = bit, Key = tk });
-            if (!on) continue;
-            // The first filter explains them all; a box holding a regular expression that did not compile says so.
             ChannelFilter? filter = tab.Filters?.Of(bit);
+            bool open = on && _filterOpen.Tab == ti && _filterOpen.Bit == bit;
+            bool filtering = filter is { Pattern.Length: > 0 };
+            // A channel that is on carries the button that opens its filter; one at a time is open, under its channel.
+            rows.Add(new Row { Ctl = KnobKind.Toggle, Act = SetAct.TabChannel, Text = chLabel, On = on, Bit = bit, Key = tk,
+                               Side = !on ? "" : filtering ? FilterButtonOn : FilterButton, SideOn = open || filtering });
+            if (!open) continue;
             FilterKind kind = filter?.Kind ?? ChannelFilter.DefaultKind;
-            rows.Add(new Row { Ctl = KnobKind.Dropdown, Act = SetAct.TabFilterKind, Text = chLabel + FilterKindLabelSuffix,
+            rows.Add(new Row { Ctl = KnobKind.Dropdown, Act = SetAct.TabFilterKind, Text = FilterKindLabel, InAccordion = true,
                                Choices = FilterKindNames, Selected = System.Array.IndexOf(FilterKinds, kind), Bit = bit, Key = tk,
-                               HelpText = explained ? "" : FilterHelp });
-            explained = true;
-            rows.Add(new Row { Ctl = KnobKind.Text, Act = SetAct.TabFilter, Text = chLabel + FilterLabelSuffix,
+                               HelpText = FilterHelp });
+            rows.Add(new Row { Ctl = KnobKind.Text, Act = SetAct.TabFilter, Text = FilterTextLabel, InAccordion = true,
                                Value = filter?.Pattern ?? "", Bit = bit, Key = tk, AllowEmpty = true,
                                HelpText = filter is { Error.Length: > 0 } ? FilterErrorHelp(filter.Error) : "" });
             if (RustHost.ChatFilterNamesSpeaker(bit))
-                rows.Add(new Row { Ctl = KnobKind.Toggle, Act = SetAct.TabFilterName, Text = chLabel + FilterNameLabelSuffix,
-                                   On = filter?.WithName ?? false, Bit = bit, Key = tk, HelpText = named ? "" : FilterNameHelp });
-            named |= RustHost.ChatFilterNamesSpeaker(bit);
+                rows.Add(new Row { Ctl = KnobKind.Toggle, Act = SetAct.TabFilterName, Text = FilterNameLabel, InAccordion = true,
+                                   On = filter?.WithName ?? false, Bit = bit, Key = tk, HelpText = FilterNameHelp });
         }
         if (win.Tabs.Count > 1)
             rows.Add(new Row { Ctl = KnobKind.Button, Act = SetAct.TabRemove, Text = "Remove tab", Key = tk });
     }
 
-    /// <summary>What follows the channel's name on its filter kind row and on its filter text row.</summary>
-    public const string FilterKindLabelSuffix = ": show only if it";
-    public const string FilterLabelSuffix = ": filter text";
-    public const string FilterNameLabelSuffix = ": filter reads the name too";
+    /// <summary>The channel whose filter is open under it on the tab page: its tab and flag; none = (-1, 0).</summary>
+    private (int Tab, uint Bit) _filterOpen = (-1, 0);
+
+    /// <summary>The side button of a channel row: opens the channel's filter under it, or closes it again.</summary>
+    private void OnSidePressed(Row r)
+    {
+        if (r.Act != SetAct.TabChannel) return;
+        int ti = ParseIndex(r.Key);
+        _filterOpen = _filterOpen == (ti, r.Bit) ? (-1, 0u) : (ti, r.Bit);
+    }
+
+    /// <summary>The caption of a channel's filter button, without and with a filter text set.</summary>
+    public const string FilterButton = "Filter", FilterButtonOn = "Filtered";
+    private const string FilterKindLabel = "Show only messages that";
+    private const string FilterTextLabel = "Text";
+    private const string FilterNameLabel = "Match the speaker's name too";
 
     /// <summary>The filter kinds in the order the list offers them, the plain ones first, and their names there.</summary>
     internal static readonly FilterKind[] FilterKinds = { FilterKind.Contains, FilterKind.StartsWith, FilterKind.EndsWith, FilterKind.Regex };
-    private static readonly string[] FilterKindNames = { "Contains", "Starts with", "Ends with", "Matches regex (advanced)" };
+    private static readonly string[] FilterKindNames = { "Contain the text", "Start with the text", "End with the text", "Match a regex (advanced)" };
 
     private const string FilterHelp =
-        "With a filter text below, this tab shows only the channel's messages that contain, start with or end with "
-      + "it; capitals do not matter, and an empty text shows everything. Matches regex reads the text as a regular expression instead: ^Lost|^Acquired keeps messages "
-      + "starting with either word.";
+        "With a text below, this tab shows only the channel's messages that contain, start with or end with it; "
+      + "capitals do not matter, and an empty text shows everything. Match a regex reads the text as a regular "
+      + "expression instead: ^Lost|^Acquired keeps messages starting with either word.";
 
     private const string FilterNameHelp =
         "Off, the filter reads only what was said. On, it reads the line as shown, the speaker's name in front: "
-      + "Starts with can then keep one speaker's lines.";
+      + "Start with the text can then keep one speaker's lines.";
 
     /// <summary>The help under a filter box whose regular expression did not compile.</summary>
     public static string FilterErrorHelp(string error)
@@ -355,7 +369,7 @@ public sealed partial class SettingsWindow
     private void OnWindowPicked(int i)
     {
         _win = _windows[i];
-        WindowIndex = i; WindowPicked = i; CloseArmed = false;
+        WindowIndex = i; WindowPicked = i; CloseArmed = false; _filterOpen = (-1, 0);
         ShowWindow(i);
         Panel.Category = 0; Panel.Cats.Reset(); Panel.List.Reset();
         Layout(_win);
@@ -379,6 +393,7 @@ public sealed partial class SettingsWindow
     /// All-channel tab and selects its new entry.</summary>
     private void OnCategoryPicked(int c)
     {
+        _filterOpen = (-1, 0);
         ChatWindow? win = _win;
         if (win != null && c == Panel.Categories.Length - 1)
         {
@@ -425,6 +440,7 @@ public sealed partial class SettingsWindow
             case SetAct.TabRemove:
             {
                 int ti = ParseIndex(row.Key);
+                _filterOpen = (-1, 0);
                 if (win.RemoveTab(ti)) Panel.Category = 0;
                 break;
             }
@@ -563,7 +579,7 @@ public sealed partial class SettingsWindow
     public bool MouseWheel(int dy) => Panel.MouseWheel(dy);
 
     /// <summary>Force-close at a session boundary, clearing any half-owned press, drag, or field edit.</summary>
-    public void Reset() { Panel.Close(); WindowPicked = -1; TellsHereChanged = false; FontChanged = false; CopyWindowRequested = false; CloseWindowRequested = false; CloseArmed = false; }
+    public void Reset() { _filterOpen = (-1, 0); Panel.Close(); WindowPicked = -1; TellsHereChanged = false; FontChanged = false; CopyWindowRequested = false; CloseWindowRequested = false; CloseArmed = false; }
 
     private static float Clamp01(float v) => v < 0f ? 0f : v > 1f ? 1f : v;
 }
