@@ -57,6 +57,9 @@ pub mod targets {
     pub const PARTICLES_GLOW: u8 = 19;
     /// The particles' scene layer with no depth attachment: the halos, occluded by a depth copy they sample.
     pub const HALOS: u8 = 20;
+    /// The finished screen after the post stack, in the frame's [`WorldFrame::screen`] format, with no depth: the
+    /// highlight glow.
+    pub const SCREEN: u8 = 21;
     /// The precipitation after the temporal resolve: the display frame alone, with no mask and no depth.
     pub const WEATHER_LATE: u8 = 22;
     /// The storm clouds over the bare sky: the scene colour alone over the scene depth, its alpha kept.
@@ -115,13 +118,16 @@ pub mod kind {
     pub const PARTICLE_MOTION: u8 = 17;
     pub const BEAMS: u8 = 18;
     pub const HALOS: u8 = 19;
-    pub const WEATHER: u8 = 21;
-    pub const WEATHER_LATE: u8 = 22;
-    pub const WEATHER_MOTION: u8 = 23;
-    pub const STORM_SKY: u8 = 24;
-    pub const STORM: u8 = 25;
+    pub const HIGHLIGHT_GLOW: u8 = 20;
+    /// The highlight's outline mask and the glow's occluder mask: the highlighted draws again, biased toward the eye.
+    pub const HIGHLIGHT_MASK: u8 = 21;
+    pub const WEATHER: u8 = 22;
+    pub const WEATHER_LATE: u8 = 23;
+    pub const WEATHER_MOTION: u8 = 24;
+    pub const STORM_SKY: u8 = 25;
+    pub const STORM: u8 = 26;
     /// One past the last.
-    pub const COUNT: u8 = 26;
+    pub const COUNT: u8 = 27;
 
     /// `k`'s name in a LIVE line.
     pub const fn name(k: u8) -> &'static str {
@@ -146,6 +152,8 @@ pub mod kind {
             PARTICLE_MOTION => "the particle velocity",
             BEAMS => "the light shafts",
             HALOS => "the light halos",
+            HIGHLIGHT_GLOW => "the highlight glow",
+            HIGHLIGHT_MASK => "the highlight mask",
             WEATHER => "the precipitation",
             WEATHER_LATE => "the precipitation after the resolve",
             WEATHER_MOTION => "the precipitation velocity",
@@ -162,7 +170,7 @@ const SSR_REC_FIRST: usize = 2;
 const COLOUR_TARGETS: i32 = 8;
 const PREPASS_TARGETS: i32 = 2;
 
-/// The pass's frame inputs (C# mirror `RustAlloyWorldFrame`, 336 bytes).
+/// The pass's frame inputs (C# mirror `RustAlloyWorldFrame`, 360 bytes).
 #[derive(Clone, Copy, Debug, Default, Pod, Zeroable)]
 #[repr(C)]
 pub struct WorldFrame {
@@ -201,6 +209,16 @@ pub struct WorldFrame {
     /// Record into the render pass the shim opened around the bytes (its attachments, viewport and scissor, and
     /// the arena already uploaded), rather than opening one: the coverage tail draws after the shim's seed.
     pub inside: u8,
+    /// The viewport's origin in the attachments (the display's, for a pass over the screen).
+    pub viewport_x: i32,
+    pub viewport_y: i32,
+    /// The screen's [`Format`] (for [`targets::SCREEN`]).
+    pub screen: u8,
+    pub _pad: [u8; 3],
+    /// The depth bias a batch whose raster enables it draws under: its slope factor and its constant, set once as
+    /// the pass opens; both 0 sets none.
+    pub bias: [f32; 2],
+    pub _pad2: [u8; 4],
 }
 
 /// One program bind: what the shim's issue loop bound when the program or the diffuse changed (C# mirror
@@ -406,10 +424,13 @@ impl WorldState {
             } else {
                 arena.upload(e);
                 let n = usize::try_from(f.n_colors).unwrap_or(0).min(MAX_COLORS);
-                let viewport = Rect { x: 0, y: 0, w: f.viewport_w, h: f.viewport_h };
+                let viewport = Rect { x: f.viewport_x, y: f.viewport_y, w: f.viewport_w, h: f.viewport_h };
                 let depth = (!f.depth.image.is_null()).then_some(f.depth);
                 Recorder::open(e, &f.colors[..n], depth, viewport, (0.0, 1.0))
             };
+            if f.bias != [0.0; 2] {
+                r.depth_bias(f.bias[0], f.bias[1]);
+            }
             if !f.index.is_null() {
                 r.index_buffer(IndexBufferCmd { buffer: f.index, index_type: IndexType::U16 as u8, ..IndexBufferCmd::default() });
             }
@@ -633,6 +654,12 @@ pub fn pipe_state(f: &WorldFrame, b: &WorldBatch, prog_flags: u8) -> Option<Pipe
             } else {
                 masked(ColorMask::all())
             };
+        }
+        // the batch's pair into the screen
+        targets::SCREEN => {
+            t.depth = Format::Unknown as u8;
+            t.color_count = 1;
+            t.colors[0] = f.screen;
         }
         targets::COVER_DEPTH | targets::CAST => {
             t.color_count = 0;

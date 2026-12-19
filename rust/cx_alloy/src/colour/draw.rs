@@ -99,6 +99,11 @@ impl<'e> Recorder<'e> {
         }
     }
 
+    /// Sets the depth bias the following draws whose raster enables it take.
+    pub fn depth_bias(&mut self, factor: f32, units: f32) {
+        self.e.set_depth_bias(factor, units);
+    }
+
     /// Sets the cull, winding and bias for the following draws, when they differ from what the pipeline's draws have.
     pub fn raster_state(&mut self, r: RasterState) {
         if self.raster != Some(r) {

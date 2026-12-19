@@ -35,7 +35,9 @@ public sealed unsafe partial class AlloyRenderer
         public int HistMoves;
         public Matrix4x4 PrevVp;
         public int W, H;
-        public CommandList? Side;
+        /// <summary>The mask's own draw table, indexed as the frame's: each masked draw at the level the cull chose.</summary>
+        public int[] Counts = [], Bases = [];
+        public nint[] Offsets = [];
         /// <summary>This frame's mask holds at least one draw, so the composite runs.</summary>
         public bool Drawn;
         /// <summary>The root colour a content pair's depth twin writes, as <c>uHlColor</c>, at its bind.</summary>
@@ -77,22 +79,23 @@ public sealed unsafe partial class AlloyRenderer
     }
 
     /// <summary>Record <paramref name="n"/> mask draws (either the outline mask or the glow occluder mask) into
-    /// <paramref name="target"/> against the frame's depth.</summary>
+    /// <paramref name="target"/> against the frame's depth, through the world pass: each draw its own entry, at the
+    /// level the cull chose for it, biased toward the eye unless it is a cutout, which tests equal. False when the arena
+    /// had no room; a recording Rust refused leaves the mask undrawn.</summary>
     private static bool VkRecordMaskPass(CommandList cl, VkColourState c, VkHlState s, ImageId target, in Matrix4x4 vp,
                                          int* viewport, float near, float far, int n, bool glowOccl, out bool drew)
     {
         drew = false;
         VkProg plain = s.Mask!;
-        CommandList side = s.Side!;
-        side.Reset();
+        VkWorldState w = _vkWorld;
         int arena0 = c.ArenaUsed;
-        VkPassStart(side, viewport[2], viewport[3]);
-        // GL's offset pulls toward the eye by going down; the world's reversed depth goes up
-        side.SetDepthBias(-Highlight.VkBiasFactor, -Highlight.VkBiasUnits);
-        int fmt = -1, cut = -1;
+        VkRustRoom(ref s.Counts, _dCount.Length);
+        VkRustRoom(ref s.Offsets, _dCount.Length);
+        VkRustRoom(ref s.Bases, _dCount.Length);
+        VkWorldBegin(WorldKindHighlightMask);
+        VkWorldOwnDraws(s.Counts, s.Offsets, s.Bases);
         VkProg? prog = null;
         Vector3 bound = new(float.NaN);
-        var push = new VkBatchPush { AlphaCut = -1f };
         float pull = WorldDepth.Pull(near, far);
         for (int k = 0; k < n; k++)
         {
@@ -101,28 +104,11 @@ public sealed unsafe partial class AlloyRenderer
             if ((uint)f >= MeshArena.Formats || MeshArena.VkVbo((MeshArena.Fmt)f).IsNull) continue;
             VkProg? p = ShaderFeatures.OutOfPrepass(_gFeat[g]) ? VkContent(_gFeat[g], ContentVariant.Depth) : plain;
             if (p == null) continue;
-            PipelineId pipe = p.Feat != 0 && !c.Dev!.UnderHold
-                ? (VkTryPipeline(p, f, VkTargets.Mask, 0, out PipelineId ready, asyncOnly: true) ? ready : default)
-                : VkPipeline(p, f, VkTargets.Mask, 0);
-            if (pipe.IsNull) continue;
-            if (f != fmt || p != prog)
+            if (p.Feat != 0 && !c.Dev!.UnderHold && !VkTryPipeline(p, f, VkTargets.Mask, 0, out _, asyncOnly: true)) continue;
+            ulong rust = VkRustProg(c.Dev!, p);
+            if (rust == 0) continue;
+            if (p != prog || colour != bound)
             {
-                if (f != fmt) side.BindVertexBuffer(MeshArena.VkVbo((MeshArena.Fmt)f));
-                if (p != prog) bound = new(float.NaN);
-                fmt = f; prog = p;
-                side.SetPipeline(pipe);
-                cut = -1;
-            }
-            int wantCut = cutout ? 1 : 0;
-            if (wantCut != cut)
-            {
-                cut = wantCut;
-                side.SetDepthState(new DepthState(true, false, cutout ? CompareOp.Equal : WorldDepth.NearerOrEqual));
-                side.SetRasterState(new RasterState(CullMode.None, false, !cutout));
-            }
-            if (colour != bound)
-            {
-                bound = colour;
                 if (p == plain)
                 {
                     Array.Clear(p.Block);
@@ -131,29 +117,31 @@ public sealed unsafe partial class AlloyRenderer
                     LooseBlock.Set(s.Color, colour);
                     LooseBlock.EndCapture();
                     int loose = VkArena(p.Block);
-                    if (loose < 0) return false;
-                    VkBindSet(side, p, c, loose, -1, c.Slots, 0);
+                    if (loose < 0 || !VkWorldOwnBind(p, loose, default)) { VkWorldAbandon(arena0); return false; }
                 }
                 else
                 {
                     s.TwinColour = colour;
-                    if (!VkBindProgram(side, p, in vp, viewport, near, far, c.Slots, 0)) return false;
+                    if (!VkWorldBind(w, c, p, rust, 0, in vp, viewport, near, far)) { VkWorldAbandon(arena0); return false; }
                 }
+                prog = p; bound = colour;
             }
-            push.AlphaCut = p == plain ? -1f : AlloyClasses.Discard(_gCls[g]);
-            push.DrawBase = j;
-            push.Pull = WashPulls(_gWash[g]) ? pull : 0f;
-            side.PushConstants(0, MemoryMarshal.AsBytes(new ReadOnlySpan<VkBatchPush>(in push)));
             int count = _dCount[j], first = (int)(_dOff[j] / sizeof(ushort)), baseVtx = _dBase[j];
             if (CullPassVk.Ran)
                 CullPassVk.ResolveDrawLod(in _dSrc[j], in _dSph[_dSlot[j]], in _dBox[_dSlot[j]], out count, out first, out baseVtx);
-            side.DrawIndexed(count, 1, first, baseVtx);
-            drew = true;
+            s.Counts[j] = count; s.Offsets[j] = (nint)first * sizeof(ushort); s.Bases[j] = baseVtx;
+            VkWorldIndexed(f, j, new DepthState(true, false, cutout ? CompareOp.Equal : WorldDepth.NearerOrEqual), VkTargets.Mask, 0,
+                           cut: p == plain ? -1f : AlloyClasses.Discard(_gCls[g]), pull: WashPulls(_gWash[g]) ? pull : 0f, bias: !cutout);
         }
         // a twin may bind the depth copy, where no barrier can move it once the pass is open
         if (c.Snapshot.Filled) cl.ReadImages([c.DepthRead]);
         ReadOnlySpan<ColorAttachment> colors = [new(target, 0, 0, LoadOp.Clear, StoreOp.Store, default)];
-        VkFlushPass(cl, side, arena0, new RenderPassDesc(colors, new DepthAttachment(c.Depth, 0, 0, LoadOp.Load, StoreOp.Store, WorldDepth.Clear)));
+        // GL's offset pulls toward the eye by going down; the world's reversed depth goes up
+        if (!VkWorldFlush(cl, c, arena0, colors, new DepthAttachment(c.Depth, 0, 0, LoadOp.Load, StoreOp.Store, WorldDepth.Clear),
+                          viewport[2], viewport[3], indirect: false, phase: 0, writesDepth: false,
+                          biasFactor: -Highlight.VkBiasFactor, biasUnits: -Highlight.VkBiasUnits))
+            return true;
+        drew = w.AnyDrawn;
         return true;
     }
 
@@ -258,7 +246,6 @@ public sealed unsafe partial class AlloyRenderer
         if (!s.Tried)
         {
             s.Tried = true;
-            s.Side ??= new CommandList("vulkan highlight", 1 << 16, log);
             s.Mask = VkBuild(vk, VkPrograms.Id.HighlightMask, log);
             if (s.Mask != null) LooseBlock.Resolve(s.Mask.Names, () => s.Color = LooseBlock.Loc("uColor"));
             s.Comp = PostChainVk.Program(vk, PostChain.FullscreenVs, Highlight.HighlightCompFs, "highlight composite", q =>

@@ -90,6 +90,8 @@ public sealed unsafe partial class AlloyRenderer
         /// movers it drew.</summary>
         public readonly Vector2[] Vel = new Vector2[WorldFixtureSide * WorldFixtureSide];
         public long MoverDrawn;
+        /// <summary>The highlight mask over the frame's depth (one RGBA8 word a pixel), when the fixture was asked for it.</summary>
+        public readonly uint[] Mask = new uint[WorldFixtureSide * WorldFixtureSide];
 
         /// <summary>Row <paramref name="y"/> of <see cref="Depth"/>, top first.</summary>
         public ReadOnlySpan<float> DepthRow(int y) => Depth.AsSpan(y * WorldFixtureSide, WorldFixtureSide);
@@ -99,7 +101,8 @@ public sealed unsafe partial class AlloyRenderer
     /// <summary>The fixture recorded once per entry of <paramref name="indirect"/>, each twice so the second sees
     /// built pipelines, the second kept. Null (with <paramref name="why"/>) when a step was refused. Every table, knob and slot the
     /// fixture touches is back when it returns.</summary>
-    internal static WorldFixtureFrame?[]? VkWorldFixture(VkBackend vk, ExtenderLog log, ReadOnlySpan<bool> indirect, out string why)
+    internal static WorldFixtureFrame?[]? VkWorldFixture(VkBackend vk, ExtenderLog log, ReadOnlySpan<bool> indirect, out string why,
+                                                         bool mask = false)
     {
         why = "";
         const int side = WorldFixtureSide, groups = WorldFixtureGroups, draws = WorldFixtureDrawN;
@@ -110,7 +113,8 @@ public sealed unsafe partial class AlloyRenderer
         uint tex = 0;
         var placed = new bool[draws];
         BufferId cmd = default, cnt = default, slot = default, lanes = default, rb = default, decal = default, velRb = default;
-        ImageId vel = default;
+        ImageId vel = default, maskImg = default;
+        BufferId maskRb = default;
         int recipe = -1;
         PipelineId lanePipe = default, decalPipe = default;
         Knob<bool>[] onKnobs = [Renderer.Prepass, Renderer.PrepassFeat, Renderer.PrepassKey, Renderer.DepthEqual, Renderer.IdTarget];
@@ -182,6 +186,17 @@ public sealed unsafe partial class AlloyRenderer
                 why = "a readback or list resource was refused";
                 return null;
             }
+            if (mask)
+            {
+                maskImg = WorldFixtureMaskImage(vk, "golden highlight mask");
+                maskRb = vk.CreateBuffer(new BufferDesc((long)side * side * sizeof(uint), BufferUse.CopyDst, MemoryKind.Readback,
+                                                        "golden highlight mask readback"));
+                if (maskImg.IsNull || maskRb.IsNull || !VkHlPrograms(vk, VkHlOwner(vk), log))
+                {
+                    why = "the highlight mask's targets or programs were refused";
+                    return null;
+                }
+            }
             // the cull's last batch sorted (drawn without a count), the rest compacted against their counts
             var block = new CullBlock { DrawN = draws, CompactBelow = groups - 1, SortEnd = groups };
 
@@ -201,7 +216,7 @@ public sealed unsafe partial class AlloyRenderer
                 for (int pass = 0; pass < 2; pass++)
                 {
                     var f = new WorldFixtureFrame();
-                    var io = new WorldFixtureIo(lanes, rb, lanePipe, decal, decalPipe, vel, velRb, recipe);
+                    var io = new WorldFixtureIo(lanes, rb, lanePipe, decal, decalPipe, vel, velRb, recipe, maskImg, maskRb);
                     bool ok = ind ? CullPassVk.WithFixtureLists(cmd, cnt, slot, in block, () => WorldFixtureRecordFrame(vk, f, true, io, log))
                                   : WorldFixtureRecordFrame(vk, f, false, io, log);
                     if (!ok) { why = $"recording {(ind ? "indirect" : "direct")} was refused"; return null; }
@@ -216,6 +231,7 @@ public sealed unsafe partial class AlloyRenderer
             vk.WaitSubmitted();
             vk.Destroy(cmd); vk.Destroy(cnt); vk.Destroy(slot); vk.Destroy(lanes); vk.Destroy(rb); vk.Destroy(lanePipe);
             vk.Destroy(decal); vk.Destroy(decalPipe); vk.Destroy(vel); vk.Destroy(velRb);
+            vk.Destroy(maskImg); vk.Destroy(maskRb);
             _vkDecals.LiveAt = -1;
             _vkDecals.Writing = false;
             for (int d = 0; d < draws; d++)
@@ -235,7 +251,8 @@ public sealed unsafe partial class AlloyRenderer
 
     /// <summary>The fixture's readback buffers and dispatches.</summary>
     private readonly record struct WorldFixtureIo(BufferId Lanes, BufferId Rb, PipelineId LanePipe, BufferId Decal, PipelineId DecalPipe,
-                                                  ImageId Vel, BufferId VelRb, int Recipe);
+                                                  ImageId Vel, BufferId VelRb, int Recipe, ImageId Mask = default,
+                                                  BufferId MaskRb = default);
 
     /// <summary>One frame of the fixture: the lead-in, the prepass, the depth copy and the G-buffer pass as
     /// <see cref="VkRecordFrame"/> records them, then the decal pass over the opaque pair, then the mover sweep into a
@@ -308,12 +325,17 @@ public sealed unsafe partial class AlloyRenderer
                                   [new ImageBinding(0, s.G0), new ImageBinding(1, s.G1), new ImageBinding(2, s.G2), new ImageBinding(3, idImg)],
                                   default));
         cl.Dispatch(side / 8, side / 8);
+        if (!io.MaskRb.IsNull && !WorldFixtureMask(vk, cl, s, in vp, viewport, in io)) return false;
         var bytes = new byte[px * (sizeof(float) + 4 * 2)];
         var vel = new WorldFixtureVelTexel[px];
         if (!vk.Submit(cl) || !vk.ReadBack(rb, bytes) || !vk.ReadBack(lanes, MemoryMarshal.AsBytes(f.Lanes.AsSpan()))
             || !vk.ReadBack(io.VelRb, MemoryMarshal.AsBytes(vel.AsSpan())))
             return false;
         for (int i = 0; i < px; i++) f.Vel[i] = new Vector2((float)vel[i].X, (float)vel[i].Y);
+        if (!io.MaskRb.IsNull)
+        {
+            if (!vk.ReadBack(io.MaskRb, MemoryMarshal.AsBytes(f.Mask.AsSpan()))) return false;
+        }
         if (f.DecalLive)
         {
             var dec = new WorldFixtureDecalTexel[px];
@@ -325,6 +347,42 @@ public sealed unsafe partial class AlloyRenderer
         f.Drawn = drawn;
         f.Skipped = skipped;
         Array.Copy(_gPrepassed, f.Prepassed, WorldFixtureGroups);
+        return true;
+    }
+
+    /// <summary>The highlighted draws of the mask golden: the far quad, the near quad over it and the cut quad, each its own
+    /// root; the near quad is gathered first, so a far one drawn through it would show.</summary>
+    internal static readonly int[] WorldFixtureMaskDraws = [1, 0, 3];
+    internal static readonly Vector3[] WorldFixtureMaskColours = [new(0f, 1f, 0f), new(1f, 0f, 0f), new(0f, 0f, 1f)];
+
+    private static ImageId WorldFixtureMaskImage(VkBackend vk, string label)
+        => vk.CreateImage(new ImageDesc(ImageKind.Tex2D, Format.Rgba8, WorldFixtureSide, WorldFixtureSide, 1, 1, 1, 1,
+                                        ImageUse.ColorTarget | ImageUse.CopySrc, label));
+
+    /// <summary>The highlight mask of <see cref="WorldFixtureMaskDraws"/> over the frame's depth into
+    /// <see cref="WorldFixtureIo.Mask"/>, copied out.</summary>
+    private static bool WorldFixtureMask(VkBackend vk, CommandList cl, VkColourState s, in Matrix4x4 vp, int* viewport, in WorldFixtureIo io)
+    {
+        const int side = WorldFixtureSide;
+        int n = WorldFixtureMaskDraws.Length;
+        var groups = new int[n];
+        var cut = new bool[n];
+        for (int k = 0; k < n; k++)
+        {
+            groups[k] = WorldFixturePlan[WorldFixtureMaskDraws[k]].Group;
+            cut[k] = _gCls[groups[k]] == (byte)AlloyClass.Cutout;
+        }
+        VkHlState h = VkHlOwner(vk);
+        Highlight.MaskDrawsSaved was = Highlight.MaskDrawsForCheck(WorldFixtureMaskDraws, groups, WorldFixtureMaskColours, cut);
+        try
+        {
+            if (!VkRecordMaskPass(cl, s, h, io.Mask, in vp, viewport, 0.5f, 100f, n, glowOccl: false, out _)) return false;
+        }
+        finally
+        {
+            Highlight.RestoreMaskDrawsForCheck(was);
+        }
+        cl.CopyImageToBuffer(new CopyToBufferCmd(io.Mask, new ImageRegion(0, 0, 0, 0), side, side, io.MaskRb, 0));
         return true;
     }
 
