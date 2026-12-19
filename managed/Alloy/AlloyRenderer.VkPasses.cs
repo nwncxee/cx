@@ -218,13 +218,13 @@ public sealed unsafe partial class AlloyRenderer
         cl.BeginLabel("reactive clear"u8);
         VkReactiveBegin(cl, s, log);
         cl.EndLabel();
-        // the fog over bare sky ahead of the coverage layer, grass, reflections and blended passes: A2C seeds its MSAA
-        // samples from s.Hdr, grass blits it and blends soft fringes over it, and fogging later leaves dark silhouettes
+        // the fog over bare sky ahead of the coverage layer, grass, reflections and blended passes: A2C resolves its MSAA
+        // samples over s.Hdr, grass blits it and blends soft fringes over it, and fogging later leaves dark silhouettes
         // on partial coverage or double-fogs fragments that kept depth 0
         PostStack.SkyFogVk(vk, cl, s.Hdr, s.Depth, w, h, SkyDomeDrew || _capturing, log);
         // the coverage layer at the graph's own place: seeded from the frame the deferred walk just lit
         cl.BeginLabel("coverage"u8);
-        if (cover && !VkCoverPass(cl, s, vp, viewport, near, far, indirect, log)) return false;
+        if (cover && !VkCoverPass(cl, s, vp, viewport, near, far, indirect)) return false;
         cl.EndLabel();
         // the grass class where GL's graph has it: after the deferred lights it is lit beside, before the blended one
         long tGrass0 = System.Diagnostics.Stopwatch.GetTimestamp();
