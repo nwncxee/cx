@@ -42,6 +42,7 @@ pub mod reflected;
 pub mod pass_resolve;
 pub mod pass_post_aux;
 pub mod pass_stack;
+pub mod pass_water;
 pub mod pass_world;
 pub mod pass_weather;
 pub mod pass_wx_surface;

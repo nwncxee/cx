@@ -89,6 +89,7 @@ pub mod stack;
 pub mod sky;
 pub mod sky_view;
 pub mod ssao;
+pub mod water;
 pub mod weather;
 pub mod world;
 pub mod wx_surface;
@@ -155,6 +156,8 @@ pub const PASS_WEATHER: u8 = 54;
 pub const PASS_WX_SURFACE: u8 = 55;
 /// The air pass ([`air`]): the dust march (its lift and draws are colour programs).
 pub const PASS_AIR: u8 = 56;
+/// The water snapshot ([`water`]): the framebuffer copy the water stages read; no programs.
+pub const PASS_WATER: u8 = 57;
 /// Order-independent transparency's composite ([`oit`]): two reflected slots, three compute ones.
 pub const PASS_OIT: u8 = 60;
 /// The alpha-to-coverage layer ([`cover`]): its seed and resolve, two reflected slots.
@@ -243,6 +246,7 @@ pub fn forget_device(key: usize) {
     weather::WEATHER.lock().forget(key);
     wx_surface::WX_SURFACE.lock().forget(key);
     air::AIR.lock().forget(key);
+    water::WATER.lock().forget(key);
     oit::OIT.lock().forget(key);
     cover::COVER.lock().forget(key);
 }
