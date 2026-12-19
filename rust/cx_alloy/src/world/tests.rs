@@ -695,3 +695,45 @@ fn the_precipitation_draws_its_commands_and_crowns_over_the_scene_and_after_the_
     assert_eq!((p.blend[0].src_rgb, p.blend[0].dst_rgb), (BlendFactor::One as u8, BlendFactor::OneMinusSrcAlpha as u8));
     assert_eq!(kind::name(kind::WEATHER_LATE), "the precipitation after the resolve");
 }
+
+#[test]
+fn the_storm_draws_its_sky_and_bolts_keeping_the_scene_alpha() {
+    let _serial = TEST_SERIAL.lock();
+    let dev = FakeDevice::new(1);
+    let (mut s, mut c) = (WorldState::fresh(0), ColourState::fresh(0));
+    let (sky, bolts) = (c.add(&dev, ShaderId(1), ShaderId(2), &plan(), "storm sky"), c.add(&dev, ShaderId(3), ShaderId(4), &plan(), "bolts"));
+    let tested = DepthState { test: 1, write: 0, compare: CompareOp::GreaterEqual as u8 };
+    let f = WorldFrame { index: BufferId::NULL, counts: BufferId::NULL, kind: kind::STORM, ..frame() };
+    let full = WorldBatch { plain: plain::INSTANCED, group: 3, depth: DepthState::default(), blend: 18, ..plain(0, 0, targets::STORM, true) };
+    let bolt = WorldBatch { plain: plain::INSTANCED, group: 4, depth: tested, blend: 19, ..plain(1, 0, targets::STORM, true) };
+    let mut batches = [full.with_len(1), bolt.with_len(5)];
+    let binds = [WorldBind { flags: flags::REACT, ..bind(sky) }, WorldBind { flags: flags::REACT, ..bind(bolts) }];
+    let r = run(&mut s, &mut c, &dev, &f, &mut batches, &binds);
+    assert_eq!((r.out.status, r.out.drawn, r.out.draws), (status::RECORDED, 2, 2));
+    let drawn: Vec<_> = cmds(&r.words)
+        .into_iter()
+        .filter_map(|c| match c {
+            Cmd::Draw(d) => Some((d.verts, d.insts, d.first_vert, d.first_inst)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(drawn, vec![(3, 1, 0, 0), (4, 5, 0, 0)], "the full-screen triangle, then a strip per segment");
+    let p = dev.s.borrow().last_pipe.unwrap();
+    assert_eq!((p.targets.color_count, p.targets.colors[0], p.targets.colors[1]), (2, Format::Rgba16F as u8, Format::R8 as u8));
+    assert_eq!(
+        (p.blend[0].src_rgb, p.blend[0].dst_rgb, p.blend[0].src_a, p.blend[0].dst_a),
+        (BlendFactor::One as u8, BlendFactor::One as u8, BlendFactor::Zero as u8, BlendFactor::One as u8),
+        "the bolts add, and keep the scene alpha"
+    );
+    assert_eq!((p.blend[1].enable, p.blend[1].dst_rgb), (1, BlendFactor::OneMinusSrcColor as u8), "the mask takes coverage");
+    // the clouds before the effects: the scene colour alone, premultiplied, its alpha kept
+    let clouds = WorldBatch { depth: tested, blend: 18, ..full.with_len(1) };
+    assert!(prewarm(&mut c, &dev, sky, &f, &WorldBatch { targets: targets::STORM_SKY, ..clouds }, flags::REACT));
+    let p = dev.s.borrow().last_pipe.unwrap();
+    assert_eq!((p.targets.color_count, p.targets.colors[0], p.targets.depth), (1, Format::Rgba16F as u8, Format::D32F as u8));
+    assert_eq!(
+        (p.blend[0].src_rgb, p.blend[0].dst_rgb, p.blend[0].src_a, p.blend[0].dst_a),
+        (BlendFactor::One as u8, BlendFactor::OneMinusSrcAlpha as u8, BlendFactor::Zero as u8, BlendFactor::One as u8)
+    );
+    assert_eq!(kind::name(kind::STORM_SKY), "the storm clouds");
+}
