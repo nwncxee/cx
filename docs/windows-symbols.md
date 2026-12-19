@@ -313,6 +313,7 @@ against the Linux decompile; the two ctors were already paired above. `anchors.t
 | `CGuiCreatureMenu::RadialMenuCharacterSheet(long)` @0x73bd70 | `0x996110` | `IR_CHARSHEET 0x423`; body: one call, `ToggleCharSheet` twin (`0x997e00` on the same tuple is Examine -- it reads `+0x7f8`) |
 | `CClientSpellMenu::RadialMenuCast(long)` @0x6efb10 | `0x9a4540` | as before (the `PerformCastSpell` unpack) |
 | `CClientSpellMenu::RadialMenuCastSpellLikeAbility(long)` @0x6efbc0 | `0x9a4610` | next function; `SetButtonSpellLikeAbility` twin on `+0x890`, `PerformCastSpellLikeAbility(spell & 0xffff, level)` |
+| `CNWCCreature::PerformFeat(int, uint, Vector*)` @0x7280a0 | `0x805310` | the call `CGuiCreatureMenu::RadialMenuUseFeat` (rva `0x998520`) makes with `(sub-feat << 16 \| feat, +0x7f8, +0x830)`; body: `GetNWCMessage`, then the use-feat send with the feat split into its two words |
 | `CClientSpellMenu::RadialMenuUseFeat(long)` @0x6f0050 | `0x9a4770` | `"RadialMenuUseFeat"` / `guispellmenu.cpp:0x7eb`; `+0x88c` / `+0x880` |
 
 ### Voice command menu -- the quick chat hooks, build `0x68e408bc`

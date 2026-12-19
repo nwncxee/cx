@@ -302,6 +302,17 @@ pub enum LayoutId {
     DomainName,
     DomainSpells,
     FeatName,
+    FeatIconResRef,
+    FeatTargetSelf,
+    StatsFeatUsesPtr,
+    StatsFeatUsesCount,
+    FeatUsesFeat,
+    FeatUsesLeft,
+    CreatureSlaList,
+    SlaStride,
+    SlaSpellId,
+    SlaReady,
+    SlaCasterLevel,
     SpellName,
     SpellDesc,
     SpellSchool,
@@ -1181,7 +1192,7 @@ pub enum LayoutId {
     MdlcModelAnimScale,
 }
 
-pub const LAYOUT_META: [LayoutMeta; 1153] = [
+pub const LAYOUT_META: [LayoutMeta; 1164] = [
     LayoutMeta { row: "ModulePredictYawImpulse", class_name: "CNWCModule", field_name: "predictYawImpulse", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "ModulePredictPitchImpulse", class_name: "CNWCModule", field_name: "predictPitchImpulse", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "RtModuleMinutesPerHour", class_name: "ShaderExposedRuntimeData", field_name: "moduleMinutesPerHour", probe: ProbeKind::None, embedded: false, count: 0 },
@@ -1458,6 +1469,17 @@ pub const LAYOUT_META: [LayoutMeta; 1153] = [
     LayoutMeta { row: "DomainName", class_name: "CNWDomain", field_name: "name", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "DomainSpells", class_name: "CNWDomain", field_name: "spells", probe: ProbeKind::None, embedded: false, count: 10 },
     LayoutMeta { row: "FeatName", class_name: "CNWFeat", field_name: "name", probe: ProbeKind::None, embedded: false, count: 0 },
+    LayoutMeta { row: "FeatIconResRef", class_name: "CNWFeat", field_name: "iconResRef", probe: ProbeKind::None, embedded: false, count: 16 },
+    LayoutMeta { row: "FeatTargetSelf", class_name: "CNWFeat", field_name: "targetSelf", probe: ProbeKind::None, embedded: false, count: 0 },
+    LayoutMeta { row: "StatsFeatUsesPtr", class_name: "CNWCCreatureStats", field_name: "featUsesPtr", probe: ProbeKind::None, embedded: false, count: 0 },
+    LayoutMeta { row: "StatsFeatUsesCount", class_name: "CNWCCreatureStats", field_name: "featUsesCount", probe: ProbeKind::None, embedded: false, count: 0 },
+    LayoutMeta { row: "FeatUsesFeat", class_name: "CNWCStats_FeatUses", field_name: "feat", probe: ProbeKind::None, embedded: false, count: 0 },
+    LayoutMeta { row: "FeatUsesLeft", class_name: "CNWCStats_FeatUses", field_name: "usesLeft", probe: ProbeKind::None, embedded: false, count: 0 },
+    LayoutMeta { row: "CreatureSlaList", class_name: "CNWCCreature", field_name: "slaList", probe: ProbeKind::None, embedded: false, count: 0 },
+    LayoutMeta { row: "SlaStride", class_name: "CNWCStats_SpellLikeAbility", field_name: "stride", probe: ProbeKind::None, embedded: false, count: 0 },
+    LayoutMeta { row: "SlaSpellId", class_name: "CNWCStats_SpellLikeAbility", field_name: "spellId", probe: ProbeKind::None, embedded: false, count: 0 },
+    LayoutMeta { row: "SlaReady", class_name: "CNWCStats_SpellLikeAbility", field_name: "ready", probe: ProbeKind::None, embedded: false, count: 0 },
+    LayoutMeta { row: "SlaCasterLevel", class_name: "CNWCStats_SpellLikeAbility", field_name: "casterLevel", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "SpellName", class_name: "CNWSpell", field_name: "name", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "SpellDesc", class_name: "CNWSpell", field_name: "desc", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "SpellSchool", class_name: "CNWSpell", field_name: "school", probe: ProbeKind::None, embedded: false, count: 0 },
@@ -2338,7 +2360,7 @@ pub const LAYOUT_META: [LayoutMeta; 1153] = [
 ];
 
 impl LayoutId {
-    pub const COUNT: usize = 1153;
+    pub const COUNT: usize = 1164;
     #[inline]
     pub const fn meta(self) -> &'static LayoutMeta {
         &LAYOUT_META[self as usize]
@@ -2621,6 +2643,17 @@ impl LayoutId {
             "DomainName" => Some(Self::DomainName),
             "DomainSpells" => Some(Self::DomainSpells),
             "FeatName" => Some(Self::FeatName),
+            "FeatIconResRef" => Some(Self::FeatIconResRef),
+            "FeatTargetSelf" => Some(Self::FeatTargetSelf),
+            "StatsFeatUsesPtr" => Some(Self::StatsFeatUsesPtr),
+            "StatsFeatUsesCount" => Some(Self::StatsFeatUsesCount),
+            "FeatUsesFeat" => Some(Self::FeatUsesFeat),
+            "FeatUsesLeft" => Some(Self::FeatUsesLeft),
+            "CreatureSlaList" => Some(Self::CreatureSlaList),
+            "SlaStride" => Some(Self::SlaStride),
+            "SlaSpellId" => Some(Self::SlaSpellId),
+            "SlaReady" => Some(Self::SlaReady),
+            "SlaCasterLevel" => Some(Self::SlaCasterLevel),
             "SpellName" => Some(Self::SpellName),
             "SpellDesc" => Some(Self::SpellDesc),
             "SpellSchool" => Some(Self::SpellSchool),
@@ -4079,6 +4112,7 @@ pub enum SymId {
     SendSpellUnmemorize,
     PerformCastSpell,
     PerformCastSla,
+    PerformFeat,
     RulesMetaMagicCost,
     RulesGetFeat,
     SpellGetLevel,
@@ -4335,7 +4369,7 @@ pub enum SymId {
     FeedbackHitCheck,
 }
 
-pub const SYM_META: [SymMeta; 810] = [
+pub const SYM_META: [SymMeta; 811] = [
     SymMeta { const_name: "HandleWMKeyDown", linux_name: "_Z22HandleWMKeyDownMessagejj", win: WinSpec::Nm("?HandleWMKeyDownMessage@@YAHII@Z"), linux_anchored: false, unique_key: true },
     SymMeta { const_name: "WinMessageHandler", linux_name: "_Z17WinMessageHandlerP9SDL_Event", win: WinSpec::Nm("?WinMessageHandler@@YAHPEATSDL_Event@@@Z"), linux_anchored: false, unique_key: true },
     SymMeta { const_name: "SwapBuffers", linux_name: "_ZN8GLRender11SwapBuffersEP10SDL_Window", win: WinSpec::Nm("?SwapBuffers@GLRender@@CAXPEAUSDL_Window@@@Z"), linux_anchored: false, unique_key: true },
@@ -4892,6 +4926,7 @@ pub const SYM_META: [SymMeta; 810] = [
     SymMeta { const_name: "SendSpellUnmemorize", linux_name: "_ZN11CNWCMessage33SendPlayerToServerSpellUnMemorizeEhhh", win: WinSpec::At, linux_anchored: false, unique_key: true },
     SymMeta { const_name: "PerformCastSpell", linux_name: "_ZN12CNWCCreature16PerformCastSpellEjj6Vectorhhhi", win: WinSpec::At, linux_anchored: false, unique_key: true },
     SymMeta { const_name: "PerformCastSla", linux_name: "_ZN12CNWCCreature27PerformCastSpellLikeAbilityEjhj6Vector", win: WinSpec::At, linux_anchored: false, unique_key: true },
+    SymMeta { const_name: "PerformFeat", linux_name: "_ZN12CNWCCreature11PerformFeatEijP6Vector", win: WinSpec::At, linux_anchored: false, unique_key: true },
     SymMeta { const_name: "RulesMetaMagicCost", linux_name: "_ZN8CNWRules21GetMetaMagicLevelCostEh", win: WinSpec::Nm("?GetMetaMagicLevelCost@CNWRules@@QEAAEE@Z"), linux_anchored: false, unique_key: true },
     SymMeta { const_name: "RulesGetFeat", linux_name: "_ZN8CNWRules7GetFeatEt", win: WinSpec::Nm("?GetFeat@CNWRules@@QEAAPEAVCNWFeat@@G@Z"), linux_anchored: false, unique_key: true },
     SymMeta { const_name: "SpellGetLevel", linux_name: "_ZN8CNWSpell13GetSpellLevelEh", win: WinSpec::Nm("?GetSpellLevel@CNWSpell@@QEAAEE@Z"), linux_anchored: false, unique_key: true },
@@ -5149,7 +5184,7 @@ pub const SYM_META: [SymMeta; 810] = [
 ];
 
 impl SymId {
-    pub const COUNT: usize = 810;
+    pub const COUNT: usize = 811;
     #[inline]
     pub const fn meta(self) -> &'static SymMeta {
         &SYM_META[self as usize]
@@ -5711,6 +5746,7 @@ impl SymId {
             "_ZN11CNWCMessage33SendPlayerToServerSpellUnMemorizeEhhh" => Some(Self::SendSpellUnmemorize),
             "_ZN12CNWCCreature16PerformCastSpellEjj6Vectorhhhi" => Some(Self::PerformCastSpell),
             "_ZN12CNWCCreature27PerformCastSpellLikeAbilityEjhj6Vector" => Some(Self::PerformCastSla),
+            "_ZN12CNWCCreature11PerformFeatEijP6Vector" => Some(Self::PerformFeat),
             "_ZN8CNWRules21GetMetaMagicLevelCostEh" => Some(Self::RulesMetaMagicCost),
             "_ZN8CNWRules7GetFeatEt" => Some(Self::RulesGetFeat),
             "_ZN8CNWSpell13GetSpellLevelEh" => Some(Self::SpellGetLevel),
@@ -6525,6 +6561,7 @@ impl SymId {
             "SendSpellUnmemorize" => Some(Self::SendSpellUnmemorize),
             "PerformCastSpell" => Some(Self::PerformCastSpell),
             "PerformCastSla" => Some(Self::PerformCastSla),
+            "PerformFeat" => Some(Self::PerformFeat),
             "RulesMetaMagicCost" => Some(Self::RulesMetaMagicCost),
             "RulesGetFeat" => Some(Self::RulesGetFeat),
             "SpellGetLevel" => Some(Self::SpellGetLevel),
@@ -13117,6 +13154,15 @@ pub mod views {
             unsafe { core::ptr::write_unaligned((self.ptr + crate::engine::builds::offset(super::LayoutId::CreatureImprovedExpertise)) as *mut i32, val) };
         }
         #[inline]
+        pub unsafe fn sla_list(&self) -> CExoArrayListPtr {
+            let p = unsafe { core::ptr::read_unaligned((self.ptr + crate::engine::builds::offset(super::LayoutId::CreatureSlaList)) as *const isize) };
+            CExoArrayListPtr::new(p)
+        }
+        #[inline]
+        pub unsafe fn set_sla_list(&self, val_ptr: isize) {
+            unsafe { core::ptr::write_unaligned((self.ptr + crate::engine::builds::offset(super::LayoutId::CreatureSlaList)) as *mut isize, val_ptr) };
+        }
+        #[inline]
         pub unsafe fn lootable(&self) -> i32 {
             unsafe { core::ptr::read_unaligned((self.ptr + crate::engine::builds::offset(super::LayoutId::CreatureLootable)) as *const i32) }
         }
@@ -13528,6 +13574,10 @@ pub mod views {
             if let Some(f) = super::fns::perform_cast_sla() { unsafe { f(self.ptr, spell_id, caster_level, target_oid, pos) } }
         }
         #[inline]
+        pub unsafe fn perform_feat(&self, feat: i32, target_oid: u32, pos: isize) {
+            if let Some(f) = super::fns::perform_feat() { unsafe { f(self.ptr, feat, target_oid, pos) } }
+        }
+        #[inline]
         pub unsafe fn creature_look_at(&self, target_oid: u32, max_dist: f32) {
             if let Some(f) = super::fns::creature_look_at() { unsafe { f(self.ptr, target_oid, max_dist) } }
         }
@@ -13602,6 +13652,30 @@ pub mod views {
         #[inline]
         pub unsafe fn set_strength(&self, val: u8) {
             unsafe { core::ptr::write_unaligned((self.ptr + crate::engine::builds::offset(super::LayoutId::StatsStrength)) as *mut u8, val) };
+        }
+        #[inline]
+        pub unsafe fn feat_uses_ptr(&self) -> isize {
+            unsafe { core::ptr::read_unaligned((self.ptr + crate::engine::builds::offset(super::LayoutId::StatsFeatUsesPtr)) as *const isize) }
+        }
+        #[inline]
+        pub fn feat_uses_ptr_ptr(&self) -> *mut isize {
+            (self.ptr + crate::engine::builds::offset(super::LayoutId::StatsFeatUsesPtr)) as *mut isize
+        }
+        #[inline]
+        pub unsafe fn set_feat_uses_ptr(&self, val: isize) {
+            unsafe { core::ptr::write_unaligned((self.ptr + crate::engine::builds::offset(super::LayoutId::StatsFeatUsesPtr)) as *mut isize, val) };
+        }
+        #[inline]
+        pub unsafe fn feat_uses_count(&self) -> i32 {
+            unsafe { core::ptr::read_unaligned((self.ptr + crate::engine::builds::offset(super::LayoutId::StatsFeatUsesCount)) as *const i32) }
+        }
+        #[inline]
+        pub fn feat_uses_count_ptr(&self) -> *mut i32 {
+            (self.ptr + crate::engine::builds::offset(super::LayoutId::StatsFeatUsesCount)) as *mut i32
+        }
+        #[inline]
+        pub unsafe fn set_feat_uses_count(&self, val: i32) {
+            unsafe { core::ptr::write_unaligned((self.ptr + crate::engine::builds::offset(super::LayoutId::StatsFeatUsesCount)) as *mut i32, val) };
         }
         #[inline]
         pub unsafe fn num_multi_classes(&self) -> u8 {
@@ -15076,6 +15150,42 @@ pub mod views {
 
     #[repr(transparent)]
     #[derive(Copy, Clone)]
+    pub struct CNWCStats_FeatUses {
+        pub ptr: isize,
+    }
+    impl CNWCStats_FeatUses {
+        #[inline]
+        pub const fn new(ptr: isize) -> Self { Self { ptr } }
+        #[inline]
+        pub const fn is_null(self) -> bool { self.ptr == 0 }
+        #[inline]
+        pub unsafe fn feat(&self) -> u16 {
+            unsafe { core::ptr::read_unaligned((self.ptr + crate::engine::builds::offset(super::LayoutId::FeatUsesFeat)) as *const u16) }
+        }
+        #[inline]
+        pub fn feat_ptr(&self) -> *mut u16 {
+            (self.ptr + crate::engine::builds::offset(super::LayoutId::FeatUsesFeat)) as *mut u16
+        }
+        #[inline]
+        pub unsafe fn set_feat(&self, val: u16) {
+            unsafe { core::ptr::write_unaligned((self.ptr + crate::engine::builds::offset(super::LayoutId::FeatUsesFeat)) as *mut u16, val) };
+        }
+        #[inline]
+        pub unsafe fn uses_left(&self) -> u8 {
+            unsafe { core::ptr::read_unaligned((self.ptr + crate::engine::builds::offset(super::LayoutId::FeatUsesLeft)) as *const u8) }
+        }
+        #[inline]
+        pub fn uses_left_ptr(&self) -> *mut u8 {
+            (self.ptr + crate::engine::builds::offset(super::LayoutId::FeatUsesLeft)) as *mut u8
+        }
+        #[inline]
+        pub unsafe fn set_uses_left(&self, val: u8) {
+            unsafe { core::ptr::write_unaligned((self.ptr + crate::engine::builds::offset(super::LayoutId::FeatUsesLeft)) as *mut u8, val) };
+        }
+    }
+
+    #[repr(transparent)]
+    #[derive(Copy, Clone)]
     pub struct CNWCStats_Spell {
         pub ptr: isize,
     }
@@ -15131,6 +15241,59 @@ pub mod views {
         #[inline]
         pub unsafe fn set_is_domain(&self, val: i32) {
             unsafe { core::ptr::write_unaligned((self.ptr + crate::engine::builds::offset(super::LayoutId::MemSpellIsDomain)) as *mut i32, val) };
+        }
+    }
+
+    #[repr(transparent)]
+    #[derive(Copy, Clone)]
+    pub struct CNWCStats_SpellLikeAbility {
+        pub ptr: isize,
+    }
+    impl CNWCStats_SpellLikeAbility {
+        #[inline]
+        pub const fn new(ptr: isize) -> Self { Self { ptr } }
+        #[inline]
+        pub const fn is_null(self) -> bool { self.ptr == 0 }
+        #[inline]
+        pub fn at(&self, i: isize) -> Self {
+            let stride = crate::engine::builds::offset(super::LayoutId::SlaStride);
+            Self::new(self.ptr + i * stride)
+        }
+        #[inline]
+        pub unsafe fn spell_id(&self) -> u32 {
+            unsafe { core::ptr::read_unaligned((self.ptr + crate::engine::builds::offset(super::LayoutId::SlaSpellId)) as *const u32) }
+        }
+        #[inline]
+        pub fn spell_id_ptr(&self) -> *mut u32 {
+            (self.ptr + crate::engine::builds::offset(super::LayoutId::SlaSpellId)) as *mut u32
+        }
+        #[inline]
+        pub unsafe fn set_spell_id(&self, val: u32) {
+            unsafe { core::ptr::write_unaligned((self.ptr + crate::engine::builds::offset(super::LayoutId::SlaSpellId)) as *mut u32, val) };
+        }
+        #[inline]
+        pub unsafe fn ready(&self) -> i32 {
+            unsafe { core::ptr::read_unaligned((self.ptr + crate::engine::builds::offset(super::LayoutId::SlaReady)) as *const i32) }
+        }
+        #[inline]
+        pub fn ready_ptr(&self) -> *mut i32 {
+            (self.ptr + crate::engine::builds::offset(super::LayoutId::SlaReady)) as *mut i32
+        }
+        #[inline]
+        pub unsafe fn set_ready(&self, val: i32) {
+            unsafe { core::ptr::write_unaligned((self.ptr + crate::engine::builds::offset(super::LayoutId::SlaReady)) as *mut i32, val) };
+        }
+        #[inline]
+        pub unsafe fn caster_level(&self) -> u8 {
+            unsafe { core::ptr::read_unaligned((self.ptr + crate::engine::builds::offset(super::LayoutId::SlaCasterLevel)) as *const u8) }
+        }
+        #[inline]
+        pub fn caster_level_ptr(&self) -> *mut u8 {
+            (self.ptr + crate::engine::builds::offset(super::LayoutId::SlaCasterLevel)) as *mut u8
+        }
+        #[inline]
+        pub unsafe fn set_caster_level(&self, val: u8) {
+            unsafe { core::ptr::write_unaligned((self.ptr + crate::engine::builds::offset(super::LayoutId::SlaCasterLevel)) as *mut u8, val) };
         }
     }
 
@@ -15563,6 +15726,23 @@ pub mod views {
         #[inline]
         pub unsafe fn set_name(&self, val: u32) {
             unsafe { core::ptr::write_unaligned((self.ptr + crate::engine::builds::offset(super::LayoutId::FeatName)) as *mut u32, val) };
+        }
+        pub const ICON_RES_REF_COUNT: usize = 16;
+        #[inline]
+        pub fn icon_res_ref_ptr(&self) -> *mut u8 {
+            (self.ptr + crate::engine::builds::offset(super::LayoutId::FeatIconResRef)) as *mut u8
+        }
+        #[inline]
+        pub unsafe fn target_self(&self) -> i32 {
+            unsafe { core::ptr::read_unaligned((self.ptr + crate::engine::builds::offset(super::LayoutId::FeatTargetSelf)) as *const i32) }
+        }
+        #[inline]
+        pub fn target_self_ptr(&self) -> *mut i32 {
+            (self.ptr + crate::engine::builds::offset(super::LayoutId::FeatTargetSelf)) as *mut i32
+        }
+        #[inline]
+        pub unsafe fn set_target_self(&self, val: i32) {
+            unsafe { core::ptr::write_unaligned((self.ptr + crate::engine::builds::offset(super::LayoutId::FeatTargetSelf)) as *mut i32, val) };
         }
     }
 
@@ -25247,6 +25427,12 @@ pub mod fns {
         let p = crate::engine::symbols::resolve_sym(super::SymId::PerformCastSla);
         if p == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), PerformCastSlaFn>(core::ptr::with_exposed_provenance::<()>(p as usize)) }) }
     }
+    pub type PerformFeatFn = unsafe extern "C" fn(isize, i32, u32, isize) -> ();
+    #[inline]
+    pub fn perform_feat() -> Option<PerformFeatFn> {
+        let p = crate::engine::symbols::resolve_sym(super::SymId::PerformFeat);
+        if p == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), PerformFeatFn>(core::ptr::with_exposed_provenance::<()>(p as usize)) }) }
+    }
     pub type RulesMetaMagicCostFn = unsafe extern "C" fn(isize, u8) -> u8;
     #[inline]
     pub fn rules_meta_magic_cost() -> Option<RulesMetaMagicCostFn> {
@@ -29572,6 +29758,13 @@ impl crate::runtime::hooks::HookManager {
     }
     pub unsafe fn chain_perform_cast_sla(&mut self, handler: fns::PerformCastSlaFn, priority: i32) -> *mut fns::PerformCastSlaFn {
         self.chain_sym(SymId::PerformCastSla, handler as *const () as usize as isize, priority) as *mut fns::PerformCastSlaFn
+    }
+    pub unsafe fn install_perform_feat(&mut self, handler: fns::PerformFeatFn) -> Option<fns::PerformFeatFn> {
+        let t = self.install_sym(SymId::PerformFeat, handler as *const () as usize as isize);
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::PerformFeatFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+    }
+    pub unsafe fn chain_perform_feat(&mut self, handler: fns::PerformFeatFn, priority: i32) -> *mut fns::PerformFeatFn {
+        self.chain_sym(SymId::PerformFeat, handler as *const () as usize as isize, priority) as *mut fns::PerformFeatFn
     }
     pub unsafe fn install_rules_meta_magic_cost(&mut self, handler: fns::RulesMetaMagicCostFn) -> Option<fns::RulesMetaMagicCostFn> {
         let t = self.install_sym(SymId::RulesMetaMagicCost, handler as *const () as usize as isize);

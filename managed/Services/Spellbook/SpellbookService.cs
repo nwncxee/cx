@@ -1565,7 +1565,7 @@ public sealed partial class SpellbookService : IExtenderService
             return "";
         }, "/srad");
 
-        CommandRegistry.Global.Register("/autobuff", "Run the selected buff sequence, or /autobuff <name> | stop | list", BuffCommand);
+        CommandRegistry.Global.Register("/autobuff", "Run the selected buff sequence, or /autobuff <name> | stop | list | feats | add <feat or ability>", BuffCommand);
     }
 
     // ---- public/internal controls ----

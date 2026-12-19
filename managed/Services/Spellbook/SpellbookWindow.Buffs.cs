@@ -7,7 +7,8 @@ using static CX.Ui.PanelChrome;
 namespace CX.Services.Spellbook;
 
 /// <summary>The spellbook's Buffs tab: the character's auto-buff sequences as pills, the selected one's steps as a
-/// reorderable list, and the Run/Stop control. Steps are added from a spell's right-click menu.</summary>
+/// reorderable list, and the Run/Stop control. A spell is added from its own right-click menu; a feat or a
+/// spell-like ability from the tab's add button.</summary>
 internal sealed partial class SpellbookWindow
 {
     private static readonly string[] BuffCountLabels = BuildBuffCountLabels();
@@ -23,6 +24,16 @@ internal sealed partial class SpellbookWindow
     public Action<int>? OnBuffRemove;
     /// <summary>The selected sequence gets this key or chord as its hotkey; "" takes its hotkey away.</summary>
     public Action<string>? OnBuffKey;
+    /// <summary>Open the menu of feats and spell-like abilities to add, at this point.</summary>
+    public Action<float, float>? OnBuffAddMenu;
+    /// <summary>What a feat or ability step shows; null leaves the row with its kind's placeholder.</summary>
+    public Func<CxBuffStep, SpellInfo?>? BuffStepInfo;
+    /// <summary>The live uses left of a feat or ability step.</summary>
+    public Func<CxBuffStep, byte>? BuffStepUses;
+
+    private const string BuffAddLabel = "+ Feat / Ability";
+    private static readonly SpellInfo UnknownFeat = new() { Name = "Feat", TargetType = 1 };
+    private static readonly SpellInfo UnknownAbility = new() { Name = "Ability", TargetType = 1 };
 
     /// <summary>True while the Buffs tab, not a class tab, is the one shown.</summary>
     public bool BuffTabShown => _buffTab;
@@ -73,7 +84,7 @@ internal sealed partial class SpellbookWindow
     private static string[] BuildBuffCountLabels()
     {
         var arr = new string[SpellbookStore.MaxBuffSteps + 1];
-        for (int i = 0; i < arr.Length; i++) arr[i] = i == 1 ? "1 spell" : $"{i} spells";
+        for (int i = 0; i < arr.Length; i++) arr[i] = i == 1 ? "1 step" : $"{i} steps";
         return arr;
     }
 
@@ -190,7 +201,14 @@ internal sealed partial class SpellbookWindow
         string count = BuffCountLabels[Math.Min(m.Steps.Count, BuffCountLabels.Length - 1)];
         float countW = UiText.Measure(small, count);
         UiText.Draw(fg, small, count, xRight - countW - 6f * _s, hdrBase, m.Running ? Ok : Tx2, xRight - 4f * _s, _openAlpha);
-        UiText.Draw(fg, small, has ? m.Active : "Buff sequence", xLeft + 6f * _s, hdrBase, Tx, xRight - countW - 12f * _s, _openAlpha);
+        float titleX1 = xRight - countW - 12f * _s;
+        if (has)
+        {
+            float addX0 = titleX1 - (UiText.Measure(small, BuffAddLabel) + 10f * _s);
+            DrawButton(skin, bg, fg, small, addX0, colY + 2f * _s, titleX1, colY + hdrH - 2f * _s, BuffAddLabel, HitKind.BuffAdd);
+            titleX1 = addX0 - 6f * _s;
+        }
+        UiText.Draw(fg, small, has ? m.Active : "Buff sequence", xLeft + 6f * _s, hdrBase, Tx, titleX1, _openAlpha);
 
         float listY = colY + hdrH;
         float listH = MathF.Max(20f * _s, colH - hdrH);
@@ -204,8 +222,10 @@ internal sealed partial class SpellbookWindow
             float ty = listY + 18f * _s;
             UiText.Draw(fg, small, "Right-click a spell in the spellbook or Quickcast and choose Add to Buff Sequence.",
                 xLeft + 8f * _s, ty, Tx3, xRight - 8f * _s, _openAlpha);
-            UiText.Draw(fg, small, "Run casts each spell on yourself in order. Key gives this sequence its own hotkey.",
+            UiText.Draw(fg, small, "Feats and spell-like abilities are added with the button above.",
                 xLeft + 8f * _s, ty + small.LineHeight, Tx3, xRight - 8f * _s, _openAlpha);
+            UiText.Draw(fg, small, "Run uses each step on yourself in order. Key gives this sequence its own hotkey.",
+                xLeft + 8f * _s, ty + small.LineHeight * 2f, Tx3, xRight - 8f * _s, _openAlpha);
             return false;
         }
 
@@ -229,8 +249,13 @@ internal sealed partial class SpellbookWindow
             curY += rowH + 1f * _s;
             if (ry1 <= listY || ry0 >= listY + listH) continue;
 
-            SpellInfo info = ResolveSpell(snap, st.SpellId);
-            byte uses = snap.UsesLeftFor(st.SpellId, st.ClassIdx, st.DomainLevel, st.Meta, info.EffectiveMasterId, info.AllowedMeta);
+            bool isSpell = st.Kind == CxBuffStep.KindSpell, isFeat = st.Kind == CxBuffStep.KindFeat;
+            SpellInfo info = isSpell
+                ? ResolveSpell(snap, st.SpellId)
+                : BuffStepInfo?.Invoke(st) ?? (isFeat ? UnknownFeat : UnknownAbility);
+            byte uses = isSpell
+                ? snap.UsesLeftFor(st.SpellId, st.ClassIdx, st.DomainLevel, st.Meta, info.EffectiveMasterId, info.AllowedMeta)
+                : BuffStepUses?.Invoke(st) ?? 0;
 
             float rx0 = xLeft + 1f;
             float rx1 = xLeft + contentW;
@@ -249,7 +274,7 @@ internal sealed partial class SpellbookWindow
             DrawSpellRow(
                 info, rx0, ry0, rowX1, ry1, listY, listY + listH, hov,
                 alpha: (uses > 0 ? 1f : 0.55f) * _openAlpha,
-                metaTag: st.Meta != 0 ? MetaMagicDef.ShortTag(st.Meta) : "",
+                metaTag: isFeat ? "Feat" : !isSpell ? "Ability" : st.Meta != 0 ? MetaMagicDef.ShortTag(st.Meta) : "",
                 isDomain: st.DomainLevel != 0,
                 pendingRest: false, excluded: false, recommended: false,
                 bg: bg, fg: fg, text: text, small: small, icons: icons);
@@ -265,9 +290,10 @@ internal sealed partial class SpellbookWindow
             DrawBuffRowButton(bg, fg, small, dnX0, by0, dnX1, by1, clip0, clip1, "v", HitKind.BuffDown, i, enabled: i < m.Steps.Count - 1);
             DrawBuffRowButton(bg, fg, small, rmX0, by0, rmX1, by1, clip0, clip1, "x", HitKind.BuffRemove, i, enabled: true, warn: true);
 
-            if (hov)
+            // A feat has no spell description to show, so only spells and abilities get the spell tooltip.
+            if (hov && !isFeat)
             {
-                int level = snap.TryFindKnownLevel(st.ClassIdx, st.SpellId, st.DomainLevel, out byte known) ? known : info.InnateLevel;
+                int level = isSpell && snap.TryFindKnownLevel(st.ClassIdx, st.SpellId, st.DomainLevel, out byte known) ? known : info.InnateLevel;
                 HoverSpellTooltip(info, st.Meta, level, rx0, ry0, ry1);
                 hoveredAny = true;
             }
@@ -315,6 +341,9 @@ internal sealed partial class SpellbookWindow
         if (h.Kind != HitKind.BuffKey) _buffKeyCapture = false;
         switch (h.Kind)
         {
+            case HitKind.BuffAdd:
+                OnBuffAddMenu?.Invoke(h.X0, h.Y1);
+                break;
             case HitKind.BuffKey:
                 _buffKeyCapture = !_buffKeyCapture;
                 OnSound?.Invoke(SpellSounds.Button);

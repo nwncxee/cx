@@ -37,6 +37,8 @@ internal static unsafe class SpellbookNative
         public uint CachedTargetOid = TargetSnapshot.Invalid;
         public string CachedTargetName = "";
         public readonly Dictionary<uint, SpellInfo> SpellCache = new(512);
+        public readonly Dictionary<ushort, SpellInfo> FeatCache = new(32);
+        public bool AbilitiesReady;
         public readonly Dictionary<byte, string> ClassNameCache = new(32);
         public readonly Dictionary<byte, uint[][]> ClassSpellListCache = new(16);
         public readonly Dictionary<(uint SpellId, byte Level, byte Meta, byte Dom), (byte Ready, byte Total)> ReadyCountScratch = new(64);
@@ -73,6 +75,9 @@ internal static unsafe class SpellbookNative
             SymbolMap.GetNWCMessage, SymbolMap.SendSpellMemorize, SymbolMap.SendSpellUnmemorize);
         _s.CastReady = SymbolMap.Require(log, "CX spellbook direct cast",
             SymbolMap.PerformCastSpell, SymbolMap.PerformCastSla);
+        _s.AbilitiesReady = _s.CastReady
+            && SymbolMap.Require(log, "CX spellbook feats and abilities", SymbolMap.PerformFeat)
+            && EngineLayout.Require(log, "CX spellbook feats and abilities", "CNWCStats_FeatUses", "CNWCStats_SpellLikeAbility");
         _s.TargetCursorReady = SymbolMap.Require(log, "CX spellbook target cursor",
             SymbolMap.OperatorNew, SymbolMap.SpellActionTargetCtor, SymbolMap.SpellActionTargetActivate)
             && EngineLayout.Require(log, "CX spellbook target cursor", "CGuiSpellActionTarget");
@@ -100,6 +105,7 @@ internal static unsafe class SpellbookNative
     internal static void ClearCaches()
     {
         _s.SpellCache.Clear();
+        _s.FeatCache.Clear();
         _s.ClassNameCache.Clear();
         _s.ClassSpellListCache.Clear();
         _s.LabelsLoaded = false;
@@ -599,6 +605,152 @@ internal static unsafe class SpellbookNative
         for (int i = 0; i < n; i++)
             if (arr[i] == featId) return true;
         return false;
+    }
+
+    // ---- feats and spell-like abilities (auto-buff steps) ----
+
+    /// <summary>True when feats and spell-like abilities can be listed and used on this build.</summary>
+    internal static bool AbilitiesReady => _s.AbilitiesReady;
+
+    /// <summary>The most use-count records one list is walked for; a longer count is a bad read.</summary>
+    private const int MaxUseRecords = 1024;
+
+    private static CNWCCreature PlayerCreature(out uint oid)
+    {
+        oid = TargetSnapshot.Invalid;
+        IntPtr app = PlayerIdentity.App();
+        if (app == IntPtr.Zero) return default;
+        uint me = new CClientExoApp(app).Internal.PlayerCreatureId;
+        if (me == 0 || me == TargetSnapshot.Invalid) return default;
+        oid = me;
+        return new CNWCCreature(EngineFn.GetGameObject(app, me));
+    }
+
+    /// <summary>The feats a sequence can hold: those the character has a use count for, and that the engine uses
+    /// on the caster without asking for a target (<c>CNWFeat</c>'s target-self flag, as
+    /// <c>CGuiCreatureMenu::RadialMenuUseFeat</c> reads it).</summary>
+    internal static void ListSelfFeats(List<ushort> dst)
+    {
+        dst.Clear();
+        if (!_s.AbilitiesReady) return;
+        CNWCCreature cre = PlayerCreature(out _);
+        CNWRules rules = Rules();
+        if (cre.IsNull || rules.IsNull) return;
+        CNWCCreatureStats stats = cre.Stats;
+        if (stats.IsNull) return;
+        IntPtr* recs = (IntPtr*)stats.FeatUsesPtr;
+        int n = recs == null ? 0 : Math.Clamp(stats.FeatUsesCount, 0, MaxUseRecords);
+        for (int i = 0; i < n; i++)
+        {
+            if (recs[i] == IntPtr.Zero) continue;
+            ushort feat = new CNWCStats_FeatUses(recs[i]).Feat;
+            IntPtr def = rules.RulesGetFeat(feat);
+            if (def != IntPtr.Zero && new CNWFeat(def).TargetSelf != 0 && !dst.Contains(feat)) dst.Add(feat);
+        }
+    }
+
+    /// <summary>Uses left of a feat that has a use count; 0 for one the character has no count for.</summary>
+    internal static byte FeatUsesLeft(ushort featId)
+    {
+        if (!_s.AbilitiesReady) return 0;
+        CNWCCreature cre = PlayerCreature(out _);
+        if (cre.IsNull) return 0;
+        CNWCCreatureStats stats = cre.Stats;
+        if (stats.IsNull) return 0;
+        IntPtr* recs = (IntPtr*)stats.FeatUsesPtr;
+        int n = recs == null ? 0 : Math.Clamp(stats.FeatUsesCount, 0, MaxUseRecords);
+        for (int i = 0; i < n; i++)
+        {
+            if (recs[i] == IntPtr.Zero) continue;
+            var rec = new CNWCStats_FeatUses(recs[i]);
+            if (rec.Feat == featId) return rec.UsesLeft;
+        }
+        return 0;
+    }
+
+    /// <summary>A feat's name and icon in a spell's clothes, so a sequence row draws it; null for no such feat.</summary>
+    internal static SpellInfo? GetFeatInfo(ushort featId)
+    {
+        if (_s.FeatCache.TryGetValue(featId, out SpellInfo? cached)) return cached;
+        CNWRules rules = Rules();
+        if (rules.IsNull) return null;
+        IntPtr def = rules.RulesGetFeat(featId);
+        if (def == IntPtr.Zero) return null;
+        var feat = new CNWFeat(def);
+        string rawName = feat.Name != uint.MaxValue ? Native.TlkText(feat.Name) : "";
+        bool defined = !string.IsNullOrWhiteSpace(rawName);
+        string name = defined ? rawName : $"Feat #{featId}";
+        var info = new SpellInfo
+        {
+            SpellId = featId,
+            Name = name,
+            Icon = DecodeResRef(feat.IconResRef),
+            TargetType = TargetBitSelf,
+            Defined = defined,
+            NameUtf8 = Encoding.UTF8.GetBytes(name),
+        };
+        _s.FeatCache[featId] = info;
+        return info;
+    }
+
+    /// <summary>Use a feat on the caster, as the self menu does for a feat whose target-self flag is set.</summary>
+    internal static bool UseFeatOnSelf(SpellbookSnapshot snap, ushort featId)
+    {
+        if (!_s.AbilitiesReady) return false;
+        CNWCCreature cre = PlayerCreature(out uint oid);
+        if (cre.IsNull) return false;
+        var v = new Vec3 { X = snap.PlayerPos.X, Y = snap.PlayerPos.Y, Z = snap.PlayerPos.Z };
+        EngineFn.PerformFeat(cre.Ptr, featId, oid, (IntPtr)(&v));
+        return true;
+    }
+
+    /// <summary>The character's spell-like abilities, one entry per spell and caster level however many uses it has.</summary>
+    internal static void ListAbilities(List<(uint Spell, byte Level)> dst)
+    {
+        dst.Clear();
+        if (!_s.AbilitiesReady) return;
+        CNWCCreature cre = PlayerCreature(out _);
+        if (cre.IsNull) return;
+        CExoArrayListPtr list = cre.SlaList;
+        if (list.IsNull || list.Data == IntPtr.Zero) return;
+        var recs = new CNWCStats_SpellLikeAbility(list.Data);
+        int n = Math.Clamp(list.Count, 0, MaxUseRecords);
+        for (int i = 0; i < n; i++)
+        {
+            CNWCStats_SpellLikeAbility rec = recs[i];
+            var key = (rec.SpellId, rec.CasterLevel);
+            if (!dst.Contains(key)) dst.Add(key);
+        }
+    }
+
+    /// <summary>Uses left of a spell-like ability: its ready records, as
+    /// <c>CNWCCreature::GetSpellLikeAbilityUsesLeft</c> counts them.</summary>
+    internal static byte AbilityUsesLeft(uint spellId, byte casterLevel)
+    {
+        if (!_s.AbilitiesReady) return 0;
+        CNWCCreature cre = PlayerCreature(out _);
+        if (cre.IsNull) return 0;
+        CExoArrayListPtr list = cre.SlaList;
+        if (list.IsNull || list.Data == IntPtr.Zero) return 0;
+        var recs = new CNWCStats_SpellLikeAbility(list.Data);
+        int n = Math.Clamp(list.Count, 0, MaxUseRecords), ready = 0;
+        for (int i = 0; i < n; i++)
+        {
+            CNWCStats_SpellLikeAbility rec = recs[i];
+            if (rec.SpellId == spellId && rec.CasterLevel == casterLevel && rec.Ready != 0) ready++;
+        }
+        return (byte)Math.Min(ready, byte.MaxValue);
+    }
+
+    /// <summary>Cast a spell-like ability on the caster.</summary>
+    internal static bool CastAbilityOnSelf(SpellbookSnapshot snap, uint spellId, byte casterLevel)
+    {
+        if (!_s.AbilitiesReady) return false;
+        CNWCCreature cre = PlayerCreature(out uint oid);
+        if (cre.IsNull) return false;
+        var v = new Vec3 { X = snap.PlayerPos.X, Y = snap.PlayerPos.Y, Z = snap.PlayerPos.Z };
+        EngineFn.PerformCastSla(cre.Ptr, spellId, casterLevel, oid, VectorArg.Of(&v));
+        return true;
     }
 
     // ---- client-to-server actions ----

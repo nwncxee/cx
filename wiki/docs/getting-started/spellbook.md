@@ -8,7 +8,7 @@ When enabled, CX replaces NWN:EE's stock spellbook with connected casting tools 
 1. **CX Spellbook** — A sharp, searchable spellbook with memorization loadouts.
 2. **Quickcast Widget** — A floating, NWN2-style cast-ready spell bar.
 3. **Spell Radial** — A configurable multi-page pie ring for instant mouse-flick or hotkey casting.
-4. **Auto-buff** — Named sequences of spells, set up on the spellbook's **Buffs** tab, that CX casts on you in order.
+4. **Auto-buff** — Named sequences of spells, feats and spell-like abilities, set up on the spellbook's **Buffs** tab, that CX uses on you in order.
 
 All three share your CX UI scale (`spellbook.size`), sound cues (`spellbook.sounds`), and smooth animations (`spellbook.anim`), and can be toggled individually.
 
@@ -69,15 +69,18 @@ The **Spell Radial** is a dedicated 8-wedge × 8-page pie ring that pops open ri
 
 ## Auto-buff Sequences
 
-A buff sequence is a named list of spells that CX casts on you in order. Sequences are client-side: they work on any server, and each cast is an ordinary cast that the server checks like any other.
+A buff sequence is a named list of spells, feats and spell-like abilities that CX uses on you in order. Sequences are client-side: they work on any server, and each cast is an ordinary cast that the server checks like any other.
 
 ### Building a sequence
 
 1. Right-click a spell in the CX Spellbook or in Quickcast and open **Add to Buff Sequence**. The submenu lists your sequences; pick the one the spell goes to, or **New Sequence** to start another (named `buffs`, `buffs_2`, and so on). A spell with sub-spells then asks which one to add; metamagic comes along with the spell you right-clicked.
 2. Open the spellbook's **Buffs** tab, next to the class tabs. Each sequence is a pill; click one to select it, or **+ New** to name another (names are stored in lower case, with `_` for a space).
-3. Each row shows the spell and how many casts of it you have left. Use **^** and **v** to reorder, and **x** to remove a step. **Del** deletes the selected sequence.
+3. To add a feat or a spell-like ability, click **+ Feat / Ability** above the step list and pick it from **Feats** or **Spell-like Abilities**. It goes to the selected sequence, and its row carries a **Feat** or **Ability** tag.
+4. Each row shows the step and how many uses of it you have left. Use **^** and **v** to reorder, and **x** to remove a step. **Del** deletes the selected sequence.
 
-Hostile spells cannot be added. A sequence holds up to 64 spells and is saved per character in `cx.cfg`.
+Hostile spells and abilities cannot be added. A sequence holds up to 64 steps and is saved per character in `cx.cfg`.
+
+Which feats are offered: those your character has a limited number of uses of, and that the game uses on yourself without asking for a target, such as Barbarian Rage or Divine Might. A feat with unlimited uses, a combat mode such as Power Attack, and a feat that needs a target are not offered, because a sequence moves on when it sees a step's uses drop. A feat that opens a choice of forms in the game's own menu, such as Wild Shape, is used without one.
 
 ### Hotkeys
 
@@ -88,12 +91,12 @@ The **Run buff sequence key** setting (`spellbook.buffkey`) is one more hotkey, 
 ### Running a sequence
 
 - Press the sequence's hotkey, click **Run** on the Buffs tab, or type `/autobuff` in chat. `/autobuff <name>` runs a sequence by name, `/autobuff list` names them, and `/autobuff stop` stops the run.
+- `/autobuff feats` lists the feats and spell-like abilities a sequence can take, with their uses left, and `/autobuff add <name>` adds one of them to the selected sequence.
 - Only one sequence runs at a time. Pressing a hotkey while a different sequence is running starts nothing: a red line at the top of the screen names the sequence still running. Pressing the running sequence's own hotkey stops it, as does the tab's **Stop** button.
 - CX sends one cast at a time and waits until the server has spent it before sending the next, so the run keeps pace with your character and never floods the action queue.
-- A spell with no casts left is skipped, and the closing message says how many were.
-- Moving, or anything else that cancels the cast in progress, ends the run: CX reports the spell that was not cast after about 15 seconds. An area change ends it at once.
+- A step with no uses left is skipped, and the closing message says how many were.
+- Moving, or anything else that cancels the cast in progress, ends the run: CX reports the step that was not used after about 15 seconds. An area change ends it at once.
 
-Spells and metamagic variants are supported. Feats and other class abilities are not part of a sequence yet.
 
 ## Settings reference (`spellbook.*`)
 

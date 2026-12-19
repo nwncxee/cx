@@ -1,5 +1,6 @@
-//! Auto-buff sequences: the text codec of a stored step list, and the paced runner that casts one step,
-//! waits for the server to spend it, and only then sends the next.
+//! Auto-buff sequences: the text codec of a stored step list, and the paced runner that sends one step,
+//! waits for the server to spend it, and only then sends the next. A step is a spell, a feat or a
+//! spell-like ability; the runner sees only a step's uses left, so it paces all three alike.
 
 use super::spellbook::{MAX_CLASS_SLOTS, MAX_SPELL_LEVELS, is_valid_single_meta};
 
@@ -7,6 +8,14 @@ use super::spellbook::{MAX_CLASS_SLOTS, MAX_SPELL_LEVELS, is_valid_single_meta};
 pub const MAX_BUFF_STEPS: usize = 64;
 /// `BuffStep::flags` bit: the cast is a Cleric/Druid spontaneous conversion.
 pub const BUFF_FLAG_SPONTANEOUS: u8 = 0x01;
+
+/// `BuffStep::kind`: a spell from a class's spellbook.
+pub const BUFF_KIND_SPELL: u8 = 0;
+/// `BuffStep::kind`: a feat with a use count; `BuffStep::spell_id` is the feat id.
+pub const BUFF_KIND_FEAT: u8 = 1;
+/// `BuffStep::kind`: a spell-like ability; `BuffStep::spell_id` is its spell and
+/// `BuffStep::caster_level` the level the creature holds it at.
+pub const BUFF_KIND_ABILITY: u8 = 2;
 
 /// The runner is not running.
 pub const BUFF_PHASE_IDLE: u8 = 0;
@@ -46,15 +55,22 @@ pub const fn buff_key_action(running: bool, same_sequence: bool) -> u8 {
     }
 }
 
-/// One step of a sequence: a spell cast on the caster, as the spellbook's own "Cast on Self" sends it.
+/// One step of a sequence, used on the caster: a spell as the spellbook's own "Cast on Self" sends it, a
+/// feat, or a spell-like ability. `class_idx`, `domain_level`, `meta` and `flags` belong to a spell
+/// step and are zero on the others; `caster_level` belongs to an ability step.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct BuffStep {
+    /// The spell, or the feat for a `BUFF_KIND_FEAT` step.
     pub spell_id: u32,
     pub class_idx: u8,
     pub domain_level: u8,
     pub meta: u8,
     pub flags: u8,
+    /// A `BUFF_KIND_*` value.
+    pub kind: u8,
+    pub caster_level: u8,
+    pub _pad: u16,
 }
 
 /// A run over a sequence of `count` steps.
@@ -74,11 +90,32 @@ pub struct BuffRun {
 }
 
 const fn step_is_valid(s: &BuffStep) -> bool {
-    s.spell_id <= u16::MAX as u32
-        && (s.class_idx as usize) < MAX_CLASS_SLOTS
-        && (s.domain_level as usize) < MAX_SPELL_LEVELS
-        && is_valid_single_meta(s.meta)
-        && s.flags <= BUFF_FLAG_SPONTANEOUS
+    if s.spell_id > u16::MAX as u32 || s._pad != 0 {
+        return false;
+    }
+    let spell_fields_clear = s.class_idx == 0 && s.domain_level == 0 && s.meta == 0 && s.flags == 0;
+    match s.kind {
+        BUFF_KIND_SPELL => {
+            (s.class_idx as usize) < MAX_CLASS_SLOTS
+                && (s.domain_level as usize) < MAX_SPELL_LEVELS
+                && is_valid_single_meta(s.meta)
+                && s.flags <= BUFF_FLAG_SPONTANEOUS
+                && s.caster_level == 0
+        }
+        BUFF_KIND_FEAT => spell_fields_clear && s.caster_level == 0,
+        BUFF_KIND_ABILITY => spell_fields_clear,
+        _ => false,
+    }
+}
+
+/// The letter a record of this kind starts with, or 0 for a spell record, which starts with its id: a
+/// sequence saved before feats and abilities existed is all spell records and reads back unchanged.
+const fn kind_letter(kind: u8) -> u8 {
+    match kind {
+        BUFF_KIND_FEAT => b'f',
+        BUFF_KIND_ABILITY => b'a',
+        _ => 0,
+    }
 }
 
 fn write_dec(mut val: u32, out: &mut [u8], pos: usize) -> Option<usize> {
@@ -115,21 +152,37 @@ fn parse_dec(field: &[u8]) -> Option<u32> {
     u32::try_from(v).ok()
 }
 
-/// Encode steps as `spell_id,class_idx,domain_level,meta,flags` records separated by `;`. A step that does
-/// not fit whole is left out, and so is every one after it; the return is the bytes written.
+/// Encode steps as records separated by `;`: a spell is `spell_id,class_idx,domain_level,meta,flags`, a feat
+/// `f<feat_id>`, and a spell-like ability `a<spell_id>,<caster_level>`. A step no record can carry ends the
+/// text, as does one that does not fit whole; the return is the bytes written.
 pub fn encode_buff_seq(steps: &[BuffStep], out: &mut [u8]) -> usize {
     let mut written = 0;
     for s in steps.iter().take(MAX_BUFF_STEPS) {
-        let fields = [s.spell_id, s.class_idx as u32, s.domain_level as u32, s.meta as u32, s.flags as u32];
-        let mut p = written;
-        let mut ok = true;
+        if !step_is_valid(s) {
+            break;
+        }
+        let spell = [s.spell_id, s.class_idx as u32, s.domain_level as u32, s.meta as u32, s.flags as u32];
+        let ability = [s.spell_id, s.caster_level as u32];
+        let fields: &[u32] = match s.kind {
+            BUFF_KIND_FEAT => &spell[..1],
+            BUFF_KIND_ABILITY => &ability,
+            _ => &spell,
+        };
+        let mut lead = [0u8; 2];
+        let mut lead_len = 0;
         if written > 0 {
-            if p < out.len() {
-                out[p] = b';';
-                p += 1;
-            } else {
-                ok = false;
-            }
+            lead[lead_len] = b';';
+            lead_len += 1;
+        }
+        if kind_letter(s.kind) != 0 {
+            lead[lead_len] = kind_letter(s.kind);
+            lead_len += 1;
+        }
+        let mut p = written;
+        let mut ok = p + lead_len <= out.len();
+        if ok {
+            out[p..p + lead_len].copy_from_slice(&lead[..lead_len]);
+            p += lead_len;
         }
         for (i, f) in fields.iter().enumerate() {
             if !ok {
@@ -158,7 +211,7 @@ pub fn encode_buff_seq(steps: &[BuffStep], out: &mut [u8]) -> usize {
 }
 
 /// Decode what `encode_buff_seq` wrote. A record that is malformed, or names a class slot, spell level,
-/// metamagic or flag no cast can carry, is passed over; the return is the steps written to `out`.
+/// metamagic, flag or level no step can carry, is passed over; the return is the steps written to `out`.
 pub fn decode_buff_seq(data: &[u8], out: &mut [BuffStep]) -> usize {
     let cap = out.len().min(MAX_BUFF_STEPS);
     let mut count = 0;
@@ -166,12 +219,17 @@ pub fn decode_buff_seq(data: &[u8], out: &mut [BuffStep]) -> usize {
         if count >= cap {
             break;
         }
+        let (kind, body, want) = match rec.first() {
+            Some(b'f') => (BUFF_KIND_FEAT, &rec[1..], 1),
+            Some(b'a') => (BUFF_KIND_ABILITY, &rec[1..], 2),
+            _ => (BUFF_KIND_SPELL, rec, 5),
+        };
         let mut vals = [0u32; 5];
         let mut n = 0;
         let mut ok = true;
-        for field in rec.split(|b| *b == b',') {
+        for field in body.split(|b| *b == b',') {
             match parse_dec(field) {
-                Some(v) if n < vals.len() => {
+                Some(v) if n < want => {
                     vals[n] = v;
                     n += 1;
                 }
@@ -181,15 +239,22 @@ pub fn decode_buff_seq(data: &[u8], out: &mut [BuffStep]) -> usize {
                 }
             }
         }
-        if !ok || n != vals.len() || vals[1..].iter().any(|v| *v > u8::MAX as u32) {
+        if !ok || n != want || vals[1..].iter().any(|v| *v > u8::MAX as u32) {
             continue;
         }
-        let step = BuffStep {
-            spell_id: vals[0],
-            class_idx: vals[1] as u8,
-            domain_level: vals[2] as u8,
-            meta: vals[3] as u8,
-            flags: vals[4] as u8,
+        let step = match kind {
+            BUFF_KIND_FEAT => BuffStep { spell_id: vals[0], kind, ..BuffStep::default() },
+            BUFF_KIND_ABILITY => {
+                BuffStep { spell_id: vals[0], kind, caster_level: vals[1] as u8, ..BuffStep::default() }
+            }
+            _ => BuffStep {
+                spell_id: vals[0],
+                class_idx: vals[1] as u8,
+                domain_level: vals[2] as u8,
+                meta: vals[3] as u8,
+                flags: vals[4] as u8,
+                ..BuffStep::default()
+            },
         };
         if step_is_valid(&step) {
             out[count] = step;
@@ -255,8 +320,51 @@ pub fn buff_run_tick(run: &mut BuffRun, now_ms: i64, uses_left: u8, stall_ms: i6
 mod tests {
     use super::*;
 
-    const fn step(spell_id: u32, class_idx: u8, domain_level: u8, meta: u8, flags: u8) -> BuffStep {
-        BuffStep { spell_id, class_idx, domain_level, meta, flags }
+    fn step(spell_id: u32, class_idx: u8, domain_level: u8, meta: u8, flags: u8) -> BuffStep {
+        BuffStep { spell_id, class_idx, domain_level, meta, flags, ..BuffStep::default() }
+    }
+
+    fn feat(feat_id: u32) -> BuffStep {
+        BuffStep { spell_id: feat_id, kind: BUFF_KIND_FEAT, ..BuffStep::default() }
+    }
+
+    fn ability(spell_id: u32, caster_level: u8) -> BuffStep {
+        BuffStep { spell_id, kind: BUFF_KIND_ABILITY, caster_level, ..BuffStep::default() }
+    }
+
+    #[test]
+    fn feats_and_abilities_share_a_sequence_with_spells() {
+        // Barbarian Rage is feat 293, Aura of Courage's spell-like twin stands in as spell 761 at level 12.
+        let steps = [feat(293), step(102, 1, 0, 2, 0), ability(761, 12), feat(0)];
+        let mut buf = [0u8; 64];
+        let n = encode_buff_seq(&steps, &mut buf);
+        assert_eq!(&buf[..n], b"f293;102,1,0,2,0;a761,12;f0");
+        let mut back = [BuffStep::default(); 8];
+        assert_eq!(decode_buff_seq(&buf[..n], &mut back), 4);
+        assert_eq!(&back[..4], &steps);
+        assert_eq!((back[0].kind, back[1].kind, back[2].kind), (1, 0, 2));
+
+        // A feat record carries one number, an ability two; ids stay within u16 and a level within u8.
+        let text = b"f;f1,2;fx;f70000;a5;a5,6,7;a5,300;a70000,1;g5;a9,0;f65535";
+        assert_eq!(decode_buff_seq(text, &mut back), 2);
+        assert_eq!(&back[..2], &[ability(9, 0), feat(65535)]);
+    }
+
+    #[test]
+    fn encode_stops_at_a_step_no_record_can_carry() {
+        let mut bad_kind = feat(5);
+        bad_kind.kind = 3;
+        let mut feat_with_meta = feat(5);
+        feat_with_meta.meta = 2;
+        let mut buf = [0u8; 64];
+        assert_eq!(encode_buff_seq(&[feat(1), bad_kind, feat(2)], &mut buf), 2);
+        assert_eq!(&buf[..2], b"f1");
+        assert_eq!(encode_buff_seq(&[feat_with_meta], &mut buf), 0);
+        // "f1" is 2 bytes and ";a7,3" 5 more: short of all 7, only the feat is kept.
+        for cap in 2..7 {
+            assert_eq!(encode_buff_seq(&[feat(1), ability(7, 3)], &mut buf[..cap]), 2, "cap {cap}");
+        }
+        assert_eq!(encode_buff_seq(&[feat(1), ability(7, 3)], &mut buf[..7]), 7);
     }
 
     #[test]

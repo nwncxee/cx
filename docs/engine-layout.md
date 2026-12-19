@@ -719,6 +719,24 @@ garbage -- `RadialService` asserts the byte itself on the first root instead. An
 a `CResRef` fit neither predicate. The `CNWCObject` slot `+0x150` (`ActivateRadialMenu`,
 research §4) is not a row: CX never calls it.
 
+### The sequence feat and spell-like-ability rows
+
+Auto-buff sequences list, count and use feats and spell-like abilities. Every row was read off the same
+function on both builds; none of these classes is exported on Windows, so each Windows function was found
+from a caller whose rva `SymbolMap` already holds.
+
+| Class | Rows | Anchor |
+|---|---|---|
+| `CNWFeat` | `iconResRef 0x10` (Same) | `CGuiQuickButton::SetButtonFeat` (Linux @`0x6aefa0`, Windows rva `0x867070`, the first call of `CGuiCreatureMenu::RadialMenuUseFeat`'s quick-button branch): the 17 bytes copied into the button's resref when the feat's spell has no sub-radial |
+| `CNWFeat` | `targetSelf 0x2c` (Same) | `CGuiCreatureMenu::RadialMenuUseFeat` (@`0x73d540` / rva `0x998520`): with the menu's target the player, a non-zero dword here goes straight to `PerformFeat`, a zero one opens the action-target cursor |
+| `CNWCCreatureStats` | `featUsesPtr 0x138`, `featUsesCount 0x140` (Same) | `CNWCCreatureStats::GetFeatRemainingUses` (@`0x74ee70` / rva `0x7f3df0`, the call `SetButtonFeat` compares with 100): the array of record pointers it walks first, and its length |
+| `CNWCStats_FeatUses` | `feat 0x0`, `usesLeft 0x2` (Same) | the same walk: the word compared with the feat id and the byte returned |
+| `CNWCCreature` | `slaList 0x498 / 0x478` | `CNWCCreature::GetSpellLikeAbilityUsesLeft` (@`0x728ed0` / rva `0x8017c0`, the call `CGuiQuickButton::SetButtonSpellLikeAbility` rva `0x868bd0` makes for its count text): the pointer to the list it walks |
+| `CNWCStats_SpellLikeAbility` | `stride 0xc`, `spellId 0x0`, `ready 0x4`, `casterLevel 0x8` (Same) | the same walk: 12-byte steps, the dword compared with the spell, the dword tested non-zero, the byte compared with the level |
+
+The Windows `GetFeatRemainingUses` searches the feat list with a sentinel it writes and restores, so CX reads
+the use records itself instead of calling it.
+
 ### The foot-placement rows (CX-29)
 
 `Gob::Animate` decompiled on both builds (Linux @`0x49d8c0`, Windows @`0x14004dbd0`) and read side by side.

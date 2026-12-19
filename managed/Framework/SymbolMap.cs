@@ -2402,6 +2402,11 @@ internal static unsafe class SymbolMap
     /// <summary><c>CNWCCreature::PerformCastSpellLikeAbility</c> (Linux nm @0x728ba0, Windows rva 0x804e20).</summary>
     [Fn("void(CNWCCreature this, uint spellId, byte casterLevel, uint targetOid, VectorArg pos)")]
     public const string PerformCastSla = "_ZN12CNWCCreature27PerformCastSpellLikeAbilityEjhj6Vector";
+    /// <summary><c>CNWCCreature::PerformFeat(int feat, uint target, Vector*)</c> (Linux nm @0x7280a0, Windows rva
+    /// 0x805310): sends the use-feat input, the feat id in the low word and its sub-feat in the high one. The
+    /// position is a pointer on both ABIs.</summary>
+    [Fn("void(CNWCCreature this, int feat, uint targetOid, IntPtr pos)")]
+    public const string PerformFeat = "_ZN12CNWCCreature11PerformFeatEijP6Vector";
     /// <summary><c>CNWRules::GetMetaMagicLevelCost(uchar)</c>: live ruleset.2da metamagic slot cost (signed byte).</summary>
     [Fn("byte(CNWRules this, byte meta)")]
     public const string RulesMetaMagicCost = "_ZN8CNWRules21GetMetaMagicLevelCostEh";
@@ -3997,6 +4002,7 @@ internal static unsafe class SymbolMap
         [SendSpellUnmemorize]      = At(),
         [PerformCastSpell]         = At(),
         [PerformCastSla]           = At(),
+        [PerformFeat]              = At(),
         [RulesMetaMagicCost]       = Nm("?GetMetaMagicLevelCost@CNWRules@@QEAAEE@Z"),
         [RulesGetFeat]             = Nm("?GetFeat@CNWRules@@QEAAPEAVCNWFeat@@G@Z"),
         [SpellGetLevel]            = Nm("?GetSpellLevel@CNWSpell@@QEAAEE@Z"),

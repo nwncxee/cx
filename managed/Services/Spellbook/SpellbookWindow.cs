@@ -98,6 +98,7 @@ internal sealed partial class SpellbookWindow
         BuffDown,
         BuffRemove,
         BuffKey,
+        BuffAdd,
     }
 
     private readonly record struct HitRect(

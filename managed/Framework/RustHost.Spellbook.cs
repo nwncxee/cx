@@ -78,16 +78,25 @@ public struct CxRadialSlotEntry
     public uint SpellId;
 }
 
-/// <summary>One auto-buff sequence step: a spell cast on the caster (<c>cx_core::services::autobuff::BuffStep</c>).</summary>
+/// <summary>One auto-buff sequence step, used on the caster: a spell, a feat or a spell-like ability
+/// (<c>cx_core::services::autobuff::BuffStep</c>).</summary>
 [StructLayout(LayoutKind.Sequential)]
 public struct CxBuffStep
 {
+    /// <summary><see cref="Kind"/> values (<c>BUFF_KIND_*</c> in <c>cx_core</c>).</summary>
+    public const byte KindSpell = 0, KindFeat = 1, KindAbility = 2;
+
+    /// <summary>The spell, or the feat for a <see cref="KindFeat"/> step.</summary>
     public uint SpellId;
     public byte ClassIdx;
     public byte DomainLevel;
     public byte Meta;
     /// <summary>Bit 0: a Cleric/Druid spontaneous conversion.</summary>
     public byte Flags;
+    public byte Kind;
+    /// <summary>The level a <see cref="KindAbility"/> step's creature holds the ability at.</summary>
+    public byte CasterLevel;
+    public ushort Pad;
 }
 
 /// <summary>A paced run over an auto-buff sequence (<c>cx_core::services::autobuff::BuffRun</c>).</summary>

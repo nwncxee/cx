@@ -1333,6 +1333,7 @@ rva	_ZN11CNWCMessage31SendPlayerToServerSpellMemorizeEhjhhh	0x7c3870	# SendSpell
 rva	_ZN11CNWCMessage33SendPlayerToServerSpellUnMemorizeEhhh	0x7c3960	# SendSpellUnmemorize
 rva	_ZN12CNWCCreature16PerformCastSpellEjj6Vectorhhhi	0x804d00	# PerformCastSpell
 rva	_ZN12CNWCCreature27PerformCastSpellLikeAbilityEjhj6Vector	0x804e20	# PerformCastSla
+rva	_ZN12CNWCCreature11PerformFeatEijP6Vector	0x805310	# PerformFeat
 rva	_ZN17CNWCCreatureStats21GetSpellMinAbilityMetEhh	0x7f7130	# StatsSpellMinAbilityMet
 rva	_ZN17CNWCCreatureStats21GetSpellGainWithBonusEhh	0x7f6b20	# StatsSpellGainWithBonus
 rva	_ZN21CGuiSpellActionTargetC2Ev	0x704290	# SpellActionTargetCtor
@@ -1362,6 +1363,17 @@ offset	CNWDomain	stride	0x50	0x50	# DomainStride
 offset	CNWDomain	name	0x0	0x0	# DomainName
 offset	CNWDomain	spells	0x1c	0x1c	# DomainSpells
 offset	CNWFeat	name	0x0	0x0	# FeatName
+offset	CNWFeat	iconResRef	0x10	0x10	# FeatIconResRef
+offset	CNWFeat	targetSelf	0x2c	0x2c	# FeatTargetSelf
+offset	CNWCCreatureStats	featUsesPtr	0x138	0x138	# StatsFeatUsesPtr
+offset	CNWCCreatureStats	featUsesCount	0x140	0x140	# StatsFeatUsesCount
+offset	CNWCStats_FeatUses	feat	0x0	0x0	# FeatUsesFeat
+offset	CNWCStats_FeatUses	usesLeft	0x2	0x2	# FeatUsesLeft
+offset	CNWCCreature	slaList	0x498	0x478	# CreatureSlaList
+offset	CNWCStats_SpellLikeAbility	stride	0xc	0xc	# SlaStride
+offset	CNWCStats_SpellLikeAbility	spellId	0x0	0x0	# SlaSpellId
+offset	CNWCStats_SpellLikeAbility	ready	0x4	0x4	# SlaReady
+offset	CNWCStats_SpellLikeAbility	casterLevel	0x8	0x8	# SlaCasterLevel
 offset	CTwoDimArrays	spellSchools	0x290	0x290	# TwoDimSpellSchools
 offset	CNWSpell	name	0x10	0x10	# SpellName
 offset	CNWSpell	desc	0x14	0x14	# SpellDesc

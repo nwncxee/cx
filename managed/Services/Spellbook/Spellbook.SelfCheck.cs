@@ -288,6 +288,23 @@ internal static class SpellbookSelfCheck
         check.Expect(seqText == "102,1,0,2,0;7,0,3,0,1" && seqN == 1 && seqBack[0].SpellId == 9 && seqBack[0].ClassIdx == 2 && seqBack[0].Meta == 4,
             $"buff sequence codec writes spell,class,domain,meta,flags records and drops a bad class slot or a double metamagic (text='{seqText}', n={seqN})");
 
+        // A feat is "f<feat>" and a spell-like ability "a<spell>,<caster level>"; a record with no letter is a spell,
+        // so text saved before feats existed still reads (feat 293, spell 761 at level 12 are arbitrary ids).
+        ReadOnlySpan<CxBuffStep> mixedIn = stackalloc CxBuffStep[]
+        {
+            new() { Kind = CxBuffStep.KindFeat, SpellId = 293 },
+            new() { SpellId = 102, ClassIdx = 1, Meta = 2 },
+            new() { Kind = CxBuffStep.KindAbility, SpellId = 761, CasterLevel = 12 },
+        };
+        string mixedText = Encoding.ASCII.GetString(seqBuf[..RustHost.SpellEncodeBuffSeq(mixedIn, seqBuf)]);
+        Span<CxBuffStep> mixedBack = stackalloc CxBuffStep[4];
+        int mixedN = RustHost.SpellDecodeBuffSeq("a761,12;f293;f1,2;a5;7,0,3,0,1"u8, mixedBack);
+        check.Expect(mixedText == "f293;102,1,0,2,0;a761,12" && mixedN == 3
+                  && mixedBack[0].Kind == 2 && mixedBack[0].SpellId == 761 && mixedBack[0].CasterLevel == 12
+                  && mixedBack[1].Kind == 1 && mixedBack[1].SpellId == 293
+                  && mixedBack[2].Kind == 0 && mixedBack[2].SpellId == 7 && mixedBack[2].Flags == 1,
+            $"buff sequence codec carries feats and spell-like abilities beside spells, and drops a feat with two numbers or an ability with one (text='{mixedText}', n={mixedN})");
+
         CxBuffRun run = RustHost.SpellBuffRunStart(2);
         byte actSkip = RustHost.SpellBuffRunTick(ref run, 1000, 0, 15000);
         byte actCast = RustHost.SpellBuffRunTick(ref run, 1200, 2, 15000);
@@ -402,6 +419,21 @@ internal static class SpellbookSelfCheck
             buffBook.Key(0x08, 0);
             check.Expect(waiting && modifierWaits && chordKey == "Shift+F" && captureEnds && escapeKeeps && boundKey == "" && keySets == 2,
                 $"Buffs tab's Key button takes the next press with its modifiers as the sequence's hotkey, Escape keeps the old one and Backspace clears it (waiting={waiting}, mod={modifierWaits}, chord='{chordKey}', ended={captureEnds}, esc={escapeKeeps}, cleared='{boundKey}', sets={keySets})");
+
+            // A feat step draws what its lookup answers, and the header's "+ Feat / Ability" button (16 glyphs + 10,
+            // ending 12 px left of the 7-glyph "3 steps" count, in the header row 28 px under the bar) asks for the menu.
+            var rage = new SpellInfo { SpellId = 293, Name = "Barbarian Rage", Icon = "ife_rage", TargetType = 1, Defined = true };
+            buffModel.Steps.Add(new CxBuffStep { Kind = CxBuffStep.KindFeat, SpellId = 293 });
+            int featLookups = 0, addMenus = 0;
+            byte askedKind = 0;
+            buffBook.BuffStepInfo = st => { featLookups++; askedKind = st.Kind; return st.SpellId == 293 ? rage : null; };
+            buffBook.BuffStepUses = st => 3;
+            buffBook.OnBuffAddMenu = (mx, my) => addMenus++;
+            DrawTab();
+            bool featRow = tabIcons.Count == 3 && tabIcons[2].ResRef == "ife_rage" && featLookups == 1 && askedKind == 1;
+            Click(right - 8f - 137f, buffBook.Y + 98f);
+            check.Expect(featRow && addMenus == 1,
+                $"Buffs tab draws a feat step from its own lookup, never the spell table, and its add button opens the feat and ability menu (icons={tabIcons.Count}, lookups={featLookups}, kind={askedKind}, menus={addMenus})");
             check.Expect(modalUp && createdSeq == "Dungeon" && !buffBook.WantsKeyboard,
                 $"Buffs tab's New asks for a name and hands it over on Enter (modal={modalUp}, created='{createdSeq}')");
         }
