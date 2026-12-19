@@ -657,7 +657,7 @@ alive "$CLIENT_PID" && alive_before_shutdown=1
 audio_clients=$(live_audio_clients "$RUN_TAG")
 if [ -n "$REC_PID" ]; then
     # End the frame stream: ffmpeg sees its input close and writes the container's index on the way out.
-    pkill -INT -f "xtool.py film $DISP" 2>/dev/null
+    pkill -TERM -f "xtool.py film $DISP" 2>/dev/null
     for _ in $(seq 1 20); do kill -0 "$REC_PID" 2>/dev/null || break; sleep 0.5; done
 fi
 
@@ -714,7 +714,7 @@ if [ -n "$RECORD" ]; then
     recorded="nothing: no video (see $OUT/record-ffmpeg.log)"
     if [ -s "$OUT/record-video.mkv" ] && [ -s "$OUT/record-audio.wav" ] && [ -s "$OUT/record-audio.start" ]; then
         # The wave file opens with the client's audio device, before the window: skip its head to the video's start.
-        skip=$(awk -v v="$(cat "$OUT/record-video.start")" -v a="$(cat "$OUT/record-audio.start")" 'BEGIN{d=v-a; printf "%.3f", d>0?d:0}')
+        skip=$(awk -v v="$(cat "$OUT/record-video.start")" -v a="$(cat "$OUT/record-audio.start")" 'BEGIN{d=v-a; printf "%.3f", (d>0 ? d : 0)}')
         if ffmpeg -nostdin -v error -y -i "$OUT/record-video.mkv" -ss "$skip" -i "$OUT/record-audio.wav" \
             -map 0:v -map 1:a -c:v copy -c:a aac -b:a 192k -shortest "$RECORD" >> "$OUT/record-ffmpeg.log" 2>&1; then
             recorded="$RECORD (sound from ${skip}s into the wave file)"
