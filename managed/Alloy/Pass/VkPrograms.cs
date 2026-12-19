@@ -242,8 +242,23 @@ internal static class VkPrograms
             return new VkProgramText { Error = why };
         }
         // a caster twin draws into a shadow map, which keeps GL's window depth
-        return !Pulled(v) ? VkGlsl.Translate(vs, fs, units)
-             : WorldDepth.Translate(vs, fs, units, pull: Pulled(v));
+        return Exact(!Pulled(v) ? VkGlsl.Translate(vs, fs, units)
+                                : WorldDepth.Translate(vs, fs, units, pull: Pulled(v)));
+    }
+
+    /// <summary>The line that has a stage compiled with exact float arithmetic: every float operation's result is
+    /// decorated <c>NoContraction</c>, so the driver evaluates it as written. <c>cx_core</c>'s <c>EXACT_PRAGMA</c>
+    /// holds the same text; the toolchain reads it out of the source it compiles.</summary>
+    internal const string ExactPragma = "#pragma cx_exact_arithmetic";
+
+    /// <summary><paramref name="t"/> with its fragment stage marked <see cref="ExactPragma"/>. A server's stage is
+    /// written against the engine's GL compile, which evaluates an expression as written; a Vulkan driver regroups
+    /// one, and a lattice hash then gives the corner two noise cells share two values -- flat panes with hard edges
+    /// where the noise was smooth. The vertex stage stays as it was: its position has to match the depth twin's.</summary>
+    internal static VkProgramText Exact(VkProgramText t)
+    {
+        if (t.Error == null && t.Fs.Length > 0) t.Fs = string.Concat(t.Fs, "\n", ExactPragma, "\n");
+        return t;
     }
 
     /// <summary>A content pair's <paramref name="v"/> texts, as <see cref="ContentPrograms"/> spliced them, through the
@@ -258,8 +273,8 @@ internal static class VkPrograms
             return new VkProgramText { Error = why };
         }
         // a caster twin draws into a shadow map, which keeps GL's window depth
-        return !Pulled(v) ? VkGlsl.Translate(vs, fs, units)
-             : WorldDepth.Translate(vs, fs, units, pull: Pulled(v));
+        return Exact(!Pulled(v) ? VkGlsl.Translate(vs, fs, units)
+                                : WorldDepth.Translate(vs, fs, units, pull: Pulled(v)));
     }
 
     /// <summary>Does a content pair's <paramref name="v"/> program draw wash batches? Every variant but the casters, as
@@ -297,7 +312,7 @@ internal static class VkPrograms
                 return new VkProgramText { Error = why };
             units = u;
         }
-        return WorldDepth.Translate(finalVs, finalFs, units);
+        return Exact(WorldDepth.Translate(finalVs, finalFs, units));
     }
 
     /// <summary>The lit pair a content pair is spliced from on Vulkan: <see cref="LitTexts"/>, the text GL's lit
@@ -679,6 +694,19 @@ internal static class VkPrograms
                 foreach (uint bound in Bindings(spirv[sk]))
                     check.Expect(pairT.Opaques.Exists(o => o.Set == 0 && Shifted(o) == bound),
                         $"sky fixture {sk} binding {bound} exists in Opaques");
+            // Oracle: the SPIR-V specification's NoContraction (42). The fixture's stage as translated carries none;
+            // marked as a server's stage is, its float arithmetic carries it and the vertex stage is untouched.
+            int plain = Decorated(spirv[ShaderStage.Fragment], DecorationNoContraction);
+            string vsBefore = pairT.Vs;
+            var exactSpv = new Dictionary<ShaderStage, byte[]>();
+            if (VkGlsl.Compiles(check, "VkPrograms sky fixture (exact arithmetic)", Exact(pairT), exactSpv))
+            {
+                int exact = Decorated(exactSpv[ShaderStage.Fragment], DecorationNoContraction);
+                check.Expect(plain == 0 && exact > 0 && pairT.Vs == vsBefore && pairT.Fs.Contains(ExactPragma, StringComparison.Ordinal),
+                    $"a server's sky stage compiles with exact arithmetic: {exact} NoContraction result(s), {plain} unmarked");
+                check.Expect(exactSpv[ShaderStage.Fragment].Length == spirv[ShaderStage.Fragment].Length + exact * 12,
+                    "exact arithmetic adds its decorations and nothing else to the module");
+            }
         }
 
         ContentStage.Result stockFr = ContentStage.Translate("cx_fixskyf", true, ContentStage.FixtureText, AlloyRenderer.SkyEnvFs,
@@ -713,7 +741,22 @@ internal static class VkPrograms
     }
 
     /// <summary>SPIR-V's OpDecorate and its DescriptorSet and Binding decorations, from the specification's tables.</summary>
-    private const uint OpDecorate = 71, DecorationDescriptorSet = 34, DecorationBinding = 33;
+    private const uint OpDecorate = 71, DecorationDescriptorSet = 34, DecorationBinding = 33, DecorationNoContraction = 42;
+
+    /// <summary>How many ids a module decorates <paramref name="decoration"/>.</summary>
+    internal static int Decorated(byte[] spirv, uint decoration)
+    {
+        ReadOnlySpan<uint> w = System.Runtime.InteropServices.MemoryMarshal.Cast<byte, uint>(spirv);
+        int count = 0;
+        for (int i = 5; i < w.Length;)
+        {
+            uint op = w[i] & 0xFFFF, n = w[i] >> 16;
+            if (n == 0) break;
+            if (op == OpDecorate && n >= 3 && w[i + 2] == decoration) count++;
+            i += (int)n;
+        }
+        return count;
+    }
 
     /// <summary>An opaque's binding as the toolchain lays the one set out: each kind shifted past the last.</summary>
     internal static uint Shifted(VkOpaque o) => o.Kind switch

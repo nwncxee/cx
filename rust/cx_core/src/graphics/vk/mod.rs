@@ -7,6 +7,7 @@ pub mod library;
 pub mod retire;
 pub mod set_cache;
 pub mod spirv;
+pub mod spirv_exact;
 pub mod staging;
 pub mod sync;
 pub mod when_done;
