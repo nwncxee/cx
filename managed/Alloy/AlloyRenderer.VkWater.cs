@@ -1,6 +1,7 @@
 using System;
 using System.Diagnostics;
 using System.Numerics;
+using System.Runtime.InteropServices;
 using CX.Alloy.Db;
 using CX.Framework;
 using CX.Graphics;
@@ -47,12 +48,59 @@ public sealed unsafe partial class AlloyRenderer
         /// static water roofs draw 360° unculled without mutating the colour frame's slot buffer or draw tallies.</summary>
         public BufferId CoverSlots;
         public long CoverSlotCap;
-        public int[] CoverSlotList = [], CoverCount = [], CoverFirst = [], CoverBase = [];
+        public int[] CoverSlotList = [], CoverCount = [], CoverBase = [];
+        public nint[] CoverOff = [];
         public byte[] CoverFmt = [];
-        public int[] CoverOrderSlot = [], CoverOrderCount = [], CoverOrderFirst = [], CoverOrderBase = [];
+        /// <summary>The cover's own draw table (<see cref="VkWorldOwnDraws"/>), ordered by format: entry k an index count,
+        /// an index byte offset and a base vertex, its slot at k in <see cref="CoverSlots"/>.</summary>
+        public int[] CoverOrderSlot = [], CoverOrderCount = [], CoverOrderBase = [];
+        public nint[] CoverOrderOff = [];
     }
 
     private static VkWaterState _vkWater = new();
+
+    /// <summary><c>cx_alloy::world::kind::WATER_COVER</c>.</summary>
+    private const byte WorldKindWaterCover = 30;
+
+    /// <summary>The cover's first <paramref name="n"/> ordered entries, <paramref name="fmtCount"/> of each arena format
+    /// in turn, stamped into layer <paramref name="layer"/> of <paramref name="cascades"/> through the world pass's water
+    /// cover kind: the depth program over GL's depth under <paramref name="coverVp"/>, both faces, clamped where the
+    /// device clamps, kept nearer-or-equal. False when the slot buffer, the arena or the recording refused.</summary>
+    private static bool VkWaterCoverRecord(VkBackend vk, CommandList cl, VkWaterState w, ReadOnlySpan<int> fmtCount, int n,
+                                           ImageId cascades, int layer, int size, in Matrix4x4 coverVp)
+    {
+        VkColourState s = _vkc;
+        if (s.Progs[(int)VkPrograms.Id.Depth] is not { } p) return false;
+        ulong prog = VkRustProg(vk, p);
+        if (prog == 0) return false;
+        if (!HeldBuffer.Doubled(vk, ref w.CoverSlots, ref w.CoverSlotCap, (long)n * sizeof(int),
+                                BufferUse.Storage, MemoryKind.Upload, "vk water cover slots"))
+            return false;
+        cl.UpdateBuffer(w.CoverSlots, 0, MemoryMarshal.AsBytes(w.CoverOrderSlot.AsSpan(0, n)));
+        int arena0 = s.ArenaUsed;
+        VkWorldBegin(WorldKindWaterCover);
+        VkWorldOwnDraws(w.CoverOrderCount, w.CoverOrderOff, w.CoverOrderBase);
+        int* viewport = stackalloc int[4] { 0, 0, size, size };
+        Matrix4x4 vp = WorldDepth.FoldGl(coverVp);
+        if (!VkWorldBind(_vkWorld, s, p, prog, 0, in vp, viewport, 0f, 0f))
+        {
+            VkWorldAbandon(arena0);
+            return false;
+        }
+        var depth = new DepthState(true, true, GlDepth.NearerOrEqual);
+        var raster = new RasterState(CullMode.None, DepthClamp: vk.HasDepthClamp);
+        var push = new VkBatchPush { AlphaCut = -1f };
+        for (int f = 0, start = 0; f < MeshArena.Formats; start += fmtCount[f++])
+            if (fmtCount[f] > 0 && !MeshArena.VkVbo((MeshArena.Fmt)f).IsNull)
+                VkWorldRun(f, start, fmtCount[f], w.CoverSlots, depth, raster, VkTargets.CoverDepth, in push);
+        if (_vkWorld.NBatches == 0)
+        {
+            VkWorldAbandon(arena0);
+            return true;
+        }
+        return VkWorldFlush(cl, s, arena0, default, new DepthAttachment(cascades, 0, layer, LoadOp.Load, StoreOp.Store, GlDepth.Clear),
+                            size, size, indirect: false, phase: 0);
+    }
 
     /// <summary>Drop the compiled Vulkan water stage on <paramref name="vk"/> while preserving snapshot targets and samplers.
     /// On a content edge, keep the standing water program and its warm pipelines when the spliced GLSL text is unchanged.</summary>
