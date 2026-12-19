@@ -1,6 +1,7 @@
 pub mod area_border;
 pub mod bake_cache;
 pub mod caster_gather;
+pub mod caster_layers;
 pub mod cull;
 pub mod deferred;
 pub mod env;
