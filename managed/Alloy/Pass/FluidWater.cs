@@ -853,21 +853,26 @@ internal static partial class FluidWater
         RustHost.FluidWaterSetMovers(core, s.MoverPos.AsSpan(0, count), s.MoverVel.AsSpan(0, count));
     }
 
-    /// <summary>Pack <see cref="FluidBlock"/> from Rust for <paramref name="substepIndex"/>.</summary>
+    /// <summary>Pack <see cref="FluidBlock"/> for a frame that dispatches no ripple or wetness substep (none due,
+    /// or only the drip or underwater pass runs): <c>uFlOrigin</c> stays where the GPU clipmaps sit, and the
+    /// shift they owe waits for the next stepping frame.</summary>
+    internal static void PackHeldBlock(out FluidBlock fb) => PackBlock(out fb, 0, consumeReset: false, held: true);
+
+    /// <summary>Pack <see cref="FluidBlock"/> from Rust for <paramref name="substepIndex"/> of a stepping frame.</summary>
     internal static void PackBlock(out FluidBlock fb, int substepIndex, bool consumeReset)
+        => PackBlock(out fb, substepIndex, consumeReset, held: false);
+
+    private static void PackBlock(out FluidBlock fb, int substepIndex, bool consumeReset, bool held)
     {
         FluidWaterState s = _s;
         nint core = s.EnsureCore();
-        if (core != 0 && RustHost.FluidWaterPackBlock(
-                core,
-                (uint)Math.Max(substepIndex, 0),
-                consumeReset,
-                SplashesActive,
-                Water.Clarity.V,
-                Water.Caustics.V,
-                Water.Foam.V,
-                Water.Splashes.V ? 1f : 0f,
-                out CxFluidBlockRaw raw))
+        float splash = Water.Splashes.V ? 1f : 0f;
+        CxFluidBlockRaw raw = default;
+        bool packed = core != 0 && (held
+            ? RustHost.FluidWaterPackBlockHeld(core, SplashesActive, Water.Clarity.V, Water.Caustics.V, Water.Foam.V, splash, out raw)
+            : RustHost.FluidWaterPackBlock(core, (uint)Math.Max(substepIndex, 0), consumeReset, SplashesActive,
+                                           Water.Clarity.V, Water.Caustics.V, Water.Foam.V, splash, out raw));
+        if (packed)
         {
             fb = Unsafe.BitCast<CxFluidBlockRaw, FluidBlock>(raw);
             if (s.ObsHasBounds && s.ObsSpanM > 1f)

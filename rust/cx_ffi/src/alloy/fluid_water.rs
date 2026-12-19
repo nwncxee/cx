@@ -185,6 +185,26 @@ pub unsafe extern "C" fn cxrs_fluid_water_pack_block(
     1
 }
 
+/// The block for a frame that shifts no clipmap: the origin the GPU clipmaps hold and a zero shift.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_fluid_water_pack_block_held(
+    ptr: *mut FluidWaterCore,
+    splashes_on: u8,
+    clarity: f32,
+    caustics: f32,
+    foam: f32,
+    splash_strength: f32,
+    out_block: *mut FluidBlockRaw,
+) -> u8 {
+    if ptr.is_null() || !ptr.is_aligned() || out_block.is_null() || !out_block.is_aligned() {
+        return 0;
+    }
+    let core = unsafe { &mut *ptr };
+    let block = core.pack_block_held(splashes_on != 0, clarity, caustics, foam, splash_strength);
+    unsafe { *out_block = block };
+    1
+}
+
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn cxrs_fluid_water_take_fft_init_dirty(core: *mut FluidWaterCore) -> u8 {
     if core.is_null() || !core.is_aligned() {
@@ -1044,6 +1064,13 @@ mod tests {
             );
             assert_eq!(block.counts[0], 0);
             assert_eq!(block.counts[2], FLAG_FFT_READY | FLAG_OBS_READY);
+
+            let mut held = FluidBlockRaw::default();
+            assert_eq!(cxrs_fluid_water_pack_block_held(core, 1, 0.9, 0.7, 0.5, 0.8, &raw mut held), 1);
+            assert_eq!(held.origin, block.origin);
+            assert_eq!((held.shift[0], held.shift[1]), (0.0, 0.0));
+            assert_eq!(cxrs_fluid_water_pack_block_held(core::ptr::null_mut(), 1, 0.9, 0.7, 0.5, 0.8, &raw mut held), 0);
+            assert_eq!(cxrs_fluid_water_pack_block_held(core, 1, 0.9, 0.7, 0.5, 0.8, core::ptr::null_mut()), 0);
 
             // Exercise water mesh subdivision across FFI (4m x 4m horizontal quad -> <= 1.0m edges).
             let quad_verts: [f32; 32] = [

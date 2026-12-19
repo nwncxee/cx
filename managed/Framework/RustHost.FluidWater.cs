@@ -255,6 +255,16 @@ public static unsafe partial class RustHost
         CxFluidBlockRaw* outBlock);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    private static extern byte cxrs_fluid_water_pack_block_held(
+        nint ptr,
+        byte splashesOn,
+        float clarity,
+        float caustics,
+        float foam,
+        float splashStrength,
+        CxFluidBlockRaw* outBlock);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern byte cxrs_fluid_water_take_fft_init_dirty(nint core);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
@@ -566,6 +576,26 @@ public static unsafe partial class RustHost
         fixed (Vector4* pp = pos)
         fixed (Vector4* vp = vel)
             cxrs_fluid_water_set_movers(ptr, pp, vp, (uint)count);
+    }
+
+    /// <summary>Pack the <c>CxFluid</c> UBO block for a frame that shifts no clipmap: the origin the GPU clipmaps
+    /// hold and a zero shift.</summary>
+    public static bool FluidWaterPackBlockHeld(
+        nint ptr,
+        bool splashesOn,
+        float clarity,
+        float caustics,
+        float foam,
+        float splashStrength,
+        out CxFluidBlockRaw block)
+    {
+        block = default;
+        if (ptr == 0) return false;
+        CxFluidBlockRaw b = default;
+        if (cxrs_fluid_water_pack_block_held(ptr, splashesOn ? (byte)1 : (byte)0, clarity, caustics, foam, splashStrength, &b) == 0)
+            return false;
+        block = b;
+        return true;
     }
 
     /// <summary>Pack the 624-byte std140 <c>CxFluid</c> UBO block for <paramref name="substepIdx"/>.</summary>
