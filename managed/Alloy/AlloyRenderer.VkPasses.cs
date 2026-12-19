@@ -189,48 +189,9 @@ public sealed unsafe partial class AlloyRenderer
         cl.EndLabel();
 
         cl.BeginLabel("G-buffer"u8);
-        CommandList side = s.Side!;
-        int arena0 = s.ArenaUsed;
-        var b = new VkBound { Fmt = -1, Tex = -1 };
-        // the batches gather for Rust, which records the whole pass in one call (VkWorldFlush)
-        VkWorldBegin(prepass: false);
-        // the record is this frame's deferred walk's, which runs after these draws; a resize remakes it there
-        _vkdef.Wrote = false;
-        // ...and so is the light volume's use: a blended draw ahead of the walk adds every light itself
-        VkLightVolUnwalked();
-        VkHandOverReads(cl, s);
-        bool ok = true;
-        var plain = new VkRange(_depthEqual, true, false, false, colour, gbuf, VkDecalFold);
-        ok &= VkIssueClass(side, ref b, 0, _gCutoutStart, plain, vp, viewport, near, far, indirect);
-        ok &= VkIssueClass(side, ref b, _gCutoutStart, _gA2cStart, plain, vp, viewport, near, far, indirect);
-        // the coverage tail waits for its layer whenever one arms; otherwise it draws here, cut
-        bool cover = VkCoverArm(vk, vp, viewport, log);
-        if (!cover) ok &= VkIssue(side, ref b, _gA2cStart, _gOpaqueEnd, plain with { MatchDepth = false }, vp, viewport, near, far, indirect);
-        bool washes = _gOpaqueEnd < _gBlendEnd;
-        if (washes) ok &= VkIssue(side, ref b, _gOpaqueEnd, _gBlendEnd, plain with { Interior = true }, vp, viewport, near, far, indirect);
-        if (!ok) { _vkWorld.Collecting = false; return false; }
-        Span<ColorAttachment> colors = stackalloc ColorAttachment[ColourTargets];
-        Vector3 c = PostChain.LastClear;
-        var clear = new Vector4(MathF.Pow(MathF.Max(c.X, 0f), AlloyLights.SrgbGamma), MathF.Pow(MathF.Max(c.Y, 0f), AlloyLights.SrgbGamma),
-                                MathF.Pow(MathF.Max(c.Z, 0f), AlloyLights.SrgbGamma), 1f);
-        if (Post.ClearViz.V) clear = new Vector4(1f, 0f, 1f, 1f);
-        colors[0] = new ColorAttachment(s.Hdr, 0, 0, LoadOp.Clear, StoreOp.Store, clear);
-        int n = 1;
-        if (gbuf)
-        {
-            n = wantG3 ? ColourTargets : ColourTargets - 1;
-            // The rig was staged before the prepass. UploadedLights covers live and baked tile-volume lights.
-            // Keep the pipeline and the independent HDR, depth, SSR and standing-water attachments unchanged.
-            bool keep = _capturing || viz != 0 || NeedsSurfaceRecords(AlloyLights.UploadedLights, s.MoverDebt, Weather.Film, AlloyLights.Volume.Baked > 0, sunDeferred);
-            StoreOp store = keep ? StoreOp.Store : StoreOp.DontCare;
-            colors[GbufFirst] = new ColorAttachment(s.G0, 0, 0, keep ? LoadOp.Clear : LoadOp.DontCare, store, default);
-            colors[GbufFirst + 1] = new ColorAttachment(s.G1, 0, 0, LoadOp.DontCare, store, default);
-            colors[GbufFirst + 2] = new ColorAttachment(s.G2, 0, 0, LoadOp.DontCare, store, default);
-            if (wantG3) colors[GbufFirst + 3] = new ColorAttachment(s.G3, 0, 0, LoadOp.Clear, StoreOp.Store, default);
-            if (refl) VkSsrAttachments(colors);
-        }
-        var gbufDepth = new DepthAttachment(s.Depth, 0, 0, LoadOp.Load, StoreOp.Store, WorldDepth.Clear);
-        if (!VkWorldFlush(cl, s, arena0, colors[..n], in gbufDepth, w, h, indirect, CullPassVk.PhaseColour)) return false;
+        // The rig was staged before the prepass. UploadedLights covers live and baked tile-volume lights.
+        bool keep = _capturing || viz != 0 || NeedsSurfaceRecords(AlloyLights.UploadedLights, s.MoverDebt, Weather.Film, AlloyLights.Volume.Baked > 0, sunDeferred);
+        if (!VkGbufPass(vk, cl, s, vp, viewport, near, far, indirect, colour, gbuf, wantG3, refl, keep, log, out bool cover)) return false;
         cl.EndLabel();
 
         // the sky after the G-buffer writers rather than between them as GL's graph has it: the dome draws only
@@ -285,6 +246,10 @@ public sealed unsafe partial class AlloyRenderer
         long tBlend0 = System.Diagnostics.Stopwatch.GetTimestamp();
         rec.Reflections = tBlend0 - tRest0;
         cl.BeginLabel("blended"u8);
+        CommandList side = s.Side!;
+        bool washes = _gOpaqueEnd < _gBlendEnd;
+        Span<ColorAttachment> colors = stackalloc ColorAttachment[ColourTargets];
+        bool ok = true;
         bool oit = VkOitArm(vk, w, h, log);
         VkHandOverReads(cl, s);
         if (oit)
@@ -294,8 +259,8 @@ public sealed unsafe partial class AlloyRenderer
             cl.EndLabel();
         }
         side.Reset();
-        arena0 = s.ArenaUsed;
-        b = new VkBound { Fmt = -1, Tex = -1 };
+        int arena0 = s.ArenaUsed;
+        var b = new VkBound { Fmt = -1, Tex = -1 };
         VkPassStart(side, w, h);
         var fwd = new VkRange(false, true, false, washes, VkTargets.Forward, false, VkDecalSkip);
         // the layer's readers are done with the blended range: additive takes it as GL does after DecalLayer.End
@@ -987,6 +952,55 @@ public sealed unsafe partial class AlloyRenderer
     /// phase one and <c>RecordRetest</c> writes neither their commands nor their slots.</summary>
     internal static int PrepassBatchEnd(int phase, int opaqueEnd, int blendEnd)
         => phase == CullPassVk.PhaseRetest ? opaqueEnd : blendEnd;
+
+    /// <summary>The G-buffer pass: the opaque and cutout classes, the coverage tail unless its layer arms
+    /// (<paramref name="cover"/>), then the wash interiors, gathered for Rust and recorded in one call.
+    /// <paramref name="keep"/> stores the G-buffer for a reader after the pass; false leaves it to the pass alone.</summary>
+    private static bool VkGbufPass(VkBackend vk, CommandList cl, VkColourState s, in Matrix4x4 vp, int* viewport, float near,
+                                   float far, bool indirect, VkTargets colour, bool gbuf, bool wantG3, bool refl, bool keep,
+                                   ExtenderLog log, out bool cover)
+    {
+        cover = false;
+        CommandList side = s.Side!;
+        int arena0 = s.ArenaUsed;
+        var b = new VkBound { Fmt = -1, Tex = -1 };
+        // the batches gather for Rust, which records the whole pass in one call (VkWorldFlush)
+        VkWorldBegin(prepass: false);
+        // the record is this frame's deferred walk's, which runs after these draws; a resize remakes it there
+        _vkdef.Wrote = false;
+        // ...and so is the light volume's use: a blended draw ahead of the walk adds every light itself
+        VkLightVolUnwalked();
+        VkHandOverReads(cl, s);
+        bool ok = true;
+        var plain = new VkRange(_depthEqual, true, false, false, colour, gbuf, VkDecalFold);
+        ok &= VkIssueClass(side, ref b, 0, _gCutoutStart, plain, vp, viewport, near, far, indirect);
+        ok &= VkIssueClass(side, ref b, _gCutoutStart, _gA2cStart, plain, vp, viewport, near, far, indirect);
+        // the coverage tail waits for its layer whenever one arms; otherwise it draws here, cut
+        cover = VkCoverArm(vk, vp, viewport, log);
+        if (!cover) ok &= VkIssue(side, ref b, _gA2cStart, _gOpaqueEnd, plain with { MatchDepth = false }, vp, viewport, near, far, indirect);
+        if (_gOpaqueEnd < _gBlendEnd) ok &= VkIssue(side, ref b, _gOpaqueEnd, _gBlendEnd, plain with { Interior = true }, vp, viewport, near, far, indirect);
+        if (!ok) { _vkWorld.Collecting = false; return false; }
+        Span<ColorAttachment> colors = stackalloc ColorAttachment[ColourTargets];
+        Vector3 c = PostChain.LastClear;
+        var clear = new Vector4(MathF.Pow(MathF.Max(c.X, 0f), AlloyLights.SrgbGamma), MathF.Pow(MathF.Max(c.Y, 0f), AlloyLights.SrgbGamma),
+                                MathF.Pow(MathF.Max(c.Z, 0f), AlloyLights.SrgbGamma), 1f);
+        if (Post.ClearViz.V) clear = new Vector4(1f, 0f, 1f, 1f);
+        colors[0] = new ColorAttachment(s.Hdr, 0, 0, LoadOp.Clear, StoreOp.Store, clear);
+        int n = 1;
+        if (gbuf)
+        {
+            n = wantG3 ? ColourTargets : ColourTargets - 1;
+            // Keep the pipeline and the independent HDR, depth, SSR and standing-water attachments unchanged.
+            StoreOp store = keep ? StoreOp.Store : StoreOp.DontCare;
+            colors[GbufFirst] = new ColorAttachment(s.G0, 0, 0, keep ? LoadOp.Clear : LoadOp.DontCare, store, default);
+            colors[GbufFirst + 1] = new ColorAttachment(s.G1, 0, 0, LoadOp.DontCare, store, default);
+            colors[GbufFirst + 2] = new ColorAttachment(s.G2, 0, 0, LoadOp.DontCare, store, default);
+            if (wantG3) colors[GbufFirst + 3] = new ColorAttachment(s.G3, 0, 0, LoadOp.Clear, StoreOp.Store, default);
+            if (refl) VkSsrAttachments(colors);
+        }
+        var gbufDepth = new DepthAttachment(s.Depth, 0, 0, LoadOp.Load, StoreOp.Store, WorldDepth.Clear);
+        return VkWorldFlush(cl, s, arena0, colors[..n], in gbufDepth, viewport[2], viewport[3], indirect, CullPassVk.PhaseColour);
+    }
 
     /// <summary>The depth prepass as <see cref="DepthPrepassPass"/> walks it -- plain, keyhole, then the feature sweep --
     /// with <see cref="_gPrepassed"/> measured as it draws, into a depth-only pass that clears the scene depth.</summary>

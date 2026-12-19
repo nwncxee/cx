@@ -1,4 +1,4 @@
-//! The opaque world's C ABI (\`cx_alloy::world\`), for the shim's \`AlloyRenderer.VkWorldFlush\`: one record per depth
+//! The opaque world's C ABI (`cx_alloy::world`), for the shim's `AlloyRenderer.VkWorldFlush`: one record per depth
 //! prepass and per colour pass.
 //!
 //! **Thread:** every export is the game thread's.
@@ -10,8 +10,8 @@ use cx_vk::types::ImageBinding;
 
 use super::pass::{bytes_out, dev_in, out_ok};
 
-/// The lists one record reads (C# mirror \`RustAlloyWorldLists\`, 80 bytes): the batches (written back: each one's
-/// \`drawn\`), the binds they name, the binds' own sampled and storage images, and the draw table's index counts,
+/// The lists one record reads (C# mirror `RustAlloyWorldLists`, 80 bytes): the batches (written back: each one's
+/// `drawn`), the binds they name, the binds' own sampled and storage images, and the draw table's index counts,
 /// index byte offsets and base vertices.
 #[derive(Clone, Copy, Debug)]
 #[repr(C)]
@@ -27,19 +27,19 @@ pub struct WorldLists {
     pub n_binds: i32,
     pub n_sampled: i32,
     pub n_images: i32,
-    /// The draw table's length, the count of each of \`counts\`, \`offsets\` and \`bases\`.
+    /// The draw table's length, the count of each of `counts`, `offsets` and `bases`.
     pub n_draws: i32,
     pub _pad: i32,
 }
 
-/// \`n\` aligned items at \`p\`, \`None\` when not (\`n\` 0 accepts null).
+/// `n` aligned items at `p`, `None` when not (`n` 0 accepts null).
 fn fits<T>(p: *const T, n: i32) -> Option<usize> {
     let n = usize::try_from(n).ok()?;
     (n == 0 || (!p.is_null() && p.is_aligned() && n <= (isize::MAX as usize) / size_of::<T>())).then_some(n)
 }
 
 /// # Safety
-/// When accepted, \`p\` is valid for reads of \`n\` items for \`'a\`.
+/// When accepted, `p` is valid for reads of `n` items for `'a`.
 unsafe fn items<'a, T>(p: *const T, n: i32) -> Option<&'a [T]> {
     match fits(p, n)? {
         0 => Some(&[]),
@@ -48,7 +48,7 @@ unsafe fn items<'a, T>(p: *const T, n: i32) -> Option<&'a [T]> {
 }
 
 /// # Safety
-/// When accepted, \`p\` is valid for reads and writes of \`n\` items for \`'a\`, aliasing nothing else.
+/// When accepted, `p` is valid for reads and writes of `n` items for `'a`, aliasing nothing else.
 unsafe fn items_mut<'a, T>(p: *mut T, n: i32) -> Option<&'a mut [T]> {
     match fits(p, n)? {
         0 => Some(&mut []),
@@ -56,13 +56,13 @@ unsafe fn items_mut<'a, T>(p: *mut T, n: i32) -> Option<&'a mut [T]> {
     }
 }
 
-/// Records one world pass into the shared encoder; \`*out\` says what happened (its status is returned too), each
-/// batch's \`drawn\` whether it drew, and \`arena.used\` comes back as it was (the shim staged every block).
-/// \`cx_alloy::status::FAILED\` for a bad argument.
+/// Records one world pass into the shared encoder; `*out` says what happened (its status is returned too), each
+/// batch's `drawn` whether it drew, and `arena.used` comes back as it was (the shim staged every block).
+/// `cx_alloy::status::FAILED` for a bad argument.
 ///
 /// # Safety
-/// \`dev\` as [\`dev_in\`]; \`frame\`, \`lists\`, \`binds\` readable and \`arena\`, \`out\` writable, all aligned; the lists
-/// valid for their counts, the batches writable; \`arena.bytes\` valid for writes of \`arena.cap\` bytes and aliasing
+/// `dev` as [`dev_in`]; `frame`, `lists`, `binds` readable and `arena`, `out` writable, all aligned; the lists
+/// valid for their counts, the batches writable; `arena.bytes` valid for writes of `arena.cap` bytes and aliasing
 /// nothing else passed.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn cxrs_alloy_world_record(
@@ -115,8 +115,8 @@ pub unsafe extern "C" fn cxrs_alloy_world_record(
     o.status
 }
 
-/// The byte size of a shared struct, for the shim's mirror check: 0 \`WorldFrame\`, 1 \`WorldBind\`, 2 \`WorldBatch\`,
-/// 3 \`WorldOut\`, 4 \`WorldLists\`, 5 \`WorldPush\`; 0 for another.
+/// The byte size of a shared struct, for the shim's mirror check: 0 `WorldFrame`, 1 `WorldBind`, 2 `WorldBatch`,
+/// 3 `WorldOut`, 4 `WorldLists`, 5 `WorldPush`; 0 for another.
 #[unsafe(no_mangle)]
 pub extern "C" fn cxrs_alloy_world_abi_size(which: u8) -> usize {
     match which {

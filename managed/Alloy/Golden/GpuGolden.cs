@@ -119,6 +119,7 @@ internal static partial class GpuGolden
         DynamicBlendSelfCheck(vk, check, log);
         OitAliasBlendSelfCheck(vk, check, log);
         OitFoliageSelfCheck(vk, check, log);
+        WorldPassSelfCheck(vk, check, log);
         DisplayBlendSelfCheck(vk, check, log);
         PipelineLibrarySelfCheck(vk, check, log);
         PipelineLibraryLifetimeSelfCheck(vk, check, log);
@@ -166,6 +167,7 @@ internal static partial class GpuGolden
         AoAccumSelfCheck(vk, check, log);
         CullPassVk.GoldenCheck(vk, check, log);
         CasterGatherVk.GoldenCheck(vk, check, log);
+        CasterLayeredSelfCheck(vk, check, log);
         ContentSolidSelfCheck(vk, check, log);
         ContentTintSelfCheck(vk, check, log);
         ResidencyApprovedSelfCheck(vk, check, log);

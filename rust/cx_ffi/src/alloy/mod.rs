@@ -18,6 +18,7 @@ pub mod mesh_bvh;
 pub mod model_cache;
 pub mod model_compile;
 pub mod pass;
+pub mod pass_caster;
 pub mod pass_caster_gather;
 pub mod pass_colour;
 pub mod pass_cull;

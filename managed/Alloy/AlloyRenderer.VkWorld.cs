@@ -147,7 +147,7 @@ public sealed unsafe partial class AlloyRenderer
             CmdStride = CullPass.CmdUints * sizeof(uint), PassBytes = PassBytes, EngineBytes = EngineBytes,
             LightRec = new ImageBinding(RustAnySlot, _vkdef.LightRec), Samples = (byte)_vkCover.Samples,
             SsrRecW = (byte)s.SsrRecW, DepthClamp = s.Dev!.HasDepthClamp ? (byte)1 : (byte)0,
-            Indirect = indirect ? (byte)1 : (byte)0, Compare = (byte)WorldDepth.NearerOrEqual,
+            Indirect = indirect ? (byte)1 : (byte)0, Compare = (byte)WorldDepth.NearerOrEqual, Prepass = k.Prepass ? (byte)1 : (byte)0,
         };
         for (int i = 0; i < colors.Length; i++) f.Colors[i] = colors[i];
         if (depth.Image == s.Depth)
