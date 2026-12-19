@@ -65,6 +65,8 @@ pub mod sampled {
     pub const SUN_DYN_SHADOW: u8 = 7;
     pub const LOCAL_SHADOW: u8 = 8;
     pub const LOCAL_DYN_SHADOW: u8 = 9;
+    /// The deferred walk's surface record: bound only to the draws that inherit it, which the shim says per bind.
+    pub const LIGHT_REC: u8 = 10;
     pub const CUSTOM_NAME: u8 = 33;
     pub const KINDS: usize = 34;
 

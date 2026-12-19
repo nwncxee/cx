@@ -81,6 +81,7 @@ pub mod stack;
 pub mod sky;
 pub mod sky_view;
 pub mod ssao;
+pub mod world;
 
 #[cfg(test)]
 pub mod fake;
@@ -125,6 +126,9 @@ pub const PASS_POST_AUX: u8 = 31;
 pub const PASS_STACK: u8 = 32;
 /// The sky dome: its programs are the shim's colour programs ([`colour::program`]); it only drops here.
 pub const PASS_SKY: u8 = 20;
+/// The opaque world (the depth prepass and the colour pass's opaque ranges): colour programs too; it only drops
+/// here.
+pub const PASS_WORLD: u8 = 40;
 
 /// Loads one program slot of `pass`. 0 or a refusal code; [`status::BAD_SLOT`] for an unknown pass or slot.
 pub fn load_program(dev: &impl PassDevice, pass: u8, slot: u8, a: &[u8], b: &[u8], last: bool) -> u8 {
@@ -162,6 +166,7 @@ pub fn drop_programs(dev: &impl PassDevice, pass: u8) -> bool {
         PASS_POST_AUX => post_aux::POST_AUX.lock().drop_programs(dev),
         PASS_STACK => stack::STACK.lock().drop_programs(dev),
         PASS_SKY => sky::SKY.lock().drop_programs(dev),
+        PASS_WORLD => world::WORLD.lock().drop_programs(dev),
         _ => return false,
     }
     true
@@ -180,6 +185,7 @@ pub fn forget_device(key: usize) {
     stack::STACK.lock().forget(key);
     colour::COLOUR.lock().forget(key);
     sky::SKY.lock().forget(key);
+    world::WORLD.lock().forget(key);
 }
 
 /// Serialises tests that share the process-wide owners (a test module, so the statics gate does not count it).

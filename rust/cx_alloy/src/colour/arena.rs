@@ -68,6 +68,11 @@ impl<'a> Arena<'a> {
         Some(BufferBinding { slot: 0, buffer: self.buffer, offset: at as i64, bytes: src.len() as i64 })
     }
 
+    /// The arena's buffer, for a block the shim staged before the call.
+    pub fn buffer(&self) -> BufferId {
+        self.buffer
+    }
+
     /// The end of what is staged, for the shim's `ArenaUsed`.
     pub fn used(&self) -> usize {
         self.used

@@ -35,6 +35,9 @@ pub struct PipeState {
     pub blend: [AttachmentBlend; MAX_COLORS],
     pub targets: AttachmentFormats,
     pub alpha_to_coverage: u8,
+    /// A pipeline the area's prewarm also builds (a material's), so a build of it on the frame thread counts as a
+    /// missed prewarm in the device's hitch tally.
+    pub prewarmed: u8,
 }
 
 /// One registered program.
@@ -164,6 +167,7 @@ impl ColourState {
             blend: st.blend,
             targets: st.targets,
             alpha_to_coverage: st.alpha_to_coverage,
+            prewarmed: st.prewarmed,
             ..PipelineDescFfi::default()
         };
         let label = alloc::format!("vk {} {what}", p.label);

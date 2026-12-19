@@ -1,0 +1,336 @@
+//! The world pass against a fake device: which batches draw, the state each sets, and the recorded pass.
+
+use alloc::vec;
+use alloc::vec::Vec;
+
+use cx_vk::error::Refusal;
+use cx_vk::execute::stream::{Cmd, Reader};
+use cx_vk::types::{CompareOp, ImageId, LoadOp, SamplerId, ShaderId, StoreOp};
+
+use super::*;
+use crate::colour::plan::{class, sampled, ubo};
+use crate::colour::{FrameBinds, PlanEntry};
+use crate::fake::FakeDevice;
+use crate::{TEST_SERIAL, status};
+
+const ARENA: BufferId = BufferId(900);
+const ZERO: BufferId = BufferId(800);
+const STAND_IN: ImageId = ImageId(500);
+
+fn frame() -> WorldFrame {
+    let mut f = WorldFrame {
+        n_colors: 0,
+        viewport_w: 640,
+        viewport_h: 360,
+        index: BufferId(3),
+        commands: BufferId(30),
+        counts: BufferId(31),
+        cmd_stride: 20,
+        pass_bytes: 256,
+        engine_bytes: 128,
+        light_rec: ImageBinding { slot: 0, image: ImageId(70), sampler: SamplerId::default(), mip: 0 },
+        samples: 1,
+        ssr_rec_w: Format::Rg16F as u8,
+        compare: CompareOp::GreaterEqual as u8,
+        ..WorldFrame::default()
+    };
+    f.depth = DepthAttachment { image: ImageId(2), load: LoadOp::Clear as u8, store: StoreOp::Store as u8, ..DepthAttachment::default() };
+    f
+}
+
+/// A lit program's plan: its loose block, the pass and engine blocks, the surface record and a diffuse.
+fn plan() -> Vec<PlanEntry> {
+    vec![
+        PlanEntry { binding: 5, class: class::UBO, kind: ubo::LOOSE, ..PlanEntry::default() },
+        PlanEntry { binding: 6, class: class::UBO, kind: ubo::PASS, ..PlanEntry::default() },
+        PlanEntry { binding: 7, class: class::UBO, kind: ubo::ENGINE, ..PlanEntry::default() },
+        PlanEntry { binding: 1, class: class::SAMPLED, kind: sampled::LIGHT_REC, ..PlanEntry::default() },
+        PlanEntry { binding: 0, class: class::SAMPLED, kind: sampled::DIFFUSE, ..PlanEntry::default() },
+    ]
+}
+
+fn frame_binds() -> FrameBinds {
+    let mut t = FrameBinds::default();
+    t.ubo[ubo::ZERO as usize].buffer = ZERO;
+    t.stand_in[0] = ImageBinding { slot: 0, image: STAND_IN, sampler: SamplerId(1), mip: 0 };
+    t
+}
+
+fn bind(prog: ProgHandle) -> WorldBind {
+    WorldBind { prog, loose_at: 0, loose_len: 64, pass_at: 64, engine_at: 320, ..WorldBind::default() }
+}
+
+fn batch(bind: i32, start: i32, len: i32, targets: u8) -> WorldBatch {
+    WorldBatch {
+        push: WorldPush { alpha_cut: -1.0, ..WorldPush::default() },
+        bind,
+        layout: VertexLayoutId(4),
+        vertices: BufferId(5),
+        start,
+        len,
+        group: start,
+        depth: DepthState { test: 1, write: 1, compare: CompareOp::Greater as u8 },
+        raster: RasterState { cull: CullMode::Back as u8, ..RasterState::default() },
+        targets,
+        ..WorldBatch::default()
+    }
+}
+
+struct Run {
+    out: WorldOut,
+    words: Vec<u64>,
+}
+
+/// The draw table: slot k has count 3 + k, byte offset 2 * (10 + k), base vertex 100 + k.
+fn run(s: &mut WorldState, c: &mut ColourState, dev: &FakeDevice, f: &WorldFrame, batches: &mut [WorldBatch], binds: &[WorldBind]) -> Run {
+    let mut bytes = vec![0u8; 4096];
+    let arena = Arena::new(&mut bytes, 0, 448, 64, ARENA).unwrap();
+    let counts: Vec<i32> = (0..16).map(|k| 3 + k).collect();
+    let offsets: Vec<isize> = (0..16).map(|k| 2 * (10 + k)).collect();
+    let bases: Vec<i32> = (0..16).map(|k| 100 + k).collect();
+    let own = [ImageBinding { slot: 0, image: ImageId(77), sampler: SamplerId(2), mip: 0 }];
+    let mut input = WorldInputs {
+        batches,
+        binds,
+        sampled: &own,
+        images: &[],
+        counts: &counts,
+        offsets: &offsets,
+        bases: &bases,
+        frame_binds: &frame_binds(),
+    };
+    let mut out = WorldOut::default();
+    s.record(c, dev, f, &mut input, &arena, &mut out);
+    let mut words = vec![0u64; out.bytes as usize / 8];
+    if out.bytes > 0 {
+        assert!(encoded::take(bytemuck::cast_slice_mut(&mut words)));
+    }
+    Run { out, words }
+}
+
+fn cmds(words: &[u64]) -> Vec<Cmd<'_>> {
+    let mut r = Reader::new(bytemuck::cast_slice(words)).unwrap();
+    let mut v = Vec::new();
+    while let Some(c) = r.next().unwrap() {
+        v.push(c);
+    }
+    v
+}
+
+#[test]
+fn a_prepass_records_its_batches_in_one_pass_after_the_arena_upload() {
+    let _serial = TEST_SERIAL.lock();
+    let dev = FakeDevice::new(1);
+    let (mut s, mut c) = (WorldState::fresh(0), ColourState::fresh(0));
+    let h = c.add(&dev, ShaderId(1), ShaderId(2), &plan(), "depth");
+    let mut batches = [batch(0, 0, 2, targets::PREPASS), batch(0, 4, 3, targets::PREPASS)];
+    let r = run(&mut s, &mut c, &dev, &frame(), &mut batches, &[bind(h)]);
+    assert_eq!((r.out.status, r.out.drawn, r.out.draws, r.out.sat_out, r.out.used), (status::RECORDED, 2, 5, 0, 448));
+    assert!(batches.iter().all(|b| b.drawn == 1));
+    assert_eq!(dev.live("pipeline"), 1, "one pipeline for both batches");
+    let p = dev.s.borrow().last_pipe.unwrap();
+    assert_eq!((p.targets.color_count, p.targets.colors[1], p.targets.depth), (2, Format::R32Ui as u8, Format::D32F as u8));
+    assert_eq!((p.depth.compare, p.prewarmed), (CompareOp::GreaterEqual as u8, 1));
+    let v = cmds(&r.words);
+    match &v[0] {
+        Cmd::UpdateBuffer { head, bytes } => assert_eq!((head.buffer, head.offset, bytes.len()), (ARENA, 0, 448)),
+        other => panic!("the arena goes first, got {other:?}"),
+    }
+    match &v[1] {
+        Cmd::BeginRenderPass { pass, colors } => {
+            assert!(colors.is_empty());
+            assert_eq!((pass.depth.image, pass.depth.load), (ImageId(2), LoadOp::Clear as u8));
+        }
+        other => panic!("{other:?}"),
+    }
+    let (mut sets, mut depth, mut raster, mut pipes, mut pushes, mut multi) = (Vec::new(), 0, 0, 0, Vec::new(), Vec::new());
+    for c in &v[2..] {
+        match c {
+            Cmd::SetPipeline(_) => pipes += 1,
+            Cmd::SetDepthState(_) => depth += 1,
+            Cmd::SetRasterState(_) => raster += 1,
+            Cmd::BindSet { uniforms, sampled, .. } => {
+                sets.push((uniforms.iter().map(|u| (u.slot, u.buffer, u.offset, u.bytes)).collect::<Vec<_>>(), sampled[0].image, sampled[1].image))
+            }
+            Cmd::PushConstants { bytes, .. } => pushes.push(bytemuck::pod_read_unaligned::<WorldPush>(bytes).draw_base),
+            Cmd::DrawIndexedMulti { counts, first_indices, base_vertices, .. } => {
+                multi.push((counts.to_vec(), first_indices.to_vec(), base_vertices.to_vec()))
+            }
+            Cmd::BindIndexBuffer(i) => assert_eq!((i.buffer, i.index_type), (BufferId(3), IndexType::U16 as u8)),
+            Cmd::DrawIndexedIndirect(_) => panic!("a direct frame"),
+            _ => {}
+        }
+    }
+    assert_eq!((pipes, depth, raster), (1, 1, 1), "the state the two batches share is set once");
+    assert_eq!(
+        sets,
+        vec![(vec![(5, ARENA, 0, 64), (6, ARENA, 64, 256), (7, ARENA, 320, 128)], STAND_IN, STAND_IN)],
+        "one bind: no surface record, no own diffuse"
+    );
+    assert_eq!(pushes, vec![0, 4], "each batch's own draw base");
+    assert_eq!(multi, vec![(vec![3, 4], vec![10, 11], vec![100, 101]), (vec![7, 8, 9], vec![14, 15, 16], vec![104, 105, 106])]);
+    assert!(matches!(v.last(), Some(Cmd::EndRenderPass)));
+}
+
+#[test]
+fn each_bind_carries_its_own_blocks_and_record() {
+    let _serial = TEST_SERIAL.lock();
+    let dev = FakeDevice::new(1);
+    let (mut s, mut c) = (WorldState::fresh(0), ColourState::fresh(0));
+    let h = c.add(&dev, ShaderId(1), ShaderId(2), &plan(), "lit");
+    let unlit = WorldBind { pass_at: -1, engine_at: -1, own_n: 1, ..bind(h) };
+    let inherits = WorldBind { light_rec: 1, ..bind(h) };
+    let mut batches = [batch(0, 0, 1, targets::FORWARD), batch(1, 1, 1, targets::FORWARD), batch(0, 2, 1, targets::FORWARD)];
+    let r = run(&mut s, &mut c, &dev, &frame(), &mut batches, &[unlit, inherits]);
+    assert_eq!(r.out.drawn, 3);
+    let sets: Vec<_> = cmds(&r.words)
+        .iter()
+        .filter_map(|c| match c {
+            Cmd::BindSet { uniforms, sampled, .. } => Some((uniforms[1].buffer, uniforms[2].buffer, sampled[0].image, sampled[1].image)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        sets,
+        vec![(ZERO, ZERO, STAND_IN, ImageId(77)), (ARENA, ARENA, ImageId(70), STAND_IN), (ZERO, ZERO, STAND_IN, ImageId(77))],
+        "an unpassed bind takes the zero buffer, only the inheriting one the record, and a bind returns as it was"
+    );
+}
+
+#[test]
+fn indirect_batches_read_the_cull_and_a_sorted_one_has_no_count() {
+    let _serial = TEST_SERIAL.lock();
+    let dev = FakeDevice::new(1);
+    let (mut s, mut c) = (WorldState::fresh(0), ColourState::fresh(0));
+    let h = c.add(&dev, ShaderId(1), ShaderId(2), &plan(), "lit");
+    let f = WorldFrame { indirect: 1, ..frame() };
+    let mut sorted = batch(0, 6, 4, targets::FORWARD);
+    sorted.sorted = 1;
+    let mut batches = [batch(0, 2, 3, targets::FORWARD), sorted];
+    let r = run(&mut s, &mut c, &dev, &f, &mut batches, &[bind(h)]);
+    let draws: Vec<_> = cmds(&r.words)
+        .iter()
+        .filter_map(|c| match c {
+            Cmd::DrawIndexedIndirect(d) => Some((d.commands, d.offset, d.max_draws, d.count, d.count_offset)),
+            Cmd::DrawIndexedMulti { .. } => panic!("an indirect frame"),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(draws, vec![(BufferId(30), 40, 3, BufferId(31), 8), (BufferId(30), 120, 4, BufferId::NULL, 24)]);
+}
+
+#[test]
+fn a_batch_that_cannot_draw_sits_out_and_the_pass_still_clears() {
+    let _serial = TEST_SERIAL.lock();
+    let dev = FakeDevice::new(1);
+    let (mut s, mut c) = (WorldState::fresh(0), ColourState::fresh(0));
+    let h = c.add(&dev, ShaderId(1), ShaderId(2), &plan(), "lit");
+    let mut refused = batch(0, 0, 1, targets::GLOW);
+    refused.blend = 1 + 2 * 8 + 2;
+    dev.refuse("vk lit world", Refusal::Driver);
+    let mut batches = [
+        batch(1, 0, 1, targets::FORWARD),  // a program Rust does not hold
+        batch(0, 0, 1, targets::DECAL),    // a target this pass does not draw
+        batch(0, 14, 4, targets::FORWARD), // past the draw table
+        batch(9, 0, 1, targets::FORWARD),  // no such bind
+        refused,
+    ];
+    let r = run(&mut s, &mut c, &dev, &frame(), &mut batches, &[bind(h), bind(0)]);
+    assert_eq!((r.out.status, r.out.drawn, r.out.sat_out), (status::RECORDED, 0, 5));
+    assert!(batches.iter().all(|b| b.drawn == 0));
+    let v = cmds(&r.words);
+    assert!(matches!(v[1], Cmd::BeginRenderPass { .. }) && matches!(v.last(), Some(Cmd::EndRenderPass)), "the clear is the pass's own");
+    assert!(!v.iter().any(|c| matches!(c, Cmd::SetPipeline(_) | Cmd::BindSet { .. } | Cmd::DrawIndexedMulti { .. })));
+    dev.s.borrow_mut().refuse.clear();
+    let f = WorldFrame { index: BufferId::NULL, ..frame() };
+    let mut batches = [batch(0, 0, 1, targets::FORWARD)];
+    let r = run(&mut s, &mut c, &dev, &f, &mut batches, &[bind(h)]);
+    assert_eq!((r.out.drawn, r.out.sat_out), (0, 1), "no index buffer, no draw");
+}
+
+#[test]
+fn a_bind_missing_its_pass_block_sits_its_batches_out() {
+    let _serial = TEST_SERIAL.lock();
+    let dev = FakeDevice::new(1);
+    let (mut s, mut c) = (WorldState::fresh(0), ColourState::fresh(0));
+    let h = c.add(&dev, ShaderId(1), ShaderId(2), &plan(), "lit");
+    let mut t = frame_binds();
+    t.ubo[ubo::ZERO as usize].buffer = BufferId::NULL;
+    let mut bytes = vec![0u8; 1024];
+    let arena = Arena::new(&mut bytes, 0, 448, 64, ARENA).unwrap();
+    let mut batches = [batch(0, 0, 1, targets::FORWARD), batch(1, 1, 1, targets::FORWARD)];
+    let binds = [WorldBind { pass_at: -1, ..bind(h) }, bind(h)];
+    let mut input = WorldInputs {
+        batches: &mut batches,
+        binds: &binds,
+        sampled: &[],
+        images: &[],
+        counts: &[1, 1],
+        offsets: &[0, 0],
+        bases: &[0, 0],
+        frame_binds: &t,
+    };
+    let mut out = WorldOut::default();
+    s.record(&mut c, &dev, &frame(), &mut input, &arena, &mut out);
+    let mut words = vec![0u64; out.bytes as usize / 8];
+    assert!(encoded::take(bytemuck::cast_slice_mut(&mut words)));
+    assert_eq!((out.drawn, out.sat_out), (1, 1));
+    assert_eq!((batches[0].drawn, batches[1].drawn), (0, 1));
+}
+
+#[test]
+fn a_new_pipeline_restates_the_batch_state() {
+    let _serial = TEST_SERIAL.lock();
+    let dev = FakeDevice::new(1);
+    let (mut s, mut c) = (WorldState::fresh(0), ColourState::fresh(0));
+    let h = c.add(&dev, ShaderId(1), ShaderId(2), &plan(), "lit");
+    let mut blended = batch(0, 1, 1, targets::FORWARD);
+    blended.blend = 1 + 2 * 8 + 3;
+    let mut batches = [batch(0, 0, 1, targets::FORWARD), blended, batch(0, 2, 1, targets::FORWARD)];
+    let r = run(&mut s, &mut c, &dev, &frame(), &mut batches, &[bind(h)]);
+    let order: Vec<u8> = cmds(&r.words)
+        .iter()
+        .filter_map(|c| match c {
+            Cmd::SetPipeline(_) => Some(b'p'),
+            Cmd::SetDepthState(_) => Some(b'd'),
+            Cmd::SetRasterState(_) => Some(b'r'),
+            Cmd::DrawIndexedMulti { .. } => Some(b'x'),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(order, b"pdrxpdrxpdrx".to_vec());
+    assert_eq!(dev.live("pipeline"), 2, "the third batch's pipeline is the first's");
+}
+
+#[test]
+fn the_colour_targets_write_the_lanes_their_program_does() {
+    let f = frame();
+    let b = batch(0, 0, 1, targets::COLOUR_REFL);
+    let deferred = pipe_state(&f, &b, flags::DEFERRED).unwrap();
+    assert_eq!(deferred.targets.color_count, 8);
+    assert_eq!(
+        deferred.targets.colors,
+        [
+            Format::Rgba16F as u8,
+            0,
+            Format::Rgba16F as u8,
+            Format::Rg16F as u8,
+            Format::Rgba32Ui as u8,
+            Format::Rgba32Ui as u8,
+            Format::Rg32Ui as u8,
+            Format::R8 as u8
+        ]
+    );
+    assert_eq!(deferred.blend[4].masked, 0);
+    assert_eq!(deferred.blend[2].masked, ColorMask::all().bits(), "no reflection record from this one");
+    let both = pipe_state(&f, &b, flags::DEFERRED | flags::REFL).unwrap();
+    assert_eq!(both.blend[2].masked, 0);
+    let dry = pipe_state(&f, &batch(0, 0, 1, targets::COLOUR_DRY), 0).unwrap();
+    assert_eq!((dry.targets.color_count, dry.blend[6].masked, dry.blend[2].masked), (7, ColorMask::all().bits(), 0));
+    let mut a = batch(0, 0, 1, targets::PREPASS);
+    a.blend = 9;
+    assert_eq!(pipe_state(&f, &a, 0).unwrap().blend[0], AttachmentBlend::default(), "the prepass takes no blend");
+    let cover = pipe_state(&WorldFrame { samples: 4, ..f }, &batch(0, 0, 1, targets::COVER), 0).unwrap();
+    assert_eq!((cover.targets.samples, cover.alpha_to_coverage), (4, 1));
+    assert!(pipe_state(&f, &batch(0, 0, 1, targets::OIT), 0).is_none());
+}

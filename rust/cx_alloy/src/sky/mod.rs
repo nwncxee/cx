@@ -298,6 +298,7 @@ pub fn pipe_state(f: &SkyFrame, d: &SkyDome) -> PipeState {
         blend,
         targets,
         alpha_to_coverage: 0,
+        prewarmed: 0,
     }
 }
 

@@ -9,7 +9,8 @@
 
 use cx_vk::execute::encode::Encoder;
 use cx_vk::types::{
-    PUSH_CONSTANT_BYTES, BufferId, ColorAttachment, DepthAttachment, DrawIndexedCmd, IndexBufferCmd, IndirectCmd, PipelineId, Rect,
+    PUSH_CONSTANT_BYTES, BufferId, ColorAttachment, DepthAttachment, DepthState, DrawIndexedCmd, IndexBufferCmd, IndirectCmd, PipelineId,
+    RasterState, Rect,
 };
 
 use super::plan::SetScratch;
@@ -27,6 +28,10 @@ pub struct Recorder<'e> {
     e: &'e mut Encoder,
     open: bool,
     pipe: PipelineId,
+    /// The dynamic depth and raster state set since the pipeline was; `None` is the pipeline's own, which setting
+    /// a pipeline restates.
+    depth: Option<DepthState>,
+    raster: Option<RasterState>,
     vbo: Option<(BufferId, i64)>,
     push: [u8; PUSH_CONSTANT_BYTES],
     /// The pushed range `[at, at + n)` that `push` holds; `n` 0 is none known.
@@ -37,7 +42,17 @@ pub struct Recorder<'e> {
 impl<'e> Recorder<'e> {
     /// Records into the render pass the shim opens around these bytes.
     pub fn inside(e: &'e mut Encoder) -> Self {
-        Self { e, open: false, pipe: PipelineId::NULL, vbo: None, push: [0; PUSH_CONSTANT_BYTES], push_at: 0, push_n: 0 }
+        Self {
+            e,
+            open: false,
+            pipe: PipelineId::NULL,
+            depth: None,
+            raster: None,
+            vbo: None,
+            push: [0; PUSH_CONSTANT_BYTES],
+            push_at: 0,
+            push_n: 0,
+        }
     }
 
     /// Opens a render pass on `colors` and `depth` (layer -1: every layer, for a layered target), with the
@@ -63,12 +78,29 @@ impl<'e> Recorder<'e> {
     }
 
     /// Sets the pipeline when it is not the one set. The push constants are restated after a change: they are
-    /// laid out per pipeline.
+    /// laid out per pipeline. So is the dynamic depth and raster state, which the pipeline's own replaces.
     pub fn pipeline(&mut self, p: PipelineId) {
         if p != self.pipe {
             self.e.set_pipeline(p);
             self.pipe = p;
             self.push_n = 0;
+            (self.depth, self.raster) = (None, None);
+        }
+    }
+
+    /// Sets the depth test and write for the following draws, when they differ from what the pipeline's draws have.
+    pub fn depth_state(&mut self, d: DepthState) {
+        if self.depth != Some(d) {
+            self.e.set_depth_state(d);
+            self.depth = Some(d);
+        }
+    }
+
+    /// Sets the cull, winding and bias for the following draws, when they differ from what the pipeline's draws have.
+    pub fn raster_state(&mut self, r: RasterState) {
+        if self.raster != Some(r) {
+            self.e.set_raster_state(r);
+            self.raster = Some(r);
         }
     }
 
@@ -104,6 +136,12 @@ impl<'e> Recorder<'e> {
             Draw::Indexed(c) => self.e.draw_indexed(c),
             Draw::Indirect(c) => self.e.draw_indexed_indirect(c),
         }
+    }
+
+    /// One indexed draw per entry of the three lists, which are as long as each other: index count, first index and
+    /// base vertex. Nothing for empty lists.
+    pub fn draw_multi(&mut self, counts: &[i32], first_indices: &[i32], base_vertices: &[i32]) {
+        self.e.draw_indexed_multi(counts, first_indices, base_vertices);
     }
 
     /// Ends the render pass [`Self::open`] began; nothing for one the shim opened.
