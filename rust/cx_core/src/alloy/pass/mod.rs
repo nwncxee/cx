@@ -9,6 +9,7 @@ pub mod deferred;
 pub mod env;
 pub mod fluid_fx;
 pub mod fog;
+pub mod gui;
 pub mod light_grid;
 pub mod lighting;
 pub mod lightmap_gpu;
