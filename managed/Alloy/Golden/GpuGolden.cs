@@ -125,6 +125,7 @@ internal static partial class GpuGolden
         BeamPassSelfCheck(vk, check, log);
         HaloPassSelfCheck(vk, check, log);
         GlowPassSelfCheck(vk, check, log);
+        HighlightMaskSelfCheck(vk, check, log);
         DisplayBlendSelfCheck(vk, check, log);
         PipelineLibrarySelfCheck(vk, check, log);
         PipelineLibraryLifetimeSelfCheck(vk, check, log);
