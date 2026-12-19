@@ -9,7 +9,6 @@ public struct CxMapCallbacks
 {
     public nuint OnToggle;
     public nuint OnPopup;
-    public nuint OnPanelDisabled;
     public nuint OnCloseModals;
     public nuint OnAreaTransition;
 }

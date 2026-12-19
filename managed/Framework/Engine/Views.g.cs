@@ -545,8 +545,6 @@ global using unsafe DoorToggleStateFn = delegate* unmanaged<nint, void>;
 global using unsafe SendInputAttackFn = delegate* unmanaged<nint, uint, void>;
 global using unsafe PartyMemberPortraitClickFn = delegate* unmanaged<nint, void>;
 global using unsafe GuiInGameToggleMapFn = delegate* unmanaged<nint, void>;
-global using unsafe GuiInGameDisableGuiPanelFn = delegate* unmanaged<nint, int, uint, void>;
-global using unsafe GuiInGameEnableGuiPanelFn = delegate* unmanaged<nint, int, int, uint, void>;
 global using unsafe GuiInGamePopUpGuiPanelFn = delegate* unmanaged<nint, int, void>;
 global using unsafe AreaRemoveMapPinFn = delegate* unmanaged<nint, uint, void>;
 global using unsafe NetLayerGetGameMasterPermisionFn = delegate* unmanaged<nint, int>;
@@ -1976,12 +1974,10 @@ public readonly unsafe partial struct CGuiInGame(IntPtr ptr)
     public void CloseDialog() => EngineFn.CloseDialog(Ptr);
     /// <inheritdoc cref="EngineLayout.InGameGuiDialog"/>
     public ref IntPtr Dialog => ref *(IntPtr*)(Ptr + EngineLayout.InGameGuiDialog);
+    /// <inheritdoc cref="EngineLayout.GuiInGameDisabledPanels"/>
+    public ref IntPtr DisabledPanels => ref *(IntPtr*)(Ptr + EngineLayout.GuiInGameDisabledPanels);
     /// <inheritdoc cref="EngineLayout.InGameGuiFadePanel"/>
     public ref CGuiPanel FadePanel => ref *(CGuiPanel*)(Ptr + EngineLayout.InGameGuiFadePanel);
-    /// <inheritdoc cref="SymbolMap.GuiInGameDisableGuiPanel"/>
-    public void GuiInGameDisableGuiPanel(int panel, uint target) => EngineFn.GuiInGameDisableGuiPanel(Ptr, panel, target);
-    /// <inheritdoc cref="SymbolMap.GuiInGameEnableGuiPanel"/>
-    public void GuiInGameEnableGuiPanel(int panel, int clear, uint target) => EngineFn.GuiInGameEnableGuiPanel(Ptr, panel, clear, target);
     /// <inheritdoc cref="SymbolMap.GuiInGamePopUpGuiPanel"/>
     public void GuiInGamePopUpGuiPanel(int panel) => EngineFn.GuiInGamePopUpGuiPanel(Ptr, panel);
     /// <inheritdoc cref="SymbolMap.GuiInGameToggleMap"/>
@@ -2004,6 +2000,8 @@ public readonly unsafe partial struct CGuiInGame(IntPtr ptr)
     public void PrepChatPromptForTell(IntPtr player) => EngineFn.PrepChatPromptForTell(Ptr, player);
     /// <inheritdoc cref="EngineLayout.InGameGuiQuickbar"/>
     public ref IntPtr Quickbar => ref *(IntPtr*)(Ptr + EngineLayout.InGameGuiQuickbar);
+    /// <inheritdoc cref="EngineLayout.GuiInGameServerPopup"/>
+    public ref int ServerPopup => ref *(int*)(Ptr + EngineLayout.GuiInGameServerPopup);
     /// <inheritdoc cref="SymbolMap.SetFocusChatPrompt"/>
     public void SetFocusChatPrompt() => EngineFn.SetFocusChatPrompt(Ptr);
     /// <inheritdoc cref="SymbolMap.ShowChatPrompt"/>
@@ -7555,14 +7553,6 @@ public static unsafe class EngineFn
     private static bool _GuiInGameToggleMapDone;
     /// <inheritdoc cref="SymbolMap.GuiInGameToggleMap"/>
     public static GuiInGameToggleMapFn GuiInGameToggleMap => (GuiInGameToggleMapFn)(_GuiInGameToggleMapDone ? _GuiInGameToggleMap : Resolve(ref _GuiInGameToggleMap, ref _GuiInGameToggleMapDone, SymbolMap.GuiInGameToggleMap));
-    private static IntPtr _GuiInGameDisableGuiPanel;
-    private static bool _GuiInGameDisableGuiPanelDone;
-    /// <inheritdoc cref="SymbolMap.GuiInGameDisableGuiPanel"/>
-    public static GuiInGameDisableGuiPanelFn GuiInGameDisableGuiPanel => (GuiInGameDisableGuiPanelFn)(_GuiInGameDisableGuiPanelDone ? _GuiInGameDisableGuiPanel : Resolve(ref _GuiInGameDisableGuiPanel, ref _GuiInGameDisableGuiPanelDone, SymbolMap.GuiInGameDisableGuiPanel));
-    private static IntPtr _GuiInGameEnableGuiPanel;
-    private static bool _GuiInGameEnableGuiPanelDone;
-    /// <inheritdoc cref="SymbolMap.GuiInGameEnableGuiPanel"/>
-    public static GuiInGameEnableGuiPanelFn GuiInGameEnableGuiPanel => (GuiInGameEnableGuiPanelFn)(_GuiInGameEnableGuiPanelDone ? _GuiInGameEnableGuiPanel : Resolve(ref _GuiInGameEnableGuiPanel, ref _GuiInGameEnableGuiPanelDone, SymbolMap.GuiInGameEnableGuiPanel));
     private static IntPtr _GuiInGamePopUpGuiPanel;
     private static bool _GuiInGamePopUpGuiPanelDone;
     /// <inheritdoc cref="SymbolMap.GuiInGamePopUpGuiPanel"/>
@@ -11261,18 +11251,6 @@ public static unsafe class EngineHooks
     /// <summary>Chains onto <see cref="SymbolMap.GuiInGameToggleMap"/>; returns the slot holding the next layer, or null.</summary>
     public static GuiInGameToggleMapFn* ChainGuiInGameToggleMap(this HookService h, GuiInGameToggleMapFn handler, int priority) =>
         (GuiInGameToggleMapFn*)h.Chain(SymbolMap.GuiInGameToggleMap, (IntPtr)handler, priority);
-    /// <summary>Hooks <see cref="SymbolMap.GuiInGameDisableGuiPanel"/>; returns the original, or null.</summary>
-    public static GuiInGameDisableGuiPanelFn InstallGuiInGameDisableGuiPanel(this HookService h, GuiInGameDisableGuiPanelFn handler) =>
-        (GuiInGameDisableGuiPanelFn)h.Install(SymbolMap.GuiInGameDisableGuiPanel, (IntPtr)handler);
-    /// <summary>Chains onto <see cref="SymbolMap.GuiInGameDisableGuiPanel"/>; returns the slot holding the next layer, or null.</summary>
-    public static GuiInGameDisableGuiPanelFn* ChainGuiInGameDisableGuiPanel(this HookService h, GuiInGameDisableGuiPanelFn handler, int priority) =>
-        (GuiInGameDisableGuiPanelFn*)h.Chain(SymbolMap.GuiInGameDisableGuiPanel, (IntPtr)handler, priority);
-    /// <summary>Hooks <see cref="SymbolMap.GuiInGameEnableGuiPanel"/>; returns the original, or null.</summary>
-    public static GuiInGameEnableGuiPanelFn InstallGuiInGameEnableGuiPanel(this HookService h, GuiInGameEnableGuiPanelFn handler) =>
-        (GuiInGameEnableGuiPanelFn)h.Install(SymbolMap.GuiInGameEnableGuiPanel, (IntPtr)handler);
-    /// <summary>Chains onto <see cref="SymbolMap.GuiInGameEnableGuiPanel"/>; returns the slot holding the next layer, or null.</summary>
-    public static GuiInGameEnableGuiPanelFn* ChainGuiInGameEnableGuiPanel(this HookService h, GuiInGameEnableGuiPanelFn handler, int priority) =>
-        (GuiInGameEnableGuiPanelFn*)h.Chain(SymbolMap.GuiInGameEnableGuiPanel, (IntPtr)handler, priority);
     /// <summary>Hooks <see cref="SymbolMap.GuiInGamePopUpGuiPanel"/>; returns the original, or null.</summary>
     public static GuiInGamePopUpGuiPanelFn InstallGuiInGamePopUpGuiPanel(this HookService h, GuiInGamePopUpGuiPanelFn handler) =>
         (GuiInGamePopUpGuiPanelFn)h.Install(SymbolMap.GuiInGamePopUpGuiPanel, (IntPtr)handler);

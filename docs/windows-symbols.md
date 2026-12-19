@@ -108,8 +108,8 @@ deriving anything — required, or the RVAs point into a different build.
 | `CClientExoApp::GetGameObject` | `0x6abb60` | forwarder to `Internal::GetGameObject` `0x6d81f0`; the Dialog handler calls it with `GetPlayerCreature()+0xdc` exactly like Linux |
 | `CNWCCreature::SpawnHitVisuals` | `0x80bb10` | its own log tag `"SpawnHitVisuals"` @`0x140e47eb8`, 5 refs all inside it; by-value `Vector` and `CExoString` arrive as pointers (CX-158 §3.1, §6) |
 | `CGuiInGame::ToggleMap` | `0x6fc5a0` | CX Map: callee of `HandleMapButton` (`0x6f8640`) and `PopUpGuiPanel` case 2 (`0x6f9c40`); checks `GetGuiPanelIsDisabled(2, 0x7f000000)`, manages `this+0xb8`, sends `NotifyServerAboutGuiEvent(8)` |
-| `CGuiInGame::DisableGuiPanel` | `0x6f7160` | CX Map: inserts target into panel tree, switches panel `0..22` (case 2 deactivates `this+0xb8`, case 3 hides compass, case 4 hides inventory) |
-| `CGuiInGame::EnableGuiPanel` | `0x6f75d0` | CX Map: erases target from panel tree when `clear != 0`; case 3 calls `ShowCompass` |
+| `CGuiInGame::DisableGuiPanel` | `0x6f7160` | Not hooked (read for `CGuiInGame.disabledPanels`, `docs/engine-layout.md`): inserts target into panel tree, switches panel `0..22` (case 2 deactivates `this+0xb8`, case 3 hides compass, case 4 hides inventory) |
+| `CGuiInGame::EnableGuiPanel` | `0x6f75d0` | Not hooked: erases target from panel tree when `clear != 0`; case 3 calls `ShowCompass` |
 | `CGuiInGame::PopUpGuiPanel` | `0x6f9c40` | CX Map: sets override flag, switches panel `2..8` (case 2 invokes `ToggleMap` when panel inactive) |
 | `CNWCArea::RemoveMapPin` | `0x7e4b00` | CX Map: scans `CNWCArea+0x2b8`/`+0x2c0` for matching pin id (`pin+0x188` on Win), deletes and compacts entry |
 | `CNWCMessage::WriteOBJECTIDClient` | `0x9737f0` | CX Map: called by `SendPlayerToServerDungeonMaster_GotoPoint` (`0x1f/0x50`) and `GotoPointAllPlayers` (`0x1f/0x83`) before writing the 3 coordinate floats |

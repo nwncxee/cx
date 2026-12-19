@@ -69,11 +69,13 @@ public sealed unsafe partial class InventoryService
 
     private static void EndCarry() { _goldState.Carry = 0; SyncGoldModal(); }
 
-    /// <summary>The gold button: refused by the policy route, or an empty purse; else the shared quantity prompt in Gold
-    /// mode, centred on the inventory window.</summary>
+    /// <summary>The gold button: refused by the policy route, by the server's <c>GUI_PANEL_GOLD_INVENTORY</c> switch (which
+    /// the stock gold button asks first, and tells the server of), or an empty purse; else the shared quantity prompt in
+    /// Gold mode, centred on the inventory window.</summary>
     private static void OpenGold()
     {
         if (ServerPolicy.Route("inventory.gold") == PolicyRoute.Deny) { InventoryNative.Feedback("The server does not allow that here."); return; }
+        if (GuiPanels.RefuseOpen(GuiPanel.GoldInventory)) { InventoryNative.Feedback("The server does not allow that here."); return; }
         int purse = InventoryNative.Gold();
         if (purse <= 0) { InventoryNative.Feedback("You have no gold to drop."); return; }
         SyncKeyboard();

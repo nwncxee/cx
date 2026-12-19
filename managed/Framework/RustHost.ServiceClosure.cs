@@ -233,24 +233,6 @@ public static unsafe partial class RustHost
         double baseSec, double anchorMono, double timescale, double nowMono, int* outHour, int* outMinute);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern nint cxrs_sc_map_disabled_new();
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern void cxrs_sc_map_disabled_free(nint ptr);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern void cxrs_sc_map_disabled_clear(nint ptr);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern void cxrs_sc_map_disabled_sync_gui(nint ptr, nint guiPtr);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern void cxrs_sc_map_disabled_set(nint ptr, nint guiPtr, uint target, byte disabled);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern byte cxrs_sc_map_disabled_is(nint ptr, uint areaId);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern byte cxrs_sc_tone_compute(byte* px, nuint pxLen, int w, int h, int bpp, RustTileToneF32* outTone);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
@@ -380,14 +362,6 @@ public static unsafe partial class RustHost
         hour = h;
         minute = m;
     }
-
-    internal static nint MapDisabledNew() => cxrs_sc_map_disabled_new();
-    internal static void MapDisabledFree(nint ptr) => cxrs_sc_map_disabled_free(ptr);
-    internal static void MapDisabledClear(nint ptr) => cxrs_sc_map_disabled_clear(ptr);
-    internal static void MapDisabledSyncGui(nint ptr, nint guiPtr) => cxrs_sc_map_disabled_sync_gui(ptr, guiPtr);
-    internal static void MapDisabledSet(nint ptr, nint guiPtr, uint target, bool disabled)
-        => cxrs_sc_map_disabled_set(ptr, guiPtr, target, disabled ? (byte)1 : (byte)0);
-    internal static bool MapDisabledIs(nint ptr, uint areaId) => cxrs_sc_map_disabled_is(ptr, areaId) != 0;
 
     internal static RustTileToneF32 ToneCompute(ReadOnlySpan<byte> px, int w, int h, int bpp)
     {

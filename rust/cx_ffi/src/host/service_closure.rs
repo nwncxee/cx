@@ -1,11 +1,10 @@
 //! Phase 15 Slice 6 (`service_closure_p15`) C ABI exports and Miri alignment-guard tests:
 //! - `StockTooltipRustService` (`CGuiMan::ShowTooltipText` / `HideTooltipText` chains + decision core)
-//! - `MapPolicy`, `MapTileTone`, `MapModel`, `MapService` visibility/fog/cap/parsing/tone/disabled-tracker closures
+//! - `MapPolicy`, `MapTileTone`, `MapModel`, `MapService` visibility/fog/cap/parsing/tone closures
 //! - `UpdateRustService`, `UpdateManifest`, `UpdateNotice`, `SshSig` verification & gating closures
 //! - `SpellbookModel`, `SpellbookStore`, `SpellbookService` spontaneous/sub-spell/key/exclusion closures
 //! - `FpsOverlay`, `StreamingBar`, `HeldImage`, and `NuiItemsRustService` host runtimes & cores
 
-use alloc::boxed::Box;
 use alloc::vec::Vec;
 use core::mem::{ManuallyDrop, size_of};
 
@@ -30,7 +29,7 @@ use cx_core::framework::service_closure::{
 use cx_host::runtime::frame::FrameHost;
 use cx_host::runtime::hooks::HookManager;
 use cx_host::services::system::service_closure::{
-    MapDisabledTracker, NuiItemsRustService, fps_reset, fps_tick, nui_items_active_mask,
+    NuiItemsRustService, fps_reset, fps_tick, nui_items_active_mask,
 };
 use cx_host::services::ui::stock_tooltip::{
     StockTooltipCallbacks, StockTooltipRustService, is_armed as stock_tooltip_is_armed,
@@ -107,11 +106,6 @@ unsafe fn slice_from_raw_mut<'a, T>(ptr: *mut T, len: usize) -> Option<&'a mut [
         return None;
     }
     Some(unsafe { core::slice::from_raw_parts_mut(ptr, len) })
-}
-
-#[inline]
-fn ptr_ok<T>(p: *const T) -> bool {
-    !p.is_null() && p.is_aligned()
 }
 
 #[inline]
@@ -411,58 +405,6 @@ pub unsafe extern "C" fn cxrs_sc_map_infer_server_clock(
         *out_minute = m as i32;
     }
     1
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn cxrs_sc_map_disabled_new() -> *mut MapDisabledTracker {
-    Box::into_raw(Box::new(MapDisabledTracker::new()))
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn cxrs_sc_map_disabled_free(ptr: *mut MapDisabledTracker) {
-    if mut_ptr_ok(ptr) {
-        unsafe { drop(Box::from_raw(ptr)) };
-    }
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn cxrs_sc_map_disabled_clear(ptr: *mut MapDisabledTracker) {
-    if mut_ptr_ok(ptr) {
-        unsafe { (*ptr).clear() };
-    }
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn cxrs_sc_map_disabled_sync_gui(
-    ptr: *mut MapDisabledTracker,
-    gui_ptr: isize,
-) {
-    if mut_ptr_ok(ptr) {
-        unsafe { (*ptr).sync_gui(gui_ptr) };
-    }
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn cxrs_sc_map_disabled_set(
-    ptr: *mut MapDisabledTracker,
-    gui_ptr: isize,
-    target: u32,
-    disabled: u8,
-) {
-    if mut_ptr_ok(ptr) {
-        unsafe { (*ptr).set_disabled(gui_ptr, target, disabled != 0) };
-    }
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn cxrs_sc_map_disabled_is(
-    ptr: *const MapDisabledTracker,
-    area_id: u32,
-) -> u8 {
-    if !ptr_ok(ptr) {
-        return 0;
-    }
-    u8::from(unsafe { (*ptr).is_disabled(area_id) })
 }
 
 #[unsafe(no_mangle)]
@@ -1049,7 +991,7 @@ mod tests {
     use crate::test_util::MisalignedBuf;
     use core::ptr;
     use cx_core::framework::service_closure::{
-        HELD_EV_CANCEL_PICK, HELD_EV_POLICY_SET, HELD_ST_SERVER, MAP_OBJECT_INVALID,
+        HELD_EV_CANCEL_PICK, HELD_EV_POLICY_SET, HELD_ST_SERVER,
         NUI_PRESS_EMIT_PICK, SHAPE_SKULL, TIP_ACT_SUPPRESS, UPDATE_CONSENT_YES,
         UPDATE_GATE_PUBLISH_BADGE,
     };
@@ -1090,17 +1032,6 @@ mod tests {
                 1
             );
             assert_eq!((hh, mm), (0, 5));
-
-            let tr = cxrs_sc_map_disabled_new();
-            assert!(!tr.is_null());
-            cxrs_sc_map_disabled_set(tr, 0x1000, 55, 1);
-            assert_eq!(cxrs_sc_map_disabled_is(tr, 55), 1);
-            assert_eq!(cxrs_sc_map_disabled_is(tr, 56), 0);
-            cxrs_sc_map_disabled_set(tr, 0x1000, MAP_OBJECT_INVALID, 1);
-            assert_eq!(cxrs_sc_map_disabled_is(tr, 56), 1);
-            cxrs_sc_map_disabled_sync_gui(tr, 0x2000);
-            assert_eq!(cxrs_sc_map_disabled_is(tr, 55), 0);
-            cxrs_sc_map_disabled_free(tr);
 
             let px = [200u8, 210, 220, 255];
             let mut tone = TileToneF32::default();
@@ -1171,14 +1102,6 @@ mod tests {
                 ),
                 0
             );
-            assert_eq!(
-                cxrs_sc_map_disabled_is(buf_a.ptr::<MapDisabledTracker>(), 1),
-                0
-            );
-            cxrs_sc_map_disabled_clear(buf_a.mut_ptr::<MapDisabledTracker>());
-            cxrs_sc_map_disabled_sync_gui(buf_a.mut_ptr::<MapDisabledTracker>(), 0x100);
-            cxrs_sc_map_disabled_set(buf_a.mut_ptr::<MapDisabledTracker>(), 0x100, 1, 1);
-
             assert_eq!(
                 cxrs_sc_tone_compute(b"1234".as_ptr(), 4, 1, 1, 4, buf_a.mut_ptr::<TileToneF32>()),
                 0

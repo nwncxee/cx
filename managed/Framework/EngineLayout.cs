@@ -1652,6 +1652,16 @@ public static unsafe partial class EngineLayout
     /// <summary>CGuiInGame -&gt; "toggled off" int: <c>ToggleOff</c> returns early when set, <c>UnToggleOff</c> when
     /// clear, and <c>SetCutsceneMode</c> reads it to know whether the exit should un-toggle. Linux +0x3d4, Windows +0x374.</summary>
     public static readonly int GuiInGameToggledOff = Field<int>("CGuiInGame", "toggledOff", Expect.Byte01);
+    /// <summary>CGuiInGame -&gt; the first of its 23 sets of disabled targets, one <c>std::set&lt;unsigned int&gt;</c> per
+    /// <c>GUI_PANEL_*</c> constant, embedded back to back (0x30 bytes each on Linux, 0x10 on Windows). The row is the
+    /// address of panel 0's set, never a value to read on its own: <c>cx_core::ui::gui_panels</c> walks the set for a
+    /// panel. <c>DisableGuiPanel</c> (Linux nm 0x6709f0, Windows rva 0x6f7160) inserts into <c>this + off + panel *
+    /// stride</c>, and <c>GetGuiPanelIsDisabled</c> (Linux nm 0x66fcc0, Windows rva 0x6f7870) searches it, on both.</summary>
+    public static readonly int GuiInGameDisabledPanels = Field<IntPtr>("CGuiInGame", "disabledPanels");
+    /// <summary>CGuiInGame -&gt; int set for the length of a <c>PopUpGuiPanel</c> call (Linux nm 0x6723b0, Windows rva
+    /// 0x6f9c40), the server opening a panel itself. While it is set <c>GetGuiPanelIsDisabled</c> answers no, so the
+    /// server may open a panel it has disabled. The constructor clears it on both builds.</summary>
+    public static readonly int GuiInGameServerPopup = Field<int>("CGuiInGame", "serverPopup", Expect.Byte01);
 
     // ---- head tracking: the LookAtAnimation the engine already owns ----
     // One function pair carries every row: LookAtAnimation::Control (Linux @0x4973c0, Windows rva 0x50650, the

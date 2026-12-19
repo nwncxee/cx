@@ -44,8 +44,6 @@ pub const MAP_PING_MIN_MS: i32 = 1_000;
 pub const MAP_PING_MAX_MS: i32 = 15_000;
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
 pub const MAP_SECONDS_PER_DAY: u32 = 86_400;
-#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
-pub const MAP_OBJECT_INVALID: u32 = 0x7F00_0000;
 
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
 pub const SHAPE_DIAMOND: u8 = 0;

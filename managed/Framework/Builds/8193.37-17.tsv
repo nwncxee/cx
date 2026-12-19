@@ -477,6 +477,8 @@ offset	CNWCModule	predictPitchImpulse	0x150	0x150	# ModulePredictPitchImpulse
 offset	CNWCModule	cameraMaxDist	0x2b8	0x2b8	# ModuleCameraMaxDist
 offset	CNWCCreature	combatState	0x1f4	0x1d4	# CreatureCombatState
 offset	CGuiInGame	toggledOff	0x3d4	0x374	# GuiInGameToggledOff
+offset	CGuiInGame	disabledPanels	0x438	0x3d0	# GuiInGameDisabledPanels
+offset	CGuiInGame	serverPopup	0x888	0x540	# GuiInGameServerPopup
 offset	CNWCCreature	vtbl.GetModel	0x148	0x140	# CreatureGetModelSlot
 offset	LookAtAnimation	finished	0x8	0x8	# LookAtFinished
 offset	LookAtAnimation	gob	0x30	0x30	# LookAtGob
@@ -1417,8 +1419,6 @@ offset	CPanelPartyMember	masterId	0x340	0x338	# PartyMemberMasterId
 offset	CPanelPartyMember	areaId	0x364	0x35c	# PartyMemberAreaId
 offset	CPanelPartyMember	pos	0x368	0x360	# PartyMemberPos
 rva	_ZN10CGuiInGame9ToggleMapEv	0x6fc5a0	# GuiInGameToggleMap
-rva	_ZN10CGuiInGame15DisableGuiPanelEij	0x6f7160	# GuiInGameDisableGuiPanel
-rva	_ZN10CGuiInGame14EnableGuiPanelEiij	0x6f75d0	# GuiInGameEnableGuiPanel
 rva	_ZN10CGuiInGame13PopUpGuiPanelEi	0x6f9c40	# GuiInGamePopUpGuiPanel
 rva	_ZN8CNWCArea12RemoveMapPinEj	0x7e4b00	# AreaRemoveMapPin
 rva	_ZN11CNWCMessage19WriteOBJECTIDClientEj	0x9737f0	# MsgWriteObjectIdClient

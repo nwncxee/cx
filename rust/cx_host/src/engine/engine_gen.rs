@@ -1089,6 +1089,8 @@ pub enum LayoutId {
     ModuleCameraMaxDist,
     CreatureCombatState,
     GuiInGameToggledOff,
+    GuiInGameDisabledPanels,
+    GuiInGameServerPopup,
     CreatureGetModelSlot,
     LookAtFinished,
     GobWindSource,
@@ -1179,7 +1181,7 @@ pub enum LayoutId {
     MdlcModelAnimScale,
 }
 
-pub const LAYOUT_META: [LayoutMeta; 1151] = [
+pub const LAYOUT_META: [LayoutMeta; 1153] = [
     LayoutMeta { row: "ModulePredictYawImpulse", class_name: "CNWCModule", field_name: "predictYawImpulse", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "ModulePredictPitchImpulse", class_name: "CNWCModule", field_name: "predictPitchImpulse", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "RtModuleMinutesPerHour", class_name: "ShaderExposedRuntimeData", field_name: "moduleMinutesPerHour", probe: ProbeKind::None, embedded: false, count: 0 },
@@ -2243,6 +2245,8 @@ pub const LAYOUT_META: [LayoutMeta; 1151] = [
     LayoutMeta { row: "ModuleCameraMaxDist", class_name: "CNWCModule", field_name: "cameraMaxDist", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "CreatureCombatState", class_name: "CNWCCreature", field_name: "combatState", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "GuiInGameToggledOff", class_name: "CGuiInGame", field_name: "toggledOff", probe: ProbeKind::Byte01, embedded: false, count: 0 },
+    LayoutMeta { row: "GuiInGameDisabledPanels", class_name: "CGuiInGame", field_name: "disabledPanels", probe: ProbeKind::None, embedded: false, count: 0 },
+    LayoutMeta { row: "GuiInGameServerPopup", class_name: "CGuiInGame", field_name: "serverPopup", probe: ProbeKind::Byte01, embedded: false, count: 0 },
     LayoutMeta { row: "CreatureGetModelSlot", class_name: "CNWCCreature", field_name: "vtbl.GetModel", probe: ProbeKind::VtblSlot, embedded: false, count: 0 },
     LayoutMeta { row: "LookAtFinished", class_name: "LookAtAnimation", field_name: "finished", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "GobWindSource", class_name: "Gob", field_name: "windSource", probe: ProbeKind::Bool8, embedded: false, count: 0 },
@@ -2334,7 +2338,7 @@ pub const LAYOUT_META: [LayoutMeta; 1151] = [
 ];
 
 impl LayoutId {
-    pub const COUNT: usize = 1151;
+    pub const COUNT: usize = 1153;
     #[inline]
     pub const fn meta(self) -> &'static LayoutMeta {
         &LAYOUT_META[self as usize]
@@ -3404,6 +3408,8 @@ impl LayoutId {
             "ModuleCameraMaxDist" => Some(Self::ModuleCameraMaxDist),
             "CreatureCombatState" => Some(Self::CreatureCombatState),
             "GuiInGameToggledOff" => Some(Self::GuiInGameToggledOff),
+            "GuiInGameDisabledPanels" => Some(Self::GuiInGameDisabledPanels),
+            "GuiInGameServerPopup" => Some(Self::GuiInGameServerPopup),
             "CreatureGetModelSlot" => Some(Self::CreatureGetModelSlot),
             "LookAtFinished" => Some(Self::LookAtFinished),
             "GobWindSource" => Some(Self::GobWindSource),
@@ -4209,8 +4215,6 @@ pub enum SymId {
     SendInputAttack,
     PartyMemberPortraitClick,
     GuiInGameToggleMap,
-    GuiInGameDisableGuiPanel,
-    GuiInGameEnableGuiPanel,
     GuiInGamePopUpGuiPanel,
     AreaRemoveMapPin,
     NetLayerGetGameMasterPermision,
@@ -4330,7 +4334,7 @@ pub enum SymId {
     FeedbackHitCheck,
 }
 
-pub const SYM_META: [SymMeta; 811] = [
+pub const SYM_META: [SymMeta; 809] = [
     SymMeta { const_name: "HandleWMKeyDown", linux_name: "_Z22HandleWMKeyDownMessagejj", win: WinSpec::Nm("?HandleWMKeyDownMessage@@YAHII@Z"), linux_anchored: false, unique_key: true },
     SymMeta { const_name: "WinMessageHandler", linux_name: "_Z17WinMessageHandlerP9SDL_Event", win: WinSpec::Nm("?WinMessageHandler@@YAHPEATSDL_Event@@@Z"), linux_anchored: false, unique_key: true },
     SymMeta { const_name: "SwapBuffers", linux_name: "_ZN8GLRender11SwapBuffersEP10SDL_Window", win: WinSpec::Nm("?SwapBuffers@GLRender@@CAXPEAUSDL_Window@@@Z"), linux_anchored: false, unique_key: true },
@@ -5023,8 +5027,6 @@ pub const SYM_META: [SymMeta; 811] = [
     SymMeta { const_name: "SendInputAttack", linux_name: "_ZN11CNWCMessage30SendPlayerToServerInput_AttackEj", win: WinSpec::At, linux_anchored: false, unique_key: true },
     SymMeta { const_name: "PartyMemberPortraitClick", linux_name: "_ZN17CPanelPartyMember19HandlePortraitClickEv", win: WinSpec::At, linux_anchored: false, unique_key: true },
     SymMeta { const_name: "GuiInGameToggleMap", linux_name: "_ZN10CGuiInGame9ToggleMapEv", win: WinSpec::At, linux_anchored: false, unique_key: true },
-    SymMeta { const_name: "GuiInGameDisableGuiPanel", linux_name: "_ZN10CGuiInGame15DisableGuiPanelEij", win: WinSpec::At, linux_anchored: false, unique_key: true },
-    SymMeta { const_name: "GuiInGameEnableGuiPanel", linux_name: "_ZN10CGuiInGame14EnableGuiPanelEiij", win: WinSpec::At, linux_anchored: false, unique_key: true },
     SymMeta { const_name: "GuiInGamePopUpGuiPanel", linux_name: "_ZN10CGuiInGame13PopUpGuiPanelEi", win: WinSpec::At, linux_anchored: false, unique_key: true },
     SymMeta { const_name: "AreaRemoveMapPin", linux_name: "_ZN8CNWCArea12RemoveMapPinEj", win: WinSpec::At, linux_anchored: false, unique_key: true },
     SymMeta { const_name: "NetLayerGetGameMasterPermision", linux_name: "_ZNK9CNetLayer22GetGameMasterPermisionEv", win: WinSpec::Nm("?GetGameMasterPermision@CNetLayer@@QEBAHXZ"), linux_anchored: false, unique_key: true },
@@ -5145,7 +5147,7 @@ pub const SYM_META: [SymMeta; 811] = [
 ];
 
 impl SymId {
-    pub const COUNT: usize = 811;
+    pub const COUNT: usize = 809;
     #[inline]
     pub const fn meta(self) -> &'static SymMeta {
         &SYM_META[self as usize]
@@ -5843,8 +5845,6 @@ impl SymId {
             "_ZN11CNWCMessage30SendPlayerToServerInput_AttackEj" => Some(Self::SendInputAttack),
             "_ZN17CPanelPartyMember19HandlePortraitClickEv" => Some(Self::PartyMemberPortraitClick),
             "_ZN10CGuiInGame9ToggleMapEv" => Some(Self::GuiInGameToggleMap),
-            "_ZN10CGuiInGame15DisableGuiPanelEij" => Some(Self::GuiInGameDisableGuiPanel),
-            "_ZN10CGuiInGame14EnableGuiPanelEiij" => Some(Self::GuiInGameEnableGuiPanel),
             "_ZN10CGuiInGame13PopUpGuiPanelEi" => Some(Self::GuiInGamePopUpGuiPanel),
             "_ZN8CNWCArea12RemoveMapPinEj" => Some(Self::AreaRemoveMapPin),
             "_ZNK9CNetLayer22GetGameMasterPermisionEv" => Some(Self::NetLayerGetGameMasterPermision),
@@ -6658,8 +6658,6 @@ impl SymId {
             "SendInputAttack" => Some(Self::SendInputAttack),
             "PartyMemberPortraitClick" => Some(Self::PartyMemberPortraitClick),
             "GuiInGameToggleMap" => Some(Self::GuiInGameToggleMap),
-            "GuiInGameDisableGuiPanel" => Some(Self::GuiInGameDisableGuiPanel),
-            "GuiInGameEnableGuiPanel" => Some(Self::GuiInGameEnableGuiPanel),
             "GuiInGamePopUpGuiPanel" => Some(Self::GuiInGamePopUpGuiPanel),
             "AreaRemoveMapPin" => Some(Self::AreaRemoveMapPin),
             "NetLayerGetGameMasterPermision" => Some(Self::NetLayerGetGameMasterPermision),
@@ -11001,6 +10999,30 @@ pub mod views {
             unsafe { core::ptr::write_unaligned((self.ptr + crate::engine::builds::offset(super::LayoutId::GuiInGameToggledOff)) as *mut i32, val) };
         }
         #[inline]
+        pub unsafe fn disabled_panels(&self) -> isize {
+            unsafe { core::ptr::read_unaligned((self.ptr + crate::engine::builds::offset(super::LayoutId::GuiInGameDisabledPanels)) as *const isize) }
+        }
+        #[inline]
+        pub fn disabled_panels_ptr(&self) -> *mut isize {
+            (self.ptr + crate::engine::builds::offset(super::LayoutId::GuiInGameDisabledPanels)) as *mut isize
+        }
+        #[inline]
+        pub unsafe fn set_disabled_panels(&self, val: isize) {
+            unsafe { core::ptr::write_unaligned((self.ptr + crate::engine::builds::offset(super::LayoutId::GuiInGameDisabledPanels)) as *mut isize, val) };
+        }
+        #[inline]
+        pub unsafe fn server_popup(&self) -> i32 {
+            unsafe { core::ptr::read_unaligned((self.ptr + crate::engine::builds::offset(super::LayoutId::GuiInGameServerPopup)) as *const i32) }
+        }
+        #[inline]
+        pub fn server_popup_ptr(&self) -> *mut i32 {
+            (self.ptr + crate::engine::builds::offset(super::LayoutId::GuiInGameServerPopup)) as *mut i32
+        }
+        #[inline]
+        pub unsafe fn set_server_popup(&self, val: i32) {
+            unsafe { core::ptr::write_unaligned((self.ptr + crate::engine::builds::offset(super::LayoutId::GuiInGameServerPopup)) as *mut i32, val) };
+        }
+        #[inline]
         pub unsafe fn set_focus_chat_prompt(&self) {
             if let Some(f) = super::fns::set_focus_chat_prompt() { unsafe { f(self.ptr) } }
         }
@@ -11059,14 +11081,6 @@ pub mod views {
         #[inline]
         pub unsafe fn gui_in_game_toggle_map(&self) {
             if let Some(f) = super::fns::gui_in_game_toggle_map() { unsafe { f(self.ptr) } }
-        }
-        #[inline]
-        pub unsafe fn gui_in_game_disable_gui_panel(&self, panel: i32, target: u32) {
-            if let Some(f) = super::fns::gui_in_game_disable_gui_panel() { unsafe { f(self.ptr, panel, target) } }
-        }
-        #[inline]
-        pub unsafe fn gui_in_game_enable_gui_panel(&self, panel: i32, clear: i32, target: u32) {
-            if let Some(f) = super::fns::gui_in_game_enable_gui_panel() { unsafe { f(self.ptr, panel, clear, target) } }
         }
         #[inline]
         pub unsafe fn gui_in_game_pop_up_gui_panel(&self, panel: i32) {
@@ -25987,18 +26001,6 @@ pub mod fns {
         let p = crate::engine::symbols::resolve_sym(super::SymId::GuiInGameToggleMap);
         if p == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), GuiInGameToggleMapFn>(core::ptr::with_exposed_provenance::<()>(p as usize)) }) }
     }
-    pub type GuiInGameDisableGuiPanelFn = unsafe extern "C" fn(isize, i32, u32) -> ();
-    #[inline]
-    pub fn gui_in_game_disable_gui_panel() -> Option<GuiInGameDisableGuiPanelFn> {
-        let p = crate::engine::symbols::resolve_sym(super::SymId::GuiInGameDisableGuiPanel);
-        if p == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), GuiInGameDisableGuiPanelFn>(core::ptr::with_exposed_provenance::<()>(p as usize)) }) }
-    }
-    pub type GuiInGameEnableGuiPanelFn = unsafe extern "C" fn(isize, i32, i32, u32) -> ();
-    #[inline]
-    pub fn gui_in_game_enable_gui_panel() -> Option<GuiInGameEnableGuiPanelFn> {
-        let p = crate::engine::symbols::resolve_sym(super::SymId::GuiInGameEnableGuiPanel);
-        if p == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), GuiInGameEnableGuiPanelFn>(core::ptr::with_exposed_provenance::<()>(p as usize)) }) }
-    }
     pub type GuiInGamePopUpGuiPanelFn = unsafe extern "C" fn(isize, i32) -> ();
     #[inline]
     pub fn gui_in_game_pop_up_gui_panel() -> Option<GuiInGamePopUpGuiPanelFn> {
@@ -30443,20 +30445,6 @@ impl crate::runtime::hooks::HookManager {
     }
     pub unsafe fn chain_gui_in_game_toggle_map(&mut self, handler: fns::GuiInGameToggleMapFn, priority: i32) -> *mut fns::GuiInGameToggleMapFn {
         self.chain_sym(SymId::GuiInGameToggleMap, handler as *const () as usize as isize, priority) as *mut fns::GuiInGameToggleMapFn
-    }
-    pub unsafe fn install_gui_in_game_disable_gui_panel(&mut self, handler: fns::GuiInGameDisableGuiPanelFn) -> Option<fns::GuiInGameDisableGuiPanelFn> {
-        let t = self.install_sym(SymId::GuiInGameDisableGuiPanel, handler as *const () as usize as isize);
-        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::GuiInGameDisableGuiPanelFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
-    }
-    pub unsafe fn chain_gui_in_game_disable_gui_panel(&mut self, handler: fns::GuiInGameDisableGuiPanelFn, priority: i32) -> *mut fns::GuiInGameDisableGuiPanelFn {
-        self.chain_sym(SymId::GuiInGameDisableGuiPanel, handler as *const () as usize as isize, priority) as *mut fns::GuiInGameDisableGuiPanelFn
-    }
-    pub unsafe fn install_gui_in_game_enable_gui_panel(&mut self, handler: fns::GuiInGameEnableGuiPanelFn) -> Option<fns::GuiInGameEnableGuiPanelFn> {
-        let t = self.install_sym(SymId::GuiInGameEnableGuiPanel, handler as *const () as usize as isize);
-        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::GuiInGameEnableGuiPanelFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
-    }
-    pub unsafe fn chain_gui_in_game_enable_gui_panel(&mut self, handler: fns::GuiInGameEnableGuiPanelFn, priority: i32) -> *mut fns::GuiInGameEnableGuiPanelFn {
-        self.chain_sym(SymId::GuiInGameEnableGuiPanel, handler as *const () as usize as isize, priority) as *mut fns::GuiInGameEnableGuiPanelFn
     }
     pub unsafe fn install_gui_in_game_pop_up_gui_panel(&mut self, handler: fns::GuiInGamePopUpGuiPanelFn) -> Option<fns::GuiInGamePopUpGuiPanelFn> {
         let t = self.install_sym(SymId::GuiInGamePopUpGuiPanel, handler as *const () as usize as isize);

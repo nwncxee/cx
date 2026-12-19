@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using CX.Framework;
+using CX.Ui;
 
 namespace CX.Services.Map;
 
@@ -147,21 +148,24 @@ internal static class MapSelfCheck
                          $"MapViewTransform roundtrip matches at rot={rot:F2}");
         }
 
-        // 4. Disabled panel tracking (global vs area-specific + CGuiInGame reset)
+        // 4. The server's map switch (global vs area-specific), read from the engine's record, which a new
+        //    CGuiInGame starts empty
         var model = new MapModel();
         model.EnsureNativeHandles();
-        IntPtr guiA = new(4096);
-        IntPtr guiB = new(8192);
-        model.SetPanelDisabled(guiA, 101u, true);
-        check.Expect(model.IsMapDisabled(101u) && !model.IsMapDisabled(102u),
-                     "area-specific DisableGuiPanel disables only target area");
-        model.SetPanelDisabled(guiA, MapSnapshot.ObjectInvalid, true);
-        check.Expect(model.IsMapDisabled(102u), "global DisableGuiPanel disables all areas");
-        model.SetPanelDisabled(guiA, MapSnapshot.ObjectInvalid, false);
-        check.Expect(!model.IsMapDisabled(102u) && model.IsMapDisabled(101u),
-                     "clearing global disable preserves area-specific disable");
-        model.SyncGuiInstance(guiB);
-        check.Expect(!model.IsMapDisabled(101u), "new CGuiInGame instance clears prior session's disabled set");
+        using (var engineA = new FakeDisabledPanels())
+        {
+            engineA.Disable(GuiPanel.Minimap, 101u);
+            check.Expect(model.IsMapDisabled(101u) && !model.IsMapDisabled(102u),
+                         "area-specific DisableGuiPanel disables only target area");
+            engineA.Disable(GuiPanel.Minimap);
+            check.Expect(model.IsMapDisabled(102u) && model.IsMapDisabled(0u), "global DisableGuiPanel disables all areas");
+            engineA.Enable(GuiPanel.Minimap);
+            check.Expect(!model.IsMapDisabled(102u) && model.IsMapDisabled(101u),
+                         "clearing global disable preserves area-specific disable");
+            using (new FakeDisabledPanels())
+                check.Expect(!model.IsMapDisabled(101u), "new CGuiInGame instance starts with nothing disabled");
+        }
+        using var engine = new FakeDisabledPanels();
 
         // 5. Rust ExploreAnimator wavefront & graceful disabled-state recovery via MapModel
         model.Snap.Valid = true;
@@ -186,11 +190,11 @@ internal static class MapSelfCheck
                      "wavefront settles cleanly to full opacity");
 
         // 5b. Server declines map display -> unavailable state -> graceful recovery on re-enable
-        model.SetPanelDisabled(guiB, 55u, true);
+        engine.Disable(GuiPanel.Minimap, 55u);
         model.Tick(6.0);
         check.Expect(model.IsMapUnavailable && model.ActiveAnimCount == 0 && model.WaveRingCount == 0,
                      "disabled area marks map unavailable and halts animations");
-        model.SetPanelDisabled(guiB, 55u, false);
+        engine.Enable(GuiPanel.Minimap, 55u);
         model.Tick(7.0); // re-establishes clean baseline on recovery (no spurious wave on already-explored tiles)
         check.Expect(!model.IsMapUnavailable && model.ActiveAnimCount == 0 && model.WaveRingCount == 0,
                      "re-enabling map recovers cleanly with zero spurious discovery flash");

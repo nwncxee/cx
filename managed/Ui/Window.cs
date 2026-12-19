@@ -113,6 +113,30 @@ public sealed class Window
     /// <summary>The order across bands: draw ascending, hit-test and input descending.</summary>
     internal int Order => (int)CX.Framework.RustHost.UiBandOrder((byte)Band, Z);
 
+    /// <summary>The stock panel this window replaces, if any. While the server has that panel disabled
+    /// (<c>SetGuiPanelDisabled</c>) <see cref="UiHost"/> neither draws the window nor routes it input, whatever the
+    /// window's own state says, so a new window that replaces a stock panel is covered by naming the panel here.</summary>
+    public GuiPanel StandsFor = GuiPanel.None;
+
+    /// <summary>The object the window is showing, for a server that disabled the panel for one object only (the area
+    /// of a map, the creature of a sheet). Null when the window asks only about a disable that names none.</summary>
+    public Func<uint>? PanelTarget;
+
+    /// <summary>Whether the server opened this window itself over its own disable
+    /// (<see cref="GuiPanels.OpenedOverDisable"/> was true as it opened). The server may open a panel it has disabled,
+    /// and the engine leaves such a panel up, so a window that says so is not blocked. Null for a window the server
+    /// cannot open.</summary>
+    public Func<bool>? ServerOpened;
+
+    /// <summary>Called once as the window becomes blocked, before the framework drops its focus, keyboard and
+    /// pointer grabs: the service closes what it has open, so nothing comes back when the server enables the panel
+    /// again. Runs on the render thread at the start of a frame.</summary>
+    public Action? OnPanelDisabled;
+
+    /// <summary>True while the server has <see cref="StandsFor"/> disabled for this window, as
+    /// <see cref="UiHost.SyncPanelBlocks"/> read it at the start of the frame.</summary>
+    public bool PanelBlocked { get; internal set; }
+
     /// <summary>Capability flags. A non-focusable window is skipped by focus hit-testing but still drives the
     /// cursor; draggable/resizable expose the move/resize cursor zones (a <see cref="Frame"/> replaces both, and owns
     /// the drag/resize state machine itself).</summary>
@@ -199,10 +223,10 @@ public sealed class Window
 
     public bool Contains(float px, float py) => RustHost.UiHostPointInRect(px, py, X, Y, W, H);
 
-    /// <summary>Whether the point is over this window's live UI: false while covered by a screen fade, else
-    /// <see cref="HitTestOverride"/> if the content supplied one (chrome outside the rect), else the plain rect
-    /// <see cref="Contains"/>.</summary>
-    public bool Hit(float px, float py) => !UnderScreenFade && (HitTestOverride?.Invoke(px, py) ?? Contains(px, py));
+    /// <summary>Whether the point is over this window's live UI: false while covered by a screen fade or while the
+    /// server has its panel disabled, else <see cref="HitTestOverride"/> if the content supplied one (chrome outside
+    /// the rect), else the plain rect <see cref="Contains"/>.</summary>
+    public bool Hit(float px, float py) => !UnderScreenFade && !PanelBlocked && (HitTestOverride?.Invoke(px, py) ?? Contains(px, py));
 
     /// <summary>Clamp one axis of a window so its <paramref name="size"/>-wide span stays fully inside a
     /// <paramref name="viewport"/>-wide screen.</summary>

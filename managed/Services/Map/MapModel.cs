@@ -72,7 +72,7 @@ internal readonly struct MapViewTransform
 
 /// <summary>
 /// Shared runtime state for CX Map: owns Rust <c>ExploreAnimator</c> and <c>TrailRing</c> handles,
-/// tracks server <c>DisableGuiPanel(2)</c> targets, full-map camera pan/zoom, active pings,
+/// full-map camera pan/zoom, active pings,
 /// and server-policy marker snapshots.
 /// </summary>
 internal sealed class MapModel
@@ -100,7 +100,6 @@ internal sealed class MapModel
     // Rust handles
     private nint _animHandle;
     private nint _trailHandle;
-    private nint _disabledHandle;
     private bool _wasDisabled;
 
     // Full-map camera state
@@ -134,21 +133,18 @@ internal sealed class MapModel
     {
         if (_animHandle == 0) _animHandle = RustHost.MapAnimNew();
         if (_trailHandle == 0) _trailHandle = RustHost.MapTrailNew();
-        if (_disabledHandle == 0) _disabledHandle = RustHost.MapDisabledNew();
     }
 
     public void ReleaseNativeHandles()
     {
         if (_animHandle != 0) { RustHost.MapAnimFree(_animHandle); _animHandle = 0; }
         if (_trailHandle != 0) { RustHost.MapTrailFree(_trailHandle); _trailHandle = 0; }
-        if (_disabledHandle != 0) { RustHost.MapDisabledFree(_disabledHandle); _disabledHandle = 0; }
     }
 
     public void ResetSession()
     {
         if (_animHandle != 0) RustHost.MapAnimReset(_animHandle);
         if (_trailHandle != 0) RustHost.MapTrailClear(_trailHandle);
-        if (_disabledHandle != 0) RustHost.MapDisabledClear(_disabledHandle);
         _wasDisabled = false;
         NeedsFit = true;
         LastCameraAreaId = 0;
@@ -160,19 +156,15 @@ internal sealed class MapModel
         Snap.Clear();
     }
 
-    public void SetPanelDisabled(IntPtr guiPtr, uint target, bool disabled)
-    {
-        if (_disabledHandle == 0) _disabledHandle = RustHost.MapDisabledNew();
-        RustHost.MapDisabledSet(_disabledHandle, guiPtr, target, disabled);
-    }
+    /// <summary>True when the server has the area map disabled (<c>SetGuiPanelDisabled</c> with
+    /// <c>GUI_PANEL_MINIMAP</c>) for every area or for <paramref name="areaId"/>, read from the engine's own record
+    /// (<see cref="GuiPanels"/>). The stock map button asks only about a disable that names no area; CX also honours
+    /// one that names the area the player is in.</summary>
+    public bool IsMapDisabled(uint areaId) => GuiPanels.Disabled(GuiPanel.Minimap, MapPanelTarget(areaId));
 
-    public void SyncGuiInstance(IntPtr guiPtr)
-    {
-        if (_disabledHandle != 0) RustHost.MapDisabledSyncGui(_disabledHandle, guiPtr);
-    }
-
-    public bool IsMapDisabled(uint areaId)
-        => _disabledHandle != 0 && RustHost.MapDisabledIs(_disabledHandle, areaId);
+    /// <summary>The object a map window asks the server's panel switch about: the area, or no object when the
+    /// snapshot has none.</summary>
+    internal static uint MapPanelTarget(uint areaId) => areaId == 0 ? GuiPanels.AnyTarget : areaId;
 
     /// <summary>True when the current area has no displayable map (server declined via DisableGuiPanel(2)
     /// or area tile data is unavailable).</summary>
@@ -192,8 +184,6 @@ internal sealed class MapModel
             TrailCount = 0;
             return;
         }
-
-        SyncGuiInstance(Snap.GuiPtr);
 
         bool unavailable = !Snap.HasTileData || IsMapDisabled(Snap.AreaId);
         if (unavailable)

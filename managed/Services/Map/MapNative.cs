@@ -130,8 +130,6 @@ internal static unsafe class MapNative
     internal const int GuiEventMapPinClick = 7;
     internal const int GuiEventMapOpen = 8;
     internal const int GuiEventMapClose = 9;
-    internal const int GuiEventDisabledPanelAttemptOpen = 14;
-    internal const int GuiPanelMinimap = 2;
 
     // Engine object type bytes (CNWCObject.Type).
     private const byte ObjTypeTrigger = 7;
@@ -143,7 +141,6 @@ internal static unsafe class MapNative
         {
             OnToggle = (nuint)(delegate* unmanaged<void>)&OnToggleCb,
             OnPopup = (nuint)(delegate* unmanaged<void>)&OnPopupCb,
-            OnPanelDisabled = (nuint)(delegate* unmanaged<nint, uint, byte, void>)&OnPanelDisabledCb,
             OnCloseModals = (nuint)(delegate* unmanaged<void>)&OnCloseModalsCb,
             OnAreaTransition = (nuint)(delegate* unmanaged<void>)&OnAreaTransitionCb,
         };
@@ -164,13 +161,6 @@ internal static unsafe class MapNative
     {
         try { MapService.OnEnginePopupMap(); }
         catch (Exception ex) { MapService.LogCallbackError("OnPopup", ex); }
-    }
-
-    [UnmanagedCallersOnly]
-    private static void OnPanelDisabledCb(nint gui, uint target, byte disabled)
-    {
-        try { MapService.OnEnginePanelDisabled(gui, target, disabled != 0); }
-        catch (Exception ex) { MapService.LogCallbackError("OnPanelDisabled", ex); }
     }
 
     [UnmanagedCallersOnly]
@@ -200,9 +190,6 @@ internal static unsafe class MapNative
 
     internal static void NotifyPinClick(IntPtr gui, uint pinId)
         => RustHost.MapNotifyGuiEvent(gui, GuiEventMapPinClick, 0, pinId);
-
-    internal static void NotifyDisabledOpenAttempt(IntPtr gui)
-        => RustHost.MapNotifyGuiEvent(gui, GuiEventDisabledPanelAttemptOpen, GuiPanelMinimap, MapSnapshot.ObjectInvalid);
 
     /// <summary>Send <c>0x20/0x02</c> (add player pin). Does not fabricate a local pin; server echo adds it if persisted.</summary>
     internal static bool SendPinAdd(float wx, float wy, float wz, string displayText)
@@ -371,6 +358,17 @@ internal static unsafe class MapNative
 
         snap.Valid = true;
         return true;
+    }
+
+    /// <summary>The id of the area the player is in, read now rather than from the last snapshot; 0 outside one.</summary>
+    internal static uint LiveAreaId()
+    {
+        CClientExoApp app = LiveApp();
+        if (app.IsNull) return 0;
+        CNWCModule mod = app.GetModule();
+        if (mod.IsNull) return 0;
+        CNWCArea area = mod.CurrentArea;
+        return area.IsNull ? 0 : area.Id;
     }
 
     private static CClientExoApp LiveApp()

@@ -84,6 +84,30 @@ named) are sent as before.
 - `PolicySet` lines keep working. A key both set wins from whichever came last.
 - A player who turns off `nui.cxjson` (Advanced) gets the stock window for visual `"cx"` members; headless `cx_policy` holds remain active.
 
+## Stock panel switches (`SetGuiPanelDisabled`)
+
+`SetGuiPanelDisabled(oPC, GUI_PANEL_*, TRUE)` is not CX policy, but CX replaces some of the panels it switches, so
+the replacements obey it. Nothing has to be sent to CX and no capability has to be checked: the client reads the
+engine's own record of what you disabled.
+
+| panel | CX window it also switches |
+|---|---|
+| `GUI_PANEL_MINIMAP` | the area map, its pin editor and menu, and the persistent minimap (per area when `oTarget` is an area) |
+| `GUI_PANEL_INVENTORY` | the CX inventory window |
+| `GUI_PANEL_GOLD_INVENTORY` | the gold button in the CX inventory |
+| `GUI_PANEL_SPELLBOOK` | the CX spellbook window (not the quickcast bar or the spell radial, which cast as the quickbar does) |
+| `GUI_PANEL_EXAMINE_*`, `GUI_PANEL_RADIAL_*` | unchanged: CX draws these menus but the engine still decides whether one opens |
+
+The other panels (journal, character sheet, player list, compass, level up, barter gold) have no CX replacement.
+
+- A disabled panel's window closes, is not drawn and takes no input until you enable the panel.
+- An attempt to open one sends `GUIEVENT_DISABLED_PANEL_ATTEMPT_OPEN` (14) with the panel number, as a stock client does.
+- `PopUpGUIPanel` opens a panel over your own disable, as on a stock client, and it stays open until it is closed.
+- The engine forgets every disable when the module unloads, and so does CX. Send them again at each login.
+
+A CX window added later that replaces a stock panel is covered by naming the panel on its `Window` (`ARCHITECTURE.md`,
+"A window that replaces a stock panel").
+
 ## Wire
 
 One message family, the existing CX device major (AGENTS.md: reuse an opcode; a stock client discards an unknown
@@ -966,7 +990,7 @@ networking contract (`0x20/0x02`, `0x20/0x05`, `0x20/0x03`, GUI events `7`, `8`,
 | `map.time` | JSON object or `HH:MM[:SS][@scale]` | Anchors a server clock so the minimap clock (`map.clock=server`) advances locally without polling. JSON accepts `time` (`"HH:MM"` or `"HH:MM:SS"`), `hour` + optional `minute`/`second`, or `unix` + optional `tz` (UTC offset in minutes, `-840..840`), plus optional `scale` / `timescale` (`0..3600`, default `1.0`, `0` freezes the clock; e.g. `30` for 2 real minutes per in-game hour) and `label` (up to 20 chars, e.g. `"UTC"` or `"IC"`). Shorthand accepts `"14:30"` or `"14:30@30"`. Send once on login (and on time jumps); empty value clears. Servers can also hold `map.clock=server` to display server time by default while still letting players see Local, Server, and Module time on pill hover. |
 | `map.title` / `map.subtitle` | string | Overrides the map header title or adds a region/status subtitle beside the exploration percentage. |
 | `map.click.route` | `engine` \| `deny` \| `server` | When `server`, clicking the map emits `UiEvent` `map;click;<area_resref>;<x>;<y>`. |
-| `map.minimap`, `map.coords`, `map.transitions`, `map.trail`, `map.clickwalk` | `0` (disable-only) | Servers may hold exploration-assist knobs off (for example, hiding the persistent minimap or coordinates in a maze/hardcore dungeon) without forcing them on. When the server disables the area map via `SetGuiPanelDisabled(..., GUI_PANEL_MINIMAP, TRUE)` without holding `map.minimap=0`, the full map refuses to open (`GUIEVENT 14`) and the persistent minimap hides all map data behind a themed "No Map Data" state until re-enabled or leaving the area. |
+| `map.minimap`, `map.coords`, `map.transitions`, `map.trail`, `map.clickwalk` | `0` (disable-only) | Servers may hold exploration-assist knobs off (for example, hiding the persistent minimap or coordinates in a maze/hardcore dungeon) without forcing them on. When the server disables the area map via `SetGuiPanelDisabled(..., GUI_PANEL_MINIMAP, TRUE)` without holding `map.minimap=0`, the full map refuses to open (`GUIEVENT 14`) and the persistent minimap is hidden until the panel is enabled again (or, for a disable that names an area, until the player leaves it). See [Stock panel switches](#stock-panel-switches-setguipaneldisabled). |
 
 **Outbound `UiEvent`s (`0x36 / 0x48`):**
 

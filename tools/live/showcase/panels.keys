@@ -1,0 +1,1 @@
+sleep:6000;shot:@SHOTS@/1-before.png;key:b;sleep:1200;shot:@SHOTS@/2-book-open.png;key:b;sleep:6800;shot:@SHOTS@/3-disabled.png;key:b;sleep:1200;shot:@SHOTS@/4-book-refused.png;key:m;sleep:1200;shot:@SHOTS@/5-map-refused.png;sleep:9500;shot:@SHOTS@/6-enabled.png;key:m;sleep:1500;shot:@SHOTS@/7-map-open.png
