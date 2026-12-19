@@ -8,12 +8,14 @@ using CX.Rhi;
 namespace CX.Alloy;
 
 /// <summary>
-/// The opaque world on Vulkan through Rust (<c>cx_alloy::world</c>): the depth prepass and the G-buffer pass. The issue
-/// loops still decide each batch -- its program, cut, blend, depth rule and whether it draws at all -- and
-/// <see cref="VkBatch"/> hands each one here instead of recording it: the bind is staged in the frame's arena where
-/// <see cref="VkBindProgram"/> staged it, and the batch joins the pass's list. <see cref="VkWorldFlush"/> then hands the
-/// whole pass to Rust in one call, which makes the pipelines, resolves each bind set and records the render pass, and
-/// answers which batches drew; the counters the loops kept are put right for the ones that did not.
+/// The world's geometry on Vulkan through Rust (<c>cx_alloy::world</c>): every pass that draws the world's batches --
+/// the depth prepass, the G-buffer pass, the decal layer, the coverage tail, the blended class's OIT accumulation, its
+/// front depth and the pass that hosts what sat it out and lays its depth, water, glow, a probe face and the planar
+/// mirror. The issue loops still decide each batch -- its program, cut, blend, depth rule and whether it draws at all
+/// -- and hand each one to <see cref="VkWorldBatch"/>: the bind is staged in the frame's arena, and the batch joins the
+/// pass's list. <see cref="VkWorldFlush"/> then hands the whole pass to Rust in one call, which makes the pipelines,
+/// resolves each bind set and records the render pass, and answers which batches drew; the counters the loops kept
+/// are put right for the ones that did not.
 /// </summary>
 public sealed unsafe partial class AlloyRenderer
 {
@@ -21,10 +23,16 @@ public sealed unsafe partial class AlloyRenderer
     /// for their capacity across frames.</summary>
     private sealed class VkWorldState
     {
-        /// <summary><see cref="VkBatch"/> gathers rather than records.</summary>
+        /// <summary>A pass is being gathered.</summary>
         public bool Collecting;
         /// <summary>The pass is the depth prepass, whose batches measure <see cref="_gPrepassed"/>.</summary>
         public bool Prepass;
+        /// <summary>Which pass (<c>cx_alloy::world::kind</c>), for its LIVE line.</summary>
+        public byte Kind;
+        /// <summary>The last recorded pass drew at least one batch.</summary>
+        public bool AnyDrawn;
+        /// <summary>The last recorded pass's bytes, waiting to be spliced (<see cref="VkWorldRecord"/>).</summary>
+        public int Bytes;
         /// <summary>The draw order the pass's draws read (the cull's slots, or the frame's).</summary>
         public BufferId Slots;
         public int NBatches, NBinds, NSampled, NImages;
@@ -37,18 +45,27 @@ public sealed unsafe partial class AlloyRenderer
     private static readonly VkWorldState _vkWorld = new();
 
     /// <summary>A batch's <see cref="RustAlloyWorldBatch.Tag"/>: a prepass batch, the group's <see cref="_gPrepassed"/>
-    /// before it, and a wash interior (whose draws the per-class tally never took).</summary>
-    private const byte WorldTagPrepass = 1, WorldTagWasPrepassed = 2, WorldTagInterior = 4;
+    /// before it, a batch whose draws the per-class tally never took (a wash interior, a decal-layer writer), and a
+    /// batch its issue loop counted in <see cref="Counters"/> (the others' loops count nothing).</summary>
+    private const byte WorldTagPrepass = 1, WorldTagWasPrepassed = 2, WorldTagUntallied = 4, WorldTagCounted = 8;
 
     /// <summary><c>cx_alloy::world::flags</c>.</summary>
-    private const byte WorldFlagDeferred = 1, WorldFlagRefl = 2, WorldFlagProbeAlpha = 4;
+    private const byte WorldFlagDeferred = 1, WorldFlagRefl = 2, WorldFlagProbeAlpha = 4, WorldFlagOitFoliage = 8;
 
-    /// <summary>Start gathering a world pass.</summary>
-    private static void VkWorldBegin(bool prepass)
+    /// <summary><c>cx_alloy::world::kind</c>.</summary>
+    private const byte WorldKindGbuf = 0, WorldKindPrepass = 1, WorldKindDecal = 2, WorldKindCover = 3, WorldKindOitFront = 4,
+                       WorldKindOit = 5, WorldKindBlended = 6, WorldKindWater = 7, WorldKindGlow = 8, WorldKindProbe = 9,
+                       WorldKindMirror = 10;
+
+    /// <summary>Start gathering world pass <paramref name="kind"/>.</summary>
+    private static void VkWorldBegin(byte kind)
     {
         VkWorldState w = _vkWorld;
         w.Collecting = true;
-        w.Prepass = prepass;
+        w.Prepass = kind == WorldKindPrepass;
+        w.Kind = kind;
+        w.AnyDrawn = false;
+        w.Bytes = 0;
         w.Slots = default;
         w.NBatches = w.NBinds = w.NSampled = w.NImages = 0;
         w.Reads = default;
@@ -57,12 +74,24 @@ public sealed unsafe partial class AlloyRenderer
     /// <summary>Shader reload: the programs go, and the next world pass says LIVE again.</summary>
     private static void VkWorldDropPrograms(VkBackend vk) => RustHost.cxrs_alloy_programs_drop(vk.Handle, RustHost.PassWorld);
 
-    /// <summary><see cref="VkBatch"/>'s gathering half: batch <paramref name="g"/> joins the pass, its program staged
-    /// and listed as a new bind when it or the diffuse changed. False (counted as skipped) for a format not on Vulkan,
-    /// a program Rust refused, or a bind the arena had no room for -- as the recorded batch was.</summary>
+    /// <summary>A pass given up before its record (its loop failed, or it drew nothing worth a pass): what it staged in
+    /// the arena from <paramref name="arena0"/> is never uploaded, so the pass and engine blocks are staged again by
+    /// their next reader.</summary>
+    private static void VkWorldAbandon(int arena0)
+    {
+        VkColourState s = _vkc;
+        _vkWorld.Collecting = false;
+        if (s.PassAt >= arena0) s.PassAt = -1;
+        if (s.EngineAt >= arena0) s.EngineAt = -1;
+    }
+
+    /// <summary>Batch <paramref name="g"/> joins the pass being gathered, its program staged and listed as a new bind
+    /// when it or the diffuse changed; <paramref name="tag"/> is <see cref="WorldTagCounted"/> (and
+    /// <see cref="WorldTagInterior"/>) for a loop that counts it. False (counted as skipped) for a format not on Vulkan,
+    /// a program Rust refused, or a bind the arena had no room for.</summary>
     private static bool VkWorldBatch(ref VkBound b, VkProg p, int g, VkTargets targets, int blend, DepthState depth,
                                      RasterState raster, BufferId slots, int tex, in VkBatchPush push, in Matrix4x4 vp,
-                                     int* viewport, float near, float far, bool indirect)
+                                     int* viewport, float near, float far, bool indirect, byte tag = 0)
     {
         VkColourState s = _vkc;
         VkWorldState w = _vkWorld;
@@ -95,9 +124,7 @@ public sealed unsafe partial class AlloyRenderer
         o.Targets = (byte)targets;
         o.Blend = (byte)blend;
         o.Sorted = indirect && CullPassVk.IsSortedBatch(g) ? (byte)1 : (byte)0;
-        // the G-buffer pass's only range past the opaque end is the wash interiors' (VkRange.Interior)
-        o.Tag = w.Prepass ? (byte)(WorldTagPrepass | (_gPrepassed[g] ? WorldTagWasPrepassed : 0))
-                          : g >= _gOpaqueEnd ? WorldTagInterior : (byte)0;
+        o.Tag = w.Prepass ? (byte)(WorldTagPrepass | (_gPrepassed[g] ? WorldTagWasPrepassed : 0)) : tag;
         return true;
     }
 
@@ -118,7 +145,8 @@ public sealed unsafe partial class AlloyRenderer
             EngineAt = p.ReadsEngine ? VkEngine() : -1, OwnAt = w.NSampled, ImagesAt = w.NImages,
             LightRec = s.LightRec ? (byte)1 : (byte)0,
             Flags = (byte)((p.Deferred ? WorldFlagDeferred : 0) | (p.Refl ? WorldFlagRefl : 0)
-                           | (p.Id == VkPrograms.Id.Lit ? WorldFlagProbeAlpha : 0)),
+                           | (p.Id == VkPrograms.Id.Lit ? WorldFlagProbeAlpha : 0)
+                           | (p.Id == VkPrograms.Id.LitOitFoliage ? WorldFlagOitFoliage : 0)),
         };
         VkRustOwn(p, s, tex, default, w.Sampled, ref w.NSampled, w.Images, ref w.NImages);
         d.OwnN = w.NSampled - d.OwnAt;
@@ -128,13 +156,26 @@ public sealed unsafe partial class AlloyRenderer
         return true;
     }
 
-    /// <summary>The gathered pass into <paramref name="cl"/>: Rust uploads the arena's range from
-    /// <paramref name="arena0"/>, then records the render pass over <paramref name="colors"/> and
-    /// <paramref name="depth"/> with every batch that can draw. The issue loops' counters, and the prepass's
-    /// <see cref="_gPrepassed"/>, are then put right for the batches that sat out. False (logged by Rust) when the
-    /// device refused the recording.</summary>
+    /// <summary>The gathered pass into <paramref name="cl"/> (<see cref="VkWorldRecord"/>, spliced at once). False
+    /// (logged by Rust) when the device refused the recording.</summary>
     private static bool VkWorldFlush(CommandList cl, VkColourState s, int arena0, ReadOnlySpan<ColorAttachment> colors,
-                                     in DepthAttachment depth, int w, int h, bool indirect, int phase)
+                                     in DepthAttachment depth, int w, int h, bool indirect, int phase, bool writesDepth = true)
+    {
+        if (!VkWorldRecord(s, arena0, colors, in depth, w, h, indirect, phase, writesDepth)) return false;
+        cl.AppendRust(_vkWorld.Bytes);
+        return true;
+    }
+
+    /// <summary>The gathered pass recorded, held for its caller to splice (<c>cl.AppendRust(_vkWorld.Bytes)</c>) before
+    /// Rust records anything else: Rust uploads the arena's range from <paramref name="arena0"/>, then records the
+    /// render pass over <paramref name="colors"/> and <paramref name="depth"/> (none when its image is null) with every
+    /// batch that can draw -- or, <paramref name="inside"/>, only the batches, for a pass the caller opens around them
+    /// with the arena uploaded. The issue loops' counters, and the prepass's <see cref="_gPrepassed"/>, are then put
+    /// right for the batches that sat out. A pass over the scene depth stales the snapshot unless
+    /// <paramref name="writesDepth"/> says none of its draws write it. False (logged by Rust) when the device refused
+    /// the recording.</summary>
+    private static bool VkWorldRecord(VkColourState s, int arena0, ReadOnlySpan<ColorAttachment> colors, in DepthAttachment depth,
+                                      int w, int h, bool indirect, int phase, bool writesDepth = true, bool inside = false)
     {
         VkWorldState k = _vkWorld;
         k.Collecting = false;
@@ -148,11 +189,12 @@ public sealed unsafe partial class AlloyRenderer
             LightRec = new ImageBinding(RustAnySlot, _vkdef.LightRec), Samples = (byte)_vkCover.Samples,
             SsrRecW = (byte)s.SsrRecW, DepthClamp = s.Dev!.HasDepthClamp ? (byte)1 : (byte)0,
             Indirect = indirect ? (byte)1 : (byte)0, Compare = (byte)WorldDepth.NearerOrEqual, Prepass = k.Prepass ? (byte)1 : (byte)0,
+            Kind = k.Kind, Inside = inside ? (byte)1 : (byte)0,
         };
         for (int i = 0; i < colors.Length; i++) f.Colors[i] = colors[i];
-        if (depth.Image == s.Depth)
+        if (!depth.Image.IsNull && depth.Image == s.Depth)
         {
-            s.Snapshot.Wrote();
+            if (writesDepth) s.Snapshot.Wrote();
             s.WorldPasses++;
         }
         RustAlloyWorldOut o;
@@ -177,11 +219,10 @@ public sealed unsafe partial class AlloyRenderer
         if (rec != RustHost.PassRecorded)
         {
             // a block staged for this call that no upload carried is staged again by its next reader
-            if (s.PassAt >= arena0) s.PassAt = -1;
-            if (s.EngineAt >= arena0) s.EngineAt = -1;
+            VkWorldAbandon(arena0);
             return false;
         }
-        cl.AppendRust(o.Bytes);
+        k.Bytes = o.Bytes;
         return true;
     }
 
@@ -191,6 +232,7 @@ public sealed unsafe partial class AlloyRenderer
     {
         RustAlloyWorldBatch[] bs = k.Batches;
         int n = k.NBatches;
+        k.AnyDrawn = false;
         // back to what each group was before this pass: the earliest batch of a group knows it
         if (k.Prepass)
             for (int i = n - 1; i >= 0; i--)
@@ -201,15 +243,16 @@ public sealed unsafe partial class AlloyRenderer
             int len = x.Len;
             if (x.Drawn != 0)
             {
+                k.AnyDrawn = true;
                 s.Drawn += len;
                 if (k.Prepass) _gPrepassed[x.Group] = true;
                 continue;
             }
             s.Skipped += len;
-            if (k.Prepass) continue;
+            if ((x.Tag & WorldTagCounted) == 0) continue;
             Counters._batches--;
             Counters._draws -= len;
-            if ((x.Tag & WorldTagInterior) == 0) Counters._drawsByClass[_gCls[x.Group]] -= len;
+            if ((x.Tag & WorldTagUntallied) == 0) Counters._drawsByClass[_gCls[x.Group]] -= len;
         }
     }
 }

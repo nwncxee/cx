@@ -180,15 +180,15 @@ public sealed unsafe partial class AlloyRenderer
             // alpha 0 = nothing there, infinitely far: the parallax correction leaves the direction alone
             var clear = new Vector4(k, 0f);
             var r = new VkRange(false, true, false, false, VkTargets.Probe, false);
-            CommandList side = c.Side!;
             Matrix4x4 vp = WorldDepth.Fold(EnvProbe.FaceVpAt(origin, face, ffar));
-            side.Reset();
             int arena0 = c.ArenaUsed;
-            var b = new VkBound { Fmt = -1, Tex = -1 };
-            VkPassStart(side, s.Size, s.Size);
-            ok &= VkIssue(side, ref b, 0, _gOpaqueEnd, r, vp, faceVp, fnear, ffar, false);
+            var b = new VkBound { Tex = -1 };
+            // the face's batches gather for Rust, recorded while _capturing still steers their binds
+            VkWorldBegin(WorldKindProbe);
+            ok &= VkIssue(ref b, 0, _gOpaqueEnd, r, vp, faceVp, fnear, ffar, false);
             ReadOnlySpan<ColorAttachment> colors = [new(s.Cap, 0, face, LoadOp.Clear, StoreOp.Store, clear)];
-            VkFlushPass(cl, side, arena0, new RenderPassDesc(colors, new DepthAttachment(s.Depth, 0, 0, LoadOp.Clear, StoreOp.Store, WorldDepth.Clear)));
+            var faceDepth = new DepthAttachment(s.Depth, 0, 0, LoadOp.Clear, StoreOp.Store, WorldDepth.Clear);
+            ok &= VkWorldFlush(cl, c, arena0, colors, in faceDepth, s.Size, s.Size, false, CullPassVk.PhaseColour);
             // the real dome behind the world, parked at this capture's origin; the next face clears this depth
             ok &= VkRecordSky(vk, cl, c, vp, faceVp, fnear, ffar, log, s.Cap, face, s.Depth, StoreOp.DontCare);
         }

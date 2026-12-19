@@ -310,10 +310,10 @@ public sealed unsafe partial class AlloyRenderer
         return false;
     }
 
-    /// <summary>The water class into <paramref name="side"/>: hosted <c>sample_framebuffer 2</c> content shaders draw
+    /// <summary>The water class, gathered for Rust's world pass: hosted <c>sample_framebuffer 2</c> content shaders draw
     /// through <see cref="ContentPrograms"/>, subdivided fluid water draws through <see cref="VkPrograms.Id.WaterFluid"/>,
     /// and plain stock water draws through <see cref="VkPrograms.Id.Water"/>.</summary>
-    private static bool VkWaterIssue(CommandList side, ref VkBound b, int from, int to, in Matrix4x4 vp, int* viewport,
+    private static bool VkWaterIssue(ref VkBound b, int from, int to, in Matrix4x4 vp, int* viewport,
                                      float near, float far, bool indirect, out bool drew)
     {
         drew = false;
@@ -343,9 +343,9 @@ public sealed unsafe partial class AlloyRenderer
             VkProg prog = route == VkWaterRoute.HostedContent ? cp! : s.Prog!;
             bool depthWrite = route == VkWaterRoute.HostedContent ? VkWaterContentDepthWrite(_gDst[g]) : true;
             int tex = route == VkWaterRoute.HostedContent ? (prog.TexBound ? _gTex[g] : 0) : _gTex[g];
-            if (!VkBatch(side, ref b, prog, g, VkTargets.Forward, blendKey,
-                         new DepthState(true, depthWrite, WorldDepth.NearerOrEqual),
-                         VkRaster(g), slots, tex, ref push, vp, viewport, near, far, CullPassVk.PhaseColour, indirect))
+            if (!VkWorldBatch(ref b, prog, g, VkTargets.Forward, blendKey,
+                              new DepthState(true, depthWrite, WorldDepth.NearerOrEqual),
+                              VkRaster(g), slots, tex, in push, in vp, viewport, near, far, indirect, WorldTagCounted))
                 continue;
             drew = true;
             Counters._batches++;

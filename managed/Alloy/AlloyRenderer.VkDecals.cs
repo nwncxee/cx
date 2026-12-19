@@ -32,7 +32,6 @@ public sealed unsafe partial class AlloyRenderer
         /// <summary>This frame's scene depth, which the writer's <c>uSceneDepth</c> reads and nothing else on
         /// Vulkan does.</summary>
         public ImageId Depth;
-        public CommandList? Side;
     }
 
     private static VkDecalState _vkDecals = new();
@@ -107,11 +106,9 @@ public sealed unsafe partial class AlloyRenderer
         }
         if (!VkDecalEnsure(vk, d, s, viewport[2], viewport[3], log)) return true;
         d.Depth = s.Depth;
-        CommandList side = d.Side!;
-        side.Reset();
         int arena0 = s.ArenaUsed;
-        var b = new VkBound { Fmt = -1, Tex = -1 };
-        VkPassStart(side, viewport[2], viewport[3]);
+        var b = new VkBound { Tex = -1 };
+        VkWorldBegin(WorldKindDecal);
         d.LiveAt = _frameSeq;
         d.Writing = true;
         // the writer's own CxDecalOn against the prepass depth is the visibility test: no depth attachment, so
@@ -119,23 +116,29 @@ public sealed unsafe partial class AlloyRenderer
         var depth = new DepthState(false, false);
         var push = new VkBatchPush { AlphaCut = -1f, Decal = DecalLayer.ModeWrite };
         BufferId slots = indirect ? CullPassVk.Slots(CullPassVk.PhaseColour) : s.Slots;
-        bool drew = false;
         for (int g = from; g < to; g++)
         {
             // every ground decal is lit by construction (AlloyRenderer.DbDecal); an unlit one has no writer here
             if (!_gLit[g]) { s.Skipped += _gLen[g]; continue; }
-            if (!VkBatch(side, ref b, d.Prog!, g, VkTargets.Decal, 0, depth, VkRaster(g), slots, 0, ref push,
-                         vp, viewport, near, far, CullPassVk.PhaseColour, indirect)) continue;
-            drew = true;
+            if (!VkWorldBatch(ref b, d.Prog!, g, VkTargets.Decal, 0, depth, VkRaster(g), slots, 0, in push,
+                              in vp, viewport, near, far, indirect, WorldTagCounted | WorldTagUntallied)) continue;
             Counters._batches++;
             Counters._draws += _gLen[g];
         }
-        d.Writing = false;
-        if (!drew) { d.LiveAt = -1; return true; }
+        if (_vkWorld.NBatches == 0)
+        {
+            VkWorldAbandon(arena0);
+            d.Writing = false;
+            d.LiveAt = -1;
+            return true;
+        }
         Span<ColorAttachment> colors = stackalloc ColorAttachment[DecalTargets];
         colors[0] = new ColorAttachment(d.Layer, 0, 0, LoadOp.Clear, StoreOp.Store, VkDecalClear(surf: false));
         colors[1] = new ColorAttachment(d.Surf, 0, 0, LoadOp.Clear, StoreOp.Store, VkDecalClear(surf: true));
-        VkFlushPass(cl, side, arena0, new RenderPassDesc(colors));
+        // recorded while the binds still resolve as the writer's (d.Writing); a layer no batch drew is not read
+        bool recorded = VkWorldFlush(cl, s, arena0, colors, default, viewport[2], viewport[3], indirect, CullPassVk.PhaseColour);
+        d.Writing = false;
+        if (!recorded || !_vkWorld.AnyDrawn) { d.LiveAt = -1; return true; }
         if (!d.Logged)
         {
             d.Logged = true;
@@ -159,7 +162,6 @@ public sealed unsafe partial class AlloyRenderer
     {
         if (d.Prog != null) return true;
         if (d.Failed) return false;
-        d.Side ??= new CommandList("vulkan decal layer", DecalArenaBytes, log);
         d.Prog = VkBuild(vk, VkPrograms.Id.Decal, log);
         if (d.Prog != null) return true;
         d.Failed = true;
@@ -187,9 +189,6 @@ public sealed unsafe partial class AlloyRenderer
         }
         return true;
     }
-
-    /// <summary>Room for the pass's binds and draws; a growth is one allocation and one log line.</summary>
-    private const int DecalArenaBytes = 1 << 18;
 
     private static ImageId VkDecalTarget(VkBackend vk, Format f, int w, int h, string label)
         => vk.CreateImage(new ImageDesc(ImageKind.Tex2D, f, w, h, 1, 1, 1, 1,
