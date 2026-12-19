@@ -170,18 +170,18 @@ pub struct GatherView {
 /// One persistent buffer and its own size. `fresh`: made and not yet zeroed or filled by a landed recording, so
 /// a retry after an eviction still zeroes it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct Held {
-    id: BufferId,
-    cap: i64,
-    fresh: bool,
+pub(crate) struct Held {
+    pub(crate) id: BufferId,
+    pub(crate) cap: i64,
+    pub(crate) fresh: bool,
 }
 
 impl Held {
-    const NONE: Self = Self { id: BufferId(0), cap: 0, fresh: false };
+    pub(crate) const NONE: Self = Self { id: BufferId(0), cap: 0, fresh: false };
 
     /// At least `bytes` long, by [`held_cap`]; `Ok(true)` when made anew this call. The old buffer goes first:
     /// a refused remake leaves none, as the C# did.
-    fn grow(
+    pub(crate) fn grow(
         &mut self,
         dev: &impl PassDevice,
         bytes: i64,
@@ -209,7 +209,7 @@ impl Held {
 
     /// Zeroes the whole buffer when it is new (an indirect command or count read out of uninitialised memory can
     /// hang the GPU).
-    fn zero_if_fresh(&self, e: &mut Encoder) {
+    pub(crate) fn zero_if_fresh(&self, e: &mut Encoder) {
         if self.fresh {
             e.zero_buffer(self.id, 0, self.cap);
         }
@@ -217,7 +217,7 @@ impl Held {
 }
 
 /// How an operation stopped short of recording.
-enum Stop {
+pub(crate) enum Stop {
     /// Nothing to record; the operation's answer.
     Idle(bool),
     Room(i64),

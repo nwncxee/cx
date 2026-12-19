@@ -46,7 +46,7 @@ internal struct CullBlock
     internal static void Pin(Checker check)
     {
         var b = default(CullBlock);
-        Std140.Pin(check, ShaderSource.Get("cx_cullblk.glsl"), "CxCull", UboSlots.Cull, Unsafe.SizeOf<CullBlock>(),
+        (string Name, int Offset)[] at =
         [
             ("uVP", Std140.At(ref b, ref b.Vp)), ("uPyrVP", Std140.At(ref b, ref b.PyrVp)),
             ("uPlanes", Std140.At(ref b, ref b.Planes)), ("uFogOrigin", Std140.At(ref b, ref b.FogOrigin)),
@@ -62,7 +62,32 @@ internal struct CullBlock
             ("uHlodDist", Std140.At(ref b, ref b.HlodDist)), ("uSmallPx", Std140.At(ref b, ref b.SmallPx)),
             ("uCharLodPx1", Std140.At(ref b, ref b.CharLodPx1)), ("uCharLodPx2", Std140.At(ref b, ref b.CharLodPx2)),
             ("uPlayerFull", Std140.At(ref b, ref b.PlayerFull)),
-        ]);
+        ];
+        Std140.Pin(check, ShaderSource.Get("cx_cullblk.glsl"), "CxCull", UboSlots.Cull, Unsafe.SizeOf<CullBlock>(), at);
+        // ...and Rust's copy, which is the one that fills the block, against this one member by member
+        for (int i = 0; i < at.Length; i++)
+            check.Expect(RustHost.cxrs_alloy_cull_abi((byte)(32 + i)) == (nuint)at[i].Offset,
+                $"CxCull: cx_alloy puts {at[i].Name} at {RustHost.cxrs_alloy_cull_abi((byte)(32 + i))}, the mirror at {at[i].Offset}");
+        check.Expect(RustHost.cxrs_alloy_cull_abi(3) == (nuint)Unsafe.SizeOf<CullBlock>()
+                  && RustHost.cxrs_alloy_cull_abi(3) == (nuint)Unsafe.SizeOf<RustAlloyCullBlock>()
+                  && RustHost.cxrs_alloy_cull_abi(0) == (nuint)Unsafe.SizeOf<RustAlloyCullArgs>()
+                  && RustHost.cxrs_alloy_cull_abi(1) == (nuint)Unsafe.SizeOf<RustAlloyCullOut>()
+                  && RustHost.cxrs_alloy_cull_abi(2) == (nuint)Unsafe.SizeOf<RustAlloyCullView>()
+                  && RustHost.cxrs_alloy_cull_abi(4) == (nuint)Unsafe.SizeOf<RustAlloyCullStage>()
+                  && RustHost.cxrs_alloy_cull_abi(5) == (nuint)Unsafe.SizeOf<RustAlloyCullData>(),
+            "the colour cull's shared structs are the sizes cx_alloy declares");
+        check.Expect(RustHost.cxrs_alloy_cull_abi(6) == (nuint)Std140.BlockBytes<CullBlock>()
+                  && RustHost.cxrs_alloy_cull_abi(7) == (nuint)Unsafe.SizeOf<CullSrcRec>()
+                  && RustHost.cxrs_alloy_cull_abi(8) == (nuint)Unsafe.SizeOf<Sphere>()
+                  && RustHost.cxrs_alloy_cull_abi(9) == (nuint)Unsafe.SizeOf<CullBox>()
+                  && RustHost.cxrs_alloy_cull_abi(10) == (nuint)(CullPass.CmdUints * sizeof(uint)),
+            "cx_alloy sends the block, the records, the bounds and the boxes as wide as the stages read them");
+        check.Expect(RustHost.cxrs_alloy_cull_abi(11) == UboSlots.Cull && RustHost.cxrs_alloy_cull_abi(12) == CullPass.BindSrc
+                  && RustHost.cxrs_alloy_cull_abi(13) == CullPass.BindSphere && RustHost.cxrs_alloy_cull_abi(14) == CullPass.BindCmd
+                  && RustHost.cxrs_alloy_cull_abi(15) == CullPass.BindOutSlot && RustHost.cxrs_alloy_cull_abi(16) == CullPass.BindCount
+                  && RustHost.cxrs_alloy_cull_abi(17) == CullPass.BindKey && RustHost.cxrs_alloy_cull_abi(18) == CullPass.BindRej
+                  && RustHost.cxrs_alloy_cull_abi(19) == CullPass.BindBox && RustHost.cxrs_alloy_cull_abi(20) == CullPass.PyramidUnit,
+            "cx_alloy binds the block, the buffers and the pyramid on the slots the stages declare");
     }
 }
 
@@ -241,7 +266,6 @@ internal static unsafe class CullPass
         CullBlock.Pin(check);
         CheckResolveDrawLod(check);
         check.Ok &= Parity(log, vp, planes);
-        MovedBoundsSelfCheck(check);
         log.Info(check.Ok ? "CullPass.SelfCheck: passed" : "CullPass.SelfCheck: FAILED -- see above");
     }
 
@@ -346,34 +370,6 @@ internal static unsafe class CullPass
         r.FirstIndex1 = (uint)((long)byteOff1 >> 1);
         r.IndexCount2 = (uint)idxCount2 & LodCountMask | (uint)gain2 << LodGainShift;
         r.FirstIndex2 = (uint)((long)byteOff2 >> 1);
-    }
-
-    /// <summary><see cref="CullPassVk.UploadMoved{T}"/> over a busy table, by list and by scan: the mirror comes level,
-    /// near slots share a run, and far ones cost no more than themselves however many there are.</summary>
-    private static void MovedBoundsSelfCheck(Checker check)
-    {
-        const int slots = 4096, step = 32, pair = 4, movers = slots / step;
-        var now = new Sphere[slots];
-        var moved = new int[movers * 2 + 1];
-        int n = 0;
-        for (int m = 0; m < movers; m++)
-        {
-            int at = m * step, twin = at + pair;
-            now[at].Radius = now[twin].Radius = 1f + m;
-            moved[n++] = at;
-            moved[n++] = twin;
-        }
-        moved[n] = slots + step;
-        using var cl = new CX.Rhi.CommandList("moved bounds check");
-        foreach (bool all in (ReadOnlySpan<bool>)[false, true])
-        {
-            var was = new Sphere[slots];
-            int sent = CullPassVk.UploadMoved<Sphere>(cl, default, now, was, all ? default : moved, all);
-            check.Expect(sent == movers * (pair + 1), $"{movers} pairs of movers send {movers * (pair + 1)} slots (scan {all}: {sent})");
-            check.Expect(was.AsSpan().SequenceEqual(now), $"the mirror holds what was sent (scan {all})");
-            check.Expect(CullPassVk.UploadMoved<Sphere>(cl, default, now, was, all ? default : moved, all) == 0,
-                         $"a settled table sends nothing (scan {all})");
-        }
     }
 
     /// <summary>Does the compute-produced draw list agree with the CPU-staged one? A line-by-line port of

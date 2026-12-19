@@ -4,6 +4,7 @@ using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using CX.Engine;
 using CX.Framework;
+using CX.Graphics;
 using CX.Graphics.Rhi;
 using CX.Rhi;
 
@@ -12,106 +13,62 @@ namespace CX.Alloy;
 /// <summary>
 /// <see cref="CullPass"/> on Vulkan: the same compute stages over the same source records and spheres, in GL's order --
 /// the prepass set against last frame's pyramid (marking what it rejected), the pyramid rebuilt from the prepass
-/// depth, the marked draws retested against it, then the colour set against it.
+/// depth, the marked draws retested against it, then the colour set against it. The buffers, the pyramid, the
+/// pipelines, the <c>CxCull</c> block and the recording are Rust's (<c>cx_alloy::cull</c>); this compiles the four
+/// stages, stages the frame's block through Rust, hands it the frame's records, splices what it records, and serves
+/// the callers from the state Rust published with its last answer.
 /// </summary>
-internal static class CullPassVk
+internal static unsafe class CullPassVk
 {
-    /// <summary>Everything on one device, replaced whole when the device is (context loss drops it), plus the
-    /// inputs the cull site staged for this frame's recording.</summary>
+    /// <summary>The shim's side on one device: the check's own list, whether the stages loaded and the check ran,
+    /// the copy of what Rust published with its last answer, and the inputs the cull site staged for this frame.</summary>
     private sealed class CullVkState
     {
         public VkBackend? Dev;
+        public ExtenderLog? Log;
+        /// <summary>The on-device check's own list; the frame's is <see cref="VulkanFrame"/>'s.</summary>
         public CommandList? Cmds;
-        public PipelineId Prog, ProgSort, ProgHiZFirst, ProgHiZ;
+        /// <summary>The stages loaded and the on-device check (when on) agreed.</summary>
+        public bool Checked;
         /// <summary>The pipelines did not build or the on-device check disagreed: Alloy has already failed, loudly.</summary>
-        public bool Failed, Live;
-        /// <summary>This frame's lists were recorded: the passes draw from them rather than from the staged order.</summary>
-        public bool Ran;
-        public BufferId Ubo, Src, Key, Rej;
-        public long SrcCap, KeyCap, RejCap;
-        /// <summary>The bounds table as a two-generation ring: a build publishes into <see cref="SphAt"/> and the
-        /// shadow bake, recorded ahead of the next build, reads the slot as it stands then -- the generation the
-        /// previous build published, which is the bound the GL bake reads too. <see cref="SphSlots"/> is each slot's
-        /// published slot count, 0 for a slot nothing has published.</summary>
-        public readonly BufferId[] Sph = new BufferId[2];
-        public readonly long[] SphCap = new long[2];
-        public readonly int[] SphSlots = new int[2];
-        public readonly BufferId[] Box = new BufferId[2];
-        public readonly long[] BoxCap = new long[2];
-        public readonly int[] BoxSlots = new int[2];
-        /// <summary>Per-ring-slot CPU mirrors of <see cref="Sph"/> and <see cref="Box"/> so dirty-list overflows
-        /// still delta-upload only changed slot runs instead of re-sending the whole tables.</summary>
-        public readonly Sphere[][] MirrorSph = [Array.Empty<Sphere>(), Array.Empty<Sphere>()];
-        public readonly CullBox[][] MirrorBox = [Array.Empty<CullBox>(), Array.Empty<CullBox>()];
-        public readonly bool[] SphMirrorValid = new bool[2];
-        public readonly bool[] BoxMirrorValid = new bool[2];
-        public int SphAt;
-        /// <summary>The bounds buffers a growth replaced: the bake this frame recorded ahead of the build named them,
-        /// so their ids must resolve until that recording has run. Destroyed at the next publish.</summary>
-        public BufferId SphRetired, BoxRetired;
-        /// <summary>Indexed by <see cref="Prepass"/>, <see cref="Colour"/>, <see cref="Retest"/> and
-        /// <see cref="Mirror"/>, whose set is allocated only once <see cref="MirrorAsked"/>.</summary>
-        public readonly BufferId[] Cmd = new BufferId[Phases], Slot = new BufferId[Phases], Cnt = new BufferId[Phases];
-        /// <summary>Each set buffer's own bytes: a set born after the others is sized and grown on its own.</summary>
-        public readonly long[] CmdCap = new long[Phases], SlotCap = new long[Phases], CntCap = new long[Phases];
-        /// <summary>A mirror phase has asked to be recorded: a session with no planar reflection never buys its
-        /// output set, and the first mirror frame falls back to the staged list.</summary>
-        public bool MirrorAsked;
-        /// <summary>A 1x1 stand-in on the pyramid's slot while no pyramid is built: the cull stage names the sampler
-        /// whether or not it tests occlusion, and Vulkan wants every descriptor a pipeline uses written.</summary>
-        public ImageId Stand;
-        /// <summary>The max-depth pyramid (R32F, half the depth's size, down to 1x1), the view-projection its depth
-        /// was drawn under, and whether it is this frame's (<see cref="Fresh"/>) or a prior frame's (<see cref="Stale"/>).</summary>
-        public ImageId Pyr;
-        /// <summary>The pyramid a resize replaced: this frame's prepass cull bound it before the rebuild, so its id
-        /// must resolve until this frame's list has run. Destroyed at the next build.</summary>
-        public ImageId Retired;
-        public int PyrW, PyrH, PyrLevels;
-        public float PyrSrcHalfW, PyrSrcHalfH;
-        public Matrix4x4 PyrVp;
-        public bool Stale, Fresh, RetestPending;
-        /// <summary>The pyramid's move-backs as last seen.</summary>
-        public int PyrMoves;
+        public bool Failed;
+        public RustAlloyCullView View;
         /// <summary>This frame's list, staged at the cull site; <see cref="Groups"/> 0 means nothing to cut.</summary>
         public CullSrcRec[]? Records;
         public Sphere[]? Spheres;
         public CullBox[]? Boxes;
-        /// <summary>Last source-record upload version and draw count on <see cref="Src"/>, for skipping/tail-uploading unchanged ranges.</summary>
-        public int LastSrcVer = -1, LastSrcN;
         /// <summary>The staged bounds are this pass's to publish: a world pass's are, a capture pass's are not.</summary>
         public bool Publish;
-        public int Groups, DrawN, SphereSlots, RunGroups;
+        public int Groups, DrawN, SphereSlots;
+        /// <summary>The block Rust staged for this frame, kept for the per-draw detail mirror
+        /// (<see cref="ResolveDrawLod(in CullSrcRec, in Sphere, out int, out int, out int)"/>).</summary>
         public CullBlock Block;
-        public readonly int[] DirtyScratch = new int[8192];
     }
-
-    /// <summary>Max unchanged slots bridged between two runs of moved bounds: cheaper sent than a copy of their own.</summary>
-    private const int MaxBoundsGap = 16;
 
     private static CullVkState _s = new();
 
     /// <summary>This port's output sets: the prepass's (which writes the hi-Z verdicts), the colour pass's, the
     /// retest's (the prepass's stale rejections the fresh pyramid clears), and the planar mirror's own.</summary>
     private const int Prepass = CullPass.PhasePrepass, Colour = CullPass.PhaseColour, Retest = CullPass.PhaseRetest,
-                      Mirror = CullPass.PhaseMirror, Phases = CullPass.PhaseCount;
+                      Mirror = CullPass.PhaseMirror;
 
     /// <summary>The sets a pass draws.</summary>
     internal const int PhasePrepass = Prepass, PhaseColour = Colour, PhaseRetest = Retest, PhaseMirror = Mirror;
 
     /// <summary>The prepass cull marked draws the stale pyramid rejected: the frame retests them once it is rebuilt.</summary>
-    internal static bool RetestPending => _s.RetestPending;
+    internal static bool RetestPending => _s.View.RetestPending != 0;
 
     /// <summary>The cull recorded this frame's sets; read by the passes after it, false when it staged nothing.</summary>
-    internal static bool Ran => _s.Ran;
+    internal static bool Ran => _s.View.Ran != 0;
 
     /// <summary>Phase <paramref name="p"/>'s five-word draw commands, one per staged draw.</summary>
-    internal static BufferId Commands(int p) => _s.Cmd[p];
+    internal static BufferId Commands(int p) => new(_s.View.Cmd[p]);
 
     /// <summary>Phase <paramref name="p"/>'s survivor count per batch, the count an indirect-count draw reads.</summary>
-    internal static BufferId Counts(int p) => _s.Cnt[p];
+    internal static BufferId Counts(int p) => new(_s.View.Cnt[p]);
 
     /// <summary>Phase <paramref name="p"/>'s compacted draw-to-record order, on the draw-index point.</summary>
-    internal static BufferId Slots(int p) => _s.Slot[p];
+    internal static BufferId Slots(int p) => new(_s.View.Slot[p]);
 
     /// <summary>The first blended batch: batches below this are opaque/cutout; only batches satisfying
     /// <see cref="IsSortedBatch(int)"/> defer to <c>cx_cullsort_c.glsl</c> (dense, zero-instance tail padding).</summary>
@@ -173,7 +130,7 @@ internal static class CullPassVk
     /// <inheritdoc cref="ResolveDrawLod(in CullBlock, in CullSrcRec, in Sphere, in CullBox, bool, out int, out int, out int)"/>
     internal static void ResolveDrawLod(in CullSrcRec src, in Sphere sph,
                                         out int count, out int firstIndex, out int baseVertex)
-        => ResolveDrawLod(in _s.Block, in src, in sph, default, _s.Ran, out count, out firstIndex, out baseVertex);
+        => ResolveDrawLod(in _s.Block, in src, in sph, default, Ran, out count, out firstIndex, out baseVertex);
 
     private static bool HasSortedBatches(in CullBlock b, int groups)
     {
@@ -185,215 +142,40 @@ internal static class CullPassVk
     /// <summary>The bounds generation most recently published. The shadow bracket records ahead of this frame's
     /// build, so this is the PREVIOUS frame's bounds there -- which is what the bake culls against by design. Null
     /// until a build has published one.</summary>
-    internal static BufferId PublishedSpheres => _s.Sph[_s.SphAt];
+    internal static BufferId PublishedSpheres => new(_s.View.Sph);
 
     /// <summary>...and how many slots that generation holds: a bake naming a higher slot has no bound for it.</summary>
-    internal static int PublishedSphereSlots => _s.SphSlots[_s.SphAt];
+    internal static int PublishedSphereSlots => _s.View.SphSlots;
 
-    /// <summary>Publish <paramref name="sph"/> (and optional tight AABB <paramref name="boxes"/>) as this build's
+    /// <summary>Publish <paramref name="sph"/> (and optional tight AABB <paramref name="boxes"/>) whole as this build's
     /// bounds generation: the ring advances and the slot it moves to takes the bytes, so the slot it left is still
-    /// the one a bake recorded before this build reads. False when the device refused a buffer (it logged).</summary>
+    /// the one a bake recorded before this build reads. False when the device refused a buffer.</summary>
     internal static bool PublishSpheres(VkBackend vk, CommandList cl, ReadOnlySpan<Sphere> sph,
                                         ReadOnlySpan<CullBox> boxes = default)
     {
-        if (_s.Dev != vk) _s = new CullVkState { Dev = vk };
-        var s = _s;
-        vk.Destroy(s.SphRetired);
-        vk.Destroy(s.BoxRetired);
-        s.SphRetired = default;
-        s.BoxRetired = default;
-        int at = s.SphAt ^ 1;
-        ReadOnlySpan<byte> bytes = MemoryMarshal.AsBytes(sph);
-        long boxBytes = Math.Max((long)sph.Length * Unsafe.SizeOf<CullBox>(), Unsafe.SizeOf<CullBox>());
-        if (s.Sph[at].IsNull || bytes.Length > s.SphCap[at])
-        {
-            // retired, not destroyed: this frame's bake recorded the slot it is replacing and runs in the same submit
-            s.SphRetired = s.Sph[at];
-            s.SphCap[at] = Math.Max(bytes.Length, 4);
-            s.Sph[at] = vk.CreateBuffer(new BufferDesc(s.SphCap[at], BufferUse.Storage, MemoryKind.Upload, "cull bounds"));
-            if (s.Sph[at].IsNull) s.SphCap[at] = 0;
-        }
-        if (s.Box[at].IsNull || boxBytes > s.BoxCap[at])
-        {
-            s.BoxRetired = s.Box[at];
-            s.BoxCap[at] = boxBytes;
-            s.Box[at] = vk.CreateBuffer(new BufferDesc(s.BoxCap[at], BufferUse.Storage, MemoryKind.Upload, "cull boxes"));
-            if (s.Box[at].IsNull) s.BoxCap[at] = 0;
-        }
-        s.SphSlots[at] = 0;
-        s.BoxSlots[at] = 0;
-        s.SphMirrorValid[at] = false;
-        s.BoxMirrorValid[at] = false;
-        if (s.Sph[at].IsNull || s.Box[at].IsNull) return false;
-        cl.UpdateBuffer(s.Sph[at], 0, bytes);
-        UploadBoxesFull(cl, s.Box[at], sph.Length, boxes);
-        s.SphSlots[at] = sph.Length;
-        s.BoxSlots[at] = sph.Length;
-        s.SphAt = at;
-        return true;
+        Adopt(vk);
+        var a = new RustAlloyCullArgs { Op = RustHost.CullOpPublish, SphereSlots = sph.Length, BoxN = boxes.Length };
+        return Run(vk, cl, a, default, sph, boxes, default, default);
     }
 
-    private static void UploadBoxesFull(CommandList cl, BufferId dst, int slots, ReadOnlySpan<CullBox> boxes)
-    {
-        int stride = Unsafe.SizeOf<CullBox>();
-        if (boxes.IsEmpty)
-        {
-            cl.ZeroBuffer(dst, 0, Math.Max((long)slots * stride, stride));
-            return;
-        }
-        int copyN = Math.Min(slots, boxes.Length);
-        if (copyN > 0) cl.UpdateBuffer(dst, 0, MemoryMarshal.AsBytes(boxes.Slice(0, copyN)));
-        if (copyN < slots) cl.ZeroBuffer(dst, (long)copyN * stride, (long)(slots - copyN) * stride);
-    }
-
-    /// <summary>Delta overload of <see cref="PublishSpheres(VkBackend, CommandList, ReadOnlySpan{Sphere}, ReadOnlySpan{CullBox})"/>
-    /// without caller boxes (zeros the box buffer so the cull falls back to spheres).</summary>
-    internal static bool PublishSpheres(VkBackend vk, CommandList cl, ReadOnlySpan<Sphere> sph,
-                                        ReadOnlySpan<int> dirtyPrev, ReadOnlySpan<int> dirtyCurr, bool full)
-        => PublishSpheres(vk, cl, sph, default, dirtyPrev, dirtyCurr, full);
-
-    /// <summary>Delta overload of <see cref="PublishSpheres(VkBackend, CommandList, ReadOnlySpan{Sphere}, ReadOnlySpan{CullBox})"/>:
-    /// uploads coalesced changed sphere and box runs into the rotating ring slot from <paramref name="dirtyPrev"/> /
-    /// <paramref name="dirtyCurr"/>, falling back to a per-slot mirror diff on dirty-list overflow and a full upload
-    /// only on buffer creation, growth, or an unseeded mirror.</summary>
-    internal static bool PublishSpheres(VkBackend vk, CommandList cl, ReadOnlySpan<Sphere> sph, ReadOnlySpan<CullBox> boxes,
-                                        ReadOnlySpan<int> dirtyPrev, ReadOnlySpan<int> dirtyCurr, bool full)
-    {
-        if (_s.Dev != vk) _s = new CullVkState { Dev = vk };
-        var s = _s;
-        vk.Destroy(s.SphRetired);
-        vk.Destroy(s.BoxRetired);
-        s.SphRetired = default;
-        s.BoxRetired = default;
-        int at = s.SphAt ^ 1;
-        ReadOnlySpan<byte> bytes = MemoryMarshal.AsBytes(sph);
-        int boxStride = Unsafe.SizeOf<CullBox>();
-        long boxBytes = Math.Max((long)sph.Length * boxStride, boxStride);
-        bool hasFullBoxes = !boxes.IsEmpty && boxes.Length >= sph.Length;
-        bool needFullSph = s.Sph[at].IsNull || bytes.Length > s.SphCap[at] || s.SphSlots[at] < sph.Length
-                        || !s.SphMirrorValid[at] || s.MirrorSph[at].Length < sph.Length;
-        bool needFullBox = !hasFullBoxes || s.Box[at].IsNull || boxBytes > s.BoxCap[at] || s.BoxSlots[at] < sph.Length
-                        || !s.BoxMirrorValid[at] || s.MirrorBox[at].Length < sph.Length;
-        if (s.Sph[at].IsNull || bytes.Length > s.SphCap[at])
-        {
-            s.SphRetired = s.Sph[at];
-            s.SphCap[at] = Math.Max(bytes.Length, 4);
-            s.Sph[at] = vk.CreateBuffer(new BufferDesc(s.SphCap[at], BufferUse.Storage, MemoryKind.Upload, "cull bounds"));
-            if (s.Sph[at].IsNull) s.SphCap[at] = 0;
-        }
-        if (s.Box[at].IsNull || boxBytes > s.BoxCap[at])
-        {
-            s.BoxRetired = s.Box[at];
-            s.BoxCap[at] = boxBytes;
-            s.Box[at] = vk.CreateBuffer(new BufferDesc(s.BoxCap[at], BufferUse.Storage, MemoryKind.Upload, "cull boxes"));
-            if (s.Box[at].IsNull) s.BoxCap[at] = 0;
-        }
-        if (s.Sph[at].IsNull || s.Box[at].IsNull)
-        {
-            s.SphSlots[at] = 0; s.BoxSlots[at] = 0;
-            s.SphMirrorValid[at] = false; s.BoxMirrorValid[at] = false;
-            return false;
-        }
-        if (needFullSph)
-        {
-            cl.UpdateBuffer(s.Sph[at], 0, bytes);
-            if (s.MirrorSph[at].Length < sph.Length)
-                s.MirrorSph[at] = new Sphere[Math.Max(sph.Length, Math.Max(256, s.MirrorSph[at].Length * 2))];
-            sph.CopyTo(s.MirrorSph[at]);
-            s.SphMirrorValid[at] = true;
-        }
-        if (needFullBox)
-        {
-            UploadBoxesFull(cl, s.Box[at], sph.Length, boxes);
-            if (hasFullBoxes)
-            {
-                if (s.MirrorBox[at].Length < sph.Length)
-                    s.MirrorBox[at] = new CullBox[Math.Max(sph.Length, Math.Max(256, s.MirrorBox[at].Length * 2))];
-                boxes.Slice(0, sph.Length).CopyTo(s.MirrorBox[at]);
-                s.BoxMirrorValid[at] = true;
-            }
-            else
-            {
-                s.BoxMirrorValid[at] = false;
-            }
-        }
-        if (!needFullSph || !needFullBox)
-        {
-            int total = dirtyPrev.Length + dirtyCurr.Length;
-            if (!full && total <= s.DirtyScratch.Length)
-            {
-                if (total > 0)
-                {
-                    Span<int> idx = s.DirtyScratch.AsSpan(0, total);
-                    dirtyPrev.CopyTo(idx);
-                    dirtyCurr.CopyTo(idx.Slice(dirtyPrev.Length));
-                    idx.Sort();
-                    if (!needFullSph) UploadMoved(cl, s.Sph[at], sph, s.MirrorSph[at], idx, all: false);
-                    if (!needFullBox) UploadMoved(cl, s.Box[at], boxes.Slice(0, sph.Length), s.MirrorBox[at], idx, all: false);
-                }
-            }
-            else
-            {
-                if (!needFullSph) UploadMoved(cl, s.Sph[at], sph, s.MirrorSph[at], default, all: true);
-                if (!needFullBox) UploadMoved(cl, s.Box[at], boxes.Slice(0, sph.Length), s.MirrorBox[at], default, all: true);
-            }
-        }
-        s.SphSlots[at] = sph.Length;
-        s.BoxSlots[at] = sph.Length;
-        s.SphAt = at;
-        return true;
-    }
-
-    /// <summary>Upload the slots of <paramref name="src"/> that differ from <paramref name="mirror"/>, in runs that bridge
-    /// up to <see cref="MaxBoundsGap"/> unchanged ones, and bring the mirror level. <paramref name="slots"/> (ascending,
-    /// repeats and strays allowed) are the only ones looked at, unless <paramref name="all"/> asks for every slot. The gap
-    /// alone bounds the runs, as it does the record upload's: a busy frame sends what moved, never the rest of the table.
-    /// Returns the slots sent.</summary>
-    internal static int UploadMoved<T>(CommandList cl, BufferId dst, ReadOnlySpan<T> src, Span<T> mirror,
-                                       ReadOnlySpan<int> slots, bool all) where T : unmanaged
-    {
-        int n = src.Length, stride = Unsafe.SizeOf<T>(), sent = 0;
-        ReadOnlySpan<byte> now = MemoryMarshal.AsBytes(src);
-        Span<byte> was = MemoryMarshal.AsBytes(mirror.Slice(0, n));
-        int first = -1, last = -1;
-        for (int at = 0, slot; ; )
-        {
-            if (all)
-            {
-                slot = at + now.Slice(at * stride).CommonPrefixLength(was.Slice(at * stride)) / stride;
-                at = slot + 1;
-            }
-            else
-            {
-                slot = at < slots.Length ? slots[at++] : n;
-                if (slot < 0 || slot == last) continue;
-                if (slot < n && now.Slice(slot * stride, stride).SequenceEqual(was.Slice(slot * stride, stride))) continue;
-            }
-            if (first >= 0 && (slot >= n || slot > last + 1 + MaxBoundsGap))
-            {
-                ReadOnlySpan<byte> run = now.Slice(first * stride, (last - first + 1) * stride);
-                run.CopyTo(was.Slice(first * stride));
-                cl.UpdateBuffer(dst, (long)first * stride, run);
-                sent += last - first + 1;
-                first = -1;
-            }
-            if (slot >= n) return sent;
-            if (first < 0) first = slot;
-            last = slot;
-        }
-    }
-
-    /// <summary>Room for the fixture's uploads, blocks and binds; the frame's own list is <see cref="VulkanFrame"/>'s.</summary>
-    private const int ArenaBytes = 4096;
     /// <summary>The mirror-plane height that clips nothing: only the planar reflection's dispatch sets one.</summary>
     private const float NoClipPlane = -1e30f;
 
+    /// <summary>Room for the fixture's uploads, blocks and binds; the frame's own list is <see cref="VulkanFrame"/>'s.</summary>
+    private const int ArenaBytes = 16384;
+
+    /// <summary>An operation's rounds: a program load, the evictions <c>VkBackend.MakeRoom</c> may ask for (64), its
+    /// last try, and the record that lands. A loop past it is a Rust answer that never settles: the operation sits
+    /// out.</summary>
+    private const int MaxRounds = 72;
+
     /// <summary>Stage this frame's draw list for <see cref="Record"/>. Zero groups (a probe capture, or
     /// <c>/alloy cull 0</c>) stages no list, so none from an older pass stays armed -- but a world pass still
-    /// publishes its bounds, which the shadow bake reads whether or not this pass cuts anything with them.</summary>
-    internal static unsafe void Stage(int groups, int drawN, CullSrcRec[] src, Sphere[] sph, int sphereSlots,
-                                      float lodScale, int compactBelow, Vector3 eye, Matrix4x4* vp,
-                                      CullBox[]? boxes = null, int noSortFrom = 0, int noSortTo = 0, int sortEnd = -1)
+    /// publishes its bounds, which the shadow bake reads whether or not this pass cuts anything with them. The
+    /// block is Rust's (<c>cx_alloy::cull::stage</c>) from the knob values read here.</summary>
+    internal static void Stage(int groups, int drawN, CullSrcRec[] src, Sphere[] sph, int sphereSlots,
+                               float lodScale, int compactBelow, Vector3 eye, Matrix4x4* vp,
+                               CullBox[]? boxes = null, int noSortFrom = 0, int noSortTo = 0, int sortEnd = -1)
     {
         var s = _s;
         s.Spheres = sph; s.Boxes = boxes; s.SphereSlots = sphereSlots;
@@ -401,79 +183,73 @@ internal static class CullPassVk
         s.Groups = CullPass.Mode > CullPass.ModeOff && drawN > 0 ? groups : 0;
         if (s.Groups <= 0) return;
         s.Records = src; s.DrawN = drawN;
-        int cb = Math.Clamp(compactBelow, 0, groups);
-        int se = sortEnd < 0 ? groups : Math.Clamp(sortEnd, cb, groups);
-        int nsf = Math.Clamp(noSortFrom, 0, groups);
-        int nst = Math.Clamp(noSortTo, nsf, groups);
-        RustMeshLodCullThreshOut lodT = MeshLod.CullThresholds();
-        float hlodDist = Lod.Hlod.V ? MathF.Max(Lod.HlodDist.V, 0f) : 0f;
-        float smallPx = MathF.Max(Lod.SmallPx.V, 0f);
-        s.Block = new CullBlock
-        {
-            DrawN = drawN, Vp = *vp, PyrVp = *vp, LodPx = MathF.Max(CullPass.LodPx, 0f), LodScale = lodScale,
-            ClipZ = NoClipPlane, CompactBelow = cb, NoSortFrom = nsf, NoSortTo = nst, SortEnd = se,
-            LodPx1 = lodT.LodPx1, LodPx2 = lodT.LodPx2, HlodDist = hlodDist, SmallPx = smallPx,
-            CharLodPx1 = lodT.CharLodPx1, CharLodPx2 = lodT.CharLodPx2, PlayerFull = lodT.PlayerFull,
-            Eye = new Vector4(eye, 0f),
-        };
-        CullPass.Planes(in *vp, s.Block.Planes, eye);
-        float opaque = CullPass.FogCull ? SceneFog.OpaqueDistance() : float.PositiveInfinity;
-        s.Block.FogCull = float.IsInfinity(opaque) ? 0f : opaque;
-        s.Block.FogBank = SceneFog.CullBank();
+        bool fogCull = CullPass.FogCull;
+        float opaque = fogCull ? SceneFog.OpaqueDistance() : float.PositiveInfinity;
         Vector3 origin = SceneFog.Origin(out bool radial);
-        s.Block.FogOrigin = new Vector4(origin, radial ? 1f : 0f);
+        var a = new RustAlloyCullStage
+        {
+            Vp = *vp, Eye = eye, LodScale = lodScale, FogOrigin = origin, FogOpaque = opaque,
+            LodPx = CullPass.LodPx, Px1 = Lod.Px1.V, Px2 = Lod.Px2.V, Bias = Lod.Bias.V, SmallPx = Lod.SmallPx.V,
+            HlodDist = Lod.HlodDist.V, DrawN = drawN, Groups = groups, CompactBelow = compactBelow,
+            NoSortFrom = noSortFrom, NoSortTo = noSortTo, SortEnd = sortEnd,
+            LodOn = MeshLod.On ? (byte)1 : (byte)0, Hlod = Lod.Hlod.V ? (byte)1 : (byte)0,
+            Radial = radial ? (byte)1 : (byte)0, FogCull = fogCull ? (byte)1 : (byte)0,
+        };
+        RustAlloyCullBlock block;
+        RustHost.cxrs_alloy_cull_stage(&a, &block);
+        s.Block = Unsafe.BitCast<RustAlloyCullBlock, CullBlock>(block);
     }
 
-    /// <summary>Record the staged list's upload and the prepass set into <paramref name="cl"/>, ahead of anything
-    /// that reads them; the colour set waits for <see cref="RecordColour"/>. False (logged) when the device refused
-    /// the pass: the frame has no other visibility test, so the caller fails Alloy.</summary>
+    /// <summary>Record the staged bounds' publish, the list's upload and the prepass set into <paramref name="cl"/>,
+    /// ahead of anything that reads them; the colour set waits for <see cref="RecordColour"/>. False (logged) when
+    /// the device refused the pass: the frame has no other visibility test, so the caller fails Alloy.</summary>
     internal static bool Record(VkBackend vk, CommandList cl, ExtenderLog log, int srcVer = -1, int dirtyFrom = 0)
     {
         if (!Ensure(vk, log)) return false;
         var s = _s;
-        int groups = s.Groups;
-        bool publish = s.Publish;
+        int groups = s.Records != null ? s.Groups : 0;
+        bool publish = s.Publish && s.Spheres != null;
         s.Groups = 0;
         s.Publish = false;
-        s.Ran = s.Fresh = s.RetestPending = false;
-        Follow(vk, s);
-        if (publish && s.Spheres != null)
+        var a = new RustAlloyCullArgs
         {
-            AlloyRenderer.TakeCullSphereDirty(out ReadOnlySpan<int> dirtyPrev, out ReadOnlySpan<int> dirtyCurr, out bool full);
-            ReadOnlySpan<CullBox> boxSpan = s.Boxes != null ? s.Boxes.AsSpan(0, Math.Min(s.SphereSlots, s.Boxes.Length)) : default;
-            if (!PublishSpheres(vk, cl, s.Spheres.AsSpan(0, s.SphereSlots), boxSpan, dirtyPrev, dirtyCurr, full))
-            {
-                log.Always("CullPassVk: the device REFUSED the cull bounds buffer -- no visibility test and no shadow bounds");
-                return false;
-            }
-        }
-        if (groups <= 0 || s.Records == null) return true;
-        if (!Upload(vk, cl, groups, s.DrawN, s.Records, srcVer, dirtyFrom)) return false;
-        s.RunGroups = groups;
-        Phase(cl, Prepass, groups, ref s.Block, Occludes && CullPass.Retest);
-        s.Ran = true;
-        if (!s.Live)
+            Op = RustHost.CullOpFrame, Block = Unsafe.BitCast<CullBlock, RustAlloyCullBlock>(s.Block),
+            Groups = groups, DrawN = s.DrawN, SrcVer = srcVer, DirtyFrom = dirtyFrom, Flags = Occlusion(),
+        };
+        if (CullPass.Retest) a.Flags |= RustHost.CullRetest;
+        ReadOnlySpan<int> prev = default, curr = default;
+        ReadOnlySpan<Sphere> sph = default;
+        ReadOnlySpan<CullBox> boxes = default;
+        if (publish)
         {
-            s.Live = true;
-            log.Always($"CullPassVk: LIVE -- {s.DrawN} draws in {groups} batches culled on Vulkan (frustum, LOD, fog, "
-                     + (CullPass.Mode >= CullPass.ModeHiZ ? "hi-Z off the Vulkan prepass depth with the retest)" : "hi-Z off by alloy.cull)"));
+            AlloyRenderer.TakeCullSphereDirty(out prev, out curr, out bool full);
+            a.Flags |= RustHost.CullPublish;
+            if (full) a.Flags |= RustHost.CullFull;
+            sph = s.Spheres.AsSpan(0, s.SphereSlots);
+            boxes = s.Boxes != null ? s.Boxes.AsSpan(0, Math.Min(s.SphereSlots, s.Boxes.Length)) : default;
+            a.SphereSlots = sph.Length;
+            a.BoxN = boxes.Length;
         }
-        return true;
+        ReadOnlySpan<CullSrcRec> src = groups > 0 ? s.Records.AsSpan(0, s.DrawN) : default;
+        return Run(vk, cl, a, src, sph, boxes, prev, curr);
     }
+
+    /// <summary><c>alloy.cull</c> asks for the occlusion test.</summary>
+    private static byte Occlusion() => CullPass.Mode >= CullPass.ModeHiZ ? RustHost.CullOcclude : (byte)0;
 
     /// <summary>The retest set into <paramref name="cl"/>: what the stale pyramid rejected, against the one
     /// <see cref="BuildHiZ"/> just made. Only when <see cref="RetestPending"/>.</summary>
     internal static void RecordRetest(CommandList cl)
     {
-        var s = _s;
-        if (s.Ran && s.RetestPending) Phase(cl, Retest, s.RunGroups, ref s.Block, Occludes);
+        if (_s.Dev is { } vk && Ran && RetestPending)
+            Run(vk, cl, new RustAlloyCullArgs { Op = RustHost.CullOpRetest, Flags = Occlusion() }, default, default, default, default, default);
     }
 
     /// <summary>The colour set into <paramref name="cl"/>, against this frame's pyramid when one was built.</summary>
     internal static void RecordColour(CommandList cl)
     {
-        var s = _s;
-        if (s.Ran) Phase(cl, Colour, s.RunGroups, ref s.Block, Occludes);
+        if (_s.Dev is { } vk && Ran)
+            Run(vk, cl, new RustAlloyCullArgs { Op = RustHost.CullOpColour, Flags = Occlusion() }, default, default, default, default, default);
     }
 
     /// <summary>The planar mirror's own set into <paramref name="cl"/>: this frame's list against the mirrored
@@ -482,22 +258,9 @@ internal static class CullPassVk
     /// also the first mirror frame of a session: that one asks for the set the next upload allocates.</summary>
     internal static bool RecordMirror(CommandList cl, in Matrix4x4 vp, Vector3 eye, float clipZ, float lodScale)
     {
-        var s = _s;
-        if (!s.Ran) return false;
-        // the ask is what buys the set, so the first mirror frame of a session draws the staged list
-        s.MirrorAsked = true;
-        if (s.Cmd[Mirror].IsNull) return false;
-        // a copy: the colour set the frame already drew from keeps its own block and its own verdicts
-        CullBlock b = s.Block;
-        b.Vp = b.PyrVp = vp;
-        b.Eye = new Vector4(eye, 0f);
-        b.ClipZ = clipZ;
-        b.LodScale = MathF.Max(lodScale, 0f);
-        // the fog's horizon is the real camera's; the mirrored eye would measure it from the wrong side
-        b.FogCull = 0f;
-        CullPass.Planes(in vp, b.Planes, eye);
-        Phase(cl, Mirror, s.RunGroups, ref b, false);
-        return true;
+        if (_s.Dev is not { } vk || !Ran) return false;
+        var a = new RustAlloyCullArgs { Op = RustHost.CullOpMirror, Vp = vp, Eye = eye, ClipZ = clipZ, LodScale = lodScale };
+        return Run(vk, cl, a, default, default, default, default, default);
     }
 
     /// <summary>The cull's own fixture on a device with no game behind it, for the goldens: the same build and the
@@ -505,32 +268,36 @@ internal static class CullPassVk
     internal static void GoldenCheck(VkBackend vk, Checker check, ExtenderLog log)
         => check.Expect(Ensure(vk, log), "the cull builds on this device and its fixture agrees with the reference list");
 
+    /// <summary>A new device starts the shim's side over, staging included; Rust's follows on its first call with it.</summary>
+    private static void Adopt(VkBackend vk)
+    {
+        if (_s.Dev != vk) _s = new CullVkState { Dev = vk, Log = _s.Log };
+    }
+
     /// <summary>The device's pipelines and constant resources, then the on-device check, once per device.</summary>
     private static bool Ensure(VkBackend vk, ExtenderLog log)
     {
-        if (_s.Dev != vk) _s = new CullVkState { Dev = vk };
+        Adopt(vk);
         var s = _s;
+        s.Log = log;
         if (s.Failed) return false;
-        if (!s.Prog.IsNull) return true;
-        s.Cmds = new CommandList("vulkan cull check", ArenaBytes, log);
-        s.Prog = vk.CreateCompute(CullPass.CullCs, "CullPassVk frustum cull");
-        s.ProgSort = vk.CreateCompute(CullPass.SortCs, "CullPassVk back-to-front rank sort");
-        s.Ubo = vk.CreateBuffer(new BufferDesc(Std140.BlockBytes<CullBlock>(), BufferUse.Uniform, MemoryKind.Upload, "cull block"));
-        s.ProgHiZFirst = vk.CreateCompute(HiZCs.Replace(VersionLine, VersionLine + "#define CX_HIZ_FIRST\n"), "CullPassVk hi-Z first level");
-        s.ProgHiZ = vk.CreateCompute(HiZCs, "CullPassVk hi-Z level");
-        s.Stand = vk.CreateImage(new ImageDesc(ImageKind.Tex2D, Format.R32F, 1, 1, 1, 1, 1, 1, ImageUse.Sampled, "cull pyramid stand-in"));
-        if (s.Prog.IsNull || s.ProgSort.IsNull || s.ProgHiZFirst.IsNull || s.ProgHiZ.IsNull || s.Ubo.IsNull || s.Stand.IsNull)
+        if (s.Checked) return true;
+        s.Cmds ??= new CommandList("vulkan cull check", ArenaBytes, log);
+        if (!Run(vk, s.Cmds, new RustAlloyCullArgs { Op = RustHost.CullOpEnsure }, default, default, default, default, default))
         {
             s.Failed = true;
-            log.Always("CullPassVk: the device REFUSED the cull's pipelines or constants (logged above)");
+            // Rust says a refusal once itself; an ensure that ran out of room has not been said yet
+            if (s.View.Failed == 0) log.Always("CullPassVk: the device REFUSED the cull's pipelines or constants (logged above)");
             return false;
         }
         if ((SelfCheckGuard.Enabled || Renderer.GpuDebug.Boot) && !DeviceCheck(vk, log))
         {
             s.Failed = true;
+            fixed (RustAlloyCullView* v = &s.View) RustHost.cxrs_alloy_cull_fail(vk.Handle, v);
             log.Always("CullPassVk: the device's cull DISAGREES with the reference draw list (DeviceCheck above)");
             return false;
         }
+        s.Checked = true;
         return true;
     }
 
@@ -539,100 +306,73 @@ internal static class CullPassVk
     /// <summary>The first line of every embedded stage; a variant's define goes right after it.</summary>
     private const string VersionLine = VkGlsl.Version;
 
-    /// <summary>The pyramid's local size, as <c>cx_hiz_c.glsl</c> declares it.</summary>
-    private const int HiZGroup = 8;
-
-    /// <summary>Upload the draw list into <paramref name="cl"/>, every phase's sets sized for it; the bounds are
-    /// <see cref="PublishSpheres"/>'s. Skips <c>cull source</c> upload when <paramref name="srcVer"/> &gt;= 0 matches
-    /// the last upload on an ungrown buffer, and uploads only <paramref name="dirtyFrom"/>.. when only the tail moved.
-    /// False when the device refused a buffer (logged).</summary>
-    private static bool Upload(VkBackend vk, CommandList cl, int groups, int drawN, CullSrcRec[] src, int srcVer = -1, int dirtyFrom = 0)
+    /// <summary>The stages Rust asked for (<paramref name="need"/>, a bit per slot), compiled and handed over. The
+    /// stages are embedded, so each load is the last: Rust fails the cull (and says so once) on a refusal, empty
+    /// SPIR-V included. Cold: once per device.</summary>
+    private static bool Load(VkBackend vk, ExtenderLog log, byte need)
     {
-        var s = _s;
-        ReadOnlySpan<byte> srcBytes = MemoryMarshal.AsBytes(src.AsSpan(0, drawN));
-        BufferId prevSrc = s.Src;
-        HeldBuffer.Grow(vk, ref s.Src, ref s.SrcCap, srcBytes.Length, BufferUse.Storage, MemoryKind.Upload, "cull source");
-        const BufferUse Out = BufferUse.Storage | BufferUse.Indirect | BufferUse.CopySrc;
-        int phases = s.MirrorAsked ? Phases : Mirror;
-        for (int p = 0; p < phases; p++)
-        {
-            HeldBuffer.Zeroed(vk, cl, ref s.Cmd[p], ref s.CmdCap[p], (long)drawN * CullPass.CmdUints * sizeof(uint), Out, "cull commands");
-            HeldBuffer.Zeroed(vk, cl, ref s.Slot[p], ref s.SlotCap[p], (long)drawN * sizeof(uint), Out, "cull slots");
-            HeldBuffer.Zeroed(vk, cl, ref s.Cnt[p], ref s.CntCap[p], (long)groups * sizeof(uint), Out, "cull counts");
-        }
-        HeldBuffer.Zeroed(vk, cl, ref s.Key, ref s.KeyCap, (long)drawN * sizeof(float), BufferUse.Storage, "cull sort keys");
-        HeldBuffer.Zeroed(vk, cl, ref s.Rej, ref s.RejCap, (long)drawN * sizeof(uint), BufferUse.Storage, "cull hi-Z verdicts");
-        if (s.Src.IsNull || s.Key.IsNull || s.Rej.IsNull) { s.LastSrcVer = -1; s.LastSrcN = 0; return false; }
-        for (int p = 0; p < phases; p++) if (s.Cmd[p].IsNull || s.Slot[p].IsNull || s.Cnt[p].IsNull) { s.LastSrcVer = -1; s.LastSrcN = 0; return false; }
-        bool grow = s.Src != prevSrc;
-        if (srcVer >= 0 && !grow)
-        {
-            if (srcVer == s.LastSrcVer && s.LastSrcN == drawN) return true;
-            if (dirtyFrom > 0 && dirtyFrom <= drawN && s.LastSrcVer >= 0 && srcVer == s.LastSrcVer + 1 && s.LastSrcN >= dirtyFrom)
-            {
-                if (dirtyFrom < drawN)
-                {
-                    int stride = Unsafe.SizeOf<CullSrcRec>();
-                    cl.UpdateBuffer(s.Src, (long)dirtyFrom * stride, srcBytes.Slice(dirtyFrom * stride));
-                }
-                s.LastSrcVer = srcVer;
-                s.LastSrcN = drawN;
-                return true;
-            }
-        }
-        cl.UpdateBuffer(s.Src, 0, srcBytes);
-        s.LastSrcVer = srcVer;
-        s.LastSrcN = drawN;
-        return true;
+        bool ok = true;
+        if ((need & 1 << RustHost.CullSlotCull) != 0)
+            ok &= LoadStage(vk, RustHost.CullSlotCull, CullPass.CullCs, "CullPassVk frustum cull", log);
+        if ((need & 1 << RustHost.CullSlotSort) != 0)
+            ok &= LoadStage(vk, RustHost.CullSlotSort, CullPass.SortCs, "CullPassVk back-to-front rank sort", log);
+        if ((need & 1 << RustHost.CullSlotHiZFirst) != 0)
+            ok &= LoadStage(vk, RustHost.CullSlotHiZFirst, HiZCs.Replace(VersionLine, VersionLine + "#define CX_HIZ_FIRST\n"),
+                            "CullPassVk hi-Z first level", log);
+        if ((need & 1 << RustHost.CullSlotHiZ) != 0)
+            ok &= LoadStage(vk, RustHost.CullSlotHiZ, HiZCs, "CullPassVk hi-Z level", log);
+        return ok;
     }
 
-    /// <summary><c>alloy.cull</c> asks for the occlusion test.</summary>
-    private static bool Occludes => CullPass.Mode >= CullPass.ModeHiZ;
-
-    /// <summary>One phase's dispatches into <paramref name="cl"/>: the
-    /// prepass tests the prior pyramid in its own clip space and marks its rejects, the retest reads those marks,
-    /// and the retest and colour sets test this frame's pyramid when there is one and <paramref name="occlude"/>.</summary>
-    private static void Phase(CommandList cl, int p, int groups, ref CullBlock b, bool occlude)
+    private static bool LoadStage(VkBackend vk, byte slot, string glsl, string label, ExtenderLog log)
     {
-        var s = _s;
-        bool hiZ = occlude && !s.Pyr.IsNull && (p == Prepass ? s.Stale : s.Fresh);
-        if (p == Prepass) s.RetestPending = hiZ;
-        b.Rej = p == Prepass ? CullPass.RejWrite : p == Retest ? CullPass.RejRead : CullPass.RejOff;
-        b.HiZ = hiZ ? 1 : 0;
-        Matrix4x4 vp = b.Vp;
-        b.PyrVp = hiZ && p == Prepass ? s.PyrVp : vp;
-        b.PyrSize = new Vector2(s.PyrSrcHalfW > 0f ? s.PyrSrcHalfW : s.PyrW, s.PyrSrcHalfH > 0f ? s.PyrSrcHalfH : s.PyrH);
-        b.MaxLod = Math.Max(s.PyrLevels - 1, 0);
-        int groups1D = (b.DrawN + CullPass.GroupSize - 1) / CullPass.GroupSize;
-        Span<byte> blk = stackalloc byte[Std140.BlockBytes<CullBlock>()];
-        blk.Clear();
-        MemoryMarshal.Write(blk, in b);
-        ReadOnlySpan<BufferBinding> ubo = [new(UboSlots.Cull, s.Ubo)];
-        ReadOnlySpan<ImageBinding> pyr = [new(CullPass.PyramidUnit, hiZ ? s.Pyr : s.Stand)];
-        cl.ZeroBuffer(s.Cnt[p], 0, (long)groups * sizeof(uint));
-        cl.UpdateBuffer(s.Ubo, 0, blk);
-        ReadOnlySpan<BufferBinding> storage =
-        [
-            new(CullPass.BindSrc, s.Src), new(CullPass.BindSphere, s.Sph[s.SphAt]), new(CullPass.BindCmd, s.Cmd[p]),
-            new(CullPass.BindOutSlot, s.Slot[p]), new(CullPass.BindCount, s.Cnt[p]), new(CullPass.BindKey, s.Key),
-            new(CullPass.BindRej, s.Rej), new(CullPass.BindBox, s.Box[s.SphAt]),
-        ];
-        cl.SetPipeline(s.Prog);
-        VkBindTally.Count(VkBindBy.Compute);
-        cl.BindSet(0, new BindSet(ubo, storage, pyr, default));
-        cl.Dispatch(groups1D);
-        // the rank reads keys every invocation of the cull wrote: the backend's barrier after a dispatch orders it.
-        // Skip the O(N^2) sort dispatch completely whenever no batch requires back-to-front ordering (or on retest).
-        if (p == Retest || !HasSortedBatches(in b, groups)) return;
-        ReadOnlySpan<BufferBinding> sortStorage =
-        [
-            new(CullPass.BindSrc, s.Src), new(CullPass.BindCmd, s.Cmd[p]), new(CullPass.BindOutSlot, s.Slot[p]),
-            new(CullPass.BindKey, s.Key),
-        ];
-        cl.SetPipeline(s.ProgSort);
-        VkBindTally.Count(VkBindBy.Compute);
-        cl.BindSet(0, new BindSet(ubo, sortStorage, default, default));
-        cl.Dispatch(groups1D);
+        byte[]? spirv = VulkanToolchain.Compile(VkBackend.Translate(glsl), label, ShaderStage.Compute, out string error);
+        if (spirv == null) log.Always($"CullPassVk: {label} did not compile -- {error}");
+        spirv ??= [];
+        fixed (byte* p = spirv)
+            return RustHost.cxrs_alloy_program_load(vk.Handle, RustHost.PassCull, slot, p, (nuint)spirv.Length, null, 0, 1) == 0;
+    }
+
+    /// <summary>One operation run to its answer into <paramref name="cl"/>: stages loaded and room made as Rust asks,
+    /// its recording spliced. Only its first try drops what a prior recording retired. True when the operation did
+    /// what it was asked (Rust's <c>ok</c>).</summary>
+    private static bool Run(VkBackend vk, CommandList cl, RustAlloyCullArgs a, ReadOnlySpan<CullSrcRec> src,
+                            ReadOnlySpan<Sphere> sph, ReadOnlySpan<CullBox> boxes, ReadOnlySpan<int> prev,
+                            ReadOnlySpan<int> curr)
+    {
+        RustAlloyCullOut r = default;
+        int evictions = 0;
+        bool lastTry = false;
+        byte flags = a.Flags;
+        ReadOnlySpan<byte> srcBytes = MemoryMarshal.AsBytes(src), sphBytes = MemoryMarshal.AsBytes(sph),
+                           boxBytes = MemoryMarshal.AsBytes(boxes);
+        fixed (byte* ps = srcBytes) fixed (byte* pp = sphBytes) fixed (byte* pb = boxBytes)
+        fixed (int* pv = prev) fixed (int* pc = curr)
+        {
+            var d = new RustAlloyCullData
+            {
+                Src = ps, SrcLen = (nuint)srcBytes.Length, Sph = pp, SphLen = (nuint)sphBytes.Length,
+                Boxes = pb, BoxesLen = (nuint)boxBytes.Length, Prev = pv, PrevN = (nuint)prev.Length,
+                Curr = pc, CurrN = (nuint)curr.Length,
+            };
+            for (int round = 0; round < MaxRounds; round++)
+            {
+                a.LastTry = lastTry ? (byte)1 : (byte)0;
+                a.Flags = round == 0 ? (byte)(flags | RustHost.CullFirst) : flags;
+                byte st = RustHost.cxrs_alloy_cull_record(vk.Handle, &a, &d, &r);
+                _s.View = r.View;
+                if (st == RustHost.PassRecorded)
+                {
+                    cl.AppendRust(r.Bytes);
+                    if (r.Binds > 0) VkBindTally.Count(VkBindBy.Compute, r.Binds);
+                    break;
+                }
+                if (st == RustHost.PassNeedPrograms && _s.Log is { } log && Load(vk, log, r.Need)) continue;
+                if (st == RustHost.PassNeedRoom && vk.MakeRoom(r.Room, ref evictions, ref lastTry)) continue;
+                break;
+            }
+        }
+        return r.Ok != 0 && (r.Status == RustHost.PassRecorded || r.Status == RustHost.PassIdle);
     }
 
     /// <summary>The max-depth pyramid from <paramref name="depth"/> (<paramref name="w"/> x <paramref name="h"/>, drawn
@@ -641,69 +381,66 @@ internal static class CullPassVk
     /// stale one for its prepass. Nothing when the cull did not run or hi-Z is off.</summary>
     internal static void BuildHiZ(VkBackend vk, CommandList cl, ImageId depth, int w, int h)
     {
-        var s = _s;
-        vk.Destroy(s.Retired);
-        s.Retired = default;
-        if (!s.Ran || !Occludes || !EnsurePyramid(vk, w / 2, h / 2)) return;
-        s.PyrSrcHalfW = w * 0.5f;
-        s.PyrSrcHalfH = h * 0.5f;
-        Reduce(cl, depth);
-        s.Fresh = true;
-        s.Stale = true;
-        s.PyrVp = s.Block.Vp;
-    }
-
-    /// <summary>Every level of the pyramid from <paramref name="src"/>: level 0 off its sampled view, each next level
-    /// off the one above through their storage views.</summary>
-    private static void Reduce(CommandList cl, ImageId src)
-    {
-        var s = _s;
-        for (int i = 0; i < s.PyrLevels; i++)
-        {
-            int lw = Math.Max(s.PyrW >> i, 1), lh = Math.Max(s.PyrH >> i, 1);
-            ReadOnlySpan<ImageBinding> sampled = i == 0 ? [new(0, src)] : default;
-            ReadOnlySpan<ImageBinding> images = i == 0 ? [new(0, s.Pyr, default, 0)] : [new(0, s.Pyr, default, i), new(1, s.Pyr, default, i - 1)];
-            cl.SetPipeline(i == 0 ? s.ProgHiZFirst : s.ProgHiZ);
-            VkBindTally.Count(VkBindBy.Compute);
-            cl.BindSet(0, new BindSet(default, default, sampled, images));
-            cl.Dispatch((lw + HiZGroup - 1) / HiZGroup, (lh + HiZGroup - 1) / HiZGroup);
-        }
-    }
-
-    /// <summary>The pyramid moved back to device memory and holds nothing: the prepass tests no occlusion until it is reduced again.</summary>
-    private static void Follow(VkBackend vk, CullVkState s)
-    {
-        if (vk.MovedBack(ref s.PyrMoves, s.Pyr)) s.Stale = false;
+        var a = new RustAlloyCullArgs { Op = RustHost.CullOpHiZ, Depth = depth.Value, W = w, H = h, Flags = Occlusion() };
+        Run(vk, cl, a, default, default, default, default, default);
     }
 
     /// <summary>A prior frame's pyramid in <paramref name="pyr"/> is no longer tested against once <paramref name="moved"/>
-    /// has run between two frames' follows.</summary>
+    /// has run between two frames' follows. Rust's follow on a counter of its own: the live cull is left alone.</summary>
     internal static bool DropsForCheck(VkBackend vk, ImageId pyr, Action moved)
     {
-        var s = new CullVkState { Dev = vk, Pyr = pyr };
-        Follow(vk, s);
-        s.Stale = true;
+        int seen = 0;
+        RustHost.cxrs_alloy_cull_follow(vk.Handle, pyr.Value, &seen);
         moved();
-        Follow(vk, s);
-        return !s.Stale;
+        return RustHost.cxrs_alloy_cull_follow(vk.Handle, pyr.Value, &seen) != 0;
     }
 
-    /// <summary>The pyramid at <paramref name="w"/> x <paramref name="h"/>, remade (and no longer stale) on a resize.</summary>
-    private static bool EnsurePyramid(VkBackend vk, int w, int h)
+    // ---- The on-device check's fixture steps: each one Rust operation into the check's own list ----
+
+    /// <summary>The fixture's list uploaded whole into sets sized for <paramref name="drawN"/> draws in
+    /// <paramref name="groups"/> batches.</summary>
+    private static bool FixUpload(VkBackend vk, CommandList cl, int groups, int drawN, CullSrcRec[] src)
+        => Run(vk, cl, new RustAlloyCullArgs { Op = RustHost.CullOpFixUpload, Groups = groups, DrawN = drawN },
+               src, default, default, default, default);
+
+    /// <summary>Phase <paramref name="p"/>'s dispatches under the fixture's block <paramref name="b"/>.</summary>
+    private static bool FixPhase(VkBackend vk, CommandList cl, int p, int groups, in CullBlock b, bool occlude)
     {
-        var s = _s;
-        w = Math.Max(w, 1); h = Math.Max(h, 1);
-        if (!s.Pyr.IsNull && w == s.PyrW && h == s.PyrH) return true;
-        s.Retired = s.Pyr;
-        s.Stale = false;
-        s.PyrSrcHalfW = 0f; s.PyrSrcHalfH = 0f;
-        int levels = 1;
-        while ((w >> levels) > 0 || (h >> levels) > 0) levels++;
-        s.Pyr = vk.CreateImage(new ImageDesc(ImageKind.Tex2D, Format.R32F, w, h, 1, levels, 1, 1,
-                                             ImageUse.Sampled | ImageUse.Storage, "cull hi-Z pyramid"));
-        s.PyrW = s.Pyr.IsNull ? 0 : w; s.PyrH = s.Pyr.IsNull ? 0 : h; s.PyrLevels = s.Pyr.IsNull ? 0 : levels;
-        return !s.Pyr.IsNull;
+        var a = new RustAlloyCullArgs
+        {
+            Op = RustHost.CullOpFixPhase, Block = Unsafe.BitCast<CullBlock, RustAlloyCullBlock>(b), Phase = p,
+            Groups = groups, Flags = occlude ? RustHost.CullOcclude : (byte)0,
+        };
+        return Run(vk, cl, a, default, default, default, default, default);
     }
+
+    /// <summary>The pyramid reduced from <paramref name="depth"/>, as the prior frame's when <paramref name="stale"/>,
+    /// drawn under <paramref name="b"/>'s view.</summary>
+    private static bool FixReduce(VkBackend vk, CommandList cl, ImageId depth, in CullBlock b, bool stale)
+    {
+        var a = new RustAlloyCullArgs
+        {
+            Op = RustHost.CullOpFixReduce, Block = Unsafe.BitCast<CullBlock, RustAlloyCullBlock>(b), Depth = depth.Value,
+            Flags = stale ? RustHost.CullStale : (byte)0,
+        };
+        return Run(vk, cl, a, default, default, default, default, default);
+    }
+
+    /// <summary>The pyramid at <paramref name="w"/> x <paramref name="h"/>, remade on a resize.</summary>
+    private static bool FixPyramid(VkBackend vk, int w, int h)
+        => Run(vk, _s.Cmds!, new RustAlloyCullArgs { Op = RustHost.CullOpFixPyramid, W = w, H = h },
+               default, default, default, default, default);
+
+    /// <summary>The mirror's ask set to <paramref name="asked"/>, and its set dropped when <paramref name="drop"/>.</summary>
+    private static void FixAsk(VkBackend vk, bool asked, bool drop = false)
+        => Run(vk, _s.Cmds!, new RustAlloyCullArgs
+        {
+            Op = RustHost.CullOpFixAsk, Phase = asked ? 1 : 0, Flags = drop ? RustHost.CullDropMirror : (byte)0,
+        }, default, default, default, default, default);
+
+    /// <summary>The fixture's pyramid no longer this frame's or a prior one's, and no retest pending.</summary>
+    private static void FixClear(VkBackend vk)
+        => Run(vk, _s.Cmds!, new RustAlloyCullArgs { Op = RustHost.CullOpFixClear }, default, default, default, default, default);
 
     /// <summary>The cull on this device over a fixed ten-draw list, read back and held against <see cref="CullPass"/>'s
     /// parity fixture. Oracle: the hand-counted survivors, slots and order that fixture asserts, written out again here.</summary>
@@ -734,7 +471,7 @@ internal static class CullPassVk
         var cmd = new DrawCmdRec[drawN];
         if (!Run(vk, check, src, sph, ref b, cnt, slot, cmd)) return false;
 
-        check.Expect(_s.Cmd[Mirror].IsNull && !_s.Cmd[Colour].IsNull,
+        check.Expect(_s.View.Cmd[Mirror] == 0 && _s.View.Cmd[Colour] != 0,
             "no mirror has asked yet, so the frame's phases hold their sets and the mirror's is not allocated");
         check.Expect(cnt[0] == 2 && cnt[1] == 3 && cnt[2] == 3,
             $"survivors per batch are 2, 3, 3 (got {cnt[0]}, {cnt[1]}, {cnt[2]}): the off-frustum draws 1 and 9 are dropped, nothing else");
@@ -761,7 +498,7 @@ internal static class CullPassVk
         b.LodPx = 0f; b.LodScale = 0f;
         if (!MirrorPhase(vk, check, src, sph, ref b)) return false;
         if (!Run(vk, check, src, sph, ref b, cnt, slot, cmd)) return false;
-        check.Expect(_s.Cmd[Mirror].IsNull,
+        check.Expect(_s.View.Cmd[Mirror] == 0,
             "an upload after the mirror fixture buys no mirror set: the ask is a session's own, so one that never "
             + "reflects holds no output set and its first mirror frame is the frame that asks");
         if (!Occlusion(vk, check, src, sph, ref b)) return false;
@@ -779,14 +516,15 @@ internal static class CullPassVk
     {
         CommandList cl = _s.Cmds!;
         cl.Reset();
-        bool ran = PublishSpheres(vk, cl, sph, boxes != null ? boxes.AsSpan() : default) && Upload(vk, cl, cnt.Length, src.Length, src);
-        if (ran) { Phase(cl, Prepass, cnt.Length, ref b, false); Phase(cl, Colour, cnt.Length, ref b, false); }
-        ran = ran && vk.Submit(cl);
+        bool ran = PublishSpheres(vk, cl, sph, boxes != null ? boxes.AsSpan() : default)
+                && FixUpload(vk, cl, cnt.Length, src.Length, src)
+                && FixPhase(vk, cl, Prepass, cnt.Length, in b, false) && FixPhase(vk, cl, Colour, cnt.Length, in b, false)
+                && vk.Submit(cl);
         check.Expect(ran, "the fixture's submit runs");
         bool read = ran
-            && vk.ReadBack(_s.Cnt[Colour], MemoryMarshal.AsBytes(cnt.AsSpan()))
-            && vk.ReadBack(_s.Slot[Colour], MemoryMarshal.AsBytes(slot.AsSpan()))
-            && vk.ReadBack(_s.Cmd[Colour], MemoryMarshal.AsBytes(cmd.AsSpan()));
+            && vk.ReadBack(Counts(Colour), MemoryMarshal.AsBytes(cnt.AsSpan()))
+            && vk.ReadBack(Slots(Colour), MemoryMarshal.AsBytes(slot.AsSpan()))
+            && vk.ReadBack(Commands(Colour), MemoryMarshal.AsBytes(cmd.AsSpan()));
         check.Expect(!ran || read, "the colour set reads back");
         return read;
     }
@@ -804,15 +542,13 @@ internal static class CullPassVk
     /// untouched either way, and the mirror's own LOD scale drops a draw the full-size view keeps.</summary>
     private static bool MirrorPhase(VkBackend vk, Checker check, CullSrcRec[] src, Sphere[] sph, ref CullBlock b)
     {
-        bool asked = _s.MirrorAsked;
+        bool asked = _s.View.MirrorAsked != 0;
         try { return MirrorBornSmall(vk, check, src, sph, ref b) && MirrorRuns(vk, check, src, sph, ref b); }
         finally
         {
             // The live state is the session's: a fixture that left the ask latched would buy every session a
             // mirror set, and one sized for the fixture's ten draws, which the frame's own list overruns.
-            _s.MirrorAsked = asked;
-            vk.Destroy(_s.Cmd[Mirror]); vk.Destroy(_s.Slot[Mirror]); vk.Destroy(_s.Cnt[Mirror]);
-            _s.Cmd[Mirror] = default; _s.Slot[Mirror] = default; _s.Cnt[Mirror] = default;
+            FixAsk(vk, asked, drop: true);
         }
     }
 
@@ -826,9 +562,9 @@ internal static class CullPassVk
     {
         CommandList cl = _s.Cmds!;
         cl.Reset();
-        _s.MirrorAsked = true;
-        bool born = Upload(vk, cl, ShortGroups, ShortDraws, src) && vk.Submit(cl);
-        check.Expect(born && !_s.Cmd[Mirror].IsNull, "a mirror that asks on a shorter list has its set from that upload on");
+        FixAsk(vk, true);
+        bool born = FixUpload(vk, cl, ShortGroups, ShortDraws, src) && vk.Submit(cl);
+        check.Expect(born && _s.View.Cmd[Mirror] != 0, "a mirror that asks on a shorter list has its set from that upload on");
         if (!born) return false;
         const int Groups = 3;
         var col = new uint[Groups];
@@ -838,10 +574,10 @@ internal static class CullPassVk
         check.Expect(mir[0] == 2 && mir[1] == 3 && mir[2] == 3,
             $"back on the full list the mirror set counts all three batches: 2, 3, 3 (got {mir[0]}, {mir[1]}, {mir[2]})");
         var cmd = new DrawCmdRec[src.Length];
-        bool whole = vk.ReadBack(_s.Cmd[Mirror], MemoryMarshal.AsBytes(cmd.AsSpan()));
+        bool whole = vk.ReadBack(Commands(Mirror), MemoryMarshal.AsBytes(cmd.AsSpan()));
         check.Expect(whole, $"the mirror set holds a command for each of the {src.Length} draws an indirect draw reads");
         var slot = new uint[src.Length];
-        bool slots = vk.ReadBack(_s.Slot[Mirror], MemoryMarshal.AsBytes(slot.AsSpan()));
+        bool slots = vk.ReadBack(Slots(Mirror), MemoryMarshal.AsBytes(slot.AsSpan()));
         check.Expect(slots, $"the mirror set holds a slot for each of the {src.Length} draws a mirror draw reads");
         return whole && slots;
     }
@@ -855,7 +591,7 @@ internal static class CullPassVk
         CullBlock m = b;
         m.ClipZ = MirrorClipZ;
         if (!MirrorRun(vk, check, src, sph, ref b, ref m, col, mir)) return false;
-        check.Expect(!_s.Cmd[Mirror].IsNull, "a mirror that asked has its own set from the next upload on");
+        check.Expect(_s.View.Cmd[Mirror] != 0, "a mirror that asked has its own set from the next upload on");
         check.Expect(mir[0] == 2 && mir[1] == 3 && mir[2] == 1,
             $"the mirror drops the two draws wholly past its plane: 2, 3, 1 survive (got {mir[0]}, {mir[1]}, {mir[2]})");
         check.Expect(col[0] == 2 && col[1] == 3 && col[2] == 3,
@@ -895,19 +631,15 @@ internal static class CullPassVk
     {
         CommandList cl = _s.Cmds!;
         cl.Reset();
-        _s.MirrorAsked = true;
-        bool ran = PublishSpheres(vk, cl, sph) && Upload(vk, cl, col.Length, src.Length, src);
-        if (ran)
-        {
-            Phase(cl, Prepass, col.Length, ref b, false);
-            Phase(cl, Colour, col.Length, ref b, false);
-            Phase(cl, Mirror, col.Length, ref mirror, false);
-        }
-        ran = ran && vk.Submit(cl);
+        FixAsk(vk, true);
+        bool ran = PublishSpheres(vk, cl, sph) && FixUpload(vk, cl, col.Length, src.Length, src)
+                && FixPhase(vk, cl, Prepass, col.Length, in b, false) && FixPhase(vk, cl, Colour, col.Length, in b, false)
+                && FixPhase(vk, cl, Mirror, col.Length, in mirror, false)
+                && vk.Submit(cl);
         check.Expect(ran, "the mirror fixture's submit runs");
         bool read = ran
-            && vk.ReadBack(_s.Cnt[Colour], MemoryMarshal.AsBytes(col.AsSpan()))
-            && vk.ReadBack(_s.Cnt[Mirror], MemoryMarshal.AsBytes(mir.AsSpan()));
+            && vk.ReadBack(Counts(Colour), MemoryMarshal.AsBytes(col.AsSpan()))
+            && vk.ReadBack(Counts(Mirror), MemoryMarshal.AsBytes(mir.AsSpan()));
         check.Expect(!ran || read, "the colour and mirror sets both read back");
         return read;
     }
@@ -920,10 +652,9 @@ internal static class CullPassVk
     /// the near plane hides all but the never-culled draw), and all 0 save one 1 texel (nothing hides).</summary>
     private static bool Occlusion(VkBackend vk, Checker check, CullSrcRec[] src, Sphere[] sph, ref CullBlock b)
     {
-        var s = _s;
         ImageId depth = vk.CreateImage(new ImageDesc(ImageKind.Tex2D, Format.R32F, FixtureDepth, FixtureDepth, 1, 1, 1, 1,
                                                      ImageUse.Sampled | ImageUse.CopyDst, "cull hi-Z fixture depth"));
-        check.Expect(!depth.IsNull && EnsurePyramid(vk, FixtureDepth / 2, FixtureDepth / 2), "the fixture's depth and pyramid exist");
+        check.Expect(!depth.IsNull && FixPyramid(vk, FixtureDepth / 2, FixtureDepth / 2), "the fixture's depth and pyramid exist");
         if (!check.Ok) { vk.Destroy(depth); return false; }
         var wall = new float[FixtureDepth * FixtureDepth];
         var open = new float[wall.Length];
@@ -942,13 +673,13 @@ internal static class CullPassVk
             $"with one near texel in an open depth the max hides nothing: 2, 3, 3 survive (got {cnt[0]}, {cnt[1]}, {cnt[2]})");
 
         ok &= Fixture(vk, check, depth, wall, src, sph, ref b, Prepass, true, cnt, slot);
-        check.Expect(!ok || cnt[0] == 0 && cnt[1] == 1 && cnt[2] == 3 && s.RetestPending,
+        check.Expect(!ok || cnt[0] == 0 && cnt[1] == 1 && cnt[2] == 3 && RetestPending,
             $"against a stale wall the prepass keeps draw 4 and the untested sorted batch, and asks for a retest (got {cnt[0]}, {cnt[1]}, {cnt[2]})");
         ok &= Fixture(vk, check, depth, open, src, sph, ref b, Retest, false, cnt, slot);
         check.Expect(!ok || cnt[0] == 2 && cnt[1] == 2 && cnt[2] == 0 && Same(slot.AsSpan(0, 2), [0, 2]) && Same(slot.AsSpan(3, 2), [3, 5]),
             $"the retest against the open pyramid draws exactly the stale rejects 0, 2, 3, 5 (got {cnt[0]}, {cnt[1]}, {cnt[2]})");
 
-        s.Fresh = s.Stale = s.RetestPending = false;
+        FixClear(vk);
         vk.Destroy(depth);
         return ok;
     }
@@ -958,21 +689,15 @@ internal static class CullPassVk
     private static bool Fixture(VkBackend vk, Checker check, ImageId depth, float[] texels, CullSrcRec[] src, Sphere[] sph,
                                 ref CullBlock b, int p, bool stale, uint[] cnt, int[] slot, CullBox[]? boxes = null)
     {
-        var s = _s;
         CommandList cl = _s.Cmds!;
         cl.Reset();
         bool ran = vk.Upload(depth, 0, 0, MemoryMarshal.AsBytes(texels.AsSpan()))
                 && PublishSpheres(vk, cl, sph, boxes != null ? boxes.AsSpan() : default)
-                && Upload(vk, cl, cnt.Length, src.Length, src);
-        if (ran)
-        {
-            Reduce(cl, depth);
-            s.Fresh = !stale; s.Stale = stale; s.PyrVp = b.Vp;
-            Phase(cl, p, cnt.Length, ref b, true);
-        }
-        ran = ran && vk.Submit(cl);
+                && FixUpload(vk, cl, cnt.Length, src.Length, src)
+                && FixReduce(vk, cl, depth, in b, stale) && FixPhase(vk, cl, p, cnt.Length, in b, true)
+                && vk.Submit(cl);
         check.Expect(ran, $"the occlusion fixture's phase {p} submit runs");
-        bool read = ran && vk.ReadBack(s.Cnt[p], MemoryMarshal.AsBytes(cnt.AsSpan())) && vk.ReadBack(s.Slot[p], MemoryMarshal.AsBytes(slot.AsSpan()));
+        bool read = ran && vk.ReadBack(Counts(p), MemoryMarshal.AsBytes(cnt.AsSpan())) && vk.ReadBack(Slots(p), MemoryMarshal.AsBytes(slot.AsSpan()));
         check.Expect(!ran || read, $"phase {p}'s set reads back");
         return read;
     }
@@ -982,10 +707,9 @@ internal static class CullPassVk
     /// whereas the identical draw using sphere fallback (2r cube) leaks into sky and survives.</summary>
     private static bool TightBoxOcclusionCheck(VkBackend vk, Checker check, Matrix4x4 vp)
     {
-        var s = _s;
         ImageId depth = vk.CreateImage(new ImageDesc(ImageKind.Tex2D, Format.R32F, FixtureDepth, FixtureDepth, 1, 1, 1, 1,
                                                      ImageUse.Sampled | ImageUse.CopyDst, "cull tight-box depth"));
-        check.Expect(!depth.IsNull && EnsurePyramid(vk, FixtureDepth / 2, FixtureDepth / 2), "tight-box depth and pyramid exist");
+        check.Expect(!depth.IsNull && FixPyramid(vk, FixtureDepth / 2, FixtureDepth / 2), "tight-box depth and pyramid exist");
         if (!check.Ok) { vk.Destroy(depth); return false; }
         // Bottom half (rows 0..31) = near wall at reversed-Z 0.95 (GL depth 0.05); top half (rows 32..63) = open sky 0.0 (GL depth 1.0).
         var horizon = new float[FixtureDepth * FixtureDepth];
@@ -1008,7 +732,7 @@ internal static class CullPassVk
         bool ok = Fixture(vk, check, depth, horizon, src, sph, ref b, Colour, false, cnt, slot, boxes);
         check.Expect(!ok || cnt[0] == 0 && cnt[1] == 1,
             $"tight flat AABB below horizon wall is occluded while sphere-cube fallback leaks into sky (got tight={cnt[0]}, sphere={cnt[1]})");
-        s.Fresh = s.Stale = s.RetestPending = false;
+        FixClear(vk);
         vk.Destroy(depth);
         return ok;
     }
