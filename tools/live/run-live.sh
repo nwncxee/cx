@@ -53,6 +53,8 @@ ANISO=""
 CAMERA_MODE=""
 OUT=""
 KEYS=""
+# --record, or LIVE_RECORD from a caller that passes its environment on (sow-ci live-verify does).
+RECORD="${LIVE_RECORD:-}"
 KEEP=0
 BESIDE_CLIENT=0
 LONG_SLOT=""
@@ -120,6 +122,10 @@ while [ $# -gt 0 ]; do
         --cfg)           CFG_LINES+=("$2"); shift 2 ;;
         --out)           OUT="$2"; shift 2 ;;
         --keys)          KEYS="$2"; shift 2 ;;
+        # Record the session to FILE (any container ffmpeg writes, .mkv or .mp4): the client window from the area
+        # to shutdown, with the game's own sound. The sound still reaches no speaker: OpenAL Soft's wave writer
+        # puts it in $OUT/record-audio.wav in place of the null device, and ffmpeg muxes the two at the end.
+        --record)        RECORD="$2"; shift 2 ;;
         # graphics.second-story-tiles.mode: 0 auto, 1 never (the stock default), 2 always. The game maps it
         # to Scene::SetGeomFadeProperties' 1/2/4, so "never" is what a fresh user dir asks for and no roof
         # fades in either scene mode until this is 0 (CX-116).
@@ -155,6 +161,8 @@ if [ "$LADDER" = 1 ] && [ "$SECONDS_IN" -lt 60 ]; then
     echo "run-live: --seconds $SECONDS_IN is shorter than the ladder (needs >= 60) -- raising it to 60"
     SECONDS_IN=60
 fi
+
+if [ -n "$RECORD" ] && ! command -v ffmpeg >/dev/null; then echo "run-live: --record needs ffmpeg on PATH" >&2; exit 2; fi
 
 STAGE="${STAGE_DIR:-$ROOT/cx-linux-x64}"
 GAME_BIN="$NWN_DIR/bin/linux-x86/nwmain-linux"
@@ -375,6 +383,11 @@ START_EPOCH=$(date +%s.%N)
     export XDG_CACHE_HOME="$FAKE_HOME/.cache"
     export XDG_CONFIG_HOME="$FAKE_HOME/.config"
     live_isolate "$RUN_TAG"
+    if [ -n "$RECORD" ]; then
+        # The wave writer in place of the null device: still no sound server, the mix goes to a file.
+        printf '[general]\ndrivers=wave\n[wave]\nfile=%s\n' "$OUT/record-audio.wav" > "$OUT/alsoft.conf"
+        export ALSOFT_DRIVERS=wave ALSOFT_CONF="$OUT/alsoft.conf"
+    fi
     # A Vulkan layer a measuring run asks for goes to the client alone: loaded into gamescope too, the layer chain
     # recursed through Mesa's device_select until gamescope overflowed its stack and never started an Xwayland.
     # The caller's LD_LIBRARY_PATH goes to the client alone too: a dev shell's puts its own libstdc++ first, and
@@ -466,6 +479,10 @@ for _ in $(seq 1 100); do
 done
 [ -n "$CLIENT_PID" ] || { echo "run-live: the client never started (see $GS_LOG)"; exit 1; }
 echo "run-live: client pid $CLIENT_PID"
+if [ -n "$RECORD" ]; then
+    # The moment the client opens its audio device, which is when the wave writer starts its file.
+    ( for _ in $(seq 1 600); do [ -e "$OUT/record-audio.wav" ] && { date +%s.%N > "$OUT/record-audio.start"; exit 0; }; sleep 0.1; done ) &
+fi
 
 # ---- wait for the area --------------------------------------------------------------------------
 # The marker is the AreaLoaded send actually LEAVING: the client sends SendPlayerToServerArea_AreaLoaded only
@@ -516,6 +533,23 @@ while [ "$(date +%s)" -lt "$deadline" ]; do
     if [ "$stall" -ge 120 ]; then hang=1; break; fi
     sleep 0.5
 done
+
+# ---- record -------------------------------------------------------------------------------------
+# From the area to shutdown: ffmpeg grabs the client's own window (the root reads back blank under gamescope, see
+# xtool.py), and the time it started is kept beside the time the wave file appeared, to line the two up.
+REC_PID=""
+if [ -n "$RECORD" ] && alive "$CLIENT_PID"; then
+    winid=$(python3 "$ROOT/tools/live/xtool.py" winid "$DISP" 2>/dev/null)
+    if [ -n "$winid" ]; then
+        date +%s.%N > "$OUT/record-video.start"
+        ffmpeg -nostdin -v error -y -f x11grab -framerate 30 -window_id "$winid" -i "$DISP" \
+            -c:v libx264 -preset veryfast -crf 20 -pix_fmt yuv420p "$OUT/record-video.mkv" > "$OUT/record-ffmpeg.log" 2>&1 &
+        REC_PID=$!
+        echo "run-live: recording  window $winid to $RECORD"
+    else
+        echo "run-live: --record found no client window to grab"
+    fi
+fi
 
 thread_states=""
 if [ "$hang" = 1 ] || ! alive "$CLIENT_PID"; then
@@ -623,6 +657,11 @@ crashes=$(find "$CRASH_DIR" -name '*.nwcrash.txt' 2>/dev/null | wc -l)
 alive_before_shutdown=0
 alive "$CLIENT_PID" && alive_before_shutdown=1
 audio_clients=$(live_audio_clients "$RUN_TAG")
+if [ -n "$REC_PID" ]; then
+    # SIGINT, not KILL: ffmpeg writes the container's index on the way out.
+    kill -INT "$REC_PID" 2>/dev/null
+    for _ in $(seq 1 20); do kill -0 "$REC_PID" 2>/dev/null || break; sleep 0.5; done
+fi
 
 # ---- shutdown -----------------------------------------------------------------------------------
 # In-game the engine swallows SDL_QUIT -- the WM close box and SDL's own SIGTERM handler both reach it
@@ -672,6 +711,22 @@ survivors=$(live_survivors "$RUN_TAG" | tr '\n' ',' | sed 's/,$//')
 live_sweep "$RUN_TAG"
 
 # ---- collect ------------------------------------------------------------------------------------
+recorded="not asked"
+if [ -n "$RECORD" ]; then
+    recorded="nothing: no video (see $OUT/record-ffmpeg.log)"
+    if [ -s "$OUT/record-video.mkv" ] && [ -s "$OUT/record-audio.wav" ] && [ -s "$OUT/record-audio.start" ]; then
+        # The wave file opens with the client's audio device, before the window: skip its head to the video's start.
+        skip=$(awk -v v="$(cat "$OUT/record-video.start")" -v a="$(cat "$OUT/record-audio.start")" 'BEGIN{d=v-a; printf "%.3f", d>0?d:0}')
+        if ffmpeg -nostdin -v error -y -i "$OUT/record-video.mkv" -ss "$skip" -i "$OUT/record-audio.wav" \
+            -map 0:v -map 1:a -c:v copy -c:a aac -b:a 192k -shortest "$RECORD" >> "$OUT/record-ffmpeg.log" 2>&1; then
+            recorded="$RECORD (sound from ${skip}s into the wave file)"
+        else
+            recorded="nothing: the mux failed (see $OUT/record-ffmpeg.log)"
+        fi
+    elif [ -s "$OUT/record-video.mkv" ]; then
+        cp -f "$OUT/record-video.mkv" "$RECORD" && recorded="$RECORD (video only: the client wrote no sound)"
+    fi
+fi
 if [ "$STOCK" = 1 ]; then
     cp -f "$CX_LOG" "$OUT/cx.log" 2>/dev/null
 else
@@ -800,6 +855,7 @@ fi
     shutdown_crash_line "$crashes" "$(find "$CRASH_DIR" -name '*.nwcrash.txt' 2>/dev/null | wc -l)"
     echo "sound server    $([ "$audio_clients" = unchecked ] && echo 'unchecked (no pw-dump or jq)' || echo "${audio_clients:-not reached}")"
     echo "leftovers       ${survivors:-none}"
+    echo "recording       $recorded"
     if [ "$BESIDE_CLIENT" = 1 ]; then
         echo "beside client   $(beside_client_note "$other_clients")"
     fi

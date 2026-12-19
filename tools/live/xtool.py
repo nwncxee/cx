@@ -20,6 +20,7 @@ Xwayland server gamescope nests for the client:
                                        cursor:<tag> (log which pointer shape the X server shows: its size, hotspot and a
                                                      hash of its pixels, so a held cursor and the arrow tell apart)
     xtool.py close :N                WM_DELETE_WINDOW to the client window -- SDL turns it into SDL_QUIT
+    xtool.py winid :N                the client window's id, in hex, for a recorder that grabs it (exit 1 if none yet)
 
 `shot` prefers the client's own window: under gamescope the root window is composited by gamescope
 itself and can read back blank, while the redirected client window still holds the frame it presented.
@@ -304,6 +305,13 @@ def cmd_close(dpy):
     print("WM_DELETE_WINDOW sent")
 
 
+def cmd_winid(dpy):
+    win = client_window(dpy)
+    if win is None:
+        raise SystemExit(1)
+    print(hex(win.id))
+
+
 def main():
     if len(sys.argv) < 3:
         raise SystemExit(__doc__)
@@ -321,6 +329,8 @@ def main():
             cmd_keys(dpy, sys.argv[3])
         elif cmd == "close":
             cmd_close(dpy)
+        elif cmd == "winid":
+            cmd_winid(dpy)
         else:
             raise SystemExit(f"xtool: unknown command {cmd!r}")
     except (ConnectionResetError, BrokenPipeError, OSError) as e:
