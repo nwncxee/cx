@@ -13,8 +13,11 @@ namespace CX.Alloy;
 /// </summary>
 internal static partial class GpuGolden
 {
-    private static void FluidFxSelfCheck(VkBackend vk, Checker check, ExtenderLog log)
+    private static unsafe void FluidFxSelfCheck(VkBackend vk, Checker check, ExtenderLog log)
     {
+        check.Expect(RustHost.cxrs_alloy_fluid_fx_abi_size(0) == (nuint)sizeof(RustAlloyFluidFxFrame)
+                     && RustHost.cxrs_alloy_fluid_fx_abi_size(1) == (nuint)sizeof(RustAlloyFluidFxOut),
+                     "fluid fx golden: the Rust record's frame and answer match their C# mirrors");
         // Given a camera under a pool's surface over a grey scene, and five splash particles ahead of it
         // When Alloy records its underwater lens, and then its splash particles
         // Then the lens changes every pixel and the splashes some, and each frame hashes the same on every recording path

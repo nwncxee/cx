@@ -110,16 +110,13 @@ public sealed unsafe partial class AlloyRenderer
 
         public VkDefStage? FftInitCs, FftSpecCs, FftHCs, FftVCs, FftPackCs, ObsCs, ObsDiffCs, ObsApplyCs, FlowIterCs, FlowGradCs, NsAdvCs, NsDivCs, NsSorCs, NsPrjCs, RipCs, WetCs, PartCs, BobCs;
         public VkProg? PartProg;
-        public PipelineId PartPipe;
         public int PartVpLoc = -1, PartViewLoc = -1, PartCamRightLoc = -1, PartCamUpLoc = -1;
         public int PartNearFarLoc = -1, PartCubesLoc = -1;
         public FeatLoc PartFeat;
 
         public VkProg? UnderProg;
-        public PipelineId UnderPipe;
         public int UnderInvVpLoc = -1, UnderEyeLoc = -1, UnderNearFarLoc = -1, UnderParamsLoc = -1;
         public int UnderCamRightLoc = -1, UnderCamUpLoc = -1;
-        public CommandList? UnderSide;
         public bool UnderFailed;
         public bool UnderWarmAttempted;
 
@@ -194,7 +191,6 @@ public sealed unsafe partial class AlloyRenderer
         public bool BobFailed;
 
         public SamplerId LinearClamp, LinearRepeat;
-        public CommandList? SplashSide;
         public FluidWaterBox[] WaterBoxScratch = [];
         public bool FftFailed, SimFailed, WetFailed, PartFailed, WaterFailed, Logged;
     }
@@ -212,7 +208,6 @@ public sealed unsafe partial class AlloyRenderer
     /// <summary>Header bytes of <c>CxFluidCmd</c>: 16-byte indirect draw command plus spawn cursor and padding.</summary>
     private const int FluidCmdHeaderBytes = 32;
     private const int FluidUboAlignFloor = 256;
-    private const int FluidSplashArenaBytes = 1 << 12;
     /// <summary>Bytes per subdivided water vertex (<see cref="CxFluidWaterVert"/>: pos3, uv2, nrm3, slot1).</summary>
     private const int FluidSubdivVertBytes = 36;
     /// <summary>Hard cap on cached subdivided water vertices (1M verts = 37.7 MB) so large coastal+river maps
@@ -274,9 +269,7 @@ public sealed unsafe partial class AlloyRenderer
         }
         s.ObsDepthProg = null;
         VkProgFree(vk, s.ObsSolidProg); s.ObsSolidProg = null;
-        vk.Destroy(s.PartPipe); s.PartPipe = default;
         VkProgFree(vk, s.PartProg); s.PartProg = null;
-        vk.Destroy(s.UnderPipe); s.UnderPipe = default;
         VkProgFree(vk, s.UnderProg); s.UnderProg = null;
         s.Area.Current.FftInitialized = false;
         s.FftFailed = false;
@@ -3261,10 +3254,11 @@ public sealed unsafe partial class AlloyRenderer
             VkFluidWaterfallPass(vk, cl, c, s, p, in vp, viewport, near, far, planes, fallbackTex, log);
     }
 
-    /// <summary>Ensure the ballistic splash particle graphics program and pipeline exist.</summary>
+    /// <summary>Ensure the ballistic splash particle graphics program exists and Rust holds it; Rust makes its pipeline
+    /// the first frame it draws (<c>cx_alloy::fluid_fx</c>'s splash state).</summary>
     private static bool VkFluidSplashEnsure(VkBackend vk, VkFluidWaterState s, ExtenderLog log)
     {
-        if (s.PartProg != null && !s.PartPipe.IsNull) return true;
+        if (s.PartProg != null) return true;
         if (s.PartFailed) return false;
         string vsSrc = ShaderResource.Tokens(ShaderSource.Get(FluidWater.ShdPartVs + ".glsl"));
         string fsSrc = ShaderResource.Tokens(ShaderSource.Get(FluidWater.ShdPartFs + ".glsl"));
@@ -3282,27 +3276,11 @@ public sealed unsafe partial class AlloyRenderer
                 s.PartCubesLoc = LooseBlock.Loc("uLocalCubes");
                 s.PartFeat = Programs.FeatLocs();
             });
-            var d = new PipelineDesc
-            {
-                Vs = p.Vs, Fs = p.Fs, Topo = Topology.TriangleStrip,
-                Raster = new RasterState(CullMode.None),
-                Depth = new DepthState(true, false, WorldDepth.NearerOrEqual),
-                Label = "vk fluid splash",
-            };
-            d.Targets.ColorCount = 2;
-            d.Targets.Colors[0] = Format.Rgba16F;
-            d.Targets.Colors[1] = Format.R8;
-            d.Targets.Depth = Format.D32F;
-            d.Targets.Samples = 1;
-            d.Blend[0] = new AttachmentBlend(true, BlendFactor.One, BlendFactor.OneMinusSrcAlpha,
-                                             BlendFactor.One, BlendFactor.OneMinusSrcAlpha);
-            d.Blend[1] = ReactiveBlend(p);
-            s.PartPipe = vk.CreatePipeline(in d);
-            if (!s.PartPipe.IsNull) { s.PartProg = p; return true; }
+            if (VkRustProg(vk, p) != 0) { s.PartProg = p; return true; }
             VkProgFree(vk, p);
         }
         s.PartFailed = true;
-        log.Always("AlloyRenderer: vk fluid splash particle graphics pipeline did not build (logged above) -- splashes skipped");
+        log.Always("AlloyRenderer: vk fluid splash particle graphics program did not build (logged above) -- splashes skipped");
         return false;
     }
 
@@ -3316,13 +3294,7 @@ public sealed unsafe partial class AlloyRenderer
         if (!VkFluidSplashEnsure(vk, s, log)) return;
         int w = viewport[2], h = viewport[3];
         if (w <= 0 || h <= 0) return;
-        if (!Matrix4x4.Invert(view, out Matrix4x4 camToWorld)) return;
-
-        Vector3 camRight = new Vector3(camToWorld.M11, camToWorld.M12, camToWorld.M13);
-        Vector3 camUp = new Vector3(camToWorld.M21, camToWorld.M22, camToWorld.M23);
-        float rl = camRight.Length(), ul = camUp.Length();
-        camRight = rl > 1e-6f ? camRight / rl : Vector3.UnitX;
-        camUp = ul > 1e-6f ? camUp / ul : Vector3.UnitZ;
+        if (!VkFluidCamBasis(in view, out Vector3 camRight, out Vector3 camUp)) return;
 
         // Splash particles read _vkWater.Dep (uFbDepth, already copied & in ShaderReadOnlyOptimal by VkWaterCopy),
         // avoiding a redundant full-screen D32F depth copy + barrier every frame.
@@ -3347,22 +3319,72 @@ public sealed unsafe partial class AlloyRenderer
         int loose = VkArena(p.Block);
         int pass = VkArenaPass();
         if (loose < 0 || pass < 0) return;
+        VkFluidFxRecord(vk, cl, c, s, p, RustHost.FluidFxSplash, loose, pass, arena0, w, h);
+    }
 
-        CommandList side = s.SplashSide ??= new CommandList("vulkan fluid splash", FluidSplashArenaBytes, log);
-        side.Reset();
-        side.SetViewport(0, 0, w, h);
-        side.SetPipeline(s.PartPipe);
-        ReadOnlySpan<BufferBinding> extraStorage =
-        [
-            new BufferBinding(SsboSlots.FluidParts, s.PartsBuf),
-            new BufferBinding(SsboSlots.FluidCmd, s.CmdBuf),
-        ];
-        VkBindSet(side, p, c, loose, pass, c.Slots, 0, default, extraStorage, default, VkBindBy.Effects);
-        side.DrawIndirect(s.CmdBuf, 0, 1);
+    /// <summary>The camera's right and up axes in world space from <paramref name="view"/>, unit length (the world X and
+    /// Z axes for a degenerate one); false when the view does not invert.</summary>
+    private static bool VkFluidCamBasis(in Matrix4x4 view, out Vector3 camRight, out Vector3 camUp)
+    {
+        camRight = camUp = default;
+        if (!Matrix4x4.Invert(view, out Matrix4x4 camToWorld)) return false;
+        camRight = new Vector3(camToWorld.M11, camToWorld.M12, camToWorld.M13);
+        camUp = new Vector3(camToWorld.M21, camToWorld.M22, camToWorld.M23);
+        float rl = camRight.Length(), ul = camUp.Length();
+        camRight = rl > 1e-6f ? camRight / rl : Vector3.UnitX;
+        camUp = ul > 1e-6f ? camUp / ul : Vector3.UnitZ;
+        return true;
+    }
 
-        ReadOnlySpan<ColorAttachment> colors = [new(c.Hdr, 0, 0, LoadOp.Load, StoreOp.Store, default), VkReactiveAttach(c)];
-        var depth = new DepthAttachment(c.Depth, 0, 0, LoadOp.Load, StoreOp.Store, WorldDepth.Clear);
-        VkFlushPass(cl, side, arena0, new RenderPassDesc(colors, depth), writesDepth: false);
+    /// <summary>One step of the fluid effects recorded by Rust (<c>cx_alloy::fluid_fx</c>) once <paramref name="p"/>'s loose
+    /// block is staged at <paramref name="loose"/> and the pass block at <paramref name="pass"/>: the splash's strips
+    /// drawn indirect from <c>s.CmdBuf</c> over the scene colour, the mask and the scene depth, or the lens's triangle over
+    /// the scene colour and the mask. <paramref name="warm"/> makes the step's pipeline and records nothing (the loading
+    /// hold). False when the step sat out or the device refused the recording.</summary>
+    private static bool VkFluidFxRecord(VkBackend vk, CommandList? cl, VkColourState c, VkFluidWaterState s, VkProg p, byte step,
+                                        int loose, int pass, int arena0, int w, int h, bool warm = false)
+    {
+        bool splash = step == RustHost.FluidFxSplash;
+        var f = new RustAlloyFluidFxFrame
+        {
+            Color = c.Hdr, React = c.React, Depth = splash ? c.Depth : default, W = w, H = h, DepthClear = WorldDepth.Clear,
+            Prog = VkRustProg(vk, p), LooseAt = loose, LooseLen = p.Block.Length, Step = step,
+            Compare = (byte)WorldDepth.NearerOrEqual, WritesReact = p.React ? (byte)1 : (byte)0, Warm = warm ? (byte)1 : (byte)0,
+        };
+        if (splash)
+        {
+            f.Parts = new BufferBinding(SsboSlots.FluidParts, s.PartsBuf);
+            f.Cmd = new BufferBinding(SsboSlots.FluidCmd, s.CmdBuf);
+            f.Commands = s.CmdBuf;
+        }
+        RustAlloyFrameBinds binds = default;
+        if (!warm)
+        {
+            var reads = default(VkRustReads);
+            VkRustRead(p, ref reads);
+            int engine = (reads.Ubo & 1u << (int)VkUboKind.Engine) != 0 ? VkEngine() : -1;
+            VkRustBinds(c, in reads, pass, engine, c.Slots, out binds);
+        }
+
+        RustAlloyFluidFxOut o;
+        byte rec;
+        fixed (byte* pa = c.ArenaBytes)
+        {
+            var arena = new RustAlloyArena { Bytes = pa, Cap = ArenaCap, From = arena0, Used = c.ArenaUsed, Align = c.Align, Buffer = c.Arena };
+            rec = RustHost.cxrs_alloy_fluid_fx_record(vk.Handle, &f, &binds, &arena, &o);
+            c.ArenaUsed = arena.Used;
+        }
+        if (rec != RustHost.PassRecorded || cl == null)
+        {
+            // a block staged for this call that no upload carried is staged again by its next reader
+            if (c.PassAt >= arena0) c.PassAt = -1;
+            if (c.EngineAt >= arena0) c.EngineAt = -1;
+            return false;
+        }
+        cl.AppendRust(o.Bytes);
+        VkBindTally.Count(splash ? VkBindBy.Effects : VkBindBy.Post);
+        if (splash) c.WorldPasses++;
+        return true;
     }
 
     /// <summary>Advance and draw body-drip droplets when no water tile is visible in the frustum so a character
@@ -3457,20 +3479,24 @@ public sealed unsafe partial class AlloyRenderer
     }
 
     /// <summary>The fullscreen lens uses fixed targets and needs no visible surface. Try once
-    /// during the hold, without simulating water or suppressing a later on-demand retry.</summary>
+    /// during the hold, without simulating water or suppressing a later on-demand retry: the program is built and Rust
+    /// makes its pipeline.</summary>
     private static void VkPrewarmUnderwater(VkBackend vk, ExtenderLog log)
     {
         VkFluidWaterState s = _vkFluid;
         if (s.Dev != vk) _vkFluid = s = new VkFluidWaterState { Dev = vk };
-        if (!s.UnderPipe.IsNull || s.UnderFailed || s.UnderWarmAttempted) return;
+        if (s.UnderProg != null || s.UnderFailed || s.UnderWarmAttempted) return;
         s.UnderWarmAttempted = true;
-        if (!VkFluidUnderwaterEnsure(vk, s, log)) s.UnderFailed = false;
+        if (!VkFluidUnderwaterEnsure(vk, s, log)) { s.UnderFailed = false; return; }
+        VkColourState c = _vkc;
+        VkFluidFxRecord(vk, null, c, s, s.UnderProg!, RustHost.FluidFxLens, -1, -1, c.ArenaUsed, 0, 0, warm: true);
     }
 
-    /// <summary>Ensure the fullscreen underwater and split-lens meniscus graphics program and pipeline exist.</summary>
+    /// <summary>Ensure the fullscreen underwater and split-lens meniscus graphics program exists and Rust holds it; Rust
+    /// makes its pipeline (<c>cx_alloy::fluid_fx</c>'s lens state).</summary>
     private static bool VkFluidUnderwaterEnsure(VkBackend vk, VkFluidWaterState s, ExtenderLog log)
     {
-        if (s.UnderProg != null && !s.UnderPipe.IsNull) return true;
+        if (s.UnderProg != null) return true;
         if (s.UnderFailed) return false;
         string vsSrc = ShaderResource.Tokens(ShaderStages.Source(PostChain.ShdPostVs));
         string fsSrc = ShaderResource.Tokens(ShaderSource.Get(FluidWater.ShdUnderFs + ".glsl"));
@@ -3487,27 +3513,11 @@ public sealed unsafe partial class AlloyRenderer
                 s.UnderCamRightLoc = LooseBlock.Loc("uUnderCamRight");
                 s.UnderCamUpLoc = LooseBlock.Loc("uUnderCamUp");
             });
-            var d = new PipelineDesc
-            {
-                Vs = p.Vs,
-                Fs = p.Fs,
-                Topo = Topology.Triangles,
-                Raster = new RasterState(CullMode.None),
-                Depth = new DepthState(false, false),
-                Label = "vk fluid underwater",
-            };
-            d.Targets.ColorCount = 2;
-            d.Targets.Colors[0] = Format.Rgba16F;
-            d.Targets.Colors[1] = Format.R8;
-            d.Targets.Depth = Format.Unknown;
-            d.Targets.Samples = 1;
-            d.Blend[1] = ReactiveBlend(p);
-            s.UnderPipe = vk.CreatePipeline(in d);
-            if (!s.UnderPipe.IsNull) { s.UnderProg = p; return true; }
+            if (VkRustProg(vk, p) != 0) { s.UnderProg = p; return true; }
             VkProgFree(vk, p);
         }
         s.UnderFailed = true;
-        log.Always("AlloyRenderer: vk fluid underwater graphics pipeline did not build (logged above) -- underwater lens skipped");
+        log.Always("AlloyRenderer: vk fluid underwater graphics program did not build (logged above) -- underwater lens skipped");
         return false;
     }
 
@@ -3547,12 +3557,7 @@ public sealed unsafe partial class AlloyRenderer
             }
         }
 
-        if (!Matrix4x4.Invert(view, out Matrix4x4 camToWorld)) return;
-        Vector3 camRight = new Vector3(camToWorld.M11, camToWorld.M12, camToWorld.M13);
-        Vector3 camUp = new Vector3(camToWorld.M21, camToWorld.M22, camToWorld.M23);
-        float rl = camRight.Length(), ul = camUp.Length();
-        camRight = rl > 1e-6f ? camRight / rl : Vector3.UnitX;
-        camUp = ul > 1e-6f ? camUp / ul : Vector3.UnitZ;
+        if (!VkFluidCamBasis(in view, out Vector3 camRight, out Vector3 camUp)) return;
 
         cl.BeginLabel("fluid underwater"u8);
         if (!VkWaterSnapshot(vk, cl, ws, RustHost.WaterCopyColour | RustHost.WaterCopyDepth | RustHost.WaterRead, w, h))
@@ -3584,21 +3589,7 @@ public sealed unsafe partial class AlloyRenderer
         int loose = VkArena(p.Block);
         int pass = VkArenaPass();
         if (loose >= 0 && pass >= 0)
-        {
-            CommandList side = s.UnderSide ??= new CommandList("vulkan fluid under", FluidSplashArenaBytes, log);
-            side.Reset();
-            side.SetViewport(0, 0, w, h);
-            side.SetPipeline(s.UnderPipe);
-            VkBindSet(side, p, c, loose, pass, c.Slots, 0, default, default, default, VkBindBy.Post);
-            side.Draw(3);
-
-            ReadOnlySpan<ColorAttachment> colors =
-            [
-                new(c.Hdr, 0, 0, LoadOp.DontCare, StoreOp.Store, default),
-                VkReactiveAttach(c),
-            ];
-            VkFlushPass(cl, side, arena0, new RenderPassDesc(colors), writesDepth: false);
-        }
+            VkFluidFxRecord(vk, cl, c, s, p, RustHost.FluidFxLens, loose, pass, arena0, w, h);
         VkWaterDone();
         cl.EndLabel();
     }

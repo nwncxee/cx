@@ -89,7 +89,7 @@ public sealed unsafe partial class AlloyRenderer
             if (!VkFixtureFrame(vk, cl)) { why = "the frame's uploads were refused"; return null; }
             FluidFxFixtureClear(cl, c);
             VkFluidUnderwaterPass(vk, cl, c, n, n, in view, viewport, near, far, log);
-            if (s.UnderPipe.IsNull && s.UnderProg == null) { why = "the lens's stage was refused"; return null; }
+            if (s.UnderProg == null) { why = "the lens's stage was refused"; return null; }
             if (!FluidFxFixtureRead(vk, cl, c, rb, lens, log)) { why = "the lens's readback was refused"; return null; }
 
             var splash = new FluidFxFixtureFrame();
