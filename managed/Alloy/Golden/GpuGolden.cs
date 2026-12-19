@@ -167,6 +167,7 @@ internal static partial class GpuGolden
         AoAccumSelfCheck(vk, check, log);
         CullPassVk.GoldenCheck(vk, check, log);
         CasterGatherVk.GoldenCheck(vk, check, log);
+        CasterLayeredSelfCheck(vk, check, log);
         ContentSolidSelfCheck(vk, check, log);
         ContentTintSelfCheck(vk, check, log);
         ResidencyApprovedSelfCheck(vk, check, log);
