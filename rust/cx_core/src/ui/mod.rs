@@ -2,6 +2,7 @@ pub mod arbiter;
 pub mod atlas_shelf;
 pub mod chrome;
 pub mod fonts;
+pub mod gui_panels;
 pub mod host;
 pub mod knob_panel;
 pub mod modifiers;

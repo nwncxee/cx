@@ -33,6 +33,31 @@ the object instead of remembering forty fields. `static readonly`, `const`, `Kno
 the owner itself are free; loose mutable statics are refused by `tools/gates/statics.sh` (C#) and
 `tools/gates/rust-statics.sh` (Rust).
 
+### A window that replaces a stock panel
+
+A server can turn a stock panel off with NWScript's `SetGuiPanelDisabled` (the map, the inventory, the spellbook, the
+journal and so on). A CX window that takes a stock panel's place has to stay off with it, or CX hands its players
+what the server withheld from everyone else.
+
+Name the panel on the window and the framework does the rest:
+
+```csharp
+new Window(0, 0, 0, 0) { StandsFor = GuiPanel.Spellbook, OnPanelDisabled = CloseIt, ... };
+```
+
+- `UiHost` reads the engine's own record once a frame (`cx_host::services::ui::gui_panels`, no hook and no copy).
+  While the panel is disabled the window is not drawn and is offered no input, whatever its own state says.
+- `OnPanelDisabled` runs once as the block starts. Close what is open there, so nothing reappears when the server
+  enables the panel again.
+- `PanelTarget` names the object the window shows, for a server that disabled the panel for one object (the map
+  windows give the area). Without it the window answers only to a disable that names no object.
+- The server may open a panel it has disabled (`PopUpGUIPanel`). A window it can open records
+  `GuiPanels.OpenedOverDisable(panel)` as it opens and returns that from `ServerOpened`.
+- Where the player opens the window, ask `GuiPanels.RefuseOpen(panel)` first. The block alone would hide the
+  window, but the refusal is what sends the server `GUIEVENT_DISABLED_PANEL_ATTEMPT_OPEN`, as the stock panel does.
+  This matters most where a CX hook replaces the stock open function outright, because the stock function is where
+  the engine asks.
+
 ## Engine memory reads
 
 

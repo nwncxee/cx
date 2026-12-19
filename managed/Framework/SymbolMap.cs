@@ -2932,14 +2932,6 @@ internal static unsafe class SymbolMap
     /// area map panel. Hooked directly by <c>MapService</c> so the M key, HUD map button, and radial open CX Map.</summary>
     [Fn("void(CGuiInGame this)")]
     public const string GuiInGameToggleMap = "_ZN10CGuiInGame9ToggleMapEv";
-    /// <summary><c>CGuiInGame::DisableGuiPanel(int panel, uint target)</c> (Linux nm @0x6709f0, Windows rva 0x6f7160):
-    /// server-sent GUI panel disable (panel 2 = minimap/area map, target = area OID or 0x7f000000 for global).</summary>
-    [Fn("void(CGuiInGame this, int panel, uint target)")]
-    public const string GuiInGameDisableGuiPanel = "_ZN10CGuiInGame15DisableGuiPanelEij";
-    /// <summary><c>CGuiInGame::EnableGuiPanel(int panel, int clear, uint target)</c> (Linux nm @0x672c40, Windows
-    /// rva 0x6f75d0): clears a server-sent GUI panel disable when <c>clear != 0</c>.</summary>
-    [Fn("void(CGuiInGame this, int panel, int clear, uint target)")]
-    public const string GuiInGameEnableGuiPanel = "_ZN10CGuiInGame14EnableGuiPanelEiij";
     /// <summary><c>CGuiInGame::PopUpGuiPanel(int panel)</c> (Linux nm @0x6723b0, Windows rva 0x6f9c40): server-driven
     /// popup of a GUI panel (panel 2 = area map), bypassing the disabled gate without toggling an open map closed.</summary>
     [Fn("void(CGuiInGame this, int panel)")]
@@ -4161,8 +4153,6 @@ internal static unsafe class SymbolMap
 
         // ---- area map & map-pin messaging ----
         [GuiInGameToggleMap]       = At(), // HandleMapButton & PopUpGuiPanel case 2 target (not inlined on Win)
-        [GuiInGameDisableGuiPanel] = At(), // panel 2 = area map, inserts target into disabled tree + deactivates +0xb8
-        [GuiInGameEnableGuiPanel]  = At(), // panel 2 clear != 0 erases target from disabled tree
         [GuiInGamePopUpGuiPanel]   = At(), // sets disable override, dispatches panel switch (case 2 -> ToggleMap)
         [AreaRemoveMapPin]         = At(), // removes pin by id from CNWCArea +0x2b8/+0x2c0 list
         [NetLayerGetGameMasterPermision] = Nm("?GetGameMasterPermision@CNetLayer@@QEBAHXZ"),

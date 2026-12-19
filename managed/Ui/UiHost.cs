@@ -498,7 +498,8 @@ public static partial class UiHost
         for (int i = 0; i < rows.Length; i++)
         {
             Window w = _windows[i];
-            bool faded = w.UnderScreenFade;
+            // A window whose stock panel the server has disabled takes no input, as one under a screen fade takes none.
+            bool faded = w.UnderScreenFade || w.PanelBlocked;
             bool hit = read switch
             {
                 Read.Pick => w.Hit(x, y),
@@ -677,7 +678,11 @@ public static partial class UiHost
     /// <c>cx_core::ui::registry</c> plans the order.</summary>
     public static void DrawFrame(UiLayer layer)
     {
-        if (layer == UiLayer.UnderGui) _drawFrame.No++;
+        if (layer == UiLayer.UnderGui)
+        {
+            _drawFrame.No++;
+            SyncPanelBlocks();
+        }
         int n = _windows.Count;
         if (n == 0) return;
         Span<RustUiWindowRow> rows = n <= StackRows ? stackalloc RustUiWindowRow[StackRows] : new RustUiWindowRow[n];
@@ -689,10 +694,35 @@ public static partial class UiHost
             rows[i] = new RustUiWindowRow { Id = w.GrabId, Z = w.Z, DrawBand = (byte)w.DrawBand };
         }
         foreach (Window next in Walk(rows, RustHost.UiPlanDraw, layer, order))
-            next.DrawContent?.Invoke();
+            if (!next.PanelBlocked) next.DrawContent?.Invoke();
         if (layer is UiLayer.UnderGui or UiLayer.Popup)
             foreach (Window next in Walk(rows, RustHost.UiPlanDrawOver, layer, order))
-                next.DrawOver?.Invoke();
+                if (!next.PanelBlocked) next.DrawOver?.Invoke();
+    }
+
+    /// <summary>Read, once a frame, whether the server has disabled the stock panel each window stands in for
+    /// (<see cref="Window.StandsFor"/>), from the engine's own record. A window that becomes blocked is told
+    /// (<see cref="Window.OnPanelDisabled"/>) and then loses its focus, keyboard and pointer grabs; until the server
+    /// enables the panel again it is not drawn and is offered no input. Zero-alloc: a window that stands in for no
+    /// panel costs one compare.</summary>
+    internal static void SyncPanelBlocks()
+    {
+        for (int i = 0; i < _windows.Count; i++)
+        {
+            Window w = _windows[i];
+            if (w.StandsFor == GuiPanel.None) continue;
+            bool blocked = RustHost.GuiPanelWindowBlocked(
+                (int)w.StandsFor,
+                w.PanelTarget?.Invoke() ?? GuiPanels.AnyTarget,
+                w.ServerOpened != null && w.ServerOpened());
+            if (blocked == w.PanelBlocked) continue;
+            w.PanelBlocked = blocked;
+            if (!blocked) continue;
+            w.OnPanelDisabled?.Invoke();
+            if (w.WantsKeyboard) RequestKeyboard(w, false);
+            _grab.ClearWindow(w);
+            if (Focused == w) SetFocused(null);
+        }
     }
 
     public static void AddChordConsumer(IChordConsumer c) { if (!_chords.Contains(c)) _chords.Add(c); }

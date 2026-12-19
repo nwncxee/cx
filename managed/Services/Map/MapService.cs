@@ -49,6 +49,8 @@ public sealed unsafe class MapService : IExtenderService
         public bool LayoutDirty = true;
         public bool Ready, Hooked;
         public bool PendingMasterSync;
+        /// <summary>The server opened the full map itself (<c>PopUpGUIPanel</c>) while it had the map disabled, which
+        /// it may: the map stays up until it is closed.</summary>
         public bool FullOpenedByPopup;
         public bool WasInModule;
         public double LastSnapSec = -1.0;
@@ -137,11 +139,7 @@ public sealed unsafe class MapService : IExtenderService
             CloseFullMap(notify: true);
             return;
         }
-        if (_s.Model.IsMapDisabled(_s.Model.Snap.AreaId))
-        {
-            MapNative.NotifyDisabledOpenAttempt(_s.Model.Snap.GuiPtr);
-            return;
-        }
+        if (GuiPanels.RefuseOpen(GuiPanel.Minimap, MapModel.MapPanelTarget(_s.Model.Snap.AreaId))) return;
         OpenFullMap(notify: true);
     }
 
@@ -152,22 +150,25 @@ public sealed unsafe class MapService : IExtenderService
     {
         if (!_s.Ready || !MapKnobs.Enabled.V) return;
         EnsureFreshSnapshot(NowSec());
-        _s.FullOpenedByPopup = true;
+        _s.FullOpenedByPopup = _s.Model.IsMapDisabled(_s.Model.Snap.AreaId);
         if (!_s.Full.Open)
             OpenFullMap(notify: true);
     }
 
-    internal static void OnEnginePanelDisabled(nint gui, uint target, bool disabled)
+    /// <summary>The server disabled the area map while a map window was up (<see cref="Window.OnPanelDisabled"/>):
+    /// close the full map, the pin editor and the context menu, as the stock map closes.</summary>
+    private static void OnMapPanelDisabled()
     {
-        _s.Model.SetPanelDisabled(gui, target, disabled);
-        if (disabled && _s.Model.IsMapDisabled(_s.Model.Snap.AreaId))
-        {
-            _s.FullOpenedByPopup = false;
-            if (_s.Full.Open) CloseFullMap(notify: false);
-            if (_s.Editor.Open) _s.Editor.Close(playSound: false);
-            CloseCtxMenu();
-        }
+        _s.FullOpenedByPopup = false;
+        if (_s.Full.Open) CloseFullMap(notify: false);
+        if (_s.Editor.Open) _s.Editor.Close(playSound: false);
+        CloseCtxMenu();
     }
+
+    /// <summary>The area a map window is showing, read live: a blocked window draws nothing, so its snapshot is stale.</summary>
+    private static uint MapPanelTarget() => MapModel.MapPanelTarget(MapNative.LiveAreaId());
+
+    private static bool FullOpenedByServer() => _s.FullOpenedByPopup;
 
     internal static void OnCloseModals()
     {
@@ -322,6 +323,9 @@ public sealed unsafe class MapService : IExtenderService
     {
         _s.MinimapWin = new Window(0, 0, 0, 0)
         {
+            StandsFor = GuiPanel.Minimap,
+            PanelTarget = MapPanelTarget,
+            OnPanelDisabled = static () => _s.Minimap.CancelDrags(),
             Focusable = false,
             CapturesPointer = true,
             DropUnderGui = Native.ModalPanelUp,
@@ -338,6 +342,10 @@ public sealed unsafe class MapService : IExtenderService
 
         _s.FullWin = new Window(0, 0, 0, 0)
         {
+            StandsFor = GuiPanel.Minimap,
+            PanelTarget = MapPanelTarget,
+            ServerOpened = FullOpenedByServer,
+            OnPanelDisabled = OnMapPanelDisabled,
             Focusable = false,
             CapturesPointer = true,
             RaiseOnPress = true,
@@ -358,6 +366,10 @@ public sealed unsafe class MapService : IExtenderService
 
         _s.CtxWin = new Window(0, 0, 0, 0)
         {
+            StandsFor = GuiPanel.Minimap,
+            PanelTarget = MapPanelTarget,
+            ServerOpened = FullOpenedByServer,
+            OnPanelDisabled = OnMapPanelDisabled,
             Layer = UiLayer.Popup,
             Focusable = false,
             CapturesPointer = true,
@@ -372,6 +384,10 @@ public sealed unsafe class MapService : IExtenderService
 
         _s.EditorWin = new Window(0, 0, 0, 0)
         {
+            StandsFor = GuiPanel.Minimap,
+            PanelTarget = MapPanelTarget,
+            ServerOpened = FullOpenedByServer,
+            OnPanelDisabled = OnMapPanelDisabled,
             Layer = UiLayer.Popup,
             Focusable = true,
             CapturesPointer = true,
@@ -483,11 +499,6 @@ public sealed unsafe class MapService : IExtenderService
         if (Native.ModalPanelUp()) _s.Full.CancelDrags();
         double nowSec = NowSec();
         EnsureFreshSnapshot(nowSec);
-        if (!_s.FullOpenedByPopup && _s.Model.IsMapDisabled(_s.Model.Snap.AreaId))
-        {
-            CloseFullMap(notify: false);
-            return;
-        }
         if (_s.Full.SearchFocused && UiHost.Focused != null && UiHost.Focused != _s.FullWin)
             _s.Full.ClearSearchFocus();
         if (!EnsureFacesAndLayout()) return;
@@ -771,11 +782,8 @@ public sealed unsafe class MapService : IExtenderService
             if (!MapKnobs.Enabled.V) return "Enable map.enabled first (/map enabled on).";
             EnsureFreshSnapshot(NowSec());
             if (!_s.Model.Snap.Valid) return "Not in an area.";
-            if (_s.Model.IsMapDisabled(_s.Model.Snap.AreaId))
-            {
-                MapNative.NotifyDisabledOpenAttempt(_s.Model.Snap.GuiPtr);
+            if (GuiPanels.RefuseOpen(GuiPanel.Minimap, MapModel.MapPanelTarget(_s.Model.Snap.AreaId)))
                 return "Area map is disabled here by the server.";
-            }
             string text = args.Trim();
             if (text.Length == 0)
             {

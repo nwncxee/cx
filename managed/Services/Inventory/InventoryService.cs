@@ -33,7 +33,14 @@ public sealed unsafe partial class InventoryService : IExtenderService
     private static bool _layoutDirty = true, _ready, _masterOff, _facesMissing;
     private const string FaceOwner = "inventory";
 
-    private sealed class ScaleState { public float AppliedScale = float.NaN; public bool ModalWas, PositionDirty; public int EquipSeq, ServerPanelSeq, ExternalSeq; }
+    private sealed class ScaleState
+    {
+        public float AppliedScale = float.NaN;
+        public bool ModalWas, PositionDirty;
+        public int EquipSeq, ServerPanelSeq, ExternalSeq;
+        /// <summary>The server opened the window itself while it had the inventory disabled (<see cref="GuiPanels.OpenedOverDisable"/>).</summary>
+        public bool OpenedByServer;
+    }
     private static readonly ScaleState _scale = new();
 
     /// <summary>Design px of the window's two faces, × the window scale.</summary>
@@ -114,6 +121,11 @@ public sealed unsafe partial class InventoryService : IExtenderService
     /// <see cref="NewWindow()"/>. Esc closes its rect while it is open.</summary>
     internal static Window NewWindow(InventoryWindow inv) => new(0, 0, 0, 0)
     {
+        // The stock inventory key already asks the engine whether the server has the panel disabled, and a disable
+        // closes the panel through the hooked SetInventoryVisible. Naming the panel covers any other way in.
+        StandsFor = GuiPanel.Inventory,
+        ServerOpened = static () => _scale.OpenedByServer,
+        OnPanelDisabled = () => { if (inv != _inv) inv.Hide(); else if (_inv.Open) Close(notify: true); },
         Focusable = false,
         CapturesPointer = true,
         RaiseOnPress = true,
@@ -192,6 +204,7 @@ public sealed unsafe partial class InventoryService : IExtenderService
 
     private static void Open()
     {
+        _scale.OpenedByServer = GuiPanels.OpenedOverDisable(GuiPanel.Inventory);
         _warmup.Abort();
         _layoutDirty = true;
         _scale.PositionDirty = true;

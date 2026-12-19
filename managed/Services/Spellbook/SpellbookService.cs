@@ -24,6 +24,8 @@ public sealed class SpellbookService : IExtenderService
     {
         public ExtenderLog? Log;
         public Window? BookWin, QcWin, RadialWin, CtxWin;
+        /// <summary>The server opened the spellbook itself while it had the panel disabled (<see cref="GuiPanels.OpenedOverDisable"/>).</summary>
+        public bool BookByServer;
         public readonly SpellbookWindow Book = new();
         public readonly QuickcastWindow Qc = new();
         public readonly SpellRadialWindow Radial = new();
@@ -198,6 +200,9 @@ public sealed class SpellbookService : IExtenderService
     {
         _s.BookWin = new Window(0, 0, 0, 0)
         {
+            StandsFor = GuiPanel.Spellbook,
+            ServerOpened = static () => _s.BookByServer,
+            OnPanelDisabled = OnSpellbookPanelDisabled,
             Focusable = false,
             CapturesPointer = true,
             RaiseOnPress = true,
@@ -1561,12 +1566,27 @@ public sealed class SpellbookService : IExtenderService
         RefreshKeys();
     }
 
+    /// <summary>The server disabled the spellbook while ours was up (<see cref="Window.OnPanelDisabled"/>): close it,
+    /// as the stock spellbook closes.</summary>
+    private static void OnSpellbookPanelDisabled()
+    {
+        if (!_s.Book.Open) return;
+        _s.Book.Open = false;
+        _s.Book.CancelPlacement();
+        CloseCtxMenu();
+        SyncKeyboard();
+    }
+
+    /// <summary>The engine's spellbook toggle, which CX takes over whole. The stock function asks whether the server
+    /// has the panel disabled before it opens one, so this asks too. A server <c>PopUpGUIPanel</c> only ever opens.</summary>
     internal static void ToggleSpellbook()
     {
         if (!_s.Ready || !GameGate.InGame) return;
+        if (_s.Book.Open ? GuiPanels.ServerPopup : GuiPanels.RefuseOpen(GuiPanel.Spellbook)) return;
         _s.Book.Open = !_s.Book.Open;
         if (_s.Book.Open)
         {
+            _s.BookByServer = GuiPanels.OpenedOverDisable(GuiPanel.Spellbook);
             _s.LayoutDirty = true;
             SpellbookNative.FillSnapshot(_s.Snap);
             EnsureCharLoaded();

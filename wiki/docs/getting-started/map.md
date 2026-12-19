@@ -66,7 +66,7 @@ This works seamlessly on servers — including older pre-EE style servers — th
 
 Both the full map and the persistent minimap respect server map restrictions:
 
-- If a server disables the area map via `SetGuiPanelDisabled(..., GUI_PANEL_MINIMAP, TRUE)`, attempting to open the full map is refused (firing the standard disabled-panel event to the server), and the persistent minimap hides all tiles, pins, party markers, transitions, trail, coordinates, and map clicks behind a themed **"No Map Data"** state until the server re-enables the map or you enter another area.
+- If a server disables the area map via `SetGuiPanelDisabled(..., GUI_PANEL_MINIMAP, TRUE)`, attempting to open the full map is refused (firing the standard disabled-panel event to the server), and the persistent minimap is hidden until the server re-enables the map. A server can also disable the map for one area only; then both come back when you leave it.
 - A CX-aware server can also hold specific exploration-assist knobs off (such as `map.minimap=0`, `map.coords=0`, `map.transitions=0`, `map.trail=0`, or `map.clickwalk=0`) for the current session without touching your `cx.cfg`. See [Area Map & Minimap (Server Policy)](../server/map-and-minimap.md).
 
 ## Chat Commands

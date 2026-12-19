@@ -1,6 +1,7 @@
 //! Pure-Rust engine hooks and wire senders for the CX area map & minimap (`managed/Services/Map/`):
-//! - Hooks: `GuiInGameToggleMap` (direct), `GuiInGamePopUpGuiPanel` /
-//!   `GuiInGameDisableGuiPanel` / `GuiInGameEnableGuiPanel` / `StartLoadBar` / `InvCloseForLevelup` (chained).
+//! - Hooks: `GuiInGameToggleMap` (direct), `GuiInGamePopUpGuiPanel` / `StartLoadBar` /
+//!   `InvCloseForLevelup` (chained). Whether the server has the map disabled is not hooked: it is read from the
+//!   engine where it is asked (`services::ui::gui_panels`).
 //! - Wire senders (exact vanilla `CNWMessage` packing, preserving full untruncated pin text for
 //!   legacy servers that use map pins as free-text input): pin add (`0x20/0x02`), pin change (`0x20/0x05`),
 //!   pin remove (`0x20/0x03`), DM GotoPoint (`0x1f/0x50`) & GotoPointAllPlayers (`0x1f/0x83`).
@@ -36,7 +37,6 @@ pub const MSG_MINOR_DM_GOTO_POINT_ALL: u8 = 0x83;
 const CHAIN_PRIORITY: i32 = 20;
 
 pub type VoidCb = unsafe extern "C" fn();
-pub type PanelDisabledCb = unsafe extern "C" fn(gui: isize, target: u32, disabled: u8);
 
 /// C ABI callback table registered by `MapNative.Attach`.
 #[repr(C)]
@@ -44,7 +44,6 @@ pub type PanelDisabledCb = unsafe extern "C" fn(gui: isize, target: u32, disable
 pub struct MapCallbacks {
     pub on_toggle: usize,
     pub on_popup: usize,
-    pub on_panel_disabled: usize,
     pub on_close_modals: usize,
     pub on_area_transition: usize,
 }
@@ -55,14 +54,11 @@ static APP_MGR_SYM: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
 
 static TOGGLE_ORIG: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
 static POPUP_SLOT: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
-static DISABLE_SLOT: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
-static ENABLE_SLOT: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
 static CLOSE_LEVELUP_SLOT: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
 static LOAD_BAR_SLOT: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
 
 static CB_TOGGLE: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
 static CB_POPUP: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
-static CB_PANEL_DISABLED: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
 static CB_CLOSE_MODALS: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
 static CB_AREA_TRANSITION: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
 
@@ -133,9 +129,6 @@ fn live_nwc_message() -> isize {
 pub fn attach(ctx: &mut HostContext<'_>, cbs: MapCallbacks) -> bool {
     store_opt_fn(&CB_TOGGLE, unsafe { addr_to_opt_fn::<VoidCb>(cbs.on_toggle) });
     store_opt_fn(&CB_POPUP, unsafe { addr_to_opt_fn::<VoidCb>(cbs.on_popup) });
-    store_opt_fn(&CB_PANEL_DISABLED, unsafe {
-        addr_to_opt_fn::<PanelDisabledCb>(cbs.on_panel_disabled)
-    });
     store_opt_fn(&CB_CLOSE_MODALS, unsafe {
         addr_to_opt_fn::<VoidCb>(cbs.on_close_modals)
     });
@@ -178,30 +171,6 @@ pub fn attach(ctx: &mut HostContext<'_>, cbs: MapCallbacks) -> bool {
             ctx.log.always("MapService: GuiInGamePopUpGuiPanel chain refused");
         }
         POPUP_SLOT.store(slot.cast(), Ordering::Release);
-    }
-
-    if ctx.symbols.resolve(ctx.builds, SymId::GuiInGameDisableGuiPanel) > 0 {
-        let slot = ctx.hooks.chain_sym(
-            SymId::GuiInGameDisableGuiPanel,
-            on_disable_gui_panel as *const () as usize as isize,
-            CHAIN_PRIORITY,
-        );
-        if slot.is_null() {
-            ctx.log.always("MapService: GuiInGameDisableGuiPanel chain refused");
-        }
-        DISABLE_SLOT.store(slot.cast(), Ordering::Release);
-    }
-
-    if ctx.symbols.resolve(ctx.builds, SymId::GuiInGameEnableGuiPanel) > 0 {
-        let slot = ctx.hooks.chain_sym(
-            SymId::GuiInGameEnableGuiPanel,
-            on_enable_gui_panel as *const () as usize as isize,
-            CHAIN_PRIORITY,
-        );
-        if slot.is_null() {
-            ctx.log.always("MapService: GuiInGameEnableGuiPanel chain refused");
-        }
-        ENABLE_SLOT.store(slot.cast(), Ordering::Release);
     }
 
     if ctx.symbols.resolve(ctx.builds, SymId::InvCloseForLevelup) > 0 {
@@ -597,28 +566,6 @@ unsafe extern "C" fn on_popup_gui_panel(gui: isize, panel: i32) {
     }
 }
 
-unsafe extern "C" fn on_disable_gui_panel(gui: isize, panel: i32, target: u32) {
-    if let Some(next) = unsafe { read_slot::<fns::GuiInGameDisableGuiPanelFn>(&DISABLE_SLOT) } {
-        unsafe { next(gui, panel, target) };
-    }
-    if panel == GUI_PANEL_MINIMAP {
-        if let Some(cb) = unsafe { read_trampoline::<PanelDisabledCb>(&CB_PANEL_DISABLED) } {
-            unsafe { cb(gui, target, 1) };
-        }
-    }
-}
-
-unsafe extern "C" fn on_enable_gui_panel(gui: isize, panel: i32, clear: i32, target: u32) {
-    if let Some(next) = unsafe { read_slot::<fns::GuiInGameEnableGuiPanelFn>(&ENABLE_SLOT) } {
-        unsafe { next(gui, panel, clear, target) };
-    }
-    if panel == GUI_PANEL_MINIMAP && clear != 0 {
-        if let Some(cb) = unsafe { read_trampoline::<PanelDisabledCb>(&CB_PANEL_DISABLED) } {
-            unsafe { cb(gui, target, 0) };
-        }
-    }
-}
-
 unsafe extern "C" fn on_close_for_levelup(gui: isize) {
     if let Some(cb) = unsafe { read_trampoline::<VoidCb>(&CB_CLOSE_MODALS) } {
         unsafe { cb() };
@@ -646,7 +593,6 @@ mod tests {
 
     static LAST_GUI: AtomicIsize = AtomicIsize::new(0);
     static LAST_PANEL: AtomicU32 = AtomicU32::new(0);
-    static DISABLED_EVENTS: AtomicU32 = AtomicU32::new(0);
 
     unsafe extern "C" fn fake_toggle_orig(gui: isize) {
         LAST_GUI.store(gui, Ordering::Relaxed);
@@ -656,21 +602,13 @@ mod tests {
         LAST_PANEL.store(panel as u32, Ordering::Relaxed);
     }
 
-    unsafe extern "C" fn fake_disabled_cb(_gui: isize, target: u32, disabled: u8) {
-        DISABLED_EVENTS.store((target & 0xFFFF) | ((disabled as u32) << 16), Ordering::Relaxed);
-    }
-
     #[test]
-    fn toggle_popup_and_disable_dispatch_cleanly() {
+    fn toggle_and_popup_dispatch_cleanly() {
         LAST_GUI.store(0, Ordering::Relaxed);
         LAST_PANEL.store(0, Ordering::Relaxed);
-        DISABLED_EVENTS.store(0, Ordering::Relaxed);
         let mut popup_slot_val: isize = fake_popup_orig as *const () as usize as isize;
         store_opt_fn(&TOGGLE_ORIG, Some(fake_toggle_orig as fns::GuiInGameToggleMapFn));
         POPUP_SLOT.store((&raw mut popup_slot_val).cast(), Ordering::Release);
-        store_opt_fn(&CB_PANEL_DISABLED, Some(fake_disabled_cb as PanelDisabledCb));
-        DISABLE_SLOT.store(core::ptr::null_mut(), Ordering::Release);
-        ENABLE_SLOT.store(core::ptr::null_mut(), Ordering::Release);
 
         // Knob defaults to false -> forwards to original toggle/popup trampolines
         unsafe { on_toggle_map(0x2222) };
@@ -679,24 +617,10 @@ mod tests {
         unsafe { on_popup_gui_panel(0x2222, GUI_PANEL_MINIMAP) };
         assert_eq!(LAST_PANEL.load(Ordering::Relaxed), GUI_PANEL_MINIMAP as u32);
 
-        // Panel 2 disable/enable notifies managed callback; other panels ignored
-        unsafe { on_disable_gui_panel(0x1, 4, 0x1234) };
-        assert_eq!(DISABLED_EVENTS.load(Ordering::Relaxed), 0);
-
-        unsafe { on_disable_gui_panel(0x1, GUI_PANEL_MINIMAP, 0x0055) };
-        assert_eq!(DISABLED_EVENTS.load(Ordering::Relaxed), 0x0001_0055);
-
-        unsafe { on_enable_gui_panel(0x1, GUI_PANEL_MINIMAP, 0, 0x0055) };
-        assert_eq!(DISABLED_EVENTS.load(Ordering::Relaxed), 0x0001_0055);
-
-        unsafe { on_enable_gui_panel(0x1, GUI_PANEL_MINIMAP, 1, 0x0055) };
-        assert_eq!(DISABLED_EVENTS.load(Ordering::Relaxed), 0x0000_0055);
-
         // Null gui guard on notify_gui_event
         assert!(!notify_gui_event(0, 8, 0, OBJECT_INVALID));
 
         TOGGLE_ORIG.store(core::ptr::null_mut(), Ordering::Release);
         POPUP_SLOT.store(core::ptr::null_mut(), Ordering::Release);
-        CB_PANEL_DISABLED.store(core::ptr::null_mut(), Ordering::Release);
     }
 }

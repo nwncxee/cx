@@ -176,6 +176,22 @@ When you route a component action to the server with `<action>.route=server`, th
 - Object IDs in `UiEvent` are client IDs (the server ID with bit `0x80000000` set). Clear `0x80000000` before resolving the object server-side.
 - Always validate ownership and permissions on every incoming event, just like any other player input.
 
+## Disabling stock panels (`SetGuiPanelDisabled`)
+
+CX replaces some stock panels with its own windows, and those windows obey the same switch. You do not send CX anything:
+
+```nwscript
+SetGuiPanelDisabled(oPC, GUI_PANEL_MINIMAP, TRUE);          // no map and no minimap
+SetGuiPanelDisabled(oPC, GUI_PANEL_MINIMAP, TRUE, oArea);   // ... in this area only
+SetGuiPanelDisabled(oPC, GUI_PANEL_SPELLBOOK, TRUE);        // no spellbook window
+SetGuiPanelDisabled(oPC, GUI_PANEL_INVENTORY, TRUE);        // no inventory window
+SetGuiPanelDisabled(oPC, GUI_PANEL_GOLD_INVENTORY, TRUE);   // no dropping gold from the inventory
+```
+
+The CX window closes and stays hidden until you enable the panel again. A player who tries to open it fires
+`GUIEVENT_DISABLED_PANEL_ATTEMPT_OPEN` in your `OnPlayerGuiEvent` script, as on a stock client, and `PopUpGUIPanel`
+still opens a panel you have disabled. The engine drops every disable when the player leaves, so set them at each login.
+
 ## Debugging refused lines
 
 Policy lines sent over `PolicySet` are fire-and-forget. To see why a line didn't apply, enable chat commands (`general.commands`) on your test client and type `/policy` in chat.

@@ -1,3 +1,4 @@
+pub mod gui_panels;
 pub mod knob_panel;
 pub mod native_panels;
 pub mod pointer_capture;

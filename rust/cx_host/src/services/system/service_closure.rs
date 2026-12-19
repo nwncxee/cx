@@ -4,15 +4,14 @@
 //! - `HeldImageHost`: overlay/drag transition & probe runtime (`HeldImageService.cs`)
 //! - `NuiItemsRustService`: live `RustService` tracking item menu / item drag surface readiness
 //!   and press routing (`NuiItemsService.cs`)
-//! - `MapClosureHost`: per-`CGuiInGame` disabled-panel target set and server clock anchor
-//!   (`MapModel.cs`, `MapPolicy.cs`)
+//! - `MapClosureHost`: server clock anchor (`MapPolicy.cs`)
 //! - `SpellbookClosureHost`: per-character sorted exclusion set store (`SpellbookStore.cs`)
 
 use alloc::vec::Vec;
 use core::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 
 use cx_core::framework::service_closure::{
-    FpsAccumulator, FpsSampleRing, HELD_ST_IDLE, MAP_OBJECT_INVALID, StreamingBarF32,
+    FpsAccumulator, FpsSampleRing, HELD_ST_IDLE, StreamingBarF32,
     fps_accum_step, held_overlay_transition, map_infer_server_clock, nui_items_route_press,
     nui_items_surface_mask, spell_decode_exclusions, spell_encode_exclusions,
     streaming_bar_fill_f32, streaming_bar_step_f32,
@@ -197,68 +196,8 @@ pub fn nui_items_route_host_press(
 }
 
 // ---------------------------------------------------------------------------
-// 4. Map host closure (disabled-panel tracker + server clock sync)
+// 4. Map host closure (server clock sync)
 // ---------------------------------------------------------------------------
-
-/// Owned per-`MapModel` disabled-panel tracker (`DisableGuiPanel(2, target)`).
-pub struct MapDisabledTracker {
-    gui_ptr: isize,
-    global_disabled: bool,
-    areas: Vec<u32>,
-}
-
-impl MapDisabledTracker {
-    pub fn new() -> Self {
-        Self {
-            gui_ptr: 0,
-            global_disabled: false,
-            areas: Vec::new(),
-        }
-    }
-
-    pub fn clear(&mut self) {
-        self.gui_ptr = 0;
-        self.global_disabled = false;
-        self.areas.clear();
-    }
-
-    pub fn sync_gui(&mut self, gui_ptr: isize) {
-        if gui_ptr != 0 && self.gui_ptr != 0 && gui_ptr != self.gui_ptr {
-            self.gui_ptr = gui_ptr;
-            self.global_disabled = false;
-            self.areas.clear();
-        }
-    }
-
-    pub fn set_disabled(&mut self, gui_ptr: isize, target: u32, disabled: bool) {
-        if gui_ptr != 0 && gui_ptr != self.gui_ptr {
-            self.gui_ptr = gui_ptr;
-            self.global_disabled = false;
-            self.areas.clear();
-        }
-        if target == MAP_OBJECT_INVALID {
-            self.global_disabled = disabled;
-            return;
-        }
-        if disabled {
-            if !self.areas.contains(&target) {
-                self.areas.push(target);
-            }
-        } else {
-            self.areas.retain(|&id| id != target);
-        }
-    }
-
-    pub fn is_disabled(&self, area_id: u32) -> bool {
-        self.global_disabled || (area_id != 0 && self.areas.contains(&area_id))
-    }
-}
-
-impl Default for MapDisabledTracker {
-    fn default() -> Self {
-        Self::new()
-    }
-}
 
 /// Host server clock sync anchor (`map.time`).
 struct MapClockAnchor {
@@ -408,16 +347,6 @@ mod tests {
         assert_eq!(rt.init_services(&mut [&mut svc], &NullLogSink), 1);
         assert_eq!(nui_items_active_mask(true), 3);
         assert_eq!(nui_items_route_host_press(true, 1, true, true, false, true), NUI_PRESS_EMIT_PICK);
-
-        let mut tracker = MapDisabledTracker::new();
-        tracker.set_disabled(0x1000, 101, true);
-        assert!(tracker.is_disabled(101) && !tracker.is_disabled(102));
-        tracker.set_disabled(0x1000, MAP_OBJECT_INVALID, true);
-        assert!(tracker.is_disabled(102));
-        tracker.set_disabled(0x1000, MAP_OBJECT_INVALID, false);
-        assert!(!tracker.is_disabled(102) && tracker.is_disabled(101));
-        tracker.sync_gui(0x2000);
-        assert!(!tracker.is_disabled(101));
 
         map_clock_set(23.0 * 3600.0 + 50.0 * 60.0, 100.0, 60.0);
         assert_eq!(map_clock_query(115.0), Some((0, 5)));
