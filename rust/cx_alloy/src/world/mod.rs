@@ -51,6 +51,10 @@ pub mod targets {
     pub const OIT_FOLIAGE: u8 = 16;
     /// A sun cascade layer's depth: no colour, both faces, the depth clamp a directional view needs (the grass casts).
     pub const CAST: u8 = 17;
+    /// The particles' scene layer: the HDR target and the reactive mask.
+    pub const PARTICLES: u8 = 18;
+    /// The additive particles' display-space glow layer and the reactive mask.
+    pub const PARTICLES_GLOW: u8 = 19;
 }
 
 /// What a bind's program writes, for the variants that depend on it ([`WorldBind::flags`]).
@@ -64,6 +68,19 @@ pub mod flags {
     /// The OIT foliage writer (`LitOitFoliage`): of [`targets::OIT_FOLIAGE`]'s four lanes it writes the foliage
     /// pair and the revealage, where every other writer writes the accumulation and the revealage.
     pub const OIT_FOLIAGE: u8 = 8;
+    /// Writes the reactive mask (declares `fragReact`): the mask lane of [`targets::PARTICLES`] and
+    /// [`targets::PARTICLES_GLOW`] takes coverage over coverage, where a program that does not has it masked.
+    pub const REACT: u8 = 16;
+}
+
+/// How a batch draws with no vertex input ([`WorldBatch::plain`]).
+pub mod plain {
+    /// Indexed, from the arena's vertices and the draw table or the cull's commands.
+    pub const NO: u8 = 0;
+    /// Its `len` non-indexed commands (16 bytes each) from [`super::WorldFrame::commands`] at its `start`.
+    pub const COMMANDS: u8 = 1;
+    /// `len` vertices from vertex `start`, one instance, read by the vertex index alone.
+    pub const DIRECT: u8 = 2;
 }
 
 /// Which of the frame's world passes a record is ([`WorldFrame::kind`]): named in its LIVE line, said once each.
@@ -83,8 +100,11 @@ pub mod kind {
     pub const GRASS: u8 = 12;
     pub const GRASS_CAST: u8 = 13;
     pub const GRASS_MOTION: u8 = 14;
+    pub const PARTICLES: u8 = 15;
+    pub const PARTICLES_GLOW: u8 = 16;
+    pub const PARTICLE_MOTION: u8 = 17;
     /// One past the last.
-    pub const COUNT: u8 = 15;
+    pub const COUNT: u8 = 18;
 
     /// `k`'s name in a LIVE line.
     pub const fn name(k: u8) -> &'static str {
@@ -104,6 +124,9 @@ pub mod kind {
             GRASS => "the grass",
             GRASS_CAST => "the grass cascade casts",
             GRASS_MOTION => "the grass velocity",
+            PARTICLES => "the particles",
+            PARTICLES_GLOW => "the additive particles",
+            PARTICLE_MOTION => "the particle velocity",
             _ => "a world pass",
         }
     }
@@ -226,8 +249,8 @@ pub struct WorldBatch {
     pub drawn: u8,
     /// The shim's own (what to undo for a batch that sat out); not read here.
     pub tag: u8,
-    /// A plain batch reads no vertices, no index and no push: its `len` non-indexed commands (16 bytes each) from
-    /// [`WorldFrame::commands`] at its `start`, with no count, `layout` and `vertices` null.
+    /// A plain batch ([`plain`]) reads no vertices and no index, `layout` and `vertices` null, and pushes its
+    /// `push` as it is: [`plain::COMMANDS`] draws its commands with no count, [`plain::DIRECT`] its vertices.
     pub plain: u8,
     /// Its triangles are a strip.
     pub strip: u8,
@@ -326,7 +349,11 @@ impl WorldState {
                 .binds
                 .get(usize::try_from(b.bind).unwrap_or(usize::MAX))
                 .filter(|_| {
-                    if b.plain != 0 { !f.commands.is_null() } else { !f.index.is_null() && !b.layout.is_null() && !b.vertices.is_null() }
+                    match b.plain {
+                        plain::NO => !f.index.is_null() && !b.layout.is_null() && !b.vertices.is_null(),
+                        plain::COMMANDS => !f.commands.is_null(),
+                        _ => b.plain == plain::DIRECT,
+                    }
                 })
                 .and_then(|bind| Some((bind.prog, pipe_state(f, b, bind.flags)?)))
                 .and_then(|(prog, st)| match memo {
@@ -372,7 +399,7 @@ impl WorldState {
                 }
                 let at = usize::try_from(b.start).unwrap_or(usize::MAX);
                 let len = b.len as usize;
-                let direct = f.indirect == 0 && b.plain == 0;
+                let direct = f.indirect == 0 && b.plain == plain::NO;
                 if direct && at.checked_add(len).is_none_or(|end| end > input.counts.len() || end > input.offsets.len() || end > input.bases.len()) {
                     continue;
                 }
@@ -402,8 +429,13 @@ impl WorldState {
                 r.pipeline(pipe);
                 r.depth_state(b.depth);
                 r.raster_state(b.raster);
-                if b.plain != 0 {
-                    r.draw(Draw::PlainIndirect { commands: f.commands, offset: i64::from(b.start) * PLAIN_CMD_BYTES, max_draws: b.len });
+                if b.plain != plain::NO {
+                    r.push(0, bytemuck::bytes_of(&b.push));
+                    r.draw(if b.plain == plain::DIRECT {
+                        Draw::Plain { verts: b.len, insts: 1, first_vert: b.start, first_inst: 0 }
+                    } else {
+                        Draw::PlainIndirect { commands: f.commands, offset: i64::from(b.start) * PLAIN_CMD_BYTES, max_draws: b.len }
+                    });
                 } else if direct {
                     r.vertex_buffer(b.vertices, 0);
                     r.push(0, bytemuck::bytes_of(&WorldPush { draw_base: b.start, ..b.push }));
@@ -424,7 +456,7 @@ impl WorldState {
                 }
                 b.drawn = 1;
                 drawn += 1;
-                draws += b.len;
+                draws += if b.plain == plain::DIRECT { 1 } else { b.len };
             }
             r.close();
         });
@@ -547,6 +579,17 @@ pub fn pipe_state(f: &WorldFrame, b: &WorldBatch, prog_flags: u8) -> Option<Pipe
             blend[1] = blend_of(BlendFactor::Zero, BlendFactor::OneMinusSrcColor);
             blend[2] = if foliage { add } else { off };
             blend[3] = blend[2];
+        }
+        // the particles' class blend over the layer (the batch's pair), the mask coverage over coverage
+        targets::PARTICLES | targets::PARTICLES_GLOW => {
+            t.color_count = 2;
+            t.colors[0] = if b.targets == targets::PARTICLES { Format::Rgba16F as u8 } else { Format::Rgba8 as u8 };
+            t.colors[1] = Format::R8 as u8;
+            blend[1] = if prog_flags & flags::REACT != 0 {
+                blend_of(BlendFactor::One, BlendFactor::OneMinusSrcColor)
+            } else {
+                masked(ColorMask::all())
+            };
         }
         targets::COVER_DEPTH | targets::CAST => {
             t.color_count = 0;

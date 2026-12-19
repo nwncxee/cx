@@ -462,7 +462,7 @@ fn a_pass_without_depth_opens_none_and_an_inside_one_opens_nothing() {
     assert!(v.iter().any(|c| matches!(c, Cmd::DrawIndexedMulti { .. })));
 }
 
-/// A plain batch (the grass's): no vertex input, no index buffer, no push.
+/// A plain batch (the grass's): no vertex input, no index buffer, its own commands.
 fn plain(bind: i32, cmd: i32, targets: u8, strip: bool) -> WorldBatch {
     WorldBatch {
         layout: VertexLayoutId::default(),
@@ -476,7 +476,7 @@ fn plain(bind: i32, cmd: i32, targets: u8, strip: bool) -> WorldBatch {
 }
 
 #[test]
-fn plain_batches_draw_their_own_commands_with_no_vertices_index_or_push() {
+fn plain_batches_draw_their_own_commands_with_no_vertices_or_index() {
     let _serial = TEST_SERIAL.lock();
     let dev = FakeDevice::new(1);
     let (mut s, mut c) = (WorldState::fresh(0), ColourState::fresh(0));
@@ -488,16 +488,68 @@ fn plain_batches_draw_their_own_commands_with_no_vertices_index_or_push() {
     assert_eq!(dev.live("pipeline"), 2, "a strip and a list");
     let p = dev.s.borrow().last_pipe.unwrap();
     assert_eq!((p.topo, p.layout), (Topology::Triangles as u8, VertexLayoutId::default()));
-    let mut draws = Vec::new();
+    let (mut draws, mut pushes) = (Vec::new(), 0);
     for c in cmds(&r.words) {
         match c {
             Cmd::DrawIndirect(d) => draws.push((d.commands, d.offset, d.max_draws)),
-            Cmd::BindIndexBuffer(_) | Cmd::BindVertexBuffer(_) | Cmd::PushConstants { .. } => panic!("a plain batch binds none: {c:?}"),
+            Cmd::PushConstants { .. } => pushes += 1,
+            Cmd::BindIndexBuffer(_) | Cmd::BindVertexBuffer(_) => panic!("a plain batch binds none: {c:?}"),
             Cmd::DrawIndexedIndirect(_) | Cmd::DrawIndexedMulti { .. } => panic!("a plain batch draws no index"),
             _ => {}
         }
     }
     assert_eq!(draws, vec![(BufferId(30), 16, 1), (BufferId(30), 48, 1)]);
+    assert_eq!(pushes, 2, "each pushes its own block, as it is");
+}
+
+/// A direct plain batch (a particle group's): `len` vertices from vertex `start`.
+fn direct(bind: i32, first: i32, verts: i32, targets: u8, blend: u8, cut: f32) -> WorldBatch {
+    WorldBatch {
+        push: WorldPush { alpha_cut: cut, ..WorldPush::default() },
+        plain: plain::DIRECT,
+        blend,
+        ..plain(bind, first, targets, false)
+    }
+    .with_len(verts)
+}
+
+impl WorldBatch {
+    fn with_len(self, len: i32) -> Self {
+        Self { len, ..self }
+    }
+}
+
+#[test]
+fn direct_batches_draw_their_vertices_with_their_cut_and_the_particles_layers_blend() {
+    let _serial = TEST_SERIAL.lock();
+    let dev = FakeDevice::new(1);
+    let (mut s, mut c) = (WorldState::fresh(0), ColourState::fresh(0));
+    let h = c.add(&dev, ShaderId(1), ShaderId(2), &plan(), "particles");
+    // no commands and no index: a direct batch needs neither
+    let f = WorldFrame { index: BufferId::NULL, commands: BufferId::NULL, counts: BufferId::NULL, kind: kind::PARTICLES, ..frame() };
+    let react = WorldBind { flags: flags::REACT, ..bind(h) };
+    let mut batches = [direct(0, 12, 18, targets::PARTICLES, 2, 0.2), direct(0, 30, 6, targets::PARTICLES_GLOW, 3, -1.0)];
+    let r = run(&mut s, &mut c, &dev, &f, &mut batches, &[react]);
+    assert_eq!((r.out.status, r.out.drawn, r.out.draws, r.out.sat_out), (status::RECORDED, 2, 2, 0), "a group is one draw");
+    let (mut draws, mut cuts) = (Vec::new(), Vec::new());
+    for c in cmds(&r.words) {
+        match c {
+            Cmd::Draw(d) => draws.push((d.verts, d.insts, d.first_vert, d.first_inst)),
+            Cmd::PushConstants { bytes, .. } => cuts.push(bytemuck::pod_read_unaligned::<WorldPush>(bytes).alpha_cut),
+            _ => {}
+        }
+    }
+    assert_eq!(draws, vec![(18, 1, 12, 0), (6, 1, 30, 0)]);
+    assert_eq!(cuts, vec![0.2, -1.0], "each group's own cut");
+    let glow = dev.s.borrow().last_pipe.unwrap();
+    assert_eq!((glow.targets.color_count, glow.targets.colors[0], glow.targets.colors[1]), (2, Format::Rgba8 as u8, Format::R8 as u8));
+    assert_eq!((glow.blend[0].enable, glow.blend[0].src_rgb, glow.blend[0].dst_rgb), (1, BlendFactor::SrcAlpha as u8, BlendFactor::One as u8));
+    assert_eq!((glow.blend[1].enable, glow.blend[1].dst_rgb), (1, BlendFactor::OneMinusSrcColor as u8), "the mask takes coverage");
+    // a program with no mask output leaves the mask alone, and the scene layer is the HDR target
+    assert!(prewarm(&mut c, &dev, h, &f, &direct(0, 0, 6, targets::PARTICLES, 0, 0.2), 0));
+    let punch = dev.s.borrow().last_pipe.unwrap();
+    assert_eq!((punch.targets.colors[0], punch.blend[0].enable), (Format::Rgba16F as u8, 0));
+    assert_eq!((punch.blend[1].enable, punch.blend[1].masked), (0, ColorMask::all().bits()));
 }
 
 #[test]

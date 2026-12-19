@@ -53,12 +53,16 @@ public sealed unsafe partial class AlloyRenderer
     private const byte WorldTagPrepass = 1, WorldTagWasPrepassed = 2, WorldTagUntallied = 4, WorldTagCounted = 8;
 
     /// <summary><c>cx_alloy::world::flags</c>.</summary>
-    private const byte WorldFlagDeferred = 1, WorldFlagRefl = 2, WorldFlagProbeAlpha = 4, WorldFlagOitFoliage = 8;
+    private const byte WorldFlagDeferred = 1, WorldFlagRefl = 2, WorldFlagProbeAlpha = 4, WorldFlagOitFoliage = 8, WorldFlagReact = 16;
 
     /// <summary><c>cx_alloy::world::kind</c>.</summary>
     private const byte WorldKindGbuf = 0, WorldKindPrepass = 1, WorldKindDecal = 2, WorldKindCover = 3, WorldKindOitFront = 4,
                        WorldKindOit = 5, WorldKindBlended = 6, WorldKindWater = 7, WorldKindGlow = 8, WorldKindProbe = 9,
-                       WorldKindMirror = 10, WorldKindMover = 11, WorldKindGrass = 12, WorldKindGrassCast = 13, WorldKindGrassMotion = 14;
+                       WorldKindMirror = 10, WorldKindMover = 11, WorldKindGrass = 12, WorldKindGrassCast = 13, WorldKindGrassMotion = 14,
+                       WorldKindParticles = 15, WorldKindParticlesGlow = 16, WorldKindParticleMotion = 17;
+
+    /// <summary>A plain batch's draw (Rust `world::plain`): one of the commands the record is handed, or its vertices.</summary>
+    private const byte WorldPlainCommands = 1, WorldPlainDirect = 2;
 
     /// <summary>Start gathering world pass <paramref name="kind"/>.</summary>
     private static void VkWorldBegin(byte kind)
@@ -181,7 +185,7 @@ public sealed unsafe partial class AlloyRenderer
         {
             Prog = prog, LooseAt = loose, LooseLen = p.Block.Length, PassAt = pass,
             EngineAt = p.ReadsEngine ? VkEngine() : -1, OwnAt = w.NSampled, ImagesAt = w.NImages, StorageAt = w.NStorage,
-            StorageN = storage.Length,
+            StorageN = storage.Length, Flags = p.React ? WorldFlagReact : (byte)0,
         };
         sampledOwn.CopyTo(w.Sampled.AsSpan(w.NSampled));
         w.NSampled += sampledOwn.Length;
@@ -240,12 +244,35 @@ public sealed unsafe partial class AlloyRenderer
         o.Targets = (byte)targets;
         o.Blend = (byte)blend;
         o.Sorted = 1;
-        o.Plain = 1;
+        o.Plain = WorldPlainCommands;
         o.Strip = strip ? (byte)1 : (byte)0;
     }
 
-    /// <summary>The pipeline <see cref="VkWorldPlain"/>'s batch of program <paramref name="p"/> draws with, made ahead of
-    /// its first record (a prewarm step). False when Rust refused the program or the pipeline (logged). Cold.</summary>
+    /// <summary>Vertices <paramref name="first"/>..+<paramref name="verts"/>, read by the vertex index alone, join the
+    /// pass on the last bind (<see cref="VkWorldOwnBind"/>): a plain batch of one instance, culling back faces when
+    /// <paramref name="cull"/>, drawn under <paramref name="depth"/> into <paramref name="targets"/>, blended by engine
+    /// pair <paramref name="blend"/> (0 none), discarding at <paramref name="cut"/>.</summary>
+    private static void VkWorldDirect(int first, int verts, bool cull, DepthState depth, VkTargets targets, int blend, float cut)
+    {
+        VkWorldState w = _vkWorld;
+        VkRustRoom(ref w.Batches, w.NBatches + 1);
+        ref RustAlloyWorldBatch o = ref w.Batches[w.NBatches++];
+        o = default;
+        o.Push.AlphaCut = cut;
+        o.Bind = w.NBinds - 1;
+        o.Start = first;
+        o.Len = verts;
+        o.Depth = depth;
+        o.Raster = new RasterState(cull ? CullMode.Back : CullMode.None);
+        o.Targets = (byte)targets;
+        o.Blend = (byte)blend;
+        o.Sorted = 1;
+        o.Plain = WorldPlainDirect;
+    }
+
+    /// <summary>The pipeline a plain batch (<see cref="VkWorldPlain"/>, <see cref="VkWorldDirect"/>) of program
+    /// <paramref name="p"/> draws with, made ahead of its first record (a prewarm step). False when Rust refused the
+    /// program or the pipeline (logged). Cold.</summary>
     private static bool VkWorldPlainPipeline(VkBackend vk, VkProg p, bool strip, VkTargets targets, int blend = 0)
     {
         ulong prog = VkRustProg(vk, p);
@@ -256,9 +283,10 @@ public sealed unsafe partial class AlloyRenderer
         };
         var b = new RustAlloyWorldBatch
         {
-            Targets = (byte)targets, Blend = (byte)blend, Plain = 1, Strip = strip ? (byte)1 : (byte)0, Sorted = 1, Len = 1,
+            Targets = (byte)targets, Blend = (byte)blend, Plain = WorldPlainCommands, Strip = strip ? (byte)1 : (byte)0, Sorted = 1,
+            Len = 1,
         };
-        return RustHost.cxrs_alloy_world_pipeline(vk.Handle, prog, &f, &b, 0) != 0;
+        return RustHost.cxrs_alloy_world_pipeline(vk.Handle, prog, &f, &b, p.React ? WorldFlagReact : (byte)0) != 0;
     }
 
     /// <summary>The gathered pass into <paramref name="cl"/> (<see cref="VkWorldRecord"/>, spliced at once). False
