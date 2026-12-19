@@ -49,9 +49,16 @@ public sealed unsafe partial class AlloyRenderer
     /// <see cref="OitPass.OrderFree"/> -- and the pair and resolve made at the render size.</summary>
     private static bool VkOitArm(VkBackend vk, int w, int h, ExtenderLog log)
     {
+        if (_vkOit.Dev != vk) _vkOit = new VkOitState { Dev = vk, Group = VkHdrSpaceGroupFor(vk.Caps.MaxComputeInvocations) };
+        if (_gBlendEnd <= _gOpaqueEnd || _capturing || !OitPass.OrderFree) return false;
+        return VkOitReady(vk, w, h, log);
+    }
+
+    /// <summary>The pair and the composite made at the render size on <paramref name="vk"/>, whatever the frame holds.</summary>
+    private static bool VkOitReady(VkBackend vk, int w, int h, ExtenderLog log)
+    {
         VkOitState o = _vkOit;
         if (o.Dev != vk) _vkOit = o = new VkOitState { Dev = vk, Group = VkHdrSpaceGroupFor(vk.Caps.MaxComputeInvocations) };
-        if (_gBlendEnd <= _gOpaqueEnd || _capturing || !OitPass.OrderFree) return false;
         // the composite and its two pipelines, made once; Rust says a refusal once, and the class keeps its route's order
         RustAlloyOitOut r;
         RustHost.cxrs_alloy_oit_arm(vk.Handle, &r);
