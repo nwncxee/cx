@@ -25,6 +25,7 @@ pub mod pass_colour;
 pub mod pass_cull;
 pub mod pass_deferred;
 pub mod pass_env;
+pub mod pass_air;
 pub mod pass_bloom;
 pub mod pass_fog;
 pub mod pass_light;

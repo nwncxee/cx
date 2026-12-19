@@ -66,6 +66,7 @@ extern crate alloc;
 #[cfg(test)]
 extern crate std;
 
+pub mod air;
 pub mod bloom;
 pub mod caster;
 pub mod caster_gather;
@@ -150,6 +151,8 @@ pub const PASS_LIGHT_GRID: u8 = 53;
 pub const PASS_WEATHER: u8 = 54;
 /// The weather surface maps ([`wx_surface`]): seven compute stages.
 pub const PASS_WX_SURFACE: u8 = 55;
+/// The air pass ([`air`]): the dust march (its lift and draws are colour programs).
+pub const PASS_AIR: u8 = 56;
 
 /// Loads one program slot of `pass`. 0 or a refusal code; [`status::BAD_SLOT`] for an unknown pass or slot.
 pub fn load_program(dev: &impl PassDevice, pass: u8, slot: u8, a: &[u8], b: &[u8], last: bool) -> u8 {
@@ -165,6 +168,7 @@ pub fn load_program(dev: &impl PassDevice, pass: u8, slot: u8, a: &[u8], b: &[u8
         PASS_LIGHT_GRID => light_grid::LIGHT_GRID.lock().load_program(dev, slot, a, b, last),
         PASS_WEATHER => weather::WEATHER.lock().load_program(dev, slot, a, b, last),
         PASS_WX_SURFACE => wx_surface::WX_SURFACE.lock().load_program(dev, slot, a, b, last),
+        PASS_AIR => air::AIR.lock().load_program(dev, slot, a, b, last),
         _ => status::BAD_SLOT,
     }
 }
@@ -200,6 +204,7 @@ pub fn drop_programs(dev: &impl PassDevice, pass: u8) -> bool {
         PASS_LIGHT_GRID => light_grid::LIGHT_GRID.lock().drop_programs(dev),
         PASS_WEATHER => weather::WEATHER.lock().drop_programs(dev),
         PASS_WX_SURFACE => wx_surface::WX_SURFACE.lock().drop_programs(dev),
+        PASS_AIR => air::AIR.lock().drop_programs(dev),
         _ => return false,
     }
     true
@@ -226,6 +231,7 @@ pub fn forget_device(key: usize) {
     light_grid::LIGHT_GRID.lock().forget(key);
     weather::WEATHER.lock().forget(key);
     wx_surface::WX_SURFACE.lock().forget(key);
+    air::AIR.lock().forget(key);
 }
 
 /// Serialises tests that share the process-wide owners (a test module, so the statics gate does not count it).
