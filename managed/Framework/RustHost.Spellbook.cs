@@ -78,6 +78,34 @@ public struct CxRadialSlotEntry
     public uint SpellId;
 }
 
+/// <summary>One auto-buff sequence step: a spell cast on the caster (<c>cx_core::services::autobuff::BuffStep</c>).</summary>
+[StructLayout(LayoutKind.Sequential)]
+public struct CxBuffStep
+{
+    public uint SpellId;
+    public byte ClassIdx;
+    public byte DomainLevel;
+    public byte Meta;
+    /// <summary>Bit 0: a Cleric/Druid spontaneous conversion.</summary>
+    public byte Flags;
+}
+
+/// <summary>A paced run over an auto-buff sequence (<c>cx_core::services::autobuff::BuffRun</c>).</summary>
+[StructLayout(LayoutKind.Sequential)]
+public struct CxBuffRun
+{
+    /// <summary>0 idle, 1 about to send <see cref="Step"/>, 2 waiting for it to be spent.</summary>
+    public byte Phase;
+    public byte UsesBefore;
+    public ushort Step;
+    public ushort Count;
+    public ushort Cast;
+    public ushort Skipped;
+    public ushort Pad0;
+    public uint Pad1;
+    public long SentAtMs;
+}
+
 /// <summary>Vertical band coordinates for Quickcast's metamagic bar and scrollable spell body.</summary>
 [StructLayout(LayoutKind.Sequential)]
 public struct CxQuickcastChromeBands
@@ -90,6 +118,76 @@ public struct CxQuickcastChromeBands
 
 public static unsafe partial class RustHost
 {
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    private static extern byte cxrs_spell_quickcast_right_click_self(byte enabled, byte shift, byte usesLeft, ushort targetType, byte hostile);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    private static extern uint cxrs_spell_encode_buff_seq(CxBuffStep* steps, uint count, byte* outBuf, uint outCap);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    private static extern uint cxrs_spell_decode_buff_seq(byte* data, uint len, CxBuffStep* outSteps, uint outCap);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    private static extern void cxrs_spell_buff_run_start(ushort count, CxBuffRun* outRun);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    private static extern byte cxrs_spell_buff_run_tick(CxBuffRun* run, long nowMs, byte usesLeft, long stallMs);
+
+    /// <summary>Whether a right-click on a Quickcast spell casts it on the caster at once instead of opening its menu.</summary>
+    internal static bool SpellQuickcastRightClickSelf(bool enabled, bool shift, byte usesLeft, ushort targetType, bool hostile)
+        => cxrs_spell_quickcast_right_click_self(
+            enabled ? (byte)1 : (byte)0, shift ? (byte)1 : (byte)0, usesLeft, targetType, hostile ? (byte)1 : (byte)0) != 0;
+
+    /// <summary>Encode an auto-buff sequence to compact ASCII; a step that does not fit whole is left out.</summary>
+    internal static int SpellEncodeBuffSeq(ReadOnlySpan<CxBuffStep> steps, Span<byte> outBuf)
+    {
+        fixed (CxBuffStep* ps = steps)
+        fixed (byte* po = outBuf)
+            return (int)cxrs_spell_encode_buff_seq(ps, (uint)steps.Length, po, (uint)outBuf.Length);
+    }
+
+    /// <summary>Decode an auto-buff sequence, passing over records no cast can carry.</summary>
+    internal static int SpellDecodeBuffSeq(ReadOnlySpan<byte> data, Span<CxBuffStep> outSteps)
+    {
+        fixed (byte* pd = data)
+        fixed (CxBuffStep* po = outSteps)
+            return (int)cxrs_spell_decode_buff_seq(pd, (uint)data.Length, po, (uint)outSteps.Length);
+    }
+
+    /// <summary>A run about to send step 0 of <paramref name="count"/>.</summary>
+    internal static CxBuffRun SpellBuffRunStart(int count)
+    {
+        CxBuffRun run;
+        cxrs_spell_buff_run_start((ushort)Math.Clamp(count, 0, ushort.MaxValue), &run);
+        return run;
+    }
+
+    /// <summary>Advance a run given the live uses of its current step; returns a <see cref="BuffAct"/> value.</summary>
+    internal static byte SpellBuffRunTick(ref CxBuffRun run, long nowMs, byte usesLeft, long stallMs)
+    {
+        fixed (CxBuffRun* p = &run)
+            return cxrs_spell_buff_run_tick(p, nowMs, usesLeft, stallMs);
+    }
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    private static extern byte cxrs_spell_buff_key_action(byte running, byte sameSequence);
+
+    /// <summary>What a sequence's hotkey does given the run in progress; returns a <see cref="BuffKeyAct"/> value.</summary>
+    internal static byte SpellBuffKeyAction(bool running, bool sameSequence)
+        => cxrs_spell_buff_key_action(running ? (byte)1 : (byte)0, sameSequence ? (byte)1 : (byte)0);
+
+    /// <summary>What <see cref="SpellBuffKeyAction"/> answers (<c>BUFF_KEY_*</c> in <c>cx_core</c>).</summary>
+    internal static class BuffKeyAct
+    {
+        internal const byte Start = 0, Stop = 1, Busy = 2;
+    }
+
+    /// <summary>What <see cref="SpellBuffRunTick"/> asks for (<c>BUFF_ACT_*</c> in <c>cx_core</c>).</summary>
+    internal static class BuffAct
+    {
+        internal const byte None = 0, Cast = 1, Skip = 2, Done = 3, Stalled = 4;
+    }
+
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern ulong cxrs_spell_pack_id(ushort spellId, byte classIdx, byte domainLevel, byte meta, byte spontaneous);
 

@@ -172,11 +172,239 @@ internal static class SpellbookSelfCheck
         panel.Close();
 
         // 9. Per-(server, character) IdentityKey never collides across servers or long hostnames
-        string idSrvA = SpellbookStore.IdentityKey("play.very-long-persistent-world-hostname.example:5121" + PlayerIdentity.Sep + "Elminster");
-        string idSrvB = SpellbookStore.IdentityKey("play.very-long-persistent-world-hostname.example:5121" + PlayerIdentity.Sep + "Drizzt");
-        string idOtherSrv = SpellbookStore.IdentityKey("other.server.example:5121" + PlayerIdentity.Sep + "Elminster");
+        string idSrvA = SpellbookStore.HostIdentityKey("play.very-long-persistent-world-hostname.example:5121" + PlayerIdentity.Sep + "Elminster");
+        string idSrvB = SpellbookStore.HostIdentityKey("play.very-long-persistent-world-hostname.example:5121" + PlayerIdentity.Sep + "Drizzt");
+        string idOtherSrv = SpellbookStore.HostIdentityKey("other.server.example:5121" + PlayerIdentity.Sep + "Elminster");
         check.Expect(idSrvA != idSrvB && idSrvA != idOtherSrv && idSrvA.Contains("elminster") && idSrvB.Contains("drizzt"),
             $"SpellbookStore.IdentityKey preserves both server and character without truncation collisions ('{idSrvA}' vs '{idSrvB}' vs '{idOtherSrv}')");
+
+        // 9b. A character's data is keyed by the server's host without its port, so the servers one world runs on
+        // one address share it, and what older builds filed per port is copied over once. Oracle: the key and entry
+        // names as cx.cfg holds them (lower case, '_' for punctuation), seeded below by hand in the per-port form.
+        string shardA = "203.0.113.7:5121" + PlayerIdentity.Sep + "Elminster";
+        string shardB = "203.0.113.7:5122" + PlayerIdentity.Sep + "Elminster";
+        string elsewhere = "203.0.113.8:5121" + PlayerIdentity.Sep + "Elminster";
+        var savedMigEx = SpellbookKnobs.Exclusions.Pairs;
+        var savedMigMl = SpellbookKnobs.MemLoadouts.Pairs;
+        var savedMigSeq = SpellbookKnobs.BuffSeqs.Pairs;
+        var savedMigAct = SpellbookKnobs.BuffActive.Pairs;
+        var savedMigKeys = SpellbookKnobs.BuffKeys.Pairs;
+        var savedMigDone = SpellbookKnobs.Migrated.Pairs;
+        try
+        {
+            string mlP = SpellbookKnobs.MemLoadouts.Prefix + ".", exP = SpellbookKnobs.Exclusions.Prefix + ".";
+            var seedMl = new List<KeyValuePair<string, string>>(savedMigMl)
+            {
+                new(mlP + "203_0_113_7_5121__elminster.c10.boss", "1:32:0:0"),
+                new(mlP + "203_0_113_7_5122__elminster.c10.boss", "2:10:0:0"),
+                new(mlP + "203_0_113_7_5121__elminster.c10.travel", "3:58:1:0"),
+                new(mlP + "203_0_113_8_5121__elminster.c10.far", "4:99:0:0"),
+                new(mlP + "203_0_113_7_5121__elminsterx.c10.other", "5:77:0:0"),
+            };
+            SpellbookKnobs.MemLoadouts.Replace(seedMl);
+            var seedEx = new List<KeyValuePair<string, string>>(savedMigEx)
+            {
+                new(exP + "203_0_113_7_5121__elminster", RustHost.SpellEncodeExclusions(new uint[] { 58 })),
+            };
+            SpellbookKnobs.Exclusions.Replace(seedEx);
+            SpellbookStore.ForgetMigrationCache();
+
+            string keyB = SpellbookStore.IdentityKey(shardB), keyA = SpellbookStore.IdentityKey(shardA);
+            string keyElsewhere = SpellbookStore.HostIdentityKey(elsewhere);
+            List<string> migrated = SpellbookStore.ListMemLoadouts(shardA, 10);
+            Span<CxLoadoutEntry> boss = stackalloc CxLoadoutEntry[4];
+            int bossN = SpellbookStore.LoadMemLoadout(shardA, 10, "boss", boss);
+            var seen = new HashSet<uint>();
+            SpellbookStore.LoadExclusions(shardB, seen);
+            check.Expect(keyB == "203_0_113_7__elminster" && keyA == keyB && keyElsewhere == "203_0_113_8__elminster",
+                $"IdentityKey drops the port and keeps the host, so two ports of one address share a character and another address does not (B='{keyB}', A='{keyA}', other='{keyElsewhere}')");
+            check.Expect(migrated.Count == 2 && migrated[0] == "boss" && migrated[1] == "travel"
+                      && bossN == 1 && boss[0].Level == 2 && boss[0].SpellId == 10
+                      && seen.Count == 1 && seen.Contains(58),
+                $"per-port entries of every port of the host are copied over, the current server's winning a shared name, and no other host's or character's (names={string.Join(",", migrated)}, boss=L{boss[0].Level}:{boss[0].SpellId}, excl={seen.Count})");
+
+            SpellbookStore.DeleteMemLoadout(shardA, 10, "travel");
+            SpellbookStore.ForgetMigrationCache();
+            List<string> afterDelete = SpellbookStore.ListMemLoadouts(shardB, 10);
+            bool legacyKept = false;
+            foreach (var kv in SpellbookKnobs.MemLoadouts.Pairs)
+                legacyKept |= kv.Key == mlP + "203_0_113_7_5121__elminster.c10.travel";
+            check.Expect(afterDelete.Count == 1 && afterDelete[0] == "boss" && legacyKept,
+                $"the copy runs once: a loadout deleted afterwards stays deleted in a new session, and the per-port entry is left in place (names={string.Join(",", afterDelete)}, legacy={legacyKept})");
+
+            ReadOnlySpan<CxBuffStep> stored = stackalloc CxBuffStep[]
+            {
+                new() { SpellId = 358, ClassIdx = 1, DomainLevel = 0, Meta = MetaMagicDef.Extend, Flags = 0 },
+                new() { SpellId = 74, ClassIdx = 0, DomainLevel = 3, Meta = 0, Flags = 1 },
+            };
+            SpellbookStore.SaveBuffSeq(shardB, "Pre Fight", stored);
+            SpellbookStore.SaveBuffSeq(shardB, "Empty", default);
+            Span<CxBuffStep> storedBack = stackalloc CxBuffStep[8];
+            int storedN = SpellbookStore.LoadBuffSeq(shardA, "Pre Fight", storedBack);
+            int emptyN = SpellbookStore.LoadBuffSeq(shardA, "Empty", storedBack[4..]);
+            List<string> seqNames = SpellbookStore.ListBuffSeqs(shardA);
+            check.Expect(storedN == 2 && storedBack[0].SpellId == 358 && storedBack[0].ClassIdx == 1 && storedBack[0].Meta == MetaMagicDef.Extend
+                      && storedBack[1].SpellId == 74 && storedBack[1].DomainLevel == 3 && storedBack[1].Flags == 1
+                      && emptyN == 0 && seqNames.Count == 2 && seqNames.Contains("empty") && seqNames.Contains("pre_fight"),
+                $"a buff sequence saved on one port reads back on another, and an empty one keeps its name (n={storedN}, empty={emptyN}, names={string.Join(",", seqNames)})");
+            SpellbookStore.SaveBuffKey(shardB, "Pre Fight", "Shift+F5");
+            string keyOnA = SpellbookStore.LoadBuffKey(shardA, "pre_fight"), keyUnset = SpellbookStore.LoadBuffKey(shardA, "Empty");
+            SpellbookStore.DeleteBuffSeq(shardA, "Pre Fight");
+            string keyGone = SpellbookStore.LoadBuffKey(shardB, "Pre Fight");
+            var taken = new List<string> { "buffs", "buffs_2", "travel" };
+            check.Expect(keyOnA == "Shift+F5" && keyUnset == "" && keyGone == ""
+                      && SpellbookService.NextBuffSeqName(new List<string> { "travel" }) == "Buffs"
+                      && SpellbookService.NextBuffSeqName(taken) == "Buffs_3"
+                      && RustHost.SpellBuffKeyAction(false, false) == 0 && RustHost.SpellBuffKeyAction(true, true) == 1
+                      && RustHost.SpellBuffKeyAction(true, false) == 2,
+                $"a sequence keeps its own hotkey until it is deleted, a menu-made sequence takes the next free default name, and a hotkey is refused while another sequence runs (key='{keyOnA}', unset='{keyUnset}', gone='{keyGone}')");
+            check.Expect(SpellbookStore.StripPort("203.0.113.7:5121") == "203.0.113.7" && SpellbookStore.StripPort("203.0.113.7") == "203.0.113.7"
+                      && SpellbookStore.StripPort("host:") == "host:" && SpellbookStore.StripPort("host:123456") == "host:123456"
+                      && SpellbookStore.StripPort("Singleplayer") == "Singleplayer" && SpellbookStore.StripPort("") == "",
+                "StripPort drops only a trailing :port of one to five digits");
+        }
+        finally
+        {
+            SpellbookKnobs.Exclusions.Replace(savedMigEx);
+            SpellbookKnobs.MemLoadouts.Replace(savedMigMl);
+            SpellbookKnobs.BuffSeqs.Replace(savedMigSeq);
+            SpellbookKnobs.BuffActive.Replace(savedMigAct);
+            SpellbookKnobs.BuffKeys.Replace(savedMigKeys);
+            SpellbookKnobs.Migrated.Replace(savedMigDone);
+            SpellbookStore.ForgetMigrationCache();
+        }
+
+        // 9c. Auto-buff codec and paced run (oracle: the documented record text, and a run walked by hand:
+        // actions are 0 none, 1 cast, 2 skip, 3 done, 4 stalled).
+        Span<byte> seqBuf = stackalloc byte[64];
+        ReadOnlySpan<CxBuffStep> seqIn = stackalloc CxBuffStep[]
+        {
+            new() { SpellId = 102, ClassIdx = 1, DomainLevel = 0, Meta = 2, Flags = 0 },
+            new() { SpellId = 7, ClassIdx = 0, DomainLevel = 3, Meta = 0, Flags = 1 },
+        };
+        string seqText = Encoding.ASCII.GetString(seqBuf[..RustHost.SpellEncodeBuffSeq(seqIn, seqBuf)]);
+        Span<CxBuffStep> seqBack = stackalloc CxBuffStep[4];
+        int seqN = RustHost.SpellDecodeBuffSeq("9,2,0,4,0;bad;5,8,0,0,0;5,0,0,3,0"u8, seqBack);
+        check.Expect(seqText == "102,1,0,2,0;7,0,3,0,1" && seqN == 1 && seqBack[0].SpellId == 9 && seqBack[0].ClassIdx == 2 && seqBack[0].Meta == 4,
+            $"buff sequence codec writes spell,class,domain,meta,flags records and drops a bad class slot or a double metamagic (text='{seqText}', n={seqN})");
+
+        CxBuffRun run = RustHost.SpellBuffRunStart(2);
+        byte actSkip = RustHost.SpellBuffRunTick(ref run, 1000, 0, 15000);
+        byte actCast = RustHost.SpellBuffRunTick(ref run, 1200, 2, 15000);
+        byte actWait = RustHost.SpellBuffRunTick(ref run, 9000, 2, 15000);
+        int waitingStep = run.Step;
+        byte actSpent = RustHost.SpellBuffRunTick(ref run, 9200, 1, 15000);
+        byte actDone = RustHost.SpellBuffRunTick(ref run, 9400, 0, 15000);
+        CxBuffRun stall = RustHost.SpellBuffRunStart(1);
+        byte stallCast = RustHost.SpellBuffRunTick(ref stall, 0, 1, 15000);
+        byte stallWait = RustHost.SpellBuffRunTick(ref stall, 14999, 1, 15000);
+        byte stallEnd = RustHost.SpellBuffRunTick(ref stall, 15000, 1, 15000);
+        check.Expect(actSkip == 2 && actCast == 1 && actWait == 0 && waitingStep == 1 && actSpent == 0 && actDone == 3
+                  && run.Cast == 1 && run.Skipped == 1 && run.Phase == 0,
+            $"a buff run skips a spent step, sends one cast, sends nothing more until it is spent, then finishes (acts={actSkip},{actCast},{actWait},{actSpent},{actDone}, cast={run.Cast}, skipped={run.Skipped})");
+        check.Expect(stallCast == 1 && stallWait == 0 && stallEnd == 4 && stall.Phase == 0 && stall.Cast == 0,
+            $"a buff run stops when its cast is still unspent at the stall time, not before (acts={stallCast},{stallWait},{stallEnd})");
+
+        // 9d. Buffs tab: sequence pills select, the row buttons reorder and remove, Run toggles, and New names a
+        // sequence. Oracle: the tab's layout at scale 1 with 8 px test glyphs -- bar at Y+58 (24 high), list rows
+        // from Y+110 (28 high, 1 apart), and 22 px row buttons ending 14 px inside the right edge, 3 px apart.
+        {
+            var buffSnap = SnapWithCosts(0, "selfcheck_buffs" + PlayerIdentity.Sep + "Tester");
+            var buffWiz = new CasterClassView { MultiClassIdx = 0, ClassId = 10, ClassName = "Wizard", MemorizesSpells = true };
+            buffWiz.ClearLevels();
+            buffSnap.Classes.Add(buffWiz);
+            var stoneskin = new SpellInfo { SpellId = 358, Name = "Stoneskin", Icon = "is_stone", TargetType = 3, Defined = true };
+            var haste = new SpellInfo { SpellId = 78, Name = "Haste", Icon = "is_haste", TargetType = 3, Defined = true };
+            buffSnap.ReadySpells.Add(new ReadySpellEntry(358, 0, 10, 4, 0, 0, false, 2, stoneskin));
+            buffSnap.ReadySpells.Add(new ReadySpellEntry(78, 0, 10, 3, 0, 0, false, 1, haste));
+            var buffModel = new AutoBuffState { Active = "Pre_Fight" };
+            buffModel.Names.Add("Pre_Fight");
+            buffModel.Names.Add("Travel");
+            buffModel.Steps.Add(new CxBuffStep { SpellId = 358 });
+            buffModel.Steps.Add(new CxBuffStep { SpellId = 78 });
+
+            var buffBook = new SpellbookWindow
+            {
+                Open = true,
+                LookupSpell = id => id == 358 ? stoneskin : id == 78 ? haste : null,
+                Buffs = buffModel,
+            };
+            string pickedSeq = "", createdSeq = "";
+            int movedIdx = -1, movedBy = 0, removedIdx = -1, runToggles = 0;
+            buffBook.OnBuffSelect = n => pickedSeq = n;
+            buffBook.OnBuffNew = n => createdSeq = n;
+            buffBook.OnBuffMove = (i, d) => { movedIdx = i; movedBy = d; };
+            buffBook.OnBuffRemove = i => removedIdx = i;
+            buffBook.OnBuffRunToggle = () => runToggles++;
+            string boundKey = "unset";
+            int keySets = 0;
+            buffBook.OnBuffKey = k => { boundKey = k; keySets++; };
+            buffBook.Layout(1280, 720, 1f);
+            var tabBg = new VertexBatch(body.SolidU, body.SolidV);
+            var tabFg = new VertexBatch(small.SolidU, small.SolidV);
+            var tabIcons = new List<SpellIconQuad>();
+            void DrawTab()
+            {
+                tabBg.Clear(); tabFg.Clear(); tabIcons.Clear();
+                buffBook.Draw(buffSnap, new HashSet<uint>(), null, tabBg, tabFg, body, small, tabIcons);
+            }
+            void Click(float x, float y)
+            {
+                buffBook.MouseButton(true, 1, x, y);
+                buffBook.MouseButton(false, 1, x, y);
+            }
+
+            float barMidY = buffBook.Y + 70f, row0Y = buffBook.Y + 124f, row1Y = buffBook.Y + 153f;
+            float right = buffBook.X + buffBook.W;
+            float removeX = right - 25f, downX = right - 50f, upX = right - 75f;
+
+            DrawTab();
+            Click(removeX, row0Y);
+            bool classTabIgnores = removedIdx == -1 && !buffBook.BuffTabShown;
+
+            buffBook.ShowBuffTab(true);
+            DrawTab();
+            bool twoIcons = tabIcons.Count == 2 && tabIcons[0].ResRef == "is_stone" && tabIcons[1].ResRef == "is_haste";
+            Click(upX, row0Y);
+            bool firstCannotRise = movedIdx == -1;
+            Click(downX, row0Y);
+            bool firstSinks = movedIdx == 0 && movedBy == 1;
+            Click(upX, row1Y);
+            bool secondRises = movedIdx == 1 && movedBy == -1;
+            Click(removeX, row1Y);
+            Click(right - 8f - 62f, barMidY);
+            Click(buffBook.X + 129f, barMidY);
+            check.Expect(classTabIgnores && twoIcons && firstCannotRise && firstSinks && secondRises
+                      && removedIdx == 1 && runToggles == 1 && pickedSeq == "Travel",
+                $"Buffs tab lists the steps and routes reorder, remove, Run and sequence picks (class={classTabIgnores}, icons={tabIcons.Count}, up0={firstCannotRise}, down0={firstSinks}, up1={secondRises}, removed={removedIdx}, runs={runToggles}, picked='{pickedSeq}')");
+
+            Click(right - 8f - 118f, barMidY);
+            bool modalUp = buffBook.WantsKeyboard;
+            buffBook.Type("Dungeon");
+            buffBook.Key(0x0D, 0);
+            // The Key button ("Key: none", 72 px of text + 10) ends 4 px left of New, so its middle is 189 px inside
+            // the right pad; SDL codes: 'f' 0x66, Left Shift 0x400000E1, Backspace 0x08, Escape 0x1B; Shift mods 0x0003.
+            DrawTab();
+            float keyBtnX = right - 8f - 189f;
+            Click(keyBtnX, barMidY);
+            bool waiting = buffBook.WantsKeyboard;
+            buffBook.Key(0x400000E1, 0x0001);
+            bool modifierWaits = buffBook.WantsKeyboard && keySets == 0;
+            buffBook.Key(0x66, 0x0001);
+            string chordKey = boundKey;
+            bool captureEnds = !buffBook.WantsKeyboard;
+            DrawTab();
+            Click(keyBtnX, barMidY);
+            buffBook.Key(0x1B, 0);
+            bool escapeKeeps = keySets == 1 && !buffBook.WantsKeyboard && buffBook.Open;
+            DrawTab();
+            Click(keyBtnX, barMidY);
+            buffBook.Key(0x08, 0);
+            check.Expect(waiting && modifierWaits && chordKey == "Shift+F" && captureEnds && escapeKeeps && boundKey == "" && keySets == 2,
+                $"Buffs tab's Key button takes the next press with its modifiers as the sequence's hotkey, Escape keeps the old one and Backspace clears it (waiting={waiting}, mod={modifierWaits}, chord='{chordKey}', ended={captureEnds}, esc={escapeKeeps}, cleared='{boundKey}', sets={keySets})");
+            check.Expect(modalUp && createdSeq == "Dungeon" && !buffBook.WantsKeyboard,
+                $"Buffs tab's New asks for a name and hands it over on Enter (modal={modalUp}, created='{createdSeq}')");
+        }
 
         // 10. Cross-character profile cloning handles missing module spells, unknown spells, ClassIdx remapping & page names
         string srcChar = "selfcheck_srv_a" + PlayerIdentity.Sep + "SourceMage";
@@ -1938,6 +2166,35 @@ internal static class SpellbookSelfCheck
                 qc.MouseButton(false, 3, tileX, lv1Y, 0);
                 check.Expect(spellRmb && ctxSpellId == 107,
                     $"click-through still opens spell context menu on right-click (rmb={spellRmb}, sid={ctxSpellId})");
+
+                // spellbook.qcrightself: a right-click casts a buff on self at once, Shift still asks for the menu,
+                // and a hostile spell that cannot target the caster (Magic Missile, creature only) keeps its menu.
+                bool savedRightSelf = SpellbookKnobs.QuickcastRightSelf.V;
+                try
+                {
+                    SpellbookKnobs.QuickcastRightSelf.Set(true);
+                    uint selfCastId = 0; bool selfForced = false;
+                    qc.OnCast = (e, self) => { selfCastId = e.SpellId; selfForced = self; };
+                    ctxSpellId = 0;
+                    qc.MouseButton(true, 3, tileX, lv4Y, 0);
+                    qc.MouseButton(false, 3, tileX, lv4Y, 0);
+                    bool buffSelfCast = selfCastId == 358 && selfForced && ctxSpellId == 0;
+                    selfCastId = 0;
+                    qc.MouseButton(true, 3, tileX, lv4Y, SdlKeymod.Shift);
+                    qc.MouseButton(false, 3, tileX, lv4Y, SdlKeymod.Shift);
+                    bool shiftOpensMenu = selfCastId == 0 && ctxSpellId == 358;
+                    ctxSpellId = 0;
+                    qc.MouseButton(true, 3, tileX, lv1Y, 0);
+                    qc.MouseButton(false, 3, tileX, lv1Y, 0);
+                    bool hostileKeepsMenu = selfCastId == 0 && ctxSpellId == 107;
+                    check.Expect(buffSelfCast && shiftOpensMenu && hostileKeepsMenu,
+                        $"qcrightself casts a buff on self on right-click, keeps Shift+right-click and hostile spells on the menu (self={buffSelfCast}, shift={shiftOpensMenu}, hostile={hostileKeepsMenu})");
+                }
+                finally
+                {
+                    SpellbookKnobs.QuickcastRightSelf.Set(savedRightSelf);
+                    qc.OnCast = (e, _) => castId = e.SpellId;
+                }
 
                 // Unlocked with click-through: title bar still drags/claims pointer while empty body remains click-through.
                 SpellbookKnobs.QuickcastLocked.Set(false);
