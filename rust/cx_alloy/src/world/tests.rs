@@ -553,6 +553,42 @@ fn direct_batches_draw_their_vertices_with_their_cut_and_the_particles_layers_bl
 }
 
 #[test]
+fn a_beam_draws_its_own_table_entry_with_its_format_added_into_the_scene_layer() {
+    let _serial = TEST_SERIAL.lock();
+    let dev = FakeDevice::new(1);
+    let (mut s, mut c) = (WorldState::fresh(0), ColourState::fresh(0));
+    let h = c.add(&dev, ShaderId(1), ShaderId(2), &plan(), "beams");
+    let f = WorldFrame { indirect: 0, commands: BufferId::NULL, counts: BufferId::NULL, kind: kind::BEAMS, ..frame() };
+    let shaft = |draw| WorldBatch {
+        depth: DepthState { test: 1, write: 0, compare: CompareOp::GreaterEqual as u8 },
+        raster: RasterState::default(),
+        blend: 3,
+        sorted: 1,
+        ..batch(0, draw, 1, targets::PARTICLES)
+    };
+    let mut batches = [shaft(2), shaft(5)];
+    let r = run(&mut s, &mut c, &dev, &f, &mut batches, &[WorldBind { flags: flags::REACT, ..bind(h) }]);
+    assert_eq!((r.out.status, r.out.drawn, r.out.draws), (status::RECORDED, 2, 2));
+    let draws: Vec<_> = cmds(&r.words)
+        .into_iter()
+        .filter_map(|c| match c {
+            Cmd::DrawIndexedMulti { counts, first_indices, base_vertices, .. } => {
+                Some((counts.to_vec(), first_indices.to_vec(), base_vertices.to_vec()))
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(draws, vec![(vec![5], vec![12], vec![102]), (vec![8], vec![15], vec![105])], "each beam its own entry");
+    let p = dev.s.borrow().last_pipe.unwrap();
+    assert_eq!(p.layout, VertexLayoutId(4), "the beam's arena format");
+    assert_eq!(
+        (p.targets.colors[0], p.blend[0].src_rgb, p.blend[0].dst_rgb),
+        (Format::Rgba16F as u8, BlendFactor::SrcAlpha as u8, BlendFactor::One as u8)
+    );
+    assert_eq!((p.blend[1].enable, p.blend[1].dst_rgb), (1, BlendFactor::OneMinusSrcColor as u8), "the mask takes coverage");
+}
+
+#[test]
 fn a_plain_batch_with_no_commands_sits_out_and_a_cast_clamps() {
     let _serial = TEST_SERIAL.lock();
     let dev = FakeDevice::new(1);

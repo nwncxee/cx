@@ -43,6 +43,9 @@ public sealed unsafe partial class AlloyRenderer
         public ImageBinding[] Sampled = new ImageBinding[256], Images = new ImageBinding[16];
         public BufferBinding[] Storage = new BufferBinding[8];
         public VkRustReads Reads;
+        /// <summary>The draw table a pass with its own (<see cref="VkWorldOwnDraws"/>) reads in place of the frame's.</summary>
+        public int[]? Counts, Bases;
+        public nint[]? Offsets;
     }
 
     private static readonly VkWorldState _vkWorld = new();
@@ -59,7 +62,7 @@ public sealed unsafe partial class AlloyRenderer
     private const byte WorldKindGbuf = 0, WorldKindPrepass = 1, WorldKindDecal = 2, WorldKindCover = 3, WorldKindOitFront = 4,
                        WorldKindOit = 5, WorldKindBlended = 6, WorldKindWater = 7, WorldKindGlow = 8, WorldKindProbe = 9,
                        WorldKindMirror = 10, WorldKindMover = 11, WorldKindGrass = 12, WorldKindGrassCast = 13, WorldKindGrassMotion = 14,
-                       WorldKindParticles = 15, WorldKindParticlesGlow = 16, WorldKindParticleMotion = 17;
+                       WorldKindParticles = 15, WorldKindParticlesGlow = 16, WorldKindParticleMotion = 17, WorldKindBeams = 18;
 
     /// <summary>A plain batch's draw (Rust `world::plain`): one of the commands the record is handed, or its vertices.</summary>
     private const byte WorldPlainCommands = 1, WorldPlainDirect = 2;
@@ -76,6 +79,18 @@ public sealed unsafe partial class AlloyRenderer
         w.Slots = default;
         w.NBatches = w.NBinds = w.NSampled = w.NImages = w.NStorage = 0;
         w.Reads = default;
+        w.Counts = w.Bases = null;
+        w.Offsets = null;
+    }
+
+    /// <summary>The pass being gathered draws its direct indexed batches from the caller's own table -- entry k an
+    /// index count, an index byte offset and a base vertex -- rather than the frame's.</summary>
+    private static void VkWorldOwnDraws(int[] counts, nint[] offsets, int[] bases)
+    {
+        VkWorldState w = _vkWorld;
+        w.Counts = counts;
+        w.Offsets = offsets;
+        w.Bases = bases;
     }
 
     /// <summary>Shader reload: the programs go, and the next world pass says LIVE again.</summary>
@@ -226,6 +241,28 @@ public sealed unsafe partial class AlloyRenderer
         o.Sorted = 1;
     }
 
+    /// <summary>Entry <paramref name="draw"/> of the pass's own draw table (<see cref="VkWorldOwnDraws"/>), indexed in
+    /// arena format <paramref name="fmt"/>, joins the pass on the last bind (<see cref="VkWorldOwnBind"/>): both faces
+    /// drawn under <paramref name="depth"/> into <paramref name="targets"/>, blended by engine pair
+    /// <paramref name="blend"/> (0 none). The pass records direct.</summary>
+    private static void VkWorldIndexed(int fmt, int draw, DepthState depth, VkTargets targets, int blend)
+    {
+        VkWorldState w = _vkWorld;
+        VkRustRoom(ref w.Batches, w.NBatches + 1);
+        ref RustAlloyWorldBatch o = ref w.Batches[w.NBatches++];
+        o = default;
+        o.Bind = w.NBinds - 1;
+        o.Layout = _vkc.Layouts[fmt];
+        o.Vertices = MeshArena.VkVbo((MeshArena.Fmt)fmt);
+        o.Start = draw;
+        o.Len = 1;
+        o.Depth = depth;
+        o.Raster = new RasterState(CullMode.None);
+        o.Targets = (byte)targets;
+        o.Blend = (byte)blend;
+        o.Sorted = 1;
+    }
+
     /// <summary>Command <paramref name="cmd"/> of the command buffer the record is handed -- non-indexed, with no vertex
     /// input -- joins the pass on the last bind (<see cref="VkWorldOwnBind"/>): a plain batch, its triangles a
     /// <paramref name="strip"/> or a list, drawn under <paramref name="depth"/> with both faces into
@@ -274,6 +311,15 @@ public sealed unsafe partial class AlloyRenderer
     /// <paramref name="p"/> draws with, made ahead of its first record (a prewarm step). False when Rust refused the
     /// program or the pipeline (logged). Cold.</summary>
     private static bool VkWorldPlainPipeline(VkBackend vk, VkProg p, bool strip, VkTargets targets, int blend = 0)
+        => VkWorldPipeline(vk, p, strip, targets, blend, default);
+
+    /// <summary>The pipeline an indexed batch (<see cref="VkWorldIndexed"/>) of arena format <paramref name="fmt"/>
+    /// draws with, as <see cref="VkWorldPlainPipeline"/> makes a plain batch's.</summary>
+    private static bool VkWorldIndexedPipeline(VkBackend vk, VkProg p, int fmt, VkTargets targets, int blend)
+        => VkWorldPipeline(vk, p, false, targets, blend, _vkc.Layouts[fmt]);
+
+    /// <summary>Both prewarms: a batch's pipeline under its <paramref name="layout"/> (none for a plain batch).</summary>
+    private static bool VkWorldPipeline(VkBackend vk, VkProg p, bool strip, VkTargets targets, int blend, VertexLayoutId layout)
     {
         ulong prog = VkRustProg(vk, p);
         if (prog == 0) return false;
@@ -284,7 +330,7 @@ public sealed unsafe partial class AlloyRenderer
         var b = new RustAlloyWorldBatch
         {
             Targets = (byte)targets, Blend = (byte)blend, Plain = WorldPlainCommands, Strip = strip ? (byte)1 : (byte)0, Sorted = 1,
-            Len = 1,
+            Len = 1, Layout = layout,
         };
         return RustHost.cxrs_alloy_world_pipeline(vk.Handle, prog, &f, &b, p.React ? WorldFlagReact : (byte)0) != 0;
     }
@@ -336,18 +382,20 @@ public sealed unsafe partial class AlloyRenderer
         }
         RustAlloyWorldOut o;
         byte rec;
+        int[] counts = k.Counts ?? _dCount, bases = k.Bases ?? _dBase;
+        nint[] offsets = k.Offsets ?? _dOff;
         fixed (RustAlloyWorldBatch* pb = k.Batches)
         fixed (RustAlloyWorldBind* pd = k.Binds)
         fixed (ImageBinding* ps = k.Sampled, pi = k.Images)
         fixed (BufferBinding* pst = k.Storage)
-        fixed (int* pc = _dCount, pbase = _dBase)
-        fixed (nint* po = _dOff)
+        fixed (int* pc = counts, pbase = bases)
+        fixed (nint* po = offsets)
         fixed (byte* pa = s.ArenaBytes)
         {
             var lists = new RustAlloyWorldLists
             {
                 Batches = pb, Binds = pd, Sampled = ps, Images = pi, Storage = pst, Counts = pc, Offsets = po, Bases = pbase,
-                NBatches = k.NBatches, NBinds = k.NBinds, NSampled = k.NSampled, NImages = k.NImages, NDraws = _dCount.Length,
+                NBatches = k.NBatches, NBinds = k.NBinds, NSampled = k.NSampled, NImages = k.NImages, NDraws = Math.Min(counts.Length, Math.Min(bases.Length, offsets.Length)),
                 NStorage = k.NStorage,
             };
             var arena = new RustAlloyArena { Bytes = pa, Cap = ArenaCap, From = arena0, Used = s.ArenaUsed, Align = s.Align, Buffer = s.Arena };

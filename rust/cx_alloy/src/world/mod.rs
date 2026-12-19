@@ -51,7 +51,7 @@ pub mod targets {
     pub const OIT_FOLIAGE: u8 = 16;
     /// A sun cascade layer's depth: no colour, both faces, the depth clamp a directional view needs (the grass casts).
     pub const CAST: u8 = 17;
-    /// The particles' scene layer: the HDR target and the reactive mask.
+    /// The particles' scene layer: the HDR target and the reactive mask (the light shafts draw into it too).
     pub const PARTICLES: u8 = 18;
     /// The additive particles' display-space glow layer and the reactive mask.
     pub const PARTICLES_GLOW: u8 = 19;
@@ -103,8 +103,9 @@ pub mod kind {
     pub const PARTICLES: u8 = 15;
     pub const PARTICLES_GLOW: u8 = 16;
     pub const PARTICLE_MOTION: u8 = 17;
+    pub const BEAMS: u8 = 18;
     /// One past the last.
-    pub const COUNT: u8 = 18;
+    pub const COUNT: u8 = 19;
 
     /// `k`'s name in a LIVE line.
     pub const fn name(k: u8) -> &'static str {
@@ -127,6 +128,7 @@ pub mod kind {
             PARTICLES => "the particles",
             PARTICLES_GLOW => "the additive particles",
             PARTICLE_MOTION => "the particle velocity",
+            BEAMS => "the light shafts",
             _ => "a world pass",
         }
     }
