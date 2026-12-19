@@ -14,6 +14,9 @@ native-funchook = []
 
 [dependencies]
 cx_core = { path = "../cx_core" }
+# The chat tab filters. No default features: no std, and of the Unicode tables only the ones \d \w \s \b and
+# case-insensitive matching read.
+regex = { version = "1", default-features = false, features = ["unicode-perl", "unicode-case"] }
 
 [lints.rust]
 unexpected_cfgs = { level = "warn", check-cfg = ['cfg(miri)'] }

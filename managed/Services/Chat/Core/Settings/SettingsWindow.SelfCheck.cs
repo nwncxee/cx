@@ -196,7 +196,35 @@ public sealed partial class SettingsWindow
         s.CommitEdit(win);
         check.Expect(win.Tabs[1].Label == "Custom" && !s.Editing, "empty label commit keeps old label");
 
-        check.Expect(s.Rows.Find(r => r.Ctl == KnobKind.Text && r.Act != SetAct.TabLabel) == null, "the tell pin is not a setting (no pin row)");
+        check.Expect(s.Rows.Find(r => r.Ctl == KnobKind.Text && r.Act != SetAct.TabLabel && r.Act != SetAct.TabFilter) == null, "the tell pin is not a setting (no pin row)");
+
+        // Text filters: one box under each channel that is on (Talk went off above, so eight), the first explaining them.
+        var boxes = s.Rows.FindAll(r => r.Act == SetAct.TabFilter && r.Key == "1");
+        check.Expect(boxes.Count == 8 && boxes.TrueForAll(r => r.Bit != 0x001 && r.Value == ""), "an empty filter box sits under each channel that is on, none under one that is off");
+        check.Expect(boxes[0].Help.Length > 0 && boxes[1].Help.Length == 0, "the first filter box carries the explanation, the rest stay compact");
+        Row Box(uint bit) => s.Rows.Find(r => r.Act == SetAct.TabFilter && r.Key == "1" && r.Bit == bit)!;
+        var xp = new ChatLine(0x080, "", 0, "", System.Array.Empty<ColorRun>(), System.DateTime.UtcNow, "Experience Gained: 25");
+        var loot = new ChatLine(0x080, "", 0, "", System.Array.Empty<ColorRun>(), System.DateTime.UtcNow, "Acquired Item: Rope");
+        var said = new ChatLine(0x004, "", 0, "", System.Array.Empty<ColorRun>(), System.DateTime.UtcNow, "Acquired Item: Rope");
+        PressBox(s, win, Box(0x080));
+        check.Expect(s.Editing && s.EditText == "", "pressing a filter box starts an empty edit");
+        s.EditInsert("^Experience Gained:"); s.CommitEdit(win);
+        check.Expect(win.Tabs[1].Filters?.Of(0x080) is { Valid: true, Pattern: "^Experience Gained:" } && Box(0x080).Value == "^Experience Gained:",
+          "a committed pattern is the channel's filter and shows in its box");
+        check.Expect(win.Tabs[1].Matches(xp) && !win.Tabs[1].Matches(loot) && win.Tabs[1].Matches(said),
+          "the tab keeps the Feedback lines the pattern matches, drops the rest, and leaves other channels alone");
+        check.Expect(win.Tabs[0].Matches(loot), "another tab of the window is not filtered");
+        PressBox(s, win, Box(0x080));
+        check.Expect(s.EditText == "^Experience Gained:", "the box edits the pattern it holds");
+        for (int i = 0; i < 19; i++) s.EditBackspace();
+        s.EditInsert("ab(cd"); s.CommitEdit(win);
+        check.Expect(win.Tabs[1].Filters?.Of(0x080) is { Valid: false, Pattern: "ab(cd" } && win.Tabs[1].Matches(loot),
+          "a pattern that does not compile is kept to be fixed and filters nothing");
+        check.Expect(string.Join(" ", Box(0x080).Help).Contains("unclosed group"), "its box says what is wrong with it");
+        PressBox(s, win, Box(0x080));
+        for (int i = 0; i < 5; i++) s.EditBackspace();
+        s.CommitEdit(win);
+        check.Expect(win.Tabs[1].Filters == null && Box(0x080).Value == "" && win.Tabs[1].Matches(loot), "an empty commit removes the filter");
 
         // The header's Copy this window hands the shell a request.
         s.Panel.HeaderButtonRect(out float cbx0, out float cbx1, out float cby0, out float cby1);

@@ -18,8 +18,9 @@ here=$(cd "$(dirname "$0")/.." && pwd)
   echo "shaderc (Apache-2.0: libshaderc_shared.so / shaderc_shared.dll, which carries glslang"
   echo "and SPIRV-Tools inside it) and the Vulkan Memory Allocator (MIT: libvma.so / vma.dll)."
   echo "It links these Rust crates from crates.io: ash (the Vulkan bindings),"
-  echo "arrayvec, bitflags, bytemuck, hashbrown, rustc-hash and smallvec, each offered under"
-  echo "MIT or Apache-2.0 (bytemuck also Zlib) and used here under MIT. Their notices follow in full."
+  echo "arrayvec, bitflags, bytemuck, hashbrown, regex (with regex-automata and regex-syntax), rustc-hash and"
+  echo "smallvec, each offered under MIT or Apache-2.0 (bytemuck also Zlib) and used here under MIT. regex-syntax"
+  echo "carries tables made from the Unicode Character Database (Unicode licence). Their notices follow in full."
   echo
   echo "----- NWNCX:EE (MIT) -----"; echo
   cat "$here/LICENSE"; echo
@@ -76,9 +77,14 @@ here=$(cd "$(dirname "$0")/.." && pwd)
     bitflags:https://github.com/bitflags/bitflags \
     bytemuck:https://github.com/Lokathor/bytemuck \
     hashbrown:https://github.com/rust-lang/hashbrown \
+    regex:https://github.com/rust-lang/regex \
+    regex-automata:https://github.com/rust-lang/regex \
+    regex-syntax:https://github.com/rust-lang/regex \
     rustc-hash:https://github.com/rust-lang/rustc-hash \
     smallvec:https://github.com/smallvec/smallvec; do
     echo; echo "----- ${crate%%:*} (${crate#*:}) -----"; echo
     cat "$here/third_party/rust-crates/${crate%%:*}/LICENSE-MIT"
   done
+  echo; echo "regex-syntax's Unicode tables (https://www.unicode.org/license.txt):"; echo
+  cat "$here/third_party/rust-crates/regex-syntax/LICENSE-UNICODE"
 } > "$1"

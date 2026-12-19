@@ -19,6 +19,7 @@ use cx_core::services::chat_voice::{
 use cx_host::runtime::frame::FrameHost;
 use cx_host::runtime::hooks::HookManager;
 use cx_host::services::hud::chat::{self, IngestCb, OpenCb, OpenSetFocusCb, OpenTellCb};
+use cx_host::services::hud::chat_filter::{FilterError, LineFilter};
 use cx_host::services::hud::voice_menu::{self, OpenedCb};
 
 use crate::host::services::with_ffi_host_ctx;
@@ -648,6 +649,73 @@ pub unsafe extern "C" fn cxrs_chat_wrap_runes(
 }
 
 // ============================================================================
+// LineFilter opaque handle (a chat tab's per-channel text filter)
+// ============================================================================
+
+/// `cxrs_chat_filter_new` results past success: the pattern is not a regular expression (`err` holds why),
+/// is too long or compiles too large, or is not UTF-16 text.
+pub const CHAT_FILTER_OK: i32 = 0;
+pub const CHAT_FILTER_SYNTAX: i32 = 1;
+pub const CHAT_FILTER_TOO_BIG: i32 = 2;
+pub const CHAT_FILTER_NOT_TEXT: i32 = 3;
+
+/// Compile a pattern into a filter the caller frees with `cxrs_chat_filter_free`; null when it does not
+/// compile. `status` takes a `CHAT_FILTER_*` value, and on a syntax error `err` takes the parser's reason as
+/// ASCII, cut to `err_cap`; the return of `err_len` is the bytes written.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_chat_filter_new(
+    pattern: *const u16,
+    pattern_len: usize,
+    status: *mut i32,
+    err: *mut u8,
+    err_cap: usize,
+    err_len: *mut usize,
+) -> *mut LineFilter {
+    let pattern = unsafe { slice_u16_or_empty(pattern, pattern_len) };
+    let mut message = alloc::string::String::new();
+    let (filter, code) = match LineFilter::compile(pattern, &mut message) {
+        Ok(filter) => (Box::into_raw(Box::new(filter)), CHAT_FILTER_OK),
+        Err(FilterError::Syntax) => (core::ptr::null_mut(), CHAT_FILTER_SYNTAX),
+        Err(FilterError::TooBig) => (core::ptr::null_mut(), CHAT_FILTER_TOO_BIG),
+        Err(FilterError::NotText) => (core::ptr::null_mut(), CHAT_FILTER_NOT_TEXT),
+    };
+    let mut written = 0;
+    if !err.is_null() {
+        for b in message.bytes().filter(u8::is_ascii).take(err_cap) {
+            unsafe { *err.add(written) = b };
+            written += 1;
+        }
+    }
+    if !status.is_null() {
+        unsafe { *status = code };
+    }
+    if !err_len.is_null() {
+        unsafe { *err_len = written };
+    }
+    filter
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_chat_filter_free(h: *mut LineFilter) {
+    if !h.is_null() {
+        drop(unsafe { Box::from_raw(h) });
+    }
+}
+
+/// Whether the filter matches anywhere in the UTF-16 `text`; a null filter matches nothing.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_chat_filter_matches(
+    h: *const LineFilter,
+    text: *const u16,
+    text_len: usize,
+) -> u8 {
+    if h.is_null() {
+        return 0;
+    }
+    u8::from(unsafe { (*h).matches(slice_u16_or_empty(text, text_len)) })
+}
+
+// ============================================================================
 // EditBuffer opaque handle
 // ============================================================================
 
@@ -1212,6 +1280,47 @@ mod tests {
     use super::*;
     use alloc::vec;
     use core::ptr;
+
+    #[test]
+    fn line_filter_handle_compiles_matches_and_reports() {
+        let pat: Vec<u16> = "^Experience Gained:".encode_utf16().collect();
+        let xp: Vec<u16> = "Experience Gained: 25".encode_utf16().collect();
+        let loot: Vec<u16> = "Acquired Item: Rope".encode_utf16().collect();
+        let (mut status, mut err, mut err_len) = (-1i32, [0u8; 64], usize::MAX);
+        unsafe {
+            let h = cxrs_chat_filter_new(pat.as_ptr(), pat.len(), &mut status, err.as_mut_ptr(), err.len(), &mut err_len);
+            assert!(!h.is_null());
+            assert_eq!((status, err_len), (CHAT_FILTER_OK, 0));
+            assert_eq!(cxrs_chat_filter_matches(h, xp.as_ptr(), xp.len()), 1);
+            assert_eq!(cxrs_chat_filter_matches(h, loot.as_ptr(), loot.len()), 0);
+            assert_eq!(cxrs_chat_filter_matches(h, ptr::null(), 0), 0);
+            cxrs_chat_filter_free(h);
+
+            let bad: Vec<u16> = "ab(cd".encode_utf16().collect();
+            let h = cxrs_chat_filter_new(bad.as_ptr(), bad.len(), &mut status, err.as_mut_ptr(), err.len(), &mut err_len);
+            assert!(h.is_null());
+            assert_eq!(status, CHAT_FILTER_SYNTAX);
+            assert_eq!(&err[..err_len], b"unclosed group");
+            // The reason is cut to the buffer, and every out pointer may be null.
+            let h = cxrs_chat_filter_new(bad.as_ptr(), bad.len(), &mut status, err.as_mut_ptr(), 4, &mut err_len);
+            assert!(h.is_null());
+            assert_eq!(&err[..err_len], b"uncl");
+            assert!(cxrs_chat_filter_new(bad.as_ptr(), bad.len(), ptr::null_mut(), ptr::null_mut(), 0, ptr::null_mut()).is_null());
+
+            let lone = [0x61u16, 0xdc00];
+            assert!(cxrs_chat_filter_new(lone.as_ptr(), lone.len(), &mut status, ptr::null_mut(), 0, ptr::null_mut()).is_null());
+            assert_eq!(status, CHAT_FILTER_NOT_TEXT);
+
+            // An empty pattern is a filter that passes every line.
+            let h = cxrs_chat_filter_new(ptr::null(), 0, &mut status, ptr::null_mut(), 0, ptr::null_mut());
+            assert_eq!(status, CHAT_FILTER_OK);
+            assert_eq!(cxrs_chat_filter_matches(h, loot.as_ptr(), loot.len()), 1);
+            cxrs_chat_filter_free(h);
+
+            cxrs_chat_filter_free(ptr::null_mut());
+            assert_eq!(cxrs_chat_filter_matches(ptr::null(), xp.as_ptr(), xp.len()), 0);
+        }
+    }
 
     #[test]
     fn null_handles_and_buffers_never_ub() {

@@ -9,7 +9,7 @@ namespace CX.Services.Chat.Core;
 
 /// <summary>
 /// The per-window chat state as key/value pairs: rect, toggles, input side, send channel, look (animation,
-/// outline, timestamps, background opacity and shape) and the ordered tab list, one <see cref="WindowConfig"/> per window. Window
+/// outline, timestamps, background opacity and shape) and the ordered tab list with each tab's text filters, one <see cref="WindowConfig"/> per window. Window
 /// keys use <c>w&lt;N&gt;.</c> prefixes, tab keys <c>w&lt;N&gt;.t&lt;M&gt;.</c>; the pairs live in the <c>chat</c>
 /// group's Hidden bag (<see cref="ChatKnobs.Windows"/>). Pure, so <see cref="SelfCheck"/> round-trips it off-device.
 /// </summary>
@@ -25,6 +25,9 @@ public sealed class ChatConfig
 
     /// <summary>Key prefix of the retired per-window colour overrides, as an old <c>cx.cfg</c> still spells it.</summary>
     private const string RetiredColorPrefix = "col.";
+
+    /// <summary>Tab field prefix of a per-channel text filter: <c>w&lt;N&gt;.t&lt;M&gt;.filter.&lt;channel flag, hex&gt;</c> = the pattern.</summary>
+    private const string FilterPrefix = "filter.";
 
     // ponytail: 64 windows/tabs is well past any sane use; caps a hand-edited w999999.x=5 from OOMing.
     private const int MaxIndex = 64;
@@ -84,6 +87,8 @@ public sealed class ChatConfig
                 Put(tp + "label", label.Replace("\n", "").Replace("\r", ""));
                 Put(tp + "mask", mask.ToString("x8", ci));
             }
+            foreach (var (tab, bit, pattern) in w.Filters)
+                Put(p + "t" + tab.ToString(ci) + "." + FilterPrefix + bit.ToString("x", ci), pattern.Replace("\n", "").Replace("\r", ""));
         }
         return o;
     }
@@ -116,6 +121,13 @@ public sealed class ChatConfig
             if (!int.TryParse(rest.Substring(1, dot2 - 1), out int ti)) return;
             if (ti < 0 || ti >= MaxIndex) return;
             string field = rest.Substring(dot2 + 1);
+            if (field.StartsWith(FilterPrefix, StringComparison.Ordinal))
+            {
+                // A filter alone creates no tab: it waits for the tab its index names.
+                if (val.Length > 0 && uint.TryParse(field.AsSpan(FilterPrefix.Length), NumberStyles.HexNumber, ci, out uint fbit))
+                    w.Filters.Add((ti, fbit, val));
+                return;
+            }
             if (field != "label" && field != "mask") return;
             while (w.Tabs.Count <= ti) w.Tabs.Add(("", 0xffffffff));
             var (label, mask) = w.Tabs[ti];
@@ -196,6 +208,7 @@ public sealed class ChatConfig
         w0.TellsHere = true;
         w0.Tabs.Add(("All channels", 0xffffffff));
         w0.Tabs.Add(("mask=test", 0x00000040));
+        w0.Filters.Add((1, 0x080, "^Experience Gained: \\d+ = [a-z]"));
 
         var b = From(a.Pairs());
         check.Expect(b.Windows.Count >= 1, "window 0 present");
@@ -219,6 +232,17 @@ public sealed class ChatConfig
         check.Expect(bw0.Tabs[0].Label == "All channels" && bw0.Tabs[0].Mask == 0xffffffff, "tab 0 round-trips (label with space)");
         check.Expect(bw0.Tabs[1].Label == "mask=test" && bw0.Tabs[1].Mask == 0x00000040, "tab 1 round-trips (label with =)");
         check.Expect(a.Pairs().TrueForAll(kv => kv.Key.StartsWith("w0.")), "every pair sits under its window prefix");
+        check.Expect(a.Pairs().Exists(kv => kv.Key == "w0.t1.filter.80" && kv.Value == "^Experience Gained: \\d+ = [a-z]"), "a text filter is written under its tab, keyed by its channel flag");
+        check.Expect(bw0.Filters.Count == 1 && bw0.Filters[0] == (1, 0x080u, "^Experience Gained: \\d+ = [a-z]"), "a text filter round-trips (pattern with spaces, = and a backslash)");
+        var fl = Text("w0.t0.label=XP\nw0.t0.mask=00000080\nw0.t0.filter.80=  ^Experience  \nw0.t0.filter.zz=x\nw0.t0.filter.40=\nw0.t3.filter.1=orphan\n");
+        check.Expect(fl.Windows[0].Tabs.Count == 1 && fl.Windows[0].Filters.Count == 2 && fl.Windows[0].Filters[0] == (0, 0x080u, "^Experience"),
+          "a filter is read from the file; a bad channel flag or an empty pattern is dropped, and a filter creates no tab");
+        var flWin = new ChatLayout(new ChatWindow(0, 0, 400, 300, new[] { new Tab("All", 0xffffffff) }));
+        ChatService.ApplyConfig(flWin, fl);
+        check.Expect(flWin.Main.Tabs.Count == 1 && flWin.Main.Tabs[0].Filters?.Of(0x080) is { Valid: true, Pattern: "^Experience" },
+          "a loaded filter lands on its tab; one naming no tab is ignored");
+        var saved = ChatService.BuildConfig(flWin).Windows[0].Filters;
+        check.Expect(saved.Count == 1 && saved[0] == (0, 0x080u, "^Experience"), "a tab's filter is saved back");
 
         // Nullable fields: absent = null (new windows get hardcoded defaults, not stale zeros).
         var a2 = new ChatConfig();

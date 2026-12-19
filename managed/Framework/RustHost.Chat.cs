@@ -542,6 +542,15 @@ public static unsafe partial class RustHost
     private static extern nint cxrs_chat_edit_new();
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern void cxrs_chat_edit_free(nint h);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    private static extern nint cxrs_chat_filter_new(char* pattern, nuint patternLen, int* status, byte* err, nuint errCap, nuint* errLen);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    private static extern void cxrs_chat_filter_free(nint h);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    private static extern byte cxrs_chat_filter_matches(nint h, char* text, nuint textLen);
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern int cxrs_chat_edit_cursor(nint h);
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
@@ -613,6 +622,33 @@ public static unsafe partial class RustHost
 
     internal static nint ChatEditNew() => cxrs_chat_edit_new();
     internal static void ChatEditFree(nint h) => cxrs_chat_edit_free(h);
+
+    /// <summary>Compile a chat tab filter pattern (a <c>regex</c> crate regular expression) into a handle
+    /// <see cref="ChatFilterFree"/> releases. Zero when it does not compile, with <paramref name="error"/> saying why.</summary>
+    internal static nint ChatFilterNew(string pattern, out string error)
+    {
+        const int ErrCap = 160; // not-an-offset: byte count of the reason buffer
+        byte* err = stackalloc byte[ErrCap];
+        int status; nuint errLen;
+        nint h;
+        fixed (char* p = pattern) h = cxrs_chat_filter_new(p, (nuint)pattern.Length, &status, err, ErrCap, &errLen);
+        error = status switch
+        {
+            0 => "",
+            1 => Encoding.ASCII.GetString(err, (int)errLen),
+            2 => "too long or too complex",
+            _ => "not valid text",
+        };
+        return h;
+    }
+
+    internal static void ChatFilterFree(nint h) => cxrs_chat_filter_free(h);
+
+    /// <summary>Whether the compiled filter matches anywhere in <paramref name="text"/>. No managed allocation.</summary>
+    internal static bool ChatFilterMatches(nint h, string text)
+    {
+        fixed (char* t = text) return cxrs_chat_filter_matches(h, t, (nuint)text.Length) != 0;
+    }
     internal static int ChatEditCursor(nint h) => cxrs_chat_edit_cursor(h);
     internal static int ChatEditLength(nint h) => cxrs_chat_edit_length(h);
 

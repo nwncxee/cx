@@ -83,7 +83,7 @@ public sealed unsafe partial class ChatService
     }
 
     /// <summary>Apply a parsed <see cref="ChatConfig"/> onto <paramref name="layout"/>: restores window rects,
-    /// look fields and non-ephemeral tabs. Any Tell-only tab (or non-Main window holding only Tell tabs) left by
+    /// look fields and non-ephemeral tabs with their text filters. Any Tell-only tab (or non-Main window holding only Tell tabs) left by
     /// an older <c>cx.cfg</c> is dropped on load.</summary>
     internal static void ApplyConfig(ChatLayout layout, ChatConfig config)
     {
@@ -91,11 +91,15 @@ public sealed unsafe partial class ChatService
         {
             var wc = config.Windows[i];
             var kept = new System.Collections.Generic.List<Tab>(wc.Tabs.Count);
+            var byIndex = new Tab?[wc.Tabs.Count];
             for (int j = 0; j < wc.Tabs.Count; j++)
             {
                 var tab = new Tab(wc.Tabs[j].Label, wc.Tabs[j].Mask);
-                if (!tab.Ephemeral) kept.Add(tab);
+                if (!tab.Ephemeral) { kept.Add(tab); byIndex[j] = tab; }
             }
+            foreach (var (ti, bit, pattern) in wc.Filters)
+                if ((uint)ti < (uint)byIndex.Length && byIndex[ti] is Tab filtered)
+                    filtered.Filters = TabFilters.With(filtered.Filters, bit, pattern);
             if (i > 0 && wc.Tabs.Count > 0 && kept.Count == 0) continue;
 
             ChatWindow win;
@@ -140,6 +144,8 @@ public sealed unsafe partial class ChatService
             for (int j = 0; j < win.Tabs.Count; j++)
             {
                 if (win.Tabs[j].Ephemeral) continue;
+                if (win.Tabs[j].Filters is TabFilters filters)
+                    foreach (ChannelFilter f in filters.Items) wc.Filters.Add((wc.Tabs.Count, f.Bit, f.Pattern));
                 wc.Tabs.Add((win.Tabs[j].Label, win.Tabs[j].ChannelMask));
             }
             config.Windows.Add(wc);

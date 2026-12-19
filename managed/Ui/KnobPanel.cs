@@ -80,6 +80,9 @@ public sealed partial class KnobPanel
         public string[] Help = Array.Empty<string>();
         /// <summary>A consumer row's help before wrapping; "" = none.</summary>
         public string HelpText = "";
+        /// <summary>A consumer text row whose box may be committed empty (<see cref="CommitLabel"/> then gets ""); without
+        /// it an empty commit keeps the old value.</summary>
+        public bool AllowEmpty;
         // A consumer row's identity + extras: the panel never interprets them beyond Min/Max/Choices.
         public SetAct Act;
         public string Key = "";

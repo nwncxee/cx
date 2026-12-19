@@ -12,6 +12,10 @@ public sealed class Tab
     public uint? PlayerId;        // when set, only this player's lines
     public float ScrollPx;        // pixels scrolled up from the bottom of the content; 0 = pinned to newest
 
+    /// <summary>The per-channel text filters (the gear's "only matching" boxes), or null for none. Swapped whole on an
+    /// edit; persisted with the tab.</summary>
+    public TabFilters? Filters;
+
     /// <summary>PLAYER (account) name this tab is pinned to for Tell auto-targeting (ADR 0002), never a character
     /// name: several players can share one of those. Empty = unpinned. The name is stable across relogs; the
     /// live PlayerId is resolved fresh on each send.</summary>
@@ -43,7 +47,8 @@ public sealed class Tab
 
     /// <summary>Does a line show in this tab? Includes outbound Tell echoes whose recipient matches
     /// <see cref="PinnedName"/> (two-sided conversation), and lines its sender sent under an id from before a relog.
-    /// A pinned tab with no resolved <see cref="PlayerId"/> matches only by <see cref="PinnedName"/>.</summary>
+    /// A pinned tab with no resolved <see cref="PlayerId"/> matches only by <see cref="PinnedName"/>. A line on a
+    /// channel with a text filter must also pass it (<see cref="Filters"/>).</summary>
     public bool Matches(ChatLine line)
-        => ChatStore.MatchesLine(ChannelMask, PlayerId, PinnedName, line);
+        => ChatStore.MatchesLine(ChannelMask, PlayerId, PinnedName, line) && (Filters?.Passes(ChannelMask, line) ?? true);
 }
