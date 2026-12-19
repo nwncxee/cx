@@ -197,6 +197,17 @@ internal static unsafe partial class StageResources
         if (loc.Any) loc.Upload(FrameFor(a, b), main, !VkOverlay.IsNull);
     }
 
+    /// <summary>What <see cref="VkUploadFrame"/> writes, as values into a hosted draw's terms, marked as the native
+    /// stage's. Hot.</summary>
+    internal static void VkFrameTerms(int a, int b, bool main, ref RustAlloyHostTerms h)
+    {
+        StageFrame f = FrameFor(a, b);
+        (h.Frame, h.Main, h.Fresh) = (f.Seq, main ? 1 : 0, f.Fresh ? 1 : 0);
+        (h.InvVp, h.PrevVp, h.FrameEye, h.ViewW, h.ViewH) = (f.InvVp, f.PrevVp, f.Eye, f.W, f.H);
+        h.Overlay = VkOverlay.IsNull ? 0 : 1;
+        h.Native = 1;
+    }
+
     /// <summary>The overlay this frame's passes drew, for the resolve to add over the frame; null when no live stage
     /// declares one or its passes did not run this frame. Hot.</summary>
     internal static ImageId VkOverlay

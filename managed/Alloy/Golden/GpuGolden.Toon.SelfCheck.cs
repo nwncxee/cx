@@ -11,8 +11,9 @@ namespace CX.Alloy;
 /// GPU regression golden for <c>cx_toon_fs</c> (<see cref="ToonStage"/>): verifies that setting either edge threshold
 /// slider to <c>0</c> disables that edge detector instead of clamping to a tiny divisor that inks textured surfaces
 /// black, and that <c>uSrc</c> / <c>uDepth</c> resolution mismatch (as under FSR upscaling) keeps both detectors
-/// aligned. Oracle: hand-built RGBA8 scene (striped flat-depth quadrant + uniform-colour depth silhouette) and
-/// <see cref="ToonStage.ResolveDials"/>.
+/// aligned. The stage is loaded into its stack slot and recorded by the frame's own Rust path
+/// (<see cref="PostStack.DrawGoldenVk"/>). Oracle: hand-built RGBA8 scene (striped flat-depth quadrant + uniform-colour
+/// depth silhouette) and <see cref="ToonStage.ResolveDials"/>.
 /// </summary>
 internal static partial class GpuGolden
 {
@@ -21,22 +22,15 @@ internal static partial class GpuGolden
     [StructLayout(LayoutKind.Sequential)]
     private readonly record struct ToonPixel(byte R, byte G, byte B, byte A);
 
-    private static void ToonSelfCheck(VkBackend vk, Checker check, ExtenderLog log)
+    private static unsafe void ToonSelfCheck(VkBackend vk, Checker check, ExtenderLog log)
     {
         if (!PostChainVk.Ensure(vk, log))
         {
             check.Expect(false, "Toon golden: PostChainVk.Ensure refused (logged above)");
             return;
         }
-        int locDither = -1;
-        ToonStage.VkLocs locs = default;
-        GuiVkProg? prog = PostChainVk.Program(
-            vk,
-            ShaderStages.Source(PostChain.ShdPostVs),
-            ShaderStages.Source(PostStack.ShdToonFs),
-            "golden toon",
-            p => { locDither = p.Loc("uDither"); locs = ToonStage.LocateVk(p); },
-            log);
+        bool loaded = PostChainVk.LoadReflected(vk, RustHost.PassStack, PostStack.ToonSlot, ShaderStages.Source(PostChain.ShdPostVs),
+                                                ShaderStages.Source(PostStack.ShdToonFs), "golden toon", last: true, log) == 0;
         ImageId src = PostImage(vk, Format.Rgba8, ToonSrcW, ToonSrcH, ImageUse.Sampled | ImageUse.CopyDst, "golden toon src");
         ImageId depth = PostImage(vk, Format.R32F, ToonDepthW, ToonDepthH, ImageUse.Sampled | ImageUse.CopyDst, "golden toon depth");
         ImageId into = PostImage(vk, Format.Rgba8, ToonSrcW, ToonSrcH, ImageUse.ColorTarget | ImageUse.CopySrc, "golden toon out");
@@ -44,7 +38,7 @@ internal static partial class GpuGolden
                                                      MemoryKind.Device, "golden toon read"));
         try
         {
-            bool made = prog != null && !src.IsNull && !depth.IsNull && !into.IsNull && !rb.IsNull;
+            bool made = loaded && !src.IsNull && !depth.IsNull && !into.IsNull && !rb.IsNull;
             check.Expect(made, "Toon golden: program or targets were refused (logged above)");
             if (!made) return;
 
@@ -79,20 +73,14 @@ internal static partial class GpuGolden
             {
                 var cl = new CommandList("golden toon", 1 << 13, log);
                 PostChainVk.BeginFrame();
-                PostChainVk.Open(prog!);
-                LooseBlock.Set(locDither, 0f);
-                LooseBlock.Set(locs.Proj, proj);
-                LooseBlock.Set(locs.Bands, 1f);
-                LooseBlock.Set(locs.Ink, ink);
-                LooseBlock.Set(locs.Edge, 1f);
-                LooseBlock.Set(locs.DepthThresh, depthThresh);
-                LooseBlock.Set(locs.ColorThresh, colorThresh);
-                LooseBlock.Set(locs.Hardness, hard);
-                int at = PostChainVk.Close(cl, prog!);
-                PostChainVk.Draw(cl, prog!, Format.Rgba8, PostChainVk.Blend.None, into, LoadOp.DontCare,
-                                 new Rect(0, 0, ToonSrcW, ToonSrcH), at,
-                                 new PostChainVk.Inputs(src, Depth: depth), log);
-                return vk.Submit(cl) ? PostRead(vk, log, into, ToonSrcW, ToonSrcH, 4, rb) : null;
+                RustAlloyStageFrame f = default;
+                f.Slot = PostStack.ToonSlot;
+                f.Terms = RustHost.StackTermsToon;
+                f.Proj = proj;
+                (f.Bands, f.Ink, f.Edge, f.DepthThresh, f.ColorThresh, f.Hardness) = (1f, ink, 1f, depthThresh, colorThresh, hard);
+                f.Images = PostChainVk.PostImages(new PostChainVk.Inputs(src, Depth: depth));
+                bool drew = PostStack.DrawGoldenVk(vk, cl, ref f, null, into, Format.Rgba8, new Rect(0, 0, ToonSrcW, ToonSrcH), log);
+                return drew && vk.Submit(cl) ? PostRead(vk, log, into, ToonSrcW, ToonSrcH, 4, rb) : null;
             }
 
             static float Luma(byte[] img, int x, int y)
@@ -158,7 +146,7 @@ internal static partial class GpuGolden
         }
         finally
         {
-            prog?.Destroy(vk);
+            RustHost.cxrs_alloy_programs_drop(vk.Handle, RustHost.PassStack);
             vk.Destroy(rb);
             vk.Destroy(into);
             vk.Destroy(depth);

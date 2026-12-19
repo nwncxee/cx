@@ -42,9 +42,10 @@ public static unsafe partial class RustHost
     /// <summary><c>cx_alloy::stack::terms</c>.</summary>
     internal const byte StackTermsSharpen = 1, StackTermsToon = 2, StackTermsWx = 4, StackTermsRt = 8;
 
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
+    /// <summary>Creates pipelines and logs, so no <c>SuppressGCTransition</c>.</summary>
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     internal static extern byte cxrs_alloy_stack_record(nint dev, RustAlloyStageFrame* frame, RustAlloyResolveOut* output);
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     internal static extern byte cxrs_alloy_stack_declares(nint dev, byte slot, byte* name, nuint len);
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
     internal static extern nuint cxrs_alloy_stack_abi_size();

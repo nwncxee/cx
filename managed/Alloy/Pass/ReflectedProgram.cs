@@ -17,9 +17,10 @@ internal static unsafe class ReflectedProgram
 {
     /// <summary>Slot <paramref name="slot"/> of pass <paramref name="pass"/> (<c>RustHost.Pass*</c>) from the
     /// two stage texts. <paramref name="last"/>: the caller has no other text for the slot (an override failed and
-    /// the shipped text did too), so a refusal is final. 0, or the refusal code Rust answered.</summary>
+    /// the shipped text did too), so a refusal is final. <paramref name="declared"/>, when given, takes the program's
+    /// opaque declarations as translated. 0, or the refusal code Rust answered.</summary>
     internal static byte Load(VkBackend vk, byte pass, byte slot, string vs, string fs, IReadOnlyDictionary<string, uint> units,
-                              string label, bool last, ExtenderLog log, VkPushTail pushTail = default)
+                              string label, bool last, ExtenderLog log, VkPushTail pushTail = default, List<VkOpaque>? declared = null)
     {
         VkProgramText t = VkGlsl.Translate(vs, fs, units, pushTail: pushTail);
         byte[]? vb = null, fb = null;
@@ -31,6 +32,7 @@ internal static unsafe class ReflectedProgram
             if (vb == null || fb == null) log.Always($"ReflectedProgram: {label} did not compile -- {(vb == null ? ve : fe)}");
         }
         if (vb == null || fb == null) { vb = []; fb = []; }
+        else declared?.AddRange(t.Opaques);
 
         var names = new StringBuilder();
         uint at = 0;

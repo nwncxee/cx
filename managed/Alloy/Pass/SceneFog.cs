@@ -97,27 +97,25 @@ internal static unsafe class SceneFog
 
     private static float Lin(float v) => MathF.Pow(MathF.Max(v, 0f), AlloyLights.SrgbGamma);
 
-    /// <summary>Push this pass's fog terms at one program. <paramref name="playerZ"/> anchors the height
+    /// <summary>This pass's sky fog terms into <paramref name="t"/>. <paramref name="playerZ"/> anchors the height
     /// layer, and <paramref name="capture"/> stands the sky term down for an <see cref="EnvProbe"/> face:
     /// the capture is a scene draw like any other, so fogging it toward the sky and then reading that cube
     /// back as the sky would be the renderer sampling its own output.</summary>
-    internal static void Upload(in AlloyRenderer.FeatLoc loc, float playerZ, bool capture)
+    internal static void Terms(float playerZ, bool capture, ref RustAlloyFeatTerms t)
     {
         // NO SKY, NO SKY TERM. An interior has a fog colour its author picked and nothing overhead to
         // match it against -- converging a cave's fog on some stand-in would be this feature overruling the
         // author exactly where it has no evidence. The sun lobe goes with it, because AreaDiffuse is the
         // directional light indoors too and a cave does not have a sun in its fog.
         bool useSky = _haveSky && !capture && !FrameInputs.Blind;
-        LooseBlock.Set(loc.FogSky, useSky ? SkyMix : 0f, HeightK, playerZ + FloorOffset);
-        Vector3 skyCol = !capture ? _sky * Weather.StormFogTint + Weather.StormFlashFog : _sky;
-        LooseBlock.Set(loc.FogSkyColor, skyCol);
+        t.FogSky = new Vector3(useSky ? SkyMix : 0f, HeightK, playerZ + FloorOffset);
+        t.FogSkyColor = !capture ? _sky * Weather.StormFogTint + Weather.StormFlashFog : _sky;
 
         Vector3 dir = FrameInputs.AreaDiffuseDir;
         float len = dir.Length();
-        LooseBlock.Set(loc.FogSun, new Vector4(len > 0f ? dir.X / len : 0f, len > 0f ? dir.Y / len : 0f,
-                                               len > 0f ? dir.Z / len : 1f, MathF.Max(SunExp, 1f)));
-        LooseBlock.Set(loc.FogSunColor, FrameInputs.HasAreaDiffuse && len > 0f && useSky
-            ? FrameInputs.AreaDiffuse * (AlloyLights.SunScale * SunAmount * Weather.StormSunDim) : default);
+        t.FogSun = new Vector4(len > 0f ? dir.X / len : 0f, len > 0f ? dir.Y / len : 0f, len > 0f ? dir.Z / len : 1f, MathF.Max(SunExp, 1f));
+        t.FogSunColor = FrameInputs.HasAreaDiffuse && len > 0f && useSky
+            ? FrameInputs.AreaDiffuse * (AlloyLights.SunScale * SunAmount * Weather.StormSunDim) : default;
     }
 
     /// <summary>The display-space colour the skyfade gob is painted in: what fully fogged geometry converges to at the

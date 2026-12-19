@@ -72,6 +72,7 @@ internal static partial class GpuGolden
         LightmapSelfCheck(vk, check, log);
         PostSelfCheck(vk, check, log);
         ToonSelfCheck(vk, check, log);
+        FbPostHostedSelfCheck(vk, check, log);
         FullCoverLoadSelfCheck(vk, check, log);
         MipChainSelfCheck(vk, check, log);
         CutoutMipsSelfCheck(vk, check, log);
