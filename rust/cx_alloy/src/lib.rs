@@ -78,6 +78,7 @@ pub mod device;
 pub mod encoded;
 pub mod fluid_fx;
 pub mod fog;
+pub mod gui;
 pub mod light_grid;
 pub mod lightmap;
 pub mod motion;
@@ -166,6 +167,8 @@ pub const PASS_FLUID_FX: u8 = 58;
 pub const PASS_OIT: u8 = 60;
 /// The alpha-to-coverage layer ([`cover`]): its seed and resolve, two reflected slots.
 pub const PASS_COVER: u8 = 61;
+/// The GUI pass ([`gui`]).
+pub const PASS_GUI: u8 = 70;
 
 /// Loads one program slot of `pass`. 0 or a refusal code; [`status::BAD_SLOT`] for an unknown pass or slot.
 pub fn load_program(dev: &impl PassDevice, pass: u8, slot: u8, a: &[u8], b: &[u8], last: bool) -> u8 {
@@ -224,6 +227,7 @@ pub fn drop_programs(dev: &impl PassDevice, pass: u8) -> bool {
         PASS_FLUID_FX => fluid_fx::FLUID_FX.lock().drop_programs(dev),
         PASS_OIT => oit::OIT.lock().drop_programs(dev),
         PASS_COVER => cover::COVER.lock().drop_programs(dev),
+        PASS_GUI => gui::GUI.lock().drop_programs(dev),
         _ => return false,
     }
     true
@@ -255,6 +259,7 @@ pub fn forget_device(key: usize) {
     fluid_fx::FLUID_FX.lock().forget(key);
     oit::OIT.lock().forget(key);
     cover::COVER.lock().forget(key);
+    gui::GUI.lock().forget(key);
 }
 
 /// Serialises tests that share the process-wide owners (a test module, so the statics gate does not count it).
