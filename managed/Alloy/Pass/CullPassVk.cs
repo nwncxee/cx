@@ -89,8 +89,9 @@ internal static unsafe class CullPassVk
     internal static bool WithFixtureLists(BufferId cmd, BufferId cnt, BufferId slot, in CullBlock block, Func<bool> run)
     {
         CullVkState saved = _s;
-        var f = new CullVkState { Dev = saved.Dev, Ran = true, Block = block };
-        for (int p = 0; p < Phases; p++) { f.Cmd[p] = cmd; f.Cnt[p] = cnt; f.Slot[p] = slot; }
+        var f = new CullVkState { Dev = saved.Dev, Block = block };
+        f.View.Ran = 1;
+        for (int p = 0; p < CullPass.PhaseCount; p++) { f.View.Cmd[p] = cmd.Value; f.View.Cnt[p] = cnt.Value; f.View.Slot[p] = slot.Value; }
         _s = f;
         try { return run(); }
         finally { _s = saved; }
