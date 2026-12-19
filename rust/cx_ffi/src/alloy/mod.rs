@@ -36,6 +36,7 @@ pub mod pass_oit;
 pub mod pass_sky;
 pub mod pass_sky_view;
 pub mod pass_ssao;
+pub mod pass_ssr;
 pub mod post;
 pub mod reflected;
 pub mod pass_resolve;
