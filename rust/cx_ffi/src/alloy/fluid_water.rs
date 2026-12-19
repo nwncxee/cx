@@ -8,20 +8,22 @@ use alloc::boxed::Box;
 use core::mem::size_of;
 
 use cx_core::alloy::sims::fluid_water::{
-    BuoyancyStepOut, FluidBlockRaw, FluidFlowParamsRaw, FluidFrameSummary, FluidWaterCore,
-    MAX_CELL_COORD, MAX_MOVERS, MAX_SUBSTEPS_CAP, MAX_UBO_BLOCK_BYTES, MAX_WATERFALLS,
-    OBS_WALL_SLICE_RES, QualitySpec, SubdivWaterVert, WaterSliceBand, WaterWallSegment,
-    WetObjectStepOut, buoyancy_resolve_strength_milli, camera_submerge_frac_milli,
-    camera_underwater_active, clamp_creature_bob_mm, count_subdiv_water_verts,
+    BuoyancyStepOut, BuoyancyTableEntry, FluidBlockRaw, FluidFlowParamsRaw, FluidFrameSummary,
+    FluidWaterCore, MAX_CELL_COORD, MAX_MOVERS, MAX_SUBSTEPS_CAP, MAX_UBO_BLOCK_BYTES,
+    MAX_WATERFALLS, OBS_WALL_SLICE_RES, QualitySpec, SubdivWaterVert, WaterBodyBox,
+    WaterSliceBand, WaterWallSegment, WaterZoneRow, WetObjectStepOut,
+    buoyancy_resolve_strength_milli, camera_submerge_frac_milli, camera_underwater_active,
+    claim_water_boxes, clamp_creature_bob_mm, count_subdiv_water_verts,
     count_subdiv_waterfall_verts, creature_buoyancy_ramp_milli, extract_waterline_local_segments,
     extract_waterline_world_segments, fluid_flow_solver_iters, fluid_ns_clipmap_shift,
-    fluid_ns_sor_sweeps, fluid_openness_diff_sweeps, pack_fluid_flow_params, pack_wet_ext2_y_f32,
-    quality_spec, rasterize_waterline_segments, rasterize_waterline_slice_mesh,
-    step_buoyancy_f32, step_camera_lens_wet, step_wet_object_f32, subdiv_next_edge_mm,
-    subdiv_stride_valid, subdivide_water_triangles, subdivide_waterfall_triangles,
-    transform_waterline_local_segments, ubo_slice_offset, ubo_slice_stride,
-    underwater_audio_muffle_milli, wall_slice_mask_ready, wall_slice_stride_valid,
-    water_mesh_upright_only,
+    fluid_ns_sor_sweeps, fluid_openness_diff_sweeps, label_water_bodies, pack_fluid_flow_params,
+    pack_wet_ext2_y_f32, parse_buoyancy_cell_milli, parse_cx_water_2da,
+    parse_placeables_2da_buoyancy, quality_spec, rasterize_waterline_segments,
+    rasterize_waterline_slice_mesh, step_buoyancy_f32, step_camera_lens_wet, step_wet_object_f32,
+    subdiv_next_edge_mm, subdiv_stride_valid, subdivide_water_triangles,
+    subdivide_waterfall_triangles, transform_waterline_local_segments, ubo_slice_offset,
+    ubo_slice_stride, underwater_audio_muffle_milli, wall_slice_mask_ready,
+    wall_slice_stride_valid, water_mesh_upright_only,
 };
 use cx_core::alloy::sims::waterfall::{
     WaterBoxInput, WaterfallCandInput, WaterfallCandMatch, WaterfallLineRaw,
@@ -478,22 +480,165 @@ pub unsafe extern "C" fn cxrs_fluid_water_set_ns_ready(ptr: *mut FluidWaterCore,
     }
 }
 
-/// Resolve effective buoyancy strength in `[0..=2000]` milli-units from knob mode, class, and MTR override.
+/// Resolve effective buoyancy strength in `[0..=2000]` milli-units from knob mode, class,
+/// per-instance `CxBuoyancy`, `placeables.2da` model override, and `cx_water.2da` zone default.
+#[allow(clippy::too_many_arguments)]
 #[unsafe(no_mangle)]
 pub extern "C" fn cxrs_fluid_water_buoyancy_resolve_strength_milli(
     mode: u32,
     is_creature: u8,
     is_placeable: u8,
-    has_mtr_override: u8,
-    mtr_strength_milli: u32,
+    has_inst: u8,
+    inst_milli: u32,
+    has_model: u8,
+    model_milli: u32,
+    has_zone: u8,
+    zone_milli: u32,
 ) -> u32 {
     buoyancy_resolve_strength_milli(
         mode,
         is_creature != 0,
         is_placeable != 0,
-        has_mtr_override != 0,
-        mtr_strength_milli,
+        has_inst != 0,
+        inst_milli,
+        has_model != 0,
+        model_milli,
+        has_zone != 0,
+        zone_milli,
     )
+}
+
+/// Parse one ASCII `CxBuoyancy` value into clamped milli-units (`[0..=2000]`).
+/// Returns `1` on valid input, `0` otherwise (empty, `****`, negative, malformed, or bad pointers).
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_fluid_water_parse_buoyancy_cell_milli(
+    bytes: *const u8,
+    len: u32,
+    out_milli: *mut u32,
+) -> u8 {
+    if bytes.is_null() || len == 0 || out_milli.is_null() || !out_milli.is_aligned() {
+        return 0;
+    }
+    let Some(data) = (unsafe { slice_from_raw(bytes, len as usize) }) else {
+        return 0;
+    };
+    match parse_buoyancy_cell_milli(data) {
+        Some(v) => {
+            unsafe { out_milli.write(v) };
+            1
+        }
+        None => 0,
+    }
+}
+
+/// Extract `(ModelName, CxBuoyancy)` and optional `(LowGore, CxBuoyancy)` entries from
+/// `placeables.2da` bytes into `out_entries`. Passing null `out_entries` or `out_cap == 0`
+/// returns the required entry count without writing.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_fluid_water_parse_placeables_2da(
+    bytes: *const u8,
+    len: u32,
+    out_entries: *mut BuoyancyTableEntry,
+    out_cap: u32,
+) -> u32 {
+    if bytes.is_null() || len == 0 {
+        return 0;
+    }
+    let Some(data) = (unsafe { slice_from_raw(bytes, len as usize) }) else {
+        return 0;
+    };
+    if !out_entries.is_null() && !out_entries.is_aligned() {
+        return 0;
+    }
+    if out_entries.is_null() || out_cap == 0 {
+        return parse_placeables_2da_buoyancy(data, &mut []);
+    }
+    let Some(out_slice) = (unsafe { slice_from_raw_mut(out_entries, out_cap as usize) }) else {
+        return 0;
+    };
+    parse_placeables_2da_buoyancy(data, out_slice)
+}
+
+/// Extract per-body / per-zone override rows from `cx_water.2da` bytes into `out_rows`.
+/// Passing null `out_rows` or `out_cap == 0` returns the required row count without writing.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_fluid_water_parse_cx_water_2da(
+    bytes: *const u8,
+    len: u32,
+    out_rows: *mut WaterZoneRow,
+    out_cap: u32,
+) -> u32 {
+    if bytes.is_null() || len == 0 {
+        return 0;
+    }
+    let Some(data) = (unsafe { slice_from_raw(bytes, len as usize) }) else {
+        return 0;
+    };
+    if !out_rows.is_null() && !out_rows.is_aligned() {
+        return 0;
+    }
+    if out_rows.is_null() || out_cap == 0 {
+        return parse_cx_water_2da(data, &mut []);
+    }
+    let Some(out_slice) = (unsafe { slice_from_raw_mut(out_rows, out_cap as usize) }) else {
+        return 0;
+    };
+    parse_cx_water_2da(data, out_slice)
+}
+
+/// Label connected water bodies in-place from horizontal water boxes. Returns dense body count.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_fluid_water_label_water_bodies(
+    boxes: *const WaterBodyBox,
+    count: u32,
+    out_body_ids: *mut u32,
+    out_cap: u32,
+) -> u32 {
+    if count == 0 || out_cap == 0 {
+        return 0;
+    }
+    let Some(box_slice) = (unsafe { slice_from_raw(boxes, count as usize) }) else {
+        return 0;
+    };
+    let Some(out_slice) = (unsafe { slice_from_raw_mut(out_body_ids, out_cap as usize) }) else {
+        return 0;
+    };
+    label_water_bodies(box_slice, out_slice)
+}
+
+/// Claim water boxes for an area's `cx_water.2da` rows (later rows win). Writes winning row index
+/// into `out_row_idx` (or `-1` if unclaimed).
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_fluid_water_claim_water_boxes(
+    boxes: *const WaterBodyBox,
+    body_ids: *const u32,
+    box_count: u32,
+    rows: *const WaterZoneRow,
+    row_count: u32,
+    out_row_idx: *mut i32,
+    out_cap: u32,
+) {
+    if box_count == 0 || out_cap == 0 {
+        return;
+    }
+    let Some(box_slice) = (unsafe { slice_from_raw(boxes, box_count as usize) }) else {
+        return;
+    };
+    let Some(bid_slice) = (unsafe { slice_from_raw(body_ids, box_count as usize) }) else {
+        return;
+    };
+    let Some(out_slice) = (unsafe { slice_from_raw_mut(out_row_idx, out_cap as usize) }) else {
+        return;
+    };
+    let row_slice = if row_count == 0 || rows.is_null() {
+        &[]
+    } else {
+        let Some(rs) = (unsafe { slice_from_raw(rows, row_count as usize) }) else {
+            return;
+        };
+        rs
+    };
+    claim_water_boxes(box_slice, bid_slice, row_slice, out_slice);
 }
 
 /// Linearly ramp creature buoyancy from `0` at `<= 75%` standing height to `1000` at `>= 95%`.
@@ -1817,19 +1962,45 @@ mod tests {
 
     #[test]
     fn buoyancy_ffi_roundtrip_and_rejects_bad_pointers() {
-        assert_eq!(cxrs_fluid_water_buoyancy_resolve_strength_milli(0, 1, 0, 0, 0), 0);
-        assert_eq!(cxrs_fluid_water_buoyancy_resolve_strength_milli(1, 1, 0, 0, 0), 1000);
-        assert_eq!(cxrs_fluid_water_buoyancy_resolve_strength_milli(1, 0, 1, 0, 0), 0);
-        assert_eq!(cxrs_fluid_water_buoyancy_resolve_strength_milli(1, 0, 1, 1, 1200), 1200);
-        assert_eq!(cxrs_fluid_water_buoyancy_resolve_strength_milli(2, 0, 1, 0, 0), 1000);
-        assert_eq!(cxrs_fluid_water_buoyancy_resolve_strength_milli(2, 0, 1, 1, 0), 0);
+        assert_eq!(cxrs_fluid_water_buoyancy_resolve_strength_milli(0, 1, 0, 0, 0, 0, 0, 0, 0), 0);
+        assert_eq!(cxrs_fluid_water_buoyancy_resolve_strength_milli(1, 1, 0, 0, 0, 0, 0, 0, 0), 1000);
+        assert_eq!(cxrs_fluid_water_buoyancy_resolve_strength_milli(1, 0, 1, 0, 0, 0, 0, 0, 0), 0);
+        assert_eq!(cxrs_fluid_water_buoyancy_resolve_strength_milli(1, 0, 1, 0, 0, 1, 1200, 0, 0), 1200);
+        assert_eq!(cxrs_fluid_water_buoyancy_resolve_strength_milli(1, 0, 1, 0, 0, 0, 0, 1, 800), 800);
+        assert_eq!(cxrs_fluid_water_buoyancy_resolve_strength_milli(1, 0, 1, 1, 1500, 1, 0, 1, 0), 1500);
+        assert_eq!(cxrs_fluid_water_buoyancy_resolve_strength_milli(2, 0, 1, 0, 0, 0, 0, 0, 0), 1000);
+        assert_eq!(cxrs_fluid_water_buoyancy_resolve_strength_milli(2, 0, 1, 0, 0, 1, 0, 0, 0), 0);
+        assert_eq!(cxrs_fluid_water_buoyancy_resolve_strength_milli(2, 0, 1, 0, 0, 0, 0, 1, 0), 0);
         assert_eq!(cxrs_fluid_water_creature_buoyancy_ramp_milli(1350, 1800), 0);
         assert_eq!(cxrs_fluid_water_creature_buoyancy_ramp_milli(1710, 1800), 1000);
         assert_eq!(cxrs_fluid_water_clamp_creature_bob_mm(-300, 0), 0);
         assert_eq!(cxrs_fluid_water_clamp_creature_bob_mm(-300, 500), -300);
 
+        let mut parsed_milli = 0u32;
+        let bad = MisalignedBuf::<128>::zeroed();
+        assert_eq!(
+            unsafe { cxrs_fluid_water_parse_buoyancy_cell_milli(core::ptr::null(), 3, &raw mut parsed_milli) },
+            0
+        );
+        assert_eq!(
+            unsafe { cxrs_fluid_water_parse_buoyancy_cell_milli(b"1.25".as_ptr(), 4, core::ptr::null_mut()) },
+            0
+        );
+        assert_eq!(
+            unsafe { cxrs_fluid_water_parse_buoyancy_cell_milli(b"1.25".as_ptr(), 4, bad.ptr::<u32>() as *mut u32) },
+            0
+        );
+        assert_eq!(
+            unsafe { cxrs_fluid_water_parse_buoyancy_cell_milli(b"1.25".as_ptr(), 4, &raw mut parsed_milli) },
+            1
+        );
+        assert_eq!(parsed_milli, 1250);
+        assert_eq!(
+            unsafe { cxrs_fluid_water_parse_buoyancy_cell_milli(b"-0.5".as_ptr(), 4, &raw mut parsed_milli) },
+            0
+        );
+
         let mut out = BuoyancyStepOut::default();
-        let bad = MisalignedBuf::<64>::zeroed();
         assert_eq!(
             unsafe {
                 cxrs_fluid_water_step_buoyancy(
@@ -1859,5 +2030,125 @@ mod tests {
         );
         assert_eq!(out.active, 1);
         assert!(out.bob_z > 0.0 && out.tilt_x == 0.0 && out.tilt_y == 0.0);
+
+        let table = b"2DA V2.0\n\n  Label ModelName LowGore CxBuoyancy\n0 \"Boat\" PLC_Boat PLC_Boat_LG 1.5\n1 \"Pier\" plc_pier **** 0\n2 \"Skip\" plc_skip **** ****\n";
+        let mut entries = [BuoyancyTableEntry::default(); 4];
+        assert_eq!(
+            unsafe { cxrs_fluid_water_parse_placeables_2da(core::ptr::null(), 10, entries.as_mut_ptr(), 4) },
+            0
+        );
+        assert_eq!(
+            unsafe {
+                cxrs_fluid_water_parse_placeables_2da(
+                    table.as_ptr(),
+                    table.len() as u32,
+                    bad.ptr::<BuoyancyTableEntry>() as *mut BuoyancyTableEntry,
+                    4,
+                )
+            },
+            0
+        );
+        let needed = unsafe {
+            cxrs_fluid_water_parse_placeables_2da(
+                table.as_ptr(),
+                table.len() as u32,
+                core::ptr::null_mut(),
+                0,
+            )
+        };
+        assert_eq!(needed, 3);
+        let written = unsafe {
+            cxrs_fluid_water_parse_placeables_2da(
+                table.as_ptr(),
+                table.len() as u32,
+                entries.as_mut_ptr(),
+                entries.len() as u32,
+            )
+        };
+        assert_eq!(written, 3);
+        assert_eq!(&entries[0].model[..entries[0].model_len as usize], b"plc_boat");
+        assert_eq!(entries[0].strength_milli, 1500);
+        assert_eq!(&entries[1].model[..entries[1].model_len as usize], b"plc_boat_lg");
+        assert_eq!(entries[1].strength_milli, 1500);
+        assert_eq!(&entries[2].model[..entries[2].model_len as usize], b"plc_pier");
+        assert_eq!(entries[2].strength_milli, 0);
+
+        let wtable = b"2DA V2.0\n\n  Area X Y Mode FlowDeg Speed Buoyancy\n0 ar_test 5 5 river 90 1.5 0.5\n";
+        let mut wrows = [WaterZoneRow::default(); 2];
+        assert_eq!(
+            unsafe { cxrs_fluid_water_parse_cx_water_2da(core::ptr::null(), 8, wrows.as_mut_ptr(), 2) },
+            0
+        );
+        assert_eq!(
+            unsafe {
+                cxrs_fluid_water_parse_cx_water_2da(
+                    wtable.as_ptr(),
+                    wtable.len() as u32,
+                    bad.ptr::<WaterZoneRow>() as *mut WaterZoneRow,
+                    2,
+                )
+            },
+            0
+        );
+        let wn = unsafe {
+            cxrs_fluid_water_parse_cx_water_2da(
+                wtable.as_ptr(),
+                wtable.len() as u32,
+                core::ptr::null_mut(),
+                0,
+            )
+        };
+        assert_eq!(wn, 1);
+        assert_eq!(
+            unsafe {
+                cxrs_fluid_water_parse_cx_water_2da(
+                    wtable.as_ptr(),
+                    wtable.len() as u32,
+                    wrows.as_mut_ptr(),
+                    2,
+                )
+            },
+            1
+        );
+        let wboxes = [
+            WaterBodyBox { min_x: 0.0, max_x: 10.0, min_y: 0.0, max_y: 10.0, water_z: 0.0, _pad: 0 },
+            WaterBodyBox { min_x: 10.0, max_x: 20.0, min_y: 0.0, max_y: 10.0, water_z: 0.0, _pad: 0 },
+        ];
+        let mut bids = [99u32; 2];
+        assert_eq!(
+            unsafe { cxrs_fluid_water_label_water_bodies(core::ptr::null(), 2, bids.as_mut_ptr(), 2) },
+            0
+        );
+        assert_eq!(
+            unsafe { cxrs_fluid_water_label_water_bodies(wboxes.as_ptr(), 2, bad.ptr::<u32>() as *mut u32, 2) },
+            0
+        );
+        let bc = unsafe { cxrs_fluid_water_label_water_bodies(wboxes.as_ptr(), 2, bids.as_mut_ptr(), 2) };
+        assert_eq!(bc, 1);
+        assert_eq!(bids, [0, 0]);
+        let mut claimed = [-9i32; 2];
+        unsafe {
+            cxrs_fluid_water_claim_water_boxes(
+                wboxes.as_ptr(),
+                bids.as_ptr(),
+                2,
+                wrows.as_ptr(),
+                1,
+                bad.ptr::<i32>() as *mut i32,
+                2,
+            );
+        }
+        unsafe {
+            cxrs_fluid_water_claim_water_boxes(
+                wboxes.as_ptr(),
+                bids.as_ptr(),
+                2,
+                wrows.as_ptr(),
+                1,
+                claimed.as_mut_ptr(),
+                2,
+            );
+        }
+        assert_eq!(claimed, [0, 0]);
     }
 }

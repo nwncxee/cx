@@ -1,7 +1,9 @@
 using System;
 using System.Numerics;
 using System.Runtime.CompilerServices;
+using System.Text;
 using CX.Alloy.Db;
+using CX.Alloy.Mdl;
 using CX.Framework;
 
 namespace CX.Alloy;
@@ -19,6 +21,7 @@ internal static partial class FluidWater
         bool wasFluid = Water.Fluid.V;
         string wasQuality = Water.FluidQuality.V;
         string wasBuoyancy = Water.Buoyancy.V;
+        string wasArea = Water.Area.V;
         bool wasSplashes = Water.Splashes.V;
         float wasCaustics = Water.Caustics.V;
         float wasFoam = Water.Foam.V;
@@ -45,6 +48,7 @@ internal static partial class FluidWater
             CheckWaterfalls(check);
             CheckNavierStokes(check);
             CheckBuoyancy(check);
+            CheckWaterZones(check);
         }
         finally
         {
@@ -52,6 +56,7 @@ internal static partial class FluidWater
             Water.Fluid.SetTransient(wasFluid);
             Water.FluidQuality.SetTransient(wasQuality);
             Water.Buoyancy.SetTransient(wasBuoyancy);
+            Water.Area.SetTransient(wasArea);
             Water.Splashes.SetTransient(wasSplashes);
             Water.Caustics.SetTransient(wasCaustics);
             Water.Foam.SetTransient(wasFoam);
@@ -1008,24 +1013,44 @@ internal static partial class FluidWater
 
     private static void CheckBuoyancy(Checker check)
     {
-        // 1. MTR cx_fluid_buoyancy parsing (float & int forms, clamped to 0..2).
-        MtrDef mOff = MtrDef.Parse("parameter int cx_fluid_buoyancy 0\n"u8, "buoy_pin");
-        MtrDef mOn = MtrDef.Parse("parameter float cx_fluid_buoyancy 1.5\n"u8, "buoy_boat");
-        MtrDef mClamp = MtrDef.Parse("parameter float cx_fluid_buoyancy 5.0\n"u8, "buoy_hi");
-        check.Expect(mOff.HasFluidBuoyancy && mOff.FluidBuoyancy == 0f
-                  && mOn.HasFluidBuoyancy && MathF.Abs(mOn.FluidBuoyancy - 1.5f) < 1e-4f
-                  && mClamp.HasFluidBuoyancy && mClamp.FluidBuoyancy == 2f,
-            "MtrDef parses cx_fluid_buoyancy (int 0, float 1.5, clamp 5->2)");
+        // 1. Struct-size pins and placeables.2da CxBuoyancy parsing (stock absence, LowGore, quotes, rounding, clamping, **** skip, duplicate override).
+        check.Expect(Unsafe.SizeOf<CxFluidBuoyancyTableEntry>() == 24,
+            $"CxFluidBuoyancyTableEntry is 24 B (got {Unsafe.SizeOf<CxFluidBuoyancyTableEntry>()} B)");
+        check.Expect(Unsafe.SizeOf<CxFluidWaterZoneRow>() == 72,
+            $"CxFluidWaterZoneRow is 72 B (got {Unsafe.SizeOf<CxFluidWaterZoneRow>()} B)");
+        check.Expect(Unsafe.SizeOf<CxFluidWaterBodyBox>() == 24,
+            $"CxFluidWaterBodyBox is 24 B (got {Unsafe.SizeOf<CxFluidWaterBodyBox>()} B)");
+        Reset();
+        byte[] stock2da = Encoding.UTF8.GetBytes("2DA V2.0\n\n    Label        ModelName\n0   Barrel       plc_barrel\n");
+        check.Expect(LoadBuoyancyTableForTest(stock2da) == 0,
+            "stock placeables.2da without CxBuoyancy loads zero overrides");
+        byte[] buoy2da = Encoding.UTF8.GetBytes(
+            "2DA V2.0\r\nDEFAULT: ****\r\n" +
+            "   Label                  ModelName      LowGore          CxBuoyancy\r\n" +
+            "0  \"D: Rowboat [TR]\"      PLC_Boat01     PLC_Boat01_LG    1.5\r\n" +
+            "1  \"D: Fixed Boulder\"     plc_boulder01  PLC_BOULDER01    0\r\n" +
+            "2  \"D: Clamped Flotsam\"   plc_clamp01    ****             5.0\r\n" +
+            "3  \"D: Boat Blank\"        plc_boat01     ****             ****\r\n" +
+            "4  \"D: Invalid Value\"     plc_bad01      ****             abc\r\n");
+        check.Expect(LoadBuoyancyTableForTest(buoy2da) == 4,
+            "placeables.2da loads valid ModelName + distinct LowGore CxBuoyancy entries while skipping **** and malformed cells");
+        check.Expect(_s.BuoyByModel.TryGetValue("plc_boat01_lg", out uint lgMilli) && lgMilli == 1500u,
+            "placeables.2da LowGore model inherits CxBuoyancy strength");
 
-        // 2. Rust FFI mode/MTR matrix & depth ramp + ground floor contract.
-        check.Expect(RustHost.FluidWaterBuoyancyResolveStrengthMilli(0u, true, false, false, 0u) == 0u
-                  && RustHost.FluidWaterBuoyancyResolveStrengthMilli(1u, true, false, false, 0u) == 1000u
-                  && RustHost.FluidWaterBuoyancyResolveStrengthMilli(1u, false, true, false, 0u) == 0u
-                  && RustHost.FluidWaterBuoyancyResolveStrengthMilli(1u, false, true, true, 1200u) == 1200u
-                  && RustHost.FluidWaterBuoyancyResolveStrengthMilli(2u, false, true, false, 0u) == 1000u
-                  && RustHost.FluidWaterBuoyancyResolveStrengthMilli(2u, false, true, true, 0u) == 0u
-                  && RustHost.FluidWaterBuoyancyResolveStrengthMilli(2u, false, false, true, 1500u) == 0u,
-            "FluidWaterBuoyancyResolveStrengthMilli enforces Off/Creatures/All + MTR rules");
+        // 2. Rust FFI 4-tier mode/inst/model/zone matrix & depth ramp + ground floor contract.
+        check.Expect(RustHost.FluidWaterBuoyancyResolveStrengthMilli(0u, true, false, true, 1500u, false, 0u, false, 0u) == 0u
+                  && RustHost.FluidWaterBuoyancyResolveStrengthMilli(1u, true, false, false, 0u, false, 0u, false, 0u) == 1000u
+                  && RustHost.FluidWaterBuoyancyResolveStrengthMilli(1u, false, true, false, 0u, false, 0u, false, 0u) == 0u
+                  && RustHost.FluidWaterBuoyancyResolveStrengthMilli(1u, false, true, false, 0u, false, 0u, true, 750u) == 750u
+                  && RustHost.FluidWaterBuoyancyResolveStrengthMilli(1u, false, true, false, 0u, true, 1200u, true, 750u) == 1200u
+                  && RustHost.FluidWaterBuoyancyResolveStrengthMilli(1u, false, true, false, 0u, true, 1200u, true, 0u) == 0u
+                  && RustHost.FluidWaterBuoyancyResolveStrengthMilli(1u, false, true, false, 0u, true, 0u, true, 900u) == 0u
+                  && RustHost.FluidWaterBuoyancyResolveStrengthMilli(1u, false, true, true, 1800u, true, 0u, true, 0u) == 1800u
+                  && RustHost.FluidWaterBuoyancyResolveStrengthMilli(2u, false, true, false, 0u, false, 0u, false, 0u) == 1000u
+                  && RustHost.FluidWaterBuoyancyResolveStrengthMilli(2u, false, true, false, 0u, true, 0u, false, 0u) == 0u
+                  && RustHost.FluidWaterBuoyancyResolveStrengthMilli(2u, false, true, false, 0u, false, 0u, true, 0u) == 0u
+                  && RustHost.FluidWaterBuoyancyResolveStrengthMilli(2u, false, false, true, 1500u, true, 1200u, true, 800u) == 0u,
+            "FluidWaterBuoyancyResolveStrengthMilli enforces 4-tier Off/Creatures/All + inst/model/zone rules");
         check.Expect(RustHost.FluidWaterCreatureBuoyancyRampMilli(1350, 1800u) == 0u
                   && RustHost.FluidWaterCreatureBuoyancyRampMilli(1530, 1800u) == 500u
                   && RustHost.FluidWaterCreatureBuoyancyRampMilli(1710, 1800u) == 1000u
@@ -1036,8 +1061,9 @@ internal static partial class FluidWater
                   && RustHost.FluidWaterClampCreatureBobMm(-600, 400u) == -400,
             "creature 75%..95% baseline depth ramp and ground-floor clamp verified across heights");
 
-        // 3. End-to-end creature & placeable simulation (including prone height stability, bridge/sunken exclusion, tilt).
+        // 3. End-to-end creature & placeable simulation (including prone height stability, bridge/sunken exclusion, tilt, per-instance CxBuoyancy).
         Reset();
+        check.Expect(LoadBuoyancyTableForTest(buoy2da) == 4, "reloaded placeables.2da CxBuoyancy table after Reset");
         Water.Enabled.SetTransient(true);
         Water.Fluid.SetTransient(true);
         Water.Buoyancy.SetTransient("Creatures");
@@ -1062,21 +1088,14 @@ internal static partial class FluidWater
 
         int sci = sc.Index, swi = swimmer.Index, bli = boulder.Index, bti = boat.Index, bri = bridge.Index, ski = sunken.Index;
         DbList? prevList = SceneDb.SceneObjects[sci];
-        bool boatPartOk = SceneDb.Parts.AllocRange(1, out int boatPart);
-        bool boulderPartOk = SceneDb.Parts.AllocRange(1, out int boulderPart);
         try
         {
-            if (!boatPartOk || !boulderPartOk)
-            {
-                check.Expect(false, "allocated part slots for buoyancy MTR test");
-                return;
-            }
             SceneDb.SceneIsWorld[sci] = true;
             var list = new DbList();
             list.Add(swimmer); list.Add(boulder); list.Add(boat); list.Add(bridge); list.Add(sunken);
             SceneDb.SceneObjects[sci] = list;
 
-            void SetupObj(int oi, DbId id, ObjFlag fl, Vector3 pos, Vector3 bmin, Vector3 bmax)
+            void SetupObj(int oi, DbId id, ObjFlag fl, Vector3 pos, Vector3 bmin, Vector3 bmax, ModelDef? mdl = null)
             {
                 SceneDb.ObjKindOf[oi] = ObjKind.Model;
                 SceneDb.ObjScene[oi] = sc;
@@ -1085,7 +1104,7 @@ internal static partial class FluidWater
                 SceneDb.ObjAttachTo[oi] = default;
                 SceneDb.ObjRunRoot[oi] = id;
                 SceneDb.ObjScale[oi] = 1f;
-                SceneDb.ObjModel[oi] = null;
+                SceneDb.ObjModel[oi] = mdl;
                 SceneDb.ObjWorld[oi] = Matrix4x4.CreateTranslation(pos);
                 SceneDb.HitObjBMin[oi] = bmin;
                 SceneDb.HitObjBMax[oi] = bmax;
@@ -1099,24 +1118,19 @@ internal static partial class FluidWater
 
             // Human 1.8m tall (baseZ=1.0 -> sub=1.0m < 75%*1.8=1.35m -> no bob yet).
             SetupObj(swi, swimmer, ObjFlag.Creature, new Vector3(5f, 5f, 1.0f), new Vector3(4.6f, 4.6f, 1.0f), new Vector3(5.4f, 5.4f, 2.8f));
-            SetupObj(bli, boulder, ObjFlag.Placeable | ObjFlag.Static, new Vector3(8f, 5f, 2.0f), new Vector3(7.4f, 4.4f, 1.4f), new Vector3(8.6f, 5.6f, 2.6f));
-            SetupObj(bti, boat, ObjFlag.Placeable, new Vector3(12f, 5f, 2.0f), new Vector3(10.5f, 4.0f, 1.6f), new Vector3(13.5f, 6.0f, 2.7f));
+            SetupObj(bli, boulder, ObjFlag.Placeable | ObjFlag.Static, new Vector3(8f, 5f, 2.0f), new Vector3(7.4f, 4.4f, 1.4f), new Vector3(8.6f, 5.6f, 2.6f), new ModelDef { Name = "plc_boulder01" });
+            SetupObj(bti, boat, ObjFlag.Placeable, new Vector3(12f, 5f, 2.0f), new Vector3(10.5f, 4.0f, 1.6f), new Vector3(13.5f, 6.0f, 2.7f), new ModelDef { Name = "plc_boat01" });
             SetupObj(bri, bridge, ObjFlag.Placeable | ObjFlag.Static, new Vector3(5f, 12f, 3.0f), new Vector3(3.0f, 10.0f, 2.5f), new Vector3(7.0f, 14.0f, 3.5f));
             SetupObj(ski, sunken, ObjFlag.Placeable | ObjFlag.Static, new Vector3(12f, 12f, 0.5f), new Vector3(11.5f, 11.5f, 0.5f), new Vector3(12.5f, 12.5f, 1.2f));
 
-            SceneDb.ObjPartFirst[bti] = boatPart; SceneDb.ObjPartCount[bti] = 1;
-            SceneDb.PartMtr[boatPart] = mOn;
-            SceneDb.ObjPartFirst[bli] = boulderPart; SceneDb.ObjPartCount[bli] = 1;
-            SceneDb.PartMtr[boulderPart] = mOff;
-
-            // Step shallow: swimmer shouldn't probe/bob at 55% depth; boulder (no opt-in) shouldn't; boat should.
+            // Step shallow: swimmer shouldn't probe/bob at 55% depth; boulder (pinned 0) shouldn't; boat (1.5) should.
             Frame(sc, 500, new Vector3(5f, 5f, 1.0f), Vector2.Zero, 0f, 0.016f);
             check.Expect(!IsObjectBobbing(swi) && !TryGetBuoyancyState(swi, out _, out _, out _, out _, out _, out _)
                       && !IsObjectBobbing(bli)
                       && TryGetBuoyancyState(bti, out _, out _, out _, out _, out bool boatProbe, out _) && boatProbe
                       && !TryGetBuoyancyState(bri, out _, out _, out _, out _, out _, out _)
                       && !TryGetBuoyancyState(ski, out _, out _, out _, out _, out _, out _),
-                "Creatures mode gates shallow swimmer, un-opted boulder, elevated bridge, and sunken chest while probing opted-in boat");
+                "Creatures mode gates shallow swimmer, pinned boulder, elevated bridge, and sunken chest while probing opted-in boat");
 
             // Push swimmer deep (baseZ=0.1 -> sub=1.9m > 95%*1.8=1.71m), feed wave crest + slope.
             SceneDb.ObjWorld[swi] = Matrix4x4.CreateTranslation(5f, 5f, 0.1f);
@@ -1157,18 +1171,32 @@ internal static partial class FluidWater
             }
             check.Expect(neverBelow, "wave trough with zero ground clearance never pushes swimmer below ground");
 
-            // Mode 'All' lets un-annotated placeables bob while cx_fluid_buoyancy 0 keeps pinned boulder still.
+            // Per-instance CxBuoyancy via MaterialParams overrides placeables.2da (both pinning to 0 and enabling), then clears on reset.
+            Seam.MaterialParams.Set(boat, "CxBuoyancy", "0", "cx", null);
+            Frame(sc, 680, new Vector3(5f, 5f, 0.1f), Vector2.Zero, 0f, 0.016f);
+            TryGetBuoyancyState(bti, out _, out _, out _, out _, out bool boatPinProbe, out _);
+            Seam.MaterialParams.Set(boulder, "CxBuoyancy", "1.2", "cx", null);
+            Frame(sc, 681, new Vector3(5f, 5f, 0.1f), Vector2.Zero, 0f, 0.016f);
+            TryGetBuoyancyState(bli, out _, out _, out _, out _, out bool boulderInstProbe, out _);
+            Seam.MaterialParams.Set(boat, "", "", "", null);
+            Seam.MaterialParams.Set(boulder, "", "", "", null);
+            Frame(sc, 682, new Vector3(5f, 5f, 0.1f), Vector2.Zero, 0f, 0.016f);
+            TryGetBuoyancyState(bti, out _, out _, out _, out _, out bool boatRestoredProbe, out _);
+            check.Expect(!boatPinProbe && boulderInstProbe && boatRestoredProbe,
+                $"per-instance CxBuoyancy pins boat ({boatPinProbe}), enables boulder ({boulderInstProbe}), and clears on reset ({boatRestoredProbe})");
+
+            // Mode 'All' lets un-annotated placeables bob while CxBuoyancy 0 keeps pinned boulder still.
             Water.Buoyancy.SetTransient("All");
             DbId crate = SceneDb.Objects.Alloc();
             if (!crate.IsNull)
             {
                 int cri = crate.Index;
-                SetupObj(cri, crate, ObjFlag.Placeable | ObjFlag.Static, new Vector3(16f, 5f, 2.0f), new Vector3(15.5f, 4.5f, 1.6f), new Vector3(16.5f, 5.5f, 2.4f));
+                SetupObj(cri, crate, ObjFlag.Placeable | ObjFlag.Static, new Vector3(16f, 5f, 2.0f), new Vector3(15.5f, 4.5f, 1.6f), new Vector3(16.5f, 5.5f, 2.4f), new ModelDef { Name = "plc_crate01" });
                 list.Add(crate);
                 Frame(sc, 700, new Vector3(5f, 5f, 0.1f), Vector2.Zero, 0f, 0.016f);
                 check.Expect(TryGetBuoyancyState(cri, out _, out _, out _, out _, out bool crProbe, out _) && crProbe
                           && !TryGetBuoyancyState(bli, out _, out _, out _, out _, out _, out _),
-                    "All mode probes un-annotated placeables while keeping cx_fluid_buoyancy 0 pinned");
+                    "All mode probes un-annotated placeables while keeping placeables.2da CxBuoyancy 0 pinned");
                 SceneDb.ObjVisible[cri] = false;
                 SceneDb.ObjFlags[cri] = ObjFlag.None;
                 SceneDb.ObjKindOf[cri] = ObjKind.Free;
@@ -1176,21 +1204,17 @@ internal static partial class FluidWater
             }
 
             Reset();
-            check.Expect(!HasAnyBob && BuoyancyCount == 0 && !IsObjectBobbing(swi), "Reset() clears all buoyancy state");
+            check.Expect(!HasAnyBob && BuoyancyCount == 0 && !IsObjectBobbing(swi) && _s.BuoyByModel.Count == 0 && !_s.BuoyTableOverrideForTest,
+                "Reset() clears all buoyancy state and table override");
         }
         finally
         {
+            Seam.MaterialParams.Forget(sunken);
+            Seam.MaterialParams.Forget(bridge);
+            Seam.MaterialParams.Forget(boat);
+            Seam.MaterialParams.Forget(boulder);
+            Seam.MaterialParams.Forget(swimmer);
             Reset();
-            if (boatPartOk)
-            {
-                SceneDb.PartMtr[boatPart] = null;
-                SceneDb.Parts.FreeRange(boatPart, 1);
-            }
-            if (boulderPartOk)
-            {
-                SceneDb.PartMtr[boulderPart] = null;
-                SceneDb.Parts.FreeRange(boulderPart, 1);
-            }
             SceneDb.SceneObjects[sci] = prevList;
             SceneDb.SceneIsWorld[sci] = false;
             int[] cleanIdx = [swi, bli, bti, bri, ski];
@@ -1220,6 +1244,89 @@ internal static partial class FluidWater
                   && bobCs.Contains("uFlOceanC0") && bobCs.Contains("uFlOceanC1")
                   && bobCs.Contains("uFlSim") && bobCs.Contains("uFlObstacle"),
             "cx_flbob_cs declares expected SSBOs and water/obstacle samplers");
+    }
+
+    private static void CheckWaterZones(Checker check)
+    {
+        bool wasEnabled = Water.Enabled.V;
+        bool wasFluid = Water.Fluid.V;
+        string wasArea = Water.Area.V;
+        try
+        {
+            Reset();
+            Water.Enabled.SetTransient(true);
+            Water.Fluid.SetTransient(true);
+            Water.Area.SetTransient("");
+
+            byte[] water2da = Encoding.UTF8.GetBytes(
+                "2DA V2.0\r\nDEFAULT: ****\r\n" +
+                "   Area         X      Y      Z      Radius  Mode    FlowDeg  Speed  Turbulence  Foam  Buoyancy\r\n" +
+                "0  ar_template  5.0    5.0    0.0    0       river   90       2.0    0.5         1.3   0.8\r\n" +
+                "1  ar_template  25.0   5.0    0.0    4.0     calm    ****     ****   ****        ****  0\r\n" +
+                "2  ar_template  5.0    5.0    5.0    ****    ocean   ****     ****   ****        ****  1.2\r\n" +
+                "3  ar_template  50.0   5.0    0.0    0       optout  ****     ****   ****        ****  ****\r\n");
+
+            check.Expect(LoadWaterTableForTest(water2da) == 4,
+                "cx_water.2da loads all 4 zone rows");
+
+            // Instanced area nw_1 sees no rows until water.area aliases it to ar_template.
+            SetAreaForTest("nw_1");
+            int verBefore = WaterTableVersion;
+            FluidWaterBox[] boxes =
+            [
+                new FluidWaterBox { MinX = 0f,  MaxX = 10f, MinY = 0f, MaxY = 10f, WaterZ = 0f, FlowVx = 1f, FlowVy = 0f, FlowMode = 2 },
+                new FluidWaterBox { MinX = 10f, MaxX = 20f, MinY = 0f, MaxY = 10f, WaterZ = 0f, FlowVx = 1f, FlowVy = 0f, FlowMode = 2 },
+                new FluidWaterBox { MinX = 20f, MaxX = 30f, MinY = 0f, MaxY = 10f, WaterZ = 0f, FlowVx = 1.5f, FlowVy = 0.2f, FlowMode = 2 },
+                new FluidWaterBox { MinX = 0f,  MaxX = 10f, MinY = 0f, MaxY = 10f, WaterZ = 5f, FlowVx = 0f, FlowVy = 0f, FlowMode = 0 },
+                new FluidWaterBox { MinX = 45f, MaxX = 55f, MinY = 0f, MaxY = 10f, WaterZ = 0f, FlowVx = 0f, FlowVy = 0f, FlowMode = 0 },
+            ];
+            int[] claimed = new int[boxes.Length];
+            CxFluidWaterZoneRow[] emptyRows = ResolveWaterBodies(boxes, claimed);
+            check.Expect(emptyRows.Length == 0 && claimed[0] == -1 && EffectiveAreaResRef == "nw_1",
+                "instanced area nw_1 has no rows before water.area alias");
+
+            Water.Area.SetTransient("AR_TEMPLATE");
+            SyncWaterTable();
+            check.Expect(WaterTableVersion > verBefore && EffectiveAreaResRef == "ar_template",
+                "water.area alias bumps WaterTableVersion and redirects effective area to ar_template");
+
+            CxFluidWaterZoneRow[] activeRows = ResolveWaterBodies(boxes, claimed);
+            check.Expect(activeRows.Length == 4
+                      && claimed[0] == 0 && claimed[1] == 0 && claimed[2] == 1 && claimed[3] == 2 && claimed[4] == 3,
+                "cx_water.2da claims connected body (0,1), splits box 2 via Radius=4, isolates stacked Z=5 (3), and opt-outs box 4");
+            check.Expect(MathF.Abs(boxes[0].FlowVx) < 1e-3f && MathF.Abs(boxes[0].FlowVy - 2.0f) < 1e-3f
+                      && boxes[0].HasZoneBuoyancy && boxes[0].ZoneBuoyancyMilli == 800u
+                      && boxes[2].FlowMode == 1 && boxes[2].FlowVx == 0f && boxes[2].FlowVy == 0f
+                      && boxes[2].HasZoneBuoyancy && boxes[2].ZoneBuoyancyMilli == 0u
+                      && boxes[3].FlowMode == 3 && boxes[3].ZoneBuoyancyMilli == 1200u
+                      && boxes[4].OptOut,
+                "ResolveWaterBodies applies FlowDeg/Speed, zeros river flow on calm override, sets Buoyancy pins, and marks OptOut");
+
+            // ApplyWaterRowToRun contracts: river row, calm override clearing MTR flow, opt-out flag.
+            Vector4 rfRiver = new(1f, 0f, 0.5f, 0f), rtRiver = new(1f, 1f, 0f, 0f);
+            ApplyWaterRowToRun(in activeRows[0], ref rfRiver, ref rtRiver, out bool oo0);
+            Vector4 rfCalm = new(1f, 0f, 1.5f, 0f), rtCalm = new(1f, 1f, 2f, 0f);
+            ApplyWaterRowToRun(in activeRows[1], ref rfCalm, ref rtCalm, out bool oo1);
+            Vector4 rfOpt = Vector4.Zero, rtOpt = Vector4.Zero;
+            ApplyWaterRowToRun(in activeRows[3], ref rfOpt, ref rtOpt, out bool oo3);
+            check.Expect(!oo0 && MathF.Abs(rfRiver.Y - 1f) < 1e-3f && MathF.Abs(rfRiver.Z - 2f) < 1e-3f && rfRiver.W == 2f && rtRiver.Z == 2f
+                      && !oo1 && rfCalm == Vector4.Zero && rtCalm.Z == 1f
+                      && oo3,
+                "ApplyWaterRowToRun applies world-space flow, clears flow on calm override, and flags opt-out");
+
+            // DescribeBodies reports all 3 connected bodies with area name and row indices.
+            string desc = DescribeBodies();
+            check.Expect(desc.Contains("area=ar_template") && desc.Contains("bodies=3")
+                      && desc.Contains("row=0") && desc.Contains("row=2") && desc.Contains("mode=optout"),
+                $"DescribeBodies summarizes area and bodies cleanly: {desc}");
+        }
+        finally
+        {
+            Water.Area.SetTransient(wasArea);
+            Water.Enabled.SetTransient(wasEnabled);
+            Water.Fluid.SetTransient(wasFluid);
+            Reset();
+        }
     }
 
     private static byte SliceCell(byte[] mask, int x, int y, int width) => mask.AsSpan(y * width, width)[x];

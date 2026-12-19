@@ -200,6 +200,61 @@ public struct CxFluidWaterWallSegment
     private byte _pad2;
 }
 
+/// <summary>Fixed 16-byte ASCII buffer holding a lowercased NWN model resref.</summary>
+[InlineArray(16)]
+public struct FixedBytes16
+{
+    private byte _e0;
+}
+
+/// <summary>One parsed <c>placeables.2da</c> <c>CxBuoyancy</c> override returned from Rust (24 bytes).</summary>
+[StructLayout(LayoutKind.Sequential)]
+public struct CxFluidBuoyancyTableEntry
+{
+    public FixedBytes16 Model;
+    public byte ModelLen;
+    private byte _p0;
+    private byte _p1;
+    private byte _p2;
+    public uint StrengthMilli;
+}
+
+/// <summary>One parsed <c>cx_water.2da</c> per-body / per-zone override row returned from Rust (72 bytes).</summary>
+[StructLayout(LayoutKind.Sequential)]
+public struct CxFluidWaterZoneRow
+{
+    public FixedBytes16 Area;
+    public byte AreaLen;
+    private byte _p0;
+    private byte _p1;
+    private byte _p2;
+    public uint RowIndex;
+    public uint Flags;
+    public int Mode;
+    public float X;
+    public float Y;
+    public float Z;
+    public float Radius;
+    public float FlowDeg;
+    public float Speed;
+    public float Turbulence;
+    public float Foam;
+    public uint BuoyancyMilli;
+    private uint _p3;
+}
+
+/// <summary>One horizontal water surface box passed to Rust connected-body labeling and claiming (24 bytes).</summary>
+[StructLayout(LayoutKind.Sequential)]
+public struct CxFluidWaterBodyBox
+{
+    public float MinX;
+    public float MaxX;
+    public float MinY;
+    public float MaxY;
+    public float WaterZ;
+    private uint _pad;
+}
+
 /// <summary>Per-object wave buoyancy spring-damper output returned from Rust (32 bytes).</summary>
 [StructLayout(LayoutKind.Sequential)]
 public struct CxFluidBuoyancyStep
@@ -389,7 +444,41 @@ public static unsafe partial class RustHost
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
     private static extern uint cxrs_fluid_water_buoyancy_resolve_strength_milli(
-        uint mode, byte isCreature, byte isPlaceable, byte hasMtrOverride, uint mtrStrengthMilli);
+        uint mode,
+        byte isCreature,
+        byte isPlaceable,
+        byte hasInst,
+        uint instMilli,
+        byte hasModel,
+        uint modelMilli,
+        byte hasZone,
+        uint zoneMilli);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    private static extern byte cxrs_fluid_water_parse_buoyancy_cell_milli(
+        byte* bytes, uint len, uint* outMilli);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    private static extern uint cxrs_fluid_water_parse_placeables_2da(
+        byte* bytes, uint len, CxFluidBuoyancyTableEntry* outEntries, uint outCap);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    private static extern uint cxrs_fluid_water_parse_cx_water_2da(
+        byte* bytes, uint len, CxFluidWaterZoneRow* outRows, uint outCap);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    private static extern uint cxrs_fluid_water_label_water_bodies(
+        CxFluidWaterBodyBox* boxes, uint count, uint* outBodyIds, uint outCap);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    private static extern void cxrs_fluid_water_claim_water_boxes(
+        CxFluidWaterBodyBox* boxes,
+        uint* bodyIds,
+        uint boxCount,
+        CxFluidWaterZoneRow* rows,
+        uint rowCount,
+        int* outRowIdx,
+        uint outCap);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
     private static extern uint cxrs_fluid_water_creature_buoyancy_ramp_milli(
@@ -730,15 +819,109 @@ public static unsafe partial class RustHost
     public static int FluidWaterNsClipmapShift(int simShift, uint simGridSize)
         => cxrs_fluid_water_ns_clipmap_shift(simShift, simGridSize);
 
+    public const int FluidWaterModeOptOut = -1;
+    public const uint FluidWaterRowHasZ = 1u << 0;
+    public const uint FluidWaterRowHasMode = 1u << 1;
+    public const uint FluidWaterRowHasFlow = 1u << 2;
+    public const uint FluidWaterRowHasTurb = 1u << 3;
+    public const uint FluidWaterRowHasFoam = 1u << 4;
+    public const uint FluidWaterRowHasBuoy = 1u << 5;
+    public const uint FluidWaterRowHasSpeed = 1u << 6;
+
     /// <summary>Resolve effective buoyancy strength in <c>[0..2000]</c> milli-units via Verus-verified Rust.</summary>
     public static uint FluidWaterBuoyancyResolveStrengthMilli(
-        uint mode, bool isCreature, bool isPlaceable, bool hasMtrOverride, uint mtrStrengthMilli)
+        uint mode,
+        bool isCreature,
+        bool isPlaceable,
+        bool hasInst,
+        uint instMilli,
+        bool hasModel,
+        uint modelMilli,
+        bool hasZone,
+        uint zoneMilli)
         => cxrs_fluid_water_buoyancy_resolve_strength_milli(
             mode,
             isCreature ? (byte)1 : (byte)0,
             isPlaceable ? (byte)1 : (byte)0,
-            hasMtrOverride ? (byte)1 : (byte)0,
-            mtrStrengthMilli);
+            hasInst ? (byte)1 : (byte)0,
+            instMilli,
+            hasModel ? (byte)1 : (byte)0,
+            modelMilli,
+            hasZone ? (byte)1 : (byte)0,
+            zoneMilli);
+
+    /// <summary>Parse one ASCII <c>CxBuoyancy</c> cell into clamped milli-units (<c>[0..2000]</c>) via Rust.</summary>
+    public static bool FluidWaterParseBuoyancyCellMilli(ReadOnlySpan<byte> bytes, out uint milli)
+    {
+        milli = 0;
+        if (bytes.IsEmpty) return false;
+        uint tmp = 0;
+        fixed (byte* bPtr = bytes)
+        {
+            if (cxrs_fluid_water_parse_buoyancy_cell_milli(bPtr, (uint)bytes.Length, &tmp) == 0)
+                return false;
+        }
+        milli = tmp;
+        return true;
+    }
+
+    /// <summary>Parse <c>(ModelName, CxBuoyancy)</c> and optional <c>(LowGore, CxBuoyancy)</c> entries from
+    /// <c>placeables.2da</c> bytes via Rust. Pass an empty <paramref name="outEntries"/> span to query the required count.</summary>
+    public static uint FluidWaterParsePlaceables2da(
+        ReadOnlySpan<byte> bytes, Span<CxFluidBuoyancyTableEntry> outEntries)
+    {
+        if (bytes.IsEmpty) return 0;
+        fixed (byte* bPtr = bytes)
+        fixed (CxFluidBuoyancyTableEntry* oPtr = outEntries)
+        {
+            return cxrs_fluid_water_parse_placeables_2da(
+                bPtr, (uint)bytes.Length, outEntries.IsEmpty ? null : oPtr, (uint)outEntries.Length);
+        }
+    }
+
+    /// <summary>Parse <c>cx_water.2da</c> zone/body override rows via Rust.
+    /// Pass an empty <paramref name="outRows"/> span to query the exact required row count.</summary>
+    public static uint FluidWaterParseCxWater2da(
+        ReadOnlySpan<byte> bytes, Span<CxFluidWaterZoneRow> outRows)
+    {
+        if (bytes.IsEmpty) return 0;
+        fixed (byte* bPtr = bytes)
+        fixed (CxFluidWaterZoneRow* oPtr = outRows)
+        {
+            return cxrs_fluid_water_parse_cx_water_2da(
+                bPtr, (uint)bytes.Length, outRows.IsEmpty ? null : oPtr, (uint)outRows.Length);
+        }
+    }
+
+    /// <summary>Label connected water bodies in-place from horizontal water boxes via Rust.
+    /// Returns the dense body count in <c>0..bodyCount</c>.</summary>
+    public static int FluidWaterLabelWaterBodies(
+        ReadOnlySpan<CxFluidWaterBodyBox> boxes, Span<uint> outBodyIds)
+    {
+        if (boxes.IsEmpty || outBodyIds.IsEmpty) return 0;
+        fixed (CxFluidWaterBodyBox* bPtr = boxes)
+        fixed (uint* oPtr = outBodyIds)
+            return (int)cxrs_fluid_water_label_water_bodies(bPtr, (uint)boxes.Length, oPtr, (uint)outBodyIds.Length);
+    }
+
+    /// <summary>Claim water boxes for an area's <c>cx_water.2da</c> rows (later rows win) via Rust.</summary>
+    public static void FluidWaterClaimWaterBoxes(
+        ReadOnlySpan<CxFluidWaterBodyBox> boxes,
+        ReadOnlySpan<uint> bodyIds,
+        ReadOnlySpan<CxFluidWaterZoneRow> rows,
+        Span<int> outRowIdx)
+    {
+        int n = Math.Min(boxes.Length, Math.Min(bodyIds.Length, outRowIdx.Length));
+        if (n <= 0) return;
+        fixed (CxFluidWaterBodyBox* bPtr = boxes)
+        fixed (uint* idPtr = bodyIds)
+        fixed (CxFluidWaterZoneRow* rPtr = rows)
+        fixed (int* oPtr = outRowIdx)
+        {
+            cxrs_fluid_water_claim_water_boxes(
+                bPtr, idPtr, (uint)n, rows.IsEmpty ? null : rPtr, (uint)rows.Length, oPtr, (uint)n);
+        }
+    }
 
     /// <summary>Linearly ramp creature buoyancy from <c>0</c> at <c>&lt;= 75%</c> height to <c>1000</c> at <c>&gt;= 95%</c>.</summary>
     public static uint FluidWaterCreatureBuoyancyRampMilli(int submersionMm, uint heightMm)

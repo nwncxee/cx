@@ -281,5 +281,7 @@ internal static class Renderer
         // scene database holds records, because its fixture writes to the real tables.
         G.Button("hitbench", "hitbench", CX.Alloy.Db.HitTestCheck.BenchArm, Tier.ChatOnly,
                  help: "Re-measure what a CX hit-test cast costs, now, and log it next to the engine's.");
+        G.Button("water", "water", FluidWater.DumpBodiesToLog, Tier.ChatOnly,
+                 help: "Log connected water bodies, cx_water.2da claims, and seed coordinates for the current area.");
     }
 }

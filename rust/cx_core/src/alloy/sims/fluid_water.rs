@@ -197,6 +197,31 @@ pub const BUOYANCY_STRENGTH_MAX_MILLI: u32 = 2_000;
 pub const BUOYANCY_MAX_BOB_MM: i32 = 1_500;
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
 pub const BUOYANCY_MAX_TILT_MILLIRAD: u32 = 260;
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const BUOYANCY_MODEL_MAX_BYTES: usize = 16;
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const BUOYANCY_2DA_MAX_BYTES: usize = 8 * 1024 * 1024;
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const WATER_2DA_MAX_BYTES: usize = 4 * 1024 * 1024;
+pub const WATER_BODY_TOUCH_EPS_M: f32 = 0.25;
+pub const WATER_BODY_Z_EPS_M: f32 = 0.35;
+pub const WATER_ROW_Z_TOL_M: f32 = 1.25;
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const WATER_MODE_OPTOUT: i32 = -1;
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const WATER_ROW_HAS_Z: u32 = 1 << 0;
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const WATER_ROW_HAS_MODE: u32 = 1 << 1;
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const WATER_ROW_HAS_FLOW: u32 = 1 << 2;
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const WATER_ROW_HAS_TURB: u32 = 1 << 3;
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const WATER_ROW_HAS_FOAM: u32 = 1 << 4;
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const WATER_ROW_HAS_BUOY: u32 = 1 << 5;
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const WATER_ROW_HAS_SPEED: u32 = 1 << 6;
 
 pub const OCEAN_L0_M: f32 = 48.0;
 pub const OCEAN_L1_M: f32 = 9.0;
@@ -387,6 +412,50 @@ pub struct BuoyancyStepOut {
     pub _pad: u32,
 }
 
+/// One parsed `placeables.2da` `CxBuoyancy` entry returned across FFI (24 bytes).
+#[repr(C)]
+#[derive(Copy, Clone, Debug, Default, Eq, PartialEq)]
+pub struct BuoyancyTableEntry {
+    pub model: [u8; BUOYANCY_MODEL_MAX_BYTES],
+    pub model_len: u8,
+    pub _pad: [u8; 3],
+    pub strength_milli: u32,
+}
+
+/// One parsed `cx_water.2da` per-body / per-zone override row returned across FFI (72 bytes).
+#[repr(C)]
+#[derive(Copy, Clone, Debug, Default, PartialEq)]
+pub struct WaterZoneRow {
+    pub area: [u8; BUOYANCY_MODEL_MAX_BYTES],
+    pub area_len: u8,
+    pub _pad0: [u8; 3],
+    pub row_index: u32,
+    pub flags: u32,
+    pub mode: i32,
+    pub x: f32,
+    pub y: f32,
+    pub z: f32,
+    pub radius: f32,
+    pub flow_deg: f32,
+    pub speed: f32,
+    pub turbulence: f32,
+    pub foam: f32,
+    pub buoyancy_milli: u32,
+    pub _pad1: u32,
+}
+
+/// One horizontal water surface box passed to Rust connected-body labeling and claiming (24 bytes).
+#[repr(C)]
+#[derive(Copy, Clone, Debug, Default, PartialEq)]
+pub struct WaterBodyBox {
+    pub min_x: f32,
+    pub max_x: f32,
+    pub min_y: f32,
+    pub max_y: f32,
+    pub water_z: f32,
+    pub _pad: u32,
+}
+
 /// World-space XY extent and elevation of one merged water level band for exact 3D waterline slicing.
 #[repr(C)]
 #[derive(Copy, Clone, Debug, Default, PartialEq)]
@@ -556,6 +625,18 @@ verus! {
     #[verifier::external_type_specification]
     #[verifier::external_body]
     pub struct ExBuoyancyStepOut(BuoyancyStepOut);
+
+    #[verifier::external_type_specification]
+    #[verifier::external_body]
+    pub struct ExBuoyancyTableEntry(BuoyancyTableEntry);
+
+    #[verifier::external_type_specification]
+    #[verifier::external_body]
+    pub struct ExWaterZoneRow(WaterZoneRow);
+
+    #[verifier::external_type_specification]
+    #[verifier::external_body]
+    pub struct ExWaterBodyBox(WaterBodyBox);
 
     #[verifier::external_type_specification]
     #[verifier::external_body]
@@ -905,33 +986,65 @@ pub fn fluid_ns_clipmap_shift(sim_shift: i32, sim_grid_size: u32) -> i32 {
 
 // ---- Verus-verified wave buoyancy & bobbing controller ----
 
+/// Clamp a parsed buoyancy multiplier (in milli-units) to `[0..=BUOYANCY_STRENGTH_MAX_MILLI]`.
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
+    ensures
+        r <= BUOYANCY_STRENGTH_MAX_MILLI,
+        raw_milli <= BUOYANCY_STRENGTH_MAX_MILLI ==> r == raw_milli,
+        raw_milli > BUOYANCY_STRENGTH_MAX_MILLI ==> r == BUOYANCY_STRENGTH_MAX_MILLI,
+))]
+pub fn clamp_buoyancy_milli(raw_milli: u32) -> u32 {
+    if raw_milli > BUOYANCY_STRENGTH_MAX_MILLI {
+        BUOYANCY_STRENGTH_MAX_MILLI
+    } else {
+        raw_milli
+    }
+}
+
 /// Resolve effective buoyancy strength in `[0..=BUOYANCY_STRENGTH_MAX_MILLI]` milli-units from
-/// the active knob mode (`Off` / `Creatures` / `All`), object class, and optional `.mtr` override.
+/// the active knob mode (`Off` / `Creatures` / `All`), object class, per-instance `CxBuoyancy`
+/// override, `placeables.2da` model override, and `cx_water.2da` zone default.
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
     ensures
         r <= BUOYANCY_STRENGTH_MAX_MILLI,
         mode == BUOYANCY_MODE_OFF ==> r == 0,
         (!is_creature && !is_placeable) ==> r == 0,
-        (has_mtr_override && mtr_strength_milli == 0) ==> r == 0,
-        (mode == BUOYANCY_MODE_CREATURES && !is_creature && !has_mtr_override) ==> r == 0,
-        (mode == BUOYANCY_MODE_ALL && is_placeable && !has_mtr_override) ==> r == 1_000,
-        (mode != BUOYANCY_MODE_OFF && is_creature && !has_mtr_override) ==> r == 1_000,
+        (mode != BUOYANCY_MODE_OFF && (is_creature || is_placeable) && has_inst && inst_milli == 0) ==> r == 0,
+        (mode != BUOYANCY_MODE_OFF && (is_creature || is_placeable) && has_inst && inst_milli <= BUOYANCY_STRENGTH_MAX_MILLI) ==> r == inst_milli,
+        (mode != BUOYANCY_MODE_OFF && is_placeable && !has_inst && has_model && model_milli == 0) ==> r == 0,
+        (mode != BUOYANCY_MODE_OFF && is_placeable && !has_inst && has_zone && zone_milli == 0) ==> r == 0,
+        (mode != BUOYANCY_MODE_OFF && is_creature && !is_placeable && !has_inst) ==> r == 1_000,
+        (mode == BUOYANCY_MODE_CREATURES && !is_creature && is_placeable && !has_inst && !has_model && !has_zone) ==> r == 0,
+        (mode == BUOYANCY_MODE_ALL && is_placeable && !has_inst && !has_model && !has_zone) ==> r == 1_000,
 ))]
 pub fn buoyancy_resolve_strength_milli(
     mode: u32,
     is_creature: bool,
     is_placeable: bool,
-    has_mtr_override: bool,
-    mtr_strength_milli: u32,
+    has_inst: bool,
+    inst_milli: u32,
+    has_model: bool,
+    model_milli: u32,
+    has_zone: bool,
+    zone_milli: u32,
 ) -> u32 {
     if mode == BUOYANCY_MODE_OFF || (!is_creature && !is_placeable) {
         return 0;
     }
-    if has_mtr_override {
-        if mtr_strength_milli > BUOYANCY_STRENGTH_MAX_MILLI {
-            return BUOYANCY_STRENGTH_MAX_MILLI;
-        }
-        return mtr_strength_milli;
+    if has_inst {
+        return clamp_buoyancy_milli(inst_milli);
+    }
+    if is_placeable && has_model && model_milli == 0 {
+        return 0;
+    }
+    if is_placeable && has_zone && zone_milli == 0 {
+        return 0;
+    }
+    if is_placeable && has_model {
+        return clamp_buoyancy_milli(model_milli);
+    }
+    if is_placeable && has_zone {
+        return clamp_buoyancy_milli(zone_milli);
     }
     if is_creature {
         1_000
@@ -939,6 +1052,754 @@ pub fn buoyancy_resolve_strength_milli(
         1_000
     } else {
         0
+    }
+}
+
+/// Parse one NWN 2DA `CxBuoyancy` cell into clamped milli-units (`[0..=2000]`).
+/// Returns `None` for empty cells, `"****"`, negative values, or malformed tokens.
+#[cfg_attr(verus_keep_ghost, verifier::external_body)]
+pub fn parse_buoyancy_cell_milli(cell: &[u8]) -> Option<u32> {
+    let mut s = trim_ascii_ws(cell);
+    if s.len() >= 2 && s[0] == b'"' && s[s.len() - 1] == b'"' {
+        s = trim_ascii_ws(&s[1..s.len() - 1]);
+    }
+    if s.is_empty() || s == b"****" {
+        return None;
+    }
+    let mut i = 0usize;
+    if s[0] == b'-' {
+        return None;
+    }
+    if s[0] == b'+' {
+        i = 1;
+    }
+    if i >= s.len() {
+        return None;
+    }
+    let mut int_part: u32 = 0;
+    let mut saw_digit = false;
+    while i < s.len() {
+        let b = s[i];
+        if b.is_ascii_digit() {
+            saw_digit = true;
+            let d = (b - b'0') as u32;
+            int_part = int_part.saturating_mul(10).saturating_add(d).min(10);
+            i += 1;
+        } else {
+            break;
+        }
+    }
+    let mut frac_milli: u32 = 0;
+    let mut round_up = false;
+    if i < s.len() {
+        if s[i] != b'.' {
+            return None;
+        }
+        i += 1;
+        let mut frac_idx = 0usize;
+        while i < s.len() {
+            let b = s[i];
+            if !b.is_ascii_digit() {
+                return None;
+            }
+            saw_digit = true;
+            let d = (b - b'0') as u32;
+            match frac_idx {
+                0 => frac_milli += d * 100,
+                1 => frac_milli += d * 10,
+                2 => frac_milli += d,
+                3 => round_up = d >= 5,
+                _ => {}
+            }
+            frac_idx += 1;
+            i += 1;
+        }
+    }
+    if !saw_digit {
+        return None;
+    }
+    let mut raw = int_part.saturating_mul(1_000).saturating_add(frac_milli);
+    if round_up {
+        raw = raw.saturating_add(1);
+    }
+    Some(clamp_buoyancy_milli(raw))
+}
+
+#[cfg_attr(verus_keep_ghost, verifier::external_body)]
+fn trim_ascii_ws(mut s: &[u8]) -> &[u8] {
+    while let Some(&b) = s.first() {
+        if b == b' ' || b == b'\t' || b == b'\r' {
+            s = &s[1..];
+        } else {
+            break;
+        }
+    }
+    while let Some(&b) = s.last() {
+        if b == b' ' || b == b'\t' || b == b'\r' {
+            s = &s[..s.len() - 1];
+        } else {
+            break;
+        }
+    }
+    s
+}
+
+#[cfg_attr(verus_keep_ghost, verifier::external_body)]
+fn next_2da_token<'a>(line: &'a [u8], pos: &mut usize) -> Option<&'a [u8]> {
+    let n = line.len();
+    let mut i = *pos;
+    while i < n && (line[i] == b' ' || line[i] == b'\t' || line[i] == b'\r') {
+        i += 1;
+    }
+    if i >= n {
+        *pos = n;
+        return None;
+    }
+    if line[i] == b'"' {
+        i += 1;
+        let start = i;
+        while i < n && line[i] != b'"' {
+            i += 1;
+        }
+        let end = i;
+        if i < n {
+            i += 1;
+        }
+        *pos = i;
+        Some(&line[start..end])
+    } else {
+        let start = i;
+        while i < n && line[i] != b' ' && line[i] != b'\t' && line[i] != b'\r' {
+            i += 1;
+        }
+        *pos = i;
+        Some(&line[start..i])
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verifier::external_body)]
+fn is_ascii_uint(tok: &[u8]) -> bool {
+    !tok.is_empty() && tok.iter().all(|b| b.is_ascii_digit())
+}
+
+#[cfg_attr(verus_keep_ghost, verifier::external_body)]
+fn eq_ascii_ci(a: &[u8], lower_ascii: &[u8]) -> bool {
+    a.len() == lower_ascii.len()
+        && a.iter()
+            .zip(lower_ascii.iter())
+            .all(|(&x, &y)| x.to_ascii_lowercase() == y)
+}
+
+#[cfg_attr(verus_keep_ghost, verifier::external_body)]
+fn eq_ascii_bytes_ci(a: &[u8], b: &[u8]) -> bool {
+    a.len() == b.len()
+        && a.iter()
+            .zip(b.iter())
+            .all(|(&x, &y)| x.to_ascii_lowercase() == y.to_ascii_lowercase())
+}
+
+#[cfg_attr(verus_keep_ghost, verifier::external_body)]
+fn parse_ascii_u32(tok: &[u8]) -> Option<u32> {
+    if !is_ascii_uint(tok) {
+        return None;
+    }
+    let mut v: u32 = 0;
+    for &b in tok {
+        v = v.checked_mul(10)?.checked_add((b - b'0') as u32)?;
+    }
+    Some(v)
+}
+
+#[cfg_attr(verus_keep_ghost, verifier::external_body)]
+fn parse_signed_f32_cell(cell: &[u8]) -> Option<f32> {
+    let mut s = trim_ascii_ws(cell);
+    if s.len() >= 2 && s[0] == b'"' && s[s.len() - 1] == b'"' {
+        s = trim_ascii_ws(&s[1..s.len() - 1]);
+    }
+    if s.is_empty() || s == b"****" {
+        return None;
+    }
+    let text = core::str::from_utf8(s).ok()?;
+    let v = text.parse::<f32>().ok()?;
+    if v.is_finite() { Some(v) } else { None }
+}
+
+#[cfg_attr(verus_keep_ghost, verifier::external_body)]
+fn parse_water_mode_cell(cell: &[u8]) -> Option<i32> {
+    let mut s = trim_ascii_ws(cell);
+    if s.len() >= 2 && s[0] == b'"' && s[s.len() - 1] == b'"' {
+        s = trim_ascii_ws(&s[1..s.len() - 1]);
+    }
+    if s.is_empty() || s == b"****" {
+        return None;
+    }
+    if eq_ascii_ci(s, b"-1") || eq_ascii_ci(s, b"optout") || eq_ascii_ci(s, b"off") || eq_ascii_ci(s, b"stock") {
+        Some(WATER_MODE_OPTOUT)
+    } else if eq_ascii_ci(s, b"0") || eq_ascii_ci(s, b"auto") {
+        Some(FLOW_MODE_AUTO as i32)
+    } else if eq_ascii_ci(s, b"1") || eq_ascii_ci(s, b"calm") {
+        Some(FLOW_MODE_CALM as i32)
+    } else if eq_ascii_ci(s, b"2") || eq_ascii_ci(s, b"river") {
+        Some(FLOW_MODE_RIVER as i32)
+    } else if eq_ascii_ci(s, b"3") || eq_ascii_ci(s, b"ocean") {
+        Some(FLOW_MODE_OCEAN as i32)
+    } else if eq_ascii_ci(s, b"4") || eq_ascii_ci(s, b"waterfall") {
+        Some(FLOW_MODE_WATERFALL as i32)
+    } else {
+        None
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verifier::external_body)]
+fn push_buoyancy_entry(
+    out: &mut [BuoyancyTableEntry],
+    total: &mut u32,
+    m: &[u8],
+    strength_milli: u32,
+) {
+    let idx = *total as usize;
+    *total = total.saturating_add(1);
+    if idx < out.len() {
+        let mut model = [0u8; BUOYANCY_MODEL_MAX_BYTES];
+        for (k, &b) in m.iter().enumerate() {
+            model[k] = b.to_ascii_lowercase();
+        }
+        out[idx] = BuoyancyTableEntry {
+            model,
+            model_len: m.len() as u8,
+            _pad: [0; 3],
+            strength_milli,
+        };
+    }
+}
+
+/// Extract `(ModelName, CxBuoyancy)` and distinct optional `(LowGore, CxBuoyancy)` overrides from
+/// a `placeables.2da` byte buffer without heap allocation. Returns the total number of valid
+/// entries found (even when `out` is shorter or empty for two-pass sizing). Rows with `****` or
+/// malformed `CxBuoyancy` cells are skipped.
+#[cfg_attr(verus_keep_ghost, verifier::external_body)]
+pub fn parse_placeables_2da_buoyancy(bytes: &[u8], out: &mut [BuoyancyTableEntry]) -> u32 {
+    if bytes.is_empty() || bytes.len() > BUOYANCY_2DA_MAX_BYTES {
+        return 0;
+    }
+    let data = if bytes.len() >= 3 && bytes[0] == 0xEF && bytes[1] == 0xBB && bytes[2] == 0xBF {
+        &bytes[3..]
+    } else {
+        bytes
+    };
+
+    let mut saw_header = false;
+    let mut saw_cols = false;
+    let mut model_col: Option<usize> = None;
+    let mut lowgore_col: Option<usize> = None;
+    let mut buoy_col: Option<usize> = None;
+    let mut total: u32 = 0;
+
+    for raw_line in data.split(|&b| b == b'\n') {
+        let line = trim_ascii_ws(raw_line);
+        if line.is_empty() {
+            continue;
+        }
+        if !saw_header {
+            saw_header = true;
+            continue;
+        }
+        if !saw_cols {
+            if line.len() >= 8 && eq_ascii_ci(&line[..8], b"default:") {
+                continue;
+            }
+            let mut pos = 0usize;
+            let mut col = 0usize;
+            while let Some(tok) = next_2da_token(line, &mut pos) {
+                if eq_ascii_ci(tok, b"modelname") {
+                    model_col = Some(col);
+                } else if eq_ascii_ci(tok, b"lowgore") {
+                    lowgore_col = Some(col);
+                } else if eq_ascii_ci(tok, b"cxbuoyancy") {
+                    buoy_col = Some(col);
+                }
+                col += 1;
+            }
+            saw_cols = true;
+            if model_col.is_none() || buoy_col.is_none() {
+                return 0;
+            }
+            continue;
+        }
+
+        let (Some(mc), Some(bc)) = (model_col, buoy_col) else {
+            return 0;
+        };
+        let want_model_tok = mc + 1;
+        let want_buoy_tok = bc + 1;
+        let want_lowgore_tok = lowgore_col.map(|c| c + 1);
+        let mut max_tok = want_model_tok.max(want_buoy_tok);
+        if let Some(lc) = want_lowgore_tok {
+            max_tok = max_tok.max(lc);
+        }
+
+        let mut pos = 0usize;
+        let mut tok_idx = 0usize;
+        let mut model_tok: Option<&[u8]> = None;
+        let mut lowgore_tok: Option<&[u8]> = None;
+        let mut buoy_tok: Option<&[u8]> = None;
+        let mut valid_row = false;
+        while tok_idx <= max_tok {
+            let Some(tok) = next_2da_token(line, &mut pos) else {
+                break;
+            };
+            if tok_idx == 0 {
+                if !is_ascii_uint(tok) {
+                    break;
+                }
+                valid_row = true;
+            } else {
+                if tok_idx == want_model_tok {
+                    model_tok = Some(tok);
+                }
+                if Some(tok_idx) == want_lowgore_tok {
+                    lowgore_tok = Some(tok);
+                }
+                if tok_idx == want_buoy_tok {
+                    buoy_tok = Some(tok);
+                }
+            }
+            tok_idx += 1;
+        }
+        if !valid_row {
+            continue;
+        }
+        let (Some(mraw), Some(braw)) = (model_tok, buoy_tok) else {
+            continue;
+        };
+        let m = trim_ascii_ws(mraw);
+        if m.is_empty() || m == b"****" || m.len() > BUOYANCY_MODEL_MAX_BYTES {
+            continue;
+        }
+        let Some(strength_milli) = parse_buoyancy_cell_milli(braw) else {
+            continue;
+        };
+        push_buoyancy_entry(out, &mut total, m, strength_milli);
+
+        if let Some(lraw) = lowgore_tok {
+            let lg = trim_ascii_ws(lraw);
+            if !lg.is_empty()
+                && lg != b"****"
+                && lg.len() <= BUOYANCY_MODEL_MAX_BYTES
+                && !eq_ascii_bytes_ci(lg, m)
+            {
+                push_buoyancy_entry(out, &mut total, lg, strength_milli);
+            }
+        }
+    }
+    total
+}
+
+/// Parse `cx_water.2da` zone/body override rows without heap allocation.
+/// Required columns: `Area`, `X`, `Y`. Optional columns: `Z`, `Radius`, `Mode`, `FlowDeg`,
+/// `Speed`, `Turbulence`, `Foam`, `Buoyancy`. Returns the total number of valid rows found
+/// (pass empty `out` for two-pass sizing).
+#[cfg_attr(verus_keep_ghost, verifier::external_body)]
+pub fn parse_cx_water_2da(bytes: &[u8], out: &mut [WaterZoneRow]) -> u32 {
+    if bytes.is_empty() || bytes.len() > WATER_2DA_MAX_BYTES {
+        return 0;
+    }
+    let data = if bytes.len() >= 3 && bytes[0] == 0xEF && bytes[1] == 0xBB && bytes[2] == 0xBF {
+        &bytes[3..]
+    } else {
+        bytes
+    };
+
+    let mut saw_header = false;
+    let mut saw_cols = false;
+    let mut area_col: Option<usize> = None;
+    let mut x_col: Option<usize> = None;
+    let mut y_col: Option<usize> = None;
+    let mut z_col: Option<usize> = None;
+    let mut radius_col: Option<usize> = None;
+    let mut mode_col: Option<usize> = None;
+    let mut flow_deg_col: Option<usize> = None;
+    let mut speed_col: Option<usize> = None;
+    let mut turb_col: Option<usize> = None;
+    let mut foam_col: Option<usize> = None;
+    let mut buoy_col: Option<usize> = None;
+    let mut total: u32 = 0;
+
+    for raw_line in data.split(|&b| b == b'\n') {
+        let line = trim_ascii_ws(raw_line);
+        if line.is_empty() {
+            continue;
+        }
+        if !saw_header {
+            saw_header = true;
+            continue;
+        }
+        if !saw_cols {
+            if line.len() >= 8 && eq_ascii_ci(&line[..8], b"default:") {
+                continue;
+            }
+            let mut pos = 0usize;
+            let mut col = 0usize;
+            while let Some(tok) = next_2da_token(line, &mut pos) {
+                if eq_ascii_ci(tok, b"area") {
+                    area_col = Some(col);
+                } else if eq_ascii_ci(tok, b"x") {
+                    x_col = Some(col);
+                } else if eq_ascii_ci(tok, b"y") {
+                    y_col = Some(col);
+                } else if eq_ascii_ci(tok, b"z") {
+                    z_col = Some(col);
+                } else if eq_ascii_ci(tok, b"radius") {
+                    radius_col = Some(col);
+                } else if eq_ascii_ci(tok, b"mode") {
+                    mode_col = Some(col);
+                } else if eq_ascii_ci(tok, b"flowdeg") {
+                    flow_deg_col = Some(col);
+                } else if eq_ascii_ci(tok, b"speed") {
+                    speed_col = Some(col);
+                } else if eq_ascii_ci(tok, b"turbulence") {
+                    turb_col = Some(col);
+                } else if eq_ascii_ci(tok, b"foam") {
+                    foam_col = Some(col);
+                } else if eq_ascii_ci(tok, b"buoyancy") {
+                    buoy_col = Some(col);
+                }
+                col += 1;
+            }
+            saw_cols = true;
+            if area_col.is_none() || x_col.is_none() || y_col.is_none() {
+                return 0;
+            }
+            continue;
+        }
+
+        let (Some(ac), Some(xc), Some(yc)) = (area_col, x_col, y_col) else {
+            return 0;
+        };
+        let mut max_tok = (ac + 1).max(xc + 1).max(yc + 1);
+        for opt in [z_col, radius_col, mode_col, flow_deg_col, speed_col, turb_col, foam_col, buoy_col] {
+            if let Some(c) = opt {
+                max_tok = max_tok.max(c + 1);
+            }
+        }
+
+        let mut pos = 0usize;
+        let mut tok_idx = 0usize;
+        let mut row_index: Option<u32> = None;
+        let mut area_tok: Option<&[u8]> = None;
+        let mut x_tok: Option<&[u8]> = None;
+        let mut y_tok: Option<&[u8]> = None;
+        let mut z_tok: Option<&[u8]> = None;
+        let mut radius_tok: Option<&[u8]> = None;
+        let mut mode_tok: Option<&[u8]> = None;
+        let mut flow_deg_tok: Option<&[u8]> = None;
+        let mut speed_tok: Option<&[u8]> = None;
+        let mut turb_tok: Option<&[u8]> = None;
+        let mut foam_tok: Option<&[u8]> = None;
+        let mut buoy_tok: Option<&[u8]> = None;
+
+        while tok_idx <= max_tok {
+            let Some(tok) = next_2da_token(line, &mut pos) else {
+                break;
+            };
+            if tok_idx == 0 {
+                row_index = parse_ascii_u32(tok);
+                if row_index.is_none() {
+                    break;
+                }
+            } else {
+                let col = tok_idx - 1;
+                if col == ac { area_tok = Some(tok); }
+                if col == xc { x_tok = Some(tok); }
+                if col == yc { y_tok = Some(tok); }
+                if Some(col) == z_col { z_tok = Some(tok); }
+                if Some(col) == radius_col { radius_tok = Some(tok); }
+                if Some(col) == mode_col { mode_tok = Some(tok); }
+                if Some(col) == flow_deg_col { flow_deg_tok = Some(tok); }
+                if Some(col) == speed_col { speed_tok = Some(tok); }
+                if Some(col) == turb_col { turb_tok = Some(tok); }
+                if Some(col) == foam_col { foam_tok = Some(tok); }
+                if Some(col) == buoy_col { buoy_tok = Some(tok); }
+            }
+            tok_idx += 1;
+        }
+        let (Some(ridx), Some(araw), Some(xraw), Some(yraw)) = (row_index, area_tok, x_tok, y_tok) else {
+            continue;
+        };
+        let a = trim_ascii_ws(araw);
+        if a.is_empty() || a == b"****" || a.len() > BUOYANCY_MODEL_MAX_BYTES {
+            continue;
+        }
+        let (Some(x), Some(y)) = (parse_signed_f32_cell(xraw), parse_signed_f32_cell(yraw)) else {
+            continue;
+        };
+
+        let mut flags = 0u32;
+        let mut z = 0.0f32;
+        if let Some(zt) = z_tok {
+            if let Some(zv) = parse_signed_f32_cell(zt) {
+                z = zv;
+                flags |= WATER_ROW_HAS_Z;
+            }
+        }
+        let mut radius = 0.0f32;
+        if let Some(rt) = radius_tok {
+            if let Some(rv) = parse_signed_f32_cell(rt) {
+                if rv > 0.0 {
+                    radius = rv;
+                }
+            }
+        }
+        let mut mode = 0i32;
+        if let Some(mt) = mode_tok {
+            if let Some(mv) = parse_water_mode_cell(mt) {
+                mode = mv;
+                flags |= WATER_ROW_HAS_MODE;
+            }
+        }
+        let mut flow_deg = 0.0f32;
+        if let Some(ft) = flow_deg_tok {
+            if let Some(fv) = parse_signed_f32_cell(ft) {
+                flow_deg = fv;
+                flags |= WATER_ROW_HAS_FLOW;
+            }
+        }
+        let mut speed = 0.0f32;
+        if let Some(st) = speed_tok {
+            if let Some(sv) = parse_signed_f32_cell(st) {
+                speed = sv.clamp(0.0, 8.0);
+                flags |= WATER_ROW_HAS_SPEED;
+            }
+        }
+        let mut turbulence = 0.0f32;
+        if let Some(tt) = turb_tok {
+            if let Some(tv) = parse_signed_f32_cell(tt) {
+                turbulence = tv.clamp(0.0, 2.0);
+                flags |= WATER_ROW_HAS_TURB;
+            }
+        }
+        let mut foam = 0.0f32;
+        if let Some(fmt) = foam_tok {
+            if let Some(fmv) = parse_signed_f32_cell(fmt) {
+                foam = fmv.clamp(0.0, 2.0);
+                flags |= WATER_ROW_HAS_FOAM;
+            }
+        }
+        let mut buoyancy_milli = 0u32;
+        if let Some(bt) = buoy_tok {
+            if let Some(bv) = parse_buoyancy_cell_milli(bt) {
+                buoyancy_milli = bv;
+                flags |= WATER_ROW_HAS_BUOY;
+            }
+        }
+
+        let idx = total as usize;
+        total = total.saturating_add(1);
+        if idx < out.len() {
+            let mut area = [0u8; BUOYANCY_MODEL_MAX_BYTES];
+            for (k, &b) in a.iter().enumerate() {
+                area[k] = b.to_ascii_lowercase();
+            }
+            out[idx] = WaterZoneRow {
+                area,
+                area_len: a.len() as u8,
+                _pad0: [0; 3],
+                row_index: ridx,
+                flags,
+                mode,
+                x,
+                y,
+                z,
+                radius,
+                flow_deg,
+                speed,
+                turbulence,
+                foam,
+                buoyancy_milli,
+                _pad1: 0,
+            };
+        }
+    }
+    total
+}
+
+#[cfg_attr(verus_keep_ghost, verifier::external_body)]
+fn uf_find(parent: &mut [u32], mut x: usize) -> usize {
+    while parent[x] as usize != x {
+        let p = parent[x] as usize;
+        parent[x] = parent[p];
+        x = p;
+    }
+    x
+}
+
+/// Label connected water bodies in-place using zero-allocation Union-Find.
+/// Two boxes merge iff `|zA - zB| <= WATER_BODY_Z_EPS_M` and their XY AABBs touch/overlap within
+/// `WATER_BODY_TOUCH_EPS_M`. Writes dense IDs `0..body_count` to `out_body_ids` and returns
+/// `body_count`.
+#[cfg_attr(verus_keep_ghost, verifier::external_body)]
+pub fn label_water_bodies(boxes: &[WaterBodyBox], out_body_ids: &mut [u32]) -> u32 {
+    let n = boxes.len().min(out_body_ids.len());
+    if n == 0 {
+        return 0;
+    }
+    for (i, slot) in out_body_ids[..n].iter_mut().enumerate() {
+        *slot = i as u32;
+    }
+    for i in 0..n {
+        let a = boxes[i];
+        if !(a.min_x.is_finite()
+            && a.max_x.is_finite()
+            && a.min_y.is_finite()
+            && a.max_y.is_finite()
+            && a.water_z.is_finite())
+        {
+            continue;
+        }
+        for j in (i + 1)..n {
+            let b = boxes[j];
+            if !(b.min_x.is_finite()
+                && b.max_x.is_finite()
+                && b.min_y.is_finite()
+                && b.max_y.is_finite()
+                && b.water_z.is_finite())
+            {
+                continue;
+            }
+            if abs_f32(a.water_z - b.water_z) <= WATER_BODY_Z_EPS_M
+                && a.max_x + WATER_BODY_TOUCH_EPS_M >= b.min_x
+                && b.max_x + WATER_BODY_TOUCH_EPS_M >= a.min_x
+                && a.max_y + WATER_BODY_TOUCH_EPS_M >= b.min_y
+                && b.max_y + WATER_BODY_TOUCH_EPS_M >= a.min_y
+            {
+                let ri = uf_find(out_body_ids, i);
+                let rj = uf_find(out_body_ids, j);
+                if ri < rj {
+                    out_body_ids[rj] = ri as u32;
+                } else if rj < ri {
+                    out_body_ids[ri] = rj as u32;
+                }
+            }
+        }
+    }
+    for i in 0..n {
+        out_body_ids[i] = uf_find(out_body_ids, i) as u32;
+    }
+    let mut next_id = 0u32;
+    for i in 0..n {
+        let root = out_body_ids[i] as usize;
+        if root == i {
+            out_body_ids[i] = next_id;
+            next_id = next_id.saturating_add(1);
+        } else {
+            out_body_ids[i] = out_body_ids[root];
+        }
+    }
+    next_id
+}
+
+#[cfg_attr(verus_keep_ghost, verifier::external_body)]
+fn box_point_dist_sq(b: WaterBodyBox, x: f32, y: f32) -> f32 {
+    let dx = if x < b.min_x {
+        b.min_x - x
+    } else if x > b.max_x {
+        x - b.max_x
+    } else {
+        0.0
+    };
+    let dy = if y < b.min_y {
+        b.min_y - y
+    } else if y > b.max_y {
+        y - b.max_y
+    } else {
+        0.0
+    };
+    dx * dx + dy * dy
+}
+
+/// Claim water boxes for an area's `cx_water.2da` rows (in file order; later rows win).
+/// Writes the winning index into `rows` (or `-1` if unclaimed) to `out_row_idx`.
+/// - `Radius <= 0`: claims the entire connected body of the seed box (0.5 m hit preferred,
+///   fallback 2.0 m nearest; Z-filtered within `WATER_ROW_Z_TOL_M` when `WATER_ROW_HAS_Z` is set).
+/// - `Radius > 0`: splits locally, claiming every box within `r.radius` of `(r.x, r.y)`.
+#[cfg_attr(verus_keep_ghost, verifier::external_body)]
+pub fn claim_water_boxes(
+    boxes: &[WaterBodyBox],
+    body_ids: &[u32],
+    rows: &[WaterZoneRow],
+    out_row_idx: &mut [i32],
+) {
+    let n = boxes.len().min(body_ids.len()).min(out_row_idx.len());
+    for slot in out_row_idx[..n].iter_mut() {
+        *slot = -1;
+    }
+    if n == 0 || rows.is_empty() {
+        return;
+    }
+    for (ri, r) in rows.iter().enumerate() {
+        if !(r.x.is_finite() && r.y.is_finite()) {
+            continue;
+        }
+        let has_z = (r.flags & WATER_ROW_HAS_Z) != 0 && r.z.is_finite();
+        if r.radius > 0.0 && r.radius.is_finite() {
+            let rad_sq = r.radius * r.radius;
+            for i in 0..n {
+                let b = boxes[i];
+                if has_z && abs_f32(b.water_z - r.z) > WATER_ROW_Z_TOL_M {
+                    continue;
+                }
+                if box_point_dist_sq(b, r.x, r.y) <= rad_sq {
+                    out_row_idx[i] = ri as i32;
+                }
+            }
+        } else {
+            let mut best_hit: Option<usize> = None;
+            let mut best_hit_d2 = f32::INFINITY;
+            let mut best_hit_dz = f32::INFINITY;
+            let mut best_near: Option<usize> = None;
+            let mut best_near_d2 = 4.0f32 + 1e-6;
+            let mut best_near_dz = f32::INFINITY;
+
+            for i in 0..n {
+                let b = boxes[i];
+                if has_z && abs_f32(b.water_z - r.z) > WATER_ROW_Z_TOL_M {
+                    continue;
+                }
+                let dz = if has_z { abs_f32(b.water_z - r.z) } else { 0.0 };
+                let d2_hit = box_point_dist_sq(b, r.x, r.y);
+                if d2_hit <= 0.25 {
+                    let cx = 0.5 * (b.min_x + b.max_x);
+                    let cy = 0.5 * (b.min_y + b.max_y);
+                    let cd2 = (cx - r.x) * (cx - r.x) + (cy - r.y) * (cy - r.y);
+                    let better = best_hit.is_none()
+                        || (has_z && dz + 1e-4 < best_hit_dz)
+                        || (abs_f32(dz - best_hit_dz) <= 1e-4 && cd2 < best_hit_d2);
+                    if better {
+                        best_hit = Some(i);
+                        best_hit_dz = dz;
+                        best_hit_d2 = cd2;
+                    }
+                } else if d2_hit <= 4.0 {
+                    let better = best_near.is_none()
+                        || d2_hit + 1e-4 < best_near_d2
+                        || (abs_f32(d2_hit - best_near_d2) <= 1e-4 && dz < best_near_dz);
+                    if better {
+                        best_near = Some(i);
+                        best_near_d2 = d2_hit;
+                        best_near_dz = dz;
+                    }
+                }
+            }
+
+            if let Some(seed) = best_hit.or(best_near) {
+                let bid = body_ids[seed];
+                for i in 0..n {
+                    if body_ids[i] == bid {
+                        out_row_idx[i] = ri as i32;
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -5919,17 +6780,23 @@ mod tests {
 
     #[test]
     fn buoyancy_resolve_ramp_clamp_and_spring() {
-        // Mode / class / MTR resolution matrix.
-        assert_eq!(buoyancy_resolve_strength_milli(BUOYANCY_MODE_OFF, true, false, false, 0), 0);
-        assert_eq!(buoyancy_resolve_strength_milli(BUOYANCY_MODE_OFF, false, true, true, 1500), 0);
-        assert_eq!(buoyancy_resolve_strength_milli(BUOYANCY_MODE_CREATURES, false, false, true, 1500), 0);
-        assert_eq!(buoyancy_resolve_strength_milli(BUOYANCY_MODE_CREATURES, true, false, false, 0), 1000);
-        assert_eq!(buoyancy_resolve_strength_milli(BUOYANCY_MODE_CREATURES, true, false, true, 0), 0);
-        assert_eq!(buoyancy_resolve_strength_milli(BUOYANCY_MODE_CREATURES, false, true, false, 0), 0);
-        assert_eq!(buoyancy_resolve_strength_milli(BUOYANCY_MODE_CREATURES, false, true, true, 1500), 1500);
-        assert_eq!(buoyancy_resolve_strength_milli(BUOYANCY_MODE_CREATURES, false, true, true, 9999), 2000);
-        assert_eq!(buoyancy_resolve_strength_milli(BUOYANCY_MODE_ALL, false, true, false, 0), 1000);
-        assert_eq!(buoyancy_resolve_strength_milli(BUOYANCY_MODE_ALL, false, true, true, 0), 0);
+        // 4-tier precedence matrix: Off/neither -> inst -> model==0 -> zone==0 -> model -> zone -> creature -> All+placeable -> 0.
+        assert_eq!(buoyancy_resolve_strength_milli(BUOYANCY_MODE_OFF, true, false, true, 1500, false, 0, false, 0), 0);
+        assert_eq!(buoyancy_resolve_strength_milli(BUOYANCY_MODE_OFF, false, true, true, 1500, true, 1200, true, 800), 0);
+        assert_eq!(buoyancy_resolve_strength_milli(BUOYANCY_MODE_CREATURES, false, false, true, 1500, true, 1200, true, 800), 0);
+        assert_eq!(buoyancy_resolve_strength_milli(BUOYANCY_MODE_CREATURES, true, false, false, 0, false, 0, false, 0), 1000);
+        assert_eq!(buoyancy_resolve_strength_milli(BUOYANCY_MODE_CREATURES, true, false, true, 0, false, 0, false, 0), 0);
+        assert_eq!(buoyancy_resolve_strength_milli(BUOYANCY_MODE_CREATURES, true, false, true, 1400, false, 0, false, 0), 1400);
+        assert_eq!(buoyancy_resolve_strength_milli(BUOYANCY_MODE_CREATURES, false, true, false, 0, false, 0, false, 0), 0);
+        assert_eq!(buoyancy_resolve_strength_milli(BUOYANCY_MODE_CREATURES, false, true, false, 0, false, 0, true, 750), 750);
+        assert_eq!(buoyancy_resolve_strength_milli(BUOYANCY_MODE_CREATURES, false, true, false, 0, true, 1500, true, 750), 1500);
+        assert_eq!(buoyancy_resolve_strength_milli(BUOYANCY_MODE_CREATURES, false, true, false, 0, true, 1500, true, 0), 0);
+        assert_eq!(buoyancy_resolve_strength_milli(BUOYANCY_MODE_CREATURES, false, true, false, 0, true, 0, true, 900), 0);
+        assert_eq!(buoyancy_resolve_strength_milli(BUOYANCY_MODE_CREATURES, false, true, true, 1800, true, 0, true, 0), 1800);
+        assert_eq!(buoyancy_resolve_strength_milli(BUOYANCY_MODE_CREATURES, false, true, true, 9999, false, 0, false, 0), 2000);
+        assert_eq!(buoyancy_resolve_strength_milli(BUOYANCY_MODE_ALL, false, true, false, 0, false, 0, false, 0), 1000);
+        assert_eq!(buoyancy_resolve_strength_milli(BUOYANCY_MODE_ALL, false, true, false, 0, true, 0, false, 0), 0);
+        assert_eq!(buoyancy_resolve_strength_milli(BUOYANCY_MODE_ALL, false, true, false, 0, false, 0, true, 0), 0);
 
         // Creature 75%..95% depth ramp (human 1800 mm -> 1350..1710 mm, halfling 1100 mm -> 825..1045 mm).
         assert_eq!(creature_buoyancy_ramp_milli(1350, 1800), 0);
@@ -5971,5 +6838,108 @@ mod tests {
                                   0.0, 0.0, 0.0, 0.0, 1.0 / 60.0, false, 0.0);
         }
         assert_eq!(p.active, 0);
+    }
+
+    #[test]
+    fn placeables_2da_buoyancy_parser_handles_stock_quotes_and_overrides() {
+        // Stock placeables.2da without CxBuoyancy returns 0 immediately.
+        let stock = b"2DA V2.0\n\n    Label        ModelName\n0   Barrel       plc_barrel\n";
+        let mut out = [BuoyancyTableEntry::default(); 16];
+        assert_eq!(parse_placeables_2da_buoyancy(stock, &mut out), 0);
+
+        // Full custom table: BOM, CRLF, DEFAULT line, quoted Label with spaces, rounding, clamping,
+        // **** skipping, invalid cells, and duplicate ModelName ordering.
+        let table = b"\xEF\xBB\xBF2DA V2.0\r\nDEFAULT: ****\r\n   label                   modelname       lowgore         cxbuoyancy\r\n0  \"D: Small Rowboat [TR]\" PLC_Rowboat01   PLC_Rowboat_LG  1.0\r\n1  \"D: Pier Piling\"        plc_pier01      PLC_PIER01      0\r\n2  \"D: Buoy\"               plc_buoy01      ****            .75\r\n3  \"D: Flotsam\"            plc_flot01      ****            1.2555\r\n4  \"D: Clamped\"            plc_clamp01     ****            5.0\r\n5  \"D: Default\"            plc_crate01     plc_crate_lg    ****\r\n6  \"D: Negative\"           plc_neg01       ****            -0.5\r\n7  \"D: Alpha\"              plc_bad01       ****            abc\r\n8  \"D: Trailing\"           plc_bad02       ****            1.0x\r\n9  \"D: ZeroDot\"            plc_zero02      ****            0.0\r\n10 \"D: Half\"               plc_half01      ****            +0.5\r\n11 \"D: Int\"                plc_int01       ****            1\r\n12 \"D: BlankAfterBoat\"     plc_rowboat01   ****            ****\r\n13 \"D: OverrideBoat\"       plc_rowboat01   plc_lg_too_long_123 0\r\n14 \"D: TooLongModelNameXX\" plc_name_over_sixteen_bytes **** 1.0\r\n";
+
+        let count_only = parse_placeables_2da_buoyancy(table, &mut []);
+        assert_eq!(count_only, 10);
+        let filled = parse_placeables_2da_buoyancy(table, &mut out);
+        assert_eq!(filled, count_only);
+
+        fn name(e: &BuoyancyTableEntry) -> &[u8] {
+            &e.model[..e.model_len as usize]
+        }
+        assert_eq!((name(&out[0]), out[0].strength_milli), (&b"plc_rowboat01"[..], 1000));
+        assert_eq!((name(&out[1]), out[1].strength_milli), (&b"plc_rowboat_lg"[..], 1000));
+        assert_eq!((name(&out[2]), out[2].strength_milli), (&b"plc_pier01"[..], 0));
+        assert_eq!((name(&out[3]), out[3].strength_milli), (&b"plc_buoy01"[..], 750));
+        assert_eq!((name(&out[4]), out[4].strength_milli), (&b"plc_flot01"[..], 1256));
+        assert_eq!((name(&out[5]), out[5].strength_milli), (&b"plc_clamp01"[..], 2000));
+        assert_eq!((name(&out[6]), out[6].strength_milli), (&b"plc_zero02"[..], 0));
+        assert_eq!((name(&out[7]), out[7].strength_milli), (&b"plc_half01"[..], 500));
+        assert_eq!((name(&out[8]), out[8].strength_milli), (&b"plc_int01"[..], 1000));
+        // Duplicate **** row was skipped; explicit override 0 appears last so callers overwriting by key pick 0.
+        assert_eq!((name(&out[9]), out[9].strength_milli), (&b"plc_rowboat01"[..], 0));
+    }
+
+    #[test]
+    fn cx_water_2da_parse_label_and_claim_bodies() {
+        assert_eq!(core::mem::size_of::<WaterZoneRow>(), 72);
+        assert_eq!(core::mem::size_of::<WaterBodyBox>(), 24);
+
+        let table = b"\xEF\xBB\xBF2DA V2.0\r\nDEFAULT: ****\r\n   Area      X      Y      Z      Radius  Mode    FlowDeg  Speed  Turbulence  Foam  Buoyancy\r\n0  AR_Harbor 10.0   5.0    0.0    0       river   90       2.5    0.4         1.2   0.8\r\n1  AR_Harbor 28.0   5.0    0.0    4.0     calm    ****     0      ****        ****  0\r\n2  AR_Harbor 10.0   5.0    5.0    ****    ocean   ****     ****   ****        ****  1.5\r\n3  AR_Harbor 50.0   5.0    0.0    0       optout  ****     ****   ****        ****  ****\r\n4  AR_Bad    nan    1.0    0.0    0       calm    0        0      0           0     0\r\n5  ar_harbor 10.0   5.0    0.0    0       2       180      9.5    3.0         -1.0  ****\r\n";
+
+        let count_only = parse_cx_water_2da(table, &mut []);
+        assert_eq!(count_only, 5);
+        let mut rows = [WaterZoneRow::default(); 8];
+        let written = parse_cx_water_2da(table, &mut rows);
+        assert_eq!(written, 5);
+        assert_eq!(&rows[0].area[..rows[0].area_len as usize], b"ar_harbor");
+        assert_eq!(rows[0].row_index, 0);
+        assert_eq!(rows[0].mode, FLOW_MODE_RIVER as i32);
+        assert_eq!(rows[0].buoyancy_milli, 800);
+        assert_ne!(rows[0].flags & WATER_ROW_HAS_SPEED, 0);
+        assert_eq!(
+            rows[0].flags & (WATER_ROW_HAS_Z | WATER_ROW_HAS_MODE | WATER_ROW_HAS_FLOW | WATER_ROW_HAS_TURB | WATER_ROW_HAS_FOAM | WATER_ROW_HAS_BUOY | WATER_ROW_HAS_SPEED),
+            WATER_ROW_HAS_Z | WATER_ROW_HAS_MODE | WATER_ROW_HAS_FLOW | WATER_ROW_HAS_TURB | WATER_ROW_HAS_FOAM | WATER_ROW_HAS_BUOY | WATER_ROW_HAS_SPEED
+        );
+        assert_eq!(rows[1].mode, FLOW_MODE_CALM as i32);
+        assert_eq!(rows[1].flags & WATER_ROW_HAS_FLOW, 0);
+        assert_ne!(rows[1].flags & WATER_ROW_HAS_SPEED, 0);
+        assert_eq!(rows[1].radius, 4.0);
+        assert_eq!(rows[1].buoyancy_milli, 0);
+        assert_eq!(rows[2].mode, FLOW_MODE_OCEAN as i32);
+        assert_eq!(rows[2].flags & (WATER_ROW_HAS_FLOW | WATER_ROW_HAS_SPEED), 0);
+        assert_eq!(rows[2].speed, 0.0);
+        assert_eq!(rows[2].z, 5.0);
+        assert_eq!(rows[3].mode, WATER_MODE_OPTOUT);
+        assert_eq!(rows[4].row_index, 5);
+        assert_eq!(rows[4].speed, 8.0);
+        assert_eq!(rows[4].turbulence, 2.0);
+        assert_eq!(rows[4].foam, 0.0);
+
+        // Two touching tiles at Z=0, a third slightly detached at x=20..30 Z=0 (separate body or split by radius),
+        // one stacked upper pond at Z=5 over tile 0, and one far opt-out pond at x=48..55 Z=0.
+        let boxes = [
+            WaterBodyBox { min_x: 0.0,  max_x: 10.0, min_y: 0.0, max_y: 10.0, water_z: 0.0, _pad: 0 },
+            WaterBodyBox { min_x: 10.1, max_x: 20.0, min_y: 0.0, max_y: 10.0, water_z: 0.2, _pad: 0 },
+            WaterBodyBox { min_x: 20.2, max_x: 30.0, min_y: 0.0, max_y: 10.0, water_z: 0.0, _pad: 0 },
+            WaterBodyBox { min_x: 0.0,  max_x: 10.0, min_y: 0.0, max_y: 10.0, water_z: 5.0, _pad: 0 },
+            WaterBodyBox { min_x: 48.0, max_x: 55.0, min_y: 0.0, max_y: 10.0, water_z: 0.0, _pad: 0 },
+        ];
+        let mut body_ids = [0u32; 5];
+        let body_count = label_water_bodies(&boxes, &mut body_ids);
+        assert_eq!(body_count, 3);
+        assert_eq!(body_ids[0], body_ids[1]);
+        assert_eq!(body_ids[1], body_ids[2]);
+        assert_ne!(body_ids[0], body_ids[3]);
+        assert_ne!(body_ids[0], body_ids[4]);
+
+        let mut claimed = [0i32; 5];
+        claim_water_boxes(&boxes, &body_ids, &rows[..5], &mut claimed);
+        // Row 5 (idx 4) overwrote whole lower body (0,1,2), except row 1 (radius 4 at x=28) ran earlier so row 4 wins!
+        assert_eq!(claimed[0], 4);
+        assert_eq!(claimed[1], 4);
+        assert_eq!(claimed[2], 4);
+        assert_eq!(claimed[3], 2);
+        assert_eq!(claimed[4], 3);
+
+        // With row 1 placed after row 0 (and without row 4), Radius=4 splits box 2 locally.
+        claim_water_boxes(&boxes, &body_ids, &rows[..4], &mut claimed);
+        assert_eq!(claimed[0], 0);
+        assert_eq!(claimed[1], 0);
+        assert_eq!(claimed[2], 1);
+        assert_eq!(claimed[3], 2);
+        assert_eq!(claimed[4], 3);
     }
 }

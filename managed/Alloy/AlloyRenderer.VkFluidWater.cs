@@ -29,6 +29,7 @@ public sealed unsafe partial class AlloyRenderer
     private struct SubdivRun
     {
         public int Slot, Tex, AlphaTex, BlendKey, FirstVert, VertCount, FlowMapTex;
+        public int BoxFirst, BoxCount;
         public CullMode Cull;
         public Vector4 Flow, FlowTune;
         public string FlowMapName;
@@ -36,6 +37,8 @@ public sealed unsafe partial class AlloyRenderer
         /// <summary>No triangle of the slot's mesh lies horizontal in world space: the fluid surface owns it only as
         /// a matched waterfall, else stock water draws it (see <see cref="VkFluidReleaseUprightRuns"/>).</summary>
         public bool Upright;
+        /// <summary>Explicitly opted out via <c>cx_water.2da</c> <c>Mode = -1</c> (<c>optout</c>): falls back to stock water.</summary>
+        public bool OptOut;
     }
 
     /// <summary>Per-area fluid water state stored in <see cref="AreaSlot{T}"/>: every field defaults to a safe,
@@ -57,7 +60,7 @@ public sealed unsafe partial class AlloyRenderer
         public float SubdivMaxEdge;
         public bool SubdivReady;
         public int CurrentUboOffset, UboBlockBytes, UboFrame;
-        public int WaterBoxCount, DripTailFrames;
+        public int WaterBoxCount, DripTailFrames, WaterTableVer;
         public bool GroundWetReady, PartsCleared;
     }
 
@@ -157,6 +160,7 @@ public sealed unsafe partial class AlloyRenderer
         public CxFluidWaterVert[] SubdivVerts = [];
         public int[] SubdivSlotScratch = [];
         public int[] OwnedSlotScratch = [];
+        public int[] BoxClaimScratch = [];
         public CxFluidWaterBoxInput[] WfBoxScratch = [];
         public CxFluidWaterfallCandInput[] WfCandScratch = [];
         public CxFluidWaterfallCandMatch[] WfMatchScratch = [];
@@ -803,6 +807,7 @@ public sealed unsafe partial class AlloyRenderer
 
         ulong sig = FluidSigMix(14695981039346656037UL, (ulong)FluidWater.QualityTier);
         sig = FluidSigMix(sig, (uint)StaticDbSetGen);
+        sig = FluidSigMix(sig, (uint)FluidWater.WaterTableVersion);
         for (int si = 0; si < slotCount; si++)
         {
             int slot = s.SubdivSlotScratch[si];
@@ -918,6 +923,7 @@ public sealed unsafe partial class AlloyRenderer
             float wz = m.Translation.Z;
             float wx = m.Translation.X;
             float wy = m.Translation.Y;
+            int boxFirst = boxCount;
             if (activeWaterBox && VkFluidEnsureRangeMirror(s, range, rangeSig, ref lastMirrorRange, ref lastMirrorSig,
                                                            ref mirrorStride, ref mirrorVertCount, ref mirrorIdxCount)
                 && mirrorVertCount > 0 && mirrorStride >= 3)
@@ -1094,6 +1100,8 @@ public sealed unsafe partial class AlloyRenderer
                     Cull = cull,
                     FirstVert = firstVert,
                     VertCount = written,
+                    BoxFirst = boxFirst,
+                    BoxCount = boxCount - boxFirst,
                     Flow = runFlow,
                     FlowTune = runTune,
                     FlowMapTex = flowMapTex,
@@ -1104,11 +1112,79 @@ public sealed unsafe partial class AlloyRenderer
             }
         }
 
+        if (boxCount > 0)
+        {
+            if (s.BoxClaimScratch.Length < boxCount)
+                Array.Resize(ref s.BoxClaimScratch, Math.Max(32, boxCount));
+            CxFluidWaterZoneRow[] areaRows = FluidWater.ResolveWaterBodies(
+                s.WaterBoxScratch.AsSpan(0, boxCount), s.BoxClaimScratch.AsSpan(0, boxCount));
+            for (int r = 0; r < runCount; r++)
+            {
+                ref SubdivRun run = ref s.SubdivRuns[r];
+                if (run.BoxCount <= 0) continue;
+                int bestRi = -1;
+                int bEnd = run.BoxFirst + run.BoxCount;
+                for (int bi = run.BoxFirst; bi < bEnd && bi < boxCount; bi++)
+                {
+                    int ri = s.BoxClaimScratch[bi];
+                    if (ri >= 0) { bestRi = ri; break; }
+                }
+                if ((uint)bestRi < (uint)areaRows.Length)
+                {
+                    FluidWater.ApplyWaterRowToRun(in areaRows[bestRi], ref run.Flow, ref run.FlowTune, out bool optOut);
+                    if (optOut) run.OptOut = true;
+                }
+            }
+            int keptBoxes = 0;
+            for (int bi = 0; bi < boxCount; bi++)
+            {
+                if (s.WaterBoxScratch[bi].OptOut) continue;
+                if (keptBoxes != bi) s.WaterBoxScratch[keptBoxes] = s.WaterBoxScratch[bi];
+                keptBoxes++;
+            }
+            boxCount = keptBoxes;
+        }
+        else
+        {
+            FluidWater.ResolveWaterBodies(default, default);
+        }
+
+        int curTableVer = FluidWater.WaterTableVersion;
+        if (a.WaterTableVer != curTableVer)
+        {
+            a.WaterTableVer = curTableVer;
+            a.FlowSolved = false;
+        }
+
         VkFluidSyncWaterfalls(s, boxCount, fallbackTex, maxEdge, ref totalVerts, ref runCount,
             ref lastMirrorRange, ref lastMirrorSig, ref mirrorStride, ref mirrorVertCount, ref mirrorIdxCount,
             out int waterfallRunCount);
         runCount = VkFluidReleaseUprightRuns(s.SubdivRuns, runCount, s.WfMatchBySlot);
 
+        // Compute reference water Z strictly from kept (non-opted-out) boxes so opt-out stock pools never skew it.
+        nearestWaterZ = 0f;
+        nearestWaterDistSq = float.MaxValue;
+        waterZSum = 0.0;
+        waterZCount = 0;
+        for (int bi = 0; bi < boxCount; bi++)
+        {
+            ref readonly FluidWaterBox b = ref s.WaterBoxScratch[bi];
+            if (!float.IsFinite(b.WaterZ)) continue;
+            waterZSum += b.WaterZ;
+            waterZCount++;
+            if (hasFocus)
+            {
+                float cx = 0.5f * (b.MinX + b.MaxX);
+                float cy = 0.5f * (b.MinY + b.MaxY);
+                float dx = cx - focus.X, dy = cy - focus.Y;
+                float d2 = dx * dx + dy * dy;
+                if (d2 < nearestWaterDistSq)
+                {
+                    nearestWaterDistSq = d2;
+                    nearestWaterZ = b.WaterZ;
+                }
+            }
+        }
         if (nearestWaterDistSq < float.MaxValue)
             FluidWater.SetReferenceWaterZ(nearestWaterZ);
         else if (waterZCount > 0)
@@ -1163,7 +1239,7 @@ public sealed unsafe partial class AlloyRenderer
         for (int r = 0; r < runCount; r++)
         {
             ref SubdivRun run = ref runs[r];
-            if (run.Upright && !run.IsWaterfall && !wfMatchBySlot.ContainsKey(run.Slot)) continue;
+            if (run.OptOut || (run.Upright && !run.IsWaterfall && !wfMatchBySlot.ContainsKey(run.Slot))) continue;
             if (kept != r) runs[kept] = run;
             kept++;
         }
@@ -3359,7 +3435,7 @@ public sealed unsafe partial class AlloyRenderer
         if (a.SubdivReady && FluidWater.WaterBoxCount == 0 && a.WaterBoxCount > 0)
             FluidWater.SetWaterBoxes(s.WaterBoxScratch.AsSpan(0, a.WaterBoxCount));
         if (a.SubdivReady) VkFluidRepublishOwnedSlots(s);
-        return !a.SubdivReady;
+        return !a.SubdivReady || a.WaterTableVer != FluidWater.WaterTableVersion;
     }
 
     /// <summary>Ensure subdivided water AABBs are synced into <see cref="FluidWater"/> even before any water draw runs,
