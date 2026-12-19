@@ -461,3 +461,191 @@ fn a_pass_without_depth_opens_none_and_an_inside_one_opens_nothing() {
         "the shim opened the pass and uploaded the arena");
     assert!(v.iter().any(|c| matches!(c, Cmd::DrawIndexedMulti { .. })));
 }
+
+/// A plain batch (the grass's): no vertex input, no index buffer, its own commands.
+fn plain(bind: i32, cmd: i32, targets: u8, strip: bool) -> WorldBatch {
+    WorldBatch {
+        layout: VertexLayoutId::default(),
+        vertices: BufferId::NULL,
+        sorted: 1,
+        plain: 1,
+        strip: u8::from(strip),
+        raster: RasterState { cull: CullMode::None as u8, ..RasterState::default() },
+        ..batch(bind, cmd, 1, targets)
+    }
+}
+
+#[test]
+fn plain_batches_draw_their_own_commands_with_no_vertices_or_index() {
+    let _serial = TEST_SERIAL.lock();
+    let dev = FakeDevice::new(1);
+    let (mut s, mut c) = (WorldState::fresh(0), ColourState::fresh(0));
+    let h = c.add(&dev, ShaderId(1), ShaderId(2), &plan(), "grass");
+    let f = WorldFrame { index: BufferId::NULL, counts: BufferId::NULL, kind: kind::GRASS, ..frame() };
+    let mut batches = [plain(0, 1, targets::FORWARD, true), plain(0, 3, targets::FORWARD, false)];
+    let r = run(&mut s, &mut c, &dev, &f, &mut batches, &[bind(h)]);
+    assert_eq!((r.out.status, r.out.drawn, r.out.draws, r.out.sat_out), (status::RECORDED, 2, 2, 0));
+    assert_eq!(dev.live("pipeline"), 2, "a strip and a list");
+    let p = dev.s.borrow().last_pipe.unwrap();
+    assert_eq!((p.topo, p.layout), (Topology::Triangles as u8, VertexLayoutId::default()));
+    let (mut draws, mut pushes) = (Vec::new(), 0);
+    for c in cmds(&r.words) {
+        match c {
+            Cmd::DrawIndirect(d) => draws.push((d.commands, d.offset, d.max_draws)),
+            Cmd::PushConstants { .. } => pushes += 1,
+            Cmd::BindIndexBuffer(_) | Cmd::BindVertexBuffer(_) => panic!("a plain batch binds none: {c:?}"),
+            Cmd::DrawIndexedIndirect(_) | Cmd::DrawIndexedMulti { .. } => panic!("a plain batch draws no index"),
+            _ => {}
+        }
+    }
+    assert_eq!(draws, vec![(BufferId(30), 16, 1), (BufferId(30), 48, 1)]);
+    assert_eq!(pushes, 2, "each pushes its own block, as it is");
+}
+
+/// A direct plain batch (a particle group's): `len` vertices from vertex `start`.
+fn direct(bind: i32, first: i32, verts: i32, targets: u8, blend: u8, cut: f32) -> WorldBatch {
+    WorldBatch {
+        push: WorldPush { alpha_cut: cut, ..WorldPush::default() },
+        plain: plain::DIRECT,
+        blend,
+        ..plain(bind, first, targets, false)
+    }
+    .with_len(verts)
+}
+
+impl WorldBatch {
+    fn with_len(self, len: i32) -> Self {
+        Self { len, ..self }
+    }
+}
+
+#[test]
+fn direct_batches_draw_their_vertices_with_their_cut_and_the_particles_layers_blend() {
+    let _serial = TEST_SERIAL.lock();
+    let dev = FakeDevice::new(1);
+    let (mut s, mut c) = (WorldState::fresh(0), ColourState::fresh(0));
+    let h = c.add(&dev, ShaderId(1), ShaderId(2), &plan(), "particles");
+    // no commands and no index: a direct batch needs neither
+    let f = WorldFrame { index: BufferId::NULL, commands: BufferId::NULL, counts: BufferId::NULL, kind: kind::PARTICLES, ..frame() };
+    let react = WorldBind { flags: flags::REACT, ..bind(h) };
+    let mut batches = [direct(0, 12, 18, targets::PARTICLES, 2, 0.2), direct(0, 30, 6, targets::PARTICLES_GLOW, 3, -1.0)];
+    let r = run(&mut s, &mut c, &dev, &f, &mut batches, &[react]);
+    assert_eq!((r.out.status, r.out.drawn, r.out.draws, r.out.sat_out), (status::RECORDED, 2, 2, 0), "a group is one draw");
+    let (mut draws, mut cuts) = (Vec::new(), Vec::new());
+    for c in cmds(&r.words) {
+        match c {
+            Cmd::Draw(d) => draws.push((d.verts, d.insts, d.first_vert, d.first_inst)),
+            Cmd::PushConstants { bytes, .. } => cuts.push(bytemuck::pod_read_unaligned::<WorldPush>(bytes).alpha_cut),
+            _ => {}
+        }
+    }
+    assert_eq!(draws, vec![(18, 1, 12, 0), (6, 1, 30, 0)]);
+    assert_eq!(cuts, vec![0.2, -1.0], "each group's own cut");
+    let glow = dev.s.borrow().last_pipe.unwrap();
+    assert_eq!((glow.targets.color_count, glow.targets.colors[0], glow.targets.colors[1]), (2, Format::Rgba8 as u8, Format::R8 as u8));
+    assert_eq!((glow.blend[0].enable, glow.blend[0].src_rgb, glow.blend[0].dst_rgb), (1, BlendFactor::SrcAlpha as u8, BlendFactor::One as u8));
+    assert_eq!((glow.blend[1].enable, glow.blend[1].dst_rgb), (1, BlendFactor::OneMinusSrcColor as u8), "the mask takes coverage");
+    // a program with no mask output leaves the mask alone, and the scene layer is the HDR target
+    assert!(prewarm(&mut c, &dev, h, &f, &direct(0, 0, 6, targets::PARTICLES, 0, 0.2), 0));
+    let punch = dev.s.borrow().last_pipe.unwrap();
+    assert_eq!((punch.targets.colors[0], punch.blend[0].enable), (Format::Rgba16F as u8, 0));
+    assert_eq!((punch.blend[1].enable, punch.blend[1].masked), (0, ColorMask::all().bits()));
+}
+
+#[test]
+fn a_beam_draws_its_own_table_entry_with_its_format_added_into_the_scene_layer() {
+    let _serial = TEST_SERIAL.lock();
+    let dev = FakeDevice::new(1);
+    let (mut s, mut c) = (WorldState::fresh(0), ColourState::fresh(0));
+    let h = c.add(&dev, ShaderId(1), ShaderId(2), &plan(), "beams");
+    let f = WorldFrame { indirect: 0, commands: BufferId::NULL, counts: BufferId::NULL, kind: kind::BEAMS, ..frame() };
+    let shaft = |draw| WorldBatch {
+        depth: DepthState { test: 1, write: 0, compare: CompareOp::GreaterEqual as u8 },
+        raster: RasterState::default(),
+        blend: 3,
+        sorted: 1,
+        ..batch(0, draw, 1, targets::PARTICLES)
+    };
+    let mut batches = [shaft(2), shaft(5)];
+    let r = run(&mut s, &mut c, &dev, &f, &mut batches, &[WorldBind { flags: flags::REACT, ..bind(h) }]);
+    assert_eq!((r.out.status, r.out.drawn, r.out.draws), (status::RECORDED, 2, 2));
+    let draws: Vec<_> = cmds(&r.words)
+        .into_iter()
+        .filter_map(|c| match c {
+            Cmd::DrawIndexedMulti { counts, first_indices, base_vertices, .. } => {
+                Some((counts.to_vec(), first_indices.to_vec(), base_vertices.to_vec()))
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(draws, vec![(vec![5], vec![12], vec![102]), (vec![8], vec![15], vec![105])], "each beam its own entry");
+    let p = dev.s.borrow().last_pipe.unwrap();
+    assert_eq!(p.layout, VertexLayoutId(4), "the beam's arena format");
+    assert_eq!(
+        (p.targets.colors[0], p.blend[0].src_rgb, p.blend[0].dst_rgb),
+        (Format::Rgba16F as u8, BlendFactor::SrcAlpha as u8, BlendFactor::One as u8)
+    );
+    assert_eq!((p.blend[1].enable, p.blend[1].dst_rgb), (1, BlendFactor::OneMinusSrcColor as u8), "the mask takes coverage");
+}
+
+#[test]
+fn a_halo_run_draws_its_instances_from_its_first_added_into_the_scene_layer_with_no_depth() {
+    let _serial = TEST_SERIAL.lock();
+    let dev = FakeDevice::new(1);
+    let (mut s, mut c) = (WorldState::fresh(0), ColourState::fresh(0));
+    let h = c.add(&dev, ShaderId(1), ShaderId(2), &plan(), "halos");
+    let f = WorldFrame {
+        index: BufferId::NULL,
+        commands: BufferId::NULL,
+        counts: BufferId::NULL,
+        depth: DepthAttachment::default(),
+        kind: kind::HALOS,
+        ..frame()
+    };
+    let run_of = |first, n| WorldBatch {
+        plain: plain::INSTANCED,
+        group: 4,
+        blend: 19,
+        depth: DepthState { test: 0, write: 0, compare: CompareOp::Always as u8 },
+        ..plain(0, first, targets::HALOS, true)
+    }
+    .with_len(n);
+    let mut batches = [run_of(0, 3), run_of(3, 2)];
+    let r = run(&mut s, &mut c, &dev, &f, &mut batches, &[WorldBind { flags: flags::REACT, ..bind(h) }]);
+    assert_eq!((r.out.status, r.out.drawn, r.out.draws), (status::RECORDED, 2, 2), "a run is one draw");
+    let draws: Vec<_> = cmds(&r.words)
+        .into_iter()
+        .filter_map(|c| match c {
+            Cmd::Draw(d) => Some((d.verts, d.insts, d.first_vert, d.first_inst)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(draws, vec![(4, 3, 0, 0), (4, 2, 0, 3)], "a run's first element rides the base instance");
+    let p = dev.s.borrow().last_pipe.unwrap();
+    assert_eq!((p.targets.depth, p.targets.colors[0], p.topo), (Format::Unknown as u8, Format::Rgba16F as u8, Topology::TriangleStrip as u8));
+    assert_eq!((p.blend[0].src_rgb, p.blend[0].dst_rgb), (BlendFactor::One as u8, BlendFactor::One as u8), "added");
+    assert_eq!((p.blend[1].enable, p.blend[1].dst_rgb), (1, BlendFactor::OneMinusSrcColor as u8), "the mask takes coverage");
+}
+
+#[test]
+fn a_plain_batch_with_no_commands_sits_out_and_a_cast_clamps() {
+    let _serial = TEST_SERIAL.lock();
+    let dev = FakeDevice::new(1);
+    let (mut s, mut c) = (WorldState::fresh(0), ColourState::fresh(0));
+    let h = c.add(&dev, ShaderId(1), ShaderId(2), &plan(), "grass depth");
+    let f = WorldFrame { commands: BufferId::NULL, ..frame() };
+    let mut batches = [plain(0, 0, targets::CAST, false)];
+    let r = run(&mut s, &mut c, &dev, &f, &mut batches, &[bind(h)]);
+    assert_eq!((r.out.drawn, r.out.sat_out), (0, 1));
+    let f = WorldFrame { depth_clamp: 1, ..frame() };
+    assert!(prewarm(&mut c, &dev, h, &f, &plain(0, 0, targets::CAST, true), 0));
+    let p = dev.s.borrow().last_pipe.unwrap();
+    assert_eq!(
+        (p.targets.color_count, p.raster.depth_clamp, p.raster.cull, p.topo),
+        (0, 1, CullMode::None as u8, Topology::TriangleStrip as u8)
+    );
+    let pipes = dev.live("pipeline");
+    let mut batches = [plain(0, 0, targets::CAST, true)];
+    let r = run(&mut s, &mut c, &dev, &f, &mut batches, &[bind(h)]);
+    assert_eq!((r.out.drawn, dev.live("pipeline")), (1, pipes), "the record takes the prewarmed pipeline");
+}

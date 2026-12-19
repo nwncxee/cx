@@ -1,8 +1,10 @@
 //! The world's geometry on Vulkan: every render pass of the frame that draws the world's batches (C#
 //! `AlloyRenderer.VkPasses.cs` and the passes it calls, [`kind`]) -- the depth prepass, the G-buffer pass, the
 //! decal layer, the coverage tail, the blended class (its OIT accumulation, its front depth, what sat the pair
-//! out and the depth it lays), water, glow, a probe face and the planar mirror. Each is one render pass of
-//! indexed batches over the mesh arena, drawn by the shim's colour programs ([`crate::colour`]).
+//! out and the depth it lays), water, glow, a probe face and the planar mirror; then the mover sweep and the grass
+//! (its colour, its sun cascade casts and its velocity). Each is one render pass of indexed batches over the mesh
+//! arena, drawn by the shim's colour programs ([`crate::colour`]), or of plain batches (the grass's): non-indexed
+//! commands the shim's own buffer holds, with no vertex input.
 //!
 //! The shim still decides everything per batch, as its issue loop always has: which program, the depth rule, the
 //! cut, the blend pair, which batches sit out, and each program's loose block (filled and staged in the frame's
@@ -47,6 +49,14 @@ pub mod targets {
     pub const COLOUR_DRY: u8 = 14;
     pub const COLOUR_REFL_DRY: u8 = 15;
     pub const OIT_FOLIAGE: u8 = 16;
+    /// A sun cascade layer's depth: no colour, both faces, the depth clamp a directional view needs (the grass casts).
+    pub const CAST: u8 = 17;
+    /// The particles' scene layer: the HDR target and the reactive mask (the light shafts draw into it too).
+    pub const PARTICLES: u8 = 18;
+    /// The additive particles' display-space glow layer and the reactive mask.
+    pub const PARTICLES_GLOW: u8 = 19;
+    /// The particles' scene layer with no depth attachment: the halos, occluded by a depth copy they sample.
+    pub const HALOS: u8 = 20;
 }
 
 /// What a bind's program writes, for the variants that depend on it ([`WorldBind::flags`]).
@@ -60,6 +70,21 @@ pub mod flags {
     /// The OIT foliage writer (`LitOitFoliage`): of [`targets::OIT_FOLIAGE`]'s four lanes it writes the foliage
     /// pair and the revealage, where every other writer writes the accumulation and the revealage.
     pub const OIT_FOLIAGE: u8 = 8;
+    /// Writes the reactive mask (declares `fragReact`): the mask lane of [`targets::PARTICLES`] and
+    /// [`targets::PARTICLES_GLOW`] takes coverage over coverage, where a program that does not has it masked.
+    pub const REACT: u8 = 16;
+}
+
+/// How a batch draws with no vertex input ([`WorldBatch::plain`]).
+pub mod plain {
+    /// Indexed, from the arena's vertices and the draw table or the cull's commands.
+    pub const NO: u8 = 0;
+    /// Its `len` non-indexed commands (16 bytes each) from [`super::WorldFrame::commands`] at its `start`.
+    pub const COMMANDS: u8 = 1;
+    /// `len` vertices from vertex `start`, one instance, read by the vertex index alone.
+    pub const DIRECT: u8 = 2;
+    /// `len` instances from instance `start` (read as the base instance), of `group` vertices each.
+    pub const INSTANCED: u8 = 3;
 }
 
 /// Which of the frame's world passes a record is ([`WorldFrame::kind`]): named in its LIVE line, said once each.
@@ -76,8 +101,16 @@ pub mod kind {
     pub const PROBE: u8 = 9;
     pub const MIRROR: u8 = 10;
     pub const MOVER: u8 = 11;
+    pub const GRASS: u8 = 12;
+    pub const GRASS_CAST: u8 = 13;
+    pub const GRASS_MOTION: u8 = 14;
+    pub const PARTICLES: u8 = 15;
+    pub const PARTICLES_GLOW: u8 = 16;
+    pub const PARTICLE_MOTION: u8 = 17;
+    pub const BEAMS: u8 = 18;
+    pub const HALOS: u8 = 19;
     /// One past the last.
-    pub const COUNT: u8 = 12;
+    pub const COUNT: u8 = 20;
 
     /// `k`'s name in a LIVE line.
     pub const fn name(k: u8) -> &'static str {
@@ -94,6 +127,14 @@ pub mod kind {
             PROBE => "a probe face",
             MIRROR => "the planar mirror",
             MOVER => "the mover sweep",
+            GRASS => "the grass",
+            GRASS_CAST => "the grass cascade casts",
+            GRASS_MOTION => "the grass velocity",
+            PARTICLES => "the particles",
+            PARTICLES_GLOW => "the additive particles",
+            PARTICLE_MOTION => "the particle velocity",
+            BEAMS => "the light shafts",
+            HALOS => "the light halos",
             _ => "a world pass",
         }
     }
@@ -189,7 +230,7 @@ pub struct WorldPush {
     pub pull: f32,
 }
 
-/// One batch: a run of the draw table drawn by one bind under one state (C# mirror `RustAlloyWorldBatch`, 68
+/// One batch: a run of the draw table drawn by one bind under one state (C# mirror `RustAlloyWorldBatch`, 72
 /// bytes).
 #[derive(Clone, Copy, Debug, Default, Pod, Zeroable)]
 #[repr(C)]
@@ -200,7 +241,8 @@ pub struct WorldBatch {
     /// Its arena format's vertex layout and buffer.
     pub layout: VertexLayoutId,
     pub vertices: BufferId,
-    /// Its run of the draw table (and of the cull's commands), and its group (its count's index).
+    /// Its run of the draw table (and of the cull's commands), and its group (its count's index; an instanced plain
+    /// batch's vertices per instance).
     pub start: i32,
     pub len: i32,
     pub group: i32,
@@ -216,6 +258,13 @@ pub struct WorldBatch {
     pub drawn: u8,
     /// The shim's own (what to undo for a batch that sat out); not read here.
     pub tag: u8,
+    /// A plain batch ([`plain`]) reads no vertices and no index, `layout` and `vertices` null, and pushes its
+    /// `push` as it is: [`plain::COMMANDS`] draws its commands with no count, [`plain::DIRECT`] its vertices,
+    /// [`plain::INSTANCED`] its instances.
+    pub plain: u8,
+    /// Its triangles are a strip.
+    pub strip: u8,
+    pub _pad: [u8; 2],
 }
 
 /// What a record answers (C# mirror `RustAlloyWorldOut`, 24 bytes).
@@ -309,7 +358,13 @@ impl WorldState {
             let pipe = input
                 .binds
                 .get(usize::try_from(b.bind).unwrap_or(usize::MAX))
-                .filter(|_| !f.index.is_null() && !b.layout.is_null() && !b.vertices.is_null())
+                .filter(|_| {
+                    match b.plain {
+                        plain::NO => !f.index.is_null() && !b.layout.is_null() && !b.vertices.is_null(),
+                        plain::COMMANDS => !f.commands.is_null(),
+                        _ => matches!(b.plain, plain::DIRECT | plain::INSTANCED),
+                    }
+                })
                 .and_then(|bind| Some((bind.prog, pipe_state(f, b, bind.flags)?)))
                 .and_then(|(prog, st)| match memo {
                     Some((p, s, id)) if p == prog && s == st => Some(id),
@@ -354,7 +409,7 @@ impl WorldState {
                 }
                 let at = usize::try_from(b.start).unwrap_or(usize::MAX);
                 let len = b.len as usize;
-                let direct = f.indirect == 0;
+                let direct = f.indirect == 0 && b.plain == plain::NO;
                 if direct && at.checked_add(len).is_none_or(|end| end > input.counts.len() || end > input.offsets.len() || end > input.bases.len()) {
                     continue;
                 }
@@ -384,14 +439,24 @@ impl WorldState {
                 r.pipeline(pipe);
                 r.depth_state(b.depth);
                 r.raster_state(b.raster);
-                r.vertex_buffer(b.vertices, 0);
-                let push = WorldPush { draw_base: b.start, ..b.push };
-                r.push(0, bytemuck::bytes_of(&push));
-                if direct {
+                if b.plain != plain::NO {
+                    r.push(0, bytemuck::bytes_of(&b.push));
+                    r.draw(if b.plain == plain::DIRECT {
+                        Draw::Plain { verts: b.len, insts: 1, first_vert: b.start, first_inst: 0 }
+                    } else if b.plain == plain::INSTANCED {
+                        Draw::Plain { verts: b.group, insts: b.len, first_vert: 0, first_inst: b.start }
+                    } else {
+                        Draw::PlainIndirect { commands: f.commands, offset: i64::from(b.start) * PLAIN_CMD_BYTES, max_draws: b.len }
+                    });
+                } else if direct {
+                    r.vertex_buffer(b.vertices, 0);
+                    r.push(0, bytemuck::bytes_of(&WorldPush { draw_base: b.start, ..b.push }));
                     firsts.clear();
                     firsts.extend(input.offsets[at..at + len].iter().map(|&o| (o / 2) as i32));
                     r.draw_multi(&input.counts[at..at + len], firsts, &input.bases[at..at + len]);
                 } else {
+                    r.vertex_buffer(b.vertices, 0);
+                    r.push(0, bytemuck::bytes_of(&WorldPush { draw_base: b.start, ..b.push }));
                     r.draw(Draw::Indirect(IndirectCmd {
                         commands: f.commands,
                         offset: i64::from(b.start) * i64::from(f.cmd_stride),
@@ -403,7 +468,7 @@ impl WorldState {
                 }
                 b.drawn = 1;
                 drawn += 1;
-                draws += b.len;
+                draws += if matches!(b.plain, plain::DIRECT | plain::INSTANCED) { 1 } else { b.len };
             }
             r.close();
         });
@@ -527,7 +592,21 @@ pub fn pipe_state(f: &WorldFrame, b: &WorldBatch, prog_flags: u8) -> Option<Pipe
             blend[2] = if foliage { add } else { off };
             blend[3] = blend[2];
         }
-        targets::COVER_DEPTH => {
+        // the particles' class blend over the layer (the batch's pair), the mask coverage over coverage
+        targets::PARTICLES | targets::PARTICLES_GLOW | targets::HALOS => {
+            if b.targets == targets::HALOS {
+                t.depth = Format::Unknown as u8;
+            }
+            t.color_count = 2;
+            t.colors[0] = if b.targets == targets::PARTICLES_GLOW { Format::Rgba8 as u8 } else { Format::Rgba16F as u8 };
+            t.colors[1] = Format::R8 as u8;
+            blend[1] = if prog_flags & flags::REACT != 0 {
+                blend_of(BlendFactor::One, BlendFactor::OneMinusSrcColor)
+            } else {
+                masked(ColorMask::all())
+            };
+        }
+        targets::COVER_DEPTH | targets::CAST => {
             t.color_count = 0;
             raster = RasterState { cull: CullMode::None as u8, depth_clamp: f.depth_clamp, ..RasterState::default() };
         }
@@ -563,7 +642,7 @@ pub fn pipe_state(f: &WorldFrame, b: &WorldBatch, prog_flags: u8) -> Option<Pipe
     }
     Some(PipeState {
         layout: b.layout,
-        topo: Topology::Triangles as u8,
+        topo: if b.strip != 0 { Topology::TriangleStrip as u8 } else { Topology::Triangles as u8 },
         raster,
         depth: DepthState { test: 1, write: 1, compare: f.compare },
         blend,
@@ -572,6 +651,15 @@ pub fn pipe_state(f: &WorldFrame, b: &WorldBatch, prog_flags: u8) -> Option<Pipe
         prewarmed: 1,
     })
 }
+
+/// Builds the pipeline batch `b` of program `prog` (its bind's [`flags`] `prog_flags`) draws with under frame `f`,
+/// ahead of its first record (a prewarm step): true when it is made, or was. Cold.
+pub fn prewarm(colours: &mut ColourState, dev: &impl PassDevice, prog: ProgHandle, f: &WorldFrame, b: &WorldBatch, prog_flags: u8) -> bool {
+    pipe_state(f, b, prog_flags).is_some_and(|st| colours.pipeline(dev, prog, &st, "world").is_some())
+}
+
+/// A plain batch's command: `VkDrawIndirectCommand`.
+const PLAIN_CMD_BYTES: i64 = 16;
 
 /// `items[at..at + n]`, empty when that is not inside.
 fn slice<T>(items: &[T], at: i32, n: i32) -> &[T] {

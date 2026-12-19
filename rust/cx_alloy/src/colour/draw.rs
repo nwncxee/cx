@@ -16,11 +16,14 @@ use cx_vk::types::{
 use super::plan::SetScratch;
 
 /// One draw: indexed from the bound index buffer, or a run of indexed commands read from a buffer (and, when
-/// [`IndirectCmd::count`] is not null, how many of them from another).
+/// [`IndirectCmd::count`] is not null, how many of them from another); or, with no index buffer, `verts`
+/// vertices of `insts` instances, or a run of such commands read from a buffer (16 bytes each).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Draw {
     Indexed(DrawIndexedCmd),
     Indirect(IndirectCmd),
+    Plain { verts: i32, insts: i32, first_vert: i32, first_inst: i32 },
+    PlainIndirect { commands: BufferId, offset: i64, max_draws: i32 },
 }
 
 /// The encoder of one recording with the draw state it last set (see the module docs).
@@ -140,6 +143,8 @@ impl<'e> Recorder<'e> {
         match d {
             Draw::Indexed(c) => self.e.draw_indexed(c),
             Draw::Indirect(c) => self.e.draw_indexed_indirect(c),
+            Draw::Plain { verts, insts, first_vert, first_inst } => self.e.draw(verts, insts, first_vert, first_inst),
+            Draw::PlainIndirect { commands, offset, max_draws } => self.e.draw_indirect(commands, offset, max_draws),
         }
     }
 
