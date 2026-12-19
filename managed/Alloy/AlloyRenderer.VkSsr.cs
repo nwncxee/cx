@@ -109,13 +109,28 @@ public sealed unsafe partial class AlloyRenderer
     private static void VkSsrRun(VkBackend vk, CommandList cl, in Matrix4x4 vp, in Matrix4x4 view, in Matrix4x4 proj, int* viewport,
                                  float near, float far, bool mirror, ExtenderLog log)
     {
+        if (!VkSsrOpen(vk, cl, vp, view, proj, near, far, out RustAlloySsrFrame f)) return;
+        if (mirror && VkPlanarPass(vk, cl, _vkSsr, vp, viewport, near, far, out float z, log))
+        {
+            f.PlOn = 1;
+            f.PlZ = z;
+        }
+        VkSsrClose(vk, cl, ref f);
+    }
+
+    /// <summary>The frame's terms, and Rust's begin into <paramref name="cl"/>: the dry scan when one is due, its landing
+    /// queued on the frame. False when the pass was not armed this frame or a camera does not invert.</summary>
+    private static bool VkSsrOpen(VkBackend vk, CommandList cl, in Matrix4x4 vp, in Matrix4x4 view, in Matrix4x4 proj, float near,
+                                  float far, out RustAlloySsrFrame f)
+    {
         VkSsrState s = _vkSsr;
-        if (!s.Armed || s.Dev != vk) return;
+        f = default;
+        if (!s.Armed || s.Dev != vk) return false;
         s.Armed = false;
         VkColourState c = _vkc;
         bool probe = VkProbeLive;
         BufferBinding sh = VkProbeSh(UboSlots.ProbeSh) ?? default;
-        var f = new RustAlloySsrFrame
+        f = new RustAlloySsrFrame
         {
             View = view, Proj = proj, Vp = vp, Near = near, Far = far, Cap = Lighting.SsrRough.V, ProbeMips = VkProbeMips,
             Depth = c.Depth.Value, Hdr = c.Hdr.Value, Linear = c.Linear.Value,
@@ -126,7 +141,8 @@ public sealed unsafe partial class AlloyRenderer
             Frame = _frameSeq, Seq = PostChainVk.Gen,
         };
         RustAlloySsrOut r = default;
-        if (RustHost.cxrs_alloy_ssr_begin(vk.Handle, &f, &r) != RustHost.PassReady) return;
+        fixed (RustAlloySsrFrame* pf = &f)
+            if (RustHost.cxrs_alloy_ssr_begin(vk.Handle, pf, &r) != RustHost.PassReady) return false;
         cl.AppendRust(r.Bytes);
         VkBindTally.Count(VkBindBy.Compute, r.ComputeBinds);
         if (r.DryArg >= 0)
@@ -134,23 +150,28 @@ public sealed unsafe partial class AlloyRenderer
             s.DryRead = new BufferId(r.DryRead);
             cl.WhenDone(VkSsrDryLanded, r.DryArg);
         }
-        if (mirror && VkPlanarPass(vk, cl, s, vp, viewport, near, far, out float z, log))
-        {
-            f.PlOn = 1;
-            f.PlZ = z;
-        }
+        return true;
+    }
+
+    /// <summary>Rust's record after the mirror into <paramref name="cl"/>, room made for its blocks as asked: the chains,
+    /// the trace, the resolve and the temporal pass. False when nothing was recorded (a dry view, a refusal).</summary>
+    private static bool VkSsrClose(VkBackend vk, CommandList cl, ref RustAlloySsrFrame f)
+    {
+        RustAlloySsrOut r = default;
         int evictions = 0;
         bool lastTry = false;
-        for (int round = 0; round < VkFogMaxRounds; round++)
-        {
-            f.LastTry = lastTry ? (byte)1 : (byte)0;
-            RustHost.cxrs_alloy_ssr_record(vk.Handle, &f, &r);
-            if (r.Status != RustHost.PassNeedRoom || !vk.MakeRoom(64 << 10, ref evictions, ref lastTry)) break;
-        }
-        if (r.Status != RustHost.PassRecorded) return;
+        fixed (RustAlloySsrFrame* pf = &f)
+            for (int round = 0; round < VkFogMaxRounds; round++)
+            {
+                pf->LastTry = lastTry ? (byte)1 : (byte)0;
+                RustHost.cxrs_alloy_ssr_record(vk.Handle, pf, &r);
+                if (r.Status != RustHost.PassNeedRoom || !vk.MakeRoom(64 << 10, ref evictions, ref lastTry)) break;
+            }
+        if (r.Status != RustHost.PassRecorded) return false;
         cl.AppendRust(r.Bytes);
         VkBindTally.Count(VkBindBy.Compute, r.ComputeBinds);
         VkBindTally.Count(VkBindBy.Post, r.PostBinds);
+        return true;
     }
 
     /// <summary>A dry scan's frame finished: its word read back out of its ring slot and handed to Rust, which drops
