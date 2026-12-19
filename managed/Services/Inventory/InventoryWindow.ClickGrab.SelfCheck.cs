@@ -20,7 +20,10 @@ internal sealed partial class InventoryWindow
         bool wasClickGrab = InventoryKnobs.ClickGrab.V;
         try
         {
-            // Default off: single-clicking an item does not enter sticky carry.
+            // Default on (vanilla parity): disabling inventory.clickgrab prevents sticky carry.
+            check.Expect(InventoryKnobs.ClickGrab.V && w.ClickGrab,
+                         "inventory.clickgrab defaults on for vanilla parity");
+
             InventoryKnobs.ClickGrab.SetTransient(false);
             w.Layout(1f, false, true, 4000, 4000);
             w.X = 0f; w.Y = 0f;
@@ -28,7 +31,7 @@ internal sealed partial class InventoryWindow
             w.MouseButton(true, 1, b.Cx(0), b.Cy(1), 0);
             w.MouseButton(false, 1, b.Cx(0), b.Cy(1), 0);
             check.Expect(!w.ClickGrab && !w.Dragging && !w.StickyDragging && acts.Count == 0,
-                         "clickgrab off by default: single click neither grabs nor sends an action");
+                         "clickgrab off: single click neither grabs nor sends an action");
 
             // Enabling inventory.clickgrab propagates on Layout.
             InventoryKnobs.ClickGrab.SetTransient(true);

@@ -783,6 +783,7 @@ internal sealed partial class InventoryWindow
             w.MouseButton(true, 1, b.Cx(2), b.Cy(0), 0); w.MouseButton(false, 1, b.Cx(2), b.Cy(0), 0);
             Run(2f);
             check.Expect(closed == 2 && Takes().Count == 1, $"a closed chest or window, the same chest closed and opened again, or another press in it, stops Take all ({closed} over the three closes, {Takes().Count} after the press)");
+            w.CancelGestures();
 
             // Given Take all is running
             // When inventory.takeall is switched off, or another container opens in the pane

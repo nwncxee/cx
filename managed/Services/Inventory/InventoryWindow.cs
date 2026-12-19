@@ -133,7 +133,7 @@ internal sealed partial class InventoryWindow
     public bool DragScroll { get; set; }
     /// <summary>Clicking an item once picks it up onto the cursor so a second click places or drops it
     /// (<c>inventory.clickgrab</c>); holding and dragging still works either way.</summary>
-    public bool ClickGrab { get; set; }
+    public bool ClickGrab { get; set; } = true;
     /// <summary>Notified when <see cref="StickyDragging"/> (while <see cref="Open"/>) transitions on or off.</summary>
     internal Action<bool>? StickyChanged;
 
