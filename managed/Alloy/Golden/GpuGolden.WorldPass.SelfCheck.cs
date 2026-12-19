@@ -12,7 +12,7 @@ namespace CX.Alloy;
 /// cutout's holes and the overlap's nearer quad. Both recordings matched VkBatch's C# body bit for bit before it
 /// stopped recording these passes. The decal pass (the same pass, its decal kind) then takes the opaque pair as ground
 /// decals on their own prepassed surfaces: both recordings must fill the layer over the pair and nowhere else, and
-/// agree on it bit for bit.
+/// agree on it bit for bit; the layer and the passes before it matched VkBatch's C# decal recording bit for bit.
 /// </summary>
 internal static partial class GpuGolden
 {
