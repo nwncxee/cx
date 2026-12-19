@@ -210,9 +210,6 @@ internal static unsafe partial class Highlight
     /// changes. The source is the question now, so the colour is not worth printing.</summary>
     internal static bool HlDiag => Renderer.HlDiag.V;
 
-    /// <summary>Outline thickness in pixels: the dilation radius the composite's ring taps sample at.</summary>
-    private const float OutlinePx = 5f;
-
     /// <summary>Fill opacity over the highlighted object's visible surface.</summary>
     private const float FillAlpha = 0.10f;
 

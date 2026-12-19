@@ -12,29 +12,22 @@ namespace CX.Alloy;
 /// <summary>
 /// The owned highlight on Vulkan: <see cref="Highlight"/>'s mask -- each highlighted record redrawn in its root's
 /// colour, depth-tested against the frame's own depth -- then the one full-screen fill and dilated outline over the
-/// finished screen, as GL draws them after the post stack.
+/// finished screen, as GL draws them after the post stack. The mask records through the world pass; its target, its
+/// history and the full-screen draws are Rust's (<c>cx_alloy::highlight</c>).
 /// </summary>
 public sealed unsafe partial class AlloyRenderer
 {
-    /// <summary>The mask target, its two history images and the mask, resolve and composite programs on one device.</summary>
+    /// <summary>The mask program on one device, and the mask target Rust made for it.</summary>
     private sealed class VkHlState
     {
         public VkBackend? Dev;
         public VkProg? Mask;
-        public GuiVkProg? Comp, Resolve;
-        public int Color = -1, Fill = -1, Radius = -1;
-        public int RUnjitter = -1, RInvVp = -1, RPrevVp = -1, RKeep = -1, RVelOn = -1;
-        public bool Tried, Live;
+        public int Color = -1;
+        public bool Tried;
+        /// <summary>Rust's programs handed over since the device or the last shader reload, a bit per <c>RustHost.Hl*</c> slot.</summary>
+        public int Handed;
+        /// <summary>The mask Rust's arm answered; Rust owns and remakes it.</summary>
         public ImageId Target;
-        /// <summary>The resolved mask, two frames' worth: <see cref="Cur"/> is this frame's, the other last frame's.</summary>
-        public ImageId Hist0, Hist1;
-        public int Cur;
-        /// <summary>Last frame's resolve ran, so its history and <see cref="PrevVp"/> are this frame's to reproject.</summary>
-        public bool HadHist;
-        /// <summary>The history pair's move-backs as last seen.</summary>
-        public int HistMoves;
-        public Matrix4x4 PrevVp;
-        public int W, H;
         /// <summary>The mask's own draw table, indexed as the frame's: each masked draw at the level the cull chose.</summary>
         public int[] Counts = [], Bases = [];
         public nint[] Offsets = [];
@@ -46,15 +39,16 @@ public sealed unsafe partial class AlloyRenderer
 
     private static VkHlState _vkHl = new();
 
-    /// <summary>Drop compiled Vulkan highlight mask, resolve and composite programs on <paramref name="vk"/> while preserving targets.</summary>
+    /// <summary>Drop the compiled Vulkan highlight programs on <paramref name="vk"/> -- the mask here, the composite, the
+    /// resolves and the trigger highlight in Rust -- while preserving targets.</summary>
     private static void VkHlDropPrograms(VkBackend vk)
     {
+        RustHost.cxrs_alloy_programs_drop(vk.Handle, RustHost.PassHighlight);
         VkHlState s = _vkHl;
         if (s.Dev != vk) return;
         VkProgFree(vk, s.Mask); s.Mask = null;
-        s.Comp?.Destroy(vk); s.Comp = null;
-        s.Resolve?.Destroy(vk); s.Resolve = null;
         s.Tried = false;
+        s.Handed = 0;
     }
 
     /// <summary>The mask, recorded after the colour passes against the frame's depth. Nothing when nothing is highlighted.
@@ -71,7 +65,6 @@ public sealed unsafe partial class AlloyRenderer
             if (!VkHlEnsure(vk, s, viewport[2], viewport[3], log)) Highlight.UnmaskVk();
             else
             {
-                VkHlFollow(vk, s);
                 if (!VkRecordMaskPass(cl, c, s, s.Target, in vp, viewport, near, far, n, glowOccl: false, out s.Drawn)) return false;
             }
         }
@@ -149,51 +142,102 @@ public sealed unsafe partial class AlloyRenderer
     internal static bool VkMaskTwinReady(int feat) => VkContent(feat, ContentVariant.Depth) != null;
 
     /// <summary>The mask resolved over frames, then the fill and outline over the screen, after the post stack,
-    /// when this frame's mask drew. A frame with no mask drops the history, so the next highlight starts clean.</summary>
-    internal static void VkHighlightComposite(CommandList cl, ImageId screen, ImageId depth, in Matrix4x4 vpClean, int* display,
-                                              ExtenderLog log)
+    /// when this frame's mask drew (Rust's record). A frame with no mask drops the history, so the next highlight starts
+    /// clean.</summary>
+    internal static void VkHighlightComposite(VkBackend vk, CommandList cl, ImageId screen, ImageId depth, in Matrix4x4 vpClean,
+                                              int* display, ExtenderLog log)
     {
         VkHlState s = _vkHl;
-        if (!s.Drawn) { s.HadHist = false; return; }
-        ImageId hist = VkHighlightResolve(cl, s, depth, in vpClean, log);
-        if (hist.IsNull) return;
-        GuiVkProg comp = s.Comp!;
-        PostChainVk.Open(comp);
-        LooseBlock.Set(s.Fill, Highlight.VkFill);
-        LooseBlock.Set(s.Radius, Highlight.OutlineTexels(s.W, display[2]));
-        int at = PostChainVk.Close(cl, comp);
-        PostChainVk.Draw(cl, comp, PostChainVk.FormatOf(screen), PostChainVk.Blend.Over, screen, LoadOp.Load,
-                         new Rect(display[0], display[1], display[2], display[3]), at, new PostChainVk.Inputs(default, Mask: hist), log);
-        if (!s.Live)
-        {
-            s.Live = true;
-            log.Always("AlloyRenderer: the Vulkan outline highlight is LIVE -- the mask against the frame's depth, then the fill "
-                     + "and dilated outline over the screen (a root with no masked draw takes the vanilla glow)");
-        }
+        if (s.Dev != vk || s.Target.IsNull) return;
+        RustAlloyHlFrame f = VkHlFrame(RustHost.HlHighlight, depth, in vpClean, display);
+        f.Screen = screen.Value;
+        f.ScreenFmt = (byte)PostChainVk.FormatOf(screen);
+        f.Fill = Highlight.VkFill;
+        f.Drawn = s.Drawn ? (byte)1 : (byte)0;
+        VkHlRun(vk, cl, ref f, default, log);
     }
 
-    /// <summary>This frame's mask into the history it keeps, unjittered: last frame's resolve reprojected along this frame's
-    /// velocity (through the camera where none was painted) and clamped to this frame's neighbourhood. The resolved image, or none when the pass was refused.</summary>
-    private static ImageId VkHighlightResolve(CommandList cl, VkHlState s, ImageId depth, in Matrix4x4 vpClean, ExtenderLog log)
+    /// <summary>A call of op <paramref name="op"/> with the frame's camera, jitter, depth and velocity.</summary>
+    internal static RustAlloyHlFrame VkHlFrame(byte op, ImageId depth, in Matrix4x4 vpClean, int* display)
     {
-        GuiVkProg p = s.Resolve!;
-        ImageId into = s.Cur == 0 ? s.Hist0 : s.Hist1, last = s.Cur == 0 ? s.Hist1 : s.Hist0;
-        if (!Matrix4x4.Invert(vpClean, out Matrix4x4 inv)) { s.HadHist = false; return default; }
-        PostChainVk.Open(p);
-        LooseBlock.Set(s.RUnjitter, PostChain.JitterUv);
-        LooseBlock.Set(s.RInvVp, inv);
-        LooseBlock.Set(s.RPrevVp, s.HadHist ? s.PrevVp : vpClean);
-        LooseBlock.Set(s.RKeep, s.HadHist ? Highlight.VkHistoryKeep : 0f);
-        ImageId vel = PostStack.VkVelocity;
-        LooseBlock.Set(s.RVelOn, vel.IsNull ? 0 : 1);
-        int at = PostChainVk.Close(cl, p);
-        bool drew = PostChainVk.Draw(cl, p, Format.Rgba8, PostChainVk.Blend.None, into, LoadOp.DontCare, new Rect(0, 0, s.W, s.H), at,
-                                     new PostChainVk.Inputs(default, Depth: depth, Hist: last, Vel: vel, HistLinear: true, Mask: s.Target), log);
-        s.HadHist = drew;
-        s.PrevVp = vpClean;
-        if (!drew) return default;
-        s.Cur ^= 1;
-        return into;
+        var f = new RustAlloyHlFrame
+        {
+            Op = op,
+            VpClean = vpClean,
+            InvOk = Matrix4x4.Invert(vpClean, out Matrix4x4 inv) ? (byte)1 : (byte)0,
+            Unjitter = PostChain.JitterUv,
+            Frame = FrameSeq,
+            Images = PostChainVk.PostImages(new PostChainVk.Inputs(default, Depth: depth, Vel: PostStack.VkVelocity)),
+        };
+        f.InvVp = inv;
+        if (display != null) { f.DisplayX = display[0]; f.DisplayY = display[1]; f.DisplayW = display[2]; f.DisplayH = display[3]; }
+        return f;
+    }
+
+    /// <summary>The rounds one call takes at most: the program loads and the evictions making room.</summary>
+    private const int HlRounds = 72;
+
+    /// <summary>The bytes the highlight's uniform arena asks of the device (<c>cx_alloy::reflect::UniformArena</c>).</summary>
+    private const long HlBlockBytes = 32 << 10;
+
+    /// <summary>One call of <paramref name="f"/>'s op, its programs handed over and room made as Rust asks; what it
+    /// recorded is spliced into <paramref name="cl"/>. <paramref name="stage"/>: the trigger highlight's outlines.</summary>
+    internal static RustAlloyHlOut VkHlRun(VkBackend vk, CommandList? cl, ref RustAlloyHlFrame f, ReadOnlySpan<byte> stage,
+                                           ExtenderLog log)
+    {
+        f.Seq = PostChainVk.Gen;
+        RustAlloyHlOut o = default;
+        int evictions = 0;
+        bool lastTry = false;
+        for (int round = 0; round < HlRounds; round++)
+        {
+            f.LastTry = lastTry ? (byte)1 : (byte)0;
+            fixed (RustAlloyHlFrame* pf = &f)
+            fixed (byte* ps = stage)
+                RustHost.cxrs_alloy_highlight_record(vk.Handle, pf, ps, (nuint)stage.Length, &o);
+            switch (o.Status)
+            {
+                case RustHost.PassRecorded:
+                    if (o.Bytes > 0 && cl != null)
+                    {
+                        cl.AppendRust(o.Bytes);
+                        VkBindTally.Count(VkBindBy.Post, o.Binds);
+                    }
+                    vk.WakeLinkerIfQueued();   // the pipeline is made per target format as it records
+                    return o;
+                case RustHost.PassNeedPrograms:
+                    VkHlState s = VkHlOwner(vk);
+                    s.Handed &= ~o.Need;
+                    VkHlLoad(vk, s, o.Need, log);
+                    break;
+                case RustHost.PassNeedRoom:
+                    if (!vk.MakeRoom(HlBlockBytes, ref evictions, ref lastTry)) { o.Status = RustHost.PassFailed; return o; }
+                    break;
+                default:
+                    return o;
+            }
+        }
+        o.Status = RustHost.PassFailed;
+        return o;
+    }
+
+    /// <summary>The highlight's full-screen programs in <paramref name="need"/> (a bit per <c>RustHost.Hl*</c> slot) not yet
+    /// handed to Rust; a refused one Rust says once and sits out. Cold: once per device and shader reload.</summary>
+    private static void VkHlLoad(VkBackend vk, VkHlState s, int need, ExtenderLog log)
+    {
+        for (byte slot = 0; slot < RustHost.HlSlots; slot++)
+        {
+            int bit = 1 << slot;
+            if ((need & ~s.Handed & bit) == 0) continue;
+            s.Handed |= bit;
+            (string fs, string label) = slot switch
+            {
+                RustHost.HlComp => (Highlight.HighlightCompFs, "highlight composite"),
+                RustHost.HlResolve => (Highlight.HighlightResolveFs, "highlight resolve"),
+                _ => (ShaderSource.Get(TriggerHighlight.Fs), "trigger highlight"),
+            };
+            PostChainVk.LoadReflected(vk, RustHost.PassHighlight, slot, PostChain.FullscreenVs, fs, label, last: true, log);
+        }
     }
 
     /// <summary>The highlight's state on <paramref name="vk"/>, replaced whole when the device is another.</summary>
@@ -204,43 +248,34 @@ public sealed unsafe partial class AlloyRenderer
         return s;
     }
 
-    /// <summary>The programs, the RGBA8 mask and its two history images at the render size, made once per device and
-    /// resized with the view; a resize drops the history.</summary>
+    /// <summary>The mask program, then Rust's RGBA8 mask and its two history images at the render size, made once per
+    /// device and resized with the view (a resize, or a history image moved back, drops the history). False when any was
+    /// refused (said once), which leaves the frame's highlights to the vanilla glow.</summary>
     private static bool VkHlEnsure(VkBackend vk, VkHlState s, int w, int h, ExtenderLog log)
     {
         if (!VkHlPrograms(vk, s, log)) return false;
-        if (!s.Target.IsNull && s.W == w && s.H == h) return true;
-        vk.Destroy(s.Target);
-        vk.Destroy(s.Hist0);
-        vk.Destroy(s.Hist1);
-        s.Target = PostChainVk.Target(vk, w, h, Format.Rgba8, "vk highlight mask", ImageUse.CopyDst);
-        s.Hist0 = PostChainVk.Target(vk, w, h, Format.Rgba8, "vk highlight history a");
-        s.Hist1 = PostChainVk.Target(vk, w, h, Format.Rgba8, "vk highlight history b");
-        s.W = w; s.H = h;
-        s.HadHist = false;
-        return !s.Target.IsNull && !s.Hist0.IsNull && !s.Hist1.IsNull;
-    }
-
-    /// <summary>A history image moved back to device memory and holds nothing: this frame's resolve stands alone.</summary>
-    private static void VkHlFollow(VkBackend vk, VkHlState s)
-    {
-        if (vk.MovedBack(ref s.HistMoves, s.Hist0, s.Hist1)) s.HadHist = false;
+        var f = new RustAlloyHlFrame { Op = RustHost.HlArm, W = w, H = h };
+        RustAlloyHlOut o = VkHlRun(vk, null, ref f, default, log);
+        s.Target = new ImageId(o.Image);
+        return o.Status == RustHost.PassReady && !s.Target.IsNull;
     }
 
     /// <summary>The highlight history over <paramref name="h0"/> and <paramref name="h1"/> is dropped once
-    /// <paramref name="moved"/> has run between two frames' follows.</summary>
+    /// <paramref name="moved"/> has run between two frames' follows (the history pairs' follow, in Rust).</summary>
     internal static bool VkHlDropsForCheck(VkBackend vk, ImageId h0, ImageId h1, Action moved)
     {
-        var s = new VkHlState { Dev = vk, Hist0 = h0, Hist1 = h1 };
-        VkHlFollow(vk, s);
-        s.HadHist = true;
+        int seen = 0;
+        byte valid = 0;
+        RustHost.cxrs_alloy_ssao_history_follow(vk.Handle, h0.Value, h1.Value, &seen, &valid);
+        valid = 1;
         moved();
-        VkHlFollow(vk, s);
-        return !s.HadHist;
+        RustHost.cxrs_alloy_ssao_history_follow(vk.Handle, h0.Value, h1.Value, &seen, &valid);
+        return valid == 0;
     }
 
-    /// <summary>The mask, resolve and composite programs, made once per device, by the loading hold's prewarm or the first
-    /// highlight; false when any refused (logged once), which leaves every highlight to the vanilla glow.</summary>
+    /// <summary>The mask program, made once per device by the loading hold's prewarm or the first highlight, which hands
+    /// Rust the composite and resolve beside it; false when the mask was refused (logged once), which leaves every
+    /// highlight to the vanilla glow.</summary>
     private static bool VkHlPrograms(VkBackend vk, VkHlState s, ExtenderLog log)
     {
         if (!s.Tried)
@@ -248,22 +283,10 @@ public sealed unsafe partial class AlloyRenderer
             s.Tried = true;
             s.Mask = VkBuild(vk, VkPrograms.Id.HighlightMask, log);
             if (s.Mask != null) LooseBlock.Resolve(s.Mask.Names, () => s.Color = LooseBlock.Loc("uColor"));
-            s.Comp = PostChainVk.Program(vk, PostChain.FullscreenVs, Highlight.HighlightCompFs, "highlight composite", q =>
-            {
-                s.Fill = q.Loc("uFill"); s.Radius = q.Loc("uRadius");
-            }, log);
-            s.Resolve = PostChainVk.Program(vk, PostChain.FullscreenVs, Highlight.HighlightResolveFs, "highlight resolve", q =>
-            {
-                s.RUnjitter = q.Loc("uUnjitter"); s.RInvVp = q.Loc("uInvVP"); s.RPrevVp = q.Loc("uPrevVP"); s.RKeep = q.Loc("uKeep"); s.RVelOn = q.Loc("uVelOn");
-            }, log);
-            if (s.Mask == null || s.Comp == null || s.Resolve == null)
-            {
-                VkProgFree(vk, s.Mask); s.Mask = null;
-                s.Comp?.Destroy(vk); s.Comp = null;
-                s.Resolve?.Destroy(vk); s.Resolve = null;
-                log.Always("AlloyRenderer: the Vulkan highlight mask, resolve or composite was REFUSED (logged above) -- every "
-                         + "highlight takes the vanilla glow on Vulkan this session");
-            }
+            else
+                log.Always("AlloyRenderer: the Vulkan highlight mask was REFUSED (logged above) -- every highlight takes the "
+                         + "vanilla glow on Vulkan this session");
+            VkHlLoad(vk, s, (1 << RustHost.HlComp) | (1 << RustHost.HlResolve), log);
         }
         return s.Mask != null;
     }

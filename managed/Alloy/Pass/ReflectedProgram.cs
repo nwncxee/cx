@@ -17,20 +17,22 @@ internal static unsafe class ReflectedProgram
 {
     /// <summary>Slot <paramref name="slot"/> of pass <paramref name="pass"/> (<c>RustHost.Pass*</c>) from the
     /// two stage texts. <paramref name="last"/>: the caller has no other text for the slot (an override failed and
-    /// the shipped text did too), so a refusal is final. 0, or the refusal code Rust answered.</summary>
+    /// the shipped text did too), so a refusal is final. <paramref name="declared"/>, when given, takes the program's
+    /// opaque declarations as translated. 0, or the refusal code Rust answered.</summary>
     internal static byte Load(VkBackend vk, byte pass, byte slot, string vs, string fs, IReadOnlyDictionary<string, uint> units,
-                              string label, bool last, ExtenderLog log, VkPushTail pushTail = default)
-        => Hand(vk, pass, slot, 0, false, vs, fs, units, label, last, log, pushTail);
+                              string label, bool last, ExtenderLog log, VkPushTail pushTail = default, List<VkOpaque>? declared = null)
+        => Hand(vk, pass, slot, 0, false, vs, fs, units, label, last, log, pushTail, declared);
 
     /// <summary>Program <paramref name="id"/> of the GUI pass (<c>cx_alloy::gui</c>'s ids, <see cref="RustHost.GuiProgGui"/>
     /// and on) from the two stage texts, as <see cref="Load"/> does; <paramref name="accum"/>: a weighted variant, which
     /// writes the accumulation targets. 0, or the refusal code Rust answered.</summary>
     internal static byte LoadGui(VkBackend vk, uint id, string vs, string fs, IReadOnlyDictionary<string, uint> units,
                                  string label, bool accum, bool last, ExtenderLog log)
-        => Hand(vk, RustHost.PassGui, 0, id, accum, vs, fs, units, label, last, log, default);
+        => Hand(vk, RustHost.PassGui, 0, id, accum, vs, fs, units, label, last, log, default, null);
 
     private static byte Hand(VkBackend vk, byte pass, byte slot, uint guiId, bool accum, string vs, string fs,
-                             IReadOnlyDictionary<string, uint> units, string label, bool last, ExtenderLog log, VkPushTail pushTail)
+                             IReadOnlyDictionary<string, uint> units, string label, bool last, ExtenderLog log, VkPushTail pushTail,
+                             List<VkOpaque>? declared)
     {
         VkProgramText t = VkGlsl.Translate(vs, fs, units, pushTail: pushTail);
         byte[]? vb = null, fb = null;
@@ -42,6 +44,7 @@ internal static unsafe class ReflectedProgram
             if (vb == null || fb == null) log.Always($"ReflectedProgram: {label} did not compile -- {(vb == null ? ve : fe)}");
         }
         if (vb == null || fb == null) { vb = []; fb = []; }
+        else declared?.AddRange(t.Opaques);
 
         var names = new StringBuilder();
         uint at = 0;

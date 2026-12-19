@@ -271,19 +271,10 @@ internal static unsafe partial class FogVolume
         return a.Built != 0 && a.Veil == 0;
     }
 
-    /// <summary>Push this frame's volume at one program (its <c>uVFog</c> and <c>uVFogVp</c>), as the whole fog or as
-    /// the rain veil over the area's ramp, or stand it down (<c>uVFog.x</c> 0) where none was built or
-    /// <paramref name="capture"/> says the pass is another camera's.</summary>
-    internal static void Upload(int vfog, int vfogVp, bool capture)
-    {
-        ref readonly RustAlloyFogView a = ref View;
-        bool on = a.Built != 0 && !capture;
-        LooseBlock.Set(vfog, on ? (a.Veil != 0 ? VeilMode : WholeMode) : 0f, a.D, a.NearZ, a.InvLog);
-        if (on) LooseBlock.Set(vfogVp, a.Vp);
-    }
-
-    /// <summary>What <see cref="Upload"/> writes, for a pass drawn in Rust: <c>uVFog</c>, and <c>uVFogVp</c> in
-    /// <paramref name="vp"/> (identity where the volume stands down).</summary>
+    /// <summary>This frame's volume as a program reads it: <c>uVFog</c>, as the whole fog or as the rain veil over the
+    /// area's ramp, or stood down (<c>uVFog.x</c> 0) where none was built or <paramref name="capture"/> says the pass is
+    /// another camera's; and <c>uVFogVp</c> in <paramref name="vp"/> (identity where the volume stands down, and then
+    /// not written).</summary>
     internal static Vector4 Terms(bool capture, out Matrix4x4 vp)
     {
         ref readonly RustAlloyFogView a = ref View;

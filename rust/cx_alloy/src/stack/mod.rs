@@ -3,20 +3,28 @@
 //! passes ahead of it. Each stage is content-overridable, so it is a reflected program (`crate::reflect`) in a slot
 //! the C# side picks: it reads the override, checks it against the stack's display-space contract, compiles it and
 //! hands it over, then hands in each draw's terms ([`StageFrame`]) and splices what this pass records. The hosted
-//! chain (`fbpost`) stays in C#: its stage binds the engine's own images.
+//! chain (`fbpost`, [`hosted`]) is one more slot whose draw also takes the engine's feature terms, the camera and,
+//! built from a native stage, that stage's frame terms and its own images ([`StackState::record_with`]).
 
 use alloc::format;
 
 use bytemuck::{Pod, Zeroable};
 use cx_host::platform::sync::SpinMutex;
 use cx_host::runtime::log::global_always;
-use cx_vk::types::{ImageId, LoadOp, Rect};
+use cx_vk::types::{BufferBinding, ImageId, LoadOp, Rect};
 
 use crate::device::{Made, PassDevice};
 use crate::post::{PostImages, role_of};
-use crate::reflect::{Blend, Inputs, Loc, Reflected, Skip, Slot, Source, UniformArena};
+use crate::reflect::{Blend, ENGINE_SLOT, IMPULSES_SLOT, Inputs, Loc, Reflected, Skip, Slot, Source, UniformArena};
 use crate::resolve::ResolveOut;
 use crate::{encoded, status};
+
+mod hosted;
+pub use hosted::{FeatTerms, HostTerms, Hosted, SCRIPTABLES, has};
+use hosted::HostLocs;
+
+/// [`StackState::host_slot`] with no hosted program's names resolved.
+const NO_HOST: u8 = 0xFF;
 
 /// The slots the C# side fills: its stages by place, the fused sharpen and vibrance, then SMAA's edge and weight
 /// passes by preset.
@@ -126,11 +134,22 @@ pub struct StackState {
     arena: UniformArena,
     /// A skipped draw was said, a bit per slot.
     skip_said: u16,
+    /// The slot [`StackState::host`] was resolved on, or [`NO_HOST`].
+    host_slot: u8,
+    host: HostLocs,
 }
 
 impl StackState {
     pub const fn fresh(key: usize) -> Self {
-        Self { key, progs: [const { Slot::Wanted }; SLOTS], at: [Locs::NONE; SLOTS], arena: UniformArena::new(), skip_said: 0 }
+        Self {
+            key,
+            progs: [const { Slot::Wanted }; SLOTS],
+            at: [Locs::NONE; SLOTS],
+            arena: UniformArena::new(),
+            skip_said: 0,
+            host_slot: NO_HOST,
+            host: HostLocs::NONE,
+        }
     }
 
     /// A different device: the ids held belong to the old one, so start over without destroying them.
@@ -157,6 +176,9 @@ impl StackState {
         let code = self.progs[i].load(dev, src, role_of, last);
         self.at[i] = self.progs[i].get().map_or(Locs::NONE, |p| Locs::of(p));
         self.skip_said &= !(1 << slot);
+        if self.host_slot == slot {
+            self.host_slot = NO_HOST;
+        }
         code
     }
 
@@ -178,12 +200,20 @@ impl StackState {
             p.drop_on(dev);
         }
         self.at = [Locs::NONE; SLOTS];
+        self.host_slot = NO_HOST;
     }
 
     /// Records one stage draw into the shared encoder. [`status::NEED_PROGRAMS`] (`need` 1) when its slot was never
     /// loaded; [`status::FAILED`] when it was refused, the arena was, or the frame is malformed; `skipped` when the
     /// draw sat out (its pipeline or its block refused).
     pub fn record(&mut self, dev: &impl PassDevice, f: &StageFrame, out: &mut ResolveOut) {
+        self.record_with(dev, f, None, out);
+    }
+
+    /// [`StackState::record`], and for the hosted chain's stage its terms and images too. Its block's names are
+    /// resolved on its first draw after a load. A program that reads the engine block when the frame staged none sits
+    /// out (`skipped`).
+    pub fn record_with(&mut self, dev: &impl PassDevice, f: &StageFrame, host: Option<Hosted<'_>>, out: &mut ResolveOut) {
         *out = ResolveOut::default();
         self.adopt(dev.key());
         let i = f.slot as usize;
@@ -217,8 +247,12 @@ impl StackState {
             out.status = status::FAILED;
             return;
         };
+        if host.is_some() && self.host_slot != f.slot {
+            self.host = HostLocs::of(p);
+            self.host_slot = f.slot;
+        }
         self.arena.begin(f.seq);
-        let (arena, at) = (&mut self.arena, self.at[i]);
+        let (arena, at, hl) = (&mut self.arena, self.at[i], &self.host);
         let mut drew = Ok(0);
         let recorded = encoded::record(|e| {
             let Ok(block) = p.fill(e, arena, |b| {
@@ -246,12 +280,23 @@ impl StackState {
                 if f.terms & terms::RT != 0 {
                     b.vec4(at.rt, f.rt);
                 }
+                if let Some(h) = host {
+                    hl.write(b, h.terms);
+                }
             }) else {
                 drew = Err(Skip::NoPipeline);
                 return;
             };
             let roles = f.images.roles();
-            let t = Inputs { roles: &roles, stand_in: f.images.stand_in, fallback: f.images.linear, ..Inputs::default() };
+            let mut t = Inputs { roles: &roles, stand_in: f.images.stand_in, fallback: f.images.linear, ..Inputs::default() };
+            if let Some(h) = host {
+                let ht = h.terms;
+                t.own = h.own;
+                t.storage_images = h.storage_images;
+                t.engine = (!ht.engine.buffer.is_null()).then_some(BufferBinding { slot: ENGINE_SLOT, ..ht.engine });
+                t.impulses = (!ht.impulses.is_null())
+                    .then_some(BufferBinding { slot: IMPULSES_SLOT, buffer: ht.impulses, offset: 0, bytes: 0 });
+            }
             let rect = Rect { x: f.rect[0], y: f.rect[1], w: f.rect[2], h: f.rect[3] };
             drew = p.draw(dev, e, f.into, f.fmt, Blend::None, load, rect, block, &t);
         });
@@ -261,11 +306,17 @@ impl StackState {
         };
         match drew {
             Ok(binds) => out.binds = binds,
-            Err(_) => {
+            Err(why) => {
                 out.skipped = 1;
                 if self.skip_said & (1 << f.slot) == 0 {
                     self.skip_said |= 1 << f.slot;
-                    global_always(&format!("PostStack: the stage in slot {} NOT DRAWN -- its pipeline or its uniform block was refused", f.slot));
+                    global_always(&match why {
+                        Skip::NoEngine => format!(
+                            "PostStack: the stage in slot {} NOT DRAWN -- it reads the engine block, which the frame could not stage",
+                            f.slot
+                        ),
+                        _ => format!("PostStack: the stage in slot {} NOT DRAWN -- its pipeline or its uniform block was refused", f.slot),
+                    });
                 }
             }
         }

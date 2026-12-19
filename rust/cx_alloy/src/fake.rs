@@ -25,6 +25,8 @@ pub struct Fake {
     pub images: Vec<(String, ImageDescFfi, String)>,
     /// `moved_back` answers this once, then false.
     pub moved: bool,
+    /// Uploads made: (image, bytes).
+    pub uploads: Vec<(u32, Vec<u8>)>,
 }
 
 pub struct FakeDevice {
@@ -125,5 +127,9 @@ impl PassDevice for FakeDevice {
             *seen += 1;
         }
         m
+    }
+    fn upload(&self, id: ImageId, bytes: &[u8]) -> bool {
+        self.s.borrow_mut().uploads.push((id.0, bytes.to_vec()));
+        true
     }
 }

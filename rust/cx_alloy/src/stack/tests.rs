@@ -3,14 +3,14 @@
 use alloc::vec;
 use alloc::vec::Vec;
 
-use cx_core::graphics::vk::glsl::types::BIND_SAMPLED;
+use cx_core::graphics::vk::glsl::types::{BIND_SAMPLED, BIND_UNIFORM_BLOCK};
 use cx_vk::execute::stream::{Cmd, Reader};
-use cx_vk::types::{Format, ImageBinding, SamplerId};
+use cx_vk::types::{BufferBinding, BufferId, Format, ImageBinding, SamplerId};
 
 use super::*;
 use crate::fake::FakeDevice;
 use crate::post::role;
-use crate::reflect::tests::{Decl, LOOSE_AT, T_FLOAT, T_INT, T_VEC4, bare, module};
+use crate::reflect::tests::{Decl, LOOSE_AT, T_FLOAT, T_INT, T_MAT4, T_VEC4, bare, module};
 use crate::{TEST_SERIAL, status};
 
 const SRC: ImageId = ImageId(900);
@@ -60,6 +60,7 @@ struct Seen {
     block: Vec<u8>,
     colors: Vec<(ImageId, u8)>,
     sampled: Vec<ImageBinding>,
+    uniforms: Vec<BufferBinding>,
     draws: usize,
 }
 
@@ -72,7 +73,10 @@ fn seen(out: &ResolveOut) -> Seen {
         match c {
             Cmd::UpdateBuffer { bytes, .. } => v.block = bytes.to_vec(),
             Cmd::BeginRenderPass { colors, .. } => v.colors = colors.iter().map(|c| (c.image, c.load)).collect(),
-            Cmd::BindSet { sampled, .. } => v.sampled = sampled.to_vec(),
+            Cmd::BindSet { sampled, uniforms, .. } => {
+                v.sampled = sampled.to_vec();
+                v.uniforms = uniforms.to_vec();
+            }
             Cmd::Draw(_) => v.draws += 1,
             _ => {}
         }
@@ -144,4 +148,88 @@ fn a_malformed_frame_records_nothing() {
         assert_eq!(rec(&mut s, &dev, &f).status, status::FAILED);
     }
     assert_eq!(size_of::<StageFrame>(), 272);
+}
+
+/// The hosted chain's stage: `uDither`, `scriptableFloat1`, `cxFrame`, `uFogParams` and `m_view` in its block, `uSrc`
+/// and its native stage's own `texOwn`, and the engine block.
+fn load_hosted(s: &mut StackState, dev: &FakeDevice, slot: u8, shift: u32) -> u8 {
+    let mut d = Decl::empty();
+    d.loose("float", "uDither", 1);
+    d.loose("float", "scriptableFloat1", 1);
+    d.loose("int", "cxFrame", 1);
+    d.loose("vec4", "uFogParams", 1);
+    d.loose("mat4", "m_view", 1);
+    d.opaque("sampler2D", "uSrc", 1, BIND_SAMPLED);
+    d.opaque("sampler2D", "texOwn", 3, BIND_SAMPLED);
+    d.opaque("", "CxEngine", crate::reflect::ENGINE_SLOT, BIND_UNIFORM_BLOCK);
+    let fs = module(LOOSE_AT, &[T_FLOAT, T_FLOAT, T_INT, T_VEC4, T_MAT4], &[0, 4 + shift, 8 + shift, 16 + shift, 32 + shift]);
+    s.load_reflected(dev, slot, &d.source(&bare(), &fs), true)
+}
+
+fn host_terms() -> HostTerms {
+    let mut h = HostTerms::default();
+    h.feat.fog = [1.0, 2.0, 3.0, 4.0];
+    h.feat.script_float[0] = 0.75;
+    h.feat.has = has::SCRIPT;
+    h.view[0] = 9.0;
+    h.view[15] = 1.0;
+    h.frame = 42;
+    h.native = 1;
+    h.engine = BufferBinding { slot: 0, buffer: BufferId(4), offset: 256, bytes: 64 };
+    h.impulses = BufferId(5);
+    h
+}
+
+fn rec_hosted(s: &mut StackState, dev: &FakeDevice, f: &StageFrame, h: &HostTerms, own: &[ImageBinding]) -> ResolveOut {
+    let mut out = ResolveOut::default();
+    s.record_with(dev, f, Some(Hosted { terms: h, own, storage_images: &[] }), &mut out);
+    out
+}
+
+#[test]
+fn the_hosted_stage_writes_its_terms_and_binds_the_engine_and_its_own_images() {
+    let _serial = TEST_SERIAL.lock();
+    let dev = FakeDevice::new(1);
+    let mut s = StackState::fresh(0);
+    assert_eq!(load_hosted(&mut s, &dev, 2, 0), 0);
+    let own = [ImageBinding { slot: 3, image: ImageId(77), sampler: SamplerId(8), mip: 0 }];
+    let mut f = frame(2);
+    f.param_at = 0;
+    let out = rec_hosted(&mut s, &dev, &f, &host_terms(), &own);
+    assert_eq!((out.status, out.skipped), (status::RECORDED, 0));
+    let v = seen(&out);
+    assert_eq!(v.draws, 1);
+    assert_eq!(at(&v.block, 0), (1.0f32 / 255.0).to_le_bytes(), "uDither");
+    assert_eq!(at(&v.block, 4), 0.75f32.to_le_bytes(), "scriptableFloat1, under SCRIPT");
+    assert_eq!(at(&v.block, 8), 42i32.to_le_bytes(), "cxFrame, the native stage's");
+    assert_eq!((at(&v.block, 16), at(&v.block, 28)), (1.0f32.to_le_bytes(), 4.0f32.to_le_bytes()), "uFogParams");
+    assert_eq!((at(&v.block, 32), at(&v.block, 92)), (9.0f32.to_le_bytes(), 1.0f32.to_le_bytes()), "m_view");
+    assert_eq!(v.sampled.iter().find(|i| i.slot == 3).map(|i| i.image), Some(ImageId(77)), "the native stage's own image");
+    assert_eq!(v.uniforms.iter().find(|u| u.slot == crate::reflect::ENGINE_SLOT).map(|u| (u.buffer, u.offset)), Some((BufferId(4), 256)));
+
+    let mut h = host_terms();
+    h.feat.has = 0;
+    h.native = 0;
+    let v = seen(&rec_hosted(&mut s, &dev, &f, &h, &own));
+    assert_eq!((at(&v.block, 4), at(&v.block, 8)), ([0; 4], [0; 4]), "terms the shim could not read stay unwritten");
+
+    h.engine = BufferBinding::default();
+    let out = rec_hosted(&mut s, &dev, &f, &h, &own);
+    assert_eq!((out.status, out.skipped), (status::RECORDED, 1), "no engine block staged: the stage sits out");
+    let _ = seen(&out);
+}
+
+#[test]
+fn a_reload_of_the_hosted_slot_resolves_its_names_again() {
+    let _serial = TEST_SERIAL.lock();
+    let dev = FakeDevice::new(1);
+    let mut s = StackState::fresh(0);
+    assert_eq!(load_hosted(&mut s, &dev, 2, 0), 0);
+    let f = StageFrame { param_at: 0, ..frame(2) };
+    let _ = seen(&rec_hosted(&mut s, &dev, &f, &host_terms(), &[]));
+    assert_eq!(load_hosted(&mut s, &dev, 2, 96), 0);
+    let v = seen(&rec_hosted(&mut s, &dev, &f, &host_terms(), &[]));
+    assert_eq!(at(&v.block, 100), 0.75f32.to_le_bytes(), "scriptableFloat1 where the new program keeps it");
+    assert_eq!(at(&v.block, 4), [0; 4]);
+    assert_eq!((size_of::<FeatTerms>(), size_of::<HostTerms>()), (760, 1112));
 }

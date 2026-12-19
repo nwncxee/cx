@@ -75,15 +75,21 @@ pub mod cover;
 pub mod cull;
 pub mod deferred;
 pub mod device;
+pub mod dof;
 pub mod encoded;
 pub mod fluid_fx;
 pub mod fog;
+pub mod fsr;
 pub mod gui;
+pub mod hdr_space;
+pub mod highlight;
 pub mod light_grid;
 pub mod lightmap;
+pub mod lut;
 pub mod motion;
 pub mod oit;
 pub mod post;
+pub mod probe;
 pub mod reflect;
 pub mod resolve;
 pub mod post_aux;
@@ -91,6 +97,7 @@ pub mod stack;
 pub mod sky;
 pub mod sky_view;
 pub mod ssao;
+pub mod ssr;
 pub mod water;
 pub mod weather;
 pub mod world;
@@ -167,6 +174,15 @@ pub const PASS_FLUID_FX: u8 = 58;
 pub const PASS_OIT: u8 = 60;
 /// The alpha-to-coverage layer ([`cover`]): its seed and resolve, two reflected slots.
 pub const PASS_COVER: u8 = 61;
+/// Screen-space reflections ([`ssr`]): four compute slots, three reflected ones.
+pub const PASS_SSR: u8 = 62;
+/// The HDR colour-space bracket ([`hdr_space`]): one compute slot.
+pub const PASS_HDR_SPACE: u8 = 63;
+/// The environment probe ([`probe`]): three compute slots, loaded through `cxrs_alloy_probe_load` (each carries a
+/// reflected layout); they drop here.
+pub const PASS_PROBE: u8 = 64;
+/// The highlight's full-screen draws ([`highlight`]): three reflected slots.
+pub const PASS_HIGHLIGHT: u8 = 65;
 /// The GUI pass ([`gui`]).
 pub const PASS_GUI: u8 = 70;
 
@@ -186,6 +202,8 @@ pub fn load_program(dev: &impl PassDevice, pass: u8, slot: u8, a: &[u8], b: &[u8
         PASS_WX_SURFACE => wx_surface::WX_SURFACE.lock().load_program(dev, slot, a, b, last),
         PASS_AIR => air::AIR.lock().load_program(dev, slot, a, b, last),
         PASS_OIT => oit::OIT.lock().load_program(dev, slot, a, b, last),
+        PASS_SSR => ssr::SSR.lock().load_program(dev, slot, a, b, last),
+        PASS_HDR_SPACE => hdr_space::HDR_SPACE.lock().load_program(dev, slot, a, b, last),
         _ => status::BAD_SLOT,
     }
 }
@@ -200,6 +218,8 @@ pub fn load_reflected(dev: &impl PassDevice, pass: u8, slot: u8, src: &reflect::
         PASS_STACK => stack::STACK.lock().load_reflected(dev, slot, src, last),
         PASS_OIT => oit::OIT.lock().load_reflected(dev, slot, src, last),
         PASS_COVER => cover::COVER.lock().load_reflected(dev, slot, src, last),
+        PASS_SSR => ssr::SSR.lock().load_reflected(dev, slot, src, last),
+        PASS_HIGHLIGHT => highlight::HIGHLIGHT.lock().load_reflected(dev, slot, src, last),
         _ => status::BAD_SLOT,
     }
 }
@@ -227,6 +247,10 @@ pub fn drop_programs(dev: &impl PassDevice, pass: u8) -> bool {
         PASS_FLUID_FX => fluid_fx::FLUID_FX.lock().drop_programs(dev),
         PASS_OIT => oit::OIT.lock().drop_programs(dev),
         PASS_COVER => cover::COVER.lock().drop_programs(dev),
+        PASS_SSR => ssr::SSR.lock().drop_programs(dev),
+        PASS_HDR_SPACE => hdr_space::HDR_SPACE.lock().drop_programs(dev),
+        PASS_PROBE => probe::PROBE.lock().drop_programs(dev),
+        PASS_HIGHLIGHT => highlight::HIGHLIGHT.lock().drop_programs(dev),
         PASS_GUI => gui::GUI.lock().drop_programs(dev),
         _ => return false,
     }
@@ -259,6 +283,13 @@ pub fn forget_device(key: usize) {
     fluid_fx::FLUID_FX.lock().forget(key);
     oit::OIT.lock().forget(key);
     cover::COVER.lock().forget(key);
+    ssr::SSR.lock().forget(key);
+    hdr_space::HDR_SPACE.lock().forget(key);
+    probe::PROBE.lock().forget(key);
+    highlight::HIGHLIGHT.lock().forget(key);
+    dof::DOF.lock().forget(key);
+    fsr::FSR.lock().forget(key);
+    lut::LUT.lock().forget(key);
     gui::GUI.lock().forget(key);
 }
 

@@ -72,6 +72,7 @@ internal static partial class GpuGolden
         LightmapSelfCheck(vk, check, log);
         PostSelfCheck(vk, check, log);
         ToonSelfCheck(vk, check, log);
+        FbPostHostedSelfCheck(vk, check, log);
         FullCoverLoadSelfCheck(vk, check, log);
         MipChainSelfCheck(vk, check, log);
         CutoutMipsSelfCheck(vk, check, log);
@@ -122,6 +123,8 @@ internal static partial class GpuGolden
         OitFoliageSelfCheck(vk, check, log);
         OitCompositeSelfCheck(vk, check, log);
         CoverResolveSelfCheck(vk, check, log);
+        SsrRecordSelfCheck(vk, check, log);
+        ProbeFilterSelfCheck(vk, check, log);
         WorldPassSelfCheck(vk, check, log);
         GrassPassSelfCheck(vk, check, log);
         ParticlePassSelfCheck(vk, check, log);
@@ -178,6 +181,7 @@ internal static partial class GpuGolden
         HighlightResolveSelfCheck(vk, check, log);
         LutApprovedSelfCheck(vk, check, log);
         HighlightWalkSelfCheck(vk, check, log);
+        TriggerDecalSelfCheck(vk, check, log);
         BlendedReactiveSelfCheck(vk, check, log);
         AoContactSelfCheck(vk, check, log);
         AoAccumSelfCheck(vk, check, log);

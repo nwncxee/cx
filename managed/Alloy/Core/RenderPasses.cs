@@ -270,7 +270,7 @@ internal static class RenderPasses
             Attach = LutPass.Attach,
             SelfCheck = l => LutPass.SelfCheck(l),
             Revoke = PassLifecycle.NoRevoke("content-keyed LUT table"),
-            ContextLost = LutPass.Forget,
+            // No ContextLost: the volumes are cx_alloy::lut's, kept with their device and dropped with it.
             Stats = _ => LutPass.Stats(),
         }, log);
         // #375: the display-space stack after the resolve; its dials are the post group's. No Revoke -- it

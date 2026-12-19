@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Numerics;
 using System.Runtime.InteropServices;
 using CX.Engine;
@@ -11,8 +12,8 @@ namespace CX.Alloy;
 
 internal static unsafe partial class PostStack
 {
-    /// <summary>One stack stage on Vulkan. Every stage but the hosted chain is a reflected program Rust draws
-    /// (<c>cx_alloy::stack</c>, its slot the stage's place); the hosted chain keeps its program and terms here.</summary>
+    /// <summary>One stack stage on Vulkan: a reflected program Rust draws (<c>cx_alloy::stack</c>, its slot the stage's
+    /// place). The hosted chain's draw also takes the engine's terms (<see cref="DrawHosted"/>).</summary>
     private sealed class StageVk
     {
         public bool Tried;
@@ -20,10 +21,11 @@ internal static unsafe partial class PostStack
         public bool Ready;
         /// <summary>The taa stage's program composites the precipitation overlay (it declares <c>uWxOn</c>).</summary>
         public bool WxOn;
-        /// <summary>The hosted chain's program, its dither and its own terms; unused by every other stage.</summary>
-        public GuiVkProg? P;
-        public int Dither = -1;
-        public FbPostStage.VkLocs Fb;
+        /// <summary>The hosted chain's native stage (-1 for none), that stage's images its program binds, and whether the
+        /// program reads the engine block; unused by every other stage.</summary>
+        public int Native = -1;
+        public StageResources.VkBind[] Binds = [];
+        public bool ReadsEngine, EngineSaid;
     }
 
     /// <summary>The stack on one device, replaced whole with the device: the stages, the ping-pong pair, the velocity
@@ -37,12 +39,10 @@ internal static unsafe partial class PostStack
         public bool SharpVibStock;
         /// <summary>Cached stock-override flags for folding gamma/vibrance into the resolve without per-frame allocations.</summary>
         public bool FoldChecked, FoldChainUp, GammaStock, VibFsStock, VibStock;
-        public ImageId A, B, Hist0, Hist1, FsrOut, FsrExposure;
+        public ImageId A, B, Hist0, Hist1;
         /// <summary>The history images' move-back count the resolve last saw: a move starts their contents over.</summary>
         public int HistMoves;
-        public int W, H, HistW, HistH, Cur, FsrW, FsrH;
-        /// <summary>The exposure last written into <see cref="FsrExposure"/>; NaN before the first.</summary>
-        public float FsrExposureSet = float.NaN;
+        public int W, H, HistW, HistH, Cur;
         public bool HistValid, Up;
         /// <summary>The last FSR dispatch started its history over.</summary>
         public bool FsrReset;
@@ -108,10 +108,6 @@ internal static unsafe partial class PostStack
     private static void DropSplicedVk()
     {
         int fb = Array.IndexOf(_stages, _fbpost);
-        if (_vk.Dev is VkBackend vk)
-        {
-            if (fb >= 0) _vk.Stages[fb].P?.Destroy(vk);
-        }
         if (fb >= 0) _vk.Stages[fb] = new StageVk();
         _fbpost.Failed = false;
         _vk.SharpVib = new StageVk();
@@ -124,11 +120,7 @@ internal static unsafe partial class PostStack
     {
         for (int i = 0; i < _stages.Length; i++) _stages[i].Failed = false;
         if (_vk.Dev != vk) return;
-        for (int i = 0; i < _vk.Stages.Length; i++)
-        {
-            _vk.Stages[i].P?.Destroy(vk);
-            _vk.Stages[i] = new StageVk();
-        }
+        for (int i = 0; i < _vk.Stages.Length; i++) _vk.Stages[i] = new StageVk();
         _vk.SharpVib = new StageVk();
         RustHost.cxrs_alloy_programs_drop(vk.Handle, RustHost.PassPostAux);
         RustHost.cxrs_alloy_programs_drop(vk.Handle, RustHost.PassStack);
@@ -159,12 +151,7 @@ internal static unsafe partial class PostStack
         if (_vk.Dev != vk) _vk = new StackVkState { Dev = vk };
         StackVkState s = _vk;
         PostChainVk.BeginFrame();
-        if (FbPostStage.Stale(Mask(), Quality()))
-        {
-            int fb = Array.IndexOf(_stages, _fbpost);
-            s.Stages[fb].P?.Destroy(vk);
-            s.Stages[fb] = new StageVk();
-        }
+        if (FbPostStage.Stale(Mask(), Quality())) s.Stages[Array.IndexOf(_stages, _fbpost)] = new StageVk();
         if (!PostChainVk.Ensure(vk, log)) return false;
         int dw = display[2], dh = display[3];
         int* full = stackalloc int[4] { 0, 0, dw, dh };
@@ -213,7 +200,7 @@ internal static unsafe partial class PostStack
                 }
                 StageVk v = s.Stages[i];
                 if (!v.Tried) Build(vk, st, v, log);
-                if (st == _fbpost ? v.P == null : !v.Ready) continue;
+                if (!v.Ready) continue;
                 if (st.Name == "taa" && !TaaReady(vk, s, viewport, dw, dh, vp, vpClean, depth, cl, log)) continue;
                 if (st.Name == "aa" && !SmaaStage.ReadyVk(vk, dw, dh, log)) continue;
                 taa |= st.Name == "taa";
@@ -306,65 +293,48 @@ internal static unsafe partial class PostStack
             // clear for its margin; every earlier one draws the whole of the pair
             LoadOp load = last ? LoadOp.Clear : LoadOp.DontCare;
             Rect to = last ? rect : new Rect(0, 0, s.W, s.H);
-            bool drew;
-            if (st == _fbpost)
+            RustAlloyStageFrame f = default;
+            f.Dither = last ? PostChain.DitherLsb : 0f;
+            Stage valued = fused ? _stages[VibranceAt] : st;
+            if (valued.Value != null)
             {
-                PostChainVk.Open(v.P!);
-                LooseBlock.Set(v.Dither, last ? PostChain.DitherLsb : 0f);
-                FbPostStage.WriteVk(in v.Fb, last ? display : pair);
-                if (v.P!.Stage >= 0)
-                {
-                    StageResources.Use(v.P.Stage);
-                    StageResources.VkUploadFrame(v.P.StageFrame, v.P.Stage, -1, main: true);
-                }
-                int at = PostChainVk.Close(cl, v.P!);
-                PostChainVk.Draw(cl, v.P!, PostChainVk.FormatOf(into), PostChainVk.Blend.None, into, load, to, at,
-                                 new PostChainVk.Inputs(read, default, depth), log);
-                drew = true;
+                f.ParamAt = ParamAt(valued.Param);
+                f.Param = valued.Value();
             }
-            else
+            if (i == SharpenAt)
             {
-                RustAlloyStageFrame f = default;
-                f.Dither = last ? PostChain.DitherLsb : 0f;
-                Stage valued = fused ? _stages[VibranceAt] : st;
-                if (valued.Value != null)
-                {
-                    f.ParamAt = ParamAt(valued.Param);
-                    f.Param = valued.Value();
-                }
-                if (i == SharpenAt)
-                {
-                    f.Terms |= RustHost.StackTermsSharpen;
-                    f.DepthLin = sharpDepthLin;
-                    f.SharpAa = sharpAa;
-                }
-                if (i == ToonAt)
-                {
-                    f.Terms |= RustHost.StackTermsToon;
-                    ToonStage.TermsVk(ref f);
-                }
-                if (i == TaaAt)
-                {
-                    PostChain.GradeTerms g = PostChain.GradeTerms.Now;
-                    f.Terms |= RustHost.StackTermsWx;
-                    f.WxOn = wx.IsNull ? 0 : 1;
-                    (f.Mode, f.Knee, f.Exposure, f.AcesMix) = (g.Mode, g.Knee, g.Exposure, g.AcesMix);
-                }
-                // the blend reads weights only its own passes wrote this frame; without them the stage sits out
-                drew = !aa || SmaaStage.PassesVk(vk, cl, read, depth, log);
-                if (aa)
-                {
-                    f.Terms |= RustHost.StackTermsRt;
-                    f.Rt = SmaaStage.VkRt;
-                }
-                f.Slot = (byte)(fused ? RustHost.StackSharpVib : i);
-                f.Images = PostChainVk.PostImages(new PostChainVk.Inputs(read, default, depth, hist, Weights: aa ? SmaaStage.VkWeights : default,
-                                                                          Wx: i == TaaAt ? wx : default));
-                AuxDrawn d = drew ? DrawStage(vk, cl, ref f, into, PostChainVk.FormatOf(into), load, to, log) : AuxDrawn.Failed;
-                drew = d == AuxDrawn.Drew;
-                // a refused pipeline or block holds: the stage sits the session out from the next frame on
-                if (d == AuxDrawn.Skipped) st.Failed = true;
+                f.Terms |= RustHost.StackTermsSharpen;
+                f.DepthLin = sharpDepthLin;
+                f.SharpAa = sharpAa;
             }
+            if (i == ToonAt)
+            {
+                f.Terms |= RustHost.StackTermsToon;
+                ToonStage.TermsVk(ref f);
+            }
+            if (i == TaaAt)
+            {
+                PostChain.GradeTerms g = PostChain.GradeTerms.Now;
+                f.Terms |= RustHost.StackTermsWx;
+                f.WxOn = wx.IsNull ? 0 : 1;
+                (f.Mode, f.Knee, f.Exposure, f.AcesMix) = (g.Mode, g.Knee, g.Exposure, g.AcesMix);
+            }
+            // the blend reads weights only its own passes wrote this frame; without them the stage sits out
+            bool drew = !aa || SmaaStage.PassesVk(vk, cl, read, depth, log);
+            if (aa)
+            {
+                f.Terms |= RustHost.StackTermsRt;
+                f.Rt = SmaaStage.VkRt;
+            }
+            f.Slot = (byte)(fused ? RustHost.StackSharpVib : i);
+            f.Images = PostChainVk.PostImages(new PostChainVk.Inputs(read, default, depth, hist, Weights: aa ? SmaaStage.VkWeights : default,
+                                                                      Wx: i == TaaAt ? wx : default));
+            AuxDrawn d = !drew ? AuxDrawn.Failed
+                       : st == _fbpost ? DrawHosted(vk, cl, v, ref f, last ? display : pair, into, load, to, log)
+                       : DrawStage(vk, cl, ref f, into, PostChainVk.FormatOf(into), load, to, log);
+            drew = d == AuxDrawn.Drew;
+            // a refused pipeline or block holds: the stage sits the session out from the next frame on
+            if (d == AuxDrawn.Skipped) st.Failed = true;
             cl.EndLabel();
             if (drew) (read, write) = (write, read);
             else if (last)
@@ -465,50 +435,42 @@ internal static unsafe partial class PostStack
                 stock = true;
             }
         }
-        if (st != _fbpost)
-        {
-            byte slot = (byte)Array.IndexOf(_stages, st);
-            string label = $"stack {st.Name}";
-            v.Ready = PostChainVk.LoadReflected(vk, RustHost.PassStack, slot, vs, fs, label, stock, log) == 0;
-            if (!v.Ready && !stock)
-            {
-                AlloyRenderer.NotePassShaderFallback($"post {st.Name}");
-                log.Always($"PostStack: the {st.Name} override did not build on Vulkan (logged above) -- building the embedded stage");
-                v.Ready = PostChainVk.LoadReflected(vk, RustHost.PassStack, slot, ShaderStages.Source(PostChain.ShdPostVs), raw, label,
-                                                    last: true, log) == 0;
-            }
-            if (v.Ready)
-            {
-                v.WxOn = st.Name == "taa" && Declares(vk, slot, "uWxOn"u8);
-                return;
-            }
-            st.Failed = true;
-            log.Always($"PostStack: the {st.Name} stage did not build on Vulkan (logged above) -- it sits the session out");
-            return;
-        }
-        GuiVkProg? BuildWith(string bvs, string bfs) => PostChainVk.Program(vk, bvs, bfs, $"stack {st.Name}", p =>
-        {
-            v.Dither = p.Loc("uDither");
-            v.Fb = FbPostStage.LocateVk();
-        }, log, FbPostStage.NativeId);
-        v.P = BuildWith(vs, fs);
-        if (v.P == null && !stock)
+        byte slot = (byte)Array.IndexOf(_stages, st);
+        string label = $"stack {st.Name}";
+        // the hosted chain's program may be built from its native stage, whose images it binds and frame terms it reads;
+        // while that stage stands, a refusal is not final: the chain is built again without it
+        bool hosted = st == _fbpost;
+        int native = hosted ? FbPostStage.NativeId : -1;
+        bool final = !(hosted && FbPostStage.HostsNative);
+        List<VkOpaque>? declared = hosted ? new List<VkOpaque>() : null;
+        v.Ready = PostChainVk.LoadReflected(vk, RustHost.PassStack, slot, vs, fs, label, stock && final, log, stage: native, declared: declared) == 0;
+        if (!v.Ready && !stock)
         {
             AlloyRenderer.NotePassShaderFallback($"post {st.Name}");
             log.Always($"PostStack: the {st.Name} override did not build on Vulkan (logged above) -- building the embedded stage");
-            v.P = BuildWith(ShaderStages.Source(PostChain.ShdPostVs), raw);
+            declared?.Clear();
+            v.Ready = PostChainVk.LoadReflected(vk, RustHost.PassStack, slot, ShaderStages.Source(PostChain.ShdPostVs), raw, label,
+                                                last: final, log, stage: native, declared: declared) == 0;
         }
-        if (v.P == null && FbPostStage.HostsNative)
+        if (v.Ready)
+        {
+            v.WxOn = st.Name == "taa" && Declares(vk, slot, "uWxOn"u8);
+            if (declared != null)
+            {
+                v.Native = native;
+                v.Binds = native >= 0 ? StageResources.VkBinds(declared, native, -1, draw: true) : [];
+                v.ReadsEngine = declared.Exists(static o => o.Set == 0 && o.Kind == VkBindKind.UniformBlock && o.Binding == UboSlots.Engine);
+            }
+            return;
+        }
+        if (!final)
         {
             FbPostStage.RefuseNative("its Vulkan post program did not build (logged above)", log);
             v.Tried = false;
             return;
         }
-        if (v.P == null)
-        {
-            st.Failed = true;
-            log.Always($"PostStack: the {st.Name} stage did not build on Vulkan (logged above) -- it sits the session out");
-        }
+        st.Failed = true;
+        log.Always($"PostStack: the {st.Name} stage did not build on Vulkan (logged above) -- it sits the session out");
     }
 
     /// <summary>The stages, each a Rust stack slot by its place (the slots past them are the fused and SMAA ones).</summary>
@@ -539,7 +501,7 @@ internal static unsafe partial class PostStack
             s.SharpVib = new StageVk();
             return SharpVibReady(vk, s, log);
         }
-        if (slot >= _stages.Length || _stages[slot] == _fbpost) return false;
+        if (slot >= _stages.Length) return false;
         StageVk v = s.Stages[slot];
         v.Tried = true;
         v.Ready = false;
@@ -551,6 +513,51 @@ internal static unsafe partial class PostStack
     /// <paramref name="f"/>, drawn over <paramref name="to"/> of <paramref name="into"/>. Hot: allocates nothing.</summary>
     private static AuxDrawn DrawStage(VkBackend vk, CommandList cl, ref RustAlloyStageFrame f, ImageId into, Format fmt, LoadOp load,
                                       Rect to, ExtenderLog log)
+        => DrawStage(vk, cl, ref f, into, fmt, load, to, null, default, default, log);
+
+    /// <summary>The hosted chain's draw: <see cref="DrawStage"/> with the engine's feature terms, the camera, the native
+    /// stage's frame terms and images, and the engine block, for a target sized as <paramref name="size"/>. Hot: allocates
+    /// nothing.</summary>
+    private static AuxDrawn DrawHosted(VkBackend vk, CommandList cl, StageVk v, ref RustAlloyStageFrame f, int* size, ImageId into,
+                                       LoadOp load, Rect to, ExtenderLog log)
+    {
+        RustAlloyHostTerms h = default;
+        AlloyRenderer.FeatureTerms(size[2], size[3], out h.Feat);
+        FbPostStage.CameraTerms(size[2], size[3], ref h);
+        if (v.Native >= 0)
+        {
+            StageResources.Use(v.Native);
+            StageResources.VkFrameTerms(v.Native, -1, main: true, ref h);
+        }
+        if (v.ReadsEngine)
+        {
+            // a full arena is this frame's, so the stage sits this frame out rather than the session
+            int e = AlloyRenderer.VkStageEngine(cl, out BufferId arena, out int len);
+            if (e < 0)
+            {
+                if (!v.EngineSaid) log.Always("PostStack: the hosted chain NOT DRAWN -- the frame's uniform arena could not stage the engine block it reads");
+                v.EngineSaid = true;
+                return AuxDrawn.Failed;
+            }
+            h.Engine = new BufferBinding(UboSlots.Engine, arena, e, len);
+        }
+        h.Impulses = AlloyRenderer.VkImpulsesBuf().Value;
+        Span<ImageBinding> own = stackalloc ImageBinding[(int)VkBackend.SampledSlots];
+        Span<ImageBinding> sto = stackalloc ImageBinding[(int)StageResources.DrawImgUnits];
+        int no = 0, ns = 0;
+        foreach (StageResources.VkBind b in v.Binds)
+        {
+            if (StageResources.VkImageFor(v.Binds, b.Binding, b.Storage) is not { } ib) continue;
+            if (b.Storage) { if (ns < sto.Length) sto[ns++] = ib; }
+            else if (no < own.Length) own[no++] = ib;
+        }
+        return DrawStage(vk, cl, ref f, into, PostChainVk.FormatOf(into), load, to, &h, own[..no], sto[..ns], log);
+    }
+
+    /// <summary><see cref="DrawStage"/>, hosted when <paramref name="host"/> is set.</summary>
+    private static AuxDrawn DrawStage(VkBackend vk, CommandList cl, ref RustAlloyStageFrame f, ImageId into, Format fmt, LoadOp load,
+                                      Rect to, RustAlloyHostTerms* host, ReadOnlySpan<ImageBinding> own,
+                                      ReadOnlySpan<ImageBinding> storage, ExtenderLog log)
     {
         f.Seq = PostChainVk.Gen;
         (f.RectX, f.RectY, f.RectW, f.RectH) = (to.X, to.Y, to.W, to.H);
@@ -564,8 +571,12 @@ internal static unsafe partial class PostStack
         {
             f.LastTry = lastTry ? (byte)1 : (byte)0;
             fixed (RustAlloyStageFrame* pf = &f)
+            fixed (ImageBinding* po = own)
+            fixed (ImageBinding* ps = storage)
             {
-                switch (RustHost.cxrs_alloy_stack_record(vk.Handle, pf, &o))
+                byte rc = host == null ? RustHost.cxrs_alloy_stack_record(vk.Handle, pf, &o)
+                        : RustHost.cxrs_alloy_stack_record_hosted(vk.Handle, pf, host, po, (uint)own.Length, ps, (uint)storage.Length, &o);
+                switch (rc)
                 {
                     case RustHost.PassRecorded:
                         if (o.Bytes > 0)
@@ -588,6 +599,16 @@ internal static unsafe partial class PostStack
         }
         return AuxDrawn.Failed;
     }
+
+    /// <summary>The stack slots of the hosted chain and of toon, for a golden to load its own text into.</summary>
+    internal static byte FbPostSlot => (byte)Array.IndexOf(_stages, _fbpost);
+    internal static byte ToonSlot => (byte)ToonAt;
+
+    /// <summary>A golden's stack draw: slot <c>f.Slot</c>'s program as loaded, recorded by the frame's own path (hosted when
+    /// <paramref name="host"/> is set) over <paramref name="to"/> of <paramref name="into"/>. False when it did not draw.</summary>
+    internal static bool DrawGoldenVk(VkBackend vk, CommandList cl, ref RustAlloyStageFrame f, RustAlloyHostTerms* host, ImageId into,
+                                      Format fmt, Rect to, ExtenderLog log)
+        => DrawStage(vk, cl, ref f, into, fmt, LoadOp.DontCare, to, host, default, default, log) == AuxDrawn.Drew;
 
     /// <summary><see cref="DrawStage"/> for <see cref="SmaaStage"/>'s passes: drew, or (<paramref name="refused"/>) sat out
     /// for good.</summary>
@@ -646,31 +667,13 @@ internal static unsafe partial class PostStack
         // draws unsmoothed. Per-view contexts if those views ever matter.
         if (fovY <= 0f || vk.FrameSize != (dw, dh)) return false;
         if (vk.FsrReady(rw, rh, dw, dh) is string why) { if (why != VkBackend.Settling) Fsr.Refuse(why, log); return false; }
-        if (s.FsrOut.IsNull || s.FsrW != dw || s.FsrH != dh)
-        {
-            vk.Destroy(s.FsrOut);
-            s.FsrOut = vk.CreateImage(new ImageDesc(ImageKind.Tex2D, Format.Rgba16F, dw, dh, 1, 1, 1, 1,
-                                                    ImageUse.Sampled | ImageUse.Storage | ImageUse.ColorTarget, "vk fsr output"));
-            s.FsrW = dw; s.FsrH = dh;
-            if (s.FsrOut.IsNull) { Fsr.Refuse($"its {dw}x{dh} output image was refused (logged above)", log); return false; }
-        }
-        if (s.FsrExposure.IsNull)
-        {
-            s.FsrExposure = vk.CreateImage(new ImageDesc(ImageKind.Tex2D, Format.R32F, 1, 1, 1, 1, 1, 1,
-                                                         ImageUse.Sampled | ImageUse.CopyDst, "vk fsr exposure"));
-            if (s.FsrExposure.IsNull) { Fsr.Refuse("its exposure image was refused (logged above)", log); return false; }
-        }
-        float exposure = Post.Exposure.V;
-        if (exposure != s.FsrExposureSet && vk.Upload(s.FsrExposure, 0, 0, MemoryMarshal.AsBytes(new ReadOnlySpan<float>(in exposure))))
-            s.FsrExposureSet = exposure;
+        RustAlloyFsrFrame f = Fsr.Frame(vk, hdr, depth, default, AlloyRenderer.VkReactiveMask, rw, rh, dw, dh, near, far, fovY);
+        if (!Fsr.Begin(vk, ref f, log)) return false;
         if (!MotionVectors.Record(vk, cl, viewport, vp, vpClean, depth, log)) { Fsr.Refuse("the velocity pass did not build", log); return false; }
+        // the velocity image is made (and resized) by its pass, so only after it is the frame's motion known
+        f.Motion = VkVelocity.Value;
         Fsr.Note(rw, rh, dw, dh, log);
-        cl.BeginLabel("fsr"u8);
-        s.FsrReset = Fsr.TakeReset();
-        cl.Upscale(Fsr.Command(hdr, depth, VkVelocity, s.FsrExposure, s.FsrOut, rw, rh, PostChain.JitterX, PostChain.JitterY,
-                               Fsr.FrameMs(), near, far, fovY, s.FsrReset, AlloyRenderer.VkReactiveMask));
-        cl.EndLabel();
-        hdr = s.FsrOut;
+        if (!Fsr.Record(vk, cl, ref f, log, out s.FsrReset, ref hdr)) return false;
         viewport = full;
         return true;
     }
@@ -840,8 +843,8 @@ internal static unsafe partial class PostStack
         cmd = default;
         if (!DepthOfField.Wanted || fovY <= 0f || vk.FrameSize != (dw, dh)) return false;
         DepthOfField.Scene scene = DepthOfField.EngineScene();
-        bool ran = DepthOfField.Record(vk, cl, ref hdr, depth, viewport[2], viewport[3], in scene, Fsr.FrameMs() / 1000f,
-                                       near, far, log, out cmd, jitterUv);
+        bool ran = DepthOfField.RecordLanded(vk, cl, ref hdr, depth, viewport[2], viewport[3], in scene, Fsr.FrameMs() / 1000f,
+                                             near, far, log, out cmd, jitterUv);
         ShaderExposedRuntimeData rt = AlloyRenderer.Rt;
         DepthOfField.AskDepths(vk, cl, depth, dw, dh, depthW, depthH, in scene, rt.MouseX, rt.MouseY, near, far, log);
         return ran;

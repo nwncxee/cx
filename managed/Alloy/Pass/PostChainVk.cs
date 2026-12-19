@@ -48,9 +48,7 @@ internal static unsafe partial class PostChainVk
         /// the resolve and the log without asking again.</summary>
         public RustAlloyBloomOut Out;
         public BufferId Ubo;
-        public int UboUsed;
-        /// <summary>Post frames begun on this device: the Rust post passes' uniform arenas start over on a new one, as
-        /// <see cref="UboUsed"/> does.</summary>
+        /// <summary>Post frames begun on this device: the Rust post passes' uniform arenas start over on a new one.</summary>
         public uint Gen;
         public SamplerId Linear, Nearest, Repeat;
         public bool Said, VizSaid, EngineSaid, ResolveSaid;
@@ -410,20 +408,21 @@ internal static unsafe partial class PostChainVk
     }
 
     /// <summary>A post program as a Rust pass's reflected slot: its sizing tokens expanded as GL's compile expands them,
-    /// its unbound samplers given units, then <see cref="ReflectedProgram.Load"/>. 0, or the refusal Rust answered (a
-    /// text whose units clash reaches Rust as refused).</summary>
+    /// its unbound samplers given units, then <see cref="ReflectedProgram.Load"/>. A program built from native stage
+    /// <paramref name="stage"/> gives that stage's images units too, and <paramref name="declared"/> takes its opaque
+    /// declarations. 0, or the refusal Rust answered (a text whose units clash reaches Rust as refused).</summary>
     internal static byte LoadReflected(VkBackend vk, byte pass, byte slot, string vs, string fs, string label, bool last,
-                                       ExtenderLog log, VkPushTail pushTail = default)
+                                       ExtenderLog log, VkPushTail pushTail = default, int stage = -1, List<VkOpaque>? declared = null)
     {
         vs = ShaderResource.Tokens(vs);
         fs = ShaderResource.Tokens(fs);
         if (SharedUnit(fs) is { } clash) log.Always($"PostChainVk: post {label} puts {clash} -- BOTH read whichever image binds last");
-        if (StageResources.VkUnits(UnitsFor(fs), fs, -1, -1, StageResources.DrawImgUnits, out string why) is not { } units)
+        if (StageResources.VkUnits(UnitsFor(fs), fs, stage, -1, StageResources.DrawImgUnits, out string why) is not { } units)
         {
             log.Always($"PostChainVk: post {label} -- {why}");
             return ReflectedProgram.Refuse(vk, pass, slot, $"post {label}", last);
         }
-        return ReflectedProgram.Load(vk, pass, slot, vs, fs, units, $"post {label}", last, log, pushTail);
+        return ReflectedProgram.Load(vk, pass, slot, vs, fs, units, $"post {label}", last, log, pushTail, declared);
     }
 
     /// <summary>The defines that hand <c>cx_bloom_cs</c> the tile the dispatch counts groups by and, where the
@@ -497,8 +496,7 @@ internal static unsafe partial class PostChainVk
         if (pipe.IsNull) return false;
         PostVkState s = _s;
         Span<ImageBinding> img = stackalloc ImageBinding[SampledMax];
-        Span<ImageBinding> sti = stackalloc ImageBinding[(int)StageResources.DrawImgUnits];
-        (int n, int ns, bool engine, bool impulses) = Images(p, in t, img, sti);
+        (int n, bool engine, bool impulses) = Images(p, in t, img);
         Span<BufferBinding> ubo = stackalloc BufferBinding[3];
         int nu = 0;
         if (p.Block.Length > 0) ubo[nu++] = new(UboSlots.Loose, s.Ubo, at, p.Block.Length);
@@ -524,7 +522,7 @@ internal static unsafe partial class PostChainVk
         cl.SetViewport(vp.X, vp.Y, vp.W, vp.H);
         ReadOnlySpan<BufferBinding> sto = t.Storage.Buffer.IsNull ? default : [t.Storage];
         VkBindTally.Count(VkBindBy.Post);
-        cl.BindSet(0, new BindSet(ubo[..nu], sto, img[..n], sti[..ns]));
+        cl.BindSet(0, new BindSet(ubo[..nu], sto, img[..n], default));
         cl.Draw(3);
         cl.EndRenderPass();
         return true;
@@ -533,23 +531,19 @@ internal static unsafe partial class PostChainVk
     /// <summary>Sampled images one post draw binds: every sampled binding the set has.</summary>
     private const int SampledMax = (int)VkBackend.SampledSlots;
 
-    /// <summary>The set-0 images <paramref name="p"/> declares, bound by role into <paramref name="img"/> (sampled) and
-    /// <paramref name="sti"/> (storage), and whether it reads the engine or impulses uniform block.</summary>
-    internal static (int Sampled, int Storage, bool Engine, bool Impulses) Images(GuiVkProg p, in Inputs t, Span<ImageBinding> img,
-                                                                                   Span<ImageBinding> sti)
+    /// <summary>The set-0 images <paramref name="p"/> declares, bound by role into <paramref name="img"/>, and whether it
+    /// reads the engine or impulses uniform block.</summary>
+    internal static (int Sampled, bool Engine, bool Impulses) Images(GuiVkProg p, in Inputs t, Span<ImageBinding> img)
     {
         PostVkState s = _s;
-        int n = 0, ns = 0;
+        int n = 0;
         bool engine = false, impulses = false;
         foreach (VkOpaque o in p.Opaques)
         {
             if (o.Set != 0) continue;
             engine |= o.Kind == VkBindKind.UniformBlock && o.Binding == UboSlots.Engine;
             impulses |= o.Kind == VkBindKind.UniformBlock && o.Binding == UboSlots.Impulses;
-            if (o.Kind == VkBindKind.StorageImage && ns < sti.Length && StageResources.VkImageFor(p.StageBinds, o.Binding, true) is { } w)
-                sti[ns++] = w;
             if (o.Kind != VkBindKind.Sampled || n == img.Length) continue;
-            if (StageResources.VkImageFor(p.StageBinds, o.Binding, false) is { } own) { img[n++] = own; continue; }
             (ImageId i, SamplerId smp) = o.Name switch
             {
                 "uSrc" or "uHdr" or "uCur" or "texFBColor" => (t.Src, s.Linear),
@@ -576,7 +570,7 @@ internal static unsafe partial class PostChainVk
             if (i.IsNull) i = o.Type == "sampler3D" ? AlloyRenderer.VkStandIn3D : AlloyRenderer.VkStandIn2D;
             img[n++] = new ImageBinding(o.Binding, i, smp);
         }
-        return (n, ns, engine, impulses);
+        return (n, engine, impulses);
     }
 
     /// <summary>Off-device: a post program that declares twenty samplers draws with all twenty bound, the stage the
@@ -589,7 +583,7 @@ internal static unsafe partial class PostChainVk
         var p = new GuiVkProg { Opaques = new VkOpaque[20] };
         for (uint i = 0; i < 20; i++) p.Opaques[i] = new VkOpaque($"uContent{i}", "sampler2D", 0, i, VkBindKind.Sampled);
         Span<ImageBinding> img = stackalloc ImageBinding[SampledMax];
-        (int n, _, _, _) = Images(p, new Inputs(default), img, default);
+        (int n, _, _) = Images(p, new Inputs(default), img);
         check.Expect(n == 20 && img[19].Slot == 19, $"a post program's twenty samplers are all bound, not {n}");
         string src = ShaderStages.Source(PostChain.ShdBloomCs);
         string packed = BloomText(src, PackedColour.Packed, 16);
@@ -632,33 +626,9 @@ internal static unsafe partial class PostChainVk
         return decl > 0 && src[at..decl].Contains($"layout({qualifier}, binding = 0) ", StringComparison.Ordinal);
     }
 
-    /// <summary>Open a capture into <paramref name="p"/>'s loose block: the <c>LooseBlock.Set</c> calls until
-    /// <see cref="Close"/> fill it.</summary>
-    internal static void Open(GuiVkProg p)
-    {
-        Array.Clear(p.Block);
-        if (p.Block.Length > 0) LooseBlock.Capture(p.Members, p.Block);
-    }
-
-    /// <summary>Close <see cref="Open"/>'s capture and append the block to the frame's post uniforms; its offset,
-    /// or -1 (said once) when they are full, which <see cref="Draw"/> then reads as zeros at 0.</summary>
-    internal static int Close(CommandList cl, GuiVkProg p)
-    {
-        if (p.Block.Length == 0) return 0;
-        LooseBlock.EndCapture();
-        PostVkState s = _s;
-        int align = Math.Max(s.Dev!.UniformAlign, 16);
-        int at = (s.UboUsed + align - 1) & ~(align - 1);
-        if (UboOver(at, p.Block.Length)) return 0;
-        cl.UpdateBuffer(s.Ubo, at, p.Block);
-        s.UboUsed = at + p.Block.Length;
-        return at;
-    }
-
     /// <summary>The frame's post uniforms start over; once per Vulkan frame, ahead of the first post draw.</summary>
     internal static void BeginFrame()
     {
-        _s.UboUsed = 0;
         _s.Gen++;
     }
 
@@ -669,22 +639,17 @@ internal static unsafe partial class PostChainVk
     /// <summary>Post program <paramref name="label"/> from its two stages' GL text, its sizing tokens expanded as GL's
     /// compile expands them, translated and compiled. Null (logged) when a step refused.</summary>
     internal static GuiVkProg? Program(VkBackend vk, string vs, string fs, string label, Action<GuiVkProg> locate, ExtenderLog log,
-                                       int stage = -1, VkPushTail pushTail = default)
+                                       VkPushTail pushTail = default)
     {
         vs = ShaderResource.Tokens(vs);
         fs = ShaderResource.Tokens(fs);
         if (SharedUnit(fs) is { } clash) log.Always($"PostChainVk: post {label} puts {clash} -- BOTH read whichever image binds last");
-        if (StageResources.VkUnits(UnitsFor(fs), fs, stage, -1, StageResources.DrawImgUnits, out string why) is not { } units)
+        if (StageResources.VkUnits(UnitsFor(fs), fs, -1, -1, StageResources.DrawImgUnits, out string why) is not { } units)
         {
             log.Always($"PostChainVk: post {label} -- {why}");
             return null;
         }
-        GuiVkProg? p = GuiVkProg.Build(vk, vs, fs, units, $"post {label}", locate, log, pushTail);
-        if (p == null || stage < 0) return p;
-        p.Stage = stage;
-        p.StageBinds = StageResources.VkBinds(p.Opaques, stage, -1, draw: true);
-        LooseBlock.Resolve(p.Names, () => p.StageFrame = FrameLoc.Locate());
-        return p;
+        return GuiVkProg.Build(vk, vs, fs, units, $"post {label}", locate, log, pushTail);
     }
 
     /// <summary>Two samplers <paramref name="fs"/> declares that <see cref="Units"/> puts on one unit, as

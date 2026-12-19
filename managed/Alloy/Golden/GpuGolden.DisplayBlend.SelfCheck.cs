@@ -76,7 +76,7 @@ internal static partial class GpuGolden
 
     private static void DisplayBlendSelfCheck(VkBackend vk, Checker check, ExtenderLog log)
     {
-        PipelineId space = AlloyRenderer.VkBuildHdrSpace(vk, out int group);
+        bool space = AlloyRenderer.VkHdrSpaceReady(vk, log);
         byte[]? vsSpv = VulkanToolchain.Compile(BlendVs, "golden disp blend vs", ShaderStage.Vertex, out string ve);
         byte[]? fsSpv = VulkanToolchain.Compile(DisplayBlendFs, "golden disp blend fs", ShaderStage.Fragment, out string fe);
         ShaderId vs = vsSpv == null ? default : vk.CreateShader(ShaderStage.Vertex, vsSpv, "golden disp blend vs");
@@ -87,10 +87,10 @@ internal static partial class GpuGolden
         PipelineId oitDraw = !vs.IsNull && !fs.IsNull
             ? BlendPipeline(vk, vs, fs, "golden disp oit resolve", Format.Rgba16F, BlendFactor.OneMinusSrcAlpha, BlendFactor.SrcAlpha)
             : default;
-        if (space.IsNull || draw.IsNull || oitDraw.IsNull)
+        if (!space || draw.IsNull || oitDraw.IsNull)
         {
             check.Expect(false, $"display blend golden refused to build ({(vsSpv == null ? ve : fsSpv == null ? fe : vk.LastFault)})");
-            vk.Destroy(space); vk.Destroy(draw); vk.Destroy(oitDraw); vk.Destroy(vs); vk.Destroy(fs);
+            vk.Destroy(draw); vk.Destroy(oitDraw); vk.Destroy(vs); vk.Destroy(fs);
             return;
         }
 
@@ -104,7 +104,7 @@ internal static partial class GpuGolden
             // Hand-worked display blend: 0.80 * src_d + 0.20 * dst_d, decoded back to linear.
             var skinLin = new Vector4(0.40f, 0.095f, 0.012f, 0.75f);
             var darkHair = new Vector4(0.04f, 0.02f, 0.01f, 0.80f);
-            Vector4? c1 = RunDisplayBracket(vk, log, space, group, draw, skinLin, [darkHair], "disp dark over skin");
+            Vector4? c1 = RunDisplayBracket(vk, log, draw, skinLin, [darkHair], "disp dark over skin");
             check.Expect(c1.HasValue, "dark-over-skin display bracket readback succeeded");
             if (c1 is Vector4 r1)
             {
@@ -119,7 +119,7 @@ internal static partial class GpuGolden
             // Case 2: Blonde hair (display 0.80, 0.70, 0.40; alpha 0.50) over dark wall (linear 0.01).
             var darkWall = new Vector4(0.01f, 0.01f, 0.01f, 1.0f);
             var blondeHair = new Vector4(0.80f, 0.70f, 0.40f, 0.50f);
-            Vector4? c2 = RunDisplayBracket(vk, log, space, group, draw, darkWall, [blondeHair], "disp light over dark");
+            Vector4? c2 = RunDisplayBracket(vk, log, draw, darkWall, [blondeHair], "disp light over dark");
             check.Expect(c2.HasValue, "light-over-dark display bracket readback succeeded");
             if (c2 is Vector4 r2)
             {
@@ -134,7 +134,7 @@ internal static partial class GpuGolden
             // Case 3: Two overlapping dark hair cards (alpha 0.70 then 0.60) in one bracketed pass over skin (0.40).
             var card1 = new Vector4(0.03f, 0.03f, 0.03f, 0.70f);
             var card2 = new Vector4(0.03f, 0.03f, 0.03f, 0.60f);
-            Vector4? c3 = RunDisplayBracket(vk, log, space, group, draw, new Vector4(0.40f, 0.40f, 0.40f, 1f), [card1, card2], "disp stacked hair");
+            Vector4? c3 = RunDisplayBracket(vk, log, draw, new Vector4(0.40f, 0.40f, 0.40f, 1f), [card1, card2], "disp stacked hair");
             check.Expect(c3.HasValue, "stacked-cards display bracket readback succeeded");
             if (c3 is Vector4 r3)
             {
@@ -145,7 +145,7 @@ internal static partial class GpuGolden
 
             // Case 4: Untouched HDR > 1 pixel round-trips cleanly and preserves alpha without clamping.
             var hdrBg = new Vector4(4.0f, 0.25f, 0.0f, 0.375f);
-            Vector4? c4 = RunDisplayBracket(vk, log, space, group, draw, hdrBg, [], "disp hdr roundtrip");
+            Vector4? c4 = RunDisplayBracket(vk, log, draw, hdrBg, [], "disp hdr roundtrip");
             check.Expect(c4.HasValue, "HDR round-trip bracket readback succeeded");
             if (c4 is Vector4 r4)
             {
@@ -158,7 +158,7 @@ internal static partial class GpuGolden
             // Case 5: OIT resolve blend (OneMinusSrcAlpha, SrcAlpha) with display-encoded average color and reveal=0.20
             // over lit skin matches the exact same vanilla display-space blend as Case 1.
             var oitDarkHair = new Vector4(0.04f, 0.02f, 0.01f, 0.20f);
-            Vector4? c5 = RunDisplayBracket(vk, log, space, group, oitDraw, skinLin, [oitDarkHair], "disp oit resolve");
+            Vector4? c5 = RunDisplayBracket(vk, log, oitDraw, skinLin, [oitDarkHair], "disp oit resolve");
             check.Expect(c5.HasValue, "OIT resolve display bracket readback succeeded");
             if (c5 is Vector4 r5)
             {
@@ -175,7 +175,6 @@ internal static partial class GpuGolden
         }
         finally
         {
-            vk.Destroy(space);
             vk.Destroy(draw);
             vk.Destroy(oitDraw);
             vk.Destroy(vs);
@@ -183,7 +182,7 @@ internal static partial class GpuGolden
         }
     }
 
-    private static Vector4? RunDisplayBracket(VkBackend vk, ExtenderLog log, PipelineId space, int group, PipelineId draw,
+    private static Vector4? RunDisplayBracket(VkBackend vk, ExtenderLog log, PipelineId draw,
                                               Vector4 bgLinear, ReadOnlySpan<Vector4> displayLayers, string label)
     {
         const int side = BlendSide;
@@ -198,7 +197,7 @@ internal static partial class GpuGolden
             cl.BeginRenderPass(new RenderPassDesc(clearAt));
             cl.EndRenderPass();
 
-            AlloyRenderer.VkHdrSpaceDispatch(cl, space, group, hdr, side, side, toDisplay: true);
+            AlloyRenderer.VkHdrSpaceDispatch(vk, cl, hdr, side, side, toDisplay: true);
 
             if (displayLayers.Length > 0)
             {
@@ -216,7 +215,7 @@ internal static partial class GpuGolden
                 cl.EndRenderPass();
             }
 
-            AlloyRenderer.VkHdrSpaceDispatch(cl, space, group, hdr, side, side, toDisplay: false);
+            AlloyRenderer.VkHdrSpaceDispatch(vk, cl, hdr, side, side, toDisplay: false);
 
             if (vk.Submit(cl) && PostRead(vk, log, hdr, side, side, bpp, rb) is { } bytes)
                 ans = new Vector4((float)BitConverter.ToHalf(bytes, 0), (float)BitConverter.ToHalf(bytes, 2),
