@@ -104,6 +104,11 @@ impl<'e> Recorder<'e> {
         }
     }
 
+    /// Clips the following draws to `r` (the render area until a pass sets one).
+    pub fn scissor(&mut self, r: Rect) {
+        self.e.set_scissor(r);
+    }
+
     pub fn vertex_buffer(&mut self, buffer: BufferId, offset: i64) {
         if self.vbo != Some((buffer, offset)) {
             self.e.bind_vertex_buffer(buffer, offset);
