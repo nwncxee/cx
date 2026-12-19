@@ -13,7 +13,7 @@ namespace CX.Alloy;
 /// stencils the trigger's extruded outline as a shadow volume and alpha-blends a frustum hull through it,
 /// which needs a STENCIL buffer -- and a missing one paints the whole screen. This asks the same question in
 /// one fullscreen pass with no stencil: the world point under each pixel against the prism, in DISPLAY space.</summary>
-internal static unsafe class TriggerHighlight
+internal static unsafe partial class TriggerHighlight
 {
     /// <summary>Highlighted triggers per frame, and outline points across all of them. In play the count is
     /// one -- the trigger under the cursor -- because every other trigger in the bucket carries alpha 0.

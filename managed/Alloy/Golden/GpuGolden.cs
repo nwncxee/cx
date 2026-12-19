@@ -176,6 +176,7 @@ internal static partial class GpuGolden
         HighlightResolveSelfCheck(vk, check, log);
         LutApprovedSelfCheck(vk, check, log);
         HighlightWalkSelfCheck(vk, check, log);
+        TriggerDecalSelfCheck(vk, check, log);
         BlendedReactiveSelfCheck(vk, check, log);
         AoContactSelfCheck(vk, check, log);
         AoAccumSelfCheck(vk, check, log);
