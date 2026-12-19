@@ -77,6 +77,7 @@ pub mod deferred;
 pub mod device;
 pub mod encoded;
 pub mod fog;
+pub mod hdr_space;
 pub mod light_grid;
 pub mod lightmap;
 pub mod motion;
@@ -162,6 +163,8 @@ pub const PASS_OIT: u8 = 60;
 pub const PASS_COVER: u8 = 61;
 /// Screen-space reflections ([`ssr`]): four compute slots, three reflected ones.
 pub const PASS_SSR: u8 = 62;
+/// The HDR colour-space bracket ([`hdr_space`]): one compute slot.
+pub const PASS_HDR_SPACE: u8 = 63;
 
 /// Loads one program slot of `pass`. 0 or a refusal code; [`status::BAD_SLOT`] for an unknown pass or slot.
 pub fn load_program(dev: &impl PassDevice, pass: u8, slot: u8, a: &[u8], b: &[u8], last: bool) -> u8 {
@@ -180,6 +183,7 @@ pub fn load_program(dev: &impl PassDevice, pass: u8, slot: u8, a: &[u8], b: &[u8
         PASS_AIR => air::AIR.lock().load_program(dev, slot, a, b, last),
         PASS_OIT => oit::OIT.lock().load_program(dev, slot, a, b, last),
         PASS_SSR => ssr::SSR.lock().load_program(dev, slot, a, b, last),
+        PASS_HDR_SPACE => hdr_space::HDR_SPACE.lock().load_program(dev, slot, a, b, last),
         _ => status::BAD_SLOT,
     }
 }
@@ -222,6 +226,7 @@ pub fn drop_programs(dev: &impl PassDevice, pass: u8) -> bool {
         PASS_OIT => oit::OIT.lock().drop_programs(dev),
         PASS_COVER => cover::COVER.lock().drop_programs(dev),
         PASS_SSR => ssr::SSR.lock().drop_programs(dev),
+        PASS_HDR_SPACE => hdr_space::HDR_SPACE.lock().drop_programs(dev),
         _ => return false,
     }
     true
@@ -252,6 +257,7 @@ pub fn forget_device(key: usize) {
     oit::OIT.lock().forget(key);
     cover::COVER.lock().forget(key);
     ssr::SSR.lock().forget(key);
+    hdr_space::HDR_SPACE.lock().forget(key);
 }
 
 /// Serialises tests that share the process-wide owners (a test module, so the statics gate does not count it).

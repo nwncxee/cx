@@ -8,6 +8,7 @@ pub mod cull;
 pub mod deferred;
 pub mod env;
 pub mod fog;
+pub mod hdr_space;
 pub mod light_grid;
 pub mod lighting;
 pub mod lightmap_gpu;
