@@ -140,7 +140,7 @@ public sealed unsafe partial class AlloyRenderer
                     || (Weather.Enabled.V && Weather.CurrentKind == Weather.Kind.Snow && Weather.Density > 0f);
         bool sunDeferred = gbuf && !_capturing && viz == 0 && hasCascades && hasSunDiffuse
                         && !hasSnow && Weather.Viz.V == 0
-                        && VkDefSunReady(vk, cl, s, log);
+                        && VkDefSunReady(vk, s, log);
         bool noSunGbuf = !sunDeferred && gbuf && !_capturing && viz == 0 && !hasSunDiffuse
                       && Weather.Viz.V == 0
                       && VkDefNoSunGbufReady(vk, s, log);
