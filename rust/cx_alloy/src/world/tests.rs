@@ -589,6 +589,45 @@ fn a_beam_draws_its_own_table_entry_with_its_format_added_into_the_scene_layer()
 }
 
 #[test]
+fn a_halo_run_draws_its_instances_from_its_first_added_into_the_scene_layer_with_no_depth() {
+    let _serial = TEST_SERIAL.lock();
+    let dev = FakeDevice::new(1);
+    let (mut s, mut c) = (WorldState::fresh(0), ColourState::fresh(0));
+    let h = c.add(&dev, ShaderId(1), ShaderId(2), &plan(), "halos");
+    let f = WorldFrame {
+        index: BufferId::NULL,
+        commands: BufferId::NULL,
+        counts: BufferId::NULL,
+        depth: DepthAttachment::default(),
+        kind: kind::HALOS,
+        ..frame()
+    };
+    let run_of = |first, n| WorldBatch {
+        plain: plain::INSTANCED,
+        group: 4,
+        blend: 19,
+        depth: DepthState { test: 0, write: 0, compare: CompareOp::Always as u8 },
+        ..plain(0, first, targets::HALOS, true)
+    }
+    .with_len(n);
+    let mut batches = [run_of(0, 3), run_of(3, 2)];
+    let r = run(&mut s, &mut c, &dev, &f, &mut batches, &[WorldBind { flags: flags::REACT, ..bind(h) }]);
+    assert_eq!((r.out.status, r.out.drawn, r.out.draws), (status::RECORDED, 2, 2), "a run is one draw");
+    let draws: Vec<_> = cmds(&r.words)
+        .into_iter()
+        .filter_map(|c| match c {
+            Cmd::Draw(d) => Some((d.verts, d.insts, d.first_vert, d.first_inst)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(draws, vec![(4, 3, 0, 0), (4, 2, 0, 3)], "a run's first element rides the base instance");
+    let p = dev.s.borrow().last_pipe.unwrap();
+    assert_eq!((p.targets.depth, p.targets.colors[0], p.topo), (Format::Unknown as u8, Format::Rgba16F as u8, Topology::TriangleStrip as u8));
+    assert_eq!((p.blend[0].src_rgb, p.blend[0].dst_rgb), (BlendFactor::One as u8, BlendFactor::One as u8), "added");
+    assert_eq!((p.blend[1].enable, p.blend[1].dst_rgb), (1, BlendFactor::OneMinusSrcColor as u8), "the mask takes coverage");
+}
+
+#[test]
 fn a_plain_batch_with_no_commands_sits_out_and_a_cast_clamps() {
     let _serial = TEST_SERIAL.lock();
     let dev = FakeDevice::new(1);

@@ -55,6 +55,8 @@ pub mod targets {
     pub const PARTICLES: u8 = 18;
     /// The additive particles' display-space glow layer and the reactive mask.
     pub const PARTICLES_GLOW: u8 = 19;
+    /// The particles' scene layer with no depth attachment: the halos, occluded by a depth copy they sample.
+    pub const HALOS: u8 = 20;
 }
 
 /// What a bind's program writes, for the variants that depend on it ([`WorldBind::flags`]).
@@ -81,6 +83,8 @@ pub mod plain {
     pub const COMMANDS: u8 = 1;
     /// `len` vertices from vertex `start`, one instance, read by the vertex index alone.
     pub const DIRECT: u8 = 2;
+    /// `len` instances from instance `start` (read as the base instance), of `group` vertices each.
+    pub const INSTANCED: u8 = 3;
 }
 
 /// Which of the frame's world passes a record is ([`WorldFrame::kind`]): named in its LIVE line, said once each.
@@ -104,8 +108,9 @@ pub mod kind {
     pub const PARTICLES_GLOW: u8 = 16;
     pub const PARTICLE_MOTION: u8 = 17;
     pub const BEAMS: u8 = 18;
+    pub const HALOS: u8 = 19;
     /// One past the last.
-    pub const COUNT: u8 = 19;
+    pub const COUNT: u8 = 20;
 
     /// `k`'s name in a LIVE line.
     pub const fn name(k: u8) -> &'static str {
@@ -129,6 +134,7 @@ pub mod kind {
             PARTICLES_GLOW => "the additive particles",
             PARTICLE_MOTION => "the particle velocity",
             BEAMS => "the light shafts",
+            HALOS => "the light halos",
             _ => "a world pass",
         }
     }
@@ -235,7 +241,8 @@ pub struct WorldBatch {
     /// Its arena format's vertex layout and buffer.
     pub layout: VertexLayoutId,
     pub vertices: BufferId,
-    /// Its run of the draw table (and of the cull's commands), and its group (its count's index).
+    /// Its run of the draw table (and of the cull's commands), and its group (its count's index; an instanced plain
+    /// batch's vertices per instance).
     pub start: i32,
     pub len: i32,
     pub group: i32,
@@ -252,7 +259,8 @@ pub struct WorldBatch {
     /// The shim's own (what to undo for a batch that sat out); not read here.
     pub tag: u8,
     /// A plain batch ([`plain`]) reads no vertices and no index, `layout` and `vertices` null, and pushes its
-    /// `push` as it is: [`plain::COMMANDS`] draws its commands with no count, [`plain::DIRECT`] its vertices.
+    /// `push` as it is: [`plain::COMMANDS`] draws its commands with no count, [`plain::DIRECT`] its vertices,
+    /// [`plain::INSTANCED`] its instances.
     pub plain: u8,
     /// Its triangles are a strip.
     pub strip: u8,
@@ -354,7 +362,7 @@ impl WorldState {
                     match b.plain {
                         plain::NO => !f.index.is_null() && !b.layout.is_null() && !b.vertices.is_null(),
                         plain::COMMANDS => !f.commands.is_null(),
-                        _ => b.plain == plain::DIRECT,
+                        _ => matches!(b.plain, plain::DIRECT | plain::INSTANCED),
                     }
                 })
                 .and_then(|bind| Some((bind.prog, pipe_state(f, b, bind.flags)?)))
@@ -435,6 +443,8 @@ impl WorldState {
                     r.push(0, bytemuck::bytes_of(&b.push));
                     r.draw(if b.plain == plain::DIRECT {
                         Draw::Plain { verts: b.len, insts: 1, first_vert: b.start, first_inst: 0 }
+                    } else if b.plain == plain::INSTANCED {
+                        Draw::Plain { verts: b.group, insts: b.len, first_vert: 0, first_inst: b.start }
                     } else {
                         Draw::PlainIndirect { commands: f.commands, offset: i64::from(b.start) * PLAIN_CMD_BYTES, max_draws: b.len }
                     });
@@ -458,7 +468,7 @@ impl WorldState {
                 }
                 b.drawn = 1;
                 drawn += 1;
-                draws += if b.plain == plain::DIRECT { 1 } else { b.len };
+                draws += if matches!(b.plain, plain::DIRECT | plain::INSTANCED) { 1 } else { b.len };
             }
             r.close();
         });
@@ -583,9 +593,12 @@ pub fn pipe_state(f: &WorldFrame, b: &WorldBatch, prog_flags: u8) -> Option<Pipe
             blend[3] = blend[2];
         }
         // the particles' class blend over the layer (the batch's pair), the mask coverage over coverage
-        targets::PARTICLES | targets::PARTICLES_GLOW => {
+        targets::PARTICLES | targets::PARTICLES_GLOW | targets::HALOS => {
+            if b.targets == targets::HALOS {
+                t.depth = Format::Unknown as u8;
+            }
             t.color_count = 2;
-            t.colors[0] = if b.targets == targets::PARTICLES { Format::Rgba16F as u8 } else { Format::Rgba8 as u8 };
+            t.colors[0] = if b.targets == targets::PARTICLES_GLOW { Format::Rgba8 as u8 } else { Format::Rgba16F as u8 };
             t.colors[1] = Format::R8 as u8;
             blend[1] = if prog_flags & flags::REACT != 0 {
                 blend_of(BlendFactor::One, BlendFactor::OneMinusSrcColor)

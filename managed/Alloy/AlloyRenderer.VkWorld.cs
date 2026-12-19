@@ -62,10 +62,12 @@ public sealed unsafe partial class AlloyRenderer
     private const byte WorldKindGbuf = 0, WorldKindPrepass = 1, WorldKindDecal = 2, WorldKindCover = 3, WorldKindOitFront = 4,
                        WorldKindOit = 5, WorldKindBlended = 6, WorldKindWater = 7, WorldKindGlow = 8, WorldKindProbe = 9,
                        WorldKindMirror = 10, WorldKindMover = 11, WorldKindGrass = 12, WorldKindGrassCast = 13, WorldKindGrassMotion = 14,
-                       WorldKindParticles = 15, WorldKindParticlesGlow = 16, WorldKindParticleMotion = 17, WorldKindBeams = 18;
+                       WorldKindParticles = 15, WorldKindParticlesGlow = 16, WorldKindParticleMotion = 17, WorldKindBeams = 18,
+                       WorldKindHalos = 19;
 
-    /// <summary>A plain batch's draw (Rust `world::plain`): one of the commands the record is handed, or its vertices.</summary>
-    private const byte WorldPlainCommands = 1, WorldPlainDirect = 2;
+    /// <summary>A plain batch's draw (Rust `world::plain`): one of the commands the record is handed, its vertices, or
+    /// its instances.</summary>
+    private const byte WorldPlainCommands = 1, WorldPlainDirect = 2, WorldPlainInstanced = 3;
 
     /// <summary>Start gathering world pass <paramref name="kind"/>.</summary>
     private static void VkWorldBegin(byte kind)
@@ -305,6 +307,29 @@ public sealed unsafe partial class AlloyRenderer
         o.Blend = (byte)blend;
         o.Sorted = 1;
         o.Plain = WorldPlainDirect;
+    }
+
+    /// <summary>Instances <paramref name="first"/>..+<paramref name="n"/> of a strip of <paramref name="verts"/> vertices,
+    /// read by the instance and vertex index alone (the first rides the base instance), join the pass on the last bind
+    /// (<see cref="VkWorldOwnBind"/>): a plain batch with both faces drawn under <paramref name="depth"/> into
+    /// <paramref name="targets"/>, blended by engine pair <paramref name="blend"/> (0 none).</summary>
+    private static void VkWorldInstanced(int first, int n, int verts, DepthState depth, VkTargets targets, int blend)
+    {
+        VkWorldState w = _vkWorld;
+        VkRustRoom(ref w.Batches, w.NBatches + 1);
+        ref RustAlloyWorldBatch o = ref w.Batches[w.NBatches++];
+        o = default;
+        o.Bind = w.NBinds - 1;
+        o.Start = first;
+        o.Len = n;
+        o.Group = verts;
+        o.Depth = depth;
+        o.Raster = new RasterState(CullMode.None);
+        o.Targets = (byte)targets;
+        o.Blend = (byte)blend;
+        o.Sorted = 1;
+        o.Plain = WorldPlainInstanced;
+        o.Strip = 1;
     }
 
     /// <summary>The pipeline a plain batch (<see cref="VkWorldPlain"/>, <see cref="VkWorldDirect"/>) of program
