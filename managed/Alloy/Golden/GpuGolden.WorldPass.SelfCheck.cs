@@ -9,23 +9,20 @@ namespace CX.Alloy;
 /// -- opaque, keyhole, cutout, coverage-tail and split-wash batches -- recorded through the depth prepass and the
 /// G-buffer pass off the frame's draw order and off cull-shaped indirect lists, which must agree bit for bit on the
 /// scene depth and on every G-buffer lane and vis-ID the scene covers, draw every batch, skip none, and show the
-/// cutout's holes and the overlap's nearer quad.
+/// cutout's holes and the overlap's nearer quad. Both recordings matched VkBatch's C# body bit for bit before it
+/// stopped recording these passes.
 /// </summary>
 internal static partial class GpuGolden
 {
     private static void WorldPassSelfCheck(VkBackend vk, Checker check, ExtenderLog log)
     {
         ReadOnlySpan<bool> modes = [false, true];
-        AlloyRenderer.WorldFixtureFrame?[]? cs = AlloyRenderer.VkWorldFixture(vk, log, modes, csRecord: true, out string whyCs);
-        AlloyRenderer.WorldFixtureFrame?[]? rs = AlloyRenderer.VkWorldFixture(vk, log, modes, csRecord: false, out string whyRs);
-        check.Expect(cs != null, $"world golden: the C# recording ran ({whyCs})");
-        check.Expect(rs != null, $"world golden: the Rust recording ran ({whyRs})");
-        if (cs == null || rs == null) return;
-        AlloyRenderer.WorldFixtureFrame rd = rs[0]!, ri = rs[1]!;
-        WorldPassInvariants(check, rd, "Rust direct");
-        WorldPassSame(check, rd, ri, "Rust direct", "Rust indirect");
-        WorldPassSame(check, cs[0]!, rd, "C# direct", "Rust direct");
-        WorldPassSame(check, cs[1]!, ri, "C# indirect", "Rust indirect");
+        AlloyRenderer.WorldFixtureFrame?[]? rs = AlloyRenderer.VkWorldFixture(vk, log, modes, out string why);
+        check.Expect(rs != null, $"world golden: the fixture recorded ({why})");
+        if (rs == null) return;
+        WorldPassInvariants(check, rs[0]!, "direct");
+        WorldPassInvariants(check, rs[1]!, "indirect");
+        WorldPassSame(check, rs[0]!, rs[1]!, "direct", "indirect");
     }
 
     /// <summary>The fixture's column for x at depth z: the camera at z = 10 with a 90 degree field of view.</summary>

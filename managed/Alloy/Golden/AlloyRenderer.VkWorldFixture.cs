@@ -72,11 +72,9 @@ public sealed unsafe partial class AlloyRenderer
     }
 
     /// <summary>The fixture recorded once per entry of <paramref name="indirect"/>, each twice so the second sees
-    /// built pipelines, the second kept; <paramref name="csRecord"/> records through <see cref="VkBatch"/>'s C# body
-    /// rather than Rust. Null (with <paramref name="why"/>) when a step was refused. Every table, knob and slot the
+    /// built pipelines, the second kept. Null (with <paramref name="why"/>) when a step was refused. Every table, knob and slot the
     /// fixture touches is back when it returns.</summary>
-    internal static WorldFixtureFrame?[]? VkWorldFixture(VkBackend vk, ExtenderLog log, ReadOnlySpan<bool> indirect, bool csRecord,
-                                                       out string why)
+    internal static WorldFixtureFrame?[]? VkWorldFixture(VkBackend vk, ExtenderLog log, ReadOnlySpan<bool> indirect, out string why)
     {
         why = "";
         const int side = WorldFixtureSide, groups = WorldFixtureGroups, draws = WorldFixtureDrawN;
@@ -150,7 +148,6 @@ public sealed unsafe partial class AlloyRenderer
             VkDeferredState def = _vkdef;
             s.GbufWritten = true; s.G3Written = false; s.MoverDebt = false;
             def.SunActive = def.SunGbufActive = def.NoSoftGbufActive = false;
-            _vkWorld.CsRecord = csRecord;
             var frames = new WorldFixtureFrame?[indirect.Length];
             for (int m = 0; m < indirect.Length; m++)
             {
@@ -160,7 +157,7 @@ public sealed unsafe partial class AlloyRenderer
                     var f = new WorldFixtureFrame();
                     bool ok = ind ? CullPassVk.WithFixtureLists(cmd, cnt, slot, in block, () => WorldFixtureRecordFrame(vk, f, true, lanes, rb, lanePipe, log))
                                   : WorldFixtureRecordFrame(vk, f, false, lanes, rb, lanePipe, log);
-                    if (!ok) { why = $"recording {(csRecord ? "through C#" : "through Rust")}, {(ind ? "indirect" : "direct")}, was refused"; return null; }
+                    if (!ok) { why = $"recording {(ind ? "indirect" : "direct")} was refused"; return null; }
                     frames[m] = f;
                 }
             }
@@ -168,7 +165,6 @@ public sealed unsafe partial class AlloyRenderer
         }
         finally
         {
-            _vkWorld.CsRecord = false;
             _vkWorld.Collecting = false;
             vk.WaitSubmitted();
             vk.Destroy(cmd); vk.Destroy(cnt); vk.Destroy(slot); vk.Destroy(lanes); vk.Destroy(rb); vk.Destroy(lanePipe);
