@@ -395,7 +395,12 @@ internal static class MaterialParams
             => string.Compare(a, 0, b, 0, ShaderResource.ResRefBytes, StringComparison.OrdinalIgnoreCase) == 0;
     }
 
+    /// <summary>A per-object <c>CxBuoyancy</c> override kept out of <see cref="ContentState"/> so it never
+    /// allocates a content side-table row.</summary>
+    private readonly record struct BuoyOver(string Filter, uint Milli);
+
     private static readonly Dictionary<uint, List<Over>> _byObj = new();
+    private static readonly Dictionary<uint, BuoyOver> _buoyByObj = new();
     private static long _sets, _resets, _unknown, _applied;
     private static readonly HashSet<string> _unknownOnce = new(StringComparer.OrdinalIgnoreCase);
 
@@ -412,6 +417,21 @@ internal static class MaterialParams
     /// calls this pays one bool.</summary>
     internal static bool Any => _byObj.Count > 0;
 
+    /// <summary>Does any object carry a per-instance <c>CxBuoyancy</c> override?</summary>
+    internal static bool HasAnyBuoyancy => _buoyByObj.Count > 0;
+
+    /// <summary>Look up a per-instance <c>CxBuoyancy</c> override (clamped milli-units <c>0..2000</c>).</summary>
+    internal static bool TryGetBuoyancyMilli(DbId obj, out uint milli)
+    {
+        if (!obj.IsNull && _buoyByObj.Count > 0 && _buoyByObj.TryGetValue(obj.Value, out BuoyOver bo))
+        {
+            milli = bo.Milli;
+            return true;
+        }
+        milli = 0;
+        return false;
+    }
+
     /// <summary>Does <paramref name="obj"/> carry a content override? A content part of it then takes a side-table
     /// row of its own (<see cref="Db.ContentTable.ObjectRow"/>).</summary>
     internal static bool HasContent(DbId obj) => _content.ByObj.ContainsKey(obj.Value);
@@ -421,7 +441,7 @@ internal static class MaterialParams
         => obj != 0 && _content.ByObj.TryGetValue(obj, out List<ContentOverride>? l) ? l : null;
 
     /// <summary>Set one material parameter on <paramref name="obj"/> and on every piece grafted on it, or with an empty
-    /// <paramref name="value"/> reset them: <c>Part::SetMaterialParam</c> @0x53cab0 descends the part tree, which holds
+    /// <paramref name="value"/> reset them: <c>Part::SetMaterialParam</c> @0x43cab0 descends the part tree, which holds
     /// what <c>Gob::Append</c> grafted, and a graft is a child object here. Game thread, cold.</summary>
     internal static void Set(DbId obj, string? paramName, string? value, string? materialFilter, ExtenderLog? log)
         => Set(obj, paramName, value, materialFilter, log, 0);
@@ -439,6 +459,11 @@ internal static class MaterialParams
         // whatever the name -- the ("", "", "") every replay of an object's list opens with
         if (string.IsNullOrEmpty(value)) { Reset(obj, materialFilter ?? ""); return; }
         if (string.IsNullOrEmpty(paramName)) return;
+        if (paramName!.Equals("cxbuoyancy", StringComparison.OrdinalIgnoreCase))
+        {
+            SetBuoyancy(obj, value!, materialFilter ?? "", log);
+            return;
+        }
         ParamName lane = ParamOf(paramName!);
         if (lane == ParamName.None)
         {
@@ -482,6 +507,24 @@ internal static class MaterialParams
         TouchParts(obj);
     }
 
+    private static void SetBuoyancy(DbId obj, string value, string filter, ExtenderLog? log)
+    {
+        string word = FirstWord(value);
+        Span<byte> buf = stackalloc byte[Math.Min(word.Length, 64)];
+        for (int i = 0; i < buf.Length; i++)
+            buf[i] = word[i] < 128 ? (byte)word[i] : (byte)'?';
+        if (!RustHost.FluidWaterParseBuoyancyCellMilli(buf, out uint milli))
+        {
+            _unknown++;
+            if (_unknownOnce.Add($"cxbuoyancy:{value}"))
+                log?.Always($"MaterialParams: SetMaterialParam(\"CxBuoyancy\") was given \"{value}\", which is not a valid non-negative number -- IGNORED");
+            return;
+        }
+        _sets++;
+        _buoyByObj[obj.Value] = new BuoyOver(filter, milli);
+        if (!string.IsNullOrEmpty(filter)) _filtered++;
+    }
+
     /// <summary>The engine's reset: every parameter of the materials <paramref name="filter"/> names (all of them when
     /// it is empty) back to its <c>.mtr</c> value. The record's own terms carry no filter, so a reset clears them
     /// whatever it names; a content override goes when its filter is the reset's, or the reset names none.</summary>
@@ -489,6 +532,12 @@ internal static class MaterialParams
     {
         _resets++;
         bool had = _byObj.Remove(obj.Value);
+        if (_buoyByObj.TryGetValue(obj.Value, out BuoyOver bo)
+            && (filter.Length == 0 || ContentOverride.SameMaterial(bo.Filter, filter)))
+        {
+            _buoyByObj.Remove(obj.Value);
+            had = true;
+        }
         if (_content.ByObj.TryGetValue(obj.Value, out List<ContentOverride>? list))
         {
             had |= list.RemoveAll(o => filter.Length == 0 || ContentOverride.SameMaterial(o.Filter, filter)) > 0;
@@ -509,6 +558,7 @@ internal static class MaterialParams
     internal static int Forget(DbId obj)
     {
         bool had = _byObj.Remove(obj.Value);
+        had |= _buoyByObj.Remove(obj.Value);
         if (_content.ByObj.Remove(obj.Value)) { had = true; Db.ContentTable.FreeObject(obj.Value); }
         if (!had) return 0;
         if (!SceneDb.Objects.Valid(obj)) return 1;
@@ -643,6 +693,21 @@ internal static class MaterialParams
         Apply(obj, ref p);
         Expect(p.Footprints == FootprintMode.Auto && !Any, "an empty CxFootprints reset left an override behind");
 
+        Set(obj, "CxBuoyancy", "1.5 0.0 0.0 0.0", "cx", null);
+        Expect(HasAnyBuoyancy && !HasContent(obj) && TryGetBuoyancyMilli(obj, out uint bm) && bm == 1500,
+            "CxBuoyancy vec4 override did not parse into _buoyByObj without touching content state");
+        Set(obj, "cxbuoyancy", "0", "cx", null);
+        Expect(TryGetBuoyancyMilli(obj, out bm) && bm == 0, "CxBuoyancy 0 override did not replace previous value");
+        Set(obj, "", "", "other_mat", null);
+        Expect(TryGetBuoyancyMilli(obj, out _), "filtered reset for another material cleared CxBuoyancy");
+        Set(obj, "", "", "CX", null);
+        Expect(!HasAnyBuoyancy && !TryGetBuoyancyMilli(obj, out _), "matching filtered reset did not clear CxBuoyancy");
+        Set(obj, "CxBuoyancy", "1.25", "cx", null);
+        Set(obj, "", "", "", null);
+        Expect(!HasAnyBuoyancy, "reset-all did not clear CxBuoyancy");
+        Set(obj, "CxBuoyancy", "-0.5", "cx", null);
+        Expect(!HasAnyBuoyancy, "negative CxBuoyancy was recorded");
+
         Set(obj, "Specularity", "0.9", null, null);
         Expect(Forget(obj) == 1 && !Any, "Forget did not drop the object's overrides");
         Set(obj, "fRamboScale", "12.000000", "", null);
@@ -720,6 +785,7 @@ internal static class MaterialParams
         SceneDb.Objects.TakeDirty();
         (_sets, _resets, _unknown, _applied, _filtered) = (sv_s, sv_r, sv_u, sv_a, sv_f);
         _byObj.Clear();
+        _buoyByObj.Clear();
         _content = new ContentState();
         return ok;
     }

@@ -105,11 +105,16 @@ public sealed unsafe partial class AlloyRenderer
             _clsStart[waterCls] = 0;
             _clsEnd[waterCls] = 1;
             _vkFluid.Area.Current.SubdivReady = true;
+            _vkFluid.Area.Current.WaterTableVer = FluidWater.WaterTableVersion;
             _vkFluid.WaterBoxScratch = [box];
             _vkFluid.Area.Current.WaterBoxCount = 1;
             bool needSyncCached = VkFluidSyncCachedWaterBoxes(_vkFluid);
             check.Expect(!needSyncCached && FluidWater.WaterBoxCount == 1,
                 "wet scene with ready subdiv re-syncs cached boxes without rebuilding");
+            _vkFluid.Area.Current.WaterTableVer = FluidWater.WaterTableVersion - 1;
+            check.Expect(VkFluidSyncCachedWaterBoxes(_vkFluid),
+                "wet scene with stale WaterTableVer requests subdiv sync");
+            _vkFluid.Area.Current.WaterTableVer = FluidWater.WaterTableVersion;
             _vkFluid.Area.Current.SubdivReady = false;
             bool needSyncFresh = VkFluidSyncCachedWaterBoxes(_vkFluid);
             check.Expect(needSyncFresh, "wet scene with SubdivReady=false requests subdiv sync");

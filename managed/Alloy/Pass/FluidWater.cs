@@ -1,8 +1,13 @@
 using System;
+using System.Buffers.Binary;
+using System.Collections.Generic;
 using System.Numerics;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
+using System.Text;
+using System.Threading;
 using CX.Alloy.Db;
+using CX.Engine;
 using CX.Framework;
 
 namespace CX.Alloy;
@@ -86,7 +91,29 @@ internal struct FluidWaterBox
     public float FlowVx, FlowVy, FlowTurb, FlowFoam;
     public int FlowMode;
     public int TexId;
+    public int BodyId;
+    public int ClaimedRowIndex;
+    public bool HasZoneBuoyancy;
+    public bool OptOut;
+    public uint ZoneBuoyancyMilli;
 }
+
+/// <summary>Summary of one connected water body in the current area for <c>/alloy water</c>.</summary>
+internal readonly record struct WaterBodyInfo(
+    int BodyId,
+    int BoxCount,
+    float MinX,
+    float MaxX,
+    float MinY,
+    float MaxY,
+    float WaterZ,
+    float SeedX,
+    float SeedY,
+    int ClaimedRowIndex,
+    int FlowMode,
+    bool OptOut,
+    bool HasZoneBuoyancy,
+    uint ZoneBuoyancyMilli);
 
 /// <summary>Live per-object water submersion wetness and drying state tracked by <see cref="FluidWater"/>.</summary>
 internal struct WetObjectEntry
@@ -141,6 +168,25 @@ internal sealed class FluidWaterState
     public int BuoyActiveCount;
     public int BuoyProbeCount;
     public int BuoyancyClock;
+    public long BuoyTableEdge = long.MinValue;
+    public bool BuoyTableOverrideForTest;
+    public readonly Dictionary<string, uint> BuoyByModel = new(StringComparer.OrdinalIgnoreCase);
+
+    public long WaterTableEdge = long.MinValue;
+    public bool WaterTableOverrideForTest;
+    public bool AreaOverrideForTest;
+    public bool WaterSyncDirty = true;
+    public ulong LastAreaLo, LastAreaHi;
+    public string LastAreaResRef = "";
+    public string LastAreaAliasRaw = "";
+    public string LastAreaAliasLower = "";
+    public string LastEffectiveArea = "";
+    public readonly Dictionary<string, CxFluidWaterZoneRow[]> WaterRowsByArea = new(StringComparer.OrdinalIgnoreCase);
+    public CxFluidWaterZoneRow[] PublishedAreaRows = [];
+    public int WaterTableVersion;
+    public CxFluidWaterBodyBox[] BodyBoxScratch = [];
+    public uint[] BodyIdScratch = [];
+    public WaterBodyInfo[] PublishedBodies = [];
 
     public float LastFrameDt;
     public bool CamOverWater, CamNearWater, CamUnderwaterActive;
@@ -312,6 +358,23 @@ internal static partial class FluidWater
         s.LastFrameDt = 0f;
         ClearWetness(s);
         ClearBuoyancy(s);
+        s.BuoyTableEdge = long.MinValue;
+        s.BuoyTableOverrideForTest = false;
+        s.BuoyByModel.Clear();
+        s.WaterTableEdge = long.MinValue;
+        s.WaterTableOverrideForTest = false;
+        s.AreaOverrideForTest = false;
+        Volatile.Write(ref s.WaterSyncDirty, true);
+        s.LastAreaLo = 0;
+        s.LastAreaHi = 0;
+        s.LastAreaResRef = "";
+        s.LastAreaAliasRaw = "";
+        s.LastAreaAliasLower = "";
+        Volatile.Write(ref s.LastEffectiveArea, "");
+        s.WaterRowsByArea.Clear();
+        Volatile.Write(ref s.PublishedAreaRows, []);
+        Volatile.Write(ref s.PublishedBodies, []);
+        Interlocked.Increment(ref s.WaterTableVersion);
         ClearCameraUnderwater(s);
         s.WaterBoxCount = 0;
         s.HasWaterUnion = false;
@@ -763,6 +826,371 @@ internal static partial class FluidWater
         s.Last.NsReady = (byte)(ready ? 1 : 0);
     }
 
+    /// <summary>Monotonic version bumped whenever <c>cx_water.2da</c>, the live area resref, or <c>water.area</c> changes.</summary>
+    internal static int WaterTableVersion => Volatile.Read(ref _s.WaterTableVersion);
+
+    /// <summary>Effective area resref currently queried against <c>cx_water.2da</c> (<c>water.area</c> if set, else live area).</summary>
+    internal static string EffectiveAreaResRef => Volatile.Read(ref _s.LastEffectiveArea);
+
+    /// <summary>Called when <c>water.area</c> changes so the next <see cref="Frame"/> re-resolves <c>cx_water.2da</c>.</summary>
+    internal static void OnAreaAliasChanged() => Volatile.Write(ref _s.WaterSyncDirty, true);
+
+    private static string DecodeAreaResRef(ReadOnlySpan<byte> raw)
+    {
+        int n = raw.IndexOf((byte)0);
+        if (n < 0) n = raw.Length;
+        if (n <= 0) return "";
+        Span<char> chars = stackalloc char[Math.Min(n, 16)];
+        for (int i = 0; i < chars.Length; i++)
+        {
+            byte b = raw[i];
+            chars[i] = b is >= (byte)'A' and <= (byte)'Z' ? (char)(b + 32) : (char)b;
+        }
+        return new string(chars);
+    }
+
+    private static void LoadWaterTableBytes(FluidWaterState s, ReadOnlySpan<byte> raw)
+    {
+        s.WaterRowsByArea.Clear();
+        if (!raw.IsEmpty)
+        {
+            uint total = RustHost.FluidWaterParseCxWater2da(raw, default);
+            if (total > 0)
+            {
+                var rows = new CxFluidWaterZoneRow[total];
+                uint written = RustHost.FluidWaterParseCxWater2da(raw, rows);
+                int n = (int)Math.Min(written, (uint)rows.Length);
+                var groups = new Dictionary<string, List<CxFluidWaterZoneRow>>(StringComparer.OrdinalIgnoreCase);
+                for (int i = 0; i < n; i++)
+                {
+                    int len = Math.Min((int)rows[i].AreaLen, 16);
+                    if (len <= 0) continue;
+                    string area = Encoding.ASCII.GetString(rows[i].Area[..len]);
+                    if (!groups.TryGetValue(area, out List<CxFluidWaterZoneRow>? list))
+                        groups[area] = list = new List<CxFluidWaterZoneRow>(4);
+                    list.Add(rows[i]);
+                }
+                foreach ((string k, List<CxFluidWaterZoneRow> list) in groups)
+                    s.WaterRowsByArea[k] = list.ToArray();
+            }
+        }
+        Volatile.Write(ref s.WaterSyncDirty, true);
+    }
+
+    /// <summary>Sync <c>cx_water.2da</c>, live area resref, and <c>water.area</c> alias. Game thread only; zero allocations on steady frames.</summary>
+    internal static void SyncWaterTable(FluidWaterState? state = null)
+    {
+        FluidWaterState s = state ?? _s;
+        bool tableChanged = false;
+        if (!s.WaterTableOverrideForTest)
+        {
+            long edge = NwSyncReader.ContentEdge * 2 + (GameGate.InModule ? 1 : 0);
+            if (edge != s.WaterTableEdge)
+            {
+                s.WaterTableEdge = edge;
+                byte[]? raw = TexRegistry.ReadResourceBytes("cx_water", ResTypes.TwoDa, out _);
+                LoadWaterTableBytes(s, raw ?? ReadOnlySpan<byte>.Empty);
+                tableChanged = true;
+            }
+        }
+
+        bool areaChanged = false;
+        if (!s.AreaOverrideForTest)
+        {
+            CNWCArea area = SceneInputs.CurrentArea();
+            ulong lo = 0, hi = 0;
+            if (!area.IsNull)
+            {
+                Span<byte> rr = area.Resref;
+                lo = BinaryPrimitives.ReadUInt64LittleEndian(rr[..8]);
+                hi = BinaryPrimitives.ReadUInt64LittleEndian(rr[8..16]);
+            }
+            if (lo != s.LastAreaLo || hi != s.LastAreaHi)
+            {
+                s.LastAreaLo = lo;
+                s.LastAreaHi = hi;
+                s.LastAreaResRef = area.IsNull ? "" : DecodeAreaResRef(area.Resref);
+                areaChanged = true;
+            }
+        }
+
+        string rawAlias = Water.Area.V ?? "";
+        bool aliasChanged = !ReferenceEquals(rawAlias, s.LastAreaAliasRaw)
+                         && !string.Equals(rawAlias, s.LastAreaAliasRaw, StringComparison.Ordinal);
+        if (aliasChanged)
+        {
+            s.LastAreaAliasRaw = rawAlias;
+            s.LastAreaAliasLower = rawAlias.Trim().ToLowerInvariant();
+        }
+
+        bool dirty = Volatile.Read(ref s.WaterSyncDirty);
+        if (!tableChanged && !areaChanged && !aliasChanged && !dirty)
+            return;
+
+        string eff = s.LastAreaAliasLower.Length > 0 ? s.LastAreaAliasLower : s.LastAreaResRef;
+        CxFluidWaterZoneRow[] activeRows = eff.Length > 0 && s.WaterRowsByArea.TryGetValue(eff, out CxFluidWaterZoneRow[]? found)
+            ? found
+            : [];
+        Volatile.Write(ref s.LastEffectiveArea, eff);
+        Volatile.Write(ref s.PublishedAreaRows, activeRows);
+        Volatile.Write(ref s.WaterSyncDirty, false);
+        Interlocked.Increment(ref s.WaterTableVersion);
+    }
+
+    /// <summary>Replace the cached <c>cx_water.2da</c> table with raw bytes (SelfCheck only).</summary>
+    internal static int LoadWaterTableForTest(ReadOnlySpan<byte> raw)
+    {
+        FluidWaterState s = _s;
+        s.WaterTableOverrideForTest = true;
+        LoadWaterTableBytes(s, raw);
+        SyncWaterTable(s);
+        int total = 0;
+        foreach (CxFluidWaterZoneRow[] arr in s.WaterRowsByArea.Values)
+            total += arr.Length;
+        return total;
+    }
+
+    /// <summary>Override the live area resref without a loaded module area (SelfCheck only).</summary>
+    internal static void SetAreaForTest(string areaResRef)
+    {
+        FluidWaterState s = _s;
+        s.AreaOverrideForTest = true;
+        s.LastAreaResRef = (areaResRef ?? "").Trim().ToLowerInvariant();
+        Volatile.Write(ref s.WaterSyncDirty, true);
+        SyncWaterTable(s);
+    }
+
+    /// <summary>Apply one <c>cx_water.2da</c> override row to a subdivided run's flow/tune uniforms.</summary>
+    internal static void ApplyWaterRowToRun(
+        in CxFluidWaterZoneRow row, ref Vector4 runFlow, ref Vector4 runTune, out bool optOut)
+    {
+        optOut = false;
+        bool hasMode = (row.Flags & RustHost.FluidWaterRowHasMode) != 0;
+        bool hasFlow = (row.Flags & RustHost.FluidWaterRowHasFlow) != 0;
+        bool hasSpeed = (row.Flags & RustHost.FluidWaterRowHasSpeed) != 0;
+        if (hasMode)
+        {
+            if (row.Mode == RustHost.FluidWaterModeOptOut)
+            {
+                optOut = true;
+                return;
+            }
+            runTune.Z = row.Mode;
+            if ((row.Mode == 1 || row.Mode == 3) && !hasFlow && !hasSpeed)
+                runFlow = Vector4.Zero;
+        }
+        if (hasFlow)
+        {
+            float rad = row.FlowDeg * (MathF.PI / 180f);
+            runFlow.X = MathF.Cos(rad);
+            runFlow.Y = MathF.Sin(rad);
+            if (hasSpeed) runFlow.Z = row.Speed;
+            else if (runFlow.Z < 0.01f) runFlow.Z = 1.0f;
+            runFlow.W = 2f;
+        }
+        else if (hasSpeed)
+        {
+            runFlow.Z = row.Speed;
+        }
+        if ((row.Flags & RustHost.FluidWaterRowHasTurb) != 0)
+            runTune.X = row.Turbulence;
+        if ((row.Flags & RustHost.FluidWaterRowHasFoam) != 0)
+            runTune.Y = row.Foam;
+    }
+
+    /// <summary>Label connected water bodies and apply active area <c>cx_water.2da</c> claims via Rust.
+    /// Reads only the game-thread-published snapshot; safe to call from the Vulkan render thread.</summary>
+    internal static CxFluidWaterZoneRow[] ResolveWaterBodies(Span<FluidWaterBox> boxes, Span<int> outClaimedRowIdx)
+    {
+        FluidWaterState s = _s;
+        CxFluidWaterZoneRow[] rows = Volatile.Read(ref s.PublishedAreaRows);
+        int n = Math.Min(boxes.Length, outClaimedRowIdx.Length);
+        if (n <= 0)
+        {
+            Volatile.Write(ref s.PublishedBodies, []);
+            return rows;
+        }
+        if (s.BodyBoxScratch.Length < n)
+            Array.Resize(ref s.BodyBoxScratch, Math.Max(32, n));
+        if (s.BodyIdScratch.Length < n)
+            Array.Resize(ref s.BodyIdScratch, Math.Max(32, n));
+
+        for (int i = 0; i < n; i++)
+        {
+            ref FluidWaterBox b = ref boxes[i];
+            s.BodyBoxScratch[i] = new CxFluidWaterBodyBox
+            {
+                MinX = b.MinX,
+                MaxX = b.MaxX,
+                MinY = b.MinY,
+                MaxY = b.MaxY,
+                WaterZ = b.WaterZ,
+            };
+        }
+
+        int bodyCount = RustHost.FluidWaterLabelWaterBodies(
+            s.BodyBoxScratch.AsSpan(0, n), s.BodyIdScratch.AsSpan(0, n));
+        RustHost.FluidWaterClaimWaterBoxes(
+            s.BodyBoxScratch.AsSpan(0, n),
+            s.BodyIdScratch.AsSpan(0, n),
+            rows,
+            outClaimedRowIdx[..n]);
+
+        for (int i = 0; i < n; i++)
+        {
+            ref FluidWaterBox b = ref boxes[i];
+            b.BodyId = (int)s.BodyIdScratch[i];
+            int ri = outClaimedRowIdx[i];
+            b.ClaimedRowIndex = -1;
+            b.OptOut = false;
+            b.HasZoneBuoyancy = false;
+            b.ZoneBuoyancyMilli = 0u;
+            if ((uint)ri < (uint)rows.Length)
+            {
+                ref readonly CxFluidWaterZoneRow row = ref rows[ri];
+                b.ClaimedRowIndex = (int)row.RowIndex;
+                bool hasMode = (row.Flags & RustHost.FluidWaterRowHasMode) != 0;
+                bool hasFlow = (row.Flags & RustHost.FluidWaterRowHasFlow) != 0;
+                bool hasSpeed = (row.Flags & RustHost.FluidWaterRowHasSpeed) != 0;
+                if (hasMode)
+                {
+                    if (row.Mode == RustHost.FluidWaterModeOptOut)
+                    {
+                        b.OptOut = true;
+                    }
+                    else
+                    {
+                        b.FlowMode = row.Mode;
+                        if ((row.Mode == 1 || row.Mode == 3) && !hasFlow && !hasSpeed)
+                        {
+                            b.FlowVx = 0f;
+                            b.FlowVy = 0f;
+                        }
+                    }
+                }
+                if (hasFlow)
+                {
+                    float curSpd = MathF.Sqrt(b.FlowVx * b.FlowVx + b.FlowVy * b.FlowVy);
+                    float spd = hasSpeed ? row.Speed : (curSpd >= 0.01f ? curSpd : 1.0f);
+                    float rad = row.FlowDeg * (MathF.PI / 180f);
+                    b.FlowVx = MathF.Cos(rad) * spd;
+                    b.FlowVy = MathF.Sin(rad) * spd;
+                }
+                else if (hasSpeed)
+                {
+                    float curSpd = MathF.Sqrt(b.FlowVx * b.FlowVx + b.FlowVy * b.FlowVy);
+                    if (row.Speed <= 0f || curSpd < 1e-4f)
+                    {
+                        b.FlowVx = 0f;
+                        b.FlowVy = 0f;
+                    }
+                    else
+                    {
+                        float scale = row.Speed / curSpd;
+                        b.FlowVx *= scale;
+                        b.FlowVy *= scale;
+                    }
+                }
+                if ((row.Flags & RustHost.FluidWaterRowHasTurb) != 0)
+                    b.FlowTurb = row.Turbulence;
+                if ((row.Flags & RustHost.FluidWaterRowHasFoam) != 0)
+                    b.FlowFoam = row.Foam;
+                if ((row.Flags & RustHost.FluidWaterRowHasBuoy) != 0)
+                {
+                    b.HasZoneBuoyancy = true;
+                    b.ZoneBuoyancyMilli = row.BuoyancyMilli;
+                }
+            }
+        }
+
+        // Publish an immutable exact-length snapshot once per area/table change for /alloy water and Describe().
+        var snapshot = bodyCount > 0 ? new WaterBodyInfo[bodyCount] : [];
+        for (int bid = 0; bid < bodyCount; bid++)
+        {
+            float minX = float.MaxValue, maxX = float.MinValue;
+            float minY = float.MaxValue, maxY = float.MinValue;
+            double sumX = 0.0, sumY = 0.0, sumZ = 0.0;
+            int cnt = 0, claimIdx = -1, mode = 0;
+            bool optOut = false, hasBuoy = false;
+            uint buoyMilli = 0u;
+            for (int i = 0; i < n; i++)
+            {
+                ref readonly FluidWaterBox b = ref boxes[i];
+                if (b.BodyId != bid) continue;
+                if (b.MinX < minX) minX = b.MinX;
+                if (b.MaxX > maxX) maxX = b.MaxX;
+                if (b.MinY < minY) minY = b.MinY;
+                if (b.MaxY > maxY) maxY = b.MaxY;
+                sumX += 0.5 * (b.MinX + b.MaxX);
+                sumY += 0.5 * (b.MinY + b.MaxY);
+                sumZ += b.WaterZ;
+                if (claimIdx < 0 && b.ClaimedRowIndex >= 0)
+                {
+                    claimIdx = b.ClaimedRowIndex;
+                    mode = b.FlowMode;
+                    optOut = b.OptOut;
+                    hasBuoy = b.HasZoneBuoyancy;
+                    buoyMilli = b.ZoneBuoyancyMilli;
+                }
+                else if (cnt == 0)
+                {
+                    mode = b.FlowMode;
+                }
+                cnt++;
+            }
+            if (cnt == 0) continue;
+            float avgX = (float)(sumX / cnt);
+            float avgY = (float)(sumY / cnt);
+            float seedX = avgX, seedY = avgY, bestD2 = float.MaxValue;
+            for (int i = 0; i < n; i++)
+            {
+                ref readonly FluidWaterBox b = ref boxes[i];
+                if (b.BodyId != bid) continue;
+                float cx = 0.5f * (b.MinX + b.MaxX);
+                float cy = 0.5f * (b.MinY + b.MaxY);
+                float d2 = (cx - avgX) * (cx - avgX) + (cy - avgY) * (cy - avgY);
+                if (d2 < bestD2)
+                {
+                    bestD2 = d2;
+                    seedX = cx;
+                    seedY = cy;
+                }
+            }
+            snapshot[bid] = new WaterBodyInfo(
+                bid, cnt, minX, maxX, minY, maxY, (float)(sumZ / cnt),
+                seedX, seedY, claimIdx, mode, optOut, hasBuoy, buoyMilli);
+        }
+        Volatile.Write(ref s.PublishedBodies, snapshot);
+        return rows;
+    }
+
+    /// <summary>Human-readable summary of connected water bodies and active <c>cx_water.2da</c> claims.</summary>
+    internal static string DescribeBodies()
+    {
+        FluidWaterState s = _s;
+        string eff = Volatile.Read(ref s.LastEffectiveArea);
+        string area = eff.Length > 0 ? eff : "(none)";
+        WaterBodyInfo[] bodies = Volatile.Read(ref s.PublishedBodies);
+        if (bodies.Length <= 0)
+            return $"[water] area={area} bodies=0";
+        var sb = new StringBuilder(256);
+        sb.Append($"[water] area={area} bodies={bodies.Length}");
+        for (int i = 0; i < bodies.Length; i++)
+        {
+            ref readonly WaterBodyInfo bi = ref bodies[i];
+            sb.Append($"\n  body {bi.BodyId}: boxes={bi.BoxCount} z={bi.WaterZ:F2} seed=({bi.SeedX:F1},{bi.SeedY:F1}) ");
+            sb.Append($"bounds=[{bi.MinX:F1}..{bi.MaxX:F1}, {bi.MinY:F1}..{bi.MaxY:F1}] ");
+            sb.Append(bi.ClaimedRowIndex >= 0 ? $"row={bi.ClaimedRowIndex}" : "row=none");
+            if (bi.OptOut) sb.Append(" mode=optout");
+            else sb.Append($" mode={bi.FlowMode}");
+            if (bi.HasZoneBuoyancy) sb.Append($" buoy={bi.ZoneBuoyancyMilli * 0.001f:F2}");
+        }
+        return sb.ToString();
+    }
+
+    /// <summary>Write <see cref="DescribeBodies"/> to <c>cx.log</c> for the <c>/alloy water</c> button.</summary>
+    internal static void DumpBodiesToLog() => KnobGroup.Log?.Always(DescribeBodies());
+
     /// <summary>Advance per-frame simulation scheduling, clipmap snapping, FFT wind tracking, and wake mover packing via Rust. Hot: allocates nothing.</summary>
     internal static void Frame(DbId scene, int frameSeq, Vector3 focus, Vector2 wind, float rainRate, float dt)
     {
@@ -777,6 +1205,8 @@ internal static partial class FluidWater
             ClearCameraUnderwater(s);
             return;
         }
+
+        SyncWaterTable(s);
 
         nint core = s.EnsureCore();
         if (core == 0) return;
@@ -930,6 +1360,6 @@ internal static partial class FluidWater
              + $"NS {NsGridSize}x{NsGridSize} {(NsReady ? "ready" : "pending")}, "
              + $"ripples {g}x{g} over {span:F0}m, edge {MaxEdgeMeters:F2}m, substeps {s.Last.Substeps}/{maxSub}, "
              + $"splashes {(Water.Splashes.V ? $"on/{pCap}" : "off")}, movers {s.MoverCount}/{MaxMovers}, "
-             + $"buoy {s.BuoyActiveCount}/{s.BuoyCount}, waterfalls {s.WaterfallCount}/{MaxWaterfalls})";
+             + $"buoy {s.BuoyActiveCount}/{s.BuoyCount}, bodies {Volatile.Read(ref s.PublishedBodies).Length}, waterfalls {s.WaterfallCount}/{MaxWaterfalls})";
     }
 }

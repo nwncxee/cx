@@ -985,10 +985,10 @@ public sealed unsafe partial class ObjectSlots : ISeamProvider
     }
 
     [UnmanagedCallersOnly]
-    private static void SetMaterialParam(nint self, nint part, nint name, nint value)
+    private static void SetMaterialParam(nint self, nint param, nint value, nint material)
     {
         if (!Live(self, 30, out DbId id, out _)) return;
-        SeamBridge.SetMaterialParam(id, Str(part), Str(name), Str(value));
+        SeamBridge.SetMaterialParam(id, Str(param), Str(value), Str(material));
         SceneDb.Touch(id, Dirty.Material);
     }
 

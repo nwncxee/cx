@@ -37,13 +37,13 @@ public sealed class MtrDef
     /// <summary>Opt-in Alloy river/fluid flow parameters (<c>cx_fluid_*</c> and optional <c>texture12</c> flowmap),
     /// ignored cleanly by vanilla NWN:EE when CX is absent.</summary>
     public bool HasFluidParams;
-    public bool HasFluidFlow, HasFluidFlowSpeed, HasFluidTurbulence, HasFluidFoam, HasFluidBuoyancy;
+    public bool HasFluidFlow, HasFluidFlowSpeed, HasFluidTurbulence, HasFluidFoam;
     public float FluidFlowX, FluidFlowY, FluidFlowSpeed;
     /// <summary><c>cx_fluid_flow_space</c>: 0 = UV (default), 1 = mesh-local XY, 2 = world XY.</summary>
     public int FluidFlowSpace;
     /// <summary><c>cx_fluid_mode</c>: 0 = auto, 1 = calm, 2 = river, 3 = ocean, 4 = waterfall, -1 = opt-out.</summary>
     public int FluidMode;
-    public float FluidTurbulence = 1f, FluidFoam = 1f, FluidBuoyancy = 1f;
+    public float FluidTurbulence = 1f, FluidFoam = 1f;
     /// <summary>Optional <c>texture12</c> RG flowmap (<c>RG</c>=dir, <c>B</c>=speed, <c>A</c>=foam mask).</summary>
     public string FluidFlowMap => Textures[12].Equals("null", StringComparison.OrdinalIgnoreCase) ? "" : Textures[12];
 
@@ -258,12 +258,6 @@ public sealed class MtrDef
                 m.HasFluidParams = true;
                 m.HasFluidFoam = true;
                 m.FluidFoam = vals[0];
-            }
-            else if (pn.Equals("cx_fluid_buoyancy", StringComparison.OrdinalIgnoreCase) && vals.Count > 0)
-            {
-                m.HasFluidParams = true;
-                m.HasFluidBuoyancy = true;
-                m.FluidBuoyancy = float.IsFinite(vals[0]) ? Math.Clamp(vals[0], 0f, 2f) : 0f;
             }
         }
     }

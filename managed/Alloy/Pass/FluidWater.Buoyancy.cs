@@ -1,8 +1,10 @@
 using System;
 using System.Numerics;
 using System.Runtime.CompilerServices;
+using System.Text;
 using CX.Alloy.Db;
 using CX.Alloy.Mdl;
+using CX.Engine;
 using CX.Framework;
 
 namespace CX.Alloy;
@@ -184,11 +186,20 @@ internal static partial class FluidWater
     }
 
     private static bool SampleBuoyancyWaterBox(
-        FluidWaterState s, float x, float y, out float waterZ, out int flowMode, out bool hasAuthFlow)
+        FluidWaterState s,
+        float x,
+        float y,
+        out float waterZ,
+        out int flowMode,
+        out bool hasAuthFlow,
+        out bool hasZoneBuoy,
+        out uint zoneBuoyMilli)
     {
         waterZ = s.RefWaterZ;
         flowMode = 0;
         hasAuthFlow = false;
+        hasZoneBuoy = false;
+        zoneBuoyMilli = 0u;
         int n = s.WaterBoxCount;
         if (n <= 0) return false;
         FluidWaterBox[] boxes = s.WaterBoxes;
@@ -197,6 +208,7 @@ internal static partial class FluidWater
         for (int i = 0; i < n; i++)
         {
             ref FluidWaterBox b = ref boxes[i];
+            if (b.OptOut) continue;
             if (x < b.MinX - WaterBoxPadXY || x > b.MaxX + WaterBoxPadXY
                 || y < b.MinY - WaterBoxPadXY || y > b.MaxY + WaterBoxPadXY)
                 continue;
@@ -206,6 +218,8 @@ internal static partial class FluidWater
                 bestZ = b.WaterZ;
                 flowMode = b.FlowMode;
                 hasAuthFlow = (b.FlowVx * b.FlowVx + b.FlowVy * b.FlowVy) > 1e-4f;
+                hasZoneBuoy = b.HasZoneBuoyancy;
+                zoneBuoyMilli = b.ZoneBuoyancyMilli;
                 hit = true;
             }
         }
@@ -213,30 +227,62 @@ internal static partial class FluidWater
         return hit;
     }
 
-    private static bool TryResolveMtrBuoyancy(int o, out float val)
+    private static void EnsureBuoyancyTable(FluidWaterState s)
     {
-        val = 0f;
-        bool found = false;
-        RustPartRangeClamped rng = RustHost.P18DbSceneClampPartRange(
-            SceneDb.ObjPartFirst[o], SceneDb.ObjPartCount[o], SceneDb.MaxParts);
-        int end = rng.First + rng.Count;
-        for (int p = rng.First; p < end; p++)
+        if (s.BuoyTableOverrideForTest) return;
+        long edge = NwSyncReader.ContentEdge * 2 + (GameGate.InModule ? 1 : 0);
+        if (edge == s.BuoyTableEdge) return;
+        s.BuoyTableEdge = edge;
+        byte[]? raw = TexRegistry.ReadResourceBytes("placeables", ResTypes.TwoDa, out _);
+        LoadBuoyancyTableBytes(s, raw ?? ReadOnlySpan<byte>.Empty);
+    }
+
+    private static void LoadBuoyancyTableBytes(FluidWaterState s, ReadOnlySpan<byte> raw)
+    {
+        s.BuoyByModel.Clear();
+        if (!raw.IsEmpty)
         {
-            MtrDef? m = SceneDb.PartMtr[p];
-            if (m == null || !m.HasFluidBuoyancy) continue;
-            float v = float.IsFinite(m.FluidBuoyancy) ? Math.Clamp(m.FluidBuoyancy, 0f, 2f) : 0f;
-            if (v <= 0f)
+            uint total = RustHost.FluidWaterParsePlaceables2da(raw, default);
+            if (total > 0)
             {
-                val = 0f;
-                return true;
-            }
-            if (!found || v > val)
-            {
-                val = v;
-                found = true;
+                var entries = new CxFluidBuoyancyTableEntry[total];
+                uint written = RustHost.FluidWaterParsePlaceables2da(raw, entries);
+                int n = (int)Math.Min(written, (uint)entries.Length);
+                for (int i = 0; i < n; i++)
+                {
+                    int len = Math.Min((int)entries[i].ModelLen, 16);
+                    if (len <= 0) continue;
+                    string model = Encoding.ASCII.GetString(entries[i].Model[..len]);
+                    s.BuoyByModel[model] = entries[i].StrengthMilli;
+                }
             }
         }
-        return found;
+        if (s.BuoyActiveCount > 0) s.BuoyancyClock++;
+    }
+
+    /// <summary>Replace the cached <c>placeables.2da</c> buoyancy table with raw bytes (SelfCheck only).</summary>
+    internal static int LoadBuoyancyTableForTest(ReadOnlySpan<byte> raw)
+    {
+        FluidWaterState s = _s;
+        s.BuoyTableOverrideForTest = true;
+        LoadBuoyancyTableBytes(s, raw);
+        return s.BuoyByModel.Count;
+    }
+
+    private static bool TryResolvePlaceableBuoyancyMilli(FluidWaterState s, int o, out uint strengthMilli)
+    {
+        if (s.BuoyByModel.Count == 0)
+        {
+            strengthMilli = 0u;
+            return false;
+        }
+        string? name = SceneDb.ObjModel[o]?.Name;
+        if (string.IsNullOrEmpty(name))
+        {
+            strengthMilli = 0u;
+            return false;
+        }
+        return s.BuoyByModel.TryGetValue(name, out strengthMilli);
     }
 
     private static float MeasureCreatureHeight(int o, float baseZ)
@@ -368,6 +414,8 @@ internal static partial class FluidWater
             return;
         }
 
+        EnsureBuoyancyTable(s);
+
         int boxCount = s.WaterBoxCount;
         DbList? objs = SceneDb.Scenes.Valid(scene) && SceneDb.SceneIsWorld[scene.Index]
             ? SceneDb.SceneObjects[scene.Index]
@@ -400,8 +448,10 @@ internal static partial class FluidWater
                 float waterZ = 0f;
                 int flowMode = 0;
                 bool hasAuthFlow = false;
+                bool hasZoneBuoy = false;
+                uint zoneBuoyMilli = 0u;
                 bool overWater = boxCount > 0 && SampleBuoyancyWaterBox(
-                    s, pos.X, pos.Y, out waterZ, out flowMode, out hasAuthFlow);
+                    s, pos.X, pos.Y, out waterZ, out flowMode, out hasAuthFlow, out hasZoneBuoy, out zoneBuoyMilli);
                 if (!overWater && !tracked) continue;
                 if (!overWater)
                 {
@@ -410,10 +460,13 @@ internal static partial class FluidWater
                     hasAuthFlow = s.BuoyEntries[existing].HasAuthFlow;
                 }
 
-                bool hasMtr = TryResolveMtrBuoyancy(o, out float mtrVal);
-                uint mtrMilli = hasMtr ? (uint)MathF.Round(Math.Clamp(mtrVal, 0f, 2f) * 1000f) : 0u;
+                uint instMilli = 0u;
+                bool hasInst = Seam.MaterialParams.HasAnyBuoyancy
+                    && Seam.MaterialParams.TryGetBuoyancyMilli(id, out instMilli);
+                uint tableMilli = 0u;
+                bool hasTable = isPlaceable && TryResolvePlaceableBuoyancyMilli(s, o, out tableMilli);
                 uint strengthMilli = RustHost.FluidWaterBuoyancyResolveStrengthMilli(
-                    mode, isCreature, isPlaceable, hasMtr, mtrMilli);
+                    mode, isCreature, isPlaceable, hasInst, instMilli, hasTable, tableMilli, hasZoneBuoy, zoneBuoyMilli);
                 if (strengthMilli == 0u && !tracked) continue;
 
                 Vector3 bmin = SceneDb.HitObjBMin[o];

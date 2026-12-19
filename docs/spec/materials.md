@@ -154,8 +154,11 @@ parameter int CxRainWetness 0
 - **Syntax:** Names are case-insensitive, `parameter float CxSnowCover 0` and `parameter float CxRainWetness 0` are also
   accepted, and when stated more than once the last line wins.
 - **NWScript override:** You can toggle either per object at runtime via
-  `SetMaterialShaderUniformInt(oObj, "CxSnowCover", 0)` or `SetMaterialShaderUniformInt(oObj, "CxRainWetness", 0)`
+  `SetMaterialShaderUniformInt(oObj, "<material>", "CxSnowCover", 0)` or
+  `SetMaterialShaderUniformInt(oObj, "<material>", "CxRainWetness", 0)`
   (pass `1` to re-allow, or `""` to reset overrides back to `.mtr` defaults).
+  NWN:EE strips underscores and lowercases material/parameter names and silently drops calls whose material string is
+  empty — always pass a non-empty material string (e.g., `"cx"` or the material's resref).
 - **Lighting independence:** Both apply regardless of `light.brdf` and do not mark a stock material as physical (`Cx*` PBR).
 - **Surface-only scope:** `CxSnowCover 0` disables snow accumulation on that surface alone (rain wetness and puddles
   still apply); `CxRainWetness 0` disables rain wetting, standing puddles, and puddle ripples on that surface alone (snow
@@ -185,7 +188,8 @@ parameter int CxFootprints 5   // force mud-style footprints
 - **Syntax:** Name is case-insensitive, `parameter float CxFootprints ...` is also accepted, and when stated more than
   once the last line wins.
 - **NWScript override:** Toggle or change per object at runtime via
-  `SetMaterialShaderUniformInt(oObj, "CxFootprints", n)` (pass `""` to reset back to `.mtr` defaults).
+  `SetMaterialShaderUniformInt(oObj, "<material>", "CxFootprints", n)` (pass `""` to reset back to `.mtr` defaults).
+  Always pass a non-empty material string (NWN:EE silently drops empty material names).
 - **Lighting independence:** Applies regardless of `light.brdf` and does not mark a stock material as physical (`Cx*` PBR).
   Coexists independently with `CxOrm`.
 - **Decals:** Static ground decals declaring `CxFootprints` stay out of the deferred decal layer so their footprint

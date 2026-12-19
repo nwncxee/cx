@@ -65,9 +65,10 @@ Servers cannot override:
 | `water.caustics` | float `0`–`2` | `1.0` | Underwater refracted caustic brightness (`0` = off) |
 | `water.foam` | float `0`–`2` | `1.0` | Shore, obstacle, wake, river, and breaking-wave foam intensity (`0` = off) |
 | `water.clarity` | float `0.2`–`3` | `1.0` | Water clarity / light absorption depth (`0.2` murky, `3.0` crystal clear) |
-| `water.buoyancy` | `off` / `creatures` / `all` | `creatures` | Wave buoyancy for swimming creatures (above 75% standing height, never below ground) and optional placeables (`creatures` = auto for creatures, `.mtr` `cx_fluid_buoyancy` opt-in for placeables; `all` = auto for both unless `cx_fluid_buoyancy 0` pins them) |
+| `water.buoyancy` | `off` / `creatures` / `all` | `creatures` | Wave buoyancy for swimming creatures (above 75% standing height, never below ground) and optional placeables (`creatures` = auto for creatures, opt-in via `CxBuoyancy` for placeables; `all` = auto for both unless pinned to `0`) |
+| `water.area` | string (resref) | `""` | Optional template area resref for instanced areas (`CreateArea`/`CopyArea`) so they inherit `cx_water.2da` rows |
 
-See [Fluid Simulation](../assets/fluid-simulation.md) for opt-in `.mtr` river flow and wave buoyancy parameters (`cx_fluid_*` and `texture12`).
+See [Fluid Simulation](../assets/fluid-simulation.md) for `cx_water.2da` per-body overrides, `placeables.2da` (`CxBuoyancy`), per-instance `CxBuoyancy`, and `.mtr` fallback flow parameters (`cx_fluid_*`, `texture12`).
 
 ## Color grading LUTs (`lut.*`)
 
