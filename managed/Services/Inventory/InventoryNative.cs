@@ -206,7 +206,7 @@ internal static unsafe class InventoryNative
     /// <summary>Turn the stock container view one page forward or back.</summary>
     public static void LootStep(IntPtr panel, bool forward) => RustHost.InvLootStep(panel, forward);
 
-    /// <summary>Close the open container as the stock panel does when the inventory closes over it.</summary>
+    /// <summary>Close the open container via <c>SetContainerGUIVisible(0, notify: 1)</c> so the server closes only the container and keeps the inventory open.</summary>
     public static void CloseContainer(IntPtr panel) => RustHost.InvCloseContainer(panel);
 
     /// <summary>Mark the cached AC and max-weight labels stale so the next draw re-reads them.</summary>

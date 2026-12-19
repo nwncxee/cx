@@ -328,7 +328,11 @@ public sealed unsafe partial class InventoryService : IExtenderService
         switch (a.Kind)
         {
             case InvActKind.Close: Close(notify: true); return;
-            case InvActKind.CloseLoot: InventoryNative.UseObject(a.Other); return;
+            case InvActKind.CloseLoot:
+                InventoryNative.CloseContainer(InventoryNative.MyPanel());
+                _inv.Loot.Reset(InventoryModel.Invalid, System.Diagnostics.Stopwatch.GetTimestamp());
+                _layoutDirty = true;
+                return;
             case InvActKind.Aim:
                 InventoryNative.DoubleClick(a.Oid);
                 _inv.MarkPending(a);

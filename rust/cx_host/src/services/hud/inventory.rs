@@ -1426,7 +1426,12 @@ pub fn close_container(panel: isize) {
     if !container_mode(panel) {
         return;
     }
-    crate::runtime::log::global_info("[inv] loot close (inventory closed over it)");
+    {
+        let mut st = state().lock();
+        st.loot.clear();
+        st.loot_sig = 0;
+    }
+    crate::runtime::log::global_info("[inv] loot close");
     unsafe { CPanelInventory::new(panel).inv_set_container_gui_visible(0, 1, 0, INVALID_OID) };
 }
 
