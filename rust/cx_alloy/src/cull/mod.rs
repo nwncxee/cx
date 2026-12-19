@@ -494,16 +494,6 @@ impl CullState {
         self.failed = true;
     }
 
-    /// One move-back follow over a pyramid the caller holds, on its own counter: the move-back golden drives the
-    /// pass's check with it. True when the prior frame's pyramid is no longer tested against.
-    pub fn follow_ids(&mut self, dev: &impl PassDevice, seen: &mut i32, pyr: ImageId) -> bool {
-        if dev.moved_back(seen, &[pyr]) {
-            self.stale = false;
-            return true;
-        }
-        false
-    }
-
     /// Runs one operation, recording into the shared encoder for the shim to splice in.
     pub fn record(&mut self, dev: &impl PassDevice, a: &CullArgs, inp: &Inputs, out: &mut CullOut) {
         *out = CullOut::default();
@@ -523,7 +513,11 @@ impl CullState {
                 OP_FIX_UPLOAD => self.fix_upload(dev, a, inp, last_try),
                 OP_FIX_PHASE => self.fix_phase(a, out),
                 OP_FIX_REDUCE => self.fix_reduce(a, out),
-                OP_FIX_PYRAMID => self.ensure_pyramid(dev, a.w, a.h, last_try).map(|_| 0),
+                OP_FIX_PYRAMID => match self.ensure_pyramid(dev, a.w, a.h, last_try) {
+                    Ok(true) => Ok(0),
+                    Ok(false) => Err(Stop::Idle(false)),
+                    Err(s) => Err(s),
+                },
                 OP_FIX_ASK => {
                     self.ask(dev, a);
                     Ok(0)
@@ -636,9 +630,7 @@ impl CullState {
     fn frame(&mut self, dev: &impl PassDevice, a: &CullArgs, inp: &Inputs, last_try: bool, out: &mut CullOut) -> Result<usize, Stop> {
         self.ensure(dev, last_try)?;
         (self.ran, self.fresh, self.retest_pending) = (false, false, false);
-        if !self.pyr.is_null() && dev.moved_back(&mut self.pyr_moves, &[self.pyr]) {
-            self.stale = false;
-        }
+        follow(dev, &mut self.pyr_moves, self.pyr, &mut self.stale);
         let first = a.flags & FLAG_FIRST != 0;
         let publish = if a.flags & FLAG_PUBLISH != 0 {
             let full = a.flags & FLAG_FULL != 0;
@@ -1079,6 +1071,17 @@ impl CullState {
         self.slots[p.at] = p.n as i32;
         self.sph_at = p.at;
     }
+}
+
+/// One move-back follow of `pyr` on the counter `seen`: a pyramid moved back to device memory holds nothing, so
+/// the prior frame's is no longer `stale` (tested against). The frame's own and, on a caller's pyramid and counter,
+/// the move-back golden's. True when it moved back.
+pub fn follow(dev: &impl PassDevice, seen: &mut i32, pyr: ImageId, stale: &mut bool) -> bool {
+    if pyr.is_null() || !dev.moved_back(seen, &[pyr]) {
+        return false;
+    }
+    *stale = false;
+    true
 }
 
 /// Grows a ring slot's buffer, retiring rather than dropping what it held: the bake recorded earlier this frame

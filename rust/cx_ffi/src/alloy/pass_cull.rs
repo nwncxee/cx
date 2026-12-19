@@ -10,7 +10,7 @@ use core::mem::offset_of;
 use cx_alloy::cull::{
     BLOCK_BYTES, BOX_BYTES, CMD_BYTES, CULL, CullArgs, CullBlock, CullOut, CullView, Inputs, SLOT_BLOCK, SLOT_BOX,
     SLOT_CMD, SLOT_COUNT, SLOT_KEY, SLOT_OUT, SLOT_REJ, SLOT_SPHERE, SLOT_SRC, SPHERE_BYTES, SRC_BYTES, StageArgs,
-    TEX_PYRAMID, stage,
+    TEX_PYRAMID, follow, stage,
 };
 use cx_vk::Device;
 use cx_vk::types::ImageId;
@@ -98,7 +98,8 @@ pub unsafe extern "C" fn cxrs_alloy_cull_record(
 }
 
 /// One move-back follow of `pyr` on the caller's counter `*seen`: 1 when it moved back (the prior frame's
-/// pyramid is then no longer tested against), else 0.
+/// pyramid is then no longer tested against), else 0. The live cull is left alone: the on-device check follows
+/// its own pyramid on its own counter.
 ///
 /// # Safety
 /// `dev` as [`dev_in`]; `seen` readable, writable and aligned.
@@ -109,7 +110,7 @@ pub unsafe extern "C" fn cxrs_alloy_cull_follow(dev: *const Device, pyr: ImageId
         return 0;
     }
     let mut n = unsafe { seen.read() };
-    let moved = CULL.lock().follow_ids(d, &mut n, pyr);
+    let moved = follow(d, &mut n, pyr, &mut true);
     unsafe { seen.write(n) };
     u8::from(moved)
 }
