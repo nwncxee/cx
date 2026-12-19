@@ -57,6 +57,9 @@ pub mod targets {
     pub const PARTICLES_GLOW: u8 = 19;
     /// The particles' scene layer with no depth attachment: the halos, occluded by a depth copy they sample.
     pub const HALOS: u8 = 20;
+    /// The finished screen after the post stack, in the frame's [`WorldFrame::screen`] format, with no depth: the
+    /// highlight glow.
+    pub const SCREEN: u8 = 21;
 }
 
 /// What a bind's program writes, for the variants that depend on it ([`WorldBind::flags`]).
@@ -109,8 +112,9 @@ pub mod kind {
     pub const PARTICLE_MOTION: u8 = 17;
     pub const BEAMS: u8 = 18;
     pub const HALOS: u8 = 19;
+    pub const HIGHLIGHT_GLOW: u8 = 20;
     /// One past the last.
-    pub const COUNT: u8 = 20;
+    pub const COUNT: u8 = 21;
 
     /// `k`'s name in a LIVE line.
     pub const fn name(k: u8) -> &'static str {
@@ -135,6 +139,7 @@ pub mod kind {
             PARTICLE_MOTION => "the particle velocity",
             BEAMS => "the light shafts",
             HALOS => "the light halos",
+            HIGHLIGHT_GLOW => "the highlight glow",
             _ => "a world pass",
         }
     }
@@ -146,7 +151,7 @@ const SSR_REC_FIRST: usize = 2;
 const COLOUR_TARGETS: i32 = 8;
 const PREPASS_TARGETS: i32 = 2;
 
-/// The pass's frame inputs (C# mirror `RustAlloyWorldFrame`, 336 bytes).
+/// The pass's frame inputs (C# mirror `RustAlloyWorldFrame`, 352 bytes).
 #[derive(Clone, Copy, Debug, Default, Pod, Zeroable)]
 #[repr(C)]
 pub struct WorldFrame {
@@ -185,6 +190,12 @@ pub struct WorldFrame {
     /// Record into the render pass the shim opened around the bytes (its attachments, viewport and scissor, and
     /// the arena already uploaded), rather than opening one: the coverage tail draws after the shim's seed.
     pub inside: u8,
+    /// The viewport's origin in the attachments (the display's, for a pass over the screen).
+    pub viewport_x: i32,
+    pub viewport_y: i32,
+    /// The screen's [`Format`] (for [`targets::SCREEN`]).
+    pub screen: u8,
+    pub _pad: [u8; 7],
 }
 
 /// One program bind: what the shim's issue loop bound when the program or the diffuse changed (C# mirror
@@ -390,7 +401,7 @@ impl WorldState {
             } else {
                 arena.upload(e);
                 let n = usize::try_from(f.n_colors).unwrap_or(0).min(MAX_COLORS);
-                let viewport = Rect { x: 0, y: 0, w: f.viewport_w, h: f.viewport_h };
+                let viewport = Rect { x: f.viewport_x, y: f.viewport_y, w: f.viewport_w, h: f.viewport_h };
                 let depth = (!f.depth.image.is_null()).then_some(f.depth);
                 Recorder::open(e, &f.colors[..n], depth, viewport, (0.0, 1.0))
             };
@@ -605,6 +616,12 @@ pub fn pipe_state(f: &WorldFrame, b: &WorldBatch, prog_flags: u8) -> Option<Pipe
             } else {
                 masked(ColorMask::all())
             };
+        }
+        // the batch's pair into the screen
+        targets::SCREEN => {
+            t.depth = Format::Unknown as u8;
+            t.color_count = 1;
+            t.colors[0] = f.screen;
         }
         targets::COVER_DEPTH | targets::CAST => {
             t.color_count = 0;

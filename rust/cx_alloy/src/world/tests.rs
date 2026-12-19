@@ -628,6 +628,48 @@ fn a_halo_run_draws_its_instances_from_its_first_added_into_the_scene_layer_with
 }
 
 #[test]
+fn the_highlight_glow_draws_at_the_display_into_the_screen_in_its_format() {
+    let _serial = TEST_SERIAL.lock();
+    let dev = FakeDevice::new(1);
+    let (mut s, mut c) = (WorldState::fresh(0), ColourState::fresh(0));
+    let h = c.add(&dev, ShaderId(1), ShaderId(2), &plan(), "highlight glow");
+    let f = WorldFrame {
+        index: BufferId::NULL,
+        commands: BufferId::NULL,
+        counts: BufferId::NULL,
+        depth: DepthAttachment::default(),
+        n_colors: 1,
+        kind: kind::HIGHLIGHT_GLOW,
+        viewport_x: 7,
+        viewport_y: 9,
+        screen: Format::Rgba8 as u8,
+        ..frame()
+    };
+    let quads = WorldBatch {
+        plain: plain::INSTANCED,
+        group: 4,
+        blend: 19,
+        depth: DepthState { test: 0, write: 0, compare: CompareOp::Always as u8 },
+        ..plain(0, 0, targets::SCREEN, true)
+    }
+    .with_len(6);
+    let r = run(&mut s, &mut c, &dev, &f, &mut [quads], &[bind(h)]);
+    assert_eq!((r.out.status, r.out.drawn, r.out.draws), (status::RECORDED, 1, 1));
+    let seen: Vec<_> = cmds(&r.words)
+        .into_iter()
+        .filter_map(|c| match c {
+            Cmd::SetViewport(v) => Some((v.x, v.y, v.w, v.h, 0)),
+            Cmd::Draw(d) => Some((d.verts as i32, d.insts as i32, d.first_vert as i32, d.first_inst as i32, 1)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(seen, vec![(7, 9, f.viewport_w, f.viewport_h, 0), (4, 6, 0, 0, 1)], "one instanced strip at the display");
+    let p = dev.s.borrow().last_pipe.unwrap();
+    assert_eq!((p.targets.depth, p.targets.color_count, p.targets.colors[0]), (Format::Unknown as u8, 1, Format::Rgba8 as u8));
+    assert_eq!((p.blend[0].src_rgb, p.blend[0].dst_rgb), (BlendFactor::One as u8, BlendFactor::One as u8), "added");
+}
+
+#[test]
 fn a_plain_batch_with_no_commands_sits_out_and_a_cast_clamps() {
     let _serial = TEST_SERIAL.lock();
     let dev = FakeDevice::new(1);

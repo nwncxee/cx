@@ -200,7 +200,7 @@ mod tests {
 
     #[test]
     fn the_mirrors_have_their_sizes() {
-        assert_eq!(cxrs_alloy_world_abi_size(0), 336);
+        assert_eq!(cxrs_alloy_world_abi_size(0), 352);
         assert_eq!(cxrs_alloy_world_abi_size(1), 56);
         assert_eq!(cxrs_alloy_world_abi_size(2), 72);
         assert_eq!(cxrs_alloy_world_abi_size(3), 24);

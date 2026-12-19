@@ -63,7 +63,7 @@ public sealed unsafe partial class AlloyRenderer
                        WorldKindOit = 5, WorldKindBlended = 6, WorldKindWater = 7, WorldKindGlow = 8, WorldKindProbe = 9,
                        WorldKindMirror = 10, WorldKindMover = 11, WorldKindGrass = 12, WorldKindGrassCast = 13, WorldKindGrassMotion = 14,
                        WorldKindParticles = 15, WorldKindParticlesGlow = 16, WorldKindParticleMotion = 17, WorldKindBeams = 18,
-                       WorldKindHalos = 19;
+                       WorldKindHalos = 19, WorldKindHighlightGlow = 20;
 
     /// <summary>A plain batch's draw (Rust `world::plain`): one of the commands the record is handed, its vertices, or
     /// its instances.</summary>
@@ -335,8 +335,9 @@ public sealed unsafe partial class AlloyRenderer
     /// <summary>The pipeline a plain batch (<see cref="VkWorldPlain"/>, <see cref="VkWorldDirect"/>) of program
     /// <paramref name="p"/> draws with, made ahead of its first record (a prewarm step). False when Rust refused the
     /// program or the pipeline (logged). Cold.</summary>
-    private static bool VkWorldPlainPipeline(VkBackend vk, VkProg p, bool strip, VkTargets targets, int blend = 0)
-        => VkWorldPipeline(vk, p, strip, targets, blend, default);
+    private static bool VkWorldPlainPipeline(VkBackend vk, VkProg p, bool strip, VkTargets targets, int blend = 0,
+                                             Format screen = default)
+        => VkWorldPipeline(vk, p, strip, targets, blend, default, screen);
 
     /// <summary>The pipeline an indexed batch (<see cref="VkWorldIndexed"/>) of arena format <paramref name="fmt"/>
     /// draws with, as <see cref="VkWorldPlainPipeline"/> makes a plain batch's.</summary>
@@ -344,13 +345,15 @@ public sealed unsafe partial class AlloyRenderer
         => VkWorldPipeline(vk, p, false, targets, blend, _vkc.Layouts[fmt]);
 
     /// <summary>Both prewarms: a batch's pipeline under its <paramref name="layout"/> (none for a plain batch).</summary>
-    private static bool VkWorldPipeline(VkBackend vk, VkProg p, bool strip, VkTargets targets, int blend, VertexLayoutId layout)
+    private static bool VkWorldPipeline(VkBackend vk, VkProg p, bool strip, VkTargets targets, int blend, VertexLayoutId layout,
+                                        Format screen = default)
     {
         ulong prog = VkRustProg(vk, p);
         if (prog == 0) return false;
         var f = new RustAlloyWorldFrame
         {
             DepthClamp = vk.HasDepthClamp ? (byte)1 : (byte)0, Compare = (byte)WorldDepth.NearerOrEqual, Samples = 1,
+            Screen = (byte)screen,
         };
         var b = new RustAlloyWorldBatch
         {
@@ -364,9 +367,10 @@ public sealed unsafe partial class AlloyRenderer
     /// (logged by Rust) when the device refused the recording.</summary>
     private static bool VkWorldFlush(CommandList cl, VkColourState s, int arena0, ReadOnlySpan<ColorAttachment> colors,
                                      in DepthAttachment depth, int w, int h, bool indirect, int phase, bool writesDepth = true,
-                                     BufferId commands = default)
+                                     BufferId commands = default, int x = 0, int y = 0, Format screen = default)
     {
-        if (!VkWorldRecord(s, arena0, colors, in depth, w, h, indirect, phase, writesDepth, commands: commands)) return false;
+        if (!VkWorldRecord(s, arena0, colors, in depth, w, h, indirect, phase, writesDepth, commands: commands, x: x, y: y, screen: screen))
+            return false;
         cl.AppendRust(_vkWorld.Bytes);
         return true;
     }
@@ -379,10 +383,12 @@ public sealed unsafe partial class AlloyRenderer
     /// right for the batches that sat out. A pass over the scene depth stales the snapshot unless
     /// <paramref name="writesDepth"/> says none of its draws write it. False (logged by Rust) when the device refused
     /// the recording. An indirect pass reads the cull's commands and counts for <paramref name="phase"/>, or the caller's
-    /// own <paramref name="commands"/> (with sorted runs only, which read no count).</summary>
+    /// own <paramref name="commands"/> (with sorted runs only, which read no count). The viewport is <paramref name="w"/> x
+    /// <paramref name="h"/> at (<paramref name="x"/>, <paramref name="y"/>); a pass over the screen names its format
+    /// <paramref name="screen"/>.</summary>
     private static bool VkWorldRecord(VkColourState s, int arena0, ReadOnlySpan<ColorAttachment> colors, in DepthAttachment depth,
                                       int w, int h, bool indirect, int phase, bool writesDepth = true, bool inside = false,
-                                      BufferId commands = default)
+                                      BufferId commands = default, int x = 0, int y = 0, Format screen = default)
     {
         VkWorldState k = _vkWorld;
         k.Collecting = false;
@@ -397,7 +403,7 @@ public sealed unsafe partial class AlloyRenderer
             LightRec = new ImageBinding(RustAnySlot, _vkdef.LightRec), Samples = (byte)_vkCover.Samples,
             SsrRecW = (byte)s.SsrRecW, DepthClamp = s.Dev!.HasDepthClamp ? (byte)1 : (byte)0,
             Indirect = indirect ? (byte)1 : (byte)0, Compare = (byte)WorldDepth.NearerOrEqual, Prepass = k.Prepass ? (byte)1 : (byte)0,
-            Kind = k.Kind, Inside = inside ? (byte)1 : (byte)0,
+            Kind = k.Kind, Inside = inside ? (byte)1 : (byte)0, ViewportX = x, ViewportY = y, Screen = (byte)screen,
         };
         for (int i = 0; i < colors.Length; i++) f.Colors[i] = colors[i];
         if (!depth.Image.IsNull && depth.Image == s.Depth)
