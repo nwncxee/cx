@@ -35,6 +35,8 @@ public sealed unsafe partial class InventoryService : IExtenderService
 
     private sealed class ScaleState { public float AppliedScale = float.NaN; public bool ModalWas, PositionDirty; public int EquipSeq, ServerPanelSeq, ExternalSeq; }
     private static readonly ScaleState _scale = new();
+    private sealed class CarryState { public Window? Win; }
+    private static readonly CarryState _carry = new();
 
     /// <summary>Design px of the window's two faces, × the window scale.</summary>
     private const float TextPx = 15f, SmallPx = 12f;
@@ -89,6 +91,7 @@ public sealed unsafe partial class InventoryService : IExtenderService
         TargetFire.SetCover(static (out IntPtr obj) => InventoryNative.Cover(_inv, out obj));
         ServerPolicy.AllowKnobs(InventoryKnobs.G.Name + ".");
         _window = NewWindow();
+        _carry.Win = NewCarryWindow(_inv);
         WindowSnap.Register(WindowSnap.Order.Inventory, SnapRectOut);
         WindowSnap.RegisterPlacing(PlacingFn);
         InitGold();
@@ -131,6 +134,37 @@ public sealed unsafe partial class InventoryService : IExtenderService
         EscAreaSecondary = () => inv.LootShown ? inv.LootRect() : null,
         OnFocusLost = () => { inv.CancelGestures(); Input(false); },   // a cut title drag still saves where it stopped
     };
+
+    /// <summary>The companion popup-band capture window active only while an item is sticky-carried via
+    /// <c>inventory.clickgrab</c>. Intercepts the second click anywhere (ahead of NUI, stock panels, and other CX windows),
+    /// tracks pointer motion across other windows, and cancels on Escape before closing NUI or the inventory.</summary>
+    internal static Window NewCarryWindow(InventoryWindow inv)
+    {
+        Window carry = new(0, 0, 0, 0)
+        {
+            Layer = UiLayer.Popup,
+            Focusable = false,
+            CapturesPointer = true,
+            DropUnderGui = Native.ModalPanelUp,
+            HitTestOverride = static (_, _) => false,
+            OnMouseButton = (down, button, x, y) =>
+                !Native.ModalPanelUp()
+                && (inv.StickyDragging || (!down && inv.NeedsStickyRelease(button)))
+                && Input(inv.MouseButton(down, button, x, y, InventoryNative.Mods(), UiHost.Clicks)),
+            OnMouseMotion = (x, y) =>
+                !Native.ModalPanelUp() && inv.StickyDragging && Input(inv.MouseMove(x, y)),
+            OnMouseWheel = dy =>
+                !Native.ModalPanelUp() && inv.StickyDragging && Input(inv.MouseWheel(dy)),
+            OnEscape = () =>
+                !Native.ModalPanelUp() && inv.StickyDragging && Input(inv.CancelStickyGrab()),
+            OnKey = (key, mods) =>
+                !Native.ModalPanelUp() && inv.StickyDragging && Input(inv.Key(key, mods)),
+            OnFocusLost = () => { inv.CancelGestures(); Input(false); },
+        };
+        carry.SuppressChords = inv.Open && inv.StickyDragging;
+        inv.StickyChanged = active => carry.SuppressChords = active;
+        return carry;
+    }
 
     /// <summary>Knob hooks: a size / pages / search change re-lays out on the next frame.</summary>
     internal static void Relayout() => _layoutDirty = true;
@@ -294,7 +328,11 @@ public sealed unsafe partial class InventoryService : IExtenderService
         switch (a.Kind)
         {
             case InvActKind.Close: Close(notify: true); return;
-            case InvActKind.CloseLoot: InventoryNative.UseObject(a.Other); return;
+            case InvActKind.CloseLoot:
+                InventoryNative.CloseContainer(InventoryNative.MyPanel());
+                _inv.Loot.Reset(InventoryModel.Invalid, System.Diagnostics.Stopwatch.GetTimestamp());
+                _layoutDirty = true;
+                return;
             case InvActKind.Aim:
                 InventoryNative.DoubleClick(a.Oid);
                 _inv.MarkPending(a);
@@ -467,6 +505,7 @@ public sealed unsafe partial class InventoryService : IExtenderService
 
         long now = System.Diagnostics.Stopwatch.GetTimestamp();
         bool modal = Native.ModalPanelUp();
+        if (modal && _inv.Dragging) _inv.CancelGestures();
         if (_scale.ModalWas && !modal) _inv.Model.Stale(now);
         _scale.ModalWas = modal;
         InventoryNative.ServerEvents(out int serverPanelSeq, out int serverPanelPage, out int externalSeq);
@@ -540,10 +579,9 @@ public sealed unsafe partial class InventoryService : IExtenderService
         TextRig.DrawBatch(_gridOver.AsSpan(), _gridOver.VertexCount, clip: true, cx: gx, cy: gy, cw: gw, ch: gh);
         TextRig.DrawBatch(_lootOver.AsSpan(), _lootOver.VertexCount, clip: true, cx: lx, cy: ly, cw: lw, ch: lh);
         TextRig.DrawBatch(_over.AsSpan(), _over.VertexCount);
-        if (_inv.DragIcon(out InvIcon d)) RadialIcons.Draw((IntPtr)d.Oid, d.X, d.Y, d.W, d.H, d.Alpha, d.CellsW, d.CellsH);
     }
 
-    /// <summary>Over every window and NUI: the item tooltip, which must not stay in the inventory's own band.</summary>
+    /// <summary>Over every window and NUI: the item tooltip and dragged/carried item icon, which must not stay in the inventory's own band.</summary>
     private static void DrawTip()
     {
         if (!_inv.Open || !GameGate.InGame || _text == null || _small == null || Native.ModalPanelUp()) return;
@@ -554,6 +592,7 @@ public sealed unsafe partial class InventoryService : IExtenderService
         _inv.DrawTip(b, _small, TextRig.ViewportW, TextRig.ViewportH, skin);
         skin?.Flush();
         TextRig.DrawBatch(b.AsSpan(), b.VertexCount);
+        if (_inv.DragIcon(out InvIcon d)) RadialIcons.Draw((IntPtr)d.Oid, d.X, d.Y, d.W, d.H, d.Alpha, d.CellsW, d.CellsH);
     }
 
     /// <summary>The <c>inventory.outline</c> halo radius at the window's text size.</summary>

@@ -77,6 +77,7 @@ public sealed unsafe partial class InventoryService
         int purse = InventoryNative.Gold();
         if (purse <= 0) { InventoryNative.Feedback("You have no gold to drop."); return; }
         SyncKeyboard();
+        _inv.CancelGestures();
         _goldState.EatDropUp = false;
         EndCarry();
         _gold.ShowGold(purse, Metrics.Scale, _inv.X + _inv.W * 0.5f, _inv.Y + _inv.H * 0.5f, TextRig.ViewportW, TextRig.ViewportH);
@@ -142,7 +143,7 @@ public sealed unsafe partial class InventoryService
             }
             return;
         }
-        if (over != null) return;   // the CX bar but no button under the point (its grip): not a drop on the world
+        if (over != null || UiInputService.NuiCovers(a.X, a.Y)) return;   // CX bar grip or NUI window: not a drop on the world
         IntPtr box = InventoryNative.GuiObjectAt(a.X, a.Y, out int tag);
         if (InventoryWindow.OffersOn(a, tag))
         {

@@ -758,6 +758,7 @@ flow in slot order; no rows is vanilla order, *Reset layout* drops the root kind
 | inventory.kilograms | Kilograms tooltip | T | off | U | L | — | Hovering the weight shows it in kilograms (1 lb = 0.4536 kg). The window itself keeps the game's pounds. |
 | inventory.esccontainerfirst | Esc closes container first | T | on | U | L | — | Pressing Escape while a container is open closes the container first and keeps your inventory open; a second press closes the inventory. Off closes both at once. |
 | inventory.dropground | Drag out to drop | T | on | U | L | — | Releasing a dragged item over the world acts as the stock panel does: on the ground it drops there, on another creature it offers a trade, on you or your associate a potion is drunk. Off: only quickbar drops leave the window. |
+| inventory.clickgrab | One-click to grab items | T | on | U | L | — | Clicking an item once picks it up onto the cursor so you can move it and click again to place or drop it, matching vanilla inventory behaviour. Holding and dragging still works. |
 | inventory.abovenui | Draw above NUI | T | off | U | L | — | Draws over the server's NUI windows and takes the clicks where they overlap. Off, a NUI window covers it. |
 | inventory.typeface / outline | — | D | default · off | C | L | Text | the inventory's element text rows; its text size follows its own *Size* row |
 | inventory.x / y / placed | — | S, T | window state | H | | — | |

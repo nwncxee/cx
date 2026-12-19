@@ -110,7 +110,7 @@ internal sealed partial class InventoryWindow
     private void LootTick(float dt)
     {
         if (!LootShown) return;
-        if (DragScroll && _drag && _mx >= Lx(Pad) && _mx < Lx(Pad + LootGridW))
+        if (DragScroll && Dragging && _mx >= Lx(Pad) && _mx < Lx(Pad + LootGridW))
         {
             float edge = Cell * S / 2f, gy0 = Ly(LootGridY), gy1 = Ly(LootGridY + LootViewRows * Cell);
             int run = _my >= gy0 && _my < gy0 + edge ? -1 : _my > gy1 - edge && _my < gy1 ? 1 : 0;
@@ -339,7 +339,7 @@ internal sealed partial class InventoryWindow
         for (int i = 0; i < Loot.Count && n < icons.Length; i++)
         {
             ref InvItem it = ref Loot.Items[i];
-            if (_drag && it.Oid == _dragOid) continue;
+            if (Dragging && it.Oid == _dragOid) continue;
             if (!LootCellRect(it.X, it.Y, out float ix, out float iy, it.H)) continue;
             float iw = Math.Max(1, it.W) * c, ih = Math.Max(1, it.H) * c;
             if (ItemTint(it) is uint tint and not 0) Fill(lu, ix + 1f, iy + 1f, ix + iw, iy + ih, tint, 0.32f);
@@ -359,7 +359,7 @@ internal sealed partial class InventoryWindow
     private void LootOver(VertexBatch lo, InvHit h)
     {
         float s = S;
-        if (_drag)
+        if (Dragging)
         {
             InvAction? a = LootDrop(h, describe: false);
             Footprint(h, LootModel.Cols, LootModel.Rows, out int x, out int y);

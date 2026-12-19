@@ -6,12 +6,14 @@
 use core::slice;
 
 use cx_core::services::inventory::{
-    EQUIPPED_ITEMS_COUNT, GOLD_CHIP_COUNT, GoldPromptCore, INVALID_OID, InvItemData, InvRect,
-    LOOT_MAX_ITEMS, LabelKey, LabelState, SLOT_COUNT, WornWarmupState, WorldHitData, centred_cell,
-    drop_cell, first_free_cell, fits_grid, flip_row, footprint_clamp, gold_apply_backspace,
-    gold_apply_digit, gold_chip_amount, gold_clamp_set, gold_step_mods, label_invalidate,
-    label_observe, label_reset, label_synced, loot_step_plan, pick_reading_order_item,
-    resolve_worn_ids, warmup_abort, warmup_reset, warmup_step,
+    EQUIPPED_ITEMS_COUNT, GOLD_CHIP_COUNT, GRAB_ACT_NONE, GRAB_PHASE_EAT_UP, GRAB_PHASE_IDLE,
+    GoldPromptCore, INVALID_OID, InvGrabState, InvItemData, InvRect, LOOT_MAX_ITEMS, LabelKey,
+    LabelState, SLOT_COUNT, WornWarmupState, WorldHitData, centred_cell, drop_cell,
+    first_free_cell, fits_grid, flip_row, footprint_clamp, gold_apply_backspace, gold_apply_digit,
+    gold_chip_amount, gold_clamp_set, gold_step_mods, grab_cancel, grab_motion, grab_press_left,
+    grab_press_other, grab_release_left, label_invalidate, label_observe, label_reset,
+    label_synced, loot_step_plan, pick_reading_order_item, resolve_worn_ids, warmup_abort,
+    warmup_reset, warmup_step,
 };
 use cx_host::runtime::frame::FrameHost;
 use cx_host::runtime::hooks::HookManager;
@@ -392,6 +394,77 @@ pub extern "C" fn cxrs_inv_centred_cell(px: f32, size: i32, count: i32) -> i32 {
 #[unsafe(no_mangle)]
 pub extern "C" fn cxrs_inv_drop_cell(hit: f32, origin: f32, size: i32, count: i32) -> i32 {
     drop_cell(hit, origin, size, count)
+}
+
+#[inline]
+fn sanitize_grab_phase(st: &mut InvGrabState) {
+    if st.phase > GRAB_PHASE_EAT_UP {
+        st.phase = GRAB_PHASE_IDLE;
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_inv_grab_press_left(
+    state: *mut InvGrabState,
+    on_item: u8,
+    same_item: u8,
+    clicks: i32,
+) -> u8 {
+    if state.is_null() {
+        return GRAB_ACT_NONE;
+    }
+    let st = unsafe { &mut *state };
+    sanitize_grab_phase(st);
+    grab_press_left(st, on_item != 0, same_item != 0, clicks)
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_inv_grab_motion(
+    state: *mut InvGrabState,
+    crossed_slop: u8,
+    is_ghost: u8,
+) -> u8 {
+    if state.is_null() {
+        return 0;
+    }
+    let st = unsafe { &mut *state };
+    sanitize_grab_phase(st);
+    u8::from(grab_motion(st, crossed_slop != 0, is_ghost != 0))
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_inv_grab_release_left(
+    state: *mut InvGrabState,
+    click_grab: u8,
+    can_sticky: u8,
+    quick_sell_handled: u8,
+) -> u8 {
+    if state.is_null() {
+        return GRAB_ACT_NONE;
+    }
+    let st = unsafe { &mut *state };
+    sanitize_grab_phase(st);
+    grab_release_left(st, click_grab != 0, can_sticky != 0, quick_sell_handled != 0)
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_inv_grab_press_other(state: *mut InvGrabState) -> u8 {
+    if state.is_null() {
+        return GRAB_ACT_NONE;
+    }
+    let st = unsafe { &mut *state };
+    sanitize_grab_phase(st);
+    grab_press_other(st)
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_inv_grab_cancel(state: *mut InvGrabState) -> u8 {
+    if state.is_null() {
+        return 0;
+    }
+    let st = unsafe { &mut *state };
+    sanitize_grab_phase(st);
+    u8::from(grab_cancel(st))
 }
 
 // ---------------------------------------------------------------------------
@@ -1127,5 +1200,14 @@ mod tests {
         let mut target = 0u32;
         assert_eq!(unsafe { cxrs_inv_gold_target(&ground, &mut target) }, 1);
         assert_eq!(target, INVALID_OID);
+
+        let mut gs = InvGrabState::default();
+        assert_eq!(unsafe { cxrs_inv_grab_press_left(&mut gs, 1, 0, 1) }, 1);
+        assert_eq!(unsafe { cxrs_inv_grab_release_left(&mut gs, 1, 1, 0) }, 3);
+        assert_eq!(unsafe { cxrs_inv_grab_motion(&mut gs, 0, 0) }, 1);
+        assert_eq!(unsafe { cxrs_inv_grab_press_left(&mut gs, 0, 0, 1) }, 4);
+        assert_eq!(unsafe { cxrs_inv_grab_release_left(&mut gs, 1, 1, 0) }, 7);
+        assert_eq!(unsafe { cxrs_inv_grab_press_other(&mut gs) }, 0);
+        assert_eq!(unsafe { cxrs_inv_grab_cancel(&mut gs) }, 0);
     }
 }

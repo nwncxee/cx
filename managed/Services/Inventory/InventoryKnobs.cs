@@ -10,7 +10,7 @@ namespace CX.Services.Inventory;
 internal static class InventoryKnobs
 {
     internal static readonly KnobGroup G;
-    internal static readonly Knob<bool> Enabled, DragDrop, Search, Kilograms, AboveNui, Placed, TakeAll, DragScroll, EscClosesContainerFirst;
+    internal static readonly Knob<bool> Enabled, DragDrop, Search, Kilograms, AboveNui, Placed, TakeAll, DragScroll, ClickGrab, EscClosesContainerFirst;
     internal static readonly Knob<string> Mode;
     internal static readonly Knob<float> Size, Opacity, X, Y;
     internal static readonly TextStyle Text;
@@ -49,6 +49,9 @@ internal static class InventoryKnobs
                               changed: InventoryService.Relayout).AllowServer();
         DragDrop = G.Toggle("dropground", "Drag out to world", true,
                             help: "Dropping a dragged item into the world drops it on the ground, trades it, or uses potions on characters. Off ignores world drops.").AllowServer();
+        ClickGrab = G.Toggle("clickgrab", "One-click to grab items", true,
+                             help: "Clicking an item once picks it up onto the cursor so you can move it and click again to place or drop it, matching vanilla inventory behaviour. Holding and dragging still works.",
+                             changed: InventoryService.Relayout).AllowServer();
         Kilograms = G.Toggle("kilograms", "Weight in kilograms", false,
                              help: "Shows item weight in kilograms in tooltips (1 lb = 0.45 kg) while keeping pounds on the main window.").AllowServer();
         EscClosesContainerFirst = G.Toggle("esccontainerfirst", "Esc closes container first", true,

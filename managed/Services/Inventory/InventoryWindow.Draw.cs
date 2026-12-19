@@ -185,7 +185,7 @@ internal sealed partial class InventoryWindow
                 if (skin != null) FitDraw(skin, KSil + i, bx0, by0, bx1, by1);
                 else UiText.Draw(under, small, b.Label, bx0 + 3f * s, by0 + 2f * s + small.Ascent, Tx3, bx1 - 2f * s);
             }
-            if (held.Oid != InventoryModel.Invalid && !(_drag && held.Oid == _dragOid) && n < icons.Length)
+            if (held.Oid != InventoryModel.Invalid && !(Dragging && held.Oid == _dragOid) && n < icons.Length)
             {
                 if (ItemTint(held) is uint tint and not 0) Fill(under, bx0 + 1f, by0 + 1f, bx1 - 1f, by1 - 1f, tint, 0.32f);
                 float iw = Math.Max(1, held.W) * Cell * s, ih = Math.Max(1, held.H) * Cell * s;
@@ -229,7 +229,7 @@ internal sealed partial class InventoryWindow
             for (int i = 0; i < Model.Count && n < icons.Length; i++)
             {
                 ref InvItem it = ref Model.Items[i];
-                if (_drag && it.Oid == _dragOid) continue;
+                if (Dragging && it.Oid == _dragOid) continue;
                 if (!CellRect(it.X, it.Y, out float ix, out float iy, it.H)) continue;
                 float iw = Math.Max(1, it.W) * c, ih = Math.Max(1, it.H) * c;
                 if (ItemTint(it) is uint tint and not 0) Fill(gridUnder, ix + 1f, iy + 1f, ix + iw, iy + ih, tint, 0.32f);
@@ -403,7 +403,7 @@ internal sealed partial class InventoryWindow
     private void EmitOver(VertexBatch over, VertexBatch gridOver, VertexBatch lootOver, GlyphAtlas small)
     {
         float s = S;
-        if (_drag)
+        if (Dragging)
         {
             InvItem it = Info(_dragOid);
             for (int i = 0; i < _slots.Length; i++)
@@ -470,7 +470,7 @@ internal sealed partial class InventoryWindow
     public bool DragIcon(out InvIcon icon)
     {
         icon = default;
-        if (!_drag) return false;
+        if (!Dragging) return false;
         float c = Cell * S;
         icon = new InvIcon(_dragOid, _mx - (_grabCx + 0.5f) * c, _my - (_grabCy + 0.5f) * c, _dragW * c, _dragH * c, 0.85f, _dragW, _dragH, 0);
         return true;
