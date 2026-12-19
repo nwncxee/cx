@@ -444,7 +444,6 @@ public static unsafe partial class RustHost
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
     private static extern uint cxrs_fluid_water_buoyancy_resolve_strength_milli(
-        uint mode,
         byte isCreature,
         byte isPlaceable,
         byte hasInst,
@@ -830,7 +829,6 @@ public static unsafe partial class RustHost
 
     /// <summary>Resolve effective buoyancy strength in <c>[0..2000]</c> milli-units via Verus-verified Rust.</summary>
     public static uint FluidWaterBuoyancyResolveStrengthMilli(
-        uint mode,
         bool isCreature,
         bool isPlaceable,
         bool hasInst,
@@ -840,7 +838,6 @@ public static unsafe partial class RustHost
         bool hasZone,
         uint zoneMilli)
         => cxrs_fluid_water_buoyancy_resolve_strength_milli(
-            mode,
             isCreature ? (byte)1 : (byte)0,
             isPlaceable ? (byte)1 : (byte)0,
             hasInst ? (byte)1 : (byte)0,

@@ -30,24 +30,12 @@ internal static partial class FluidWater
 
     internal const string ShdBobCs = "cx_flbob_cs";
 
-    private const uint BuoyModeOff = 0u, BuoyModeCreatures = 1u, BuoyModeAll = 2u;
     private const ObjFlag BuoyExcludeFlags = ObjFlag.Tile | ObjFlag.Sky | ObjFlag.Gui | ObjFlag.FogTint | ObjFlag.Border;
     private const byte BuoyKindNone = 0, BuoyKindVertical = 1, BuoyKindMatrix = 2;
 
-    /// <summary>Active buoyancy mode (<c>0=Off</c>, <c>1=Creatures</c>, <c>2=All</c>).</summary>
-    internal static uint BuoyancyMode
-    {
-        get
-        {
-            string v = Water.Buoyancy.V;
-            if (string.Equals(v, Water.BuoyancyModes[0], StringComparison.OrdinalIgnoreCase)) return BuoyModeOff;
-            if (string.Equals(v, Water.BuoyancyModes[2], StringComparison.OrdinalIgnoreCase)) return BuoyModeAll;
-            return BuoyModeCreatures;
-        }
-    }
-
-    /// <summary>True when fluid water and wave buoyancy are both enabled.</summary>
-    internal static bool BuoyancyActive => Active && BuoyancyMode != BuoyModeOff;
+    /// <summary>True while wave buoyancy runs, which is whenever fluid water does: what bobs is the server's to say
+    /// (per-instance <c>CxBuoyancy</c>, <c>placeables.2da</c>, <c>cx_water.2da</c>), so the player has no switch.</summary>
+    internal static bool BuoyancyActive => Active;
 
     /// <summary>True when at least one object currently has a non-zero buoyancy offset or tilt.</summary>
     internal static bool HasAnyBob => _s.BuoyActiveCount > 0;
@@ -407,8 +395,7 @@ internal static partial class FluidWater
     /// buoyancy springs via Verus-verified Rust. Hot: allocates nothing.</summary>
     private static void StepBuoyancy(FluidWaterState s, DbId scene, int frameSeq, float dt)
     {
-        uint mode = BuoyancyMode;
-        if (!Active || mode == BuoyModeOff)
+        if (!Active)
         {
             ClearBuoyancy(s);
             return;
@@ -466,7 +453,7 @@ internal static partial class FluidWater
                 uint tableMilli = 0u;
                 bool hasTable = isPlaceable && TryResolvePlaceableBuoyancyMilli(s, o, out tableMilli);
                 uint strengthMilli = RustHost.FluidWaterBuoyancyResolveStrengthMilli(
-                    mode, isCreature, isPlaceable, hasInst, instMilli, hasTable, tableMilli, hasZoneBuoy, zoneBuoyMilli);
+                    isCreature, isPlaceable, hasInst, instMilli, hasTable, tableMilli, hasZoneBuoy, zoneBuoyMilli);
                 if (strengthMilli == 0u && !tracked) continue;
 
                 Vector3 bmin = SceneDb.HitObjBMin[o];

@@ -16,7 +16,7 @@ When **Fluid water simulation** (`water.fluid`) is enabled, Alloy replaces stock
 - **Wind-driven 3D ocean swells:** A dual-cascade 256×256 JONSWAP GPU FFT ocean spectrum drives real 3D wave displacement, grazing Fresnel reflections, sunlit subsurface emerald crests, and breaking whitecaps with wind-stretched foam trails. Swell height and direction follow the area's live wind automatically.
 - **Automatic basin depth & fetch detection:** A 512×512 top-down solid-and-water heightmap measures both horizontal fetch and water depth. Tight fountains, reflecting pools, and ankle-deep creeks stay flat and calm so wave troughs never expose shallow floors, while harbors and coastal seas heave freely.
 - **Coupled 2D Navier-Stokes, ripple & foam clipmap:** A live 256×256 2D incompressible Navier-Stokes velocity and vorticity-confinement solver (clipped MacCormack advection + Red-Black SOR pressure projection) drives a local damped 2D ripple and advected-foam clipmap (64 m span on Low/Medium, 128 m on High, with smooth radial edge fade). It reacts to wading creatures (speed-scaled ripples, swirling turbulent wake eddies, lacy foam, and arcing spray), wave-surge collisions against walls, quays, and pilings, waterfall plunge jets, rain impacts, and spell shockwaves — rendering multi-layered cellular sea foam that fades naturally in and out without persistent static corner buildup.
-- **Wave buoyancy & bobbing (`water.buoyancy`):** Swimming creatures and waterline-touching placeables (static or dynamic — never tileset geometry, doors, or VFX) ride simulated waves via a 5-point GPU wave-height and slope probe and critically damped spring-damper, configured via per-instance `CxBuoyancy` (dynamic objects), `placeables.2da` `CxBuoyancy` (`ModelName` + `LowGore`), and `cx_water.2da` `Buoyancy` zone defaults.
+- **Wave buoyancy & bobbing:** Swimming creatures and waterline-touching placeables (static or dynamic — never tileset geometry, doors, or VFX) ride simulated waves via a 5-point GPU wave-height and slope probe and critically damped spring-damper, configured via per-instance `CxBuoyancy` (dynamic objects), `placeables.2da` `CxBuoyancy` (`ModelName` + `LowGore`), and `cx_water.2da` `Buoyancy` zone defaults.
 - **Waterfalls:** Automatic and opt-in (`cx_fluid_mode 4`) waterfall cascades integrate with the simulation for downward curtain flow, plunge-pool boil and radiating ripples, rock-ledge bounce spray, and spray-zone rock/creature soaking.
 - **Ballistic splashes & quay spill-over:** Breaking waves hitting quays, piers, hulls, and columns — as well as fast wading and spell impacts — launch GPU ballistic droplets and spray plumes that leave brief wet puddles when they land on decks and stone.
 - **Wave-washed ground wetness:** A persistent GPU ground-wetness clipmap tracks stone quays, riverbanks, beaches, pillars, and ship decks soaked by live wave run-up, overflow, splash droplets, foam wash, and standing puddles — visibly darkening and glossing wet ground before drying organically over 60 seconds (respecting `CX_SLOT_NOWET` opt-outs).
@@ -37,7 +37,6 @@ All fluid water settings live under **`/settings` → Graphics → Environment �
 | `water.caustics` | Underwater caustics | Slider | `1.0` (`0`–`2`, step `0.1`) | Advanced | Brightness of animated refracted light patterns on submerged riverbeds and shores (`0` = off). |
 | `water.foam` | Shore & crest foam | Slider | `1.0` (`0`–`2`, step `0.1`) | Advanced | Intensity of shoreline, obstacle, wake, river, and breaking-wave foam (`0` = off). |
 | `water.clarity` | Water clarity | Slider | `1.0` (`0.2`–`3`, step `0.1`) | Advanced | Controls Beer-Lambert absorption distance. Lower = murky swamp or river; higher = crystal-clear coastal sea. |
-| `water.buoyancy` | Wave buoyancy | Dropdown | `Creatures` (`Off` / `Creatures` / `All`) | User | Bobs swimming creatures (above 75% of standing height, never below ground) and optional placeables with simulated waves. `Creatures` = auto for creatures, opt-in via `CxBuoyancy` for placeables; `All` = auto for both unless pinned to `0`. |
 | `water.area` | Water area alias | Text | `""` | ChatOnly | Optional template area resref for instanced areas (`CreateArea`/`CopyArea`, which get synthetic `nw_<n>` resrefs) so they inherit `cx_water.2da` rows. Empty uses the live area resref. |
 
 #### Quality tiers (`water.fluid_quality`)
@@ -140,14 +139,11 @@ parameter int cx_fluid_mode 2
 
 ### Wave buoyancy and floating placeables (`CxBuoyancy`, `placeables.2da`, `cx_water.2da`)
 
-When both `water.fluid` and `water.buoyancy` are enabled, simulated waves gently lift and rock supported objects without altering their gameplay coordinates or walkmeshes:
+When `water.fluid` is enabled, simulated waves gently lift and rock supported objects without altering their gameplay coordinates or walkmeshes:
 
 - **Creatures:** When baseline water elevation (`WaterZ`, independent of momentary wave height) exceeds **75%** of a creature's high-water standing height, vertical bobbing ramps smoothly from `0` to full strength at **95%**. Creatures bob strictly vertically (no pitch or roll) and are hard-clamped against the ground so wave troughs never push feet beneath the terrain (dipping below zero only by whatever clearance a swim animation lifts the mesh above ground).
 - **Placeables:** Waterline-touching static and dynamic placeables (never tileset geometry, doors, or VFX) sample a 5-point wave height and chord slope across their footprint, bobbing vertically and gently pitching/rolling (up to `±0.26 rad`) around their waterline pivot. Up to 128 objects are tracked simultaneously, prioritizing creatures over placeables.
-- **Modes (`water.buoyancy`):**
-    - `Off`: Disables wave buoyancy for all objects.
-    - `Creatures` *(default)*: Swimming creatures bob automatically; placeables bob only if opted in via per-instance `CxBuoyancy`, `placeables.2da`, or `cx_water.2da` `Buoyancy`.
-    - `All`: Both swimming creatures and waterline-touching placeables bob automatically unless pinned to `0`.
+- **Who decides:** The server does. There is no player setting: swimming creatures bob automatically, and a placeable bobs only when the server opts it in through per-instance `CxBuoyancy`, `placeables.2da`, or `cx_water.2da` `Buoyancy`. A placeable that none of them names stays still.
 
 Buoyancy is authored in three layered places (never in `.mtr` files, so objects sharing a texture behave independently):
 
@@ -157,11 +153,11 @@ Buoyancy is authored in three layered places (never in `.mtr` files, so objects 
 2. **Model default (`placeables.2da`, static & dynamic):** Add an optional **`CxBuoyancy`** column to **`placeables.2da`**. CX matches rows case-insensitively by both **`ModelName`** and distinct **`LowGore`** entries, and vanilla NWN:EE ignores the extra column.
 3. **Zone default (`cx_water.2da` `Buoyancy`):** Sets a default or pin (`0`) for all placeables touching that water body.
 
-**Precedence:** `water.buoyancy = Off` → `0`; otherwise per-instance `CxBuoyancy` > explicit `0` pin (`placeables.2da` or `cx_water.2da`) > `placeables.2da` non-zero > `cx_water.2da` non-zero > creature `1.0` / `All` placeable `1.0` > `0`.
+**Precedence:** per-instance `CxBuoyancy` > explicit `0` pin (`placeables.2da` or `cx_water.2da`) > `placeables.2da` non-zero > `cx_water.2da` non-zero > creature `1.0` > `0` (an unnamed placeable).
 
 | Column | Range | Default | What it does |
 | --- | --- | --- | --- |
-| `CxBuoyancy` | `0`–`2` (float or int) | `****` (omitted) | `0` pins the placeable completely (never bobs, even in `All` mode); `1.0` gives natural wave bobbing (opts a placeable in under `Creatures` mode); values up to `2.0` increase liveliness for light flotsam; `****` leaves the placeable on the zone/mode default. If multiple rows share a `ModelName` or `LowGore`, `****` and malformed cells are skipped and the last explicit value wins. |
+| `CxBuoyancy` | `0`–`2` (float or int) | `****` (omitted) | `0` pins the placeable completely (it never bobs, whatever its water body says); `1.0` opts it in with natural wave bobbing; values up to `2.0` increase liveliness for light flotsam; `****` leaves the placeable on the zone default. If multiple rows share a `ModelName` or `LowGore`, `****` and malformed cells are skipped and the last explicit value wins. |
 
 #### Example `placeables.2da` rows
 
@@ -178,7 +174,7 @@ DEFAULT: ****
 
 ### Controlling fluid water per area or server
 
-- **Single-player / local modules:** Set area local variables such as `cx.water.fluid` (`int`: `0`/`1`), `cx.water.clarity` (`float`), `cx.water.foam` (`float`), `cx.water.caustics` (`float`), `cx.water.buoyancy` (`string`: `"Off"`, `"Creatures"`, `"All"`), or `cx.water.area` (`string`: template resref for `cx_water.2da`).
-- **Multiplayer servers:** Send `water.*` policy keys via `cx_policy` (NWScript) or `PolicySet` (C# / Anvil) — for example `water.clarity=0.45` in a murky swamp, `water.clarity=1.8` in a clear tropical cove, `water.buoyancy=all` / `water.buoyancy=creatures` / `water.buoyancy=off`, or `water.area=ar_template` inside an instanced area created via `CreateArea`/`CopyArea`. Leave `water.fluid_quality` unlocked for the player's GPU. See [Holdable Settings Reference](../server/holdable-settings.md).
+- **Single-player / local modules:** Set area local variables such as `cx.water.fluid` (`int`: `0`/`1`), `cx.water.clarity` (`float`), `cx.water.foam` (`float`), `cx.water.caustics` (`float`), or `cx.water.area` (`string`: template resref for `cx_water.2da`).
+- **Multiplayer servers:** Send `water.*` policy keys via `cx_policy` (NWScript) or `PolicySet` (C# / Anvil) — for example `water.clarity=0.45` in a murky swamp, `water.clarity=1.8` in a clear tropical cove, or `water.area=ar_template` inside an instanced area created via `CreateArea`/`CopyArea`. Leave `water.fluid_quality` unlocked for the player's GPU. See [Holdable Settings Reference](../server/holdable-settings.md).
 
 Next: want to tune other `.mtr` material properties like PBR metalness/roughness or weather opt-outs? Read [MTR Additions](mtr-additions.md).
