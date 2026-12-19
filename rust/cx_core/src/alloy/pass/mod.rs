@@ -7,6 +7,7 @@ pub mod cover;
 pub mod cull;
 pub mod deferred;
 pub mod env;
+pub mod fluid_fx;
 pub mod fog;
 pub mod light_grid;
 pub mod lighting;
