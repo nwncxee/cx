@@ -88,6 +88,7 @@ pub mod stack;
 pub mod sky;
 pub mod sky_view;
 pub mod ssao;
+pub mod ssr;
 pub mod weather;
 pub mod world;
 
@@ -153,6 +154,8 @@ pub const PASS_WEATHER: u8 = 54;
 pub const PASS_OIT: u8 = 60;
 /// The alpha-to-coverage layer ([`cover`]): its seed and resolve, two reflected slots.
 pub const PASS_COVER: u8 = 61;
+/// Screen-space reflections ([`ssr`]): four compute slots, three reflected ones.
+pub const PASS_SSR: u8 = 62;
 
 /// Loads one program slot of `pass`. 0 or a refusal code; [`status::BAD_SLOT`] for an unknown pass or slot.
 pub fn load_program(dev: &impl PassDevice, pass: u8, slot: u8, a: &[u8], b: &[u8], last: bool) -> u8 {
@@ -168,6 +171,7 @@ pub fn load_program(dev: &impl PassDevice, pass: u8, slot: u8, a: &[u8], b: &[u8
         PASS_LIGHT_GRID => light_grid::LIGHT_GRID.lock().load_program(dev, slot, a, b, last),
         PASS_WEATHER => weather::WEATHER.lock().load_program(dev, slot, a, b, last),
         PASS_OIT => oit::OIT.lock().load_program(dev, slot, a, b, last),
+        PASS_SSR => ssr::SSR.lock().load_program(dev, slot, a, b, last),
         _ => status::BAD_SLOT,
     }
 }
@@ -182,6 +186,7 @@ pub fn load_reflected(dev: &impl PassDevice, pass: u8, slot: u8, src: &reflect::
         PASS_STACK => stack::STACK.lock().load_reflected(dev, slot, src, last),
         PASS_OIT => oit::OIT.lock().load_reflected(dev, slot, src, last),
         PASS_COVER => cover::COVER.lock().load_reflected(dev, slot, src, last),
+        PASS_SSR => ssr::SSR.lock().load_reflected(dev, slot, src, last),
         _ => status::BAD_SLOT,
     }
 }
@@ -206,6 +211,7 @@ pub fn drop_programs(dev: &impl PassDevice, pass: u8) -> bool {
         PASS_WEATHER => weather::WEATHER.lock().drop_programs(dev),
         PASS_OIT => oit::OIT.lock().drop_programs(dev),
         PASS_COVER => cover::COVER.lock().drop_programs(dev),
+        PASS_SSR => ssr::SSR.lock().drop_programs(dev),
         _ => return false,
     }
     true
@@ -233,6 +239,7 @@ pub fn forget_device(key: usize) {
     weather::WEATHER.lock().forget(key);
     oit::OIT.lock().forget(key);
     cover::COVER.lock().forget(key);
+    ssr::SSR.lock().forget(key);
 }
 
 /// Serialises tests that share the process-wide owners (a test module, so the statics gate does not count it).

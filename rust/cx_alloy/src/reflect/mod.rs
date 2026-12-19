@@ -34,7 +34,7 @@ use cx_core::graphics::vk::spirv::{
 use cx_host::runtime::log::global_always;
 use cx_vk::error::{Outcome, Refusal};
 use cx_vk::execute::encode::{Bindings, Encoder};
-use cx_vk::pipeline::layout::{IMAGE_SLOTS, SAMPLED_SLOTS};
+use cx_vk::pipeline::layout::{IMAGE_SLOTS, SAMPLED_SLOTS, UNIFORM_SLOTS};
 use cx_vk::types::{
     AttachmentBlend, BlendFactor, BufferBinding, BufferDescFfi, BufferId, BufferUse, ColorAttachment, ImageBinding,
     ImageId, LoadOp, MemoryKind, PipelineDescFfi, PipelineId, Rect, SamplerId, ShaderId, ShaderKind, StoreOp,
@@ -232,6 +232,8 @@ pub struct Reflected {
     storage_images: Vec<u32>,
     engine: bool,
     impulses: bool,
+    /// The other uniform blocks the stages declare (a probe's harmonics), by binding.
+    blocks: Vec<u32>,
     pipes: [Pipe; PIPES],
     /// The entry a full cache replaces next.
     evict: usize,
@@ -265,6 +267,9 @@ pub struct Inputs<'a> {
     pub impulses: Option<BufferBinding>,
     /// A second target the draw writes (`None`: one target).
     pub beside: Option<Beside>,
+    /// The other uniform blocks by slot; one the program declares and this lacks binds `zero_ubo` (unless null).
+    pub blocks: &'a [BufferBinding],
+    pub zero_ubo: BufferId,
 }
 
 /// SPIR-V bytes as words, or \`None\` off a word.
@@ -318,6 +323,7 @@ impl Reflected {
             }
         }
         let (mut sampled, mut storage_images, mut engine, mut impulses) = (Vec::new(), Vec::new(), false, false);
+        let mut blocks = Vec::new();
         for o in src.opaques {
             let name = text(names, o.name).ok_or(Refusal::BadArg)?;
             let ty = text(names, o.ty).ok_or(Refusal::BadArg)?;
@@ -332,6 +338,10 @@ impl Reflected {
                 BIND_UNIFORM_BLOCK => {
                     engine |= o.binding == ENGINE_SLOT;
                     impulses |= o.binding == IMPULSES_SLOT;
+                    let other = ![LOOSE_SLOT, ENGINE_SLOT, IMPULSES_SLOT].contains(&o.binding);
+                    if other && o.binding < UNIFORM_SLOTS && !blocks.contains(&o.binding) {
+                        blocks.push(o.binding);
+                    }
                 }
                 BIND_SAMPLED | BIND_STORAGE_IMAGE | BIND_STORAGE_BLOCK => {}
                 _ => return Err(Refusal::BadArg),
@@ -356,6 +366,7 @@ impl Reflected {
             storage_images,
             engine,
             impulses,
+            blocks,
             pipes: [Pipe::default(); PIPES],
             evict: 0,
             stats: Stats::default(),
@@ -528,10 +539,10 @@ impl Reflected {
         Ok(1)
     }
 
-    /// Set 0 as the plan made at load binds it: `block`, the engine and impulse blocks the program reads, the sampled
-    /// images of `t` and the storage it declares.
+    /// Set 0 as the plan made at load binds it: `block`, the engine and impulse blocks the program reads, its other
+    /// blocks, the sampled images of `t` and the storage it declares.
     fn bind_set(&self, e: &mut Encoder, block: Option<BufferBinding>, t: &Inputs<'_>) {
-        let mut ubo = [BufferBinding::default(); 3];
+        let mut ubo = [BufferBinding::default(); UNIFORM_SLOTS as usize];
         let mut nu = 0;
         for b in [block, if self.engine { t.engine } else { None }, if self.impulses { t.impulses } else { None }]
             .into_iter()
@@ -539,6 +550,13 @@ impl Reflected {
         {
             ubo[nu] = b;
             nu += 1;
+        }
+        for &slot in &self.blocks {
+            let zero = (!t.zero_ubo.is_null()).then_some(BufferBinding { slot, buffer: t.zero_ubo, offset: 0, bytes: 0 });
+            if let Some(b) = t.blocks.iter().find(|b| b.slot == slot).copied().or(zero) {
+                ubo[nu] = b;
+                nu += 1;
+            }
         }
         let mut img = [ImageBinding::default(); SAMPLED_SLOTS as usize];
         let n = self.sampled_into(t, &mut img);
