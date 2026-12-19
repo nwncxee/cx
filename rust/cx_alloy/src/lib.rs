@@ -75,6 +75,7 @@ pub mod deferred;
 pub mod device;
 pub mod encoded;
 pub mod fog;
+pub mod light_grid;
 pub mod lightmap;
 pub mod motion;
 pub mod post;
@@ -141,6 +142,8 @@ pub const PASS_CASTER: u8 = 41;
 pub const PASS_DEFERRED: u8 = 51;
 /// The lightmap bake ([`lightmap`]): its encoder.
 pub const PASS_LIGHTMAP: u8 = 52;
+/// The light grid ([`light_grid`]): the froxel build and the baked tile-light volume's fill.
+pub const PASS_LIGHT_GRID: u8 = 53;
 
 /// Loads one program slot of `pass`. 0 or a refusal code; [`status::BAD_SLOT`] for an unknown pass or slot.
 pub fn load_program(dev: &impl PassDevice, pass: u8, slot: u8, a: &[u8], b: &[u8], last: bool) -> u8 {
@@ -153,6 +156,7 @@ pub fn load_program(dev: &impl PassDevice, pass: u8, slot: u8, a: &[u8], b: &[u8
         PASS_CULL => cull::CULL.lock().load_program(dev, slot, a),
         PASS_DEFERRED => deferred::DEFERRED.lock().load_program(dev, slot, a, b, last),
         PASS_LIGHTMAP => lightmap::LIGHTMAP.lock().load_program(dev, slot, a, b, last),
+        PASS_LIGHT_GRID => light_grid::LIGHT_GRID.lock().load_program(dev, slot, a, b, last),
         _ => status::BAD_SLOT,
     }
 }
@@ -185,6 +189,7 @@ pub fn drop_programs(dev: &impl PassDevice, pass: u8) -> bool {
         PASS_CASTER => caster::CASTER.lock().drop_programs(dev),
         PASS_DEFERRED => deferred::DEFERRED.lock().drop_programs(dev),
         PASS_LIGHTMAP => lightmap::LIGHTMAP.lock().drop_programs(dev),
+        PASS_LIGHT_GRID => light_grid::LIGHT_GRID.lock().drop_programs(dev),
         _ => return false,
     }
     true
@@ -208,6 +213,7 @@ pub fn forget_device(key: usize) {
     world::WORLD.lock().forget(key);
     caster::CASTER.lock().forget(key);
     lightmap::LIGHTMAP.lock().forget(key);
+    light_grid::LIGHT_GRID.lock().forget(key);
 }
 
 /// Serialises tests that share the process-wide owners (a test module, so the statics gate does not count it).

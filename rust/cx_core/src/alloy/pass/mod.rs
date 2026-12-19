@@ -5,6 +5,7 @@ pub mod cull;
 pub mod deferred;
 pub mod env;
 pub mod fog;
+pub mod light_grid;
 pub mod lighting;
 pub mod lightmap_gpu;
 pub mod lightmap_pack;
