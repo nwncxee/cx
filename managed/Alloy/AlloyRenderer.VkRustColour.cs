@@ -30,7 +30,17 @@ public sealed unsafe partial class AlloyRenderer
     private static ulong VkRustProg(VkBackend vk, VkProg p)
     {
         if (p.RustDev == vk.Handle) return p.Rust;
-        VkBindPlan plan = p.Plan ??= VkBindPlan.Build(p.Opaques);
+        p.Rust = VkRustAdd(vk, p.Vs, p.Fs, p.Plan ??= VkBindPlan.Build(p.Opaques), p.Label);
+        p.RustDev = vk.Handle;
+        if (p.Rust == 0)
+            _log?.Always($"AlloyRenderer: Rust REFUSED the Vulkan program {p.Label} (no vertex stage, or more bindings than the set holds) -- its draws sit out");
+        return p.Rust;
+    }
+
+    /// <summary>Modules <paramref name="vs"/> and <paramref name="fs"/> handed to Rust with <paramref name="plan"/>; its
+    /// handle, 0 when Rust refused them. Cold.</summary>
+    private static ulong VkRustAdd(VkBackend vk, ShaderId vs, ShaderId fs, VkBindPlan plan, string label)
+    {
         var e = new RustAlloyPlanEntry[plan.Ubos.Length + plan.Ssbos.Length + plan.Images.Length + plan.Sampled.Length];
         int n = 0;
         foreach (VkUboEntry u in plan.Ubos)
@@ -45,14 +55,10 @@ public sealed unsafe partial class AlloyRenderer
                 Binding = sm.Binding, Class = 3, Kind = (byte)sm.Kind, StandIn = (byte)sm.StandIn,
                 Flags = sm.ShadowSampler ? RustPlanShadow : (byte)0,
             };
-        byte[] label = Encoding.UTF8.GetBytes(p.Label.Length > 0 ? p.Label : "colour");
+        byte[] name = Encoding.UTF8.GetBytes(label.Length > 0 ? label : "colour");
         fixed (RustAlloyPlanEntry* pe = e)
-        fixed (byte* pl = label)
-            p.Rust = RustHost.cxrs_alloy_colour_prog_add(vk.Handle, p.Vs.Value, p.Fs.Value, pe, (nuint)n, pl, (nuint)label.Length);
-        p.RustDev = vk.Handle;
-        if (p.Rust == 0)
-            _log?.Always($"AlloyRenderer: Rust REFUSED the Vulkan program {p.Label} (no vertex stage, or more bindings than the set holds) -- its draws sit out");
-        return p.Rust;
+        fixed (byte* pl = name)
+            return RustHost.cxrs_alloy_colour_prog_add(vk.Handle, vs.Value, fs.Value, pe, (nuint)n, pl, (nuint)name.Length);
     }
 
     /// <summary><c>cx_alloy::colour::plan</c>'s entry flags.</summary>

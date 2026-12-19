@@ -67,6 +67,7 @@ extern crate alloc;
 extern crate std;
 
 pub mod bloom;
+pub mod caster;
 pub mod caster_gather;
 pub mod colour;
 pub mod device;
@@ -129,6 +130,8 @@ pub const PASS_SKY: u8 = 20;
 /// The opaque world (the depth prepass and the colour pass's opaque ranges): colour programs too; it only drops
 /// here.
 pub const PASS_WORLD: u8 = 40;
+/// The layered shadow caster bake's draw loop: colour programs too; it only drops here.
+pub const PASS_CASTER: u8 = 41;
 
 /// Loads one program slot of `pass`. 0 or a refusal code; [`status::BAD_SLOT`] for an unknown pass or slot.
 pub fn load_program(dev: &impl PassDevice, pass: u8, slot: u8, a: &[u8], b: &[u8], last: bool) -> u8 {
@@ -167,6 +170,7 @@ pub fn drop_programs(dev: &impl PassDevice, pass: u8) -> bool {
         PASS_STACK => stack::STACK.lock().drop_programs(dev),
         PASS_SKY => sky::SKY.lock().drop_programs(dev),
         PASS_WORLD => world::WORLD.lock().drop_programs(dev),
+        PASS_CASTER => caster::CASTER.lock().drop_programs(dev),
         _ => return false,
     }
     true
@@ -186,6 +190,7 @@ pub fn forget_device(key: usize) {
     colour::COLOUR.lock().forget(key);
     sky::SKY.lock().forget(key);
     world::WORLD.lock().forget(key);
+    caster::CASTER.lock().forget(key);
 }
 
 /// Serialises tests that share the process-wide owners (a test module, so the statics gate does not count it).

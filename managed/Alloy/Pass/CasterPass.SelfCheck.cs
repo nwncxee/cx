@@ -219,7 +219,7 @@ public sealed unsafe partial class CasterPass
                   // Content caster twin shader contract: captures post-body alpha and runs ordered Bayer dither on CX_CAST.
                   && AlloyRenderer.OwnedLitFsMain.Contains("coverage = CxHostPost(FragmentColor).a;")
                   && AlloyRenderer.OwnedLitFsMain.Contains("CxCastHash(uvec2(gl_FragCoord.xy) / uCastDither) > castA")
-                  && sizeof(VkContentPush) == VkGlsl.PushTailAt
+                  && sizeof(RustAlloyWorldPush) == VkGlsl.PushTailAt
                   // the coverage source is ONE answer for the draw and the caster: the diffuse alpha, except under a
                   // content pair that makes its own, which casts through its own caster twin instead
                   && CoverageLayer.HasCoverageSource((int)ShaderFeature.None)
