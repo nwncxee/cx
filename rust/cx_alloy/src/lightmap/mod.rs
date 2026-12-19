@@ -13,6 +13,7 @@
 //! The integer decisions are `cx_core::alloy::pass::lightmap_gpu` (Verus) and the readback size
 //! `lm_validate_readback_bytes`.
 
+use alloc::vec::Vec;
 use bytemuck::{Pod, Zeroable};
 use cx_core::alloy::pass::lighting::lightmap_bake::{lm_validate_area_union, lm_validate_readback_bytes};
 use cx_core::alloy::pass::lightmap_gpu::{BLOCK, PAGE, cell_in_band, enc_groups, read_bytes, scratch_cols_ok};
@@ -870,32 +871,34 @@ pub fn pipe_state(layout: VertexLayoutId, light: bool) -> PipeState {
     }
 }
 
-/// Devices whose bake state is held at once: the game's, and a second the self-checks open beside it (a capped
-/// device for the VRAM examples) without the first one's objects being forgotten undestroyed.
-const DEVICES: usize = 2;
-
-/// The bake's state per open device. A third device takes the slot not used last, which starts over as
-/// [`LightmapState::adopt`] does.
+/// The bake's state per open device: the game's, and any the self-checks open beside it (a capped device for the
+/// VRAM examples). A live device's state is never given to another device, since only its own device can destroy
+/// its objects; a slot is freed by [`LightmapDevices::forget`] when its device is destroyed, and a later device
+/// takes a freed slot before the list grows (it grows only when a device is first seen, never per frame).
 pub struct LightmapDevices {
-    slots: [LightmapState; DEVICES],
-    last: usize,
+    slots: Vec<LightmapState>,
 }
 
 impl LightmapDevices {
     pub const fn new() -> Self {
-        Self { slots: [LightmapState::fresh(0), LightmapState::fresh(0)], last: 0 }
+        Self { slots: Vec::new() }
     }
 
-    /// The state for the device `key`: its own slot, else an empty one, else the one not used last.
+    /// The state for the device `key`: its own slot, else a freed one, else a new one.
     pub fn on(&mut self, key: usize) -> &mut LightmapState {
-        let i = self
-            .slots
-            .iter()
-            .position(|s| s.key == key)
-            .or_else(|| self.slots.iter().position(|s| s.key == 0))
-            .unwrap_or((self.last + 1) % DEVICES);
-        self.last = i;
-        &mut self.slots[i]
+        let i = match self.slots.iter().position(|s| s.key == key) {
+            Some(i) => i,
+            None => match self.slots.iter().position(|s| s.key == 0) {
+                Some(i) => i,
+                None => {
+                    self.slots.push(LightmapState::fresh(key));
+                    self.slots.len() - 1
+                }
+            },
+        };
+        let s = &mut self.slots[i];
+        s.adopt(key);
+        s
     }
 
     /// [`LightmapState::load_program`] on `dev`'s state.

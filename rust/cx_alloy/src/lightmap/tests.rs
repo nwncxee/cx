@@ -374,3 +374,40 @@ fn a_second_device_keeps_the_first_ones_state() {
     assert_eq!(all.on(2).view(), LightmapView::default());
     assert_eq!(all.on(1).view(), held);
 }
+
+/// A third live device takes a slot of its own: the first two keep their objects (only their own device can destroy
+/// them, so a state handed to another device would leak them), and a slot freed by a destroyed device is reused
+/// before the list grows.
+#[test]
+fn a_third_device_leaves_the_live_ones_whole_and_reuses_a_freed_slot() {
+    let _serial = TEST_SERIAL.lock();
+    let devs = [FakeDevice::new(1), FakeDevice::new(2), FakeDevice::new(3)];
+    let mut all = LightmapDevices::new();
+    let mut out = LightmapOut::default();
+    for (k, d) in (1..).zip(&devs) {
+        all.on(k).scratch(d, HALF, true, &mut out);
+        assert_eq!(out.status, status::READY);
+    }
+    let held: Vec<LightmapView> = (1..=3).map(|k| all.on(k).view()).collect();
+    for (k, v) in (1..).zip(&held) {
+        assert_ne!(*v, LightmapView::default());
+        assert_eq!(all.on(k).view(), *v);
+    }
+    for d in &devs {
+        assert_eq!(d.live("image"), SCRATCH, "nothing a live device made was dropped undestroyed");
+    }
+    assert_eq!(all.slots.len(), 3);
+    // the first device still owns its scratch: remaking it at another width destroys the old six
+    all.on(1).scratch(&devs[0], PAGE, true, &mut out);
+    assert_eq!(out.status, status::READY);
+    assert_eq!(devs[0].live("image"), SCRATCH);
+    all.on(1).scratch(&devs[0], HALF, true, &mut out);
+    let first = all.on(1).view();
+    all.forget(2);
+    let fourth = FakeDevice::new(4);
+    all.on(4).scratch(&fourth, HALF, true, &mut out);
+    assert_eq!(out.status, status::READY);
+    assert_eq!(all.slots.len(), 3, "the freed slot is taken before the list grows");
+    assert_eq!(all.on(1).view(), first);
+    assert_eq!(all.on(3).view(), held[2]);
+}
