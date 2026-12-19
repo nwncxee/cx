@@ -66,6 +66,7 @@ extern crate alloc;
 #[cfg(test)]
 extern crate std;
 
+pub mod air;
 pub mod bloom;
 pub mod caster;
 pub mod caster_gather;
@@ -91,6 +92,7 @@ pub mod ssao;
 pub mod ssr;
 pub mod weather;
 pub mod world;
+pub mod wx_surface;
 
 #[cfg(test)]
 pub mod fake;
@@ -150,6 +152,10 @@ pub const PASS_LIGHTMAP: u8 = 52;
 pub const PASS_LIGHT_GRID: u8 = 53;
 /// The precipitation cull ([`weather`]): its compute stage.
 pub const PASS_WEATHER: u8 = 54;
+/// The weather surface maps ([`wx_surface`]): seven compute stages.
+pub const PASS_WX_SURFACE: u8 = 55;
+/// The air pass ([`air`]): the dust march (its lift and draws are colour programs).
+pub const PASS_AIR: u8 = 56;
 /// Order-independent transparency's composite ([`oit`]): two reflected slots, three compute ones.
 pub const PASS_OIT: u8 = 60;
 /// The alpha-to-coverage layer ([`cover`]): its seed and resolve, two reflected slots.
@@ -170,6 +176,8 @@ pub fn load_program(dev: &impl PassDevice, pass: u8, slot: u8, a: &[u8], b: &[u8
         PASS_LIGHTMAP => lightmap::LIGHTMAP.lock().load_program(dev, slot, a, b, last),
         PASS_LIGHT_GRID => light_grid::LIGHT_GRID.lock().load_program(dev, slot, a, b, last),
         PASS_WEATHER => weather::WEATHER.lock().load_program(dev, slot, a, b, last),
+        PASS_WX_SURFACE => wx_surface::WX_SURFACE.lock().load_program(dev, slot, a, b, last),
+        PASS_AIR => air::AIR.lock().load_program(dev, slot, a, b, last),
         PASS_OIT => oit::OIT.lock().load_program(dev, slot, a, b, last),
         PASS_SSR => ssr::SSR.lock().load_program(dev, slot, a, b, last),
         _ => status::BAD_SLOT,
@@ -209,6 +217,8 @@ pub fn drop_programs(dev: &impl PassDevice, pass: u8) -> bool {
         PASS_LIGHTMAP => lightmap::LIGHTMAP.lock().drop_programs(dev),
         PASS_LIGHT_GRID => light_grid::LIGHT_GRID.lock().drop_programs(dev),
         PASS_WEATHER => weather::WEATHER.lock().drop_programs(dev),
+        PASS_WX_SURFACE => wx_surface::WX_SURFACE.lock().drop_programs(dev),
+        PASS_AIR => air::AIR.lock().drop_programs(dev),
         PASS_OIT => oit::OIT.lock().drop_programs(dev),
         PASS_COVER => cover::COVER.lock().drop_programs(dev),
         PASS_SSR => ssr::SSR.lock().drop_programs(dev),
@@ -237,6 +247,8 @@ pub fn forget_device(key: usize) {
     lightmap::LIGHTMAP.lock().forget(key);
     light_grid::LIGHT_GRID.lock().forget(key);
     weather::WEATHER.lock().forget(key);
+    wx_surface::WX_SURFACE.lock().forget(key);
+    air::AIR.lock().forget(key);
     oit::OIT.lock().forget(key);
     cover::COVER.lock().forget(key);
     ssr::SSR.lock().forget(key);

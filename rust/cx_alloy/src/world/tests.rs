@@ -737,3 +737,91 @@ fn a_plain_batch_with_no_commands_sits_out_and_a_cast_clamps() {
     let r = run(&mut s, &mut c, &dev, &f, &mut batches, &[bind(h)]);
     assert_eq!((r.out.drawn, dev.live("pipeline")), (1, pipes), "the record takes the prewarmed pipeline");
 }
+
+#[test]
+fn the_precipitation_draws_its_commands_and_crowns_over_the_scene_and_after_the_resolve_alone() {
+    let _serial = TEST_SERIAL.lock();
+    let dev = FakeDevice::new(1);
+    let (mut s, mut c) = (WorldState::fresh(0), ColourState::fresh(0));
+    let h = c.add(&dev, ShaderId(1), ShaderId(2), &plan(), "rain");
+    let tested = DepthState { test: 1, write: 0, compare: CompareOp::GreaterEqual as u8 };
+    let f = WorldFrame { index: BufferId::NULL, counts: BufferId::NULL, kind: kind::WEATHER, ..frame() };
+    let crowns = WorldBatch { plain: plain::INSTANCED, group: 4, depth: tested, blend: 18, ..plain(0, 0, targets::PARTICLES, true) };
+    let mut batches = [
+        WorldBatch { depth: tested, blend: 18, ..plain(0, 0, targets::PARTICLES, true) },
+        WorldBatch { depth: tested, blend: 18, ..plain(0, 1, targets::PARTICLES, true) },
+        crowns.with_len(7),
+    ];
+    let r = run(&mut s, &mut c, &dev, &f, &mut batches, &[WorldBind { flags: flags::REACT, ..bind(h) }]);
+    assert_eq!((r.out.status, r.out.drawn, r.out.draws), (status::RECORDED, 3, 3));
+    let (mut fall, mut drawn) = (Vec::new(), Vec::new());
+    for c in cmds(&r.words) {
+        match c {
+            Cmd::DrawIndirect(d) => fall.push((d.commands, d.offset, d.max_draws)),
+            Cmd::Draw(d) => drawn.push((d.verts, d.insts, d.first_vert, d.first_inst)),
+            _ => {}
+        }
+    }
+    assert_eq!(fall, vec![(BufferId(30), 0, 1), (BufferId(30), 16, 1)], "the fall's command, then the drips'");
+    assert_eq!(drawn, vec![(4, 7, 0, 0)], "a crown is an instance of a four-vertex strip");
+    assert_eq!(dev.live("pipeline"), 1, "the three draw with one pipeline");
+    let p = dev.s.borrow().last_pipe.unwrap();
+    assert_eq!(p.topo, Topology::TriangleStrip as u8);
+    assert_eq!((p.targets.color_count, p.targets.colors[0], p.targets.colors[1]), (2, Format::Rgba16F as u8, Format::R8 as u8));
+    assert_eq!(p.targets.depth, Format::D32F as u8);
+    assert_eq!(
+        (p.blend[0].src_rgb, p.blend[0].dst_rgb, p.blend[0].src_a, p.blend[0].dst_a),
+        (BlendFactor::One as u8, BlendFactor::OneMinusSrcAlpha as u8, BlendFactor::One as u8, BlendFactor::OneMinusSrcAlpha as u8),
+        "premultiplied"
+    );
+    assert_eq!((p.blend[1].enable, p.blend[1].dst_rgb), (1, BlendFactor::OneMinusSrcColor as u8), "the mask takes coverage");
+    // after the resolve: one colour target, no depth and no mask
+    let late = WorldBatch { depth: DepthState::default(), blend: 18, ..plain(0, 0, targets::WEATHER_LATE, true) };
+    assert!(prewarm(&mut c, &dev, h, &f, &late, flags::REACT));
+    let p = dev.s.borrow().last_pipe.unwrap();
+    assert_eq!((p.targets.color_count, p.targets.colors[0], p.targets.depth), (1, Format::Rgba16F as u8, Format::Unknown as u8));
+    assert_eq!((p.blend[0].src_rgb, p.blend[0].dst_rgb), (BlendFactor::One as u8, BlendFactor::OneMinusSrcAlpha as u8));
+    assert_eq!(kind::name(kind::WEATHER_LATE), "the precipitation after the resolve");
+}
+
+#[test]
+fn the_storm_draws_its_sky_and_bolts_keeping_the_scene_alpha() {
+    let _serial = TEST_SERIAL.lock();
+    let dev = FakeDevice::new(1);
+    let (mut s, mut c) = (WorldState::fresh(0), ColourState::fresh(0));
+    let (sky, bolts) = (c.add(&dev, ShaderId(1), ShaderId(2), &plan(), "storm sky"), c.add(&dev, ShaderId(3), ShaderId(4), &plan(), "bolts"));
+    let tested = DepthState { test: 1, write: 0, compare: CompareOp::GreaterEqual as u8 };
+    let f = WorldFrame { index: BufferId::NULL, counts: BufferId::NULL, kind: kind::STORM, ..frame() };
+    let full = WorldBatch { plain: plain::INSTANCED, group: 3, depth: DepthState::default(), blend: 18, ..plain(0, 0, targets::STORM, true) };
+    let bolt = WorldBatch { plain: plain::INSTANCED, group: 4, depth: tested, blend: 19, ..plain(1, 0, targets::STORM, true) };
+    let mut batches = [full.with_len(1), bolt.with_len(5)];
+    let binds = [WorldBind { flags: flags::REACT, ..bind(sky) }, WorldBind { flags: flags::REACT, ..bind(bolts) }];
+    let r = run(&mut s, &mut c, &dev, &f, &mut batches, &binds);
+    assert_eq!((r.out.status, r.out.drawn, r.out.draws), (status::RECORDED, 2, 2));
+    let drawn: Vec<_> = cmds(&r.words)
+        .into_iter()
+        .filter_map(|c| match c {
+            Cmd::Draw(d) => Some((d.verts, d.insts, d.first_vert, d.first_inst)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(drawn, vec![(3, 1, 0, 0), (4, 5, 0, 0)], "the full-screen triangle, then a strip per segment");
+    let p = dev.s.borrow().last_pipe.unwrap();
+    assert_eq!((p.targets.color_count, p.targets.colors[0], p.targets.colors[1]), (2, Format::Rgba16F as u8, Format::R8 as u8));
+    assert_eq!(
+        (p.blend[0].src_rgb, p.blend[0].dst_rgb, p.blend[0].src_a, p.blend[0].dst_a),
+        (BlendFactor::One as u8, BlendFactor::One as u8, BlendFactor::Zero as u8, BlendFactor::One as u8),
+        "the bolts add, and keep the scene alpha"
+    );
+    assert_eq!((p.blend[1].enable, p.blend[1].dst_rgb), (1, BlendFactor::OneMinusSrcColor as u8), "the mask takes coverage");
+    // the clouds before the effects: the scene colour alone, premultiplied, its alpha kept
+    let clouds = WorldBatch { depth: tested, blend: 18, ..full.with_len(1) };
+    assert!(prewarm(&mut c, &dev, sky, &f, &WorldBatch { targets: targets::STORM_SKY, ..clouds }, flags::REACT));
+    let p = dev.s.borrow().last_pipe.unwrap();
+    assert_eq!((p.targets.color_count, p.targets.colors[0], p.targets.depth), (1, Format::Rgba16F as u8, Format::D32F as u8));
+    assert_eq!(
+        (p.blend[0].src_rgb, p.blend[0].dst_rgb, p.blend[0].src_a, p.blend[0].dst_a),
+        (BlendFactor::One as u8, BlendFactor::OneMinusSrcAlpha as u8, BlendFactor::Zero as u8, BlendFactor::One as u8)
+    );
+    assert_eq!(kind::name(kind::STORM_SKY), "the storm clouds");
+}

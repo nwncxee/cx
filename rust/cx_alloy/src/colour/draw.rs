@@ -7,7 +7,7 @@
 //! The same recorder serves a depth-only layered target (a caster pass: no colours, the depth at layer -1, one
 //! indirect-count draw per group) and a colour target with indexed draws.
 
-use cx_vk::execute::encode::Encoder;
+use cx_vk::execute::encode::{Bindings, Encoder};
 use cx_vk::types::{
     PUSH_CONSTANT_BYTES, BufferId, ColorAttachment, DepthAttachment, DepthState, DrawIndexedCmd, IndexBufferCmd, IndirectCmd, PipelineId,
     RasterState, Rect,
@@ -127,6 +127,11 @@ impl<'e> Recorder<'e> {
     /// Binds set 0 (the executor skips a set equal to the bound one).
     pub fn bind(&mut self, s: &SetScratch) {
         self.e.bind_set(0, &s.bindings());
+    }
+
+    /// Binds set 0 as the caller filled it, outside any plan (a pass's own stage).
+    pub fn bind_raw(&mut self, b: &Bindings<'_>) {
+        self.e.bind_set(0, b);
     }
 
     /// Pushes `data` at `offset` unless those exact bytes are what was pushed last at that offset.

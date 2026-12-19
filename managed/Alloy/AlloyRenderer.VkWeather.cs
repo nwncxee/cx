@@ -21,10 +21,10 @@ public sealed unsafe partial class AlloyRenderer
     {
         public VkBackend? Dev;
         public readonly VkProg?[] Prog = new VkProg?[3];
-        public readonly PipelineId[] Pipe = new PipelineId[3];
         public readonly Weather.Loc[] L = new Weather.Loc[2];
         public Weather.SpLoc Sp;
         public readonly bool[] Tried = new bool[3];
+        /// <summary>The mesh path's own pass over the scene; every other draw records through the world pass.</summary>
         public CommandList? Side;
         /// <summary>The cull stage's reflection; its pipeline is Rust's (<c>cx_alloy::weather</c>).</summary>
         public VkDefStage? Cull;
@@ -53,11 +53,9 @@ public sealed unsafe partial class AlloyRenderer
         public BufferId SplashBuf;
         public bool SplashPreTried;
         public VkProg? Motion;
-        public PipelineId MotionPipe;
         public Weather.Loc ML;
         public int MVp, MPrevVp, MJitter, MSize;
         public bool MotionTried, MotionLive;
-        public CommandList? MotionSide;
         /// <summary>The camera the weather pass drew with, for the velocity's contact fade and the late draw.</summary>
         public Matrix4x4 View, Proj;
         /// <summary>This frame's fall, drips and crowns wait for the late draw after the temporal resolve, lit or flat; a late
@@ -65,8 +63,9 @@ public sealed unsafe partial class AlloyRenderer
         public bool Late, Lit, LateFailed;
         /// <summary>The splash program is ready this frame: with <see cref="Late"/>, the crowns wait for the late draw.</summary>
         public bool Splashed;
-        /// <summary>The rain, snow and splash pipelines without depth, for the frame after the resolve.</summary>
-        public readonly PipelineId[] LatePipe = new PipelineId[3];
+        /// <summary>The rain, snow and splash pipelines without depth, for the frame after the resolve, are made.</summary>
+        public readonly bool[] LateMade = new bool[3];
+        /// <summary>The mesh path's own pass after the resolve.</summary>
         public CommandList? LateSide;
         /// <summary>Where the late draw last said it drew; the scene until it first draws.</summary>
         public Weather.Site LateSaid;
@@ -95,6 +94,15 @@ public sealed unsafe partial class AlloyRenderer
     /// hands <see cref="DepthState.Write"/> to the flush, so this is the one place it is decided.</summary>
     private static readonly DepthState VkWxDepth = new(true, false, WorldDepth.NearerOrEqual);
 
+    /// <summary>After the resolve there is no depth target: each part tests the depth copy itself.</summary>
+    private static readonly DepthState VkWxLateDepth = default;
+
+    /// <summary>Every precipitation draw's engine blend pair: premultiplied, one and one minus the source alpha.</summary>
+    private const int VkWxBlend = 18;
+
+    /// <summary><c>cx_alloy::world::kind</c>: the precipitation over the scene, after the resolve, and its velocity.</summary>
+    private const byte WorldKindWeather = 21, WorldKindWeatherLate = 22, WorldKindWeatherMotion = 23;
+
     private static VkWxState _vkWx = new();
 
     /// <summary>Drop all compiled Vulkan weather programs, compute stages and pipelines on <paramref name="vk"/> while preserving buffers and overlay image.</summary>
@@ -106,14 +114,12 @@ public sealed unsafe partial class AlloyRenderer
         s.Cull = null;
         VkDefStageFree(vk, ref s.SplashPre);
         s.SplashPreTried = false;
-        for (int i = 0; i < s.Pipe.Length; i++)
+        for (int i = 0; i < s.Prog.Length; i++)
         {
-            vk.Destroy(s.Pipe[i]); s.Pipe[i] = default;
-            vk.Destroy(s.LatePipe[i]); s.LatePipe[i] = default;
             VkProgFree(vk, s.Prog[i]); s.Prog[i] = null;
             s.Tried[i] = false;
+            s.LateMade[i] = false;
         }
-        vk.Destroy(s.MotionPipe); s.MotionPipe = default;
         VkProgFree(vk, s.Motion); s.Motion = null;
         s.MotionTried = false;
         s.RainEmbedded = false;
@@ -179,19 +185,32 @@ public sealed unsafe partial class AlloyRenderer
         bool anyDraw = fall || drip || (splash && (!preRan || preN > 0));
         if (anyDraw)
         {
-            CommandList side = s.Side ??= new CommandList("vulkan weather", 1 << 14, log);
-            side.Reset();
             int arena0 = c.ArenaUsed;
-            side.SetViewport(0, 0, viewport[2], viewport[3]);
-            Matrix4x4 mv = view, mp = proj;
-            if (fall && !(mesh ? VkWxMeshDraw(vk, side, s, c, k, s.Kind, count, false, &mv, &mp, viewport, near, far, lit, log)
-                               : VkWxDraw(side, s, c, k, s.Kind, 0, view, proj, viewport, near, far, lit))) return false;
-            if (drip && !(mesh ? VkWxMeshDraw(vk, side, s, c, 0, 3, drips, false, &mv, &mp, viewport, near, far, lit, log)
-                               : VkWxDraw(side, s, c, 0, 3, 1, view, proj, viewport, near, far, lit))) return false;
-            if (splash && !VkSplashDraw(side, s, c, view, proj, viewport, near, far, lit, s.Pipe[VkSplashProg], false, preN, preRan)) return false;
             ReadOnlySpan<ColorAttachment> colors = [new(c.Hdr, 0, 0, LoadOp.Load, StoreOp.Store, default), VkReactiveAttach(c)];
-            VkFlushPass(cl, side, arena0, new RenderPassDesc(colors, new DepthAttachment(c.Depth, 0, 0, LoadOp.Load, StoreOp.Store, WorldDepth.Clear)),
-                        writesDepth: VkWxDepth.Write);
+            var depth = new DepthAttachment(c.Depth, 0, 0, LoadOp.Load, StoreOp.Store, WorldDepth.Clear);
+            // the world pass records no task and mesh stages: the mesh path's fall and drips take a pass of their own first
+            if (mesh && (fall || drip))
+            {
+                CommandList side = s.Side ??= new CommandList("vulkan weather mesh", 1 << 12, log);
+                side.Reset();
+                side.SetViewport(0, 0, viewport[2], viewport[3]);
+                Matrix4x4 mv = view, mp = proj;
+                if (fall && !VkWxMeshDraw(vk, side, s, c, k, s.Kind, count, false, &mv, &mp, viewport, near, far, lit, log)) return false;
+                if (drip && !VkWxMeshDraw(vk, side, s, c, 0, 3, drips, false, &mv, &mp, viewport, near, far, lit, log)) return false;
+                VkFlushPass(cl, side, arena0, new RenderPassDesc(colors, depth), writesDepth: VkWxDepth.Write);
+                arena0 = c.ArenaUsed;
+            }
+            VkWorldBegin(WorldKindWeather);
+            if ((!mesh && fall && !VkWxDraw(s, k, s.Kind, 0, view, proj, viewport, near, far, lit, false))
+                || (!mesh && drip && !VkWxDraw(s, 0, 3, 1, view, proj, viewport, near, far, lit, false))
+                || (splash && !VkSplashDraw(s, c, view, proj, viewport, near, far, lit, false, preN, preRan)))
+            {
+                VkWorldAbandon(arena0);
+                return false;
+            }
+            if (_vkWorld.NBatches == 0) VkWorldAbandon(arena0);
+            else if (!VkWorldFlush(cl, c, arena0, colors, in depth, viewport[2], viewport[3], indirect: false, phase: 0,
+                                   writesDepth: VkWxDepth.Write, commands: s.Cmd)) return false;
         }
         if ((fall || drip) && VkWxPathLine(s, vk, mesh ? Weather.WxPath.Mesh : Weather.WxPath.Compute) is { } said)
             log.Always($"{said} -- the {(snow ? "snow" : "rain")} is LIVE, {count} lattice point(s) and {drips} drip(s)");
@@ -199,12 +218,12 @@ public sealed unsafe partial class AlloyRenderer
     }
 
     /// <summary>The draw of <paramref name="kind"/> (1 rain, 2 snow, 3 drips) through program <paramref name="k"/>, its own
-    /// loose block, indirect from the cull's command <paramref name="slot"/>; false only when the arena is full.</summary>
-    private static bool VkWxDraw(CommandList side, VkWxState s, VkColourState c, int k, int kind, int slot, in Matrix4x4 view,
-                                 in Matrix4x4 proj, int* viewport, float near, float far, bool lit, ReadOnlySpan<ImageBinding> own = default)
+    /// loose block, indirect from the cull's command <paramref name="slot"/>, joins the world pass being gathered: over the
+    /// scene, or <paramref name="late"/> after the resolve. False only when the arena is full.</summary>
+    private static bool VkWxDraw(VkWxState s, int k, int kind, int slot, in Matrix4x4 view, in Matrix4x4 proj, int* viewport,
+                                 float near, float far, bool lit, bool late, ReadOnlySpan<ImageBinding> own = default)
     {
         VkProg p = s.Prog[k]!;
-        side.SetPipeline(s.Pipe[k]);
         Matrix4x4 v = view, pr = proj;
         Array.Clear(p.Block);
         LooseBlock.Capture(p.Members, p.Block);
@@ -218,8 +237,8 @@ public sealed unsafe partial class AlloyRenderer
         int loose = VkArena(p.Block), pass = VkArenaPass();
         if (loose < 0 || pass < 0) return false;
         ReadOnlySpan<BufferBinding> drops = [new(SsboSlots.WxDrops, s.Drops)];
-        VkBindSet(side, p, c, loose, pass, c.Slots, 0, default, drops, own);
-        side.DrawIndirect(s.Cmd, slot * 4 * sizeof(uint), 1);
+        if (VkWorldOwnBind(p, loose, drops, pass, 0, own))
+            VkWorldPlain(slot, true, late ? VkWxLateDepth : VkWxDepth, late ? VkTargets.WeatherLate : VkTargets.Particles, VkWxBlend);
         return true;
     }
 
@@ -469,11 +488,11 @@ public sealed unsafe partial class AlloyRenderer
         return true;
     }
 
-    /// <summary>The rain and footfall crowns, through the splash program on <paramref name="pipe"/>: in the scene, or
-    /// <paramref name="late"/> after the resolve, where each part tests the depth copy itself. False only when the arena is full.</summary>
-    private static bool VkSplashDraw(CommandList side, VkWxState s, VkColourState c, in Matrix4x4 view, in Matrix4x4 proj,
-                                     int* viewport, float near, float far, bool lit, PipelineId pipe, bool late,
-                                     int preN, bool preRan)
+    /// <summary>The rain and footfall crowns through the splash program, joining the world pass being gathered: in the
+    /// scene, or <paramref name="late"/> after the resolve, where each part tests the depth copy itself. False only when
+    /// the arena is full.</summary>
+    private static bool VkSplashDraw(VkWxState s, VkColourState c, in Matrix4x4 view, in Matrix4x4 proj, int* viewport,
+                                     float near, float far, bool lit, bool late, int preN, bool preRan)
     {
         if (preRan && preN == 0) return true;
         VkProg p = s.Prog[VkSplashProg]!;
@@ -509,26 +528,18 @@ public sealed unsafe partial class AlloyRenderer
         if (n == 0) return true;
         int loose = VkArena(p.Block), pass = VkArenaPass();
         if (loose < 0 || pass < 0) return false;
-        side.SetPipeline(pipe);
-        if (preRan)
-        {
-            ReadOnlySpan<BufferBinding> crowns = [new(SsboSlots.WxDrops, s.SplashBuf)];
-            VkBindSet(side, p, c, loose, pass, c.Slots, 0, default, crowns);
-        }
-        else
-        {
-            VkBindSet(side, p, c, loose, pass, c.Slots, 0);
-        }
-        side.Draw(4, n, 0, 0);
+        ReadOnlySpan<BufferBinding> crowns = [new(SsboSlots.WxDrops, s.SplashBuf)];
+        if (VkWorldOwnBind(p, loose, preRan ? crowns : default, pass))
+            VkWorldInstanced(0, n, 4, late ? VkWxLateDepth : VkWxDepth, late ? VkTargets.WeatherLate : VkTargets.Particles, VkWxBlend);
         return true;
     }
 
     /// <summary>Program <paramref name="k"/>'s name in logs and pipeline labels.</summary>
     private static string VkWxLabel(int k) => k == VkSplashProg ? "splash" : k == 1 ? "snow" : "rain";
 
-    /// <summary>The precipitation's premultiplied pipeline over <paramref name="p"/>: in the <paramref name="scene"/> it is
-    /// depth-tested against the frame's target and writes the reactive mask beside the colour; after the resolve it has
-    /// neither.</summary>
+    /// <summary>The mesh path's premultiplied pipeline over <paramref name="p"/>, as the world pass makes every other
+    /// precipitation draw's: in the <paramref name="scene"/> it is depth-tested against the frame's target and writes the
+    /// reactive mask beside the colour; after the resolve it has neither.</summary>
     private static PipelineDesc VkWxPipeDesc(VkProg p, string label, bool scene)
     {
         var d = new PipelineDesc
@@ -547,7 +558,8 @@ public sealed unsafe partial class AlloyRenderer
         return d;
     }
 
-    /// <summary>Program <paramref name="k"/> (0 rain, 1 snow, 2 splash) and its premultiplied pipeline, made once per device.</summary>
+    /// <summary>Program <paramref name="k"/> (0 rain, 1 snow, 2 splash) and its world pass pipeline over the scene, made once
+    /// per device.</summary>
     private static bool VkWxEnsure(VkBackend vk, VkWxState s, int k, ExtenderLog log)
     {
         if (s.Tried[k]) return s.Prog[k] != null;
@@ -589,9 +601,7 @@ public sealed unsafe partial class AlloyRenderer
             });
         }
         else LooseBlock.Resolve(p.Names, () => w.L[k] = Weather.VkLocs());
-        PipelineDesc d = VkWxPipeDesc(p, $"vk {label}", true);
-        s.Pipe[k] = vk.CreatePipeline(in d);
-        if (s.Pipe[k].IsNull) { VkProgFree(vk, p); return null; }
+        if (!VkWorldPlainPipeline(vk, p, true, VkTargets.Particles, VkWxBlend)) { VkProgFree(vk, p); return null; }
         return p;
     }
 
@@ -620,9 +630,9 @@ public sealed unsafe partial class AlloyRenderer
                 VkWxEnsure(vk, s, k, log);
                 if (Stopwatch.GetTimestamp() >= deadlineTicks) return false;
             }
-            if (s.Prog[k] != null && s.LatePipe[k].IsNull && !s.LateFailed)
+            if (s.Prog[k] != null && !s.LateMade[k] && !s.LateFailed)
             {
-                VkWxLatePipe(vk, s, k, log);
+                VkWxLateReady(vk, s, k, log);
                 if (Stopwatch.GetTimestamp() >= deadlineTicks) return false;
             }
         }

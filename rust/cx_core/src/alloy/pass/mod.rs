@@ -1,3 +1,4 @@
+pub mod air;
 pub mod area_border;
 pub mod bake_cache;
 pub mod caster_gather;
@@ -18,3 +19,4 @@ pub mod sky_view;
 pub mod ssao;
 pub mod ssr;
 pub mod weather;
+pub mod wx_surface;

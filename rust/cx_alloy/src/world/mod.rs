@@ -60,6 +60,12 @@ pub mod targets {
     /// The finished screen after the post stack, in the frame's [`WorldFrame::screen`] format, with no depth: the
     /// highlight glow.
     pub const SCREEN: u8 = 21;
+    /// The precipitation after the temporal resolve: the display frame alone, with no mask and no depth.
+    pub const WEATHER_LATE: u8 = 22;
+    /// The storm clouds over the bare sky: the scene colour alone over the scene depth, its alpha kept.
+    pub const STORM_SKY: u8 = 23;
+    /// The storm's flash scatter and bolts: the scene colour (its alpha kept) and the mask, over the scene depth.
+    pub const STORM: u8 = 24;
 }
 
 /// What a bind's program writes, for the variants that depend on it ([`WorldBind::flags`]).
@@ -115,8 +121,13 @@ pub mod kind {
     pub const HIGHLIGHT_GLOW: u8 = 20;
     /// The highlight's outline mask and the glow's occluder mask: the highlighted draws again, biased toward the eye.
     pub const HIGHLIGHT_MASK: u8 = 21;
+    pub const WEATHER: u8 = 22;
+    pub const WEATHER_LATE: u8 = 23;
+    pub const WEATHER_MOTION: u8 = 24;
+    pub const STORM_SKY: u8 = 25;
+    pub const STORM: u8 = 26;
     /// One past the last.
-    pub const COUNT: u8 = 22;
+    pub const COUNT: u8 = 27;
 
     /// `k`'s name in a LIVE line.
     pub const fn name(k: u8) -> &'static str {
@@ -143,6 +154,11 @@ pub mod kind {
             HALOS => "the light halos",
             HIGHLIGHT_GLOW => "the highlight glow",
             HIGHLIGHT_MASK => "the highlight mask",
+            WEATHER => "the precipitation",
+            WEATHER_LATE => "the precipitation after the resolve",
+            WEATHER_MOTION => "the precipitation velocity",
+            STORM_SKY => "the storm clouds",
+            STORM => "the storm flash and bolts",
             _ => "a world pass",
         }
     }
@@ -568,6 +584,18 @@ pub fn pipe_state(f: &WorldFrame, b: &WorldBatch, prog_flags: u8) -> Option<Pipe
             t.colors[1] = Format::R32Ui as u8;
         }
         targets::FORWARD => one(&mut t, Format::Rgba16F),
+        targets::WEATHER_LATE => {
+            one(&mut t, Format::Rgba16F);
+            t.depth = Format::Unknown as u8;
+        }
+        targets::STORM_SKY => one(&mut t, Format::Rgba16F),
+        targets::STORM => {
+            t.color_count = 2;
+            t.colors[0] = Format::Rgba16F as u8;
+            t.colors[1] = Format::R8 as u8;
+            let react = prog_flags & flags::REACT != 0;
+            blend[1] = if react { blend_of(BlendFactor::One, BlendFactor::OneMinusSrcColor) } else { masked(ColorMask::all()) };
+        }
         targets::GLOW | targets::MASK => one(&mut t, Format::Rgba8),
         targets::VELOCITY => one(&mut t, Format::Rg16F),
         targets::COVER => {
@@ -666,6 +694,10 @@ pub fn pipe_state(f: &WorldFrame, b: &WorldBatch, prog_flags: u8) -> Option<Pipe
     if b.blend != 0 && b.targets != targets::PREPASS {
         let k = b.blend - 1;
         blend[0] = blend_raw(colour::engine_factor(k >> 3), colour::engine_factor(k & 7));
+    }
+    if matches!(b.targets, targets::STORM_SKY | targets::STORM) {
+        blend[0].src_a = BlendFactor::Zero as u8;
+        blend[0].dst_a = BlendFactor::One as u8;
     }
     Some(PipeState {
         layout: b.layout,
