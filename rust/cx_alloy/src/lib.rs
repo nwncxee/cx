@@ -78,6 +78,7 @@ pub mod device;
 pub mod encoded;
 pub mod fog;
 pub mod hdr_space;
+pub mod highlight;
 pub mod light_grid;
 pub mod lightmap;
 pub mod motion;
@@ -169,6 +170,8 @@ pub const PASS_HDR_SPACE: u8 = 63;
 /// The environment probe ([`probe`]): three compute slots, loaded through `cxrs_alloy_probe_load` (each carries a
 /// reflected layout); they drop here.
 pub const PASS_PROBE: u8 = 64;
+/// The highlight's full-screen draws ([`highlight`]): three reflected slots.
+pub const PASS_HIGHLIGHT: u8 = 65;
 
 /// Loads one program slot of `pass`. 0 or a refusal code; [`status::BAD_SLOT`] for an unknown pass or slot.
 pub fn load_program(dev: &impl PassDevice, pass: u8, slot: u8, a: &[u8], b: &[u8], last: bool) -> u8 {
@@ -203,6 +206,7 @@ pub fn load_reflected(dev: &impl PassDevice, pass: u8, slot: u8, src: &reflect::
         PASS_OIT => oit::OIT.lock().load_reflected(dev, slot, src, last),
         PASS_COVER => cover::COVER.lock().load_reflected(dev, slot, src, last),
         PASS_SSR => ssr::SSR.lock().load_reflected(dev, slot, src, last),
+        PASS_HIGHLIGHT => highlight::HIGHLIGHT.lock().load_reflected(dev, slot, src, last),
         _ => status::BAD_SLOT,
     }
 }
@@ -232,6 +236,7 @@ pub fn drop_programs(dev: &impl PassDevice, pass: u8) -> bool {
         PASS_SSR => ssr::SSR.lock().drop_programs(dev),
         PASS_HDR_SPACE => hdr_space::HDR_SPACE.lock().drop_programs(dev),
         PASS_PROBE => probe::PROBE.lock().drop_programs(dev),
+        PASS_HIGHLIGHT => highlight::HIGHLIGHT.lock().drop_programs(dev),
         _ => return false,
     }
     true
@@ -264,6 +269,7 @@ pub fn forget_device(key: usize) {
     ssr::SSR.lock().forget(key);
     hdr_space::HDR_SPACE.lock().forget(key);
     probe::PROBE.lock().forget(key);
+    highlight::HIGHLIGHT.lock().forget(key);
 }
 
 /// Serialises tests that share the process-wide owners (a test module, so the statics gate does not count it).
