@@ -68,7 +68,7 @@ CX merges touching horizontal water tiles (`|ΔZ| ≤ 0.35 m`, XY gap `≤ 0.25 
 | `Foam` | No | `0`–`2` | Shore, rock-collar, and rapids foam multiplier. |
 | `Buoyancy` | No | `0`–`2` (float or int) | Zone default buoyancy multiplier for placeables touching this water body (`0` pins them completely). |
 
-**Precedence:** per-instance `CxBuoyancy` > explicit `0` pin (`placeables.2da` or `cx_water.2da`) > `placeables.2da` non-zero > `cx_water.2da` non-zero > creature `1.0` > `0` (an unnamed placeable).
+**Precedence:** `cx_water.2da` > `.mtr` (`cx_fluid_*`) > automatic basin detection (`auto`).
 
 #### Example `cx_water.2da`
 
