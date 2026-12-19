@@ -37,12 +37,10 @@ internal static unsafe partial class PostStack
         public bool SharpVibStock;
         /// <summary>Cached stock-override flags for folding gamma/vibrance into the resolve without per-frame allocations.</summary>
         public bool FoldChecked, FoldChainUp, GammaStock, VibFsStock, VibStock;
-        public ImageId A, B, Hist0, Hist1, FsrOut, FsrExposure;
+        public ImageId A, B, Hist0, Hist1;
         /// <summary>The history images' move-back count the resolve last saw: a move starts their contents over.</summary>
         public int HistMoves;
-        public int W, H, HistW, HistH, Cur, FsrW, FsrH;
-        /// <summary>The exposure last written into <see cref="FsrExposure"/>; NaN before the first.</summary>
-        public float FsrExposureSet = float.NaN;
+        public int W, H, HistW, HistH, Cur;
         public bool HistValid, Up;
         /// <summary>The last FSR dispatch started its history over.</summary>
         public bool FsrReset;
@@ -646,31 +644,11 @@ internal static unsafe partial class PostStack
         // draws unsmoothed. Per-view contexts if those views ever matter.
         if (fovY <= 0f || vk.FrameSize != (dw, dh)) return false;
         if (vk.FsrReady(rw, rh, dw, dh) is string why) { if (why != VkBackend.Settling) Fsr.Refuse(why, log); return false; }
-        if (s.FsrOut.IsNull || s.FsrW != dw || s.FsrH != dh)
-        {
-            vk.Destroy(s.FsrOut);
-            s.FsrOut = vk.CreateImage(new ImageDesc(ImageKind.Tex2D, Format.Rgba16F, dw, dh, 1, 1, 1, 1,
-                                                    ImageUse.Sampled | ImageUse.Storage | ImageUse.ColorTarget, "vk fsr output"));
-            s.FsrW = dw; s.FsrH = dh;
-            if (s.FsrOut.IsNull) { Fsr.Refuse($"its {dw}x{dh} output image was refused (logged above)", log); return false; }
-        }
-        if (s.FsrExposure.IsNull)
-        {
-            s.FsrExposure = vk.CreateImage(new ImageDesc(ImageKind.Tex2D, Format.R32F, 1, 1, 1, 1, 1, 1,
-                                                         ImageUse.Sampled | ImageUse.CopyDst, "vk fsr exposure"));
-            if (s.FsrExposure.IsNull) { Fsr.Refuse("its exposure image was refused (logged above)", log); return false; }
-        }
-        float exposure = Post.Exposure.V;
-        if (exposure != s.FsrExposureSet && vk.Upload(s.FsrExposure, 0, 0, MemoryMarshal.AsBytes(new ReadOnlySpan<float>(in exposure))))
-            s.FsrExposureSet = exposure;
+        RustAlloyFsrFrame f = Fsr.Frame(vk, hdr, depth, VkVelocity, AlloyRenderer.VkReactiveMask, rw, rh, dw, dh, near, far, fovY);
+        if (!Fsr.Begin(vk, ref f, log)) return false;
         if (!MotionVectors.Record(vk, cl, viewport, vp, vpClean, depth, log)) { Fsr.Refuse("the velocity pass did not build", log); return false; }
         Fsr.Note(rw, rh, dw, dh, log);
-        cl.BeginLabel("fsr"u8);
-        s.FsrReset = Fsr.TakeReset();
-        cl.Upscale(Fsr.Command(hdr, depth, VkVelocity, s.FsrExposure, s.FsrOut, rw, rh, PostChain.JitterX, PostChain.JitterY,
-                               Fsr.FrameMs(), near, far, fovY, s.FsrReset, AlloyRenderer.VkReactiveMask));
-        cl.EndLabel();
-        hdr = s.FsrOut;
+        if (!Fsr.Record(vk, cl, ref f, log, out s.FsrReset, ref hdr)) return false;
         viewport = full;
         return true;
     }
@@ -840,8 +818,8 @@ internal static unsafe partial class PostStack
         cmd = default;
         if (!DepthOfField.Wanted || fovY <= 0f || vk.FrameSize != (dw, dh)) return false;
         DepthOfField.Scene scene = DepthOfField.EngineScene();
-        bool ran = DepthOfField.Record(vk, cl, ref hdr, depth, viewport[2], viewport[3], in scene, Fsr.FrameMs() / 1000f,
-                                       near, far, log, out cmd, jitterUv);
+        bool ran = DepthOfField.RecordLanded(vk, cl, ref hdr, depth, viewport[2], viewport[3], in scene, Fsr.FrameMs() / 1000f,
+                                             near, far, log, out cmd, jitterUv);
         ShaderExposedRuntimeData rt = AlloyRenderer.Rt;
         DepthOfField.AskDepths(vk, cl, depth, dw, dh, depthW, depthH, in scene, rt.MouseX, rt.MouseY, near, far, log);
         return ran;
