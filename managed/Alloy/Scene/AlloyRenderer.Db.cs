@@ -1035,6 +1035,7 @@ public sealed unsafe partial class AlloyRenderer
         var f = default(RecordFrameState);
         f.HasModel = true;
         f.Model = SceneDb.PartWorld[part];
+        if (FluidWater.HasAnyBob) FluidWater.ApplyBuoyancyModel(WetRootObj(o), ref f.Model);
         // The keyhole lane is the stage's (1 = dissolving, gated on lit and feature); PartDissolve is the
         // inverse sense, and writing it here flipped every folded solid part to dissolving until the stage
         // flipped it back -- two record rewrites a fold, enough to push the frame into a whole-table upload.

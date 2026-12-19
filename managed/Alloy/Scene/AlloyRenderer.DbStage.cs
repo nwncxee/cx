@@ -342,6 +342,7 @@ public sealed unsafe partial class AlloyRenderer
         var f = default(RecordFrameState);
         f.HasModel = true;
         f.Model = SceneDb.PartWorld[part];
+        if (FluidWater.HasAnyBob) FluidWater.ApplyBuoyancyModel(WetRootObj(o), ref f.Model);
         f.Dissolve = dis ? 1f : 0f;
         Vector4 tint = SceneDb.ObjTint[o];
         f.Alpha = SceneDb.PartAlpha[part] * SceneDb.PartFade[part] * GhostAlpha(i, cls, Unseen.Alpha(o, tint.W, lit));
@@ -491,7 +492,8 @@ public sealed unsafe partial class AlloyRenderer
             && SceneDb.Objects.MarkAt(o) <= s.ObjClock
             && ((!FluidWater.HasAnyWet && ((int)_dData[i].Ext.Ext2.Y >> 4) == 0)
                 || !_oLit[i]
-                || _dData[i].Ext.Ext2.Y == FluidWater.PackExt2Y(_oParam[i].Ext.Ext2.Y, WetRootObj(o)));
+                || _dData[i].Ext.Ext2.Y == FluidWater.PackExt2Y(_oParam[i].Ext.Ext2.Y, WetRootObj(o)))
+            && (!FluidWater.HasAnyBob || !FluidWater.IsObjectBobbing(WetRootObj(o)));
     }
 
     /// <summary>Root object carrying shared submersion wetness for <paramref name="o"/> (creature body for

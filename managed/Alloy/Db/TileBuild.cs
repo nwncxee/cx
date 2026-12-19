@@ -568,7 +568,7 @@ public static partial class TileBuild
         // Never moves once placed, so a visible-set entry rather than a per-frame route. ObjFlag.Tile is
         // receiver class 1 and the LOD/weld skip, which is right for tileset geometry and WRONG for a Static
         // placeable, so the caller says which this is (seam-feed's ObjFlag contract).
-        SceneDb.ObjFlags[o] = (tile ? ObjFlag.Tile : ObjFlag.None)
+        SceneDb.ObjFlags[o] = (tile ? ObjFlag.Tile : (!walkmesh ? ObjFlag.Placeable : ObjFlag.None))
                             | (border ? ObjFlag.Border : ObjFlag.None)
                             | ObjFlag.Static;
         MergePlan plan = Plan(def);

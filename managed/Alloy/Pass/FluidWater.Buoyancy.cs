@@ -1,0 +1,555 @@
+using System;
+using System.Numerics;
+using System.Runtime.CompilerServices;
+using CX.Alloy.Db;
+using CX.Alloy.Mdl;
+using CX.Framework;
+
+namespace CX.Alloy;
+
+/// <summary>Live per-object wave buoyancy spring-damper and GPU probe state tracked by <see cref="FluidWater"/>.</summary>
+internal struct BuoyancyEntry
+{
+    public DbId ObjId;
+    public int ObjIdx;
+    public float PosX, PosY, BaseZ, WaterZ, Radius, RefHeight, GroundClearance;
+    public float WaveZ, SlopeX, SlopeY;
+    public float BobZ, BobVelZ, TiltX, TiltVelX, TiltY, TiltVelY;
+    public int FlowMode;
+    public bool HasAuthFlow, IsCreature, WantProbe, IsBobbing;
+    public int LastSeenFrame;
+    public Matrix4x4 DeltaMatrix;
+}
+
+internal static partial class FluidWater
+{
+    /// <summary>Maximum simultaneously tracked bobbing or wave-probed world objects (matches Rust <c>MAX_BUOYANCY_OBJECTS</c>).</summary>
+    internal const int MaxBuoyancyObjects = 128;
+
+    internal const string ShdBobCs = "cx_flbob_cs";
+
+    private const uint BuoyModeOff = 0u, BuoyModeCreatures = 1u, BuoyModeAll = 2u;
+    private const ObjFlag BuoyExcludeFlags = ObjFlag.Tile | ObjFlag.Sky | ObjFlag.Gui | ObjFlag.FogTint | ObjFlag.Border;
+    private const byte BuoyKindNone = 0, BuoyKindVertical = 1, BuoyKindMatrix = 2;
+
+    /// <summary>Active buoyancy mode (<c>0=Off</c>, <c>1=Creatures</c>, <c>2=All</c>).</summary>
+    internal static uint BuoyancyMode
+    {
+        get
+        {
+            string v = Water.Buoyancy.V;
+            if (string.Equals(v, Water.BuoyancyModes[0], StringComparison.OrdinalIgnoreCase)) return BuoyModeOff;
+            if (string.Equals(v, Water.BuoyancyModes[2], StringComparison.OrdinalIgnoreCase)) return BuoyModeAll;
+            return BuoyModeCreatures;
+        }
+    }
+
+    /// <summary>True when fluid water and wave buoyancy are both enabled.</summary>
+    internal static bool BuoyancyActive => Active && BuoyancyMode != BuoyModeOff;
+
+    /// <summary>True when at least one object currently has a non-zero buoyancy offset or tilt.</summary>
+    internal static bool HasAnyBob => _s.BuoyActiveCount > 0;
+
+    /// <summary>Total number of currently tracked buoyancy entries (probed or settling).</summary>
+    internal static int BuoyancyCount => _s.BuoyCount;
+
+    /// <summary>Number of objects with a non-zero active buoyancy offset or tilt.</summary>
+    internal static int BuoyancyActiveCount => _s.BuoyActiveCount;
+
+    /// <summary>Number of objects requesting a GPU wave-height/slope probe this frame.</summary>
+    internal static int BuoyancyProbeCount => _s.BuoyProbeCount;
+
+    /// <summary>Monotonic clock bumped when an object transitions between stationary and bobbing.</summary>
+    internal static int BuoyancyClock => _s.BuoyancyClock;
+
+    /// <summary>True when root object <paramref name="rootObjIdx"/> currently carries a buoyancy offset or tilt.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static bool IsObjectBobbing(int rootObjIdx)
+        => (uint)rootObjIdx < (uint)SceneDb.MaxObjects && _s.BuoyKindByObj[rootObjIdx] != BuoyKindNone;
+
+    /// <summary>Apply root object <paramref name="rootObjIdx"/>'s live wave bobbing offset or rigid waterline tilt
+    /// to a staged draw matrix (<paramref name="model"/>). Hot: allocation-free, never mutates <c>SceneDb</c>.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static void ApplyBuoyancyModel(int rootObjIdx, ref Matrix4x4 model)
+    {
+        FluidWaterState s = _s;
+        if (s.BuoyActiveCount == 0 || (uint)rootObjIdx >= (uint)SceneDb.MaxObjects) return;
+        byte k = s.BuoyKindByObj[rootObjIdx];
+        if (k == BuoyKindNone) return;
+        if (k == BuoyKindVertical) model.M43 += s.BuoyZByObj[rootObjIdx];
+        else model *= s.BuoyMatByObj[rootObjIdx];
+    }
+
+    /// <summary>Read live buoyancy state for root object <paramref name="rootObjIdx"/> (diagnostics/SelfCheck).</summary>
+    internal static bool TryGetBuoyancyState(
+        int rootObjIdx, out float bobZ, out float tiltX, out float tiltY, out float refHeight, out bool wantProbe, out bool active)
+    {
+        FluidWaterState s = _s;
+        if ((uint)rootObjIdx < (uint)SceneDb.MaxObjects)
+        {
+            int slot = s.BuoySlotByObj[rootObjIdx];
+            if ((uint)slot < (uint)s.BuoyCount && s.BuoyEntries[slot].ObjIdx == rootObjIdx)
+            {
+                ref BuoyancyEntry e = ref s.BuoyEntries[slot];
+                bobZ = e.BobZ;
+                tiltX = e.TiltX;
+                tiltY = e.TiltY;
+                refHeight = e.RefHeight;
+                wantProbe = e.WantProbe;
+                active = e.IsBobbing;
+                return true;
+            }
+        }
+        bobZ = tiltX = tiltY = refHeight = 0f;
+        wantProbe = active = false;
+        return false;
+    }
+
+    private static void ClearBuoyancy(FluidWaterState s)
+    {
+        bool hadActive = s.BuoyActiveCount > 0;
+        for (int i = 0; i < s.BuoyCount; i++)
+        {
+            int o = s.BuoyEntries[i].ObjIdx;
+            if ((uint)o < (uint)SceneDb.MaxObjects)
+            {
+                s.BuoySlotByObj[o] = -1;
+                s.BuoyKindByObj[o] = BuoyKindNone;
+                s.BuoyZByObj[o] = 0f;
+                s.BuoyMatByObj[o] = Matrix4x4.Identity;
+            }
+            s.BuoyEntries[i] = default;
+        }
+        s.BuoyCount = 0;
+        s.BuoyActiveCount = 0;
+        s.BuoyProbeCount = 0;
+        if (hadActive) s.BuoyancyClock++;
+    }
+
+    private static void RemoveBuoyAt(FluidWaterState s, int idx)
+    {
+        int o = s.BuoyEntries[idx].ObjIdx;
+        if ((uint)o < (uint)SceneDb.MaxObjects && s.BuoySlotByObj[o] == idx)
+        {
+            if (s.BuoyKindByObj[o] != BuoyKindNone) s.BuoyancyClock++;
+            s.BuoySlotByObj[o] = -1;
+            s.BuoyKindByObj[o] = BuoyKindNone;
+            s.BuoyZByObj[o] = 0f;
+            s.BuoyMatByObj[o] = Matrix4x4.Identity;
+        }
+        int last = --s.BuoyCount;
+        if (idx != last)
+        {
+            s.BuoyEntries[idx] = s.BuoyEntries[last];
+            int movedObj = s.BuoyEntries[idx].ObjIdx;
+            if ((uint)movedObj < (uint)SceneDb.MaxObjects)
+                s.BuoySlotByObj[movedObj] = (short)idx;
+        }
+        s.BuoyEntries[last] = default;
+    }
+
+    private static int AllocBuoySlot(FluidWaterState s, bool isCreature)
+    {
+        if (s.BuoyCount < MaxBuoyancyObjects)
+            return s.BuoyCount++;
+
+        int victim = -1;
+        for (int i = 0; i < s.BuoyCount; i++)
+        {
+            ref BuoyancyEntry e = ref s.BuoyEntries[i];
+            if (isCreature && !e.IsCreature)
+            {
+                victim = i;
+                break;
+            }
+            if (!e.WantProbe && !e.IsBobbing)
+            {
+                victim = i;
+                break;
+            }
+        }
+        if (victim < 0) return -1;
+
+        int oldObj = s.BuoyEntries[victim].ObjIdx;
+        if ((uint)oldObj < (uint)SceneDb.MaxObjects && s.BuoySlotByObj[oldObj] == victim)
+        {
+            if (s.BuoyKindByObj[oldObj] != BuoyKindNone) s.BuoyancyClock++;
+            s.BuoySlotByObj[oldObj] = -1;
+            s.BuoyKindByObj[oldObj] = BuoyKindNone;
+            s.BuoyZByObj[oldObj] = 0f;
+            s.BuoyMatByObj[oldObj] = Matrix4x4.Identity;
+        }
+        s.BuoyEntries[victim] = default;
+        return victim;
+    }
+
+    private static bool SampleBuoyancyWaterBox(
+        FluidWaterState s, float x, float y, out float waterZ, out int flowMode, out bool hasAuthFlow)
+    {
+        waterZ = s.RefWaterZ;
+        flowMode = 0;
+        hasAuthFlow = false;
+        int n = s.WaterBoxCount;
+        if (n <= 0) return false;
+        FluidWaterBox[] boxes = s.WaterBoxes;
+        float bestZ = float.NegativeInfinity;
+        bool hit = false;
+        for (int i = 0; i < n; i++)
+        {
+            ref FluidWaterBox b = ref boxes[i];
+            if (x < b.MinX - WaterBoxPadXY || x > b.MaxX + WaterBoxPadXY
+                || y < b.MinY - WaterBoxPadXY || y > b.MaxY + WaterBoxPadXY)
+                continue;
+            if (!float.IsFinite(b.WaterZ)) continue;
+            if (!hit || b.WaterZ > bestZ)
+            {
+                bestZ = b.WaterZ;
+                flowMode = b.FlowMode;
+                hasAuthFlow = (b.FlowVx * b.FlowVx + b.FlowVy * b.FlowVy) > 1e-4f;
+                hit = true;
+            }
+        }
+        if (hit) waterZ = bestZ;
+        return hit;
+    }
+
+    private static bool TryResolveMtrBuoyancy(int o, out float val)
+    {
+        val = 0f;
+        bool found = false;
+        RustPartRangeClamped rng = RustHost.P18DbSceneClampPartRange(
+            SceneDb.ObjPartFirst[o], SceneDb.ObjPartCount[o], SceneDb.MaxParts);
+        int end = rng.First + rng.Count;
+        for (int p = rng.First; p < end; p++)
+        {
+            MtrDef? m = SceneDb.PartMtr[p];
+            if (m == null || !m.HasFluidBuoyancy) continue;
+            float v = float.IsFinite(m.FluidBuoyancy) ? Math.Clamp(m.FluidBuoyancy, 0f, 2f) : 0f;
+            if (v <= 0f)
+            {
+                val = 0f;
+                return true;
+            }
+            if (!found || v > val)
+            {
+                val = v;
+                found = true;
+            }
+        }
+        return found;
+    }
+
+    private static float MeasureCreatureHeight(int o, float baseZ)
+    {
+        float modelH = 0f;
+        ModelDef? mdl = SceneDb.ObjModel[o];
+        if (mdl != null && mdl.BMax.Z > mdl.BMin.Z && float.IsFinite(mdl.BMax.Z + mdl.BMin.Z))
+        {
+            float sc = float.IsFinite(SceneDb.ObjScale[o]) ? Math.Clamp(SceneDb.ObjScale[o], 0.1f, 10f) : 1f;
+            modelH = (mdl.BMax.Z - mdl.BMin.Z) * sc;
+        }
+        float liveH = 0f;
+        Vector3 bmin = SceneDb.HitObjBMin[o];
+        Vector3 bmax = SceneDb.HitObjBMax[o];
+        if (bmin.Z <= bmax.Z && float.IsFinite(bmin.Z + bmax.Z) && bmax.Z > baseZ)
+            liveH = bmax.Z - baseZ;
+
+        uint self = SceneDb.Objects.IdAt(o).Value;
+        int visited = 0;
+        for (int k = SceneDb.FirstRider(o); k != 0 && visited < 32; k = SceneDb.NextRider(k - 1))
+        {
+            int c = k - 1;
+            if ((uint)c >= (uint)SceneDb.MaxObjects || !SceneDb.Objects.LiveAt(c)) continue;
+            if (SceneDb.RiderParent(c).Value != self) continue;
+            visited++;
+            if ((SceneDb.HitObjClass[c] & HitTest.ClassEffect) != 0) continue;
+            Vector3 cbmin = SceneDb.HitObjBMin[c];
+            Vector3 cbmax = SceneDb.HitObjBMax[c];
+            if (cbmin.Z <= cbmax.Z && float.IsFinite(cbmin.Z + cbmax.Z) && cbmax.Z > baseZ)
+                liveH = MathF.Max(liveH, cbmax.Z - baseZ);
+        }
+
+        float h = MathF.Max(modelH, liveH);
+        return h > 0.1f && float.IsFinite(h) ? Math.Clamp(h, 0.45f, 6.0f) : 1.8f;
+    }
+
+    private static void StepBuoyEntry(
+        FluidWaterState s,
+        int slot,
+        DbId id,
+        int o,
+        bool isCreature,
+        float px,
+        float py,
+        float baseZ,
+        float waterZ,
+        float radius,
+        float refHeight,
+        float groundClearance,
+        int flowMode,
+        bool hasAuthFlow,
+        float effWeight,
+        bool wantProbe,
+        float dt,
+        int frameSeq)
+    {
+        ref BuoyancyEntry e = ref s.BuoyEntries[slot];
+        if (!RustHost.FluidWaterStepBuoyancy(
+                e.BobZ, e.BobVelZ,
+                e.TiltX, e.TiltVelX,
+                e.TiltY, e.TiltVelY,
+                e.WaveZ, e.SlopeX, e.SlopeY,
+                effWeight, dt, isCreature, groundClearance,
+                out CxFluidBuoyancyStep step))
+            return;
+
+        bool isActive = step.Active != 0u;
+        byte prevKind = s.BuoyKindByObj[o];
+        byte nextKind = BuoyKindNone;
+        float bobZ = step.BobZ;
+        float tx = step.TiltX;
+        float ty = step.TiltY;
+        Matrix4x4 delta = Matrix4x4.Identity;
+
+        if (isActive && (MathF.Abs(bobZ) > 1e-4f || MathF.Abs(tx) > 1e-4f || MathF.Abs(ty) > 1e-4f))
+        {
+            if (isCreature)
+            {
+                nextKind = BuoyKindVertical;
+            }
+            else
+            {
+                nextKind = BuoyKindMatrix;
+                delta = Matrix4x4.CreateTranslation(-px, -py, -waterZ)
+                      * Matrix4x4.CreateRotationX(tx)
+                      * Matrix4x4.CreateRotationY(ty)
+                      * Matrix4x4.CreateTranslation(px, py, waterZ + bobZ);
+            }
+        }
+
+        e.ObjId = id;
+        e.ObjIdx = o;
+        e.PosX = px;
+        e.PosY = py;
+        e.BaseZ = baseZ;
+        e.WaterZ = waterZ;
+        e.Radius = radius;
+        e.RefHeight = refHeight;
+        e.GroundClearance = groundClearance;
+        e.BobZ = bobZ;
+        e.BobVelZ = step.BobVelZ;
+        e.TiltX = tx;
+        e.TiltVelX = step.TiltVelX;
+        e.TiltY = ty;
+        e.TiltVelY = step.TiltVelY;
+        e.FlowMode = flowMode;
+        e.HasAuthFlow = hasAuthFlow;
+        e.IsCreature = isCreature;
+        e.WantProbe = wantProbe;
+        e.IsBobbing = nextKind != BuoyKindNone;
+        e.LastSeenFrame = frameSeq;
+        e.DeltaMatrix = delta;
+
+        s.BuoySlotByObj[o] = (short)slot;
+        s.BuoyKindByObj[o] = nextKind;
+        s.BuoyZByObj[o] = nextKind == BuoyKindVertical ? bobZ : 0f;
+        s.BuoyMatByObj[o] = delta;
+        if ((prevKind == BuoyKindNone) != (nextKind == BuoyKindNone)) s.BuoyancyClock++;
+    }
+
+    /// <summary>Track swimming creatures and waterline-touching placeables, stepping critically damped wave
+    /// buoyancy springs via Verus-verified Rust. Hot: allocates nothing.</summary>
+    private static void StepBuoyancy(FluidWaterState s, DbId scene, int frameSeq, float dt)
+    {
+        uint mode = BuoyancyMode;
+        if (!Active || mode == BuoyModeOff)
+        {
+            ClearBuoyancy(s);
+            return;
+        }
+
+        int boxCount = s.WaterBoxCount;
+        DbList? objs = SceneDb.Scenes.Valid(scene) && SceneDb.SceneIsWorld[scene.Index]
+            ? SceneDb.SceneObjects[scene.Index]
+            : null;
+
+        if (objs != null && (boxCount > 0 || s.BuoyCount > 0))
+        {
+            int nObjs = objs.Count;
+            for (int k = 0; k < nObjs; k++)
+            {
+                DbId id = objs[k];
+                if (!SceneDb.Objects.Valid(id)) continue;
+                int o = id.Index;
+                if (!SceneDb.ObjVisible[o] || SceneDb.ObjKindOf[o] != ObjKind.Model) continue;
+                ObjFlag flags = SceneDb.ObjFlags[o];
+                if ((flags & BuoyExcludeFlags) != 0) continue;
+                if ((SceneDb.HitObjClass[o] & (HitTest.ClassEffect | HitTest.ClassDoor)) != 0) continue;
+                if (SceneDb.Objects.Valid(SceneDb.ObjAttachTo[o])) continue;
+
+                bool isCreature = (flags & ObjFlag.Creature) != 0;
+                bool isPlaceable = !isCreature && (flags & ObjFlag.Placeable) != 0;
+                if (!isCreature && !isPlaceable) continue;
+
+                int existing = s.BuoySlotByObj[o];
+                bool tracked = (uint)existing < (uint)s.BuoyCount && s.BuoyEntries[existing].ObjId == id;
+
+                Vector3 pos = SceneDb.ObjWorld[o].Translation;
+                if (!float.IsFinite(pos.X + pos.Y + pos.Z)) continue;
+
+                float waterZ = 0f;
+                int flowMode = 0;
+                bool hasAuthFlow = false;
+                bool overWater = boxCount > 0 && SampleBuoyancyWaterBox(
+                    s, pos.X, pos.Y, out waterZ, out flowMode, out hasAuthFlow);
+                if (!overWater && !tracked) continue;
+                if (!overWater)
+                {
+                    waterZ = s.BuoyEntries[existing].WaterZ;
+                    flowMode = s.BuoyEntries[existing].FlowMode;
+                    hasAuthFlow = s.BuoyEntries[existing].HasAuthFlow;
+                }
+
+                bool hasMtr = TryResolveMtrBuoyancy(o, out float mtrVal);
+                uint mtrMilli = hasMtr ? (uint)MathF.Round(Math.Clamp(mtrVal, 0f, 2f) * 1000f) : 0u;
+                uint strengthMilli = RustHost.FluidWaterBuoyancyResolveStrengthMilli(
+                    mode, isCreature, isPlaceable, hasMtr, mtrMilli);
+                if (strengthMilli == 0u && !tracked) continue;
+
+                Vector3 bmin = SceneDb.HitObjBMin[o];
+                Vector3 bmax = SceneDb.HitObjBMax[o];
+                bool hasHitBounds = bmin.Z <= bmax.Z && float.IsFinite(bmin.X + bmin.Y + bmin.Z + bmax.X + bmax.Y + bmax.Z);
+
+                float px = pos.X, py = pos.Y, baseZ = pos.Z;
+                float refHeight = tracked ? s.BuoyEntries[existing].RefHeight : 1.8f;
+                float radius = 0.45f;
+                float groundClearance = 0f;
+                float effWeight = 0f;
+                bool wantProbe = false;
+
+                if (isCreature)
+                {
+                    float measH = MeasureCreatureHeight(o, baseZ);
+                    refHeight = tracked ? MathF.Max(refHeight, measH) : measH;
+                    float subM = waterZ - baseZ;
+                    int subMm = (int)MathF.Round(Math.Clamp(subM * 1000f, -500_000f, 500_000f));
+                    uint hMm = (uint)MathF.Round(Math.Clamp(refHeight * 1000f, 400f, 6_000f));
+                    uint rampMilli = overWater && strengthMilli > 0u
+                        ? RustHost.FluidWaterCreatureBuoyancyRampMilli(subMm, hMm)
+                        : 0u;
+                    float rt = rampMilli * 0.001f;
+                    float ramp = rt * rt * (3f - 2f * rt);
+                    effWeight = ramp * (strengthMilli * 0.001f);
+                    wantProbe = overWater && strengthMilli > 0u && subM >= 0.60f * refHeight;
+                    groundClearance = (hasHitBounds && bmin.Z > baseZ) ? Math.Clamp(bmin.Z - baseZ, 0f, 1.5f) : 0f;
+                    float sr = SceneDb.ObjSphere[o].W;
+                    radius = sr > 0.1f && float.IsFinite(sr) ? Math.Clamp(sr * 0.35f, 0.30f, 1.2f) : 0.45f;
+                }
+                else
+                {
+                    float minZ = hasHitBounds ? bmin.Z : pos.Z - 0.25f;
+                    float maxZ = hasHitBounds ? bmax.Z : pos.Z + 0.25f;
+                    if (!hasHitBounds)
+                    {
+                        float sr = SceneDb.ObjSphere[o].W;
+                        if (sr > 0.05f && float.IsFinite(sr))
+                        {
+                            minZ = SceneDb.ObjSphere[o].Z - sr;
+                            maxZ = SceneDb.ObjSphere[o].Z + sr;
+                        }
+                    }
+                    bool touchesWater = overWater && minZ <= waterZ + 0.08f && maxZ >= waterZ - 0.15f;
+                    effWeight = touchesWater ? (strengthMilli * 0.001f) : 0f;
+                    wantProbe = touchesWater && strengthMilli > 0u;
+                    if (hasHitBounds)
+                    {
+                        px = (bmin.X + bmax.X) * 0.5f;
+                        py = (bmin.Y + bmax.Y) * 0.5f;
+                        radius = Math.Clamp(MathF.Max(bmax.X - bmin.X, bmax.Y - bmin.Y) * 0.5f, 0.30f, 3.0f);
+                    }
+                    else
+                    {
+                        float sr = SceneDb.ObjSphere[o].W;
+                        radius = sr > 0.1f && float.IsFinite(sr) ? Math.Clamp(sr * 0.65f, 0.30f, 3.0f) : 0.65f;
+                    }
+                }
+
+                if (!wantProbe && !tracked) continue;
+                int slot = tracked ? existing : AllocBuoySlot(s, isCreature);
+                if (slot < 0) continue;
+
+                StepBuoyEntry(
+                    s, slot, id, o, isCreature, px, py, baseZ, waterZ, radius, refHeight, groundClearance,
+                    flowMode, hasAuthFlow, effWeight, wantProbe, dt, frameSeq);
+            }
+        }
+
+        int activeCount = 0;
+        int probeCount = 0;
+        for (int i = s.BuoyCount - 1; i >= 0; i--)
+        {
+            ref BuoyancyEntry e = ref s.BuoyEntries[i];
+            if (e.LastSeenFrame != frameSeq)
+            {
+                if (!SceneDb.Objects.Valid(e.ObjId) || SceneDb.ObjScene[e.ObjIdx].Value != scene.Value)
+                {
+                    RemoveBuoyAt(s, i);
+                    continue;
+                }
+                StepBuoyEntry(
+                    s, i, e.ObjId, e.ObjIdx, e.IsCreature, e.PosX, e.PosY, e.BaseZ, e.WaterZ,
+                    e.Radius, e.RefHeight, e.GroundClearance, e.FlowMode, e.HasAuthFlow,
+                    effWeight: 0f, wantProbe: false, dt, frameSeq);
+            }
+            if (!e.IsBobbing && !e.WantProbe && MathF.Abs(e.BobZ) <= 1e-4f && MathF.Abs(e.BobVelZ) <= 1e-3f
+                && MathF.Abs(e.TiltX) <= 1e-4f && MathF.Abs(e.TiltY) <= 1e-4f)
+            {
+                RemoveBuoyAt(s, i);
+                continue;
+            }
+            if (e.IsBobbing) activeCount++;
+            if (e.WantProbe) probeCount++;
+        }
+        s.BuoyActiveCount = activeCount;
+        s.BuoyProbeCount = probeCount;
+    }
+
+    /// <summary>Pack all wave-probed buoyancy objects into GPU compute request vectors. Hot: allocates nothing.</summary>
+    internal static int PackBuoyancyProbes(Span<DbId> outIds, Span<Vector4> outReqs)
+    {
+        FluidWaterState s = _s;
+        int cap = Math.Min(MaxBuoyancyObjects, Math.Min(outIds.Length, outReqs.Length));
+        int count = 0;
+        for (int i = 0; i < s.BuoyCount && count < cap; i++)
+        {
+            ref BuoyancyEntry e = ref s.BuoyEntries[i];
+            if (!e.WantProbe) continue;
+            int code = 1 + (e.FlowMode & 7) + (e.HasAuthFlow ? 8 : 0);
+            outIds[count] = e.ObjId;
+            outReqs[count] = new Vector4(e.PosX, e.PosY, e.Radius, code);
+            count++;
+        }
+        return count;
+    }
+
+    /// <summary>Apply landed async GPU wave-height/slope samples back onto live tracked buoyancy entries.</summary>
+    internal static void ApplyBuoyancySamples(ReadOnlySpan<DbId> ids, ReadOnlySpan<Vector4> samples)
+    {
+        FluidWaterState s = _s;
+        int n = Math.Min(ids.Length, samples.Length);
+        for (int i = 0; i < n; i++)
+        {
+            DbId id = ids[i];
+            if (!SceneDb.Objects.Valid(id)) continue;
+            int o = id.Index;
+            int slot = s.BuoySlotByObj[o];
+            if ((uint)slot >= (uint)s.BuoyCount || s.BuoyEntries[slot].ObjId != id) continue;
+            Vector4 sample = samples[i];
+            if (!float.IsFinite(sample.X + sample.Y + sample.Z)) continue;
+            ref BuoyancyEntry e = ref s.BuoyEntries[slot];
+            e.WaveZ = Math.Clamp(sample.X, -1.5f, 1.5f);
+            e.SlopeX = Math.Clamp(sample.Y, -2.0f, 2.0f);
+            e.SlopeY = Math.Clamp(sample.Z, -2.0f, 2.0f);
+        }
+    }
+}

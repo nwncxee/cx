@@ -18,6 +18,7 @@ internal static partial class FluidWater
         bool wasEnabled = Water.Enabled.V;
         bool wasFluid = Water.Fluid.V;
         string wasQuality = Water.FluidQuality.V;
+        string wasBuoyancy = Water.Buoyancy.V;
         bool wasSplashes = Water.Splashes.V;
         float wasCaustics = Water.Caustics.V;
         float wasFoam = Water.Foam.V;
@@ -42,12 +43,15 @@ internal static partial class FluidWater
             CheckGroundWetness(check);
             CheckWaterlineGeometryAndAntiGlueing(check);
             CheckWaterfalls(check);
+            CheckNavierStokes(check);
+            CheckBuoyancy(check);
         }
         finally
         {
             Water.Enabled.SetTransient(wasEnabled);
             Water.Fluid.SetTransient(wasFluid);
             Water.FluidQuality.SetTransient(wasQuality);
+            Water.Buoyancy.SetTransient(wasBuoyancy);
             Water.Splashes.SetTransient(wasSplashes);
             Water.Caustics.SetTransient(wasCaustics);
             Water.Foam.SetTransient(wasFoam);
@@ -84,14 +88,22 @@ internal static partial class FluidWater
         check.Expect(Water.Splashes.ShowIf != null && !Water.Splashes.ShowIf()
                   && Water.WetLens.ShowIf != null && !Water.WetLens.ShowIf()
                   && Water.FluidQuality.ShowIf != null && !Water.FluidQuality.ShowIf()
+                  && Water.Buoyancy.ShowIf != null && !Water.Buoyancy.ShowIf()
                   && Water.Caustics.ShowIf != null && !Water.Caustics.ShowIf()
                   && Water.Foam.ShowIf != null && !Water.Foam.ShowIf()
                   && Water.Clarity.ShowIf != null && !Water.Clarity.ShowIf(),
             "fluid-dependent water controls stay hidden while water.fluid is off");
+        check.Expect(Water.Buoyancy.Default == "Creatures"
+                  && Water.Buoyancy.ChoiceCount == 3
+                  && Water.BuoyancyModes[0] == "Off"
+                  && Water.BuoyancyModes[1] == "Creatures"
+                  && Water.BuoyancyModes[2] == "All",
+            "water.buoyancy defaults to Creatures with Off/Creatures/All choices");
         Water.Fluid.SetTransient(true);
         Water.Splashes.SetTransient(true);
         check.Expect(Active && SplashesActive, "Active and SplashesActive turn on live");
         check.Expect(Water.Splashes.ShowIf!() && Water.WetLens.ShowIf!() && Water.FluidQuality.ShowIf!()
+                  && Water.Buoyancy.ShowIf!()
                   && Water.Caustics.ShowIf!() && Water.Foam.ShowIf!() && Water.Clarity.ShowIf!(),
             "fluid-dependent water controls become visible when water.fluid is on");
         Water.Splashes.SetTransient(false);
@@ -104,21 +116,21 @@ internal static partial class FluidWater
         Reset();
         Water.FluidQuality.SetTransient("Low");
         QualitySpec(out int lg, out float ls, out int lsub, out int lcap);
-        check.Expect(QualityTier == 0 && lg == 128 && ls == 32f && lsub == 1 && lcap == 2048
+        check.Expect(QualityTier == 0 && lg == 128 && ls == 64f && lsub == 1 && lcap == 2048
                   && MathF.Abs(MaxEdgeMeters - 0.75f) < 1e-4f,
-            $"Low quality spec is 128/32/1/2048/edge 0.75m (got {lg}/{ls}/{lsub}/{lcap}/edge {MaxEdgeMeters:F2}m)");
+            $"Low quality spec is 128/64/1/2048/edge 0.75m (got {lg}/{ls}/{lsub}/{lcap}/edge {MaxEdgeMeters:F2}m)");
 
         Water.FluidQuality.SetTransient("Medium");
         QualitySpec(out int mg, out float ms, out int msub, out int mcap);
-        check.Expect(QualityTier == 1 && mg == 256 && ms == 32f && msub == 2 && mcap == 4096
+        check.Expect(QualityTier == 1 && mg == 256 && ms == 64f && msub == 2 && mcap == 4096
                   && MathF.Abs(MaxEdgeMeters - 0.50f) < 1e-4f,
-            $"Medium quality spec is 256/32/2/4096/edge 0.50m (got {mg}/{ms}/{msub}/{mcap}/edge {MaxEdgeMeters:F2}m)");
+            $"Medium quality spec is 256/64/2/4096/edge 0.50m (got {mg}/{ms}/{msub}/{mcap}/edge {MaxEdgeMeters:F2}m)");
 
         Water.FluidQuality.SetTransient("High");
         QualitySpec(out int hg, out float hs, out int hsub, out int hcap);
-        check.Expect(QualityTier == 2 && hg == 256 && hs == 64f && hsub == 2 && hcap == 8192
+        check.Expect(QualityTier == 2 && hg == 512 && hs == 128f && hsub == 2 && hcap == 8192
                   && MathF.Abs(MaxEdgeMeters - 0.38f) < 1e-4f,
-            $"High quality spec is 256/64/2/8192/edge 0.38m (got {hg}/{hs}/{hsub}/{hcap}/edge {MaxEdgeMeters:F2}m)");
+            $"High quality spec is 512/128/2/8192/edge 0.38m (got {hg}/{hs}/{hsub}/{hcap}/edge {MaxEdgeMeters:F2}m)");
         check.Expect(Describe().Contains("FFT 256x256", StringComparison.Ordinal),
             $"Describe reports dual-cascade FFT dimensions (got {Describe()})");
     }
@@ -127,7 +139,7 @@ internal static partial class FluidWater
     {
         Water.Enabled.SetTransient(true);
         Water.Fluid.SetTransient(true);
-        Water.FluidQuality.SetTransient("Medium"); // 256 over 32m => cellSize = 0.125m, snapCells = 16, snapWorld = 2.0m
+        Water.FluidQuality.SetTransient("Medium"); // 256 over 64m => cellSize = 0.25m, snapCells = 8, snapWorld = 2.0m
         Water.Splashes.SetTransient(true);
         Reset();
 
@@ -145,10 +157,10 @@ internal static partial class FluidWater
         bool obsDirty = TakeObstacleCapture(out float ox, out float oy, out float oSpan, out float zBot, out float zTop);
         check.Expect(obsDirty
                   && !TakeObstacleCapture(out _, out _, out _, out _, out _)
-                  && MathF.Abs(oSpan - 32f) < 1e-4f
+                  && MathF.Abs(oSpan - 64f) < 1e-4f
                   && MathF.Abs(zBot - (1.75f - ObsZBelowM)) < 1e-4f
                   && MathF.Abs(zTop - (1.75f + ObsZAboveM)) < 1e-4f,
-            $"initial reset triggers obstacle capture over 32m span and [-6,+10]m Z window (got span={oSpan}, z={zBot}..{zTop})");
+            $"initial reset triggers obstacle capture over 64m span and [-6,+10]m Z window (got span={oSpan}, z={zBot}..{zTop})");
         SetObstacleReady(true);
 
         PackBlock(out FluidBlock b0, 0, consumeReset: false);
@@ -186,17 +198,17 @@ internal static partial class FluidWater
                   && !TakeObstacleCapture(out _, out _, out _, out _, out _),
             "sub-snap movement produces zero shift and does not re-dirty FFT or obstacle capture");
 
-        // Moving +2.0 m in X crosses exactly one snap cell (+16 integer texels on Medium) and dirties obstacle capture.
+        // Moving +2.0 m in X crosses exactly one snap cell (+8 integer texels on Medium) and dirties obstacle capture.
         Frame(scene, 4, basePos + new Vector3(2.0f, 0.3f, 0f), new Vector2(1f, 0f), 0f, 0.05f);
         PackBlock(out FluidBlock bSnap0, 0, consumeReset: false);
         PackBlock(out FluidBlock bSnap1, 1, consumeReset: true);
-        check.Expect(bSnap0.Shift.X == 16f && bSnap0.Shift.Y == 0f
+        check.Expect(bSnap0.Shift.X == 8f && bSnap0.Shift.Y == 0f
                   && (bSnap0.Counts.Z & FlagReset) == 0
                   && bSnap1.Shift.X == 0f && bSnap1.Shift.Y == 0f
                   && !TakeFftInitDirty()
                   && TakeObstacleCapture(out _, out _, out _, out _, out _)
                   && !TakeObstacleCapture(out _, out _, out _, out _, out _),
-            $"2m move shifts exactly +16 texels on substep 0 ({bSnap0.Shift.X},{bSnap0.Shift.Y}), 0 on substep 1, and triggers obstacle capture");
+            $"2m move shifts exactly +8 texels on substep 0 ({bSnap0.Shift.X},{bSnap0.Shift.Y}), 0 on substep 1, and triggers obstacle capture");
 
         // Changing wind direction/speed triggers FFT spectrum re-initialization and packs live wind into uFlWind.
         Frame(scene, 5, basePos + new Vector3(2.0f, 0.3f, 0f), new Vector2(0f, 2f), 0f, FixedDt);
@@ -217,8 +229,8 @@ internal static partial class FluidWater
         check.Expect(TakeFftInitDirty() && !TakeFftInitDirty(),
             "MarkFftInitDirty schedules one FFT spectrum rebuild");
 
-        // Teleporting past half the world span (> 16 m on Medium) triggers FlagReset, zeroes Shift, and dirties obstacle capture.
-        Frame(scene, 7, basePos + new Vector3(24f, 0f, 0f), new Vector2(0f, 2f), 0f, FixedDt);
+        // Teleporting past half the world span (> 32 m on Medium) triggers FlagReset, zeroes Shift, and dirties obstacle capture.
+        Frame(scene, 7, basePos + new Vector3(40f, 0f, 0f), new Vector2(0f, 2f), 0f, FixedDt);
         PackBlock(out FluidBlock bJump, 0, consumeReset: true);
         check.Expect((bJump.Counts.Z & FlagReset) != 0 && bJump.Shift.X == 0f && bJump.Shift.Y == 0f
                   && TakeObstacleCapture(out _, out _, out _, out _, out _),
@@ -226,13 +238,13 @@ internal static partial class FluidWater
 
         // Water out of view: a frame whose block nobody consumes keeps uFlOrigin where the GPU clipmaps sit, and the
         // shift it owed is added to the next stepping frame's instead of being dropped.
-        Frame(scene, 8, basePos + new Vector3(26f, 0f, 0f), new Vector2(0f, 2f), 0f, FixedDt);
+        Frame(scene, 8, basePos + new Vector3(42f, 0f, 0f), new Vector2(0f, 2f), 0f, FixedDt);
         PackHeldBlock(out FluidBlock bHeld);
-        Frame(scene, 9, basePos + new Vector3(28f, 0f, 0f), new Vector2(0f, 2f), 0f, FixedDt);
+        Frame(scene, 9, basePos + new Vector3(44f, 0f, 0f), new Vector2(0f, 2f), 0f, FixedDt);
         PackBlock(out FluidBlock bOwed, 0, consumeReset: true);
         check.Expect(bHeld.Origin.X == bJump.Origin.X && bHeld.Origin.Y == bJump.Origin.Y
                   && bHeld.Shift.X == 0f && bHeld.Shift.Y == 0f
-                  && bOwed.Shift.X == 32f && bOwed.Shift.Y == 0f && (bOwed.Counts.Z & FlagReset) == 0
+                  && bOwed.Shift.X == 16f && bOwed.Shift.Y == 0f && (bOwed.Counts.Z & FlagReset) == 0
                   && MathF.Abs(bOwed.Origin.X - bJump.Origin.X - 4f) < 1e-4f
                   && TakeObstacleCapture(out _, out _, out _, out _, out _),
             $"a held block keeps the clipmaps' origin and the next stepping block carries both frames' shift (got {bOwed.Shift.X})");
@@ -265,12 +277,12 @@ internal static partial class FluidWater
         check.Expect(TakeObstacleCapture(out float sox0, out _, out float sspan, out _, out _)
                   && MathF.Abs(sspan - ObsWorldSpanM) < 1e-4f,
             "giant sea (>112m) captures 128m camera-weighted obstacle map");
-        UpdateObstacleBounds(new Vector3(110f, 100f, 0f), new Vector3(110f, 100f, 10f));
+        UpdateObstacleBounds(new Vector3(106f, 100f, 0f), new Vector3(106f, 100f, 10f));
         check.Expect(!TakeObstacleCapture(out _, out _, out _, out _, out _),
-            "10m drift inside 18m deadzone does not re-capture obstacle map");
-        UpdateObstacleBounds(new Vector3(124f, 100f, 0f), new Vector3(124f, 100f, 10f));
-        check.Expect(TakeObstacleCapture(out float sox1, out _, out _, out _, out _) && sox1 > sox0 + 15f,
-            "24m drift past 18m deadzone re-centers 128m obstacle map");
+            "6m drift inside 10m deadzone does not re-capture obstacle map");
+        UpdateObstacleBounds(new Vector3(115f, 100f, 0f), new Vector3(115f, 100f, 10f));
+        check.Expect(TakeObstacleCapture(out float sox1, out _, out _, out _, out _) && sox1 > sox0 + 10f,
+            "15m drift past 10m deadzone re-centers 128m obstacle map");
     }
 
     private static void CheckMoversAndSceneReset(Checker check)
@@ -941,6 +953,273 @@ internal static partial class FluidWater
         check.Expect(waterFs.Contains("CxFlWaterfallRibbons") && waterFs.Contains("CxFlWaterfallFoamLace")
                   && waterFs.Contains("isWaterfall") && waterFs.Contains("fallW"),
             "cx_flwater_fs shades unified shear-free start/middle/end waterfalls on both standalone and mixed water tiles");
+    }
+
+    private static void CheckNavierStokes(Checker check)
+    {
+        check.Expect(RustHost.FluidWaterNsSorSweeps(0) == 6
+                  && RustHost.FluidWaterNsSorSweeps(1) == 8
+                  && RustHost.FluidWaterNsSorSweeps(2) == 10
+                  && RustHost.FluidWaterNsSorSweeps(99) == 8,
+            "FluidWaterNsSorSweeps returns 6/8/10 (fallback 8) across quality tiers");
+        check.Expect(RustHost.FluidWaterNsClipmapShift(4, 128) == 8
+                  && RustHost.FluidWaterNsClipmapShift(-4, 128) == -8
+                  && RustHost.FluidWaterNsClipmapShift(8, 256) == 8
+                  && RustHost.FluidWaterNsClipmapShift(-8, 256) == -8
+                  && RustHost.FluidWaterNsClipmapShift(8, 512) == 4
+                  && RustHost.FluidWaterNsClipmapShift(-8, 512) == -4
+                  && RustHost.FluidWaterNsClipmapShift(16, 1024) == 0,
+            "FluidWaterNsClipmapShift preserves exact integer shifts across Low/Med/High and rejects invalid grids");
+
+        Reset();
+        Water.Enabled.SetTransient(true);
+        Water.Fluid.SetTransient(true);
+        Frame(new DbId(0xE101u), 1, new Vector3(10.5f, 11.25f, 0f), Vector2.Zero, 0f, FixedDt);
+        check.Expect(!NsReady, "NS ready starts false on fresh area");
+
+        SetNsReady(true);
+        check.Expect(NsReady, "SetNsReady(true) updates FluidWater.NsReady");
+        PackBlock(out FluidBlock fb0, 0, consumeReset: false);
+        PackBlock(out FluidBlock fb1, 1, consumeReset: true);
+        PackHeldBlock(out FluidBlock held);
+        check.Expect(fb0.FallCtrl.W == 1
+                  && BitConverter.Int32BitsToSingle(fb0.FallCtrl.Y) == 10.5f
+                  && BitConverter.Int32BitsToSingle(fb0.FallCtrl.Z) == 11.25f
+                  && held.FallCtrl.W == 1
+                  && BitConverter.Int32BitsToSingle(held.FallCtrl.Y) == 10.5f
+                  && BitConverter.Int32BitsToSingle(held.FallCtrl.Z) == 11.25f,
+            "FallCtrl.YZW packs continuous smooth focus XY bits on both PackBlock and PackHeldBlock");
+        check.Expect((fb0.Counts.Z & FlagNsReady) != 0 && (fb0.Counts.Z & FlagReset) != 0,
+            "substep 0 carries both FlagNsReady and FlagReset");
+        check.Expect((fb1.Counts.Z & FlagNsReady) != 0 && (fb1.Counts.Z & FlagReset) == 0,
+            "substep 1 preserves FlagNsReady while isolating FlagReset to substep 0");
+        check.Expect((held.Counts.Z & FlagNsReady) != 0,
+            "PackHeldBlock preserves FlagNsReady");
+
+        SetNsReady(false);
+        PackHeldBlock(out FluidBlock heldOff);
+        check.Expect(!NsReady && (heldOff.Counts.Z & FlagNsReady) == 0,
+            "SetNsReady(false) clears FlagNsReady");
+
+        SetNsReady(true);
+        Reset();
+        check.Expect(!NsReady, "Reset() clears NsReady");
+    }
+
+    private static void CheckBuoyancy(Checker check)
+    {
+        // 1. MTR cx_fluid_buoyancy parsing (float & int forms, clamped to 0..2).
+        MtrDef mOff = MtrDef.Parse("parameter int cx_fluid_buoyancy 0\n"u8, "buoy_pin");
+        MtrDef mOn = MtrDef.Parse("parameter float cx_fluid_buoyancy 1.5\n"u8, "buoy_boat");
+        MtrDef mClamp = MtrDef.Parse("parameter float cx_fluid_buoyancy 5.0\n"u8, "buoy_hi");
+        check.Expect(mOff.HasFluidBuoyancy && mOff.FluidBuoyancy == 0f
+                  && mOn.HasFluidBuoyancy && MathF.Abs(mOn.FluidBuoyancy - 1.5f) < 1e-4f
+                  && mClamp.HasFluidBuoyancy && mClamp.FluidBuoyancy == 2f,
+            "MtrDef parses cx_fluid_buoyancy (int 0, float 1.5, clamp 5->2)");
+
+        // 2. Rust FFI mode/MTR matrix & depth ramp + ground floor contract.
+        check.Expect(RustHost.FluidWaterBuoyancyResolveStrengthMilli(0u, true, false, false, 0u) == 0u
+                  && RustHost.FluidWaterBuoyancyResolveStrengthMilli(1u, true, false, false, 0u) == 1000u
+                  && RustHost.FluidWaterBuoyancyResolveStrengthMilli(1u, false, true, false, 0u) == 0u
+                  && RustHost.FluidWaterBuoyancyResolveStrengthMilli(1u, false, true, true, 1200u) == 1200u
+                  && RustHost.FluidWaterBuoyancyResolveStrengthMilli(2u, false, true, false, 0u) == 1000u
+                  && RustHost.FluidWaterBuoyancyResolveStrengthMilli(2u, false, true, true, 0u) == 0u
+                  && RustHost.FluidWaterBuoyancyResolveStrengthMilli(2u, false, false, true, 1500u) == 0u,
+            "FluidWaterBuoyancyResolveStrengthMilli enforces Off/Creatures/All + MTR rules");
+        check.Expect(RustHost.FluidWaterCreatureBuoyancyRampMilli(1350, 1800u) == 0u
+                  && RustHost.FluidWaterCreatureBuoyancyRampMilli(1530, 1800u) == 500u
+                  && RustHost.FluidWaterCreatureBuoyancyRampMilli(1710, 1800u) == 1000u
+                  && RustHost.FluidWaterCreatureBuoyancyRampMilli(825, 1100u) == 0u
+                  && RustHost.FluidWaterCreatureBuoyancyRampMilli(1045, 1100u) == 1000u
+                  && RustHost.FluidWaterClampCreatureBobMm(-350, 0u) == 0
+                  && RustHost.FluidWaterClampCreatureBobMm(-250, 400u) == -250
+                  && RustHost.FluidWaterClampCreatureBobMm(-600, 400u) == -400,
+            "creature 75%..95% baseline depth ramp and ground-floor clamp verified across heights");
+
+        // 3. End-to-end creature & placeable simulation (including prone height stability, bridge/sunken exclusion, tilt).
+        Reset();
+        Water.Enabled.SetTransient(true);
+        Water.Fluid.SetTransient(true);
+        Water.Buoyancy.SetTransient("Creatures");
+
+        DbId sc = SceneDb.Scenes.Alloc();
+        DbId swimmer = SceneDb.Objects.Alloc();
+        DbId boulder = SceneDb.Objects.Alloc();
+        DbId boat = SceneDb.Objects.Alloc();
+        DbId bridge = SceneDb.Objects.Alloc();
+        DbId sunken = SceneDb.Objects.Alloc();
+        if (sc.IsNull || swimmer.IsNull || boulder.IsNull || boat.IsNull || bridge.IsNull || sunken.IsNull)
+        {
+            if (!sunken.IsNull) SceneDb.Objects.Free(sunken);
+            if (!bridge.IsNull) SceneDb.Objects.Free(bridge);
+            if (!boat.IsNull) SceneDb.Objects.Free(boat);
+            if (!boulder.IsNull) SceneDb.Objects.Free(boulder);
+            if (!swimmer.IsNull) SceneDb.Objects.Free(swimmer);
+            if (!sc.IsNull) SceneDb.Scenes.Free(sc);
+            check.Expect(false, "allocated temporary SceneDb objects for buoyancy self-check");
+            return;
+        }
+
+        int sci = sc.Index, swi = swimmer.Index, bli = boulder.Index, bti = boat.Index, bri = bridge.Index, ski = sunken.Index;
+        DbList? prevList = SceneDb.SceneObjects[sci];
+        bool boatPartOk = SceneDb.Parts.AllocRange(1, out int boatPart);
+        bool boulderPartOk = SceneDb.Parts.AllocRange(1, out int boulderPart);
+        try
+        {
+            if (!boatPartOk || !boulderPartOk)
+            {
+                check.Expect(false, "allocated part slots for buoyancy MTR test");
+                return;
+            }
+            SceneDb.SceneIsWorld[sci] = true;
+            var list = new DbList();
+            list.Add(swimmer); list.Add(boulder); list.Add(boat); list.Add(bridge); list.Add(sunken);
+            SceneDb.SceneObjects[sci] = list;
+
+            void SetupObj(int oi, DbId id, ObjFlag fl, Vector3 pos, Vector3 bmin, Vector3 bmax)
+            {
+                SceneDb.ObjKindOf[oi] = ObjKind.Model;
+                SceneDb.ObjScene[oi] = sc;
+                SceneDb.ObjVisible[oi] = true;
+                SceneDb.ObjFlags[oi] = fl;
+                SceneDb.ObjAttachTo[oi] = default;
+                SceneDb.ObjRunRoot[oi] = id;
+                SceneDb.ObjScale[oi] = 1f;
+                SceneDb.ObjModel[oi] = null;
+                SceneDb.ObjWorld[oi] = Matrix4x4.CreateTranslation(pos);
+                SceneDb.HitObjBMin[oi] = bmin;
+                SceneDb.HitObjBMax[oi] = bmax;
+                SceneDb.HitObjClass[oi] = (fl & ObjFlag.Creature) != 0 ? (byte)4 : (byte)0;
+                SceneDb.ObjSphere[oi] = new Vector4((bmin + bmax) * 0.5f, 1.0f);
+            }
+
+            // Water surface at Z = 2.0
+            ReadOnlySpan<FluidWaterBox> boxes = [new FluidWaterBox { MinX = 0f, MaxX = 20f, MinY = 0f, MaxY = 20f, WaterZ = 2.0f }];
+            SetWaterBoxes(boxes);
+
+            // Human 1.8m tall (baseZ=1.0 -> sub=1.0m < 75%*1.8=1.35m -> no bob yet).
+            SetupObj(swi, swimmer, ObjFlag.Creature, new Vector3(5f, 5f, 1.0f), new Vector3(4.6f, 4.6f, 1.0f), new Vector3(5.4f, 5.4f, 2.8f));
+            SetupObj(bli, boulder, ObjFlag.Placeable | ObjFlag.Static, new Vector3(8f, 5f, 2.0f), new Vector3(7.4f, 4.4f, 1.4f), new Vector3(8.6f, 5.6f, 2.6f));
+            SetupObj(bti, boat, ObjFlag.Placeable, new Vector3(12f, 5f, 2.0f), new Vector3(10.5f, 4.0f, 1.6f), new Vector3(13.5f, 6.0f, 2.7f));
+            SetupObj(bri, bridge, ObjFlag.Placeable | ObjFlag.Static, new Vector3(5f, 12f, 3.0f), new Vector3(3.0f, 10.0f, 2.5f), new Vector3(7.0f, 14.0f, 3.5f));
+            SetupObj(ski, sunken, ObjFlag.Placeable | ObjFlag.Static, new Vector3(12f, 12f, 0.5f), new Vector3(11.5f, 11.5f, 0.5f), new Vector3(12.5f, 12.5f, 1.2f));
+
+            SceneDb.ObjPartFirst[bti] = boatPart; SceneDb.ObjPartCount[bti] = 1;
+            SceneDb.PartMtr[boatPart] = mOn;
+            SceneDb.ObjPartFirst[bli] = boulderPart; SceneDb.ObjPartCount[bli] = 1;
+            SceneDb.PartMtr[boulderPart] = mOff;
+
+            // Step shallow: swimmer shouldn't probe/bob at 55% depth; boulder (no opt-in) shouldn't; boat should.
+            Frame(sc, 500, new Vector3(5f, 5f, 1.0f), Vector2.Zero, 0f, 0.016f);
+            check.Expect(!IsObjectBobbing(swi) && !TryGetBuoyancyState(swi, out _, out _, out _, out _, out _, out _)
+                      && !IsObjectBobbing(bli)
+                      && TryGetBuoyancyState(bti, out _, out _, out _, out _, out bool boatProbe, out _) && boatProbe
+                      && !TryGetBuoyancyState(bri, out _, out _, out _, out _, out _, out _)
+                      && !TryGetBuoyancyState(ski, out _, out _, out _, out _, out _, out _),
+                "Creatures mode gates shallow swimmer, un-opted boulder, elevated bridge, and sunken chest while probing opted-in boat");
+
+            // Push swimmer deep (baseZ=0.1 -> sub=1.9m > 95%*1.8=1.71m), feed wave crest + slope.
+            SceneDb.ObjWorld[swi] = Matrix4x4.CreateTranslation(5f, 5f, 0.1f);
+            SceneDb.HitObjBMin[swi] = new Vector3(4.6f, 4.6f, 0.1f);
+            SceneDb.HitObjBMax[swi] = new Vector3(5.4f, 5.4f, 1.9f);
+            Frame(sc, 501, new Vector3(5f, 5f, 0.1f), Vector2.Zero, 0f, 0.016f);
+            // Shrink live bounding box (simulates prone swim animation): RefHeight must stay >= 1.8m!
+            SceneDb.HitObjBMax[swi] = new Vector3(5.4f, 5.4f, 0.7f);
+            ReadOnlySpan<DbId> ids = [swimmer, boat];
+            ReadOnlySpan<Vector4> crest = [new Vector4(0.32f, 0.25f, -0.20f, 1f), new Vector4(0.28f, 0.20f, -0.15f, 1f)];
+            ApplyBuoyancySamples(ids, crest);
+            for (int f = 0; f < 60; f++)
+                Frame(sc, 502 + f, new Vector3(5f, 5f, 0.1f), Vector2.Zero, 0f, 0.016f);
+
+            bool swOk = TryGetBuoyancyState(swi, out float swBob, out float swTx, out float swTy, out float swH, out _, out bool swAct);
+            bool btOk = TryGetBuoyancyState(bti, out float btBob, out float btTx, out float btTy, out _, out _, out bool btAct);
+            Matrix4x4 swM = Matrix4x4.CreateTranslation(5f, 5f, 0.1f);
+            ApplyBuoyancyModel(swi, ref swM);
+            Matrix4x4 btM = Matrix4x4.CreateTranslation(12f, 5f, 2.0f);
+            ApplyBuoyancyModel(bti, ref btM);
+            check.Expect(swOk && swAct && swBob > 0.20f && swTx == 0f && swTy == 0f && swH >= 1.79f
+                      && MathF.Abs(swM.M43 - (0.1f + swBob)) < 1e-4f,
+                $"swimmer bobs vertically, retains standing RefHeight={swH:F2}m through prone anim (bob={swBob:F3}m)");
+            check.Expect(btOk && btAct && btBob > 0.20f && (MathF.Abs(btTx) > 0.02f || MathF.Abs(btTy) > 0.02f)
+                      && MathF.Abs(btM.M43 - (2.0f + btBob)) < 0.05f,
+                $"opted-in boat bobs and tilts rigidly around waterline pivot (bob={btBob:F3}m, tilt=({btTx:F3},{btTy:F3}))");
+
+            // Wave trough with groundClearance = 0 NEVER pushes swimmer below baseZ.
+            ReadOnlySpan<Vector4> trough = [new Vector4(-0.45f, 0f, 0f, 1f)];
+            ReadOnlySpan<DbId> swOnly = [swimmer];
+            ApplyBuoyancySamples(swOnly, trough);
+            bool neverBelow = true;
+            for (int f = 0; f < 60; f++)
+            {
+                Frame(sc, 600 + f, new Vector3(5f, 5f, 0.1f), Vector2.Zero, 0f, 0.016f);
+                TryGetBuoyancyState(swi, out float tb, out _, out _, out _, out _, out _);
+                if (tb < 0f) neverBelow = false;
+            }
+            check.Expect(neverBelow, "wave trough with zero ground clearance never pushes swimmer below ground");
+
+            // Mode 'All' lets un-annotated placeables bob while cx_fluid_buoyancy 0 keeps pinned boulder still.
+            Water.Buoyancy.SetTransient("All");
+            DbId crate = SceneDb.Objects.Alloc();
+            if (!crate.IsNull)
+            {
+                int cri = crate.Index;
+                SetupObj(cri, crate, ObjFlag.Placeable | ObjFlag.Static, new Vector3(16f, 5f, 2.0f), new Vector3(15.5f, 4.5f, 1.6f), new Vector3(16.5f, 5.5f, 2.4f));
+                list.Add(crate);
+                Frame(sc, 700, new Vector3(5f, 5f, 0.1f), Vector2.Zero, 0f, 0.016f);
+                check.Expect(TryGetBuoyancyState(cri, out _, out _, out _, out _, out bool crProbe, out _) && crProbe
+                          && !TryGetBuoyancyState(bli, out _, out _, out _, out _, out _, out _),
+                    "All mode probes un-annotated placeables while keeping cx_fluid_buoyancy 0 pinned");
+                SceneDb.ObjVisible[cri] = false;
+                SceneDb.ObjFlags[cri] = ObjFlag.None;
+                SceneDb.ObjKindOf[cri] = ObjKind.Free;
+                SceneDb.Objects.Free(crate);
+            }
+
+            Reset();
+            check.Expect(!HasAnyBob && BuoyancyCount == 0 && !IsObjectBobbing(swi), "Reset() clears all buoyancy state");
+        }
+        finally
+        {
+            Reset();
+            if (boatPartOk)
+            {
+                SceneDb.PartMtr[boatPart] = null;
+                SceneDb.Parts.FreeRange(boatPart, 1);
+            }
+            if (boulderPartOk)
+            {
+                SceneDb.PartMtr[boulderPart] = null;
+                SceneDb.Parts.FreeRange(boulderPart, 1);
+            }
+            SceneDb.SceneObjects[sci] = prevList;
+            SceneDb.SceneIsWorld[sci] = false;
+            int[] cleanIdx = [swi, bli, bti, bri, ski];
+            for (int i = 0; i < cleanIdx.Length; i++)
+            {
+                int oi = cleanIdx[i];
+                SceneDb.ObjVisible[oi] = false;
+                SceneDb.ObjFlags[oi] = ObjFlag.None;
+                SceneDb.ObjKindOf[oi] = ObjKind.Free;
+                SceneDb.ObjScene[oi] = default;
+                SceneDb.ObjRunRoot[oi] = default;
+                SceneDb.ObjPartFirst[oi] = 0;
+                SceneDb.ObjPartCount[oi] = 0;
+                SceneDb.HitObjClass[oi] = 0;
+            }
+            SceneDb.Objects.Free(sunken);
+            SceneDb.Objects.Free(bridge);
+            SceneDb.Objects.Free(boat);
+            SceneDb.Objects.Free(boulder);
+            SceneDb.Objects.Free(swimmer);
+            SceneDb.Scenes.Free(sc);
+        }
+
+        // 4. Pin cx_flbob_cs shader contract.
+        string bobCs = ShaderSource.Get(ShdBobCs + ".glsl");
+        check.Expect(bobCs.Contains("CxFluidBobIn") && bobCs.Contains("CxFluidBobOut")
+                  && bobCs.Contains("uFlOceanC0") && bobCs.Contains("uFlOceanC1")
+                  && bobCs.Contains("uFlSim") && bobCs.Contains("uFlObstacle"),
+            "cx_flbob_cs declares expected SSBOs and water/obstacle samplers");
     }
 
     private static byte SliceCell(byte[] mask, int x, int y, int width) => mask.AsSpan(y * width, width)[x];

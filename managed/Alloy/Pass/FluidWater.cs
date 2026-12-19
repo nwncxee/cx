@@ -37,7 +37,7 @@ internal struct FluidBlock
     public Vector4 River;         // xy = focus river world velocity (m/s), z = turbulence, w = foamMult
     public FluidVec4x16 MoverPos; // xyz = world pos, w = radius (m)
     public FluidVec4x16 MoverVel; // xyz = velocity (m/s), w = strength
-    public Int4 FallCtrl;         // x = waterfallCount (0..8), yzw = reserved
+    public Int4 FallCtrl;         // x = waterfallCount (0..8), y = focusX bits, z = focusY bits, w = hasFocus
     public FluidVec4x8 FallSeg;   // xy = plunge p0 (m), zw = plunge p1 (m)
     public FluidVec4x8 FallMeta;  // x = topZ (m), y = botZ (m), z = outDir.x, w = outDir.y
 
@@ -132,6 +132,16 @@ internal sealed class FluidWaterState
     public int WetDripCount;
     public int WetClock;
 
+    public readonly BuoyancyEntry[] BuoyEntries = new BuoyancyEntry[FluidWater.MaxBuoyancyObjects];
+    public readonly short[] BuoySlotByObj = FluidWater.NewWetSlotMap();
+    public readonly byte[] BuoyKindByObj = new byte[SceneDb.MaxObjects];
+    public readonly float[] BuoyZByObj = new float[SceneDb.MaxObjects];
+    public readonly Matrix4x4[] BuoyMatByObj = new Matrix4x4[SceneDb.MaxObjects];
+    public int BuoyCount;
+    public int BuoyActiveCount;
+    public int BuoyProbeCount;
+    public int BuoyancyClock;
+
     public float LastFrameDt;
     public bool CamOverWater, CamNearWater, CamUnderwaterActive;
     public float CamWaterZ, CamLensWet, CamSubmergeFrac, CamAudioMuffle;
@@ -186,16 +196,17 @@ internal static partial class FluidWater
     internal const int FftSize = 256;
     internal const int FftTiles = 4;
     internal const int FlowFieldSize = 128;
+    internal const int NsGridSize = 256;
     internal const int MaxParticles = 8192;
     internal const float FixedDt = 1f / 60f;
     internal const int MaxSubstepsCap = 3;
-    internal const int FlagReset = 1, FlagSplashes = 2, FlagFftReady = 4, FlagObsReady = 8, FlagFftReset = 16;
+    internal const int FlagReset = 1, FlagSplashes = 2, FlagFftReady = 4, FlagObsReady = 8, FlagFftReset = 16, FlagNsReady = 32;
     internal const float ObsZBelowM = 6f, ObsZAboveM = 10f;
     internal const float ObsSlabAboveM = 0.60f;
     internal const float ObsWorldSpanM = 128f;
     private const float ObsAreaLockMaxExtentM = 112f;
-    private const float ObsRecenterDriftM = 18f;
-    private const float ObsCamShiftMaxM = 28f;
+    private const float ObsRecenterDriftM = 10f;
+    private const float ObsCamShiftMaxM = 16f;
 
     internal const string ShdFftInitCs = "cx_flfft_init_cs";
     internal const string ShdFftSpecCs = "cx_flfft_spec_cs";
@@ -209,6 +220,10 @@ internal static partial class FluidWater
     internal const string ShdObsApplyCs = "cx_flobs_up_cs";
     internal const string ShdFlowIterCs = "cx_flflow_it_cs";
     internal const string ShdFlowGradCs = "cx_flflow_gr_cs";
+    internal const string ShdNsAdvCs = "cx_flns_adv_cs";
+    internal const string ShdNsDivCs = "cx_flns_div_cs";
+    internal const string ShdNsSorCs = "cx_flns_sor_cs";
+    internal const string ShdNsPrjCs = "cx_flns_prj_cs";
     internal const string ShdRipCs = "cx_flrip_cs";
     internal const string ShdWetCs = "cx_flwet_cs";
     internal const string ShdPartCs = "cx_flpart_cs";
@@ -268,6 +283,9 @@ internal static partial class FluidWater
     /// <summary>True once the top-down solid obstacle capture map has been populated on the GPU.</summary>
     internal static bool ObsReady => _s.Last.ObsReady != 0;
 
+    /// <summary>True once the live 128x128 2D incompressible Navier-Stokes velocity field is ready.</summary>
+    internal static bool NsReady => _s.Last.NsReady != 0;
+
     /// <summary>Current reference water surface elevation in meters.</summary>
     internal static float ReferenceWaterZ => _s.RefWaterZ;
 
@@ -293,6 +311,7 @@ internal static partial class FluidWater
         s.RefWaterZ = 0f;
         s.LastFrameDt = 0f;
         ClearWetness(s);
+        ClearBuoyancy(s);
         ClearCameraUnderwater(s);
         s.WaterBoxCount = 0;
         s.HasWaterUnion = false;
@@ -735,6 +754,15 @@ internal static partial class FluidWater
         s.Last.ObsReady = (byte)(ready ? 1 : 0);
     }
 
+    /// <summary>Record whether the live 128x128 2D incompressible Navier-Stokes velocity field is ready.</summary>
+    internal static void SetNsReady(bool ready)
+    {
+        FluidWaterState s = _s;
+        nint core = s.EnsureCore();
+        if (core != 0) RustHost.FluidWaterSetNsReady(core, ready);
+        s.Last.NsReady = (byte)(ready ? 1 : 0);
+    }
+
     /// <summary>Advance per-frame simulation scheduling, clipmap snapping, FFT wind tracking, and wake mover packing via Rust. Hot: allocates nothing.</summary>
     internal static void Frame(DbId scene, int frameSeq, Vector3 focus, Vector2 wind, float rainRate, float dt)
     {
@@ -744,6 +772,7 @@ internal static partial class FluidWater
             s.Last.Substeps = 0;
             s.LastFrameDt = 0f;
             if (s.WetCount > 0) ClearWetness(s);
+            if (s.BuoyCount > 0) ClearBuoyancy(s);
             if (s.WaterfallCount > 0 || s.CapturedWaterfallCount > 0) ClearWaterfallsInternal(s);
             ClearCameraUnderwater(s);
             return;
@@ -763,6 +792,7 @@ internal static partial class FluidWater
             s.HasPrevFocus = false;
             s.RefWaterZ = 0f;
             ClearWetness(s);
+            ClearBuoyancy(s);
             ClearCameraUnderwater(s);
             s.HasWaterUnion = false;
             s.ObsHasBounds = false;
@@ -798,6 +828,7 @@ internal static partial class FluidWater
         float wetDt = float.IsFinite(dt) ? Math.Clamp(dt, 0f, 1f) : 0f;
         s.LastFrameDt = wetDt;
         StepWetness(s, scene, frameSeq, wetDt);
+        StepBuoyancy(s, scene, frameSeq, wetDt);
         GatherMovers(s, core, focus, float.IsFinite(dt) ? Math.Clamp(dt, 0f, 0.1f) : 0f, summary.NeedsReset != 0);
     }
 
@@ -896,7 +927,9 @@ internal static partial class FluidWater
         if (!Active) return "fluid off";
         QualitySpec(out int g, out float span, out int maxSub, out int pCap);
         return $"fluid on ({Water.FluidQuality.V}: FFT {FftSize}x{FftSize} {(FftReady ? "ready" : "pending")}, "
+             + $"NS {NsGridSize}x{NsGridSize} {(NsReady ? "ready" : "pending")}, "
              + $"ripples {g}x{g} over {span:F0}m, edge {MaxEdgeMeters:F2}m, substeps {s.Last.Substeps}/{maxSub}, "
-             + $"splashes {(Water.Splashes.V ? $"on/{pCap}" : "off")}, movers {s.MoverCount}/{MaxMovers}, waterfalls {s.WaterfallCount}/{MaxWaterfalls})";
+             + $"splashes {(Water.Splashes.V ? $"on/{pCap}" : "off")}, movers {s.MoverCount}/{MaxMovers}, "
+             + $"buoy {s.BuoyActiveCount}/{s.BuoyCount}, waterfalls {s.WaterfallCount}/{MaxWaterfalls})";
     }
 }

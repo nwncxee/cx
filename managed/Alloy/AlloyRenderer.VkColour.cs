@@ -652,6 +652,10 @@ public sealed unsafe partial class AlloyRenderer
         AddDef(FluidWater.ShdObsApplyCs, null, "vk fluid obs apply");
         AddDef(FluidWater.ShdFlowIterCs, null, "vk fluid flow iter");
         AddDef(FluidWater.ShdFlowGradCs, null, "vk fluid flow grad");
+        AddDef(FluidWater.ShdNsAdvCs, null, "vk fluid ns adv");
+        AddDef(FluidWater.ShdNsDivCs, null, "vk fluid ns div");
+        AddDef(FluidWater.ShdNsSorCs, null, "vk fluid ns sor");
+        AddDef(FluidWater.ShdNsPrjCs, null, "vk fluid ns prj");
         AddDef(FluidWater.ShdWetCs, null, "vk fluid ground wet");
         AddDef(FluidWater.ShdRipCs, null, "vk fluid rip");
         AddDef(FluidWater.ShdPartCs, null, "vk fluid particles cs");
@@ -1344,7 +1348,7 @@ public sealed unsafe partial class AlloyRenderer
         StandIn, TexUnit, TexUnitNoise, Diffuse, PltPal, Probe,
         SunShadow, SunDynShadow, LocalShadow, LocalDynShadow,
         LightRec, LightVol, Ssao, SceneDepth, VFogVol, SkyMap, OitDepthOrCoverEsm,
-        WaterFbColor, WaterFbDepth, WaterNoise, WaterEnvMap, FluidSim, FluidOceanC0, FluidOceanC0N, FluidOceanC1, FluidEnv, FluidObstacle, FluidFlowMap, FluidFlowField, FluidGroundWet, FluidWaterDep, WxStand, CustomName,
+        WaterFbColor, WaterFbDepth, WaterNoise, WaterEnvMap, FluidSim, FluidOceanC0, FluidOceanC0N, FluidOceanC1, FluidEnv, FluidObstacle, FluidFlowMap, FluidFlowField, FluidVel, FluidGroundWet, FluidWaterDep, WxStand, CustomName,
     }
 
     private readonly record struct VkUboEntry(uint Binding, VkUboKind Kind);
@@ -1489,6 +1493,7 @@ public sealed unsafe partial class AlloyRenderer
             "uFlObstacle" => VkSampledKind.FluidObstacle,
             "uFlFlowMap" => VkSampledKind.FluidFlowMap,
             "uFlFlowField" => VkSampledKind.FluidFlowField,
+            "uFlVel" => VkSampledKind.FluidVel,
             "uFlGroundWet" => VkSampledKind.FluidGroundWet,
             "uFlWaterDep" => VkSampledKind.FluidWaterDep,
             "uWxStand" => VkSampledKind.WxStand,
@@ -1736,6 +1741,10 @@ public sealed unsafe partial class AlloyRenderer
             case VkSampledKind.FluidFlowField:
                 if (VkFluidSampleFlowField() is { IsNull: false } flField)
                     return new ImageBinding(e.Binding, flField, !_vkFluid.LinearClamp.IsNull ? _vkFluid.LinearClamp : s.Linear);
+                break;
+            case VkSampledKind.FluidVel:
+                if (VkFluidSampleVel() is { IsNull: false } flVel)
+                    return new ImageBinding(e.Binding, flVel, !_vkFluid.LinearClamp.IsNull ? _vkFluid.LinearClamp : s.Linear);
                 break;
             case VkSampledKind.FluidGroundWet:
                 if (VkFluidSampleGroundWet() is { IsNull: false } flGwet)

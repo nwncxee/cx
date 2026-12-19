@@ -184,6 +184,14 @@ internal static class TextureSlots
     /// <summary>Baked 128x128 2D Laplace channel-flow velocity field (<c>uFlFlowField</c>, RGBA16F),
     /// read by <c>cx_flwater_fs</c> and <c>cx_flrip_cs</c> so rivers bend smoothly around banks with zero tile seams.</summary>
     internal const uint FluidFlowField = 20;
+    /// <summary>Live 128x128 2D incompressible Navier-Stokes + vorticity-confinement velocity clipmap
+    /// (<c>uFlVel</c>, RGBA16F: <c>RG = vel (m/s)</c>, <c>B = vorticity omega (1/s)</c>, <c>A = wet</c>),
+    /// aligned to <c>uFlOrigin</c> and read by <c>cx_flrip_cs</c> and <c>cx_flwater_fs</c>.</summary>
+    internal const uint FluidVel = 23;
+    /// <summary>Compute-only 128x128 Red-Black SOR pressure buffer (<c>uFlNsPres</c>, RG32F) for the Navier-Stokes solver.</summary>
+    internal const uint FluidNsPres = 24;
+    /// <summary>Compute-only 128x128 divergence RHS + symmetric open-neighbor bitmask (<c>uFlNsDiv</c>, RG32F) for the Navier-Stokes solver.</summary>
+    internal const uint FluidNsDiv = 25;
     /// <summary>The baked tile lights' volume (<c>uLightVol</c>) in the deferred walk.
     /// <see cref="FluidGroundWet"/>'s unit on <see cref="Gbuf0"/>'s argument: no fluid stage runs in that dispatch.</summary>
     internal const uint LightVol = FluidGroundWet;
@@ -453,6 +461,16 @@ internal static class TextureSlots
           && PltPalette != LightmapBake.UnitA && PltPalette != LightmapBake.UnitB && PltPalette != LightmapBake.UnitC,
           $"{PltPalette} uPltPal collides with a unit above the 0..15 budget (16/17 local shadow, 18 wetness, "
           + $"{LightmapBake.UnitA}..{LightmapBake.UnitC} the lightmap bake)");
+        check.Expect(FluidVel != FluidFlowField && FluidNsPres != FluidFlowField && FluidNsDiv != FluidFlowField
+          && FluidVel != LightmapBake.UnitA && FluidVel != LightmapBake.UnitB && FluidVel != LightmapBake.UnitC
+          && FluidNsPres != LightmapBake.UnitA && FluidNsPres != LightmapBake.UnitB && FluidNsPres != LightmapBake.UnitC
+          && FluidNsDiv != LightmapBake.UnitA && FluidNsDiv != LightmapBake.UnitB && FluidNsDiv != LightmapBake.UnitC
+          && FluidVel != LightRec && FluidNsPres != LightRec && FluidNsDiv != LightRec
+          && FluidVel != FluidGroundWet && FluidNsPres != FluidGroundWet && FluidNsDiv != FluidGroundWet,
+          $"NS fluid slots {FluidVel}/{FluidNsPres}/{FluidNsDiv} collide with neighbouring units");
+        check.Expect(ShaderSource.Get(FluidWater.ShdWaterFs + ".glsl").Contains("uniform sampler2D uFlVel;")
+          && ShaderSource.Get(FluidWater.ShdRipCs + ".glsl").Contains("uniform sampler2D uFlVel;"),
+          $"{FluidVel} uFlVel (fluid water surface & ripple compute)");
         return check.Ok;
     }
 }

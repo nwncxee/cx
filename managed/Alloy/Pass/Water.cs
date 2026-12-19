@@ -9,11 +9,14 @@ internal static class Water
 {
     internal static readonly KnobGroup G;
     internal static readonly Knob<bool> Enabled, Fluid, Splashes, WetLens;
-    internal static readonly Knob<string> FluidQuality;
+    internal static readonly Knob<string> FluidQuality, Buoyancy;
     internal static readonly Knob<float> Caustics, Foam, Clarity;
 
     /// <summary>The <see cref="FluidQuality"/> dropdown values, cheapest first.</summary>
     internal static readonly string[] QualityLevels = ["Low", "Medium", "High"];
+
+    /// <summary>The <see cref="Buoyancy"/> dropdown values.</summary>
+    internal static readonly string[] BuoyancyModes = ["Off", "Creatures", "All"];
 
     static Water()
     {
@@ -56,6 +59,10 @@ internal static class Water
             tier: Tier.Advanced, effect: Effect.Live,
             help: "How far light penetrates before deep-water absorption takes over. Lower = murky river or swamp; higher = clear coastal sea.")
             .AllowServer();
+        Buoyancy = G.Dropdown("buoyancy", "Wave buoyancy", BuoyancyModes, "Creatures",
+            tier: Tier.User, effect: Effect.Live,
+            help: "Bobs swimming creatures (above 75% of standing height, never below ground) and optional placeables with simulated waves. Creatures = auto for creatures, .mtr cx_fluid_buoyancy opt-in for placeables; All = auto for both unless cx_fluid_buoyancy 0 pins them.")
+            .AllowServer();
 
         static bool FluidOn() => Fluid.V;
         FluidQuality.ShowIf = FluidOn;
@@ -64,6 +71,7 @@ internal static class Water
         Caustics.ShowIf = FluidOn;
         Foam.ShowIf = FluidOn;
         Clarity.ShowIf = FluidOn;
+        Buoyancy.ShowIf = FluidOn;
     }
 
     private static string Describe()

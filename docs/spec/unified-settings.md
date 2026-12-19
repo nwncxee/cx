@@ -1076,6 +1076,7 @@ empty unless the device refused the effect, then "Depth of field is off for this
 | water.caustics | Underwater caustics | S | 0–2 step 0.1 · 1 | A | L | — | Brightness of animated light patterns refracted through waves onto submerged riverbeds and shores. 0 = off. |
 | water.foam | Shore & crest foam | S | 0–2 step 0.1 · 1 | A | L | — | Intensity of sea foam along shorelines, obstacles, wakes, and breaking wave crests. 0 = off. |
 | water.clarity | Water clarity | S | 0.2–3 step 0.1 · 1 | A | L | — | How far light penetrates before deep-water absorption takes over. Lower = murky river or swamp; higher = clear coastal sea. |
+| water.buoyancy | Wave buoyancy | D | Off / Creatures / All · Creatures | U | L | — | Bobs swimming creatures (above 75% of standing height, never below ground) and optional placeables with simulated waves. Creatures = auto for creatures, `.mtr` `cx_fluid_buoyancy` opt-in for placeables; All = auto for both unless `cx_fluid_buoyancy 0` pins them. |
 
 **Motion** — groups `anim` (350, *Animation*), `dangly` (352, *Cloaks and hair*), `particles`
 (354, *Particles*). `emitsim` (356, *Particle simulation*, parent `particles.enabled`) is a
