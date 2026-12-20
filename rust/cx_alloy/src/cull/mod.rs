@@ -15,9 +15,11 @@ use alloc::vec::Vec;
 
 use cx_core::alloy::pass::cull::{
     BOUNDS_GAP, DIRTY_SCRATCH, PHASE_MIRROR, PHASE_PREPASS, PHASE_RETEST, PHASES,
-    SortSpans, groups, has_sorted_batches, hiz_groups, level_side, lod_px, non_negative, phase_hiz, phase_rej, phases_held,
+    SortSpans, groups, has_sorted_batches, hiz_groups, level_side, non_negative, phase_hiz, phase_rej, phases_held,
     pyramid_levels, sort_spans, src_from,
 };
+use cx_core::alloy::async_jobs::mesh_lod_cull_thresholds;
+use cx_core::alloy::pass::lighting::{fog_bank_for, fog_cull_reach};
 use cx_core::alloy::tails::cull_stage::cull_extract_frustum_planes;
 use cx_host::platform::sync::SpinMutex;
 use cx_host::runtime::log::global_always;
@@ -80,7 +82,7 @@ pub const SPHERE_BYTES: usize = 16;
 pub const BOX_BYTES: usize = 32;
 pub const CMD_BYTES: i64 = 20;
 /// The block's bytes on the device: [`CullBlock`] rounded to std140's 16.
-pub const BLOCK_BYTES: usize = 336;
+pub const BLOCK_BYTES: usize = 368;
 
 /// Set-0 bindings, the shim's `UboSlots.Cull`, `SsboSlots.Cull*` and `TextureSlots.HiZ` (checked by
 /// `cxrs_alloy_cull_abi`).
@@ -114,6 +116,9 @@ pub struct CullBlock {
     pub planes: [f32; 24],
     pub fog_origin: [f32; 4],
     pub eye: [f32; 4],
+    /// The volumetric fog's cull terms (`uFogBank`): the wall's reach base and span, the bank's floor and scale;
+    /// zero where the ramp draws the fog, where no player is measured from, or where no wall stands.
+    pub fog_bank: [f32; 4],
     pub pyr_size: [f32; 2],
     pub max_lod: f32,
     pub lod_px: f32,
@@ -131,6 +136,11 @@ pub struct CullBlock {
     pub lod_px2: f32,
     pub hlod_dist: f32,
     pub small_px: f32,
+    /// The character thresholds (`lod.charpx1`/`lod.charpx2` under the bias, zero with `lod.chars` off) and
+    /// `lod.playerfull`, read against a box's `CULL_BOX_FLAG_*` bits.
+    pub char_lod_px1: f32,
+    pub char_lod_px2: f32,
+    pub player_full: i32,
 }
 
 impl CullBlock {
@@ -140,6 +150,7 @@ impl CullBlock {
         planes: [0.0; 24],
         fog_origin: [0.0; 4],
         eye: [0.0; 4],
+        fog_bank: [0.0; 4],
         pyr_size: [0.0; 2],
         max_lod: 0.0,
         lod_px: 0.0,
@@ -157,6 +168,9 @@ impl CullBlock {
         lod_px2: 0.0,
         hlod_dist: 0.0,
         small_px: 0.0,
+        char_lod_px1: 0.0,
+        char_lod_px2: 0.0,
+        player_full: 0,
     };
 
     fn spans(&self) -> SortSpans {
@@ -194,11 +208,27 @@ pub struct StageArgs {
     pub no_sort_to: i32,
     /// -1: every batch from [`Self::compact_below`] on sorts.
     pub sort_end: i32,
+    /// `lod.charpx1`, `lod.charpx2`.
+    pub char_px1: f32,
+    pub char_px2: f32,
+    /// The fog bank's inputs: the area fog's start (radial) and end, `vfog.haze`, the eye's distance from the
+    /// player (negative where the fog is not measured from one), the area's fog intensity and `vfog.top`.
+    pub fog_start: f32,
+    pub fog_end: f32,
+    pub haze: f32,
+    pub to_player: f32,
+    pub intensity: f32,
+    pub top: f32,
     /// Mesh detail is on (`lod`'s master), `lod.hlod`, the fog is radial, the fog culls (`SceneFog.Cull`).
     pub lod_on: u8,
     pub hlod: u8,
     pub radial: u8,
     pub fog_cull: u8,
+    /// `lod.chars`, `lod.playerfull`, the volumetric fog draws (`FogVolume.On`), the area has fog.
+    pub chars_on: u8,
+    pub player_full: u8,
+    pub vfog_on: u8,
+    pub fog_on: u8,
 }
 
 /// The block a frame stages (C# `CullPassVk.Stage`): the spans clamped into the frame, the detail thresholds
@@ -206,7 +236,16 @@ pub struct StageArgs {
 /// detail mirror and hands it back with the frame.
 pub fn stage(a: &StageArgs) -> CullBlock {
     let s = sort_spans(a.groups, a.compact_below, a.no_sort_from, a.no_sort_to, a.sort_end);
-    let (lod_px1, lod_px2) = lod_px(a.lod_on != 0, a.px1, a.px2, a.bias);
+    let t = mesh_lod_cull_thresholds(
+        a.lod_on != 0,
+        a.px1,
+        a.px2,
+        a.chars_on != 0,
+        a.player_full != 0,
+        a.char_px1,
+        a.char_px2,
+        a.bias,
+    );
     let fog = if a.fog_cull != 0 && a.fog_opaque.is_finite() { a.fog_opaque } else { 0.0 };
     CullBlock {
         vp: a.vp,
@@ -214,6 +253,7 @@ pub fn stage(a: &StageArgs) -> CullBlock {
         planes: planes(&a.vp),
         fog_origin: [a.fog_origin[0], a.fog_origin[1], a.fog_origin[2], if a.radial != 0 { 1.0 } else { 0.0 }],
         eye: [a.eye[0], a.eye[1], a.eye[2], 0.0],
+        fog_bank: fog_bank(a),
         lod_px: non_negative(a.lod_px),
         lod_scale: a.lod_scale,
         fog_cull: fog,
@@ -223,12 +263,32 @@ pub fn stage(a: &StageArgs) -> CullBlock {
         no_sort_from: s.no_sort_from,
         no_sort_to: s.no_sort_to,
         sort_end: s.sort_end,
-        lod_px1,
-        lod_px2,
+        lod_px1: t.lod_px1,
+        lod_px2: t.lod_px2,
         hlod_dist: if a.hlod != 0 { non_negative(a.hlod_dist) } else { 0.0 },
         small_px: non_negative(a.small_px),
+        char_lod_px1: t.char_lod_px1,
+        char_lod_px2: t.char_lod_px2,
+        player_full: t.player_full,
         ..CullBlock::ZERO
     }
+}
+
+/// The cull's height terms under the volumetric fog (`uFogBank`, C# `SceneFog.CullBank` before the port): the
+/// wall's reach base and span and the bank's floor and scale, so a draw standing out of the bank is kept as far as it
+/// shows. Zero where the volume is off (the ramp draws the fog), where no player is measured from (a NaN distance
+/// too), or where no wall stands.
+fn fog_bank(a: &StageArgs) -> [f32; 4] {
+    if a.vfog_on == 0 || !(a.to_player >= 0.0) {
+        return [0.0; 4];
+    }
+    let on = a.fog_on != 0;
+    let r = fog_cull_reach(on, a.fog_start, a.fog_end, a.haze, a.to_player, a.intensity);
+    if !(r.span > 0.0) {
+        return [0.0; 4];
+    }
+    let b = fog_bank_for(a.top, on, a.fog_end);
+    [r.base, r.span, b.floor, b.scale]
 }
 
 fn planes(vp: &[f32; 16]) -> [f32; 24] {

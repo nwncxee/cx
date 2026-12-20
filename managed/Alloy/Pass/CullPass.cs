@@ -175,7 +175,7 @@ internal static unsafe class CullPass
     /// -- what is behind it must be that colour too -- so the test is two conditions a frustum plane cannot
     /// express: past that distance AND entirely below the eye, where a downward ray never reaches the sky. Under the
     /// volumetric fog the sky behind a draw takes the same air as the draw, so the test is the distance alone, grown
-    /// by how much the bank has thinned at the draw's top (<see cref="SceneFog.CullBank"/>).</summary>
+    /// by how much the bank has thinned at the draw's top (<see cref="SceneFog.CullBankInputs"/>).</summary>
     internal static bool FogCull => SceneFog.Cull;
 
     /// <summary>The extent of the staged sphere CENTRES, and the eye they were culled against. A diagnostic

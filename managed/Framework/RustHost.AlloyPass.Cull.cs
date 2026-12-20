@@ -4,16 +4,16 @@ using System.Runtime.InteropServices;
 
 namespace CX.Framework;
 
-/// <summary>The <c>CxCull</c> block's 328 bytes as <c>cx_alloy::cull::CullBlock</c> lays them out: the shim's own
+/// <summary>The <c>CxCull</c> block's 356 bytes as <c>cx_alloy::cull::CullBlock</c> lays them out: the shim's own
 /// <c>CullBlock</c>, which <c>CullBlock.Pin</c> holds against the GLSL and against <c>cxrs_alloy_cull_abi</c>, bit for bit.</summary>
-[InlineArray(82)]
+[InlineArray(89)]
 internal struct RustAlloyCullBlock { private uint _e; }
 
 /// <summary>Per phase: one buffer id each for the prepass, colour, retest and mirror sets.</summary>
 [InlineArray(4)]
 internal struct RustAlloyCullPhases { private uint _e; }
 
-/// <summary>What the cull site stages for a frame, matching <c>cx_alloy::cull::StageArgs</c> (148 bytes): the knob
+/// <summary>What the cull site stages for a frame, matching <c>cx_alloy::cull::StageArgs</c> (184 bytes): the knob
 /// values as the shim read them and the frame's view.</summary>
 [StructLayout(LayoutKind.Sequential)]
 internal struct RustAlloyCullStage
@@ -25,10 +25,14 @@ internal struct RustAlloyCullStage
     public float FogOpaque;
     public float LodPx, Px1, Px2, Bias, SmallPx, HlodDist;
     public int DrawN, Groups, CompactBelow, NoSortFrom, NoSortTo, SortEnd;
+    public float CharPx1, CharPx2;
+    /// <summary>The fog bank's inputs (<c>uFogBank</c>), filled by <c>SceneFog.CullBankInputs</c>.</summary>
+    public float FogStart, FogEnd, Haze, ToPlayer, Intensity, Top;
     public byte LodOn, Hlod, Radial, FogCull;
+    public byte CharsOn, PlayerFull, VfogOn, FogOn;
 }
 
-/// <summary>One colour-cull operation's inputs, matching <c>cx_alloy::cull::CullArgs</c> (456 bytes).</summary>
+/// <summary>One colour-cull operation's inputs, matching <c>cx_alloy::cull::CullArgs</c> (484 bytes).</summary>
 [StructLayout(LayoutKind.Sequential)]
 internal struct RustAlloyCullArgs
 {

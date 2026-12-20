@@ -164,23 +164,27 @@ pub extern "C" fn cxrs_alloy_cull_abi(which: u8) -> usize {
         34 => offset_of!(CullBlock, planes),
         35 => offset_of!(CullBlock, fog_origin),
         36 => offset_of!(CullBlock, eye),
-        37 => offset_of!(CullBlock, pyr_size),
-        38 => offset_of!(CullBlock, max_lod),
-        39 => offset_of!(CullBlock, lod_px),
-        40 => offset_of!(CullBlock, lod_scale),
-        41 => offset_of!(CullBlock, fog_cull),
-        42 => offset_of!(CullBlock, clip_z),
-        43 => offset_of!(CullBlock, draw_n),
-        44 => offset_of!(CullBlock, hiz),
-        45 => offset_of!(CullBlock, rej),
-        46 => offset_of!(CullBlock, compact_below),
-        47 => offset_of!(CullBlock, no_sort_from),
-        48 => offset_of!(CullBlock, no_sort_to),
-        49 => offset_of!(CullBlock, sort_end),
-        50 => offset_of!(CullBlock, lod_px1),
-        51 => offset_of!(CullBlock, lod_px2),
-        52 => offset_of!(CullBlock, hlod_dist),
-        53 => offset_of!(CullBlock, small_px),
+        37 => offset_of!(CullBlock, fog_bank),
+        38 => offset_of!(CullBlock, pyr_size),
+        39 => offset_of!(CullBlock, max_lod),
+        40 => offset_of!(CullBlock, lod_px),
+        41 => offset_of!(CullBlock, lod_scale),
+        42 => offset_of!(CullBlock, fog_cull),
+        43 => offset_of!(CullBlock, clip_z),
+        44 => offset_of!(CullBlock, draw_n),
+        45 => offset_of!(CullBlock, hiz),
+        46 => offset_of!(CullBlock, rej),
+        47 => offset_of!(CullBlock, compact_below),
+        48 => offset_of!(CullBlock, no_sort_from),
+        49 => offset_of!(CullBlock, no_sort_to),
+        50 => offset_of!(CullBlock, sort_end),
+        51 => offset_of!(CullBlock, lod_px1),
+        52 => offset_of!(CullBlock, lod_px2),
+        53 => offset_of!(CullBlock, hlod_dist),
+        54 => offset_of!(CullBlock, small_px),
+        55 => offset_of!(CullBlock, char_lod_px1),
+        56 => offset_of!(CullBlock, char_lod_px2),
+        57 => offset_of!(CullBlock, player_full),
         _ => usize::MAX,
     }
 }
@@ -214,14 +218,17 @@ mod tests {
     #[test]
     fn the_mirrors_have_their_sizes_and_the_block_its_glsl_offsets() {
         let sizes: Vec<_> = (0u8..11).map(|w| cxrs_alloy_cull_abi(w)).collect();
-        assert_eq!(sizes, [456, 96, 72, 328, 148, 80, 336, 40, 16, 32, 20]);
+        assert_eq!(sizes, [484, 96, 72, 356, 184, 80, 368, 40, 16, 32, 20]);
         let slots: Vec<_> = (11u8..21).map(|w| cxrs_alloy_cull_abi(w)).collect();
         assert_eq!(slots, [3, 8, 9, 10, 11, 12, 13, 14, 15, 12]);
-        let at: Vec<_> = (32u8..54).map(|w| cxrs_alloy_cull_abi(w)).collect();
+        let at: Vec<_> = (32u8..58).map(|w| cxrs_alloy_cull_abi(w)).collect();
         assert_eq!(
             at,
-            [0, 64, 128, 224, 240, 256, 264, 268, 272, 276, 280, 284, 288, 292, 296, 300, 304, 308, 312, 316, 320, 324]
+            [
+                0, 64, 128, 224, 240, 256, 272, 280, 284, 288, 292, 296, 300, 304, 308, 312, 316, 320, 324, 328, 332,
+                336, 340, 344, 348, 352
+            ]
         );
-        assert_eq!(cxrs_alloy_cull_abi(54), usize::MAX);
+        assert_eq!(cxrs_alloy_cull_abi(58), usize::MAX);
     }
 }

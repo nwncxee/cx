@@ -139,7 +139,7 @@ internal static unsafe class CullPassVk
     /// <inheritdoc cref="ResolveDrawLod(in CullBlock, in CullSrcRec, in Sphere, in CullBox, bool, out int, out int, out int)"/>
     internal static void ResolveDrawLod(in CullSrcRec src, in Sphere sph, in CullBox box,
                                         out int count, out int firstIndex, out int baseVertex)
-        => ResolveDrawLod(in _s.Block, in src, in sph, in box, _s.Ran, out count, out firstIndex, out baseVertex);
+        => ResolveDrawLod(in _s.Block, in src, in sph, in box, Ran, out count, out firstIndex, out baseVertex);
 
     /// <inheritdoc cref="ResolveDrawLod(in CullBlock, in CullSrcRec, in Sphere, in CullBox, bool, out int, out int, out int)"/>
     internal static void ResolveDrawLod(in CullSrcRec src, in Sphere sph,
@@ -206,9 +206,12 @@ internal static unsafe class CullPassVk
             LodPx = CullPass.LodPx, Px1 = Lod.Px1.V, Px2 = Lod.Px2.V, Bias = Lod.Bias.V, SmallPx = Lod.SmallPx.V,
             HlodDist = Lod.HlodDist.V, DrawN = drawN, Groups = groups, CompactBelow = compactBelow,
             NoSortFrom = noSortFrom, NoSortTo = noSortTo, SortEnd = sortEnd,
+            CharPx1 = Lod.CharPx1.V, CharPx2 = Lod.CharPx2.V,
             LodOn = MeshLod.On ? (byte)1 : (byte)0, Hlod = Lod.Hlod.V ? (byte)1 : (byte)0,
             Radial = radial ? (byte)1 : (byte)0, FogCull = fogCull ? (byte)1 : (byte)0,
+            CharsOn = Lod.Chars.V ? (byte)1 : (byte)0, PlayerFull = Lod.PlayerFull.V ? (byte)1 : (byte)0,
         };
+        SceneFog.CullBankInputs(ref a);
         RustAlloyCullBlock block;
         RustHost.cxrs_alloy_cull_stage(&a, &block);
         s.Block = Unsafe.BitCast<RustAlloyCullBlock, CullBlock>(block);

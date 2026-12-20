@@ -340,13 +340,71 @@ fn stage_clamps_the_spans_and_drops_an_infinite_fog_horizon() {
     assert_eq!(stage(&StageArgs { fog_cull: 1, fog_opaque: 80.0, ..a }).fog_cull, 80.0);
 }
 
+/// The detail thresholds come from `mesh_lod_cull_thresholds`: the world pair and the character pair under the
+/// bias, `lod.playerfull` passed through, the character pair zero with `lod.chars` off and all of them with the
+/// master off.
+#[test]
+fn stage_takes_the_world_and_character_thresholds_under_the_bias() {
+    let a = StageArgs {
+        groups: 1,
+        draw_n: 1,
+        lod_on: 1,
+        px1: 100.0,
+        px2: 40.0,
+        chars_on: 1,
+        player_full: 1,
+        char_px1: 50.0,
+        char_px2: 20.0,
+        bias: 2.0,
+        ..StageArgs::default()
+    };
+    let b = stage(&a);
+    assert_eq!((b.lod_px1, b.lod_px2, b.char_lod_px1, b.char_lod_px2, b.player_full), (50.0, 20.0, 25.0, 10.0, 1));
+    let b = stage(&StageArgs { chars_on: 0, player_full: 0, ..a });
+    assert_eq!((b.lod_px1, b.char_lod_px1, b.char_lod_px2, b.player_full), (50.0, 0.0, 0.0, 0));
+    let b = stage(&StageArgs { lod_on: 0, ..a });
+    assert_eq!((b.lod_px1, b.lod_px2, b.char_lod_px1, b.char_lod_px2, b.player_full), (0.0, 0.0, 0.0, 0.0, 1));
+}
+
+/// The fog bank is the wall's reach and the bank's shape while the volume draws a radial area fog, and zero with
+/// the volume off, with no player to measure from (a NaN distance too) or with no area fog.
+#[test]
+fn stage_fills_the_fog_bank_only_under_a_radial_volume() {
+    use cx_core::alloy::pass::lighting::{fog_bank_for, fog_cull_reach};
+    let a = StageArgs {
+        groups: 1,
+        draw_n: 1,
+        vfog_on: 1,
+        fog_on: 1,
+        fog_start: 15.0,
+        fog_end: 60.0,
+        haze: 0.2,
+        to_player: 10.0,
+        intensity: 1.0,
+        top: 15.0,
+        ..StageArgs::default()
+    };
+    let r = fog_cull_reach(true, 15.0, 60.0, 0.2, 10.0, 1.0);
+    let k = fog_bank_for(15.0, true, 60.0);
+    assert!(r.span > 0.0);
+    assert_eq!(stage(&a).fog_bank, [r.base, r.span, k.floor, k.scale]);
+    assert_eq!(stage(&StageArgs { vfog_on: 0, ..a }).fog_bank, [0.0; 4]);
+    assert_eq!(stage(&StageArgs { to_player: -1.0, ..a }).fog_bank, [0.0; 4]);
+    assert_eq!(stage(&StageArgs { to_player: f32::NAN, ..a }).fog_bank, [0.0; 4]);
+    assert_eq!(stage(&StageArgs { fog_on: 0, ..a }).fog_bank, [0.0; 4]);
+}
+
 #[test]
 fn the_block_matches_its_std140_layout() {
-    assert_eq!(core::mem::size_of::<CullBlock>(), 328);
+    assert_eq!(core::mem::size_of::<CullBlock>(), 356);
+    assert_eq!(BLOCK_BYTES, core::mem::size_of::<CullBlock>().next_multiple_of(16));
     assert_eq!(core::mem::offset_of!(CullBlock, planes), 128);
-    assert_eq!(core::mem::offset_of!(CullBlock, pyr_size), 256);
-    assert_eq!(core::mem::offset_of!(CullBlock, draw_n), 284);
-    assert_eq!(core::mem::offset_of!(CullBlock, lod_px1), 312);
+    assert_eq!(core::mem::offset_of!(CullBlock, fog_bank), 256);
+    assert_eq!(core::mem::offset_of!(CullBlock, pyr_size), 272);
+    assert_eq!(core::mem::offset_of!(CullBlock, draw_n), 300);
+    assert_eq!(core::mem::offset_of!(CullBlock, lod_px1), 328);
+    assert_eq!(core::mem::offset_of!(CullBlock, char_lod_px1), 344);
+    assert_eq!(core::mem::offset_of!(CullBlock, player_full), 352);
 }
 
 /// Mirrors a moving table: 4096 slots, a mover every 32 with a twin four on. Each pair goes as one run (the gap
