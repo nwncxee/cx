@@ -7,6 +7,8 @@ pub mod gff;
 pub mod mdl_binary;
 #[cfg(not(verus_keep_ghost))]
 pub mod mdl_binary_write;
+#[cfg(not(verus_keep_ghost))]
+pub mod mdl_skin;
 pub mod plt;
 pub mod tga;
 pub mod var_font;
