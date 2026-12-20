@@ -33,6 +33,14 @@ pub enum Refusal {
 }
 
 impl Refusal {
+    /// Could the same call be answered differently a moment later, with nothing about it changed? Room comes back
+    /// as submits finish, a build in flight lands, and a driver call that failed for want of memory may not fail
+    /// again. A bad argument, a dead id or a lost device answer the same every time.
+    #[inline]
+    pub const fn transient(self) -> bool {
+        matches!(self, Refusal::NoRoom | Refusal::NotYet | Refusal::Driver)
+    }
+
     /// The byte the C ABI reports this refusal as.
     #[inline]
     pub const fn code(self) -> u8 {
@@ -258,6 +266,24 @@ impl Write for TextOut<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_refusal_that_can_pass_is_transient() {
+        for k in [Refusal::NoRoom, Refusal::NotYet, Refusal::Driver] {
+            assert!(k.transient(), "{k:?}");
+        }
+        for k in [
+            Refusal::OffThread,
+            Refusal::Reentered,
+            Refusal::Closing,
+            Refusal::DeviceLost,
+            Refusal::Stale,
+            Refusal::BadArg,
+            Refusal::Unsupported,
+        ] {
+            assert!(!k.transient(), "{k:?}");
+        }
+    }
 
     #[test]
     fn text_out_counts_the_whole_and_cuts_at_a_char() {

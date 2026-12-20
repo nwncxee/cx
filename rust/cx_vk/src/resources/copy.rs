@@ -549,6 +549,7 @@ pub(crate) fn device_check(sh: &Shared, b: &mut Backend, out: &mut TextOut<'_>) 
             ),
         );
         packed_blit_check(sh, b, &mut c, out_buf);
+        retry_check(sh, b, &mut c);
     }
     for id in [src, dst, big] {
         if !id.is_null() {
@@ -561,6 +562,34 @@ pub(crate) fn device_check(sh: &Shared, b: &mut Backend, out: &mut TextOut<'_>) 
     let ok = c.ok;
     global_info(if ok { "VkBackend.CopyDeviceCheck: passed" } else { "VkBackend.CopyDeviceCheck: FAILED -- see above" });
     Ok(ok)
+}
+
+/// A list whose recording is refused for a reason that can pass is recorded again and reaches the queue; one
+/// refused for a reason that cannot is not tried twice. Oracle: the submit's own answer and the retry count.
+fn retry_check(sh: &Shared, b: &mut Backend, c: &mut Checker<'_, '_>) {
+    use crate::execute::record;
+    use crate::types::SubmitFlags;
+    // no commands: a list is its commands up to the end of its bytes
+    let none: [u64; 0] = [];
+    let list: &[u8] = bytemuck::cast_slice(&none);
+    let before = b.exec.record.retried;
+    b.exec.record.refuse_once = Some(Refusal::NoRoom);
+    let sent = record::submit(sh, b, list, "vk retry check", &[], SubmitFlags::empty());
+    let after = b.exec.record.retried;
+    c.expect(
+        sent.is_ok() && after == before.saturating_add(1),
+        format_args!("a list refused once for want of room is recorded again and sent (answer {sent:?}, {} retried)", after - before),
+    );
+    if let Ok(stamp) = sent {
+        let _ = sync::wait_lane(sh, b, Lane::Graphics, stamp);
+    }
+    b.exec.record.refuse_once = Some(Refusal::BadArg);
+    let sent = record::submit(sh, b, list, "vk retry check", &[], SubmitFlags::empty());
+    c.expect(
+        sent == Err(Refusal::BadArg) && b.exec.record.retried == after,
+        format_args!("a list refused for a bad argument is not tried twice (answer {sent:?}, {} retried)", b.exec.record.retried - after),
+    );
+    b.exec.record.refuse_once = None;
 }
 
 /// The converting blit: RGBA16F into R11G11B10F, every red read back as its 1..16 ramp.

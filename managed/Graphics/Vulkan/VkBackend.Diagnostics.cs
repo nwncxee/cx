@@ -408,6 +408,7 @@ internal sealed unsafe partial class VkBackend
         byte s = check(_dev, why, WhyCap, &len, &passed);
         string text = Utf8(why, Math.Min(len, (nuint)WhyCap));
         if (s == (byte)VkStatus.Ok && passed != 0) log.Info($"VkBackend: {what} check PASSED {text}");
-        else log.Always($"VkBackend: {what} check FAILED ({(VkStatus)s}) {text}");
+        // "SelfCheck" is the word tools/selfcheck/verdict.sh fails a run on: without it a failed device check passed the suite
+        else log.Always($"VkBackend.DeviceCheck.SelfCheck FAILED: {what} check ({(VkStatus)s}) {text}");
     }
 }
