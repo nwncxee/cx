@@ -12,7 +12,7 @@ internal static class QuickbarKnobs
     internal static readonly KnobGroup G;
     internal static readonly Knob<bool> Enabled, Bars, Hidden, Compass, Replace, Labels, Locked, LockSlots, AboveNui;
     internal static readonly Knob<int> Align, Rows;
-    internal static readonly Knob<string> Arrange;
+    internal static readonly Knob<string> Arrange, Orient;
     internal static readonly Knob<string> PlainOrient, ShiftOrient, CtrlOrient;
     /// <summary>Per-row orientations (Plain, Shift, Ctrl) used when <see cref="Arrange"/> is <see cref="Loose"/>.</summary>
     internal static readonly Knob<string>[] LooseOrients;
@@ -53,7 +53,13 @@ internal static class QuickbarKnobs
         Arrange = G.Dropdown("arrange", "Row layout", new[] { Stacked, SideBySide, Loose }, Stacked,
                              new[] { "Stacked", "Side by side", "Loose" },
                              changed: QuickbarService.Relayout,
-                             help: "Places quickbar sets stacked vertically, lined up side by side, or as separate bars you can drag anywhere independently.").AllowServer();
+                             help: "Places quickbar sets stacked beside each other, lined up end to end, or as separate bars you can drag anywhere independently.").AllowServer();
+        Orient = G.Dropdown("orient", "Bar orientation",
+                            new[] { OrientHorizontal, OrientVertical }, OrientHorizontal,
+                            new[] { "Horizontal", "Vertical" },
+                            changed: QuickbarService.Relayout,
+                            help: "Arranges the CX quickbar horizontally or vertically in Stacked and Side by side layouts.").AllowServer();
+        Orient.ShowIf = static () => !IsLoose;
         PlainOrient = G.Dropdown("plain_orient", "Plain bar orientation",
                                  new[] { OrientHorizontal, OrientVertical }, OrientHorizontal,
                                  new[] { "Horizontal", "Vertical" },
@@ -91,12 +97,12 @@ internal static class QuickbarKnobs
         G.Button("bind", "Bind keys by hovering", QuickbarService.StartBinding,
                  help: "Enter quick-bind mode: hover any CX quickbar slot and press a key (or Shift/Ctrl/Alt chord). Backspace clears; Esc finishes.");
         GapX = G.Slider("gapx", "Horizontal gap", 0f, 24f, 1f, QuickbarLayout.GapPx, "px", Tier.Advanced, changed: QuickbarService.Relayout,
-                        help: "Horizontal spacing between buttons before bar scaling.").AllowServer();
+                        help: "Horizontal spacing between buttons (and stacked vertical columns) before bar scaling.").AllowServer();
         GapY = G.Slider("gapy", "Vertical gap", 0f, 24f, 1f, QuickbarLayout.GapPx, "px", Tier.Advanced, changed: QuickbarService.Relayout,
-                        help: "Vertical spacing between stacked rows (and vertical loose slots) before bar scaling.").AllowServer();
+                        help: "Vertical spacing between buttons (and stacked horizontal rows) before bar scaling.").AllowServer();
         Text = new TextStyle(G, "the CX quickbar", sized: false, outline: 1, changed: QuickbarService.Relayout, tier: Tier.Advanced);
         G.Button("resetpos", "Reset bar positions", QuickbarService.ResetPositions, Tier.Advanced, confirm: true,
-                 help: "Moves the CX quickbar (and each loose row) back to its default position along the bottom edge.");
+                 help: "Moves the CX quickbar (and each loose row) back to its default position.");
 
         G.Section("Keybindings");
         Keys = new Knob<string>[QuickbarLayout.Sets];
@@ -137,6 +143,9 @@ internal static class QuickbarKnobs
 
     /// <summary>True when each visible quickbar row is arranged as its own movable bar.</summary>
     internal static bool IsLoose => Arrange.V == Loose;
+
+    /// <summary>True when the combined CX quickbar (Stacked or Side by side) is oriented vertically.</summary>
+    internal static bool IsVertical => Orient.V == OrientVertical;
 
     /// <summary>True when loose bar <paramref name="bar"/> (0 = Plain, 1 = Shift, 2 = Ctrl) is oriented vertically.</summary>
     internal static bool IsLooseVertical(int bar)

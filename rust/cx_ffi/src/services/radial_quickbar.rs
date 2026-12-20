@@ -1332,6 +1332,25 @@ mod tests {
             assert_eq!(cxrs_quickbar_grip_at(&qb, 120.0, 205.0), 1);
             assert_eq!(cxrs_quickbar_grip_at(&qb, 120.0, 220.0), 0);
             assert_eq!(cxrs_quickbar_slot_at(&qb, 120.0, 750.0, 1), 23);
+
+            // Multi-strip vertical stacked (3 columns) and vertical side-by-side (3 strips end-to-end).
+            cxrs_quickbar_layout(&mut qb, 1.0, 3, 0, 1, 1, 2.0, 2.0, 1.0, 0.0, 0.0);
+            qb.x = 100.0;
+            qb.y = 200.0;
+            assert_eq!((qb.w, qb.h, qb.strips, qb.side_by_side, qb.vertical), (147.5, 587.5, 3, 0, 1));
+            assert_eq!(cxrs_quickbar_grip_at(&qb, 240.0, 205.0), 1);
+            assert_eq!(cxrs_quickbar_slot_at(&qb, 120.0, 230.0, 0), 24);
+            assert_eq!(cxrs_quickbar_slot_at(&qb, 170.0, 230.0, 0), 12);
+            assert_eq!(cxrs_quickbar_slot_at(&qb, 220.0, 230.0, 0), 0);
+            cxrs_quickbar_layout(&mut qb, 1.0, 3, 1, 1, 1, 2.0, 2.0, 1.0, 0.0, 0.0);
+            qb.x = 100.0;
+            qb.y = 200.0;
+            assert_eq!((qb.w, qb.h, qb.strips, qb.side_by_side, qb.vertical), (52.5, 1742.5, 3, 1, 1));
+            let (mut sx0, mut sy0, mut sx1, mut sy1) = (0.0f32, 0.0f32, 0.0f32, 0.0f32);
+            cxrs_quickbar_slot_rect(&qb, 12, &mut sx0, &mut sy0, &mut sx1, &mut sy1);
+            assert_eq!((sx0, sy0, sx1, sy1), (103.75, 793.75, 148.75, 838.75));
+            assert_eq!(cxrs_quickbar_slot_at(&qb, 120.0, 788.0, 0), 11);
+            assert_eq!(cxrs_quickbar_slot_at(&qb, 120.0, 800.0, 0), 12);
             assert_eq!(cxrs_quickbar_movable(0x12), 1);
             assert_eq!(cxrs_quickbar_snapshotable(0x12), 0);
             assert_eq!(cxrs_quickbar_snapshotable(4), 1);

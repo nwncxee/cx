@@ -145,6 +145,46 @@ internal sealed partial class QuickbarLayout
         vb.Layout(3f, 1, false, maxH: 1072f, vertical: true);
         check.Expect(vb.H <= 1072.01f, $"3x vertical bar fits 1080p height cap ({vb.W}x{vb.H})");
 
+        // Multi-strip vertical stacked (columns left-to-right: Ctrl, Shift, Plain; full-width top grip).
+        var vs = new QuickbarLayout();
+        vs.Layout(1f, 3, false, vertical: true);
+        vs.X = 100f; vs.Y = 200f;
+        vs.SlotRect(0, out x0, out y0, out x1, out y1);
+        check.Expect(vs.Vertical && vs.W == 147.5f && vs.H == 587.5f && x0 == 103.75f && y0 == 216.25f && x1 == 148.75f && y1 == 261.25f,
+                     $"vertical 3-column stacked is 147.5x587.5 ({vs.W}x{vs.H}, {x0},{y0}-{x1},{y1})");
+        vs.SlotRect(12, out x0, out y0, out _, out _);
+        check.Expect(x0 == 151.25f && y0 == 216.25f, $"vertical stacked slot 12 opens middle column ({x0},{y0})");
+        vs.SlotRect(35, out x0, out y0, out x1, out y1);
+        check.Expect(x0 == 198.75f && y0 == 738.75f && x1 == 243.75f && y1 == 783.75f, $"vertical stacked slot 35 sits bottom-right ({x0},{y0})-({x1},{y1})");
+        check.Expect(vs.GripAt(170f, 205f) && vs.GripAt(240f, 205f) && vs.SlotAt(170f, 205f, 0) == 12,
+                     "vertical stacked top grip spans all columns and lands on the column's first button");
+        check.Expect(vs.SlotAt(120f, 230f, 0) == 24 && vs.SlotAt(170f, 230f, 0) == 12 && vs.SlotAt(220f, 230f, 0) == 0
+                     && vs.SlotAt(149.5f, 230f, 0) == 24 && vs.SlotAt(150.5f, 230f, 0) == 12,
+                     "vertical stacked maps left=Ctrl, mid=Shift, right=Plain and splits column gaps");
+        vs.Layout(1f, 3, false, grip: false, vertical: true);
+        check.Expect(vs.W == 147.5f && vs.H == 575f, $"locked vertical 3-column stacked drops top grip ({vs.W}x{vs.H})");
+        vs.Layout(1f, 2, false, vertical: true);
+        vs.X = 100f; vs.Y = 200f;
+        check.Expect(vs.SlotAt(120f, 230f, 2) == 12 && vs.SlotAt(170f, 230f, 2) == 24,
+                     "vertical 2-column stacked: Ctrl held turns Plain column into Ctrl");
+
+        // Multi-strip vertical side-by-side (strips end-to-end top-to-bottom: Plain, Shift, Ctrl).
+        var ve = new QuickbarLayout();
+        ve.Layout(1f, 3, true, vertical: true);
+        ve.X = 100f; ve.Y = 200f;
+        ve.SlotRect(12, out x0, out y0, out _, out _);
+        check.Expect(ve.Vertical && ve.SideBySide && ve.W == 52.5f && ve.H == 1742.5f && x0 == 103.75f && y0 == 793.75f,
+                     $"vertical 3-strip side-by-side is 52.5x1742.5, slot 12 at ({x0},{y0})");
+        check.Expect(ve.SlotAt(120f, 788f, 0) == 11 && ve.SlotAt(120f, 800f, 0) == 12,
+                     "vertical side-by-side splits strip gap between Plain's last and Shift's first");
+        for (int strips = 1; strips <= 3; strips++)
+        {
+            ve.Layout(3f, strips, sideBySide: true, maxW: 1912f, maxH: 1072f, vertical: true);
+            check.Expect(ve.W <= 1912.01f && ve.H <= 1072.01f, $"3x vertical side-by-side {strips} strip(s) fits 1080p cap ({ve.W}x{ve.H})");
+            ve.Layout(3f, strips, sideBySide: true, maxW: 1912f, maxH: 1072f, cellWidth: 2f, vertical: true);
+            check.Expect(ve.W <= 1912.01f && ve.H <= 1072.01f, $"3x vertical side-by-side 2x-wide {strips} strip(s) fits 1080p cap ({ve.W}x{ve.H})");
+        }
+
         var lb = new QuickbarLayout();
         lb.Layout(1f, 1, false);
         RustQuickbarLayoutState b0 = lb.ToRust(); b0.X = 100f; b0.Y = 300f;

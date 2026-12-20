@@ -841,10 +841,13 @@ public sealed unsafe partial class QuickbarService
         float fontScale;
         if (!loose)
         {
+            bool vert = QuickbarKnobs.IsVertical;
             QuickbarLayout l = _cx.Layout;
+            if (vert != l.Vertical) CancelMovers();
             l.Layout(size, rows, QuickbarKnobs.Arrange.V == QuickbarKnobs.SideBySide, grip: grip,
-                     gapX, gapY, maxW: maxW, maxH: maxH, cellWidth: cellW);
-            QuickbarKnobs.Placement.ResolvePosition(vw, vh, l.W, l.H, (vw - l.W) / 2f, vh - l.H, out l.X, out l.Y);
+                     gapX, gapY, maxW: maxW, maxH: maxH, cellWidth: cellW, vertical: vert);
+            RustHost.QuickbarLooseDefaultPos(0, vert, vw, vh, l.W, l.H, 0f, l.S, out float defX, out float defY);
+            QuickbarKnobs.Placement.ResolvePosition(vw, vh, l.W, l.H, defX, defY, out l.X, out l.Y);
             fontScale = l.S;
         }
         else

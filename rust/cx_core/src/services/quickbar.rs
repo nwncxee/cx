@@ -466,6 +466,12 @@ impl QuickbarLayoutState {
         (SLOTS as f32) * self.effective_cell_w() + ((SLOTS - 1) as f32) * self.gap_x
     }
 
+    #[inline]
+    #[cfg_attr(verus_keep_ghost, verifier::external)]
+    fn strip_h(&self) -> f32 {
+        (SLOTS as f32) * CELL_PX + ((SLOTS - 1) as f32) * self.gap_y
+    }
+
     /// Recompute `w`, `h`, `s`, `grip`, `gap_x`, `gap_y`, `cell_w`, `strips`, `side_by_side`, `vertical` preserving `(x, y)`.
     #[cfg_attr(verus_keep_ghost, verifier::external)]
     #[allow(clippy::too_many_arguments)]
@@ -488,12 +494,19 @@ impl QuickbarLayoutState {
         self.cell_w = CELL_PX * mult;
         self.grip = if grip { GRIP_PX } else { 0.0 };
         self.vertical = u8::from(vertical);
-        self.strips = if vertical { 1 } else { strips.clamp(1, SETS) };
-        self.side_by_side = if vertical { 0 } else { u8::from(side_by_side) };
+        self.strips = strips.clamp(1, SETS);
+        self.side_by_side = u8::from(side_by_side);
         let (dw, dh) = if vertical {
+            let across = if side_by_side { 1 } else { self.strips };
+            let down = if side_by_side { self.strips } else { 1 };
             (
-                PAD_PX * 2.0 + self.cell_w,
-                PAD_PX * 2.0 + self.grip + (SLOTS as f32) * CELL_PX + ((SLOTS - 1) as f32) * self.gap_y,
+                PAD_PX * 2.0
+                    + (across as f32) * self.effective_cell_w()
+                    + ((across - 1) as f32) * self.gap_x,
+                PAD_PX * 2.0
+                    + self.grip
+                    + (down as f32) * self.strip_h()
+                    + ((down - 1) as f32) * STRIP_GAP_PX,
             )
         } else {
             let across = if side_by_side { self.strips } else { 1 };
@@ -558,19 +571,25 @@ impl QuickbarLayoutState {
     #[inline]
     #[cfg_attr(verus_keep_ghost, verifier::external)]
     pub fn slot_rect(&self, i: i32) -> (f32, f32, f32, f32) {
+        let k = i / SLOTS;
+        let col = i % SLOTS;
+        let sbs = self.side_by_side != 0;
         let cw = self.effective_cell_w() * self.s;
         let ch = CELL_PX * self.s;
         if self.vertical != 0 {
-            let col = i % SLOTS;
-            let lx = PAD_PX;
-            let ly = PAD_PX + self.grip + (col as f32) * self.step_y();
+            let lx = PAD_PX + if sbs { 0.0 } else { (k as f32) * self.step_x() };
+            let ly = PAD_PX
+                + self.grip
+                + (col as f32) * self.step_y()
+                + if sbs {
+                    (k as f32) * (self.strip_h() + STRIP_GAP_PX)
+                } else {
+                    0.0
+                };
             let x0 = self.x + lx * self.s;
             let y0 = self.y + ly * self.s;
             return (x0, y0, x0 + cw, y0 + ch);
         }
-        let k = i / SLOTS;
-        let col = i % SLOTS;
-        let sbs = self.side_by_side != 0;
         let lx = PAD_PX
             + self.grip
             + (col as f32) * self.step_x()
@@ -592,15 +611,25 @@ impl QuickbarLayoutState {
             return -1;
         }
         let h = held.clamp(0, SETS - 1);
-        if self.vertical != 0 {
-            let ly = (py - self.y) / self.s - PAD_PX - self.grip;
-            let col = (((ly + self.gap_y / 2.0) / self.step_y()) as i32).clamp(0, SLOTS - 1);
-            return button_index(set_of_strip(0, 1, false, h), col);
-        }
         let sbs = self.side_by_side != 0;
+        let strips = self.strips.clamp(1, SETS);
+        if self.vertical != 0 {
+            let lx = (px - self.x) / self.s - PAD_PX;
+            let mut ly = (py - self.y) / self.s - PAD_PX - self.grip;
+            let k = if sbs {
+                (((ly + STRIP_GAP_PX / 2.0) / (self.strip_h() + STRIP_GAP_PX)) as i32)
+                    .clamp(0, strips - 1)
+            } else {
+                (((lx + self.gap_x / 2.0) / self.step_x()) as i32).clamp(0, strips - 1)
+            };
+            if sbs {
+                ly -= (k as f32) * (self.strip_h() + STRIP_GAP_PX);
+            }
+            let col = (((ly + self.gap_y / 2.0) / self.step_y()) as i32).clamp(0, SLOTS - 1);
+            return button_index(set_of_strip(k, strips, sbs, h), col);
+        }
         let mut lx = (px - self.x) / self.s - PAD_PX - self.grip;
         let ly = (py - self.y) / self.s - PAD_PX;
-        let strips = self.strips.clamp(1, SETS);
         let k = if sbs {
             (((lx + STRIP_GAP_PX / 2.0) / (self.strip_w() + STRIP_GAP_PX)) as i32)
                 .clamp(0, strips - 1)
@@ -878,6 +907,53 @@ mod tests {
         let mut vcap = QuickbarLayoutState::default();
         vcap.layout_oriented(3.0, 1, false, true, true, GAP_PX, GAP_PX, 1.0, 0.0, 1072.0);
         assert!(vcap.h <= 1072.01);
+
+        // Multi-strip vertical stacked (columns left-to-right: Ctrl, Shift, Plain; full-width top grip).
+        let mut vs2 = QuickbarLayoutState::default();
+        vs2.layout_oriented(1.0, 2, false, true, true, GAP_PX, GAP_PX, 1.0, 0.0, 0.0);
+        vs2.x = 100.0;
+        vs2.y = 200.0;
+        assert_eq!((vs2.w, vs2.h, vs2.strips, vs2.side_by_side, vs2.vertical), (100.0, 587.5, 2, 0, 1));
+        assert_eq!(vs2.slot_at(120.0, 230.0, 2), 12); // left stays Shift
+        assert_eq!(vs2.slot_at(170.0, 230.0, 2), 24); // right (Plain) takes unshown Ctrl
+
+        let mut vs2w = QuickbarLayoutState::default();
+        vs2w.layout_oriented(1.0, 2, false, true, true, GAP_PX, GAP_PX, 2.0, 0.0, 0.0);
+        assert_eq!((vs2w.w, vs2w.h), (190.0, 587.5));
+
+        let mut vs3 = QuickbarLayoutState::default();
+        vs3.layout_oriented(1.0, 3, false, true, true, GAP_PX, GAP_PX, 1.0, 0.0, 0.0);
+        vs3.x = 100.0;
+        vs3.y = 200.0;
+        assert_eq!((vs3.w, vs3.h, vs3.strips, vs3.side_by_side, vs3.vertical), (147.5, 587.5, 3, 0, 1));
+        assert_eq!(vs3.slot_rect(0), (103.75, 216.25, 148.75, 261.25));
+        assert_eq!(vs3.slot_rect(12), (151.25, 216.25, 196.25, 261.25));
+        assert_eq!(vs3.slot_rect(35), (198.75, 738.75, 243.75, 783.75));
+        assert!(vs3.grip_at(170.0, 205.0) && vs3.grip_at(240.0, 205.0));
+        assert_eq!(vs3.slot_at(170.0, 205.0, 0), 12); // top grip over middle col
+        assert_eq!(vs3.slot_at(120.0, 230.0, 0), 24); // left = Ctrl
+        assert_eq!(vs3.slot_at(170.0, 230.0, 0), 12); // mid = Shift
+        assert_eq!(vs3.slot_at(220.0, 230.0, 0), 0); // right = Plain
+        assert_eq!(vs3.slot_at(149.5, 230.0, 0), 24); // column gap midpoint splits left/mid
+        assert_eq!(vs3.slot_at(150.5, 230.0, 0), 12);
+
+        let mut vs3l = QuickbarLayoutState::default();
+        vs3l.layout_oriented(1.0, 3, false, true, false, GAP_PX, GAP_PX, 1.0, 0.0, 0.0);
+        assert_eq!((vs3l.w, vs3l.h), (147.5, 575.0));
+
+        // Multi-strip vertical side-by-side (strips end-to-end top-to-bottom: Plain, Shift, Ctrl).
+        let mut ve3 = QuickbarLayoutState::default();
+        ve3.layout_oriented(1.0, 3, true, true, true, GAP_PX, GAP_PX, 1.0, 0.0, 0.0);
+        ve3.x = 100.0;
+        ve3.y = 200.0;
+        assert_eq!((ve3.w, ve3.h, ve3.strips, ve3.side_by_side, ve3.vertical), (52.5, 1742.5, 3, 1, 1));
+        assert_eq!(ve3.slot_rect(12), (103.75, 793.75, 148.75, 838.75));
+        assert_eq!(ve3.slot_at(120.0, 788.0, 0), 11); // upper half of strip gap -> plain's last
+        assert_eq!(ve3.slot_at(120.0, 800.0, 0), 12); // lower strip -> Shift's first
+
+        let mut ve3cap = QuickbarLayoutState::default();
+        ve3cap.layout_oriented(3.0, 3, true, true, true, GAP_PX, GAP_PX, 2.0, 1912.0, 1072.0);
+        assert!(ve3cap.w <= 1912.01 && ve3cap.h <= 1072.01);
 
         // Mixed horizontal bar 0 + vertical bar 1 in loose hit/slot/overlap helpers.
         let mut h0 = QuickbarLayoutState::default();
