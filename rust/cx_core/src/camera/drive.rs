@@ -198,6 +198,10 @@ mod tests {
         // With face = false: A/D merge into sideways run (s) with no turn_axis.
         assert_eq!(key_axes(false, 0, 0, 1, 0, 0, 0, 0), (0, -1, 0));
         assert_eq!(key_axes(false, 0, 0, 0, 1, 0, 0, 0), (0, 1, 0));
+
+        // Drive Mode Forward (walk) alone moves forward and cancels with back.
+        assert_eq!(key_axes(true, 0, 0, 0, 0, 0, 0, 1), (1, 0, 0));
+        assert_eq!(key_axes(true, 0, 1, 0, 0, 0, 0, 1), (0, 0, 0));
     }
 
     #[test]

@@ -79,6 +79,28 @@ pub const WHY_DISABLED: u8 = 6;
 pub const WHY_COUNT: usize = 7;
 
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const DRIVE_ACTION_FIRST: u32 = 0x57;
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const DRIVE_ACTION_LAST: u32 = 0x5d;
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const DRIVE_ACTION_COUNT: usize = 7;
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const DRIVE_SLOT_FWD_WALK: usize = 2;
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const DRIVE_SLOT_FWD_RUN: usize = 3;
+
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const FLIGHT_UP: usize = 0;
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const FLIGHT_DOWN: usize = 1;
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const FLIGHT_ROLL_L: usize = 2;
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const FLIGHT_ROLL_R: usize = 3;
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const FLIGHT_KEY_COUNT: usize = 4;
+
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
 pub const CAMERA_FLAG_DISABLE_COLLISION: i32 = 0x02;
 
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
@@ -511,6 +533,152 @@ pub const fn decide_action_target_activate(
         return ACTION_TARGET_FIRE_SELF;
     }
     ACTION_TARGET_LEAVE_UP
+}
+
+/// Returns the first free-camera flight slot (`0..4`) bound to SDL keycode `sym`, or `-1`.
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
+    ensures
+        -1 <= r && r < FLIGHT_KEY_COUNT as i32,
+        sym <= 0 ==> r == -1,
+        r >= 0 ==> codes[r as int] == sym,
+        r == 0 ==> sym > 0 && codes[0] == sym,
+        r == 1 ==> sym > 0 && codes[0] != sym && codes[1] == sym,
+        r == 2 ==> sym > 0 && codes[0] != sym && codes[1] != sym && codes[2] == sym,
+        r == 3 ==> sym > 0 && codes[0] != sym && codes[1] != sym && codes[2] != sym && codes[3] == sym,
+        r == -1 ==> sym <= 0 || (codes[0] != sym && codes[1] != sym && codes[2] != sym && codes[3] != sym),
+))]
+pub const fn free_cam_flight_slot(codes: [i32; FLIGHT_KEY_COUNT], sym: i32) -> i32 {
+    if sym <= 0 {
+        return -1;
+    }
+    if codes[FLIGHT_UP] == sym {
+        FLIGHT_UP as i32
+    } else if codes[FLIGHT_DOWN] == sym {
+        FLIGHT_DOWN as i32
+    } else if codes[FLIGHT_ROLL_L] == sym {
+        FLIGHT_ROLL_L as i32
+    } else if codes[FLIGHT_ROLL_R] == sym {
+        FLIGHT_ROLL_R as i32
+    } else {
+        -1
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
+    ensures
+        r <==> (s > 0 && (s == flight_scs[0] || s == flight_scs[1] || s == flight_scs[2] || s == flight_scs[3])),
+))]
+const fn sc_in_flight(s: i32, flight_scs: [i32; FLIGHT_KEY_COUNT]) -> bool {
+    s > 0
+        && (s == flight_scs[FLIGHT_UP]
+            || s == flight_scs[FLIGHT_DOWN]
+            || s == flight_scs[FLIGHT_ROLL_L]
+            || s == flight_scs[FLIGHT_ROLL_R])
+}
+
+/// True when a free-camera flight key press on scancode `sc` must yield to the engine's drive
+/// keybinds (`drive_scs` ordered for actions `0x57..=0x5d`: strafe L/R, fwd walk, fwd run, back,
+/// turn L/R). Single-slot axes always yield; a forward key yields only when the sibling forward
+/// key is unbound, shares the same scancode, or also collides with a flight key.
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
+    ensures
+        sc <= 0 ==> !r,
+        sc > 0 && (drive_scs[0] == sc || drive_scs[1] == sc || drive_scs[4] == sc || drive_scs[5] == sc || drive_scs[6] == sc) ==> r,
+        sc > 0 && drive_scs[DRIVE_SLOT_FWD_WALK as int] == sc
+            && (drive_scs[DRIVE_SLOT_FWD_RUN as int] <= 0
+                || drive_scs[DRIVE_SLOT_FWD_RUN as int] == sc
+                || (drive_scs[DRIVE_SLOT_FWD_RUN as int] > 0
+                    && (drive_scs[DRIVE_SLOT_FWD_RUN as int] == flight_scs[0]
+                        || drive_scs[DRIVE_SLOT_FWD_RUN as int] == flight_scs[1]
+                        || drive_scs[DRIVE_SLOT_FWD_RUN as int] == flight_scs[2]
+                        || drive_scs[DRIVE_SLOT_FWD_RUN as int] == flight_scs[3]))) ==> r,
+        sc > 0 && drive_scs[DRIVE_SLOT_FWD_RUN as int] == sc
+            && (drive_scs[DRIVE_SLOT_FWD_WALK as int] <= 0
+                || drive_scs[DRIVE_SLOT_FWD_WALK as int] == sc
+                || (drive_scs[DRIVE_SLOT_FWD_WALK as int] > 0
+                    && (drive_scs[DRIVE_SLOT_FWD_WALK as int] == flight_scs[0]
+                        || drive_scs[DRIVE_SLOT_FWD_WALK as int] == flight_scs[1]
+                        || drive_scs[DRIVE_SLOT_FWD_WALK as int] == flight_scs[2]
+                        || drive_scs[DRIVE_SLOT_FWD_WALK as int] == flight_scs[3]))) ==> r,
+        sc > 0
+            && drive_scs[0] != sc && drive_scs[1] != sc && drive_scs[4] != sc && drive_scs[5] != sc && drive_scs[6] != sc
+            && drive_scs[DRIVE_SLOT_FWD_WALK as int] == sc
+            && drive_scs[DRIVE_SLOT_FWD_RUN as int] != sc
+            && drive_scs[DRIVE_SLOT_FWD_RUN as int] > 0
+            && drive_scs[DRIVE_SLOT_FWD_RUN as int] != flight_scs[0]
+            && drive_scs[DRIVE_SLOT_FWD_RUN as int] != flight_scs[1]
+            && drive_scs[DRIVE_SLOT_FWD_RUN as int] != flight_scs[2]
+            && drive_scs[DRIVE_SLOT_FWD_RUN as int] != flight_scs[3] ==> !r,
+        sc > 0
+            && drive_scs[0] != sc && drive_scs[1] != sc && drive_scs[4] != sc && drive_scs[5] != sc && drive_scs[6] != sc
+            && drive_scs[DRIVE_SLOT_FWD_RUN as int] == sc
+            && drive_scs[DRIVE_SLOT_FWD_WALK as int] != sc
+            && drive_scs[DRIVE_SLOT_FWD_WALK as int] > 0
+            && drive_scs[DRIVE_SLOT_FWD_WALK as int] != flight_scs[0]
+            && drive_scs[DRIVE_SLOT_FWD_WALK as int] != flight_scs[1]
+            && drive_scs[DRIVE_SLOT_FWD_WALK as int] != flight_scs[2]
+            && drive_scs[DRIVE_SLOT_FWD_WALK as int] != flight_scs[3] ==> !r,
+        (drive_scs[0] != sc && drive_scs[1] != sc && drive_scs[2] != sc && drive_scs[3] != sc
+            && drive_scs[4] != sc && drive_scs[5] != sc && drive_scs[6] != sc) ==> !r,
+))]
+pub const fn free_cam_yields_to_drive(
+    sc: i32,
+    drive_scs: [i32; DRIVE_ACTION_COUNT],
+    flight_scs: [i32; FLIGHT_KEY_COUNT],
+) -> bool {
+    if sc <= 0 {
+        return false;
+    }
+    if drive_scs[0] == sc
+        || drive_scs[1] == sc
+        || drive_scs[4] == sc
+        || drive_scs[5] == sc
+        || drive_scs[6] == sc
+    {
+        return true;
+    }
+    if drive_scs[DRIVE_SLOT_FWD_WALK] == sc {
+        let other = drive_scs[DRIVE_SLOT_FWD_RUN];
+        if other <= 0 || other == sc || sc_in_flight(other, flight_scs) {
+            return true;
+        }
+    }
+    if drive_scs[DRIVE_SLOT_FWD_RUN] == sc {
+        let other = drive_scs[DRIVE_SLOT_FWD_WALK];
+        if other <= 0 || other == sc || sc_in_flight(other, flight_scs) {
+            return true;
+        }
+    }
+    false
+}
+
+/// Steps one free-camera flight key state transition, returning `(next_held, swallow)`.
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
+    ensures
+        down && held ==> (r.0 && r.1),
+        down && !held && yields_to_drive ==> (!r.0 && !r.1),
+        down && !held && !yields_to_drive ==> (r.0 && r.1),
+        !down && held ==> (!r.0 && r.1),
+        !down && !held ==> (!r.0 && !r.1),
+))]
+pub const fn free_cam_flight_key_step(
+    down: bool,
+    held: bool,
+    yields_to_drive: bool,
+) -> (bool, bool) {
+    if down {
+        if held {
+            (true, true)
+        } else if yields_to_drive {
+            (false, false)
+        } else {
+            (true, true)
+        }
+    } else if held {
+        (false, true)
+    } else {
+        (false, false)
+    }
 }
 
 pub const fn feedback_kind_name(minor: u8) -> &'static str {
@@ -1008,5 +1176,95 @@ mod tests {
             decide_action_target_activate(true, false, false, true, 0x2b, false, false, false),
             ACTION_TARGET_LEAVE_UP
         );
+    }
+
+    #[test]
+    fn free_cam_flight_slot_resolution() {
+        let codes = [b' ' as i32, b'c' as i32, b'z' as i32, b'x' as i32];
+        assert_eq!(free_cam_flight_slot(codes, 0), -1);
+        assert_eq!(free_cam_flight_slot(codes, -4), -1);
+        assert_eq!(free_cam_flight_slot(codes, b' ' as i32), FLIGHT_UP as i32);
+        assert_eq!(free_cam_flight_slot(codes, b'c' as i32), FLIGHT_DOWN as i32);
+        assert_eq!(free_cam_flight_slot(codes, b'z' as i32), FLIGHT_ROLL_L as i32);
+        assert_eq!(free_cam_flight_slot(codes, b'x' as i32), FLIGHT_ROLL_R as i32);
+        assert_eq!(free_cam_flight_slot(codes, b'w' as i32), -1);
+
+        let dup = [b'r' as i32, b'r' as i32, 0, 0];
+        assert_eq!(free_cam_flight_slot(dup, b'r' as i32), FLIGHT_UP as i32);
+        assert_eq!(free_cam_flight_slot(dup, 0), -1);
+    }
+
+    #[test]
+    fn free_cam_drive_conflict_yielding() {
+        const SC_C: i32 = 6;
+        const SC_W: i32 = 26;
+        const SC_S: i32 = 22;
+        const SC_Q: i32 = 20;
+        const SC_E: i32 = 8;
+        const SC_A: i32 = 4;
+        const SC_D: i32 = 7;
+        const SC_X: i32 = 27;
+        const SC_Z: i32 = 29;
+        const SC_SPACE: i32 = 44;
+
+        let default_flight = [SC_SPACE, SC_C, SC_Z, SC_X];
+        let default_drive = [SC_Q, SC_E, 0, SC_W, SC_S, SC_A, SC_D];
+        for &sc in &default_flight {
+            assert!(!free_cam_yields_to_drive(sc, default_drive, default_flight));
+        }
+        assert!(!free_cam_yields_to_drive(0, default_drive, default_flight));
+        assert!(!free_cam_yields_to_drive(-1, default_drive, default_flight));
+
+        // Reported setup: W = fwd_walk, Space = fwd_run. W stays unconflicted, so Space keeps Up.
+        let reported_drive = [SC_Q, SC_E, SC_W, SC_SPACE, SC_S, SC_A, SC_D];
+        assert!(!free_cam_yields_to_drive(SC_SPACE, reported_drive, default_flight));
+
+        // Sole forward key on Space: yields so forward movement is not stranded.
+        let sole_fwd_space = [SC_Q, SC_E, 0, SC_SPACE, SC_S, SC_A, SC_D];
+        assert!(free_cam_yields_to_drive(SC_SPACE, sole_fwd_space, default_flight));
+
+        // Same scancode on both forward slots: yields.
+        let same_fwd = [SC_Q, SC_E, SC_SPACE, SC_SPACE, SC_S, SC_A, SC_D];
+        assert!(free_cam_yields_to_drive(SC_SPACE, same_fwd, default_flight));
+
+        // Both forward keys collide with flight keys: both yield.
+        let both_fwd_conflict = [SC_Q, SC_E, SC_C, SC_SPACE, SC_S, SC_A, SC_D];
+        assert!(free_cam_yields_to_drive(SC_SPACE, both_fwd_conflict, default_flight));
+        assert!(free_cam_yields_to_drive(SC_C, both_fwd_conflict, default_flight));
+
+        // Single-slot drive conflicts always yield.
+        assert!(free_cam_yields_to_drive(
+            SC_C,
+            [SC_Q, SC_E, 0, SC_W, SC_C, SC_A, SC_D],
+            default_flight
+        ));
+        assert!(free_cam_yields_to_drive(
+            SC_Z,
+            [SC_Z, SC_E, 0, SC_W, SC_S, SC_A, SC_D],
+            default_flight
+        ));
+        assert!(free_cam_yields_to_drive(
+            SC_X,
+            [SC_Q, SC_X, 0, SC_W, SC_S, SC_A, SC_D],
+            default_flight
+        ));
+        // AZERTY sole forward on Z (physical SC_W is unused on fwd; here fwd_run shares SC_Z).
+        assert!(free_cam_yields_to_drive(
+            SC_Z,
+            [SC_Q, SC_E, 0, SC_Z, SC_S, SC_A, SC_D],
+            default_flight
+        ));
+    }
+
+    #[test]
+    fn free_cam_flight_key_step_transitions() {
+        assert_eq!(free_cam_flight_key_step(true, false, false), (true, true));
+        assert_eq!(free_cam_flight_key_step(true, false, true), (false, false));
+        assert_eq!(free_cam_flight_key_step(true, true, false), (true, true));
+        assert_eq!(free_cam_flight_key_step(true, true, true), (true, true));
+        assert_eq!(free_cam_flight_key_step(false, true, false), (false, true));
+        assert_eq!(free_cam_flight_key_step(false, true, true), (false, true));
+        assert_eq!(free_cam_flight_key_step(false, false, false), (false, false));
+        assert_eq!(free_cam_flight_key_step(false, false, true), (false, false));
     }
 }

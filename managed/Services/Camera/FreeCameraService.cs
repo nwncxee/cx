@@ -32,6 +32,7 @@ public sealed unsafe class FreeCameraService : IExtenderService
         if (!RustHost.FreeCamInit(hooks, (nuint)(delegate* unmanaged[Cdecl]<byte, float, float, byte, void>)&OnNotice,
                                   (nuint)(delegate* unmanaged[Cdecl]<void>)&OnToggleKey)) return;
         ToggleKeyChanged();
+        FlightKeysChanged();
         KnobSurface.Note(Report);
     }
 
@@ -71,6 +72,23 @@ public sealed unsafe class FreeCameraService : IExtenderService
         RustHost.FreeCamSetToggleKey(code);
     }
 
+    /// <summary>Hands Rust the SDL codes of the free-camera flight keys; unbound or unknown names bind nothing.</summary>
+    internal static void FlightKeysChanged()
+    {
+        static int Code(string name, string key)
+        {
+            int code = Math.Max(KeyNames.Code(name), 0);
+            if (code == 0 && !string.IsNullOrWhiteSpace(name))
+                S.Log?.Info($"FreeCamera: '{name}' for {key} is not an SDL key name; nothing bound");
+            return code;
+        }
+        RustHost.FreeCamSetFlightKeys(
+            Code(FreeCam.UpKey.V, "free.upkey"),
+            Code(FreeCam.DownKey.V, "free.downkey"),
+            Code(FreeCam.RollLeftKey.V, "free.rollleftkey"),
+            Code(FreeCam.RollRightKey.V, "free.rollrightkey"));
+    }
+
     internal static void MasterChanged() => RustHost.FreeCamEnabledChanged();
     internal static void FovChanged() => RustHost.FreeCamFovChanged();
     internal static void RollChanged() => RustHost.FreeCamRollChanged();
@@ -101,8 +119,13 @@ public sealed unsafe class FreeCameraService : IExtenderService
             return;
         }
         KnobPanelService.Close();
+        static string Label(string v) => string.IsNullOrWhiteSpace(v) ? "-" : v;
+        string up = Label(FreeCam.UpKey.V);
+        string down = Label(FreeCam.DownKey.V);
+        string rollL = Label(FreeCam.RollLeftKey.V);
+        string rollR = Label(FreeCam.RollRightKey.V);
         Notice.Show(log, FormattableString.Invariant(
-            $"[camera] free camera on: move keys fly, Space/C up/down, Z/X roll, Shift fast, wheel = speed, right-drag looks; leash {r.LeashR:0.#} m; Escape or /free enter returns"));
+            $"[camera] free camera on: move keys fly, {up}/{down} up/down, {rollL}/{rollR} roll, Shift fast, wheel = speed, right-drag looks; leash {r.LeashR:0.#} m; Escape or /free enter returns"));
     }
 
     private static string Report()
@@ -164,6 +187,11 @@ public sealed unsafe class FreeCameraService : IExtenderService
         }
         check.Expect(!FreeCam.ExitOnCombat.Enforced && FreeCam.ExitOnCombat.V,
             "releasing free.exitoncombat restores player value");
+        check.Expect(!ServerPolicy.Holdable(FreeCam.UpKey, "R", out _)
+            && !ServerPolicy.Holdable(FreeCam.DownKey, "R", out _)
+            && !ServerPolicy.Holdable(FreeCam.RollLeftKey, "R", out _)
+            && !ServerPolicy.Holdable(FreeCam.RollRightKey, "R", out _),
+            "free camera flight keybinds are not holdable by a server");
         log.Info(check.Ok ? "FreeCamera.SelfCheck: passed" : "FreeCamera.SelfCheck: FAILED");
     }
 }

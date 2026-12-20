@@ -322,6 +322,11 @@ pub extern "C" fn cxrs_free_cam_set_toggle_key(code: i32) {
 }
 
 #[unsafe(no_mangle)]
+pub extern "C" fn cxrs_free_cam_set_flight_keys(up: i32, down: i32, roll_l: i32, roll_r: i32) {
+    free_cam::set_flight_keys(up, down, roll_l, roll_r);
+}
+
+#[unsafe(no_mangle)]
 pub extern "C" fn cxrs_free_cam_fov_changed() {
     free_cam::fov_changed();
 }
@@ -899,6 +904,8 @@ mod tests {
             let mut fc_tog = FreeCamToggleResult::default();
             cxrs_free_cam_toggle(&mut fc_tog);
             assert_eq!(fc_tog.outcome, 2);
+            cxrs_free_cam_set_flight_keys(b' ' as i32, b'c' as i32, b'z' as i32, b'x' as i32);
+            free_cam::reset_for_test();
             cxrs_free_cam_enabled_changed();
             assert_eq!(cxrs_free_cam_wrap(370.0), 10.0);
 
