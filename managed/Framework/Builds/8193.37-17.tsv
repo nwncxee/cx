@@ -848,7 +848,6 @@ rva	_ZN11CNWCMessage41SendPlayerToServerDeviceAdvertisePropertyERK10CExoStringi	
 rva	_ZN11CNWCMessage33SendPlayerToServerArea_AreaLoadedEv	0x7ba050	# SendAreaLoaded
 rva	_ZN8CNWCArea7SetTileEP8CNWCTileiii	0x7e6040	# AreaSetTile
 rva	_ZN13CClientExoApp12StartLoadBarEiPKci	0x6acd20	# StartLoadBar
-rva	_ZN18CGuiAreaLoadscreen6UpdateEf	0x837a30	# LoadscreenUpdate
 rva	_ZN8CNWCArea8LoadAreaEP10CAurCameraP18CGuiAreaLoadscreen	0x7dba70	# AreaLoadArea
 rva	_ZN8CNWCArea24AddPlaceableObjectStaticEjt6VectorS0_	0x7d95a0	# AreaAddPlaceableStatic
 rva	_ZN13CClientExoApp13GetNWCMessageEv	0x6abf90	# GetNWCMessage

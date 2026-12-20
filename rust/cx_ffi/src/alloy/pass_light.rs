@@ -31,11 +31,11 @@ use cx_core::alloy::pass::lighting::{
     lights_effective_bin_cap, lights_is_static_word, lights_latch_atten, lights_order,
     lights_overbright_k, lights_pack_slot_word, lights_sphere_alpha, lights_sphere_energy,
     lights_sphere_peak, lights_sss_k, lights_try_perspective, lm_bake_fraction, lm_band_rows,
-    lm_baseline_ready, lm_claims_in, lm_copy_per, lm_desired_tier, lm_dominant_phase, lm_drained,
+    lm_baseline_ready, lm_claims_in, lm_copy_per, lm_cover_input, lm_desired_tier, lm_dominant_phase, lm_drained,
     lm_drift_can_reclose, lm_fnv1a_mix, lm_halve_key, lm_held_wait_continues, lm_hold_can_follow,
     lm_hold_cap_seconds, lm_hold_step_verdict, lm_idle_out, lm_in_window, lm_is_blob_name,
     lm_key_sample_beats, lm_pack_over_budget, lm_quantize, lm_rect_density,
-    lm_should_hold_loadscreen, lm_slice_end, lm_tier_radius_scale, lm_union_places,
+    lm_slice_end, lm_tier_radius_scale, lm_union_places,
     lm_validate_area_union, lm_validate_readback_bytes, lut_cube_float_count, lut_cube_texel_count,
     lut_hald_cube_size, lut_is_none, lut_parse_cube, lut_policy_can_insert, lut_policy_select,
     lut_sanitize_resref, lut_step_fade, lut_tga_is_strip, scene_fog_effective_start,
@@ -933,24 +933,15 @@ pub extern "C" fn cxrs_p18_pass_light_caster_hot_pad(d: f32, cube_dyn_size: i32)
 #[unsafe(no_mangle)]
 pub extern "C" fn cxrs_p18_pass_light_lm_hold_can_follow(
     loaded_hooked: u8,
-    loadscreen_hooked: u8,
     enabled: u8,
     hold_seconds: i32,
 ) -> u8 {
-    u8::from(lm_hold_can_follow(
-        loaded_hooked != 0,
-        loadscreen_hooked != 0,
-        enabled != 0,
-        hold_seconds,
-    ))
+    u8::from(lm_hold_can_follow(loaded_hooked != 0, enabled != 0, hold_seconds))
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn cxrs_p18_pass_light_lm_should_hold_loadscreen(
-    held: u8,
-    waiting_for_player: i32,
-) -> u8 {
-    u8::from(lm_should_hold_loadscreen(held != 0, waiting_for_player))
+pub extern "C" fn cxrs_p18_pass_light_lm_cover_input(covering: u8, kind: u8, press_spent: u8) -> u8 {
+    lm_cover_input(covering != 0, kind, press_spent != 0)
 }
 
 #[unsafe(no_mangle)]

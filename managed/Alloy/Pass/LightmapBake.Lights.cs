@@ -445,7 +445,7 @@ internal static unsafe partial class LightmapBake
     private static ComputeStaticLightingFn _origCsl;
 
     /// <summary>The edges the static set is built on: <c>LoadArea</c> (the one that CLOSES the set),
-    /// <c>SetTile</c> (a tile re-spawns, the set is walked again), the AreaLoaded send (the hold) and the
+    /// <c>SetTile</c> (a tile re-spawns, the set is walked again), the AreaLoaded send (the hold watches it go) and the
     /// engine's own "the static lighting changed" signal (counted on the period line). All cold hooks; none
     /// allocates.</summary>
     internal static void Install(ExtenderLog log, HookService hooks)
@@ -463,10 +463,10 @@ internal static unsafe partial class LightmapBake
         _loadedSlot = hooks.ChainSendAreaLoaded(&OnSendAreaLoaded, EdgePriority);
         _setTileSlot = hooks.ChainAreaSetTile(&OnSetTile, EdgePriority);
         if (_loadedSlot == null) log.Always("LightmapBake: the AreaLoaded send did not resolve -- the set still closes at LoadArea, but there is no loading hold and the player enters an unbaked area");
-        else InstallHold(log, hooks);
+        else InstallHold(log);
     }
 
-    /// <summary>Observers, bar the hold (<c>LightmapBake.Hold.cs</c>): they read nothing and call through, so any priority is fine.
+    /// <summary>Observers, the hold included (<c>LightmapBake.Hold.cs</c>): they read nothing and call through, so any priority is fine.
     /// On <c>LoadArea</c> it puts this INSIDE <c>TexStream</c>'s own chain link, which times the whole call.</summary>
     private const int EdgePriority = 0;
     private static SendAreaLoadedFn* _loadedSlot;

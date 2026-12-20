@@ -9,12 +9,17 @@ using CX.Alloy.Db;
 
 namespace CX.Alloy;
 
-/// <summary>The loading-screen hold (<c>lightmap.hold &gt; 0</c>). <c>CNWCMessage::SendPlayerToServerArea_AreaLoaded</c>
-/// is always forwarded to the server immediately so <c>MovePlayerToArea</c>, <c>OnAreaEnter</c>, and post-transition
-/// server scripts run on vanilla timing without racing the bake. Locally, the hook on
-/// <c>CGuiAreaLoadscreen::Update</c> keeps the engine's loading screen up until baseline bakes and fast textures land,
-/// the player skips (Escape is open immediately because the character is already placed on the server), or
-/// <c>lightmap.hold</c> seconds elapse.</summary>
+/// <summary>The loading-screen hold (<c>lightmap.hold &gt; 0</c>) is a COVER: a picture CX draws over the frame while the
+/// baseline bake and the fast textures land, and nothing else. It keeps nothing from the engine and nothing from
+/// the server. <c>CNWCMessage::SendPlayerToServerArea_AreaLoaded</c> is forwarded before this file looks at it, and
+/// the engine's own load screen (<c>CGuiAreaLoadscreen</c>) ends when the engine ends it: the server hears its
+/// load-screen-finished GUI event, and input comes back, on vanilla timing. While the engine's panel still shows its
+/// art the cover is a caption on it; once the engine is done the cover is CX's own backdrop and bar.
+/// <para>A cover hides the world, so it never outlives the player's first input: any key lifts it and goes on to the
+/// engine, a click or Escape lifts it and is spent on that, and a character that is being driven lifts it whatever
+/// the pump saw. Both earlier holds broke play by withholding something: the AreaLoaded send (#452), then
+/// <c>CGuiAreaLoadscreen::Update</c>, which held back the engine's input and its drive packets for the length of
+/// the hold. <c>tools/gates/hold-draw-only.sh</c> keeps this file from hooking the engine again.</para></summary>
 internal static unsafe partial class LightmapBake
 {
     /// <summary>Hard ceiling on the local hold, whatever the knob says.</summary>
@@ -40,9 +45,12 @@ internal static unsafe partial class LightmapBake
     private sealed class HoldState
     {
         public bool Active;
-        public LoadscreenUpdateFn LoadscreenUpdate;
         public int StubForwards;
         public bool SentForLoad;
+        /// <summary>The engine's panel was seen waiting for the player under this cover: once it stops, its art is fading out.</summary>
+        public bool EngineWaited;
+        /// <summary>Mouse buttons whose press the cover spent, by SDL button bit: their release is spent with it.</summary>
+        public int SpentButtons;
     }
     private static readonly HoldState _hold = new();
     private static long _holdT0;
@@ -58,34 +66,46 @@ internal static unsafe partial class LightmapBake
     private static string _caption = "";
 
     /// <summary>Can a bake hold follow the engine's load? Then the load screen's bar is shared.</summary>
-    internal static bool HoldHooked => HoldCanFollow(_loadedSlot != null, _hold.LoadscreenUpdate != null, Enabled, Lightmap.HoldSeconds.V);
+    internal static bool HoldHooked => HoldCanFollow(_loadedSlot != null, Enabled, Lightmap.HoldSeconds.V);
 
-    /// <summary>Pure predicate for <see cref="HoldHooked"/>: a bake hold can follow only when both the AreaLoaded
-    /// observer and <c>CGuiAreaLoadscreen::Update</c> hooks are installed, baking is enabled, and
-    /// <c>lightmap.hold</c> is non-zero.</summary>
-    internal static bool HoldCanFollow(bool loadedHooked, bool loadscreenHooked, bool enabled, int holdSeconds)
-        => RustHost.P18PassLightLmHoldCanFollow(loadedHooked, loadscreenHooked, enabled, holdSeconds);
+    /// <summary>Pure predicate for <see cref="HoldHooked"/>: a bake hold can follow only when the AreaLoaded
+    /// observer is installed, baking is enabled, and <c>lightmap.hold</c> is non-zero.</summary>
+    internal static bool HoldCanFollow(bool loadedHooked, bool enabled, int holdSeconds)
+        => RustHost.P18PassLightLmHoldCanFollow(loadedHooked, enabled, holdSeconds);
 
-    /// <summary>Pure predicate for <see cref="OnLoadscreenUpdate"/>: pause the engine's loading screen only while a
-    /// local hold is active AND the panel has already entered its waiting-for-player phase (never freeze fade-in or
-    /// fade-out).</summary>
-    internal static bool ShouldHoldLoadscreen(bool held, int waitingForPlayer)
-        => RustHost.P18PassLightLmShouldHoldLoadscreen(held, waitingForPlayer);
+    /// <summary>The cover is on screen: a hold that draws. A silent hold (an area-cache hit) draws nothing, so the
+    /// world is in view the moment the engine shows it and no input is the cover's to take.</summary>
+    private static bool Covering => Held && !_silentHold;
+
+    /// <summary>One input event against the cover, decided in <c>cx_core</c> (<c>lm_cover_input</c>): a key lifts
+    /// the cover and is the engine's; Escape and a press lift it and are spent; a release is spent only when its
+    /// press was. Returns "consumed".</summary>
+    private static bool CoverInput(byte kind, int button)
+    {
+        int bit = 1 << (button & 31);
+        byte verdict = RustHost.P18PassLightLmCoverInput(Covering, kind, (_hold.SpentButtons & bit) != 0);
+        bool spent = (verdict & RustHost.LmCoverSpend) != 0;
+        if (kind == RustHost.LmCoverPress && spent) _hold.SpentButtons |= bit;
+        else if (kind is RustHost.LmCoverPress or RustHost.LmCoverRelease) _hold.SpentButtons &= ~bit;
+        if ((verdict & RustHost.LmCoverLift) != 0)
+            Release(kind == RustHost.LmCoverKey ? "a key was pressed" : kind == RustHost.LmCoverPress ? "skipped -- a click" : "skipped");
+        return spent;
+    }
 
     /// <summary>The effective ceiling of a local hold in seconds.</summary>
     internal static float HoldCapSeconds(int holdSeconds)
         => RustHost.P18PassLightLmHoldCapSeconds(holdSeconds);
 
-    /// <summary>The local loading-screen hold is up (never blocks <c>SendPlayerToServerArea_AreaLoaded</c>).</summary>
+    /// <summary>The hold is up: the bake has the frame's budget, and unless it is silent the cover is drawn.</summary>
     internal static bool Held => _hold.Active;
 
-    /// <summary>The engine's <c>AreaLoaded</c> send arrives here and is ALWAYS forwarded immediately so the server
-    /// places the player on vanilla timing. When the hold is active, the local loading-screen hold starts alongside
-    /// the immediate send.</summary>
+    /// <summary>The engine's <c>AreaLoaded</c> send. It is forwarded FIRST and unconditionally, so nothing below --
+    /// no branch, no early return, no exception path -- can keep it from the server; the hold only watches it go.</summary>
     [UnmanagedCallersOnly]
     private static void OnSendAreaLoaded(IntPtr msg)
     {
-        bool canHold = Enabled && Lightmap.HoldSeconds.V > 0 && _surface != null && _hold.LoadscreenUpdate != null;
+        Forward(msg);
+        bool canHold = Enabled && Lightmap.HoldSeconds.V > 0 && _surface != null;
         // A change of controlled creature can send AreaLoaded again. A real LoadArea resets
         // SentForLoad even when the new area reuses both the pointer and the tile key.
         if (Enabled && _hold.SentForLoad && !Held && _loadAreaSlot != null && _loadArmed && !_loadRefused
@@ -93,22 +113,22 @@ internal static unsafe partial class LightmapBake
             && _areaKey != 0 && _areaKey == (ulong)System.Threading.Interlocked.Read(ref _areaKeyPending)
             && _clsArea != IntPtr.Zero && SceneInputs.CurrentArea().Ptr == _clsArea)
         {
-            ForwardSameArea(msg);
+            SameAreaSent();
             return;
         }
         _hold.SentForLoad = true;
-        HandleAreaLoaded(msg, canHold);
+        AreaLoadedSent(canHold);
     }
 
-    private static void ForwardSameArea(IntPtr msg)
+    private static void SameAreaSent()
     {
         // Keep the live light set, uploads and drain clock. Only the local panel is done.
         LoadScreen.End();
-        Forward(msg);
         _log?.Info("LightmapBake: [same-area] AreaLoaded forwarded with the settled world intact");
     }
 
-    private static void HandleAreaLoaded(IntPtr msg, bool canHold)
+    /// <summary>After the send has gone: raise the hold, or say why there is none.</summary>
+    private static void AreaLoadedSent(bool canHold)
     {
         OnAreaLoaded();
         StampsReset();
@@ -118,30 +138,19 @@ internal static unsafe partial class LightmapBake
             _quietFrom = int.MinValue; _quietT = 0;
             _log?.Info(!Enabled ? "LightmapBake: AreaLoaded send passed through -- no bake"
                      : Lightmap.HoldSeconds.V <= 0 ? "LightmapBake: AreaLoaded send passed through -- hold disabled (lightmap.hold 0)"
-                     : "LightmapBake: AreaLoaded send passed through -- loadscreen hook unavailable");
+                     : "LightmapBake: AreaLoaded send passed through -- the hold has no surface to draw on");
             LoadScreen.End();   // CX-100: no bake phase follows, so the engine's load owns the rest of the shared bar
-            Forward(msg); return;
+            return;
         }
         bool silent = AreaHitReady(out int planned) && TexturesIn;
         if (Held) _log?.Info("LightmapBake: AreaLoaded fired under a hold -- restarting the local hold");
         _hold.Active = true; _holdT0 = Stopwatch.GetTimestamp(); _holdFrame = _frame; _holdPresents = 0; _skipOpen = !silent; _firstLandT = 0;
         _quietFrom = int.MaxValue; _quietT = _holdT0; _sharedEnrols = 0; _captionPhase = -1;
-        Hold = true; if (_surface != null) _surface.SuppressChords = true; _silentHold = silent;
-        // CX-56: a full hit draws no backdrop -- up for a fifth of a second it is a flicker
-        _log?.Info(silent ? $"LightmapBake: AreaLoaded sent; holding loadscreen silently -- area bake cache hit ({planned} rects), released once the plan's rects are claimed"
+        _hold.EngineWaited = false;
+        Hold = true; _silentHold = silent; if (_surface != null) _surface.SuppressChords = !silent;
+        // CX-56: a full hit draws no cover -- up for a fifth of a second it is a flicker
+        _log?.Info(silent ? $"LightmapBake: AreaLoaded sent; holding silently, no cover -- area bake cache hit ({planned} rects), released once the plan's rects are claimed"
                           : "LightmapBake: AreaLoaded sent; holding loadscreen locally for the baseline bake");
-        Forward(msg);
-    }
-
-    /// <summary>Keeps <c>CGuiAreaLoadscreen</c> on screen locally while the bake hold runs, without delaying
-    /// <c>SendPlayerToServerArea_AreaLoaded</c>. Once <see cref="Release"/> clears <see cref="Held"/>, the very next
-    /// call runs the engine's original path (removes the status bar, shows the mouse, notifies
-    /// <c>GUIEVENT_AREA_LOADSCREEN_FINISHED</c>, and fades out).</summary>
-    [UnmanagedCallersOnly]
-    private static int OnLoadscreenUpdate(IntPtr panel, float dt)
-    {
-        if (ShouldHoldLoadscreen(_hold.Active, new CGuiAreaLoadscreen(panel).WaitingForPlayer)) return 0;
-        return _hold.LoadscreenUpdate != null ? _hold.LoadscreenUpdate(panel, dt) : 0;
     }
 
     private static void Forward(IntPtr msg)
@@ -232,8 +241,8 @@ internal static unsafe partial class LightmapBake
     }
     private static bool _saidNoRects;
 
-    /// <summary>Lift the local loading-screen hold and log its length, exit reason, static-set walk, and census.
-    /// <c>SendPlayerToServerArea_AreaLoaded</c> was already forwarded when the hold started.</summary>
+    /// <summary>Lift the hold and log its length, exit reason, static-set walk, and census. There is nothing to
+    /// hand back to the engine: the hold never took anything from it.</summary>
     private static void Release(string why)
     {
         float s = HeldSeconds;
@@ -274,37 +283,49 @@ internal static unsafe partial class LightmapBake
         if (Held) TakeAreaKey();
     }
 
-    /// <summary>The window is the input side only (Escape, the clicks it eats); the draw is <see cref="LoadScreen"/>'s,
-    /// at the present, after the GL bracket hands the engine's context back -- the window roll-call sits under the
-    /// engine's loadscreen (the NUI chain), and the first live run showed the stock screen, not this one.</summary>
+    /// <summary>The window is the input side only (<see cref="CoverInput"/>); the draw is <see cref="LoadScreen"/>'s,
+    /// at the present, over everything the engine drew.</summary>
     private static void End()
     {
-        _silentHold = false; _hold.Active = false; Hold = false; _skipOpen = false;
+        _silentHold = false; _hold.Active = false; Hold = false; _skipOpen = false; _hold.EngineWaited = false;
         if (_surface != null) _surface.SuppressChords = false;
         LoadScreen.End();   // CX-100: the hold was the last phase of the one screen, so the screen is over too
     }
 
-    private static void InstallHold(ExtenderLog log, HookService hooks)
+    private static void InstallHold(ExtenderLog log)
     {
-        _hold.LoadscreenUpdate = hooks.InstallLoadscreenUpdate(&OnLoadscreenUpdate);
-        if (_hold.LoadscreenUpdate == null)
-        {
-            log.Always("LightmapBake: CGuiAreaLoadscreen::Update did not resolve -- the local loading hold is disabled; AreaLoaded still goes through immediately");
-            return;
-        }
         _surface = new Window(0, 0, 0, 0)
         {
             Focusable = false,
             AboveScreenFade = true,
-            OnKey = (key, _) => { if (!Held) return false; if (key == KeyEscape) Release("skipped"); return true; },
-            OnMouseButton = (down, button, x, y) =>
-            {
-                if (!Held) return false;
-                if (down && button == 1 && _skipOpen && LoadScreen.HitSkip(x, y)) Release("skipped");
-                return true;
-            },
+            OnKey = (key, _) => CoverInput(key == KeyEscape ? RustHost.LmCoverEscape : RustHost.LmCoverKey, 0),
+            OnMouseButton = (down, button, _, _) => CoverInput(down ? RustHost.LmCoverPress : RustHost.LmCoverRelease, button),
         };
         FrameRegistry.Global.Register(FramePhase.PrePresent, 20, DrawSurface, "LightmapBake.hold", log);
+    }
+
+    /// <summary>The engine's own load screen still shows its art: its panel is up and has not yet stopped waiting for
+    /// the player (<c>CGuiAreaLoadscreen::Update</c> clears the flag once the player creature, its model and its
+    /// area exist, then fades the panel out). Past that the cover draws its own backdrop, so the world does not
+    /// show through the engine's fade.</summary>
+    private static bool EngineArtUp(CClientExoAppInternal app)
+    {
+        if (app.IsNull) return false;
+        CGuiAreaLoadscreen panel = app.Loadscreen;
+        if (panel.IsNull) return false;
+        bool waiting = panel.WaitingForPlayer != 0;
+        if (waiting) _hold.EngineWaited = true;
+        return waiting || !_hold.EngineWaited;
+    }
+
+    /// <summary>The engine is driving the character: a movement key is down or drive-walk is on. Read off the
+    /// engine's own flags, so it holds however the key reached them.</summary>
+    private static bool PlayerDriving(CClientExoAppInternal app)
+    {
+        if (app.IsNull) return false;
+        if (app.DriveWalk != 0) return true;
+        foreach (int key in app.DriveKeys) if (key != 0) return true;
+        return false;
     }
 
     private static float HeldSeconds => (Stopwatch.GetTimestamp() - _holdT0) / (float)Stopwatch.Frequency;
@@ -336,6 +357,10 @@ internal static unsafe partial class LightmapBake
             }
         }
         if (_silentHold) return;
+        CClientExoAppInternal app = UiHostService.LiveInternal();
+        // The engine clears these flags when a load starts and takes no input until its load screen ends, so a
+        // set flag is a player moving NOW, in a world the cover hides.
+        if (PlayerDriving(app)) { Release("the player is moving"); return; }
         _skipOpen = true;
         bool bakeDone = (_closed || _areaAdopted) && !_edgePending
             && (SetHash == 0 || _rectN > 0 && AreaUploadsIn && MeshChart.InFlight == 0 && _toPack.Count == 0 && _pending == 0 && _bakePage < 0);
@@ -350,7 +375,7 @@ internal static unsafe partial class LightmapBake
                      : $"Baking the shadows... {n}/{m} pages";
         }
         LoadScreen.BakeStep(phase == 2 ? 1f : BakeFraction(phase, n, m), _caption, _skipOpen);
-        LoadScreen.Draw();
+        LoadScreen.Draw(EngineArtUp(app));
     }
 
     /// <summary>The hold's two sub-phases as one 0..1 term: charts fill the first half, pages the second. Without
@@ -409,14 +434,11 @@ internal static unsafe partial class LightmapBake
     {
         var check = new Checker(log, "LightmapBake.HoldSelfCheck");
         check.Expect(Lightmap.HoldSeconds.Default == 3, "lightmap.hold must default to 3 s so warm loads finish under the local hold while cold loads never linger");
-        check.Expect(HoldCanFollow(true, true, true, 20)
-                  && !HoldCanFollow(true, true, true, 0)
-                  && !HoldCanFollow(true, false, true, 20)
-                  && !HoldCanFollow(false, true, true, 20)
-                  && !HoldCanFollow(true, true, false, 20),
-            "HoldCanFollow requires AreaLoaded hook, LoadscreenUpdate hook, baking enabled, and lightmap.hold > 0");
-        check.Expect(ShouldHoldLoadscreen(true, 1) && !ShouldHoldLoadscreen(false, 1) && !ShouldHoldLoadscreen(true, 0),
-            "ShouldHoldLoadscreen pauses CGuiAreaLoadscreen::Update only while held and waiting for player placement");
+        check.Expect(HoldCanFollow(true, true, 20)
+                  && !HoldCanFollow(true, true, 0)
+                  && !HoldCanFollow(false, true, 20)
+                  && !HoldCanFollow(true, false, 20),
+            "HoldCanFollow requires the AreaLoaded observer, baking enabled, and lightmap.hold > 0");
         check.Expect(HoldCapSeconds(20) == 20f && HoldCapSeconds(40) == 40f && HoldCapSeconds(99) == CapSeconds && HoldCapSeconds(0) == 0f,
             "HoldCapSeconds clamps lightmap.hold to [0, CapSeconds]");
         check.Expect(CapSeconds > Lightmap.HoldSeconds.Max, "the hard cap must sit above the knob's range");
@@ -442,24 +464,40 @@ internal static unsafe partial class LightmapBake
         check.Expect(Drained(95, 90, w, 0.6f, ws), "the clock arm does not release when the frames stretched past the window's seconds");
         check.Expect(Drained(106, 90, w, 0.6f, ws) && !Drained(99, 90, w, 0.0f, ws), "the verdict is monotone in both frames and seconds");
         check.Expect(QuietSeconds > 0f && QuietSeconds < CapSeconds, "the quiet ceiling must sit inside the hold's own cap");
-        // Non-blocking contract: HandleAreaLoaded must forward SendPlayerToServerArea_AreaLoaded IMMEDIATELY even
-        // when raising a local hold, and Release must not double-forward it.
+        // The hold is a cover: raising it, lifting it and a repeated send never touch the AreaLoaded send, which
+        // OnSendAreaLoaded has already forwarded by the time any of them runs.
         ExtenderLog? live = _log; _log = null;   // headless self-check must not pollute cx.log
         SendAreaLoadedFn* savedSlot = _loadedSlot;
         int savedKeyless = _areaKeyless; bool savedStHave = _stHave, savedEdge = _edgePending;
         SendAreaLoadedFn stubFn = &StubAreaLoaded;
         _loadedSlot = &stubFn;
         _hold.StubForwards = 0;
-        HandleAreaLoaded((IntPtr)1, canHold: true);
-        check.Expect(_hold.StubForwards == 1 && Held && Hold && _skipOpen,
-            $"AreaLoaded must forward immediately when raising a local hold with immediate skip (forwards={_hold.StubForwards}, held={Held}, hold={Hold}, skip={_skipOpen})");
+        AreaLoadedSent(canHold: true);
+        check.Expect(_hold.StubForwards == 0 && Held && Hold && _skipOpen,
+            $"raising the hold must not send AreaLoaded itself, and must open the skip at once (forwards={_hold.StubForwards}, held={Held}, hold={Hold}, skip={_skipOpen})");
+        // CoverInput on the live cover: a key lifts it and is left for the engine.
+        bool savedSilent = _silentHold; int savedSpent = _hold.SpentButtons;
+        _silentHold = false; _hold.SpentButtons = 0;
+        check.Expect(!CoverInput(RustHost.LmCoverKey, 0) && !Held, "a key under the cover must lift it and go on to the engine");
+        AreaLoadedSent(canHold: true); _silentHold = false;
+        check.Expect(CoverInput(RustHost.LmCoverPress, 1) && !Held, "a click on the cover must lift it and be spent");
+        check.Expect(CoverInput(RustHost.LmCoverRelease, 1), "the release of a click the cover spent must be spent with it");
+        check.Expect(!CoverInput(RustHost.LmCoverRelease, 1) && !CoverInput(RustHost.LmCoverPress, 1) && !CoverInput(RustHost.LmCoverKey, 0),
+            "with no cover up every event is the engine's");
+        AreaLoadedSent(canHold: true); _silentHold = true;
+        check.Expect(!CoverInput(RustHost.LmCoverPress, 1) && !CoverInput(RustHost.LmCoverEscape, 0) && Held,
+            "a silent hold draws nothing, so it must take no input and outlive it");
+        _silentHold = false;
+        check.Expect(CoverInput(RustHost.LmCoverEscape, 0) && !Held, "Escape must lift the cover and be spent");
+        AreaLoadedSent(canHold: true);
         Release("selfcheck");
-        check.Expect(_hold.StubForwards == 1 && !Held && !Hold,
-            $"Release must end the local hold without re-sending AreaLoaded (forwards={_hold.StubForwards}, held={Held}, hold={Hold})");
+        check.Expect(_hold.StubForwards == 0 && !Held && !Hold,
+            $"Release must end the hold without sending AreaLoaded (forwards={_hold.StubForwards}, held={Held}, hold={Hold})");
         bool beforeRepeat = _edgePending;
-        ForwardSameArea((IntPtr)1);
-        check.Expect(_hold.StubForwards == 2 && !Held && !Hold && _edgePending == beforeRepeat,
-            "a repeated send forwards once without reopening the local hold or the static light set");
+        SameAreaSent();
+        check.Expect(_hold.StubForwards == 0 && !Held && !Hold && _edgePending == beforeRepeat,
+            "a repeated send must not reopen the hold or the static light set");
+        _silentHold = savedSilent; _hold.SpentButtons = savedSpent;
         _loadedSlot = savedSlot; _areaKeyless = savedKeyless; _stHave = savedStHave; _edgePending = savedEdge;
         // CX-54: only a MINTED rect is an arrival. A shared one is what a landing texture's re-enrol always
         // produces, and counting it is what kept the hold running while textures streamed.

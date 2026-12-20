@@ -33,25 +33,63 @@ use super::types::{
 #[inline]
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
     ensures
-        r == (loaded_hooked && loadscreen_hooked && enabled && hold_seconds > 0),
+        r == (loaded_hooked && enabled && hold_seconds > 0),
 ))]
-pub const fn lm_hold_can_follow(
-    loaded_hooked: bool,
-    loadscreen_hooked: bool,
-    enabled: bool,
-    hold_seconds: i32,
-) -> bool {
-    loaded_hooked && loadscreen_hooked && enabled && hold_seconds > 0
+pub const fn lm_hold_can_follow(loaded_hooked: bool, enabled: bool, hold_seconds: i32) -> bool {
+    loaded_hooked && enabled && hold_seconds > 0
 }
 
-/// Whether `CGuiAreaLoadscreen::Update` should pause (`LightmapBake.ShouldHoldLoadscreen`).
+/// An input event the hold's cover is asked about: a key other than Escape.
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const LM_COVER_KEY: u8 = 0;
+/// ...Escape.
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const LM_COVER_ESCAPE: u8 = 1;
+/// ...a mouse button going down.
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const LM_COVER_PRESS: u8 = 2;
+/// ...a mouse button coming up.
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const LM_COVER_RELEASE: u8 = 3;
+/// Verdict: the event is the engine's and the cover stays as it is.
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const LM_COVER_PASS: u8 = 0;
+/// Verdict bit: the cover lifts.
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const LM_COVER_LIFT: u8 = 1;
+/// Verdict bit: the event is spent on the cover and the engine never sees it.
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const LM_COVER_SPEND: u8 = 2;
+/// Verdict: both bits, written out so the proof needs no bit arithmetic.
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const LM_COVER_LIFT_SPEND: u8 = 3;
+
+/// What one input event does to the loading hold's cover (`LightmapBake.CoverInput`).
+///
+/// The cover hides a world the engine is already running, so it keeps no input from the engine while it
+/// stays up: every event either lifts it or was never its to take. A key lifts it and goes on to the
+/// engine (a held movement key drives at once). Escape and a press lift it and are spent, since they were
+/// aimed at the cover. A release is spent exactly when its press was, so the engine sees no half of a click.
 #[inline]
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
     ensures
-        r == (held && waiting_for_player != 0),
+        kind == LM_COVER_RELEASE ==> r == (if press_spent { LM_COVER_SPEND } else { LM_COVER_PASS }),
+        (kind != LM_COVER_RELEASE && !covering) ==> r == LM_COVER_PASS,
+        (covering && (kind == LM_COVER_ESCAPE || kind == LM_COVER_PRESS)) ==> r == LM_COVER_LIFT_SPEND,
+        (covering && kind != LM_COVER_RELEASE && kind != LM_COVER_ESCAPE && kind != LM_COVER_PRESS) ==> r == LM_COVER_LIFT,
+        // a covered event that is not a release always lifts: nothing is withheld under a standing cover
+        (covering && kind != LM_COVER_RELEASE) ==> (r == LM_COVER_LIFT || r == LM_COVER_LIFT_SPEND),
 ))]
-pub const fn lm_should_hold_loadscreen(held: bool, waiting_for_player: i32) -> bool {
-    held && waiting_for_player != 0
+pub const fn lm_cover_input(covering: bool, kind: u8, press_spent: bool) -> u8 {
+    if kind == LM_COVER_RELEASE {
+        if press_spent { LM_COVER_SPEND } else { LM_COVER_PASS }
+    } else if !covering {
+        LM_COVER_PASS
+    } else if kind == LM_COVER_ESCAPE || kind == LM_COVER_PRESS {
+        LM_COVER_LIFT_SPEND
+    } else {
+        LM_COVER_LIFT
+    }
 }
 
 /// Whether both baseline bakes and fast-path textures have landed (`LightmapBake.BaselineReady`).
@@ -773,4 +811,34 @@ pub fn lm_in_window(c: [f32; 3], r: f32, centre: [f32; 3], radius: f32) -> bool 
     }
     let d = v3_dist(c, centre);
     d - max_f32(r, 0.0) <= radius
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cover_keeps_no_input_from_the_engine() {
+        let lift_spend = LM_COVER_LIFT_SPEND;
+        assert_eq!(lift_spend, LM_COVER_LIFT | LM_COVER_SPEND);
+        // under a standing cover every event but a release lifts it
+        assert_eq!(lm_cover_input(true, LM_COVER_KEY, false), LM_COVER_LIFT);
+        assert_eq!(lm_cover_input(true, LM_COVER_ESCAPE, false), lift_spend);
+        assert_eq!(lm_cover_input(true, LM_COVER_PRESS, false), lift_spend);
+        // a release follows its press, cover or no cover
+        for covering in [false, true] {
+            assert_eq!(lm_cover_input(covering, LM_COVER_RELEASE, true), LM_COVER_SPEND);
+            assert_eq!(lm_cover_input(covering, LM_COVER_RELEASE, false), LM_COVER_PASS);
+        }
+        // with no cover (none raised, or a silent hold) nothing is taken
+        for kind in [LM_COVER_KEY, LM_COVER_ESCAPE, LM_COVER_PRESS] {
+            for spent in [false, true] {
+                assert_eq!(lm_cover_input(false, kind, spent), LM_COVER_PASS);
+            }
+        }
+        assert!(lm_hold_can_follow(true, true, 3));
+        assert!(!lm_hold_can_follow(false, true, 3));
+        assert!(!lm_hold_can_follow(true, false, 3));
+        assert!(!lm_hold_can_follow(true, true, 0));
+    }
 }
