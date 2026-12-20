@@ -73,6 +73,9 @@ public abstract class Knob
     /// <summary>Key rows sharing one non-null name bind one key between them with no clash: each camera mode's cursor
     /// key, as only the mode in use reads its own.</summary>
     internal string? KeyPeers;
+    /// <summary>When non-null, a modal key scope (e.g. <c>"free"</c>) that only clashes with other keys in the same
+    /// scope or the same <see cref="Group"/>, rather than normal-play keybinds.</summary>
+    internal string? KeyScope;
     /// <summary>A press-to-bind row that takes keys only: a thumb button leaves it waiting, for a reader that reads no mouse button.</summary>
     internal bool KeysOnly;
     /// <summary>A press-to-bind row that accepts modifier chords (Ctrl/Shift/Alt + key or Mouse1-5): holding a modifier

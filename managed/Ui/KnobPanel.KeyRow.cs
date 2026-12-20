@@ -197,7 +197,7 @@ public sealed partial class KnobPanel
             {
                 foreach (Knob k in g.Knobs)
                 {
-                    if (k == row || (row.KeyPeers != null && k.KeyPeers == row.KeyPeers) || k is not Knob<string> s || k.Kind != KnobKind.Key)
+                    if (!KnobGroup.KeysCanClash(k, row) || k is not Knob<string> s || k.Kind != KnobKind.Key)
                         continue;
                     KeyNames.ParseChord(s.V, out int oc, out int om);
                     if (oc == code && om == reqMods)

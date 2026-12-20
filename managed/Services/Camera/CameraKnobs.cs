@@ -52,6 +52,23 @@ internal static class CameraKnobs
           && FreeCam.Enter.Enabled != null, "free.enter is the second row, a button gated on free.enabled");
         check.Expect(KnobGroup.Find("free.togglekey") == FreeCam.ToggleKey && FreeCam.ToggleKey.Kind == KnobKind.Key
           && FreeCam.ToggleKey.Default == "" && FreeCam.ToggleKey.KeysOnly, "free.togglekey is a keys-only bind, unbound by default");
+        check.Expect(KnobGroup.Find("free.upkey") == FreeCam.UpKey && FreeCam.UpKey.Kind == KnobKind.Key
+          && FreeCam.UpKey.Default == "Space" && FreeCam.UpKey.KeysOnly && FreeCam.UpKey.Tier == Tier.User && FreeCam.UpKey.KeyScope == "free",
+          "free.upkey is a modal keys-only bind defaulting to Space");
+        check.Expect(KnobGroup.Find("free.downkey") == FreeCam.DownKey && FreeCam.DownKey.Kind == KnobKind.Key
+          && FreeCam.DownKey.Default == "C" && FreeCam.DownKey.KeysOnly && FreeCam.DownKey.Tier == Tier.User && FreeCam.DownKey.KeyScope == "free",
+          "free.downkey is a modal keys-only bind defaulting to C");
+        check.Expect(KnobGroup.Find("free.rollleftkey") == FreeCam.RollLeftKey && FreeCam.RollLeftKey.Kind == KnobKind.Key
+          && FreeCam.RollLeftKey.Default == "Z" && FreeCam.RollLeftKey.KeysOnly && FreeCam.RollLeftKey.Tier == Tier.User && FreeCam.RollLeftKey.KeyScope == "free",
+          "free.rollleftkey is a modal keys-only bind defaulting to Z");
+        check.Expect(KnobGroup.Find("free.rollrightkey") == FreeCam.RollRightKey && FreeCam.RollRightKey.Kind == KnobKind.Key
+          && FreeCam.RollRightKey.Default == "X" && FreeCam.RollRightKey.KeysOnly && FreeCam.RollRightKey.Tier == Tier.User && FreeCam.RollRightKey.KeyScope == "free",
+          "free.rollrightkey is a modal keys-only bind defaulting to X");
+        check.Expect(KnobGroup.KeyHolder(' ', FreeCam.DownKey, KeyNames.Code) == FreeCam.UpKey
+          && KnobGroup.KeyHolder(' ', FreeCam.ToggleKey, KeyNames.Code) == FreeCam.UpKey
+          && KnobGroup.KeyHolder(' ', ActionCam.Key, KeyNames.Code) != FreeCam.UpKey
+          && KnobGroup.KeyHolder('c', ActionCam.Key, KeyNames.Code) != FreeCam.DownKey,
+          "free flight keys clash within free camera only, not with normal-play keys");
         check.Expect(KnobGroup.Find("free.exitoncombat") == FreeCam.ExitOnCombat && FreeCam.ExitOnCombat.Default
           && FreeCam.ExitOnCombat.Tier == Tier.User, "free.exitoncombat is a default-on User toggle");
         check.Expect(FreeCam.Fov.Default == 0f && FreeCam.Fov.Min == 0f && FreeCam.Leash.Default == FreeCam.LeashMax && FreeCam.Leash.Max == FreeCam.LeashMax,
@@ -276,7 +293,7 @@ internal static class FreeCam
     internal static readonly Knob<bool> Enabled, ExitOnCombat;
     internal static readonly KnobButton Enter;
     internal static readonly Knob<float> Speed, Leash, Fov, Sens, Turn, Roll;
-    internal static readonly Knob<string> ToggleKey;
+    internal static readonly Knob<string> ToggleKey, UpKey, DownKey, RollLeftKey, RollRightKey;
 
     /// <summary>The engine's own 25 m max-dist default; a server raises it through <c>SetCameraLimits</c>, never the client.</summary>
     internal const float LeashMax = 25f;
@@ -293,12 +310,22 @@ internal static class FreeCam
             header: "Fly freely around the area for screenshots or exploration. Enter below (or type /free enter) and press Escape to return.");
         Enabled = G.Master!.AllowServer();
         Enter = G.Button("enter", "Enter the free camera", FreeCameraService.Toggle,
-                         help: "Closes this menu and detaches the camera. Move keys fly, Space/C move up or down, Z/X roll, Shift speeds up, scroll adjusts speed, right-drag looks, Escape exits.");
+                         help: "Closes this menu and detaches the camera. Move keys fly, up/down and roll keys (defaults Space/C and Z/X) steer vertically and tilt, Shift speeds up, scroll adjusts speed, right-drag looks, Escape exits.");
         Enter.Enabled = CanEnter;
-        ToggleKey = G.KeyBind("togglekey", "Toggle free camera key", changed: FreeCameraService.ToggleKeyChanged, buttons: false,
-                              help: "Optional key that enters the free camera, and leaves it when pressed again. Unbound by default.");
         ExitOnCombat = G.Toggle("exitoncombat", "Exit on combat", true,
                                 help: "Exits free camera automatically when entering combat and prevents entering while in combat. Off lets you stay in or enter free camera during combat.").AllowServer();
+        G.Section("Keybinds");
+        ToggleKey = G.KeyBind("togglekey", "Toggle free camera key", changed: FreeCameraService.ToggleKeyChanged, buttons: false,
+                              help: "Optional key that enters the free camera, and leaves it when pressed again. Unbound by default.");
+        UpKey = G.KeyBind("upkey", "Move up key", changed: FreeCameraService.FlightKeysChanged, def: "Space", buttons: false,
+                          help: "Key held in free camera to fly straight up. Press Backspace to clear.");
+        DownKey = G.KeyBind("downkey", "Move down key", changed: FreeCameraService.FlightKeysChanged, def: "C", buttons: false,
+                            help: "Key held in free camera to fly straight down. Press Backspace to clear.");
+        RollLeftKey = G.KeyBind("rollleftkey", "Roll left key", changed: FreeCameraService.FlightKeysChanged, def: "Z", buttons: false,
+                                help: "Key held in free camera to roll counter-clockwise. Press Backspace to clear.");
+        RollRightKey = G.KeyBind("rollrightkey", "Roll right key", changed: FreeCameraService.FlightKeysChanged, def: "X", buttons: false,
+                                 help: "Key held in free camera to roll clockwise. Press Backspace to clear.");
+        UpKey.KeyScope = DownKey.KeyScope = RollLeftKey.KeyScope = RollRightKey.KeyScope = "free";
         G.Section("Feel");
         Speed = G.Slider("speed", "Fly speed", 0.1f, 200f, 0.5f, 8f, "m/s",
                          help: "Base movement speed in meters per second while flying the free camera. Hold Shift for 4x speed or scroll the mouse wheel to adjust.").AllowServer();
