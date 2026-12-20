@@ -24,7 +24,7 @@ uniform int uVLit;             // 1 = the light rig runs here, per vertex
 uniform int uCast;             // 1 = a shadow view
 uniform float uCastWidth;      // blade width multiplier in a shadow view: a 2-texel blade filters to nothing
 uniform int uLit;              // 0 = no cluster build this pass
-uniform float uShade;          // past this, the sun goes unshadowed (the per-vertex rig still runs)
+uniform float uShade;          // past this, the sun's shadow is asked once per blade, here (cx_grassshade.glsl)
 // CX-43: uAreaAmbient / uAreaDiffuse / uAreaDir ride the pass block.
 #include "cx_pass.glsl"
 #include "cx_impulses.glsl"
@@ -37,6 +37,7 @@ out vec3 vNrm;
 out float vDepth;
 out float vFade;
 out float vDist;
+flat out float vSun;           // the sun's visibility at the root, for a blade past uShade (1 inside it)
 flat out uint vSeed;
 out float vRoot;               // 0 at the root, 1 at the tip: the root-darkening ramp
 out float vLookDown;           // 1 when the eye looks DOWN onto this root, 0 when level or below it
