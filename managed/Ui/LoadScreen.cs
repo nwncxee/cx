@@ -45,23 +45,24 @@ internal static class LoadScreen
         _bakedCaption = null;
     }
 
-    /// <summary>The skip line's hit box (the click target beside Escape); false whenever no skip is offered.</summary>
+    /// <summary>The skip line's hit box; false whenever no skip is offered. The hold's cover lifts on a click anywhere, so this is the layout's own check only.</summary>
     internal static bool HitSkip(float x, float y)
     {
         RustHost.LoadBarState(out _, out bool skipOpen, out _);
         return RustHost.LoadBarHitSkip(x, y, skipOpen, _skipX0, _skipX1, _skipY0, _skipY1);
     }
 
-    /// <summary>The bake hold's share of the screen, at the present.</summary>
-    internal static void Draw()
+    /// <summary>The bake hold's share of the screen, at the present. With <paramref name="engineArt"/> the engine's
+    /// own load screen is still showing its art and this adds the caption to it; without, this is the whole
+    /// screen: an opaque backdrop, the bar and the caption.</summary>
+    internal static void Draw(bool engineArt)
     {
         float w = TextRig.ViewportW, h = TextRig.ViewportH;
         GlyphAtlas? atlas = TextRig.Atlas;
         if (w <= 0f || h <= 0f || atlas == null) return;
         RustHost.LoadBarState(out bool bake, out bool skipOpen, out float shown);
         if (!bake) return;
-        bool panel = PanelUp;
-        Rebake(atlas, w, h, panel, skipOpen, shown);
+        Rebake(atlas, w, h, engineArt, skipOpen, shown);
         TextRig.DrawBatch(_fg.AsSpan(), _fg.VertexCount);
     }
 
@@ -90,7 +91,7 @@ internal static class LoadScreen
         _bakedCaption = _caption; _bakedSkip = skipOpen; _bakedEpoch = TextRig.AtlasEpoch; _bakedTheme = Theme.Epoch;
 
         _fg.Reset(atlas.SolidU, atlas.SolidV);
-        const string skip = "Press Escape to skip";
+        const string skip = "Press any key to continue";
         float sw = skipOpen ? UiText.Measure(atlas, skip) : 0f;
         RustLoadScreenLayout lay = RustHost.UiHostLoadScreenLayout(
             w, h, Metrics.Scale, atlas.LineHeight, atlas.Ascent, sw, panel, skipOpen);

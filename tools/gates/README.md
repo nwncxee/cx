@@ -150,6 +150,11 @@ the cleanup that earned it.
   clear only in the files that keep GL depth (casters, shadow cascades, the GUI), and no depth test without its
   comparison -- is CX0006 (`tools/analyzers/DepthConvention.cs`).
 - `sdl-keymod.sh`: a `Kmod` constant declared outside `SdlKeymod` fails; the SDL modifier masks live once (#398).
+- `hold-draw-only.sh`: the loading hold (`LightmapBake.Hold.cs`) is a picture over the frame and keeps nothing from
+  the engine or the server. A reference to `CGuiAreaLoadscreen::Update` as a hook target anywhere under `managed/` or
+  `rust/`, an engine hook installed from the hold's file, or an `OnSendAreaLoaded` that does not begin with
+  `Forward(msg);` fails. Withholding the AreaLoaded send broke server scripts (#452); pausing the engine's load
+  screen held back input, drive packets and the load-screen-finished GUI event.
 - `sampler-regex.sh`: a file named in CX0008's `Allowed` that is not in the tree fails. The RULE -- no regex reads
   a GLSL sampler or image declaration -- is CX0008 (`tools/analyzers/SamplerRegex.cs`), which the compiler checks
   because it can tell a regex pattern argument from any other string and can fold a pattern held in a `const`: a

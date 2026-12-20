@@ -524,11 +524,11 @@ public static unsafe partial class RustHost
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     [SuppressGCTransition]
-    private static extern byte cxrs_p18_pass_light_lm_hold_can_follow(byte loadedHooked, byte loadscreenHooked, byte enabled, int holdSeconds);
+    private static extern byte cxrs_p18_pass_light_lm_hold_can_follow(byte loadedHooked, byte enabled, int holdSeconds);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     [SuppressGCTransition]
-    private static extern byte cxrs_p18_pass_light_lm_should_hold_loadscreen(byte held, int waitingForPlayer);
+    private static extern byte cxrs_p18_pass_light_lm_cover_input(byte covering, byte kind, byte pressSpent);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     [SuppressGCTransition]
@@ -1142,13 +1142,16 @@ public static unsafe partial class RustHost
 
     // ---- LightmapBake ----
 
-    internal static bool P18PassLightLmHoldCanFollow(bool loadedHooked, bool loadscreenHooked, bool enabled, int holdSeconds)
+    internal static bool P18PassLightLmHoldCanFollow(bool loadedHooked, bool enabled, int holdSeconds)
         => cxrs_p18_pass_light_lm_hold_can_follow(
-            loadedHooked ? (byte)1 : (byte)0, loadscreenHooked ? (byte)1 : (byte)0,
-            enabled ? (byte)1 : (byte)0, holdSeconds) != 0;
+            loadedHooked ? (byte)1 : (byte)0, enabled ? (byte)1 : (byte)0, holdSeconds) != 0;
 
-    internal static bool P18PassLightLmShouldHoldLoadscreen(bool held, int waitingForPlayer)
-        => cxrs_p18_pass_light_lm_should_hold_loadscreen(held ? (byte)1 : (byte)0, waitingForPlayer) != 0;
+    /// <summary>Input kinds and verdict bits of <c>cx_core</c>'s <c>lm_cover_input</c> (<c>LM_COVER_*</c>).</summary>
+    internal const byte LmCoverKey = 0, LmCoverEscape = 1, LmCoverPress = 2, LmCoverRelease = 3;
+    internal const byte LmCoverLift = 1, LmCoverSpend = 2;
+
+    internal static byte P18PassLightLmCoverInput(bool covering, byte kind, bool pressSpent)
+        => cxrs_p18_pass_light_lm_cover_input(covering ? (byte)1 : (byte)0, kind, pressSpent ? (byte)1 : (byte)0);
 
     internal static bool P18PassLightLmBaselineReady(bool bakeReady, bool texturesIn)
         => cxrs_p18_pass_light_lm_baseline_ready(bakeReady ? (byte)1 : (byte)0, texturesIn ? (byte)1 : (byte)0) != 0;
