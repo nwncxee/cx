@@ -140,7 +140,7 @@ Coverage draws at 2×, 4×, or 8× MSAA (`alloy.a2c`, default `4×`) and writes 
 
 ## Fluid & river flow
 
-When Alloy's [Fluid Simulation](fluid-simulation.md) (`water.fluid`) is enabled, water materials can opt into flowing rivers, rapids, calm pools, or forced ocean swells using `cx_fluid_*` parameters and an optional `texture12` RG flowmap:
+When Alloy's [Fluid Simulation](fluid-simulation.md) (`water.fluid`) is enabled, water materials can opt into flowing rivers, rapids, calm pools, forced ocean swells, or thick viscous liquids (blood, tar, mud) using `cx_fluid_*` parameters and an optional `texture12` RG flowmap:
 
 ```text
 parameter float cx_fluid_flow 0.65 -0.75 1.15
@@ -148,6 +148,9 @@ parameter int cx_fluid_flow_space 0
 parameter int cx_fluid_mode 0
 parameter float cx_fluid_turbulence 0.55
 parameter float cx_fluid_foam 0.75
+parameter float cx_fluid_viscosity 0.0
+parameter float cx_fluid_thickness 0.0
+parameter float cx_fluid_clarity 1.0
 ```
 
 See [Fluid Simulation — Per-body water overrides (`cx_water.2da`)](fluid-simulation.md#per-body-water-overrides-cx_water2da-preferred) to tune individual rivers, ponds, and pools separately when they share a `.mtr`, and [Opt-in river and flow materials](fluid-simulation.md#opt-in-river-and-flow-materials-mtr-fallback) for the `.mtr` fallback parameter reference, flow spaces (`channel`, `local`, `world`, `uv`), and `texture12` flowmap layout.

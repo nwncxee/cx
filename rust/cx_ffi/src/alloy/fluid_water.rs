@@ -17,6 +17,7 @@ use cx_core::alloy::sims::fluid_water::{
     count_subdiv_waterfall_verts, creature_buoyancy_ramp_milli, extract_waterline_local_segments,
     extract_waterline_world_segments, fluid_flow_solver_iters, fluid_ns_clipmap_shift,
     fluid_ns_sor_sweeps, fluid_openness_diff_sweeps, label_water_bodies, pack_fluid_flow_params,
+    pack_fluid_matter_params,
     pack_wet_ext2_y_f32, parse_buoyancy_cell_milli, parse_cx_water_2da,
     parse_placeables_2da_buoyancy, quality_spec, rasterize_waterline_segments,
     rasterize_waterline_slice_mesh, step_buoyancy_f32, step_camera_lens_wet, step_wet_object_f32,
@@ -736,6 +737,33 @@ pub unsafe extern "C" fn cx_fluid_pack_flow_params(
         foam_mult,
         has_foam != 0,
         has_flowmap != 0,
+    );
+    unsafe { out.write(res) };
+    1
+}
+
+/// Sanitize and pack MTR `cx_fluid_viscosity` / `cx_fluid_thickness` / `cx_fluid_clarity` into the
+/// shader-ready `uFlMatter`. Returns `1` on success, `0` when `out` is null or misaligned.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cx_fluid_pack_matter_params(
+    viscosity: f32,
+    has_viscosity: u8,
+    thickness: f32,
+    has_thickness: u8,
+    clarity: f32,
+    has_clarity: u8,
+    out: *mut [f32; 4],
+) -> u8 {
+    if out.is_null() || !out.is_aligned() {
+        return 0;
+    }
+    let res = pack_fluid_matter_params(
+        viscosity,
+        has_viscosity != 0,
+        thickness,
+        has_thickness != 0,
+        clarity,
+        has_clarity != 0,
     );
     unsafe { out.write(res) };
     1
@@ -1681,6 +1709,16 @@ mod tests {
             assert!((flow_out.tune[1] - 1.3).abs() < 1e-5);
             assert_eq!(flow_out.tune[2], 0.0);
             assert_eq!(flow_out.tune[3], 1.0);
+
+            // MTR viscosity/thickness/clarity packing FFI + null/misaligned guards.
+            assert_eq!(cx_fluid_pack_matter_params(0.8, 1, 1.0, 1, 0.3, 1, core::ptr::null_mut()), 0);
+            assert_eq!(
+                cx_fluid_pack_matter_params(0.8, 1, 1.0, 1, 0.3, 1, mis_flow.mut_ptr::<[f32; 4]>()),
+                0
+            );
+            let mut matter_out = [9.0f32; 4];
+            assert_eq!(cx_fluid_pack_matter_params(0.8, 1, 2.0, 1, 0.3, 0, &raw mut matter_out), 1);
+            assert_eq!(matter_out, [0.8, 1.0, 1.0, 0.0]);
 
             // Exact dry-run subdivision counter + monotonic edge stepper FFI guards.
             assert_eq!(

@@ -19,6 +19,7 @@ layout(location = 3) in float aDraw;
 uniform mat4 uVP;
 uniform vec4 uFlFlow;           // xy = unit flow dir, z = speed (m/s), w = space (0=uv, 1=local, 2=world)
 uniform vec4 uFlFlowTune;       // x = turbulence, y = foamMult, z = mode (0=auto, 1=calm, 2=river, 3=ocean), w = hasFlowMap
+uniform vec4 uFlMatter;         // x = viscosity (0 = water .. 1 = syrup), y = thickness, z = clarity mult, w = unused
 uniform sampler2D uFlOceanC0;   // FFT Cascade 0: (Dx0, Dy0, Dz0, fold)
 uniform sampler2D uFlOceanC1;   // FFT Cascade 1: (Dz1, Sx1, Sy1, Vz0)
 uniform sampler2D uFlSim;       // Local interactive ripple/wake clipmap: (h, vh, foam, energy)
@@ -172,6 +173,13 @@ void main()
         float riff = (0.5 + 0.5 * sin(ph)) * (0.5 + 0.5 * cos(ph * 0.61 + baseWorld.x * 0.45 - baseWorld.y * 0.38));
         riffZ = riff * clamp(flowSpd * 0.006 * flowTurb, 0.0, 0.018) * riverW;
     }
+
+    // A viscous material (cx_fluid_viscosity) barely heaves: swells, riffles and wakes all flatten with it.
+    float matCalm = 1.0 - 0.9 * clamp(uFlMatter.x, 0.0, 1.0);
+    oceanDisp *= matCalm;
+    fold *= matCalm;
+    riffZ *= matCalm;
+    rip.r *= matCalm;
 
     if (isWaterfall)
     {

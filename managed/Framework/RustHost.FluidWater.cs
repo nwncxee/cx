@@ -514,6 +514,16 @@ public static unsafe partial class RustHost
         CxFluidFlowParams* outParams);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    private static extern byte cx_fluid_pack_matter_params(
+        float viscosity,
+        byte hasViscosity,
+        float thickness,
+        byte hasThickness,
+        float clarity,
+        byte hasClarity,
+        Vector4* outMatter);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern uint cxrs_fluid_water_slice_mesh(
         float* verts,
         uint vertStrideFloats,
@@ -1119,6 +1129,23 @@ public static unsafe partial class RustHost
             hasFlowMap ? (byte)1 : (byte)0,
             &p);
         return p;
+    }
+
+    /// <summary>Sanitize and pack MTR <c>cx_fluid_viscosity</c> / <c>cx_fluid_thickness</c> / <c>cx_fluid_clarity</c>
+    /// into <c>uFlMatter</c> (viscosity, thickness, clarity multiplier, 0) via Rust. Plain water is (0, 0, 1, 0).</summary>
+    internal static Vector4 FluidWaterPackMatterParams(
+        float viscosity, bool hasViscosity, float thickness, bool hasThickness, float clarity, bool hasClarity)
+    {
+        Vector4 m = new(0f, 0f, 1f, 0f);
+        _ = cx_fluid_pack_matter_params(
+            viscosity,
+            hasViscosity ? (byte)1 : (byte)0,
+            thickness,
+            hasThickness ? (byte)1 : (byte)0,
+            clarity,
+            hasClarity ? (byte)1 : (byte)0,
+            &m);
+        return m;
     }
 
     /// <summary>Slice one solid world mesh against active water elevation bands (<c>Z = waterZ + 0.02 m</c>) and

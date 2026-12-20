@@ -676,6 +676,23 @@ internal static partial class FluidWater
         check.Expect(tCalm.Z == 1f && tOcean.Z == 3f && fUv.W == 3f && flowIters == 96 && (flowIters & 1) == 0,
             $"explicit calm (1), ocean (3), UV space (3), and even solver iters (96) hold (calm={tCalm.Z}, ocean={tOcean.Z}, uvSpace={fUv.W}, iters={flowIters})");
 
+        // Per-material viscosity / thickness / clarity: absent = plain water, authored values clamp in Rust.
+        Vector4 matWater = ResolveMatter(mRiver);
+        MtrDef mBlood = MtrDef.Parse(
+            "parameter int cx_fluid_mode 1\nparameter float cx_fluid_viscosity 0.85\nparameter float cx_fluid_thickness 4.0\nparameter float cx_fluid_clarity 0.0\n"u8,
+            "blood_pool");
+        Vector4 matBlood = ResolveMatter(mBlood);
+        MtrDef mMurk = MtrDef.Parse("parameter float cx_fluid_clarity 0.4\n"u8, "murky_pond");
+        Vector4 matMurk = ResolveMatter(mMurk);
+        check.Expect(ResolveMatter(null) == WaterMatter && matWater == WaterMatter
+                  && mBlood.HasFluidParams && MathF.Abs(matBlood.X - 0.85f) < 1e-5f && matBlood.Y == 1f
+                  && MathF.Abs(matBlood.Z - 0.05f) < 1e-5f && matBlood.W == 0f
+                  && mMurk.HasFluidParams && matMurk.X == 0f && matMurk.Y == 0f && MathF.Abs(matMurk.Z - 0.4f) < 1e-5f,
+            $"cx_fluid_viscosity/thickness/clarity default to water and clamp per material (water={matWater}, blood={matBlood}, murk={matMurk})");
+        string matFs = ShaderSource.Get("cx_flwater_fs.glsl"), matVs = ShaderSource.Get("cx_flwater_vs.glsl");
+        check.Expect(matFs.Contains("uniform vec4 uFlMatter;") && matVs.Contains("uniform vec4 uFlMatter;"),
+            "both fluid water stages declare the per-material uFlMatter uniform");
+
         // Focus river selection packs nearest flowing box velocity into FluidBlock.River.
         Water.Enabled.SetTransient(true);
         Water.Fluid.SetTransient(true);
