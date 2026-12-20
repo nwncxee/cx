@@ -98,6 +98,59 @@ internal sealed partial class QuickbarLayout
         check.Expect(keys.Parse(0, "Keypad_+ Minus", Fake) == 0 && keys.Match(1100, 0) == 0 && keys.Match(45, 0) == 1, "Keypad_+ keeps its plus, Minus is the - key");
         check.Expect(keys.Row(0) == "Keypad_+ Minus - - - - - - - - - -", $"and both read back ({keys.Row(0)})");
 
+        // Loose bar helpers (independent sets, z-order, default stack, hit/slot/overlap, bind banner).
+        check.Expect(RustHost.QuickbarLooseBarSet(0, 1, 0) == 0 && RustHost.QuickbarLooseBarSet(0, 1, 2) == 2,
+                     "loose 1 bar follows held modifier");
+        check.Expect(RustHost.QuickbarLooseBarSet(0, 2, 2) == 2 && RustHost.QuickbarLooseBarSet(1, 2, 2) == 1
+                     && RustHost.QuickbarLooseBarSet(0, 2, 1) == 0,
+                     "loose 2 bars: bar 0 takes unshown Ctrl while bar 1 stays Shift");
+        check.Expect(RustHost.QuickbarLooseBarSet(0, 3, 2) == 0 && RustHost.QuickbarLooseBarSet(1, 3, 2) == 1
+                     && RustHost.QuickbarLooseBarSet(2, 3, 0) == 2,
+                     "loose 3 bars each show their fixed set");
+
+        RustHost.QuickbarLooseOrderRaise(0, 1, 2, 0, out int oa, out int ob, out int oc);
+        check.Expect(oa == 1 && ob == 2 && oc == 0, $"raising bar 0 moves it to top ({oa},{ob},{oc})");
+        RustHost.QuickbarLooseOrderRaise(1, 2, 0, 2, out oa, out ob, out oc);
+        check.Expect(oa == 1 && ob == 0 && oc == 2, $"raising middle bar 2 moves it to top ({oa},{ob},{oc})");
+
+        RustHost.QuickbarLooseDefaultPos(0, 1920f, 1080f, 587.5f, 52.5f, 2f, 1.25f, out float d0x, out float d0y);
+        RustHost.QuickbarLooseDefaultPos(1, 1920f, 1080f, 587.5f, 52.5f, 2f, 1.25f, out float d1x, out float d1y);
+        RustHost.QuickbarLooseDefaultPos(2, 1920f, 1080f, 587.5f, 52.5f, 2f, 1.25f, out float d2x, out float d2y);
+        check.Expect(d0x == 666.25f && d0y == 1027.5f && d1x == 666.25f && d1y == 972.5f && d2x == 666.25f && d2y == 917.5f,
+                     $"loose default stack ({d0x},{d0y}) ({d1x},{d1y}) ({d2x},{d2y})");
+
+        var lb = new QuickbarLayout();
+        lb.Layout(1f, 1, false);
+        RustQuickbarLayoutState b0 = lb.ToRust(); b0.X = 100f; b0.Y = 300f;
+        RustQuickbarLayoutState b1 = b0; b1.Y = 200f;
+        RustQuickbarLayoutState b2 = b0; b2.Y = 100f;
+        System.ReadOnlySpan<RustQuickbarLayoutState> looseBars = stackalloc[] { b0, b1, b2 };
+        System.ReadOnlySpan<int> ord = stackalloc[] { 0, 1, 2 };
+        check.Expect(RustHost.QuickbarLooseHitBar(looseBars, ord, 3, 120f, 220f) == 1
+                     && RustHost.QuickbarLooseHitBar(looseBars, ord, 2, 120f, 120f) == -1,
+                     "loose hit-bar respects visible bar count");
+        check.Expect(RustHost.QuickbarLooseSlotAt(looseBars, ord, 3, 120f, 320f, 0) == 0
+                     && RustHost.QuickbarLooseSlotAt(looseBars, ord, 3, 120f, 220f, 0) == 12
+                     && RustHost.QuickbarLooseSlotAt(looseBars, ord, 3, 120f, 120f, 0) == 24
+                     && RustHost.QuickbarLooseSlotAt(looseBars, ord, 2, 120f, 320f, 2) == 24
+                     && RustHost.QuickbarLooseSlotAt(looseBars, ord, 2, 120f, 220f, 2) == 12,
+                     "loose slot-at maps Plain/Shift/Ctrl and held overflow");
+
+        System.ReadOnlySpan<RustQuickbarLayoutState> overlapBars = stackalloc[] { b0, b0, b2 };
+        System.ReadOnlySpan<int> ordRaised = stackalloc[] { 1, 2, 0 };
+        check.Expect(RustHost.QuickbarLooseHitBar(overlapBars, ord, 3, 120f, 320f) == 1
+                     && RustHost.QuickbarLooseHitBar(overlapBars, ordRaised, 3, 120f, 320f) == 0,
+                     "overlapping loose bars hit topmost order");
+        check.Expect(RustHost.QuickbarLooseOverlapsRect(looseBars, 2, 90f, 190f, 110f, 210f)
+                     && !RustHost.QuickbarLooseOverlapsRect(looseBars, 2, 90f, 90f, 110f, 110f)
+                     && RustHost.QuickbarLooseOverlapsRect(looseBars, 3, 90f, 90f, 110f, 110f),
+                     "loose overlap check ignores hidden bars");
+
+        RustHost.QuickbarBindBannerPos(500f, 400f, 200f, 50f, 300f, 30f, 4f, 1280f, 720f, out float bx, out float by);
+        check.Expect(bx == 450f && by == 366f, $"bind banner above ({bx},{by})");
+        RustHost.QuickbarBindBannerPos(500f, 10f, 200f, 50f, 300f, 30f, 4f, 1280f, 720f, out bx, out by);
+        check.Expect(bx == 450f && by == 64f, $"bind banner below near top edge ({bx},{by})");
+
         log.Info(check.Ok ? "QuickbarLayout.SelfCheck: passed" : "QuickbarLayout.SelfCheck: FAILED");
     }
 }

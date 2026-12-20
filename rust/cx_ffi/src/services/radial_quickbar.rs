@@ -11,9 +11,11 @@ use cx_core::nui::items::{
     row_height_valid, row_limit_ok, try_parse_colour,
 };
 use cx_core::services::quickbar::{
-    QuickbarLayoutState, aligned_gui_x, button_index_from_offset, button_of, can_press,
-    dual_slot_bands, effective_scale, movable_slot_type, resolve_drop_slot, screen_rect,
-    set_of_strip, snapshot_slot_type, suppresses_spell_background, unpack_cast_spell_param,
+    QuickbarLayoutState, aligned_gui_x, bind_banner_pos, button_index_from_offset, button_of,
+    can_press, dual_slot_bands, effective_scale, loose_bar_set, loose_default_pos, loose_hit_bar,
+    loose_order_raise, loose_overlaps_rect, loose_slot_at, movable_slot_type, resolve_drop_slot,
+    screen_rect, set_of_strip, snapshot_slot_type, suppresses_spell_background,
+    unpack_cast_spell_param,
 };
 use cx_core::services::radial::{
     IconFrame, armor_should_fallback, compose_positions, content_frac, fit_frame, fit_size,
@@ -654,6 +656,168 @@ pub unsafe extern "C" fn cxrs_quickbar_grip_at(
 }
 
 #[unsafe(no_mangle)]
+pub extern "C" fn cxrs_quickbar_loose_bar_set(bar: i32, bars: i32, held: i32) -> i32 {
+    let n = bars.clamp(1, 3);
+    let b = bar.clamp(0, n - 1);
+    let h = held.clamp(0, 2);
+    loose_bar_set(b, n, h)
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_quickbar_loose_order_raise(
+    a: i32,
+    b: i32,
+    c: i32,
+    target: i32,
+    out_a: *mut i32,
+    out_b: *mut i32,
+    out_c: *mut i32,
+) {
+    let valid_perm = (0..3).contains(&a)
+        && (0..3).contains(&b)
+        && (0..3).contains(&c)
+        && a != b
+        && a != c
+        && b != c;
+    let (pa, pb, pc) = if valid_perm { (a, b, c) } else { (0, 1, 2) };
+    let (na, nb, nc) = loose_order_raise(pa, pb, pc, target.clamp(0, 2));
+    if !out_a.is_null() {
+        unsafe { core::ptr::write_unaligned(out_a, na) };
+    }
+    if !out_b.is_null() {
+        unsafe { core::ptr::write_unaligned(out_b, nb) };
+    }
+    if !out_c.is_null() {
+        unsafe { core::ptr::write_unaligned(out_c, nc) };
+    }
+}
+
+#[unsafe(no_mangle)]
+#[allow(clippy::too_many_arguments)]
+pub unsafe extern "C" fn cxrs_quickbar_loose_default_pos(
+    bar: i32,
+    vw: f32,
+    vh: f32,
+    bar_w: f32,
+    bar_h: f32,
+    gap_y: f32,
+    s: f32,
+    out_x: *mut f32,
+    out_y: *mut f32,
+) {
+    let (x, y) = loose_default_pos(bar, vw, vh, bar_w, bar_h, gap_y, s);
+    if !out_x.is_null() {
+        unsafe { core::ptr::write_unaligned(out_x, x) };
+    }
+    if !out_y.is_null() {
+        unsafe { core::ptr::write_unaligned(out_y, y) };
+    }
+}
+
+#[unsafe(no_mangle)]
+#[allow(clippy::too_many_arguments)]
+pub unsafe extern "C" fn cxrs_quickbar_bind_banner_pos(
+    ax: f32,
+    ay: f32,
+    aw: f32,
+    ah: f32,
+    bw: f32,
+    bh: f32,
+    gap: f32,
+    vw: f32,
+    vh: f32,
+    out_x: *mut f32,
+    out_y: *mut f32,
+) {
+    let (x, y) = bind_banner_pos(ax, ay, aw, ah, bw, bh, gap, vw, vh);
+    if !out_x.is_null() {
+        unsafe { core::ptr::write_unaligned(out_x, x) };
+    }
+    if !out_y.is_null() {
+        unsafe { core::ptr::write_unaligned(out_y, y) };
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_quickbar_loose_hit_bar(
+    bars: *const QuickbarLayoutState,
+    order: *const i32,
+    count: i32,
+    px: f32,
+    py: f32,
+) -> i32 {
+    if bars.is_null() || order.is_null() {
+        return -1;
+    }
+    let arr = unsafe {
+        [
+            core::ptr::read_unaligned(bars),
+            core::ptr::read_unaligned(bars.add(1)),
+            core::ptr::read_unaligned(bars.add(2)),
+        ]
+    };
+    let ord = unsafe {
+        [
+            core::ptr::read_unaligned(order),
+            core::ptr::read_unaligned(order.add(1)),
+            core::ptr::read_unaligned(order.add(2)),
+        ]
+    };
+    loose_hit_bar(&arr, &ord, count, px, py)
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_quickbar_loose_slot_at(
+    bars: *const QuickbarLayoutState,
+    order: *const i32,
+    count: i32,
+    px: f32,
+    py: f32,
+    held: i32,
+) -> i32 {
+    if bars.is_null() || order.is_null() {
+        return -1;
+    }
+    let arr = unsafe {
+        [
+            core::ptr::read_unaligned(bars),
+            core::ptr::read_unaligned(bars.add(1)),
+            core::ptr::read_unaligned(bars.add(2)),
+        ]
+    };
+    let ord = unsafe {
+        [
+            core::ptr::read_unaligned(order),
+            core::ptr::read_unaligned(order.add(1)),
+            core::ptr::read_unaligned(order.add(2)),
+        ]
+    };
+    loose_slot_at(&arr, &ord, count, px, py, held)
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_quickbar_loose_overlaps_rect(
+    bars: *const QuickbarLayoutState,
+    count: i32,
+    rx0: f32,
+    ry0: f32,
+    rx1: f32,
+    ry1: f32,
+) -> u8 {
+    if bars.is_null() {
+        return 0;
+    }
+    let arr = unsafe {
+        [
+            core::ptr::read_unaligned(bars),
+            core::ptr::read_unaligned(bars.add(1)),
+            core::ptr::read_unaligned(bars.add(2)),
+        ]
+    };
+    u8::from(loose_overlaps_rect(&arr, count, rx0, ry0, rx1, ry1))
+}
+
+#[unsafe(no_mangle)]
 #[allow(clippy::too_many_arguments)]
 pub unsafe extern "C" fn cxrs_quickbar_dual_slot_bands(
     y0: f32,
@@ -1155,6 +1319,44 @@ mod tests {
             assert_eq!(cxrs_quickbar_swap(0, 0, 1, core::ptr::null_mut()), 0);
             assert_eq!(cxrs_quickbar_put_snapshot_slot(0, 0, 0, 0x12, 0, 0, 0, 0, 0), 0);
 
+            // Loose quickbar helpers.
+            assert_eq!(cxrs_quickbar_loose_bar_set(0, 2, 2), 2);
+            assert_eq!(cxrs_quickbar_loose_bar_set(1, 2, 2), 1);
+            let (mut oa, mut ob, mut oc) = (0, 0, 0);
+            cxrs_quickbar_loose_order_raise(0, 1, 2, 0, &mut oa, &mut ob, &mut oc);
+            assert_eq!((oa, ob, oc), (1, 2, 0));
+            // Invalid permutation falls back to (0, 1, 2) before raising.
+            cxrs_quickbar_loose_order_raise(1, 1, 1, 1, &mut oa, &mut ob, &mut oc);
+            assert_eq!((oa, ob, oc), (0, 2, 1));
+            cxrs_quickbar_loose_order_raise(0, 1, 2, 0, core::ptr::null_mut(), core::ptr::null_mut(), core::ptr::null_mut());
+            let (mut dx, mut dy) = (0.0f32, 0.0f32);
+            cxrs_quickbar_loose_default_pos(1, 1920.0, 1080.0, 587.5, 52.5, 2.0, 1.25, &mut dx, &mut dy);
+            assert_eq!((dx, dy), (666.25, 972.5));
+            cxrs_quickbar_loose_default_pos(0, 1920.0, 1080.0, 587.5, 52.5, 2.0, 1.25, core::ptr::null_mut(), core::ptr::null_mut());
+            cxrs_quickbar_bind_banner_pos(500.0, 400.0, 200.0, 50.0, 300.0, 30.0, 4.0, 1280.0, 720.0, &mut dx, &mut dy);
+            assert_eq!((dx, dy), (450.0, 366.0));
+            cxrs_quickbar_bind_banner_pos(500.0, 400.0, 200.0, 50.0, 300.0, 30.0, 4.0, 1280.0, 720.0, core::ptr::null_mut(), core::ptr::null_mut());
+
+            let mut lb0 = QuickbarLayoutState::default();
+            lb0.layout(1.0, 1, false, true, 2.0, 2.0, 1.0, 0.0, 0.0);
+            lb0.x = 100.0;
+            lb0.y = 300.0;
+            let mut lb1 = lb0;
+            lb1.y = 200.0;
+            let mut lb2 = lb0;
+            lb2.y = 100.0;
+            let lbars = [lb0, lb1, lb2];
+            let lord = [0i32, 1, 2];
+            assert_eq!(cxrs_quickbar_loose_hit_bar(lbars.as_ptr(), lord.as_ptr(), 3, 120.0, 220.0), 1);
+            assert_eq!(cxrs_quickbar_loose_hit_bar(core::ptr::null(), lord.as_ptr(), 3, 120.0, 220.0), -1);
+            assert_eq!(cxrs_quickbar_loose_hit_bar(lbars.as_ptr(), core::ptr::null(), 3, 120.0, 220.0), -1);
+            assert_eq!(cxrs_quickbar_loose_slot_at(lbars.as_ptr(), lord.as_ptr(), 3, 120.0, 220.0, 0), 12);
+            assert_eq!(cxrs_quickbar_loose_slot_at(core::ptr::null(), lord.as_ptr(), 3, 120.0, 220.0, 0), -1);
+            assert_eq!(cxrs_quickbar_loose_slot_at(lbars.as_ptr(), core::ptr::null(), 3, 120.0, 220.0, 0), -1);
+            assert_eq!(cxrs_quickbar_loose_overlaps_rect(lbars.as_ptr(), 2, 90.0, 190.0, 110.0, 210.0), 1);
+            assert_eq!(cxrs_quickbar_loose_overlaps_rect(lbars.as_ptr(), 2, 90.0, 90.0, 110.0, 110.0), 0);
+            assert_eq!(cxrs_quickbar_loose_overlaps_rect(core::ptr::null(), 3, 90.0, 190.0, 110.0, 210.0), 0);
+
             let mut sm = DragStateMachine::default();
             assert_eq!(cxrs_nui_items_drag_press(&mut sm, 1, 10, 10), 1);
             assert_eq!(cxrs_nui_items_drag_motion(&mut sm, 15, 10), 1);
@@ -1232,6 +1434,58 @@ mod tests {
             let mut xs = [0.0f32; 1];
             assert_eq!(cxrs_cards_place(raw_sz.ptr::<CardSize>(), 1, 10.0, 20.0, 30.0, 40.0, 800.0, 600.0, 1.0, &st, xs.as_mut_ptr(), ys.as_mut_ptr()), 0);
             assert_eq!(cxrs_cards_place(sz.as_ptr(), 1, 10.0, 20.0, 30.0, 40.0, 800.0, 600.0, 1.0, &st, raw_xs.mut_ptr::<f32>(), ys.as_mut_ptr()), 0);
+
+            // Loose quickbar misaligned buffer roundtrips (read_unaligned / write_unaligned).
+            let mut lb0 = QuickbarLayoutState::default();
+            lb0.layout(1.0, 1, false, true, 2.0, 2.0, 1.0, 0.0, 0.0);
+            lb0.x = 100.0;
+            lb0.y = 300.0;
+            let mut lb1 = lb0;
+            lb1.y = 200.0;
+            let mut lb2 = lb0;
+            lb2.y = 100.0;
+            let lbars = [lb0, lb1, lb2];
+            let lord = [0i32, 1, 2];
+            let mut mis_bars = [0u8; 3 * size_of::<QuickbarLayoutState>() + 1];
+            core::ptr::copy_nonoverlapping(
+                lbars.as_ptr().cast::<u8>(),
+                mis_bars.as_mut_ptr().add(1),
+                3 * size_of::<QuickbarLayoutState>(),
+            );
+            let mut mis_ord = [0u8; 3 * size_of::<i32>() + 1];
+            core::ptr::copy_nonoverlapping(
+                lord.as_ptr().cast::<u8>(),
+                mis_ord.as_mut_ptr().add(1),
+                3 * size_of::<i32>(),
+            );
+            let mbp = mis_bars.as_ptr().add(1).cast::<QuickbarLayoutState>();
+            let mop = mis_ord.as_ptr().add(1).cast::<i32>();
+            assert_eq!(cxrs_quickbar_loose_hit_bar(mbp, mop, 3, 120.0, 220.0), 1);
+            assert_eq!(cxrs_quickbar_loose_slot_at(mbp, mop, 3, 120.0, 220.0, 0), 12);
+            assert_eq!(cxrs_quickbar_loose_overlaps_rect(mbp, 3, 90.0, 90.0, 110.0, 110.0), 1);
+            let mut mis_i32 = [0u8; 3 * size_of::<i32>() + 1];
+            let mip = mis_i32.as_mut_ptr().add(1).cast::<i32>();
+            cxrs_quickbar_loose_order_raise(0, 1, 2, 0, mip, mip.add(1), mip.add(2));
+            assert_eq!(
+                [
+                    core::ptr::read_unaligned(mip),
+                    core::ptr::read_unaligned(mip.add(1)),
+                    core::ptr::read_unaligned(mip.add(2)),
+                ],
+                [1, 2, 0]
+            );
+            let mut mis_f32 = [0u8; 2 * size_of::<f32>() + 1];
+            let mfp = mis_f32.as_mut_ptr().add(1).cast::<f32>();
+            cxrs_quickbar_loose_default_pos(1, 1920.0, 1080.0, 587.5, 52.5, 2.0, 1.25, mfp, mfp.add(1));
+            assert_eq!(
+                (core::ptr::read_unaligned(mfp), core::ptr::read_unaligned(mfp.add(1))),
+                (666.25, 972.5)
+            );
+            cxrs_quickbar_bind_banner_pos(500.0, 400.0, 200.0, 50.0, 300.0, 30.0, 4.0, 1280.0, 720.0, mfp, mfp.add(1));
+            assert_eq!(
+                (core::ptr::read_unaligned(mfp), core::ptr::read_unaligned(mfp.add(1))),
+                (450.0, 366.0)
+            );
         }
     }
 }

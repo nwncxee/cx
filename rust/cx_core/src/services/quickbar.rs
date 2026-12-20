@@ -133,6 +133,51 @@ pub const fn button_of(slot_idx: i32, strips: i32, side_by_side: bool, held: i32
     button_index(set_of_strip(k, strips, side_by_side, held), col)
 }
 
+/// Set displayed by loose bar `bar` (`0` = Plain, `1` = Shift, `2` = Ctrl) while `bars` loose bars are visible
+/// and modifier set `held` is pressed. Bar 0 takes any held set that has no visible bar of its own.
+#[inline]
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
+    requires
+        1 <= bars <= SETS,
+        0 <= bar < bars,
+        0 <= held < SETS,
+    ensures
+        0 <= r < SETS,
+        (bars == 1) ==> r == held,
+        (bars == 3) ==> r == bar,
+        (bar > 0) ==> r == bar,
+        (bar == 0 && held >= bars) ==> r == held,
+        (bar == 0 && held < bars) ==> r == 0,
+))]
+pub const fn loose_bar_set(bar: i32, bars: i32, held: i32) -> i32 {
+    if bar == 0 && held >= bars { held } else { bar }
+}
+
+/// Move `target` to the top (last element) of a 3-bar draw/hit order permutation `(a, b, c)`.
+#[inline]
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
+    requires
+        0 <= a < SETS && 0 <= b < SETS && 0 <= c < SETS,
+        a != b && a != c && b != c,
+        0 <= target < SETS,
+    ensures
+        r.2 == target,
+        0 <= r.0 < SETS && 0 <= r.1 < SETS && 0 <= r.2 < SETS,
+        r.0 != r.1 && r.0 != r.2 && r.1 != r.2,
+        (target == c) ==> (r.0 == a && r.1 == b && r.2 == c),
+        (target == b) ==> (r.0 == a && r.1 == c && r.2 == b),
+        (target == a) ==> (r.0 == b && r.1 == c && r.2 == a),
+))]
+pub const fn loose_order_raise(a: i32, b: i32, c: i32, target: i32) -> (i32, i32, i32) {
+    if target == a {
+        (b, c, a)
+    } else if target == b {
+        (a, c, b)
+    } else {
+        (a, b, c)
+    }
+}
+
 /// True for quickbar slot types that `QuickbarNative::Swap` can re-set safely through engine setters.
 #[inline]
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
@@ -519,6 +564,115 @@ impl QuickbarLayoutState {
     }
 }
 
+/// Default bottom-centered screen position `(x, y)` for unplaced loose bar `bar` (`0` = Plain at bottom,
+/// `1` = Shift above it, `2` = Ctrl above Shift).
+#[inline]
+#[cfg_attr(verus_keep_ghost, verifier::external)]
+pub fn loose_default_pos(
+    bar: i32,
+    vw: f32,
+    vh: f32,
+    bar_w: f32,
+    bar_h: f32,
+    gap_y: f32,
+    s: f32,
+) -> (f32, f32) {
+    let idx = bar.clamp(0, SETS - 1) as f32;
+    let step = bar_h + gap_y.max(0.0) * s;
+    ((vw - bar_w) * 0.5, vh - bar_h - idx * step)
+}
+
+/// Top-left `(x, y)` for the hover-bind help banner anchored to `(ax, ay, aw, ah)`: centred horizontally
+/// within `[0, max(0, vw - bw)]`, placed above the anchor when room allows, else below (clamped on screen).
+#[inline]
+#[cfg_attr(verus_keep_ghost, verifier::external)]
+#[allow(clippy::too_many_arguments)]
+pub fn bind_banner_pos(
+    ax: f32,
+    ay: f32,
+    aw: f32,
+    ah: f32,
+    bw: f32,
+    bh: f32,
+    gap: f32,
+    vw: f32,
+    vh: f32,
+) -> (f32, f32) {
+    let max_x = (vw - bw).max(0.0);
+    let x0 = (ax + (aw - bw) * 0.5).clamp(0.0, max_x);
+    let above = ay - bh - gap;
+    let below = ay + ah + gap;
+    let y0 = if above >= 0.0 {
+        above
+    } else if vh <= 0.0 || below + bh <= vh {
+        below
+    } else {
+        below.clamp(0.0, (vh - bh).max(0.0))
+    };
+    (x0, y0)
+}
+
+/// Index (`0..count`) of the topmost visible loose bar containing `(px, py)` in `order` (back to front), or `-1`.
+#[inline]
+#[cfg_attr(verus_keep_ghost, verifier::external)]
+pub fn loose_hit_bar(
+    bars: &[QuickbarLayoutState; 3],
+    order: &[i32; 3],
+    count: i32,
+    px: f32,
+    py: f32,
+) -> i32 {
+    let n = count.clamp(1, SETS);
+    let mut i = 2isize;
+    while i >= 0 {
+        let k = order[i as usize];
+        if k >= 0 && k < n && bars[k as usize].contains(px, py) {
+            return k;
+        }
+        i -= 1;
+    }
+    -1
+}
+
+/// Engine button index (`0..35`) under `(px, py)` on the topmost visible loose bar, or `-1`.
+#[inline]
+#[cfg_attr(verus_keep_ghost, verifier::external)]
+pub fn loose_slot_at(
+    bars: &[QuickbarLayoutState; 3],
+    order: &[i32; 3],
+    count: i32,
+    px: f32,
+    py: f32,
+    held: i32,
+) -> i32 {
+    let k = loose_hit_bar(bars, order, count, px, py);
+    if k < 0 {
+        return -1;
+    }
+    let set = loose_bar_set(k, count.clamp(1, SETS), held.clamp(0, SETS - 1));
+    bars[k as usize].slot_at(px, py, set)
+}
+
+/// True when axis-aligned rect `(rx0, ry0)-(rx1, ry1)` touches or overlaps any visible loose bar.
+#[inline]
+#[cfg_attr(verus_keep_ghost, verifier::external)]
+pub fn loose_overlaps_rect(
+    bars: &[QuickbarLayoutState; 3],
+    count: i32,
+    rx0: f32,
+    ry0: f32,
+    rx1: f32,
+    ry1: f32,
+) -> bool {
+    let n = count.clamp(1, SETS) as usize;
+    for b in &bars[..n] {
+        if rx1 >= b.x && rx0 <= b.x + b.w && ry1 >= b.y && ry0 <= b.y + b.h {
+            return true;
+        }
+    }
+    false
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -601,5 +755,77 @@ mod tests {
         assert_eq!(button_index_from_offset(36 * 40, 40), -1);
         assert_eq!(unpack_cast_spell_param(0x0002_0003), (3, 2));
         assert_eq!(unpack_cast_spell_param(0x0002_00FF), (-1, NO_SUB_RADIAL));
+    }
+
+    #[test]
+    fn loose_bar_sets_order_and_hit_testing() {
+        for bars in 1..=SETS {
+            for held in 0..SETS {
+                let mut seen = [false; SETS as usize];
+                for bar in 0..bars {
+                    let s = loose_bar_set(bar, bars, held);
+                    assert!((0..SETS).contains(&s));
+                    assert!(!seen[s as usize], "duplicate set for bars={bars} held={held}");
+                    seen[s as usize] = true;
+                    if bars == 1 {
+                        assert_eq!(s, held);
+                    } else if bar > 0 || held < bars {
+                        assert_eq!(s, bar);
+                    } else {
+                        assert_eq!(s, held);
+                    }
+                }
+            }
+        }
+
+        assert_eq!(loose_order_raise(0, 1, 2, 0), (1, 2, 0));
+        assert_eq!(loose_order_raise(0, 1, 2, 1), (0, 2, 1));
+        assert_eq!(loose_order_raise(0, 1, 2, 2), (0, 1, 2));
+        assert_eq!(loose_order_raise(2, 0, 1, 2), (0, 1, 2));
+
+        assert_eq!(loose_default_pos(0, 1920.0, 1080.0, 587.5, 52.5, 2.0, 1.25), (666.25, 1027.5));
+        assert_eq!(loose_default_pos(1, 1920.0, 1080.0, 587.5, 52.5, 2.0, 1.25), (666.25, 972.5));
+        assert_eq!(loose_default_pos(2, 1920.0, 1080.0, 587.5, 52.5, 2.0, 1.25), (666.25, 917.5));
+        assert_eq!(loose_default_pos(1, 1920.0, 1080.0, 500.0, 50.0, 0.0, 1.0), (710.0, 980.0));
+
+        let mut b0 = QuickbarLayoutState::default();
+        b0.layout(1.0, 1, false, true, GAP_PX, GAP_PX, 1.0, 0.0, 0.0);
+        let mut b1 = b0;
+        let mut b2 = b0;
+        b0.x = 100.0;
+        b0.y = 300.0;
+        b1.x = 100.0;
+        b1.y = 200.0;
+        b2.x = 100.0;
+        b2.y = 100.0;
+        let bars = [b0, b1, b2];
+        let order = [0, 1, 2];
+        assert_eq!(loose_hit_bar(&bars, &order, 3, 120.0, 320.0), 0);
+        assert_eq!(loose_hit_bar(&bars, &order, 3, 120.0, 220.0), 1);
+        assert_eq!(loose_hit_bar(&bars, &order, 3, 120.0, 120.0), 2);
+        assert_eq!(loose_hit_bar(&bars, &order, 2, 120.0, 120.0), -1); // bar 2 hidden
+        assert_eq!(loose_slot_at(&bars, &order, 3, 120.0, 320.0, 0), 0);
+        assert_eq!(loose_slot_at(&bars, &order, 3, 120.0, 220.0, 0), 12);
+        assert_eq!(loose_slot_at(&bars, &order, 3, 120.0, 120.0, 0), 24);
+        assert_eq!(loose_slot_at(&bars, &order, 2, 120.0, 320.0, 2), 24); // bar 0 takes Ctrl
+        assert_eq!(loose_slot_at(&bars, &order, 2, 120.0, 220.0, 2), 12); // bar 1 stays Shift
+
+        // Overlapping bars obey z-order.
+        let mut ov = bars;
+        ov[1].x = 100.0;
+        ov[1].y = 300.0;
+        assert_eq!(loose_hit_bar(&ov, &[0, 1, 2], 3, 120.0, 320.0), 1);
+        assert_eq!(loose_slot_at(&ov, &[0, 1, 2], 3, 120.0, 320.0, 0), 12);
+        assert_eq!(loose_hit_bar(&ov, &[1, 2, 0], 3, 120.0, 320.0), 0);
+        assert_eq!(loose_slot_at(&ov, &[1, 2, 0], 3, 120.0, 320.0, 0), 0);
+
+        assert!(loose_overlaps_rect(&bars, 2, 90.0, 190.0, 110.0, 210.0));
+        assert!(!loose_overlaps_rect(&bars, 2, 90.0, 90.0, 110.0, 110.0)); // bar 2 excluded
+        assert!(loose_overlaps_rect(&bars, 3, 90.0, 90.0, 110.0, 110.0));
+        assert!(!loose_overlaps_rect(&bars, 3, 0.0, 0.0, 50.0, 50.0));
+
+        assert_eq!(bind_banner_pos(500.0, 400.0, 200.0, 50.0, 300.0, 30.0, 4.0, 1280.0, 720.0), (450.0, 366.0));
+        assert_eq!(bind_banner_pos(500.0, 10.0, 200.0, 50.0, 300.0, 30.0, 4.0, 1280.0, 720.0), (450.0, 64.0));
+        assert_eq!(bind_banner_pos(0.0, 0.0, 100.0, 720.0, 300.0, 30.0, 4.0, 1280.0, 720.0), (0.0, 690.0));
     }
 }

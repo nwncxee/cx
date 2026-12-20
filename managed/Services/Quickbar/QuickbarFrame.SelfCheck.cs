@@ -56,6 +56,46 @@ internal static class QuickbarFrameSelfCheck
             mover.Motion(173f, 128f);
             mover.Release();
             check.Expect(l.X == 160f && l.Y == 115f && sx == 160f && sy == 115f, $"grid snap: bar ({l.X},{l.Y}) saved=({sx},{sy}), want (160,115)");
+
+            // Loose quickbar rows snap magnetically flush against each other via WriteSnapRects + SnapExclude
+            // while excluding themselves, and save positions independently.
+            string[] snapKeys = { "quickbar.enabled", "quickbar.replace", "quickbar.hidden", "quickbar.arrange", "quickbar.rows" };
+            string?[] stored = new string?[snapKeys.Length], raw = new string?[snapKeys.Length];
+            for (int i = 0; i < snapKeys.Length; i++) { stored[i] = KnobGroup.Find(snapKeys[i])?.FormatStored(); raw[i] = Settings.Raw(snapKeys[i]); }
+            bool prevInGame = GameGate.InGame;
+            var savedQuickbar = QuickbarService.SnapshotBarStateForCheck();
+            WindowFrame? looseMover = null;
+            try
+            {
+                GameGate.InGame = true;
+                QuickbarKnobs.Enabled.Parse("1"); QuickbarKnobs.Replace.Parse("1"); QuickbarKnobs.Hidden.Parse("0");
+                QuickbarKnobs.Arrange.Parse(QuickbarKnobs.Loose); QuickbarKnobs.Rows.Parse("2");
+                WindowSnap.Settings = new RustUiSnapSettings { EdgeThresh = WindowSnap.EdgeMagnet, VpW = 1920f, VpH = 1080f };
+                var (bar0, bar1) = QuickbarService.SetTwoLooseBarsForCheck(
+                    x0: 200f, y0: 600f, w0: 300f, h0: 40f,
+                    x1: 200f, y1: 400f, w1: 300f, h1: 40f);
+                int s0 = 0, s1 = 0;
+                float s0x = 0f, s0y = 0f, s1x = 0f, s1y = 0f;
+                looseMover = QuickbarService.NewBarFrame(bar1, (x, y) => { s1++; s1x = x; s1y = y; });
+                using var _ = new DetachGuard(QuickbarService.NewBarFrame(bar0, (x, y) => { s0++; s0x = x; s0y = y; }));
+
+                looseMover.Press(210f, 410f);
+                looseMover.Motion(216f, 563f); // puts bar1 top at 553, bottom at 593 (7 px above bar0 at 600)
+                looseMover.Release();
+                check.Expect(bar1.X == 200f && bar1.Y == 560f && s1 == 1 && s1x == 200f && s1y == 560f && s0 == 0,
+                    $"loose bar snaps flush to sibling bar and saves independently: bar1=({bar1.X},{bar1.Y}) s0={s0} s1={s1} ({s1x},{s1y})");
+            }
+            finally
+            {
+                looseMover?.Detach();
+                QuickbarService.RestoreBarStateForCheck(savedQuickbar);
+                GameGate.InGame = prevInGame;
+                for (int i = 0; i < snapKeys.Length; i++)
+                {
+                    if (stored[i] != null) KnobGroup.Find(snapKeys[i])?.Parse(stored[i]!);
+                    if (raw[i] != null) Settings.Read(snapKeys[i] + "=" + raw[i] + "\n"); else Settings.Forget(snapKeys[i]);
+                }
+            }
         }
         finally
         {
@@ -63,5 +103,10 @@ internal static class QuickbarFrameSelfCheck
             WindowSnap.Settings = saved;
         }
         log.Info(check.Ok ? "QuickbarFrame.SelfCheck: passed" : "QuickbarFrame.SelfCheck: FAILED");
+    }
+
+    private readonly struct DetachGuard(WindowFrame frame) : System.IDisposable
+    {
+        public void Dispose() => frame.Detach();
     }
 }

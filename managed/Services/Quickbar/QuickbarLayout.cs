@@ -30,7 +30,7 @@ internal sealed partial class QuickbarLayout
     /// <summary>Slots drawn: every strip's twelve.</summary>
     public int Count => Strips * Slots;
 
-    private RustQuickbarLayoutState ToRust() => new()
+    internal RustQuickbarLayoutState ToRust() => new()
     {
         X = X, Y = Y, W = W, H = H, S = S, Grip = Grip, GapX = GapX, GapY = GapY, CellW = CellWPx,
         Strips = Strips, SideBySide = SideBySide ? (byte)1 : (byte)0,

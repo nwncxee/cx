@@ -340,6 +340,27 @@ public static unsafe partial class RustHost
     private static extern byte cxrs_quickbar_grip_at(RustQuickbarLayoutState* st, float px, float py);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    private static extern int cxrs_quickbar_loose_bar_set(int bar, int bars, int held);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    private static extern void cxrs_quickbar_loose_order_raise(int a, int b, int c, int target, int* outA, int* outB, int* outC);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    private static extern void cxrs_quickbar_loose_default_pos(int bar, float vw, float vh, float barW, float barH, float gapY, float s, float* outX, float* outY);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    private static extern void cxrs_quickbar_bind_banner_pos(float ax, float ay, float aw, float ah, float bw, float bh, float gap, float vw, float vh, float* outX, float* outY);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    private static extern int cxrs_quickbar_loose_hit_bar(RustQuickbarLayoutState* bars, int* order, int count, float px, float py);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    private static extern int cxrs_quickbar_loose_slot_at(RustQuickbarLayoutState* bars, int* order, int count, float px, float py, int held);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    private static extern byte cxrs_quickbar_loose_overlaps_rect(RustQuickbarLayoutState* bars, int count, float rx0, float ry0, float rx1, float ry1);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern void cxrs_quickbar_dual_slot_bands(float y0, float y1, float bw, byte rot1, byte rot2, float* outA0, float* outA1, float* outB0, float* outB1);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
@@ -448,6 +469,53 @@ public static unsafe partial class RustHost
     {
         RustQuickbarLayoutState copy = st;
         return cxrs_quickbar_grip_at(&copy, px, py) != 0;
+    }
+
+    internal static int QuickbarLooseBarSet(int bar, int bars, int held)
+        => cxrs_quickbar_loose_bar_set(bar, bars, held);
+
+    internal static void QuickbarLooseOrderRaise(int a, int b, int c, int target, out int oa, out int ob, out int oc)
+    {
+        int la = a, lb = b, lc = c;
+        cxrs_quickbar_loose_order_raise(a, b, c, target, &la, &lb, &lc);
+        oa = la; ob = lb; oc = lc;
+    }
+
+    internal static void QuickbarLooseDefaultPos(int bar, float vw, float vh, float barW, float barH, float gapY, float s, out float x, out float y)
+    {
+        float lx = 0f, ly = 0f;
+        cxrs_quickbar_loose_default_pos(bar, vw, vh, barW, barH, gapY, s, &lx, &ly);
+        x = lx; y = ly;
+    }
+
+    internal static void QuickbarBindBannerPos(float ax, float ay, float aw, float ah, float bw, float bh, float gap, float vw, float vh, out float x, out float y)
+    {
+        float lx = 0f, ly = 0f;
+        cxrs_quickbar_bind_banner_pos(ax, ay, aw, ah, bw, bh, gap, vw, vh, &lx, &ly);
+        x = lx; y = ly;
+    }
+
+    internal static int QuickbarLooseHitBar(ReadOnlySpan<RustQuickbarLayoutState> bars, ReadOnlySpan<int> order, int count, float px, float py)
+    {
+        if (bars.Length < 3 || order.Length < 3) return -1;
+        fixed (RustQuickbarLayoutState* bp = bars)
+        fixed (int* op = order)
+            return cxrs_quickbar_loose_hit_bar(bp, op, count, px, py);
+    }
+
+    internal static int QuickbarLooseSlotAt(ReadOnlySpan<RustQuickbarLayoutState> bars, ReadOnlySpan<int> order, int count, float px, float py, int held)
+    {
+        if (bars.Length < 3 || order.Length < 3) return -1;
+        fixed (RustQuickbarLayoutState* bp = bars)
+        fixed (int* op = order)
+            return cxrs_quickbar_loose_slot_at(bp, op, count, px, py, held);
+    }
+
+    internal static bool QuickbarLooseOverlapsRect(ReadOnlySpan<RustQuickbarLayoutState> bars, int count, float rx0, float ry0, float rx1, float ry1)
+    {
+        if (bars.Length < 3) return false;
+        fixed (RustQuickbarLayoutState* bp = bars)
+            return cxrs_quickbar_loose_overlaps_rect(bp, count, rx0, ry0, rx1, ry1) != 0;
     }
 
     internal static void QuickbarDualSlotBands(float y0, float y1, float bw, bool rot1, bool rot2, out float a0, out float a1, out float b0, out float b1)
