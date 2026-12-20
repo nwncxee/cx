@@ -446,6 +446,8 @@ public static unsafe partial class RustHost
     private static extern uint cxrs_fluid_water_buoyancy_resolve_strength_milli(
         byte isCreature,
         byte isPlaceable,
+        byte hasForce,
+        uint forceMilli,
         byte hasInst,
         uint instMilli,
         byte hasModel,
@@ -831,6 +833,8 @@ public static unsafe partial class RustHost
     public static uint FluidWaterBuoyancyResolveStrengthMilli(
         bool isCreature,
         bool isPlaceable,
+        bool hasForce,
+        uint forceMilli,
         bool hasInst,
         uint instMilli,
         bool hasModel,
@@ -840,6 +844,8 @@ public static unsafe partial class RustHost
         => cxrs_fluid_water_buoyancy_resolve_strength_milli(
             isCreature ? (byte)1 : (byte)0,
             isPlaceable ? (byte)1 : (byte)0,
+            hasForce ? (byte)1 : (byte)0,
+            forceMilli,
             hasInst ? (byte)1 : (byte)0,
             instMilli,
             hasModel ? (byte)1 : (byte)0,

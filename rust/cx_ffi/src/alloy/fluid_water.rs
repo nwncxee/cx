@@ -487,6 +487,8 @@ pub unsafe extern "C" fn cxrs_fluid_water_set_ns_ready(ptr: *mut FluidWaterCore,
 pub extern "C" fn cxrs_fluid_water_buoyancy_resolve_strength_milli(
     is_creature: u8,
     is_placeable: u8,
+    has_force: u8,
+    force_milli: u32,
     has_inst: u8,
     inst_milli: u32,
     has_model: u8,
@@ -497,6 +499,8 @@ pub extern "C" fn cxrs_fluid_water_buoyancy_resolve_strength_milli(
     buoyancy_resolve_strength_milli(
         is_creature != 0,
         is_placeable != 0,
+        has_force != 0,
+        force_milli,
         has_inst != 0,
         inst_milli,
         has_model != 0,
@@ -1960,14 +1964,18 @@ mod tests {
 
     #[test]
     fn buoyancy_ffi_roundtrip_and_rejects_bad_pointers() {
-        assert_eq!(cxrs_fluid_water_buoyancy_resolve_strength_milli(0, 0, 1, 1500, 1, 1200, 1, 800), 0);
-        assert_eq!(cxrs_fluid_water_buoyancy_resolve_strength_milli(1, 0, 0, 0, 0, 0, 0, 0), 1000);
-        assert_eq!(cxrs_fluid_water_buoyancy_resolve_strength_milli(0, 1, 0, 0, 0, 0, 0, 0), 0);
-        assert_eq!(cxrs_fluid_water_buoyancy_resolve_strength_milli(0, 1, 0, 0, 1, 1200, 0, 0), 1200);
-        assert_eq!(cxrs_fluid_water_buoyancy_resolve_strength_milli(0, 1, 0, 0, 0, 0, 1, 800), 800);
-        assert_eq!(cxrs_fluid_water_buoyancy_resolve_strength_milli(0, 1, 1, 1500, 1, 0, 1, 0), 1500);
-        assert_eq!(cxrs_fluid_water_buoyancy_resolve_strength_milli(0, 1, 0, 0, 1, 0, 0, 0), 0);
-        assert_eq!(cxrs_fluid_water_buoyancy_resolve_strength_milli(0, 1, 0, 0, 0, 0, 1, 0), 0);
+        assert_eq!(cxrs_fluid_water_buoyancy_resolve_strength_milli(0, 0, 0, 0, 1, 1500, 1, 1200, 1, 800), 0);
+        assert_eq!(cxrs_fluid_water_buoyancy_resolve_strength_milli(0, 0, 1, 1250, 1, 1500, 1, 1200, 1, 800), 0);
+        assert_eq!(cxrs_fluid_water_buoyancy_resolve_strength_milli(1, 0, 0, 0, 0, 0, 0, 0, 0, 0), 1000);
+        assert_eq!(cxrs_fluid_water_buoyancy_resolve_strength_milli(1, 0, 1, 0, 1, 1500, 0, 0, 0, 0), 0);
+        assert_eq!(cxrs_fluid_water_buoyancy_resolve_strength_milli(0, 1, 1, 1250, 1, 0, 1, 0, 1, 0), 1250);
+        assert_eq!(cxrs_fluid_water_buoyancy_resolve_strength_milli(0, 1, 1, 9999, 0, 0, 0, 0, 0, 0), 2000);
+        assert_eq!(cxrs_fluid_water_buoyancy_resolve_strength_milli(0, 1, 0, 0, 0, 0, 0, 0, 0, 0), 0);
+        assert_eq!(cxrs_fluid_water_buoyancy_resolve_strength_milli(0, 1, 0, 0, 0, 0, 1, 1200, 0, 0), 1200);
+        assert_eq!(cxrs_fluid_water_buoyancy_resolve_strength_milli(0, 1, 0, 0, 0, 0, 0, 0, 1, 800), 800);
+        assert_eq!(cxrs_fluid_water_buoyancy_resolve_strength_milli(0, 1, 0, 0, 1, 1500, 1, 0, 1, 0), 1500);
+        assert_eq!(cxrs_fluid_water_buoyancy_resolve_strength_milli(0, 1, 0, 0, 0, 0, 1, 0, 0, 0), 0);
+        assert_eq!(cxrs_fluid_water_buoyancy_resolve_strength_milli(0, 1, 0, 0, 0, 0, 0, 0, 1, 0), 0);
         assert_eq!(cxrs_fluid_water_creature_buoyancy_ramp_milli(1350, 1800), 0);
         assert_eq!(cxrs_fluid_water_creature_buoyancy_ramp_milli(1710, 1800), 1000);
         assert_eq!(cxrs_fluid_water_clamp_creature_bob_mm(-300, 0), 0);
