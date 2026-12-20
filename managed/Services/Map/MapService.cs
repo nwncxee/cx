@@ -319,26 +319,78 @@ public sealed unsafe class MapService : IExtenderService
         };
     }
 
-    private static void CreateWindows()
+    /// <summary>Creates the persistent minimap window, permanently placed in <see cref="UiLayer.UnderGui"/>
+    /// above world-anchored overlays (<see cref="UiHost.SendToHudBack"/>) so native GUI panels, CX panels,
+    /// and server NUI windows always draw over it. Presses require the minimap to be topmost at the pointer
+    /// so declining overlapping panels cannot fall through to it; releases finish active gestures.</summary>
+    internal static Window NewMinimapWindow(
+        Func<bool> canInteract,
+        Action? drawContent = null,
+        Action? drawOver = null,
+        Func<bool, int, int, int, bool>? onMouseButton = null,
+        Func<int, int, bool>? onMouseMotion = null,
+        Func<int, bool>? onMouseWheel = null,
+        Func<float, float, bool>? hitTest = null,
+        Action? onFocusLost = null)
     {
-        _s.MinimapWin = new Window(0, 0, 0, 0)
+        Window? win = null;
+        win = new Window(0, 0, 0, 0)
         {
             StandsFor = GuiPanel.Minimap,
             PanelTarget = MapPanelTarget,
             OnPanelDisabled = static () => _s.Minimap.CancelDrags(),
+            Layer = UiLayer.UnderGui,
             Focusable = false,
             CapturesPointer = true,
-            DropUnderGui = Native.ModalPanelUp,
-            RaiseAboveNui = static () => MapKnobs.AboveNui.V,
-            DrawContent = DrawMinimap,
-            DrawOver = DrawMinimapTip,
-            OnMouseButton = (down, btn, x, y) => CanInteractMinimap() && _s.Minimap.MouseButton(_s.Model, down, btn, x, y, GetModState(), UiHost.Clicks),
-            OnMouseMotion = (x, y) => CanInteractMinimap() && _s.Minimap.MouseMove(_s.Model, x, y, _s.Vw, _s.Vh, GetModState(), NowSec()),
-            OnMouseWheel = dy => CanInteractMinimap() && _s.Minimap.MouseWheel(_s.Model, dy),
-            HitTestOverride = (px, py) => CanInteractMinimap() && _s.Minimap.Contains(px, py, GetModState()),
-            OnFocusLost = () => _s.Minimap.CancelDrags(),
+            DrawContent = drawContent,
+            DrawOver = drawOver,
+            OnMouseButton = (down, btn, x, y) =>
+            {
+                if (!canInteract()) return false;
+                if (down && UiHost.HitTest(x, y) != win) return false;
+                return onMouseButton != null && onMouseButton(down, btn, x, y);
+            },
+            OnMouseMotion = onMouseMotion,
+            OnMouseWheel = onMouseWheel,
+            HitTestOverride = hitTest,
+            OnFocusLost = onFocusLost,
         };
-        UiHost.SendToBack(_s.MinimapWin);
+        UiHost.SendToHudBack(win);
+        return win;
+    }
+
+    internal static bool IsMinimapTopAt(Window? minimapWin, int mx, int my, bool nuiCovers, bool vanillaGui, bool vanillaRadial)
+        => minimapWin != null && !vanillaRadial && !nuiCovers && !vanillaGui && UiHost.HitTest(mx, my) == minimapWin;
+
+    private static bool IsMinimapTopAtPointer()
+        => _s.MinimapWin != null
+           && RustHost.UiMouseState(out int mx, out int my)
+           && IsMinimapTopAt(
+               _s.MinimapWin, mx, my,
+               UiInputService.NuiCovers(mx, my),
+               RustHost.UiVanillaGuiAt(1) != IntPtr.Zero,
+               RustHost.UiVanillaRadialOpen());
+
+    private static void CreateWindows()
+    {
+        _s.MinimapWin = NewMinimapWindow(
+            CanInteractMinimap,
+            drawContent: DrawMinimap,
+            drawOver: DrawMinimapTip,
+            onMouseButton: (down, btn, x, y) => _s.Minimap.MouseButton(_s.Model, down, btn, x, y, GetModState(), UiHost.Clicks),
+            onMouseMotion: (x, y) =>
+            {
+                if (!CanInteractMinimap()) return false;
+                if (!_s.Minimap.Grabbing && UiHost.HitTest(x, y) is var top && top != _s.MinimapWin)
+                {
+                    if (_s.Minimap.Hovered) _s.Minimap.ClearHover(immediate: top != null);
+                    return false;
+                }
+                return _s.Minimap.MouseMove(_s.Model, x, y, _s.Vw, _s.Vh, GetModState(), NowSec());
+            },
+            onMouseWheel: dy => CanInteractMinimap() && IsMinimapTopAtPointer() && _s.Minimap.MouseWheel(_s.Model, dy),
+            hitTest: (px, py) => CanInteractMinimap() && _s.Minimap.Contains(px, py, GetModState()),
+            onFocusLost: () => _s.Minimap.CancelDrags());
 
         _s.FullWin = new Window(0, 0, 0, 0)
         {
@@ -411,8 +463,9 @@ public sealed unsafe class MapService : IExtenderService
     // ---- Draw passes ----
 
     /// <summary>True when the persistent HUD minimap should paint. Intentionally omits
-    /// <see cref="Native.ModalPanelUp"/>: <see cref="Window.DropUnderGui"/> moves <c>MinimapWin</c>
-    /// to <see cref="UiLayer.UnderGui"/> so vanilla radials and modals draw over it without hiding it.</summary>
+    /// <see cref="Native.ModalPanelUp"/>: <c>MinimapWin</c> permanently lives in
+    /// <see cref="UiLayer.UnderGui"/> so native GUI panels, CX panels, NUI windows, and vanilla radials
+    /// always draw over it without hiding it.</summary>
     internal static bool ShouldShowMinimap(bool ready, bool enabled, bool minimapOn, bool inGame, bool hudToggledOff)
         => RustHost.MapShouldShowMinimap(ready, enabled, minimapOn, inGame, hudToggledOff);
 
@@ -468,7 +521,8 @@ public sealed unsafe class MapService : IExtenderService
         double nowSec = NowSec();
         EnsureFreshSnapshot(nowSec);
         if (!CanShowMinimap()) return;
-        if (Native.ModalPanelUp()) _s.Minimap.CancelDrags();
+        if (Native.ModalPanelUp() || RustHost.UiVanillaRadialOpen()) _s.Minimap.CancelDrags();
+        else if (_s.Minimap.Hovered && !_s.Minimap.Grabbing && !IsMinimapTopAtPointer()) _s.Minimap.ClearHover(immediate: true);
         if (!EnsureFacesAndLayout()) return;
 
         Skin? skin = _s.MinimapSkin.Begin(_s.Log);

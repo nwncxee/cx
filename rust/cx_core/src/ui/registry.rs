@@ -86,13 +86,16 @@ pub const PLAN_HIT: u8 = 12;
 /// Live focusable windows under the point.
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
 pub const PLAN_FOCUSABLE_HIT: u8 = 13;
+/// Live windows drawn above engine GUI panels (`BelowNui`, `AboveNui`, `Popup`), topmost-first.
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const PLAN_OVER_GUI: u8 = 14;
 /// Windows this frame draws in the plan's band, ascending z.
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
-pub const PLAN_DRAW: u8 = 14;
+pub const PLAN_DRAW: u8 = 15;
 /// Windows whose over-draw runs at the plan's band (under-GUI windows at `LAYER_UNDER_GUI`, the rest at any other),
 /// in registration order.
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
-pub const PLAN_DRAW_OVER: u8 = 15;
+pub const PLAN_DRAW_OVER: u8 = 16;
 
 #[cfg(verus_keep_ghost)]
 verus! {
@@ -143,6 +146,8 @@ verus! {
             live && r.hit != 0
         } else if kind == PLAN_FOCUSABLE_HIT {
             live && r.focusable != 0 && r.hit != 0
+        } else if kind == PLAN_OVER_GUI {
+            live && r.band > LAYER_UNDER_GUI
         } else if kind == PLAN_DRAW {
             r.draw_band == band
         } else if kind == PLAN_DRAW_OVER {
@@ -505,6 +510,8 @@ pub fn eligible(kind: u8, band: u8, row: &WindowRow) -> bool {
         live && row.hit != 0
     } else if kind == PLAN_FOCUSABLE_HIT {
         live && row.focusable != 0 && row.hit != 0
+    } else if kind == PLAN_OVER_GUI {
+        live && row.band > LAYER_UNDER_GUI
     } else if kind == PLAN_DRAW {
         row.draw_band == band
     } else if kind == PLAN_DRAW_OVER {
@@ -904,9 +911,25 @@ mod tests {
     }
 
     #[test]
+    fn over_gui_visits_panels_above_engine_gui_and_skips_under_gui_and_faded() {
+        let mut rows = [
+            row(10, LAYER_BELOW_NUI),
+            row(1, LAYER_POPUP),
+            row(5, LAYER_ABOVE_NUI),
+            row(99, LAYER_UNDER_GUI),
+            row(50, LAYER_BELOW_NUI),
+        ];
+        rows[4].faded = 1;
+        let (out, n) = plan(&rows, PLAN_OVER_GUI, 0);
+        assert_eq!(&out[..n], &[1, 2, 0]);
+        assert!(!out[..n].contains(&3));
+        assert!(!out[..n].contains(&4));
+    }
+
+    #[test]
     fn unknown_kind_and_no_rows_plan_nothing() {
         let rows = [row(1, LAYER_BELOW_NUI)];
-        let (_, n) = plan(&rows, 16, 0);
+        let (_, n) = plan(&rows, PLAN_DRAW_OVER + 1, 0);
         assert_eq!(n, 0);
         assert_eq!(pick_top(&rows, 200, 0), None);
         let (_, n) = plan(&[], PLAN_LIVE, 0);

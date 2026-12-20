@@ -163,6 +163,12 @@ public static partial class UiHost
     /// but only for a focusable window -- a back window sets <c>Focusable = false</c>.</summary>
     public static void SendToBack(Window w) => w.Z = --_backZ;
 
+    /// <summary>Place a persistent HUD window at the bottom of the normal (positive-Z) stack, above
+    /// world-anchored windows sent back with <see cref="SendToBack"/> (<c>Z &lt; 0</c>) and below every
+    /// registered or modal-dropped panel (<c>Z &gt;= 1</c>). Used with <see cref="UiLayer.UnderGui"/>
+    /// so damage numbers and nameplates draw beneath the minimap while native and CX panels draw over it.</summary>
+    public static void SendToHudBack(Window w) => w.Z = 0;
+
     /// <summary>Remove a window; if it held focus, clear the owner so the keyboard-owned gate drops
     /// (stale-owner safety -- a destroyed typing window must not keep gameplay keys suppressed).</summary>
     public static void Unregister(Window w)
@@ -448,8 +454,9 @@ public static partial class UiHost
     /// <summary>Route pointer motion to window content, topmost-first; true at the first consumer (a drag owns
     /// motion until release, so handlers self-gate on their own grab state). <paramref name="captureOnly"/> visits
     /// only windows that take input ahead of NUI: a modal pointer-capturing window always, and one in a band over NUI
-    /// while the pointer is over it (<c>cx_core::ui::arbiter::takes_before_nui</c>).</summary>
-    public static bool DispatchMouseMotion(int x, int y, bool captureOnly = false)
+    /// while the pointer is over it (<c>cx_core::ui::arbiter::takes_before_nui</c>). <paramref name="overGuiOnly"/>
+    /// skips <see cref="UiLayer.UnderGui"/> windows when an engine GUI panel covers the pointer.</summary>
+    public static bool DispatchMouseMotion(int x, int y, bool captureOnly = false, bool overGuiOnly = false)
     {
         int n = _windows.Count;
         if (n == 0) return false;
@@ -457,7 +464,8 @@ public static partial class UiHost
         rows = rows[..n];
         Span<uint> order = n <= StackRows ? stackalloc uint[StackRows] : new uint[n];
         Fill(rows, captureOnly ? Read.WalkHit : Read.Walk, x, y);
-        foreach (Window next in Walk(rows, captureOnly ? RustHost.UiPlanCapture : RustHost.UiPlanLive, UiLayer.UnderGui, order))
+        byte plan = captureOnly ? RustHost.UiPlanCapture : overGuiOnly ? RustHost.UiPlanOverGui : RustHost.UiPlanLive;
+        foreach (Window next in Walk(rows, plan, UiLayer.UnderGui, order))
             if (next.OnMouseMotion != null && next.OnMouseMotion(x, y)) return true;
         return false;
     }

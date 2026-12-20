@@ -111,6 +111,8 @@ internal sealed class MinimapWindow
     public bool GripLeft => _gripLeft;
     public bool GripTop => _gripTop;
     public bool Placing => _frame.Placing;
+    public bool Hovered => _hoveredWidget || _tip.Hovering;
+    public bool Grabbing => _frame.Active;
 
     public MinimapWindow()
     {
@@ -795,6 +797,16 @@ internal sealed class MinimapWindow
         float step = dy > 0 ? 0.5f : -0.5f;
         MapKnobs.MinimapZoom.Set(MapKnobs.MinimapZoom.Own + step);
         return true;
+    }
+
+    public void ClearHover(bool immediate = true)
+    {
+        _hoveredWidget = false;
+        _hoverMicro = -1;
+        _hoverResize = false;
+        _hoveredHit = default;
+        if (immediate) _tip.Cut();
+        else _tip.Leave();
     }
 
     public void CancelDrags()
