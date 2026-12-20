@@ -28,6 +28,8 @@ layout(std140, binding = 6) uniform CxFluid
     ivec4 uFlFallCtrl;    // x = waterfall count (0..8), y = smooth focusX bits, z = smooth focusY bits, w = hasFocus
     vec4  uFlFallSeg[8];  // xy = plunge p0 (m), zw = plunge p1 (m)
     vec4  uFlFallMeta[8]; // x = topZ (m), y = botZ (m), z = outDir.x, w = outDir.y
+    vec4  uFlViscBox;     // xy = min XY (m), zw = max XY (m) of the focus viscous water body (cx_fluid_viscosity)
+    vec4  uFlVisc;        // x = that body's viscosity (0 = water .. 1 = syrup), yzw unused
 };
 
 /// Closest point on 2D line segment [a, b] to p, returning parameter t in [0, 1].

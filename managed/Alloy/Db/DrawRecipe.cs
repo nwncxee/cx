@@ -849,10 +849,13 @@ internal static unsafe partial class DrawRecipe
     /// only routes to the water pass when the material also carries a custom shader (<see cref="ShaderFeatures.IsContent"/>):
     /// in vanilla (<c>PartTriMesh::Draw</c> @0x5513d0), stock shaders never run <c>vswater</c>/<c>fswater</c> without a
     /// cubemap <c>bumpyshinytexture</c>, so a stock-shader <c>sample_framebuffer 2</c> material draws lit/blended rather
-    /// than as water.</summary>
+    /// than as water. Two terms are CX's own and vanilla ignores both: any <c>cx_fluid_*</c> parameter makes a
+    /// stock-shader material water, and <c>cx_fluid_surface 1</c> makes any material water, its own shader pair
+    /// included -- the way to keep a material's vanilla look and still have CX draw it as a fluid surface.</summary>
     private static bool DeclaredWater(MeshDef mesh, MtrDef? mtr, int feat)
     {
         if (mtr != null && mtr.HasFluidParams && mtr.FluidMode < 0) return false;
+        if (mtr is { FluidSurface: true }) return true;
         if (mesh.RenderHint.Equals("water", StringComparison.OrdinalIgnoreCase)) return true;
         if (mtr != null && mtr.SampleFramebuffer == AlloyCensus.SampleFbWater && ShaderFeatures.IsContent(feat)) return true;
         return mtr != null && mtr.HasFluidParams && mtr.ShaderFs.Length == 0;
@@ -954,7 +957,7 @@ internal static unsafe partial class DrawRecipe
             _own.FaceTerms[r] = FacesOf(late);
             _content[r] = GuiContent.Key(late);
             _declWater[r] = DeclaredWater(mesh, late, _feat[r]);
-            if (late is { SampleFramebuffer: AlloyCensus.SampleFbWater } && ShaderFeatures.IsContent(_feat[r]))
+            if (late is { SampleFramebuffer: AlloyCensus.SampleFbWater, FluidSurface: false } && ShaderFeatures.IsContent(_feat[r]))
                 ContentPrograms.WantWater(_feat[r]);
         }
         bool additive = _idx.HintAdditive[r];
@@ -1102,7 +1105,7 @@ internal static unsafe partial class DrawRecipe
         // sample_framebuffer 2 VFX shaders (refraction/volume spells) are often short-lived: queue their pair
         // build at material intern time instead of waiting for their first drawn frame. Regular water planes
         // (renderhint water / bumpyshinytexture) stay on stock water and never run custom shaders forward.
-        if (mtr is { SampleFramebuffer: AlloyCensus.SampleFbWater } && ShaderFeatures.IsContent(feat))
+        if (mtr is { SampleFramebuffer: AlloyCensus.SampleFbWater, FluidSurface: false } && ShaderFeatures.IsContent(feat))
             ContentPrograms.WantWater(feat);
         _coverage[r] = mtr is { AlphaMode: 2 };
         _stageBlend[r] = StageBlends(mtr, feat);

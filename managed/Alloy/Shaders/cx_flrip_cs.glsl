@@ -303,6 +303,15 @@ void main()
     float damp = mix(6.5, 1.35, sponge);
     float restore = mix(4.0, 0.35, sponge);
 
+    // Inside the focus viscous body (cx_fluid_viscosity) waves travel slower and die sooner: a wake in
+    // blood or tar is a short, heavy bulge instead of rings that run to the bank. Slowing only lowers c2,
+    // so the CFL bound above still holds.
+    vec2 viscIn = smoothstep(uFlViscBox.xy - vec2(0.5), uFlViscBox.xy, worldXY)
+                * (vec2(1.0) - smoothstep(uFlViscBox.zw, uFlViscBox.zw + vec2(0.5), worldXY));
+    float visc = clamp(uFlVisc.x, 0.0, 1.0) * viscIn.x * viscIn.y;
+    c2 *= mix(1.0, 0.16, visc);
+    damp += 9.0 * visc;
+
     // Centrifugal Rankine vortex depression in spinning eddies.
     float vortMag = (nsReady && nsMask > 0.05 && sponge > 0.08) ? abs(nsVort) * nsMask : 0.0;
     float vortDimple = -clamp(vortMag * vortMag * 0.0042, 0.0, 0.042);
@@ -663,7 +672,7 @@ void main()
     float thinDecay = mix(1.6, 0.9, openness);
     float raftDecay = mix(thinDecay, 0.24, smoothstep(0.45, 0.85, prevFoam));
     float foamDecay = mix(max(0.70, raftDecay), raftDecay, sponge);
-    float foam = clamp(prevFoam * exp(-foamDecay * dt) + foamAdd * dt, 0.0, 1.0);
+    float foam = clamp(prevFoam * exp(-foamDecay * dt) + foamAdd * (1.0 - visc) * dt, 0.0, 1.0);
     float instEnergy = clamp(abs(hNew) * 6.0 + abs(vh) * 0.55 + foam * 0.5, 0.0, 1.0);
     float energy = clamp(mix(prevC.a * exp(-1.8 * dt), instEnergy, clamp(5.0 * dt, 0.0, 1.0)), 0.0, 1.0);
 
