@@ -57,12 +57,12 @@ internal static class Lod
         PlayerFull = G.Toggle("playerfull", "Keep player at full detail", true, Tier.Advanced,
                               help: "Always draws your own character and worn equipment (backpacks, hats, weapons) at full geometric detail regardless of camera distance.",
                               changed: OnCharLodChanged).AllowServer();
-        CharPx1 = G.Slider("charpx1", "Character full detail above", 10f, 1000f, 10f, 60f, "px", Tier.Advanced,
+        CharPx1 = G.Slider("charpx1", "Character full detail above", 5f, 500f, 5f, 30f, "px", Tier.Advanced,
                            help: "Character parts wider than this on screen stay at full geometric detail. Lower values keep detail further away.")
-                   .Ladder(Quality.Detail, 140f, 90f, 60f, 30f).AllowServer();
-        CharPx2 = G.Slider("charpx2", "Character lowest detail below", 5f, 500f, 5f, 25f, "px", Tier.Advanced,
+                   .Ladder(Quality.Detail, 70f, 45f, 30f, 15f).AllowServer();
+        CharPx2 = G.Slider("charpx2", "Character lowest detail below", 5f, 250f, 5f, 10f, "px", Tier.Advanced,
                            help: "Character parts smaller than this on screen use the simplest version. Sizes in between use medium detail.")
-                   .Ladder(Quality.Detail, 60f, 40f, 25f, 10f).AllowServer();
+                   .Ladder(Quality.Detail, 30f, 20f, 10f, 5f).AllowServer();
         PlayerFull.ShowIf = static () => Chars.V;
         CharPx1.ShowIf = static () => Chars.V;
         CharPx2.ShowIf = static () => Chars.V;
@@ -270,10 +270,10 @@ internal static class MeshLod
         check.Expect(Lod.Hlod.Default && Lod.HlodDist.RungValue(0) == 60f && Lod.HlodDist.RungValue(1) == 75f && Lod.HlodDist.RungValue(2) == 90f && Lod.HlodDist.RungValue(3) == 130f,
           "lod.hlod / lod.hloddist defaults or ladder rungs drifted");
         check.Expect(Lod.Chars.Default && Lod.PlayerFull.Default
-                     && Lod.CharPx1.RungValue(0) == 140f && Lod.CharPx1.RungValue(1) == 90f
-                     && Lod.CharPx1.RungValue(2) == 60f && Lod.CharPx1.RungValue(3) == 30f
-                     && Lod.CharPx2.RungValue(0) == 60f && Lod.CharPx2.RungValue(1) == 40f
-                     && Lod.CharPx2.RungValue(2) == 25f && Lod.CharPx2.RungValue(3) == 10f,
+                     && Lod.CharPx1.RungValue(0) == 70f && Lod.CharPx1.RungValue(1) == 45f
+                     && Lod.CharPx1.RungValue(2) == 30f && Lod.CharPx1.RungValue(3) == 15f
+                     && Lod.CharPx2.RungValue(0) == 30f && Lod.CharPx2.RungValue(1) == 20f
+                     && Lod.CharPx2.RungValue(2) == 10f && Lod.CharPx2.RungValue(3) == 5f,
           "lod.chars / lod.playerfull / lod.charpx1 / lod.charpx2 defaults or ladder rungs drifted");
         bool sChars = Lod.Chars.V, sPlayerFull = Lod.PlayerFull.V;
         float sCharPx1 = Lod.CharPx1.V, sCharPx2 = Lod.CharPx2.V;
