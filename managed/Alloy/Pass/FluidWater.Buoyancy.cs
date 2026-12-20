@@ -30,7 +30,7 @@ internal static partial class FluidWater
 
     internal const string ShdBobCs = "cx_flbob_cs";
 
-    private const ObjFlag BuoyExcludeFlags = ObjFlag.Tile | ObjFlag.Sky | ObjFlag.Gui | ObjFlag.FogTint | ObjFlag.Border;
+    private const ObjFlag BuoyExcludeFlags = ObjFlag.Tile | ObjFlag.Sky | ObjFlag.Gui | ObjFlag.FogTint;
     private const byte BuoyKindNone = 0, BuoyKindVertical = 1, BuoyKindMatrix = 2;
 
     /// <summary>True while wave buoyancy runs, which is whenever fluid water does: what bobs is the server's to say
@@ -177,6 +177,9 @@ internal static partial class FluidWater
         FluidWaterState s,
         float x,
         float y,
+        bool matchZBand,
+        float minZ,
+        float maxZ,
         out float waterZ,
         out int flowMode,
         out bool hasAuthFlow,
@@ -193,6 +196,7 @@ internal static partial class FluidWater
         FluidWaterBox[] boxes = s.WaterBoxes;
         float bestZ = float.NegativeInfinity;
         bool hit = false;
+        bool hitBand = false;
         for (int i = 0; i < n; i++)
         {
             ref FluidWaterBox b = ref boxes[i];
@@ -201,7 +205,8 @@ internal static partial class FluidWater
                 || y < b.MinY - WaterBoxPadXY || y > b.MaxY + WaterBoxPadXY)
                 continue;
             if (!float.IsFinite(b.WaterZ)) continue;
-            if (!hit || b.WaterZ > bestZ)
+            bool inBand = matchZBand && minZ <= b.WaterZ + 0.08f && maxZ >= b.WaterZ - 0.15f;
+            if (!hit || (inBand && !hitBand) || (inBand == hitBand && b.WaterZ > bestZ))
             {
                 bestZ = b.WaterZ;
                 flowMode = b.FlowMode;
@@ -209,6 +214,7 @@ internal static partial class FluidWater
                 hasZoneBuoy = b.HasZoneBuoyancy;
                 zoneBuoyMilli = b.ZoneBuoyancyMilli;
                 hit = true;
+                hitBand = inBand;
             }
         }
         if (hit) waterZ = bestZ;
@@ -432,13 +438,51 @@ internal static partial class FluidWater
                 Vector3 pos = SceneDb.ObjWorld[o].Translation;
                 if (!float.IsFinite(pos.X + pos.Y + pos.Z)) continue;
 
+                Vector3 bmin = SceneDb.HitObjBMin[o];
+                Vector3 bmax = SceneDb.HitObjBMax[o];
+                bool hasHitBounds = bmin.X <= bmax.X && bmin.Y <= bmax.Y && bmin.Z <= bmax.Z
+                    && float.IsFinite(bmin.X + bmin.Y + bmin.Z + bmax.X + bmax.Y + bmax.Z);
+
+                float plcMinZ = pos.Z - 0.25f;
+                float plcMaxZ = pos.Z + 0.25f;
+                float sampleX = pos.X, sampleY = pos.Y;
+                if (isPlaceable)
+                {
+                    if (hasHitBounds)
+                    {
+                        plcMinZ = bmin.Z;
+                        plcMaxZ = bmax.Z;
+                        sampleX = (bmin.X + bmax.X) * 0.5f;
+                        sampleY = (bmin.Y + bmax.Y) * 0.5f;
+                    }
+                    else
+                    {
+                        float sr = SceneDb.ObjSphere[o].W;
+                        if (sr > 0.05f && float.IsFinite(sr))
+                        {
+                            plcMinZ = SceneDb.ObjSphere[o].Z - sr;
+                            plcMaxZ = SceneDb.ObjSphere[o].Z + sr;
+                        }
+                    }
+                }
+
                 float waterZ = 0f;
                 int flowMode = 0;
                 bool hasAuthFlow = false;
                 bool hasZoneBuoy = false;
                 uint zoneBuoyMilli = 0u;
+                bool usedPivotFallback = false;
                 bool overWater = boxCount > 0 && SampleBuoyancyWaterBox(
-                    s, pos.X, pos.Y, out waterZ, out flowMode, out hasAuthFlow, out hasZoneBuoy, out zoneBuoyMilli);
+                    s, sampleX, sampleY, isPlaceable, plcMinZ, plcMaxZ,
+                    out waterZ, out flowMode, out hasAuthFlow, out hasZoneBuoy, out zoneBuoyMilli);
+                if (!overWater && boxCount > 0 && isPlaceable && hasHitBounds
+                    && (sampleX != pos.X || sampleY != pos.Y))
+                {
+                    overWater = SampleBuoyancyWaterBox(
+                        s, pos.X, pos.Y, true, plcMinZ, plcMaxZ,
+                        out waterZ, out flowMode, out hasAuthFlow, out hasZoneBuoy, out zoneBuoyMilli);
+                    usedPivotFallback = overWater;
+                }
                 if (!overWater && !tracked) continue;
                 if (!overWater)
                 {
@@ -455,10 +499,6 @@ internal static partial class FluidWater
                 uint strengthMilli = RustHost.FluidWaterBuoyancyResolveStrengthMilli(
                     isCreature, isPlaceable, hasInst, instMilli, hasTable, tableMilli, hasZoneBuoy, zoneBuoyMilli);
                 if (strengthMilli == 0u && !tracked) continue;
-
-                Vector3 bmin = SceneDb.HitObjBMin[o];
-                Vector3 bmax = SceneDb.HitObjBMax[o];
-                bool hasHitBounds = bmin.Z <= bmax.Z && float.IsFinite(bmin.X + bmin.Y + bmin.Z + bmax.X + bmax.Y + bmax.Z);
 
                 float px = pos.X, py = pos.Y, baseZ = pos.Z;
                 float refHeight = tracked ? s.BuoyEntries[existing].RefHeight : 1.8f;
@@ -487,30 +527,19 @@ internal static partial class FluidWater
                 }
                 else
                 {
-                    float minZ = hasHitBounds ? bmin.Z : pos.Z - 0.25f;
-                    float maxZ = hasHitBounds ? bmax.Z : pos.Z + 0.25f;
-                    if (!hasHitBounds)
-                    {
-                        float sr = SceneDb.ObjSphere[o].W;
-                        if (sr > 0.05f && float.IsFinite(sr))
-                        {
-                            minZ = SceneDb.ObjSphere[o].Z - sr;
-                            maxZ = SceneDb.ObjSphere[o].Z + sr;
-                        }
-                    }
-                    bool touchesWater = overWater && minZ <= waterZ + 0.08f && maxZ >= waterZ - 0.15f;
+                    bool touchesWater = overWater && plcMinZ <= waterZ + 0.08f && plcMaxZ >= waterZ - 0.15f;
                     effWeight = touchesWater ? (strengthMilli * 0.001f) : 0f;
                     wantProbe = touchesWater && strengthMilli > 0u;
                     if (hasHitBounds)
                     {
-                        px = (bmin.X + bmax.X) * 0.5f;
-                        py = (bmin.Y + bmax.Y) * 0.5f;
-                        radius = Math.Clamp(MathF.Max(bmax.X - bmin.X, bmax.Y - bmin.Y) * 0.5f, 0.30f, 3.0f);
+                        px = usedPivotFallback ? pos.X : sampleX;
+                        py = usedPivotFallback ? pos.Y : sampleY;
+                        radius = Math.Clamp(MathF.Max(bmax.X - bmin.X, bmax.Y - bmin.Y) * 0.5f, 0.30f, 12.0f);
                     }
                     else
                     {
                         float sr = SceneDb.ObjSphere[o].W;
-                        radius = sr > 0.1f && float.IsFinite(sr) ? Math.Clamp(sr * 0.65f, 0.30f, 3.0f) : 0.65f;
+                        radius = sr > 0.1f && float.IsFinite(sr) ? Math.Clamp(sr * 0.65f, 0.30f, 12.0f) : 0.65f;
                     }
                 }
 

@@ -22,12 +22,20 @@ layout(std430, binding = 13) writeonly buffer CxFluidBobOut
 };
 
 /// Wet-only bilinear basin openness matching cx_flwater_vs.glsl (returns 1.0 outside obstacle bounds).
-float CxFlBobOpenness(vec2 worldXY)
+/// When the probe sits inside a dry hull footprint (e.g. a static boat rasterized into uFlObstacle),
+/// marches 8 symmetric compass rays outward up to searchRadiusM + 1 m to sample the nearest wet collar's
+/// basin openness and interactive ripple height (preventing static hulls from self-occluding buoyancy).
+void CxFlBobSampleObs(vec2 worldXY, float searchRadiusM, out float outOpen, out bool outDry, out float outCollarRip)
 {
-    if ((uFlCounts.z & 8) == 0) return 1.0;
+    outOpen = 1.0;
+    outDry = false;
+    outCollarRip = 0.0;
+    if ((uFlCounts.z & 8) == 0) return;
+
     vec2 uv = CxFluidObsUv(worldXY);
     float mask = CxFluidObsMask(uv);
-    if (mask <= 1e-4) return 1.0;
+    if (mask <= 1e-4) return;
+
     vec2 fc = clamp(uv * CX_FL_OBS_RES - 0.5, vec2(0.0), vec2(CX_FL_OBS_RES - 1.001));
     ivec2 c0 = ivec2(floor(fc));
     vec2 f = fract(fc);
@@ -44,36 +52,77 @@ float CxFlBobOpenness(vec2 worldXY)
     if (wSum > 1e-4)
     {
         float open = (s00.b * w00 + s10.b * w10 + s01.b * w01 + s11.b * w11) / wSum;
-        if (isnan(open) || isinf(open)) return 1.0;
-        return mix(1.0, clamp(open, 0.0, 1.0), mask);
+        if (isnan(open) || isinf(open)) return;
+        outOpen = mix(1.0, clamp(open, 0.0, 1.0), mask);
+        return;
     }
 
-    const ivec2 ring1[8] = ivec2[8](
-        ivec2( 2,  0), ivec2(-2,  0), ivec2( 0,  2), ivec2( 0, -2),
-        ivec2( 2,  2), ivec2(-2,  2), ivec2( 2, -2), ivec2(-2, -2)
+    outDry = true;
+    float mPerTex = max(uFlObsBounds.z, 1.0) / CX_FL_OBS_RES;
+    float searchM = clamp(searchRadiusM + 1.0, 1.0, 14.0);
+    int maxTex = clamp(int(ceil(searchM / mPerTex)), 4, 64);
+    vec2 tcF = uv * CX_FL_OBS_RES;
+
+    const vec2 dirs[8] = vec2[8](
+        vec2( 1.0,  0.0), vec2(-1.0,  0.0), vec2( 0.0,  1.0), vec2( 0.0, -1.0),
+        vec2( 0.70710678,  0.70710678), vec2(-0.70710678,  0.70710678),
+        vec2( 0.70710678, -0.70710678), vec2(-0.70710678, -0.70710678)
     );
-    float oSum = 0.0;
-    float oCnt = 0.0;
-    for (int i = 0; i < 8; i++)
+
+    float openSum = 0.0;
+    float ripSum = 0.0;
+    float hitWSum = 0.0;
+    for (int d = 0; d < 8; d++)
     {
-        vec4 s = texelFetch(uFlObstacle, clamp(c0 + ring1[i], ivec2(0), ivec2(511)), 0);
-        if (s.a >= -0.5 && !isnan(s.b) && !isinf(s.b))
+        vec2 dir = dirs[d];
+        int stepTex = 1;
+        for (int iter = 0; iter < 36; iter++)
         {
-            oSum += clamp(s.b, 0.0, 1.0);
-            oCnt += 1.0;
+            if (stepTex > maxTex) break;
+            ivec2 ptc = ivec2(floor(tcF + dir * float(stepTex)));
+            if (ptc.x < 0 || ptc.x >= 512 || ptc.y < 0 || ptc.y >= 512) break;
+            vec4 s = texelFetch(uFlObstacle, ptc, 0);
+            if (s.a >= -0.5)
+            {
+                float open = (!isnan(s.b) && !isinf(s.b)) ? clamp(s.b, 0.0, 1.0) : 0.0;
+                vec2 hitXY = uFlObsBounds.xy + (vec2(ptc) + 0.5) * mPerTex;
+                float ripEdge;
+                vec4 rip = CxFluidRead(uFlSim, hitXY, ripEdge);
+                float hRip = (any(isnan(rip)) || any(isinf(rip))) ? 0.0 : rip.r;
+                float w = 1.0 / (float(stepTex) + 1.0);
+                openSum += open * w;
+                ripSum += hRip * w;
+                hitWSum += w;
+                break;
+            }
+            stepTex += (stepTex < 4) ? 1 : 2;
         }
     }
-    if (oCnt > 0.5)
-        return mix(1.0, oSum / oCnt, mask);
-    return 0.0;
+
+    if (hitWSum > 1e-4)
+    {
+        outOpen = mix(1.0, clamp(openSum / hitWSum, 0.0, 1.0), mask);
+        outCollarRip = ripSum / hitWSum;
+    }
+    else
+    {
+        outOpen = 0.0;
+        outCollarRip = 0.0;
+    }
 }
 
-float CxFlBobSampleH(vec2 worldXY, int flMode, bool hasAuthFlow, out float outOpen)
+float CxFlBobSampleH(vec2 worldXY, int flMode, bool hasAuthFlow, float searchRadiusM, out float outOpen)
 {
     bool isWaterfall = flMode == 4;
+    float obsOpen = 1.0;
+    bool isDry = false;
+    float collarRip = 0.0;
+    if ((uFlCounts.z & 8) != 0)
+        CxFlBobSampleObs(worldXY, searchRadiusM, obsOpen, isDry, collarRip);
+
     float openness = flMode == 3 ? 1.0
                    : (flMode == 1 || flMode == 2 || isWaterfall) ? 0.0
-                   : CxFlBobOpenness(worldXY);
+                   : obsOpen;
     outOpen = openness;
     float riverW = flMode == 2 ? 1.0
                  : (flMode == 0 && hasAuthFlow) ? (1.0 - smoothstep(0.18, 0.58, openness))
@@ -93,9 +142,17 @@ float CxFlBobSampleH(vec2 worldXY, int flMode, bool hasAuthFlow, out float outOp
         hOcean = (c0.z + c1.x * 0.45) * oceanAmp;
     }
 
-    float ripEdge;
-    vec4 rip = CxFluidRead(uFlSim, worldXY, ripEdge);
-    float hRip = (any(isnan(rip)) || any(isinf(rip))) ? 0.0 : rip.r;
+    float hRip;
+    if (isDry)
+    {
+        hRip = collarRip;
+    }
+    else
+    {
+        float ripEdge;
+        vec4 rip = CxFluidRead(uFlSim, worldXY, ripEdge);
+        hRip = (any(isnan(rip)) || any(isinf(rip))) ? 0.0 : rip.r;
+    }
     return (hOcean + hRip) * distFade;
 }
 
@@ -117,11 +174,11 @@ void main()
     float s = clamp(req.z * 0.65, 0.25, 2.2);
 
     float openC, openTmp;
-    float hC  = CxFlBobSampleH(req.xy, flMode, hasAuthFlow, openC);
-    float hPx = CxFlBobSampleH(req.xy + vec2(s, 0.0), flMode, hasAuthFlow, openTmp);
-    float hNx = CxFlBobSampleH(req.xy - vec2(s, 0.0), flMode, hasAuthFlow, openTmp);
-    float hPy = CxFlBobSampleH(req.xy + vec2(0.0, s), flMode, hasAuthFlow, openTmp);
-    float hNy = CxFlBobSampleH(req.xy - vec2(0.0, s), flMode, hasAuthFlow, openTmp);
+    float hC  = CxFlBobSampleH(req.xy, flMode, hasAuthFlow, req.z, openC);
+    float hPx = CxFlBobSampleH(req.xy + vec2(s, 0.0), flMode, hasAuthFlow, req.z, openTmp);
+    float hNx = CxFlBobSampleH(req.xy - vec2(s, 0.0), flMode, hasAuthFlow, req.z, openTmp);
+    float hPy = CxFlBobSampleH(req.xy + vec2(0.0, s), flMode, hasAuthFlow, req.z, openTmp);
+    float hNy = CxFlBobSampleH(req.xy - vec2(0.0, s), flMode, hasAuthFlow, req.z, openTmp);
 
     float dispZ = (hC * 2.0 + hPx + hNx + hPy + hNy) * (1.0 / 6.0);
     float inv2s = 0.5 / s;

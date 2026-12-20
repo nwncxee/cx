@@ -773,6 +773,8 @@ public sealed unsafe partial class AlloyRenderer
         DbId obj = SceneDb.PartObj[part];
         if (!SceneDb.Objects.Valid(obj) || (SceneDb.ObjFlags[obj.Index] & (ObjFlag.Tile | ObjFlag.Static)) == 0)
             return false;
+        if (FluidWater.HasAnyBob && FluidWater.IsObjectBobbing(WetRootObj(obj.Index)))
+            return false;
         return MathF.Abs(prev.Min.X - lo.X) > StaticBoxEps || MathF.Abs(prev.Min.Y - lo.Y) > StaticBoxEps
             || MathF.Abs(prev.Min.Z - lo.Z) > StaticBoxEps || MathF.Abs(prev.Max.X - hi.X) > StaticBoxEps
             || MathF.Abs(prev.Max.Y - hi.Y) > StaticBoxEps || MathF.Abs(prev.Max.Z - hi.Z) > StaticBoxEps;
