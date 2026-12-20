@@ -95,6 +95,11 @@ pub struct Recorder {
     /// A held list was refused, and why. Whatever queued it may have gone on without it (a side submit, a
     /// destroy, a wait), so the present takes this and answers for the frame that was not drawn.
     pub(crate) held_dropped: Option<Refusal>,
+    /// Graphics lists recorded a second time after a transient refusal ([`submit`]).
+    pub(crate) retried: u32,
+    /// The next list's recording is refused with this before its first command, once. Set by the copy device
+    /// check alone, which has no other way to make a recording fail and then pass.
+    pub(crate) refuse_once: Option<Refusal>,
     pub(crate) recording: bool,
     /// A copy of a stream that did not arrive on a word boundary (capacity kept).
     align: Vec<u64>,
@@ -165,6 +170,8 @@ impl Recorder {
             held_tokens: Vec::new(),
             held_timed: false,
             held_dropped: None,
+            retried: 0,
+            refuse_once: None,
             recording: false,
             align: Vec::new(),
             multi: Vec::new(),
@@ -1936,6 +1943,9 @@ fn record_body(sh: &Shared, b: &mut Backend, cx: Ctx, bytes: &[u8], name: &str, 
         marks.body_at = monotonic_ticks();
         marks.flush = marks.body_at.saturating_sub(t);
     }
+    if let Some(kind) = b.exec.record.refuse_once.take() {
+        return Err(b.faults.count_only(kind));
+    }
     let mut r = Reader::new(bytes)?;
     let timed = timing::ops_timed(b);
     let mut out = Ok(());
@@ -2064,7 +2074,20 @@ pub(crate) fn submit(
         bytemuck::cast_slice_mut::<u64, u8>(&mut align)[..n].copy_from_slice(body);
     }
     let framed_body = if framed { body } else { &bytemuck::cast_slice::<u64, u8>(&align)[..n] };
-    let r = submit_framed(sh, b, framed_body, name, tokens, lane, flags, &mut phases);
+    let mut again = false;
+    let mut r = submit_framed(sh, b, framed_body, name, tokens, lane, flags, &mut phases, Some(&mut again));
+    if let (true, Err(first)) = (again, r) {
+        // The list is whole and nothing it names has gone, so it is recorded once more with the queue idle and
+        // its staging back. Its tokens were left open for this: they settle with the second try, or here.
+        r = match make_room(sh, b) {
+            Ok(()) => submit_framed(sh, b, framed_body, name, tokens, lane, flags, &mut phases, None),
+            Err(e) => {
+                b.dev.sync.ledger.refuse(tokens);
+                Err(e)
+            }
+        };
+        note_retry(b, name, first, r.is_ok());
+    }
     b.exec.record.align = align;
     if !on_async {
         // the phases of the last graphics submit, for the slow-frame line
@@ -2073,7 +2096,42 @@ pub(crate) fn submit(
     r
 }
 
-/// [`submit`] of a validated, framed body on `lane`. `phases` takes the ticks each step took: the slot, the
+/// Between two tries at one list: what the refused try staged goes out in a submit of its own with the uploads
+/// still queued, that submit is waited out, and the staging it read comes back. Every earlier graphics submit has
+/// finished by then, so what they held is free too.
+fn make_room(sh: &Shared, b: &mut Backend) -> Outcome<()> {
+    let stamp = crate::resources::copy::one_shot(sh, b, "room for a retry", |_, _, _| true)?;
+    sync::wait_lane(sh, b, Lane::Graphics, stamp)?;
+    // the wait was on the semaphore itself: inside a frame the lane's reading is held at the frame's start, and a
+    // block released against that reading would not come back
+    b.res.staging.release(stamp);
+    crate::resources::copy::settle(sh, b);
+    Ok(())
+}
+
+/// Counts a list recorded twice and says so at the first, second, fourth, eighth... so a refusal that comes
+/// back every frame cannot fill the log.
+fn note_retry(b: &mut Backend, name: &str, first: Refusal, landed: bool) {
+    let rec = &mut b.exec.record;
+    rec.retried = rec.retried.saturating_add(1);
+    let n = rec.retried;
+    if !n.is_power_of_two() {
+        return;
+    }
+    let mut l = crate::error::LineBuf::new();
+    let _ = core::fmt::Write::write_fmt(
+        &mut l,
+        format_args!(
+            "VkBackend: list {name} was refused ({first:?}, logged above) and recorded again once the queue was idle -- {} ({n} list(s) retried so far; said at 1, 2, 4, 8...)",
+            if landed { "it reached the queue, nothing it carried was lost" } else { "it was refused again and is dropped" },
+        ),
+    );
+    cx_host::runtime::log::global_always(l.as_str());
+}
+
+/// [`submit`] of a validated, framed body on `lane`. With `retry`, a graphics list refused for a
+/// [`Refusal::transient`] reason leaves its tokens open and sets the flag: the caller records it again or settles
+/// them. `phases` takes the ticks each step took: the slot, the
 /// optimised-pipeline swap, the upload flush, the list's own commands, the staging trim, the finish (end, queue
 /// submit and commit, the trim included), and under `begin_other` whatever else ran before the commands.
 #[allow(clippy::too_many_arguments)]
@@ -2086,6 +2144,7 @@ fn submit_framed(
     lane: Lane,
     flags: SubmitFlags,
     phases: &mut SubmitPhaseTicks,
+    retry: Option<&mut bool>,
 ) -> Outcome<u64> {
     let on_async = lane == Lane::Async;
     let t_begin = monotonic_ticks();
@@ -2162,7 +2221,10 @@ fn submit_framed(
             b.res.staging.unwind();
         }
     }
-    sync::settle_tokens(b, lane, sent, tokens);
+    match (sent, retry) {
+        (Err(e), Some(again)) if !on_async && e.transient() => *again = true,
+        _ => sync::settle_tokens(b, lane, sent, tokens),
+    }
     sync::end_recording(b);
     b.exec.record.recording = false;
     b.exec.record.touched_bufs.clear();
