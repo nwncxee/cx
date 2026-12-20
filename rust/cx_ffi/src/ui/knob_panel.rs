@@ -927,6 +927,45 @@ pub extern "C" fn cxrs_kp_rect_contains(
 }
 
 #[unsafe(no_mangle)]
+pub extern "C" fn cxrs_kp_peek_starts(
+    open: u8,
+    shown: u8,
+    collapsed: u8,
+    typing: u8,
+    peeking: u8,
+    bound_key: i32,
+    sdl_key: u32,
+    mods_match: u8,
+) -> u8 {
+    u8::from(cx_core::ui::knob_panel::peek_starts(
+        open != 0,
+        shown != 0,
+        collapsed != 0,
+        typing != 0,
+        peeking != 0,
+        bound_key,
+        sdl_key,
+        mods_match != 0,
+    ))
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn cxrs_kp_peek_holds(peeking: u8, open: u8, shown: u8, collapsed: u8, sdl_key: i32) -> u8 {
+    let down = peeking != 0 && host_kp::peek_key_down(sdl_key);
+    u8::from(cx_core::ui::knob_panel::peek_holds(peeking != 0, open != 0, shown != 0, collapsed != 0, down))
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn cxrs_kp_peek_eats(peeking: u8, open: u8, bound_key: i32, sdl_key: u32) -> u8 {
+    u8::from(cx_core::ui::knob_panel::peek_eats(peeking != 0, open != 0, bound_key, sdl_key))
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn cxrs_kp_see_through_step(current: f32, on: u8, dt: f32, sec: f32) -> f32 {
+    cx_core::ui::knob_panel::see_through_step(current, on != 0, dt, sec)
+}
+
+#[unsafe(no_mangle)]
 pub extern "C" fn cxrs_kp_anim_toggle_step(
     seeded: u8,
     current: f32,

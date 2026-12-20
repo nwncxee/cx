@@ -1,3 +1,5 @@
+#[cfg(not(verus_keep_ghost))]
+pub mod action_queue;
 pub mod area_settings;
 #[cfg(not(verus_keep_ghost))]
 pub mod autobuff;
@@ -9,8 +11,13 @@ pub mod chatlog;
 pub mod combat_text;
 pub mod day_night;
 pub mod dialog;
+#[cfg(not(verus_keep_ghost))]
+pub mod effects;
 pub mod hotkey_consent;
 pub mod hotkey_store;
+#[cfg(not(verus_keep_ghost))]
+pub mod hud_demo;
+pub mod hud_panel;
 pub mod interact;
 pub mod inventory;
 pub mod light_trace;

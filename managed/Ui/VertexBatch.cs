@@ -56,6 +56,15 @@ public sealed class VertexBatch
     /// uploads straight from the batch (the settings panel). Valid until the next emit.</summary>
     public ReadOnlySpan<float> AsSpan() { Flush(); return System.Runtime.InteropServices.CollectionsMarshal.AsSpan(_v); }
 
+    /// <summary>Multiply the alpha of every vertex from index <paramref name="fromVertex"/> on by <paramref name="k"/>
+    /// (an open outlined run is closed first): fades what was drawn since a mark, in place. Allocates nothing.</summary>
+    public void ScaleAlphaFrom(int fromVertex, float k)
+    {
+        Flush();
+        Span<float> v = CollectionsMarshal.AsSpan(_v);
+        for (int i = Math.Max(0, fromVertex) * Floats + 7; i < v.Length; i += Floats) v[i] *= k;
+    }
+
     /// <summary>Close the open outlined run: its halos, then its bodies.</summary>
     private void Flush()
     {

@@ -86,4 +86,28 @@ public static unsafe partial class EngineLayout
     /// <summary>CPanelActionQueueButton -&gt; action group id (ushort), matched in <c>DeleteAction</c>
     /// and sent by <c>HandleActionClick</c> (Linux +0x10e, Windows +0xee).</summary>
     public static readonly int ActionQueueBtnGroup = Field<ushort>("CPanelActionQueueButton", "groupId");
+    /// <summary>CPanelActionQueueButton -&gt; the action's world position (<c>Vector3</c>), copied from the <c>Vector</c>
+    /// argument by <c>AddAction</c> and <c>AddSpecialAttack</c> (Linux +0xf8, Windows +0xd8). Only meaningful for the
+    /// action types the PlayerInfo update reads three floats for (0, 2, 4, 12 and 19); for the rest the engine passes
+    /// whatever its locals hold.</summary>
+    public static readonly int ActionQueueBtnPosition = Field<System.Numerics.Vector3>("CPanelActionQueueButton", "position");
+    /// <summary>CPanelActionQueueButton -&gt; 1 on a special attack (int): <c>AddSpecialAttack</c> sets it and queues the
+    /// button ahead of the plain actions; the button constructor leaves it 0 (Linux nm @0x676880 +0x108, Windows rva
+    /// 0x8741f0 +0xe8).</summary>
+    public static readonly int ActionQueueBtnSpecial = Field<int>("CPanelActionQueueButton", "special");
+    /// <summary>CGuiInGame -&gt; the player state bar (<c>CPanelPlayerStateBar*</c>), the strip of effect icons. The
+    /// PlayerInfo update's effect block feeds it, and <c>RegisterActivePopup</c> deactivates it beside the action queue
+    /// (+0xb0 on both builds; Windows rva 0x7b4f70 reads it through <c>GetInGameGui</c>).</summary>
+    public static readonly int GuiInGamePlayerStateBar = Field<CX.Engine.CPanelPlayerStateBar>("CGuiInGame", "playerStateBar");
+    /// <summary>CPanelPlayerStateBar -&gt; its effect buttons (<c>CGuiButton**</c>), newest first: <c>AddEffect</c> inserts
+    /// at index 0 and <c>FindEffect</c> walks them by icon id (Linux +0xf8, Windows rva 0x895b40 +0xf0).</summary>
+    public static readonly int PlayerStateBarItems = Field<IntPtr>("CPanelPlayerStateBar", "items");
+    /// <inheritdoc cref="PlayerStateBarItems"/>
+    public static readonly int PlayerStateBarCount = Field<int>("CPanelPlayerStateBar", "count");
+    /// <summary>CGuiObject -&gt; its id (uint). On an effect button <c>AddEffect</c> stores the effecticons.2da row there,
+    /// which <c>FindEffect</c> matches and <c>HandleEffectIconClick</c> sends (+0x18 on both builds; Windows rva 0x895340).</summary>
+    public static readonly int GuiObjectId = Field<uint>("CGuiObject", "id");
+    /// <summary>CTwoDimArrays -&gt; <c>effecticons.2da</c> (<c>C2DA*</c>), whose "Icon" and "StrRef" columns
+    /// <c>CPanelPlayerStateBar::AddEffect</c> reads (+0x240 on both builds; Linux nm @0x69f5a0, Windows rva 0x895340).</summary>
+    public static readonly int TwoDimEffectIcons = Field<IntPtr>("CTwoDimArrays", "effectIcons");
 }

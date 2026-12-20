@@ -84,6 +84,10 @@ internal static unsafe class SymbolMap
     /// keyboard capture stays. CX hides the stock voice command panel with it.</summary>
     [Fn("void(CGuiPanel this)")]
     public const string GuiPanelHide = "_ZN9CGuiPanel4HideEv";
+    /// <summary>CGuiPanel::UnHide() -- clears the hidden bit and puts the model back in its scene when the panel is
+    /// active and was not already showing. CX restores the stock action queue and effect bar with it.</summary>
+    [Fn("void(CGuiPanel this)")]
+    public const string GuiPanelUnHide = "_ZN9CGuiPanel6UnHideEv";
     /// <summary>CQuickChat::Activate() -- the quick chat key (V unless rebound) opens the voice command menu at its root and activates its panel. Hooked after,
     /// to hide that panel while the CX chatbox draws the menu.</summary>
     [Fn("void(CQuickChat this)")]
@@ -2916,6 +2920,11 @@ internal static unsafe class SymbolMap
     /// What <c>CPanelActionQueue::HandleActionClick</c> sends when a player cancels an action-queue icon.</summary>
     [Fn("void(IntPtr msg, ushort actionType, ushort groupId)")]
     public const string SendInputCancelAction = "_ZN11CNWCMessage36SendPlayerToServerInput_CancelActionEtt";
+    /// <summary><c>CPanelActionQueue::AddAction(ushort type, ushort group, uint target, Vector pos, CGuiIcon* icon)</c>
+    /// @0x6761b0 (rva 0x873df0). Only the PlayerInfo update's 'A' block calls it, and for types 4 and 19 the last read
+    /// before the call is the spell id DWORD, so a hook reads it at the message cursor minus 4.</summary>
+    [Fn("void(IntPtr panel, ushort actionType, ushort groupId, uint target, VectorArg pos, IntPtr icon)")]
+    public const string ActionQueueAddAction = "_ZN17CPanelActionQueue9AddActionEttj6VectorP8CGuiIcon";
     /// <summary><c>CNWCDoor::ToggleDoorState()</c> @0x754a90 (rva 0x86e810) -- sends <c>ChangeDoorState</c>
     /// (open or close) directly without walking through an open area-transition door.</summary>
     [Fn("void(CNWCDoor this)")]
@@ -3523,6 +3532,7 @@ internal static unsafe class SymbolMap
         [RiBindBuffer]               = Nm("?BindBuffer@RenderInterface@@SAXII@Z"),
         [GuiPanelDeactivate]         = Nm("?Deactivate@CGuiPanel@@QEAAXH@Z"),
         [GuiPanelHide]               = Nm("?Hide@CGuiPanel@@QEAAXXZ"),
+        [GuiPanelUnHide]             = Nm("?UnHide@CGuiPanel@@QEAAXXZ"),
         [GuiModalPanelDeactivate]    = Nm("?Deactivate@CGuiModalPanel@@QEAAXH@Z"),
         [GuiPanelUnToggleOff]        = Nm("?UnToggleOff@CGuiPanel@@QEAAXXZ"),
         // Portraits: the texture guard keys on the two vftables. Not exported; RVAs from the RTTI type descriptors
@@ -4149,6 +4159,7 @@ internal static unsafe class SymbolMap
         [SendInputSplitItem]     = At(),   // 6 / 23
         [SendInputMergeItem]     = At(),   // 6 / 22
         [SendInputCancelAction]  = At(),   // 6 / 20
+        [ActionQueueAddAction]   = At(),   // PlayerInfo 'A' block (rva 0x7b4f70) calls it; writes +0xec/+0xee/+0xd8
         [DoorToggleState]        = At(),   // CNWCDoor::ToggleDoorState (PerformDefaultActionOnDoor & CGuiDoorMenu)
         [SendInputAttack]        = At(),   // 6 / 2
         [PartyMemberPortraitClick] = At(), // PB_PNL_MEMBER ctor +0x120 callback; member oid at +0x328

@@ -202,6 +202,13 @@ public sealed partial class KnobPanel
 
         string leftText = _restartPending > 0 ? _restartLabel : SearchActive ? FooterSearchHint : FooterSavedText;
         ChromeCol leftCol = _restartPending > 0 ? Warn : Tx3;
-        UiText.Draw(b, small, leftText, fx + Pad, (fy0 + fy1 - small.LineHeight) * 0.5f + small.Ascent, leftCol, rightClip);
+        float ty = (fy0 + fy1 - small.LineHeight) * 0.5f + small.Ascent;
+        UiText.Draw(b, small, leftText, fx + Pad, ty, leftCol, rightClip);
+        // The hold-to-peek hint follows the saved note, only when it fits whole: a cut-off key name would mislead.
+        if (PeekHint.Length > 0 && _restartPending == 0 && !SearchActive)
+        {
+            float hx = fx + Pad + UiText.Measure(small, leftText) + 1.2f * Em;
+            if (hx + UiText.Measure(small, PeekHint) <= rightClip) UiText.Draw(b, small, PeekHint, hx, ty, Tx2, rightClip);
+        }
     }
 }

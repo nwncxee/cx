@@ -12,6 +12,15 @@ Every CX feature is modular and controlled from one place. You can explore every
 
 Most changes apply immediately; settings that need a client restart are clearly marked in the panel.
 
+## Seeing a change while you make it
+
+Many settings change something in the middle of the screen, right where the panel sits. Four things help you watch the change without closing the panel:
+
+- **Hold Space to peek.** While the panel is open, hold the **Peek key** (`ui.peekkey`, Space by default) and the panel disappears; let go and it comes back as it was. It takes no clicks or keys while hidden. While you type in a field or a search box, the key types as usual. The bottom of the panel shows the key as a reminder. Rebind it under **Interface → Theme & fonts**.
+- **See-through sliders.** While you drag a slider, everything but the title bar and that slider fades away, so the slider and the scene behind it stay in view. Turn it off with **See-through while dragging** (`ui.seethrough`). The fade follows `ui.motion`, and with motion off it is instant.
+- **Collapse it.** The ▾ button in the title bar folds the panel down to its title. Folded, the panel takes no keys at all, Esc included, so you can play behind it and unfold it when you're done.
+- **Move it once.** Drag the panel by its title bar and it opens there from then on. When the game window changes size it keeps its distance to the nearest corner, edge middle or centre, as other CX windows do ([UI anchor points](#ui-anchor-points)). **Reset settings panel position** (`ui.settingsrecentre`) puts it back in the middle.
+
 ## Settings, knobs, and `cx.cfg`
 
 You'll see three related terms across this wiki:
@@ -46,12 +55,12 @@ Change one visible option at a time in a familiar area so you can clearly see wh
 
 ## UI anchor points
 
-Movable CX windows (chat windows, the CX quickbar, minimap, Quickcast widget, FPS & ping overlay, tab-target frame, inventory, dialog, spellbook, chat log browser, mod manager, voice menu, and movable native game panels) automatically anchor to the nearest screen corner, edge, or centre when you move or resize them. When the game window changes size or resolution, each window stays relative to that point instead of drifting with the top-left corner, and temporarily shrinking the window clamps it on screen without losing its saved size or position.
+Movable CX windows (chat windows, the CX quickbar, minimap, Quickcast widget, FPS & ping overlay, tab-target frame, action queue, effects list, settings panel, inventory, dialog, spellbook, chat log browser, mod manager, voice menu, and movable native game panels) automatically anchor to the nearest screen corner, edge, or centre when you move or resize them. When the game window changes size or resolution, each window stays relative to that point instead of drifting with the top-left corner, and temporarily shrinking the window clamps it on screen without losing its saved size or position.
 
 To pin a window to a specific corner, edge, or centre instead of **Auto**:
 
 - **Chat windows:** Click the window's gear icon (or select a click-through window from the **Window** dropdown at the top of chat settings) and change **Anchor**.
-- **HUD widgets:** Open `/settings` and set **Anchor point** / **Minimap anchor** / **Quickcast anchor** / **Target frame anchor** (under Advanced settings) for the quickbar, minimap, Quickcast widget, FPS overlay, or tab-target frame.
+- **HUD widgets:** Open `/settings` and set **Anchor point** / **Minimap anchor** / **Quickcast anchor** / **Target frame anchor** (under Advanced settings) for the quickbar, minimap, Quickcast widget, FPS overlay, or tab-target frame, and **Anchor point** under **Action Queue** or **Effects List** for those panels, which anchor the corner they grow from ([HUD panels](hud-panels.md#where-the-panels-sit)).
 
 ## When a setting is greyed out
 

@@ -3,8 +3,10 @@ using System.Runtime.InteropServices;
 using System.Text;
 using CX.Engine;
 using CX.Framework;
+using CX.Services.ActionQueue;
 using CX.Services.Chat;
 using CX.Services.Chat.Core;
+using CX.Services.Effects;
 using CX.Services.Nameplate;
 
 namespace CX.Ui;
@@ -56,6 +58,7 @@ internal static unsafe class ClickOrderApprovedExamples
         UiHost.Alone(() => HoverFocus(check));
         UiHost.Alone(() => WindowsClient(check, asked, drawn));
         UiHost.Alone(() => EngineCameraDrag(check));
+        HudPanels(check);
         log.Info(check.Ok ? "ClickOrderApprovedExamples.SelfCheck: passed" : "ClickOrderApprovedExamples.SelfCheck: FAILED");
     }
 
@@ -116,6 +119,35 @@ internal static unsafe class ClickOrderApprovedExamples
         string alloyCursor = AlloyFrame(drawn), glCursor = GlFrame(drawn);
         check.Expect(CursorLast(alloyCursor) && CursorLast(glCursor),
             $"E5 the cursor draws last, over the inventory and NUI, on both paths: Alloy '{alloyCursor}', GL '{glCursor}'");
+    }
+
+    /// <summary>The action queue and active effects panels at the inventory's rect: they take a press only on a row or
+    /// the grip, so an empty panel, or the space between its rows, lets the click through to the game.</summary>
+    private static void HudPanels(Checker check)
+    {
+        bool inGame = GameGate.InGame;
+        try
+        {
+            GameGate.InGame = false;
+            foreach ((string what, Func<Window> make) in new (string, Func<Window>)[]
+                     { ("the action queue", ActionQueueService.NewWindow), ("the active effects panel", EffectsService.NewWindow) })
+            {
+                UiHost.Alone(() =>
+                {
+                    Window w = make();
+                    w.X = 100; w.Y = 100; w.W = 200; w.H = 200;
+
+                    // Given the CX action queue (or active effects panel) with nothing to show, over the game world
+                    // When the player clicks inside the panel's rect
+                    // Then the game takes the click and the panel does not
+                    var e = UiInputService.RoutePress(Left, Bare, Bare, new UiInputService.PointerUnder(false, false, false));
+                    check.Expect(UiHost.HitTest(Bare, Bare) == null && e != UiInputService.PointerOutcome.Taken,
+                        $"an empty {what} lets a press through to the game: outcome {e}");
+                    check.Expect(!w.Focusable && w.CapturesPointer, $"{what} never takes keyboard focus and keeps a drag it starts");
+                });
+            }
+        }
+        finally { GameGate.InGame = inGame; }
     }
 
     /// <summary>True when the cursor draws last and both the inventory and NUI draw before it.</summary>

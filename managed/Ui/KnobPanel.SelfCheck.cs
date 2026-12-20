@@ -421,6 +421,72 @@ public sealed partial class KnobPanel
             vb.Clear(); p.Emit(vb);
             check.Expect(R(dens).Value == "3", "a value moved outside the panel re-formats its text on the next draw");
             g.Master.Set(true); pg.Master.Set(true);
+
+            // See-through: holding a slider fades everything but the title bar and the dragged row (on its own
+            // backdrop) over the motion-scaled ramp, allocating nothing; the release brings the whole panel back.
+            p.Tip.Cut();
+            Row seeRow = R(dens); Show(seeRow);
+            for (int i = 0; i < 20; i++) { now += Stopwatch.Frequency / 20; vb.Clear(); p.Emit(vb); }
+            p.TrackRect(seeRow, p.RowTop(seeRow), out float stx0, out float stx1, out float sty);
+            p.MouseDown((stx0 + stx1) / 2f, sty);
+            for (int i = 0; i < 20; i++) { now += Stopwatch.Frequency / 20; vb.Clear(); p.Emit(vb); }
+            float rowTop = p.RowTop(seeRow), band0 = rowTop - p.Em, band1 = rowTop + seeRow.H + p.Em, head1 = p.Y + p.HeaderH + 1f;
+            ReadOnlySpan<float> sv = vb.AsSpan();
+            int lit = 0, stray = 0;
+            for (int i = 0; i + 7 < sv.Length; i += VertexBatch.Floats)
+            {
+                if (sv[i + 7] <= 0.001f) continue;
+                lit++;
+                float vy = sv[i + 1];
+                if (vy > head1 && (vy < band0 || vy > band1)) stray++;
+            }
+            check.Expect(p.SliderDragging && p.SeeThroughAmount == 1f && lit > 0 && stray == 0,
+                         $"a held slider leaves only the title bar and its row lit (t={p.SeeThroughAmount} lit={lit} stray={stray})");
+            AllocMark seeAlloc = AllocMark.Start();
+            for (int i = 0; i < 100; i++) { vb.Clear(); p.Emit(vb); }
+            long seeDelta = seeAlloc.Delta();
+            check.Expect(seeDelta == 0, $"100 see-through draws allocate nothing ({seeDelta} bytes)");
+            p.MouseUp();
+            for (int i = 0; i < 20; i++) { now += Stopwatch.Frequency / 20; vb.Clear(); p.Emit(vb); }
+            check.Expect(!p.SliderDragging && p.SeeThroughAmount == 0f, $"the release brings the whole panel back (t={p.SeeThroughAmount})");
+            p.SeeThroughDrag = false;
+            p.MouseDown((stx0 + stx1) / 2f, sty);
+            for (int i = 0; i < 20; i++) { now += Stopwatch.Frequency / 20; vb.Clear(); p.Emit(vb); }
+            check.Expect(p.SliderDragging && p.SeeThroughAmount == 0f, "with see-through off a held slider keeps the whole panel");
+            p.MouseUp();
+            p.SeeThroughDrag = true;
+            dens.Set(3f);
+
+            // Placement: a saved place reopens there, clamped on screen; a reset place reopens centred.
+            var placeGroup = new KnobGroup("cx-panelplace", "Controls", "Place check", "Enable", "The master.", true,
+                                           Effect.Live, null, null, "", register: false);
+            var place = new WindowPlacement(placeGroup, prefix: "settings");
+            p.Placement = place;
+            place.SavePosition(40f, 60f);
+            p.Close(); p.OpenAt(1920f, 1080f, 30f, body, small);
+            bool atSaved = p.X == 40f && p.Y == 60f;
+            place.SavePosition(5000f, 5000f);
+            p.Close(); p.OpenAt(1920f, 1080f, 30f, body, small);
+            bool clamped = p.X >= 0f && p.Y >= 0f && p.X + p.W <= 1920f && p.Y + p.H <= 1080f;
+            // Given the 1344 x 810 panel dropped at (560, 250) in 1920 x 1080, when the window grows to 2560 x 1440, then
+            // it keeps its distance to the bottom right: the slack is 576 x 270, so 560 and 250 sit in the last thirds and
+            // the offsets are 560 - 576 = -16 and 250 - 270 = -20 from that corner.
+            p.Close(); p.OpenAt(1920f, 1080f, 30f, body, small);
+            place.SavePosition(560f, 250f, p.W, p.H, 1920, 1080);
+            bool br = place.AnchorPoint.V == "br" && place.OffX.V == -16f && place.OffY.V == -20f;
+            p.Rebase(2560f, 1440f, 30f, body, small);
+            bool tracked = p.X == 2560f - p.W - 16f && p.Y == 1440f - p.H - 20f;
+            p.Rebase(1920f, 1080f, 30f, body, small);
+            bool back = p.X == 560f && p.Y == 250f;
+            check.Expect(br && tracked && back,
+                         $"a dropped panel anchors to the bottom right and keeps its distance across a resize: br={br} tracked={tracked} back={back} ({place.AnchorPoint.V} {place.OffX.V},{place.OffY.V}; {p.X},{p.Y} {p.W}x{p.H})");
+            place.Reset();
+            p.Close(); p.OpenAt(1920f, 1080f, 30f, body, small);
+            // 1344 x 810 in 1920 x 1080: (1920 - 1344) / 2 = 288, (1080 - 810) / 2 = 135.
+            bool centred = p.X == 288f && p.Y == 135f;
+            check.Expect(atSaved && clamped && centred, $"the panel reopens where it was dragged, on screen, and centred after a reset: saved={atSaved} clamped={clamped} centred={centred} ({p.X},{p.Y} {p.W}x{p.H})");
+            p.Placement = null;
+            p._subs = new[] { new SubMenu(g) }; p.Sub = 0; p.LayoutRows();
             // Collapse: at Em 30 on 1344 px the box is 1212..1263 px in (the right pad 36 less 6, the × 51, then its own 51).
             Press(p.X + 1237f, p.Y + 40f);
             check.Expect(p.Collapsed && p.ShownH == 81f && !p.Contains(p.X + 600f, p.Y + 400f) && p.Contains(p.X + 600f, p.Y + 40f),
