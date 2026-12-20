@@ -42,8 +42,8 @@ public sealed unsafe partial class QuickbarService : IExtenderService
     {
         _log = log;
         UiCategory.Declare();   // the UI groups declare in panel order whether or not the hook arms
-        // Other windows' drags snap flush to the bar (its own rect when the CX bar shows, else the stock bar's), whether or not the hook arms.
-        WindowSnap.Register(WindowSnap.Order.Quickbar, SnapRectOut);
+        // Other windows' drags snap flush to the bar (each loose row when arranged loosely, the combined bar, or the stock bar), whether or not the hook arms.
+        WindowSnap.Register(WindowSnap.Order.Quickbar, WriteSnapRects);
         SelfCheckGuard.Run("QuickbarService", log, () =>
         {
             QuickbarLayout.SelfCheck(log);
@@ -128,11 +128,21 @@ public sealed unsafe partial class QuickbarService : IExtenderService
         QuickbarNative.ClearSpellCache();
     }
 
-    /// <summary>The quickbar rect for window snapping: the CX bar's, or the stock button bar at the active GUI scale.
+    /// <summary>The quickbar rect for window snapping: the CX bar's (or its primary loose row), or the stock button bar at the active GUI scale.
     /// False when hidden or the viewport isn't known yet.</summary>
     public static bool SnapRectOut(out (float X, float Y, float W, float H) r)
+        => CxActive ? CxRect(out r) : StockSnapRectOut(out r);
+
+    /// <summary>Writes every visible quickbar snap rect (each loose row excluding <see cref="SnapRectSink.Exclude"/>,
+    /// the combined CX bar, or the stock bar).</summary>
+    internal static void WriteSnapRects(ref SnapRectSink sink)
     {
-        if (CxActive) return CxRect(out r);
+        if (CxActive) { WriteCxSnapRects(ref sink); return; }
+        if (StockSnapRectOut(out var r)) sink.Add(r);
+    }
+
+    private static bool StockSnapRectOut(out (float X, float Y, float W, float H) r)
+    {
         if (UiKnobs.NativeMove.V && RustHost.NativePanelsDebugCount() > 0) { r = default; return false; }
         RustHost.QuickbarViewport(out int vpW, out int vpH);
         if ((QuickbarKnobs.Enabled.V && QuickbarKnobs.Hidden.V) || vpW <= 0 || vpH <= 0) { r = default; return false; }

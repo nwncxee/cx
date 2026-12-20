@@ -10,18 +10,25 @@ namespace CX.Services.Quickbar;
 internal static class QuickbarKnobs
 {
     internal static readonly KnobGroup G;
-    internal static readonly Knob<bool> Enabled, Bars, Hidden, Compass, Replace, Labels, Placed, Locked, LockSlots, AboveNui;
+    internal static readonly Knob<bool> Enabled, Bars, Hidden, Compass, Replace, Labels, Locked, LockSlots, AboveNui;
     internal static readonly Knob<int> Align, Rows;
-    internal static readonly Knob<string> Arrange;
-    internal static readonly Knob<float> Size, CellWidth, Opacity, GapX, GapY, X, Y;
+    internal static readonly Knob<string> Arrange, Orient;
+    internal static readonly Knob<string> PlainOrient, ShiftOrient, CtrlOrient;
+    /// <summary>Per-row orientations (Plain, Shift, Ctrl) used when <see cref="Arrange"/> is <see cref="Loose"/>.</summary>
+    internal static readonly Knob<string>[] LooseOrients;
+    internal static readonly Knob<float> Size, CellWidth, Opacity, GapX, GapY;
     /// <summary>The key rows of the plain, Shift and Ctrl sets.</summary>
     internal static readonly Knob<string>[] Keys;
     /// <summary>The flat look's colours, RGBA.</summary>
     internal static readonly TextStyle Text;
     internal static readonly WindowPlacement Placement;
+    /// <summary>Independent saved positions for each row when <see cref="Arrange"/> is <see cref="Loose"/>.</summary>
+    internal static readonly WindowPlacement[] LoosePlacements;
 
     /// <summary>The <see cref="Arrange"/> values.</summary>
-    internal const string Stacked = "stacked", SideBySide = "side";
+    internal const string Stacked = "stacked", SideBySide = "side", Loose = "loose";
+    /// <summary>The per-bar orientation values in <see cref="Loose"/> layout.</summary>
+    internal const string OrientHorizontal = "horizontal", OrientVertical = "vertical";
     /// <summary>The stock F1..F12 row each set's keys default to, with the set's modifier in front.</summary>
     internal static readonly string[] DefaultKeys =
     {
@@ -43,9 +50,35 @@ internal static class QuickbarKnobs
                            help: "Replaces the game's quickbar with CX's draggable, multi-row bar with hover keybinding. Clicks, menus, and drag-and-drop work normally.").AllowServer();
         Rows = G.Dropdown("rows", "Visible rows", new[] { 1, 2, 3 }, 1, new[] { "1 (as vanilla)", "2 (+ Shift)", "3 (+ Shift, Ctrl)" }, changed: QuickbarService.Relayout,
                           help: "Shows 1, 2, or all 3 quickbar sets (Plain, Shift, Ctrl) at once. With 1 row, holding Shift or Ctrl swaps sets like the stock bar.").AllowServer();
-        Arrange = G.Dropdown("arrange", "Row layout", new[] { Stacked, SideBySide }, Stacked, new[] { "Stacked", "Side by side" },
+        Arrange = G.Dropdown("arrange", "Row layout", new[] { Stacked, SideBySide, Loose }, Stacked,
+                             new[] { "Stacked", "Side by side", "Loose" },
                              changed: QuickbarService.Relayout,
-                             help: "Places extra quickbar sets stacked vertically or lined up side by side.").AllowServer();
+                             help: "Places quickbar sets stacked beside each other, lined up end to end, or as separate bars you can drag anywhere independently.").AllowServer();
+        Orient = G.Dropdown("orient", "Bar orientation",
+                            new[] { OrientHorizontal, OrientVertical }, OrientHorizontal,
+                            new[] { "Horizontal", "Vertical" },
+                            changed: QuickbarService.Relayout,
+                            help: "Arranges the CX quickbar horizontally or vertically in Stacked and Side by side layouts.").AllowServer();
+        Orient.ShowIf = static () => !IsLoose;
+        PlainOrient = G.Dropdown("plain_orient", "Plain bar orientation",
+                                 new[] { OrientHorizontal, OrientVertical }, OrientHorizontal,
+                                 new[] { "Horizontal", "Vertical" },
+                                 changed: QuickbarService.Relayout,
+                                 help: "Arranges the Plain quickbar horizontally or vertically in Loose layout.").AllowServer();
+        PlainOrient.ShowIf = static () => IsLoose;
+        ShiftOrient = G.Dropdown("shift_orient", "Shift bar orientation",
+                                 new[] { OrientHorizontal, OrientVertical }, OrientHorizontal,
+                                 new[] { "Horizontal", "Vertical" },
+                                 changed: QuickbarService.Relayout,
+                                 help: "Arranges the Shift quickbar horizontally or vertically in Loose layout.").AllowServer();
+        ShiftOrient.ShowIf = static () => IsLoose && Rows.V >= 2;
+        CtrlOrient = G.Dropdown("ctrl_orient", "Ctrl bar orientation",
+                                new[] { OrientHorizontal, OrientVertical }, OrientHorizontal,
+                                new[] { "Horizontal", "Vertical" },
+                                changed: QuickbarService.Relayout,
+                                help: "Arranges the Ctrl quickbar horizontally or vertically in Loose layout.").AllowServer();
+        CtrlOrient.ShowIf = static () => IsLoose && Rows.V >= 3;
+        LooseOrients = new[] { PlainOrient, ShiftOrient, CtrlOrient };
         Size = G.Slider("size", "Bar scale", 0.5f, 3f, 0.05f, 1f, "x",
                         help: "Scales the CX quickbar buttons relative to your UI size.", changed: QuickbarService.Relayout).AllowServer();
         CellWidth = G.Slider("cellwidth", "Slot width", 1f, 2f, 0.05f, 1f, "x",
@@ -56,7 +89,7 @@ internal static class QuickbarKnobs
         Labels = G.Toggle("labels", "Show key labels", true,
                           help: "Displays each slot's bound key in the corner of the button.").AllowServer();
         Locked = G.Toggle("locked", "Lock bar position", false, changed: QuickbarService.Relayout,
-                          help: "Hides the left drag handle so you don't move the bar by accident.").AllowServer();
+                          help: "Hides the drag handle so you don't move the bar by accident.").AllowServer();
         LockSlots = G.Toggle("lockslots", "Lock slot order", false,
                              help: "Prevents dragging buttons onto each other to swap them. Dragging items or spells onto the bar still works.").AllowServer();
         AboveNui = G.Toggle("abovenui", CX.Ui.Window.AboveNuiLabel, false,
@@ -64,10 +97,12 @@ internal static class QuickbarKnobs
         G.Button("bind", "Bind keys by hovering", QuickbarService.StartBinding,
                  help: "Enter quick-bind mode: hover any CX quickbar slot and press a key (or Shift/Ctrl/Alt chord). Backspace clears; Esc finishes.");
         GapX = G.Slider("gapx", "Horizontal gap", 0f, 24f, 1f, QuickbarLayout.GapPx, "px", Tier.Advanced, changed: QuickbarService.Relayout,
-                        help: "Horizontal spacing between buttons before bar scaling.").AllowServer();
+                        help: "Horizontal spacing between buttons (and stacked vertical columns) before bar scaling.").AllowServer();
         GapY = G.Slider("gapy", "Vertical gap", 0f, 24f, 1f, QuickbarLayout.GapPx, "px", Tier.Advanced, changed: QuickbarService.Relayout,
-                        help: "Vertical spacing between stacked rows before bar scaling.").AllowServer();
+                        help: "Vertical spacing between buttons (and stacked horizontal rows) before bar scaling.").AllowServer();
         Text = new TextStyle(G, "the CX quickbar", sized: false, outline: 1, changed: QuickbarService.Relayout, tier: Tier.Advanced);
+        G.Button("resetpos", "Reset bar positions", QuickbarService.ResetPositions, Tier.Advanced, confirm: true,
+                 help: "Moves the CX quickbar (and each loose row) back to its default position.");
 
         G.Section("Keybindings");
         Keys = new Knob<string>[QuickbarLayout.Sets];
@@ -95,11 +130,26 @@ internal static class QuickbarKnobs
                         help: "Draws dark bars filling the space beside the stock quickbar and below chat.",
                         changed: QuickbarService.LayoutChanged).AllowServer();
         Placement = new WindowPlacement(G);
-        X = Placement.X; Y = Placement.Y; Placed = Placement.Placed;
+        LoosePlacements = new[]
+        {
+            new WindowPlacement(G, prefix: "plain_"),
+            new WindowPlacement(G, prefix: "shift_"),
+            new WindowPlacement(G, prefix: "ctrl_"),
+        };
     }
 
     /// <summary>The alignment <see cref="Align"/> stores.</summary>
     internal static QbarAlign Alignment => (QbarAlign)Align.V;
+
+    /// <summary>True when each visible quickbar row is arranged as its own movable bar.</summary>
+    internal static bool IsLoose => Arrange.V == Loose;
+
+    /// <summary>True when the combined CX quickbar (Stacked or Side by side) is oriented vertically.</summary>
+    internal static bool IsVertical => Orient.V == OrientVertical;
+
+    /// <summary>True when loose bar <paramref name="bar"/> (0 = Plain, 1 = Shift, 2 = Ctrl) is oriented vertically.</summary>
+    internal static bool IsLooseVertical(int bar)
+        => (uint)bar < (uint)LooseOrients.Length && LooseOrients[bar].V == OrientVertical;
 
     /// <summary>The CX bar is what shows: the master and <see cref="Replace"/> on.</summary>
     internal static bool Cx => Enabled.V && Replace.V;
