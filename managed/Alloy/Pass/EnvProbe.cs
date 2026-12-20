@@ -172,12 +172,7 @@ internal static class EnvProbe
     }
 
     /// <summary>Levels in a <paramref name="size"/>-square chain down to one texel.</summary>
-    internal static int MipsOf(int size)
-    {
-        int n = 1;
-        for (int s = size; s > 1; s >>= 1) n++;
-        return n;
-    }
+    internal static int MipsOf(int size) => RustHost.cxrs_alloy_probe_mips_of(size);
 
     /// <summary>Clamp a capture far plane to the minimum multiple of <see cref="FaceNear"/>.</summary>
     internal static float ClampFar(float far) => far > FaceNear * 4f ? far : FaceNear * 4f;

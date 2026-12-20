@@ -8,14 +8,26 @@ using CX.Rhi;
 namespace CX.Alloy;
 
 /// <summary>
-/// The volumetric fog (<see cref="PassId.FogVolume"/>) on Vulkan: <see cref="FogVolume"/>'s two compute stages over
-/// the froxel grid, the sum bound wherever a stage declares <c>uVFogVol</c>. Synchronous builds run ahead of the
-/// prepass so every pass of the frame reads this frame's sum; under <see cref="VolumetricFog.Async"/> the build runs
-/// on the async queue beside the prepass through the sky, which fog through last frame's sum as the two sums take turns.
+/// The volumetric fog (<see cref="PassId.FogVolume"/>) on Vulkan: the shim over the Rust pass
+/// (<c>rust/cx_alloy/src/fog</c>), whose two compute stages run over the froxel grid, the sum bound wherever a stage
+/// declares <c>uVFogVol</c>. Rust owns the volumes, the pipelines, the history and the recording; this file compiles
+/// the stage texts Rust asks for, writes both stages' loose blocks into the uniform arena from the terms Rust decided,
+/// fills their bind sets from the reflected bind plans, and splices the recorded dispatches in place. Synchronous
+/// builds run ahead of the prepass so every pass of the frame reads this frame's sum; under
+/// <see cref="VolumetricFog.Async"/> the build runs on the async queue beside the prepass through the sky, which fog
+/// through last frame's sum as the two sums take turns.
 /// </summary>
 public sealed unsafe partial class AlloyRenderer
 {
-    /// <summary>The fog's stages and volumes on one device, replaced whole with the device.</summary>
+    /// <summary><c>cx_alloy::fog::SLOT_*</c>: the programs Rust asks for by bit.</summary>
+    private const byte VkFogSlotLight = 0, VkFogSlotSum = 1;
+
+    /// <summary>A build's rounds: a program load, the evictions <c>VkBackend.MakeRoom</c> may ask for (64), its last
+    /// try, and the begin that lands. A loop past it is a Rust answer that never settles: the frame goes without.</summary>
+    private const int VkFogMaxRounds = 72;
+
+    /// <summary>The fog's two stages' reflection on one device -- their bind plans, loose blocks and locations; the
+    /// pipelines themselves are the Rust pass's. Replaced whole with the device.</summary>
     private sealed class VkFogState
     {
         public VkBackend? Dev;
@@ -23,70 +35,77 @@ public sealed unsafe partial class AlloyRenderer
         public FogVolume.LightLocs L;
         public FogVolume.GridLocs S;
         public int SunMedia = -1, LocalMedia = -1;
-        public bool Tried, Live;
-        /// <summary>The form the LIVE line last named, so a knob flip says which one draws now.</summary>
-        public bool LiveVeil;
-        public ImageId MedA, MedB, SumA, SumB;
-        /// <summary>The sum this frame's pass wrote, or last frame's until it runs.</summary>
-        public ImageId Total;
-        /// <summary>The sum a new grid replaced: this frame's earlier stages bound it as last frame's, so its id must
-        /// resolve until this frame's lists have run. Destroyed at the next pass.</summary>
-        public ImageId Retired;
-        public int W, H, D;
-        /// <summary>This frame's volume is built, so its readers may sample it.</summary>
-        public bool Built;
-        /// <summary>The four volumes' move-backs as last seen.</summary>
-        public int Moves;
     }
 
     private static VkFogState _vkFog = new();
 
-    /// <summary>Drop compiled volumetric fog compute stages on <paramref name="vk"/> while preserving 3D volumes.</summary>
+    /// <summary>Drop the volumetric fog's compute stages on <paramref name="vk"/> (a shader reload) while keeping its
+    /// volumes and history, and lift a refusal.</summary>
     private static void VkFogDropPrograms(VkBackend vk)
     {
+        RustHost.cxrs_alloy_programs_drop(vk.Handle, RustHost.PassFog);
         VkFogState s = _vkFog;
         if (s.Dev != vk) return;
-        VkDefStageFree(vk, ref s.Light);
-        VkDefStageFree(vk, ref s.Sum);
-        s.Tried = false;
+        s.Light = s.Sum = null;
     }
 
     /// <summary>This frame's summed volume, or the null id where none was built.</summary>
-    internal static ImageId VkFogVolume => _vkFog.Built ? _vkFog.Total : default;
+    internal static ImageId VkFogVolume => FogVolume.Total;
 
     /// <summary>The volume into <paramref name="cl"/> (the graphics list ahead of the prepass when synchronous, or the
     /// async list beside it when <see cref="VolumetricFog.Async"/> is on): every stage recorded before it reads last
     /// frame's sum, every one after it this one. Nothing (every reader on the ramp) when neither the mode nor the
-    /// rain asks for it, the view is a capture, or a stage was refused.</summary>
+    /// rain asks for it, the view is a capture, or a stage was refused; called then too, so the pass gives back
+    /// what it no longer needs.</summary>
     private static void VkFogPass(VkBackend vk, CommandList cl, in Matrix4x4 view, in Matrix4x4 vpClean, int* viewport,
                                   float near, float far, bool main, bool lightingOn, ExtenderLog log)
     {
         VkFogState s = _vkFog;
         if (s.Dev != vk) _vkFog = s = new VkFogState { Dev = vk };
-        vk.Destroy(s.Retired);
-        s.Retired = default;
-        s.Built = false;
-        FogVolume.NotBuilt();
-        float rain = Weather.VeilShare;
-        if (!FogVolume.Runs(rain > 0f, VolumetricFog.Enabled.V) || !VkFogEnsure(vk, s, log)) return;
-        VkFogFollow(vk, s);
-        if (!FogVolume.Prepare(view, vpClean, viewport, far, main && !_capturing, lightingOn, rain, out FogVolume.Terms t)) return;
-        if (!VkFogVolumes(vk, s, t.W, t.H, t.D, log)) return;
-        if (!FogVolume.HasHistory) t.PrevZ.W = 0f;
-        bool a = FogVolume.CurrentIsA;
-        ImageId cur = a ? s.MedA : s.MedB, prev = a ? s.MedB : s.MedA;
-        s.Total = a ? s.SumA : s.SumB;
-        int gx = (t.W + FogVolume.VkGroup - 1) / FogVolume.VkGroup, gy = (t.H + FogVolume.VkGroup - 1) / FogVolume.VkGroup;
+        FogVolume.Refresh();   // an area edge drops the history before the build reads it
+        FogVolume.Gather(view, vpClean, viewport, far, main && !_capturing, lightingOn, Weather.VeilShare, out RustAlloyFogFrame f);
+        VkFogBuild(vk, cl, s, ref f, viewport, near, far, log);
+        FogVolume.Refresh();
+    }
+
+    private static void VkFogBuild(VkBackend vk, CommandList cl, VkFogState s, ref RustAlloyFogFrame f, int* viewport,
+                                   float near, float far, ExtenderLog log)
+    {
+        RustAlloyFogBegin b;
+        int evictions = 0;
+        bool lastTry = false;
+        for (int round = 0; ; round++)
+        {
+            if (round == VkFogMaxRounds) return;
+            f.LastTry = lastTry ? (byte)1 : (byte)0;
+            byte st;
+            fixed (RustAlloyFogFrame* pf = &f) st = RustHost.cxrs_alloy_fog_begin(vk.Handle, pf, &b);
+            if (st == RustHost.PassReady) break;
+            if (st == RustHost.PassNeedPrograms) VkFogLoad(vk, s, b.Need, log);
+            else if (st == RustHost.PassNeedRoom)
+            {
+                // Rust's refusal left the bytes it wanted; the fallback is one Rgba16F volume's worth
+                if (!vk.MakeRoom((long)f.W * f.H * f.D * 8, ref evictions, ref lastTry)) return;
+            }
+            else return;
+        }
+        VkDefStage? l = s.Light, m = s.Sum;
+        if (l == null || m == null)
+        {
+            // Rust holds pipelines this device's reflection lost: both are made again next frame, together
+            RustHost.cxrs_alloy_programs_drop(vk.Handle, RustHost.PassFog);
+            return;
+        }
+        ImageId cur = new(b.Cur), prev = new(b.Prev), total = new(b.Total);
 
         // both stages' blocks staged, then the arena range they took sent ahead of the first dispatch reading it
         VkColourState c = _vkc;
         int arena0 = c.ArenaUsed;
-        VkDefStage l = s.Light!, m = s.Sum!;
         Array.Clear(l.Block);
         LooseBlock.Capture(l.Members, l.Block);
         try
         {
-            FogVolume.WriteLight(in t, in s.L, viewport, near, far);
+            FogVolume.WriteLight(in b.Terms, in s.L, viewport, near, far);
             LooseBlock.Set(s.SunMedia, 1f);
             LooseBlock.Set(s.LocalMedia, 1f);
         }
@@ -94,107 +113,87 @@ public sealed unsafe partial class AlloyRenderer
         int loose = VkArena(l.Block), pass = VkArenaPass(since: arena0);
         Array.Clear(m.Block);
         LooseBlock.Capture(m.Members, m.Block);
-        try { FogVolume.WriteSum(in t, in s.S); }
+        try { FogVolume.WriteSum(in b.Terms, in s.S); }
         finally { LooseBlock.EndCapture(); }
         int looseSum = VkArena(m.Block);
         if (loose < 0 || pass < 0 || looseSum < 0) return;
         int len = (c.ArenaUsed - arena0 + 3) & ~3;
         cl.UpdateBuffer(c.Arena, arena0, c.ArenaBytes.AsSpan(arena0, Math.Min(len, ArenaCap - arena0)));
 
-        ReadOnlySpan<ImageId> hist = [prev];
-        cl.ReadImages(hist);
-        cl.SetPipeline(l.Pipe);
-        VkDefBindSet(cl, l, cur, default, loose, pass, c.Slots, prev);
-        cl.Dispatch(gx, gy, t.D);
-        cl.SetPipeline(m.Pipe);
-        VkDefBindSet(cl, m, cur, s.Total, looseSum, pass, c.Slots);
-        cl.Dispatch(gx, gy, 1);
-        ReadOnlySpan<ImageId> sum = [s.Total];
-        cl.ReadImages(sum);
-
-        FogVolume.Finish(in t, vpClean);
-        s.Built = true;
-        if (!s.Live || s.LiveVeil != t.Veil)
+        Span<BufferBinding> lu = stackalloc BufferBinding[(int)UboSlots.Budget], mu = stackalloc BufferBinding[(int)UboSlots.Budget];
+        Span<BufferBinding> ls = stackalloc BufferBinding[(int)SsboSlots.Budget], ms = stackalloc BufferBinding[(int)SsboSlots.Budget];
+        Span<ImageBinding> lt = stackalloc ImageBinding[(int)VkBackend.SampledSlots], mt = stackalloc ImageBinding[(int)VkBackend.SampledSlots];
+        Span<ImageBinding> li = stackalloc ImageBinding[(int)VkBackend.ImageSlots], mi = stackalloc ImageBinding[(int)VkBackend.ImageSlots];
+        (int lnu, int lns, int lnt, int lni) = VkDefBindFill(l, cur, default, loose, pass, c.Slots, lu, ls, lt, li, prev);
+        (int mnu, int mns, int mnt, int mni) = VkDefBindFill(m, cur, total, looseSum, pass, c.Slots, mu, ms, mt, mi);
+        RustAlloyFogOut o;
+        byte rec;
+        fixed (BufferBinding* plu = lu, pls = ls, pmu = mu, pms = ms)
+        fixed (ImageBinding* plt = lt, pli = li, pmt = mt, pmi = mi)
         {
-            s.Live = true;
-            s.LiveVeil = t.Veil;
-            log.Always($"AlloyRenderer: the Vulkan volumetric fog is LIVE -- {t.W}x{t.H}x{t.D} froxels, "
-                     + (t.Veil ? "the far rain veil alone over the area's ramp" : "in-scatter then the integral"));
+            var light = new RustAlloyFogBindSet { Uniforms = plu, Storage = pls, Sampled = plt, StorageImages = pli,
+                                                  Nu = (uint)lnu, Ns = (uint)lns, Nt = (uint)lnt, Ni = (uint)lni };
+            var sum = new RustAlloyFogBindSet { Uniforms = pmu, Storage = pms, Sampled = pmt, StorageImages = pmi,
+                                                Nu = (uint)mnu, Ns = (uint)mns, Nt = (uint)mnt, Ni = (uint)mni };
+            rec = RustHost.cxrs_alloy_fog_record(&light, &sum, &o);
         }
+        if (rec != RustHost.PassRecorded) return;
+        cl.AppendRust(o.Bytes);
+        VkBindTally.Count(VkBindBy.Compute, o.Binds);
     }
 
-    /// <summary>Both stages, made once per device; a refusal is said once and every reader stays on the ramp.</summary>
-    private static bool VkFogEnsure(VkBackend vk, VkFogState s, ExtenderLog log)
+    /// <summary>The stages Rust asked for, compiled and handed over with their reflection kept here: each slot ends
+    /// loaded or refused, so the next begin does not ask again. Cold: once per device and shader reload.</summary>
+    private static void VkFogLoad(VkBackend vk, VkFogState s, byte need, ExtenderLog log)
     {
-        if (s.Tried) return s.Light != null && s.Sum != null;
-        s.Tried = true;
-        s.Light = VkDefBuild(vk, FogVolume.ShdLightCs, null, "vk vfog light", log);
-        s.Sum = VkDefBuild(vk, FogVolume.ShdSumCs, null, "vk vfog integrate", log);
+        nint dev = vk.Handle;
+        bool Load(byte slot, byte[] spirv, bool last)
+        {
+            fixed (byte* p = spirv)
+                return RustHost.cxrs_alloy_program_load(dev, RustHost.PassFog, slot, p, (nuint)spirv.Length, null, 0,
+                                                        last ? (byte)1 : (byte)0) == 0;
+        }
+        if ((need & (1 << VkFogSlotLight)) != 0)
+        {
+            s.Light = VkDefBuild(vk, FogVolume.ShdLightCs, null, "vk vfog light", log, ShaderResource.Override(FogVolume.ShdLightCs, log),
+                                 out _, default, (spirv, last) => Load(VkFogSlotLight, spirv, last));
+            if (s.Light == null) Load(VkFogSlotLight, [], true);
+        }
+        if ((need & (1 << VkFogSlotSum)) != 0)
+        {
+            s.Sum = VkDefBuild(vk, FogVolume.ShdSumCs, null, "vk vfog integrate", log, ShaderResource.Override(FogVolume.ShdSumCs, log),
+                               out _, default, (spirv, last) => Load(VkFogSlotSum, spirv, last));
+            if (s.Sum == null) Load(VkFogSlotSum, [], true);
+        }
         if (s.Light == null || s.Sum == null)
-        {
-            VkFogDropPrograms(vk);
-            s.Tried = true;
-            log.Always("AlloyRenderer: a Vulkan volumetric fog stage was REFUSED (logged above) -- the fog stays the ramp this session");
-            return false;
-        }
+            log.Always("AlloyRenderer: a Vulkan volumetric fog stage was REFUSED (logged above) -- the fog stays the ramp until a shader reload");
         VkFogState f = s;
-        LooseBlock.Resolve(s.Light.Names, () =>
-        {
-            f.L = FogVolume.LightLocsOf();
-            f.SunMedia = LooseBlock.Loc("uSunMedia");
-            f.LocalMedia = LooseBlock.Loc("uLocalMedia");
-        });
-        LooseBlock.Resolve(s.Sum.Names, () => f.S = FogVolume.GridLocsOf());
-        return true;
-    }
-
-    /// <summary>A volume moved back to device memory and holds nothing: this frame's medium stands without history.</summary>
-    private static void VkFogFollow(VkBackend vk, VkFogState s)
-    {
-        if (vk.MovedBack(ref s.Moves, s.MedA, s.MedB, s.SumA, s.SumB)) FogVolume.Revoke();
+        if (s.Light != null)
+            LooseBlock.Resolve(s.Light.Names, () =>
+            {
+                f.L = FogVolume.LightLocsOf();
+                f.SunMedia = LooseBlock.Loc("uSunMedia");
+                f.LocalMedia = LooseBlock.Loc("uLocalMedia");
+            });
+        if (s.Sum != null) LooseBlock.Resolve(s.Sum.Names, () => f.S = FogVolume.GridLocsOf());
+        vk.WakeLinkerIfQueued();   // a pipeline linked from libraries left its optimised link queued
     }
 
     /// <summary>The fog history over these volumes is dropped once <paramref name="moved"/> has run between two
-    /// frames' follows; the live flag comes back as it was.</summary>
+    /// frames' follows (the pass's own follow, in Rust); the history flag comes back as it was.</summary>
     internal static bool VkFogDropsForCheck(VkBackend vk, ImageId medA, ImageId medB, ImageId sumA, ImageId sumB, Action moved)
     {
-        var s = new VkFogState { Dev = vk, MedA = medA, MedB = medB, SumA = sumA, SumB = sumB };
         bool was = FogVolume.HasHistory;
         try
         {
-            VkFogFollow(vk, s);
+            int seen = 0;
+            RustHost.cxrs_alloy_fog_follow(vk.Handle, medA.Value, medB.Value, sumA.Value, sumB.Value, &seen);
             FogVolume.HistoryForCheck(true);
             moved();
-            VkFogFollow(vk, s);
+            RustHost.cxrs_alloy_fog_follow(vk.Handle, medA.Value, medB.Value, sumA.Value, sumB.Value, &seen);
+            FogVolume.Refresh();
             return !FogVolume.HasHistory;
         }
         finally { FogVolume.HistoryForCheck(was); }
     }
-
-    /// <summary>The four volumes at this grid; a new grid is new storage and starts without history.</summary>
-    private static bool VkFogVolumes(VkBackend vk, VkFogState s, int w, int h, int d, ExtenderLog log)
-    {
-        if (!s.SumA.IsNull && s.W == w && s.H == h && s.D == d) return true;
-        s.Retired = s.Total;
-        vk.Destroy(s.MedA); vk.Destroy(s.MedB);
-        if (s.SumA != s.Retired) vk.Destroy(s.SumA);
-        if (s.SumB != s.Retired) vk.Destroy(s.SumB);
-        s.MedA = Volume(vk, w, h, d, "vk vfog medium a");
-        s.MedB = Volume(vk, w, h, d, "vk vfog medium b");
-        s.SumA = Volume(vk, w, h, d, "vk vfog sum a");
-        s.SumB = Volume(vk, w, h, d, "vk vfog sum b");
-        s.Total = default;
-        s.W = w; s.H = h; s.D = d;
-        FogVolume.Revoke();
-        if (!s.MedA.IsNull && !s.MedB.IsNull && !s.SumA.IsNull && !s.SumB.IsNull) return true;
-        log.Always($"AlloyRenderer: a {w}x{h}x{d} Vulkan fog volume was REFUSED (logged above) -- the fog stays the ramp");
-        vk.Destroy(s.MedA); vk.Destroy(s.MedB); vk.Destroy(s.SumA); vk.Destroy(s.SumB);
-        s.MedA = s.MedB = s.SumA = s.SumB = default;
-        return false;
-
-        static ImageId Volume(VkBackend vk, int w, int h, int d, string label)
-            => vk.CreateImage(new ImageDesc(ImageKind.Tex3D, Format.Rgba16F, w, h, d, 1, 1, 1,
-                                            ImageUse.Sampled | ImageUse.Storage | ImageUse.Async, label));
-    }
-
 }

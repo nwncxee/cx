@@ -36,6 +36,9 @@ internal sealed unsafe partial class VkBackend : IDevice
     internal const uint SampledSlots = 48, ImageSlots = 8;
 
     private IntPtr _dev;
+    /// <summary>The Rust device, for a Rust Alloy pass's exports (<c>RustHost.cxrs_alloy_*</c>), which make and
+    /// record on it themselves.</summary>
+    internal IntPtr Handle => _dev;
     private readonly ExtenderLog _log;
     private readonly int _thread;
     private readonly DeviceFeaturesFfi _feat;

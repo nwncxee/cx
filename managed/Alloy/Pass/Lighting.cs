@@ -97,7 +97,7 @@ internal static class Lighting
         // tile's list is one, and its depth bound is the surface's own.</para>
         DeferredTiles = G.Toggle("deferredtiles", "deferredtiles", true, Tier.ChatOnly).AllowServer();
         // On a device whose subgroups offer ballot, 1 has a wave read each light index once and broadcast it, and reduce the
-        // tile's depth slab before one atomic. Chat-only; VkDefPick falls back automatically when wave ops are absent.
+        // tile's depth slab before one atomic. Chat-only; the deferred pick falls back automatically when wave ops are absent.
         DeferredWave = G.Toggle("deferredwave", "deferredwave", true, Tier.ChatOnly).AllowServer();
         TileVolume = G.Toggle("tilevolume", "Bake steady tile lights", true, Tier.ChatOnly,
                               help: "Tile lights that hold still are added up once into a 3D map of the area, and each pixel reads the "

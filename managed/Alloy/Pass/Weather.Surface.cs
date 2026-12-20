@@ -335,6 +335,13 @@ internal static unsafe partial class Weather
         finally { _log = wasLog; }
         AreaEdgeSelfCheck(check);
         StepSelfCheck(check);
+        check.Expect(RustHost.cxrs_alloy_weather_abi_size(0) == (nuint)System.Runtime.CompilerServices.Unsafe.SizeOf<RustAlloyWeatherBegin>()
+                     && RustHost.cxrs_alloy_weather_abi_size(1) == (nuint)System.Runtime.CompilerServices.Unsafe.SizeOf<RustAlloyWeatherOut>(),
+                     "the precipitation cull's begin and record answers are the size Rust writes");
+        check.Expect(RustHost.cxrs_alloy_wx_surface_abi_size(0) == (nuint)System.Runtime.CompilerServices.Unsafe.SizeOf<RustAlloyWxSurfaceBegin>()
+                     && RustHost.cxrs_alloy_wx_surface_abi_size(1) == (nuint)System.Runtime.CompilerServices.Unsafe.SizeOf<RustAlloyWxSurfaceOut>()
+                     && RustHost.cxrs_alloy_wx_surface_abi_size(2) == (nuint)System.Runtime.CompilerServices.Unsafe.SizeOf<RustAlloyWxStep>(),
+                     "the weather surface's begin, record answer and dispatch are the size Rust reads and writes");
         float d = Density; Kind k = CurrentKind; bool en = Enabled.V;
         // the rates are the player's cx.cfg (weather.accum=5 reads 20x faster): pin the declared ones
         float accum = AccumSec.V, dry = DrySec.V, melt = MeltSec.V;

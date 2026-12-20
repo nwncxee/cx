@@ -14,7 +14,7 @@ use cx_core::alloy::pass::lighting::{
     CASTER_MAX_CUBES, CasterAdmitOut, CasterCombinedOut, CasterDrawCmd, CasterDynBakeInput,
     CasterStagingStamp, CasterTelemetrySnapshot, FogBankOut, FogCullReachOut, FogMediumOut, FogSunShareOut, FogTileMaskOut, LightAttenPair,
     LightOrderOut, LightPerspectiveOut, LightSnapshot, LightVolumeOut, LmHoldEvalOut,
-    LutCubeHeaderOut, LutFadeStatePod, LutFadeStepOut, LutPolicyChoice, Vec3Out,
+    LutPolicyChoice, Vec3Out,
     caster_admit_classify, caster_batch_key, caster_charge_bake_index, caster_clear_runs,
     caster_combined_mode_transition, caster_cube_bake_far, caster_cube_key_changed,
     caster_degrade_counts, caster_drain_reserve, caster_dyn_cadence_holds, caster_face_bit_set,
@@ -36,9 +36,8 @@ use cx_core::alloy::pass::lighting::{
     lm_hold_cap_seconds, lm_hold_step_verdict, lm_idle_out, lm_in_window, lm_is_blob_name,
     lm_key_sample_beats, lm_pack_over_budget, lm_quantize, lm_rect_density,
     lm_slice_end, lm_tier_radius_scale, lm_union_places,
-    lm_validate_area_union, lm_validate_readback_bytes, lut_cube_float_count, lut_cube_texel_count,
-    lut_hald_cube_size, lut_is_none, lut_parse_cube, lut_policy_can_insert, lut_policy_select,
-    lut_sanitize_resref, lut_step_fade, lut_tga_is_strip, scene_fog_effective_start,
+    lm_validate_area_union, lm_validate_readback_bytes, lut_is_none, lut_policy_can_insert, lut_policy_select,
+    lut_sanitize_resref, scene_fog_effective_start,
     scene_fog_far_for_fog, scene_fog_is_black_sky, scene_fog_opaque_distance,
 };
 use cx_host::runtime::frame::FrameHost;
@@ -1779,26 +1778,6 @@ pub extern "C" fn cxrs_p18_pass_light_scene_fog_far_for_fog(
 // ===========================================================================
 
 #[unsafe(no_mangle)]
-pub extern "C" fn cxrs_p18_pass_light_lut_cube_texel_count(size: i32) -> i32 {
-    lut_cube_texel_count(size)
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn cxrs_p18_pass_light_lut_cube_float_count(size: i32) -> i32 {
-    lut_cube_float_count(size)
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn cxrs_p18_pass_light_lut_hald_cube_size(w: i32, h: i32) -> i32 {
-    lut_hald_cube_size(w, h)
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn cxrs_p18_pass_light_lut_tga_is_strip(w: i32, h: i32) -> u8 {
-    u8::from(lut_tga_is_strip(w, h))
-}
-
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn cxrs_p18_pass_light_lut_sanitize_resref(
     raw_ptr: *const u8,
     raw_len: usize,
@@ -1868,62 +1847,6 @@ pub extern "C" fn cxrs_p18_pass_light_lut_policy_can_insert(exists: u8, count: u
     u8::from(lut_policy_can_insert(exists != 0, count))
 }
 
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn cxrs_p18_pass_light_lut_parse_cube(
-    raw_ptr: *const u8,
-    raw_len: usize,
-    out_rgb_ptr: *mut f32,
-    out_rgb_len: usize,
-    out_hdr: *mut LutCubeHeaderOut,
-) -> u8 {
-    if !mut_ptr_ok(out_hdr) {
-        return 0;
-    }
-    let Some(raw) = (unsafe { checked_bytes(raw_ptr, raw_len) }) else {
-        return 0;
-    };
-    if out_rgb_len == 0 || out_rgb_ptr.is_null() {
-        if out_rgb_len > 0 {
-            return 0;
-        }
-        unsafe { *out_hdr = lut_parse_cube(raw, None) };
-        return 1;
-    }
-    if !ranges_disjoint(out_rgb_ptr, out_rgb_len, raw_ptr, raw_len)
-        || !ranges_disjoint(out_hdr, 1, out_rgb_ptr, out_rgb_len)
-    {
-        return 0;
-    }
-    let Some(out_rgb) = (unsafe { slice_from_raw_mut(out_rgb_ptr, out_rgb_len) }) else {
-        return 0;
-    };
-    unsafe { *out_hdr = lut_parse_cube(raw, Some(out_rgb)) };
-    1
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn cxrs_p18_pass_light_lut_step_fade(
-    state: *mut LutFadeStatePod,
-    want_id: u64,
-    want_strength: f32,
-    fade_sec: f32,
-    now_sec: f64,
-    out: *mut LutFadeStepOut,
-) -> u8 {
-    if !mut_ptr_ok(state) || !mut_ptr_ok(out) || !ranges_disjoint(state, 1, out, 1) {
-        return 0;
-    }
-    let step = lut_step_fade(
-        unsafe { &mut *state },
-        want_id,
-        want_strength,
-        fade_sec,
-        now_sec,
-    );
-    unsafe { *out = step };
-    1
-}
-
 // ===========================================================================
 // Miri-Safe FFI, Alignment, Null, Zero-Len & Aliasing Tests
 // ===========================================================================
@@ -1932,7 +1855,7 @@ pub unsafe extern "C" fn cxrs_p18_pass_light_lut_step_fade(
 mod tests {
     use super::*;
     use crate::test_util::MisalignedBuf;
-    use cx_core::alloy::pass::lighting::{CASTER_ALL_FACES, DYN_ACT_BAKE, LUT_ERR_OK};
+    use cx_core::alloy::pass::lighting::{CASTER_ALL_FACES, DYN_ACT_BAKE};
 
     #[test]
     fn null_misaligned_and_aliasing_guards_reject_safely() {
@@ -2246,27 +2169,6 @@ mod tests {
                 ),
                 0
             );
-            assert_eq!(
-                cxrs_p18_pass_light_lut_parse_cube(
-                    b"LUT_3D_SIZE 2\n".as_ptr(),
-                    14,
-                    a.mut_ptr::<f32>(),
-                    24,
-                    b.mut_ptr::<LutCubeHeaderOut>()
-                ),
-                0
-            );
-            assert_eq!(
-                cxrs_p18_pass_light_lut_step_fade(
-                    a.mut_ptr::<LutFadeStatePod>(),
-                    1,
-                    1.0,
-                    0.5,
-                    1.0,
-                    b.mut_ptr::<LutFadeStepOut>()
-                ),
-                0
-            );
         }
     }
 
@@ -2342,33 +2244,6 @@ mod tests {
                 1
             );
             assert_eq!(acts[0], DYN_ACT_BAKE);
-
-            // .cube parse round-trip.
-            let src = b"LUT_3D_SIZE 2\n0 0 0\n1 0 0\n0 1 0\n1 1 0\n0 0 1\n1 0 1\n0 1 1\n1 1 1\n";
-            let mut rgb = [0.0f32; 24];
-            let mut hdr = LutCubeHeaderOut::default();
-            assert_eq!(
-                cxrs_p18_pass_light_lut_parse_cube(
-                    src.as_ptr(),
-                    src.len(),
-                    rgb.as_mut_ptr(),
-                    rgb.len(),
-                    &mut hdr
-                ),
-                1
-            );
-            assert_eq!(hdr.err, LUT_ERR_OK);
-            assert_eq!((hdr.size, hdr.entry_count), (2, 8));
-
-            // Crossfade step round-trip.
-            let mut st = LutFadeStatePod::default();
-            let mut step = LutFadeStepOut::default();
-            assert_eq!(
-                cxrs_p18_pass_light_lut_step_fade(&mut st, 42, 0.75, 0.5, 1.0, &mut step),
-                1
-            );
-            assert_eq!(step.cur_id, 42);
-            assert!((step.cur_w - 0.75).abs() < 1e-5);
 
             // StaticEventPrefix FFI bounds/aliasing + round-trip.
             let mut ev = [0i32, 1, 2, 1, 3];

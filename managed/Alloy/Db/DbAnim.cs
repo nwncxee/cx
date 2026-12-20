@@ -375,7 +375,9 @@ public static unsafe partial class DbAnim
         RateEnd();
         DanglyDrain();
         LodChoose(si);
+        long tCompose = FrameZones.Now;
         ComposePending();
+        FrameZones.Add(FrameZones.Zone.AnimCompose, tCompose);
         FlushSkinDue();
         // After the world matrices and before anything consumes the dirty list: the hit test's bounds and its
         // index are folded from the same change set (CONTRACTS, the hit stream). Non-world GUI panel scenes
@@ -492,7 +494,9 @@ public static unsafe partial class DbAnim
             _rate.On = rate;
             _rate.WorldActive = worldActive;
         }
+        long tCompose = FrameZones.Now;
         ComposePending();
+        FrameZones.Add(FrameZones.Zone.AnimCompose, tCompose);
         FlushSkinDue();
         FrameZones.Add(FrameZones.Zone.Anim, t0);
     }
@@ -729,7 +733,12 @@ public static unsafe partial class DbAnim
         if ((f & (ObjAnim.Moved | ObjAnim.SkinDue | ObjAnim.ChildrenDue)) == 0 && !stitchDue) return;
         // Only when the matrices are actually out of date: ObjAnim.SkinDue says they are current and only the
         // palette is owed (CX-188, the double compose).
-        if ((f & ObjAnim.Moved) != 0) ComposeAs(ComposeCause.Stepped, i);
+        if ((f & ObjAnim.Moved) != 0)
+        {
+            long tCompose = FrameZones.Now;
+            ComposeAs(ComposeCause.Stepped, i);
+            FrameZones.Add(FrameZones.Zone.AnimCompose, tCompose);
+        }
         else
         {
             if ((f & ObjAnim.SkinDue) != 0) _skinOnly++;

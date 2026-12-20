@@ -155,6 +155,30 @@ public sealed unsafe partial class AlloyRenderer
                   && VkLitTable(SsboSlots.ClusterCount, false, lights, default, idx, movers) == null
                   && VkLitTable(SsboSlots.Draw, false, lights, counts, idx, movers) == null,
                      "a capture, a frame with no table and every other binding keep the stand-in");
+        check.Expect(RustHost.cxrs_alloy_light_grid_abi_size(0) == (nuint)sizeof(RustAlloyClusterFrame)
+                  && RustHost.cxrs_alloy_light_grid_abi_size(1) == (nuint)sizeof(RustAlloyVolumeFrame)
+                  && RustHost.cxrs_alloy_light_grid_abi_size(2) == (nuint)sizeof(RustAlloyLightGridOut)
+                  && RustHost.cxrs_alloy_light_grid_abi_size(3) == (nuint)sizeof(RustAlloyLightGridView),
+                     "the light grid's mirrors are the sizes Rust reads");
+        check.Expect(RustHost.cxrs_alloy_oit_abi_size(0) == (nuint)sizeof(RustAlloyOitFrame)
+                  && RustHost.cxrs_alloy_oit_abi_size(1) == (nuint)sizeof(RustAlloyOitFoliageFrame)
+                  && RustHost.cxrs_alloy_oit_abi_size(2) == (nuint)sizeof(RustAlloyOitOut),
+                     "the OIT composite's and foliage walk's mirrors are the sizes Rust reads");
+        check.Expect(RustHost.cxrs_alloy_cover_abi_size(0) == (nuint)sizeof(RustAlloyCoverArm)
+                  && RustHost.cxrs_alloy_cover_abi_size(1) == (nuint)sizeof(RustAlloyCoverFrame)
+                  && RustHost.cxrs_alloy_cover_abi_size(2) == (nuint)sizeof(RustAlloyCoverOut),
+                     "the coverage layer's mirrors are the sizes Rust reads");
+        check.Expect(RustHost.cxrs_alloy_ssr_abi_size(0) == (nuint)sizeof(RustAlloySsrArm)
+                  && RustHost.cxrs_alloy_ssr_abi_size(1) == (nuint)sizeof(RustAlloySsrFrame)
+                  && RustHost.cxrs_alloy_ssr_abi_size(2) == (nuint)sizeof(RustAlloySsrOut),
+                     "the reflections' mirrors are the sizes Rust reads");
+        check.Expect(RustHost.cxrs_alloy_hdr_space_abi_size() == (nuint)sizeof(RustAlloyHdrSpaceOut),
+                     "the HDR colour-space bracket's mirror is the size Rust reads");
+        check.Expect(RustHost.cxrs_alloy_probe_abi_size(0) == (nuint)sizeof(RustAlloyProbeLayout)
+                  && RustHost.cxrs_alloy_probe_abi_size(1) == (nuint)sizeof(RustAlloyProbeFrame)
+                  && RustHost.cxrs_alloy_probe_abi_size(2) == (nuint)sizeof(RustAlloyProbeOut)
+                  && RustHost.cxrs_alloy_probe_abi_size(3) == (nuint)sizeof(RustAlloyProbeView),
+                     "the environment probe's mirrors are the sizes Rust reads");
         log.Info(check.Ok ? "AlloyRenderer.VkDeferredSelfCheck: passed" : "AlloyRenderer.VkDeferredSelfCheck: FAILED");
     }
 }

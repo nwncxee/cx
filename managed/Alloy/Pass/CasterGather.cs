@@ -8,9 +8,10 @@ using CX.Graphics;
 
 namespace CX.Alloy;
 
-/// <summary>The <c>CxGather</c> block in the GLSL's own member order (<c>cx_gatherblk.glsl</c>). C# sequential
-/// layout IS std140 here: every vec3 is followed by the float that fills its fourth lane, and the only array
-/// is of vec4.</summary>
+/// <summary>The <c>CxGather</c> block in the GLSL's own member order (<c>cx_gatherblk.glsl</c>). Rust fills it
+/// (<c>cx_alloy::caster_gather::GatherBlock</c>); this mirror pins the GLSL and Rust's offsets to one layout. C#
+/// sequential layout IS std140 here: every vec3 is followed by the float that fills its fourth lane, and the only
+/// array is of vec4.</summary>
 [StructLayout(LayoutKind.Sequential)]
 internal struct GatherBlock
 {
@@ -27,7 +28,7 @@ internal struct GatherBlock
     internal static void Pin(Checker check)
     {
         var b = default(GatherBlock);
-        Std140.Pin(check, ShaderSource.Get("cx_gatherblk.glsl"), "CxGather", UboSlots.Gather, Unsafe.SizeOf<GatherBlock>(),
+        (string Name, int Offset)[] at =
         [
             ("uPlanes", Std140.At(ref b, ref b.Planes)), ("uFocus", Std140.At(ref b, ref b.Focus)),
             ("uReach", Std140.At(ref b, ref b.Reach)), ("uDir", Std140.At(ref b, ref b.Dir)),
@@ -37,7 +38,33 @@ internal struct GatherBlock
             ("uCull", Std140.At(ref b, ref b.Cull)), ("uSet", Std140.At(ref b, ref b.Set)),
             ("uRx", Std140.At(ref b, ref b.Rx)), ("uGroups", Std140.At(ref b, ref b.Groups)),
             ("uSphN", Std140.At(ref b, ref b.SphN)),
-        ]);
+        ];
+        Std140.Pin(check, ShaderSource.Get("cx_gatherblk.glsl"), "CxGather", UboSlots.Gather, Unsafe.SizeOf<GatherBlock>(), at);
+        // ...and Rust's copy, which is the one that fills the block, against this one member by member
+        for (int i = 0; i < at.Length; i++)
+            check.Expect(RustHost.cxrs_alloy_caster_gather_abi((byte)(16 + i)) == (nuint)at[i].Offset,
+                $"CxGather: cx_alloy puts {at[i].Name} at {RustHost.cxrs_alloy_caster_gather_abi((byte)(16 + i))}, the mirror at {at[i].Offset}");
+        check.Expect(RustHost.cxrs_alloy_caster_gather_abi(3) == (nuint)Unsafe.SizeOf<GatherBlock>()
+                  && RustHost.cxrs_alloy_caster_gather_abi(0) == (nuint)Unsafe.SizeOf<RustAlloyGatherArgs>()
+                  && RustHost.cxrs_alloy_caster_gather_abi(1) == (nuint)Unsafe.SizeOf<RustAlloyGatherOut>()
+                  && RustHost.cxrs_alloy_caster_gather_abi(2) == (nuint)Unsafe.SizeOf<RustAlloyGatherView>(),
+            "the caster cull's shared structs are the sizes cx_alloy declares");
+        check.Expect(RustHost.cxrs_alloy_caster_gather_abi(4) == CasterGather.Rotation
+                  && RustHost.cxrs_alloy_caster_gather_abi(5) == CasterGather.CmdBytes
+                  && RustHost.cxrs_alloy_caster_gather_abi(6) == CasterGather.CountExtra,
+            "cx_alloy rotates as many output pairs, writes commands as wide and counts as many tallies as the draws read");
+        check.Expect(RustHost.cxrs_alloy_caster_gather_abi(8) == CasterGather.BindSrc
+                  && RustHost.cxrs_alloy_caster_gather_abi(9) == CullPass.BindSphere
+                  && RustHost.cxrs_alloy_caster_gather_abi(10) == CasterGather.BindCmd
+                  && RustHost.cxrs_alloy_caster_gather_abi(11) == CasterGather.BindCount
+                  && RustHost.cxrs_alloy_caster_gather_abi(12) == CasterGather.BindCast
+                  && RustHost.cxrs_alloy_caster_gather_abi(13) == CasterGather.BindView
+                  && RustHost.cxrs_alloy_caster_gather_abi(14) == UboSlots.Gather,
+            "cx_alloy binds the caster cull's buffers where its two stages declare them");
+        // the records Rust strides by: a source record, a view record, a sphere and a command
+        check.Expect(Unsafe.SizeOf<CasterSrcRec>() == 44 && Unsafe.SizeOf<CasterViewRec>() == 128
+                  && Unsafe.SizeOf<Sphere>() == 16 && Unsafe.SizeOf<DrawCmdRec>() == 20,
+            "the caster cull's records are the strides cx_alloy::caster_gather reads them at");
     }
 }
 
@@ -129,32 +156,6 @@ internal static unsafe class CasterGather
     internal static long UploadsSkipped, Uploads;
 
     internal static void Init(ExtenderLog log) => _log = log;
-
-    /// <summary>One per-view dispatch's block, the ONE place those terms are staged -- both backends fill it here,
-    /// so neither can hand the cull a term the other does not.</summary>
-    internal static void View(ref GatherBlock b, int drawN, int groups, int sphN, Vector3 focus, Vector3 dir, float reach,
-                              float along, bool point, float lodR1, float lodR2, int set, bool receiver, int cull)
-    {
-        b.SphN = sphN;
-        Planes.CopyTo(b.Planes);
-        b.Focus = focus; b.Dir = dir; b.Reach = reach; b.Along = along;
-        b.LodR1 = lodR1; b.LodR2 = lodR2;
-        b.DrawN = drawN; b.ViewN = 0; b.Groups = groups;
-        b.Point = point ? 1 : 0; b.Cull = cull; b.Set = set;
-        b.Rx = receiver && Receiver != 0 ? 1 : 0;
-    }
-
-    /// <summary>...and the layered dispatch's, whose per-view terms come out of the view table instead.</summary>
-    internal static void Layer(ref GatherBlock b, int drawN, int viewN, int groups, int sphN, int cull)
-    {
-        b.SphN = sphN;
-        Planes.CopyTo(b.Planes);
-        b.Focus = default; b.Dir = default; b.Reach = 0f; b.Along = 0f;
-        b.LodR1 = 0f; b.LodR2 = 0f;
-        b.DrawN = drawN; b.ViewN = viewN; b.Groups = groups;
-        b.Point = 0; b.Cull = cull; b.Set = 0;
-        b.Rx = Receiver != 0 ? 1 : 0;
-    }
 
     internal const uint BindView = SsboSlots.ViewTbl;
     internal const int ViewShift = 18;

@@ -1,0 +1,200 @@
+//! The sky against a fake device: which domes draw, what is made, and the recorded pass.
+
+use alloc::vec;
+use alloc::vec::Vec;
+
+use cx_vk::error::Refusal;
+use cx_vk::execute::stream::{Cmd, Reader};
+use cx_vk::types::{BlendFactor, CompareOp, SamplerId, ShaderId};
+
+use super::*;
+use crate::colour::plan::{class, sampled, ubo};
+use crate::colour::{FrameBinds, PlanEntry};
+use crate::fake::FakeDevice;
+use crate::{TEST_SERIAL, status};
+
+const ARENA: BufferId = BufferId(900);
+
+fn frame() -> SkyFrame {
+    SkyFrame {
+        color: ImageId(1),
+        depth: ImageId(2),
+        viewport_w: 640,
+        viewport_h: 360,
+        index: BufferId(3),
+        depth_clear: 1.0,
+        compare: CompareOp::LessEqual as u8,
+        ..SkyFrame::default()
+    }
+}
+
+fn plan() -> Vec<PlanEntry> {
+    vec![
+        PlanEntry { binding: 5, class: class::UBO, kind: ubo::LOOSE, ..PlanEntry::default() },
+        PlanEntry { binding: 6, class: class::UBO, kind: ubo::PASS, ..PlanEntry::default() },
+        PlanEntry { binding: 0, class: class::SAMPLED, kind: sampled::DIFFUSE, stand_in: 0, flags: 0 },
+    ]
+}
+
+fn binds() -> FrameBinds {
+    let mut t = FrameBinds::default();
+    t.ubo[ubo::ZERO as usize].buffer = BufferId(800);
+    t.ubo[ubo::PASS as usize] = BufferBinding { slot: 0, buffer: ARENA, offset: 0, bytes: 64 };
+    t.stand_in[0] = ImageBinding { slot: 0, image: ImageId(500), sampler: SamplerId(1), mip: 0 };
+    t
+}
+
+fn dome(prog: ProgHandle, slot: i32) -> SkyDome {
+    SkyDome {
+        prog,
+        layout: VertexLayoutId(4),
+        vertices: BufferId(5),
+        src: 2,
+        dst: 3,
+        draw_base: slot,
+        count: 36,
+        first_index: 12,
+        base_vertex: 100,
+        block_at: 0,
+        block_len: 16,
+        ..SkyDome::default()
+    }
+}
+
+struct Run {
+    out: SkyOut,
+    words: Vec<u64>,
+}
+
+fn run(s: &mut SkyState, c: &mut ColourState, dev: &FakeDevice, f: &SkyFrame, domes: &[SkyDome], sampled: &[ImageBinding]) -> Run {
+    let mut bytes = vec![0u8; 4096];
+    bytes[..64].fill(7);
+    let mut arena = Arena::new(&mut bytes, 0, 64, 64, ARENA).unwrap();
+    let blocks = [9u8; 16];
+    let input = SkyInputs { domes, blocks: &blocks, sampled, images: &[], binds: &binds() };
+    let mut out = SkyOut::default();
+    s.record(c, dev, f, &input, &mut arena, &mut out);
+    let mut words = vec![0u64; out.bytes as usize / 8];
+    if out.bytes > 0 {
+        assert!(encoded::take(bytemuck::cast_slice_mut(&mut words)));
+    }
+    Run { out, words }
+}
+
+fn cmds(words: &[u64]) -> Vec<Cmd<'_>> {
+    let mut r = Reader::new(bytemuck::cast_slice(words)).unwrap();
+    let mut v = Vec::new();
+    while let Some(c) = r.next().unwrap() {
+        v.push(c);
+    }
+    v
+}
+
+#[test]
+fn draws_each_dome_in_one_pass_after_the_arena_upload() {
+    let _serial = TEST_SERIAL.lock();
+    let dev = FakeDevice::new(1);
+    let (mut s, mut c) = (SkyState::fresh(0), ColourState::fresh(0));
+    let h = c.add(&dev, ShaderId(1), ShaderId(2), &plan(), "sky dome");
+    let own = [ImageBinding { slot: 0, image: ImageId(77), sampler: SamplerId(2), mip: 0 }];
+    let mut d1 = dome(h, 40);
+    d1.own_n = 1;
+    let run = run(&mut s, &mut c, &dev, &frame(), &[d1, dome(h, 41)], &own);
+    assert_eq!((run.out.status, run.out.drawn, run.out.sat_out), (status::RECORDED, 2, 0));
+    assert_eq!(run.out.used, 80, "one block, staged once and reused");
+    assert_eq!(dev.live("pipeline"), 1);
+    let p = dev.s.borrow().last_pipe.unwrap();
+    assert_eq!((p.raster.cull, p.raster.depth_clamp), (CullMode::Back as u8, 1));
+    assert_eq!((p.depth.test, p.depth.write, p.depth.compare), (1, 0, CompareOp::LessEqual as u8));
+    assert_eq!((p.blend[0].src_rgb, p.blend[0].dst_rgb), (BlendFactor::One as u8, BlendFactor::Zero as u8));
+    assert_eq!((p.blend[0].src_a, p.blend[0].dst_a), (BlendFactor::One as u8, BlendFactor::Zero as u8));
+    assert_eq!((p.targets.colors[0], p.targets.depth), (Format::Rgba16F as u8, Format::D32F as u8));
+    let v = cmds(&run.words);
+    match &v[0] {
+        Cmd::UpdateBuffer { head, bytes } => {
+            assert_eq!((head.buffer, head.offset, bytes.len()), (ARENA, 0, 80));
+            assert_eq!((bytes[0], bytes[64], bytes[79]), (7, 9, 9));
+        }
+        other => panic!("the arena goes first, got {other:?}"),
+    }
+    match &v[1] {
+        Cmd::BeginRenderPass { pass, colors } => {
+            assert_eq!((colors[0].image, colors[0].load), (ImageId(1), LoadOp::Load as u8));
+            assert_eq!((pass.depth.image, pass.depth.store, pass.depth.depth), (ImageId(2), StoreOp::Store as u8, 1.0));
+        }
+        other => panic!("{other:?}"),
+    }
+    let mut sets = Vec::new();
+    let mut draws = Vec::new();
+    let mut pipes = 0;
+    for c in &v[2..] {
+        match c {
+            Cmd::SetPipeline(_) => pipes += 1,
+            Cmd::BindSet { uniforms, sampled, .. } => sets.push((uniforms[0].offset, uniforms[1].offset, sampled[0].image)),
+            Cmd::DrawIndexed(d) => draws.push((d.indices, d.first_index, d.base_vertex)),
+            Cmd::PushConstants { bytes, .. } => assert_eq!(bytes.len(), 32),
+            Cmd::DrawIndexedMulti { .. } | Cmd::SetDepthState(_) | Cmd::SetRasterState(_) => panic!("{c:?}"),
+            _ => {}
+        }
+    }
+    assert_eq!(pipes, 1, "set once");
+    assert_eq!(sets, vec![(64, 0, ImageId(77)), (64, 0, ImageId(500))], "own diffuse, then the stand-in");
+    assert_eq!(draws, vec![(36, 12, 100); 2]);
+    assert!(matches!(v.last(), Some(Cmd::EndRenderPass)));
+}
+
+#[test]
+fn a_dome_that_cannot_draw_sits_out_and_the_rest_draw() {
+    let _serial = TEST_SERIAL.lock();
+    let dev = FakeDevice::new(1);
+    let (mut s, mut c) = (SkyState::fresh(0), ColourState::fresh(0));
+    let h = c.add(&dev, ShaderId(1), ShaderId(2), &plan(), "sky dome");
+    let mut no_vbo = dome(h, 1);
+    no_vbo.vertices = BufferId::NULL;
+    let mut refused = dome(h, 2);
+    refused.src = 4;
+    dev.refuse("vk sky dome sky", Refusal::Driver);
+    let r = run(&mut s, &mut c, &dev, &frame(), &[dome(0, 0), no_vbo, refused], &[]);
+    assert_eq!((r.out.status, r.out.drawn, r.out.sat_out), (status::RECORDED, 0, 3));
+    assert!(matches!(cmds(&r.words)[..], [Cmd::UpdateBuffer { .. }]), "the staged pass block is uploaded all the same");
+    dev.s.borrow_mut().refuse.clear();
+    let r = run(&mut s, &mut c, &dev, &frame(), &[dome(h, 3)], &[]);
+    assert_eq!((r.out.drawn, r.out.sat_out), (1, 0));
+}
+
+#[test]
+fn nothing_staged_and_nothing_drawn_is_idle() {
+    let _serial = TEST_SERIAL.lock();
+    let dev = FakeDevice::new(1);
+    let (mut s, mut c) = (SkyState::fresh(0), ColourState::fresh(0));
+    let mut bytes = vec![0u8; 256];
+    let mut arena = Arena::new(&mut bytes, 0, 0, 16, ARENA).unwrap();
+    let input = SkyInputs { domes: &[dome(0, 0)], blocks: &[], sampled: &[], images: &[], binds: &binds() };
+    let mut out = SkyOut::default();
+    s.record(&mut c, &dev, &frame(), &input, &mut arena, &mut out);
+    assert_eq!((out.status, out.bytes, out.sat_out), (status::IDLE, 0, 1));
+}
+
+#[test]
+fn a_probe_face_keeps_its_alpha() {
+    let f = SkyFrame { probe: 1, ..frame() };
+    let st = pipe_state(&f, &dome(1, 0));
+    assert_eq!((st.blend[0].src_a, st.blend[0].dst_a), (BlendFactor::Zero as u8, BlendFactor::One as u8));
+    assert_ne!(st, pipe_state(&frame(), &dome(1, 0)), "a variant of its own");
+}
+
+#[test]
+fn a_frame_without_the_pass_block_sits_its_readers_out() {
+    let _serial = TEST_SERIAL.lock();
+    let dev = FakeDevice::new(1);
+    let (mut s, mut c) = (SkyState::fresh(0), ColourState::fresh(0));
+    let h = c.add(&dev, ShaderId(1), ShaderId(2), &plan(), "sky dome");
+    let mut t = binds();
+    t.ubo[ubo::PASS as usize].buffer = BufferId::NULL;
+    let mut bytes = vec![0u8; 256];
+    let mut arena = Arena::new(&mut bytes, 0, 0, 16, ARENA).unwrap();
+    let input = SkyInputs { domes: &[dome(h, 0)], blocks: &[1; 16], sampled: &[], images: &[], binds: &t };
+    let mut out = SkyOut::default();
+    s.record(&mut c, &dev, &frame(), &input, &mut arena, &mut out);
+    assert_eq!((out.status, out.sat_out, out.used), (status::IDLE, 1, 0), "nothing staged for a dome that sits out");
+}

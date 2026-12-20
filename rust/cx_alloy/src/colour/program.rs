@@ -1,0 +1,204 @@
+//! The colour programs Rust draws with, and the pipelines made of them.
+//!
+//! The shim still builds a colour program (`VkProg`: text resolution, translation, SPIR-V, the reflected loose block
+//! the shim fills) and owns its shader modules. It registers the program here once, cold, with the vertex and
+//! fragment modules and its [`PlanEntry`]s, and gets a [`ProgHandle`]. From then a Rust pass asks for the
+//! program's pipeline under a [`PipeState`] (the vertex format, the targets, blend, depth and raster state: its
+//! variant and draw state), made on first ask and kept until the program is removed. Freeing the program
+//! (`VkProgFree`) removes it, destroying its pipelines; the modules stay the shim's.
+
+use alloc::string::String;
+use alloc::vec::Vec;
+
+use cx_host::platform::sync::SpinMutex;
+use cx_vk::types::{
+    AttachmentBlend, AttachmentFormats, DepthState, MAX_COLORS, PipelineDescFfi, PipelineId, RasterState, ShaderId,
+    VertexLayoutId,
+};
+
+use super::plan::{self, PlanEntry};
+use crate::device::PassDevice;
+
+/// A registered program: its slot in the low word, its registration's serial in the high one (0 is none), so a
+/// handle outliving its program, or its device, finds nothing.
+pub type ProgHandle = u64;
+
+/// A pipeline variant's fixed state (everything of [`PipelineDescFfi`] but the modules): one pipeline per
+/// program and distinct state.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct PipeState {
+    pub layout: VertexLayoutId,
+    /// [`cx_vk::types::Topology`]
+    pub topo: u8,
+    pub raster: RasterState,
+    pub depth: DepthState,
+    pub blend: [AttachmentBlend; MAX_COLORS],
+    pub targets: AttachmentFormats,
+    pub alpha_to_coverage: u8,
+    /// A pipeline the area's prewarm also builds (a material's), so a build of it on the frame thread counts as a
+    /// missed prewarm in the device's hitch tally.
+    pub prewarmed: u8,
+}
+
+/// One registered program.
+pub struct ColourProg {
+    serial: u32,
+    vs: ShaderId,
+    /// A geometry stage between them (the lightmap bake's), or null.
+    gs: ShaderId,
+    fs: ShaderId,
+    plan: Vec<PlanEntry>,
+    label: String,
+    /// Made pipelines by state; a null id is a refused one, not asked again until the program is replaced.
+    pipes: Vec<(PipeState, PipelineId)>,
+}
+
+impl ColourProg {
+    pub fn plan(&self) -> &[PlanEntry] {
+        &self.plan
+    }
+}
+
+/// Every registered program on one device; replaced whole when the device is.
+pub struct ColourState {
+    key: usize,
+    /// The last serial handed out; carried over a device change, so no handle of the old device matches.
+    serial: u32,
+    progs: Vec<Option<ColourProg>>,
+}
+
+impl ColourState {
+    pub const fn fresh(key: usize) -> Self {
+        Self { key, serial: 0, progs: Vec::new() }
+    }
+
+    fn adopt(&mut self, key: usize) {
+        if self.key != key {
+            let serial = self.serial;
+            *self = Self::fresh(key);
+            self.serial = serial;
+        }
+    }
+
+    /// The device was destroyed: its programs and pipelines went with it.
+    pub fn forget(&mut self, key: usize) {
+        if self.key == key {
+            let serial = self.serial;
+            *self = Self::fresh(0);
+            self.serial = serial;
+        }
+    }
+
+    /// Registers a program built of `vs` and `fs` (the shim's modules) binding as `plan` says; its handle, or 0
+    /// when the plan holds what the bind cannot place or a module is null.
+    pub fn add(&mut self, dev: &impl PassDevice, vs: ShaderId, fs: ShaderId, plan: &[PlanEntry], label: &str) -> ProgHandle {
+        self.add_with(dev, vs, ShaderId(0), fs, plan, label)
+    }
+
+    /// [`Self::add`] with a geometry stage `gs` (the shim's module too) between the two.
+    pub fn add_with(
+        &mut self,
+        dev: &impl PassDevice,
+        vs: ShaderId,
+        gs: ShaderId,
+        fs: ShaderId,
+        plan: &[PlanEntry],
+        label: &str,
+    ) -> ProgHandle {
+        self.adopt(dev.key());
+        if vs.is_null() || fs.is_null() || !plan::usable(plan) {
+            return 0;
+        }
+        self.serial = self.serial.wrapping_add(1).max(1);
+        let p = ColourProg {
+            serial: self.serial,
+            vs,
+            gs,
+            fs,
+            plan: plan.to_vec(),
+            label: String::from(label),
+            pipes: Vec::new(),
+        };
+        let slot = match self.progs.iter().position(Option::is_none) {
+            Some(i) => {
+                self.progs[i] = Some(p);
+                i
+            }
+            None => {
+                self.progs.push(Some(p));
+                self.progs.len() - 1
+            }
+        };
+        u64::from(self.serial) << 32 | slot as u64
+    }
+
+    fn slot(&self, h: ProgHandle) -> Option<usize> {
+        let (slot, serial) = ((h & 0xFFFF_FFFF) as usize, (h >> 32) as u32);
+        match self.progs.get(slot) {
+            Some(Some(p)) if serial != 0 && p.serial == serial => Some(slot),
+            _ => None,
+        }
+    }
+
+    /// The program behind `h` on `dev`.
+    pub fn prog(&self, dev: &impl PassDevice, h: ProgHandle) -> Option<&ColourProg> {
+        if self.key != dev.key() {
+            return None;
+        }
+        self.slot(h).and_then(|i| self.progs[i].as_ref())
+    }
+
+    /// Removes the program, destroying its pipelines. False for an unknown handle.
+    pub fn remove(&mut self, dev: &impl PassDevice, h: ProgHandle) -> bool {
+        if self.key != dev.key() {
+            return false;
+        }
+        let Some(i) = self.slot(h) else { return false };
+        if let Some(p) = self.progs[i].take() {
+            for (_, id) in p.pipes {
+                dev.drop_pipeline(id);
+            }
+        }
+        true
+    }
+
+    /// The program's pipeline under `st`, made on first ask (`what` names it in the device's log). `None` for an
+    /// unknown program or a pipeline the device refused, which stays refused for this program.
+    pub fn pipeline(&mut self, dev: &impl PassDevice, h: ProgHandle, st: &PipeState, what: &str) -> Option<PipelineId> {
+        if self.key != dev.key() {
+            return None;
+        }
+        let i = self.slot(h)?;
+        let p = self.progs[i].as_mut()?;
+        if let Some(&(_, id)) = p.pipes.iter().find(|(s, _)| s == st) {
+            return (!id.is_null()).then_some(id);
+        }
+        let d = PipelineDescFfi {
+            vs: p.vs,
+            gs: p.gs,
+            fs: p.fs,
+            layout: st.layout,
+            topo: st.topo,
+            raster: st.raster,
+            depth: st.depth,
+            blend: st.blend,
+            targets: st.targets,
+            alpha_to_coverage: st.alpha_to_coverage,
+            prewarmed: st.prewarmed,
+            ..PipelineDescFfi::default()
+        };
+        let label = alloc::format!("vk {} {what}", p.label);
+        let id = dev.pipeline(&d, &label).unwrap_or(PipelineId::NULL);
+        p.pipes.push((*st, id));
+        (!id.is_null()).then_some(id)
+    }
+
+    /// Live programs, for tests and the shim's census.
+    pub fn count(&self) -> usize {
+        self.progs.iter().filter(|p| p.is_some()).count()
+    }
+}
+
+/// The lifetime owner: every colour program Rust draws, keyed by device. Lock order: this, then a pass's own
+/// state, then [`crate::encoded`].
+pub static COLOUR: SpinMutex<ColourState> = SpinMutex::new(ColourState::fresh(0));

@@ -120,7 +120,7 @@ Keep `.cs` files focused by responsibility; split overgrown files into `partial`
 
 ## Rust module layout and state ownership
 
-The Rust workspace enforces inward dependency direction at the crate boundary (`cx_core` <- `cx_host` <- `cx_vk` <- `cx_ffi`):
+The Rust workspace enforces inward dependency direction at the crate boundary (`cx_core` <- `cx_host` <- `cx_vk` <- `cx_alloy` <- `cx_ffi`):
 
 - **`rust/cx_core/src/`** (pure `#![no_std]` + `alloc`, Verus-verified domain logic) is organized by domain folder:
   `alloy/{assets,core,db,pass,seam,sims}/`, `anim/`, `camera/`, `formats/`, `framework/`, `graphics/{rhi,vk}/`,
@@ -140,7 +140,12 @@ The Rust workspace enforces inward dependency direction at the crate boundary (`
   Vulkan loader, shaderc, VMA), with `api.rs` the surface `cx_ffi` exports. Its pure rules live in
   `cx_core::graphics::{vk,rhi}` and are called, never restated; it owns no thread, so the C# shim schedules workers
   onto its thread-safe entry points.
-- **One lifetime owner per Rust host service and per `cx_vk` module (`tools/gates/rust-statics.sh`).** Put a service's mutable state in a
+- **`rust/cx_alloy/src/`** (`#![no_std]` + `alloc`) holds Alloy's render passes written in Rust, one folder per pass
+  (`ssao/`), above the backend: a pass owns its targets and pipelines on a `cx_vk::Device` (through the
+  `PassDevice` trait, so its tests run on a fake device) and records into the shared stream encoder
+  (`cx_vk::execute::encode`), whose bytes the C# frame splices into its command list in place. Its pure decisions
+  live in `cx_core::alloy::pass`. The how-to is the crate's own documentation (`src/lib.rs`).
+- **One lifetime owner per Rust host service, per `cx_vk` module and per `cx_alloy` pass (`tools/gates/rust-statics.sh`).** Put a service's mutable state in a
   `...State` struct (`LazyGlobal<SpinMutex<FooState>>`, `SpinMutex<FooState>`, or `AreaSlot<T>` / `AreaOwned<T>` for
   area-scoped state) and trampolines in `AtomicPtr` / `...Hooks`, rather than loose top-level `Atomic*` or `static mut`
   globals. New service files start at baseline 0.

@@ -224,19 +224,20 @@ impl Latency {
         self.reset_accumulators();
     }
 
-    /// A swapchain was torn down or replaced.
+    /// A swapchain was torn down or replaced. Present ids keep rising across swapchains: the NV driver
+    /// keys its frame reports by present id on the device, not on the swapchain, so an id used again on the
+    /// next swapchain is reported with the old swapchain's simulation start and reads as minutes of latency.
+    /// Every id issued so far becomes the floor below which reports are ignored.
     pub fn reset_swapchain(&mut self) {
         self.swapchain_armed = false;
-        self.frame_id = 1;
-        self.last_present_id = 0;
-        self.last_submit_present_id = 0;
+        let issued = self.frame_id.max(self.last_present_id).max(self.last_submit_present_id);
+        self.frame_id = issued.saturating_add(1);
         self.amd_input_sent = false;
         self.in_simulation = false;
         self.in_render_submit = false;
         self.presented_since_sleep = false;
         self.wait_next_frame = true;
-        self.acc.last_present_id = 0;
-        self.timing_min_present_id = 0;
+        self.timing_min_present_id = issued;
         self.timing_poll_tick = 0;
         self.reset_accumulators();
         if self.kind == LatencyKind::Reflex {
@@ -780,11 +781,34 @@ mod tests {
         l.acc.last_present_id = 30;
         l.reset_swapchain();
         assert!(l.wait_next_frame);
-        assert_eq!((l.frame_id, l.last_present_id, l.acc.last_present_id), (1, 0, 0));
+        assert_eq!((l.frame_id, l.last_present_id, l.acc.last_present_id), (41, 39, 30));
+        assert_eq!(l.timing_min_present_id, 40);
         assert_eq!(l.applied_mode, 1, "AMD keeps its applied mode");
         l.kind = LatencyKind::Reflex;
         l.reset_swapchain();
         assert_eq!(l.applied_mode, -1);
+    }
+
+    #[test]
+    fn a_new_swapchain_never_reuses_a_present_id_and_ignores_the_old_ones_reports() {
+        let mut l = Latency::new();
+        l.kind = LatencyKind::Reflex;
+        l.swapchain_armed = true;
+        l.frame_id = 500;
+        l.last_present_id = 499;
+        l.last_submit_present_id = 500;
+        l.reset_swapchain();
+        l.swapchain_armed = true;
+        l.wait_next_frame = false;
+        assert!(l.next_submit_present_id(true) > 500, "the new swapchain's ids start past every id issued");
+        // The driver still holds the old swapchain's frames: an id from it, whose simulation began minutes
+        // before the GPU work the report pairs it with, is not folded.
+        l.fold_report(43, 1_000, 206_000_000, 206_010_000, 206_020_000);
+        l.fold_report(500, 1_000, 206_000_000, 206_010_000, 206_020_000);
+        assert_eq!(l.acc.sample_count, 0);
+        l.fold_report(501, 206_000_000, 206_004_000, 206_005_000, 206_009_000);
+        assert_eq!(l.acc.sample_count, 1);
+        assert_eq!(l.acc.render_us_sum, 9_000);
     }
 
     #[test]

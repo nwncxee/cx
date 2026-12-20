@@ -55,8 +55,8 @@ internal static unsafe class SsaoPass
     internal const uint EffectSsao = 1u << 0;
     private const float StockIntensity = 0.5f;
 
-    /// <summary>Texture slots, the <c>layout(binding)</c> of each sampler in the three stages. Read by
-    /// <see cref="SsaoPassVk"/> too: one declaration, two recorders.</summary>
+    /// <summary>Texture slots, the <c>layout(binding)</c> of each sampler in the three stages. The Vulkan recorder
+    /// (<c>rust/cx_alloy/src/ssao</c>, <c>TEX_*</c> and <c>UBO_SLOT</c>) binds the same numbers; the self-check pins both.</summary>
     internal const uint SlotDepth = 0, SlotSrc = 1, SlotHist = 2;
 
     /// <summary>The lit stage's <c>uAoDirect</c>, read at every lit program bind.</summary>
@@ -130,6 +130,13 @@ internal static unsafe class SsaoPass
               && AccumFs.Contains($"layout(binding = {SlotSrc}) uniform sampler2D uSrc;")
               && AccumFs.Contains($"layout(binding = {SlotHist}) uniform sampler2D uHist;"),
               "every sampler the three stages read sits on the slot the recorded BindSet names (the seam sets no sampler uniform)");
+            check.Expect(SlotDepth == 0 && SlotSrc == 1 && SlotHist == 2 && UboSlots.Ssao == 3,
+              "the slots are the ones the Rust recorder binds (cx_alloy ssao TEX_DEPTH/SRC/HIST 0/1/2, UBO_SLOT 3)");
+            check.Expect(RustHost.cxrs_alloy_ssao_abi_size(0) == (nuint)Unsafe.SizeOf<RustAlloySsaoFrame>()
+              && RustHost.cxrs_alloy_ssao_abi_size(1) == (nuint)Unsafe.SizeOf<RustAlloySsaoOut>()
+              && RustHost.cxrs_alloy_ssao_abi_size(2) == (nuint)Unsafe.SizeOf<RustAlloySsaoView>()
+              && RustHost.cxrs_alloy_ssao_abi_size(3) == (nuint)Unsafe.SizeOf<SsaoBlock>(),
+              "the Rust pass's frame, answer, view and block are the sizes their C# mirrors are");
             check.Expect(AlloyRenderer.OwnedLitFsMain.Contains("screenAo = mix(1.0, CxSsaoAt(ivec2(gl_FragCoord.xy), aoDepth, aoSlope), uAlphaCut >= 0.0 ? uAoCutout : 1.0);")
               && AlloyRenderer.OwnedLitFsMain.Contains("+ cxAmbWalk) * matAmbient * occl;"), "the lit stage folds it into occl, which scales the AMBIENT term");
             // post.halfres: the pass is a quarter of the pixels and the LIT stage is the upsampler -- there
