@@ -846,6 +846,44 @@ public static unsafe partial class EngineLayout
 
     /// <summary>CNWFeat: TLK name strref at <c>+0x0</c> on both builds (<c>CNWFeat::GetNameText</c>, Linux nm @0x11ad670 / Windows rva 0x2a12d0).</summary>
     public static readonly int FeatName = Field<uint>("CNWFeat", "name");
+    /// <summary>CNWFeat: the icon <c>CResRef</c> (16 chars) at <c>+0x10</c> and the target-self flag at <c>+0x2c</c>, both
+    /// builds alike. <c>CGuiQuickButton::SetButtonFeat</c> (Linux nm @0x6aefa0, Windows rva 0x867070) copies the icon;
+    /// <c>CGuiCreatureMenu::RadialMenuUseFeat</c> (@0x73d540 / rva 0x998520) sends a feat whose flag is set straight to
+    /// <c>PerformFeat</c> on the caster, and opens the targeting cursor for one whose flag is clear.</summary>
+    public static readonly int FeatIconResRef = Field<byte>("CNWFeat", "iconResRef", count: 16);
+    /// <inheritdoc cref="FeatIconResRef"/>
+    public static readonly int FeatTargetSelf = Field<int>("CNWFeat", "targetSelf");
+    /// <summary>CNWFeat: the spell the feat casts at <c>+0x60</c>, and CNWSpell: its <c>FeatID</c> cell at <c>+0x198</c>,
+    /// both the same on both builds. For a feat whose spell has sub-radial spells, the high word of each sub-spell's
+    /// cell is the sub-feat sent with the feat (<c>CGuiCreatureMenu::CreateFeatSubSpellMenu</c>, Linux nm @0x73b870 /
+    /// Windows rva 0x991230).</summary>
+    public static readonly int FeatSpellId = Field<uint>("CNWFeat", "spellId");
+    public static readonly int SpellFeatId = Field<uint>("CNWSpell", "featId");
+
+    /// <summary>CNWCCreatureStats: the feats that have a use count, as an array of pointers to
+    /// <c>CNWCStats_FeatUses</c> records (feat id at <c>+0x0</c>, uses left at <c>+0x2</c>) and its length; both builds
+    /// alike. <c>CNWCCreatureStats::GetFeatRemainingUses</c> (Linux nm @0x74ee70, Windows rva 0x7f3df0) walks it, and
+    /// answers 100 for an owned feat it does not list.</summary>
+    public static readonly int StatsFeatUsesPtr = Field<IntPtr>("CNWCCreatureStats", "featUsesPtr");
+    /// <inheritdoc cref="StatsFeatUsesPtr"/>
+    public static readonly int StatsFeatUsesCount = Field<int>("CNWCCreatureStats", "featUsesCount");
+    /// <inheritdoc cref="StatsFeatUsesPtr"/>
+    public static readonly int FeatUsesFeat = Field<ushort>("CNWCStats_FeatUses", "feat");
+    /// <inheritdoc cref="StatsFeatUsesPtr"/>
+    public static readonly int FeatUsesLeft = Field<byte>("CNWCStats_FeatUses", "usesLeft");
+
+    /// <summary>CNWCCreature: the pointer to its <c>CExoArrayList</c> of <c>CNWCStats_SpellLikeAbility</c> records
+    /// (12 bytes: spell id, ready flag, caster level), one record per use. <c>CNWCCreature::GetSpellLikeAbilityUsesLeft</c>
+    /// (Linux nm @0x728ed0, Windows rva 0x8017c0) counts the ready records of one spell and caster level.</summary>
+    public static readonly int CreatureSlaList = Field<CX.Engine.CExoArrayListPtr>("CNWCCreature", "slaList");
+    /// <inheritdoc cref="CreatureSlaList"/>
+    public static readonly int SlaStride = Field("CNWCStats_SpellLikeAbility", "stride");
+    /// <inheritdoc cref="CreatureSlaList"/>
+    public static readonly int SlaSpellId = Field<uint>("CNWCStats_SpellLikeAbility", "spellId");
+    /// <inheritdoc cref="CreatureSlaList"/>
+    public static readonly int SlaReady = Field<int>("CNWCStats_SpellLikeAbility", "ready");
+    /// <inheritdoc cref="CreatureSlaList"/>
+    public static readonly int SlaCasterLevel = Field<byte>("CNWCStats_SpellLikeAbility", "casterLevel");
 
     /// <summary>CNWSpell: TLK name/desc, school, target bitmask, innate level, master spell, allowed metamagic, hostile flag.</summary>
     public static readonly int SpellName = Field<uint>("CNWSpell", "name");

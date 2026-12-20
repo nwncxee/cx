@@ -351,6 +351,9 @@ internal sealed class SpellInfo
     public uint MasterSpellId = uint.MaxValue;
     /// <summary>Data-driven sub-radial spell IDs from <c>CNWSpell::m_pSubRadialSpell</c> (<c>SubRadSpell1..8</c>).</summary>
     public uint[] SubSpells = Array.Empty<uint>();
+    /// <summary>The spell's <c>FeatID</c> cell. On a sub-radial spell of a feat's spell, its high word is the
+    /// sub-feat the engine sends with the feat.</summary>
+    public uint FeatId;
     public byte[] NameUtf8 = Array.Empty<byte>();
 
     /// <summary>Effective master spell ID (equals <see cref="SpellId"/> for non-sub-radial spells).</summary>

@@ -816,7 +816,7 @@ flow in slot order; no rows is vanilla order, *Reset layout* drops the root kind
 | `spellbook.rp<key>.*` | — | radial profiles (`KnobBag "rp"`) | | H | | — | per-(server host, character) configured multi-page spell radial wedges |
 | `spellbook.rn<key>.*` | — | radial page names (`KnobBag "rn"`) | | H | | — | per-(server host, character) custom page names for each radial profile |
 | `spellbook.ex<key>.*` | — | quickcast exclusions (`KnobBag "ex"`) | | H | | — | per-(server host, character) excluded spell IDs for Quickcast |
-| `spellbook.bs<key>.*` | — | buff sequences (`KnobBag "bs"`) | | H | | — | per-character auto-buff sequences: `spell,class,domain,meta,flags` steps separated by `;` |
+| `spellbook.bs<key>.*` | — | buff sequences (`KnobBag "bs"`) | | H | | — | per-character auto-buff sequences: steps separated by `;`, a spell as `spell,class,domain,meta,flags`, a feat as `f<feat>` or `f<feat>,<sub-feat>`, a spell-like ability as `a<spell>,<caster level>` |
 | `spellbook.ba<key>` | — | selected buff sequence (`KnobBag "ba"`) | | H | | — | per-character name of the sequence the Buffs tab has selected |
 | `spellbook.bk<key>.*` | — | buff sequence hotkeys (`KnobBag "bk"`) | | H | | — | per-(server host, character) key or chord that runs each sequence, set from the Buffs tab |
 | `spellbook.mg<key>` | — | storage migration marks (`KnobBag "mg"`) | | H | | — | per-(server host, character) mark that older per-port entries were copied to the port-less key, so a later delete is not undone |

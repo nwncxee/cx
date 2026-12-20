@@ -98,6 +98,8 @@ internal sealed partial class SpellbookWindow
         BuffDown,
         BuffRemove,
         BuffKey,
+        BuffAdd,
+        BuffRow,
     }
 
     private readonly record struct HitRect(
@@ -285,6 +287,12 @@ internal sealed partial class SpellbookWindow
 
     public bool DragIcon(out SpellIconQuad quad)
     {
+        if (Open && _buffDragActive && _buffDragIcon.Length > 0)
+        {
+            float sz = 28f * _s;
+            quad = new SpellIconQuad(_buffDragIcon, _mx - sz * 0.5f, _my - sz * 0.5f, sz, sz, 0.92f, Meta: _buffDragMeta);
+            return true;
+        }
         if (Open && _dragActive && !string.IsNullOrEmpty(_dragIcon))
         {
             float sz = 28f * _s;
@@ -374,6 +382,16 @@ internal sealed partial class SpellbookWindow
             if (button == ButtonLeft)
             {
                 _hasPressed = false;
+                if (_buffDragArmed || _buffDragActive)
+                {
+                    bool drop = _buffDragActive;
+                    int from = _buffDragFrom;
+                    _buffDragArmed = false;
+                    _buffDragActive = false;
+                    if (drop) HandleBuffDrop(x, y, from);
+                    CancelBuffDrag();
+                    return true;
+                }
                 if (_dragActive)
                 {
                     _dragArmed = false;
@@ -473,6 +491,17 @@ internal sealed partial class SpellbookWindow
             return true;
         }
 
+        if (_buffDragArmed && !_buffDragActive)
+        {
+            float bdx = x - _buffDragX, bdy = y - _buffDragY, bt = 5f * _s;
+            if (bdx * bdx + bdy * bdy > bt * bt)
+            {
+                _buffDragActive = true;
+                _tooltip.Cut();
+            }
+        }
+        if (_buffDragActive) return true;
+
         if (_dragArmed && !_dragActive)
         {
             float dx = x - _dragStartX;
@@ -570,10 +599,11 @@ internal sealed partial class SpellbookWindow
 
         if (sdlKey == SdlKEscape)
         {
-            if (_dragActive || _dragArmed)
+            if (_dragActive || _dragArmed || _buffDragActive || _buffDragArmed)
             {
                 _dragArmed = false;
                 _dragActive = false;
+                CancelBuffDrag();
                 return true;
             }
             if (_searchFocused)
@@ -672,10 +702,14 @@ internal sealed partial class SpellbookWindow
         float curY = Y + titleH + gap;
         if (snap.Classes.Count == 0)
         {
-            string emptyMsg = "No spellcasting classes on this character.";
-            float mw = UiText.Measure(text, emptyMsg);
-            UiText.Draw(fg, text, emptyMsg, X + (W - mw) * 0.5f, curY + 40f * _s + text.Ascent, Tx2, X + W - pad, _openAlpha);
-            _tooltip.Leave();
+            // No class casts spells: the book is its Buffs tab, where feats and spell-like abilities still sequence.
+            ShowBuffTab(true);
+            float tabH = ClassBarHPx * _s;
+            DrawBuffTabPill(skin, bg, fg, small, X + pad, curY, tabH, X + W - pad, CenterBaseline(curY, tabH, small),
+                5f * _s, MathF.Max(1f, 1.25f * _s));
+            bool hoveredRow = DrawBuffsTab(snap, skin, bg, fg, text, small, icons, curY + tabH + gap, pad, gap);
+            if (!hoveredRow || Placing || HasOverlay)
+                _tooltip.Leave();
             return;
         }
 
@@ -1595,7 +1629,7 @@ internal sealed partial class SpellbookWindow
         _searchFocused = h.Kind == HitKind.SearchBox;
         if (h.Kind != HitKind.ClearLevel)
             _confirmClearLevel = -1;
-        if (HandleBuffHit(h, button)) return;
+        if (HandleBuffHit(h, button, x, y)) return;
 
         if (h.Kind == HitKind.KnownRow)
         {
@@ -1807,6 +1841,7 @@ internal sealed partial class SpellbookWindow
         Mover?.Cancel();
         _dragArmed = false;
         _dragActive = false;
+        CancelBuffDrag();
         _pressBtn = 0;
         _hasPressed = false;
         _modalPress = 0;
@@ -2019,6 +2054,11 @@ internal sealed partial class SpellbookWindow
 
     private void HandleSpellDrop(float x, float y)
     {
+        if (_buffPillRect.Contains(x, y))
+        {
+            OnBuffDropSpell?.Invoke(x, y, _dragSpellId, _dragClassIdx, _dragDomainLevel, _dragMeta, _dragSpontaneous);
+            return;
+        }
         long packed = RustHost.SpellPackId(
             (ushort)_dragSpellId, _dragClassIdx, _dragDomainLevel, _dragMeta, _dragSpontaneous);
         if (OnDropQuickbar?.Invoke(x, y, packed) == true)

@@ -473,7 +473,14 @@ mod tests {
     fn ffi_buff_seq_codec_and_run_are_null_safe() {
         use cx_core::services::autobuff::{BUFF_ACT_CAST, BUFF_ACT_DONE, BUFF_ACT_NONE};
         unsafe {
-            let steps = [BuffStep { spell_id: 102, class_idx: 1, domain_level: 0, meta: 2, flags: 0 }];
+            let steps = [BuffStep {
+                spell_id: 102,
+                class_idx: 1,
+                domain_level: 0,
+                meta: 2,
+                flags: 0,
+                ..BuffStep::default()
+            }];
             let mut buf = [0u8; 32];
             let n = cxrs_spell_encode_buff_seq(steps.as_ptr(), 1, buf.as_mut_ptr(), 32);
             assert_eq!(&buf[..n as usize], b"102,1,0,2,0");

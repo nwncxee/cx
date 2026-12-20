@@ -418,6 +418,7 @@ global using unsafe SendSpellMemorizeFn = delegate* unmanaged<nint, byte, uint, 
 global using unsafe SendSpellUnmemorizeFn = delegate* unmanaged<nint, byte, byte, byte, void>;
 global using unsafe PerformCastSpellFn = delegate* unmanaged<nint, uint, uint, CX.Engine.VectorArg, byte, byte, byte, int, void>;
 global using unsafe PerformCastSlaFn = delegate* unmanaged<nint, uint, byte, uint, CX.Engine.VectorArg, void>;
+global using unsafe PerformFeatFn = delegate* unmanaged<nint, int, uint, nint, void>;
 global using unsafe RulesMetaMagicCostFn = delegate* unmanaged<nint, byte, byte>;
 global using unsafe RulesGetFeatFn = delegate* unmanaged<nint, ushort, nint>;
 global using unsafe SpellGetLevelFn = delegate* unmanaged<nint, byte, byte>;
@@ -2662,6 +2663,8 @@ public readonly unsafe partial struct CNWCCreature(IntPtr ptr)
     public void PerformCastSla(uint spellId, byte casterLevel, uint targetOid, VectorArg pos) => EngineFn.PerformCastSla(Ptr, spellId, casterLevel, targetOid, pos);
     /// <inheritdoc cref="SymbolMap.PerformCastSpell"/>
     public void PerformCastSpell(uint spellId, uint targetOid, VectorArg pos, byte classIdx, byte domainLevel, byte metaMagic, int spontaneous) => EngineFn.PerformCastSpell(Ptr, spellId, targetOid, pos, classIdx, domainLevel, metaMagic, spontaneous);
+    /// <inheritdoc cref="SymbolMap.PerformFeat"/>
+    public void PerformFeat(int feat, uint targetOid, IntPtr pos) => EngineFn.PerformFeat(Ptr, feat, targetOid, pos);
     /// <inheritdoc cref="EngineLayout.CreaturePlated"/>
     public ref int Plated => ref *(int*)(Ptr + EngineLayout.CreaturePlated);
     /// <inheritdoc cref="SymbolMap.PlayFootstep"/>
@@ -2674,6 +2677,8 @@ public readonly unsafe partial struct CNWCCreature(IntPtr ptr)
     public void SetPosition(VectorArg pos) => ((delegate* unmanaged<IntPtr, VectorArg, void>)SetPositionFn)(Ptr, pos);
     /// <inheritdoc cref="EngineLayout.CreatureSetPositionSlot"/>
     public IntPtr SetPositionFn => *(IntPtr*)(*(IntPtr*)Ptr + EngineLayout.CreatureSetPositionSlot);
+    /// <inheritdoc cref="EngineLayout.CreatureSlaList"/>
+    public ref CExoArrayListPtr SlaList => ref *(CExoArrayListPtr*)(Ptr + EngineLayout.CreatureSlaList);
     /// <inheritdoc cref="EngineLayout.CreatureSoftStep"/>
     public ref int SoftStep => ref *(int*)(Ptr + EngineLayout.CreatureSoftStep);
     /// <inheritdoc cref="SymbolMap.SpawnHitVisuals"/>
@@ -2717,6 +2722,10 @@ public readonly unsafe partial struct CNWCCreatureStats(IntPtr ptr)
     public ref byte Damage => ref *(byte*)(Ptr + EngineLayout.StatsDamage);
     /// <inheritdoc cref="EngineLayout.StatsDmVisible"/>
     public ref int DmVisible => ref *(int*)(Ptr + EngineLayout.StatsDmVisible);
+    /// <inheritdoc cref="EngineLayout.StatsFeatUsesCount"/>
+    public ref int FeatUsesCount => ref *(int*)(Ptr + EngineLayout.StatsFeatUsesCount);
+    /// <inheritdoc cref="EngineLayout.StatsFeatUsesPtr"/>
+    public ref IntPtr FeatUsesPtr => ref *(IntPtr*)(Ptr + EngineLayout.StatsFeatUsesPtr);
     /// <inheritdoc cref="EngineLayout.StatsFeatsCount"/>
     public ref int FeatsCount => ref *(int*)(Ptr + EngineLayout.StatsFeatsCount);
     /// <inheritdoc cref="EngineLayout.StatsFeatsPtr"/>
@@ -3074,6 +3083,19 @@ public readonly unsafe partial struct CNWCPlayer(IntPtr ptr)
     public ref uint PlayerNameLen => ref *(uint*)(Ptr + EngineLayout.PlayerAccountNameLen);
 }
 
+/// <summary>Typed view of an engine <c>CNWCStats_FeatUses*</c>.</summary>
+public readonly unsafe partial struct CNWCStats_FeatUses(IntPtr ptr)
+{
+    /// <summary>The engine object.</summary>
+    public readonly IntPtr Ptr = ptr;
+    /// <summary>No object.</summary>
+    public bool IsNull => Ptr == IntPtr.Zero;
+    /// <inheritdoc cref="EngineLayout.FeatUsesFeat"/>
+    public ref ushort Feat => ref *(ushort*)(Ptr + EngineLayout.FeatUsesFeat);
+    /// <inheritdoc cref="EngineLayout.FeatUsesLeft"/>
+    public ref byte UsesLeft => ref *(byte*)(Ptr + EngineLayout.FeatUsesLeft);
+}
+
 /// <summary>Typed view of an engine <c>CNWCStats_Spell*</c>.</summary>
 public readonly unsafe partial struct CNWCStats_Spell(IntPtr ptr)
 {
@@ -3089,6 +3111,23 @@ public readonly unsafe partial struct CNWCStats_Spell(IntPtr ptr)
     public ref int Readied => ref *(int*)(Ptr + EngineLayout.MemSpellReadied);
     /// <inheritdoc cref="EngineLayout.MemSpellId"/>
     public ref uint SpellId => ref *(uint*)(Ptr + EngineLayout.MemSpellId);
+}
+
+/// <summary>Typed view of an engine <c>CNWCStats_SpellLikeAbility*</c>.</summary>
+public readonly unsafe partial struct CNWCStats_SpellLikeAbility(IntPtr ptr)
+{
+    /// <summary>The engine object.</summary>
+    public readonly IntPtr Ptr = ptr;
+    /// <summary>No object.</summary>
+    public bool IsNull => Ptr == IntPtr.Zero;
+    /// <inheritdoc cref="EngineLayout.SlaCasterLevel"/>
+    public ref byte CasterLevel => ref *(byte*)(Ptr + EngineLayout.SlaCasterLevel);
+    /// <inheritdoc cref="EngineLayout.SlaReady"/>
+    public ref int Ready => ref *(int*)(Ptr + EngineLayout.SlaReady);
+    /// <inheritdoc cref="EngineLayout.SlaSpellId"/>
+    public ref uint SpellId => ref *(uint*)(Ptr + EngineLayout.SlaSpellId);
+    /// <inheritdoc cref="EngineLayout.SlaStride"/>
+    public CNWCStats_SpellLikeAbility this[int i] => new(Ptr + i * EngineLayout.SlaStride);
 }
 
 /// <summary>Typed view of an engine <c>CNWCStore*</c>.</summary>
@@ -3207,8 +3246,14 @@ public readonly unsafe partial struct CNWFeat(IntPtr ptr)
     public readonly IntPtr Ptr = ptr;
     /// <summary>No object.</summary>
     public bool IsNull => Ptr == IntPtr.Zero;
+    /// <inheritdoc cref="EngineLayout.FeatIconResRef"/>
+    public Span<byte> IconResRef { [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)] get => new((void*)(Ptr + EngineLayout.FeatIconResRef), 16); }
     /// <inheritdoc cref="EngineLayout.FeatName"/>
     public ref uint Name => ref *(uint*)(Ptr + EngineLayout.FeatName);
+    /// <inheritdoc cref="EngineLayout.FeatSpellId"/>
+    public ref uint SpellId => ref *(uint*)(Ptr + EngineLayout.FeatSpellId);
+    /// <inheritdoc cref="EngineLayout.FeatTargetSelf"/>
+    public ref int TargetSelf => ref *(int*)(Ptr + EngineLayout.FeatTargetSelf);
 }
 
 /// <summary>Typed view of an engine <c>CNWItemProperty*</c>.</summary>
@@ -3279,6 +3324,8 @@ public readonly unsafe partial struct CNWSpell(IntPtr ptr)
     public bool IsNull => Ptr == IntPtr.Zero;
     /// <inheritdoc cref="EngineLayout.SpellDesc"/>
     public ref uint Desc => ref *(uint*)(Ptr + EngineLayout.SpellDesc);
+    /// <inheritdoc cref="EngineLayout.SpellFeatId"/>
+    public ref uint FeatId => ref *(uint*)(Ptr + EngineLayout.SpellFeatId);
     /// <inheritdoc cref="EngineLayout.SpellHostileSetting"/>
     public ref int HostileSetting => ref *(int*)(Ptr + EngineLayout.SpellHostileSetting);
     /// <inheritdoc cref="EngineLayout.SpellIconResRef"/>
@@ -7047,6 +7094,10 @@ public static unsafe class EngineFn
     private static bool _PerformCastSlaDone;
     /// <inheritdoc cref="SymbolMap.PerformCastSla"/>
     public static PerformCastSlaFn PerformCastSla => (PerformCastSlaFn)(_PerformCastSlaDone ? _PerformCastSla : Resolve(ref _PerformCastSla, ref _PerformCastSlaDone, SymbolMap.PerformCastSla));
+    private static IntPtr _PerformFeat;
+    private static bool _PerformFeatDone;
+    /// <inheritdoc cref="SymbolMap.PerformFeat"/>
+    public static PerformFeatFn PerformFeat => (PerformFeatFn)(_PerformFeatDone ? _PerformFeat : Resolve(ref _PerformFeat, ref _PerformFeatDone, SymbolMap.PerformFeat));
     private static IntPtr _RulesMetaMagicCost;
     private static bool _RulesMetaMagicCostDone;
     /// <inheritdoc cref="SymbolMap.RulesMetaMagicCost"/>
@@ -10500,6 +10551,12 @@ public static unsafe class EngineHooks
     /// <summary>Chains onto <see cref="SymbolMap.PerformCastSla"/>; returns the slot holding the next layer, or null.</summary>
     public static PerformCastSlaFn* ChainPerformCastSla(this HookService h, PerformCastSlaFn handler, int priority) =>
         (PerformCastSlaFn*)h.Chain(SymbolMap.PerformCastSla, (IntPtr)handler, priority);
+    /// <summary>Hooks <see cref="SymbolMap.PerformFeat"/>; returns the original, or null.</summary>
+    public static PerformFeatFn InstallPerformFeat(this HookService h, PerformFeatFn handler) =>
+        (PerformFeatFn)h.Install(SymbolMap.PerformFeat, (IntPtr)handler);
+    /// <summary>Chains onto <see cref="SymbolMap.PerformFeat"/>; returns the slot holding the next layer, or null.</summary>
+    public static PerformFeatFn* ChainPerformFeat(this HookService h, PerformFeatFn handler, int priority) =>
+        (PerformFeatFn*)h.Chain(SymbolMap.PerformFeat, (IntPtr)handler, priority);
     /// <summary>Hooks <see cref="SymbolMap.RulesMetaMagicCost"/>; returns the original, or null.</summary>
     public static RulesMetaMagicCostFn InstallRulesMetaMagicCost(this HookService h, RulesMetaMagicCostFn handler) =>
         (RulesMetaMagicCostFn)h.Install(SymbolMap.RulesMetaMagicCost, (IntPtr)handler);
