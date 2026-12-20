@@ -21,9 +21,142 @@ public sealed unsafe partial class AlloyRenderer
     /// <summary>The slot's interned <see cref="DrawRecipe"/> -- the stable half the engine path re-read off
     /// <c>Part</c>/<c>MdlNode</c>/<c>Material</c>/<c>VertexPrimitive</c> every frame.</summary>
     internal static readonly int[] _oDbRecipe = Minus1(new int[MaxOwned]);
+    private sealed class PlayerLodState { public int PlayerRoot; }
+    private static readonly PlayerLodState _playerLod = new();
+
+    /// <summary>Reset cached player root object index on area transitions.</summary>
+    internal static void ResetPlayerRoot() => _playerLod.PlayerRoot = 0;
+
+    /// <summary>Override cached player root object index for off-device self-checks.</summary>
+    internal static void SetPlayerRootForCheck(int rootObj) => _playerLod.PlayerRoot = rootObj;
+
+    private static int ResolvePlayerRoot()
+    {
+        if (!SceneDb.Scenes.Valid(_dbPassScene) || !SceneDb.SceneIsWorld[_dbPassScene.Index])
+            return 0;
+        uint sceneVal = _dbPassScene.Value;
+        IntPtr me = CX.Services.Camera.CameraService.PlayerCreature();
+        if (me != IntPtr.Zero)
+        {
+            IntPtr body = new CNWCCreature(me).GetModel(0xff, 1);
+            if (body != IntPtr.Zero)
+            {
+                DbId id = Seam.Facade.ObjectId(body);
+                if (SceneDb.Objects.Valid(id))
+                {
+                    DbId root = SceneDb.ObjRunRoot[id.Index];
+                    int idx = SceneDb.Objects.Valid(root) ? root.Index : id.Index;
+                    if (SceneDb.ObjScene[idx].Value == sceneVal || SceneDb.ObjScene[id.Index].Value == sceneVal)
+                        return idx;
+                }
+            }
+        }
+        DbId cam = SceneInputs.DbWorldCamera;
+        if (SceneDb.Cameras.Valid(cam))
+        {
+            DbId follow = SceneDb.CamFollow[cam.Index];
+            if (SceneDb.Objects.Valid(follow))
+            {
+                DbId root = SceneDb.ObjRunRoot[follow.Index];
+                int idx = SceneDb.Objects.Valid(root) ? root.Index : follow.Index;
+                if (SceneDb.ObjScene[idx].Value == sceneVal || SceneDb.ObjScene[follow.Index].Value == sceneVal)
+                    return idx;
+            }
+        }
+        int rateRoot = DbAnim.RatePlayerRoot;
+        if (rateRoot > 0 && SceneDb.Objects.LiveAt(rateRoot))
+        {
+            DbId root = SceneDb.ObjRunRoot[rateRoot];
+            int idx = SceneDb.Objects.Valid(root) ? root.Index : rateRoot;
+            if (SceneDb.ObjScene[idx].Value == sceneVal || SceneDb.ObjScene[rateRoot].Value == sceneVal)
+                return idx;
+        }
+        return 0;
+    }
+
+    private static void RefreshPlayerRoot()
+    {
+        int cur = ResolvePlayerRoot();
+        int prev = _playerLod.PlayerRoot;
+        _playerLod.PlayerRoot = cur;
+        if (cur == prev) return;
+        bool changed = false;
+        for (int i = 0; i < _ownCount; i++)
+        {
+            if (!DbSlot(i) || _dSph[i].Radius >= NeverCull) continue;
+            float want = CullBoxFlags(i, _dSph[i].Radius);
+            if (_dBox[i].Max.W == want) continue;
+            _dBox[i].Max.W = want;
+            MarkSphereDirty(i);
+            changed = true;
+        }
+        if (changed)
+        {
+            CasterPass.ListChanged();
+            CasterPass.ShadowInvalidate();
+        }
+    }
+
+    /// <summary>Classify whether DB slot <paramref name="i"/> belongs to a character (creature or attached gear)
+    /// and/or to the local player character.</summary>
+    internal static void ClassifySlotCharacter(int i, out bool isChar, out bool isPlayer)
+    {
+        isChar = false;
+        isPlayer = false;
+        if (!DbSlot(i)) return;
+        int part = _oDbPart[i];
+        if ((uint)part >= (uint)SceneDb.MaxParts) return;
+        DbId o = SceneDb.PartObj[part];
+        if (!SceneDb.Objects.Valid(o)) return;
+        int playerRoot = _playerLod.PlayerRoot;
+        DbId runRoot = SceneDb.ObjRunRoot[o.Index];
+        if (SceneDb.Objects.Valid(runRoot))
+        {
+            int ri = runRoot.Index;
+            if (playerRoot > 0 && ri == playerRoot)
+            {
+                isChar = true;
+                isPlayer = true;
+                return;
+            }
+            if ((SceneDb.ObjFlags[ri] & ObjFlag.Creature) != 0
+                || (SceneDb.ObjSeamFlags[ri] & (uint)SeamFlag.Character) != 0)
+                isChar = true;
+        }
+        for (int hop = 0; hop < 8 && SceneDb.Objects.Valid(o); hop++)
+        {
+            int oi = o.Index;
+            if (playerRoot > 0 && oi == playerRoot)
+            {
+                isChar = true;
+                isPlayer = true;
+                return;
+            }
+            if ((SceneDb.ObjFlags[oi] & ObjFlag.Creature) != 0
+                || (SceneDb.ObjSeamFlags[oi] & (uint)SeamFlag.Character) != 0)
+                isChar = true;
+            o = SceneDb.ObjAttachTo[oi];
+        }
+    }
+
+    /// <summary>Encoded <see cref="CullBox.Max"/> W tag bits for DB slot <paramref name="i"/>.</summary>
+    internal static float CullBoxFlags(int i, float rad)
+    {
+        ClassifySlotCharacter(i, out bool isChar, out bool isPlayer);
+        bool isSmall = !isChar && SmallPropFlag(i, rad) > 0.5f;
+        return RustHost.P19AsyncLodBoxFlags(isChar, isPlayer, isSmall);
+    }
+
+    private static bool DbCharacterFullDetail(int slot)
+    {
+        ClassifySlotCharacter(slot, out bool isChar, out bool isPlayer);
+        return isChar && (!Lod.Chars.V || (Lod.PlayerFull.V && isPlayer));
+    }
+
     /// <summary>Per-record tight world AABBs and cull tags (<c>CxCullBox</c>, binding 15), parallel to
     /// <see cref="_dSph"/>: <c>Min.xyz..Max.xyz</c> is the tight world box, <c>Min.W</c> is the encoded HLOD
-    /// chunk-switch tag (<see cref="CullPass.EncodeHlod"/>), and <c>Max.W</c> is <c>1f</c> for small clutter props.</summary>
+    /// chunk-switch tag (<see cref="CullPass.EncodeHlod"/>), and <c>Max.W</c> carries cull tag bits
+    /// (<see cref="CullPass.BoxFlagSmallProp"/>, <see cref="CullPass.BoxFlagCharacter"/>, <see cref="CullPass.BoxFlagPlayer"/>).</summary>
     private static readonly CullBox[] _dBox = new CullBox[MaxRecords];
 
     /// <summary>Stamp slot <paramref name="slot"/>'s HLOD chunk-switch tag (<see cref="CullPass.EncodeHlod"/>)
@@ -961,11 +1094,11 @@ public sealed unsafe partial class AlloyRenderer
     }
 
     /// <summary>A DB caster's two coarse runs, for the staging the per-view dispatch picks a level out of.
-    /// False (and zeros) = not a DB part, or one whose model ships a <c>.lod</c>: it bakes its one range in every view.</summary>
+    /// False (and zeros) = not a DB part, one whose model ships a <c>.lod</c>, or a character held at full detail.</summary>
     internal static bool DbCasterLevels(int slot, out uint cnt1, out uint first1, out uint cnt2, out uint first2)
     {
         cnt1 = 0; first1 = 0; cnt2 = 0; first2 = 0;
-        return DbSlot(slot) && !DbAuthoredLod(slot)
+        return DbSlot(slot) && !DbAuthoredLod(slot) && !DbCharacterFullDetail(slot)
                && ArenaLevels(DrawRecipe.Range(_oDbRecipe[slot]), out cnt1, out first1, out cnt2, out first2);
     }
 
@@ -1243,16 +1376,16 @@ public sealed unsafe partial class AlloyRenderer
         }
         else
         {
-            float smallFlag = SmallPropFlag(i, rad);
+            float boxFlags = CullBoxFlags(i, rad);
             if (cb.Min.X > cb.Max.X && HasBox(in _oBox[i]))
             {
                 ref Box ob = ref _oBox[i];
                 cb.Min = new Vector4(ob.Min, hlodW);
-                cb.Max = new Vector4(ob.Max, smallFlag);
+                cb.Max = new Vector4(ob.Max, boxFlags);
             }
             else
             {
-                cb.Max.W = smallFlag;
+                cb.Max.W = boxFlags;
             }
         }
         // The caster sphere is the same bound, GEOMETRIC even for the exempted kinds, with a skinned part's

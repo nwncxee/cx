@@ -16,7 +16,8 @@ internal struct CullPlanes { private CullPlane _e; }
 /// <summary>Per-record tight world AABB and cull tags, parallel to <c>_dSph</c> (<c>CxCullBox</c>, binding 15):
 /// <c>Min.xyz</c>/<c>Max.xyz</c> hold the tight world box (with <c>Min.X &gt; Max.X</c> or both zero falling back
 /// to the bounding sphere); <c>Min.W</c> holds the encoded HLOD chunk-switch tag (<see cref="CullPass.EncodeHlod"/>);
-/// <c>Max.W</c> is <c>1f</c> for small non-tile, non-creature clutter props subject to <c>Lod.SmallPx</c>.</summary>
+/// <c>Max.W</c> holds integer tag bits (<see cref="CullPass.BoxFlagSmallProp"/>,
+/// <see cref="CullPass.BoxFlagCharacter"/>, <see cref="CullPass.BoxFlagPlayer"/>).</summary>
 [StructLayout(LayoutKind.Sequential)]
 internal struct CullBox
 {
@@ -37,6 +38,8 @@ internal struct CullBlock
     public float MaxLod, LodPx, LodScale, FogCull, ClipZ;
     public int DrawN, HiZ, Rej, CompactBelow, NoSortFrom, NoSortTo, SortEnd;
     public float LodPx1, LodPx2, HlodDist, SmallPx;
+    public float CharLodPx1, CharLodPx2;
+    public int PlayerFull;
 
     /// <summary>The GLSL against this struct. A member moved in either file stages every term after it into
     /// its neighbour -- a wrong frustum plane, with nothing in the log.</summary>
@@ -57,6 +60,8 @@ internal struct CullBlock
             ("uSortEnd", Std140.At(ref b, ref b.SortEnd)),
             ("uLodPx1", Std140.At(ref b, ref b.LodPx1)), ("uLodPx2", Std140.At(ref b, ref b.LodPx2)),
             ("uHlodDist", Std140.At(ref b, ref b.HlodDist)), ("uSmallPx", Std140.At(ref b, ref b.SmallPx)),
+            ("uCharLodPx1", Std140.At(ref b, ref b.CharLodPx1)), ("uCharLodPx2", Std140.At(ref b, ref b.CharLodPx2)),
+            ("uPlayerFull", Std140.At(ref b, ref b.PlayerFull)),
         ]);
     }
 }
@@ -84,6 +89,9 @@ internal static unsafe class CullPass
     internal const float HlodChunkSize = 40f;
     /// <summary>HLOD chunk-switch modes encoded in <see cref="CullBox.Min"/>'s W lane.</summary>
     internal const int HlodNone = 0, HlodMember = 1, HlodProxy = 2;
+    /// <summary>Exact bitmask flags encoded in <see cref="CullBox.Max"/>'s W lane (shared with <c>cx_cull_c.glsl</c>
+    /// and <c>cx_core::alloy::async_jobs</c>).</summary>
+    internal const uint BoxFlagSmallProp = 1u, BoxFlagCharacter = 2u, BoxFlagPlayer = 4u;
 
     /// <summary>Encode a 4x4 tile chunk coordinate (<paramref name="cx"/>, <paramref name="cy"/> in [-128, 127]) and
     /// <paramref name="mode"/> (0 = none, 1 = member tile, 2 = merged chunk proxy) into a normal finite float32 in
@@ -289,6 +297,30 @@ internal static unsafe class CullPass
                      "a leaf-card level's gain does not ride above its count");
         check.Expect(lc0 == 100 && lf0 == 10, "a leaf-card level is picked by its part's size");
         check.Expect(lc1 == 50 && lf1 == 200 && lc2 == 20 && lf2 == 300, "a leaf-card level's count is not read under its gain");
+
+        // Character and player LOD overrides via CullBox.Max.W tag bits.
+        CullBlock charBlk = blk;
+        charBlk.CharLodPx1 = 50f;
+        charBlk.CharLodPx2 = 20f;
+        charBlk.PlayerFull = 1;
+        var charBox = new CullBox { Max = new Vector4(0f, 0f, 0f, BoxFlagCharacter) };
+        var playerBox = new CullBox { Max = new Vector4(0f, 0f, 0f, BoxFlagCharacter | BoxFlagPlayer) };
+        // mid: px=72 (world LOD1, char LOD0); far: px=27 (world LOD2, char LOD1, player LOD0)
+        CullPassVk.ResolveDrawLod(in charBlk, in full, in mid, in charBox, ran: true, out int cmc, out int cmf, out _);
+        CullPassVk.ResolveDrawLod(in charBlk, in full, in far, in charBox, ran: true, out int cfc, out int cff, out _);
+        CullPassVk.ResolveDrawLod(in charBlk, in full, in far, in playerBox, ran: true, out int pfc, out int pff, out _);
+        check.Expect(cmc == 100 && cmf == 10 && cfc == 50 && cff == 200,
+                     "ResolveDrawLod applies character thresholds when BoxFlagCharacter is set");
+        check.Expect(pfc == 100 && pff == 10,
+                     "ResolveDrawLod keeps player parts at LOD0 when PlayerFull is set");
+        charBlk.PlayerFull = 0;
+        CullPassVk.ResolveDrawLod(in charBlk, in full, in far, in playerBox, ran: true, out int pf0c, out int pf0f, out _);
+        check.Expect(pf0c == 50 && pf0f == 200,
+                     "ResolveDrawLod applies character thresholds to player when PlayerFull is 0");
+        charBlk.CharLodPx1 = 0f;
+        CullPassVk.ResolveDrawLod(in charBlk, in full, in far, in charBox, ran: true, out int cofc, out int coff, out _);
+        check.Expect(cofc == 100 && coff == 10,
+                     "ResolveDrawLod keeps characters at LOD0 when CharLodPx1 is 0");
     }
 
     /// <summary>One draw's source record, written where the batch walk already writes the same draw's
@@ -499,6 +531,23 @@ internal static unsafe class CullPass
         Emulate(lodSrc, lodSph, drawN, groups, planes, vp, 0.5f, 540f, compactBelow, eye, key, cmd, outSlot, cnt,
                 box: boxes, smallPx: 3.5f);
         check.Expect(cnt[1] == 3, "...while an equal-size non-clutter draw survives");
+        boxes[5].Max.W = BoxFlagCharacter;
+        Emulate(lodSrc, lodSph, drawN, groups, planes, vp, 0.5f, 540f, compactBelow, eye, key, cmd, outSlot, cnt,
+                box: boxes, smallPx: 3.5f);
+        check.Expect(cnt[1] == 3, "...and a character-tagged draw is never small-prop culled");
+
+        // Character & player mesh LOD overrides in Emulate parity path.
+        // Draw 2 (z=-30, r=1 -> px=36): world=LOD2 (10), char (50/20)=LOD1 (20), player(full=1)=LOD0 (32).
+        boxes[0].Max.W = 0f;
+        boxes[2].Max.W = BoxFlagCharacter;
+        boxes[3].Max.W = BoxFlagCharacter | BoxFlagPlayer;
+        Emulate(lodSrc, lodSph, drawN, groups, planes, vp, 0f, 540f, compactBelow, eye, key, cmd, outSlot, cnt,
+                box: boxes, lodPx1: 100f, lodPx2: 40f, charLodPx1: 50f, charLodPx2: 20f, playerFull: 1);
+        check.Expect(cnt[0] == 2 && cmd[1].Count == 20u && cmd[1].FirstIndex == 110u
+                  && cmd[3].Count == 33u && cmd[3].FirstIndex == 3u,
+          "GPU mesh LOD uses character thresholds for NPCs and keeps player parts at LOD0");
+        boxes[2].Max.W = 0f;
+        boxes[3].Max.W = 0f;
 
         // HLOD chunk-switch: chunk (0,0) centre=(20,20) cd=28.3m < 60m keeps member & hides proxy;
         // chunk (2,0) centre=(100,20) cd=102m >= 60m hides member & keeps proxy; hlodDist=0 hides proxies.
@@ -526,7 +575,8 @@ internal static unsafe class CullPass
                                 DrawCmdRec* cmd, int* outSlot, uint* cnt, bool scramble = false,
                                 int rejMode = 0, uint* rej = null, bool* occ = null,
                                 CullBox* box = null, int noSortFrom = 0, int noSortTo = 0, int sortEnd = int.MaxValue,
-                                float lodPx1 = 0f, float lodPx2 = 0f, float hlodDist = 0f, float smallPx = 0f)
+                                float lodPx1 = 0f, float lodPx2 = 0f, float hlodDist = 0f, float smallPx = 0f,
+                                float charLodPx1 = 0f, float charLodPx2 = 0f, int playerFull = 0)
     {
         if (sortEnd == int.MaxValue) sortEnd = groups;
         for (int g = 0; g < groups; g++) cnt[g] = 0;
@@ -543,6 +593,10 @@ internal static unsafe class CullPass
             var c = sph[slot].Centre;
             float r = sph[slot].Radius;
             CullBox bx = box != null ? box[slot] : default;
+            uint boxFlags = bx.Max.W > 0.5f ? (uint)(bx.Max.W + 0.5f) : 0u;
+            bool isSmallProp = (boxFlags & BoxFlagSmallProp) != 0u;
+            bool isCharacter = (boxFlags & BoxFlagCharacter) != 0u;
+            bool isPlayer = (boxFlags & BoxFlagPlayer) != 0u;
             bool keep = true;
             bool hiz = false;
             uint hbits = BitConverter.SingleToUInt32Bits(bx.Min.W);
@@ -582,7 +636,7 @@ internal static unsafe class CullPass
                 }
                 if (keep && !isBlended && lodScale > 0f)
                 {
-                    float effLodPx = (bx.Max.W > 0.5f && smallPx > 0f) ? MathF.Max(lodPx, smallPx) : lodPx;
+                    float effLodPx = (isSmallProp && smallPx > 0f) ? MathF.Max(lodPx, smallPx) : lodPx;
                     if (effLodPx > 0f)
                     {
                         float w = Vector4.Transform(new Vector4(c, 1f), vp).W;
@@ -602,14 +656,17 @@ internal static unsafe class CullPass
             }
             if (!keep) continue;
             uint idxCnt = b.IndexCount, firstIdx = b.FirstIndex;
-            if (lodPx1 > 0f && lodScale > 0f && r < 1e29f && (b.IndexCount1 != 0u || b.IndexCount2 != 0u))
+            bool skipLod = isPlayer && playerFull != 0;
+            float effPx1 = skipLod ? 0f : (isCharacter ? charLodPx1 : lodPx1);
+            float effPx2 = skipLod ? 0f : (isCharacter ? charLodPx2 : lodPx2);
+            if (effPx1 > 0f && lodScale > 0f && r < 1e29f && (b.IndexCount1 != 0u || b.IndexCount2 != 0u))
             {
                 float dist = Vector3.Distance(c, eye);
                 if (dist > 0f)
                 {
                     float px = 2f * r * lodScale / dist;
-                    if (px < lodPx2 && b.IndexCount2 != 0u) { idxCnt = b.IndexCount2; firstIdx = b.FirstIndex2; }
-                    else if (px < lodPx1 && b.IndexCount1 != 0u) { idxCnt = b.IndexCount1; firstIdx = b.FirstIndex1; }
+                    if (px < effPx2 && b.IndexCount2 != 0u) { idxCnt = b.IndexCount2; firstIdx = b.FirstIndex2; }
+                    else if (px < effPx1 && b.IndexCount1 != 0u) { idxCnt = b.IndexCount1; firstIdx = b.FirstIndex1; }
                 }
             }
             uint o = b.OutBase + cnt[batch]++;

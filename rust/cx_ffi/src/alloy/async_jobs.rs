@@ -8,16 +8,17 @@ use core::mem::size_of;
 
 use cx_core::alloy::async_jobs::{
     ChartLedgerHeaderOut, FrameDiffGateOut, FrameDiffKeyholeProbeOut, FrameDiffKeyholeTermsOut,
-    FrameDiffMetricsOut, FrameDiffRayHitOut, MeshLodShadowThreshOut, MovieI420LayoutOut,
-    MovieRowsOut, SlotQueueCounters, WaveJobMetaOut, WaveProbeOut, WaveResRefKey,
-    WaveRiffParamsOut, WaveTelemetrySnapshot, area_key_compute_final, area_key_fold_i64,
-    area_key_fold_placeables, area_key_fold_tileset, area_key_validate_end,
+    FrameDiffMetricsOut, FrameDiffRayHitOut, MeshLodCullThreshOut, MeshLodShadowThreshOut,
+    MovieI420LayoutOut, MovieRowsOut, SlotQueueCounters, WaveJobMetaOut, WaveProbeOut,
+    WaveResRefKey, WaveRiffParamsOut, WaveTelemetrySnapshot, area_key_compute_final,
+    area_key_fold_i64, area_key_fold_placeables, area_key_fold_tileset, area_key_validate_end,
     chart_ledger_budget_bytes, chart_ledger_expected_bytes, chart_ledger_prune_plan,
     chart_ledger_serialize, chart_ledger_unpack_body, chart_ledger_validate_header,
     cube_strip_cut, cube_strip_place, cube_strip_rotate, framediff_centre_ray_aabb,
     framediff_compare_metrics, framediff_keyhole_probe_eval, framediff_keyhole_terms,
-    framediff_select_top_k, framediff_step_gate, mesh_lod_drawn_add, mesh_lod_level,
-    mesh_lod_level_batch, mesh_lod_shadow_level, mesh_lod_shadow_thresholds, model_alloc_bytes,
+    framediff_select_top_k, framediff_step_gate, mesh_lod_box_flags, mesh_lod_character_level,
+    mesh_lod_cull_thresholds, mesh_lod_drawn_add, mesh_lod_level, mesh_lod_level_batch,
+    mesh_lod_shadow_level, mesh_lod_shadow_thresholds, model_alloc_bytes,
     model_extract_supermodel, model_held_sub, model_is_mdl_ext, model_should_sweep_entry,
     model_verify_chain_step, model_verify_eval_lookup, model_verify_index_bounds_ok,
     model_verify_mesh_bounds_ok, model_verify_name_len, model_verify_scale_agrees,
@@ -843,6 +844,72 @@ pub extern "C" fn cxrs_p19_async_lod_drawn_add(cur_tris: i64, indices: i32) -> i
     mesh_lod_drawn_add(cur_tris, indices)
 }
 
+#[unsafe(no_mangle)]
+pub extern "C" fn cxrs_p19_async_lod_box_flags(
+    is_char: u8,
+    is_player: u8,
+    is_small_prop: u8,
+) -> u32 {
+    mesh_lod_box_flags(is_char != 0, is_player != 0, is_small_prop != 0)
+}
+
+#[unsafe(no_mangle)]
+#[allow(clippy::too_many_arguments)]
+pub extern "C" fn cxrs_p19_async_lod_character_level(
+    r: f32,
+    dist: f32,
+    scale: f32,
+    chars_on: u8,
+    player_full: u8,
+    is_player: u8,
+    char_px1: f32,
+    char_px2: f32,
+    bias: f32,
+) -> i32 {
+    mesh_lod_character_level(
+        r,
+        dist,
+        scale,
+        chars_on != 0,
+        player_full != 0,
+        is_player != 0,
+        char_px1,
+        char_px2,
+        bias,
+    )
+}
+
+#[unsafe(no_mangle)]
+#[allow(clippy::too_many_arguments)]
+pub unsafe extern "C" fn cxrs_p19_async_lod_cull_thresholds(
+    on: u8,
+    px1: f32,
+    px2: f32,
+    chars_on: u8,
+    player_full: u8,
+    char_px1: f32,
+    char_px2: f32,
+    bias: f32,
+    out_t: *mut MeshLodCullThreshOut,
+) -> u8 {
+    if !mut_ptr_ok(out_t) {
+        return 0;
+    }
+    unsafe {
+        out_t.write(mesh_lod_cull_thresholds(
+            on != 0,
+            px1,
+            px2,
+            chars_on != 0,
+            player_full != 0,
+            char_px1,
+            char_px2,
+            bias,
+        ))
+    };
+    1
+}
+
 // ===========================================================================
 // 6. MeshChart.Ledger (`cxrs_p19_async_chart_*`)
 // ===========================================================================
@@ -1455,6 +1522,42 @@ mod tests {
             assert_eq!(cxrs_p19_async_framediff_compare_metrics(a.as_ptr(), b.as_ptr(), 2, &mut metrics), 1);
             assert_eq!(metrics.valid_count, 2);
             assert_eq!(metrics.max_abs, 2.0);
+
+            assert_eq!(cxrs_p19_async_lod_box_flags(0, 0, 1), 1);
+            assert_eq!(cxrs_p19_async_lod_box_flags(1, 0, 1), 2);
+            assert_eq!(cxrs_p19_async_lod_box_flags(1, 1, 1), 6);
+            assert_eq!(
+                cxrs_p19_async_lod_character_level(1.0, 20.0, 540.0, 1, 1, 0, 60.0, 25.0, 1.0),
+                1
+            );
+            assert_eq!(
+                cxrs_p19_async_lod_character_level(1.0, 20.0, 540.0, 1, 1, 1, 60.0, 25.0, 1.0),
+                0
+            );
+            assert_eq!(
+                cxrs_p19_async_lod_cull_thresholds(
+                    1,
+                    550.0,
+                    240.0,
+                    1,
+                    1,
+                    60.0,
+                    25.0,
+                    1.0,
+                    core::ptr::null_mut(),
+                ),
+                0
+            );
+            let mut ct = MeshLodCullThreshOut::default();
+            assert_eq!(
+                cxrs_p19_async_lod_cull_thresholds(1, 550.0, 240.0, 1, 1, 60.0, 25.0, 2.0, &mut ct),
+                1
+            );
+            assert_eq!(ct.lod_px1, 275.0);
+            assert_eq!(ct.lod_px2, 120.0);
+            assert_eq!(ct.char_lod_px1, 30.0);
+            assert_eq!(ct.char_lod_px2, 12.5);
+            assert_eq!(ct.player_full, 1);
         }
     }
 }

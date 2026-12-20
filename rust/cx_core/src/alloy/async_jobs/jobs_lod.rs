@@ -1217,6 +1217,133 @@ pub fn mesh_lod_shadow_level(q: f32, r1: f32, r2: f32) -> i32 {
     }
 }
 
+/// Verus-verified character/player LOD tier resolution (`MeshLod.CharacterLevel`).
+#[inline]
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(tier =>
+    ensures
+        !is_char ==> tier == world_tier,
+        (is_char && !chars_on) ==> tier == 0u8,
+        (is_char && is_player && player_full) ==> tier == 0u8,
+        (is_char && chars_on && !(is_player && player_full)) ==> tier == char_tier,
+))]
+pub const fn mesh_lod_resolve_char_tier(
+    is_char: bool,
+    is_player: bool,
+    chars_on: bool,
+    player_full: bool,
+    world_tier: u8,
+    char_tier: u8,
+) -> u8 {
+    if !is_char {
+        world_tier
+    } else if !chars_on || (is_player && player_full) {
+        0
+    } else {
+        char_tier
+    }
+}
+
+/// Verus-verified `CullBox.Max.W` flag bits (`AlloyRenderer.CullBoxFlags`).
+/// Characters and the player never carry `CULL_BOX_FLAG_SMALL_PROP`, and `is_player`
+/// always implies `CULL_BOX_FLAG_CHARACTER`.
+#[inline]
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(flags =>
+    ensures
+        is_player ==> flags == (CULL_BOX_FLAG_CHARACTER | CULL_BOX_FLAG_PLAYER),
+        (!is_player && is_char) ==> flags == CULL_BOX_FLAG_CHARACTER,
+        (!is_player && !is_char && is_small_prop) ==> flags == CULL_BOX_FLAG_SMALL_PROP,
+        (!is_player && !is_char && !is_small_prop) ==> flags == 0u32,
+        (is_player || is_char) ==> (flags & CULL_BOX_FLAG_SMALL_PROP) == 0u32,
+))]
+pub const fn mesh_lod_box_flags(is_char: bool, is_player: bool, is_small_prop: bool) -> u32 {
+    if is_player {
+        CULL_BOX_FLAG_CHARACTER | CULL_BOX_FLAG_PLAYER
+    } else if is_char {
+        CULL_BOX_FLAG_CHARACTER
+    } else if is_small_prop {
+        CULL_BOX_FLAG_SMALL_PROP
+    } else {
+        0
+    }
+}
+
+/// NaN/Inf-guarded character screen-space LOD picker (`MeshLod.CharacterLevel`).
+#[inline]
+#[cfg_attr(verus_keep_ghost, verifier::external_body)]
+#[allow(clippy::too_many_arguments)]
+pub fn mesh_lod_character_level(
+    r: f32,
+    dist: f32,
+    scale: f32,
+    chars_on: bool,
+    player_full: bool,
+    is_player: bool,
+    char_px1: f32,
+    char_px2: f32,
+    bias: f32,
+) -> i32 {
+    if !chars_on || (player_full && is_player) {
+        return 0;
+    }
+    mesh_lod_level(r, dist, scale, char_px1, char_px2, bias)
+}
+
+/// Effective GPU cull LOD thresholds for world and character draws (`MeshLod.CullThresholds`),
+/// NaN/Inf-guarded and already divided by `max(bias, 0.01)`.
+#[inline]
+#[cfg_attr(verus_keep_ghost, verifier::external)]
+#[allow(clippy::too_many_arguments)]
+pub fn mesh_lod_cull_thresholds(
+    on: bool,
+    px1: f32,
+    px2: f32,
+    chars_on: bool,
+    player_full: bool,
+    char_px1: f32,
+    char_px2: f32,
+    bias: f32,
+) -> MeshLodCullThreshOut {
+    let pf = if player_full { 1 } else { 0 };
+    if !on {
+        return MeshLodCullThreshOut {
+            lod_px1: 0.0,
+            lod_px2: 0.0,
+            char_lod_px1: 0.0,
+            char_lod_px2: 0.0,
+            player_full: pf,
+        };
+    }
+    let b = if bias.is_finite() {
+        max_f32(bias, 0.01) as f64
+    } else {
+        1.0
+    };
+    let pair = |p1: f32, p2: f32| -> (f32, f32) {
+        if !p1.is_finite() || !p2.is_finite() || !(p1 > 0.0) {
+            return (0.0, 0.0);
+        }
+        let t1 = (p1 as f64 / b) as f32;
+        let t2 = (max_f32(min_f32(p2, p1), 0.0) as f64 / b) as f32;
+        if !t1.is_finite() || !t2.is_finite() {
+            return (0.0, 0.0);
+        }
+        (t1, min_f32(t2, t1))
+    };
+    let (lod_px1, lod_px2) = pair(px1, px2);
+    let (char_lod_px1, char_lod_px2) = if chars_on {
+        pair(char_px1, char_px2)
+    } else {
+        (0.0, 0.0)
+    };
+    MeshLodCullThreshOut {
+        lod_px1,
+        lod_px2,
+        char_lod_px1,
+        char_lod_px2,
+        player_full: pf,
+    }
+}
+
 // ===========================================================================
 // 5. MeshChart.Ledger (`managed/Alloy/MeshChart.Ledger.cs`)
 // ===========================================================================

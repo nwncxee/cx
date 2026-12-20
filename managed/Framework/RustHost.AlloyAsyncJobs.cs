@@ -167,6 +167,17 @@ internal struct RustMeshLodShadowThreshOut
     public float R2;
 }
 
+/// <summary>Effective GPU cull LOD thresholds matching `cx_core::alloy::async_jobs::MeshLodCullThreshOut`.</summary>
+[StructLayout(LayoutKind.Sequential)]
+internal struct RustMeshLodCullThreshOut
+{
+    public float LodPx1;
+    public float LodPx2;
+    public float CharLodPx1;
+    public float CharLodPx2;
+    public int PlayerFull;
+}
+
 /// <summary>CPU keyhole terms verdict matching `cx_core::alloy::async_jobs::FrameDiffKeyholeTermsOut`.</summary>
 [StructLayout(LayoutKind.Sequential)]
 internal struct RustFrameDiffKeyholeTermsOut
@@ -811,6 +822,22 @@ public static unsafe partial class RustHost
     [SuppressGCTransition]
     private static extern long cxrs_p19_async_lod_drawn_add(long curTris, int indices);
 
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    [SuppressGCTransition]
+    private static extern uint cxrs_p19_async_lod_box_flags(byte isChar, byte isPlayer, byte isSmallProp);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    [SuppressGCTransition]
+    private static extern int cxrs_p19_async_lod_character_level(
+        float r, float dist, float scale, byte charsOn, byte playerFull, byte isPlayer,
+        float charPx1, float charPx2, float bias);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    [SuppressGCTransition]
+    private static extern byte cxrs_p19_async_lod_cull_thresholds(
+        byte on, float px1, float px2, byte charsOn, byte playerFull, float charPx1, float charPx2,
+        float bias, RustMeshLodCullThreshOut* outT);
+
     internal static int P19AsyncLodLevel(float r, float dist, float scale, float px1, float px2, float bias)
         => cxrs_p19_async_lod_level(r, dist, scale, px1, px2, bias);
 
@@ -831,6 +858,26 @@ public static unsafe partial class RustHost
 
     internal static int P19AsyncLodShadowLevel(float q, float r1, float r2) => cxrs_p19_async_lod_shadow_level(q, r1, r2);
     internal static long P19AsyncLodDrawnAdd(long curTris, int indices) => cxrs_p19_async_lod_drawn_add(curTris, indices);
+
+    internal static uint P19AsyncLodBoxFlags(bool isChar, bool isPlayer, bool isSmallProp)
+        => cxrs_p19_async_lod_box_flags(isChar ? (byte)1 : (byte)0, isPlayer ? (byte)1 : (byte)0, isSmallProp ? (byte)1 : (byte)0);
+
+    internal static int P19AsyncLodCharacterLevel(
+        float r, float dist, float scale, bool charsOn, bool playerFull, bool isPlayer,
+        float charPx1, float charPx2, float bias)
+        => cxrs_p19_async_lod_character_level(
+            r, dist, scale, charsOn ? (byte)1 : (byte)0, playerFull ? (byte)1 : (byte)0,
+            isPlayer ? (byte)1 : (byte)0, charPx1, charPx2, bias);
+
+    internal static RustMeshLodCullThreshOut P19AsyncLodCullThresholds(
+        bool on, float px1, float px2, bool charsOn, bool playerFull, float charPx1, float charPx2, float bias)
+    {
+        RustMeshLodCullThreshOut t = default;
+        _ = cxrs_p19_async_lod_cull_thresholds(
+            on ? (byte)1 : (byte)0, px1, px2, charsOn ? (byte)1 : (byte)0, playerFull ? (byte)1 : (byte)0,
+            charPx1, charPx2, bias, &t);
+        return t;
+    }
 
     // =======================================================================
     // 6. MeshChart.Ledger (`cxrs_p19_async_chart_*`)

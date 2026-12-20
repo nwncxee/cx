@@ -116,6 +116,10 @@ void main()
     vec4 s = uSph[slot];
     vec4 bMin = uBox[slot].lo;
     vec4 bMax = uBox[slot].hi;
+    uint boxFlags = bMax.w > 0.5 ? uint(bMax.w + 0.5) : 0u;
+    bool isSmallProp = (boxFlags & 1u) != 0u;
+    bool isCharacter = (boxFlags & 2u) != 0u;
+    bool isPlayer = (boxFlags & 4u) != 0u;
     bool keep = true;
     bool hiz = false;
 
@@ -161,7 +165,7 @@ void main()
         // additive draw is routinely larger on screen than its bounding radius (bloomed sprite).
         if (keep && !isBlended)
         {
-            float effLodPx = (bMax.w > 0.5 && uSmallPx > 0.0) ? max(uLodPx, uSmallPx) : uLodPx;
+            float effLodPx = (isSmallProp && uSmallPx > 0.0) ? max(uLodPx, uSmallPx) : uLodPx;
             if (CxSubPixel(s.xyz, s.w, effLodPx)) keep = false;
         }
         if ((hasBox ? bHi.z : s.z + s.w) < uClipZ) keep = false;
@@ -206,14 +210,17 @@ void main()
     uint cnt1 = uSrc[b + 6u] & 0xffffffu, cnt2 = uSrc[b + 8u] & 0xffffffu;
     uint gain1 = uSrc[b + 6u] >> 24u, gain2 = uSrc[b + 8u] >> 24u;
     uint gain = 0u;
-    if (uLodPx1 > 0.0 && uLodScale > 0.0 && s.w < 1e29 && (cnt1 != 0u || cnt2 != 0u))
+    bool skipLod = isPlayer && uPlayerFull != 0;
+    float lodPx1 = skipLod ? 0.0 : (isCharacter ? uCharLodPx1 : uLodPx1);
+    float lodPx2 = skipLod ? 0.0 : (isCharacter ? uCharLodPx2 : uLodPx2);
+    if (lodPx1 > 0.0 && uLodScale > 0.0 && s.w < 1e29 && (cnt1 != 0u || cnt2 != 0u))
     {
         float dist = length(s.xyz - uCullEye.xyz);
         if (dist > 0.0)
         {
             float px = 2.0 * ((gain1 | gain2) != 0u ? CX_LEAF_RADIUS : s.w) * uLodScale / dist;
-            if (px < uLodPx2 && cnt2 != 0u) { cnt = cnt2; first = uSrc[b + 9u]; gain = gain2; }
-            else if (px < uLodPx1 && cnt1 != 0u) { cnt = cnt1; first = uSrc[b + 7u]; gain = gain1; }
+            if (px < lodPx2 && cnt2 != 0u) { cnt = cnt2; first = uSrc[b + 9u]; gain = gain2; }
+            else if (px < lodPx1 && cnt1 != 0u) { cnt = cnt1; first = uSrc[b + 7u]; gain = gain1; }
         }
     }
     uint o = uSrc[b + 5u] + atomicAdd(uCnt[batch], 1u);

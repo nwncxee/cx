@@ -148,7 +148,7 @@ public sealed unsafe partial class AlloyRenderer
             }
             int count, first, baseVtx;
             if (cullRan)
-                CullPassVk.ResolveDrawLod(in _dSrc[d], in _dSph[i], out count, out first, out baseVtx);
+                CullPassVk.ResolveDrawLod(in _dSrc[d], in _dSph[i], in _dBox[i], out count, out first, out baseVtx);
             else
             {
                 count = _dCount[d];
@@ -242,7 +242,7 @@ public sealed unsafe partial class AlloyRenderer
             int d = _mvDraw[k].Draw, i = _dSlot[d];
             int count, first, baseVtx;
             if (cullRan)
-                CullPassVk.ResolveDrawLod(in _dSrc[d], in _dSph[i], out count, out first, out baseVtx);
+                CullPassVk.ResolveDrawLod(in _dSrc[d], in _dSph[i], in _dBox[i], out count, out first, out baseVtx);
             else
             {
                 count = _dCount[d];
