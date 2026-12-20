@@ -7,8 +7,8 @@ namespace CX.Framework;
 /// positions and labels.</summary>
 public static unsafe partial class EngineLayout
 {
-    // Measured on Linux (nwmain-linux) and Windows (nwmain.exe) for build 8193.37-17; provenance in
-    // docs/engine-layout.md. CNWCArea, CNWTile, CNWTileData, and CGuiInGame match identically across both OSes.
+    // Measured on Linux (nwmain-linux) and Windows (nwmain.exe) for build 8193.37-17 (managed/Framework/Builds/8193.37-17.tsv).
+    // CNWCArea, CNWTile, CNWTileData, and CGuiInGame match identically across both OSes.
     // CNWCMapPin derives from CNWCObject and carries its standard -0x20 MSVC shift. CPanelPartyMember carries
     // -0x10 inside its embedded CCustomCreaturePortrait (name/hp) and -0x08 after CGuiStatusBar (master/area/pos).
 

@@ -133,6 +133,6 @@ Note that server-held `air.*` changes take effect on the **next area entry** (wh
 
 - [Server Settings (NWScript)](../server/server-settings-nwscript.md)
 - [Server Settings (C# / Anvil)](../server/server-settings-anvil.md)
-- [Area settings technical spec](https://github.com/nwncxee/cx/blob/main/docs/area-settings.md)
+- [Holdable Settings Reference (area variables & Moonglow plugin)](../server/holdable-settings.md#single-player-area-variables-and-moonglow-plugin)
 
 Next: if you want specific surfaces to resist rain/snow or use modern PBR properties, read [MTR Additions](mtr-additions.md).

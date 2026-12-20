@@ -1,6 +1,6 @@
 # NWN:EE 8193.37-17, revision 26c6e57364a45246e3b58e4f2c49366df72d15db (Mon Oct 6 2025).
 # Every EngineLayout row and every SymbolMap At() address, measured on this build (provenance: the row's
-# doc, docs/engine-layout.md, docs/windows-symbols.md). Format: ClientBuilds.cs.
+# doc, docs/windows-symbols.md). Format: ClientBuilds.cs.
 name	8193.37-17
 linux	3e2500a82e0c32008d24c3e74bbff3021da5e1b7
 windows	29431F05E0F2461A8BECCFC9E80D8F271

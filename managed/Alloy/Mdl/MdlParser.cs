@@ -6,7 +6,9 @@ namespace CX.Alloy.Mdl;
 /// <summary>Parses one model file -- binary or ASCII, told apart by the first dword as the engine's
 /// <c>ReadSync</c> does -- and runs the post-process, returning an immutable <see cref="ModelDef"/>. Pure C#,
 /// thread-agnostic and engine-free, which is what lets <c>tools/mdlcheck</c> run the whole parse off-device;
-/// the model cache calls it on its worker.</summary>
+/// the model cache calls it on its worker. Deliberately matches engine quirks including <c>ReorderChildren</c>'s
+/// libstdc++ introsort permutation (non-stable), <c>Vector::Normalize</c>'s <c>1e-5</c> / zero-to-<c>(1,0,0)</c>
+/// / <c>sqrt(1/len2)</c> behavior, and the degenerate-face adjacency compaction mismatch.</summary>
 public static class MdlParser
 {
     /// <summary>Scores a material's render hint by name (<c>materialname</c>, else <c>texture0</c>) as the

@@ -3138,8 +3138,7 @@ internal static unsafe class SymbolMap
     /// engine's, and a guess there silently tilts every server-driven transform.</summary>
     public const string YawPitchRoll = "_Z12YawPitchRollfff";
     /// <summary><c>AurSetPalette(int, char const*)</c> @0x485190 -- the object-free palette setter;
-    /// <c>PltPalettes</c> answers it from a CPU row buffer and builds the texture in Alloy's bracket
-    /// (docs/alloy-db-texture-mode.md).</summary>
+    /// <c>PltPalettes</c> answers it from a CPU row buffer and builds the texture in Alloy's bracket.</summary>
     [Fn("int(int slot, byte* resref)")]
     public const string AurSetPalette = "_Z13AurSetPaletteiPKc";
     /// <summary><c>controlpart(char*)</c> @0x5437b0 -- the console function <c>CNWCArea::SetGlobalLightAmbient</c>
@@ -3688,7 +3687,7 @@ internal static unsafe class SymbolMap
         // +0x280) with tools/ghidra/ScanOffsets.java -- bodies decompile identical to Linux, vtable slots -8.
         [TurnCamera] = At(),
         [TiltCamera] = At(),
-        [SetDialogCamera] = At(),   // dialog message handler (0x7962f0) callee; writes CNWCModule+0x258 (docs/engine-layout.md)
+        [SetDialogCamera] = At(),   // dialog message handler (0x7962f0) callee; writes CNWCModule+0x258 (EngineLayout)
         [UpdateDriveMode] = At(),   // the one function carrying both 499999 and 250000 (ScanOffsets)
         [WalkUpdateLocation] = At(),   // the one function with both "RUNDIST" and "WALKDIST" (StringRefs)
         [TestDirectLine] = At(),       // WalkPlayerToPoint's 7-slot line-test callee (docs/windows-symbols.md)

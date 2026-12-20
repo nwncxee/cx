@@ -1,7 +1,7 @@
 # Owned-resource lifetimes
 
-What creates each thing CX owns and what kills it. It is a crash-prevention document: the gaps at the end of
-each part were found by writing the table, not by playing.
+What creates each thing CX owns and what kills it. It is a crash-prevention document: the gaps in
+the scene database tables were found by writing the table, not by playing.
 
 **Alloy is Vulkan-only** (ADR 0033), and that moved the GPU half of every row below. An Alloy resource is a
 Vulkan object — an image, a buffer, a pipeline — destroyed through the backend, which holds it past the
@@ -9,17 +9,10 @@ frames in flight (`VkBackend.Destroy` → the retire queue of the Rust backend, 
 The GL machinery the rows grew from is gone. What is left of it is the `ContextLost` walk `PassRegistry`
 still carries, which a Vulkan session can never fire, and the rows below say where that changes the answer.
 
-**There is one scene layer.** Alloy draws the CX scene database (ADR 0028, part 1): CX produces every record
-through the Aurora seam, so it produces every lifetime edge and there is nothing to infer. Until 2026-10-07 the
-tree also carried an engine-scene path that observed engine objects and inferred their lifetimes; part 2 is
-the inventory its deletion worked from, kept as the record of why each piece went.
-`git log --grep "Engine-scene path"` has the commits, and that path's contract is in this file's history.
+**There is one scene layer.** Alloy draws the CX scene database (ADR 0028): CX produces every record
+through the Aurora seam, so it produces every lifetime edge and there is nothing to infer.
 
 Line references are to the commit that touched them; treat them as a starting point, not as an address.
-
----
-
-# Part 1 — the scene database (ADR 0028)
 
 ## The edges, and who fires them
 
@@ -342,120 +335,3 @@ adds one knows the shape:
 - **The three workers** (`cx-model`, `cx-tex`, `cx-mdl`) and `SeamShell`'s vtable blocks. Background threads
   and boot-time native blocks; `Facade.DropTables` and `SeamShell.DropAll` exist and are self-check-only,
   because `IExtenderService` has no shutdown hook.
-
-## What writing this down exposed
-
-Each of these is a producer the contract names and the code does not have. Re-verified against the tree on
-**2026-10-02**; the behaviour consequences, and the deliberate differences that are not gaps at all, are in
-CX-184.
-
-**Closed since the first pass** (2026-10-01), and not repeated below — each was a numbered gap here and each
-now has its producer:
-
-- The part table has one allocator: `PartTree.Build` goes through `SceneDb.Parts.AllocRange` (which marks the
-  run live and `Dirty.Created`) and seeds the feed columns through `DbFeed.InitPart`, which `PartTree.Clear`
-  also calls, so a recycled chunk cannot inherit the dead tenant's recipe or renderer slot.
-- `DrawRecipe.Attach` is called (`AlloyRenderer.cs`), so a recipe retires with its model and the texture
-  budget can evict.
-- `DbScene.ObjectDied` is called from `ObjectSlots.ReleaseRecord`, `TileBuild.FreeObject`, `DbCamera.Destroy`
-  and `DbFeed`'s destroy fold — and `DbScene.Destroy` now **detaches** its members as `Scene::~Scene` does
-  rather than destroying them.
-- A scene destroy reaches the tiles: `TileBuild.NewObject` joins the scene (`DbScene.JoinNew`), and
-  `DbScene.Destroy` runs `AlloyRenderer.AreaEdge` for a world scene before the member sweep, so
-  `TileBuild.Revoke` does the tile teardown with its census and its model holds.
-- `HitFeed.NoteObject` is called by `ObjectFns` and `TileBuild`, so `MeshBvh` has a death edge and the hit
-  test answers; and the per-frame fold runs once per **frame** rather than once per scene.
-- `DbAnim`'s lifetime API has its callers: `ObjectCreated`/`ObjectRetired`/`TreeChanged` from the seam's
-  create, release and tree edges, with `ObjectDying` raising the engine's `"Dying"` event first and then
-  taking the attach children. The `DynTake` recycled-buffer overrun is gone with `DanglyForget`.
-- The quarantine clock ticks (`SeamService.Frame` on `FramePhase.PostPresent`), the window is 1800 frames
-  above the measured ~900-frame re-attach gap, and `Facade.Retire` swaps the shell's vptrs to the **poison
-  twins** — so the ~20 slots that answer from the shell's own words are counted refusals too.
-- `Gob+0x90` (the root `Part*`) is written, so the unhooked `AurEnableShadowing`/`AurDisableShadowing` reach a
-  part.
-- `SceneDb.ObjPltRow` and the material-parameter overrides go with the record (`TexSeam.ObjectDied` from
-  `ObjectSlots.ReleaseRecord`): a recycled index no longer wears the dead tenant's skin, hair and armour.
-- `TextAtlas.ContextLost` has a caller (`GuiPass`).
-- `MeshArena.Pump` runs in the frame fold, so a GUI-only frame collects finished work.
-- A freed range's place is reused where it lies: `MeshArena`'s VMA virtual blocks hand the gap to the next
-  mesh that fits it, so no range ever moves and no record's cached draw arguments can go stale — but only
-  after the submit that could still have drawn the freed range has finished.
-- `DbFeed.Retry` keeps its own retry list instead of re-marking `Dirty.Material` from inside the fold that
-  clears it.
-
-### Still open
-
-1. **`HitTest.PartName` returns 0**, so `CHitInfo+0x68` is never filled, although `NativeNames.OfPart` now
-   exists to fill it. A managed string's address is not a pointer the game may hold; the interning is the
-   missing half.
-2. **`HitGrid` is keyed on the raw object index with no generation.** `HitTest.Pass` guards with
-   `Objects.LiveAt(o)`, which catches a destroyed slot and not a recycled one. The grid has no wholesale
-   reset: it lives as long as the database, and the hit fold removes a slot on its `Dirty.Destroyed`.
-3. **A camera's `CAurObject` sub-record is never freed.** `FacadeParts.NewCameraObject` allocates an objects
-   row; `DbCamera.Destroy` frees only the camera row and says the sub-object is seam-obj's to free, and
-   `CameraSlots.Die` does not. Bounded by `MaxCameras`.
-4. **A text-object destroy leaves one loose end.** `StringSlots.Destruct` → `TextSlots.Destruct` frees the
-   shell's lists and the record, and leaves `ObjKindOf[i]` reading `Text` over a freed slot.
-5. **Font atlases have no re-bake edge.** The replace edge is closed: `TextFonts.Register`, `Clear` and
-   `Swap` all put the displaced atlas on `TextFonts.Orphans`, which `TextAtlas.Sweep` destroys at the head of
-   the pump. What is left is that `TextAtlas`'s per-bitmap-font registry references are never
-   released, so those slots can never go idle or be evicted. `TextFontBake.GuiScale` is the only publisher of
-   the pixel grid and its only caller is the TTF bake itself, so a GUI-scale change after a font is baked
-   neither re-bakes the atlas nor moves `GridGen`.
-6. **`AurClearPalette` orphans a live palette texture.** `PaletteFns.AurClearPalette` implements "drop the palette
-   texture" by calling `PltPalettes.ContextLost`, which zeroes `_tex` **without** deleting it — correct for a
-   dead context, a leak for a live one, because the next `Create` then has nothing to delete. The deferral
-   `AurCreatePaletteTexture` used to record is gone with its pending flag: `PltPalettes.Create` is called
-   unconditionally from the frame's deferred work and early-returns on `!_dirty && _tex != 0`.
-7. **`DrawRecipe.Forget` does not reset `SceneDb.PartRecipe[p]`.** A part still naming a retired recipe gets
-   `Range(r) == -1`, counts `_dbNoRange` and goes back on the retry list every frame, for ever. Latent while a
-   part's range outlives its recipe only across a model eviction.
-8. **`BindLightCubes` had no DB-mode caller** for a while, so no point light was shadowed: it ran only
-   inside `SceneInputs.FrameStart`, the engine-walk path, and `SceneInputs.DbShadowSlot` did the focus and the
-   bake and not the bind — `FrameInputs.AreaLightSlot` was never written in a DB frame and `LightsWithCube`
-   read 0 against 22 on the same light set. `DbShadowSlot` binds now, and CX-188 deleted `FrameStart`
-   outright. **A slotless light was harmless to brightness** — verified in the shader
-   rather than taken on trust: `cx_lightfrag.glsl:462` adds a slotless light's full unshadowed diffuse and
-   specular — so it is not the interior-darkness defect, which is a draw-class question
-   (`DrawRecipe.ClassOf`'s conservative CUTOUT guess) and lives in
-   CX-184. The **sun** cascades have the mirror problem one level up:
-   the bake runs (813 staged draws, 4/4 cascades) and `CasterPass.CascadesFresh` gates the uniform upload on
-   a `_frameSeq` the DB pass bumps at a different point in the frame, so nothing casts.
-9. **Nothing charts the arena's ranges, so no baked lightmap page can exist in DB mode.** A rect is minted
-   from a charted draw (`BuildBatches` → `MeshChart.Range` → `LightmapBake.Enrol`) and a DB draw comes out of
-   the mesh arena, which carries no lightmap chart. `LightmapBake.Produces` says so, the loading-screen hold
-   stands down the moment the set closes with no rect source, and every DB light therefore stays **dynamic** —
-   self-retiring, because the first chart offered ends it.
-10. **The camera's keyhole byte is never set, so the DB keyhole is inert.** `DbKeyhole` is the column's writer
-    and fills the shader inputs, but `Camera+0xe50` reads 0 on the CX camera shell every pass (measured:
-    33911 passes, "0 armed / 33911 with the aperture shut"). No `Camera::` function in the decompile writes
-    it, so the writer is inlined somewhere in the game's camera update — that is the missing piece. The
-    counter line says so rather than letting it look like it works.
-11. **Two housekeeping facts about the handle scheme itself.** `DbTable.Free` masks the generation with
-    `0xFFF`, which also clears the `1u << 31` live bit — correct, and worth knowing because it means `LiveAt`
-    and `Valid` are cleared by one write. And the generation is 12 bits and wraps, so a stale `DbId` aliases
-    again after 4096 frees of the same slot; nothing counts or guards the wrap. `DbTable.Mark` takes a raw
-    index with no bounds test, so an out-of-range mark throws rather than corrupting.
-12. **`Tiles` and `Lights` dirty sets are never `TakeDirty`'d in production**, so their bits saturate for the
-    session. Bounded, not an overflow — a slot enters the list at most once per window — but a reader
-    expecting `DirtyAt` to mean "changed this frame" will be wrong on those two.
-
----
-
-# Part 2 — What the contract deletes
-
-Everything below existed only because the engine produced the records and CX inferred their lifetimes. Under
-the scene database nothing produces them, so nothing has to be inferred. **Deleted 2026-10-07** with the
-engine-scene path; the table stays as the record of what went and why.
-
-| What goes | Where it lives | Why the contract does not need it |
-|---|---|---|
-| The `Part::~Part` death notice and its cascade | `DrawFunnelService.OnPartDtor` (`managed/Alloy/DrawFunnelService.cs`), installed by `hooks.InstallPartDtor` in `DrawFunnelService.Initialize`; it drives `SkyBox.Revoke`, `PartTable.MarkFreed`/`Die`, `NonMeshParts.Died` | A part record is a `DbTable` slot. `DbTable.Free` bumps the generation, so every outstanding `DbId` is dead at the free. There is no borrowed pointer to be told about. |
-| The #221 tombstone | `PartEntry.Freed` + `PartTable.MarkFreed`, `PartTable.EntryLive` (`managed/Alloy/Scene/PartTable.cs`); the same shape in `AlloyCensus.Find`, `GobLod.Insert`'s stamp | A tombstone exists to stop a **recycled address** reviving a record. A `DbId` carries a generation, so the recycled-identity class of bug cannot be expressed (`DbId`'s own summary says so). |
-| The VDO fingerprint and the recycled-address re-harvest | `VdoSig` (`managed/Alloy/Core/EngineRefs.cs`), `_vSig` + `SlotHolds` (`managed/Alloy/AlloyRenderer.Vao.cs`), the re-fingerprint in `VdoSlot` (`managed/Alloy/Scene/AlloyRenderer.Enroll.cs`), and `Beams`' copy of all three | There is no VDO. Geometry is a `MeshArena` range keyed on `MeshArena.ContentKey(MeshDef)` — content, not an address — and a range is handed back by `MeshArena.Release`, told. |
-| The enrolment walk | `EnrollBegin`/`EnrollStep`/`EnrollOne`/`EnrollFinish`/`TryEnrollDelta`/`RebuildOrder`/`VdoSlot`/`MeshCensus` and the walk-budget state (`managed/Alloy/Scene/AlloyRenderer.Enroll.cs`), driven from `OnRenderSinglePass` | `AlloyRenderer.DbSeat`/`DbRelease` write a slot's stable columns from a `(DbId part, int recipe)` pair on a dirty bit. The order is rebuilt only when `DbSetGen` moves (`AlloyRenderer.DbOrder`), which only a seat or a release bumps. |
-| `SceneWalk`'s sweep and its audit | `SceneWalk.Sweep`, `SceneWalk.Tick`, `SceneWalk.Enrol`, `SceneWalk.TryBind`, `SceneWalk.Rebind`, the `alloy.walkaudit` cadence and the `[enum] audit misses=` line (`managed/Alloy/Scene/SceneWalk.cs`) | A sweep answers "is this part still reachable?". The game says when a part dies; `DbFeed`'s `ObjectDied` releases the whole part range on that one edge. |
-| The `Gob::SetScene` leave notice | `SceneWalk.OnGobSetScene` → `SceneWalk.ReleaseGobTrees`, and its two consumers `GobXform.Forget` and `GobLod.Forget` | `DbScene.Leave`/`DbScene.ObjectDied` is the same news, told by the setter that caused it, with the handle in hand. |
-| The census refusals | `AlloyCensus.TryOwnCandidate` and the refused-gob set (`managed/Alloy/Scene/AlloyCensus.cs`), the `NOT DRAWN` clause and the `skinUnownable`/`gobParts`/`RefusedGobs` tallies on the `[alloy]` period line | Those refusals described engine states Alloy could not express (a lit part it could not own, a skin without a bind pose, a gob with one refused part). A DB part has no engine state to refuse: the remaining refusals are CX's own ceilings (`DbFeed.NoRecipe`, `MeshArena.Refuse`, `DrawRecipe.Spilled`), which are faults, not vanilla fallbacks. |
-| `OwnedTextures`' borrowed-pointer verdicts | `OwnedTextures.NoteUnbuilt`/`DripRebuilds`/`_rebuildTried` and its `AreaEdge` drop (`managed/Alloy/OwnedTextures.cs`), fed by `AlloyRenderer.Batches.cs`'s idless-diffuse branch; `SkinPose.NoteUnprepared`/`DripPrepares` on the same anchor | Both exist because the engine owned the texture and the bind pose and might never have built them. CX decodes its own textures (`TexRegistry`) and builds its own skin data from `ModelDef`, so there is nothing to retry and no ledger keyed on a `CAurTexture*`. |
-| The area edge's address-keyed revoke list | `AlloyRenderer.AreaEdge` (`managed/Alloy/AlloyRenderer.AreaEdge.cs`): `RevokeAll` + `PartTable.WipeTables` + `OwnedTextures.AreaEdge` + `GobXform.AreaEdge` + `GobLod.Reset` + `InvalidateRecords`, consumed by `TakeAreaEdge` from `OnRenderSinglePass` | Its whole subject is "identities the engine recycles across an area". Every DB table is keyed on a handle or on content, so an area change invalidates nothing in them — which is also what makes the next area re-use every mesh and texture it shares with the last. |

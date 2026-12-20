@@ -3,7 +3,7 @@
 !!! info "Good to know first"
     It helps to know what NWN's `override` folder and `.hak` packages are. No programming experience is needed.
 
-NWN:EE can pull game files from several places at once — Steam Workshop subscriptions, `override/`, `mods/`, `development/`, and `.hak`/`.erf` archives. CX brings all of them into one visual manager where you can toggle mods on or off, set their load order, spot file conflicts, and save profiles.
+NWN:EE can pull game files from several places at once — Steam Workshop subscriptions, `override/`, `mods/`, `userpatch.ini`, `development/`, and `.hak`/`.erf` archives. CX brings all of them into one visual manager where you can toggle mods on or off, set their load order, spot file conflicts, and save profiles.
 
 !!! tip "Building assets or shaders?"
     For automatic live hot-reload while editing files and writing `cx-mod.toml` manifests, see [Live Hot-Reload & Manifests](live-hot-reload.md).
@@ -69,7 +69,7 @@ The Mod & Asset Manager works in **both** renderers as long as **Enable CX Mod &
 At startup and on refresh, CX automatically locates:
 
 - **Steam Workshop (`704450`):** Finds native Steam installs on Windows and Linux (including Steam Deck, Flatpak, Snap, extra Steam library drives via `libraryfolders.vdf`, and Windows registry paths). You can also point **Custom Steam Workshop Folder** (`workshop.path`) at any Steam root, `steamapps`, or `workshop/content/704450` folder.
-- **Local folders:** Subfolders and `.hak`/`.erf` packages inside `<UserDir>/override/`, `<UserDir>/mods/`, and `<UserDir>/development/`, plus any linked external folders.
+- **Local folders & `userpatch.ini`:** Subfolders and `.hak`/`.erf` packages inside `<UserDir>/override/`, `<UserDir>/mods/`, and `<UserDir>/development/`, entries configured in `userpatch.ini`, plus any linked external folders.
 - **Case & folder cleanup:** On Linux, uppercase filenames or extra nested folders often break stock mods because NWN expects lowercase names directly in a root folder. CX fixes uppercase filenames and misplaced subfolders virtually in memory — without touching the mod files on disk.
 - **Workshop titles:** If a Workshop mod only has a numeric ID, CX fetches its title and description in the background from the Steam Web API and caches it locally (controlled by `workshop.metadata`).
 
@@ -87,7 +87,7 @@ All manager settings live under **`/mods` → Settings** (or in `cx.cfg`):
 | `workshop.recursive` | Scan Nested Asset Subfolders | `1` (on) | Live | Recursively indexes nested subfolders while skipping `.git`, `node_modules`, and editor swap files. |
 | `workshop.dev_watch` | Watch Dev Folders for Live Reload | `0` (off) | Live | Automatically watches active Dev folders and linked repos for file edits. |
 | `workshop.dev_reload_toast` | Show HUD Toasts | `1` (on) | Live | Shows non-blocking bottom-right notifications for live reloads, shader compile errors, and mod actions. |
-| `workshop.metadata` | Fetch Steam Workshop Names | `1` (on) | Live | Fetches missing Workshop titles and descriptions in the background and caches them in `cx-mods.cfg`. |
+| `workshop.metadata` | Fetch Steam Workshop Names | `0` (off) | Live | Fetches missing Workshop titles and descriptions in the background and caches them in `cx-mods.cfg`. |
 | `workshop.path` | Custom Steam Workshop Folder | `""` | Restart | Optional custom path to a Steam root, `steamapps`, or `workshop/content/704450` directory. |
 
 Next: if you create mods, textures, or shaders, read [Live Hot-Reload & Manifests](live-hot-reload.md). Otherwise continue to [Alloy and Vulkan](alloy-and-vulkan.md).

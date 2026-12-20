@@ -74,13 +74,17 @@ Always check with `>=` (capability numbers increase as new fields are added), an
 | `cx_cap_itemicon` | `1` | `@item:<hex>` images |
 | `cx_cap_lookicon` | `1` | `@look:<hex>` images |
 | `cx_cap_card` | `10` | Rich tooltip cards and `cardstyle` (`10` adds stock/CX item cards via `@item:<hex>`/`@item:*`, automatic tooltip suppression, and raw JSON card values in `cx_policy`) |
+| `cx_cap_palette` | `1` | Custom `cxpal_<id>.txt` palette files offered as `ui.palette` choices |
 | `cx_cap_nuirender` | `1` | Per-window `nui.<id>.*` render keys (only advertised while Alloy is drawing NUI) |
 | `cx_cap_modelview` | `9` | `@model:<key>` 3D views (`8` adds hex colors; `9` adds `vfx=all`) |
 | `cx_cap_heldimage` | `3` | `held.image` |
 | `cx_cap_heldpick` | `2` | `held.pick.*` and `held.confirm` |
+| `cx_cap_menu` | `1` | Server-driven context menus (`menu.open`, `menu.row.<n>` → `menu;<row id>`) |
+| `cx_cap_drag` | `1` | Server-driven NUI drag-and-drop (`drag.<id>` → `drop;<pressed id>;<target id>`) |
 | `cx_cap_policy` | `1` | Headless `{"cx_policy": ...}` session settings via `NuiCreate` |
 | `cx_cap_map` | `1` | [Area Map & Minimap](map-and-minimap.md): custom markers (`map.marker.*`), illustrated overlays (`map.overlay`), sonar pings (`map.ping`), zero-polling server clock sync (`map.time`), title overrides, and click/marker/ping events |
 | `cx_cap_lut` | `1` | [Color Grading (3D LUTs)](../assets/color-grading-luts.md): server-shipped `.txt` (Adobe `.cube`) and `.tga` (strip / Hald CLUT) LUTs via `lut.*`, per-area `lut.area.<area_resref>` policy rules, and `cx_lut.2da` |
+| `cx_cap_nameplate` | `1` | CX overhead nameplates & chat bubbles (`nameplatestyle` JSON policy and holdable `nameplate.*` styling knobs) |
 
 ## One window for both CX and vanilla players
 
@@ -175,6 +179,8 @@ When you route a component action to the server with `<action>.route=server`, th
 
 - Object IDs in `UiEvent` are client IDs (the server ID with bit `0x80000000` set). Clear `0x80000000` before resolving the object server-side.
 - Always validate ownership and permissions on every incoming event, just like any other player input.
+
+For servers implementing per-server consented custom hotkeys (major `0x36`, minors `0x40`–`0x46`), see the [Hotkeys server contract](https://github.com/nwncxee/cx/blob/main/docs/hotkeys-server-contract.md).
 
 ## Disabling stock panels (`SetGuiPanelDisabled`)
 

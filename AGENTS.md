@@ -1,6 +1,6 @@
 # AGENTS.md
 
-**NWNCX:EE** (**CX** for short): an optional, drop-in **client** extender for NWN:EE — native bootstrap (`native/`), C# NativeAOT (`managed/`), and an active migration of core modules to Rust (`rust/`: `cx_core`, `cx_host`, `cx_vk`, `cx_ffi`). This is the client (`nwmain`), never the server ([`DESIGN.md`](DESIGN.md)).
+**NWNCX:EE** (**CX** for short): an optional, drop-in **client** extender for NWN:EE — native bootstrap (`native/`), C# NativeAOT (`managed/`), and an active migration of core modules to Rust (`rust/`: `cx_core`, `cx_host`, `cx_vk`, `cx_ffi`). This is the client (`nwmain`), never the server ([`ARCHITECTURE.md`](ARCHITECTURE.md)).
 
 The Vulkan renderer is called **Alloy** (`managed/Alloy/`, namespace `CX.Alloy`); **vanilla** is the contrast (what the engine's own renderer draws). User-facing surfaces use **NWNCX:EE** / **CX** (`cx.cfg`, `cx.log`, `cx-launch`, `cx_managed.so`, `cx_*.shd`, `CX.*`); internal `CX*`/`CX_*` glue stays as-is.
 
@@ -8,15 +8,13 @@ The Vulkan renderer is called **Alloy** (`managed/Alloy/`, namespace `CX.Alloy`)
 
 | File / Path | Holds |
 | --- | --- |
-| [`ARCHITECTURE.md`](ARCHITECTURE.md) | Load path, adding a service, engine memory reads, the binary, server side, status |
-| [`DESIGN.md`](DESIGN.md) | Optional client-only design, unified settings (`Knob<T>`) |
+| [`ARCHITECTURE.md`](ARCHITECTURE.md) | Load path, adding a service, tuning knobs (`Knob<T>`), engine memory reads, the binary, server side, status |
 | [`BUILDING.md`](BUILDING.md) | Full build & run guide, CI, staged runtime, `where.sh`, Windows leg, build files |
 | [`CODING_STANDARDS.md`](CODING_STANDARDS.md) | Coding rules, compiler analyzers (`tools/analyzers/`), comments & file organization |
 | [`TESTING_STANDARDS.md`](TESTING_STANDARDS.md) | Rust tests/formal verification, C# self-checks, live harness, Vulkan validation |
 | [`tools/gates/README.md`](tools/gates/README.md) | Repo gates run by `build.sh` and CI |
 | [`docs/reverse-engineering.md`](docs/reverse-engineering.md) | `sym.sh` and Ghidra |
-| [`docs/agents/pbr-maps.md`](docs/agents/pbr-maps.md) | Normal, height and roughness maps: where Alloy matches vanilla, and field data on derived maps, upscaling and parallax |
-| [`docs/agents/workflow.md`](docs/agents/workflow.md) | Plane (`bin/plane`), GitHub Issues & Discord (`bin/discord-reports`), wiki, post-mortems, and reference docs |
+| [`docs/agents/workflow.md`](docs/agents/workflow.md) | Plane (`bin/plane`), GitHub Issues & Discord (`bin/discord-reports`), wiki, and reference docs |
 
 Repo skills under `.agents/skills/` (symlinked at `.claude/skills` for Claude Code): `nwn-cx-forensics` (frame dumps, NWSync textures/materials, `cx.log`, NWN decomp), `cx-discord` (`bin/discord-reports`), and `standards-reviewer` (diff review & FSR/TAA jitter walk).
 
@@ -45,7 +43,7 @@ End reports of code work in a worktree or unchecked-out branch with `tools/where
 Read [`CODING_STANDARDS.md`](CODING_STANDARDS.md) and [`ARCHITECTURE.md`](ARCHITECTURE.md) before editing managed or native code. Compile-time checks live in `managed/BannedSymbols.txt` (RS0030) and `tools/analyzers/` (CX0001–CX0015); repo safety gates run via `tools/gates/run.sh`.
 
 - Read engine fields through typed views in `CX.Engine`, never `*(T*)(ptr + EngineLayout.X)` ([`ARCHITECTURE.md`](ARCHITECTURE.md#engine-memory-reads)).
-- Declare every setting as one `Knob<T>` in a `KnobGroup`, never a `CX_*` env var ([`DESIGN.md`](DESIGN.md#tuning-knobs-adr-0025-amending-0013)).
+- Declare every setting as one `Knob<T>` in a `KnobGroup`, never a `CX_*` env var except `CX_MANAGED` for native bootstrap ([`ARCHITECTURE.md`](ARCHITECTURE.md#tuning-knobs)).
 - Put new mutable state in its lifetime owner (`static` field holding a `...State` class) ([`ARCHITECTURE.md`](ARCHITECTURE.md#adding-a-service)).
 
 ## Hard rules

@@ -23,10 +23,7 @@ Because the stock renderer and Alloy follow different rendering principles (such
 
 ## Setup & iteration workflow
 
-Before editing shaders, turn on two settings in `/settings` → **General**:
-
-- **Enable chat commands** (`general.commands`) — needed for `/alloy` diagnostic commands.
-- **Write `cx.log` for bug reports** (under Advanced) — every shader log line mentioned in these guides goes into `cx.log`.
+Before editing shaders, turn on **Enable chat commands** (`general.commands`) in `/settings` → **General** so you can run `/alloy` diagnostic commands. `cx.log` is always written automatically in your NWN `logs` folder — no setting is needed to enable it.
 
 **Where to put files:**
 
@@ -55,7 +52,7 @@ Shaders that run code after `ApplyStandardShader()`, or read per-light arrays (`
 
 **What your shader can read:** Standard engine varyings, `texUnit0`–`texUnit10` with `textureNBound` flags, noise texture, environment cube, material/fog/camera/player/wind uniforms, module calendar, per-light arrays, scriptable uniforms (`scriptableInt1`, `scriptableVec1`, etc.), and stock helper functions. `CX_ALLOY` is defined, so `#ifdef CX_ALLOY` compiles only under Alloy.
 
-**Parameters:** Uniforms read matching case-sensitive `parameter` lines from the `.mtr` (up to **12 parameters** per shader pair):
+**Parameters:** Uniforms read matching case-sensitive `parameter` lines from the `.mtr` (up to **1024 parameters** per shader pair):
 
 - 1 value → `float`; 2–4 values → `vec4`; `parameter int` → `int`.
 - `vec2` and `vec3` are not fed (matching stock NWN), keeping their GLSL defaults.
@@ -63,7 +60,7 @@ Shaders that run code after `ApplyStandardShader()`, or read per-light arrays (`
 
 **Differences from the stock client:**
 
-- UV sets `1`–`3` read UV set `0`.
+- Meshes with authored UV sets `1`–`3` (`tverts1`–`tverts3`) pass them through `vTcIn1`–`vTcIn3`; meshes without extra UV sets read `(0, 0)`, matching vanilla GL's disabled-attribute default.
 - Stock noise and hash helpers (`NoiseSimplex2D`, `Random`, etc.) behave equivalently but return different values unless you include the engine's own file for them.
 - The vertex half can sample `texUnit0`–`texUnit10`; the noise texture and environment cube are fragment-only.
 

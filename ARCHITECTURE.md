@@ -10,9 +10,8 @@ Load path (the "hard work", you never touch it):
                            - construct each + Initialize(log, hooks)
                            - HookService.Commit() installs all hooks at once
 
-Read before working in the area: `docs/hook-pattern.md` (a real hook + trampoline),
-`docs/owned-resource-lifetimes.md` (what creates and kills each owned table, per scene layer),
-`docs/alloy-refusals.md` (why a frame is the engine's), `docs/audio.md` (Steam Audio behind the engine's OpenAL).
+Read before working in the area: `docs/owned-resource-lifetimes.md` (what creates and kills each owned table, per scene layer),
+`managed/Alloy/Core/AlloyGate.cs` (session-atomic Alloy refusal verdicts), `docs/audio.md` (Steam Audio behind the engine's OpenAL).
 Every file under `managed/Alloy/Shaders/` is GLSL under a `cx_*` resref <= 16 chars -- the hak limit, so each
 is overridable as `<resref>.shd` -- translated and compiled to SPIR-V at runtime (`VkGlsl`, shaderc). FSR 3.1's and FidelityFX DoF's shaders
 are the exception: AMD's GLSL, compiled when `build.sh` runs (`tools/ffx/`) and bound by AMD's backend, so
@@ -23,8 +22,8 @@ are the exception: AMD's GLSL, compiled when `build.sh` runs (`tools/ffx/`) and 
 
 
 Drop a class implementing `IExtenderService` in `managed/Services/`; it is discovered and wired
-automatically, no registration. Hook handlers are `[UnmanagedCallersOnly]` statics; `docs/hook-pattern.md`
-has the hook + trampoline mechanics.
+automatically, no registration. New features, services, and hook logic go in `rust/` (see `AGENTS.md`);
+C# hook handlers are `[UnmanagedCallersOnly]` statics installed through `HookService.Install` / `Chain`.
 
 Trampolines must be static; mutable state must not be loose. New state goes in the one **lifetime owner**
 for its lifetime -- a `static` field holding a `...State` class in C#, or a `...State` / `...Hooks` / `AreaSlot<T>`
@@ -57,6 +56,15 @@ new Window(0, 0, 0, 0) { StandsFor = GuiPanel.Spellbook, OnPanelDisabled = Close
   window, but the refusal is what sends the server `GUIEVENT_DISABLED_PANEL_ATTEMPT_OPEN`, as the stock panel does.
   This matters most where a CX hook replaces the stock open function outright, because the stock function is where
   the engine asks.
+
+## Tuning knobs
+
+There are no `CX_*` environment variables (the one exception is `CX_MANAGED`, which the native bootstrap reads
+before managed code exists). Every setting is declared once as a `Knob<T>` in a `KnobGroup` (key, label, kind,
+range, default, tier, effect, help); the settings panel (`/settings`, or the main-menu gear), `cx.cfg` (beside
+`nwn.ini`, off-default keys only), and `/<group> <knob> <value>` chat commands (gated by `general.commands`,
+off by default; `/settings` and `/mods` exempt) are three views of that declaration. `/knobs` prints every
+declaration, and General → About's *Copy my settings for a bug report* puts the same text on the clipboard.
 
 ## Engine memory reads
 

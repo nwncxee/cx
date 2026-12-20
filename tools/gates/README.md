@@ -11,12 +11,6 @@ the cleanup that earned it.
 
 - `knob-refs.sh`: a `<group>.<knob>` key in a string literal under `managed/` naming no declared `Knob<T>`
   fails; a key `Settings.RetiredKeys` lists (cx.cfg drops it on read) is named on purpose and passes.
-- `knob-spec-rows.sh`: a declared knob with no row in `docs/spec/unified-settings.md`, or a key the spec rows
-  that nothing declares, fails. The spec is the settings tree's one description, so a knob with no row is a
-  feature nobody can read about. A ChatOnly family may share one summary row (`group.a / b / c`), a
-  `group.prefix<...>` row stands for the shape it spells (`chat.w<N>.*` covers `chat.w3.rect`, not a future
-  `chat.wrap`) plus the bag key it is named after, and `<mode>.x` for all three camera modes;
-  `python3 tools/gates/knob-spec-rows.py -v` prints the whole census.
 - `knob-effect.sh`: a knob declared `Effect.Live` whose every reader takes `Boot`, or one declared
   `Effect.Restart` read through `V` outside the file it is declared in, fails. The declared effect is what the
   panel badge and the chat reply promise, so a reader on the wrong one is a promise nothing keeps. A read is
