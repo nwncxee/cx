@@ -119,6 +119,7 @@ public sealed unsafe class UiInputService : IExtenderService
             OnCursorPickInputs = (nuint)(delegate* unmanaged[Cdecl]<byte*, int*, void>)&CbCursorPickInputs,
             OnFocusChanged = (nuint)(delegate* unmanaged[Cdecl]<byte, nint, void>)&CbFocusChanged,
             OnKeyDiagProbe = (nuint)(delegate* unmanaged[Cdecl]<uint, int, byte, byte, byte, byte, void>)&CbKeyDiagProbe,
+            OnSnapModChanged = (nuint)(delegate* unmanaged[Cdecl]<int, int, void>)&CbSnapModChanged,
         };
         RustHost.UiInputInit(hooks, in cbs);
     }
@@ -246,6 +247,13 @@ public sealed unsafe class UiInputService : IExtenderService
     {
         if (exoApp != IntPtr.Zero) ClientApi.LiveExoApp = exoApp;
         if (focused == 0) OnFocusLost();
+    }
+
+    [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
+    private static void CbSnapModChanged(int mx, int my)
+    {
+        if (WindowFrame.AnyMovedPlacing && UiHost.HasPointerGrab)
+            UiHost.DispatchGrabMotion(mx, my);
     }
 
     // ---- Shared Arbiter / Esc / Pointer Routing (used directly by SelfChecks too) ----

@@ -484,6 +484,9 @@ pub struct PanelDrag {
     pub base_rect: PlaceRect,
     pub current_x: f32,
     pub current_y: f32,
+    pub last_px: f32,
+    pub last_py: f32,
+    pub moved: bool,
     pub neighbours: [PlaceRect; MAX_NEIGHBOURS],
     pub neighbour_count: usize,
 }
@@ -500,6 +503,9 @@ impl PanelDrag {
             base_rect: PlaceRect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 },
             current_x: 0.0,
             current_y: 0.0,
+            last_px: 0.0,
+            last_py: 0.0,
+            moved: false,
             neighbours: [PlaceRect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }; MAX_NEIGHBOURS],
             neighbour_count: 0,
         }
@@ -881,6 +887,9 @@ impl NativePanelManager {
         self.drag.base_rect = p.base_rect;
         self.drag.current_x = p.rect.x;
         self.drag.current_y = p.rect.y;
+        self.drag.last_px = px;
+        self.drag.last_py = py;
+        self.drag.moved = false;
         self.drag.neighbour_count = 0;
         true
     }
@@ -901,6 +910,9 @@ impl NativePanelManager {
         self.drag.base_rect = p.base_rect;
         self.drag.current_x = p.rect.x;
         self.drag.current_y = p.rect.y;
+        self.drag.last_px = px;
+        self.drag.last_py = py;
+        self.drag.moved = false;
         self.drag.neighbour_count = 0;
         Some(p.panel_ptr)
     }
@@ -925,6 +937,9 @@ impl NativePanelManager {
                 self.drag.base_rect = p.base_rect;
                 self.drag.current_x = p.rect.x;
                 self.drag.current_y = p.rect.y;
+                self.drag.last_px = px;
+                self.drag.last_py = py;
+                self.drag.moved = false;
                 self.drag.neighbour_count = 0;
                 return Some(p.panel_ptr);
             }
@@ -961,6 +976,9 @@ impl NativePanelManager {
         if self.drag.kind != DragKind::Dragging {
             return;
         }
+        self.drag.last_px = px;
+        self.drag.last_py = py;
+        self.drag.moved = true;
         let raw_x = self.drag.start_rect.x + (px - self.drag.press_x);
         let raw_y = self.drag.start_rect.y + (py - self.drag.press_y);
         let (sx, sy) = snap_move(
@@ -984,6 +1002,16 @@ impl NativePanelManager {
             self.live[i].rect.x = cx;
             self.live[i].rect.y = cy;
         }
+    }
+
+    /// Re-applies the active drag step at the last pointer position (e.g. when Shift changes mid-drag).
+    /// Returns `false` if no drag is active or no motion has been applied yet.
+    pub fn reapply_drag_step(&mut self, snap: &SnapSettings, vp_w: f32, vp_h: f32) -> bool {
+        if self.drag.kind != DragKind::Dragging || !self.drag.moved {
+            return false;
+        }
+        self.apply_drag_step(self.drag.last_px, self.drag.last_py, snap, vp_w, vp_h);
+        true
     }
 
     /// Completes or cancels the current panel drag. Returns `true` if a move completed and
@@ -1690,5 +1718,53 @@ mod tests {
 
         // Plain click on a live non-capturing control/frame -> PassiveCandidate(hit_obj).
         assert_eq!(pick_l_mouse_down_target(false, 0, 0x1000), (CLICK_TARGET_PASSIVE, 0x1000));
+    }
+
+    #[test]
+    fn shift_suppressed_drag_and_height_handle_skip_snapping_and_reapply() {
+        use crate::ui::window_frame::effective_snap_settings;
+
+        let mut mgr = NativePanelManager::new();
+        let inv_key = PanelKey::from_scene_name(b"sceneGUI_PNL_INV");
+        let inv_ptr = 0x1000isize;
+        mgr.sync_frame(&[(inv_ptr, inv_key, Some(PlaceRect { x: 0.0, y: 0.0, w: 360.0, h: 480.0 }))], 1280, 720, 1000);
+        assert_eq!(mgr.start_immediate_panel(inv_ptr, 100.0, 20.0), Some(inv_ptr));
+        mgr.set_drag_neighbours(&[PlaceRect { x: 600.0, y: 100.0, w: 300.0, h: 400.0 }]);
+
+        let snap = snap_on(1280, 720, 50);
+        let unsnapped = effective_snap_settings(snap, true);
+        // Before any motion, reapply is a no-op.
+        assert!(!mgr.reapply_drag_step(&unsnapped, 1280.0, 720.0));
+
+        // Raw target (234, 105) is near neighbour (240, 100) and grid lines.
+        mgr.apply_drag_step(334.0, 125.0, &unsnapped, 1280.0, 720.0);
+        assert!(near(mgr.drag.current_x, 234.0) && near(mgr.drag.current_y, 105.0));
+
+        // Release Shift without moving pointer -> snaps to neighbour (240, 100).
+        assert!(mgr.reapply_drag_step(&snap, 1280.0, 720.0));
+        assert!(near(mgr.drag.current_x, 240.0) && near(mgr.drag.current_y, 100.0));
+
+        // Press Shift again without moving pointer -> returns to raw (234, 105).
+        assert!(mgr.reapply_drag_step(&unsnapped, 1280.0, 720.0));
+        assert!(near(mgr.drag.current_x, 234.0) && near(mgr.drag.current_y, 105.0));
+
+        // Viewport clamp still holds when suppressed.
+        mgr.apply_drag_step(100.0 - 50.0, 20.0 - 50.0, &unsnapped, 1280.0, 720.0);
+        assert!(near(mgr.drag.current_x, 0.0) && near(mgr.drag.current_y, 0.0));
+        mgr.cancel_drag();
+
+        // Height handle ignores neighbour, edge, and grid snapping while keeping min-height/screen clamps.
+        let cs_key = PanelKey::from_scene_name(b"sceneGUI_PNL_CHRSHT");
+        let cs_ptr = 0x2000isize;
+        let bar_ptr = 0x2670isize;
+        mgr.sync_frame(&[(cs_ptr, cs_key, Some(PlaceRect { x: 100.0, y: 50.0, w: 360.0, h: 300.0 }))], 1280, 720, 1000);
+        let neighbours = [PlaceRect { x: 460.0, y: 400.0, w: 300.0, h: 200.0 }];
+        assert!(mgr.begin_height_drag(bar_ptr, cs_ptr, false, 350.0, &neighbours));
+        assert!(near(mgr.height_drag_snap_delta_top(bar_ptr, 394.0, &unsnapped, 720.0, 1.0), 0.0));
+        assert!(near(mgr.height_drag_snap_delta_top(bar_ptr, 714.0, &unsnapped, 720.0, 1.0), 0.0));
+        assert!(near(mgr.height_drag_snap_delta_top(bar_ptr, 456.0, &unsnapped, 720.0, 1.0), 0.0));
+        // Min-height (50 + 200 = 250) and viewport bottom (720) clamps remain active.
+        assert!(near(20.0 + mgr.height_drag_snap_delta_top(bar_ptr, 20.0, &unsnapped, 720.0, 1.0), 250.0));
+        assert!(near(800.0 + mgr.height_drag_snap_delta_top(bar_ptr, 800.0, &unsnapped, 720.0, 1.0), 720.0));
     }
 }

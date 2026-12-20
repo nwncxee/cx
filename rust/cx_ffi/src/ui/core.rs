@@ -314,6 +314,16 @@ pub extern "C" fn cxrs_ui_win_msg_hooked() -> u8 {
 }
 
 #[unsafe(no_mangle)]
+pub extern "C" fn cxrs_ui_snap_suppressed() -> u8 {
+    u8::from(ui_input::snap_suppressed())
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn cxrs_ui_set_snap_suppressed_override(mode: i8) -> i8 {
+    ui_input::set_snap_suppressed_override(mode)
+}
+
+#[unsafe(no_mangle)]
 pub extern "C" fn cxrs_ui_gui_tag_u32(gui: isize) -> u32 {
     sdl::gui_tag_u32(gui)
 }
@@ -411,5 +421,13 @@ mod tests {
         assert_eq!(cxrs_ui_nui_covers_in(0, 5.0, 5.0), 0);
         assert_eq!(cxrs_ui_nui_over(0, 0, 5, 5), 0);
         assert_eq!(cxrs_ui_chord_gate_clear(0, 0), u8::from(cxrs_ui_app_focused() != 0));
+
+        let prev_snap = cxrs_ui_set_snap_suppressed_override(-1);
+        assert_eq!(cxrs_ui_snap_suppressed(), 0);
+        assert_eq!(cxrs_ui_set_snap_suppressed_override(1), -1);
+        assert_eq!(cxrs_ui_snap_suppressed(), 1);
+        assert_eq!(cxrs_ui_set_snap_suppressed_override(0), 1);
+        assert_eq!(cxrs_ui_snap_suppressed(), 0);
+        cxrs_ui_set_snap_suppressed_override(prev_snap);
     }
 }

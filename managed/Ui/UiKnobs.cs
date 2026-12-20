@@ -107,7 +107,7 @@ internal static class UiKnobs
         G.Place("Interface", "Windows & HUD", 205, "Windows & tooltips");
         G.Section("Windows");
         EdgeSnap = G.Toggle("edgesnap", "Snap to screen edges", true,
-                            help: "Dragged CX, server, and built-in game windows snap cleanly to screen edges and to each other.").AllowServer();
+                            help: "Dragged CX, server, and built-in game windows snap cleanly to screen edges and to each other. Hold Shift while dragging to disable snapping.").AllowServer();
         NativeMove = G.Toggle("nativemove", "Movable game panels", false,
                               help: "Drag built-in game panels to reposition them with edge and grid snapping. Hold Alt to drag from anywhere on a panel. Turning this off returns panels to their default positions.",
                               changed: NativePanelsBridge.SyncEnabled).AllowServer();
@@ -126,7 +126,7 @@ internal static class UiKnobs
         HoverFocus = G.Toggle("hoverfocus", "Focus window on hover", false, Tier.Advanced,
                               help: "Moves keyboard focus to a CX window when your pointer rests on it, without needing to click.").AllowServer();
         Snap = G.Toggle("snap", "Snap windows to grid", false, Tier.Advanced,
-                        help: "Shows an alignment grid while moving or resizing CX, server, or built-in game windows and snaps them to it.").AllowServer();
+                        help: "Shows an alignment grid while moving or resizing CX, server, or built-in game windows and snaps them to it. Hold Shift while dragging to disable snapping.").AllowServer();
         GridPx = G.Dropdown("gridpx", "Grid spacing", new[] { 25, 50, 75, 100, 150, 200 }, 50, tier: Tier.Advanced,
                             help: "Distance between alignment grid lines, in pixels.").AllowServer();
         G.Section("Tooltips");

@@ -254,7 +254,8 @@ unsafe fn frame_pass(st: &mut WindowPlaceState, ctx: isize, seq: u32) {
         unsafe { gather_neighbours(st, ctx, active) };
     }
     let rects = st.rects;
-    let step = st.tracker.plan(&frame, &rules, &rects[..st.rect_count]);
+    let eff_rules = rules.effective(crate::services::ui::ui_input::snap_suppressed());
+    let step = st.tracker.plan(&frame, &eff_rules, &rects[..st.rect_count]);
     let p = NkWindow::new(active).bounds_ptr();
     if let Some((x, y)) = step.pos {
         unsafe {
