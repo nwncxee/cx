@@ -5,7 +5,9 @@ using System.Text;
 using CX.Framework;
 using CX.Services.Chat;
 using CX.Services.Chat.Core;
+using CX.Services.ActionQueue;
 using CX.Services.Dialog;
+using CX.Services.Effects;
 using CX.Services.Inventory;
 using CX.Services.Quickbar;
 using static CX.Services.Chat.ChatExamplesKit;
@@ -473,6 +475,35 @@ internal static class AboveNuiApprovedExamples
         // Then that window draws over the NUI window and takes clicks where they overlap
         Each(check, KeyOf(DialogKnobs.G), "the conversation window", DialogService.NewWindow);
         Each(check, KeyOf(QuickbarKnobs.G), "the quickbar", QuickbarService.NewWindow);
+
+        // Given Draw above NUI switched on for the CX action queue, and separately for the CX active effects panel
+        // When a NUI window overlaps either
+        // Then that panel draws over the NUI window and takes clicks where they overlap
+        Each(check, KeyOf(ActionQueueKnobs.G), "the action queue", ActionQueueService.NewWindow);
+        Each(check, KeyOf(EffectsKnobs.G), "the active effects panel", EffectsService.NewWindow);
+
+        // Given Draw above NUI left off (its default) for the CX action queue and the CX active effects panel
+        // When a NUI window overlaps either
+        // Then the NUI window draws over the panel
+        Below(check, KeyOf(ActionQueueKnobs.G), "the action queue", ActionQueueService.NewWindow);
+        Below(check, KeyOf(EffectsKnobs.G), "the active effects panel", EffectsService.NewWindow);
+    }
+
+    private static void Below(Checker check, string key, string what, Func<Window> make)
+    {
+        Held h = Set(check, key, "0", "E36");
+        try
+        {
+            UiHost.Alone(() =>
+            {
+                Window w = make();
+                var letters = new StringBuilder();
+                Letter(letters, w, 'w');
+                string f = Drawn(letters);
+                check.Expect(Under(f, 'w'), $"E36 with the setting off {what} draws under NUI: {f}");
+            });
+        }
+        finally { h.Restore(); }
     }
 
     private static void Each(Checker check, string key, string what, Func<Window> make)

@@ -34,6 +34,14 @@ internal static class UiKnobs
     internal static readonly Knob<bool> Transition, Sounds, StockWindowSounds;
     /// <summary>Settings panel (<see cref="KnobPanel"/>) scale and background opacity.</summary>
     internal static readonly Knob<float> SettingsScale, SettingsOpacity;
+    /// <summary>Where the settings panel opens: the place its title bar was last dragged to, kept at its distance to
+    /// the nearest anchor point (Auto) across resizes and clamped on screen; centred until the first move and after
+    /// its reset button.</summary>
+    internal static readonly WindowPlacement SettingsPlacement;
+    /// <summary>While a settings slider is dragged, the panel fades to its title bar and that row.</summary>
+    internal static readonly Knob<bool> SeeThrough;
+    /// <summary>Held while the settings panel is open: the panel hides and lets go of the pointer and keys.</summary>
+    internal static readonly Knob<string> PeekKey;
     /// <summary>The custom palette's colour per <see cref="Role"/>, index-aligned; editable while <see cref="Palette"/> is custom.</summary>
     internal static readonly Knob<uint>[] CustomRgb;
     /// <summary>The id the custom palette saves under (<c>cxpal_&lt;id&gt;</c>).</summary>
@@ -119,6 +127,14 @@ internal static class UiKnobs
                                  help: "Scales the CX Settings panel relative to the game's UI scale.").AllowServer();
         SettingsOpacity = G.Slider("settingsopacity", "Settings panel opacity", 0.25f, 1f, 0.05f, 0.97f, "",
                                    help: "Background opacity of the CX Settings panel.").AllowServer();
+        SettingsPlacement = new WindowPlacement(G, prefix: "settings");
+        G.Button("settingsrecentre", "Reset settings panel position", KnobPanelService.ResetPlacement, Tier.User,
+                 help: "Moves the CX Settings panel back to the middle of the screen. Dragging it by its title bar remembers the new place.");
+        SeeThrough = G.Toggle("seethrough", "See-through while dragging", true,
+                              help: "While you drag a slider in the CX Settings panel, everything but its title bar and that slider fades away, so you can watch the change on screen.");
+        PeekKey = G.KeyBind("peekkey", "Peek key", def: "Space", buttons: false,
+                            help: "Hold this key while the CX Settings panel is open to hide it and see the game; let go and it comes back as it was. Typing in a field types the key instead.");
+        PeekKey.KeyScope = "settings";
         HideHudCursor = G.Toggle("hidehudcursor", "Hide cursor with HUD", false, changed: RustHost.MouseLookSyncAction,
                                  help: "Hides the mouse cursor when you toggle the HUD off with H. Reappears automatically in dialogs, menus, or when unfocused.").AllowServer();
         TextEdit = G.Toggle("textedit", "Modern text box editing", true,
@@ -162,17 +178,18 @@ internal static class UiCategory
         _ = CX.Services.Chat.Core.ChatKnobs.G; _ = CX.Services.Chat.Core.SnippetKnobs.G; _ = CX.Services.ChatLog.ChatLogKnobs.G; _ = CX.Services.Dialog.DialogKnobs.G; _ = CX.Services.Nameplate.NameplateKnobs.G;
         _ = CX.Services.CombatText.CombatTextKnobs.G; _ = CX.Services.Inventory.InventoryKnobs.G; _ = CX.Services.Spellbook.SpellbookKnobs.G; _ = CX.Services.Map.MapKnobs.G; _ = CX.Services.Quickbar.QuickbarKnobs.G;
         _ = CX.Services.Radial.RadialKnobs.G; _ = CX.Services.Perf.FpsKnobs.G; _ = CX.Services.Nui.NuiKnobs.G;
+        _ = CX.Services.ActionQueue.ActionQueueKnobs.G; _ = CX.Services.Effects.EffectsKnobs.G;
         _ = UiKnobs.G;
     }
 
-    /// <summary>Off-device, read-only (a set would arm the writer against the user's real file): the twelve groups
+    /// <summary>Off-device, read-only (a set would arm the writer against the user's real file): the UI groups
     /// declare in the fixed order above, the typeface row offers the registry's names, the font ladder is 6-32, and
     /// every re-keyed row binds under its current name with its stated default.</summary>
     internal static void SelfCheck(ExtenderLog log)
     {
         var check = new Checker(log, "UiCategory.SelfCheck");
         Declare();
-        string[] order = { "chat", "snippets", "chatlog", "dialog", "nameplate", "combattext", "inventory", "spellbook", "map", "quickbar", "radial", "fps", "nui", "ui" };
+        string[] order = { "chat", "snippets", "chatlog", "dialog", "nameplate", "combattext", "inventory", "spellbook", "map", "quickbar", "radial", "fps", "nui", "actionqueue", "activeeffects", "ui" };
         int at = -1;
         var all = KnobGroup.All;
         foreach (string g in order)
@@ -201,6 +218,11 @@ internal static class UiCategory
         check.Expect(KnobGroup.Find("quickbar.compass") is Knob<bool> { Default: true, EffectiveCategory: "Interface", EffectiveSubmenu: "Map", EffectiveTitle: "Compass" }
           && KnobGroup.Find("quickbar.align") is Knob<int> { Default: 1 }, "quickbar.compass shows by default, as a row of the Map submenu; align defaults to centre");
         check.Expect(KnobGroup.Find("combattext.enabled") is Knob<bool> { Default: true } && KnobGroup.Find("combattext.bannersize") is Knob<float> { Default: 1.3f }, "combattext rows bind");
+        check.Expect(KnobGroup.Find("actionqueue.size") is Knob<int> { Default: 40, Tier: Tier.User, EffectiveCategory: "Interface", EffectiveSubmenu: "Action Queue" }
+          && KnobGroup.Find("activeeffects.size") is Knob<int> { Default: 40, Tier: Tier.User, EffectiveCategory: "Interface", EffectiveSubmenu: "Effects List" }
+          && KnobGroup.Find("actionqueue.preview") is Knob<bool> { Default: false, Tier: Tier.User }
+          && KnobGroup.Find("activeeffects.preview") is Knob<bool> { Default: false, Tier: Tier.User },
+          "the HUD panels have their own Interface submenus, one icon size, and a preview that starts off");
         var live = CommandRegistry.Global;
         foreach (string dead in new[] { "/np", "/ct", "/qbar", "/compass" }) check.Expect(!live.Knows(dead), $"{dead} is gone");
         check.Expect(KnobGroup.Find("ui.look") is Knob<string> { Default: Theme.LookNative } && KnobGroup.Find("ui.palette") is Knob<string> { Default: "slate" },

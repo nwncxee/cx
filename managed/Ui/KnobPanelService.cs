@@ -33,6 +33,18 @@ public sealed unsafe class KnobPanelService : IExtenderService
 
     private static readonly HooksState _hooks = new();
 
+    /// <summary>The hold-to-peek key as last parsed from <see cref="UiKnobs.PeekKey"/>, re-parsed only when the
+    /// setting's string changes, and the footer hint naming it; and the panel whose peek last started, so the input
+    /// pump can swallow its key's repeats.</summary>
+    private sealed class PeekState
+    {
+        public string? Spec;
+        public int Code, Mods;
+        public KnobPanel? Panel;
+    }
+
+    private static readonly PeekState _peek = new();
+
     /// <summary>Register mutual-exclusion callbacks chained before and after <see cref="Open"/> presents the settings panel.</summary>
     internal static void SetOpenHooks(Action? beforeOpen, Action? afterOpen)
     {
@@ -57,7 +69,13 @@ public sealed unsafe class KnobPanelService : IExtenderService
         // after Chat and Dialog by discovery order, so it paints above them; SuppressChords while open puts it in
         // the modal press pass ahead of a dialog it overlaps.
         _window = NewWindow(_panel);
-        _panel.Mover!.RegisterSnapTarget(WindowSnap.Order.Settings, () => _panel.Open && Visible);
+        // Only the live panel remembers where it was dragged; self-check panels open centred.
+        _panel.Placement = UiKnobs.SettingsPlacement;
+        _panel.Mover!.OnPlaced = static resized =>
+        {
+            if (!resized) UiKnobs.SettingsPlacement.SavePosition(_panel.X, _panel.Y, _panel.W, _panel.H, (int)_panel.VpW, (int)_panel.VpH);
+        };
+        _panel.Mover.RegisterSnapTarget(WindowSnap.Order.Settings, () => _panel.Open && Visible);
         log.Info("KnobPanelService: settings panel registered (/settings opens it)");
     }
 
@@ -75,11 +93,11 @@ public sealed unsafe class KnobPanelService : IExtenderService
             DrawContent = Draw,
             OnMouseButton = (down, button, x, y) => OnMouseButton(panel, w, down, button, x, y),
             OnMouseMotion = (x, y) => OnMouseMotion(panel, w, x, y),
-            OnMouseWheel = dy => panel.Open && Visible && panel.MouseWheel(dy),
+            OnMouseWheel = dy => panel.Open && Visible && !panel.Peeking && panel.MouseWheel(dy),
             OnKey = (sdlKey, mods) => OnKey(panel, w, sdlKey, mods),
             OnFocusLost = panel.CancelDrags,
             OnText = payload => OnText(panel, payload),
-            HitTestOverride = (px, py) => panel.Open && Visible && panel.Contains(px, py),
+            HitTestOverride = (px, py) => panel.Open && Visible && !panel.Peeking && panel.Contains(px, py),
             PopupOpen = () => panel.Drop.Open || panel.Tip.Alpha > 0f,
         };
         // The header drag: the panel decides what is the header and calls Press; the frame moves it (clamped to the
@@ -116,6 +134,15 @@ public sealed unsafe class KnobPanelService : IExtenderService
 
     /// <summary>Close and release the keyboard (the panel may already have closed itself on Escape or its ×).</summary>
     public static void Close() => Close(_panel, _window);
+
+    /// <summary>The "Reset settings panel position" button: forget the dragged place, and centre the panel when open.</summary>
+    internal static void ResetPlacement()
+    {
+        UiKnobs.SettingsPlacement.Reset();
+        if (!_panel.Open) return;
+        _panel.Recentre();
+        SyncRect(_panel, _window);
+    }
 
     /// <summary>Close <paramref name="panel"/> and release the keyboard and chords its <paramref name="window"/> held.</summary>
     internal static void Close(KnobPanel panel, Window? window)
@@ -157,11 +184,12 @@ public sealed unsafe class KnobPanelService : IExtenderService
         window.X = panel.X; window.Y = panel.Y; window.W = panel.W; window.H = panel.ShownH;
     }
 
-    /// <summary>Open and visible, the panel is modal and owns the keyboard; collapsed or hidden it lets both go, so the game plays behind it.</summary>
+    /// <summary>Open and visible, the panel is modal and owns the keyboard; collapsed, hidden or peeked behind it
+    /// lets both go, so the game plays behind it.</summary>
     private static void SyncKeyboard(KnobPanel panel, Window? window)
     {
         if (window == null || !panel.Open) return;
-        bool own = !panel.Collapsed && Visible;
+        bool own = !panel.Collapsed && Visible && !panel.Peeking;
         window.SuppressChords = own;
         if (window.WantsKeyboard != own) UiHost.RequestKeyboard(window, own);
     }
@@ -182,7 +210,7 @@ public sealed unsafe class KnobPanelService : IExtenderService
 
     private static bool OnMouseButton(KnobPanel panel, Window window, bool down, int button, int x, int y)
     {
-        if (!panel.Open || !Visible) return false;
+        if (!panel.Open || !Visible || panel.Peeking) return false;
         int mods = EngineFn.SdlGetModState != null ? EngineFn.SdlGetModState() : 0;
         if (down && panel.WaitingAny && panel.KeyButton(-button, mods))
             return true;
@@ -208,20 +236,59 @@ public sealed unsafe class KnobPanelService : IExtenderService
 
     private static bool OnMouseMotion(KnobPanel panel, Window window, int x, int y)
     {
+        if (panel.Peeking) return false;
         bool r = panel.MouseMove(x, y);
         if (panel.Moving) SyncRect(panel, window);
         return r && panel.Open && Visible;
     }
 
     /// <summary>While open the window owns the keyboard, so every key lands here. Escape closes; Enter,
-    /// Backspace and navigation keys drive a field edit; typed characters arrive as text.</summary>
+    /// Backspace and navigation keys drive a field edit; typed characters arrive as text. Collapsed, the panel
+    /// takes no key at all -- Escape included -- so the game plays behind its title bar. The peek key, pressed
+    /// with nothing being typed, hides the panel until it is let go; while peeking only that key's repeats land here.</summary>
     private static bool OnKey(KnobPanel panel, Window window, uint sdlKey, int sdlMods)
     {
-        if (!panel.Open || !Visible) return false;
+        if (!panel.Open || !Visible || panel.Collapsed) return false;
+        PeekKey(out int peekCode, out int peekMods);
+        if (panel.Peeking) return RustHost.KpPeekEats(panel.Peeking, panel.Open, peekCode, sdlKey);
+        if (RustHost.KpPeekStarts(panel.Open, Visible, panel.Collapsed, panel.Editing || panel.WaitingAny, panel.Peeking,
+                                  peekCode, sdlKey, KeyNames.ModsMatch(sdlMods, peekMods)))
+        {
+            panel.BeginPeek();
+            _peek.Panel = panel;
+            SyncKeyboard(panel, window);
+            return true;
+        }
         bool wasEditing = panel.Editing;
         if (!panel.Key(sdlKey, sdlMods)) Close(panel, window);
         else if (panel.Editing && !wasEditing && EngineFn.SdlStartTextInput != null) EngineFn.SdlStartTextInput();
         return true;
+    }
+
+    /// <summary>Whether the input pump or the key route must swallow <paramref name="sdlKey"/> because a running peek
+    /// holds it. While peeking the panel neither owns the keyboard nor draws, so no window pass reaches it, and the
+    /// held key's repeats would otherwise reach the game (held Space toggles pause on every repeat). Cold (input).</summary>
+    internal static bool PeekEats(uint sdlKey)
+    {
+        KnobPanel? p = _peek.Panel;
+        if (p == null || !p.Peeking) return false;
+        PeekKey(out int code, out _);
+        return RustHost.KpPeekEats(p.Peeking, p.Open, code, sdlKey);
+    }
+
+    /// <summary>The peek key's SDL code and required modifiers, re-parsed (and the footer hint rebuilt) only when the
+    /// setting's string changed. 0 when unbound.</summary>
+    private static void PeekKey(out int code, out int mods)
+    {
+        string spec = UiKnobs.PeekKey.V;
+        if (!ReferenceEquals(spec, _peek.Spec))
+        {
+            _peek.Spec = spec;
+            KeyNames.ParseChord(spec, out _peek.Code, out _peek.Mods);
+            _panel.PeekHint = _peek.Code > 0 ? "Hold " + spec + " to peek" : "";
+        }
+        code = _peek.Code;
+        mods = _peek.Mods;
     }
 
     private static void OnText(KnobPanel panel, IntPtr payload)
@@ -261,8 +328,22 @@ public sealed unsafe class KnobPanelService : IExtenderService
         bool left = RustHost.KpServiceStepSurface(GameGate.InModule, GameGate.AtMainMenu);
         if (!_panel.Open) return;
         if (left) { Close(); return; }
-        if (!Visible) { SyncKeyboard(_panel, _window); return; }
+        if (!Visible)
+        {
+            if (_panel.Peeking) _panel.EndPeek();
+            SyncKeyboard(_panel, _window);
+            return;
+        }
+        PeekKey(out int peekCode, out _);
+        if (_panel.Peeking)
+        {
+            // Polled, not event-driven: a release lost to alt-tab or a focus change still ends the peek, since the
+            // key state reads up whenever the game window is not focused.
+            if (RustHost.KpPeekHolds(_panel.Peeking, _panel.Open, Visible, _panel.Collapsed, peekCode)) { SyncKeyboard(_panel, _window); return; }
+            _panel.EndPeek();
+        }
         SyncKeyboard(_panel, _window);
+        _panel.SeeThroughDrag = UiKnobs.SeeThrough.V;
         if (_panel.WaitingAny && EngineFn.SdlGetModState != null) _panel.PollHeldModifier(EngineFn.SdlGetModState());
         Refit();
         SyncEpoch();

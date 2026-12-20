@@ -194,6 +194,16 @@ public sealed partial class KnobPanel
     // ---- state ----
     public bool Open { get; private set; }
     public float X, Y, W, H;
+    /// <summary>Where a fresh open puts the panel: the saved drag place, clamped to the viewport. Null (self-check
+    /// panels, consumers) opens centred.</summary>
+    internal WindowPlacement? Placement;
+    /// <summary>True while the host's hold-to-peek key is down: the panel draws nothing and takes no pointer or key,
+    /// and comes back as it was (category, scroll, focus, place) when it ends.</summary>
+    public bool Peeking { get; private set; }
+    /// <summary>The footer's hold-to-peek note, "" for none. The host rebuilds it when the key setting changes.</summary>
+    public string PeekHint = "";
+    /// <summary>While a slider or channel is dragged, fade everything but the title bar and the dragged row.</summary>
+    public bool SeeThroughDrag = true;
     /// <summary>The viewport the panel was laid out for.</summary>
     public float VpW, VpH;
     /// <summary>The body face height in px -- design <see cref="FacePx"/> times the game's GUI scale, never
@@ -372,7 +382,7 @@ public sealed partial class KnobPanel
     /// baked at <paramref name="em"/>. Keeps the last category / submenu selection.</summary>
     public void OpenAt(float vpW, float vpH, float em, GlyphAtlas? body, GlyphAtlas? small)
     {
-        Open = true; _pressed = Modal; _grab = null; Mover?.Cancel(); ClearEdit(); Collapsed = false; ResetKeyCapture();
+        Open = true; _pressed = Modal; _grab = null; Mover?.Cancel(); ClearEdit(); Collapsed = false; ResetKeyCapture(); Peeking = false; _seeT = 0f;
         _confirm = null; _copied = null; _openAccordions.Clear(); DisarmReset();
         ResetSearchState();
         _hoverAlloy = false; _hoverReset = false; _hoverSearchClear = false;
@@ -381,7 +391,13 @@ public sealed partial class KnobPanel
         _pressClose = false; _pressCollapse = false; _pressHeaderBtn = false; _pressReset = false; _pressResetWasArmed = false;
         Drop.Close(); Tip.Cut();
         Measure(vpW, vpH, em, body, small);
-        X = MathF.Round((vpW - W) / 2f); Y = MathF.Round((vpH - H) / 2f);
+        float cx = MathF.Round((vpW - W) / 2f), cy = MathF.Round((vpH - H) / 2f);
+        if (Placement != null)
+        {
+            Placement.EnsureAnchored((int)vpW, (int)vpH, W, H);
+            Placement.ResolvePosition((int)vpW, (int)vpH, W, H, cx, cy, out X, out Y);
+        }
+        else { X = cx; Y = cy; }
         Place();
         Relayout();
         ResetAnim();
@@ -392,7 +408,14 @@ public sealed partial class KnobPanel
     public void Rebase(float vpW, float vpH, float em, GlyphAtlas? body, GlyphAtlas? small)
     {
         Measure(vpW, vpH, em, body, small);
-        X = Window.ClampAxis(X, W, vpW); Y = Window.ClampAxis(Y, H, vpH);
+        // A placed panel keeps its distance to its anchor point across a resize (Auto takes the nearest of the nine);
+        // one never moved, or one mid-drag, only stays on the screen.
+        if (Placement is { IsPlaced: true } p && Mover is not { Active: true })
+        {
+            p.EnsureAnchored((int)vpW, (int)vpH, W, H);
+            p.ResolvePosition((int)vpW, (int)vpH, W, H, X, Y, out X, out Y);
+        }
+        else { X = Window.ClampAxis(X, W, vpW); Y = Window.ClampAxis(Y, H, vpH); }
         Place();
         Relayout();
     }
@@ -408,10 +431,31 @@ public sealed partial class KnobPanel
         RustHost.KpWindowMeasure(vpW, vpH, em, WFrac, HFrac, CatFrac, SubFrac, out W, out H);
     }
 
+    /// <summary>Centre the open panel in the viewport it was laid out for (the reset-position button).</summary>
+    internal void Recentre()
+    {
+        X = MathF.Round((VpW - W) / 2f); Y = MathF.Round((VpH - H) / 2f);
+        Place();
+    }
+
+    /// <summary>Start a hold-to-peek: every drag and press ends where it stands (no release fires a button or saves), the
+    /// tooltip goes, and the panel stops drawing and taking input until <see cref="EndPeek"/>.</summary>
+    public void BeginPeek()
+    {
+        CancelDrags();
+        _pressed = false;
+        Tip.Cut();
+        _seeT = 0f;
+        Peeking = true;
+    }
+
+    /// <summary>End a hold-to-peek: the panel draws again exactly as it was.</summary>
+    public void EndPeek() => Peeking = false;
+
     public void Close()
     {
         bool wasOpen = Open;
-        Open = false; _pressed = false; _grab = null; Mover?.Cancel(); ClearEdit(); ResetKeyCapture();
+        Open = false; _pressed = false; _grab = null; Peeking = false; _seeT = 0f; Mover?.Cancel(); ClearEdit(); ResetKeyCapture();
         _confirm = null; _copied = null; _hoverRow = null; _hoverDot = null; _hoverDotTip = "";
         _pressBtn = null; _pressBtnWasArmed = null;
         _pressClose = false; _pressCollapse = false; _pressHeaderBtn = false; _pressReset = false; _pressResetWasArmed = false;
@@ -1745,7 +1789,9 @@ public sealed partial class KnobPanel
         GlyphAtlas body = Body!, small = Small!;
         float x = X, y = Y, w = W, h = ShownH, em = Em;
         StepAnim();
+        StepSeeThrough();
         SyncColumnLook();
+        SeeMark(b, skin, rowArt);
 
         float bgA = Math.Clamp(BgAlpha, 0.25f, 1f);
         if (!Collapsed) DropShadow(b, x, y, x + w, y + h, bgA);
@@ -1758,6 +1804,7 @@ public sealed partial class KnobPanel
             }
             Outline(b, x, y, x + w, y + h, Border);
         }
+        SeeFade(b, skin, rowArt);
         // header: title, search box (registry mode), header controls, collapse, close ×
         if (!Art(skin, NativeChrome.Header, x + 1f, y + 1f, x + w - 1f, y + HeaderH, bgA))
         {
@@ -1779,6 +1826,7 @@ public sealed partial class KnobPanel
         if (Collapsed) UiText.Draw(b, body, Title, x + Pad, hbase, Tx, titleClip1);
         else UiText.DrawShadowed(b, body, Title, x + Pad, hbase, Tx, titleClip1);
         if (Collapsed) return;
+        SeeMark(b, skin, rowArt);
 
         // categories (+ ALLOY ONLY divider & always-visible Alloy dock)
         ColumnBg(b, skin, Cats, CatBg, insetLeft: true, bgAlpha: bgA);
@@ -1837,11 +1885,20 @@ public sealed partial class KnobPanel
         float ca = _contentAlpha, slideY = _contentSlideY;
         b.ClipY(clip0, clip1);
         var rows = _rows;
+        bool seeAfter = false;
         for (int i = 0; i < rows.Count; i++)
         {
             Row r = rows[i];
+            if (seeAfter) { SeeMark(b, skin, rowArt); seeAfter = false; }
             float top = RowTop(r) + slideY;
             if (top + r.H <= clip0 || top >= clip1) continue;
+            if (_seeT > 0f && ReferenceEquals(r, _grab))
+            {
+                // The dragged row stays whole on its own backdrop; what came before it fades.
+                SeeFade(b, skin, rowArt);
+                SeeBackdrop(b, skin, r, top, bgA);
+                seeAfter = true;
+            }
             if (r.InAccordion)
                 Fill(b, kx + Pad + 0.15f * em, top, kx + Pad + 0.15f * em + 2f, top + r.H, ColBorder, ca);
             switch (r.Kind)
@@ -2081,9 +2138,11 @@ public sealed partial class KnobPanel
                 }
             }
         }
+        if (seeAfter) SeeMark(b, skin, rowArt);
         b.ClearClip();
         List.Draw(b, C(Accent), skin);
         DrawFooter(b, skin, small);
+        SeeFade(b, skin, rowArt);
     }
 
 }

@@ -13,6 +13,8 @@ using CX.Alloy.Seam;
 using CX.Engine;
 using CX.Framework;
 using CX.Graphics;
+using CX.Services.ActionQueue;
+using CX.Services.Effects;
 using CX.Services.NuiItems;
 using CX.Ui;
 
@@ -1290,6 +1292,11 @@ public sealed unsafe partial class WorkshopService : IExtenderService
             IntPtr rules = slot == IntPtr.Zero ? IntPtr.Zero : *(IntPtr*)slot;
             if (rules != IntPtr.Zero)
                 EngineFn.RulesReloadAll(rules);
+        }
+        if (need2da || fullRefresh || anyArchive)
+        {
+            ActionQueueService.InvalidateText();
+            EffectsService.InvalidateText();
         }
 
         _ = GetSnapshot();

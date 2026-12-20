@@ -26,6 +26,8 @@ public sealed class Skin
     private readonly string[] _res;
     private readonly VertexBatch[] _b;
     private readonly int[] _tid, _w, _h;
+    /// <summary>Each part's vertex count at the last <see cref="Mark"/>.</summary>
+    private readonly int[] _mark;
     private int _armedEpoch = -1;
     private string _armedFor = "";
 
@@ -42,6 +44,7 @@ public sealed class Skin
         _res = new string[parts.Length];
         _b = new VertexBatch[parts.Length];
         _tid = new int[parts.Length]; _w = new int[parts.Length]; _h = new int[parts.Length];
+        _mark = new int[parts.Length];
         for (int i = 0; i < parts.Length; i++) { _res[i] = parts[i].Resref; _b[i] = new VertexBatch(0f, 0f); }
     }
 
@@ -98,6 +101,20 @@ public sealed class Skin
             _b[i].Clear();
             _tid[i] = TextRig.ResolveSized(_res[i], out _w[i], out _h[i]);
         }
+    }
+
+    /// <summary>Remember every part's vertex count, so <see cref="FadeSinceMark"/> can fade what is drawn after it.
+    /// Allocates nothing.</summary>
+    public void Mark()
+    {
+        for (int i = 0; i < _b.Length; i++) _mark[i] = _b[i].VertexCount;
+    }
+
+    /// <summary>Multiply the alpha of everything drawn since the last <see cref="Mark"/> by <paramref name="k"/>, in
+    /// every part. Allocates nothing.</summary>
+    public void FadeSinceMark(float k)
+    {
+        for (int i = 0; i < _b.Length; i++) _b[i].ScaleAlphaFrom(_mark[i], k);
     }
 
     /// <summary>Clear queued geometry while keeping this frame's resolved textures and sizes (for per-anchor flushes).

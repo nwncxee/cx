@@ -22,6 +22,10 @@ public sealed partial class ChatWindow
     /// <summary>Canonical player-chosen width and height preserved across temporary viewport clamps.</summary>
     public float SavedW, SavedH;
 
+    /// <summary>Where the first chat window opens before the player moves it, in screen pixels (the HUD panels'
+    /// default spots step clear of this rect).</summary>
+    internal const float DefaultX = 60f, DefaultY = 40f, DefaultW = 520f, DefaultH = 300f;
+
     /// <summary>This window's tabs, swapped atomically so the ingest thread (which reads <see cref="Active"/>
     /// and iterates <see cref="Tabs"/> during <c>Rebuild</c>) always sees a consistent snapshot even while the
     /// input thread adds/removes tabs. The &gt;=1-tab invariant is enforced by the mutation methods.</summary>

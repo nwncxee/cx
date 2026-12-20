@@ -2963,6 +2963,64 @@ pub fn row_art_clip_rect(x: f32, y: f32, w: f32, h: f32) -> ClipRectI32 {
     }
 }
 
+/// Whether a key press over the settings panel starts a hold-to-peek. The panel must be open, shown and unfolded,
+/// nothing may be taking typed keys (a field edit, the search box, a dropdown search or a key row waiting for its
+/// key), and the press must be the bound peek key (`bound_key` > 0) with exactly its modifiers. A repeat of the
+/// key while a peek already holds is the peek's own, so it starts nothing new.
+#[inline]
+#[cfg_attr(verus_keep_ghost, verifier::external)]
+pub const fn peek_starts(
+    open: bool,
+    shown: bool,
+    collapsed: bool,
+    typing: bool,
+    peeking: bool,
+    bound_key: i32,
+    sdl_key: u32,
+    mods_match: bool,
+) -> bool {
+    open && shown && !collapsed && !typing && !peeking && bound_key > 0 && sdl_key == bound_key as u32 && mods_match
+}
+
+/// Whether a running hold-to-peek still holds this frame: the key is still down (as the live keyboard state reads it,
+/// which reads up once the window loses focus), and the panel is still open, shown and unfolded. Anything else
+/// ends the peek, so it can never outlive the key.
+#[inline]
+#[cfg_attr(verus_keep_ghost, verifier::external)]
+pub const fn peek_holds(peeking: bool, open: bool, shown: bool, collapsed: bool, key_down: bool) -> bool {
+    peeking && open && shown && !collapsed && key_down
+}
+
+/// Whether a key press is eaten by a running hold-to-peek: while the panel is open and peeking, the bound key's own
+/// repeats belong to the peek and never reach the game (held Space would otherwise toggle pause on every repeat).
+/// Every other key passes, so the game plays while you look.
+#[inline]
+#[cfg_attr(verus_keep_ghost, verifier::external)]
+pub const fn peek_eats(peeking: bool, open: bool, bound_key: i32, sdl_key: u32) -> bool {
+    peeking && open && bound_key > 0 && sdl_key == bound_key as u32
+}
+
+/// The see-through amount after one frame: it moves linearly toward 1 while a slider is held (`on`) and back to 0
+/// after, over `sec` seconds (already scaled by `ui.motion`). With `sec` <= 0 (motion off) it snaps. Clamped to
+/// `[0, 1]`; a non-finite input settles at the target.
+#[inline]
+#[cfg_attr(verus_keep_ghost, verifier::external)]
+pub fn see_through_step(current: f32, on: bool, dt: f32, sec: f32) -> f32 {
+    let target = if on { 1.0 } else { 0.0 };
+    if !current.is_finite() || !dt.is_finite() || !sec.is_finite() || sec <= 0.0 {
+        return target;
+    }
+    let step = if dt > 0.0 { dt / sec } else { 0.0 };
+    let next = if on { current + step } else { current - step };
+    if next <= 0.0 {
+        0.0
+    } else if next >= 1.0 {
+        1.0
+    } else {
+        next
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -3118,5 +3176,52 @@ mod tests {
         assert_eq!(clamp_scroll_units(500, 800, 400), 400);
         assert_eq!(row_hit_index(&[10, 40, 80], &[30, 40, 20], 55), 1);
         assert_eq!(row_hit_index(&[10, 40, 80], &[30, 40, 20], 5), -1);
+    }
+
+    #[test]
+    fn peek_starts_only_on_the_bound_key_with_nothing_typing() {
+        let space = 0x20;
+        assert!(peek_starts(true, true, false, false, false, 0x20, space, true));
+        assert!(!peek_starts(true, true, false, true, false, 0x20, space, true), "a field edit types the key");
+        assert!(!peek_starts(true, true, true, false, false, 0x20, space, true), "a folded panel takes no keys");
+        assert!(!peek_starts(true, false, false, false, false, 0x20, space, true), "a hidden panel takes no keys");
+        assert!(!peek_starts(false, true, false, false, false, 0x20, space, true));
+        assert!(!peek_starts(true, true, false, false, true, 0x20, space, true), "a repeat starts nothing new");
+        assert!(!peek_starts(true, true, false, false, false, 0, space, true), "unbound never peeks");
+        assert!(!peek_starts(true, true, false, false, false, 0x20, 0x61, true));
+        assert!(!peek_starts(true, true, false, false, false, 0x20, space, false), "wrong modifiers");
+    }
+
+    #[test]
+    fn peek_eats_only_its_own_key_while_it_holds() {
+        let space = 0x20_u32;
+        assert!(peek_eats(true, true, 0x20, space), "a repeat of the held key stays with the peek");
+        assert!(!peek_eats(true, true, 0x20, 0x77), "any other key reaches the game");
+        assert!(!peek_eats(false, true, 0x20, space), "no peek, nothing eaten");
+        assert!(!peek_eats(true, false, 0x20, space), "a closed panel eats nothing");
+        assert!(!peek_eats(true, true, 0, 0), "unbound eats nothing");
+    }
+
+    #[test]
+    fn peek_holds_only_while_the_key_is_down() {
+        assert!(peek_holds(true, true, true, false, true));
+        assert!(!peek_holds(true, true, true, false, false), "release ends it");
+        assert!(!peek_holds(true, false, true, false, true), "close ends it");
+        assert!(!peek_holds(true, true, false, false, true), "leaving the surface ends it");
+        assert!(!peek_holds(true, true, true, true, true), "folding ends it");
+        assert!(!peek_holds(false, true, true, false, true), "no peek, nothing to hold");
+    }
+
+    #[test]
+    fn see_through_ramps_and_snaps() {
+        assert_eq!(see_through_step(0.0, true, 0.0625, 0.125), 0.5);
+        assert_eq!(see_through_step(0.5, true, 0.0625, 0.125), 1.0);
+        assert_eq!(see_through_step(1.0, true, 0.0625, 0.125), 1.0);
+        assert_eq!(see_through_step(1.0, false, 0.03125, 0.125), 0.75);
+        assert_eq!(see_through_step(0.25, false, 0.0625, 0.125), 0.0);
+        assert_eq!(see_through_step(0.0, true, 0.016, 0.0), 1.0, "motion off snaps in");
+        assert_eq!(see_through_step(1.0, false, 0.016, 0.0), 0.0, "motion off snaps out");
+        assert_eq!(see_through_step(f32::NAN, true, 0.016, 0.12), 1.0);
+        assert_eq!(see_through_step(0.4, true, 0.0, 0.12), 0.4, "no time, no change");
     }
 }

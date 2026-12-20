@@ -23,7 +23,7 @@ internal static class WindowSnap
     internal static class Order
     {
         internal const int Chat = 0, Quickbar = 1, Inventory = 2, Dialog = 3, Minimap = 4, FullMap = 5,
-            Spellbook = 6, Quickcast = 7, Workshop = 20, Settings = 24, Max = 31;
+            Spellbook = 6, Quickcast = 7, ActionQueue = 8, Effects = 9, Workshop = 20, Settings = 24, Max = 31;
     }
 
     /// <summary>A window's rect for snapping, or false while it is hidden (or has no rect).</summary>

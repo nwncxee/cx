@@ -6,6 +6,7 @@ use cx_core::ui::knob_panel::{
     service_left_surface, service_visible as core_service_visible,
 };
 
+use crate::engine::engine_gen::fns;
 use crate::runtime::knobs::{KnobRef, get_boot_bits, get_live_bits, read_bool, read_bool_boot};
 use crate::platform::sync::{LazyGlobal, SpinMutex};
 
@@ -213,6 +214,23 @@ pub fn service_epoch_stale(atlas_epoch: i32) -> bool {
 pub fn service_set_epoch(atlas_epoch: i32) {
     let mut st = state_lock().lock();
     st.atlas_epoch = atlas_epoch;
+}
+
+/// Whether SDL key code `sdl_key` is held down right now, read from SDL's live keyboard state: the settings panel's
+/// hold-to-peek polls this once a frame to find the release. False when the game window is not focused, when the key
+/// is unbound, or when SDL cannot be read, so a peek always ends: a release lost to Alt-Tab or to another window
+/// holding the keyboard still reads as up (SDL clears its key state when focus leaves).
+pub fn peek_key_down(sdl_key: i32) -> bool {
+    if sdl_key <= 0 || !crate::services::ui::ui_input::app_focused() {
+        return false;
+    }
+    let (Some(to_scancode), Some(keyboard_state)) = (fns::sdl_get_scancode_from_key(), fns::sdl_get_keyboard_state()) else {
+        return false;
+    };
+    let scancode = unsafe { to_scancode(sdl_key) };
+    let mut len = 0i32;
+    let state = unsafe { keyboard_state(&mut len) };
+    !state.is_null() && scancode > 0 && scancode < len && unsafe { *state.add(scancode as usize) != 0 }
 }
 
 /// Helper returning `ALLOY_STATE_OFF` / `ALLOY_STATE_ACTIVE` for callers without runtime hook.

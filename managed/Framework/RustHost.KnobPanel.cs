@@ -318,6 +318,18 @@ public static unsafe partial class RustHost
     private static extern float cxrs_kp_anim_toggle_step(byte seeded, float current, byte on, float dt, float rate);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    private static extern byte cxrs_kp_peek_starts(byte open, byte shown, byte collapsed, byte typing, byte peeking, int boundKey, uint sdlKey, byte modsMatch);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    private static extern byte cxrs_kp_peek_holds(byte peeking, byte open, byte shown, byte collapsed, int sdlKey);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    private static extern byte cxrs_kp_peek_eats(byte peeking, byte open, int boundKey, uint sdlKey);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    private static extern float cxrs_kp_see_through_step(float current, byte on, float dt, float sec);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern byte cxrs_kp_anim_step(
         long nowTicks, long lastTick, long freq, byte smoothScrollEnabled, long contentStart,
         float fadeSec, float em, float navRate, byte hasCat, float targetCat, float curCatY,
@@ -704,6 +716,27 @@ public static unsafe partial class RustHost
 
     internal static float KpAnimToggleStep(bool seeded, float current, bool on, float dt, float rate)
         => cxrs_kp_anim_toggle_step(seeded ? (byte)1 : (byte)0, current, on ? (byte)1 : (byte)0, dt, rate);
+
+    /// <summary>Whether key <paramref name="sdlKey"/> starts the settings panel's hold-to-peek
+    /// (<c>cx_core::ui::knob_panel::peek_starts</c>).</summary>
+    internal static bool KpPeekStarts(bool open, bool shown, bool collapsed, bool typing, bool peeking, int boundKey, uint sdlKey, bool modsMatch)
+        => cxrs_kp_peek_starts(KpByte(open), KpByte(shown), KpByte(collapsed), KpByte(typing), KpByte(peeking), boundKey, sdlKey, KpByte(modsMatch)) != 0;
+
+    /// <summary>Whether a running peek still holds: the bound key reads down in SDL's live keyboard state with the game
+    /// focused, and the panel is still open, shown and unfolded. Hot, allocation-free.</summary>
+    internal static bool KpPeekHolds(bool peeking, bool open, bool shown, bool collapsed, int sdlKey)
+        => cxrs_kp_peek_holds(KpByte(peeking), KpByte(open), KpByte(shown), KpByte(collapsed), sdlKey) != 0;
+
+    /// <summary>Whether a running peek eats key <paramref name="sdlKey"/>: only the bound key's own repeats
+    /// (<c>cx_core::ui::knob_panel::peek_eats</c>).</summary>
+    internal static bool KpPeekEats(bool peeking, bool open, int boundKey, uint sdlKey)
+        => cxrs_kp_peek_eats(KpByte(peeking), KpByte(open), boundKey, sdlKey) != 0;
+
+    /// <summary>The settings panel's see-through amount after one frame (<c>cx_core::ui::knob_panel::see_through_step</c>).</summary>
+    internal static float KpSeeThroughStep(float current, bool on, float dt, float sec)
+        => cxrs_kp_see_through_step(current, KpByte(on), dt, sec);
+
+    private static byte KpByte(bool v) => v ? (byte)1 : (byte)0;
 
     internal static RustKpAnimStepOut KpAnimStep(
         long nowTicks, long lastTick, long freq, bool smoothScrollEnabled, long contentStart,

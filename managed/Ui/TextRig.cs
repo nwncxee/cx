@@ -1084,6 +1084,14 @@ public static unsafe partial class TextRig
         DrawIconTid(ResolveTid(resref), x, y, w, h, alpha);
     }
 
+    /// <summary><see cref="DrawIcon"/> scissored to (<paramref name="cx"/>, <paramref name="cy"/>, <paramref name="cw"/>,
+    /// <paramref name="ch"/>), y-down px: an icon sliding past a scrolling panel's edge ends exactly there.</summary>
+    public static void DrawIconClipped(string resref, float x, float y, float w, float h, float alpha, int cx, int cy, int cw, int ch)
+    {
+        if (string.IsNullOrEmpty(resref) || _aurGet == null || !CX.Framework.AurTex.Ready) return;
+        DrawIconTid(ResolveTid(resref), x, y, w, h, alpha, clip: true, cx: cx, cy: cy, cw: cw, ch: ch);
+    }
+
     /// <summary>The part of texture <paramref name="tid"/> from <paramref name="u0"/> to <paramref name="u1"/> across and from
     /// <paramref name="vTop"/> down to <paramref name="vBottom"/>, in the texture's own bottom-up coordinates, stretched to the box.</summary>
     public static void DrawIconRegion(int tid, float x, float y, float w, float h, float alpha, float u0, float vTop, float u1, float vBottom)

@@ -24,7 +24,7 @@ public sealed unsafe partial class ChatService
     {
         // Tabs are pure receive-filters; the send channel is the dropdown (window-level).
         // Default is a single All tab; the player adds per-channel tabs via the settings window.
-        _layout = new ChatLayout(new ChatWindow(60, 40, 520, 300,
+        _layout = new ChatLayout(new ChatWindow(ChatWindow.DefaultX, ChatWindow.DefaultY, ChatWindow.DefaultW, ChatWindow.DefaultH,
         [
             new Tab("All",  0xffffffff),
         ])) { Persists = true };

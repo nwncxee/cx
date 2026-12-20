@@ -411,6 +411,79 @@ internal static class UiInputGuardsSelfCheck
             finally { GameGate.InGame = inGame; GameGate.AtMainMenu = atMenu; GameGate.OptionsOpen = opts; }
         }
 
+        // Given the settings panel open in game but collapsed to its title bar
+        // When the player presses a game key (W), a chord (Ctrl+S) or Esc
+        // Then none of them is swallowed -- each reaches the game -- and Esc leaves the panel open and collapsed
+        {
+            bool inGame = GameGate.InGame, atMenu = GameGate.AtMainMenu, opts = GameGate.OptionsOpen;
+            try
+            {
+                GameGate.InGame = true; GameGate.AtMainMenu = false; GameGate.OptionsOpen = false;
+                UiHost.Alone(() =>
+                {
+                    const uint KeyW = 0x77, KeyS = 0x73;   // not-an-offset: SDL key codes
+                    const int Ctrl = 0x0040;               // not-an-offset: SDL KMOD_LCTRL
+                    var p = new KnobPanel();
+                    p.OpenAt(1280f, 720f, 16f, null, null);
+                    Window w = KnobPanelService.NewWindow(p);
+                    p.ToggleCollapse();
+                    KnobPanelService.Sync(p, w);
+                    var bare = new UiInputService.EscUnder(false, false, IntPtr.Zero);
+                    bool key = UiInputService.PumpKeyDown(KeyW, 0, bare) || UiInputService.RouteKeyDown(KeyW, 0, false, bare);
+                    bool chord = UiInputService.PumpKeyDown(KeyS, Ctrl, bare) || UiInputService.RouteKeyDown(KeyS, Ctrl, false, bare);
+                    bool esc = UiInputService.PumpKeyDown(Esc, 0, bare) || UiInputService.RouteKeyDown(Esc, 0, false, bare);
+                    check.Expect(!key && !chord && !esc && p.Open && p.Collapsed && !w.WantsKeyboard,
+                        $"collapsed settings panel lets a key, a chord and Esc through: key={key} chord={chord} esc={esc} open={p.Open} collapsed={p.Collapsed} kb={w.WantsKeyboard}");
+                });
+            }
+            finally { GameGate.InGame = inGame; GameGate.AtMainMenu = atMenu; GameGate.OptionsOpen = opts; }
+        }
+
+        // Given the settings panel open and expanded in game, with the peek key bound to Space
+        // When the player presses Space, then W while Space is held, then Space again (a key repeat)
+        // Then Space starts the peek and lets go of the keyboard, W reaches the game, the repeat is swallowed, and
+        // ending the peek gives the panel the keyboard back on the same category with nothing reset
+        {
+            bool inGame = GameGate.InGame, atMenu = GameGate.AtMainMenu, opts = GameGate.OptionsOpen;
+            string peek = UiKnobs.PeekKey.V;
+            try
+            {
+                GameGate.InGame = true; GameGate.AtMainMenu = false; GameGate.OptionsOpen = false;
+                UiKnobs.PeekKey.SetTransient("Space");
+                UiHost.Alone(() =>
+                {
+                    const uint Space = 0x20, KeyW = 0x77;   // not-an-offset: SDL key codes
+                    var p = new KnobPanel();
+                    p.OpenAt(1280f, 720f, 16f, null, null);
+                    Window w = KnobPanelService.NewWindow(p);
+                    KnobPanelService.Sync(p, w);
+                    int cat = p.Category;
+                    float x = p.X, y = p.Y;
+                    bool owned = w.WantsKeyboard;
+                    var bare = new UiInputService.EscUnder(false, false, IntPtr.Zero);
+                    // A key the pump lets by reaches the engine's key handler through RouteKeyDown, which is where an
+                    // owner or a window's OnKey takes it.
+                    bool down = UiInputService.RouteKeyDown(Space, 0, false, bare);
+                    bool kbDuring = w.WantsKeyboard, hit = w.HitTestOverride!(p.X + 10f, p.Y + 10f);
+                    bool game = UiInputService.PumpKeyDown(KeyW, 0, bare) || UiInputService.RouteKeyDown(KeyW, 0, false, bare);
+                    // The repeat is swallowed at the pump itself: a peeking panel neither owns the keyboard nor draws.
+                    bool repeat = UiInputService.PumpKeyDown(Space, 0, bare) && UiInputService.RouteKeyDown(Space, 0, false, bare);
+                    bool peeking = p.Peeking;
+                    p.EndPeek();
+                    KnobPanelService.Sync(p, w);
+                    bool after = KnobPanelService.PeekEats(Space);
+                    check.Expect(owned && down && peeking && !kbDuring && !hit && !game && repeat && !after
+                                 && !p.Peeking && w.WantsKeyboard && p.Open && !p.Collapsed && p.Category == cat && p.X == x && p.Y == y,
+                        $"hold-to-peek hides the panel and hands keys and pointer to the game: owned={owned} down={down} peeking={peeking} kb={kbDuring} hit={hit} game={game} repeat={repeat} after={after} back={!p.Peeking}/{w.WantsKeyboard}");
+                });
+            }
+            finally
+            {
+                UiKnobs.PeekKey.SetTransient(peek);
+                GameGate.InGame = inGame; GameGate.AtMainMenu = atMenu; GameGate.OptionsOpen = opts;
+            }
+        }
+
         // Given a vanilla engine radial menu active (sceneGUI_Overlay, drawn over every CX band)
         // over CX Chat (both BelowNui and AboveNui), a pointer-capturing window, and a Popup window
         // When the player left-clicks, moves, releases, scrolls, or hover-focuses where they overlap

@@ -18,6 +18,7 @@ global using unsafe ChatPromptCtorFn = delegate* unmanaged<nint, nint>;
 global using unsafe ChatWindowDoSplitScreenFn = delegate* unmanaged<nint, int, void>;
 global using unsafe GuiPanelDeactivateFn = delegate* unmanaged<nint, int, void>;
 global using unsafe GuiPanelHideFn = delegate* unmanaged<nint, void>;
+global using unsafe GuiPanelUnHideFn = delegate* unmanaged<nint, void>;
 global using unsafe QuickChatActivateFn = delegate* unmanaged<nint, void>;
 global using unsafe QuickChatUnHideFn = delegate* unmanaged<nint, void>;
 global using unsafe QuickChatMouseSelectFn = delegate* unmanaged<nint, int, void>;
@@ -541,6 +542,7 @@ global using unsafe SendInputUseObjectFn = delegate* unmanaged<nint, uint, int, 
 global using unsafe SendInputSplitItemFn = delegate* unmanaged<nint, uint, int, void>;
 global using unsafe SendInputMergeItemFn = delegate* unmanaged<nint, uint, uint, void>;
 global using unsafe SendInputCancelActionFn = delegate* unmanaged<nint, ushort, ushort, void>;
+global using unsafe ActionQueueAddActionFn = delegate* unmanaged<nint, ushort, ushort, uint, CX.Engine.VectorArg, nint, void>;
 global using unsafe DoorToggleStateFn = delegate* unmanaged<nint, void>;
 global using unsafe SendInputAttackFn = delegate* unmanaged<nint, uint, void>;
 global using unsafe PartyMemberPortraitClickFn = delegate* unmanaged<nint, void>;
@@ -1994,6 +1996,8 @@ public readonly unsafe partial struct CGuiInGame(IntPtr ptr)
     public ref IntPtr OptionsPanel => ref *(IntPtr*)(Ptr + EngineLayout.InGameGuiOptionsPanel);
     /// <inheritdoc cref="EngineLayout.GuiInGamePartyBar"/>
     public ref CPanelPartyBar PartyBarPanel => ref *(CPanelPartyBar*)(Ptr + EngineLayout.GuiInGamePartyBar);
+    /// <inheritdoc cref="EngineLayout.GuiInGamePlayerStateBar"/>
+    public ref CPanelPlayerStateBar PlayerStateBar => ref *(CPanelPlayerStateBar*)(Ptr + EngineLayout.GuiInGamePlayerStateBar);
     /// <inheritdoc cref="SymbolMap.PrepChatPromptForTell"/>
     public void PrepChatPromptForTell(IntPtr player) => EngineFn.PrepChatPromptForTell(Ptr, player);
     /// <inheritdoc cref="EngineLayout.InGameGuiQuickbar"/>
@@ -2198,6 +2202,8 @@ public readonly unsafe partial struct CGuiObject(IntPtr ptr)
     public IntPtr GetGuiObjTypeFn => *(IntPtr*)(*(IntPtr*)Ptr + EngineLayout.GuiObjTypeSlot);
     /// <inheritdoc cref="EngineLayout.GuiObjectHandleLMouseDownSlot"/>
     public IntPtr HandleLMouseDownFn => *(IntPtr*)(*(IntPtr*)Ptr + EngineLayout.GuiObjectHandleLMouseDownSlot);
+    /// <inheritdoc cref="EngineLayout.GuiObjectId"/>
+    public ref uint Id => ref *(uint*)(Ptr + EngineLayout.GuiObjectId);
     /// <inheritdoc cref="EngineLayout.GuiObjectModel"/>
     public ref IntPtr Model => ref *(IntPtr*)(Ptr + EngineLayout.GuiObjectModel);
     /// <inheritdoc cref="EngineLayout.GuiObjectParent"/>
@@ -2219,6 +2225,8 @@ public readonly unsafe partial struct CGuiPanel(IntPtr ptr)
     public void GuiPanelDeactivate(int arg) => EngineFn.GuiPanelDeactivate(Ptr, arg);
     /// <inheritdoc cref="SymbolMap.GuiPanelHide"/>
     public void GuiPanelHide() => EngineFn.GuiPanelHide(Ptr);
+    /// <inheritdoc cref="SymbolMap.GuiPanelUnHide"/>
+    public void GuiPanelUnHide() => EngineFn.GuiPanelUnHide(Ptr);
     /// <inheritdoc cref="SymbolMap.GuiPanelUnToggleOff"/>
     public void GuiPanelUnToggleOff() => EngineFn.GuiPanelUnToggleOff(Ptr);
     /// <inheritdoc cref="EngineLayout.GuiPanelPanelEventCount"/>
@@ -3550,6 +3558,10 @@ public readonly unsafe partial struct CPanelActionQueueButton(IntPtr ptr)
     public ref ushort ActionType => ref *(ushort*)(Ptr + EngineLayout.ActionQueueBtnType);
     /// <inheritdoc cref="EngineLayout.ActionQueueBtnGroup"/>
     public ref ushort GroupId => ref *(ushort*)(Ptr + EngineLayout.ActionQueueBtnGroup);
+    /// <inheritdoc cref="EngineLayout.ActionQueueBtnPosition"/>
+    public ref System.Numerics.Vector3 Position => ref *(System.Numerics.Vector3*)(Ptr + EngineLayout.ActionQueueBtnPosition);
+    /// <inheritdoc cref="EngineLayout.ActionQueueBtnSpecial"/>
+    public ref int Special => ref *(int*)(Ptr + EngineLayout.ActionQueueBtnSpecial);
     /// <inheritdoc cref="EngineLayout.ActionQueueBtnTarget"/>
     public ref uint TargetId => ref *(uint*)(Ptr + EngineLayout.ActionQueueBtnTarget);
 }
@@ -3646,6 +3658,19 @@ public readonly unsafe partial struct CPanelPartyMember(IntPtr ptr)
     public void PartyMemberPortraitClick() => EngineFn.PartyMemberPortraitClick(Ptr);
     /// <inheritdoc cref="EngineLayout.PartyMemberPos"/>
     public ref System.Numerics.Vector3 Pos => ref *(System.Numerics.Vector3*)(Ptr + EngineLayout.PartyMemberPos);
+}
+
+/// <summary>Typed view of an engine <c>CPanelPlayerStateBar*</c>.</summary>
+public readonly unsafe partial struct CPanelPlayerStateBar(IntPtr ptr)
+{
+    /// <summary>The engine object.</summary>
+    public readonly IntPtr Ptr = ptr;
+    /// <summary>No object.</summary>
+    public bool IsNull => Ptr == IntPtr.Zero;
+    /// <inheritdoc cref="EngineLayout.PlayerStateBarCount"/>
+    public ref int Count => ref *(int*)(Ptr + EngineLayout.PlayerStateBarCount);
+    /// <inheritdoc cref="EngineLayout.PlayerStateBarItems"/>
+    public ref IntPtr Items => ref *(IntPtr*)(Ptr + EngineLayout.PlayerStateBarItems);
 }
 
 /// <summary>Typed view of an engine <c>CPanelQuickBar*</c>.</summary>
@@ -3911,6 +3936,8 @@ public readonly unsafe partial struct CTwoDimArrays(IntPtr ptr)
     public ref IntPtr CloakModel => ref *(IntPtr*)(Ptr + EngineLayout.TwoDimCloakModel);
     /// <inheritdoc cref="EngineLayout.TwoDimDamageLevels"/>
     public ref IntPtr DamageLevels => ref *(IntPtr*)(Ptr + EngineLayout.TwoDimDamageLevels);
+    /// <inheritdoc cref="EngineLayout.TwoDimEffectIcons"/>
+    public ref IntPtr EffectIcons => ref *(IntPtr*)(Ptr + EngineLayout.TwoDimEffectIcons);
     /// <inheritdoc cref="EngineLayout.TwoDimFootstepSounds"/>
     public ref IntPtr FootstepSounds => ref *(IntPtr*)(Ptr + EngineLayout.TwoDimFootstepSounds);
     /// <inheritdoc cref="EngineLayout.TwoDimItemPropCastSpell"/>
@@ -5446,6 +5473,10 @@ public static unsafe class EngineFn
     private static bool _GuiPanelHideDone;
     /// <inheritdoc cref="SymbolMap.GuiPanelHide"/>
     public static GuiPanelHideFn GuiPanelHide => (GuiPanelHideFn)(_GuiPanelHideDone ? _GuiPanelHide : Resolve(ref _GuiPanelHide, ref _GuiPanelHideDone, SymbolMap.GuiPanelHide));
+    private static IntPtr _GuiPanelUnHide;
+    private static bool _GuiPanelUnHideDone;
+    /// <inheritdoc cref="SymbolMap.GuiPanelUnHide"/>
+    public static GuiPanelUnHideFn GuiPanelUnHide => (GuiPanelUnHideFn)(_GuiPanelUnHideDone ? _GuiPanelUnHide : Resolve(ref _GuiPanelUnHide, ref _GuiPanelUnHideDone, SymbolMap.GuiPanelUnHide));
     private static IntPtr _QuickChatActivate;
     private static bool _QuickChatActivateDone;
     /// <inheritdoc cref="SymbolMap.QuickChatActivate"/>
@@ -7592,6 +7623,10 @@ public static unsafe class EngineFn
     private static bool _SendInputCancelActionDone;
     /// <inheritdoc cref="SymbolMap.SendInputCancelAction"/>
     public static SendInputCancelActionFn SendInputCancelAction => (SendInputCancelActionFn)(_SendInputCancelActionDone ? _SendInputCancelAction : Resolve(ref _SendInputCancelAction, ref _SendInputCancelActionDone, SymbolMap.SendInputCancelAction));
+    private static IntPtr _ActionQueueAddAction;
+    private static bool _ActionQueueAddActionDone;
+    /// <inheritdoc cref="SymbolMap.ActionQueueAddAction"/>
+    public static ActionQueueAddActionFn ActionQueueAddAction => (ActionQueueAddActionFn)(_ActionQueueAddActionDone ? _ActionQueueAddAction : Resolve(ref _ActionQueueAddAction, ref _ActionQueueAddActionDone, SymbolMap.ActionQueueAddAction));
     private static IntPtr _DoorToggleState;
     private static bool _DoorToggleStateDone;
     /// <inheritdoc cref="SymbolMap.DoorToggleState"/>
@@ -8144,6 +8179,12 @@ public static unsafe class EngineHooks
     /// <summary>Chains onto <see cref="SymbolMap.GuiPanelHide"/>; returns the slot holding the next layer, or null.</summary>
     public static GuiPanelHideFn* ChainGuiPanelHide(this HookService h, GuiPanelHideFn handler, int priority) =>
         (GuiPanelHideFn*)h.Chain(SymbolMap.GuiPanelHide, (IntPtr)handler, priority);
+    /// <summary>Hooks <see cref="SymbolMap.GuiPanelUnHide"/>; returns the original, or null.</summary>
+    public static GuiPanelUnHideFn InstallGuiPanelUnHide(this HookService h, GuiPanelUnHideFn handler) =>
+        (GuiPanelUnHideFn)h.Install(SymbolMap.GuiPanelUnHide, (IntPtr)handler);
+    /// <summary>Chains onto <see cref="SymbolMap.GuiPanelUnHide"/>; returns the slot holding the next layer, or null.</summary>
+    public static GuiPanelUnHideFn* ChainGuiPanelUnHide(this HookService h, GuiPanelUnHideFn handler, int priority) =>
+        (GuiPanelUnHideFn*)h.Chain(SymbolMap.GuiPanelUnHide, (IntPtr)handler, priority);
     /// <summary>Hooks <see cref="SymbolMap.QuickChatActivate"/>; returns the original, or null.</summary>
     public static QuickChatActivateFn InstallQuickChatActivate(this HookService h, QuickChatActivateFn handler) =>
         (QuickChatActivateFn)h.Install(SymbolMap.QuickChatActivate, (IntPtr)handler);
@@ -11282,6 +11323,12 @@ public static unsafe class EngineHooks
     /// <summary>Chains onto <see cref="SymbolMap.SendInputCancelAction"/>; returns the slot holding the next layer, or null.</summary>
     public static SendInputCancelActionFn* ChainSendInputCancelAction(this HookService h, SendInputCancelActionFn handler, int priority) =>
         (SendInputCancelActionFn*)h.Chain(SymbolMap.SendInputCancelAction, (IntPtr)handler, priority);
+    /// <summary>Hooks <see cref="SymbolMap.ActionQueueAddAction"/>; returns the original, or null.</summary>
+    public static ActionQueueAddActionFn InstallActionQueueAddAction(this HookService h, ActionQueueAddActionFn handler) =>
+        (ActionQueueAddActionFn)h.Install(SymbolMap.ActionQueueAddAction, (IntPtr)handler);
+    /// <summary>Chains onto <see cref="SymbolMap.ActionQueueAddAction"/>; returns the slot holding the next layer, or null.</summary>
+    public static ActionQueueAddActionFn* ChainActionQueueAddAction(this HookService h, ActionQueueAddActionFn handler, int priority) =>
+        (ActionQueueAddActionFn*)h.Chain(SymbolMap.ActionQueueAddAction, (IntPtr)handler, priority);
     /// <summary>Hooks <see cref="SymbolMap.DoorToggleState"/>; returns the original, or null.</summary>
     public static DoorToggleStateFn InstallDoorToggleState(this HookService h, DoorToggleStateFn handler) =>
         (DoorToggleStateFn)h.Install(SymbolMap.DoorToggleState, (IntPtr)handler);

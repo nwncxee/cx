@@ -276,6 +276,7 @@ public sealed unsafe class UiInputService : IExtenderService
             if (EscClosesNui(under.Nuklear)) return true;
             return UiHost.DispatchEscapeBelowNui(mods);
         }
+        if (KnobPanelService.PeekEats(key)) return true;
         if (UiHost.AnyKeyboardOwner || under.NuiEdit) return false;
         return UiHost.DispatchKeyPumpSwallow(key, mods);
     }
@@ -286,6 +287,7 @@ public sealed unsafe class UiInputService : IExtenderService
     {
         if (nuiEdit) return false;
         if (key == SdlEscape && StockFirst(under)) return CX.Alloy.Db.EditSelect.OnKey(key, mods);
+        if (KnobPanelService.PeekEats(key)) return true;
         return UiHost.DispatchKey(key, mods) || CX.Alloy.Db.EditSelect.OnKey(key, mods);
     }
 

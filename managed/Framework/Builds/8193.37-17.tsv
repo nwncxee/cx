@@ -447,6 +447,13 @@ offset	CPanelActionQueue	queuedCount	0x100	0xf8	# ActionQueueCount
 offset	CPanelActionQueueButton	targetId	0x104	0xe4	# ActionQueueBtnTarget
 offset	CPanelActionQueueButton	actionType	0x10c	0xec	# ActionQueueBtnType
 offset	CPanelActionQueueButton	groupId	0x10e	0xee	# ActionQueueBtnGroup
+offset	CPanelActionQueueButton	position	0xf8	0xd8	# ActionQueueBtnPosition
+offset	CPanelActionQueueButton	special	0x108	0xe8	# ActionQueueBtnSpecial
+offset	CGuiInGame	playerStateBar	0xb0	0xb0	# GuiInGamePlayerStateBar
+offset	CPanelPlayerStateBar	items	0xf8	0xf0	# PlayerStateBarItems
+offset	CPanelPlayerStateBar	count	0x100	0xf8	# PlayerStateBarCount
+offset	CGuiObject	id	0x18	0x18	# GuiObjectId
+offset	CTwoDimArrays	effectIcons	0x240	0x240	# TwoDimEffectIcons
 offset	CNWCCreature	aiState	0x39e	0x37e	# CreatureAiState
 offset	CNWCCreature	aiTarget	0x3a4	0x384	# CreatureAiTarget
 offset	CNWCObject	animation	0x5c	0x5c	# ObjAnimation
@@ -1058,6 +1065,7 @@ rva	_ZN11CNWCMessage33SendPlayerToServerInput_UseObjectEjii	0x7c07c0	# SendInput
 rva	_ZN11CNWCMessage33SendPlayerToServerInput_SplitItemEji	0x7c0050	# SendInputSplitItem (6/23)
 rva	_ZN11CNWCMessage33SendPlayerToServerInput_MergeItemEjj	0x7bfd90	# SendInputMergeItem (6/22)
 rva	_ZN11CNWCMessage36SendPlayerToServerInput_CancelActionEtt	0x7bf390	# SendInputCancelAction (6/20)
+rva	_ZN17CPanelActionQueue9AddActionEttj6VectorP8CGuiIcon	0x873df0	# ActionQueueAddAction
 rva	_ZN8CNWCDoor15ToggleDoorStateEv	0x86e810	# DoorToggleState
 rva	_ZN11CNWCMessage30SendPlayerToServerInput_AttackEj	0x7bf180	# SendInputAttack (6/2)
 rva	_ZN17CPanelPartyMember19HandlePortraitClickEv	0x852390	# PartyMemberPortraitClick

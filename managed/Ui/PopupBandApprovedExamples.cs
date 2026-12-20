@@ -1,8 +1,10 @@
 using System;
 using System.Text;
 using CX.Framework;
+using CX.Services.ActionQueue;
 using CX.Services.Chat;
 using CX.Services.Chat.Core;
+using CX.Services.Effects;
 using CX.Services.Inventory;
 using CX.Services.NuiItems;
 using CX.Services.Quickbar;
@@ -223,6 +225,21 @@ internal static class PopupBandApprovedExamples
                 q.DrawOver = () => d.Append('t');
             });
             check.Expect(Over(f, 'N', 'q') && Over(f, 't', 'N'), $"E32 the quickbar's tooltip draws over the NUI window above the bar: {f}");
+        }
+
+        // Given the CX action queue and the CX active effects panel under a NUI window, a row's tooltip reaching over it
+        // When the player rests the pointer on that row
+        // Then the whole tooltip draws over the NUI window
+        foreach ((string what, Func<Window> make) in new (string, Func<Window>)[]
+                 { ("the action queue", ActionQueueService.NewWindow), ("the active effects panel", EffectsService.NewWindow) })
+        {
+            string f = Frame(d =>
+            {
+                Window w = make();
+                w.DrawContent = () => d.Append('h');
+                w.DrawOver = () => d.Append('t');
+            });
+            check.Expect(Over(f, 'N', 'h') && Over(f, 't', 'N'), $"E32 {what}'s tooltip draws over the NUI window above the panel: {f}");
         }
 
         // Given the chat channel dropdown open
