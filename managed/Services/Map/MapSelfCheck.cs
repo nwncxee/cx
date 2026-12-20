@@ -697,8 +697,9 @@ internal static class MapSelfCheck
             }
         }
 
-        // 8. Stock modal / vanilla radial layering: minimap & full map stay visible under vanilla GUI
-        // while yielding pointer interaction and suppressing DrawOver tooltips (DropUnderGui contract).
+        // 8. Panel layering: persistent minimap stays permanently in UiLayer.UnderGui (above
+        // world-anchored nameplates/combat text, below native GUI panels, CX panels, NUI, and
+        // vanilla radials) even when map.abovenui is enabled, and never steals hover/clicks/cursor.
         {
             check.Expect(MapService.ShouldShowMinimap(ready: true, enabled: true, minimapOn: true, inGame: true, hudToggledOff: false)
                          && !MapService.ShouldShowMinimap(ready: true, enabled: true, minimapOn: true, inGame: false, hudToggledOff: false)
@@ -714,55 +715,148 @@ internal static class MapSelfCheck
                          && !MapService.ShouldShowFullMap(open: true, enabled: true, inGame: false),
                          "ShouldShowFullMap stays visible in-game and hides when leaving in-game");
 
-            CX.Ui.UiHost.Alone(() =>
+            static bool Under(string frame, char below, char above)
             {
-                bool modalUp = false;
-                var drawnBands = new List<CX.Ui.UiLayer>();
-                int tipDraws = 0;
-                CX.Ui.UiLayer currentBand = default;
-                var win = new CX.Ui.Window(0, 0, 100, 100)
+                int b = frame.IndexOf(below, StringComparison.Ordinal);
+                int a = frame.IndexOf(above, StringComparison.Ordinal);
+                return b >= 0 && a >= 0 && b < a;
+            }
+
+            bool savedAbove = MapKnobs.AboveNui.V;
+            try
+            {
+                MapKnobs.AboveNui.V = true;
+
+                // 8a. Draw order across Alloy and GL paths: p/d < minimap/tip < S (native) < inv < N < OM
+                CX.Ui.UiHost.Alone(() =>
                 {
-                    Focusable = false,
-                    CapturesPointer = true,
-                    DropUnderGui = () => modalUp,
-                    RaiseAboveNui = static () => true,
-                    DrawContent = () =>
-                    {
-                        if (MapService.ShouldShowMinimap(ready: true, enabled: true, minimapOn: true, inGame: true, hudToggledOff: false))
-                            drawnBands.Add(currentBand);
-                    },
-                    DrawOver = () =>
-                    {
-                        if (MapService.ShouldShowMapTip(true, modalUp, editorOpen: false, ctxOpen: false))
-                            tipDraws++;
-                    },
-                    HitTestOverride = (px, py)
-                        => MapService.ShouldInteractMinimap(true, modalUp, editorOpen: false, ctxOpen: false)
-                           && px >= 0f && px <= 100f && py >= 0f && py <= 100f,
-                };
+                    bool modalUp = false;
+                    var drawn = new System.Text.StringBuilder();
+                    CX.Ui.Window p = CX.Services.Nameplate.NameplateService.NewWindow();
+                    p.DrawContent = () => drawn.Append('p');
+                    CX.Ui.Window d = CX.Services.CombatText.CombatTextService.NewWindow();
+                    d.DrawContent = () => drawn.Append('d');
+                    CX.Ui.Window mm = MapService.NewMinimapWindow(
+                        canInteract: () => MapService.ShouldInteractMinimap(true, modalUp, editorOpen: false, ctxOpen: false),
+                        drawContent: () =>
+                        {
+                            if (MapService.ShouldShowMinimap(ready: true, enabled: true, minimapOn: true, inGame: true, hudToggledOff: false))
+                                drawn.Append('m');
+                        },
+                        drawOver: () =>
+                        {
+                            if (MapService.ShouldShowMapTip(true, modalUp, editorOpen: false, ctxOpen: false))
+                                drawn.Append('t');
+                        },
+                        hitTest: (px, py) => MapService.ShouldInteractMinimap(true, modalUp, editorOpen: false, ctxOpen: false)
+                                             && px >= 0f && px <= 100f && py >= 0f && py <= 100f);
+                    CX.Ui.Window inv = CX.Services.Inventory.InventoryService.NewWindow();
+                    inv.DropUnderGui = () => modalUp;
+                    inv.RaiseAboveNui = static () => false;
+                    inv.DrawContent = () => drawn.Append('i');
+                    inv.HitTestOverride = (px, py) => !modalUp && px >= 0f && px <= 100f && py >= 0f && py <= 100f;
 
-                void RunFrame()
+                    string alloy = CX.Ui.FrameLetters.Alloy(drawn, "S", "OM");
+                    string gl = CX.Ui.FrameLetters.Gl(drawn, "S", "OM");
+                    bool alloyOk = Under(alloy, 'p', 'm') && Under(alloy, 'd', 'm')
+                                   && Under(alloy, 'm', 'S') && Under(alloy, 't', 'S')
+                                   && Under(alloy, 'S', 'i') && Under(alloy, 'i', 'N') && Under(alloy, 'N', 'O');
+                    bool glOk = Under(gl, 'p', 'm') && Under(gl, 'd', 'm')
+                                && Under(gl, 'm', 'S') && Under(gl, 't', 'S')
+                                && Under(gl, 'S', 'i') && Under(gl, 'i', 'N') && Under(gl, 'N', 'O');
+                    check.Expect(mm.Layer == CX.Ui.UiLayer.UnderGui && alloyOk && glOk,
+                                 $"minimap stays in UnderGui above p/d and below S/i/N/OM even with map.abovenui=1 (alloy={alloy}, gl={gl})");
+
+                    modalUp = true;
+                    string alloyModal = CX.Ui.FrameLetters.Alloy(drawn, "S", "OM");
+                    bool hitModal = CX.Ui.UiHost.HitTest(50f, 50f) == mm;
+                    check.Expect(Under(alloyModal, 'p', 'm') && Under(alloyModal, 'd', 'm')
+                                 && Under(alloyModal, 'm', 'i') && Under(alloyModal, 'i', 'S')
+                                 && !alloyModal.Contains('t') && !hitModal,
+                                 $"with modal up, minimap stays in UnderGui above p/d and below dropped inv and S without tooltip or hit steal (alloy={alloyModal}, hit={hitModal})");
+                });
+
+                // 8b. Pointer, wheel, cursor, and drag handoff against native GUI panels
+                CX.Ui.UiHost.Alone(() =>
                 {
-                    drawnBands.Clear();
-                    tipDraws = 0;
-                    foreach (CX.Ui.UiLayer layer in CX.Ui.UiHost.Layers)
-                    {
-                        currentBand = layer;
-                        CX.Ui.UiHost.DrawFrame(layer);
-                    }
-                }
+                    int mmBtns = 0, mmMotions = 0, mmWheels = 0;
+                    bool exposed = true;
+                    CX.Ui.Window mm = MapService.NewMinimapWindow(
+                        canInteract: () => exposed,
+                        onMouseButton: (down, btn, x, y) => { mmBtns++; return true; },
+                        onMouseMotion: (x, y) => { mmMotions++; return true; },
+                        onMouseWheel: dy => { mmWheels++; return true; },
+                        hitTest: (px, py) => exposed && px >= 0f && px <= 100f && py >= 0f && py <= 100f);
 
-                RunFrame();
-                bool hitIdle = CX.Ui.UiHost.HitTest(50f, 50f) == win;
-                check.Expect(drawnBands.Count == 1 && drawnBands[0] == CX.Ui.UiLayer.AboveNui && tipDraws == 1 && hitIdle,
-                             $"without a modal, minimap draws in AboveNui with tooltip and takes hits (bands={drawnBands.Count}, tip={tipDraws}, hit={hitIdle})");
+                    var nativePanel = new CX.Ui.UiInputService.PointerUnder(Nui: false, Gui: true, MenuOurs: false);
+                    var bare = new CX.Ui.UiInputService.PointerUnder(Nui: false, Gui: false, MenuOurs: false);
 
-                modalUp = true;
-                RunFrame();
-                bool hitModal = CX.Ui.UiHost.HitTest(50f, 50f) == win;
-                check.Expect(drawnBands.Count == 1 && drawnBands[0] == CX.Ui.UiLayer.UnderGui && tipDraws == 0 && !hitModal,
-                             $"with a vanilla radial/modal open, minimap stays visible in UnderGui without tooltip or hit steal (bands={drawnBands.Count}, band={(drawnBands.Count > 0 ? drawnBands[0] : (CX.Ui.UiLayer)(-1))}, tip={tipDraws}, hit={hitModal})");
-            });
+                    var pNative = CX.Ui.UiInputService.RoutePress(1, 50, 50, nativePanel);
+                    var mNative = CX.Ui.UiInputService.RouteMotion(50, 50, nativePanel);
+                    var rNative = CX.Ui.UiInputService.RouteRelease(1, 50, 50, nativePanel);
+                    var wNative = CX.Ui.UiInputService.RouteWheel(1, 50, 50, nativePanel);
+                    bool curNative = CX.Ui.UiInputService.CursorOverUi(50, 50, vanillaGui: true);
+                    bool curBare = CX.Ui.UiInputService.CursorOverUi(50, 50, vanillaGui: false);
+                    check.Expect(pNative == CX.Ui.UiInputService.PointerOutcome.Engine
+                                 && mNative == CX.Ui.UiInputService.PointerOutcome.Engine
+                                 && rNative == CX.Ui.UiInputService.PointerOutcome.Engine
+                                 && wNative == CX.Ui.UiInputService.PointerOutcome.Engine
+                                 && mmBtns == 0 && mmMotions == 0 && mmWheels == 0
+                                 && !curNative && curBare,
+                                 $"native panel covering minimap yields press/motion/release/wheel/cursor (p={pNative} m={mNative} r={rNative} w={wNative} calls={mmBtns}/{mmMotions}/{mmWheels} cur={curNative}/{curBare})");
+
+                    bool topBare = MapService.IsMinimapTopAt(mm, 50, 50, nuiCovers: false, vanillaGui: false, vanillaRadial: false);
+                    bool topNui = MapService.IsMinimapTopAt(mm, 50, 50, nuiCovers: true, vanillaGui: false, vanillaRadial: false);
+                    bool topGui = MapService.IsMinimapTopAt(mm, 50, 50, nuiCovers: false, vanillaGui: true, vanillaRadial: false);
+                    bool topRadial = MapService.IsMinimapTopAt(mm, 50, 50, nuiCovers: false, vanillaGui: false, vanillaRadial: true);
+                    check.Expect(topBare && !topNui && !topGui && !topRadial,
+                                 $"IsMinimapTopAt yields to NUI, native GUI, and vanilla radial (bare={topBare} nui={topNui} gui={topGui} rad={topRadial})");
+
+                    // Exposed minimap grabs press, keeps drag motion across a native panel, and finishes on release.
+                    var pExp = CX.Ui.UiInputService.RoutePress(1, 50, 50, bare);
+                    var mDrag = CX.Ui.UiInputService.RouteMotion(60, 60, nativePanel);
+                    var rExp = CX.Ui.UiInputService.RouteRelease(1, 60, 60, nativePanel);
+                    check.Expect(pExp == CX.Ui.UiInputService.PointerOutcome.Taken
+                                 && mDrag == CX.Ui.UiInputService.PointerOutcome.Taken
+                                 && rExp == CX.Ui.UiInputService.PointerOutcome.Taken
+                                 && mmBtns == 2 && mmMotions == 1,
+                                 $"exposed minimap takes press, drags across native panel via grab, and releases (p={pExp} m={mDrag} r={rExp} calls={mmBtns}/{mmMotions})");
+                });
+
+                // 8c. CX Inventory and declining BelowNui panel covering minimap
+                CX.Ui.UiHost.Alone(() =>
+                {
+                    int mmPresses = 0, invPresses = 0;
+                    CX.Ui.Window mm = MapService.NewMinimapWindow(
+                        canInteract: static () => true,
+                        onMouseButton: (down, btn, x, y) => { if (down) mmPresses++; return true; },
+                        hitTest: (px, py) => px >= 0f && px <= 100f && py >= 0f && py <= 100f);
+
+                    CX.Ui.Window inv = CX.Services.Inventory.InventoryService.NewWindow();
+                    inv.RaiseAboveNui = static () => false;
+                    inv.HitTestOverride = (px, py) => px >= 0f && px <= 100f && py >= 0f && py <= 100f;
+                    inv.OnMouseButton = (down, btn, x, y) => { if (down) invPresses++; return true; };
+
+                    var bare = new CX.Ui.UiInputService.PointerUnder(Nui: false, Gui: false, MenuOurs: false);
+                    bool invTop = CX.Ui.UiHost.HitTest(50f, 50f) == inv
+                                  && !MapService.IsMinimapTopAt(mm, 50, 50, false, false, false);
+                    var pInv = CX.Ui.UiInputService.RoutePress(1, 50, 50, bare);
+                    _ = CX.Ui.UiInputService.RouteRelease(1, 50, 50, bare);
+                    check.Expect(invTop && pInv == CX.Ui.UiInputService.PointerOutcome.Taken && invPresses == 1 && mmPresses == 0,
+                                 $"CX Inventory covering minimap takes click and IsMinimapTopAt is false (invTop={invTop} inv={invPresses} mm={mmPresses})");
+
+                    // Declining overlapping BelowNui window must not let press fall through to minimap.
+                    inv.OnMouseButton = (_, _, _, _) => false;
+                    var pDecline = CX.Ui.UiInputService.RoutePress(1, 50, 50, bare);
+                    _ = CX.Ui.UiInputService.RouteRelease(1, 50, 50, bare);
+                    check.Expect(pDecline == CX.Ui.UiInputService.PointerOutcome.Unclaimed && mmPresses == 0,
+                                 $"declining overlapping BelowNui panel does not fall through to minimap (p={pDecline} mm={mmPresses})");
+                });
+            }
+            finally
+            {
+                MapKnobs.AboveNui.V = savedAbove;
+            }
         }
 
         log.Info(check.Ok ? "MapSelfCheck: passed" : "MapSelfCheck: FAILED");

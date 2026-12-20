@@ -22,7 +22,7 @@ public static unsafe partial class RustHost
     internal const byte UiPlanLive = 0, UiPlanModal = 1, UiPlanNonModal = 2, UiPlanKeyboardOwner = 3;
     internal const byte UiPlanBelowNui = 4, UiPlanBelowNuiOwner = 5, UiPlanBandOwner = 6, UiPlanBandSelective = 7;
     internal const byte UiPlanCapture = 8, UiPlanRoute = 9, UiPlanBlocksActionCamera = 10, UiPlanEscArea = 11;
-    internal const byte UiPlanHit = 12, UiPlanFocusableHit = 13, UiPlanDraw = 14, UiPlanDrawOver = 15;
+    internal const byte UiPlanHit = 12, UiPlanFocusableHit = 13, UiPlanOverGui = 14, UiPlanDraw = 15, UiPlanDrawOver = 16;
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern int cxrs_ui_registry_plan(RustUiWindowRow* rows, int n, byte kind, byte band, uint* order, int cap);

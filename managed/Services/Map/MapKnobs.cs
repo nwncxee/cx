@@ -85,7 +85,8 @@ internal static class MapKnobs
             help: "Shows directional pips along the minimap border pointing toward off-screen party members and server markers.").AllowServer();
         ClickWalk = G.Toggle("clickwalk", "Ctrl+Click to walk on map", true, Tier.Advanced,
             help: "Allows Ctrl+Clicking (or right-click Walk Here) on the map to walk toward that point.").AllowServerDisableOnly();
-        AboveNui = G.Toggle("abovenui", Window.AboveNuiLabel, false, help: Window.AboveNuiHelp).AllowServer();
+        AboveNui = G.Toggle("abovenui", Window.AboveNuiLabel, false,
+            help: "Applies to the full area map: draws it over the server's NUI windows and takes the clicks where they overlap. Off, a NUI window covers it. The persistent minimap always stays behind native and CX panels.").AllowServer();
         Scale = G.Slider("scale", "Full map scale", 0.75f, 2f, 0.05f, 1f, "x",
             help: "Scales the full area map window chrome and controls relative to the game's UI scale.",
             changed: MapService.Relayout).AllowServer();

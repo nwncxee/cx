@@ -225,7 +225,12 @@ public sealed unsafe class UiInputService : IExtenderService
 
     [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
     private static byte CbCursorProbe(int mx, int my)
-        => UiHost.HitTest(mx, my) != null ? (byte)1 : (byte)0;
+        => CursorOverUi(mx, my, RustHost.UiVanillaGuiAt(GuiPressMask) != IntPtr.Zero) ? (byte)1 : (byte)0;
+
+    /// <summary>Whether the CX cursor probe claims the pointer: true when a live CX window sits under it,
+    /// except when an engine GUI panel covers an <see cref="UiLayer.UnderGui"/> window.</summary>
+    internal static bool CursorOverUi(int mx, int my, bool vanillaGui)
+        => UiHost.HitTest(mx, my) is { } w && (!vanillaGui || RustHost.UiOverGuiWindow((byte)w.Band, true));
 
     [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
     private static void CbCursorPickInputs(byte* outTargetMode, int* outHeld)
@@ -370,14 +375,17 @@ public sealed unsafe class UiInputService : IExtenderService
             return UiHost.DispatchGrabMotion(mx, my) ? PointerOutcome.Taken : PointerOutcome.Unclaimed;
         if (HasNuiButtonHeld) return PointerOutcome.Engine;
         if (HasNonLeftEngineButtonHeld) return PointerOutcome.Engine;
+        bool overEngineGui = under.Gui && !under.MenuOurs;
         if (HasEngineButtonHeld)
         {
             // Left-mouse engine drag (e.g. vanilla scrollbar or store item drag): let hover update without swallowing motion.
-            UiHost.DispatchMouseMotion(mx, my);
+            UiHost.DispatchMouseMotion(mx, my, overGuiOnly: overEngineGui);
             return PointerOutcome.Engine;
         }
         if (under.Nui)
             return UiHost.DispatchMouseMotion(mx, my, captureOnly: true) ? PointerOutcome.Taken : PointerOutcome.Engine;
+        if (overEngineGui)
+            return UiHost.DispatchMouseMotion(mx, my, overGuiOnly: true) ? PointerOutcome.Taken : PointerOutcome.Engine;
         return UiHost.DispatchMouseMotion(mx, my) ? PointerOutcome.Taken : PointerOutcome.Unclaimed;
     }
 

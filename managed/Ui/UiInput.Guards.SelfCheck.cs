@@ -527,6 +527,56 @@ internal static class UiInputGuardsSelfCheck
             }
         }
 
+        // Given an UnderGui window behind a native engine GUI panel and a BelowNui window drawn over it
+        // When pointer motion arrives (idle or during a left-mouse engine drag) or the cursor probe runs
+        // Then the UnderGui window is skipped under the native panel while the BelowNui window still gets motion and cursor
+        UiHost.Alone(() =>
+        {
+            int underMotion = 0, belowMotion = 0;
+            _ = new Window(0, 0, 100, 100)
+            {
+                Layer = UiLayer.UnderGui,
+                CapturesPointer = true,
+                OnMouseMotion = (x, y) => { if (x < 0 || x > 100 || y < 0 || y > 100) return false; underMotion++; return true; },
+            };
+            _ = new Window(200, 0, 100, 100)
+            {
+                Layer = UiLayer.BelowNui,
+                CapturesPointer = true,
+                OnMouseMotion = (x, y) => { if (x < 200 || x > 300 || y < 0 || y > 100) return false; belowMotion++; return true; },
+            };
+            var overGui = new UiInputService.PointerUnder(Nui: false, Gui: true, MenuOurs: false);
+            var bare = new UiInputService.PointerUnder(Nui: false, Gui: false, MenuOurs: false);
+
+            var mUnderIdle = UiInputService.RouteMotion(50, 50, overGui);
+            var mBelowIdle = UiInputService.RouteMotion(250, 50, overGui);
+            bool curUnderGui = UiInputService.CursorOverUi(50, 50, vanillaGui: true);
+            bool curUnderBare = UiInputService.CursorOverUi(50, 50, vanillaGui: false);
+            bool curBelowGui = UiInputService.CursorOverUi(250, 50, vanillaGui: true);
+
+            uint prevEngine = UiInputService.SwapEngineHeld(1u << UiInputService.SdlButtonLeft);
+            UiInputService.PointerOutcome mUnderDrag, mBelowDrag;
+            try
+            {
+                mUnderDrag = UiInputService.RouteMotion(50, 50, overGui);
+                mBelowDrag = UiInputService.RouteMotion(250, 50, overGui);
+            }
+            finally
+            {
+                UiInputService.SwapEngineHeld(prevEngine);
+            }
+
+            var mUnderBare = UiInputService.RouteMotion(50, 50, bare);
+            check.Expect(mUnderIdle == UiInputService.PointerOutcome.Engine
+                         && mBelowIdle == UiInputService.PointerOutcome.Taken
+                         && mUnderDrag == UiInputService.PointerOutcome.Engine
+                         && mBelowDrag == UiInputService.PointerOutcome.Engine
+                         && mUnderBare == UiInputService.PointerOutcome.Taken
+                         && underMotion == 1 && belowMotion == 2
+                         && !curUnderGui && curUnderBare && curBelowGui,
+                $"UnderGui yields motion and cursor under native GUI while BelowNui keeps them: idle={mUnderIdle}/{mBelowIdle} drag={mUnderDrag}/{mBelowDrag} bare={mUnderBare} counts={underMotion}/{belowMotion} cur={curUnderGui}/{curUnderBare}/{curBelowGui}");
+        });
+
         if (check.Ok) log.Info("UiInput.Guards.SelfCheck: passed");
     }
 }
