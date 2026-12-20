@@ -147,9 +147,6 @@ wall; the room reverb dominates behind the wall. Render cost 0.3 ms per 10.7 ms 
 simulation ~3 ms per run. The funchook path over the pinned OpenAL's exports was driven the way `nwmain` drives
 it: the engine's source muted, its volume changes intercepted, a 2D source passing through untouched.
 
-**Not yet heard in the game.** The acceptance is by ear, on both OSes: the anti-scry A/B from the CX-57
-comments (next to the object, 10 m away, behind a wall), then each feature's knob A/B.
-
 ## Open
 
 - Ducking follows combat, positional speech (prioritygroups' chat rows) and the area music's set volume. Creature

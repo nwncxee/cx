@@ -5,8 +5,8 @@ using CX.Framework;
 
 namespace CX.Alloy.Seam;
 
-/// <summary>The object-free <c>Aur*</c> palette setters, routed onto CX's own palette store
-/// (<c>docs/alloy-db-texture-mode.md</c>). They take no engine object, so there is nothing to facade -- the
+/// <summary>The object-free <c>Aur*</c> palette setters, routed onto CX's own palette store.
+/// They take no engine object, so there is nothing to facade -- the
 /// seam answers them with CX's state instead of the engine's GL texture.</summary>
 public sealed unsafe class PaletteFns : ISeamProvider
 {

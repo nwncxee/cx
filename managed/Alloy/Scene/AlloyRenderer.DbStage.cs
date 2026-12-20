@@ -285,7 +285,7 @@ public sealed unsafe partial class AlloyRenderer
             // diffuse at all (`bitmap null`) and one whose load FAILED both draw the white texel, and neither
             // can improve -- Fail bumps the serial once and the slot then answers the same for the session.
             // That is a real population, not a corner (junk material names on placeables: "2", NullTex,
-            // Standardmaterial -- docs/missing-parts-triage.md), and leaving it unsettled put every one of
+            // Standardmaterial), and leaving it unsettled put every one of
             // them back on the per-frame re-resolve the skip exists to end.
             bool settled = (diffuseName != 0 && TexRegistry.StateOf(diffuse) != TexState.Loading) || TexRegistry.Final(diffuse);
             // No diffuse (`bitmap null`) or one still in flight draws on the white texel, as the engine does

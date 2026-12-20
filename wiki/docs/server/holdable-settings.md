@@ -92,6 +92,18 @@ Servers can also ship a static `cx_lut.2da` table (`Area`, `Lut`, optional `Stre
 | `ui.tipfadein` | float `0`–`1` | `0.12` | Seconds a CX tooltip takes to fade in (`0` is instant) |
 | `ui.tipfadeout` | float `0`–`1` | `0.15` | Seconds a CX tooltip takes to fade out after the pointer leaves (`0` is instant) |
 
+## Single-player area variables and Moonglow plugin
+
+In single-player or locally hosted modules, an area's `.git` `VarTable` can hold settings directly as local variables named `cx.<knob key>` (the prefix is case-insensitive):
+
+- **Types:** switches are `int` (`0` / `1`), dials are `float` (or `int`), and choices are `string`.
+- **Common examples:** `cx.fog.enabled`, `cx.fog.extintensity` / `intintensity`, `cx.fog.extdensity` / `intdensity` (`0`–`3`), `cx.vfog.*`, `cx.air.*`, `cx.lut.name`, `cx.lut.strength`, and `cx.lut.fade`.
+- **Whole-group rule:** naming any key of a group holds the whole group while the player is in that area — the master switch is held on unless named, and unnamed dials are held at their defaults. Quality presets (`vfog.quality`, `air.quality`) stay unlocked unless named.
+- **Load-time snapshot:** CX reads variables from the `.git` when the area loads; script calls like `SetLocalFloat` at runtime do not reach the client. Invalid or unholdable variables appear under `refused:` in `/policy`.
+- **Single-player only:** remote multiplayer clients never receive area local variables. On multiplayer servers, send holds via `cx_policy` or `PolicySet` on area entry instead.
+
+**Moonglow Toolset plugin:** `moonglow/nwncx/` in the repository adds **Plugins → NWNCX:EE Area Settings...** (for Enhanced fog `cx.fog.*` and Volumetric fog `cx.vfog.*`) and a **Build → Verify Module** check. Install it by copying `moonglow/nwncx/` to `~/.local/share/moonglow/plugins/` (Linux) or `%APPDATA%\Moonglow\plugins\` (Windows), or pack it with `mg plugin pack`.
+
 ## Component properties
 
 Alongside knobs, both `cx_policy` and `PolicySet` accept UI component properties such as `inventory.gold.visible=0`, `inventory.readonly=1`, `card.<key>=...`, custom component skins (`*.skin.*`), `daynight.server`, and [Area Map & Minimap](map-and-minimap.md) properties (`map.time`, `map.marker.<id>`, `map.overlay`, `map.ping`, `map.title`, `map.subtitle`, `map.click.route`).

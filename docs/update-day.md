@@ -13,6 +13,13 @@ only declares what is read. So update day means writing a new file, not editing
 `EngineLayout.cs` / `SymbolMap.cs`, and CX can accept the old and new builds side by
 side.
 
+Offset rows in `Builds/*.tsv` carry one of three states: **Same** (equal on both OSes),
+**Diverges** (measured differently on Linux and Windows), or **Unresolved** (`-` for
+Windows: usable on Linux, stands the feature down on Windows via `EngineLayout.Require`,
+and counted on both platforms in `/knobs`). Resolved rows may also declare a live-memory
+probe checked once on first sighting (`Expect.Byte01` for dword 0/1 flags, `Expect.Bool8`
+for 1-byte flags, `Expect.VtblSlot` verifying the slot points into the client image).
+
 ## Before: keep the old binaries
 
 `newbuild.py` diffs the old build against the new one, and Steam overwrites the old

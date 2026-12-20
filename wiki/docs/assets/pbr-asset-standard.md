@@ -1,7 +1,7 @@
 # PBR & Asset Standard
 
 !!! info "Good to know first"
-    This page assumes you can open an ASCII `.mdl` in a text editor and know what a `.mtr` is. [MTR Additions](mtr-additions.md) lists the extra lines CX reads. The full parameter rules are in the [materials spec](https://github.com/nwncxee/cx/blob/main/docs/spec/materials.md).
+    This page assumes you can open an ASCII `.mdl` in a text editor and know what a `.mtr` is. [MTR Additions](mtr-additions.md) holds the full CX `.mtr` parameter reference.
 
 This is a shipping standard for physically based (PBR) textures, materials and models in *Neverwinter Nights: Enhanced Edition*. It covers map values, codecs, sizes, binary models, face counts, and the faults that keep coming back. It comes from a curated remaster of stock tilesets and creatures that was judged in game one map at a time. The numbers were measured on that work unless the text says otherwise.
 
@@ -125,6 +125,8 @@ With no roughness map and no `Roughness` line, the engine derives roughness from
 - White is the surface, and darker is deeper. Keep the large forms in the height map and leave fine detail to the normal map.
 - Stock occlusion comes only from the height map, so a good height map gives vanilla players occlusion as well.
 - The parallax shift reaches 0.05 UV, more at grazing angles: a ray can read texels about a twentieth of the texture away.
+- Alloy fades parallax relief out below 4 march steps on distant, grazing surfaces (vanilla marches whenever step count exceeds 0.5).
+- `DisplacementMultiplier` and `DisplacementOffset` take effect only when the `.mtr` names **both** `customShaderVS` and `customShaderFS`; a multiplier of `0` counts as `1`.
 - **Depth.** Generator defaults were far too strong. These depths passed, in the authoring tool's units: cobbles 0.42 with a groove curve of 1.8, walls 0.35 with 1.5, plaster about 0.4 of the wall depth with half the normal slope, ground decals and plants 0.33, and masonry that must stand out up to 1.7 times the wall depth. Too deep reads "pillowy".
 - **Parallax flicker.** The search marches the view ray in steps (32 at high shader quality, 16 below), fewer with distance and angle, rounded to a whole number. Where the height has a cliff (shingles, planks, slates, deep mortar), one step count lands the hit above the cliff and the next count below it, so rows jump as you walk toward them. Lowering the depth barely helps. Turn each cliff into a straight ramp on its low side, 8–16 px at 1024 px, and keep the faces flat. A blur also fixes it but rounds the faces.
   Measured on 1024 px maps with a CPU copy of the search: jumps of 11–14 px flickered, 2.8 px passed, and good walls sat at 0.3–0.4 px. Keep the worst jump under about 3 px.
@@ -308,9 +310,7 @@ Ship only art whose licence your release meets: CC0 libraries (Poly Haven, ambie
 
 ## Related
 
-- [MTR Additions](mtr-additions.md): the `Cx` lines CX adds.
-- [Materials spec](https://github.com/nwncxee/cx/blob/main/docs/spec/materials.md): every `.mtr` parameter and how they combine.
-- [Normal, height and roughness maps in vanilla and Alloy](https://github.com/nwncxee/cx/blob/main/docs/agents/pbr-maps.md): where Alloy draws these maps as vanilla does.
+- [MTR Additions](mtr-additions.md): the `Cx` lines CX adds and how every parameter combines.
 - [Live Hot-Reload & Manifests](live-hot-reload.md): see a map change without reloading.
 - [CleanModels](https://github.com/plenarius/cleanmodels): check, compile and decompile models.
 - [The PBR Guide, part 2](https://www.adobe.com/learn/substance-3d-designer/web/the-pbr-guide-part-2), [Physically Based](https://physicallybased.info/) and the [nwn.wiki MTR page](https://nwn.wiki/display/NWN1/MTR): reference values and format.

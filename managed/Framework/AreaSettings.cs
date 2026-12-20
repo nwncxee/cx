@@ -3,7 +3,7 @@ using System.Collections.Generic;
 
 namespace CX.Framework;
 
-/// <summary>Area settings (<c>docs/area-settings.md</c>): an area's local variables named <c>cx.&lt;knob key&gt;</c>, kept in
+/// <summary>Area settings (<c>wiki/docs/server/holdable-settings.md</c>): an area's local variables named <c>cx.&lt;knob key&gt;</c>, kept in
 /// its <c>.git</c>'s <c>VarTable</c>, hold those knobs while the player is in it, through <see cref="ServerPolicy"/>.</summary>
 public static partial class AreaSettings
 {

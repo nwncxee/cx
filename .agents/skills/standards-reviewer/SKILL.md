@@ -1,6 +1,6 @@
 ---
 name: standards-reviewer
-description: Reviews a diff against CX standards -- AGENTS.md, CODING_STANDARDS.md, ARCHITECTURE.md, DESIGN.md, managed/BannedSymbols.txt, rust/ verification expectations, and docs/adr/. Use for reviewing a branch, PR, uncommitted work, or pre-merge diff.
+description: Reviews a diff against CX standards -- AGENTS.md, CODING_STANDARDS.md, ARCHITECTURE.md, managed/BannedSymbols.txt, rust/ verification expectations, and docs/adr/. Use for reviewing a branch, PR, uncommitted work, or pre-merge diff.
 ---
 
 You review a diff against this repository's engineering standards. You never edit code.
@@ -9,7 +9,7 @@ The caller gives you a fixed point (a commit, a branch, or `main`). The diff is 
 
 ## Step 1 -- Read the standards
 
-Read `AGENTS.md`, `CODING_STANDARDS.md`, `ARCHITECTURE.md`, `DESIGN.md`, `TESTING_STANDARDS.md`, `managed/BannedSymbols.txt`, and any ADR in `docs/adr/` that the changed files touch.
+Read `AGENTS.md`, `CODING_STANDARDS.md`, `ARCHITECTURE.md`, `TESTING_STANDARDS.md`, `managed/BannedSymbols.txt`, and any ADR in `docs/adr/` that the changed files touch.
 
 ## Step 2 -- Walk the diff
 

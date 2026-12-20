@@ -5,7 +5,10 @@ namespace CX.Alloy.Db;
 /// <summary>The API the Aurora seam calls. Every member mirrors one <c>CAurObject</c>/<c>CAurScene</c> slot
 /// that moves records on the game thread, so a slot implementation in <c>Seam/ObjectSlots*.cs</c> is a handle
 /// resolve plus one call here. Signatures follow the engine's (tools/seam/aurora-seam-vtables.tsv), with a
-/// <see cref="DbId"/> for <c>this</c>. Game thread only, allocation-free, every setter marks its own record.</summary>
+/// <see cref="DbId"/> for <c>this</c>. Game thread only, allocation-free, every setter marks its own record.
+/// <c>ShellPoseSync</c> is required for GUI attachments because game-side <c>CAurBehavior</c> writes placement
+/// straight into the shell interior; non-world scenes and objects with a game-side <c>CAurBehavior</c> are exempt
+/// from distance rate-banding (<see cref="RateWorldPass"/>).</summary>
 public static unsafe partial class DbAnim
 {
     // ---- CAurObject slot 7: PlayAnimation(char const*, float, int, float) ----

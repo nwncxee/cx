@@ -7,7 +7,7 @@
 | Private internal planning, `CX-<n>` work items, research notes | Plane, project `CX` (`bin/plane`) |
 | External user bug reports & feature threads | GitHub Issues on `nwncxee/cx` and Discord `#bug-reports` |
 | Player, server-owner, and contributor documentation | Zensical wiki in `wiki/docs/` (published to `https://nwncxee.github.io/cx/`) |
-| Code, pull requests, releases, `GLOSSARY.md`, `docs/adr/`, `docs/post-mortems/` | GitHub repository (`nwncxee/cx`) |
+| Code, pull requests, releases, `docs/adr/` | GitHub repository (`nwncxee/cx`) |
 
 Never copy private Plane notes onto public GitHub Issues, `docs/`, or Discord.
 
@@ -44,8 +44,7 @@ Name settled items one per line in the PR body: `Closes CX-12`, `Fixes CX-12`, o
 
 Numbering restarted at `CX-1` on 2026-09-22. Any `CX-<n>` or `#<n>` in commits, ADRs, or docs written before then points at the retired tracker and was not migrated.
 
-## Wiki, reference docs, and post-mortems
+## Wiki and reference docs
 
-- **GitHub wiki:** clone `git@github.com:nwncxee/cx.wiki.git`, edit its flat Markdown pages (groups share a name prefix and an index page), commit, and push to `master`. Update the relevant wiki page in the same effort for any user-, server-, or contributor-visible change, and name it in the PR body.
-- **Reference:** check `GLOSSARY.md` (established CX/Alloy terms) and `docs/adr/` before working in an unfamiliar subsystem.
-- **Post-mortems:** one file per incident in `docs/post-mortems/`, named `YYYY-MM-DD-<slug>.md` — dated engineering records of what broke, why, and what came of it (never wiki pages). Keep internal or machine-specific details out of them.
+- **Wiki:** edit pages under `wiki/docs/` (and `wiki/zensical.toml` for navigation changes). `.github/workflows/pages.yml` builds and publishes the Zensical site to `https://nwncxee.github.io/cx/`. Update the relevant wiki page in the same PR for any user-, server-, or contributor-visible change.
+- **Reference:** check `docs/adr/` before working in an unfamiliar subsystem.

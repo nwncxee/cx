@@ -5,7 +5,7 @@ Both builds carry the symbol table a vtable needs to be read by name: the Linux 
 exports `_ZTV<class>` and every virtual it points at, and nwmain.exe name-exports its
 virtuals (though not the vftable itself, which is found by scanning .rdata for a run of
 pointers into that class's virtuals). That makes a vtable slot a MEASUREMENT rather than
-a guess -- which is what EngineLayout rows for `vtbl.*` need (#433, docs/engine-abi.md).
+a guess -- which is what EngineLayout rows for `vtbl.*` need (#433, docs/windows-symbols.md).
 
     tools/abi/vtable-slots.py Part                  # both platforms, paired
     tools/abi/vtable-slots.py CAurTexture --n 30

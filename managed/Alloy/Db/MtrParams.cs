@@ -115,7 +115,7 @@ internal static class MtrParams
 
     /// <summary>A hand-written <c>.mtr</c> through <see cref="MtrDef.Parse"/>, <see cref="Fold"/> and the recipe's slot
     /// mapping and sourcing. Oracle: the literals in the text
-    /// and in the hand-built meshes below, plus the slot contract in <c>docs/spec/materials.md</c> --
+    /// and in the hand-built meshes below, plus the slot contract in <c>wiki/docs/assets/mtr-additions.md</c> --
     /// <c>texture11</c> is the AO/ORM map on its own bit, <c>texture7</c>..<c>texture10</c> the palette's.</summary>
     internal static bool SelfCheck(ExtenderLog log)
     {

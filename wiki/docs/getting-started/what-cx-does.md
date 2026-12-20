@@ -10,7 +10,7 @@ CX runs alongside the NWN:EE game client. It is not a separate game, a module, o
 CX can draw the 3D world through **Alloy**, its own Vulkan renderer. Alloy adds modern lighting and atmosphere while also improving performance on modern GPUs:
 
 - Real-time shadows, HDR with bloom, and GPU texture streaming
-- Volumetric fog, per-area air effects and ground mist
+- Volumetric fog, per-area air effects and ground mist, GPU fluid water simulation, and 3D color-grading LUTs
 - Denser grass, improved wind physics, weather that wets or snows over surfaces, and footprints on snow, sand, dirt, and mud
 
 Alloy is completely optional. You can switch it off and use the game's classic renderer while keeping CX's other features, though graphics effects like volumetric fog, air/ground mist, and custom window styling require Alloy.
@@ -25,6 +25,7 @@ CX faithfully keeps the stock interface working while adding quality-of-life imp
 - Inventory window
 - [Spellbook replacer, NWN2-style Quickcast widget, and multi-page Spell Radial](spellbook.md)
 - [Area map replacer & persistent MMO-style minimap](map.md)
+- Overhead nameplates & chat bubbles
 - Radial menu & dedicated panels for CX settings and mod management
 
 Camera upgrades include smoothing, field-of-view and anchor controls for true third-person play, an Action Camera mode, and a Free Camera mode for screenshots.

@@ -31,7 +31,7 @@ Whatever wrote it, you should understand your change and be able to explain how 
 
 A pull request follows the repository's standards, or improves them in the same change:
 
-- [`ARCHITECTURE.md`](ARCHITECTURE.md) and [`DESIGN.md`](DESIGN.md): how CX is built, and why;
+- [`ARCHITECTURE.md`](ARCHITECTURE.md): how CX is built, and why;
 - [`BUILDING.md`](BUILDING.md): the build, on Linux and on Windows;
 - [`AGENTS.md`](AGENTS.md): the hard rules;
 - [`CODING_STANDARDS.md`](CODING_STANDARDS.md): the coding rules, many of them build errors;

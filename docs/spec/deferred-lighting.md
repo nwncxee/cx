@@ -455,17 +455,3 @@ last of them as lights walked per pixel, on average and at most.
 `/alloy bench` prices the passes from the outside: it steps the knobs that turn each one on and off and reads
 every GPU term per step. There is no per-stage ladder — swapping a pass's program was a GL-renderer trick, and
 Vulkan links its own pipelines.
-
-## Streams (branch `cx-188-deferred-lighting`)
-
-| step | owner files |
-|---|---|
-| 0 ADR | `docs/adr/0029-*.md`, `GLOSSARY.md` |
-| 1 G-buffer writer | `cx_ownlit_*.glsl` (CX_DEFERRED blocks), `AlloyRenderer.VkDeferred.cs`, Ssr interplay |
-| 2 deferred compute | `Pass/DeferredLights.cs`, `cx_deferred_cs.glsl`, `cx_lightfrag.glsl` (list-source generalisation), `ShaderStages.All`, bench step, period line |
-| 3 shadows in compute | `Pass/DeferredShadows.cs`, `cx_defshadow_cs.glsl`, `cx_shrec.glsl` (the record's format), `cx_lightfrag.glsl` (the `CX_SHADOW_SOURCE` hook), `cx_localshadow.glsl` (`CxLocalShadowFast`), `cx_deferred_cs.glsl` (the reader) |
-| 4 hot-light debt | `Pass/MoverDebt.cs`, `cx_moverdebt.glsl` + `cx_moverapply.glsl`, `cx_lightfrag.glsl` (`CX_NO_HOT` in the full body), `cx_deferred_cs.glsl` (the define) |
-| 5 forward slim loop | `cx_lightfrag.glsl` (the `CX_LIGHT_LITE` bracket), the nine consumer `*head` stages, `RendererContract.cs` |
-
-`cx_gbuf.glsl` and this page are the seam: a change to either goes through the integration branch, never a
-stream.

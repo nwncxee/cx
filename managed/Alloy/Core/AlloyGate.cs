@@ -106,7 +106,7 @@ internal static class AlloyGate
         // so it is asked ahead of everything that needs a warm client. Incapable rather than Choice: the
         // player asked for nothing here.
         if (!_terms.LayoutOk)
-        { why = "an engine offset Alloy reads has no resolution for this platform (docs/engine-layout.md)";
+        { why = "an engine offset Alloy reads has no resolution for this platform (EngineLayout / docs/update-day.md)";
           return AlloyStand.Incapable; }
         // ...and only now. EVERY opt-out above returns from Initialize before _armed is set, so asking
         // "never armed" ahead of them reports the mechanism instead of the request -- which is the ADR 0010

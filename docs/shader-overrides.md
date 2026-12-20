@@ -388,8 +388,9 @@ rules:
 
 **What differs from the engine.**
 
-- UV sets 1 to 3 (`vTcIn1`..`vTcIn3`) read UV set 0: the mesh arena carries one set, and no content in any
-  corpus reads another.
+- UV sets 1 to 3 (`vTcIn1`..`vTcIn3`): meshes with authored `tverts1`..`tverts3` upload them via
+  `MeshArena.Fmt.StaticUv`; meshes without extra UV sets read `(0, 0)`, matching vanilla GL's disabled-attribute
+  default (verified by `GpuGolden.ContentUvSets.SelfCheck.cs`).
 - A ground decal on a content pair draws in the decal layer off its texel, so its fragment half does not run
   there; one whose vertex half runs stays out of the layer.
 - The point sources are Alloy's own wind's (`view.wind`), so with Alloy's wind off they read none.

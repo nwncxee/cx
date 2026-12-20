@@ -10,7 +10,7 @@ namespace CX.Framework;
 /// Every engine-memory constant the extender reads -- struct field offsets and vtable slots -- in one table,
 /// keyed by (os, build); <see cref="SymbolMap"/> answers where a FUNCTION is. Code declares, data measures: a
 /// row names a class, a field and a probe, and the running build's file gives its value per OS
-/// (<see cref="ClientBuilds"/>, <c>Framework/Builds/*.tsv</c>); provenance is <c>docs/engine-layout.md</c>.
+/// (<see cref="ClientBuilds"/>, <c>Framework/Builds/*.tsv</c>); see <c>docs/update-day.md</c> for update procedures.
 /// </summary>
 public static unsafe partial class EngineLayout
 {
@@ -1903,7 +1903,7 @@ public static unsafe partial class EngineLayout
         if (missing > 0)
         {
             log.Always($"{feature}: standing down as a unit -- {missing} engine offset(s) have no value for " +
-                       $"this OS in build {ClientBuilds.Current?.Name} (docs/engine-layout.md)");
+                       $"this OS in build {ClientBuilds.Current?.Name} (docs/update-day.md)");
             return false;
         }
         return true;
@@ -1948,7 +1948,7 @@ public static unsafe partial class EngineLayout
             if (r.Class != cls || r.Expect == Expect.None) continue;
             if (Holds(r, obj)) continue;
             log?.Always($"layout: probe FAILED -- {r.Class}.{r.Field} at +0x{r.Value:x} " +
-                        $"(build {BuildKey}); re-measure, docs/engine-layout.md");
+                        $"(build {BuildKey}); re-measure, docs/update-day.md");
             ok = false;
         }
         return ok;

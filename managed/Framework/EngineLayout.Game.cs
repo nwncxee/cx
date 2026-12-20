@@ -11,7 +11,7 @@ public static unsafe partial class EngineLayout
     // HandleMenuAction @0x585530; Windows from the same exported CRadialMenu bodies in nwmain.exe (ctor rva 0x1f7950,
     // SetEntryx 0x1fa250, SetSubMenuCreatorx 0x1fa9e0, SetSubMenu 0x1fa490, CreateSubMenu 0x1f8960, DisableEntry
     // 0x1f8b30, HandleMenuAction 0x1f9350, RecursiveAutoDelete 0x1f9da0, Activate 0x1f7e80, BuildIcon 0x1f8400),
-    // read side by side -- docs/engine-layout.md "The radial rows". The per-slot entry and creator callbacks are
+    // read side by side -- see managed/Framework/Builds/8193.37-17.tsv. The per-slot entry and creator callbacks are
     // CGuiCallback member-fn pairs: {obj, fn, adj} = 0x18 on Itanium, {obj, fn} = 0x10 on MSVC, so every array
     // after them shifts. sizeof(CRadialMenu) is 0x878 / 0x7f8 (each build's deleting dtor), and every subclass
     // starts its own fields right there, so the subclass rows carry a uniform -0x80. CANDIDATES until a live
@@ -144,7 +144,7 @@ public static unsafe partial class EngineLayout
     // Three files kept their own `private const int` / `Win ? a : b` offsets. Every one is a row here now,
     // re-measured 2026-09-24 by decompiling the SAME function on both programs of $GHIDRA_PROJECT/nwn-linux.rep
     // (tools/ghidra/DecompOne.java); the anchor and its address per build is on each row and in
-    // docs/engine-layout.md. Linux addresses are nm (Ghidra shows nm + 0x100000), Windows are RVAs.
+    // managed/Framework/Builds/8193.37-17.tsv. Linux addresses are nm (Ghidra shows nm + 0x100000), Windows are RVAs.
 
     /// <summary>CNWCObject -&gt; its <c>CGuiInGamePopUpBubble*</c> (nullable, one per object).
     /// <c>CNWCObject::SetPopUpBubbleText</c> (Linux nm @0x7e8050, Windows rva 0x766450) reads
