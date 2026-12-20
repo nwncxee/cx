@@ -59,6 +59,9 @@ public static unsafe partial class RustHost
     private static extern byte cxrs_ui_frame_snap_to_rects(float* x, float* y, float w, float h, NuiSnapRect* rects, int n);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    private static extern byte cxrs_ui_frame_snap_resize_to_rects(byte edges, float* x, float* y, float* w, float* h, float minW, float maxW, float minH, float maxH, NuiSnapRect* rects, int n);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern byte cxrs_ui_frame_snap_move(RustUiSnapSettings* s, float* x, float* y, float w, float h, NuiSnapRect* rects, int n);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
@@ -150,6 +153,19 @@ public static unsafe partial class RustHost
         float lx = x, ly = y;
         fixed (NuiSnapRect* r = rects)
             if (cxrs_ui_frame_snap_to_rects(&lx, &ly, w, h, r, rects.Length) != 0) { x = lx; y = ly; }
+    }
+
+    /// <summary>The pull of resized edges (<c>FrameEdge*</c>) toward neighbouring windows' edges, respecting
+    /// <paramref name="minW"/>..<paramref name="maxW"/> and <paramref name="minH"/>..<paramref name="maxH"/>, in place.</summary>
+    internal static void UiFrameSnapResizeToRects(byte edges, ref float x, ref float y, ref float w, ref float h,
+                                                  float minW, float maxW, float minH, float maxH, ReadOnlySpan<NuiSnapRect> rects)
+    {
+        float lx = x, ly = y, lw = w, lh = h;
+        fixed (NuiSnapRect* r = rects)
+            if (cxrs_ui_frame_snap_resize_to_rects(edges, &lx, &ly, &lw, &lh, minW, maxW, minH, maxH, r, rects.Length) != 0)
+            {
+                x = lx; y = ly; w = lw; h = lh;
+            }
     }
 
     /// <summary>A moved window's top-left: grid, screen edges, then (edge snap on) neighbouring windows, in place.</summary>

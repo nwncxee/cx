@@ -455,7 +455,8 @@ public sealed partial class ChatWindow
     private int _dragTabIdx;             // tab index being dragged
 
     /// <summary>The move and resize: the tab bar's background moves the window (a tab does not), the bottom-right
-    /// <see cref="WinResizeGrip"/> corner resizes it, the far edge on the grid and at least the minimum. A locked
+    /// <see cref="WinResizeGrip"/> corner resizes it, the far edge on the grid, flush with the screen edge or a
+    /// neighbouring window within the magnet, and at least the minimum. A locked
     /// window's grip still eats the press; its bar press falls through to the tab path. The chat clamps nothing (a
     /// window may hang off the screen), and its own regions set the cursor.</summary>
     private readonly WindowFrame _frame;
@@ -760,7 +761,7 @@ public sealed partial class ChatWindow
     public bool MouseMove(float mx, float my)
     {
         // A move snaps to the grid, then the screen edges, then (edge snap on) a neighbour's edge, which wins over both;
-        // a resize puts the far edge on the grid, at least the minimum, flush with the screen edge within the magnet.
+        // a resize puts the far edge on the grid, at least the minimum, flush with the screen edge or a neighbour's edge within the magnet.
         if (_frame.Motion(mx, my)) return true;
         if (_bar.Dragging)
         {

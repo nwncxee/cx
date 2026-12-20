@@ -12,8 +12,8 @@ internal enum FrameResizeSnap : byte
 {
     /// <summary>The floor and the cap only.</summary>
     None = RustHost.FrameResizeFree,
-    /// <summary>The chat window's: the far edge on the grid, then flush with the screen edge within the magnet; a near
-    /// edge moves freely.</summary>
+    /// <summary>The chat window's: the far edge on the grid, then flush with the screen edge or a neighbouring
+    /// window's edge within the magnet; a near edge moves freely unless snapped to a neighbour.</summary>
     Far = RustHost.FrameResizeFarSnap,
     /// <summary>The dialog's: either edge on the grid, no screen-edge magnet, a near edge kept on screen.</summary>
     Grid = RustHost.FrameResizeGrid,
@@ -139,8 +139,8 @@ internal sealed class WindowFrame
 
     /// <summary>Snap to the grid, the screen edges and the other windows as it moves or resizes.</summary>
     public bool Snap = true;
-    /// <summary>With <see cref="Snap"/>, also pull a move flush to the other windows (the FPS readout only takes the grid
-    /// and the screen edges).</summary>
+    /// <summary>With <see cref="Snap"/>, also pull a move (or <see cref="FrameResizeSnap.Far"/> resize) flush to the
+    /// other windows (the FPS readout only takes the grid and the screen edges).</summary>
     public bool SnapNeighbours = true;
     /// <summary>How a resize lands with <see cref="Snap"/> on; without it every resize is
     /// <see cref="FrameResizeSnap.None"/>.</summary>
@@ -388,7 +388,8 @@ internal sealed class WindowFrame
             _anchorY = RustHost.UiFrameAnchorOf(s.Y, s.W + extra, m.T, m.B, gt);
         }
         if (GatherOnPress)
-            _snapRects = edges == 0 && Snap && SnapNeighbours && !lockHere && WindowSnap.EdgeThresh > 0f
+            _snapRects = Snap && SnapNeighbours && !lockHere && WindowSnap.EdgeThresh > 0f
+                && (edges == 0 || ResizeSnap == FrameResizeSnap.Far)
                 ? WindowSnap.Gather(WindowSnap.Skip(SnapOrder), SnapExclude)
                 : Array.Empty<NuiSnapRect>();
         return true;
@@ -487,6 +488,9 @@ internal sealed class WindowFrame
             (x, ww) = RustHost.UiFrameResizeAxis(WindowSnap.Settings, 0, mode, r, _startX, _startW, dx, min.W, max.W);
         if (b || (e & RustHost.FrameEdgeTop) != 0)
             (y, hh) = RustHost.UiFrameResizeAxis(WindowSnap.Settings, 1, mode, b, _startY, _startH, dy, min.H, max.H);
+        if (Snap && SnapNeighbours && mode == RustHost.FrameResizeFarSnap
+            && WindowSnap.EdgeThresh > 0f && _snapRects.Length > 0)
+            WindowSnap.SnapResizeToRects(e, ref x, ref y, ref ww, ref hh, min.W, max.W, min.H, max.H, _snapRects);
         Rect = (x, y, ww, hh);
     }
 
