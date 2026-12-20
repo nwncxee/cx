@@ -292,19 +292,28 @@ internal static partial class FluidWater
         var sceneA = new DbId(0xF201u);
         var sceneB = new DbId(0xF202u);
 
+        // A walker seen for the first time has no velocity yet, so it is no mover until its wake end moves.
+        WorldImpulses.WalkerWake(new Vector3(15f, 10f, 0f), new Vector3(15.2f, 10f, 0f));
         Frame(sceneA, 10, new Vector3(10f, 10f, 0f), Vector2.Zero, 0f, FixedDt);
         _ = TakeFftInitDirty();
         PackBlock(out _, 0, consumeReset: true);
 
-        // Moving player + an external walker wake should populate 2 movers.
-        WorldImpulses.WalkerWake(new Vector3(15f, 10f, 0f), new Vector3(16f, 10f, 0f));
+        // Moving player + another walker whose wake end moved 0.2 m in 0.05 s (4 m/s) populate 2 movers.
+        WorldImpulses.WalkerWake(new Vector3(15.2f, 10f, 0f), new Vector3(15.4f, 10f, 0f));
         Frame(sceneA, 11, new Vector3(10.5f, 10f, 0f), Vector2.UnitY, 0.5f, 0.05f);
         PackBlock(out FluidBlock bMove, 0, consumeReset: true);
-        check.Expect(PendingSubsteps == 2 && bMove.Counts.X == 2 && bMove.MoverVel[0].X > 0.5f && bMove.Time.W == 0.5f,
-            $"High caps at 2 substeps and packs player + wake movers (substeps={PendingSubsteps}, movers={bMove.Counts.X})");
+        check.Expect(PendingSubsteps == 2 && bMove.Counts.X == 2 && bMove.MoverVel[0].X > 0.5f && bMove.Time.W == 0.5f
+                  && MathF.Abs(bMove.MoverVel[1].X - 4f) < 0.05f && MathF.Abs(bMove.MoverPos[1].X - 15.4f) < 1e-3f,
+            $"High caps at 2 substeps and packs player + walker movers (substeps={PendingSubsteps}, movers={bMove.Counts.X}, walkerVx={bMove.MoverVel[1].X:F2})");
+
+        // The walker stops: its wake capsule lives on, and stirs the water no longer.
+        Frame(sceneA, 12, new Vector3(11f, 10f, 0f), Vector2.UnitY, 0.5f, 0.05f);
+        PackBlock(out FluidBlock bStop, 0, consumeReset: true);
+        check.Expect(bStop.Counts.X == 1,
+            $"a walker that stopped is no mover while its wake capsule fades (movers={bStop.Counts.X})");
 
         // Scene change resets sim state, marks FFT init + obstacle capture dirty, and forces a reset substep even with dt=0.
-        Frame(sceneB, 12, new Vector3(10.5f, 10f, 0f), Vector2.Zero, 0f, 0f);
+        Frame(sceneB, 13, new Vector3(11f, 10f, 0f), Vector2.Zero, 0f, 0f);
         PackBlock(out FluidBlock bScene, 0, consumeReset: true);
         check.Expect(PendingSubsteps == 1 && (bScene.Counts.Z & FlagReset) != 0
                   && bScene.Shift.X == 0f && bScene.Shift.Y == 0f && bScene.Time.Y == 0f

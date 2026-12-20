@@ -148,6 +148,10 @@ internal sealed class FluidWaterState
     public readonly Vector4[] MoverVel = new Vector4[FluidWater.MaxMovers];
     public readonly Vector4[] WakeStart = new Vector4[WorldImpulses.MaxSlots];
     public readonly Vector4[] WakeEnd = new Vector4[WorldImpulses.MaxSlots];
+    /// <summary>Last frame's wake capsule ends, which this frame's are matched against to find the ones a creature
+    /// is still extending, and how fast.</summary>
+    public readonly Vector3[] PrevWakeEnd = new Vector3[WorldImpulses.MaxSlots];
+    public int PrevWakeCount;
     public readonly Vector4[] WakeTint = new Vector4[WorldImpulses.MaxSlots];
 
     public FluidWaterBox[] WaterBoxes = [];
@@ -286,7 +290,6 @@ internal static partial class FluidWater
     private const float MaxMoverSpeed = 8f;
     private const float PlayerWakeRadius = 0.42f;
     private const float PlayerDedupDistSq = 0.65f * 0.65f;
-    private const float WakeVelScale = 3f;
 
     private static FluidWaterState _s = new();
 
@@ -353,6 +356,7 @@ internal static partial class FluidWater
         s.Last = default;
         s.MoverCount = 0;
         s.HasPrevFocus = false;
+        s.PrevWakeCount = 0;
         s.LastScene = 0;
         s.RefWaterZ = 0f;
         s.LastFrameDt = 0f;
@@ -1220,6 +1224,7 @@ internal static partial class FluidWater
             bool hadPrevScene = s.LastScene != 0;
             s.LastScene = scene.Value;
             s.HasPrevFocus = false;
+            s.PrevWakeCount = 0;
             s.RefWaterZ = 0f;
             ClearWetness(s);
             ClearBuoyancy(s);
@@ -1285,29 +1290,40 @@ internal static partial class FluidWater
         s.PrevFocus = focus;
         s.HasPrevFocus = true;
 
+        // A wake capsule lies where its creature was and fades over seconds, so the capsule is no mover. The creature
+        // is: it is at the end of a capsule that moved since last frame, and that move over dt is its velocity. An end
+        // that stayed (a creature that stopped or left, a combat hit) and one first seen this frame add nothing.
         int wakes = WorldImpulses.PackWakes(s.WakeStart, s.WakeEnd, s.WakeTint);
-        for (int i = 0; i < wakes && count < MaxMovers; i++)
+        for (int i = 0; i < wakes; i++)
         {
-            Vector4 ws = s.WakeStart[i];
             Vector4 we = s.WakeEnd[i];
-            if (hasPlayer)
+            Vector3 end = new(we.X, we.Y, we.Z);
+            float pdx = we.X - focus.X, pdy = we.Y - focus.Y;
+            bool isPlayer = hasPlayer && pdx * pdx + pdy * pdy <= PlayerDedupDistSq;
+            if (!isPlayer && !reset && dt > 1e-4f && count < MaxMovers)
             {
-                float pdx = we.X - focus.X;
-                float pdy = we.Y - focus.Y;
-                if (pdx * pdx + pdy * pdy <= PlayerDedupDistSq) continue;
+                float bestSq = float.MaxValue;
+                Vector3 step = Vector3.Zero;
+                for (int p = 0; p < s.PrevWakeCount; p++)
+                {
+                    Vector3 dp = end - s.PrevWakeEnd[p];
+                    float sq = dp.X * dp.X + dp.Y * dp.Y;
+                    if (sq < bestSq) { bestSq = sq; step = dp; }
+                }
+                float stepLen = MathF.Sqrt(bestSq);
+                float speed = stepLen / dt;
+                if (s.PrevWakeCount > 0 && speed > MinPlayerSpeed && stepLen <= MaxPlayerStep)
+                {
+                    Vector3 vel = step * (MathF.Min(speed, MaxMoverSpeed) / stepLen);
+                    s.MoverPos[count] = new Vector4(end, PlayerWakeRadius);
+                    s.MoverVel[count] = new Vector4(vel, 1f);
+                    count++;
+                }
             }
-            Vector3 seg = new(we.X - ws.X, we.Y - ws.Y, we.Z - ws.Z);
-            float segLen = seg.Length();
-            Vector3 vel = Vector3.Zero;
-            if (segLen > 1e-4f)
-            {
-                float speed = Math.Clamp(segLen * WakeVelScale, 0.5f, MaxMoverSpeed);
-                vel = seg * (speed / segLen);
-            }
-            s.MoverPos[count] = new Vector4(we.X, we.Y, we.Z, MathF.Max(ws.W, 0.35f));
-            s.MoverVel[count] = new Vector4(vel, Math.Clamp(we.W, 0.05f, 2f));
-            count++;
         }
+        for (int i = 0; i < wakes; i++)
+            s.PrevWakeEnd[i] = new Vector3(s.WakeEnd[i].X, s.WakeEnd[i].Y, s.WakeEnd[i].Z);
+        s.PrevWakeCount = wakes;
 
         count = AppendDripMovers(s, count);
         s.MoverCount = count;
