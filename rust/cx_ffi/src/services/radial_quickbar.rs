@@ -545,6 +545,7 @@ pub unsafe extern "C" fn cxrs_quickbar_layout(
     s: f32,
     strips: i32,
     side_by_side: u8,
+    vertical: u8,
     grip: u8,
     gap_x: f32,
     gap_y: f32,
@@ -556,7 +557,18 @@ pub unsafe extern "C" fn cxrs_quickbar_layout(
         return;
     }
     let mut cur = unsafe { core::ptr::read_unaligned(st) };
-    cur.layout(s, strips, side_by_side != 0, grip != 0, gap_x, gap_y, cell_width, max_w, max_h);
+    cur.layout_oriented(
+        s,
+        strips,
+        side_by_side != 0,
+        vertical != 0,
+        grip != 0,
+        gap_x,
+        gap_y,
+        cell_width,
+        max_w,
+        max_h,
+    );
     unsafe { core::ptr::write_unaligned(st, cur) };
 }
 
@@ -696,16 +708,17 @@ pub unsafe extern "C" fn cxrs_quickbar_loose_order_raise(
 #[allow(clippy::too_many_arguments)]
 pub unsafe extern "C" fn cxrs_quickbar_loose_default_pos(
     bar: i32,
+    vertical: u8,
     vw: f32,
     vh: f32,
     bar_w: f32,
     bar_h: f32,
-    gap_y: f32,
+    gap: f32,
     s: f32,
     out_x: *mut f32,
     out_y: *mut f32,
 ) {
-    let (x, y) = loose_default_pos(bar, vw, vh, bar_w, bar_h, gap_y, s);
+    let (x, y) = loose_default_pos(bar, vertical != 0, vw, vh, bar_w, bar_h, gap, s);
     if !out_x.is_null() {
         unsafe { core::ptr::write_unaligned(out_x, x) };
     }
@@ -1251,6 +1264,7 @@ mod tests {
         assert_eq!(offset_of!(QuickbarLayoutState, cell_w), 32);
         assert_eq!(offset_of!(QuickbarLayoutState, strips), 36);
         assert_eq!(offset_of!(QuickbarLayoutState, side_by_side), 40);
+        assert_eq!(offset_of!(QuickbarLayoutState, vertical), 41);
 
         assert_eq!(size_of::<QuickbarSwapResult>(), 5);
         assert_eq!(offset_of!(QuickbarSwapResult, status), 0);
@@ -1303,13 +1317,21 @@ mod tests {
             assert_eq!(out_pos, [2, 1]);
 
             let mut qb = QuickbarLayoutState::default();
-            cxrs_quickbar_layout(&mut qb, 1.0, 2, 0, 1, 2.0, 2.0, 1.0, 0.0, 0.0);
+            cxrs_quickbar_layout(&mut qb, 1.0, 2, 0, 0, 1, 2.0, 2.0, 1.0, 0.0, 0.0);
             assert_eq!(qb.strips, 2);
             assert_eq!(qb.cell_w, 36.0);
+            assert_eq!(qb.vertical, 0);
             assert_eq!(cxrs_quickbar_slot_at(&qb, 50.0, 10.0, 0), 12);
             assert_eq!(cxrs_quickbar_slot_at(core::ptr::null(), 0.0, 0.0, 0), -1);
-            cxrs_quickbar_layout(&mut qb, 1.0, 1, 0, 1, 2.0, 2.0, 2.0, 0.0, 0.0);
+            cxrs_quickbar_layout(&mut qb, 1.0, 1, 0, 0, 1, 2.0, 2.0, 2.0, 0.0, 0.0);
             assert_eq!(qb.cell_w, 72.0);
+            cxrs_quickbar_layout(&mut qb, 1.0, 1, 0, 1, 1, 2.0, 2.0, 1.0, 0.0, 0.0);
+            assert_eq!((qb.w, qb.h, qb.vertical), (52.5, 587.5, 1));
+            qb.x = 100.0;
+            qb.y = 200.0;
+            assert_eq!(cxrs_quickbar_grip_at(&qb, 120.0, 205.0), 1);
+            assert_eq!(cxrs_quickbar_grip_at(&qb, 120.0, 220.0), 0);
+            assert_eq!(cxrs_quickbar_slot_at(&qb, 120.0, 750.0, 1), 23);
             assert_eq!(cxrs_quickbar_movable(0x12), 1);
             assert_eq!(cxrs_quickbar_snapshotable(0x12), 0);
             assert_eq!(cxrs_quickbar_snapshotable(4), 1);
@@ -1330,9 +1352,11 @@ mod tests {
             assert_eq!((oa, ob, oc), (0, 2, 1));
             cxrs_quickbar_loose_order_raise(0, 1, 2, 0, core::ptr::null_mut(), core::ptr::null_mut(), core::ptr::null_mut());
             let (mut dx, mut dy) = (0.0f32, 0.0f32);
-            cxrs_quickbar_loose_default_pos(1, 1920.0, 1080.0, 587.5, 52.5, 2.0, 1.25, &mut dx, &mut dy);
+            cxrs_quickbar_loose_default_pos(1, 0, 1920.0, 1080.0, 587.5, 52.5, 2.0, 1.25, &mut dx, &mut dy);
             assert_eq!((dx, dy), (666.25, 972.5));
-            cxrs_quickbar_loose_default_pos(0, 1920.0, 1080.0, 587.5, 52.5, 2.0, 1.25, core::ptr::null_mut(), core::ptr::null_mut());
+            cxrs_quickbar_loose_default_pos(1, 1, 1920.0, 1080.0, 52.5, 587.5, 2.0, 1.25, &mut dx, &mut dy);
+            assert_eq!((dx, dy), (1812.5, 246.25));
+            cxrs_quickbar_loose_default_pos(0, 0, 1920.0, 1080.0, 587.5, 52.5, 2.0, 1.25, core::ptr::null_mut(), core::ptr::null_mut());
             cxrs_quickbar_bind_banner_pos(500.0, 400.0, 200.0, 50.0, 300.0, 30.0, 4.0, 1280.0, 720.0, &mut dx, &mut dy);
             assert_eq!((dx, dy), (450.0, 366.0));
             cxrs_quickbar_bind_banner_pos(500.0, 400.0, 200.0, 50.0, 300.0, 30.0, 4.0, 1280.0, 720.0, core::ptr::null_mut(), core::ptr::null_mut());
@@ -1476,10 +1500,15 @@ mod tests {
             );
             let mut mis_f32 = [0u8; 2 * size_of::<f32>() + 1];
             let mfp = mis_f32.as_mut_ptr().add(1).cast::<f32>();
-            cxrs_quickbar_loose_default_pos(1, 1920.0, 1080.0, 587.5, 52.5, 2.0, 1.25, mfp, mfp.add(1));
+            cxrs_quickbar_loose_default_pos(1, 0, 1920.0, 1080.0, 587.5, 52.5, 2.0, 1.25, mfp, mfp.add(1));
             assert_eq!(
                 (core::ptr::read_unaligned(mfp), core::ptr::read_unaligned(mfp.add(1))),
                 (666.25, 972.5)
+            );
+            cxrs_quickbar_loose_default_pos(1, 1, 1920.0, 1080.0, 52.5, 587.5, 2.0, 1.25, mfp, mfp.add(1));
+            assert_eq!(
+                (core::ptr::read_unaligned(mfp), core::ptr::read_unaligned(mfp.add(1))),
+                (1812.5, 246.25)
             );
             cxrs_quickbar_bind_banner_pos(500.0, 400.0, 200.0, 50.0, 300.0, 30.0, 4.0, 1280.0, 720.0, mfp, mfp.add(1));
             assert_eq!(

@@ -115,6 +115,13 @@ public sealed unsafe partial class QuickbarService
 
     private static QuickbarLayout PrimaryLayout() => _cx.LooseMode ? _cx.Loose[0] : _cx.Layout;
 
+    private static QuickbarLayout SlotBarLayout(int button)
+    {
+        if (!_cx.LooseMode) return _cx.Layout;
+        int set = button / QuickbarLayout.Slots;
+        return _cx.Loose[set >= 0 && set < _cx.LooseCount ? set : 0];
+    }
+
     private static void CancelMovers()
     {
         _cx.Mover?.Cancel();
@@ -507,9 +514,20 @@ public sealed unsafe partial class QuickbarService
         }
         if (l.Grip > 0f)
         {
-            float gx1 = l.X + (QuickbarLayout.PadPx + l.Grip) * s, gcx = (l.X + gx1) / 2f;
-            skin?.Draw(KGrip, l.X + FrameInset, l.Y + FrameInset, gx1 - 1f * s, l.Y + l.H - FrameInset, bgTint);
-            for (float gy = l.Y + l.H / 2f - 6f * s; gy <= l.Y + l.H / 2f + 6f * s; gy += 4f * s) Fill(over, gcx - s, gy, gcx + s, gy + 2f * s, Tx2);
+            if (l.Vertical)
+            {
+                float gy1 = l.Y + (QuickbarLayout.PadPx + l.Grip) * s, gcy = (l.Y + gy1) / 2f;
+                skin?.Draw(KGrip, l.X + FrameInset, l.Y + FrameInset, l.X + l.W - FrameInset, gy1 - 1f * s, bgTint);
+                for (float gx = l.X + l.W / 2f - 6f * s; gx <= l.X + l.W / 2f + 6f * s; gx += 4f * s)
+                    Fill(over, gx, gcy - s, gx + 2f * s, gcy + s, Tx2);
+            }
+            else
+            {
+                float gx1 = l.X + (QuickbarLayout.PadPx + l.Grip) * s, gcx = (l.X + gx1) / 2f;
+                skin?.Draw(KGrip, l.X + FrameInset, l.Y + FrameInset, gx1 - 1f * s, l.Y + l.H - FrameInset, bgTint);
+                for (float gy = l.Y + l.H / 2f - 6f * s; gy <= l.Y + l.H / 2f + 6f * s; gy += 4f * s)
+                    Fill(over, gcx - s, gy, gcx + s, gy + 2f * s, Tx2);
+            }
         }
 
         uint labelCol = Tx2, countCol = Hi;
@@ -651,7 +669,7 @@ public sealed unsafe partial class QuickbarService
         if (EngineFn.SdlGetMouseState != null) EngineFn.SdlGetMouseState(&mx, &my);
         QuickSlot q = QuickbarNative.Read(QuickbarNative.Panel(), _cx.SlotFrom);
         if (q.Type == 0) return;
-        QuickbarLayout pl = PrimaryLayout();
+        QuickbarLayout pl = SlotBarLayout(_cx.SlotFrom);
         float halfW = pl.CellW / 2f, halfH = pl.Cell / 2f;
         if (q.Type == QuickbarNative.TypeItem) DrawItemSlot(q, mx - halfW, my - halfH, mx + halfW, my + halfH, 1f);
         else if (q.Icon.Length > 0) DrawSquareIcon(q.Icon, mx - halfW, my - halfH, mx + halfW, my + halfH, 1f);
@@ -669,7 +687,7 @@ public sealed unsafe partial class QuickbarService
         Outline(b, x0, y0, x1, y1, Accent2);
         if (q.Count.Length > 0)
         {
-            float pad = 2f * PrimaryLayout().S;
+            float pad = 2f * SlotBarLayout(_cx.SlotFrom).S;
             float w = UiText.Measure(text, q.Count);
             float tx = Math.Max(x0 + pad, (x0 + x1 - w) / 2f);
             float ty = (y0 + y1 - text.LineHeight) / 2f + text.Ascent;
@@ -820,24 +838,30 @@ public sealed unsafe partial class QuickbarService
         float size = Metrics.Scale * QuickbarKnobs.Size.V;
         float gapX = QuickbarKnobs.GapX.V, gapY = QuickbarKnobs.GapY.V, cellW = QuickbarKnobs.CellWidth.V;
         float maxW = vw > 0 ? vw - 8f : 0f, maxH = vh > 0 ? vh - 8f : 0f;
+        float fontScale;
         if (!loose)
         {
             QuickbarLayout l = _cx.Layout;
             l.Layout(size, rows, QuickbarKnobs.Arrange.V == QuickbarKnobs.SideBySide, grip: grip,
                      gapX, gapY, maxW: maxW, maxH: maxH, cellWidth: cellW);
             QuickbarKnobs.Placement.ResolvePosition(vw, vh, l.W, l.H, (vw - l.W) / 2f, vh - l.H, out l.X, out l.Y);
+            fontScale = l.S;
         }
         else
         {
+            fontScale = float.PositiveInfinity;
             for (int k = 0; k < QuickbarLayout.Sets; k++)
             {
+                bool vert = QuickbarKnobs.IsLooseVertical(k);
                 QuickbarLayout l = _cx.Loose[k];
-                l.Layout(size, 1, sideBySide: false, grip: grip, gapX, gapY, maxW: maxW, maxH: maxH, cellWidth: cellW);
-                RustHost.QuickbarLooseDefaultPos(k, vw, vh, l.W, l.H, gapY, l.S, out float defX, out float defY);
+                l.Layout(size, 1, sideBySide: false, grip: grip, gapX, gapY, maxW: maxW, maxH: maxH, cellWidth: cellW, vertical: vert);
+                RustHost.QuickbarLooseDefaultPos(k, vert, vw, vh, l.W, l.H, vert ? gapX : gapY, l.S, out float defX, out float defY);
                 QuickbarKnobs.LoosePlacements[k].ResolvePosition(vw, vh, l.W, l.H, defX, defY, out l.X, out l.Y);
+                if (k < rows && l.S < fontScale) fontScale = l.S;
             }
+            if (!float.IsFinite(fontScale)) fontScale = _cx.Loose[0].S;
         }
-        float px = MathF.Round(Math.Clamp(LabelPx * PrimaryLayout().S, TextRig.MinFontPx, TextRig.AtlasMaxPx));
+        float px = MathF.Round(Math.Clamp(LabelPx * fontScale, TextRig.MinFontPx, TextRig.AtlasMaxPx));
         string face = QuickbarKnobs.Text.Typeface.V;
         if (px != _cx.TextPx || face != _cx.Typeface)
         {

@@ -113,11 +113,37 @@ internal sealed partial class QuickbarLayout
         RustHost.QuickbarLooseOrderRaise(1, 2, 0, 2, out oa, out ob, out oc);
         check.Expect(oa == 1 && ob == 0 && oc == 2, $"raising middle bar 2 moves it to top ({oa},{ob},{oc})");
 
-        RustHost.QuickbarLooseDefaultPos(0, 1920f, 1080f, 587.5f, 52.5f, 2f, 1.25f, out float d0x, out float d0y);
-        RustHost.QuickbarLooseDefaultPos(1, 1920f, 1080f, 587.5f, 52.5f, 2f, 1.25f, out float d1x, out float d1y);
-        RustHost.QuickbarLooseDefaultPos(2, 1920f, 1080f, 587.5f, 52.5f, 2f, 1.25f, out float d2x, out float d2y);
+        RustHost.QuickbarLooseDefaultPos(0, false, 1920f, 1080f, 587.5f, 52.5f, 2f, 1.25f, out float d0x, out float d0y);
+        RustHost.QuickbarLooseDefaultPos(1, false, 1920f, 1080f, 587.5f, 52.5f, 2f, 1.25f, out float d1x, out float d1y);
+        RustHost.QuickbarLooseDefaultPos(2, false, 1920f, 1080f, 587.5f, 52.5f, 2f, 1.25f, out float d2x, out float d2y);
         check.Expect(d0x == 666.25f && d0y == 1027.5f && d1x == 666.25f && d1y == 972.5f && d2x == 666.25f && d2y == 917.5f,
                      $"loose default stack ({d0x},{d0y}) ({d1x},{d1y}) ({d2x},{d2y})");
+
+        RustHost.QuickbarLooseDefaultPos(0, true, 1920f, 1080f, 52.5f, 587.5f, 2f, 1.25f, out float v0x, out float v0y);
+        RustHost.QuickbarLooseDefaultPos(1, true, 1920f, 1080f, 52.5f, 587.5f, 2f, 1.25f, out float v1x, out float v1y);
+        RustHost.QuickbarLooseDefaultPos(2, true, 1920f, 1080f, 52.5f, 587.5f, 2f, 1.25f, out float v2x, out float v2y);
+        check.Expect(v0x == 1867.5f && v0y == 246.25f && v1x == 1812.5f && v1y == 246.25f && v2x == 1757.5f && v2y == 246.25f,
+                     $"loose vertical default right-edge stack ({v0x},{v0y}) ({v1x},{v1y}) ({v2x},{v2y})");
+
+        var vb = new QuickbarLayout();
+        vb.Layout(1f, 1, false, vertical: true);
+        vb.X = 100f; vb.Y = 200f;
+        vb.SlotRect(0, out x0, out y0, out x1, out y1);
+        check.Expect(vb.Vertical && vb.W == 52.5f && vb.H == 587.5f && x0 == 103.75f && y0 == 216.25f && x1 == 148.75f && y1 == 261.25f,
+                     $"vertical bar at Size 1 is 52.5x587.5, slot 0 below top grip ({vb.W}x{vb.H}, {x0},{y0}-{x1},{y1})");
+        vb.SlotRect(11, out x0, out y0, out x1, out y1);
+        check.Expect(x0 == 103.75f && y0 == 738.75f && x1 == 148.75f && y1 == 783.75f,
+                     $"vertical slot 11 sits at bottom ({x0},{y0})-({x1},{y1})");
+        check.Expect(vb.GripAt(120f, 205f) && !vb.GripAt(120f, 220f), "vertical grip is along the top edge");
+        check.Expect(vb.SlotAt(120f, 205f, 0) == 0 && vb.SlotAt(120f, 230f, 0) == 0
+                     && vb.SlotAt(120f, 750f, 1) == 23 && vb.SlotAt(120f, 262f, 0) == 0 && vb.SlotAt(120f, 263f, 0) == 1,
+                     "vertical hit-test runs top-to-bottom, top grip -> 0, gap splits at middle");
+        vb.Layout(1f, 1, false, grip: false, vertical: true);
+        check.Expect(vb.W == 52.5f && vb.H == 575f && !vb.GripAt(10f, 5f), $"locked vertical bar drops top grip ({vb.W}x{vb.H})");
+        vb.Layout(1f, 1, false, cellWidth: 2f, vertical: true);
+        check.Expect(vb.W == 97.5f && vb.H == 587.5f, $"2x wide vertical bar widens width only ({vb.W}x{vb.H})");
+        vb.Layout(3f, 1, false, maxH: 1072f, vertical: true);
+        check.Expect(vb.H <= 1072.01f, $"3x vertical bar fits 1080p height cap ({vb.W}x{vb.H})");
 
         var lb = new QuickbarLayout();
         lb.Layout(1f, 1, false);
@@ -135,6 +161,18 @@ internal sealed partial class QuickbarLayout
                      && RustHost.QuickbarLooseSlotAt(looseBars, ord, 2, 120f, 320f, 2) == 24
                      && RustHost.QuickbarLooseSlotAt(looseBars, ord, 2, 120f, 220f, 2) == 12,
                      "loose slot-at maps Plain/Shift/Ctrl and held overflow");
+
+        var vl = new QuickbarLayout();
+        vl.Layout(1f, 1, false, vertical: true);
+        vl.X = 1000f; vl.Y = 100f;
+        RustQuickbarLayoutState mv = vl.ToRust();
+        System.ReadOnlySpan<RustQuickbarLayoutState> mixedBars = stackalloc[] { b0, mv, b2 };
+        check.Expect(RustHost.QuickbarLooseHitBar(mixedBars, ord, 2, 120f, 320f) == 0
+                     && RustHost.QuickbarLooseHitBar(mixedBars, ord, 2, 1020f, 650f) == 1
+                     && RustHost.QuickbarLooseSlotAt(mixedBars, ord, 2, 120f, 320f, 0) == 0
+                     && RustHost.QuickbarLooseSlotAt(mixedBars, ord, 2, 1020f, 120f, 0) == 12
+                     && RustHost.QuickbarLooseSlotAt(mixedBars, ord, 2, 1020f, 650f, 0) == 23,
+                     "mixed horizontal and vertical loose bars resolve hits and slots independently");
 
         System.ReadOnlySpan<RustQuickbarLayoutState> overlapBars = stackalloc[] { b0, b0, b2 };
         System.ReadOnlySpan<int> ordRaised = stackalloc[] { 1, 2, 0 };

@@ -16,7 +16,8 @@ internal struct RustQuickbarLayoutState
     public float X, Y, W, H, S, Grip, GapX, GapY, CellW;
     public int Strips;
     public byte SideBySide;
-    private byte _p0, _p1, _p2;
+    public byte Vertical;
+    private byte _p1, _p2;
 }
 
 [StructLayout(LayoutKind.Sequential)]
@@ -319,7 +320,7 @@ public static unsafe partial class RustHost
     private static extern void cxrs_quickbar_screen_rect(int vpW, int vpH, float guiScale, byte enabled, int align, float* outX, float* outY, float* outW, float* outH);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern void cxrs_quickbar_layout(RustQuickbarLayoutState* st, float s, int strips, byte sideBySide, byte grip, float gapX, float gapY, float cellWidth, float maxW, float maxH);
+    private static extern void cxrs_quickbar_layout(RustQuickbarLayoutState* st, float s, int strips, byte sideBySide, byte vertical, byte grip, float gapX, float gapY, float cellWidth, float maxW, float maxH);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern int cxrs_quickbar_set_of_strip(int k, int strips, byte sideBySide, int held);
@@ -346,7 +347,7 @@ public static unsafe partial class RustHost
     private static extern void cxrs_quickbar_loose_order_raise(int a, int b, int c, int target, int* outA, int* outB, int* outC);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern void cxrs_quickbar_loose_default_pos(int bar, float vw, float vh, float barW, float barH, float gapY, float s, float* outX, float* outY);
+    private static extern void cxrs_quickbar_loose_default_pos(int bar, byte vertical, float vw, float vh, float barW, float barH, float gap, float s, float* outX, float* outY);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern void cxrs_quickbar_bind_banner_pos(float ax, float ay, float aw, float ah, float bw, float bh, float gap, float vw, float vh, float* outX, float* outY);
@@ -433,10 +434,10 @@ public static unsafe partial class RustHost
         return (x, y, w, h);
     }
 
-    internal static void QuickbarLayoutCompute(ref RustQuickbarLayoutState st, float s, int strips, bool sideBySide, bool grip, float gapX, float gapY, float cellWidth, float maxW, float maxH)
+    internal static void QuickbarLayoutCompute(ref RustQuickbarLayoutState st, float s, int strips, bool sideBySide, bool grip, float gapX, float gapY, float cellWidth, float maxW, float maxH, bool vertical = false)
     {
         fixed (RustQuickbarLayoutState* p = &st)
-            cxrs_quickbar_layout(p, s, strips, sideBySide ? (byte)1 : (byte)0, grip ? (byte)1 : (byte)0, gapX, gapY, cellWidth, maxW, maxH);
+            cxrs_quickbar_layout(p, s, strips, sideBySide ? (byte)1 : (byte)0, vertical ? (byte)1 : (byte)0, grip ? (byte)1 : (byte)0, gapX, gapY, cellWidth, maxW, maxH);
     }
 
     internal static int QuickbarSetOfStrip(int k, int strips, bool sideBySide, int held)
@@ -481,10 +482,10 @@ public static unsafe partial class RustHost
         oa = la; ob = lb; oc = lc;
     }
 
-    internal static void QuickbarLooseDefaultPos(int bar, float vw, float vh, float barW, float barH, float gapY, float s, out float x, out float y)
+    internal static void QuickbarLooseDefaultPos(int bar, bool vertical, float vw, float vh, float barW, float barH, float gap, float s, out float x, out float y)
     {
         float lx = 0f, ly = 0f;
-        cxrs_quickbar_loose_default_pos(bar, vw, vh, barW, barH, gapY, s, &lx, &ly);
+        cxrs_quickbar_loose_default_pos(bar, vertical ? (byte)1 : (byte)0, vw, vh, barW, barH, gap, s, &lx, &ly);
         x = lx; y = ly;
     }
 

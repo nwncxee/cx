@@ -17,6 +17,7 @@ public sealed unsafe partial class QuickbarService
         {
             "quickbar.enabled", "quickbar.replace", "quickbar.hidden", "quickbar.abovenui",
             "quickbar.arrange", "quickbar.rows",
+            "quickbar.plain_orient", "quickbar.shift_orient", "quickbar.ctrl_orient",
             "quickbar.x", "quickbar.y", "quickbar.placed",
             "quickbar.plain_x", "quickbar.plain_y", "quickbar.plain_placed",
             "quickbar.shift_x", "quickbar.shift_y", "quickbar.shift_placed",
@@ -91,6 +92,35 @@ public sealed unsafe partial class QuickbarService
                 BarButton(false, 1, 105, 420);
                 check.Expect(_cx.LooseOrder[2] == 0 && SlotAt(160, 420, nuiCovers: false) == 0,
                     $"grabbing lower bar 0 raises it above bar 1 ({SlotAt(160, 420, nuiCovers: false)})");
+
+                // Orientation ShowIf gating across arrange modes and visible row counts.
+                QuickbarKnobs.Arrange.Parse(QuickbarKnobs.Stacked);
+                QuickbarKnobs.Rows.Parse("3");
+                check.Expect(!QuickbarKnobs.PlainOrient.ShowIf!() && !QuickbarKnobs.ShiftOrient.ShowIf!() && !QuickbarKnobs.CtrlOrient.ShowIf!(),
+                    "orientation knobs stay hidden when arrange is stacked");
+                QuickbarKnobs.Arrange.Parse(QuickbarKnobs.Loose);
+                QuickbarKnobs.Rows.Parse("1");
+                check.Expect(QuickbarKnobs.PlainOrient.ShowIf!() && !QuickbarKnobs.ShiftOrient.ShowIf!() && !QuickbarKnobs.CtrlOrient.ShowIf!(),
+                    "loose 1 row shows only Plain orientation");
+                QuickbarKnobs.Rows.Parse("2");
+                check.Expect(QuickbarKnobs.PlainOrient.ShowIf!() && QuickbarKnobs.ShiftOrient.ShowIf!() && !QuickbarKnobs.CtrlOrient.ShowIf!(),
+                    "loose 2 rows show Plain and Shift orientations");
+                QuickbarKnobs.Rows.Parse("3");
+                check.Expect(QuickbarKnobs.PlainOrient.ShowIf!() && QuickbarKnobs.ShiftOrient.ShowIf!() && QuickbarKnobs.CtrlOrient.ShowIf!(),
+                    "loose 3 rows show all three orientations");
+
+                // Vertical loose bar: top grip yields -1 in SlotAt and starts drag in BarButton; slots run top-to-bottom.
+                QuickbarKnobs.ShiftOrient.Parse(QuickbarKnobs.OrientVertical);
+                _cx.Loose[1].Layout(1f, 1, false, vertical: true);
+                _cx.Loose[1].X = 1200f;
+                _cx.Loose[1].Y = 100f;
+                _cx.LooseOrder[0] = 0; _cx.LooseOrder[1] = 2; _cx.LooseOrder[2] = 1;
+                check.Expect(SlotAt(1220, 105, nuiCovers: false) == -1
+                             && SlotAt(1220, 130, nuiCovers: false) == 12
+                             && SlotAt(1220, 650, nuiCovers: false) == 23,
+                    "vertical loose bar top grip yields -1 and slots run top-to-bottom (12..23)");
+                check.Expect(BarButton(true, 1, 1220, 105), "pressing vertical loose bar top grip starts a drag");
+                BarButton(false, 1, 1220, 105);
 
                 // ResetPositions clears combined and all three loose placements.
                 QuickbarKnobs.Placement.SavePosition(10f, 20f);

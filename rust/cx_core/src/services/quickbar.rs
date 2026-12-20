@@ -62,7 +62,8 @@ pub struct QuickbarLayoutState {
     pub cell_w: f32,
     pub strips: i32,
     pub side_by_side: u8,
-    pub _pad: [u8; 3],
+    pub vertical: u8,
+    pub _pad: [u8; 2],
 }
 
 impl Default for QuickbarLayoutState {
@@ -80,7 +81,8 @@ impl Default for QuickbarLayoutState {
             cell_w: CELL_PX,
             strips: 1,
             side_by_side: 0,
-            _pad: [0; 3],
+            vertical: 0,
+            _pad: [0; 2],
         }
     }
 }
@@ -464,7 +466,59 @@ impl QuickbarLayoutState {
         (SLOTS as f32) * self.effective_cell_w() + ((SLOTS - 1) as f32) * self.gap_x
     }
 
-    /// Recompute `w`, `h`, `s`, `grip`, `gap_x`, `gap_y`, `cell_w`, `strips`, `side_by_side` preserving `(x, y)`.
+    /// Recompute `w`, `h`, `s`, `grip`, `gap_x`, `gap_y`, `cell_w`, `strips`, `side_by_side`, `vertical` preserving `(x, y)`.
+    #[cfg_attr(verus_keep_ghost, verifier::external)]
+    #[allow(clippy::too_many_arguments)]
+    pub fn layout_oriented(
+        &mut self,
+        s: f32,
+        strips: i32,
+        side_by_side: bool,
+        vertical: bool,
+        grip: bool,
+        gap_x: f32,
+        gap_y: f32,
+        cell_width: f32,
+        max_w: f32,
+        max_h: f32,
+    ) {
+        self.gap_x = gap_x.max(0.0);
+        self.gap_y = gap_y.max(0.0);
+        let mult = if cell_width.is_finite() { cell_width.clamp(1.0, 2.0) } else { 1.0 };
+        self.cell_w = CELL_PX * mult;
+        self.grip = if grip { GRIP_PX } else { 0.0 };
+        self.vertical = u8::from(vertical);
+        self.strips = if vertical { 1 } else { strips.clamp(1, SETS) };
+        self.side_by_side = if vertical { 0 } else { u8::from(side_by_side) };
+        let (dw, dh) = if vertical {
+            (
+                PAD_PX * 2.0 + self.cell_w,
+                PAD_PX * 2.0 + self.grip + (SLOTS as f32) * CELL_PX + ((SLOTS - 1) as f32) * self.gap_y,
+            )
+        } else {
+            let across = if side_by_side { self.strips } else { 1 };
+            let down = if side_by_side { 1 } else { self.strips };
+            (
+                PAD_PX * 2.0
+                    + self.grip
+                    + (across as f32) * self.strip_w()
+                    + ((across - 1) as f32) * STRIP_GAP_PX,
+                PAD_PX * 2.0 + (down as f32) * CELL_PX + ((down - 1) as f32) * self.gap_y,
+            )
+        };
+        let mut raw_s = s * BASE_SCALE;
+        if max_w > 0.0 && dw > 0.0 {
+            raw_s = raw_s.min(max_w / dw);
+        }
+        if max_h > 0.0 && dh > 0.0 {
+            raw_s = raw_s.min(max_h / dh);
+        }
+        self.s = raw_s.max(0.25);
+        self.w = dw * self.s;
+        self.h = dh * self.s;
+    }
+
+    /// Recompute horizontal layout state preserving `(x, y)`.
     #[cfg_attr(verus_keep_ghost, verifier::external)]
     #[allow(clippy::too_many_arguments)]
     pub fn layout(
@@ -479,30 +533,7 @@ impl QuickbarLayoutState {
         max_w: f32,
         max_h: f32,
     ) {
-        self.gap_x = gap_x.max(0.0);
-        self.gap_y = gap_y.max(0.0);
-        let mult = if cell_width.is_finite() { cell_width.clamp(1.0, 2.0) } else { 1.0 };
-        self.cell_w = CELL_PX * mult;
-        self.grip = if grip { GRIP_PX } else { 0.0 };
-        self.strips = strips.clamp(1, SETS);
-        self.side_by_side = u8::from(side_by_side);
-        let across = if side_by_side { self.strips } else { 1 };
-        let down = if side_by_side { 1 } else { self.strips };
-        let dw = PAD_PX * 2.0
-            + self.grip
-            + (across as f32) * self.strip_w()
-            + ((across - 1) as f32) * STRIP_GAP_PX;
-        let dh = PAD_PX * 2.0 + (down as f32) * CELL_PX + ((down - 1) as f32) * self.gap_y;
-        let mut raw_s = s * BASE_SCALE;
-        if max_w > 0.0 && dw > 0.0 {
-            raw_s = raw_s.min(max_w / dw);
-        }
-        if max_h > 0.0 && dh > 0.0 {
-            raw_s = raw_s.min(max_h / dh);
-        }
-        self.s = raw_s.max(0.25);
-        self.w = dw * self.s;
-        self.h = dh * self.s;
+        self.layout_oriented(s, strips, side_by_side, false, grip, gap_x, gap_y, cell_width, max_w, max_h);
     }
 
     #[inline]
@@ -514,12 +545,29 @@ impl QuickbarLayoutState {
     #[inline]
     #[cfg_attr(verus_keep_ghost, verifier::external)]
     pub fn grip_at(&self, px: f32, py: f32) -> bool {
-        self.grip > 0.0 && self.contains(px, py) && px < self.x + (PAD_PX + self.grip) * self.s
+        if self.grip <= 0.0 || !self.contains(px, py) {
+            return false;
+        }
+        if self.vertical != 0 {
+            py < self.y + (PAD_PX + self.grip) * self.s
+        } else {
+            px < self.x + (PAD_PX + self.grip) * self.s
+        }
     }
 
     #[inline]
     #[cfg_attr(verus_keep_ghost, verifier::external)]
     pub fn slot_rect(&self, i: i32) -> (f32, f32, f32, f32) {
+        let cw = self.effective_cell_w() * self.s;
+        let ch = CELL_PX * self.s;
+        if self.vertical != 0 {
+            let col = i % SLOTS;
+            let lx = PAD_PX;
+            let ly = PAD_PX + self.grip + (col as f32) * self.step_y();
+            let x0 = self.x + lx * self.s;
+            let y0 = self.y + ly * self.s;
+            return (x0, y0, x0 + cw, y0 + ch);
+        }
         let k = i / SLOTS;
         let col = i % SLOTS;
         let sbs = self.side_by_side != 0;
@@ -532,8 +580,6 @@ impl QuickbarLayoutState {
                 0.0
             };
         let ly = PAD_PX + if sbs { 0.0 } else { (k as f32) * self.step_y() };
-        let cw = self.effective_cell_w() * self.s;
-        let ch = CELL_PX * self.s;
         let x0 = self.x + lx * self.s;
         let y0 = self.y + ly * self.s;
         (x0, y0, x0 + cw, y0 + ch)
@@ -544,6 +590,12 @@ impl QuickbarLayoutState {
     pub fn slot_at(&self, px: f32, py: f32, held: i32) -> i32 {
         if !self.contains(px, py) || self.s <= 0.0 {
             return -1;
+        }
+        let h = held.clamp(0, SETS - 1);
+        if self.vertical != 0 {
+            let ly = (py - self.y) / self.s - PAD_PX - self.grip;
+            let col = (((ly + self.gap_y / 2.0) / self.step_y()) as i32).clamp(0, SLOTS - 1);
+            return button_index(set_of_strip(0, 1, false, h), col);
         }
         let sbs = self.side_by_side != 0;
         let mut lx = (px - self.x) / self.s - PAD_PX - self.grip;
@@ -559,27 +611,34 @@ impl QuickbarLayoutState {
             lx -= (k as f32) * (self.strip_w() + STRIP_GAP_PX);
         }
         let col = (((lx + self.gap_x / 2.0) / self.step_x()) as i32).clamp(0, SLOTS - 1);
-        let h = held.clamp(0, SETS - 1);
         button_index(set_of_strip(k, strips, sbs, h), col)
     }
 }
 
-/// Default bottom-centered screen position `(x, y)` for unplaced loose bar `bar` (`0` = Plain at bottom,
-/// `1` = Shift above it, `2` = Ctrl above Shift).
+/// Default screen position `(x, y)` for unplaced loose bar `bar`: horizontal bars stack upward from
+/// bottom-center (`0` = Plain at bottom, `1` = Shift, `2` = Ctrl); vertical bars stack right-to-left along
+/// the right edge, vertically centred.
 #[inline]
 #[cfg_attr(verus_keep_ghost, verifier::external)]
+#[allow(clippy::too_many_arguments)]
 pub fn loose_default_pos(
     bar: i32,
+    vertical: bool,
     vw: f32,
     vh: f32,
     bar_w: f32,
     bar_h: f32,
-    gap_y: f32,
+    gap: f32,
     s: f32,
 ) -> (f32, f32) {
     let idx = bar.clamp(0, SETS - 1) as f32;
-    let step = bar_h + gap_y.max(0.0) * s;
-    ((vw - bar_w) * 0.5, vh - bar_h - idx * step)
+    if vertical {
+        let step = bar_w + gap.max(0.0) * s;
+        (vw - bar_w - idx * step, (vh - bar_h) * 0.5)
+    } else {
+        let step = bar_h + gap.max(0.0) * s;
+        ((vw - bar_w) * 0.5, vh - bar_h - idx * step)
+    }
 }
 
 /// Top-left `(x, y)` for the hover-bind help banner anchored to `(ax, ay, aw, ah)`: centred horizontally
@@ -783,10 +842,61 @@ mod tests {
         assert_eq!(loose_order_raise(0, 1, 2, 2), (0, 1, 2));
         assert_eq!(loose_order_raise(2, 0, 1, 2), (0, 1, 2));
 
-        assert_eq!(loose_default_pos(0, 1920.0, 1080.0, 587.5, 52.5, 2.0, 1.25), (666.25, 1027.5));
-        assert_eq!(loose_default_pos(1, 1920.0, 1080.0, 587.5, 52.5, 2.0, 1.25), (666.25, 972.5));
-        assert_eq!(loose_default_pos(2, 1920.0, 1080.0, 587.5, 52.5, 2.0, 1.25), (666.25, 917.5));
-        assert_eq!(loose_default_pos(1, 1920.0, 1080.0, 500.0, 50.0, 0.0, 1.0), (710.0, 980.0));
+        assert_eq!(loose_default_pos(0, false, 1920.0, 1080.0, 587.5, 52.5, 2.0, 1.25), (666.25, 1027.5));
+        assert_eq!(loose_default_pos(1, false, 1920.0, 1080.0, 587.5, 52.5, 2.0, 1.25), (666.25, 972.5));
+        assert_eq!(loose_default_pos(2, false, 1920.0, 1080.0, 587.5, 52.5, 2.0, 1.25), (666.25, 917.5));
+        assert_eq!(loose_default_pos(1, false, 1920.0, 1080.0, 500.0, 50.0, 0.0, 1.0), (710.0, 980.0));
+        assert_eq!(loose_default_pos(0, true, 1920.0, 1080.0, 52.5, 587.5, 2.0, 1.25), (1867.5, 246.25));
+        assert_eq!(loose_default_pos(1, true, 1920.0, 1080.0, 52.5, 587.5, 2.0, 1.25), (1812.5, 246.25));
+        assert_eq!(loose_default_pos(2, true, 1920.0, 1080.0, 52.5, 587.5, 2.0, 1.25), (1757.5, 246.25));
+
+        // Vertical layout geometry, grip, slot rects, hit-testing, and max_h cap.
+        let mut vb = QuickbarLayoutState::default();
+        vb.layout_oriented(1.0, 1, false, true, true, GAP_PX, GAP_PX, 1.0, 0.0, 0.0);
+        vb.x = 100.0;
+        vb.y = 200.0;
+        assert_eq!((vb.w, vb.h, vb.vertical, vb.strips, vb.side_by_side), (52.5, 587.5, 1, 1, 0));
+        assert!(vb.grip_at(120.0, 205.0));
+        assert!(!vb.grip_at(120.0, 220.0));
+        assert_eq!(vb.slot_rect(0), (103.75, 216.25, 148.75, 261.25));
+        assert_eq!(vb.slot_rect(11), (103.75, 738.75, 148.75, 783.75));
+        assert_eq!(vb.slot_at(120.0, 205.0, 0), 0); // top grip -> slot 0
+        assert_eq!(vb.slot_at(120.0, 230.0, 0), 0);
+        assert_eq!(vb.slot_at(120.0, 750.0, 1), 23); // Shift set, bottom slot
+        assert_eq!(vb.slot_at(120.0, 262.0, 0), 0); // gap midpoint splits cleanly
+        assert_eq!(vb.slot_at(120.0, 263.0, 0), 1);
+
+        let mut vlocked = QuickbarLayoutState::default();
+        vlocked.layout_oriented(1.0, 1, false, true, false, GAP_PX, GAP_PX, 1.0, 0.0, 0.0);
+        assert_eq!((vlocked.w, vlocked.h, vlocked.grip), (52.5, 575.0, 0.0));
+        assert!(!vlocked.grip_at(10.0, 5.0));
+
+        let mut vwide = QuickbarLayoutState::default();
+        vwide.layout_oriented(1.0, 1, false, true, true, GAP_PX, GAP_PX, 2.0, 0.0, 0.0);
+        assert_eq!((vwide.w, vwide.h), (97.5, 587.5));
+
+        let mut vcap = QuickbarLayoutState::default();
+        vcap.layout_oriented(3.0, 1, false, true, true, GAP_PX, GAP_PX, 1.0, 0.0, 1072.0);
+        assert!(vcap.h <= 1072.01);
+
+        // Mixed horizontal bar 0 + vertical bar 1 in loose hit/slot/overlap helpers.
+        let mut h0 = QuickbarLayoutState::default();
+        h0.layout_oriented(1.0, 1, false, false, true, GAP_PX, GAP_PX, 1.0, 0.0, 0.0);
+        h0.x = 100.0;
+        h0.y = 800.0;
+        let mut v1 = QuickbarLayoutState::default();
+        v1.layout_oriented(1.0, 1, false, true, true, GAP_PX, GAP_PX, 1.0, 0.0, 0.0);
+        v1.x = 1000.0;
+        v1.y = 100.0;
+        let mixed = [h0, v1, h0];
+        let mord = [0, 1, 2];
+        assert_eq!(loose_hit_bar(&mixed, &mord, 2, 120.0, 820.0), 0);
+        assert_eq!(loose_hit_bar(&mixed, &mord, 2, 1020.0, 120.0), 1);
+        assert_eq!(loose_slot_at(&mixed, &mord, 2, 120.0, 820.0, 0), 0);
+        assert_eq!(loose_slot_at(&mixed, &mord, 2, 1020.0, 120.0, 0), 12);
+        assert_eq!(loose_slot_at(&mixed, &mord, 2, 1020.0, 650.0, 0), 23);
+        assert!(loose_overlaps_rect(&mixed, 2, 995.0, 640.0, 1010.0, 660.0));
+        assert!(!loose_overlaps_rect(&mixed, 2, 500.0, 500.0, 520.0, 520.0));
 
         let mut b0 = QuickbarLayoutState::default();
         b0.layout(1.0, 1, false, true, GAP_PX, GAP_PX, 1.0, 0.0, 0.0);
