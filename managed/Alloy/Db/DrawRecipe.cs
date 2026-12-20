@@ -827,7 +827,8 @@ internal static unsafe partial class DrawRecipe
         // Material::GetIsOpaque @0x4c6190 answer. An env map's alpha is REFLECTIVITY (w_metal_tex.txi:
         // envmaptexture TTR01__ref01), and GetIsOpaque answers opaque for an env-mapped material without asking
         // the texture -- reading it as coverage once made every equipped weapon translucent. The instance's own
-        // env map is the slot's half: AlloyRenderer.DbClsOf. A .txi blending punchthrough draws unblended: a cutout.
+        // env map is the slot's half: AlloyRenderer.DbClsOf. A .txi blending punchthrough draws unblended: a cutout,
+        // and that holds for the alpha a content stage writes too (a hair card under `transparency 1`).
         bool soft = TexRegistry.Graded(diffuse) && !TexRegistry.EnvMapped(diffuse);
         // CX-189: NWN_ALPHA_MODE 2 is the author saying "coverage, not blending" -- a declared transparency
         // on the same material is the vanilla fallback for clients without it, so it does not make this
@@ -836,7 +837,8 @@ internal static unsafe partial class DrawRecipe
         // whatever class the material lands in, and its depth twin makes the same one in the prepass.
         return AlloyClasses.Of(water: water, additive: additive, opaque: opaque,
                                declaredTransparent: declared,
-                               alphaBelowOne: soft, coverage: _coverage[r], stageBlends: _stageBlend[r]);
+                               alphaBelowOne: soft, coverage: _coverage[r], stageBlends: _stageBlend[r],
+                               punchthrough: TexRegistry.TxiPunchthrough(diffuse));
     }
 
     /// <summary>Does this material blend an alpha its own stage writes? The <c>.mtr</c> declares <c>transparency</c>,

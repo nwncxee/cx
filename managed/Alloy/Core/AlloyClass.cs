@@ -40,13 +40,16 @@ internal static class AlloyClasses
     /// declared <c>NWN_ALPHA_MODE 2</c>, which beats both opacity terms because such a shader may read its
     /// coverage from a map other than texture0. Water first, the engine's own precedence.</summary>
     internal static AlloyClass Of(bool water, bool additive, bool opaque, bool declaredTransparent,
-                                  bool alphaBelowOne, bool coverage, bool stageBlends = false)
+                                  bool alphaBelowOne, bool coverage, bool stageBlends = false, bool punchthrough = false)
         => water ? AlloyClass.Water
          : additive ? AlloyClass.Additive
          // ...so filing it opaque takes it out of the layer's range and INTO the diffuse-only prepass.
          : coverage ? AlloyClass.Cutout
-         // the engine reads the keyword before the diffuse, and here the alpha it blends is the stage's own
-         : stageBlends ? AlloyClass.Blended
+         // the engine reads the keyword before the diffuse, and here the alpha it blends is the stage's own --
+         // unless the diffuse's .txi says `blending punchthrough`: that sets the material's blend pair to (ONE, ZERO)
+         // (Material::ParseField @0x5c5850, its one writer past the constructor) and no .mtr keyword moves it, so
+         // Material::SetBlendingMode @0x5c5c50 draws the stage's alpha unblended with depth on. A cutout.
+         : stageBlends ? (punchthrough ? AlloyClass.Cutout : AlloyClass.Blended)
          : opaque ? AlloyClass.Opaque
          : declaredTransparent || alphaBelowOne ? AlloyClass.Blended
          : AlloyClass.Cutout;
@@ -98,8 +101,8 @@ internal static class AlloyClasses
         // swap silently, and a swapped pair here would read as the classifier agreeing with the table.
         static AlloyClass Row(bool water = false, bool additive = false, bool opaque = false,
                               bool declaredTransparent = false, bool alphaBelowOne = false, bool coverage = false,
-                              bool stageBlends = false)
-            => Of(water, additive, opaque, declaredTransparent, alphaBelowOne, coverage, stageBlends);
+                              bool stageBlends = false, bool punchthrough = false)
+            => Of(water, additive, opaque, declaredTransparent, alphaBelowOne, coverage, stageBlends, punchthrough);
 
         check.Expect(Row(water: true, additive: true, opaque: true, declaredTransparent: true,
                          alphaBelowOne: true, coverage: true) == AlloyClass.Water, "water beats every other term");
@@ -134,6 +137,11 @@ internal static class AlloyClasses
         check.Expect(Row(stageBlends: true, coverage: true) == AlloyClass.Cutout, "mode 2 beats it: the author asked for the layer by name");
         check.Expect(Row(water: true, stageBlends: true) == AlloyClass.Water && Row(additive: true, stageBlends: true) == AlloyClass.Additive,
           "and so do water and additive");
+        check.Expect(Row(stageBlends: true, punchthrough: true) == AlloyClass.Cutout
+                     && Row(opaque: true, stageBlends: true, punchthrough: true) == AlloyClass.Cutout,
+          "a punchthrough diffuse cuts the stage's alpha instead of blending it, as the engine's (ONE, ZERO) pair does");
+        check.Expect(Row(punchthrough: true) == AlloyClass.Cutout && Row(opaque: true, punchthrough: true) == AlloyClass.Opaque,
+          "and changes nothing for a material whose stage does not blend");
 
         check.Expect(!Blends((int)AlloyClass.Opaque), "plain opaque does not blend");
         check.Expect(!Blends((int)AlloyClass.Cutout), "#357: nor does a cutout -- it writes depth, so it must be opaque");
