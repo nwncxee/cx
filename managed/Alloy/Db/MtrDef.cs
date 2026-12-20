@@ -44,6 +44,10 @@ public sealed class MtrDef
     /// <summary><c>cx_fluid_mode</c>: 0 = auto, 1 = calm, 2 = river, 3 = ocean, 4 = waterfall, -1 = opt-out.</summary>
     public int FluidMode;
     public float FluidTurbulence = 1f, FluidFoam = 1f;
+    /// <summary><c>cx_fluid_viscosity</c> (0 = water .. 1 = syrup), <c>cx_fluid_thickness</c> (0 = see-through ..
+    /// 1 = opaque body) and <c>cx_fluid_clarity</c> (a multiplier on <c>water.clarity</c>) of this one material.</summary>
+    public bool HasFluidViscosity, HasFluidThickness, HasFluidClarity;
+    public float FluidViscosity, FluidThickness, FluidClarity = 1f;
     /// <summary>Optional <c>texture12</c> RG flowmap (<c>RG</c>=dir, <c>B</c>=speed, <c>A</c>=foam mask).</summary>
     public string FluidFlowMap => Textures[12].Equals("null", StringComparison.OrdinalIgnoreCase) ? "" : Textures[12];
 
@@ -258,6 +262,24 @@ public sealed class MtrDef
                 m.HasFluidParams = true;
                 m.HasFluidFoam = true;
                 m.FluidFoam = vals[0];
+            }
+            else if (pn.Equals("cx_fluid_viscosity", StringComparison.OrdinalIgnoreCase) && vals.Count > 0)
+            {
+                m.HasFluidParams = true;
+                m.HasFluidViscosity = true;
+                m.FluidViscosity = vals[0];
+            }
+            else if (pn.Equals("cx_fluid_thickness", StringComparison.OrdinalIgnoreCase) && vals.Count > 0)
+            {
+                m.HasFluidParams = true;
+                m.HasFluidThickness = true;
+                m.FluidThickness = vals[0];
+            }
+            else if (pn.Equals("cx_fluid_clarity", StringComparison.OrdinalIgnoreCase) && vals.Count > 0)
+            {
+                m.HasFluidParams = true;
+                m.HasFluidClarity = true;
+                m.FluidClarity = vals[0];
             }
         }
     }

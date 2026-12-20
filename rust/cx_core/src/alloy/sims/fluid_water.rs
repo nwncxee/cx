@@ -4010,6 +4010,35 @@ pub fn pack_fluid_flow_params(
     }
 }
 
+/// Lowest per-material `cx_fluid_clarity` multiplier: opaque enough for blood, tar or mud.
+pub const FLUID_MATTER_CLARITY_MIN: f32 = 0.05;
+/// Highest per-material `cx_fluid_clarity` multiplier, matching the `water.clarity` knob ceiling.
+pub const FLUID_MATTER_CLARITY_MAX: f32 = 3.0;
+
+/// Sanitize and pack developer-authored MTR `cx_fluid_viscosity`, `cx_fluid_thickness` and
+/// `cx_fluid_clarity` into the shader-ready `uFlMatter`
+/// (`viscosity 0..1, thickness 0..1, clarity multiplier, 0`).
+///
+/// An absent or non-finite parameter keeps plain water: viscosity `0`, thickness `0`, clarity `1`.
+#[cfg_attr(verus_keep_ghost, verifier::external)]
+pub fn pack_fluid_matter_params(
+    viscosity: f32,
+    has_viscosity: bool,
+    thickness: f32,
+    has_thickness: bool,
+    clarity: f32,
+    has_clarity: bool,
+) -> [f32; 4] {
+    let visc = if has_viscosity && viscosity.is_finite() { clamp_f32(viscosity, 0.0, 1.0) } else { 0.0 };
+    let thick = if has_thickness && thickness.is_finite() { clamp_f32(thickness, 0.0, 1.0) } else { 0.0 };
+    let clar = if has_clarity && clarity.is_finite() {
+        clamp_f32(clarity, FLUID_MATTER_CLARITY_MIN, FLUID_MATTER_CLARITY_MAX)
+    } else {
+        1.0
+    };
+    [visc, thick, clar, 0.0]
+}
+
 // ---- Verus-verified 3D waterline wall-slice encoder & supercover DDA rasterizer ----
 
 /// Verified full Red+Black SOR sweep count for wet-only screened-Poisson wave diffraction
@@ -6240,6 +6269,27 @@ mod tests {
         );
         assert_eq!(p_nan.flow, [0.0, 0.0, 0.0, 1.0]);
         assert_eq!(p_nan.tune, [1.0, 1.0, 1.0, 0.0]);
+    }
+
+    #[test]
+    fn fluid_matter_params_default_to_water_and_clamp() {
+        // Nothing authored: plain water, whatever the ignored values hold.
+        assert_eq!(pack_fluid_matter_params(0.9, false, 0.9, false, 0.1, false), [0.0, 0.0, 1.0, 0.0]);
+        // Authored blood-like pool passes through unchanged.
+        assert_eq!(pack_fluid_matter_params(0.85, true, 1.0, true, 0.25, true), [0.85, 1.0, 0.25, 0.0]);
+        // One authored parameter leaves the other two at water.
+        assert_eq!(pack_fluid_matter_params(0.5, true, 0.0, false, 0.0, false), [0.5, 0.0, 1.0, 0.0]);
+        // Out-of-range values clamp into the shader's ranges.
+        assert_eq!(
+            pack_fluid_matter_params(7.0, true, -3.0, true, 0.0, true),
+            [1.0, 0.0, FLUID_MATTER_CLARITY_MIN, 0.0]
+        );
+        assert_eq!(pack_fluid_matter_params(-1.0, true, 9.0, true, 50.0, true), [0.0, 1.0, FLUID_MATTER_CLARITY_MAX, 0.0]);
+        // Non-finite values fall back to water instead of reaching a uniform.
+        assert_eq!(
+            pack_fluid_matter_params(f32::NAN, true, f32::INFINITY, true, f32::NEG_INFINITY, true),
+            [0.0, 0.0, 1.0, 0.0]
+        );
     }
 
     #[test]

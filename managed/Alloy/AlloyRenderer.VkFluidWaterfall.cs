@@ -543,6 +543,7 @@ public sealed unsafe partial class AlloyRenderer
                                        mtrTune.Y > 0.01f ? mtrTune.Y : 1f,
                                        FluidWater.FlowModeWaterfall,
                                        m.WaterfallIdx),
+                Matter = FluidWater.ResolveMatter(DrawRecipe.Mtr(recipe)),
                 FlowMapTex = 0,
                 FlowMapName = "",
                 IsWaterfall = true,
@@ -648,7 +649,7 @@ public sealed unsafe partial class AlloyRenderer
         side.BindVertexBuffer(s.SubdivVbo);
         var depthState = new DepthState(true, false, WorldDepth.NearerOrEqual);
 
-        Vector4 stagedFlow = new(float.NaN), stagedTune = new(float.NaN);
+        Vector4 stagedFlow = new(float.NaN), stagedTune = new(float.NaN), stagedMatter = new(float.NaN);
         Span<ImageBinding> alphaOwn = stackalloc ImageBinding[1];
         bool drewAny = false;
 
@@ -668,13 +669,14 @@ public sealed unsafe partial class AlloyRenderer
             Vector4 runFlow = new(run.Flow.X, run.Flow.Y, run.Flow.Z, alphaTex > 0 ? 1f : 0f);
             Vector4 runTune = run.FlowTune;
 
-            if (runFlow != stagedFlow || runTune != stagedTune)
+            if (runFlow != stagedFlow || runTune != stagedTune || run.Matter != stagedMatter)
             {
                 LooseBlock.Capture(p.Members, p.Block);
                 try
                 {
                     LooseBlock.Set(s.FlowLoc, runFlow.X, runFlow.Y, runFlow.Z, runFlow.W);
                     LooseBlock.Set(s.FlowTuneLoc, runTune.X, runTune.Y, runTune.Z, runTune.W);
+                    LooseBlock.Set(s.MatterLoc, run.Matter.X, run.Matter.Y, run.Matter.Z, run.Matter.W);
                 }
                 finally { LooseBlock.EndCapture(); }
                 int nextLoose = VkArena(p.Block);
@@ -682,6 +684,7 @@ public sealed unsafe partial class AlloyRenderer
                 loose = nextLoose;
                 stagedFlow = runFlow;
                 stagedTune = runTune;
+                stagedMatter = run.Matter;
             }
 
             ReadOnlySpan<ImageBinding> sampledOwn = default;

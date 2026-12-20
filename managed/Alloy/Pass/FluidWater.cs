@@ -591,6 +591,21 @@ internal static partial class FluidWater
         tune = packed.Tune;
     }
 
+    /// <summary><c>uFlMatter</c> of plain water: no viscosity, no thickness, clarity left to <c>water.clarity</c>.</summary>
+    internal static readonly Vector4 WaterMatter = new(0f, 0f, 1f, 0f);
+
+    /// <summary>Resolve a material's <c>cx_fluid_viscosity</c> / <c>cx_fluid_thickness</c> / <c>cx_fluid_clarity</c>
+    /// into the sanitized <c>uFlMatter</c> uniform via Rust; plain water when the material authors none.</summary>
+    internal static Vector4 ResolveMatter(MtrDef? mtr)
+    {
+        if (mtr == null || !(mtr.HasFluidViscosity || mtr.HasFluidThickness || mtr.HasFluidClarity))
+            return WaterMatter;
+        return RustHost.FluidWaterPackMatterParams(
+            mtr.FluidViscosity, mtr.HasFluidViscosity,
+            mtr.FluidThickness, mtr.HasFluidThickness,
+            mtr.FluidClarity, mtr.HasFluidClarity);
+    }
+
     /// <summary>Find the nearest flowing river box at or within 16 m of <paramref name="focus"/> so the local
     /// ripple compute shader (<c>cx_flrip_cs</c>) advects wakes and rock-collar foam downstream. Hot: allocates nothing.</summary>
     internal static void UpdateRiverFocus(Vector3 focus)

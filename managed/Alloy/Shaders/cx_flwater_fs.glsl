@@ -47,6 +47,7 @@ uniform mat4 uProj;
 uniform vec2 uNearFar;
 uniform vec4 uFlFlow;          // xy = unit flow dir, z = speed (m/s), w = space (0=channel, 1=local, 2=world, 3=uv)
 uniform vec4 uFlFlowTune;      // x = turbulence, y = foamMult, z = mode (0=auto, 1=calm, 2=river, 3=ocean), w = hasFlowMap
+uniform vec4 uFlMatter;        // x = viscosity (0 = water .. 1 = syrup), y = thickness (0 = see-through .. 1 = opaque body), z = clarity mult, w = unused
 uniform int uEnvOk;
 uniform int uViz;
 uniform int uCapture;
@@ -637,8 +638,12 @@ void main()
             }
         }
     }
-    float flowTurb = clamp(uFlFlowTune.x, 0.0, 2.0);
-    float flowFoamMult = clamp(uFlFlowTune.y, 0.0, 2.0);
+    // Per-material matter (cx_fluid_viscosity / cx_fluid_thickness): a viscous liquid carries no riffles
+    // and whips up no foam; a thick one hides what lies under it however shallow it is.
+    float matVisc = clamp(uFlMatter.x, 0.0, 1.0);
+    float matThick = clamp(uFlMatter.y, 0.0, 1.0);
+    float flowTurb = clamp(uFlFlowTune.x, 0.0, 2.0) * (1.0 - matVisc);
+    float flowFoamMult = clamp(uFlFlowTune.y, 0.0, 2.0) * (1.0 - matVisc);
     bool hasFlowMap = !isWaterfall && uFlFlowTune.w > 0.5;
     float baseFlowSpd = isWaterfall ? 0.0 : max(uFlFlow.z, 0.0);
     bool hasAuthFlow = !isWaterfall && (baseFlowSpd > 0.01 || hasFlowMap);
@@ -1046,6 +1051,10 @@ void main()
     if (uSplash > 0.01 && flatFactor > 0.5)
         N = normalize(N + vec3(CxWeatherRipple(vWorld.xy, uSplash, CxWeatherImpactPx(vWorld, V), splashFade) * 0.65, 0.0));
 
+    // Viscosity smooths the whole surface back toward its mesh normal: slow glossy swells instead of chop.
+    if (matVisc > 0.001)
+        N = normalize(mix(N, baseNrm, matVisc * 0.92));
+
     bool underView = !gl_FrontFacing && (uEyePos.z < vWorld.z + 0.15);
     vec3 upN = N;
     vec3 upBaseNrm = baseNrm;
@@ -1068,10 +1077,11 @@ void main()
     vec4 baseTexel = textureLod(uTex, vec2(0.5), 20.0);
     vec4 waterBase = vec4(CxLinear(baseTexel.rgb), baseTexel.a);
 
-    float clarity = clamp(uFlLook.x, 0.2, 3.0);
+    float clarity = clamp(uFlLook.x, 0.2, 3.0) * clamp(uFlMatter.z, 0.05, 3.0);
     vec3 pureSigma = vec3(0.48, 0.21, 0.16);
     vec3 biomeSigma = -log(clamp(waterBase.rgb, vec3(0.08), vec3(0.96))) * 0.32;
-    vec3 sigma = mix(pureSigma, biomeSigma, 0.28) / clarity;
+    // A thick material absorbs in its own colour rather than in water's.
+    vec3 sigma = mix(pureSigma, biomeSigma, mix(0.28, 1.0, matThick)) / clarity;
 
     // ---- 2. Ray-Marched Refraction, True Reversed Depth & Beer-Lambert Absorption -----------
     float refrBedZ = screenBedZ;
@@ -1118,7 +1128,7 @@ void main()
     // thinner spots refract softly through.
     float wfOptPath = clamp(optPath, 0.55, mix(1.45, 0.78, wfRibbon));
     float effOptPath = mix(optPath, wfOptPath, fallW);
-    vec3 transmittance = exp(-sigma * effOptPath);
+    vec3 transmittance = exp(-sigma * effOptPath) * (1.0 - matThick);
     float rawTr = dot(transmittance, vec3(0.30, 0.50, 0.20));
 
     // ---- 3. Smooth Single-Lobe GGX Roughness with Toksvig AA & Analytic Sub-Pixel Floor -----
@@ -1592,7 +1602,8 @@ void main()
     }
     else if (flatFactor > 0.5 && rawDepth < 0.035)
     {
-        float feather = smoothstep(0.0, 0.030, rawDepth);
+        // A thick pool is a few millimetres deep everywhere: it keeps its body right up to its edge.
+        float feather = max(smoothstep(0.0, 0.030, rawDepth), matThick);
         lit = mix(texture(uFbColor, screenUv).rgb, lit, feather);
     }
 

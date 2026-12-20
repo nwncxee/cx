@@ -32,6 +32,8 @@ public sealed unsafe partial class AlloyRenderer
         public int BoxFirst, BoxCount;
         public CullMode Cull;
         public Vector4 Flow, FlowTune;
+        /// <summary><c>uFlMatter</c>: the material's viscosity, thickness and clarity multiplier.</summary>
+        public Vector4 Matter;
         public string FlowMapName;
         public bool IsWaterfall;
         /// <summary>No triangle of the slot's mesh lies horizontal in world space: the fluid surface owns it only as
@@ -103,7 +105,7 @@ public sealed unsafe partial class AlloyRenderer
         public readonly AreaSlot<VkFluidArea> Area = new();
         public VkProg? WaterProg;
         public int ViewLoc = -1, ProjLoc = -1, NearFar = -1, EnvOk = -1, Splash = -1, CubeCount = -1;
-        public int FlowLoc = -1, FlowTuneLoc = -1;
+        public int FlowLoc = -1, FlowTuneLoc = -1, MatterLoc = -1;
         public readonly Dictionary<string, TexId> FlowMapCache = new(StringComparer.OrdinalIgnoreCase);
 
         public VkDefStage? FftInitCs, FftSpecCs, FftHCs, FftVCs, FftPackCs, ObsCs, ObsDiffCs, ObsApplyCs, FlowIterCs, FlowGradCs, NsAdvCs, NsDivCs, NsSorCs, NsPrjCs, RipCs, WetCs, PartCs, BobCs;
@@ -530,6 +532,7 @@ public sealed unsafe partial class AlloyRenderer
             s.CubeCount = LooseBlock.Loc("uLocalCubes");
             s.FlowLoc = LooseBlock.Loc("uFlFlow");
             s.FlowTuneLoc = LooseBlock.Loc("uFlFlowTune");
+            s.MatterLoc = LooseBlock.Loc("uFlMatter");
         });
         return true;
     }
@@ -549,6 +552,7 @@ public sealed unsafe partial class AlloyRenderer
         LooseBlock.Set(s.Splash, Weather.SplashRate(_capturing));
         LooseBlock.Set(s.FlowLoc, 0f, 0f, 0f, 0f);
         LooseBlock.Set(s.FlowTuneLoc, 1f, 1f, 0f, 0f);
+        LooseBlock.Set(s.MatterLoc, 0f, 0f, 1f, 0f);
         UploadFeatureTerms(p.F, viewport);
         LooseBlock.Set(p.F.Now, VkFrameNow);
         BindPass(s.CubeCount, viewport, near, far);
@@ -914,6 +918,7 @@ public sealed unsafe partial class AlloyRenderer
             CullMode cull = _oNoCull[slot] ? CullMode.None : CullMode.Back;
             FluidWater.ResolveFlow(DrawRecipe.Mtr(recipe), out Vector4 runFlow, out Vector4 runTune, out string flowMapName);
             int flowMapTex = flowMapName.Length > 0 ? VkFluidResolveFlowMapTex(s, flowMapName) : 0;
+            Vector4 runMatter = FluidWater.ResolveMatter(DrawRecipe.Mtr(recipe));
 
             Matrix4x4 m = SceneDb.PartWorld[part];
             float sx = MathF.Sqrt(m.M11 * m.M11 + m.M12 * m.M12 + m.M13 * m.M13);
@@ -1104,6 +1109,7 @@ public sealed unsafe partial class AlloyRenderer
                     BoxCount = boxCount - boxFirst,
                     Flow = runFlow,
                     FlowTune = runTune,
+                    Matter = runMatter,
                     FlowMapTex = flowMapTex,
                     FlowMapName = flowMapName,
                     IsWaterfall = false,
@@ -3126,6 +3132,7 @@ public sealed unsafe partial class AlloyRenderer
         CullMode boundCull = (CullMode)255;
         Vector4 boundFlow = new(float.NaN), boundFlowTune = new(float.NaN);
         Vector4 stagedFlow = Vector4.Zero, stagedFlowTune = new(1f, 1f, 0f, 0f);
+        Vector4 boundMatter = new(float.NaN), stagedMatter = FluidWater.WaterMatter;
         int coalFirst = 0, coalCount = 0;
         bool drewAny = false;
         bool nearWater = FluidWater.CameraNearWater;
@@ -3169,7 +3176,8 @@ public sealed unsafe partial class AlloyRenderer
                 || (runCenter.Z - runRad <= camWaterZ + 0.85f && runCenter.Z + runRad >= camWaterZ - 0.85f));
             CullMode effCull = runNearCamWater ? CullMode.None : runCull;
             bool sameState = runTex == boundTex && runBlend == boundBlend && effCull == boundCull
-                          && runFlowMap == boundFlowMap && run.Flow == boundFlow && runTune == boundFlowTune;
+                          && runFlowMap == boundFlowMap && run.Flow == boundFlow && runTune == boundFlowTune
+                          && run.Matter == boundMatter;
             if (coalCount > 0 && sameState && run.FirstVert == coalFirst + coalCount)
             {
                 coalCount += run.VertCount;
@@ -3188,13 +3196,14 @@ public sealed unsafe partial class AlloyRenderer
             {
                 PipelineId pipe = VkFluidSubdivPipe(vk, s, p, runBlend, effCull);
                 if (pipe.IsNull) continue;
-                if (run.Flow != stagedFlow || runTune != stagedFlowTune)
+                if (run.Flow != stagedFlow || runTune != stagedFlowTune || run.Matter != stagedMatter)
                 {
                     LooseBlock.Capture(p.Members, p.Block);
                     try
                     {
                         LooseBlock.Set(s.FlowLoc, run.Flow.X, run.Flow.Y, run.Flow.Z, run.Flow.W);
                         LooseBlock.Set(s.FlowTuneLoc, runTune.X, runTune.Y, runTune.Z, runTune.W);
+                        LooseBlock.Set(s.MatterLoc, run.Matter.X, run.Matter.Y, run.Matter.Z, run.Matter.W);
                     }
                     finally { LooseBlock.EndCapture(); }
                     int nextLoose = VkArena(p.Block);
@@ -3202,6 +3211,7 @@ public sealed unsafe partial class AlloyRenderer
                     loose = nextLoose;
                     stagedFlow = run.Flow;
                     stagedFlowTune = runTune;
+                    stagedMatter = run.Matter;
                 }
                 ReadOnlySpan<ImageBinding> sampledOwn = default;
                 if (runFlowMap != 0)
@@ -3223,6 +3233,7 @@ public sealed unsafe partial class AlloyRenderer
                 boundFlowMap = runFlowMap;
                 boundFlow = run.Flow;
                 boundFlowTune = runTune;
+                boundMatter = run.Matter;
                 Counters._batches++;
             }
 

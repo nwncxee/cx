@@ -5,7 +5,7 @@
 
 **Fluid Simulation** brings GPU-driven fluid physics and modern water optics to existing NWN:EE areas under Alloy.
 
-Currently, **Water** is the first simulated fluid type. Additional opt-in fluid types (such as ground blood splatters and viscous pools) are planned on top of the same GPU simulation architecture.
+Currently, **Water** is the first simulated fluid type. A water material can be made viscous, thick, or murky on its own (blood, tar, mud, oil) with the `cx_fluid_viscosity`, `cx_fluid_thickness`, and `cx_fluid_clarity` [`.mtr` parameters](#opt-in-river-and-flow-materials-mtr-fallback). Dedicated fluid types such as ground blood splatters are planned on top of the same GPU simulation architecture.
 
 ---
 
@@ -98,6 +98,9 @@ NWN tilesets do not store river flow vectors in tile geometry, so river currents
 | `cx_fluid_mode` | `parameter int cx_fluid_mode <-1..4>` | `0` (`auto`) | `-1` = `opt-out` (skips fluid simulation and keeps stock rendering); `0` = `auto` (basin-openness gated: narrow channels run river flow, river mouths blend smoothly into harbor swells, and open harbors/seas stop reading river-specific data and heave with 3D ocean waves); `1` = `calm` (flat mirror-calm pool/fountain); `2` = `river` (forces glassy flowing river everywhere regardless of basin width); `3` = `ocean` (forces full FFT ocean swells regardless of basin width); `4` = `waterfall` (forces waterfall curtain and plunge-pool integration). |
 | `cx_fluid_turbulence` | `parameter float cx_fluid_turbulence <0..2>` | `0.65` (with flow) / `1.0` | Scales river surface riffle amplitude and rapids agitation. |
 | `cx_fluid_foam` | `parameter float cx_fluid_foam <0..2>` | `1.0` | Multiplier on river rock-collar froth, shallow rapids foam, and waterfall cascade foam. |
+| `cx_fluid_viscosity` | `parameter float cx_fluid_viscosity <0..1>` | `0` (water) | How syrupy this material is. Flattens swells, riffles, wakes, and fine surface chop, and removes flow foam; `1` leaves a slow, glossy, almost still surface. |
+| `cx_fluid_thickness` | `parameter float cx_fluid_thickness <0..1>` | `0` (see-through) | How much body the liquid has regardless of depth. `1` hides the bed completely, colours the liquid from its own texture instead of water blue, and keeps a shallow pool solid right up to its edge. |
+| `cx_fluid_clarity` | `parameter float cx_fluid_clarity <0.05..3>` | `1.0` | Per-material multiplier on `water.clarity`. Lower = murkier with depth; applies on top of the player/area setting. |
 | `texture12` | `texture12 <resref>` | omitted | Optional RG flowmap texture: **R/G** = flow direction (`0.5` = zero), **B** = speed multiplier (`0.5` = 1×, `1.0` = 2×), **A** = authored extra foam mask. |
 
 #### Example `.mtr` recipes
@@ -123,6 +126,20 @@ parameter float cx_fluid_foam 1.45
 
 ```text
 parameter int cx_fluid_mode 1
+```
+
+**Thick blood, tar, or mud pool (still, glossy, opaque, coloured by its own texture):**
+
+```text
+parameter int cx_fluid_mode 1
+parameter float cx_fluid_viscosity 0.9
+parameter float cx_fluid_thickness 1.0
+```
+
+**Murky swamp water that still ripples normally:**
+
+```text
+parameter float cx_fluid_clarity 0.35
 ```
 
 **Custom river ribbon mesh with UV-aligned flow and flowmap:**
