@@ -11,6 +11,13 @@ VERUS_ZIP_SHA256="1cb9ec46bb68674a46697f1abb50b2471eda7bd91604cc5fca616821678acb
 VERUS_URL="https://github.com/verus-lang/verus/releases/download/release/${VERUS_VERSION}/verus-${VERUS_VERSION}-x86-linux.zip"
 
 ensure_toolchain() {
+  if ! command -v rustup >/dev/null 2>&1 && command -v nix >/dev/null 2>&1; then
+    local rustup_out
+    rustup_out=$(nix --extra-experimental-features nix-command build --no-link --print-out-paths -f . pkgs.rustup) || true
+    if [ -n "$rustup_out" ] && [ -x "${rustup_out}/bin/rustup" ]; then
+      export PATH="${PATH}:${rustup_out}/bin"
+    fi
+  fi
   if ! command -v rustup >/dev/null 2>&1; then
     echo "!! verify-verus: rustup not found in PATH (needed for ${VERUS_TOOLCHAIN})" >&2
     exit 1

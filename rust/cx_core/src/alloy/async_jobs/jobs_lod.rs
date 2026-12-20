@@ -1256,6 +1256,10 @@ pub const fn mesh_lod_resolve_char_tier(
         (is_player || is_char) ==> (flags & CULL_BOX_FLAG_SMALL_PROP) == 0u32,
 ))]
 pub const fn mesh_lod_box_flags(is_char: bool, is_player: bool, is_small_prop: bool) -> u32 {
+    #[cfg(verus_keep_ghost)]
+    proof! {
+        assert((((2u32 | 4u32) & 1u32) == 0u32) && ((2u32 & 1u32) == 0u32)) by (bit_vector);
+    }
     if is_player {
         CULL_BOX_FLAG_CHARACTER | CULL_BOX_FLAG_PLAYER
     } else if is_char {
