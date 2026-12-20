@@ -40,5 +40,10 @@ layout(std140, binding = 3) uniform CxCull
     float uHlodDist;
     // Small-prop clutter screen-radius cull threshold in pixels (0 = off).
     float uSmallPx;
+    // Effective GPU mesh LOD screen-diameter thresholds for characters (already divided by Lod.Bias; 0 = full detail).
+    float uCharLodPx1;
+    float uCharLodPx2;
+    // Non-zero keeps the player's own character parts (CullBox.hi.w bit 2) at LOD 0.
+    int uPlayerFull;
 };
 #endif

@@ -22,6 +22,7 @@ public sealed unsafe partial class AlloyRenderer
         FrameDiffAreaEdge();               // the diff's pass count is per AREA, not per session
         CreatureParityAreaEdge();          // ...and so is the creature dump's
         Unseen.Reset();                    // the perception list is the new area's
+        ResetPlayerRoot();                 // the player object id belongs to the departing area
         DbBlackProbeAreaEdge();            // ...and so is the black probe's budget
         if (AlloyDevice.VulkanMade is CX.Graphics.Rhi.VkBackend vk)
         {

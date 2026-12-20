@@ -188,6 +188,14 @@ pub const MESH_LOD_LEVELS: usize = 3;
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
 pub const MESH_LOD_MIN_TRIS: i32 = 48;
 
+/// `CullBox.Max.W` flag bits shared with `cx_cull_c.glsl` and `CullPass`.
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const CULL_BOX_FLAG_SMALL_PROP: u32 = 1;
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const CULL_BOX_FLAG_CHARACTER: u32 = 2;
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const CULL_BOX_FLAG_PLAYER: u32 = 4;
+
 /// `"CXCH"` little-endian magic (`MeshChart.LedgerMagic`).
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
 pub const CHART_LEDGER_MAGIC: u32 = 0x4843_5843;
@@ -430,6 +438,17 @@ pub struct FrameDiffGateOut {
 pub struct MeshLodShadowThreshOut {
     pub r1: f32,
     pub r2: f32,
+}
+
+/// Effective GPU cull LOD thresholds (`CullPassVk.Stage` / `MeshLod.CullThresholds`).
+#[repr(C)]
+#[derive(Copy, Clone, Debug, Default, PartialEq)]
+pub struct MeshLodCullThreshOut {
+    pub lod_px1: f32,
+    pub lod_px2: f32,
+    pub char_lod_px1: f32,
+    pub char_lod_px2: f32,
+    pub player_full: i32,
 }
 
 /// CPU keyhole terms verdict (`FrameDiff.KeyholeTerms`).

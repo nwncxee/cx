@@ -238,7 +238,7 @@ public sealed unsafe partial class AlloyRenderer
     private static bool IsStaticCacheCandidate(int i, int objIdx, float fade, float objAlpha)
         => _oDbPart[i] >= 0
         && (SceneDb.ObjFlags[objIdx] & ObjFlag.Static) != 0
-        && (SceneDb.ObjFlags[objIdx] & ObjFlag.Sky) == 0
+        && (SceneDb.ObjFlags[objIdx] & (ObjFlag.Sky | ObjFlag.Creature)) == 0
         && _oBone[i] < 0
         && fade == 1f
         && objAlpha >= 1f
@@ -1615,8 +1615,9 @@ public sealed unsafe partial class AlloyRenderer
         public int RecEpoch, DbSetGen, StaticDbSetGen, StaticKeyGen, StaticBatchGen, VisBuiltAt, VisIndexGen, EnrollGen, TexSerial, ChartDone, LodEpoch;
         public int DissolveClock, WetClock, BuoyancyClock, WaterfallClock, WaterOwnClock, AnimLodGen;
         public long HandlesZeroed, VkTexGen;
-        public float Ghost, MirrorZ, LodScale, LodPx1, LodPx2, LodBias;
-        public bool LeafOn;
+        public float Ghost, MirrorZ, LodScale, LodPx1, LodPx2, LodBias, CharLodPx1, CharLodPx2;
+        public bool LeafOn, CharLodOn, PlayerFull;
+        public int PlayerRoot;
         public long BuildPartClock, BuildObjClock, BuildPartRawClock, BuildObjRawClock;
         public Vector3 EyePos, FocusPos, LastEye;
         public readonly CullPlane[] Planes = new CullPlane[6];
@@ -1773,6 +1774,9 @@ public sealed unsafe partial class AlloyRenderer
             || c.LodOn != MeshLod.On || c.LodEpoch != MeshArena.StaticLodEpoch || c.LeafOn != Lod.Leaves.V
             || (!c.FullAreaStatic && (c.LodScale != _lodScale
                                       || c.LodPx1 != Lod.Px1.V || c.LodPx2 != Lod.Px2.V || c.LodBias != Lod.Bias.V
+                                      || c.CharLodOn != Lod.Chars.V || c.PlayerFull != Lod.PlayerFull.V
+                                      || c.CharLodPx1 != Lod.CharPx1.V || c.CharLodPx2 != Lod.CharPx2.V
+                                      || c.PlayerRoot != _playerLod.PlayerRoot
                                       || Vector3.DistanceSquared(_eyePos, c.EyePos) > 1e-8f
                                       || !SamePassPlanes(c.Planes, _eyePos))))
             return false;
@@ -3075,6 +3079,11 @@ public sealed unsafe partial class AlloyRenderer
             cacheSlot.LodPx1 = Lod.Px1.V;
             cacheSlot.LodPx2 = Lod.Px2.V;
             cacheSlot.LodBias = Lod.Bias.V;
+            cacheSlot.CharLodOn = Lod.Chars.V;
+            cacheSlot.PlayerFull = Lod.PlayerFull.V;
+            cacheSlot.CharLodPx1 = Lod.CharPx1.V;
+            cacheSlot.CharLodPx2 = Lod.CharPx2.V;
+            cacheSlot.PlayerRoot = _playerLod.PlayerRoot;
             cacheSlot.EyePos = _eyePos;
             cacheSlot.FocusPos = FrameInputs.Focus;
             Array.Copy(_passPlanes, cacheSlot.Planes, 6);
@@ -3212,7 +3221,11 @@ public sealed unsafe partial class AlloyRenderer
         ref Sphere lsp = ref _dSph[i];
         if (lsp.Radius >= NeverCull) return 0;
         float dx = lsp.Center.X - _eyePos.X, dy = lsp.Center.Y - _eyePos.Y, dz = lsp.Center.Z - _eyePos.Z;
-        return MeshLod.Level(MeshLod.LeafRadius, MathF.Sqrt(dx * dx + dy * dy + dz * dz), _lodScale);
+        float dist = MathF.Sqrt(dx * dx + dy * dy + dz * dz);
+        ClassifySlotCharacter(i, out bool isChar, out bool isPlayer);
+        return isChar
+            ? MeshLod.CharacterLevel(MeshLod.LeafRadius, dist, _lodScale, isPlayer)
+            : MeshLod.Level(MeshLod.LeafRadius, dist, _lodScale);
     }
 
     internal static int RowLevel(int i)
@@ -3221,7 +3234,11 @@ public sealed unsafe partial class AlloyRenderer
         ref Sphere lsp = ref _dSph[i];
         if (lsp.Radius >= NeverCull) return 0;
         float dx = lsp.Center.X - _eyePos.X, dy = lsp.Center.Y - _eyePos.Y, dz = lsp.Center.Z - _eyePos.Z;
-        return MeshLod.Level(lsp.Radius, MathF.Sqrt(dx * dx + dy * dy + dz * dz), _lodScale);
+        float dist = MathF.Sqrt(dx * dx + dy * dy + dz * dz);
+        ClassifySlotCharacter(i, out bool isChar, out bool isPlayer);
+        return isChar
+            ? MeshLod.CharacterLevel(lsp.Radius, dist, _lodScale, isPlayer)
+            : MeshLod.Level(lsp.Radius, dist, _lodScale);
     }
 
     /// <summary>BW2: one frame in this many rebuilds every staged <see cref="BatchRow"/> the old way and counts

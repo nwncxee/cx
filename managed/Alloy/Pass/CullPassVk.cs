@@ -127,16 +127,23 @@ internal static class CullPassVk
     internal static bool IsSortedBatch(int g) => IsSortedBatch(in _s.Block, g);
 
     /// <summary>Resolve the draw run <c>cx_cull_c.glsl</c> selected for staged draw <paramref name="src"/> against
-    /// <paramref name="sph"/> under <paramref name="b"/>, so direct passes depth-testing against the culled scene
-    /// depth (highlight mask, glow occluder, mover velocity) draw the same LOD run as the prepass and colour pass.</summary>
-    internal static void ResolveDrawLod(in CullBlock b, in CullSrcRec src, in Sphere sph, bool ran,
+    /// <paramref name="sph"/> and <paramref name="box"/> under <paramref name="b"/>, so direct passes depth-testing
+    /// against the culled scene depth (highlight mask, glow occluder, mover velocity) draw the same LOD run as the
+    /// prepass and colour pass.</summary>
+    internal static void ResolveDrawLod(in CullBlock b, in CullSrcRec src, in Sphere sph, in CullBox box, bool ran,
                                         out int count, out int firstIndex, out int baseVertex)
     {
         uint cnt = src.IndexCount, first = src.FirstIndex;
         uint cnt1 = src.IndexCount1 & CullPass.LodCountMask, cnt2 = src.IndexCount2 & CullPass.LodCountMask;
         bool leaf = (src.IndexCount1 | src.IndexCount2) >> CullPass.LodGainShift != 0u;
+        uint boxFlags = box.Max.W > 0.5f ? (uint)(box.Max.W + 0.5f) : 0u;
+        bool isCharacter = (boxFlags & CullPass.BoxFlagCharacter) != 0u;
+        bool isPlayer = (boxFlags & CullPass.BoxFlagPlayer) != 0u;
+        bool skipLod = isPlayer && b.PlayerFull != 0;
+        float lodPx1 = skipLod ? 0f : (isCharacter ? b.CharLodPx1 : b.LodPx1);
+        float lodPx2 = skipLod ? 0f : (isCharacter ? b.CharLodPx2 : b.LodPx2);
         if (ran && !IsSortedBatch(in b, (int)src.Batch)
-            && b.LodPx1 > 0f && b.LodScale > 0f && sph.Radius < 1e29f
+            && lodPx1 > 0f && b.LodScale > 0f && sph.Radius < 1e29f
             && (cnt1 != 0u || cnt2 != 0u))
         {
             float dx = sph.Center.X - b.Eye.X, dy = sph.Center.Y - b.Eye.Y, dz = sph.Center.Z - b.Eye.Z;
@@ -144,8 +151,8 @@ internal static class CullPassVk
             if (dist > 0f)
             {
                 float px = 2f * (leaf ? MeshLod.LeafRadius : sph.Radius) * b.LodScale / dist;
-                if (px < b.LodPx2 && cnt2 != 0u) { cnt = cnt2; first = src.FirstIndex2; }
-                else if (px < b.LodPx1 && cnt1 != 0u) { cnt = cnt1; first = src.FirstIndex1; }
+                if (px < lodPx2 && cnt2 != 0u) { cnt = cnt2; first = src.FirstIndex2; }
+                else if (px < lodPx1 && cnt1 != 0u) { cnt = cnt1; first = src.FirstIndex1; }
             }
         }
         count = (int)cnt;
@@ -153,10 +160,20 @@ internal static class CullPassVk
         baseVertex = (int)src.BaseVertex;
     }
 
-    /// <inheritdoc cref="ResolveDrawLod(in CullBlock, in CullSrcRec, in Sphere, bool, out int, out int, out int)"/>
+    /// <inheritdoc cref="ResolveDrawLod(in CullBlock, in CullSrcRec, in Sphere, in CullBox, bool, out int, out int, out int)"/>
+    internal static void ResolveDrawLod(in CullBlock b, in CullSrcRec src, in Sphere sph, bool ran,
+                                        out int count, out int firstIndex, out int baseVertex)
+        => ResolveDrawLod(in b, in src, in sph, default, ran, out count, out firstIndex, out baseVertex);
+
+    /// <inheritdoc cref="ResolveDrawLod(in CullBlock, in CullSrcRec, in Sphere, in CullBox, bool, out int, out int, out int)"/>
+    internal static void ResolveDrawLod(in CullSrcRec src, in Sphere sph, in CullBox box,
+                                        out int count, out int firstIndex, out int baseVertex)
+        => ResolveDrawLod(in _s.Block, in src, in sph, in box, _s.Ran, out count, out firstIndex, out baseVertex);
+
+    /// <inheritdoc cref="ResolveDrawLod(in CullBlock, in CullSrcRec, in Sphere, in CullBox, bool, out int, out int, out int)"/>
     internal static void ResolveDrawLod(in CullSrcRec src, in Sphere sph,
                                         out int count, out int firstIndex, out int baseVertex)
-        => ResolveDrawLod(in _s.Block, in src, in sph, _s.Ran, out count, out firstIndex, out baseVertex);
+        => ResolveDrawLod(in _s.Block, in src, in sph, default, _s.Ran, out count, out firstIndex, out baseVertex);
 
     private static bool HasSortedBatches(in CullBlock b, int groups)
     {
@@ -388,16 +405,15 @@ internal static class CullPassVk
         int se = sortEnd < 0 ? groups : Math.Clamp(sortEnd, cb, groups);
         int nsf = Math.Clamp(noSortFrom, 0, groups);
         int nst = Math.Clamp(noSortTo, nsf, groups);
-        float lodBias = MathF.Max(Lod.Bias.V, 0.01f);
-        float lodPx1 = MeshLod.On ? Lod.Px1.V / lodBias : 0f;
-        float lodPx2 = MeshLod.On ? MathF.Min(Lod.Px2.V, Lod.Px1.V) / lodBias : 0f;
+        RustMeshLodCullThreshOut lodT = MeshLod.CullThresholds();
         float hlodDist = Lod.Hlod.V ? MathF.Max(Lod.HlodDist.V, 0f) : 0f;
         float smallPx = MathF.Max(Lod.SmallPx.V, 0f);
         s.Block = new CullBlock
         {
             DrawN = drawN, Vp = *vp, PyrVp = *vp, LodPx = MathF.Max(CullPass.LodPx, 0f), LodScale = lodScale,
             ClipZ = NoClipPlane, CompactBelow = cb, NoSortFrom = nsf, NoSortTo = nst, SortEnd = se,
-            LodPx1 = lodPx1, LodPx2 = lodPx2, HlodDist = hlodDist, SmallPx = smallPx,
+            LodPx1 = lodT.LodPx1, LodPx2 = lodT.LodPx2, HlodDist = hlodDist, SmallPx = smallPx,
+            CharLodPx1 = lodT.CharLodPx1, CharLodPx2 = lodT.CharLodPx2, PlayerFull = lodT.PlayerFull,
             Eye = new Vector4(eye, 0f),
         };
         CullPass.Planes(in *vp, s.Block.Planes, eye);
@@ -997,13 +1013,14 @@ internal static class CullPassVk
         return ok;
     }
 
-    /// <summary>GPU mesh LOD command substitution: near keeps LOD0, mid switches to LOD1, far switches to LOD2, and
-    /// an absent LOD2 falls back cleanly to LOD1.</summary>
+    /// <summary>GPU mesh LOD command substitution: near keeps LOD0, mid switches to LOD1, far switches to LOD2,
+    /// an absent LOD2 falls back cleanly to LOD1, and character/player tags follow character thresholds.</summary>
     private static bool LodDeviceCheck(VkBackend vk, Checker check, Matrix4x4 vp)
     {
-        const int n = 6;
+        const int n = 8;
         var src = new CullSrcRec[n];
         var sph = new Sphere[n];
+        var boxes = new CullBox[n];
         // 4 and 5: leaf-card levels, picked as a sphere of MeshLod.LeafRadius and handing their gain to the draw as baseInstance
         CullPass.Pack(ref src[4], 100, 20, 4, 4, 0, 0, 50, 400, 20, 600, 144, 168);
         CullPass.Pack(ref src[5], 100, 20, 5, 5, 0, 0, 50, 400, 20, 600, 144, 168);
@@ -1013,27 +1030,34 @@ internal static class CullPassVk
         CullPass.Pack(ref src[1], 100, 20, 1, 1, 0, 0, 50, 400, 20, 600);
         CullPass.Pack(ref src[2], 100, 20, 2, 2, 0, 0, 50, 400, 20, 600);
         CullPass.Pack(ref src[3], 100, 20, 3, 3, 0, 0, 50, 400, 0, 0);
+        CullPass.Pack(ref src[6], 100, 20, 6, 6, 0, 0, 50, 400, 20, 600);
+        CullPass.Pack(ref src[7], 100, 20, 7, 7, 0, 0, 50, 400, 20, 600);
         sph[0] = new Sphere { Center = new Vector3(0f, 0f, -5f), Radius = 1f };   // px = 216 -> LOD0
         sph[1] = new Sphere { Center = new Vector3(0f, 0f, -15f), Radius = 1f };  // px = 72  -> LOD1
         sph[2] = new Sphere { Center = new Vector3(0f, 0f, -40f), Radius = 1f };  // px = 27  -> LOD2
         sph[3] = new Sphere { Center = new Vector3(0f, 0f, -40f), Radius = 1f };  // px = 27, no LOD2 -> LOD1
+        sph[6] = new Sphere { Center = new Vector3(0f, 0f, -15f), Radius = 1f };  // px = 72, char (50/20) -> LOD0
+        sph[7] = new Sphere { Center = new Vector3(0f, 0f, -40f), Radius = 1f };  // px = 27, player (full=1) -> LOD0
+        boxes[6].Max.W = CullPass.BoxFlagCharacter;
+        boxes[7].Max.W = CullPass.BoxFlagCharacter | CullPass.BoxFlagPlayer;
         var b = new CullBlock
         {
             DrawN = n, Vp = vp, PyrVp = vp, ClipZ = NoClipPlane, CompactBelow = 1, SortEnd = 1,
             LodScale = 540f, LodPx1 = 150f, LodPx2 = 40f,
+            CharLodPx1 = 50f, CharLodPx2 = 20f, PlayerFull = 1,
         };
         CullPass.Planes(in vp, b.Planes, Vector3.Zero);
         var cnt = new uint[1];
         var slot = new int[n];
         var cmd = new DrawCmdRec[n];
-        if (!Run(vk, check, src, sph, ref b, cnt, slot, cmd)) return false;
+        if (!Run(vk, check, src, sph, ref b, cnt, slot, cmd, boxes)) return false;
         bool ok = cnt[0] == n;
         for (int o = 0; o < n && ok; o++)
         {
             int d = slot[o];
             (uint wantCnt, uint wantFirst) = d switch
             {
-                0 => (100u, 10u),
+                0 or 6 or 7 => (100u, 10u),
                 1 => (50u, 200u),
                 2 => (20u, 300u),
                 3 or 5 => (50u, 200u),
@@ -1041,12 +1065,12 @@ internal static class CullPassVk
                 _ => (0u, 0u),
             };
             uint wantGain = d == 5 ? 144u : 0u;
-            ResolveDrawLod(in b, in src[d], in sph[d], ran: true, out int rCnt, out int rFirst, out int rBase);
+            ResolveDrawLod(in b, in src[d], in sph[d], in boxes[d], ran: true, out int rCnt, out int rFirst, out int rBase);
             ok &= cmd[o].Count == wantCnt && cmd[o].FirstIndex == wantFirst && cmd[o].InstanceCount == 1u
                && cmd[o].BaseInstance == wantGain
                && rCnt == (int)cmd[o].Count && rFirst == (int)cmd[o].FirstIndex && rBase == (int)cmd[o].BaseVertex;
         }
-        check.Expect(ok, "GPU mesh LOD selects LOD0 near, LOD1 mid, LOD2 far, falls back to LOD1 when LOD2 is absent, picks a leaf-card level by distance and hands the draw its gain, and matches ResolveDrawLod");
+        check.Expect(ok, "GPU mesh LOD selects LOD0 near, LOD1 mid, LOD2 far, falls back to LOD1 when LOD2 is absent, honors character/player flags, picks a leaf-card level by distance and hands the draw its gain, and matches ResolveDrawLod");
         return ok;
     }
 
@@ -1120,29 +1144,31 @@ internal static class CullPassVk
             $"HLOD off (uHlodDist=0) keeps both members 0, 2 and hides both proxies (got cnt={cnt[0]})");
 
         // Small-prop clutter culling: r=0.2 at z=-50, LodScale=540 -> screen radius = 2.16 px.
-        // With LodPx=0.5, SmallPx=3.5: draw 0 (clutter Max.W=1) is culled; draw 1 (non-clutter Max.W=0) survives.
-        var spSrc = new CullSrcRec[2];
-        var spSph = new Sphere[2];
-        var spBox = new CullBox[2];
-        for (int k = 0; k < 2; k++)
+        // With LodPx=0.5, SmallPx=3.5: draw 0 (clutter Max.W=1) is culled; draw 1 (non-clutter Max.W=0) and
+        // draw 2 (character Max.W=2) survive.
+        var spSrc = new CullSrcRec[3];
+        var spSph = new Sphere[3];
+        var spBox = new CullBox[3];
+        for (int k = 0; k < 3; k++)
         {
             CullPass.Pack(ref spSrc[k], 30, 0, k, k, 0, 0);
             spSph[k] = new Sphere { Center = new Vector3(0f, 0f, -50f), Radius = 0.2f };
         }
-        spBox[0].Max.W = 1f;
+        spBox[0].Max.W = CullPass.BoxFlagSmallProp;
         spBox[1].Max.W = 0f;
+        spBox[2].Max.W = CullPass.BoxFlagCharacter;
         var sb = new CullBlock
         {
-            DrawN = 2, Vp = vp, PyrVp = vp, ClipZ = NoClipPlane, CompactBelow = 1, SortEnd = 1,
+            DrawN = 3, Vp = vp, PyrVp = vp, ClipZ = NoClipPlane, CompactBelow = 1, SortEnd = 1,
             LodPx = 0.5f, LodScale = 540f, SmallPx = 3.5f,
         };
         CullPass.Planes(in vp, sb.Planes, Vector3.Zero);
         var spCnt = new uint[1];
-        var spSlot = new int[2];
-        var spCmd = new DrawCmdRec[2];
+        var spSlot = new int[3];
+        var spCmd = new DrawCmdRec[3];
         if (!Run(vk, check, spSrc, spSph, ref sb, spCnt, spSlot, spCmd, spBox)) return false;
-        check.Expect(spCnt[0] == 1 && spSlot[0] == 1,
-            $"small-prop clutter under uSmallPx is culled while equal-radius non-clutter survives (got cnt={spCnt[0]}, slot={spSlot[0]})");
+        check.Expect(spCnt[0] == 2 && Same(spSlot.AsSpan(0, 2), [1, 2]),
+            $"small-prop clutter under uSmallPx is culled while equal-radius non-clutter and character draws survive (got cnt={spCnt[0]})");
         return check.Ok;
     }
 

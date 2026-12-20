@@ -8,8 +8,14 @@ namespace CX.Alloy;
 internal static class Lod
 {
     internal static readonly KnobGroup G;
-    internal static readonly Knob<float> Px1, Px2, Bias, SmallPx, HlodDist;
-    internal static readonly Knob<bool> Hlod, Leaves;
+    internal static readonly Knob<float> Px1, Px2, Bias, SmallPx, HlodDist, CharPx1, CharPx2;
+    internal static readonly Knob<bool> Hlod, Leaves, Chars, PlayerFull;
+
+    private static void OnCharLodChanged()
+    {
+        CasterPass.ListChanged();
+        CasterPass.ShadowInvalidate();
+    }
 
     static Lod()
     {
@@ -43,6 +49,23 @@ internal static class Lod
         HlodDist = G.Slider("hloddist", "Tile chunk merge distance", 40f, 300f, 10f, 90f, "m", Tier.Advanced,
                             help: "Distance from the camera past which static 4x4 tile chunks switch to simplified merged proxies.")
                     .Ladder(Quality.Detail, 60f, 75f, 90f, 130f).AllowServer();
+        G.Section("Characters");
+        Chars = G.Toggle("chars", "Simplify distant characters", true, Tier.Advanced,
+                         help: "Simplifies distant characters and their worn gear using the character thresholds below. "
+                             + "Off draws every character at full geometric detail at every distance.",
+                         changed: OnCharLodChanged).AllowServer();
+        PlayerFull = G.Toggle("playerfull", "Keep player at full detail", true, Tier.Advanced,
+                              help: "Always draws your own character and worn equipment (backpacks, hats, weapons) at full geometric detail regardless of camera distance.",
+                              changed: OnCharLodChanged).AllowServer();
+        CharPx1 = G.Slider("charpx1", "Character full detail above", 5f, 500f, 5f, 30f, "px", Tier.Advanced,
+                           help: "Character parts wider than this on screen stay at full geometric detail. Lower values keep detail further away.")
+                   .Ladder(Quality.Detail, 70f, 45f, 30f, 15f).AllowServer();
+        CharPx2 = G.Slider("charpx2", "Character lowest detail below", 5f, 250f, 5f, 10f, "px", Tier.Advanced,
+                           help: "Character parts smaller than this on screen use the simplest version. Sizes in between use medium detail.")
+                   .Ladder(Quality.Detail, 30f, 20f, 10f, 5f).AllowServer();
+        PlayerFull.ShowIf = static () => Chars.V;
+        CharPx1.ShowIf = static () => Chars.V;
+        CharPx2.ShowIf = static () => Chars.V;
     }
 }
 
@@ -98,6 +121,17 @@ internal static class MeshLod
     /// the eye earns. NaN/Inf-guarded in Rust so non-finite distances stay on the base run (LOD 0).</summary>
     internal static int Level(float r, float dist, float scale)
         => RustHost.P19AsyncLodLevel(r, dist, scale, Lod.Px1.V, Lod.Px2.V, Lod.Bias.V);
+
+    /// <summary>The detail level for a character (or worn/attached gear) part. Honors <c>lod.chars</c> and
+    /// <c>lod.playerfull</c>, falling back to LOD 0 when disabled or non-finite.</summary>
+    internal static int CharacterLevel(float r, float dist, float scale, bool isPlayer)
+        => RustHost.P19AsyncLodCharacterLevel(r, dist, scale, Lod.Chars.V, Lod.PlayerFull.V, isPlayer,
+                                              Lod.CharPx1.V, Lod.CharPx2.V, Lod.Bias.V);
+
+    /// <summary>Effective GPU cull LOD thresholds for world and character draws, divided by <c>lod.bias</c>.</summary>
+    internal static RustMeshLodCullThreshOut CullThresholds()
+        => RustHost.P19AsyncLodCullThresholds(On, Lod.Px1.V, Lod.Px2.V, Lod.Chars.V, Lod.PlayerFull.V,
+                                              Lod.CharPx1.V, Lod.CharPx2.V, Lod.Bias.V);
 
     /// <summary>Batch LOD selection for arrays of part radii and distances in one Rust call.</summary>
     internal static int LevelBatch(ReadOnlySpan<float> radii, ReadOnlySpan<float> dists, float scale, Span<byte> outLevels)
@@ -200,6 +234,7 @@ internal static class MeshLod
         check.Expect(AlloyRenderer.ArenaLevels(one, out uint oc1, out _, out uint oc2, out _) && oc1 == 0 && oc2 == 0,
           "a mesh the simplifier declined twice reports a coarse run anyway");
         AlloyRenderer.AuthoredLodSelfCheck(check, three);
+        AlloyRenderer.CharacterLodSelfCheck(check, three);
         Db.MeshArena.Release(three); Db.MeshArena.Release(one);
 
         // CX-50: the shadow view's level curve + NaN safety.
@@ -234,6 +269,49 @@ internal static class MeshLod
           "lod.smallpx ladder rungs drifted");
         check.Expect(Lod.Hlod.Default && Lod.HlodDist.RungValue(0) == 60f && Lod.HlodDist.RungValue(1) == 75f && Lod.HlodDist.RungValue(2) == 90f && Lod.HlodDist.RungValue(3) == 130f,
           "lod.hlod / lod.hloddist defaults or ladder rungs drifted");
+        check.Expect(Lod.Chars.Default && Lod.PlayerFull.Default
+                     && Lod.CharPx1.RungValue(0) == 70f && Lod.CharPx1.RungValue(1) == 45f
+                     && Lod.CharPx1.RungValue(2) == 30f && Lod.CharPx1.RungValue(3) == 15f
+                     && Lod.CharPx2.RungValue(0) == 30f && Lod.CharPx2.RungValue(1) == 20f
+                     && Lod.CharPx2.RungValue(2) == 10f && Lod.CharPx2.RungValue(3) == 5f,
+          "lod.chars / lod.playerfull / lod.charpx1 / lod.charpx2 defaults or ladder rungs drifted");
+        bool sChars = Lod.Chars.V, sPlayerFull = Lod.PlayerFull.V;
+        float sCharPx1 = Lod.CharPx1.V, sCharPx2 = Lod.CharPx2.V;
+        sPx1 = Lod.Px1.V; sPx2 = Lod.Px2.V; sBias = Lod.Bias.V;
+        sMaster = Lod.G.Master is { V: true };
+        if (Lod.G.Master != null) Lod.G.Master.V = true;
+        Lod.Px1.V = 550f; Lod.Px2.V = 240f; Lod.Bias.V = 1f;
+        Lod.Chars.V = true; Lod.PlayerFull.V = true; Lod.CharPx1.V = 60f; Lod.CharPx2.V = 25f;
+        check.Expect(Lod.PlayerFull.ShowIf != null && Lod.PlayerFull.ShowIf()
+                     && Lod.CharPx1.ShowIf != null && Lod.CharPx1.ShowIf()
+                     && Lod.CharPx2.ShowIf != null && Lod.CharPx2.ShowIf(),
+          "character LOD sub-options show when lod.chars is on");
+        // r=1 at dist=20, scale=540 -> px=54 (LOD1 for character, LOD2 for world, LOD0 for player)
+        check.Expect(Level(1f, 20f, 540f) == 2
+                     && CharacterLevel(1f, 20f, 540f, isPlayer: false) == 1
+                     && CharacterLevel(1f, 20f, 540f, isPlayer: true) == 0
+                     && CharacterLevel(float.NaN, 20f, 540f, isPlayer: false) == 0,
+          "CharacterLevel separates NPC, player, and world thresholds and guards NaN");
+        RustMeshLodCullThreshOut ct = CullThresholds();
+        check.Expect(ct.LodPx1 == 550f && ct.LodPx2 == 240f && ct.CharLodPx1 == 60f && ct.CharLodPx2 == 25f && ct.PlayerFull == 1,
+          "CullThresholds exports active world, character, and player-full values");
+        Lod.PlayerFull.V = false;
+        check.Expect(CharacterLevel(1f, 20f, 540f, isPlayer: true) == 1 && CullThresholds().PlayerFull == 0,
+          "lod.playerfull=0 applies character thresholds to the player");
+        Lod.Chars.V = false;
+        check.Expect(Lod.PlayerFull.ShowIf != null && !Lod.PlayerFull.ShowIf()
+                     && Lod.CharPx1.ShowIf != null && !Lod.CharPx1.ShowIf()
+                     && Lod.CharPx2.ShowIf != null && !Lod.CharPx2.ShowIf(),
+          "character LOD sub-options hide when lod.chars is off");
+        check.Expect(CharacterLevel(1f, 60f, 540f, isPlayer: false) == 0
+                     && CullThresholds().CharLodPx1 == 0f && CullThresholds().CharLodPx2 == 0f,
+          "lod.chars=0 keeps all characters at full detail");
+        if (Lod.G.Master != null) Lod.G.Master.V = false;
+        check.Expect(CullThresholds().LodPx1 == 0f && CullThresholds().CharLodPx1 == 0f,
+          "lod.enabled=0 zeros both world and character cull thresholds");
+        if (Lod.G.Master != null) Lod.G.Master.V = sMaster;
+        Lod.Px1.V = sPx1; Lod.Px2.V = sPx2; Lod.Bias.V = sBias;
+        Lod.Chars.V = sChars; Lod.PlayerFull.V = sPlayerFull; Lod.CharPx1.V = sCharPx1; Lod.CharPx2.V = sCharPx2;
 
         log.Info(check.Ok ? "MeshLod.SelfCheck: passed" : "MeshLod.SelfCheck: FAILED");
         return check.Ok;

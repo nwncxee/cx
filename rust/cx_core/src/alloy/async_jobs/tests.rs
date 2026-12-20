@@ -257,6 +257,69 @@ fn mesh_lod_monotonicity_nan_guards_and_chart_ledger_roundtrip() {
     assert_eq!(inf_t.r1, 0.0);
     assert_eq!(mesh_lod_shadow_level(0.001, inf_t.r1, inf_t.r2), 0);
 
+    // Character & player LOD tier resolution
+    for is_char in [false, true] {
+        for is_player in [false, true] {
+            for chars_on in [false, true] {
+                for player_full in [false, true] {
+                    let got = mesh_lod_resolve_char_tier(is_char, is_player, chars_on, player_full, 2, 1);
+                    let want = if !is_char {
+                        2
+                    } else if !chars_on || (is_player && player_full) {
+                        0
+                    } else {
+                        1
+                    };
+                    assert_eq!(got, want);
+                }
+            }
+        }
+    }
+
+    // CullBox flag packing: characters/players never carry SMALL_PROP, player implies CHARACTER
+    assert_eq!(mesh_lod_box_flags(false, false, false), 0);
+    assert_eq!(mesh_lod_box_flags(false, false, true), CULL_BOX_FLAG_SMALL_PROP);
+    assert_eq!(mesh_lod_box_flags(true, false, false), CULL_BOX_FLAG_CHARACTER);
+    assert_eq!(mesh_lod_box_flags(true, false, true), CULL_BOX_FLAG_CHARACTER);
+    assert_eq!(
+        mesh_lod_box_flags(false, true, false),
+        CULL_BOX_FLAG_CHARACTER | CULL_BOX_FLAG_PLAYER
+    );
+    assert_eq!(
+        mesh_lod_box_flags(true, true, true),
+        CULL_BOX_FLAG_CHARACTER | CULL_BOX_FLAG_PLAYER
+    );
+
+    // Character screen-space LOD picker: r=1 at dist=20, scale=540 -> px=54
+    assert_eq!(mesh_lod_character_level(1.0, 20.0, 540.0, true, true, false, 60.0, 25.0, 1.0), 1);
+    assert_eq!(mesh_lod_character_level(1.0, 20.0, 540.0, true, true, true, 60.0, 25.0, 1.0), 0);
+    assert_eq!(mesh_lod_character_level(1.0, 20.0, 540.0, true, false, true, 60.0, 25.0, 1.0), 1);
+    assert_eq!(mesh_lod_character_level(1.0, 20.0, 540.0, false, false, false, 60.0, 25.0, 1.0), 0);
+    assert_eq!(mesh_lod_character_level(1.0, 10.0, 540.0, true, true, false, 60.0, 25.0, 1.0), 0); // px=108
+    assert_eq!(mesh_lod_character_level(1.0, 60.0, 540.0, true, true, false, 60.0, 25.0, 1.0), 2); // px=18
+    assert_eq!(mesh_lod_character_level(f32::NAN, 60.0, 540.0, true, false, false, 60.0, 25.0, 1.0), 0);
+    assert_eq!(mesh_lod_character_level(1.0, 60.0, 540.0, true, false, false, f32::INFINITY, 25.0, 1.0), 0);
+
+    // Cull thresholds: off, chars_off, px2 > px1 clamp, bias scaling, NaN/Inf guards
+    let off = mesh_lod_cull_thresholds(false, 550.0, 240.0, true, true, 60.0, 25.0, 1.0);
+    assert_eq!(off, MeshLodCullThreshOut { lod_px1: 0.0, lod_px2: 0.0, char_lod_px1: 0.0, char_lod_px2: 0.0, player_full: 1 });
+    let ch_off = mesh_lod_cull_thresholds(true, 550.0, 240.0, false, false, 60.0, 25.0, 2.0);
+    assert_eq!(ch_off.lod_px1, 275.0);
+    assert_eq!(ch_off.lod_px2, 120.0);
+    assert_eq!(ch_off.char_lod_px1, 0.0);
+    assert_eq!(ch_off.char_lod_px2, 0.0);
+    assert_eq!(ch_off.player_full, 0);
+    let clamped = mesh_lod_cull_thresholds(true, 100.0, 300.0, true, true, 60.0, 90.0, 1.0);
+    assert_eq!(clamped.lod_px1, 100.0);
+    assert_eq!(clamped.lod_px2, 100.0);
+    assert_eq!(clamped.char_lod_px1, 60.0);
+    assert_eq!(clamped.char_lod_px2, 60.0);
+    let nan_t = mesh_lod_cull_thresholds(true, f32::NAN, 100.0, true, true, 60.0, f32::INFINITY, f32::NAN);
+    assert_eq!(nan_t.lod_px1, 0.0);
+    assert_eq!(nan_t.lod_px2, 0.0);
+    assert_eq!(nan_t.char_lod_px1, 0.0);
+    assert_eq!(nan_t.char_lod_px2, 0.0);
+
     // Chart ledger serialize -> validate -> unpack round-trip + NaN UV rejection
     let xref = [0u16, 1, 2, 3];
     let uv = [0.0f32, 0.0, 1.0, 0.0, 1.0, 1.0, 0.0, 1.0];
