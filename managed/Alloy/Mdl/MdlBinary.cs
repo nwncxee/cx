@@ -50,6 +50,12 @@ internal static unsafe class MdlBinaryNative
         public int At, Left, Right;
     }
 
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct SkinSanitizeStats
+    {
+        public uint Repaired, Normalized, Fallback;
+    }
+
     [DllImport("cxrs")] internal static extern byte cxrs_mdl_parse_wrapper(byte* data, nuint dataLen, out WrapperInfo info);
     [DllImport("cxrs")] internal static extern byte cxrs_mdl_validate_anim(byte* model, nuint modelLen, int at, out AnimPlan plan);
     [DllImport("cxrs")] internal static extern IntPtr cxrs_mdl_seen_new();
@@ -68,6 +74,14 @@ internal static unsafe class MdlBinaryNative
     [DllImport("cxrs")] internal static extern byte cxrs_mdl_fits_span(long at, long count, long stride, nuint len);
     [DllImport("cxrs")] internal static extern byte cxrs_mdl_fits_u32_span(uint off, int count, long stride, nuint len);
     [DllImport("cxrs")] internal static extern int cxrs_mdl_engine_controller_id(int file, byte kindClass);
+    [DllImport("cxrs")] internal static extern byte cxrs_mdl_sanitize_skin(
+        float* weights, ushort* boneIndices, uint* packedBones, nuint vertCount,
+        float* positions, nuint posCount,
+        uint* triIndices, nuint triIndexCount,
+        int* influences, nuint influencesCount,
+        int* boneNodes, nuint boneNodesCount,
+        byte boneNodesAreMap,
+        out SkinSanitizeStats stats);
 }
 
 /// <summary>The binary <c>.mdl</c> reader, ported from the engine's loader (@0x4bee60 model, @0x4bd400 node,

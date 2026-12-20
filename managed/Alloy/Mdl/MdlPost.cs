@@ -29,6 +29,7 @@ internal static class MdlPost
             // so a compiled mesh that arrived without a tangent pool gets one here as well.
             else if (n.Mesh is { Positions.Length: > 0 }) Tangents(n.Mesh, n);
             if (n.Mesh != null) MdlBinaryPayload.SanitizeFaces(n.Mesh);
+            if (n.Mesh != null && n.Skin != null) MdlBinaryPayload.SanitizeSkin(n.Mesh, n.Skin);
             MdlBinary.RestPose(n);
             emitter |= n.Kind == NodeKind.Emitter;
         }

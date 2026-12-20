@@ -259,7 +259,7 @@ vec3 RevertColorSpace(vec3 c) { return sign(c) * pow(abs(c), vec3(1.0 / $SRGB$))
 #include "cx_conhelp.glsl"
 
 // ---- the stock vertex helpers
-mat4 CxConBoneAt(int i) { return cxConBone >= 0 ? uBone[cxConBone + i] : mat4(1.0); }
+mat4 CxConBoneAt(int i) { return cxConBone >= 0 ? uBone[cxConBone + clamp(i, 0, 63)] : mat4(1.0); }
 #ifndef CX_CON_HAS_SkinmeshTransformPosition
 vec4 SkinmeshTransformPosition(vec4 p, int i) { return CxConBoneAt(i) * p; }
 #endif
@@ -285,6 +285,7 @@ void TransformMainCoordinates()
             n += SkinmeshTransformOrientation(vNormal, b) * w;
             t += SkinmeshTransformOrientation(vTangent, b) * w;
         }
+        if (p.w <= 0.0) { p = vPos; n = vNormal; t = vTangent; }
     }
     vPosView = (m_mv * p).xyz;
     gl_Position = m_proj * vec4(vPosView, 1.0);

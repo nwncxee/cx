@@ -68,6 +68,92 @@ internal static unsafe class InputHardeningSelfCheck
         check.Expect(MdlBinaryPayload.RenderIndices(corners, 6, 3, mesh, primary: true).Length == 0,
             "An unusable list with no faces yields no triangles");
 
+        // Corrupted binary skin weights/bone slots and disconnected fallback
+        const ushort UnusedSlot = 0xFFFF; // not-an-offset: signed -1 unused bone slot sentinel
+        var skinMesh = new MeshDef
+        {
+            Positions =
+            [
+                new Vector3(0f, 0f, 0f), // 0: valid single-bone slot 0
+                new Vector3(1f, 0f, 0f), // 1: valid non-unit 3-bone (0, 1, 2)
+                new Vector3(0.1f, 0f, 0f), // 2: huge weight garbage
+                new Vector3(0.1f, 0.1f, 0f), // 3: sub-epsilon garbage
+                new Vector3(0.1f, 0.2f, 0f), // 4: negative weight garbage
+                new Vector3(0.1f, 0.3f, 0f), // 5: zero weight garbage
+                new Vector3(0.1f, 0.4f, 0f), // 6: negative active bone slot (-1)
+                new Vector3(0.1f, 0.5f, 0f), // 7: bogus single-bone non-unit weight
+            ],
+            Indices =
+            [
+                0, 2, 1, 0, 3, 1, 0, 4, 1, 0, 5, 1, 0, 6, 1, 0, 7, 1,
+            ],
+        };
+        var skin = new SkinDef
+        {
+            BoneNodes = [0, 1, 2],
+            BoneNodesAreMap = true,
+            Weights =
+            [
+                new Vector4(1f, 0f, 0f, 0f),
+                new Vector4(0.3844f, 0.1686f, 0.0077f, 0f),
+                new Vector4(1.98e29f, 0f, 0f, 0f),
+                new Vector4(4e-11f, 0f, 0f, 0f),
+                new Vector4(-0.979f, 0f, 0f, 0f),
+                Vector4.Zero,
+                new Vector4(1f, 0f, 0f, 0f),
+                new Vector4(0.43f, 0f, 0f, 0f),
+            ],
+            BoneIndices =
+            [
+                0, UnusedSlot, UnusedSlot, UnusedSlot,
+                0, 1, 2, UnusedSlot,
+                1, UnusedSlot, UnusedSlot, UnusedSlot,
+                1, UnusedSlot, UnusedSlot, UnusedSlot,
+                0, UnusedSlot, UnusedSlot, UnusedSlot,
+                UnusedSlot, UnusedSlot, UnusedSlot, UnusedSlot,
+                UnusedSlot, UnusedSlot, UnusedSlot, UnusedSlot,
+                1, UnusedSlot, UnusedSlot, UnusedSlot,
+            ],
+            Bones = new uint[8],
+        };
+        MdlBinaryNative.SkinSanitizeStats skinStats = MdlBinaryPayload.SanitizeSkin(skinMesh, skin);
+        bool allPackedValid = true;
+        for (int i = 0; i < skin.Bones.Length; i++)
+        {
+            uint pw = skin.Bones[i];
+            allPackedValid &= (pw & 0xFFu) < 64u && ((pw >> 8) & 0xFFu) < 64u
+                           && ((pw >> 16) & 0xFFu) < 64u && ((pw >> 24) & 0xFFu) < 64u;
+        }
+        bool repairedToSlot0 = true;
+        ReadOnlySpan<ushort> boneRows = skin.BoneIndices;
+        for (int i = 2; i < 8; i++)
+        {
+            ReadOnlySpan<ushort> row = boneRows.Slice(i << 2, 4);
+            repairedToSlot0 &= skin.Weights[i] == new Vector4(1f, 0f, 0f, 0f)
+                            && row[0] == 0 && skin.Bones[i] == 0u;
+        }
+        float mbSum = skin.Weights[1].X + skin.Weights[1].Y + skin.Weights[1].Z + skin.Weights[1].W;
+        check.Expect(skinStats.Repaired == 6 && skinStats.Normalized == 1 && skinStats.Fallback == 0
+                     && repairedToSlot0 && allPackedValid
+                     && MathF.Abs(mbSum - 1f) < 1e-4f && skin.Weights[1].X > skin.Weights[1].Y && skin.Weights[1].Y > skin.Weights[1].Z,
+            $"MdlBinaryPayload.SanitizeSkin repairs garbage, normalizes multi-bone, and packs slots < 64 "
+            + $"(repaired={skinStats.Repaired}, normalized={skinStats.Normalized}, fallback={skinStats.Fallback})");
+
+        var isoMesh = new MeshDef { Positions = [Vector3.Zero], Indices = Array.Empty<uint>() };
+        var isoSkin = new SkinDef
+        {
+            BoneNodes = [0, 1],
+            BoneNodesAreMap = true,
+            Weights = [Vector4.Zero],
+            BoneIndices = [UnusedSlot, UnusedSlot, UnusedSlot, UnusedSlot],
+            Bones = [0xFFFFFFFFu], // not-an-offset: deliberately invalid packed bone bytes
+        };
+        MdlBinaryNative.SkinSanitizeStats isoStats = MdlBinaryPayload.SanitizeSkin(isoMesh, isoSkin);
+        check.Expect(isoStats.Repaired == 1 && isoStats.Fallback == 1
+                     && isoSkin.Weights[0] == new Vector4(1f, 0f, 0f, 0f)
+                     && isoSkin.BoneIndices[0] == 0 && isoSkin.Bones[0] == 0u,
+            "MdlBinaryPayload.SanitizeSkin falls back to slot 0 weight 1.0 for disconnected corrupt vertices");
+
         // PLT RLE pre-validation before allocating full mip chain (#23)
         byte[] badPlt = new byte[PltImage.HeaderBytes + 2];
         System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(badPlt.AsSpan(0, 4), PltImage.Magic);

@@ -232,7 +232,7 @@ internal static unsafe class MdlBinaryPayload
                 {
                     ushort slot = (ushort)U16(raw, r + k * 2);
                     s.BoneIndices[i * 4 + k] = slot;
-                    packed |= (uint)((slot & 0xFF) << (k * 8));
+                    packed |= (uint)((slot < 64 ? slot : 0u) << (k * 8));
                 }
                 s.Bones[i] = packed;
             }
@@ -530,6 +530,40 @@ internal static unsafe class MdlBinaryPayload
         }
         m.Faces = kept;
         return true;
+    }
+
+    /// <summary>Validate, normalize, pack, and repair per-vertex skin weights and bone slots via Rust
+    /// (<c>cxrs_mdl_sanitize_skin</c>). Compiled binary assets can carry uninitialized stack garbage past the
+    /// authored weight array, which homogeneous skinning projects onto the bogus bone instead of collapsing.</summary>
+    internal static MdlBinaryNative.SkinSanitizeStats SanitizeSkin(MeshDef mesh, SkinDef skin)
+    {
+        int nv = mesh.Positions.Length;
+        if (nv <= 0 || skin.Weights.Length < nv || skin.BoneIndices.Length < (long)nv * 4) return default;
+        if (skin.Bones.Length < nv) skin.Bones = new uint[nv];
+        uint[] tri = (mesh.VertexIndices.Length > 1 || mesh.Indices.Length == 0) && mesh.Faces.Length > 0
+            ? FaceIndices(mesh.Faces)
+            : mesh.Indices;
+        bool useInf = skin.Influences.Length >= nv;
+        int[] inf = useInf ? skin.Influences : Array.Empty<int>();
+        MdlBinaryNative.SkinSanitizeStats stats;
+        fixed (Vector4* wp = skin.Weights)
+        fixed (ushort* bp = skin.BoneIndices)
+        fixed (uint* pbp = skin.Bones)
+        fixed (Vector3* pp = mesh.Positions)
+        fixed (uint* tp = tri)
+        fixed (int* ip = inf)
+        fixed (int* bnp = skin.BoneNodes)
+        {
+            MdlBinaryNative.cxrs_mdl_sanitize_skin(
+                (float*)wp, bp, pbp, (nuint)nv,
+                (float*)pp, (nuint)nv,
+                tp, (nuint)tri.Length,
+                useInf ? ip : null, useInf ? (nuint)nv : 0,
+                bnp, (nuint)skin.BoneNodes.Length,
+                skin.BoneNodesAreMap ? (byte)1 : (byte)0,
+                out stats);
+        }
+        return stats;
     }
 
     private static int I(ReadOnlySpan<byte> s, int at) => BinaryPrimitives.ReadInt32LittleEndian(s[at..]);

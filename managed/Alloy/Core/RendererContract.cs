@@ -188,6 +188,8 @@ internal static class RendererContract
                   && BoneVs.Contains($"layout(location = {LocBoneIdx}) in vec4 aBoneIdx;")
                   && BoneVs.Contains($"layout(location = {LocBoneW}) in vec4 aBoneWeight;")
                   && BoneVs.Contains("aBoneWeight.w > 0.0")
+                  && BoneVs.Contains("clamp(int(aBoneIdx.x), 0, 63)")
+                  && BoneVs.Contains("m[3][3] > 0.0 ? m : mat4(1.0)")
                   && BoneVs.Contains("CxSkinned(d.feat) ? int(d.feat.y) : -1")
                   && BoneFloats * sizeof(float) == 4096
                   // ...and both stages take the skinned arm BEFORE the displaced test, which is what keeps
