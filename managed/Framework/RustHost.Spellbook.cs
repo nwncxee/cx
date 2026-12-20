@@ -96,7 +96,8 @@ public struct CxBuffStep
     public byte Kind;
     /// <summary>The level a <see cref="KindAbility"/> step's creature holds the ability at.</summary>
     public byte CasterLevel;
-    public ushort Pad;
+    /// <summary>The sub-feat a <see cref="KindFeat"/> step picks, for a feat that offers a choice; 0 for none.</summary>
+    public ushort Sub;
 }
 
 /// <summary>A paced run over an auto-buff sequence (<c>cx_core::services::autobuff::BuffRun</c>).</summary>

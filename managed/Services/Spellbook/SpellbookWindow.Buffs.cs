@@ -7,8 +7,8 @@ using static CX.Ui.PanelChrome;
 namespace CX.Services.Spellbook;
 
 /// <summary>The spellbook's Buffs tab: the character's auto-buff sequences as pills, the selected one's steps as a
-/// reorderable list, and the Run/Stop control. A spell is added from its own right-click menu; a feat or a
-/// spell-like ability from the tab's add button.</summary>
+/// list reordered by dragging or by its row buttons, and the Run/Stop control. A spell is added from its own
+/// right-click menu or dragged onto the tab; a feat or a spell-like ability comes from the tab's add button.</summary>
 internal sealed partial class SpellbookWindow
 {
     private static readonly string[] BuffCountLabels = BuildBuffCountLabels();
@@ -22,6 +22,12 @@ internal sealed partial class SpellbookWindow
     public Action? OnBuffRunToggle;
     public Action<int, int>? OnBuffMove;
     public Action<int>? OnBuffRemove;
+    /// <summary>Step <c>from</c> was dropped in the gap before row <c>slot</c> (the row count for the end).</summary>
+    public Action<int, int>? OnBuffReorder;
+    /// <summary>A step was dropped on another sequence's pill.</summary>
+    public Action<int, string>? OnBuffMoveToSeq;
+    /// <summary>A spell dragged from a class tab was dropped on the Buffs tab, at this point.</summary>
+    public Action<float, float, uint, byte, byte, byte, bool>? OnBuffDropSpell;
     /// <summary>The selected sequence gets this key or chord as its hotkey; "" takes its hotkey away.</summary>
     public Action<string>? OnBuffKey;
     /// <summary>Open the menu of feats and spell-like abilities to add, at this point.</summary>
@@ -39,6 +45,38 @@ internal sealed partial class SpellbookWindow
     public bool BuffTabShown => _buffTab;
 
     private readonly ScrollColumn _buffScroll = new();
+    /// <summary>A step row being dragged: armed by the press, active once the pointer has moved off it.</summary>
+    private bool _buffDragArmed, _buffDragActive;
+    private int _buffDragFrom;
+    /// <summary>The gap the dragged step would drop into, as of the last draw; -1 outside the list.</summary>
+    private int _buffDropSlot = -1;
+    private float _buffDragX, _buffDragY;
+    private string _buffDragIcon = "";
+    private byte _buffDragMeta;
+    private ColRect _buffPillRect, _buffListRect;
+
+    private void CancelBuffDrag()
+    {
+        _buffDragArmed = false;
+        _buffDragActive = false;
+        _buffDropSlot = -1;
+        _buffDragIcon = "";
+    }
+
+    /// <summary>Let go of a dragged step: on another sequence's pill it moves there, in the list it takes that gap.</summary>
+    private void HandleBuffDrop(float x, float y, int from)
+    {
+        AutoBuffState? m = Buffs;
+        if (m == null) return;
+        for (int i = _hits.Count - 1; i >= 0; i--)
+        {
+            HitRect h = _hits[i];
+            if (h.Kind != HitKind.BuffSeq || !InRect(x, y, h.X0, h.Y0, h.X1, h.Y1)) continue;
+            if ((uint)h.Index < (uint)m.Names.Count) OnBuffMoveToSeq?.Invoke(from, m.Names[h.Index]);
+            return;
+        }
+        if (_buffDropSlot >= 0 && _buffListRect.Contains(x, y)) OnBuffReorder?.Invoke(from, _buffDropSlot);
+    }
     private bool _buffTab;
     private bool _modalForBuff;
     /// <summary>True while the tab's Key button waits for the press that becomes the selected sequence's hotkey.</summary>
@@ -101,6 +139,7 @@ internal sealed partial class SpellbookWindow
         if (_buffTab == show) return;
         _buffTab = show;
         _buffKeyCapture = false;
+        CancelBuffDrag();
         _loadoutDrop.Close();
         _buffScroll.Reset();
     }
@@ -110,13 +149,17 @@ internal sealed partial class SpellbookWindow
         float x, float y0, float h, float maxX, float baseY, float bracketArm, float bracketThick)
     {
         const string label = "Buffs";
+        _buffPillRect = default;
         float pw = UiText.Measure(small, label) + 14f * _s;
         if (x + pw > maxX) return;
         float x1 = x + pw;
+        _buffPillRect = new ColRect(x, y0, x1, y0 + h);
+        // A spell dragged over the tab lights it: dropping there adds the spell to the selected sequence.
+        bool dropHot = _dragActive && _buffPillRect.Contains(_mx, _my);
         bool hov = !_dragActive && !HasOverlay && InRect(_mx, _my, x, y0, x1, y0 + h);
         bool pressed = hov && IsPressed(HitKind.BuffTab);
-        SpellChrome.DrawTab(bg, skin, x, y0, x1, y0 + h, active: _buffTab, hot: hov, alpha: _bgAlpha, pressed: pressed);
-        if (_buffTab)
+        SpellChrome.DrawTab(bg, skin, x, y0, x1, y0 + h, active: _buffTab, hot: hov || dropHot, alpha: _bgAlpha, pressed: pressed);
+        if (_buffTab || dropHot)
             SpellChrome.DrawBrackets(fg, x, y0, x1, y0 + h, bracketArm, bracketThick, Accent, 0.85f * _openAlpha);
         float po = UiChrome.PressOffset(pressed);
         bool running = Buffs is { Running: true };
@@ -183,6 +226,8 @@ internal sealed partial class SpellbookWindow
             bool hov = !HasOverlay && InRect(_mx, _my, px, y0, px1, y0 + barH);
             bool pressed = hov && IsPressed(HitKind.BuffSeq, index: i);
             SpellChrome.DrawTab(bg, skin, px, y0, px1, y0 + barH, active: sel, hot: hov, alpha: _bgAlpha, pressed: pressed);
+            if (_buffDragActive && hov && !sel)
+                Outline(fg, px, y0, px1, y0 + barH, Accent, 0.9f * _openAlpha);
             float po = UiChrome.PressOffset(pressed);
             UiText.Draw(fg, small, name, px + 7f * _s + po, barBase + po, sel ? Hi : hov ? Tx : Tx2, px1 - 4f * _s, _openAlpha);
             _hits.Add(new HitRect(HitKind.BuffSeq, px, y0, px1, y0 + barH, Index: i));
@@ -202,7 +247,6 @@ internal sealed partial class SpellbookWindow
         float countW = UiText.Measure(small, count);
         UiText.Draw(fg, small, count, xRight - countW - 6f * _s, hdrBase, m.Running ? Ok : Tx2, xRight - 4f * _s, _openAlpha);
         float titleX1 = xRight - countW - 12f * _s;
-        if (has)
         {
             float addX0 = titleX1 - (UiText.Measure(small, BuffAddLabel) + 10f * _s);
             DrawButton(skin, bg, fg, small, addX0, colY + 2f * _s, titleX1, colY + hdrH - 2f * _s, BuffAddLabel, HitKind.BuffAdd);
@@ -214,18 +258,24 @@ internal sealed partial class SpellbookWindow
         float listH = MathF.Max(20f * _s, colH - hdrH);
         SpellChrome.DrawPanel(bg, skin, xLeft, listY, xRight, listY + listH, _bgAlpha);
         _buffScroll.SetRect(xLeft, listY, colW, listH);
+        _buffListRect = new ColRect(xLeft, listY, xRight, listY + listH);
+        if (_buffDragFrom >= m.Steps.Count) CancelBuffDrag();
 
         if (m.Steps.Count == 0)
         {
             _buffScroll.ContentH = 0f;
             _buffScroll.Clamp();
             float ty = listY + 18f * _s;
-            UiText.Draw(fg, small, "Right-click a spell in the spellbook or Quickcast and choose Add to Buff Sequence.",
-                xLeft + 8f * _s, ty, Tx3, xRight - 8f * _s, _openAlpha);
+            if (snap.Classes.Count > 0)
+            {
+                UiText.Draw(fg, small, "Drag a spell onto the Buffs tab, or right-click it and choose Add to Buff Sequence.",
+                    xLeft + 8f * _s, ty, Tx3, xRight - 8f * _s, _openAlpha);
+                ty += small.LineHeight;
+            }
             UiText.Draw(fg, small, "Feats and spell-like abilities are added with the button above.",
-                xLeft + 8f * _s, ty + small.LineHeight, Tx3, xRight - 8f * _s, _openAlpha);
+                xLeft + 8f * _s, ty, Tx3, xRight - 8f * _s, _openAlpha);
             UiText.Draw(fg, small, "Run uses each step on yourself in order. Key gives this sequence its own hotkey.",
-                xLeft + 8f * _s, ty + small.LineHeight * 2f, Tx3, xRight - 8f * _s, _openAlpha);
+                xLeft + 8f * _s, ty + small.LineHeight, Tx3, xRight - 8f * _s, _openAlpha);
             return false;
         }
 
@@ -237,6 +287,8 @@ internal sealed partial class SpellbookWindow
         bool hoveredAny = false;
         int runningStep = m.RunningStep;
         float clip0 = listY + 1f, clip1 = listY + listH - 1f;
+        bool dragging = _buffDragActive;
+        int dropSlot = 0;
 
         bg.ClipY(clip0, clip1);
         fg.ClipY(clip0, clip1);
@@ -247,6 +299,7 @@ internal sealed partial class SpellbookWindow
             float ry0 = _buffScroll.ToScreen(curY);
             float ry1 = ry0 + rowH;
             curY += rowH + 1f * _s;
+            if (dragging && _my > ry0 + rowH * 0.5f) dropSlot = i + 1;
             if (ry1 <= listY || ry0 >= listY + listH) continue;
 
             bool isSpell = st.Kind == CxBuffStep.KindSpell, isFeat = st.Kind == CxBuffStep.KindFeat;
@@ -268,16 +321,22 @@ internal sealed partial class SpellbookWindow
             float usesX1 = upX0 - 6f * _s;
             float rowX1 = usesX1 - 30f * _s;
 
-            bool hov = !HasOverlay && !Placing && !_buffScroll.Dragging
+            bool hov = !HasOverlay && !Placing && !_buffScroll.Dragging && !dragging
                 && InRect(_mx, _my, rx0, MathF.Max(ry0, listY), rowX1, MathF.Min(ry1, listY + listH));
 
             DrawSpellRow(
                 info, rx0, ry0, rowX1, ry1, listY, listY + listH, hov,
-                alpha: (uses > 0 ? 1f : 0.55f) * _openAlpha,
+                alpha: (dragging && i == _buffDragFrom ? 0.3f : uses > 0 ? 1f : 0.55f) * _openAlpha,
                 metaTag: isFeat ? "Feat" : !isSpell ? "Ability" : st.Meta != 0 ? MetaMagicDef.ShortTag(st.Meta) : "",
                 isDomain: st.DomainLevel != 0,
                 pendingRest: false, excluded: false, recommended: false,
                 bg: bg, fg: fg, text: text, small: small, icons: icons);
+            if (dragging && i == _buffDragFrom)
+            {
+                _buffDragIcon = info.Icon;
+                _buffDragMeta = st.Meta;
+            }
+            _hits.Add(new HitRect(HitKind.BuffRow, rx0, MathF.Max(ry0, listY), rowX1, MathF.Min(ry1, listY + listH), Index: i));
             if (i == runningStep)
                 Outline(bg, rx0 + 1f, ry0, rowX1 - 1f, ry1, Ok, 0.9f * _openAlpha);
 
@@ -297,6 +356,14 @@ internal sealed partial class SpellbookWindow
                 HoverSpellTooltip(info, st.Meta, level, rx0, ry0, ry1);
                 hoveredAny = true;
             }
+        }
+
+        // The gap a dragged step would drop into: a line between the rows it would land between.
+        _buffDropSlot = dragging && _buffListRect.Contains(_mx, _my) ? dropSlot : -1;
+        if (_buffDropSlot >= 0)
+        {
+            float gapY = _buffScroll.ToScreen(2f * _s + dropSlot * (rowH + 1f * _s)) - 1f * _s;
+            Fill(fg, xLeft + 1f, gapY - 1f * _s, xLeft + contentW, gapY + 1f * _s, Accent, 0.95f * _openAlpha);
         }
 
         bg.ClearClip();
@@ -320,7 +387,7 @@ internal sealed partial class SpellbookWindow
     {
         float hy0 = MathF.Max(y0, clipY0), hy1 = MathF.Min(y1, clipY1);
         bool visible = hy1 > hy0;
-        bool hov = enabled && visible && !HasOverlay && !_buffScroll.Dragging && InRect(_mx, _my, x0, hy0, x1, hy1);
+        bool hov = enabled && visible && !HasOverlay && !_buffScroll.Dragging && !_buffDragActive && InRect(_mx, _my, x0, hy0, x1, hy1);
         bool pressed = hov && IsPressed(kind, index);
         float a = (enabled ? 1f : 0.35f) * _openAlpha;
         Fill(bg, x0, y0, x1, y1, hov ? Selected : BadgeFrame, (pressed ? 0.95f : 0.7f) * a);
@@ -334,13 +401,20 @@ internal sealed partial class SpellbookWindow
     }
 
     /// <summary>Act on a Buffs-tab hit; false when <paramref name="h"/> is not one of the tab's.</summary>
-    private bool HandleBuffHit(HitRect h, int button)
+    private bool HandleBuffHit(HitRect h, int button, float x, float y)
     {
         if (h.Kind < HitKind.BuffTab) return false;
         if (button != ButtonLeft) return true;
         if (h.Kind != HitKind.BuffKey) _buffKeyCapture = false;
         switch (h.Kind)
         {
+            case HitKind.BuffRow:
+                _buffDragArmed = true;
+                _buffDragActive = false;
+                _buffDragFrom = h.Index;
+                _buffDragX = x;
+                _buffDragY = y;
+                break;
             case HitKind.BuffAdd:
                 OnBuffAddMenu?.Invoke(h.X0, h.Y1);
                 break;

@@ -37,7 +37,7 @@ internal static unsafe class SpellbookNative
         public uint CachedTargetOid = TargetSnapshot.Invalid;
         public string CachedTargetName = "";
         public readonly Dictionary<uint, SpellInfo> SpellCache = new(512);
-        public readonly Dictionary<ushort, SpellInfo> FeatCache = new(32);
+        public readonly Dictionary<uint, SpellInfo> FeatCache = new(32);
         public bool AbilitiesReady;
         public readonly Dictionary<byte, string> ClassNameCache = new(32);
         public readonly Dictionary<byte, uint[][]> ClassSpellListCache = new(16);
@@ -295,6 +295,7 @@ internal static unsafe class SpellbookNative
             Defined = defined,
             MasterSpellId = master,
             SubSpells = subSpells,
+            FeatId = sp.FeatId,
             NameUtf8 = Encoding.UTF8.GetBytes(name),
         };
         _s.SpellCache[spellId] = info;
@@ -668,10 +669,58 @@ internal static unsafe class SpellbookNative
         return 0;
     }
 
-    /// <summary>A feat's name and icon in a spell's clothes, so a sequence row draws it; null for no such feat.</summary>
-    internal static SpellInfo? GetFeatInfo(ushort featId)
+    /// <summary>The choices a feat offers, read as <c>CGuiCreatureMenu::CreateFeatSubSpellMenu</c> reads them: the
+    /// sub-radial spells of the feat's spell, each with the sub-feat in the high word of its <c>FeatID</c> cell.
+    /// Empty for a feat used as it is.</summary>
+    internal static void ListFeatSubs(ushort featId, List<(ushort Sub, SpellInfo Info)> dst)
     {
-        if (_s.FeatCache.TryGetValue(featId, out SpellInfo? cached)) return cached;
+        dst.Clear();
+        CNWRules rules = Rules();
+        if (rules.IsNull) return;
+        IntPtr def = rules.RulesGetFeat(featId);
+        if (def == IntPtr.Zero) return;
+        SpellInfo? spell = GetSpellInfo(new CNWFeat(def).SpellId);
+        if (spell == null) return;
+        foreach (uint id in spell.SubSpells)
+        {
+            SpellInfo? sub = GetSpellInfo(id);
+            ushort pick = sub == null ? (ushort)0 : (ushort)(sub.FeatId >> 16);
+            if (pick != 0) dst.Add((pick, sub!));
+        }
+    }
+
+    /// <summary>A feat's name and icon in a spell's clothes, so a sequence row draws it; with a sub-feat, the
+    /// choice's own name and icon. Null for no such feat.</summary>
+    internal static SpellInfo? GetFeatInfo(ushort featId, ushort sub = 0)
+    {
+        uint key = (uint)sub << 16 | featId;
+        if (_s.FeatCache.TryGetValue(key, out SpellInfo? cached)) return cached;
+        if (sub != 0)
+        {
+            SpellInfo? whole = GetFeatInfo(featId);
+            if (whole == null) return null;
+            var subs = new List<(ushort Sub, SpellInfo Info)>();
+            ListFeatSubs(featId, subs);
+            SpellInfo? choice = null;
+            foreach ((ushort s, SpellInfo i) in subs)
+                if (s == sub) { choice = i; break; }
+            // A choice that already carries the feat's name ("Wild Shape, Panther") stands alone.
+            string label = choice == null ? $"{whole.Name} #{sub}"
+                : choice.Name.StartsWith(whole.Name, StringComparison.OrdinalIgnoreCase) ? choice.Name
+                : $"{whole.Name}: {choice.Name}";
+            var picked = new SpellInfo
+            {
+                SpellId = featId,
+                Name = label,
+                Icon = choice is { Icon.Length: > 0 } ? choice.Icon : whole.Icon,
+                TargetType = TargetBitSelf,
+                Hostile = choice is { Hostile: true },
+                Defined = choice != null,
+                NameUtf8 = Encoding.UTF8.GetBytes(label),
+            };
+            _s.FeatCache[key] = picked;
+            return picked;
+        }
         CNWRules rules = Rules();
         if (rules.IsNull) return null;
         IntPtr def = rules.RulesGetFeat(featId);
@@ -689,18 +738,19 @@ internal static unsafe class SpellbookNative
             Defined = defined,
             NameUtf8 = Encoding.UTF8.GetBytes(name),
         };
-        _s.FeatCache[featId] = info;
+        _s.FeatCache[key] = info;
         return info;
     }
 
-    /// <summary>Use a feat on the caster, as the self menu does for a feat whose target-self flag is set.</summary>
-    internal static bool UseFeatOnSelf(SpellbookSnapshot snap, ushort featId)
+    /// <summary>Use a feat on the caster, as the self menu does for a feat whose target-self flag is set;
+    /// <paramref name="sub"/> rides in the high word, as the feat's own sub-menu sends it.</summary>
+    internal static bool UseFeatOnSelf(SpellbookSnapshot snap, ushort featId, ushort sub)
     {
         if (!_s.AbilitiesReady) return false;
         CNWCCreature cre = PlayerCreature(out uint oid);
         if (cre.IsNull) return false;
         var v = new Vec3 { X = snap.PlayerPos.X, Y = snap.PlayerPos.Y, Z = snap.PlayerPos.Z };
-        EngineFn.PerformFeat(cre.Ptr, featId, oid, (IntPtr)(&v));
+        EngineFn.PerformFeat(cre.Ptr, (int)((uint)sub << 16 | featId), oid, (IntPtr)(&v));
         return true;
     }
 

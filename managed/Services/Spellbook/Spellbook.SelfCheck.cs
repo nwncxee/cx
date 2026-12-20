@@ -298,12 +298,12 @@ internal static class SpellbookSelfCheck
         };
         string mixedText = Encoding.ASCII.GetString(seqBuf[..RustHost.SpellEncodeBuffSeq(mixedIn, seqBuf)]);
         Span<CxBuffStep> mixedBack = stackalloc CxBuffStep[4];
-        int mixedN = RustHost.SpellDecodeBuffSeq("a761,12;f293;f1,2;a5;7,0,3,0,1"u8, mixedBack);
+        int mixedN = RustHost.SpellDecodeBuffSeq("a761,12;f293;f1,2,3;a5;7,0,3,0,1"u8, mixedBack);
         check.Expect(mixedText == "f293;102,1,0,2,0;a761,12" && mixedN == 3
                   && mixedBack[0].Kind == 2 && mixedBack[0].SpellId == 761 && mixedBack[0].CasterLevel == 12
                   && mixedBack[1].Kind == 1 && mixedBack[1].SpellId == 293
                   && mixedBack[2].Kind == 0 && mixedBack[2].SpellId == 7 && mixedBack[2].Flags == 1,
-            $"buff sequence codec carries feats and spell-like abilities beside spells, and drops a feat with two numbers or an ability with one (text='{mixedText}', n={mixedN})");
+            $"buff sequence codec carries feats and spell-like abilities beside spells, and drops a feat with three numbers or an ability with one (text='{mixedText}', n={mixedN})");
 
         CxBuffRun run = RustHost.SpellBuffRunStart(2);
         byte actSkip = RustHost.SpellBuffRunTick(ref run, 1000, 0, 15000);
@@ -434,6 +434,48 @@ internal static class SpellbookSelfCheck
             Click(right - 8f - 137f, buffBook.Y + 98f);
             check.Expect(featRow && addMenus == 1,
                 $"Buffs tab draws a feat step from its own lookup, never the spell table, and its add button opens the feat and ability menu (icons={tabIcons.Count}, lookups={featLookups}, kind={askedKind}, menus={addMenus})");
+            // Dragging a step: rows are 28 high from Y+110 and 1 apart, so Y+190 is the lower half of the third row
+            // (the gap after it, slot 3) and Y+150 the upper half of the second (slot 1). The "Travel" pill is the
+            // one the pick above clicked.
+            int reFrom = -1, reSlot = -1, seqFrom = -1, plainClicks = 0;
+            string seqTo = "";
+            buffBook.OnBuffReorder = (f, s) => { reFrom = f; reSlot = s; plainClicks++; };
+            buffBook.OnBuffMoveToSeq = (f, n) => { seqFrom = f; seqTo = n; };
+            float rowX = buffBook.X + 60f;
+            Click(rowX, row0Y);
+            bool clickIsNoDrag = plainClicks == 0;
+            buffBook.MouseButton(true, 1, rowX, row0Y);
+            buffBook.MouseMove(rowX, buffBook.Y + 190f);
+            DrawTab();
+            DrawTab();
+            bool carried = buffBook.DragIcon(out SpellIconQuad carriedIcon) && carriedIcon.ResRef == "is_stone";
+            buffBook.MouseButton(false, 1, rowX, buffBook.Y + 190f);
+            bool toEnd = reFrom == 0 && reSlot == 3;
+            DrawTab();
+            buffBook.MouseButton(true, 1, rowX, buffBook.Y + 182f);
+            buffBook.MouseMove(rowX, buffBook.Y + 150f);
+            DrawTab();
+            buffBook.MouseButton(false, 1, rowX, buffBook.Y + 150f);
+            bool toMiddle = reFrom == 2 && reSlot == 1;
+            DrawTab();
+            buffBook.MouseButton(true, 1, rowX, row1Y);
+            buffBook.MouseMove(buffBook.X + 129f, barMidY);
+            DrawTab();
+            buffBook.MouseButton(false, 1, buffBook.X + 129f, barMidY);
+            bool dropped = !buffBook.DragIcon(out _);
+            check.Expect(clickIsNoDrag && carried && toEnd && toMiddle && seqFrom == 1 && seqTo == "Travel" && pickedSeq == "Travel" && dropped,
+                $"Buffs tab drags a step to a gap between rows or onto another sequence, and a plain click drags nothing (click={clickIsNoDrag}, carried={carried}, end={reFrom}->{reSlot}, seq={seqFrom}->'{seqTo}', dropped={dropped})");
+
+            // A character with no spellcasting class still gets the tab: the book opens straight onto it.
+            buffBook.ShowBuffTab(false);
+            var plainSnap = SnapWithCosts(0, "selfcheck_buffs" + PlayerIdentity.Sep + "Fighter");
+            tabBg.Clear(); tabFg.Clear(); tabIcons.Clear();
+            buffBook.Draw(plainSnap, new HashSet<uint>(), null, tabBg, tabFg, body, small, tabIcons);
+            int runsBefore = runToggles;
+            Click(right - 8f - 62f, barMidY);
+            check.Expect(buffBook.BuffTabShown && tabIcons.Count == 3 && runToggles == runsBefore + 1,
+                $"a character with no caster class gets the Buffs tab and its controls (shown={buffBook.BuffTabShown}, icons={tabIcons.Count}, runs={runToggles - runsBefore})");
+
             check.Expect(modalUp && createdSeq == "Dungeon" && !buffBook.WantsKeyboard,
                 $"Buffs tab's New asks for a name and hands it over on Enter (modal={modalUp}, created='{createdSeq}')");
         }

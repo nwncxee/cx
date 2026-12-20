@@ -57,7 +57,7 @@ public sealed partial class SpellbookService
     /// <summary>Add this spell to sequence <see cref="Seq"/>; "" asks for a new sequence.</summary>
     internal sealed record BuffAddTag(string Seq, uint SpellId, byte ClassIdx, byte DomainLevel, byte Meta, bool Spontaneous);
     /// <summary>A feat or spell-like ability picked from the Buffs tab's add menu.</summary>
-    internal sealed record BuffActionTag(byte Kind, uint Id, byte CasterLevel);
+    internal sealed record BuffActionTag(byte Kind, uint Id, byte CasterLevel, ushort Sub = 0);
     /// <summary>A sequence picked for a spell that still has to say which of its sub-spells is meant.</summary>
     internal sealed record BuffSeqPickTag(string Seq, SpellInfo Parent, byte ClassIdx, byte DomainLevel, byte Meta, bool Spontaneous);
 
@@ -69,6 +69,9 @@ public sealed partial class SpellbookService
         _s.Book.OnBuffDelete = BuffDelete;
         _s.Book.OnBuffRunToggle = BuffRunToggle;
         _s.Book.OnBuffMove = BuffMove;
+        _s.Book.OnBuffReorder = BuffReorder;
+        _s.Book.OnBuffMoveToSeq = BuffMoveToSeq;
+        _s.Book.OnBuffDropSpell = BuffDropSpell;
         _s.Book.OnBuffRemove = BuffRemove;
         _s.Book.OnBuffKey = BuffSetKey;
         _s.Book.OnBuffAddMenu = BuffOpenAddMenu;
@@ -290,7 +293,7 @@ public sealed partial class SpellbookService
     /// <summary>What a step shows: a spell's own info, or a feat's name and icon. Null when the rules have none.</summary>
     private static SpellInfo? BuffStepInfo(CxBuffStep st)
         => st.Kind == CxBuffStep.KindFeat
-            ? SpellbookNative.GetFeatInfo((ushort)st.SpellId)
+            ? SpellbookNative.GetFeatInfo((ushort)st.SpellId, st.Sub)
             : SpellbookNative.GetSpellInfo(st.SpellId);
 
     private static string BuffStepName(CxBuffStep st, SpellInfo? info)
@@ -310,7 +313,7 @@ public sealed partial class SpellbookService
         switch (st.Kind)
         {
             case CxBuffStep.KindFeat:
-                SpellbookNative.UseFeatOnSelf(_s.Snap, (ushort)st.SpellId);
+                SpellbookNative.UseFeatOnSelf(_s.Snap, (ushort)st.SpellId, st.Sub);
                 break;
             case CxBuffStep.KindAbility:
                 SpellbookNative.CastAbilityOnSelf(_s.Snap, st.SpellId, st.CasterLevel);
@@ -354,12 +357,12 @@ public sealed partial class SpellbookService
         EnsureCharLoaded();
         string ck = BuffCharKey();
         if (ck.Length == 0) return;
-        var step = new CxBuffStep { Kind = pick.Kind, SpellId = pick.Id, CasterLevel = pick.CasterLevel };
+        var step = new CxBuffStep { Kind = pick.Kind, SpellId = pick.Id, CasterLevel = pick.CasterLevel, Sub = pick.Sub };
         SpellInfo? info = BuffStepInfo(step);
-        if (pick.Kind == CxBuffStep.KindAbility && info is { Hostile: true })
+        if (info is { Hostile: true })
         {
             SpellbookNative.PlaySound(SpellSounds.Empty);
-            Notice.Show(_s.Log, $"Auto-buff: {BuffStepName(step, info)} is not an ability to use on yourself");
+            Notice.Show(_s.Log, $"Auto-buff: {BuffStepName(step, info)} is not something to use on yourself");
             return;
         }
         BuffAppend(ck, _s.Buffs.Active, BuffStepName(step, info), step);
@@ -367,13 +370,13 @@ public sealed partial class SpellbookService
 
     /// <summary>Append <paramref name="step"/> to sequence <paramref name="seq"/>, making the sequence when it
     /// does not exist ("" takes the next free default name).</summary>
-    private static void BuffAppend(string ck, string seq, string label, CxBuffStep step)
+    private static bool BuffAppend(string ck, string seq, string label, CxBuffStep step)
     {
         AutoBuffState b = _s.Buffs;
         string? target = seq.Length == 0 ? null : FindBuffName(b.Names, seq);
         if (target == null)
         {
-            if (!BuffNew(seq.Length == 0 ? NextBuffSeqName(b.Names) : seq, quiet: true)) return;
+            if (!BuffNew(seq.Length == 0 ? NextBuffSeqName(b.Names) : seq, quiet: true)) return false;
             target = b.Active;
         }
         int count;
@@ -400,17 +403,17 @@ public sealed partial class SpellbookService
         {
             SpellbookNative.PlaySound(SpellSounds.Empty);
             Notice.Show(_s.Log, $"Auto-buff: '{target}' is full ({SpellbookStore.MaxBuffSteps} steps)");
-            return;
+            return false;
         }
         SpellbookNative.PlaySound(SpellSounds.QuickAdd);
         Notice.Show(_s.Log, $"Auto-buff: added {label} to '{target}' ({count})");
+        return true;
     }
 
-    /// <summary>The Buffs tab's add menu: the feats and spell-like abilities the selected sequence can take.
-    /// Spells are added from their own right-click menus.</summary>
+    /// <summary>The Buffs tab's add menu: the feats and spell-like abilities a sequence can take. A feat that
+    /// offers a choice opens onto its choices. Spells are added from their own menus or by dragging.</summary>
     private static void BuffOpenAddMenu(float x, float y)
     {
-        if (_s.Buffs.Active.Length == 0) return;
         SpellbookNative.PlaySound(SpellSounds.Button);
         SpellbookNative.FillSnapshot(_s.Snap);
         OpenCtxMenu(x, y,
@@ -420,7 +423,26 @@ public sealed partial class SpellbookService
                 new CascadeItem("Spell-like Abilities", hasChildren: true, tag: "abilities"),
             },
             onPick: tag => { if (tag is BuffActionTag pick) BuffAddAction(pick); },
-            onChildren: tag => tag is string s ? BuildBuffActionItems(s == "feats") : null);
+            onChildren: tag => tag switch
+            {
+                string s => BuildBuffActionItems(s == "feats"),
+                BuffFeatSubsTag f => BuildBuffFeatSubItems(f.Feat),
+                _ => null,
+            });
+    }
+
+    /// <summary>A feat in the add menu that opens onto its choices.</summary>
+    internal sealed record BuffFeatSubsTag(ushort Feat);
+
+    private static CascadeItem[] BuildBuffFeatSubItems(ushort feat)
+    {
+        var subs = new List<(ushort Sub, SpellInfo Info)>();
+        SpellbookNative.ListFeatSubs(feat, subs);
+        var items = new CascadeItem[subs.Count];
+        for (int i = 0; i < items.Length; i++)
+            items[i] = new CascadeItem(subs[i].Info.Name, icon: subs[i].Info.Icon, disabled: subs[i].Info.Hostile,
+                tag: new BuffActionTag(CxBuffStep.KindFeat, feat, 0, subs[i].Sub));
+        return items;
     }
 
     private static CascadeItem[] BuildBuffActionItems(bool feats)
@@ -429,13 +451,16 @@ public sealed partial class SpellbookService
         if (feats)
         {
             var ids = new List<ushort>();
+            var subs = new List<(ushort Sub, SpellInfo Info)>();
             SpellbookNative.ListSelfFeats(ids);
             foreach (ushort id in ids)
             {
                 SpellInfo? info = SpellbookNative.GetFeatInfo(id);
+                SpellbookNative.ListFeatSubs(id, subs);
                 items.Add(new CascadeItem(info?.Name ?? $"Feat #{id}", icon: info?.Icon ?? "",
+                    hasChildren: subs.Count > 0,
                     count: "x" + SpellbookNative.FeatUsesLeft(id).ToString(System.Globalization.CultureInfo.InvariantCulture),
-                    tag: new BuffActionTag(CxBuffStep.KindFeat, id, 0)));
+                    tag: subs.Count > 0 ? new BuffFeatSubsTag(id) : new BuffActionTag(CxBuffStep.KindFeat, id, 0)));
             }
         }
         else
@@ -475,6 +500,53 @@ public sealed partial class SpellbookService
         (b.Steps[index], b.Steps[to]) = (b.Steps[to], b.Steps[index]);
         BuffSaveSteps(ck);
         SpellbookNative.PlaySound(SpellSounds.Button);
+    }
+
+    /// <summary>A step dragged to the gap before row <paramref name="slot"/> (the row count for the end).</summary>
+    private static void BuffReorder(int from, int slot)
+    {
+        AutoBuffState b = _s.Buffs;
+        string ck = BuffCharKey();
+        if (ck.Length == 0 || (uint)from >= (uint)b.Steps.Count || (uint)slot > (uint)b.Steps.Count) return;
+        int to = slot > from ? slot - 1 : slot;
+        if (to == from) return;
+        CxBuffStep step = b.Steps[from];
+        b.Steps.RemoveAt(from);
+        b.Steps.Insert(to, step);
+        BuffSaveSteps(ck);
+        SpellbookNative.PlaySound(SpellSounds.Button);
+    }
+
+    /// <summary>A step dragged onto another sequence's pill: it leaves the selected sequence for the end of that one.</summary>
+    private static void BuffMoveToSeq(int index, string seq)
+    {
+        AutoBuffState b = _s.Buffs;
+        string ck = BuffCharKey();
+        string? target = FindBuffName(b.Names, seq);
+        if (ck.Length == 0 || target == null || (uint)index >= (uint)b.Steps.Count
+            || string.Equals(target, b.Active, StringComparison.OrdinalIgnoreCase)) return;
+        CxBuffStep step = b.Steps[index];
+        if (!BuffAppend(ck, target, BuffStepName(step, BuffStepInfo(step)), step)) return;
+        b.Steps.RemoveAt(index);
+        BuffSaveSteps(ck);
+    }
+
+    /// <summary>A spell dragged from the book onto the Buffs tab: it joins the selected sequence, or a new one.
+    /// A spell with sub-spells asks which of them where it was dropped.</summary>
+    private static void BuffDropSpell(float x, float y, uint spellId, byte classIdx, byte domainLevel, byte meta, bool spontaneous)
+    {
+        string seq = _s.Buffs.Active;
+        SpellInfo? info = SpellbookNative.GetSpellInfo(spellId);
+        if (info is not { HasSubSpells: true })
+        {
+            BuffAddStep(seq, spellId, classIdx, domainLevel, meta, spontaneous);
+            return;
+        }
+        OpenCtxMenu(x, y, BuildBuffAddSubItems(new BuffSeqPickTag(seq, info, classIdx, domainLevel, meta, spontaneous)),
+            onPick: tag =>
+            {
+                if (tag is BuffAddTag bt) BuffAddStep(bt.Seq, bt.SpellId, bt.ClassIdx, bt.DomainLevel, bt.Meta, bt.Spontaneous);
+            });
     }
 
     private static void BuffRunToggle()
@@ -636,10 +708,16 @@ public sealed partial class SpellbookService
         SpellbookNative.FillSnapshot(_s.Snap);
         var sb = new System.Text.StringBuilder("Auto-buff feats: ");
         var feats = new List<ushort>();
+        var subs = new List<(ushort Sub, SpellInfo Info)>();
         SpellbookNative.ListSelfFeats(feats);
         for (int i = 0; i < feats.Count; i++)
+        {
             sb.Append(i > 0 ? ", " : "").Append(SpellbookNative.GetFeatInfo(feats[i])?.Name ?? $"Feat #{feats[i]}")
               .Append(" x").Append(SpellbookNative.FeatUsesLeft(feats[i]));
+            SpellbookNative.ListFeatSubs(feats[i], subs);
+            for (int k = 0; k < subs.Count; k++)
+                sb.Append(k == 0 ? " (" : " | ").Append(subs[k].Info.Name).Append(k == subs.Count - 1 ? ")" : "");
+        }
         if (feats.Count == 0) sb.Append("none");
         sb.Append("; spell-like abilities: ");
         var abilities = new List<(uint Spell, byte Level)>();
@@ -651,15 +729,24 @@ public sealed partial class SpellbookService
         return sb.ToString();
     }
 
-    /// <summary><c>/autobuff add &lt;name&gt;</c>: add the feat or spell-like ability of that name to the selected sequence.</summary>
+    /// <summary><c>/autobuff add &lt;name&gt;</c>: add the feat, feat choice or spell-like ability of that name to the selected sequence.</summary>
     private static string BuffAddByName(string name)
     {
         SpellbookNative.FillSnapshot(_s.Snap);
         var feats = new List<ushort>();
         SpellbookNative.ListSelfFeats(feats);
+        var subs = new List<(ushort Sub, SpellInfo Info)>();
         foreach (ushort id in feats)
         {
+            SpellbookNative.ListFeatSubs(id, subs);
+            foreach ((ushort sub, SpellInfo choice) in subs)
+            {
+                if (!string.Equals(choice.Name, name, StringComparison.OrdinalIgnoreCase)) continue;
+                BuffAddAction(new BuffActionTag(CxBuffStep.KindFeat, id, 0, sub));
+                return "";
+            }
             if (!string.Equals(SpellbookNative.GetFeatInfo(id)?.Name, name, StringComparison.OrdinalIgnoreCase)) continue;
+            if (subs.Count > 0) return $"Auto-buff: {name} needs one of its choices named (see /autobuff feats)";
             BuffAddAction(new BuffActionTag(CxBuffStep.KindFeat, id, 0));
             return "";
         }

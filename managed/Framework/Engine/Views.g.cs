@@ -3250,6 +3250,8 @@ public readonly unsafe partial struct CNWFeat(IntPtr ptr)
     public Span<byte> IconResRef { [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)] get => new((void*)(Ptr + EngineLayout.FeatIconResRef), 16); }
     /// <inheritdoc cref="EngineLayout.FeatName"/>
     public ref uint Name => ref *(uint*)(Ptr + EngineLayout.FeatName);
+    /// <inheritdoc cref="EngineLayout.FeatSpellId"/>
+    public ref uint SpellId => ref *(uint*)(Ptr + EngineLayout.FeatSpellId);
     /// <inheritdoc cref="EngineLayout.FeatTargetSelf"/>
     public ref int TargetSelf => ref *(int*)(Ptr + EngineLayout.FeatTargetSelf);
 }
@@ -3322,6 +3324,8 @@ public readonly unsafe partial struct CNWSpell(IntPtr ptr)
     public bool IsNull => Ptr == IntPtr.Zero;
     /// <inheritdoc cref="EngineLayout.SpellDesc"/>
     public ref uint Desc => ref *(uint*)(Ptr + EngineLayout.SpellDesc);
+    /// <inheritdoc cref="EngineLayout.SpellFeatId"/>
+    public ref uint FeatId => ref *(uint*)(Ptr + EngineLayout.SpellFeatId);
     /// <inheritdoc cref="EngineLayout.SpellHostileSetting"/>
     public ref int HostileSetting => ref *(int*)(Ptr + EngineLayout.SpellHostileSetting);
     /// <inheritdoc cref="EngineLayout.SpellIconResRef"/>

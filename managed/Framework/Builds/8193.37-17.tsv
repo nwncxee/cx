@@ -1365,6 +1365,7 @@ offset	CNWDomain	spells	0x1c	0x1c	# DomainSpells
 offset	CNWFeat	name	0x0	0x0	# FeatName
 offset	CNWFeat	iconResRef	0x10	0x10	# FeatIconResRef
 offset	CNWFeat	targetSelf	0x2c	0x2c	# FeatTargetSelf
+offset	CNWFeat	spellId	0x60	0x60	# FeatSpellId
 offset	CNWCCreatureStats	featUsesPtr	0x138	0x138	# StatsFeatUsesPtr
 offset	CNWCCreatureStats	featUsesCount	0x140	0x140	# StatsFeatUsesCount
 offset	CNWCStats_FeatUses	feat	0x0	0x0	# FeatUsesFeat
@@ -1386,6 +1387,7 @@ offset	CNWSpell	masterSpell	0x178	0x178	# SpellMasterSpell
 offset	CNWSpell	spontaneouslyCast	0x188	0x188	# SpellSpontaneouslyCast
 offset	CNWSpell	metaMagic	0x18c	0x18c	# SpellMetaMagic
 offset	CNWSpell	hostileSetting	0x194	0x194	# SpellHostileSetting
+offset	CNWSpell	featId	0x198	0x198	# SpellFeatId
 offset	CNWCCreatureStats	numMultiClasses	0x69	0x69	# StatsNumMultiClasses
 offset	CNWCCreatureStats	featsPtr	0x118	0x118	# StatsFeatsPtr
 offset	CNWCCreatureStats	featsCount	0x120	0x120	# StatsFeatsCount

@@ -304,6 +304,8 @@ pub enum LayoutId {
     FeatName,
     FeatIconResRef,
     FeatTargetSelf,
+    FeatSpellId,
+    SpellFeatId,
     StatsFeatUsesPtr,
     StatsFeatUsesCount,
     FeatUsesFeat,
@@ -1192,7 +1194,7 @@ pub enum LayoutId {
     MdlcModelAnimScale,
 }
 
-pub const LAYOUT_META: [LayoutMeta; 1164] = [
+pub const LAYOUT_META: [LayoutMeta; 1166] = [
     LayoutMeta { row: "ModulePredictYawImpulse", class_name: "CNWCModule", field_name: "predictYawImpulse", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "ModulePredictPitchImpulse", class_name: "CNWCModule", field_name: "predictPitchImpulse", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "RtModuleMinutesPerHour", class_name: "ShaderExposedRuntimeData", field_name: "moduleMinutesPerHour", probe: ProbeKind::None, embedded: false, count: 0 },
@@ -1471,6 +1473,8 @@ pub const LAYOUT_META: [LayoutMeta; 1164] = [
     LayoutMeta { row: "FeatName", class_name: "CNWFeat", field_name: "name", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "FeatIconResRef", class_name: "CNWFeat", field_name: "iconResRef", probe: ProbeKind::None, embedded: false, count: 16 },
     LayoutMeta { row: "FeatTargetSelf", class_name: "CNWFeat", field_name: "targetSelf", probe: ProbeKind::None, embedded: false, count: 0 },
+    LayoutMeta { row: "FeatSpellId", class_name: "CNWFeat", field_name: "spellId", probe: ProbeKind::None, embedded: false, count: 0 },
+    LayoutMeta { row: "SpellFeatId", class_name: "CNWSpell", field_name: "featId", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "StatsFeatUsesPtr", class_name: "CNWCCreatureStats", field_name: "featUsesPtr", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "StatsFeatUsesCount", class_name: "CNWCCreatureStats", field_name: "featUsesCount", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "FeatUsesFeat", class_name: "CNWCStats_FeatUses", field_name: "feat", probe: ProbeKind::None, embedded: false, count: 0 },
@@ -2360,7 +2364,7 @@ pub const LAYOUT_META: [LayoutMeta; 1164] = [
 ];
 
 impl LayoutId {
-    pub const COUNT: usize = 1164;
+    pub const COUNT: usize = 1166;
     #[inline]
     pub const fn meta(self) -> &'static LayoutMeta {
         &LAYOUT_META[self as usize]
@@ -2645,6 +2649,8 @@ impl LayoutId {
             "FeatName" => Some(Self::FeatName),
             "FeatIconResRef" => Some(Self::FeatIconResRef),
             "FeatTargetSelf" => Some(Self::FeatTargetSelf),
+            "FeatSpellId" => Some(Self::FeatSpellId),
+            "SpellFeatId" => Some(Self::SpellFeatId),
             "StatsFeatUsesPtr" => Some(Self::StatsFeatUsesPtr),
             "StatsFeatUsesCount" => Some(Self::StatsFeatUsesCount),
             "FeatUsesFeat" => Some(Self::FeatUsesFeat),
@@ -15744,6 +15750,18 @@ pub mod views {
         pub unsafe fn set_target_self(&self, val: i32) {
             unsafe { core::ptr::write_unaligned((self.ptr + crate::engine::builds::offset(super::LayoutId::FeatTargetSelf)) as *mut i32, val) };
         }
+        #[inline]
+        pub unsafe fn spell_id(&self) -> u32 {
+            unsafe { core::ptr::read_unaligned((self.ptr + crate::engine::builds::offset(super::LayoutId::FeatSpellId)) as *const u32) }
+        }
+        #[inline]
+        pub fn spell_id_ptr(&self) -> *mut u32 {
+            (self.ptr + crate::engine::builds::offset(super::LayoutId::FeatSpellId)) as *mut u32
+        }
+        #[inline]
+        pub unsafe fn set_spell_id(&self, val: u32) {
+            unsafe { core::ptr::write_unaligned((self.ptr + crate::engine::builds::offset(super::LayoutId::FeatSpellId)) as *mut u32, val) };
+        }
     }
 
     #[repr(transparent)]
@@ -15977,6 +15995,18 @@ pub mod views {
         #[inline]
         pub unsafe fn set_sub_radial_spell_count(&self, val: u8) {
             unsafe { core::ptr::write_unaligned((self.ptr + crate::engine::builds::offset(super::LayoutId::SpellSubRadialSpellCount)) as *mut u8, val) };
+        }
+        #[inline]
+        pub unsafe fn feat_id(&self) -> u32 {
+            unsafe { core::ptr::read_unaligned((self.ptr + crate::engine::builds::offset(super::LayoutId::SpellFeatId)) as *const u32) }
+        }
+        #[inline]
+        pub fn feat_id_ptr(&self) -> *mut u32 {
+            (self.ptr + crate::engine::builds::offset(super::LayoutId::SpellFeatId)) as *mut u32
+        }
+        #[inline]
+        pub unsafe fn set_feat_id(&self, val: u32) {
+            unsafe { core::ptr::write_unaligned((self.ptr + crate::engine::builds::offset(super::LayoutId::SpellFeatId)) as *mut u32, val) };
         }
         #[inline]
         pub unsafe fn name(&self) -> u32 {

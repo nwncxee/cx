@@ -853,6 +853,12 @@ public static unsafe partial class EngineLayout
     public static readonly int FeatIconResRef = Field<byte>("CNWFeat", "iconResRef", count: 16);
     /// <inheritdoc cref="FeatIconResRef"/>
     public static readonly int FeatTargetSelf = Field<int>("CNWFeat", "targetSelf");
+    /// <summary>CNWFeat: the spell the feat casts at <c>+0x60</c>, and CNWSpell: its <c>FeatID</c> cell at <c>+0x198</c>,
+    /// both the same on both builds. For a feat whose spell has sub-radial spells, the high word of each sub-spell's
+    /// cell is the sub-feat sent with the feat (<c>CGuiCreatureMenu::CreateFeatSubSpellMenu</c>, Linux nm @0x73b870 /
+    /// Windows rva 0x991230).</summary>
+    public static readonly int FeatSpellId = Field<uint>("CNWFeat", "spellId");
+    public static readonly int SpellFeatId = Field<uint>("CNWSpell", "featId");
 
     /// <summary>CNWCCreatureStats: the feats that have a use count, as an array of pointers to
     /// <c>CNWCStats_FeatUses</c> records (feat id at <c>+0x0</c>, uses left at <c>+0x2</c>) and its length; both builds

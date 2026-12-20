@@ -73,14 +73,16 @@ A buff sequence is a named list of spells, feats and spell-like abilities that C
 
 ### Building a sequence
 
-1. Right-click a spell in the CX Spellbook or in Quickcast and open **Add to Buff Sequence**. The submenu lists your sequences; pick the one the spell goes to, or **New Sequence** to start another (named `buffs`, `buffs_2`, and so on). A spell with sub-spells then asks which one to add; metamagic comes along with the spell you right-clicked.
+1. Drag a spell from a class tab onto the **Buffs** tab to add it to the selected sequence, or right-click a spell in the CX Spellbook or in Quickcast and open **Add to Buff Sequence**. The submenu lists your sequences; pick the one the spell goes to, or **New Sequence** to start another (named `buffs`, `buffs_2`, and so on). A spell with sub-spells then asks which one to add; metamagic comes along with the spell you right-clicked.
 2. Open the spellbook's **Buffs** tab, next to the class tabs. Each sequence is a pill; click one to select it, or **+ New** to name another (names are stored in lower case, with `_` for a space).
-3. To add a feat or a spell-like ability, click **+ Feat / Ability** above the step list and pick it from **Feats** or **Spell-like Abilities**. It goes to the selected sequence, and its row carries a **Feat** or **Ability** tag.
-4. Each row shows the step and how many uses of it you have left. Use **^** and **v** to reorder, and **x** to remove a step. **Del** deletes the selected sequence.
+3. To add a feat or a spell-like ability, click **+ Feat / Ability** above the step list and pick it from **Feats** or **Spell-like Abilities**. A feat that offers a choice, such as Wild Shape and its forms, opens onto the choices, and the step keeps the one you pick. It goes to the selected sequence, and its row carries a **Feat** or **Ability** tag.
+4. Each row shows the step and how many uses of it you have left. Drag a row to reorder it (a line shows where it will land), or use **^** and **v**; **x** removes a step. Dragging a row onto another sequence's pill moves the step there. **Del** deletes the selected sequence.
 
 Hostile spells and abilities cannot be added. A sequence holds up to 64 steps and is saved per character in `cx.cfg`.
 
-Which feats are offered: those your character has a limited number of uses of, and that the game uses on yourself without asking for a target, such as Barbarian Rage or Divine Might. A feat with unlimited uses, a combat mode such as Power Attack, and a feat that needs a target are not offered, because a sequence moves on when it sees a step's uses drop. A feat that opens a choice of forms in the game's own menu, such as Wild Shape, is used without one.
+Which feats are offered: those your character has a limited number of uses of, and that the game uses on yourself without asking for a target, such as Barbarian Rage or Divine Might. A feat with unlimited uses, a combat mode such as Power Attack, and a feat that needs a target are not offered, because a sequence moves on when it sees a step's uses drop. The choices a feat offers are read from the server's own rules, so a server's custom feats work the same way.
+
+A character with no spellcasting class has the Buffs tab too: for them the spellbook opens straight onto it.
 
 ### Hotkeys
 
