@@ -25,6 +25,7 @@ uniform int uVLit;
 uniform int uCast;
 uniform float uCastWidth;
 uniform int uLit;
+uniform float uShade;          // past this, the sun's shadow is asked once per blade, here (cx_grassshade.glsl)
 uniform int uGroundOn;         // 1 = the fade goes out through the ground blend; 0 = the blade shrinks instead
 // CX-43: uAreaAmbient / uAreaDiffuse / uAreaDir ride the pass block.
 #include "cx_pass.glsl"
@@ -34,6 +35,7 @@ out vec3 vWorld;
 out vec3 vNrm;
 out float vDepth;
 out float vDist;
+flat out float vSun;           // the sun's visibility at the root, for a blade past uShade (1 inside it)
 out float vRoot;
 out float vLookDown;
 flat out float vFade;

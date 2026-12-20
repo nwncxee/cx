@@ -34,6 +34,7 @@ vec3 CxBladeCurve(vec3 root, vec2 lean, float h, float press, float t, out vec3 
 void main()
 {
     vLight = vec3(0.0);
+    vSun = 1.0;
     vec3 root = iPos.xyz;
     uint mat = uint(iParam.y + 0.5) >> 2u, cell = uint(iParam.y + 0.5) & 3u;
     vec4 rootRamp = CxGrassMat(mat, 4 + int(cell) * 3);
@@ -45,6 +46,12 @@ void main()
     vFade = iNrm.w;
     float dist = distance(uEyePos, root);
     vDist = dist;
+#ifndef CX_GRASS_UNLIT
+    // Past uShade the fragment stage stops its cascade taps and reads this instead: the ground's own shade at
+    // the root, on the ground's sun-facing side (cx_grassshade.glsl). One answer for the whole blade.
+    if (dist > CX_GRASS_SHADE_LO * uShade)
+        vSun = CxSunShadow(root, faceforward(iNrm.xyz, -uAreaDir, iNrm.xyz), 1.0, abs(dot(iNrm.xyz, uAreaDir)));
+#endif
     vLookDown = smoothstep(0.02, 0.12, (uEyePos.z - root.z) / max(distance(uEyePos.xy, root.xy), 0.001));
 
     uint pairs = uint(max(uSegments, 1)), vid = uint(gl_VertexID);

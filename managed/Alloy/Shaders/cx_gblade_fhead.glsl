@@ -9,6 +9,7 @@ in vec3 vWorld;
 in vec3 vNrm;
 in float vDepth;
 in float vDist;
+flat in float vSun;
 in float vRoot;
 in float vLookDown;
 flat in float vFade;
@@ -21,7 +22,7 @@ flat in vec3 vMatAmb;
 #include "cx_keyfogdecl.glsl"
 uniform sampler2D uTex;                 // never sampled: named so a content file that reads it still compiles
 uniform sampler2D uFlowTex;             // likewise (cx_grass_fhead.glsl, #347)
-uniform float uShade;                   // past this, no cascade taps
+uniform float uShade;                   // past this, no per-fragment cascade taps: the sun's shadow is vSun
 uniform int uViz;                       // /alloy viz: 3 = the sun's visibility, as the lit stage's own 3
 // CX-43: uAreaAmbient / uAreaDiffuse / uAreaDir ride the pass block.
 #include "cx_pass.glsl"

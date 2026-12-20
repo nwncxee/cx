@@ -62,11 +62,12 @@ void main()
     float ndlRaw = dot(N, uAreaDir);
     float ndl = clamp(ndlRaw, 0.0, 1.0);
     // #355: a far blade is a few pixels; the cascade and cluster taps (the frame's costliest term)
-    // cannot be seen on it and are not taken. Divergent, but blades cluster by distance.
+    // cannot be seen on it and are not taken. Divergent, but blades cluster by distance. Its sun shadow
+    // is the one its root took in the vertex stage (cx_grassshade.glsl), faded in before the taps stop.
     bool near = vDist <= uShade;
     // the one cascade tap: the direct sun, the transmitted sun and the glint all take it -- on the blade's
     // sun-facing side, since a back-facing normal would read as lit and the transmission would glow in shade
-    float sh = near ? CxSunShadow(vWorld, faceforward(N, -uAreaDir, N), 1.0, abs(ndlRaw)) : 1.0;
+    float sh = near ? mix(CxSunShadow(vWorld, faceforward(N, -uAreaDir, N), 1.0, abs(ndlRaw)), vSun, CxGrassRootShade(vDist)) : vSun;
     if (uViz == 3) { frag = vec4(vec3(sh), 1.0); return; }
     vec3 sunpoint = uAreaDiffuse * ndl * sh
                   + (uVLit != 0 ? vLight : ((uLit != 0 && near) ? CxClusteredDiffuse(vWorld, N, vDepth) : vec3(0.0)));

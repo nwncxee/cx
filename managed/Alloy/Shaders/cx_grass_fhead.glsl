@@ -8,12 +8,13 @@ in vec3 vNrm;
 in float vDepth;
 in float vFade;
 in float vDist;
+flat in float vSun;
 flat in uint vSeed;
 #include "cx_featdecl.glsl"
 #include "cx_keyfogdecl.glsl"
 uniform sampler2D uTex;
 uniform int uViz;                       // /alloy viz: 3 = sun visibility, 9 = the light arriving, as the lit stage's own
-uniform float uShade;                   // #355: past this, no shadow or per-fragment cluster taps
+uniform float uShade;                   // #355: past this, no per-fragment cascade or cluster taps; the sun's shadow is vSun
 // #347: what VanillaEnvFs aliases as texUnit6. Declared, never bound and never sampled here --
 // nothing spliced into this stage reads it since #350. It is present so a content file that names
 // texUnit6 still COMPILES; an unused sampler is dead-code eliminated and its location resolves to

@@ -1,7 +1,7 @@
 // The vertex main, composed after the light libraries.
 void main()
 {
-    vCellUv = vec2(0.0); vCellBase = vec2(0.0); vTuft = 1.0; vLight = vec3(0.0); vRoot = aPos.z;
+    vCellUv = vec2(0.0); vCellBase = vec2(0.0); vTuft = 1.0; vLight = vec3(0.0); vRoot = aPos.z; vSun = 1.0;
     float dist = distance(uEyePos, iPos.xyz);
     // The root blend reads the pixel behind the blade, which is ground only when the eye is above the
     // root: from below (a cliff seen from its foot) that pixel is sky, and the blade would levitate.
@@ -122,10 +122,16 @@ void main()
     vFade = (1.0 - smoothstep(uFade.x, uFade.y, dist)) * lod;
     vDist = dist;
     vSeed = uint(gl_InstanceID);
+#ifndef CX_GRASS_UNLIT
+    // Past uShade the fragment stage stops its cascade taps and reads this instead: the ground's own shade at
+    // the root, on the ground's sun-facing side (cx_grassshade.glsl). One answer for the whole blade.
+    if (dist > CX_GRASS_SHADE_LO * uShade)
+        vSun = CxSunShadow(iPos.xyz, faceforward(iNrm.xyz, -uAreaDir, iNrm.xyz), 1.0, abs(dot(iNrm.xyz, uAreaDir)));
+#endif
     // The cluster loop per vertex: the blade's normal is flat, so the point-light sample point moves
     // from the pixel to the vertex. The SUN's shadow stays per fragment (#196): a neighbouring
     // blade's shadow is thinner than the gap between two vertices and averaged away here.
-    // Not gated by uShade: past it only the SHADOW taps stop. A blade is a handful of vertices, and
+    // Not gated by uShade: past it only the per-fragment SHADOW taps stop. A blade is a handful of vertices, and
     // without its point lights a night field past 40u went black under lit lamps.
     // A depth or velocity stage never reads vLight and compiles the rig out: NVIDIA's pipeline compiler
     // crashes eliminating this loop as dead once the fragment half leaves its output unread.
