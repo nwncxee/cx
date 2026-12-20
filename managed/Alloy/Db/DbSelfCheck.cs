@@ -1250,6 +1250,21 @@ internal static partial class DbSelfCheck
         bool customWater = rCustom >= 0 && DrawRecipe.Cls(rCustom) == (int)AlloyClass.Water && DrawRecipe.WaterContent(rCustom);
         ForgetFixture(customModel);
         check.Expect(customWater, "a custom-shader sample_framebuffer 2 material classifies as Water so it hosts against the framebuffer copy");
+
+        // cx_fluid_surface 1 is CX's own opt-in: a material that is not water in vanilla, its own shader pair
+        // included, is a fluid surface here; the same material without it stays what it was.
+        (ModelDef plainModel, int rPlain) = InternFace("fls_plain", "customshadervs cx_sc_fls_v\ncustomshaderfs cx_sc_fls_f\n", "");
+        bool plainNotWater = rPlain >= 0 && DrawRecipe.Cls(rPlain) != (int)AlloyClass.Water;
+        ForgetFixture(plainModel);
+        (ModelDef surfModel, int rSurf) = InternFace("fls_surface", "customshadervs cx_sc_fls_v\ncustomshaderfs cx_sc_fls_f\nparameter int cx_fluid_surface 1\n", "");
+        bool surfWater = rSurf >= 0 && DrawRecipe.Cls(rSurf) == (int)AlloyClass.Water
+                      && !AlloyRenderer.VkWaterIsHostedContent(DrawRecipe.Feat(rSurf));
+        ForgetFixture(surfModel);
+        (ModelDef offModel, int rOff) = InternFace("fls_off", "parameter int cx_fluid_surface 1\nparameter int cx_fluid_mode -1\n", "");
+        bool offNotWater = rOff >= 0 && DrawRecipe.Cls(rOff) != (int)AlloyClass.Water;
+        ForgetFixture(offModel);
+        check.Expect(plainNotWater && surfWater && offNotWater,
+            $"cx_fluid_surface 1 makes a custom-shader material a non-hosted Water surface, and cx_fluid_mode -1 still opts out (plain={plainNotWater}, surface={surfWater}, optout={offNotWater})");
     }
 
     /// <summary>Does a one-quad model whose mesh names a <c>.mtr</c> holding <paramref name="text"/> draw both faces,

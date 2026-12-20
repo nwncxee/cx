@@ -711,6 +711,24 @@ internal static partial class FluidWater
                   && MathF.Abs(bRiv.River.Z - 0.8f) < 1e-4f && MathF.Abs(bRiv.River.W - 1.2f) < 1e-4f,
             $"UpdateRiverFocus packs focus river velocity into uFlRiver (got {bRiv.River})");
 
+        // Focus viscous body: the nearest viscous box picks the body, whose viscous boxes union into uFlViscBox.
+        ReadOnlySpan<FluidWaterBox> goreBoxes =
+        [
+            new FluidWaterBox { MinX = 10f, MaxX = 14f, MinY = 10f, MaxY = 14f, WaterZ = 0.1f, Viscosity = 0.8f, BodyId = 1 },
+            new FluidWaterBox { MinX = 14f, MaxX = 19f, MinY = 11f, MaxY = 16f, WaterZ = 0.1f, Viscosity = 0.8f, BodyId = 1 },
+            new FluidWaterBox { MinX = 30f, MaxX = 40f, MinY = 10f, MaxY = 20f, WaterZ = 0.1f, BodyId = 2 },
+        ];
+        SetWaterBoxes(goreBoxes);
+        UpdateRiverFocus(new Vector3(12f, 12f, 0.1f));
+        PackBlock(out FluidBlock bGore, 0, consumeReset: false);
+        check.Expect(bGore.ViscBox == new Vector4(10f, 10f, 19f, 16f) && MathF.Abs(bGore.Visc.X - 0.8f) < 1e-5f,
+            $"UpdateRiverFocus packs the focus viscous body into uFlViscBox / uFlVisc (got {bGore.ViscBox}, {bGore.Visc})");
+        UpdateRiverFocus(new Vector3(200f, 200f, 0.1f));
+        PackBlock(out FluidBlock bFarGore, 0, consumeReset: false);
+        check.Expect(bFarGore.ViscBox == Vector4.Zero && bFarGore.Visc == Vector4.Zero,
+            $"no viscous body in reach leaves uFlVisc at water (got {bFarGore.Visc})");
+        SetWaterBoxes(riverBoxes);
+
         UpdateRiverFocus(new Vector3(80f, 80f, 0.5f));
         PackBlock(out FluidBlock bDry, 0, consumeReset: false);
         check.Expect(bDry.River == Vector4.Zero,
@@ -1032,8 +1050,8 @@ internal static partial class FluidWater
         // 1. Struct-size pins and placeables.2da CxBuoyancy parsing (stock absence, LowGore, quotes, rounding, clamping, **** skip, duplicate override).
         check.Expect(Unsafe.SizeOf<CxFluidBuoyancyTableEntry>() == 24,
             $"CxFluidBuoyancyTableEntry is 24 B (got {Unsafe.SizeOf<CxFluidBuoyancyTableEntry>()} B)");
-        check.Expect(Unsafe.SizeOf<CxFluidWaterZoneRow>() == 72,
-            $"CxFluidWaterZoneRow is 72 B (got {Unsafe.SizeOf<CxFluidWaterZoneRow>()} B)");
+        check.Expect(Unsafe.SizeOf<CxFluidWaterZoneRow>() == 80,
+            $"CxFluidWaterZoneRow is 80 B (got {Unsafe.SizeOf<CxFluidWaterZoneRow>()} B)");
         check.Expect(Unsafe.SizeOf<CxFluidWaterBodyBox>() == 24,
             $"CxFluidWaterBodyBox is 24 B (got {Unsafe.SizeOf<CxFluidWaterBodyBox>()} B)");
         Reset();
@@ -1468,11 +1486,14 @@ internal static partial class FluidWater
 
             // ApplyWaterRowToRun contracts: river row, calm override clearing MTR flow, opt-out flag.
             Vector4 rfRiver = new(1f, 0f, 0.5f, 0f), rtRiver = new(1f, 1f, 0f, 0f);
-            ApplyWaterRowToRun(in activeRows[0], ref rfRiver, ref rtRiver, out bool oo0);
+            Vector4 rm0 = WaterMatter;
+            ApplyWaterRowToRun(in activeRows[0], ref rfRiver, ref rtRiver, ref rm0, out bool oo0);
             Vector4 rfCalm = new(1f, 0f, 1.5f, 0f), rtCalm = new(1f, 1f, 2f, 0f);
-            ApplyWaterRowToRun(in activeRows[1], ref rfCalm, ref rtCalm, out bool oo1);
+            Vector4 rm1 = WaterMatter;
+            ApplyWaterRowToRun(in activeRows[1], ref rfCalm, ref rtCalm, ref rm1, out bool oo1);
             Vector4 rfOpt = Vector4.Zero, rtOpt = Vector4.Zero;
-            ApplyWaterRowToRun(in activeRows[3], ref rfOpt, ref rtOpt, out bool oo3);
+            Vector4 rm3 = WaterMatter;
+            ApplyWaterRowToRun(in activeRows[3], ref rfOpt, ref rtOpt, ref rm3, out bool oo3);
             check.Expect(!oo0 && MathF.Abs(rfRiver.Y - 1f) < 1e-3f && MathF.Abs(rfRiver.Z - 2f) < 1e-3f && rfRiver.W == 2f && rtRiver.Z == 2f
                       && !oo1 && rfCalm == Vector4.Zero && rtCalm.Z == 1f
                       && oo3,
