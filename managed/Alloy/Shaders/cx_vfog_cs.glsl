@@ -353,21 +353,24 @@ void main()
     vec3 cV = cRay / max(rayLen, 1e-4);
     cxClusterXY = cuv * vec2(uGrid.xy);   // the light grid spans the same viewport in tile units
     float open = uVfRain.x > 0.0 ? CxVfOpen(world) : 1.0;
-    // rain thins across the bank's top as the wall does, so a ray climbing to the sky leaves the veil behind
-    float rain = uVfRain.x * CxVfBank(world);
+    // rain thins across vfog.top, so a ray climbing to the sky leaves the veil behind
+    float rain = uVfRain.x * CxVfVeilTop(world);
     float wall = 0.0;
     if (uVfMed.y > 0.0)
     {
         for (int j = 0; j < CX_VF_WALL_TAPS; j++)
-            wall += CxVfWall(uVfEye + cRay * mix(d0, d1, (float(j) + 0.5) / float(CX_VF_WALL_TAPS)), cV);
-        wall *= CxVfWallSky(cV) / float(CX_VF_WALL_TAPS);
+        {
+            vec3 tap = uVfEye + cRay * mix(d0, d1, (float(j) + 0.5) / float(CX_VF_WALL_TAPS));
+            wall += CxVfWall(tap, cV) + CxVfAerial(tap, cV);
+        }
+        wall /= float(CX_VF_WALL_TAPS);
     }
     float haze = CxVfDensity(world, dist, open, rain, uVfRain.y);
     float impDens = (uImpScale.w > 0.0 && (uImpCounts.x > 0 || uImpCounts.y > 0)) ? CxImpFogDensity(world) : 1.0;
     haze *= impDens;
     float sigma = haze + wall;
     float alt = max(world.z - uVfOrigin.z, 0.0);
-    float skyPull = uVfSky.w * clamp(max(smoothstep(2.0, max(uVfTop, 3.0), alt), smoothstep(0.0, 0.22, V.z)), 0.0, 1.0);
+    float skyPull = uVfSky.w * clamp(max(smoothstep(2.0, max(uVfBank.w, 3.0), alt), smoothstep(0.0, 0.22, V.z)), 0.0, 1.0);
     vec3 amb = mix(uVfAmbient, uVfSky.rgb, skyPull);
     vec3 atmo = amb * (1.0 - uVfSun.w);
     if (uVfSun.w > 0.0) atmo += amb * uVfSun.rgb * (CxVfPhase(uAreaDir, V, uVfPhase) * CxVfSunShadow(world));

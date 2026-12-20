@@ -12,7 +12,7 @@ use core::mem::size_of;
 
 use cx_core::alloy::pass::lighting::{
     CASTER_MAX_CUBES, CasterAdmitOut, CasterCombinedOut, CasterDrawCmd, CasterDynBakeInput,
-    CasterStagingStamp, CasterTelemetrySnapshot, FogMediumOut, FogSunShareOut, FogTileMaskOut, LightAttenPair,
+    CasterStagingStamp, CasterTelemetrySnapshot, FogBankOut, FogCullReachOut, FogMediumOut, FogSunShareOut, FogTileMaskOut, LightAttenPair,
     LightOrderOut, LightPerspectiveOut, LightSnapshot, LightVolumeOut, LmHoldEvalOut,
     LutCubeHeaderOut, LutFadeStatePod, LutFadeStepOut, LutPolicyChoice, Vec3Out,
     caster_admit_classify, caster_batch_key, caster_charge_bake_index, caster_clear_runs,
@@ -24,7 +24,7 @@ use cx_core::alloy::pass::lighting::{
     caster_reuse_sun_tail, caster_select_dyn_bakes, caster_should_consume_invalidate,
     caster_stage_of_key, caster_static_cap_holds, caster_static_event_prefix,
     caster_sun_dyn_cadence_holds, caster_sun_motion_continuous, caster_validate_indirect_cmd,
-    caster_view_stale, caster_within_sun_texel, fog_ambient, fog_jitter, fog_medium_for, fog_opaque_distance,
+    caster_view_stale, caster_within_sun_texel, fog_ambient, fog_bank_for, fog_cull_reach, fog_far_view, fog_jitter, fog_medium_for, fog_opaque_distance,
     fog_outside_dark, fog_runs, fog_sun_share, fog_tile_mask_build, fog_tile_mask_set_bit,
     fog_wall_span, fog_zoom, lights_bounds_ok, lights_cluster_dispatch_groups,
     lights_cluster_index, lights_day_dim, lights_decode_set_index, lights_decode_slot,
@@ -1585,6 +1585,37 @@ pub unsafe extern "C" fn cxrs_p18_pass_light_fog_medium_for(
     }
     unsafe { *out = fog_medium_for(on != 0, start, end, far, haze, eye_to_player, intensity) };
     1
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_p18_pass_light_fog_bank_for(top: f32, on: u8, end: f32, out: *mut FogBankOut) -> u8 {
+    if !mut_ptr_ok(out) {
+        return 0;
+    }
+    unsafe { *out = fog_bank_for(top, on != 0, end) };
+    1
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_p18_pass_light_fog_cull_reach(
+    on: u8,
+    start: f32,
+    end: f32,
+    haze: f32,
+    eye_to_player: f32,
+    intensity: f32,
+    out: *mut FogCullReachOut,
+) -> u8 {
+    if !mut_ptr_ok(out) {
+        return 0;
+    }
+    unsafe { *out = fog_cull_reach(on != 0, start, end, haze, eye_to_player, intensity) };
+    1
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn cxrs_p18_pass_light_fog_far_view(far: f32, vfog_on: u8, on: u8, far_view: f32, eye_to_player: f32) -> f32 {
+    fog_far_view(far, vfog_on != 0, on != 0, far_view, eye_to_player)
 }
 
 #[unsafe(no_mangle)]

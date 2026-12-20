@@ -272,6 +272,12 @@ pub const FOG_MIN_RAMP: f32 = 0.5;
 pub const FOG_AIR_FLOOR: f32 = 150.0;
 pub const FOG_NEAR: f32 = 1.0;
 pub const FOG_ZOOM_LIMIT: f32 = 25.0;
+/// The area fog end, metres, up to which the bank keeps `vfog.top`, and the most it grows past it.
+pub const FOG_BANK_REF_END: f32 = 60.0;
+pub const FOG_BANK_STRETCH: f32 = 3.0;
+/// The shares of the bank's height it stays whole for, and thins by e over.
+pub const FOG_BANK_FLOOR: f32 = 0.25;
+pub const FOG_BANK_SCALE: f32 = 0.3;
 pub const FOG_MAX_HUE: f32 = 2.0;
 pub const FOG_BLACK_SKY_MAX: f32 = 1e-4;
 pub const FOG_AREA_START_OFFSET: f32 = 10.0;
@@ -518,6 +524,24 @@ pub struct FogMediumOut {
     pub wall: f32,
     pub start: f32,
     pub end: f32,
+}
+
+/// The fog bank's shape, metres above the fog's origin (`FogVolume.BankFor`); `top` is the knob's own value.
+#[repr(C)]
+#[derive(Copy, Clone, Debug, Default, PartialEq)]
+pub struct FogBankOut {
+    pub floor: f32,
+    pub scale: f32,
+    pub height: f32,
+    pub top: f32,
+}
+
+/// The fog cull's reach terms, metres (`FogVolume.CullReach`).
+#[repr(C)]
+#[derive(Copy, Clone, Debug, Default, PartialEq)]
+pub struct FogCullReachOut {
+    pub base: f32,
+    pub span: f32,
 }
 
 /// Sun-share scatter vector (`FogVolume.SunShare`).

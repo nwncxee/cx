@@ -186,7 +186,8 @@ public static class RenderSnapshot
         return f;
     }
 
-    /// <summary>A world view's far plane out to where its fog is opaque (<see cref="SceneFog.FarForFog"/>), the
+    /// <summary>A world view's far plane out to where its fog is opaque (<see cref="SceneFog.FarForFog"/>), or as far
+    /// as the volumetric fog shows what stands above its bank (<see cref="FogVolume.FarView"/>), the
     /// projection, camera view volume, and pick reach rebuilt to match. The player is the camera's follow object,
     /// which is what the fog is measured from.</summary>
     internal static void ReachFog(ref ViewRec r, bool interior)
@@ -200,6 +201,7 @@ public static class RenderSnapshot
             ? SceneFog.EffectiveStart(r.Fog.Start, r.Fog.End, radial, hasAreaAmount: true, r.Fog.Amount, density)
             : r.Fog.Start;
         float far = SceneFog.FarForFog(r.Far, r.Fog.On, start, r.Fog.End, toPlayer, intensity);
+        far = FogVolume.FarView(far, r.Fog.On, radial ? toPlayer : -1f);
         float nextFar = RustHost.P18DbSceneSnapReachFar(r.Far, far);
         if (nextFar > r.Far)
         {

@@ -12,7 +12,15 @@ uniform vec3 uVfFwd;        // the view direction, unit length: view depth is di
 // the area's fog ramp, radial from uVfOrigin, and reaches its full extinction at the end distance
 uniform vec4 uVfMed;
 uniform vec3 uVfOrigin;     // where the area's fog is measured from: the player's feet
-uniform float uVfTop;       // the fog bank's top: metres above the eye where the wall has thinned to half
+// The fog bank, metres above uVfOrigin (FogVolume.BankFor): x = whole up to here, y = then thinning by e every this
+// much, z = its height (vfog.top, raised where the area's fog ends far off), w = vfog.top itself
+uniform vec4 uVfBank;
+uniform float uVfAerial;    // vfog.aerial, 0..1: how much of CX_VF_AERIAL_MAX the thin air above the bank carries
+
+// The aerial layer: at most this share of the wall's extinction, gone again CX_VF_AERIAL_TAIL of the wall's ramp
+// past the fog end, and thinning by e every bank height.
+const float CX_VF_AERIAL_MAX = 0.17;
+const float CX_VF_AERIAL_TAIL = 0.5;
 
 /// View depth at slice coordinate `k` (0 = the near edge, uVfGrid.z = the far edge).
 float CxVfDepth(float k) { return uVfZ.x * exp(uVfZ.z * k / float(uVfGrid.z)); }
@@ -25,18 +33,17 @@ vec3 CxVfRay(vec2 uv)
     return d / dot(d, uVfFwd);
 }
 
-/// The share of the bank still standing at `world`: whole below its top, thinning away across it, so a ray
-/// climbing out of the bank reaches a clear sky and the sky takes the same air.
+/// The share of the bank still standing at `world`: whole near the ground, then thinning exponentially with
+/// height and never ending, so the bank has no lid to read as a line and a ray climbing out of it clears by degrees.
 float CxVfBank(vec3 world)
 {
-    return 1.0 - smoothstep(0.35 * uVfTop, 1.15 * uVfTop, world.z - uVfOrigin.z);
+    return exp(-max(world.z - uVfOrigin.z - uVfBank.x, 0.0) / max(uVfBank.y, 1e-3));
 }
 
-/// Share of the artificial far fog wall kept for a unit view ray `dir`: whole at and near the horizon so
-/// distant terrain blends seamlessly, thinning to 0 as the ray climbs into open sky (~7..19 deg).
-float CxVfWallSky(vec3 dir)
+/// The share of the far rain veil standing at `world`: whole below vfog.top, gone above it.
+float CxVfVeilTop(vec3 world)
 {
-    return 1.0 - smoothstep(0.12, 0.32, dir.z);
+    return 1.0 - smoothstep(0.35 * uVfBank.w, 1.15 * uVfBank.w, world.z - uVfOrigin.z);
 }
 
 /// Proximity dispersion factor (0..1): parts haze and lamp glow around the player (`uVfOrigin`) and camera
@@ -65,5 +72,21 @@ float CxVfWall(vec3 world, vec3 dir)
     vec3 fromOrigin = world - uVfOrigin;
     float outward = smoothstep(-0.5 * zoom, 1.5 * zoom, dot(fromOrigin, dir));
     return uVfMed.y * smoothstep(uVfMed.z, uVfMed.w, length(fromOrigin)) * outward * CxVfBank(world);
+}
+
+/// The thin air above the bank at `world` along unit view ray `dir`: a small share of the wall's extinction that
+/// rises with the wall's ramp, thins a whole bank height at a time and ends shortly past the fog end, where nothing
+/// is drawn. Hills and treetops standing out of the bank fade with distance, and the sky behind them loses a bounded
+/// share however long its ray.
+float CxVfAerial(vec3 world, vec3 dir)
+{
+    if (uVfAerial <= 0.0) return 0.0;
+    float zoom = max(uVfZ.x, 1.0);
+    vec3 fromOrigin = world - uVfOrigin;
+    float r = length(fromOrigin);
+    float outward = smoothstep(-0.5 * zoom, 1.5 * zoom, dot(fromOrigin, dir));
+    float shell = smoothstep(uVfMed.z, uVfMed.w, r)
+                * (1.0 - smoothstep(uVfMed.w, uVfMed.w + CX_VF_AERIAL_TAIL * (uVfMed.w - uVfMed.z), r));
+    return uVfAerial * CX_VF_AERIAL_MAX * uVfMed.y * shell * outward * exp(-max(fromOrigin.z, 0.0) / max(uVfBank.z, 1e-3));
 }
 #endif

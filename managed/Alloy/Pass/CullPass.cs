@@ -32,7 +32,7 @@ internal struct CullBlock
 {
     public Matrix4x4 Vp, PyrVp;
     public CullPlanes Planes;
-    public Vector4 FogOrigin, Eye;
+    public Vector4 FogOrigin, Eye, FogBank;
     public Vector2 PyrSize;
     public float MaxLod, LodPx, LodScale, FogCull, ClipZ;
     public int DrawN, HiZ, Rej, CompactBelow, NoSortFrom, NoSortTo, SortEnd;
@@ -47,7 +47,7 @@ internal struct CullBlock
         [
             ("uVP", Std140.At(ref b, ref b.Vp)), ("uPyrVP", Std140.At(ref b, ref b.PyrVp)),
             ("uPlanes", Std140.At(ref b, ref b.Planes)), ("uFogOrigin", Std140.At(ref b, ref b.FogOrigin)),
-            ("uCullEye", Std140.At(ref b, ref b.Eye)), ("uPyrSize", Std140.At(ref b, ref b.PyrSize)),
+            ("uCullEye", Std140.At(ref b, ref b.Eye)), ("uFogBank", Std140.At(ref b, ref b.FogBank)), ("uPyrSize", Std140.At(ref b, ref b.PyrSize)),
             ("uMaxLod", Std140.At(ref b, ref b.MaxLod)), ("uLodPx", Std140.At(ref b, ref b.LodPx)),
             ("uLodScale", Std140.At(ref b, ref b.LodScale)), ("uFogCull", Std140.At(ref b, ref b.FogCull)),
             ("uClipZ", Std140.At(ref b, ref b.ClipZ)), ("uDrawN", Std140.At(ref b, ref b.DrawN)),
@@ -140,7 +140,9 @@ internal static unsafe class CullPass
     /// <summary>Drop geometry the fog has already painted over: a fragment past
     /// <see cref="SceneFog.OpaqueDistance"/> is EXACTLY the fully-fogged colour. Opaque is not enough, though
     /// -- what is behind it must be that colour too -- so the test is two conditions a frustum plane cannot
-    /// express: past that distance AND entirely below the eye, where a downward ray never reaches the sky.</summary>
+    /// express: past that distance AND entirely below the eye, where a downward ray never reaches the sky. Under the
+    /// volumetric fog the sky behind a draw takes the same air as the draw, so the test is the distance alone, grown
+    /// by how much the bank has thinned at the draw's top (<see cref="SceneFog.CullBank"/>).</summary>
     internal static bool FogCull => SceneFog.Cull;
 
     /// <summary>The extent of the staged sphere CENTRES, and the eye they were culled against. A diagnostic

@@ -6,11 +6,12 @@ using CX.Rhi;
 namespace CX.Alloy;
 
 /// <summary>
-/// Volumetric fog rework golden: verifies <c>CxVfLampTint</c>, <c>CxVfStep</c>, <c>CxVfBank</c>,
-/// <c>CxVfWallSky</c>, <c>CxVfWall</c>, <c>CxVfProx</c>, and <c>CxVfLampSegAvg</c> from the shipped GLSL against
-/// independent hand-worked oracles (white/negative preservation, anti-olive amber shift with conserved luminance,
-/// wall-decoupled radiance integration without zero-sigma NaN, ground-anchored bank / sky elevation clearance,
-/// camera-side wall masking, and exact closed-form segment-averaged distant lamp scatter without Z-jitter strobing).
+/// Volumetric fog rework golden: verifies <c>CxVfLampTint</c>, <c>CxVfStep</c>, <c>CxVfBank</c>, <c>CxVfTopFor</c>,
+/// <c>CxVfVeilTop</c>, <c>CxVfAerial</c>, <c>CxVfWall</c>, <c>CxVfProx</c>, and <c>CxVfLampSegAvg</c> from the shipped
+/// GLSL against independent hand-worked oracles (white/negative preservation, anti-olive amber shift with conserved
+/// luminance, wall-decoupled radiance integration without zero-sigma NaN, a ground-anchored bank that thins
+/// exponentially and grows with the fog's distance, the bounded aerial layer above it, camera-side wall masking, and
+/// exact closed-form segment-averaged distant lamp scatter without Z-jitter strobing).
 /// </summary>
 internal static partial class GpuGolden
 {
@@ -25,12 +26,17 @@ internal static partial class GpuGolden
         string segFn = Function(vfogCs, "float CxVfLampSegAvg(");
         string stepFn = Function(vfogSum, "void CxVfStep(");
         string bankFn = Function(vfogMed, "float CxVfBank(");
-        string skyFn = Function(vfogMed, "float CxVfWallSky(");
+        string cullCs = ShaderSource.Get("cx_cull_c.glsl");
+        string cullFn = Function(cullCs, "float CxCullBankDepth(") + Function(cullCs, "float CxCullBank(");
+        string veilFn = Function(vfogMed, "float CxVfVeilTop(");
+        string aerialFn = Function(vfogMed, "float CxVfAerial(");
+        string consts = Declaration(vfogMed, "const float CX_VF_AERIAL_MAX") + Declaration(vfogMed, "const float CX_VF_AERIAL_TAIL");
         string wallFn = Function(vfogMed, "float CxVfWall(");
         string proxFn = Function(vfogMed, "float CxVfProx(");
         bool have = tintFn.Length > 0 && atanFn.Length > 0 && segFn.Length > 0
-                 && stepFn.Length > 0 && bankFn.Length > 0 && skyFn.Length > 0 && wallFn.Length > 0 && proxFn.Length > 0;
-        check.Expect(have, "vfog look: cx_vfog_cs, cx_vfogsum_cs and cx_vfogmed declare CxVfLampTint, CxVfAtanDiff, CxVfLampSegAvg, CxVfStep, CxVfBank, CxVfWallSky, CxVfWall and CxVfProx");
+                 && stepFn.Length > 0 && bankFn.Length > 0 && cullFn.Length > 0 && veilFn.Length > 0 && aerialFn.Length > 0
+                 && wallFn.Length > 0 && proxFn.Length > 0;
+        check.Expect(have, "vfog look: cx_vfog_cs, cx_vfogsum_cs and cx_vfogmed declare CxVfLampTint, CxVfAtanDiff, CxVfLampSegAvg, CxVfStep, CxVfBank, CxVfVeilTop, CxVfAerial, CxVfWall and CxVfProx, and cx_cull_c CxCullBank");
         if (!have) return;
 
         check.Expect(vfogCs.Contains("CxListN(cl)", StringComparison.Ordinal)
@@ -41,10 +47,12 @@ internal static partial class GpuGolden
 
         string src = Version + "layout(local_size_x = 1) in;\n" + CaseBlocks(6, 4)
             + "const vec3 uVfOrigin = vec3(0.0, 0.0, 10.0);\n"
-            + "const float uVfTop = 15.0;\n"
+            + "const vec4 uVfBank = vec4(3.75, 4.5, 15.0, 15.0);\n"
+            + "const vec4 uFogBank = vec4(37.5, 22.5, 3.75, 4.5);\n"
+            + "const float uVfAerial = 0.5;\n"
             + "const vec3 uVfZ = vec3(1.0, 100.0, 4.605);\n"
             + "const vec4 uVfMed = vec4(0.0, 0.2, 15.0, 60.0);\n"
-            + tintFn + atanFn + segFn + stepFn + bankFn + skyFn + wallFn + proxFn
+            + consts + tintFn + atanFn + segFn + stepFn + bankFn + cullFn + veilFn + wallFn + aerialFn + proxFn
             + """
               void main()
               {
@@ -52,7 +60,14 @@ internal static partial class GpuGolden
                   uint o = gl_WorkGroupID.x * uint(CX_GOLD_OUT);
                   vec3 v = vec3(uIn[i], uIn[i + 1u], uIn[i + 2u]);
                   float p0 = uIn[i + 3u], p1 = uIn[i + 4u], mode = uIn[i + 5u];
-                  if (mode < -0.5)
+                  if (mode < -1.5)
+                  {
+                      uOut[o] = CxVfAerial(v, normalize(vec3(p0, p1, 0.0)));
+                      uOut[o + 1u] = 0.0;
+                      uOut[o + 2u] = 0.0;
+                      uOut[o + 3u] = 0.0;
+                  }
+                  else if (mode < -0.5)
                   {
                       uOut[o] = CxVfWall(v, normalize(vec3(p0, p1, 0.0)));
                       uOut[o + 1u] = 0.0;
@@ -79,9 +94,9 @@ internal static partial class GpuGolden
                   }
                   else if (mode < 2.5)
                   {
-                      uOut[o] = CxVfWallSky(normalize(v));
-                      uOut[o + 1u] = CxVfBank(vec3(0.0, 0.0, p0));
-                      uOut[o + 2u] = 0.0;
+                      uOut[o] = CxVfBank(vec3(0.0, 0.0, p0));
+                      uOut[o + 1u] = CxCullBank(p0 - 10.0, p1);
+                      uOut[o + 2u] = CxVfVeilTop(vec3(0.0, 0.0, p0));
                       uOut[o + 3u] = 0.0;
                   }
                   else if (mode < 3.5)
@@ -106,7 +121,7 @@ internal static partial class GpuGolden
         PipelineId pipe = vk.CreateCompute(src, "golden vfog look");
         if (pipe.IsNull) { check.Expect(false, "vfog look: compute stage refused"); return; }
 
-        const int Cases = 19;
+        const int Cases = 26;
         float[] input =
         [
             // 0: neutral white -> identity
@@ -125,10 +140,11 @@ internal static partial class GpuGolden
             0.05f, 0.03f, 0.02f, 0.25f, 4f, 1f,
             // 7: CxVfStep atmospheric wall scatter (0.4,0.5,0.6) * 0.25 -> (0.4,0.5,0.6) * (1 - exp(-1))
             0.1f, 0.125f, 0.15f, 0.25f, 4f, 1f,
-            // 8: horizon ray + ground Z (10 m == uVfOrigin.z) -> both 1
-            1f, 0f, 0f, 10f, 0f, 2f,
-            // 9: elevated sky ray + high Z (28 m, 18 m above origin > 1.15 * 15) -> both 0
-            1f, 0f, 0.38f, 28f, 0f, 2f,
+            // 8: ground Z (10 m == uVfOrigin.z), eye 2 m up -> bank 1, the cull's share 1 (a ray inside the floor), veil 1
+            1f, 0f, 0f, 10f, 2f, 2f,
+            // 9: 8.25 m above origin (3.75 m floor + one 4.5 m scale), eye 2 m up -> bank 1/e, the cull's share the
+            //    top's own 1/e (the ray climbs), veil 1 - smoothstep(5.25, 17.25, 8.25) = 0.84375
+            1f, 0f, 0f, 18.25f, 2f, 2f,
             // 10: CxVfProx near player (2 m from origin, 6 m from eye) -> 0 (dispersed)
             2f, 0f, 0f, 6f, 0.55f, 3f,
             // 11: CxVfProx midground (25 m from origin, 25 m from eye) -> 1 (full)
@@ -147,6 +163,21 @@ internal static partial class GpuGolden
             0f, 37.5f, 10f, 0f, 1f, -1f,
             // 18: CxVfWall outward at end (y=+60, ray +y) -> full 0.2
             0f, 60f, 10f, 0f, 1f, -1f,
+            // 19: 18 m above origin, eye 30 m up -> bank exp(-14.25 / 4.5) = 0.042144, veil 0, the cull's share the
+            //     mean from 18 to 30 m: 4.5 * (0.042144 - exp(-26.25 / 4.5)) / 12 = 0.014706
+            1f, 0f, 0f, 28f, 30f, 2f,
+            // 20: ground Z, eye 12.75 m up -> the mean from 0 to 12.75 m: (3.75 + 4.5 * (1 - exp(-2))) / 12.75 = 0.599293
+            1f, 0f, 0f, 10f, 12.75f, 2f,
+            // 21: CxVfAerial mid-ramp at ground (y=+37.5, ray +y) -> 0.5 * 0.17 * 0.2 * 0.5 = 0.0085
+            0f, 37.5f, 10f, 0f, 1f, -2f,
+            // 22: CxVfAerial at the fog end, 36 m up (r = hypot(48, 36) = 60) -> 0.017 * exp(-36 / 15) = 0.0015422
+            0f, 48f, 46f, 0f, 1f, -2f,
+            // 23: CxVfAerial halfway down its tail (y=+71.25 of 60..82.5) -> 0.0085
+            0f, 71.25f, 10f, 0f, 1f, -2f,
+            // 24: CxVfAerial past its tail (y=+90) -> 0
+            0f, 90f, 10f, 0f, 1f, -2f,
+            // 25: CxVfAerial camera-side point (y=-37.5, ray +y) -> 0
+            0f, -37.5f, 10f, 0f, 1f, -2f,
         ];
         float[]? got = RunCases(vk, log, pipe, Cases, input, Cases * 4, "golden vfog look");
         vk.Destroy(pipe);
@@ -180,10 +211,16 @@ internal static partial class GpuGolden
                        && MathF.Abs(got[30] - 0.379272f) < 1e-4f && MathF.Abs(got[31] - 0.367879f) < 1e-4f;
         check.Expect(wallAtmoOk, $"vfog look: atmospheric wall scatter converges to atmo*(1-exp(-tau)) ({got[28]:F4},{got[29]:F4},{got[30]:F4})");
 
-        bool horizonOk = MathF.Abs(got[32] - 1f) < 1e-5f && MathF.Abs(got[33] - 1f) < 1e-5f;
-        bool skyClearOk = MathF.Abs(got[36]) < 1e-5f && MathF.Abs(got[37]) < 1e-5f;
-        check.Expect(horizonOk && skyClearOk,
-            $"vfog look: horizon/ground keeps full fog ({got[32]:F2},{got[33]:F2}), elevated sky/high-Z clears ({got[36]:F2},{got[37]:F2})");
+        bool bankOk = MathF.Abs(got[32] - 1f) < 1e-5f && MathF.Abs(got[36] - 0.367879f) < 1e-4f && MathF.Abs(got[76] - 0.042144f) < 1e-4f;
+        check.Expect(bankOk, $"vfog look: the bank is whole at the ground and thins by e every 0.3 of its height, with no lid ({got[32]:F4}, {got[36]:F4}, {got[76]:F4})");
+        bool cullOk = MathF.Abs(got[33] - 1f) < 1e-5f && MathF.Abs(got[37] - 0.367879f) < 1e-4f
+                   && MathF.Abs(got[77] - 0.014706f) < 1e-4f && MathF.Abs(got[81] - 0.599293f) < 1e-4f;
+        check.Expect(cullOk, $"vfog look: the fog cull takes a climbing ray at its top's share of the bank and a falling one at the mean along it ({got[33]:F4}, {got[37]:F4}, {got[77]:F5}, {got[81]:F4})");
+        bool veilOk = MathF.Abs(got[34] - 1f) < 1e-5f && MathF.Abs(got[38] - 0.84375f) < 1e-4f && MathF.Abs(got[78]) < 1e-5f;
+        check.Expect(veilOk, $"vfog look: the rain veil keeps its own top across vfog.top ({got[34]:F4}, {got[38]:F4}, {got[78]:F4})");
+        bool aerialOk = MathF.Abs(got[84] - 0.0085f) < 2e-5f && MathF.Abs(got[88] - 0.0015422f) < 2e-5f
+                     && MathF.Abs(got[92] - 0.0085f) < 2e-5f && MathF.Abs(got[96]) < 1e-6f && MathF.Abs(got[100]) < 1e-6f;
+        check.Expect(aerialOk, $"vfog look: the aerial layer rises with the ramp, thins a bank height at a time, ends past the fog end and masks the camera side ({got[84]:F5}, {got[88]:F5}, {got[92]:F5}, {got[96]:F5}, {got[100]:F5})");
 
         bool proxOk = MathF.Abs(got[40]) < 1e-5f && MathF.Abs(got[44] - 1f) < 1e-5f;
         check.Expect(proxOk, $"vfog look: near-player proximity disperses ({got[40]:F2}), midground keeps full ({got[44]:F2})");
