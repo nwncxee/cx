@@ -126,25 +126,17 @@ public sealed unsafe partial class ChatService
         public void FireMouse(int button, int sdlMods) { }
     }
 
-    /// <summary>Pull every chat window back inside the live viewport. Rects are restored from <c>cx.cfg</c> in
-    /// absolute pixels, so a client that comes up smaller than the one that wrote them (windowed after
-    /// fullscreen, another monitor, a Proton prefix) lands the box past the edge, undraggable. Viewport is
-    /// whatever the last draw measured, so this is a no-op on the very first frame.</summary>
-    private static void KeepOnScreen()
+    /// <summary>Project every chat window onto the live viewport using its anchor point and canonical size,
+    /// clamping transiently without overwriting the saved anchor or size so restoring the window size snaps it back.
+    /// Legacy configs without an anchor lazily capture one in memory on the first valid viewport frame.</summary>
+    private static void SyncViewportAnchors()
     {
         float vpW = TextRig.ViewportW, vpH = TextRig.ViewportH;
         if (_layout == null || vpW <= 0f || vpH <= 0f) return;
         ChatWindow[] wins = _layout.Windows;
         for (int i = 0; i < wins.Length; i++)
-        {
-            ChatWindow w = wins[i];
-            float nw = System.Math.Min(w.W, vpW), nh = System.Math.Min(w.H, vpH);
-            float x = Window.ClampAxis(w.X, nw, vpW), y = Window.ClampAxis(w.Y, nh, vpH);
-            if (nw == w.W && nh == w.H && x == w.X && y == w.Y) continue;
-            _log?.Info($"[chat] window {i} was off-screen at ({w.X},{w.Y} {w.W}x{w.H}) in {vpW}x{vpH} -- pulled to ({x},{y} {nw}x{nh})");
-            w.W = nw; w.H = nh; w.X = x; w.Y = y;
-            DirtyAll();
-        }
+            if (wins[i].ApplyViewport(vpW, vpH))
+                _ingest.Pending = true;
     }
 
     /// <summary>The chat window's per-frame content draw (UiHostService, via <see cref="UiHost.DrawFrame"/>). Lays
@@ -222,7 +214,7 @@ public sealed unsafe partial class ChatService
                 Rebuild();
             }
             PollGameClock();
-            KeepOnScreen();
+            SyncViewportAnchors();
             if (_ingest.Pending) Rebuild();
             ChatRenderer.Draw(false);
             if (!SettingsAbove()) DrawSettings();

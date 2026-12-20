@@ -612,17 +612,28 @@ internal static class MapSelfCheck
         {
             float sX = MapKnobs.X.V, sY = MapKnobs.Y.V, sW = MapKnobs.W.V, sH = MapKnobs.H.V;
             bool sPlaced = MapKnobs.Placed.V, sSidebar = MapKnobs.Sidebar.V, sGrid = MapKnobs.Grid.V;
+            string sAp = MapKnobs.FullPlacement.AnchorPoint.V;
+            float sOx = MapKnobs.FullPlacement.OffX.V, sOy = MapKnobs.FullPlacement.OffY.V;
             float sFullZoom = MapKnobs.FullZoom.V;
             float sMmX = MapKnobs.MmX.V, sMmY = MapKnobs.MmY.V, sMmSize = MapKnobs.MinimapSize.V, sMmZoom = MapKnobs.MinimapZoom.V;
             bool sMmPlaced = MapKnobs.MmPlaced.V, sRotate = MapKnobs.Rotate.V, sLock = MapKnobs.Lock.V, sMinimap = MapKnobs.Minimap.V;
+            string sMmAnchor = MapKnobs.MinimapPlacement.AnchorMode.V, sMmAp = MapKnobs.MinimapPlacement.AnchorPoint.V;
+            float sMmOx = MapKnobs.MinimapPlacement.OffX.V, sMmOy = MapKnobs.MinimapPlacement.OffY.V;
             string sShape = MapKnobs.Shape.V, sLabel = MapKnobs.LabelPos.V, sClock = MapKnobs.Clock.V;
             try
             {
                 MapKnobs.X.V = MapKnobs.X.Default; MapKnobs.Y.V = MapKnobs.Y.Default;
                 MapKnobs.W.V = MapKnobs.W.Default; MapKnobs.H.V = MapKnobs.H.Default;
                 MapKnobs.Placed.V = false; MapKnobs.Sidebar.V = false; MapKnobs.Grid.V = false; MapKnobs.FullZoom.V = 0f;
+                MapKnobs.FullPlacement.AnchorPoint.V = MapKnobs.FullPlacement.AnchorPoint.Default;
+                MapKnobs.FullPlacement.OffX.V = MapKnobs.FullPlacement.OffX.Default;
+                MapKnobs.FullPlacement.OffY.V = MapKnobs.FullPlacement.OffY.Default;
                 MapKnobs.MmX.V = MapKnobs.MmX.Default; MapKnobs.MmY.V = MapKnobs.MmY.Default;
                 MapKnobs.MmPlaced.V = false; MapKnobs.MinimapSize.V = MapKnobs.MinimapSize.Default;
+                MapKnobs.MinimapPlacement.AnchorMode.V = MapKnobs.MinimapPlacement.AnchorMode.Default;
+                MapKnobs.MinimapPlacement.AnchorPoint.V = MapKnobs.MinimapPlacement.AnchorPoint.Default;
+                MapKnobs.MinimapPlacement.OffX.V = MapKnobs.MinimapPlacement.OffX.Default;
+                MapKnobs.MinimapPlacement.OffY.V = MapKnobs.MinimapPlacement.OffY.Default;
                 MapKnobs.MinimapZoom.V = MapKnobs.MinimapZoom.Default; MapKnobs.Rotate.V = false;
                 MapKnobs.Lock.V = false; MapKnobs.Minimap.V = true;
                 MapKnobs.Shape.V = MapKnobs.ShapeCircle; MapKnobs.LabelPos.V = MapKnobs.LabelBelow; MapKnobs.Clock.V = MapKnobs.ClockLocal;
@@ -691,8 +702,12 @@ internal static class MapSelfCheck
             {
                 MapKnobs.X.V = sX; MapKnobs.Y.V = sY; MapKnobs.W.V = sW; MapKnobs.H.V = sH;
                 MapKnobs.Placed.V = sPlaced; MapKnobs.Sidebar.V = sSidebar; MapKnobs.Grid.V = sGrid; MapKnobs.FullZoom.V = sFullZoom;
+                MapKnobs.FullPlacement.AnchorPoint.V = sAp;
+                MapKnobs.FullPlacement.OffX.V = sOx; MapKnobs.FullPlacement.OffY.V = sOy;
                 MapKnobs.MmX.V = sMmX; MapKnobs.MmY.V = sMmY; MapKnobs.MinimapSize.V = sMmSize; MapKnobs.MinimapZoom.V = sMmZoom;
                 MapKnobs.MmPlaced.V = sMmPlaced; MapKnobs.Rotate.V = sRotate; MapKnobs.Lock.V = sLock; MapKnobs.Minimap.V = sMinimap;
+                MapKnobs.MinimapPlacement.AnchorMode.V = sMmAnchor; MapKnobs.MinimapPlacement.AnchorPoint.V = sMmAp;
+                MapKnobs.MinimapPlacement.OffX.V = sMmOx; MapKnobs.MinimapPlacement.OffY.V = sMmOy;
                 MapKnobs.Shape.V = sShape; MapKnobs.LabelPos.V = sLabel; MapKnobs.Clock.V = sClock;
             }
         }

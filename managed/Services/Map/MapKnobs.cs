@@ -15,7 +15,7 @@ internal static class MapKnobs
     internal static readonly KnobGroup G;
     internal static readonly Knob<bool> Enabled, Minimap, Rotate, Lock, ClickThrough;
     internal static readonly Knob<bool> Coords, Trail, Grid, CameraCone, EdgeIndicators, ClickWalk, AboveNui;
-    internal static readonly Knob<string> Shape, LabelPos, Clock, Anim, MinimapKey;
+    internal static readonly Knob<string> Shape, LabelPos, Clock, Anim, MinimapKey, MinimapAnchor;
     internal static readonly Knob<float> MinimapSize, MinimapZoom, Opacity, MoveFade, Scale, FullOpacity;
     internal static readonly TextStyle Text;
 
@@ -59,6 +59,8 @@ internal static class MapKnobs
             help: "Prevents accidentally dragging or resizing the persistent minimap.");
         ClickThrough = G.Toggle("clickthrough", "Click-through minimap", false, Tier.Advanced,
             help: "Lets mouse clicks pass through the minimap to the 3D world. Hold Alt to temporarily interact with the minimap.");
+        MinimapAnchor = G.Dropdown("mm_anchor", "Minimap anchor", UiAnchor.ModeKeys, UiAnchor.ModeAuto, UiAnchor.ModeLabels,
+            tier: Tier.Advanced, help: UiAnchor.AnchorHelp, changed: MapService.ReanchorMinimap).AllowServer();
         MinimapKey = G.KeyBind("minimapkey", "Toggle minimap key",
             help: "Optional key or modifier+mouse chord to quickly show or hide the persistent minimap.",
             changed: MapService.RefreshKeys, chords: true);
@@ -105,13 +107,14 @@ internal static class MapKnobs
         ClickThrough.ShowIf = MinimapOn;
         Clock.ShowIf = MinimapOn;
         EdgeIndicators.ShowIf = MinimapOn;
+        MinimapAnchor.ShowIf = MinimapOn;
 
         G.Section("Text");
         Text = new TextStyle(G, "the area map", sized: false, changed: MapService.Relayout, tier: Tier.ChatOnly);
 
         FullPlacement = new WindowPlacement(G, sized: true, defaultW: 700f, defaultH: 540f, minW: 380f, minH: 300f);
         X = FullPlacement.X; Y = FullPlacement.Y; W = FullPlacement.W!; H = FullPlacement.H!; Placed = FullPlacement.Placed;
-        MinimapPlacement = new WindowPlacement(G, prefix: "mm_");
+        MinimapPlacement = new WindowPlacement(G, prefix: "mm_", anchor: MinimapAnchor);
         MmX = MinimapPlacement.X; MmY = MinimapPlacement.Y; MmPlaced = MinimapPlacement.Placed;
         Sidebar = G.Toggle("sidebar", "sidebar", false, Tier.Hidden);
         FullZoom = G.Slider("zoom", "zoom", 0f, 16f, 0.1f, 0f, tier: Tier.Hidden);

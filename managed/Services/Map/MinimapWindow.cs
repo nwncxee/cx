@@ -167,6 +167,7 @@ internal sealed class MinimapWindow
         float totalH = Size + _pillH + 3f * s;
         CxMinimapMargins m = OuterMargins(Size);
 
+        MapKnobs.MinimapPlacement.EnsureAnchored(vw, vh, Size, totalH);
         MapKnobs.MinimapPlacement.ResolvePosition(vw, vh, Size, totalH,
             MathF.Max(m.Left + 8f * s, vw - Size - MathF.Max(18f * s, m.Right + 8f * s)),
             MathF.Max(m.Top + 8f * s, vh - totalH - MathF.Max(18f * s, m.Bottom + 8f * s)),

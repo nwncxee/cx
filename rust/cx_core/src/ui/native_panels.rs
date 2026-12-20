@@ -13,6 +13,10 @@ use vstd::prelude::*;
 
 use crate::math::scalar::{abs_f32, clamp_f32, max_f32, min_f32, round_ties_even_f32};
 use crate::nui::window_place::PlaceRect;
+use crate::ui::anchor::{
+    ANCHOR_BOTTOM_RIGHT, ANCHOR_MODE_AUTO, ANCHOR_NONE, anchor_capture_f32, anchor_code,
+    anchor_resolve_f32, parse_anchor_code,
+};
 use crate::ui::window_frame::{EDGE_MAGNET, SnapSettings, drag_passed, grid_line, snap_move};
 
 /// Maximum open native panels tracked in one frame.
@@ -423,6 +427,10 @@ pub struct SavedPlacement {
     pub last_vp_w: i32,
     pub last_vp_h: i32,
     pub last_scale_milli: i32,
+    /// Concrete 9-point anchor (`ANCHOR_TOP_LEFT..=ANCHOR_BOTTOM_RIGHT`) or `ANCHOR_NONE` for legacy entries.
+    pub anchor: u8,
+    pub off_x: f32,
+    pub off_y: f32,
 }
 
 impl Default for SavedPlacement {
@@ -436,6 +444,9 @@ impl Default for SavedPlacement {
             last_vp_w: 0,
             last_vp_h: 0,
             last_scale_milli: 0,
+            anchor: ANCHOR_NONE,
+            off_x: 0.0,
+            off_y: 0.0,
         }
     }
 }
@@ -557,6 +568,9 @@ impl NativePanelManager {
                 last_vp_w: 0,
                 last_vp_h: 0,
                 last_scale_milli: 0,
+                anchor: ANCHOR_NONE,
+                off_x: 0.0,
+                off_y: 0.0,
             }; MAX_SAVED],
             saved_count: 0,
             live: [LivePanel {
@@ -627,7 +641,8 @@ impl NativePanelManager {
         None
     }
 
-    pub fn upsert_saved(
+    #[allow(clippy::too_many_arguments)]
+    pub fn upsert_saved_anchored(
         &mut self,
         key: PanelKey,
         want_x: f32,
@@ -637,6 +652,9 @@ impl NativePanelManager {
         vp_w: i32,
         vp_h: i32,
         scale_milli: i32,
+        anchor: u8,
+        off_x: f32,
+        off_y: f32,
     ) {
         if key.is_empty() || !want_x.is_finite() || !want_y.is_finite() {
             return;
@@ -650,6 +668,9 @@ impl NativePanelManager {
             last_vp_w: vp_w,
             last_vp_h: vp_h,
             last_scale_milli: scale_milli,
+            anchor: if anchor <= ANCHOR_BOTTOM_RIGHT { anchor } else { ANCHOR_NONE },
+            off_x: if off_x.is_finite() { off_x } else { 0.0 },
+            off_y: if off_y.is_finite() { off_y } else { 0.0 },
         };
         if let Some(i) = self.find_saved(&key) {
             self.saved[i] = rec;
@@ -657,6 +678,33 @@ impl NativePanelManager {
             self.saved[self.saved_count] = rec;
             self.saved_count += 1;
         }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn upsert_saved(
+        &mut self,
+        key: PanelKey,
+        want_x: f32,
+        want_y: f32,
+        dx_px: f32,
+        dy_gl_px: f32,
+        vp_w: i32,
+        vp_h: i32,
+        scale_milli: i32,
+    ) {
+        self.upsert_saved_anchored(
+            key,
+            want_x,
+            want_y,
+            dx_px,
+            dy_gl_px,
+            vp_w,
+            vp_h,
+            scale_milli,
+            ANCHOR_NONE,
+            0.0,
+            0.0,
+        );
     }
 
     pub fn clear_live(&mut self) {
@@ -750,10 +798,38 @@ impl NativePanelManager {
                 (self.height.frozen_dx, self.height.frozen_dy_gl)
             } else if let Some(si) = self.find_saved(&key) {
                 if has_rect && vwf > 0.0 && vhf > 0.0 {
-                    let s = self.saved[si];
-                    let (cx, cy) = clamp_panel_pos(s.want_x, s.want_y, base_rect.w, base_rect.h, vwf, vhf);
+                    let mut s = self.saved[si];
+                    if s.anchor > ANCHOR_BOTTOM_RIGHT {
+                        let (a, ox, oy) = anchor_capture_f32(
+                            ANCHOR_MODE_AUTO,
+                            s.want_x,
+                            s.want_y,
+                            base_rect.w,
+                            base_rect.h,
+                            vwf,
+                            vhf,
+                        );
+                        s.anchor = a;
+                        s.off_x = ox;
+                        s.off_y = oy;
+                        self.saved[si].anchor = a;
+                        self.saved[si].off_x = ox;
+                        self.saved[si].off_y = oy;
+                    }
+                    let (cx, cy) = anchor_resolve_f32(
+                        s.anchor,
+                        s.off_x,
+                        s.off_y,
+                        base_rect.w,
+                        base_rect.h,
+                        vwf,
+                        vhf,
+                        true,
+                    );
                     let dx = round_ties_even_f32(cx - base_rect.x);
                     let dy_gl = -round_ties_even_f32(cy - base_rect.y);
+                    self.saved[si].want_x = cx;
+                    self.saved[si].want_y = cy;
                     self.saved[si].cached_dx = dx;
                     self.saved[si].cached_dy_gl = dy_gl;
                     self.saved[si].last_vp_w = vp_w;
@@ -920,7 +996,24 @@ impl NativePanelManager {
         }
         let dx = self.drag.current_x - self.drag.base_rect.x;
         let dy_gl = -(self.drag.current_y - self.drag.base_rect.y);
-        self.upsert_saved(
+        let (anchor, off_x, off_y) = if vp_w > 0
+            && vp_h > 0
+            && self.drag.start_rect.w > 0.0
+            && self.drag.start_rect.h > 0.0
+        {
+            anchor_capture_f32(
+                ANCHOR_MODE_AUTO,
+                self.drag.current_x,
+                self.drag.current_y,
+                self.drag.start_rect.w,
+                self.drag.start_rect.h,
+                vp_w as f32,
+                vp_h as f32,
+            )
+        } else {
+            (ANCHOR_NONE, 0.0, 0.0)
+        };
+        self.upsert_saved_anchored(
             self.drag.key,
             self.drag.current_x,
             self.drag.current_y,
@@ -929,6 +1022,9 @@ impl NativePanelManager {
             vp_w,
             vp_h,
             scale_milli,
+            anchor,
+            off_x,
+            off_y,
         );
         true
     }
@@ -1029,6 +1125,19 @@ impl NativePanelManager {
         {
             let p = self.live[li];
             if p.has_rect {
+                let (anchor, off_x, off_y) = if vp_w > 0 && vp_h > 0 && p.rect.w > 0.0 && p.rect.h > 0.0 {
+                    anchor_capture_f32(
+                        ANCHOR_MODE_AUTO,
+                        p.rect.x,
+                        p.rect.y,
+                        p.rect.w,
+                        p.rect.h,
+                        vp_w as f32,
+                        vp_h as f32,
+                    )
+                } else {
+                    (ANCHOR_NONE, 0.0, 0.0)
+                };
                 self.saved[si].want_x = p.rect.x;
                 self.saved[si].want_y = p.rect.y;
                 self.saved[si].cached_dx = p.dx_px;
@@ -1036,6 +1145,9 @@ impl NativePanelManager {
                 self.saved[si].last_vp_w = vp_w;
                 self.saved[si].last_vp_h = vp_h;
                 self.saved[si].last_scale_milli = scale_milli;
+                self.saved[si].anchor = anchor;
+                self.saved[si].off_x = off_x;
+                self.saved[si].off_y = off_y;
                 return true;
             }
         }
@@ -1069,7 +1181,7 @@ impl NativePanelManager {
         }
     }
 
-    /// Encodes all saved placements into a compact `key=x,y;...` string for `ui.nativepos`.
+    /// Encodes all saved placements into `key=x,y,anchor,ox,oy;...` (or legacy `key=x,y`) for `ui.nativepos`.
     pub fn encode_saved(&self) -> String {
         let mut out = String::new();
         for i in 0..self.saved_count {
@@ -1084,13 +1196,20 @@ impl NativePanelManager {
                 use core::fmt::Write;
                 let x = round_ties_even_f32(s.want_x) as i32;
                 let y = round_ties_even_f32(s.want_y) as i32;
-                let _ = write!(out, "{k}={x},{y}");
+                if s.anchor <= ANCHOR_BOTTOM_RIGHT {
+                    let code = anchor_code(s.anchor);
+                    let ox = round_ties_even_f32(s.off_x) as i32;
+                    let oy = round_ties_even_f32(s.off_y) as i32;
+                    let _ = write!(out, "{k}={x},{y},{code},{ox},{oy}");
+                } else {
+                    let _ = write!(out, "{k}={x},{y}");
+                }
             }
         }
         out
     }
 
-    /// Loads saved placements from a `key=x,y;...` string (`ui.nativepos`).
+    /// Loads saved placements from `key=x,y[,anchor,ox,oy];...` (`ui.nativepos`).
     pub fn decode_saved(&mut self, text: &str) {
         self.saved_count = 0;
         for part in text.split(';') {
@@ -1101,7 +1220,8 @@ impl NativePanelManager {
             let Some((k, coords)) = part.split_once('=') else {
                 continue;
             };
-            let Some((xs, ys)) = coords.split_once(',') else {
+            let mut it = coords.split(',');
+            let (Some(xs), Some(ys)) = (it.next(), it.next()) else {
                 continue;
             };
             let (Ok(x), Ok(y)) = (xs.trim().parse::<f32>(), ys.trim().parse::<f32>()) else {
@@ -1110,9 +1230,18 @@ impl NativePanelManager {
             if !x.is_finite() || !y.is_finite() {
                 continue;
             }
+            let (anchor, off_x, off_y) = match (it.next(), it.next(), it.next(), it.next()) {
+                (Some(cs), Some(oxs), Some(oys), None) => {
+                    match (parse_anchor_code(cs), oxs.trim().parse::<f32>(), oys.trim().parse::<f32>()) {
+                        (Some(a), Ok(ox), Ok(oy)) if ox.is_finite() && oy.is_finite() => (a, ox, oy),
+                        _ => (ANCHOR_NONE, 0.0, 0.0),
+                    }
+                }
+                _ => (ANCHOR_NONE, 0.0, 0.0),
+            };
             let key = PanelKey::from_scene_name(k.trim().as_bytes());
             if !key.is_empty() {
-                self.upsert_saved(key, x, y, 0.0, 0.0, 0, 0, 0);
+                self.upsert_saved_anchored(key, x, y, 0.0, 0.0, 0, 0, 0, anchor, off_x, off_y);
             }
         }
     }
@@ -1302,11 +1431,48 @@ mod tests {
         // Now simulate resolution shrinking to 800x600: (240, 100) still fits, keep it;
         // if saved at x=1000, shrinking clamps it to 800 - 360 = 440.
         let encoded = mgr.encode_saved();
-        assert_eq!(encoded, "PNL_INV=240,100");
+        assert_eq!(encoded, "PNL_INV=240,100,ml,240,-20");
         let mut mgr2 = NativePanelManager::new();
         mgr2.decode_saved(&encoded);
         assert_eq!(mgr2.saved_count, 1);
         assert!(near(mgr2.saved[0].want_x, 240.0) && near(mgr2.saved[0].want_y, 100.0));
+        assert_eq!(mgr2.saved[0].anchor, 3);
+        assert!(near(mgr2.saved[0].off_x, 240.0) && near(mgr2.saved[0].off_y, -20.0));
+    }
+
+    #[test]
+    fn anchored_native_panel_tracks_viewport_resizes_and_decodes_legacy() {
+        let mut mgr = NativePanelManager::new();
+        let key = PanelKey::from_scene_name(b"sceneGUI_PNL_CHAT");
+        let ptr = 0x4000isize;
+        let base = PlaceRect { x: 0.0, y: 520.0, w: 400.0, h: 200.0 };
+        mgr.sync_frame(&[(ptr, key, Some(base))], 1280, 720, 1000);
+        assert_eq!(mgr.start_immediate_panel(ptr, 200.0, 620.0), Some(ptr));
+        let snap = SnapSettings::off();
+        // Move to bottom-right with 20px right / 10px bottom inset: (860, 510)
+        mgr.apply_drag_step(200.0 + 860.0, 620.0 - 10.0, &snap, 1280.0, 720.0);
+        assert!(mgr.end_drag(1280, 720, 1000));
+        let encoded = mgr.encode_saved();
+        assert_eq!(encoded, "PNL_CHAT=860,510,br,-20,-10");
+
+        // Decode into a fresh manager and resize 1280x720 -> 1920x1080 -> 800x600 -> 1280x720.
+        let mut mgr2 = NativePanelManager::new();
+        mgr2.decode_saved(&encoded);
+        mgr2.sync_frame(&[(ptr, key, Some(base))], 1920, 1080, 1000);
+        assert!(near(mgr2.live[0].rect.x, 1500.0) && near(mgr2.live[0].rect.y, 870.0));
+        mgr2.sync_frame(&[(ptr, key, Some(base))], 300, 150, 1000);
+        assert!(near(mgr2.live[0].rect.x, 0.0) && near(mgr2.live[0].rect.y, 0.0));
+        mgr2.sync_frame(&[(ptr, key, Some(base))], 1280, 720, 1000);
+        assert!(near(mgr2.live[0].rect.x, 860.0) && near(mgr2.live[0].rect.y, 510.0));
+
+        // Legacy 2-field entry lazily captures anchor on first valid frame.
+        let mut legacy = NativePanelManager::new();
+        legacy.decode_saved("PNL_CHAT=0,520");
+        assert_eq!(legacy.saved[0].anchor, ANCHOR_NONE);
+        legacy.sync_frame(&[(ptr, key, Some(base))], 1280, 720, 1000);
+        assert_eq!(legacy.saved[0].anchor, 6); // BottomLeft
+        legacy.sync_frame(&[(ptr, key, Some(base))], 1920, 1080, 1000);
+        assert!(near(legacy.live[0].rect.x, 0.0) && near(legacy.live[0].rect.y, 880.0));
     }
 
     #[test]

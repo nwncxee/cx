@@ -95,6 +95,20 @@ public sealed unsafe partial class QuickbarService
 
     internal static void Relayout() => _cx.LayoutDirty = true;
 
+    internal static void Reanchor()
+    {
+        QuickbarKnobs.Placement.Reanchor(_cx.Layout.X, _cx.Layout.Y, _cx.Layout.W, _cx.Layout.H, _cx.Vw, _cx.Vh);
+        Relayout();
+    }
+
+    internal static void ReanchorLoose(int k)
+    {
+        if ((uint)k >= (uint)QuickbarLayout.Sets) return;
+        QuickbarLayout l = _cx.Loose[k];
+        QuickbarKnobs.LoosePlacements[k].Reanchor(l.X, l.Y, l.W, l.H, _cx.Vw, _cx.Vh);
+        Relayout();
+    }
+
     /// <summary>True while the CX quickbar (or any loose row) is being dragged by its grip, so the alignment grid shows.</summary>
     internal static bool Placing
     {
@@ -229,9 +243,13 @@ public sealed unsafe partial class QuickbarService
         KeysChanged();
         UiHost.AddChordConsumer(new Chords());
         _cx.Window = NewWindow();
-        _cx.Mover = NewBarFrame(_cx.Layout, QuickbarKnobs.Placement.SavePosition);
+        _cx.Mover = NewBarFrame(_cx.Layout, static (x, y) => QuickbarKnobs.Placement.SavePosition(x, y, _cx.Layout.W, _cx.Layout.H, _cx.Vw, _cx.Vh));
         for (int k = 0; k < QuickbarLayout.Sets; k++)
-            _cx.LooseMovers[k] = NewBarFrame(_cx.Loose[k], QuickbarKnobs.LoosePlacements[k].SavePosition);
+        {
+            int bar = k;
+            _cx.LooseMovers[k] = NewBarFrame(_cx.Loose[bar], (x, y) =>
+                QuickbarKnobs.LoosePlacements[bar].SavePosition(x, y, _cx.Loose[bar].W, _cx.Loose[bar].H, _cx.Vw, _cx.Vh));
+        }
         FrameRegistry.Global.Register(FramePhase.Start, 51, BuildModels, "Quickbar.models", log);
         _cx.Armed = true;
         RustHost.QuickbarSetCxArmed(true);
@@ -847,6 +865,7 @@ public sealed unsafe partial class QuickbarService
             l.Layout(size, rows, QuickbarKnobs.Arrange.V == QuickbarKnobs.SideBySide, grip: grip,
                      gapX, gapY, maxW: maxW, maxH: maxH, cellWidth: cellW, vertical: vert);
             RustHost.QuickbarLooseDefaultPos(0, vert, vw, vh, l.W, l.H, 0f, l.S, out float defX, out float defY);
+            QuickbarKnobs.Placement.EnsureAnchored(vw, vh, l.W, l.H);
             QuickbarKnobs.Placement.ResolvePosition(vw, vh, l.W, l.H, defX, defY, out l.X, out l.Y);
             fontScale = l.S;
         }
@@ -859,6 +878,7 @@ public sealed unsafe partial class QuickbarService
                 QuickbarLayout l = _cx.Loose[k];
                 l.Layout(size, 1, sideBySide: false, grip: grip, gapX, gapY, maxW: maxW, maxH: maxH, cellWidth: cellW, vertical: vert);
                 RustHost.QuickbarLooseDefaultPos(k, vert, vw, vh, l.W, l.H, vert ? gapX : gapY, l.S, out float defX, out float defY);
+                QuickbarKnobs.LoosePlacements[k].EnsureAnchored(vw, vh, l.W, l.H);
                 QuickbarKnobs.LoosePlacements[k].ResolvePosition(vw, vh, l.W, l.H, defX, defY, out l.X, out l.Y);
                 if (k < rows && l.S < fontScale) fontScale = l.S;
             }

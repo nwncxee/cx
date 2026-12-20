@@ -246,6 +246,7 @@ public sealed unsafe partial class InventoryService : IExtenderService
         int vw = TextRig.ViewportW, vh = TextRig.ViewportH;
         if (vw > 0 && vh > 0 && _inv.W > 0f && _inv.H > 0f)
         {
+            InventoryKnobs.Placement.EnsureAnchored(vw, vh, _inv.W, _inv.H);
             InventoryKnobs.Placement.ResolvePosition(vw, vh, _inv.W, _inv.H, (vw - _inv.W) / 2f, (vh - _inv.H) / 2f, out _inv.X, out _inv.Y);
             _inv.ClampOnScreen(vw, vh);
         }
@@ -316,7 +317,7 @@ public sealed unsafe partial class InventoryService : IExtenderService
         SyncKeyboard();
         if (_wasMoving && !_inv.Moving)
         {
-            InventoryKnobs.Placement.SavePosition(_inv.X, _inv.Y);
+            InventoryKnobs.Placement.SavePosition(_inv.X, _inv.Y, _inv.W, _inv.H, _vw, _vh);
         }
         _wasMoving = _inv.Moving;
         return consumed;
@@ -631,13 +632,15 @@ public sealed unsafe partial class InventoryService : IExtenderService
     /// thread), and centre a never-placed window. Cold.</summary>
     private static void Layout(int vw, int vh)
     {
+        bool vpChanged = vw != _vw || vh != _vh;
         _vw = vw; _vh = vh; _layoutDirty = false;
         _scale.AppliedScale = Metrics.Scale;
-        bool needsPos = _scale.PositionDirty || _inv.X < 0f || !InventoryKnobs.Placement.IsPlaced;
+        bool needsPos = _scale.PositionDirty || _inv.X < 0f || !InventoryKnobs.Placement.IsPlaced || (vpChanged && !_inv.Moving);
         _inv.Layout(Metrics.Scale * InventoryKnobs.Size.V, InventoryKnobs.Mode.V == InventoryKnobs.ModeScrolled, InventoryKnobs.Search.V, vw, vh);
         if (needsPos)
         {
             _scale.PositionDirty = false;
+            InventoryKnobs.Placement.EnsureAnchored(vw, vh, _inv.W, _inv.H);
             InventoryKnobs.Placement.ResolvePosition(vw, vh, _inv.W, _inv.H, (vw - _inv.W) / 2f, (vh - _inv.H) / 2f, out _inv.X, out _inv.Y);
             _inv.ClampOnScreen(vw, vh);
         }

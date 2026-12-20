@@ -325,7 +325,7 @@ public sealed unsafe class ChatLogService : IExtenderService
             _s.SearchWake.Set();
         };
         _s.Win.OnOpenFolder = OpenLogsFolder;
-        _s.Win.OnBoundsChanged = static (x, y, w, h) => ChatLogKnobs.Placement.SaveBounds(x, y, w, h);
+        _s.Win.OnBoundsChanged = static (x, y, w, h) => ChatLogKnobs.Placement.SaveBounds(x, y, w, h, TextRig.ViewportW, TextRig.ViewportH);
         _s.Win.OnClosed = static () =>
         {
             if (_s.HostWin is { } hw)
@@ -564,6 +564,15 @@ public sealed unsafe class ChatLogService : IExtenderService
             float? sw = placed ? ChatLogKnobs.Placement.W?.V : null;
             float? sh = placed ? ChatLogKnobs.Placement.H?.V : null;
             _s.Win.OpenAt(vw, vh, ChatLogKnobs.Scale.V, ChatLogKnobs.Opacity.V, _s.BodyFace, _s.SmallFace, sx, sy, sw, sh, _s.BodyPx);
+            if (placed)
+            {
+                ChatLogKnobs.Placement.EnsureAnchored((int)vw, (int)vh, _s.Win.W, _s.Win.H);
+                ChatLogKnobs.Placement.ResolvePosition((int)vw, (int)vh, _s.Win.W, _s.Win.H,
+                    _s.Win.X, _s.Win.Y, out float rx, out float ry);
+                _s.Win.X = rx;
+                _s.Win.Y = ry;
+                _s.Win.Rebase(vw, vh, ChatLogKnobs.Scale.V, ChatLogKnobs.Opacity.V, _s.BodyFace, _s.SmallFace, _s.BodyPx);
+            }
             _s.Win.PushQueryToRust();
             SyncRect(w);
             SyncKeyboardLocked(w);
@@ -605,6 +614,7 @@ public sealed unsafe class ChatLogService : IExtenderService
             && scale == _s.LastScale && opacity == _s.LastOpacity && uiScale == _s.LastUiScale)
             return;
 
+        bool vpChanged = vw != _s.LastVpW || vh != _s.LastVpH;
         LogBrowserWindow.FitFacePx(vw, vh, uiScale * scale, out float wantBody, out float wantSmall);
         if (_s.Epoch != TextRig.AtlasEpoch || _s.BodyFace == null || wantBody != _s.BodyPx || wantSmall != _s.SmallPx)
             RequestFaces(vw, vh);
@@ -615,6 +625,14 @@ public sealed unsafe class ChatLogService : IExtenderService
             _s.LastScale = scale;
             _s.LastOpacity = opacity;
             _s.LastUiScale = uiScale;
+        }
+        if (vpChanged && ChatLogKnobs.Placement.IsPlaced && !_s.Win.Frame.Active)
+        {
+            ChatLogKnobs.Placement.EnsureAnchored((int)vw, (int)vh, _s.Win.W, _s.Win.H);
+            ChatLogKnobs.Placement.ResolvePosition((int)vw, (int)vh, _s.Win.W, _s.Win.H,
+                _s.Win.X, _s.Win.Y, out float rx, out float ry);
+            _s.Win.X = rx;
+            _s.Win.Y = ry;
         }
         _s.Win.Rebase(vw, vh, scale, opacity, _s.BodyFace, _s.SmallFace, _s.BodyPx);
         SyncRect(_s.HostWin);

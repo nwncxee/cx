@@ -1990,21 +1990,33 @@ internal static class SpellbookSelfCheck
         {
             float savedX = SpellbookKnobs.X.V, savedY = SpellbookKnobs.Y.V;
             bool savedPlaced = SpellbookKnobs.Placed.V;
+            string savedAp = SpellbookKnobs.BookPlacement.AnchorPoint.V;
+            float savedOx = SpellbookKnobs.BookPlacement.OffX.V, savedOy = SpellbookKnobs.BookPlacement.OffY.V;
             float savedQcX = SpellbookKnobs.QcX.V, savedQcY = SpellbookKnobs.QcY.V;
             float savedQcW = SpellbookKnobs.QcW.V, savedQcH = SpellbookKnobs.QcH.V;
             bool savedQcPlaced = SpellbookKnobs.QcPlaced.V, savedQcOpen = SpellbookKnobs.QcOpen.V;
+            string savedQcAnchor = SpellbookKnobs.QuickcastPlacement.AnchorMode.V;
+            string savedQcAp = SpellbookKnobs.QuickcastPlacement.AnchorPoint.V;
+            float savedQcOx = SpellbookKnobs.QuickcastPlacement.OffX.V, savedQcOy = SpellbookKnobs.QuickcastPlacement.OffY.V;
             bool savedQcLocked = SpellbookKnobs.QuickcastLocked.V;
             try
             {
                 SpellbookKnobs.X.V = SpellbookKnobs.X.Default;
                 SpellbookKnobs.Y.V = SpellbookKnobs.Y.Default;
                 SpellbookKnobs.Placed.V = false;
+                SpellbookKnobs.BookPlacement.AnchorPoint.V = SpellbookKnobs.BookPlacement.AnchorPoint.Default;
+                SpellbookKnobs.BookPlacement.OffX.V = SpellbookKnobs.BookPlacement.OffX.Default;
+                SpellbookKnobs.BookPlacement.OffY.V = SpellbookKnobs.BookPlacement.OffY.Default;
                 SpellbookKnobs.QcX.V = SpellbookKnobs.QcX.Default;
                 SpellbookKnobs.QcY.V = SpellbookKnobs.QcY.Default;
                 SpellbookKnobs.QcW.V = SpellbookKnobs.QcW.Default;
                 SpellbookKnobs.QcH.V = SpellbookKnobs.QcH.Default;
                 SpellbookKnobs.QcPlaced.V = false;
                 SpellbookKnobs.QcOpen.V = false;
+                SpellbookKnobs.QuickcastPlacement.AnchorMode.V = SpellbookKnobs.QuickcastPlacement.AnchorMode.Default;
+                SpellbookKnobs.QuickcastPlacement.AnchorPoint.V = SpellbookKnobs.QuickcastPlacement.AnchorPoint.Default;
+                SpellbookKnobs.QuickcastPlacement.OffX.V = SpellbookKnobs.QuickcastPlacement.OffX.Default;
+                SpellbookKnobs.QuickcastPlacement.OffY.V = SpellbookKnobs.QuickcastPlacement.OffY.Default;
                 SpellbookKnobs.QuickcastLocked.V = false;
 
                 var qc = new QuickcastWindow
@@ -2112,12 +2124,19 @@ internal static class SpellbookSelfCheck
                 SpellbookKnobs.X.V = savedX;
                 SpellbookKnobs.Y.V = savedY;
                 SpellbookKnobs.Placed.V = savedPlaced;
+                SpellbookKnobs.BookPlacement.AnchorPoint.V = savedAp;
+                SpellbookKnobs.BookPlacement.OffX.V = savedOx;
+                SpellbookKnobs.BookPlacement.OffY.V = savedOy;
                 SpellbookKnobs.QcX.V = savedQcX;
                 SpellbookKnobs.QcY.V = savedQcY;
                 SpellbookKnobs.QcW.V = savedQcW;
                 SpellbookKnobs.QcH.V = savedQcH;
                 SpellbookKnobs.QcPlaced.V = savedQcPlaced;
                 SpellbookKnobs.QcOpen.V = savedQcOpen;
+                SpellbookKnobs.QuickcastPlacement.AnchorMode.V = savedQcAnchor;
+                SpellbookKnobs.QuickcastPlacement.AnchorPoint.V = savedQcAp;
+                SpellbookKnobs.QuickcastPlacement.OffX.V = savedQcOx;
+                SpellbookKnobs.QuickcastPlacement.OffY.V = savedQcOy;
                 SpellbookKnobs.QuickcastLocked.V = savedQcLocked;
             }
         }

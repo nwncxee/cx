@@ -103,6 +103,16 @@ public sealed class ChatConfig
             if (w.TellsHere is bool th) Put(p + "tellshere", th ? "1" : "0");
             if (w.ClickThrough) Put(p + "clickthrough", "1");
             if (w.AboveNui) Put(p + "abovenui", "1");
+            if (w.Anchor is int am && am > 0 && am <= (int)UiAnchorMode.BottomRight)
+                Put(p + "anchor", UiAnchor.ModeToKey((UiAnchorMode)am));
+            if (w.AnchorPoint is byte ap && ap <= RustHost.UiAnchorBottomRight
+                && w.AnchorX is float ax && w.AnchorY is float ay
+                && float.IsFinite(ax) && float.IsFinite(ay))
+            {
+                Put(p + "ap", UiAnchor.PointToKey(ap));
+                Put(p + "ax", ax.ToString(ci));
+                Put(p + "ay", ay.ToString(ci));
+            }
             for (int ti = 0; ti < w.Tabs.Count; ti++)
             {
                 var (label, mask) = w.Tabs[ti];
@@ -205,6 +215,19 @@ public sealed class ChatConfig
             case "tellshere": w.TellsHere = val != "0"; break;
             case "clickthrough": w.ClickThrough = wi > 0 && val != "0"; break;
             case "abovenui": w.AboveNui = val != "0"; break;
+            case "anchor":
+                if (UiAnchor.TryParseMode(val, out UiAnchorMode amode)) w.Anchor = (int)amode;
+                else if (int.TryParse(val, out int ai) && ai >= 0 && ai <= (int)UiAnchorMode.BottomRight) w.Anchor = ai;
+                break;
+            case "ap":
+                if (UiAnchor.TryParsePoint(val, out byte apt)) w.AnchorPoint = apt;
+                break;
+            case "ax":
+                if (float.TryParse(val, ci, out float axv) && float.IsFinite(axv)) w.AnchorX = axv;
+                break;
+            case "ay":
+                if (float.TryParse(val, ci, out float ayv) && float.IsFinite(ayv)) w.AnchorY = ayv;
+                break;
         }
     }
 
@@ -330,6 +353,26 @@ public sealed class ChatConfig
         var legacy = Text("w0.t0.label=All\nw0.t0.mask=ffffffff\nw0.t1.pin=Alice\nw0.t1.kept=1\n");
         check.Expect(legacy.Windows[0].Tabs.Count == 1, "legacy pin/kept fields alone do not create a phantom tab");
         check.Expect(legacy.Pairs().TrueForAll(kv => !kv.Key.EndsWith(".pin") && !kv.Key.EndsWith(".kept")), "pin and kept keys are never written back");
+
+        // ---- anchor fields round-trip, corrupt values drop safely, legacy omits anchor ----
+        var ac = new ChatConfig();
+        var aw = ac.EnsureWindow(0)!;
+        aw.X = 0f; aw.Y = 780f; aw.W = 520f; aw.H = 300f;
+        aw.Anchor = (int)UiAnchorMode.BottomLeft;
+        aw.AnchorPoint = RustHost.UiAnchorBottomLeft;
+        aw.AnchorX = 12f; aw.AnchorY = -24f;
+        var ab = From(ac.Pairs());
+        var abw = ab.Windows[0];
+        check.Expect(abw.Anchor == (int)UiAnchorMode.BottomLeft && abw.AnchorPoint == RustHost.UiAnchorBottomLeft
+                     && abw.AnchorX == 12f && abw.AnchorY == -24f,
+            "chat window anchor mode, point, and offsets round-trip");
+        var badAnchor = Text("w0.anchor=bogus\nw0.ap=nope\nw0.ax=NaN\nw0.ay=oops\n");
+        check.Expect(badAnchor.Windows[0].Anchor == null && badAnchor.Windows[0].AnchorPoint == null
+                     && badAnchor.Windows[0].AnchorX == null && badAnchor.Windows[0].AnchorY == null,
+            "corrupt anchor keys are ignored safely");
+        var legAnchor = Text("w0.x=0\nw0.y=780\nw0.w=520\nw0.h=300\n");
+        check.Expect(legAnchor.Windows[0].Anchor == null && legAnchor.Windows[0].AnchorPoint == null,
+            "legacy chat config without anchor fields loads cleanly");
 
         log.Info(check.Ok ? "ChatConfig.SelfCheck: passed" : "ChatConfig.SelfCheck: FAILED");
     }

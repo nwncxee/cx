@@ -12,8 +12,9 @@ internal static class QuickbarKnobs
     internal static readonly KnobGroup G;
     internal static readonly Knob<bool> Enabled, Bars, Hidden, Compass, Replace, Labels, Locked, LockSlots, AboveNui;
     internal static readonly Knob<int> Align, Rows;
-    internal static readonly Knob<string> Arrange, Orient;
+    internal static readonly Knob<string> Arrange, Orient, Anchor;
     internal static readonly Knob<string> PlainOrient, ShiftOrient, CtrlOrient;
+    internal static readonly Knob<string> PlainAnchor, ShiftAnchor, CtrlAnchor;
     /// <summary>Per-row orientations (Plain, Shift, Ctrl) used when <see cref="Arrange"/> is <see cref="Loose"/>.</summary>
     internal static readonly Knob<string>[] LooseOrients;
     internal static readonly Knob<float> Size, CellWidth, Opacity, GapX, GapY;
@@ -94,6 +95,18 @@ internal static class QuickbarKnobs
                              help: "Prevents dragging buttons onto each other to swap them. Dragging items or spells onto the bar still works.").AllowServer();
         AboveNui = G.Toggle("abovenui", CX.Ui.Window.AboveNuiLabel, false,
                             help: "Draws the CX quickbar on top of server NUI windows so it stays clickable when overlapping. Off lets NUI windows cover it.").AllowServer();
+        Anchor = G.Dropdown("anchor", "Anchor point", UiAnchor.ModeKeys, UiAnchor.ModeAuto, UiAnchor.ModeLabels,
+                            tier: Tier.Advanced, help: UiAnchor.AnchorHelp, changed: QuickbarService.Reanchor).AllowServer();
+        Anchor.ShowIf = static () => !IsLoose;
+        PlainAnchor = G.Dropdown("plain_anchor", "Plain bar anchor", UiAnchor.ModeKeys, UiAnchor.ModeAuto, UiAnchor.ModeLabels,
+                                 tier: Tier.Advanced, help: UiAnchor.AnchorHelp, changed: static () => QuickbarService.ReanchorLoose(0)).AllowServer();
+        PlainAnchor.ShowIf = static () => IsLoose;
+        ShiftAnchor = G.Dropdown("shift_anchor", "Shift bar anchor", UiAnchor.ModeKeys, UiAnchor.ModeAuto, UiAnchor.ModeLabels,
+                                 tier: Tier.Advanced, help: UiAnchor.AnchorHelp, changed: static () => QuickbarService.ReanchorLoose(1)).AllowServer();
+        ShiftAnchor.ShowIf = static () => IsLoose && Rows.V >= 2;
+        CtrlAnchor = G.Dropdown("ctrl_anchor", "Ctrl bar anchor", UiAnchor.ModeKeys, UiAnchor.ModeAuto, UiAnchor.ModeLabels,
+                                tier: Tier.Advanced, help: UiAnchor.AnchorHelp, changed: static () => QuickbarService.ReanchorLoose(2)).AllowServer();
+        CtrlAnchor.ShowIf = static () => IsLoose && Rows.V >= 3;
         G.Button("bind", "Bind keys by hovering", QuickbarService.StartBinding,
                  help: "Enter quick-bind mode: hover any CX quickbar slot and press a key (or Shift/Ctrl/Alt chord). Backspace clears; Esc finishes.");
         GapX = G.Slider("gapx", "Horizontal gap", 0f, 24f, 1f, QuickbarLayout.GapPx, "px", Tier.Advanced, changed: QuickbarService.Relayout,
@@ -129,12 +142,12 @@ internal static class QuickbarKnobs
         Bars = G.Toggle("bars", "Side background bars", true, Tier.Advanced,
                         help: "Draws dark bars filling the space beside the stock quickbar and below chat.",
                         changed: QuickbarService.LayoutChanged).AllowServer();
-        Placement = new WindowPlacement(G);
+        Placement = new WindowPlacement(G, anchor: Anchor);
         LoosePlacements = new[]
         {
-            new WindowPlacement(G, prefix: "plain_"),
-            new WindowPlacement(G, prefix: "shift_"),
-            new WindowPlacement(G, prefix: "ctrl_"),
+            new WindowPlacement(G, prefix: "plain_", anchor: PlainAnchor),
+            new WindowPlacement(G, prefix: "shift_", anchor: ShiftAnchor),
+            new WindowPlacement(G, prefix: "ctrl_", anchor: CtrlAnchor),
         };
     }
 

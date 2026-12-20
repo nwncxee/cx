@@ -123,6 +123,12 @@ public sealed unsafe class MapService : IExtenderService
 
     internal static void Relayout() => _s.LayoutDirty = true;
 
+    internal static void ReanchorMinimap()
+    {
+        MapKnobs.MinimapPlacement.Reanchor(_s.Minimap.X, _s.Minimap.Y, _s.Minimap.Size, _s.Minimap.TotalH, _s.Vw, _s.Vh);
+        Relayout();
+    }
+
     internal static void RefreshKeys()
     {
         KeyNames.ParseChord(MapKnobs.MinimapKey.V, out _s.MinimapKeyCode, out _s.MinimapKeyMods);
@@ -276,8 +282,8 @@ public sealed unsafe class MapService : IExtenderService
         _s.Full.OnWalkTo = (wx, wy, wz) => MapNative.WalkTo(wx, wy, wz);
         _s.Full.OnPingAt = (wx, wy) => MapPolicy.EmitPing(_s.Model.Snap.AreaResRef, wx, wy);
         _s.Full.OnContextMenu = (sx, sy, wx, wy, hit) => OpenContextMenu(sx, sy, wx, wy, hit, fromMinimap: false);
-        _s.Full.OnMoved = MapKnobs.FullPlacement.SavePosition;
-        _s.Full.OnResized = (w, h) => MapKnobs.FullPlacement.SaveBounds(_s.Full.X, _s.Full.Y, w, h);
+        _s.Full.OnMoved = (x, y) => MapKnobs.FullPlacement.SavePosition(x, y, _s.Full.W, _s.Full.H, _s.Vw, _s.Vh);
+        _s.Full.OnResized = (w, h) => MapKnobs.FullPlacement.SaveBounds(_s.Full.X, _s.Full.Y, w, h, _s.Vw, _s.Vh);
         _s.Full.OnKeyboardFocusChanged = SyncKeyboard;
 
         _s.Minimap.OnOpenFullMap = OnEngineToggleMap;
@@ -293,10 +299,10 @@ public sealed unsafe class MapService : IExtenderService
         _s.Minimap.OnWalkTo = (wx, wy, wz) => MapNative.WalkTo(wx, wy, wz);
         _s.Minimap.OnPingAt = (wx, wy) => MapPolicy.EmitPing(_s.Model.Snap.AreaResRef, wx, wy);
         _s.Minimap.OnContextMenu = (sx, sy, wx, wy, hit) => OpenContextMenu(sx, sy, wx, wy, hit, fromMinimap: true);
-        _s.Minimap.OnMoved = MapKnobs.MinimapPlacement.SavePosition;
+        _s.Minimap.OnMoved = (x, y) => MapKnobs.MinimapPlacement.SavePosition(x, y, _s.Minimap.Size, _s.Minimap.TotalH, _s.Vw, _s.Vh);
         _s.Minimap.OnResized = designSize =>
         {
-            MapKnobs.MinimapPlacement.SavePosition(_s.Minimap.X, _s.Minimap.Y);
+            MapKnobs.MinimapPlacement.SavePosition(_s.Minimap.X, _s.Minimap.Y, _s.Minimap.Size, _s.Minimap.TotalH, _s.Vw, _s.Vh);
             MapKnobs.MinimapSize.Set(designSize);
         };
 

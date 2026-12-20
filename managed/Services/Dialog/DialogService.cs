@@ -583,14 +583,16 @@ public sealed unsafe partial class DialogService : IExtenderService
     /// armed once) and the window counts as placed from now on.</summary>
     private static void CommitRect()
     {
+        float refH = _frame is { } f ? f.TitleH + EffectiveMaxBodyH(TextRig.ViewportH, f.TitleH) : DialogKnobs.MaxHeight.V;
+        int vw = TextRig.ViewportW, vh = TextRig.ViewportH;
         if (!DialogKnobs.X.Enforced && !DialogKnobs.Y.Enforced && !DialogKnobs.W.Enforced && !DialogKnobs.Placed.Enforced)
         {
-            DialogKnobs.Placement.SaveBounds(DialogKnobs.X.V, DialogKnobs.Y.V, DialogKnobs.W.V, 0f);
+            DialogKnobs.Placement.SaveBounds(DialogKnobs.X.V, DialogKnobs.Y.V, DialogKnobs.W.V, refH, vw, vh);
         }
         else
         {
             if (!DialogKnobs.X.Enforced && !DialogKnobs.Y.Enforced && !DialogKnobs.Placed.Enforced)
-                DialogKnobs.Placement.SavePosition(DialogKnobs.X.V, DialogKnobs.Y.V);
+                DialogKnobs.Placement.SavePosition(DialogKnobs.X.V, DialogKnobs.Y.V, DialogKnobs.W.V, refH, vw, vh);
             else
             {
                 if (!DialogKnobs.X.Enforced) DialogKnobs.X.Set(DialogKnobs.X.V);
@@ -1207,11 +1209,25 @@ public sealed unsafe partial class DialogService : IExtenderService
 
         bool placed = HasPlacement, justify = DialogKnobs.Justify.V;
         float maxBodyH = EffectiveMaxBodyH(vpH, titleH);
-        float panelW, panelX;
+        float refH = titleH + maxBodyH;
+        float panelW, panelX, rawPanelY = DialogKnobs.Y.V;
         if (placed)
         {
             panelW = System.Math.Clamp(DialogKnobs.W.V, MinW, vpW);
-            panelX = Window.ClampAxis(DialogKnobs.X.V, panelW, vpW);   // framework on-screen clamp
+            float rawPanelX;
+            if (_ptr.Frame.Active)
+            {
+                rawPanelX = DialogKnobs.X.V;
+                rawPanelY = DialogKnobs.Y.V;
+            }
+            else
+            {
+                DialogKnobs.Placement.EnsureAnchored(rawVpW, rawVpH, panelW, refH);
+                DialogKnobs.Placement.ResolvePositionUnclamped(
+                    rawVpW, rawVpH, panelW, refH, DialogKnobs.X.V, DialogKnobs.Y.V,
+                    out rawPanelX, out rawPanelY);
+            }
+            panelX = Window.ClampAxis(rawPanelX, panelW, vpW);   // framework on-screen clamp
         }
         else
         {
@@ -1329,8 +1345,8 @@ public sealed unsafe partial class DialogService : IExtenderService
         float restPanelH = titleH + System.Math.Min(contentH, maxBodyH);
         float bottomMargin = System.Math.Min(BottomMarginPx * builtScale, vpH * 0.15f);
         float panelY = placed
-            ? Window.ClampAxis(DialogKnobs.Y.V, restPanelH, vpH)   // framework on-screen clamp
-            : System.Math.Max(0f, vpH - bottomMargin - (titleH + maxBodyH));
+            ? Window.ClampAxis(rawPanelY, restPanelH, vpH)   // framework on-screen clamp
+            : System.Math.Max(0f, vpH - bottomMargin - refH);
 
         // Title band: the speaker name only (nothing else), truncated at the right pad -- screen coords, fixed.
         var tb = new VertexBatch(atlas.SolidU, atlas.SolidV) { Outline = b.Outline };

@@ -1629,11 +1629,35 @@ public sealed partial class SpellbookService : IExtenderService
         SyncKeyboard();
     }
 
-    internal static void PersistBookPosition(float x, float y) => SpellbookKnobs.BookPlacement.SavePosition(x, y);
+    internal static void PersistBookPosition(float x, float y)
+    {
+        if (_s.Book.Open && _s.Vw > 0 && _s.Vh > 0)
+            SpellbookKnobs.BookPlacement.SavePosition(x, y, _s.Book.W, _s.Book.H, _s.Vw, _s.Vh);
+        else
+            SpellbookKnobs.BookPlacement.SavePosition(x, y);
+    }
 
-    internal static void PersistQuickcastPosition(float x, float y) => SpellbookKnobs.QuickcastPlacement.SavePosition(x, y);
+    internal static void PersistQuickcastPosition(float x, float y)
+    {
+        if (_s.Qc.Open && _s.Vw > 0 && _s.Vh > 0)
+            SpellbookKnobs.QuickcastPlacement.SavePosition(x, y, _s.Qc.W, _s.Qc.H, _s.Vw, _s.Vh);
+        else
+            SpellbookKnobs.QuickcastPlacement.SavePosition(x, y);
+    }
 
-    internal static void PersistQuickcastSize(float w, float h) => SpellbookKnobs.QuickcastPlacement.SaveSize(w, h);
+    internal static void PersistQuickcastSize(float w, float h)
+    {
+        if (_s.Qc.Open && _s.Vw > 0 && _s.Vh > 0 && SpellbookKnobs.QuickcastPlacement.IsPlaced)
+            SpellbookKnobs.QuickcastPlacement.SaveBounds(_s.Qc.X, _s.Qc.Y, w, h, _s.Vw, _s.Vh);
+        else
+            SpellbookKnobs.QuickcastPlacement.SaveSize(w, h);
+    }
+
+    internal static void ReanchorQuickcast()
+    {
+        SpellbookKnobs.QuickcastPlacement.Reanchor(_s.Qc.X, _s.Qc.Y, _s.Qc.W, _s.Qc.H, _s.Vw, _s.Vh);
+        Relayout();
+    }
 
     internal static void PersistQuickcastOpen(bool open) => SpellbookKnobs.QcOpen.Set(open);
 

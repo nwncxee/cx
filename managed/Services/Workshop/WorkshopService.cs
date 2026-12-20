@@ -279,7 +279,7 @@ public sealed unsafe partial class WorkshopService : IExtenderService
         };
         _s.Win.OnTestToast = static () =>
             HudToast.Push("HUD Toast Ready", "Live reloads, shader errors & mod actions appear here", ToastKind.Success);
-        _s.Win.OnMoved = static (x, y) => WorkshopKnobs.Placement.SavePosition(x, y);
+        _s.Win.OnMoved = static (x, y) => WorkshopKnobs.Placement.SavePosition(x, y, _s.Win.W, _s.Win.H, TextRig.ViewportW, TextRig.ViewportH);
         _s.Win.OnRefresh = RefreshNow;
         _s.Win.OnFetchMetadata = static () => StartMetadataFetch(includeCached: true);
         _s.Win.OnCopyText = static text =>
@@ -815,6 +815,15 @@ public sealed unsafe partial class WorkshopService : IExtenderService
                 float? savedX = WorkshopKnobs.Placement.IsPlaced ? WorkshopKnobs.Placement.X.V : null;
                 float? savedY = WorkshopKnobs.Placement.IsPlaced ? WorkshopKnobs.Placement.Y.V : null;
                 _s.Win.OpenAt(vw, vh, _s.FacePx, _s.BodyFace, _s.SmallFace, savedX, savedY);
+                if (WorkshopKnobs.Placement.IsPlaced)
+                {
+                    WorkshopKnobs.Placement.EnsureAnchored((int)vw, (int)vh, _s.Win.W, _s.Win.H);
+                    WorkshopKnobs.Placement.ResolvePosition((int)vw, (int)vh, _s.Win.W, _s.Win.H,
+                        _s.Win.X, _s.Win.Y, out float rx, out float ry);
+                    _s.Win.X = rx;
+                    _s.Win.Y = ry;
+                    _s.Win.Rebase(vw, vh, _s.FacePx, _s.BodyFace, _s.SmallFace);
+                }
             }
             else
                 _s.Win.Relayout();
@@ -883,6 +892,14 @@ public sealed unsafe partial class WorkshopService : IExtenderService
             bool vp = vpW > 0 && (vpW != (int)_s.Win.VpW || vpH != (int)_s.Win.VpH);
             if (!face && !vp) return;
             if (face) RequestFaces(vw, vh);
+            if (vp && WorkshopKnobs.Placement.IsPlaced && !_s.Win.Moving)
+            {
+                WorkshopKnobs.Placement.EnsureAnchored((int)vw, (int)vh, _s.Win.W, _s.Win.H);
+                WorkshopKnobs.Placement.ResolvePosition((int)vw, (int)vh, _s.Win.W, _s.Win.H,
+                    _s.Win.X, _s.Win.Y, out float rx, out float ry);
+                _s.Win.X = rx;
+                _s.Win.Y = ry;
+            }
             _s.Win.Rebase(vw, vh, _s.FacePx, _s.BodyFace, _s.SmallFace);
             SyncRect(_s.HostWin);
         }

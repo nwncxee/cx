@@ -135,7 +135,8 @@ internal sealed unsafe class VoiceMenuKit : IDisposable
     internal static void Run(Checker check, string code, Action<Checker, VoiceMenuKit, GlyphAtlas> body)
     {
         Held[] held = { Held.Of("chat.voicemenu"), Held.Of("chat.voicex"), Held.Of("chat.voicey"), Held.Of("chat.voiceplaced"),
-                         Held.Of("chat.voicegrow"), Held.Of("chat.voicebottom"), Held.Of("chat.voicew") };
+                         Held.Of("chat.voicegrow"), Held.Of("chat.voicebottom"), Held.Of("chat.voicew"),
+                         Held.Of("chat.voiceanchor"), Held.Of("chat.voiceap"), Held.Of("chat.voiceox"), Held.Of("chat.voiceoy") };
         try { RunHeld(check, code, body); }
         finally { foreach (Held h in held) h.Restore(); }
     }
@@ -149,6 +150,10 @@ internal sealed unsafe class VoiceMenuKit : IDisposable
         ChatKnobs.VoiceGrow.Parse("0");
         ChatKnobs.VoiceBottom.Parse("0");
         ChatKnobs.VoiceW.Parse("0");
+        ChatKnobs.VoicePlacement.AnchorMode.Parse(UiAnchor.ModeAuto);
+        ChatKnobs.VoicePlacement.AnchorPoint.Parse("");
+        ChatKnobs.VoicePlacement.OffX.Parse("0");
+        ChatKnobs.VoicePlacement.OffY.Parse("0");
         UiHost.Alone(() =>
         {
             using var kit = new VoiceMenuKit();

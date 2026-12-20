@@ -510,6 +510,54 @@ public sealed partial class ChatWindow
         check.Expect(!pinTell.CycleChannel() && pinTell.SendChannel == Channel.Tell, "pinned Tell tab does not change on cycle");
         check.Expect(!ro.CycleChannel(), "receive-only tab returns false on cycle");
 
+        // Anchor points: two stacked bottom-left windows (Main + click-through Window 2) stay flush across resizes.
+        {
+            var main = new ChatWindow(0f, 780f, 520f, 300f, new[] { new Tab("All", 0xffffffff) })
+            {
+                AnchorMode = UiAnchorMode.BottomLeft,
+            };
+            var combat = new ChatWindow(0f, 540f, 520f, 240f, new[] { new Tab("Combat", 0x080) })
+            {
+                ClickThrough = true,
+                AnchorMode = UiAnchorMode.BottomLeft,
+            };
+            main.CaptureAnchor(1920f, 1080f);
+            combat.CaptureAnchor(1920f, 1080f);
+            main.ApplyViewport(2560f, 1440f);
+            combat.ApplyViewport(2560f, 1440f);
+            check.Expect(main.X == 0f && main.Y == 1140f && combat.X == 0f && combat.Y == 900f,
+                $"stacked bottom-left chat windows grow flush to 2560x1440 (main={main.X},{main.Y} combat={combat.X},{combat.Y})");
+            main.ApplyViewport(1280f, 720f);
+            combat.ApplyViewport(1280f, 720f);
+            check.Expect(main.X == 0f && main.Y == 420f && combat.X == 0f && combat.Y == 180f,
+                $"stacked bottom-left chat windows shrink flush to 1280x720 (main={main.X},{main.Y} combat={combat.X},{combat.Y})");
+            // Temporary extreme shrink clamps size & position without losing canonical SavedW/SavedH or offsets.
+            main.ApplyViewport(400f, 300f);
+            combat.ApplyViewport(400f, 300f);
+            check.Expect(main.W == 400f && main.H == 300f && combat.W == 400f && combat.H == 240f,
+                $"temporary shrink clamps chat windows (main={main.W}x{main.H} combat={combat.W}x{combat.H})");
+            main.ApplyViewport(1920f, 1080f);
+            combat.ApplyViewport(1920f, 1080f);
+            check.Expect(main.X == 0f && main.Y == 780f && main.W == 520f && main.H == 300f
+                         && combat.X == 0f && combat.Y == 540f && combat.W == 520f && combat.H == 240f,
+                "restoring 1920x1080 restores exact position and size of both stacked windows");
+
+            // Legacy unanchored bottom-left window auto-detects BottomLeft on first valid viewport.
+            var leg = new ChatWindow(10f, 760f, 500f, 300f, new[] { new Tab("All", 0xffffffff) });
+            leg.ApplyViewport(1920f, 1080f);
+            check.Expect(leg.ResolvedAnchor == RustHost.UiAnchorBottomLeft,
+                $"legacy bottom-left chat window auto-detects BottomLeft ({leg.ResolvedAnchor})");
+            leg.ApplyViewport(2560f, 1440f);
+            check.Expect(leg.X == 10f && leg.Y == 1120f,
+                $"legacy bottom-left chat window stays pinned after resize ({leg.X},{leg.Y})");
+
+            // Changing AnchorMode via CaptureAnchor keeps exact coordinates while re-referencing.
+            leg.AnchorMode = UiAnchorMode.TopRight;
+            leg.CaptureAnchor(2560f, 1440f);
+            check.Expect(leg.ResolvedAnchor == RustHost.UiAnchorTopRight && leg.AnchorOffX == -2050f && leg.AnchorOffY == 1120f,
+                $"CaptureAnchor re-references to TopRight without moving ({leg.ResolvedAnchor},{leg.AnchorOffX},{leg.AnchorOffY})");
+        }
+
         log.Info(check.Ok ? "ChatWindow.SelfCheck: passed" : "ChatWindow.SelfCheck: FAILED");
     }
 }

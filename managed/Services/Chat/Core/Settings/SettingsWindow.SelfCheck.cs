@@ -439,6 +439,19 @@ public sealed partial class SettingsWindow
         check.Expect(s.CategoryTab == 11 && Find(s, SetAct.TabLabel, "11").Value.Length == 32, "a scrolled-to entry picks its tab (offset-correct hit)");
         s.Reset();
 
+        Open(s, win);
+        Row ancR = Find(s, SetAct.Anchor);
+        check.Expect(ancR != null && ancR.Ctl == KnobKind.Dropdown && ancR.Choices!.Length == 10 && ancR.Selected == (int)UiAnchorMode.Auto,
+            "anchor is a 10-choice dropdown defaulting to Auto");
+        if (ancR != null)
+        {
+            PressBox(s, win, ancR);
+            s.MouseDown(s.Panel.Drop.X + 5, s.Panel.Drop.ItemTop((int)UiAnchorMode.BottomLeft) + 2, win); s.MouseUp();
+            check.Expect(win.AnchorMode == UiAnchorMode.BottomLeft && s.AnchorChanged,
+                $"picking Bottom-left sets AnchorMode and raises AnchorChanged (mode={win.AnchorMode}, changed={s.AnchorChanged})");
+        }
+        s.Reset();
+
         TypefacesOverride = null;
         log.Info(check.Ok ? "SettingsWindow.SelfCheck: passed" : "SettingsWindow.SelfCheck: FAILED");
     }

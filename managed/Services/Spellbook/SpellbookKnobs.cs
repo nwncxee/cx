@@ -11,7 +11,7 @@ internal static class SpellbookKnobs
     internal static readonly Knob<bool> Enabled, AboveNui, Placed, Sounds, Anim;
     internal static readonly Knob<bool> QuickcastEnabled, QuickcastReadyOnly, QuickcastCompact, QuickcastGrowBottom, QuickcastClickThrough, QuickcastLocked, QuickcastRightSelf, QcPlaced, QcOpen;
     internal static readonly Knob<bool> RadialEnabled;
-    internal static readonly Knob<string> QuickcastKey, QuickcastContext, RadialKey, RadialContext, BuffKey;
+    internal static readonly Knob<string> QuickcastKey, QuickcastContext, QuickcastAnchor, RadialKey, RadialContext, BuffKey;
     internal static readonly Knob<float> Size, Opacity, X, Y, QcX, QcY, QcW, QcH, QuickcastOpacity, RadialRadius;
     internal static readonly TextStyle Text;
     internal static readonly WindowPlacement BookPlacement, QuickcastPlacement;
@@ -70,6 +70,8 @@ internal static class SpellbookKnobs
             help: "Prevents accidentally moving or closing the Quickcast widget.").AllowServer();
         QuickcastOpacity = G.Slider("qcopacity", "Background opacity", 0f, 1f, 0.05f, 0.90f, "",
             help: "Transparency of the Quickcast background (0 is fully transparent, 1 is solid).").AllowServer();
+        QuickcastAnchor = G.Dropdown("qcanchor", "Anchor point", UiAnchor.ModeKeys, UiAnchor.ModeAuto, UiAnchor.ModeLabels,
+            tier: Tier.Advanced, help: UiAnchor.AnchorHelp, changed: SpellbookService.ReanchorQuickcast).AllowServer();
 
         G.Section("Spell radial");
         RadialEnabled = G.Toggle("radial", "Enable Spell Radial", true,
@@ -96,7 +98,7 @@ internal static class SpellbookKnobs
 
         BookPlacement = new WindowPlacement(G);
         X = BookPlacement.X; Y = BookPlacement.Y; Placed = BookPlacement.Placed;
-        QuickcastPlacement = new WindowPlacement(G, prefix: "qc", sized: true, defaultW: 260f, defaultH: 400f, minW: 50f, minH: 50f);
+        QuickcastPlacement = new WindowPlacement(G, prefix: "qc", sized: true, defaultW: 260f, defaultH: 400f, minW: 50f, minH: 50f, anchor: QuickcastAnchor);
         QcX = QuickcastPlacement.X; QcY = QuickcastPlacement.Y; QcW = QuickcastPlacement.W!; QcH = QuickcastPlacement.H!; QcPlaced = QuickcastPlacement.Placed;
         QcOpen = G.Toggle("qcopen", "qcopen", false, Tier.Hidden);
 

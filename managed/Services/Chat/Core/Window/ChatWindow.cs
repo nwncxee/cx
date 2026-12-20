@@ -13,6 +13,14 @@ namespace CX.Services.Chat.Core;
 public sealed partial class ChatWindow
 {
     public float X, Y, W, H;
+    /// <summary>User-selected anchor mode (<see cref="UiAnchorMode.Auto"/> by default).</summary>
+    public UiAnchorMode AnchorMode = UiAnchorMode.Auto;
+    /// <summary>Resolved concrete 9-point anchor (<c>0..8</c>), or <see cref="RustHost.UiAnchorNone"/> before first capture.</summary>
+    public byte ResolvedAnchor = RustHost.UiAnchorNone;
+    /// <summary>Signed pixel offset from <see cref="ResolvedAnchor"/>'s reference point on each axis.</summary>
+    public float AnchorOffX, AnchorOffY;
+    /// <summary>Canonical player-chosen width and height preserved across temporary viewport clamps.</summary>
+    public float SavedW, SavedH;
 
     /// <summary>This window's tabs, swapped atomically so the ingest thread (which reads <see cref="Active"/>
     /// and iterates <see cref="Tabs"/> during <c>Rebuild</c>) always sees a consistent snapshot even while the
@@ -461,7 +469,7 @@ public sealed partial class ChatWindow
     public ChatWindow(float x, float y, float w, float h, Tab[] tabs)
     {
         if (tabs.Length == 0) throw new System.ArgumentException("a window needs >=1 tab", nameof(tabs));
-        X = x; Y = y; W = w; H = h; _tabs = (Tab[])tabs.Clone();
+        X = x; Y = y; W = w; H = h; SavedW = w; SavedH = h; _tabs = (Tab[])tabs.Clone();
         _frame = new WindowFrame(() => (X, Y, W, H), (fx, fy, fw, fh) => { X = fx; Y = fy; W = fw; H = fh; })
         {
             Locked = () => Locked,
@@ -612,6 +620,54 @@ public sealed partial class ChatWindow
     /// <summary>Grow the rect to the current scaled minimum. Called when Metrics.Scale or per-window Scale changes so a
     /// rect saved at a smaller scale (or restored before the UI scale synced) can't leave the chrome overflowing its box.</summary>
     public void ClampToMin() { if (W < WinMinW) W = WinMinW; if (H < WinMinH) H = WinMinH; }
+
+    /// <summary>Capture the canonical size and anchor offset for this window's current rect in
+    /// <paramref name="vpW"/>x<paramref name="vpH"/>. Called after a completed drag/resize, window creation, or anchor-mode change.</summary>
+    public void CaptureAnchor(float vpW, float vpH)
+    {
+        SavedW = W;
+        SavedH = H;
+        if (vpW <= 0f || vpH <= 0f)
+        {
+            if (AnchorMode != UiAnchorMode.Auto)
+                ResolvedAnchor = (byte)((int)AnchorMode - 1);
+            return;
+        }
+        float cw = System.MathF.Min(W, vpW);
+        float ch = System.MathF.Min(H, vpH);
+        float cx = Window.ClampAxis(X, cw, vpW);
+        float cy = Window.ClampAxis(Y, ch, vpH);
+        RustHost.UiAnchorCapture((byte)AnchorMode, cx, cy, cw, ch, vpW, vpH,
+            out ResolvedAnchor, out AnchorOffX, out AnchorOffY);
+    }
+
+    /// <summary>Project this window's canonical anchor and size onto <paramref name="vpW"/>x<paramref name="vpH"/>,
+    /// clamping transiently without overwriting the saved anchor or size so restoring the viewport snaps it back.
+    /// Lazily captures an in-memory anchor for legacy configs without one. Returns true when the rect changed.</summary>
+    public bool ApplyViewport(float vpW, float vpH)
+    {
+        if (vpW <= 0f || vpH <= 0f || Dragging) return false;
+        if (SavedW <= 0f || SavedH <= 0f) { SavedW = W; SavedH = H; }
+        float nw = System.MathF.Min(System.MathF.Max(SavedW, WinMinW), vpW);
+        float nh = System.MathF.Min(System.MathF.Max(SavedH, WinMinH), vpH);
+        float nx, ny;
+        if (ResolvedAnchor > RustHost.UiAnchorBottomRight)
+        {
+            nx = Window.ClampAxis(X, nw, vpW);
+            ny = Window.ClampAxis(Y, nh, vpH);
+            RustHost.UiAnchorCapture((byte)AnchorMode, nx, ny, nw, nh, vpW, vpH,
+                out ResolvedAnchor, out AnchorOffX, out AnchorOffY);
+        }
+        else
+        {
+            RustHost.UiAnchorResolve(ResolvedAnchor, AnchorOffX, AnchorOffY, nw, nh, vpW, vpH,
+                clamp: true, out nx, out ny);
+        }
+        if (nx == X && ny == Y && nw == W && nh == H) return false;
+        X = nx; Y = ny; W = nw; H = nh;
+        Dirty = true;
+        return true;
+    }
 
     public bool OverResizeGrip(float mx, float my)
         => mx >= X + W - WinResizeGrip && mx <= X + W && my >= Y + H - WinResizeGrip && my <= Y + H;
