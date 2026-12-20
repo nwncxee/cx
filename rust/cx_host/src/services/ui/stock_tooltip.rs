@@ -3,6 +3,11 @@
 //! (after `QuickbarNative` at 10, before `TooltipProbe` at 0), reading `CGuiMan` bubble/mouse/viewport
 //! fields through generated engine views and deciding suppression/passthrough/CX-display via
 //! Verus-verified `cx_core::framework::service_closure::stock_tooltip_decide_show`.
+//!
+//! `CGuiMan::CleanupDanglingPointers` is chained too. A panel that closes under a resting pointer
+//! deletes the hovered control's model, and that function then drops the tooltip itself: on Linux it
+//! calls `HideTooltipText`, but `nwmain.exe` has that call inlined (@0x1401f4650 writes the bubble
+//! field directly), so on Windows the hide hook never runs and the CX tooltip would stay on screen.
 
 use core::ffi::c_void;
 use core::sync::atomic::{AtomicBool, AtomicPtr, Ordering};
@@ -13,7 +18,9 @@ use cx_core::framework::service_closure::{
 };
 
 use crate::engine::builds;
-use crate::engine::engine_gen::fns::{GuiManHideTooltipTextFn, GuiManShowTooltipTextFn};
+use crate::engine::engine_gen::fns::{
+    GuiManCleanupDanglingFn, GuiManHideTooltipTextFn, GuiManShowTooltipTextFn,
+};
 use crate::engine::engine_gen::views::CGuiMan;
 use crate::engine::engine_gen::{LayoutId, SymId};
 use crate::runtime::service::{HostContext, RustService};
@@ -48,6 +55,7 @@ pub struct StockTooltipCallbacks {
 static ARMED: AtomicBool = AtomicBool::new(false);
 static SHOW_SLOT: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
 static HIDE_SLOT: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
+static CLEANUP_SLOT: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
 
 static CB_FLAGS: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
 static CB_SHOW_CX: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
@@ -126,6 +134,18 @@ impl RustService for StockTooltipRustService {
 
         SHOW_SLOT.store(show_slot.cast(), Ordering::Release);
         HIDE_SLOT.store(hide_slot.cast(), Ordering::Release);
+
+        let cleanup_slot = ctx.hooks.chain_sym(
+            SymId::GuiManCleanupDangling,
+            on_cleanup_dangling as *const () as usize as isize,
+            STOCK_TIP_HOOK_PRIORITY,
+        );
+        CLEANUP_SLOT.store(cleanup_slot.cast(), Ordering::Release);
+        if cleanup_slot.is_null() {
+            ctx.log.info(
+                "StockTooltipService: CleanupDanglingPointers did not chain -- a tooltip can outlive a panel closed under the pointer",
+            );
+        }
         ARMED.store(true, Ordering::Release);
         Ok(())
     }
@@ -206,6 +226,34 @@ unsafe extern "C" fn on_show_tooltip_text(gm: isize, text_ptr: isize, instant: i
     }
 }
 
+/// True when the control `CGuiMan` is dropping (`obj`) is the one its tooltip belongs to (`tip_object`).
+#[inline]
+const fn tip_owner_dropped(tip_object: isize, obj: isize) -> bool {
+    obj != 0 && tip_object == obj
+}
+
+/// The control the live tooltip belongs to (`CGuiMan`'s tooltip object), or 0.
+#[inline]
+unsafe fn read_tip_object(gm: isize) -> isize {
+    if gm == 0 || builds::offset(LayoutId::GuiManTipObject) <= 0 {
+        return 0;
+    }
+    unsafe { CGuiMan::new(gm).tooltip_object() }
+}
+
+/// Runs for every GUI object whose model is deleted; allocates nothing, and reaches the managed
+/// tooltip only for the one object the tooltip belongs to.
+unsafe extern "C" fn on_cleanup_dangling(gm: isize, obj: isize) {
+    if tip_owner_dropped(unsafe { read_tip_object(gm) }, obj) {
+        if let Some(cut) = unsafe { read_trampoline::<StockTipVoidCb>(&CB_CUT_CX) } {
+            unsafe { cut() };
+        }
+    }
+    if let Some(next) = unsafe { read_slot::<GuiManCleanupDanglingFn>(&CLEANUP_SLOT) } {
+        unsafe { next(gm, obj) };
+    }
+}
+
 unsafe extern "C" fn on_hide_tooltip_text(gm: isize) {
     if let Some(leave) = unsafe { read_trampoline::<StockTipVoidCb>(&CB_LEAVE_CX) } {
         unsafe { leave() };
@@ -223,6 +271,7 @@ mod tests {
     static TEST_FLAGS: AtomicU8 = AtomicU8::new(0);
     static SHOW_NEXT_HITS: AtomicI32 = AtomicI32::new(0);
     static HIDE_NEXT_HITS: AtomicI32 = AtomicI32::new(0);
+    static CLEANUP_NEXT_HITS: AtomicI32 = AtomicI32::new(0);
     static CUT_HITS: AtomicI32 = AtomicI32::new(0);
     static LEAVE_HITS: AtomicI32 = AtomicI32::new(0);
     static SHOW_CX_HITS: AtomicI32 = AtomicI32::new(0);
@@ -236,6 +285,9 @@ mod tests {
     unsafe extern "C" fn fake_hide_next(_gm: isize) {
         HIDE_NEXT_HITS.fetch_add(1, Ordering::Relaxed);
     }
+    unsafe extern "C" fn fake_cleanup_next(_gm: isize, _obj: isize) {
+        CLEANUP_NEXT_HITS.fetch_add(1, Ordering::Relaxed);
+    }
     unsafe extern "C" fn fake_cut() {
         CUT_HITS.fetch_add(1, Ordering::Relaxed);
     }
@@ -244,6 +296,14 @@ mod tests {
     }
     unsafe extern "C" fn fake_show_cx(_text: isize, _sx: i32, _sy: i32) {
         SHOW_CX_HITS.fetch_add(1, Ordering::Relaxed);
+    }
+
+    #[test]
+    fn tooltip_is_cut_only_for_its_own_dropped_control() {
+        assert!(tip_owner_dropped(0x40, 0x40));
+        assert!(!tip_owner_dropped(0x40, 0x48));
+        assert!(!tip_owner_dropped(0, 0));
+        assert!(!tip_owner_dropped(0x40, 0));
     }
 
     #[test]
@@ -290,8 +350,18 @@ mod tests {
         assert_eq!(LEAVE_HITS.load(Ordering::Relaxed), 1);
         assert_eq!(HIDE_NEXT_HITS.load(Ordering::Relaxed), 1);
 
+        // 5. A dropped GUI object always reaches the engine's cleanup; with no CGuiMan to read
+        // there is no tooltip owner, so the CX tip is left alone.
+        let mut cleanup_cell: isize = fake_cleanup_next as *const () as usize as isize;
+        CLEANUP_SLOT.store((&raw mut cleanup_cell).cast(), Ordering::Release);
+        CLEANUP_NEXT_HITS.store(0, Ordering::Relaxed);
+        unsafe { on_cleanup_dangling(0, 0x30) };
+        assert_eq!(CLEANUP_NEXT_HITS.load(Ordering::Relaxed), 1);
+        assert_eq!(CUT_HITS.load(Ordering::Relaxed), 2);
+
         SHOW_SLOT.store(core::ptr::null_mut(), Ordering::Release);
         HIDE_SLOT.store(core::ptr::null_mut(), Ordering::Release);
+        CLEANUP_SLOT.store(core::ptr::null_mut(), Ordering::Release);
         set_callbacks(StockTooltipCallbacks::default());
     }
 }
