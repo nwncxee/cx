@@ -47,6 +47,9 @@ public sealed class MtrDef
     /// <summary><c>cx_fluid_viscosity</c> (0 = water .. 1 = syrup), <c>cx_fluid_thickness</c> (0 = see-through ..
     /// 1 = opaque body) and <c>cx_fluid_clarity</c> (a multiplier on <c>water.clarity</c>) of this one material.</summary>
     public bool HasFluidViscosity, HasFluidThickness, HasFluidClarity;
+    /// <summary><c>cx_fluid_surface 1</c>: CX draws this material as a fluid surface whatever it is in vanilla --
+    /// a plain or custom-shader material that is not water there (see <c>DrawRecipe.DeclaredWater</c>).</summary>
+    public bool FluidSurface;
     public float FluidViscosity, FluidThickness, FluidClarity = 1f;
     /// <summary>Optional <c>texture12</c> RG flowmap (<c>RG</c>=dir, <c>B</c>=speed, <c>A</c>=foam mask).</summary>
     public string FluidFlowMap => Textures[12].Equals("null", StringComparison.OrdinalIgnoreCase) ? "" : Textures[12];
@@ -262,6 +265,11 @@ public sealed class MtrDef
                 m.HasFluidParams = true;
                 m.HasFluidFoam = true;
                 m.FluidFoam = vals[0];
+            }
+            else if (pn.Equals("cx_fluid_surface", StringComparison.OrdinalIgnoreCase) && vals.Count > 0)
+            {
+                m.HasFluidParams = true;
+                m.FluidSurface = RustHost.P18SaMtrSanitizeIntParam(vals[0], true, 0) > 0;
             }
             else if (pn.Equals("cx_fluid_viscosity", StringComparison.OrdinalIgnoreCase) && vals.Count > 0)
             {

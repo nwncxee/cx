@@ -1025,7 +1025,7 @@ public sealed unsafe partial class AlloyRenderer
                             {
                                 MinX = hiMinX, MaxX = hiMaxX, MinY = hiMinY, MaxY = hiMaxY,
                                 WaterZ = (float)(hiZSum / hiCnt),
-                                FlowVx = boxFlow.X, FlowVy = boxFlow.Y, FlowTurb = runTune.X, FlowFoam = runTune.Y,
+                                FlowVx = boxFlow.X, FlowVy = boxFlow.Y, FlowTurb = runTune.X, FlowFoam = runTune.Y, Viscosity = runMatter.X,
                                 FlowMode = boxMode, TexId = tex,
                             };
                         }
@@ -1037,7 +1037,7 @@ public sealed unsafe partial class AlloyRenderer
                             {
                                 MinX = loMinX, MaxX = loMaxX, MinY = loMinY, MaxY = loMaxY,
                                 WaterZ = (float)(loZSum / loCnt),
-                                FlowVx = boxFlow.X, FlowVy = boxFlow.Y, FlowTurb = runTune.X, FlowFoam = runTune.Y,
+                                FlowVx = boxFlow.X, FlowVy = boxFlow.Y, FlowTurb = runTune.X, FlowFoam = runTune.Y, Viscosity = runMatter.X,
                                 FlowMode = boxMode, TexId = tex,
                             };
                         }
@@ -1057,6 +1057,7 @@ public sealed unsafe partial class AlloyRenderer
                             FlowVy = boxFlow.Y,
                             FlowTurb = runTune.X,
                             FlowFoam = runTune.Y,
+                            Viscosity = runMatter.X,
                             FlowMode = boxMode,
                             TexId = tex,
                         };
@@ -1137,7 +1138,7 @@ public sealed unsafe partial class AlloyRenderer
                 }
                 if ((uint)bestRi < (uint)areaRows.Length)
                 {
-                    FluidWater.ApplyWaterRowToRun(in areaRows[bestRi], ref run.Flow, ref run.FlowTune, out bool optOut);
+                    FluidWater.ApplyWaterRowToRun(in areaRows[bestRi], ref run.Flow, ref run.FlowTune, ref run.Matter, out bool optOut);
                     if (optOut) run.OptOut = true;
                 }
             }

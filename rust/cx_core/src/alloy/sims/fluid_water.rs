@@ -72,7 +72,7 @@ pub const UBO_ALIGN: usize = 256;
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
 pub const MAX_UBO_BLOCK_BYTES: usize = 1_048_576;
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
-pub const FLUID_BLOCK_BYTES: usize = 928;
+pub const FLUID_BLOCK_BYTES: usize = 960;
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
 pub const FLUID_PART_BYTES: usize = 48;
 
@@ -216,6 +216,12 @@ pub const WATER_ROW_HAS_FOAM: u32 = 1 << 4;
 pub const WATER_ROW_HAS_BUOY: u32 = 1 << 5;
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
 pub const WATER_ROW_HAS_SPEED: u32 = 1 << 6;
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const WATER_ROW_HAS_VISC: u32 = 1 << 7;
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const WATER_ROW_HAS_THICK: u32 = 1 << 8;
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const WATER_ROW_HAS_CLARITY: u32 = 1 << 9;
 
 pub const OCEAN_L0_M: f32 = 48.0;
 pub const OCEAN_L1_M: f32 = 9.0;
@@ -334,7 +340,7 @@ pub struct FluidFrameSummary {
     pub _pad1: u8,
 }
 
-/// Exact 928-byte (`(9 + 32 + 1 + 16) * 16`) std140 UBO matching GLSL `CxFluid` (`cx_fluidblk.glsl`).
+/// Exact 960-byte (`(9 + 32 + 1 + 16 + 2) * 16`) std140 UBO matching GLSL `CxFluid` (`cx_fluidblk.glsl`).
 #[repr(C)]
 #[derive(Copy, Clone, Debug, Default, PartialEq)]
 pub struct FluidBlockRaw {
@@ -366,6 +372,10 @@ pub struct FluidBlockRaw {
     pub fall_seg: [[f32; 4]; MAX_WATERFALLS],
     /// `(top_z, bot_z, out_dir_x, out_dir_y)` per active waterfall -> `uFlFallMeta`
     pub fall_meta: [[f32; 4]; MAX_WATERFALLS],
+    /// `(min_x, min_y, max_x, max_y)` world bounds of the focus viscous water body -> `uFlViscBox`
+    pub visc_box: [f32; 4],
+    /// `(viscosity 0..1, 0, 0, 0)` of that body -> `uFlVisc` (ripple damping and wave speed)
+    pub visc: [f32; 4],
 }
 
 /// Sanitized per-run MTR river/fluid flow uniforms (`uFlFlow` + `uFlFlowTune`, 32 bytes).
@@ -416,7 +426,7 @@ pub struct BuoyancyTableEntry {
     pub strength_milli: u32,
 }
 
-/// One parsed `cx_water.2da` per-body / per-zone override row returned across FFI (72 bytes).
+/// One parsed `cx_water.2da` per-body / per-zone override row returned across FFI (80 bytes).
 #[repr(C)]
 #[derive(Copy, Clone, Debug, Default, PartialEq)]
 pub struct WaterZoneRow {
@@ -435,7 +445,9 @@ pub struct WaterZoneRow {
     pub turbulence: f32,
     pub foam: f32,
     pub buoyancy_milli: u32,
-    pub _pad1: u32,
+    pub viscosity: f32,
+    pub thickness: f32,
+    pub clarity: f32,
 }
 
 /// One horizontal water surface box passed to Rust connected-body labeling and claiming (24 bytes).
@@ -1395,7 +1407,7 @@ pub fn parse_placeables_2da_buoyancy(bytes: &[u8], out: &mut [BuoyancyTableEntry
 
 /// Parse `cx_water.2da` zone/body override rows without heap allocation.
 /// Required columns: `Area`, `X`, `Y`. Optional columns: `Z`, `Radius`, `Mode`, `FlowDeg`,
-/// `Speed`, `Turbulence`, `Foam`, `Buoyancy`. Returns the total number of valid rows found
+/// `Speed`, `Turbulence`, `Foam`, `Buoyancy`, `Viscosity`, `Thickness`, `Clarity`. Returns the total number of valid rows found
 /// (pass empty `out` for two-pass sizing).
 #[cfg_attr(verus_keep_ghost, verifier::external_body)]
 pub fn parse_cx_water_2da(bytes: &[u8], out: &mut [WaterZoneRow]) -> u32 {
@@ -1421,6 +1433,9 @@ pub fn parse_cx_water_2da(bytes: &[u8], out: &mut [WaterZoneRow]) -> u32 {
     let mut turb_col: Option<usize> = None;
     let mut foam_col: Option<usize> = None;
     let mut buoy_col: Option<usize> = None;
+    let mut visc_col: Option<usize> = None;
+    let mut thick_col: Option<usize> = None;
+    let mut clarity_col: Option<usize> = None;
     let mut total: u32 = 0;
 
     for raw_line in data.split(|&b| b == b'\n') {
@@ -1461,6 +1476,12 @@ pub fn parse_cx_water_2da(bytes: &[u8], out: &mut [WaterZoneRow]) -> u32 {
                     foam_col = Some(col);
                 } else if eq_ascii_ci(tok, b"buoyancy") {
                     buoy_col = Some(col);
+                } else if eq_ascii_ci(tok, b"viscosity") {
+                    visc_col = Some(col);
+                } else if eq_ascii_ci(tok, b"thickness") {
+                    thick_col = Some(col);
+                } else if eq_ascii_ci(tok, b"clarity") {
+                    clarity_col = Some(col);
                 }
                 col += 1;
             }
@@ -1475,7 +1496,10 @@ pub fn parse_cx_water_2da(bytes: &[u8], out: &mut [WaterZoneRow]) -> u32 {
             return 0;
         };
         let mut max_tok = (ac + 1).max(xc + 1).max(yc + 1);
-        for opt in [z_col, radius_col, mode_col, flow_deg_col, speed_col, turb_col, foam_col, buoy_col] {
+        for opt in [
+            z_col, radius_col, mode_col, flow_deg_col, speed_col, turb_col, foam_col, buoy_col, visc_col, thick_col,
+            clarity_col,
+        ] {
             if let Some(c) = opt {
                 max_tok = max_tok.max(c + 1);
             }
@@ -1495,6 +1519,9 @@ pub fn parse_cx_water_2da(bytes: &[u8], out: &mut [WaterZoneRow]) -> u32 {
         let mut turb_tok: Option<&[u8]> = None;
         let mut foam_tok: Option<&[u8]> = None;
         let mut buoy_tok: Option<&[u8]> = None;
+        let mut visc_tok: Option<&[u8]> = None;
+        let mut thick_tok: Option<&[u8]> = None;
+        let mut clarity_tok: Option<&[u8]> = None;
 
         while tok_idx <= max_tok {
             let Some(tok) = next_2da_token(line, &mut pos) else {
@@ -1518,6 +1545,9 @@ pub fn parse_cx_water_2da(bytes: &[u8], out: &mut [WaterZoneRow]) -> u32 {
                 if Some(col) == turb_col { turb_tok = Some(tok); }
                 if Some(col) == foam_col { foam_tok = Some(tok); }
                 if Some(col) == buoy_col { buoy_tok = Some(tok); }
+                if Some(col) == visc_col { visc_tok = Some(tok); }
+                if Some(col) == thick_col { thick_tok = Some(tok); }
+                if Some(col) == clarity_col { clarity_tok = Some(tok); }
             }
             tok_idx += 1;
         }
@@ -1590,6 +1620,27 @@ pub fn parse_cx_water_2da(bytes: &[u8], out: &mut [WaterZoneRow]) -> u32 {
                 flags |= WATER_ROW_HAS_BUOY;
             }
         }
+        let mut viscosity = 0.0f32;
+        if let Some(vt) = visc_tok {
+            if let Some(vv) = parse_signed_f32_cell(vt) {
+                viscosity = vv.clamp(0.0, 1.0);
+                flags |= WATER_ROW_HAS_VISC;
+            }
+        }
+        let mut thickness = 0.0f32;
+        if let Some(tk) = thick_tok {
+            if let Some(tkv) = parse_signed_f32_cell(tk) {
+                thickness = tkv.clamp(0.0, 1.0);
+                flags |= WATER_ROW_HAS_THICK;
+            }
+        }
+        let mut clarity = 1.0f32;
+        if let Some(ct) = clarity_tok {
+            if let Some(cv) = parse_signed_f32_cell(ct) {
+                clarity = cv.clamp(FLUID_MATTER_CLARITY_MIN, FLUID_MATTER_CLARITY_MAX);
+                flags |= WATER_ROW_HAS_CLARITY;
+            }
+        }
 
         let idx = total as usize;
         total = total.saturating_add(1);
@@ -1614,7 +1665,9 @@ pub fn parse_cx_water_2da(bytes: &[u8], out: &mut [WaterZoneRow]) -> u32 {
                 turbulence,
                 foam,
                 buoyancy_milli,
-                _pad1: 0,
+                viscosity,
+                thickness,
+                clarity,
             };
         }
     }
@@ -3411,6 +3464,8 @@ impl FluidWaterCore {
             ],
             fall_seg: self.area.fall_seg,
             fall_meta: self.area.fall_meta,
+            visc_box: [0.0; 4],
+            visc: [0.0; 4],
         }
     }
 }
@@ -5714,7 +5769,7 @@ mod tests {
     #[test]
     fn ubo_and_subdiv_vert_layouts_match_contracts() {
         assert_eq!(size_of::<FluidBlockRaw>(), FLUID_BLOCK_BYTES);
-        assert_eq!(FLUID_BLOCK_BYTES, 928);
+        assert_eq!(FLUID_BLOCK_BYTES, 960);
         assert_eq!(core::mem::offset_of!(FluidBlockRaw, ocean), 96);
         assert_eq!(core::mem::offset_of!(FluidBlockRaw, obs_bounds), 112);
         assert_eq!(core::mem::offset_of!(FluidBlockRaw, river), 128);
@@ -5723,6 +5778,8 @@ mod tests {
         assert_eq!(core::mem::offset_of!(FluidBlockRaw, fall_ctrl), 656);
         assert_eq!(core::mem::offset_of!(FluidBlockRaw, fall_seg), 672);
         assert_eq!(core::mem::offset_of!(FluidBlockRaw, fall_meta), 800);
+        assert_eq!(core::mem::offset_of!(FluidBlockRaw, visc_box), 928);
+        assert_eq!(core::mem::offset_of!(FluidBlockRaw, visc), 944);
         assert_eq!(size_of::<FluidFlowParamsRaw>(), 32);
         assert_eq!(size_of::<SubdivWaterVert>(), SUBDIV_VERT_BYTES);
         assert_eq!(SUBDIV_VERT_BYTES, 36);
@@ -6923,7 +6980,17 @@ mod tests {
 
     #[test]
     fn cx_water_2da_parse_label_and_claim_bodies() {
-        assert_eq!(core::mem::size_of::<WaterZoneRow>(), 72);
+        assert_eq!(core::mem::size_of::<WaterZoneRow>(), 80);
+
+        // Optional Viscosity / Thickness / Clarity columns: clamped, flagged only where a cell holds a number.
+        let matter = b"2DA V2.0\n\n  Area X Y Viscosity Thickness Clarity\n0 ar_gore 1 1 0.9 4 0.001\n1 ar_gore 9 9 **** **** 0.4\n";
+        let mut mrows = [WaterZoneRow::default(); 2];
+        assert_eq!(parse_cx_water_2da(matter, &mut mrows), 2);
+        let all = WATER_ROW_HAS_VISC | WATER_ROW_HAS_THICK | WATER_ROW_HAS_CLARITY;
+        assert_eq!(mrows[0].flags & all, all);
+        assert_eq!((mrows[0].viscosity, mrows[0].thickness, mrows[0].clarity), (0.9, 1.0, FLUID_MATTER_CLARITY_MIN));
+        assert_eq!(mrows[1].flags & all, WATER_ROW_HAS_CLARITY);
+        assert_eq!((mrows[1].viscosity, mrows[1].thickness, mrows[1].clarity), (0.0, 0.0, 0.4));
         assert_eq!(core::mem::size_of::<WaterBodyBox>(), 24);
 
         let table = b"\xEF\xBB\xBF2DA V2.0\r\nDEFAULT: ****\r\n   Area      X      Y      Z      Radius  Mode    FlowDeg  Speed  Turbulence  Foam  Buoyancy\r\n0  AR_Harbor 10.0   5.0    0.0    0       river   90       2.5    0.4         1.2   0.8\r\n1  AR_Harbor 28.0   5.0    0.0    4.0     calm    ****     0      ****        ****  0\r\n2  AR_Harbor 10.0   5.0    5.0    ****    ocean   ****     ****   ****        ****  1.5\r\n3  AR_Harbor 50.0   5.0    0.0    0       optout  ****     ****   ****        ****  ****\r\n4  AR_Bad    nan    1.0    0.0    0       calm    0        0      0           0     0\r\n5  ar_harbor 10.0   5.0    0.0    0       2       180      9.5    3.0         -1.0  ****\r\n";

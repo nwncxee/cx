@@ -65,6 +65,9 @@ CX merges touching horizontal water tiles (`|ΔZ| ≤ 0.35 m`, XY gap `≤ 0.25 
 | `FlowDeg` | No | Degrees (`0` = +X east, `90` = +Y north) | World-space flow direction (`cx_fluid_flow_space 2`). Defaults speed to `1.0` m/s if `Speed` is omitted and the tile wasn't already flowing. |
 | `Speed` | No | `0`–`8` m/s | Flow speed in m/s (overrides direction speed if paired with `FlowDeg`, or rescales existing flow if used alone). |
 | `Turbulence` | No | `0`–`2` | River surface riffle amplitude and rapids agitation. |
+| `Viscosity` | No | `0`–`1` | Overrides `cx_fluid_viscosity` for this body. |
+| `Thickness` | No | `0`–`1` | Overrides `cx_fluid_thickness` for this body. |
+| `Clarity` | No | `0.05`–`3` | Overrides `cx_fluid_clarity` for this body (a multiplier on `water.clarity`). |
 | `Foam` | No | `0`–`2` | Shore, rock-collar, and rapids foam multiplier. |
 | `Buoyancy` | No | `0`–`2` (float or int) | Zone default buoyancy multiplier for placeables touching this water body (`0` pins them completely). |
 
@@ -98,10 +101,29 @@ NWN tilesets do not store river flow vectors in tile geometry, so river currents
 | `cx_fluid_mode` | `parameter int cx_fluid_mode <-1..4>` | `0` (`auto`) | `-1` = `opt-out` (skips fluid simulation and keeps stock rendering); `0` = `auto` (basin-openness gated: narrow channels run river flow, river mouths blend smoothly into harbor swells, and open harbors/seas stop reading river-specific data and heave with 3D ocean waves); `1` = `calm` (flat mirror-calm pool/fountain); `2` = `river` (forces glassy flowing river everywhere regardless of basin width); `3` = `ocean` (forces full FFT ocean swells regardless of basin width); `4` = `waterfall` (forces waterfall curtain and plunge-pool integration). |
 | `cx_fluid_turbulence` | `parameter float cx_fluid_turbulence <0..2>` | `0.65` (with flow) / `1.0` | Scales river surface riffle amplitude and rapids agitation. |
 | `cx_fluid_foam` | `parameter float cx_fluid_foam <0..2>` | `1.0` | Multiplier on river rock-collar froth, shallow rapids foam, and waterfall cascade foam. |
+| `cx_fluid_surface` | `parameter int cx_fluid_surface <0\|1>` | `0` | `1` makes CX draw this material as a fluid surface even if it is not water in vanilla, including a material with its own `customshaderVS`/`customshaderFS`. See [Fluid surfaces that are not water in vanilla](#fluid-surfaces-that-are-not-water-in-vanilla). |
 | `cx_fluid_viscosity` | `parameter float cx_fluid_viscosity <0..1>` | `0` (water) | How syrupy this material is. Flattens swells, riffles, wakes, and fine surface chop, and removes flow foam; `1` leaves a slow, glossy, almost still surface. |
 | `cx_fluid_thickness` | `parameter float cx_fluid_thickness <0..1>` | `0` (see-through) | How much body the liquid has regardless of depth. `1` hides the bed completely, colours the liquid from its own texture instead of water blue, and keeps a shallow pool solid right up to its edge. |
 | `cx_fluid_clarity` | `parameter float cx_fluid_clarity <0.05..3>` | `1.0` | Per-material multiplier on `water.clarity`. Lower = murkier with depth; applies on top of the player/area setting. |
 | `texture12` | `texture12 <resref>` | omitted | Optional RG flowmap texture: **R/G** = flow direction (`0.5` = zero), **B** = speed multiplier (`0.5` = 1×, `1.0` = 2×), **A** = authored extra foam mask. |
+
+#### Fluid surfaces that are not water in vanilla
+
+A material does not have to look like water in vanilla NWN:EE to be a fluid surface on CX. Vanilla ignores every `cx_fluid_*` line, so the vanilla look stays whatever the material already is:
+
+- **Stock-shader material** (no `customshaderVS`/`customshaderFS`): any `cx_fluid_*` parameter is enough. A plain textured mesh with `parameter int cx_fluid_mode 1` draws as an ordinary mesh in vanilla and as a simulated surface on CX.
+- **Material with its own shader pair**: add `parameter int cx_fluid_surface 1`. Vanilla keeps running the custom shader; CX draws the fluid surface in its place.
+
+```text
+customshaderVS vs_my_pool
+customshaderFS fs_my_pool
+parameter int cx_fluid_surface 1
+parameter int cx_fluid_mode 1
+parameter float cx_fluid_viscosity 0.9
+parameter float cx_fluid_thickness 1.0
+```
+
+The fluid surface takes its colour from the material's diffuse texture. When the player has `water.fluid` off, CX draws such a material as its regular (non-simulated) water, not with the custom shader. `cx_fluid_mode -1` still opts a material out entirely. A shader pair that another material uses with `sample_framebuffer 2` keeps drawing as that hosted shader, so give a fluid surface a pair of its own or none.
 
 #### Example `.mtr` recipes
 

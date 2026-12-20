@@ -64,7 +64,7 @@ public struct CxFluidWaterfallArray
     private Vector4 _element0;
 }
 
-/// <summary>Exact 928-byte (<c>(9 + 32 + 1 + 16) * 16</c>) std140 <c>CxFluid</c> UBO matching Rust <c>FluidBlockRaw</c> and <c>cx_fluidblk.glsl</c>.</summary>
+/// <summary>Exact 960-byte (<c>(9 + 32 + 1 + 16 + 2) * 16</c>) std140 <c>CxFluid</c> UBO matching Rust <c>FluidBlockRaw</c> and <c>cx_fluidblk.glsl</c>.</summary>
 [StructLayout(LayoutKind.Sequential)]
 public struct CxFluidBlockRaw
 {
@@ -96,6 +96,10 @@ public struct CxFluidBlockRaw
     public CxFluidWaterfallArray FallSeg;
     /// <summary>Waterfall metadata: (topZ, botZ, outDirX, outDirY) -> uFlFallMeta</summary>
     public CxFluidWaterfallArray FallMeta;
+    /// <summary>(minX, minY, maxX, maxY) of the focus viscous water body -> uFlViscBox</summary>
+    public Vector4 ViscBox;
+    /// <summary>(viscosity 0..1, 0, 0, 0) of that body -> uFlVisc</summary>
+    public Vector4 Visc;
 }
 
 /// <summary>Horizontal water surface box passed to Rust waterfall detection.</summary>
@@ -219,7 +223,7 @@ public struct CxFluidBuoyancyTableEntry
     public uint StrengthMilli;
 }
 
-/// <summary>One parsed <c>cx_water.2da</c> per-body / per-zone override row returned from Rust (72 bytes).</summary>
+/// <summary>One parsed <c>cx_water.2da</c> per-body / per-zone override row returned from Rust (80 bytes).</summary>
 [StructLayout(LayoutKind.Sequential)]
 public struct CxFluidWaterZoneRow
 {
@@ -240,7 +244,9 @@ public struct CxFluidWaterZoneRow
     public float Turbulence;
     public float Foam;
     public uint BuoyancyMilli;
-    private uint _p3;
+    public float Viscosity;
+    public float Thickness;
+    public float Clarity;
 }
 
 /// <summary>One horizontal water surface box passed to Rust connected-body labeling and claiming (24 bytes).</summary>
@@ -838,6 +844,9 @@ public static unsafe partial class RustHost
     public const uint FluidWaterRowHasFoam = 1u << 4;
     public const uint FluidWaterRowHasBuoy = 1u << 5;
     public const uint FluidWaterRowHasSpeed = 1u << 6;
+    public const uint FluidWaterRowHasVisc = 1u << 7;
+    public const uint FluidWaterRowHasThick = 1u << 8;
+    public const uint FluidWaterRowHasClarity = 1u << 9;
 
     /// <summary>Resolve effective buoyancy strength in <c>[0..2000]</c> milli-units via Verus-verified Rust.</summary>
     public static uint FluidWaterBuoyancyResolveStrengthMilli(

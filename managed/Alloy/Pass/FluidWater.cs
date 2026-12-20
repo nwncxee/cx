@@ -45,13 +45,15 @@ internal struct FluidBlock
     public Int4 FallCtrl;         // x = waterfallCount (0..8), y = focusX bits, z = focusY bits, w = hasFocus
     public FluidVec4x8 FallSeg;   // xy = plunge p0 (m), zw = plunge p1 (m)
     public FluidVec4x8 FallMeta;  // x = topZ (m), y = botZ (m), z = outDir.x, w = outDir.y
+    public Vector4 ViscBox;       // xy = min XY (m), zw = max XY (m) of the focus viscous water body
+    public Vector4 Visc;          // x = that body's viscosity (0..1), yzw unused
 
     /// <summary>Pin the C# staging layout to <c>cx_fluidblk.glsl</c>'s <c>CxFluid</c> declaration and Rust <see cref="CxFluidBlockRaw"/>.</summary>
     internal static void Pin(Checker check)
     {
         var b = default(FluidBlock);
         int size = Unsafe.SizeOf<FluidBlock>();
-        check.Expect(size == 928, $"FluidBlock is 928 B (got {size} B)");
+        check.Expect(size == 960, $"FluidBlock is 960 B (got {size} B)");
         check.Expect(size == Unsafe.SizeOf<CxFluidBlockRaw>(),
             $"FluidBlock ({size} B) matches Rust CxFluidBlockRaw ({Unsafe.SizeOf<CxFluidBlockRaw>()} B)");
         int oceanOff = Std140.At(ref b, ref b.Ocean);
@@ -79,6 +81,8 @@ internal struct FluidBlock
             ("uFlFallCtrl", fallCtrlOff),
             ("uFlFallSeg", fallSegOff),
             ("uFlFallMeta", fallMetaOff),
+            ("uFlViscBox", Std140.At(ref b, ref b.ViscBox)),
+            ("uFlVisc", Std140.At(ref b, ref b.Visc)),
         ]);
     }
 }
@@ -89,6 +93,8 @@ internal struct FluidWaterBox
 {
     public float MinX, MaxX, MinY, MaxY, WaterZ;
     public float FlowVx, FlowVy, FlowTurb, FlowFoam;
+    /// <summary>The surface's <c>cx_fluid_viscosity</c> (0 = water), for the ripple solver's focus body.</summary>
+    public float Viscosity;
     public int FlowMode;
     public int TexId;
     public int BodyId;
@@ -201,6 +207,9 @@ internal sealed class FluidWaterState
     public float WaterUnionMinX, WaterUnionMaxX, WaterUnionMinY, WaterUnionMaxY;
     public float ObsOriginX, ObsOriginY, ObsSpanM;
     public Vector4 FocusRiver;
+    /// <summary>World bounds (min XY, max XY) and viscosity of the viscous water body nearest the focus, for
+    /// <c>uFlViscBox</c> / <c>uFlVisc</c>; zero when none is in reach.</summary>
+    public Vector4 FocusViscBox, FocusVisc;
 
     public readonly CxFluidWaterfallLine[] WaterfallLines = new CxFluidWaterfallLine[FluidWater.MaxWaterfalls];
     public readonly Vector4[] WaterfallSegs = new Vector4[FluidWater.MaxWaterfalls];
@@ -390,6 +399,8 @@ internal static partial class FluidWater
         s.ObsOriginY = 0f;
         s.ObsSpanM = ObsWorldSpanM;
         s.FocusRiver = Vector4.Zero;
+        s.FocusViscBox = Vector4.Zero;
+        s.FocusVisc = Vector4.Zero;
         ClearWaterfallsInternal(s);
         ClearFluidOwnedInternal(s);
     }
@@ -606,11 +617,51 @@ internal static partial class FluidWater
             mtr.FluidClarity, mtr.HasFluidClarity);
     }
 
+    /// <summary>How far from the focus a viscous water body still steers the ripple solver, in metres.</summary>
+    private const float ViscFocusReachM = 32f;
+
+    /// <summary>Find the viscous water body (<c>cx_fluid_viscosity</c> &gt; 0) nearest <paramref name="focus"/> and publish
+    /// its bounds and viscosity, so <c>cx_flrip_cs</c> damps and slows ripples inside it. The ripple grid carries one
+    /// such body at a time, as it carries one river. Hot: allocates nothing.</summary>
+    private static void UpdateViscousFocus(FluidWaterState s, Vector3 focus)
+    {
+        s.FocusViscBox = Vector4.Zero;
+        s.FocusVisc = Vector4.Zero;
+        int n = s.WaterBoxCount;
+        if (n <= 0 || !float.IsFinite(focus.X + focus.Y)) return;
+        FluidWaterBox[] boxes = s.WaterBoxes;
+        float bestDistSq = ViscFocusReachM * ViscFocusReachM;
+        int best = -1;
+        for (int i = 0; i < n; i++)
+        {
+            ref readonly FluidWaterBox b = ref boxes[i];
+            if (!(b.Viscosity > 0.01f) || b.OptOut) continue;
+            float dx = focus.X - Math.Clamp(focus.X, b.MinX, b.MaxX);
+            float dy = focus.Y - Math.Clamp(focus.Y, b.MinY, b.MaxY);
+            float d2 = dx * dx + dy * dy;
+            if (d2 < bestDistSq) { bestDistSq = d2; best = i; }
+        }
+        if (best < 0) return;
+        int body = boxes[best].BodyId;
+        float visc = Math.Clamp(boxes[best].Viscosity, 0f, 1f);
+        float minX = float.MaxValue, minY = float.MaxValue, maxX = float.MinValue, maxY = float.MinValue;
+        for (int i = 0; i < n; i++)
+        {
+            ref readonly FluidWaterBox b = ref boxes[i];
+            if (b.BodyId != body || !(b.Viscosity > 0.01f) || b.OptOut) continue;
+            minX = MathF.Min(minX, b.MinX); maxX = MathF.Max(maxX, b.MaxX);
+            minY = MathF.Min(minY, b.MinY); maxY = MathF.Max(maxY, b.MaxY);
+        }
+        s.FocusViscBox = new Vector4(minX, minY, maxX, maxY);
+        s.FocusVisc = new Vector4(visc, 0f, 0f, 0f);
+    }
+
     /// <summary>Find the nearest flowing river box at or within 16 m of <paramref name="focus"/> so the local
     /// ripple compute shader (<c>cx_flrip_cs</c>) advects wakes and rock-collar foam downstream. Hot: allocates nothing.</summary>
     internal static void UpdateRiverFocus(Vector3 focus)
     {
         FluidWaterState s = _s;
+        UpdateViscousFocus(s, focus);
         int n = s.WaterBoxCount;
         if (n <= 0 || !float.IsFinite(focus.X + focus.Y))
         {
@@ -981,7 +1032,7 @@ internal static partial class FluidWater
 
     /// <summary>Apply one <c>cx_water.2da</c> override row to a subdivided run's flow/tune uniforms.</summary>
     internal static void ApplyWaterRowToRun(
-        in CxFluidWaterZoneRow row, ref Vector4 runFlow, ref Vector4 runTune, out bool optOut)
+        in CxFluidWaterZoneRow row, ref Vector4 runFlow, ref Vector4 runTune, ref Vector4 runMatter, out bool optOut)
     {
         optOut = false;
         bool hasMode = (row.Flags & RustHost.FluidWaterRowHasMode) != 0;
@@ -1015,6 +1066,12 @@ internal static partial class FluidWater
             runTune.X = row.Turbulence;
         if ((row.Flags & RustHost.FluidWaterRowHasFoam) != 0)
             runTune.Y = row.Foam;
+        if ((row.Flags & RustHost.FluidWaterRowHasVisc) != 0)
+            runMatter.X = row.Viscosity;
+        if ((row.Flags & RustHost.FluidWaterRowHasThick) != 0)
+            runMatter.Y = row.Thickness;
+        if ((row.Flags & RustHost.FluidWaterRowHasClarity) != 0)
+            runMatter.Z = row.Clarity;
     }
 
     /// <summary>Label connected water bodies and apply active area <c>cx_water.2da</c> claims via Rust.
@@ -1114,6 +1171,8 @@ internal static partial class FluidWater
                     b.FlowTurb = row.Turbulence;
                 if ((row.Flags & RustHost.FluidWaterRowHasFoam) != 0)
                     b.FlowFoam = row.Foam;
+                if ((row.Flags & RustHost.FluidWaterRowHasVisc) != 0)
+                    b.Viscosity = row.Viscosity;
                 if ((row.Flags & RustHost.FluidWaterRowHasBuoy) != 0)
                 {
                     b.HasZoneBuoyancy = true;
@@ -1249,6 +1308,8 @@ internal static partial class FluidWater
             s.ObsAreaLocked = false;
             s.ObsForceDirty = true;
             s.FocusRiver = Vector4.Zero;
+            s.FocusViscBox = Vector4.Zero;
+            s.FocusVisc = Vector4.Zero;
             ClearWaterfallsInternal(s);
             if (hadPrevScene) s.WaterBoxCount = 0;
         }
@@ -1370,6 +1431,8 @@ internal static partial class FluidWater
             if (s.ObsHasBounds && s.ObsSpanM > 1f)
                 fb.ObsBounds = new Vector4(s.ObsOriginX, s.ObsOriginY, s.ObsSpanM, 1f / s.ObsSpanM);
             fb.River = s.FocusRiver;
+            fb.ViscBox = s.FocusViscBox;
+            fb.Visc = s.FocusVisc;
             if (consumeReset)
             {
                 s.Last.NeedsReset = 0;
