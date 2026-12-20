@@ -3,7 +3,8 @@
 // State (RGBA16F): RG = velocity (m/s), B = vorticity omega (1/s), A = wet mask (1.0 wet, 0.0 dry).
 // Combines clipped MacCormack semi-Lagrangian advection, CFL-safe viscosity, vorticity confinement,
 // outer-sponge relaxation toward baked uFlFlowField (or gentle wind drift), and momentum forcing from
-// wading movers, WorldImpulses spell shockwaves/wakes, and waterfall plunge jets.
+// WorldImpulses spell shockwaves, projectile wakes, and waterfall plunge jets. Wading movers are not a
+// source: see section 5.
 #version 460 core
 layout(local_size_x = 16, local_size_y = 16, local_size_z = 1) in;
 
@@ -261,81 +262,10 @@ void main()
         }
     }
 
-    // ---- 5. Interactive Momentum Forcing: Wading Movers, Spell Impulses, Waterfall Jets ----
-    int moverCount = clamp(uFlCounts.x, 0, CX_FLUID_MAX_MOVERS);
-    for (int i = 0; i < moverCount; i++)
-    {
-        vec4 mp = uFlMoverPos[i];
-        vec4 mv = uFlMoverVel[i];
-        if (mp.w <= 0.01 || mv.w <= 0.001) continue;
-
-        float mWaterZ = localWaterZ;
-        if (obsReady)
-        {
-            vec2 mUv = CxFluidUv(mp.xy);
-            if (mUv.x > 0.002 && mUv.x < 0.998 && mUv.y > 0.002 && mUv.y < 0.998)
-            {
-                vec4 mObs = CxNsFetchObs(mUv, refWaterZ);
-                if (mObs.a < -0.5) continue;
-                mWaterZ = mObs.r;
-            }
-        }
-        float zRel = mp.z - mWaterZ;
-        if (zRel > 0.16 || zRel < -2.5) continue;
-        float zGate = (1.0 - smoothstep(0.02, 0.16, zRel)) * (1.0 - smoothstep(1.8, 2.5, max(-zRel, 0.0)));
-        if (zGate <= 1e-3) continue;
-
-        vec2 d = worldXY - mp.xy;
-        float rNs = max(max(mp.w, 0.36), nsDx * 1.65);
-        float outer = rNs * 3.2;
-        float d2 = dot(d, d);
-        if (d2 >= outer * outer) continue;
-
-        float dist = sqrt(max(d2, 1e-6));
-        vec2 rad = dist > 1e-3 ? d / dist : vec2(1.0, 0.0);
-        vec2 relV = mv.xy - uBg;
-        float spd = length(relV);
-        float effStr = clamp(mv.w, 0.35, 1.5);
-
-        if (spd > 0.15)
-        {
-            vec2 fwd = relV / spd;
-            vec2 side = vec2(-fwd.y, fwd.x);
-            float along = dot(d, fwd);
-            float across = dot(d, side);
-
-            // Strong grid-resolved core momentum entrainment.
-            float gCore = exp(-d2 / (rNs * rNs * 0.68));
-            float coreBlend = 1.0 - exp(-24.0 * gCore * zGate * effStr * dt);
-            u += (mv.xy * 1.25 - u) * coreBlend;
-
-            // Bluff-body bow parting dipole pushing fluid forward & outward around legs.
-            float latSign = clamp(across / max(rNs * 0.55, 0.15), -1.0, 1.0);
-            if (along > -0.15 * rNs)
-            {
-                float bowEnv = exp(-((along - 0.55 * rNs) * (along - 0.55 * rNs)) / (rNs * rNs * 0.85))
-                             * exp(-(across * across) / (rNs * rNs * 1.45));
-                u += (fwd * 0.75 + side * (latSign * 1.45)) * (spd * 1.35 * bowEnv * zGate * effStr * dt);
-            }
-
-            // Twin trailing counter-rotating wake eddies with subtle alternating Karman sway.
-            if (along < 0.15 * rNs && along > -2.8 * rNs)
-            {
-                float wakeBack = clamp((-along) / (2.6 * rNs), 0.0, 1.0);
-                float wakeEnv = smoothstep(0.0, 0.25, wakeBack)
-                              * (1.0 - smoothstep(0.55, 1.0, wakeBack))
-                              * exp(-(across * across) / (rNs * rNs * 1.65));
-                float sway = 0.28 * sin(uFlTime.y * 7.2 + float(i) * 2.1);
-                vec2 wakeJet = fwd * (0.95 - 0.45 * abs(latSign)) - side * (latSign * 0.85 - sway);
-                u += wakeJet * (spd * 1.40 * wakeEnv * zGate * effStr * dt);
-            }
-        }
-        if (-mv.z > 0.35)
-        {
-            u += rad * (clamp(-mv.z * 0.9, 0.0, 2.5) * exp(-d2 / (rNs * rNs * 1.4)) * zGate * dt);
-        }
-    }
-
+    // ---- 5. Momentum Forcing: Spell Impulses, Projectile Wakes, Waterfall Jets ----
+    // Wading movers force nothing here. A depth-averaged incompressible solver has no free surface, so a
+    // wader's push could only become in-plane rotation that 2D flow keeps for many seconds: a whirlpool.
+    // The real response is surface waves and brief aeration, which cx_flrip_cs models.
     float impGain = uImpScale.z;
     if (impGain > 0.0)
     {
@@ -360,19 +290,20 @@ void main()
             float wallGate = 1.0 - smoothstep(maxReach - 0.35, maxReach + 0.55, dist);
             if (wallGate <= 0.001) continue;
 
+            // A blast pushes outward and spins nothing; the projection keeps what flow that leaves.
             vec2 rad = dist > 1e-3 ? d / dist : vec2(1.0, 0.0);
-            vec2 tang = vec2(-rad.y, rad.x);
             float bandW = max(0.75, wp.w * 0.20);
             float cd = (dist - wp.w) / bandW;
             float ring = exp(-cd * cd);
             float w = str * impGain * zGate * wallGate;
-            float swirlSign = sin(pm.w);
-            u += (rad * (pm.z * ring * 6.5) + tang * (swirlSign * pm.z * ring * 4.5)) * (w * dt);
+            u += rad * (pm.z * ring * 6.5 * w * dt);
         }
 
+        // Projectile and combat wakes only: a walker's capsule stays put for seconds after the walker has gone.
         int kn = min(uImpCounts.y, 8);
         for (int i = 0; i < kn; i++)
         {
+            if (((uImpCounts.w >> (8 + i)) & 1) != 0) continue;
             vec4 ws = uImpWakeStart[i];
             vec4 we = uImpWakeEnd[i];
             vec2 seg = we.xy - ws.xy;
@@ -391,11 +322,6 @@ void main()
             float zGate = (1.0 - smoothstep(0.10, 0.35, zRel)) * (1.0 - smoothstep(1.2, 2.2, max(-zRel, 0.0)));
             if (zGate <= 1e-3) continue;
 
-            if (moverCount > 0)
-            {
-                vec2 dp0 = we.xy - uFlMoverPos[0].xy;
-                if (dot(dp0, dp0) < 1.1) continue;
-            }
             vec2 off = worldXY - closest.xy;
             float outer = ws.w + 0.85;
             float d2 = dot(off, off);
@@ -406,7 +332,7 @@ void main()
             m = m * m;
             vec2 along = segLen2 > 1e-6 ? seg * inversesqrt(segLen2) : vec2(0.0);
             float w = we.w * impGain * zGate * m;
-            u += along * (3.2 * w * dt);
+            u += along * (1.2 * w * dt);
         }
     }
 

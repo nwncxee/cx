@@ -17,8 +17,8 @@ internal static partial class GpuGolden
 
     /// <summary>GPU golden running the real shipped 128x128 2D incompressible Navier-Stokes compute pipeline
     /// (<c>cx_flns_adv_cs</c>, <c>cx_flns_div_cs</c>, <c>cx_flns_sor_cs</c>, <c>cx_flns_prj_cs</c>) across four
-    /// physics scenarios: circular pier wake shedding, calm-pond moving wader shear, exact integer clipmap shift,
-    /// and elevation-cliff isolation.</summary>
+    /// physics scenarios (circular pier wake shedding, a wader that must stir no current, a plunge jet, exact
+    /// integer clipmap shift, and elevation-cliff isolation), then <c>cx_flrip_cs</c> for what a wader does do.</summary>
     private static void FluidNsSelfCheck(VkBackend vk, Checker check, ExtenderLog log)
     {
         VkProgramText advT = VkGlsl.TranslateCompute(ShaderSource.Get(FluidWater.ShdNsAdvCs + ".glsl"), VkPrograms.Units);
@@ -345,7 +345,29 @@ internal static partial class GpuGolden
                 return;
             }
 
-            float centerUx = 0f, peakPosAbove = 0f, peakNegBelow = 0f, peakSpdX = -1f;
+            // A wader is a free-surface disturbance (cx_flrip_cs): it must leave this solver's water still, or its push
+            // becomes a whirlpool that 2D flow keeps for seconds.
+            float wadeMaxSpd = 0f, wadeMaxW = 0f;
+            foreach (Vector4 cellVel in MemoryMarshal.Cast<float, Vector4>(moverVel))
+            {
+                wadeMaxSpd = MathF.Max(wadeMaxSpd, MathF.Sqrt(cellVel.X * cellVel.X + cellVel.Y * cellVel.Y));
+                wadeMaxW = MathF.Max(wadeMaxW, MathF.Abs(cellVel.Z));
+            }
+            check.Expect(wadeMaxSpd < 1e-3f && wadeMaxW < 1e-3f,
+                $"FluidNs mover: a wader stirs no current and no vorticity (maxSpd={wadeMaxSpd:F5}, maxW={wadeMaxW:F5})");
+
+            // ---- Case 2b: Waterfall plunge jet (line x = 32, y = 31..33, pushing +X) in the same calm pond ----
+            FluidBlock jetBlk = MakeBlock(span, 1f / 60f, Vector2.Zero, FluidWater.FlagReset | FluidWater.FlagObsReady, Vector4.Zero);
+            jetBlk.FallCtrl.X = 1;
+            jetBlk.FallSeg[0] = new Vector4(32f, 31f, 32f, 33f);
+            jetBlk.FallMeta[0] = new Vector4(2f, 0f, 1f, 0f);
+            if (!RunSteps(in jetBlk, steps: 12, sorSweeps: 8, clearFirst: true, out float[] jetVel))
+            {
+                check.Expect(false, "FluidNs Case 2b GPU run succeeded");
+                return;
+            }
+            ReadOnlySpan<Vector4> jet = MemoryMarshal.Cast<float, Vector4>(jetVel);
+            float centerUx = 0f, peakSpdX = -1f;
             int peakX = -1;
             for (int y = 0; y < NsGoldN; y++)
             {
@@ -353,22 +375,18 @@ internal static partial class GpuGolden
                 for (int x = 0; x < NsGoldN; x++)
                 {
                     float wx = (x + 0.5f) * dx;
-                    int b = (y * NsGoldN + x) * 4;
-                    float ux = moverVel[b], om = moverVel[b + 2];
+                    int cellAt = y * NsGoldN + x;
+                    float ux = jet[cellAt].X;
                     if (MathF.Abs(wx - 32f) < 0.6f && MathF.Abs(wy - 32f) < 0.6f)
                         centerUx = MathF.Max(centerUx, ux);
-                    // +X jet in still water produces CCW (+omega) on the +Y flank and CW (-omega) on the -Y flank
-                    if (MathF.Abs(wx - 32f) < 2.2f && wy > 32.25f && wy < 34.2f)
-                        peakPosAbove = MathF.Max(peakPosAbove, om);
-                    if (MathF.Abs(wx - 32f) < 2.2f && wy < 31.75f && wy > 29.8f)
-                        peakNegBelow = MathF.Min(peakNegBelow, om);
                     if (ux > peakSpdX) { peakSpdX = ux; peakX = x; }
                 }
             }
-            int cornerB = (4 * NsGoldN + 4) * 4;
-            float cornerSpd = MathF.Sqrt(moverVel[cornerB] * moverVel[cornerB] + moverVel[cornerB + 1] * moverVel[cornerB + 1]);
-            check.Expect(centerUx > 0.3f && peakPosAbove > 0.25f && peakNegBelow < -0.25f && cornerSpd < 1e-3f,
-                $"FluidNs mover: momentum & shear vorticity (ux={centerUx:F2}, wAbove={peakPosAbove:F2}, wBelow={peakNegBelow:F2}, corner={cornerSpd:F5})");
+            const int cornerAt = 4 * NsGoldN + 4;
+            Vector4 corner = jet[cornerAt];
+            float cornerSpd = MathF.Sqrt(corner.X * corner.X + corner.Y * corner.Y);
+            check.Expect(centerUx > 0.1f && cornerSpd < 1e-3f,
+                $"FluidNs jet: a plunge jet drives the pool outward (ux={centerUx:F2}, corner={cornerSpd:F5})");
 
             // ---- Case 3: Exact integer clipmap shift (sim_shift = (8, 0) on 256 -> nsShift = (8, 0) on 256) ----
             FluidBlock shiftBlk = MakeBlock(span, 1f / 60f, new Vector2(8f, 0f), FluidWater.FlagObsReady, Vector4.Zero);
@@ -391,7 +409,7 @@ internal static partial class GpuGolden
                 }
             }
             check.Expect(shiftClean && Math.Abs((peakX - shPeakX) - 8) <= 1,
-                $"FluidNs shift: wake peak shifted -8 cells (before={peakX}, after={shPeakX}, clean={shiftClean})");
+                $"FluidNs shift: jet peak shifted -8 cells (before={peakX}, after={shPeakX}, clean={shiftClean})");
 
             // ---- Case 4: 4 m elevation cliff isolation (x < 32 at z = 4.0, x >= 32 at z = 0.0) ----
             for (int y = 0; y < NsGoldObsN; y++)
@@ -406,9 +424,10 @@ internal static partial class GpuGolden
             }
             vk.Upload(obsImg, 0, 0, MemoryMarshal.AsBytes(obsData.AsSpan()));
             FluidBlock cliffBlk = MakeBlock(span, 1f / 60f, Vector2.Zero, FluidWater.FlagReset | FluidWater.FlagObsReady, Vector4.Zero);
-            cliffBlk.Counts.X = 1;
-            cliffBlk.MoverPos[0] = new Vector4(29.0f, 32f, 4.0f, 0.8f);
-            cliffBlk.MoverVel[0] = new Vector4(2.5f, 0f, 0f, 1.0f);
+            // A plunge jet on the upper terrace (its pool at z = 4.0) pushes that water toward the cliff edge.
+            cliffBlk.FallCtrl.X = 1;
+            cliffBlk.FallSeg[0] = new Vector4(29f, 31f, 29f, 33f);
+            cliffBlk.FallMeta[0] = new Vector4(6f, 4f, 1f, 0f);
             if (!RunSteps(in cliffBlk, steps: 16, sorSweeps: 8, clearFirst: true, out float[] cliffVel))
             {
                 check.Expect(false, "FluidNs Case 4 GPU run succeeded");
@@ -428,7 +447,7 @@ internal static partial class GpuGolden
                     else if (wx >= 32.0f && wx <= 33.5f) lowerMaxLeakUx = MathF.Max(lowerMaxLeakUx, ux);
                 }
             }
-            check.Expect(upperMaxUx > 0.2f && lowerMaxLeakUx < 0.05f,
+            check.Expect(upperMaxUx > 0.1f && lowerMaxLeakUx < 0.05f,
                 $"FluidNs cliff: upper terrace isolated from lower pool (upper={upperMaxUx:F2}, lowerLeak={lowerMaxLeakUx:F4})");
 
             // ---- Case 5: Harbor wave-slap deflection & corner eddy around an L-shaped dock (x>=32 && y>=32) ----
@@ -574,6 +593,17 @@ internal static partial class GpuGolden
                     vk.Destroy(bobIn); vk.Destroy(bobOut); vk.Destroy(bobRead);
                 }
             }
+
+            // ---- Case 7: cx_flrip_cs wading wake in a calm pond, across speeds ----
+            for (int i = 0; i < NsGoldObsN * NsGoldObsN; i++)
+            {
+                int b = i * 4;
+                obsData[b] = (Half)0f; obsData[b + 1] = (Half)0f; obsData[b + 2] = (Half)1f; obsData[b + 3] = (Half)0f;
+            }
+            vk.Upload(obsImg, 0, 0, MemoryMarshal.AsBytes(obsData.AsSpan()));
+            UploadOceanTexel(Vector4.Zero, Vector4.Zero, Vector4.Zero);
+            FluidWadeCase(vk, check, log, fluidUbo, impUbo, readBuf, obsImg, flowImg, oceanC0Img, velA, linearClamp,
+                          MakeBlock(span, 1f / 60f, Vector2.Zero, FluidWater.FlagObsReady, Vector4.Zero));
         }
         finally
         {

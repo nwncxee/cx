@@ -61,6 +61,11 @@ float CxRipRand(uvec3 p)
     return float(h & 0x00ffffffu) * (1.0 / 16777216.0);
 }
 
+// Tallest bow hump a wader holds on the height field (m).
+const float CX_RIP_BOW_MAX = 0.17;
+// 2*pi over the 1.1 m a stride covers.
+const float CX_RIP_STRIDE_K = 5.712;
+
 vec4 CxRipFetchObs(vec2 simUv, float refWaterZ)
 {
     vec2 wxy = uFlOrigin.xy + simUv * uFlOrigin.z;
@@ -321,6 +326,14 @@ void main()
 
     // (a) Wading movers: ONLY when the mover ITSELF stands in real water at water elevation
     // (never when walking on dry cobblestones, quay lips, piers, or bridges over water).
+    // A wader is a free-surface disturbance, so all of it lands here and none in the 2D velocity solver:
+    //   bow hump + stern trough  held on the height field; the wave equation radiates them as rings below the
+    //                            wave speed and as a V that narrows with speed above it.
+    //   aeration (foam)          only where the bow wave breaks, by the leg's Froude number.
+    //   spray                    droplets, from the same speed law.
+    // Every term is a continuous function of speed, so a slowed, hasted or monk-fast creature needs no case.
+    float holdRate = 0.0;
+    float holdSum = 0.0;
     int moverCount = clamp(uFlCounts.x, 0, CX_FLUID_MAX_MOVERS);
     for (int i = 0; i < moverCount; i++)
     {
@@ -346,9 +359,17 @@ void main()
         float zGate = (1.0 - smoothstep(0.02, 0.16, zRel)) * (1.0 - smoothstep(1.8, 2.5, max(-zRel, 0.0)));
         if (zGate <= 1e-3) continue;
 
+        // Ankle-deep feet slap the surface and displace nothing; from the shin down the legs part the water,
+        // and from the waist down the trunk does.
+        float immersed = max(-zRel, 0.0);
+        float wading = smoothstep(0.03, 0.55, immersed) * zGate;
+        float bodyR = max(mp.w, 0.28) * mix(0.58, 0.95, smoothstep(0.45, 1.2, immersed));
+        // A body narrower than the grid resolves is widened, and its hump lowered to keep the displaced volume.
+        float r = max(bodyR, dx * 1.3);
+        float resolved = (bodyR * bodyR) / (r * r);
+
         vec2 d = worldXY - mp.xy;
-        float r = max(mp.w, 0.28);
-        float outer = r * 2.3;
+        float outer = r * 3.6;
         float d2 = dot(d, d);
         if (d2 >= outer * outer) continue;
 
@@ -359,53 +380,67 @@ void main()
         float gCore = exp(-d2 / (r * r * 0.52));
         float ringD = (dist - r * 1.05) / (r * 0.44);
         float gRing = exp(-ringD * ringD);
-        float w = mv.w * zGate;
 
         if (spd > 0.15)
         {
             vec2 fwd = relVel / spd;
-            float align = dot(rad, fwd);
-            // Clear 3-regime speed progression:
-            //   Slow walk (< 2.1 m/s): gentle swishing V-ripples + faint ankle lace, ZERO splashes.
-            //   Normal run (2.2..4.2 m/s): lively ripples, distinct translucent lacy wake foam, crisp water droplets.
-            //   Fast sprint (> 4.2 m/s): strong surging wake, richer froth, energetic droplets + light spray mist.
-            float swish   = smoothstep(0.15, 2.0, spd);
-            float runT    = smoothstep(2.1, 3.8, spd);
-            float sprintT = smoothstep(4.1, 5.8, spd);
-
-            float bow = (align * gRing * 1.25 - 0.45 * gCore) * (0.28 + 1.05 * runT + 0.45 * sprintT) * swish * zGate;
-            vh += bow * (2.6 * dt);
-
-            // Soft lacy wake foam along bow and twin trailing flanks so NS vortices twist them into spirals.
-            vec2 side = vec2(-fwd.y, fwd.x);
-            float across = abs(dot(d, side));
             float along = dot(d, fwd);
-            float flankD = (across - r * 0.72) / (r * 0.42);
-            float gFlank = exp(-flankD * flankD) * smoothstep(r * 0.4, -r * 0.6, along);
-            float wakeTarget = 0.22 * swish + 0.56 * runT + 0.22 * sprintT;
-            float wakeMask = clamp(gCore * 0.55 + gRing * (0.35 + 0.65 * max(align, 0.0)) + gFlank * 0.85, 0.0, 1.0);
-            float wakeRate = (0.65 * swish + 3.1 * runT + 1.6 * sprintT) * wakeMask * zGate;
-            foamAdd += wakeRate * max(0.0, 1.0 - prevC.b / max(wakeTarget, 0.05));
+            float across = dot(d, vec2(-fwd.y, fwd.x));
+            float align = dot(rad, fwd);
 
-            if (runT > 0.04)
+            // Bow hump ahead, equal trough astern (zero net volume). Its height is 0.8 of the stagnation head
+            // v^2 / 2g, saturating at CX_RIP_BOW_MAX: past that the water leaves the surface as spray.
+            float head = spd * spd * (0.8 / (2.0 * 9.81));
+            float bow = CX_RIP_BOW_MAX * (1.0 - exp(-head / CX_RIP_BOW_MAX)) * wading * resolved;
+            // Each stride pumps the hump. The phase is the mover's position, not time, so a change of speed
+            // changes the stride rate without a phase jump.
+            float stride = 0.5 + 0.25 * (sin(mp.x * CX_RIP_STRIDE_K) + sin(mp.y * CX_RIP_STRIDE_K));
+            float sig = r * 0.75;
+            float holdH = bow * (0.55 + 0.9 * stride) * 1.6487 * (along / sig) * exp(-d2 / (2.0 * sig * sig));
+            // Holding the surface to the profile bounds the wake at every speed, where an added force would
+            // resonate as the mover crosses the wave speed.
+            float rate = 16.0 * smoothstep(0.15, 0.8, spd) * exp(-d2 / (4.5 * sig * sig)) * zGate;
+            holdRate += rate;
+            holdSum += rate * holdH;
+
+            // Aeration: a walk breaks no water. Foam starts where the bow wave breaks (about 1.8 m/s for a leg)
+            // and is laid as a collar at the bow and a short churned patch astern, never the whole footprint.
+            float aer = smoothstep(1.8, 5.5, spd) * smoothstep(0.02, 0.35, immersed) * zGate;
+            if (aer > 1e-3)
             {
-                float mSpl = (gRing * (0.50 + 0.50 * max(align, 0.0)) + gCore * 0.25)
-                           * zGate * (0.68 * runT + 1.15 * sprintT);
+                float trail = exp(-(across * across) / (r * r))
+                            * smoothstep(-2.6 * r, -0.6 * r, along) * (1.0 - smoothstep(-0.4 * r, 0.3 * r, along));
+                float churn = clamp(gRing * (0.25 + 0.75 * max(align, 0.0)) + 0.8 * trail, 0.0, 1.0);
+                float foamCap = 0.7 * aer;
+                foamAdd += 7.0 * aer * churn * max(0.0, 1.0 - prevC.b / max(foamCap, 0.05));
+            }
+
+            float spray = smoothstep(1.8, 5.0, spd) * zGate;
+            if (spray > 0.02)
+            {
+                float mSpl = (gRing * (0.50 + 0.50 * max(align, 0.0)) + gCore * 0.25) * (3.2 * spray);
                 splashDrive += mSpl;
                 splashDir += (rad * 0.72 + fwd * 0.45) * mSpl;
             }
         }
-        else
+
+        // Entry and shallows: the hit of a body meeting the surface. Two things drive it. Feet coming down through
+        // the surface (a jump, a bank, a step: judged by where the feet were a step ago, so a drop straight to the
+        // knee still counts), and feet running through water too shallow to part, where each footfall slaps it.
+        // Both plunge a dimple, throw a ring, froth the spot and splash. Shin-deep and deeper, the bow wake above
+        // takes over.
+        float wasImmersed = max(immersed + mv.z * dt, 0.0);
+        float shallow = 1.0 - smoothstep(0.10, 0.45, min(immersed, wasImmersed));
+        float footfall = max(sin(mp.x * CX_RIP_STRIDE_K) + sin(mp.y * CX_RIP_STRIDE_K), 0.0) * 0.5;
+        float slap = smoothstep(1.8, 5.0, spd) * (0.45 + 0.75 * footfall);
+        float sink = clamp(-mv.z * 0.45 + slap, 0.0, 1.6) * shallow * zGate;
+        if (sink > 0.18)
         {
-            float plunge = clamp(-mv.z * 0.45, 0.0, 1.6);
-            if (plunge > 0.18)
-            {
-                vh += (-gCore * 1.6 + gRing * 1.2) * plunge * w * (2.4 * dt);
-                foamAdd += plunge * 0.65 * gCore * w;
-                float pSpl = plunge * gRing * w * 0.75;
-                splashDrive += pSpl;
-                splashDir += rad * pSpl;
-            }
+            vh += (-gCore * 1.6 + gRing * 1.2) * sink * (4.0 * dt);
+            foamAdd += sink * 2.8 * (gCore + 0.5 * gRing) * max(0.0, 1.0 - prevC.b / 0.55);
+            float pSpl = sink * (gRing + 0.4 * gCore) * 1.6;
+            splashDrive += pSpl;
+            splashDir += rad * pSpl;
         }
     }
 
@@ -448,9 +483,12 @@ void main()
             splashDir += rad * wSpl;
         }
 
+        // A walker's wake capsule is its air slipstream and outlives the walker by seconds; in water the walker is
+        // a mover above, so only projectile and combat wakes stir the surface here.
         int kn = min(uImpCounts.y, 8);
         for (int i = 0; i < kn; i++)
         {
+            if (((uImpCounts.w >> (8 + i)) & 1) != 0) continue;
             vec4 ws = uImpWakeStart[i];
             vec4 we = uImpWakeEnd[i];
             vec2 seg = we.xy - ws.xy;
@@ -470,12 +508,6 @@ void main()
             if (zGate <= 1e-3) continue;
 
             vec2 off = worldXY - closest.xy;
-            // Avoid double-counting the player's own impulse wake alongside uFlMoverPos[0].
-            if (moverCount > 0)
-            {
-                vec2 dp0 = we.xy - uFlMoverPos[0].xy;
-                if (dot(dp0, dp0) < 1.1) continue;
-            }
             float outer = ws.w + 0.85;
             float d2 = dot(off, off);
             if (d2 >= outer * outer) continue;
@@ -488,7 +520,7 @@ void main()
             float w = we.w * impGain * zGate * m;
 
             vh += (m - 0.35) * w * (1.9 * dt);
-            foamAdd += w * 0.45;
+            foamAdd += w * 0.45 * max(0.0, 1.0 - prevC.b / 0.35);
             float kSpl = w * 0.35;
             splashDrive += kSpl;
             splashDir += (rad * 0.7 + along * 0.4) * kSpl;
@@ -543,17 +575,15 @@ void main()
         }
     }
 
-    // (e) Vorticity-driven eddy chop and lacy wake froth behind piers, boulders, runners, and plunge pools.
+    // (e) Vorticity-driven eddy chop behind piers, boulders, and plunge pools. Rotation alone aerates nothing,
+    // so an eddy lays no foam: foam comes from where the surface breaks.
     if (vortMag > 0.50)
         vh += sin(worldXY.x * 3.7 - worldXY.y * 2.9 + uFlTime.y * 7.5) * clamp((vortMag - 0.50) * 0.26, 0.0, 0.65) * dt;
-    if (vortMag > 0.80)
-    {
-        float vTarget = clamp((vortMag - 0.80) * 0.14, 0.0, 0.34);
-        foamAdd += (vortMag - 0.80) * 0.32 * max(0.0, 1.0 - prevC.b / max(vTarget, 0.05));
-    }
 
     vh = clamp(vh, -3.5, 3.5);
     float hNew = clamp(hC + vh * dt, -0.28, 0.28);
+    if (holdRate > 1e-4)
+        hNew = clamp(mix(hNew, holdSum / holdRate, 1.0 - exp(-holdRate * dt)), -0.28, 0.28);
 
     if (abs(hNew) < 1e-5 && abs(vh) < 1e-4)
     {
@@ -605,7 +635,7 @@ void main()
         float rockHit = smoothstep(0.48, 0.88, dot(rDir, -wallN));
         float rTarget = clamp((riverSpd - 0.80) * 0.36 * rockHit * wallEdge * riverFoamMult, 0.0, 0.62);
         if (rTarget > 0.04)
-            foamAdd += (rTarget * 2.0) * max(0.0, 1.0 - prevFoam / max(rTarget, 0.05));
+            foamAdd += (rTarget * 4.5) * max(0.0, 1.0 - prevFoam / max(rTarget, 0.05));
     }
 
     // (ii) Waves washing over half-submerged beams, rocks, and ledges inside open water (zero static floor).
@@ -627,7 +657,12 @@ void main()
         foamAdd += clamp(breakDrive, 0.0, 2.2) * capBoost * max(0.0, 1.0 - prevFoam / 0.85);
     }
 
-    float foamDecay = mix(0.70, 0.24, sponge);
+    // Thin foam is a film of bubbles that bursts in about a second on fresh water and lasts longer on an open
+    // sea; only a dense raft (a whitecap, a plunge pool) holds together. So a runner's lace is gone moments
+    // after they pass, and no speed leaves a long white trail.
+    float thinDecay = mix(1.6, 0.9, openness);
+    float raftDecay = mix(thinDecay, 0.24, smoothstep(0.45, 0.85, prevFoam));
+    float foamDecay = mix(max(0.70, raftDecay), raftDecay, sponge);
     float foam = clamp(prevFoam * exp(-foamDecay * dt) + foamAdd * dt, 0.0, 1.0);
     float instEnergy = clamp(abs(hNew) * 6.0 + abs(vh) * 0.55 + foam * 0.5, 0.0, 1.0);
     float energy = clamp(mix(prevC.a * exp(-1.8 * dt), instEnergy, clamp(5.0 * dt, 0.0, 1.0)), 0.0, 1.0);
@@ -782,7 +817,7 @@ void main()
             }
         }
 
-        // (B) Wading creatures & spell shockwave plumes (speed-gated: slow walk = 0, run = crisp droplets, sprint = spray).
+        // (B) Wading creatures & spell shockwave plumes (none at a walk, droplets rising with speed, mist at a sprint).
         float evt = splashDrive * uFlLook.w;
         if (evt > 0.24)
         {

@@ -1302,7 +1302,7 @@ void main()
         float vertDepth = rawDepth * rayZScale;
         float shoreBand = (1.0 - smoothstep(0.0, 0.36, vertDepth)) * flatFactor * min(surfEnergy, 1.0);
         // Disable static procedural corner/wall foam inside the live NS clipmap so calm corners stay clean
-        // and only active wave impacts, wakes, and vortices paint foam.
+        // and only active wave impacts and wakes paint foam. An eddy paints none: spin aerates nothing.
         float staticContactGate = 1.0 - nsW;
         float contactMask = max(shoreBand, obsEdge * (0.82 * min(surfEnergy, 1.0))) * flatFactor * staticContactGate;
 
@@ -1394,9 +1394,8 @@ void main()
         }
 
         float advDensity = clamp(advRaw * 0.96, 0.0, 1.05);
-        float vortDensity = smoothstep(1.15, 3.8, nsVort) * 0.24 * nsW;
         float contactDensity = contactMask * clamp(0.68 + vDispZ * 3.8 + 0.28 * sin(simT * 2.2 - vertDepth * 10.0), 0.25, 1.45);
-        float flatDensity = max(max(max(advDensity, vortDensity), contactDensity), max(max(seaDensity, riverFoamMask), poolPlungeMask)) * foamGain;
+        float flatDensity = max(max(advDensity, contactDensity), max(max(seaDensity, riverFoamMask), poolPlungeMask)) * foamGain;
 
         if (flatDensity > 0.015 || fallW > 0.01)
         {
