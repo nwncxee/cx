@@ -585,6 +585,86 @@ internal static partial class GpuGolden
                                     $"FluidBob probe: calm=({calm.X:F3},{calm.Y:F3},{calm.Z:F3}), ocean={ocean.X:F3}");
                             }
                         }
+
+                        // Dry-hull obstacle wet-collar probe (FlagFftReady | FlagObsReady):
+                        // - Open harbor [16..48]^2 (B=0.90) with a 6x6m dry static ship hull [29..35]^2
+                        // - Enclosed calm fountain [6..14]^2 (B=0.0) with a 2x2m dry static prop [9..11]^2
+                        // - Dry land around (56, 56), >8m from any wet texel
+                        for (int y = 0; y < NsGoldObsN; y++)
+                        {
+                            float wy = (y + 0.5f) * (span / NsGoldObsN);
+                            for (int x = 0; x < NsGoldObsN; x++)
+                            {
+                                float wx = (x + 0.5f) * (span / NsGoldObsN);
+                                int b = (y * NsGoldObsN + x) * 4;
+                                bool inHarbor = wx >= 16f && wx <= 48f && wy >= 16f && wy <= 48f;
+                                bool inShipHull = wx >= 29f && wx <= 35f && wy >= 29f && wy <= 35f;
+                                bool inFountain = wx >= 6f && wx <= 14f && wy >= 6f && wy <= 14f;
+                                bool inFountainProp = wx >= 9f && wx <= 11f && wy >= 9f && wy <= 11f;
+                                if (inHarbor && !inShipHull)
+                                {
+                                    obsData[b] = (Half)0f; obsData[b + 1] = (Half)0f; obsData[b + 2] = (Half)0.90f; obsData[b + 3] = (Half)0f;
+                                }
+                                else if (inFountain && !inFountainProp)
+                                {
+                                    obsData[b] = (Half)0f; obsData[b + 1] = (Half)0f; obsData[b + 2] = (Half)0f; obsData[b + 3] = (Half)0f;
+                                }
+                                else
+                                {
+                                    obsData[b] = (Half)1f; obsData[b + 1] = (Half)0f; obsData[b + 2] = (Half)0f; obsData[b + 3] = (Half)(-1f);
+                                }
+                            }
+                        }
+                        vk.Upload(obsImg, 0, 0, MemoryMarshal.AsBytes(obsData.AsSpan()));
+
+                        // Zero sim height inside the dry ship interior [30..34]^2 (matching cx_flrip_cs).
+                        for (int y = 0; y < 64; y++)
+                        {
+                            float wy = (y + 0.5f) * (span / 64f);
+                            for (int x = 0; x < 64; x++)
+                            {
+                                float wx = (x + 0.5f) * (span / 64f);
+                                bool dryInterior = wx >= 30f && wx <= 34f && wy >= 30f && wy <= 34f;
+                                float h = dryInterior ? 0f : (0.2f + 0.05f * (wx - 32f) - 0.03f * (wy - 32f));
+                                int b = (y * 64 + x) * 4;
+                                simData[b] = (Half)h;
+                            }
+                        }
+                        vk.Upload(simImg, 0, 0, MemoryMarshal.AsBytes(simData.AsSpan()));
+
+                        Array.Clear(reqs, 0, reqs.Length);
+                        reqs[0] = new Vector4(32f, 32f, 3.0f, 1f); // auto static ship in open harbor dry hull
+                        reqs[1] = new Vector4(10f, 10f, 1.0f, 1f); // auto dry prop in enclosed calm fountain
+                        reqs[2] = new Vector4(56f, 56f, 1.5f, 1f); // auto dry prop deep on dry land
+                        reqs[3] = new Vector4(32f, 32f, 3.0f, 2f); // calm static ship in open harbor dry hull
+                        FluidBlock bobObsBlk = MakeBlock(span, 1f / 60f, Vector2.Zero,
+                                                         FluidWater.FlagFftReady | FluidWater.FlagObsReady, Vector4.Zero);
+                        MemoryMarshal.Write(bobUboArr, in bobObsBlk);
+
+                        var bcl2 = new CommandList("gold flbob obs", 1 << 14, log);
+                        bcl2.UpdateBuffer(fluidUbo, 0, bobUboArr);
+                        bcl2.UpdateBuffer(bobIn, 0, MemoryMarshal.AsBytes(reqs.AsSpan()));
+                        bcl2.SetPipeline(bobPipe);
+                        bcl2.BindSet(0, new BindSet(ubos[..nu], ssbos[..ns], sampled[..nt], default));
+                        bcl2.Dispatch(2);
+                        bcl2.CopyBuffer(new CopyBufferCmd(bobOut, 0, bobRead, 0, 64));
+                        if (vk.Submit(bcl2))
+                        {
+                            Span<Vector4> resObs = stackalloc Vector4[4];
+                            if (vk.ReadBack(bobRead, MemoryMarshal.AsBytes(resObs)))
+                            {
+                                Vector4 shipAuto = resObs[0], fntAuto = resObs[1], landAuto = resObs[2], shipCalm = resObs[3];
+                                check.Expect(shipAuto.W > 0.75f && shipAuto.X > 0.55f
+                                          && shipAuto.Y > 0.015f && shipAuto.Z < -0.005f,
+                                    $"FluidBob dry ship auto recovers harbor openness & collar ripples: ({shipAuto.X:F3},{shipAuto.Y:F3},{shipAuto.Z:F3},open={shipAuto.W:F3})");
+                                check.Expect(fntAuto.W < 0.05f,
+                                    $"FluidBob dry prop in enclosed calm fountain stays suppressed (open={fntAuto.W:F3}, dispZ={fntAuto.X:F3})");
+                                check.Expect(landAuto.W < 0.01f && MathF.Abs(landAuto.X) < 0.01f,
+                                    $"FluidBob dry prop deep on land returns zero (open={landAuto.W:F3}, dispZ={landAuto.X:F3})");
+                                check.Expect(shipCalm.W < 0.01f && shipCalm.X > 0.10f && shipCalm.X < 0.35f,
+                                    $"FluidBob dry ship calm suppresses FFT while reading collar ripples (open={shipCalm.W:F3}, dispZ={shipCalm.X:F3})");
+                            }
+                        }
                     }
                 }
                 finally

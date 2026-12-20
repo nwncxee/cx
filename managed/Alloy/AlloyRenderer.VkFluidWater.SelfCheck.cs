@@ -157,6 +157,9 @@ public sealed unsafe partial class AlloyRenderer
 
             // 11. Upright water-look panes leave the fluid path and keep stock water; ownership survives a reset.
             CheckFluidUprightRelease(check);
+
+            // 12. Bobbing static placeables update cull boxes without thrashing StaticBoxGen / StaticBatchGen.
+            CheckStaticBobbingBoxGen(check);
         }
         finally
         {
@@ -881,6 +884,169 @@ public sealed unsafe partial class AlloyRenderer
             if (objB.Value != 0 && SceneDb.Objects.Valid(objB)) SceneDb.Objects.Free(objB);
             if (worldScene.Value != 0 && SceneDb.Scenes.Valid(worldScene))
             {
+                SceneDb.SceneIsWorld[worldScene.Index] = false;
+                SceneDb.Scenes.Free(worldScene);
+            }
+            if (model != null) DrawRecipe.Forget(model);
+            DrawRecipe.Pump();
+            DrawRecipe.Pump();
+            MeshArena.FrameEdgeForCheck();
+            SceneDb.Objects.TakeDirty();
+            SceneDb.Parts.TakeDirty();
+        }
+    }
+
+    /// <summary>Regression check verifying that a bobbing <c>ObjFlag.Static | ObjFlag.Placeable</c> slot updates
+    /// <c>_oBox</c>/<c>_dBox</c> inside <see cref="DbWriteWorldBox"/> without incrementing <see cref="StaticBoxGen"/>
+    /// or <c>_staticBox.BatchGen</c>, while a stationary static move still increments <see cref="StaticBoxGen"/>.</summary>
+    private static void CheckStaticBobbingBoxGen(Checker check)
+    {
+        DbId worldScene = default, boat = default, part = default;
+        Mdl.ModelDef? model = null;
+        int slot = -1;
+        int keepBoxGen = StaticBoxGen, keepBatchGen = _staticBox.BatchGen;
+        Box keepOBox = default;
+        CullBox keepDBox = default;
+        DbList? prevList = null;
+        bool wasEnabled = Water.Enabled.V, wasFluid = Water.Fluid.V;
+        try
+        {
+            worldScene = SceneDb.Scenes.Alloc();
+            boat = SceneDb.Objects.Alloc();
+            part = SceneDb.Parts.Alloc();
+            if (worldScene.IsNull || boat.IsNull || part.IsNull)
+            {
+                check.Expect(false, "allocated temporary SceneDb objects for static bobbing box-gen check");
+                return;
+            }
+            int sci = worldScene.Index, oi = boat.Index, pi = part.Index;
+            SceneDb.SceneIsWorld[sci] = true;
+            prevList = SceneDb.SceneObjects[sci];
+            var list = new DbList();
+            list.Add(boat);
+            SceneDb.SceneObjects[sci] = list;
+
+            var mesh = new Mdl.MeshDef
+            {
+                Positions = [new(-2f, -1f, -0.5f), new(2f, -1f, -0.5f), new(2f, 1f, 0.5f), new(-2f, 1f, 0.5f)],
+                Normals = [Vector3.UnitZ, Vector3.UnitZ, Vector3.UnitZ, Vector3.UnitZ],
+                Indices = [0u, 1u, 2u, 0u, 2u, 3u],
+                BMin = new(-2f, -1f, -0.5f),
+                BMax = new(2f, 1f, 0.5f),
+                Textures = ["", "", "", ""],
+            };
+            model = new Mdl.ModelDef
+            {
+                Name = "plc_boat01",
+                ContentHash = 0xB0A7_B0B1uL,
+                Nodes =
+                [
+                    new Mdl.NodeDef { Name = "root", Index = 0, Kind = Mdl.NodeKind.Dummy },
+                    new Mdl.NodeDef { Name = "hull", Index = 1, Parent = 0, Kind = Mdl.NodeKind.TriMesh, Mesh = mesh },
+                ],
+            };
+            int recipe = DrawRecipe.Intern(model, 1, plan: false);
+            check.Expect(recipe >= 0 && DrawRecipe.Range(recipe) > 0,
+                "static bobbing box-gen fixture interned a recipe with a resident MeshArena range");
+            if (recipe < 0 || DrawRecipe.Range(recipe) <= 0) return;
+
+            DbFeed.InitObject(oi);
+            DbFeed.InitPart(pi);
+            SceneDb.ObjKindOf[oi] = ObjKind.Model;
+            SceneDb.ObjModel[oi] = model;
+            SceneDb.ObjScene[oi] = worldScene;
+            SceneDb.ObjFlags[oi] = ObjFlag.Placeable | ObjFlag.Static;
+            SceneDb.ObjRunRoot[oi] = boat;
+            SceneDb.ObjScale[oi] = 1f;
+            SceneDb.ObjVisible[oi] = true;
+            SceneDb.ObjWorld[oi] = Matrix4x4.CreateTranslation(10f, 10f, 2.0f);
+            SceneDb.HitObjBMin[oi] = new Vector3(8f, 9f, 1.5f);
+            SceneDb.HitObjBMax[oi] = new Vector3(12f, 11f, 2.5f);
+            SceneDb.ObjPartFirst[oi] = pi;
+            SceneDb.ObjPartCount[oi] = 1;
+            SceneDb.PartObj[pi] = boat;
+            SceneDb.PartModel[pi] = model;
+            SceneDb.PartNode[pi] = 1;
+            SceneDb.PartWorld[pi] = SceneDb.ObjWorld[oi];
+            SceneDb.PartEnabled[pi] = true;
+            SceneDb.PartMerged[pi] = false;
+            SceneDb.PartFade[pi] = 1f;
+            SceneDb.PartAlpha[pi] = 1f;
+            DrawRecipe.Assign(pi, recipe);
+            slot = DbSeat(pi, recipe);
+            if (slot < 0)
+            {
+                check.Expect(false, "seated static boat slot for box-gen check");
+                return;
+            }
+            keepOBox = _oBox[slot];
+            keepDBox = _dBox[slot];
+
+            // Stationary static move past StaticBoxEps MUST increment StaticBoxGen.
+            FluidWater.Reset();
+            int gen0 = StaticBoxGen;
+            Matrix4x4 m0 = Matrix4x4.CreateTranslation(10f, 10f, 2.0f);
+            Matrix4x4 m1 = Matrix4x4.CreateTranslation(10f, 10f, 2.25f);
+            DbWriteWorldBox(slot, recipe, in m0);
+            int genAfterSeed = StaticBoxGen;
+            DbWriteWorldBox(slot, recipe, in m1);
+            check.Expect(StaticBoxGen == genAfterSeed + 1,
+                $"stationary static placeable move increments StaticBoxGen ({genAfterSeed} -> {StaticBoxGen}, start={gen0})");
+
+            // Activate buoyancy on the static boat and verify DbWriteWorldBox updates _oBox without bumping StaticBoxGen.
+            Water.Enabled.SetTransient(true);
+            Water.Fluid.SetTransient(true);
+            byte[] buoy2da = System.Text.Encoding.UTF8.GetBytes(
+                "2DA V2.0\r\nDEFAULT: ****\r\n   Label ModelName CxBuoyancy\r\n0  Boat  plc_boat01  1.5\r\n");
+            FluidWater.LoadBuoyancyTableForTest(buoy2da);
+            ReadOnlySpan<FluidWaterBox> boxes = [new FluidWaterBox { MinX = 0f, MaxX = 20f, MinY = 0f, MaxY = 20f, WaterZ = 2.0f }];
+            FluidWater.SetWaterBoxes(boxes);
+            FluidWater.Frame(worldScene, 900, new Vector3(10f, 10f, 2.0f), Vector2.Zero, 0f, 0.016f);
+            ReadOnlySpan<DbId> ids = [boat];
+            ReadOnlySpan<Vector4> wave = [new Vector4(0.30f, 0.10f, -0.10f, 0.9f)];
+            FluidWater.ApplyBuoyancySamples(ids, wave);
+            for (int f = 0; f < 30; f++)
+                FluidWater.Frame(worldScene, 901 + f, new Vector3(10f, 10f, 2.0f), Vector2.Zero, 0f, 0.016f);
+            check.Expect(FluidWater.IsObjectBobbing(oi), "static boat fixture is actively bobbing");
+
+            int genBob0 = StaticBoxGen, batchBob0 = _staticBox.BatchGen;
+            Matrix4x4 m2 = Matrix4x4.CreateTranslation(10f, 10f, 2.50f);
+            DbWriteWorldBox(slot, recipe, in m2);
+            check.Expect(StaticBoxGen == genBob0 && _staticBox.BatchGen == batchBob0
+                      && MathF.Abs(_oBox[slot].Min.Z - 2.0f) < 1e-3f
+                      && MathF.Abs(_oBox[slot].Max.Z - 3.0f) < 1e-3f,
+                $"bobbing static placeable updates _oBox without bumping StaticBoxGen/BatchGen (gen={genBob0}->{StaticBoxGen}, batch={batchBob0}->{_staticBox.BatchGen}, z={_oBox[slot].Min.Z:F2}..{_oBox[slot].Max.Z:F2})");
+        }
+        finally
+        {
+            Water.Enabled.SetTransient(wasEnabled);
+            Water.Fluid.SetTransient(wasFluid);
+            FluidWater.Reset();
+            if (slot >= 0)
+            {
+                _oBox[slot] = keepOBox;
+                _dBox[slot] = keepDBox;
+            }
+            StaticBoxGen = keepBoxGen;
+            _staticBox.BatchGen = keepBatchGen;
+            if (part.Value != 0 && SceneDb.Parts.Valid(part))
+            {
+                DrawRecipe.Assign(part.Index, -1);
+                DbRelease(part.Index);
+                SceneDb.Parts.Free(part);
+            }
+            if (boat.Value != 0 && SceneDb.Objects.Valid(boat))
+            {
+                SceneDb.ObjVisible[boat.Index] = false;
+                SceneDb.ObjFlags[boat.Index] = ObjFlag.None;
+                SceneDb.ObjKindOf[boat.Index] = ObjKind.Free;
+                SceneDb.ObjScene[boat.Index] = default;
+                SceneDb.ObjRunRoot[boat.Index] = default;
+                SceneDb.Objects.Free(boat);
+            }
+            if (worldScene.Value != 0 && SceneDb.Scenes.Valid(worldScene))
+            {
+                SceneDb.SceneObjects[worldScene.Index] = prevList;
                 SceneDb.SceneIsWorld[worldScene.Index] = false;
                 SceneDb.Scenes.Free(worldScene);
             }

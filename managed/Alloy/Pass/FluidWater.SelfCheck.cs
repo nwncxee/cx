@@ -1198,6 +1198,108 @@ internal static partial class FluidWater
                 SceneDb.Objects.Free(crate);
             }
 
+            // Static placeable coverage: large 12m hull (radius > 3.0m), border static placeable vs border tile,
+            // offset-pivot static placeable, and stacked water boxes (upper Z=5 pin 0, lower Z=0 pin 1.0).
+            DbId bigShip = SceneDb.Objects.Alloc();
+            DbId borderShip = SceneDb.Objects.Alloc();
+            DbId borderTile = SceneDb.Objects.Alloc();
+            DbId offsetBoat = SceneDb.Objects.Alloc();
+            DbId stackedBoat = SceneDb.Objects.Alloc();
+            int[] staticIdx = [];
+            try
+            {
+                if (!bigShip.IsNull && !borderShip.IsNull && !borderTile.IsNull && !offsetBoat.IsNull && !stackedBoat.IsNull)
+                {
+                    int bsi = bigShip.Index, bdi = borderShip.Index, bti2 = borderTile.Index, ofi = offsetBoat.Index, sti = stackedBoat.Index;
+                    staticIdx = [bsi, bdi, bti2, ofi, sti];
+                    var staticList = new DbList();
+                    staticList.Add(bigShip); staticList.Add(borderShip); staticList.Add(borderTile);
+                    staticList.Add(offsetBoat); staticList.Add(stackedBoat);
+                    SceneDb.SceneObjects[sci] = staticList;
+
+                    ReadOnlySpan<FluidWaterBox> stackedBoxes =
+                    [
+                        new FluidWaterBox { MinX = 0f, MaxX = 20f, MinY = 0f, MaxY = 20f, WaterZ = 2.0f },
+                        new FluidWaterBox { MinX = 30f, MaxX = 50f, MinY = 0f, MaxY = 20f, WaterZ = 5.0f, HasZoneBuoyancy = true, ZoneBuoyancyMilli = 0u },
+                        new FluidWaterBox { MinX = 30f, MaxX = 50f, MinY = 0f, MaxY = 20f, WaterZ = 0.0f, HasZoneBuoyancy = true, ZoneBuoyancyMilli = 1000u },
+                    ];
+                    SetWaterBoxes(stackedBoxes);
+
+                    SetupObj(bsi, bigShip, ObjFlag.Placeable | ObjFlag.Static,
+                        new Vector3(10f, 10f, 2.0f), new Vector3(4f, 8f, 1.5f), new Vector3(16f, 12f, 3.0f),
+                        new ModelDef { Name = "plc_boat01" });
+                    SetupObj(bdi, borderShip, ObjFlag.Placeable | ObjFlag.Static | ObjFlag.Border,
+                        new Vector3(10f, 15f, 2.0f), new Vector3(8f, 14f, 1.5f), new Vector3(12f, 16f, 2.8f),
+                        new ModelDef { Name = "plc_boat01" });
+                    SetupObj(bti2, borderTile, ObjFlag.Tile | ObjFlag.Static | ObjFlag.Border,
+                        new Vector3(10f, 15f, 2.0f), new Vector3(5f, 10f, 1.5f), new Vector3(15f, 20f, 2.5f),
+                        new ModelDef { Name = "plc_boat01" });
+                    // Pivot sits at X=-4 (outside WaterBox [0..20]) while hit bounds center sits at X=4 (inside).
+                    SetupObj(ofi, offsetBoat, ObjFlag.Placeable | ObjFlag.Static,
+                        new Vector3(-4f, 5f, 2.0f), new Vector3(2f, 4f, 1.5f), new Vector3(6f, 6f, 2.7f),
+                        new ModelDef { Name = "plc_boat01" });
+                    // Unnamed static placeable resting at lower Z=0.0 under an upper Z=5.0 water box pinned to 0.
+                    SetupObj(sti, stackedBoat, ObjFlag.Placeable | ObjFlag.Static,
+                        new Vector3(40f, 10f, 0.0f), new Vector3(38.5f, 9f, -0.5f), new Vector3(41.5f, 11f, 0.8f),
+                        new ModelDef { Name = "plc_crate01" });
+
+                    Frame(sc, 710, new Vector3(10f, 10f, 2.0f), Vector2.Zero, 0f, 0.016f);
+                    Span<DbId> probeIds = stackalloc DbId[8];
+                    Span<Vector4> probeReqs = stackalloc Vector4[8];
+                    int np = PackBuoyancyProbes(probeIds, probeReqs);
+                    float bigShipR = 0f, offsetX = 0f;
+                    bool foundBig = false, foundOffset = false;
+                    for (int pi = 0; pi < np; pi++)
+                    {
+                        if (probeIds[pi] == bigShip) { foundBig = true; bigShipR = probeReqs[pi].Z; }
+                        if (probeIds[pi] == offsetBoat) { foundOffset = true; offsetX = probeReqs[pi].X; }
+                    }
+                    bool bdTracked = TryGetBuoyancyState(bdi, out _, out _, out _, out _, out bool bdProbe, out _);
+                    bool btTracked = TryGetBuoyancyState(bti2, out _, out _, out _, out _, out _, out _);
+                    bool stTracked = TryGetBuoyancyState(sti, out _, out _, out _, out _, out bool stProbe, out _);
+                    check.Expect(foundBig && MathF.Abs(bigShipR - 6.0f) < 1e-3f,
+                        $"large 12m static ship packs true half-extent radius 6.0m > 3.0m (found={foundBig}, r={bigShipR:F2})");
+                    check.Expect(bdTracked && bdProbe && !btTracked,
+                        $"border static placeable is tracked and probes while border tile is rejected (ship={bdProbe}, tile={btTracked})");
+                    check.Expect(foundOffset && MathF.Abs(offsetX - 4.0f) < 1e-3f,
+                        $"offset-pivot static placeable probes at AABB center inside water box (found={foundOffset}, x={offsetX:F2})");
+                    check.Expect(stTracked && stProbe,
+                        $"static placeable at lower Z=0.0 matches lower stacked water box (tracked={stTracked}, probe={stProbe})");
+
+                    ReadOnlySpan<DbId> bsOnly = [bigShip];
+                    ReadOnlySpan<Vector4> bsWave = [new Vector4(0.30f, 0.22f, -0.18f, 0.9f)];
+                    ApplyBuoyancySamples(bsOnly, bsWave);
+                    for (int f = 0; f < 60; f++)
+                        Frame(sc, 711 + f, new Vector3(10f, 10f, 2.0f), Vector2.Zero, 0f, 0.016f);
+                    bool bsOk = TryGetBuoyancyState(bsi, out float bsBob, out float bsTx, out float bsTy, out _, out _, out bool bsAct);
+                    check.Expect(bsOk && bsAct && bsBob > 0.20f && (MathF.Abs(bsTx) > 0.02f || MathF.Abs(bsTy) > 0.02f),
+                        $"large static ship bobs and tilts rigidly (bob={bsBob:F3}m, tilt=({bsTx:F3},{bsTy:F3}))");
+                }
+                else
+                {
+                    check.Expect(false, "allocated temporary SceneDb objects for static placeable buoyancy self-check");
+                }
+            }
+            finally
+            {
+                SceneDb.SceneObjects[sci] = list;
+                for (int i = 0; i < staticIdx.Length; i++)
+                {
+                    int oi = staticIdx[i];
+                    SceneDb.ObjVisible[oi] = false;
+                    SceneDb.ObjFlags[oi] = ObjFlag.None;
+                    SceneDb.ObjKindOf[oi] = ObjKind.Free;
+                    SceneDb.ObjScene[oi] = default;
+                    SceneDb.ObjRunRoot[oi] = default;
+                    SceneDb.HitObjClass[oi] = 0;
+                }
+                if (!stackedBoat.IsNull) SceneDb.Objects.Free(stackedBoat);
+                if (!offsetBoat.IsNull) SceneDb.Objects.Free(offsetBoat);
+                if (!borderTile.IsNull) SceneDb.Objects.Free(borderTile);
+                if (!borderShip.IsNull) SceneDb.Objects.Free(borderShip);
+                if (!bigShip.IsNull) SceneDb.Objects.Free(bigShip);
+            }
+
             Reset();
             check.Expect(!HasAnyBob && BuoyancyCount == 0 && !IsObjectBobbing(swi) && _s.BuoyByModel.Count == 0 && !_s.BuoyTableOverrideForTest,
                 "Reset() clears all buoyancy state and table override");
