@@ -153,6 +153,7 @@ internal sealed class QuickcastWindow
         _scale = MathF.Max(0.5f, scale);
 
         SpellbookKnobs.QuickcastPlacement.ResolveSize(_vw, _vh, MinDesignW * _scale, MinDesignH * _scale, 16f, out W, out H);
+        SpellbookKnobs.QuickcastPlacement.EnsureAnchored(_vw, _vh, W, H);
         SpellbookKnobs.QuickcastPlacement.ResolvePosition(_vw, _vh, W, H, _vw - W - 14f * _scale, (_vh - H) * 0.42f, out X, out Y);
         ComputeChromeRects();
         SyncMoverRect();

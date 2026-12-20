@@ -67,11 +67,18 @@ internal static unsafe class TabTargetFrame
             OnPlaced = _ =>
             {
                 RustHost.TabTargetSetFrameDragging(false);
-                TabTarget.FramePlacement.SavePosition(S.DragX, S.DragY);
+                TabTarget.FramePlacement.SavePosition(
+                    S.DragX, S.DragY, S.Rects.W, S.Rects.H, TextRig.ViewportW, TextRig.ViewportH);
             },
         };
         UiHost.SendToBack(w);
         S.Window = w;
+    }
+
+    internal static void Reanchor()
+    {
+        if (S.Rects.W > 0f && S.Rects.H > 0f)
+            TabTarget.FramePlacement.Reanchor(S.Rects.X, S.Rects.Y, S.Rects.W, S.Rects.H, TextRig.ViewportW, TextRig.ViewportH);
     }
 
     /// <summary>True while the player is dragging the target frame; pauses out-of-combat auto-clear mid-drag.</summary>
@@ -134,9 +141,27 @@ internal static unsafe class TabTargetFrame
 
         float scale = Metrics.Scale;
         bool moving = S.Frame?.Active ?? false;
-        bool placed = moving || TabTarget.FramePlaced.V;
-        float savedX = moving ? S.DragX : TabTarget.FrameX.V;
-        float savedY = moving ? S.DragY : TabTarget.FrameY.V;
+        bool placed = moving || TabTarget.FramePlacement.IsPlaced;
+        float savedX, savedY;
+        if (moving)
+        {
+            savedX = S.DragX;
+            savedY = S.DragY;
+        }
+        else if (placed)
+        {
+            float fw = MathF.Min(vw, MathF.Round(TabTargetCore.FrameBaseW * scale));
+            float fh = MathF.Min(vh, MathF.Round(TabTargetCore.FrameBaseH * scale));
+            TabTarget.FramePlacement.EnsureAnchored(vw, vh, fw, fh);
+            TabTarget.FramePlacement.ResolvePosition(vw, vh, fw, fh,
+                MathF.Round((vw - fw) * 0.5f), MathF.Round(TabTargetCore.FrameDefaultTop * scale),
+                out savedX, out savedY);
+        }
+        else
+        {
+            savedX = TabTarget.FrameX.V;
+            savedY = TabTarget.FrameY.V;
+        }
         bool hasPortrait = S.Portrait.Length > 0;
         TabTargetCore.FrameRects r = TabTargetCore.LayoutFrame(vw, vh, scale, placed, savedX, savedY, hasPortrait, TextRig.PortraitAspect);
         S.Rects = r;

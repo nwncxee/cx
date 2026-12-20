@@ -22,7 +22,7 @@ internal static unsafe class VoiceMenu
         public readonly VoicePanel Panel = new();
         public readonly ThemedSkin Skin = new();
         public ExtenderLog? Log;
-        public float HeldFacePx;
+        public float HeldFacePx, VpW, VpH;
         public IntPtr Category, Qc;
         public Window? Window;
         public Func<uint, string> Text = Native.TlkText;
@@ -50,7 +50,7 @@ internal static unsafe class VoiceMenu
         S.Panel.Select = static i => S.Select(S.Qc, i);
         S.Panel.Placed = static (x, y, bottom) =>
         {
-            ChatKnobs.VoicePlacement.SavePosition(x, y);
+            ChatKnobs.VoicePlacement.SavePosition(x, y, S.Panel.W, S.Panel.H, (int)S.VpW, (int)S.VpH);
             ChatKnobs.VoiceBottom.Set(bottom);
         };
         S.Panel.Resized = ChatKnobs.VoicePlacement.SaveWidth;
@@ -154,6 +154,7 @@ internal static unsafe class VoiceMenu
     /// hidden with the interface. With <paramref name="draw"/> it reaches the screen.</summary>
     internal static void Frame(long nowMs, GlyphAtlas? atlas, bool hidden, float vpW, float vpH, bool draw)
     {
+        S.VpW = vpW; S.VpH = vpH;
         VoicePanel p = S.Panel;
         p.Floating = ChatKnobs.Voice.V == ChatKnobs.VoiceFloating;
         p.Opacity = ChatKnobs.VoiceOpacity.V;
@@ -162,7 +163,22 @@ internal static unsafe class VoiceMenu
         ChatWindow? main = ChatService.MainWindow;
         if (atlas == null || main == null || p.Alpha <= 0f) return;
         GlyphAtlas drawAtlas = draw ? VoiceAtlas(atlas) : atlas;
-        (float, float, float)? spot = ChatKnobs.VoicePlaced.V ? (ChatKnobs.VoiceX.V, ChatKnobs.VoiceY.V, ChatKnobs.VoiceBottom.V) : null;
+        (float, float, float)? spot = null;
+        if (ChatKnobs.VoicePlaced.V)
+        {
+            if (ChatKnobs.VoicePlacement.HasAnchor && vpW > 0f && vpH > 0f)
+            {
+                float refW = p.W > 0f ? p.W : MathF.Max(VoicePanel.MinW, ChatKnobs.VoiceW.V);
+                float refH = MathF.Max(1f, ChatKnobs.VoiceBottom.V - ChatKnobs.VoiceY.V);
+                ChatKnobs.VoicePlacement.ResolvePosition((int)vpW, (int)vpH, refW, refH,
+                    ChatKnobs.VoiceX.V, ChatKnobs.VoiceY.V, out float sx, out float sy);
+                spot = (sx, sy, sy + refH);
+            }
+            else
+            {
+                spot = (ChatKnobs.VoiceX.V, ChatKnobs.VoiceY.V, ChatKnobs.VoiceBottom.V);
+            }
+        }
         p.Layout(drawAtlas, (main.X, main.Y, main.W, main.H), spot, ChatKnobs.VoiceW.V, ChatKnobs.VoiceGrow.V == ChatKnobs.VoiceUp, vpW, vpH);
         Skin? skin = draw ? S.Skin.Begin(S.Log) : null;
         ReadOnlySpan<float> verts = p.Build(drawAtlas, skin);

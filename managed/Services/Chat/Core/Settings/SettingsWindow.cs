@@ -123,6 +123,9 @@ public sealed partial class SettingsWindow
     /// exclusivity (clear TellsHere on all other windows — the panel only sees one window).</summary>
     public bool TellsHereChanged;
 
+    /// <summary>Set true when the user changed the window's anchor mode; the shell re-captures the live offset and saves.</summary>
+    public bool AnchorChanged;
+
     /// <summary>The tab the chosen category edits, or -1 for the window / add entries.</summary>
     public int CategoryTab => (uint)Panel.Category < (uint)_catTab.Length ? _catTab[Panel.Category] : -1;
 
@@ -160,6 +163,7 @@ public sealed partial class SettingsWindow
                   "The frame and its shadow hide until the pointer is over the window.");
         AddToggle(rows, SetAct.LockWin, "Lock window", win.Locked, 0,
                   "No moving, resizing or tab dragging on this window.");
+        AddDropdown(rows, SetAct.Anchor, "Anchor", UiAnchor.ModeLabels, (int)win.AnchorMode, UiAnchor.AnchorHelp);
         AddToggle(rows, SetAct.TellsHere, "Tells here", win.TellsHere, 0,
                   "Tells land in this window. Only one window can hold this.");
         AddToggle(rows, SetAct.AboveNui, CX.Ui.Window.AboveNuiLabel, win.AboveNui, 0,
@@ -436,6 +440,10 @@ public sealed partial class SettingsWindow
             case SetAct.AutoHideHdr: win.AutoHideHeader = !win.AutoHideHeader; break;
             case SetAct.AutoHideFrame: win.AutoHideFrame = !win.AutoHideFrame; break;
             case SetAct.LockWin: win.Locked = !win.Locked; break;
+            case SetAct.Anchor:
+                win.AnchorMode = (UiAnchorMode)System.Math.Clamp(row.Selected, 0, (int)UiAnchorMode.BottomRight);
+                AnchorChanged = true;
+                break;
             case SetAct.AboveNui: win.AboveNui = !win.AboveNui; break;
             case SetAct.TellsHere: win.TellsHere = !win.TellsHere; TellsHereChanged = win.TellsHere; break;
             case SetAct.CycleTellOpen: TellOpenPicked = row.Selected; break;
@@ -591,7 +599,7 @@ public sealed partial class SettingsWindow
     public bool MouseWheel(int dy) => Panel.MouseWheel(dy);
 
     /// <summary>Force-close at a session boundary, clearing any half-owned press, drag, or field edit.</summary>
-    public void Reset() { _filterOpen = (-1, 0); Panel.Close(); WindowPicked = -1; TellsHereChanged = false; FontChanged = false; CopyWindowRequested = false; CloseWindowRequested = false; CloseArmed = false; }
+    public void Reset() { _filterOpen = (-1, 0); Panel.Close(); WindowPicked = -1; TellsHereChanged = false; AnchorChanged = false; FontChanged = false; CopyWindowRequested = false; CloseWindowRequested = false; CloseArmed = false; }
 
     private static float Clamp01(float v) => v < 0f ? 0f : v > 1f ? 1f : v;
 }

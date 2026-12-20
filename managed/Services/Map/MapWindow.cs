@@ -153,6 +153,7 @@ internal sealed class MapWindow
         if (MapKnobs.FullPlacement.IsPlaced)
         {
             MapKnobs.FullPlacement.ResolveSize(vw, vh, MinW * s, MinH * s, 20f, out W, out H);
+            MapKnobs.FullPlacement.EnsureAnchored(vw, vh, W, H);
             MapKnobs.FullPlacement.ResolvePosition(vw, vh, W, H, 0f, 0f, out X, out Y);
         }
         else

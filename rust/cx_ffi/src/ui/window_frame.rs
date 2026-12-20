@@ -8,7 +8,7 @@ use cx_core::nui::window_place::PlaceRect;
 use cx_core::ui::window_frame::{
     FrameGrab, FrameZones, RELEASE_NONE, STEP_IDLE, SnapSettings, anchor_of, clamp_span, drag_passed,
     ease_out_cubic, grid_line, open_fade, place_from_anchor, resize_axis, size_bounds, snap_far, snap_move,
-    snap_rect, snap_to_rects, square_fit, square_target, sync_snap_settings, zone_edges,
+    snap_rect, snap_resize_to_rects, snap_to_rects, square_fit, square_target, sync_snap_settings, zone_edges,
 };
 
 #[inline]
@@ -140,6 +140,49 @@ pub unsafe extern "C" fn cxrs_ui_frame_snap_to_rects(
     unsafe {
         *x = nx;
         *y = ny;
+    }
+    1
+}
+
+/// [`snap_resize_to_rects`] on `*x`, `*y`, `*w`, `*h` in place against `n` rects: 1 when they were written.
+#[unsafe(no_mangle)]
+#[allow(clippy::too_many_arguments)]
+pub unsafe extern "C" fn cxrs_ui_frame_snap_resize_to_rects(
+    edges: u8,
+    x: *mut f32,
+    y: *mut f32,
+    w: *mut f32,
+    h: *mut f32,
+    min_w: f32,
+    max_w: f32,
+    min_h: f32,
+    max_h: f32,
+    rects: *const PlaceRect,
+    n: i32,
+) -> u8 {
+    if !ptr_mut_ok(x) || !ptr_mut_ok(y) || !ptr_mut_ok(w) || !ptr_mut_ok(h) {
+        return 0;
+    }
+    let Some(others) = (unsafe { rect_slice(rects, n) }) else {
+        return 0;
+    };
+    let (nx, ny, nw, nh) = snap_resize_to_rects(
+        edges,
+        unsafe { *x },
+        unsafe { *y },
+        unsafe { *w },
+        unsafe { *h },
+        min_w,
+        max_w,
+        min_h,
+        max_h,
+        others,
+    );
+    unsafe {
+        *x = nx;
+        *y = ny;
+        *w = nw;
+        *h = nh;
     }
     1
 }
@@ -423,6 +466,79 @@ mod tests {
             assert_eq!(
                 cxrs_ui_frame_square_fit(core::ptr::null(), 1950.0, 96.0, 36.0, 0, 0, 8.0, 8.0, 20.0, 100.0, 2000.0, 2000.0, 2000.0),
                 1896.0
+            );
+
+            // Resize neighbour snap round-trip + invalid pointer / negative length guards.
+            let lower = [PlaceRect { x: 0.0, y: 780.0, w: 520.0, h: 300.0 }];
+            let (mut rx, mut ry, mut rw, mut rh) = (0.0f32, 400.0f32, 514.0f32, 375.0f32);
+            assert_eq!(
+                cxrs_ui_frame_snap_resize_to_rects(
+                    EDGE_RIGHT | EDGE_BOTTOM,
+                    &mut rx,
+                    &mut ry,
+                    &mut rw,
+                    &mut rh,
+                    200.0,
+                    f32::INFINITY,
+                    120.0,
+                    f32::INFINITY,
+                    lower.as_ptr(),
+                    1,
+                ),
+                1
+            );
+            assert_eq!((rx, ry, rw, rh), (0.0, 400.0, 520.0, 380.0));
+            assert_eq!(
+                cxrs_ui_frame_snap_resize_to_rects(
+                    EDGE_RIGHT,
+                    core::ptr::null_mut(),
+                    &mut ry,
+                    &mut rw,
+                    &mut rh,
+                    0.0,
+                    f32::INFINITY,
+                    0.0,
+                    f32::INFINITY,
+                    lower.as_ptr(),
+                    1,
+                ),
+                0
+            );
+            assert_eq!(
+                cxrs_ui_frame_snap_resize_to_rects(
+                    EDGE_RIGHT,
+                    &mut rx,
+                    &mut ry,
+                    &mut rw,
+                    &mut rh,
+                    0.0,
+                    f32::INFINITY,
+                    0.0,
+                    f32::INFINITY,
+                    core::ptr::null(),
+                    -1,
+                ),
+                0
+            );
+            #[repr(align(4))]
+            struct Buf([u8; 8]);
+            let mut unaligned = Buf([0; 8]);
+            let bad = unaligned.0.as_mut_ptr().add(1) as *mut f32;
+            assert_eq!(
+                cxrs_ui_frame_snap_resize_to_rects(
+                    EDGE_RIGHT,
+                    bad,
+                    &mut ry,
+                    &mut rw,
+                    &mut rh,
+                    0.0,
+                    f32::INFINITY,
+                    0.0,
+                    f32::INFINITY,
+                    lower.as_ptr(),
+                    1,
+                ),
+                0
             );
         }
     }

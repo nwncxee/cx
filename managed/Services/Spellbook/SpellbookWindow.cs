@@ -259,6 +259,7 @@ internal sealed partial class SpellbookWindow
 
         if (SpellbookKnobs.BookPlacement.IsPlaced || !_positioned)
         {
+            SpellbookKnobs.BookPlacement.EnsureAnchored(_vw, _vh, W, H);
             SpellbookKnobs.BookPlacement.ResolvePosition(_vw, _vh, W, H,
                 MathF.Floor(MathF.Max(0f, (_vw - W) * 0.5f)),
                 MathF.Floor(MathF.Max(0f, (_vh - H) * 0.5f)),

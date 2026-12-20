@@ -13,6 +13,14 @@ namespace CX.Services.Chat.Core;
 public sealed partial class ChatWindow
 {
     public float X, Y, W, H;
+    /// <summary>User-selected anchor mode (<see cref="UiAnchorMode.Auto"/> by default).</summary>
+    public UiAnchorMode AnchorMode = UiAnchorMode.Auto;
+    /// <summary>Resolved concrete 9-point anchor (<c>0..8</c>), or <see cref="RustHost.UiAnchorNone"/> before first capture.</summary>
+    public byte ResolvedAnchor = RustHost.UiAnchorNone;
+    /// <summary>Signed pixel offset from <see cref="ResolvedAnchor"/>'s reference point on each axis.</summary>
+    public float AnchorOffX, AnchorOffY;
+    /// <summary>Canonical player-chosen width and height preserved across temporary viewport clamps.</summary>
+    public float SavedW, SavedH;
 
     /// <summary>This window's tabs, swapped atomically so the ingest thread (which reads <see cref="Active"/>
     /// and iterates <see cref="Tabs"/> during <c>Rebuild</c>) always sees a consistent snapshot even while the
@@ -447,7 +455,8 @@ public sealed partial class ChatWindow
     private int _dragTabIdx;             // tab index being dragged
 
     /// <summary>The move and resize: the tab bar's background moves the window (a tab does not), the bottom-right
-    /// <see cref="WinResizeGrip"/> corner resizes it, the far edge on the grid and at least the minimum. A locked
+    /// <see cref="WinResizeGrip"/> corner resizes it, the far edge on the grid, flush with the screen edge or a
+    /// neighbouring window within the magnet, and at least the minimum. A locked
     /// window's grip still eats the press; its bar press falls through to the tab path. The chat clamps nothing (a
     /// window may hang off the screen), and its own regions set the cursor.</summary>
     private readonly WindowFrame _frame;
@@ -461,7 +470,7 @@ public sealed partial class ChatWindow
     public ChatWindow(float x, float y, float w, float h, Tab[] tabs)
     {
         if (tabs.Length == 0) throw new System.ArgumentException("a window needs >=1 tab", nameof(tabs));
-        X = x; Y = y; W = w; H = h; _tabs = (Tab[])tabs.Clone();
+        X = x; Y = y; W = w; H = h; SavedW = w; SavedH = h; _tabs = (Tab[])tabs.Clone();
         _frame = new WindowFrame(() => (X, Y, W, H), (fx, fy, fw, fh) => { X = fx; Y = fy; W = fw; H = fh; })
         {
             Locked = () => Locked,
@@ -613,6 +622,54 @@ public sealed partial class ChatWindow
     /// rect saved at a smaller scale (or restored before the UI scale synced) can't leave the chrome overflowing its box.</summary>
     public void ClampToMin() { if (W < WinMinW) W = WinMinW; if (H < WinMinH) H = WinMinH; }
 
+    /// <summary>Capture the canonical size and anchor offset for this window's current rect in
+    /// <paramref name="vpW"/>x<paramref name="vpH"/>. Called after a completed drag/resize, window creation, or anchor-mode change.</summary>
+    public void CaptureAnchor(float vpW, float vpH)
+    {
+        SavedW = W;
+        SavedH = H;
+        if (vpW <= 0f || vpH <= 0f)
+        {
+            if (AnchorMode != UiAnchorMode.Auto)
+                ResolvedAnchor = (byte)((int)AnchorMode - 1);
+            return;
+        }
+        float cw = System.MathF.Min(W, vpW);
+        float ch = System.MathF.Min(H, vpH);
+        float cx = Window.ClampAxis(X, cw, vpW);
+        float cy = Window.ClampAxis(Y, ch, vpH);
+        RustHost.UiAnchorCapture((byte)AnchorMode, cx, cy, cw, ch, vpW, vpH,
+            out ResolvedAnchor, out AnchorOffX, out AnchorOffY);
+    }
+
+    /// <summary>Project this window's canonical anchor and size onto <paramref name="vpW"/>x<paramref name="vpH"/>,
+    /// clamping transiently without overwriting the saved anchor or size so restoring the viewport snaps it back.
+    /// Lazily captures an in-memory anchor for legacy configs without one. Returns true when the rect changed.</summary>
+    public bool ApplyViewport(float vpW, float vpH)
+    {
+        if (vpW <= 0f || vpH <= 0f || Dragging) return false;
+        if (SavedW <= 0f || SavedH <= 0f) { SavedW = W; SavedH = H; }
+        float nw = System.MathF.Min(System.MathF.Max(SavedW, WinMinW), vpW);
+        float nh = System.MathF.Min(System.MathF.Max(SavedH, WinMinH), vpH);
+        float nx, ny;
+        if (ResolvedAnchor > RustHost.UiAnchorBottomRight)
+        {
+            nx = Window.ClampAxis(X, nw, vpW);
+            ny = Window.ClampAxis(Y, nh, vpH);
+            RustHost.UiAnchorCapture((byte)AnchorMode, nx, ny, nw, nh, vpW, vpH,
+                out ResolvedAnchor, out AnchorOffX, out AnchorOffY);
+        }
+        else
+        {
+            RustHost.UiAnchorResolve(ResolvedAnchor, AnchorOffX, AnchorOffY, nw, nh, vpW, vpH,
+                clamp: true, out nx, out ny);
+        }
+        if (nx == X && ny == Y && nw == W && nh == H) return false;
+        X = nx; Y = ny; W = nw; H = nh;
+        Dirty = true;
+        return true;
+    }
+
     public bool OverResizeGrip(float mx, float my)
         => mx >= X + W - WinResizeGrip && mx <= X + W && my >= Y + H - WinResizeGrip && my <= Y + H;
 
@@ -704,7 +761,7 @@ public sealed partial class ChatWindow
     public bool MouseMove(float mx, float my)
     {
         // A move snaps to the grid, then the screen edges, then (edge snap on) a neighbour's edge, which wins over both;
-        // a resize puts the far edge on the grid, at least the minimum, flush with the screen edge within the magnet.
+        // a resize puts the far edge on the grid, at least the minimum, flush with the screen edge or a neighbour's edge within the magnet.
         if (_frame.Motion(mx, my)) return true;
         if (_bar.Dragging)
         {

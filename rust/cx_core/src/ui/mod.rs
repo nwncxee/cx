@@ -1,3 +1,4 @@
+pub mod anchor;
 pub mod arbiter;
 pub mod atlas_shelf;
 pub mod chrome;

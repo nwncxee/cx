@@ -96,6 +96,12 @@ public sealed unsafe partial class ChatService
                 }
                 // The shared knob and a window font pick apply here, on the input thread (the face bakes cold).
                 if (_settings.TellOpenPicked >= 0) { ChatKnobs.TellOpen.Set(_settings.TellOpenPicked); _settings.TellOpenPicked = -1; }
+                if (_settings.AnchorChanged)
+                {
+                    _settings.AnchorChanged = false;
+                    fwin.CaptureAnchor(TextRig.ViewportW, TextRig.ViewportH);
+                    SaveConfig();
+                }
                 if (_settings.FontChanged) { _settings.FontChanged = false; EnsureFace(fwin); }
                 // TellsHere exclusivity — clear all other windows when one turns it on.
                 if (_settings.TellsHereChanged)
@@ -150,8 +156,14 @@ public sealed unsafe partial class ChatService
         }
         for (int i = 0; i < _layout.Count; i++)
         {
-            bool cu = _layout.Windows[i].MouseUp(x, y);
-            if (cu) { SaveConfig(); Rebuild(); return true; }
+            ChatWindow w = _layout.Windows[i];
+            bool wasPlacing = w.Placing;
+            bool cu = w.MouseUp(x, y);
+            if (cu)
+            {
+                if (wasPlacing) w.CaptureAnchor(TextRig.ViewportW, TextRig.ViewportH);
+                SaveConfig(); Rebuild(); return true;
+            }
         }
         return false;
     }
@@ -171,6 +183,10 @@ public sealed unsafe partial class ChatService
         if (settingsHeld) { SaveConfig(); held = true; }
         if (_layout != null)
         {
+            float vpW = TextRig.ViewportW, vpH = TextRig.ViewportH;
+            ChatWindow[] wins = _layout.Windows;
+            for (int i = 0; i < wins.Length; i++)
+                if (wins[i].Placing) wins[i].CaptureAnchor(vpW, vpH);
             if (CancelPointer(_layout, out bool grabbed)) SaveConfig();
             held |= grabbed;
         }
@@ -312,6 +328,8 @@ public sealed unsafe partial class ChatService
             return;
         }
         _layout.FocusedIndex = _layout.Count - 1;
+        if (TextRig.ViewportW > 0 && TextRig.ViewportH > 0)
+            win.CaptureAnchor(TextRig.ViewportW, TextRig.ViewportH);
         SaveConfig();
         _log?.Info($"[chat] window {_layout.Count - 1} created");
         Rebuild();

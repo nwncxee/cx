@@ -5,6 +5,7 @@
 
 use core::mem::size_of;
 
+use cx_core::ui::anchor::{anchor_capture_f32, anchor_resolve_f32, detect_anchor_f32};
 use cx_core::ui::host::{
     DrawAppendPlan, GRAB_SLOTS, GearAttentionQueue, LoadScreenLayout, MAX_DRAW_VERTS,
     MenuGearState, NINE_SLICE_MAX_FLOATS, NO_WINDOW_ID, PLACEMENT_RECT_MAX, PLACEMENT_WIRE_LEN,
@@ -426,6 +427,62 @@ pub unsafe extern "C" fn cxrs_ui_host_placement_resolve_pos(
         def_x,
         def_y,
     );
+    unsafe {
+        *out_x = x;
+        *out_y = y;
+    }
+    1
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn cxrs_ui_anchor_detect(x: f32, y: f32, w: f32, h: f32, vw: f32, vh: f32) -> u8 {
+    detect_anchor_f32(x, y, w, h, vw, vh)
+}
+
+#[unsafe(no_mangle)]
+#[allow(clippy::too_many_arguments)]
+pub unsafe extern "C" fn cxrs_ui_anchor_capture(
+    mode: u8,
+    x: f32,
+    y: f32,
+    w: f32,
+    h: f32,
+    vw: f32,
+    vh: f32,
+    out_anchor: *mut u8,
+    out_ox: *mut f32,
+    out_oy: *mut f32,
+) -> u8 {
+    if !ptr_mut_ok(out_anchor) || !ptr_mut_ok(out_ox) || !ptr_mut_ok(out_oy) {
+        return 0;
+    }
+    let (a, ox, oy) = anchor_capture_f32(mode, x, y, w, h, vw, vh);
+    unsafe {
+        *out_anchor = a;
+        *out_ox = ox;
+        *out_oy = oy;
+    }
+    1
+}
+
+#[unsafe(no_mangle)]
+#[allow(clippy::too_many_arguments)]
+pub unsafe extern "C" fn cxrs_ui_anchor_resolve(
+    anchor: u8,
+    ox: f32,
+    oy: f32,
+    w: f32,
+    h: f32,
+    vw: f32,
+    vh: f32,
+    clamp: u8,
+    out_x: *mut f32,
+    out_y: *mut f32,
+) -> u8 {
+    if !ptr_mut_ok(out_x) || !ptr_mut_ok(out_y) {
+        return 0;
+    }
+    let (x, y) = anchor_resolve_f32(anchor, ox, oy, w, h, vw, vh, clamp != 0);
     unsafe {
         *out_x = x;
         *out_y = y;
@@ -1107,6 +1164,21 @@ mod tests {
             );
             assert_eq!((x, y), (880.0, 420.0));
 
+            // Anchor detect / capture / resolve roundtrip.
+            let mut anchor = 255u8;
+            let (mut ox, mut oy) = (0.0f32, 0.0f32);
+            assert_eq!(cxrs_ui_anchor_detect(0.0, 780.0, 520.0, 300.0, 1920.0, 1080.0), 6);
+            assert_eq!(
+                cxrs_ui_anchor_capture(0, 0.0, 780.0, 520.0, 300.0, 1920.0, 1080.0, &mut anchor, &mut ox, &mut oy),
+                1
+            );
+            assert_eq!((anchor, ox, oy), (6, 0.0, 0.0));
+            assert_eq!(
+                cxrs_ui_anchor_resolve(anchor, ox, oy, 520.0, 300.0, 2560.0, 1440.0, 1, &mut x, &mut y),
+                1
+            );
+            assert_eq!((x, y), (0.0, 1140.0));
+
             let rec = PlacementRecord {
                 x: 10,
                 y: 20,
@@ -1232,6 +1304,19 @@ mod tests {
             );
             assert_eq!(
                 cxrs_ui_host_placement_resolve_pos(800, 600, 100.0, 100.0, 0, 0.0, 0.0, 0.0, 0.0, &mut f_ok, buf_a.mut_ptr::<f32>()),
+                0
+            );
+            let mut a_ok = 0u8;
+            assert_eq!(
+                cxrs_ui_anchor_capture(0, 0.0, 0.0, 100.0, 100.0, 800.0, 600.0, ptr::null_mut(), &mut f_ok, &mut f_ok),
+                0
+            );
+            assert_eq!(
+                cxrs_ui_anchor_capture(0, 0.0, 0.0, 100.0, 100.0, 800.0, 600.0, &mut a_ok, buf_a.mut_ptr::<f32>(), &mut f_ok),
+                0
+            );
+            assert_eq!(
+                cxrs_ui_anchor_resolve(0, 0.0, 0.0, 100.0, 100.0, 800.0, 600.0, 1, buf_a.mut_ptr::<f32>(), &mut f_ok),
                 0
             );
             let mut wire = [0u8; PLACEMENT_WIRE_LEN];

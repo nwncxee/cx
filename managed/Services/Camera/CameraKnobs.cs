@@ -385,7 +385,7 @@ internal static class TabTarget
     /// 3 Friendly &amp; neutral); <see cref="Camera"/> is 0 nothing, 1 turn to the target once, 2 lock on until the lock key.</summary>
     internal static readonly Knob<int> Cast, Filter, Camera;
     internal static readonly Knob<float> Range, Tilt, ClearAfter, FrameX, FrameY;
-    internal static readonly Knob<string> CycleKey, AllyKey, AttackKey, ClearKey, LockKey;
+    internal static readonly Knob<string> CycleKey, AllyKey, AttackKey, ClearKey, LockKey, FrameAnchor;
     internal static readonly CX.Ui.WindowPlacement FramePlacement;
 
     static TabTarget()
@@ -433,7 +433,9 @@ internal static class TabTarget
                          help: "Displays a draggable frame with your locked target's portrait, name, and health status. Click its close button to clear the lock.").AllowServer();
         Tilt = G.Slider("tilt", "Target within", 0f, 25f, 1f, 12f, "° of the centre", Tier.Advanced,
                         help: "Keeps your vertical camera angle while the target stays within this margin from center, tilting only past it. 0 centers the target vertically.").AllowServer();
-        FramePlacement = new CX.Ui.WindowPlacement(G, prefix: "frame");
+        FrameAnchor = G.Dropdown("frameanchor", "Target frame anchor", CX.Ui.UiAnchor.ModeKeys, CX.Ui.UiAnchor.ModeAuto, CX.Ui.UiAnchor.ModeLabels,
+                                 tier: Tier.Advanced, help: CX.Ui.UiAnchor.AnchorHelp, changed: TabTargetFrame.Reanchor).AllowServer();
+        FramePlacement = new CX.Ui.WindowPlacement(G, prefix: "frame", anchor: FrameAnchor);
         FrameX = FramePlacement.X; FrameY = FramePlacement.Y; FramePlaced = FramePlacement.Placed;
     }
 }

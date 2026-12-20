@@ -56,6 +56,49 @@ internal static class WindowPlacementSelfCheck
         check.Expect(posOnly.W == null && posOnly.H == null && posOnly.IsPlaced && px == 900f && py == 50f,
             $"position-only placement saves and restores ({px},{py})");
 
+        // 4. Viewport-aware anchor capture, grow/shrink/restore, explicit reanchor, legacy EnsureAnchored, Reset
+        var anchored = new WindowPlacement(g, prefix: "hud_");
+        anchored.SavePosition(10f, 770f, 400f, 300f, 1920, 1080); // bottom-left: (10, -10) from bottom-left
+        check.Expect(anchored.HasAnchor && anchored.AnchorPoint.V == "bl" && anchored.OffX.V == 10f && anchored.OffY.V == -10f,
+            $"bottom-left auto anchor captured ({anchored.AnchorPoint.V},{anchored.OffX.V},{anchored.OffY.V})");
+        anchored.ResolvePosition(2560, 1440, 400f, 300f, 0f, 0f, out float axG, out float ayG);
+        check.Expect(axG == 10f && ayG == 1130f, $"bottom-left grows with viewport ({axG},{ayG})");
+        anchored.ResolvePosition(800, 600, 400f, 300f, 0f, 0f, out float axS, out float ayS);
+        check.Expect(axS == 10f && ayS == 290f, $"bottom-left shrinks cleanly ({axS},{ayS})");
+        anchored.ResolvePosition(300, 200, 400f, 300f, 0f, 0f, out float axC, out float ayC);
+        check.Expect(axC == 0f && ayC == 0f, $"oversized viewport clamps to (0,0) ({axC},{ayC})");
+        anchored.ResolvePosition(1920, 1080, 400f, 300f, 0f, 0f, out float axR, out float ayR);
+        check.Expect(axR == 10f && ayR == 770f, $"restoring viewport restores exact position ({axR},{ayR})");
+
+        // Explicit anchor change re-references current position without moving it.
+        anchored.AnchorMode.Set("br");
+        anchored.Reanchor(10f, 770f, 400f, 300f, 1920, 1080);
+        check.Expect(anchored.AnchorPoint.V == "br" && anchored.OffX.V == -1510f && anchored.OffY.V == -10f,
+            $"explicit reanchor keeps live spot ({anchored.AnchorPoint.V},{anchored.OffX.V},{anchored.OffY.V})");
+        anchored.ResolvePosition(2560, 1440, 400f, 300f, 0f, 0f, out float bxG, out float byG);
+        check.Expect(bxG == 650f && byG == 1130f, $"explicit bottom-right anchor tracks right+bottom ({bxG},{byG})");
+
+        // SaveBounds captures anchor atomically.
+        var sAnchored = new WindowPlacement(g, prefix: "sa_", sized: true, defaultW: 300f, defaultH: 200f);
+        sAnchored.SaveBounds(1600f, 860f, 300f, 200f, 1920, 1080);
+        check.Expect(sAnchored.AnchorPoint.V == "br" && sAnchored.OffX.V == -20f && sAnchored.OffY.V == -20f,
+            $"SaveBounds captures bottom-right anchor ({sAnchored.AnchorPoint.V},{sAnchored.OffX.V},{sAnchored.OffY.V})");
+
+        // Legacy placement without AnchorPoint migrates transiently via EnsureAnchored without arming KnobFile.
+        var legacy = new WindowPlacement(g, prefix: "lg_");
+        legacy.SavePosition(1680f, 20f);
+        int armsBefore = KnobFile.HeldArms;
+        legacy.EnsureAnchored(1920, 1080, 200f, 100f);
+        int armsAfter = KnobFile.HeldArms;
+        legacy.ResolvePosition(2560, 1440, 200f, 100f, 0f, 0f, out float lxG, out float lyG);
+        check.Expect(armsAfter == armsBefore && legacy.AnchorPoint.V == "tr" && lxG == 2320f && lyG == 20f,
+            $"EnsureAnchored captures transiently without arming KnobFile ({legacy.AnchorPoint.V},{lxG},{lyG}, arms {armsBefore}->{armsAfter})");
+
+        anchored.Reset();
+        check.Expect(!anchored.IsPlaced && anchored.AnchorMode.V == UiAnchor.ModeAuto && !anchored.HasAnchor
+                     && anchored.OffX.V == 0f && anchored.OffY.V == 0f,
+            "Reset clears Anchor, AnchorPoint, OffX, and OffY");
+
         log.Info(check.Ok ? "WindowPlacement.SelfCheck: passed" : "WindowPlacement.SelfCheck: FAILED");
     }
 }

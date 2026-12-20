@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using CX.Framework;
 using CX.Ui;
 
 namespace CX.Services.Chat.Core;
@@ -40,6 +41,11 @@ public sealed class WindowConfig
     public bool ClickThrough;
     /// <summary>The window draws above NUI; off unless the player switched it on.</summary>
     public bool AboveNui;
+    /// <summary>User-selected anchor mode (<see cref="UiAnchorMode"/>); null = default (<see cref="UiAnchorMode.Auto"/>).</summary>
+    public int? Anchor;
+    /// <summary>Resolved concrete anchor point (<c>0..8</c>) and signed pixel offsets from its reference point.</summary>
+    public byte? AnchorPoint;
+    public float? AnchorX, AnchorY;
 
     /// <summary>Persisted tabs: (label, channel mask as hex). Empty = use the hardcoded defaults.</summary>
     public readonly List<(string Label, uint Mask)> Tabs = new();
@@ -50,7 +56,13 @@ public sealed class WindowConfig
     /// <summary>The window's persisted fields, tabs aside: the caller adds the tabs it keeps.</summary>
     public static WindowConfig Capture(ChatWindow win)
     {
-        var wc = new WindowConfig { X = win.X, Y = win.Y, W = win.W, H = win.H };
+        var wc = new WindowConfig
+        {
+            X = win.X,
+            Y = win.Y,
+            W = win.SavedW > 0f ? win.SavedW : win.W,
+            H = win.SavedH > 0f ? win.SavedH : win.H,
+        };
         wc.Toggles = win.Toggles; wc.InputOnTop = win.InputOnTop;
         wc.SendChannel = (int)win.SendChannel;
         wc.AnimEnabled = win.AnimEnabled; wc.HoldSec = win.HoldSec;
@@ -66,6 +78,13 @@ public sealed class WindowConfig
         wc.TellsHere = win.TellsHere;
         wc.ClickThrough = win.ClickThrough;
         wc.AboveNui = win.AboveNui;
+        wc.Anchor = (int)win.AnchorMode;
+        if (win.ResolvedAnchor <= RustHost.UiAnchorBottomRight)
+        {
+            wc.AnchorPoint = win.ResolvedAnchor;
+            wc.AnchorX = win.AnchorOffX;
+            wc.AnchorY = win.AnchorOffY;
+        }
         return wc;
     }
 
@@ -99,5 +118,13 @@ public sealed class WindowConfig
         if (TellsHere is bool th) win.TellsHere = th;
         win.ClickThrough = ClickThrough;
         win.AboveNui = AboveNui;
+        if (Anchor is int am && am >= 0 && am <= (int)UiAnchorMode.BottomRight)
+            win.AnchorMode = (UiAnchorMode)am;
+        if (AnchorPoint is byte ap && ap <= RustHost.UiAnchorBottomRight)
+        {
+            win.ResolvedAnchor = ap;
+            win.AnchorOffX = AnchorX is float ax && float.IsFinite(ax) ? ax : 0f;
+            win.AnchorOffY = AnchorY is float ay && float.IsFinite(ay) ? ay : 0f;
+        }
     }
 }

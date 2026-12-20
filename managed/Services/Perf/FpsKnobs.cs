@@ -13,6 +13,7 @@ internal static class FpsKnobs
     internal static readonly Knob<float> Scale;
     internal static readonly Knob<float> Opacity;
     internal static readonly Knob<bool> AboveNui;
+    internal static readonly Knob<string> Anchor;
     internal static readonly WindowPlacement Placement;
     internal static readonly TextStyle Text;
 
@@ -28,7 +29,9 @@ internal static class FpsKnobs
             help: "Background opacity of the FPS and ping overlay. Set to 0 for text only.").AllowServer();
         AboveNui = G.Toggle("abovenui", Window.AboveNuiLabel, false, Tier.Advanced,
             help: Window.AboveNuiHelp).AllowServer();
-        Placement = new WindowPlacement(G);
+        Anchor = G.Dropdown("anchor", "Anchor point", UiAnchor.ModeKeys, UiAnchor.ModeAuto, UiAnchor.ModeLabels,
+            tier: Tier.Advanced, help: UiAnchor.AnchorHelp, changed: FpsOverlayService.Reanchor).AllowServer();
+        Placement = new WindowPlacement(G, anchor: Anchor);
         G.Section("Text");
         Text = new TextStyle(G, "the readout", size: 14, changed: FpsOverlayService.FaceChanged, tier: Tier.Advanced);
     }

@@ -120,6 +120,12 @@ internal static class WindowSnap
     internal static void SnapToRects(ref float x, ref float y, float w, float h, ReadOnlySpan<NuiSnapRect> rects)
         => RustHost.UiFrameSnapToRects(ref x, ref y, w, h, rects);
 
+    /// <summary>The pull of resized edges (<c>FrameEdge*</c>) toward neighbouring windows' edges, respecting size bounds;
+    /// the caller gates it on <see cref="EdgeThresh"/>.</summary>
+    internal static void SnapResizeToRects(byte edges, ref float x, ref float y, ref float w, ref float h,
+                                           float minW, float maxW, float minH, float maxH, ReadOnlySpan<NuiSnapRect> rects)
+        => RustHost.UiFrameSnapResizeToRects(edges, ref x, ref y, ref w, ref h, minW, maxW, minH, maxH, rects);
+
     /// <summary>A moved window's top-left: the grid, the screen edges, then (edge snap on) a neighbour's edge.</summary>
     internal static void SnapMove(ref float x, ref float y, float w, float h, ReadOnlySpan<NuiSnapRect> rects)
         => RustHost.UiFrameSnapMove(in _s.Settings, ref x, ref y, w, h, rects);

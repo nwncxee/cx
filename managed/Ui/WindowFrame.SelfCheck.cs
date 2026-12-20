@@ -81,6 +81,75 @@ internal static class WindowFrameSelfCheck
         float wGrid = WindowSnap.SnapFar(0, 100f, 300f, 3.5f, 50f);
         float wFloor = WindowSnap.SnapFar(0, 100f, 300f, -400f, 50f);
         check.Expect(wGrid == 300f && wFloor == 50f, $"far-edge resize ({wGrid},{wFloor}), want (300,50)");
+
+        // Given FrameResizeSnap.Far with edge snap on and neighbours injected
+        // Then diagonal right+bottom and left+top resizes snap flush, bounds hold, and SnapNeighbours/EdgeThresh gate it
+        WindowSnap.Settings = Screen(0f, 12f);
+        var lower = new NuiSnapRect[]
+        {
+            new() { X = 0f, Y = 780f, W = 520f, H = 300f },
+            new() { X = 200f, Y = 100f, W = 50f, H = 400f },
+            new() { X = 200f, Y = 100f, W = 400f, H = 50f },
+        };
+        WindowSnap.Inject(lower, (1920f, 1080f));
+        try
+        {
+            float sx = 0f, sy = 400f, sw = 514f, sh = 375f;
+            WindowSnap.SnapResizeToRects(RustHost.FrameEdgeRight | RustHost.FrameEdgeBottom,
+                ref sx, ref sy, ref sw, ref sh, 200f, float.PositiveInfinity, 120f, float.PositiveInfinity, lower);
+            check.Expect(sx == 0f && sy == 400f && sw == 520f && sh == 380f,
+                $"SnapResizeToRects diagonal far ({sx},{sy},{sw},{sh}), want (0,400,520,380)");
+
+            var rbWin = new Window(0f, 400f, 400f, 300f);
+            var rbFrame = new WindowFrame(rbWin)
+            {
+                Clamp = false, ResizeSnap = FrameResizeSnap.Far, MinW = 200f, MinH = 120f,
+                ResizeEdges = RustHost.FrameEdgeLeft | RustHost.FrameEdgeTop | RustHost.FrameEdgeRight | RustHost.FrameEdgeBottom,
+            };
+            rbFrame.Grab(398f, 698f, RustHost.FrameEdgeRight | RustHost.FrameEdgeBottom);
+            rbFrame.Motion(398f + 114f, 698f + 75f);
+            rbFrame.Release();
+            check.Expect(rbWin.W == 520f && rbWin.H == 380f,
+                $"WindowFrame Far resize snaps right+bottom to neighbour ({rbWin.W},{rbWin.H}), want (520,380)");
+
+            rbWin.X = 256f; rbWin.Y = 155f; rbWin.W = 344f; rbWin.H = 345f;
+            rbFrame.Grab(256f, 155f, RustHost.FrameEdgeLeft | RustHost.FrameEdgeTop);
+            rbFrame.Motion(256f, 155f);
+            rbFrame.Release();
+            check.Expect(rbWin.X == 250f && rbWin.Y == 150f && rbWin.W == 350f && rbWin.H == 350f,
+                $"WindowFrame Far resize snaps left+top to neighbours ({rbWin.X},{rbWin.Y},{rbWin.W},{rbWin.H}), want (250,150,350,350)");
+
+            // Min cap prevents snapping below minimum; SnapNeighbours=false disables snap.
+            rbWin.X = 0f; rbWin.Y = 400f; rbWin.W = 400f; rbWin.H = 385f;
+            rbFrame.MinH = 385f;
+            rbFrame.Grab(398f, 783f, RustHost.FrameEdgeBottom);
+            rbFrame.Motion(398f, 783f);
+            rbFrame.Release();
+            check.Expect(rbWin.H == 385f, $"WindowFrame resize respects MinH over neighbour ({rbWin.H})");
+
+            rbFrame.MinH = 120f;
+            rbFrame.SnapNeighbours = false;
+            rbWin.X = 0f; rbWin.Y = 400f; rbWin.W = 400f; rbWin.H = 300f;
+            rbFrame.Grab(398f, 698f, RustHost.FrameEdgeRight | RustHost.FrameEdgeBottom);
+            rbFrame.Motion(398f + 114f, 698f + 75f);
+            rbFrame.Release();
+            check.Expect(rbWin.W == 514f && rbWin.H == 375f,
+                $"SnapNeighbours=false leaves resized edges free ({rbWin.W},{rbWin.H})");
+
+            rbFrame.SnapNeighbours = true;
+            WindowSnap.Settings = Screen(0f, 0f);
+            rbWin.X = 0f; rbWin.Y = 400f; rbWin.W = 400f; rbWin.H = 300f;
+            rbFrame.Grab(398f, 698f, RustHost.FrameEdgeRight | RustHost.FrameEdgeBottom);
+            rbFrame.Motion(398f + 114f, 698f + 75f);
+            rbFrame.Release();
+            check.Expect(rbWin.W == 514f && rbWin.H == 375f,
+                $"EdgeThresh=0 leaves resized edges free ({rbWin.W},{rbWin.H})");
+            rbFrame.Detach();
+        }
+        finally
+        {
+            WindowSnap.EndInject();
+        }
     }
 
     private static void Sync(Checker check)

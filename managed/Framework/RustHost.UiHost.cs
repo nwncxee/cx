@@ -220,6 +220,41 @@ public static unsafe partial class RustHost
 
     // ---- 3. Window & WindowPlacement ----
 
+    internal const byte UiAnchorNone = 255;
+    internal const byte UiAnchorTopLeft = 0;
+    internal const byte UiAnchorTopCenter = 1;
+    internal const byte UiAnchorTopRight = 2;
+    internal const byte UiAnchorMiddleLeft = 3;
+    internal const byte UiAnchorCenter = 4;
+    internal const byte UiAnchorMiddleRight = 5;
+    internal const byte UiAnchorBottomLeft = 6;
+    internal const byte UiAnchorBottomCenter = 7;
+    internal const byte UiAnchorBottomRight = 8;
+
+    internal const byte UiAnchorModeAuto = 0;
+    internal const byte UiAnchorModeTopLeft = 1;
+    internal const byte UiAnchorModeTopCenter = 2;
+    internal const byte UiAnchorModeTopRight = 3;
+    internal const byte UiAnchorModeMiddleLeft = 4;
+    internal const byte UiAnchorModeCenter = 5;
+    internal const byte UiAnchorModeMiddleRight = 6;
+    internal const byte UiAnchorModeBottomLeft = 7;
+    internal const byte UiAnchorModeBottomCenter = 8;
+    internal const byte UiAnchorModeBottomRight = 9;
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    private static extern byte cxrs_ui_anchor_detect(float x, float y, float w, float h, float vw, float vh);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    private static extern byte cxrs_ui_anchor_capture(
+        byte mode, float x, float y, float w, float h, float vw, float vh,
+        byte* outAnchor, float* outOx, float* outOy);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    private static extern byte cxrs_ui_anchor_resolve(
+        byte anchor, float ox, float oy, float w, float h, float vw, float vh, byte clamp,
+        float* outX, float* outY);
+
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern byte cxrs_ui_host_window_layer(
         byte baseLayer, byte underFade, byte dropUnderGui, byte raiseAboveNui);
@@ -527,6 +562,28 @@ public static unsafe partial class RustHost
         cxrs_ui_host_placement_resolve_pos(
             vw, vh, w, h, placed ? (byte)1 : (byte)0,
             storedX, storedY, defX, defY, &lx, &ly);
+        x = lx; y = ly;
+    }
+
+    internal static byte UiAnchorDetect(float x, float y, float w, float h, float vw, float vh)
+        => cxrs_ui_anchor_detect(x, y, w, h, vw, vh);
+
+    internal static void UiAnchorCapture(
+        byte mode, float x, float y, float w, float h, float vw, float vh,
+        out byte anchor, out float ox, out float oy)
+    {
+        byte la = UiAnchorTopLeft;
+        float lox = 0f, loy = 0f;
+        cxrs_ui_anchor_capture(mode, x, y, w, h, vw, vh, &la, &lox, &loy);
+        anchor = la; ox = lox; oy = loy;
+    }
+
+    internal static void UiAnchorResolve(
+        byte anchor, float ox, float oy, float w, float h, float vw, float vh, bool clamp,
+        out float x, out float y)
+    {
+        float lx = 0f, ly = 0f;
+        cxrs_ui_anchor_resolve(anchor, ox, oy, w, h, vw, vh, clamp ? (byte)1 : (byte)0, &lx, &ly);
         x = lx; y = ly;
     }
 

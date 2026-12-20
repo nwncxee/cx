@@ -45,7 +45,8 @@ for path in paths:
     for wp in WINDOWPLACEMENT.findall(text):
         pre = re.search(r'prefix:\s*"([a-z0-9_]*)"', wp)
         prefix = pre.group(1) if pre else ''
-        knobs |= {prefix + 'x', prefix + 'y', prefix + 'placed'}
+        knobs |= {prefix + 'x', prefix + 'y', prefix + 'placed',
+                  prefix + 'anchor', prefix + 'ap', prefix + 'ox', prefix + 'oy'}
         if re.search(r'sized:\s*true', wp):
             knobs |= {prefix + 'w', prefix + 'h'}
         elif re.search(r'hasW:\s*true', wp):

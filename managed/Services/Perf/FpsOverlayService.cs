@@ -64,7 +64,8 @@ public sealed class FpsOverlayService : IExtenderService
             MoveAnywhere = true,
             SnapNeighbours = false,
             ShowsGrid = false,
-            OnPlaced = _ => FpsKnobs.Placement.SavePosition(_s.Win!.X, _s.Win.Y),
+            OnPlaced = _ => FpsKnobs.Placement.SavePosition(
+                _s.Win!.X, _s.Win.Y, _s.BakedW, _s.BakedH, TextRig.ViewportW, TextRig.ViewportH),
         };
         MigrateFont(log);
         if (FpsKnobs.Enabled.V) FpsKnobs.Text.Face(TextRig.Atlas, cold: true);
@@ -89,6 +90,12 @@ public sealed class FpsOverlayService : IExtenderService
         _s.VertCount = 0; _s.HasSample = false; _s.Frame?.Cancel();
         if (FpsKnobs.Enabled.V) FpsKnobs.Text.Face(TextRig.Atlas, cold: true);
         _s.Log?.Info($"FpsOverlayService: fps.enabled -> {(FpsKnobs.Enabled.V ? "on" : "off")}");
+    }
+
+    internal static void Reanchor()
+    {
+        if (_s.Win != null && _s.BakedW > 0f && _s.BakedH > 0f)
+            FpsKnobs.Placement.Reanchor(_s.Win.X, _s.Win.Y, _s.BakedW, _s.BakedH, TextRig.ViewportW, TextRig.ViewportH);
     }
 
     /// <summary>A text-row set (cold, the setter's thread): bake the new face if the readout is up.</summary>
@@ -146,6 +153,7 @@ public sealed class FpsOverlayService : IExtenderService
         else
         {
             float defaultX = MathF.Max(0f, vw - _s.BakedW - 6f);
+            FpsKnobs.Placement.EnsureAnchored(vw, vh, _s.BakedW, _s.BakedH);
             FpsKnobs.Placement.ResolvePosition(vw, vh, _s.BakedW, _s.BakedH, defaultX, 6f, out x, out y);
         }
 

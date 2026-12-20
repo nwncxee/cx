@@ -44,6 +44,15 @@ Change one visible option at a time in a familiar area so you can clearly see wh
 2. If you want to see what **Alloy** changes, compare the same area with Alloy on versus off.
 3. Experiment with lighting, shadows, or [Air and Ground Mist](../assets/air-and-ground-mist.md) once you have a feel for the baseline scene.
 
+## UI anchor points
+
+Movable CX windows (chat windows, the CX quickbar, minimap, Quickcast widget, FPS & ping overlay, tab-target frame, inventory, dialog, spellbook, chat log browser, mod manager, voice menu, and movable native game panels) automatically anchor to the nearest screen corner, edge, or centre when you move or resize them. When the game window changes size or resolution, each window stays relative to that point instead of drifting with the top-left corner, and temporarily shrinking the window clamps it on screen without losing its saved size or position.
+
+To pin a window to a specific corner, edge, or centre instead of **Auto**:
+
+- **Chat windows:** Click the window's gear icon (or select a click-through window from the **Window** dropdown at the top of chat settings) and change **Anchor**.
+- **HUD widgets:** Open `/settings` and set **Anchor point** / **Minimap anchor** / **Quickcast anchor** / **Target frame anchor** (under Advanced settings) for the quickbar, minimap, Quickcast widget, FPS overlay, or tab-target frame.
+
 ## When a setting is greyed out
 
 A multiplayer server — or a single-player module's area variables — can temporarily lock certain Graphics, Interface, or Controls settings for the current area or play session (such as setting area fog or disabling free camera for balance).

@@ -392,9 +392,104 @@ pub fn snap_far(
         max_f32(min_len, start_len + delta)
     };
     if s.edge_thresh > 0.0 && abs_f32(origin + len - vp) < s.edge_thresh {
-        len = vp - origin;
+        len = max_f32(min_len, vp - origin);
     }
     len
+}
+
+/// Pulls the resized edges in `edges` (`EDGE_*` mask) flush against the nearest neighbour edge within
+/// [`EDGE_MAGNET`] when the windows sit beside each other on the perpendicular axis, respecting `[min, max]`
+/// size bounds. Both axes read the same pre-snap `(x, y, w, h)` so diagonal corner resizes are symmetric.
+#[cfg_attr(verus_keep_ghost, verifier::external)]
+#[allow(clippy::too_many_arguments)]
+pub fn snap_resize_to_rects(
+    edges: u8,
+    x: f32,
+    y: f32,
+    w: f32,
+    h: f32,
+    min_w: f32,
+    max_w: f32,
+    min_h: f32,
+    max_h: f32,
+    others: &[PlaceRect],
+) -> (f32, f32, f32, f32) {
+    let m = EDGE_MAGNET;
+    let right = x + w;
+    let bottom = y + h;
+    let (mut nx, mut ny, mut nw, mut nh) = (x, y, w, h);
+
+    if edges & EDGE_RIGHT != 0 {
+        let (lo, hi) = (x + min_w, x + max_w);
+        let (mut best, mut snap) = (m, right);
+        for o in others {
+            if y < o.y + o.h + m && o.y < bottom + m {
+                let c0 = o.x;
+                if c0 >= lo && c0 <= hi {
+                    consider(right, c0, &mut best, &mut snap);
+                }
+                let c1 = o.x + o.w;
+                if c1 >= lo && c1 <= hi {
+                    consider(right, c1, &mut best, &mut snap);
+                }
+            }
+        }
+        nw = snap - x;
+    } else if edges & EDGE_LEFT != 0 {
+        let (lo, hi) = (right - max_w, right - min_w);
+        let (mut best, mut snap) = (m, x);
+        for o in others {
+            if y < o.y + o.h + m && o.y < bottom + m {
+                let c0 = o.x;
+                if c0 >= lo && c0 <= hi {
+                    consider(x, c0, &mut best, &mut snap);
+                }
+                let c1 = o.x + o.w;
+                if c1 >= lo && c1 <= hi {
+                    consider(x, c1, &mut best, &mut snap);
+                }
+            }
+        }
+        nx = snap;
+        nw = right - snap;
+    }
+
+    if edges & EDGE_BOTTOM != 0 {
+        let (lo, hi) = (y + min_h, y + max_h);
+        let (mut best, mut snap) = (m, bottom);
+        for o in others {
+            if x < o.x + o.w + m && o.x < right + m {
+                let c0 = o.y;
+                if c0 >= lo && c0 <= hi {
+                    consider(bottom, c0, &mut best, &mut snap);
+                }
+                let c1 = o.y + o.h;
+                if c1 >= lo && c1 <= hi {
+                    consider(bottom, c1, &mut best, &mut snap);
+                }
+            }
+        }
+        nh = snap - y;
+    } else if edges & EDGE_TOP != 0 {
+        let (lo, hi) = (bottom - max_h, bottom - min_h);
+        let (mut best, mut snap) = (m, y);
+        for o in others {
+            if x < o.x + o.w + m && o.x < right + m {
+                let c0 = o.y;
+                if c0 >= lo && c0 <= hi {
+                    consider(y, c0, &mut best, &mut snap);
+                }
+                let c1 = o.y + o.h;
+                if c1 >= lo && c1 <= hi {
+                    consider(y, c1, &mut best, &mut snap);
+                }
+            }
+        }
+        ny = snap;
+        nh = bottom - snap;
+    }
+
+    (nx, ny, nw, nh)
 }
 
 /// Whether a pointer `(dx, dy)` from its press is past a drag `threshold` (radial): at it counts when
@@ -1060,5 +1155,70 @@ mod tests {
         // The room to the viewport's side caps it: 2000 - 96 - 8 = 1896.
         let fit = square_fit(&SCREEN, 1950.0, ax, 36.0, false, false, 8.0, 8.0, 20.0, 100.0, 2000.0, 2000.0, 2000.0);
         assert_eq!(fit, 1896.0);
+    }
+
+    #[test]
+    fn snap_far_respects_min_len_near_screen_edge() {
+        let mut s = SCREEN;
+        s.edge_thresh = EDGE_MAGNET;
+        // Origin 1800 on 1920 wide with min_len 200: screen edge 1920 is 120 px away (< min_len).
+        assert_eq!(snap_far(&s, 0, 1800.0, 200.0, -75.0, 200.0), 200.0);
+    }
+
+    #[test]
+    fn snap_resize_to_rects_handles_diagonal_near_bounds_and_ties() {
+        let inf = f32::INFINITY;
+        // Stacked chat windows: lower at (0, 780, 520, 300), upper dragged to (0, 400, 514, 375).
+        // Bottom-right diagonal resize snaps right edge to 520 and bottom edge flush to 780.
+        let lower = [PlaceRect { x: 0.0, y: 780.0, w: 520.0, h: 300.0 }];
+        assert_eq!(
+            snap_resize_to_rects(EDGE_RIGHT | EDGE_BOTTOM, 0.0, 400.0, 514.0, 375.0, 200.0, inf, 120.0, inf, &lower),
+            (0.0, 400.0, 520.0, 380.0)
+        );
+        // Horizontal adjacency to quickbar: right edge snaps flush to quickbar left edge.
+        let qbar = [PlaceRect { x: 600.0, y: 1000.0, w: 800.0, h: 40.0 }];
+        assert_eq!(
+            snap_resize_to_rects(EDGE_RIGHT, 100.0, 740.0, 494.0, 300.0, 200.0, inf, 120.0, inf, &qbar),
+            (100.0, 740.0, 500.0, 300.0)
+        );
+        // Near-edge (left + top) resize keeps opposite corner anchored at (600, 500).
+        let top_left_nb = [
+            PlaceRect { x: 200.0, y: 100.0, w: 50.0, h: 400.0 },
+            PlaceRect { x: 200.0, y: 100.0, w: 400.0, h: 50.0 },
+        ];
+        assert_eq!(
+            snap_resize_to_rects(EDGE_LEFT | EDGE_TOP, 256.0, 155.0, 344.0, 345.0, 100.0, inf, 100.0, inf, &top_left_nb),
+            (250.0, 150.0, 350.0, 350.0)
+        );
+        // Unreachable candidate behind min_w is ignored and does not shadow a valid candidate.
+        let bounded = [
+            PlaceRect { x: 295.0, y: 0.0, w: 10.0, h: 300.0 }, // left=295 < x+min_w=300 (rejected); right=305 valid (5 px from 300)
+            PlaceRect { x: 309.0, y: 0.0, w: 10.0, h: 300.0 }, // 9 px from 300
+        ];
+        assert_eq!(
+            snap_resize_to_rects(EDGE_RIGHT, 100.0, 0.0, 200.0, 200.0, 200.0, inf, 100.0, inf, &bounded),
+            (100.0, 0.0, 205.0, 200.0)
+        );
+        // Max cap rejects candidate beyond x + max_w.
+        let capped = [PlaceRect { x: 355.0, y: 0.0, w: 50.0, h: 200.0 }];
+        assert_eq!(
+            snap_resize_to_rects(EDGE_RIGHT, 100.0, 0.0, 250.0, 200.0, 100.0, 250.0, 100.0, inf, &capped),
+            (100.0, 0.0, 250.0, 200.0)
+        );
+        // Non-overlapping perpendicular neighbour does not pull.
+        let far = [PlaceRect { x: 520.0, y: 900.0, w: 200.0, h: 100.0 }];
+        assert_eq!(
+            snap_resize_to_rects(EDGE_RIGHT, 0.0, 0.0, 515.0, 300.0, 200.0, inf, 120.0, inf, &far),
+            (0.0, 0.0, 515.0, 300.0)
+        );
+        // Equal distance tie breaks toward the first rect in others.
+        let tied = [
+            PlaceRect { x: 405.0, y: 0.0, w: 10.0, h: 200.0 },
+            PlaceRect { x: 395.0, y: 0.0, w: 10.0, h: 200.0 },
+        ];
+        assert_eq!(
+            snap_resize_to_rects(EDGE_RIGHT, 100.0, 0.0, 300.0, 200.0, 100.0, inf, 100.0, inf, &tied),
+            (100.0, 0.0, 305.0, 200.0)
+        );
     }
 }
