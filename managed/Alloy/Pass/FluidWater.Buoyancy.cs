@@ -409,6 +409,12 @@ internal static partial class FluidWater
 
         EnsureBuoyancyTable(s);
 
+        bool hasForce = Water.ForceBuoyancy.V;
+        float forceRaw = Water.ForceBuoyancyLevel.V;
+        uint forceMilli = hasForce && float.IsFinite(forceRaw)
+            ? (uint)MathF.Round(Math.Clamp(forceRaw, 0f, 2f) * 1000f)
+            : 0u;
+
         int boxCount = s.WaterBoxCount;
         DbList? objs = SceneDb.Scenes.Valid(scene) && SceneDb.SceneIsWorld[scene.Index]
             ? SceneDb.SceneObjects[scene.Index]
@@ -492,12 +498,13 @@ internal static partial class FluidWater
                 }
 
                 uint instMilli = 0u;
-                bool hasInst = Seam.MaterialParams.HasAnyBuoyancy
+                bool hasInst = !hasForce
+                    && Seam.MaterialParams.HasAnyBuoyancy
                     && Seam.MaterialParams.TryGetBuoyancyMilli(id, out instMilli);
                 uint tableMilli = 0u;
-                bool hasTable = isPlaceable && TryResolvePlaceableBuoyancyMilli(s, o, out tableMilli);
+                bool hasTable = !hasForce && isPlaceable && TryResolvePlaceableBuoyancyMilli(s, o, out tableMilli);
                 uint strengthMilli = RustHost.FluidWaterBuoyancyResolveStrengthMilli(
-                    isCreature, isPlaceable, hasInst, instMilli, hasTable, tableMilli, hasZoneBuoy, zoneBuoyMilli);
+                    isCreature, isPlaceable, hasForce, forceMilli, hasInst, instMilli, hasTable, tableMilli, hasZoneBuoy, zoneBuoyMilli);
                 if (strengthMilli == 0u && !tracked) continue;
 
                 float px = pos.X, py = pos.Y, baseZ = pos.Z;

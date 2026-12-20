@@ -1036,18 +1036,26 @@ internal static partial class FluidWater
         check.Expect(_s.BuoyByModel.TryGetValue("plc_boat01_lg", out uint lgMilli) && lgMilli == 1500u,
             "placeables.2da LowGore model inherits CxBuoyancy strength");
 
-        // 2. Rust FFI 4-tier mode/inst/model/zone matrix & depth ramp + ground floor contract.
-        check.Expect(RustHost.FluidWaterBuoyancyResolveStrengthMilli(true, false, false, 0u, false, 0u, false, 0u) == 1000u
-                  && RustHost.FluidWaterBuoyancyResolveStrengthMilli(false, true, false, 0u, false, 0u, false, 0u) == 0u
-                  && RustHost.FluidWaterBuoyancyResolveStrengthMilli(false, true, false, 0u, false, 0u, true, 750u) == 750u
-                  && RustHost.FluidWaterBuoyancyResolveStrengthMilli(false, true, false, 0u, true, 1200u, true, 750u) == 1200u
-                  && RustHost.FluidWaterBuoyancyResolveStrengthMilli(false, true, false, 0u, true, 1200u, true, 0u) == 0u
-                  && RustHost.FluidWaterBuoyancyResolveStrengthMilli(false, true, false, 0u, true, 0u, true, 900u) == 0u
-                  && RustHost.FluidWaterBuoyancyResolveStrengthMilli(false, true, true, 1800u, true, 0u, true, 0u) == 1800u
-                  && RustHost.FluidWaterBuoyancyResolveStrengthMilli(false, true, false, 0u, true, 0u, false, 0u) == 0u
-                  && RustHost.FluidWaterBuoyancyResolveStrengthMilli(false, true, false, 0u, false, 0u, true, 0u) == 0u
-                  && RustHost.FluidWaterBuoyancyResolveStrengthMilli(false, false, true, 1500u, true, 1200u, true, 800u) == 0u,
-            "FluidWaterBuoyancyResolveStrengthMilli enforces inst/model/zone rules and leaves an unnamed placeable still");
+        // 2. Rust FFI precedence matrix (force -> inst -> model -> zone -> creature -> 0) & depth ramp + ground floor contract.
+        check.Expect(Water.ForceBuoyancy.SessionOnly && !Water.ForceBuoyancy.Persisted && !Water.ForceBuoyancy.V
+                  && Water.ForceBuoyancyLevel.SessionOnly && !Water.ForceBuoyancyLevel.Persisted
+                  && Water.ForceBuoyancyLevel.V == 1f,
+            "water.force_buoyancy and water.force_buoyancy_level are session-only and default to off / 1.0");
+        check.Expect(RustHost.FluidWaterBuoyancyResolveStrengthMilli(true, false, false, 0u, false, 0u, false, 0u, false, 0u) == 1000u
+                  && RustHost.FluidWaterBuoyancyResolveStrengthMilli(false, true, false, 0u, false, 0u, false, 0u, false, 0u) == 0u
+                  && RustHost.FluidWaterBuoyancyResolveStrengthMilli(false, true, false, 0u, false, 0u, false, 0u, true, 750u) == 750u
+                  && RustHost.FluidWaterBuoyancyResolveStrengthMilli(false, true, false, 0u, false, 0u, true, 1200u, true, 750u) == 1200u
+                  && RustHost.FluidWaterBuoyancyResolveStrengthMilli(false, true, false, 0u, false, 0u, true, 1200u, true, 0u) == 0u
+                  && RustHost.FluidWaterBuoyancyResolveStrengthMilli(false, true, false, 0u, false, 0u, true, 0u, true, 900u) == 0u
+                  && RustHost.FluidWaterBuoyancyResolveStrengthMilli(false, true, false, 0u, true, 1800u, true, 0u, true, 0u) == 1800u
+                  && RustHost.FluidWaterBuoyancyResolveStrengthMilli(false, true, false, 0u, false, 0u, true, 0u, false, 0u) == 0u
+                  && RustHost.FluidWaterBuoyancyResolveStrengthMilli(false, true, false, 0u, false, 0u, false, 0u, true, 0u) == 0u
+                  && RustHost.FluidWaterBuoyancyResolveStrengthMilli(false, false, false, 0u, true, 1500u, true, 1200u, true, 800u) == 0u
+                  && RustHost.FluidWaterBuoyancyResolveStrengthMilli(false, true, true, 1250u, true, 0u, true, 0u, true, 0u) == 1250u
+                  && RustHost.FluidWaterBuoyancyResolveStrengthMilli(true, false, true, 0u, true, 1500u, false, 0u, false, 0u) == 0u
+                  && RustHost.FluidWaterBuoyancyResolveStrengthMilli(false, true, true, 9999u, false, 0u, false, 0u, false, 0u) == 2000u
+                  && RustHost.FluidWaterBuoyancyResolveStrengthMilli(false, false, true, 1250u, true, 1500u, true, 1200u, true, 800u) == 0u,
+            "FluidWaterBuoyancyResolveStrengthMilli enforces force/inst/model/zone rules and leaves an unnamed placeable still");
         check.Expect(RustHost.FluidWaterCreatureBuoyancyRampMilli(1350, 1800u) == 0u
                   && RustHost.FluidWaterCreatureBuoyancyRampMilli(1530, 1800u) == 500u
                   && RustHost.FluidWaterCreatureBuoyancyRampMilli(1710, 1800u) == 1000u
@@ -1181,21 +1189,63 @@ internal static partial class FluidWater
             check.Expect(!boatPinProbe && boulderInstProbe && boatRestoredProbe,
                 $"per-instance CxBuoyancy pins boat ({boatPinProbe}), enables boulder ({boulderInstProbe}), and clears on reset ({boatRestoredProbe})");
 
-            // A placeable no server data names never bobs, and the player has no setting that makes it.
+            // A placeable no server data names never bobs unless the session-only force override is turned on.
             DbId crate = SceneDb.Objects.Alloc();
             if (!crate.IsNull)
             {
+                bool wasForce = Water.ForceBuoyancy.V;
+                float wasForceLevel = Water.ForceBuoyancyLevel.V;
                 int cri = crate.Index;
-                SetupObj(cri, crate, ObjFlag.Placeable | ObjFlag.Static, new Vector3(16f, 5f, 2.0f), new Vector3(15.5f, 4.5f, 1.6f), new Vector3(16.5f, 5.5f, 2.4f), new ModelDef { Name = "plc_crate01" });
-                list.Add(crate);
-                Frame(sc, 700, new Vector3(5f, 5f, 0.1f), Vector2.Zero, 0f, 0.016f);
-                check.Expect(!TryGetBuoyancyState(cri, out _, out _, out _, out _, out _, out _)
-                          && !TryGetBuoyancyState(bli, out _, out _, out _, out _, out _, out _),
-                    "an un-annotated placeable touching water is never tracked, nor is a placeables.2da CxBuoyancy 0 pin");
-                SceneDb.ObjVisible[cri] = false;
-                SceneDb.ObjFlags[cri] = ObjFlag.None;
-                SceneDb.ObjKindOf[cri] = ObjKind.Free;
-                SceneDb.Objects.Free(crate);
+                try
+                {
+                    SetupObj(cri, crate, ObjFlag.Placeable | ObjFlag.Static, new Vector3(16f, 5f, 2.0f), new Vector3(15.5f, 4.5f, 1.6f), new Vector3(16.5f, 5.5f, 2.4f), new ModelDef { Name = "plc_crate01" });
+                    list.Add(crate);
+                    Frame(sc, 700, new Vector3(5f, 5f, 0.1f), Vector2.Zero, 0f, 0.016f);
+                    check.Expect(!TryGetBuoyancyState(cri, out _, out _, out _, out _, out _, out _)
+                              && !TryGetBuoyancyState(bli, out _, out _, out _, out _, out _, out _),
+                        "an un-annotated placeable touching water is never tracked, nor is a placeables.2da CxBuoyancy 0 pin");
+
+                    // Session-only force override: level 1.25 drives both un-annotated crate and 0-pinned boulder.
+                    Water.ForceBuoyancy.SetTransient(true);
+                    Water.ForceBuoyancyLevel.SetTransient(1.25f);
+                    Frame(sc, 701, new Vector3(5f, 5f, 0.1f), Vector2.Zero, 0f, 0.016f);
+                    bool crForce = TryGetBuoyancyState(cri, out _, out _, out _, out _, out bool crForceProbe, out _);
+                    bool blForce = TryGetBuoyancyState(bli, out _, out _, out _, out _, out bool blForceProbe, out _);
+                    ReadOnlySpan<DbId> fIds = [crate, boulder];
+                    ReadOnlySpan<Vector4> fWave = [new Vector4(0.30f, 0.12f, -0.08f, 1f), new Vector4(0.30f, 0.12f, -0.08f, 1f)];
+                    ApplyBuoyancySamples(fIds, fWave);
+                    for (int f = 0; f < 30; f++)
+                        Frame(sc, 702 + f, new Vector3(5f, 5f, 0.1f), Vector2.Zero, 0f, 0.016f);
+                    TryGetBuoyancyState(cri, out float crBob, out _, out _, out _, out _, out bool crAct);
+                    TryGetBuoyancyState(bli, out float blBob, out _, out _, out _, out _, out bool blAct);
+                    check.Expect(crForce && crForceProbe && blForce && blForceProbe && crAct && blAct && crBob > 0.15f && blBob > 0.15f,
+                        $"force_buoyancy=1 level=1.25 drives both un-annotated crate (bob={crBob:F3}) and 0-pinned boulder (bob={blBob:F3})");
+
+                    // Forced level 0 stops probing both.
+                    Water.ForceBuoyancyLevel.SetTransient(0f);
+                    Frame(sc, 735, new Vector3(5f, 5f, 0.1f), Vector2.Zero, 0f, 0.016f);
+                    TryGetBuoyancyState(cri, out _, out _, out _, out _, out bool crZeroProbe, out _);
+                    TryGetBuoyancyState(bli, out _, out _, out _, out _, out bool blZeroProbe, out _);
+                    check.Expect(!crZeroProbe && !blZeroProbe,
+                        "force_buoyancy=1 level=0 stops probing forced placeables");
+
+                    // Disabling force restores normal server/2DA rules once settled.
+                    Water.ForceBuoyancy.SetTransient(false);
+                    for (int f = 0; f < 180; f++)
+                        Frame(sc, 736 + f, new Vector3(5f, 5f, 0.1f), Vector2.Zero, 0f, 0.016f);
+                    check.Expect(!TryGetBuoyancyState(cri, out _, out _, out _, out _, out _, out _)
+                              && !TryGetBuoyancyState(bli, out _, out _, out _, out _, out _, out _),
+                        "disabling force_buoyancy returns un-annotated crate and 0-pinned boulder to untracked/still");
+                }
+                finally
+                {
+                    Water.ForceBuoyancy.SetTransient(wasForce);
+                    Water.ForceBuoyancyLevel.SetTransient(wasForceLevel);
+                    SceneDb.ObjVisible[cri] = false;
+                    SceneDb.ObjFlags[cri] = ObjFlag.None;
+                    SceneDb.ObjKindOf[cri] = ObjKind.Free;
+                    SceneDb.Objects.Free(crate);
+                }
             }
 
             // Static placeable coverage: large 12m hull (radius > 3.0m), border static placeable vs border tile,

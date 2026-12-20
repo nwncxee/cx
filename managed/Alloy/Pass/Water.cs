@@ -8,9 +8,9 @@ namespace CX.Alloy;
 internal static class Water
 {
     internal static readonly KnobGroup G;
-    internal static readonly Knob<bool> Enabled, Fluid, Splashes, WetLens;
+    internal static readonly Knob<bool> Enabled, Fluid, Splashes, WetLens, ForceBuoyancy;
     internal static readonly Knob<string> FluidQuality, Area;
-    internal static readonly Knob<float> Caustics, Foam, Clarity;
+    internal static readonly Knob<float> Caustics, Foam, Clarity, ForceBuoyancyLevel;
 
     /// <summary>The <see cref="FluidQuality"/> dropdown values, cheapest first.</summary>
     internal static readonly string[] QualityLevels = ["Low", "Medium", "High"];
@@ -56,6 +56,14 @@ internal static class Water
             tier: Tier.Advanced, effect: Effect.Live,
             help: "How far light penetrates before deep-water absorption takes over. Lower = murky river or swamp; higher = clear coastal sea.")
             .AllowServer();
+        ForceBuoyancy = G.Toggle("force_buoyancy", "Force object buoyancy", false,
+            Tier.Advanced, Effect.Live,
+            help: "Applies one buoyancy level to every swimming creature and water-touching placeable, overriding per-instance, placeables.2da, and cx_water.2da values. Off at every launch and never saved.")
+            .Session();
+        ForceBuoyancyLevel = G.Slider("force_buoyancy_level", "Forced buoyancy level", 0f, 2f, 0.05f, 1f,
+            tier: Tier.Advanced, effect: Effect.Live,
+            help: "Buoyancy level applied to every object touching water while Force object buoyancy is on. 0 = still, 1 = normal, 2 = strong.")
+            .Session();
         Area = G.Text("area", "Water area alias", "",
             tier: Tier.ChatOnly, effect: Effect.Live,
             help: "Optional template area resref for instanced areas (CreateArea/CopyArea) so they inherit cx_water.2da rows. Empty uses the live area resref.",
@@ -69,6 +77,8 @@ internal static class Water
         Caustics.ShowIf = FluidOn;
         Foam.ShowIf = FluidOn;
         Clarity.ShowIf = FluidOn;
+        ForceBuoyancy.ShowIf = FluidOn;
+        ForceBuoyancyLevel.ShowIf = static () => Fluid.V && ForceBuoyancy.V;
     }
 
     private static string Describe()

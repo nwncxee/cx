@@ -1097,6 +1097,8 @@ empty unless the device refused the effect, then "Depth of field is off for this
 | water.caustics | Underwater caustics | S | 0–2 step 0.1 · 1 | A | L | — | Brightness of animated light patterns refracted through waves onto submerged riverbeds and shores. 0 = off. |
 | water.foam | Shore & crest foam | S | 0–2 step 0.1 · 1 | A | L | — | Intensity of sea foam along shorelines, obstacles, wakes, and breaking wave crests. 0 = off. |
 | water.clarity | Water clarity | S | 0.2–3 step 0.1 · 1 | A | L | — | How far light penetrates before deep-water absorption takes over. Lower = murky river or swamp; higher = clear coastal sea. |
+| water.force_buoyancy | Force object buoyancy | T | off | A | L | — | Applies one buoyancy level to every swimming creature and water-touching placeable, overriding per-instance, `placeables.2da`, and `cx_water.2da` values. Off at every launch and never saved (session-only). |
+| water.force_buoyancy_level | Forced buoyancy level | S | 0–2 step 0.05 · 1 | A | L | — | Buoyancy level applied to every object touching water while Force object buoyancy is on. 0 = still, 1 = normal, 2 = strong. Session-only. |
 | water.area | Water area alias | X | "" | C | L | — | Optional template area resref for instanced areas (`CreateArea`/`CopyArea`) so they inherit `cx_water.2da` rows. Empty uses the live area resref. |
 
 **Motion** — groups `anim` (350, *Animation*), `dangly` (352, *Cloaks and hair*), `particles`
