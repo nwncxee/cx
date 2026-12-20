@@ -3152,7 +3152,6 @@ public sealed unsafe partial class AlloyRenderer
                 boundFlow = run.Flow;
                 boundFlowTune = runTune;
                 boundMatter = run.Matter;
-                boundMatter = run.Matter;
                 Counters._batches++;
             }
             ImageBinding flowMap = default;
