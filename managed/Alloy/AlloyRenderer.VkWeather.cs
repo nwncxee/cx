@@ -101,7 +101,7 @@ public sealed unsafe partial class AlloyRenderer
     private const int VkWxBlend = 18;
 
     /// <summary><c>cx_alloy::world::kind</c>: the precipitation over the scene, after the resolve, and its velocity.</summary>
-    private const byte WorldKindWeather = 21, WorldKindWeatherLate = 22, WorldKindWeatherMotion = 23;
+    private const byte WorldKindWeather = 22, WorldKindWeatherLate = 23, WorldKindWeatherMotion = 24;
 
     private static VkWxState _vkWx = new();
 

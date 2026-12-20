@@ -120,7 +120,7 @@ public static unsafe partial class RustHost
     /// <summary><c>cx_alloy::status::READY</c>: write the blocks from the begin's terms, then record.</summary>
     internal const byte PassReady = 5;
     /// <summary><c>cx_alloy::PASS_FOG</c>.</summary>
-    internal const byte PassFog = 2;
+    internal const byte PassFog = 4;
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     internal static extern byte cxrs_alloy_fog_begin(nint dev, RustAlloyFogFrame* frame, RustAlloyFogBegin* output);

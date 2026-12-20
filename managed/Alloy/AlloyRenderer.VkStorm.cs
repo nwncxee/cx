@@ -41,7 +41,7 @@ public sealed unsafe partial class AlloyRenderer
     private static VkStormState _vkStorm = new();
 
     /// <summary>The world pass's storm kinds: the clouds after the sky, the flash scatter and bolts after the halos.</summary>
-    private const byte WorldKindStormSky = 24, WorldKindStorm = 25;
+    private const byte WorldKindStormSky = 25, WorldKindStorm = 26;
 
     /// <summary>The bolts' engine blend pair: one and one, adding.</summary>
     private const int StormBoltBlend = 19;
