@@ -20,6 +20,7 @@ public static unsafe partial class DbAnim
         DanglyBoneStore(check);
         DanglyPrevHandover(check);
         DanglySwitch(check);
+        DanglyRestReseats(check);
         DanglyRecycle(check);
         DanglyWallGather(check);
         DanglyPoseChecks(check);
@@ -238,6 +239,35 @@ public static unsafe partial class DbAnim
         check.Expect(!PartBoxTouches(new Vector3(-1f, -1f, -1f), new Vector3(1f, 1f, 1f), in rot45,
                                      new Vector3(12f, -0.5f, -0.5f), new Vector3(13f, 0.5f, 0.5f)),
                      "a rotated part's world AABB must reject a box well clear of its extents");
+        DropDangly(obj, part, 1);
+    }
+
+    /// <summary>Oracle: the feed's own contract, by hand -- a part whose recipe moved is marked, or no fold ever
+    /// re-seats its slot. A stock part that stops being solved while it lives (the far band, the knob, a rest)
+    /// gives its private recipe back, names none, and carries a <see cref="Dirty.Material"/> mark from the drop.</summary>
+    private static void DanglyRestReseats(Checker check)
+    {
+        DbId obj = DanglySubject(out int part);
+        if (obj.IsNull) { check.Expect(false, "the dangly fixture seats one part"); return; }
+        string had = Dangly.Motion.V;
+        try
+        {
+            Dangly.Motion.Set(Dangly.MotionVanilla);
+            DanglyPart(part, 1f / 60f, windy: false);
+            int dyn = SceneDb.PartRecipe[part];
+            check.Expect(DynRange(part) >= 0 && dyn >= 0 && DrawRecipe.IsDynamic(dyn), "a stock part draws a private recipe");
+            // the fixture's part index carries earlier checks' marks: close the set, so the mark read below is the drop's
+            SceneDb.Parts.TakeDirty();
+            DanglyDropStock(part);
+            check.Expect(DynRange(part) < 0 && SceneDb.PartRecipe[part] < 0,
+                         "a stock part that stops being solved gives the private range back and names no recipe");
+            check.Expect((SceneDb.Parts.DirtyAt(part) & Dirty.Material) != 0,
+                         "...and is marked for the fold, which re-seats its slot off the retired recipe");
+        }
+        finally
+        {
+            Dangly.Motion.Set(had);
+        }
         DropDangly(obj, part, 1);
     }
 
