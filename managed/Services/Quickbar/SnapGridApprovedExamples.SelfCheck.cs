@@ -45,6 +45,32 @@ public sealed unsafe partial class QuickbarService
             scrolled.MouseUp(0, 0);
         });
 
+        // Given "Snap windows to a grid" is on and the player is dragging a chat window
+        // When they hold Shift
+        // Then the grid hides until Shift is released
+        ChatWindow shiftDrag = GridTestWindow();
+        WithSnapGrid(shiftDrag, () =>
+        {
+            bool? saved = WindowSnap.SetSuppressedForCheck(null);
+            try
+            {
+                shiftDrag.MouseDown(250, 5);
+                shiftDrag.MouseMove(297, 28);
+                bool shownBefore = WindowSnap.GridShown;
+                WindowSnap.SetSuppressedForCheck(true);
+                bool shownDuring = WindowSnap.GridShown;
+                WindowSnap.SetSuppressedForCheck(false);
+                bool shownAfter = WindowSnap.GridShown;
+                shiftDrag.MouseUp(297, 28);
+                check.Expect(shownBefore && !shownDuring && shownAfter,
+                    $"holding Shift hides the grid during drag (before={shownBefore}, during={shownDuring}, after={shownAfter})");
+            }
+            finally
+            {
+                WindowSnap.SetSuppressedForCheck(saved);
+            }
+        });
+
         if (check.Ok) log.Info("SnapGridApprovedExamples.SelfCheck: passed");
     }
 }

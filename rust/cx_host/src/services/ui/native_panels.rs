@@ -27,7 +27,7 @@ use cx_core::ui::native_panels::{
     NativePanelManager, PanelKey, apply_upscale_offset, is_excluded_scene_name,
     is_valid_panel_rect, pick_l_mouse_down_target, union_rect,
 };
-use cx_core::ui::window_frame::{SnapSettings, sync_snap_settings};
+use cx_core::ui::window_frame::{SnapSettings, effective_snap_settings, sync_snap_settings};
 
 use crate::engine::builds;
 use crate::engine::engine_gen::fns::{
@@ -208,6 +208,13 @@ fn current_snap_settings(vp_w: i32, vp_h: i32) -> SnapSettings {
         vp_h,
     );
     s
+}
+
+fn active_snap_settings(vp_w: i32, vp_h: i32) -> SnapSettings {
+    effective_snap_settings(
+        current_snap_settings(vp_w, vp_h),
+        crate::services::ui::ui_input::snap_suppressed(),
+    )
 }
 
 #[inline]
@@ -760,7 +767,7 @@ pub fn on_sdl_mouse_motion(mx: i32, my: i32) -> bool {
         return false;
     }
     let (vp_w, vp_h) = viewport_size();
-    let snap = current_snap_settings(vp_w, vp_h);
+    let snap = active_snap_settings(vp_w, vp_h);
     let mut buf = [PlaceRect::default(); MAX_NEIGHBOURS];
     let promoted_info = {
         let mut st = state_lock().lock();
@@ -795,6 +802,21 @@ pub fn on_sdl_mouse_motion(mx: i32, my: i32) -> bool {
         st.mgr.apply_drag_step(mx as f32, my as f32, &snap, vp_w as f32, vp_h as f32);
     }
     true
+}
+
+/// Re-applies the active native panel drag step when Shift is pressed or released mid-drag
+/// without moving the pointer. Returns `true` if a native panel drag was updated.
+pub fn on_shift_changed() -> bool {
+    if !enabled() {
+        return false;
+    }
+    let (vp_w, vp_h) = viewport_size();
+    let snap = active_snap_settings(vp_w, vp_h);
+    let mut st = state_lock().lock();
+    if !st.armed || !st.can_drag {
+        return false;
+    }
+    st.mgr.reapply_drag_step(&snap, vp_w as f32, vp_h as f32)
 }
 
 /// Handles `SDL_MOUSEBUTTONDOWN` with Alt held after CX windows declined. Starts an immediate
@@ -1113,7 +1135,7 @@ unsafe extern "C" fn on_drag_bar_move(bar: isize, mx: i32, my: i32) {
         return;
     }
     let (vp_w, vp_h) = viewport_size();
-    let snap = current_snap_settings(vp_w, vp_h);
+    let snap = active_snap_settings(vp_w, vp_h);
     let s = gui_scale();
     let delta_top = {
         let st = state_lock().lock();

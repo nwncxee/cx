@@ -14,6 +14,7 @@
 
 use crate::math::scalar::{abs_f32, clamp_f32, max_f32, min_f32, round_ties_even_f32};
 use crate::nui::window_place::PlaceRect;
+use crate::ui::modifiers::KMOD_SHIFT;
 
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
@@ -262,6 +263,45 @@ impl SnapSettings {
     #[cfg_attr(verus_keep_ghost, verifier::external)]
     pub const fn off() -> Self {
         Self { grid_px: 0.0, centre_x: 0.0, centre_y: 0.0, edge_thresh: 0.0, vp_w: 0.0, vp_h: 0.0 }
+    }
+}
+
+/// True when a Shift modifier is held in `sdl_mods`, temporarily disabling UI snapping
+/// (grid, screen-edge, and neighbour pull) for the duration of a drag.
+#[inline]
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
+    ensures r == ((sdl_mods & KMOD_SHIFT) != 0),
+))]
+pub const fn snap_suppressed(sdl_mods: i32) -> bool {
+    (sdl_mods & KMOD_SHIFT) != 0
+}
+
+/// Resolves snap suppression from a tri-state test override (`-1` = read `sdl_mods`,
+/// `0` = force off, `> 0` = force on).
+#[inline]
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
+    ensures
+        override_mode == 0 ==> !r,
+        override_mode > 0 ==> r,
+        override_mode < 0 ==> r == ((sdl_mods & KMOD_SHIFT) != 0),
+))]
+pub const fn resolve_snap_suppressed(override_mode: i8, sdl_mods: i32) -> bool {
+    if override_mode < 0 {
+        snap_suppressed(sdl_mods)
+    } else {
+        override_mode != 0
+    }
+}
+
+/// Effective snapping settings for one drag or resize step: zeroes `grid_px` and `edge_thresh`
+/// while `suppressed` is true, leaving anchor and viewport dimensions intact.
+#[inline]
+#[cfg_attr(verus_keep_ghost, verifier::external)]
+pub const fn effective_snap_settings(s: SnapSettings, suppressed: bool) -> SnapSettings {
+    if suppressed {
+        SnapSettings { grid_px: 0.0, edge_thresh: 0.0, ..s }
+    } else {
+        s
     }
 }
 
@@ -1220,5 +1260,77 @@ mod tests {
             snap_resize_to_rects(EDGE_RIGHT, 100.0, 0.0, 300.0, 200.0, 100.0, inf, 100.0, inf, &tied),
             (100.0, 0.0, 305.0, 200.0)
         );
+    }
+
+    #[test]
+    fn snap_suppressed_matches_shift_bits_and_override() {
+        assert!(!snap_suppressed(0x0000));
+        assert!(snap_suppressed(0x0001)); // LShift
+        assert!(snap_suppressed(0x0002)); // RShift
+        assert!(snap_suppressed(0x0003)); // both
+        assert!(!snap_suppressed(0x00C0)); // Ctrl
+        assert!(!snap_suppressed(0x0100)); // LAlt
+        assert!(snap_suppressed(0x0101)); // Shift + LAlt
+
+        assert!(!resolve_snap_suppressed(-1, 0x0000));
+        assert!(resolve_snap_suppressed(-1, 0x0001));
+        assert!(!resolve_snap_suppressed(0, 0x0003));
+        assert!(resolve_snap_suppressed(1, 0x0000));
+    }
+
+    #[test]
+    fn effective_snap_settings_disables_snapping_and_keeps_bounds() {
+        let s = SnapSettings {
+            grid_px: 16.0,
+            centre_x: 960.0,
+            centre_y: 540.0,
+            edge_thresh: EDGE_MAGNET,
+            vp_w: 1920.0,
+            vp_h: 1080.0,
+        };
+        assert_eq!(effective_snap_settings(s, false), s);
+        let eff = effective_snap_settings(s, true);
+        assert_eq!(
+            eff,
+            SnapSettings {
+                grid_px: 0.0,
+                centre_x: 960.0,
+                centre_y: 540.0,
+                edge_thresh: 0.0,
+                vp_w: 1920.0,
+                vp_h: 1080.0,
+            }
+        );
+
+        let rects = [r(0.0, 90.0, 200.0, 80.0)];
+        // Normal settings snap to neighbour/edge/grid; effective(true) preserves raw coordinates.
+        assert_eq!(snap_move(&s, 205.0, 100.0, 100.0, 50.0, &rects), (200.0, 90.0));
+        assert_eq!(snap_move(&eff, 205.0, 100.0, 100.0, 50.0, &rects), (205.0, 100.0));
+        assert_eq!(snap_rect(&s, 5.0, 545.0, 100.0, 70.0), (0.0, 540.0));
+        assert_eq!(snap_rect(&eff, 5.0, 545.0, 100.0, 70.0), (5.0, 545.0));
+
+        // Far-edge snap disabled while floor remains enforced.
+        assert_eq!(snap_far(&s, 0, 1500.0, 400.0, 15.0, 200.0), 420.0);
+        assert_eq!(snap_far(&eff, 0, 1500.0, 400.0, 15.0, 200.0), 415.0);
+        assert_eq!(snap_far(&eff, 0, 100.0, 300.0, -150.0, 200.0), 200.0);
+
+        let inf = f32::INFINITY;
+        // RESIZE_FAR_SNAP disabled while floor/cap remain enforced.
+        assert_eq!(resize_axis(&s, 0, RESIZE_FAR_SNAP, true, 100.0, 300.0, 3.5, 50.0, inf), (100.0, 300.0));
+        assert_eq!(resize_axis(&eff, 0, RESIZE_FAR_SNAP, true, 100.0, 300.0, 3.5, 50.0, inf), (100.0, 303.5));
+        assert_eq!(resize_axis(&eff, 0, RESIZE_FAR_SNAP, true, 100.0, 300.0, 500.0, 50.0, 400.0), (100.0, 400.0));
+
+        // RESIZE_GRID (far and near edges) disabled while floor and left >= 0 clamp remain enforced.
+        assert_eq!(resize_axis(&s, 0, RESIZE_GRID, true, 100.0, 400.0, 23.5, 300.0, inf), (100.0, 428.0));
+        assert_eq!(resize_axis(&eff, 0, RESIZE_GRID, true, 100.0, 400.0, 23.5, 300.0, inf), (100.0, 423.5));
+        assert_eq!(resize_axis(&s, 0, RESIZE_GRID, false, 100.0, 400.0, 37.0, 300.0, inf), (144.0, 356.0));
+        assert_eq!(resize_axis(&eff, 0, RESIZE_GRID, false, 100.0, 400.0, 37.0, 300.0, inf), (137.0, 363.0));
+        assert_eq!(resize_axis(&eff, 0, RESIZE_GRID, false, 100.0, 400.0, -150.0, 300.0, inf), (0.0, 500.0));
+
+        // square_fit skips edge magnet while preserving viewport fit cap.
+        let ax = anchor_of(100.0, 200.0, 4.0, 4.0, false);
+        assert_eq!(square_fit(&s, 1810.0, ax, 36.0, false, false, 8.0, 8.0, 20.0, 100.0, 2000.0, 2000.0, 2000.0), 1816.0);
+        assert_eq!(square_fit(&eff, 1810.0, ax, 36.0, false, false, 8.0, 8.0, 20.0, 100.0, 2000.0, 2000.0, 2000.0), 1810.0);
+        assert_eq!(square_fit(&eff, 1950.0, ax, 36.0, false, false, 8.0, 8.0, 20.0, 100.0, 2000.0, 2000.0, 2000.0), 1896.0);
     }
 }

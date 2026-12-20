@@ -38,6 +38,7 @@ pub type CursorProbeCb = unsafe extern "C" fn(i32, i32) -> u8;
 pub type CursorPickInputsCb = unsafe extern "C" fn(*mut u8, *mut i32);
 pub type FocusChangedCb = unsafe extern "C" fn(u8, isize);
 pub type KeyDiagProbeCb = unsafe extern "C" fn(u32, i32, u8, u8, u8, u8);
+pub type SnapModChangedCb = unsafe extern "C" fn(i32, i32);
 
 #[repr(C)]
 #[derive(Copy, Clone, Default)]
@@ -55,6 +56,7 @@ pub struct UiManagedCallbacks {
     pub on_cursor_pick_inputs: usize,
     pub on_focus_changed: usize,
     pub on_keydiag_probe: usize,
+    pub on_snap_mod_changed: usize,
 }
 
 static ORIG_KEY: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
@@ -77,6 +79,7 @@ static CB_CURSOR_PROBE: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut()
 static CB_CURSOR_PICK: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
 static CB_FOCUS_CHANGED: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
 static CB_KEYDIAG_PROBE: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
+static CB_SNAP_MOD_CHANGED: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
 
 static FOCUSED: AtomicBool = AtomicBool::new(true);
 static SEEN_SDL_KB_FOCUS: AtomicBool = AtomicBool::new(false);
@@ -90,6 +93,13 @@ static WIN_MSG_HOOKED: AtomicBool = AtomicBool::new(false);
 static KEY_DIAG_KNOB: KnobRef = KnobRef::new(b"hotkeys.keydiag");
 static KEYS_DOWN: LazyGlobal<SpinMutex<KeysDownSet>> = LazyGlobal::new();
 static MODS_STATE: LazyGlobal<SpinMutex<KeyModsState>> = LazyGlobal::new();
+
+struct SnapOverrideState {
+    /// `-1` = read live SDL modifiers, `0` = force unsuppressed, `1` = force suppressed.
+    mode: i8,
+}
+
+static SNAP_OVERRIDE: SpinMutex<SnapOverrideState> = SpinMutex::new(SnapOverrideState { mode: -1 });
 
 #[inline]
 fn keys_down() -> &'static SpinMutex<KeysDownSet> {
@@ -121,6 +131,33 @@ pub unsafe fn set_callbacks(cbs: &UiManagedCallbacks) {
         store_cb(&CB_CURSOR_PICK, cbs.on_cursor_pick_inputs);
         store_cb(&CB_FOCUS_CHANGED, cbs.on_focus_changed);
         store_cb(&CB_KEYDIAG_PROBE, cbs.on_keydiag_probe);
+        store_cb(&CB_SNAP_MOD_CHANGED, cbs.on_snap_mod_changed);
+    }
+}
+
+/// True while UI snapping is temporarily disabled (Shift held in live SDL state, or overridden by tests).
+#[inline]
+pub fn snap_suppressed() -> bool {
+    let mode = SNAP_OVERRIDE.lock().mode;
+    cx_core::ui::window_frame::resolve_snap_suppressed(mode, sdl::raw_mods())
+}
+
+/// Test helper: overrides [`snap_suppressed`] (`-1` = live SDL, `0` = false, `1` = true); returns prior mode.
+pub fn set_snap_suppressed_override(mode: i8) -> i8 {
+    let mut st = SNAP_OVERRIDE.lock();
+    let prev = st.mode;
+    st.mode = mode;
+    prev
+}
+
+fn notify_shift_snap_change() {
+    if crate::services::ui::native_panels::on_shift_changed() {
+        return;
+    }
+    if let Some(cb) = unsafe { crate::services::read_trampoline::<SnapModChangedCb>(&CB_SNAP_MOD_CHANGED) }
+        && let Some((mx, my)) = sdl::mouse_state()
+    {
+        unsafe { cb(mx, my) };
     }
 }
 
@@ -356,6 +393,11 @@ unsafe extern "C" fn on_win_message(ev: isize) -> i32 {
             }
             sdl::SDL_KEYDOWN => {
                 mod_on_key(unsafe { raw.key_mod() }, kb_mode);
+                if unsafe { raw.repeat() } == 0
+                    && matches!(unsafe { raw.scancode() }, sdl::SC_LSHIFT | sdl::SC_RSHIFT)
+                {
+                    notify_shift_snap_change();
+                }
                 if app_focused()
                     && let Some(cb) = unsafe { crate::services::read_trampoline::<PumpKeyDownCb>(&CB_PUMP_KEY_DOWN) }
                     && unsafe { cb(raw.sym_u(), sdl::raw_mods()) } != 0
@@ -366,6 +408,9 @@ unsafe extern "C" fn on_win_message(ev: isize) -> i32 {
             sdl::SDL_KEYUP => {
                 mod_on_key(unsafe { raw.key_mod() }, kb_mode);
                 keys_down().lock().release(unsafe { raw.sym_u() });
+                if matches!(unsafe { raw.scancode() }, sdl::SC_LSHIFT | sdl::SC_RSHIFT) {
+                    notify_shift_snap_change();
+                }
             }
             sdl::SDL_TEXTINPUT => {
                 if app_focused()
@@ -596,5 +641,24 @@ mod tests {
         apply_window_focus_event(SDL_WIN_FOCUS_GAINED);
         assert!(app_focused());
         set_app_focused(prev);
+    }
+
+    #[test]
+    fn snap_suppressed_override_round_trips_and_defaults_off_device() {
+        struct Restore(i8);
+        impl Drop for Restore {
+            fn drop(&mut self) {
+                set_snap_suppressed_override(self.0);
+            }
+        }
+        let prev = set_snap_suppressed_override(-1);
+        let _guard = Restore(prev);
+        assert!(!snap_suppressed());
+        assert_eq!(set_snap_suppressed_override(1), -1);
+        assert!(snap_suppressed());
+        assert_eq!(set_snap_suppressed_override(0), 1);
+        assert!(!snap_suppressed());
+        assert_eq!(set_snap_suppressed_override(-1), 0);
+        assert!(!snap_suppressed());
     }
 }

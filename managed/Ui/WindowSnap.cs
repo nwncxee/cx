@@ -80,6 +80,23 @@ internal static class WindowSnap
     /// <summary>The whole settings block, for a self-check to set and restore.</summary>
     internal static RustUiSnapSettings Settings { get => _s.Settings; set => _s.Settings = value; }
 
+    /// <summary>True while snapping is temporarily disabled (holding Shift while dragging).</summary>
+    internal static bool Suppressed => RustHost.UiSnapSuppressed();
+
+    /// <summary>The live snap settings, or grid and edge snapping zeroed while <see cref="Suppressed"/> holds.</summary>
+    internal static RustUiSnapSettings EffectiveSettings
+        => Suppressed
+            ? new RustUiSnapSettings { CentreX = _s.Settings.CentreX, CentreY = _s.Settings.CentreY, VpW = _s.Settings.VpW, VpH = _s.Settings.VpH }
+            : _s.Settings;
+
+    /// <summary>Self-check hook: forces <see cref="Suppressed"/> to <paramref name="suppressed"/>, or null to read
+    /// live SDL Shift state; returns the prior override.</summary>
+    internal static bool? SetSuppressedForCheck(bool? suppressed)
+    {
+        sbyte prev = RustHost.UiSetSnapSuppressedOverride(suppressed is null ? (sbyte)-1 : suppressed.Value ? (sbyte)1 : (sbyte)0);
+        return prev < 0 ? null : prev != 0;
+    }
+
     /// <summary>The screen a frame clamps to: <see cref="TextRig.ViewportW"/>/<see cref="TextRig.ViewportH"/>, or a
     /// self-check's (<see cref="Inject"/>).</summary>
     internal static (float W, float H) Viewport
@@ -128,7 +145,10 @@ internal static class WindowSnap
 
     /// <summary>A moved window's top-left: the grid, the screen edges, then (edge snap on) a neighbour's edge.</summary>
     internal static void SnapMove(ref float x, ref float y, float w, float h, ReadOnlySpan<NuiSnapRect> rects)
-        => RustHost.UiFrameSnapMove(in _s.Settings, ref x, ref y, w, h, rects);
+    {
+        RustUiSnapSettings eff = EffectiveSettings;
+        RustHost.UiFrameSnapMove(in eff, ref x, ref y, w, h, rects);
+    }
 
     /// <summary>One side of a window resized by its far edge (<paramref name="axis"/> 0 = width, else height): the length
     /// the press began with plus the pointer's travel, its far edge on the grid, at least <paramref name="minLen"/>, and
@@ -297,7 +317,7 @@ internal static class WindowSnap
     }
 
     /// <summary>True when the alignment grid draws: <c>ui.snap</c> on, a grid pitch, and a window being placed.</summary>
-    internal static bool GridShown => UiKnobs.Snap.V && UiKnobs.GridPx.V > 0 && AnyPlacing;
+    internal static bool GridShown => UiKnobs.Snap.V && UiKnobs.GridPx.V > 0 && AnyPlacing && !Suppressed;
 }
 
 /// <summary>Where a <see cref="WindowSnap.SnapRectsWriter"/> writes: a fixed buffer, filled until it is full, and the

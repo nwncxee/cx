@@ -34,6 +34,7 @@ public sealed partial class ChatWindow
         small.MouseDown(MinW - 2, MinH - 2);
         small.MouseMove(-500, -500);
         check.Expect(small.W == MinW && small.H == MinH, "resize clamped to minimum");
+        small.MouseUp(0, 0);
 
         // tab switch: click the second tab region -> switches, drag only after threshold
         check.Expect(win.MouseDown(win.X + win.TabW + 5, win.Y + 5), "down on tab 1");

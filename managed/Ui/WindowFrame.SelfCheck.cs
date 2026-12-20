@@ -280,6 +280,7 @@ internal static class WindowFrameSelfCheck
             Move(check, Make);
             Grabs(check, Make);
             Sources(check);
+            ShiftUnsnap(check, Make);
         }
         finally
         {
@@ -556,6 +557,115 @@ internal static class WindowFrameSelfCheck
         finally
         {
             WindowSnap.UnregisterPlacing(src);
+        }
+    }
+
+    private static void ShiftUnsnap(Checker check, Func<Box, WindowFrame> make)
+    {
+        bool? savedSuppressed = WindowSnap.SetSuppressedForCheck(null);
+        try
+        {
+            // Move: grid + edge + neighbour all suppressed by Shift while viewport clamp stays active,
+            // and starting a drag with Shift held still gathers neighbours so releasing Shift mid-drag snaps.
+            WindowSnap.Settings = Screen(16f, WindowSnap.EdgeMagnet);
+            WindowSnap.Inject(new[] { new NuiSnapRect { X = 0f, Y = 90f, W = 200f, H = 80f } }, (1920f, 1080f));
+            var mb = new Box(210f, 100f, 100f, 50f);
+            var mf = make(mb);
+            mf.MoveAnywhere = true;
+
+            WindowSnap.SetSuppressedForCheck(true);
+            mf.Press(220f, 110f);
+            bool movedBeforeMotion = WindowFrame.AnyMovedPlacing;
+            mf.Motion(215f, 110f); // raw (205, 100) near neighbour (200, 90)
+            bool movedAfterMotion = WindowFrame.AnyMovedPlacing;
+            float sx = mb.X, sy = mb.Y;
+            // Release Shift mid-drag -> immediately snaps to neighbour (200, 90)
+            WindowSnap.SetSuppressedForCheck(false);
+            mf.Motion(215f, 110f);
+            float nx = mb.X, ny = mb.Y;
+            // Hold Shift again mid-drag -> returns to raw (205, 100)
+            WindowSnap.SetSuppressedForCheck(true);
+            mf.Motion(215f, 110f);
+            float ux = mb.X, uy = mb.Y;
+            // Drag past left edge -> viewport clamp still applies
+            mf.Motion(-100f, 110f);
+            float clampedX = mb.X;
+            mf.Release();
+            bool movedAfterRelease = WindowFrame.AnyMovedPlacing;
+            check.Expect(!movedBeforeMotion && movedAfterMotion && !movedAfterRelease,
+                $"AnyMovedPlacing lifecycle ({movedBeforeMotion},{movedAfterMotion},{movedAfterRelease}), want (False,True,False)");
+            check.Expect(sx == 205f && sy == 100f && nx == 200f && ny == 90f && ux == 205f && uy == 100f && clampedX == 0f,
+                $"Shift move unsnap/resnap/clamp (start {sx},{sy}, snap {nx},{ny}, unsnap {ux},{uy}, clamp {clampedX})");
+
+            // Far-edge resize: skips grid and screen-edge magnet while respecting MinW.
+            var fb = new Box(1500f, 100f, 400f, 200f);
+            var ff = make(fb);
+            ff.ResizeEdges = R | B; ff.ResizeSnap = FrameResizeSnap.Far; ff.MinW = 200f; ff.MinH = 100f;
+            ff.Grab(1900f, 200f, R); ff.Motion(1915f, 200f); ff.Release();
+            float farUnsnapped = fb.W;
+            fb.W = 400f;
+            ff.Grab(1900f, 200f, R); ff.Motion(1500f, 200f); ff.Release();
+            float farFloored = fb.W;
+            check.Expect(farUnsnapped == 415f && farFloored == 200f,
+                $"Shift far resize ({farUnsnapped},{farFloored}), want (415,200)");
+
+            // Neighbour-window resize snap: Shift held on press suppresses SnapResizeToRects while still gathering
+            // neighbours, releasing Shift mid-resize snaps immediately, holding Shift again restores raw size.
+            WindowSnap.Settings = Screen(0f, WindowSnap.EdgeMagnet);
+            WindowSnap.Inject(new[] { new NuiSnapRect { X = 0f, Y = 780f, W = 520f, H = 300f } }, (1920f, 1080f));
+            var nb = new Box(0f, 400f, 400f, 300f);
+            var nf = make(nb);
+            nf.ResizeEdges = R | B; nf.ResizeSnap = FrameResizeSnap.Far; nf.MinW = 200f; nf.MinH = 120f;
+            WindowSnap.SetSuppressedForCheck(true);
+            nf.Grab(398f, 698f, R | B);
+            nf.Motion(398f + 114f, 698f + 75f);
+            float nStartW = nb.W, nStartH = nb.H;
+            WindowSnap.SetSuppressedForCheck(false);
+            nf.Motion(398f + 114f, 698f + 75f);
+            float nSnapW = nb.W, nSnapH = nb.H;
+            WindowSnap.SetSuppressedForCheck(true);
+            nf.Motion(398f + 114f, 698f + 75f);
+            float nUnsnapW = nb.W, nUnsnapH = nb.H;
+            nf.Release();
+            check.Expect(nStartW == 514f && nStartH == 375f && nSnapW == 520f && nSnapH == 380f
+                         && nUnsnapW == 514f && nUnsnapH == 375f,
+                $"Shift neighbour resize unsnap/resnap ({nStartW},{nStartH} -> {nSnapW},{nSnapH} -> {nUnsnapW},{nUnsnapH})");
+
+            // Grid resize (right + left edges): exact pointer delta, left edge still >= 0.
+            WindowSnap.Settings = Screen(16f, 0f);
+            var db = new Box(100f, 200f, 400f, 280f);
+            var df = make(db);
+            df.ResizeEdges = L | R | B; df.ResizeSnap = FrameResizeSnap.Grid; df.MinSize = static () => (300f, 120f);
+            df.Grab(500f, 300f, R); df.Motion(523.5f, 300f); df.Release();
+            float grW = db.W;
+            db.W = 400f;
+            df.Grab(100f, 300f, L); df.Motion(137f, 300f); df.Release();
+            float glX = db.X, glW = db.W;
+            db.X = 100f; db.W = 400f;
+            df.Grab(100f, 300f, L); df.Motion(-50f, 300f); df.Release();
+            float glClampX = db.X, glClampW = db.W;
+            check.Expect(grW == 423.5f && glX == 137f && glW == 363f && glClampX == 0f && glClampW == 500f,
+                $"Shift grid resize (R {grW}, L {glX}/{glW}, clamp {glClampX}/{glClampW})");
+
+            // Square resize: skips edge magnet while preserving viewport fit cap.
+            WindowSnap.Settings = Screen(0f, WindowSnap.EdgeMagnet);
+            var sb = new Box(100f, 40f, 200f, 220f);
+            var sf = make(sb);
+            sf.ResizeEdges = R | B; sf.GripCorners = RustHost.FrameGripBottomRight; sf.Square = true;
+            sf.SquareExtraH = static () => 20f; sf.Margins = static _ => new FrameMargins(4f, 4f, 4f, 4f);
+            sf.MinW = 100f; sf.MaxSize = static () => (2000f, 2000f); sf.Viewport = static () => (2000f, 2000f);
+            sf.Grab(300f, 260f, R | B); sf.Motion(1910f, 260f); sf.Release();
+            float sqUnsnapped = sb.W;
+            sb.W = 200f; sb.H = 220f;
+            sf.Grab(300f, 260f, R | B); sf.Motion(2050f, 260f); sf.Release();
+            float sqCapped = sb.W;
+            check.Expect(sqUnsnapped == 1810f && sqCapped == 1896f,
+                $"Shift square resize ({sqUnsnapped},{sqCapped}), want (1810,1896)");
+        }
+        finally
+        {
+            WindowSnap.EndInject();
+            WindowSnap.SetSuppressedForCheck(savedSuppressed);
         }
     }
 }

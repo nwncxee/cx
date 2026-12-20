@@ -291,6 +291,19 @@ internal sealed class WindowFrame
         }
     }
 
+    /// <summary>True while any framed window (whether or not it shows the alignment grid) has applied at least one
+    /// move or resize step during its current grab.</summary>
+    internal static bool AnyMovedPlacing
+    {
+        get
+        {
+            WindowFrame[] all = _list.All;
+            for (int i = 0; i < all.Length; i++)
+                if (all[i].Placing && all[i].Moved) return true;
+            return false;
+        }
+    }
+
     private bool IsLocked => Locked?.Invoke() ?? false;
 
     private float Scale => ZoneScale?.Invoke() ?? Metrics.Scale;
@@ -436,7 +449,7 @@ internal sealed class WindowFrame
         var size = MoveSize?.Invoke() ?? (r.W, r.H);
         FrameMargins m = Margins?.Invoke(size.W) ?? default;
         bool margins = Margins != null;
-        if (Snap)
+        if (Snap && !WindowSnap.Suppressed)
         {
             if (!margins) WindowSnap.SnapMove(ref x, ref y, size.W, size.H, _snapRects);
             else
@@ -484,12 +497,13 @@ internal sealed class WindowFrame
         float x = _startX, y = _startY, ww = _startW, hh = _startH;
         Bounds(out var min, out var max);
         bool r = (e & RustHost.FrameEdgeRight) != 0, b = (e & RustHost.FrameEdgeBottom) != 0;
+        RustUiSnapSettings snap = WindowSnap.EffectiveSettings;
         if (r || (e & RustHost.FrameEdgeLeft) != 0)
-            (x, ww) = RustHost.UiFrameResizeAxis(WindowSnap.Settings, 0, mode, r, _startX, _startW, dx, min.W, max.W);
+            (x, ww) = RustHost.UiFrameResizeAxis(in snap, 0, mode, r, _startX, _startW, dx, min.W, max.W);
         if (b || (e & RustHost.FrameEdgeTop) != 0)
-            (y, hh) = RustHost.UiFrameResizeAxis(WindowSnap.Settings, 1, mode, b, _startY, _startH, dy, min.H, max.H);
+            (y, hh) = RustHost.UiFrameResizeAxis(in snap, 1, mode, b, _startY, _startH, dy, min.H, max.H);
         if (Snap && SnapNeighbours && mode == RustHost.FrameResizeFarSnap
-            && WindowSnap.EdgeThresh > 0f && _snapRects.Length > 0)
+            && snap.EdgeThresh > 0f && _snapRects.Length > 0)
             WindowSnap.SnapResizeToRects(e, ref x, ref y, ref ww, ref hh, min.W, max.W, min.H, max.H, _snapRects);
         Rect = (x, y, ww, hh);
     }
@@ -505,7 +519,7 @@ internal sealed class WindowFrame
         float next = RustHost.UiFrameSquareTarget(_startW, mx - _pressX, my - _pressY, gl, gt, min.W, max.W);
         FrameMargins m = Margins?.Invoke(next) ?? default;
         var (vw, vh) = ViewportNow;
-        RustUiSnapSettings s = Snap ? WindowSnap.Settings : default;
+        RustUiSnapSettings s = Snap ? WindowSnap.EffectiveSettings : default;
         next = RustHost.UiFrameSquareFit(in s, next, _anchorX, _anchorY, gl, gt, m.L + m.R, m.T + m.B, extra, min.W, max.W, vw, vh);
         m = Margins?.Invoke(next) ?? default;
         float x = RustHost.UiFramePlaceFromAnchor(_anchorX, next, m.L, m.R, gl);

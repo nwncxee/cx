@@ -54,6 +54,17 @@ impl SnapRules {
     pub fn any(&self) -> bool {
         self.vp_w > 0.0 && self.vp_h > 0.0 && (self.edges || self.grid_px > 0.0)
     }
+
+    /// Effective rules for one frame: disables grid, edge, and neighbour snapping while
+    /// `suppressed` is true while keeping viewport bounds so the window stays clamped on screen.
+    #[inline]
+    pub const fn effective(self, suppressed: bool) -> Self {
+        if suppressed {
+            Self { grid_px: 0.0, edges: false, vp_w: self.vp_w, vp_h: self.vp_h }
+        } else {
+            self
+        }
+    }
 }
 
 #[inline]
@@ -649,5 +660,49 @@ mod tests {
             assert!(l.allow(WIN));
         }
         assert!(!l.allow(WIN));
+    }
+
+    #[test]
+    fn suppressed_drag_and_resize_skip_snapping_and_toggle_mid_drag() {
+        let rules = SnapRules { grid_px: 50.0, edges: true, vp_w: 1920.0, vp_h: 1080.0 };
+        let other = [rect(600.0, 300.0, 400.0, 300.0)];
+
+        // Suppressed drag skips edge, grid, and neighbour snapping while keeping screen clamp.
+        let mut s = Sim::press(rect(40.0, 300.0, 300.0, 200.0), (150.0, 310.0));
+        let (began, step) = s.drag_first((-33.0, 6.0), &rules.effective(true), &other);
+        assert!(began && step.park_click);
+        assert_eq!((s.b.x, s.b.y), (7.0, 306.0));
+        // Drag past left edge still clamps to 0.
+        s.drag_first((-50.0, 0.0), &rules.effective(true), &other);
+        assert_eq!((s.b.x, s.b.y), (0.0, 306.0));
+
+        // Toggle mid-drag at stationary pointer position near neighbour/edge.
+        let mut t = Sim::press(rect(330.0, 300.0, 300.0, 200.0), (400.0, 310.0));
+        t.drag_first((-35.0, 6.0), &rules.effective(false), &other);
+        assert_eq!((t.b.x, t.b.y), (300.0, 300.0)); // snapped to neighbour
+        t.drag_first((0.0, 0.0), &rules.effective(true), &other);
+        assert_eq!((t.b.x, t.b.y), (295.0, 306.0)); // suppressed: exact pointer position
+        assert_eq!(t.t.kind(), PlaceKind::Move);
+        t.drag_first((0.0, 0.0), &rules.effective(false), &other);
+        assert_eq!((t.b.x, t.b.y), (300.0, 300.0)); // released Shift: snapped again
+
+        // Suppressed resize skips grid and screen-edge snapping while respecting RESIZE_FLOOR.
+        let mut r = Sim::press(rect(100.0, 100.0, 300.0, 217.0), (394.0, 311.0));
+        r.pointer.0 += 6.0;
+        r.pass((6.0, 0.0), &rules.effective(true), &[]);
+        r.b.w += 6.0;
+        r.pointer.0 += 2.0;
+        let (began, step) = r.pass((2.0, 0.0), &rules.effective(true), &[]);
+        assert!(began && step.park_click);
+        assert_eq!(r.t.kind(), PlaceKind::Resize);
+        assert_eq!((r.b.w, r.b.h), (308.0, 217.0));
+        // Near right edge (1920): raw width = 1814 -> stays 1814 instead of snapping to 1820.
+        r.pointer.0 = 1908.0;
+        r.pass((1506.0, 0.0), &rules.effective(true), &[]);
+        assert_eq!(r.b.w, 1814.0);
+        // Past origin: clamped to RESIZE_FLOOR.
+        r.pointer = (0.0, 0.0);
+        r.pass((-1908.0, -311.0), &rules.effective(true), &[]);
+        assert_eq!((r.b.w, r.b.h), (RESIZE_FLOOR, RESIZE_FLOOR));
     }
 }

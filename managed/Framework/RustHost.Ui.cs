@@ -18,6 +18,7 @@ internal struct UiManagedCallbacks
     public nuint OnCursorPickInputs;
     public nuint OnFocusChanged;
     public nuint OnKeyDiagProbe;
+    public nuint OnSnapModChanged;
 }
 
 public static unsafe partial class RustHost
@@ -131,6 +132,12 @@ public static unsafe partial class RustHost
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern byte cxrs_ui_win_msg_hooked();
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    private static extern byte cxrs_ui_snap_suppressed();
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    private static extern sbyte cxrs_ui_set_snap_suppressed_override(sbyte mode);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern uint cxrs_ui_gui_tag_u32(nint gui);
@@ -256,6 +263,8 @@ public static unsafe partial class RustHost
     internal static bool UiKeyDiag() => cxrs_ui_key_diag() != 0;
     internal static void UiSetKeyDiag(bool on) => cxrs_ui_set_key_diag(on ? (byte)1 : (byte)0);
     internal static bool UiWinMsgHooked() => cxrs_ui_win_msg_hooked() != 0;
+    internal static bool UiSnapSuppressed() => cxrs_ui_snap_suppressed() != 0;
+    internal static sbyte UiSetSnapSuppressedOverride(sbyte mode) => cxrs_ui_set_snap_suppressed_override(mode);
     internal static uint UiGuiTagU32(nint gui) => cxrs_ui_gui_tag_u32(gui);
     internal static nint UiVanillaGuiAt(int mask) => cxrs_ui_vanilla_gui_at(mask);
     internal static bool UiMouseState(out int mx, out int my)
