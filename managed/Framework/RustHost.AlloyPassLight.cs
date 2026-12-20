@@ -168,6 +168,24 @@ internal struct RustFogMediumOut
     public float End;
 }
 
+/// <summary>Volumetric fog bank shape matching `cx_core::alloy::pass::lighting::FogBankOut`.</summary>
+[StructLayout(LayoutKind.Sequential)]
+internal struct RustFogBankOut
+{
+    public float Floor;
+    public float Scale;
+    public float Height;
+    public float Top;
+}
+
+/// <summary>Fog cull reach terms matching `cx_core::alloy::pass::lighting::FogCullReachOut`.</summary>
+[StructLayout(LayoutKind.Sequential)]
+internal struct RustFogCullReachOut
+{
+    public float Base;
+    public float Span;
+}
+
 /// <summary>Volumetric fog sun-share vector matching `cx_core::alloy::pass::lighting::FogSunShareOut`.</summary>
 [StructLayout(LayoutKind.Sequential)]
 internal struct RustFogSunShareOut
@@ -739,6 +757,19 @@ public static unsafe partial class RustHost
     private static extern byte cxrs_p18_pass_light_fog_medium_for(
         byte on, float start, float end, float far, float haze, float eyeToPlayer, float intensity,
         RustFogMediumOut* outRes);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    [SuppressGCTransition]
+    private static extern byte cxrs_p18_pass_light_fog_bank_for(float top, byte on, float end, RustFogBankOut* outRes);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    [SuppressGCTransition]
+    private static extern byte cxrs_p18_pass_light_fog_cull_reach(
+        byte on, float start, float end, float haze, float eyeToPlayer, float intensity, RustFogCullReachOut* outRes);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    [SuppressGCTransition]
+    private static extern float cxrs_p18_pass_light_fog_far_view(float far, byte vfogOn, byte on, float farView, float eyeToPlayer);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     [SuppressGCTransition]
@@ -1324,6 +1355,23 @@ public static unsafe partial class RustHost
         cxrs_p18_pass_light_fog_medium_for(on ? (byte)1 : (byte)0, start, end, far, haze, eyeToPlayer, intensity, &o);
         return o;
     }
+
+    internal static RustFogBankOut P18PassLightFogBankFor(float top, bool on, float end)
+    {
+        RustFogBankOut o = default;
+        cxrs_p18_pass_light_fog_bank_for(top, on ? (byte)1 : (byte)0, end, &o);
+        return o;
+    }
+
+    internal static RustFogCullReachOut P18PassLightFogCullReach(bool on, float start, float end, float haze, float eyeToPlayer, float intensity)
+    {
+        RustFogCullReachOut o = default;
+        cxrs_p18_pass_light_fog_cull_reach(on ? (byte)1 : (byte)0, start, end, haze, eyeToPlayer, intensity, &o);
+        return o;
+    }
+
+    internal static float P18PassLightFogFarView(float far, bool vfogOn, bool on, float farView, float eyeToPlayer)
+        => cxrs_p18_pass_light_fog_far_view(far, vfogOn ? (byte)1 : (byte)0, on ? (byte)1 : (byte)0, farView, eyeToPlayer);
 
     internal static float P18PassLightFogOpaqueDistance(bool on, float start, float end, float haze, float eyeToPlayer, float intensity)
         => cxrs_p18_pass_light_fog_opaque_distance(on ? (byte)1 : (byte)0, start, end, haze, eyeToPlayer, intensity);

@@ -180,6 +180,20 @@ internal static unsafe class SceneFog
                               FrameInputs.FogEnd, toPlayer, Intensity(FrameInputs.Interior));
     }
 
+    /// <summary>The cull's height terms under the volumetric fog (<c>uFogBank</c>): the wall's reach base and span and
+    /// the bank's floor and scale, so a draw standing out of the bank is kept as far as it shows. Zero where the ramp
+    /// draws the fog, where there is no player to measure from, or where no wall stands.</summary>
+    internal static Vector4 CullBank()
+    {
+        float toPlayer = EyeToPlayer(AlloyRenderer.EyePos);
+        if (!FogVolume.On || toPlayer < 0f) return default;
+        RustFogCullReachOut r = RustHost.P18PassLightFogCullReach(
+            FrameInputs.FogOn, EffectiveStart(FrameInputs.FogStart, FrameInputs.FogEnd, radial: true), FrameInputs.FogEnd,
+            VolumetricFog.Haze.V, toPlayer, Intensity(FrameInputs.Interior));
+        RustFogBankOut b = FogVolume.BankFor(FrameInputs.FogOn, FrameInputs.FogEnd);
+        return r.Span > 0f ? new Vector4(r.Base, r.Span, b.Floor, b.Scale) : default;
+    }
+
     /// <summary>How far a camera at <paramref name="eye"/> stands from the player; negative where the fog is not
     /// measured from the player, which is also what a view with no player passes.</summary>
     internal static float EyeToPlayer(Vector3 eye)

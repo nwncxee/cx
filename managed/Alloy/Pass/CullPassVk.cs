@@ -403,6 +403,7 @@ internal static class CullPassVk
         CullPass.Planes(in *vp, s.Block.Planes, eye);
         float opaque = CullPass.FogCull ? SceneFog.OpaqueDistance() : float.PositiveInfinity;
         s.Block.FogCull = float.IsInfinity(opaque) ? 0f : opaque;
+        s.Block.FogBank = SceneFog.CullBank();
         Vector3 origin = SceneFog.Origin(out bool radial);
         s.Block.FogOrigin = new Vector4(origin, radial ? 1f : 0f);
     }

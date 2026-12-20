@@ -8,7 +8,7 @@
 //! - ASCII resref sanitization (`1..=16` `[a-z0-9_]`) and 4-level LUT policy precedence
 //! - NaN/Inf/zero-div-safe volumetric fog medium, opaque distance, `.cube` parser, and crossfade state machine
 
-use crate::math::{abs_f32, clamp_f32, exp_f32, max_f32, min_f32};
+use crate::math::{abs_f32, clamp_f32, exp_f32, max_f32, min_f32, sqrt_f32};
 
 use super::alloy_lights::{ln_f64, pow_pos_f32};
 
@@ -18,7 +18,8 @@ use vstd::prelude::*;
 use super::types::{
     FOG_AIR_FLOOR, FOG_AREA_START_OFFSET, FOG_BLACK_SKY_MAX, FOG_END_TRANSMITTANCE, FOG_MASK_EDGE,
     FOG_MAX_HAZE, FOG_MAX_HUE, FOG_MIN_AREA_RAMP, FOG_MIN_RAMP, FOG_RADIAL_REF_CAM_DIST,
-    FOG_ZOOM_LIMIT, FogMediumOut, FogSunShareOut, FogTileMaskOut, LIGHTS_SRGB_GAMMA,
+    FOG_BANK_FLOOR, FOG_BANK_REF_END, FOG_BANK_SCALE, FOG_BANK_STRETCH, FOG_ZOOM_LIMIT, FogBankOut,
+    FogCullReachOut, FogMediumOut, FogSunShareOut, FogTileMaskOut, LIGHTS_SRGB_GAMMA,
     LUT_DOMAIN_EPS, LUT_ERR_1D_UNSUPPORTED, LUT_ERR_BAD_DOMAIN, LUT_ERR_BAD_SIZE,
     LUT_ERR_BAD_TRIPLE, LUT_ERR_DATA_BEFORE_SIZE, LUT_ERR_DUP_SIZE, LUT_ERR_EMPTY,
     LUT_ERR_INVERTED_DOMAIN, LUT_ERR_MISSING_SIZE, LUT_ERR_OK, LUT_ERR_TOO_LARGE,
@@ -807,6 +808,71 @@ pub fn fog_opaque_distance(
     } else {
         m.end + rem / m.wall
     }
+}
+
+/// The fog bank's shape for a `vfog.top` of `top` metres (`FogVolume.BankFor`): whole up to `floor` above the
+/// fog's origin, then thinning by e every `scale`. An area whose fog ends past `FOG_BANK_REF_END` (`end`,
+/// at the camera limit) raises the bank with the square root of that distance, at most `FOG_BANK_STRETCH` times.
+#[cfg_attr(verus_keep_ghost, verifier::external)]
+pub fn fog_bank_for(top: f32, on: bool, end: f32) -> FogBankOut {
+    let t = if top.is_finite() && top > 0.0 { top } else { 0.0 };
+    let stretch = if on && end.is_finite() && end > FOG_BANK_REF_END {
+        clamp_f32(sqrt_f32(end / FOG_BANK_REF_END), 1.0, FOG_BANK_STRETCH)
+    } else {
+        1.0
+    };
+    let height = t * stretch;
+    FogBankOut {
+        floor: FOG_BANK_FLOOR * height,
+        scale: FOG_BANK_SCALE * height,
+        height,
+        top: t,
+    }
+}
+
+/// The fog cull's reach (`FogVolume.CullReach`): the wall alone spends the whole opacity `base + span / share`
+/// metres out from the player along a ray that keeps `share` of the bank. Zeros with no wall to hide behind.
+#[cfg_attr(verus_keep_ghost, verifier::external)]
+pub fn fog_cull_reach(
+    on: bool,
+    start: f32,
+    end: f32,
+    haze: f32,
+    eye_to_player: f32,
+    intensity: f32,
+) -> FogCullReachOut {
+    let m = fog_medium_for(on, start, end, 0.0, haze, eye_to_player, intensity);
+    if !m.wall.is_finite() || m.wall <= 0.0 {
+        return FogCullReachOut { base: 0.0, span: 0.0 };
+    }
+    let tau = -(ln_f64(FOG_END_TRANSMITTANCE as f64) as f32);
+    let base = m.end - fog_wall_span(m.start, m.end);
+    let span = tau / m.wall;
+    if base.is_finite() && span.is_finite() && span > 0.0 {
+        FogCullReachOut { base, span }
+    } else {
+        FogCullReachOut { base: 0.0, span: 0.0 }
+    }
+}
+
+/// A world view's far plane under the volumetric fog (`FogVolume.FarView`): `far_view` metres out from the
+/// player, since the bank thins with height and what stands above it shows past the fog's end. `far` where the
+/// volume does not draw the area's fog, the knob is 0, or there is no player to measure from.
+#[cfg_attr(verus_keep_ghost, verifier::external)]
+pub fn fog_far_view(far: f32, vfog_on: bool, on: bool, far_view: f32, eye_to_player: f32) -> f32 {
+    if !far.is_finite() {
+        return 0.0;
+    }
+    if !vfog_on
+        || !on
+        || !far_view.is_finite()
+        || far_view <= 0.0
+        || !eye_to_player.is_finite()
+        || eye_to_player < 0.0
+    {
+        return far;
+    }
+    max_f32(far, far_view + eye_to_player)
 }
 
 /// Linear ambient scatter colour (`FogVolume.Ambient`).

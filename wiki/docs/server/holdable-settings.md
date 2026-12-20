@@ -36,7 +36,9 @@ Servers cannot override:
 | `vfog.noise` | float `0`–`1` | `0.6` | Patchiness of fog density |
 | `vfog.noisesize` | float `2`–`64` | `16` | Patch scale (`m`) |
 | `vfog.wind` | float `0`–`8` | `1.5` | Drift speed along area wind (`m/s`) |
-| `vfog.top` | float `2`–`100` | `15` | Top height above camera where fog thins into sky (`m`) |
+| `vfog.top` | float `2`–`100` | `15` | Height above the player's feet where fog starts thinning into sky (`m`); areas with fog ending past 60 m raise it automatically |
+| `vfog.aerial` | float `0`–`1` | `0.5` | Thin distance haze above the fog bank that fades hills, treetops and the low sky |
+| `vfog.farview` | float `0`–`1000` | `300` | Distance (`m`) out to which things rising above the fog bank stay drawn; `0` cuts at the fog's end |
 | `vfog.temporal` | float `0`–`0.98` | `0.9` | Temporal smoothing blend factor |
 | `vfog.lightshadows` | bool (`0` / `1`) | `1` | Lamp shadow casting through volumetric fog |
 | `vfog.quality` | `low` / `medium` / `high` / `ultra` | `medium` | Grid resolution (usually best left to the player's hardware) |

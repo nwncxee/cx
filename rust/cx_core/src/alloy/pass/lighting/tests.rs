@@ -405,6 +405,40 @@ fn alloy_lights_atten_hysteresis_ordering_and_slot_word() {
 // ===========================================================================
 
 #[test]
+fn fog_bank_cull_reach_and_far_view() {
+    // vfog.top 15 at a 60 m fog end: whole to 3.75 m, thinning by e every 4.5 m.
+    let b = fog_bank_for(15.0, true, 60.0);
+    assert!((b.floor - 3.75).abs() < 1e-5 && (b.scale - 4.5).abs() < 1e-5 && b.height == 15.0 && b.top == 15.0);
+    // 240 m is four reference ends: sqrt(4) = twice the height. 6000 m stops at three times.
+    assert!((fog_bank_for(15.0, true, 240.0).height - 30.0).abs() < 1e-4);
+    assert!((fog_bank_for(15.0, true, 6000.0).height - 45.0).abs() < 1e-4);
+    // A shorter fog, no area fog and bad input keep the knob's own height.
+    assert_eq!(fog_bank_for(15.0, true, 30.0).height, 15.0);
+    assert_eq!(fog_bank_for(15.0, false, 240.0).height, 15.0);
+    assert_eq!(fog_bank_for(15.0, true, f32::NAN).height, 15.0);
+    assert_eq!(fog_bank_for(f32::NAN, true, 60.0), FogBankOut::default());
+
+    // 15..60 m, no haze: wall ln 100 / 22.5 = 0.204674 /m, so base 60 - 22.5 = 37.5 and span 22.5 --
+    // at a whole bank the reach is the opaque distance, 60 m.
+    let r = fog_cull_reach(true, 15.0, 60.0, 0.0, -1.0, 1.0);
+    assert!((r.base - 37.5).abs() < 1e-3 && (r.span - 22.5).abs() < 1e-3);
+    assert!((r.base + r.span - fog_opaque_distance(true, 15.0, 60.0, 0.0, -1.0, 1.0)).abs() < 1e-3);
+    assert_eq!(fog_cull_reach(false, 15.0, 60.0, 0.0, -1.0, 1.0), FogCullReachOut::default());
+    assert_eq!(fog_cull_reach(true, 15.0, 60.0, 0.0, -1.0, 0.0), FogCullReachOut::default());
+    assert_eq!(fog_cull_reach(true, f32::NAN, f32::NAN, f32::NAN, f32::NAN, f32::NAN), FogCullReachOut::default());
+
+    // The far plane: the knob's metres out from the player, never nearer than it was.
+    assert_eq!(fog_far_view(85.0, true, true, 300.0, 25.0), 325.0);
+    assert_eq!(fog_far_view(500.0, true, true, 300.0, 25.0), 500.0);
+    assert_eq!(fog_far_view(85.0, false, true, 300.0, 25.0), 85.0);
+    assert_eq!(fog_far_view(85.0, true, false, 300.0, 25.0), 85.0);
+    assert_eq!(fog_far_view(85.0, true, true, 0.0, 25.0), 85.0);
+    assert_eq!(fog_far_view(85.0, true, true, 300.0, -1.0), 85.0);
+    assert_eq!(fog_far_view(85.0, true, true, f32::NAN, 25.0), 85.0);
+    assert_eq!(fog_far_view(f32::NAN, true, true, 300.0, 25.0), 0.0);
+}
+
+#[test]
 fn fog_medium_tile_mask_and_nan_safety() {
     // MediumFor oracle from FogVolume.SelfCheck.
     let m = fog_medium_for(true, 15.0, 60.0, 0.0, 0.12, -1.0, 1.0);

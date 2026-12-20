@@ -46,6 +46,8 @@ return {
             { key = "noisesize", label = "Patch size (m)", kind = "number", min = 2, max = 64, default = 16 },
             { key = "wind", label = "Drift speed (m/s)", kind = "number", min = 0, max = 8, default = 1.5 },
             { key = "top", label = "Fog bank height (m)", kind = "number", min = 2, max = 100, default = 15 },
+            { key = "aerial", label = "Distance haze", kind = "number", min = 0, max = 1, default = 0.5 },
+            { key = "farview", label = "View distance above fog (m)", kind = "number", min = 0, max = 1000, default = 300 },
             { key = "temporal", label = "Frames blended", kind = "number", min = 0, max = 0.98, default = 0.9 },
             { key = "lightshadows", label = "Lamp shadows in fog", kind = "check", default = true },
         },

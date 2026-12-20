@@ -80,6 +80,23 @@ bool CxOccluded(vec3 bLo, vec3 bHi)
     return near * 0.5 + 0.5 > d;
 }
 
+/// The depth of bank under `h` metres above the fog's origin: its share (whole to uFogBank.z, then thinning by e
+/// every uFogBank.w) summed from the origin up.
+float CxCullBankDepth(float h)
+{
+    float f = uFogBank.z, s = uFogBank.w;
+    return h <= f ? h : f + s * (1.0 - exp(-(h - f) / s));
+}
+
+/// The least share of the bank a ray keeps from an eye `eye` metres above the fog's origin to a draw whose top is
+/// `top` above it: the top's own share where the ray climbs, the mean along it where it falls -- the wall thickens
+/// toward the far end, the lower one, so the mean never overstates what hides the draw.
+float CxCullBank(float top, float eye)
+{
+    if (top >= eye) return exp(-max(top - uFogBank.z, 0.0) / uFogBank.w);
+    return (CxCullBankDepth(eye) - CxCullBankDepth(top)) / (eye - top);
+}
+
 void main()
 {
     uint i = gl_GlobalInvocationID.x;
@@ -153,7 +170,15 @@ void main()
         // #341: past the fog's opaque distance AND entirely below the eye -- see CullPass.FogCull
         // for why both. The distance is the fog's own metric (CxFogFactor), and the radius is
         // subtracted so a sphere reaching back inside the fog is kept whole.
-        if (keep && uFogCull > 0.0 && (hasBox ? bHi.z : s.z + s.w) < uCullEye.z)
+        float top = hasBox ? bHi.z : s.z + s.w;
+        if (keep && uFogCull > 0.0 && uFogBank.w > 0.0 && uFogOrigin.w > 0.0)
+        {
+            // the volumetric fog thins with height, so the distance it hides a draw at grows with the draw's top
+            float share = CxCullBank(top - uFogOrigin.z, uCullEye.z - uFogOrigin.z);
+            float reach = max(uFogCull, uFogBank.x + uFogBank.y / max(share, 1e-4));
+            if (length(s.xyz - uFogOrigin.xyz) - s.w > reach) keep = false;
+        }
+        else if (keep && uFogCull > 0.0 && top < uCullEye.z)
         {
             float d = uFogOrigin.w > 0.0 ? length(s.xyz - uFogOrigin.xyz) : (uVP * vec4(s.xyz, 1.0)).w;
             if (d - s.w > uFogCull) keep = false;

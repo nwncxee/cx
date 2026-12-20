@@ -56,7 +56,7 @@ internal static unsafe partial class FogVolume
     }
 
     /// <summary>Locations of the grid and medium uniforms both passes declare (<c>cx_vfogmed.glsl</c>).</summary>
-    internal struct GridLocs { internal int Size, Z, InvVp, Eye, Fwd, Med, Origin, Top; }
+    internal struct GridLocs { internal int Size, Z, InvVp, Eye, Fwd, Med, Origin, Bank, Aerial; }
 
     /// <summary>Device-lifetime froxel state that stays monotonic across areas.</summary>
     [DeviceState]
@@ -99,6 +99,7 @@ internal static unsafe partial class FogVolume
         public double DriftX, DriftY, DriftZ;
         public int Runs;
         public Medium Last;
+        public RustFogBankOut LastBank;
         public Vector3 LastAmbient;
         /// <summary>The world's dark tiles, as <see cref="DarkTiles"/> fills them each build.</summary>
         public readonly int[] Hidden = new int[MaskEdge];
@@ -127,6 +128,16 @@ internal static unsafe partial class FogVolume
         RustFogMediumOut m = RustHost.P18PassLightFogMediumFor(on, start, end, far, haze, eyeToPlayer, intensity);
         return new Medium(m.Haze, m.Wall, m.Start, m.End);
     }
+
+    /// <summary>The bank's shape for <c>vfog.top</c> in an area whose fog ends <paramref name="end"/> metres out (at the
+    /// camera limit): whole near the ground, thinning by e every <c>Scale</c> above <c>Floor</c>, and raised where the
+    /// fog ends far off so a distant bank is not a line on the horizon.</summary>
+    internal static RustFogBankOut BankFor(bool on, float end) => RustHost.P18PassLightFogBankFor(VolumetricFog.Top.V, on, end);
+
+    /// <summary>A world view's far plane under the volume: <c>vfog.farview</c> metres out from the player, since what
+    /// stands above the bank shows past the fog's end. <paramref name="far"/> where the volume draws no area fog.</summary>
+    internal static float FarView(float far, bool on, float eyeToPlayer)
+        => RustHost.P18PassLightFogFarView(far, On, on, VolumetricFog.FarView.V, eyeToPlayer);
 
     private static float WallSpan(float s, float e) => RustHost.P18PassLightFogWallSpan(s, e);
 
@@ -173,6 +184,7 @@ internal static unsafe partial class FogVolume
         public Matrix4x4 InvVp;
         public Vector3 Eye, Fwd, Origin, Ambient, Jit, Drift, Local;
         public Medium M;
+        public RustFogBankOut Bank;
         public Vector4 SkyColor, Sun, PrevZ;
         public Vector2 Height, Noise;
         public float Phase;
@@ -219,6 +231,8 @@ internal static unsafe partial class FogVolume
         float fogIntensity = SceneFog.Intensity(FrameInputs.Interior);
         t.M = t.Veil ? MediumFor(false, 0f, 0f, t.Far, 0f, -1f)
                      : MediumFor(FrameInputs.FogOn, fogStart, FrameInputs.FogEnd, t.Far, VolumetricFog.Haze.V, toPlayer, fogIntensity);
+        t.Bank = BankFor(FrameInputs.FogOn && !t.Veil, FrameInputs.FogEnd);
+        _s.LastBank = t.Bank;
         bool outdoors = !FrameInputs.Interior && !FrameInputs.Blind;
         bool haveSky = SceneFog.TrySky(out Vector3 sky) && outdoors;
         t.Ambient = Ambient(FrameInputs.FogOn, FrameInputs.FogColor, haveSky, sky,
@@ -334,7 +348,8 @@ internal static unsafe partial class FogVolume
         LooseBlock.Set(g.Fwd, t.Fwd.X, t.Fwd.Y, t.Fwd.Z);
         LooseBlock.Set(g.Med, t.M.Haze, t.M.Wall, t.M.Start, t.M.End);
         LooseBlock.Set(g.Origin, t.Origin.X, t.Origin.Y, t.Origin.Z);
-        LooseBlock.Set(g.Top, VolumetricFog.Top.V);
+        LooseBlock.Set(g.Bank, t.Bank.Floor, t.Bank.Scale, t.Bank.Height, t.Bank.Top);
+        LooseBlock.Set(g.Aerial, VolumetricFog.Aerial.V);
     }
 
     /// <summary>Seconds since the last build, at most a tenth: a hitch does not throw the drift or the dawn ahead.</summary>
@@ -376,7 +391,7 @@ internal static unsafe partial class FogVolume
     {
         Size = LooseBlock.Loc("uVfGrid"), Z = LooseBlock.Loc("uVfZ"), InvVp = LooseBlock.Loc("uVfInvVp"),
         Eye = LooseBlock.Loc("uVfEye"), Fwd = LooseBlock.Loc("uVfFwd"), Med = LooseBlock.Loc("uVfMed"),
-        Origin = LooseBlock.Loc("uVfOrigin"), Top = LooseBlock.Loc("uVfTop"),
+        Origin = LooseBlock.Loc("uVfOrigin"), Bank = LooseBlock.Loc("uVfBank"), Aerial = LooseBlock.Loc("uVfAerial"),
     };
 
     /// <summary>A new area or resized froxel volume: drop temporal history and flash-flush state.</summary>
@@ -546,7 +561,7 @@ internal static unsafe partial class FogVolume
                  : "OFF -- the fog group draws the fog";
         Medium m = _s.Last;
         float opaque = SceneFog.OpaqueDistance();
-        return $"{gw}x{gh}x{gd}  haze {m.Haze:F4}/m  wall {m.Wall:F3}/m over {m.Start:F0}..{m.End:F0} m, bank top {VolumetricFog.Top.V:F0} m  "
+        return $"{gw}x{gh}x{gd}  haze {m.Haze:F4}/m  wall {m.Wall:F3}/m over {m.Start:F0}..{m.End:F0} m, bank top {_s.LastBank.Height:F0} m, aerial {VolumetricFog.Aerial.V:F2}, far view {VolumetricFog.FarView.V:F0} m  "
              + $"[opaque {(float.IsInfinity(opaque) ? "--" : opaque.ToString("F0"))} m]  "
              + $"ambient {_s.LastAmbient.X:F2},{_s.LastAmbient.Y:F2},{_s.LastAmbient.Z:F2}  "
              + $"sun share {_s.LastSun.W:F2} hue {_s.LastSun.X:F2},{_s.LastSun.Y:F2},{_s.LastSun.Z:F2} (day {_s.Day:F2})";

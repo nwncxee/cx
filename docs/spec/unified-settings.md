@@ -1068,7 +1068,9 @@ empty unless the device refused the effect, then "Depth of field is off for this
 | vfog.noise | Patchiness | S | 0–1 step 0.05 · 0.6 | A | L | Shape | How uneven the haze is; 0 is even haze. |
 | vfog.noisesize | Patch size | S | 2–64 m step 1 · 16 | A | L | Shape | Size of the haze's patches. |
 | vfog.wind | Drift speed | S | 0–8 m/s step 0.1 · 1.5 | A | L | Shape | How fast the patches drift, along the area's wind. |
-| vfog.top | Fog bank height | S | 2–100 m step 1 · 15 | A | L | Shape | How far above the ground the fog reaches before it thins away: the sky shows above it, and tall things rise out of it. |
+| vfog.top | Fog bank height | S | 2–100 m step 1 · 15 | A | L | Shape | How far above the ground the fog reaches before it thins away: it thins by degrees, with no lid, so the sky clears above it and tall things fade out of it. An area whose fog ends past 60 m raises it, up to three times. |
+| vfog.aerial | Distance haze | S | 0–1 step 0.05 · 0.5 | A | L | Shape | How much thin haze stands above the fog bank, fading distant hills, treetops and the low sky. 0 leaves everything above the bank clear. |
+| vfog.farview | View distance above fog | S | 0–1000 m step 10 · 300 | A | L | Shape | How far from you things that rise out of the fog bank (a cave's ceiling, cliffs, towers) stay drawn. 0 cuts everything at the fog's end, as the stock client does. |
 | vfog.temporal / lightshadows / async | — | S, T | as declared | C | L | — | the share of past frames the volume keeps, lamps' shadows in the fog, and async-compute queue scheduling |
 | air.enabled | Air & dust effects | T | off | U | L | — | Adds atmospheric air effects per biome: floor dust, forest haze, ground mist, wind wisps, lamplight motes, pollen, leaves, and ambient particles. Draws with Volumetric fog on or off. An area or server hold takes effect at the next area entry; the player's own switch is live. |
 | air.floordust | Floor dust & ground veils | T | on | U | L | Air effects (accordion) · Ground & mist | Low volumetric dust on crypt floors and ground-hugging sand, snow, ash, or sea mist veils in outdoor biomes. |
