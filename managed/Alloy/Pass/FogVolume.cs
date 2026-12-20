@@ -75,11 +75,6 @@ internal static unsafe partial class FogVolume
         return new Medium(m.Haze, m.Wall, m.Start, m.End);
     }
 
-    /// <summary>The bank's shape for <c>vfog.top</c> in an area whose fog ends <paramref name="end"/> metres out (at the
-    /// camera limit): whole near the ground, thinning by e every <c>Scale</c> above <c>Floor</c>, and raised where the
-    /// fog ends far off so a distant bank is not a line on the horizon.</summary>
-    internal static RustFogBankOut BankFor(bool on, float end) => RustHost.P18PassLightFogBankFor(VolumetricFog.Top.V, on, end);
-
     /// <summary>A world view's far plane under the volume: <c>vfog.farview</c> metres out from the player, since what
     /// stands above the bank shows past the fog's end. <paramref name="far"/> where the volume draws no area fog.</summary>
     internal static float FarView(float far, bool on, float eyeToPlayer)
@@ -257,8 +252,8 @@ internal static unsafe partial class FogVolume
         LooseBlock.Set(g.Fwd, t.Fwd.X, t.Fwd.Y, t.Fwd.Z);
         LooseBlock.Set(g.Med, t.Medium.X, t.Medium.Y, t.Medium.Z, t.Medium.W);
         LooseBlock.Set(g.Origin, t.Origin.X, t.Origin.Y, t.Origin.Z);
-        LooseBlock.Set(g.Bank, t.Bank.Floor, t.Bank.Scale, t.Bank.Height, t.Bank.Top);
-        LooseBlock.Set(g.Aerial, VolumetricFog.Aerial.V);
+        LooseBlock.Set(g.Bank, t.Bank.X, t.Bank.Y, t.Bank.Z, t.Bank.W);
+        LooseBlock.Set(g.Aerial, t.Aerial);
     }
 
     /// <summary>The LINEAR light fully fogged geometry converges to, averaged over view directions, while this frame's
@@ -475,7 +470,7 @@ internal static unsafe partial class FogVolume
         ref readonly RustAlloyFogView v = ref View;
         var m = new Medium(v.Medium.X, v.Medium.Y, v.Medium.Z, v.Medium.W);
         float opaque = SceneFog.OpaqueDistance();
-        return $"{gw}x{gh}x{gd}  haze {m.Haze:F4}/m  wall {m.Wall:F3}/m over {m.Start:F0}..{m.End:F0} m, bank top {_s.LastBank.Height:F0} m, aerial {VolumetricFog.Aerial.V:F2}, far view {VolumetricFog.FarView.V:F0} m  "
+        return $"{gw}x{gh}x{gd}  haze {m.Haze:F4}/m  wall {m.Wall:F3}/m over {m.Start:F0}..{m.End:F0} m, bank top {v.Bank.Z:F0} m, aerial {VolumetricFog.Aerial.V:F2}, far view {VolumetricFog.FarView.V:F0} m  "
              + $"[opaque {(float.IsInfinity(opaque) ? "--" : opaque.ToString("F0"))} m]  "
              + $"ambient {v.Ambient.X:F2},{v.Ambient.Y:F2},{v.Ambient.Z:F2}  "
              + $"sun share {v.Sun.W:F2} hue {v.Sun.X:F2},{v.Sun.Y:F2},{v.Sun.Z:F2} (day {v.Day:F2})";

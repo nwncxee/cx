@@ -13,7 +13,9 @@ use alloc::format;
 
 use bytemuck::{Pod, Zeroable};
 use cx_core::alloy::pass::fog::{epoch, groups, history_mode, says_live, same_grid};
-use cx_core::alloy::pass::lighting::{FOG_NEAR, fog_ambient, fog_grid_z, fog_jitter, fog_medium_for, fog_sun_share};
+use cx_core::alloy::pass::lighting::{
+    FOG_NEAR, fog_ambient, fog_bank_for, fog_grid_z, fog_jitter, fog_medium_for, fog_sun_share,
+};
 use cx_core::alloy::tails::core_math::mat4_invert;
 use cx_core::math::{sqrt_f32, v3_dist};
 use cx_host::platform::sync::SpinMutex;
@@ -157,6 +159,10 @@ pub struct FogTerms {
     pub tiles_w: i32,
     pub tiles_h: i32,
     pub outside_dark: u32,
+    /// The bank's floor, scale, height and top (`uVfBank`): `fog_bank_for` of `vfog.top` under the area's fog.
+    pub bank: [f32; 4],
+    /// `vfog.aerial` (`uVfAerial`): the distance haze's share.
+    pub aerial: f32,
 }
 
 /// What [`FogState::begin`] answers (C# mirror `RustAlloyFogBegin`).
@@ -216,14 +222,16 @@ pub struct FogView {
     pub day: f32,
     pub medium: [f32; 4],
     pub sun: [f32; 4],
+    /// The bank the last build took: floor, scale, height, top.
+    pub bank: [f32; 4],
 }
 
 const _: () = assert!(
     size_of::<FogFrame>() == 312
-        && size_of::<FogTerms>() == 340
-        && size_of::<FogBegin>() == 356
+        && size_of::<FogTerms>() == 360
+        && size_of::<FogBegin>() == 376
         && size_of::<FogOut>() == 12
-        && size_of::<FogView>() == 144
+        && size_of::<FogView>() == 160
 );
 
 /// The knobs a begin reads, taken once per begin.
@@ -241,6 +249,9 @@ pub struct Knobs {
     pub noise_size: f32,
     pub wind: f32,
     pub temporal: f32,
+    /// The bank's ceiling, metres, and the distance haze's share.
+    pub top: f32,
+    pub aerial: f32,
     pub light_shadows: bool,
 }
 
@@ -256,6 +267,8 @@ static K_NOISE: KnobRef = KnobRef::new(b"vfog.noise");
 static K_NOISE_SIZE: KnobRef = KnobRef::new(b"vfog.noisesize");
 static K_WIND: KnobRef = KnobRef::new(b"vfog.wind");
 static K_TEMPORAL: KnobRef = KnobRef::new(b"vfog.temporal");
+static K_TOP: KnobRef = KnobRef::new(b"vfog.top");
+static K_AERIAL: KnobRef = KnobRef::new(b"vfog.aerial");
 static K_LIGHT_SHADOWS: KnobRef = KnobRef::new(b"vfog.lightshadows");
 
 impl Knobs {
@@ -273,6 +286,8 @@ impl Knobs {
         noise_size: 16.0,
         wind: 1.5,
         temporal: 0.9,
+        top: 15.0,
+        aerial: 0.5,
         light_shadows: true,
     };
 
@@ -292,6 +307,8 @@ impl Knobs {
             noise_size: K_NOISE_SIZE.f32_or(d.noise_size),
             wind: K_WIND.f32_or(d.wind),
             temporal: K_TEMPORAL.f32_or(d.temporal),
+            top: K_TOP.f32_or(d.top),
+            aerial: K_AERIAL.f32_or(d.aerial),
             light_shadows: K_LIGHT_SHADOWS.bool_or(d.light_shadows),
         }
     }
@@ -344,10 +361,19 @@ struct Session {
     medium: [f32; 4],
     ambient: [f32; 3],
     sun: [f32; 4],
+    bank: [f32; 4],
 }
 
-const SESSION: Session =
-    Session { day: 1.0, last_ticks: 0, drift: [0.0; 3], runs: 0, medium: [0.0; 4], ambient: [0.0; 3], sun: [0.0; 4] };
+const SESSION: Session = Session {
+    day: 1.0,
+    last_ticks: 0,
+    drift: [0.0; 3],
+    runs: 0,
+    medium: [0.0; 4],
+    ambient: [0.0; 3],
+    sun: [0.0; 4],
+    bank: [0.0; 4],
+};
 
 /// A begin that answered [`status::READY`]: what its record encodes and then publishes.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -636,6 +662,9 @@ impl FogState {
             fog_medium_for(f.fog_on != 0, f.fog_start, f.fog_end, t.far, k.haze, to_player, f.intensity)
         };
         t.medium = [m.haze, m.wall, m.start, m.end];
+        let b = fog_bank_for(k.top, f.fog_on != 0 && !veil, f.fog_end);
+        t.bank = [b.floor, b.scale, b.height, b.top];
+        t.aerial = k.aerial;
         let have_sky = f.have_sky != 0 && f.interior == 0 && f.blind == 0;
         let amb = fog_ambient(f.fog_on != 0, f.fog_color, have_sky, f.sky, f.area_ambient, k.sky);
         t.ambient = tint([amb.x, amb.y, amb.z], f.storm_tint, f.flash_fog);
@@ -658,7 +687,7 @@ impl FogState {
             k.sun * f.sun_dim,
         );
         t.sun = [sun.x, sun.y, sun.z, sun.w];
-        (s.medium, s.ambient, s.sun) = (t.medium, t.ambient, t.sun);
+        (s.medium, s.ambient, s.sun, s.bank) = (t.medium, t.ambient, t.sun, t.bank);
         let wl = f.wind[0] * f.wind[0] + f.wind[1] * f.wind[1];
         let dir = if wl > 1e-6 {
             let l = sqrt_f32(wl);
@@ -854,6 +883,7 @@ impl FogState {
             day: s.day,
             medium: s.medium,
             sun: s.sun,
+            bank: s.bank,
         }
     }
 

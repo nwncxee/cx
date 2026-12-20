@@ -309,7 +309,7 @@ mod tests {
         assert_eq!(unsafe { cxrs_alloy_fog_follow(core::ptr::null(), 1, 2, 3, 4, core::ptr::null_mut()) }, 0);
         assert_eq!(
             (0..7u8).map(|w| cxrs_alloy_fog_abi_size(w)).collect::<std::vec::Vec<_>>(),
-            [312, 340, 356, 12, 144, 48, 76]
+            [312, 360, 376, 12, 160, 48, 76]
         );
         assert_eq!(cxrs_alloy_fog_abi_size(7), 0);
         assert_eq!(unsafe { cxrs_alloy_scene_fog_end_sky(0.1, 0.1, 0.1, 1.0, core::ptr::null_mut()) }, 0);

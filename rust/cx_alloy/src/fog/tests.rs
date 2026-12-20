@@ -95,7 +95,7 @@ fn seen(words: &[u64]) -> Vec<Seen> {
 fn the_ffi_structs_keep_their_sizes() {
     assert_eq!(
         (size_of::<FogFrame>(), size_of::<FogTerms>(), size_of::<FogBegin>(), size_of::<FogView>()),
-        (312, 340, 356, 144)
+        (312, 360, 376, 160)
     );
 }
 
@@ -269,6 +269,27 @@ fn prepare_alone_gives_a_frames_terms_without_a_device() {
     assert!(s.prepare(&frame(), &Knobs::DEFAULT, &mut b));
     assert_eq!((a.w, a.h, a.d, a.height, a.noise, a.phase), (b.w, b.h, b.d, b.height, b.noise, b.phase));
     assert!(!s.prepare(&FogFrame { main: 0, ..frame() }, &Knobs::DEFAULT, &mut a));
+}
+
+#[test]
+fn the_bank_follows_the_ceiling_under_the_areas_fog_and_the_aerial_passes_through() {
+    let _g = TEST_SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    let dev = FakeDevice::new(1);
+    let mut s = FogState::fresh(0);
+    let k = Knobs { top: 20.0, aerial: 0.25, ..Knobs::DEFAULT };
+    let bank = |on: bool, end: f32| {
+        let b = fog_bank_for(20.0, on, end);
+        [b.floor, b.scale, b.height, b.top]
+    };
+    let (b, _) = run(&mut s, &dev, &FogFrame { fog_end: 400.0, ..frame() }, &k);
+    assert_eq!((b.terms.bank, b.terms.aerial), (bank(true, 400.0), 0.25));
+    assert_eq!(b.terms.bank[3], 20.0);
+    assert_eq!(s.view().bank, b.terms.bank, "the status line reads the last build's bank");
+    // the veil and an area without fog leave the bank unstretched
+    let (b, _) = run(&mut s, &dev, &FogFrame { enabled: 0, fog_end: 400.0, ..frame() }, &k);
+    assert_eq!(b.terms.bank, bank(false, 400.0));
+    let (b, _) = run(&mut s, &dev, &FogFrame { fog_on: 0, fog_end: 400.0, ..frame() }, &k);
+    assert_eq!(b.terms.bank, bank(false, 400.0));
 }
 
 #[test]

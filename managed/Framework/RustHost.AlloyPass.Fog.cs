@@ -57,6 +57,10 @@ internal struct RustAlloyFogTerms
     public int TilesW, TilesH;
     /// <summary>1: the air past the grid's edge is dark too.</summary>
     public uint OutsideDark;
+    /// <summary>The bank's floor, scale, height and top (<c>uVfBank</c>).</summary>
+    public Vector4 Bank;
+    /// <summary><c>vfog.aerial</c> (<c>uVfAerial</c>).</summary>
+    public float Aerial;
 }
 
 /// <summary>What a fog begin answers, matching <c>cx_alloy::fog::FogBegin</c>.</summary>
@@ -92,6 +96,8 @@ internal struct RustAlloyFogView
     public Vector3 Ambient;
     public float Day;
     public Vector4 Medium, Sun;
+    /// <summary>The bank the last build took: floor, scale, height, top.</summary>
+    public Vector4 Bank;
 }
 
 /// <summary>One stage's set 0 as the shim filled it, matching <c>cx_ffi::alloy::pass_fog::FogBindSet</c>.</summary>
