@@ -161,30 +161,36 @@ public static unsafe partial class DbAnim
         DanglyBonesForget(first, n);
     }
 
-    /// <summary>Release one part's dynamic state, wherever it sits in the live list.</summary>
-    private static void DynDrop(int part)
+    /// <summary>Release one part's dynamic state, wherever it sits in the live list. True as
+    /// <see cref="DynDropAt"/> is.</summary>
+    private static bool DynDrop(int part)
     {
         for (int k = _dynList.Count - 1; k >= 0; k--)
-            if (_dynList.Parts[k] == part) { DynDropAt(part, k); return; }
+            if (_dynList.Parts[k] == part) return DynDropAt(part, k);
+        return false;
     }
 
     /// <summary>...and with its list index already in hand. The private RECIPE goes back too: it pins a
     /// <see cref="ModelDef"/> and holds an arena range, and the recipe table is a bump allocator, so leaking
-    /// one per cloak swap ends with every dangly part on rest geometry.</summary>
-    private static void DynDropAt(int part, int k)
+    /// one per cloak swap ends with every dangly part on rest geometry. True when the part still NAMED that
+    /// recipe and is left naming none: a part that lives on is then owed a fold, because its draw slot goes on
+    /// holding the retired index and draws whichever mesh the table hands it to next.</summary>
+    private static bool DynDropAt(int part, int k)
     {
+        bool named = false;
         _dyn[part].Free();
         _dynUv[part].Free();
         if (_dynRecipe.Recipe[part] > 0)
         {
             int r = _dynRecipe.Recipe[part] - 1;
-            if (SceneDb.PartRecipe[part] == r) DrawRecipe.Assign(part, -1);
+            if (SceneDb.PartRecipe[part] == r) { DrawRecipe.Assign(part, -1); named = true; }
             DrawRecipe.RetireDynamic(r, _dynRecipe.Gen[part]);
         }
         _dynRecipe.Recipe[part] = 0;
         _dynRange[part] = 0;
         SceneDb.PartLitAnim[part] = 0;
         _dynList.Parts[k] = _dynList.Parts[--_dynList.Count];
+        return named;
     }
 
     /// <summary>

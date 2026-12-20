@@ -157,12 +157,15 @@ public static unsafe partial class DbAnim
     }
 
     /// <summary>...and one part's stock state: its dynamic vertex buffer, its private arena range and the
-    /// private recipe that draws it.</summary>
+    /// private recipe that draws it. The part lives on (it went past the far band, came to rest, or took the
+    /// rigged path), so the record feed is told its recipe moved: the fold interns the shared recipe again and
+    /// re-seats the slot on it. Untold, the slot kept the retired index, and a static's bush drew the mesh the
+    /// table gave that index next -- a tile proxy or a placeable's base sheet, hung where the bush stands.</summary>
     private static void DanglyDropStock(int part)
     {
         if (_dangly.Fade[part] is { } f) f.Left = 0f;
         if (_dyn[part].Length == 0 && _dangly.Stock[part] == null) return;
-        DynDrop(part);
+        if (DynDrop(part)) SceneDb.TouchPart(part, Dirty.Material);
         _dangly.Stock[part] = null;
     }
 
