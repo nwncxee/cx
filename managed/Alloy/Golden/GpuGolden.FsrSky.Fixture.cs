@@ -114,7 +114,8 @@ internal static partial class GpuGolden
                 var v = new Half[SkyFogSide * SkyFogSide * SkyFogSide * 4];
                 for (int i = 0; i < v.Length; i += 4) { v[i] = v[i + 1] = v[i + 2] = (Half)SkyFogLight; v[i + 3] = (Half)SkyFogKeep; }
                 if (!vk.Upload(vol, 0, 0, MemoryMarshal.AsBytes(v.AsSpan()))) return null;
-                AlloyRenderer.VkFogFixture(vol, SkyFogSide);
+                AlloyRenderer.VkFogFixture(vk, vol);
+                FogVolume.FixtureBuilt(SkyFogSide);
             }
             var mv = new Half[SkyRw * SkyRh * 2];
             if (!vk.Upload(vel, 0, 0, MemoryMarshal.AsBytes(mv.AsSpan()))) return null;
@@ -161,7 +162,7 @@ internal static partial class GpuGolden
         }
         finally
         {
-            if (fog) AlloyRenderer.VkFogFixture(default, 0);
+            if (fog) { FogVolume.NotBuilt(); AlloyRenderer.VkFogFixture(vk, default); }
             PostStack.SkyCoverForget(vk);
             vk.Destroy(rb); vk.Destroy(vol); vk.Destroy(sInto); vk.Destroy(sDepth); vk.Destroy(sColor);
             vk.Destroy(into); vk.Destroy(up); vk.Destroy(vel); vk.Destroy(depth); vk.Destroy(color);

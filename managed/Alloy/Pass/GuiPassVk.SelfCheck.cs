@@ -12,7 +12,7 @@ namespace CX.Alloy;
 internal static unsafe partial class GuiPassVk
 {
     /// <summary>A content pair as the engine's prologue leaves it, declaring the five terms
-    /// a content draw's block takes, in that order. Hand-written: it is the fixture the std140 oracle below
+    /// <see cref="GuiContent.Feed"/> writes, in that order. Hand-written: it is the fixture the std140 oracle below
     /// is laid out against, not a copy of anything the code produces.</summary>
     private const string FixtureVs =
         "#version 330 core\n#define attribute in\n#define varying out\n"
@@ -107,7 +107,6 @@ internal static unsafe partial class GuiPassVk
         CheckViewIsolation(check);
         check.Expect(Issue.SitsOitOut(true, 0, 1) && !Issue.SitsOitOut(false, 0, 1),
             "alpha-changing shader pairs bypass weighted accumulation for ordinary source-alpha blending");
-        check.Expect(RustHost.GuiAbiMismatch() is null, $"the GUI pass's C ABI mirrors match Rust ({RustHost.GuiAbiMismatch()})");
         log.Info(check.Ok ? "GuiPassVk.SelfCheck: passed" : "GuiPassVk.SelfCheck: FAILED");
     }
 

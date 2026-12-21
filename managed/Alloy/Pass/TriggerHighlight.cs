@@ -1,6 +1,5 @@
 using System;
 using System.Numerics;
-using System.Runtime.InteropServices;
 using CX.Engine;
 using CX.Framework;
 using CX.Graphics;
@@ -13,7 +12,7 @@ namespace CX.Alloy;
 /// stencils the trigger's extruded outline as a shadow volume and alpha-blends a frustum hull through it,
 /// which needs a STENCIL buffer -- and a missing one paints the whole screen. This asks the same question in
 /// one fullscreen pass with no stencil: the world point under each pixel against the prism, in DISPLAY space.</summary>
-internal static unsafe partial class TriggerHighlight
+internal static unsafe class TriggerHighlight
 {
     /// <summary>Highlighted triggers per frame, and outline points across all of them. In play the count is
     /// one -- the trigger under the cursor -- because every other trigger in the bucket carries alpha 0.
@@ -67,31 +66,75 @@ internal static unsafe partial class TriggerHighlight
         if (_count > 0) Enrolled++;
     }
 
-    /// <summary>The fragment stage, over the full-screen vertex stage.</summary>
-    internal const string Fs = "cx_hilitetrig_f.glsl";
+    /// <summary>The Vulkan half: the program and the staged outline buffer on one device.</summary>
+    private sealed class TrigVkState
+    {
+        public VkBackend? Dev;
+        public GuiVkProg? Prog;
+        public BufferId Buf;
+        public int Count = -1, InvVp = -1, Unjitter = -1;
+        public bool Tried, Live;
+    }
 
-    /// <summary>The pass on Vulkan, over the screen after the post stack (Rust's record, <c>cx_alloy::highlight</c>): the
-    /// staged outlines uploaded, then the frame's jittered depth read back at the unjittered pixel and placed through the
-    /// unjittered <paramref name="vpClean"/>, so a decal edge stays put.</summary>
+    private static TrigVkState _vk = new();
+
+    /// <summary>Drop the compiled trigger highlight program on <paramref name="vk"/> so a live shader edit rebuilds cleanly.</summary>
+    internal static void DropPrograms(VkBackend vk)
+    {
+        TrigVkState s = _vk;
+        if (s.Dev != vk) return;
+        s.Prog?.Destroy(vk); s.Prog = null;
+        s.Tried = false;
+        s.Live = false;
+    }
+
+    /// <summary>The pass on Vulkan, over the screen after the post stack: the frame's jittered depth read back at the
+    /// unjittered pixel and placed through the unjittered <paramref name="vpClean"/>, so a decal edge stays put.</summary>
     internal static void DrawVk(VkBackend vk, CommandList cl, ImageId screen, ImageId depth, in Matrix4x4 vpClean, int* display,
                                 ExtenderLog log)
     {
-        if (_count == 0 || depth.IsNull) return;
-        RustAlloyHlFrame f = AlloyRenderer.VkHlFrame(RustHost.HlTrigger, depth, in vpClean, display);
-        f.Screen = screen.Value;
-        f.ScreenFmt = (byte)PostChainVk.FormatOf(screen);
-        f.TrigCount = _count;
-        f.TrigPoints = _points;
-        ReadOnlySpan<byte> staged = MemoryMarshal.AsBytes(new ReadOnlySpan<Vector4>(_stage, 0, PointBase + _points));
-        RustAlloyHlOut o = AlloyRenderer.VkHlRun(vk, cl, ref f, staged, log);
-        if (o.Status == RustHost.PassRecorded && o.Skipped == 0) Drawn++;
+        TrigVkState s = _vk;
+        if (s.Dev != vk) _vk = s = new TrigVkState { Dev = vk };
+        if (_count == 0 || depth.IsNull || !Matrix4x4.Invert(vpClean, out Matrix4x4 inv)) return;
+        if (!s.Tried)
+        {
+            s.Tried = true;
+            s.Prog = PostChainVk.Program(vk, PostChain.FullscreenVs, ShaderSource.Get("cx_hilitetrig_f.glsl"), "trigger highlight",
+                                         q => { s.Count = q.Loc("uTrigCount"); s.InvVp = q.Loc("uInvVP"); s.Unjitter = q.Loc("uUnjitter"); }, log);
+            if (s.Buf.IsNull)
+                s.Buf = vk.CreateBuffer(new BufferDesc(Vec4s * sizeof(Vector4), BufferUse.Storage, MemoryKind.Upload, "vk trigger outlines"));
+            if (s.Prog == null || s.Buf.IsNull)
+            {
+                s.Prog?.Destroy(vk);
+                s.Prog = null;
+                log.Always("TriggerHighlight: the Vulkan program or outline buffer was REFUSED (logged above) -- area transitions "
+                         + "will not highlight on hover this session");
+            }
+        }
+        if (s.Prog == null) return;
+        int bytes = (PointBase + _points) * sizeof(Vector4);
+        cl.UpdateBuffer(s.Buf, 0, System.Runtime.InteropServices.MemoryMarshal.AsBytes(new ReadOnlySpan<Vector4>(_stage, 0, PointBase + _points)));
+        PostChainVk.Open(s.Prog);
+        LooseBlock.Set(s.Count, _count);
+        LooseBlock.Set(s.InvVp, inv);
+        LooseBlock.Set(s.Unjitter, PostChain.JitterUv);
+        int at = PostChainVk.Close(cl, s.Prog);
+        PostChainVk.Draw(cl, s.Prog, PostChainVk.FormatOf(screen), PostChainVk.Blend.Over, screen, LoadOp.Load,
+                         new Rect(display[0], display[1], display[2], display[3]), at,
+                         new PostChainVk.Inputs(default, Depth: depth, Storage: new BufferBinding(BindTrig, s.Buf, 0, bytes)), log);
+        Drawn++;
+        if (s.Live) return;
+        s.Live = true;
+        log.Always($"TriggerHighlight: the Vulkan area-transition highlight is LIVE -- {_count} trigger(s), {_points} outline point(s) "
+                 + "against the frame's depth over the screen");
     }
+
 
     /// <summary>The SSBO layout is written twice -- here and in the GLSL -- and a silent disagreement reads
     /// every trigger's outline at its neighbour's offset. Asserted, not commented.</summary>
     internal static bool SelfCheck(ExtenderLog log)
     {
-        string src = ShaderSource.Get(Fs);
+        string src = ShaderSource.Get("cx_hilitetrig_f.glsl");
         bool ok = src.Contains($"CX_TRIG_MAX = {MaxTriggers};")
                && src.Contains($"binding = {BindTrig})");
         log.Info(ok ? $"TriggerHighlight.SelfCheck: passed (CX_TRIG_MAX {MaxTriggers}, binding {BindTrig})"

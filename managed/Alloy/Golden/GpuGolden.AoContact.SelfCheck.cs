@@ -156,7 +156,7 @@ internal static partial class GpuGolden
             var cl = new CommandList("golden ao", 1 << 12, log);
             cl.UpdateBuffer(ubo, 0, blk);
             cl.ReadImages([depth]);
-            SsaoPassVk.RecordStages(cl, pipe, blur, rawOut, target, depth, new Rect(0, 0, AoSide, AoSide), ubo);
+            SsaoPassVk.RecordStages(cl, pipe, blur, rawOut, target, depth, new Rect(0, 0, AoSide, AoSide), [new(UboSlots.Ssao, ubo)]);
             return vk.Submit(cl) ? PostRead(vk, log, target, AoSide, AoSide, 1, rb) : null;
         }
         finally

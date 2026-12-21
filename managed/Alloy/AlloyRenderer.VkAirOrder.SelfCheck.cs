@@ -1,5 +1,4 @@
 using System;
-using System.Runtime.CompilerServices;
 using CX.Framework;
 using CX.Rhi;
 
@@ -42,10 +41,6 @@ public sealed partial class AlloyRenderer
                 $"the frame's report said '{said}' (want the 2 passes over the dust)");
             check.Expect(VkAirUnder() == 0 && _vkAir.AirToldUnder, "the frame's report did not close the count and note a pass over the dust");
             check.Expect(VkAirOrderLine() is null, "a frame with no dust laid spoke again");
-            check.Expect(RustHost.cxrs_alloy_air_abi_size(0) == (nuint)Unsafe.SizeOf<RustAlloyAirFrame>()
-                         && RustHost.cxrs_alloy_air_abi_size(1) == (nuint)Unsafe.SizeOf<RustAlloyAirDraw>()
-                         && RustHost.cxrs_alloy_air_abi_size(2) == (nuint)Unsafe.SizeOf<RustAlloyAirOut>(),
-                         "the air pass's mirrors do not match cx_alloy::air's sizes");
         }
         finally { _vkc = keep; _vkAir = keepAir; }
         log.Info(check.Ok ? "AlloyRenderer.AirOrderSelfCheck: passed" : "AlloyRenderer.AirOrderSelfCheck: FAILED");

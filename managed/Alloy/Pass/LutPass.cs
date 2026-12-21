@@ -3,6 +3,7 @@ using System.Buffers.Binary;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Numerics;
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
 using CX.Alloy.Db;
@@ -16,8 +17,7 @@ namespace CX.Alloy;
 /// <summary>
 /// 3D color LUT pass: resolves the active per-area or global LUT on the game thread (<see cref="Tick"/>),
 /// decodes <c>.txt</c> (<c>.cube</c>) and <c>.tga</c> (strip / Hald CLUT) assets from the NWN resource chain,
-/// and hands them to Rust (<c>cx_alloy::lut</c>), which uploads and crossfades them each frame (<see cref="PrepareVk"/>)
-/// for <c>cx_resolve_f.glsl</c>.
+/// and uploads/crossfades them on the Vulkan render thread (<see cref="PrepareVk"/>) for <c>cx_resolve_f.glsl</c>.
 /// </summary>
 internal static unsafe partial class LutPass
 {
@@ -27,9 +27,11 @@ internal static unsafe partial class LutPass
     /// <summary>Maximum decoded LUT cubes kept in CPU cache per content edge.</summary>
     private const int MaxCpuCache = 32;
 
-    /// <summary>Make-room rounds a prepare may take, and the bytes each asks for: a 65³ <c>Rgba16F</c> volume.</summary>
-    private const int MaxRounds = 8;
-    private const long RoomBytes = 65L * 65 * 65 * 8;
+    /// <summary>Maximum 3D LUT textures kept resident on the Vulkan device.</summary>
+    private const int MaxGpuCache = 8;
+
+    /// <summary>Frame delta ceiling (seconds) so a loading screen or hitch does not consume a smooth crossfade.</summary>
+    private const double MaxStepDt = 0.1;
 
     /// <summary>Everything the resolve pass needs to sample and crossfade up to two 3D LUTs.</summary>
     internal readonly record struct LutBind(
@@ -48,6 +50,16 @@ internal static unsafe partial class LutPass
 
     /// <summary>Immutable game-thread -> render-thread handoff snapshot.</summary>
     internal sealed record LutTarget(LutCube? Cube, float Strength, float FadeSec, int ContentGen, string Source, string AreaResRef);
+
+    /// <summary>Pure crossfade state machine, stepped on the Vulkan thread or directly in self-checks.</summary>
+    internal struct LutFadeState
+    {
+        public LutCube? CurCube, PrevCube, LastWantCube;
+        public float CurStartW, CurTargetW, PrevStartW, LastWantStrength;
+        public float Elapsed, Duration;
+        public double LastSec;
+        public bool HasTarget, HasTime;
+    }
 
     private sealed class CpuCacheEntry
     {
@@ -77,7 +89,24 @@ internal static unsafe partial class LutPass
         public LutTarget Published = new(null, 0f, 0f, 0, "none", "");
     }
 
+    private sealed class GpuCacheEntry
+    {
+        public required LutCube Cube;
+        public required ImageId Image;
+    }
+
+    /// <summary>Vulkan-thread lifetime owner: 3D texture cache and active crossfade state, replaced whole on device change.</summary>
+    private sealed class LutVkState
+    {
+        public VkBackend? Dev;
+        public int ContentGen = -1;
+        public readonly List<GpuCacheEntry> Cache = new(MaxGpuCache);
+        public LutFadeState Fade;
+        public float LastActiveCurW, LastActivePrevW;
+    }
+
     private static LutCpuState _cpu = new();
+    private static LutVkState _vk = new();
 
     /// <summary>Monotonic wall-clock seconds for crossfade timing.</summary>
     internal static double NowSec => Stopwatch.GetTimestamp() / (double)Stopwatch.Frequency;
@@ -90,6 +119,12 @@ internal static unsafe partial class LutPass
                                        && Lut.Enabled.V);
         FrameRegistry.Global.Register(FramePhase.Start, 15, Tick, "LutPass.tick", log);
         log.Info("LutPass: armed -- supports .txt (.cube) and .tga (strip / Hald CLUT) 3D LUTs via lut knobs, per-area policy rules, and cx_lut.2da");
+    }
+
+    /// <summary>Context loss: drop GPU 3D textures so the next device re-uploads cleanly.</summary>
+    internal static void Forget()
+    {
+        _vk = new LutVkState();
     }
 
     /// <summary>The <c>/lut</c> status line.</summary>
@@ -121,7 +156,6 @@ internal static unsafe partial class LutPass
             s.ContentEdge = edge;
             s.ContentGen++;
             s.Cache.Clear();
-            RustHost.cxrs_alloy_lut_clear();
             s.CacheOrder.Clear();
             s.LoggedErrors.Clear();
             ReloadTable(s);
@@ -259,7 +293,7 @@ internal static unsafe partial class LutPass
         byte[]? txtBytes = TexRegistry.ReadResourceBytes(resref, ResTypes.Txt, out string? whyTxt);
         if (txtBytes != null)
         {
-            if (LutFormat.TryLoad(resref, txtBytes, tga: false, out LutCube? cube, out string cubeWhy))
+            if (LutFormat.TryParseCube(resref, txtBytes, out LutCube? cube, out string cubeWhy))
                 return cube;
             txtErr = $"{resref}.txt: {cubeWhy}";
         }
@@ -267,7 +301,7 @@ internal static unsafe partial class LutPass
         byte[]? tgaBytes = TexRegistry.ReadResourceBytes(resref, ResTypes.Tga, out string? whyTga);
         if (tgaBytes != null)
         {
-            if (LutFormat.TryLoad(resref, tgaBytes, tga: true, out LutCube? cube, out string tgaWhy))
+            if (LutFormat.TryParseTga(resref, tgaBytes, out LutCube? cube, out string tgaWhy))
                 return cube;
             error = $"{resref}.tga: {tgaWhy}";
             return null;
@@ -280,35 +314,169 @@ internal static unsafe partial class LutPass
         return null;
     }
 
-    /// <summary>The frame's volumes: one Rust call steps the crossfade toward the published cube and uploads a cube the
-    /// device does not hold yet. Zero allocations on steady frames.</summary>
-    internal static LutBind PrepareVk(VkBackend vk, double nowSec, ExtenderLog log)
+    /// <summary>Advance the pure crossfade state machine by one frame at monotonic time <paramref name="nowSec"/>.</summary>
+    internal static void StepFade(ref LutFadeState f, LutCube? wantCube, float wantStrength, float fadeSec, double nowSec,
+                                  out LutCube? curCube, out float curW, out LutCube? prevCube, out float prevW)
     {
-        LutTarget t = Volatile.Read(ref _cpu.Published);
-        var f = new RustAlloyLutFrame
+        LutCube? slot1 = null, slot2 = null, slot3 = null, slot4 = null;
+        ulong IdOf(LutCube? c)
         {
-            Now = nowSec, Want = t.Cube?.Id ?? 0, Strength = t.Strength, Fade = t.FadeSec, ContentGen = t.ContentGen,
-            Lane = RustHost.LutLaneLive,
+            if (c == null) return 0;
+            if (ReferenceEquals(c, slot1)) return 1;
+            if (ReferenceEquals(c, slot2)) return 2;
+            if (ReferenceEquals(c, slot3)) return 3;
+            if (ReferenceEquals(c, slot4)) return 4;
+            if (slot1 == null) { slot1 = c; return 1; }
+            if (slot2 == null) { slot2 = c; return 2; }
+            if (slot3 == null) { slot3 = c; return 3; }
+            slot4 = c; return 4;
+        }
+        LutCube? CubeOf(ulong id) => id switch { 1 => slot1, 2 => slot2, 3 => slot3, 4 => slot4, _ => null };
+
+        var pod = new RustLutFadeStatePod
+        {
+            CurId = IdOf(f.CurCube),
+            PrevId = IdOf(f.PrevCube),
+            LastWantId = IdOf(f.LastWantCube),
+            LastSec = f.LastSec,
+            CurStartW = f.CurStartW,
+            CurTargetW = f.CurTargetW,
+            PrevStartW = f.PrevStartW,
+            LastWantStrength = f.LastWantStrength,
+            Elapsed = f.Elapsed,
+            Duration = f.Duration,
+            HasTarget = f.HasTarget ? (byte)1 : (byte)0,
+            HasTime = f.HasTime ? (byte)1 : (byte)0,
         };
-        return Prepare(vk, f);
+        ulong wantId = IdOf(wantCube);
+        RustLutFadeStepOut step = RustHost.P18PassLightLutStepFade(ref pod, wantId, wantStrength, fadeSec, nowSec);
+
+        f.CurCube = CubeOf(pod.CurId);
+        f.PrevCube = CubeOf(pod.PrevId);
+        f.LastWantCube = CubeOf(pod.LastWantId);
+        f.LastSec = pod.LastSec;
+        f.CurStartW = pod.CurStartW;
+        f.CurTargetW = pod.CurTargetW;
+        f.PrevStartW = pod.PrevStartW;
+        f.LastWantStrength = pod.LastWantStrength;
+        f.Elapsed = pod.Elapsed;
+        f.Duration = pod.Duration;
+        f.HasTarget = pod.HasTarget != 0;
+        f.HasTime = pod.HasTime != 0;
+
+        curCube = CubeOf(step.CurId);
+        curW = step.CurW;
+        prevCube = CubeOf(step.PrevId);
+        prevW = step.PrevW;
     }
 
-    /// <summary>One prepare on <paramref name="f"/>'s lane, making room while the device asks for it (the GPU golden
-    /// drives the check lane through here too).</summary>
-    internal static LutBind Prepare(VkBackend vk, RustAlloyLutFrame f)
+    /// <summary>Vulkan render thread: uploads any newly active 3D LUT and returns this frame's resolve bindings.
+    /// Zero allocations on steady frames.</summary>
+    internal static LutBind PrepareVk(VkBackend vk, double nowSec, ExtenderLog log)
     {
-        RustAlloyLutOut o = default;
-        int evictions = 0;
-        bool lastTry = false;
-        for (int round = 0; round < MaxRounds; round++)
+        if (_vk.Dev != vk) _vk = new LutVkState { Dev = vk };
+        LutVkState s = _vk;
+
+        LutTarget target = Volatile.Read(ref _cpu.Published);
+        if (s.ContentGen != target.ContentGen)
         {
-            f.LastTry = lastTry ? (byte)1 : (byte)0;
-            RustHost.cxrs_alloy_lut_prepare(vk.Handle, &f, &o);
-            if (o.Status != RustHost.PassNeedRoom || !vk.MakeRoom(RoomBytes, ref evictions, ref lastTry)) break;
+            ClearGpuCache(vk, s);
+            s.ContentGen = target.ContentGen;
+            s.Fade = default;
         }
-        return o.Status != RustHost.PassReady
-            ? LutBind.None
-            : new LutBind(new ImageId(o.Cur), new ImageId(o.Prev), o.CurScaleW, o.CurBias, o.PrevScaleW, o.PrevBias);
+
+        StepFade(ref s.Fade, target.Cube, target.Strength, target.FadeSec, nowSec,
+                 out LutCube? curCube, out float curW, out LutCube? prevCube, out float prevW);
+
+        s.LastActiveCurW = curW;
+        s.LastActivePrevW = prevW;
+
+        if (curCube == null && prevCube == null) return LutBind.None;
+
+        ImageId curImg = curCube != null ? EnsureGpu(vk, s, curCube, log) : default;
+        ImageId prevImg = prevCube != null ? EnsureGpu(vk, s, prevCube, log) : default;
+
+        if (curImg.IsNull) curW = 0f;
+        if (prevImg.IsNull) prevW = 0f;
+        if (curW <= 0f && prevW <= 0f) return LutBind.None;
+
+        return BuildBind(curCube, curImg, curW, prevCube, prevImg, prevW);
+    }
+
+    /// <summary>Construct a <see cref="LutBind"/> from resolved cubes, images, and weights.</summary>
+    internal static LutBind BuildBind(LutCube? curCube, ImageId curImg, float curW,
+                                      LutCube? prevCube, ImageId prevImg, float prevW)
+    {
+        Vector4 curScaleW = default, curBias = default, prevScaleW = default, prevBias = default;
+        if (curCube != null && !curImg.IsNull && curW > 0f)
+        {
+            Vector3 sc = curCube.Scale, bi = curCube.Bias;
+            curScaleW = new Vector4(sc.X, sc.Y, sc.Z, curW);
+            curBias = new Vector4(bi.X, bi.Y, bi.Z, 0f);
+        }
+        if (prevCube != null && !prevImg.IsNull && prevW > 0f)
+        {
+            Vector3 sc = prevCube.Scale, bi = prevCube.Bias;
+            prevScaleW = new Vector4(sc.X, sc.Y, sc.Z, prevW);
+            prevBias = new Vector4(bi.X, bi.Y, bi.Z, 0f);
+        }
+        return new LutBind(curImg, prevImg, curScaleW, curBias, prevScaleW, prevBias);
+    }
+
+    /// <summary>Upload one decoded <see cref="LutCube"/> as a <c>Tex3D</c> (<c>Rgba16F</c>) on <paramref name="vk"/>.</summary>
+    internal static ImageId UploadCube(VkBackend vk, LutCube cube, ExtenderLog log)
+    {
+        int n = cube.Size;
+        ImageId img = vk.CreateImage(new ImageDesc(
+            ImageKind.Tex3D, Format.Rgba16F, n, n, n, 1, 1, 1,
+            ImageUse.Sampled | ImageUse.CopyDst, $"vk lut {cube.ResRef}"));
+        if (img.IsNull)
+        {
+            log.Always($"LutPass: Vulkan refused {n}x{n}x{n} 3D LUT image for '{cube.ResRef}'");
+            return default;
+        }
+        if (!vk.Upload(img, 0, 0, MemoryMarshal.AsBytes<LutTexel>(cube.Texels)))
+        {
+            log.Always($"LutPass: Vulkan refused upload of {n}x{n}x{n} 3D LUT '{cube.ResRef}'");
+            vk.Destroy(img);
+            return default;
+        }
+        return img;
+    }
+
+    private static ImageId EnsureGpu(VkBackend vk, LutVkState s, LutCube cube, ExtenderLog log)
+    {
+        for (int i = 0; i < s.Cache.Count; i++)
+        {
+            if (ReferenceEquals(s.Cache[i].Cube, cube))
+            {
+                if (i < s.Cache.Count - 1)
+                {
+                    GpuCacheEntry hit = s.Cache[i];
+                    s.Cache.RemoveAt(i);
+                    s.Cache.Add(hit);
+                }
+                return s.Cache[^1].Image;
+            }
+        }
+
+        if (s.Cache.Count >= MaxGpuCache)
+        {
+            vk.Destroy(s.Cache[0].Image);
+            s.Cache.RemoveAt(0);
+        }
+
+        ImageId img = UploadCube(vk, cube, log);
+        if (!img.IsNull)
+            s.Cache.Add(new GpuCacheEntry { Cube = cube, Image = img });
+        return img;
+    }
+
+    private static void ClearGpuCache(VkBackend vk, LutVkState s)
+    {
+        for (int i = 0; i < s.Cache.Count; i++)
+            vk.Destroy(s.Cache[i].Image);
+        s.Cache.Clear();
     }
 
     private static LutCube? GetOrLoadCube(LutCpuState s, ResolvedSpec spec)
@@ -326,8 +494,7 @@ internal static unsafe partial class LutPass
         {
             string oldest = s.CacheOrder.First.Value;
             s.CacheOrder.RemoveFirst();
-            if (s.Cache.Remove(oldest, out CpuCacheEntry? gone) && gone.Cube != null)
-                RustHost.cxrs_alloy_lut_drop(gone.Cube.Id);
+            s.Cache.Remove(oldest);
         }
         s.Cache[resref] = new CpuCacheEntry { Cube = cube, Error = error };
         s.CacheOrder.AddLast(resref);

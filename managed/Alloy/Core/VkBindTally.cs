@@ -41,8 +41,6 @@ internal static class VkBindTally
     private const int Staged = 0, Reused = 1;
 
     internal static void Count(VkBindBy by) => _by[(int)by]++;
-    /// <summary><paramref name="n"/> binds at once: what a Rust pass's record answered it bound.</summary>
-    internal static void Count(VkBindBy by, int n) => _by[(int)by] += n;
     internal static void CountStaged() => _loose[Staged]++;
     internal static void CountReused() => _loose[Reused]++;
 

@@ -1,3 +1,5 @@
+using System;
+using System.Collections.Generic;
 using CX.Framework;
 using CX.Graphics.Rhi;
 using CX.Rhi;
@@ -7,6 +9,28 @@ namespace CX.Alloy;
 
 internal static unsafe partial class GuiPassVk
 {
+    /// <summary>The theme reveal pass's loose terms: wave origin/radius/feather, accent glow, and viewport size.</summary>
+    private readonly record struct ThemeFill(int Wave, int Glow, int View, ThemeTransition.Frame F, int W, int H) : IFill
+    {
+        public void Write()
+        {
+            LooseBlock.Set(Wave, [F.OriginX, F.OriginY, F.Radius, F.Feather]);
+            LooseBlock.Set(Glow, [F.AccentR, F.AccentG, F.AccentB, F.GlowAlpha]);
+            LooseBlock.Set(View, [(float)W, (float)H]);
+        }
+    }
+
+    /// <summary>Build the fullscreen theme reveal program on <paramref name="vk"/>; null on refusal (logged, non-fatal).</summary>
+    private static GuiVkProg? BuildThemeProg(VkBackend vk, ExtenderLog log, out int wave, out int glow, out int view, out bool fellBack)
+    {
+        int w = -1, g = -1, v = -1;
+        var none = new Dictionary<string, uint>(StringComparer.Ordinal);
+        GuiVkProg? prog = BuildProg(vk, "cx_fullscreen_v.glsl", "cx_theme_f.glsl", none, "Alloy theme transition",
+                                    p => { w = p.Loc("uWave"); g = p.Loc("uGlow"); v = p.Loc("uView"); }, log, out fellBack);
+        wave = w; glow = g; view = v;
+        return prog;
+    }
+
     /// <summary>Release the temporary fullscreen snapshot once idle so VRAM returns to zero between switches.</summary>
     private static void ReleaseThemeSnap(VkBackend vk, GuiVkState s)
     {
@@ -35,16 +59,15 @@ internal static unsafe partial class GuiPassVk
             ReleaseThemeSnap(vk, s);
             return true;
         }
-        bool prog = RustHost.cxrs_alloy_gui_has(RustHost.GuiProgTheme) == 1;
 
         // Draw any active reveal BEFORE capturing a chained switch so rapid clicks sweep smoothly from the live composite.
         if (ThemeTransition.TrySample(sd.W, sd.H, out ThemeTransition.Frame tf))
         {
-            if (!prog || s.ThemeSnap.IsNull || s.ThemeSnapW != sd.W || s.ThemeSnapH != sd.H)
+            if (s.ThemeProg == null || s.ThemeSnap.IsNull || s.ThemeSnapW != sd.W || s.ThemeSnapH != sd.H)
             {
                 ThemeTransition.Cancel();
             }
-            else if (!DrawThemeReveal(vk, cl, s, screen, sd.Fmt, in tf, sd.W, sd.H, log))
+            else if (!DrawThemeReveal(cl, s, screen, s.ThemeSnap, in tf, sd.W, sd.H, log))
             {
                 return false;
             }
@@ -52,7 +75,7 @@ internal static unsafe partial class GuiPassVk
 
         if (ThemeTransition.NeedsCapture)
         {
-            if (!prog || (sd.Use & ImageUse.CopySrc) == 0)
+            if (s.ThemeProg == null || (sd.Use & ImageUse.CopySrc) == 0)
             {
                 ThemeTransition.Cancel();
                 ReleaseThemeSnap(vk, s);
@@ -83,19 +106,36 @@ internal static unsafe partial class GuiPassVk
         return true;
     }
 
-    /// <summary>One fullscreen theme reveal pass sampling the snapshot over <paramref name="target"/> with alpha
-    /// blending and depth test off, recorded by the Rust pass.</summary>
-    private static bool DrawThemeReveal(VkBackend vk, CommandList cl, GuiVkState s, ImageId target, Format fmt,
+    /// <summary>Draw one fullscreen theme reveal pass sampling <paramref name="snap"/> over <paramref name="target"/>
+    /// with alpha blending and depth test off.</summary>
+    private static bool DrawThemeReveal(CommandList cl, GuiVkState s, ImageId target, ImageId snap,
                                         in ThemeTransition.Frame tf, int w, int h, ExtenderLog log)
     {
-        var t = new RustAlloyGuiTheme
+        if (s.ThemeProg == null) return true;
+        cl.ReadImages([snap]);
+        var pass = new Pass();
+        var b = new Bound();
+        Open(cl, ref pass, ref b, target, s.Depth, w, h, false, false);
+        int loose = Block(s.ThemeProg, new ThemeFill(s.ThemeWave, s.ThemeGlow, s.ThemeView, tf, w, h), log);
+        if (loose < 0) return false;
+        PipelineId pipe = Pipeline(s.ThemeProg, default, WinBlend, Topology.Triangles, log);
+        if (!pipe.IsNull)
         {
-            Target = target, Depth = s.Depth, Snap = s.ThemeSnap, W = w, H = h,
-            WaveX = tf.OriginX, WaveY = tf.OriginY, WaveZ = tf.Radius, WaveW = tf.Feather,
-            GlowR = tf.AccentR, GlowG = tf.AccentG, GlowB = tf.AccentB, GlowA = tf.GlowAlpha, Fmt = (byte)fmt,
-        };
-        RustAlloyGuiOut o;
-        RustHost.cxrs_alloy_gui_theme(vk.Handle, &t, &o);
-        return Took(cl, in o, log);
+            CommandList side = s.Side!;
+            side.SetPipeline(pipe);
+            side.SetViewport(0, 0, w, h);
+            side.SetScissor(0, 0, w, h);
+            side.SetDepthRange(0f, 1f);
+            side.SetDepthState(default);
+            side.SetRasterState(default);
+            ReadOnlySpan<BufferBinding> ubo = [new(UboSlots.Loose, s.Loose, loose, s.ThemeProg.Block.Length)];
+            ReadOnlySpan<ImageBinding> img = [new(0, snap, s.Linear)];
+            VkBindTally.Count(VkBindBy.Gui);
+            side.BindSet(0, new BindSet(ubo, default, img, default));
+            side.Draw(3);
+            s.Drawn++;
+        }
+        Close(cl, ref pass);
+        return true;
     }
 }

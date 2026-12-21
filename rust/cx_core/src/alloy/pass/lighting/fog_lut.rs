@@ -17,7 +17,7 @@ use vstd::prelude::*;
 
 use super::types::{
     FOG_AIR_FLOOR, FOG_AREA_START_OFFSET, FOG_BLACK_SKY_MAX, FOG_END_TRANSMITTANCE, FOG_MASK_EDGE,
-    FOG_MAX_HAZE, FOG_MAX_HUE, FOG_MIN_AREA_RAMP, FOG_NEAR, FOG_MIN_RAMP, FOG_RADIAL_REF_CAM_DIST,
+    FOG_MAX_HAZE, FOG_MAX_HUE, FOG_MIN_AREA_RAMP, FOG_MIN_RAMP, FOG_RADIAL_REF_CAM_DIST,
     FOG_BANK_FLOOR, FOG_BANK_REF_END, FOG_BANK_SCALE, FOG_BANK_STRETCH, FOG_ZOOM_LIMIT, FogBankOut,
     FogCullReachOut, FogMediumOut, FogSunShareOut, FogTileMaskOut, LIGHTS_SRGB_GAMMA,
     LUT_DOMAIN_EPS, LUT_ERR_1D_UNSUPPORTED, LUT_ERR_BAD_DOMAIN, LUT_ERR_BAD_SIZE,
@@ -702,16 +702,6 @@ pub fn fog_zoom(eye_to_player: f32) -> f32 {
     max_f32(1.0, eye_to_player / FOG_ZOOM_LIMIT)
 }
 
-/// The froxel grid's depth range for a view whose far plane is `far` (`FogVolume.Grid`): `[near, far, ln(far / near)]`,
-/// the slices spaced evenly in log depth. The near distance stretches by [`fog_zoom`] as the fog does, so the slices
-/// fall across the wall as they do at the camera limit; the far distance is at least twice the near one.
-#[cfg_attr(verus_keep_ghost, verifier::external)]
-pub fn fog_grid_z(far: f32, eye_to_player: f32) -> [f32; 3] {
-    let near = FOG_NEAR * fog_zoom(eye_to_player);
-    let f = if far.is_finite() { max_f32(far, near * 2.0) } else { near * 2.0 };
-    [near, f, ln_f64((f / near) as f64) as f32]
-}
-
 /// Exact integral of `smoothstep(s, e, r)` from `0` to `e` (`FogVolume.WallSpan`).
 /// Guarded against `e <= 0`, `e - s <= 0`, and non-finite inputs to prevent div-by-zero / NaN.
 #[inline]
@@ -1004,73 +994,6 @@ pub fn scene_fog_is_black_sky(linear: [f32; 3]) -> bool {
     max_f32(linear[0], max_f32(linear[1], linear[2])) <= FOG_BLACK_SKY_MAX
 }
 
-/// `scene_fog_end_sky`: nothing staged this frame, so the last sky colour stays.
-pub const SKY_END_KEEP: u8 = 0;
-/// `scene_fog_end_sky`: a pure-black void dome, so the sky term stands down.
-pub const SKY_END_CLEAR: u8 = 1;
-/// `scene_fog_end_sky`: the mean is the sky colour now.
-pub const SKY_END_SET: u8 = 2;
-
-/// A frame's sky accounting closed (`SceneFog.EndSky`): the alpha-weighted sum `acc` of the linear dome
-/// means over weight `acc_w`. Nothing staged (`acc_w <= 0`) keeps the last colour, since one refused
-/// frame is not a new sky; a mean that is black or not finite clears the term; anything else is the
-/// colour, written to `mean`.
-#[inline]
-#[cfg_attr(verus_keep_ghost, verifier::external)]
-pub fn scene_fog_end_sky(acc: [f32; 3], acc_w: f32, mean: &mut [f32; 3]) -> u8 {
-    if acc_w <= 0.0 {
-        return SKY_END_KEEP;
-    }
-    let m = [acc[0] / acc_w, acc[1] / acc_w, acc[2] / acc_w];
-    if scene_fog_is_black_sky(m) {
-        return SKY_END_CLEAR;
-    }
-    *mean = m;
-    SKY_END_SET
-}
-
-/// The display-space colour the skyfade band is painted in (`SceneFog.SkyfadeTint`): what fully fogged
-/// geometry converges to at the horizon. The volume's direction-averaged light (`horizon`, linear) while
-/// it draws; else the author's colour `fog_disp` mixed toward the linear `sky` by `sky_mix` (the
-/// shader's horizon weight is 1 at elevation 0) when a sky is staged and the view is not blind, under
-/// the storm's tint and flash; else that colour under the storm alone while one runs; else `fog_disp`
-/// untouched, byte for byte. The encode and decode clamp a negative or non-finite channel to 0.
-#[inline]
-#[cfg_attr(verus_keep_ghost, verifier::external)]
-#[allow(clippy::too_many_arguments)]
-pub fn scene_fog_skyfade_tint(
-    fog_disp: [f32; 3],
-    horizon: Option<[f32; 3]>,
-    sky_mix: f32,
-    have_sky: bool,
-    blind: bool,
-    sky: [f32; 3],
-    storm_tint: [f32; 3],
-    flash_fog: [f32; 3],
-    storm_strength: f32,
-    flash_now: f32,
-) -> Vec3Out {
-    if let Some(v) = horizon {
-        return Vec3Out { x: lin_to_disp(v[0]), y: lin_to_disp(v[1]), z: lin_to_disp(v[2]) };
-    }
-    let mixed = sky_mix > 0.0 && have_sky && !blind;
-    if !mixed && !(storm_strength > 0.0 || flash_now > 0.0) {
-        return Vec3Out { x: fog_disp[0], y: fog_disp[1], z: fog_disp[2] };
-    }
-    let mut out = [0.0f32; 3];
-    let mut i = 0;
-    while i < 3 {
-        let mut lin = srgb_to_lin(fog_disp[i]);
-        if mixed {
-            // System.Numerics.Vector3.Lerp's form, for the same rounding as the C# it replaces
-            lin = lin * (1.0 - sky_mix) + sky[i] * sky_mix;
-        }
-        out[i] = lin_to_disp(lin * storm_tint[i] + flash_fog[i]);
-        i += 1;
-    }
-    Vec3Out { x: out[0], y: out[1], z: out[2] }
-}
-
 /// Effective fog start distance (`SceneFog.EffectiveStart`), NaN-safe.
 #[inline]
 #[cfg_attr(verus_keep_ghost, verifier::external)]
@@ -1350,7 +1273,7 @@ fn parse_pair(mut s: &[u8]) -> Option<(f32, f32)> {
     Some((parse_finite_f32(t0)?, parse_finite_f32(t1)?))
 }
 
-/// Zero-allocation `#![no_std]` Adobe/Iridas `.cube` 3D LUT parser (`lut::lut_decode`).
+/// Zero-allocation `#![no_std]` Adobe/Iridas `.cube` 3D LUT parser (`LutFormat.TryParseCube`).
 /// Validates UTF-8/ASCII syntax, cube size (`2..=65`), finite non-degenerate domain, and exact
 /// `N^3` entry count. Clamps decoded RGB channels to finite `binary16` range `[-65504, 65504]`
 /// to prevent `Rgba16F` `+Inf` fireflies from malformed `.cube` assets.
@@ -1486,8 +1409,7 @@ pub fn lut_parse_cube(mut raw: &[u8], mut out_rgb: Option<&mut [f32]>) -> LutCub
         return fail(LUT_ERR_MISSING_SIZE, 0);
     }
     if count != expected {
-        // the side and what it held, for the refusal's wording
-        return LutCubeHeaderOut { size, entry_count: count, ..fail(LUT_ERR_TRUNCATED, count) };
+        return fail(LUT_ERR_TRUNCATED, count);
     }
     let Some((scale, bias)) = lut_scale_bias(size, dom_min, dom_max) else {
         return fail(LUT_ERR_INVERTED_DOMAIN, 0);

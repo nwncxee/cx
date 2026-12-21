@@ -274,12 +274,7 @@ public sealed unsafe partial class AlloyRenderer
         // cull dispatch below is handed the same figure.
         _lodScale = perspective ? p11 * viewport[3] * 0.5f : 0f;
         MeshChart.Pump(); // ...and of the chart arenas (#673)
-        if (!_capturing && !_planar)
-        {
-            long tHlod = FrameZones.Now;
-            CX.Alloy.Db.TileHlod.Pump(_dbPassScene);
-            FrameZones.Add(FrameZones.Zone.Hlod, tHlod);
-        }
+        if (!_capturing && !_planar) CX.Alloy.Db.TileHlod.Pump(_dbPassScene);
         CX.Alloy.Db.TileHlod.SetProxiesHidden(_capturing || CullPass.Mode == CullPass.ModeOff);
         CX.Alloy.Db.MeshArena.Pump();   // CX-114: the one model-space arena -- frees land and both mirrors go up
         FrameZones.Add(FrameZones.Zone.Pump, tPump);

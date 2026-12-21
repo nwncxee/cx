@@ -552,6 +552,33 @@ public sealed unsafe partial class AlloyRenderer
         }
     }
 
+    /// <summary>Pipeline for the post-horizontal-water waterfall pass: depth-tested (no depth write),
+    /// standard alpha blending for soft rock/pool edge feathering, and two-sided culling.</summary>
+    private static PipelineId VkFluidWaterfallPipe(VkBackend vk, VkFluidWaterState s, VkProg p)
+    {
+        if (!s.WaterfallPipe.IsNull) return s.WaterfallPipe;
+        var d = new PipelineDesc
+        {
+            Vs = p.Vs,
+            Fs = p.Fs,
+            Layout = s.SubdivLayout,
+            Topo = Topology.Triangles,
+            Raster = new RasterState(CullMode.None),
+            Depth = new DepthState(true, false, WorldDepth.NearerOrEqual),
+            Label = "vk fluid waterfall",
+        };
+        d.Targets.ColorCount = 2;
+        d.Targets.Colors[0] = Format.Rgba16F;
+        d.Targets.Colors[1] = Format.R8;
+        d.Targets.Depth = Format.D32F;
+        d.Targets.Samples = 1;
+        d.Blend[0] = new AttachmentBlend(true, BlendFactor.SrcAlpha, BlendFactor.OneMinusSrcAlpha,
+                                         BlendFactor.One, BlendFactor.OneMinusSrcAlpha);
+        d.Blend[1] = ReactiveBlend(p);
+        s.WaterfallPipe = vk.CreatePipeline(in d);
+        return s.WaterfallPipe;
+    }
+
     /// <summary>Draw frustum-visible waterfall runs right after horizontal fluid water, capturing a
     /// conditional HDR color + depth snapshot first so crests, curtains, and plunge bases refract and
     /// depth-feather seamlessly against both terrain and the live horizontal fluid pools.</summary>
@@ -566,17 +593,66 @@ public sealed unsafe partial class AlloyRenderer
         float near,
         float far,
         ReadOnlySpan<Vector4> planes,
-        int fallbackTex)
+        int fallbackTex,
+        ExtenderLog log)
     {
         ref VkFluidArea a = ref s.Area.Current;
         if (a.WaterfallRunCount <= 0) return;
 
         int vw = viewport[2], vh = viewport[3];
         if (vw <= 0 || vh <= 0) return;
-        VkWaterState w = _vkWater;
-        if (!w.Ready || w.Col.IsNull || w.Dep.IsNull || w.W != vw || w.H != vh) return;
 
-        int n = 0;
+        // First check whether any waterfall run is actually visible in frustum before copying HDR/Depth.
+        bool anyVisible = false;
+        for (int r = 0; r < a.SubdivRunCount; r++)
+        {
+            ref SubdivRun run = ref s.SubdivRuns[r];
+            if (!run.IsWaterfall || run.VertCount <= 0) continue;
+            if (!VkFluidRunVisible(run.Slot, out int part, out int recipe)) continue;
+            if (VkFluidTryPartWorldSphere(recipe, in SceneDb.PartWorld[part], out Vector3 rc, out float rr)
+                && !FluidSphereInFrustum(planes, rc, rr + FluidWaveCullMargin))
+                continue;
+            anyVisible = true;
+            break;
+        }
+        if (!anyVisible) return;
+
+        VkWaterState w = _vkWater;
+        if (!w.Ready || w.Col.IsNull || w.Dep.IsNull) return;
+        PipelineId wfPipe = VkFluidWaterfallPipe(vk, s, p);
+        if (wfPipe.IsNull) return;
+
+        cl.BeginLabel("fluid waterfalls"u8);
+        var region = new ImageRegion(0, 0, 0, 0);
+        cl.CopyImage(new CopyImageCmd(c.Hdr, region, w.Col, region, vw, vh, 1));
+        cl.CopyImage(new CopyImageCmd(c.Depth, region, w.Dep, region, vw, vh, 1));
+        cl.ReadImages([w.Col, w.Dep]);
+
+        int arena0 = c.ArenaUsed;
+        Array.Clear(p.Block);
+        LooseBlock.Capture(p.Members, p.Block);
+        try { VkFluidWaterTerms(p, in vp, viewport, near, far); }
+        finally { LooseBlock.EndCapture(); }
+        int loose = VkArena(p.Block);
+        int pass = VkArenaPass();
+        if (loose < 0 || pass < 0)
+        {
+            cl.EndLabel();
+            return;
+        }
+
+        CommandList side = s.WaterfallSide ??= new CommandList("vulkan fluid waterfalls", WaterArenaBytes, log);
+        side.Reset();
+        side.SetViewport(0, 0, vw, vh);
+        var push = new VkBatchPush { AlphaCut = AlloyClasses.Discard((byte)AlloyClass.Water) };
+        side.PushConstants(0, MemoryMarshal.AsBytes(new ReadOnlySpan<VkBatchPush>(in push)));
+        side.BindVertexBuffer(s.SubdivVbo);
+        var depthState = new DepthState(true, false, WorldDepth.NearerOrEqual);
+
+        Vector4 stagedFlow = new(float.NaN), stagedTune = new(float.NaN), stagedMatter = new(float.NaN);
+        Span<ImageBinding> alphaOwn = stackalloc ImageBinding[1];
+        bool drewAny = false;
+
         for (int r = 0; r < a.SubdivRunCount; r++)
         {
             ref SubdivRun run = ref s.SubdivRuns[r];
@@ -590,27 +666,55 @@ public sealed unsafe partial class AlloyRenderer
             int alphaTex = run.AlphaTex;
             if (alphaTex == 0 && run.Flow.W > 0.5f)
                 alphaTex = VkFluidResolveSlotTex(run.Slot, part, recipe, 0);
-            ImageBinding alpha = default;
+            Vector4 runFlow = new(run.Flow.X, run.Flow.Y, run.Flow.Z, alphaTex > 0 ? 1f : 0f);
+            Vector4 runTune = run.FlowTune;
+
+            if (runFlow != stagedFlow || runTune != stagedTune || run.Matter != stagedMatter)
+            {
+                LooseBlock.Capture(p.Members, p.Block);
+                try
+                {
+                    LooseBlock.Set(s.FlowLoc, runFlow.X, runFlow.Y, runFlow.Z, runFlow.W);
+                    LooseBlock.Set(s.FlowTuneLoc, runTune.X, runTune.Y, runTune.Z, runTune.W);
+                    LooseBlock.Set(s.MatterLoc, run.Matter.X, run.Matter.Y, run.Matter.Z, run.Matter.W);
+                }
+                finally { LooseBlock.EndCapture(); }
+                int nextLoose = VkArena(p.Block);
+                if (nextLoose < 0) continue;
+                loose = nextLoose;
+                stagedFlow = runFlow;
+                stagedTune = runTune;
+                stagedMatter = run.Matter;
+            }
+
+            ReadOnlySpan<ImageBinding> sampledOwn = default;
             if (alphaTex > 0)
             {
                 ImageId aImg = VkTextures.Image(alphaTex);
-                if (!aImg.IsNull) alpha = new ImageBinding(TextureSlots.FluidFlowMap, aImg, VkTextures.SamplerId(alphaTex));
+                if (!aImg.IsNull)
+                {
+                    alphaOwn[0] = new ImageBinding(TextureSlots.FluidFlowMap, aImg, VkTextures.SamplerId(alphaTex));
+                    sampledOwn = alphaOwn;
+                }
             }
-            VkRustRoom(ref s.Draws, n + 1);
-            s.Draws[n++] = new FluidDraw
-            {
-                First = run.FirstVert, Count = run.VertCount, Tex = poolTex, Cull = CullMode.None, FlowMap = alpha,
-                Flow = new Vector4(run.Flow.X, run.Flow.Y, run.Flow.Z, alphaTex > 0 ? 1f : 0f), Tune = run.FlowTune, Matter = run.Matter,
-            };
+
+            VkBindSet(side, p, c, loose, pass, c.Slots, poolTex, default, default, sampledOwn, VkBindBy.Colour);
+            side.SetPipeline(wfPipe);
+            side.SetDepthState(depthState);
+            side.SetRasterState(new RasterState(CullMode.None));
+            side.Draw(run.VertCount, 1, run.FirstVert);
             Counters._batches++;
             Counters._draws++;
             Counters._drawsByClass[(byte)AlloyClass.Water]++;
+            drewAny = true;
         }
-        if (n == 0) return;
 
-        cl.BeginLabel("fluid waterfalls"u8);
-        if (VkWaterSnapshot(vk, cl, w, RustHost.WaterCopyColour | RustHost.WaterCopyDepth | RustHost.WaterRead, vw, vh))
-            VkFluidWaterDraws(cl, c, s, p, in vp, viewport, near, far, s.Draws.AsSpan(0, n), falls: true);
+        if (drewAny)
+        {
+            ReadOnlySpan<ColorAttachment> colors = [new(c.Hdr, 0, 0, LoadOp.Load, StoreOp.Store, default), VkReactiveAttach(c)];
+            var depth = new DepthAttachment(c.Depth, 0, 0, LoadOp.Load, StoreOp.Store, WorldDepth.Clear);
+            VkFlushPass(cl, side, arena0, new RenderPassDesc(colors, depth), writesDepth: false);
+        }
         cl.EndLabel();
     }
 }

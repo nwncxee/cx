@@ -334,6 +334,7 @@ public sealed unsafe partial class AlloyRenderer : IExtenderService
             GobGlow.SelfCheck(log);
             GuiCapture.SelfCheck(log);
             GuiPass.SelfCheck(log);
+            GuiModelSolve.SelfCheck(log);
             Quality.SelfCheck(log);
             GuiStream.SelfCheck(log);
             NuiFlush.SelfCheck(log);
@@ -446,7 +447,7 @@ public sealed unsafe partial class AlloyRenderer : IExtenderService
     private static bool _prepassKey => Renderer.PrepassKey.V;
 
     /// <summary><c>scriptableInt1..16</c> and <c>scriptableFloat1..16</c> out of the engine's own constant
-    /// tables, exactly what <c>FeatureTerms</c> reads. Cold; the input thread reading ints the render
+    /// tables, exactly what <c>UploadVanillaEnv</c> writes. Cold; the input thread reading ints the render
     /// thread also only reads.</summary>
     internal static unsafe string DescribeScriptables()
     {

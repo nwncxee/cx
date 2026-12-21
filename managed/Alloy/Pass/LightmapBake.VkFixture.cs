@@ -50,7 +50,6 @@ internal static unsafe partial class LightmapBake
         master.V = true; Lightmap.Vram.V = 192; Lightmap.Tiers.V = 1; Lightmap.Density.V = 8;
         Hold = false; _noLoadEdge = false;
         _vkb = new BakeVkState { Dev = vk };
-        VkSync(_vkb);
         _bakePage = -1;
         Revoke();
         _cache.Attach(log);
@@ -95,8 +94,9 @@ internal static unsafe partial class LightmapBake
             Revoke();
             _bakePage = -1;
             VkFreeScratch();
-            // the sampler and the records buffer are Rust's, kept for the device's next bake
-            if (_vkb.Layers > 0) VkFreePages();
+            BakeVkState s = _vkb;
+            if (s.Layers > 0) VkFreePages();
+            vk.Destroy(s.Clamp); vk.Destroy(s.Chart);
             for (int k = 0; k < n; k++)
             {
                 if (charted[k]) MeshChart.ForgetFixture(FixtureVao + k, 0);
@@ -109,7 +109,6 @@ internal static unsafe partial class LightmapBake
             for (int w = 0; w < 500 && _cache.Outstanding > 0; w++) BlockingWait.Sleep(10, "self-check only: the cache thread writes the fixture's files before the folder goes back");
             _cache.Retarget(null);
             _vkb = savedVk; _bakePage = savedPage; _sweepAt = savedSweep;
-            VkSync(_vkb);
             _noLoadEdge = savedEdge; Hold = savedHold;
             master.V = savedMaster; Lightmap.Vram.V = savedVram; Lightmap.Tiers.V = savedTiers; Lightmap.Density.V = savedDensity;
         }
@@ -166,9 +165,9 @@ internal static unsafe partial class LightmapBake
                 ref Rect r = ref _rects[_slotRect[FixtureSlot + k]];
                 CellOf(r, out int x, out int y, out int w, out int h);
                 long plane = (long)w * h;
-                cl.CopyImageToBuffer(new CopyToBufferCmd(s.View.PageA, new ImageRegion(0, x, y, r.Page), w, h, rb, at));
-                cl.CopyImageToBuffer(new CopyToBufferCmd(s.View.PageB, new ImageRegion(0, x, y, r.Page), w, h, rb, at + plane));
-                cl.CopyImageToBuffer(new CopyToBufferCmd(s.View.PageC, new ImageRegion(0, x >> 1, y >> 1, r.Page), w >> 1, h >> 1, rb, at + 2 * plane));
+                cl.CopyImageToBuffer(new CopyToBufferCmd(s.PageA, new ImageRegion(0, x, y, r.Page), w, h, rb, at));
+                cl.CopyImageToBuffer(new CopyToBufferCmd(s.PageB, new ImageRegion(0, x, y, r.Page), w, h, rb, at + plane));
+                cl.CopyImageToBuffer(new CopyToBufferCmd(s.PageC, new ImageRegion(0, x >> 1, y >> 1, r.Page), w >> 1, h >> 1, rb, at + 2 * plane));
                 at += plane * TexelBytes;
             }
             var bytes = new byte[total];

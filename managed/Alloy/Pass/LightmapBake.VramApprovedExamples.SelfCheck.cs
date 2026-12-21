@@ -47,7 +47,6 @@ internal static unsafe partial class LightmapBake
         bool down = _down.Failed, savedHold = Hold;
         ExtenderLog? oldLog = _log;
         _vkb = new BakeVkState { Dev = vk };
-        VkSync(_vkb);
         _bakePage = -1;
         _log ??= log;
         VramLadder.Reset(null, cube, dyn);
@@ -57,7 +56,6 @@ internal static unsafe partial class LightmapBake
             _bakePage = -1;
             VkFreeScratch();
             _vkb = saved; _bakePage = page; _log = oldLog; Hold = savedHold;
-            VkSync(_vkb);
             if (!down) _down.Forget();
             VramLadder.AreaChanged(0, Ladder.Budget, 0);
             VramLadder.Reset(null, cube, dyn);
@@ -126,7 +124,6 @@ internal static unsafe partial class LightmapBake
             _bakePage = -1;
             VkFreeScratch();
             _vkb = mine;
-            VkSync(_vkb);
             capped.Dispose();
         }
     }

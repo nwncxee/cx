@@ -8,7 +8,7 @@
 // The scriptable block is NOT declared here. Every file spliced into this stage includes
 // inc_scriptable for it, and the bridge resolves that include through the resource chain, so
 // declaring it too is a redefinition and a dead stage. What Alloy owes is the VALUES:
-// AlloyRenderer.FeatureTerms reads them, and they are written under those names, out of the engine's own
+// UploadVanillaEnv and UploadTargetShape write them under those names out of the engine's own
 // tables (scriptableInt(n) = i[10+n], scriptableFloat(n) = f[23+n]), and a name the stage does not
 // use resolves to -1, which GL ignores.
 

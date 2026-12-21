@@ -27,7 +27,7 @@ public sealed unsafe partial class AlloyRenderer
         // sorts on the diffuse alone), so two materials sharing a diffuse and differing in their normal map
         // now cut a batch the count does not predict. A small excess over the floor is that, not a regression.
         _log.Info($"AlloyRenderer: [alloy] {DbFeed.Stats()} | {DbTableNote()} | {DbPassNote()} "
-                     + $"| {DbInputs.Stats()} | {DbEmitterChannels.Stats()} | {DbGui.Stats()} | {TileHlod.Stats()}");
+                     + $"| {DbInputs.Stats()} | {DbEmitterChannels.Stats()} | {DbGui.Stats()}");
         _log.Info($"AlloyRenderer: [alloy] {_ownLive} parts owned{CapacityNote()}" + " [" + OwnedTextures.TranscodeNote() + "; " + OwnedTextures.CacheNote() + "; " + OwnedTextures.UploadNote() + TexStream.Note() + TexLoad.Note() + ModelLoad.Note() + "; " + DdsReader.Note() + "; " + RasterReader.Note() + "] " +
                    $"({_litCount} lit" +
                    // #128: what the creature class costs, split. "Creatures are still vanilla" has three
