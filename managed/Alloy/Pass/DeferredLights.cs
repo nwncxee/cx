@@ -25,14 +25,36 @@ internal struct DeferredBlock
     internal static void Pin(Checker check)
     {
         var b = default(DeferredBlock);
-        Std140.Pin(check, ShaderSource.Get("cx_defblk.glsl"), "CxDeferred", UboSlots.Deferred, Unsafe.SizeOf<DeferredBlock>(),
+        (string Name, int Offset)[] at =
         [
             ("uInvVp", Std140.At(ref b, ref b.InvVp)), ("uProj", Std140.At(ref b, ref b.Proj)),
             ("uView", Std140.At(ref b, ref b.View)), ("uEyePos", Std140.At(ref b, ref b.EyePos)),
             ("uTiles", Std140.At(ref b, ref b.Tiles)), ("uRect", Std140.At(ref b, ref b.Rect)),
             ("uShSize", Std140.At(ref b, ref b.ShSize)), ("uLightCount", Std140.At(ref b, ref b.LightCount)),
             ("uShRes", Std140.At(ref b, ref b.ShRes)),
-        ]);
+        ];
+        Std140.Pin(check, ShaderSource.Get("cx_defblk.glsl"), "CxDeferred", UboSlots.Deferred, Unsafe.SizeOf<DeferredBlock>(), at);
+        // ...and Rust's copy, which is the one that fills the block, against this one member by member
+        for (int i = 0; i < at.Length; i++)
+            check.Expect(RustHost.cxrs_alloy_deferred_abi((byte)(32 + i)) == (nuint)at[i].Offset,
+                $"CxDeferred: cx_alloy puts {at[i].Name} at {RustHost.cxrs_alloy_deferred_abi((byte)(32 + i))}, the mirror at {at[i].Offset}");
+        check.Expect(RustHost.cxrs_alloy_deferred_abi(7) == (nuint)Unsafe.SizeOf<DeferredBlock>()
+                  && RustHost.cxrs_alloy_deferred_abi(7) == (nuint)Std140.BlockBytes<DeferredBlock>(),
+            "cx_alloy sends the deferred block as wide as the stages read it");
+        check.Expect(RustHost.cxrs_alloy_deferred_abi(0) == (nuint)Unsafe.SizeOf<RustAlloyDeferredOut>()
+                  && RustHost.cxrs_alloy_deferred_abi(1) == (nuint)Unsafe.SizeOf<RustAlloyDeferredBegin>()
+                  && RustHost.cxrs_alloy_deferred_abi(2) == (nuint)Unsafe.SizeOf<RustAlloyDeferredFrame>()
+                  && RustHost.cxrs_alloy_deferred_abi(3) == (nuint)Unsafe.SizeOf<RustAlloyDeferredTargets>()
+                  && RustHost.cxrs_alloy_deferred_abi(4) == (nuint)Unsafe.SizeOf<RustAlloyDeferredPlan>()
+                  && RustHost.cxrs_alloy_deferred_abi(5) == (nuint)Unsafe.SizeOf<RustAlloyDeferredView>()
+                  && RustHost.cxrs_alloy_deferred_abi(6) == (nuint)Unsafe.SizeOf<RustAlloyDeferredIds>(),
+            "the deferred path's shared structs are the sizes cx_alloy declares");
+        check.Expect(RustHost.cxrs_alloy_deferred_abi(8) == AlloyRenderer.VkDefStatsWords * sizeof(uint)
+                  && RustHost.cxrs_alloy_deferred_abi(9) == AlloyRenderer.VkDefStatsWords
+                  && RustHost.cxrs_alloy_deferred_abi(10) == AlloyRenderer.VkDefWalkWord
+                  && RustHost.cxrs_alloy_deferred_abi(11) == RustHost.DefSlots
+                  && Unsafe.SizeOf<RustAlloyDeferredSlots>() == CasterPass.MaxCubes * sizeof(float),
+            "cx_alloy reads the counters, the walk's three and the slot table where the stages put them");
     }
 }
 

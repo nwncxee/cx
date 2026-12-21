@@ -71,7 +71,8 @@ internal static partial class GpuGolden
                 uOut[c * uint(CX_GOLD_OUT)] = off;
             }
             """, "golden highlight walk");
-        float[]? got = pipe.IsNull ? null : RunCases(vk, log, pipe, 2, [Highlight.VkHistoryKeep, WalkStride, Highlight.VkHistoryKeep, 0f], 2, "golden highlight walk");
+        float keep = RustHost.cxrs_alloy_highlight_keep();
+        float[]? got = pipe.IsNull ? null : RunCases(vk, log, pipe, 2, [keep, WalkStride, keep, 0f], 2, "golden highlight walk");
         vk.Destroy(pipe);
         check.Expect(got != null, "the highlight walk stage was refused (logged above)");
         if (got == null) return;
@@ -104,7 +105,7 @@ internal static partial class GpuGolden
                 }
             }
             """, "golden highlight resolve");
-        float k = Highlight.VkHistoryKeep;
+        float k = RustHost.cxrs_alloy_highlight_keep();
         float[]? got = pipe.IsNull ? null : RunCases(vk, log, pipe, 3, [k, k, k], 3 * Tail, "golden highlight resolve");
         vk.Destroy(pipe);
         check.Expect(got != null, "the highlight resolve stage was refused (logged above)");

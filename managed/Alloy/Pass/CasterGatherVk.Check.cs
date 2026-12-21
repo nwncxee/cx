@@ -132,15 +132,10 @@ internal static unsafe partial class CasterGatherVk
             ok = Begin(vk, cl, FixtureDraws, FixtureGroups, s, full: false, dirty, appendFrom: -1);
         check.Expect(ok, "delta Begin accepts a single dirty record");
         if (!ok) return false;
-        _s.At = (_s.At + 1) % Rotation;
-        CasterGather.View(ref _s.Block, FixtureDraws, FixtureGroups, CullPassVk.PublishedSphereSlots, Vector3.Zero,
-                          new Vector3(0f, 0f, -1f), FixtureReach, FixtureAlong, false, 0f, 0f, CasterGather.SetStatic, false, 1);
-        cl.ZeroBuffer(_s.Cnt[_s.At], 0, CountBytes(FixtureGroups));
-        Block(cl);
-        cl.SetPipeline(_s.Prog);
-        Bind(cl, _s.Src, _s.Cmd[_s.At], _s.Cnt[_s.At], default);
-        cl.Dispatch((FixtureDraws + GroupSize - 1) / GroupSize);
-        if (!Read(vk, check, _s.Cnt[_s.At], _s.Cmd[_s.At], cnt, cmd, FixtureDraws)) return false;
+        if (!Dispatch(cl, Vector3.Zero, new Vector3(0f, 0f, -1f), FixtureReach, FixtureAlong, false, 0f, 0f,
+                      CasterGather.SetStatic, false, false, cull: 1))
+        { check.Expect(false, "the delta fixture's dispatch records"); return false; }
+        if (!Read(vk, check, Counts, Commands, cnt, cmd, FixtureDraws)) return false;
         check.Expect(cnt[0] == 2 && cnt[1] == 2,
             $"delta upload flipped caster 4 into the static set without re-uploading the whole source (got {cnt[0]}, {cnt[1]})");
 
@@ -155,15 +150,10 @@ internal static unsafe partial class CasterGatherVk
             ok = Begin(vk, cl, total, groups, s, full: false, ReadOnlySpan<int>.Empty, appendFrom: FixtureDraws);
         check.Expect(ok, "tail-append Begin accepts a newly appended batch");
         if (!ok) return false;
-        _s.At = (_s.At + 1) % Rotation;
-        CasterGather.View(ref _s.Block, total, groups, CullPassVk.PublishedSphereSlots, Vector3.Zero,
-                          new Vector3(0f, 0f, -1f), FixtureReach, FixtureAlong, false, 0f, 0f, CasterGather.SetStatic, false, 1);
-        cl.ZeroBuffer(_s.Cnt[_s.At], 0, CountBytes(groups));
-        Block(cl);
-        cl.SetPipeline(_s.Prog);
-        Bind(cl, _s.Src, _s.Cmd[_s.At], _s.Cnt[_s.At], default);
-        cl.Dispatch((total + GroupSize - 1) / GroupSize);
-        if (!Read(vk, check, _s.Cnt[_s.At], _s.Cmd[_s.At], cnt, cmd, total)) return false;
+        if (!Dispatch(cl, Vector3.Zero, new Vector3(0f, 0f, -1f), FixtureReach, FixtureAlong, false, 0f, 0f,
+                      CasterGather.SetStatic, false, false, cull: 1))
+        { check.Expect(false, "the tail fixture's dispatch records"); return false; }
+        if (!Read(vk, check, Counts, Commands, cnt, cmd, total)) return false;
         check.Expect(cnt[0] == 2 && cnt[1] == 2 && cnt[2] == 1 && cmd[6].BaseInstance == 6u && cmd[6].Count == 24u,
             $"tail append uploaded record 6 into batch 2 while keeping earlier records intact (got {cnt[0]}, {cnt[1]}, {cnt[2]})");
         return true;
@@ -178,15 +168,10 @@ internal static unsafe partial class CasterGatherVk
         CommandList cl = _s.Cmds!;
         cl.Reset();
         if (!Stage(vk, cl, src, cull, cast, pubN)) { check.Expect(false, "the fixture's list stages"); return false; }
-        _s.At = (_s.At + 1) % Rotation;
-        CasterGather.View(ref _s.Block, FixtureDraws, FixtureGroups, CullPassVk.PublishedSphereSlots, Vector3.Zero,
-                          new Vector3(0f, 0f, -1f), FixtureReach, FixtureAlong, false, lodR1, lodR2, set, false, cullOn);
-        cl.ZeroBuffer(_s.Cnt[_s.At], 0, CountBytes(FixtureGroups));
-        Block(cl);
-        cl.SetPipeline(_s.Prog);
-        Bind(cl, _s.Src, _s.Cmd[_s.At], _s.Cnt[_s.At], default);
-        cl.Dispatch((FixtureDraws + GroupSize - 1) / GroupSize);
-        return Read(vk, check, _s.Cnt[_s.At], _s.Cmd[_s.At], cnt, cmd, FixtureDraws);
+        if (!Dispatch(cl, Vector3.Zero, new Vector3(0f, 0f, -1f), FixtureReach, FixtureAlong, false, lodR1, lodR2, set,
+                      false, false, cullOn))
+        { check.Expect(false, "the fixture's dispatch records"); return false; }
+        return Read(vk, check, Counts, Commands, cnt, cmd, FixtureDraws);
     }
 
     /// <summary>The bake over a generation SHORTER than the slots it names: a frame whose ownership table grew
@@ -233,7 +218,7 @@ internal static unsafe partial class CasterGatherVk
         fixed (CasterViewRec* vs = views) ran = DispatchLayer(vk, cl, vs, viewN, false, viewN, cull: 1);
         check.Expect(ran, "the layered fixture's dispatch records");
         if (!ran) return false;
-        if (!Read(vk, check, _s.LyCnt[_s.LyAt], _s.LyCmd[_s.LyAt], cnt, cmd, FixtureDraws * viewN)) return false;
+        if (!Read(vk, check, LayerCounts, LayerCommands, cnt, cmd, FixtureDraws * viewN)) return false;
         check.Expect(cnt[0] == 4 && cnt[1] == 2,
             $"two views of the static half admit the same three casters each, counted over both views (got {cnt[0]}, {cnt[1]})");
         int tagged = 0, plain = 0;
@@ -268,7 +253,6 @@ internal static unsafe partial class CasterGatherVk
         if (pubN >= 0 && !CullPassVk.PublishSpheres(vk, cl, Decoy(cull.Length))) return false;
         if (!CullPassVk.PublishSpheres(vk, cl, pub)) return false;
         fixed (Sphere* g = cast) RecordSpheres(vk, cl, g, cull.Length);
-        _s.SrcDirty = true;
         bool ok;
         fixed (CasterSrcRec* s = src) ok = Begin(vk, cl, src.Length, FixtureGroups, s, true);
         return ok;

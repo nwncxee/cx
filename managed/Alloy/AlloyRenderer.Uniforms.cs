@@ -23,11 +23,8 @@ public sealed unsafe partial class AlloyRenderer
     /// <summary>The scene's fog colour, linearised. The block stores it display-space -- the stock shaders
     /// lerp toward it AFTER RevertColorSpace -- and the Alloy frame is linear end to end, so the curve comes
     /// off here rather than in every stage that fogs.</summary>
-    private static void UploadFogColour(int loc)
-    {
-        LooseBlock.Set(loc, RustHost.P19BatchesLinearizeFogColor(
-            FrameInputs.FogColor, _capturing, Weather.StormFogTint, Weather.StormFlashFog, AlloyLights.SrgbGamma));
-    }
+    private static Vector4 FogColour()
+        => RustHost.P19BatchesLinearizeFogColor(FrameInputs.FogColor, _capturing, Weather.StormFogTint, Weather.StormFlashFog, AlloyLights.SrgbGamma);
 
     /// <summary>This frame's fog, packed the way every Alloy stage reads it -- enable, start, end and
     /// intensity/(end-start). Read out of <see cref="FrameInputs"/> (straight off <c>Scene+0x140</c>) rather than
@@ -45,88 +42,160 @@ public sealed unsafe partial class AlloyRenderer
     /// takes all of them from here, or two stages fog the same fragment differently.</summary>
     internal static void UploadFog(in FeatLoc loc)
     {
+        RustAlloyFeatTerms t = default;
+        FogTerms(ref t);
+        WriteFog(in loc, in t);
+    }
+
+    /// <summary>The fog half of <see cref="FeatureTerms"/>.</summary>
+    private static void FogTerms(ref RustAlloyFeatTerms t)
+    {
         Vector3 origin = SceneFog.Origin(out bool radial);
-        LooseBlock.Set(loc.Fog, PackFog(radial));
-        UploadFogColour(loc.FogColor);
-        LooseBlock.Set(loc.Eye, _eyePos);
-        LooseBlock.Set(loc.FogOrigin, origin.X, origin.Y, origin.Z, radial ? 1f : 0f);
+        t.Fog = PackFog(radial);
+        t.FogColor = FogColour();
+        t.Eye = _eyePos;
+        t.FogOrigin = new Vector4(origin, radial ? 1f : 0f);
         // The height layer is anchored to the player's feet: an area carries no ground plane to read, and
         // the runtime block is where the engine keeps the one position that tracks them.
         float playerZ = _runtime == null ? 0f : Rt.PlayerPos.Z;
-        SceneFog.Upload(loc, playerZ, _capturing);
-        FogVolume.Upload(loc.VFog, loc.VFogVp, _capturing);
+        SceneFog.Terms(playerZ, _capturing, ref t);
+        t.VFog = FogVolume.Terms(_capturing, out t.VFogVp);
+    }
+
+    private static void WriteFog(in FeatLoc loc, in RustAlloyFeatTerms t)
+    {
+        LooseBlock.Set(loc.Fog, t.Fog);
+        LooseBlock.Set(loc.FogColor, t.FogColor);
+        LooseBlock.Set(loc.Eye, t.Eye);
+        LooseBlock.Set(loc.FogOrigin, t.FogOrigin);
+        LooseBlock.Set(loc.FogSky, t.FogSky.X, t.FogSky.Y, t.FogSky.Z);
+        LooseBlock.Set(loc.FogSkyColor, t.FogSkyColor);
+        LooseBlock.Set(loc.FogSun, t.FogSun);
+        LooseBlock.Set(loc.FogSunColor, t.FogSunColor);
+        LooseBlock.Set(loc.VFog, t.VFog);
+        if (t.VFog.X != 0f) LooseBlock.Set(loc.VFogVp, t.VFogVp);
     }
 
     /// <summary>Feed one program the engine's own live world state -- the same five values its own shaders
     /// read under these names. Once per program per pass; nothing here is per part.</summary>
     internal static void UploadFeatureTerms(in FeatLoc loc, int* viewport)
     {
+        FeatureTerms(viewport[2], viewport[3], out RustAlloyFeatTerms t);
+        WriteFeatureTerms(in loc, in t);
+    }
+
+    /// <summary>The engine's own live world state as values, for a stage of a pass drawn by <paramref name="w"/> x
+    /// <paramref name="h"/>: what <see cref="UploadFeatureTerms"/> writes, and what the hosted chain's stage hands Rust
+    /// (<c>cx_alloy::stack::FeatTerms</c>). Binds the engine block for the frame as it reads. Hot: allocates nothing.</summary>
+    internal static void FeatureTerms(int w, int h, out RustAlloyFeatTerms t)
+    {
+        t = default;
         // pixelParams is the ONE term not read out of an engine global -- SetUniforms builds it from the
         // window size, and this pass may be rendering into the probe cube instead, so it comes from the
         // viewport actually bound. Everything else below is the engine's own live value.
-        Vector3 px = RustHost.P19BatchesPackPixelParams(viewport[2], viewport[3]);
-        LooseBlock.Set(loc.Pixel, px.X, px.Y, px.Z);
-        LooseBlock.Set(loc.ShaderQuality, AlloyLights.ShaderQuality);
-        LooseBlock.Set(loc.LodBias, PostChain.LodBias);   // -1 where the stage declares none; the block drops it
-        LooseBlock.Set(loc.Now, TexStream.Clock);
-        UploadFog(loc);
+        t.Pixel = RustHost.P19BatchesPackPixelParams(w, h);
+        t.ShaderQuality = AlloyLights.ShaderQuality;
+        t.LodBias = PostChain.LodBias;
+        t.Now = TexStream.Clock;
+        FogTerms(ref t);
         if (_shaderConstF != null)
         {
             float a = _shaderConstF[KeyholeDiaA], b = _shaderConstF[KeyholeDiaB];
-            LooseBlock.Set(loc.KhDia, MathF.Min(a, b), MathF.Max(a, b), _shaderConstF[KeyholeMinZ]);
+            t.KeyholeDia = new Vector3(MathF.Min(a, b), MathF.Max(a, b), _shaderConstF[KeyholeMinZ]);
+            t.Has |= RustHost.FeatHasKeyhole;
         }
-        UploadTargetShape(loc);
-        UploadVanillaEnv(loc);
+        // The spell-targeting shape, straight out of the engine's global-constant tables, under the ENGINE's own
+        // uniform names, so a content inc_target.shd reads the contract it reads under vanilla. The whole set goes
+        // up, though Alloy's own shape reads only part of it. Nothing is converted: the colour is the engine's
+        // display-space vec4, mixed inside the same encode bracket the fog uses.
+        if (_shaderConstI != null && _shaderConstV != null && _shaderConstV4 != null && _shaderConstF != null)
+        {
+            for (int i = 0; i < TgtInts; i++) t.TargetInt[i] = _shaderConstI[TgtShape + i];
+            t.TargetSize = new Vector3(_shaderConstF[TgtSizeX], _shaderConstF[TgtSizeY], _shaderConstF[TgtRange]);
+            t.TargetColour = _shaderConstV4[TgtColour];
+            t.TargetWorld = new Vector3(_shaderConstV[0], _shaderConstV[1], _shaderConstV[2]);
+            t.Has |= RustHost.FeatHasTarget;
+        }
+        // The rest of the shared vanilla environment: the CxEngine block (the projection, the calendar, the weather,
+        // the wind) and the scriptable entries the spliced stock files gate on. The noir and vision gates are
+        // script-set integers, and zero is "off", which an unresolved constant table leaves them at.
+        BindEngineBlock();
+        if (_shaderConstI != null && _shaderConstF != null && _shaderConstV4 != null)
+        {
+            // The whole block, not a selection: a content shader that begins reading a slot nobody thought to
+            // wire would otherwise compile, link, and read zero -- working under the engine and silently doing
+            // nothing under Alloy.
+            for (int i = 0; i < ScriptableSlots; i++)
+            {
+                t.ScriptInt[i] = _shaderConstI[SIntBase + i];
+                t.ScriptFloat[i] = _shaderConstF[SFloatBase + i];
+                t.SetScriptVec(i, _shaderConstV4[SVecBase + i]);
+            }
+            t.Has |= RustHost.FeatHasScript;
+        }
         if (_runtime == null) return;
         ShaderExposedRuntimeData rt = Rt;
-        LooseBlock.Set(loc.Time, rt.TimeOfDay);
-
-        LooseBlock.Set(loc.Wind, rt.AreaWind);
-        LooseBlock.Set(loc.Flags, rt.AreaFlags);
-        LooseBlock.Set(loc.Cam, rt.CamPos);
-        LooseBlock.Set(loc.CamFocus, rt.CamFocus);
-        LooseBlock.Set(loc.Player, rt.PlayerPos);
-        LooseBlock.Set(loc.KhCam, rt.CamDist, rt.CamPitch);
+        t.Time = rt.TimeOfDay;
+        t.Wind = rt.AreaWind;
+        t.Flags = rt.AreaFlags;
+        t.Cam = rt.CamPos;
+        t.CamFocus = rt.CamFocus;
+        t.Player = rt.PlayerPos;
+        t.KeyholeCam = new Vector2(rt.CamDist, rt.CamPitch);
+        t.Has |= RustHost.FeatHasRuntime;
     }
 
-    /// <summary>The spell-targeting shape's terms, straight out of the engine's global-constant tables, under
-    /// the ENGINE's own uniform names, so a content <c>inc_target.shd</c> reads the contract it reads under vanilla.
-    /// The whole set goes up, though Alloy's own shape reads only part of it. Nothing is converted: the colour is
-    /// the engine's display-space vec4, mixed inside the same encode bracket the fog uses.</summary>
-    private static void UploadTargetShape(in FeatLoc loc)
+    /// <summary><paramref name="t"/> by name into the open loose block, each with the lanes its uniform takes; a term
+    /// <see cref="RustAlloyFeatTerms.Has"/> lacks is left as it was, but for the target shape's "nothing to draw".</summary>
+    private static void WriteFeatureTerms(in FeatLoc loc, in RustAlloyFeatTerms t)
     {
-        // The shape's own "nothing to draw" answer is targetShape 0 AND range 0; the object type is the
-        // other half of it, and 0 there is what the engine writes when the cursor is over nothing.
-        if (_shaderConstI == null || _shaderConstV == null || _shaderConstV4 == null || _shaderConstF == null)
-        { LooseBlock.Set(loc.TgtInt[TgtObjType - TgtShape], 0); LooseBlock.Set(loc.TgtInt[0], 0); return; }
-        for (int i = 0; i < TgtInts; i++) LooseBlock.Set(loc.TgtInt[i], _shaderConstI[TgtShape + i]);
-        LooseBlock.Set(loc.TgtSizeXL, _shaderConstF[TgtSizeX]);
-        LooseBlock.Set(loc.TgtSizeYL, _shaderConstF[TgtSizeY]);
-        LooseBlock.Set(loc.TgtRangeL, _shaderConstF[TgtRange]);
-        LooseBlock.Set(loc.TgtColL, _shaderConstV4[TgtColour]);
-        LooseBlock.Set(loc.TgtWorldL, _shaderConstV[0], _shaderConstV[1], _shaderConstV[2]);
-    }
-
-    /// <summary>The rest of the shared vanilla environment -- the <c>CxEngine</c> block (the projection, the
-    /// calendar, the weather, the wind) and the scriptable entries the spliced stock files gate on, under the
-    /// engine's own names as <see cref="UploadTargetShape"/>. The noir and vision gates are script-set integers,
-    /// and zero is "off", which an unresolved constant table leaves them at.</summary>
-    internal static void UploadVanillaEnv(in FeatLoc loc)
-    {
-        BindEngineBlock();
-        if (_shaderConstI == null || _shaderConstF == null || _shaderConstV4 == null) return;
-        // The whole block, not a selection: a content shader that begins reading a slot nobody thought to
-        // wire would otherwise compile, link, and read zero -- working under the engine and silently doing
-        // nothing under Alloy. Only the live slots, so a program that declares none makes no calls at all.
+        LooseBlock.Set(loc.Pixel, t.Pixel.X, t.Pixel.Y, t.Pixel.Z);
+        LooseBlock.Set(loc.ShaderQuality, t.ShaderQuality);
+        LooseBlock.Set(loc.LodBias, t.LodBias);   // -1 where the stage declares none; the block drops it
+        LooseBlock.Set(loc.Now, t.Now);
+        WriteFog(in loc, in t);
+        if ((t.Has & RustHost.FeatHasKeyhole) != 0) LooseBlock.Set(loc.KhDia, t.KeyholeDia.X, t.KeyholeDia.Y, t.KeyholeDia.Z);
         fixed (FeatLoc* l = &loc)
+        fixed (RustAlloyFeatTerms* v = &t)
         {
-            for (int m = l->SIntLive; m != 0; m &= m - 1)
-            { int i = BitOperations.TrailingZeroCount(m); LooseBlock.Set(l->SInt[i], _shaderConstI[SIntBase + i]); }
-            for (int m = l->SFloatLive; m != 0; m &= m - 1)
-            { int i = BitOperations.TrailingZeroCount(m); LooseBlock.Set(l->SFloat[i], _shaderConstF[SFloatBase + i]); }
-            for (int m = l->SVecLive; m != 0; m &= m - 1)
-            { int i = BitOperations.TrailingZeroCount(m); LooseBlock.Set(l->SVec[i], _shaderConstV4[SVecBase + i]); }
+            if ((t.Has & RustHost.FeatHasTarget) != 0)
+            {
+                for (int i = 0; i < TgtInts; i++) LooseBlock.Set(l->TgtInt[i], v->TargetInt[i]);
+                LooseBlock.Set(loc.TgtSizeXL, t.TargetSize.X);
+                LooseBlock.Set(loc.TgtSizeYL, t.TargetSize.Y);
+                LooseBlock.Set(loc.TgtRangeL, t.TargetSize.Z);
+                LooseBlock.Set(loc.TgtColL, t.TargetColour);
+                LooseBlock.Set(loc.TgtWorldL, t.TargetWorld.X, t.TargetWorld.Y, t.TargetWorld.Z);
+            }
+            else
+            {
+                // The shape's own "nothing to draw" answer is targetShape 0 AND range 0; the object type is the
+                // other half of it, and 0 there is what the engine writes when the cursor is over nothing.
+                LooseBlock.Set(l->TgtInt[TgtObjType - TgtShape], 0);
+                LooseBlock.Set(l->TgtInt[0], 0);
+            }
+            // Only the live slots, so a program that declares none makes no calls at all.
+            if ((t.Has & RustHost.FeatHasScript) != 0)
+            {
+                for (int m = l->SIntLive; m != 0; m &= m - 1)
+                { int i = BitOperations.TrailingZeroCount(m); LooseBlock.Set(l->SInt[i], v->ScriptInt[i]); }
+                for (int m = l->SFloatLive; m != 0; m &= m - 1)
+                { int i = BitOperations.TrailingZeroCount(m); LooseBlock.Set(l->SFloat[i], v->ScriptFloat[i]); }
+                for (int m = l->SVecLive; m != 0; m &= m - 1)
+                {
+                    int i = BitOperations.TrailingZeroCount(m);
+                    LooseBlock.Set(l->SVec[i], v->ScriptVecAt(i));
+                }
+            }
         }
+        if ((t.Has & RustHost.FeatHasRuntime) == 0) return;
+        LooseBlock.Set(loc.Time, t.Time);
+        LooseBlock.Set(loc.Wind, t.Wind);
+        LooseBlock.Set(loc.Flags, t.Flags);
+        LooseBlock.Set(loc.Cam, t.Cam);
+        LooseBlock.Set(loc.CamFocus, t.CamFocus);
+        LooseBlock.Set(loc.Player, t.Player);
+        LooseBlock.Set(loc.KhCam, t.KeyholeCam.X, t.KeyholeCam.Y);
     }
 
     /// <summary>ADR 0026: the lit stage's <c>uMaterial</c> -- (modern model, directional ambient, specular AA, no

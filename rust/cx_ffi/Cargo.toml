@@ -18,3 +18,4 @@ ffx = ["cx_vk/ffx"]
 cx_core = { path = "../cx_core" }
 cx_host = { path = "../cx_host" }
 cx_vk = { path = "../cx_vk" }
+cx_alloy = { path = "../cx_alloy" }

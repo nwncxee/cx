@@ -5,6 +5,7 @@
 
 pub mod barriers;
 pub mod dof;
+pub mod encode;
 pub mod record;
 pub mod state;
 pub mod stream;

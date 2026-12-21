@@ -7,32 +7,27 @@ namespace CX.Alloy;
 
 internal static unsafe partial class SmaaStage
 {
-    /// <summary>The stage on one device: the two tables, the edge and weight targets, and the edge and weight programs per
-    /// preset level, each built on first use of its level.</summary>
+    /// <summary>The stage on one device: the two tables, the edge and weight targets, and which preset levels' edge and
+    /// weight programs Rust holds (stack slots <c>RustHost.StackSmaaEdge</c>/<c>StackSmaaWeight</c> + level), each handed
+    /// over on first use of its level.</summary>
     private sealed class SmaaVkState
     {
         public VkBackend? Dev;
         public bool Tried, Failed;
         public ImageId Area, Search, Edges, Weights;
         public int W, H;
-        public readonly GuiVkProg?[] Edge = new GuiVkProg?[4], Weight = new GuiVkProg?[4];
-        public readonly int[] EdgeRt = [-1, -1, -1, -1], WeightRt = [-1, -1, -1, -1];
         public readonly bool[] Built = new bool[4];
     }
 
     private static SmaaVkState _vk = new();
 
-    /// <summary>Drop compiled SMAA edge/weight programs on <paramref name="vk"/> while preserving lookup tables and edge/weight targets.</summary>
+    /// <summary>Hand the SMAA edge/weight programs over again on <paramref name="vk"/> (the stack's reload drops Rust's) while
+    /// preserving lookup tables and edge/weight targets.</summary>
     internal static void VkDropPrograms(VkBackend vk)
     {
         SmaaVkState s = _vk;
         if (s.Dev != vk) return;
-        for (int i = 0; i < s.Built.Length; i++)
-        {
-            s.Edge[i]?.Destroy(vk); s.Edge[i] = null;
-            s.Weight[i]?.Destroy(vk); s.Weight[i] = null;
-            s.Built[i] = false;
-        }
+        for (int i = 0; i < s.Built.Length; i++) s.Built[i] = false;
         if (s.Area.IsNull || s.Search.IsNull)
         {
             vk.Destroy(s.Area); s.Area = default;
@@ -57,17 +52,8 @@ internal static unsafe partial class SmaaStage
         if (!s.Built[level])
         {
             s.Built[level] = true;
-            Level = level;
-            string vs = ShaderStages.Source(PostChain.ShdPostVs);
-            int l = level;
-            s.Edge[l] = Make(vk, vs, ShdEdgeFs, "SMAA edges", p => s.EdgeRt[l] = p.Loc("uRt"), log);
-            s.Weight[l] = Make(vk, vs, ShdWeightFs, "SMAA weights", p => s.WeightRt[l] = p.Loc("uRt"), log);
-            if (s.Edge[l] == null || s.Weight[l] == null)
-            {
-                s.Edge[l]?.Destroy(vk); s.Edge[l] = null;
-                s.Weight[l]?.Destroy(vk); s.Weight[l] = null;
-                return Fail(s, log, $"a SMAA {PresetName(l)} pass did not build (logged above)");
-            }
+            if (!LoadVk(vk, (byte)(RustHost.StackSmaaEdge + level), log) || !LoadVk(vk, (byte)(RustHost.StackSmaaWeight + level), log))
+                return Fail(s, log, $"a SMAA {PresetName(level)} pass did not build (logged above)");
         }
         if (s.W == w && s.H == h) return true;
         vk.Destroy(s.Edges); vk.Destroy(s.Weights);
@@ -80,37 +66,51 @@ internal static unsafe partial class SmaaStage
         return true;
     }
 
-    /// <summary>Edges of <paramref name="src"/> (predicated against <paramref name="depth"/>), then the weights off them, ahead of the blend stage's draw.</summary>
-    internal static void PassesVk(CommandList cl, ImageId src, ImageId depth, ExtenderLog log)
+    /// <summary>Edges of <paramref name="src"/> (predicated against <paramref name="depth"/>), then the weights off them, ahead
+    /// of the blend stage's draw. False when either did not draw: the blend then has no weights of this frame's to read,
+    /// and a pass refused for good sits the stage out from the next frame on (said once).</summary>
+    internal static bool PassesVk(VkBackend vk, CommandList cl, ImageId src, ImageId depth, ExtenderLog log)
     {
         SmaaVkState s = _vk;
         int l = Post.Smaa.V;
-        GuiVkProg e = s.Edge[l]!, wt = s.Weight[l]!;
         var rect = new Rect(0, 0, s.W, s.H);
-        PostChainVk.Open(e);
-        WriteVk(s.EdgeRt[l]);
-        int at = PostChainVk.Close(cl, e);
+        var f = new RustAlloyStageFrame
+        {
+            Slot = (byte)(RustHost.StackSmaaEdge + l), Terms = RustHost.StackTermsRt, Rt = VkRt,
+            Images = PostChainVk.PostImages(new PostChainVk.Inputs(src, Depth: depth)),
+        };
         // the edge pass discards non-edges, so last frame's must go: the clear
-        PostChainVk.Draw(cl, e, Format.Rgba8, PostChainVk.Blend.None, s.Edges, LoadOp.Clear, rect, at, new PostChainVk.Inputs(src, Depth: depth), log);
-        PostChainVk.Open(wt);
-        WriteVk(s.WeightRt[l]);
-        at = PostChainVk.Close(cl, wt);
-        PostChainVk.Draw(cl, wt, Format.Rgba8, PostChainVk.Blend.None, s.Weights, LoadOp.DontCare, rect, at,
-                         new PostChainVk.Inputs(default, Edges: s.Edges, Area: s.Area, Search: s.Search), log);
+        bool refused;
+        if (PostStack.DrawSmaaVk(vk, cl, ref f, s.Edges, LoadOp.Clear, rect, log, out refused))
+        {
+            f = new RustAlloyStageFrame
+            {
+                Slot = (byte)(RustHost.StackSmaaWeight + l), Terms = RustHost.StackTermsRt, Rt = VkRt,
+                Images = PostChainVk.PostImages(new PostChainVk.Inputs(default, Edges: s.Edges, Area: s.Area, Search: s.Search)),
+            };
+            if (PostStack.DrawSmaaVk(vk, cl, ref f, s.Weights, LoadOp.DontCare, rect, log, out refused)) return true;
+        }
+        if (refused) Fail(s, log, $"a SMAA {PresetName(l)} pass's pipeline or uniform block was REFUSED (logged above)");
+        return false;
     }
 
-    /// <summary><c>uRt</c>, SMAA's (1/w, 1/h, w, h), into the open capture.</summary>
-    internal static void WriteVk(int loc) => LooseBlock.Set(loc, [1f / _vk.W, 1f / _vk.H, _vk.W, _vk.H]);
+    /// <summary><c>uRt</c>, SMAA's (1/w, 1/h, w, h), at the targets' size.</summary>
+    internal static System.Numerics.Vector4 VkRt => new(1f / _vk.W, 1f / _vk.H, _vk.W, _vk.H);
 
-    private static GuiVkProg? Make(VkBackend vk, string vs, string fsRef, string label, System.Action<GuiVkProg> locate, ExtenderLog log)
+    /// <summary>Stack slot <paramref name="slot"/>'s SMAA pass, handed to Rust at the preset level the slot names: the
+    /// override first, then (logged) the embedded stage. Cold: once per level and reload.</summary>
+    internal static bool LoadVk(VkBackend vk, byte slot, ExtenderLog log)
     {
-        string embFs = ShaderStages.Source(fsRef);
+        bool edge = slot < RustHost.StackSmaaWeight;
+        Level = slot - (edge ? RustHost.StackSmaaEdge : RustHost.StackSmaaWeight);
+        string fsRef = edge ? ShdEdgeFs : ShdWeightFs, label = edge ? "SMAA edges" : "SMAA weights";
+        string vs = ShaderStages.Source(PostChain.ShdPostVs), embFs = ShaderStages.Source(fsRef);
         bool stock = ShaderTexts.Pair(PostChain.ShdPostVs, vs, fsRef, embFs, log, label, out string v, out string f);
-        GuiVkProg? p = PostChainVk.Program(vk, v, f, label, locate, log);
-        if (p != null || stock) return p;
+        if (PostChainVk.LoadReflected(vk, RustHost.PassStack, slot, v, f, label, stock, log) == 0) return true;
+        if (stock) return false;
         AlloyRenderer.NotePassShaderFallback(label);
         log.Always($"SmaaStage: {label}'s override did not build (logged above) -- falling back to the embedded stage");
-        return PostChainVk.Program(vk, vs, embFs, label, locate, log);
+        return PostChainVk.LoadReflected(vk, RustHost.PassStack, slot, vs, embFs, label, last: true, log) == 0;
     }
 
     /// <summary>The two embedded tables, uploaded once per device.</summary>

@@ -97,26 +97,16 @@ internal static unsafe class PostChain
     /// last stage otherwise -- so the frame is quantised exactly once.</summary>
     internal static float DitherLsb => Post.Dither.V / 255f;
 
-    /// <summary>A display extent at the render scale, never below one pixel.</summary>
-    internal static int RenderSize(int display) => Math.Max((int)MathF.Round(display * _scale), 1);
+    /// <summary>A display extent at the render scale, rounded half to even, never below one pixel (Rust's).</summary>
+    internal static int RenderSize(int display) => RustHost.cxrs_alloy_post_render_size(display, _scale);
 
     /// <summary>The texture LOD bias every owned material sample takes: <c>log2(scale)</c>, so a frame
     /// rendered at fewer pixels picks the mips the DISPLAY footprint would have, clamped at 0 so supersampling
-    /// keeps its detail. FSR takes the same: AMD's further -1 makes distant textures shimmer in motion.</summary>
-    internal static float LodBias => MathF.Min(MathF.Log2(_scale), 0f);
+    /// keeps its detail. FSR takes the same: AMD's further -1 makes distant textures shimmer in motion (Rust's).</summary>
+    internal static float LodBias => RustHost.cxrs_alloy_post_lod_bias(_scale);
 
     /// <summary>TAA draws and its stage can build: <c>post.aa</c> picks FSR while FSR cannot draw (a render scale
     /// above 1, or a refusal) -- the gate the jitter and the accumulator share.</summary>
-    /// <summary>A program's grade terms: the tone curve, its knee, the exposure before it and the ACES mix.</summary>
-    internal readonly record struct GradeLocs(int Mode, int Knee, int Exposure, int AcesMix)
-    {
-        internal static readonly GradeLocs None = new(-1, -1, -1, -1);
-    }
-
-    /// <summary>...resolved through <paramref name="loc"/> inside the program's open resolve.</summary>
-    internal static GradeLocs LocateGrade(Func<string, int> loc)
-        => new(loc("uMode"), loc("uKnee"), loc("uExposure"), loc("uAcesMix"));
-
     /// <summary>A program's grade values, in the order the stages declare them: the tone curve, its knee, the
     /// exposure before it and the ACES mix.</summary>
     internal struct GradeTerms
@@ -128,17 +118,6 @@ internal static unsafe class PostChain
         /// reactive mask and the taa copy-out.</summary>
         internal static GradeTerms Now
             => new() { Mode = Post.Tonemap.V, Knee = Post.TmKnee.V, Exposure = Post.Exposure.V, AcesMix = Post.AcesMix.V };
-    }
-
-    /// <summary>The frame's grade into the open capture: the reactive mask and the taa copy-out take it here, the
-    /// resolve pushes <see cref="GradeTerms"/> instead.</summary>
-    internal static void WriteGrade(GradeLocs l)
-    {
-        GradeTerms g = GradeTerms.Now;
-        LooseBlock.Set(l.Mode, g.Mode);
-        LooseBlock.Set(l.Knee, g.Knee);
-        LooseBlock.Set(l.Exposure, g.Exposure);
-        LooseBlock.Set(l.AcesMix, g.AcesMix);
     }
 
     internal static bool TaaOn => PostStack.StagesDraw && !PostStack.TaaVkFailed && Post.Aa.V == Post.AaFsr && !Fsr.On;
@@ -163,18 +142,12 @@ internal static unsafe class PostChain
     }
     /// <summary>This frame's sub-pixel jitter in NDC for a render target of <paramref name="w"/> x
     /// <paramref name="h"/>: Halton(2,3) over <paramref name="phases"/> frames, centred on zero, one render
-    /// pixel of spread. Pure, so the self-check can walk the sequence.</summary>
+    /// pixel of spread (Rust's). Pure, so the self-check can walk the sequence.</summary>
     internal static void Jitter(int frameSeq, int w, int h, int phases, out float jx, out float jy)
     {
-        int i = (frameSeq & 0x7fffffff) % Math.Max(phases, 1) + 1;
-        jx = (Halton(i, 2) - 0.5f) * 2f / Math.Max(w, 1);
-        jy = (Halton(i, 3) - 0.5f) * 2f / Math.Max(h, 1);
-    }
-    private static float Halton(int i, int b)
-    {
-        float f = 1f, r = 0f;
-        while (i > 0) { f /= b; r += f * (i % b); i /= b; }
-        return r;
+        float x = 0f, y = 0f;
+        RustHost.cxrs_alloy_post_jitter(frameSeq, w, h, phases, &x, &y);
+        (jx, jy) = (x, y);
     }
     /// <summary><c>/post viz 4</c>: the velocity target, painted by the resolve in place of the frame.</summary>
     internal const int VizMotion = 4;

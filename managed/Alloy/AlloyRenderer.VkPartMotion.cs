@@ -10,7 +10,8 @@ namespace CX.Alloy;
 /// <summary>
 /// The particles' own motion on Vulkan: the groups this frame's particle pass drew, re-issued into the velocity field
 /// from each record's last-frame centre, so TAA and FSR move a drifting plume's history with the plume. A sprite
-/// writes its vector only where it is most of the pixel; elsewhere the field keeps what stands behind it.
+/// writes its vector only where it is most of the pixel; elsewhere the field keeps what stands behind it. The groups
+/// are recorded by the world pass (Rust), one direct plain batch a group into the velocity target.
 /// </summary>
 public sealed unsafe partial class AlloyRenderer
 {
@@ -24,33 +25,35 @@ public sealed unsafe partial class AlloyRenderer
         if (!VkPartMotionEnsure(vk, s, log)) return;
         VkColourState c = _vkc;
         VkProg p = s.Motion!;
-        CommandList side = s.MotionSide!;
-        side.Reset();
+        VkWorldBegin(WorldKindParticleMotion);
         int arena0 = c.ArenaUsed;
-        side.SetViewport(0, 0, w, h);
-        side.SetPipeline(s.MotionPipe);
-        side.SetDepthState(new DepthState(true, false, WorldDepth.NearerOrEqual));
-        bool? cull = null;
+        // the block differs only by the additive switch: one of each, staged when a group first needs it
+        int addBlock = -1, block = -1, prevLoose = -1;
+        long prevTex = -1;
+        bool bound = false;
         int drawn = 0;
+        var depth = new DepthState(true, false, WorldDepth.NearerOrEqual);
         for (int gi = 0; gi < s.DrewGroups; gi++)
         {
             Particles.VkGroup g = Particles.VkGroupAt(gi);
             if (g.Parts == 0 || !Particles.VkFeedsUpscaler(g.Cls, PostChain.Jittered)) continue;
-            if (cull != g.Cull)
+            bool additive = g.Cls == Particles.VkAdd;
+            ref int at = ref additive ? ref addBlock : ref block;
+            if (at < 0) at = VkPartMotionBlock(s, p, additive, prevVp, w, h);
+            if (at < 0) { VkWorldAbandon(arena0); return; }
+            if (at != prevLoose || (long)g.Tex != prevTex)
             {
-                cull = g.Cull;
-                side.SetRasterState(new RasterState(g.Cull ? CullMode.Back : CullMode.None));
+                bound = VkPartWorldBind(s, p, s.MTexSlot, c, at, -1, g.Tex, false);
+                prevLoose = at; prevTex = g.Tex;
             }
-            VkPartPushCut(side, g.Cls);
-            int loose = VkPartMotionBlock(s, p, g.Cls == Particles.VkAdd, prevVp, w, h);
-            if (loose < 0) return;
-            VkPartBind(side, s, p, c, loose, -1, g.Tex, false);
-            side.Draw(g.Parts * 6, 1, g.Start * 6, 0);
+            if (!bound) continue;
+            VkWorldDirect(g.Start * 6, g.Parts * 6, g.Cull, depth, VkTargets.Velocity, 0, VkPartCut(g.Cls));
             drawn++;
         }
-        if (drawn == 0) return;
         ReadOnlySpan<ColorAttachment> colors = [new(vel, 0, 0, LoadOp.Load, StoreOp.Store, default)];
-        VkFlushPass(cl, side, arena0, new RenderPassDesc(colors, new DepthAttachment(c.Depth, 0, 0, LoadOp.Load, StoreOp.Store, WorldDepth.Clear)));
+        if (drawn == 0) { VkWorldAbandon(arena0); return; }
+        if (!VkWorldFlush(cl, c, arena0, colors, new DepthAttachment(c.Depth, 0, 0, LoadOp.Load, StoreOp.Store, WorldDepth.Clear), w, h,
+                          indirect: false, phase: 0, writesDepth: false)) return;
         if (!s.MotionLive)
         {
             s.MotionLive = true;
@@ -58,8 +61,8 @@ public sealed unsafe partial class AlloyRenderer
         }
     }
 
-    /// <summary>One group's loose block for the velocity arm: the camera the colour pass drew with, last frame's
-    /// view-projection, the jitter and the render size, and the additive switch that picks the coverage rule.</summary>
+    /// <summary>The velocity arm's loose block: the camera the colour pass drew with, last frame's view-projection, the
+    /// jitter and the render size, and the additive switch that picks the coverage rule.</summary>
     private static int VkPartMotionBlock(VkPartState s, VkProg p, bool additive, in Matrix4x4 prevVp, int w, int h)
     {
         Array.Clear(p.Block);
@@ -84,13 +87,12 @@ public sealed unsafe partial class AlloyRenderer
                                 ShaderResource.Tokens(ShaderStages.WithDefine(ShaderSource.Get("cx_part_f.glsl"), GrassField.MotionOn)),
                                 VkPrograms.Units);
 
-    /// <summary>The velocity program and its pipeline, made once per device; refused, particles keep the field of what
-    /// stands behind them this session, said once.</summary>
+    /// <summary>The velocity program and its pipeline (the world pass's), made once per device; refused, particles keep the
+    /// field of what stands behind them this session, said once.</summary>
     private static bool VkPartMotionEnsure(VkBackend vk, VkPartState s, ExtenderLog log)
     {
         if (s.MotionTried) return s.Motion != null;
         s.MotionTried = true;
-        s.MotionSide ??= new CommandList("vulkan particle velocity", PartArenaBytes, log);
         VkProg? p = VkBuild(vk, VkPartMotionText(), "particle velocity", false, log);
         if (p != null)
         {
@@ -101,17 +103,8 @@ public sealed unsafe partial class AlloyRenderer
                 t.MAdd = LooseBlock.Loc("uAdditive"); t.MPrevVp = LooseBlock.Loc("uPrevVP");
                 t.MJitter = LooseBlock.Loc("uJitter"); t.MSize = LooseBlock.Loc("uSize");
             });
-            var d = new PipelineDesc
-            {
-                Vs = p.Vs, Fs = p.Fs, Topo = Topology.Triangles, Raster = new RasterState(CullMode.None),
-                Depth = new DepthState(true, false, WorldDepth.NearerOrEqual), Label = $"{PipeFeatures.Particles}velocity",
-            };
-            d.Targets.ColorCount = 1;
-            d.Targets.Colors[0] = Format.Rg16F;
-            d.Targets.Depth = Format.D32F;
-            d.Targets.Samples = 1;
-            s.MotionPipe = vk.CreatePipeline(in d);
-            if (s.MotionPipe.IsNull) { VkProgFree(vk, p); p = null; }
+            s.MTexSlot = VkPartSlot(p, "uTex");
+            if (!VkWorldPlainPipeline(vk, p, false, VkTargets.Velocity)) { VkProgFree(vk, p); p = null; }
         }
         s.Motion = p;
         if (p == null)

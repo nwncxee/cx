@@ -1,6 +1,7 @@
 using System;
 using System.Globalization;
 using System.Numerics;
+using System.Runtime.CompilerServices;
 using CX.Framework;
 using CX.Graphics;
 using CX.Graphics.Rhi;
@@ -195,6 +196,12 @@ internal static unsafe class SkyView
                      "the term ships on and the knob reaches 0 -- it is a look change on vanilla content");
         check.Expect(AlloyRenderer.OwnedLitFsMain.Contains("CxAmbientShape(N)"),
                      "the ambient's shape comes off the PROBE, which is why the capture must not take the term too");
+
+        // --- the bake's shared structs match Rust's (cx_alloy::sky_view)
+        check.Expect(RustHost.cxrs_alloy_sky_view_abi_size(0) == (nuint)Unsafe.SizeOf<RustAlloySkyFrame>()
+                  && RustHost.cxrs_alloy_sky_view_abi_size(1) == (nuint)Unsafe.SizeOf<RustAlloySkyOut>()
+                  && RustHost.cxrs_alloy_sky_view_abi_size(2) == (nuint)Unsafe.SizeOf<RustAlloySkyLayout>(),
+                     "the sky bake's frame, answer and layout mirror Rust's byte for byte");
 
         log.Info(check.Ok ? "SkyView.SelfCheck: passed" : "SkyView.SelfCheck: FAILED");
     }

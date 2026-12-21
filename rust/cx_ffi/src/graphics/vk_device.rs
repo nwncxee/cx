@@ -514,6 +514,8 @@ pub unsafe extern "C" fn cxrs_vk_dev_destroy(dev: *mut Device, out_undrained: *m
     }
     match api::dev_destroy(unsafe { Box::from_raw(dev) }) {
         Ok(n) => {
+            // The passes hold ids on the device just freed, keyed by its address, which a later device may reuse.
+            cx_alloy::forget_device(dev as usize);
             if out_ok(out_undrained) {
                 unsafe { out_undrained.write(n) };
             }

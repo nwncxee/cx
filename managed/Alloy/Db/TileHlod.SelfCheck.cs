@@ -223,6 +223,19 @@ internal static partial class TileHlod
             check.Expect(rejectedUntouched,
                          "tilefade, partial-fade, non-opaque, custom-shader, sky, creature, non-tile, and tex-override parts stayed untagged");
 
+            // 3a. The member walk runs only on a frame a clock moved, and the [alloy] line's hlod: clause counts it.
+            // Oracle: hand count -- two still frames, then one whose part clock reads as moved, over 7 members.
+            Stats();
+            Pump(scene);
+            Pump(scene);
+            _s.LastPartClock = -1;
+            Pump(scene);
+            string hlodNote = Stats();
+            check.Expect(Active && hlodNote.Contains("member walk ran 1 of 3 committed frame(s)")
+                         && hlodNote.Contains("(7 member reads, 7 members held, 3 pumped)"),
+                         $"the member walk ran on the one frame a clock moved, and the clause says so (got \"{hlodNote}\")");
+            check.Expect(Stats().Contains("member walk ran 0 of 0 committed frame(s)"), "the hlod clause resets with the period");
+
             // 3b. Seating/releasing an unrelated non-tile Static placeable must not bump StaticTileSetGen or revoke HLOD.
             int tileGenBefore = AlloyRenderer.StaticTileSetGen;
             int objsPrePlc = objs.Count, partsPrePlc = parts.Count;
