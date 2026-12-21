@@ -1043,6 +1043,22 @@ fn bindless_cap(want: u32, l: BindlessLimits) -> u32 {
         .min(l.stage_resources.saturating_sub(SET0_RESOURCES))
 }
 
+/// Descriptors the bindless array would hold on a device reporting `p12`, or `Err` with the count when they are too
+/// few to run on. The probe asks it before the engine's GL is taken away, the open again as it makes the array.
+pub(crate) fn bindless_seats(p12: &vk::PhysicalDeviceVulkan12Properties<'_>) -> Result<u32, u32> {
+    let cap = bindless_cap(
+        BINDLESS_WANT,
+        BindlessLimits {
+            set_sampled: p12.max_descriptor_set_update_after_bind_sampled_images,
+            set_samplers: p12.max_descriptor_set_update_after_bind_samplers,
+            stage_sampled: p12.max_per_stage_descriptor_update_after_bind_sampled_images,
+            stage_samplers: p12.max_per_stage_descriptor_update_after_bind_samplers,
+            stage_resources: p12.max_per_stage_update_after_bind_resources,
+        },
+    );
+    if cap < BINDLESS_MIN { Err(cap) } else { Ok(cap) }
+}
+
 /// Creates the bindless array: set 1's layout, its pool and set, the
 /// nearest sampler, and slot 0's zero texel (`(0, 0, 0, 1)`, what an unfilled slot reads, as OpenGL's unbound
 /// texture). Runs in the resource slice's open after staging opens and before the pipeline layout is made. On
@@ -1057,20 +1073,13 @@ pub(crate) fn open_bindless(sh: &Shared, b: &mut Backend, why: &mut LineBuf) -> 
         // SAFETY: a query on the live instance's physical device; the chained struct lives across the call.
         unsafe { sh.gpu.instance.get_physical_device_properties2(sh.gpu.phys, &mut p2) };
     }
-    let cap = bindless_cap(
-        BINDLESS_WANT,
-        BindlessLimits {
-            set_sampled: p12.max_descriptor_set_update_after_bind_sampled_images,
-            set_samplers: p12.max_descriptor_set_update_after_bind_samplers,
-            stage_sampled: p12.max_per_stage_descriptor_update_after_bind_sampled_images,
-            stage_samplers: p12.max_per_stage_descriptor_update_after_bind_samplers,
-            stage_resources: p12.max_per_stage_update_after_bind_resources,
-        },
-    );
-    if cap < BINDLESS_MIN {
-        let _ = write!(why, "bindless: the device's update-after-bind limits leave {cap} descriptors past set 0");
-        return Err(Refusal::Unsupported);
-    }
+    let cap = match bindless_seats(&p12) {
+        Ok(cap) => cap,
+        Err(cap) => {
+            let _ = write!(why, "bindless: the device's update-after-bind limits leave {cap} descriptors past set 0");
+            return Err(Refusal::Unsupported);
+        }
+    };
     let made = make_bindless(sh, b, cap, why);
     if made.is_err() {
         drop_bindless(sh, b);

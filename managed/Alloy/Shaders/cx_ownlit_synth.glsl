@@ -519,7 +519,8 @@ void main()
     oVisId = CxVisId(vDraw, gl_PrimitiveID);
 #endif
 #ifndef CX_CAST
-    frag = vec4(uHlColor, 1.0);
+    float hlCover = uHlColor.a > 0.0 ? clamp(coverage * d.rot.w, 0.0, 1.0) : 1.0;
+    frag = vec4(uHlColor.rgb * hlCover, hlCover);
 #endif
     return;
 #endif

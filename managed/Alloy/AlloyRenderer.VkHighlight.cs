@@ -33,8 +33,11 @@ public sealed unsafe partial class AlloyRenderer
         public nint[] Offsets = [];
         /// <summary>This frame's mask holds at least one draw, so the composite runs.</summary>
         public bool Drawn;
-        /// <summary>The root colour a content pair's depth twin writes, as <c>uHlColor</c>, at its bind.</summary>
-        public Vector3 TwinColour;
+        /// <summary>This frame's outline draws, gathered ahead of the blended class.</summary>
+        public int Gathered;
+        /// <summary>The root colour a content pair's depth twin or the glow occluder writes, as <c>uHlColor</c>, at its
+        /// bind; w above 0 has it write the part's own alpha.</summary>
+        public Vector4 TwinColour;
     }
 
     private static VkHlState _vkHl = new();
@@ -51,35 +54,46 @@ public sealed unsafe partial class AlloyRenderer
         s.Handed = 0;
     }
 
-    /// <summary>The mask, recorded after the colour passes against the frame's depth. Nothing when nothing is highlighted.
-    /// Also records the glow occluder mask for any highlighted root the outline did not cover.</summary>
-    private static bool VkHighlightMask(VkBackend vk, CommandList cl, VkColourState c, in Matrix4x4 vp, int* viewport,
-                                        float near, float far, int groups, ExtenderLog log)
+    /// <summary>The frame's highlighted draws, sorted into the outline's and the glow's, and the glow's occluder mask
+    /// recorded for the second. Runs once the opaque scene is in the depth and before the blended class lays its own: an
+    /// object's solid part behind its own blended one (hair, a cloak) must still count as hiding the glow.</summary>
+    private static bool VkHighlightGather(VkBackend vk, CommandList cl, VkColourState c, in Matrix4x4 vp, int* viewport,
+                                          float near, float far, int groups, ExtenderLog log)
     {
         VkHlState s = VkHlOwner(vk);
-        s.Drawn = false;
+        s.Gathered = 0;
         if (_capturing) return true;
         int n = Highlight.GatherVk(groups);
-        if (n > 0)
-        {
-            if (!VkHlEnsure(vk, s, viewport[2], viewport[3], log)) Highlight.UnmaskVk();
-            else
-            {
-                if (!VkRecordMaskPass(cl, c, s, s.Target, in vp, viewport, near, far, n, glowOccl: false, out s.Drawn)) return false;
-            }
-        }
+        if (n > 0 && !VkHlEnsure(vk, s, viewport[2], viewport[3], log)) { Highlight.UnmaskVk(); n = 0; }
+        s.Gathered = n;
         return VkGlowMask(vk, cl, c, in vp, viewport, near, far, groups, log);
     }
 
-    /// <summary>Record <paramref name="n"/> mask draws (either the outline mask or the glow occluder mask) into
-    /// <paramref name="target"/> against the frame's depth, through the world pass: each draw its own entry, at the
-    /// level the cull chose for it, biased toward the eye unless it is a cutout, which tests equal. False when the arena
-    /// had no room; a recording Rust refused leaves the mask undrawn.</summary>
+    /// <summary>The outline's mask of the draws <see cref="VkHighlightGather"/> found, recorded after the colour passes
+    /// against the frame's depth. Nothing when nothing is highlighted.</summary>
+    private static bool VkHighlightMask(VkBackend vk, CommandList cl, VkColourState c, in Matrix4x4 vp, int* viewport,
+                                        float near, float far)
+    {
+        VkHlState s = VkHlOwner(vk);
+        s.Drawn = false;
+        return _capturing || s.Gathered == 0
+            || VkRecordMaskPass(cl, c, s, s.Target, in vp, viewport, near, far, s.Gathered, occluder: null, out s.Drawn);
+    }
+
+    /// <summary>The occluder's blend key (<c>cx_alloy::world</c>): One, one minus source alpha.</summary>
+    private const int VkOccluderBlend = 18;
+
+    /// <summary>Record <paramref name="n"/> mask draws into <paramref name="target"/> against the frame's depth, through
+    /// the world pass: each draw its own entry, at the level the cull chose for it, biased toward the eye. The outline's
+    /// cutouts test equal instead; with <paramref name="occluder"/> the draws are the glow occluder's, which that program
+    /// cuts itself and lays over each other by alpha. False when the arena had no room; a recording Rust refused leaves
+    /// the mask undrawn.</summary>
     private static bool VkRecordMaskPass(CommandList cl, VkColourState c, VkHlState s, ImageId target, in Matrix4x4 vp,
-                                         int* viewport, float near, float far, int n, bool glowOccl, out bool drew)
+                                         int* viewport, float near, float far, int n, VkProg? occluder, out bool drew)
     {
         drew = false;
-        VkProg plain = s.Mask!;
+        VkProg plain = occluder ?? s.Mask!;
+        int blend = occluder != null ? VkOccluderBlend : 0;
         VkWorldState w = _vkWorld;
         int arena0 = c.ArenaUsed;
         VkRustRoom(ref s.Counts, _dCount.Length);
@@ -88,26 +102,27 @@ public sealed unsafe partial class AlloyRenderer
         VkWorldBegin(WorldKindHighlightMask);
         VkWorldOwnDraws(s.Counts, s.Offsets, s.Bases);
         VkProg? prog = null;
-        Vector3 bound = new(float.NaN);
+        Vector4 bound = new(float.NaN);
         float pull = WorldDepth.Pull(near, far);
         for (int k = 0; k < n; k++)
         {
-            (int j, int g, Vector3 colour, bool cutout) = glowOccl ? Highlight.VkGlowOcclDraw(k) : Highlight.VkDraw(k);
+            (int j, int g, Vector3 rgb, bool equal) = occluder != null ? Highlight.VkGlowOcclDraw(k) : Highlight.VkDraw(k);
+            var colour = new Vector4(rgb, occluder != null && _gCls[g] == (byte)AlloyClass.Blended ? 1f : 0f);
             int f = _gVao[g] & ~DbArenaVaoBit;
             if ((uint)f >= MeshArena.Formats || MeshArena.VkVbo((MeshArena.Fmt)f).IsNull) continue;
             VkProg? p = ShaderFeatures.OutOfPrepass(_gFeat[g]) ? VkContent(_gFeat[g], ContentVariant.Depth) : plain;
             if (p == null) continue;
-            if (p.Feat != 0 && !c.Dev!.UnderHold && !VkTryPipeline(p, f, VkTargets.Mask, 0, out _, asyncOnly: true)) continue;
+            if (p.Feat != 0 && !c.Dev!.UnderHold && !VkTryPipeline(p, f, VkTargets.Mask, blend, out _, asyncOnly: true)) continue;
             ulong rust = VkRustProg(c.Dev!, p);
             if (rust == 0) continue;
             if (p != prog || colour != bound)
             {
-                if (p == plain)
+                if (p == s.Mask)
                 {
                     Array.Clear(p.Block);
                     LooseBlock.Capture(p.Members, p.Block);
                     LooseBlock.Set(p.Vp, vp);
-                    LooseBlock.Set(s.Color, colour);
+                    LooseBlock.Set(s.Color, in rgb);
                     LooseBlock.EndCapture();
                     int loose = VkArena(p.Block);
                     if (loose < 0 || !VkWorldOwnBind(p, loose, default)) { VkWorldAbandon(arena0); return false; }
@@ -123,8 +138,10 @@ public sealed unsafe partial class AlloyRenderer
             if (CullPassVk.Ran)
                 CullPassVk.ResolveDrawLod(in _dSrc[j], in _dSph[_dSlot[j]], in _dBox[_dSlot[j]], out count, out first, out baseVtx);
             s.Counts[j] = count; s.Offsets[j] = (nint)first * sizeof(ushort); s.Bases[j] = baseVtx;
-            VkWorldIndexed(f, j, new DepthState(true, false, cutout ? CompareOp.Equal : WorldDepth.NearerOrEqual), VkTargets.Mask, 0,
-                           cut: p == plain ? -1f : AlloyClasses.Discard(_gCls[g]), pull: WashPulls(_gWash[g]) ? pull : 0f, bias: !cutout);
+            VkWorldIndexed(f, j, new DepthState(true, false, equal ? CompareOp.Equal : WorldDepth.NearerOrEqual), VkTargets.Mask, blend,
+                           cut: p == s.Mask ? -1f : AlloyClasses.Discard(_gCls[g]), pull: WashPulls(_gWash[g]) ? pull : 0f, bias: !equal,
+                           // a blended back face the colour pass culls would hide the glow a second time
+                           cull: occluder != null ? VkRaster(g).Cull : CullMode.None);
         }
         // a twin may bind the depth copy, where no barrier can move it once the pass is open
         if (c.Snapshot.Filled) cl.ReadImages([c.DepthRead]);
@@ -152,7 +169,7 @@ public sealed unsafe partial class AlloyRenderer
         RustAlloyHlFrame f = VkHlFrame(RustHost.HlHighlight, depth, in vpClean, display);
         f.Screen = screen.Value;
         f.ScreenFmt = (byte)PostChainVk.FormatOf(screen);
-        f.Fill = Highlight.VkFill;
+        f.Fill = Highlight.FillOf(Renderer.Highlight.V);
         f.Drawn = s.Drawn ? (byte)1 : (byte)0;
         VkHlRun(vk, cl, ref f, default, log);
     }

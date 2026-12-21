@@ -31,6 +31,19 @@ internal static partial class Highlight
         return was;
     }
 
+    /// <summary>The occluder's gathered draws become <paramref name="draws"/> of <paramref name="groups"/>; what they
+    /// replace is handed back for <see cref="RestoreGlowDrawsForCheck"/>.</summary>
+    internal static (int[] Draw, int[] Grp, int N) GlowDrawsForCheck(int[] draws, int[] groups)
+    {
+        HlVkState s = _vkHl;
+        (int[], int[], int) was = (s.GlowDraw, s.GlowGrp, s.GlowN);
+        (s.GlowDraw, s.GlowGrp, s.GlowN) = ((int[])draws.Clone(), (int[])groups.Clone(), draws.Length);
+        return was;
+    }
+
+    internal static void RestoreGlowDrawsForCheck((int[] Draw, int[] Grp, int N) was)
+        => (_vkHl.GlowDraw, _vkHl.GlowGrp, _vkHl.GlowN) = was;
+
     /// <summary>The gathered draws <paramref name="was"/> took back.</summary>
     internal static void RestoreMaskDrawsForCheck(MaskDrawsSaved was)
     {

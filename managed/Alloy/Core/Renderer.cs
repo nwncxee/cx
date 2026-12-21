@@ -96,7 +96,12 @@ internal static class Renderer
     internal static readonly Knob<bool> HitCheck;
 
     /// <summary>Mixed mode also runs the mask pass, but only for placeable roots.</summary>
-    internal static bool OutlineHighlight => Highlight.V is "outline" or "mixed";
+    internal static bool OutlineHighlight => Outlines(Highlight.V);
+    internal static bool Outlines(string mode) => mode is "outline" or "mixed" or HighlightOutlineOnly;
+    /// <summary>The highlight mode that draws the outline and leaves the model's own colours alone.</summary>
+    internal const string HighlightOutlineOnly = "outlineonly";
+    /// <summary>The mode draws the classic glow for whole kinds of object, not only those with nothing to outline.</summary>
+    internal static bool GlowHighlight => Highlight.V is "mixed" or "glow";
 
     /// <summary>The Renderer status line: which renderer this session is running, and why when it is not
     /// Alloy. The renderer is chosen once at boot (ADR 0018's amendment to ADR 0010), so the line names the
@@ -154,9 +159,9 @@ internal static class Renderer
                .Ladder(Quality.Detail, 2f, 1.5f, 1f, 0.5f).AllowServer();
 
         G.Place("Graphics", "Effects & Visuals", 660, "World & objects");
-        Highlight = G.Dropdown("highlight", "Selection highlight", new[] { "glow", "outline", "mixed" }, "outline",
-                               new[] { "Glow", "Outline", "Mixed" },
-                               help: "Mixed outlines placeables and uses classic glow for creatures and all other objects.").AllowServer();
+        Highlight = G.Dropdown("highlight", "Selection highlight", new[] { "glow", "outline", HighlightOutlineOnly, "mixed" }, "outline",
+                               new[] { "Glow", "Outline", "Outline, no fill", "Mixed" },
+                               help: "Outline also tints the model faintly; Outline, no fill keeps its own colors. Mixed outlines placeables and uses classic glow for creatures and all other objects.").AllowServer();
         BorderFade = G.Toggle("borderfade", "Smooth area border fade", true,
                               help: "Gently blend edge tiles beyond the playable area into darkness or horizon haze. Off uses flat darkening.").AllowServer();
         Ghost = G.Slider("ghost", "See-through creature visibility", 1f, 3f, 0.1f, 1.2f, "×", Tier.Advanced,

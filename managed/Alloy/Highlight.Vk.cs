@@ -18,7 +18,6 @@ internal static unsafe partial class Highlight
         public int[] Draw = new int[InitHlDraws], Root = new int[InitHlDraws], Grp = new int[InitHlDraws];
         public bool[] Cut = new bool[InitHlDraws];
         public int[] GlowDraw = new int[InitHlDraws], GlowGrp = new int[InitHlDraws];
-        public bool[] GlowCut = new bool[InitHlDraws];
         public readonly Vector3[] Cols = new Vector3[MaxHlRoots];
         public readonly bool[] Masked = new bool[MaxHlRoots];
         public readonly bool[] OutlineRoot = new bool[MaxHlRoots];
@@ -65,7 +64,6 @@ internal static unsafe partial class Highlight
         int next = Math.Min(cap * 2, MaxHlDraws);
         Array.Resize(ref s.GlowDraw, next);
         Array.Resize(ref s.GlowGrp, next);
-        Array.Resize(ref s.GlowCut, next);
         return true;
     }
 
@@ -263,10 +261,10 @@ internal static unsafe partial class Highlight
         return (s.Draw[k], s.Grp[k], s.Cols[s.Root[k]], s.Cut[k]);
     }
 
-    /// <summary>Opaque and cutout draws of every highlighted root the outline did not cover (and everything riding it),
-    /// gathered off <c>0 .. _gOpaqueEnd</c> so the glow occluder mask keeps glow quads from drawing over the object's
-    /// own solid surface -- matching vanilla's <c>DoHighlightGob</c> before <c>RenderDynamicGeometry</c>. Blended draws
-    /// are left out so a fading or concealed creature still shows its glow through itself.</summary>
+    /// <summary>Opaque, cutout and blended draws of every highlighted root the outline did not cover (and everything
+    /// riding it), for the glow occluder mask. A blended draw counts by its alpha, so hair and cloth hide the glow as
+    /// vanilla's do and a fading or concealed creature still shows it through itself; one that adds to the screen
+    /// instead of covering it hides nothing and is left out.</summary>
     internal static int GatherGlowOcclVk(int groups)
     {
         HlVkState s = _vkHl;
@@ -284,9 +282,10 @@ internal static unsafe partial class Highlight
             any = true;
         }
         if (!any) return 0;
-        int end = groups < _gOpaqueEnd ? groups : _gOpaqueEnd;
+        int end = groups < _gBlendEnd ? groups : _gBlendEnd;
         for (int g = 0; g < end; g++)
         {
+            if (g >= _gOpaqueEnd && _gDst[g] != Issue.AuroraOneMinusSrcAlpha) continue;
             if (ShaderFeatures.OutOfPrepass(_gFeat[g]) && !AlloyRenderer.VkMaskTwinReady(_gFeat[g])) continue;
             for (int j = _gStart[g]; j < _gStart[g] + _gLen[g]; j++)
             {
@@ -299,22 +298,25 @@ internal static unsafe partial class Highlight
                 DbId run = SceneDb.ObjRunRoot[po.Index];
                 if (s.GlowStamp[po.Index] != stamp && (!SceneDb.Objects.Valid(run) || s.GlowStamp[run.Index] != stamp)) continue;
                 if (s.GlowN == s.GlowDraw.Length && !GrowGlowOccl(s)) return s.GlowN;
-                s.GlowDraw[s.GlowN] = j; s.GlowGrp[s.GlowN] = g; s.GlowCut[s.GlowN] = _gCls[g] == (byte)AlloyClass.Cutout;
-                s.GlowN++;
+                s.GlowDraw[s.GlowN] = j; s.GlowGrp[s.GlowN] = g;                s.GlowN++;
             }
         }
         return s.GlowN;
     }
 
-    /// <summary>Gathered glow-occluder draw <paramref name="k"/>: its draw index, its batch and its depth rule.</summary>
+    /// <summary>Gathered glow-occluder draw <paramref name="k"/>: its draw index and its batch, with no colour of its own and the
+    /// biased depth rule.</summary>
     internal static (int Draw, int Group, Vector3 Colour, bool Cutout) VkGlowOcclDraw(int k)
     {
         HlVkState s = _vkHl;
-        return (s.GlowDraw[k], s.GlowGrp[k], Vector3.One, s.GlowCut[k]);
+        return (s.GlowDraw[k], s.GlowGrp[k], Vector3.One, false);
     }
 
-    /// <summary>The composite's terms: fill opacity, and the mask's bias toward the viewer.</summary>
-    internal const float VkFill = FillAlpha, VkBiasFactor = MaskOffsetFactor, VkBiasUnits = MaskOffsetUnits;
+    /// <summary>The fill's opacity in mode <paramref name="mode"/>: none where only the outline is wanted.</summary>
+    internal static float FillOf(string mode) => mode == Renderer.HighlightOutlineOnly ? 0f : FillAlpha;
+
+    /// <summary>The mask's bias toward the viewer.</summary>
+    internal const float VkBiasFactor = MaskOffsetFactor, VkBiasUnits = MaskOffsetUnits;
 
     /// <summary>Oracle: the Rust mirrors' sizes, hand-worked channel priority tables, and synthetic attachment trees
     /// (composite weapon sub-parts, grafted body parts, effect-classified exclusions, and >300 targets).</summary>
@@ -324,6 +326,10 @@ internal static unsafe partial class Highlight
         check.Expect(OutlineKind(true, EngineLayout.GobKindPlaceable), "Mixed outlines placeables");
         check.Expect(!OutlineKind(true, EngineLayout.GobKindCreature) && !OutlineKind(true, 0), "Mixed keeps creatures and unknown roots on glow");
         check.Expect(OutlineKind(false, EngineLayout.GobKindCreature), "The original outline mode still includes creatures");
+        check.Expect(Renderer.Outlines("outline") && Renderer.Outlines("mixed") && Renderer.Outlines(Renderer.HighlightOutlineOnly) && !Renderer.Outlines("glow"),
+                     "every mode but glow runs the outline's mask");
+        check.Expect(FillOf(Renderer.HighlightOutlineOnly) == 0f && FillOf("outline") == FillAlpha && FillOf("mixed") == FillAlpha,
+                     "the outline-only mode, and no other, draws no fill over the model");
         check.Expect(RustHost.cxrs_alloy_highlight_abi_size() == (nuint)sizeof(RustAlloyHlFrame)
                   && RustHost.cxrs_alloy_highlight_out_size() == (nuint)sizeof(RustAlloyHlOut),
                      $"the highlight's mirrors are {sizeof(RustAlloyHlFrame)} and {sizeof(RustAlloyHlOut)} bytes here and "

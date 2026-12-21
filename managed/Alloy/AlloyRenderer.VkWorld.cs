@@ -244,12 +244,12 @@ public sealed unsafe partial class AlloyRenderer
     }
 
     /// <summary>Entry <paramref name="draw"/> of the pass's own draw table (<see cref="VkWorldOwnDraws"/>), indexed in
-    /// arena format <paramref name="fmt"/>, joins the pass on the last bind (<see cref="VkWorldOwnBind"/>): both faces
-    /// drawn under <paramref name="depth"/> into <paramref name="targets"/>, blended by engine pair
+    /// arena format <paramref name="fmt"/>, joins the pass on the last bind (<see cref="VkWorldOwnBind"/>): the faces
+    /// <paramref name="cull"/> leaves (both, unless told) drawn under <paramref name="depth"/> into <paramref name="targets"/>, blended by engine pair
     /// <paramref name="blend"/> (0 none), its fragments under <paramref name="cut"/> discarded and its wash pulled by
     /// <paramref name="pull"/>, under the pass's depth bias when <paramref name="bias"/>. The pass records direct.</summary>
     private static void VkWorldIndexed(int fmt, int draw, DepthState depth, VkTargets targets, int blend, float cut = 0f, float pull = 0f,
-                                       bool bias = false)
+                                       bool bias = false, CullMode cull = CullMode.None)
     {
         VkWorldState w = _vkWorld;
         VkRustRoom(ref w.Batches, w.NBatches + 1);
@@ -263,7 +263,7 @@ public sealed unsafe partial class AlloyRenderer
         o.Start = draw;
         o.Len = 1;
         o.Depth = depth;
-        o.Raster = new RasterState(CullMode.None, false, bias);
+        o.Raster = new RasterState(cull, false, bias);
         o.Targets = (byte)targets;
         o.Blend = (byte)blend;
         o.Sorted = 1;

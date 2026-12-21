@@ -248,7 +248,7 @@ internal static class RendererContract
                   // and the lit vertex stage hands a content vertex half its own work to start from
                   && OwnedLitFsMain.Contains("#ifdef CX_DEPTH_ONLY\n")
                   // ...the depth twin, not the casters, doubling as the outline-highlight mask under Highlight's name
-                  && OwnedLitFsMain.Contains("#ifndef CX_CAST\n    frag = vec4(uHlColor, 1.0);\n#endif\n    return;")
+                  && OwnedLitFsMain.Contains("    frag = vec4(uHlColor.rgb * hlCover, hlCover);\n#endif\n    return;")
                   && OwnedLitFsMain.Contains("outC = CxHostPost(outC);")
                   && OwnedLitVs.Contains("CxHostVertex(d, id, bb);\n#if defined(CX_CAST_LAYER)\n    gl_Layer = int(uViewTbl[vi].c.w);\n#endif\n}") && OwnedLitVs.Contains("cxTanW = mat3(d.model) * aT;")
                   && ContentStandardVs.Contains("TransformMainCoordinates();")

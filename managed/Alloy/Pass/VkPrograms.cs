@@ -17,7 +17,7 @@ internal static class VkPrograms
     /// that pass down rather than failing the frame.</summary>
     internal enum Id
     {
-        Fullbright, Lit, LitDeferred, LitBlended, LitOitFoliage, Depth, DepthKey, DepthFeat, FullbrightGlow, LitGlow, SkyDome, LitDeferredNoSun, LitDeferredNoSoft, Decal, Water, WaterFluid, FluidObs, HighlightMask, Motion, Grass,
+        Fullbright, Lit, LitDeferred, LitBlended, LitOitFoliage, Depth, DepthKey, DepthFeat, FullbrightGlow, LitGlow, SkyDome, LitDeferredNoSun, LitDeferredNoSoft, Decal, Water, WaterFluid, FluidObs, HighlightMask, GlowOcclude, Motion, Grass,
         GrassBlade, GrassDepth, GrassBladeDepth, GrassMotion, GrassBladeMotion,
     }
 
@@ -180,6 +180,13 @@ internal static class VkPrograms
                 return (Final(AlloyRenderer.MotionVs, log, what, true), Final(AlloyRenderer.MotionFs, log, what, true));
             case Id.HighlightMask:
                 return (Final(AlloyRenderer.DepthVs, log, what, true), Final(Highlight.HighlightMaskFs, log, what, true));
+            case Id.GlowOcclude:
+            {
+                (string v, _) = LitTexts(log, what, embeddedOnly);
+                string f = AlloyRenderer.BindlessFs(v, Highlight.GlowOccludeFs);
+                return (Final(embeddedOnly ? v : ShaderSource.Content(v, log), log, what, true),
+                        Final(embeddedOnly ? f : ShaderSource.Content(f, log), log, what, true));
+            }
             case Id.Depth:
                 return (Final(AlloyRenderer.DepthVs, log, what, true), Final(AlloyRenderer.DepthFs, log, what, true));
             case Id.DepthKey:
@@ -208,9 +215,9 @@ internal static class VkPrograms
         => WorldDepth.Translate(vs, fs, IsGrass(id) ? GrassField.VkUnits : Units, pull: Pulled(id));
 
     /// <summary>Does program <paramref name="id"/> draw wash batches, and so take <see cref="WorldDepth.Pull"/>? The
-    /// colour phase's programs, the alpha-tested depth stage (for blended front/back depth sweeps), and the highlight
-    /// mask; the prepass pushes zero pull.</summary>
-    internal static bool Pulled(Id id) => id is Id.Fullbright or Id.Lit or Id.LitDeferred or Id.LitDeferredNoSun or Id.LitDeferredNoSoft or Id.LitBlended or Id.LitOitFoliage or Id.DepthFeat or Id.FullbrightGlow or Id.LitGlow or Id.HighlightMask;
+    /// colour phase's programs, the alpha-tested depth stage (for blended front/back depth sweeps), the highlight
+    /// mask and the glow's occluder; the prepass pushes zero pull.</summary>
+    internal static bool Pulled(Id id) => id is Id.Fullbright or Id.Lit or Id.LitDeferred or Id.LitDeferredNoSun or Id.LitDeferredNoSoft or Id.LitBlended or Id.LitOitFoliage or Id.DepthFeat or Id.FullbrightGlow or Id.LitGlow or Id.HighlightMask or Id.GlowOcclude;
 
     /// <summary>Content pair <paramref name="feat"/>'s <paramref name="v"/> program translated for Vulkan, from the text
     /// its GL program compiled (library swaps, then the hosted splice); null when that variant is not built on GL.</summary>
@@ -403,8 +410,8 @@ internal static class VkPrograms
     }
 
     /// <summary>The programs whose vertex stage takes the wash's pull, written out from the spec: those that draw a
-    /// wash's colour or blended depth, and the highlight mask that tests against its depth.</summary>
-    private static readonly Id[] PulledIds = [Id.Fullbright, Id.Lit, Id.LitDeferred, Id.LitDeferredNoSun, Id.LitDeferredNoSoft, Id.LitBlended, Id.LitOitFoliage, Id.DepthFeat, Id.FullbrightGlow, Id.LitGlow, Id.HighlightMask];
+    /// wash's colour or blended depth, and the highlight mask and glow occluder that test against its depth.</summary>
+    private static readonly Id[] PulledIds = [Id.Fullbright, Id.Lit, Id.LitDeferred, Id.LitDeferredNoSun, Id.LitDeferredNoSoft, Id.LitBlended, Id.LitOitFoliage, Id.DepthFeat, Id.FullbrightGlow, Id.LitGlow, Id.HighlightMask, Id.GlowOcclude];
 
     /// <summary>Every program here, translated and compiled for Vulkan 1.3, its loose block reflected. Oracles:
     /// shaderc's verdict on each stage; the push block's offsets against the hand-written 0, 4 .. 28 its eight

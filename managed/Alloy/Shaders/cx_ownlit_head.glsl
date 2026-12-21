@@ -81,9 +81,10 @@ layout(location = 2) out vec4 oFolAlbedo;
 layout(location = 3) out vec4 oFolNormal;
 #endif
 #if defined(CX_DEPTH_ONLY) && !defined(CX_CAST)
-// a content pair's depth twin doubles as its outline-highlight mask: location 0 takes the root's colour
-// there, and nothing in the prepass, whose draw buffer 0 is NONE or masked off
-uniform vec3 uHlColor;
+// a content pair's depth twin doubles as its outline-highlight mask and its glow occluder: location 0 takes the
+// root's colour there, at full alpha or (a > 0, a blended occluder) at the part's own, and nothing in the prepass,
+// whose draw buffer 0 is NONE or masked off
+uniform vec4 uHlColor;
 #endif
 #ifdef CX_CAST
 // Shadow caster twins run the same ordered 4x4 Bayer dither as the plain masked stage on the

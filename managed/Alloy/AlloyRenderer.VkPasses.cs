@@ -247,6 +247,9 @@ public sealed unsafe partial class AlloyRenderer
         bool ok = true;
         bool oit = VkOitArm(vk, w, h, log);
         VkHandOverReads(cl, s);
+        cl.BeginLabel("glow occluder"u8);
+        if (!VkHighlightGather(vk, cl, s, vp, viewport, near, far, groups, log)) return false;
+        cl.EndLabel();
         if (oit)
         {
             cl.BeginLabel("oit front depth"u8);
@@ -444,7 +447,7 @@ public sealed unsafe partial class AlloyRenderer
         long tMask0 = System.Diagnostics.Stopwatch.GetTimestamp();
         rec.Weather = tMask0 - tWeather0;
         cl.BeginLabel("highlight mask"u8);
-        if (!VkHighlightMask(vk, cl, s, vp, viewport, near, far, groups, log)) return false;
+        if (!VkHighlightMask(vk, cl, s, vp, viewport, near, far)) return false;
         VkIdPaint(vk, cl, s, log);
         cl.EndLabel();
 
