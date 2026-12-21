@@ -1,8 +1,8 @@
 //! Pure-Rust Steam Audio host service (`SoundService`, `SoundStreams`, `SoundExit`, `SoundScene`).
 //!
-//! `libcxaudio` / OpenAL OS library loading and the two background worker loops (`cxa_sim_tick`,
-//! `cxa_bake_tick`) remain in the thin C# cold shell, while every engine hook, OpenAL shim,
-//! stream-crossfade swap, teardown parking, acoustic-scene gate, and knob push runs here.
+//! Loading the OpenAL and Steam Audio libraries remains in the thin C# cold shell, while every engine hook,
+//! stream-crossfade swap, teardown parking, acoustic-scene gate, and knob push runs here, over the mixer in
+//! [`super::sound_core`].
 
 use alloc::format;
 use alloc::string::String;
@@ -74,8 +74,7 @@ const POST_PRESENT_PHASE: usize = PHASE_COUNT - 1;
 const STREAM_THREAD_CYCLE_MS: u32 = 20;
 const WIN_MSG_CHAIN_PRIORITY: i32 = 200;
 
-/// C function pointer table into `native/cxaudio.cpp` supplied by managed `SoundCore`, keeping
-/// `libcxrs` free of a direct `libcxaudio` link dependency (for JIT selfchecks and standalone tests).
+/// The mixer's entry points (`sound_core::api::table`), held as a table so tests can stand in for any of them.
 #[repr(C)]
 #[derive(Copy, Clone, Default)]
 pub struct CxAudioApi {
@@ -330,7 +329,7 @@ static STREAM_THREAD_SYM: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut
 static MAIN_WINDOW_SYM: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
 static RES_MAN_SYM: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
 
-// Rust OpenAL wrappers around cxaudio.cpp's shims:
+// OpenAL wrappers around the sound core's shims:
 // - `alBufferData` (SH_BufferData = 0): one-shot 2D UI cue PCM substitution
 // - `alSourcef` (SH_Sourcef = 2) & `alDeleteSources` (SH_DeleteSources = 6): `sound.ui` gain scaling
 type AlBufferDataFn = unsafe extern "C" fn(u32, i32, *const c_void, i32, i32);
@@ -1350,7 +1349,7 @@ pub unsafe extern "C" fn on_tick(_ctx: usize) {
     ));
 }
 
-// ---- UI sound volume (`alSourcef` + `alDeleteSources` wrappers around cxaudio.cpp) ----
+// ---- UI sound volume (`alSourcef` + `alDeleteSources` wrappers around the sound core's shims) ----
 
 struct UiGainGuard {
     prev_tid: u64,
@@ -1651,11 +1650,8 @@ impl RustService for SoundBootService {
     }
 }
 
-pub fn boot_init(
-    ctx: &mut HostContext<'_>,
-    api: CxAudioApi,
-    cbs: SoundHostCallbacks,
-) -> bool {
+pub fn boot_init(ctx: &mut HostContext<'_>, cbs: SoundHostCallbacks) -> bool {
+    let api = super::sound_core::api::table();
     {
         let mut st = STATE.lock();
         st.api = api;
@@ -1808,6 +1804,44 @@ pub fn arm(
         "sound: armed -- positional voices render through Steam Audio 4.8.1 on OpenAL Soft 1.25.2 (docs/audio.md)",
     );
     true
+}
+
+/// Resolves the mixer's entry points from the loaded Steam Audio and OpenAL libraries, before [`arm`]. A library
+/// that is not the pinned build stands sound down, with the missing export named.
+///
+/// # Safety
+/// `phonon` and `openal` are live OS loader handles, or null.
+pub unsafe fn bind(phonon: *mut c_void, openal: *mut c_void) -> bool {
+    // SAFETY: the caller's contract; nothing is armed before bind.
+    if unsafe { super::sound_core::api::bind(phonon, openal) } == 0 {
+        return true;
+    }
+    let err_fn = STATE.lock().api.error;
+    record_failure(&format!(
+        "the audio libraries are not the pinned builds ({})",
+        cxa_text_call(err_fn, 256)
+    ));
+    false
+}
+
+/// Starts the mixer's simulation and bake threads, once [`arm`] has succeeded.
+pub fn start_workers() -> bool {
+    if super::sound_core::api::start_workers() {
+        return true;
+    }
+    record_failure("the sound simulation threads failed to start");
+    false
+}
+
+/// Hands the area's static geometry (NWN world space; `nv` vertices of 3 floats, `nt` triangles of 3 indices) to
+/// the mixer, which copies it. `bake`: the area's first send.
+///
+/// # Safety
+/// `verts` and `tris` are readable for the counts given.
+pub unsafe fn send_scene(verts: *const f32, nv: i32, tris: *const i32, nt: i32, bake: bool, material: i32) -> bool {
+    let scene_fn = STATE.lock().api.scene;
+    // SAFETY: the caller's contract.
+    scene_fn.is_some_and(|f| unsafe { f(verts, nv, tris, nt, bake as i32, material) } != 0)
 }
 
 pub fn reset_for_test() {
@@ -2089,7 +2123,7 @@ mod tests {
         );
         assert_eq!(TEST_LAST_FREQ.load(Ordering::Acquire), SAMPLE_RATE);
 
-        // ui.stocksounds bypasses substitution even on stock BIF and forwards through cxaudio.
+        // ui.stocksounds bypasses substitution even on stock BIF and forwards through the sound core.
         TEST_ORIG_CALLS.store(0, Ordering::Release);
         TEST_CXA_CALLS.store(0, Ordering::Release);
         play_ui_sound_with(
@@ -2106,7 +2140,7 @@ mod tests {
         assert_eq!(TEST_CXA_CALLS.load(Ordering::Acquire), 1);
         assert_eq!(TEST_LAST_SIZE.load(Ordering::Acquire), 8);
 
-        // Content override (KindLoose = 3) bypasses substitution and forwards through cxaudio.
+        // Content override (KindLoose = 3) bypasses substitution and forwards through the sound core.
         TEST_ORIG_CALLS.store(0, Ordering::Release);
         TEST_CXA_CALLS.store(0, Ordering::Release);
         play_ui_sound_with(
@@ -2123,7 +2157,7 @@ mod tests {
         assert_eq!(TEST_CXA_CALLS.load(Ordering::Acquire), 1);
         assert_eq!(TEST_LAST_SIZE.load(Ordering::Acquire), 8);
 
-        // Mismatched thread ID passes straight through to cxaudio without consuming the override.
+        // Mismatched thread ID passes straight through to the sound core without consuming the override.
         let armed = ensure_ui_cue(true);
         UI_PCM_PTR.store(armed.as_ptr().cast_mut(), Ordering::Relaxed);
         UI_PCM_BYTES.store((armed.len() * 2) as i32, Ordering::Relaxed);

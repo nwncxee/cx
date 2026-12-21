@@ -127,17 +127,9 @@ if [ ! -f build/cxfsr.lib ] || [ native/ffx/cxfsr.cpp -nt build/cxfsr.lib ] || [
 fi
 
 # CX-57: the pinned audio runtime -- OpenAL Soft's own Win64 release build and Steam Audio's phonon.dll, shipped
-# beside version.dll (see build.sh for why OpenAL is a separate file) -- and the mixer, linked in.
-python3 tools/deps.py openal-src build/deps
+# beside version.dll (see build.sh for why OpenAL is a separate file). The mixer is Rust (cx_host's sound_core).
 python3 tools/deps.py openal-win build/deps/win
 python3 tools/deps.py steamaudio build/deps/sa
-OAL=build/deps/openal-soft-1.25.2
-if [ ! -f build/cxaudio.lib ] || [ native/cxaudio.cpp -nt build/cxaudio.lib ]; then
-  echo ">> building the audio core (cxaudio.lib, clang-cl cross)..."
-  clang-cl -c -std:c++17 -O2 -MT -GS- -EHs-c- -GR- -DNDEBUG $WINC -Ithird_party/steamaudio -I"$OAL/include" \
-    native/cxaudio.cpp -Fo:build/cxaudio_win.obj
-  llvm-lib -out:build/cxaudio.lib build/cxaudio_win.obj
-fi
 
 # #456: the Windows symbol gate runs BEFORE the build, not as a report nobody reads. It checks every Nm row
 # names a real export, every At row lands in the image, and -- the clause the #456 crash bought -- that every

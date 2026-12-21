@@ -22,7 +22,7 @@ internal static class SoundKnobs
     internal const int MuteBgOff = 0, MuteBgUnfocused = 1, MuteBgMinimized = 2;
 
     /// <summary>Each category's loudness target (gated RMS, dBFS) for <see cref="Normalize"/>: ambient beds sit well
-    /// under the one-shots that happen in front of them. In <see cref="SoundCore.Config.CatGainDb"/> order.
+    /// under the one-shots that happen in front of them. In category order (ambient, footsteps, combat, spells, voices, other).
     /// ponytail: constants, not knobs -- the per-category volume rows are what a player moves.</summary>
     internal static readonly float[] Targets = { -30f, -26f, -20f, -22f, -20f, -22f };
 

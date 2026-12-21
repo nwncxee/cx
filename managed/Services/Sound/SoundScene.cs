@@ -49,7 +49,7 @@ internal static unsafe class SoundScene
         int count = AlloyRenderer.GatherStatic(_s.Verts, _s.Tris, MinTriArea, _s.Scratch);
         fixed (float* pv = CollectionsMarshal.AsSpan(_s.Verts))
         fixed (int* pt = CollectionsMarshal.AsSpan(_s.Tris))
-            SoundCore.cxa_scene(pv, _s.Verts.Count / 3, pt, count, first != 0 ? 1 : 0, mat);
+            RustHost.SoundScene(pv, _s.Verts.Count / 3, pt, count, first != 0, mat);
         double elapsedMs = (Stopwatch.GetTimestamp() - t0) * 1000.0 / Stopwatch.Frequency;
         string matName = (uint)mat < (uint)MaterialNames.Length ? MaterialNames[mat] : MaterialNames[0];
         _s.Log?.Info($"sound: acoustic scene {(first != 0 ? "sent" : "re-sent")} -- {count} triangles over {MinTriArea} m², "

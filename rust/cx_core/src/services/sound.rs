@@ -84,7 +84,7 @@ pub const SCENE_SAMPLE_EVERY: u32 = 15;
 
 pub const CATEGORY_TARGETS_DB: [f32; CATEGORIES] = [-30.0, -26.0, -20.0, -22.0, -20.0, -22.0];
 
-/// Exact C ABI mirror of `CxaConfig` (`native/cxaudio.cpp`) and `SoundCore.Config`.
+/// The mixer's knobs, as the host service hands them to `cx_host`'s `sound_core`.
 #[repr(C)]
 #[derive(Copy, Clone, Debug, Default, PartialEq)]
 pub struct CxaConfig {
@@ -116,7 +116,7 @@ pub struct CxaConfig {
     pub compressor: i32,
 }
 
-/// Exact C ABI mirror of `CxaMeta` (`native/cxaudio.cpp`) and `SoundCore.Meta`.
+/// What the engine's 3D start says about the voice it is about to play.
 #[repr(C)]
 #[derive(Copy, Clone, Debug, Default, PartialEq)]
 pub struct CxaMeta {
@@ -131,7 +131,7 @@ pub struct CxaMeta {
     pub is_2d: i32,
 }
 
-/// Exact C ABI mirror of `CxaStats` (`native/cxaudio.cpp`) and `SoundCore.Stats`.
+/// The mixer's counters, for the `[sound]` log line.
 #[repr(C)]
 #[derive(Copy, Clone, Debug, Default, PartialEq)]
 pub struct CxaStats {
@@ -657,7 +657,7 @@ mod tests {
     }
 
     #[test]
-    fn cxa_struct_sizes_match_native() {
+    fn cxa_struct_sizes_are_pinned() {
         assert_eq!(core::mem::size_of::<CxaConfig>(), 144);
         assert_eq!(core::mem::size_of::<CxaMeta>(), 36);
         assert_eq!(core::mem::size_of::<CxaStats>(), 88);

@@ -319,6 +319,126 @@ pub fn exp_f32(x: f32) -> f32 {
     scaled as f32
 }
 
+/// Pure `#![no_std]` natural logarithm in `f64`: `x = m * 2^e` with `m` in `[sqrt(1/2), sqrt(2))`, then the
+/// `atanh` series of `(m - 1) / (m + 1)`. NaN for a negative or NaN input, `-inf` for zero.
+#[cfg_attr(verus_keep_ghost, verifier::external_body)]
+pub fn ln_f64(x: f64) -> f64 {
+    if x.is_nan() || x < 0.0 {
+        return f64::NAN;
+    }
+    if x == 0.0 {
+        return f64::NEG_INFINITY;
+    }
+    if x.is_infinite() {
+        return f64::INFINITY;
+    }
+    let mut bits = x.to_bits();
+    let mut e = ((bits >> 52) & 0x7ff) as i64;
+    if e == 0 {
+        // subnormal: scale into the normal range first
+        bits = (x * 4_503_599_627_370_496.0).to_bits();
+        e = ((bits >> 52) & 0x7ff) as i64 - 52;
+    }
+    let mut m = f64::from_bits((bits & 0x000f_ffff_ffff_ffff) | (1023u64 << 52));
+    let mut k = e - 1023;
+    if m > core::f64::consts::SQRT_2 {
+        m *= 0.5;
+        k += 1;
+    }
+    let s = (m - 1.0) / (m + 1.0);
+    let s2 = s * s;
+    let mut term = s;
+    let mut sum = s;
+    let mut n = 3i32;
+    while n <= 25 {
+        term *= s2;
+        sum += term / (n as f64);
+        n += 2;
+    }
+    2.0 * sum + (k as f64) * core::f64::consts::LN_2
+}
+
+/// Pure `#![no_std]` `e^x` in `f64`, range-reduced by `ln 2` (the same reduction as [`exp_f32`], at `f64` width).
+#[cfg_attr(verus_keep_ghost, verifier::external_body)]
+pub fn exp_f64(x: f64) -> f64 {
+    if x.is_nan() {
+        return f64::NAN;
+    }
+    if x > 709.78 {
+        return f64::INFINITY;
+    }
+    if x < -745.13 {
+        return 0.0;
+    }
+    const LN2_HI: f64 = 6.931_471_803_691_238_164_90e-01;
+    const LN2_LO: f64 = 1.908_214_929_270_587_700_02e-10;
+    let kd = x * core::f64::consts::LOG2_E;
+    let k = if kd >= 0.0 { (kd + 0.5) as i64 } else { (kd - 0.5) as i64 };
+    let kf = k as f64;
+    let r = (x - kf * LN2_HI) - kf * LN2_LO;
+    let mut sum = 1.0f64;
+    let mut term = 1.0f64;
+    let mut i = 1i32;
+    while i <= 13 {
+        term *= r / (i as f64);
+        sum += term;
+        i += 1;
+    }
+    if k >= -1022 && k <= 1023 {
+        sum * f64::from_bits(((k + 1023) as u64) << 52)
+    } else if k < -1022 {
+        let k2 = (k + 512).max(-1022);
+        (sum * f64::from_bits(((-512i64 + 1023) as u64) << 52)) * f64::from_bits(((k2 + 1023) as u64) << 52)
+    } else {
+        f64::INFINITY
+    }
+}
+
+/// Pure `#![no_std]` `x^y` for `x >= 0` (C's `powf` on that domain): `0^y` is 0 for a positive `y`, `x^0` is 1.
+#[inline]
+#[cfg_attr(verus_keep_ghost, verifier::external_body)]
+pub fn pow_f32(x: f32, y: f32) -> f32 {
+    if y == 0.0 {
+        return 1.0;
+    }
+    if x.is_nan() || y.is_nan() || x < 0.0 {
+        return f32::NAN;
+    }
+    if x == 0.0 {
+        return if y > 0.0 { 0.0 } else { f32::INFINITY };
+    }
+    exp_f64((y as f64) * ln_f64(x as f64)) as f32
+}
+
+/// Pure `#![no_std]` base-10 logarithm in `f64`.
+#[inline]
+#[cfg_attr(verus_keep_ghost, verifier::external_body)]
+pub fn log10_f64(x: f64) -> f64 {
+    ln_f64(x) * core::f64::consts::LOG10_E
+}
+
+/// `x - y * trunc(x / y)` for a non-negative `x` and a positive `y` (C's `fmod` on that domain), exact while
+/// the quotient fits an `i64`.
+#[inline]
+#[cfg_attr(verus_keep_ghost, verifier::external_body)]
+pub fn fmod_pos_f64(x: f64, y: f64) -> f64 {
+    if !(y > 0.0) || !(x >= 0.0) || !x.is_finite() {
+        return 0.0;
+    }
+    if x < y {
+        return x;
+    }
+    let q = (x / y) as i64;
+    let mut r = x - (q as f64) * y;
+    if r < 0.0 {
+        r += y;
+    }
+    if r >= y {
+        r -= y;
+    }
+    r
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -336,5 +456,25 @@ mod tests {
         assert!((acos_f32(0.0) - core::f32::consts::FRAC_PI_2).abs() < 1e-6);
         assert!((asin_f32(1.0) - core::f32::consts::FRAC_PI_2).abs() < 1e-6);
         assert!((exp_f32(0.0) - 1.0).abs() < 1e-6);
+    }
+
+    /// Oracle: closed-form values (ln e = 1, ln 2, 2^10, 10^-0.3 from a table, log10 of powers of ten).
+    #[test]
+    fn logarithm_power_and_remainder() {
+        assert!((ln_f64(core::f64::consts::E) - 1.0).abs() < 1e-14);
+        assert!((ln_f64(2.0) - core::f64::consts::LN_2).abs() < 1e-15);
+        assert!((ln_f64(1.0e-300) - (-690.775_527_898_213_7)).abs() < 1e-9);
+        assert!(ln_f64(0.0) == f64::NEG_INFINITY && ln_f64(-1.0).is_nan());
+        assert!((exp_f64(1.0) - core::f64::consts::E).abs() < 1e-14);
+        assert!((pow_f32(2.0, 10.0) - 1024.0).abs() < 1e-3);
+        assert!((pow_f32(10.0, -0.3) - 0.501_187_2).abs() < 1e-6);
+        assert!((pow_f32(0.25, 0.5) - 0.5).abs() < 1e-7);
+        assert_eq!(pow_f32(0.0, 0.72), 0.0);
+        assert_eq!(pow_f32(7.0, 0.0), 1.0);
+        assert!((log10_f64(1000.0) - 3.0).abs() < 1e-13);
+        assert!((log10_f64(0.0625) - (-1.204_119_982_655_924_8)).abs() < 1e-13);
+        assert!((fmod_pos_f64(1030.5, 1000.0) - 30.5).abs() < 1e-12);
+        assert_eq!(fmod_pos_f64(3.0, 8.0), 3.0);
+        assert_eq!(fmod_pos_f64(16.0, 8.0), 0.0);
     }
 }

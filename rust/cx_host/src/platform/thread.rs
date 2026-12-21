@@ -1,0 +1,650 @@
+//! OS threads for the sound core: a real mutex with a try (a real-time thread must never spin on a holder the
+//! scheduler has put to sleep), a one-shot wake-up, detached named threads, the priority tiers the render thread
+//! walks, and exports resolved from a library the loader already opened. Linux: pthreads and POSIX semaphores. Windows: SRW locks and kernel32.
+//!
+//! Under Miri and on other targets the lock spins, the wake-up is a flag and no thread starts.
+
+use core::cell::UnsafeCell;
+
+/// A mutex over nothing: the sound core guards tables it reaches through its own cells.
+pub struct OsLock {
+    raw: UnsafeCell<imp::RawLock>,
+}
+
+// SAFETY: the OS primitive is made to be shared between threads.
+unsafe impl Sync for OsLock {}
+// SAFETY: as above; an unlocked primitive may move.
+unsafe impl Send for OsLock {}
+
+/// Unlocks on drop.
+pub struct OsLockGuard<'a> {
+    lock: &'a OsLock,
+}
+
+impl OsLock {
+    pub const fn new() -> Self {
+        Self { raw: UnsafeCell::new(imp::RAW_LOCK_INIT) }
+    }
+
+    pub fn lock(&self) -> OsLockGuard<'_> {
+        // SAFETY: raw points at a statically initialised primitive that is never moved while shared.
+        unsafe { imp::lock(self.raw.get()) };
+        OsLockGuard { lock: self }
+    }
+
+    /// `None` when another thread holds it. Only defined against another thread's hold.
+    pub fn try_lock(&self) -> Option<OsLockGuard<'_>> {
+        // SAFETY: as in lock.
+        if unsafe { imp::try_lock(self.raw.get()) } { Some(OsLockGuard { lock: self }) } else { None }
+    }
+}
+
+impl Default for OsLock {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Drop for OsLockGuard<'_> {
+    fn drop(&mut self) {
+        // SAFETY: this guard is the proof the calling thread holds the lock.
+        unsafe { imp::unlock(self.lock.raw.get()) };
+    }
+}
+
+/// A wake-up for one waiting thread: at most one pending, so a burst of posts cannot make the waiter spin.
+pub struct Wake {
+    raw: UnsafeCell<imp::RawWake>,
+}
+
+// SAFETY: the OS primitive is made to be shared between threads.
+unsafe impl Sync for Wake {}
+// SAFETY: as above.
+unsafe impl Send for Wake {}
+
+impl Wake {
+    pub const fn new() -> Self {
+        Self { raw: UnsafeCell::new(imp::RAW_WAKE_INIT) }
+    }
+
+    /// Once, before the first post or wait, with no other thread using it yet.
+    pub fn init(&self) {
+        // SAFETY: the caller's contract: nothing else touches the primitive during init.
+        unsafe { imp::wake_init(self.raw.get()) };
+    }
+
+    pub fn post(&self) {
+        // SAFETY: initialised by init; the primitive is thread-safe.
+        unsafe { imp::wake_post(self.raw.get()) };
+    }
+
+    /// Returns at a post or after `ms`, whichever is first.
+    pub fn wait(&self, ms: u32) {
+        // SAFETY: as in post.
+        unsafe { imp::wake_wait(self.raw.get(), ms) };
+    }
+}
+
+impl Default for Wake {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+/// Starts `main` on a detached thread named `name` (NUL-terminated, at most 15 characters before the NUL).
+/// False when the OS refuses.
+pub fn spawn_detached(name: &'static [u8], main: fn()) -> bool {
+    debug_assert!(name.last() == Some(&0) && name.len() <= 16);
+    imp::spawn(name, main)
+}
+
+/// The address of export `name` in a library the OS loader opened (`dlopen` / `LoadLibrary` handle), or null.
+///
+/// # Safety
+/// `lib` is a live loader handle.
+pub unsafe fn lib_sym(lib: *mut core::ffi::c_void, name: &core::ffi::CStr) -> *mut core::ffi::c_void {
+    if lib.is_null() {
+        return core::ptr::null_mut();
+    }
+    // SAFETY: the caller's contract; name is NUL-terminated.
+    unsafe { imp::lib_sym(lib, name) }
+}
+
+/// One way of raising the calling thread's priority; true when the OS granted it.
+#[derive(Copy, Clone)]
+pub struct PrioTier {
+    pub name: &'static str,
+    pub raise: fn() -> bool,
+}
+
+/// The index of the first tier that takes, best first; `None` when every tier refused.
+pub fn prio_walk(tiers: &[PrioTier]) -> Option<usize> {
+    tiers.iter().position(|t| (t.raise)())
+}
+
+/// The tiers an audio render thread tries, best first. Linux: SCHED_FIFO, a negative nice, then RTKit's
+/// MakeThreadHighPriority (desktops give a plain user no RLIMIT_RTPRIO or RLIMIT_NICE, so that is the tier most of
+/// them reach; it can block for up to a second). Windows: MMCSS "Audio" as OpenAL's own WASAPI mixer registers
+/// (wasapi.cpp:1259-1276, 1.25.2), then time-critical.
+pub fn audio_tiers() -> &'static [PrioTier] {
+    imp::AUDIO_TIERS
+}
+
+/// Back to an ordinary thread, whichever tier raised it: lowering its own priority needs no privilege.
+pub fn prio_drop() {
+    imp::prio_drop();
+}
+
+#[cfg(all(not(miri), target_os = "linux"))]
+mod imp {
+    use super::PrioTier;
+    use core::ffi::{c_char, c_int, c_long, c_void};
+
+    /// pthread_mutex_t is 40 bytes on x86_64 glibc and 48 on aarch64; all-zero is PTHREAD_MUTEX_INITIALIZER.
+    #[repr(C, align(8))]
+    pub struct RawLock([u64; 8]);
+    pub const RAW_LOCK_INIT: RawLock = RawLock([0; 8]);
+    /// sem_t is 32 bytes on 64-bit glibc.
+    #[repr(C, align(8))]
+    pub struct RawWake([u64; 8]);
+    pub const RAW_WAKE_INIT: RawWake = RawWake([0; 8]);
+
+    #[repr(C)]
+    struct Timespec {
+        tv_sec: i64,
+        tv_nsec: i64,
+    }
+
+    #[repr(C)]
+    struct SchedParam {
+        sched_priority: c_int,
+    }
+
+    const CLOCK_REALTIME: c_int = 0;
+    const SCHED_OTHER: c_int = 0;
+    const SCHED_FIFO: c_int = 1;
+    const SCHED_RESET_ON_FORK: c_int = 0x4000_0000;
+    const PRIO_PROCESS: c_int = 0;
+    const RTLD_NOW: c_int = 2;
+    #[cfg(target_arch = "x86_64")]
+    const SYS_GETTID: c_long = 186;
+    #[cfg(target_arch = "aarch64")]
+    const SYS_GETTID: c_long = 178;
+    /// The niceness asked of the kernel or of RTKit when SCHED_FIFO is refused; RTKit's stock floor is -15.
+    const NICE_BOOST: c_int = -10;
+
+    unsafe extern "C" {
+        fn pthread_mutex_lock(m: *mut RawLock) -> c_int;
+        fn pthread_mutex_trylock(m: *mut RawLock) -> c_int;
+        fn pthread_mutex_unlock(m: *mut RawLock) -> c_int;
+        fn sem_init(s: *mut RawWake, pshared: c_int, value: u32) -> c_int;
+        fn sem_getvalue(s: *mut RawWake, value: *mut c_int) -> c_int;
+        fn sem_post(s: *mut RawWake) -> c_int;
+        fn sem_timedwait(s: *mut RawWake, abs: *const Timespec) -> c_int;
+        fn clock_gettime(clk: c_int, tp: *mut Timespec) -> c_int;
+        fn pthread_create(
+            thread: *mut usize,
+            attr: *const c_void,
+            start: unsafe extern "C" fn(*mut c_void) -> *mut c_void,
+            arg: *mut c_void,
+        ) -> c_int;
+        fn pthread_detach(thread: usize) -> c_int;
+        fn pthread_setname_np(thread: usize, name: *const c_char) -> c_int;
+        fn pthread_self() -> usize;
+        fn pthread_setschedparam(thread: usize, policy: c_int, param: *const SchedParam) -> c_int;
+        fn setpriority(which: c_int, who: u32, prio: c_int) -> c_int;
+        fn syscall(num: c_long, ...) -> c_long;
+        fn dlopen(path: *const u8, flags: c_int) -> *mut c_void;
+        fn dlsym(lib: *mut c_void, name: *const u8) -> *mut c_void;
+    }
+
+    pub unsafe fn lock(m: *mut RawLock) {
+        unsafe { pthread_mutex_lock(m) };
+    }
+    pub unsafe fn try_lock(m: *mut RawLock) -> bool {
+        unsafe { pthread_mutex_trylock(m) == 0 }
+    }
+    pub unsafe fn unlock(m: *mut RawLock) {
+        unsafe { pthread_mutex_unlock(m) };
+    }
+
+    pub unsafe fn wake_init(s: *mut RawWake) {
+        unsafe { sem_init(s, 0, 0) };
+    }
+    pub unsafe fn wake_post(s: *mut RawWake) {
+        let mut v: c_int = 0;
+        unsafe {
+            sem_getvalue(s, &mut v);
+            if v == 0 {
+                sem_post(s);
+            }
+        }
+    }
+    pub unsafe fn wake_wait(s: *mut RawWake, ms: u32) {
+        let mut t = Timespec { tv_sec: 0, tv_nsec: 0 };
+        unsafe { clock_gettime(CLOCK_REALTIME, &mut t) };
+        t.tv_nsec += ms as i64 * 1_000_000;
+        t.tv_sec += t.tv_nsec / 1_000_000_000;
+        t.tv_nsec %= 1_000_000_000;
+        unsafe { sem_timedwait(s, &t) };
+    }
+
+    unsafe extern "C" fn trampoline(arg: *mut c_void) -> *mut c_void {
+        // SAFETY: spawn passed a fn() as the argument, and nothing else.
+        let main: fn() = unsafe { core::mem::transmute::<*mut c_void, fn()>(arg) };
+        main();
+        core::ptr::null_mut()
+    }
+
+    pub fn spawn(name: &'static [u8], main: fn()) -> bool {
+        let mut t = 0usize;
+        // SAFETY: the start routine and its argument are 'static; a null attr is the default thread.
+        if unsafe { pthread_create(&mut t, core::ptr::null(), trampoline, main as *mut c_void) } != 0 {
+            return false;
+        }
+        // SAFETY: t is the thread just created; name is NUL-terminated.
+        unsafe {
+            pthread_setname_np(t, name.as_ptr().cast());
+            pthread_detach(t);
+        }
+        true
+    }
+
+    pub unsafe fn lib_sym(lib: *mut c_void, name: &core::ffi::CStr) -> *mut c_void {
+        unsafe { dlsym(lib, name.as_ptr().cast()) }
+    }
+
+    fn gettid() -> u32 {
+        // SAFETY: gettid takes no arguments and cannot fail.
+        unsafe { syscall(SYS_GETTID) as u32 }
+    }
+
+    fn raise_fifo() -> bool {
+        let p = SchedParam { sched_priority: 1 };
+        // SAFETY: the calling thread's own handle and a valid parameter block.
+        unsafe { pthread_setschedparam(pthread_self(), SCHED_FIFO | SCHED_RESET_ON_FORK, &p) == 0 }
+    }
+
+    fn raise_nice() -> bool {
+        // SAFETY: plain integers.
+        unsafe { setpriority(PRIO_PROCESS, gettid(), NICE_BOOST) == 0 }
+    }
+
+    /// RTKit's MakeThreadHighPriority over libdbus, opened by name since the game does not link it.
+    fn raise_rtkit() -> bool {
+        type BusGet = unsafe extern "C" fn(c_int, *mut c_void) -> *mut c_void;
+        type NoExit = unsafe extern "C" fn(*mut c_void, u32);
+        type ConnFn = unsafe extern "C" fn(*mut c_void);
+        type NewCall =
+            unsafe extern "C" fn(*const c_char, *const c_char, *const c_char, *const c_char) -> *mut c_void;
+        type AppendArgs = unsafe extern "C" fn(*mut c_void, c_int, ...) -> u32;
+        type SendBlock = unsafe extern "C" fn(*mut c_void, *mut c_void, c_int, *mut c_void) -> *mut c_void;
+        const BUS_SYSTEM: c_int = 1;
+        const TYPE_INVALID: c_int = 0;
+        const TYPE_INT32: c_int = b'i' as c_int;
+        const TYPE_UINT64: c_int = b't' as c_int;
+        // SAFETY: every name is NUL-terminated; each symbol is checked before its one cast to the signature
+        // libdbus-1 documents for it; the connection is private, so closing it here affects nobody else.
+        unsafe {
+            let lib = dlopen(c"libdbus-1.so.3".as_ptr().cast(), RTLD_NOW);
+            if lib.is_null() {
+                return false;
+            }
+            let s = |n: &core::ffi::CStr| dlsym(lib, n.as_ptr().cast());
+            let (bus_get, no_exit, close, conn_unref, call, args, send, msg_unref) = (
+                s(c"dbus_bus_get_private"),
+                s(c"dbus_connection_set_exit_on_disconnect"),
+                s(c"dbus_connection_close"),
+                s(c"dbus_connection_unref"),
+                s(c"dbus_message_new_method_call"),
+                s(c"dbus_message_append_args"),
+                s(c"dbus_connection_send_with_reply_and_block"),
+                s(c"dbus_message_unref"),
+            );
+            if bus_get.is_null()
+                || no_exit.is_null()
+                || close.is_null()
+                || conn_unref.is_null()
+                || call.is_null()
+                || args.is_null()
+                || send.is_null()
+                || msg_unref.is_null()
+            {
+                return false;
+            }
+            let bus_get: BusGet = core::mem::transmute(bus_get);
+            let no_exit: NoExit = core::mem::transmute(no_exit);
+            let close: ConnFn = core::mem::transmute(close);
+            let conn_unref: ConnFn = core::mem::transmute(conn_unref);
+            let call: NewCall = core::mem::transmute(call);
+            let args: AppendArgs = core::mem::transmute(args);
+            let send: SendBlock = core::mem::transmute(send);
+            let msg_unref: ConnFn = core::mem::transmute(msg_unref);
+            let conn = bus_get(BUS_SYSTEM, core::ptr::null_mut());
+            if conn.is_null() {
+                return false;
+            }
+            no_exit(conn, 0);
+            let m = call(
+                c"org.freedesktop.RealtimeKit1".as_ptr(),
+                c"/org/freedesktop/RealtimeKit1".as_ptr(),
+                c"org.freedesktop.RealtimeKit1".as_ptr(),
+                c"MakeThreadHighPriority".as_ptr(),
+            );
+            let tid: u64 = gettid() as u64;
+            let nice: i32 = NICE_BOOST;
+            let mut ok = false;
+            if !m.is_null()
+                && args(m, TYPE_UINT64, &tid as *const u64, TYPE_INT32, &nice as *const i32, TYPE_INVALID) != 0
+            {
+                let reply = send(conn, m, 1000, core::ptr::null_mut());
+                if !reply.is_null() {
+                    ok = true;
+                    msg_unref(reply);
+                }
+            }
+            if !m.is_null() {
+                msg_unref(m);
+            }
+            close(conn);
+            conn_unref(conn);
+            ok
+        }
+    }
+
+    pub const AUDIO_TIERS: &[PrioTier] = &[
+        PrioTier { name: "SCHED_FIFO", raise: raise_fifo },
+        PrioTier { name: "nice", raise: raise_nice },
+        PrioTier { name: "RTKit nice", raise: raise_rtkit },
+    ];
+
+    pub fn prio_drop() {
+        let p = SchedParam { sched_priority: 0 };
+        // SAFETY: the calling thread's own handle; SCHED_OTHER at nice 0 is always permitted.
+        unsafe {
+            pthread_setschedparam(pthread_self(), SCHED_OTHER, &p);
+            setpriority(PRIO_PROCESS, gettid(), 0);
+        }
+    }
+}
+
+#[cfg(all(not(miri), target_os = "windows"))]
+mod imp {
+    use super::PrioTier;
+    use core::ffi::c_void;
+    use core::sync::atomic::{AtomicPtr, Ordering};
+
+    /// SRWLOCK: one pointer, all-zero is SRWLOCK_INIT.
+    #[repr(C)]
+    pub struct RawLock(usize);
+    pub const RAW_LOCK_INIT: RawLock = RawLock(0);
+    /// A semaphore handle with a maximum count of one.
+    #[repr(C)]
+    pub struct RawWake(*mut c_void);
+    pub const RAW_WAKE_INIT: RawWake = RawWake(core::ptr::null_mut());
+
+    const THREAD_PRIORITY_NORMAL: i32 = 0;
+    const THREAD_PRIORITY_TIME_CRITICAL: i32 = 15;
+    const LOAD_LIBRARY_SEARCH_SYSTEM32: u32 = 0x0000_0800;
+
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn AcquireSRWLockExclusive(l: *mut RawLock);
+        fn TryAcquireSRWLockExclusive(l: *mut RawLock) -> u8;
+        fn ReleaseSRWLockExclusive(l: *mut RawLock);
+        fn CreateSemaphoreW(attr: *mut c_void, initial: i32, max: i32, name: *const u16) -> *mut c_void;
+        fn ReleaseSemaphore(h: *mut c_void, count: i32, prev: *mut i32) -> i32;
+        fn WaitForSingleObject(h: *mut c_void, ms: u32) -> u32;
+        fn CreateThread(
+            attr: *mut c_void,
+            stack: usize,
+            start: unsafe extern "system" fn(*mut c_void) -> u32,
+            arg: *mut c_void,
+            flags: u32,
+            id: *mut u32,
+        ) -> *mut c_void;
+        fn CloseHandle(h: isize) -> i32;
+        fn Sleep(ms: u32);
+        fn GetCurrentThread() -> *mut c_void;
+        fn SetThreadPriority(thread: *mut c_void, priority: i32) -> i32;
+        fn LoadLibraryExW(name: *const u16, file: *mut c_void, flags: u32) -> *mut c_void;
+        fn GetProcAddress(module: isize, name: *const u8) -> isize;
+        fn FreeLibrary(module: *mut c_void) -> i32;
+    }
+
+    pub unsafe fn lock(l: *mut RawLock) {
+        unsafe { AcquireSRWLockExclusive(l) };
+    }
+    pub unsafe fn try_lock(l: *mut RawLock) -> bool {
+        unsafe { TryAcquireSRWLockExclusive(l) != 0 }
+    }
+    pub unsafe fn unlock(l: *mut RawLock) {
+        unsafe { ReleaseSRWLockExclusive(l) };
+    }
+
+    pub unsafe fn wake_init(w: *mut RawWake) {
+        unsafe { (*w).0 = CreateSemaphoreW(core::ptr::null_mut(), 0, 1, core::ptr::null()) };
+    }
+    pub unsafe fn wake_post(w: *mut RawWake) {
+        unsafe {
+            if !(*w).0.is_null() {
+                ReleaseSemaphore((*w).0, 1, core::ptr::null_mut());
+            }
+        }
+    }
+    pub unsafe fn wake_wait(w: *mut RawWake, ms: u32) {
+        unsafe {
+            if (*w).0.is_null() {
+                Sleep(ms);
+            } else {
+                WaitForSingleObject((*w).0, ms);
+            }
+        }
+    }
+
+    unsafe extern "system" fn trampoline(arg: *mut c_void) -> u32 {
+        // SAFETY: spawn passed a fn() as the argument, and nothing else.
+        let main: fn() = unsafe { core::mem::transmute::<*mut c_void, fn()>(arg) };
+        main();
+        0
+    }
+
+    pub fn spawn(_name: &'static [u8], main: fn()) -> bool {
+        // SAFETY: the start routine and its argument are 'static.
+        unsafe {
+            let t = CreateThread(
+                core::ptr::null_mut(),
+                0,
+                trampoline,
+                main as *mut c_void,
+                0,
+                core::ptr::null_mut(),
+            );
+            if t.is_null() {
+                return false;
+            }
+            CloseHandle(t as isize);
+        }
+        true
+    }
+
+    pub unsafe fn lib_sym(lib: *mut c_void, name: &core::ffi::CStr) -> *mut c_void {
+        unsafe { GetProcAddress(lib as isize, name.as_ptr().cast()) as *mut c_void }
+    }
+
+    type AvSetMm = unsafe extern "system" fn(*const u16, *mut u32) -> *mut c_void;
+    type AvRevertMm = unsafe extern "system" fn(*mut c_void) -> i32;
+
+    /// The MMCSS registration and its revert, kept so prio_drop can hand the thread back. One render thread.
+    struct MmcssHooks {
+        task: AtomicPtr<c_void>,
+        revert: AtomicPtr<c_void>,
+    }
+    static MMCSS: MmcssHooks =
+        MmcssHooks { task: AtomicPtr::new(core::ptr::null_mut()), revert: AtomicPtr::new(core::ptr::null_mut()) };
+
+    const AVRT: [u16; 9] = [b'a' as u16, b'v' as u16, b'r' as u16, b't' as u16, b'.' as u16, b'd' as u16, b'l' as u16, b'l' as u16, 0];
+    const AUDIO: [u16; 6] = [b'A' as u16, b'u' as u16, b'd' as u16, b'i' as u16, b'o' as u16, 0];
+
+    fn raise_mmcss() -> bool {
+        // SAFETY: NUL-terminated names; each export is checked before its cast to the avrt.h signature.
+        unsafe {
+            let avrt = LoadLibraryExW(AVRT.as_ptr(), core::ptr::null_mut(), LOAD_LIBRARY_SEARCH_SYSTEM32);
+            if avrt.is_null() {
+                return false;
+            }
+            let set = GetProcAddress(avrt as isize, c"AvSetMmThreadCharacteristicsW".as_ptr().cast()) as *mut c_void;
+            let mut index = 0u32;
+            let task = if set.is_null() {
+                core::ptr::null_mut()
+            } else {
+                core::mem::transmute::<*mut c_void, AvSetMm>(set)(AUDIO.as_ptr(), &mut index)
+            };
+            if task.is_null() {
+                FreeLibrary(avrt);
+                return false;
+            }
+            MMCSS.task.store(task, Ordering::Release);
+            MMCSS
+                .revert
+                .store(
+                    GetProcAddress(avrt as isize, c"AvRevertMmThreadCharacteristics".as_ptr().cast()) as *mut c_void,
+                    Ordering::Release,
+                );
+            SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_TIME_CRITICAL);
+        }
+        true
+    }
+
+    fn raise_critical() -> bool {
+        // SAFETY: the calling thread's pseudo-handle.
+        unsafe { SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_TIME_CRITICAL) != 0 }
+    }
+
+    pub const AUDIO_TIERS: &[PrioTier] = &[
+        PrioTier { name: "MMCSS", raise: raise_mmcss },
+        PrioTier { name: "time-critical", raise: raise_critical },
+    ];
+
+    pub fn prio_drop() {
+        let task = MMCSS.task.swap(core::ptr::null_mut(), Ordering::AcqRel);
+        let revert = MMCSS.revert.load(Ordering::Acquire);
+        // SAFETY: revert is avrt's export, stored with the task it reverts.
+        unsafe {
+            if !task.is_null() && !revert.is_null() {
+                core::mem::transmute::<*mut c_void, AvRevertMm>(revert)(task);
+            }
+            SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_NORMAL);
+        }
+    }
+}
+
+#[cfg(any(miri, not(any(target_os = "linux", target_os = "windows"))))]
+mod imp {
+    use super::PrioTier;
+    use core::sync::atomic::{AtomicBool, Ordering};
+
+    pub struct RawLock(AtomicBool);
+    pub const RAW_LOCK_INIT: RawLock = RawLock(AtomicBool::new(false));
+    pub struct RawWake(AtomicBool);
+    pub const RAW_WAKE_INIT: RawWake = RawWake(AtomicBool::new(false));
+
+    fn relax() {
+        #[cfg(any(test, debug_assertions))]
+        std::thread::yield_now();
+        #[cfg(not(any(test, debug_assertions)))]
+        core::hint::spin_loop();
+    }
+
+    pub unsafe fn lock(l: *mut RawLock) {
+        while !unsafe { try_lock(l) } {
+            relax();
+        }
+    }
+    pub unsafe fn try_lock(l: *mut RawLock) -> bool {
+        unsafe { (*l).0.compare_exchange(false, true, Ordering::Acquire, Ordering::Relaxed).is_ok() }
+    }
+    pub unsafe fn unlock(l: *mut RawLock) {
+        unsafe { (*l).0.store(false, Ordering::Release) };
+    }
+    pub unsafe fn wake_init(_w: *mut RawWake) {}
+    pub unsafe fn wake_post(w: *mut RawWake) {
+        unsafe { (*w).0.store(true, Ordering::Release) };
+    }
+    pub unsafe fn wake_wait(w: *mut RawWake, _ms: u32) {
+        unsafe { (*w).0.store(false, Ordering::Release) };
+        relax();
+    }
+    pub fn spawn(_name: &'static [u8], _main: fn()) -> bool {
+        false
+    }
+    pub unsafe fn lib_sym(_lib: *mut core::ffi::c_void, _name: &core::ffi::CStr) -> *mut core::ffi::c_void {
+        core::ptr::null_mut()
+    }
+    pub const AUDIO_TIERS: &[PrioTier] = &[];
+    pub fn prio_drop() {}
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use core::sync::atomic::{AtomicU32, Ordering};
+
+    fn no() -> bool {
+        false
+    }
+    fn yes() -> bool {
+        true
+    }
+
+    /// Oracle: literal tier positions.
+    #[test]
+    fn the_first_tier_that_takes_wins() {
+        let no_yes = [
+            PrioTier { name: "a", raise: no },
+            PrioTier { name: "b", raise: yes },
+            PrioTier { name: "c", raise: no },
+        ];
+        let all_no = [PrioTier { name: "a", raise: no }, PrioTier { name: "b", raise: no }];
+        assert_eq!(prio_walk(&no_yes), Some(1));
+        assert_eq!(prio_walk(&all_no), None);
+    }
+
+    /// Oracle: a held lock refuses another thread's try, and takes it once released.
+    #[test]
+    fn a_held_lock_refuses_another_threads_try() {
+        static L: OsLock = OsLock::new();
+        let g = L.lock();
+        assert!(!std::thread::spawn(|| L.try_lock().is_some()).join().unwrap());
+        drop(g);
+        assert!(std::thread::spawn(|| L.try_lock().is_some()).join().unwrap());
+    }
+
+    /// Oracle: a detached thread ran its body once (the counter it bumps).
+    #[cfg(all(not(miri), target_os = "linux"))]
+    #[test]
+    fn a_detached_thread_runs_and_a_post_ends_the_wait() {
+        static RAN: AtomicU32 = AtomicU32::new(0);
+        static W: Wake = Wake::new();
+        fn body() {
+            RAN.fetch_add(1, Ordering::AcqRel);
+            W.post();
+        }
+        W.init();
+        assert!(spawn_detached(b"cx test\0", body));
+        for _ in 0..200 {
+            if RAN.load(Ordering::Acquire) == 1 {
+                break;
+            }
+            W.wait(10);
+        }
+        assert_eq!(RAN.load(Ordering::Acquire), 1);
+        // two posts leave one pending: the second wait times out instead of returning at once twice
+        W.post();
+        W.post();
+        W.wait(1000);
+        let t0 = crate::platform::clock::monotonic_ms();
+        W.wait(30);
+        assert!(crate::platform::clock::monotonic_ms() - t0 >= 20);
+    }
+}

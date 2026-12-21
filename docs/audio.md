@@ -9,18 +9,18 @@ ADR [0027](adr/0027-audio-runtime-ships-beside-the-extender.md).
 
 ```
 engine (main thread)                         CX
-CExoSoundInternal::PlaySourceOn3DVoice  ──►  SoundService.OnPlay3D: near/far/variance/group/position -> cxa_begin3d
+CExoSoundInternal::PlaySourceOn3DVoice  ──►  SoundService.OnPlay3D: near/far/variance/group/position -> the core's begin3d
    alBufferData  ──────────────────────────► shim: PCM captured (mono float, gated loudness, content key)
    alSourcePlay  ──────────────────────────► shim: a voice slot; the AL source is muted (gain 0) and pitched
                                               like the voice, and keeps playing so every state/offset query the
                                               engine makes is OpenAL's own answer
-CExoSoundSourceInternal::SetPosition  ────►  cxa_move (the stored vector: the engine forwards z negated)
+CExoSoundSourceInternal::SetPosition  ────►  move_src (the stored vector: the engine forwards z negated)
 alSourcef(AL_GAIN) / Stop / Pause / Delete ► shims keep the slot in step
 alListenerfv  ─────────────────────────────► the listener
                                              │
 OpenAL mixer thread ── bus callback: copies from a ring, nothing else (no lock, no Steam Audio)
 "CX sound render" ── keeps the ring two OpenAL mix passes ahead, sized from ALC_REFRESH, raised as far as the OS lets it,
-   not waiting on the lock after its first frame (native/cxaudio.cpp, nothing allocated):
+   not waiting on the lock after its first frame (cx_host's sound_core, nothing allocated):
    per voice: resample + pitch -> gain (engine gain, category, loudness, duck, duplicates, drift) -> shelf/drift
    filters -> Steam Audio direct effect (distance curve, air, occlusion, transmission) -> HRTF or panning;
    reflections (per-source IR into the mixer, or a send to the listener-centred room IR); pathing where occluded
@@ -32,6 +32,11 @@ OpenAL mixer thread ── bus callback: copies from a ring, nothing else (no lo
 render thread (frame) ── SoundScene: Alloy's static tiles + Static placeables -> the Steam Audio scene, once the
                           area's static set has held still for a second
 ```
+
+The mixer is Rust: `rust/cx_host/src/services/world/sound_core/` (render, simulation, bus, shims) over the pure
+pieces in `rust/cx_core/src/services/sound_mix.rs`. Steam Audio and OpenAL are not linked: their entry points are
+resolved at run time from the libraries shipped beside the extender, so a missing one stands sound down instead of
+the whole extender.
 
 An area change swaps that scene, and the IRs the render convolves are the **simulator's own memory**
 (`iplSourceGetOutputs`), which `iplSimulatorCommit` reallocates. So every commit -- the scene swap and the probe
@@ -53,7 +58,7 @@ A finished sound runs no effect over silence. Its HRTF, path and per-source IR t
 the last voice: the simulator stops tracing, and the render runs the room effect over silence for the length of its tail.
 
 "Reverb length" shortens the simulated tail and leaves the convolution's cost that of the 2 s IR, 0.08 ms per frame on a
-Ryzen 5 5600G. `MaxDuration` in `native/cxaudio.cpp` says why.
+Ryzen 5 5600G. `MAX_DURATION` in `rust/cx_core/src/services/sound_mix.rs` says why.
 
 Everything 2D the engine plays -- interface, music, ambience streams, dialog, movies -- stays OpenAL's,
 except a **placed non-Positional loop** (group 2, `Looping_AreaWide_Ambients`): the engine never range-culls a
@@ -116,9 +121,9 @@ engine's stream lists (`CExoStreamingSoundSourceInternal::Stop`, which removes a
 thread's list and the sound's; `Reset` would instead build a fresh Internal off the object being destroyed).
 The stream thread's stop flag (`EngineLayout.StreamThreadStop`: +0x70 on Linux, +0x18 on Windows -- the class is
 laid out per OS) is set to 1, and the main thread sleeps 20 ms, two of that thread's cycles, which is all a
-detached thread with no join handle offers. And CX's own audio latches off through `cxa_shutdown`: it cancels a
+detached thread with no join handle offers. And CX's own audio latches off through the core's `shutdown`: it cancels a
 running path bake, wakes the render thread and waits, bounded, for the render, sim and bake threads to leave the
-core. Past that latch every `cxa_*` entry point is a no-op, so nothing of CX's is inside Steam Audio or OpenAL
+core. Past that latch every entry point of the core is a no-op, so nothing of CX's is inside Steam Audio or OpenAL
 while the process finalizes. One line records it, whatever the log level:
 `sound: engine sound teardown -- AL live=..., stream-thread stop flag=..., CX spares parked=.../...`.
 
@@ -133,10 +138,12 @@ silence.
 
 ## Verified, and not
 
-Headless (`native/cxaudio.cpp`'s SelfCheck in `run-demo.sh`): the distance curves, the engine's variance draw,
+Headless (cargo tests in `cx_core`'s `sound_mix`/`sound_presets` and `cx_host`'s `sound_core`, the latter on
+counting stand-ins for Steam Audio): the distance curves, the engine's variance draw,
 the NWN -> Steam Audio axes and the listener frame, the resampler, the shelf, capture and loudness, the EnvAudio
-join by label, and the exit latch (after `cxa_shutdown` the entry points that would change state do nothing,
-and the same calls land once it is cleared). `SoundCore.SelfCheck` adds, managed, the reverb mode an authored
+join by label, the render's tails and ring accounting, the scene-swap handoff with the render, the area-stamped
+pathing bake, and the exit latch (once it is set the entry points that would change state do nothing, and the
+same calls land once it is cleared). `SoundCore.SelfCheck` adds, managed, the reverb mode an authored
 `EnvAudio` picks.
 
 Native harness (Steam Audio + the pinned OpenAL rendering to OpenAL Soft's wave backend, a 20 x 20 x 6 m room

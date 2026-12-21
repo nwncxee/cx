@@ -105,7 +105,6 @@ shim cxatlas libcxatlas.a
 shim cxmeshopt libcxmeshopt.a
 shim cxthunk libcxthunk.a
 shim cxsig libcxsig.a
-shim cxaudio libcxaudio.a
 if [ "$build" = 1 ]; then
   rust_key=$(bash tools/rust-key.sh) || { echo ">> FAIL: could not hash Rust inputs" >&2; exit 1; }
   if [ ! -f "$repo/build/libcxrs.so" ] || [ "$(cat "$repo/build/libcxrs.so.key" 2>/dev/null)" != "$rust_key" ]; then
