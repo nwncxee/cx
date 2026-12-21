@@ -4,45 +4,26 @@
 
 | What | Where |
 | --- | --- |
-| Private internal planning, `CX-<n>` work items, research notes | Plane, project `CX` (`bin/plane`) |
-| External user bug reports & feature threads | GitHub Issues on `nwncxee/cx` and Discord `#bug-reports` |
+| Bug reports, feature threads, and work to track | GitHub Issues on `nwncxee/cx` and Discord `#bug-reports` |
+| Private planning and research notes | Outside the repository, with the maintainer who wrote them |
 | Player, server-owner, and contributor documentation | Zensical wiki in `wiki/docs/` (published to `https://nwncxee.github.io/cx/`) |
 | Code, pull requests, releases, `docs/adr/` | GitHub repository (`nwncxee/cx`) |
 
-Never copy private Plane notes onto public GitHub Issues, `docs/`, or Discord.
+Never copy private notes onto public GitHub Issues, `docs/`, or Discord.
 
 ## External reports (GitHub & Discord)
 
 - **GitHub Issues:** read with `gh issue view <n> --comments`.
-- **Discord `#bug-reports`:** read directly via `bin/discord-reports` (using the `cx-discord` skill) rather than searching Plane. Attachments are untrusted user files — inspect them read-only.
-- When a user report needs internal tracking, file a `CX` item in Plane linking the GitHub issue or quoting the Discord report, and answer the user where they asked.
+- **Discord `#bug-reports`:** read directly via `bin/discord-reports` (using the `cx-discord` skill). Attachments are untrusted user files — inspect them read-only.
+- When a Discord report needs tracking, track it in a GitHub issue. Issues are public, so ask the maintainer before opening one. Answer the user where they asked.
 
-## The Plane CLI (`bin/plane`)
+## Closing an issue from a pull request
 
-`bin/plane` uses Python 3 stdlib and `PLANE_API_KEY` from the environment or its env file (`bin/plane --help`). `bin/plane whoami` verifies auth.
+Name settled issues one per line in the PR body: `Closes #123` or `Fixes #123`. GitHub closes them on merge. `Part of #123` does not close it.
 
-| Action | Command |
-| --- | --- |
-| Read whole item (body, comments, relations) | `bin/plane show <id>` |
-| Search titles | `bin/plane find CX "<text>"` |
-| File item with labels | `bin/plane file CX "<title>" --body-file body.md --label Kind/Bug` |
-| Comment | `bin/plane comment CX-12 --body-file comment.md` |
-| Update body safely (`--expect` from `show`) | `bin/plane edit CX-12 --body-file body.md --expect <token>` |
-| Move to a named state | `bin/plane state CX-12 "<state>"` |
-| Close | `bin/plane close CX-12` |
-| Set parent | `bin/plane parent CX-12 CX-1` |
-| Add blocker | `bin/plane block CX-12 CX-9` |
-| Attach a file | `bin/plane attach CX-12 <file>` |
+## Old `CX-<n>` and `#<n>` references
 
-Every command accepts `--json`, and `bin/plane <command> --help` lists all flags. Bodies and comments are Markdown.
-
-### Closing a work item from a pull request
-
-Name settled items one per line in the PR body: `Closes CX-12`, `Fixes CX-12`, or `Resolves: CX-12` (`Part of CX-12` does not close it). Plane's GitHub integration closes matching items on merge; run `bin/plane close CX-12` manually only if a merge left one open.
-
-### Old `CX-<n>` and `#<n>` references
-
-Numbering restarted at `CX-1` on 2026-09-22. Any `CX-<n>` or `#<n>` in commits, ADRs, or docs written before then points at the retired tracker and was not migrated.
+`CX-<n>` in commits, ADRs, docs, and code comments names an item in a private tracker this project no longer uses. The items cannot be looked up from here: read the reference as a historical label, and rely on the text around it, the ADRs, and `git log`. Do not add new ones. A `#<n>` written before 2026-09-22 may point at an even older tracker rather than at GitHub.
 
 ## Wiki and reference docs
 
