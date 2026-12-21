@@ -107,7 +107,7 @@ pub const FLOW_MODE_WATERFALL: u32 = 4;
 pub const FLOW_AUTO_RIVER_SPEED_MILLI: u32 = 50;
 
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
-pub const SUBDIV_MAX_DEPTH: u32 = 13;
+pub const SUBDIV_MAX_DEPTH: u32 = 16;
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
 pub const SUBDIV_MIN_EDGE_MM: u32 = 10;
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
@@ -7092,5 +7092,37 @@ mod tests {
         assert_eq!(claimed[2], 1);
         assert_eq!(claimed[3], 2);
         assert_eq!(claimed[4], 3);
+    }
+
+    #[test]
+    fn large_single_water_quad_subdivides_past_depth_13() {
+        // 320m x 320m unsubdivided quad (2 triangles, hypotenuse ~452.55m).
+        // Depth 16 yields 2 * 2^16 = 131_072 tris (393_216 verts), fitting under 1_048_576 verts
+        // with max edge <= 2.0m (old depth 13 cap left 5.0m edges).
+        let quad_verts: [f32; 32] = [
+            0.0,   0.0,   0.0,  0.0, 0.0, 1.0,  0.0, 0.0,
+            320.0, 0.0,   0.0,  0.0, 0.0, 1.0,  1.0, 0.0,
+            320.0, 320.0, 0.0,  0.0, 0.0, 1.0,  1.0, 1.0,
+            0.0,   320.0, 0.0,  0.0, 0.0, 1.0,  0.0, 1.0,
+        ];
+        let quad_idx: [u16; 6] = [0, 1, 2, 0, 2, 3];
+
+        let expected = count_subdiv_water_verts(&quad_verts, 8, 4, &quad_idx, 1.0, 0.5);
+        assert_eq!(expected, 393_216);
+        assert!(expected <= 1_048_576);
+
+        let mut out = alloc::vec![SubdivWaterVert::default(); expected as usize];
+        let written = subdivide_water_triangles(&quad_verts, 8, 4, &quad_idx, 1.0, 0.5, 42.0, &mut out);
+        assert_eq!(written, expected as usize);
+
+        let mut max_edge_sq: f32 = 0.0;
+        for tri in out.chunks_exact(3) {
+            let (a, b, c) = (tri[0], tri[1], tri[2]);
+            let e0 = (b.px - a.px) * (b.px - a.px) + (b.py - a.py) * (b.py - a.py) + (b.pz - a.pz) * (b.pz - a.pz);
+            let e1 = (c.px - b.px) * (c.px - b.px) + (c.py - b.py) * (c.py - b.py) + (c.pz - b.pz) * (c.pz - b.pz);
+            let e2 = (a.px - c.px) * (a.px - c.px) + (a.py - c.py) * (a.py - c.py) + (a.pz - c.pz) * (a.pz - c.pz);
+            max_edge_sq = max_edge_sq.max(e0).max(e1).max(e2);
+        }
+        assert!(max_edge_sq <= 2.0 * 2.0, "expected max edge <= 2.0m, got sqrt({max_edge_sq})");
     }
 }

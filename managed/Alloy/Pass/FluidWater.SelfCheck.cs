@@ -48,6 +48,7 @@ internal static partial class FluidWater
             CheckNavierStokes(check);
             CheckBuoyancy(check);
             CheckWaterZones(check);
+            CheckLargeQuadRefWaterZ(check);
         }
         finally
         {
@@ -822,6 +823,12 @@ internal static partial class FluidWater
             "cx_flobs_up_cs upsamples diffused openness with line-of-sight wall checks into uFlObsIO");
         check.Expect(!waterVs.Contains("return 0.15;") && waterVs.Contains("ring1"),
             "cx_flwater_vs inherits adjacent wet basin openness on dry-side wall vertices instead of pinning at 0.15");
+        check.Expect(waterFs.Contains("obsZBot") && waterFs.Contains("obsZTop")
+                  && waterFs.Contains("mix(1.0, oCnt > 0.5 ? (oSum / oCnt) : 0.0, mask)"),
+            "cx_flwater_fs guards obstacle lookup to the captured Z slab and fades dry fallback smoothly through mask");
+        check.Expect(waterVs.Contains("obsZBot") && waterVs.Contains("obsZTop")
+                  && waterVs.Contains("return 1.0 - mask;"),
+            "cx_flwater_vs guards obstacle lookup to the captured Z slab and fades dry fallback smoothly through mask");
         check.Expect(waterFs.Contains("rawDepth * rayZScale"),
             "cx_flwater_fs computes contact shoreBand from unrefracted 3D vertical depth");
         check.Expect(ripCs.Contains("dryH"),
@@ -1521,6 +1528,53 @@ internal static partial class FluidWater
             Water.Fluid.SetTransient(wasFluid);
             Reset();
         }
+    }
+
+    private static void CheckLargeQuadRefWaterZ(Checker check)
+    {
+        Water.Enabled.SetTransient(true);
+        Water.Fluid.SetTransient(true);
+        Reset();
+
+        // Single 320m x 320m sea quad (center at (160,160)), elevated courtyard fountain at Z=12m,
+        // and a closer opt-out pool at Z=20m that must be ignored.
+        ReadOnlySpan<FluidWaterBox> boxes =
+        [
+            new FluidWaterBox { MinX = 0f, MaxX = 320f, MinY = 0f, MaxY = 320f, WaterZ = 0f },
+            new FluidWaterBox { MinX = 20f, MaxX = 26f, MinY = 20f, MaxY = 26f, WaterZ = 12f },
+            new FluidWaterBox { MinX = 48f, MaxX = 52f, MinY = 48f, MaxY = 52f, WaterZ = 20f, OptOut = true },
+        ];
+        SetWaterBoxes(boxes);
+
+        // Player on promenade at (50, 50, 10): clamped dist to sea = 10m, fountain = 34m, sea center = 155m.
+        UpdateReferenceWaterZ(new Vector3(50f, 50f, 10f), force: true);
+        bool seaCap = TakeObstacleCapture(out _, out _, out _, out float seaZBot, out float seaZTop);
+        check.Expect(MathF.Abs(ReferenceWaterZ - 0f) < 1e-4f
+                  && seaCap
+                  && MathF.Abs(seaZBot - (0f - ObsZBelowM)) < 1e-4f
+                  && MathF.Abs(seaZTop - (0f + ObsZAboveM)) < 1e-4f,
+            $"clamped AABB RefWaterZ picks 320m sea (0m) over closer-center fountain (12m) and opt-out (20m) (got {ReferenceWaterZ:F2}, z={seaZBot:F2}..{seaZTop:F2})");
+
+        // Player walks right next to the upper fountain: switches to 12m and dirties obstacle capture.
+        UpdateReferenceWaterZ(new Vector3(23f, 23f, 12.2f));
+        bool fntCap = TakeObstacleCapture(out _, out _, out _, out float fntZBot, out float fntZTop);
+        check.Expect(MathF.Abs(ReferenceWaterZ - 12f) < 1e-4f
+                  && fntCap
+                  && MathF.Abs(fntZBot - (12f - ObsZBelowM)) < 1e-4f
+                  && MathF.Abs(fntZTop - (12f + ObsZAboveM)) < 1e-4f,
+            $"live UpdateReferenceWaterZ switches to upper fountain (12m) and dirties capture (got {ReferenceWaterZ:F2}, z={fntZBot:F2}..{fntZTop:F2})");
+
+        // Hysteresis: at (38.5, 23, 12), dist to sea = 12.0m and dist to fountain = 12.5m (< 1.5m margin).
+        UpdateReferenceWaterZ(new Vector3(38.5f, 23f, 12f));
+        check.Expect(MathF.Abs(ReferenceWaterZ - 12f) < 1e-4f
+                  && !TakeObstacleCapture(out _, out _, out _, out _, out _),
+            $"RefWaterZ hysteresis holds 12m tier within 1.5m switch margin without re-capturing (got {ReferenceWaterZ:F2})");
+
+        // Moving clearly back to the sea promenade (sea=10m, fountain=34m) switches cleanly back to 0m.
+        UpdateReferenceWaterZ(new Vector3(50f, 50f, 10f));
+        check.Expect(MathF.Abs(ReferenceWaterZ - 0f) < 1e-4f
+                  && TakeObstacleCapture(out _, out _, out _, out _, out _),
+            $"UpdateReferenceWaterZ switches back to sea (0m) past hysteresis margin (got {ReferenceWaterZ:F2})");
     }
 
     private static byte SliceCell(byte[] mask, int x, int y, int width) => mask.AsSpan(y * width, width)[x];
