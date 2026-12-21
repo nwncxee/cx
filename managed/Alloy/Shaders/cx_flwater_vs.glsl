@@ -38,10 +38,13 @@ flat out int vDraw;
 /// Water mesh vertices that extend slightly behind a quay wall, ship hull, or piling inherit
 /// the adjacent wet basin's openness instead of pinning to a hardcoded low amplitude, preventing
 /// water from glueing/hanging onto vertical walls or forming sharp 3D ridges across wave troughs.
-float CxFlVsOpenness(vec2 worldXY, out float wallProx)
+float CxFlVsOpenness(vec2 worldXY, float worldZ, out float wallProx)
 {
     wallProx = 0.0;
     if ((uFlCounts.z & 8) == 0) return 1.0;
+    float obsZBot = uFlOcean.w - CX_FL_OBS_Z_BELOW + 0.05;
+    float obsZTop = uFlOcean.w + CX_FL_OBS_Z_ABOVE - 0.05;
+    if (worldZ < obsZBot || worldZ > obsZTop) return 1.0;
     vec2 uv = CxFluidObsUv(worldXY);
     float mask = CxFluidObsMask(uv);
     if (mask <= 1e-4) return 1.0;
@@ -108,7 +111,7 @@ float CxFlVsOpenness(vec2 worldXY, out float wallProx)
     if (oCnt > 0.5)
         return mix(1.0, oSum / oCnt, mask);
 
-    return 0.0;
+    return 1.0 - mask;
 }
 
 void main()
@@ -142,7 +145,7 @@ void main()
     float wallProx = 0.0;
     float openness = flMode == 3 ? 1.0
                    : (flMode == 1 || flMode == 2 || isWaterfall) ? 0.0
-                   : (flatFactor > 0.01 ? CxFlVsOpenness(baseWorld.xy, wallProx) : 0.0);
+                   : (flatFactor > 0.01 ? CxFlVsOpenness(baseWorld.xy, baseWorld.z, wallProx) : 0.0);
     float riverW = flMode == 2 ? 1.0
                  : (flMode == 0 && hasAuthFlow) ? (1.0 - smoothstep(0.18, 0.58, openness))
                  : 0.0;

@@ -52,7 +52,7 @@ public sealed unsafe partial class AlloyRenderer
         public bool ObsCaptured, FlowSolved, NsReady;
         public Vector2 FlowSolvedBias;
         public Vector4 CapturedObsBounds;
-        public int ObsCandGen, ObsCandBoxGen, ObsCandWfClock;
+        public int ObsCandGen, ObsCandBoxGen, ObsCandKeyGen, ObsCandOwnClock, ObsCandWfClock;
         public int ObsCandOpaqueEnd, ObsCandCutoutEnd, ObsCandWaterEnd;
         public bool ObsCandBuilt;
         public ulong WallCacheSig;
@@ -847,12 +847,6 @@ public sealed unsafe partial class AlloyRenderer
         int totalVerts = 0;
         int runCount = 0;
         int boxCount = 0;
-        float nearestWaterZ = 0f;
-        float nearestWaterDistSq = float.MaxValue;
-        Vector3 focus = PlayerPos;
-        bool hasFocus = float.IsFinite(focus.X + focus.Y + focus.Z);
-        double waterZSum = 0.0;
-        int waterZCount = 0;
 
         // Solve for the finest UNIFORM maxEdge across all water tiles via exact Rust dry-run counts
         // (cached persistently per (range, rangeSig, scaleMm, edgeMm) across SubdivSig rebuilds so
@@ -917,20 +911,11 @@ public sealed unsafe partial class AlloyRenderer
             float sy = MathF.Sqrt(m.M21 * m.M21 + m.M22 * m.M22 + m.M23 * m.M23);
             uint scaleMm = FluidScaleKeyMm(MathF.Max(MathF.Max(sx, sy), 0.1f));
             bool activeWaterBox = SceneDb.PartEnabled[part] && SceneDb.ObjVisible[o];
-            float wz = m.Translation.Z;
-            float wx = m.Translation.X;
-            float wy = m.Translation.Y;
             int boxFirst = boxCount;
             if (activeWaterBox && VkFluidEnsureRangeMirror(s, range, rangeSig, ref lastMirrorRange, ref lastMirrorSig,
                                                            ref mirrorStride, ref mirrorVertCount, ref mirrorIdxCount)
                 && mirrorVertCount > 0 && mirrorStride >= 3)
             {
-                var p0 = new Vector3(s.MirrorVertScratch[0], s.MirrorVertScratch[1], s.MirrorVertScratch[2]);
-                Vector3 wp = Vector3.Transform(p0, m);
-                wx = wp.X;
-                wy = wp.Y;
-                wz = wp.Z;
-
                 // Extract horizontal water tile XY AABB and surface Z for per-object submersion detection,
                 // filtering out vertical waterfall vertices (|worldNormal.Z| <= 0.75).
                 // When one tile stitches both an upper and lower water plane (e.g., waterfall tiles like
@@ -1056,21 +1041,6 @@ public sealed unsafe partial class AlloyRenderer
                     }
                 }
             }
-            if (activeWaterBox && float.IsFinite(wz))
-            {
-                waterZSum += wz;
-                waterZCount++;
-                if (hasFocus && float.IsFinite(wx + wy))
-                {
-                    float dx = wx - focus.X, dy = wy - focus.Y;
-                    float d2 = dx * dx + dy * dy;
-                    if (d2 < nearestWaterDistSq)
-                    {
-                        nearestWaterDistSq = d2;
-                        nearestWaterZ = wz;
-                    }
-                }
-            }
 
             int avail = Math.Min(s.SubdivVerts.Length, FluidSubdivMaxVerts) - totalVerts;
             if (avail <= 0) break;
@@ -1160,38 +1130,11 @@ public sealed unsafe partial class AlloyRenderer
             out int waterfallRunCount);
         runCount = VkFluidReleaseUprightRuns(s.SubdivRuns, runCount, s.WfMatchBySlot);
 
-        // Compute reference water Z strictly from kept (non-opted-out) boxes so opt-out stock pools never skew it.
-        nearestWaterZ = 0f;
-        nearestWaterDistSq = float.MaxValue;
-        waterZSum = 0.0;
-        waterZCount = 0;
-        for (int bi = 0; bi < boxCount; bi++)
-        {
-            ref readonly FluidWaterBox b = ref s.WaterBoxScratch[bi];
-            if (!float.IsFinite(b.WaterZ)) continue;
-            waterZSum += b.WaterZ;
-            waterZCount++;
-            if (hasFocus)
-            {
-                float cx = 0.5f * (b.MinX + b.MaxX);
-                float cy = 0.5f * (b.MinY + b.MaxY);
-                float dx = cx - focus.X, dy = cy - focus.Y;
-                float d2 = dx * dx + dy * dy;
-                if (d2 < nearestWaterDistSq)
-                {
-                    nearestWaterDistSq = d2;
-                    nearestWaterZ = b.WaterZ;
-                }
-            }
-        }
-        if (nearestWaterDistSq < float.MaxValue)
-            FluidWater.SetReferenceWaterZ(nearestWaterZ);
-        else if (waterZCount > 0)
-            FluidWater.SetReferenceWaterZ((float)(waterZSum / waterZCount));
-
         a.WaterBoxCount = boxCount;
         FluidWater.SetWaterBoxes(boxCount > 0 ? s.WaterBoxScratch.AsSpan(0, boxCount) : default);
+        FluidWater.UpdateReferenceWaterZ(PlayerPos, force: true);
 
+        bool geomChanged = a.SubdivSig != sig;
         if (totalVerts > 0)
         {
             long vboBytes = (long)totalVerts * FluidSubdivVertBytes;
@@ -1215,6 +1158,8 @@ public sealed unsafe partial class AlloyRenderer
             a.SubdivMaxEdge = maxEdge;
             a.SubdivReady = true;
             VkFluidPublishOwnedSlots(s, runCount);
+            if (geomChanged && a.ObsCaptured)
+                FluidWater.MarkObstacleDirty();
         }
         else
         {
@@ -1225,6 +1170,8 @@ public sealed unsafe partial class AlloyRenderer
             a.SubdivVertCount = 0;
             a.SubdivMaxEdge = 0f;
             VkFluidPublishOwnedSlots(s, 0);
+            if (geomChanged && a.ObsCaptured)
+                FluidWater.MarkObstacleDirty();
         }
     }
 
@@ -1577,6 +1524,7 @@ public sealed unsafe partial class AlloyRenderer
         // 1. Sync subdivided scene water VBO FIRST so refWaterZ and river boxes reflect the live water meshes.
         VkFluidSubdivSync(vk, s, _gBlendEnd, _gWaterEnd, log);
         FluidWater.UpdateRiverFocus(PlayerPos);
+        FluidWater.UpdateReferenceWaterZ(PlayerPos);
 
         int blockBytes = Std140.BlockBytes<FluidBlock>();
         int align = Math.Max(vk.UniformAlign, FluidUboAlignFloor);
@@ -2572,6 +2520,7 @@ public sealed unsafe partial class AlloyRenderer
     {
         ref VkFluidArea a = ref s.Area.Current;
         if (a.ObsCandBuilt && a.ObsCandGen == StaticDbSetGen && a.ObsCandBoxGen == StaticBoxGen
+            && a.ObsCandKeyGen == _orderSort.StaticKeyGen && a.ObsCandOwnClock == FluidWater.WaterOwnClock
             && a.ObsCandWfClock == FluidWater.WaterfallClock)
             return;
         int n = 0;
@@ -2586,6 +2535,8 @@ public sealed unsafe partial class AlloyRenderer
         a.ObsCandWaterEnd = n;
         a.ObsCandGen = StaticDbSetGen;
         a.ObsCandBoxGen = StaticBoxGen;
+        a.ObsCandKeyGen = _orderSort.StaticKeyGen;
+        a.ObsCandOwnClock = FluidWater.WaterOwnClock;
         a.ObsCandWfClock = FluidWater.WaterfallClock;
         a.ObsCandBuilt = true;
     }
@@ -2601,8 +2552,9 @@ public sealed unsafe partial class AlloyRenderer
             int recipe = _oDbRecipe[slot];
             if (waterPass)
             {
-                if (!VkWaterShedsCover(_oCls[slot], _oDst[slot])) continue;
-                if (ContentPrograms.IsWaterWanted(DrawRecipe.Feat(recipe))) continue;
+                bool fluidOwned = FluidWater.IsFluidOwnedSlot(slot);
+                if (!fluidOwned && !VkWaterShedsCover(_oCls[slot], _oDst[slot])) continue;
+                if (VkWaterIsHostedContent(DrawRecipe.Feat(recipe))) continue;
             }
             int part = _oDbPart[slot];
             if (!SceneDb.Parts.LiveAt(part) || SceneDb.PartMerged[part]) continue;
@@ -2720,8 +2672,9 @@ public sealed unsafe partial class AlloyRenderer
             int recipe = _oDbRecipe[slot];
             if (waterPass)
             {
-                if (!VkWaterShedsCover(_oCls[slot], _oDst[slot])) continue;
-                if (ContentPrograms.IsWaterWanted(DrawRecipe.Feat(recipe))) continue;
+                bool fluidOwned = FluidWater.IsFluidOwnedSlot(slot);
+                if (!fluidOwned && !VkWaterShedsCover(_oCls[slot], _oDst[slot])) continue;
+                if (VkWaterIsHostedContent(DrawRecipe.Feat(recipe))) continue;
             }
             if (_gate[slot].EnrollGen == 0 || _gate[slot].RecEnroll != _gate[slot].EnrollGen) continue;
             int part = _oDbPart[slot];

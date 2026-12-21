@@ -149,6 +149,7 @@ internal sealed class FluidWaterState
     public Vector3 PrevFocus;
     public uint LastScene;
     public float RefWaterZ;
+    public bool HasRefWaterZ;
 
     public readonly Vector4[] MoverPos = new Vector4[FluidWater.MaxMovers];
     public readonly Vector4[] MoverVel = new Vector4[FluidWater.MaxMovers];
@@ -368,6 +369,7 @@ internal static partial class FluidWater
         s.PrevWakeCount = 0;
         s.LastScene = 0;
         s.RefWaterZ = 0f;
+        s.HasRefWaterZ = false;
         s.LastFrameDt = 0f;
         ClearWetness(s);
         ClearBuoyancy(s);
@@ -722,16 +724,99 @@ internal static partial class FluidWater
         s.Last.FftReady = (byte)(ready ? 1 : 0);
     }
 
+    /// <summary>Distance hysteresis (m) before <see cref="UpdateReferenceWaterZ"/> switches the active
+    /// obstacle capture elevation band to another water tier.</summary>
+    private const float RefWaterZSwitchMarginM = 1.5f;
+
     /// <summary>Update the reference water surface elevation in meters (packed into <c>uFlOcean.w</c>).</summary>
     internal static void SetReferenceWaterZ(float waterZ)
     {
         if (!float.IsFinite(waterZ)) return;
         FluidWaterState s = _s;
         nint core = s.EnsureCore();
-        if (MathF.Abs(waterZ - s.RefWaterZ) > 0.25f)
+        if (!s.HasRefWaterZ || MathF.Abs(waterZ - s.RefWaterZ) > 0.25f)
             MarkObstacleDirty();
         s.RefWaterZ = waterZ;
+        s.HasRefWaterZ = true;
         if (core != 0) RustHost.FluidWaterSetWaterZ(core, waterZ);
+    }
+
+    /// <summary>Select the reference water elevation closest to <paramref name="focus"/> using clamped 3D AABB
+    /// distance across non-opted-out <paramref name="boxes"/> (falls back to mean elevation when focus is non-finite).</summary>
+    internal static bool TryPickReferenceWaterZ(ReadOnlySpan<FluidWaterBox> boxes, Vector3 focus, out float waterZ)
+    {
+        bool hasFocus = float.IsFinite(focus.X + focus.Y + focus.Z);
+        float bestZ = 0f;
+        float bestDistSq = float.MaxValue;
+        double zSum = 0.0;
+        int zCount = 0;
+        for (int i = 0; i < boxes.Length; i++)
+        {
+            ref readonly FluidWaterBox b = ref boxes[i];
+            if (b.OptOut || !float.IsFinite(b.WaterZ)) continue;
+            zSum += b.WaterZ;
+            zCount++;
+            if (hasFocus && float.IsFinite(b.MinX + b.MaxX + b.MinY + b.MaxY))
+            {
+                float cx = Math.Clamp(focus.X, b.MinX, b.MaxX);
+                float cy = Math.Clamp(focus.Y, b.MinY, b.MaxY);
+                float dx = focus.X - cx, dy = focus.Y - cy, dz = focus.Z - b.WaterZ;
+                float d2 = dx * dx + dy * dy + dz * dz;
+                if (d2 < bestDistSq)
+                {
+                    bestDistSq = d2;
+                    bestZ = b.WaterZ;
+                }
+            }
+        }
+        if (bestDistSq < float.MaxValue)
+        {
+            waterZ = bestZ;
+            return true;
+        }
+        if (zCount > 0)
+        {
+            waterZ = (float)(zSum / zCount);
+            return true;
+        }
+        waterZ = 0f;
+        return false;
+    }
+
+    /// <summary>Track the nearest water elevation tier to <paramref name="focus"/> using clamped AABB distance
+    /// with hysteresis so giant single-quad seas win at the shoreline without oscillating at tier midpoints.
+    /// Hot: allocates nothing.</summary>
+    internal static void UpdateReferenceWaterZ(Vector3 focus, bool force = false)
+    {
+        FluidWaterState s = _s;
+        int n = s.WaterBoxCount;
+        if (n <= 0) return;
+        ReadOnlySpan<FluidWaterBox> boxes = s.WaterBoxes.AsSpan(0, n);
+        if (!TryPickReferenceWaterZ(boxes, focus, out float bestZ)) return;
+
+        if (!force && s.HasRefWaterZ && MathF.Abs(bestZ - s.RefWaterZ) > 0.25f
+            && float.IsFinite(focus.X + focus.Y + focus.Z))
+        {
+            float bestDistSq = float.MaxValue;
+            float curTierDistSq = float.MaxValue;
+            for (int i = 0; i < n; i++)
+            {
+                ref readonly FluidWaterBox b = ref boxes[i];
+                if (b.OptOut || !float.IsFinite(b.WaterZ) || !float.IsFinite(b.MinX + b.MaxX + b.MinY + b.MaxY))
+                    continue;
+                float cx = Math.Clamp(focus.X, b.MinX, b.MaxX);
+                float cy = Math.Clamp(focus.Y, b.MinY, b.MaxY);
+                float dx = focus.X - cx, dy = focus.Y - cy, dz = focus.Z - b.WaterZ;
+                float d2 = dx * dx + dy * dy + dz * dz;
+                if (d2 < bestDistSq) bestDistSq = d2;
+                if (MathF.Abs(b.WaterZ - s.RefWaterZ) <= 0.25f && d2 < curTierDistSq)
+                    curTierDistSq = d2;
+            }
+            if (curTierDistSq < float.MaxValue
+                && MathF.Sqrt(bestDistSq) + RefWaterZSwitchMarginM >= MathF.Sqrt(curTierDistSq))
+                return;
+        }
+        SetReferenceWaterZ(bestZ);
     }
 
     /// <summary>Record the union XY bounds of all authored water meshes in the current area (called once per area
@@ -1304,6 +1389,7 @@ internal static partial class FluidWater
             s.HasPrevFocus = false;
             s.PrevWakeCount = 0;
             s.RefWaterZ = 0f;
+            s.HasRefWaterZ = false;
             ClearWetness(s);
             ClearBuoyancy(s);
             ClearCameraUnderwater(s);

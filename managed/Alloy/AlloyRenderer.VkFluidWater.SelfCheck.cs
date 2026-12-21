@@ -160,6 +160,10 @@ public sealed unsafe partial class AlloyRenderer
 
             // 12. Bobbing static placeables update cull boxes without thrashing StaticBoxGen / StaticBatchGen.
             CheckStaticBobbingBoxGen(check);
+
+            // 13. Lazy reclassification into Water invalidates ObsStaticCands via StaticKeyGen/WaterOwnClock
+            //     and keeps fluid-owned water slots in s.WaterDep regardless of blend destination.
+            CheckFluidObsStaticCandReclass(check);
         }
         finally
         {
@@ -1047,6 +1051,157 @@ public sealed unsafe partial class AlloyRenderer
             if (worldScene.Value != 0 && SceneDb.Scenes.Valid(worldScene))
             {
                 SceneDb.SceneObjects[worldScene.Index] = prevList;
+                SceneDb.SceneIsWorld[worldScene.Index] = false;
+                SceneDb.Scenes.Free(worldScene);
+            }
+            if (model != null) DrawRecipe.Forget(model);
+            DrawRecipe.Pump();
+            DrawRecipe.Pump();
+            MeshArena.FrameEdgeForCheck();
+            SceneDb.Objects.TakeDirty();
+            SceneDb.Parts.TakeDirty();
+        }
+    }
+
+    /// <summary>Regression check verifying that reclassifying a static mesh into <see cref="AlloyClass.Water"/>
+    /// (bumping <c>_orderSort.StaticKeyGen</c> and <see cref="FluidWater.WaterOwnClock"/> without moving
+    /// <see cref="StaticDbSetGen"/> or <see cref="StaticBoxGen"/>) rebuilds <c>ObsStaticCands</c> so the mesh
+    /// leaves <c>SolidDep</c> and enters <c>WaterDep</c>, and that fluid-owned water slots stay eligible in
+    /// <c>WaterDep</c> even when <c>_oDst</c> is additive (<see cref="Issue.AuroraOne"/>).</summary>
+    private static void CheckFluidObsStaticCandReclass(Checker check)
+    {
+        int opaqueCls = (int)AlloyClass.Opaque;
+        int cutoutCls = (int)AlloyClass.Cutout;
+        int waterCls = (int)AlloyClass.Water;
+        int keepOStart = _clsStart[opaqueCls], keepOEnd = _clsEnd[opaqueCls];
+        int keepCStart = _clsStart[cutoutCls], keepCEnd = _clsEnd[cutoutCls];
+        int keepWStart = _clsStart[waterCls], keepWEnd = _clsEnd[waterCls];
+        int keepOrder0 = _order[0];
+        int keepKeyGen = _orderSort.StaticKeyGen;
+        int keepStaticDbSetGen = StaticDbSetGen;
+        int keepStaticBoxGen = StaticBoxGen;
+        DbId worldScene = default, obj = default, part = default;
+        Mdl.ModelDef? model = null;
+        int slot = -1;
+        byte keepSlotCls = 0, keepSlotDst = 0;
+        try
+        {
+            worldScene = SceneDb.Scenes.Alloc();
+            obj = SceneDb.Objects.Alloc();
+            part = SceneDb.Parts.Alloc();
+            if (worldScene.IsNull || obj.IsNull || part.IsNull)
+            {
+                check.Expect(false, "allocated temporary SceneDb records for ObsStaticCands reclass check");
+                return;
+            }
+            int sci = worldScene.Index, oi = obj.Index, pi = part.Index;
+            SceneDb.SceneIsWorld[sci] = true;
+            var mesh = new Mdl.MeshDef
+            {
+                // Include a vertical edge skirt so IsSheet() is false and RecipeFlag.Wash does not skip
+                // the mesh during Phase 1 (Opaque), matching real water meshes with lips/curtains.
+                Positions = [new(0f, 0f, 0f), new(320f, 0f, 0f), new(320f, 320f, 0f), new(0f, 320f, 0f), new(0f, 0f, -1f), new(320f, 0f, -1f)],
+                Normals = [Vector3.UnitZ, Vector3.UnitZ, Vector3.UnitZ, Vector3.UnitZ, -Vector3.UnitY, -Vector3.UnitY],
+                Indices = [0u, 1u, 2u, 0u, 2u, 3u, 0u, 4u, 5u, 0u, 5u, 1u],
+                BMin = new(0f, 0f, -1f),
+                BMax = new(320f, 320f, 0f),
+                Textures = ["", "", "", ""],
+            };
+            model = new Mdl.ModelDef
+            {
+                Name = "cx_fluid_obs_reclass_check",
+                ContentHash = 0x0B5C_A4D1uL,
+                Nodes =
+                [
+                    new Mdl.NodeDef { Name = "root", Index = 0, Kind = Mdl.NodeKind.Dummy },
+                    new Mdl.NodeDef { Name = "sea", Index = 1, Parent = 0, Kind = Mdl.NodeKind.TriMesh, Mesh = mesh },
+                ],
+            };
+            int recipe = DrawRecipe.Intern(model, 1, plan: false);
+            check.Expect(recipe >= 0 && DrawRecipe.Range(recipe) > 0,
+                "ObsStaticCands reclass fixture interned a resident MeshArena range");
+            if (recipe < 0 || DrawRecipe.Range(recipe) <= 0) return;
+
+            DbFeed.InitObject(oi);
+            DbFeed.InitPart(pi);
+            SceneDb.ObjKindOf[oi] = ObjKind.Model;
+            SceneDb.ObjModel[oi] = model;
+            SceneDb.ObjScene[oi] = worldScene;
+            SceneDb.ObjFlags[oi] = ObjFlag.Static;
+            SceneDb.ObjWorld[oi] = Matrix4x4.Identity;
+            SceneDb.ObjTint[oi] = Vector4.One;
+            SceneDb.ObjVisible[oi] = true;
+            SceneDb.ObjPartFirst[oi] = pi;
+            SceneDb.ObjPartCount[oi] = 1;
+            SceneDb.PartObj[pi] = obj;
+            SceneDb.PartModel[pi] = model;
+            SceneDb.PartNode[pi] = 1;
+            SceneDb.PartWorld[pi] = Matrix4x4.Identity;
+            SceneDb.PartEnabled[pi] = true;
+            SceneDb.PartMerged[pi] = false;
+            SceneDb.PartFade[pi] = 1f;
+            SceneDb.PartAlpha[pi] = 1f;
+            DrawRecipe.Assign(pi, recipe);
+            slot = DbSeat(pi, recipe);
+            if (slot < 0)
+            {
+                check.Expect(false, "seated static water quad for ObsStaticCands reclass check");
+                return;
+            }
+            keepSlotCls = _oCls[slot];
+            keepSlotDst = _oDst[slot];
+            _gate[slot].RecEnroll = _gate[slot].EnrollGen;
+
+            // Phase 1: initially classified as Opaque (before lazy .txi arrives).
+            var st = new VkFluidWaterState();
+            _oCls[slot] = (byte)AlloyClass.Opaque;
+            _order[0] = slot;
+            _clsStart[opaqueCls] = 0; _clsEnd[opaqueCls] = 1;
+            _clsStart[cutoutCls] = 1; _clsEnd[cutoutCls] = 1;
+            _clsStart[waterCls] = 1; _clsEnd[waterCls] = 1;
+            FluidWater.ClearFluidOwned();
+            VkFluidEnsureObsStaticCands(st);
+            ref VkFluidArea a = ref st.Area.Current;
+            bool inOpaque0 = a.ObsCandOpaqueEnd == 1 && st.ObsStaticCands[0].Slot == slot;
+            bool inWater0 = a.ObsCandWaterEnd > a.ObsCandCutoutEnd;
+            check.Expect(inOpaque0 && !inWater0,
+                $"initial Opaque slot files in ObsStaticCands opaque slice only (opaqueEnd={a.ObsCandOpaqueEnd}, waterEnd={a.ObsCandWaterEnd})");
+
+            // Phase 2: reclassified to Water and marked fluid-owned with additive dst; StaticDbSetGen and StaticBoxGen stay unchanged.
+            int genBefore = StaticDbSetGen, boxGenBefore = StaticBoxGen;
+            _oCls[slot] = (byte)AlloyClass.Water;
+            _oDst[slot] = Issue.AuroraOne;
+            _clsStart[opaqueCls] = 0; _clsEnd[opaqueCls] = 0;
+            _clsStart[cutoutCls] = 0; _clsEnd[cutoutCls] = 0;
+            _clsStart[waterCls] = 0; _clsEnd[waterCls] = 1;
+            FluidWater.SetFluidOwnedSlots([slot]);
+            _orderSort.StaticKeyGen++;
+            VkFluidEnsureObsStaticCands(st);
+            bool movedToWater = a.ObsCandOpaqueEnd == 0 && a.ObsCandCutoutEnd == 0
+                             && a.ObsCandWaterEnd == 1 && st.ObsStaticCands[0].Slot == slot;
+            check.Expect(StaticDbSetGen == genBefore && StaticBoxGen == boxGenBefore && movedToWater,
+                $"StaticKeyGen/WaterOwnClock rebuilds ObsStaticCands into water slice and admits fluid-owned AuroraOne water (opaqueEnd={a.ObsCandOpaqueEnd}, waterEnd={a.ObsCandWaterEnd})");
+        }
+        finally
+        {
+            FluidWater.ClearFluidOwned();
+            _clsStart[opaqueCls] = keepOStart; _clsEnd[opaqueCls] = keepOEnd;
+            _clsStart[cutoutCls] = keepCStart; _clsEnd[cutoutCls] = keepCEnd;
+            _clsStart[waterCls] = keepWStart; _clsEnd[waterCls] = keepWEnd;
+            _order[0] = keepOrder0;
+            _orderSort.StaticKeyGen = keepKeyGen;
+            StaticDbSetGen = keepStaticDbSetGen;
+            StaticBoxGen = keepStaticBoxGen;
+            if (slot >= 0) { _oCls[slot] = keepSlotCls; _oDst[slot] = keepSlotDst; }
+            if (part.Value != 0 && SceneDb.Parts.Valid(part))
+            {
+                DrawRecipe.Assign(part.Index, -1);
+                DbRelease(part.Index);
+                SceneDb.Parts.Free(part);
+            }
+            if (obj.Value != 0 && SceneDb.Objects.Valid(obj)) SceneDb.Objects.Free(obj);
+            if (worldScene.Value != 0 && SceneDb.Scenes.Valid(worldScene))
+            {
                 SceneDb.SceneIsWorld[worldScene.Index] = false;
                 SceneDb.Scenes.Free(worldScene);
             }

@@ -351,10 +351,13 @@ vec2 CxFlFoamWarp(vec2 p, vec2 drift, float t)
 /// Sample smooth obstacle wall proximity, wet-only basin fetch openness [0..1], and optional outward wall normal
 /// in one 4-tap fetch: dry texels (a < -0.5) count as wall proximity 1.0 and are excluded from the openness average.
 /// Passing <c>wantWallN = false</c> skips the 4x sin/cos wall-normal decode on calm ocean/harbor pixels.
-float CxFlObsSample(vec2 worldXY, bool wantWallN, out float openness, out vec2 wallN)
+float CxFlObsSample(vec2 worldXY, float worldZ, bool wantWallN, out float openness, out vec2 wallN)
 {
     openness = 1.0;
     wallN = vec2(0.0);
+    float obsZBot = uFlOcean.w - CX_FL_OBS_Z_BELOW + 0.05;
+    float obsZTop = uFlOcean.w + CX_FL_OBS_Z_ABOVE - 0.05;
+    if (worldZ < obsZBot || worldZ > obsZTop) return 0.0;
     vec2 uv = CxFluidObsUv(worldXY);
     float mask = CxFluidObsMask(uv);
     if (mask <= 1e-4) return 0.0;
@@ -409,7 +412,7 @@ float CxFlObsSample(vec2 worldXY, bool wantWallN, out float openness, out vec2 w
                 oCnt += 1.0;
             }
         }
-        openness = oCnt > 0.5 ? mix(1.0, oSum / oCnt, mask) : 0.0;
+        openness = mix(1.0, oCnt > 0.5 ? (oSum / oCnt) : 0.0, mask);
     }
     return (isnan(e) || isinf(e)) ? 0.0 : e * mask;
 }
@@ -728,7 +731,7 @@ void main()
         {
             float preOpen;
             vec2 preWallN;
-            CxFlObsSample(vBaseXY, false, preOpen, preWallN);
+            CxFlObsSample(vBaseXY, vWorld.z - vDispZ, false, preOpen, preWallN);
             riverW = 1.0 - smoothstep(0.18, 0.58, preOpen);
         }
         else
@@ -867,7 +870,7 @@ void main()
     float openness = 1.0;
     vec2 obsWallN = vec2(0.0);
     bool wantWallN = flowSpeed > 0.35 || flowMapFoam > 0.05;
-    float obsEdge = (obsReady && flatFactor > 0.01) ? CxFlObsSample(vWorld.xy + foamWarp * 0.65, wantWallN, openness, obsWallN) : 0.0;
+    float obsEdge = (obsReady && flatFactor > 0.01) ? CxFlObsSample(vWorld.xy + foamWarp * 0.65, vWorld.z - vDispZ, wantWallN, openness, obsWallN) : 0.0;
 
     // Bank friction: river flow runs fastest along the center channel and slows naturally along banks & rocks.
     float bankSlow = mix(1.0, 0.42, obsEdge);
