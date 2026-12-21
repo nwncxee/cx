@@ -19,7 +19,7 @@ layout(location = 3) in float aDraw;
 uniform mat4 uVP;
 uniform vec4 uFlFlow;           // xy = unit flow dir, z = speed (m/s), w = space (0=uv, 1=local, 2=world)
 uniform vec4 uFlFlowTune;       // x = turbulence, y = foamMult, z = mode (0=auto, 1=calm, 2=river, 3=ocean), w = hasFlowMap
-uniform vec4 uFlMatter;         // x = viscosity (0 = water .. 1 = syrup), y = thickness, z = clarity mult, w = unused
+uniform vec4 uFlMatter;         // x = viscosity (0 = water .. 1 = syrup), y = thickness, z = clarity mult, w = texture weight (fragment stage)
 uniform sampler2D uFlOceanC0;   // FFT Cascade 0: (Dx0, Dy0, Dz0, fold)
 uniform sampler2D uFlOceanC1;   // FFT Cascade 1: (Dz1, Sx1, Sy1, Vz0)
 uniform sampler2D uFlSim;       // Local interactive ripple/wake clipmap: (h, vh, foam, energy)

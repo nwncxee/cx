@@ -45,12 +45,14 @@ public sealed class MtrDef
     public int FluidMode;
     public float FluidTurbulence = 1f, FluidFoam = 1f;
     /// <summary><c>cx_fluid_viscosity</c> (0 = water .. 1 = syrup), <c>cx_fluid_thickness</c> (0 = see-through ..
-    /// 1 = opaque body) and <c>cx_fluid_clarity</c> (a multiplier on <c>water.clarity</c>) of this one material.</summary>
-    public bool HasFluidViscosity, HasFluidThickness, HasFluidClarity;
+    /// 1 = opaque body), <c>cx_fluid_clarity</c> (a multiplier on <c>water.clarity</c>) and <c>cx_fluid_texture</c>
+    /// (0 = the liquid takes only the diffuse texture's average hue .. 1 = its body is that texture; unauthored, it
+    /// follows the thickness) of this one material.</summary>
+    public bool HasFluidViscosity, HasFluidThickness, HasFluidClarity, HasFluidTexture;
     /// <summary><c>cx_fluid_surface 1</c>: CX draws this material as a fluid surface whatever it is in vanilla --
     /// a plain or custom-shader material that is not water there (see <c>DrawRecipe.DeclaredWater</c>).</summary>
     public bool FluidSurface;
-    public float FluidViscosity, FluidThickness, FluidClarity = 1f;
+    public float FluidViscosity, FluidThickness, FluidClarity = 1f, FluidTexture;
     /// <summary>Optional <c>texture12</c> RG flowmap (<c>RG</c>=dir, <c>B</c>=speed, <c>A</c>=foam mask).</summary>
     public string FluidFlowMap => Textures[12].Equals("null", StringComparison.OrdinalIgnoreCase) ? "" : Textures[12];
 
@@ -288,6 +290,12 @@ public sealed class MtrDef
                 m.HasFluidParams = true;
                 m.HasFluidClarity = true;
                 m.FluidClarity = vals[0];
+            }
+            else if (pn.Equals("cx_fluid_texture", StringComparison.OrdinalIgnoreCase) && vals.Count > 0)
+            {
+                m.HasFluidParams = true;
+                m.HasFluidTexture = true;
+                m.FluidTexture = vals[0];
             }
         }
     }

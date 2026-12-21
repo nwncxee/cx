@@ -223,7 +223,7 @@ public struct CxFluidBuoyancyTableEntry
     public uint StrengthMilli;
 }
 
-/// <summary>One parsed <c>cx_water.2da</c> per-body / per-zone override row returned from Rust (80 bytes).</summary>
+/// <summary>One parsed <c>cx_water.2da</c> per-body / per-zone override row returned from Rust (84 bytes).</summary>
 [StructLayout(LayoutKind.Sequential)]
 public struct CxFluidWaterZoneRow
 {
@@ -247,6 +247,7 @@ public struct CxFluidWaterZoneRow
     public float Viscosity;
     public float Thickness;
     public float Clarity;
+    public float Texture;
 }
 
 /// <summary>One horizontal water surface box passed to Rust connected-body labeling and claiming (24 bytes).</summary>
@@ -527,6 +528,8 @@ public static unsafe partial class RustHost
         byte hasThickness,
         float clarity,
         byte hasClarity,
+        float texture,
+        byte hasTexture,
         Vector4* outMatter);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
@@ -847,6 +850,7 @@ public static unsafe partial class RustHost
     public const uint FluidWaterRowHasVisc = 1u << 7;
     public const uint FluidWaterRowHasThick = 1u << 8;
     public const uint FluidWaterRowHasClarity = 1u << 9;
+    public const uint FluidWaterRowHasTexture = 1u << 10;
 
     /// <summary>Resolve effective buoyancy strength in <c>[0..2000]</c> milli-units via Verus-verified Rust.</summary>
     public static uint FluidWaterBuoyancyResolveStrengthMilli(
@@ -1140,12 +1144,14 @@ public static unsafe partial class RustHost
         return p;
     }
 
-    /// <summary>Sanitize and pack MTR <c>cx_fluid_viscosity</c> / <c>cx_fluid_thickness</c> / <c>cx_fluid_clarity</c>
-    /// into <c>uFlMatter</c> (viscosity, thickness, clarity multiplier, 0) via Rust. Plain water is (0, 0, 1, 0).</summary>
+    /// <summary>Sanitize and pack MTR <c>cx_fluid_viscosity</c> / <c>cx_fluid_thickness</c> / <c>cx_fluid_clarity</c> /
+    /// <c>cx_fluid_texture</c> into <c>uFlMatter</c> (viscosity, thickness, clarity multiplier, texture weight) via Rust.
+    /// Plain water is (0, 0, 1, -1): a texture weight below 0 follows the thickness.</summary>
     internal static Vector4 FluidWaterPackMatterParams(
-        float viscosity, bool hasViscosity, float thickness, bool hasThickness, float clarity, bool hasClarity)
+        float viscosity, bool hasViscosity, float thickness, bool hasThickness, float clarity, bool hasClarity,
+        float texture, bool hasTexture)
     {
-        Vector4 m = new(0f, 0f, 1f, 0f);
+        Vector4 m = new(0f, 0f, 1f, -1f);
         _ = cx_fluid_pack_matter_params(
             viscosity,
             hasViscosity ? (byte)1 : (byte)0,
@@ -1153,6 +1159,8 @@ public static unsafe partial class RustHost
             hasThickness ? (byte)1 : (byte)0,
             clarity,
             hasClarity ? (byte)1 : (byte)0,
+            texture,
+            hasTexture ? (byte)1 : (byte)0,
             &m);
         return m;
     }

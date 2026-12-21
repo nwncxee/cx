@@ -27,7 +27,7 @@ flat in int vDraw;
 #include "cx_border.glsl"
 #include "cx_fluidblk.glsl"
 
-uniform sampler2D uTex;        // water diffuse (low-mip sample preserves biome/lava/swamp/sea hue)
+uniform sampler2D uTex;        // material diffuse: its average hue tints water, and uFlMatter.w draws the texture itself
 uniform sampler2D uFbColor;    // linear HDR scene snapshot
 uniform sampler2D uFbDepth;    // reversed scene depth (read only via CxMarchZ / CxRayIntersect / CxReflectionCoords)
 uniform sampler2D uNoise;      // engine solid_noise texture
@@ -47,7 +47,7 @@ uniform mat4 uProj;
 uniform vec2 uNearFar;
 uniform vec4 uFlFlow;          // xy = unit flow dir, z = speed (m/s), w = space (0=channel, 1=local, 2=world, 3=uv)
 uniform vec4 uFlFlowTune;      // x = turbulence, y = foamMult, z = mode (0=auto, 1=calm, 2=river, 3=ocean), w = hasFlowMap
-uniform vec4 uFlMatter;        // x = viscosity (0 = water .. 1 = syrup), y = thickness (0 = see-through .. 1 = opaque body), z = clarity mult, w = unused
+uniform vec4 uFlMatter;        // x = viscosity (0 = water .. 1 = syrup), y = thickness (0 = see-through .. 1 = opaque body), z = clarity mult, w = texture weight (0 = average hue only .. 1 = the diffuse texture is the body; < 0 = follow thickness)
 uniform int uEnvOk;
 uniform int uViz;
 uniform int uCapture;
@@ -586,6 +586,11 @@ void main()
     vec3 baseNrm = normalize(vNrm);
     float flatFactor = smoothstep(0.76, 0.96, abs(baseNrm.z));
 
+    // Screen derivatives of the material UV and of the undisplaced world XY, taken before any branch: together
+    // they turn a world-space offset (a flow drift, a wave's lean) into the UV offset that moves the texture by it.
+    vec2 texDx = dFdx(vUV), texDy = dFdy(vUV);
+    vec2 texWx = dFdx(vBaseXY), texWy = dFdy(vBaseXY);
+
     vec3 V = normalize(uEyePos - vWorld);
     float viewDist = length(uEyePos - vWorld);
     float baseNdotV = max(dot(baseNrm, V), 0.0);
@@ -642,6 +647,7 @@ void main()
     // and whips up no foam; a thick one hides what lies under it however shallow it is.
     float matVisc = clamp(uFlMatter.x, 0.0, 1.0);
     float matThick = clamp(uFlMatter.y, 0.0, 1.0);
+    float matTex = uFlMatter.w < 0.0 ? matThick : clamp(uFlMatter.w, 0.0, 1.0);
     float flowTurb = clamp(uFlFlowTune.x, 0.0, 2.0) * (1.0 - matVisc);
     float flowFoamMult = clamp(uFlFlowTune.y, 0.0, 2.0) * (1.0 - matVisc);
     bool hasFlowMap = !isWaterfall && uFlFlowTune.w > 0.5;
@@ -1077,6 +1083,35 @@ void main()
     vec4 baseTexel = textureLod(uTex, vec2(0.5), 20.0);
     vec4 waterBase = vec4(CxLinear(baseTexel.rgb), baseTexel.a);
 
+    // cx_fluid_texture: the material's own diffuse texture as the liquid's body, carried by the liquid -- it leans
+    // with the waves and drifts down the current in two half-cycle phases, so a flowing texture never stretches
+    // and stays registered to its mesh on average.
+    vec3 texBody = waterBase.rgb;
+    if (matTex > 0.001)
+    {
+        float texDet = texWx.x * texWy.y - texWy.x * texWx.y;
+        float texSpan = length(texWx) * length(texWy);
+        // An upright or edge-on face has no world XY footprint to carry an offset: its texture fades to standing still.
+        float texCarry = (texSpan > 1e-12 && abs(texDet) > 1e-12) ? smoothstep(0.004, 0.03, abs(texDet) / texSpan) : 0.0;
+        if (texCarry <= 0.0) texDet = 1.0;
+        vec2 texLean = N.xy * (0.30 * (1.0 - 0.6 * matVisc) * texCarry);
+        vec2 texDrift = effFlowSpeed > 0.03 ? flowDir * (min(effFlowSpeed, 3.0) * texCarry) : vec2(0.0);
+        const float texCycle = 0.25;
+        float texPh = fract(simT * texCycle);
+        vec2 texOff0 = texLean - texDrift * ((texPh - 0.5) / texCycle * 0.5);
+        vec2 texOff1 = texLean - texDrift * ((fract(texPh + 0.5) - 0.5) / texCycle * 0.5);
+        vec2 texS0 = vec2(texOff0.x * texWy.y - texOff0.y * texWy.x, texOff0.y * texWx.x - texOff0.x * texWx.y) / texDet;
+        vec2 texS1 = vec2(texOff1.x * texWy.y - texOff1.y * texWy.x, texOff1.y * texWx.x - texOff1.x * texWx.y) / texDet;
+        vec3 tex0 = textureGrad(uTex, vUV + texDx * texS0.x + texDy * texS0.y, texDx, texDy).rgb;
+        vec3 texel = tex0;
+        if (dot(texDrift, texDrift) > 1e-6)
+        {
+            vec3 tex1 = textureGrad(uTex, vUV + texDx * texS1.x + texDy * texS1.y, texDx, texDy).rgb;
+            texel = mix(tex0, tex1, abs(2.0 * texPh - 1.0));
+        }
+        texBody = CxLinear(texel);
+    }
+
     float clarity = clamp(uFlLook.x, 0.2, 3.0) * clamp(uFlMatter.z, 0.05, 3.0);
     vec3 pureSigma = vec3(0.48, 0.21, 0.16);
     vec3 biomeSigma = -log(clamp(waterBase.rgb, vec3(0.08), vec3(0.96))) * 0.32;
@@ -1215,8 +1250,19 @@ void main()
                   + uAreaAmbient * 0.12;
     vec3 sssCol = sssTint * sssLight * sssCrest * clamp(clarity * 0.52, 0.22, 1.0);
 
+    // A textured body is lit as the plain surface it is in vanilla (sun, local lights, ambient), not as a
+    // scattering water column, so the texture reads in its own colours under the waves and reflections.
+    vec3 bodyLit = bodyAlbedo * subsurfaceLight + colScatter;
+    if (matTex > 0.001)
+    {
+        vec3 texLight = uAreaDiffuse * (sunRaw * sunBodyVis) + pointDiffuse + uAreaAmbient;
+        if (waterBorder && uBorderBox.z < 1.5) texLight *= uBorderColor.rgb;
+        bodyLit = mix(bodyLit, texBody * texLight * troughContrast, matTex);
+        sssCol *= 1.0 - matTex;
+    }
+
     vec3 visTrans = transmittance * (1.0 - CxFogRevealFactor(vWorld, vDepth, d.ext2.w));
-    vec3 colorLiquid = mix(bodyAlbedo * subsurfaceLight + colScatter, colorRefraction, visTrans) + sssCol;
+    vec3 colorLiquid = mix(bodyLit, colorRefraction, visTrans) + sssCol;
 
     // ---- 5. Rough-Surface Water Fresnel, Crisp Geometry SSR & Restrained Sky IBL ------------
     float om = 1.0 - NdotV;

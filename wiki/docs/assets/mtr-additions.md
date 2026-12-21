@@ -151,9 +151,10 @@ parameter float cx_fluid_foam 0.75
 parameter float cx_fluid_viscosity 0.0
 parameter float cx_fluid_thickness 0.0
 parameter float cx_fluid_clarity 1.0
+parameter float cx_fluid_texture 0.0
 ```
 
-A material does not need to be water in vanilla NWN:EE for this. On a stock-shader material any `cx_fluid_*` parameter makes CX draw it as a fluid surface; on a material with its own `customshaderVS`/`customshaderFS`, add `parameter int cx_fluid_surface 1`. Vanilla ignores these lines and keeps drawing the material as it was. See [Fluid surfaces that are not water in vanilla](fluid-simulation.md#fluid-surfaces-that-are-not-water-in-vanilla).
+A material does not need to be water in vanilla NWN:EE for this. On a stock-shader material any `cx_fluid_*` parameter makes CX draw it as a fluid surface; on a material with its own `customshaderVS`/`customshaderFS`, add `parameter int cx_fluid_surface 1`. Vanilla ignores these lines and keeps drawing the material as it was. `cx_fluid_texture` (or `cx_fluid_thickness`) makes the fluid's body that material's own diffuse texture rather than a water-coloured tint. These lines shape a fluid surface but do not switch the simulation on: that is `water.fluid`, from the player, an area variable, or a server. See [Fluid surfaces that are not water in vanilla](fluid-simulation.md#fluid-surfaces-that-are-not-water-in-vanilla).
 
 See [Fluid Simulation — Per-body water overrides (`cx_water.2da`)](fluid-simulation.md#per-body-water-overrides-cx_water2da-preferred) to tune individual rivers, ponds, and pools separately when they share a `.mtr`, and [Opt-in river and flow materials](fluid-simulation.md#opt-in-river-and-flow-materials-mtr-fallback) for the `.mtr` fallback parameter reference, flow spaces (`channel`, `local`, `world`, `uv`), and `texture12` flowmap layout.
 
