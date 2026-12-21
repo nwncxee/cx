@@ -4148,6 +4148,29 @@ fn blank_dead_ifdefs(full_src: &str, slice: &str) -> String {
     out
 }
 
+/// Does the stage call the engine's `ComputeLighting()` itself, as a renamed or inlined copy of
+/// `ApplyStandardShader()` does? One that defines its own lights itself.
+#[cfg_attr(verus_keep_ghost, verifier::external)]
+fn lights_inline(text: &str, blank: &str) -> bool {
+    let name = "ComputeLighting";
+    collect_call_names(blank).iter().any(|n| n == name)
+        && !extract_fn_def_names(text).iter().any(|n| n == name)
+}
+
+/// The stage's `main` (header at `head_start..head_end`) as a function both halves run: the surface body
+/// for what it hands `ComputeLighting()`, the post body with that call answering the lit colour. The
+/// helpers are `cx_content_f.glsl`'s.
+#[cfg_attr(verus_keep_ghost, verifier::external)]
+fn replay_at_lighting(text: &str, head_start: usize, head_end: usize) -> String {
+    alloc::format!(
+        "{}void {RUN_FN}(){}\n\
+         void {PRE_FN}()\n{{\n    CxConLitBegin();\n    {RUN_FN}();\n    CxConLitEnd();\n}}\n\
+         void {POST_FN}()\n{{\n    CxConLitReplay();\n    {RUN_FN}();\n}}\n",
+        &text[..head_start],
+        &text[head_end..],
+    )
+}
+
 /// Split a fragment half's `CxContentMain()` at its top-level `ApplyStandardShader()` call,
 /// classifying `Post`, `AlphaPost`, `UnlitPost`, `SetsAlpha`, `Cuts` and hoisting locals shared
 /// with the post body (`ContentStage.SplitMain`).
@@ -4205,6 +4228,17 @@ pub fn ac_split_main(text: &str, reads_lights: bool, writes_depth: bool) -> Spli
         if !edits_after(blank, apply_end, close) {
             return out;
         }
+    }
+
+    if apply.is_none() && lights_inline(text, blank) {
+        out.post = true;
+        out.sets_alpha = ac_writes_alpha(blank[b0..close].as_bytes());
+        out.notes.push(
+            "inlines ApplyStandardShader() and calls ComputeLighting() itself: Alloy lights it at that call, and its main() runs twice"
+                .to_string(),
+        );
+        out.text = replay_at_lighting(text, head_start, head_end);
+        return out;
     }
 
     let (post_from, pre_to) = match apply {

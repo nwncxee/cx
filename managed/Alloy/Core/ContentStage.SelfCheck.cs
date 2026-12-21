@@ -52,6 +52,15 @@ internal static partial class ContentStage
                             + "    ApplyAreaFlagShader();\n    gl_FragColor = vec4(FragmentColor.rgb, fAlphaFromTexture);\n}\n",
         ["cx_fixenv"] = "#define ENVIRONMENT_MAP 1\n#include \"inc_standard\"\nvoid main()\n{\n    FragmentColor = vec4(1.0);\n"
                       + "    SetupStandardShaderInputs();\n    ApplyStandardShader();\n}\n",
+        // A Havoc-shaped stage: its own copy of ApplyStandardShader under another name, with a glow added after the lighting.
+        ["cx_fixinline"] = "#define LIGHTING 1\n#define KEYHOLING 1\n#define FOG 1\n#include \"inc_standard\"\nuniform vec4 slotM;\n"
+                         + "void ApplyOwnShader(vec3 emission)\n{\n#if LIGHTING == 1\n#if FRAGMENT_LIGHTING == 1\n"
+                         + "    ComputeLighting(FragmentColor, vFragmentNormal);\n#else\n    FragmentColor *= VertexColor;\n#endif\n#endif\n"
+                         + "    FragmentColor.rgb += ApplyColorSpace(emission);\n#if KEYHOLING == 1\n    ApplyKeyhole(FragmentColor);\n#endif\n"
+                         + "    FragmentColor.rgb = RevertColorSpace(FragmentColor.rgb);\n#if FOG == 1\n    ApplyFog(FragmentColor);\n#endif\n"
+                         + "    ApplyDebugModeOutput(FragmentColor);\n}\nvoid main()\n{\n    FragmentColor = vec4(1.0);\n"
+                         + "    SetupStandardShaderInputs();\n    FragmentColor = vec4(slotM.rgb, 1.0);\n    ApplyOwnShader(vec3(slotM.a));\n"
+                         + "    gl_FragColor = vec4(FragmentColor.rgb, 0.5);\n}\n",
         ["cx_fixwhole"] = "void main()\n{\n    gl_FragColor = vec4(1.0, 0.0, 0.0, 1.0);\n}\n",
         // The engine-named set declared the way stock content declares it: inc_uniforms' whole block, inc_sunm's
         // lone scalar, fswater's wind loop, vs_beamvol's inline m_proj.
@@ -319,6 +328,10 @@ internal static partial class ContentStage
                      && postAlpha.Host.Contains("#define CX_CONTENT_OWN_ALPHA 1")
                      && whole.Host.Contains("void CxContentMain()\n{\n}") && whole.Notes.Any(n => n.Contains("lights itself")),
                      "CX_CONTENT_OWN_ALPHA or whole-post routing drifted");
+        Result inline = Plain("cx_fixinline");
+        check.Expect(inline.Refused == null && inline.ForwardOnly && inline.SetsAlpha && inline.Host.Contains("void CxContentRun()")
+                     && inline.Host.Contains("    CxConLitReplay();\n    CxContentRun();"),
+                     $"a stage that calls ComputeLighting itself is not lit at that call ({inline.Refused ?? inline.RouteNote})");
         Result mine = Translate("cx_fixown", true, FixtureText, AlloyRenderer.ContentEnvFs, AlloyRenderer.VanillaEnvDefs,
                                 "vec3 ApplyColorSpace(vec3 c) { return c; }\n", 8193, 37);
         check.Expect(mine.Refused == null && mine.Host.Contains("vec3 CxConOwn_ApplyColorSpace(vec3 c) { return c * c; }")

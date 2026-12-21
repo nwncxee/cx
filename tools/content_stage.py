@@ -126,6 +126,7 @@ DROPPED = {"inc_common", "inc_uniforms", "inc_target", "inc_lighting", "inc_mate
 MAX_LANES = 1024
 SKY_MAX_LANES = 64
 PRE_FN, POST_FN, SKY_MAIN_FN, SKY_BODY_FN, VERTEX_FN = "CxContentMain", "CxContentPost", "CxVanMain", "CxSkyBody", "CxContentVertexMain"
+RUN_FN = "CxContentRun"
 MAIN_OUT = "CxVanOut"
 DECLARES_MAIN_OUT = re.compile(r"^[ \t]*vec4[ \t]+" + MAIN_OUT + r"[ \t]*;", re.M)
 MAIN_FN = re.compile(r"\bvoid\s+main\s*\(\s*(?:void)?\s*\)")
@@ -956,6 +957,18 @@ def overwrites_colour(post, whole_blank):
     return overwrites_target(post, SHADOWED, top_level_functions(whole_blank), True)
 
 
+def lights_inline(text, b):
+    """Mirrors cx_core's lights_inline: the stage calls the engine's ComputeLighting itself and defines none."""
+    return bool(re.search(r"\bComputeLighting\s*\(", b)) and "ComputeLighting" not in FN_DEF.findall(COMMENTS.sub(" ", text))
+
+
+def replay_at_lighting(text, head):
+    """Mirrors cx_core's replay_at_lighting."""
+    return (text[:head.start()] + f"void {RUN_FN}()" + text[head.end():]
+            + f"\nvoid {PRE_FN}()\n{{\n    CxConLitBegin();\n    {RUN_FN}();\n    CxConLitEnd();\n}}\n"
+            + f"void {POST_FN}()\n{{\n    CxConLitReplay();\n    {RUN_FN}();\n}}\n")
+
+
 def split_main(text, r):
     """Mirrors ContentStage.SplitMain."""
     head = re.search(r"\bvoid\s+" + PRE_FN + r"\s*\(\s*\)", text)
@@ -986,6 +999,11 @@ def split_main(text, r):
     post_from = apply_end if apply >= 0 else b0
     pre_to = apply if apply >= 0 else b0
     r.post = True
+    if apply < 0 and lights_inline(text, b):
+        r.sets_alpha = writes_alpha(b[b0:close])
+        r.notes.append("inlines ApplyStandardShader() and calls ComputeLighting() itself: Alloy lights it at that call, "
+                       "and its main() runs twice")
+        return replay_at_lighting(text, head)
     r.alpha_post = apply >= 0 and alpha_only(b[post_from:close])
     unlit_cuts = False
     if apply >= 0 and not r.alpha_post and not r.reads_lights and not r.writes_depth:
@@ -1294,6 +1312,14 @@ FIXTURE = {
                         "    float fAlphaFromTexture = texture2D(texUnit1, vTexCoords.xy).a;\n"
                         "    if (fAlphaFromTexture < 0.2) { discard; }\n    ApplyStandardShader();\n"
                         "    ApplyAreaFlagShader();\n    gl_FragColor = vec4(FragmentColor.rgb, fAlphaFromTexture);\n}\n"),
+    "cx_fixinline": ('#define LIGHTING 1\n#define KEYHOLING 1\n#define FOG 1\n#include "inc_standard"\nuniform vec4 slotM;\n'
+                     "void ApplyOwnShader(vec3 emission)\n{\n#if LIGHTING == 1\n#if FRAGMENT_LIGHTING == 1\n"
+                     "    ComputeLighting(FragmentColor, vFragmentNormal);\n#else\n    FragmentColor *= VertexColor;\n#endif\n#endif\n"
+                     "    FragmentColor.rgb += ApplyColorSpace(emission);\n#if KEYHOLING == 1\n    ApplyKeyhole(FragmentColor);\n#endif\n"
+                     "    FragmentColor.rgb = RevertColorSpace(FragmentColor.rgb);\n#if FOG == 1\n    ApplyFog(FragmentColor);\n#endif\n"
+                     "    ApplyDebugModeOutput(FragmentColor);\n}\nvoid main()\n{\n    FragmentColor = vec4(1.0);\n"
+                     "    SetupStandardShaderInputs();\n    FragmentColor = vec4(slotM.rgb, 1.0);\n    ApplyOwnShader(vec3(slotM.a));\n"
+                     "    gl_FragColor = vec4(FragmentColor.rgb, 0.5);\n}\n"),
     "cx_fixwhole": "void main()\n{\n    gl_FragColor = vec4(1.0, 0.0, 0.0, 1.0);\n}\n",
     "cx_fixshadowlocal": "#include \"inc_standard\"\nvoid main()\n{\n    SetupStandardShaderInputs();\n    ApplyStandardShader();\n    vec4 FragmentColor = vec4(0.25, 0.5, 0.75, 1.0);\n    gl_FragColor = FragmentColor;\n}\n",
     "cx_fixshadowparam": "#include \"inc_standard\"\nvoid Hand(vec4 FragmentColor)\n{\n    gl_FragColor = FragmentColor;\n}\nvoid main()\n{\n    SetupStandardShaderInputs();\n    ApplyStandardShader();\n    Hand(vec4(0.25, 0.5, 0.75, 1.0));\n}\n",
@@ -1552,6 +1578,10 @@ def selfcheck(env_fs, env_vs, defs, vanfs, std_fs, std_vs, lit_vs, env_sky_fs=No
     whole = translate("cx_fixwhole", True, FIXTURE.get, env_fs, defs, vanfs, std_fs, "")
     if whole.refused or not whole.post or whole.cuts or whole.sets_alpha or "void CxContentMain()\n{\n}" not in whole.host:
         bad.append("a whole stage is not all post body")
+    inline = translate("cx_fixinline", True, FIXTURE.get, env_fs, defs, vanfs, std_fs, "")
+    if inline.refused or not inline.post or not inline.forward_only() or not inline.sets_alpha \
+       or "void CxContentRun()" not in inline.host or "    CxConLitReplay();\n    CxContentRun();" not in inline.host:
+        bad.append("a stage that calls ComputeLighting itself is not lit at that call")
     if "#define CX_CONTENT_OWN_ALPHA 1" not in r.host \
        or "#define CX_CONTENT_OWN_ALPHA 1" not in cut.host \
        or "#define CX_CONTENT_OWN_ALPHA 1" not in alpha.host \

@@ -220,6 +220,24 @@ fn split_main_handles_post_hoist_alpha_unlit_and_deep_call_chain() {
     assert!(rw.post && !rw.cuts && !rw.sets_alpha);
     assert!(rw.text.contains("void CxContentMain()\n{\n}"));
 
+    // Whole stage that inlines ApplyStandardShader: both halves run its main, lit at its own ComputeLighting call
+    let inline_src = "void ApplyOwn()\n{\n    ComputeLighting(FragmentColor, vFragmentNormal);\n}\nvoid CxContentMain()\n{\n    ApplyOwn();\n    FragmentColor = vec4(FragmentColor.rgb, 0.5);\n}\n";
+    let ri = ac_split_main(inline_src, false, false);
+    assert!(ri.post && ri.sets_alpha && !ri.alpha_post && !ri.unlit_post);
+    assert!(ri.text.contains("void CxContentRun()\n{\n    ApplyOwn();"));
+    assert!(ri.text.contains(
+        "void CxContentMain()\n{\n    CxConLitBegin();\n    CxContentRun();\n    CxConLitEnd();\n}"
+    ));
+    assert!(ri.text.contains(
+        "void CxContentPost()\n{\n    CxConLitReplay();\n    CxContentRun();\n}"
+    ));
+
+    // One that brings its own ComputeLighting, or names it only in a comment, still lights itself
+    let own_src = alloc::format!("void ComputeLighting(inout vec4 c, vec3 n) {{ c *= 0.5; }}\n{inline_src}");
+    assert!(!ac_split_main(&own_src, false, false).text.contains("CxContentRun"));
+    let named_src = "void CxContentMain()\n{\n    // ComputeLighting(FragmentColor, n);\n    FragmentColor = vec4(1.0);\n}\n";
+    assert!(!ac_split_main(named_src, false, false).text.contains("CxContentRun"));
+
     // Unclosed main refuses gracefully
     let bad = "void CxContentMain() { float x = 1.0;";
     assert!(ac_split_main(bad, false, false).refused.is_some());

@@ -308,8 +308,11 @@ works out its own colour calls it after it has both. Where the engine would ligh
 - the statements before the call are the surface body;
 - the statements after it run on the **lit** colour, in display space, as the engine hands it back (a local
   they read is carried over);
-- a stage that never calls `ApplyStandardShader()` lights itself, so all of it runs on the lit colour and its
-  result is drawn as it leaves it.
+- a stage that calls `ComputeLighting()` itself, as an inlined or renamed copy of `ApplyStandardShader()` does, is lit
+  at that call: its `main` runs once for the surface it hands the call and again with the call answering the lit
+  colour, so a glow added after it lands on top. It draws forward only;
+- a stage that calls neither, or defines its own `ComputeLighting()`, lights itself, so all of it runs on the lit
+  colour and its result is drawn as it leaves it.
 
 A pair whose statements after the call change the colour, or one that reads the engine's per-light arrays, draws forward only:
 the deferred path has no lit colour to give it. Statements that only set the alpha and discard on it do not count, and

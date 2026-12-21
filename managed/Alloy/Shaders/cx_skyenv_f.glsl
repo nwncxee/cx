@@ -215,6 +215,10 @@ void ApplyKeyhole(inout vec4 c) { }
 void ApplyFog(inout vec3 c) { }
 void ApplyFog(inout vec4 c) { }
 #endif
+// inc_standard's debug view, off in the shipped client (SHADER_DEBUG_MODE 0); an inlined ApplyStandardShader calls it
+#ifndef CX_CON_HAS_ApplyDebugModeOutput
+void ApplyDebugModeOutput(inout vec4 c) { }
+#endif
 #ifndef CX_CON_HAS_SetupViewToSurfaceNormal
 void SetupViewToSurfaceNormal() { vViewToSurface_n = normalize(vWorld - uEyePos); }
 #endif
