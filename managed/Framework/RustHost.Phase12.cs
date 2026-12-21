@@ -68,6 +68,12 @@ public static unsafe partial class RustHost
     private static extern int cxrs_knob_store_lookup(byte* key, nuint keyLen);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    private static extern uint cxrs_knob_store_count();
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    private static extern uint cxrs_knob_store_capacity();
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern long cxrs_fz_now();
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
@@ -160,6 +166,9 @@ public static unsafe partial class RustHost
         fixed (byte* p = buf)
             return cxrs_knob_store_lookup(p, (nuint)len);
     }
+
+    internal static int KnobStoreCount() => (int)cxrs_knob_store_count();
+    internal static int KnobStoreCapacity() => (int)cxrs_knob_store_capacity();
 
     internal static long FzNow() => cxrs_fz_now();
     internal static long FzFreq() => cxrs_fz_freq();

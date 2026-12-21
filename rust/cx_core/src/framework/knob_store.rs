@@ -13,7 +13,7 @@ use alloc::vec::Vec;
 use vstd::prelude::*;
 
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
-pub const MAX_KNOB_SLOTS: usize = 1024;
+pub const MAX_KNOB_SLOTS: usize = 4096;
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
 pub const INVALID_SLOT: u16 = u16::MAX;
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
@@ -594,5 +594,57 @@ mod tests {
         let too_long = vec![b'a'; MAX_KNOB_KEY_BYTES + 1];
         assert_eq!(t.bind(&too_long, KnobScalarKind::Bool, 0, 0), None);
         assert!(!t.set_live(999, 1));
+    }
+
+    #[test]
+    fn binds_past_legacy_1024_limit_up_to_capacity() {
+        fn make_key(i: usize) -> Vec<u8> {
+            let mut k = b"k.".to_vec();
+            let mut n = i;
+            let mut digits = [0u8; 10];
+            let mut len = 0usize;
+            if n == 0 {
+                digits[0] = b'0';
+                len = 1;
+            } else {
+                while n > 0 {
+                    digits[len] = b'0' + (n % 10) as u8;
+                    n /= 10;
+                    len += 1;
+                }
+            }
+            for idx in (0..len).rev() {
+                k.push(digits[idx]);
+            }
+            k
+        }
+
+        let mut t = KnobTableModel::new();
+        for i in 0..MAX_KNOB_SLOTS {
+            let k = make_key(i);
+            let slot = t.bind(&k, KnobScalarKind::I32, i as u64, (i * 2) as u64);
+            assert_eq!(slot, Some(i as u16));
+        }
+        assert_eq!(t.len(), MAX_KNOB_SLOTS);
+
+        for idx in [0usize, 1024, MAX_KNOB_SLOTS - 1] {
+            let k = make_key(idx);
+            assert_eq!(t.find(&k), Some(idx));
+            let st = t.get(idx as u16).unwrap();
+            assert_eq!(st.live, idx as u64);
+            assert_eq!(st.boot, (idx * 2) as u64);
+        }
+
+        // Rebinding an existing key still succeeds at full capacity.
+        let k1024 = make_key(1024);
+        assert_eq!(t.bind(&k1024, KnobScalarKind::I32, 77, 88), Some(1024));
+        assert_eq!(t.len(), MAX_KNOB_SLOTS);
+        assert_eq!(t.get(1024).unwrap().live, 77);
+        assert_eq!(t.get(1024).unwrap().boot, 88);
+
+        // One more distinct key is refused without mutating table length.
+        let overflow = make_key(MAX_KNOB_SLOTS);
+        assert_eq!(t.bind(&overflow, KnobScalarKind::I32, 1, 1), None);
+        assert_eq!(t.len(), MAX_KNOB_SLOTS);
     }
 }

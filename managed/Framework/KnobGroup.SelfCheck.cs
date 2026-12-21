@@ -152,9 +152,22 @@ public sealed partial class KnobGroup
         // The live walk: every real declaration so far, against the same three constraints.
         string[] v; lock (_all) v = _violations.ToArray();
         foreach (string w in v) check.Expect(false, $"declaration refused: {w}");
+        int scalarBound = 0;
         foreach (KnobGroup lg in All)
             for (int i = 0; i < lg._knobs.Count; i++)
-                check.Expect(Constraints(lg._knobs[i]), $"{lg._knobs[i].Key} breaks a registry constraint");
+            {
+                Knob k = lg._knobs[i];
+                check.Expect(Constraints(k), $"{k.Key} breaks a registry constraint");
+                if (k.ExpectsRustSlot)
+                {
+                    scalarBound++;
+                    check.Expect(k.RustStoreSynced(), $"{k.Key} is bound and live/boot-synced in the Rust knob store (slot {k.RustSlot})");
+                }
+            }
+        int rustUsed = RustHost.KnobStoreCount();
+        int rustCap = RustHost.KnobStoreCapacity();
+        check.Expect(scalarBound > 0 && rustUsed >= scalarBound && rustUsed <= rustCap,
+            $"Rust knob store holds all {scalarBound} live scalar knobs ({rustUsed}/{rustCap})");
         // The panel is the player's: no panel row is developer text.
         foreach (KnobGroup lg in All)
             foreach (Knob k in lg._knobs)
@@ -170,6 +183,6 @@ public sealed partial class KnobGroup
         foreach (KnobGroup lg in All)
             check.Expect(live.Knows("/" + lg.Name) == KnobGroup.Find("general.commands") is Knob<bool> { V: true }, $"/{lg.Name} is gated by general.commands");
 
-        log.Info(check.Ok ? "KnobGroup.SelfCheck: passed" : "KnobGroup.SelfCheck: FAILED");
+        log.Info(check.Ok ? $"KnobGroup.SelfCheck: passed ({scalarBound} scalar knobs, {rustUsed}/{rustCap} Rust slots)" : "KnobGroup.SelfCheck: FAILED");
     }
 }
