@@ -342,6 +342,12 @@ internal static unsafe partial class Highlight
         active[1] = 1; glow[1] = 0;
         check.Expect(!ClaimDecision(active, glow, DefHlChannels, out int w2, out _) && w2 == 1,
                      "winning channel with glow off leaves any existing claim untouched");
+        active.Clear();
+        check.Expect(!OutlineChannel(active, DefHlChannels), "with no channel active no highlight colour is the outline's");
+        active[3] = 1;
+        check.Expect(!OutlineChannel(active, DefHlChannels), "a spell's own highlight keeps its tint in every mode");
+        active[2] = 1;
+        check.Expect(OutlineChannel(active, DefHlChannels), "a hover that wins over the spell is the outline's");
         active.Clear(); glow.Clear();
         active[3] = 1; glow[3] = 1;
         check.Expect(ClaimDecision(active, glow, DefHlChannels, out int w3, out bool c3) && w3 == 3 && !c3,

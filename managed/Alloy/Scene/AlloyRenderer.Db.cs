@@ -434,7 +434,7 @@ public sealed unsafe partial class AlloyRenderer
         ParamRow p = DrawRecipe.Params(recipe);
         Vector4 a4 = DrawRecipe.Ambient(recipe), d4 = DrawRecipe.Diffuse(recipe);
         DbId po = SceneDb.PartObj[part];
-        Vector3 emi = SceneDb.PartSelfIllum[part] + (SceneDb.Objects.Valid(po) ? SceneDb.ObjEmissive[po.Index] : Vector3.Zero);
+        Vector3 emi = SceneDb.PartSelfIllum[part] + (SceneDb.Objects.Valid(po) ? Highlight.DrawEmissive(po.Index) : Vector3.Zero);
         return FoliageOitEligible((rf & RecipeFlag.Lit) != 0, !diffuse.IsNull, plt, soft, env, feat,
                                   DrawRecipe.Src(recipe), DrawRecipe.Dst(recipe), DrawRecipe.Slots(recipe),
                                   in p, new Vector3(a4.X, a4.Y, a4.Z), new Vector3(d4.X, d4.Y, d4.Z), in emi)
@@ -1173,7 +1173,7 @@ public sealed unsafe partial class AlloyRenderer
         // inverse sense, and writing it here flipped every folded solid part to dissolving until the stage
         // flipped it back -- two record rewrites a fold, enough to push the frame into a whole-table upload.
         f.Dissolve = fresh ? 0f : r.Dissolve;
-        Vector4 tint = SceneDb.ObjTint[o];
+        Vector4 tint = Highlight.DrawTint(o);
         f.Lit = _oLit[i];
         float partAlpha = SceneDb.PartAlpha[part], partFade = SceneDb.PartFade[part];
         float unseenAlpha = Unseen.Alpha(o, tint.W, f.Lit);
@@ -1186,7 +1186,7 @@ public sealed unsafe partial class AlloyRenderer
             Vector4 amb = DrawRecipe.Ambient(recipe), dif = DrawRecipe.Diffuse(recipe);
             f.AmbR = amb.X * tint.X; f.AmbG = amb.Y * tint.Y; f.AmbB = amb.Z * tint.Z;
             f.DifR = dif.X * tint.X; f.DifG = dif.Y * tint.Y; f.DifB = dif.Z * tint.Z;
-            Vector3 emi = SceneDb.PartSelfIllum[part] + SceneDb.ObjEmissive[o];
+            Vector3 emi = SceneDb.PartSelfIllum[part] + Highlight.DrawEmissive(o);
             f.EmiR = emi.X; f.EmiG = emi.Y; f.EmiB = emi.Z;
             int baseSlots;
             if (!fresh && _recTexStamp[i] != 0)

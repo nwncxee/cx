@@ -161,7 +161,8 @@ internal static class Renderer
         G.Place("Graphics", "Effects & Visuals", 660, "World & objects");
         Highlight = G.Dropdown("highlight", "Selection highlight", new[] { "glow", "outline", HighlightOutlineOnly, "mixed" }, "outline",
                                new[] { "Glow", "Outline", "Outline, no fill", "Mixed" },
-                               help: "Outline also tints the model faintly; Outline, no fill keeps its own colors. Mixed outlines placeables and uses classic glow for creatures and all other objects.").AllowServer();
+                               help: "Outline also tints the model faintly; Outline, no fill keeps its own colors. Mixed outlines placeables and uses classic glow for creatures and all other objects.",
+                               changed: AlloyRenderer.InvalidateRecords).AllowServer();
         BorderFade = G.Toggle("borderfade", "Smooth area border fade", true,
                               help: "Gently blend edge tiles beyond the playable area into darkness or horizon haze. Off uses flat darkening.").AllowServer();
         Ghost = G.Slider("ghost", "See-through creature visibility", 1f, 3f, 0.1f, 1.2f, "×", Tier.Advanced,

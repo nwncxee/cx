@@ -85,7 +85,9 @@ internal static unsafe partial class Highlight
     [UnmanagedCallersOnly]
     internal static void OnRefreshHilite(IntPtr animBase)
     {
+        bool outer = SwapRefreshing(animBase != IntPtr.Zero && OutlineChannel(new CNWCAnimBase(animBase).HiliteActive, HlChannels));
         _origRefreshHilite(animBase);
+        SwapRefreshing(outer);
         if (animBase == IntPtr.Zero) return;
         var anim = new CNWCAnimBase(animBase);
         IntPtr gob = anim.Gob.Ptr;
@@ -102,6 +104,53 @@ internal static unsafe partial class Highlight
     }
 
     internal static RefreshHiliteFn _origRefreshHilite;
+
+    /// <summary>Set while the engine's <c>RefreshHilite</c> runs for a channel the outline claims: every colour it writes
+    /// to a gob then is that highlight's. A spell's highlight (channel 3) is not, so its tint is drawn in every mode.</summary>
+    private sealed class HlRefreshState { public bool Active; }
+
+    private static readonly HlRefreshState _refresh = new();
+
+    /// <inheritdoc cref="HlRefreshState"/>
+    internal static bool Refreshing => _refresh.Active;
+
+    /// <summary>Set <see cref="Refreshing"/> and hand back what it was.</summary>
+    internal static bool SwapRefreshing(bool on)
+    {
+        bool old = _refresh.Active;
+        _refresh.Active = on;
+        return old;
+    }
+
+    /// <summary>Is the winning (lowest active) channel one the outline claims?</summary>
+    internal static bool OutlineChannel(ReadOnlySpan<int> active, int channels)
+    {
+        for (int c = 0; c < Math.Min(active.Length, HiliteChannels); c++)
+            if (active[c] != 0) return (channels & (1 << c)) != 0;
+        return false;
+    }
+
+    /// <summary>The colour object <paramref name="o"/> is drawn with. <c>RefreshHilite</c> gives a highlighted gob the
+    /// highlight colour twice, multiplied into its material (<c>SetColorShifting</c>) and added as light
+    /// (<c>SetIllumination</c>); where only the outline is wanted neither is drawn. The alpha always is.</summary>
+    internal static Vector4 DrawTint(int o) => DrawTint(o, Renderer.Highlight.V);
+
+    /// <inheritdoc cref="DrawTint(int)"/>
+    internal static Vector4 DrawTint(int o, string mode)
+    {
+        Vector4 t = SceneDb.ObjTint[o];
+        return Untinted(o, SeamFlag.HighlightShift, mode) ? new Vector4(1f, 1f, 1f, t.W) : t;
+    }
+
+    /// <summary>The light object <paramref name="o"/> is drawn as giving off: see <see cref="DrawTint(int)"/>.</summary>
+    internal static Vector3 DrawEmissive(int o) => DrawEmissive(o, Renderer.Highlight.V);
+
+    /// <inheritdoc cref="DrawEmissive(int)"/>
+    internal static Vector3 DrawEmissive(int o, string mode)
+        => Untinted(o, SeamFlag.HighlightIllum, mode) ? Vector3.Zero : SceneDb.ObjEmissive[o];
+
+    private static bool Untinted(int o, SeamFlag of, string mode)
+        => (SceneDb.ObjSeamFlags[o] & (uint)of) != 0 && mode == Renderer.HighlightOutlineOnly;
 
     /// <summary>Add <paramref name="gob"/> to the claim list, or drop it. Both death notices CX gets for a gob
     /// -- the facade's retire and the Gob destructor -- drop it, so an object the game destroys while

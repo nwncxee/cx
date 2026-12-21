@@ -517,6 +517,31 @@ internal static unsafe partial class FacadeSelfCheck
             SceneDb.SetAttachTo(late.Index, body);
             ObjectSlots.InheritShift(late, body);
             check.Expect(SceneDb.ObjTint[late.Index].W == 0.5f, "a piece appended to an invisible creature is invisible too");
+
+            const string only = Renderer.HighlightOutlineOnly;
+            var teal = new Vector3(0.3f, 1f, 1f);
+            var tealTint = new Vector4(teal, 0.5f);
+            SceneDb.SetAttachTo(late.Index, default);
+            bool outer = Highlight.SwapRefreshing(true);
+            try
+            {
+                ObjectSlots.Shift(body, bs, bs, teal, 0f, true, true, 0);
+                ObjectSlots.Shift(body, bs, bs, teal, 0.5f, false, true, 0);
+            }
+            finally { Highlight.SwapRefreshing(outer); }
+            SceneDb.SetAttachTo(late.Index, body);
+            ObjectSlots.InheritShift(late, body);
+            foreach (DbId g in new[] { body, graft, head, fx, late })
+            {
+                check.Expect(Highlight.DrawTint(g.Index, only) == new Vector4(white, 0.5f) && Highlight.DrawEmissive(g.Index, only) == Vector3.Zero,
+                             "the outline-only mode draws a highlighted object in its own colours, and at its own alpha");
+                check.Expect(Highlight.DrawTint(g.Index, "outline") == tealTint && Highlight.DrawEmissive(g.Index, "outline") == teal,
+                             "...and every other mode with the highlight's tint and light");
+            }
+            ObjectSlots.Shift(body, bs, bs, teal, 0f, true, true, 0);
+            ObjectSlots.Shift(body, bs, bs, teal, 0.5f, false, true, 0);
+            check.Expect(Highlight.DrawTint(body.Index, only) == tealTint && Highlight.DrawEmissive(body.Index, only) == teal,
+                         "a colour the game gives an object outside a highlight is drawn in every mode");
         }
         finally
         {
