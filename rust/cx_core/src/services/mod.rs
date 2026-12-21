@@ -35,6 +35,8 @@ pub mod sound;
 pub mod sound_mix;
 #[cfg(not(verus_keep_ghost))]
 pub mod sound_presets;
+#[cfg(not(verus_keep_ghost))]
+pub mod sound_reverb;
 pub mod spellbook;
 pub mod sshsig;
 pub mod store;

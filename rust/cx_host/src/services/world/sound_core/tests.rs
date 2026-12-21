@@ -3,12 +3,14 @@
 #[cfg(test)]
 mod cases {
     use core::ffi::c_void;
-    use core::sync::atomic::{AtomicI32, AtomicPtr, Ordering};
+    use core::sync::atomic::{AtomicBool, AtomicI32, AtomicPtr, AtomicU32, Ordering};
 
     use cx_core::services::sound::CxaStats;
-    use cx_core::services::sound_mix::{MAX_REFL, PcmFormat, RING_FRAMES, decode_pcm};
+    use cx_core::services::sound_mix::{MAX_REFL, PcmFormat, RING_FRAMES, decode_pcm, rel_dir};
 
+    use super::super::al;
     use super::super::api;
+    use super::super::device::listener_seed;
     use super::super::ipl::{self, Handle, IPLAudioBuffer, IPLReflectionEffectParams, IPLSimulationOutputs};
     use super::super::render::{bus_callback, refl_answer, render_frame, render_take, ring_fill};
     use super::super::sim::{bake_finish, bake_tick, blob_drain, refl_quiesce, sim_tick};
@@ -20,6 +22,11 @@ mod cases {
 
     const FRAME: usize = 512;
     const BUS_CH: usize = 2;
+    /// The reverb-time simulator and its source, as the stand-ins tell them from the main simulator's.
+    const RT_SIM: usize = 0x51;
+    const RT_ROOM: usize = 0x52;
+    /// What the stand-in reverb-time simulation answers (seconds; low, mid, high).
+    const RT60: [f32; 3] = [1.8, 1.5, 0.9];
 
     /// What the stand-ins counted.
     struct FakeIplState {
@@ -41,7 +48,17 @@ mod cases {
         mesh_create: AtomicI32,
         mesh_release: AtomicI32,
         probe_release: AtomicI32,
+        rt_set_scene: AtomicI32,
+        rt_commit: AtomicI32,
+        rt_run: AtomicI32,
         last_added_probes: AtomicPtr<c_void>,
+        /// OpenAL's stand-ins: the last float each EAX reverb property got (by its AL_EAXREVERB_* number), the
+        /// slot the bus last sent to (-1: never set) and that slot's gain, and whether the listener reads back as
+        /// OpenAL's untouched default.
+        effect_f: [AtomicU32; 0x18],
+        send_slot: AtomicI32,
+        slot_gain: AtomicU32,
+        listener_default: AtomicBool,
     }
 
     static FAKE: FakeIplState = FakeIplState {
@@ -63,7 +80,14 @@ mod cases {
         mesh_create: AtomicI32::new(0),
         mesh_release: AtomicI32::new(0),
         probe_release: AtomicI32::new(0),
+        rt_set_scene: AtomicI32::new(0),
+        rt_commit: AtomicI32::new(0),
+        rt_run: AtomicI32::new(0),
         last_added_probes: AtomicPtr::new(core::ptr::null_mut()),
+        effect_f: [const { AtomicU32::new(0) }; 0x18],
+        send_slot: AtomicI32::new(-1),
+        slot_gain: AtomicU32::new(0),
+        listener_default: AtomicBool::new(false),
     };
 
     fn n(c: &AtomicI32) -> i32 {
@@ -109,9 +133,20 @@ mod cases {
     unsafe extern "C" fn fake_reset_mixer(_: Handle) {
         bump(&FAKE.mixer_reset);
     }
-    unsafe extern "C" fn fake_outputs(_: Handle, _: i32, o: *mut IPLSimulationOutputs) {
+    unsafe extern "C" fn fake_outputs(source: Handle, _: i32, o: *mut IPLSimulationOutputs) {
         // SAFETY: the simulation passes its own outputs.
-        unsafe { (*o).reflections.ir = 9 as Handle };
+        unsafe {
+            if source as usize == RT_ROOM {
+                (*o).reflections.reverb_times = RT60;
+            } else {
+                (*o).reflections.ir = 9 as Handle;
+            }
+        }
+    }
+    unsafe extern "C" fn fake_run_reflections(sim: Handle) {
+        if sim as usize == RT_SIM {
+            bump(&FAKE.rt_run);
+        }
     }
     unsafe extern "C" fn fake_scene_create(_: Handle, _: *mut ipl::IPLSceneSettings, out: *mut Handle) -> i32 {
         // SAFETY: the simulation passes its own handle slot.
@@ -143,11 +178,11 @@ mod cases {
         // SAFETY: as fake_release.
         unsafe { fake_release(&FAKE.mesh_release, m) }
     }
-    unsafe extern "C" fn fake_sim_set_scene(_: Handle, _: Handle) {
-        bump(&FAKE.sim_set_scene);
+    unsafe extern "C" fn fake_sim_set_scene(sim: Handle, _: Handle) {
+        bump(if sim as usize == RT_SIM { &FAKE.rt_set_scene } else { &FAKE.sim_set_scene });
     }
-    unsafe extern "C" fn fake_sim_commit(_: Handle) {
-        bump(&FAKE.sim_commit);
+    unsafe extern "C" fn fake_sim_commit(sim: Handle) {
+        bump(if sim as usize == RT_SIM { &FAKE.rt_commit } else { &FAKE.sim_commit });
     }
     unsafe extern "C" fn fake_sim_add_probes(_: Handle, pb: Handle) {
         bump(&FAKE.sim_add_probes);
@@ -159,6 +194,63 @@ mod cases {
     unsafe extern "C" fn fake_probe_release(pb: *mut Handle) {
         // SAFETY: as fake_release.
         unsafe { fake_release(&FAKE.probe_release, pb) }
+    }
+
+    unsafe extern "C" fn fake_current_context() -> Handle {
+        1 as Handle
+    }
+    unsafe extern "C" fn fake_effecti(_: u32, _: i32, _: i32) {}
+    unsafe extern "C" fn fake_effectf(_: u32, param: i32, value: f32) {
+        FAKE.effect_f[param as usize].store(value.to_bits(), Ordering::SeqCst);
+    }
+    unsafe extern "C" fn fake_effectfv(_: u32, _: i32, _: *const f32) {}
+    unsafe extern "C" fn fake_effect_sloti(_: u32, _: i32, _: i32) {}
+    unsafe extern "C" fn fake_effect_slotf(_: u32, _: i32, value: f32) {
+        FAKE.slot_gain.store(value.to_bits(), Ordering::SeqCst);
+    }
+    unsafe extern "C" fn fake_source3i(_: u32, _: i32, slot: i32, _: i32, _: i32) {
+        FAKE.send_slot.store(slot, Ordering::SeqCst);
+    }
+    unsafe extern "C" fn fake_get_listenerfv(param: i32, out: *mut f32) {
+        let orientation: [f32; 6] = if FAKE.listener_default.load(Ordering::SeqCst) {
+            [0.0, 0.0, -1.0, 0.0, 1.0, 0.0]
+        } else {
+            [0.0, -1.0, 0.0, 0.0, 0.0, 1.0]
+        };
+        // SAFETY: the core passes 6 floats for the orientation and 3 for the position.
+        unsafe {
+            if param == al::AL_ORIENTATION {
+                core::ptr::copy_nonoverlapping(orientation.as_ptr(), out, 6);
+            } else {
+                core::ptr::copy_nonoverlapping([3.0f32, 4.0, 5.0].as_ptr(), out, 3);
+            }
+        }
+    }
+
+    /// OpenAL's effect entry points on the stand-ins, with a slot, an effect and a bus source to act on.
+    fn al_up() {
+        for f in &FAKE.effect_f {
+            f.store(0, Ordering::SeqCst);
+        }
+        FAKE.send_slot.store(-1, Ordering::SeqCst);
+        FAKE.slot_gain.store(0, Ordering::SeqCst);
+        // SAFETY: the test lock is held and no thread of the core runs; this thread stands in for the main thread.
+        unsafe {
+            let a = CORE.al_mut();
+            a.alc_get_current_context = Some(fake_current_context);
+            a.effecti = Some(fake_effecti);
+            a.effectf = Some(fake_effectf);
+            a.effectfv = Some(fake_effectfv);
+            a.effect_sloti = Some(fake_effect_sloti);
+            a.effect_slotf = Some(fake_effect_slotf);
+            a.source3i = Some(fake_source3i);
+            (CORE.main().fx_slot, CORE.main().fx_effect) = (3, 4);
+        }
+        CORE.lock().bus_src = 9;
+    }
+
+    fn effect_f(param: i32) -> f32 {
+        f32::from_bits(FAKE.effect_f[param as usize].load(Ordering::SeqCst))
     }
 
     /// The core on the stand-ins for one test, and back to a fresh boot when it ends.
@@ -207,6 +299,9 @@ mod cases {
             &FAKE.mesh_create,
             &FAKE.mesh_release,
             &FAKE.probe_release,
+            &FAKE.rt_set_scene,
+            &FAKE.rt_commit,
+            &FAKE.rt_run,
         ] {
             c.store(0, Ordering::SeqCst);
         }
@@ -215,6 +310,7 @@ mod cases {
         unsafe {
             let s = CORE.sa_mut();
             (s.frame, s.rate, s.bus_ch, s.binaural, s.ambi, s.order) = (FRAME, 48000, BUS_CH, true, 1, 1);
+            (s.rt_sim, s.rt_room) = (RT_SIM as Handle, RT_ROOM as Handle);
             let ring = vec![0.0f32; FRAME * RING_FRAMES as usize * BUS_CH].into_boxed_slice();
             s.ring = Box::into_raw(ring).cast::<f32>();
             let f = CORE.ipl_mut();
@@ -228,6 +324,7 @@ mod cases {
             f.mixer_reset = Some(fake_reset_mixer);
             f.decode_apply = Some(fake_decode);
             f.source_outputs = Some(fake_outputs);
+            f.sim_run_reflections = Some(fake_run_reflections);
             f.scene_create = Some(fake_scene_create);
             f.scene_retain = Some(fake_scene_retain);
             f.scene_release = Some(fake_scene_release);
@@ -564,11 +661,13 @@ mod cases {
         );
         tick();
         assert!(n(&FAKE.scene_create) == 1 && n(&FAKE.sim_commit) == 0 && frozen(), "later ticks wait passively");
+        assert_eq!((n(&FAKE.rt_set_scene), n(&FAKE.rt_commit)), (0, 0));
         with_lock_taken(frame);
         assert!(!CORE.refl_hold.load(Ordering::SeqCst) && r().view.refl_mode == 0);
         assert_eq!(n(&FAKE.refl_apply), 0, "a lock-miss frame answers the freeze without touching the stale IR");
         tick();
         assert_eq!((n(&FAKE.sim_set_scene), n(&FAKE.sim_commit)), (1, 1));
+        assert_eq!((n(&FAKE.rt_set_scene), n(&FAKE.rt_commit)), (1, 1), "the reverb-time simulator follows the scene");
         assert_eq!((n(&FAKE.refl_reset), n(&FAKE.mixer_reset)), (MAX_REFL as i32 + 1, 1));
         assert!(!frozen() && !sp().scene.is_null() && sp().scene != old_scene && sp().probes.is_null());
         {
@@ -837,5 +936,88 @@ mod cases {
             assert_eq!(uniq.len(), 10);
             assert_eq!((shim(-1), shim(10)), (0, 0));
         }
+    }
+
+    /// Oracle: the stand-in's RT60 token, and one reverb-time run for one tick with a voice playing; a mode whose
+    /// reverb OpenAL makes convolves nothing.
+    #[test]
+    fn the_smooth_room_measures_the_space_and_convolves_nothing() {
+        let _u = up();
+        reflections(4);
+        sp().scene = 1 as Handle;
+        CORE.ready.store(true, Ordering::SeqCst);
+        start(100, -1);
+        tick();
+        assert_eq!(CORE.lock().room_rt60, Some(RT60));
+        assert_eq!(n(&FAKE.rt_run), 1);
+        assert!(!CORE.lock().room_valid, "no room IR is kept for it");
+        for _ in 0..4 {
+            frame();
+        }
+        assert_eq!(n(&FAKE.refl_apply), 0);
+        CORE.lock().slots[0].stopped = true;
+        tick();
+        assert_eq!(CORE.lock().room_rt60, Some(RT60), "the last answer stands while nothing plays");
+        assert_eq!(n(&FAKE.rt_run), 1, "and nothing is traced for silence");
+        reflections(1);
+        tick();
+        assert_eq!(CORE.lock().room_rt60, None, "another mode drops it");
+    }
+
+    /// Oracle: by hand from the stand-in RT60 (1.8, 1.5, 0.9) -- decay 1.5 s, HF ratio 0.9/1.5 = 0.6, LF ratio
+    /// 1.8/1.5 = 1.2, the 20 ms pre-delay; then one time constant toward 3.0 s is 1.5 + 1.5 * 0.632 = 2.448.
+    #[test]
+    fn the_smooth_room_plays_openals_reverb_at_the_simulated_decay() {
+        let u = up();
+        al_up();
+        // SAFETY: no arguments, or plain values; OpenAL is the stand-ins.
+        let tick_main = || unsafe { u.api.tick.unwrap()() };
+        reflections(4);
+        tick_main();
+        assert_eq!(FAKE.send_slot.load(Ordering::SeqCst), -1, "no answer from the simulation yet: nothing is sent");
+        CORE.lock().room_rt60 = Some(RT60);
+        tick_main();
+        let near = |a: f32, b: f32| (a - b).abs() < 1e-3;
+        assert!(near(effect_f(al::AL_EAXREVERB_DECAY_TIME), 1.5));
+        assert!(near(effect_f(al::AL_EAXREVERB_DECAY_HFRATIO), 0.6));
+        assert!(near(effect_f(al::AL_EAXREVERB_DECAY_LFRATIO), 1.2));
+        assert!(near(effect_f(al::AL_EAXREVERB_REFLECTIONS_DELAY), 0.02));
+        assert_eq!(FAKE.send_slot.load(Ordering::SeqCst), 3, "the bus sends to the effect slot");
+        assert!(near(f32::from_bits(FAKE.slot_gain.load(Ordering::SeqCst)), 1.0));
+
+        CORE.lock().room_rt60 = Some([3.0, 3.0, 3.0]);
+        // SAFETY: the test lock is held; this thread stands in for the main thread.
+        unsafe { CORE.main().decay_at -= 0.75 };
+        tick_main();
+        assert!(near(effect_f(al::AL_EAXREVERB_DECAY_TIME), 2.448), "a new space is a glide, not a cut");
+
+        reflections(1);
+        // SAFETY: a plain value.
+        unsafe { u.api.rain.unwrap()(1.0) };
+        assert_eq!(FAKE.send_slot.load(Ordering::SeqCst), al::AL_EFFECTSLOT_NULL, "another mode takes the send away");
+    }
+
+    /// Oracle: by hand -- a listener facing south (at = -y, up = +z) has east (+x) on its LEFT; facing north, the
+    /// core's boot default, it is on the right.
+    #[test]
+    fn a_late_hook_takes_the_listener_openal_already_has() {
+        let _u = up();
+        // SAFETY: the test lock is held and no thread of the core runs.
+        unsafe { CORE.al_mut().get_listenerfv = Some(fake_get_listenerfv) };
+        let east_x = || {
+            let g = CORE.lock();
+            rel_dir([g.lpos[0] + 10.0, g.lpos[1], g.lpos[2]], g.lpos, g.lat, g.lup)[0]
+        };
+        FAKE.listener_default.store(true, Ordering::SeqCst);
+        listener_seed(&CORE);
+        assert_eq!(CORE.lock().lat, [0.0, 1.0, 0.0], "an untouched context's default is not the engine's");
+        assert!((east_x() - 1.0).abs() < 1e-5);
+        FAKE.listener_default.store(false, Ordering::SeqCst);
+        listener_seed(&CORE);
+        {
+            let g = CORE.lock();
+            assert_eq!((g.lat, g.lup, g.lpos), ([0.0, -1.0, 0.0], [0.0, 0.0, 1.0], [3.0, 4.0, 5.0]));
+        }
+        assert!((east_x() + 1.0).abs() < 1e-5);
     }
 }

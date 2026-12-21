@@ -98,6 +98,7 @@ pub struct CxAudioApi {
     pub shutdown: Option<unsafe extern "C" fn() -> i32>,
     pub resampler: Option<unsafe extern "C" fn(name: *const u8) -> i32>,
     pub attach: Option<unsafe extern "C" fn()>,
+    pub tick: Option<unsafe extern "C" fn()>,
     pub begin3d: Option<unsafe extern "C" fn(meta: *const CxaMeta)>,
     pub end3d: Option<unsafe extern "C" fn()>,
     pub move_src: Option<unsafe extern "C" fn(src: u32, x: f32, y: f32, z: f32)>,
@@ -216,6 +217,7 @@ impl SoundRuntimeState {
                 shutdown: None,
                 resampler: None,
                 attach: None,
+                tick: None,
                 begin3d: None,
                 end3d: None,
                 move_src: None,
@@ -378,6 +380,7 @@ static CXA_MUSIC: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
 static CXA_RAIN: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
 static CXA_UNDERWATER: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
 static CXA_ATTACH: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
+static CXA_TICK: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
 static CXA_READY: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
 
 // SoundStreams spare handles (`CExoStreamingSoundSource` wrappers, process-lifetime)
@@ -395,6 +398,7 @@ fn cache_hot_api(api: &CxAudioApi) {
     crate::services::store_opt_fn(&CXA_RAIN, api.rain);
     crate::services::store_opt_fn(&CXA_UNDERWATER, api.underwater);
     crate::services::store_opt_fn(&CXA_ATTACH, api.attach);
+    crate::services::store_opt_fn(&CXA_TICK, api.tick);
     crate::services::store_opt_fn(&CXA_READY, api.ready);
 }
 
@@ -870,7 +874,7 @@ pub fn push() {
         bounces: K_BOUNCES.i32_or(16),
         order: K_ORDER.boot_i32_or(1),
         duration: K_DURATION.f32_or(1.0),
-        reverb_gain: db_to_lin(K_REVERB_DB.f32_or(0.0)),
+        reverb_gain: db_to_lin(K_REVERB_DB.f32_or(-6.0)),
         air_scale: K_AIR.f32_or(2.0),
         curve: K_CURVE.i32_or(1),
         rolloff: K_ROLLOFF.f32_or(1.0),
@@ -1250,6 +1254,9 @@ pub unsafe extern "C" fn on_tick(_ctx: usize) {
         && let Some(attach) = unsafe { crate::services::read_trampoline::<unsafe extern "C" fn()>(&CXA_ATTACH) }
     {
         unsafe { attach() };
+    }
+    if let Some(tick) = unsafe { crate::services::read_trampoline::<unsafe extern "C" fn()>(&CXA_TICK) } {
+        unsafe { tick() };
     }
     if !DESCRIBED.load(Ordering::Acquire) && cxa_ready_now() != 0 {
         DESCRIBED.store(true, Ordering::Release);

@@ -9,7 +9,8 @@ use core::ops::{Deref, DerefMut};
 use core::sync::atomic::{AtomicBool, AtomicI32, AtomicI64, AtomicPtr, AtomicU8, AtomicU32, AtomicU64, Ordering};
 
 use cx_core::services::sound::{CxaConfig, CxaMeta, CxaStats};
-use cx_core::services::sound_mix::{Biquad, MAX_AMBI, MAX_BLOBS, MAX_REFL, MAX_SLOTS, Pcm};
+use cx_core::services::sound_mix::{Biquad, MAX_AMBI, MAX_BLOBS, MAX_REFL, MAX_SLOTS, Pcm, delay_line};
+use cx_core::services::sound_reverb::Decay;
 
 use super::al::{self, AlFns};
 use super::ipl::{self, Handle, IPLDeviationModel, IPLReflectionEffectParams, IPLSimulationOutputs, IPLSpeakerLayout, IplFns};
@@ -192,6 +193,11 @@ pub(super) struct SaFixed {
     pub fx: [VoiceFx; MAX_SLOTS],
     pub test_bin: Handle,
     pub test_pan: Handle,
+    /// A second, parametric simulator with one listener-centred source: it only estimates how long the space
+    /// rings, for the designed reverb. The main simulator cannot answer that as well -- the mode that would
+    /// (hybrid) cuts the tail off the very IRs the convolution modes play.
+    pub rt_sim: Handle,
+    pub rt_room: Handle,
     /// RING_FRAMES rendered frames, interleaved; the render thread writes, the callback reads.
     pub ring: *mut f32,
 }
@@ -226,6 +232,8 @@ impl SaFixed {
             fx: [Self::NULL_FX; MAX_SLOTS],
             test_bin: core::ptr::null_mut(),
             test_pan: core::ptr::null_mut(),
+            rt_sim: core::ptr::null_mut(),
+            rt_room: core::ptr::null_mut(),
             ring: core::ptr::null_mut(),
         }
     }
@@ -323,6 +331,65 @@ impl Buf {
     }
 }
 
+/// A mono delay line, made once.
+pub(super) struct Delay {
+    base: *mut f32,
+    len: usize,
+    pos: usize,
+    /// It holds signal: an idle line is cleared once, so an old send never plays into a new one.
+    dirty: bool,
+}
+
+impl Delay {
+    pub const NONE: Delay = Delay { base: core::ptr::null_mut(), len: 0, pos: 0, dirty: false };
+
+    pub fn new(len: usize) -> Option<Delay> {
+        if len == 0 {
+            return Some(Delay::NONE);
+        }
+        let mut line: Vec<f32> = Vec::new();
+        line.try_reserve_exact(len).ok()?;
+        line.resize(len, 0.0);
+        Some(Delay { base: Box::into_raw(line.into_boxed_slice()).cast::<f32>(), len, pos: 0, dirty: false })
+    }
+
+    #[cfg(test)]
+    pub fn free(&mut self) {
+        if !self.base.is_null() {
+            // SAFETY: base is the boxed slice new leaked, with its length.
+            unsafe { drop(Box::from_raw(core::ptr::slice_from_raw_parts_mut(self.base, self.len))) };
+        }
+        *self = Delay::NONE;
+    }
+
+    #[inline]
+    pub fn len(&self) -> usize {
+        self.len
+    }
+
+    fn line(&mut self) -> &mut [f32] {
+        if self.base.is_null() {
+            return &mut [];
+        }
+        // SAFETY: the allocation new made, reached only through &mut self.
+        unsafe { core::slice::from_raw_parts_mut(self.base, self.len) }
+    }
+
+    pub fn run(&mut self, buf: &mut [f32]) {
+        let mut pos = self.pos;
+        delay_line(self.line(), &mut pos, buf);
+        self.pos = pos;
+        self.dirty = true;
+    }
+
+    pub fn rest(&mut self) {
+        if self.dirty {
+            self.line().fill(0.0);
+            self.dirty = false;
+        }
+    }
+}
+
 /// What a frame renders from: the shared tables as of the last time the render got the lock.
 pub(super) struct RenderView {
     pub taken: bool,
@@ -349,6 +416,8 @@ pub(super) struct RenderPriv {
     pub bus: Buf,
     pub tmp: Buf,
     pub amb: Buf,
+    /// The room send's pre-delay (sound_reverb::PRE_DELAY).
+    pub pre: Delay,
     /// Frames the room effect still has to ring after its last send.
     pub room_tail: i32,
     /// What publish could not hand over yet, the lock being taken.
@@ -391,6 +460,7 @@ impl RenderPriv {
             bus: Buf::EMPTY,
             tmp: Buf::EMPTY,
             amb: Buf::EMPTY,
+            pre: Delay::NONE,
             room_tail: 0,
             pend_ms_max: 0.0,
             pend_ms_sum: 0.0,
@@ -415,6 +485,7 @@ pub(super) struct SimPriv {
     pub probes: Handle,
     pub last_refl: f64,
     pub last_path: f64,
+    pub last_rt: f64,
     pub snap: [Slot; MAX_SLOTS],
     pub outs: [IPLSimulationOutputs; MAX_SLOTS],
     pub quiesce_sec: f64,
@@ -429,6 +500,7 @@ impl SimPriv {
             probes: core::ptr::null_mut(),
             last_refl: 0.0,
             last_path: 0.0,
+            last_rt: 0.0,
             snap: [Slot::FREE; MAX_SLOTS],
             outs: [ipl::zeroed(); MAX_SLOTS],
             quiesce_sec: QUIESCE_SECONDS,
@@ -447,6 +519,11 @@ pub(super) struct MainPriv {
     /// Latched until the bus is up: a refusal is said once, not retried every frame.
     pub bus_failed: bool,
     pub env_row: i32,
+    /// The designed reverb as the effect slot last got it (None: the slot holds something else), what it is
+    /// gliding to, and when it last moved.
+    pub decay_sent: Option<Decay>,
+    pub decay_now: Option<Decay>,
+    pub decay_at: f64,
     /// AL_GAIN applied to the listener (saved so a recreated context inherits mute/master).
     pub dev_master: f32,
     pub dev_hrtf: i32,
@@ -465,6 +542,9 @@ impl MainPriv {
             bus_dev: core::ptr::null_mut(),
             bus_failed: false,
             env_row: -1,
+            decay_sent: None,
+            decay_now: None,
+            decay_at: 0.0,
             dev_master: 1.0,
             dev_hrtf: al::ALC_DONT_CARE_SOFT,
             dev_limiter: al::ALC_TRUE,
@@ -615,6 +695,8 @@ pub(super) struct Shared {
     /// The room's IR as the simulation last answered it.
     pub room_valid: bool,
     pub room_params: IPLReflectionEffectParams,
+    /// How long the space around the listener rings (RT60 seconds; low, mid, high), for the designed reverb.
+    pub room_rt60: Option<[f32; 3]>,
 }
 
 impl Shared {
@@ -654,6 +736,7 @@ impl Shared {
             bake_done_gen: 0,
             room_valid: false,
             room_params: ipl::zeroed(),
+            room_rt60: None,
         }
     }
 
@@ -993,6 +1076,7 @@ impl SoundCoreState {
             for b in [&mut r.input, &mut r.dry, &mut r.room_in, &mut r.bus, &mut r.tmp, &mut r.amb] {
                 b.free();
             }
+            r.pre.free();
             *r = RenderPriv::new();
         }
         super::sim::blob_drain(self);

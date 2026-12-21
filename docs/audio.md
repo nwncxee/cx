@@ -57,6 +57,22 @@ A finished sound runs no effect over silence. Its HRTF, path and per-source IR t
 `GetTail` calls, and under the room reverb the voice frees its slot once the HRTF tail is done. The room's echo outlives
 the last voice: the simulator stops tracing, and the render runs the room effect over silence for the length of its tail.
 
+**Room (smooth)** (`sound.reverb` 4) lets the simulation choose the parameters and a designed reverb make the sound.
+A ray-traced IR convolved directly is sparse and rings metallic with one material an area; here a second,
+parametric simulator (one listener-centred source, no IR) only estimates how long the space rings in three bands
+every 250 ms, `cx_core`'s `sound_reverb` clamps that to what sounds good (0.2-3.5 s, highs never outlasting
+mids) and the main thread glides OpenAL's EAX reverb on the bus's auxiliary slot -- the one Area preset uses --
+toward it over 0.75 s: full density and diffusion, a 20 ms pre-delay, the late level falling with the square root
+of the decay, and fading out as the space opens up. The render convolves nothing in this mode. The main simulator
+cannot give the decay times itself: the mode that would (hybrid) cuts the tail off the IRs Room and Every sound play.
+
+Under Room and Every sound the room send is taken after occlusion (a sound behind a wall excites the room at 0.3
+of its level, not all of it) and delayed 20 ms, and `sound.reverblevel` defaults to -6 dB.
+
+The core learns the listener from the engine's `alListenerfv` calls, which the engine skips while the value is
+unchanged; when the bus opens it reads back the listener OpenAL already has, so hooks that land after the engine's
+sound init do not leave it facing north (camera south = left and right swapped) until the camera next turns.
+
 "Reverb length" shortens the simulated tail and leaves the convolution's cost that of the 2 s IR, 0.08 ms per frame on a
 Ryzen 5 5600G. `MAX_DURATION` in `rust/cx_core/src/services/sound_mix.rs` says why.
 
@@ -141,7 +157,7 @@ silence.
 Headless (cargo tests in `cx_core`'s `sound_mix`/`sound_presets` and `cx_host`'s `sound_core`, the latter on
 counting stand-ins for Steam Audio): the distance curves, the engine's variance draw,
 the NWN -> Steam Audio axes and the listener frame, the resampler, the shelf, capture and loudness, the EnvAudio
-join by label, the render's tails and ring accounting, the scene-swap handoff with the render, the area-stamped
+join by label, the designed reverb's mapping and glide, the listener seed, the render's tails and ring accounting, the scene-swap handoff with the render, the area-stamped
 pathing bake, and the exit latch (once it is set the entry points that would change state do nothing, and the
 same calls land once it is cleared). `SoundCore.SelfCheck` adds, managed, the reverb mode an authored
 `EnvAudio` picks.
@@ -155,6 +171,11 @@ simulation ~3 ms per run. The funchook path over the pinned OpenAL's exports was
 it: the engine's source muted, its volume changes intercepted, a 2D source passing through untouched.
 
 ## Open
+
+- Room (smooth), the post-occlusion send, the pre-delay and the -6 dB default are unheard in-game: the numbers in
+  `sound_reverb` are a starting point to tune by ear, and Room stays the default until that is done.
+- The left/right swap was a user report without a capture; the listener seed closes the one path found that
+  produces an exact swap, unconfirmed as that user's cause.
 
 - Ducking follows combat, positional speech (prioritygroups' chat rows) and the area music's set volume. Creature
   VO is a one-shot, not a stream: the engine builds every stream as Type 0, so there is no dialog stream to watch.

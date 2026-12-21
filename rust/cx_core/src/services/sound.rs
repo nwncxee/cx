@@ -159,15 +159,16 @@ pub struct CxaStats {
 }
 
 /// Resolve the active reverb mode: an area whose builder set `EnvAudio` (> 0) overrides
-/// simulated room (1) / per-sound echoes (2) to Area Preset (3); Off (0) and Area Preset (3) stay unchanged.
+/// simulated room (1) / per-sound echoes (2) / smooth room (4) to Area Preset (3); Off (0) and Area Preset (3)
+/// stay unchanged.
 #[inline]
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
     ensures
-        (env_row > 0 && (knob == 1 || knob == 2)) ==> r == 3,
-        !(env_row > 0 && (knob == 1 || knob == 2)) ==> r == knob,
+        (env_row > 0 && (knob == 1 || knob == 2 || knob == 4)) ==> r == 3,
+        !(env_row > 0 && (knob == 1 || knob == 2 || knob == 4)) ==> r == knob,
 ))]
 pub fn reverb_mode(knob: i32, env_row: i32) -> i32 {
-    if env_row > 0 && (knob == 1 || knob == 2) {
+    if env_row > 0 && (knob == 1 || knob == 2 || knob == 4) {
         3
     } else {
         knob
@@ -545,6 +546,8 @@ mod tests {
         assert_eq!(reverb_mode(2, 0), 2);
         assert_eq!(reverb_mode(0, 11), 0);
         assert_eq!(reverb_mode(3, 0), 3);
+        assert_eq!(reverb_mode(4, 0), 4);
+        assert_eq!(reverb_mode(4, 11), 3);
 
         assert_eq!(binaural_mode(OUT_AUTO), -1);
         assert_eq!(binaural_mode(OUT_HEADPHONES), 1);

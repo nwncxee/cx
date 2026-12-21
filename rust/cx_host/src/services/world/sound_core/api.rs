@@ -10,7 +10,7 @@ use cx_core::services::sound_mix::{AC_MATS, MAX_SLOTS, clampf};
 use cx_core::services::sound_presets::preset_row;
 
 use super::al::{self, AlFns};
-use super::device::{al_current, bus_open, fx_apply, ring_fit, uw_apply_al};
+use super::device::{al_current, bus_open, fx_apply, fx_tick, ring_fit, uw_apply_al};
 use super::ipl::IplFns;
 use super::shims;
 use super::sim::{bake_main, sim_main};
@@ -37,6 +37,7 @@ pub fn table() -> CxAudioApi {
         shutdown: Some(shutdown),
         resampler: Some(resampler),
         attach: Some(attach),
+        tick: Some(tick),
         begin3d: Some(begin3d),
         end3d: Some(end3d),
         move_src: Some(move_src),
@@ -191,6 +192,16 @@ unsafe extern "C" fn attach() {
         let ctx = al_current(core);
         // SAFETY: main thread; the only reference in this call.
         bus_open(core, unsafe { core.main() }, ctx);
+    }
+}
+
+/// Once a frame: what the core does on the main thread without being asked (the designed reverb following the
+/// simulated space).
+unsafe extern "C" fn tick() {
+    let core = &CORE;
+    if !core.stopped() && !al_current(core).is_null() {
+        // SAFETY: main thread; the only reference in this call.
+        fx_tick(core, unsafe { core.main() });
     }
 }
 

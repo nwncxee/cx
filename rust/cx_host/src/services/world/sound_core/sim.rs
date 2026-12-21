@@ -8,6 +8,7 @@ use core::sync::atomic::Ordering;
 
 use cx_core::math::sqrt_f32;
 use cx_core::services::sound_mix::{AC_MATS, MAX_DURATION, MAX_PROBES, MAX_REFL, MAX_SLOTS, SIM_LIFT, ac_tune, ipl_of, listener_frame};
+use cx_core::services::sound_reverb::REVERB_DESIGNED;
 
 use super::ipl::{self, Handle, IPLVector3};
 use super::render::space;
@@ -213,6 +214,9 @@ fn scene_install(
         sp.probes = core::ptr::null_mut();
     }
     call!(ipl, sim_commit(sa.sim));
+    // the reverb-time simulator follows the same scene; it hands the render nothing, so it needs no handoff
+    call!(ipl, sim_set_scene(sa.rt_sim, scene));
+    call!(ipl, sim_commit(sa.rt_sim));
     if !sp.mesh.is_null() {
         call!(ipl, mesh_release(&mut sp.mesh));
     }
@@ -225,6 +229,7 @@ fn scene_install(
     let mut g = core.lock();
     g.stats.scene_tris = if scene.is_null() { 0 } else { nt as i32 };
     g.scene_mat = if scene.is_null() { 0 } else { mat };
+    g.room_rt60 = None;
     if bake {
         g.stats.probes = 0;
         g.stats.bake_state = 0;
@@ -440,11 +445,36 @@ pub(super) fn sim_tick(core: &SoundCoreState, sp: &mut SimPriv) {
         inp.deviation_model = deviation;
         call!(ipl, source_inputs(sa.room, ipl::SIM_REFLECTIONS, &mut inp));
     }
+    // the designed reverb: how long the space around the listener rings, from the parametric simulator
+    let designed = cfg.reflections == REVERB_DESIGNED && have_scene;
+    {
+        let mut inp: ipl::IPLSimulationInputs = ipl::zeroed();
+        inp.flags = if designed && n_ord > 0 { ipl::SIM_REFLECTIONS } else { 0 };
+        inp.source = unit_source(lp);
+        inp.distance_attenuation_model.kind = ipl::DISTANCE_DEFAULT;
+        inp.air_absorption_model.kind = ipl::AIRABSORPTION_DEFAULT;
+        inp.reverb_scale = [1.0; 3];
+        inp.deviation_model = deviation;
+        call!(ipl, source_inputs(sa.rt_room, ipl::SIM_REFLECTIONS, &mut inp));
+        // the whole decay, whatever length the convolution modes' tail is set to
+        let mut rsh = sh;
+        rsh.duration = MAX_DURATION;
+        call!(ipl, sim_shared_inputs(sa.rt_sim, ipl::SIM_REFLECTIONS, &mut rsh));
+    }
     if want_direct {
         call!(ipl, sim_run_direct(sa.sim));
     }
     let r0 = now();
     let (mut ran_refl, mut ran_path) = (false, false);
+    let mut rt60 = None;
+    if designed && n_ord > 0 && r0 - sp.last_rt > 0.25 {
+        call!(ipl, sim_run_reflections(sa.rt_sim));
+        sp.last_rt = r0;
+        ran_refl = true;
+        let mut out: ipl::IPLSimulationOutputs = ipl::zeroed();
+        call!(ipl, source_outputs(sa.rt_room, ipl::SIM_REFLECTIONS, &mut out));
+        rt60 = Some(out.reflections.reverb_times);
+    }
     if (room || cfg.reflections == 2) && have_scene && n_ord > 0 && r0 - sp.last_refl > 0.25 {
         call!(ipl, sim_run_reflections(sa.sim));
         sp.last_refl = r0;
@@ -497,6 +527,12 @@ pub(super) fn sim_tick(core: &SoundCoreState, sp: &mut SimPriv) {
     g.room_valid = room_mode && (room || g.room_valid);
     if room {
         g.room_params = room_out.reflections;
+    }
+    // like the room's IR, the last answer stands while nothing plays
+    if !designed {
+        g.room_rt60 = None;
+    } else if rt60.is_some() {
+        g.room_rt60 = rt60;
     }
     g.stats.sim_ms_avg += (ms as f32 - g.stats.sim_ms_avg) * 0.05;
     if ran_refl || ran_path {

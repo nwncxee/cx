@@ -182,6 +182,8 @@ pub struct AlFns {
     pub filteri: Option<unsafe extern "C" fn(filter: u32, param: i32, value: i32)>,
     /// `alFilterf`
     pub filterf: Option<unsafe extern "C" fn(filter: u32, param: i32, value: f32)>,
+    /// `alGetListenerfv`
+    pub get_listenerfv: Option<unsafe extern "C" fn(param: i32, out: *mut f32)>,
 }
 
 impl AlFns {
@@ -218,10 +220,11 @@ impl AlFns {
         delete_filters: None,
         filteri: None,
         filterf: None,
+        get_listenerfv: None,
     };
 
     /// The exports' names, in field order.
-    pub const NAMES: [&'static CStr; 32] = [
+    pub const NAMES: [&'static CStr; 33] = [
         c"alGetSourcei",
         c"alGetSourcef",
         c"alSourcei",
@@ -254,6 +257,7 @@ impl AlFns {
         c"alDeleteFilters",
         c"alFilteri",
         c"alFilterf",
+        c"alGetListenerfv",
     ];
 
     /// Resolves every entry from `lib`. `Err(i)` names the first missing export by its index in [`Self::NAMES`];
@@ -262,7 +266,7 @@ impl AlFns {
     /// # Safety
     /// `lib` is a live loader handle of the pinned OpenAL Soft build, whose exports have the signatures declared here.
     pub unsafe fn bind(&mut self, lib: *mut c_void) -> Result<(), usize> {
-        let mut p = [core::ptr::null_mut::<c_void>(); 32];
+        let mut p = [core::ptr::null_mut::<c_void>(); 33];
         for (i, name) in Self::NAMES.iter().enumerate() {
             // SAFETY: the caller's contract.
             p[i] = unsafe { lib_sym(lib, name) };
@@ -304,6 +308,7 @@ impl AlFns {
             self.delete_filters = Some(core::mem::transmute::<*mut c_void, _>(p[29]));
             self.filteri = Some(core::mem::transmute::<*mut c_void, _>(p[30]));
             self.filterf = Some(core::mem::transmute::<*mut c_void, _>(p[31]));
+            self.get_listenerfv = Some(core::mem::transmute::<*mut c_void, _>(p[32]));
         }
         Ok(())
     }
@@ -329,7 +334,7 @@ mod tests {
     /// Oracle: alext.h's own export name at its place in the list, read by hand.
     #[test]
     fn the_table_names_its_exports() {
-        assert_eq!(AlFns::NAMES.len(), 32);
+        assert_eq!(AlFns::NAMES.len(), 33);
         assert_eq!(AlFns::NAMES[18], c"alBufferCallbackSOFT");
         let mut t = AlFns::NONE;
         // SAFETY: a null handle is refused before any loader call.

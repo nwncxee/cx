@@ -8,8 +8,8 @@ use cx_core::math::{ceil_f32, exp_f32, fmod_pos_f64, sin_f32, sqrt_f32};
 use cx_core::services::sound_mix::{
     CAT_AMBIENT, CAT_COMBAT, GROUP_OWN_STEPS, ListenerFrame, MAX_REFL, MAX_SLOTS, MIX_PASS, OWN_STEPS_BLEND,
     OWN_STEPS_SEND, RING_FRAMES, ac_tune, compressor_want, db2lin, dist_gain, drift_cutoff, ipl_of, lfo_advance,
-    listener_frame, lockstep, norm_db, pitch_exempt, rel_dir, sample_at, smooth_k, underwater_channel,
-    underwater_smooth, urand,
+    listener_frame, lockstep, norm_db, pitch_exempt, rel_dir, room_send_occlusion, sample_at, smooth_k,
+    underwater_channel, underwater_smooth, urand,
 };
 
 use super::ipl::{self, IPLCoordinateSpace3, IPLVector3};
@@ -438,7 +438,8 @@ pub(super) unsafe fn render_frame(core: &SoundCoreState, r: &mut RenderPriv, bus
             v.tail_refl_idx = k;
         } else if refl_mode >= 1 {
             let send = sqrt_f32(dist_gain(1, d, sl.near_d, sl.far_d, cfg.rolloff, cfg.taper))
-                * (if sl.group == GROUP_OWN_STEPS { OWN_STEPS_SEND } else { 1.0 });
+                * (if sl.group == GROUP_OWN_STEPS { OWN_STEPS_SEND } else { 1.0 })
+                * room_send_occlusion(dp.occlusion);
             let room = r.room_in.chan(0);
             let input = r.input.chan(0);
             for k in 0..n {
@@ -468,9 +469,15 @@ pub(super) unsafe fn render_frame(core: &SoundCoreState, r: &mut RenderPriv, bus
     // the reflected field: the room IR plus every per-source IR, one decode. The room runs over silence for its
     // tail: its dry blocks must drain, or the next sound brings the old echo back
     if room_sent {
-        r.room_tail = (cfg.duration * rate / n as f32) as i32 + 2;
+        r.room_tail = (cfg.duration * rate / n as f32) as i32 + 2 + r.pre.len().div_ceil(n) as i32;
     } else if r.room_tail > 0 {
         r.room_tail -= 1;
+    }
+    // the room send's pre-delay; an idle line is cleared, so an old send never plays into a new one
+    if refl_mode >= 1 && r.room_tail > 0 {
+        r.pre.run(r.room_in.chan(0));
+    } else {
+        r.pre.rest();
     }
     if refl_mode >= 1 {
         let mut amb = r.amb.view(sa.ambi);

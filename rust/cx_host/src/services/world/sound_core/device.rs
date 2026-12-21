@@ -9,13 +9,14 @@ use core::sync::atomic::Ordering;
 
 use cx_core::math::{ceil_f32, pow_f32};
 use cx_core::services::sound_mix::{MAX_DURATION, MAX_ORDER, MAX_REFL, MAX_SLOTS, MIX_PASS, RING_FRAMES, clampf, ring_lead};
-use cx_core::services::sound_presets::preset;
+use cx_core::services::sound_presets::{EaxReverb, preset};
+use cx_core::services::sound_reverb::{PRE_DELAY, REVERB_DESIGNED, decay_of, designed, follow, moved};
 
 use super::al::{self, Handle};
 use super::ipl;
 use super::render::{bus_callback, render_main};
-use super::state::{Buf, MAX_AL_SRCS, MainPriv, SoundCoreState, VoiceFx};
-use super::{call, call_or};
+use super::state::{Buf, Delay, MAX_AL_SRCS, MainPriv, SoundCoreState, VoiceFx};
+use super::{call, call_or, now};
 use crate::platform::thread;
 
 unsafe extern "C" fn sa_log(level: i32, message: *const c_char) {
@@ -127,13 +128,14 @@ pub(super) unsafe fn sa_init(core: &SoundCoreState, rate: i32, bus_ch: usize, bi
     );
     let mut ring: Vec<f32> = Vec::new();
     let ring_len = s.frame * RING_FRAMES as usize * bus_ch;
-    let (Some(input), Some(dry), Some(room_in), Some(bus), Some(tmp), Some(amb), true) =
-        (bufs.0, bufs.1, bufs.2, bufs.3, bufs.4, bufs.5, ring.try_reserve_exact(ring_len).is_ok())
+    let pre = Delay::new((PRE_DELAY * rate as f32) as usize);
+    let (Some(input), Some(dry), Some(room_in), Some(bus), Some(tmp), Some(amb), Some(pre), true) =
+        (bufs.0, bufs.1, bufs.2, bufs.3, bufs.4, bufs.5, pre, ring.try_reserve_exact(ring_len).is_ok())
     else {
         core.set_err(b"the render ring failed to allocate");
         return false;
     };
-    (r.input, r.dry, r.room_in, r.bus, r.tmp, r.amb) = (input, dry, room_in, bus, tmp, amb);
+    (r.input, r.dry, r.room_in, r.bus, r.tmp, r.amb, r.pre) = (input, dry, room_in, bus, tmp, amb, pre);
     ring.resize(ring_len, 0.0);
     s.ring = Box::into_raw(ring.into_boxed_slice()).cast::<f32>();
     core.ring_low.store(i32::MAX, Ordering::Release);
@@ -175,6 +177,30 @@ pub(super) unsafe fn sa_init(core: &SoundCoreState, rate: i32, bus_ch: usize, bi
         call!(ipl, source_add(*out, s.sim));
     }
     call!(ipl, sim_commit(s.sim));
+    // the reverb-time simulator: parametric, so it estimates decay times and builds no IR
+    let mut rts: ipl::IPLSimulationSettings = ipl::zeroed();
+    rts.flags = ipl::SIM_REFLECTIONS;
+    rts.scene_type = ipl::SCENETYPE_DEFAULT;
+    rts.reflection_type = ipl::REFLECTION_PARAMETRIC;
+    rts.max_num_occlusion_samples = 1;
+    rts.max_num_rays = 8192;
+    rts.num_diffuse_samples = 32;
+    rts.max_duration = MAX_DURATION;
+    rts.max_order = s.order;
+    rts.max_num_sources = 1;
+    rts.num_threads = 1;
+    rts.ray_batch_size = 1;
+    rts.num_vis_samples = 1;
+    rts.sampling_rate = rate;
+    rts.frame_size = s.frame as i32;
+    if call_or!(1, ipl, sim_create(s.ctx, &mut rts, &mut s.rt_sim)) != ok
+        || call_or!(1, ipl, source_create(s.rt_sim, &mut rfs, &mut s.rt_room)) != ok
+    {
+        core.set_err(b"the reverb-time simulator failed to create");
+        return false;
+    }
+    call!(ipl, source_add(s.rt_room, s.rt_sim));
+    call!(ipl, sim_commit(s.rt_sim));
     for o in &core.refl_owner {
         o.store(-1, Ordering::Release);
     }
@@ -211,56 +237,127 @@ fn alc_int(core: &SoundCoreState, dev: Handle, param: i32) -> i32 {
     v
 }
 
-/// The area preset reverb (sound.reverb = Area preset): the EAX preset of the area's soundeax.2da row on an
-/// auxiliary slot the bus sends to; any other mode takes the send away.
-pub(super) fn fx_apply(core: &SoundCoreState, m: &MainPriv) {
+fn effect_set(core: &SoundCoreState, effect: u32, r: &EaxReverb) {
+    let al = core.al();
+    call!(al, effecti(effect, al::AL_EFFECT_TYPE, al::AL_EFFECT_EAXREVERB));
+    let floats = [
+        (al::AL_EAXREVERB_DENSITY, r.density),
+        (al::AL_EAXREVERB_DIFFUSION, r.diffusion),
+        (al::AL_EAXREVERB_GAIN, r.gain),
+        (al::AL_EAXREVERB_GAINHF, r.gain_hf),
+        (al::AL_EAXREVERB_GAINLF, r.gain_lf),
+        (al::AL_EAXREVERB_DECAY_TIME, r.decay_time),
+        (al::AL_EAXREVERB_DECAY_HFRATIO, r.decay_hf_ratio),
+        (al::AL_EAXREVERB_DECAY_LFRATIO, r.decay_lf_ratio),
+        (al::AL_EAXREVERB_REFLECTIONS_GAIN, r.reflections_gain),
+        (al::AL_EAXREVERB_REFLECTIONS_DELAY, r.reflections_delay),
+        (al::AL_EAXREVERB_LATE_REVERB_GAIN, r.late_reverb_gain),
+        (al::AL_EAXREVERB_LATE_REVERB_DELAY, r.late_reverb_delay),
+        (al::AL_EAXREVERB_ECHO_TIME, r.echo_time),
+        (al::AL_EAXREVERB_ECHO_DEPTH, r.echo_depth),
+        (al::AL_EAXREVERB_MODULATION_TIME, r.modulation_time),
+        (al::AL_EAXREVERB_MODULATION_DEPTH, r.modulation_depth),
+        (al::AL_EAXREVERB_AIR_ABSORPTION_GAINHF, r.air_absorption_gain_hf),
+        (al::AL_EAXREVERB_HFREFERENCE, r.hf_reference),
+        (al::AL_EAXREVERB_LFREFERENCE, r.lf_reference),
+        (al::AL_EAXREVERB_ROOM_ROLLOFF_FACTOR, r.room_rolloff_factor),
+    ];
+    for (param, value) in floats {
+        call!(al, effectf(effect, param, value));
+    }
+    call!(al, effectfv(effect, al::AL_EAXREVERB_REFLECTIONS_PAN, r.reflections_pan.as_ptr()));
+    call!(al, effectfv(effect, al::AL_EAXREVERB_LATE_REVERB_PAN, r.late_reverb_pan.as_ptr()));
+    call!(al, effecti(effect, al::AL_EAXREVERB_DECAY_HFLIMIT, r.decay_hf_limit as i32));
+}
+
+/// The reverb OpenAL makes, on an auxiliary slot the bus sends to: the EAX preset of the area's soundeax.2da row
+/// (sound.reverb = Area preset), or the designed reverb at the simulated space's decay (Room (smooth)). Any other
+/// mode takes the send away. The send is the mixed bus, so it is after occlusion by construction.
+pub(super) fn fx_apply(core: &SoundCoreState, m: &mut MainPriv) {
     let al = core.al();
     if m.fx_slot == 0 || al.effecti.is_none() || al_current(core).is_null() {
         return;
     }
-    let (cfg, rain, bus_src) = {
+    let (cfg, rain, bus_src, rt60) = {
         let g = core.lock();
-        (g.cfg, g.rain, g.bus_src)
+        (g.cfg, g.rain, g.bus_src, g.room_rt60)
     };
-    let row = if cfg.enabled != 0 && cfg.reflections == 3 { preset(m.env_row) } else { None };
-    if let Some(r) = row {
-        let e = m.fx_effect;
-        call!(al, effecti(e, al::AL_EFFECT_TYPE, al::AL_EFFECT_EAXREVERB));
-        let floats = [
-            (al::AL_EAXREVERB_DENSITY, r.density),
-            (al::AL_EAXREVERB_DIFFUSION, r.diffusion),
-            (al::AL_EAXREVERB_GAIN, r.gain),
-            (al::AL_EAXREVERB_GAINHF, r.gain_hf),
-            (al::AL_EAXREVERB_GAINLF, r.gain_lf),
-            (al::AL_EAXREVERB_DECAY_TIME, r.decay_time),
-            (al::AL_EAXREVERB_DECAY_HFRATIO, r.decay_hf_ratio),
-            (al::AL_EAXREVERB_DECAY_LFRATIO, r.decay_lf_ratio),
-            (al::AL_EAXREVERB_REFLECTIONS_GAIN, r.reflections_gain),
-            (al::AL_EAXREVERB_REFLECTIONS_DELAY, r.reflections_delay),
-            (al::AL_EAXREVERB_LATE_REVERB_GAIN, r.late_reverb_gain),
-            (al::AL_EAXREVERB_LATE_REVERB_DELAY, r.late_reverb_delay),
-            (al::AL_EAXREVERB_ECHO_TIME, r.echo_time),
-            (al::AL_EAXREVERB_ECHO_DEPTH, r.echo_depth),
-            (al::AL_EAXREVERB_MODULATION_TIME, r.modulation_time),
-            (al::AL_EAXREVERB_MODULATION_DEPTH, r.modulation_depth),
-            (al::AL_EAXREVERB_AIR_ABSORPTION_GAINHF, r.air_absorption_gain_hf),
-            (al::AL_EAXREVERB_HFREFERENCE, r.hf_reference),
-            (al::AL_EAXREVERB_LFREFERENCE, r.lf_reference),
-            (al::AL_EAXREVERB_ROOM_ROLLOFF_FACTOR, r.room_rolloff_factor),
-        ];
-        for (param, value) in floats {
-            call!(al, effectf(e, param, value));
-        }
-        call!(al, effectfv(e, al::AL_EAXREVERB_REFLECTIONS_PAN, r.reflections_pan.as_ptr()));
-        call!(al, effectfv(e, al::AL_EAXREVERB_LATE_REVERB_PAN, r.late_reverb_pan.as_ptr()));
-        call!(al, effecti(e, al::AL_EAXREVERB_DECAY_HFLIMIT, r.decay_hf_limit as i32));
-        call!(al, effect_sloti(m.fx_slot, al::AL_EFFECTSLOT_EFFECT, e as i32));
+    let mode = if cfg.enabled != 0 { cfg.reflections } else { 0 };
+    if mode != REVERB_DESIGNED {
+        m.decay_now = None;
+    } else if m.decay_now.is_none() {
+        // the first answer lands at once; fx_tick glides to the later ones
+        m.decay_now = rt60.and_then(decay_of);
+        m.decay_at = now();
+    }
+    m.decay_sent = m.decay_now;
+    let reverb = match mode {
+        3 => preset(m.env_row).copied(),
+        REVERB_DESIGNED => m.decay_now.map(designed),
+        _ => None,
+    };
+    if let Some(r) = reverb {
+        effect_set(core, m.fx_effect, &r);
+        call!(al, effect_sloti(m.fx_slot, al::AL_EFFECTSLOT_EFFECT, m.fx_effect as i32));
         call!(al, effect_slotf(m.fx_slot, al::AL_EFFECTSLOT_GAIN, cfg.reverb_gain * rain));
     }
     if bus_src != 0 {
-        let slot = if row.is_some() { m.fx_slot as i32 } else { al::AL_EFFECTSLOT_NULL };
+        let slot = if reverb.is_some() { m.fx_slot as i32 } else { al::AL_EFFECTSLOT_NULL };
         call!(al, source3i(bus_src, al::AL_AUXILIARY_SEND_FILTER, slot, 0, al::AL_FILTER_NULL));
     }
+}
+
+/// Each frame, main thread: the designed reverb follows the simulated space, and the effect is only touched when
+/// it has moved by enough to hear.
+pub(super) fn fx_tick(core: &SoundCoreState, m: &mut MainPriv) {
+    if m.fx_slot == 0 {
+        return;
+    }
+    let (on, rt60) = {
+        let g = core.lock();
+        (g.cfg.enabled != 0 && g.cfg.reflections == REVERB_DESIGNED, g.room_rt60)
+    };
+    if !on {
+        return;
+    }
+    let t = now();
+    m.decay_now = match (m.decay_now, rt60.and_then(decay_of)) {
+        (Some(cur), Some(target)) => Some(follow(cur, target, (t - m.decay_at) as f32)),
+        // no space to follow (no scene, or one just swapped in): no reverb until the simulation answers
+        (_, target) => target,
+    };
+    m.decay_at = t;
+    let changed = match (m.decay_sent, m.decay_now) {
+        (Some(a), Some(b)) => moved(a, b),
+        (None, None) => false,
+        _ => true,
+    };
+    if changed {
+        fx_apply(core, m);
+    }
+}
+
+/// Takes the listener OpenAL already has. The core learns the listener from the engine's alListenerfv calls, and
+/// the engine skips a call whose value has not changed: hooks that land after its sound init (the attach path)
+/// would otherwise leave the core facing north until the camera next turns -- with the camera facing south, every
+/// sound on the wrong side.
+pub(super) fn listener_seed(core: &SoundCoreState) {
+    let Some(get) = core.al().get_listenerfv else { return };
+    let (mut o, mut p) = ([0.0f32; 6], [0.0f32; 3]);
+    // SAFETY: AL_ORIENTATION writes 6 floats (at, up), AL_POSITION 3.
+    unsafe {
+        get(al::AL_ORIENTATION, o.as_mut_ptr());
+        get(al::AL_POSITION, p.as_mut_ptr());
+    }
+    // a context the engine has not written to answers OpenAL's own default, which is not in the engine's axes
+    const AL_DEFAULT: [f32; 6] = [0.0, 0.0, -1.0, 0.0, 1.0, 0.0];
+    if o == AL_DEFAULT || !o.iter().chain(p.iter()).all(|v| v.is_finite()) {
+        return;
+    }
+    let mut g = core.lock();
+    g.lat = [o[0], o[1], o[2]];
+    g.lup = [o[3], o[4], o[5]];
+    g.lpos = p;
 }
 
 /// Updates the EFX low-pass on every tracked non-music OpenAL source (2D rain/ambient beds, 2D voices/SFX, and
@@ -435,6 +532,7 @@ pub(super) fn bus_open(core: &SoundCoreState, m: &mut MainPriv, ctx: Handle) {
     let err = call_or!(al::AL_NO_ERROR, al, get_error());
     m.bus_ctx = ctx;
     m.bus_dev = dev;
+    listener_seed(core);
     call!(al, listenerf(al::AL_GAIN, m.dev_master));
     let hrtf_on = alc_int(core, dev, al::ALC_HRTF_SOFT) == al::ALC_TRUE;
     let mode = alc_int(core, dev, al::ALC_OUTPUT_MODE_SOFT);

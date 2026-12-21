@@ -22,6 +22,7 @@ internal static class SoundCore
         check.Expect(SoundService.ReverbMode(1, 11) == 3 && SoundService.ReverbMode(2, 11) == 3, "an authored EnvAudio overrides the simulated reverb");
         check.Expect(SoundService.ReverbMode(1, 0) == 1 && SoundService.ReverbMode(2, 0) == 2, "an unset EnvAudio keeps the simulation");
         check.Expect(SoundService.ReverbMode(0, 11) == 0 && SoundService.ReverbMode(3, 0) == 3, "Off and Area preset are the player's");
+        check.Expect(SoundService.ReverbMode(4, 0) == 4 && SoundService.ReverbMode(4, 11) == 3, "Room (smooth) is a simulated reverb: an authored EnvAudio overrides it too");
         check.Expect(!SoundService.ShouldMuteBackground(SoundKnobs.MuteBgOff, focused: false, minimized: true), "Off never mutes in background");
         check.Expect(!SoundService.ShouldMuteBackground(SoundKnobs.MuteBgUnfocused, focused: true, minimized: false), "When unfocused stays audible with focus");
         check.Expect(SoundService.ShouldMuteBackground(SoundKnobs.MuteBgUnfocused, focused: false, minimized: false), "When unfocused mutes without focus");

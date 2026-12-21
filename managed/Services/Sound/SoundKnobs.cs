@@ -77,10 +77,10 @@ internal static class SoundKnobs
         Occlusion = G.Dropdown("occlusion", "Wall muffling", new[] { 0, 1, 2 }, 2,
             new[] { "No effect", "Block sound", "Muffle sound" }, changed: SoundService.Push,
             help: "Controls how walls between you and a sound affect it. Muffle dampens treble realistically; Block silences it completely.").NeedsAlloy();
-        Reverb = G.Dropdown("reverb", "Environmental reverb", new[] { 0, 1, 2, 3 }, 1,
-            new[] { "Off", "Room", "Every sound", "Area preset" }, changed: SoundService.Push,
-            help: "Adds realistic echoes off walls and ceilings. Room models the space around you; Every sound adds per-source echoes (higher CPU); Area preset uses classic zone presets.").PartialAlloy();
-        ReverbDb = G.Slider("reverblevel", "Reverb level", -24f, 6f, 1f, 0f, "dB", Tier.Advanced, changed: SoundService.Push,
+        Reverb = G.Dropdown("reverb", "Environmental reverb", new[] { 0, 1, 2, 3, 4 }, 1,
+            new[] { "Off", "Room", "Every sound", "Area preset", "Room (smooth)" }, changed: SoundService.Push,
+            help: "Adds echoes off walls and ceilings. Room models the space around you; Every sound adds per-source echoes (higher CPU); Area preset uses classic zone presets; Room (smooth) measures how long the space around you rings and plays a smoother, cleaner reverb of that length.").PartialAlloy();
+        ReverbDb = G.Slider("reverblevel", "Reverb level", -24f, 6f, 1f, -6f, "dB", Tier.Advanced, changed: SoundService.Push,
             help: "Adjusts how loud echoes are compared to the dry sound.");
         Pathing = G.Toggle("pathing", "Sound around corners", false, Tier.Advanced, changed: SoundService.Push,
             help: "Routes sounds around walls through nearby doorways and corridors. Analyses each area in the background on entry (uses extra CPU on large areas).").NeedsAlloy();

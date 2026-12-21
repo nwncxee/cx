@@ -447,6 +447,34 @@ pub fn underwater_smooth(smooth: f32, target: f32, n: i32, rate: i32) -> (f32, b
     if u < 1e-4 && target < 1e-4 { (u, false) } else { (u, true) }
 }
 
+/// How much of a voice's room send survives its occlusion (1 in sight .. 0 fully behind geometry). The room's IR is
+/// traced from the listener, so it knows nothing of the wall between them and the sound: a hidden sound that
+/// excited the room at full level rang louder than its own muffled direct path. A floor stays, for what leaks
+/// through and around.
+#[inline]
+pub fn room_send_occlusion(occlusion: f32) -> f32 {
+    0.3 + 0.7 * clampf(occlusion, 0.0, 1.0)
+}
+
+/// Delays `buf` by `line.len()` samples through the ring `line` (read position `pos`, kept between calls). An empty
+/// line passes the signal untouched.
+pub fn delay_line(line: &mut [f32], pos: &mut usize, buf: &mut [f32]) {
+    if line.is_empty() {
+        return;
+    }
+    let mut p = if *pos < line.len() { *pos } else { 0 };
+    for s in buf.iter_mut() {
+        let out = line[p];
+        line[p] = *s;
+        *s = out;
+        p += 1;
+        if p == line.len() {
+            p = 0;
+        }
+    }
+    *pos = p;
+}
+
 /// The bus compressor's wanted gain for a sample peak: unity under -12 dBFS, 3:1 above.
 #[inline]
 pub fn compressor_want(peak: f32) -> f32 {
@@ -651,5 +679,30 @@ mod tests {
         assert_eq!(ac_tune(1.0, 16, 1), (1.5, 32));
         assert_eq!(ac_tune(1.5, 16, 2), (2.0, 48));
         assert_eq!(ac_tune(1.0, 16, 9), (1.0, 16));
+    }
+
+    /// Oracle: by hand -- an impulse at sample 1 of the first block comes out at sample 1 + 3, across the block edge.
+    #[test]
+    fn the_delay_line_shifts_by_its_length_across_blocks() {
+        let mut line = [0.0f32; 3];
+        let mut pos = 0;
+        let mut a = [0.0, 1.0, 0.0, 0.0];
+        delay_line(&mut line, &mut pos, &mut a);
+        assert_eq!(a, [0.0; 4]);
+        let mut b = [0.0, 0.0, 0.0, 0.0];
+        delay_line(&mut line, &mut pos, &mut b);
+        assert_eq!(b, [1.0, 0.0, 0.0, 0.0]);
+        let mut c = [0.5, 0.25];
+        delay_line(&mut [], &mut pos, &mut c);
+        assert_eq!(c, [0.5, 0.25], "no line, no delay");
+    }
+
+    /// Oracle: the two ends and the midpoint by hand: 0.3, 1.0, 0.3 + 0.35.
+    #[test]
+    fn an_occluded_voice_sends_less_to_the_room() {
+        assert!((room_send_occlusion(0.0) - 0.3).abs() < 1e-6);
+        assert!((room_send_occlusion(1.0) - 1.0).abs() < 1e-6);
+        assert!((room_send_occlusion(0.5) - 0.65).abs() < 1e-6);
+        assert!((room_send_occlusion(7.0) - 1.0).abs() < 1e-6);
     }
 }
