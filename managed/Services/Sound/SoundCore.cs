@@ -138,6 +138,33 @@ internal static unsafe class SoundCore
         check.Expect(SoundService.ScaleUiGain(0.8f, enabled: true, uiVolume: 0f) == 0f, "UI gain mutes at 0.0");
         check.Expect(Math.Abs(SoundService.ScaleUiGain(0.8f, enabled: true, uiVolume: 1.5f) - 1.2f) < 1e-6f, "UI gain boosts up to 1.5x");
         check.Expect(Math.Abs(SoundService.ScaleUiGain(0.8f, enabled: false, uiVolume: 0f) - 0.8f) < 1e-6f, "UI gain returns stock gain when sound.enabled is off");
+        int enabledSlot = RustHost.KnobStoreLookup(SoundKnobs.Enabled.Key);
+        int reverbSlot = RustHost.KnobStoreLookup(SoundKnobs.Reverb.Key);
+        check.Expect(enabledSlot >= 0 && reverbSlot >= 0, $"sound.enabled and sound.reverb are bound in the Rust knob store ({enabledSlot}, {reverbSlot})");
+        if (enabledSlot >= 0 && reverbSlot >= 0)
+        {
+            bool prevEnabled = SoundKnobs.Enabled.V;
+            int prevReverb = SoundKnobs.Reverb.V;
+            int testReverb = prevReverb == 0 ? 2 : 0;
+            try
+            {
+                SoundKnobs.Enabled.SetTransient(!prevEnabled);
+                SoundKnobs.Reverb.SetTransient(testReverb);
+                bool okEn = RustHost.KnobStoreGetLive(enabledSlot, out ulong enBits);
+                bool okRev = RustHost.KnobStoreGetLive(reverbSlot, out ulong revBits);
+                check.Expect(okEn && enBits == (!prevEnabled ? 1UL : 0UL), "sound.enabled mirrors to Rust live knob store");
+                check.Expect(okRev && revBits == (uint)testReverb, "sound.reverb mirrors to Rust live knob store");
+            }
+            finally
+            {
+                SoundKnobs.Enabled.SetTransient(prevEnabled);
+                SoundKnobs.Reverb.SetTransient(prevReverb);
+            }
+            bool okEnRest = RustHost.KnobStoreGetLive(enabledSlot, out ulong enRest);
+            bool okRevRest = RustHost.KnobStoreGetLive(reverbSlot, out ulong revRest);
+            check.Expect(okEnRest && enRest == (prevEnabled ? 1UL : 0UL), "sound.enabled restores in Rust live knob store");
+            check.Expect(okRevRest && revRest == (uint)prevReverb, "sound.reverb restores in Rust live knob store");
+        }
         if (!check.Ok) ok = 0;
         log.Info(ok != 0 ? "SoundCore.SelfCheck: passed" : $"SoundCore.SelfCheck: FAILED -- {msg}");
     }

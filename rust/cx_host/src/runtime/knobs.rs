@@ -36,6 +36,16 @@ fn slot_is_bound(slot: u16) -> Option<usize> {
     }
 }
 
+/// Number of scalar knob keys currently bound in the live store.
+pub fn count() -> usize {
+    keys_lock().lock().len()
+}
+
+/// Maximum number of scalar knob slots in the live store.
+pub const fn capacity() -> usize {
+    MAX_KNOB_SLOTS
+}
+
 /// Bind (or re-bind) a registered scalar knob key to a stable atomic slot index (`0..MAX_KNOB_SLOTS`).
 pub fn bind(key: &[u8], kind: KnobScalarKind, live: u64, boot: u64) -> Option<u16> {
     if key.is_empty() || key.len() > MAX_KNOB_KEY_BYTES {
@@ -53,6 +63,11 @@ pub fn bind(key: &[u8], kind: KnobScalarKind, live: u64, boot: u64) -> Option<u1
     }
     let idx = keys.len();
     if idx >= MAX_KNOB_SLOTS {
+        drop(keys);
+        let name = core::str::from_utf8(key).unwrap_or("<non-utf8>");
+        crate::runtime::log::global_always(&alloc::format!(
+            "knobs: live store full ({MAX_KNOB_SLOTS}/{MAX_KNOB_SLOTS}), refused '{name}'"
+        ));
         return None;
     }
     keys.push(key.to_vec());
@@ -289,5 +304,7 @@ mod tests {
         assert!(!set_live(INVALID_SLOT, 1));
         assert_eq!(get_live_bits(sb), Some(encode_bool(false)));
         assert_eq!(get_kind(sf), Some(KnobScalarKind::F32));
+        assert_eq!(capacity(), MAX_KNOB_SLOTS);
+        assert!(count() >= 3);
     }
 }

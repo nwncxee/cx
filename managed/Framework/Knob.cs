@@ -179,6 +179,12 @@ public abstract class Knob
     /// <summary>The SelfCheck's witness that <c>Boot</c> never moved: it is a public field by the spec's
     /// shape, so "immutable after a set" is checked rather than enforced.</summary>
     internal abstract bool BootIntact { get; }
+    /// <summary>Slot index in the Rust live scalar knob store, or -1 if unbound / non-scalar.</summary>
+    internal virtual int RustSlot => -1;
+    /// <summary>True for registered scalar knobs mirrored into the Rust live knob store.</summary>
+    internal virtual bool ExpectsRustSlot => false;
+    /// <summary>True when this knob's Rust slot is bound and its live/boot bits match C#.</summary>
+    internal virtual bool RustStoreSynced() => true;
     /// <summary>Captures this knob's live and persisted state for <see cref="SelfCheckGuard"/>.</summary>
     internal abstract object? CaptureState();
     /// <summary>Compares against <paramref name="saved"/>; restores silently and names any drift.</summary>
@@ -279,7 +285,11 @@ public sealed class Knob<T> : Knob
         if (raw != null && TryParse(raw, out T p)) v = p;
         _v = _boot = _bound = v;
         if (group.Registered && TryEncodeScalarKind(out byte scalarKind))
+        {
             _rustSlot = RustHost.KnobStoreBind(Key, scalarKind, EncodeScalar(_v), EncodeScalar(_boot));
+            if (_rustSlot < 0)
+                group.Refuse($"{Key}: Rust live knob store refused bind (used {RustHost.KnobStoreCount()}/{RustHost.KnobStoreCapacity()} slots)");
+        }
     }
 
     private static bool TryEncodeScalarKind(out byte kind)
@@ -432,6 +442,19 @@ public sealed class Knob<T> : Knob
     public override bool IsDefault => EqualityComparer<T>.Default.Equals(V, Default);
     public override bool BootMoved => !EqualityComparer<T>.Default.Equals(V, Boot);
     internal override bool BootIntact => EqualityComparer<T>.Default.Equals(Boot, _bound);
+    internal override int RustSlot => _rustSlot;
+    internal override bool ExpectsRustSlot => Group.Registered && TryEncodeScalarKind(out _);
+
+    internal override bool RustStoreSynced()
+    {
+        if (!ExpectsRustSlot) return true;
+        if (_rustSlot < 0) return false;
+        if (RustHost.KnobStoreLookup(Key) != _rustSlot) return false;
+        return RustHost.KnobStoreGetLive(_rustSlot, out ulong live)
+            && RustHost.KnobStoreGetBoot(_rustSlot, out ulong boot)
+            && live == EncodeScalar(_v)
+            && boot == EncodeScalar(_boot);
+    }
 
     private sealed record SavedState(T V, T User, bool Enforced, T Boot, T Default, bool Disabled, string[] Choices, T[] Values);
 

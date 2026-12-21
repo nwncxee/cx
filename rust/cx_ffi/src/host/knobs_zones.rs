@@ -78,6 +78,16 @@ pub unsafe extern "C" fn cxrs_knob_store_lookup(key: *const u8, key_len: usize) 
     knobs::lookup_slot(bytes).map_or(-1, |s| s as i32)
 }
 
+#[unsafe(no_mangle)]
+pub extern "C" fn cxrs_knob_store_count() -> u32 {
+    knobs::count() as u32
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn cxrs_knob_store_capacity() -> u32 {
+    knobs::capacity() as u32
+}
+
 // ---- FrameZones ----
 
 #[unsafe(no_mangle)]
@@ -229,6 +239,8 @@ mod tests {
         assert!(fslot >= 0);
         assert_eq!(unsafe { cxrs_knob_store_get_boot(fslot, &mut bits) }, 1);
         assert_eq!(bits, 55.0f32.to_bits() as u64);
+        assert_eq!(cxrs_knob_store_capacity(), 4096);
+        assert!(cxrs_knob_store_count() >= 2);
 
         // FrameZones FFI roundtrip
         cxrs_fz_reset_all();

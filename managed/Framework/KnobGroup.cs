@@ -375,6 +375,7 @@ public sealed partial class KnobGroup
         if (k.Tier == Tier.User && k.Help.Length == 0 && k.Kind != KnobKind.Link) return false;
         if (k.Layout && k.Kind != KnobKind.Dropdown) return false;
         if (k.Effect == Effect.Restart && !k.BootIntact) return false;
+        if (k.ExpectsRustSlot && k.RustSlot < 0) return false;
         return true;
     }
 }
