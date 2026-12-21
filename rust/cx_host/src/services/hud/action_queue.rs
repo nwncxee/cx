@@ -25,7 +25,8 @@ use crate::engine::abi::VectorArg;
 use crate::engine::engine_gen::SymId;
 use crate::engine::engine_gen::fns::{self, ActionQueueAddActionFn};
 use crate::engine::engine_gen::views::{
-    CClientExoApp, CGuiInGame, CNWFeat, CNWMessage, CNWRules, CNWSpell, CPanelActionQueue, CPanelActionQueueButton,
+    CClientExoApp, CGameObject, CGuiInGame, CNWFeat, CNWMessage, CNWRules, CNWSpell, CPanelActionQueue,
+    CPanelActionQueueButton,
 };
 use crate::engine::symbols;
 use crate::platform::clock::monotonic_ms;
@@ -414,7 +415,11 @@ fn spell_at(spell: u32) -> Option<CNWSpell> {
     if r == 0 || spell >= spell_count() {
         return None;
     }
-    let s = unsafe { CNWRules::new(r).spell_array().spells() };
+    let arr = unsafe { CNWRules::new(r).spell_array() };
+    if arr.is_null() {
+        return None;
+    }
+    let s = unsafe { arr.spells() };
     if s.is_null() {
         return None;
     }
@@ -453,17 +458,24 @@ fn dist(a: [f32; 3], b: [f32; 3]) -> f32 {
     sqrt_f32(dx * dx + dy * dy + dz * dz)
 }
 
-fn object_pos(app: CClientExoApp, id: u32) -> Option<[f32; 3]> {
+fn object_pos_via(id: u32, lookup: impl FnOnce(u32) -> Option<CGameObject>) -> Option<[f32; 3]> {
     if id == OBJECT_INVALID {
         return None;
     }
-    let obj = unsafe { app.get_game_object(id) }?;
+    let obj = lookup(id)?;
+    if obj.is_null() {
+        return None;
+    }
     let o = unsafe { obj.as_nwc_object() };
     if o.is_null() {
         return None;
     }
     let p = unsafe { o.position() };
     Some([p.x, p.y, p.z])
+}
+
+fn object_pos(app: CClientExoApp, id: u32) -> Option<[f32; 3]> {
+    object_pos_via(id, |oid| unsafe { app.get_game_object(oid) })
 }
 
 /// Lay out, advance the animation and write up to `rows.len()` rows plus their text into `strbuf`.
@@ -490,8 +502,13 @@ pub fn snapshot(layout: &AqLayout, motion: f32, rows: &mut [AqRow], strbuf: &mut
     let app_ptr = unsafe { live_exo_app(&APP_MGR_SYM) };
     let app = CClientExoApp::new(app_ptr);
     let player_pos = if app_ptr != 0 {
-        let pid = unsafe { app.internal().player_creature_id() };
-        object_pos(app, pid)
+        let intern = unsafe { app.internal() };
+        if !intern.is_null() {
+            let pid = unsafe { intern.player_creature_id() };
+            object_pos(app, pid)
+        } else {
+            None
+        }
     } else {
         None
     };
@@ -832,5 +849,15 @@ mod tests {
     #[test]
     fn distance_is_euclidean_metres() {
         assert!((dist([0.0, 0.0, 0.0], [3.0, 4.0, 0.0]) - 5.0).abs() < 1e-4);
+    }
+
+    #[test]
+    fn object_pos_returns_none_for_missing_or_null_game_object() {
+        assert_eq!(
+            object_pos_via(OBJECT_INVALID, |_| panic!("must not look up OBJECT_INVALID")),
+            None
+        );
+        assert_eq!(object_pos_via(0x1234, |_| None), None);
+        assert_eq!(object_pos_via(0x1234, |_| Some(CGameObject::new(0))), None);
     }
 }

@@ -257,7 +257,11 @@ pub fn spell_count() -> u32 {
         return 0;
     }
     // SAFETY: live rules object.
-    let n = unsafe { CNWRules::new(r).spell_array().count() };
+    let arr = unsafe { CNWRules::new(r).spell_array() };
+    if arr.is_null() {
+        return 0;
+    }
+    let n = unsafe { arr.count() };
     if n > 0 { n as u32 } else { 0 }
 }
 
