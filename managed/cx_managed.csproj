@@ -133,16 +133,13 @@
     <DirectPInvoke Include="cxmeshopt" />
     <NativeLibrary Condition="'$(RuntimeIdentifier)' != 'win-x64'" Include="$(MSBuildThisFileDirectory)../build/libcxmeshopt.a" />
     <NativeLibrary Condition="'$(RuntimeIdentifier)' == 'win-x64'" Include="$(MSBuildThisFileDirectory)../build/cxmeshopt.lib" />
-    <!-- CX-57: the Steam Audio mixer (native/cxaudio.cpp). Steam Audio and OpenAL themselves are NOT linked: the
-         core resolves them at run time from the libraries shipped beside us, so a missing one stands sound down
-         instead of the whole extender. -->
-    <DirectPInvoke Include="cxaudio" />
-    <NativeLibrary Condition="'$(RuntimeIdentifier)' != 'win-x64'" Include="$(MSBuildThisFileDirectory)../build/libcxaudio.a" />
-    <NativeLibrary Condition="'$(RuntimeIdentifier)' == 'win-x64'" Include="$(MSBuildThisFileDirectory)../build/cxaudio.lib" />
     <!-- Linux: every dlopen in this library goes through native/cxssl.c, which opens .NET's libssl with
          RTLD_DEEPBIND, out of reach of the OpenSSL 1.1.1 nwmain-linux exports. Windows TLS is Schannel. -->
     <NativeLibrary Condition="'$(RuntimeIdentifier)' != 'win-x64'" Include="$(MSBuildThisFileDirectory)../build/libcxssl.a" />
     <LinkerArg Condition="'$(RuntimeIdentifier)' != 'win-x64'" Include="-Wl,--wrap=dlopen" />
+    <!-- An archive member is only pulled by a reference seen before it: without this the wrapper is linked or
+         not by where the first dlopen caller happens to sit, and a library that misses it does not load. -->
+    <LinkerArg Condition="'$(RuntimeIdentifier)' != 'win-x64'" Include="-Wl,-u,__wrap_dlopen" />
     <!-- Monocypher (third_party/monocypher): Ed25519 and SHA-512 for the signed release notice. -->
     <DirectPInvoke Include="cxsig" />
     <NativeLibrary Condition="'$(RuntimeIdentifier)' != 'win-x64'" Include="$(MSBuildThisFileDirectory)../build/libcxsig.a" />

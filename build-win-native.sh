@@ -71,17 +71,9 @@ if [ ! -f build/cxmeshopt.lib ] || [ "$(cat build/cxmeshopt.lib.key 2>/dev/null)
   echo "$meshopt_key" > build/cxmeshopt.lib.key
 fi
 
-# CX-57: the pinned audio runtime and the mixer (see build-win.sh).
-python tools/deps.py openal-src build/deps
+# CX-57: the pinned audio runtime (see build-win.sh).
 python tools/deps.py openal-win build/deps/win
 python tools/deps.py steamaudio build/deps/sa
-OAL=build/deps/openal-soft-1.25.2
-if [ ! -f build/cxaudio.lib ] || [ native/cxaudio.cpp -nt build/cxaudio.lib ]; then
-  echo ">> building the audio core (cxaudio.lib, MSVC)..."
-  cl -nologo -c -std:c++17 -O2 -MT -GS- -EHs-c- -GR- -DNDEBUG -Ithird_party/steamaudio -I"$OAL/include" \
-    native/cxaudio.cpp -Fobuild/cxaudio_win.obj
-  lib -nologo -out:build/cxaudio.lib build/cxaudio_win.obj
-fi
 
 # CX-394: FSR 3.1 (see build.sh), its shaders compiled by Khronos' pinned glslang.exe.
 python tools/deps.py glslang-win build/deps/win

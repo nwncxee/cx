@@ -3,7 +3,6 @@ using System.IO;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Text;
-using System.Threading;
 using CX.Alloy;
 using CX.Framework;
 
@@ -11,8 +10,8 @@ namespace CX.Services.Sound;
 
 /// <summary>
 /// Thin cold shell for Steam Audio (<c>cx_host::services::sound</c>): resolves/loads OpenAL Soft and
-/// <c>phonon</c> beside the extender and owns the two background sim/bake worker loops. All engine hooks,
-/// OpenAL shims, knob pushes, stream crossfades, teardown parking, and scene gating run in Rust.
+/// <c>phonon</c> beside the extender. The mixer, its threads, all engine hooks, OpenAL shims, knob pushes, stream
+/// crossfades, teardown parking, and scene gating run in Rust.
 /// </summary>
 public sealed unsafe class SoundService : IExtenderService
 {
@@ -37,26 +36,19 @@ public sealed unsafe class SoundService : IExtenderService
             RainDensity = (nint)(delegate* unmanaged[Cdecl]<float>)&RainDensityCb,
             UnderwaterMuffle = (nint)(delegate* unmanaged[Cdecl]<float>)&UnderwaterMuffleCb,
         };
-        if (!RustHost.SoundBootInit(hooks, SoundCore.ApiTable(), cbs))
+        if (!RustHost.SoundBootInit(hooks, cbs))
             return;
         if (!Libraries(out IntPtr openal, out IntPtr phonon, out string why))
         {
             RustHost.SoundFail(why);
             return;
         }
-        int bind = SoundCore.cxa_bind(phonon, openal);
-        if (bind != 0)
-        {
-            RustHost.SoundFail($"the audio libraries are not the pinned builds ({SoundCore.Error()})");
+        if (!RustHost.SoundBind(phonon, openal))
             return;
-        }
         Span<nuint> targets = stackalloc nuint[SoundCore.Shimmed.Length];
         for (int i = 0; i < SoundCore.Shimmed.Length; i++)
             targets[i] = (nuint)NativeLibrary.GetExport(openal, SoundCore.Shimmed[i]);
-        if (!RustHost.SoundArm(hooks, targets, SoundKnobs.Resampler.V))
-            return;
-        new Thread(SimLoop) { IsBackground = true, Name = "CX sound sim" }.Start();
-        new Thread(BakeLoop) { IsBackground = true, Name = "CX sound bake" }.Start();
+        RustHost.SoundArm(hooks, targets, SoundKnobs.Resampler.V);
     }
 
     [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
@@ -137,24 +129,6 @@ public sealed unsafe class SoundService : IExtenderService
         => RustHost.SoundShouldMuteBackground(mode, focused, minimized);
     internal static float ScaleUiGain(float rawGain, bool enabled, float uiVolume)
         => RustHost.SoundScaleUiGain(rawGain, enabled, uiVolume);
-
-    /// <summary>Both loops end at the core's exit latch, so neither is inside Steam Audio while the process
-    /// finalizes (<c>cxa_shutdown</c> waits them out).</summary>
-    private static void SimLoop()
-    {
-        while (SoundCore.cxa_stopped() == 0)
-        {
-            SoundCore.cxa_sim_tick();
-            BlockingWait.Sleep(15, "the sound simulation thread");
-        }
-    }
-
-    /// <inheritdoc cref="SimLoop"/>
-    private static void BakeLoop()
-    {
-        while (SoundCore.cxa_stopped() == 0)
-            if (SoundCore.cxa_bake_tick() == 0) BlockingWait.Sleep(250, "the sound bake thread, idle");
-    }
 
     [DllImport("cxboot")] private static extern int cx_openal_redirect(out IntPtr module, out IntPtr why);
     [DllImport("kernel32")] private static extern uint GetModuleFileNameW(IntPtr module, char* path, uint size);

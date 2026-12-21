@@ -168,13 +168,6 @@ elif [ ! -f build/openal/libopenal.so.1 ]; then
   JOBS=$JOBS bash tools/build-openal.sh "$OAL" build/openal-build build/openal/libopenal.so.1 > build/openal-build.log 2>&1 \
     || { echo "!! OpenAL Soft build failed:"; tail -20 build/openal-build.log; exit 1; }
 fi
-# The mixer behind it (native/cxaudio.cpp), static and PIC like xatlas (DirectPInvoke "cxaudio").
-if [ ! -f build/libcxaudio.a ] || [ native/cxaudio.cpp -nt build/libcxaudio.a ]; then
-  echo ">> building the audio core (libcxaudio.a)..."
-  c++ -std=c++17 -O2 -fPIC -fno-exceptions -fno-rtti -DNDEBUG -Ithird_party/steamaudio -I"$OAL/include" \
-    -c native/cxaudio.cpp -o build/cxaudio.o
-  rm -f build/libcxaudio.a && ar rcs build/libcxaudio.a build/cxaudio.o
-fi
 # The dlopen cx_managed.so links (native/cxssl.c, -Wl,--wrap=dlopen): libssl deep-binds, out of the engine's OpenSSL.
 if [ ! -f build/libcxssl.a ] || [ native/cxssl.c -nt build/libcxssl.a ]; then
   echo ">> building the libssl wrapper (libcxssl.a)..."
