@@ -92,6 +92,8 @@ public sealed unsafe partial class AlloyRenderer
         public long MoverDrawn;
         /// <summary>The highlight mask over the frame's depth (one RGBA8 word a pixel), when the fixture was asked for it.</summary>
         public readonly uint[] Mask = new uint[WorldFixtureSide * WorldFixtureSide];
+        /// <summary>The glow's occluder over the same depth, beside it.</summary>
+        public readonly uint[] Occluder = new uint[WorldFixtureSide * WorldFixtureSide];
 
         /// <summary>Row <paramref name="y"/> of <see cref="Depth"/>, top first.</summary>
         public ReadOnlySpan<float> DepthRow(int y) => Depth.AsSpan(y * WorldFixtureSide, WorldFixtureSide);
@@ -113,7 +115,7 @@ public sealed unsafe partial class AlloyRenderer
         uint tex = 0;
         var placed = new bool[draws];
         BufferId cmd = default, cnt = default, slot = default, lanes = default, rb = default, decal = default, velRb = default;
-        ImageId vel = default, maskImg = default;
+        ImageId vel = default, maskImg = default, occlImg = default;
         BufferId maskRb = default;
         int recipe = -1;
         PipelineId lanePipe = default, decalPipe = default;
@@ -154,6 +156,7 @@ public sealed unsafe partial class AlloyRenderer
                 placed[d] = PlaceFixture(WorldFixtureSlot + d, 0, d, model);
                 if (!placed[d]) { why = $"slot {WorldFixtureSlot + d} is taken"; return null; }
                 WorldFixtureRecord(WorldFixtureSlot + d, p.Group, model, tex);
+                if (mask && p.Group == WorldFixtureOpaqueEnd) _dData[WorldFixtureSlot + d].Alpha = WorldFixtureWashAlpha;
                 _dCount[d] = count; _dOff[d] = off; _dBase[d] = baseVertex; _dSlot[d] = WorldFixtureSlot + d;
                 cmds[d * CullPass.CmdUints] = (uint)count;
                 cmds[d * CullPass.CmdUints + 1] = 1;
@@ -189,9 +192,11 @@ public sealed unsafe partial class AlloyRenderer
             if (mask)
             {
                 maskImg = WorldFixtureMaskImage(vk, "golden highlight mask");
-                maskRb = vk.CreateBuffer(new BufferDesc((long)side * side * sizeof(uint), BufferUse.CopyDst, MemoryKind.Readback,
+                occlImg = WorldFixtureMaskImage(vk, "golden glow occluder");
+                maskRb = vk.CreateBuffer(new BufferDesc((long)side * side * sizeof(uint) * 2, BufferUse.CopyDst, MemoryKind.Readback,
                                                         "golden highlight mask readback"));
-                if (maskImg.IsNull || maskRb.IsNull || !VkHlPrograms(vk, VkHlOwner(vk), log))
+                if (maskImg.IsNull || occlImg.IsNull || maskRb.IsNull || !VkHlPrograms(vk, VkHlOwner(vk), log)
+                    || !VkGlowOccluder(vk, VkGlowOwner(vk), log))
                 {
                     why = "the highlight mask's targets or programs were refused";
                     return null;
@@ -216,7 +221,7 @@ public sealed unsafe partial class AlloyRenderer
                 for (int pass = 0; pass < 2; pass++)
                 {
                     var f = new WorldFixtureFrame();
-                    var io = new WorldFixtureIo(lanes, rb, lanePipe, decal, decalPipe, vel, velRb, recipe, maskImg, maskRb);
+                    var io = new WorldFixtureIo(lanes, rb, lanePipe, decal, decalPipe, vel, velRb, recipe, maskImg, occlImg, maskRb);
                     bool ok = ind ? CullPassVk.WithFixtureLists(cmd, cnt, slot, in block, () => WorldFixtureRecordFrame(vk, f, true, io, log))
                                   : WorldFixtureRecordFrame(vk, f, false, io, log);
                     if (!ok) { why = $"recording {(ind ? "indirect" : "direct")} was refused"; return null; }
@@ -231,7 +236,7 @@ public sealed unsafe partial class AlloyRenderer
             vk.WaitSubmitted();
             vk.Destroy(cmd); vk.Destroy(cnt); vk.Destroy(slot); vk.Destroy(lanes); vk.Destroy(rb); vk.Destroy(lanePipe);
             vk.Destroy(decal); vk.Destroy(decalPipe); vk.Destroy(vel); vk.Destroy(velRb);
-            vk.Destroy(maskImg); vk.Destroy(maskRb);
+            vk.Destroy(maskImg); vk.Destroy(occlImg); vk.Destroy(maskRb);
             _vkDecals.LiveAt = -1;
             _vkDecals.Writing = false;
             for (int d = 0; d < draws; d++)
@@ -252,7 +257,7 @@ public sealed unsafe partial class AlloyRenderer
     /// <summary>The fixture's readback buffers and dispatches.</summary>
     private readonly record struct WorldFixtureIo(BufferId Lanes, BufferId Rb, PipelineId LanePipe, BufferId Decal, PipelineId DecalPipe,
                                                   ImageId Vel, BufferId VelRb, int Recipe, ImageId Mask = default,
-                                                  BufferId MaskRb = default);
+                                                  ImageId Occluder = default, BufferId MaskRb = default);
 
     /// <summary>One frame of the fixture: the lead-in, the prepass, the depth copy and the G-buffer pass as
     /// <see cref="VkRecordFrame"/> records them, then the decal pass over the opaque pair, then the mover sweep into a
@@ -334,7 +339,10 @@ public sealed unsafe partial class AlloyRenderer
         for (int i = 0; i < px; i++) f.Vel[i] = new Vector2((float)vel[i].X, (float)vel[i].Y);
         if (!io.MaskRb.IsNull)
         {
-            if (!vk.ReadBack(io.MaskRb, MemoryMarshal.AsBytes(f.Mask.AsSpan()))) return false;
+            var both = new uint[px * 2];
+            if (!vk.ReadBack(io.MaskRb, MemoryMarshal.AsBytes(both.AsSpan()))) return false;
+            both.AsSpan(0, (int)px).CopyTo(f.Mask);
+            both.AsSpan((int)px).CopyTo(f.Occluder);
         }
         if (f.DecalLive)
         {
@@ -355,12 +363,17 @@ public sealed unsafe partial class AlloyRenderer
     internal static readonly int[] WorldFixtureMaskDraws = [1, 0, 3];
     internal static readonly Vector3[] WorldFixtureMaskColours = [new(0f, 1f, 0f), new(1f, 0f, 0f), new(0f, 0f, 1f)];
 
+    /// <summary>The occluder golden's draws: the mask's own, then the wash twice, at the alpha its record is given.</summary>
+    internal static readonly int[] WorldFixtureOccluderDraws = [1, 0, 3, 5, 5];
+    internal const float WorldFixtureWashAlpha = 0.5f;
+
     private static ImageId WorldFixtureMaskImage(VkBackend vk, string label)
         => vk.CreateImage(new ImageDesc(ImageKind.Tex2D, Format.Rgba8, WorldFixtureSide, WorldFixtureSide, 1, 1, 1, 1,
                                         ImageUse.ColorTarget | ImageUse.CopySrc, label));
 
     /// <summary>The highlight mask of <see cref="WorldFixtureMaskDraws"/> over the frame's depth into
-    /// <see cref="WorldFixtureIo.Mask"/>, copied out.</summary>
+    /// <see cref="WorldFixtureIo.Mask"/>, and the glow occluder of <see cref="WorldFixtureOccluderDraws"/> into
+    /// <see cref="WorldFixtureIo.Occluder"/>, copied out one after the other.</summary>
     private static bool WorldFixtureMask(VkBackend vk, CommandList cl, VkColourState s, in Matrix4x4 vp, int* viewport, in WorldFixtureIo io)
     {
         const int side = WorldFixtureSide;
@@ -376,13 +389,24 @@ public sealed unsafe partial class AlloyRenderer
         Highlight.MaskDrawsSaved was = Highlight.MaskDrawsForCheck(WorldFixtureMaskDraws, groups, WorldFixtureMaskColours, cut);
         try
         {
-            if (!VkRecordMaskPass(cl, s, h, io.Mask, in vp, viewport, 0.5f, 100f, n, glowOccl: false, out _)) return false;
+            if (!VkRecordMaskPass(cl, s, h, io.Mask, in vp, viewport, 0.5f, 100f, n, occluder: null, out _)) return false;
         }
         finally
         {
             Highlight.RestoreMaskDrawsForCheck(was);
         }
         cl.CopyImageToBuffer(new CopyToBufferCmd(io.Mask, new ImageRegion(0, 0, 0, 0), side, side, io.MaskRb, 0));
+        int[] occluders = WorldFixtureOccluderDraws;
+        (int[], int[], int) glowWas = Highlight.GlowDrawsForCheck(occluders, Array.ConvertAll(occluders, d => WorldFixturePlan[d].Group));
+        try
+        {
+            if (!VkRecordMaskPass(cl, s, h, io.Occluder, in vp, viewport, 0.5f, 100f, occluders.Length, VkGlowOwner(vk).Occl, out _)) return false;
+        }
+        finally
+        {
+            Highlight.RestoreGlowDrawsForCheck(glowWas);
+        }
+        cl.CopyImageToBuffer(new CopyToBufferCmd(io.Occluder, new ImageRegion(0, 0, 0, 0), side, side, io.MaskRb, (long)side * side * sizeof(uint)));
         return true;
     }
 

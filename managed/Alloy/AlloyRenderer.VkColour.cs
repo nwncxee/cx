@@ -92,7 +92,7 @@ public sealed unsafe partial class AlloyRenderer
     private readonly record struct VkLooseKey(
         Matrix4x4 Vp, int VpX, int VpY, int VpW, int VpH, float Near, float Far,
         int Viz, bool Capturing, bool Planar, float MirrorZ, bool LightRec, bool DisplayBlend, bool Oit,
-        bool GbufWritten, bool MoverDebt, bool FbBound, long PassStamp, long FogEpoch, Vector3 TwinColour,
+        bool GbufWritten, bool MoverDebt, bool FbBound, long PassStamp, long FogEpoch, Vector4 TwinColour,
         Vector4 LightVolMap, int LightVolLive);
 
     /// <summary>Changes of a loose block inside one frame named in the period line, per device.</summary>
@@ -192,6 +192,7 @@ public sealed unsafe partial class AlloyRenderer
         VkMvDropPrograms(vk);
         VkOitDropPrograms(vk);
         VkGlowDropPrograms(vk);
+        VkGlowDropOccluder(vk);
         VkCoverDropPrograms(vk);
         VkLmDropPrograms(vk);
         VkIdDropPrograms(vk);
@@ -252,6 +253,7 @@ public sealed unsafe partial class AlloyRenderer
         VkWaterDropPrograms(vk, contentEdge: true);
         VkFluidWaterDropPrograms(vk, contentEdge: true);
         VkGrassDropPrograms(vk, contentEdge: true);
+        VkGlowDropOccluder(vk);
         foreach (VkProg? cp in s.Content.Values) VkProgFree(vk, cp);
         s.Content.Clear();
         s.ContentFailed.Clear();
@@ -604,7 +606,7 @@ public sealed unsafe partial class AlloyRenderer
             VkPrograms.Id.LitOitFoliage,
             VkPrograms.Id.Depth, VkPrograms.Id.DepthKey, VkPrograms.Id.DepthFeat,
             VkPrograms.Id.FullbrightGlow, VkPrograms.Id.LitGlow, VkPrograms.Id.SkyDome,
-            VkPrograms.Id.Decal, VkPrograms.Id.Water, VkPrograms.Id.WaterFluid, VkPrograms.Id.FluidObs, VkPrograms.Id.HighlightMask, VkPrograms.Id.Motion,
+            VkPrograms.Id.Decal, VkPrograms.Id.Water, VkPrograms.Id.WaterFluid, VkPrograms.Id.FluidObs, VkPrograms.Id.HighlightMask, VkPrograms.Id.GlowOcclude, VkPrograms.Id.Motion,
             VkPrograms.Id.Grass, VkPrograms.Id.GrassBlade, VkPrograms.Id.GrassDepth, VkPrograms.Id.GrassBladeDepth,
             VkPrograms.Id.GrassMotion, VkPrograms.Id.GrassBladeMotion,
         ];
@@ -1016,7 +1018,7 @@ public sealed unsafe partial class AlloyRenderer
         var key = new VkLooseKey(vp, viewport[0], viewport[1], viewport[2], viewport[3], near, far,
                                  viz, _capturing, _planar, _mirrorZ, s.LightRec, s.DisplayBlend, s.Oit,
                                  s.GbufWritten, s.MoverDebt, _vkWater.Ready, stamp, FogVolume.Epoch,
-                                 p.Variant == ContentVariant.Depth ? _vkHl.TwinColour : default,
+                                 p.Variant == ContentVariant.Depth || p.Id == VkPrograms.Id.GlowOcclude ? _vkHl.TwinColour : default,
                                  _vkLightVol.FrameMap, _vkLightVol.FrameLive);
         bool cacheable = p.Id is not (VkPrograms.Id.Water or VkPrograms.Id.WaterFluid or VkPrograms.Id.FluidObs) && p.StageA < 0 && p.StageB < 0 && (_frameSeq & 63) != 0;
         if (cacheable && p.HasKey && p.LooseAt >= 0 && p.LooseFrame == _frameSeq && p.LooseGen == s.ArenaGen && p.LastKey == key)
@@ -1126,6 +1128,7 @@ public sealed unsafe partial class AlloyRenderer
                 LooseBlock.Set(p.DisplayBlend, s.DisplayBlend ? 1 : 0);
                 UploadFeatureTerms(p.F, viewport);
                 LooseBlock.Set(p.F.Now, VkFrameNow);
+                if (p.Id == VkPrograms.Id.GlowOcclude && p.Names.TryGetValue("uHlColor", out int hl)) LooseBlock.Set(hl, _vkHl.TwinColour);
             }
             VkStageFrame(p);
         }

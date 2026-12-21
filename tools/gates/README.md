@@ -94,8 +94,8 @@ the cleanup that earned it.
   storage-buffer descriptors `VkBackend` allocates per set -- it reads the budget, so the two are one number),
   or a numeric SSBO index passed straight to `BindBufferBase`/`BindBufferRange` under `managed/` fails.
   Every point lives in `Alloy/Core/SsboSlots.cs`: 0..7 persistent and exclusive, 8..15 shared by readers that
-  bind before they draw; `SsboSlots.Check` and `check-shaders.py` pin the GLSL to it, and `SsboSlots.CheckDevice`
-  stands Alloy down on a device that seats fewer than the budget rather than finding out at the first bind. The
+  bind before they draw; `SsboSlots.Check` and `check-shaders.py` pin the GLSL to it, and the Vulkan probe
+  (`rust/cx_vk/src/device/probe.rs`) refuses a device that seats fewer while the engine still has its GL. The
   qualifier alone does not say which budget a block answers to, so each gate matches on the declaration kind.
 - `ubo-bindings.sh`: a `std140` or `scalar` UNIFORM block's binding (or one on the layout macro a block whose layout
   follows the device takes its qualifier from), or a `UboSlots` constant, at or past `UboSlots.Budget` (12, Vulkan's

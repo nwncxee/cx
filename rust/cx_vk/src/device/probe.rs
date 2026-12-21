@@ -14,6 +14,8 @@ use cx_host::platform::sync::SpinMutex;
 
 use crate::device::fault;
 use crate::error::{floor_char_boundary, LineBuf, Outcome, Refusal, TextOut};
+use crate::pipeline::layout::STORAGE_SLOTS;
+use crate::resources::images::bindless_seats;
 use crate::toolchain::{loader, Toolchain};
 use crate::types::{DeviceCaps, OpenParams};
 
@@ -183,6 +185,10 @@ pub(crate) enum Unfit {
     Plain(&'static str),
     /// A missing feature: said as "lacks {it}".
     Lacks(&'static str),
+    /// Too few storage buffers a stage for set 0's [`STORAGE_SLOTS`].
+    Storage(u32),
+    /// Too few update-after-bind descriptors left past set 0 for the bindless array.
+    Bindless(u32),
 }
 
 impl fmt::Display for Unfit {
@@ -190,6 +196,8 @@ impl fmt::Display for Unfit {
         match self {
             Unfit::Plain(s) => f.write_str(s),
             Unfit::Lacks(s) => write!(f, "lacks {s}"),
+            Unfit::Storage(n) => write!(f, "seats {n} storage buffers a stage, and Alloy's bind set holds {STORAGE_SLOTS}"),
+            Unfit::Bindless(n) => write!(f, "leaves {n} update-after-bind descriptors for bindless textures"),
         }
     }
 }
@@ -268,8 +276,9 @@ pub(crate) fn pick(instance: &ash::Instance, why: &mut LineBuf) -> Outcome<(vk::
 /// features are asked once here, `shaderOutputViewportIndex` and `scalarBlockLayout` among them.
 fn suits(instance: &ash::Instance, phys: vk::PhysicalDevice) -> Result<Suited, (vk::PhysicalDeviceProperties, Unfit)> {
     let mut drv = vk::PhysicalDeviceDriverProperties::default();
-    let mut p2 = vk::PhysicalDeviceProperties2::default().push_next(&mut drv);
-    // SAFETY: a query on the live instance; `drv`, chained into `p2`, lives across the call.
+    let mut p12 = vk::PhysicalDeviceVulkan12Properties::default();
+    let mut p2 = vk::PhysicalDeviceProperties2::default().push_next(&mut drv).push_next(&mut p12);
+    // SAFETY: a query on the live instance; `drv` and `p12`, chained into `p2`, live across the call.
     unsafe { instance.get_physical_device_properties2(phys, &mut p2) };
     let props = p2.properties;
     // SAFETY: a query on the live instance.
@@ -290,6 +299,9 @@ fn suits(instance: &ash::Instance, phys: vk::PhysicalDevice) -> Result<Suited, (
     }
     if let Some(lack) = lacks(&has, &f11, &f12) {
         return Err((props, Unfit::Lacks(lack)));
+    }
+    if let Some(short) = short_of(&props.limits, &p12) {
+        return Err((props, short));
     }
     // SAFETY: a query on the live instance.
     let queue_families = unsafe { instance.get_physical_device_queue_family_properties(phys) };
@@ -382,6 +394,15 @@ pub(crate) fn lacks(
         (f.geometry_shader, "geometryShader (a lit fragment's gl_PrimitiveID)"),
     ];
     core.iter().find(|(b, _)| !on(*b)).map(|(_, s)| *s)
+}
+
+/// The first descriptor limit too small for the sets every pipeline is laid out with. Asked in the probe because a
+/// refusal after it is too late: the engine's GL is stubbed out by then, and the window would stay blank.
+pub(crate) fn short_of(l: &vk::PhysicalDeviceLimits, p12: &vk::PhysicalDeviceVulkan12Properties<'_>) -> Option<Unfit> {
+    if l.max_per_stage_descriptor_storage_buffers < STORAGE_SLOTS {
+        return Some(Unfit::Storage(l.max_per_stage_descriptor_storage_buffers));
+    }
+    bindless_seats(p12).err().map(Unfit::Bindless)
 }
 
 /// The first family whose flags hold both graphics and compute.
@@ -608,6 +629,31 @@ mod tests {
         assert_eq!(lacks(&c, &f11, &f12), Some("geometryShader (a lit fragment's gl_PrimitiveID)"));
         assert_eq!(Unfit::Lacks("cube-array images").to_string(), "lacks cube-array images");
         assert_eq!(Unfit::Plain("is below Vulkan 1.3").to_string(), "is below Vulkan 1.3");
+    }
+
+    #[test]
+    fn a_device_short_of_descriptors_is_refused_by_the_probe() {
+        let l = vk::PhysicalDeviceLimits { max_per_stage_descriptor_storage_buffers: 16, ..Default::default() };
+        let roomy = vk::PhysicalDeviceVulkan12Properties {
+            max_descriptor_set_update_after_bind_sampled_images: 500_000,
+            max_descriptor_set_update_after_bind_samplers: 500_000,
+            max_per_stage_descriptor_update_after_bind_sampled_images: 500_000,
+            max_per_stage_descriptor_update_after_bind_samplers: 500_000,
+            max_per_stage_update_after_bind_resources: 500_000,
+            ..Default::default()
+        };
+        assert_eq!(short_of(&l, &roomy), None, "exactly the set's sixteen is enough");
+        // 4 is what Vulkan itself guarantees
+        let four = vk::PhysicalDeviceLimits { max_per_stage_descriptor_storage_buffers: 4, ..l };
+        assert_eq!(short_of(&four, &roomy), Some(Unfit::Storage(4)));
+        assert_eq!(Unfit::Storage(4).to_string(), "seats 4 storage buffers a stage, and Alloy's bind set holds 16");
+        // set 0's 48 sampled slots leave one, below the two the array needs
+        let mut tight = roomy;
+        tight.max_per_stage_descriptor_update_after_bind_samplers = 49;
+        assert_eq!(short_of(&l, &tight), Some(Unfit::Bindless(1)));
+        tight.max_per_stage_descriptor_update_after_bind_samplers = 50;
+        assert_eq!(short_of(&l, &tight), None);
+        assert_eq!(Unfit::Bindless(1).to_string(), "leaves 1 update-after-bind descriptors for bindless textures");
     }
 
     #[test]

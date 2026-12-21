@@ -22,7 +22,9 @@ public sealed unsafe partial class AlloyRenderer
     {
         public VkBackend? Dev;
         public VkProg? Prog;
-        public bool Tried, Live, TexSaid, MaskDrawn, GlowWarmTried;
+        /// <summary>The program that draws the highlighted objects' own surfaces into <see cref="Mask"/>.</summary>
+        public VkProg? Occl;
+        public bool Tried, Live, TexSaid, MaskDrawn, GlowWarmTried, OcclTried;
         public Format GlowTarget;
         public BufferId Recs;
         public long RecCap;
@@ -52,32 +54,60 @@ public sealed unsafe partial class AlloyRenderer
         s.GlowWarmTried = false;
     }
 
+    /// <summary>Drop the occluder program on <paramref name="vk"/>: at a shader reload, and when the module's own shader
+    /// text, which its vertex stage is spliced from, changes.</summary>
+    private static void VkGlowDropOccluder(VkBackend vk)
+    {
+        VkGlowState s = _vkGlow;
+        if (s.Dev != vk) return;
+        VkProgFree(vk, s.Occl); s.Occl = null;
+        s.OcclTried = false;
+    }
+
+    /// <summary>The glow's state on <paramref name="vk"/>, replaced whole when the device is another.</summary>
+    private static VkGlowState VkGlowOwner(VkBackend vk)
+    {
+        VkGlowState s = _vkGlow;
+        if (s.Dev != vk) _vkGlow = s = new VkGlowState { Dev = vk };
+        return s;
+    }
+
+    /// <summary>The occluder program, made once per device and content; false when it was refused (said once), which leaves
+    /// the glow over the object it lights.</summary>
+    private static bool VkGlowOccluder(VkBackend vk, VkGlowState s, ExtenderLog log)
+    {
+        if (s.OcclTried) return s.Occl != null;
+        s.OcclTried = true;
+        s.Occl = VkBuild(vk, VkPrograms.Id.GlowOcclude, log);
+        if (s.Occl == null) log.Always("AlloyRenderer: the Vulkan glow occluder was REFUSED (logged above) -- the highlight glow draws "
+                                     + "over the objects it lights this session");
+        return s.Occl != null;
+    }
+
     // The first world resolve has the real output format and the active module's
     // shader stack. Do not fetch any icon or allocate a mask until a real draw.
     private static void VkWarmGlow(VkBackend vk, ImageId screen, ExtenderLog log)
     {
-        if (_capturing || Renderer.Highlight.V is not ("mixed" or "glow")) return;
-        VkGlowState s = _vkGlow;
-        if (s.Dev != vk) _vkGlow = s = new VkGlowState { Dev = vk };
+        if (_capturing || !Renderer.GlowHighlight) return;
+        VkGlowState s = VkGlowOwner(vk);
         if (s.Tried || s.GlowWarmTried || !vk.DescOf(screen, out ImageDesc desc)) return;
         s.GlowWarmTried = true;
         if (!VkGlowEnsure(vk, s, desc.Fmt, log)) s.Tried = false; // allow the normal on-demand attempt
     }
 
-    /// <summary>The opaque/cutout silhouette of every highlighted root the outline did not cover, drawn against the
-    /// frame's depth so <see cref="VkGlowPass"/> never adds glow quads on top of the highlighted object's own solid
-    /// surface (vanilla's <c>Scene::DoHighlightGob</c> ran before <c>RenderDynamicGeometry</c>).</summary>
+    /// <summary>How much of each pixel the highlighted roots the outline did not cover hide with their own surfaces,
+    /// drawn against the opaque scene's depth so <see cref="VkGlowPass"/> keeps the glow behind the object: vanilla's
+    /// <c>Scene::DoHighlightGob</c> runs before <c>RenderDynamicGeometry</c>, which draws the object over it, its blended
+    /// parts by their alpha.</summary>
     private static bool VkGlowMask(VkBackend vk, CommandList cl, VkColourState c, in Matrix4x4 vp, int* viewport,
                                    float near, float far, int groups, ExtenderLog log)
     {
-        VkGlowState s = _vkGlow;
-        if (s.Dev != vk) _vkGlow = s = new VkGlowState { Dev = vk };
+        VkGlowState s = VkGlowOwner(vk);
         s.MaskDrawn = false;
         if (_capturing) return true;
         int n = Highlight.GatherGlowOcclVk(groups);
         if (n == 0) return true;
-        VkHlState hl = VkHlOwner(vk);
-        if (!VkHlPrograms(vk, hl, log)) return true;
+        if (!VkGlowOccluder(vk, s, log)) return true;
         int w = viewport[2], h = viewport[3];
         if (s.Mask.IsNull || s.MaskW != w || s.MaskH != h)
         {
@@ -86,7 +116,7 @@ public sealed unsafe partial class AlloyRenderer
             s.MaskW = w; s.MaskH = h;
         }
         if (s.Mask.IsNull) return true;
-        return VkRecordMaskPass(cl, c, hl, s.Mask, in vp, viewport, near, far, n, glowOccl: true, out s.MaskDrawn);
+        return VkRecordMaskPass(cl, c, VkHlOwner(vk), s.Mask, in vp, viewport, near, far, n, s.Occl, out s.MaskDrawn);
     }
 
     /// <summary>The glow over <paramref name="screen"/> at <paramref name="display"/>, for every highlighted root the
@@ -94,8 +124,7 @@ public sealed unsafe partial class AlloyRenderer
     private static bool VkGlowPass(VkBackend vk, CommandList cl, VkColourState c, ImageId screen, in Matrix4x4 view,
                                    in Matrix4x4 proj, int* display, ExtenderLog log)
     {
-        VkGlowState s = _vkGlow;
-        if (s.Dev != vk) _vkGlow = s = new VkGlowState { Dev = vk };
+        VkGlowState s = VkGlowOwner(vk);
         if (_capturing || Highlight.StageGlowVk(EyePos) == 0 || !VkGlowEnsure(vk, s, PostChainVk.FormatOf(screen), log)) return true;
         uint tex = GobGlow.TexName(out bool final, out string resref);
         ImageId img = tex != 0 ? VkTextures.Image((int)tex) : default;
@@ -128,8 +157,8 @@ public sealed unsafe partial class AlloyRenderer
     }
 
     /// <summary>The <paramref name="n"/> quads staged in the record buffer, textured by <paramref name="img"/>, added over
-    /// <paramref name="screen"/> at <paramref name="display"/> as one instanced batch of the world pass, held off the
-    /// outline's silhouette when <paramref name="hasMask"/>: 1 when it drew, 0 when the bind or the recording was refused
+    /// <paramref name="screen"/> at <paramref name="display"/> as one instanced batch of the world pass, held behind the
+    /// objects' own surfaces when <paramref name="hasMask"/>: 1 when it drew, 0 when the bind or the recording was refused
     /// (logged by Rust), -1 when the arena is full.</summary>
     private static int VkGlowRecord(VkBackend vk, CommandList cl, VkGlowState s, VkColourState c, ImageId screen, ImageId img,
                                     SamplerId samp, bool hasMask, int n, in Matrix4x4 view, in Matrix4x4 proj, int* display)

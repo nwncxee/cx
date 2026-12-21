@@ -821,6 +821,7 @@ def programs(g):
         "model oit resolve": (g["cx_fullscreen_v"], g["cx_mvoit_f"]),
         "trigger highlight": (g["cx_fullscreen_v"], g["cx_hilitetrig_f"]),
         "highlight glow": (g["cx_gobglow_v"], g["cx_gobglow_f"]),
+        "highlight glow occluder": (g["cx_ownlit_vs"], g["cx_glowoccl_f"]),
         "oit resolve": (g["cx_fullscreen_v"], g["cx_oitresolve_f"]),
         "oit resolve (compute)": (g["cx_oitresolve_cs"],),
         "oit resolve (reactive)": (g["cx_fullscreen_v"], define(g["cx_oitresolve_f"], "CX_OIT_REACT_ONLY 1")),

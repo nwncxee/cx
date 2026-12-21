@@ -25,9 +25,40 @@ internal static partial class GpuGolden
         if (rs == null) return;
         HighlightMaskInvariants(check, rs[0]!, "direct");
         HighlightMaskInvariants(check, rs[1]!, "indirect");
+        GlowOccluderInvariants(check, rs[0]!, "direct");
+        GlowOccluderInvariants(check, rs[1]!, "indirect");
         int differ = 0;
-        for (int i = 0; i < rs[0]!.Mask.Length; i++) if (rs[0]!.Mask[i] != rs[1]!.Mask[i]) differ++;
+        for (int i = 0; i < rs[0]!.Mask.Length; i++)
+            if (rs[0]!.Mask[i] != rs[1]!.Mask[i] || rs[0]!.Occluder[i] != rs[1]!.Occluder[i]) differ++;
         check.Expect(differ == 0, $"highlight mask golden: direct and indirect agree bit for bit ({differ} pixels differ)");
+    }
+
+    /// <summary>The glow occluder over the same scene. Oracle: a solid quad and the cut quad's solid texels hide the glow
+    /// whole; the wash, half transparent and drawn twice, hides 1 - 0.5 x 0.5 of it on its solid texels and none in its
+    /// gaps; bare columns hide none.</summary>
+    private static void GlowOccluderInvariants(Checker check, AlloyRenderer.WorldFixtureFrame f, string what)
+    {
+        const int side = AlloyRenderer.WorldFixtureSide;
+        const float once = 1f - AlloyRenderer.WorldFixtureWashAlpha;
+        int twice = (int)MathF.Round(255f * (1f - once * once));
+        int wrong = 0, wash = 0, gaps = 0, first = -1;
+        for (int y = 0; y < side; y++)
+            for (int x = 0; x < side; x++)
+            {
+                int i = y * side + x, a = (int)(f.Occluder[i] >> 24);
+                bool solid = MaskInside(x, -9f, -5f, 0f) || MaskInside(x, -6f, -2f, 2f);
+                bool cut = MaskInside(x, 1f, 4f, 1f), thin = MaskInside(x, 7f, 9.5f, 0f);
+                bool bare = x < 3 || (x > 24 && x < 35);
+                bool held = Math.Abs(a - twice) <= 1;
+                bool ok = solid ? a == 255 : cut ? a == (f.Depth[i] != WorldDepth.Clear ? 255 : 0) : thin ? held || a == 0 : !bare || a == 0;
+                if (thin && held) wash++;
+                if (thin && a == 0) gaps++;
+                if (!ok) { wrong++; if (first < 0) first = i; }
+            }
+        check.Expect(wrong == 0, $"glow occluder golden {what}: solid surfaces hide the glow whole and a blended one by its alpha ({wrong} wrong, "
+                                 + $"first at {first % side},{first / side}: {(first < 0 ? 0u : f.Occluder[first]):x8})");
+        check.Expect(wash > 0 && gaps > 0, $"glow occluder golden {what}: the wash hides {twice}/255 on its solid texels and nothing in its gaps "
+                                          + $"({wash} hidden, {gaps} gaps)");
     }
 
     /// <summary>Column <paramref name="c"/>'s centre lies strictly inside world x span <paramref name="x0"/>..

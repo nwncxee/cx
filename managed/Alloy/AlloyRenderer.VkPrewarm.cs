@@ -31,7 +31,7 @@ public sealed unsafe partial class AlloyRenderer
         (false, _, ContentVariant.Depth) => ContentDepthSets,
         (true, VkPrograms.Id.DepthFeat, _) => FeatDepthSets,
         (true, VkPrograms.Id.Decal, _) => DecalSets,
-        (true, VkPrograms.Id.HighlightMask, _) => MaskSets,
+        (true, VkPrograms.Id.HighlightMask or VkPrograms.Id.GlowOcclude, _) => MaskSets,
         (true, VkPrograms.Id.Motion, _) => VelocitySets,
         _ => default,
     };
@@ -132,6 +132,11 @@ public sealed unsafe partial class AlloyRenderer
         if (VkMvEnsure(vk, mv, log) && !VkPrewarmProgram(mv.Prog!, live, since)) return false;
         VkHlState hl = VkHlOwner(vk);
         if (VkHlPrograms(vk, hl, log) && !VkPrewarmProgram(hl.Mask!, live, since)) return false;
+        if (Renderer.GlowHighlight)
+        {
+            VkGlowState glow = VkGlowOwner(vk);
+            if (VkGlowOccluder(vk, glow, log) && !VkPrewarmProgram(glow.Occl!, live, since)) return false;
+        }
         foreach (VkProg? p in s.Content.Values) if (p != null && !VkPrewarmProgram(p, live, since)) return false;
         return true;
     }
