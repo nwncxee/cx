@@ -14,7 +14,7 @@ The Vulkan renderer is called **Alloy** (`managed/Alloy/`, namespace `CX.Alloy`)
 | [`TESTING_STANDARDS.md`](TESTING_STANDARDS.md) | Rust tests/formal verification, C# self-checks, live harness, Vulkan validation |
 | [`tools/gates/README.md`](tools/gates/README.md) | Repo gates run by `build.sh` and CI |
 | [`docs/reverse-engineering.md`](docs/reverse-engineering.md) | `sym.sh` and Ghidra |
-| [`docs/agents/workflow.md`](docs/agents/workflow.md) | Plane (`bin/plane`), GitHub Issues & Discord (`bin/discord-reports`), wiki, and reference docs |
+| [`docs/agents/workflow.md`](docs/agents/workflow.md) | GitHub Issues & Discord (`bin/discord-reports`), planning notes, old `CX-<n>` references, wiki, and reference docs |
 
 Repo skills under `.agents/skills/` (symlinked at `.claude/skills` for Claude Code): `nwn-cx-forensics` (frame dumps, NWSync textures/materials, `cx.log`, NWN decomp), `cx-discord` (`bin/discord-reports`), and `standards-reviewer` (diff review & FSR/TAA jitter walk).
 
@@ -50,7 +50,7 @@ Read [`CODING_STANDARDS.md`](CODING_STANDARDS.md) and [`ARCHITECTURE.md`](ARCHIT
 
 - **New code is Rust-only unless C# is necessary.** Write new features, services, state machines, parsers, and hook logic in `rust/` (`cx_core` for pure/Verus-verified logic, `cx_host` for live hooks/runtime, `cx_vk` for the Vulkan backend -- the device, its objects, submits and the swapchain -- `cx_alloy` for Alloy render passes ported to Rust, and `cx_ffi` for the C ABI). Only edit `managed/` when touching an existing unmigrated C# subsystem (e.g., `Alloy/`, `Rhi/`), adding a thin `RustHost` bridge / `Knob<T>` declaration / self-check (`managed/Graphics/Vulkan/VkBackend*.cs` is such a bridge over `cx_vk`: device work goes in Rust, not there), or when a C#-only runtime surface makes C# unavoidable — do not add new standalone logic or services in C#.
 - **No decompiled code in the repository, ever.** Read the dump locally; write what it shows as prose, symbol names, addresses, and constants — never a quoted listing, pseudo-C, or Ghidra `param_N`/`iVarN` names.
-- **Internal planning and research notes live privately in Plane (`CX`)** via `bin/plane` ([`docs/agents/workflow.md`](docs/agents/workflow.md)), never in `docs/` or public GitHub/Discord.
+- **Internal planning and research notes stay private, outside the repository** ([`docs/agents/workflow.md`](docs/agents/workflow.md)), never in `docs/` or public GitHub/Discord.
 - **Engine behavior is verified, not assumed.** Before code or a diagnosis depends on how the engine behaves, check it in Ghidra / the decomp.
 - **Hook with funchook, NOT NativeHookRegistry.** Take Before/After/SkipOriginal semantics, not the server C# API.
 - **Hot hooks allocate nothing.** Frame, render, and GL-stub hooks run on the render/main loop; input/network hooks are cold.

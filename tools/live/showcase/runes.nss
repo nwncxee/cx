@@ -1,7 +1,7 @@
 //::///////////////////////////////////////////////
 //:: runes -- graded-alpha placeables from CX-775: two runic circles, a runic pillar and a spell basin, dynamic as a
 //:: server places them, around and ahead of the player, with the backdrop closed so the world shows. Needs their models, textures and placeables.2da rows in the
-//:: run's override (see the CX-775 work item); without them the rows draw nothing.
+//:: run's override, which this repository does not carry; without them the rows draw nothing.
 //:://////////////////////////////////////////////
 #include "inc_show"
 
