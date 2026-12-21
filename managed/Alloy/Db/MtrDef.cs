@@ -186,6 +186,33 @@ public sealed class MtrDef
         return m;
     }
 
+    /// <summary>The <c>parameter</c> names CX itself reads off a material, matched without regard to case: how many
+    /// values the line must carry before it counts, whether the name is one of the <c>cx_fluid_*</c> opt-ins (any of
+    /// which makes <see cref="HasFluidParams"/> true), and what it sets. A name not listed is kept in
+    /// <see cref="Parameters"/> and nothing more; a new parameter is one row here.</summary>
+    private static readonly Dictionary<string, (int MinValues, bool Fluid, Action<MtrDef, List<float>> Apply)> KnownParams =
+        new(StringComparer.OrdinalIgnoreCase)
+        {
+            ["NWN_ALPHA_MODE"] = (1, false, static (m, v) => m.AlphaMode = RustHost.P18SaMtrSanitizeIntParam(v[0], false, m.AlphaMode)),
+            ["cx_fluid_flow"] = (2, true, static (m, v) =>
+            {
+                m.HasFluidFlow = true;
+                m.FluidFlowX = v[0];
+                m.FluidFlowY = v[1];
+                m.HasFluidFlowSpeed = v.Count >= 3;
+                m.FluidFlowSpeed = v.Count >= 3 ? v[2] : 0f;
+            }),
+            ["cx_fluid_flow_space"] = (1, true, static (m, v) => m.FluidFlowSpace = RustHost.P18SaMtrSanitizeIntParam(v[0], true, m.FluidFlowSpace)),
+            ["cx_fluid_mode"] = (1, true, static (m, v) => m.FluidMode = RustHost.P18SaMtrSanitizeIntParam(v[0], true, m.FluidMode)),
+            ["cx_fluid_surface"] = (1, true, static (m, v) => m.FluidSurface = RustHost.P18SaMtrSanitizeIntParam(v[0], true, 0) > 0),
+            ["cx_fluid_turbulence"] = (1, true, static (m, v) => { m.HasFluidTurbulence = true; m.FluidTurbulence = v[0]; }),
+            ["cx_fluid_foam"] = (1, true, static (m, v) => { m.HasFluidFoam = true; m.FluidFoam = v[0]; }),
+            ["cx_fluid_viscosity"] = (1, true, static (m, v) => { m.HasFluidViscosity = true; m.FluidViscosity = v[0]; }),
+            ["cx_fluid_thickness"] = (1, true, static (m, v) => { m.HasFluidThickness = true; m.FluidThickness = v[0]; }),
+            ["cx_fluid_clarity"] = (1, true, static (m, v) => { m.HasFluidClarity = true; m.FluidClarity = v[0]; }),
+            ["cx_fluid_texture"] = (1, true, static (m, v) => { m.HasFluidTexture = true; m.FluidTexture = v[0]; }),
+        };
+
     private static void Line(MtrDef m, ReadOnlySpan<char> line)
     {
         line = line.Trim();
@@ -235,67 +262,10 @@ public sealed class MtrDef
                 tail = e < 0 ? default : tail[(e + 1)..];
             }
             m.Parameters.Add((pn, vals.ToArray(), Is(type, "int")));
-            if (pn.Equals("NWN_ALPHA_MODE", StringComparison.OrdinalIgnoreCase) && vals.Count > 0)
-                m.AlphaMode = RustHost.P18SaMtrSanitizeIntParam(vals[0], false, m.AlphaMode);
-            else if (pn.Equals("cx_fluid_flow", StringComparison.OrdinalIgnoreCase) && vals.Count >= 2)
+            if (KnownParams.TryGetValue(pn, out var known) && vals.Count >= known.MinValues)
             {
-                m.HasFluidParams = true;
-                m.HasFluidFlow = true;
-                m.FluidFlowX = vals[0];
-                m.FluidFlowY = vals[1];
-                if (vals.Count >= 3) { m.HasFluidFlowSpeed = true; m.FluidFlowSpeed = vals[2]; }
-                else { m.HasFluidFlowSpeed = false; m.FluidFlowSpeed = 0f; }
-            }
-            else if (pn.Equals("cx_fluid_flow_space", StringComparison.OrdinalIgnoreCase) && vals.Count > 0)
-            {
-                m.HasFluidParams = true;
-                m.FluidFlowSpace = RustHost.P18SaMtrSanitizeIntParam(vals[0], true, m.FluidFlowSpace);
-            }
-            else if (pn.Equals("cx_fluid_mode", StringComparison.OrdinalIgnoreCase) && vals.Count > 0)
-            {
-                m.HasFluidParams = true;
-                m.FluidMode = RustHost.P18SaMtrSanitizeIntParam(vals[0], true, m.FluidMode);
-            }
-            else if (pn.Equals("cx_fluid_turbulence", StringComparison.OrdinalIgnoreCase) && vals.Count > 0)
-            {
-                m.HasFluidParams = true;
-                m.HasFluidTurbulence = true;
-                m.FluidTurbulence = vals[0];
-            }
-            else if (pn.Equals("cx_fluid_foam", StringComparison.OrdinalIgnoreCase) && vals.Count > 0)
-            {
-                m.HasFluidParams = true;
-                m.HasFluidFoam = true;
-                m.FluidFoam = vals[0];
-            }
-            else if (pn.Equals("cx_fluid_surface", StringComparison.OrdinalIgnoreCase) && vals.Count > 0)
-            {
-                m.HasFluidParams = true;
-                m.FluidSurface = RustHost.P18SaMtrSanitizeIntParam(vals[0], true, 0) > 0;
-            }
-            else if (pn.Equals("cx_fluid_viscosity", StringComparison.OrdinalIgnoreCase) && vals.Count > 0)
-            {
-                m.HasFluidParams = true;
-                m.HasFluidViscosity = true;
-                m.FluidViscosity = vals[0];
-            }
-            else if (pn.Equals("cx_fluid_thickness", StringComparison.OrdinalIgnoreCase) && vals.Count > 0)
-            {
-                m.HasFluidParams = true;
-                m.HasFluidThickness = true;
-                m.FluidThickness = vals[0];
-            }
-            else if (pn.Equals("cx_fluid_clarity", StringComparison.OrdinalIgnoreCase) && vals.Count > 0)
-            {
-                m.HasFluidParams = true;
-                m.HasFluidClarity = true;
-                m.FluidClarity = vals[0];
-            }
-            else if (pn.Equals("cx_fluid_texture", StringComparison.OrdinalIgnoreCase) && vals.Count > 0)
-            {
-                m.HasFluidParams = true;
-                m.HasFluidTexture = true;
-                m.FluidTexture = vals[0];
+                if (known.Fluid) m.HasFluidParams = true;
+                known.Apply(m, vals);
             }
         }
     }
