@@ -69,6 +69,13 @@ the cleanup that earned it.
   `IExtenderService`'s `Initialize`/`Init*` method fails; every test runs through `[SelfCheckSuite]` or `SelfCheckGuard.Run`
   (skipped on real player launches unless `CX_SELFCHECK=1`, isolated by a config snapshot) and boot safety gates through
   `SelfCheckGuard.Isolate`.
+- `mirror-sizes.sh`: a C# struct under `managed/` whose written size disagrees with its fields fails -- a self-check pin
+  (`Unsafe.SizeOf<T>() == N`, `sizeof(T) == N`) or the `(N bytes)` of its doc comment. `mirror-sizes.py` lays the struct out
+  as the runtime lays out a sequential one (primitives, enums by their underlying type, fixed buffers, literal-length
+  inline arrays, positional record structs, nested structs), so a field added to an FFI mirror fails here rather than
+  when the self-check suites boot. A struct it cannot lay out (explicit layout, a pack, a generic, an auto-property, an
+  inline array sized by a constant) is not guessed at: its pin and its comment are only compared with each other.
+  `python3 tools/gates/mirror-sizes.py -v` lists each struct read; `--self-test` runs the reader on known layouts.
 - `server-neutral.sh`: `managed/` naming a specific server or its content (SoW, Westgate, Arelith) fails;
   describe it generically. `Framework/Product.cs` (the hosting URLs) is exempt.
 - `ui-theme.sh`: enforces standardized CX UI theming and context menus under `managed/Services/`. Services must
