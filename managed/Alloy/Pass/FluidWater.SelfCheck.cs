@@ -1059,8 +1059,8 @@ internal static partial class FluidWater
         // 1. Struct-size pins and placeables.2da CxBuoyancy parsing (stock absence, LowGore, quotes, rounding, clamping, **** skip, duplicate override).
         check.Expect(Unsafe.SizeOf<CxFluidBuoyancyTableEntry>() == 24,
             $"CxFluidBuoyancyTableEntry is 24 B (got {Unsafe.SizeOf<CxFluidBuoyancyTableEntry>()} B)");
-        check.Expect(Unsafe.SizeOf<CxFluidWaterZoneRow>() == 80,
-            $"CxFluidWaterZoneRow is 80 B (got {Unsafe.SizeOf<CxFluidWaterZoneRow>()} B)");
+        check.Expect(Unsafe.SizeOf<CxFluidWaterZoneRow>() == 84,
+            $"CxFluidWaterZoneRow is 84 B (got {Unsafe.SizeOf<CxFluidWaterZoneRow>()} B)");
         check.Expect(Unsafe.SizeOf<CxFluidWaterBodyBox>() == 24,
             $"CxFluidWaterBodyBox is 24 B (got {Unsafe.SizeOf<CxFluidWaterBodyBox>()} B)");
         Reset();
