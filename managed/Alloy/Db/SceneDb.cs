@@ -90,6 +90,10 @@ public enum SeamFlag : uint
     /// range and so needed no such mark; CX makes each piece its own record, and the walks that have to see
     /// the composition as one tree read this.</summary>
     Composed = 1 << 17,
+    /// <summary>The object's colour shift is the highlight's own tint, written by <c>CNWCAnimBase::RefreshHilite</c>.</summary>
+    HighlightShift = 1 << 18,
+    /// <summary>The object's illumination is the highlight's own, written by <c>CNWCAnimBase::RefreshHilite</c>.</summary>
+    HighlightIllum = 1 << 19,
 }
 
 /// <summary>The generation/free-list core every <see cref="SceneDb"/> table shares (backed by Verus-verified

@@ -344,7 +344,7 @@ public sealed unsafe partial class AlloyRenderer
         f.Model = SceneDb.PartWorld[part];
         if (FluidWater.HasAnyBob) FluidWater.ApplyBuoyancyModel(WetRootObj(o), ref f.Model);
         f.Dissolve = dis ? 1f : 0f;
-        Vector4 tint = SceneDb.ObjTint[o];
+        Vector4 tint = Highlight.DrawTint(o);
         f.Alpha = SceneDb.PartAlpha[part] * SceneDb.PartFade[part] * GhostAlpha(i, cls, Unseen.Alpha(o, tint.W, lit));
         f.Lit = lit;
         if (lit)
@@ -352,7 +352,7 @@ public sealed unsafe partial class AlloyRenderer
             Vector4 amb = DrawRecipe.Ambient(recipe), dif = DrawRecipe.Diffuse(recipe);
             f.AmbR = amb.X * tint.X; f.AmbG = amb.Y * tint.Y; f.AmbB = amb.Z * tint.Z;
             f.DifR = dif.X * tint.X; f.DifG = dif.Y * tint.Y; f.DifB = dif.Z * tint.Z;
-            Vector3 emi = SceneDb.PartSelfIllum[part] + SceneDb.ObjEmissive[o];
+            Vector3 emi = SceneDb.PartSelfIllum[part] + Highlight.DrawEmissive(o);
             f.EmiR = emi.X; f.EmiG = emi.Y; f.EmiB = emi.Z;
             int slotMask = Unseen.Slots(o, (cls == (int)AlloyClass.Blended && DbUntextured(i) ? slots | NoShadowBit : slots) | _oParam[i].SlotFlags);
             f.Slots = slotMask & 0x00FF_FFFF;

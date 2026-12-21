@@ -67,14 +67,15 @@ public sealed unsafe partial class ObjectSlots
     /// <c>PropagateIllumination</c> @0x49fe00 give it to the gob a <c>CAurBehaviorAttach</c> carries.</summary>
     internal static void Shift(DbId id, nint self, nint shell, Vector3 colour, float alpha, bool illum, bool propagate, int depth)
     {
-        WriteShift(id, shell, colour, alpha, illum);
+        bool highlight = Highlight.Refreshing;
+        WriteShift(id, shell, colour, alpha, illum, highlight);
         for (int k = SceneDb.FirstRider(id.Index); k != 0; k = SceneDb.NextRider(k - 1))
         {
             int c = k - 1;
             if (SceneDb.ObjAttachTo[c].Value != id.Value || !SceneDb.Objects.LiveAt(c)) continue;
             DbId cid = SceneDb.Objects.IdAt(c);
             nint cs = Facade.ObjectShell(cid);
-            if (DbAnim.Grafted(c)) { WriteShift(cid, cs, colour, alpha, illum); continue; }
+            if (DbAnim.Grafted(c)) { WriteShift(cid, cs, colour, alpha, illum, highlight); continue; }
             if (!propagate || SceneDb.ObjAttachMode[c] == SceneDb.AttachNone) continue;
             if (cs == 0 || new Gob(cs).PropagateHilite == 0) continue;
             if (depth >= MaxShiftDepth) continue;
@@ -83,8 +84,9 @@ public sealed unsafe partial class ObjectSlots
         if (propagate) FireEvent(self, illum ? EventNames.PropagateIllumination : EventNames.PropagateColorShift, 0);
     }
 
-    /// <summary>One object's own colour-shift or illumination words and columns.</summary>
-    private static void WriteShift(DbId id, nint shell, Vector3 colour, float alpha, bool illum)
+    /// <summary>One object's own colour-shift or illumination words and columns; <paramref name="highlight"/> when the
+    /// colour is a highlight's, which <see cref="Highlight.DrawTint(int)"/> and <see cref="Highlight.DrawEmissive(int)"/> may leave out.</summary>
+    private static void WriteShift(DbId id, nint shell, Vector3 colour, float alpha, bool illum, bool highlight)
     {
         int i = id.Index;
         if (illum)
@@ -97,6 +99,7 @@ public sealed unsafe partial class ObjectSlots
             }
             SceneDb.ObjEmissive[i] = colour;
             Flag(id, SeamFlag.Illuminated, true);
+            Flag(id, SeamFlag.HighlightIllum, highlight);
             SceneDb.Touch(id, Dirty.Material);
             return;
         }
@@ -111,6 +114,7 @@ public sealed unsafe partial class ObjectSlots
         SceneDb.HitObjAlpha[i] = alpha;
         SceneDb.ObjTint[i] = new Vector4(colour, shell != 0 && PlaceableHold.Held(shell) ? 1f : alpha);
         Flag(id, SeamFlag.ColourShift, true);
+        Flag(id, SeamFlag.HighlightShift, highlight);
         SceneDb.Touch(id, Dirty.Material);
     }
 
@@ -123,9 +127,9 @@ public sealed unsafe partial class ObjectSlots
         if (Has(root, SeamFlag.ColourShift))
         {
             Vector4 t = SceneDb.ObjTint[r];
-            WriteShift(child, cs, new Vector3(t.X, t.Y, t.Z), rs != 0 ? new Gob(rs).Alpha : t.W, false);
+            WriteShift(child, cs, new Vector3(t.X, t.Y, t.Z), rs != 0 ? new Gob(rs).Alpha : t.W, false, Has(root, SeamFlag.HighlightShift));
         }
-        if (Has(root, SeamFlag.Illuminated)) WriteShift(child, cs, SceneDb.ObjEmissive[r], 0f, true);
+        if (Has(root, SeamFlag.Illuminated)) WriteShift(child, cs, SceneDb.ObjEmissive[r], 0f, true, Has(root, SeamFlag.HighlightIllum));
     }
 
 
