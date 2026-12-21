@@ -15,21 +15,20 @@ namespace CX.Alloy;
 /// </summary>
 public sealed unsafe partial class AlloyRenderer
 {
-    /// <summary>The pair and the resolve on one device.</summary>
+    /// <summary>The pair's targets on one device, and the foliage stages' reflection; the composite's programs and
+    /// pipelines, and the foliage stages' pipelines, are the Rust pass's (<c>cx_alloy::oit</c>).</summary>
     private sealed class VkOitState
     {
         public VkBackend? Dev;
         public ImageId Accum, Reveal, FrontDepth, FolAlbedo, FolNormal;
         public int W, H, FolW, FolH;
-        public GuiVkProg? Resolve, ReactProg;
-        /// <summary>The composite's blend, the plain one a <c>/alloy oitviz</c> view draws with,
-        /// the fused compute composite (when <c>s.OitOut == 0</c>), and the reactive-only R8 pass.</summary>
-        public PipelineId Blended, Plain, ResolveCs, ReactPipe;
-        /// <summary>Deferred once-per-pixel foliage lighting compute stages (<c>cx_oitfol_cs</c>), scalar and wave-lockstep.</summary>
+        /// <summary>The fused composite's group side on this device, its text built with it.</summary>
+        public int Group;
+        /// <summary>Deferred once-per-pixel foliage lighting compute stages (<c>cx_oitfol_cs</c>), scalar and wave-lockstep:
+        /// the bind plan and loose block of the stage whose pipeline Rust holds.</summary>
         public VkDefStage? FolLight, FolWave;
-        public int Viz = -1, BlendDepth = -1, ReactBlendDepth = -1, ResolveCsGroup;
         public int FrontDepthMoves;
-        public bool Tried, ComputeTried, Live, FrontDepthCleared, FolTried, FolWaveFailed, FolLive;
+        public bool FrontDepthCleared, FolTried, FolWaveFailed;
     }
 
     private static VkOitState _vkOit = new();
@@ -39,16 +38,9 @@ public sealed unsafe partial class AlloyRenderer
     {
         VkOitState o = _vkOit;
         if (o.Dev != vk) return;
-        vk.Destroy(o.Blended); o.Blended = default;
-        vk.Destroy(o.Plain); o.Plain = default;
-        vk.Destroy(o.ResolveCs); o.ResolveCs = default;
-        vk.Destroy(o.ReactPipe); o.ReactPipe = default;
-        o.Resolve?.Destroy(vk); o.Resolve = null;
-        o.ReactProg?.Destroy(vk); o.ReactProg = null;
-        VkDefStageFree(vk, ref o.FolLight);
-        VkDefStageFree(vk, ref o.FolWave);
-        o.Tried = false;
-        o.ComputeTried = false;
+        RustHost.cxrs_alloy_programs_drop(vk.Handle, RustHost.PassOit);
+        o.FolLight = null;
+        o.FolWave = null;
         o.FolTried = false;
         o.FolWaveFailed = false;
     }
@@ -57,32 +49,25 @@ public sealed unsafe partial class AlloyRenderer
     /// <see cref="OitPass.OrderFree"/> -- and the pair and resolve made at the render size.</summary>
     private static bool VkOitArm(VkBackend vk, int w, int h, ExtenderLog log)
     {
-        VkOitState o = _vkOit;
-        if (o.Dev != vk) _vkOit = o = new VkOitState { Dev = vk };
+        if (_vkOit.Dev != vk) _vkOit = new VkOitState { Dev = vk, Group = VkHdrSpaceGroupFor(vk.Caps.MaxComputeInvocations) };
         if (_gBlendEnd <= _gOpaqueEnd || _capturing || !OitPass.OrderFree) return false;
-        if (!o.Tried)
+        return VkOitReady(vk, w, h, log);
+    }
+
+    /// <summary>The pair and the composite made at the render size on <paramref name="vk"/>, whatever the frame holds.</summary>
+    private static bool VkOitReady(VkBackend vk, int w, int h, ExtenderLog log)
+    {
+        VkOitState o = _vkOit;
+        if (o.Dev != vk) _vkOit = o = new VkOitState { Dev = vk, Group = VkHdrSpaceGroupFor(vk.Caps.MaxComputeInvocations) };
+        // the composite and its two pipelines, made once; Rust says a refusal once, and the class keeps its route's order
+        RustAlloyOitOut r;
+        RustHost.cxrs_alloy_oit_arm(vk.Handle, &r);
+        if (r.Status == RustHost.PassNeedPrograms)
         {
-            o.Tried = true;
-            o.Resolve = PostChainVk.Program(vk, PostChain.FullscreenVs, OitPass.OitResolveFs, "oit resolve", q =>
-            {
-                o.Viz = q.Loc("uViz");
-                o.BlendDepth = q.Loc("uBlendDepth");
-            }, log);
-            if (o.Resolve != null)
-            {
-                o.Blended = VkOitPipe(vk, o.Resolve, true);
-                o.Plain = VkOitPipe(vk, o.Resolve, false);
-            }
-            if (o.Resolve == null || o.Blended.IsNull || o.Plain.IsNull)
-            {
-                vk.Destroy(o.Blended); o.Blended = default;
-                vk.Destroy(o.Plain); o.Plain = default;
-                o.Resolve?.Destroy(vk); o.Resolve = null;
-                log.Always("AlloyRenderer: the Vulkan OIT resolve was REFUSED (logged above) -- the blended class draws in "
-                         + "its route's order on Vulkan this session, which is not back to front");
-            }
+            VkOitLoad(vk, r.Need, log);
+            RustHost.cxrs_alloy_oit_arm(vk.Handle, &r);
         }
-        if (o.Resolve == null) return false;
+        if (r.Status != RustHost.PassReady) return false;
         if (o.Accum.IsNull || o.W != w || o.H != h)
         {
             vk.Destroy(o.Accum); vk.Destroy(o.Reveal); vk.Destroy(o.FrontDepth);
@@ -103,146 +88,65 @@ public sealed unsafe partial class AlloyRenderer
         return !o.Accum.IsNull && !o.Reveal.IsNull && !o.FrontDepth.IsNull;
     }
 
-    /// <summary>The resolve into the scene colour (weighted mean under ONE_MINUS_SRC_ALPHA / SRC_ALPHA, or unblended)
-    /// and into the reactive mask, with the blended class's coverage (zero from the viz view).</summary>
-    private static PipelineId VkOitPipe(VkBackend vk, GuiVkProg p, bool blend)
+    /// <summary>The composite's stages Rust asked for, built and handed over: each slot ends loaded or refused, so
+    /// the next call does not ask again. Cold: once per device and shader reload.</summary>
+    private static void VkOitLoad(VkBackend vk, byte need, ExtenderLog log)
     {
-        var d = new PipelineDesc { Vs = p.Vs, Fs = p.Fs, Label = blend ? "vk oit resolve" : "vk oit resolve viz" };
-        d.Targets.ColorCount = 2;
-        d.Targets.Colors[0] = Format.Rgba16F;
-        d.Targets.Colors[1] = Format.R8;
-        d.Targets.Samples = 1;
-        if (blend)
-            d.Blend[0] = new AttachmentBlend(true, BlendFactor.OneMinusSrcAlpha, BlendFactor.SrcAlpha,
-                                             BlendFactor.OneMinusSrcAlpha, BlendFactor.SrcAlpha);
-        d.Blend[1] = ReactiveBlend(OitPass.OitResolveFs.Contains("fragReact", StringComparison.Ordinal));
-        return vk.CreatePipeline(in d);
+        if ((need & (1 << RustHost.OitSlotResolve)) != 0)
+            PostChainVk.LoadReflected(vk, RustHost.PassOit, RustHost.OitSlotResolve, PostChain.FullscreenVs, OitPass.OitResolveFs,
+                                      "oit resolve", last: true, log);
+        if ((need & (1 << RustHost.OitSlotReact)) != 0)
+            PostChainVk.LoadReflected(vk, RustHost.PassOit, RustHost.OitSlotReact, PostChain.FullscreenVs,
+                                      ShaderStages.WithDefine(OitPass.OitResolveFs, "CX_OIT_REACT_ONLY 1"), "oit reactive", last: true, log);
+        if ((need & (1 << RustHost.OitSlotComposite)) != 0)
+        {
+            const string label = "vk oit resolve compute";
+            string src = ShaderStages.WithDefine(ShaderResource.Tokens(ShaderSource.Get("cx_oitresolve_cs.glsl")),
+                                                 $"CX_OITRESOLVE_GROUP {_vkOit.Group}");
+            byte[]? cs = VulkanToolchain.Compile(VkBackend.Translate(src), label, ShaderStage.Compute, out string error);
+            if (cs == null) log.Always($"AlloyRenderer: {label} did not compile -- {error}");
+            VkOitLoadCs(vk, RustHost.OitSlotComposite, cs ?? [], last: true);
+        }
+        vk.WakeLinkerIfQueued();
     }
 
-    /// <summary>Single-attachment R8 reactive-only pipeline paired with <see cref="VkOitResolveCompute"/> when FSR/TAA is active.</summary>
-    private static PipelineId VkOitReactPipe(VkBackend vk, GuiVkProg p)
+    /// <summary>A compute stage's SPIR-V into Rust's slot; empty is a refusal (for good under <paramref name="last"/>).</summary>
+    private static bool VkOitLoadCs(VkBackend vk, byte slot, byte[] spirv, bool last)
     {
-        var d = new PipelineDesc { Vs = p.Vs, Fs = p.Fs, Label = "vk oit reactive" };
-        d.Targets.ColorCount = 1;
-        d.Targets.Colors[0] = Format.R8;
-        d.Targets.Samples = 1;
-        d.Blend[0] = ReactiveBlend(true);
-        return vk.CreatePipeline(in d);
+        fixed (byte* p = spirv)
+            return RustHost.cxrs_alloy_program_load(vk.Handle, RustHost.PassOit, slot, p, (nuint)spirv.Length, null, 0,
+                                                    last ? (byte)1 : (byte)0) == 0;
     }
 
+    /// <summary><c>cx_oitfol_cs</c> (with <paramref name="define"/>) built into Rust's <paramref name="slot"/>, its
+    /// reflection kept here; null, and the slot refused, when it did not build.</summary>
+    private static VkDefStage? VkOitFolBuild(VkBackend vk, byte slot, string? define, string label, ExtenderLog log)
+    {
+        VkDefStage? st = VkDefBuild(vk, ShdOitFolCs, define, label, log, ShaderResource.Override(ShdOitFolCs, log), out _, default,
+                                    (spirv, last) => VkOitLoadCs(vk, slot, spirv, last));
+        if (st == null) VkOitLoadCs(vk, slot, [], last: true);
+        return st;
+    }
+
+    /// <summary><c>cx_oitresolve_cs</c>'s push constant, as Rust pushes it (the foliage golden records the stage itself).</summary>
     [StructLayout(LayoutKind.Sequential)]
     private struct VkOitResolvePush { public int DisplayBlend; }
 
-    /// <summary>Ensure the fused compute OIT composite (<c>cx_oitresolve_cs</c>) and its R8 reactive-only companion
-    /// are compiled on <paramref name="vk"/>. False falls back to the classic <c>hdr to display</c> + graphics resolve path.</summary>
-    private static bool VkOitComputeReady(VkBackend vk, ExtenderLog log)
+    /// <summary>The accumulation's own pass, gathered for Rust: the pair cleared to (0, 1) — plus the aliased foliage
+    /// albedo/normal pair cleared to 0 when deferred foliage lighting is active — against the scene depth tested and
+    /// not written (the accumulation range masks depth, so the snapshot stays fresh).</summary>
+    private static bool VkOitFlush(CommandList cl, VkColourState s, int arena0, int w, int h, bool foliage, bool indirect)
     {
         VkOitState o = _vkOit;
-        if (o.Dev != vk) return false;
-        if (!o.ComputeTried)
-        {
-            o.ComputeTried = true;
-            o.ResolveCsGroup = VkHdrSpaceGroupFor(vk.Caps.MaxComputeInvocations);
-            string src = ShaderStages.WithDefine(ShaderResource.Tokens(ShaderSource.Get("cx_oitresolve_cs.glsl")),
-                                                 $"CX_OITRESOLVE_GROUP {o.ResolveCsGroup}");
-            o.ResolveCs = vk.CreateCompute(src, "vk oit resolve compute");
-            o.ReactProg = PostChainVk.Program(vk, PostChain.FullscreenVs,
-                                              ShaderStages.WithDefine(OitPass.OitResolveFs, "CX_OIT_REACT_ONLY 1"),
-                                              "oit reactive", q => { o.ReactBlendDepth = q.Loc("uBlendDepth"); }, log);
-            if (o.ReactProg != null) o.ReactPipe = VkOitReactPipe(vk, o.ReactProg);
-            if (o.ResolveCs.IsNull || o.ReactProg == null || o.ReactPipe.IsNull)
-            {
-                vk.Destroy(o.ResolveCs); o.ResolveCs = default;
-                vk.Destroy(o.ReactPipe); o.ReactPipe = default;
-                o.ReactProg?.Destroy(vk); o.ReactProg = null;
-                log.Always("AlloyRenderer: the Vulkan fused OIT compute resolve was REFUSED (logged above) -- "
-                         + "falling back to the display-bracket graphics resolve");
-            }
-        }
-        return !o.ResolveCs.IsNull && o.ReactProg != null && !o.ReactPipe.IsNull;
-    }
-
-    /// <summary>Fused OIT composite in compute when no blended batch sat OIT out (<c>s.OitOut == 0</c>) and viz is off:
-    /// skips opaque pixels on the single <c>uReveal</c> fetch, fuses display-space blending in registers without
-    /// touching <c>cx_hdrspace_cs</c>, and updates <c>s.React</c> via a reveal-only R8 pass when FSR/TAA is active.</summary>
-    private static bool VkOitResolveCompute(CommandList cl, CommandList side, VkColourState s, int w, int h,
-                                            bool displayBlend, ExtenderLog log)
-    {
-        VkOitState o = _vkOit;
-        ReadOnlySpan<ImageId> read = [o.Accum, o.Reveal];
-        cl.ReadImages(read);
-        ReadOnlySpan<ImageBinding> sampled = [new(0, o.Accum, s.Raw), new(1, o.Reveal, s.Raw)];
-        ReadOnlySpan<ImageBinding> storage = [new(0, s.Hdr)];
-        var push = new VkOitResolvePush { DisplayBlend = displayBlend ? 1 : 0 };
-        cl.SetPipeline(o.ResolveCs);
-        VkBindTally.Count(VkBindBy.Post);
-        cl.BindSet(0, new BindSet(default, default, sampled, storage));
-        cl.PushConstants(0, MemoryMarshal.AsBytes(new ReadOnlySpan<VkOitResolvePush>(in push)));
-        int grp = o.ResolveCsGroup;
-        cl.Dispatch((w + grp - 1) / grp, (h + grp - 1) / grp);
-
-        if (Fsr.On || PostChain.TaaOn)
-        {
-            GuiVkProg p = o.ReactProg!;
-            side.Reset();
-            int arena0 = s.ArenaUsed;
-            Array.Clear(p.Block);
-            LooseBlock.Capture(p.Members, p.Block);
-            LooseBlock.Set(o.ReactBlendDepth, _blendDepth && _prepassFeat ? 1 : 0);
-            LooseBlock.EndCapture();
-            int at = p.Block.Length == 0 ? 0 : VkArena(p.Block);
-            if (at < 0) return false;
-            Span<BufferBinding> ubo = stackalloc BufferBinding[1];
-            Span<ImageBinding> img = stackalloc ImageBinding[2];
-            int nu = 0, ni = 0;
-            foreach (VkOpaque op in p.Opaques)
-            {
-                if (op.Set != 0) continue;
-                if (op.Kind == VkBindKind.UniformBlock && nu < ubo.Length) ubo[nu++] = new BufferBinding(op.Binding, s.Arena, at, p.Block.Length);
-                else if (op.Kind == VkBindKind.Sampled && ni < img.Length)
-                    img[ni++] = new ImageBinding(op.Binding, op.Name == "uAccum" ? o.Accum : o.Reveal, s.Raw);
-            }
-            side.SetPipeline(o.ReactPipe);
-            side.SetViewport(0, 0, w, h);
-            VkBindTally.Count(VkBindBy.Post);
-            side.BindSet(0, new BindSet(ubo[..nu], default, img[..ni], default));
-            side.Draw(3);
-            ReadOnlySpan<ColorAttachment> react = [VkReactiveAttach(s)];
-            VkFlushPass(cl, side, arena0, new RenderPassDesc(react), writesDepth: false);
-        }
-
-        if (!o.Live)
-        {
-            o.Live = true;
-            log.Always($"AlloyRenderer: the Vulkan OIT is LIVE at {w}x{h} -- the blended class unsorted into the weighted "
-                     + $"pair, composited once; {s.OitOut} batch(es) sat it out and drew after, then the class's depth");
-        }
-        return true;
-    }
-
-    /// <summary>The accumulation's own pass: the pair cleared to (0, 1) — plus the aliased foliage albedo/normal
-    /// pair cleared to 0 when deferred foliage lighting is active — against the scene depth tested and not written.</summary>
-    private static void VkOitFlush(CommandList cl, CommandList side, VkColourState s, int arena0, bool foliage = false)
-    {
-        VkOitState o = _vkOit;
-        if (foliage)
-        {
-            ReadOnlySpan<ColorAttachment> quad =
-            [
-                new(o.Accum, 0, 0, LoadOp.Clear, StoreOp.Store, Vector4.Zero),
-                new(o.Reveal, 0, 0, LoadOp.Clear, StoreOp.Store, Vector4.One),
-                new(o.FolAlbedo, 0, 0, LoadOp.Clear, StoreOp.Store, Vector4.Zero),
-                new(o.FolNormal, 0, 0, LoadOp.Clear, StoreOp.Store, Vector4.Zero),
-            ];
-            VkFlushPass(cl, side, arena0, new RenderPassDesc(quad, new DepthAttachment(s.Depth, 0, 0, LoadOp.Load, StoreOp.Store, WorldDepth.Clear)));
-            return;
-        }
-        ReadOnlySpan<ColorAttachment> pair =
+        ReadOnlySpan<ColorAttachment> quad =
         [
             new(o.Accum, 0, 0, LoadOp.Clear, StoreOp.Store, Vector4.Zero),
             new(o.Reveal, 0, 0, LoadOp.Clear, StoreOp.Store, Vector4.One),
+            new(o.FolAlbedo, 0, 0, LoadOp.Clear, StoreOp.Store, Vector4.Zero),
+            new(o.FolNormal, 0, 0, LoadOp.Clear, StoreOp.Store, Vector4.Zero),
         ];
-        VkFlushPass(cl, side, arena0, new RenderPassDesc(pair, new DepthAttachment(s.Depth, 0, 0, LoadOp.Load, StoreOp.Store, WorldDepth.Clear)));
+        var depth = new DepthAttachment(s.Depth, 0, 0, LoadOp.Load, StoreOp.Store, WorldDepth.Clear);
+        return VkWorldFlush(cl, s, arena0, foliage ? quad : quad[..2], in depth, w, h, indirect, CullPassVk.PhaseColour, writesDepth: false);
     }
 
     /// <summary>True when at least one eligible <see cref="WashFoliage"/> batch sits in the blended range and the
@@ -268,7 +172,7 @@ public sealed unsafe partial class AlloyRenderer
         if (!o.FolTried)
         {
             o.FolTried = true;
-            o.FolLight = VkDefBuild(vk, ShdOitFolCs, null, "vk oit foliage light", log);
+            o.FolLight = VkOitFolBuild(vk, RustHost.OitSlotFoliage, null, "vk oit foliage light", log);
             if (o.FolLight == null)
                 log.Always("AlloyRenderer: the Vulkan OIT foliage lighting stage was REFUSED (logged above) -- "
                          + "soft-alpha foliage stays on forward LitBlended this session");
@@ -276,7 +180,7 @@ public sealed unsafe partial class AlloyRenderer
         if (o.FolLight == null) return false;
         if (vk.WaveOps && Lighting.DeferredWave.V && o.FolWave == null && !o.FolWaveFailed)
         {
-            o.FolWave = VkDefBuild(vk, ShdOitFolCs, VkDefWave, "vk oit foliage light (wave)", log);
+            o.FolWave = VkOitFolBuild(vk, RustHost.OitSlotFoliageWave, VkDefWave, "vk oit foliage light (wave)", log);
             if (o.FolWave == null) o.FolWaveFailed = true;
         }
         if (o.FolAlbedo.IsNull || o.FolNormal.IsNull || o.FolW != w || o.FolH != h)
@@ -309,7 +213,6 @@ public sealed unsafe partial class AlloyRenderer
         bool table = !VkClusterCounts.IsNull;
         bool volOn = _vkLightVol.FrameMap.W > 0f && !_vkLightVol.Image.IsNull;
         int lights = volOn ? _vkLightVol.FrameLive : AlloyLights.UploadedLights;
-        int tiles = VkDefTiles(Lighting.DeferredTiles.V, table, lights);
 
         int arena0 = s.ArenaUsed;
         Array.Clear(st.Block);
@@ -333,82 +236,94 @@ public sealed unsafe partial class AlloyRenderer
         int loose = VkArena(st.Block);
         int pass = VkArenaPass();
         if (loose < 0 || pass < 0) return false;
-
-        VkDeferredState d = _vkdef;
-        ref DeferredBlock b = ref d.Blk;
-        b.Rect = new Int4(viewport[0], viewport[1], w, h);
-        b.InvVp = invVp;
-        b.Proj = proj;
-        b.View = view;
-        b.EyePos = camToWorld.Translation;
-        b.LightCount = lights;
-        b.Tiles = tiles;
-        b.ShSize = default;
-        b.ShRes = 0;
-        Span<byte> blk = stackalloc byte[Std140.BlockBytes<DeferredBlock>()];
-        blk.Clear();
-        MemoryMarshal.Write(blk, in b);
-        cl.UpdateBuffer(d.Block, 0, blk);
         int len = (s.ArenaUsed - arena0 + 3) & ~3;
         if (len > 0) cl.UpdateBuffer(s.Arena, arena0, s.ArenaBytes.AsSpan(arena0, Math.Min(len, ArenaCap - arena0)));
 
-        ReadOnlySpan<ImageId> read = [o.FolAlbedo, o.FolNormal];
-        cl.ReadImages(read);
-        cl.SetPipeline(st.Pipe);
-        VkDefBindSet(cl, st, o.Accum, default, loose, pass, slots, depthOn: false,
-                     lightVol: volOn ? _vkLightVol.Image : default,
-                     folAlbedo: o.FolAlbedo, folNormal: o.FolNormal);
-        cl.Dispatch((w + VkDefGroup - 1) / VkDefGroup, (h + VkDefGroup - 1) / VkDefGroup);
-
-        if (!o.FolLive)
+        // the deferred block and the walk's dispatch, recorded by Rust over the stage's set 0
+        var f = new RustAlloyOitFoliageFrame
         {
-            o.FolLive = true;
-            log.Always($"AlloyRenderer: deferred OIT foliage lighting is LIVE at {w}x{h} (light.oitfoliage)");
+            View = new RustAlloyDeferredView
+            {
+                InvVp = invVp, Proj = proj, View = view, Eye = camToWorld.Translation,
+                X = viewport[0], Y = viewport[1], W = w, H = h,
+            },
+            Albedo = o.FolAlbedo.Value, Normal = o.FolNormal.Value, W = w, H = h, Lights = lights,
+            TilesKnob = Lighting.DeferredTiles.V ? (byte)1 : (byte)0, Table = table ? (byte)1 : (byte)0,
+            Wave = st == o.FolWave ? (byte)1 : (byte)0,
+        };
+        Span<BufferBinding> ub = stackalloc BufferBinding[(int)UboSlots.Budget];
+        Span<BufferBinding> sb = stackalloc BufferBinding[(int)SsboSlots.Budget];
+        Span<ImageBinding> tb = stackalloc ImageBinding[(int)VkBackend.SampledSlots];
+        Span<ImageBinding> ib = stackalloc ImageBinding[(int)VkBackend.ImageSlots];
+        var bs = new VkDefSetMem(ub, sb, tb, ib);
+        RustAlloyOitOut r;
+        fixed (BufferBinding* pu = ub, ps = sb)
+        fixed (ImageBinding* pt = tb, pi = ib)
+        {
+            bs.Pu = pu;
+            bs.Ps = ps;
+            bs.Pt = pt;
+            bs.Pi = pi;
+            RustAlloyFogBindSet set = VkDefSet(ref bs, 0, st, o.Accum, default, loose, pass, slots, depthOn: false,
+                                               lightVol: volOn ? _vkLightVol.Image : default,
+                                               folAlbedo: o.FolAlbedo, folNormal: o.FolNormal);
+            RustHost.cxrs_alloy_oit_foliage(vk.Handle, &f, &set, &r);
         }
+        if (r.Status == RustHost.PassNeedPrograms)
+        {
+            // the stage went with a reload Rust saw first: built again next frame, the foliage unlit this one
+            o.FolTried = false;
+            o.FolLight = o.FolWave = null;
+            o.FolWaveFailed = false;
+            return true;
+        }
+        if (r.Status != RustHost.PassRecorded) return false;
+        cl.AppendRust(r.Bytes);
+        VkBindTally.Count(VkBindBy.Compute, r.Binds);
         return true;
     }
 
-    /// <summary>The composite over the scene colour, in a pass of its own. False only when the uniform arena is full.</summary>
-    private static bool VkOitResolve(CommandList cl, CommandList side, VkColourState s, int w, int h, ExtenderLog log)
+    /// <summary>The composite over the scene colour, recorded by Rust: the fused compute stage when nothing sat the
+    /// pair out and no visualiser shows it (with the reactive mask drawn after it under FSR or TAA), else one graphics
+    /// pass into the scene colour and the mask, behind the scene colour's step into display space where Rust says.
+    /// <paramref name="disp"/> answers whether the hosted batches blend in display space, <paramref name="hdrDisplayed"/>
+    /// whether the step was recorded here. False when the composite could not be recorded.</summary>
+    private static bool VkOitResolve(VkBackend vk, CommandList cl, VkColourState s, int w, int h, bool drew, bool oitDisp,
+                                     ref bool disp, ref bool hdrDisplayed, ExtenderLog log)
     {
         VkOitState o = _vkOit;
-        GuiVkProg p = o.Resolve!;
-        side.Reset();
-        int arena0 = s.ArenaUsed;
-        Array.Clear(p.Block);
-        LooseBlock.Capture(p.Members, p.Block);
-        LooseBlock.Set(o.Viz, OitPass.Viz);
-        LooseBlock.Set(o.BlendDepth, _blendDepth && _prepassFeat ? 1 : 0);
-        LooseBlock.EndCapture();
-        int at = p.Block.Length == 0 ? 0 : VkArena(p.Block);
-        if (at < 0) return false;
-        Span<BufferBinding> ubo = stackalloc BufferBinding[1];
-        Span<BufferBinding> ssbo = stackalloc BufferBinding[4];
-        Span<ImageBinding> img = stackalloc ImageBinding[4];
-        int nu = 0, ns = 0, ni = 0;
-        foreach (VkOpaque op in p.Opaques)
+        var f = new RustAlloyOitFrame
         {
-            if (op.Set != 0) continue;
-            if (op.Kind == VkBindKind.UniformBlock && nu < ubo.Length) ubo[nu++] = new BufferBinding(op.Binding, s.Arena, at, p.Block.Length);
-            else if (op.Kind == VkBindKind.StorageBlock && ns < ssbo.Length) ssbo[ns++] = new BufferBinding(op.Binding, s.ZeroSsbo);
-            else if (op.Kind == VkBindKind.Sampled && ni < img.Length)
-                img[ni++] = new ImageBinding(op.Binding, op.Name == "uAccum" ? o.Accum : o.Reveal, s.Linear);
-        }
-        side.SetPipeline(OitPass.Viz == 0 ? o.Blended : o.Plain);
-        side.SetViewport(0, 0, w, h);
-        VkBindTally.Count(VkBindBy.Post);
-        side.BindSet(0, new BindSet(ubo[..nu], ssbo[..ns], img[..ni], default));
-        side.Draw(3);
-        ReadOnlySpan<ImageId> read = [o.Accum, o.Reveal];
-        cl.ReadImages(read);
-        ReadOnlySpan<ColorAttachment> colour = [new(s.Hdr, 0, 0, LoadOp.Load, StoreOp.Store, default), VkReactiveAttach(s)];
-        VkFlushPass(cl, side, arena0, new RenderPassDesc(colour));
-        if (!o.Live)
+            Accum = o.Accum.Value, Reveal = o.Reveal.Value, Hdr = s.Hdr.Value, React = s.React.Value, Raw = s.Raw.Value,
+            StandIn2D = VkStandIn2D.Value, StandIn3D = VkStandIn3D.Value, W = w, H = h, Seq = PostChainVk.Gen, Group = o.Group,
+            Viz = OitPass.Viz, OitOut = s.OitOut, Drew = drew ? (byte)1 : (byte)0,
+            BlendDepth = _blendDepth && _prepassFeat ? (byte)1 : (byte)0, OitDisp = oitDisp ? (byte)1 : (byte)0,
+            ReactWanted = Fsr.On || PostChain.TaaOn ? (byte)1 : (byte)0,
+        };
+        RustAlloyOitOut r = default;
+        int evictions = 0;
+        bool lastTry = false;
+        for (int round = 0; round < VkFogMaxRounds; round++)
         {
-            o.Live = true;
-            log.Always($"AlloyRenderer: the Vulkan OIT is LIVE at {w}x{h} -- the blended class unsorted into the weighted "
-                     + $"pair, composited once; {s.OitOut} batch(es) sat it out and drew after, then the class's depth");
+            f.LastTry = lastTry ? (byte)1 : (byte)0;
+            RustHost.cxrs_alloy_oit_resolve(vk.Handle, &f, &r);
+            if (r.Status == RustHost.PassNeedPrograms) VkOitLoad(vk, r.Need, log);
+            else if (r.Status != RustHost.PassNeedRoom || !vk.MakeRoom(32 << 10, ref evictions, ref lastTry)) break;
         }
+        disp = (r.Display & RustHost.OitDisplayHosted) != 0;
+        if (r.Status == RustHost.PassIdle) return true;
+        if (r.Status != RustHost.PassRecorded) return false;
+        if ((r.Display & RustHost.OitDisplayFirst) != 0)
+        {
+            cl.BeginLabel("hdr to display"u8);
+            VkHdrSpaceDispatch(vk, cl, s.Hdr, w, h, toDisplay: true);
+            cl.EndLabel();
+            hdrDisplayed = true;
+        }
+        cl.BeginLabel("oit resolve"u8);
+        cl.AppendRust(r.Bytes);
+        VkBindTally.Count(VkBindBy.Post, r.Binds);
+        cl.EndLabel();
         return true;
     }
 
@@ -428,14 +343,15 @@ public sealed unsafe partial class AlloyRenderer
     /// <summary>Nearest dense blended depth ahead of OIT accumulation, sampled through <c>uOitDepth</c> so lower
     /// crown layers behind a dense upper leaf cannot bleed through it. Seeded with the scene depth, so foliage behind a wall
     /// fails early: a blended fragment that passes the scene test lies nearer than that depth, so the decay sees no change.</summary>
-    private static void VkOitFrontDepth(CommandList cl, CommandList side, VkColourState s, int w, int h,
+    private static void VkOitFrontDepth(CommandList cl, VkColourState s, int w, int h,
                                         in Matrix4x4 vp, int* viewport, float near, float far, bool indirect)
     {
         VkOitState o = _vkOit;
         if (s.Dev!.MovedBack(ref o.FrontDepthMoves, o.FrontDepth)) o.FrontDepthCleared = false;
         int arena0 = s.ArenaUsed;
-        var b = new VkBound { Fmt = -1, Tex = -1 };
+        var b = new VkBound { Tex = -1 };
         bool any = false;
+        VkWorldBegin(WorldKindOitFront);
         if (_prepassFeat)
         {
             VkProg p = s.Progs[(int)VkPrograms.Id.DepthFeat]!;
@@ -451,31 +367,28 @@ public sealed unsafe partial class AlloyRenderer
                 if (!any)
                 {
                     cl.CopyImage(new CopyImageCmd(s.Depth, new ImageRegion(0, 0, 0, 0), o.FrontDepth, new ImageRegion(0, 0, 0, 0), w, h, 1));
-                    side.Reset();
-                    VkPassStart(side, w, h);
                     any = true;
                 }
                 push.Pull = WashPulls(_gWash[g]) ? pull : 0f;
-                VkBatch(side, ref b, p, g, VkTargets.OitDepth, 0, depth, VkRaster(g), slots, 0, ref push, vp, viewport,
-                        near, far, CullPassVk.PhaseColour, indirect);
+                VkWorldBatch(ref b, p, g, VkTargets.OitDepth, 0, depth, VkRaster(g), slots, 0, in push, in vp, viewport,
+                             near, far, indirect);
             }
         }
-        if (any)
-            VkFlushPass(cl, side, arena0, new RenderPassDesc(default, new DepthAttachment(o.FrontDepth, 0, 0, LoadOp.Load, StoreOp.Store, WorldDepth.Clear)));
-        else if (!o.FrontDepthCleared)
+        // the seeded copy with the class's depth over it, or with no batch a clear the next frames can keep
+        if (any || !o.FrontDepthCleared)
         {
-            side.Reset();
-            VkFlushPass(cl, side, arena0, new RenderPassDesc(default, new DepthAttachment(o.FrontDepth, 0, 0, LoadOp.Clear, StoreOp.Store, WorldDepth.Clear)));
+            var front = new DepthAttachment(o.FrontDepth, 0, 0, any ? LoadOp.Load : LoadOp.Clear, StoreOp.Store, WorldDepth.Clear);
+            bool recorded = VkWorldFlush(cl, s, arena0, default, in front, w, h, indirect, CullPassVk.PhaseColour);
+            o.FrontDepthCleared = !any && recorded;
         }
-        o.FrontDepthCleared = !any;
+        else VkWorldAbandon(arena0);
         ReadOnlySpan<ImageId> read = [o.FrontDepth];
         cl.ReadImages(read);
     }
 
     /// <summary>The depth the blended class lays once the composite is down, as GL's sweep lays it: the colour phase's
     /// draws through the depth-feature program, colour masked, inside the forward pass. True when at least one batch drew.</summary>
-    private static bool VkBlendDepth(CommandList side, ref VkBound b, in Matrix4x4 vp, int* viewport, float near, float far,
-                                     bool indirect)
+    private static bool VkBlendDepth(ref VkBound b, in Matrix4x4 vp, int* viewport, float near, float far, bool indirect)
     {
         if (!_blendDepth || !_prepassFeat) return false;
         VkColourState s = _vkc;
@@ -491,8 +404,8 @@ public sealed unsafe partial class AlloyRenderer
             if (Issue.SitsOitOut(Issue.BlendedAlphaHost(_gLit[g], _gFeat[g]), _gSrc[g], _gDst[g])) continue;
             push.AlphaCut = AlloyClasses.Discard(_gCls[g]);
             push.Pull = WashPulls(_gWash[g]) ? pull : 0f;
-            if (VkBatch(side, ref b, p, g, VkTargets.ForwardDepth, 0, depth, VkRaster(g), slots, 0, ref push, vp, viewport,
-                        near, far, CullPassVk.PhaseColour, indirect))
+            if (VkWorldBatch(ref b, p, g, VkTargets.ForwardDepth, 0, depth, VkRaster(g), slots, 0, in push, in vp, viewport,
+                             near, far, indirect))
                 any = true;
         }
         return any;

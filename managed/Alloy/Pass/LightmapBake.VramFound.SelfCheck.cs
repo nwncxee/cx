@@ -140,6 +140,7 @@ internal static unsafe partial class LightmapBake
             _bakePage = -1;
             VkFreeScratch();
             _vkb = mine;
+            VkSync(_vkb);
             capped.Dispose();
         }
     }

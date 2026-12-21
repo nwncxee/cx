@@ -602,11 +602,13 @@ internal static unsafe partial class TexRegistry
     /// retire. <see cref="DrawRecipe.Reclassify"/> re-asks its classes only when this moved.</summary>
     internal static int CoverageSerial;
 
-    /// <summary>Bumped (under <see cref="_lock"/>) wherever ANY answer a record feed reads off a slot can change
-    /// -- GL name, bindless handle, kind, env-map bit, validity. The renderer stamps it per ownership slot and
-    /// skips re-resolving on a frame it did not move, so a write that forgets to bump it leaves records sampling a
-    /// dead handle. Writers: Acquire, Retire, Land, Fail, DropHandle, Begin's kind discovery, ContextLost.</summary>
-    internal static int TableSerial = 1;
+    /// <summary>Moves wherever ANY answer a record feed reads off a slot can change -- GL name, bindless handle,
+    /// kind, env-map bit, `.txi` blend/decal word, validity -- and readers memo on it, so a write that forgets to
+    /// move it leaves records sampling a dead handle. The value is the Rust table's serial, copied under
+    /// <see cref="_lock"/> by <see cref="SyncTableLocked"/>: a change the table does not see itself moves it through
+    /// <see cref="BumpSerialLocked"/>, never here, or the table's next transition repeats a serial already shown.</summary>
+    internal static int TableSerial => System.Threading.Volatile.Read(ref _tableSerial);
+    private static int _tableSerial = 1;
 
     /// <summary>Unlink a slot from the table: its index entry, its dependents, its generation and its free-list
     /// place. The name goes to the graveyard for the drain, since a delete belongs in the frame and this is the

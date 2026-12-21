@@ -166,9 +166,9 @@ jobs:
           # own sysroot and fetches std's dependencies for it.
           cargo +nightly-2026-04-14 fetch --locked --manifest-path rust/Cargo.toml
           MIRI=(cargo +nightly-2026-04-14 miri test --manifest-path rust/Cargo.toml --target-dir build/rust-target --locked)
-          "${MIRI[@]}" -p cx_ffi -p cx_host -p cx_vk --lib --no-run
+          "${MIRI[@]}" -p cx_ffi -p cx_host -p cx_vk -p cx_alloy --lib --no-run
 
-          # Miri interprets each test binary on one host core; run cx_ffi and cx_vk alongside sharded cx_host
+          # Miri interprets each test binary on one host core; run cx_ffi, cx_vk and cx_alloy alongside sharded cx_host
           # processes with --test-threads=1 so all runner vCPUs stay busy without spin-lock contention.
           tmpdir=$(mktemp -d)
           trap 'rm -rf "$tmpdir"' EXIT
@@ -184,6 +184,11 @@ jobs:
           "${MIRI[@]}" -p cx_vk --lib -- --test-threads=1 > "$tmpdir/vk.out" 2>&1 &
           pids+=($!)
           outs+=("$tmpdir/vk.out")
+
+          # cx_alloy's passes run against a fake device in their tests: the encoder and the record protocol.
+          "${MIRI[@]}" -p cx_alloy --lib -- --test-threads=1 > "$tmpdir/alloy.out" 2>&1 &
+          pids+=($!)
+          outs+=("$tmpdir/alloy.out")
 
           "${MIRI[@]}" -p cx_host --lib -- --list --format terse > "$tmpdir/host_list.txt"
           mapfile -t host_tests < <(sed -n 's/: test$//p' "$tmpdir/host_list.txt")

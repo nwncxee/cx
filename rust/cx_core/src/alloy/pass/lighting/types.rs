@@ -563,7 +563,7 @@ pub struct Vec3Out {
     pub z: f32,
 }
 
-/// Parsed `.cube` LUT metadata, domain, and UV scale/bias (`LutFormat.TryParseCube`).
+/// Parsed `.cube` LUT metadata, domain, and UV scale/bias (`lut::lut_decode`).
 #[repr(C)]
 #[derive(Copy, Clone, Debug, Default, PartialEq)]
 pub struct LutCubeHeaderOut {

@@ -24,15 +24,18 @@ public sealed unsafe partial class AlloyRenderer
         if (s.Dev != vk || (!s.Fell && !s.Dripped) || _capturing || !Weather.MotionWanted(Fsr.On, PostChain.TaaOn, s.Late)) return;
         if (!VkWxMotionEnsure(vk, s, log)) return;
         VkColourState c = _vkc;
-        CommandList side = s.MotionSide!;
-        side.Reset();
         int arena0 = c.ArenaUsed;
-        side.SetViewport(0, 0, w, h);
-        side.SetPipeline(s.MotionPipe);
-        if (s.Fell && !VkWxMotionDraw(side, s, c, s.Kind, 0, w, h, vp, prevVp)) return;
-        if (s.Dripped && !VkWxMotionDraw(side, s, c, 3, 1, w, h, vp, prevVp)) return;
+        VkWorldBegin(WorldKindWeatherMotion);
+        if ((s.Fell && !VkWxMotionDraw(s, s.Kind, 0, w, h, vp, prevVp)) || (s.Dripped && !VkWxMotionDraw(s, 3, 1, w, h, vp, prevVp))
+            || _vkWorld.NBatches == 0)
+        {
+            VkWorldAbandon(arena0);
+            return;
+        }
         ReadOnlySpan<ColorAttachment> colors = [new(vel, 0, 0, LoadOp.Load, StoreOp.Store, default)];
-        VkFlushPass(cl, side, arena0, new RenderPassDesc(colors, new DepthAttachment(c.Depth, 0, 0, LoadOp.Load, StoreOp.Store, WorldDepth.Clear)));
+        var depth = new DepthAttachment(c.Depth, 0, 0, LoadOp.Load, StoreOp.Store, WorldDepth.Clear);
+        if (!VkWorldFlush(cl, c, arena0, colors, in depth, w, h, indirect: false, phase: 0, writesDepth: VkWxDepth.Write, commands: s.Cmd))
+            return;
         if (!s.MotionLive)
         {
             s.MotionLive = true;
@@ -41,9 +44,8 @@ public sealed unsafe partial class AlloyRenderer
     }
 
     /// <summary>One kind's records again, indirect from the cull's command <paramref name="slot"/>, through the velocity
-    /// program; false only when the arena is full.</summary>
-    private static bool VkWxMotionDraw(CommandList side, VkWxState s, VkColourState c, int kind, int slot, int w, int h,
-                                       Matrix4x4* vp, in Matrix4x4 prevVp)
+    /// program, joining the world pass being gathered; false only when the arena is full.</summary>
+    private static bool VkWxMotionDraw(VkWxState s, int kind, int slot, int w, int h, Matrix4x4* vp, in Matrix4x4 prevVp)
     {
         VkProg p = s.Motion!;
         Matrix4x4 view = s.View, proj = s.Proj;
@@ -61,12 +63,11 @@ public sealed unsafe partial class AlloyRenderer
         int loose = VkArena(p.Block);
         if (loose < 0) return false;
         ReadOnlySpan<BufferBinding> drops = [new(SsboSlots.WxDrops, s.Drops)];
-        VkBindSet(side, p, c, loose, -1, c.Slots, 0, default, drops);
-        side.DrawIndirect(s.Cmd, slot * 4 * sizeof(uint), 1);
+        if (VkWorldOwnBind(p, loose, drops)) VkWorldPlain(slot, true, VkWxDepth, VkTargets.Velocity);
         return true;
     }
 
-    /// <summary>The velocity program and its pipeline, made once per device; refused, the rain keeps the ground's vectors
+    /// <summary>The velocity program and its world pass pipeline, made once per device; refused, the rain keeps the ground's vectors
     /// this session, said once.</summary>
     private static bool VkWxMotionEnsure(VkBackend vk, VkWxState s, ExtenderLog log)
     {
@@ -78,7 +79,6 @@ public sealed unsafe partial class AlloyRenderer
             return false;
         }
         s.MotionTried = true;
-        s.MotionSide ??= new CommandList("vulkan weather velocity", 1 << 12, log);
         string vs = s.RainEmbedded
             ? Weather.VkTexts(false, log, embeddedOnly: true).Vs
             : Weather.VkTexts(false, log).Vs;
@@ -102,17 +102,7 @@ public sealed unsafe partial class AlloyRenderer
             w.MVp = LooseBlock.Loc("uVp"); w.MPrevVp = LooseBlock.Loc("uPrevVP");
             w.MJitter = LooseBlock.Loc("uJitter"); w.MSize = LooseBlock.Loc("uSize");
         });
-        var d = new PipelineDesc
-        {
-            Vs = p.Vs, Fs = p.Fs, Topo = Topology.TriangleStrip, Raster = new RasterState(CullMode.None),
-            Depth = VkWxDepth, Label = "vk weather velocity",
-        };
-        d.Targets.ColorCount = 1;
-        d.Targets.Colors[0] = Format.Rg16F;
-        d.Targets.Depth = Format.D32F;
-        d.Targets.Samples = 1;
-        s.MotionPipe = vk.CreatePipeline(in d);
-        if (s.MotionPipe.IsNull) { VkProgFree(vk, p); return null; }
+        if (!VkWorldPlainPipeline(vk, p, true, VkTargets.Velocity)) { VkProgFree(vk, p); return null; }
         return p;
     }
 }

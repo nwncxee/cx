@@ -59,15 +59,6 @@ internal static unsafe class SceneFog
         _haveSky = false; _sky = default;
     }
 
-    /// <summary>Linear channel ceiling below which a sky-dome mean is treated as a pure-black void skybox
-    /// (e.g. <c>skyboxes.2da</c> Black / <c>skybl_001</c>) rather than a coloured sky to converge area fog toward.
-    /// Real starry night domes stay orders of magnitude above this floor (~0.01+ linear).</summary>
-    private const float BlackSkyMax = 1e-4f;
-
-    /// <summary>True when a linear sky-dome mean is effectively pure black (void skybox).</summary>
-    internal static bool IsBlackSky(Vector3 linear)
-        => RustHost.P18PassLightSceneFogIsBlackSky(linear);
-
     /// <summary>Fold one staged sky part into this frame's average: the dome part's texture is a registry
     /// slot, whose mean the loader took off the decoded image. Called for every part that is NOT the
     /// fog-tinted fade band -- the band is painted in the fog colour, so counting it would feed the fog its
@@ -94,37 +85,37 @@ internal static unsafe class SceneFog
         // A native stage's cx_fog texel, read back, is the colour outright while its stage runs: a hosted stage's
         // textures say nothing about its colour, and a texel a shader names for the purpose says exactly that.
         if (StageResources.FogColour(out Vector3 named)) { _sky = named; _haveSky = true; _acc = default; _accW = 0f; return; }
-        if (_accW <= 0f) { _acc = default; return; }
-        Vector3 avg = _acc / _accW;
+        Vector3 avg = default;
+        byte end = RustHost.cxrs_alloy_scene_fog_end_sky(_acc.X, _acc.Y, _acc.Z, _accW, &avg.X);
         _acc = default; _accW = 0f;
-        if (IsBlackSky(avg)) { _haveSky = false; _sky = default; return; }
-        _sky = avg; _haveSky = true;
+        if (end == SkyEndClear) { _haveSky = false; _sky = default; }
+        else if (end == SkyEndSet) { _sky = avg; _haveSky = true; }
     }
 
-    private static float Lin(float v) => MathF.Pow(MathF.Max(v, 0f), AlloyLights.SrgbGamma);
-    private static float Disp(float v) => MathF.Pow(MathF.Max(v, 0f), 1f / AlloyLights.SrgbGamma);
+    /// <summary><c>cxrs_alloy_scene_fog_end_sky</c>'s verdicts past keep (0): the term clears, or the mean is the sky.</summary>
+    private const byte SkyEndClear = 1, SkyEndSet = 2;
 
-    /// <summary>Push this pass's fog terms at one program. <paramref name="playerZ"/> anchors the height
+    private static float Lin(float v) => MathF.Pow(MathF.Max(v, 0f), AlloyLights.SrgbGamma);
+
+    /// <summary>This pass's sky fog terms into <paramref name="t"/>. <paramref name="playerZ"/> anchors the height
     /// layer, and <paramref name="capture"/> stands the sky term down for an <see cref="EnvProbe"/> face:
     /// the capture is a scene draw like any other, so fogging it toward the sky and then reading that cube
     /// back as the sky would be the renderer sampling its own output.</summary>
-    internal static void Upload(in AlloyRenderer.FeatLoc loc, float playerZ, bool capture)
+    internal static void Terms(float playerZ, bool capture, ref RustAlloyFeatTerms t)
     {
         // NO SKY, NO SKY TERM. An interior has a fog colour its author picked and nothing overhead to
         // match it against -- converging a cave's fog on some stand-in would be this feature overruling the
         // author exactly where it has no evidence. The sun lobe goes with it, because AreaDiffuse is the
         // directional light indoors too and a cave does not have a sun in its fog.
         bool useSky = _haveSky && !capture && !FrameInputs.Blind;
-        LooseBlock.Set(loc.FogSky, useSky ? SkyMix : 0f, HeightK, playerZ + FloorOffset);
-        Vector3 skyCol = !capture ? _sky * Weather.StormFogTint + Weather.StormFlashFog : _sky;
-        LooseBlock.Set(loc.FogSkyColor, skyCol);
+        t.FogSky = new Vector3(useSky ? SkyMix : 0f, HeightK, playerZ + FloorOffset);
+        t.FogSkyColor = !capture ? _sky * Weather.StormFogTint + Weather.StormFlashFog : _sky;
 
         Vector3 dir = FrameInputs.AreaDiffuseDir;
         float len = dir.Length();
-        LooseBlock.Set(loc.FogSun, new Vector4(len > 0f ? dir.X / len : 0f, len > 0f ? dir.Y / len : 0f,
-                                               len > 0f ? dir.Z / len : 1f, MathF.Max(SunExp, 1f)));
-        LooseBlock.Set(loc.FogSunColor, FrameInputs.HasAreaDiffuse && len > 0f && useSky
-            ? FrameInputs.AreaDiffuse * (AlloyLights.SunScale * SunAmount * Weather.StormSunDim) : default);
+        t.FogSun = new Vector4(len > 0f ? dir.X / len : 0f, len > 0f ? dir.Y / len : 0f, len > 0f ? dir.Z / len : 1f, MathF.Max(SunExp, 1f));
+        t.FogSunColor = FrameInputs.HasAreaDiffuse && len > 0f && useSky
+            ? FrameInputs.AreaDiffuse * (AlloyLights.SunScale * SunAmount * Weather.StormSunDim) : default;
     }
 
     /// <summary>The display-space colour the skyfade gob is painted in: what fully fogged geometry converges to at the
@@ -133,22 +124,14 @@ internal static unsafe class SceneFog
     /// at a low sun the band is a little flat on the side away from it.</summary>
     internal static void SkyfadeTint(float* rgb)
     {
-        Vector3 c = FrameInputs.FogColor;   // display space, as the Scene block stores it
-        if (FogVolume.Horizon(out Vector3 v)) c = new Vector3(Disp(v.X), Disp(v.Y), Disp(v.Z));
-        else if (SkyMix > 0f && _haveSky && !FrameInputs.Blind)
-        {
-            Vector3 lin = new Vector3(Lin(c.X), Lin(c.Y), Lin(c.Z));
-            // The shader's own horizon weight at dir.z == 0 is 1.0 (smoothstep(-0.35, 0.0, 0.0)), and the
-            // in-scatter lobe is dropped with the azimuth it needs.
-            lin = Vector3.Lerp(lin, _sky, SkyMix) * Weather.StormFogTint + Weather.StormFlashFog;
-            c = new Vector3(Disp(lin.X), Disp(lin.Y), Disp(lin.Z));
-        }
-        else if (Weather.StormStrength > 0f || Weather.StormFlashNow > 0f)
-        {
-            Vector3 lin = new Vector3(Lin(c.X), Lin(c.Y), Lin(c.Z)) * Weather.StormFogTint + Weather.StormFlashFog;
-            c = new Vector3(Disp(lin.X), Disp(lin.Y), Disp(lin.Z));
-        }
-        rgb[0] = c.X; rgb[1] = c.Y; rgb[2] = c.Z;
+        RustAlloySceneSkyIn s = default;
+        s.Fog = FrameInputs.FogColor;   // display space, as the Scene block stores it
+        s.HasHorizon = FogVolume.Horizon(out s.Horizon) ? (byte)1 : (byte)0;
+        s.Sky = _sky; s.HaveSky = _haveSky ? (byte)1 : (byte)0; s.Blind = FrameInputs.Blind ? (byte)1 : (byte)0;
+        s.SkyMix = SkyMix;
+        s.StormTint = Weather.StormFogTint; s.FlashFog = Weather.StormFlashFog;
+        s.StormStrength = Weather.StormStrength; s.FlashNow = Weather.StormFlashNow;
+        RustHost.cxrs_alloy_scene_fog_skyfade_tint(&s, rgb);
     }
 
     /// <summary>Vanilla <c>CNWCModule::Update</c> fog-start constants: eye-space start is
@@ -180,18 +163,20 @@ internal static unsafe class SceneFog
                               FrameInputs.FogEnd, toPlayer, Intensity(FrameInputs.Interior));
     }
 
-    /// <summary>The cull's height terms under the volumetric fog (<c>uFogBank</c>): the wall's reach base and span and
-    /// the bank's floor and scale, so a draw standing out of the bank is kept as far as it shows. Zero where the ramp
-    /// draws the fog, where there is no player to measure from, or where no wall stands.</summary>
-    internal static Vector4 CullBank()
+    /// <summary>The inputs of the cull's height terms under the volumetric fog (<c>uFogBank</c>), which
+    /// <c>cx_alloy::cull::stage</c> turns into the wall's reach base and span and the bank's floor and scale, so a draw
+    /// standing out of the bank is kept as far as it shows. Rust zeroes them where the ramp draws the fog, where
+    /// there is no player to measure from, or where no wall stands.</summary>
+    internal static void CullBankInputs(ref RustAlloyCullStage a)
     {
-        float toPlayer = EyeToPlayer(AlloyRenderer.EyePos);
-        if (!FogVolume.On || toPlayer < 0f) return default;
-        RustFogCullReachOut r = RustHost.P18PassLightFogCullReach(
-            FrameInputs.FogOn, EffectiveStart(FrameInputs.FogStart, FrameInputs.FogEnd, radial: true), FrameInputs.FogEnd,
-            VolumetricFog.Haze.V, toPlayer, Intensity(FrameInputs.Interior));
-        RustFogBankOut b = FogVolume.BankFor(FrameInputs.FogOn, FrameInputs.FogEnd);
-        return r.Span > 0f ? new Vector4(r.Base, r.Span, b.Floor, b.Scale) : default;
+        a.VfogOn = FogVolume.On ? (byte)1 : (byte)0;
+        a.FogOn = FrameInputs.FogOn ? (byte)1 : (byte)0;
+        a.FogStart = EffectiveStart(FrameInputs.FogStart, FrameInputs.FogEnd, radial: true);
+        a.FogEnd = FrameInputs.FogEnd;
+        a.Haze = VolumetricFog.Haze.V;
+        a.ToPlayer = EyeToPlayer(AlloyRenderer.EyePos);
+        a.Intensity = Intensity(FrameInputs.Interior);
+        a.Top = VolumetricFog.Top.V;
     }
 
     /// <summary>How far a camera at <paramref name="eye"/> stands from the player; negative where the fog is not

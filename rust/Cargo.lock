@@ -41,6 +41,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "cx_alloy"
+version = "0.1.0"
+dependencies = [
+ "bytemuck",
+ "cx_core",
+ "cx_host",
+ "cx_vk",
+]
+
+[[package]]
 name = "cx_core"
 version = "0.1.0"
 
@@ -48,6 +58,7 @@ version = "0.1.0"
 name = "cx_ffi"
 version = "0.1.0"
 dependencies = [
+ "cx_alloy",
  "cx_core",
  "cx_host",
  "cx_vk",

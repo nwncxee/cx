@@ -109,14 +109,14 @@ internal static unsafe class AirDustApprovedExamples
         Matrix4x4 vp = view * Matrix4x4.CreatePerspectiveFieldOfView(1f, 16f / 9f, 0.5f, 200f);
         int* viewport = stackalloc int[] { 0, 0, 1280, 720 };
         Air.Enabled.V = true;
-        bool builtOn = FogVolume.Prepare(view, vp, viewport, 200f, true, true, 0f, out FogVolume.Terms with);
+        bool builtOn = FogVolume.Prepare(view, vp, viewport, 200f, true, true, 0f, out RustAlloyFogTerms with);
         Air.Enabled.V = false;
-        bool builtOff = FogVolume.Prepare(view, vp, viewport, 200f, true, true, 0f, out FogVolume.Terms without);
+        bool builtOff = FogVolume.Prepare(view, vp, viewport, 200f, true, true, 0f, out RustAlloyFogTerms without);
         bool drawnOff = Drawn();
         Air.Enabled.V = true;
         check.Expect(builtOn && builtOff, "E85 Given: the fog volume builds for the camera");
         check.Expect(!drawnOff, "E85 with the air off the fog stage draws no air");
-        check.Expect(with.M == without.M && with.Height == without.Height && with.Noise == without.Noise && with.Phase == without.Phase,
+        check.Expect(with.Medium == without.Medium && with.Height == without.Height && with.Noise == without.Noise && with.Phase == without.Phase,
             "E85 the fog volume's grid, steps and terms are the same with the air off");
     }
 

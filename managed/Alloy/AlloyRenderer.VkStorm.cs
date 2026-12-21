@@ -22,11 +22,9 @@ public sealed unsafe partial class AlloyRenderer
     {
         public VkBackend? Dev;
         public VkProg? SkyProg, BoltProg;
-        public PipelineId SkyPipe, SkyAerialPipe, BoltPipe;
         public bool SkyTried, BoltTried, Live;
         public BufferId SegBuf;
         public int UploadedGen = -1;
-        public CommandList? Side;
 
         // Sky / aerial stage loose uniform locations
         public int SkyInvVp = -1, SkyProj = -1, SkyEye = -1, SkyParams = -1, SkyFlashDir = -1,
@@ -42,16 +40,23 @@ public sealed unsafe partial class AlloyRenderer
 
     private static VkStormState _vkStorm = new();
 
-    /// <summary>Drop compiled storm programs and pipelines on <paramref name="vk"/> while preserving the segment SSBO.</summary>
+    /// <summary>The world pass's storm kinds: the clouds after the sky, the flash scatter and bolts after the halos.</summary>
+    private const byte WorldKindStormSky = 25, WorldKindStorm = 26;
+
+    /// <summary>The bolts' engine blend pair: one and one, adding.</summary>
+    private const int StormBoltBlend = 19;
+
+    /// <summary>The clouds draw over bare sky alone, tested and never written; the flash scatter over everything.</summary>
+    private static readonly DepthState StormSkyDepth = new(true, false, WorldDepth.NearerOrEqual), StormAerialDepth = new(false, false);
+
+    /// <summary>Drop compiled storm programs (their world pass pipelines go with them) on <paramref name="vk"/> while
+    /// preserving the segment SSBO.</summary>
     private static void VkStormDropPrograms(VkBackend vk)
     {
         VkStormState s = _vkStorm;
         if (s.Dev != vk) return;
-        vk.Destroy(s.SkyPipe); s.SkyPipe = default;
-        vk.Destroy(s.SkyAerialPipe); s.SkyAerialPipe = default;
         VkProgFree(vk, s.SkyProg); s.SkyProg = null;
         s.SkyTried = false;
-        vk.Destroy(s.BoltPipe); s.BoltPipe = default;
         VkProgFree(vk, s.BoltProg); s.BoltProg = null;
         s.BoltTried = false;
         s.Live = false;
@@ -79,16 +84,8 @@ public sealed unsafe partial class AlloyRenderer
         s.DriftX = (s.DriftX - wDir.X * speed * dt) % 256.0;
         s.DriftY = (s.DriftY - wDir.Y * speed * dt) % 256.0;
 
-        CommandList side = s.Side ??= new CommandList("vulkan storm", 1 << 12, log);
-        side.Reset();
-        int arena0 = c.ArenaUsed;
-        side.SetViewport(0, 0, viewport[2], viewport[3]);
-
-        if (!VkStormDrawSky(side, s, c, invVp, proj, mode: 0, SkyDomeDrew)) return false;
-
-        ReadOnlySpan<ColorAttachment> colors = [new(c.Hdr, 0, 0, LoadOp.Load, StoreOp.Store, default)];
-        VkFlushPass(cl, side, arena0, new RenderPassDesc(colors, new DepthAttachment(c.Depth, 0, 0, LoadOp.Load, StoreOp.Store, WorldDepth.Clear)),
-                    writesDepth: false);
+        StormLook look = StormLookNow(s, SkyDomeDrew);
+        if (!VkStormSkyRecord(cl, s, c, c.Hdr, c.Depth, invVp, proj, viewport[2], viewport[3], in look)) return false;
 
         if (!s.Live)
         {
@@ -124,17 +121,10 @@ public sealed unsafe partial class AlloyRenderer
         VkCopyDepth(cl, c);
         cl.ReadImages([c.DepthRead]);
 
-        CommandList side = s.Side ??= new CommandList("vulkan storm", 1 << 12, log);
-        side.Reset();
-        int arena0 = c.ArenaUsed;
-        side.SetViewport(0, 0, viewport[2], viewport[3]);
-
-        if (aerialOk && !VkStormDrawSky(side, s, c, invVp, proj, mode: 1, SkyDomeDrew)) return false;
-        if (boltOk && segs.Length > 0 && !VkStormDrawBolts(side, s, c, view, proj, viewport, segs.Length, SkyDomeDrew)) return false;
-
-        ReadOnlySpan<ColorAttachment> colors = [new(c.Hdr, 0, 0, LoadOp.Load, StoreOp.Store, default), VkReactiveAttach(c)];
-        VkFlushPass(cl, side, arena0, new RenderPassDesc(colors, new DepthAttachment(c.Depth, 0, 0, LoadOp.Load, StoreOp.Store, WorldDepth.Clear)),
-                    writesDepth: false);
+        StormLook look = StormLookNow(s, SkyDomeDrew);
+        if (!VkStormEffectsRecord(cl, s, c, c.Hdr, VkReactiveAttach(c), c.Depth, aerialOk, invVp, boltOk ? segs.Length : 0, view, proj,
+                                  viewport[2], viewport[3], in look))
+            return false;
 
         if (!s.Live)
         {
@@ -143,6 +133,25 @@ public sealed unsafe partial class AlloyRenderer
         }
         return true;
     }
+
+    /// <summary>What one frame's storm draws read: the storm's own state (<see cref="StormLookNow"/>) or a fixture's.
+    /// <see cref="Mood"/> is the strength the mood knob scales; <see cref="Graded"/> is 1 when the sky is graded raw.</summary>
+    private struct StormLook
+    {
+        public float Mood, SkyFlash, Sheet, Time, Spread, BoltNow, Afterglow, Strength, Graded;
+        public Vector3 Eye, FlashDir, FlashCol, FlashTail;
+        public Vector2 Drift;
+    }
+
+    /// <summary>The storm's state this frame, with <paramref name="s"/>'s cloud drift.</summary>
+    private static StormLook StormLookNow(VkStormState s, bool skyDomeDrew) => new()
+    {
+        Mood = Weather.StormStrength * Weather.StormMood.V, SkyFlash = Weather.StormSkyFlashNow,
+        Sheet = Weather.StormStrikeIsSheet ? 1f : 0f, Time = Weather.StormTime, Spread = Weather.StormFlashSpread,
+        BoltNow = Weather.StormBoltNow, Afterglow = Weather.StormAfterglow, Strength = Weather.StormStrength,
+        Graded = Post.SkyRaw.V && skyDomeDrew ? 1f : 0f, Eye = _eyePos, FlashDir = Weather.StormFlashDir,
+        FlashCol = Weather.StormFlashColor, FlashTail = Weather.StormFlashTailColor, Drift = new((float)s.DriftX, (float)s.DriftY),
+    };
 
     /// <summary>Fixture entry for <see cref="GpuGolden"/> still-frame checks: draws steady brooding storm clouds
     /// (mode 0, depth-tested against <paramref name="depth"/>) using a Z-up view combined with the caller's jittered
@@ -153,44 +162,74 @@ public sealed unsafe partial class AlloyRenderer
         VkColourState c = _vkc;
         VkStormState s = _vkStorm;
         if (s.Dev != vk) _vkStorm = s = new VkStormState { Dev = vk };
-        Matrix4x4 stormView = Matrix4x4.CreateLookAt(Vector3.Zero, new Vector3(0f, 1f, 0.9f), Vector3.UnitZ);
-        if (c.Dev != vk || !VkStormEnsureSky(vk, s, log) || !Matrix4x4.Invert(stormView * proj, out Matrix4x4 invVp))
+        if (c.Dev != vk || !VkStormEnsureSky(vk, s, log) || !Matrix4x4.Invert(StormFixtureView * proj, out Matrix4x4 invVp))
             return false;
         VkArenaRewind();
-        VkProg p = s.SkyProg!;
-        Array.Clear(p.Block);
-        LooseBlock.Capture(p.Members, p.Block);
-        try
-        {
-            LooseBlock.Set(s.SkyInvVp, invVp);
-            LooseBlock.Set(s.SkyProj, proj);
-            LooseBlock.Set(s.SkyEye, Vector3.Zero);
-            LooseBlock.Set(s.SkyParams, 1f, 0f, 0f, 12f);
-            LooseBlock.Set(s.SkyFlashDir, 0f, 1f, 0.5f, 0.45f);
-            LooseBlock.Set(s.SkyFlashCol, new Vector3(0.88f, 0.93f, 1f));
-            LooseBlock.Set(s.SkyFlashTail, new Vector3(0.40f, 0.56f, 1f));
-            LooseBlock.Set(s.SkyWindDrift, 0.15f, -0.08f);
-            LooseBlock.Set(s.SkyGrade, 0f, Post.Exposure.V, Post.TmKnee.V, Post.AcesMix.V);
-            LooseBlock.Set(s.SkyTone, Post.Tonemap.V);
-            LooseBlock.Set(s.SkyMode, 0);
-        }
-        finally { LooseBlock.EndCapture(); }
-        int loose = VkArena(p.Block);
-        if (loose < 0) return false;
-        CommandList side = s.Side ??= new CommandList("vulkan storm", 1 << 12, log);
-        side.Reset();
-        side.SetViewport(0, 0, viewport[2], viewport[3]);
-        side.SetPipeline(s.SkyPipe);
-        VkBindSet(side, p, c, loose, -1, c.Slots, 0);
-        side.Draw(3, 1, 0, 0);
-        ReadOnlySpan<ColorAttachment> colors = [new(hdr, 0, 0, LoadOp.Load, StoreOp.Store, default)];
-        VkFlushPass(cl, side, 0, new RenderPassDesc(colors, new DepthAttachment(depth, 0, 0, LoadOp.Load, StoreOp.Store, WorldDepth.Clear)),
-                    writesDepth: false);
-        return true;
+        StormLook look = StormFixtureLook with { SkyFlash = 0f, Graded = 0f };
+        return VkStormSkyRecord(cl, s, c, hdr, depth, invVp, proj, viewport[2], viewport[3], in look);
     }
 
-    private static bool VkStormDrawSky(CommandList side, VkStormState s, VkColourState c, in Matrix4x4 invVp, in Matrix4x4 proj,
-                                       int mode, bool skyDomeDrew)
+    /// <summary>The fixtures' camera: at the origin, looking up the Y axis and up into the sky, Z up.</summary>
+    private static Matrix4x4 StormFixtureView => Matrix4x4.CreateLookAt(Vector3.Zero, new Vector3(0f, 1f, 0.9f), Vector3.UnitZ);
+
+    /// <summary>The fixtures' storm: full mood and a full flash ahead, an incandescent bolt, steady drift.</summary>
+    private static StormLook StormFixtureLook => new()
+    {
+        Mood = 1f, SkyFlash = 1f, Sheet = 0f, Time = 12f, Spread = 0.45f, BoltNow = 1f, Afterglow = 0f, Strength = 1f, Graded = 0f,
+        Eye = Vector3.Zero, FlashDir = new(0f, 1f, 0.5f), FlashCol = new(0.88f, 0.93f, 1f), FlashTail = new(0.40f, 0.56f, 1f),
+        Drift = new(0.15f, -0.08f),
+    };
+
+    /// <summary>The clouds and backlit flash (mode 0) over the bare sky of <paramref name="hdr"/>, depth-tested against
+    /// <paramref name="depth"/>, recorded through the world pass's storm clouds kind. False when the uniform arena is
+    /// full or the recording was refused.</summary>
+    private static bool VkStormSkyRecord(CommandList cl, VkStormState s, VkColourState c, ImageId hdr, ImageId depth,
+                                         in Matrix4x4 invVp, in Matrix4x4 proj, int w, int h, in StormLook look)
+    {
+        int arena0 = c.ArenaUsed;
+        VkWorldBegin(WorldKindStormSky);
+        if (!VkStormDrawSky(s, invVp, proj, mode: 0, in look))
+        {
+            VkWorldAbandon(arena0);
+            return false;
+        }
+        if (_vkWorld.NBatches == 0)
+        {
+            VkWorldAbandon(arena0);
+            return true;
+        }
+        ReadOnlySpan<ColorAttachment> colors = [new(hdr, 0, 0, LoadOp.Load, StoreOp.Store, default)];
+        var d = new DepthAttachment(depth, 0, 0, LoadOp.Load, StoreOp.Store, WorldDepth.Clear);
+        return VkWorldFlush(cl, c, arena0, colors, in d, w, h, indirect: false, phase: 0, writesDepth: false);
+    }
+
+    /// <summary>The aerial flash scatter (mode 1, when <paramref name="aerial"/>) and <paramref name="segs"/> bolt
+    /// segments over <paramref name="hdr"/> and into the mask <paramref name="react"/>, recorded through the world pass's
+    /// storm kind. False when the uniform arena is full or the recording was refused.</summary>
+    private static bool VkStormEffectsRecord(CommandList cl, VkStormState s, VkColourState c, ImageId hdr, in ColorAttachment react,
+                                             ImageId depth, bool aerial, in Matrix4x4 invVp, int segs, in Matrix4x4 view,
+                                             in Matrix4x4 proj, int w, int h, in StormLook look)
+    {
+        int arena0 = c.ArenaUsed;
+        VkWorldBegin(WorldKindStorm);
+        if ((aerial && !VkStormDrawSky(s, invVp, proj, mode: 1, in look)) || (segs > 0 && !VkStormDrawBolts(s, view, proj, w, h, segs, in look)))
+        {
+            VkWorldAbandon(arena0);
+            return false;
+        }
+        if (_vkWorld.NBatches == 0)
+        {
+            VkWorldAbandon(arena0);
+            return true;
+        }
+        ReadOnlySpan<ColorAttachment> colors = [new(hdr, 0, 0, LoadOp.Load, StoreOp.Store, default), react];
+        var d = new DepthAttachment(depth, 0, 0, LoadOp.Load, StoreOp.Store, WorldDepth.Clear);
+        return VkWorldFlush(cl, c, arena0, colors, in d, w, h, indirect: false, phase: 0, writesDepth: false);
+    }
+
+    /// <summary>The full-screen triangle of the sky program in <paramref name="mode"/> joins the world pass being
+    /// gathered; false only when the uniform arena is full.</summary>
+    private static bool VkStormDrawSky(VkStormState s, in Matrix4x4 invVp, in Matrix4x4 proj, int mode, in StormLook look)
     {
         VkProg p = s.SkyProg!;
         Array.Clear(p.Block);
@@ -199,29 +238,29 @@ public sealed unsafe partial class AlloyRenderer
         {
             LooseBlock.Set(s.SkyInvVp, invVp);
             LooseBlock.Set(s.SkyProj, proj);
-            LooseBlock.Set(s.SkyEye, _eyePos);
-            LooseBlock.Set(s.SkyParams, Weather.StormStrength * Weather.StormMood.V, Weather.StormSkyFlashNow,
-                           Weather.StormStrikeIsSheet ? 1f : 0f, Weather.StormTime);
-            Vector3 fd = Weather.StormFlashDir;
-            LooseBlock.Set(s.SkyFlashDir, fd.X, fd.Y, fd.Z, Weather.StormFlashSpread);
-            LooseBlock.Set(s.SkyFlashCol, Weather.StormFlashColor);
-            LooseBlock.Set(s.SkyFlashTail, Weather.StormFlashTailColor);
-            LooseBlock.Set(s.SkyWindDrift, (float)s.DriftX, (float)s.DriftY);
-            LooseBlock.Set(s.SkyGrade, Post.SkyRaw.V && skyDomeDrew ? 1f : 0f, Post.Exposure.V, Post.TmKnee.V, Post.AcesMix.V);
+            LooseBlock.Set(s.SkyEye, look.Eye);
+            LooseBlock.Set(s.SkyParams, look.Mood, look.SkyFlash, look.Sheet, look.Time);
+            LooseBlock.Set(s.SkyFlashDir, look.FlashDir.X, look.FlashDir.Y, look.FlashDir.Z, look.Spread);
+            LooseBlock.Set(s.SkyFlashCol, look.FlashCol);
+            LooseBlock.Set(s.SkyFlashTail, look.FlashTail);
+            LooseBlock.Set(s.SkyWindDrift, look.Drift.X, look.Drift.Y);
+            LooseBlock.Set(s.SkyGrade, look.Graded, Post.Exposure.V, Post.TmKnee.V, Post.AcesMix.V);
             LooseBlock.Set(s.SkyTone, Post.Tonemap.V);
             LooseBlock.Set(s.SkyMode, mode);
         }
         finally { LooseBlock.EndCapture(); }
         int loose = VkArena(p.Block);
         if (loose < 0) return false;
-        side.SetPipeline(mode == 0 ? s.SkyPipe : s.SkyAerialPipe);
-        VkBindSet(side, p, c, loose, -1, c.Slots, 0);
-        side.Draw(3, 1, 0, 0);
+        if (VkWorldOwnBind(p, loose, default))
+            VkWorldInstanced(0, 1, 3, mode == 0 ? StormSkyDepth : StormAerialDepth, mode == 0 ? VkTargets.StormSky : VkTargets.Storm,
+                             VkWxBlend);
         return true;
     }
 
-    private static bool VkStormDrawBolts(CommandList side, VkStormState s, VkColourState c, in Matrix4x4 view, in Matrix4x4 proj,
-                                         int* viewport, int segCount, bool skyDomeDrew)
+    /// <summary>A four-vertex strip per bolt segment joins the world pass being gathered; false only when the uniform
+    /// arena is full.</summary>
+    private static bool VkStormDrawBolts(VkStormState s, in Matrix4x4 view, in Matrix4x4 proj, int w, int h, int segCount,
+                                         in StormLook look)
     {
         VkProg p = s.BoltProg!;
         Array.Clear(p.Block);
@@ -230,28 +269,25 @@ public sealed unsafe partial class AlloyRenderer
         {
             LooseBlock.Set(s.BoltView, view);
             LooseBlock.Set(s.BoltProj, proj);
-            LooseBlock.Set(s.BoltEye, _eyePos);
-            LooseBlock.Set(s.BoltScreen, (float)viewport[2], (float)viewport[3]);
-            LooseBlock.Set(s.BoltParams, Weather.StormBoltNow, Weather.StormAfterglow,
-                           Weather.StormTime, Weather.StormStrength);
-            LooseBlock.Set(s.BoltFlashCol, Weather.StormFlashColor);
-            LooseBlock.Set(s.BoltFlashTail, Weather.StormFlashTailColor);
-            LooseBlock.Set(s.BoltSkyGrade, Post.SkyRaw.V && skyDomeDrew ? 1f : 0f, Post.Exposure.V, Post.TmKnee.V, Post.AcesMix.V);
+            LooseBlock.Set(s.BoltEye, look.Eye);
+            LooseBlock.Set(s.BoltScreen, (float)w, (float)h);
+            LooseBlock.Set(s.BoltParams, look.BoltNow, look.Afterglow, look.Time, look.Strength);
+            LooseBlock.Set(s.BoltFlashCol, look.FlashCol);
+            LooseBlock.Set(s.BoltFlashTail, look.FlashTail);
+            LooseBlock.Set(s.BoltSkyGrade, look.Graded, Post.Exposure.V, Post.TmKnee.V, Post.AcesMix.V);
             LooseBlock.Set(s.BoltSkyTone, Post.Tonemap.V);
         }
         finally { LooseBlock.EndCapture(); }
         int loose = VkArena(p.Block);
         if (loose < 0) return false;
-        side.SetPipeline(s.BoltPipe);
         ReadOnlySpan<BufferBinding> segs = [new(SsboSlots.StormSegs, s.SegBuf)];
-        VkBindSet(side, p, c, loose, -1, c.Slots, 0, default, segs);
-        side.Draw(4, segCount, 0, 0);
+        if (VkWorldOwnBind(p, loose, segs)) VkWorldInstanced(0, segCount, 4, VkWxDepth, VkTargets.Storm, StormBoltBlend);
         return true;
     }
 
     private static bool VkStormEnsureSky(VkBackend vk, VkStormState s, ExtenderLog log)
     {
-        if (s.SkyTried) return s.SkyProg != null && !s.SkyPipe.IsNull && !s.SkyAerialPipe.IsNull;
+        if (s.SkyTried) return s.SkyProg != null;
         s.SkyTried = true;
         string vs = ShaderStages.Source(PostChain.ShdPostVs);
         string fs = ShaderResource.Override(Weather.ShdStormSkyFs, log) is { } ov
@@ -290,45 +326,18 @@ public sealed unsafe partial class AlloyRenderer
             s.SkyMode = LooseBlock.Loc("uStormMode");
         });
 
-        // Pipeline 1: sky-only cloud & backlit flash pass (1 target, hardware depth-tested at WorldDepth.Clear)
-        var dSky = new PipelineDesc
+        // the clouds' pipeline over the sky, the flash scatter's over the scene and the mask
+        if (!VkWorldPlainPipeline(vk, p, true, VkTargets.StormSky, VkWxBlend) || !VkWorldPlainPipeline(vk, p, true, VkTargets.Storm, VkWxBlend))
         {
-            Vs = p.Vs, Fs = p.Fs, Topo = Topology.Triangles,
-            Raster = new RasterState(CullMode.None),
-            Depth = new DepthState(true, false, WorldDepth.NearerOrEqual),
-            Label = "vk storm sky",
-        };
-        dSky.Targets.ColorCount = 1;
-        dSky.Targets.Colors[0] = Format.Rgba16F;
-        dSky.Targets.Depth = Format.D32F;
-        dSky.Targets.Samples = 1;
-        dSky.Blend[0] = new AttachmentBlend(true, BlendFactor.One, BlendFactor.OneMinusSrcAlpha, BlendFactor.Zero, BlendFactor.One);
-        s.SkyPipe = vk.CreatePipeline(in dSky);
-        if (s.SkyPipe.IsNull) { VkProgFree(vk, p); return null; }
-
-        // Pipeline 2: post-effects aerial flash scatter + reactive writes (2 targets, no depth test)
-        var dAir = new PipelineDesc
-        {
-            Vs = p.Vs, Fs = p.Fs, Topo = Topology.Triangles,
-            Raster = new RasterState(CullMode.None),
-            Depth = new DepthState(false, false),
-            Label = "vk storm aerial",
-        };
-        dAir.Targets.ColorCount = 2;
-        dAir.Targets.Colors[0] = Format.Rgba16F;
-        dAir.Targets.Colors[1] = Format.R8;
-        dAir.Targets.Depth = Format.D32F;
-        dAir.Targets.Samples = 1;
-        dAir.Blend[0] = new AttachmentBlend(true, BlendFactor.One, BlendFactor.OneMinusSrcAlpha, BlendFactor.Zero, BlendFactor.One);
-        dAir.Blend[1] = ReactiveBlend(p);
-        s.SkyAerialPipe = vk.CreatePipeline(in dAir);
-        if (s.SkyAerialPipe.IsNull) { vk.Destroy(s.SkyPipe); s.SkyPipe = default; VkProgFree(vk, p); return null; }
+            VkProgFree(vk, p);
+            return null;
+        }
         return p;
     }
 
     private static bool VkStormEnsureBolt(VkBackend vk, VkStormState s, ExtenderLog log)
     {
-        if (s.BoltTried) return s.BoltProg != null && !s.BoltPipe.IsNull && !s.SegBuf.IsNull;
+        if (s.BoltTried) return s.BoltProg != null && !s.SegBuf.IsNull;
         s.BoltTried = true;
         if (s.SegBuf.IsNull)
             s.SegBuf = vk.CreateBuffer(new BufferDesc((long)Weather.MaxStormSegs * sizeof(StormSegRec),
@@ -372,22 +381,7 @@ public sealed unsafe partial class AlloyRenderer
             s.BoltSkyGrade = LooseBlock.Loc("uSkyGrade");
             s.BoltSkyTone = LooseBlock.Loc("uSkyTone");
         });
-        var d = new PipelineDesc
-        {
-            Vs = p.Vs, Fs = p.Fs, Topo = Topology.TriangleStrip,
-            Raster = new RasterState(CullMode.None),
-            Depth = VkWxDepth,
-            Label = "vk storm bolts",
-        };
-        d.Targets.ColorCount = 2;
-        d.Targets.Colors[0] = Format.Rgba16F;
-        d.Targets.Colors[1] = Format.R8;
-        d.Targets.Depth = Format.D32F;
-        d.Targets.Samples = 1;
-        d.Blend[0] = new AttachmentBlend(true, BlendFactor.One, BlendFactor.One, BlendFactor.Zero, BlendFactor.One);
-        d.Blend[1] = ReactiveBlend(p);
-        s.BoltPipe = vk.CreatePipeline(in d);
-        if (s.BoltPipe.IsNull) { VkProgFree(vk, p); return null; }
+        if (!VkWorldPlainPipeline(vk, p, true, VkTargets.Storm, StormBoltBlend)) { VkProgFree(vk, p); return null; }
         return p;
     }
 }

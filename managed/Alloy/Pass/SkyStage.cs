@@ -1,5 +1,6 @@
 using System;
 using System.Numerics;
+using System.Runtime.CompilerServices;
 using CX.Engine;
 using CX.Framework;
 using CX.Graphics;
@@ -329,6 +330,35 @@ internal static unsafe class SkyStage
         check.Expect(skyEnv.Contains("texture0Bound") && skyEnv.Contains("lightAreaDiffuseDirection"),
             "cx_skyenv_f defines texture0Bound..10Bound and lightAreaDiffuseDirection");
         check.Expect(!skyEnv.Contains("gl_FrontFacing", StringComparison.Ordinal), "cx_skyenv_f never uses gl_FrontFacing");
+
+        // --- the Vulkan dome's shared structs match Rust's (cx_alloy::colour, cx_alloy::sky)
+        check.Expect(RustHost.cxrs_alloy_colour_abi_size(0) == (nuint)Unsafe.SizeOf<RustAlloyPlanEntry>()
+                  && RustHost.cxrs_alloy_colour_abi_size(1) == (nuint)Unsafe.SizeOf<RustAlloyFrameBinds>()
+                  && RustHost.cxrs_alloy_colour_abi_size(2) == (nuint)Unsafe.SizeOf<RustAlloyArena>(),
+                     "the colour machinery's plan entry, frame binds and arena mirror Rust's byte for byte");
+        check.Expect(RustHost.cxrs_alloy_sky_abi_size(0) == (nuint)Unsafe.SizeOf<RustAlloySkyPassFrame>()
+                  && RustHost.cxrs_alloy_sky_abi_size(1) == (nuint)Unsafe.SizeOf<RustAlloySkyDome>()
+                  && RustHost.cxrs_alloy_sky_abi_size(2) == (nuint)Unsafe.SizeOf<RustAlloySkyPassOut>()
+                  && RustHost.cxrs_alloy_sky_abi_size(3) == (nuint)Unsafe.SizeOf<RustAlloySkyPassLists>(),
+                     "the sky pass's frame, dome, answer and lists mirror Rust's byte for byte");
+        // --- ...and the opaque world pass's (cx_alloy::world), which draws with the same machinery
+        check.Expect(RustHost.cxrs_alloy_world_abi_size(0) == (nuint)Unsafe.SizeOf<RustAlloyWorldFrame>()
+                  && RustHost.cxrs_alloy_world_abi_size(1) == (nuint)Unsafe.SizeOf<RustAlloyWorldBind>()
+                  && RustHost.cxrs_alloy_world_abi_size(2) == (nuint)Unsafe.SizeOf<RustAlloyWorldBatch>()
+                  && RustHost.cxrs_alloy_world_abi_size(3) == (nuint)Unsafe.SizeOf<RustAlloyWorldOut>()
+                  && RustHost.cxrs_alloy_world_abi_size(4) == (nuint)Unsafe.SizeOf<RustAlloyWorldLists>()
+                  && RustHost.cxrs_alloy_world_abi_size(5) == (nuint)Unsafe.SizeOf<RustAlloyWorldPush>(),
+                     "the world pass's frame, bind, batch, answer, lists and push mirror Rust's byte for byte");
+        // --- ...and the layered caster loop's (cx_alloy::caster)
+        check.Expect(RustHost.cxrs_alloy_caster_abi_size(0) == (nuint)Unsafe.SizeOf<RustAlloyCasterFrame>()
+                  && RustHost.cxrs_alloy_caster_abi_size(1) == (nuint)Unsafe.SizeOf<RustAlloyCasterBatch>()
+                  && RustHost.cxrs_alloy_caster_abi_size(2) == (nuint)Unsafe.SizeOf<RustAlloyCasterBind>()
+                  && RustHost.cxrs_alloy_caster_abi_size(3) == (nuint)Unsafe.SizeOf<RustAlloyCasterOut>()
+                  && RustHost.cxrs_alloy_caster_abi_size(4) == (nuint)Unsafe.SizeOf<RustAlloyCasterLists>(),
+                     "the caster loop's frame, batch, bind, answer and lists mirror Rust's byte for byte");
+        check.Expect(RustHost.cxrs_alloy_caster_layers_abi_size(0) == (nuint)Unsafe.SizeOf<RustAlloyCasterCuts>()
+                  && RustHost.cxrs_alloy_caster_layers_abi_size(1) == (nuint)Unsafe.SizeOf<RustAlloyCasterLayersOut>(),
+                     "the caster cut blocks and layer clears' inputs and answer mirror Rust's byte for byte");
         log.Info(check.Ok ? "SkyStage.SelfCheck: passed" : "SkyStage.SelfCheck: FAILED");
     }
 }

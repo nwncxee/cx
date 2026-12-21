@@ -5,7 +5,7 @@ using System.Text;
 
 namespace CX.Framework;
 
-[InlineArray(152)]
+[InlineArray(160)]
 internal struct FzZoneArray
 {
     private long _e0;
