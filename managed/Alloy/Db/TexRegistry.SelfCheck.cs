@@ -462,20 +462,6 @@ internal static unsafe partial class TexRegistry
         Retire(t1.Index);
         Expect(TableSerial != serial0, "a retire did not move TableSerial");
         Expect(InvalidateSerial != inv0, "a retire did not move InvalidateSerial");
-        // A `.txi` word the table cannot see moves the serial through the table, so the table's own next transition
-        // shows a serial nobody has seen yet. A bump kept only in the C# copy was repeated by the next one, and a
-        // reader that stamped the bumped value read "unchanged" across a real change.
-        TexId t2 = Insert("cx_selfcheck_txi_serial", TexKind.Plain);
-        int stampTxi = TableSerial;
-        TxiForCheck(t2, "blending punchthrough\r\n");
-        int afterTxi = TableSerial;
-        Expect(afterTxi != stampTxi, "a .txi blend change did not move TableSerial");
-        Expect(afterTxi == cxrs_tex_table_serial(_tbl),
-            $"TableSerial reads {afterTxi} after a .txi change but the table holds {cxrs_tex_table_serial(_tbl)}");
-        Land(t2, 4243u, 16, cov: TexCoverage.Opaque);
-        Expect(TableSerial != stampTxi && TableSerial != afterTxi,
-            $"an arrival after a .txi change showed serial {TableSerial} again (shown since stamp {stampTxi}: {afterTxi})");
-        Retire(t2.Index);
 
         // Streaming shadow mask watches: an opaque arrival causes zero shadow invalidation, while cutout and
         // anyArrival (blended/faded/coverage/content) arrivals report ONLY the changed TexId without tripping

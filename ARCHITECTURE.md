@@ -27,7 +27,7 @@ C# hook handlers are `[UnmanagedCallersOnly]` statics installed through `HookSer
 
 Trampolines must be static; mutable state must not be loose. New state goes in the one **lifetime owner**
 for its lifetime -- a `static` field holding a `...State` class in C#, or a `...State` / `...Hooks` / `AreaSlot<T>`
-owner in Rust (`rust/cx_host/src/services/<domain>/`, `rust/cx_vk/src/`, `rust/cx_alloy/src/<pass>/`) -- so a reset (context loss, stand-down, area change) replaces
+owner in Rust (`rust/cx_host/src/services/<domain>/`, `rust/cx_vk/src/`) -- so a reset (context loss, stand-down, area change) replaces
 the object instead of remembering forty fields. `static readonly`, `const`, `KnobRef`, `AtomicPtr` trampolines, and
 the owner itself are free; loose mutable statics are refused by `tools/gates/statics.sh` (C#) and
 `tools/gates/rust-statics.sh` (Rust).

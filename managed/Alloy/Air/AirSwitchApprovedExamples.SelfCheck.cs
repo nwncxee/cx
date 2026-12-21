@@ -44,12 +44,12 @@ internal static unsafe class AirSwitchApprovedExamples
         Matrix4x4 vp = view * Matrix4x4.CreatePerspectiveFieldOfView(1f, 16f / 9f, 0.5f, 200f);
         int* viewport = stackalloc int[] { 0, 0, 1280, 720 };
         Air.Enabled.V = true;
-        bool builtOn = FogVolume.Prepare(view, vp, viewport, 200f, true, true, 0f, out RustAlloyFogTerms with);
+        bool builtOn = FogVolume.Prepare(view, vp, viewport, 200f, true, true, 0f, out FogVolume.Terms with);
         Air.Enabled.V = false;
-        bool builtOff = FogVolume.Prepare(view, vp, viewport, 200f, true, true, 0f, out RustAlloyFogTerms without);
+        bool builtOff = FogVolume.Prepare(view, vp, viewport, 200f, true, true, 0f, out FogVolume.Terms without);
         Air.Enabled.V = true;
         check.Expect(builtOn && builtOff, "E19 Given: the fog volume builds for the camera");
-        check.Expect(with.Medium == without.Medium && with.Ambient == without.Ambient && with.Local == without.Local
+        check.Expect(with.M == without.M && with.Ambient == without.Ambient && with.Local == without.Local
                      && with.Height == without.Height && with.Noise == without.Noise && with.Phase == without.Phase,
                      "E19 the haze, its light and the lamp glow are the same with Air off");
         check.Expect(Vector4.Distance(with.Sun, without.Sun) < 1e-3f, $"E19 ...and so are the light shafts ({with.Sun} against {without.Sun})");

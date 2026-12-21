@@ -2,7 +2,7 @@
 /// The SPELL-TARGETING GROUND SHAPE a caster sees while picking a target: analytic SDFs in the shape's own frame,
 /// with an outline at least a pixel and a half wide. The region is an override: a content `inc_target.shd`
 /// replaces it, the game's own copy does not. The uniform names are the engine's, and
-/// `AlloyRenderer.FeatureTerms` reads the engine's own global shader constants into them.
+/// `AlloyRenderer.UploadTargetShape` writes the engine's own global shader constants into them.
 
 #define CX_TGT_NONE    0
 #define CX_TGT_SPHERE  1

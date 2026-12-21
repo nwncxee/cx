@@ -115,21 +115,7 @@ internal static unsafe partial class TexRegistry
     private static void SyncTableLocked()
     {
         _highCache = cxrs_tex_high(_tbl);
-        System.Threading.Volatile.Write(ref _tableSerial, cxrs_tex_table_serial(_tbl));
-    }
-
-    /// <summary>A slot's answer changed where the table cannot see it (a `.txi` word): the table moves its serial
-    /// and <see cref="TableSerial"/> copies it. Caller holds <see cref="_lock"/>.</summary>
-    private static void BumpSerialLocked()
-    {
-        cxrs_tex_bump_serial(_tbl);
-        SyncTableLocked();
-    }
-
-    /// <summary>Self-check only: move <see cref="TableSerial"/> as a `.txi` change would, through the table.</summary>
-    internal static void BumpTableSerialForCheck()
-    {
-        lock (_lock) BumpSerialLocked();
+        TableSerial = cxrs_tex_table_serial(_tbl);
     }
 
     private static void SyncSlotLocked(int i)

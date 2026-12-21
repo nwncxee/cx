@@ -396,10 +396,7 @@ public static unsafe partial class DbAnim
 
             // The FIELD, not the rate cached at the top: an event fired above may have changed it.
             bool reverse = _rRate[s] < 0f;
-            float pw = Weight(i, w);
-            long tPose = FrameZones.Now;
-            bool changed = Pose(obj, anim, s, pw, out bool xform);
-            FrameZones.Add(FrameZones.Zone.AnimPose, tPose);
+            bool changed = Pose(obj, anim, s, Weight(i, w), out bool xform);
             float from = _rPrev[s], to = _rTime[s];
             if (!FireEvents(obj, anim, from, to, reverse)) return false;
             _runs++;

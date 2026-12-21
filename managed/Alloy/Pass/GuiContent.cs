@@ -23,6 +23,12 @@ internal static unsafe partial class GuiContent
 
     private static readonly KeyState _keys = new();
 
+    /// <summary>One built content program and the engine uniforms it declares (-1 = not declared).</summary>
+    internal sealed class Prog
+    {
+        public int Mvp, Mv, Texture, Color, Screen, Unit0;
+    }
+
     /// <summary>The engine's attribute names (<c>GLRender::ConnectShaderData</c>) bound to the locations the mesh
     /// arena's VAO carries those streams at: <c>vCustomColor</c> is the mesh's authored vertex-colour stream, UV sets
     /// 1..3 sit where the engine puts them, and <c>vColor</c> (baked static lighting) has no stream so it takes a
@@ -104,9 +110,34 @@ internal static unsafe partial class GuiContent
         return true;
     }
 
+    /// <summary>The engine terms a built program declares (-1 = not declared), resolved against its loose block.</summary>
+    internal static Prog Locs() => new()
+    {
+        Mvp = LooseBlock.Loc("m_mvp"), Mv = LooseBlock.Loc("m_mv"), Texture = LooseBlock.Loc("m_texture"),
+        Color = LooseBlock.Loc("globalColor"), Screen = LooseBlock.Loc("screenParams"),
+        Unit0 = LooseBlock.Loc("texUnit0"),
+    };
+
     private static (string, string) Pair(int key)
     {
         lock (_keys) return (uint)key < (uint)_keys.Pairs.Count ? _keys.Pairs[key] : ("", "");
+    }
+
+    /// <summary>Record <paramref name="di"/>'s engine terms into the open loose block, at <paramref name="p"/>'s
+    /// members. <c>screenParams</c> is the view's size (<c>GLRender::m_viewport</c> w, h), as the engine feeds it. Hot.</summary>
+    internal static void Feed(Prog p, int di, int viewW, int viewH, bool gamma)
+    {
+        ref GuiRec rec = ref GuiCapture.Records[di];
+        fixed (float* g = &rec.Colour.X)
+        {
+            LooseBlock.Set(p.Mvp, rec.Mvp);
+            LooseBlock.Set(p.Mv, rec.Mv);
+            Matrix4x4 t = TextureMatrix(rec.TexRot);
+            LooseBlock.Set(p.Texture, t);
+            LooseBlock.Set(p.Color, Lin(g[0], gamma), Lin(g[1], gamma), Lin(g[2], gamma), g[3]);
+        }
+        LooseBlock.Set(p.Screen, (float)viewW, viewH);
+        LooseBlock.Set(p.Unit0, 0);
     }
 
     /// <summary>The record's texture 2x2 <c>(a, b, c, d)</c> -- <c>u' = a*u + b*v</c>, <c>v' = c*u + d*v</c> -- as
@@ -118,7 +149,7 @@ internal static unsafe partial class GuiContent
                0f, 0f, 0f, 1f);
 
     /// <summary>The engine's <c>GetColorSpaceFromSRGB</c> on a uniform colour while gamma correction is on.</summary>
-    internal static float Lin(float c, bool gamma) => gamma ? MathF.Sign(c) * MathF.Pow(MathF.Abs(c), 2.2f) : c;
+    private static float Lin(float c, bool gamma) => gamma ? MathF.Sign(c) * MathF.Pow(MathF.Abs(c), 2.2f) : c;
 
     /// <summary>Headless. Oracles: the engine's prologue text as <c>GLRender</c>'s format string has it (transcribed
     /// by hand), the texture product worked by hand for a known 2x2, and a load screen's <c>.mtr</c> as shipped.
@@ -154,7 +185,7 @@ internal static unsafe partial class GuiContent
         for (int unit = 1; unit <= GuiCapture.ConMapCount; unit++)
             check.Expect(DrawRecipe.MtrTextureOf(DrawRecipe.SlotOfUnit(unit)) == unit, $"texUnit{unit} does not read the recipe slot of .mtr texture{unit}");
 
-        // the twin's bindings ARE its material units, which is what the Rust GUI pass (cx_alloy gui bind_set) binds them by
+        // the twin's bindings ARE its material units, which is what GuiPassVk.Sampled binds them by
         string twin = ShaderSource.Get("cx_guicon_f.glsl"), lit = ShaderSource.Get("cx_ownlit_head.glsl");
         string[] maps = ["uNrmTex", "uSpecTex", "uRoughTex", "uHeightTex", "uIllumTex", "uFlowTex", "uGuiPal0", "uGuiPal1", "uGuiPal2", "uGuiPal3"];
         check.Expect(maps.Length == GuiCapture.ConMapCount, "the twin's material samplers are not one per unit a draw carries");

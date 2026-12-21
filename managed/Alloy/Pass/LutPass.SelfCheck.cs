@@ -1,5 +1,8 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
+using System.Numerics;
+using System.Runtime.InteropServices;
 using System.Text;
 using CX.Alloy.Db;
 using CX.Framework;
@@ -8,10 +11,9 @@ namespace CX.Alloy;
 
 internal static unsafe partial class LutPass
 {
-    /// <summary>Off-device checks for 3D LUT loading through Rust (.cube, TGA strip, Hald CLUT), cx_lut.2da, server
-    /// policy, 4-level precedence resolution and resource loading. Oracle: hand-crafted cube/TGA bytes and the sampling
-    /// terms computed directly from the spec. The texels and the crossfade are held by <c>cx_core::alloy::pass::lut</c>,
-    /// <c>cx_alloy::lut</c>'s tests and <c>GpuGolden.LutApprovedExamples</c>.</summary>
+    /// <summary>Off-device checks for 3D LUT parsing (.cube, TGA strip, Hald CLUT, cx_lut.2da), server policy,
+    /// 4-level precedence resolution, resource loading, and smooth crossfading. Oracle: hand-crafted cube/TGA bytes
+    /// and expected texel coordinates / blend weights computed directly from the spec.</summary>
     internal static bool SelfCheck(ExtenderLog log)
     {
         var check = new Checker(log, "LutPass.SelfCheck");
@@ -19,11 +21,11 @@ internal static unsafe partial class LutPass
         try
         {
             CheckKnobsAndShader(check);
-            CheckMirrors(check);
             CheckCubeParser(check);
             CheckTgaParser(check);
             CheckTable2da(check);
             CheckPolicyAndPrecedence(check);
+            CheckCrossfade(check);
             CheckResourceLoading(check);
         }
         finally
@@ -51,31 +53,6 @@ internal static unsafe partial class LutPass
             "resolve applies the 3D LUT in display space after sRGB encode and before dithering");
     }
 
-    /// <summary>The mirrors' sizes against Rust's, so a field added on one side fails here and not in a frame.</summary>
-    private static void CheckMirrors(Checker check)
-    {
-        check.Expect(RustHost.cxrs_alloy_lut_abi_size(0) == (nuint)sizeof(RustAlloyLutFrame)
-                     && RustHost.cxrs_alloy_lut_abi_size(1) == (nuint)sizeof(RustAlloyLutOut)
-                     && RustHost.cxrs_alloy_lut_abi_size(2) == (nuint)sizeof(RustAlloyLutLoadOut),
-            "the LUT's frame, out and load mirrors match Rust's sizes");
-    }
-
-    /// <summary>Loads through Rust and drops the cube again; the texels themselves are held by
-    /// <c>cx_core::alloy::pass::lut</c>'s tests and the GPU golden.</summary>
-    private static RustAlloyLutLoadOut LoadOnce(string name, byte[] raw, bool tga)
-    {
-        RustAlloyLutLoadOut o = RustHost.AlloyLutLoad(name, raw, tga ? RustHost.LutKindTga : RustHost.LutKindCube);
-        if (o.Id != 0) RustHost.cxrs_alloy_lut_drop(o.Id);
-        return o;
-    }
-
-    private static bool Refuses(string name, string text, out string why)
-    {
-        bool ok = LutFormat.TryLoad(name, Encoding.UTF8.GetBytes(text), tga: false, out LutCube? cube, out why);
-        if (cube != null) RustHost.cxrs_alloy_lut_drop(cube.Id);
-        return !ok;
-    }
-
     private static void CheckCubeParser(Checker check)
     {
         // Hand-written 2x2x2 channel-swap cube: (r,g,b) -> (b, r, g) with custom domain [0.1, 0.9]
@@ -95,53 +72,89 @@ internal static unsafe partial class LutPass
             1.0 0.0 1.0
             1.0 1.0 1.0
             """;
-        RustAlloyLutLoadOut cube = LoadOnce("lut_swap", Encoding.UTF8.GetBytes(validCube), tga: false);
-        check.Expect(cube.Id != 0 && cube.Size == 2 && cube.Source == RustHost.LutSrcCube,
-            $"valid 2x2x2 .cube loads (err {cube.Err})");
+        bool ok = LutFormat.TryParseCube("lut_swap", Encoding.UTF8.GetBytes(validCube), out LutCube? cube, out string why);
+        check.Expect(ok && cube != null && cube.Size == 2 && cube.Source == "cube" && cube.Texels.Length == 8,
+            $"valid 2x2x2 .cube parses ({why})");
+        if (cube != null)
+        {
+            // Entry (r=1, g=0, b=0) -> index 1 -> (0, 1, 0)
+            LutTexel r1 = cube.Texels[1];
+            // Entry (r=0, g=0, b=1) -> index 4 -> (1, 0, 0)
+            LutTexel b1 = cube.Texels[4];
+            check.Expect((float)r1.R == 0f && (float)r1.G == 1f && (float)r1.B == 0f && (float)r1.A == 1f,
+                "cube ordering puts R fastest: (1,0,0) lands at index 1");
+            check.Expect((float)b1.R == 1f && (float)b1.G == 0f && (float)b1.B == 0f,
+                "cube ordering puts B slowest: (0,0,1) lands at index 4");
 
-        // Exact domain mapping oracle:
-        // N=2 => half=0.25, span=0.5; domain=[0.1, 0.9] (width 0.8) => scale = 0.5/0.8 = 0.625, bias = 0.25 - 0.1*0.625 = 0.1875
-        float sc = cube.Scale.X, bi = cube.Bias.X;
-        check.Expect(MathF.Abs(sc - 0.625f) < 1e-5f && MathF.Abs(bi - 0.1875f) < 1e-5f
-                  && MathF.Abs(0.1f * sc + bi - 0.25f) < 1e-5f && MathF.Abs(0.9f * sc + bi - 0.75f) < 1e-5f,
-            $"domain scale/bias maps [0.1, 0.9] -> [0.25, 0.75] (got scale={sc:F4}, bias={bi:F4})");
+            // Exact domain mapping oracle:
+            // N=2 => half=0.25, span=0.5; domain=[0.1, 0.9] (width 0.8) => scale = 0.5/0.8 = 0.625, bias = 0.25 - 0.1*0.625 = 0.1875
+            Vector3 sc = cube.Scale, bi = cube.Bias;
+            Vector3 atMin = cube.DomainMin * sc + bi;
+            Vector3 atMax = cube.DomainMax * sc + bi;
+            check.Expect(MathF.Abs(sc.X - 0.625f) < 1e-5f && MathF.Abs(bi.X - 0.1875f) < 1e-5f
+                      && MathF.Abs(atMin.X - 0.25f) < 1e-5f && MathF.Abs(atMax.X - 0.75f) < 1e-5f,
+                $"domain scale/bias maps [0.1, 0.9] -> [0.25, 0.75] (got scale={sc.X:F4}, bias={bi.X:F4})");
+        }
 
-        // Reject invalid cubes, each with its reason
-        check.Expect(Refuses("a", "LUT_1D_SIZE 256\n0 0 0\n", out string w1) && w1.Contains("1D"),
+        // Reject invalid cubes
+        check.Expect(!LutFormat.TryParseCube("a", Encoding.UTF8.GetBytes("LUT_1D_SIZE 256\n0 0 0\n"), out _, out string w1) && w1.Contains("1D"),
             "1D .cube LUT is rejected with clear reason");
-        check.Expect(Refuses("b", "LUT_3D_SIZE 66\n", out string w2) && w2.Contains("2..65"),
+        check.Expect(!LutFormat.TryParseCube("b", Encoding.UTF8.GetBytes("LUT_3D_SIZE 66\n"), out _, out _),
             "cube size > 65 is rejected");
-        check.Expect(Refuses("c", "LUT_3D_SIZE 2\n0 0 0\n", out string w3) && w3.Contains("found 1 entries"),
-            $"truncated .cube is rejected with the entries it held ({w3})");
-        check.Expect(Refuses("d", "DOMAIN_MIN 1 0 0\nDOMAIN_MAX 0.5 1 1\nLUT_3D_SIZE 2\n0 0 0\n0 0 0\n0 0 0\n0 0 0\n0 0 0\n0 0 0\n0 0 0\n0 0 0\n", out _),
+        check.Expect(!LutFormat.TryParseCube("c", Encoding.UTF8.GetBytes("LUT_3D_SIZE 2\n0 0 0\n"), out _, out _),
+            "truncated .cube is rejected");
+        check.Expect(!LutFormat.TryParseCube("d", Encoding.UTF8.GetBytes("DOMAIN_MIN 1 0 0\nDOMAIN_MAX 0.5 1 1\nLUT_3D_SIZE 2\n0 0 0\n0 0 0\n0 0 0\n0 0 0\n0 0 0\n0 0 0\n0 0 0\n0 0 0\n"), out _, out _),
             "inverted DOMAIN_MIN >= DOMAIN_MAX is rejected");
-        check.Expect(Refuses("e", "not a cube file at all\n", out _),
+        check.Expect(!LutFormat.TryParseCube("e", Encoding.UTF8.GetBytes("not a cube file at all\n"), out _, out _),
             "plain non-LUT text file is rejected");
     }
 
     private static void CheckTgaParser(Checker check)
     {
-        // A 16x4 (N=4) 2D horizontal strip TGA in both bottom-up (descriptor 0x00) and top-down (descriptor 0x20)
-        // encoding, at 24-bit and 32-bit; the texels' orientation is held by Rust's tests and the GPU golden.
-        RustAlloyLutLoadOut bu = LoadOnce("strip_bu", BuildStripTga(4, bpp: 24, topDown: false), tga: true);
-        check.Expect(bu.Id != 0 && bu.Size == 4 && bu.Source == RustHost.LutSrcStrip,
-            $"24-bit bottom-up 16x4 TGA strip loads (err {bu.Err})");
-        RustAlloyLutLoadOut td = LoadOnce("strip_td", BuildStripTga(4, bpp: 32, topDown: true), tga: true);
-        check.Expect(td.Id != 0 && td.Size == 4 && td.Source == RustHost.LutSrcStrip,
-            $"32-bit top-down 16x4 TGA strip loads (err {td.Err})");
+        // Build a 16x4 (N=4) 2D horizontal strip TGA in BOTH bottom-up (descriptor 0x00) and top-down (descriptor 0x20)
+        // encoding (r,g,b) -> (b, r, g) at 24-bit and 32-bit.
+        byte[] stripBottomUp = BuildStripTga(4, bpp: 24, topDown: false);
+        byte[] stripTopDown = BuildStripTga(4, bpp: 32, topDown: true);
 
-        // An 8x8 Hald CLUT (L=2 => N=4, 64 pixels)
-        RustAlloyLutLoadOut hald = LoadOnce("hald2", BuildHaldTga(level: 2, topDown: true), tga: true);
-        check.Expect(hald.Id != 0 && hald.Size == 4 && hald.Source == RustHost.LutSrcHald,
-            $"8x8 Hald CLUT (L=2 -> 4³) TGA loads (err {hald.Err})");
+        check.Expect(LutFormat.TryParseTga("strip_bu", stripBottomUp, out LutCube? cBu, out string wBu)
+                  && cBu != null && cBu.Size == 4 && cBu.Source == "tga-strip",
+            $"24-bit bottom-up 16x4 TGA strip parses ({wBu})");
+        check.Expect(LutFormat.TryParseTga("strip_td", stripTopDown, out LutCube? cTd, out string wTd)
+                  && cTd != null && cTd.Size == 4 && cTd.Source == "tga-strip",
+            $"32-bit top-down 16x4 TGA strip parses ({wTd})");
 
-        // Reject arbitrary non-LUT TGA dimensions (e.g. 20x10), and too few bits, with the C# wording
-        bool dimsOk = LutFormat.TryLoad("bad_dims", BuildRawTga(20, 10, bpp: 24, descriptor: 32), tga: true, out _, out string wd);
-        check.Expect(!dimsOk && wd.Contains("20x10"), $"non-LUT TGA dimensions 20x10 are rejected ({wd})");
-        bool bppOk = LutFormat.TryLoad("bad_bpp", BuildRawTga(16, 4, bpp: 8, descriptor: 32), tga: true, out _, out string wb);
-        check.Expect(!bppOk && wb.Length > 0, $"an 8-bit TGA is rejected ({wb})");
-        bool shortOk = LutFormat.TryLoad("short", new byte[10], tga: true, out _, out string ws);
-        check.Expect(!shortOk && ws.Contains("18-byte"), "a TGA shorter than its header is rejected");
+        if (cBu != null && cTd != null)
+        {
+            // Verify texel (r=1, g=2, b=3): expected output = (b/3, r/3, g/3) = (1, 1/3, 2/3)
+            int idx = 1 + 2 * 4 + 3 * 16;
+            LutTexel tBu = cBu.Texels[idx], tTd = cTd.Texels[idx];
+            bool matchBu = MathF.Abs((float)tBu.R - 1f) < 0.01f
+                        && MathF.Abs((float)tBu.G - 1f / 3f) < 0.01f
+                        && MathF.Abs((float)tBu.B - 2f / 3f) < 0.01f;
+            bool agree = tBu.R == tTd.R && tBu.G == tTd.G && tBu.B == tTd.B;
+            check.Expect(matchBu && agree,
+                "bottom-up and top-down TGA strips decode to identical 3D texels with correct G-axis orientation");
+        }
+
+        // Build an 8x8 Hald CLUT (L=2 => N=4, 64 pixels) top-down encoding (r,g,b) -> (g, b, r)
+        byte[] hald = BuildHaldTga(level: 2, topDown: true);
+        check.Expect(LutFormat.TryParseTga("hald2", hald, out LutCube? cHald, out string wHald)
+                  && cHald != null && cHald.Size == 4 && cHald.Source == "tga-hald",
+            $"8x8 Hald CLUT (L=2 -> 4³) TGA parses ({wHald})");
+        if (cHald != null)
+        {
+            int idx = 1 + 2 * 4 + 3 * 16; // (r=1, g=2, b=3) -> (g=2/3, b=1, r=1/3)
+            LutTexel th = cHald.Texels[idx];
+            check.Expect(MathF.Abs((float)th.R - 2f / 3f) < 0.01f
+                      && MathF.Abs((float)th.G - 1f) < 0.01f
+                      && MathF.Abs((float)th.B - 1f / 3f) < 0.01f,
+                "Hald CLUT maps scanline order to (r, g, b) cube texels");
+        }
+
+        // Reject arbitrary non-LUT TGA dimensions (e.g. 20x10)
+        byte[] badDims = BuildRawTga(20, 10, bpp: 24, descriptor: 32);
+        check.Expect(!LutFormat.TryParseTga("bad_dims", badDims, out _, out _),
+            "non-LUT TGA dimensions 20x10 are rejected");
     }
 
     private static void CheckTable2da(Checker check)
@@ -226,6 +239,44 @@ internal static unsafe partial class LutPass
         check.Expect(LutPolicy.Count == 0, "wildcard release clears all per-area LUT policy rules");
     }
 
+    private static void CheckCrossfade(Checker check)
+    {
+        var cubeA = new LutCube { ResRef = "a", Source = "cube", Size = 2, DomainMin = Vector3.Zero, DomainMax = Vector3.One, Texels = new LutTexel[8] };
+        var cubeB = new LutCube { ResRef = "b", Source = "cube", Size = 2, DomainMin = Vector3.Zero, DomainMax = Vector3.One, Texels = new LutTexel[8] };
+        var f = default(LutFadeState);
+
+        // Initial frame snaps cleanly to cubeA @ 1.0
+        StepFade(ref f, cubeA, 1f, 1f, 10.0, out LutCube? c, out float cw, out LutCube? p, out float pw);
+        check.Expect(ReferenceEquals(c, cubeA) && MathF.Abs(cw - 1f) < 1e-5f && p == null && pw == 0f,
+            "first frame snaps directly to initial LUT without fading from ungraded");
+
+        // Switch to cubeB with fade=0.2s; step by 0.1s (midpoint: SmoothStep(0.5) = 0.5)
+        StepFade(ref f, cubeB, 0.8f, 0.2f, 10.0, out c, out cw, out p, out pw);
+        check.Expect(ReferenceEquals(p, cubeA) && MathF.Abs(pw - 1f) < 1e-5f && cw == 0f,
+            "transition starts at 100% outgoing LUT");
+
+        StepFade(ref f, cubeB, 0.8f, 0.2f, 10.1, out c, out cw, out p, out pw);
+        check.Expect(ReferenceEquals(c, cubeB) && ReferenceEquals(p, cubeA)
+                  && MathF.Abs(pw - 0.5f) < 1e-5f && MathF.Abs(cw - 0.4f) < 1e-5f,
+            $"midpoint crossfade blends A(0.5) + B(0.4) (got prev={pw:F3}, cur={cw:F3})");
+
+        // Large time gap (5s loading screen) is clamped to MaxStepDt (0.1s) so transition completes cleanly at t=1.0
+        StepFade(ref f, cubeB, 0.8f, 0.2f, 15.1, out c, out cw, out p, out pw);
+        check.Expect(ReferenceEquals(c, cubeB) && MathF.Abs(cw - 0.8f) < 1e-5f && p == null && pw == 0f,
+            "crossfade settles onto cubeB @ 0.8 and drops outgoing LUT");
+
+        // Fade=0 snaps instantaneously
+        StepFade(ref f, cubeA, 0.6f, 0f, 15.2, out c, out cw, out p, out pw);
+        check.Expect(ReferenceEquals(c, cubeA) && MathF.Abs(cw - 0.6f) < 1e-5f && p == null && pw == 0f,
+            "fade=0 switches instantaneously");
+
+        // Fade out to null
+        StepFade(ref f, null, 0f, 0.2f, 15.2, out c, out cw, out p, out pw);
+        StepFade(ref f, null, 0f, 0.2f, 15.3, out c, out cw, out p, out pw);
+        check.Expect(c == null && cw == 0f && ReferenceEquals(p, cubeA) && MathF.Abs(pw - 0.3f) < 1e-5f,
+            $"fade out to none halves outgoing weight at midpoint (got {pw:F3})");
+    }
+
     private static void CheckResourceLoading(Checker check)
     {
         byte[] cubeBytes = Encoding.UTF8.GetBytes("LUT_3D_SIZE 2\n0 0 0\n1 0 0\n0 1 0\n1 1 0\n0 0 1\n1 0 1\n0 1 1\n1 1 1\n");
@@ -252,9 +303,6 @@ internal static unsafe partial class LutPass
         LutCube? c3 = LoadCubeFromResources("lut_both", out string? e3);
         check.Expect(c3 != null && c3.Source == "tga-strip" && e3 == null,
             "non-LUT .txt falls through cleanly to sibling .tga");
-
-        foreach (LutCube? c in new[] { c1, c2, c3 })
-            if (c != null) RustHost.cxrs_alloy_lut_drop(c.Id);
 
         LutCube? cMiss = LoadCubeFromResources("lut_missing", out string? eMiss);
         check.Expect(cMiss == null && eMiss != null && eMiss.Contains("not found"),

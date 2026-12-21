@@ -1,7 +1,7 @@
 //! Verus-verified per-frame timing zone & event accumulators (`managed/Framework/FrameZones.cs`).
 //!
-//! Tracks two thread rows (Game = 0, Render = 1), 80 timing zones (0..12 top-level, 12 = Nested,
-//! 13..80 sub-zones), 25 per-frame event counters, bounded enroll frame samples, blame selection,
+//! Tracks two thread rows (Game = 0, Render = 1), 76 timing zones (0..12 top-level, 12 = Nested,
+//! 13..76 sub-zones), 25 per-frame event counters, bounded enroll frame samples, blame selection,
 //! and hitch/stall classification. Zero heap allocation on per-frame paths.
 
 extern crate alloc;
@@ -31,7 +31,7 @@ pub const NESTED_IDX: usize = 12;
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
 pub const BLAME_LEN: usize = 13;
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
-pub const ZONE_COUNT: usize = 80;
+pub const ZONE_COUNT: usize = 76;
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
 pub const TOTAL_ZONES: usize = ROWS * ZONE_COUNT;
 

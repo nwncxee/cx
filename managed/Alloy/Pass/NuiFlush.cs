@@ -77,9 +77,7 @@ internal static unsafe class NuiFlush
         _layout[3] = new NkLayoutElem { Attribute = 3, Format = 19, Offset = 0 };    // NK_VERTEX_LAYOUT_END
         _nkSlot = hooks.ChainNkSdlRender(&OnNk, NkPriority);
         if (_nkSlot == null) { log.Always("NuiFlush: nk_sdl_render did not chain -- NUI stays the ENGINE's draw"); return; }
-        RustHost.NuiWindowsSetProbe(CX.Services.Nui.NuiKnobs.PolicyProbe.V);
-        CX.Services.Nui.NuiKnobs.PolicyProbe.Changed += static () => RustHost.NuiWindowsSetProbe(CX.Services.Nui.NuiKnobs.PolicyProbe.V);
-        CX.Ui.UiMotion.SyncToRust();
+        NuiWindows.Init(log);
         Capabilities.Register("nuirender", 1, static () => _armed && !_stoodDown && Renderer.Gui.V && CX.Services.Nui.NuiKnobs.Enabled.V);
         Renderer.Gui.Changed += Capabilities.Refresh;
         _armed = true;
@@ -95,9 +93,10 @@ internal static unsafe class NuiFlush
         if (!_armed || _stoodDown || ctx == IntPtr.Zero || !GuiPass.Capturing) { (*_nkSlot)(dt); return; }
         new NkContext(ctx).DeltaTime = dt;
         _refresh();
-        RustHost.NuiWindowsApply(ctx, _texNull == IntPtr.Zero ? 0 : (int)(long)((NkDrawNullTexture*)_texNull)->Texture);
+        NuiWindows.Apply(ctx, _texNull == IntPtr.Zero ? 0 : (int)(long)((NkDrawNullTexture*)_texNull)->Texture,
+            CX.Services.Nui.NuiKnobs.Enabled.V, CX.Services.Nui.NuiKnobs.PolicyProbe.V);
         if (!CX.Ui.LoadScreen.PanelUp) Convert(ctx);   // the loadscreen covers the screen: NUI's queue is dropped
-        RustHost.NuiWindowsFinish(ctx);
+        NuiWindows.Finish(ctx);
         _clear(ctx);
         BufferClear(_cmds);
         HandBackEngineState();
@@ -373,11 +372,7 @@ internal static unsafe class NuiFlush
           "nuklear's origin is the top-left corner of clip space");
         check.Expect(MathF.Abs(bottomRight.X - 1f) < 1e-5f && MathF.Abs(bottomRight.Y + 1f) < 1e-5f,
           "...and (w, h) is the bottom-right");
-        Span<byte> name = stackalloc byte[64];
-        name.Clear();
-        "ab"u8.CopyTo(name);
-        fixed (byte* n = name)
-            check.Expect(RustHost.NuiWindowHash(n) == 0x089c4407b545986a, "a window's key crosses from Rust as FNV-1a 64 ('ab')");
+        NuiWindows.SelfCheck(log);
         log.Info(check.Ok ? "NuiFlush.SelfCheck: passed" : "NuiFlush.SelfCheck: FAILED");
     }
 }

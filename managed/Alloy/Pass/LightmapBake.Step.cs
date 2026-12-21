@@ -238,7 +238,6 @@ internal static unsafe partial class LightmapBake
             CellOf(_rects[_bakeRects[k]], out int cx, out int cy, out int cw, out int ch);
             VkCopyCell(page, cx, cy, cw, ch);
         }
-        VkCopyCells();
         FinishLanding(page, x0, y0, x1, y1);
         return true;
     }

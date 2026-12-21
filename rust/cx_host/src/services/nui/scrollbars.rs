@@ -58,7 +58,7 @@ fn motion_rate_scale() -> f32 {
 }
 
 #[inline]
-pub(crate) fn motion_dur_scale() -> f32 {
+fn motion_dur_scale() -> f32 {
     match MOTION_MODE.load(Ordering::Relaxed) {
         0 => 0.0,
         2 => 1.0,

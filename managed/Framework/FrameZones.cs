@@ -232,25 +232,6 @@ public static class FrameZones
         /// <see cref="HitFoldAi"/> it runs at its end. The <c>Scene::Animate</c> slot's whole cost, which
         /// <see cref="Ai"/> otherwise reports mixed in with the SP server's own AI step.</summary>
         Anim,
-        /// <summary>Nested in <see cref="Anim"/> (NOT subtracted) -- <c>DbAnim.Pose</c>, one bracket per run applied
-        /// to one object: the controller sampling walk over the object's parts (<c>PoseTree</c>, for its model and
-        /// the shown .lod alternate) and the same run over its grafted pieces (<c>PoseComposition</c>). Timed per run
-        /// and not per controller: an object steps one or two runs, a run samples tens of controllers, and two clock
-        /// reads a controller would cost about what the cheaper controllers do.</summary>
-        AnimPose,
-        /// <summary>Nested in <see cref="Anim"/> (NOT subtracted) -- the world-matrix compose an animate owes:
-        /// <c>DbAnim.ComposePending</c> after each scene animate and each out-of-band one, plus each stepped
-        /// object's own compose at the end of its step. A compose a getter asks for, or <see cref="Settle"/>'s, is
-        /// not in it.</summary>
-        AnimCompose,
-        /// <summary>Nested in <see cref="Pump"/> (NOT subtracted) -- <c>TileHlod.Pump</c>, the per-frame HLOD
-        /// driver: the build steps while an area's proxies are being made, and once they are committed the member
-        /// check.</summary>
-        Hlod,
-        /// <summary>Nested in <see cref="Hlod"/> (NOT subtracted) -- the member walk in
-        /// <c>TileHlod.CheckLiveMembers</c>, which runs only on a frame the part, tile or reclass clock moved. The
-        /// [alloy] line's <c>hlod:</c> clause says on how many frames it ran.</summary>
-        HlodWalk,
 
         Count,
     }
@@ -756,8 +737,7 @@ public static class FrameZones
                 && (int)Zone.DemMdl == 47 && (int)Zone.DemOther == 48
                 && (int)Zone.Image == 49 && (int)Zone.TexRead == 50 && (int)Zone.TexDecode == 51
                 && (int)Zone.Bsp == 52 && (int)Zone.Buckets == 53 && (int)Zone.Bcn == 54
-                && (int)Zone.Count == 80
-                && System.Runtime.CompilerServices.Unsafe.SizeOf<FzZoneArray>() == Rows * (int)Zone.Count * sizeof(long)
+                && (int)Zone.Count == 76
                 && (int)Ev.Demands == 10 && (int)Ev.MdlDemands == 14 && (int)Ev.Count == 25;
         if (!ord) log.Info("FrameZones.SelfCheck: FAILED -- Zone/Ev ordinals drifted from Rust cx_core constants");
 

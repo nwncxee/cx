@@ -8,14 +8,10 @@ namespace CX.Alloy;
 /// <summary>The FSR sky golden's fixture: a summed fog volume of the golden's own, bound where a stage reads <c>uVFogVol</c>.</summary>
 public sealed unsafe partial class AlloyRenderer
 {
-    /// <summary>Bind <paramref name="total"/>, <paramref name="d"/> slices built through the identity camera, as this
-    /// frame's whole-fog volume until the next fog build; the null id takes it away and leaves nothing built. The
-    /// pass's own volumes are untouched.</summary>
-    internal static void VkFogFixture(ImageId total, int d)
-    {
-        RustHost.cxrs_alloy_fog_fixture(total.Value, d);
-        FogVolume.Refresh();
-    }
+    /// <summary>Bind <paramref name="total"/> as this frame's built fog volume on <paramref name="vk"/>; the null id
+    /// starts the fog's device state over.</summary>
+    internal static void VkFogFixture(VkBackend vk, ImageId total)
+        => _vkFog = total.IsNull ? new VkFogState() : new VkFogState { Dev = vk, Total = total, Built = true };
 
     /// <summary>The colour pass's device state for a <paramref name="w"/> x <paramref name="h"/> frame, its stand-in
     /// images among it, as a frame makes it; false when refused (logged).</summary>

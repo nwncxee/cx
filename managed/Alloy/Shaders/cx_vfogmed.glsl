@@ -12,7 +12,7 @@ uniform vec3 uVfFwd;        // the view direction, unit length: view depth is di
 // the area's fog ramp, radial from uVfOrigin, and reaches its full extinction at the end distance
 uniform vec4 uVfMed;
 uniform vec3 uVfOrigin;     // where the area's fog is measured from: the player's feet
-// The fog bank, metres above uVfOrigin (cx_alloy::fog prepare): x = whole up to here, y = then thinning by e every this
+// The fog bank, metres above uVfOrigin (FogVolume.BankFor): x = whole up to here, y = then thinning by e every this
 // much, z = its height (vfog.top, raised where the area's fog ends far off), w = vfog.top itself
 uniform vec4 uVfBank;
 uniform float uVfAerial;    // vfog.aerial, 0..1: how much of CX_VF_AERIAL_MAX the thin air above the bank carries

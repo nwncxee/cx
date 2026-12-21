@@ -111,17 +111,26 @@ internal static unsafe class FbPostStage
             ? 1f / p11 : DefaultNdcToView;
     }
 
-    /// <summary>The hosted draw's camera into <paramref name="t"/>, for a target <paramref name="w"/> x <paramref name="h"/>:
-    /// <c>m_view</c> and its inverse, the pixel and clip triples and <c>uNdcToView</c>. Rust writes them by name with the
-    /// engine's feature terms (<c>cx_alloy::stack::HostTerms</c>). Hot: allocates nothing.</summary>
-    internal static void CameraTerms(int w, int h, ref RustAlloyHostTerms t)
+    /// <summary>The hosted chain's members of a program's loose block.</summary>
+    internal readonly record struct VkLocs(AlloyRenderer.FeatLoc Feat, int View, int ViewInv, int Pixel, int Clip, int NdcToView);
+
+    /// <summary>...resolved inside that program's open resolve.</summary>
+    internal static VkLocs LocateVk() => new(Programs.FeatLocs(), LooseBlock.Loc("m_view"), LooseBlock.Loc("m_view_inv"),
+                                            LooseBlock.Loc("pixelParams"), LooseBlock.Loc("clipParams"), LooseBlock.Loc("uNdcToView"));
+
+    /// <summary><see cref="Prepare"/>'s terms into the open capture of the Vulkan stage: the engine's feature terms, the
+    /// view and its inverse, the pixel and clip triples. A native stage's images are not on Vulkan, so it never gets here.</summary>
+    internal static void WriteVk(in VkLocs l, int* viewport)
     {
-        t.View = _view;
-        if (!Matrix4x4.Invert(_view, out t.ViewInv)) t.ViewInv = Matrix4x4.Identity;
-        float fw = w > 0 ? w : 1f, fh = h > 0 ? h : 1f;
-        t.PixelParams = new Vector3(1f / fw, 1f / fh, fw / fh);
-        t.Clip = new Vector3(_near, _far, 1f - _near / MathF.Max(_far, 1e-6f));
-        t.NdcToView = _gl.NdcToView;
+        AlloyRenderer.FeatLoc feat = l.Feat;
+        AlloyRenderer.UploadFeatureTerms(in feat, viewport);
+        LooseBlock.Set(l.View, _view);
+        if (!Matrix4x4.Invert(_view, out Matrix4x4 inv)) inv = Matrix4x4.Identity;
+        LooseBlock.Set(l.ViewInv, inv);
+        float w = viewport[2] > 0 ? viewport[2] : 1f, h = viewport[3] > 0 ? viewport[3] : 1f;
+        LooseBlock.Set(l.Pixel, [1f / w, 1f / h, w / h]);
+        LooseBlock.Set(l.Clip, [_near, _far, 1f - _near / MathF.Max(_far, 1e-6f)]);
+        LooseBlock.Set(l.NdcToView, _gl.NdcToView);
     }
 
     /// <summary>The stage text: the environment the chain reads (inc_common/inc_uniforms as the fragment half
@@ -205,16 +214,6 @@ internal static unsafe class FbPostStage
               $"SetCamera falls back to DefaultNdcToView for non-perspective matrices (got {NdcToView})");
         }
         finally { _view = savedView; _near = savedNear; _far = savedFar; _gl.NdcToView = savedNdc; }
-        check.Expect(RustHost.cxrs_alloy_stack_hosted_abi_size(0) == (nuint)sizeof(RustAlloyFeatTerms)
-                  && RustHost.cxrs_alloy_stack_hosted_abi_size(1) == (nuint)sizeof(RustAlloyHostTerms),
-            $"the hosted stage's feature and host terms are {sizeof(RustAlloyFeatTerms)} and {sizeof(RustAlloyHostTerms)} bytes here and "
-          + $"{RustHost.cxrs_alloy_stack_hosted_abi_size(0)} and {RustHost.cxrs_alloy_stack_hosted_abi_size(1)} in Rust");
-        RustAlloyHostTerms cam = default;
-        CameraTerms(200, 100, ref cam);
-        check.Expect(cam.PixelParams == new Vector3(1f / 200f, 1f / 100f, 2f) && cam.NdcToView == _gl.NdcToView,
-          $"pixelParams is (1/w, 1/h, w/h) of the target, not {cam.PixelParams}");
-        CameraTerms(0, 0, ref cam);
-        check.Expect(cam.PixelParams == new Vector3(1f, 1f, 1f), "a target with no size reads as one pixel, never a division by zero");
         // The chain declares the cx frame uniforms itself, so a chain written for this build still compiles on one that sets nothing.
         check.Expect(!FbPostFs.Contains("cxOverlay") && !FbPostFs.Contains("cxFrame"), "the environment leaves the cx frame uniforms to the chain that reads them");
         check.Expect(FbPostFs.Contains("$POSTMASK$") && FbPostFs.Contains("$SQM$"), "the option tokens are in the text");

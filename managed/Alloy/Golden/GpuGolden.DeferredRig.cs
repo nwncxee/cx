@@ -40,9 +40,6 @@ internal sealed class DeferredRigScene
     internal float[] PartAlpha = [];
     /// <summary>The stock point-light curve alone: no near-field core, no subsurface leak, no wrap of either kind.</summary>
     internal bool Plain;
-    /// <summary>The froxel table built by the shipped light grid (<c>cx_alloy::light_grid</c>, its begin and record as
-    /// a frame calls them) into its own table, rather than dispatched here into the rig's.</summary>
-    internal bool RustGrid;
 }
 
 /// <summary>One pixel of a rig scene, in the order <c>CxRigPixel</c> reads it: the <c>CxGbuf</c> fields the twin packs,
@@ -141,8 +138,6 @@ public sealed unsafe partial class AlloyRenderer
     {
         public ImageId G0, G1, G2, Depth, Vis, Key, Hdr, Rec;
         public BufferId Lights, Counts, Idx, Movers, Stats, Draws, Chart, Pass, Def, LooseWalk, LooseFilm, LooseBuild, ZeroUbo, Read;
-        /// <summary>The froxel table the walk reads: the rig's own, or the light grid's, which the grid keeps.</summary>
-        public BufferId WalkCounts, WalkIdx, WalkMovers;
         public ImageId Tex2D, TexU2D, Tex2DArray, Depth2DArray, TexCube, TexCubeArray, DepthCubeArray, Tex3D;
         public SamplerId Linear, Shadow;
 
@@ -268,20 +263,12 @@ public sealed unsafe partial class AlloyRenderer
         cl.PushConstants(0, MemoryMarshal.AsBytes(new ReadOnlySpan<RigFillPush>(in fp)));
         cl.Dispatch((w + 7) / 8, (h + 7) / 8);
 
-        (f.WalkCounts, f.WalkIdx, f.WalkMovers) = (f.Counts, f.Idx, f.Movers);
-        if (sc.RustGrid)
-        {
-            if (!RigRustGrid(vk, cl, f, lights, log)) { vk.Destroy(cases); return null; }
-        }
-        else
-        {
-            cl.SetPipeline(build.Pipe);
-            cl.BindSet(0, new BindSet([new BufferBinding(VkGlsl.LooseBinding, f.LooseBuild)],
-                [new BufferBinding(SsboSlots.Lights, f.Lights), new BufferBinding(SsboSlots.ClusterCount, f.Counts),
-                 new BufferBinding(SsboSlots.ClusterIdx, f.Idx), new BufferBinding(SsboSlots.Movers, f.Movers),
-                 new BufferBinding(SsboSlots.LightStats, f.Stats)], default, default));
-            cl.Dispatch((RigGridX * RigGridY * RigGridZ + AlloyLights.GroupSize - 1) / AlloyLights.GroupSize);
-        }
+        cl.SetPipeline(build.Pipe);
+        cl.BindSet(0, new BindSet([new BufferBinding(VkGlsl.LooseBinding, f.LooseBuild)],
+            [new BufferBinding(SsboSlots.Lights, f.Lights), new BufferBinding(SsboSlots.ClusterCount, f.Counts),
+             new BufferBinding(SsboSlots.ClusterIdx, f.Idx), new BufferBinding(SsboSlots.Movers, f.Movers),
+             new BufferBinding(SsboSlots.LightStats, f.Stats)], default, default));
+        cl.Dispatch((RigGridX * RigGridY * RigGridZ + AlloyLights.GroupSize - 1) / AlloyLights.GroupSize);
 
         cl.ReadImages([f.G0, f.G1, f.G2, f.Depth, f.Vis, f.Key]);
         cl.SetPipeline(walk.Pipe);
@@ -303,41 +290,6 @@ public sealed unsafe partial class AlloyRenderer
         log.Info($"AlloyRenderer: rig frame {w}x{h}, {lights} lights, {sc.Cubes.Length} shadow cubes"
                + (sc.WalkOverride != null ? ", the walk from a content override" : ""));
         return px;
-    }
-
-    /// <summary>The light grid's table, volume and stages on <paramref name="vk"/> destroyed, after a golden's frames
-    /// through <see cref="DeferredRigScene.RustGrid"/>: the next frame makes them again.</summary>
-    internal static void RigGridRelease(VkBackend vk)
-    {
-        VkClusterDropPrograms(vk);
-        RustAlloyLightGridOut o;
-        RustHost.cxrs_alloy_light_grid_release(vk.Handle, &o);
-        _vkcl.Grid = o.View;
-    }
-
-    /// <summary>No mover spheres, at the length a frame sends: the rig's scenes have no moving caster.</summary>
-    private static readonly float[] RigSpheres = new float[CasterPass.MaxCubes * CasterPass.DynSpheres * 4];
-
-    /// <summary>The froxel build through the light grid's begin and record, as a frame calls them, at the table size a
-    /// frame asks for, over the rig's records and its build block; the walk then reads the grid's table. False
-    /// (logged) when the grid recorded nothing.</summary>
-    private static bool RigRustGrid(VkBackend vk, CommandList cl, RigFrame f, int lights, ExtenderLog log)
-    {
-        var g = new RustAlloyClusterFrame
-        {
-            Clusters = AlloyLights.Clusters, HeadWords = AlloyLights.ClusterHeadWords, Cap = AlloyLights.ClusterCap,
-            Group = AlloyLights.GroupSize, MoverFloats = RigSpheres.Length,
-            GridX = RigGridX, GridY = RigGridY, GridZ = RigGridZ, Lights = lights, Ran = 1,
-        };
-        // a generation no frame sends, so the zeros go up whatever a frame sent before
-        if (VkClusterBegin(vk, VkClusterOn(vk), ref g, log) == null
-            || !VkClusterRecord(cl, new BufferBinding(VkGlsl.LooseBinding, f.LooseBuild), f.Lights, RigSpheres, int.MinValue))
-        {
-            log.Info("AlloyRenderer: rig frame -- the light grid recorded no froxel build");
-            return false;
-        }
-        (f.WalkCounts, f.WalkIdx, f.WalkMovers) = (_vkcl.Grid.Counts, _vkcl.Grid.Idx, _vkcl.Grid.Movers);
-        return true;
     }
 
     /// <summary>The pass block, the deferred block and the three loose blocks, every term a literal of this rig.</summary>
@@ -434,9 +386,9 @@ public sealed unsafe partial class AlloyRenderer
                     {
                         SsboSlots.Draw => f.Draws,
                         SsboSlots.Lights => f.Lights,
-                        SsboSlots.ClusterCount => f.WalkCounts,
-                        SsboSlots.ClusterIdx => f.WalkIdx,
-                        SsboSlots.Movers => f.WalkMovers,
+                        SsboSlots.ClusterCount => f.Counts,
+                        SsboSlots.ClusterIdx => f.Idx,
+                        SsboSlots.Movers => f.Movers,
                         SsboSlots.Chart => f.Chart,
                         _ => f.Stats,
                     });

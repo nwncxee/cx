@@ -12,7 +12,7 @@ layout(std140, binding = 3) uniform CxCull
     vec4 uPlanes[6];
     vec4 uFogOrigin;  // xyz = the player's feet, w = 1 radial from it, 0 = view depth (as the fog)
     vec4 uCullEye;    // xyz = this pass's eye; w unused
-    // The volumetric fog's cull terms (cx_alloy::cull::stage), zero where the ramp draws: the wall hides a ray keeping
+    // The volumetric fog's cull terms (SceneFog.CullBank), zero where the ramp draws: the wall hides a ray keeping
     // `share` of the bank past x + y / share metres from uFogOrigin; z = the bank is whole up to here above it,
     // w = then thinning by e every this much.
     vec4 uFogBank;

@@ -269,21 +269,13 @@ internal static unsafe partial class LightmapBake
             // the programs really dropped: a GPU golden earlier in the run may have built them, and the calls below pass no list
             AlloyRenderer.VkLmDroppedForCheck(() =>
             {
-                RustAlloyLightmapView none = default;
-                check.Expect(!AlloyRenderer.VkLmBake(null!, ref none, 0, default, default, 0, default, 0, 0, default),
+                check.Expect(!AlloyRenderer.VkLmBake(null!, default, default, default, default, 0, default, default, 0, default, 0, 0, default),
                     "VkLmBake must return false rather than throw when bake programs are dropped");
-                check.Expect(!AlloyRenderer.VkLmEncode(null!, ref none, 0, 0, 0, 0, 0, 0),
+                check.Expect(!AlloyRenderer.VkLmEncode(null!, default, default, default, default, default, default, 0, 0, 0, 0, 0, 0),
                     "VkLmEncode must return false rather than throw when encoder program is dropped");
             });
         }
         finally { _vkb = vkbWas; }
-        // oracle: the Rust side's own sizes, which its tests hold to the hand-counted fields
-        nuint[] here = [(nuint)sizeof(RustAlloyLightmapView), (nuint)sizeof(RustAlloyLightmapOut), (nuint)sizeof(RustAlloyLightmapDraw),
-                        (nuint)sizeof(RustAlloyLightmapBakeFrame), (nuint)sizeof(RustAlloyLightmapEncodeFrame),
-                        (nuint)sizeof(RustAlloyLightmapCell), (nuint)sizeof(RustAlloyLightmapLists)];
-        for (byte w = 0; w < here.Length; w++)
-            check.Expect(RustHost.cxrs_alloy_lightmap_abi_size(w) == here[w],
-                         $"the lightmap mirror {w} is {here[w]} bytes here and {RustHost.cxrs_alloy_lightmap_abi_size(w)} in Rust");
         log.Info(check.Ok ? "LightmapBake.SelfCheck: passed" : "LightmapBake.SelfCheck: FAILED -- see above");
         return check.Ok;
     }

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Census of loose mutable statics in Rust host services, the Vulkan backend and the Rust Alloy passes: per .rs
-file under rust/cx_host/src/services/, rust/cx_vk/src/ and rust/cx_alloy/src/, the number of top-level mutable `static` items that are
+"""Census of loose mutable statics in Rust host services and the Vulkan backend: per .rs file under
+rust/cx_host/src/services/ and rust/cx_vk/src/, the number of top-level mutable `static` items that are
 not a lifetime owner (`...State` / `...Hooks` / `AreaSlot` / `AreaOwned`), a hook
 trampoline (`AtomicPtr`), or an immutable `KnobRef`.
 
@@ -11,7 +11,7 @@ import os
 import re
 import sys
 
-ROOTS = ("rust/cx_host/src/services", "rust/cx_vk/src", "rust/cx_alloy/src")
+ROOTS = ("rust/cx_host/src/services", "rust/cx_vk/src")
 
 STATIC_RE = re.compile(
     r"^\s*(?:pub(?:\([^)]*\))?\s+)?static\s+(mut\s+)?([A-Za-z_]\w*)\s*:\s*([^=;]+?)\s*=",

@@ -1073,7 +1073,7 @@ internal static unsafe partial class TexRegistry
                 _txiBlend[i] = blend;
                 _txiDecal[i] = decal;
                 CoverageSerial++;
-                BumpSerialLocked();
+                TableSerial++;
             }
             j.Clamp = _clamp[i];
             j.Nearest = _nearest[i];

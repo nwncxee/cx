@@ -17,18 +17,17 @@ namespace CX.Alloy;
 /// </summary>
 public sealed unsafe partial class AlloyRenderer
 {
-    /// <summary>The sky's Vulkan programs on one device, replaced whole with the device, and the lists a record hands
-    /// Rust, kept for their capacity.</summary>
+    /// <summary>The sky's Vulkan programs on one device, replaced whole with the device.</summary>
     private sealed class VkSkyState
     {
         public VkBackend? Dev;
         /// <summary>One translated program per hosted content stage, by resref (the native one's under its own); null for
         /// one that did not build (logged once, then the dome sits out).</summary>
         public readonly Dictionary<string, VkProg?> Hosted = new(StringComparer.Ordinal);
-        public readonly RustAlloySkyDome[] Domes = new RustAlloySkyDome[MaxSkyDraws];
-        /// <summary>The domes' loose blocks back to back, and their own sampled and storage images.</summary>
-        public byte[] Blocks = new byte[1 << 14];
-        public ImageBinding[] Own = new ImageBinding[64], Images = new ImageBinding[8];
+        public bool Live;
+        /// <summary>Domes that sat the frame out: a format the arena has not uploaded to Vulkan, a refused pipeline,
+        /// a full arena, or a stage Vulkan does not host. Named in the LIVE line.</summary>
+        public long SatOut;
     }
 
     private static VkSkyState _vkSky = new();
@@ -40,16 +39,13 @@ public sealed unsafe partial class AlloyRenderer
         if (k.Dev != vk) return;
         foreach (VkProg? cp in k.Hosted.Values) VkProgFree(vk, cp);
         k.Hosted.Clear();
-        // the pipelines went with the programs; the next record says LIVE again
-        RustHost.cxrs_alloy_programs_drop(vk.Handle, RustHost.PassSky);
+        k.Live = false;
     }
 
 
     /// <summary>The sky dome into <paramref name="cl"/>: its own pass over the scene colour and depth -- or layer
     /// <paramref name="layer"/> of <paramref name="into"/> over <paramref name="depth"/>, a probe face -- depth test on and
-    /// write off as GL's is, at window depth 1. The shim fills each dome's loose block and lists its own images; Rust
-    /// (<c>cx_alloy::sky</c>) makes the pipelines, stages the blocks and records the pass. False (logged) only when the
-    /// device refused the recording.</summary>
+    /// write off as GL's is, at window depth 1. False (logged) only when the device refused the recording.</summary>
     /// <param name="depthStore">Whether anything after this pass reads the depth it drew against.</param>
     private static bool VkRecordSky(VkBackend vk, CommandList cl, VkColourState s, in Matrix4x4 vp, int* viewport,
                                     float near, float far, ExtenderLog log, ImageId into = default, int layer = 0,
@@ -58,85 +54,53 @@ public sealed unsafe partial class AlloyRenderer
         if (_vkSky.Dev != vk) _vkSky = new VkSkyState { Dev = vk };
         VkSkyState k = _vkSky;
         if (_skyN == 0) return true;
-        int arena0 = s.ArenaUsed, nb = 0, no = 0, ni = 0;
-        var reads = default(VkRustReads);
-        RustAlloySkyDome[] domes = k.Domes;
+        CommandList side = s.Side!;
+        side.Reset();
+        int arena0 = s.ArenaUsed;
+        side.SetViewport(0, 0, viewport[2], viewport[3]);
+        if (!MeshArena.VkEbo.IsNull) side.BindIndexBuffer(MeshArena.VkEbo, IndexType.U16, 0);
+        // the dome sits AT the camera: a range collapsed onto the far plane under the nearer-or-equal test is what
+        // makes "after the opaque pass" mean "only where nothing was drawn"
+        side.SetDepthRange(WorldDepth.Clear, WorldDepth.Clear);
+        side.SetDepthState(new DepthState(true, false, WorldDepth.NearerOrEqual));
+        side.SetRasterState(new RasterState(CullMode.Back));
+        var push = new VkBatchPush { AlphaCut = -1f };
+        PipelineId pipe = default;
+        int fmtBound = -1;
+        long drawn = 0;
+        Span<int> count = stackalloc int[1], first = stackalloc int[1], baseVertex = stackalloc int[1];
         for (int i = 0; i < _skyN; i++)
         {
-            ref RustAlloySkyDome d = ref domes[i];
-            d = default;
             VkProg? p = _skProg[i] != 0 ? VkSkyHosted(k, _skProg[i], log)
                                         : s.Progs[(int)VkPrograms.Id.SkyDome];
             int fmt = _skFmt[i];
-            // a dome with no program or a format not on Vulkan goes over with none: Rust counts it out
-            if (p == null || (uint)fmt >= MeshArena.Formats || MeshArena.VkVbo((MeshArena.Fmt)fmt).IsNull) continue;
-            d.Prog = VkRustProg(vk, p);
-            if (d.Prog == 0) continue;
+            if (p == null || (uint)fmt >= MeshArena.Formats || MeshArena.VkVbo((MeshArena.Fmt)fmt).IsNull) { k.SatOut++; continue; }
+            PipelineId id = VkSkyPipeline(p, fmt, 1 + Math.Min(_skSrc[i], 7) * 8 + Math.Min(_skDst[i], 7), _capturing);
+            if (id.IsNull || !VkBindSky(side, p, i, vp, viewport, near, far, s.Slots)) { k.SatOut++; continue; }
+            if (id != pipe) { side.SetPipeline(id); pipe = id; }
+            if (fmt != fmtBound) { side.BindVertexBuffer(MeshArena.VkVbo((MeshArena.Fmt)fmt)); fmtBound = fmt; }
             int slot = _skyFirst + i;
-            d.Layout = s.Layouts[fmt];
-            d.Vertices = MeshArena.VkVbo((MeshArena.Fmt)fmt);
-            d.Src = (byte)Math.Clamp(_skSrc[i], 0, 7);
-            d.Dst = (byte)Math.Clamp(_skDst[i], 0, 7);
-            d.DrawBase = slot;
-            d.Count = _dCount[slot];
-            d.FirstIndex = (int)(_dOff[slot] / sizeof(ushort));
-            d.BaseVertex = _dBase[slot];
-            VkSkyFill(p, i, in vp, viewport);
-            VkRustRoom(ref k.Blocks, nb + p.Block.Length);
-            p.Block.CopyTo(k.Blocks.AsSpan(nb));
-            d.BlockAt = nb;
-            d.BlockLen = p.Block.Length;
-            nb += p.Block.Length;
-            VkBindPlan plan = p.Plan!;
-            VkRustRoom(ref k.Own, no + plan.Sampled.Length);
-            VkRustRoom(ref k.Images, ni + plan.Images.Length);
-            d.OwnAt = no;
-            d.ImagesAt = ni;
-            Span<int> tex = _skTex[i];
-            VkRustOwn(p, s, tex[0], tex[1..], k.Own, ref no, k.Images, ref ni);
-            d.OwnN = no - d.OwnAt;
-            d.ImagesN = ni - d.ImagesAt;
-            VkRustRead(p, ref reads);
+            push.DrawBase = slot;
+            side.PushConstants(0, MemoryMarshal.AsBytes(new ReadOnlySpan<VkBatchPush>(in push)));
+            count[0] = _dCount[slot];
+            first[0] = (int)(_dOff[slot] / sizeof(ushort));
+            baseVertex[0] = _dBase[slot];
+            side.DrawIndexedMulti(count, first, baseVertex);
+            drawn++;
+            Counters._batches++;
+            Counters._draws++;
         }
-        VkRustStage(in reads, viewport, near, far, out int pass, out int engine);
-        VkRustBinds(s, in reads, pass, engine, s.Slots, out RustAlloyFrameBinds binds);
-        var f = new RustAlloySkyPassFrame
+        if (drawn == 0) return true;
+        Span<ColorAttachment> colors = stackalloc ColorAttachment[1];
+        colors[0] = new ColorAttachment(into.IsNull ? s.Hdr : into, 0, layer, LoadOp.Load, StoreOp.Store, default);
+        VkFlushPass(cl, side, arena0, new RenderPassDesc(colors, new DepthAttachment(depth.IsNull ? s.Depth : depth, 0, 0,
+                                                                                      LoadOp.Load, depthStore, WorldDepth.Clear)),
+                    writesDepth: false);
+        if (!k.Live)
         {
-            Color = into.IsNull ? s.Hdr : into, Layer = layer, Depth = depth.IsNull ? s.Depth : depth,
-            ViewportW = viewport[2], ViewportH = viewport[3], Index = MeshArena.VkEbo,
-            // the dome sits AT the camera: a range collapsed onto the far plane under the nearer-or-equal test is what
-            // makes "after the opaque pass" mean "only where nothing was drawn"
-            DepthClear = WorldDepth.Clear, Compare = (byte)WorldDepth.NearerOrEqual,
-            DepthStore = (byte)depthStore, Probe = _capturing ? (byte)1 : (byte)0,
-        };
-        RustAlloySkyPassOut o;
-        byte rec;
-        fixed (RustAlloySkyDome* pd = domes)
-        fixed (byte* pb = k.Blocks, pa = s.ArenaBytes)
-        fixed (ImageBinding* po = k.Own, pi = k.Images)
-        {
-            var lists = new RustAlloySkyPassLists
-            {
-                Domes = pd, Blocks = pb, Sampled = po, Images = pi, NDomes = _skyN, NBlocks = nb, NSampled = no, NImages = ni,
-            };
-            var arena = new RustAlloyArena { Bytes = pa, Cap = ArenaCap, From = arena0, Used = s.ArenaUsed, Align = s.Align, Buffer = s.Arena };
-            rec = RustHost.cxrs_alloy_sky_record(vk.Handle, &f, &lists, &binds, &arena, &o);
-            s.ArenaUsed = arena.Used;
-        }
-        if (rec != RustHost.PassRecorded)
-        {
-            // a block staged for this call that no upload carried is staged again by its next reader
-            if (s.PassAt >= arena0) s.PassAt = -1;
-            if (s.EngineAt >= arena0) s.EngineAt = -1;
-            return rec != RustHost.PassFailed;
-        }
-        cl.AppendRust(o.Bytes);
-        if (o.Drawn > 0)
-        {
-            if (f.Depth == s.Depth) s.WorldPasses++;
-            Counters._batches += o.Drawn;
-            Counters._draws += o.Drawn;
-            VkBindTally.Count(VkBindBy.Effects, o.Drawn);
+            k.Live = true;
+            log.Always($"AlloyRenderer: the Vulkan sky is LIVE -- {drawn} of {_skyN} staged domes drawn"
+                     + (k.SatOut > 0 ? $", {k.SatOut} sat out (logged above)" : ""));
         }
         return true;
     }
@@ -173,10 +137,46 @@ public sealed unsafe partial class AlloyRenderer
         return p;
     }
 
-    /// <summary>Dome <paramref name="i"/>'s terms into its program's loose block: the per-pass terms the stage's own
-    /// uniforms carry and the per-draw ones its <c>Draw</c> does.</summary>
-    private static void VkSkyFill(VkProg p, int i, in Matrix4x4 vp, int* viewport)
+    /// <summary>The sky's pipeline for <paramref name="p"/> drawing arena format <paramref name="fmt"/> under blend
+    /// <paramref name="blend"/>, made on first ask; a <paramref name="probe"/> face's keeps the target's alpha, the
+    /// capture's distance, which the dome -- infinitely far -- leaves at the clear. Depth clamp is the one state GL's sky sets that the seam cannot
+    /// record, so it is baked here: without it a composed sky matrix clips the dome into a hole at the horizon.</summary>
+    private static PipelineId VkSkyPipeline(VkProg p, int fmt, int blend, bool probe)
     {
+        long key = fmt | (long)blend << 8 | SkyPipeKey | (probe ? SkyProbeKey : 0);
+        if (p.Pipes.TryGetValue(key, out PipelineId id)) return id;
+        VkColourState s = _vkc;
+        var d = new PipelineDesc
+        {
+            Vs = p.Vs, Fs = p.Fs, Layout = s.Layouts[fmt], Topo = Topology.Triangles,
+            Raster = new RasterState(CullMode.Back, false, false, true),
+            Depth = new DepthState(true, false, WorldDepth.NearerOrEqual),
+            Label = $"vk sky {p.Label} {(MeshArena.Fmt)fmt} blend {blend}",
+        };
+        d.Targets.ColorCount = 1;
+        d.Targets.Colors[0] = Format.Rgba16F;
+        d.Targets.Depth = Format.D32F;
+        d.Targets.Samples = 1;
+        BlendFactor src = VkFactor((blend - 1) >> 3), dst = VkFactor((blend - 1) & 7);
+        d.Blend[0] = probe ? new AttachmentBlend(true, src, dst, BlendFactor.Zero, BlendFactor.One)
+                           : new AttachmentBlend(true, src, dst, src, dst);
+        id = s.Dev!.CreatePipeline(in d);
+        p.Pipes[key] = id;
+        return id;
+    }
+
+    /// <summary>The bit that keeps a sky pipeline's key out of <see cref="VkPipeline"/>'s space, whose keys carry a
+    /// format, a target set and a blend pair and never reach it.</summary>
+    private const long SkyPipeKey = 1L << 32;   // not-an-offset: a cache-key tag
+    /// <summary>The bit that keys a probe face's sky pipeline apart from the screen's.</summary>
+    private const long SkyProbeKey = 1L << 33;   // not-an-offset: a cache-key tag
+
+    /// <summary>One dome's bind: the per-pass terms the stage's own uniforms carry and the per-draw ones its
+    /// <c>Draw</c> does, captured into the program's loose block, then the bind set with the material's engine
+    /// textures on their units. False (logged) when the frame's uniform arena is full.</summary>
+    private static bool VkBindSky(CommandList side, VkProg p, int i, in Matrix4x4 vp, int* viewport, float near, float far, BufferId slots)
+    {
+        VkColourState s = _vkc;
         Array.Clear(p.Block);
         LooseBlock.Capture(p.Members, p.Block);
         try
@@ -211,5 +211,16 @@ public sealed unsafe partial class AlloyRenderer
             VkStageFrame(p);
         }
         finally { LooseBlock.EndCapture(); }
+        int pass = -1;
+        if (p.ReadsPass)
+        {
+            StagePass(viewport, near, far);
+            pass = VkArenaPass();
+        }
+        int loose = VkArena(p.Block);
+        if (loose < 0 || (p.ReadsPass && pass < 0) || (p.ReadsEngine && VkEngine() < 0)) return false;
+        Span<int> tex = _skTex[i];
+        VkBindSet(side, p, s, loose, pass, slots, tex[0], tex[1..]);
+        return true;
     }
 }

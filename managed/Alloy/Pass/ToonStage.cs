@@ -87,12 +87,25 @@ internal static unsafe class ToonStage
     private static (float Ink, float Depth, float Colour, float Hard) Dials()
         => ResolveDials(Post.ToonInk.V, DepthEdge, ColorEdge, Hardness);
 
-    /// <summary><see cref="Prepare"/>'s terms into Rust's stage frame (the stack draws the stage there). Hot: allocates nothing.</summary>
-    internal static void TermsVk(ref RustAlloyStageFrame f)
+    /// <summary>The stage's terms on its Vulkan program, -1 where the program does not read one.</summary>
+    internal readonly record struct VkLocs(int Proj, int Bands, int Ink, int Edge, int DepthThresh, int ColorThresh, int Hardness);
+
+    /// <summary>...resolved inside that program's open resolve.</summary>
+    internal static VkLocs LocateVk(GuiVkProg p)
+        => new(p.Loc("uProj"), p.Loc("uBands"), p.Loc("uInk"), p.Loc("uEdge"), p.Loc("uDepthThresh"), p.Loc("uColorThresh"),
+               p.Loc("uHardness"));
+
+    /// <summary><see cref="Prepare"/>'s terms into the open capture of the Vulkan stage. Hot: allocates nothing.</summary>
+    internal static void WriteVk(in VkLocs l)
     {
         (float ink, float depth, float colour, float hard) = Dials();
-        f.Proj = _proj;
-        (f.Bands, f.Ink, f.Edge, f.DepthThresh, f.ColorThresh, f.Hardness) = (Post.ToonBands.V, ink, Post.ToonEdge.V, depth, colour, hard);
+        LooseBlock.Set(l.Proj, _proj);
+        LooseBlock.Set(l.Bands, Post.ToonBands.V);
+        LooseBlock.Set(l.Ink, ink);
+        LooseBlock.Set(l.Edge, Post.ToonEdge.V);
+        LooseBlock.Set(l.DepthThresh, depth);
+        LooseBlock.Set(l.ColorThresh, colour);
+        LooseBlock.Set(l.Hardness, hard);
     }
 
     /// <summary>The stage text. Display space in, display space out; depth taps step by <c>uDepth</c> texels and

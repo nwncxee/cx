@@ -14,8 +14,7 @@ namespace CX.Alloy;
 /// <summary>
 /// The emitter pass (<see cref="PassId.ParticlesOwned"/>) on Vulkan: <see cref="Particles"/>' own records and
 /// draw-order list, drawn through the same stages GL compiles, six vertices a particle expanded from the vertex
-/// index, over the scene colour after the water and additive classes. The groups are recorded by the world pass
-/// (Rust), one direct plain batch a group on the particle layers' targets; C# stages the blocks and the buffers.
+/// index, over the scene colour after the water and additive classes.
 /// </summary>
 public sealed unsafe partial class AlloyRenderer
 {
@@ -28,15 +27,16 @@ public sealed unsafe partial class AlloyRenderer
         public int PrewarmStep;
         public BufferId Recs, Idx;
         public long RecCap, IdxCap;
-        /// <summary>A class whose pipeline the world pass made: punch-through writes depth, blended and additive blend over.</summary>
-        public readonly bool[] ClassLive = new bool[3];
+        /// <summary>A pipeline per class: punch-through writes depth, blended and additive blend over.</summary>
+        public readonly PipelineId[] Pipes = new PipelineId[3];
         public SamplerId Samp;
-        /// <summary>The bindings of the program's texture and scene depth, and of the velocity program's texture (-1 none).</summary>
-        public int TexSlot = -1, DepthSlot = -1, MTexSlot = -1;
+        public CommandList? Side;
         public int View = -1, Proj = -1, Eye = -1, Add = -1, React = -1, Lit = -1, Emis = -1, Viz = -1, Soft = -1;
         public int SunMedia = -1, LocalMedia = -1, Cubes = -1;
         /// <summary>The velocity arm: the same stages with the motion define, re-issuing this frame's groups.</summary>
         public VkProg? Motion;
+        public PipelineId MotionPipe;
+        public CommandList? MotionSide;
         public bool MotionTried, MotionLive;
         public int MView = -1, MProj = -1, MEye = -1, MAdd = -1, MPrevVp = -1, MJitter = -1, MSize = -1;
         /// <summary>The frame the pass last drew in, its group count, and the camera it drew with.</summary>
@@ -58,24 +58,21 @@ public sealed unsafe partial class AlloyRenderer
     {
         VkPartState s = _vkPart;
         if (s.Dev != vk) return;
-        Array.Clear(s.ClassLive);
+        for (int i = 0; i < s.Pipes.Length; i++) { vk.Destroy(s.Pipes[i]); s.Pipes[i] = default; }
         VkProgFree(vk, s.Prog); s.Prog = null;
         s.Tried = false;
         s.PrewarmStep = 0;
+        vk.Destroy(s.MotionPipe); s.MotionPipe = default;
         VkProgFree(vk, s.Motion); s.Motion = null;
         s.MotionTried = false;
     }
 
+    /// <summary>Room for the pass's binds and draws: a bind and a draw a group.</summary>
+    private const int PartArenaBytes = 1 << 16;
+
     /// <summary>Class <paramref name="cls"/>'s depth: every class tests the scene's target and only punch-through
-    /// writes it. The per-group state and the flush both read it here.</summary>
+    /// writes it. The pipeline, the per-group state and the flush all read it here.</summary>
     private static DepthState VkPartDepth(int cls) => new(true, cls == Particles.VkPunch, WorldDepth.NearerOrEqual);
-
-    /// <summary>Class <paramref name="cls"/>'s engine blend pair (<c>1 + src * 8 + dst</c>): blended over by its alpha,
-    /// additive added by it, punch-through none.</summary>
-    internal static int VkPartBlend(int cls) => cls == Particles.VkPunch ? 0 : cls == Particles.VkAdd ? 1 + 0 * 8 + 2 : 1 + 0 * 8 + 1;
-
-    /// <summary>The layer class <paramref name="cls"/> draws into: the glow layer for the additive class, else the scene.</summary>
-    private static VkTargets VkPartTargets(int cls) => Particles.VkInGlow(cls) ? VkTargets.ParticlesGlow : VkTargets.Particles;
 
     /// <summary>The emitter pass into <paramref name="cl"/>. Nothing when no emitter placed a particle; false only when
     /// the device refused an upload (the frame then refuses, as every other Vulkan pass does).</summary>
@@ -102,6 +99,7 @@ public sealed unsafe partial class AlloyRenderer
             ReadOnlySpan<ImageId> read = [c.DepthRead];
             cl.ReadImages(read);
         }
+        CommandList side = s.Side!;
         ReadOnlySpan<ColorAttachment> scene = [new(c.Hdr, 0, 0, LoadOp.Load, StoreOp.Store, default), VkReactiveAttach(c)];
         // the additive meshes' pass opened the layer this frame when it ran
         LoadOp glowOpen = c.GlowSeq == FrameSeq ? LoadOp.Load : LoadOp.Clear;
@@ -109,15 +107,15 @@ public sealed unsafe partial class AlloyRenderer
         for (int layer = 0; layer < 2; layer++)
         {
             bool additive = layer == 1;
-            VkWorldBegin(additive ? WorldKindParticlesGlow : WorldKindParticles);
+            side.Reset();
             int arena0 = c.ArenaUsed;
-            int drew = VkPartGroups(s, c, &v, &p, eye, lit, soft, viewport, near, far, groups, additive, out bool punched);
-            if (drew <= 0) VkWorldAbandon(arena0);
+            side.SetViewport(0, 0, viewport[2], viewport[3]);
+            int drew = VkPartGroups(side, s, c, &v, &p, eye, lit, soft, viewport, near, far, groups, additive, out bool punched);
             if (drew < 0) return false;
             if (drew == 0) continue;
             if (additive) c.GlowSeq = FrameSeq;
-            if (!VkWorldFlush(cl, c, arena0, additive ? glow : scene, new DepthAttachment(c.Depth, 0, 0, LoadOp.Load, StoreOp.Store, WorldDepth.Clear),
-                              viewport[2], viewport[3], indirect: false, phase: 0, writesDepth: punched)) return false;
+            VkFlushPass(cl, side, arena0, new RenderPassDesc(additive ? glow : scene,
+                        new DepthAttachment(c.Depth, 0, 0, LoadOp.Load, StoreOp.Store, WorldDepth.Clear)), writesDepth: punched);
         }
         s.DrewSeq = FrameSeq; s.DrewGroups = groups; s.DrewView = v; s.DrewProj = p; s.DrewEye = eye;
         if (!s.Live)
@@ -129,17 +127,16 @@ public sealed unsafe partial class AlloyRenderer
         return true;
     }
 
-    /// <summary>This frame's groups of one layer as world batches: the additive class alone (<paramref name="additive"/>),
-    /// which draws into the glow layer, or every other class, which draws into the scene. A bind is listed when a
-    /// group's blocks or texture differ from the group before. The count of groups listed, or -1 when the arena is
-    /// full; <paramref name="punched"/> says a group writes depth.</summary>
-    private static int VkPartGroups(VkPartState s, VkColourState c, Matrix4x4* v, Matrix4x4* p, Vector3 eye,
+    /// <summary>This frame's groups of one layer into <paramref name="side"/>: the additive class alone
+    /// (<paramref name="additive"/>), which draws into the glow layer, or every other class, which draws into the scene.
+    /// The count of groups drawn, or -1 when the arena is full; <paramref name="punched"/> says a group wrote depth.</summary>
+    private static int VkPartGroups(CommandList side, VkPartState s, VkColourState c, Matrix4x4* v, Matrix4x4* p, Vector3 eye,
                                     bool lit, bool soft, int* viewport, float near, float far, int groups, bool additive,
                                     out bool punched)
     {
-        int drew = 0, prevLoose = -1, prevPass = -1;
+        int cls = -1, drew = 0, prevLoose = -1, prevPass = -1;
         long prevTex = -1;
-        bool bound = false;
+        bool? cull = null;
         punched = false;
         // Hoist invariant per-layer loose block bytes: within one VkPartGroups call, only groupLit and Emissive vary.
         bool unlitBuilt = false, litBuilt = false;
@@ -148,8 +145,19 @@ public sealed unsafe partial class AlloyRenderer
         for (int gi = 0; gi < groups; gi++)
         {
             Particles.VkGroup g = Particles.VkGroupAt(gi);
-            if (g.Parts == 0 || Particles.VkInGlow(g.Cls) != additive || !s.ClassLive[g.Cls]) continue;
-            int cls = g.Cls;
+            if (g.Parts == 0 || Particles.VkInGlow(g.Cls) != additive) continue;
+            PipelineId pipe = s.Pipes[g.Cls];
+            if (pipe.IsNull) continue;
+            bool rebound = g.Cls != cls;
+            if (rebound)
+            {
+                cls = g.Cls;
+                side.SetPipeline(pipe);
+                side.SetDepthState(VkPartDepth(cls));
+                VkPartPushCut(side, cls);
+            }
+            if (VkPartCullMoves(ref cull, g.Cull, rebound))
+                side.SetRasterState(new RasterState(g.Cull ? CullMode.Back : CullMode.None));
             bool groupLit = lit && cls == Particles.VkBlend;
             int loose = groupLit
                 ? VkPartStageBlock(s, v, p, eye, g.Emissive, true, additive, soft, viewport, near, far,
@@ -160,20 +168,36 @@ public sealed unsafe partial class AlloyRenderer
             if (loose < 0 || (groupLit && pass < 0)) return -1;
             if (loose != prevLoose || pass != prevPass || (long)g.Tex != prevTex)
             {
-                bound = VkPartWorldBind(s, s.Prog!, s.TexSlot, c, loose, pass, g.Tex, soft);
+                VkPartBind(side, s, s.Prog!, c, loose, pass, g.Tex, soft);
                 prevLoose = loose; prevPass = pass; prevTex = g.Tex;
             }
-            if (!bound) continue;
-            VkWorldDirect(g.Start * 6, g.Parts * 6, g.Cull, VkPartDepth(cls), VkPartTargets(cls), VkPartBlend(cls), VkPartCut(cls));
+            side.Draw(g.Parts * 6, 1, g.Start * 6, 0);
             punched |= VkPartDepth(cls).Write;
             drew++;
         }
         return drew;
     }
 
-    /// <summary>A class's alpha cut: GL's fAlphaDiscardValue, 0.2 for punch-through and off for every other. It rides in the
-    /// batch's push block, where the translation puts uAlphaCut: a loose-block write would land nowhere.</summary>
+    /// <summary>A class's alpha cut: GL's fAlphaDiscardValue, 0.2 for punch-through and off for every other.</summary>
     internal static float VkPartCut(int cls) => cls == Particles.VkPunch ? Particles.VkPunchCut : Particles.VkNoCut;
+
+    /// <summary>A group's cut into the push block, where the translation puts uAlphaCut: a loose-block write would land
+    /// nowhere, and the stage would discard by whatever cut the frame's last batch pushed (0.2 hard-cuts soft smoke).</summary>
+    private static void VkPartPushCut(CommandList side, int cls)
+    {
+        var push = new VkBatchPush { AlphaCut = VkPartCut(cls) };
+        side.PushConstants(0, MemoryMarshal.AsBytes(new ReadOnlySpan<VkBatchPush>(in push)));
+    }
+
+    /// <summary>Does a group set its cull? When it differs from the one last set, and after every pipeline bind: the bind
+    /// restates the pipeline's own raster state, which culls nothing, so the cull set before it is gone.</summary>
+    internal static bool VkPartCullMoves(ref bool? cull, bool groupCull, bool rebound)
+    {
+        if (rebound) cull = null;
+        if (cull == groupCull) return false;
+        cull = groupCull;
+        return true;
+    }
 
     /// <summary>Stage a particle group's loose block from a once-captured layer template, updating only <c>uEmissive</c>
     /// and reusing prior arena slices when emissive matches.</summary>
@@ -244,32 +268,44 @@ public sealed unsafe partial class AlloyRenderer
                    + $"untextured quads ({s.NoTex} such bind(s) so far)");
     }
 
-    /// <summary>A bind for the groups after it (<see cref="VkWorldOwnBind"/>): the loose and pass blocks, the record and
-    /// order buffers, the group's texture at <paramref name="texSlot"/> (the white stand-in, counted, for one Vulkan has
-    /// no copy of), and the depth copy when <paramref name="soft"/>; the frame's light table and froxel lists, and the
-    /// stand-ins for the rest, are the world's. False for a program Rust refused.</summary>
-    private static bool VkPartWorldBind(VkPartState s, VkProg p, int texSlot, VkColourState c, int loose, int pass, uint tex, bool soft)
+    /// <summary>The pass's bind set: the loose and pass blocks, the record and order buffers, the group's texture (the
+    /// white stand-in, counted, for one Vulkan has no copy of), the depth copy, and the stand-ins for the rest.</summary>
+    private static void VkPartBind(CommandList side, VkPartState s, VkProg p, VkColourState c, int loose, int pass, uint tex, bool soft)
     {
-        Span<ImageBinding> own = stackalloc ImageBinding[2];
-        int n = 0;
-        if (texSlot >= 0)
-        {
-            ImageId img = tex != 0 ? VkTextures.Image((int)tex) : default;
-            SamplerId ownSamp = img.IsNull ? default : VkTextures.SamplerId((int)tex);
-            if (img.IsNull) { s.NoTex++; VkPartNoTex(s, tex); img = VkTextures.Image(OwnedTextures.WhiteTid()); }
-            own[n++] = new ImageBinding((uint)texSlot, img.IsNull ? c.Tex2D : img, VkPartSampler(Particles.OwnedSampler, s.Samp, ownSamp));
-        }
-        if (soft && s.DepthSlot >= 0) own[n++] = new ImageBinding((uint)s.DepthSlot, c.DepthRead);
-        ReadOnlySpan<BufferBinding> storage = [new(Particles.BindRecs, s.Recs), new(Particles.BindIdx, s.Idx)];
-        return VkWorldOwnBind(p, loose, storage, pass, 0, own[..n]);
-    }
-
-    /// <summary>The binding of program <paramref name="p"/>'s sampler <paramref name="name"/>, -1 when it declares none.</summary>
-    private static int VkPartSlot(VkProg p, string name)
-    {
+        Span<BufferBinding> ubo = stackalloc BufferBinding[12];
+        Span<BufferBinding> ssbo = stackalloc BufferBinding[16];
+        Span<ImageBinding> sampled = stackalloc ImageBinding[48];
+        int nu = 0, ns = 0, nt = 0;
         foreach (VkOpaque o in p.Opaques)
-            if (o.Set == 0 && o.Kind == VkBindKind.Sampled && o.Name == name) return (int)o.Binding;
-        return -1;
+        {
+            if (o.Set != 0) continue;
+            switch (o.Kind)
+            {
+                case VkBindKind.UniformBlock:
+                    ubo[nu++] = o.Binding == UboSlots.Loose ? new BufferBinding(o.Binding, c.Arena, loose, p.Block.Length)
+                              : o.Binding == UboSlots.Pass && pass >= 0 ? new BufferBinding(o.Binding, c.Arena, pass, PassBytes)
+                              : new BufferBinding(o.Binding, c.ZeroUbo);
+                    break;
+                case VkBindKind.StorageBlock:
+                    ssbo[ns++] = new BufferBinding(o.Binding, VkPartStorage(o.Binding, _capturing, s.Recs, s.Idx, VkDeferredLights(),
+                                                                            VkClusterCounts, VkClusterIdx, VkMovers) ?? c.ZeroSsbo);
+                    break;
+                case VkBindKind.Sampled when o.Name == "uTex":
+                    ImageId img = tex != 0 ? VkTextures.Image((int)tex) : default;
+                    SamplerId own = img.IsNull ? default : VkTextures.SamplerId((int)tex);
+                    if (img.IsNull) { s.NoTex++; VkPartNoTex(s, tex); img = VkTextures.Image(OwnedTextures.WhiteTid()); }
+                    sampled[nt++] = new ImageBinding(o.Binding, img.IsNull ? c.Tex2D : img, VkPartSampler(Particles.OwnedSampler, s.Samp, own));
+                    break;
+                case VkBindKind.Sampled when o.Name == "uSceneDepth" && soft:
+                    sampled[nt++] = new ImageBinding(o.Binding, c.DepthRead);
+                    break;
+                case VkBindKind.Sampled:
+                    sampled[nt++] = VkSampled(o, c, 0);
+                    break;
+            }
+        }
+        VkBindTally.Count(VkBindBy.Effects);
+        side.BindSet(0, new BindSet(ubo[..nu], ssbo[..ns], sampled[..nt], default));
     }
 
     /// <summary>The particle stages as the colour pass draws them, translated for Vulkan.</summary>
@@ -277,12 +313,23 @@ public sealed unsafe partial class AlloyRenderer
         => WorldDepth.Translate(ShaderResource.Tokens(ShaderSource.Get("cx_part_v.glsl")),
                                 ShaderResource.Tokens(ShaderSource.Get("cx_part_f.glsl")), VkPrograms.Units);
 
+    /// <summary>The buffer the particle stages read at storage <paramref name="binding"/>: the records, the draw order, and
+    /// the frame's light table and froxel lists the lit vertex stage walks; null leaves the stand-in.</summary>
+    internal static BufferId? VkPartStorage(uint binding, bool capturing, BufferId recs, BufferId idx, BufferId lights,
+                                            BufferId counts, BufferId clIdx, BufferId movers)
+        => binding switch
+        {
+            Particles.BindRecs => recs,
+            Particles.BindIdx => idx,
+            _ => VkLitTable(binding, capturing, lights, counts, clIdx, movers),
+        };
+
     /// <summary>The sampler a group's texture is read through: its own (its levels and its wrap), or the pass's
     /// un-mipmapped clamp one under <c>particles.sampler</c> or for a texture that has none (the stand-in).</summary>
     internal static SamplerId VkPartSampler(bool owned, SamplerId pass, SamplerId texture)
         => owned || texture.IsNull ? pass : texture;
 
-    /// <summary>Under the loading hold: step the particle program and its three class pipelines (the world pass's) within
+    /// <summary>Under the loading hold: step the particle program and its three class pipelines within
     /// <paramref name="deadlineTicks"/>. True when done (or disabled/refused).</summary>
     internal static bool VkPartPrewarmStep(VkBackend vk, long deadlineTicks, ExtenderLog log)
     {
@@ -305,6 +352,7 @@ public sealed unsafe partial class AlloyRenderer
     {
         if (s.PrewarmStep == 0)
         {
+            s.Side ??= new CommandList("vulkan particles", PartArenaBytes, log);
             if (s.Samp.IsNull) s.Samp = vk.CreateSampler(new SamplerDesc(Filter.Linear, Filter.Linear, MipMode.None, Wrap.Clamp));
             VkProg? p = VkBuild(vk, VkPartText(), "particles", false, log);
             if (p != null)
@@ -317,7 +365,6 @@ public sealed unsafe partial class AlloyRenderer
                     s.Cubes = LooseBlock.Loc("uLocalCubes");
                 });
             s.Prog = p;
-            if (p != null) { s.TexSlot = VkPartSlot(p, "uTex"); s.DepthSlot = VkPartSlot(p, "uSceneDepth"); }
             if (p == null)
             {
                 s.Tried = true;
@@ -329,14 +376,30 @@ public sealed unsafe partial class AlloyRenderer
             s.PrewarmStep = 1;
             if (Stopwatch.GetTimestamp() >= deadlineTicks) return false;
         }
-        while (s.PrewarmStep <= s.ClassLive.Length)
+        while (s.PrewarmStep <= s.Pipes.Length)
         {
             int cls = s.PrewarmStep - 1;
             VkProg p = s.Prog!;
-            s.ClassLive[cls] = VkWorldPlainPipeline(vk, p, false, VkPartTargets(cls), VkPartBlend(cls));
-            if (!s.ClassLive[cls])
+            var d = new PipelineDesc
             {
-                Array.Clear(s.ClassLive);
+                Vs = p.Vs, Fs = p.Fs, Topo = Topology.Triangles, Raster = new RasterState(CullMode.None),
+                Depth = VkPartDepth(cls), Label = $"{PipeFeatures.Particles}class {cls}",
+            };
+            d.Targets.ColorCount = 2;
+            d.Targets.Colors[0] = Particles.VkInGlow(cls) ? Format.Rgba8 : Format.Rgba16F;
+            d.Targets.Colors[1] = Format.R8;
+            d.Targets.Depth = Format.D32F;
+            d.Targets.Samples = 1;
+            if (cls != Particles.VkPunch)
+            {
+                BlendFactor dst = cls == Particles.VkAdd ? BlendFactor.One : BlendFactor.OneMinusSrcAlpha;
+                d.Blend[0] = new AttachmentBlend(true, BlendFactor.SrcAlpha, dst, BlendFactor.SrcAlpha, dst);
+            }
+            d.Blend[1] = ReactiveBlend(p);
+            s.Pipes[cls] = vk.CreatePipeline(in d);
+            if (s.Pipes[cls].IsNull)
+            {
+                for (int j = 0; j < s.Pipes.Length; j++) { vk.Destroy(s.Pipes[j]); s.Pipes[j] = default; }
                 VkProgFree(vk, p);
                 s.Prog = null;
                 s.Tried = true;
@@ -346,7 +409,7 @@ public sealed unsafe partial class AlloyRenderer
                 return true;
             }
             s.PrewarmStep++;
-            if (s.PrewarmStep <= s.ClassLive.Length && Stopwatch.GetTimestamp() >= deadlineTicks) return false;
+            if (s.PrewarmStep <= s.Pipes.Length && Stopwatch.GetTimestamp() >= deadlineTicks) return false;
         }
         s.Tried = true;
         return true;

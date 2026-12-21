@@ -1,5 +1,4 @@
 using System;
-using System.Collections.Generic;
 using CX.Framework;
 using CX.Graphics;
 using CX.Graphics.Rhi;
@@ -10,153 +9,135 @@ namespace CX.Alloy;
 /// <summary>
 /// The sky-visibility bake (<see cref="PassId.SkyMap"/>) on Vulkan: the overhead depth view lands in the caster flush
 /// like any other, then <see cref="SkyView"/>'s one dispatch turns it into the map the lit stage reads as
-/// <c>uSkyMap</c>, once per area and again when the static set changes. The map, the stage's pipeline and the
-/// recording are Rust's (<c>cx_alloy::sky_view</c>); this compiles the stage and splices what Rust records.
+/// <c>uSkyMap</c>, once per area and again when the static set changes.
 /// </summary>
 public sealed unsafe partial class AlloyRenderer
 {
-    /// <summary>A bake's rounds: a program load, the evictions <c>VkBackend.MakeRoom</c> may ask for (64), its last
-    /// try, and the record that lands. A loop past it is a Rust answer that never settles: the area goes unbaked.</summary>
-    private const int VkSkyMaxRounds = 72;
+    /// <summary>The bake's stage and map on one device, replaced whole with the device.</summary>
+    private sealed class VkSkyViewState
+    {
+        public VkBackend? Dev;
+        public VkDefStage? Bake;
+        public bool Tried, Live, Valid;
+        public ImageId Map;
+        public int Size = -1, Z = -1, Fit = -1;
+        /// <summary>The map's move-backs as last seen.</summary>
+        public int MapMoves;
+    }
+
+    private static VkSkyViewState _vkSkyView = new();
 
     /// <summary>Drop the compiled sky-visibility compute stage on <paramref name="vk"/> while preserving the baked map image.</summary>
-    private static void VkSkyViewDropPrograms(VkBackend vk) => RustHost.cxrs_alloy_programs_drop(vk.Handle, RustHost.PassSkyView);
+    private static void VkSkyViewDropPrograms(VkBackend vk)
+    {
+        VkSkyViewState s = _vkSkyView;
+        if (s.Dev != vk) return;
+        VkDefStageFree(vk, ref s.Bake);
+        s.Tried = false;
+    }
 
     /// <summary>The baked map, or the null id until a bake landed for the area being drawn.</summary>
-    internal static ImageId VkSkyMap => new(RustHost.cxrs_alloy_sky_view_map());
+    internal static ImageId VkSkyMap => _vkSkyView.Valid ? _vkSkyView.Map : default;
 
     /// <summary>The map describes an area that has gone; the next exterior frame bakes again.</summary>
-    internal static void VkSkyRevoke() => RustHost.cxrs_alloy_sky_view_revoke();
+    internal static void VkSkyRevoke() => _vkSkyView.Valid = false;
 
     /// <summary>The map moved back to device memory and holds nothing: the overhead view renders again, and the bake
     /// after it refills the map.</summary>
     private static void VkSkyFollow(VkBackend vk)
     {
-        if (RustHost.cxrs_alloy_sky_view_follow(vk.Handle) != 0) CasterPass.SkyMapLost();
+        VkSkyViewState s = _vkSkyView;
+        if (s.Dev == vk && vk.MovedBack(ref s.MapMoves, s.Map)) CasterPass.SkyMapLost();
     }
 
     /// <summary>A bake into <paramref name="map"/> is dropped, and the overhead view owed again, once
-    /// <paramref name="moved"/> has run between two frames' follows; the view comes back as it was. Runs on the
-    /// goldens' own device, never in a session, so the revoke it reaches is of no live map.</summary>
+    /// <paramref name="moved"/> has run between two frames' follows; the live map and view come back as they were.</summary>
     internal static bool VkSkyDropsForCheck(VkBackend vk, ImageId map, Action moved)
     {
-        int[] seen = [0];
-        byte[] valid = [0];
-        void Follow()
+        var s = new VkSkyViewState { Dev = vk, Map = map };
+        VkSkyViewState keep = _vkSkyView;
+        _vkSkyView = s;
+        try
         {
-            fixed (int* s = seen) fixed (byte* v = valid)
-                if (RustHost.cxrs_alloy_sky_view_track_follow(vk.Handle, map.Value, s, v) != 0) CasterPass.SkyMapLost();
+            bool lost = CasterPass.SkyLostForCheck(() => { VkSkyFollow(vk); s.Valid = true; }, () => { moved(); VkSkyFollow(vk); });
+            return lost && !s.Valid;
         }
-        bool lost = CasterPass.SkyLostForCheck(() => { Follow(); valid[0] = 1; }, () => { moved(); Follow(); });
-        return lost && valid[0] == 0;
+        finally { _vkSkyView = keep; }
     }
 
     /// <summary>The bake into <paramref name="cl"/>, after the flush that rendered <paramref name="depth"/>. A refusal
-    /// is said once and the term stays at 1 everywhere until a shader reload.</summary>
+    /// is said once and the term stays at 1 everywhere this session.</summary>
     private static void VkSkyBake(VkBackend vk, CommandList cl, ImageId depth, in SkyFit fit, ExtenderLog log)
     {
-        var f = new RustAlloySkyFrame
-        {
-            Depth = depth.Value, ZeroUbo = _vkc.ZeroUbo.Value,
-            ZAt0 = fit.ZAt0, ZPerDepth = fit.ZPerDepth, UvPerMetre = fit.UvPerMetre, RangeM = SkyMath.RangeM,
-        };
-        RustAlloySkyOut o;
-        int evictions = 0;
-        bool lastTry = false;
-        for (int round = 0; round < VkSkyMaxRounds; round++)
-        {
-            f.LastTry = lastTry ? (byte)1 : (byte)0;
-            switch (RustHost.cxrs_alloy_sky_view_record(vk.Handle, &f, &o))
-            {
-                case RustHost.PassRecorded:
-                    cl.AppendRust(o.Bytes);
-                    VkBindTally.Count(VkBindBy.Effects, o.Binds);
-                    SkyView.Baked(in fit);
-                    return;
-                case RustHost.PassNeedPrograms:
-                    VkSkyLoad(vk, log);
-                    break;
-                case RustHost.PassNeedRoom:
-                    if (!vk.MakeRoom((long)SkyView.MapSize * SkyView.MapSize * 4, ref evictions, ref lastTry)) return;
-                    break;
-                default:
-                    return;
-            }
-        }
-    }
-
-    /// <summary>The bake's stage as GL builds it (its override, else the embedded text), translated, compiled and
-    /// handed to Rust with its reflected layout; an override Rust or the toolchain refuses falls back to the embedded
-    /// stage. Empty SPIR-V as the last text when nothing compiled: Rust stands the bake down. Cold: once per device and
-    /// shader reload.</summary>
-    private static void VkSkyLoad(VkBackend vk, ExtenderLog log)
-    {
-        const string Label = "vk sky bake";
-        if (!VkSkyLoadText(vk, ShaderResource.Override(SkyView.Shd, log), Label, log, out bool fromContent) && fromContent)
-        {
-            log.Always($"AlloyRenderer: {Label}'s override did not build (logged above) -- building the embedded stage");
-            NotePassShaderFallback(Label);
-            VkSkyLoadText(vk, null, Label, log, out _);
-        }
-        vk.WakeLinkerIfQueued();   // a pipeline linked from libraries left its optimised link queued
-    }
-
-    /// <summary>One text (<paramref name="content"/>, null = the embedded stage) compiled and loaded; false when the
-    /// toolchain or Rust refused it. Each try that is not the override is the last.</summary>
-    private static bool VkSkyLoadText(VkBackend vk, string? content, string label, ExtenderLog log, out bool fromContent)
-    {
-        byte[] spirv = [];
-        var l = new RustAlloySkyLayout { AtSize = -1, AtZ = -1, AtFit = -1, LooseSlot = -1 };
-        if (VkDefText(SkyView.Shd, null, label, log, content, out fromContent) is ({ } t, _))
-        {
-            if (t.Error != null) log.Always($"AlloyRenderer: {label} did not translate -- {t.Error}");
-            else if (ShaderBinary.Stage(SkyView.Shd, ShaderStage.Compute, t.Opaques, VkBackend.Translate(t.Cs), label, log,
-                                        out string e, out _) is { } cs)
-            {
-                spirv = cs;
-                VkSkyReflect(t, cs, ref l);
-            }
-            else log.Always($"AlloyRenderer: {label} did not compile -- {e}");
-        }
-        byte last = fromContent ? (byte)0 : (byte)1;
-        fixed (byte* p = spirv)
-            return RustHost.cxrs_alloy_sky_view_load(vk.Handle, p, (nuint)spirv.Length, &l, last) == 0;
-    }
-
-    /// <summary>What the bake fills and binds, read off the translated stage: the loose block's size and members, and
-    /// set 0's blocks and images. Counts run past what the layout holds so Rust refuses a stage it cannot bind whole.</summary>
-    private static void VkSkyReflect(VkProgramText t, byte[] spirv, ref RustAlloySkyLayout l)
-    {
-        var names = new List<string>(t.Loose.Count);
-        foreach (VkLoose u in t.Loose) names.Add(u.Name);
-        if (VkSpirv.Block(spirv, 0, VulkanToolchain.UniformBase + VkGlsl.LooseBinding, names) is { } b)
-        {
-            l.BlockBytes = (b.Bytes + 15) & ~15;
-            l.AtSize = b.Members.TryGetValue("uSize", out var m) ? m.Offset : -1;
-            l.AtZ = b.Members.TryGetValue("uSkyZ", out m) ? m.Offset : -1;
-            l.AtFit = b.Members.TryGetValue("uSkyFit", out m) ? m.Offset : -1;
-        }
-        foreach (VkOpaque o in t.Opaques)
+        VkSkyViewState s = _vkSkyView;
+        if (s.Dev != vk) _vkSkyView = s = new VkSkyViewState { Dev = vk };
+        s.Valid = false;
+        if (!VkSkyEnsure(vk, s, log)) return;
+        VkColourState c = _vkc;
+        VkDefStage st = s.Bake!;
+        int arena0 = c.ArenaUsed;
+        Array.Clear(st.Block);
+        LooseBlock.Capture(st.Members, st.Block);
+        LooseBlock.Set(s.Size, (ReadOnlySpan<int>)[SkyView.MapSize, SkyView.MapSize]);
+        LooseBlock.Set(s.Z, [fit.ZAt0, fit.ZPerDepth]);
+        LooseBlock.Set(s.Fit, [fit.UvPerMetre, SkyMath.RangeM]);
+        LooseBlock.EndCapture();
+        int at = VkArena(st.Block);
+        if (at < 0) return;
+        cl.UpdateBuffer(c.Arena, arena0, c.ArenaBytes.AsSpan(arena0, Math.Min((c.ArenaUsed - arena0 + 3) & ~3, ArenaCap - arena0)));
+        Span<BufferBinding> ubo = stackalloc BufferBinding[4];
+        Span<ImageBinding> sampled = stackalloc ImageBinding[2];
+        Span<ImageBinding> images = stackalloc ImageBinding[1];
+        int nu = 0, nt = 0, ni = 0;
+        foreach (VkOpaque o in st.Opaques)
         {
             if (o.Set != 0) continue;
-            switch (o.Kind)
-            {
-                case VkBindKind.UniformBlock when o.Binding == UboSlots.Loose:
-                    l.LooseSlot = (int)o.Binding;
-                    break;
-                case VkBindKind.UniformBlock:
-                    if (l.ZeroN < 4) l.ZeroSlots[l.ZeroN] = o.Binding;
-                    l.ZeroN++;
-                    break;
-                case VkBindKind.Sampled:
-                    if (l.SampledN < 2) l.SampledSlots[l.SampledN] = o.Binding;
-                    l.SampledN++;
-                    break;
-                case VkBindKind.StorageImage:
-                    l.StorageSlot = o.Binding;
-                    l.StorageN++;
-                    break;
-            }
+            if (o.Kind == VkBindKind.UniformBlock)
+                ubo[nu++] = o.Binding == UboSlots.Loose ? new BufferBinding(o.Binding, c.Arena, at, st.Block.Length)
+                                                        : new BufferBinding(o.Binding, c.ZeroUbo);
+            else if (o.Kind == VkBindKind.StorageImage && ni < images.Length) images[ni++] = new ImageBinding(o.Binding, s.Map);
+            else if (o.Kind == VkBindKind.Sampled && nt < sampled.Length) sampled[nt++] = new ImageBinding(o.Binding, depth, c.Raw);
         }
+        cl.SetPipeline(st.Pipe);
+        VkBindTally.Count(VkBindBy.Effects);
+        cl.BindSet(0, new BindSet(ubo[..nu], default, sampled[..nt], images[..ni]));
+        int g = (SkyView.MapSize + SkyView.Group - 1) / SkyView.Group;
+        cl.Dispatch(g, g, 1);
+        ReadOnlySpan<ImageId> map = [s.Map];
+        cl.ReadImages(map);
+        s.Valid = true;
+        SkyView.Baked(in fit);
+        if (!s.Live)
+        {
+            s.Live = true;
+            log.Always($"AlloyRenderer: the Vulkan sky-visibility bake is LIVE -- {SkyView.MapSize}^2 off the overhead view, "
+                     + "read by the lit stage as the area ambient's scale");
+        }
+    }
+
+    /// <summary>The stage and the RG16F map, once per device.</summary>
+    private static bool VkSkyEnsure(VkBackend vk, VkSkyViewState s, ExtenderLog log)
+    {
+        if (s.Tried) return s.Bake != null;
+        s.Tried = true;
+        s.Bake = VkDefBuild(vk, SkyView.Shd, null, "vk sky bake", log);
+        if (s.Map.IsNull)
+            s.Map = vk.CreateImage(new ImageDesc(ImageKind.Tex2D, Format.Rg16F, SkyView.MapSize, SkyView.MapSize, 1, 1, 1, 1,
+                                                 ImageUse.Sampled | ImageUse.Storage, "vk sky map"));
+        if (s.Bake == null || s.Map.IsNull)
+        {
+            VkDefStageFree(vk, ref s.Bake);
+            log.Always("AlloyRenderer: the Vulkan sky-visibility bake or its map was REFUSED (logged above) -- the area "
+                     + "ambient reaches everywhere on Vulkan this session");
+            return false;
+        }
+        VkSkyViewState k = s;
+        LooseBlock.Resolve(s.Bake.Names, () =>
+        {
+            k.Size = LooseBlock.Loc("uSize");
+            k.Z = LooseBlock.Loc("uSkyZ");
+            k.Fit = LooseBlock.Loc("uSkyFit");
+        });
+        return true;
     }
 }

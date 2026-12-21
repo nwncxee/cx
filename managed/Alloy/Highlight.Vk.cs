@@ -316,7 +316,15 @@ internal static unsafe partial class Highlight
     /// <summary>The composite's terms: fill opacity, and the mask's bias toward the viewer.</summary>
     internal const float VkFill = FillAlpha, VkBiasFactor = MaskOffsetFactor, VkBiasUnits = MaskOffsetUnits;
 
-    /// <summary>Oracle: the Rust mirrors' sizes, hand-worked channel priority tables, and synthetic attachment trees
+    /// <summary>The share of last frame's resolved mask each frame keeps: about twenty frames to settle a jittered edge.</summary>
+    internal const float VkHistoryKeep = 0.9f;
+
+    /// <summary>The outline radius in texels of a mask <paramref name="maskW"/> wide, drawn on a screen
+    /// <paramref name="displayW"/> wide, so the outline is <see cref="OutlinePx"/> screen pixels at any render scale.</summary>
+    internal static float OutlineTexels(int maskW, int displayW)
+        => OutlinePx * maskW / displayW;
+
+    /// <summary>Oracle: literal render scales, hand-worked channel priority tables, and synthetic attachment trees
     /// (composite weapon sub-parts, grafted body parts, effect-classified exclusions, and >300 targets).</summary>
     internal static bool SelfCheck(ExtenderLog log)
     {
@@ -324,10 +332,8 @@ internal static unsafe partial class Highlight
         check.Expect(OutlineKind(true, EngineLayout.GobKindPlaceable), "Mixed outlines placeables");
         check.Expect(!OutlineKind(true, EngineLayout.GobKindCreature) && !OutlineKind(true, 0), "Mixed keeps creatures and unknown roots on glow");
         check.Expect(OutlineKind(false, EngineLayout.GobKindCreature), "The original outline mode still includes creatures");
-        check.Expect(RustHost.cxrs_alloy_highlight_abi_size() == (nuint)sizeof(RustAlloyHlFrame)
-                  && RustHost.cxrs_alloy_highlight_out_size() == (nuint)sizeof(RustAlloyHlOut),
-                     $"the highlight's mirrors are {sizeof(RustAlloyHlFrame)} and {sizeof(RustAlloyHlOut)} bytes here and "
-                   + $"{RustHost.cxrs_alloy_highlight_abi_size()} and {RustHost.cxrs_alloy_highlight_out_size()} in Rust");
+        check.Expect(OutlineTexels(2560, 2560) == 5f, "at full scale the outline is 5 mask texels");
+        check.Expect(OutlineTexels(1280, 2560) == 2.5f, "at half scale it is 2.5 mask texels, still 5 screen pixels");
 
         Span<int> active = stackalloc int[HiliteChannels], glow = stackalloc int[HiliteChannels];
         active[2] = 1; glow[2] = 1;
