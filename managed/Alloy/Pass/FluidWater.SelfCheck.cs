@@ -684,14 +684,23 @@ internal static partial class FluidWater
         Vector4 matBlood = ResolveMatter(mBlood);
         MtrDef mMurk = MtrDef.Parse("parameter float cx_fluid_clarity 0.4\n"u8, "murky_pond");
         Vector4 matMurk = ResolveMatter(mMurk);
+        MtrDef mLava = MtrDef.Parse("parameter float cx_fluid_texture 3.0\n"u8, "lava_flow");
+        Vector4 matLava = ResolveMatter(mLava);
+        MtrDef mTint = MtrDef.Parse("parameter float cx_fluid_thickness 1.0\nparameter float cx_fluid_texture 0\n"u8, "tint_pool");
+        Vector4 matTint = ResolveMatter(mTint);
         check.Expect(ResolveMatter(null) == WaterMatter && matWater == WaterMatter
                   && mBlood.HasFluidParams && MathF.Abs(matBlood.X - 0.85f) < 1e-5f && matBlood.Y == 1f
-                  && MathF.Abs(matBlood.Z - 0.05f) < 1e-5f && matBlood.W == 0f
+                  && MathF.Abs(matBlood.Z - 0.05f) < 1e-5f && matBlood.W == -1f
                   && mMurk.HasFluidParams && matMurk.X == 0f && matMurk.Y == 0f && MathF.Abs(matMurk.Z - 0.4f) < 1e-5f,
             $"cx_fluid_viscosity/thickness/clarity default to water and clamp per material (water={matWater}, blood={matBlood}, murk={matMurk})");
+        check.Expect(WaterMatter.W == -1f && mLava.HasFluidParams && matLava.Y == 0f && matLava.W == 1f
+                  && matTint.Y == 1f && matTint.W == 0f,
+            $"cx_fluid_texture follows the thickness unless authored, then clamps to 0..1 (water={WaterMatter.W}, lava={matLava.W}, tint={matTint.W})");
         string matFs = ShaderSource.Get("cx_flwater_fs.glsl"), matVs = ShaderSource.Get("cx_flwater_vs.glsl");
         check.Expect(matFs.Contains("uniform vec4 uFlMatter;") && matVs.Contains("uniform vec4 uFlMatter;"),
             "both fluid water stages declare the per-material uFlMatter uniform");
+        check.Expect(matFs.Contains("uFlMatter.w < 0.0 ? matThick") && matFs.Contains("textureGrad(uTex"),
+            "the fluid water fragment stage draws the material's own diffuse texture by the uFlMatter.w weight");
 
         // Focus river selection packs nearest flowing box velocity into FluidBlock.River.
         Water.Enabled.SetTransient(true);
@@ -1050,8 +1059,8 @@ internal static partial class FluidWater
         // 1. Struct-size pins and placeables.2da CxBuoyancy parsing (stock absence, LowGore, quotes, rounding, clamping, **** skip, duplicate override).
         check.Expect(Unsafe.SizeOf<CxFluidBuoyancyTableEntry>() == 24,
             $"CxFluidBuoyancyTableEntry is 24 B (got {Unsafe.SizeOf<CxFluidBuoyancyTableEntry>()} B)");
-        check.Expect(Unsafe.SizeOf<CxFluidWaterZoneRow>() == 80,
-            $"CxFluidWaterZoneRow is 80 B (got {Unsafe.SizeOf<CxFluidWaterZoneRow>()} B)");
+        check.Expect(Unsafe.SizeOf<CxFluidWaterZoneRow>() == 84,
+            $"CxFluidWaterZoneRow is 84 B (got {Unsafe.SizeOf<CxFluidWaterZoneRow>()} B)");
         check.Expect(Unsafe.SizeOf<CxFluidWaterBodyBox>() == 24,
             $"CxFluidWaterBodyBox is 24 B (got {Unsafe.SizeOf<CxFluidWaterBodyBox>()} B)");
         Reset();

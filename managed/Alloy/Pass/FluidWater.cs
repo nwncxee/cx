@@ -602,19 +602,21 @@ internal static partial class FluidWater
         tune = packed.Tune;
     }
 
-    /// <summary><c>uFlMatter</c> of plain water: no viscosity, no thickness, clarity left to <c>water.clarity</c>.</summary>
-    internal static readonly Vector4 WaterMatter = new(0f, 0f, 1f, 0f);
+    /// <summary><c>uFlMatter</c> of plain water: no viscosity, no thickness, clarity left to <c>water.clarity</c>, and
+    /// a texture weight below 0, which follows the thickness (so none of the diffuse texture shows).</summary>
+    internal static readonly Vector4 WaterMatter = new(0f, 0f, 1f, -1f);
 
-    /// <summary>Resolve a material's <c>cx_fluid_viscosity</c> / <c>cx_fluid_thickness</c> / <c>cx_fluid_clarity</c>
-    /// into the sanitized <c>uFlMatter</c> uniform via Rust; plain water when the material authors none.</summary>
+    /// <summary>Resolve a material's <c>cx_fluid_viscosity</c> / <c>cx_fluid_thickness</c> / <c>cx_fluid_clarity</c> /
+    /// <c>cx_fluid_texture</c> into the sanitized <c>uFlMatter</c> uniform via Rust; plain water when the material authors none.</summary>
     internal static Vector4 ResolveMatter(MtrDef? mtr)
     {
-        if (mtr == null || !(mtr.HasFluidViscosity || mtr.HasFluidThickness || mtr.HasFluidClarity))
+        if (mtr == null || !(mtr.HasFluidViscosity || mtr.HasFluidThickness || mtr.HasFluidClarity || mtr.HasFluidTexture))
             return WaterMatter;
         return RustHost.FluidWaterPackMatterParams(
             mtr.FluidViscosity, mtr.HasFluidViscosity,
             mtr.FluidThickness, mtr.HasFluidThickness,
-            mtr.FluidClarity, mtr.HasFluidClarity);
+            mtr.FluidClarity, mtr.HasFluidClarity,
+            mtr.FluidTexture, mtr.HasFluidTexture);
     }
 
     /// <summary>How far from the focus a viscous water body still steers the ripple solver, in metres.</summary>
@@ -1072,6 +1074,8 @@ internal static partial class FluidWater
             runMatter.Y = row.Thickness;
         if ((row.Flags & RustHost.FluidWaterRowHasClarity) != 0)
             runMatter.Z = row.Clarity;
+        if ((row.Flags & RustHost.FluidWaterRowHasTexture) != 0)
+            runMatter.W = row.Texture;
     }
 
     /// <summary>Label connected water bodies and apply active area <c>cx_water.2da</c> claims via Rust.

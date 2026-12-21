@@ -742,8 +742,8 @@ pub unsafe extern "C" fn cx_fluid_pack_flow_params(
     1
 }
 
-/// Sanitize and pack MTR `cx_fluid_viscosity` / `cx_fluid_thickness` / `cx_fluid_clarity` into the
-/// shader-ready `uFlMatter`. Returns `1` on success, `0` when `out` is null or misaligned.
+/// Sanitize and pack MTR `cx_fluid_viscosity` / `cx_fluid_thickness` / `cx_fluid_clarity` /
+/// `cx_fluid_texture` into the shader-ready `uFlMatter`. Returns `1` on success, `0` when `out` is null or misaligned.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn cx_fluid_pack_matter_params(
     viscosity: f32,
@@ -752,6 +752,8 @@ pub unsafe extern "C" fn cx_fluid_pack_matter_params(
     has_thickness: u8,
     clarity: f32,
     has_clarity: u8,
+    texture: f32,
+    has_texture: u8,
     out: *mut [f32; 4],
 ) -> u8 {
     if out.is_null() || !out.is_aligned() {
@@ -764,6 +766,8 @@ pub unsafe extern "C" fn cx_fluid_pack_matter_params(
         has_thickness != 0,
         clarity,
         has_clarity != 0,
+        texture,
+        has_texture != 0,
     );
     unsafe { out.write(res) };
     1
@@ -1710,15 +1714,17 @@ mod tests {
             assert_eq!(flow_out.tune[2], 0.0);
             assert_eq!(flow_out.tune[3], 1.0);
 
-            // MTR viscosity/thickness/clarity packing FFI + null/misaligned guards.
-            assert_eq!(cx_fluid_pack_matter_params(0.8, 1, 1.0, 1, 0.3, 1, core::ptr::null_mut()), 0);
+            // MTR viscosity/thickness/clarity/texture packing FFI + null/misaligned guards.
+            assert_eq!(cx_fluid_pack_matter_params(0.8, 1, 1.0, 1, 0.3, 1, 0.5, 1, core::ptr::null_mut()), 0);
             assert_eq!(
-                cx_fluid_pack_matter_params(0.8, 1, 1.0, 1, 0.3, 1, mis_flow.mut_ptr::<[f32; 4]>()),
+                cx_fluid_pack_matter_params(0.8, 1, 1.0, 1, 0.3, 1, 0.5, 1, mis_flow.mut_ptr::<[f32; 4]>()),
                 0
             );
             let mut matter_out = [9.0f32; 4];
-            assert_eq!(cx_fluid_pack_matter_params(0.8, 1, 2.0, 1, 0.3, 0, &raw mut matter_out), 1);
-            assert_eq!(matter_out, [0.8, 1.0, 1.0, 0.0]);
+            assert_eq!(cx_fluid_pack_matter_params(0.8, 1, 2.0, 1, 0.3, 0, 0.5, 0, &raw mut matter_out), 1);
+            assert_eq!(matter_out, [0.8, 1.0, 1.0, -1.0]);
+            assert_eq!(cx_fluid_pack_matter_params(0.8, 1, 2.0, 1, 0.3, 0, 0.5, 1, &raw mut matter_out), 1);
+            assert_eq!(matter_out, [0.8, 1.0, 1.0, 0.5]);
 
             // Exact dry-run subdivision counter + monotonic edge stepper FFI guards.
             assert_eq!(

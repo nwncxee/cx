@@ -3,9 +3,11 @@
 !!! info "Good to know first"
     Requires **Alloy** (Vulkan renderer). Fluid simulation is **off by default** and replaces NWN:EE's stock water pass cleanly when toggled on — leaving custom `sample_framebuffer 2` content shaders untouched.
 
+    **A material cannot switch it on.** `cx_fluid_*` lines in an `.mtr` and rows in `cx_water.2da` only say *how* a surface is simulated; nothing is simulated until `water.fluid` is on — set by the player, by an area variable (`cx.water.fluid`), or by a server. See [Controlling fluid water per area or server](#controlling-fluid-water-per-area-or-server).
+
 **Fluid Simulation** brings GPU-driven fluid physics and modern water optics to existing NWN:EE areas under Alloy.
 
-Currently, **Water** is the first simulated fluid type. A water material can be made viscous, thick, or murky on its own (blood, tar, mud, oil) with the `cx_fluid_viscosity`, `cx_fluid_thickness`, and `cx_fluid_clarity` [`.mtr` parameters](#opt-in-river-and-flow-materials-mtr-fallback). Dedicated fluid types such as ground blood splatters are planned on top of the same GPU simulation architecture.
+Currently, **Water** is the first simulated fluid type. A water material can be made viscous, thick, or murky on its own (blood, tar, mud, oil) with the `cx_fluid_viscosity`, `cx_fluid_thickness`, and `cx_fluid_clarity` [`.mtr` parameters](#opt-in-river-and-flow-materials-mtr-fallback), and `cx_fluid_texture` makes the liquid's body the material's own diffuse texture (lava, slime, anything painted). Dedicated fluid types such as ground blood splatters are planned on top of the same GPU simulation architecture.
 
 ---
 
@@ -68,6 +70,7 @@ CX merges touching horizontal water tiles (`|ΔZ| ≤ 0.35 m`, XY gap `≤ 0.25 
 | `Viscosity` | No | `0`–`1` | Overrides `cx_fluid_viscosity` for this body. |
 | `Thickness` | No | `0`–`1` | Overrides `cx_fluid_thickness` for this body. |
 | `Clarity` | No | `0.05`–`3` | Overrides `cx_fluid_clarity` for this body (a multiplier on `water.clarity`). |
+| `Texture` | No | `0`–`1` | Overrides `cx_fluid_texture` for this body. |
 | `Foam` | No | `0`–`2` | Shore, rock-collar, and rapids foam multiplier. |
 | `Buoyancy` | No | `0`–`2` (float or int) | Zone default buoyancy multiplier for placeables touching this water body (`0` pins them completely). |
 
@@ -103,7 +106,8 @@ NWN tilesets do not store river flow vectors in tile geometry, so river currents
 | `cx_fluid_foam` | `parameter float cx_fluid_foam <0..2>` | `1.0` | Multiplier on river rock-collar froth, shallow rapids foam, and waterfall cascade foam. |
 | `cx_fluid_surface` | `parameter int cx_fluid_surface <0\|1>` | `0` | `1` makes CX draw this material as a fluid surface even if it is not water in vanilla, including a material with its own `customshaderVS`/`customshaderFS`. See [Fluid surfaces that are not water in vanilla](#fluid-surfaces-that-are-not-water-in-vanilla). |
 | `cx_fluid_viscosity` | `parameter float cx_fluid_viscosity <0..1>` | `0` (water) | How syrupy this material is. Flattens swells, riffles, wakes, and fine surface chop, and removes flow foam; `1` leaves a slow, glossy, almost still surface. |
-| `cx_fluid_thickness` | `parameter float cx_fluid_thickness <0..1>` | `0` (see-through) | How much body the liquid has regardless of depth. `1` hides the bed completely, colours the liquid from its own texture instead of water blue, and keeps a shallow pool solid right up to its edge. |
+| `cx_fluid_thickness` | `parameter float cx_fluid_thickness <0..1>` | `0` (see-through) | How much body the liquid has regardless of depth. `1` hides the bed completely and keeps a shallow pool solid right up to its edge. Unless `cx_fluid_texture` says otherwise, the body also shows the material's diffuse texture as far as it is thick. |
+| `cx_fluid_texture` | `parameter float cx_fluid_texture <0..1>` | follows `cx_fluid_thickness` | How much of the liquid's body is the material's own diffuse texture, drawn through its UVs and lit like the plain surface it is in vanilla. `0` keeps only the texture's average hue as a tint (the look of plain water); `1` draws the texture itself, leaning with the waves and drifting down the current. See [Drawing the material's own texture](#drawing-the-materials-own-texture). |
 | `cx_fluid_clarity` | `parameter float cx_fluid_clarity <0.05..3>` | `1.0` | Per-material multiplier on `water.clarity`. Lower = murkier with depth; applies on top of the player/area setting. |
 | `texture12` | `texture12 <resref>` | omitted | Optional RG flowmap texture: **R/G** = flow direction (`0.5` = zero), **B** = speed multiplier (`0.5` = 1×, `1.0` = 2×), **A** = authored extra foam mask. |
 
@@ -123,9 +127,29 @@ parameter float cx_fluid_viscosity 0.9
 parameter float cx_fluid_thickness 1.0
 ```
 
-The fluid surface takes its colour from the material's diffuse texture. When the player has `water.fluid` off, CX draws such a material as its regular (non-simulated) water, not with the custom shader. `cx_fluid_mode -1` still opts a material out entirely. A shader pair that another material uses with `sample_framebuffer 2` keeps drawing as that hosted shader, so give a fluid surface a pair of its own or none.
+The fluid surface takes its colour from the material's diffuse texture: its average hue by default, the texture itself with `cx_fluid_texture` or `cx_fluid_thickness` (see [Drawing the material's own texture](#drawing-the-materials-own-texture)). When the player has `water.fluid` off, CX draws such a material as its regular (non-simulated) water, not with the custom shader. `cx_fluid_mode -1` still opts a material out entirely. A shader pair that another material uses with `sample_framebuffer 2` keeps drawing as that hosted shader, so give a fluid surface a pair of its own or none.
+
+#### Drawing the material's own texture
+
+Plain water only borrows the average hue of its diffuse texture, the way stock NWN:EE water does. `cx_fluid_texture` makes the liquid's body the texture itself, so anything painted can be a fluid — lava, slime, a blood pool with its clots, a mosaic of oil:
+
+- The texture is drawn through the mesh's own UVs, so it sits where it sits in vanilla.
+- The liquid carries it: it leans with every wave and ripple, and on a flowing material (`cx_fluid_flow`, a `cx_water.2da` `FlowDeg`/`Speed`, a `texture12` flowmap) it drifts down the current. Upright faces such as a waterfall curtain keep it still.
+- It is lit by the sun, local lights, and ambient like an ordinary surface, with the fluid's waves, reflections, highlights, and foam on top. The material's own emissive (self-illumination) map is not applied.
+- It is the liquid's *body*, so how much of it you see is still up to `cx_fluid_thickness` and depth: on a see-through liquid the bed shows through the shallows and the texture fills in with depth; with `cx_fluid_thickness 1` it is the texture edge to edge.
+- Left out, it follows `cx_fluid_thickness`. Write `cx_fluid_texture 0` to keep a thick liquid as a flat tint.
 
 #### Example `.mtr` recipes
+
+**Lava or slime: the material's own texture, flowing, opaque, slow to heave:**
+
+```text
+parameter int cx_fluid_surface 1
+parameter float cx_fluid_flow 1.0 0.0 0.4
+parameter float cx_fluid_viscosity 0.8
+parameter float cx_fluid_thickness 1.0
+parameter float cx_fluid_texture 1.0
+```
 
 **Gentle rural or snowy stream (automatic curved channel flow):**
 
@@ -150,7 +174,7 @@ parameter float cx_fluid_foam 1.45
 parameter int cx_fluid_mode 1
 ```
 
-**Thick blood, tar, or mud pool (still, glossy, opaque, coloured by its own texture):**
+**Thick blood, tar, or mud pool (still, glossy, opaque, drawn with its own texture):**
 
 ```text
 parameter int cx_fluid_mode 1
@@ -213,7 +237,9 @@ DEFAULT: ****
 
 ### Controlling fluid water per area or server
 
-- **Single-player / local modules:** Set area local variables such as `cx.water.fluid` (`int`: `0`/`1`), `cx.water.clarity` (`float`), `cx.water.foam` (`float`), `cx.water.caustics` (`float`), or `cx.water.area` (`string`: template resref for `cx_water.2da`).
-- **Multiplayer servers:** Send `water.*` policy keys via `cx_policy` (NWScript) or `PolicySet` (C# / Anvil) — for example `water.clarity=0.45` in a murky swamp, `water.clarity=1.8` in a clear tropical cove, or `water.area=ar_template` inside an instanced area created via `CreateArea`/`CopyArea`. Leave `water.fluid_quality` unlocked for the player's GPU. See [Holdable Settings Reference](../server/holdable-settings.md).
+`water.fluid` is off by default and no `.mtr` or `cx_water.2da` turns it on. To show fluid water without asking each player to tick **Fluid water simulation**:
+
+- **Single-player / local modules:** Set the area local variable `cx.water.fluid` (`int`) to `1` in the toolset — no script needed. Others: `cx.water.clarity` (`float`), `cx.water.foam` (`float`), `cx.water.caustics` (`float`), or `cx.water.area` (`string`: template resref for `cx_water.2da`).
+- **Multiplayer servers:** Send `water.*` policy keys via `cx_policy` (NWScript) or `PolicySet` (C# / Anvil) — `water.fluid=1` to switch it on, and for example `water.clarity=0.45` in a murky swamp, `water.clarity=1.8` in a clear tropical cove, or `water.area=ar_template` inside an instanced area created via `CreateArea`/`CopyArea`. Leave `water.fluid_quality` unlocked for the player's GPU. See [Holdable Settings Reference](../server/holdable-settings.md).
 
 Next: want to tune other `.mtr` material properties like PBR metalness/roughness or weather opt-outs? Read [MTR Additions](mtr-additions.md).

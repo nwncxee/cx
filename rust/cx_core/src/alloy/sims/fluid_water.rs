@@ -222,6 +222,8 @@ pub const WATER_ROW_HAS_VISC: u32 = 1 << 7;
 pub const WATER_ROW_HAS_THICK: u32 = 1 << 8;
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
 pub const WATER_ROW_HAS_CLARITY: u32 = 1 << 9;
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const WATER_ROW_HAS_TEXTURE: u32 = 1 << 10;
 
 pub const OCEAN_L0_M: f32 = 48.0;
 pub const OCEAN_L1_M: f32 = 9.0;
@@ -426,7 +428,7 @@ pub struct BuoyancyTableEntry {
     pub strength_milli: u32,
 }
 
-/// One parsed `cx_water.2da` per-body / per-zone override row returned across FFI (80 bytes).
+/// One parsed `cx_water.2da` per-body / per-zone override row returned across FFI (84 bytes).
 #[repr(C)]
 #[derive(Copy, Clone, Debug, Default, PartialEq)]
 pub struct WaterZoneRow {
@@ -448,6 +450,7 @@ pub struct WaterZoneRow {
     pub viscosity: f32,
     pub thickness: f32,
     pub clarity: f32,
+    pub texture: f32,
 }
 
 /// One horizontal water surface box passed to Rust connected-body labeling and claiming (24 bytes).
@@ -1407,7 +1410,7 @@ pub fn parse_placeables_2da_buoyancy(bytes: &[u8], out: &mut [BuoyancyTableEntry
 
 /// Parse `cx_water.2da` zone/body override rows without heap allocation.
 /// Required columns: `Area`, `X`, `Y`. Optional columns: `Z`, `Radius`, `Mode`, `FlowDeg`,
-/// `Speed`, `Turbulence`, `Foam`, `Buoyancy`, `Viscosity`, `Thickness`, `Clarity`. Returns the total number of valid rows found
+/// `Speed`, `Turbulence`, `Foam`, `Buoyancy`, `Viscosity`, `Thickness`, `Clarity`, `Texture`. Returns the total number of valid rows found
 /// (pass empty `out` for two-pass sizing).
 #[cfg_attr(verus_keep_ghost, verifier::external_body)]
 pub fn parse_cx_water_2da(bytes: &[u8], out: &mut [WaterZoneRow]) -> u32 {
@@ -1436,6 +1439,7 @@ pub fn parse_cx_water_2da(bytes: &[u8], out: &mut [WaterZoneRow]) -> u32 {
     let mut visc_col: Option<usize> = None;
     let mut thick_col: Option<usize> = None;
     let mut clarity_col: Option<usize> = None;
+    let mut texture_col: Option<usize> = None;
     let mut total: u32 = 0;
 
     for raw_line in data.split(|&b| b == b'\n') {
@@ -1482,6 +1486,8 @@ pub fn parse_cx_water_2da(bytes: &[u8], out: &mut [WaterZoneRow]) -> u32 {
                     thick_col = Some(col);
                 } else if eq_ascii_ci(tok, b"clarity") {
                     clarity_col = Some(col);
+                } else if eq_ascii_ci(tok, b"texture") {
+                    texture_col = Some(col);
                 }
                 col += 1;
             }
@@ -1498,7 +1504,7 @@ pub fn parse_cx_water_2da(bytes: &[u8], out: &mut [WaterZoneRow]) -> u32 {
         let mut max_tok = (ac + 1).max(xc + 1).max(yc + 1);
         for opt in [
             z_col, radius_col, mode_col, flow_deg_col, speed_col, turb_col, foam_col, buoy_col, visc_col, thick_col,
-            clarity_col,
+            clarity_col, texture_col,
         ] {
             if let Some(c) = opt {
                 max_tok = max_tok.max(c + 1);
@@ -1522,6 +1528,7 @@ pub fn parse_cx_water_2da(bytes: &[u8], out: &mut [WaterZoneRow]) -> u32 {
         let mut visc_tok: Option<&[u8]> = None;
         let mut thick_tok: Option<&[u8]> = None;
         let mut clarity_tok: Option<&[u8]> = None;
+        let mut texture_tok: Option<&[u8]> = None;
 
         while tok_idx <= max_tok {
             let Some(tok) = next_2da_token(line, &mut pos) else {
@@ -1548,6 +1555,7 @@ pub fn parse_cx_water_2da(bytes: &[u8], out: &mut [WaterZoneRow]) -> u32 {
                 if Some(col) == visc_col { visc_tok = Some(tok); }
                 if Some(col) == thick_col { thick_tok = Some(tok); }
                 if Some(col) == clarity_col { clarity_tok = Some(tok); }
+                if Some(col) == texture_col { texture_tok = Some(tok); }
             }
             tok_idx += 1;
         }
@@ -1641,6 +1649,13 @@ pub fn parse_cx_water_2da(bytes: &[u8], out: &mut [WaterZoneRow]) -> u32 {
                 flags |= WATER_ROW_HAS_CLARITY;
             }
         }
+        let mut texture = 0.0f32;
+        if let Some(xt) = texture_tok {
+            if let Some(xv) = parse_signed_f32_cell(xt) {
+                texture = xv.clamp(0.0, 1.0);
+                flags |= WATER_ROW_HAS_TEXTURE;
+            }
+        }
 
         let idx = total as usize;
         total = total.saturating_add(1);
@@ -1668,6 +1683,7 @@ pub fn parse_cx_water_2da(bytes: &[u8], out: &mut [WaterZoneRow]) -> u32 {
                 viscosity,
                 thickness,
                 clarity,
+                texture,
             };
         }
     }
@@ -4070,11 +4086,16 @@ pub const FLUID_MATTER_CLARITY_MIN: f32 = 0.05;
 /// Highest per-material `cx_fluid_clarity` multiplier, matching the `water.clarity` knob ceiling.
 pub const FLUID_MATTER_CLARITY_MAX: f32 = 3.0;
 
-/// Sanitize and pack developer-authored MTR `cx_fluid_viscosity`, `cx_fluid_thickness` and
-/// `cx_fluid_clarity` into the shader-ready `uFlMatter`
-/// (`viscosity 0..1, thickness 0..1, clarity multiplier, 0`).
+/// `uFlMatter.w` of a material that authors no `cx_fluid_texture`: the shader then shows the diffuse
+/// texture as far as the material is thick, so plain water (thickness `0`) shows none of it.
+pub const FLUID_MATTER_TEXTURE_AUTO: f32 = -1.0;
+
+/// Sanitize and pack developer-authored MTR `cx_fluid_viscosity`, `cx_fluid_thickness`,
+/// `cx_fluid_clarity` and `cx_fluid_texture` into the shader-ready `uFlMatter`
+/// (`viscosity 0..1, thickness 0..1, clarity multiplier, texture weight 0..1`).
 ///
-/// An absent or non-finite parameter keeps plain water: viscosity `0`, thickness `0`, clarity `1`.
+/// An absent or non-finite parameter keeps plain water: viscosity `0`, thickness `0`, clarity `1`,
+/// and a texture weight of [`FLUID_MATTER_TEXTURE_AUTO`].
 #[cfg_attr(verus_keep_ghost, verifier::external)]
 pub fn pack_fluid_matter_params(
     viscosity: f32,
@@ -4083,6 +4104,8 @@ pub fn pack_fluid_matter_params(
     has_thickness: bool,
     clarity: f32,
     has_clarity: bool,
+    texture: f32,
+    has_texture: bool,
 ) -> [f32; 4] {
     let visc = if has_viscosity && viscosity.is_finite() { clamp_f32(viscosity, 0.0, 1.0) } else { 0.0 };
     let thick = if has_thickness && thickness.is_finite() { clamp_f32(thickness, 0.0, 1.0) } else { 0.0 };
@@ -4091,7 +4114,8 @@ pub fn pack_fluid_matter_params(
     } else {
         1.0
     };
-    [visc, thick, clar, 0.0]
+    let tex = if has_texture && texture.is_finite() { clamp_f32(texture, 0.0, 1.0) } else { FLUID_MATTER_TEXTURE_AUTO };
+    [visc, thick, clar, tex]
 }
 
 // ---- Verus-verified 3D waterline wall-slice encoder & supercover DDA rasterizer ----
@@ -6331,21 +6355,31 @@ mod tests {
     #[test]
     fn fluid_matter_params_default_to_water_and_clamp() {
         // Nothing authored: plain water, whatever the ignored values hold.
-        assert_eq!(pack_fluid_matter_params(0.9, false, 0.9, false, 0.1, false), [0.0, 0.0, 1.0, 0.0]);
-        // Authored blood-like pool passes through unchanged.
-        assert_eq!(pack_fluid_matter_params(0.85, true, 1.0, true, 0.25, true), [0.85, 1.0, 0.25, 0.0]);
-        // One authored parameter leaves the other two at water.
-        assert_eq!(pack_fluid_matter_params(0.5, true, 0.0, false, 0.0, false), [0.5, 0.0, 1.0, 0.0]);
+        const AUTO: f32 = FLUID_MATTER_TEXTURE_AUTO;
+        assert_eq!(pack_fluid_matter_params(0.9, false, 0.9, false, 0.1, false, 0.7, false), [0.0, 0.0, 1.0, AUTO]);
+        // Authored blood-like pool passes through unchanged; its texture weight is left to its thickness.
+        assert_eq!(pack_fluid_matter_params(0.85, true, 1.0, true, 0.25, true, 0.0, false), [0.85, 1.0, 0.25, AUTO]);
+        // One authored parameter leaves the others at water.
+        assert_eq!(pack_fluid_matter_params(0.5, true, 0.0, false, 0.0, false, 0.0, false), [0.5, 0.0, 1.0, AUTO]);
+        // An authored texture weight is kept whatever the thickness, 0 included, and clamps into 0..1.
+        assert_eq!(pack_fluid_matter_params(0.0, false, 1.0, true, 1.0, false, 0.0, true), [0.0, 1.0, 1.0, 0.0]);
+        assert_eq!(pack_fluid_matter_params(0.0, false, 0.0, false, 1.0, false, 0.6, true), [0.0, 0.0, 1.0, 0.6]);
+        assert_eq!(pack_fluid_matter_params(0.0, false, 0.0, false, 1.0, false, 5.0, true), [0.0, 0.0, 1.0, 1.0]);
+        assert_eq!(pack_fluid_matter_params(0.0, false, 0.0, false, 1.0, false, -5.0, true), [0.0, 0.0, 1.0, 0.0]);
+        assert_eq!(pack_fluid_matter_params(0.0, false, 0.0, false, 1.0, false, f32::NAN, true), [0.0, 0.0, 1.0, AUTO]);
         // Out-of-range values clamp into the shader's ranges.
         assert_eq!(
-            pack_fluid_matter_params(7.0, true, -3.0, true, 0.0, true),
-            [1.0, 0.0, FLUID_MATTER_CLARITY_MIN, 0.0]
+            pack_fluid_matter_params(7.0, true, -3.0, true, 0.0, true, 0.0, false),
+            [1.0, 0.0, FLUID_MATTER_CLARITY_MIN, AUTO]
         );
-        assert_eq!(pack_fluid_matter_params(-1.0, true, 9.0, true, 50.0, true), [0.0, 1.0, FLUID_MATTER_CLARITY_MAX, 0.0]);
+        assert_eq!(
+            pack_fluid_matter_params(-1.0, true, 9.0, true, 50.0, true, 0.0, false),
+            [0.0, 1.0, FLUID_MATTER_CLARITY_MAX, AUTO]
+        );
         // Non-finite values fall back to water instead of reaching a uniform.
         assert_eq!(
-            pack_fluid_matter_params(f32::NAN, true, f32::INFINITY, true, f32::NEG_INFINITY, true),
-            [0.0, 0.0, 1.0, 0.0]
+            pack_fluid_matter_params(f32::NAN, true, f32::INFINITY, true, f32::NEG_INFINITY, true, 0.0, false),
+            [0.0, 0.0, 1.0, AUTO]
         );
     }
 
@@ -6980,14 +7014,15 @@ mod tests {
 
     #[test]
     fn cx_water_2da_parse_label_and_claim_bodies() {
-        assert_eq!(core::mem::size_of::<WaterZoneRow>(), 80);
+        assert_eq!(core::mem::size_of::<WaterZoneRow>(), 84);
 
-        // Optional Viscosity / Thickness / Clarity columns: clamped, flagged only where a cell holds a number.
-        let matter = b"2DA V2.0\n\n  Area X Y Viscosity Thickness Clarity\n0 ar_gore 1 1 0.9 4 0.001\n1 ar_gore 9 9 **** **** 0.4\n";
+        // Optional Viscosity / Thickness / Clarity / Texture columns: clamped, flagged only where a cell holds a number.
+        let matter = b"2DA V2.0\n\n  Area X Y Viscosity Thickness Clarity Texture\n0 ar_gore 1 1 0.9 4 0.001 3\n1 ar_gore 9 9 **** **** 0.4 ****\n";
         let mut mrows = [WaterZoneRow::default(); 2];
         assert_eq!(parse_cx_water_2da(matter, &mut mrows), 2);
-        let all = WATER_ROW_HAS_VISC | WATER_ROW_HAS_THICK | WATER_ROW_HAS_CLARITY;
+        let all = WATER_ROW_HAS_VISC | WATER_ROW_HAS_THICK | WATER_ROW_HAS_CLARITY | WATER_ROW_HAS_TEXTURE;
         assert_eq!(mrows[0].flags & all, all);
+        assert_eq!((mrows[0].texture, mrows[1].texture), (1.0, 0.0));
         assert_eq!((mrows[0].viscosity, mrows[0].thickness, mrows[0].clarity), (0.9, 1.0, FLUID_MATTER_CLARITY_MIN));
         assert_eq!(mrows[1].flags & all, WATER_ROW_HAS_CLARITY);
         assert_eq!((mrows[1].viscosity, mrows[1].thickness, mrows[1].clarity), (0.0, 0.0, 0.4));

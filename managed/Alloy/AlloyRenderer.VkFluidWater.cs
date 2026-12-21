@@ -32,7 +32,7 @@ public sealed unsafe partial class AlloyRenderer
         public int BoxFirst, BoxCount;
         public CullMode Cull;
         public Vector4 Flow, FlowTune;
-        /// <summary><c>uFlMatter</c>: the material's viscosity, thickness and clarity multiplier.</summary>
+        /// <summary><c>uFlMatter</c>: the material's viscosity, thickness, clarity multiplier and texture weight.</summary>
         public Vector4 Matter;
         public string FlowMapName;
         public bool IsWaterfall;
@@ -544,7 +544,7 @@ public sealed unsafe partial class AlloyRenderer
         LooseBlock.Set(s.Splash, Weather.SplashRate(_capturing));
         LooseBlock.Set(s.FlowLoc, 0f, 0f, 0f, 0f);
         LooseBlock.Set(s.FlowTuneLoc, 1f, 1f, 0f, 0f);
-        LooseBlock.Set(s.MatterLoc, 0f, 0f, 1f, 0f);
+        LooseBlock.Set(s.MatterLoc, 0f, 0f, 1f, -1f);
         UploadFeatureTerms(p.F, viewport);
         LooseBlock.Set(p.F.Now, VkFrameNow);
         BindPass(s.CubeCount, viewport, near, far);
