@@ -9,7 +9,7 @@ internal static partial class ContentStage
 {
     /// <summary>Hand-written content stages and their one include -- the fixture <c>tools/content_stage.py</c> holds too,
     /// so the offline mirror and this translation answer to the same facts.</summary>
-    private static readonly Dictionary<string, string> Fixture = new()
+    internal static readonly Dictionary<string, string> Fixture = new()
     {
         ["cx_fixwide"] = "#include \"inc_standard\"\n"
                        + string.Concat(Enumerable.Range(0, 1025).Select(i => $"uniform float p{i};\n"))

@@ -9,7 +9,7 @@ namespace CX.Alloy;
 /// </summary>
 internal static class ContentStageApprovedExamples
 {
-    private static readonly Dictionary<string, string> Stages = new()
+    internal static readonly Dictionary<string, string> Stages = new()
     {
         ["cx_fixalpha"] = "#include \"inc_standard\"\nvoid main()\n{\n    FragmentColor = vec4(1.0);\n    SetupStandardShaderInputs();\n"
                         + "    float a = texture2D(texUnit1, vTexCoords.xy).a;\n    ApplyStandardShader();\n"

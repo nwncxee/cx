@@ -1,0 +1,77 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using CX.Framework;
+using CX.Graphics.Rhi;
+using CX.Rhi;
+
+namespace CX.Alloy;
+
+internal static unsafe partial class PostStack
+{
+    /// <summary>The stack's stages' resrefs, for the shader oracle's table.</summary>
+    internal static IEnumerable<string> OracleStages() => _stages.Select(s => s.Resref);
+}
+
+internal static unsafe partial class StageResources
+{
+    /// <summary>The distinct pass stages native stage <paramref name="id"/> declares, in declaration order.</summary>
+    internal static IEnumerable<string> OraclePasses(int id) => At(id) is { } s ? s.Passes.Select(p => p.Ref).Distinct() : [];
+
+    private const string OracleDecls = "#pragma cx_image cxVolume tex3d 32 32 32 rgba8 mips\n#pragma cx_image cxHist view 2 rgba16f history\n"
+                                     + "#pragma cx_image cxBand tex2d 64 32 rgba16f clamp\n";
+
+    /// <summary>A pass over a native stage's images, as the unit table seats them: the images it writes, the ones it
+    /// samples, last frame's half of a history image and an image no declaration names.</summary>
+    internal static IEnumerable<ShaderOracle.Case> OracleCases()
+    {
+        const string Head = VkGlsl.Version + "layout(local_size_x = 8, local_size_y = 4) in;\n";
+        (string, string)[] stages =
+        [
+            ("writes one, samples two", "uniform sampler3D cxVolume;\nuniform sampler2D cxHist;\nlayout(rgba16f) uniform writeonly image2D cxBand;\n"
+                + "void main() { imageStore(cxBand, ivec2(0), texture(cxVolume, vec3(0.5)) + texture(cxHist, vec2(0.5))); }\n"),
+            ("reads last frame's half", "uniform sampler2D cxHist_prev;\nlayout(rgba16f) uniform writeonly image2D cxHist;\n"
+                + "void main() { imageStore(cxHist, ivec2(0), texture(cxHist_prev, vec2(0.5))); }\n"),
+            ("samples a volume as 2D", "uniform sampler2D cxVolume;\nlayout(rgba16f) uniform writeonly image2D cxBand;\n"
+                + "void main() { imageStore(cxBand, ivec2(0), texture(cxVolume, vec2(0.5))); }\n"),
+            ("reads a half no history has", "uniform sampler2D cxBand_prev;\nlayout(rgba16f) uniform writeonly image2D cxHist;\n"
+                + "void main() { imageStore(cxHist, ivec2(0), texture(cxBand_prev, vec2(0.5))); }\n"),
+            ("names an image nothing declares", "uniform sampler2D cxGone;\nlayout(rgba16f) uniform writeonly image2D cxBand;\n"
+                + "void main() { imageStore(cxBand, ivec2(0), texture(cxGone, vec2(0.5))); }\n"),
+            ("writes nine images", string.Concat(Enumerable.Range(0, 9).Select(i => $"layout(rgba8) uniform writeonly image2D cxI{i};\n")) + "void main() { }\n"),
+        ];
+        foreach ((string name, string glsl) in stages)
+        {
+            ResourcesState saved = _gl;
+            VkProgramText t;
+            try
+            {
+                _gl = new ResourcesState();
+                var s = new Stage { Ref = "cx_oracle" };
+                string decls = OracleDecls + string.Concat(Enumerable.Range(0, 5).Select(i => $"#pragma cx_image cxI{i} tex2d 8 8 rgba8\n"));
+                if (glsl.Contains("cxI8", StringComparison.Ordinal))
+                    decls = string.Concat(Enumerable.Range(0, 9).Select(i => $"#pragma cx_image cxI{i} tex2d 8 8 rgba8\n"));
+                if (!ParseDecls(s, decls, out string why)) t = new VkProgramText { Error = why };
+                else
+                {
+                    _gl.Stages[0] = s;
+                    _gl.Count = 1;
+                    t = VkUnits(VkPrograms.Units, Head + glsl, 0, -1, PassImgUnits, out why) is { } units
+                        ? VkGlsl.TranslateCompute(Head + glsl, units) : new VkProgramText { Error = why };
+                }
+            }
+            finally { _gl = saved; }
+            yield return ShaderOracle.Case.Compute($"stage pass {name}", t);
+        }
+    }
+
+    /// <summary>What the declaration grammar answers <paramref name="pragmas"/>: the refusal, or what was declared.</summary>
+    internal static string OracleDeclares(string pragmas)
+    {
+        var s = new Stage { Ref = "cx_oracle" };
+        if (!ParseDecls(s, pragmas, out string why)) return "refused: " + why;
+        return string.Join(' ', s.Images.Select(i => $"{i.Name}:{i.Shape}:{i.W}x{i.H}x{i.D}/{i.Div}:{i.Format:x}{(i.Mips ? "m" : "")}{(i.History ? "h" : "")}{(i.Clamp ? "c" : "")}"))
+             + " | " + string.Join(' ', s.Passes.Select(p => $"{(p.Once ? "once" : "frame")}:{p.Ref}:{p.Image}"))
+             + $" | fog {s.FogImage} {s.FogX},{s.FogY} overlay {s.OverlayImage} shade {s.ShadeImage}";
+    }
+}
