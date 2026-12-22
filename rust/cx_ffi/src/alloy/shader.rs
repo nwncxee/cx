@@ -23,7 +23,7 @@ use crate::graphics::vk_glsl::{P16GlslBuf, vec_to_buf};
 ///
 /// # Safety
 /// As [`bytes_in`].
-unsafe fn text_in<'a>(ptr: *const u8, len: usize) -> Option<&'a str> {
+pub(super) unsafe fn text_in<'a>(ptr: *const u8, len: usize) -> Option<&'a str> {
     core::str::from_utf8(unsafe { bytes_in(ptr, len) }?).ok()
 }
 
@@ -173,7 +173,7 @@ pub unsafe extern "C" fn cxrs_shd_content(
 ///
 /// # Safety
 /// `out` writable.
-unsafe fn give(text: Option<String>, out: *mut P16GlslBuf) -> u8 {
+pub(super) unsafe fn give(text: Option<String>, out: *mut P16GlslBuf) -> u8 {
     let some = text.is_some();
     unsafe { out.write(vec_to_buf(text.unwrap_or_default().into_bytes())) };
     u8::from(some)

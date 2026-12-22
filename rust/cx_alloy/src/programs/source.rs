@@ -124,6 +124,8 @@ struct ChainState {
     /// variants would else read one file out of a server's archives four times over.
     engine: BTreeMap<String, Option<String>>,
     engine_edge: i64,
+    /// The lit pair ahead of its splice: a dozen programs and every content pair start from it.
+    lit: Option<(String, String)>,
     sizes: Sizes,
 }
 
@@ -134,6 +136,7 @@ static CHAIN: SpinMutex<ChainState> = SpinMutex::new(ChainState {
     kept: Cache::new(),
     engine: BTreeMap::new(),
     engine_edge: i64::MIN,
+    lit: None,
     sizes: Sizes::new(),
 });
 
@@ -169,6 +172,7 @@ pub fn edge() {
     s.kept.clear();
     s.engine.clear();
     s.engine_edge = i64::MIN;
+    s.lit = None;
 }
 
 /// The chain, on the game's thread.
@@ -292,6 +296,16 @@ impl Source for Live {
     fn gates(&mut self) -> Gates {
         let says = self.ask(KIND_STATE, "").says;
         Gates { bridge: says & SAYS_BRIDGE != 0, host: says & SAYS_HOST != 0, stub: says & SAYS_STUB != 0 }
+    }
+
+    fn lit_pair(&mut self) -> Option<(String, String)> {
+        if self.says(SAYS_KEEP) { CHAIN.lock().lit.clone() } else { None }
+    }
+
+    fn keep_lit_pair(&mut self, vs: &str, fs: &str) {
+        if self.says(SAYS_KEEP) {
+            CHAIN.lock().lit = Some((vs.into(), fs.into()));
+        }
     }
 
     fn region(&mut self, r: &Region) -> Option<String> {

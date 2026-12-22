@@ -28,8 +28,4 @@ internal static unsafe partial class Beams
 
     /// <summary>The beam colour: white light at the projection's alpha, linear.</summary>
     internal static float VkTint => MathF.Pow(TintRgb, AlloyLights.SrgbGamma);
-
-    /// <summary>The beam stages' text, for the Vulkan program.</summary>
-    internal static string VkVs => BeamDbVs;
-    internal static string VkFs => BeamFs;
 }

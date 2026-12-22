@@ -272,11 +272,6 @@ public sealed unsafe partial class AlloyRenderer
         return -1;
     }
 
-    /// <summary>The particle stages as the colour pass draws them, translated for Vulkan.</summary>
-    internal static VkProgramText VkPartText()
-        => WorldDepth.Translate(RustHost.ShdTokens(ShaderSource.Get("cx_part_v.glsl")),
-                                RustHost.ShdTokens(ShaderSource.Get("cx_part_f.glsl")), VkPrograms.Units);
-
     /// <summary>The sampler a group's texture is read through: its own (its levels and its wrap), or the pass's
     /// un-mipmapped clamp one under <c>particles.sampler</c> or for a texture that has none (the stand-in).</summary>
     internal static SamplerId VkPartSampler(bool owned, SamplerId pass, SamplerId texture)
@@ -306,7 +301,7 @@ public sealed unsafe partial class AlloyRenderer
         if (s.PrewarmStep == 0)
         {
             if (s.Samp.IsNull) s.Samp = vk.CreateSampler(new SamplerDesc(Filter.Linear, Filter.Linear, MipMode.None, Wrap.Clamp));
-            VkProg? p = VkBuild(vk, VkPartText(), "particles", false, log);
+            VkProg? p = VkBuild(vk, VkPrograms.Text(VkPrograms.Effect.Particles, log), "particles", false, log);
             if (p != null)
                 LooseBlock.Resolve(p.Names, () =>
                 {

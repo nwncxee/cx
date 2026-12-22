@@ -273,7 +273,6 @@ internal static partial class FluidWater
     internal const string ShdFftHCs = "cx_flfft_h_cs";
     internal const string ShdFftVCs = "cx_flfft_v_cs";
     internal const string ShdFftPackCs = "cx_flfft_pack_cs";
-    internal const string ShdObsVs = "cx_flobs_v";
     internal const string ShdObsFs = "cx_flobs_f";
     internal const string ShdObsCs = "cx_flobs_cs";
     internal const string ShdObsDiffCs = "cx_flobs_diff_cs";
@@ -287,11 +286,9 @@ internal static partial class FluidWater
     internal const string ShdRipCs = "cx_flrip_cs";
     internal const string ShdWetCs = "cx_flwet_cs";
     internal const string ShdPartCs = "cx_flpart_cs";
-    internal const string ShdPartVs = "cx_flpart_vs";
     internal const string ShdPartFs = "cx_flpart_fs";
     internal const string ShdWaterVs = "cx_flwater_vs";
     internal const string ShdWaterFs = "cx_flwater_fs";
-    internal const string ShdUnderFs = "cx_flunder_fs";
 
     private const float MinPlayerSpeed = 0.15f;
     private const float MaxPlayerStep = 6f;

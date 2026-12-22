@@ -189,16 +189,16 @@ public sealed unsafe partial class AlloyRenderer
         if (s.Tried) return s.Prog != null;
         s.Tried = true;
         if (s.Samp.IsNull) s.Samp = vk.CreateSampler(new SamplerDesc(Filter.Linear, Filter.Linear, MipMode.Linear, Wrap.Clamp));
-        (string vs, string fs) = Halos.VkTexts(log);
-        VkProg? p = BuildHaloProg(vk, s, vs, fs, log);
+        VkProgramText gl = VkPrograms.Gl(VkPrograms.Effect.Halos, log);
+        VkProg? p = BuildHaloProg(vk, s, gl, log);
         if (p == null)
         {
-            (string ev, string ef) = Halos.VkTexts(log, embeddedOnly: true);
-            if (ev != vs || ef != fs)
+            VkProgramText own = VkPrograms.Gl(VkPrograms.Effect.Halos, log, embeddedOnly: true);
+            if (own.Vs != gl.Vs || own.Fs != gl.Fs)
             {
                 log.Always("AlloyRenderer: halos' shader override did not build (logged above) -- falling back to the embedded stage");
                 NotePassShaderFallback("halos");
-                p = BuildHaloProg(vk, s, ev, ef, log);
+                p = BuildHaloProg(vk, s, own, log);
             }
         }
         if (p != null)
@@ -211,20 +211,9 @@ public sealed unsafe partial class AlloyRenderer
         return p != null;
     }
 
-    /// <summary>The world's sampler units with the halo's flare on the diffuse one.</summary>
-    private static System.Collections.Generic.Dictionary<string, uint> VkHaloUnits()
+    private static VkProg? BuildHaloProg(VkBackend vk, VkHaloState s, VkProgramText gl, ExtenderLog log)
     {
-        var units = new System.Collections.Generic.Dictionary<string, uint>(VkPrograms.Units) { ["uFlare"] = TextureSlots.Diffuse };
-        units.Remove("uTex");
-        return units;
-    }
-
-    /// <summary>The halo program from its two stages' text.</summary>
-    private static VkProgramText VkHaloText(string vs, string fs) => VkPrograms.Own(vs, fs, VkHaloUnits());
-
-    private static VkProg? BuildHaloProg(VkBackend vk, VkHaloState s, string vs, string fs, ExtenderLog log)
-    {
-        VkProg? p = VkBuild(vk, VkHaloText(vs, fs), "halos", false, log);
+        VkProg? p = VkBuild(vk, VkPrograms.Vulkan(VkPrograms.Effect.Halos, gl), "halos", false, log);
         if (p == null) return null;
         LooseBlock.Resolve(p.Names, () =>
         {

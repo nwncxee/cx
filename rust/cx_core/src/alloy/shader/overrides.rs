@@ -76,6 +76,14 @@ pub trait Source {
         Gates { bridge: true, host: true, stub: false }
     }
 
+    /// The lit pair kept from an earlier program of this module, ahead of its splice.
+    fn lit_pair(&mut self) -> Option<(String, String)> {
+        None
+    }
+
+    /// Keeps the lit pair for the module, where an answer may be kept at all.
+    fn keep_lit_pair(&mut self, _vs: &str, _fs: &str) {}
+
     /// The body of a region a content stage is translated into; `None`, logged, when the stage is refused.
     fn region(&mut self, _region: &Region) -> Option<String> {
         None

@@ -129,12 +129,12 @@ public sealed unsafe partial class AlloyRenderer
                 check.Expect(t.Opaques.Exists(o => o.Set == 0 && o.Kind == VkBindKind.UniformBlock && o.Binding == UboSlots.Deferred),
                     $"{s.Label} reads the CxDeferred block the pass stages");
         }
-        foreach ((string Vs, string Fs, string? Define, string Label) g in (ReadOnlySpan<(string, string, string?, string)>)
-                 [(AirScene.PartVs, AirScene.PartFs, null, "air particles"),
-                  (AirScene.RibbonVs, AirScene.RibbonFs, null, "air ribbons"),
-                  ("cx_fullscreen_v", AirScene.DustUpFs, VkAirDiv, "air dust up")])
+        foreach ((VkPrograms.Effect Id, string Label) g in (ReadOnlySpan<(VkPrograms.Effect, string)>)
+                 [(VkPrograms.Effect.AirParticles, "air particles"),
+                  (VkPrograms.Effect.AirRibbons, "air ribbons"),
+                  (VkPrograms.Effect.AirDustUp, "air dust up")])
         {
-            VkProgramText gt = VkAirGfxText(g.Vs, g.Fs, g.Define);
+            VkProgramText gt = VkPrograms.Text(g.Id, log);
             check.Expect(gt.Error == null, $"{g.Label} translates -- {gt.Error}");
             if (gt.Error != null) continue;
             byte[]? vsSpv = VulkanToolchain.Compile(VkBackend.Translate(gt.Vs), g.Label + " vs", ShaderStage.Vertex, out string ve);

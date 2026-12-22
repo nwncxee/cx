@@ -14,7 +14,7 @@ use core::mem::ManuallyDrop;
 use cx_core::graphics::vk::glsl::{
     GlslProgramOut, PushTailMember, TcDeviceRequirements, bounds_in_words, bounds_in_words_i64,
     bounds_inside, bounds_inside_i64, glsl_bindless_rewrite, glsl_mask_comments, glsl_resolve_int,
-    glsl_scan_opaques, glsl_translate_compute, glsl_translate_graphics, glsl_translate_mesh,
+    glsl_scan_opaques, glsl_translate_compute, glsl_translate_graphics,
     loose_align_up, loose_array_stride, loose_block_align_bytes, loose_is_int_kind,
     loose_member_write_offset, loose_ring_capacity, loose_std140_pack_member,
     loose_std140_type_layout, tc_cache_key_header, tc_check_device_refusal, tc_classify_vendor,
@@ -22,6 +22,8 @@ use cx_core::graphics::vk::glsl::{
     tc_precompile_workers, tc_sanitize_ascii_in_place, tc_score_device, tc_spirv_header_valid,
     tc_uuid_matches, vk_make_api_version, vk_version_at_least,
 };
+
+use cx_core::graphics::vk::spirv_exact;
 
 use crate::{bytes_from_raw, bytes_from_raw_mut};
 
@@ -262,6 +264,17 @@ fn unpack_units(raw: &[u8]) -> BTreeMap<String, u32> {
     map
 }
 
+/// A binding table as [`unpack_units`] reads it.
+pub(crate) fn pack_units(units: &BTreeMap<String, u32>) -> Vec<u8> {
+    let mut out = Vec::with_capacity(4 + units.len() * 24);
+    out.extend_from_slice(&(units.len() as u32).to_le_bytes());
+    for (name, binding) in units {
+        push_str(&mut out, name);
+        out.extend_from_slice(&binding.to_le_bytes());
+    }
+    out
+}
+
 fn unpack_tail<'a>(raw: &'a [u8]) -> Vec<PushTailMember<'a>> {
     let mut out = Vec::new();
     let mut pos = 0usize;
@@ -297,7 +310,7 @@ fn unpack_tail<'a>(raw: &'a [u8]) -> Vec<PushTailMember<'a>> {
     out
 }
 
-fn pack_program(r: &GlslProgramOut) -> Vec<u8> {
+pub(crate) fn pack_program(r: &GlslProgramOut) -> Vec<u8> {
     let mut out = Vec::with_capacity(
         r.vs.len() + r.fs.len() + r.cs.len() + r.ts.len() + r.ms.len() + 256,
     );
@@ -466,6 +479,7 @@ pub unsafe extern "C" fn cxrs_p16_glsl_translate(
     gl_depth: u8,
     pull: u8,
     scalar_blocks: u8,
+    exact: u8,
     out_buf: *mut P16GlslBuf,
 ) -> u8 {
     if !mut_ptr_ok(out_buf) {
@@ -481,7 +495,7 @@ pub unsafe extern "C" fn cxrs_p16_glsl_translate(
     let units = unpack_units(unsafe { bytes_from_raw(units_ptr, units_len) });
     let tail_raw = unsafe { bytes_from_raw(tail_ptr, tail_len) };
     let tail = unpack_tail(tail_raw);
-    let res = glsl_translate_graphics(
+    let mut res = glsl_translate_graphics(
         vs,
         fs,
         &units,
@@ -491,6 +505,9 @@ pub unsafe extern "C" fn cxrs_p16_glsl_translate(
         pull != 0,
         scalar_blocks != 0,
     );
+    if exact != 0 {
+        spirv_exact::mark(&mut res);
+    }
     unsafe { *out_buf = vec_to_buf(pack_program(&res)) };
     1
 }
@@ -519,39 +536,6 @@ pub unsafe extern "C" fn cxrs_p16_glsl_compute(
     let tail_raw = unsafe { bytes_from_raw(tail_ptr, tail_len) };
     let tail = unpack_tail(tail_raw);
     let res = glsl_translate_compute(cs, &units, &tail, tail_bytes, scalar_blocks != 0);
-    unsafe { *out_buf = vec_to_buf(pack_program(&res)) };
-    1
-}
-
-#[unsafe(no_mangle)]
-#[allow(clippy::too_many_arguments)]
-pub unsafe extern "C" fn cxrs_p16_glsl_mesh(
-    ts_ptr: *const u8,
-    ts_len: usize,
-    ms_ptr: *const u8,
-    ms_len: usize,
-    fs_ptr: *const u8,
-    fs_len: usize,
-    units_ptr: *const u8,
-    units_len: usize,
-    scalar_blocks: u8,
-    out_buf: *mut P16GlslBuf,
-) -> u8 {
-    if !mut_ptr_ok(out_buf) {
-        return 0;
-    }
-    unsafe { *out_buf = P16GlslBuf::default() };
-    let Ok(ts) = core::str::from_utf8(unsafe { bytes_from_raw(ts_ptr, ts_len) }) else {
-        return 0;
-    };
-    let Ok(ms) = core::str::from_utf8(unsafe { bytes_from_raw(ms_ptr, ms_len) }) else {
-        return 0;
-    };
-    let Ok(fs) = core::str::from_utf8(unsafe { bytes_from_raw(fs_ptr, fs_len) }) else {
-        return 0;
-    };
-    let units = unpack_units(unsafe { bytes_from_raw(units_ptr, units_len) });
-    let res = glsl_translate_mesh(ts, ms, fs, &units, scalar_blocks != 0);
     unsafe { *out_buf = vec_to_buf(pack_program(&res)) };
     1
 }
@@ -756,6 +740,7 @@ mod tests {
                     1,
                     0,
                     0,
+                    0,
                     &mut tr_buf,
                 ),
                 1
@@ -780,24 +765,6 @@ mod tests {
                 1
             );
             cxrs_p16_glsl_buf_free(cs_buf.ptr, cs_buf.len, cs_buf.cap);
-
-            let mut mesh_buf = P16GlslBuf::default();
-            assert_eq!(
-                cxrs_p16_glsl_mesh(
-                    vs.as_ptr(),
-                    vs.len(),
-                    vs.as_ptr(),
-                    vs.len(),
-                    fs.as_ptr(),
-                    fs.len(),
-                    units.as_ptr(),
-                    units.len(),
-                    0,
-                    &mut mesh_buf,
-                ),
-                1
-            );
-            cxrs_p16_glsl_buf_free(mesh_buf.ptr, mesh_buf.len, mesh_buf.cap);
 
             let mut used = 0u8;
             let mut bl_buf = P16GlslBuf::default();
@@ -944,6 +911,7 @@ mod tests {
                     1,
                     0,
                     0,
+                    0,
                     mis_buf.mut_ptr::<P16GlslBuf>(),
                 ),
                 0
@@ -956,21 +924,6 @@ mod tests {
                     0,
                     core::ptr::null(),
                     0,
-                    0,
-                    0,
-                    mis_buf.mut_ptr::<P16GlslBuf>(),
-                ),
-                0
-            );
-            assert_eq!(
-                cxrs_p16_glsl_mesh(
-                    core::ptr::null(),
-                    0,
-                    core::ptr::null(),
-                    0,
-                    core::ptr::null(),
-                    0,
-                    core::ptr::null(),
                     0,
                     0,
                     mis_buf.mut_ptr::<P16GlslBuf>(),

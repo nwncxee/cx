@@ -230,7 +230,7 @@ internal static unsafe partial class GrassField
         check.Expect(SwayGlsl.Contains("(sin(t * 1.7 + phase) + 0.4 * sin(t * 3.9 + phase * 2.3)) * 0.5")
           && SwayGlsl.Contains("float(uPrevTimeOfDay % 3600000)"),
           "the sway and the previous clock are stated once, in the library both vertex paths include");
-        check.Expect(ShaderContract.SwaySafe(GrassVmain) && ShaderContract.SwaySafe(BladeVmain),
+        check.Expect(VkPrograms.Gl(VkPrograms.Id.GrassMotion, null).Error == null && VkPrograms.Gl(VkPrograms.Id.GrassBladeMotion, null).Error == null,
           "both grass vertex paths reconstruct last frame's blade from last frame's clock");
         check.Expect(GrassVmain.Contains("float sway = CxGrassSway(t, phase) * bend;")
           && BladeVmain.Contains("float sway = CxGrassSway(tw, phase);"),

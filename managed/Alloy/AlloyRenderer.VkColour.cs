@@ -694,11 +694,11 @@ public sealed unsafe partial class AlloyRenderer
         AddPair(SsaoPassVk.Text(PostChain.FullscreenVs, SsaoPass.AccumFs), "vk SSAO accumulate");
         AddPair(PostChainVk.Text(PostStack.AuxSource(RustHost.PostAuxCover), -1, log, out _), "vk post sky coverage");
         AddPair(PostChainVk.Text(PostStack.AuxSource(RustHost.PostAuxDofSky), -1, log, out _), "vk post dof sky coverage");
-        AddPair(VkPrograms.Own(postVs, ShaderStages.Source(Weather.ShdStormSkyFs)), "vk storm sky");
-        AddPair(VkPrograms.Own(ShaderStages.Source(Weather.ShdStormVs), ShaderStages.Source(Weather.ShdStormFs)), "vk storm bolts");
-        AddPair(VkFluidSplashText(), "vk fluid splash");
-        AddPair(VkFluidUnderwaterText(), "vk fluid underwater");
-        AddPair(VkGlowText(), "vk highlight glow");
+        AddPair(VkPrograms.Text(VkPrograms.Effect.StormSky, log, embeddedOnly: true), "vk storm sky");
+        AddPair(VkPrograms.Text(VkPrograms.Effect.StormBolts, log, embeddedOnly: true), "vk storm bolts");
+        AddPair(VkPrograms.Text(VkPrograms.Effect.FluidSplash, log), "vk fluid splash");
+        AddPair(VkPrograms.Text(VkPrograms.Effect.FluidUnderwater, log), "vk fluid underwater");
+        AddPair(VkPrograms.Text(VkPrograms.Effect.HighlightGlow, log), "vk highlight glow");
         VulkanToolchain.PrecompileBatch(CollectionsMarshal.AsSpan(batch));
         var compSpirvs = new List<byte[]>(32);
         for (int i = 0; i < batch.Count; i++)
@@ -746,29 +746,27 @@ public sealed unsafe partial class AlloyRenderer
     private static VkProg? VkBuild(VkPrograms.Id id, ExtenderLog log, bool embeddedOnly, bool allowEmbeddedFallback, VkProg? reuse,
                                    Func<VkProgramText, VkProg?> build)
     {
-        (string Vs, string Fs)? gl = VkPrograms.GlText(id, log, embeddedOnly);
-        if (reuse != null && gl is { } g && reuse.Embedded == embeddedOnly
-            && string.Equals(reuse.GlVs, g.Vs, StringComparison.Ordinal)
-            && string.Equals(reuse.GlFs, g.Fs, StringComparison.Ordinal))
+        VkProgramText gl = VkPrograms.Gl(id, log, embeddedOnly);
+        if (reuse != null && gl.Error == null && reuse.Embedded == embeddedOnly
+            && string.Equals(reuse.GlVs, gl.Vs, StringComparison.Ordinal)
+            && string.Equals(reuse.GlFs, gl.Fs, StringComparison.Ordinal))
             return reuse;
-        VkProgramText t = gl is { } g0
-            ? VkPrograms.TranslateGl(id, g0.Vs, g0.Fs)
-            : new VkProgramText { Error = "its vertex stage does not put last frame's blade back (an override without the sway's velocity arm)" };
+        VkProgramText t = VkPrograms.Vulkan(id, gl);
         if (reuse != null && t.Error == null && reuse.Embedded == embeddedOnly
             && string.Equals(reuse.SrcVs, t.Vs, StringComparison.Ordinal)
             && string.Equals(reuse.SrcFs, t.Fs, StringComparison.Ordinal))
         {
-            if (gl is { } g1) { reuse.GlVs = g1.Vs; reuse.GlFs = g1.Fs; }
+            reuse.GlVs = gl.Vs; reuse.GlFs = gl.Fs;
             return reuse;
         }
         VkProg? p = build(t);
-        (string Vs, string Fs)? builtGl = gl;
+        VkProgramText builtGl = gl;
         bool usedFallback = embeddedOnly;
         if (p == null && !embeddedOnly && !Programs.State.OverrideStub)
         {
             Programs.State.OverrideStub = true;
-            (string Vs, string Fs)? stubGl = VkPrograms.GlText(id, log);
-            VkProgramText stub = stubGl is { } sg ? VkPrograms.TranslateGl(id, sg.Vs, sg.Fs) : t;
+            VkProgramText stubGl = VkPrograms.Gl(id, log);
+            VkProgramText stub = stubGl.Error == null ? VkPrograms.Vulkan(id, stubGl) : t;
             if (stub.Vs != t.Vs || stub.Fs != t.Fs)
             {
                 VkProg? stubProg = build(stub);
@@ -791,8 +789,8 @@ public sealed unsafe partial class AlloyRenderer
         }
         if (p == null && !embeddedOnly && allowEmbeddedFallback)
         {
-            (string Vs, string Fs)? embGl = VkPrograms.GlText(id, log, embeddedOnly: true);
-            VkProgramText emb = embGl is { } eg ? VkPrograms.TranslateGl(id, eg.Vs, eg.Fs) : t;
+            VkProgramText embGl = VkPrograms.Gl(id, log, embeddedOnly: true);
+            VkProgramText emb = embGl.Error == null ? VkPrograms.Vulkan(id, embGl) : t;
             if (emb.Vs != t.Vs || emb.Fs != t.Fs)
             {
                 log.Always($"AlloyRenderer: {id}'s shader override did not build (logged above) -- falling back to the embedded stage");
@@ -804,7 +802,7 @@ public sealed unsafe partial class AlloyRenderer
         if (p != null)
         {
             p.Id = id; p.Deferred = id == VkPrograms.Id.LitDeferred; p.Embedded = usedFallback;
-            if (builtGl is { } bg) { p.GlVs = bg.Vs; p.GlFs = bg.Fs; }
+            if (builtGl.Error == null) { p.GlVs = builtGl.Vs; p.GlFs = builtGl.Fs; }
         }
         return p;
     }

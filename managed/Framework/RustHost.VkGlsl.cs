@@ -235,7 +235,7 @@ public static unsafe partial class RustHost
     private static extern byte cxrs_p16_glsl_translate(
         byte* vsPtr, nuint vsLen, byte* fsPtr, nuint fsLen,
         byte* unitsPtr, nuint unitsLen, byte* tailPtr, nuint tailLen,
-        int tailBytes, byte glDepth, byte pull, byte scalarBlocks,
+        int tailBytes, byte glDepth, byte pull, byte scalarBlocks, byte exact,
         RustP16GlslBuf* outBuf);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
@@ -243,12 +243,6 @@ public static unsafe partial class RustHost
         byte* csPtr, nuint csLen,
         byte* unitsPtr, nuint unitsLen, byte* tailPtr, nuint tailLen,
         int tailBytes, byte scalarBlocks,
-        RustP16GlslBuf* outBuf);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern byte cxrs_p16_glsl_mesh(
-        byte* tsPtr, nuint tsLen, byte* msPtr, nuint msLen, byte* fsPtr, nuint fsLen,
-        byte* unitsPtr, nuint unitsLen, byte scalarBlocks,
         RustP16GlslBuf* outBuf);
 
     internal static string P16GlslMask(string src)
@@ -394,6 +388,14 @@ public static unsafe partial class RustHost
         return s;
     }
 
+    private static uint ReadPackU32(byte[] buf, ref int pos)
+    {
+        if (pos + 4 > buf.Length) return 0;
+        uint v = BinaryPrimitives.ReadUInt32LittleEndian(buf.AsSpan(pos, 4));
+        pos += 4;
+        return v;
+    }
+
     private static RustP16GlslProgram UnpackProgram(byte[] packed)
     {
         var r = new RustP16GlslProgram();
@@ -449,7 +451,7 @@ public static unsafe partial class RustHost
     internal static RustP16GlslProgram P16GlslTranslate(
         string vs, string fs, IReadOnlyDictionary<string, uint> units,
         ReadOnlySpan<(string Type, string Name, int At, byte FillKind, string FillName)> tail,
-        int tailBytes, bool glDepth, bool pull, bool scalarBlocks)
+        int tailBytes, bool glDepth, bool pull, bool scalarBlocks, bool exact)
     {
         byte[] vb = string.IsNullOrEmpty(vs) ? [] : Encoding.UTF8.GetBytes(vs);
         byte[] fb = string.IsNullOrEmpty(fs) ? [] : Encoding.UTF8.GetBytes(fs);
@@ -465,7 +467,7 @@ public static unsafe partial class RustHost
                 vp, (nuint)vb.Length, fp, (nuint)fb.Length,
                 up, (nuint)ub.Length, tp, (nuint)tb.Length,
                 tailBytes, glDepth ? (byte)1 : (byte)0, pull ? (byte)1 : (byte)0,
-                scalarBlocks ? (byte)1 : (byte)0, &outBuf);
+                scalarBlocks ? (byte)1 : (byte)0, exact ? (byte)1 : (byte)0, &outBuf);
         }
         return UnpackProgram(TakeP16GlslBytes(outBuf));
     }
@@ -487,26 +489,6 @@ public static unsafe partial class RustHost
                 cp, (nuint)cb.Length,
                 up, (nuint)ub.Length, tp, (nuint)tb.Length,
                 tailBytes, scalarBlocks ? (byte)1 : (byte)0, &outBuf);
-        }
-        return UnpackProgram(TakeP16GlslBytes(outBuf));
-    }
-
-    internal static RustP16GlslProgram P16GlslMesh(
-        string ts, string ms, string fs, IReadOnlyDictionary<string, uint> units, bool scalarBlocks)
-    {
-        byte[] tb = string.IsNullOrEmpty(ts) ? [] : Encoding.UTF8.GetBytes(ts);
-        byte[] mb = string.IsNullOrEmpty(ms) ? [] : Encoding.UTF8.GetBytes(ms);
-        byte[] fb = string.IsNullOrEmpty(fs) ? [] : Encoding.UTF8.GetBytes(fs);
-        byte[] ub = PackUnits(units);
-        RustP16GlslBuf outBuf = default;
-        fixed (byte* tp = tb)
-        fixed (byte* mp = mb)
-        fixed (byte* fp = fb)
-        fixed (byte* up = ub)
-        {
-            _ = cxrs_p16_glsl_mesh(
-                tp, (nuint)tb.Length, mp, (nuint)mb.Length, fp, (nuint)fb.Length,
-                up, (nuint)ub.Length, scalarBlocks ? (byte)1 : (byte)0, &outBuf);
         }
         return UnpackProgram(TakeP16GlslBytes(outBuf));
     }

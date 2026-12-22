@@ -79,23 +79,16 @@ public sealed unsafe partial class AlloyRenderer
             return false;
         }
         s.MotionTried = true;
-        string vs = s.RainEmbedded
-            ? Weather.VkTexts(false, log, embeddedOnly: true).Vs
-            : Weather.VkTexts(false, log).Vs;
-        VkProg? p = BuildWxMotionProg(vk, s, vs, log);
+        VkProg? p = BuildWxMotionProg(vk, s, VkPrograms.Text(VkPrograms.Effect.RainMotion, log, embeddedOnly: s.RainEmbedded), log);
         s.Motion = p;
         if (p == null)
             log.Always("AlloyRenderer: the Vulkan precipitation velocity was REFUSED (logged above) -- rain keeps the ground's vectors this session");
         return p != null;
     }
 
-    /// <summary>The velocity program over the rain's vertex stage <paramref name="vs"/>.</summary>
-    private static VkProgramText VkWxMotionText(string vs)
-        => VkPrograms.Own(ShaderStages.AfterVersion(vs, "#define CX_MOTION 1\n"), Weather.MotionFs);
-
-    private static VkProg? BuildWxMotionProg(VkBackend vk, VkWxState s, string vs, ExtenderLog log)
+    private static VkProg? BuildWxMotionProg(VkBackend vk, VkWxState s, VkProgramText t, ExtenderLog log)
     {
-        VkProg? p = VkBuild(vk, VkWxMotionText(vs), "weather velocity", true, log);
+        VkProg? p = VkBuild(vk, t, "weather velocity", true, log);
         if (p == null) return null;
         VkWxState w = s;
         LooseBlock.Resolve(p.Names, () =>

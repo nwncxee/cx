@@ -21,8 +21,14 @@ internal static class VkPrograms
         GrassBlade, GrassDepth, GrassBladeDepth, GrassMotion, GrassBladeMotion,
     }
 
-    /// <summary>The define a glow-layer twin compiles under.</summary>
-    private const string GlowWrite = "CX_GLOW_WRITE 1";
+    /// <summary>The effects' programs, numbered on from <see cref="Id"/> in Rust's table
+    /// (<c>cx_core::alloy::shader::program</c>). <see cref="ContentLit"/> is no program: the lit pair ahead of its splice,
+    /// which a content pair is made from.</summary>
+    internal enum Effect
+    {
+        Halos = Id.GrassBladeMotion + 1, HighlightGlow, Beams, Particles, ParticleMotion, Rain, Snow, RainMesh, SnowMesh, Splashes, RainMotion,
+        StormSky, StormBolts, AirParticles, AirRibbons, AirDustUp, FluidSplash, FluidUnderwater, ContentLit,
+    }
 
     internal static readonly Id[] All =
         [Id.Fullbright, Id.Lit, Id.LitDeferred, Id.LitBlended, Id.LitOitFoliage, Id.Depth, Id.DepthKey, Id.DepthFeat, Id.FullbrightGlow, Id.LitGlow, Id.SkyDome];
@@ -33,197 +39,44 @@ internal static class VkPrograms
 
     /// <summary>The binding each sampler these stages declare without a <c>layout(binding)</c> takes -- the one
     /// table for them: a declaration it does not name is a translation error, not a silent unit 0.</summary>
-    internal static readonly IReadOnlyDictionary<string, uint> Units = MakeUnits();
+    internal static readonly IReadOnlyDictionary<string, uint> Units = RustHost.ProgUnits(RustHost.ProgUnitsWorld);
 
     /// <summary><see cref="Units"/> plus the material units a hosted sky declares as <c>texUnit1</c> and up, on the
     /// material-map block from unit 1, where a content stage's <c>texUnit1</c> sits too, and the engine noise.</summary>
-    internal static readonly IReadOnlyDictionary<string, uint> SkyUnits = MakeSkyUnits();
+    internal static readonly IReadOnlyDictionary<string, uint> SkyUnits = RustHost.ProgUnits(RustHost.ProgUnitsSky);
 
-    private static Dictionary<string, uint> MakeSkyUnits()
+    /// <summary>Program <paramref name="id"/>'s stages as GL would compile them: the overrides, the program's own edits, the
+    /// splice and the sizes. <see cref="VkProgramText.Error"/> says why it has none.</summary>
+    internal static VkProgramText Gl(Id id, ExtenderLog? log, bool embeddedOnly = false) => Gl((uint)id, log, embeddedOnly);
+
+    /// <summary><see cref="Gl(Id, ExtenderLog?, bool)"/> for an effect's program.</summary>
+    internal static VkProgramText Gl(Effect id, ExtenderLog? log, bool embeddedOnly = false) => Gl((uint)id, log, embeddedOnly);
+
+    private static VkProgramText Gl(uint id, ExtenderLog? log, bool embeddedOnly)
     {
-        var u = MakeUnits();
-        for (int i = 1; i <= 7; i++) u[$"texUnit{i}"] = TextureSlots.MapBase + (uint)(i - 1);
-        for (int i = 8; i < AlloyRenderer.MaxEngTex; i++) u[$"texUnit{i}"] = 20u + (uint)(i - 8);
-        u["texUnitNoise"] = FrameSnapshot.NoiseUnit;
-        return u;
+        VkProgramText gl = VkGlsl.ToProgramText(RustHost.ProgText(id, embeddedOnly, quiet: log == null, out bool fellBack));
+        if (fellBack)
+            AlloyRenderer.NotePassShaderFallback(id == (uint)Effect.Halos ? "halos"
+                : (Id)id is Id.GrassBlade or Id.GrassBladeDepth or Id.GrassBladeMotion ? "GrassField Vulkan Blades" : "GrassField Vulkan Cards");
+        return gl;
     }
 
-    private static Dictionary<string, uint> MakeUnits()
-    {
-        var u = new Dictionary<string, uint>(StringComparer.Ordinal)
-        {
-            ["uTex"] = TextureSlots.Diffuse,
-            ["uSunShadow"] = AlloyRenderer.SunUnit,
-            ["uSunDynShadow"] = AlloyRenderer.SunDynUnit,
-            ["uLocalShadow"] = AlloyRenderer.CubeUnit,
-            ["uLocalDynShadow"] = AlloyRenderer.CubeDynUnit,
-            ["uProbe"] = EnvProbe.ProbeUnit,
-            ["uOitDepth"] = TextureSlots.OitDepth,
-            ["uCoverEsm"] = TextureSlots.CoverEsm,
-            // the raw cover layer of the sun array, on the same unit: the precipitation and froxel stages bind no
-            // filtered map, and neither binds both names
-            ["uCover"] = TextureSlots.CoverEsm,
-            ["uCoverDepth"] = TextureSlots.CoverDepth,
-            ["uSsao"] = TextureSlots.Ssao,
-            ["uGlowMask"] = TextureSlots.Ssao,
-            ["uSceneDepth"] = TextureSlots.SsaoDepth,
-            ["uVfHist"] = TextureSlots.VFog,
-            ["uSkyDepth"] = 0,
-            ["uFbColor"] = FrameSnapshot.ColorUnit,
-            ["uFbDepth"] = FrameSnapshot.DepthUnit,
-            ["uNoise"] = FrameSnapshot.NoiseUnit,
-            ["uEnvMap"] = FrameSnapshot.EnvUnit,
-            ["uFlSim"] = TextureSlots.FluidSim,
-            ["uFlOceanC0"] = TextureSlots.FluidOceanC0,
-            ["uFlOceanC0N"] = TextureSlots.FluidOceanC0N,
-            ["uFlOceanC1"] = TextureSlots.FluidOceanC1,
-            ["uFlEnvMap"] = TextureSlots.FluidEnv,
-            ["uFlObstacle"] = TextureSlots.FluidObstacle,
-            ["uFlHull"] = TextureSlots.FluidHull,
-            ["uFlSolidDep"] = TextureSlots.FluidSolidDep,
-            ["uFlFlowMap"] = TextureSlots.FluidFlowMap,
-            ["uFlFlowField"] = TextureSlots.FluidFlowField,
-            ["uFlVel"] = TextureSlots.FluidVel,
-            ["uFlNsPres"] = TextureSlots.FluidNsPres,
-            ["uFlNsDiv"] = TextureSlots.FluidNsDiv,
-            ["uFlGroundWet"] = TextureSlots.FluidGroundWet,
-            ["uFlWaterDep"] = TextureSlots.FluidWaterDep,
-            ["uFlWallSlice"] = TextureSlots.FluidWallSlice,
-        };
-        for (int i = 0; i < TextureSlots.MapCount; i++) u[TextureSlots.MapSamplers[i]] = TextureSlots.MapBase + (uint)i;
-        return u;
-    }
+    /// <summary>The text <see cref="Gl(Id, ExtenderLog?, bool)"/> gave for <paramref name="id"/>, translated for Vulkan; one
+    /// with an error stands as it is.</summary>
+    internal static VkProgramText Vulkan(Id id, VkProgramText gl) => Vulkan((uint)id, gl);
 
-    /// <summary>Is <paramref name="id"/> one of the grass pass's programs, which bind the grass sampler table?</summary>
-    private static bool IsGrass(Id id) => id is Id.Grass or Id.GrassBlade or Id.GrassDepth or Id.GrassBladeDepth or Id.GrassMotion or Id.GrassBladeMotion;
+    /// <summary><see cref="Vulkan(Id, VkProgramText)"/> for an effect's program.</summary>
+    internal static VkProgramText Vulkan(Effect id, VkProgramText gl) => Vulkan((uint)id, gl);
 
-    /// <summary>The program's two stages as GL would compile them, before translation; null for a grass velocity arm
-    /// whose vertex text cannot put last frame's blade back.</summary>
-    internal static (string Vs, string Fs)? GlText(Id id, ExtenderLog? log, bool embeddedOnly = false)
-    {
-        string what = $"VkPrograms {id}";
-        switch (id)
-        {
-            case Id.Fullbright or Id.FullbrightGlow or Id.SkyDome:
-            {
-                string embV = ShaderStages.Source(AlloyRenderer.ShdFullbrightVs);
-                string embF = ShaderStages.Source(AlloyRenderer.ShdFullbrightFs);
-                string v, f;
-                if (embeddedOnly) { v = embV; f = embF; }
-                else ShaderTexts.Pair(AlloyRenderer.ShdFullbrightVs, embV, AlloyRenderer.ShdFullbrightFs, embF, log, what, out v, out f);
-                // The world's unlit class samples its diffuse by handle, so one multidraw spans every texture in
-                // it. The sky dome does not: its records live in the reserved block, which carries no handle row,
-                // so its own program keeps the bound declaration and takes the unit the pass binds.
-                if (id != Id.SkyDome) f = AlloyRenderer.BindlessFs(v, f);
-                if (id == Id.FullbrightGlow) f = ShaderStages.WithDefine(f, GlowWrite);
-                return (Final(v, log, what, true), Final(f, log, what, true));
-            }
-            case Id.Lit or Id.LitDeferred or Id.LitDeferredNoSun or Id.LitDeferredNoSoft or Id.LitBlended or Id.LitOitFoliage or Id.LitGlow or Id.Decal:
-            {
-                (string v, string f) = LitTexts(log, what, embeddedOnly);
-                if (id == Id.LitDeferred) f = Programs.WithDeferred(f);
-                else if (id == Id.LitDeferredNoSun)
-                {
-                    f = Programs.WithoutSunSoft(f);
-                    f = ShaderStages.WithDefine(Programs.WithDeferred(f), "CX_DEFERRED_SUN 1");
-                }
-                else if (id == Id.LitDeferredNoSoft)
-                {
-                    f = Programs.WithDeferred(Programs.WithoutSunSoft(f));
-                }
-                else if (id == Id.LitOitFoliage)
-                {
-                    f = Programs.WithoutSunSoft(f);
-                    f = ShaderStages.WithDefine(f, "CX_OIT_FOLIAGE 1");
-                }
-                else if (id is Id.LitBlended or Id.LitGlow)
-                {
-                    f = Programs.WithoutSunSoft(f);
-                    f = ShaderStages.WithDefine(ShaderStages.WithDefine(f, "CX_NO_HOT 1"), "CX_BLENDED_LIT 1");
-                    if (id == Id.LitGlow) f = ShaderStages.WithDefine(f, GlowWrite);
-                }
-                else if (id == Id.Decal) f = ShaderStages.WithDefine(f, "CX_DECAL_WRITE 1");
-                return (Final(v, log, what, false), Final(f, log, what, false));
-            }
-            case Id.Water:
-            {
-                string embV = ShaderStages.Source(AlloyRenderer.ShdWaterVs);
-                string embF = ShaderStages.Source(AlloyRenderer.ShdWaterFs);
-                string v, f;
-                if (embeddedOnly) { v = embV; f = embF; }
-                else ShaderTexts.Pair(AlloyRenderer.ShdWaterVs, embV, AlloyRenderer.ShdWaterFs, embF, log, what, out v, out f);
-                return (Final(v, log, what, true), Final(f, log, what, true));
-            }
-            case Id.WaterFluid:
-            {
-                string embV = ShaderSource.Get(FluidWater.ShdWaterVs + ".glsl");
-                string embF = ShaderSource.Get(FluidWater.ShdWaterFs + ".glsl");
-                return (Final(embV, log, what, true), Final(embF, log, what, true));
-            }
-            case Id.FluidObs:
-            {
-                string embV = ShaderSource.Get(FluidWater.ShdObsVs + ".glsl");
-                string embF = AlloyRenderer.BindlessFs(embV, ShaderSource.Get(FluidWater.ShdObsFs + ".glsl"));
-                return (Final(embV, log, what, true), Final(embF, log, what, true));
-            }
-            case Id.Grass or Id.GrassBlade:
-            {
-                (string v, string f) = GrassField.VkTexts(id == Id.Grass ? GrassField.VkStage.Cards : GrassField.VkStage.Blades, log, embeddedOnly);
-                return (Final(GrassField.VkInstanced(v), log, what, true), Final(f, log, what, true));
-            }
-            case Id.GrassDepth or Id.GrassBladeDepth or Id.GrassMotion or Id.GrassBladeMotion:
-            {
-                var k = id is Id.GrassDepth or Id.GrassMotion ? GrassField.VkStage.Cards : GrassField.VkStage.Blades;
-                if (GrassField.VkDepthTexts(k, id is Id.GrassMotion or Id.GrassBladeMotion, log, embeddedOnly) is not { } t) return null;
-                return (Final(GrassField.VkInstanced(t.Vs), log, what, true), Final(t.Fs, log, what, true));
-            }
-            case Id.Motion:
-                return (Final(AlloyRenderer.MotionVs, log, what, true), Final(AlloyRenderer.MotionFs, log, what, true));
-            case Id.HighlightMask:
-                return (Final(AlloyRenderer.DepthVs, log, what, true), Final(Highlight.HighlightMaskFs, log, what, true));
-            case Id.GlowOcclude:
-            {
-                (string v, _) = LitTexts(log, what, embeddedOnly);
-                string f = AlloyRenderer.BindlessFs(v, Highlight.GlowOccludeFs);
-                return (Final(embeddedOnly ? v : ShaderSource.Content(v, log), log, what, true),
-                        Final(embeddedOnly ? f : ShaderSource.Content(f, log), log, what, true));
-            }
-            case Id.Depth:
-                return (Final(AlloyRenderer.DepthVs, log, what, true), Final(AlloyRenderer.DepthFs, log, what, true));
-            case Id.DepthKey:
-                return (Final(AlloyRenderer.DepthKeyVs, log, what, true), Final(AlloyRenderer.DepthKeyFs, log, what, true));
-            default:
-            {
-                (string v, _) = LitTexts(log, what, embeddedOnly);
-                string f = AlloyRenderer.BindlessFs(v, AlloyRenderer.DepthFeatFs);
-                string cv = embeddedOnly ? v : ShaderSource.Content(v, log);
-                string cf = embeddedOnly ? f : ShaderSource.Content(f, log);
-                return (Final(cv, log, what, true), Final(cf, log, what, true));
-            }
-        }
-    }
+    private static VkProgramText Vulkan(uint id, VkProgramText gl)
+        => gl.Error != null ? gl
+         : VkGlsl.ToProgramText(RustHost.ProgTranslate(id, gl.Ts, gl.Ts.Length > 0 ? gl.Ms : gl.Vs, gl.Fs, VkGlsl.ScalarBlocks));
+
+    /// <summary>An effect's program translated for Vulkan.</summary>
+    internal static VkProgramText Text(Effect id, ExtenderLog? log, bool embeddedOnly = false) => Vulkan(id, Gl(id, log, embeddedOnly));
 
     /// <summary>The program translated for Vulkan; <see cref="VkProgramText.Error"/> says why not.</summary>
-    internal static VkProgramText Text(Id id, ExtenderLog? log, bool embeddedOnly = false)
-    {
-        if (GlText(id, log, embeddedOnly) is not { } t)
-            return new VkProgramText { Error = "its vertex stage does not put last frame's blade back (an override without the sway's velocity arm)" };
-        return TranslateGl(id, t.Vs, t.Fs);
-    }
-
-    /// <summary>A world pass's own pair translated as the world's programs are: its sizing tokens expanded, its depth
-    /// reversed and its samplers on the world's units, or on <paramref name="units"/>.</summary>
-    internal static VkProgramText Own(string vs, string fs, IReadOnlyDictionary<string, uint>? units = null)
-        => WorldDepth.Translate(RustHost.ShdTokens(vs), RustHost.ShdTokens(fs), units ?? Units);
-
-    /// <summary>Translate pre-spliced GLSL stages from <see cref="GlText"/> for Vulkan.</summary>
-    internal static VkProgramText TranslateGl(Id id, string vs, string fs)
-        => WorldDepth.Translate(vs, fs, IsGrass(id) ? GrassField.VkUnits : Units, pull: Pulled(id));
-
-    /// <summary>Does program <paramref name="id"/> draw wash batches, and so take <see cref="WorldDepth.Pull"/>? The
-    /// colour phase's programs, the alpha-tested depth stage (for blended front/back depth sweeps), the highlight
-    /// mask and the glow's occluder; the prepass pushes zero pull.</summary>
-    internal static bool Pulled(Id id) => id is Id.Fullbright or Id.Lit or Id.LitDeferred or Id.LitDeferredNoSun or Id.LitDeferredNoSoft or Id.LitBlended or Id.LitOitFoliage or Id.DepthFeat or Id.FullbrightGlow or Id.LitGlow or Id.HighlightMask or Id.GlowOcclude;
+    internal static VkProgramText Text(Id id, ExtenderLog? log, bool embeddedOnly = false) => Vulkan(id, Gl(id, log, embeddedOnly));
 
     /// <summary>Content pair <paramref name="feat"/>'s <paramref name="v"/> program translated for Vulkan, from the text
     /// its GL program compiled (library swaps, then the hosted splice); null when that variant is not built on GL.</summary>
@@ -255,30 +108,24 @@ internal static class VkPrograms
             return new VkProgramText { Error = why };
         }
         // a caster twin draws into a shadow map, which keeps GL's window depth
-        return Exact(!Pulled(v) ? VkGlsl.Translate(vs, fs, units)
-                                : WorldDepth.Translate(vs, fs, units, pull: Pulled(v)));
+        return !Pulled(v) ? VkGlsl.Translate(vs, fs, units, exact: true)
+                          : WorldDepth.Translate(vs, fs, units, pull: true, exact: true);
     }
 
     /// <summary>The line that has a stage compiled with exact float arithmetic: every float operation's result is
     /// decorated <c>NoContraction</c>, so the driver evaluates it as written. <c>cx_core</c>'s <c>EXACT_PRAGMA</c>
-    /// holds the same text; the toolchain reads it out of the source it compiles.</summary>
+    /// marks a fragment stage translated as <c>exact</c> with it; the toolchain reads it out of the source it compiles.
+    /// A server's stage is written against the engine's GL compile, which evaluates an expression as written; a Vulkan
+    /// driver regroups one, and a lattice hash then gives the corner two noise cells share two values -- flat panes with
+    /// hard edges where the noise was smooth. The vertex stage stays as it was: its position has to match the depth
+    /// twin's.</summary>
     internal const string ExactPragma = "#pragma cx_exact_arithmetic";
-
-    /// <summary><paramref name="t"/> with its fragment stage marked <see cref="ExactPragma"/>. A server's stage is
-    /// written against the engine's GL compile, which evaluates an expression as written; a Vulkan driver regroups
-    /// one, and a lattice hash then gives the corner two noise cells share two values -- flat panes with hard edges
-    /// where the noise was smooth. The vertex stage stays as it was: its position has to match the depth twin's.</summary>
-    internal static VkProgramText Exact(VkProgramText t)
-    {
-        if (t.Error == null && t.Fs.Length > 0) t.Fs = string.Concat(t.Fs, "\n", ExactPragma, "\n");
-        return t;
-    }
 
     /// <summary>A content pair's <paramref name="v"/> texts, as <see cref="ContentPrograms"/> spliced them, through the
     /// library swaps and the hosted splice and translated for Vulkan: a caster twin keeps GL's depth, the rest are pulled.</summary>
     internal static VkProgramText ContentTranslate(string rawVs, string rawFs, ContentVariant v, int nativeVs, int nativeFs, string what, ExtenderLog? log)
     {
-        string vs = Final(ShaderTexts.Lib(rawVs, log, what), log, what, true), fs = Final(ShaderTexts.Lib(rawFs, log, what), log, what, true);
+        string vs = VanillaShader.Finish(ShaderTexts.Lib(rawVs, log, what), log, what, true), fs = VanillaShader.Finish(ShaderTexts.Lib(rawFs, log, what), log, what, true);
         if (StageResources.VkUnits(Units, vs + "\n" + fs, nativeVs, nativeFs, StageResources.DrawImgUnits, out string why) is not { } units)
         {
             StageResources.Fail(nativeVs, why, log);
@@ -286,12 +133,12 @@ internal static class VkPrograms
             return new VkProgramText { Error = why };
         }
         // a caster twin draws into a shadow map, which keeps GL's window depth
-        return Exact(!Pulled(v) ? VkGlsl.Translate(vs, fs, units)
-                                : WorldDepth.Translate(vs, fs, units, pull: Pulled(v)));
+        return !Pulled(v) ? VkGlsl.Translate(vs, fs, units, exact: true)
+                          : WorldDepth.Translate(vs, fs, units, pull: true, exact: true);
     }
 
     /// <summary>Does a content pair's <paramref name="v"/> program draw wash batches? Every variant but the casters, as
-    /// <see cref="Pulled(Id)"/> says for Alloy's own: the depth twin draws the highlight mask too.</summary>
+    /// the table in Rust says for Alloy's own: the depth twin draws the highlight mask too.</summary>
     internal static bool Pulled(ContentVariant v) => v is not (ContentVariant.Caster or ContentVariant.CasterLayer);
 
     /// <summary>The hosted sky's NATIVE program for content stage <paramref name="resref"/> on native stage
@@ -309,8 +156,8 @@ internal static class VkPrograms
         string hostFs = fs.Length == 0 ? "" : nativeFs ? StageResources.Prefix + fs : fs;
         string label = hostVs.Length > 0 ? $"{hostVs}/{(hostFs.Length > 0 ? hostFs : "stock")}" : hostFs;
         string what = $"VkPrograms sky {label}";
-        string finalVs = Final(ShaderTexts.Lib(pair.Vs, log, what), log, what, true);
-        string finalFs = Final(ShaderTexts.Lib(pair.Fs, log, what), log, what, true);
+        string finalVs = VanillaShader.Finish(ShaderTexts.Lib(pair.Vs, log, what), log, what, true);
+        string finalFs = VanillaShader.Finish(ShaderTexts.Lib(pair.Fs, log, what), log, what, true);
         ContentStage.Result? vr = hostVs.Length > 0 ? ContentStage.LastSky(false, hostVs, hostFs) : null;
         ContentStage.Result? fr = hostFs.Length > 0 ? ContentStage.LastSky(true, hostVs, hostFs) : null;
         if (vr?.Refused != null || fr?.Refused != null)
@@ -325,12 +172,16 @@ internal static class VkPrograms
                 return new VkProgramText { Error = why };
             units = u;
         }
-        return Exact(WorldDepth.Translate(finalVs, finalFs, units));
+        return WorldDepth.Translate(finalVs, finalFs, units, exact: true);
     }
 
-    /// <summary>The lit pair a content pair is spliced from on Vulkan: <see cref="LitTexts"/>, the text GL's lit
-    /// build compiles.</summary>
-    internal static (string Vs, string Fs) LitPair(ExtenderLog? log) => LitTexts(log, "VkPrograms content lit pair");
+    /// <summary>The lit pair a content pair is spliced from on Vulkan: the text GL's lit build compiles, ahead of its
+    /// splice.</summary>
+    internal static (string Vs, string Fs) LitPair(ExtenderLog? log)
+    {
+        VkProgramText t = Gl(Effect.ContentLit, log);
+        return (t.Vs, t.Fs);
+    }
 
     // One entry owned by the content registry. Always resolve overrides first, including absent,
     // recently edited, and nested libraries. Only identical resolved text may reuse validation and
@@ -365,43 +216,8 @@ internal static class VkPrograms
     /// <summary>Run the vanilla splice over a content pair's spliced texts and return the expanded halves so
     /// every variant reuses them without re-running <see cref="ShaderTexts.Lib"/> or <see cref="VanillaShader.Splice"/>.</summary>
     internal static (string Vs, string Fs) Splice(string vs, string fs, ExtenderLog? log, string what)
-        => (Final(ShaderTexts.Lib(vs, log, what), log, what, true),
-            Final(ShaderTexts.Lib(fs, log, what), log, what, true));
-
-    private sealed class LitCacheState
-    {
-        public (string Vs, string Fs)? Pair;
-    }
-
-    private static readonly LitCacheState _litCache = new();
-
-    /// <summary>Discard the per-module cached lit pair on a module/content edge or shader hot-reload.</summary>
-    internal static void ClearCache() => _litCache.Pair = null;
-
-    /// <summary>The lit pair after the stage overrides and library swaps, before the splice: what GL's lit build and
-    /// its twins start from.</summary>
-    private static (string Vs, string Fs) LitTexts(ExtenderLog? log, string what, bool embeddedOnly = false)
-    {
-        if (!embeddedOnly && ShaderResource.FreshLooseOverride == null && ShaderResource.ChainUp
-            && _litCache.Pair is { } cached)
-            return cached;
-        string embV = ShaderStages.Source(AlloyRenderer.ShdLitVs);
-        string embF = ShaderStages.Source(AlloyRenderer.ShdLitFs);
-        if (embeddedOnly) return (embV, AlloyRenderer.BindlessFs(embV, embF));
-        // the pair FIRST: the bindless rewrite is a fact about both halves, so it runs only when no override won either
-        // stage -- an override vertex that writes no vDraw would leave the rewritten fragment sampling by an index nothing
-        // wrote. A library swap (the silhouette look) keeps the embedded stages and so keeps the rewrite.
-        ShaderTexts.Pair(AlloyRenderer.ShdLitVs, embV, AlloyRenderer.ShdLitFs, embF,
-                         log, what, out string v, out string f, out bool stagesStock);
-        (string Vs, string Fs) result = (v, stagesStock ? AlloyRenderer.BindlessFs(v, f) : f);
-        if (ShaderResource.FreshLooseOverride == null && ShaderResource.ChainUp)
-            _litCache.Pair = result;
-        return result;
-    }
-
-    /// <summary>A stage's compile-time text: the vanilla splice, then the sizing tokens, as GL's compile makes it.</summary>
-    private static string Final(string raw, ExtenderLog? log, string what, bool host)
-        => VanillaShader.Finish(raw, log, what, host);
+        => (VanillaShader.Finish(ShaderTexts.Lib(vs, log, what), log, what, true),
+            VanillaShader.Finish(ShaderTexts.Lib(fs, log, what), log, what, true));
 
     /// <summary>A sky stage that samples its material's engine textures and the engine noise translates: units 3..9
     /// for <c>texUnit1..7</c>, 20..22 for <c>texUnit8..10</c>, and 15 for noise. Oracle: the hand-written fixture and
@@ -687,8 +503,9 @@ internal static class VkPrograms
             string.Concat(skyVsHost.AsSpan(0, vsAt), VanillaShader.SkyVsMark + "cx_fixskyv cx_fixskyf\n", vr.Host, skyVsHost.AsSpan(vsEnd)),
             AlloyRenderer.BindlessPrologue);
         string fullFs = string.Concat(skyAhead, VanillaShader.SkyMark + "cx_fixskyf cx_fixskyv\n", fr.Host, skyFsBase.AsSpan(fsEnd));
-        VkProgramText pairT = WorldDepth.Translate(RustHost.ShdTokens(ShaderTexts.Lib(fullVs, log, "VkPrograms sky pair")),
-                                                   RustHost.ShdTokens(ShaderTexts.Lib(fullFs, log, "VkPrograms sky pair")), SkyUnits);
+        string pairVs = RustHost.ShdTokens(ShaderTexts.Lib(fullVs, log, "VkPrograms sky pair"));
+        string pairFs = RustHost.ShdTokens(ShaderTexts.Lib(fullFs, log, "VkPrograms sky pair"));
+        VkProgramText pairT = WorldDepth.Translate(pairVs, pairFs, SkyUnits);
         var spirv = new Dictionary<ShaderStage, byte[]>();
         if (VkGlsl.Compiles(check, "VkPrograms sky fixture (custom vs+fs)", pairT, spirv))
         {
@@ -717,12 +534,12 @@ internal static class VkPrograms
             // Oracle: the SPIR-V specification's NoContraction (42). The fixture's stage as translated carries none;
             // marked as a server's stage is, its float arithmetic carries it and the vertex stage is untouched.
             int plain = Decorated(spirv[ShaderStage.Fragment], DecorationNoContraction);
-            string vsBefore = pairT.Vs;
+            VkProgramText marked = WorldDepth.Translate(pairVs, pairFs, SkyUnits, exact: true);
             var exactSpv = new Dictionary<ShaderStage, byte[]>();
-            if (VkGlsl.Compiles(check, "VkPrograms sky fixture (exact arithmetic)", Exact(pairT), exactSpv))
+            if (VkGlsl.Compiles(check, "VkPrograms sky fixture (exact arithmetic)", marked, exactSpv))
             {
                 int exact = Decorated(exactSpv[ShaderStage.Fragment], DecorationNoContraction);
-                check.Expect(plain == 0 && exact > 0 && pairT.Vs == vsBefore && pairT.Fs.Contains(ExactPragma, StringComparison.Ordinal),
+                check.Expect(plain == 0 && exact > 0 && marked.Vs == pairT.Vs && marked.Fs.Contains(ExactPragma, StringComparison.Ordinal),
                     $"a server's sky stage compiles with exact arithmetic: {exact} NoContraction result(s), {plain} unmarked");
                 check.Expect(exactSpv[ShaderStage.Fragment].Length == spirv[ShaderStage.Fragment].Length + exact * 12,
                     "exact arithmetic adds its decorations and nothing else to the module");

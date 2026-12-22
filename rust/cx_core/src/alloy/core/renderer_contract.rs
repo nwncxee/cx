@@ -185,8 +185,9 @@ pub fn ac_slot_safe(fs: &[u8], required: &[&[u8]]) -> bool {
     true
 }
 
-/// `RendererContract.FlareSafe`: verifies instance-index expression, `uniform int uTextured;`,
-/// and `uFlare` sampled declaration.
+/// The flare pair's own contract. The list is drawn one texture group at a time, the group's first element the draw's
+/// `firstInstance`, so a vertex stage that indexes the raw `gl_InstanceID` draws the first group's elements for every group,
+/// silently, and a fragment stage with no `uFlare`/`uTextured` samples the material diffuse left on unit 0.
 #[cfg_attr(verus_keep_ghost, verifier::external)]
 pub fn ac_flare_safe(vs: &[u8], fs: &[u8]) -> bool {
     ac_find_subslice(vs, 0, b"gl_BaseInstance + gl_InstanceID").is_some()

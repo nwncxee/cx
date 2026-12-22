@@ -945,9 +945,6 @@ public static unsafe partial class RustHost
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern byte cxrs_p17_ac_slot_safe(byte* fsPtr, nuint fsLen, byte* packedPtr, nuint packedLen);
 
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern byte cxrs_p17_ac_flare_safe(byte* vsPtr, nuint vsLen, byte* fsPtr, nuint fsLen);
-
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
     private static extern int cxrs_p17_ac_pinned_end_step(int curEnd, int offset, int size);
 
@@ -988,15 +985,6 @@ public static unsafe partial class RustHost
         fixed (byte* fp = fb)
         fixed (byte* pp = pb)
             return cxrs_p17_ac_slot_safe(fp, (nuint)fb.Length, pp, (nuint)pb.Length) != 0;
-    }
-
-    internal static bool P17AcFlareSafe(string vs, string fs)
-    {
-        byte[] vb = Encoding.UTF8.GetBytes(vs);
-        byte[] fb = Encoding.UTF8.GetBytes(fs);
-        fixed (byte* vp = vb)
-        fixed (byte* fp = fb)
-            return cxrs_p17_ac_flare_safe(vp, (nuint)vb.Length, fp, (nuint)fb.Length) != 0;
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]

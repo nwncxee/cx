@@ -48,7 +48,7 @@ internal sealed class VkProgramText
     public string Vs = "", Fs = "";
     /// <summary>The one stage of a COMPUTE translation (<see cref="VkGlsl.TranslateCompute"/>); empty otherwise.</summary>
     public string Cs = "";
-    /// <summary>A mesh program's task and mesh stages (<see cref="VkGlsl.TranslateMesh"/>); empty otherwise.</summary>
+    /// <summary>A mesh program's task and mesh stages (rain and snow on the mesh path); empty otherwise.</summary>
     public string Ts = "", Ms = "";
     /// <summary><see cref="VkGlsl.LooseBlock"/>'s members, in declaration order: vertex stage first.</summary>
     public readonly List<VkLoose> Loose = new();
@@ -136,14 +136,15 @@ internal static partial class VkGlsl
     /// <summary>Both stages of one program as Vulkan GLSL. <paramref name="samplerUnits"/> names the binding of every
     /// sampler or image declared without one; a declaration it does not name is an error. <paramref name="pushTail"/>
     /// names the per-pass scalars this program takes from the push block instead of its loose one; <paramref name="pull"/>
-    /// adds <see cref="PullMember"/> to the vertex stage's clip z after its own main.</summary>
+    /// adds <see cref="PullMember"/> to the vertex stage's clip z after its own main; <paramref name="exact"/> has the
+    /// fragment stage compiled with exact float arithmetic, as a server's own is.</summary>
     internal static VkProgramText Translate(string vs, string fs, IReadOnlyDictionary<string, uint> samplerUnits,
-                                            bool glDepth = true, VkPushTail pushTail = default, bool pull = false)
+                                            bool glDepth = true, VkPushTail pushTail = default, bool pull = false, bool exact = false)
     {
         try
         {
             RustP16GlslProgram p = RustHost.P16GlslTranslate(
-                vs, fs, samplerUnits, PackTailArgs(pushTail), pushTail.Bytes, glDepth, pull, ScalarBlocks);
+                vs, fs, samplerUnits, PackTailArgs(pushTail), pushTail.Bytes, glDepth, pull, ScalarBlocks, exact);
             return ToProgramText(p, pushTail);
         }
         catch (Exception e)
@@ -193,7 +194,8 @@ internal static partial class VkGlsl
         return arr;
     }
 
-    private static VkProgramText ToProgramText(RustP16GlslProgram p, VkPushTail tail)
+    /// <summary>A program as Rust packs one, for the shim's readers.</summary>
+    internal static VkProgramText ToProgramText(RustP16GlslProgram p, VkPushTail tail = default)
     {
         var r = new VkProgramText
         {

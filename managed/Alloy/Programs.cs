@@ -1,4 +1,5 @@
 using System;
+using CX.Framework;
 using CX.Graphics.Rhi;
 
 using static CX.Alloy.AlloyRenderer;
@@ -71,7 +72,6 @@ internal static unsafe class Programs
         ContentPrograms.DropSpliced(keepWanted);
         VkContentCompile.Clear();
         ShaderResource.ClearCache();
-        VkPrograms.ClearCache();
         GuiPassVk.RequestReload();
         if (dropVk) AlloyRenderer.VkDropSpliced();
         _log?.Info("AlloyRenderer: module/content chain changed (or alloy.native was edited) -- the spliced programs "
@@ -97,7 +97,7 @@ internal static unsafe class Programs
     /// compiles to <c>CxSunTaps</c> alone and the two raw cascade samplers are not declared, which is what a
     /// driver short of <see cref="SunSoftUnitsNeed"/> units needs in order to link the lit program at all.</summary>
     internal static string WithoutSunSoft(string fs)
-        => fs.Replace(SunSoftDefine, "// CX-49: the soft sun filter is OFF -- too few fragment texture units for its raw cascade views");
+        => RustHost.ProgEdit(RustHost.ProgEditNoSunSoft, "", fs);
 
     /// <summary>...and what the SKY-VISIBILITY term asks: one more, the highest unit Alloy binds. A driver
     /// short of it keeps the lit program -- <see cref="WithoutSkyView"/> takes the define out so the map is
@@ -118,11 +118,7 @@ internal static unsafe class Programs
     /// <c>#version</c> line: the walk's call sites out (<c>CX_DEFERRED</c>), the G-buffer outputs in
     /// (<c>CX_GBUF_OUT</c>). <c>check-shaders.py</c> splices the identical pair.</summary>
     internal static string WithDeferred(string fs)
-    {
-        int v = fs.IndexOf("#version", StringComparison.Ordinal);
-        if (v < 0) return fs;
-        return fs.Insert(fs.IndexOf('\n', v) + 1, "#define CX_DEFERRED 1\n#define CX_GBUF_OUT 1\n");
-    }
+        => RustHost.ProgEdit(RustHost.ProgEditDeferred, "", fs);
 
     /// <summary>Resolve one lit program's loose-block members. Called once per program at build, once per
     /// program and twin.</summary>

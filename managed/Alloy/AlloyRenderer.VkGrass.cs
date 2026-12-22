@@ -60,15 +60,15 @@ public sealed unsafe partial class AlloyRenderer
         if (g.Dev != vk) return;
         if (contentEdge && g.Tried && g.Scatter != null && g.Cards != null && !g.Cards.Embedded && _log is ExtenderLog log)
         {
-            (string Vs, string Fs)? cardsGl = VkPrograms.GlText(VkPrograms.Id.Grass, log, embeddedOnly: false);
-            bool cardsSame = cardsGl is { } cg
+            VkProgramText cg = VkPrograms.Gl(VkPrograms.Id.Grass, log);
+            bool cardsSame = cg.Error == null
                 && string.Equals(g.Cards.GlVs, cg.Vs, StringComparison.Ordinal)
                 && string.Equals(g.Cards.GlFs, cg.Fs, StringComparison.Ordinal);
             bool bladesSame = false;
             if (cardsSame && g.Blades != null && !g.Blades.Embedded)
             {
-                (string Vs, string Fs)? bladesGl = VkPrograms.GlText(VkPrograms.Id.GrassBlade, log, embeddedOnly: false);
-                bladesSame = bladesGl is { } bg
+                VkProgramText bg = VkPrograms.Gl(VkPrograms.Id.GrassBlade, log);
+                bladesSame = bg.Error == null
                     && string.Equals(g.Blades.GlVs, bg.Vs, StringComparison.Ordinal)
                     && string.Equals(g.Blades.GlFs, bg.Fs, StringComparison.Ordinal);
             }

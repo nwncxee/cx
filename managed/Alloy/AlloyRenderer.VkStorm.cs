@@ -292,16 +292,13 @@ public sealed unsafe partial class AlloyRenderer
     {
         if (s.SkyTried) return s.SkyProg != null;
         s.SkyTried = true;
-        string vs = ShaderStages.Source(PostChain.ShdPostVs);
-        string fs = ShaderResource.Override(Weather.ShdStormSkyFs, log) is { } ov
-            ? ShaderSource.Content(ov, log) : ShaderStages.Source(Weather.ShdStormSkyFs);
-        string efs = ShaderStages.Source(Weather.ShdStormSkyFs);
-        VkProg? p = BuildStormSkyProg(vk, s, vs, fs, log);
-        if (p == null && fs != efs)
+        VkProgramText gl = VkPrograms.Gl(VkPrograms.Effect.StormSky, log), own = VkPrograms.Gl(VkPrograms.Effect.StormSky, log, embeddedOnly: true);
+        VkProg? p = BuildStormSkyProg(vk, s, gl, log);
+        if (p == null && gl.Fs != own.Fs)
         {
             log.Always("AlloyRenderer: storm sky shader override did not build (logged above) -- falling back to embedded");
             NotePassShaderFallback("storm sky");
-            p = BuildStormSkyProg(vk, s, vs, efs, log);
+            p = BuildStormSkyProg(vk, s, own, log);
         }
         s.SkyProg = p;
         if (p == null)
@@ -309,9 +306,9 @@ public sealed unsafe partial class AlloyRenderer
         return p != null;
     }
 
-    private static VkProg? BuildStormSkyProg(VkBackend vk, VkStormState s, string vs, string fs, ExtenderLog log)
+    private static VkProg? BuildStormSkyProg(VkBackend vk, VkStormState s, VkProgramText gl, ExtenderLog log)
     {
-        VkProg? p = VkBuild(vk, VkPrograms.Own(vs, fs), "vk storm sky", lit: false, log);
+        VkProg? p = VkBuild(vk, VkPrograms.Vulkan(VkPrograms.Effect.StormSky, gl), "vk storm sky", lit: false, log);
         if (p == null) return null;
         LooseBlock.Resolve(p.Names, () =>
         {
@@ -349,16 +346,13 @@ public sealed unsafe partial class AlloyRenderer
             log.Always("AlloyRenderer: the Vulkan storm bolt buffer was REFUSED (logged above) -- no 3D lightning bolts this session");
             return false;
         }
-        ShaderTexts.Pair(Weather.ShdStormVs, ShaderStages.Source(Weather.ShdStormVs),
-                         Weather.ShdStormFs, ShaderStages.Source(Weather.ShdStormFs), log, "Storm bolts",
-                         out string vs, out string fs);
-        string evs = ShaderStages.Source(Weather.ShdStormVs), efs = ShaderStages.Source(Weather.ShdStormFs);
-        VkProg? p = BuildStormBoltProg(vk, s, vs, fs, log);
-        if (p == null && (vs != evs || fs != efs))
+        VkProgramText gl = VkPrograms.Gl(VkPrograms.Effect.StormBolts, log), own = VkPrograms.Gl(VkPrograms.Effect.StormBolts, log, embeddedOnly: true);
+        VkProg? p = BuildStormBoltProg(vk, s, gl, log);
+        if (p == null && (gl.Vs != own.Vs || gl.Fs != own.Fs))
         {
             log.Always("AlloyRenderer: storm bolt shader override did not build (logged above) -- falling back to embedded");
             NotePassShaderFallback("storm bolts");
-            p = BuildStormBoltProg(vk, s, evs, efs, log);
+            p = BuildStormBoltProg(vk, s, own, log);
         }
         s.BoltProg = p;
         if (p == null)
@@ -366,9 +360,9 @@ public sealed unsafe partial class AlloyRenderer
         return p != null;
     }
 
-    private static VkProg? BuildStormBoltProg(VkBackend vk, VkStormState s, string vs, string fs, ExtenderLog log)
+    private static VkProg? BuildStormBoltProg(VkBackend vk, VkStormState s, VkProgramText gl, ExtenderLog log)
     {
-        VkProg? p = VkBuild(vk, VkPrograms.Own(vs, fs), "vk storm bolts", lit: false, log);
+        VkProg? p = VkBuild(vk, VkPrograms.Vulkan(VkPrograms.Effect.StormBolts, gl), "vk storm bolts", lit: false, log);
         if (p == null) return null;
         LooseBlock.Resolve(p.Names, () =>
         {

@@ -266,12 +266,6 @@ internal static unsafe partial class Highlight
     /// against its own colour-pass depth everywhere, instead of speckling on exact-equality precision.</summary>
     private const float MaskOffsetFactor = -1f, MaskOffsetUnits = -2f;
 
-    /// <summary>The root's highlight colour at full coverage, over <see cref="DepthVs"/> -- the vertex
-    /// stage is reused verbatim, a wash pulled as the colour pass pulls it, so the mask's biased LEQUAL test
-    /// sits against exactly the positions the colour pass wrote depth from.</summary>
-    internal static string HighlightMaskFs => ShaderSource.Get("cx_hilitemask_f.glsl");
-    internal static string GlowOccludeFs => ShaderSource.Get("cx_glowoccl_f.glsl");
-
     /// <summary>The composite: fill where the mask has coverage (its bilinear edge antialiases the rim, and
     /// rgb rides the same fetch so per-object colours cost nothing), outline where a ring-tap dilation of
     /// the coverage lands OUTSIDE it, coloured by the taps' own coverage-weighted rgb. Coverage through

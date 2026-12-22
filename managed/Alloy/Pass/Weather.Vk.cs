@@ -42,28 +42,6 @@ internal static unsafe partial class Weather
 
     internal const string ShdWxTask = "cx_wx_task", ShdWxMesh = "cx_wx_mesh";
 
-    /// <summary>The task, mesh and fragment stages for rain or snow on the mesh path; a content override of the mesh and
-    /// fragment pair is taken as the vertex and fragment pair is.</summary>
-    internal static (string Ts, string Ms, string Fs) VkMeshTexts(bool snow, ExtenderLog log, bool embeddedOnly = false)
-    {
-        string fs = snow ? ShdSnowFs : ShdRainFs;
-        if (embeddedOnly) return (ShaderStages.Source(ShdWxTask), ShaderStages.Source(ShdWxMesh), ShaderStages.Source(fs));
-        string ts = ShaderResource.Override(ShdWxTask, log) is { } o ? ShaderSource.Content(o, log) : ShaderStages.Source(ShdWxTask);
-        ShaderTexts.Pair(ShdWxMesh, ShaderStages.Source(ShdWxMesh), fs, ShaderStages.Source(fs), log, "Weather mesh",
-                        out string m, out string f);
-        return (ts, m, f);
-    }
-
-    /// <summary>The stage pair for rain or snow, as GL builds it.</summary>
-    internal static (string Vs, string Fs) VkTexts(bool snow, ExtenderLog log, bool embeddedOnly = false)
-    {
-        string fs = snow ? ShdSnowFs : ShdRainFs;
-        if (embeddedOnly) return (ShaderStages.Source(ShdWeatherVs), ShaderStages.Source(fs));
-        ShaderTexts.Pair(ShdWeatherVs, ShaderStages.Source(ShdWeatherVs), fs, ShaderStages.Source(fs), log, "Weather",
-                        out string v, out string f);
-        return (v, f);
-    }
-
     /// <summary>The draw's members of the loose block being resolved.</summary>
     internal static Loc VkLocs() => new()
     {
@@ -127,15 +105,6 @@ internal static unsafe partial class Weather
             LooseBlock.Set(l.CoverLayer, (float)CasterPass.CoverLayer);
         }
         LooseBlock.Set(l.CoverSoft, CoverSoft.V);
-    }
-
-    /// <summary>The splash stage pair, as GL builds it.</summary>
-    internal static (string Vs, string Fs) VkSplashTexts(ExtenderLog log, bool embeddedOnly = false)
-    {
-        if (embeddedOnly) return (ShaderStages.Source(ShdSplashVs), ShaderStages.Source(ShdSplashFs));
-        ShaderTexts.Pair(ShdSplashVs, ShaderStages.Source(ShdSplashVs), ShdSplashFs, ShaderStages.Source(ShdSplashFs), log,
-                        "Weather splash", out string v, out string f);
-        return (v, f);
     }
 
     /// <summary>The splash draw's members of the loose block being resolved.</summary>

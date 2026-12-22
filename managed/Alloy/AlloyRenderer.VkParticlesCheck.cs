@@ -15,7 +15,7 @@ public sealed unsafe partial class AlloyRenderer
     internal static void VkParticlesSelfCheck(ExtenderLog log)
     {
         var check = new Checker(log, "AlloyRenderer.VkParticlesSelfCheck");
-        VkProgramText t = VkPartText();
+        VkProgramText t = VkPrograms.Text(VkPrograms.Effect.Particles, log);
         check.Expect(t.Error == null, $"the particle stages translate -- {t.Error}");
         var light = new List<uint>();
         foreach (VkOpaque o in t.Opaques)
@@ -49,7 +49,7 @@ public sealed unsafe partial class AlloyRenderer
         check.Expect(VkPartCut(Particles.VkPunch) == 0.2f && VkPartCut(Particles.VkBlend) < 0f && VkPartCut(Particles.VkAdd) < 0f,
             "a punch-through group cuts at vanilla's 0.2 and a blended or additive one cuts nothing, so soft smoke keeps its edge");
 
-        VkProgramText m = VkPartMotionText();
+        VkProgramText m = VkPrograms.Text(VkPrograms.Effect.ParticleMotion, log);
         check.Expect(m.Error == null, $"the particle velocity stages translate -- {m.Error}");
         check.Expect(m.Vs.Contains("#define CX_MOTION 1\n") && m.Fs.Contains("#define CX_MOTION 1\n")
                   && !t.Vs.Contains("#define CX_MOTION") && !t.Fs.Contains("#define CX_MOTION"),

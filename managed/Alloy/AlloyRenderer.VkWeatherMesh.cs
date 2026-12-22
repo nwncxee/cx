@@ -65,16 +65,17 @@ public sealed unsafe partial class AlloyRenderer
         {
             m.Tried[k] = true;
             string label = $"{VkWxLabel(k)} mesh";
-            (string ts, string ms, string fs) = Weather.VkMeshTexts(k == 1, log);
-            VkProg? p = BuildWxMeshStage(vk, m, k, ts, ms, fs, label, log);
+            VkPrograms.Effect id = k == 1 ? VkPrograms.Effect.SnowMesh : VkPrograms.Effect.RainMesh;
+            VkProgramText gl = VkPrograms.Gl(id, log);
+            VkProg? p = BuildWxMeshStage(vk, m, k, VkPrograms.Vulkan(id, gl), label, log);
             if (p == null)
             {
-                (string et, string em, string ef) = Weather.VkMeshTexts(k == 1, log, embeddedOnly: true);
-                if (et != ts || em != ms || ef != fs)
+                VkProgramText own = VkPrograms.Gl(id, log, embeddedOnly: true);
+                if (own.Ts != gl.Ts || own.Ms != gl.Ms || own.Fs != gl.Fs)
                 {
                     log.Always($"AlloyRenderer: {label}'s shader override did not build (logged above) -- falling back to the embedded stage");
                     NotePassShaderFallback(label);
-                    p = BuildWxMeshStage(vk, m, k, et, em, ef, label, log);
+                    p = BuildWxMeshStage(vk, m, k, VkPrograms.Vulkan(id, own), label, log);
                 }
             }
             m.Prog[k] = p;
@@ -111,14 +112,9 @@ public sealed unsafe partial class AlloyRenderer
         return true;
     }
 
-    /// <summary>A precipitation mesh program from its three stages' text.</summary>
-    private static VkProgramText VkWxMeshText(string ts, string ms, string fs)
-        => VkGlsl.TranslateMesh(RustHost.ShdTokens(ts), RustHost.ShdTokens(ms), RustHost.ShdTokens(fs), VkPrograms.Units);
-
-    private static VkProg? BuildWxMeshStage(VkBackend vk, VkWxMeshState m, int k, string ts, string ms, string fs,
-                                            string label, ExtenderLog log)
+    private static VkProg? BuildWxMeshStage(VkBackend vk, VkWxMeshState m, int k, VkProgramText t, string label, ExtenderLog log)
     {
-        VkProg? p = VkBuildMesh(vk, VkWxMeshText(ts, ms, fs), label, log);
+        VkProg? p = VkBuildMesh(vk, t, label, log);
         if (p == null) return null;
         LooseBlock.Resolve(p.Names, () => m.L[k] = Weather.VkLocs());
         return p;

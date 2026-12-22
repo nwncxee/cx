@@ -135,9 +135,9 @@ internal static partial class ShaderOracleBehaviour
         }
         foreach (string resref in (string[])[DeferredLights.ShdCs, DeferredShadows.ShdCs, FluidWater.ShdFftInitCs, FogVolume.ShdLightCs])
             yield return Row($"compute {resref}", () => AlloyRenderer.ShaderOracleDispatch(resref, log));
-        yield return Row("halos", () => Halos.VkTexts(log));
-        yield return Row("rain", () => Weather.VkTexts(false, log));
-        yield return Row("rain mesh", () => Weather.VkMeshTexts(false, log));
+        yield return Row("halos", () => VkPrograms.Gl(VkPrograms.Effect.Halos, log));
+        yield return Row("rain", () => VkPrograms.Gl(VkPrograms.Effect.Rain, log));
+        yield return Row("rain mesh", () => VkPrograms.Gl(VkPrograms.Effect.RainMesh, log));
         yield return Row("gui cx_gui_f.glsl", () => GuiPassVk.Text("cx_gui_f.glsl", log));
     }
 

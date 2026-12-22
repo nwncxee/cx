@@ -81,19 +81,13 @@ public sealed unsafe partial class AlloyRenderer
         return VkArena(p.Block);
     }
 
-    /// <summary>The particle stages with the motion define, translated for Vulkan.</summary>
-    internal static VkProgramText VkPartMotionText()
-        => WorldDepth.Translate(RustHost.ShdTokens(ShaderStages.WithDefine(ShaderSource.Get("cx_part_v.glsl"), GrassField.MotionOn)),
-                                RustHost.ShdTokens(ShaderStages.WithDefine(ShaderSource.Get("cx_part_f.glsl"), GrassField.MotionOn)),
-                                VkPrograms.Units);
-
     /// <summary>The velocity program and its pipeline (the world pass's), made once per device; refused, particles keep the
     /// field of what stands behind them this session, said once.</summary>
     private static bool VkPartMotionEnsure(VkBackend vk, VkPartState s, ExtenderLog log)
     {
         if (s.MotionTried) return s.Motion != null;
         s.MotionTried = true;
-        VkProg? p = VkBuild(vk, VkPartMotionText(), "particle velocity", false, log);
+        VkProg? p = VkBuild(vk, VkPrograms.Text(VkPrograms.Effect.ParticleMotion, log), "particle velocity", false, log);
         if (p != null)
         {
             VkPartState t = s;

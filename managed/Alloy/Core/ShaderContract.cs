@@ -19,13 +19,6 @@ internal static class ShaderContract
         return 16 * (decl.Split("mat4").Length - 1) + 4 * (decl.Split("vec4").Length - 1) == floats;
     }
 
-    /// <summary>Does this grass vertex stage reconstruct last frame's blade? An override without it links
-    /// CLEANLY, writes nothing to the velocity outs and leaves the camera's field standing over every blade
-    /// -- exactly the smear the sweep exists to remove. Named terms, so an override may restyle the sway as
-    /// long as it says where last frame's is.</summary>
-    public static bool SwaySafe(string vs)
-        => vs.Contains("CxGrassSway(CxPrevClock() * uWindSpeed, phase)") && vs.Contains("vPrev = uPrevVP");
-
     /// <summary>Does this stage pair carry the cutout and the per-draw alpha? An override without them links
     /// CLEANLY -- the record did not grow, the clip expression did not change, and the per-draw alpha simply
     /// goes unread -- and ships a world with no alpha discard and a constant 1.0 alpha: grass as

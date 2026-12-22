@@ -567,17 +567,15 @@ public sealed unsafe partial class AlloyRenderer
         if (s.Tried[k]) return s.Prog[k] != null;
         s.Tried[k] = true;
         string label = VkWxLabel(k);
-        (string vs, string fs) = k == VkSplashProg ? Weather.VkSplashTexts(log) : Weather.VkTexts(k == 1, log);
-        (string ev, string ef) = k == VkSplashProg
-            ? Weather.VkSplashTexts(log, embeddedOnly: true)
-            : Weather.VkTexts(k == 1, log, embeddedOnly: true);
-        bool usedEmbeddedVs = vs == ev;
-        VkProg? p = BuildWxProg(vk, s, k, vs, fs, label, log);
-        if (p == null && (ev != vs || ef != fs))
+        VkPrograms.Effect id = VkWxProgram(k);
+        VkProgramText gl = VkPrograms.Gl(id, log), own = VkPrograms.Gl(id, log, embeddedOnly: true);
+        bool usedEmbeddedVs = gl.Vs == own.Vs;
+        VkProg? p = BuildWxProg(vk, s, k, gl, label, log);
+        if (p == null && (own.Vs != gl.Vs || own.Fs != gl.Fs))
         {
             log.Always($"AlloyRenderer: {label}'s shader override did not build (logged above) -- falling back to the embedded stage");
             NotePassShaderFallback(label);
-            p = BuildWxProg(vk, s, k, ev, ef, label, log);
+            p = BuildWxProg(vk, s, k, own, label, log);
             usedEmbeddedVs = true;
         }
         if (k == 0) s.RainEmbedded = p != null && usedEmbeddedVs;
@@ -588,9 +586,13 @@ public sealed unsafe partial class AlloyRenderer
         return p != null;
     }
 
-    private static VkProg? BuildWxProg(VkBackend vk, VkWxState s, int k, string vs, string fs, string label, ExtenderLog log)
+    /// <summary>Program <paramref name="k"/> of <see cref="VkWxEnsure"/> in Rust's table.</summary>
+    private static VkPrograms.Effect VkWxProgram(int k)
+        => k == VkSplashProg ? VkPrograms.Effect.Splashes : k == 1 ? VkPrograms.Effect.Snow : VkPrograms.Effect.Rain;
+
+    private static VkProg? BuildWxProg(VkBackend vk, VkWxState s, int k, VkProgramText gl, string label, ExtenderLog log)
     {
-        VkProg? p = VkBuild(vk, VkPrograms.Own(vs, fs), label, true, log);
+        VkProg? p = VkBuild(vk, VkPrograms.Vulkan(VkWxProgram(k), gl), label, true, log);
         if (p == null) return null;
         VkWxState w = s;
         if (k == VkSplashProg)

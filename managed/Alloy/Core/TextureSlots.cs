@@ -236,7 +236,7 @@ internal static class TextureSlots
     internal const uint LightRec = 26;
 
     /// <summary>The map samplers, in unit order from <see cref="MapBase"/>. This array IS the order
-    /// <see cref="VkPrograms.Units"/> gives them their bindings in -- there is no second copy of it.</summary>
+    /// Rust's binding table (<see cref="VkPrograms.Units"/>) has to give them their bindings in.</summary>
     internal static readonly string[] MapSamplers =
         { "uNrmTex", "uSpecTex", "uRoughTex", "uHeightTex", "uIllumTex", "uFlowTex", "uAoTex" };
 
@@ -437,8 +437,26 @@ internal static class TextureSlots
         check.Expect(ShadowKey == GrassGround && ShadowVis > GbufDepth,
           $"{ShadowVis}/{ShadowKey} the record's units leave the map block");
 
-        // ...and the units themselves. MapSamplers is what VkPrograms.Units walks, so a name added there
-        // without a unit to put it on would silently land on the probe's.
+        // ...and the units themselves: Rust's table names the samplers the world's stages declare without a binding, and
+        // the passes here bind by these constants.
+        foreach ((string name, uint unit) in (ReadOnlySpan<(string, uint)>)
+                 [("uTex", Diffuse), ("uSunShadow", (uint)AlloyRenderer.SunUnit), ("uSunDynShadow", (uint)AlloyRenderer.SunDynUnit),
+                  ("uLocalShadow", (uint)AlloyRenderer.CubeUnit), ("uLocalDynShadow", (uint)AlloyRenderer.CubeDynUnit), ("uProbe", (uint)EnvProbe.ProbeUnit),
+                  ("uOitDepth", OitDepth), ("uCoverEsm", CoverEsm), ("uCover", CoverEsm), ("uCoverDepth", CoverDepth), ("uSsao", Ssao),
+                  ("uGlowMask", Ssao), ("uSceneDepth", SsaoDepth), ("uVfHist", VFog), ("uFbColor", (uint)FrameSnapshot.ColorUnit),
+                  ("uFbDepth", (uint)FrameSnapshot.DepthUnit), ("uNoise", (uint)FrameSnapshot.NoiseUnit), ("uEnvMap", (uint)FrameSnapshot.EnvUnit),
+                  ("uFlSim", FluidSim), ("uFlOceanC0", FluidOceanC0), ("uFlOceanC0N", FluidOceanC0N), ("uFlOceanC1", FluidOceanC1),
+                  ("uFlEnvMap", FluidEnv), ("uFlObstacle", FluidObstacle), ("uFlHull", FluidHull), ("uFlSolidDep", FluidSolidDep),
+                  ("uFlFlowMap", FluidFlowMap), ("uFlFlowField", FluidFlowField), ("uFlVel", FluidVel), ("uFlNsPres", FluidNsPres),
+                  ("uFlNsDiv", FluidNsDiv), ("uFlGroundWet", FluidGroundWet), ("uFlWaterDep", FluidWaterDep), ("uFlWallSlice", FluidWallSlice)])
+            check.Expect(VkPrograms.Units.TryGetValue(name, out uint at) && at == unit, $"Rust's binding table puts {name} on unit {unit}, where the pass binds it");
+        for (int i = 0; i < MapSamplers.Length; i++)
+            check.Expect(VkPrograms.Units.TryGetValue(MapSamplers[i], out uint at) && at == MapBase + (uint)i, $"Rust's binding table puts {MapSamplers[i]} on unit {MapBase + i}");
+        check.Expect(GrassField.VkUnits["uPushTex"] == GrassPush && GrassField.VkUnits["uGround"] == GrassGround && GrassField.VkUnits["uSunDynShadow"] == SunShadowDynGrass,
+          "the grass stages' own units are the pass's");
+        check.Expect(VkPrograms.SkyUnits["texUnit1"] == MapBase && VkPrograms.SkyUnits["texUnitNoise"] == (uint)FrameSnapshot.NoiseUnit
+          && VkPrograms.SkyUnits.ContainsKey($"texUnit{AlloyRenderer.MaxEngTex - 1}") && !VkPrograms.SkyUnits.ContainsKey($"texUnit{AlloyRenderer.MaxEngTex}"),
+          "a hosted sky's material units start at the map block and end with the engine's");
         check.Expect(RustHost.P19TailsTexSlotsCheckContract(), "TextureSlots disjointness contract (Rust/Verus verified)");
         check.Expect(MapSamplers.Length == MapCount, $"MapSamplers has {MapSamplers.Length} names for {MapCount} units");
         check.Expect(MapBase > LocalShadow && MapBase + MapCount <= PostHdr, $"{MapBase}..{MapBase + MapCount - 1} map block overlaps its neighbours");

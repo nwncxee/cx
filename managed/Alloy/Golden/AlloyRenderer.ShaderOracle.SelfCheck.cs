@@ -121,30 +121,22 @@ public sealed unsafe partial class AlloyRenderer
     /// <summary>The effect draws: halos, beams, particles, weather, storm, air, fluid, the bake, casters and SSAO.</summary>
     private static IEnumerable<Case> OracleEffects(ExtenderLog log)
     {
-        (string vs, string fs) = Halos.VkTexts(log);
-        yield return Case.Pair("effect halos", VkHaloText(vs, fs));
-        yield return Case.Pair("effect highlight glow", VkGlowText());
-        yield return Case.Pair("effect beams", VkBeamText());
-        yield return Case.Pair("effect particles", VkPartText());
-        yield return Case.Pair("effect particle velocity", VkPartMotionText());
-        foreach (bool snow in (bool[])[false, true])
+        foreach ((string name, VkPrograms.Effect id) in new[]
         {
-            (vs, fs) = Weather.VkTexts(snow, log);
-            yield return Case.Pair(snow ? "effect snow" : "effect rain", VkPrograms.Own(vs, fs));
-            (string ts, string ms, fs) = Weather.VkMeshTexts(snow, log);
-            yield return Case.Mesh(snow ? "effect snow mesh" : "effect rain mesh", VkWxMeshText(ts, ms, fs));
+            ("halos", VkPrograms.Effect.Halos), ("highlight glow", VkPrograms.Effect.HighlightGlow), ("beams", VkPrograms.Effect.Beams),
+            ("particles", VkPrograms.Effect.Particles), ("particle velocity", VkPrograms.Effect.ParticleMotion),
+            ("rain", VkPrograms.Effect.Rain), ("rain mesh", VkPrograms.Effect.RainMesh),
+            ("snow", VkPrograms.Effect.Snow), ("snow mesh", VkPrograms.Effect.SnowMesh),
+            ("splashes", VkPrograms.Effect.Splashes), ("weather velocity", VkPrograms.Effect.RainMotion),
+            ("storm sky", VkPrograms.Effect.StormSky), ("storm bolts", VkPrograms.Effect.StormBolts),
+            ("air particles", VkPrograms.Effect.AirParticles), ("air ribbons", VkPrograms.Effect.AirRibbons), ("air dust up", VkPrograms.Effect.AirDustUp),
+            ("fluid splash", VkPrograms.Effect.FluidSplash), ("fluid underwater", VkPrograms.Effect.FluidUnderwater),
+        })
+        {
+            VkProgramText t = VkPrograms.Text(id, log);
+            yield return id is VkPrograms.Effect.RainMesh or VkPrograms.Effect.SnowMesh ? Case.Mesh("effect " + name, t) : Case.Pair("effect " + name, t);
         }
-        (vs, fs) = Weather.VkSplashTexts(log);
-        yield return Case.Pair("effect splashes", VkPrograms.Own(vs, fs));
-        yield return Case.Pair("effect weather velocity", VkWxMotionText(Weather.VkTexts(false, log).Vs));
         string post = ShaderStages.Source(PostChain.ShdPostVs);
-        yield return Case.Pair("effect storm sky", VkPrograms.Own(post, ShaderStages.Source(Weather.ShdStormSkyFs)));
-        yield return Case.Pair("effect storm bolts", VkPrograms.Own(ShaderStages.Source(Weather.ShdStormVs), ShaderStages.Source(Weather.ShdStormFs)));
-        yield return Case.Pair("effect air particles", VkAirGfxText(AirScene.PartVs, AirScene.PartFs));
-        yield return Case.Pair("effect air ribbons", VkAirGfxText(AirScene.RibbonVs, AirScene.RibbonFs));
-        yield return Case.Pair("effect air dust up", VkAirGfxText("cx_fullscreen_v", AirScene.DustUpFs, VkAirDiv));
-        yield return Case.Pair("effect fluid splash", VkFluidSplashText());
-        yield return Case.Pair("effect fluid underwater", VkFluidUnderwaterText());
         VkProgramText bake = VkLmText(log, out string gs);
         yield return Case.Pair("effect lightmap bake", bake, gs);
         yield return Case.Pair("effect casters", CasterPass.VkCastText(CasterPass.CastLayerVs, CasterPass.CastFs));

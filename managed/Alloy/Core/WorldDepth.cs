@@ -46,7 +46,7 @@ internal static partial class WorldDepth
     internal static float Pull(float near, float far) => RustHost.P19TailsWorldDepthPull(near, far);
 
     /// <summary>A world program's two stages for Vulkan: its clip z comes off a folded matrix, so it passes through;
-    /// <paramref name="pull"/> adds the batch's <see cref="Pull"/> to it.</summary>
-    internal static VkProgramText Translate(string vs, string fs, IReadOnlyDictionary<string, uint> units, bool pull = false)
-        => VkGlsl.Translate(vs, fs, units, glDepth: false, pull: pull);
+    /// <paramref name="pull"/> adds the batch's <see cref="Pull"/> to it, <paramref name="exact"/> is a server's stage's.</summary>
+    internal static VkProgramText Translate(string vs, string fs, IReadOnlyDictionary<string, uint> units, bool pull = false, bool exact = false)
+        => VkGlsl.Translate(vs, fs, units, glDepth: false, pull: pull, exact: exact);
 }

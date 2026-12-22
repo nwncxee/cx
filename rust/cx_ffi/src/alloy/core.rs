@@ -17,7 +17,7 @@ use cx_core::alloy::core::{
     StageFacts, WaveEnvelopeOut, WorldImpulsesCore, ac_alloy_branch, ac_blank_comments,
     ac_brace_delta, ac_content_grow_cap, ac_content_pair_hash, ac_content_pair_verdict,
     ac_content_settle_plan, ac_content_slot_of_feat, ac_content_twin_mask, ac_defined_cx_mask,
-    ac_depth_safe, ac_epoch_bump, ac_find_lib_region, ac_flare_safe, ac_gl_depth, ac_has_main_out,
+    ac_depth_safe, ac_epoch_bump, ac_find_lib_region, ac_gl_depth, ac_has_main_out,
     ac_has_splice, ac_imp_count_live, ac_imp_model_hash, ac_imp_wave_envelope, ac_include_allowed,
     ac_indexed_rewrite, ac_is_stock_pair, ac_join_clauses, ac_keeps_alpha, ac_keyholing_value,
     ac_map_slot_bits, ac_own_copies, ac_parse_build_version, ac_parse_include_line,
@@ -1155,22 +1155,6 @@ pub unsafe extern "C" fn cxrs_p17_ac_slot_safe(
         .filter(|s| !s.is_empty())
         .collect();
     u8::from(ac_slot_safe(fs, &reqs))
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn cxrs_p17_ac_flare_safe(
-    vs_ptr: *const u8,
-    vs_len: usize,
-    fs_ptr: *const u8,
-    fs_len: usize,
-) -> u8 {
-    let Some(vs) = (unsafe { bytes_checked(vs_ptr, vs_len) }) else {
-        return 0;
-    };
-    let Some(fs) = (unsafe { bytes_checked(fs_ptr, fs_len) }) else {
-        return 0;
-    };
-    u8::from(ac_flare_safe(vs, fs))
 }
 
 #[unsafe(no_mangle)]

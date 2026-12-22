@@ -14,15 +14,29 @@ extern crate alloc;
 use alloc::collections::BTreeSet;
 use alloc::vec::Vec;
 
+use super::glsl::GlslProgramOut;
+
 /// The line a stage's GLSL carries to be compiled with exact arithmetic. glslang skips a pragma it does not know,
 /// and the line is part of the source the SPIR-V cache keys on, so a marked stage never shares a cached module
-/// with an unmarked one. `VkPrograms.ExactPragma` in the shim holds the same text.
+/// with an unmarked one.
 pub const EXACT_PRAGMA: &str = "#pragma cx_exact_arithmetic";
 
 const HEADER_WORDS: usize = 5;
 const OP_FUNCTION: u32 = 54;
 const OP_DECORATE: u32 = 71;
 const DEC_NO_CONTRACTION: u32 = 42;
+
+/// Marks a translated fragment stage for exact arithmetic. A server's stage is written against the engine's GL compile,
+/// which evaluates an expression as written; a Vulkan driver regroups one, and a lattice hash then gives the corner two
+/// noise cells share two values: flat panes with hard edges where the noise was smooth. The vertex stage stays as it
+/// was, since its position has to match the depth twin's.
+pub fn mark(program: &mut GlslProgramOut) {
+    if program.error.is_none() && !program.fs.is_empty() {
+        program.fs.push('\n');
+        program.fs.push_str(EXACT_PRAGMA);
+        program.fs.push('\n');
+    }
+}
 
 /// True when `source` asks for exact arithmetic ([`EXACT_PRAGMA`] anywhere in it).
 pub fn source_wants_exact_arithmetic(source: &str) -> bool {
