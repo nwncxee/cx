@@ -199,9 +199,8 @@ internal static unsafe class SkyView
 
         // --- the bake's shared structs match Rust's (cx_alloy::sky_view)
         check.Expect(RustHost.cxrs_alloy_sky_view_abi_size(0) == (nuint)Unsafe.SizeOf<RustAlloySkyFrame>()
-                  && RustHost.cxrs_alloy_sky_view_abi_size(1) == (nuint)Unsafe.SizeOf<RustAlloySkyOut>()
-                  && RustHost.cxrs_alloy_sky_view_abi_size(2) == (nuint)Unsafe.SizeOf<RustAlloySkyLayout>(),
-                     "the sky bake's frame, answer and layout mirror Rust's byte for byte");
+                  && RustHost.cxrs_alloy_sky_view_abi_size(1) == (nuint)Unsafe.SizeOf<RustAlloySkyOut>(),
+                     "the sky bake's frame and answer mirror Rust's byte for byte");
 
         log.Info(check.Ok ? "SkyView.SelfCheck: passed" : "SkyView.SelfCheck: FAILED");
     }

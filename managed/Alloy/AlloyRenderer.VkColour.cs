@@ -647,11 +647,11 @@ public sealed unsafe partial class AlloyRenderer
         AddDispatch(RustHost.PassLightGrid, RustHost.LightGridSlotCluster, "vk froxel build");
         AddDispatch(RustHost.PassLightGrid, RustHost.LightGridSlotVolume, "vk light volume fill");
         AddDispatch(RustHost.PassLightmap, RustHost.LightmapSlotEncoder, "vk lightmap encoder");
-        AddDef("cx_probe_box_c", null, PipeFeatures.Probe + "box chain");
-        AddDef("cx_probe_ggx", null, PipeFeatures.Probe + "GGX prefilter", VkProbeGgxTail());
-        AddDef("cx_probe_sh", null, PipeFeatures.Probe + "SH9 projection");
-        AddDef(SkyView.Shd, null, "vk sky bake");
-        AddDef(AirScene.ShdCs, VkAirDiv, "vk air dust");
+        AddDispatch(RustHost.PassProbe, 0, PipeFeatures.Probe + "box chain");
+        AddDispatch(RustHost.PassProbe, 1, PipeFeatures.Probe + "GGX prefilter");
+        AddDispatch(RustHost.PassProbe, 2, PipeFeatures.Probe + "SH9 projection");
+        AddDispatch(RustHost.PassSkyView, 0, "vk sky bake");
+        AddDispatch(RustHost.PassAir, RustHost.AirSlotDust, "vk air dust");
         AddDef(FluidWater.ShdFftInitCs, null, "vk fluid fft init");
         AddDef(FluidWater.ShdFftSpecCs, null, "vk fluid fft spec");
         AddDef(FluidWater.ShdFftHCs, null, "vk fluid fft h");
@@ -669,17 +669,17 @@ public sealed unsafe partial class AlloyRenderer
         AddDef(FluidWater.ShdWetCs, null, "vk fluid ground wet");
         AddDef(FluidWater.ShdRipCs, null, "vk fluid rip");
         AddDef(FluidWater.ShdPartCs, null, "vk fluid particles cs");
-        AddDef(FogVolume.ShdLightCs, null, "vk vfog light");
-        AddDef(FogVolume.ShdSumCs, null, "vk vfog integrate");
-        AddDef(Weather.ShdWeatherCull, VkWxCullDefine(vk.WaveOps), "vk weather cull");
-        AddDef(Weather.ShdSplashCs, null, "vk weather splash prepass");
-        AddDef("cx_wx_scat_c", null, "vk weather map scatter");
-        AddDef("cx_wx_int_c", null, "vk weather map integrate");
-        AddDef("cx_wx_shel_c", null, "vk weather shelter cache");
-        AddDef("cx_wx_noise_c", null, "vk weather noise tile");
-        AddDef("cx_wx_ripl_c", null, "vk weather ripple tile");
-        AddDef("cx_wx_snowdn_c", null, "vk weather snow downsample");
-        AddDef("cx_wx_snowblur_c", null, "vk weather snow blur");
+        AddDispatch(RustHost.PassFog, VkFogSlotLight, "vk vfog light");
+        AddDispatch(RustHost.PassFog, VkFogSlotSum, "vk vfog integrate");
+        AddDispatch(RustHost.PassWeather, 0, "vk weather cull");
+        AddDispatch(RustHost.PassOwned, (uint)ProgOwned.SplashPre, "vk weather splash prepass");
+        AddDispatch(RustHost.PassWxSurface, RustHost.WxSlotScatter, "vk weather map scatter");
+        AddDispatch(RustHost.PassWxSurface, RustHost.WxSlotIntegrate, "vk weather map integrate");
+        AddDispatch(RustHost.PassWxSurface, RustHost.WxSlotShelter, "vk weather shelter cache");
+        AddDispatch(RustHost.PassWxSurface, RustHost.WxSlotNoise, "vk weather noise tile");
+        AddDispatch(RustHost.PassWxSurface, RustHost.WxSlotRipple, "vk weather ripple tile");
+        AddDispatch(RustHost.PassWxSurface, RustHost.WxSlotSnowDown, "vk weather snow downsample");
+        AddDispatch(RustHost.PassWxSurface, RustHost.WxSlotSnowBlur, "vk weather snow blur");
         void AddPair(VkProgramText? t, string label)
         {
             if (t is not { Error: null }) return;

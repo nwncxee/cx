@@ -221,9 +221,6 @@ public sealed unsafe partial class AlloyRenderer
         s.Ribbons.Failed = false;
     }
 
-    /// <summary>The define giving both dust stages the block size the pass allocates the dust image at.</summary>
-    private static readonly string VkAirDiv = $"CX_AIR_DIV {AirScene.DustDiv}";
-
     /// <summary>Run the complete air pass into <paramref name="cl"/> after the world passes finish.</summary>
     private static bool VkAirPass(VkBackend vk, CommandList cl, VkColourState c, in Matrix4x4 vp,
                                   in Matrix4x4 view, in Matrix4x4 proj, int* viewport, float near, float far,
@@ -406,15 +403,7 @@ public sealed unsafe partial class AlloyRenderer
         if (s.Dust == null)
         {
             // the march's pipeline is Rust's (pass 56); the lift's program is handed over and Rust makes its pipeline
-            nint dev = vk.Handle;
-            bool Load(byte[] spirv, bool last)
-            {
-                fixed (byte* p = spirv)
-                    return RustHost.cxrs_alloy_program_load(dev, RustHost.PassAir, RustHost.AirSlotDust, p, (nuint)spirv.Length, null, 0,
-                                                            last ? (byte)1 : (byte)0) == 0;
-            }
-            s.Dust = VkDefBuild(vk, AirScene.ShdCs, VkAirDiv, "vk air dust", log, ShaderResource.Override(AirScene.ShdCs, log), out _,
-                                default, Load);
+            s.Dust = VkDefLoaded(vk, RustHost.PassAir, RustHost.AirSlotDust);
             if (s.DustUpProg == null)
             {
                 s.DustUpProg = VkAirBuildGfx(vk, VkPrograms.Effect.AirDustUp, "vk air dust up", log);

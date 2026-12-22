@@ -66,33 +66,45 @@ public sealed unsafe partial class AlloyRenderer
     /// <summary>The dispatches a resource may override.</summary>
     private static IEnumerable<Case> OracleDispatches(ExtenderLog log)
     {
-        foreach (string? wave in (string?[])[null, VkDefWave])
+        foreach (bool w in (bool[])[false, true])
         {
-            bool w = wave != null;
             string on = w ? " [CX_WALK_WAVE 1]" : "";
             yield return OracleSlot(DeferredShadows.ShdCs + on, RustHost.PassDeferred, RustHost.DefSlotShadow, new ProgAt(Wave: w));
             yield return OracleSlot(DeferredLights.ShdCs + on, RustHost.PassDeferred, w ? RustHost.DefSlotWave : RustHost.DefSlotWalk);
             yield return OracleSlot($"{DeferredLights.ShdCs} [CX_FILM_PASS 1{(w ? ", CX_WALK_WAVE 1" : "")}]", RustHost.PassDeferred, w ? RustHost.DefSlotWaveFilm : RustHost.DefSlotFilm);
             yield return OracleSlot(MoverDebt.ShdCs + on, RustHost.PassDeferred, RustHost.DefSlotDebt, new ProgAt(Wave: w));
             yield return OracleSlot(ShdOitFolCs + on, RustHost.PassOit, w ? RustHost.OitSlotFoliageWave : RustHost.OitSlotFoliage);
-            yield return OracleDef(Weather.ShdWeatherCull, VkWxCullDefine(wave != null), log);
+            yield return OracleSlot($"{Weather.ShdWeatherCull} [CX_WX_REC_CAP {VkWxRecCap}u{(w ? ", CX_WX_WAVE 1" : "")}]", RustHost.PassWeather, 0, new ProgAt(Wave: w));
         }
         yield return OracleSlot(DeferredLights.ShdCs + " [CX_SH_INLOOP 1]", RustHost.PassDeferred, RustHost.DefSlotInLoop);
         yield return OracleSlot("cx_bakeenc_c [CX_BAKEENC_LAYER 1]", RustHost.PassLightmap, RustHost.LightmapSlotEncoder);
-        yield return OracleDef("cx_probe_ggx", null, log, VkProbeGgxTail());
-        yield return OracleDef(AirScene.ShdCs, VkAirDiv, log);
+        VkProgramText ggx = SlotPrograms.Text(RustHost.PassProbe, 1);
+        ggx.Tail = OracleGgxTail();
+        yield return Case.Compute("compute cx_probe_ggx", ggx);
+        yield return OracleSlot($"{AirScene.ShdCs} [CX_AIR_DIV {AirScene.DustDiv}]", RustHost.PassAir, RustHost.AirSlotDust);
         yield return OracleSlot(MoverDebt.ApplyCs, RustHost.PassOwned, (uint)ProgOwned.MoverApply);
         yield return OracleSlot(ShdDefSunCs, RustHost.PassDeferred, RustHost.DefSlotSun);
         yield return OracleSlot(AlloyLights.ShdClusterCs, RustHost.PassLightGrid, RustHost.LightGridSlotCluster);
         yield return OracleSlot(ShdLightVol, RustHost.PassLightGrid, RustHost.LightGridSlotVolume);
+        yield return OracleSlot("cx_probe_box_c", RustHost.PassProbe, 0);
+        yield return OracleSlot("cx_probe_sh", RustHost.PassProbe, 2);
+        yield return OracleSlot(SkyView.Shd, RustHost.PassSkyView, 0);
         foreach (string resref in (string[])
-                 ["cx_probe_box_c", "cx_probe_sh", SkyView.Shd,
-                  FluidWater.ShdFftInitCs, FluidWater.ShdFftSpecCs, FluidWater.ShdFftHCs, FluidWater.ShdFftVCs, FluidWater.ShdFftPackCs,
+                 [FluidWater.ShdFftInitCs, FluidWater.ShdFftSpecCs, FluidWater.ShdFftHCs, FluidWater.ShdFftVCs, FluidWater.ShdFftPackCs,
                   FluidWater.ShdObsCs, FluidWater.ShdObsDiffCs, FluidWater.ShdObsApplyCs, FluidWater.ShdFlowIterCs, FluidWater.ShdFlowGradCs,
                   FluidWater.ShdNsAdvCs, FluidWater.ShdNsDivCs, FluidWater.ShdNsSorCs, FluidWater.ShdNsPrjCs, FluidWater.ShdRipCs,
-                  FluidWater.ShdWetCs, FluidWater.ShdPartCs, FluidWater.ShdBobCs, FogVolume.ShdLightCs, FogVolume.ShdSumCs, Weather.ShdSplashCs,
-                  "cx_wx_scat_c", "cx_wx_int_c", "cx_wx_shel_c", "cx_wx_noise_c", "cx_wx_ripl_c", "cx_wx_snowdn_c", "cx_wx_snowblur_c"])
+                  FluidWater.ShdWetCs, FluidWater.ShdPartCs, FluidWater.ShdBobCs])
             yield return OracleDef(resref, null, log);
+        yield return OracleSlot(FogVolume.ShdLightCs, RustHost.PassFog, VkFogSlotLight);
+        yield return OracleSlot(FogVolume.ShdSumCs, RustHost.PassFog, VkFogSlotSum);
+        yield return OracleSlot(Weather.ShdSplashCs, RustHost.PassOwned, (uint)ProgOwned.SplashPre);
+        foreach ((string resref, byte slot) in new[]
+        {
+            ("cx_wx_scat_c", RustHost.WxSlotScatter), ("cx_wx_int_c", RustHost.WxSlotIntegrate), ("cx_wx_shel_c", RustHost.WxSlotShelter),
+            ("cx_wx_noise_c", RustHost.WxSlotNoise), ("cx_wx_ripl_c", RustHost.WxSlotRipple), ("cx_wx_snowdn_c", RustHost.WxSlotSnowDown),
+            ("cx_wx_snowblur_c", RustHost.WxSlotSnowBlur),
+        })
+            yield return OracleSlot(resref, RustHost.PassWxSurface, slot);
         yield return Case.Compute("compute grass scatter", VkGrassScatterText(out _));
     }
 
@@ -150,6 +162,18 @@ public sealed unsafe partial class AlloyRenderer
         yield return Case.Pair("effect ssao accumulate", SlotPrograms.Text(RustHost.PassSsao, SsaoPassVk.SlotAccumulate));
         yield return Case.Pair("effect camera velocity", SlotPrograms.Text(RustHost.PassMotion, MotionVectors.SlotCamera));
         yield return Case.Pair("effect id view", VkIdVizText());
+    }
+
+    /// <summary>The name <c>cx_probe_ggx</c> pushes, the level it writes, as <see cref="OracleResolveTail"/>.</summary>
+    private static VkPushTail OracleGgxTail()
+    {
+        var p = new OracleGgxPush();
+        return VkPushTail.Of<OracleGgxPush>(VkPush.Of("int", "uLevel", ref p, ref p.Level));
+    }
+
+    private struct OracleGgxPush
+    {
+        public int Level;
     }
 
     /// <summary>The names <c>cx_resolve_f</c> pushes, each beside the field that fills it: Rust declares them to the

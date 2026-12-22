@@ -409,8 +409,7 @@ internal static class VkPrograms
         check.Expect(oitCsSpv != null, $"cx_oitresolve_cs translates and compiles to SPIR-V ({oitCsErr})");
         ContentVariants(check, log);
         SkyVariants(check, log);
-        string splashSrc = RustHost.ShdTokens(ShaderSource.Content(ShaderStages.Source(Weather.ShdSplashCs), log));
-        VkProgramText splashCs = VkGlsl.TranslateCompute(splashSrc, Units);
+        VkProgramText splashCs = SlotPrograms.Text(RustHost.PassOwned, (uint)ProgOwned.SplashPre, default, live: true);
         check.Expect(splashCs.Error == null && splashCs.Loose.Exists(m => m.Name == "uWxViz"),
                      $"cx_splash_cs translates as a Vulkan compute stage with uWxViz ({splashCs.Error ?? "missing uWxViz"})");
         if (splashCs.Error == null)

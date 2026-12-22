@@ -1,5 +1,4 @@
 using System;
-using System.Collections.Generic;
 using System.Numerics;
 using CX.Framework;
 using CX.Graphics;
@@ -32,20 +31,6 @@ public sealed unsafe partial class AlloyRenderer
         public bool SliceDome;
         public ulong SliceAreaEpoch;
         public int SliceRevokeGen;
-    }
-
-    /// <summary>The GGX prefilter's push block, member for member: the level this dispatch writes, which is the only
-    /// term that differs from one level of the chain to the next.</summary>
-    private struct VkProbeGgxPush
-    {
-        public int Level;
-    }
-
-    /// <summary><c>cx_probe_ggx</c>'s own push member, beside the field that fills it.</summary>
-    private static VkPushTail VkProbeGgxTail()
-    {
-        var p = new VkProbeGgxPush();
-        return VkPushTail.Of<VkProbeGgxPush>(VkPush.Of("int", "uLevel", ref p, ref p.Level));
     }
 
     private static VkProbeState _vkProbe = new();
@@ -267,7 +252,7 @@ public sealed unsafe partial class AlloyRenderer
                     case RustHost.PassReady:
                         return true;
                     case RustHost.PassNeedPrograms:
-                        VkProbeLoad(vk, o.Need, log);
+                        VkProbeLoad(vk, o.Need);
                         break;
                     case RustHost.PassNeedRoom:
                         if (!vk.MakeRoom(room, ref evictions, ref lastTry)) return false;
@@ -281,95 +266,13 @@ public sealed unsafe partial class AlloyRenderer
         finally { VkProbeView(vk, s); }
     }
 
-    /// <summary>The probe's stages by Rust's slot: resource, label and push tail.</summary>
-    private static readonly (string Ref, string Label)[] VkProbeStages =
-    [
-        ("cx_probe_box_c", PipeFeatures.Probe + "box chain"),
-        ("cx_probe_ggx", PipeFeatures.Probe + "GGX prefilter"),
-        ("cx_probe_sh", PipeFeatures.Probe + "SH9 projection"),
-    ];
-
-    /// <summary>Each stage Rust asks for (a bit per slot in <paramref name="need"/>) as GL builds it (its override, else
-    /// the embedded text), translated, compiled and handed to Rust with its reflected layout; an override Rust or the
-    /// toolchain refuses falls back to the embedded stage. Empty SPIR-V as the last text when nothing compiled: Rust stands
-    /// the probe down. Cold: once per device and shader reload.</summary>
-    private static void VkProbeLoad(VkBackend vk, byte need, ExtenderLog log)
+    /// <summary>Each stage Rust asks for (a bit per slot in <paramref name="need"/>), loaded; Rust stands the probe down when
+    /// nothing of one was taken. Cold: once per device and shader reload.</summary>
+    private static void VkProbeLoad(VkBackend vk, byte need)
     {
-        for (byte slot = 0; slot < VkProbeStages.Length; slot++)
-        {
-            if ((need & 1 << slot) == 0) continue;
-            (string resref, string label) = VkProbeStages[slot];
-            if (!VkProbeLoadText(vk, slot, ShaderResource.Override(resref, log), log, out bool fromContent) && fromContent)
-            {
-                log.Always($"AlloyRenderer: {label}'s override did not build (logged above) -- building the embedded stage");
-                NotePassShaderFallback(label);
-                VkProbeLoadText(vk, slot, null, log, out _);
-            }
-        }
+        for (byte slot = 0; need >> slot != 0; slot++)
+            if ((need & 1 << slot) != 0) SlotPrograms.Dispatch(vk, RustHost.PassProbe, slot);
         vk.WakeLinkerIfQueued();   // a pipeline linked from libraries left its optimised link queued
     }
 
-    /// <summary>One text (<paramref name="content"/>, null = the embedded stage) of stage <paramref name="slot"/> compiled
-    /// and loaded; false when the toolchain or Rust refused it. Each try that is not the override is the last.</summary>
-    private static bool VkProbeLoadText(VkBackend vk, byte slot, string? content, ExtenderLog log, out bool fromContent)
-    {
-        (string resref, string label) = VkProbeStages[slot];
-        VkPushTail tail = slot == 1 ? VkProbeGgxTail() : default;
-        byte[] spirv = [];
-        var l = new RustAlloyProbeLayout { AtOrigin = -1, LooseSlot = -1 };
-        if (VkDefText(resref, null, label, log, content, out fromContent, tail) is ({ } t, _))
-        {
-            if (t.Error != null) log.Always($"AlloyRenderer: {label} did not translate -- {t.Error}");
-            else if (ShaderBinary.Stage(resref, ShaderStage.Compute, t.Opaques, VkBackend.Translate(t.Cs), label, log,
-                                        out string e, out _) is { } cs)
-            {
-                spirv = cs;
-                VkProbeReflect(t, cs, ref l);
-            }
-            else log.Always($"AlloyRenderer: {label} did not compile -- {e}");
-        }
-        byte last = fromContent ? (byte)0 : (byte)1;
-        fixed (byte* p = spirv)
-            return RustHost.cxrs_alloy_probe_load(vk.Handle, slot, p, (nuint)spirv.Length, &l, last) == 0;
-    }
-
-    /// <summary>What a filter stage fills and binds, read off the translated stage: the loose block's size and
-    /// <c>uOrigin</c>, and set 0's blocks and images. Counts run past what the layout holds so Rust refuses a stage it
-    /// cannot bind whole.</summary>
-    private static void VkProbeReflect(VkProgramText t, byte[] spirv, ref RustAlloyProbeLayout l)
-    {
-        var names = new List<string>(t.Loose.Count);
-        foreach (VkLoose u in t.Loose) names.Add(u.Name);
-        if (VkSpirv.Block(spirv, 0, VulkanToolchain.UniformBase + VkGlsl.LooseBinding, names) is { } b)
-        {
-            l.BlockBytes = (b.Bytes + 15) & ~15;
-            l.AtOrigin = b.Members.TryGetValue("uOrigin", out var m) ? m.Offset : -1;
-        }
-        foreach (VkOpaque o in t.Opaques)
-        {
-            if (o.Set != 0) continue;
-            switch (o.Kind)
-            {
-                case VkBindKind.UniformBlock when o.Binding == UboSlots.Loose:
-                    l.LooseSlot = (int)o.Binding;
-                    break;
-                case VkBindKind.UniformBlock:
-                    if (l.ZeroN < 4) l.ZeroSlots[l.ZeroN] = o.Binding;
-                    l.ZeroN++;
-                    break;
-                case VkBindKind.Sampled:
-                    if (l.SampledN < 2) l.SampledSlots[l.SampledN] = o.Binding;
-                    l.SampledN++;
-                    break;
-                case VkBindKind.StorageImage:
-                    if (l.StorageN < 2) l.StorageSlots[l.StorageN] = o.Binding;
-                    l.StorageN++;
-                    break;
-                case VkBindKind.StorageBlock:
-                    if (l.BufferN < 2) l.BufferSlots[l.BufferN] = o.Binding;
-                    l.BufferN++;
-                    break;
-            }
-        }
-    }
 }

@@ -1,9 +1,8 @@
 //! The sky-visibility bake on Vulkan (`PassId.SkyMap`): the overhead depth view the caster flush rendered becomes,
 //! in one compute dispatch, the 1024^2 Rg16F map the lit stage reads as `uSkyMap` -- the column's top surface and
 //! the share of the sky it sees. Once per area, and again when the static set changes. The C# side
-//! (`managed/Alloy/AlloyRenderer.VkSkyView.cs`) translates and compiles `cx_skybake` (its `.shd` override, then
-//! the embedded stage), reflects its loose block into a [`SkyLayout`], hands both to [`SkyViewState::load_program`],
-//! and splices what [`SkyViewState::record`] encodes after the shadow flush.
+//! (`managed/Alloy/AlloyRenderer.VkSkyView.cs`) asks for the program and splices what [`SkyViewState::record`] encodes
+//! after the shadow flush.
 //!
 //! Decisions that are integers live in `cx_core::alloy::pass::sky_view` (Verus); this file owns the map, the
 //! block buffer, the pipeline and the recording.
@@ -32,7 +31,7 @@ pub const SLOT_BAKE: u8 = 0;
 const LABEL: &str = "vk sky bake";
 const BLOCK: usize = BLOCK_CAP as usize;
 
-/// Where the stage the shim compiled declares what the bake binds and fills (C# mirror `RustAlloySkyLayout`):
+/// Where the stage loaded declares what the bake binds and fills:
 /// the loose block's size and its three members' byte offsets (-1 = not declared), and the set-0 bindings.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Pod, Zeroable)]
 #[repr(C)]

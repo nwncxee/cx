@@ -157,7 +157,7 @@ public sealed unsafe partial class AlloyRenderer
             // for the pipelines Rust holds: it compiles them again
             if (st == RustHost.PassReady && VkWxsHasStages(s)) return true;
             if (round > 0 || (st != RustHost.PassNeedPrograms && st != RustHost.PassReady)) return false;
-            VkWxsLoad(vk, s, log);
+            VkWxsLoad(vk, s);
         }
         return false;
     }
@@ -165,35 +165,26 @@ public sealed unsafe partial class AlloyRenderer
     private static bool VkWxsHasStages(VkWxSurfState s)
         => s.Scat != null && s.Int != null && s.Shel != null && s.Noise != null && s.Rip != null && s.SnowDn != null && s.SnowBlur != null;
 
-    /// <summary>The seven stages compiled and handed to Rust, their reflection kept here; the first refused stands every
+    /// <summary>The seven stages loaded, their reflection kept here; the first refused stands every
     /// stage down. Cold: once per device and shader reload.</summary>
-    private static void VkWxsLoad(VkBackend vk, VkWxSurfState s, ExtenderLog log)
+    private static void VkWxsLoad(VkBackend vk, VkWxSurfState s)
     {
-        if ((s.Scat = VkWxsBuild(vk, s.Scat, RustHost.WxSlotScatter, "cx_wx_scat_c", "vk weather map scatter", log)) != null
-            && (s.Int = VkWxsBuild(vk, s.Int, RustHost.WxSlotIntegrate, "cx_wx_int_c", "vk weather map integrate", log)) != null
-            && (s.Shel = VkWxsBuild(vk, s.Shel, RustHost.WxSlotShelter, "cx_wx_shel_c", "vk weather shelter cache", log)) != null
-            && (s.Noise = VkWxsBuild(vk, s.Noise, RustHost.WxSlotNoise, "cx_wx_noise_c", "vk weather noise tile", log)) != null
-            && (s.Rip = VkWxsBuild(vk, s.Rip, RustHost.WxSlotRipple, "cx_wx_ripl_c", "vk weather ripple tile", log)) != null
-            && (s.SnowDn = VkWxsBuild(vk, s.SnowDn, RustHost.WxSlotSnowDown, "cx_wx_snowdn_c", "vk weather snow downsample", log)) != null)
-            s.SnowBlur = VkWxsBuild(vk, s.SnowBlur, RustHost.WxSlotSnowBlur, "cx_wx_snowblur_c", "vk weather snow blur", log);
+        if ((s.Scat = VkWxsBuild(vk, s.Scat, RustHost.WxSlotScatter)) != null
+            && (s.Int = VkWxsBuild(vk, s.Int, RustHost.WxSlotIntegrate)) != null
+            && (s.Shel = VkWxsBuild(vk, s.Shel, RustHost.WxSlotShelter)) != null
+            && (s.Noise = VkWxsBuild(vk, s.Noise, RustHost.WxSlotNoise)) != null
+            && (s.Rip = VkWxsBuild(vk, s.Rip, RustHost.WxSlotRipple)) != null
+            && (s.SnowDn = VkWxsBuild(vk, s.SnowDn, RustHost.WxSlotSnowDown)) != null)
+            s.SnowBlur = VkWxsBuild(vk, s.SnowBlur, RustHost.WxSlotSnowBlur);
         vk.WakeLinkerIfQueued();
     }
 
-    /// <summary>One stage compiled into Rust's <paramref name="slot"/>, replacing <paramref name="old"/>'s reflection;
+    /// <summary>One stage loaded into Rust's <paramref name="slot"/>, replacing <paramref name="old"/>'s reflection;
     /// null, and every stage stood down, when no text built.</summary>
-    private static VkDefStage? VkWxsBuild(VkBackend vk, VkDefStage? old, byte slot, string resref, string label, ExtenderLog log)
+    private static VkDefStage? VkWxsBuild(VkBackend vk, VkDefStage? old, byte slot)
     {
         VkDefStageFree(vk, ref old);
-        nint dev = vk.Handle;
-        bool Load(byte[] spirv, bool last)
-        {
-            fixed (byte* p = spirv)
-                return RustHost.cxrs_alloy_program_load(dev, RustHost.PassWxSurface, slot, p, (nuint)spirv.Length, null, 0,
-                                                        last ? (byte)1 : (byte)0) == 0;
-        }
-        VkDefStage? st = VkDefBuild(vk, resref, null, label, log, ShaderResource.Override(resref, log), out _, default, Load);
-        if (st == null) Load([], true);
-        return st;
+        return VkDefLoaded(vk, RustHost.PassWxSurface, slot);
     }
 
     /// <summary>The cover layer out of the sun array into a plain depth image, then the three compute passes of the

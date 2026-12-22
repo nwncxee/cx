@@ -140,8 +140,7 @@ public sealed unsafe partial class AlloyRenderer
     internal const int VkDefStatsWords = 12;
     /// <summary>Where the period line's three sit: pixels the walk lit, the entries they walked, the most one walked.</summary>
     internal const int VkDefWalkWord = 8;
-    /// <summary>The define that compiles the walk's wave lockstep (L1), on a device whose subgroups offer ballot.</summary>
-    private const string VkDefWave = "CX_WALK_WAVE 1";
+
     /// <summary>The stages Rust asked for, loaded, with their reflection kept here: each slot ends loaded or refused (Rust says
     /// which refusals stand the path down), so the next ask does not repeat. Cold: once per device and shader reload.</summary>
     private static void VkDefLoad(VkBackend vk, VkDeferredState d, byte need)
@@ -811,9 +810,9 @@ public sealed unsafe partial class AlloyRenderer
                                           Func<byte[], bool, bool>? load = null)
     {
         if (VkDefText(resref, define, label, log, content, out fromContent, pushTail) is not ({ } t, { } src)) return null;
-        // a SPIR-V stand-in is for the stage as shipped: the wave define alone leaves its contract as it was
+        // a SPIR-V stand-in is for the stage as shipped
         bool last = !fromContent;
-        VkDefStage? st = VkDefCompile(vk, t, src, label, log, define is null || define == VkDefWave || define == VkAirDiv ? resref : null,
+        VkDefStage? st = VkDefCompile(vk, t, src, label, log, define is null ? resref : null,
                                       load == null ? null : spirv => load(spirv, last));
         if (st != null) st.External |= fromContent;
         if (st != null || !fromContent) return st;

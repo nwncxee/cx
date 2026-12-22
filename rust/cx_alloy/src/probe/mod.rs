@@ -1,8 +1,7 @@
 //! The area's IBL probe on Vulkan (`EnvProbe`): the two cubes, the face depth and the SH9 block, the three
 //! compute stages that turn a capture into what the lit stages read, and their recording. The shim
 //! (`managed/Alloy/AlloyRenderer.VkProbe.cs`) keeps the capture's policy and its face draws -- the opaque set and
-//! the dome drawn six times into [`ProbeView::cap`] at [`ProbeView::depth`] -- and compiles the stages Rust
-//! asks for, reflecting each one's set 0 into a [`ProbeLayout`]; this file makes the targets, holds the pipelines
+//! the dome drawn six times into [`ProbeView::cap`] at [`ProbeView::depth`]; this file makes the targets, holds the pipelines
 //! and records the filter after the faces: the box chain down the capture, the GGX levels into the published cube
 //! and the SH9 projection into the block, then the cube handed to the stages that sample it.
 //!
@@ -38,7 +37,7 @@ const BLOCK: usize = BLOCK_CAP as usize;
 pub const FOLLOW_REVOKE: u8 = 1;
 pub const FOLLOW_CANCEL: u8 = 2;
 
-/// What one compiled stage declares in set 0 (C# mirror `RustAlloyProbeLayout`): its loose block's size and
+/// What one compiled stage declares in set 0: its loose block's size and
 /// `uOrigin`'s byte offset in it (-1 = not declared), the block's binding, and the bindings of every other
 /// uniform block, sampled image, storage image and storage block. A count past its array makes the pass refuse
 /// the stage.
