@@ -12,8 +12,8 @@ namespace CX.Alloy.Seam;
 /// <see cref="DrawRecipe"/> without mutating the shared model.</summary>
 internal static class ObjectTex
 {
-    /// <summary>Vanilla <c>Gob::ReplaceTexture</c> (@0x43e980 / Win RVA 0x94040) and its PLT/subtree overloads
-    /// (@0x43eb30 / @0x43ed40). Synchronous <c>.mtr</c> lookup swaps materials; plain/PLT swaps match only when
+    /// <summary>Vanilla <c>Gob::ReplaceTexture</c> (@0x43e980 / Win RVA 0x94040) and its PLT overload
+    /// (@0x43eb30). Synchronous <c>.mtr</c> lookup swaps materials; plain/PLT swaps match only when
     /// the part's current material leaves <paramref name="slot"/> empty, matching
     /// <c>Material::BindAllStandardTextures</c> (@0x4c6e30). Returns how many parts matched/changed.</summary>
     internal static int Replace(DbId obj, string? from, string? to, int slot = 0, bool subtree = false,
@@ -24,8 +24,35 @@ internal static class ObjectTex
             return 0;
         bool isPlt = mode.IsPlt != 0;
         MtrDef? toMtr = mode.UseMtr != 0 ? MtrDef.ResolveImmediate(to!) : null;
-        var v = new Replacer { From = from, To = to!, ToMtr = toMtr, Rows = rows, Kind = kind, IsPlt = isPlt };
+        var v = new Replacer { From = from, To = to!, ToMtr = toMtr, Rows = rows, Kind = kind, IsPlt = isPlt, Root = -1 };
         return PartSlots.ForEach(obj, slot, grafts: true, ref v);
+    }
+
+    /// <summary><c>Gob::ReplaceTextureSubtree</c> @0x43ed40: <c>FindPart</c> resolves <paramref name="part"/> as a
+    /// NODE name, then every mesh in that subtree takes the PLT, whatever its bitmap is called, and no mesh outside
+    /// it does. Matching bitmaps across the composition instead let the neck's swap repaint a chest:
+    /// <c>pfh0_chest005</c>'s mesh names <c>pfh0_neck001</c>, and the neck is dressed after it. Returns how many
+    /// parts took it, or -1 when no node has that name.</summary>
+    internal static int ReplaceSubtree(DbId obj, string? part, string plt, ReadOnlySpan<int> rows)
+    {
+        int root = string.IsNullOrEmpty(part) ? -1 : ObjectSlots.PartByName(obj, part);
+        if (root < 0) return -1;
+        var v = new Replacer { From = part, To = plt, Rows = rows, Kind = TexKind.Plt, IsPlt = true, Root = root };
+        return PartSlots.ForEach(obj, 0, grafts: true, ref v);
+    }
+
+    /// <summary>Is part <paramref name="p"/> in the subtree rooted at part <paramref name="root"/>? A graft is a
+    /// child object here, so the climb goes on from a piece's own root to the part it hangs on.</summary>
+    private static bool InSubtree(int p, int root)
+    {
+        for (int depth = 0; depth < SceneDb.PieceDepthCap && p >= 0; depth++)
+        {
+            for (int q = p; q >= 0; q = SceneDb.PartParent[q]) if (q == root) return true;
+            DbId owner = SceneDb.PartObj[p];
+            if (!SceneDb.Objects.Valid(owner)) return false;
+            p = SceneDb.ObjAttachPart[owner.Index];
+        }
+        return false;
     }
 
     /// <summary>One slot of one part taken by <see cref="Replace"/>.</summary>
@@ -37,11 +64,14 @@ internal static class ObjectTex
         internal ReadOnlySpan<int> Rows;
         internal TexKind Kind;
         internal bool IsPlt;
+        /// <summary>The part whose subtree is taken whole, or -1 to match parts by name.</summary>
+        internal int Root;
         internal Dirty ObjDirty;
 
         public int At(int p, int slot)
         {
             if (SceneDb.PartModel[p] != null && SceneDb.PartMeshDef[p] == null) return 0;
+            if (Root >= 0 && !InSubtree(p, Root)) return 0;
             if (IsPlt) return ReplacePlt(p, slot);
             if (ToMtr != null) return ReplaceWithMtr(p, slot);
             return ReplacePlainTex(p, slot);
@@ -82,7 +112,8 @@ internal static class ObjectTex
 
         private int ReplacePlt(int p, int slot)
         {
-            bool matched = string.IsNullOrEmpty(From)
+            bool matched = Root >= 0
+                || string.IsNullOrEmpty(From)
                 || MeshNamed(p, slot, From)
                 || GraftNamed(p, slot, From)
                 || (SceneDb.PartMeshDef[p] is MeshDef m0
@@ -319,9 +350,8 @@ internal static class ObjectTex
     }
 
     /// <summary>Is part <paramref name="p"/> a mesh of the graft MODEL named <paramref name="from"/>?
-    /// <c>CreateBodyParts</c> @0x734440 issues <c>ReplaceTexture(from = the part's model resref, to = its PLT)</c>,
-    /// and many body models declare a different bitmap (<c>pfh0_chest003</c>'s mesh says <c>pfh0_chest001</c>), so
-    /// the model name has to match too or those torsos and pelvises stay on the default body.</summary>
+    /// For the whole-object form alone: a body part's swap goes through <see cref="ReplaceSubtree"/>, which matches
+    /// no texture name at all.</summary>
     private static bool GraftNamed(int p, int slot, string? from)
     {
         if (slot != 0 || string.IsNullOrEmpty(from)) return false;

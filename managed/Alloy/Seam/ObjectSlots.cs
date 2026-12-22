@@ -949,7 +949,7 @@ public sealed unsafe partial class ObjectSlots : ISeamProvider
         if (string.IsNullOrEmpty(name) || !TexRegistry.PltExists(name)) return 1;
         Span<int> got = stackalloc int[SceneDb.PltLayers];
         int n = PltRows(id, layers, rows, got);
-        return ObjectTex.Replace(id, Str(from), name, 0, subtree: true, got[..n], TexKind.Plt);
+        return ObjectTex.ReplaceSubtree(id, Str(from), name, got[..n]) < 0 ? 0 : 1;   // the engine's answer: was the part found
     }
 
     [UnmanagedCallersOnly]
