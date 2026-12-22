@@ -1,4 +1,5 @@
-# Seeds the PR CI caches (FSR/deps, funchook/xatlas, Rust core, NuGet) from main for both Linux and Windows.
+# Seeds the PR CI caches (FSR/deps, funchook/xatlas, Rust core, NuGet) from main for both Linux and Windows,
+# and the Miri sysroot for Linux.
 # A PR may restore caches its base branch saved, never one another PR saved, so seeding on main gives every new PR
 # immediate cache hits. Runs when a cache input changes, and every third day to prevent cache eviction.
 # release.yml never reads any cache.
@@ -120,6 +121,24 @@ jobs:
       - name: Seed Linux NuGet packages
         if: steps.build.outputs.nuget-hit != 'true'
         run: nix develop -f . ci --command dotnet restore managed/cx_managed.csproj -r linux-x64
+
+  # The sysroot ci.yml's rust-miri job restores; the nightly and the key are the ones it uses.
+  miri-cache:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - id: miri
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/miri
+          key: miri-sysroot-nightly-2026-04-14
+
+      - name: Seed Miri sysroot
+        if: steps.miri.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          rustup toolchain install nightly-2026-04-14 --component miri,rust-src --profile minimal --no-self-update
+          cargo +nightly-2026-04-14 miri setup
 
   windows-cache:
     runs-on: windows-2025-vs2026
