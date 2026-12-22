@@ -14,6 +14,7 @@ layout(rg16f, binding = 0) uniform image2D uFlGroundWetOut;
 uniform sampler2D uFlOceanC0;   // FFT Cascade 0: (Dx0, Dy0, Dz0, fold)
 uniform sampler2D uFlSim;       // Local interactive ripple state: (h, vh, foam, energy)
 uniform sampler2D uFlObstacle;  // Top-down obstacle map: dry=(solidZ,0,0,-1), wet=(localWaterZ,wallNx,wallNy,wallEdge>=0)
+uniform sampler2D uFlHull;      // Dry hulls of boats and ships: R > 0.5 inside, falling by 0.1 every 0.1 m outward
 uniform sampler2D uFlSolidDep;  // Top-down solid terrain/rock depth (512x512 D32F) for exact waterfall rock-ledge impacts
 
 struct CxFluidPart
@@ -83,6 +84,15 @@ vec4 CxPartObs(vec2 worldXY, bool obsReady, out bool inBounds)
     return o;
 }
 
+/// Is this spot aboard a boat? Water does not pool there, which would read as a leak. Reaches 0.25 m past the
+/// opening, for decks that overhang it.
+bool CxPartInHull(vec2 worldXY)
+{
+    vec2 uv = CxFluidObsUv(worldXY);
+    if (any(lessThan(uv, vec2(0.0))) || any(greaterThanEqual(uv, vec2(1.0)))) return false;
+    return texelFetch(uFlHull, ivec2(uv * CX_FL_HULL_RES), 0).r > 0.25;
+}
+
 /// True iff worldXY sits on a wide, flat dry quay/deck (rejects narrow bollards, steep rocks, and off-map voids).
 bool CxPartFlatDry(vec2 worldXY, float zRef, bool obsReady)
 {
@@ -114,7 +124,7 @@ void CxPartStampWet(vec2 worldXY, float floorZ, float centerWet, float edgeWet)
 {
     int gridN = max(int(uFlShift.z + 0.5), 16);
     vec2 uv = CxFluidUv(worldXY);
-    if (uv.x <= 0.002 || uv.x >= 0.998 || uv.y <= 0.002 || uv.y >= 0.998) return;
+    if (uv.x <= 0.002 || uv.x >= 0.998 || uv.y <= 0.002 || uv.y >= 0.998 || CxPartInHull(worldXY)) return;
     ivec2 tc = clamp(ivec2(floor(uv * float(gridN))), ivec2(0), ivec2(gridN - 1));
     float topZ = floorZ + 0.14;
     CxPartStampWetTexel(tc, gridN, centerWet, topZ);
@@ -333,6 +343,14 @@ void main()
     bool obsReady = (uFlCounts.z & 8) != 0;
     float kind = p.aux.y;
     p.posAge.w += dt;
+
+    bool pools = (kind > 1.5 && kind < 2.5) || (kind > 3.5 && kind < 4.5);
+    if (pools && obsReady && CxPartInHull(p.posAge.xy))
+    {
+        p.velLife.w = 0.0;
+        uFlParts[id] = p;
+        return;
+    }
 
     if (p.posAge.w >= p.velLife.w)
     {

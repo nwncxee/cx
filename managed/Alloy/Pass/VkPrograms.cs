@@ -79,6 +79,7 @@ internal static class VkPrograms
             ["uFlOceanC1"] = TextureSlots.FluidOceanC1,
             ["uFlEnvMap"] = TextureSlots.FluidEnv,
             ["uFlObstacle"] = TextureSlots.FluidObstacle,
+            ["uFlHull"] = TextureSlots.FluidHull,
             ["uFlSolidDep"] = TextureSlots.FluidSolidDep,
             ["uFlFlowMap"] = TextureSlots.FluidFlowMap,
             ["uFlFlowField"] = TextureSlots.FluidFlowField,

@@ -125,7 +125,7 @@ public sealed unsafe partial class AlloyRenderer
         public ImageId GroundWetA, GroundWetB;
         public int SimSize, SimPing, SimMoves, WetSize, WetPing, WetMoves, FftMoves;
 
-        public ImageId SolidDep, WaterDep, WallSlice, Obstacle;
+        public ImageId SolidDep, WaterDep, WallSlice, Obstacle, HullMap;
         public ImageId FlowPotA, FlowPotB, FlowField;
         public ImageId NsVelA, NsVelB, NsDiv, NsPresA, NsPresB;
         public int ObsSize, ObsMoves, FlowMoves, NsPing, NsPresPing, NsMoves, NsDivMoves;
@@ -140,6 +140,11 @@ public sealed unsafe partial class AlloyRenderer
         public int[] ObsOrderSlot = [], ObsOrderCount = [], ObsOrderFirst = [], ObsOrderBase = [];
         public ObsStaticCand[] ObsStaticCands = [];
         public byte[] WallSliceBytes = [];
+        public byte[] HullMapBytes = [];
+        public CxFluidWaterSliceBand[] HullWaterScratch = [];
+        public HullWork[] HullWorkScratch = [];
+        public int HullCount, HullMoves;
+        public bool HullMapEmpty;
         public CxFluidWaterSliceBand[] AreaWaterBands = [];
         public CxFluidWaterWallSegment[] LocalSegPool = [];
         public CxFluidWaterWallSegment[] WorldSegPool = [];
@@ -294,7 +299,7 @@ public sealed unsafe partial class AlloyRenderer
         if (s.H0.IsNull && s.SpecA.IsNull && s.SpecB.IsNull
             && s.OceanC0.IsNull && s.OceanC0N.IsNull && s.OceanC1.IsNull
             && s.SimA.IsNull && s.SimB.IsNull && s.GroundWetA.IsNull && s.GroundWetB.IsNull
-            && s.SolidDep.IsNull && s.WaterDep.IsNull && s.WallSlice.IsNull && s.Obstacle.IsNull
+            && s.SolidDep.IsNull && s.WaterDep.IsNull && s.WallSlice.IsNull && s.Obstacle.IsNull && s.HullMap.IsNull
             && s.FlowPotA.IsNull && s.FlowPotB.IsNull && s.FlowField.IsNull
             && s.NsVelA.IsNull && s.NsVelB.IsNull && s.NsDiv.IsNull && s.NsPresA.IsNull && s.NsPresB.IsNull
             && s.ObsSlots.IsNull && s.SubdivVbo.IsNull
@@ -315,6 +320,7 @@ public sealed unsafe partial class AlloyRenderer
         vk.Destroy(s.WaterDep); s.WaterDep = default;
         vk.Destroy(s.WallSlice); s.WallSlice = default;
         vk.Destroy(s.Obstacle); s.Obstacle = default;
+        vk.Destroy(s.HullMap); s.HullMap = default;
         vk.Destroy(s.FlowPotA); s.FlowPotA = default;
         vk.Destroy(s.FlowPotB); s.FlowPotB = default;
         vk.Destroy(s.FlowField); s.FlowField = default;
@@ -1353,12 +1359,13 @@ public sealed unsafe partial class AlloyRenderer
         }
 
         // Top-down solid + water-presence depth captures, 3D waterline wall slice, & baked obstacle map (512x512).
-        if (!s.ObsFailed && (s.SolidDep.IsNull || s.WaterDep.IsNull || s.WallSlice.IsNull || s.Obstacle.IsNull || s.ObsSize != FluidObsSize))
+        if (!s.ObsFailed && (s.SolidDep.IsNull || s.WaterDep.IsNull || s.WallSlice.IsNull || s.Obstacle.IsNull || s.HullMap.IsNull || s.ObsSize != FluidObsSize))
         {
             vk.Destroy(s.SolidDep);
             vk.Destroy(s.WaterDep);
             vk.Destroy(s.WallSlice);
             vk.Destroy(s.Obstacle);
+            vk.Destroy(s.HullMap);
             s.SolidDep = vk.CreateImage(new ImageDesc(ImageKind.Tex2D, Format.D32F, FluidObsSize, FluidObsSize, 1, 1, 1, 1,
                                                       ImageUse.DepthTarget | ImageUse.Sampled, "vk fluid solid dep"));
             s.WaterDep = vk.CreateImage(new ImageDesc(ImageKind.Tex2D, Format.D32F, FluidObsSize, FluidObsSize, 1, 1, 1, 1,
@@ -1367,13 +1374,18 @@ public sealed unsafe partial class AlloyRenderer
                                                        ImageUse.Sampled | ImageUse.CopyDst, "vk fluid wall slice"));
             s.Obstacle = vk.CreateImage(new ImageDesc(ImageKind.Tex2D, Format.Rgba16F, FluidObsSize, FluidObsSize, 1, 1, 1, 1,
                                                       ImageUse.Storage | ImageUse.Sampled, "vk fluid obstacle"));
+            s.HullMap = vk.CreateImage(new ImageDesc(ImageKind.Tex2D, Format.Rg8, FluidHullRes, FluidHullRes, 1, 1, 1, 1,
+                                                     ImageUse.Sampled | ImageUse.CopyDst, "vk fluid hull map"));
+            s.HullMapEmpty = false;
             s.ObsSize = FluidObsSize;
             s.ObsMoves = 0;
+            s.HullMoves = 0;
             a.ObsCaptured = false;
         }
-        else if (!s.SolidDep.IsNull && !s.WaterDep.IsNull && !s.WallSlice.IsNull && !s.Obstacle.IsNull
-                 && vk.MovedBack(ref s.ObsMoves, s.SolidDep, s.WaterDep, s.WallSlice, s.Obstacle))
+        else if (!s.SolidDep.IsNull && !s.WaterDep.IsNull && !s.WallSlice.IsNull && !s.Obstacle.IsNull && !s.HullMap.IsNull
+                 && (vk.MovedBack(ref s.ObsMoves, s.SolidDep, s.WaterDep, s.WallSlice, s.Obstacle) | vk.MovedBack(ref s.HullMoves, s.HullMap)))
         {
+            s.HullMapEmpty = false;
             a.ObsCaptured = false;
             a.FlowSolved = false;
         }
@@ -1540,7 +1552,7 @@ public sealed unsafe partial class AlloyRenderer
         // 2-4. Query obstacle capture need and run budgeted CPU wall-slice prep BEFORE PackBlock so uFlCounts.z
         //      bit 3 and uFlObsBounds stay aligned with the live s.Obstacle whenever a recenter defers cold work.
         bool obsCapable = !s.ObsFailed && s.ObsCs != null && !s.SolidDep.IsNull && !s.WaterDep.IsNull && !s.WallSlice.IsNull && !s.Obstacle.IsNull
-                       && c.Progs[(int)VkPrograms.Id.Depth] != null && !MeshArena.VkEbo.IsNull;
+                       && !s.HullMap.IsNull && c.Progs[(int)VkPrograms.Id.Depth] != null && !MeshArena.VkEbo.IsNull;
         if (!obsCapable) a.ObsCaptured = false;
         if (obsCapable && !a.ObsCaptured)
             FluidWater.MarkObstacleDirty();
@@ -1562,6 +1574,8 @@ public sealed unsafe partial class AlloyRenderer
                                     opaqueFmtCount, cutoutFmtCount, waterFmtCount);
             VkFluidPrepareWallSlice(s, obsSolid, obsOx, obsOy, obsSpan, s.ObsSize,
                                     useBudget: a.ObsCaptured, out bool wallComplete);
+            if (wallComplete)
+                wallComplete = VkFluidPrepareHulls(s, DbPassScene, obsOx, obsOy, obsSpan, s.ObsSize, useBudget: a.ObsCaptured);
             if (wallComplete)
             {
                 commitObs = true;
@@ -1934,7 +1948,7 @@ public sealed unsafe partial class AlloyRenderer
                                                ReadOnlySpan<int> waterFmtCount,
                                                long curUboOff, int blockBytes, ExtenderLog log)
     {
-        if (s.ObsCs == null || s.SolidDep.IsNull || s.WaterDep.IsNull || s.WallSlice.IsNull || s.Obstacle.IsNull || MeshArena.VkEbo.IsNull) return;
+        if (s.ObsCs == null || s.SolidDep.IsNull || s.WaterDep.IsNull || s.WallSlice.IsNull || s.Obstacle.IsNull || s.HullMap.IsNull || MeshArena.VkEbo.IsNull) return;
         if (c.Progs[(int)VkPrograms.Id.Depth] is not { } depthProg) return;
         int obsSize = s.ObsSize;
         if (obsSize <= 0) return;
@@ -2037,11 +2051,11 @@ public sealed unsafe partial class AlloyRenderer
                                                     drawOk && useWaterlineSolid && nSolid > nOpaque, cutoutFmtStart, cutoutFmtCount,
                                                     s.SolidDep);
 
-        // 3. Upload the prepared 3D waterline wall slice mask into s.WallSlice.
-        if (!vk.Upload(s.WallSlice, 0, 0, s.WallSliceBytes))
+        // 3. Upload the prepared 3D waterline wall slice mask and the hull map beside it.
+        if (!vk.Upload(s.WallSlice, 0, 0, s.WallSliceBytes) | !VkFluidUploadHullMap(vk, s))
             retryNextFrame = true;
 
-        cl.ReadImages([s.SolidDep, s.WaterDep, s.WallSlice]);
+        cl.ReadImages([s.SolidDep, s.WaterDep, s.WallSlice, s.HullMap]);
 
         // 4. Bake 512x512 RGBA16F obstacle/fetch map from SolidDep + WaterDep + WallSlice.
         int obsGroups = (obsSize + FluidObsGroup - 1) / FluidObsGroup;
@@ -2941,6 +2955,8 @@ public sealed unsafe partial class AlloyRenderer
                                           ? new ImageBinding(o.Binding, readVel, clampSmp)
                                           : new ImageBinding(o.Binding, s.Area.Current.NsReady && !s.NsVelA.IsNull && !s.NsVelB.IsNull
                                               ? (s.NsPing == 0 ? s.NsVelA : s.NsVelB) : c.Tex2D, clampSmp))
+                                  : o.Name == "uFlHull"
+                                      ? new ImageBinding(o.Binding, !s.HullMap.IsNull && s.Area.Current.ObsCaptured ? s.HullMap : c.Tex2D, clampSmp)
                                   : (o.Name == "uFlNsPres" || o.Binding == TextureSlots.FluidNsPres)
                                       ? new ImageBinding(o.Binding, !readPres.IsNull ? readPres : c.Tex2D, c.Raw)
                                   : (o.Name == "uFlNsDiv" || o.Binding == TextureSlots.FluidNsDiv)

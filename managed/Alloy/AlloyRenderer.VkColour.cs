@@ -1282,7 +1282,7 @@ public sealed unsafe partial class AlloyRenderer
         StandIn, TexUnit, TexUnitNoise, Diffuse, PltPal, Probe,
         SunShadow, SunDynShadow, LocalShadow, LocalDynShadow,
         LightRec, LightVol, Ssao, SceneDepth, VFogVol, SkyMap, OitDepthOrCoverEsm,
-        WaterFbColor, WaterFbDepth, WaterNoise, WaterEnvMap, FluidSim, FluidOceanC0, FluidOceanC0N, FluidOceanC1, FluidEnv, FluidObstacle, FluidFlowMap, FluidFlowField, FluidVel, FluidGroundWet, FluidWaterDep, WxStand, CustomName,
+        WaterFbColor, WaterFbDepth, WaterNoise, WaterEnvMap, FluidSim, FluidOceanC0, FluidOceanC0N, FluidOceanC1, FluidEnv, FluidObstacle, FluidHull, FluidFlowMap, FluidFlowField, FluidVel, FluidGroundWet, FluidWaterDep, WxStand, CustomName,
     }
 
     private readonly record struct VkUboEntry(uint Binding, VkUboKind Kind);
@@ -1426,6 +1426,7 @@ public sealed unsafe partial class AlloyRenderer
             "uFlOceanC1" => VkSampledKind.FluidOceanC1,
             "uFlEnvMap" => VkSampledKind.FluidEnv,
             "uFlObstacle" => VkSampledKind.FluidObstacle,
+            "uFlHull" => VkSampledKind.FluidHull,
             "uFlFlowMap" => VkSampledKind.FluidFlowMap,
             "uFlFlowField" => VkSampledKind.FluidFlowField,
             "uFlVel" => VkSampledKind.FluidVel,
@@ -1681,6 +1682,10 @@ public sealed unsafe partial class AlloyRenderer
             case VkSampledKind.FluidObstacle:
                 if (VkFluidSampleObstacle() is { IsNull: false } flObs)
                     return VkHit(out b, new ImageBinding(e.Binding, flObs, !_vkFluid.LinearClamp.IsNull ? _vkFluid.LinearClamp : s.Linear));
+                break;
+            case VkSampledKind.FluidHull:
+                if (VkFluidSampleHull() is { IsNull: false } flHull)
+                    return VkHit(out b, new ImageBinding(e.Binding, flHull, !_vkFluid.LinearClamp.IsNull ? _vkFluid.LinearClamp : s.Linear));
                 break;
             case VkSampledKind.FluidFlowField:
                 if (VkFluidSampleFlowField() is { IsNull: false } flField)

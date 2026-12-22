@@ -436,6 +436,13 @@ public sealed unsafe partial class AlloyRenderer
         check.Expect(RustHost.cxrs_alloy_water_abi_size(0) == (nuint)sizeof(RustAlloyWaterFrame)
                   && RustHost.cxrs_alloy_water_abi_size(1) == (nuint)sizeof(RustAlloyWaterOut),
             "the snapshot's frame and answer match cx_alloy::water's");
+        // the frame binds' size is held to Rust's by SkyStage.SelfCheck; these hold the enums to that size
+        check.Expect(sizeof(RustAlloyUboKinds) / sizeof(BufferBinding) == Enum.GetValues<VkUboKind>().Length
+                  && sizeof(RustAlloySsboKinds) / sizeof(BufferBinding) == Enum.GetValues<VkSsboKind>().Length
+                  && sizeof(RustAlloySampledKinds) / sizeof(ImageBinding) == Enum.GetValues<VkSampledKind>().Length
+                  && sizeof(RustAlloyStandIns) / sizeof(ImageBinding) == Enum.GetValues<VkStandInKind>().Length
+                  && (int)VkSampledKind.CustomName == Enum.GetValues<VkSampledKind>().Length - 1,
+            "Rust's bind plan knows every binding kind this enum has (cx_alloy::colour::plan refuses a program that names another)");
         string head = ShaderSource.Get("cx_water_fhead.glsl"), main = ShaderSource.Get("cx_water_fmain.glsl");
         check.Expect(head.Contains("uniform sampler2D uFbColor;") && head.Contains("uniform sampler2D uFbDepth;"),
             "the stage reads the snapshot pair as two 2D samplers");

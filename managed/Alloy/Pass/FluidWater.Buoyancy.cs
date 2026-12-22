@@ -397,6 +397,21 @@ internal static partial class FluidWater
         if ((prevKind == BuoyKindNone) != (nextKind == BuoyKindNone)) s.BuoyancyClock++;
     }
 
+    private const uint HullWatchMinFrames = 60;
+
+    /// <summary>One waterline placeable's identity, pose (to 2 cm) and whether it bobs, summed over all of them so their
+    /// order does not matter.</summary>
+    private static ulong HullWatchOf(DbId id, in Matrix4x4 w, bool bobbing)
+    {
+        static ulong Mix(ulong h, float v) => (h ^ (uint)(int)MathF.Round(v * 50f)) * 1099511628211UL;
+        ulong h = (14695981039346656037UL ^ (uint)id.Value) * 1099511628211UL;
+        h = Mix(Mix(Mix(h, w.M41), w.M42), w.M43);
+        h = Mix(Mix(Mix(h, w.M11), w.M12), w.M13);
+        h = Mix(Mix(Mix(h, w.M21), w.M22), w.M23);
+        h = Mix(Mix(Mix(h, w.M31), w.M32), w.M33);
+        return (h ^ (bobbing ? 1UL : 0UL)) * 1099511628211UL;
+    }
+
     /// <summary>Track swimming creatures and waterline-touching placeables, stepping critically damped wave
     /// buoyancy springs via Verus-verified Rust. Hot: allocates nothing.</summary>
     private static void StepBuoyancy(FluidWaterState s, DbId scene, int frameSeq, float dt)
@@ -415,6 +430,7 @@ internal static partial class FluidWater
             ? (uint)MathF.Round(Math.Clamp(forceRaw, 0f, 2f) * 1000f)
             : 0u;
 
+        ulong hullWatch = 0;
         int boxCount = s.WaterBoxCount;
         DbList? objs = SceneDb.Scenes.Valid(scene) && SceneDb.SceneIsWorld[scene.Index]
             ? SceneDb.SceneObjects[scene.Index]
@@ -489,6 +505,8 @@ internal static partial class FluidWater
                         out waterZ, out flowMode, out hasAuthFlow, out hasZoneBuoy, out zoneBuoyMilli);
                     usedPivotFallback = overWater;
                 }
+                if (isPlaceable && overWater && plcMinZ < waterZ && plcMaxZ > waterZ)
+                    hullWatch += HullWatchOf(id, in SceneDb.ObjWorld[o], tracked && s.BuoyEntries[existing].IsBobbing);
                 if (!overWater && !tracked) continue;
                 if (!overWater)
                 {
@@ -558,6 +576,14 @@ internal static partial class FluidWater
                     s, slot, id, o, isCreature, px, py, baseZ, waterZ, radius, refHeight, groundClearance,
                     flowMode, hasAuthFlow, effWeight, wantProbe, dt, frameSeq);
             }
+        }
+
+        // a boat that came, went or moved leaves the captured waterline wrong; one sliding along recaptures once a second
+        if (hullWatch != s.HullWatchSig && (s.HullWatchSig == 0 || (uint)(frameSeq - s.HullWatchFrame) >= HullWatchMinFrames))
+        {
+            s.HullWatchSig = hullWatch;
+            s.HullWatchFrame = frameSeq;
+            MarkObstacleDirty();
         }
 
         int activeCount = 0;

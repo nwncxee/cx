@@ -38,6 +38,7 @@ uniform sampler2D uFlOceanC0N; // FFT Cascade 0 pre-corrected slopes & velocity:
 uniform sampler2D uFlOceanC1;  // FFT Cascade 1 detail & vertical vel: (Dz1, Sx1, Sy1, Vz0)
 uniform sampler2D uFlSim;      // Local interactive ripple/wake/foam clipmap: (h, vh, foam, energy)
 uniform sampler2D uFlObstacle; // Top-down solid obstacle map: (localWaterZ, wallAng, openness, wallEdge)
+uniform sampler2D uFlHull;     // Dry hulls: R = signed distance to the hull's opening (> 0.5 inside), G = its height above the water (7 bits) and riding flag (bit 0)
 uniform sampler2D uFlFlowMap;  // Optional MTR texture12 RG flowmap (RG=dir, B=speed, A=foam)
 uniform sampler2D uFlFlowField;// Baked 128x128 2D Laplace channel-flow field (RG=unitDir, B=Venturi boost, A=wet)
 uniform sampler2D uFlVel;      // Live 256x256 2D NS + vorticity velocity clipmap (RG=vel m/s, B=omega 1/s, A=wet)
@@ -348,6 +349,21 @@ vec2 CxFlFoamWarp(vec2 p, vec2 drift, float t)
     return mix(w0, w1, blend) * 0.56;
 }
 
+/// Is this piece of the surface inside a boat? It is when the line from it to the eye leaves through the hull's
+/// opening. Testing there and not at the water keeps the edge at the gunwale under flared sides and waves.
+bool CxFlInHull(vec3 p, float restZ, vec3 V, float eyeDist)
+{
+    vec2 uv = CxFluidObsUv(p.xy);
+    if (any(lessThan(uv, vec2(0.0))) || any(greaterThanEqual(uv, vec2(1.0)))) return false;
+    int cap = int(texelFetch(uFlHull, ivec2(uv * CX_FL_HULL_RES), 0).g * 255.0 + 0.5);
+    if (cap == 0) return false;
+    float lift = float(cap >> 1) * CX_FL_HULL_CAP_STEP;
+    // a boat riding the waves carries its opening with the water beside it
+    if ((cap & 1) == 0) lift += restZ - p.z;
+    float t = V.z > 1e-3 ? clamp(lift / V.z, 0.0, eyeDist) : eyeDist;
+    return textureLod(uFlHull, uv + V.xy * (t * uFlObsBounds.w), 0.0).r > 0.5;
+}
+
 /// Sample smooth obstacle wall proximity, wet-only basin fetch openness [0..1], and optional outward wall normal
 /// in one 4-tap fetch: dry texels (a < -0.5) count as wall proximity 1.0 and are excluded from the openness average.
 /// Passing <c>wantWallN = false</c> skips the 4x sin/cos wall-normal decode on calm ocean/harbor pixels.
@@ -646,6 +662,7 @@ void main()
             }
         }
     }
+    if (gl_FrontFacing && !isWaterfall && obsReady && CxFlInHull(vWorld, vWorld.z - vDispZ, V, viewDist)) discard;
     // Per-material matter (cx_fluid_viscosity / cx_fluid_thickness): a viscous liquid carries no riffles
     // and whips up no foam; a thick one hides what lies under it however shallow it is.
     float matVisc = clamp(uFlMatter.x, 0.0, 1.0);

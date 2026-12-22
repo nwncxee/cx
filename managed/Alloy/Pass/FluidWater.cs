@@ -224,6 +224,11 @@ internal sealed class FluidWaterState
     public int WaterOwnClock;
     public float LastWindX, LastWindY, LastWindSpeed;
 
+    /// <summary>The Rust hull finder's store, and what the watch over waterline placeables last saw and when.</summary>
+    public nint Hulls;
+    public ulong HullWatchSig;
+    public int HullWatchFrame;
+
     public nint EnsureCore()
     {
         if (Core == 0) Core = RustHost.FluidWaterNew();
@@ -392,6 +397,8 @@ internal static partial class FluidWater
         Interlocked.Increment(ref s.WaterTableVersion);
         ClearCameraUnderwater(s);
         s.WaterBoxCount = 0;
+        if (s.Hulls != 0) RustHost.FluidHullsClear(s.Hulls);
+        s.HullWatchSig = 0;
         s.HasWaterUnion = false;
         s.ObsHasBounds = false;
         s.ObsAreaLocked = false;
@@ -963,6 +970,14 @@ internal static partial class FluidWater
         if (core != 0) RustHost.FluidWaterMarkObsDirty(core);
         s.Last.ObsDirty = 1;
         s.ObsForceDirty = true;
+    }
+
+    /// <summary>The Rust hull finder's store, made on first use.</summary>
+    internal static nint EnsureHulls()
+    {
+        FluidWaterState s = _s;
+        if (s.Hulls == 0) s.Hulls = RustHost.FluidHullsNew();
+        return s.Hulls;
     }
 
     /// <summary>Record whether the GPU top-down solid obstacle map is populated and safe to sample.</summary>

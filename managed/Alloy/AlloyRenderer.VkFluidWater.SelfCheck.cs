@@ -154,6 +154,7 @@ public sealed unsafe partial class AlloyRenderer
             // 10. Two-level waterline wall-segment cache (L1 upright local dedup + L2 per-area world segments)
             //     matches direct 3D mesh slicing bit-for-bit across recenters and clears cleanly on reset.
             CheckFluidWallSliceCache(check);
+            CheckFluidHulls(check);
 
             // 11. Upright water-look panes leave the fluid path and keep stock water; ownership survives a reset.
             CheckFluidUprightRelease(check);
