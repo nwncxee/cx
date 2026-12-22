@@ -59,6 +59,9 @@ the cleanup that earned it.
   version inside the path the VMA library is copied from) fails. A Nix shell stages the libraries from
   `default.nix` and a release runner from the csproj's publish, so PR CI never runs the second: a bump in one
   file alone would first fail on a tag.
+- `deps-fetched.sh`: a `build/deps/` path that `build.sh`, `build-win.sh` or `build-win-native.sh` reads, itself or through a
+  script it runs, with no `tools/deps.py` line that unpacks it fails. PR CI restores `build/deps` from a cache and a
+  release does not, so a dropped fetch would first fail on a tag.
 - `alias-lanes.sh`: an alias argument under `managed/` that is a string literal rather than an `AliasLanes`
   member fails, as does `Alias = "..."`. Equal alias strings make two render targets SHARE one allocation, so a
   lane is a declaration in `Alloy/Core/AliasLanes.cs` (which says which targets are in which lane, in frame

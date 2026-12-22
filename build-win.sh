@@ -128,6 +128,8 @@ fi
 
 # CX-57: the pinned audio runtime -- OpenAL Soft's own Win64 release build and Steam Audio's phonon.dll, shipped
 # beside version.dll (see build.sh for why OpenAL is a separate file). The mixer is Rust (cx_host's sound_core).
+# OpenAL's source is for packaging/licenses.sh, which copies its notices.
+python3 tools/deps.py openal-src build/deps
 python3 tools/deps.py openal-win build/deps/win
 python3 tools/deps.py steamaudio build/deps/sa
 

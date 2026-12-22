@@ -71,7 +71,8 @@ if [ ! -f build/cxmeshopt.lib ] || [ "$(cat build/cxmeshopt.lib.key 2>/dev/null)
   echo "$meshopt_key" > build/cxmeshopt.lib.key
 fi
 
-# CX-57: the pinned audio runtime (see build-win.sh).
+# CX-57: the pinned audio runtime (see build-win.sh). The source is for packaging/licenses.sh, which copies its notices.
+python tools/deps.py openal-src build/deps
 python tools/deps.py openal-win build/deps/win
 python tools/deps.py steamaudio build/deps/sa
 
