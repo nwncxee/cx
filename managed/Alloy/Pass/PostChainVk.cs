@@ -425,7 +425,7 @@ internal static unsafe partial class PostChainVk
     /// <paramref name="why"/>, when two of its units clash.</summary>
     internal static VkProgramText? Text(in PostSource p, int stage, ExtenderLog log, out string why)
     {
-        string vs = ShaderResource.Tokens(p.Vs), fs = ShaderResource.Tokens(p.Fs);
+        string vs = RustHost.ShdTokens(p.Vs), fs = RustHost.ShdTokens(p.Fs);
         if (SharedUnit(fs) is { } clash) log.Always($"PostChainVk: post {p.Label} puts {clash} -- BOTH read whichever image binds last");
         return StageResources.VkUnits(UnitsFor(fs), fs, stage, -1, StageResources.DrawImgUnits, out why) is { } units
             ? VkGlsl.Translate(vs, fs, units, pushTail: p.Tail) : null;

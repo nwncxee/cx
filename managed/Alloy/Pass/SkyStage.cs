@@ -20,7 +20,7 @@ internal static unsafe class SkyStage
     /// the content's sky.</summary>
     internal const string ShdFs = "cx_sky_fs";
     /// <summary>The token the region's resref is written into before the splice. Not a
-    /// <see cref="ShaderResource.Tokens"/> entry: the splice runs BEFORE token expansion, so a marker naming
+    /// <see cref="RustHost.ShdTokens"/> entry: the splice runs BEFORE token expansion, so a marker naming
     /// a token would ask the resource chain for a file called <c>$SKYFS$</c>.</summary>
     private const string FsToken = "$SKYFS$";
     /// <summary>The CX sky engine's dome: a native sky stage hosted here under <c>CX_NATIVE</c>, its text and the
@@ -445,9 +445,6 @@ internal static unsafe class SkyStage
                   && RustHost.cxrs_alloy_caster_layers_abi_size(1) == (nuint)Unsafe.SizeOf<RustAlloyCasterLayersOut>(),
                      "the caster cut blocks and layer clears' inputs and answer mirror Rust's byte for byte");
         // --- the CX sky engine resolves from its embedded text, whatever the bridge's knobs and the chain say
-        check.Expect(VanillaShader.Owned(ShdEngine) && VanillaShader.Owned("CX_SE_LIB") && !VanillaShader.Owned(ShdFs)
-                  && !VanillaShader.Owned("sky_fs") && !VanillaShader.Owned("cx_sky"),
-                     "the engine and its cx_se_* libraries are CX's own stages, and nothing else is");
         string? engineText = VanillaShader.ChainText(ShdEngine);
         check.Expect(engineText != null && VanillaShader.InChain(ShdEngine)
                   && engineText.Contains("#pragma cx_pass", StringComparison.Ordinal)

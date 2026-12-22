@@ -69,7 +69,7 @@ public sealed unsafe partial class AlloyRenderer
         VkDefStage? folScalar = VkDefBuild(vk, ShdOitFolCs, null, "golden oitfol scalar", log, null, out _);
         VkDefStage? folWave = vk.WaveOps ? VkDefBuild(vk, ShdOitFolCs, VkDefWave, "golden oitfol wave", log, null, out _) : null;
         int resGroup = VkHdrSpaceGroupFor(vk.Caps.MaxComputeInvocations);
-        string resSrc = ShaderStages.WithDefine(ShaderResource.Tokens(ShaderSource.Get("cx_oitresolve_cs.glsl")),
+        string resSrc = ShaderStages.WithDefine(RustHost.ShdTokens(ShaderSource.Get("cx_oitresolve_cs.glsl")),
                                                 $"CX_OITRESOLVE_GROUP {resGroup}");
         PipelineId resCs = vk.CreateCompute(resSrc, "golden oitfol resolve cs");
         if (folScalar == null || resCs.IsNull || (vk.WaveOps && folWave == null))

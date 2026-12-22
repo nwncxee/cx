@@ -70,7 +70,6 @@ internal static unsafe class Programs
         SkyStage.DropPrograms();
         ContentPrograms.DropSpliced(keepWanted);
         VkContentCompile.Clear();
-        VanillaShader.ClearCache();
         ShaderResource.ClearCache();
         VkPrograms.ClearCache();
         GuiPassVk.RequestReload();

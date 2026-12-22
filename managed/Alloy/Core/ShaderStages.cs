@@ -141,7 +141,7 @@ internal static class ShaderStages
     };
 
     /// <summary>The GLSL the extender compiles for one resref: the embedded <c>&lt;resref&gt;.glsl</c>
-    /// with its <c>#include</c>s spliced, sizing tokens left unexpanded (<see cref="ShaderResource.Tokens"/>
+    /// with its <c>#include</c>s spliced, sizing tokens left unexpanded (<see cref="RustHost.ShdTokens"/>
     /// expands them at compile time, for an override exactly as for the embedded default). Cold: one call
     /// per program build, one per dumped file.</summary>
     internal static string Source(string resref) => ShaderSource.Get(resref + ".glsl");

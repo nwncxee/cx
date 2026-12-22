@@ -13,7 +13,7 @@ public sealed unsafe partial class AlloyRenderer
     /// <summary>Resrefs the Alloy colour pass looks up before falling back to the embedded stage: an author
     /// drops <c>&lt;name&gt;.shd</c> in a hak, <c>override/</c> or NWSync and gets that stage instead. The lit
     /// fragment resref replaces the whole composed stage, <see cref="AlloyLights.FragmentLib"/> included, so an
-    /// override carries its own lighting helpers (sized by the <see cref="ShaderResource.Tokens"/>).</summary>
+    /// override carries its own lighting helpers (sized by the <see cref="RustHost.ShdTokens"/>).</summary>
     internal const string ShdFullbrightVs = "cx_own_vs", ShdFullbrightFs = "cx_own_fs";
     internal const string ShdLitVs = "cx_ownlit_vs", ShdLitFs = "cx_ownlit_fs";
     /// <summary>The water stage. Its own pair rather than the lit one's, so an author can rewrite the water

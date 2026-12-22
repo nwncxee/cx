@@ -300,6 +300,12 @@ fn a_stage_that_edits_the_lit_colour_after_its_own_lighting_call_runs_again() {
 }
 
 #[test]
+fn a_content_marker_is_read_with_its_end() {
+    let m = ac_parse_splice_marker(b"// $VANILLA-CONTENT fs_a vs_b\nstub\n// $VANILLA-END\n", 0);
+    assert_eq!((m.kind, m.has_end), (SPLICE_KIND_CONTENT, 1));
+}
+
+#[test]
 fn splice_marker_fixes_same_line_end_and_crlf_bugs() {
     // Same-line END must not produce end_at < eol + 1 (C# threw ArgumentOutOfRangeException).
     let hostile = b"// $VANILLA foo // $VANILLA-END\nstub\n";

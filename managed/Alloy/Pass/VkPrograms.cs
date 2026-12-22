@@ -214,7 +214,7 @@ internal static class VkPrograms
     /// <summary>A world pass's own pair translated as the world's programs are: its sizing tokens expanded, its depth
     /// reversed and its samplers on the world's units, or on <paramref name="units"/>.</summary>
     internal static VkProgramText Own(string vs, string fs, IReadOnlyDictionary<string, uint>? units = null)
-        => WorldDepth.Translate(ShaderResource.Tokens(vs), ShaderResource.Tokens(fs), units ?? Units);
+        => WorldDepth.Translate(RustHost.ShdTokens(vs), RustHost.ShdTokens(fs), units ?? Units);
 
     /// <summary>Translate pre-spliced GLSL stages from <see cref="GlText"/> for Vulkan.</summary>
     internal static VkProgramText TranslateGl(Id id, string vs, string fs)
@@ -401,7 +401,7 @@ internal static class VkPrograms
 
     /// <summary>A stage's compile-time text: the vanilla splice, then the sizing tokens, as GL's compile makes it.</summary>
     private static string Final(string raw, ExtenderLog? log, string what, bool host)
-        => ShaderResource.Tokens(VanillaShader.Splice(raw, log, what, true, host));
+        => VanillaShader.Finish(raw, log, what, host);
 
     /// <summary>A sky stage that samples its material's engine textures and the engine noise translates: units 3..9
     /// for <c>texUnit1..7</c>, 20..22 for <c>texUnit8..10</c>, and 15 for noise. Oracle: the hand-written fixture and
@@ -588,13 +588,13 @@ internal static class VkPrograms
         VkProgramText oitReact = VkGlsl.Translate(PostChain.FullscreenVs, oitReactFs, PostChainVk.UnitsFor(oitReactFs));
         check.Expect(oitReact.Error == null, $"VkPrograms oit resolve (reactive) translates cleanly ({oitReact.Error})");
         VkGlsl.Compiles(check, "VkPrograms oit resolve (reactive)", oitReact);
-        string oitCsSrc = ShaderStages.WithDefine(ShaderResource.Tokens(ShaderSource.Get("cx_oitresolve_cs.glsl")), "CX_OITRESOLVE_GROUP 16");
+        string oitCsSrc = ShaderStages.WithDefine(RustHost.ShdTokens(ShaderSource.Get("cx_oitresolve_cs.glsl")), "CX_OITRESOLVE_GROUP 16");
         byte[]? oitCsSpv = VulkanToolchain.Compile(VkBackend.Translate(oitCsSrc), "vk oit resolve compute check",
                                                    ShaderStage.Compute, out string oitCsErr);
         check.Expect(oitCsSpv != null, $"cx_oitresolve_cs translates and compiles to SPIR-V ({oitCsErr})");
         ContentVariants(check, log);
         SkyVariants(check, log);
-        string splashSrc = ShaderResource.Tokens(ShaderSource.Content(ShaderStages.Source(Weather.ShdSplashCs), log));
+        string splashSrc = RustHost.ShdTokens(ShaderSource.Content(ShaderStages.Source(Weather.ShdSplashCs), log));
         VkProgramText splashCs = VkGlsl.TranslateCompute(splashSrc, Units);
         check.Expect(splashCs.Error == null && splashCs.Loose.Exists(m => m.Name == "uWxViz"),
                      $"cx_splash_cs translates as a Vulkan compute stage with uWxViz ({splashCs.Error ?? "missing uWxViz"})");
@@ -687,8 +687,8 @@ internal static class VkPrograms
             string.Concat(skyVsHost.AsSpan(0, vsAt), VanillaShader.SkyVsMark + "cx_fixskyv cx_fixskyf\n", vr.Host, skyVsHost.AsSpan(vsEnd)),
             AlloyRenderer.BindlessPrologue);
         string fullFs = string.Concat(skyAhead, VanillaShader.SkyMark + "cx_fixskyf cx_fixskyv\n", fr.Host, skyFsBase.AsSpan(fsEnd));
-        VkProgramText pairT = WorldDepth.Translate(ShaderResource.Tokens(ShaderTexts.Lib(fullVs, log, "VkPrograms sky pair")),
-                                                   ShaderResource.Tokens(ShaderTexts.Lib(fullFs, log, "VkPrograms sky pair")), SkyUnits);
+        VkProgramText pairT = WorldDepth.Translate(RustHost.ShdTokens(ShaderTexts.Lib(fullVs, log, "VkPrograms sky pair")),
+                                                   RustHost.ShdTokens(ShaderTexts.Lib(fullFs, log, "VkPrograms sky pair")), SkyUnits);
         var spirv = new Dictionary<ShaderStage, byte[]>();
         if (VkGlsl.Compiles(check, "VkPrograms sky fixture (custom vs+fs)", pairT, spirv))
         {
@@ -732,8 +732,8 @@ internal static class VkPrograms
         ContentStage.Result stockFr = ContentStage.Translate("cx_fixskyf", true, ContentStage.FixtureText, AlloyRenderer.SkyEnvFs,
                                                              "", skyAhead, 8193, 37, null, "", sky: true);
         string stockFs = string.Concat(skyAhead, VanillaShader.SkyMark + "cx_fixskyf\n", stockFr.Host, skyFsBase.AsSpan(fsEnd));
-        VkProgramText stockT = WorldDepth.Translate(ShaderResource.Tokens(ShaderTexts.Lib(ShaderStages.Source(AlloyRenderer.ShdFullbrightVs), log, "VkPrograms sky stock")),
-                                                    ShaderResource.Tokens(ShaderTexts.Lib(stockFs, log, "VkPrograms sky stock")), SkyUnits);
+        VkProgramText stockT = WorldDepth.Translate(RustHost.ShdTokens(ShaderTexts.Lib(ShaderStages.Source(AlloyRenderer.ShdFullbrightVs), log, "VkPrograms sky stock")),
+                                                    RustHost.ShdTokens(ShaderTexts.Lib(stockFs, log, "VkPrograms sky stock")), SkyUnits);
         VkGlsl.Compiles(check, "VkPrograms sky fixture (stock vs)", stockT);
 
         const string NatShd = "#pragma cx_image uSkyLut tex2d 16 16 rgba16f\n"
@@ -745,8 +745,8 @@ internal static class VkPrograms
             string.Concat(skyAhead, VanillaShader.SkyMark + "cx_sc_nat_sky\n", natFr.Host, skyFsBase.AsSpan(fsEnd)),
             StageResources.NativeDefine);
         var natUnits = new Dictionary<string, uint>(SkyUnits) { ["uSkyLut"] = TextureSlots.ResourceBase };
-        VkProgramText natT = WorldDepth.Translate(ShaderResource.Tokens(ShaderTexts.Lib(ShaderStages.Source(AlloyRenderer.ShdFullbrightVs), log, "VkPrograms sky native")),
-                                                  ShaderResource.Tokens(ShaderTexts.Lib(natFs, log, "VkPrograms sky native")), natUnits);
+        VkProgramText natT = WorldDepth.Translate(RustHost.ShdTokens(ShaderTexts.Lib(ShaderStages.Source(AlloyRenderer.ShdFullbrightVs), log, "VkPrograms sky native")),
+                                                  RustHost.ShdTokens(ShaderTexts.Lib(natFs, log, "VkPrograms sky native")), natUnits);
         var natSpv = new Dictionary<ShaderStage, byte[]>();
         if (VkGlsl.Compiles(check, "VkPrograms sky native fixture", natT, natSpv))
         {

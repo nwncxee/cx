@@ -441,7 +441,7 @@ internal static unsafe partial class GuiPassVk
         string what = $"GuiPassVk {resref}";
         string raw = embeddedOnly ? ShaderSource.Get(resref)
                                   : ShaderTexts.Lib(ShaderSource.Get(resref), log, what);
-        return ShaderResource.Tokens(VanillaShader.Splice(raw, log, what, true, true));
+        return VanillaShader.Finish(raw, log, what);
     }
 
     /// <summary><paramref name="st"/>'s two stages as they are compiled, translated.</summary>

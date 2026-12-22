@@ -267,10 +267,6 @@ public static unsafe partial class RustHost
     private static extern byte cxrs_p18_scene_unseen_parse_look(
         byte* srcPtr, nuint srcLen, RustP18UnseenLookParsed* outRes);
 
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern byte cxrs_p18_scene_target_override_classify(
-        byte* textPtr, nuint textLen, byte hasStd, byte* stdPtr, nuint stdLen);
-
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
     private static extern float cxrs_p18_scene_target_shape_distance(
         int shape, Vector3* world, Vector3* caster, Vector3* cursor,
@@ -346,16 +342,6 @@ public static unsafe partial class RustHost
         fixed (byte* p = utf8)
             cxrs_p18_scene_unseen_parse_look(p, (nuint)utf8.Length, &res);
         return res;
-    }
-
-    internal static byte P18SceneTargetOverrideClassify(string text, string? standard)
-    {
-        byte[] tb = string.IsNullOrEmpty(text) ? [] : Encoding.UTF8.GetBytes(text);
-        byte[] sb = string.IsNullOrEmpty(standard) ? [] : Encoding.UTF8.GetBytes(standard);
-        fixed (byte* tp = tb)
-        fixed (byte* sp = sb)
-            return cxrs_p18_scene_target_override_classify(
-                tp, (nuint)tb.Length, standard != null ? (byte)1 : (byte)0, sp, (nuint)sb.Length);
     }
 
     internal static float P18SceneTargetShapeDistance(

@@ -274,8 +274,8 @@ public sealed unsafe partial class AlloyRenderer
 
     /// <summary>The particle stages as the colour pass draws them, translated for Vulkan.</summary>
     internal static VkProgramText VkPartText()
-        => WorldDepth.Translate(ShaderResource.Tokens(ShaderSource.Get("cx_part_v.glsl")),
-                                ShaderResource.Tokens(ShaderSource.Get("cx_part_f.glsl")), VkPrograms.Units);
+        => WorldDepth.Translate(RustHost.ShdTokens(ShaderSource.Get("cx_part_v.glsl")),
+                                RustHost.ShdTokens(ShaderSource.Get("cx_part_f.glsl")), VkPrograms.Units);
 
     /// <summary>The sampler a group's texture is read through: its own (its levels and its wrap), or the pass's
     /// un-mipmapped clamp one under <c>particles.sampler</c> or for a texture that has none (the stand-in).</summary>

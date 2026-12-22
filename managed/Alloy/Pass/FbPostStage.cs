@@ -51,13 +51,13 @@ internal static unsafe class FbPostStage
     internal static float NdcToView => _gl.NdcToView;
 
     /// <summary>What the text is built against: expanded into the source as <c>$POSTMASK$</c> and <c>$SQM$</c>
-    /// by <see cref="ShaderResource.Tokens"/>. -1 = not built yet.</summary>
-    internal static int BuildMask { get => _gl.BuildMask; private set => _gl.BuildMask = value; }
-    internal static int BuildQuality { get => _gl.BuildQuality; private set => _gl.BuildQuality = value; }
+    /// by <see cref="RustHost.ShdTokens"/>. -1 = not built yet.</summary>
+    internal static int BuildMask { get => _gl.BuildMask; private set { _gl.BuildMask = value; ShaderResource.TellSizes(); } }
+    internal static int BuildQuality { get => _gl.BuildQuality; private set { _gl.BuildQuality = value; ShaderResource.TellSizes(); } }
 
     internal static void Attach(ExtenderLog log) => _log = log;
     /// <summary>Device loss: the build tokens name a stage the next device rebuilds.</summary>
-    internal static void Forget() { _gl = new FbPostState(); }
+    internal static void Forget() { _gl = new FbPostState(); ShaderResource.TellSizes(); }
     /// <summary>The stage is dropped (module change, option change) and rebuilt on the next frame.</summary>
     internal static void DropProgram() { BuildMask = -1; BuildQuality = -1; }
 
@@ -161,7 +161,7 @@ internal static unsafe class FbPostStage
           + "#define fPixelToDistanceCoeffModifier 0.828427\n"
           + "#define fNDCToView 0.414214\n"
           + "void main() { gl_FragColor = texture2D(texFBColor, vVertexTexCoords) + vec4(fNDCToView, fPixelToDistanceCoeffModifier, fFOV, texture2D(texFBDepth, vVertexTexCoords).r); }\n";
-        string? spliced = VanillaShader.MainText(fbChainSample, ChainStage, null, "FbPostStage.SelfCheck", new System.Collections.Generic.List<string>(), env);
+        string? spliced = VanillaShader.MainText(fbChainSample, ChainStage, env);
         check.Expect(spliced != null, "MainText splices a framebuffer-reading fsfbpostpr body");
         if (spliced != null)
         {
@@ -218,7 +218,7 @@ internal static unsafe class FbPostStage
         // The chain declares the cx frame uniforms itself, so a chain written for this build still compiles on one that sets nothing.
         check.Expect(!FbPostFs.Contains("cxOverlay") && !FbPostFs.Contains("cxFrame"), "the environment leaves the cx frame uniforms to the chain that reads them");
         check.Expect(FbPostFs.Contains("$POSTMASK$") && FbPostFs.Contains("$SQM$"), "the option tokens are in the text");
-        check.Expect(!ShaderResource.Tokens("$POSTMASK$ $SQM$").Contains('$'), "the tokens expand");
+        check.Expect(!RustHost.ShdTokens("$POSTMASK$ $SQM$").Contains('$'), "the tokens expand");
         check.Expect(!Stale(0, 0), "an unbuilt stage is never stale");
         Arm(MaskStripped, 2);
         check.Expect(BuildMask == 0 && !Stale(MaskStripped, 2) && !Stale(0, 2) && Stale(MaskStripped, 1),

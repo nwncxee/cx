@@ -247,8 +247,7 @@ internal static unsafe partial class GuiPassVk
                 && vertex.Host.Contains($"#define vTcIn{set} (cxModelHasUvs ? aUv{set} : vec2(0.0))", StringComparison.Ordinal),
                 $"coordinate set {set} reads its arena input only when present");
         }
-        string vs = ShaderResource.Tokens(VanillaShader.Splice(head.Replace("//$MODEL-VERTEX", vertex.Host, StringComparison.Ordinal),
-            log, "model pair check", true, true));
+        string vs = VanillaShader.Finish(head.Replace("//$MODEL-VERTEX", vertex.Host, StringComparison.Ordinal), log, "model pair check");
         string? fs = GuiContent.TwinFs("cx_test_mdl_v", "cx_test_mdl_f", vertex.Params, Chain, log, out string why, vertex);
         check.Expect(fs != null, $"the paired fragment stage translates ({why})");
         if (fs != null) Block(check, log, "model view pair", vs, fs, new Dictionary<string, uint>(StringComparer.Ordinal), []);

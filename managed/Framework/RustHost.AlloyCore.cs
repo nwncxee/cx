@@ -76,23 +76,6 @@ internal struct RustP17AcIncludeSpan
     public uint NameLen;
 }
 
-/// <summary>Splice marker span matching `cx_core::alloy_core_stages::SpliceMarkerSpan`.</summary>
-[StructLayout(LayoutKind.Sequential)]
-internal struct RustP17AcSpliceMarker
-{
-    public byte Kind;
-    public byte HasEnd;
-    private byte _p0, _p1;
-    public uint MarkerAt;
-    public uint NameAt;
-    public uint Eol;
-    public uint EndAt;
-    public uint ResrefStart;
-    public uint ResrefLen;
-    public uint PartnerStart;
-    public uint PartnerLen;
-}
-
 /// <summary>Library region span matching `cx_core::alloy_core_stages::LibRegionSpan`.</summary>
 [StructLayout(LayoutKind.Sequential)]
 internal struct RustP17AcLibRegion
@@ -238,16 +221,6 @@ public static unsafe partial class RustHost
     // ---- Shared constants ----
     internal const uint P17AcCxDefAlloy = 1;
     internal const uint P17AcCxDefSelfIllum = 2;
-
-    internal const byte P17AcSpliceNone = 0;
-    internal const byte P17AcSpliceBegin = 1;
-    internal const byte P17AcSpliceOverride = 2;
-    internal const byte P17AcSpliceMain = 3;
-    internal const byte P17AcSpliceContent = 4;
-    internal const byte P17AcSpliceContentVs = 5;
-    internal const byte P17AcSpliceSky = 6;
-    internal const byte P17AcSpliceSkyVs = 7;
-    internal const byte P17AcSpliceSkip = 8;
 
     internal const byte P17AcTwinDeferred = 1;
     internal const byte P17AcTwinDepth = 2;
@@ -613,21 +586,7 @@ public static unsafe partial class RustHost
     private static extern byte cxrs_p17_ac_parse_include_line(byte* ptr, nuint len, RustP17AcIncludeSpan* outSpan);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern byte cxrs_p17_ac_parse_splice_marker(byte* ptr, nuint len, nuint from, RustP17AcSpliceMarker* outSpan);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern byte cxrs_p17_ac_gl_depth(byte* ptr, nuint len, RustP17AcBuf* outBuf);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern byte cxrs_p17_ac_validate_stub(
-        byte* textPtr, nuint textLen, byte* stubPtr, nuint stubLen, RustP17AcBuf* outMissing);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern byte cxrs_p17_ac_main_text_transform(
-        byte* textPtr, nuint textLen, byte* stockPtr, nuint stockLen, byte* envPtr, nuint envLen, RustP17AcBuf* outBuf);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
-    private static extern byte cxrs_p17_ac_edge_cache_should_clear(long curEdge, long reqEdge);
 
     internal static bool P17AcHasSplice(string src)
     {
@@ -656,18 +615,6 @@ public static unsafe partial class RustHost
         return Encoding.UTF8.GetString(bytes, (int)sp.NameStart, (int)sp.NameLen);
     }
 
-    internal static bool P17AcParseSpliceMarkerBytes(byte[] utf8, int from, out RustP17AcSpliceMarker marker)
-    {
-        marker = default;
-        if (from < 0 || from > utf8.Length) return false;
-        RustP17AcSpliceMarker local = default;
-        fixed (byte* p = utf8)
-            if (cxrs_p17_ac_parse_splice_marker(p, (nuint)utf8.Length, (nuint)from, &local) == 0)
-                return false;
-        marker = local;
-        return local.Kind != P17AcSpliceNone;
-    }
-
     internal static string P17AcGlDepth(string text)
     {
         if (string.IsNullOrEmpty(text)) return text;
@@ -677,51 +624,6 @@ public static unsafe partial class RustHost
             if (cxrs_p17_ac_gl_depth(p, (nuint)bytes.Length, &buf) == 0) return text;
         return TakeP17AcString(buf);
     }
-
-    /// <summary>Returns null when valid, else the missing stub function name.</summary>
-    internal static string? P17AcValidateStub(string text, string stub)
-    {
-        byte[] tb = Encoding.UTF8.GetBytes(text);
-        byte[] sb = Encoding.UTF8.GetBytes(stub);
-        RustP17AcBuf missing = default;
-        byte rc;
-        fixed (byte* tp = tb)
-        fixed (byte* sp = sb)
-            rc = cxrs_p17_ac_validate_stub(tp, (nuint)tb.Length, sp, (nuint)sb.Length, &missing);
-        if (rc == 1)
-        {
-            cxrs_p17_ac_buf_free(missing.Ptr, missing.Len, missing.Cap);
-            return null;
-        }
-        if (rc == 0)
-            return TakeP17AcString(missing);
-        cxrs_p17_ac_buf_free(missing.Ptr, missing.Len, missing.Cap);
-        return "<invalid-stub-input>";
-    }
-
-    internal static string? P17AcMainTextTransform(string text, string stock, string env)
-    {
-        byte[] tb = Encoding.UTF8.GetBytes(text);
-        byte[] sb = Encoding.UTF8.GetBytes(stock);
-        byte[] eb = Encoding.UTF8.GetBytes(env);
-        RustP17AcBuf outBuf = default;
-        byte rc;
-        fixed (byte* tp = tb)
-        fixed (byte* sp = sb)
-        fixed (byte* ep = eb)
-            rc = cxrs_p17_ac_main_text_transform(
-                tp, (nuint)tb.Length, sp, (nuint)sb.Length, ep, (nuint)eb.Length, &outBuf);
-        if (rc != 1)
-        {
-            cxrs_p17_ac_buf_free(outBuf.Ptr, outBuf.Len, outBuf.Cap);
-            return null;
-        }
-        return TakeP17AcString(outBuf);
-    }
-
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    internal static bool P17AcEdgeCacheShouldClear(long curEdge, long reqEdge)
-        => cxrs_p17_ac_edge_cache_should_clear(curEdge, reqEdge) != 0;
 
     // ---- 3. ContentPrograms ----
 

@@ -8,8 +8,8 @@ namespace CX.Alloy;
 internal static partial class SmaaStage
 {
     /// <summary>The preset compiled in (0 none, 1 MEDIUM, 2 HIGH, 3 ULTRA): the <c>$AA$</c> token
-    /// <see cref="ShaderResource.Tokens"/> expands, so an override reads the same preset as the embedded text.</summary>
-    internal static int Level { get; set; }
+    /// <see cref="RustHost.ShdTokens"/> expands, so an override reads the same preset as the embedded text.</summary>
+    internal static int Level { get; set { field = value; ShaderResource.TellSizes(); } }
     /// <summary>The three passes' resrefs (override points), same rules as every post-chain stage.</summary>
     internal const string ShdEdgeFs = "cx_smaaedge_fs", ShdWeightFs = "cx_smaawgt_fs", ShdBlendFs = "cx_smaablend_fs";
     /// <summary>The reference tables, RG8 160x560 and R8 64x16, as the repo ships them (Textures/*.h upstream).</summary>
@@ -54,7 +54,7 @@ internal static partial class SmaaStage
             check.Expect(ShaderStages.Source(r).Contains("#define SMAA_GLSL_4 1") && ShaderStages.Source(r).Contains("float2 SMAALumaEdgeDetectionPS("),
               $"{r} carries the port + library");
         foreach (string r in new[] { ShdEdgeFs, ShdWeightFs })
-            check.Expect(ShaderResource.Tokens(ShaderStages.Source(r)).Contains($"#define CX_AA_LEVEL {Level}\n"), $"{r} takes the preset from $AA$");
+            check.Expect(RustHost.ShdTokens(ShaderStages.Source(r)).Contains($"#define CX_AA_LEVEL {Level}\n"), $"{r} takes the preset from $AA$");
         check.Expect(EdgeFs.Contains("uniform sampler2D uDepth;") && EdgeFs.Contains("CxSmaaDepthEdge"), "the edge pass declares depth predication");
         check.Expect(RendererContract.SlotSafe(ShaderStages.Source(ShdWeightFs), "uEdges", "uArea", "uSearch"), "the weight pass binds its three tables");
         using (Stream? a = typeof(SmaaStage).Assembly.GetManifestResourceStream("SmaaArea"))

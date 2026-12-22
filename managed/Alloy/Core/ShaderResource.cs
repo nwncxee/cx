@@ -1,5 +1,4 @@
 using System;
-using System.Globalization;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
@@ -30,21 +29,39 @@ internal static unsafe class ShaderResource
     /// so a resref the engine also loads kills the client at its next shader compile.</summary>
     internal static string? Override(string resref, ExtenderLog? log) => RustHost.ShdOverride(resref, quiet: log == null);
 
-    /// <summary>Hands Rust the resource chain, before anything asks for an override.</summary>
-    internal static void Attach() => RustHost.ShdSetSource(Read);
-
-    /// <summary>The chain as <c>cx_alloy::programs::source</c> reads it: a <c>.shd</c>'s bytes, or the silhouette look
-    /// worn. An answer may be kept while the engine's chain is up and no self-check stands in for it.</summary>
-    private static uint Read(uint kind, string name, bool quiet, out byte[]? bytes)
+    /// <summary>Hands Rust the resource chain and the sizes a stage is told, before anything asks for an override.</summary>
+    internal static void Attach()
     {
-        ExtenderLog? log = quiet ? null : KnobGroup.Log;
-        bytes = kind switch
+        RustHost.ShdSetSource(Read, VanillaShader.Region);
+        TellSizes();
+    }
+
+    /// <summary>The CPU-side sizes a pipeline source's tokens stand for, told to Rust: at start, and as the SMAA preset or
+    /// the hosted post chain's options change. A shipped .shd tracks them rather than freezing a copy.</summary>
+    internal static void TellSizes() => RustHost.ShdSetSizes(new RustShdSizes
+    {
+        ClusterCap = Renderer.ClusterCap.Boot, SortCap = AlloyLights.SortCap, DynSpheres = CasterPass.DynSpheres, Cubes = CasterPass.MaxCubes,
+        Group = AlloyLights.GroupSize, Aa = SmaaStage.Level, PostMask = FbPostStage.BuildMask, PostQuality = FbPostStage.BuildQuality,
+    });
+
+    /// <summary>The chain as <c>cx_alloy::programs::source</c> reads it: a <c>.shd</c>'s bytes, the silhouette look worn, or a
+    /// stock file's. An answer may be kept while the engine's chain is up and no self-check stands in for it.</summary>
+    private static uint Read(uint kind, string name, bool quiet, out byte[]? bytes, out long edge)
+    {
+        ExtenderLog? log = quiet ? null : RustHost.BridgeLog;
+        edge = NwSyncReader.ContentEdge;
+        bytes = null;
+        uint says = 0;
+        switch (kind)
         {
-            RustHost.ShdKindShd => Blob(name, ResTypeShd, log),
-            RustHost.ShdKindLook => Unseen.LookFile(log) is { } look ? Encoding.UTF8.GetBytes(look) : null,
-            _ => null,
-        };
-        return (FreshLooseOverride == null && ChainUp ? RustHost.ShdSaysKeep : 0)
+            case RustHost.ShdKindShd: bytes = Blob(name, ResTypeShd, log); break;
+            case RustHost.ShdKindLook: bytes = Unseen.LookFile(log) is { } look ? Encoding.UTF8.GetBytes(look) : null; break;
+            case RustHost.ShdKindFresh: says = VanillaShader.ReadFresh(name, log, out bytes); break;
+            case RustHost.ShdKindEngine: bytes = VanillaShader.ReadEngine(name); break;
+            case RustHost.ShdKindWinner: says = VanillaShader.FromContent(name) ? RustHost.ShdSaysContent : 0; break;
+        }
+        return says | VanillaShader.Says | (ChainUp ? RustHost.ShdSaysUp : 0)
+             | (FreshLooseOverride == null && ChainUp ? RustHost.ShdSaysKeep : 0)
              | (Volatile.Read(ref _fresh.TransientRetryNeeded) != 0 ? RustHost.ShdSaysRetry : 0)
              | (SpirvArmed ? RustHost.ShdSaysModules : 0);
     }
@@ -185,19 +202,4 @@ internal static unsafe class ShaderResource
 
         return bytes;
     }
-
-    /// <summary>Expand the sizing tokens an Alloy pipeline source may carry, so a shipped .shd tracks the
-    /// CPU-side constants rather than freezing a copy of them: lights per cluster, the cluster sort array,
-    /// mover spheres per cube slot, cube slots, compute workgroup size, the engine's sRGB exponent, the SMAA
-    /// preset and the hosted post chain's option mask and quality. Applied to every stage that compiles.</summary>
-    internal static string Tokens(string src) => src
-        .Replace("$CAP$", AlloyLights.ClusterCap.ToString())
-        .Replace("$SORT$", AlloyLights.SortCap.ToString())
-        .Replace("$DYNSPH$", CasterPass.DynSpheres.ToString())
-        .Replace("$CUBES$", CasterPass.MaxCubes.ToString())
-        .Replace("$GROUP$", AlloyLights.GroupSize.ToString())
-        .Replace("$SRGB$", AlloyLights.SrgbGamma.ToString("0.0#", CultureInfo.InvariantCulture))
-        .Replace("$AA$", SmaaStage.Level.ToString())
-        .Replace("$POSTMASK$", FbPostStage.BuildMask.ToString())
-        .Replace("$SQM$", FbPostStage.BuildQuality.ToString());
 }

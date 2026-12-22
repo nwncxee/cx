@@ -14,19 +14,17 @@ use core::mem::{ManuallyDrop, size_of};
 use cx_core::alloy::core::{
     BlastOutcome, BuildVersion, ContentPairFlags, ContentPairVerdict, ContentSettlePlan,
     HeavyWaveReq, IMP_MAX_SLOTS, ImpulseBlockRaw, IncludeSpan, LibRegionSpan, PassOrderResult,
-    SpliceMarkerSpan, StageFacts, WaveEnvelopeOut, WorldImpulsesCore, ac_alloy_branch,
-    ac_blank_comments, ac_brace_delta, ac_content_grow_cap, ac_content_pair_hash,
-    ac_content_pair_verdict, ac_content_settle_plan, ac_content_slot_of_feat,
-    ac_content_twin_mask, ac_defined_cx_mask, ac_depth_safe, ac_edge_cache_should_clear,
-    ac_epoch_bump, ac_find_lib_region, ac_flare_safe, ac_gl_depth, ac_has_main_out, ac_has_splice,
-    ac_imp_count_live, ac_imp_model_hash, ac_imp_wave_envelope, ac_include_allowed,
+    StageFacts, WaveEnvelopeOut, WorldImpulsesCore, ac_alloy_branch, ac_blank_comments,
+    ac_brace_delta, ac_content_grow_cap, ac_content_pair_hash, ac_content_pair_verdict,
+    ac_content_settle_plan, ac_content_slot_of_feat, ac_content_twin_mask, ac_defined_cx_mask,
+    ac_depth_safe, ac_epoch_bump, ac_find_lib_region, ac_flare_safe, ac_gl_depth, ac_has_main_out,
+    ac_has_splice, ac_imp_count_live, ac_imp_model_hash, ac_imp_wave_envelope, ac_include_allowed,
     ac_indexed_rewrite, ac_is_stock_pair, ac_join_clauses, ac_keeps_alpha, ac_keyholing_value,
-    ac_main_text_transform, ac_map_slot_bits, ac_own_copies, ac_parse_build_version,
-    ac_parse_include_line, ac_parse_splice_marker, ac_pass_id_of_name,
-    ac_pinned_end_step, ac_record_safe, ac_slot_safe, ac_split_main, ac_stage_branch,
-    ac_stage_facts, ac_stock_shaped, ac_strip_comments_to_space, ac_strip_directives,
-    ac_strip_line_comments, ac_to_working_colour, ac_unshadow, ac_validate_pass_order,
-    ac_validate_stub, ac_writes_alpha,
+    ac_map_slot_bits, ac_own_copies, ac_parse_build_version, ac_parse_include_line,
+    ac_pass_id_of_name, ac_pinned_end_step, ac_record_safe, ac_slot_safe, ac_split_main,
+    ac_stage_branch, ac_stage_facts, ac_stock_shaped, ac_strip_comments_to_space,
+    ac_strip_directives, ac_strip_line_comments, ac_to_working_colour, ac_unshadow,
+    ac_validate_pass_order, ac_writes_alpha,
 };
 
 use crate::bytes_from_raw;
@@ -529,23 +527,6 @@ pub unsafe extern "C" fn cxrs_p17_ac_parse_include_line(
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn cxrs_p17_ac_parse_splice_marker(
-    ptr: *const u8,
-    len: usize,
-    from: usize,
-    out: *mut SpliceMarkerSpan,
-) -> u8 {
-    if !mut_ptr_ok(out) || len > u32::MAX as usize || from > len {
-        return 0;
-    }
-    let Some(bytes) = (unsafe { bytes_checked(ptr, len) }) else {
-        return 0;
-    };
-    unsafe { *out = ac_parse_splice_marker(bytes, from) };
-    1
-}
-
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn cxrs_p17_ac_gl_depth(
     ptr: *const u8,
     len: usize,
@@ -559,78 +540,6 @@ pub unsafe extern "C" fn cxrs_p17_ac_gl_depth(
     };
     unsafe { *out_buf = vec_to_buf(ac_gl_depth(s).into_bytes()) };
     1
-}
-
-/// Returns `1` if valid, `0` if a required stub function is missing (written to `out_missing`),
-/// or `2` on invalid pointer/UTF-8 arguments.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn cxrs_p17_ac_validate_stub(
-    text_ptr: *const u8,
-    text_len: usize,
-    stub_ptr: *const u8,
-    stub_len: usize,
-    out_missing: *mut P17AcBuf,
-) -> u8 {
-    if !mut_ptr_ok(out_missing) {
-        return 2;
-    }
-    let Some(text) = (unsafe { str_checked(text_ptr, text_len) }) else {
-        return 2;
-    };
-    let Some(stub) = (unsafe { str_checked(stub_ptr, stub_len) }) else {
-        return 2;
-    };
-    match ac_validate_stub(text, stub) {
-        None => {
-            unsafe { *out_missing = P17AcBuf::default() };
-            1
-        }
-        Some(missing) => {
-            unsafe { *out_missing = vec_to_buf(missing.into_bytes()) };
-            0
-        }
-    }
-}
-
-/// Returns `1` on success (transformed body in `out_buf`), `0` if `text` has no `main()`,
-/// or `2` on invalid pointers/UTF-8.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn cxrs_p17_ac_main_text_transform(
-    text_ptr: *const u8,
-    text_len: usize,
-    stock_ptr: *const u8,
-    stock_len: usize,
-    env_ptr: *const u8,
-    env_len: usize,
-    out_buf: *mut P17AcBuf,
-) -> u8 {
-    if !mut_ptr_ok(out_buf) {
-        return 2;
-    }
-    let Some(text) = (unsafe { str_checked(text_ptr, text_len) }) else {
-        return 2;
-    };
-    let Some(stock) = (unsafe { str_checked(stock_ptr, stock_len) }) else {
-        return 2;
-    };
-    let Some(env) = (unsafe { str_checked(env_ptr, env_len) }) else {
-        return 2;
-    };
-    match ac_main_text_transform(text, stock, env) {
-        Some(res) => {
-            unsafe { *out_buf = vec_to_buf(res.into_bytes()) };
-            1
-        }
-        None => {
-            unsafe { *out_buf = P17AcBuf::default() };
-            0
-        }
-    }
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn cxrs_p17_ac_edge_cache_should_clear(cur_edge: i64, req_edge: i64) -> u8 {
-    u8::from(ac_edge_cache_should_clear(cur_edge, req_edge))
 }
 
 // ===========================================================================
@@ -1331,8 +1240,7 @@ mod tests {
     use super::*;
     use crate::test_util::MisalignedBuf;
     use cx_core::alloy::core::{
-        PASS_EMITSIM, PASS_ORDER_OK, PASS_PARTICLES, PASS_REVOKE_EXPLICIT, SPLICE_KIND_CONTENT,
-    };
+        PASS_EMITSIM, PASS_ORDER_OK, PASS_PARTICLES, PASS_REVOKE_EXPLICIT,     };
 
     unsafe fn take_buf_string(buf: P17AcBuf) -> alloc::string::String {
         if buf.ptr.is_null() || buf.len == 0 {
@@ -1378,7 +1286,7 @@ mod tests {
                 0
             );
 
-            // Misaligned P17AcBuf / SplitMeta / StageFacts / SpliceMarkerSpan / PassOrderResult
+            // Misaligned P17AcBuf / SplitMeta / StageFacts / PassOrderResult
             assert_eq!(
                 cxrs_p17_ac_blank_comments(sample.as_ptr(), sample.len(), mis.mut_ptr::<P17AcBuf>()),
                 0
@@ -1392,15 +1300,6 @@ mod tests {
                     1,
                     0,
                     mis.mut_ptr::<StageFacts>()
-                ),
-                0
-            );
-            assert_eq!(
-                cxrs_p17_ac_parse_splice_marker(
-                    sample.as_ptr(),
-                    sample.len(),
-                    0,
-                    mis.mut_ptr::<SpliceMarkerSpan>()
                 ),
                 0
             );
@@ -1553,14 +1452,7 @@ mod tests {
             assert!(text.contains("void CxContentPost()"));
             cxrs_p17_ac_buf_free(buf.ptr, buf.len, buf.cap);
 
-            // 3. Splice marker
-            let sp_src = b"// $VANILLA-CONTENT fs_a vs_b\nstub\n// $VANILLA-END\n";
-            let mut sp = SpliceMarkerSpan::default();
-            assert_eq!(cxrs_p17_ac_parse_splice_marker(sp_src.as_ptr(), sp_src.len(), 0, &mut sp), 1);
-            assert_eq!(sp.kind, SPLICE_KIND_CONTENT);
-            assert_eq!(sp.has_end, 1);
-
-            // 4. WorldImpulses roundtrip
+            // 3. WorldImpulses roundtrip
             let mut imp = WorldImpulsesCore::new();
             assert_eq!(cxrs_p17_ac_imp_init(&mut imp), 1);
             let mut blast = BlastOutcome::default();
@@ -1576,7 +1468,7 @@ mod tests {
             assert_eq!(blk.counts[2], 1);
             assert_eq!(blk.counts[3], 1);
 
-            // 5. RenderPasses order + join
+            // 4. RenderPasses order + join
             let ids = [PASS_EMITSIM, PASS_PARTICLES];
             let revs = [PASS_REVOKE_EXPLICIT, PASS_REVOKE_EXPLICIT];
             let mut pres = PassOrderResult::default();

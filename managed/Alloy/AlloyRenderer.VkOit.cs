@@ -114,7 +114,7 @@ public sealed unsafe partial class AlloyRenderer
 
     /// <summary>The compute composite at workgroup side <paramref name="group"/>, in Vulkan GLSL.</summary>
     private static string VkOitResolveText(int group)
-        => ShaderStages.WithDefine(ShaderResource.Tokens(ShaderSource.Get("cx_oitresolve_cs.glsl")), $"CX_OITRESOLVE_GROUP {group}");
+        => ShaderStages.WithDefine(RustHost.ShdTokens(ShaderSource.Get("cx_oitresolve_cs.glsl")), $"CX_OITRESOLVE_GROUP {group}");
 
     /// <summary>A compute stage's SPIR-V into Rust's slot; empty is a refusal (for good under <paramref name="last"/>).</summary>
     private static bool VkOitLoadCs(VkBackend vk, byte slot, byte[] spirv, bool last)

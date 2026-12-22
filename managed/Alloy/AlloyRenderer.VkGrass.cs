@@ -532,7 +532,7 @@ public sealed unsafe partial class AlloyRenderer
 
     /// <summary>The scatter dispatch, translated from <paramref name="src"/>.</summary>
     private static VkProgramText VkGrassScatterText(out string src)
-        => VkGlsl.TranslateCompute(src = ShaderResource.Tokens(GrassField.ScatterCs), GrassField.VkUnits);
+        => VkGlsl.TranslateCompute(src = RustHost.ShdTokens(GrassField.ScatterCs), GrassField.VkUnits);
 
     private static bool VkGrassAdvance(VkBackend vk, VkGrassState g, long deadlineTicks, ExtenderLog log)
     {

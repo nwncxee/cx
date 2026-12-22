@@ -516,7 +516,7 @@ public sealed unsafe partial class AlloyRenderer
 
     /// <summary>The colour-space bracket at workgroup side <paramref name="group"/>, in Vulkan GLSL.</summary>
     private static string VkHdrSpaceText(int group)
-        => ShaderStages.WithDefine(ShaderResource.Tokens(ShaderSource.Get("cx_hdrspace_cs.glsl")), $"CX_HDRSPACE_GROUP {group}");
+        => ShaderStages.WithDefine(RustHost.ShdTokens(ShaderSource.Get("cx_hdrspace_cs.glsl")), $"CX_HDRSPACE_GROUP {group}");
 
     /// <summary>Convert <paramref name="hdr"/> in place between linear HDR and display-encoded values (Rust's record).</summary>
     internal static void VkHdrSpaceDispatch(VkBackend vk, CommandList cl, ImageId hdr, int w, int h, bool toDisplay)

@@ -515,8 +515,7 @@ internal static unsafe partial class StageResources
     /// Vulkan with stage <paramref name="id"/>'s images on units of their own; null with <paramref name="why"/> when they do not fit.</summary>
     internal static VkProgramText? PassText(string wrapper, string resref, int id, string what, ExtenderLog? log, out string why)
     {
-        string text = ShaderResource.Tokens(VanillaShader.Splice(ShaderTexts.Lib(wrapper.Replace(CsToken, resref, StringComparison.Ordinal),
-                                                                               log, what), log, what, true, true));
+        string text = VanillaShader.Finish(ShaderTexts.Lib(wrapper.Replace(CsToken, resref, StringComparison.Ordinal), log, what), log, what);
         return VkUnits(VkPrograms.Units, text, id, -1, PassImgUnits, out why) is { } units ? VkGlsl.TranslateCompute(text, units) : null;
     }
 

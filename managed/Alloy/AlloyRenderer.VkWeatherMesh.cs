@@ -113,7 +113,7 @@ public sealed unsafe partial class AlloyRenderer
 
     /// <summary>A precipitation mesh program from its three stages' text.</summary>
     private static VkProgramText VkWxMeshText(string ts, string ms, string fs)
-        => VkGlsl.TranslateMesh(ShaderResource.Tokens(ts), ShaderResource.Tokens(ms), ShaderResource.Tokens(fs), VkPrograms.Units);
+        => VkGlsl.TranslateMesh(RustHost.ShdTokens(ts), RustHost.ShdTokens(ms), RustHost.ShdTokens(fs), VkPrograms.Units);
 
     private static VkProg? BuildWxMeshStage(VkBackend vk, VkWxMeshState m, int k, string ts, string ms, string fs,
                                             string label, ExtenderLog log)

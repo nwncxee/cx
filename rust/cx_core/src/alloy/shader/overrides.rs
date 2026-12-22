@@ -8,6 +8,7 @@ use alloc::string::String;
 
 use super::Log;
 use super::source::{content, expand, get};
+use super::splice::{Gates, Region};
 use crate::alloy::core::renderer_contract::{ac_block_safe, ac_pass_safe};
 use crate::alloy::tails::{SHADER_MAX_EXPANDED_CHARS, spirv_is_module};
 
@@ -48,6 +49,36 @@ pub trait Source {
     /// The text to swap in for the embedded library `resref`.
     fn library(&mut self, resref: &str) -> Option<String> {
         self.shd(resref).text()
+    }
+
+    /// Holds back the chain's own log lines, or lets them out again. What was set before.
+    fn hush(&mut self, _quiet: bool) -> bool {
+        false
+    }
+
+    /// The engine's resource manager is there to answer at all.
+    fn up(&mut self) -> bool {
+        false
+    }
+
+    /// The engine's own text for a stock `<resref>.shd`, as it is written.
+    fn engine(&mut self, _resref: &str) -> Option<String> {
+        None
+    }
+
+    /// The winning copy of `<resref>.shd` is a server's or a player's, not the game's own.
+    fn from_content(&mut self, _resref: &str) -> bool {
+        false
+    }
+
+    /// What the splice may ask for.
+    fn gates(&mut self) -> Gates {
+        Gates { bridge: true, host: true, stub: false }
+    }
+
+    /// The body of a region a content stage is translated into; `None`, logged, when the stage is refused.
+    fn region(&mut self, _region: &Region) -> Option<String> {
+        None
     }
 }
 

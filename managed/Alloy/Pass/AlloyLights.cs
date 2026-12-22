@@ -904,6 +904,6 @@ internal static unsafe class AlloyLights
 
     /// <summary>Resref the cluster build is looked up under before the embedded stage is used. An override
     /// may carry the same <c>$CAP$</c>/<c>$GROUP$</c> tokens the embedded source does -- see
-    /// <see cref="ShaderResource.Tokens"/> -- because the CPU sizes its buffers from those same constants.</summary>
+    /// <see cref="RustHost.ShdTokens"/> -- because the CPU sizes its buffers from those same constants.</summary>
     internal const string ShdClusterCs = "cx_cluster_cs";
 }

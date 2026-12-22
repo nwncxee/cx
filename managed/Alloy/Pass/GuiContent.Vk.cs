@@ -130,7 +130,7 @@ internal static unsafe partial class GuiContent
         why = "";
         string what = $"GuiContent twin {vs}/{fs}";
         string text = VkGlsl.Version + (vertex == null ? "" : "#define CX_MODEL_VERTEX 1\n") + head[..at] + r.Host + head[(at + TwinMark.Length)..];
-        return ShaderResource.Tokens(VanillaShader.Splice(ShaderTexts.Lib(text, log, what), log, what, true, true));
+        return VanillaShader.Finish(ShaderTexts.Lib(text, log, what), log, what);
     }
 
     /// <summary>The twin of pair <paramref name="vs"/>/<paramref name="fs"/> on <paramref name="lanes"/> translated, and the
@@ -153,8 +153,8 @@ internal static unsafe partial class GuiContent
                 return null;
             }
             vertex.Params = lanes;
-            vertexText = ShaderResource.Tokens(VanillaShader.Splice(ShaderTexts.Lib(
-                head.Replace("//$MODEL-VERTEX", vertex.Host, StringComparison.Ordinal), log, what), log, what, true, true));
+            vertexText = VanillaShader.Finish(ShaderTexts.Lib(head.Replace("//$MODEL-VERTEX", vertex.Host, StringComparison.Ordinal), log, what),
+                                              log, what);
         }
         else vertexText = GuiPassVk.Text("cx_gui_v.glsl", log);
         if (TwinFs(vs, fs, lanes, chain, log, out string why, vertex) is not { } twin)

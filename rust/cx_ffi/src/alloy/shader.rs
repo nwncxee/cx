@@ -4,14 +4,16 @@
 //! **Thread.** [`cxrs_shd_embedded`], [`cxrs_shd_names`], [`cxrs_shd_expand`], [`cxrs_shd_content`],
 //! [`cxrs_shd_blocks_safe`] and [`cxrs_shd_pass_safe`] run on any thread; `content` calls `ask` back on the caller's,
 //! inside the call. [`cxrs_shd_override`], [`cxrs_shd_swap`], [`cxrs_shd_lib`] and [`cxrs_shd_pair`] read the resource
-//! chain and are the game's thread's: once [`cxrs_shd_game_thread`] has named it, a call on another one gets the embedded
+//! chain and are the game's thread's, as [`cxrs_shd_chain_text`], [`cxrs_shd_content_stage`] and [`cxrs_shd_main_text`] are: once [`cxrs_shd_game_thread`] has named it, a call on another one gets the embedded
 //! text and never reaches the shim. No lock is held across a callback.
 
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use cx_alloy::programs::source::{self as chain, HostLog, ReadFn, Reply, with_chain};
+use cx_alloy::programs::source::{self as chain, HostLog, ReadFn, RegionFn, Reply, with_chain, with_chain_if_here};
 use cx_core::alloy::shader::overrides::{self, Stage};
+use cx_core::alloy::shader::splice::{self, Ask};
+use cx_core::alloy::shader::tokens::{self, Sizes};
 use cx_core::alloy::shader::{source, texts};
 
 use super::pass::{bytes_in, out_ok};
@@ -43,11 +45,24 @@ pub unsafe extern "C" fn cxrs_shd_reply(reply: *mut Reply, bytes: *const u8, len
     1
 }
 
-/// Registers the shim's reader of the resource chain, once a process. 1; 0 for none given or one held already.
-/// **Thread:** the one the extender starts on, before any other call here.
+/// Registers the shim's reader of the resource chain and its translator of content regions, once a process. 1; 0 for
+/// either missing or a pair held already. **Thread:** the one the extender starts on, before any other call here.
 #[unsafe(no_mangle)]
-pub extern "C" fn cxrs_shd_set_source(read: Option<ReadFn>) -> u8 {
-    u8::from(read.is_some_and(chain::set_reader))
+pub extern "C" fn cxrs_shd_set_source(read: Option<ReadFn>, region: Option<RegionFn>) -> u8 {
+    u8::from(read.zip(region).is_some_and(|(read, region)| chain::set_reader(read, region)))
+}
+
+/// The sizes a stage's tokens stand for from here on. 1; 0 for a bad pointer. **Thread:** any.
+///
+/// # Safety
+/// `sizes` readable.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_shd_sizes(sizes: *const Sizes) -> u8 {
+    if !out_ok(sizes.cast_mut()) {
+        return 0;
+    }
+    chain::set_sizes(unsafe { *sizes });
+    1
 }
 
 /// The calling thread is the game's. **Thread:** the game's, before a worker that builds shader text starts.
@@ -303,6 +318,151 @@ pub unsafe extern "C" fn cxrs_shd_pass_safe(src: *const u8, len: usize) -> u8 {
     u8::from(unsafe { text_in(src, len) }.is_some_and(|s| overrides::pass_safe(s, &mut HostLog)))
 }
 
+/// `src` with its sizing tokens expanded, into `*out`. 1; 0 with nothing written when it carries none. **Thread:** any.
+///
+/// # Safety
+/// `src` valid for `len` bytes; `out` writable.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_shd_tokens(src: *const u8, len: usize, out: *mut P16GlslBuf) -> u8 {
+    if !out_ok(out) {
+        return 0;
+    }
+    let src = unsafe { text_in(src, len) };
+    let text = src.map(|s| tokens::expand(s, &chain::sizes()));
+    unsafe { give(text.filter(|t| Some(t.as_str()) != src), out) }
+}
+
+/// A stage to finish.
+#[repr(C)]
+pub struct FinishIn {
+    pub src: Text,
+    /// What the log calls the program.
+    pub what: Text,
+    /// Hold the log lines back.
+    pub quiet: u8,
+    /// Ask the chain for the spliced regions at all.
+    pub from_content: u8,
+    /// Translate the content regions.
+    pub host: u8,
+    /// Expand the sizing tokens.
+    pub tokens: u8,
+}
+
+/// `args`' stage with its vanilla regions spliced and its tokens expanded, into `*out`, and whether a spliced file is a
+/// server's or a player's into `*content`. 1; 0 with nothing written when the text stands as it is, or for a bad argument.
+/// **Thread:** any; off the game's the engine is not asked, so every region but the sky engine's own keeps its stub.
+///
+/// # Safety
+/// `args` readable and every text in it valid for its length; `out` and `content` writable.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_shd_finish(args: *const FinishIn, out: *mut P16GlslBuf, content: *mut u8) -> u8 {
+    if !out_ok(out) || !out_ok(content) || !out_ok(args.cast_mut()) {
+        return 0;
+    }
+    unsafe {
+        out.write(P16GlslBuf::default());
+        content.write(0);
+    }
+    let a = unsafe { &*args };
+    let (Some(src), Some(what)) = (unsafe { text_in(a.src.ptr, a.src.len) }, unsafe { text_in(a.what.ptr, a.what.len) })
+    else {
+        return 0;
+    };
+    let ask = Ask { what, quiet: a.quiet != 0, from_content: a.from_content != 0, host: a.host != 0 };
+    let spliced = with_chain_if_here(ask.quiet, |c| splice::splice(src, ask, c, &mut HostLog));
+    unsafe { content.write(u8::from(spliced.as_ref().is_some_and(|s| s.content))) };
+    let text = spliced.map(|s| s.text);
+    let text = if a.tokens != 0 { Some(tokens::expand(text.as_deref().unwrap_or(src), &chain::sizes())) } else { text };
+    unsafe { give(text.filter(|t| t != src), out) }
+}
+
+/// The resource chain's text for `<name>.shd`, for a reader outside the splice, into `*out`. 1; 0 with nothing written
+/// when the bridge is off or nothing answers. **Thread:** game.
+///
+/// # Safety
+/// `name` valid for `len` bytes; `out` writable.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_shd_chain_text(name: *const u8, len: usize, out: *mut P16GlslBuf) -> u8 {
+    if !out_ok(out) {
+        return 0;
+    }
+    let name = unsafe { text_in(name, len) };
+    unsafe { give(name.and_then(|n| with_chain(true, |c| splice::chain_text(n, c, &mut HostLog))), out) }
+}
+
+/// A content stage's whole text, every include it names resolved and nothing substituted, into `*out`, as
+/// [`cxrs_shd_chain_text`] answers. `what` names the program in the log. **Thread:** game.
+///
+/// # Safety
+/// `name` and `what` valid for their lengths; `out` writable.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_shd_content_stage(
+    name: *const u8,
+    len: usize,
+    what: *const u8,
+    what_len: usize,
+    quiet: u8,
+    out: *mut P16GlslBuf,
+) -> u8 {
+    if !out_ok(out) {
+        return 0;
+    }
+    let args = unsafe { text_in(name, len) }.zip(unsafe { text_in(what, what_len) });
+    let quiet = quiet != 0;
+    let text = args.and_then(|(n, w)| with_chain(quiet, |c| splice::content_stage(n, w, quiet, c, &mut HostLog)));
+    unsafe { give(text, out) }
+}
+
+/// Content stage `stock` (`<name>.shd`) rewritten to run whole as a function of the stage whose text ahead of it is
+/// `env`, into `*out`. 1; 0 with nothing written, and a log line, for one with no `main`. **Thread:** game.
+///
+/// # Safety
+/// The three texts valid for their lengths; `out` writable.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_shd_main_text(
+    stock: *const u8,
+    stock_len: usize,
+    name: *const u8,
+    name_len: usize,
+    env: *const u8,
+    env_len: usize,
+    out: *mut P16GlslBuf,
+) -> u8 {
+    if !out_ok(out) {
+        return 0;
+    }
+    let (Some(stock), Some(name), Some(env)) =
+        (unsafe { text_in(stock, stock_len) }, unsafe { text_in(name, name_len) }, unsafe { text_in(env, env_len) })
+    else {
+        return 0;
+    };
+    let ask = Ask { what: name, quiet: false, from_content: true, host: true };
+    unsafe { give(with_chain(false, |c| splice::main_text(stock, name, ask, env, c, &mut HostLog)), out) }
+}
+
+/// The adapter between a content `inc_target.shd` and the entry points Alloy's lit stages call, chosen by `standard`,
+/// the winning `inc_standard.shd` (`has_standard` 0 for none), into `*out`. 1; 0 with nothing written when `text` does not
+/// define the entry point. **Thread:** any.
+///
+/// # Safety
+/// `text` and `standard` valid for their lengths; `out` writable.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_shd_target_adapter(
+    text: *const u8,
+    text_len: usize,
+    has_standard: u8,
+    standard: *const u8,
+    standard_len: usize,
+    out: *mut P16GlslBuf,
+) -> u8 {
+    if !out_ok(out) {
+        return 0;
+    }
+    let args = unsafe { text_in(text, text_len) }.zip(unsafe { text_in(standard, standard_len) });
+    let adapter = args.and_then(|(t, s)| splice::target_adapter(t, (has_standard != 0).then_some(s)));
+    unsafe { give(adapter.map(String::from), out) }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -367,7 +527,14 @@ mod tests {
         unsafe {
             assert_eq!(cxrs_shd_reply(core::ptr::null_mut(), null, 0), 0);
             assert_eq!(cxrs_shd_reply(&mut Reply::default(), null, 1), 0);
-            assert_eq!(cxrs_shd_set_source(None), 0);
+            assert_eq!(cxrs_shd_set_source(None, None), 0);
+            assert_eq!(cxrs_shd_sizes(core::ptr::null()), 0);
+            assert_eq!(cxrs_shd_finish(core::ptr::null(), &mut out, &mut 0), 0);
+            assert_eq!(cxrs_shd_tokens(null, 1, &mut out), 0);
+            assert_eq!(cxrs_shd_chain_text(null, 1, &mut out), 0);
+            assert_eq!(cxrs_shd_content_stage(null, 1, null, 0, 1, &mut out), 0);
+            assert_eq!(cxrs_shd_main_text(null, 1, null, 0, null, 0, &mut out), 0);
+            assert_eq!(cxrs_shd_target_adapter(null, 1, 0, null, 0, &mut out), 0);
             assert_eq!(cxrs_shd_override(null, 1, 1, &mut out), 0);
             assert_eq!(cxrs_shd_swap(null, 1, 1, &mut out), 0);
             assert_eq!(cxrs_shd_lib(null, 1, null, 0, 1, &mut out), 0);
@@ -387,14 +554,15 @@ mod tests {
     #[test]
     fn a_pair_comes_through_the_reader() {
         const OVER: &str = "#version 460 core\nvoid main() { }\n";
-        unsafe extern "C" fn read(kind: u32, name: *const u8, len: usize, _: u8, reply: *mut Reply) -> u32 {
+        unsafe extern "C" fn region(_: *const chain::RegionIn, _: *mut Reply) {}
+        unsafe extern "C" fn read(kind: u32, name: *const u8, len: usize, _: u8, reply: *mut Reply, _: *mut i64) -> u32 {
             if kind == chain::KIND_SHD && unsafe { text_in(name, len) } == Some("cx_f") {
                 assert_eq!(unsafe { cxrs_shd_reply(reply, OVER.as_ptr(), OVER.len()) }, 1);
             }
             0
         }
-        assert_eq!(cxrs_shd_set_source(Some(read)), 1);
-        assert_eq!(cxrs_shd_set_source(Some(read)), 0);
+        assert_eq!(cxrs_shd_set_source(Some(read), Some(region)), 1);
+        assert_eq!(cxrs_shd_set_source(Some(read), Some(region)), 0);
         cxrs_shd_edge();
         let t = |s: &'static str| Text { ptr: s.as_ptr(), len: s.len() };
         let args = PairIn {

@@ -21,12 +21,11 @@ use cx_core::alloy::scene::{
     emit_select_mover, emit_should_defer_explosion_burst, emit_view_radius_of, emit_want_f32,
     frame_delta_clamp, frame_read_p11, frame_read_view_forward, gui_grow_cap, gui_is_lit_scene,
     gui_partition_layers, gui_plan_stage, gui_stream_layout, mist_db_add_dirty_slice,
-    mist_db_collapse_if_wide, placeable_holdable, placeable_retire_elapsed,
-    target_override_classify, target_shape_classify, target_shape_distance,
-    tile_fade_box_above_plane, tile_fade_live, tile_fade_plane, tile_fade_step, unseen_alpha,
-    unseen_fade_step, unseen_parse_look_pragmas, unseen_silhouetted, unseen_slot_mask,
-    wind_cell_f32, wind_clock_tick, wind_eval, wind_fill_noise_field, wind_point_vector,
-    wind_source_valid,
+    mist_db_collapse_if_wide, placeable_holdable, placeable_retire_elapsed, target_shape_classify,
+    target_shape_distance, tile_fade_box_above_plane, tile_fade_live, tile_fade_plane,
+    tile_fade_step, unseen_alpha, unseen_fade_step, unseen_parse_look_pragmas, unseen_silhouetted,
+    unseen_slot_mask, wind_cell_f32, wind_clock_tick, wind_eval, wind_fill_noise_field,
+    wind_point_vector, wind_source_valid,
 };
 use cx_host::runtime::frame::FrameHost;
 use cx_host::runtime::hooks::HookManager;
@@ -317,28 +316,6 @@ pub unsafe extern "C" fn cxrs_p18_scene_unseen_parse_look(
     };
     unsafe { *out = unseen_parse_look_pragmas(src) };
     1
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn cxrs_p18_scene_target_override_classify(
-    text_ptr: *const u8,
-    text_len: usize,
-    has_std: u8,
-    std_ptr: *const u8,
-    std_len: usize,
-) -> u8 {
-    let Some(text) = (unsafe { bytes_checked(text_ptr, text_len) }) else {
-        return 0;
-    };
-    let std_opt = if has_std != 0 {
-        let Some(s) = (unsafe { bytes_checked(std_ptr, std_len) }) else {
-            return 0;
-        };
-        Some(s)
-    } else {
-        None
-    };
-    target_override_classify(text, std_opt)
 }
 
 #[unsafe(no_mangle)]
@@ -1014,7 +991,7 @@ mod tests {
     use core::ptr;
     use cx_core::alloy::scene::{
         AIR_RIBBON_SEGS, GUI_FMT_POS, GUI_FMT_UV0, MIST_AIR_BAND_MAX, SCENE_MAX_GHOSTS,
-        TARGET_ADAPTER_STOCK, TARGET_SHAPE_SPHERE, TARGET_WHERE_INTERIOR,
+        TARGET_SHAPE_SPHERE, TARGET_WHERE_INTERIOR,
     };
 
     #[test]
@@ -1075,8 +1052,6 @@ mod tests {
             assert_eq!(look.valid, 1);
             assert_eq!(look.opacity_pct, 50);
 
-            let stock = b"void ApplyTargetGroundHighlighting(inout vec4 c) {}";
-            assert_eq!(cxrs_p18_scene_target_override_classify(stock.as_ptr(), stock.len(), 0, ptr::null(), 0), TARGET_ADAPTER_STOCK);
             assert_eq!(cxrs_p18_scene_target_shape_classify(TARGET_SHAPE_SPHERE, &cpos, &cpos, &cpos, 5.0, 0.0, 100.0, 0), TARGET_WHERE_INTERIOR);
             assert_eq!(cxrs_p18_scene_area_grid_cell(-1.0, -1.0), cxrs_p18_scene_area_grid_cell(639.0, 639.0));
 

@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Runtime.CompilerServices;
 using System.Runtime.ExceptionServices;
 using System.Runtime.InteropServices;
@@ -20,6 +21,29 @@ internal struct RustShdPairIn
 {
     public RustShdText VsRef, Vs, FsRef, Fs, What;
     public byte Quiet, Check;
+}
+
+/// <summary>A stage handed to Rust to finish (<c>FinishIn</c>, <c>cx_ffi/src/alloy/shader.rs</c>).</summary>
+[StructLayout(LayoutKind.Sequential)]
+internal struct RustShdFinishIn
+{
+    public RustShdText Src, What;
+    public byte Quiet, FromContent, Host, Tokens;
+}
+
+/// <summary>A content region Rust hands over for translation (<c>RegionIn</c>, <c>cx_alloy/src/programs/source.rs</c>).</summary>
+[StructLayout(LayoutKind.Sequential)]
+internal struct RustShdRegionIn
+{
+    public RustShdText Vs, Fs, What, Ahead, Seen;
+    public byte Sky, Fragment, Quiet;
+}
+
+/// <summary>The sizes a stage's tokens stand for (<c>Sizes</c>, <c>cx_core/src/alloy/shader/tokens.rs</c>).</summary>
+[StructLayout(LayoutKind.Sequential)]
+internal struct RustShdSizes
+{
+    public int ClusterCap, SortCap, DynSpheres, Cubes, Group, Aa, PostMask, PostQuality;
 }
 
 /// <summary>The shader text path in Rust: the embedded GLSL, include expansion, the library swap and which override wins
@@ -120,26 +144,54 @@ public static unsafe partial class RustHost
     // ---- the resource chain ----
 
     /// <summary>What a <see cref="ShdReader"/> is asked for: <c>KIND_*</c>, <c>cx_alloy/src/programs/source.rs</c>.</summary>
-    internal const uint ShdKindState = 0, ShdKindShd = 1, ShdKindLook = 2;
+    internal const uint ShdKindState = 0, ShdKindShd = 1, ShdKindLook = 2, ShdKindFresh = 3, ShdKindEngine = 4, ShdKindWinner = 5;
 
     /// <summary>What a <see cref="ShdReader"/> says beside its bytes: <c>SAYS_*</c>, <c>cx_alloy/src/programs/source.rs</c>.</summary>
-    internal const uint ShdSaysKeep = 1, ShdSaysRetry = 2, ShdSaysModules = 4;
+    internal const uint ShdSaysKeep = 1, ShdSaysRetry = 2, ShdSaysModules = 4, ShdSaysUp = 8, ShdSaysBridge = 0x10, ShdSaysHost = 0x20,
+                        ShdSaysStub = 0x40, ShdSaysOnDisk = 0x80, ShdSaysNoEngine = 0x100, ShdSaysContent = 0x200;
 
-    /// <summary>Reads the resource chain for Rust: the bytes behind <paramref name="name"/>, null for none, and the
-    /// <c>ShdSays*</c> bits. Runs on the game thread, inside a call that thread made.</summary>
-    internal delegate uint ShdReader(uint kind, string name, bool quiet, out byte[]? bytes);
+    /// <summary>Reads the resource chain for Rust: the bytes behind <paramref name="name"/>, null for none, the content edge
+    /// now current, and the <c>ShdSays*</c> bits. Runs on the game thread, inside a call that thread made.</summary>
+    internal delegate uint ShdReader(uint kind, string name, bool quiet, out byte[]? bytes, out long edge);
+
+    /// <summary>Translates a content region for Rust; null when the stage is refused. Runs as <see cref="ShdReader"/> does.</summary>
+    internal delegate string? ShdTranslator(bool sky, bool fragment, string vs, string fs, string what, List<string> seen, string ahead, bool quiet);
 
     /// <summary>The reader, and what it threw during the call now running: it waits here until that call is back.</summary>
     private sealed class ShdSourceState
     {
         public ShdReader? Read;
+        public ShdTranslator? Translate;
         public ExceptionDispatchInfo? Thrown;
     }
 
     private static readonly ShdSourceState _shdSource = new();
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern byte cxrs_shd_set_source(delegate* unmanaged[Cdecl]<uint, byte*, nuint, byte, void*, uint> read);
+    private static extern byte cxrs_shd_set_source(delegate* unmanaged[Cdecl]<uint, byte*, nuint, byte, void*, long*, uint> read,
+                                                   delegate* unmanaged[Cdecl]<RustShdRegionIn*, void*, void> region);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    private static extern byte cxrs_shd_sizes(RustShdSizes* sizes);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    private static extern byte cxrs_shd_tokens(byte* src, nuint len, RustP16GlslBuf* outText);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    private static extern byte cxrs_shd_finish(RustShdFinishIn* args, RustP16GlslBuf* outText, byte* content);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    private static extern byte cxrs_shd_chain_text(byte* name, nuint len, RustP16GlslBuf* outText);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    private static extern byte cxrs_shd_content_stage(byte* name, nuint len, byte* what, nuint whatLen, byte quiet, RustP16GlslBuf* outText);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    private static extern byte cxrs_shd_main_text(byte* stock, nuint stockLen, byte* name, nuint nameLen, byte* env, nuint envLen, RustP16GlslBuf* outText);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    private static extern byte cxrs_shd_target_adapter(byte* text, nuint textLen, byte hasStandard, byte* standard, nuint standardLen,
+                                                       RustP16GlslBuf* outText);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern void cxrs_shd_game_thread();
@@ -166,14 +218,15 @@ public static unsafe partial class RustHost
     private static extern byte cxrs_shd_pass_safe(byte* src, nuint len);
 
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
-    private static uint ShdReadThunk(uint kind, byte* name, nuint len, byte quiet, void* reply)
+    private static uint ShdReadThunk(uint kind, byte* name, nuint len, byte quiet, void* reply, long* edge)
     {
+        *edge = 0;
         ShdSourceState s = _shdSource;
         // a failed read is not an absent resource, so nothing is kept of it
         if (s.Read == null || s.Thrown != null) return ShdSaysRetry;
         try
         {
-            uint says = s.Read(kind, Encoding.UTF8.GetString(name, (int)len), quiet != 0, out byte[]? bytes);
+            uint says = s.Read(kind, Encoding.UTF8.GetString(name, (int)len), quiet != 0, out byte[]? bytes, out *edge);
             if (bytes != null)
                 fixed (byte* p = bytes) cxrs_shd_reply(reply, p, (nuint)bytes.Length);
             return says;
@@ -185,7 +238,23 @@ public static unsafe partial class RustHost
         }
     }
 
-    /// <summary>Rethrows what the reader threw during the native call just back.</summary>
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static void ShdRegionThunk(RustShdRegionIn* r, void* reply)
+    {
+        ShdSourceState s = _shdSource;
+        if (s.Translate == null || s.Thrown != null) return;
+        static string Get(RustShdText t) => Encoding.UTF8.GetString(t.Ptr, (int)t.Len);
+        try
+        {
+            var seen = new List<string>(Get(r->Seen).Split('\n', StringSplitOptions.RemoveEmptyEntries));
+            if (s.Translate(r->Sky != 0, r->Fragment != 0, Get(r->Vs), Get(r->Fs), Get(r->What), seen, Get(r->Ahead), r->Quiet != 0) is not { } body) return;
+            byte[] b = Encoding.UTF8.GetBytes(body);
+            fixed (byte* p = b) cxrs_shd_reply(reply, p, (nuint)b.Length);
+        }
+        catch (Exception e) { s.Thrown = ExceptionDispatchInfo.Capture(e); }
+    }
+
+    /// <summary>Rethrows what the reader or the translator threw during the native call just back.</summary>
     private static void ShdRethrow()
     {
         ExceptionDispatchInfo? thrown = _shdSource.Thrown;
@@ -194,11 +263,104 @@ public static unsafe partial class RustHost
         thrown.Throw();
     }
 
-    /// <summary>Hands Rust the reader of the resource chain, once a process, before anything asks for an override.</summary>
-    internal static void ShdSetSource(ShdReader read)
+    /// <summary>Hands Rust the reader of the resource chain and the translator of content regions, once a process, before
+    /// anything asks for an override.</summary>
+    internal static void ShdSetSource(ShdReader read, ShdTranslator translate)
     {
         _shdSource.Read = read;
-        cxrs_shd_set_source(&ShdReadThunk);
+        _shdSource.Translate = translate;
+        cxrs_shd_set_source(&ShdReadThunk, &ShdRegionThunk);
+    }
+
+    /// <summary>The sizes a stage's tokens stand for from here on.</summary>
+    internal static void ShdSetSizes(RustShdSizes sizes) => cxrs_shd_sizes(&sizes);
+
+    /// <summary><paramref name="src"/> with its sizing tokens expanded.</summary>
+    internal static string ShdTokens(string src)
+    {
+        byte[] s = Encoding.UTF8.GetBytes(src);
+        RustP16GlslBuf buf = default;
+        bool changed;
+        fixed (byte* p = s) changed = cxrs_shd_tokens(p, (nuint)s.Length, &buf) != 0;
+        string text = TakeP16GlslString(buf);
+        return changed ? text : src;
+    }
+
+    /// <summary><paramref name="src"/> with its vanilla regions spliced and, when <paramref name="tokens"/>, its sizing tokens
+    /// expanded; null when it stands. <paramref name="content"/>: a spliced file is a server's or a player's.</summary>
+    internal static string? ShdFinish(string src, string what, bool quiet, bool fromContent, bool host, bool tokens, out bool content)
+    {
+        byte[] s = Encoding.UTF8.GetBytes(src), w = Encoding.UTF8.GetBytes(what);
+        RustP16GlslBuf buf = default;
+        byte fromServer = 0;
+        bool changed;
+        fixed (byte* sp = s) fixed (byte* wp = w)
+        {
+            var args = new RustShdFinishIn
+            {
+                Src = new() { Ptr = sp, Len = (nuint)s.Length }, What = new() { Ptr = wp, Len = (nuint)w.Length },
+                Quiet = quiet ? (byte)1 : (byte)0, FromContent = fromContent ? (byte)1 : (byte)0, Host = host ? (byte)1 : (byte)0,
+                Tokens = tokens ? (byte)1 : (byte)0,
+            };
+            changed = cxrs_shd_finish(&args, &buf, &fromServer) != 0;
+        }
+        content = fromServer != 0;
+        string text = TakeP16GlslString(buf);
+        ShdRethrow();
+        return changed ? text : null;
+    }
+
+    /// <summary>The chain's text for <c>&lt;resref&gt;.shd</c>, for a reader outside the splice; null when the bridge is off
+    /// or nothing answers.</summary>
+    internal static string? ShdChainText(string resref)
+    {
+        byte[] n = Encoding.UTF8.GetBytes(resref);
+        RustP16GlslBuf buf = default;
+        bool found;
+        fixed (byte* p = n) found = cxrs_shd_chain_text(p, (nuint)n.Length, &buf) != 0;
+        string text = TakeP16GlslString(buf);
+        ShdRethrow();
+        return found ? text : null;
+    }
+
+    /// <summary>A content stage's whole text, every include it names resolved and nothing substituted.</summary>
+    internal static string? ShdContentStage(string resref, string what, bool quiet)
+    {
+        byte[] n = Encoding.UTF8.GetBytes(resref), w = Encoding.UTF8.GetBytes(what);
+        RustP16GlslBuf buf = default;
+        bool found;
+        fixed (byte* np = n) fixed (byte* wp = w)
+            found = cxrs_shd_content_stage(np, (nuint)n.Length, wp, (nuint)w.Length, quiet ? (byte)1 : (byte)0, &buf) != 0;
+        string text = TakeP16GlslString(buf);
+        ShdRethrow();
+        return found ? text : null;
+    }
+
+    /// <summary>Content stage <paramref name="stock"/> rewritten to run whole as a function of the stage whose text ahead of
+    /// it is <paramref name="env"/>; null, logged, for one with no <c>main()</c>.</summary>
+    internal static string? ShdMainText(string stock, string resref, string env)
+    {
+        byte[] s = Encoding.UTF8.GetBytes(stock), n = Encoding.UTF8.GetBytes(resref), e = Encoding.UTF8.GetBytes(env);
+        RustP16GlslBuf buf = default;
+        bool ok;
+        fixed (byte* sp = s) fixed (byte* np = n) fixed (byte* ep = e)
+            ok = cxrs_shd_main_text(sp, (nuint)s.Length, np, (nuint)n.Length, ep, (nuint)e.Length, &buf) != 0;
+        string text = TakeP16GlslString(buf);
+        ShdRethrow();
+        return ok ? text : null;
+    }
+
+    /// <summary>The adapter between a content <c>inc_target.shd</c> and the entry points the lit stages call, chosen by
+    /// <paramref name="standard"/>, the winning <c>inc_standard.shd</c>; null when the text does not define that one.</summary>
+    internal static string? ShdTargetAdapter(string text, string? standard)
+    {
+        byte[] t = Encoding.UTF8.GetBytes(text), s = Encoding.UTF8.GetBytes(standard ?? "");
+        RustP16GlslBuf buf = default;
+        bool found;
+        fixed (byte* tp = t) fixed (byte* sp = s)
+            found = cxrs_shd_target_adapter(tp, (nuint)t.Length, standard != null ? (byte)1 : (byte)0, sp, (nuint)s.Length, &buf) != 0;
+        string adapter = TakeP16GlslString(buf);
+        return found ? adapter : null;
     }
 
     /// <summary>The calling thread is the game's, and the only one whose shader text reads the chain from here on. Not said

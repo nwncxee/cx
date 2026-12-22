@@ -836,7 +836,7 @@ public sealed unsafe partial class AlloyRenderer
         }
         if (define != null) src = ShaderStages.AfterVersion(src, "#define " + define.Replace("\n", "\n#define ") + "\n");
         // the compile-time text GL's own compute build makes: the vanilla splice, then the sizing tokens
-        src = ShaderResource.Tokens(VanillaShader.Splice(src, log, label, true, true));
+        src = VanillaShader.Finish(src, log, label);
         return (VkGlsl.TranslateCompute(src, VkPrograms.Units, pushTail), src);
     }
 
