@@ -664,7 +664,7 @@ public sealed unsafe partial class AlloyRenderer
         AddDef(FluidWater.ShdPartCs, null, "vk fluid particles cs");
         AddDef(FogVolume.ShdLightCs, null, "vk vfog light");
         AddDef(FogVolume.ShdSumCs, null, "vk vfog integrate");
-        AddDef(Weather.ShdWeatherCull, VkDefWaveOr(vk, null), "vk weather cull");
+        AddDef(Weather.ShdWeatherCull, VkWxCullDefine(vk.WaveOps), "vk weather cull");
         AddDef(Weather.ShdSplashCs, null, "vk weather splash prepass");
         AddDef("cx_wx_scat_c", null, "vk weather map scatter");
         AddDef("cx_wx_int_c", null, "vk weather map integrate");

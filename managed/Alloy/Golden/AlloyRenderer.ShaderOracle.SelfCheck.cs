@@ -59,9 +59,7 @@ public sealed unsafe partial class AlloyRenderer
             yield return OracleDef(DeferredLights.ShdCs, wave == null ? "CX_FILM_PASS 1" : VkDefWaveFilm, log);
             yield return OracleDef(MoverDebt.ShdCs, wave, log);
             yield return OracleDef(ShdOitFolCs, wave, log);
-            // what the shader warm-up asks for: without the record cap the text names a constant it does not have, and no build of it compiles
-            yield return OracleDef(Weather.ShdWeatherCull, wave, log);
-            yield return OracleDef(Weather.ShdWeatherCull, $"CX_WX_REC_CAP {VkWxRecCap}u" + (wave == null ? "" : "\nCX_WX_WAVE 1"), log);
+            yield return OracleDef(Weather.ShdWeatherCull, VkWxCullDefine(wave != null), log);
         }
         yield return OracleDef(DeferredLights.ShdCs, "CX_SH_INLOOP 1", log);
         yield return OracleDef(VkLmEncShd, VkLmEncDefine, log);

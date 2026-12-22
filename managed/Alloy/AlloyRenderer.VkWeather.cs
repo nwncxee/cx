@@ -84,6 +84,9 @@ public sealed unsafe partial class AlloyRenderer
     /// distance, if a real area reaches it.</summary>
     private const int VkWxRecCap = 1 << 17;
 
+    /// <summary>What the cull stage is compiled under: its record cap, and the wave variant where the device has one.</summary>
+    private static string VkWxCullDefine(bool wave) => $"CX_WX_REC_CAP {VkWxRecCap}u" + (wave ? "\nCX_WX_WAVE 1" : "");
+
     /// <summary>Both commands' records, the room a refused begin asks for: five vec4s each.</summary>
     private const long VkWxDropsBytes = 2L * VkWxRecCap * 5 * 16;
 
@@ -413,8 +416,7 @@ public sealed unsafe partial class AlloyRenderer
                 return RustHost.cxrs_alloy_program_load(dev, RustHost.PassWeather, 0, p, (nuint)spirv.Length, null, 0,
                                                         last ? (byte)1 : (byte)0) == 0;
         }
-        string define = $"CX_WX_REC_CAP {VkWxRecCap}u" + (vk.WaveOps ? "\nCX_WX_WAVE 1" : "");
-        s.Cull = VkDefBuild(vk, Weather.ShdWeatherCull, define, "vk weather cull", log, ShaderResource.Override(Weather.ShdWeatherCull, log),
+        s.Cull = VkDefBuild(vk, Weather.ShdWeatherCull, VkWxCullDefine(vk.WaveOps), "vk weather cull", log, ShaderResource.Override(Weather.ShdWeatherCull, log),
                             out _, default, Load);
         if (s.Cull == null) { Load([], true); return; }
         VkWxState w = s;
