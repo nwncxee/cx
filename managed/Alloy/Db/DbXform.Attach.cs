@@ -542,7 +542,7 @@ public static unsafe partial class DbAnim
             && (SceneDb.HitObjClass[c] & HitTest.ClassEffect) == 0
             && SceneDb.HitObjSphereR[c] > 0f)
         {
-            HitBounds.Refresh(c);
+            HitFeed.RefreshCarried(c);
         }
     }
 

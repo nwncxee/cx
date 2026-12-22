@@ -211,6 +211,7 @@ internal static unsafe partial class GrassField
         // Spatial query parity: with DbGrid populated, WalkPushers accepts the exact same near static + creature
         // pushers as the full scan while skipping far-away static objects.
         PushGridParitySelfCheck(check);
+        OffGrassSelfCheck(check);
         BorderGrassSelfCheck(check);
 
         // ---- the toggle (#180). _off is the resolution latch and Grass.Enabled is the player's dial; they are
@@ -240,6 +241,50 @@ internal static unsafe partial class GrassField
           "the previous position rides this frame's widening, push and width: the sway term is what moves");
 
         log.Info(check.Ok ? "GrassField.SelfCheck: passed" : "GrassField.SelfCheck: FAILED");
+    }
+
+    /// <summary>The early refusal never drops an object whose bend or cull stamp touches grass, and does refuse one
+    /// well clear of it. Oracle: the rects the writers themselves use, for a footprint in either corner of the box.</summary>
+    private static void OffGrassSelfCheck(Checker check)
+    {
+        float savedOx = _pushOriginX, savedOy = _pushOriginY, savedPer = _pushPerUnit;
+        bool[] savedMask = (bool[])_mask.Cell.Clone();
+        try
+        {
+            _pushOriginX = 100f; _pushOriginY = -40f; _pushPerUnit = PushRes / 64f;
+            Array.Clear(_mask.Cell);
+            for (int y = 20; y < 24; y++) _mask.Cell.AsSpan(y * MaskRes, 6).Fill(true);
+
+            int dropped = 0, refused = 0, touching = 0;
+            foreach (float shrink in (ReadOnlySpan<float>)[0f, 0.8f, 2.5f])
+                foreach (float half in (ReadOnlySpan<float>)[0.2f, 3f, 12f])
+                    for (float cx = 70f; cx < 190f; cx += 0.83f)
+                        for (float cy = -60f; cy < 40f; cy += 1.37f)
+                        {
+                            Vector3 lo = new(cx - half, cy - half, 0f), hi = new(cx + half, cy + half, 4f);
+                            bool off = OffGrass(lo, hi, shrink, 2f);
+                            if (off) refused++;
+                            for (int corner = -1; corner <= 1; corner++)
+                            {
+                                float foot = corner == 0 ? half : half * 0.25f, at = corner * (half - foot);
+                                float px = (cx + at - _pushOriginX) * _pushPerUnit, py = (cy + at - _pushOriginY) * _pushPerUnit;
+                                float h = foot * shrink * _pushPerUnit;
+                                bool touches = SplatBounds(px, py, 2f, out int x0, out int y0, out int x1, out int y1) && OnGrass(x0, y0, x1, y1)
+                                            || CullBounds(px, py, h, h, out x0, out y0, out x1, out y1) && OnGrass(x0, y0, x1, y1);
+                                if (touches) { touching++; if (off) dropped++; }
+                            }
+                        }
+            check.Expect(dropped == 0 && touching > 1000 && refused > 10000,
+                $"the early grass refusal drops nothing that touches grass ({dropped} dropped of {touching} touching, {refused} refused)");
+            check.Expect(OffGrass(new Vector3(150f, 10f, 0f), new Vector3(152f, 12f, 3f), 0.8f, 2f)
+                      && !OffGrass(new Vector3(102f, -19f, 0f), new Vector3(104f, -17f, 3f), 0.8f, 2f),
+                "a crate on bare ground is refused and one on the grass is kept");
+        }
+        finally
+        {
+            _pushOriginX = savedOx; _pushOriginY = savedOy; _pushPerUnit = savedPer;
+            Array.Copy(savedMask, _mask.Cell, savedMask.Length);
+        }
     }
 
     private static void PushGridParitySelfCheck(Checker check)

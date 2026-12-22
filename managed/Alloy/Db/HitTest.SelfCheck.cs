@@ -63,6 +63,7 @@ public static unsafe partial class HitTestCheck
         ok &= OneWalkmeshPerCell(log);
         ok &= ClippedDdaParity(log);
         ok &= SyncDedup(log);
+        ok &= CarriedPiece(log);
         ok &= SeamMemo(log);
         ok &= Bench(log);
         log.Info(ok ? "HitTest.SelfCheck: passed" : "HitTest.SelfCheck: see failures above");
@@ -1069,6 +1070,34 @@ public static unsafe partial class HitTestCheck
         HitFeed.Sync(world.Scene, wantObjects: false);
         if (HitFeed.SyncFolds != sf0 + 1 || HitBounds.Refreshed != r0 + 1)
             ok = Fail(log, "a statics-only HitFeed.Sync did not fold a dirty static object");
+
+        Fixture.Tear();
+        return ok;
+    }
+
+    /// <summary>A piece its parent carries (a weapon in a swaying hand) moves in the index by itself: the next cast
+    /// finds it where it went, and not where it was, without refiling the area. Oracle: rays at hand-placed spots.</summary>
+    private static bool CarriedPiece(ExtenderLog log)
+    {
+        bool ok = true;
+        var world = Fixture.Build();
+        HitFeed.Fold();
+        int o = world.Mid.Index, p = SceneDb.ObjPartFirst[o];
+        HitQuery At(float x) => HitQuery.Pick(world.Scene, new Vector3(x, 300f, 50f), new Vector3(x, 300f, -50f));
+        bool Hits(float x) => HitTest.Cast(At(x), out HitResult r) && r.Obj == world.Mid;
+        Hits(300f);
+
+        long rebuilds = HitTest.IndexRebuilds;
+        foreach (float x in (ReadOnlySpan<float>)[300f, 340f])
+        {
+            SceneDb.ObjPos[o] = new Vector3(x, 300f, 0f);
+            SceneDb.ObjWorld[o] = SceneDb.PartWorld[p] = Matrix4x4.CreateTranslation(x, 300f, 0f);
+            HitFeed.RefreshCarried(o);
+            if (!Hits(x)) ok = Fail(log, $"a carried piece was not picked at x={x}, where its parent took it");
+        }
+        if (Hits(300f)) ok = Fail(log, "a carried piece was still picked where it had been");
+        if (HitTest.IndexRebuilds != rebuilds)
+            ok = Fail(log, $"carrying one piece refiled the whole index {HitTest.IndexRebuilds - rebuilds} time(s)");
 
         Fixture.Tear();
         return ok;

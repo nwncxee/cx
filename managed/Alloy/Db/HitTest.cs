@@ -504,8 +504,13 @@ public static class HitTest
         RebuildIndex(idx, scene);
     }
 
+    /// <summary>Times a cast found the index stale and refiled every object: a few per area load is right, one per
+    /// frame is a bounds refresh that skipped <see cref="HitFeed"/>.</summary>
+    internal static long IndexRebuilds => _index.Rebuilds;
+
     private static void RebuildIndex(HitIndexState idx, DbId scene)
     {
+        idx.Rebuilds++;
         idx.Statics.Clear(idx.ObjLayer);
         idx.Dynamics.Clear(idx.ObjLayer);
         int high = SceneDb.Objects.High;
@@ -1145,6 +1150,7 @@ public static class HitTest
         public bool Built;
         public long Refreshed = -1, GridFiled = -1, GridSkipped = -1;
         public int GridEntries = -1, GridOversize = -1;
+        public long Rebuilds;
         public uint LastWorldScene;
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
