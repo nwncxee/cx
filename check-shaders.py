@@ -1296,11 +1296,23 @@ def native_overlay(tok, images):
     return tok[2]
 
 
+def native_shade(tok, images):
+    """A `cx_shade <image>` line: the clouds' shadow grid, a tex2d of one size and format."""
+    line = " ".join(tok)
+    if len(tok) != 3 or not NATIVE_NAME.match(tok[2]):
+        raise ValueError(f"cx_shade takes one image name: `{line}`")
+    im = next((i for i in images if i["name"] == tok[2]), None)
+    if im is None:
+        raise ValueError(f"`{line}` names `{tok[2]}`, which no cx_image declares")
+    if (im["shape"], im["w"], im["h"], im["format"]) != ("tex2d", 32, 33, "r32f"):
+        raise ValueError(f"`{line}` names `{tok[2]}`, which is not `tex2d 32 33 r32f`")
+
+
 def native_decls(text):
     """The images, passes, fog texel and overlay image (None if undeclared) a native stage's OWN top-level text
     declares -- its includes are libraries, not a place to declare resources. Raises ValueError on anything the
     extender would refuse."""
-    images, passes, fogs, overlays = [], [], [], []
+    images, passes, fogs, overlays, shades = [], [], [], [], []
     for raw in text.split("\n"):
         line = raw.strip()
         if not line.startswith("#pragma"):
@@ -1324,6 +1336,10 @@ def native_decls(text):
             if overlays:
                 raise ValueError(f"a second cx_overlay, `{line}`: a frame has one overlay")
             overlays.append(tok)
+        elif tok[1] == "cx_shade":
+            if shades:
+                raise ValueError(f"a second cx_shade, `{line}`: a module has one cloud shadow")
+            shades.append(tok)
         else:
             raise ValueError(f"unknown declaration `{tok[1]}` on `{line}`")
     if len(images) > NATIVE_MAX_IMAGES:
@@ -1336,6 +1352,8 @@ def native_decls(text):
             raise ValueError(f"pass {p['ref']} is dispatched over `{p['image']}`, which no cx_image declares")
     fog = native_fog(fogs[0], images) if fogs else None
     overlay = native_overlay(overlays[0], images) if overlays else None
+    if shades:
+        native_shade(shades[0], images)
     # The memory budget, as far as the declarations themselves say it: every FIXED-size image exactly, mips
     # and history included. A view-sized one is measured at runtime and only the extender can take it.
     fixed = sum(native_image_bytes(i) for i in images if i["shape"] != "view")

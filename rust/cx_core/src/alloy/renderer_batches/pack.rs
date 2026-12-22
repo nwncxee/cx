@@ -1,5 +1,5 @@
 //! Verus-verified `DrawRecordBlock` (`CxDraw`, 72 floats / 288 bytes std430),
-//! `PassBlock` (`CxPass`, 3664 bytes std140), `ParamRow` (`Ext2.Y` bit packing),
+//! `PassBlock` (`CxPass`, 5744 bytes std140), `ParamRow` (`Ext2.Y` bit packing),
 //! `RecordUploads` telemetry state machine, and dirty-record upload span planning.
 
 use crate::math::{abs_f32, round_ties_even_f32};
@@ -22,11 +22,11 @@ use super::types::{
     PB_BOUNDS, PB_DAY_DIM, PB_DIFFUSE, PB_DIR, PB_DYN_PAGE, PB_FADE, PB_FALLOFF, PB_FULL_MODEL,
     PB_GRID, PB_HOT, PB_LIGHT, PB_LIGHT_FLOOR, PB_LOCAL_FLOOR, PB_LOCAL_PCSS, PB_LOCAL_PLANE,
     PB_LOCAL_SOFT, PB_PROBE_GAIN, PB_PROBE_MIPS, PB_REACH, PB_RELEVANCE, PB_SCENE_ENV,
-    PB_SEARCH_TAPS, PB_SH_BUDGET, PB_SSS, PB_SUN_BIAS, PB_SUN_CASCADES, PB_SUN_DYN, PB_SUN_FOCUS,
+    PB_SEARCH_TAPS, PB_SH_BUDGET, PB_SHADE, PB_SHADE_MAP, PB_SHADE_SLOPE, PB_SSS, PB_SUN_BIAS, PB_SUN_CASCADES, PB_SUN_DYN, PB_SUN_FOCUS,
     PB_SUN_PENUM, PB_SUN_RADIUS, PB_SUN_TEXEL, PB_SUN_VP, PB_TILE, PB_WRAP, PB_WRAP_N, PB_Z,
     PBR_FLOAT, PREV_FLOAT, ParamRowPod, PassBlockFillIn, RECORD_WHOLE_COUNT, RECORD_WHOLE_GREW,
     RECORD_WHOLE_NONE, REVEAL_FLOAT, ROT_FLOAT, RecordFrameStatePod, RecordUploadTrackerPod,
-    SPC_FLOAT, UploadPlanOut, Vec3Pod, Vec4Pod,
+    SHADE_SIDE, SHADE_TEXELS, SPC_FLOAT, UploadPlanOut, Vec3Pod, Vec4Pod,
 };
 
 #[cfg(verus_keep_ghost)]
@@ -135,17 +135,17 @@ pub const fn decode_feat_w_i32(val: i32) -> (bool, bool) {
     (dangly, uv_sets)
 }
 
-/// Verifies all 40 `CxPass` (`PassBlock`) member byte offsets are strictly ordered,
-/// non-overlapping, std140-aligned, and contained within `[0, PASS_BYTES = 3664)`.
+/// Verifies all 43 `CxPass` (`PassBlock`) member byte offsets are strictly ordered,
+/// non-overlapping, std140-aligned, and contained within `[0, PASS_BYTES = 5744)`.
 #[inline]
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(ok =>
     ensures
         ok,
-        PASS_BYTES == 3_664,
+        PASS_BYTES == 5_744,
         PASS_BYTES % 16 == 0,
 ))]
 pub const fn pass_block_layout_valid() -> bool {
-    PASS_BYTES == 3_664
+    PASS_BYTES == 5_744
         && (PASS_BYTES % 16) == 0
         && PB_LIGHT == 0
         && PB_LIGHT + PASS_MAX_CUBES * 16 == PB_DYN_PAGE
@@ -189,7 +189,10 @@ pub const fn pass_block_layout_valid() -> bool {
         && PB_SEARCH_TAPS + 4 <= PB_BORDER_BOX
         && (PB_BORDER_BOX % 16) == 0
         && PB_BORDER_BOX + 16 == PB_BORDER_COLOR
-        && PB_BORDER_COLOR + 16 == PASS_BYTES
+        && PB_BORDER_COLOR + 16 == PB_SHADE_MAP
+        && PB_SHADE_MAP + 16 == PB_SHADE_SLOPE
+        && PB_SHADE_SLOPE + 16 == PB_SHADE
+        && PB_SHADE + SHADE_SIDE * SHADE_SIDE * 2 == PASS_BYTES
 }
 
 // ===========================================================================
@@ -1119,7 +1122,28 @@ fn golden_phase(frame_seq: i32) -> f32 {
     }
 }
 
-/// Fill the `CxPass` (`PassBlock`, 3664-byte std140) staging block (`AlloyRenderer.FillPassBlock`).
+/// The clouds' shadow grid (`uCloudMap`, `uCloudSlope`, `uCloudShade`) from a stage's `cx_shade` texels, row by row: the
+/// cells' shares, then a row of the world x and y of cell (0, 0), cells per metre, and the metres its light walks
+/// sideways per metre up. Anything short, not finite or without a cell size leaves the block's grid off.
+#[cfg_attr(verus_keep_ghost, verifier::external)]
+pub fn fill_shade(blk: &mut [u8], texels: &[f32]) {
+    const CELLS: usize = SHADE_SIDE * SHADE_SIDE;
+    if blk.len() < PASS_BYTES || texels.len() < SHADE_TEXELS {
+        return;
+    }
+    let place = &texels[CELLS..CELLS + 5];
+    if place.iter().any(|v| !v.is_finite()) || place[2] <= 0.0 {
+        return;
+    }
+    for (cell, v) in blk[PB_SHADE..PASS_BYTES].chunks_exact_mut(2).zip(&texels[..CELLS]) {
+        let share = if v.is_finite() { v.clamp(0.0, 1.0) } else { 1.0 };
+        cell.copy_from_slice(&((share * 65535.0 + 0.5) as u16).to_ne_bytes());
+    }
+    put_vec4(blk, PB_SHADE_MAP, place[0], place[1], place[2], 0.0);
+    put_vec4(blk, PB_SHADE_SLOPE, place[3], place[4], 0.0, 0.0);
+}
+
+/// Fill the `CxPass` (`PassBlock`, 5744-byte std140) staging block (`AlloyRenderer.FillPassBlock`).
 ///
 /// Hardens against C# unchecked `CascadeCount`/`CubeCount` overflow, `CubeFaceSize <= 0` div-by-zero,
 /// subnormal `range`/`lodScale` Infinity, and `frameSeq * 0.618034f % 1f` precision loss / negative wrap.
@@ -1136,10 +1160,12 @@ pub fn fill_pass_block_bytes(
     cube_lights: &[f32],
     cube_dyn_page: &[f32],
     cube_fade: &[f32],
+    shade: &[f32],
 ) -> bool {
     if blk.len() < PASS_BYTES {
         return false;
     }
+    fill_shade(blk, shade);
 
     let mut amb = if inp.has_area_ambient != 0 {
         [

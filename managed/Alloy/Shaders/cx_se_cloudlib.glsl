@@ -316,7 +316,7 @@ float CloudShade(vec3 p, vec3 Ld, SkyClouds c, float lod, int taps, float growth
 /// How much of a far light's own beam (the sun's, Selune's; unit `Ld` toward it) comes through the clouds to `p` (x, y =
 /// km over the map, z = km above the ground), 0..1: what a cloud's shadow on the ground or a shaft of light in the air
 /// takes. `taps` base-density samples and no detail, closest together low in the layer, where most cloud is: 6 are
-/// enough for a shadow under a high sun, 10 for a low one. Nothing in the sky's own passes calls it yet.
+/// enough for a shadow under a high sun, 10 for a low one.
 float CloudSunThrough(vec3 p, vec3 Ld, SkyClouds c, int taps)
 {
     if (c.cover <= 0.001)
@@ -334,6 +334,23 @@ float CloudSunThrough(vec3 p, vec3 Ld, SkyClouds c, int taps)
     }
     return exp(-tau * c.ext);
 }
+
+/// The far light the clouds throw shadows from now (unit `Ld` toward it) -- the one that lights them (CloudMarchFar) --
+/// and how much of it there is to take: 0 as it rises, sets, or hands over to the other.
+float CloudShadeLight(out vec3 Ld)
+{
+    vec3 S = SkySunDir();
+    bool sun = S.z > -CLOUD_SUN_KEY;
+    Ld = sun ? S : SkyMoonDir();
+    float up = smoothstep(0.0, 0.08, Ld.z);
+    return sun ? up : MoonVisible() ? up * smoothstep(CLOUD_SUN_KEY, CLOUD_SUN_KEY + 0.08, -S.z) : 0.0;
+}
+
+// The map of that light under the clouds (skyShade, cx_se_shade): this many km across, centred on the eye to the whole
+// texel -- so it holds still as the eye moves -- at sea level: a point in the air reads the texel its light comes down to.
+const float CLOUD_SHADE_KM = 64.0;
+const float CLOUD_SHADE_SIDE = 256.0;
+vec2 CloudShadeMid() { float s = CLOUD_SHADE_KM / CLOUD_SHADE_SIDE; return floor(cxEye.xy * 0.001 / s) * s; }
 
 /// Whether the clouds carry light of their own (CLOUD_GLOW, CLOUD_UNDERLIGHT, VEINS): one test, the same for every pixel.
 bool CloudLit() { return CLOUD_GLOW > 0.0 || CLOUD_UNDERLIGHT > 0.0 || VEINS > 0.0; }

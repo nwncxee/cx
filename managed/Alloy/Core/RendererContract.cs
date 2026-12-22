@@ -131,7 +131,8 @@ internal static class RendererContract
             ("uBounds", AlloyRenderer.PbBounds), ("uShBudget", AlloyRenderer.PbShBudget),
             ("uLightFloor", AlloyRenderer.PbLightFloor), ("uFullModel", AlloyRenderer.PbFullModel),
             ("uSunPenum", AlloyRenderer.PbSunPenum), ("uSearchTaps", AlloyRenderer.PbSearchTaps),
-            ("uBorderBox", AlloyRenderer.PbBorderBox), ("uBorderColor", AlloyRenderer.PbBorderColor) };
+            ("uBorderBox", AlloyRenderer.PbBorderBox), ("uBorderColor", AlloyRenderer.PbBorderColor),
+            ("uCloudMap", AlloyRenderer.PbShadeMap), ("uCloudSlope", AlloyRenderer.PbShadeSlope), ("uCloudShade", AlloyRenderer.PbShade) };
         int end = PinnedEnd(members, pinned, bad);
         if (end > AlloyRenderer.PassBytes || members.Split(';').Length - 1 != pinned.Length) bad.Add($"the block is {end}B / has a member C# does not stage");
         foreach (string res in typeof(RendererContract).Assembly.GetManifestResourceNames())

@@ -84,9 +84,10 @@ internal struct PassBlock
         PassBlock* blk, in RustPassBlockFillIn inp,
         ReadOnlySpan<float> sunVp, ReadOnlySpan<float> sunTexel, ReadOnlySpan<float> sunRange,
         ReadOnlySpan<float> sunDyn, ReadOnlySpan<float> sunRadius,
-        ReadOnlySpan<float> cubeLights, ReadOnlySpan<float> cubeDynPage, ReadOnlySpan<float> cubeFade)
+        ReadOnlySpan<float> cubeLights, ReadOnlySpan<float> cubeDynPage, ReadOnlySpan<float> cubeFade,
+        ReadOnlySpan<float> shade)
         => RustHost.P19BatchesFillPassBlock(
             (byte*)blk, AlloyRenderer.PassBytes, in inp,
             sunVp, sunTexel, sunRange, sunDyn, sunRadius,
-            cubeLights, cubeDynPage, cubeFade);
+            cubeLights, cubeDynPage, cubeFade, shade);
 }

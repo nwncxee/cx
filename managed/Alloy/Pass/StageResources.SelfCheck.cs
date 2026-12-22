@@ -113,6 +113,10 @@ internal static unsafe partial class StageResources
         check.Expect(ParseDecls(plain, "#pragma cx_image cxA tex2d 8 8 r8", out _) && plain.FogImage == -1
                   && plain.OverlayImage == -1,
           "a stage that declares no cx_fog leaves the fog its author's colour, and one with no cx_overlay adds nothing");
+        var shaded = new Stage { Ref = "cx_cxdemo_sky" };
+        check.Expect(ParseDecls(shaded, "#pragma cx_image cxA tex2d 8 8 r8\n#pragma cx_image cxG tex2d 32 33 r32f\n#pragma cx_shade cxG", out _)
+                  && shaded.ShadeImage == 1 && plain.ShadeImage == -1,
+          "`cx_shade cxG` reads the clouds' shadow from image 1, and a stage with no cx_shade casts none");
         var bare = new Stage { Ref = "cx_rambo" };
         check.Expect(ParseDecls(bare, "#version 460 core\n#pragma optimize(on)\nvoid main() { }", out _)
                   && bare.Images.Length == 0 && bare.Passes.Length == 0,
@@ -156,6 +160,11 @@ internal static unsafe partial class StageResources
         Bad(check, "#pragma cx_image cxA tex2d 64 32 rgba8\n#pragma cx_overlay", "an overlay with no image");
         Bad(check, "#pragma cx_image cxA tex2d 64 32 rgba8\n#pragma cx_overlay cxA 0 0", "an overlay with a texel");
         Bad(check, "#pragma cx_image cxA view 2 rgba16f\n#pragma cx_overlay cxA\n#pragma cx_overlay cxA", "two overlays");
+        Bad(check, "#pragma cx_image cxA tex2d 32 33 r32f\n#pragma cx_shade cxB", "a cloud shadow nothing declares");
+        Bad(check, "#pragma cx_image cxA tex2d 32 32 r32f\n#pragma cx_shade cxA", "a cloud shadow with no row to place it");
+        Bad(check, "#pragma cx_image cxA tex2d 32 33 r16f\n#pragma cx_shade cxA", "a cloud shadow of another format");
+        Bad(check, "#pragma cx_image cxA tex2d 32 33 r32f\n#pragma cx_shade cxA 0", "a cloud shadow with a texel");
+        Bad(check, "#pragma cx_image cxA tex2d 32 33 r32f\n#pragma cx_shade cxA\n#pragma cx_shade cxA", "two cloud shadows");
     }
 
     /// <summary>Which images swap halves per frame. Oracle: a hand-built stage -- a history image and a plain one a

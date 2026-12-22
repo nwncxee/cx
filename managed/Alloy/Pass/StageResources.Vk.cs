@@ -56,6 +56,10 @@ internal static unsafe partial class StageResources
         public BufferId FogBuf;
         public readonly FogRead[] Fog = NewFogRing();
         public int FogSlot, FogSeq;
+        /// <summary>The cloud shadow's readback ring, and the copy each slot holds in flight (0: none).</summary>
+        public BufferId ShadeBuf;
+        public readonly int[] Shade = new int[VkFogSlots];
+        public int ShadeSlot, ShadeSeq;
         public bool SaidLive;
     }
 
@@ -241,9 +245,9 @@ internal static unsafe partial class StageResources
         if (v.Dev != null)
         {
             for (int i = 0; i < v.Stages.Length; i++) VkRelease(v.Dev, v.Stages[i]);
-            if (v.Dev == vk) { v.Dev.Destroy(v.FogBuf); foreach (SamplerId s in v.Samplers) v.Dev.Destroy(s); }
+            if (v.Dev == vk) { v.Dev.Destroy(v.FogBuf); v.Dev.Destroy(v.ShadeBuf); foreach (SamplerId s in v.Samplers) v.Dev.Destroy(s); }
         }
-        _vk = v = new VkResState { Dev = vk, Owner = _gl, FogSeq = v.FogSeq };
+        _vk = v = new VkResState { Dev = vk, Owner = _gl, FogSeq = v.FogSeq, ShadeSeq = v.ShadeSeq };
         for (int k = 0; k < 4; k++)
             v.Samplers[k] = vk.CreateSampler(new SamplerDesc(Filter.Linear, Filter.Linear, k >= 2 ? MipMode.Linear : MipMode.None,
                                                              (k & 1) != 0 ? Wrap.Clamp : Wrap.Repeat));
@@ -306,6 +310,7 @@ internal static unsafe partial class StageResources
                 if (s.Images[k].Swap) (r.Tex[k], r.Prev[k]) = (r.Prev[k], r.Tex[k]);
             VkPasses(cl, i, s, r, viewport, once: false);
             if (g.FogStage == i) VkReadFog(vk, cl, s, r, log);
+            if (g.ShadeStage == i) VkReadShade(vk, cl, s, r);
             ran++;
         }
         VkHandOver(cl);
@@ -593,6 +598,39 @@ internal static unsafe partial class StageResources
             _gl.Fog = c;
             _gl.HaveFog = true;
         }
+    }
+
+    private const int VkShadeBytes = ShadeW * ShadeH * sizeof(float);
+
+    /// <summary>The <c>cx_shade</c> image read back as the fog's texel is: a couple of frames late, which no cloud
+    /// moves far enough in to show.</summary>
+    private static void VkReadShade(VkBackend vk, CommandList cl, Stage s, VkStageRes r)
+    {
+        var g = _gl;
+        VkResState v = _vk;
+        if (s.ShadeImage < 0 || g.ShadeMiss.Length > 0 || r.Tex[s.ShadeImage].IsNull) return;
+        if (v.ShadeBuf.IsNull)
+            v.ShadeBuf = vk.CreateBuffer(new BufferDesc(VkShadeBytes * VkFogSlots, BufferUse.CopyDst, MemoryKind.Readback, "vk stage shade readback"));
+        if (v.ShadeBuf.IsNull) { g.ShadeMiss = "the readback buffer was refused"; return; }
+        int slot = v.ShadeSlot;
+        v.ShadeSlot = (slot + 1) % VkFogSlots;
+        cl.CopyImageToBuffer(new CopyToBufferCmd(r.Tex[s.ShadeImage], new ImageRegion(0, 0, 0, 0), ShadeW, ShadeH, v.ShadeBuf, slot * VkShadeBytes));
+        v.Shade[slot] = ++v.ShadeSeq;
+        cl.WhenDone(ShadeLanded, v.ShadeSeq);
+    }
+
+    /// <summary><see cref="OnShadeLanded"/>, made once, as <see cref="FogLanded"/>.</summary>
+    private static readonly Action<int, bool> ShadeLanded = OnShadeLanded;
+
+    private static void OnShadeLanded(int gen, bool ran)
+    {
+        VkResState v = _vk;
+        int slot = Array.IndexOf(v.Shade, gen);
+        if (slot < 0) return;
+        v.Shade[slot] = 0;
+        if (!ran || v.Dev == null || v.Owner != _gl || _gl.ShadeStage < 0) return;
+        if (v.Dev.ReadMapped(v.ShadeBuf, slot * VkShadeBytes, System.Runtime.InteropServices.MemoryMarshal.AsBytes(_gl.Shade.AsSpan())))
+            _gl.ShadeSeq = gen;
     }
 
     /// <summary>One texel of <paramref name="fmt"/> as a linear colour, negatives and non-finite values refused.</summary>

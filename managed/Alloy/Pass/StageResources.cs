@@ -120,6 +120,9 @@ internal static unsafe partial class StageResources
         /// <summary>The <c>cx_overlay</c> image, -1 for none, and its name as declared.</summary>
         public int OverlayImage = -1;
         public string OverlayRef = "";
+        /// <summary>The <c>cx_shade</c> image, -1 for none, and its name as declared.</summary>
+        public int ShadeImage = -1;
+        public string ShadeRef = "";
     }
 
     /// <summary>Every stage declaration plus the main view's frame, in one object: a device loss replaces it, so no
@@ -148,7 +151,15 @@ internal static unsafe partial class StageResources
         public int FogSeq;
         public Vector3 Fog;
         public bool HaveFog;
+        /// <summary>The one <c>cx_shade</c> grid a module may have: the stage that declared it (-1: none), the last one
+        /// read back, and how many have been (0: none yet).</summary>
+        public int ShadeStage = -1, ShadeSeq;
+        public readonly float[] Shade = new float[ShadeW * ShadeH];
+        public string ShadeMiss = "";
     }
+
+    /// <summary>A <c>cx_shade</c> image's extent: 32 x 32 cells and the row that places them (cx_core's <c>fill_shade</c>).</summary>
+    internal const int ShadeW = 32, ShadeH = 33;
 
     private static ResourcesState _gl = new();
 
@@ -213,6 +224,7 @@ internal static unsafe partial class StageResources
         Release(s);
         if (g.FogStage == id) { g.FogStage = -1; g.HaveFog = false; }
         if (g.OverlayStage == id) g.OverlayStage = -1;
+        if (g.ShadeStage == id) { g.ShadeStage = -1; g.ShadeSeq = 0; }
     }
 
     private static Stage? At(int id)
@@ -288,6 +300,10 @@ internal static unsafe partial class StageResources
                         : g.HaveFog ? $", fog colour ({g.Fog.X:F3},{g.Fog.Y:F3},{g.Fog.Z:F3}) from {s.FogRef}({s.FogX},{s.FogY})"
                         : $", fog colour from {s.FogRef}({s.FogX},{s.FogY}) not read back yet");
             if (g.OverlayStage == i) sb.Append(", overlay ").Append(s.OverlayRef);
+            if (g.ShadeStage == i)
+                sb.Append(g.ShadeMiss.Length > 0 ? $", cloud shadow NOT READ: {g.ShadeMiss}"
+                        : g.ShadeSeq > 0 ? $", cloud shadow from {s.ShadeRef}{(g.Shade.AsSpan(ShadeW * ShadeW)[2] > 0f ? "" : " (none cast now)")}"
+                        : $", cloud shadow from {s.ShadeRef} not read back yet");
             sb.Append(')');
         }
         return sb.ToString();
@@ -305,6 +321,22 @@ internal static unsafe partial class StageResources
         return true;
     }
 
+    /// <summary>How many shadow grids have been read back, 0 while no live stage has one: the pass block's reuse key,
+    /// which a newer grid must break.</summary>
+    internal static int ShadeGen
+    {
+        get
+        {
+            var g = _gl;
+            return g.ShadeSeq > 0 && At(g.ShadeStage) is { Failed: false } s
+                && RustHost.P19TailsStageResFogFresh(s.RanFrame, AlloyRenderer.FrameSeq) ? g.ShadeSeq : 0;
+        }
+    }
+
+    /// <summary>The clouds' shadow on the ground, the texels of the live stage's <c>cx_shade</c> image as last read back;
+    /// empty with none.</summary>
+    internal static ReadOnlySpan<float> Shade() => ShadeGen > 0 ? _gl.Shade : default;
+
     /// <summary>Latch a failure: said once with the reason, the stage's GL objects released and its fog texel and
     /// overlay given up, and its host runs the plain stage from here on. The latch lives as long as this state object
     /// does -- a module change, a context loss or an <c>alloy.native</c> edit is what clears it.</summary>
@@ -317,6 +349,7 @@ internal static unsafe partial class StageResources
         Release(s);
         if (g.FogStage == id) { g.FogStage = -1; g.HaveFog = false; }
         if (g.OverlayStage == id) g.OverlayStage = -1;
+        if (g.ShadeStage == id) { g.ShadeStage = -1; g.ShadeSeq = 0; }
         if (s.Said) return;
         s.Said = true;
         log?.Always($"StageResources: {s.Ref}.shd is not run -- {reason}. Its host runs {s.Ref[Prefix.Length..]}.shd, "
@@ -375,8 +408,11 @@ internal static unsafe partial class StageResources
         { why = $"it names a cx_fog texel, and {fog.Ref} already does: a module has one fog colour"; return false; }
         if (s.OverlayImage >= 0 && At(g.OverlayStage) is { Failed: false } over)
         { why = $"it names a cx_overlay, and {over.Ref} already does: a frame has one overlay"; return false; }
+        if (s.ShadeImage >= 0 && At(g.ShadeStage) is { Failed: false } shade)
+        { why = $"it names a cx_shade, and {shade.Ref} already does: a module has one cloud shadow"; return false; }
         if (s.FogImage >= 0) { g.FogStage = id; g.HaveFog = false; }
         if (s.OverlayImage >= 0) g.OverlayStage = id;
+        if (s.ShadeImage >= 0) { g.ShadeStage = id; g.ShadeSeq = 0; }
         return true;
     }
 
@@ -417,7 +453,7 @@ internal static unsafe partial class StageResources
     {
         var images = new List<Img>();
         var passes = new List<Pass>();
-        string fogLine = "", overLine = "";
+        string fogLine = "", overLine = "", shadeLine = "";
         why = "";
         foreach (string raw in text.Split('\n'))
         {
@@ -453,6 +489,12 @@ internal static unsafe partial class StageResources
                     s.OverlayRef = tok[2];
                     overLine = line;
                     break;
+                case "cx_shade":
+                    if (shadeLine.Length > 0) { why = $"a second cx_shade, `{line}`: a module has one cloud shadow"; return false; }
+                    if (tok.Length != 3 || !Identifier(tok[2])) { why = $"cx_shade takes one image name: `{line}`"; return false; }
+                    s.ShadeRef = tok[2];
+                    shadeLine = line;
+                    break;
                 default:
                     why = $"unknown declaration `{tok[1]}` on `{line}`";
                     return false;
@@ -473,6 +515,13 @@ internal static unsafe partial class StageResources
             if (s.OverlayImage < 0) { why = $"`{overLine}` names `{s.OverlayRef}`, which no cx_image declares"; return false; }
             if (images[s.OverlayImage].Shape == Shape.Tex3d)
             { why = $"`{overLine}` names `{s.OverlayRef}`, a volume: the frame takes a 2d image"; return false; }
+        }
+        if (shadeLine.Length > 0)
+        {
+            s.ShadeImage = images.FindIndex(im => string.Equals(im.Name, s.ShadeRef, StringComparison.Ordinal));
+            if (s.ShadeImage < 0) { why = $"`{shadeLine}` names `{s.ShadeRef}`, which no cx_image declares"; return false; }
+            if (images[s.ShadeImage] is not { Shape: Shape.Tex2d, W: ShadeW, H: ShadeH, Format: 0x822E })
+            { why = $"`{shadeLine}` names `{s.ShadeRef}`, which is not `tex2d {ShadeW} {ShadeH} r32f`"; return false; }
         }
         s.Images = images.ToArray();
         s.Passes = passes.ToArray();

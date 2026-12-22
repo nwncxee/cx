@@ -5,7 +5,7 @@
 # `python3 tools/sky/gen.py --check` (gate sky-schema) fails when any of them is stale.
 # Columns: name (the shader's name for the value), type (float|vec2|vec3|vec4|float[N]), group (state: written by the
 # engine each frame; global/atmosphere: blended by the profile weight; clouds/sun/moon/stars/horizon: blended by that
-# layer's weight; veins/tears/motes/nebula/aurora/eclipse: features of their own, blended by the profile weight), default (comma-separated; one
+# layer's weight; veins/tears/motes/nebula/aurora/eclipse/shafts: features of their own, blended by the profile weight), default (comma-separated; one
 # number fills every lane), range (lo..hi, or - for any finite value; only a state field may have -: photo mode's Sky tab draws every other field as a slider between its ends), blend (lerp; colour: lerp in decoded gamma-2.2 space; pick: the first profile's below weight 0.5, else the second's),
 # description (shown in the field reference: say what the value does, never where it came from). The defaults are the
 # reference server's sky (the content CX's sky stages were first built against), so an engine with no profile draws it.
@@ -182,6 +182,8 @@ CLOUD_UNDERLIGHT_COL	vec3	clouds	1,1,1	0..1	colour	the colour of the light from 
 CLOUD_UNDERLIGHT_FALL	vec2	clouds	6,0.8	0..16	lerp	how fast the light from below dies going up into a cloud: x per height of the layer (0 at the base, 1 at the top), y per unit of optical depth of the cloud between the point and the base. Low values light the whole cloud, high ones only its underside
 CLOUD_LIT_AIR	vec2	clouds	0.2,0.15	0..4	lerp	the light the air under the clouds takes from their glow and the light from below: x the share of it, times the cover, the air shows at the horizon -- and with it the area's fog, so the world under a red-lit deck is not fogged grey -- y the sine of the elevation over which it fades toward the zenith
 CLOUD_HEAPS	float	clouds	1	0..2	lerp	how much heaped cloud (fair-weather cumulus: flat bases, cauliflower tops) the sky grows: 1 as the weather calls for it (cover, storm and CLOUD_TYPE pick the mix), 0 never, 2 everywhere the cover allows
+CLOUD_SHADOW	float	clouds	0.6	0..1	lerp	how dark the shadows are that the clouds cast on the world: the share of the sun's light (Selune's by night) the thickest cloud takes from the ground, the water, the grass and the air under it. The shadows drift with the wind and stretch as the sun sinks; under a closed deck they run together into one even, softer shade. 0 casts none and costs nothing
+CLOUD_SHADOW_SCALE	float	clouds	1	0.1..2	lerp	how large the clouds' shadows lie on the ground beside the clouds that cast them: 1 is true to size, so the ground darkens as the sun goes behind a cloud and an edge sweeps an area in seconds; smaller lets several patches of sun and shade lie in an area at once, each as much slower as it is smaller, but they no longer match the sun in the sky
 CLOUD_TOWERS	float	clouds	1	0..2	lerp	how much towering storm cloud the sky grows, tall cells with a spreading anvil (CLOUD_ANVIL): 1 as the storm calls for it (CLOUD_TOWER_STORM), 0 never, 2 at full height in any weather that has cloud
 CLOUD_ROLLS	float	clouds	1	0..2	lerp	how much stratocumulus the sky grows, low cloud in long rolls and cells: 1 as the weather calls for it, 0 never, 2 everywhere the cover allows
 CLOUD_SHEETS	float	clouds	1	0..2	lerp	how much stratus the sky grows, the smooth grey sheet of an overcast day: 1 as the weather calls for it, 0 never, 2 everywhere the cover allows
@@ -345,6 +347,9 @@ ECLIPSE_RAGGED	float	eclipse	0.5	0..1	lerp	how uneven the streamers are: 0 a tid
 ECLIPSE_SHIMMER	float	eclipse	0.3	0..1	lerp	how much the corona flickers and its streamers stir; 0 holds it still. It loops seamlessly over the day
 ECLIPSE_BEAD	float	eclipse	0	0..4	lerp	a diamond ring: a bead of sunlight blazing on the disc's edge, this bright; 0 none. The flare does not take it
 ECLIPSE_DIM	float	eclipse	0.8	0..1	lerp	how much the sky darkens and greys as the sun is covered: at 1 a total eclipse turns noon nearly to night, at 0.5 to a dull dusk; 0 leaves the light as it is. The clouds, the ambient light and the fog follow it
+SHAFTS	float	shafts	1	0..4	lerp	how strongly shafts of sunlight (Selune's by night) show in the air between the clouds and the ground: bright where the light comes through a gap, dark behind a cloud, strongest toward the light and under broken cloud, none in a clear sky or under a closed deck. 1 natural; 0 is off and costs nothing
+SHAFTS_COL	vec3	shafts	1,1,1	0..1	colour	a tint on the shafts, display rgb: 1,1,1 leaves them the light's own colour, gold at sunset and silver under Selune
+SHAFTS_FOCUS	float	shafts	0.7	0..0.9	lerp	how closely the shafts gather round the light: 0 shows them alike all over the sky, high only near the sun or Selune
 LIGHTNING	float	lightning	1	0..4	lerp	how brightly a strike lights the clouds from inside: 1 natural, 0 none (the storm still flashes the world). The light is a point in the deck where the strike is, falling off over LIGHTNING_REACH: thick cloud between it and the eye stays a dark silhouette, thin edges and the base round the channel glare. It shows in any cloud, more the more cloud there is
 LIGHTNING_COL	vec3	lightning	0.944,0.968,1	0..1	colour	the strike's colour at its peak, display rgb; a server's weather.stormcolor or an area's lightning colour wins over it
 LIGHTNING_AFTERGLOW_COL	vec3	lightning	0.659,0.768,1	0..1	colour	the colour a strike cools to as it fades, display rgb

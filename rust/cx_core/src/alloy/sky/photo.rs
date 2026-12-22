@@ -66,6 +66,7 @@ pub fn group_title(g: Group) -> &'static str {
         Group::Nebula => "Nebula",
         Group::Aurora => "Aurora",
         Group::Eclipse => "Eclipse",
+        Group::Shafts => "Light shafts",
         Group::Lightning => "Lightning",
     }
 }

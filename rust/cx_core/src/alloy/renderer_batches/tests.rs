@@ -411,8 +411,9 @@ fn pass_block_uniforms_upload_plan_and_record_uploads() {
     let cube_fade = [0.5f32; 4];
     assert!(fill_pass_block_bytes(
         &mut blk, &inp, &sun_vp, &sun_texel, &sun_range, &sun_dyn, &sun_radius,
-        &cube_lights, &cube_dyn, &cube_fade,
+        &cube_lights, &cube_dyn, &cube_fade, &[],
     ));
+    assert_eq!(blk[PB_SHADE_MAP..].iter().filter(|b| **b != 0).count(), 0, "no sky, no cloud shadow");
     let cascades = i32::from_ne_bytes(blk[PB_SUN_CASCADES..PB_SUN_CASCADES + 4].try_into().unwrap());
     assert_eq!(cascades, 2);
     let inv_face = f32::from_ne_bytes(blk[PB_LOCAL_PLANE + 4..PB_LOCAL_PLANE + 8].try_into().unwrap());
@@ -461,4 +462,40 @@ fn pass_block_uniforms_upload_plan_and_record_uploads() {
     assert_eq!(blend_gl(6), GL_ONE_MINUS_DST_ALPHA);
     assert_eq!(blend_gl(99), GL_SRC_ALPHA);
     assert_eq!(demote_static_step(1, 0, 1, i32::MAX - 10).until, STATIC_DENY_PERMANENT);
+}
+
+/// The shader's lookup of one cell (`CxShadeCell`, cx_sunshadow.glsl), off the packed block.
+fn shade_cell(blk: &[u8], x: usize, y: usize) -> f32 {
+    let i = y * SHADE_SIDE + x;
+    let at = PB_SHADE + (i >> 1) * 4;
+    let word = u32::from_ne_bytes(blk[at..at + 4].try_into().unwrap());
+    (if i & 1 == 0 { word & 0xFFFF } else { word >> 16 }) as f32 / 65535.0
+}
+
+#[test]
+fn a_cloud_shadow_grid_lands_where_the_shader_reads_it() {
+    let mut texels = vec![1.0f32; SHADE_TEXELS];
+    texels[3 * SHADE_SIDE + 5] = 0.25;
+    texels[31 * SHADE_SIDE + 31] = -4.0;
+    texels[0] = f32::NAN;
+    texels[SHADE_SIDE * SHADE_SIDE..][..5].copy_from_slice(&[-96.0, 32.0, 0.0625, 1.5, -0.5]);
+    let mut blk = vec![0u8; PASS_BYTES];
+    fill_shade(&mut blk, &texels);
+    assert!((shade_cell(&blk, 5, 3) - 0.25).abs() < 1e-4);
+    assert_eq!((shade_cell(&blk, 4, 3), shade_cell(&blk, 6, 3)), (1.0, 1.0));
+    assert_eq!((shade_cell(&blk, 31, 31), shade_cell(&blk, 0, 0)), (0.0, 1.0), "held to 0..1; a broken cell is lit");
+    let f = |at: usize| f32::from_ne_bytes(blk[at..at + 4].try_into().unwrap());
+    assert_eq!([f(PB_SHADE_MAP), f(PB_SHADE_MAP + 4), f(PB_SHADE_MAP + 8)], [-96.0, 32.0, 0.0625]);
+    assert_eq!([f(PB_SHADE_SLOPE), f(PB_SHADE_SLOPE + 4)], [1.5, -0.5]);
+
+    // no cell size, a broken place or a short read: the grid stays off
+    for bad in [0.0, -1.0, f32::INFINITY] {
+        texels[SHADE_SIDE * SHADE_SIDE + 2] = bad;
+        let mut off = vec![0u8; PASS_BYTES];
+        fill_shade(&mut off, &texels);
+        assert!(off.iter().all(|b| *b == 0), "{bad}");
+    }
+    let mut off = vec![0u8; PASS_BYTES];
+    fill_shade(&mut off, &texels[..100]);
+    assert!(off.iter().all(|b| *b == 0));
 }

@@ -1,0 +1,1 @@
+sleep:13000;shot:@SHOTS@/1-down.png;sleep:19000;shot:@SHOTS@/2-down-later.png;sleep:6000;shot:@SHOTS@/3-across.png;sleep:6000;shot:@SHOTS@/4-shafts.png

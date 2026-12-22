@@ -193,6 +193,8 @@ Blended by the clouds layer's weight.
 | `CLOUD_UNDERLIGHT_FALL` | array of 2 numbers | `[6, 0.8]` | 0..16 | lerp | how fast the light from below dies going up into a cloud: x per height of the layer (0 at the base, 1 at the top), y per unit of optical depth of the cloud between the point and the base. Low values light the whole cloud, high ones only its underside |
 | `CLOUD_LIT_AIR` | array of 2 numbers | `[0.2, 0.15]` | 0..4 | lerp | the light the air under the clouds takes from their glow and the light from below: x the share of it, times the cover, the air shows at the horizon -- and with it the area's fog, so the world under a red-lit deck is not fogged grey -- y the sine of the elevation over which it fades toward the zenith |
 | `CLOUD_HEAPS` | number | `1` | 0..2 | lerp | how much heaped cloud (fair-weather cumulus: flat bases, cauliflower tops) the sky grows: 1 as the weather calls for it (cover, storm and CLOUD_TYPE pick the mix), 0 never, 2 everywhere the cover allows |
+| `CLOUD_SHADOW` | number | `0.6` | 0..1 | lerp | how dark the shadows are that the clouds cast on the world: the share of the sun's light (Selune's by night) the thickest cloud takes from the ground, the water, the grass and the air under it. The shadows drift with the wind and stretch as the sun sinks; under a closed deck they run together into one even, softer shade. 0 casts none and costs nothing |
+| `CLOUD_SHADOW_SCALE` | number | `1` | 0.1..2 | lerp | how large the clouds' shadows lie on the ground beside the clouds that cast them: 1 is true to size, so the ground darkens as the sun goes behind a cloud and an edge sweeps an area in seconds; smaller lets several patches of sun and shade lie in an area at once, each as much slower as it is smaller, but they no longer match the sun in the sky |
 | `CLOUD_TOWERS` | number | `1` | 0..2 | lerp | how much towering storm cloud the sky grows, tall cells with a spreading anvil (CLOUD_ANVIL): 1 as the storm calls for it (CLOUD_TOWER_STORM), 0 never, 2 at full height in any weather that has cloud |
 | `CLOUD_ROLLS` | number | `1` | 0..2 | lerp | how much stratocumulus the sky grows, low cloud in long rolls and cells: 1 as the weather calls for it, 0 never, 2 everywhere the cover allows |
 | `CLOUD_SHEETS` | number | `1` | 0..2 | lerp | how much stratus the sky grows, the smooth grey sheet of an overcast day: 1 as the weather calls for it, 0 never, 2 everywhere the cover allows |
@@ -427,6 +429,16 @@ A dark disc over the sun with its corona, a feature of its own: ECLIPSE is 0 and
 | `ECLIPSE_BEAD` | number | `0` | 0..4 | lerp | a diamond ring: a bead of sunlight blazing on the disc's edge, this bright; 0 none. The flare does not take it |
 | `ECLIPSE_DIM` | number | `0.8` | 0..1 | lerp | how much the sky darkens and greys as the sun is covered: at 1 a total eclipse turns noon nearly to night, at 0.5 to a dull dusk; 0 leaves the light as it is. The clouds, the ambient light and the fog follow it |
 
+## Shafts
+
+Shafts of light in the air under the clouds, a feature of their own: SHAFTS is 1, so they show wherever broken cloud stands under the sun or Selune, and 0 turns them off and costs nothing. Blended by the blend weight between the two drawn profiles.
+
+| Field | JSON | Default | Range | Blend | Notes |
+| --- | --- | --- | --- | --- | --- |
+| `SHAFTS` | number | `1` | 0..4 | lerp | how strongly shafts of sunlight (Selune's by night) show in the air between the clouds and the ground: bright where the light comes through a gap, dark behind a cloud, strongest toward the light and under broken cloud, none in a clear sky or under a closed deck. 1 natural; 0 is off and costs nothing |
+| `SHAFTS_COL` | array of 3 numbers | `[1, 1, 1]` | 0..1 | colour | a tint on the shafts, display rgb: 1,1,1 leaves them the light's own colour, gold at sunset and silver under Selune |
+| `SHAFTS_FOCUS` | number | `0.7` | 0..0.9 | lerp | how closely the shafts gather round the light: 0 shows them alike all over the sky, high only near the sun or Selune |
+
 ## Lightning
 
 Lightning inside the clouds, the CX storm's strikes drawn in the sky: LIGHTNING is 1, so a strike lights whatever cloud it is in, and the rate, the share of bolts, the colours and the thunder are the look's. The storm system decides when and where it strikes; a server's weather.stormcolor or an area's lightning colour wins over LIGHTNING_COL. Blended by the blend weight between the two drawn profiles.
@@ -469,4 +481,4 @@ profile that names one is refused.
 | `SKY_LAPSE` | 2 | how fast photo mode's animation runs the sky this frame, 0 while nothing does: x the seconds SKY_TIME moved since the last frame when its clock is sped up (the clouds' history is carried down the wind by it), y how little of the last frames' clouds to keep, 0 the usual share .. 1 hardly any |
 | `SKY_CLOUD_QUALITY` | 1 | how finely the clouds are drawn, the player's sky.clouds and at least 2 in photo mode: 0 low, 1 normal, 2 high, 3 photo. The clouds stand in the same places at every level; only the cost and the fineness of their light change |
 
-The block holds 345 fields in 204 vec4s (3264 bytes).
+The block holds 350 fields in 206 vec4s (3296 bytes).

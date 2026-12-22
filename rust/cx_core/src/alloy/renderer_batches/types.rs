@@ -346,7 +346,7 @@ pub const PARAM_CX_FOOTPRINTS: u8 = 15;
 
 /// `CxPass` std140 UBO size and exact member byte offsets (`AlloyRenderer.PassBytes`, `Pb*`).
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
-pub const PASS_BYTES: usize = 3_664;
+pub const PASS_BYTES: usize = 5_744;
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
 pub const PASS_MAX_CASCADES: usize = 4;
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
@@ -432,6 +432,18 @@ pub const PB_SEARCH_TAPS: usize = 3620;
 pub const PB_BORDER_BOX: usize = 3632;
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
 pub const PB_BORDER_COLOR: usize = 3648;
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const PB_SHADE_MAP: usize = 3664;
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const PB_SHADE_SLOPE: usize = 3680;
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const PB_SHADE: usize = 3696;
+/// The clouds' shadow grid is this many cells a side, and a stage's `cx_shade` image one row of texels taller: the last
+/// row's first five hold the grid's place (`fill_shade`).
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const SHADE_SIDE: usize = 32;
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const SHADE_TEXELS: usize = SHADE_SIDE * (SHADE_SIDE + 1);
 
 /// `RecordWhole` discriminants (`RecordUploads.cs`).
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]

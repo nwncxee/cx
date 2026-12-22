@@ -373,7 +373,7 @@ void main()
     float skyPull = uVfSky.w * clamp(max(smoothstep(2.0, max(uVfBank.w, 3.0), alt), smoothstep(0.0, 0.22, V.z)), 0.0, 1.0);
     vec3 amb = mix(uVfAmbient, uVfSky.rgb, skyPull);
     vec3 atmo = amb * (1.0 - uVfSun.w);
-    if (uVfSun.w > 0.0) atmo += amb * uVfSun.rgb * (CxVfPhase(uAreaDir, V, uVfPhase) * CxVfSunShadow(world));
+    if (uVfSun.w > 0.0) atmo += amb * uVfSun.rgb * (CxVfPhase(uAreaDir, V, uVfPhase) * CxVfSunShadow(world) * CxCloudShade(world));
     vec3 lampScatter = vec3(0.0);
     // a rain-only build gathers no lamps at all: uVfLocal.x is 0 there, so the walk folds out here
     if (uVfRain.y > 0.0 && uVfLocal.x > 0.0)

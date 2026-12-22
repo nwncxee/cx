@@ -818,7 +818,7 @@ vec4 CxAirMarch(ivec2 q)
                 int shSub = sd.z >= CX_AIR_SH_FAR ? 1 : clamp(int(ceil(span / CX_AIR_SH_STEP)), 1, CX_AIR_SH_MAX);
                 if (shSub <= 1)
                 {
-                    shade = CxAirSunShadow(shP);
+                    shade = CxAirSunShadow(shP) * CxCloudShade(shP);
                 }
                 else
                 {
@@ -830,7 +830,7 @@ vec4 CxAirMarch(ivec2 q)
                         vec3 pj = uEyePos + dir * tj;
                         vec3 sj = vec3(pj.xy, mix(min(pj.z, estFloor + CX_AIR_SH_LIFT), pj.z, tall));
                         float wj = mix(max(1.0 - max(pj.z - estFloor, 0.0) / topRef, 0.05), 1.0, tall);
-                        shSum += CxAirSunShadow(sj) * wj;
+                        shSum += CxAirSunShadow(sj) * CxCloudShade(sj) * wj;
                         shW += wj;
                     }
                     shade = shSum / max(shW, 1e-5);

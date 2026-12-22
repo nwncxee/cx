@@ -436,6 +436,7 @@ fn amount(g: Group) -> Option<usize> {
         Group::Nebula => off::NEBULA,
         Group::Aurora => off::AURORA,
         Group::Eclipse => off::ECLIPSE,
+        Group::Shafts => off::SHAFTS,
         Group::Lightning => off::LIGHTNING,
     })
 }
