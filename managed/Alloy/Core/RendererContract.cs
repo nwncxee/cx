@@ -19,12 +19,6 @@ internal static class RendererContract
     /// content override has to say so in its own text.</summary>
     public static bool DepthSafe(string vs) => RustHost.P17AcDepthSafe(vs, ClipExpr);
 
-    /// <summary>Does this stage's text declare the per-draw record the CPU is staging? The layout is a
-    /// contract between <see cref="AlloyRenderer.DrawFloats"/> and whatever GLSL actually compiled, and a
-    /// content override is a copy of that GLSL that goes stale the moment the record grows: a short
-    /// declaration reads each draw's matrix and colours out of its NEIGHBOUR's record. Counted, not matched.</summary>
-    public static bool RecordSafe(string src) => RustHost.P17AcRecordSafe(src, "CxDraw", AlloyRenderer.DrawFloats);
-
     /// <summary><c>feat.y</c> as a content recipe seeds it: the UNPOSED sentinel <c>CxSkinned</c> reads, which a 0 (the
     /// lane's own default) would turn into "posed off bone slot 0" on every static part.</summary>
     private static float ContentUnposedSentinel
@@ -67,32 +61,6 @@ internal static class RendererContract
         return check.Ok;
     }
 
-    /// <summary>Does a stage that reads the pass terms read them from the <c>CxPass</c> block
-    /// <see cref="AlloyRenderer.BindPass"/> fills? An override still declaring
-    /// <c>uniform vec4 uLocalLight[64];</c> links cleanly and reads zeros -- a world with no local shadows and
-    /// nothing in the log -- and one declaring a stale block reads every later member at the wrong offset.</summary>
-    public static bool PassSafe(string src)
-        => RustHost.P17AcPassSafe(src, ShaderSource.Get("cx_pass.glsl"));
-
-    /// <summary>Every Alloy uniform block this text reads is the one the extender fills: it declares the
-    /// library's body, or names no member of it. <paramref name="embedded"/> is the shipped text
-    /// <paramref name="src"/> stands in for, and it says which blocks the stage reads -- <c>uProj</c> and
-    /// <c>uRect</c> are loose uniforms of other stages, which this must not refuse.</summary>
-    public static bool BlocksSafe(string embedded, string src)
-        => PassSafe(src)
-        && BlockSafe(embedded, src, "CxCull", "cx_cullblk.glsl")
-        && BlockSafe(embedded, src, "CxDeferred", "cx_defblk.glsl")
-        && BlockSafe(embedded, src, "CxSsao", "cx_ssaolib.glsl")
-        && BlockSafe(embedded, src, "CxEngine", "cx_envblk.glsl")
-        && BlockSafe(embedded, src, "CxImpulses", "cx_impulses.glsl");
-
-    /// <summary>One block of <see cref="BlocksSafe"/>. An override that kept a member as a loose uniform links
-    /// cleanly and reads zeros -- an uncalled cull, a world lit from nowhere, nothing in the log -- so a text
-    /// whose shipped counterpart declares the block is refused unless it declares the same body, and no
-    /// member name of it may appear loose.</summary>
-    private static bool BlockSafe(string embedded, string src, string block, string lib)
-        => RustHost.P17AcBlockSafe(embedded, src, block, ShaderSource.Get(lib));
-
     /// <summary>Every stage head that sets <c>CX_LIGHT_LITE</c> (ADR 0029) -- the forward consumers of the
     /// point-light walk, vertex and fragment both.</summary>
     private static readonly string[] LightLiteHeads =
@@ -108,7 +76,7 @@ internal static class RendererContract
     /// <summary>The <c>CxPass</c> contract, off-device. <see cref="AlloyRenderer"/>'s <c>Pb*</c> offsets
     /// against a std140 layout computed from the GLSL declaration itself -- a member moved in the file and not
     /// in C# stages every term after it into its neighbour, silently -- then every embedded stage through
-    /// <see cref="PassSafe"/>, and the predicate against a stale override, a reordered block and a restyled one.</summary>
+    /// <see cref="RustHost.ShdPassSafe"/>, and the predicate against a stale override, a reordered block and a restyled one.</summary>
     internal static bool PassCheck(ExtenderLog log)
     {
         var bad = new System.Collections.Generic.List<string>();
@@ -138,12 +106,12 @@ internal static class RendererContract
         foreach (string res in ShaderSource.Files)
         {
             string src = ShaderSource.Get(res);
-            if (src.Contains("#version") && !PassSafe(src)) bad.Add(res);
+            if (src.Contains("#version") && !RustHost.ShdPassSafe(src)) bad.Add(res);
         }
         string stale = "#version 460 core\nuniform vec4 uLocalLight[64];\nvoid main() { }\n";
         string restyled = "// restyled\n" + decl.Replace("    vec4 uLocalLight[64];", "vec4   uLocalLight[64];  // moved comment");
         string swapped = decl.Replace("    vec3 uAreaAmbient;", "    vec3 uAreaXAmbient;").Replace("    vec3 uAreaDiffuse;", "    vec3 uAreaAmbient;");
-        if (PassSafe(stale) || !PassSafe(restyled) || PassSafe(swapped) || !PassSafe("uniform ivec3 uGrid;\nvoid main() { }") || !PassSafe(decl))
+        if (RustHost.ShdPassSafe(stale) || !RustHost.ShdPassSafe(restyled) || RustHost.ShdPassSafe(swapped) || !RustHost.ShdPassSafe("uniform ivec3 uGrid;\nvoid main() { }") || !RustHost.ShdPassSafe(decl))
             bad.Add("the predicate itself");
         if (bad.Count > 0) log.Info("RendererContract.PassCheck: FAILED -- " + string.Join(", ", bad));
         return bad.Count == 0;
@@ -171,7 +139,7 @@ internal static class RendererContract
         bool eng = AlloyRenderer.EngineBlockSelfCheck(log);
         // the record's field list, counted by field size: the 288-byte stride staged above
         bool ok = slots && ssbo && ubo && pass && slotSafe && eng && DrawBufDecl.Contains($"binding = {BindDraw})")
-                  && RecordSafe(DrawBufDecl) && DrawBufDecl.Contains("vec4 feat; mat4 prev; vec4 ext0; vec4 ext1; vec4 ext2; }")
+                  && RustHost.P17AcRecordSafe(DrawBufDecl, "CxDraw", DrawFloats) && DrawBufDecl.Contains("vec4 feat; mat4 prev; vec4 ext0; vec4 ext1; vec4 ext2; }")
                   && DrawBufDecl.Contains("vec4 emi") && DrawBufDecl.Contains("vec4 spc")
                   && DrawBufDecl.Contains("vec4 feat")
                   // the feature ids are a contract between the ShaderFeature enum (staged into d.feat.x) and the
@@ -532,14 +500,14 @@ internal static class RendererContract
                   // #161: the record guard reaches every stage that declares the record, and the embedded
                   // text passes it, for the same reason as above: a guard its own defaults trip rebuilds
                   // from them every session.
-                  && RecordSafe(FrameSnapshot.Vs) && RecordSafe(FrameSnapshot.Fs)
+                  && RustHost.P17AcRecordSafe(FrameSnapshot.Vs, "CxDraw", DrawFloats) && RustHost.P17AcRecordSafe(FrameSnapshot.Fs, "CxDraw", DrawFloats)
                   // ...and it REFUSES a record that disagrees. A predicate that only ever returns true is
                   // precisely the silent failure it was written to prevent, and nothing else would notice.
-                  && !RecordSafe("struct CxDraw { mat4 model; vec4 rot; };")
+                  && !RustHost.P17AcRecordSafe("struct CxDraw { mat4 model; vec4 rot; };", "CxDraw", DrawFloats)
                   // #392: ...and the pre-#392 record, which counts the same vec4s and differs only by the
                   // trailing mat4 -- the growth a vec4-only count could not see.
-                  && !RecordSafe("struct CxDraw { mat4 model; vec4 rot; vec4 amb; vec4 dif; vec4 emi; vec4 pbr; vec4 spc; vec4 feat; };")
-                  && RecordSafe("void main() { }")   // a stage that declares no record cannot disagree
+                  && !RustHost.P17AcRecordSafe("struct CxDraw { mat4 model; vec4 rot; vec4 amb; vec4 dif; vec4 emi; vec4 pbr; vec4 spc; vec4 feat; };", "CxDraw", DrawFloats)
+                  && RustHost.P17AcRecordSafe("void main() { }", "CxDraw", DrawFloats)   // a stage that declares no record cannot disagree
                   // #161: the resolve's inverted colour-space guard, both directions. It is the frame's one
                   // encode, so it must hold on the embedded text and must catch a stage that decodes first
                   // (pre-#132) or performs no encode at all -- each of which washes out the whole frame.

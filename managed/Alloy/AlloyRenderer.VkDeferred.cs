@@ -806,21 +806,24 @@ public sealed unsafe partial class AlloyRenderer
         => VkDefText(resref, define, label, log, ShaderResource.Override(resref, log), out _, pushTail);
 
     /// <summary><see cref="VkDefText(string, string?, string, ExtenderLog, VkPushTail)"/> over <paramref name="content"/> in place of the
-    /// resource chain's override (null = the embedded stage); <paramref name="fromContent"/> says whose text it is.</summary>
+    /// resource chain's override (null = the embedded stage); <paramref name="fromContent"/> says whose text it is.
+    /// <paramref name="embeddedOnly"/>: the libraries are the embedded ones too, for the warm-up's thread, which may not
+    /// read the chain.</summary>
     private static (VkProgramText Text, string Src)? VkDefText(string resref, string? define, string label, ExtenderLog log,
-                                                              string? content, out bool fromContent, VkPushTail pushTail = default)
+                                                              string? content, out bool fromContent, VkPushTail pushTail = default,
+                                                              bool embeddedOnly = false)
     {
         string embedded = ShaderStages.Source(resref);
         fromContent = content != null;
-        string src = ShaderSource.Content(content ?? embedded, log);
-        if (fromContent && !RendererContract.BlocksSafe(embedded, src))
+        string src = embeddedOnly ? embedded : ShaderSource.Content(content ?? embedded, log);
+        if (fromContent && !RustHost.ShdBlocksSafe(embedded, src))
         {
             log.Always($"AlloyRenderer: {label}'s override reads a uniform block's terms outside the block -- building the embedded stage");
             NotePassShaderFallback(label);
             src = ShaderSource.Content(embedded, log);
             fromContent = false;
         }
-        if (!RendererContract.RecordSafe(src) || !ShaderContract.RecordSafe(src, "CxChart", LightmapBake.RecFloats))
+        if (!RustHost.P17AcRecordSafe(src, "CxDraw", AlloyRenderer.DrawFloats) || !ShaderContract.RecordSafe(src, "CxChart", LightmapBake.RecFloats))
         {
             if (!fromContent)
             {

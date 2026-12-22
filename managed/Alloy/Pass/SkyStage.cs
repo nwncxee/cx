@@ -290,7 +290,7 @@ internal static unsafe class SkyStage
             string baseEvs = ShaderStages.Source(AlloyRenderer.ShdLitVs);
             string baseVs = ShaderResource.Override(AlloyRenderer.ShdLitVs, _log) ?? baseEvs;
             if (!ReferenceEquals(baseVs, baseEvs)
-                && !(RendererContract.RecordSafe(baseVs) && ShaderContract.SlotIndexSafe(baseVs) && RendererContract.BlocksSafe(baseEvs, baseVs)))
+                && !(RustHost.P17AcRecordSafe(baseVs, "CxDraw", AlloyRenderer.DrawFloats) && ShaderContract.SlotIndexSafe(baseVs) && RustHost.ShdBlocksSafe(baseEvs, baseVs)))
             {
                 _log?.Info($"{what}: the {AlloyRenderer.ShdLitVs} override breaks vertex host contracts -- the sky takes the embedded vertex stage");
                 baseVs = baseEvs;
@@ -317,7 +317,7 @@ internal static unsafe class SkyStage
         {
             evs = ShaderStages.Source(AlloyRenderer.ShdFullbrightVs);
             pvs = ShaderResource.Override(AlloyRenderer.ShdFullbrightVs, _log) ?? evs;
-            if (!ReferenceEquals(pvs, evs) && !(RendererContract.RecordSafe(pvs) && ShaderContract.SlotIndexSafe(pvs)))
+            if (!ReferenceEquals(pvs, evs) && !(RustHost.P17AcRecordSafe(pvs, "CxDraw", AlloyRenderer.DrawFloats) && ShaderContract.SlotIndexSafe(pvs)))
             {
                 _log?.Info($"{what}: the {AlloyRenderer.ShdFullbrightVs} override does not declare the per-draw record -- the sky takes the embedded vertex stage");
                 pvs = evs;
@@ -325,7 +325,7 @@ internal static unsafe class SkyStage
         }
         string baseEfs = ShaderStages.Source(ShdFs);
         string baseFs = ShaderResource.Override(ShdFs, _log) ?? baseEfs;
-        if (!ReferenceEquals(baseFs, baseEfs) && !RendererContract.BlocksSafe(baseEfs, baseFs))
+        if (!ReferenceEquals(baseFs, baseEfs) && !RustHost.ShdBlocksSafe(baseEfs, baseFs))
         {
             _log?.Info($"{what}: the {ShdFs} override violates uniform block contracts -- the sky takes the embedded fragment stage");
             baseFs = baseEfs;

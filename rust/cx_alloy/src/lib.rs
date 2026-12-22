@@ -90,6 +90,7 @@ pub mod motion;
 pub mod oit;
 pub mod post;
 pub mod probe;
+pub mod programs;
 pub mod reflect;
 pub mod resolve;
 pub mod post_aux;

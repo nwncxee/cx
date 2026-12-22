@@ -924,7 +924,7 @@ forward loop's own taps instead. One that fails to link stands `light.deferred` 
 
 The guard predicates live in `managed/Alloy/Core/ShaderContract.cs`
 (`RecordSafe`, `CutoutSafe`, `SkinSafe`, `LinearSafe`, `ResolveSafe`, `DisplaySafe`), `managed/Alloy/Core/RendererContract.cs`
-(`DepthSafe`, `SlotSafe`, `BlocksSafe`) and
+(`DepthSafe`, `SlotSafe`), `rust/cx_core/src/alloy/shader/overrides.rs` (`blocks_safe`) and
 `managed/Alloy/Pass/CasterPass.cs` (`CastVsSafe`, `CastFsSafe`). Each is asserted
 in both directions by the SelfCheck suites — the embedded stages pass, and deliberately
 broken text is refused — and `run-demo.sh` fails the build if any suite fails. The one

@@ -15,14 +15,14 @@ use cx_core::alloy::core::{
     BlastOutcome, BuildVersion, ContentPairFlags, ContentPairVerdict, ContentSettlePlan,
     HeavyWaveReq, IMP_MAX_SLOTS, ImpulseBlockRaw, IncludeSpan, LibRegionSpan, PassOrderResult,
     SpliceMarkerSpan, StageFacts, WaveEnvelopeOut, WorldImpulsesCore, ac_alloy_branch,
-    ac_blank_comments, ac_block_safe, ac_brace_delta, ac_content_grow_cap, ac_content_pair_hash,
+    ac_blank_comments, ac_brace_delta, ac_content_grow_cap, ac_content_pair_hash,
     ac_content_pair_verdict, ac_content_settle_plan, ac_content_slot_of_feat,
     ac_content_twin_mask, ac_defined_cx_mask, ac_depth_safe, ac_edge_cache_should_clear,
     ac_epoch_bump, ac_find_lib_region, ac_flare_safe, ac_gl_depth, ac_has_main_out, ac_has_splice,
     ac_imp_count_live, ac_imp_model_hash, ac_imp_wave_envelope, ac_include_allowed,
     ac_indexed_rewrite, ac_is_stock_pair, ac_join_clauses, ac_keeps_alpha, ac_keyholing_value,
     ac_main_text_transform, ac_map_slot_bits, ac_own_copies, ac_parse_build_version,
-    ac_parse_include_line, ac_parse_splice_marker, ac_pass_id_of_name, ac_pass_safe,
+    ac_parse_include_line, ac_parse_splice_marker, ac_pass_id_of_name,
     ac_pinned_end_step, ac_record_safe, ac_slot_safe, ac_split_main, ac_stage_branch,
     ac_stage_facts, ac_stock_shaped, ac_strip_comments_to_space, ac_strip_directives,
     ac_strip_line_comments, ac_to_working_colour, ac_unshadow, ac_validate_pass_order,
@@ -1262,49 +1262,6 @@ pub unsafe extern "C" fn cxrs_p17_ac_flare_safe(
         return 0;
     };
     u8::from(ac_flare_safe(vs, fs))
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn cxrs_p17_ac_pass_safe(
-    src_ptr: *const u8,
-    src_len: usize,
-    ref_ptr: *const u8,
-    ref_len: usize,
-) -> u8 {
-    let Some(src) = (unsafe { str_checked(src_ptr, src_len) }) else {
-        return 0;
-    };
-    let Some(ref_src) = (unsafe { str_checked(ref_ptr, ref_len) }) else {
-        return 0;
-    };
-    u8::from(ac_pass_safe(src, ref_src))
-}
-
-#[unsafe(no_mangle)]
-#[allow(clippy::too_many_arguments)]
-pub unsafe extern "C" fn cxrs_p17_ac_block_safe(
-    emb_ptr: *const u8,
-    emb_len: usize,
-    src_ptr: *const u8,
-    src_len: usize,
-    blk_ptr: *const u8,
-    blk_len: usize,
-    ref_ptr: *const u8,
-    ref_len: usize,
-) -> u8 {
-    let Some(emb) = (unsafe { str_checked(emb_ptr, emb_len) }) else {
-        return 0;
-    };
-    let Some(src) = (unsafe { str_checked(src_ptr, src_len) }) else {
-        return 0;
-    };
-    let Some(blk) = (unsafe { str_checked(blk_ptr, blk_len) }) else {
-        return 0;
-    };
-    let Some(ref_lib) = (unsafe { str_checked(ref_ptr, ref_len) }) else {
-        return 0;
-    };
-    u8::from(ac_block_safe(emb, src, blk, ref_lib))
 }
 
 #[unsafe(no_mangle)]

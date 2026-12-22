@@ -1,5 +1,4 @@
 using System;
-using System.Collections.Generic;
 using System.Globalization;
 using System.Runtime.InteropServices;
 using System.Text;
@@ -29,43 +28,29 @@ internal static unsafe class ShaderResource
     /// resource chain provides it (the common case). <b>OUR resrefs only</b> -- <c>cx_*</c>: where no
     /// <c>CRes</c> exists this makes a BARE one, and the engine reads a <c>.shd</c> back as a <c>CResSHD</c>,
     /// so a resref the engine also loads kills the client at its next shader compile.</summary>
-    internal static string? Override(string resref, ExtenderLog? log)
+    internal static string? Override(string resref, ExtenderLog? log) => RustHost.ShdOverride(resref, quiet: log == null);
+
+    /// <summary>Hands Rust the resource chain, before anything asks for an override.</summary>
+    internal static void Attach() => RustHost.ShdSetSource(Read);
+
+    /// <summary>The chain as <c>cx_alloy::programs::source</c> reads it: a <c>.shd</c>'s bytes, or the silhouette look
+    /// worn. An answer may be kept while the engine's chain is up and no self-check stands in for it.</summary>
+    private static uint Read(uint kind, string name, bool quiet, out byte[]? bytes)
     {
-        bool cacheable = FreshLooseOverride == null && ChainUp;
-        if (cacheable && _fresh.OverrideCache.TryGetValue(resref, out string? cached))
-            return cached;
-        string? result = OverrideUncached(resref, log);
-        if (cacheable && Volatile.Read(ref _fresh.TransientRetryNeeded) == 0)
-            _fresh.OverrideCache[resref] = result;
-        return result;
+        ExtenderLog? log = quiet ? null : KnobGroup.Log;
+        bytes = kind switch
+        {
+            RustHost.ShdKindShd => Blob(name, ResTypeShd, log),
+            RustHost.ShdKindLook => Unseen.LookFile(log) is { } look ? Encoding.UTF8.GetBytes(look) : null,
+            _ => null,
+        };
+        return (FreshLooseOverride == null && ChainUp ? RustHost.ShdSaysKeep : 0)
+             | (Volatile.Read(ref _fresh.TransientRetryNeeded) != 0 ? RustHost.ShdSaysRetry : 0)
+             | (SpirvArmed ? RustHost.ShdSaysModules : 0);
     }
 
-    private static string? OverrideUncached(string resref, ExtenderLog? log)
-    {
-        byte[]? b = Blob(resref, ResTypeShd, log);
-        if (b == null) return null;
-        if (ShaderBinary.IsModule(b))
-        {
-            log?.Info($"shader override: {resref}.shd is a SPIR-V module, not text -- "
-                    + (SpirvArmed ? "the stage's own text still answers for its interface"
-                                  : "IGNORED, set alloy.spirv=1 in cx.cfg to accept it"));
-            return null;
-        }
-        if (b.Length > ShaderSource.MaxExpandedChars)
-        {
-            log?.Always($"shader override: refused {resref}.shd ({b.Length} bytes > {ShaderSource.MaxExpandedChars} byte ceiling)");
-            return null;
-        }
-        // A BOM ahead of #version is a compile error, and an editor on Windows writes one without asking.
-        string text = Encoding.UTF8.GetString(b).TrimStart('\uFEFF');
-        log?.Info($"shader override: {resref}.shd from resman ({b.Length} bytes)");
-        // its includes spliced as an embedded stage's are: unspliced, a block it includes reads as members named with
-        // no block declaring them, and the stage contracts refuse it
-        return ShaderSource.TryExpand(text, resref, out string? expanded) ? expanded : null;
-    }
-
-    /// <summary>Discard the per-module override cache on a module/content edge or shader hot-reload.</summary>
-    internal static void ClearCache() => _fresh.OverrideCache.Clear();
+    /// <summary>Discard the overrides kept for this module, on a module/content edge or shader hot-reload.</summary>
+    internal static void ClearCache() => RustHost.ShdEdge();
 
     /// <summary>The raw SPIR-V a content author supplied for <paramref name="resref"/>, or null when the resource
     /// is absent, is GLSL text, or the <c>spirv</c> capability gate is off. What may be read off it is checked in
@@ -88,7 +73,6 @@ internal static unsafe class ShaderResource
         public readonly object Gate = new();
         public readonly TexLoadRead.Handles Handles = new();
         public int TransientRetryNeeded;
-        public readonly Dictionary<string, string?> OverrideCache = new(StringComparer.OrdinalIgnoreCase);
     }
 
     private static readonly FreshLooseState _fresh = new();

@@ -1046,13 +1046,6 @@ public static unsafe partial class RustHost
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern byte cxrs_p17_ac_flare_safe(byte* vsPtr, nuint vsLen, byte* fsPtr, nuint fsLen);
 
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern byte cxrs_p17_ac_pass_safe(byte* srcPtr, nuint srcLen, byte* refPtr, nuint refLen);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern byte cxrs_p17_ac_block_safe(
-        byte* embPtr, nuint embLen, byte* srcPtr, nuint srcLen, byte* blkPtr, nuint blkLen, byte* refPtr, nuint refLen);
-
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
     private static extern int cxrs_p17_ac_pinned_end_step(int curEnd, int offset, int size);
 
@@ -1102,29 +1095,6 @@ public static unsafe partial class RustHost
         fixed (byte* vp = vb)
         fixed (byte* fp = fb)
             return cxrs_p17_ac_flare_safe(vp, (nuint)vb.Length, fp, (nuint)fb.Length) != 0;
-    }
-
-    internal static bool P17AcPassSafe(string src, string refCxPass)
-    {
-        byte[] sb = Encoding.UTF8.GetBytes(src);
-        byte[] rb = Encoding.UTF8.GetBytes(refCxPass);
-        fixed (byte* sp = sb)
-        fixed (byte* rp = rb)
-            return cxrs_p17_ac_pass_safe(sp, (nuint)sb.Length, rp, (nuint)rb.Length) != 0;
-    }
-
-    internal static bool P17AcBlockSafe(string embedded, string src, string block, string refLib)
-    {
-        byte[] eb = Encoding.UTF8.GetBytes(embedded);
-        byte[] sb = Encoding.UTF8.GetBytes(src);
-        byte[] bb = Encoding.UTF8.GetBytes(block);
-        byte[] rb = Encoding.UTF8.GetBytes(refLib);
-        fixed (byte* ep = eb)
-        fixed (byte* sp = sb)
-        fixed (byte* bp = bb)
-        fixed (byte* rp = rb)
-            return cxrs_p17_ac_block_safe(
-                ep, (nuint)eb.Length, sp, (nuint)sb.Length, bp, (nuint)bb.Length, rp, (nuint)rb.Length) != 0;
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]

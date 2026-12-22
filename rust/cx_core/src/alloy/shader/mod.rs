@@ -1,10 +1,11 @@
-//! The text a shader program is built from: the embedded stages and libraries ([`texts`]) and the include expansion and
-//! library swap over them ([`source`]). Pure text: what a content override supplies comes in through the caller's
-//! lookup, and what is worth a log line goes out through [`Log`].
+//! The text a shader program is built from: the embedded stages and libraries ([`texts`]), the include expansion and
+//! library swap over them ([`source`]) and which override wins ([`overrides`]). Pure text: what the resource chain
+//! holds comes in through [`overrides::Source`], and what is worth a log line goes out through [`Log`].
 
 use alloc::string::String;
 use alloc::vec::Vec;
 
+pub mod overrides;
 pub mod source;
 pub mod texts;
 
@@ -25,5 +26,7 @@ impl Log for Vec<(bool, String)> {
     }
 }
 
+#[cfg(test)]
+mod overrides_tests;
 #[cfg(test)]
 mod tests;

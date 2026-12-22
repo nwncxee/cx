@@ -56,7 +56,7 @@ internal static class ShaderSource
     /// are expanded (and themselves overridable). Returns <paramref name="src"/> itself when nothing was
     /// swapped. ponytail: one resman ask per bracket, not per resref -- cache if build time ever shows it.</summary>
     internal static string Content(string src, ExtenderLog? log)
-        => Content(src, r => r == Unseen.LookRef ? Unseen.LookFile(log) : ShaderResource.Override(r, log));
+        => HasLibs(src) ? RustHost.ShdSwap(src, quiet: log == null) ?? src : src;
 
     /// <summary><see cref="Content(string, ExtenderLog?)"/> with the resource chain stood in by <paramref name="lookup"/>.</summary>
     internal static string Content(string src, Func<string, string?> lookup)

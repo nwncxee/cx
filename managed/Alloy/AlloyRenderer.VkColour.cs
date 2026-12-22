@@ -566,6 +566,7 @@ public sealed unsafe partial class AlloyRenderer
     /// on-disk pipeline cache is already seeded.</summary>
     internal static void PrewarmColdAsync(VkBackend vk, ExtenderLog log)
     {
+        RustHost.ShdGameThread();   // the frame's: no worker below may read the resource chain
         if (vk.PipelineCacheSeeded) return;
         lock (_vkWarm)
         {
@@ -623,7 +624,7 @@ public sealed unsafe partial class AlloyRenderer
         void AddDef(string resref, string? define, string label, VkPushTail pushTail = default)
         {
             string? over = embeddedOnly ? null : ShaderResource.Override(resref, log);
-            if (VkDefText(resref, define, label, log, over, out _, pushTail) is ({ } t, _) && t.Error == null)
+            if (VkDefText(resref, define, label, log, over, out _, pushTail, embeddedOnly) is ({ } t, _) && t.Error == null)
                 batch.Add((VkBackend.Translate(t.Cs), label, ShaderStage.Compute));
         }
         AddDef(DeferredShadows.ShdCs, VkDefWaveOr(vk, null), "vk deferred shadow record");

@@ -336,14 +336,21 @@ internal static class VkPrograms
     {
         string embV = ShaderStages.Source(AlloyRenderer.ShdLitVs);
         string embF = ShaderStages.Source(AlloyRenderer.ShdLitFs);
-        var (v, f, stock) = ShaderTexts.ReadPair(AlloyRenderer.ShdLitVs, embV, AlloyRenderer.ShdLitFs, embF, log);
+        const string What = "VkPrograms content lit pair";
+        (string? ov, string? of, bool staged) = RustHost.ShdPair(AlloyRenderer.ShdLitVs, embV, AlloyRenderer.ShdLitFs, embF,
+                                                                 What, quiet: log == null, check: false);
+        string v = ov ?? embV, f = of ?? embF;
+        bool stock = !staged;
         if (stock && previous is { } hit && ReferenceEquals(embV, hit.EmbeddedVs) && ReferenceEquals(embF, hit.EmbeddedFs)
             && v == hit.Vs && f == hit.Fs)
             return (hit.Vs, hit.BoundFs);
 
         previous = null;
-        if (!ShaderTexts.ValidPair(embV, embF, v, f, log, "VkPrograms content lit pair"))
+        if (!RustHost.ShdBlocksSafe(embV, v) || !RustHost.ShdBlocksSafe(embF, f))
+        {
+            log?.Info($"{What}: an override .shd reads a uniform block's terms outside the block -- building the embedded default");
             return (embV, AlloyRenderer.BindlessFs(embV, embF));
+        }
         if (!stock) return (v, f);
         string bound = AlloyRenderer.BindlessFs(v, f);
         if (v.Length + f.Length <= 1024 * 1024) previous = new(embV, embF, v, f, bound);

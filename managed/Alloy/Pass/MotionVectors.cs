@@ -205,7 +205,7 @@ internal static unsafe class MotionVectors
         check.Expect(AlloyRenderer.MotionVs.Contains($"binding = {AlloyRenderer.BindDanglyPrev})")
           && AlloyRenderer.MotionVs.Contains("int k = gl_VertexID - gl_BaseVertex;") && AlloyRenderer.MotionVs.Contains("k < uDangly.y"),
           "a dangly mover (CX-26) reads its own vertex's pre-solve position, bounded by the snapshot");
-        check.Expect(RendererContract.RecordSafe(AlloyRenderer.MotionVs),
+        check.Expect(RustHost.P17AcRecordSafe(AlloyRenderer.MotionVs, "CxDraw", AlloyRenderer.DrawFloats),
           "the mover stage's CxDraw declaration does not add up to the record stride C# stages");
         check.Expect(CameraFs.Contains("abs(prev.w) < 1e-6") && CameraFs.Contains("isnan(v)") && CameraFs.Contains("clamp(v, -uSize, uSize)"),
           "no NaN and no unbounded value leaves the stage");

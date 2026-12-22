@@ -1,30 +1,21 @@
-//! The C ABI of the shader text path (`cx_core::alloy::shader`): the embedded texts, include expansion and the library
-//! swap, whose `.shd` overrides come from a callback into the shim.
+//! The C ABI of the shader text path: the embedded texts, include expansion and library swap
+//! (`cx_core::alloy::shader`), and the live resource chain overrides come from (`cx_alloy::programs::source`).
 //!
-//! **Thread:** any. [`cxrs_shd_content`] calls `ask` back on the calling thread, inside the call and holding no lock,
-//! so what `ask` may touch is the caller's to know: a lookup that reads the engine's resources is the game thread's.
+//! **Thread.** [`cxrs_shd_embedded`], [`cxrs_shd_names`], [`cxrs_shd_expand`], [`cxrs_shd_content`],
+//! [`cxrs_shd_blocks_safe`] and [`cxrs_shd_pass_safe`] run on any thread; `content` calls `ask` back on the caller's,
+//! inside the call. [`cxrs_shd_override`], [`cxrs_shd_swap`], [`cxrs_shd_lib`] and [`cxrs_shd_pair`] read the resource
+//! chain and are the game's thread's: once [`cxrs_shd_game_thread`] has named it, a call on another one gets the embedded
+//! text and never reaches the shim. No lock is held across a callback.
 
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use cx_core::alloy::shader::{Log, source, texts};
-use cx_host::runtime::log;
+use cx_alloy::programs::source::{self as chain, HostLog, ReadFn, Reply, with_chain};
+use cx_core::alloy::shader::overrides::{self, Stage};
+use cx_core::alloy::shader::{source, texts};
 
 use super::pass::{bytes_in, out_ok};
 use crate::graphics::vk_glsl::{P16GlslBuf, vec_to_buf};
-
-/// The host's log.
-struct HostLog;
-
-impl Log for HostLog {
-    fn info(&mut self, line: &str) {
-        log::global_info(line);
-    }
-
-    fn always(&mut self, line: &str) {
-        log::global_always(line);
-    }
-}
 
 /// UTF-8 in: `None` for a bad pointer or bytes that are not UTF-8.
 ///
@@ -34,26 +25,41 @@ unsafe fn text_in<'a>(ptr: *const u8, len: usize) -> Option<&'a str> {
     core::str::from_utf8(unsafe { bytes_in(ptr, len) }?).ok()
 }
 
-/// What a callback answers through [`cxrs_shd_reply`]; the shim holds the pointer for the callback only.
-#[derive(Default)]
-pub struct Reply(Option<String>);
-
 /// Asks the shim for the text of `<name>.shd`: it calls [`cxrs_shd_reply`] once with it, or not at all for none.
 pub type AskFn = unsafe extern "C" fn(ctx: usize, name: *const u8, len: usize, reply: *mut Reply);
 
-/// Answers a callback with `len` bytes of UTF-8, copied. 1 when taken; 0 (nothing answered) for a bad pointer or
-/// bytes that are not UTF-8.
+/// Answers a callback with `len` bytes, copied. 1 when taken; 0 (nothing answered) for a bad pointer. **Thread:** the
+/// callback's.
 ///
 /// # Safety
-/// `reply` is the pointer the running callback was handed; `text` valid for `len` bytes.
+/// `reply` is the pointer the running callback was handed; `bytes` valid for `len` bytes.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn cxrs_shd_reply(reply: *mut Reply, text: *const u8, len: usize) -> u8 {
+pub unsafe extern "C" fn cxrs_shd_reply(reply: *mut Reply, bytes: *const u8, len: usize) -> u8 {
     if !out_ok(reply) {
         return 0;
     }
-    let Some(t) = (unsafe { text_in(text, len) }) else { return 0 };
-    unsafe { (*reply).0 = Some(t.into()) };
+    let Some(b) = (unsafe { bytes_in(bytes, len) }) else { return 0 };
+    unsafe { (*reply).0 = Some(b.to_vec()) };
     1
+}
+
+/// Registers the shim's reader of the resource chain, once a process. 1; 0 for none given or one held already.
+/// **Thread:** the one the extender starts on, before any other call here.
+#[unsafe(no_mangle)]
+pub extern "C" fn cxrs_shd_set_source(read: Option<ReadFn>) -> u8 {
+    u8::from(read.is_some_and(chain::set_reader))
+}
+
+/// The calling thread is the game's. **Thread:** the game's, before a worker that builds shader text starts.
+#[unsafe(no_mangle)]
+pub extern "C" fn cxrs_shd_game_thread() {
+    chain::claim_game_thread();
+}
+
+/// A module or content edge, or a shader reload: every override answer kept is dropped. **Thread:** any.
+#[unsafe(no_mangle)]
+pub extern "C" fn cxrs_shd_edge() {
+    chain::edge();
 }
 
 /// Embedded file `name` (`cx_ownlit_fs.glsl`) into `*out` (freed with `cxrs_p16_glsl_buf_free`), its includes spliced
@@ -141,11 +147,160 @@ pub unsafe extern "C" fn cxrs_shd_content(
         let mut reply = Reply::default();
         // SAFETY: the caller vouches for `ask`; `reply` outlives the call and nothing else touches it meanwhile
         unsafe { ask(ctx, name.as_ptr(), name.len(), &raw mut reply) };
-        reply.0
+        String::from_utf8(reply.0?).ok()
     };
     let Some(text) = source::content(src, &mut lookup, &mut HostLog) else { return 0 };
     unsafe { out.write(vec_to_buf(text.into_bytes())) };
     1
+}
+
+/// Hands `text` over in `*out`: 1, or 0 with nothing written for none.
+///
+/// # Safety
+/// `out` writable.
+unsafe fn give(text: Option<String>, out: *mut P16GlslBuf) -> u8 {
+    let some = text.is_some();
+    unsafe { out.write(vec_to_buf(text.unwrap_or_default().into_bytes())) };
+    u8::from(some)
+}
+
+/// The text of `<name>.shd`, its includes spliced, into `*out`. 1; 0 with nothing written when the chain has no text for
+/// it. `quiet` holds back the log line. **Thread:** game.
+///
+/// # Safety
+/// `name` valid for `len` bytes; `out` writable.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_shd_override(name: *const u8, len: usize, quiet: u8, out: *mut P16GlslBuf) -> u8 {
+    if !out_ok(out) {
+        return 0;
+    }
+    let name = unsafe { text_in(name, len) };
+    unsafe { give(name.and_then(|n| with_chain(quiet != 0, |c| c.shd(n).text())), out) }
+}
+
+/// `src` with every bracketed library the chain holds swapped in, into `*out`. 1; 0 with nothing written when `src`
+/// stands as it is. **Thread:** game.
+///
+/// # Safety
+/// `src` valid for `len` bytes; `out` writable.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_shd_swap(src: *const u8, len: usize, quiet: u8, out: *mut P16GlslBuf) -> u8 {
+    if !out_ok(out) {
+        return 0;
+    }
+    let src = unsafe { text_in(src, len) };
+    unsafe { give(src.and_then(|s| with_chain(quiet != 0, |c| overrides::swap(s, c, &mut HostLog))), out) }
+}
+
+/// [`cxrs_shd_swap`], refused when it leaves the stage reading a uniform block's terms loose, which `what` is named in
+/// the log for. **Thread:** game.
+///
+/// # Safety
+/// `src` and `what` valid for their lengths; `out` writable.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_shd_lib(
+    src: *const u8,
+    src_len: usize,
+    what: *const u8,
+    what_len: usize,
+    quiet: u8,
+    out: *mut P16GlslBuf,
+) -> u8 {
+    if !out_ok(out) {
+        return 0;
+    }
+    let args = unsafe { text_in(src, src_len) }.zip(unsafe { text_in(what, what_len) });
+    let quiet = quiet != 0;
+    let text = args.and_then(|(s, w)| with_chain(quiet, |c| overrides::lib(s, c, w, quiet, &mut HostLog)));
+    unsafe { give(text, out) }
+}
+
+/// One UTF-8 text in.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct Text {
+    pub ptr: *const u8,
+    pub len: usize,
+}
+
+/// An overridable pair in.
+#[repr(C)]
+pub struct PairIn {
+    pub vs_ref: Text,
+    pub vs: Text,
+    pub fs_ref: Text,
+    pub fs: Text,
+    /// What the log calls the pair.
+    pub what: Text,
+    /// Hold the log lines back.
+    pub quiet: u8,
+    /// Go back to the embedded pair when an override reads a uniform block's terms loose.
+    pub check: u8,
+}
+
+/// [`cxrs_shd_pair`] wrote `*vs`.
+pub const PAIR_VS: u8 = 1;
+/// [`cxrs_shd_pair`] wrote `*fs`.
+pub const PAIR_FS: u8 = 2;
+/// A stage override won either stage.
+pub const PAIR_STAGED: u8 = 4;
+
+/// The pair `args` names once the chain has had its say: the stage overrides, then the libraries inside whichever text
+/// won. A stage that is no longer its embedded text is written to its out and marked in the answer's `PAIR_*` bits.
+/// **Thread:** game.
+///
+/// # Safety
+/// `args` readable and every text in it valid for its length; `vs` and `fs` writable.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_shd_pair(args: *const PairIn, vs: *mut P16GlslBuf, fs: *mut P16GlslBuf) -> u8 {
+    if !out_ok(vs) || !out_ok(fs) || vs == fs || !out_ok(args.cast_mut()) {
+        return 0;
+    }
+    unsafe {
+        vs.write(P16GlslBuf::default());
+        fs.write(P16GlslBuf::default());
+    }
+    let a = unsafe { &*args };
+    let text = |t: Text| unsafe { text_in(t.ptr, t.len) };
+    let (Some(vs_ref), Some(vs_text), Some(fs_ref), Some(fs_text), Some(what)) =
+        (text(a.vs_ref), text(a.vs), text(a.fs_ref), text(a.fs), text(a.what))
+    else {
+        return 0;
+    };
+    let v = Stage { resref: vs_ref, embedded: vs_text };
+    let f = Stage { resref: fs_ref, embedded: fs_text };
+    let quiet = a.quiet != 0;
+    let p = with_chain(quiet, |c| match a.check {
+        0 => overrides::read_pair(v, f, c, &mut HostLog),
+        _ => overrides::pair(v, f, c, what, quiet, &mut HostLog),
+    });
+    let staged = if p.staged { PAIR_STAGED } else { 0 };
+    unsafe { give(p.vs, vs) * PAIR_VS | give(p.fs, fs) * PAIR_FS | staged }
+}
+
+/// 1 when every Alloy uniform block `src` reads is the one the extender fills, `embedded` being the shipped text it
+/// stands in for; 0 when it is not, or for a bad argument. **Thread:** any.
+///
+/// # Safety
+/// `embedded` and `src` valid for their lengths.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_shd_blocks_safe(
+    embedded: *const u8,
+    embedded_len: usize,
+    src: *const u8,
+    src_len: usize,
+) -> u8 {
+    let args = unsafe { text_in(embedded, embedded_len) }.zip(unsafe { text_in(src, src_len) });
+    u8::from(args.is_some_and(|(e, s)| overrides::blocks_safe(e, s, &mut HostLog)))
+}
+
+/// [`cxrs_shd_blocks_safe`] for the `CxPass` block alone. **Thread:** any.
+///
+/// # Safety
+/// `src` valid for `len` bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_shd_pass_safe(src: *const u8, len: usize) -> u8 {
+    u8::from(unsafe { text_in(src, len) }.is_some_and(|s| overrides::pass_safe(s, &mut HostLog)))
 }
 
 #[cfg(test)]
@@ -162,25 +317,25 @@ mod tests {
         s
     }
 
-    /// Answers `cx_leaf` with the text `ctx` points at, and nothing else.
+    const LEAF: &str = "new";
+
+    /// Answers `cx_leaf` with [`LEAF`], and nothing else.
     unsafe extern "C" fn leaf(ctx: usize, name: *const u8, len: usize, reply: *mut Reply) {
-        let text = unsafe { *core::ptr::with_exposed_provenance::<&str>(ctx) };
+        assert_eq!(ctx, 7);
         if unsafe { text_in(name, len) } == Some("cx_leaf") {
-            assert_eq!(unsafe { cxrs_shd_reply(reply, text.as_ptr(), text.len()) }, 1);
+            assert_eq!(unsafe { cxrs_shd_reply(reply, LEAF.as_ptr(), LEAF.len()) }, 1);
         }
     }
 
     #[test]
     fn a_library_is_swapped_through_the_callback() {
         const SRC: &str = "a\n//@cx-lib cx_leaf\nold\n//@cx-end cx_leaf\nb";
-        let text = "new";
-        let ctx = (&raw const text).expose_provenance();
         let mut out = P16GlslBuf::default();
-        assert_eq!(unsafe { cxrs_shd_content(SRC.as_ptr(), SRC.len(), Some(leaf), ctx, &mut out) }, 1);
-        assert_eq!(take(out), SRC.replace("old", "new"));
+        assert_eq!(unsafe { cxrs_shd_content(SRC.as_ptr(), SRC.len(), Some(leaf), 7, &mut out) }, 1);
+        assert_eq!(take(out), SRC.replace("old", LEAF));
         let other = SRC.replace("cx_leaf", "cx_other");
         let mut out = P16GlslBuf::default();
-        assert_eq!(unsafe { cxrs_shd_content(other.as_ptr(), other.len(), Some(leaf), ctx, &mut out) }, 0);
+        assert_eq!(unsafe { cxrs_shd_content(other.as_ptr(), other.len(), Some(leaf), 7, &mut out) }, 0);
         assert!(out.ptr.is_null());
     }
 
@@ -190,8 +345,8 @@ mod tests {
         let n = unsafe { cxrs_shd_names(&mut out) };
         let names = take(out);
         assert_eq!(names.lines().count(), n);
-        assert!(names.lines().any(|l| l == "cx_ownlit_fs.glsl"));
-        let name = "cx_ownlit_fs.glsl";
+        assert!(names.lines().any(|l| l == "cx_cast_fs.glsl"));
+        let name = "cx_cast_fs.glsl";
         for (expand, has) in [(0, "#include \""), (1, source::LIB_MARK)] {
             let mut out = P16GlslBuf::default();
             assert_eq!(unsafe { cxrs_shd_embedded(name.as_ptr(), name.len(), expand, &mut out) }, 1);
@@ -211,7 +366,14 @@ mod tests {
         let mut out = P16GlslBuf::default();
         unsafe {
             assert_eq!(cxrs_shd_reply(core::ptr::null_mut(), null, 0), 0);
-            assert_eq!(cxrs_shd_reply(&mut Reply::default(), [0xFFu8].as_ptr(), 1), 0);
+            assert_eq!(cxrs_shd_reply(&mut Reply::default(), null, 1), 0);
+            assert_eq!(cxrs_shd_set_source(None), 0);
+            assert_eq!(cxrs_shd_override(null, 1, 1, &mut out), 0);
+            assert_eq!(cxrs_shd_swap(null, 1, 1, &mut out), 0);
+            assert_eq!(cxrs_shd_lib(null, 1, null, 0, 1, &mut out), 0);
+            assert_eq!(cxrs_shd_blocks_safe(null, 1, null, 0), 0);
+            assert_eq!(cxrs_shd_pass_safe(null, 1), 0);
+            assert_eq!(cxrs_shd_pair(core::ptr::null(), &mut out, &mut P16GlslBuf::default()), 0);
             assert_eq!(cxrs_shd_embedded(null, 4, 1, &mut out), 0);
             assert_eq!(cxrs_shd_embedded(null, 4, 1, core::ptr::null_mut()), 0);
             assert_eq!(cxrs_shd_names(core::ptr::null_mut()), 0);
@@ -219,5 +381,38 @@ mod tests {
             assert_eq!(cxrs_shd_content(null, 0, None, 0, &mut out), 0);
         }
         assert!(out.ptr.is_null());
+    }
+
+    /// The one test here that registers a reader, which is for the process.
+    #[test]
+    fn a_pair_comes_through_the_reader() {
+        const OVER: &str = "#version 460 core\nvoid main() { }\n";
+        unsafe extern "C" fn read(kind: u32, name: *const u8, len: usize, _: u8, reply: *mut Reply) -> u32 {
+            if kind == chain::KIND_SHD && unsafe { text_in(name, len) } == Some("cx_f") {
+                assert_eq!(unsafe { cxrs_shd_reply(reply, OVER.as_ptr(), OVER.len()) }, 1);
+            }
+            0
+        }
+        assert_eq!(cxrs_shd_set_source(Some(read)), 1);
+        assert_eq!(cxrs_shd_set_source(Some(read)), 0);
+        cxrs_shd_edge();
+        let t = |s: &'static str| Text { ptr: s.as_ptr(), len: s.len() };
+        let args = PairIn {
+            vs_ref: t("cx_v"),
+            vs: t("void main() {}"),
+            fs_ref: t("cx_f"),
+            fs: t("old"),
+            what: t("test"),
+            quiet: 1,
+            check: 0,
+        };
+        let (mut vs, mut fs) = (P16GlslBuf::default(), P16GlslBuf::default());
+        assert_eq!(unsafe { cxrs_shd_pair(&args, &mut vs, &mut fs) }, PAIR_FS | PAIR_STAGED);
+        assert!(vs.ptr.is_null());
+        assert_eq!(take(fs), OVER);
+        let mut out = P16GlslBuf::default();
+        assert_eq!(unsafe { cxrs_shd_override(b"cx_f".as_ptr(), 4, 1, &mut out) }, 1);
+        assert_eq!(take(out), OVER);
+        assert_eq!(unsafe { cxrs_shd_pair(&args, &mut vs, &mut vs) }, 0);
     }
 }
