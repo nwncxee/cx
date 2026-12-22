@@ -450,7 +450,7 @@ internal static unsafe partial class GuiPassVk
 
     /// <summary><paramref name="st"/> of the Rust pass, overrides first and the embedded stages when an override does not
     /// build: 0 or the refusal code, and the texts it loaded. A failed reload keeps the program that drew.</summary>
-    private static byte LoadStage(VkBackend vk, in GuiProgram st, ExtenderLog log, out bool fellBack, out string vs, out string fs)
+    internal static byte LoadStage(VkBackend vk, in GuiProgram st, ExtenderLog log, out bool fellBack, out string vs, out string fs)
     {
         fellBack = false;
         VkProgramText t = Text(in st, log, false, out vs, out fs), emb = Text(in st, log, true, out string embVs, out string embFs);

@@ -233,10 +233,7 @@ public sealed unsafe partial class AlloyRenderer
         string error = "the stage's text has no base to replace";
         byte[]? cs = text.Length == 0 ? null : VulkanToolchain.Compile(VkBackend.Translate(text), label, ShaderStage.Compute, out error);
         if (cs == null) log.Always($"AlloyRenderer: {label} did not compile -- {error}");
-        cs ??= [];
-        fixed (byte* p = cs)
-            return RustHost.cxrs_alloy_program_load(vk.Handle, RustHost.PassSsr, slot, p, (nuint)cs.Length, null, 0,
-                                                    last ? (byte)1 : (byte)0) == 0;
+        return ReflectedProgram.LoadCompute(vk, RustHost.PassSsr, slot, label, cs ?? [], last);
     }
 
     /// <summary>The half-resolution hi-Z: the SPD hi-Z <paramref name="src"/> whose base reduces the full-res depth by a

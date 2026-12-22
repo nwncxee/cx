@@ -184,7 +184,7 @@ internal static unsafe class SsaoPassVk
     /// swaps), translated and compiled for Vulkan -- or a SPIR-V <c>&lt;fsRef&gt;.shd</c> as the fragment module --
     /// handed to <paramref name="take"/>; an override that does not compile or that the device refuses falls back to
     /// the embedded stage. Empty SPIR-V, as the last text, for a pair nothing compiled: Rust marks the slot refused.</summary>
-    private static bool Overridable(string fsRef, string label, ExtenderLog log, Func<byte[], byte[], bool, bool> take)
+    internal static bool Overridable(string fsRef, string label, ExtenderLog log, Func<byte[], byte[], bool, bool> take)
     {
         string embVs = ShaderStages.Source(PostChain.ShdPostVs);
         string embFs = ShaderStages.Source(fsRef);

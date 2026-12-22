@@ -12,10 +12,11 @@ namespace CX.Alloy;
 
 /// <summary>What the shader path does rather than what it makes: which copy of a stage wins and in what order they are
 /// asked for, what it refuses and in which words, and when it compiles. Rows of <see cref="ShaderOracle"/>'s table.</summary>
-internal static class ShaderOracleBehaviour
+internal static partial class ShaderOracleBehaviour
 {
     internal static IEnumerable<(string Name, string Value)> Rows(ExtenderLog log)
-        => ContentStages().Concat(Declarations()).Concat(Lookups(log)).Concat(Overrides(log)).Concat(Compiler()).Concat(Cache()).Concat(Modules(log));
+        => ContentStages().Concat(Declarations()).Concat(Lookups(log)).Concat(Overrides(log)).Concat(Compiler()).Concat(Cache()).Concat(Modules(log))
+                         .Concat(Ladders()).Concat(AuthoredModules()).Concat(Looks());
 
     // ---- content stages ----
 

@@ -22,6 +22,52 @@ internal static unsafe partial class PostStack
         string fs = HostedChain(0, quality, log, out _, out _);
         return PostChainVk.Text(StageSource(_fbpost, fs), FbPostStage.NativeId, log, out string why) ?? new VkProgramText { Error = why };
     }
+
+    /// <summary>Stage <paramref name="name"/> built as a frame builds it, again while a refusal asks for another try: how
+    /// each try ended.</summary>
+    internal static string OracleBuild(string name, ExtenderLog log)
+    {
+        Stage st = Array.Find(_stages, s => s.Name == name)!;
+        bool failed = st.Failed;
+        var told = new List<string>();
+        try
+        {
+            st.Failed = false;
+            var v = new StageVk();
+            for (int tries = 0; !v.Tried && tries < 4; tries++)
+            {
+                Build(null!, st, v, log);
+                told.Add(v.Ready ? $"ready{(v.Native >= 0 ? $", native, {v.Binds.Length} image(s)" : "")}"
+                                 : st.Failed ? "sits the session out" : v.Tried ? "not built" : "tries again");
+            }
+            return string.Join(", then ", told);
+        }
+        finally { st.Failed = failed; }
+    }
+
+    /// <summary>The fused sharpen and vibrance stage: whether it is used and loaded.</summary>
+    internal static string OracleSharpVib(ExtenderLog log)
+    {
+        var s = new StackVkState();
+        return SharpVibReady(null!, s, log) ? "ready" : s.SharpVibStock ? "refused" : "not fused";
+    }
+}
+
+internal static unsafe partial class Unseen
+{
+    /// <summary>What a module whose chain answers <paramref name="file"/> for the look wears.</summary>
+    internal static string OracleLook(string? file, bool chainUp, ExtenderLog log)
+    {
+        UnseenLookState saved = _look;
+        try
+        {
+            _look = new UnseenLookState();
+            string? worn = LookFile(log, chainUp, r => r == LookRef ? file : null);
+            return $"{(worn == null ? "stock" : "worn")}, {(_look.Asked ? "asked" : "not asked")}, opacity {_look.Look.Opacity * 100f:F0}, "
+                 + $"{(_look.Look.Glow ? "glow" : "no glow")}, library {ShaderOracle.Short(Worn())}";
+        }
+        finally { _look = saved; }
+    }
 }
 
 internal static unsafe partial class StageResources

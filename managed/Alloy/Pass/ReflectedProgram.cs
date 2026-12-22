@@ -16,6 +16,28 @@ namespace CX.Alloy;
 /// learns of the refusal the same way. Cold: once per program load.</summary>
 internal static unsafe class ReflectedProgram
 {
+    /// <summary>One program as it is handed over: the pass, its slot (the GUI pass's program id), the modules, empty for a
+    /// text that did not compile, and whether it is the last text the caller has.</summary>
+    internal readonly record struct Offer(byte Pass, uint Slot, string Label, byte[] Vs, byte[] Fs, bool Last);
+
+    /// <summary>Who takes the programs.</summary>
+    internal sealed class HandOver
+    {
+        /// <summary>Self-check seam: takes each program in place of Rust, and answers its code; null in the client.</summary>
+        public Func<Offer, byte>? Taker;
+    }
+
+    internal static readonly HandOver Over = new();
+
+    /// <summary>Compute stage <paramref name="cs"/> into slot <paramref name="slot"/> of pass <paramref name="pass"/>; empty
+    /// is a refusal, for good under <paramref name="last"/>. False when the slot did not take it.</summary>
+    internal static bool LoadCompute(VkBackend vk, byte pass, byte slot, string label, byte[] cs, bool last)
+    {
+        if (Over.Taker is { } take) return take(new Offer(pass, slot, label, cs, [], last)) == 0;
+        fixed (byte* p = cs)
+            return RustHost.cxrs_alloy_program_load(vk.Handle, pass, slot, p, (nuint)cs.Length, null, 0, last ? (byte)1 : (byte)0) == 0;
+    }
+
     /// <summary>Slot <paramref name="slot"/> of pass <paramref name="pass"/> (<c>RustHost.Pass*</c>) from its
     /// translated text <paramref name="t"/>. <paramref name="last"/>: the caller has no other text for the slot (an override failed and
     /// the shipped text did too), so a refusal is final. <paramref name="declared"/>, when given, takes the program's
@@ -43,7 +65,16 @@ internal static unsafe class ReflectedProgram
         }
         if (vb == null || fb == null) { vb = []; fb = []; }
         else declared?.AddRange(t.Opaques);
+        byte rc = Over.Taker is { } take
+            ? take(new Offer(pass, pass == RustHost.PassGui ? guiId : slot, label, vb, fb, last))
+            : ToRust(vk, pass, slot, guiId, accum, t, vb, fb, label, last);
+        if (rc != 0 && vb.Length != 0) log.Always($"ReflectedProgram: {label} was REFUSED by its pass ({rc})");
+        return rc;
+    }
 
+    private static byte ToRust(VkBackend vk, byte pass, byte slot, uint guiId, bool accum, VkProgramText t, byte[] vb, byte[] fb,
+                               string label, bool last)
+    {
         var names = new StringBuilder();
         uint at = 0;
         RustAlloySpan Put(string s)
@@ -64,7 +95,6 @@ internal static unsafe class ReflectedProgram
         }
         byte[] nameBytes = Encoding.UTF8.GetBytes(names.ToString());
         byte[] labelBytes = Encoding.UTF8.GetBytes(label);
-        byte rc;
         fixed (byte* pv = vb, pf = fb, pn = nameBytes, pl = labelBytes)
         fixed (RustAlloyLoose* plo = loose)
         fixed (RustAlloyOpaque* po = opaques)
@@ -75,18 +105,17 @@ internal static unsafe class ReflectedProgram
                 Loose = plo, LooseN = (nuint)loose.Length, Opaques = po, OpaqueN = (nuint)opaques.Length,
                 Names = pn, NamesLen = (nuint)nameBytes.Length, Label = pl, LabelLen = (nuint)labelBytes.Length,
             };
-            rc = pass == RustHost.PassGui
+            return pass == RustHost.PassGui
                 ? RustHost.cxrs_alloy_gui_load(vk.Handle, guiId, &src, accum ? (byte)1 : (byte)0, last ? (byte)1 : (byte)0)
                 : RustHost.cxrs_alloy_program_load_reflected(vk.Handle, pass, slot, &src, last ? (byte)1 : (byte)0);
         }
-        if (rc != 0 && vb.Length != 0) log.Always($"ReflectedProgram: {label} was REFUSED by its pass ({rc})");
-        return rc;
     }
 
     /// <summary>Tells slot <paramref name="slot"/> the caller has no program for it this time (a text refused before
     /// translation): empty modules, which Rust refuses as any failed text. The refusal code.</summary>
     internal static byte Refuse(VkBackend vk, byte pass, byte slot, string label, bool last)
     {
+        if (Over.Taker is { } take) return take(new Offer(pass, slot, label, [], [], last));
         byte[] labelBytes = Encoding.UTF8.GetBytes(label);
         fixed (byte* pl = labelBytes)
         {

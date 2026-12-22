@@ -349,7 +349,7 @@ internal static unsafe partial class PostChainVk
 
     /// <summary>The resolve stage (<c>cx_resolve_fs</c> over the full-screen vertex stage), handed to Rust: the override
     /// first, then (logged) the embedded texts when it did not build. Cold: once per device and shader reload.</summary>
-    private static void LoadResolve(VkBackend vk, ExtenderLog log)
+    internal static void LoadResolve(VkBackend vk, ExtenderLog log)
         => LoadOverridable(vk, RustHost.PassResolve, 0, PostChain.ShdResolveFs, ResolveSource(), "the resolve", log);
 
     /// <summary>The resolve as shipped.</summary>
@@ -402,7 +402,7 @@ internal static unsafe partial class PostChainVk
 
     /// <summary>Fragment bloom stage <paramref name="slot"/> handed to Rust: the override first, then (logged) the embedded
     /// texts when it did not build. Cold: once per device and shader reload.</summary>
-    private static void LoadStage(VkBackend vk, byte slot, ExtenderLog log)
+    internal static void LoadStage(VkBackend vk, byte slot, ExtenderLog log)
     {
         PostSource shipped = BloomSource(slot, out string fsRef);
         LoadOverridable(vk, RustHost.PassBloom, slot, fsRef, in shipped, shipped.Label, log);
@@ -454,7 +454,7 @@ internal static unsafe partial class PostChainVk
     /// here rather than left to the pipeline, since the defines have to reach the text that is built; one that does not
     /// take its group from the define, or that does not build, falls back to the embedded stage, logged. Cold: once per
     /// device, shader reload and tile.</summary>
-    private static void LoadChain(VkBackend vk, Format fmt, int group, ExtenderLog log)
+    internal static void LoadChain(VkBackend vk, Format fmt, int group, ExtenderLog log)
     {
         string embedded = ShaderStages.Source(PostChain.ShdBloomCs);
         string over = ShaderResource.Override(PostChain.ShdBloomCs, log) ?? embedded;
@@ -487,10 +487,7 @@ internal static unsafe partial class PostChainVk
         const string Label = "bloom compute";
         byte[]? cs = VulkanToolchain.Compile(VkBackend.Translate(text), Label, ShaderStage.Compute, out string error);
         if (cs == null) log.Always($"PostChainVk: {Label} did not compile -- {error}");
-        cs ??= [];
-        fixed (byte* p = cs)
-            return RustHost.cxrs_alloy_program_load(vk.Handle, RustHost.PassBloom, 0, p, (nuint)cs.Length, null, 0,
-                                                    last ? (byte)1 : (byte)0) == 0;
+        return ReflectedProgram.LoadCompute(vk, RustHost.PassBloom, RustHost.BloomSlotChain, Label, cs ?? [], last);
     }
 
     /// <summary><paramref name="src"/> with the tile and, where the levels are packed, the qualifier spliced in. A

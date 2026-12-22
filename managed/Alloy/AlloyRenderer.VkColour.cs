@@ -738,6 +738,14 @@ public sealed unsafe partial class AlloyRenderer
                                    bool embeddedOnly = false, bool allowEmbeddedFallback = true, VkProg? reuse = null)
     {
         bool lit = id is VkPrograms.Id.Lit or VkPrograms.Id.LitDeferred or VkPrograms.Id.LitBlended or VkPrograms.Id.LitOitFoliage or VkPrograms.Id.LitGlow or VkPrograms.Id.Decal;
+        return VkBuild(id, log, embeddedOnly, allowEmbeddedFallback, reuse, t => VkBuild(vk, t, $"{id}", lit, log));
+    }
+
+    /// <summary>The order <see cref="VkBuild(VkBackend, VkPrograms.Id, ExtenderLog, bool, bool, VkProg?)"/> tries a program's
+    /// texts in, each through <paramref name="build"/>.</summary>
+    private static VkProg? VkBuild(VkPrograms.Id id, ExtenderLog log, bool embeddedOnly, bool allowEmbeddedFallback, VkProg? reuse,
+                                   Func<VkProgramText, VkProg?> build)
+    {
         (string Vs, string Fs)? gl = VkPrograms.GlText(id, log, embeddedOnly);
         if (reuse != null && gl is { } g && reuse.Embedded == embeddedOnly
             && string.Equals(reuse.GlVs, g.Vs, StringComparison.Ordinal)
@@ -753,7 +761,7 @@ public sealed unsafe partial class AlloyRenderer
             if (gl is { } g1) { reuse.GlVs = g1.Vs; reuse.GlFs = g1.Fs; }
             return reuse;
         }
-        VkProg? p = VkBuild(vk, t, $"{id}", lit, log);
+        VkProg? p = build(t);
         (string Vs, string Fs)? builtGl = gl;
         bool usedFallback = embeddedOnly;
         if (p == null && !embeddedOnly && !Programs.State.OverrideStub)
@@ -763,7 +771,7 @@ public sealed unsafe partial class AlloyRenderer
             VkProgramText stub = stubGl is { } sg ? VkPrograms.TranslateGl(id, sg.Vs, sg.Fs) : t;
             if (stub.Vs != t.Vs || stub.Fs != t.Fs)
             {
-                VkProg? stubProg = VkBuild(vk, stub, $"{id}", lit, log);
+                VkProg? stubProg = build(stub);
                 if (stubProg != null)
                 {
                     log.Always($"AlloyRenderer: the server's inc_target.shd does not compile in Alloy's {id} program -- Alloy's "
@@ -789,7 +797,7 @@ public sealed unsafe partial class AlloyRenderer
             {
                 log.Always($"AlloyRenderer: {id}'s shader override did not build (logged above) -- falling back to the embedded stage");
                 NotePassShaderFallback(id.ToString());
-                p = VkBuild(vk, emb, $"{id}", lit, log);
+                p = build(emb);
                 if (p != null) { usedFallback = true; builtGl = embGl; }
             }
         }
@@ -911,15 +919,24 @@ public sealed unsafe partial class AlloyRenderer
         return true;
     }
 
+    /// <summary>A program's two stages compiled; false, logged, for a text the translator or the toolchain refused.</summary>
+    private static bool VkCompile(VkProgramText t, string label, ExtenderLog log, out byte[] vs, out byte[] fs)
+    {
+        vs = fs = [];
+        if (t.Error != null) { log.Always($"AlloyRenderer: the Vulkan {label} program did not translate -- {t.Error}"); return false; }
+        byte[]? v = VulkanToolchain.Compile(VkBackend.Translate(t.Vs), $"vk {label} vs", ShaderStage.Vertex, out string ve);
+        byte[]? f = VulkanToolchain.Compile(VkBackend.Translate(t.Fs), $"vk {label} fs", ShaderStage.Fragment, out string fe);
+        if (v == null || f == null) { log.Always($"AlloyRenderer: the Vulkan {label} program did not compile -- {(v == null ? ve : fe)}"); return false; }
+        (vs, fs) = (v, f);
+        return true;
+    }
+
     /// <summary>One program: translated, compiled once to SPIR-V for both its module and its reflection, its loose
     /// block laid out, and its location tables resolved against that layout -- the lit table when
     /// <paramref name="lit"/>.</summary>
     private static VkProg? VkBuild(VkBackend vk, VkProgramText t, string label, bool lit, ExtenderLog log)
     {
-        if (t.Error != null) { log.Always($"AlloyRenderer: the Vulkan {label} program did not translate -- {t.Error}"); return null; }
-        byte[]? vs = VulkanToolchain.Compile(VkBackend.Translate(t.Vs), $"vk {label} vs", ShaderStage.Vertex, out string ve);
-        byte[]? fs = VulkanToolchain.Compile(VkBackend.Translate(t.Fs), $"vk {label} fs", ShaderStage.Fragment, out string fe);
-        if (vs == null || fs == null) { log.Always($"AlloyRenderer: the Vulkan {label} program did not compile -- {(vs == null ? ve : fe)}"); return null; }
+        if (!VkCompile(t, label, log, out byte[] vs, out byte[] fs)) return null;
         var p = new VkProg { Lit = lit, Label = label, SrcVs = t.Vs, SrcFs = t.Fs, Opaques = t.Opaques.ToArray(),
                           Refl = t.Fs.Contains("oReflN", StringComparison.Ordinal) && !t.Fs.Contains("#define CX_BLENDED_LIT", StringComparison.Ordinal),
                           React = t.Fs.Contains("fragReact", StringComparison.Ordinal),

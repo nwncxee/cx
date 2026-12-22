@@ -198,7 +198,16 @@ internal static unsafe class VanillaShader
     /// <summary>Is the winning copy of <paramref name="resref"/><c>.shd</c> CONTENT's -- a hak's, the module's,
     /// NWSync's or a loose file's -- rather than the game's own key-table copy?</summary>
     internal static bool FromContent(string resref)
-        => CX.Alloy.ResLocate.WinningKind(resref, ShaderResource.ResTypeShd) is not (0 or CX.Alloy.TexLoadRead.KindBif);
+        => Winner.Content?.Invoke(resref) ?? CX.Alloy.ResLocate.WinningKind(resref, ShaderResource.ResTypeShd) is not (0 or CX.Alloy.TexLoadRead.KindBif);
+
+    /// <summary>Whose copy of a file wins.</summary>
+    internal sealed class WinnerState
+    {
+        /// <summary>Self-check seam: answers <see cref="FromContent"/> where no game files do; null in the client.</summary>
+        public Func<string, bool>? Content;
+    }
+
+    internal static readonly WinnerState Winner = new();
 
     /// <summary>Content text <paramref name="text"/> reading GL's window depth, as the engine gives it: the world's depth is
     /// reversed, so each <c>texFBDepth</c> read goes through <c>cx_envblk</c>'s <c>CxGlDepth</c> family and a

@@ -136,7 +136,7 @@ internal static class ShaderOracleContent
         yield return Case.Pair("gui engine pair", GuiContent.EngineText(EngineVs, EngineFs, out _, out _));
     }
 
-    private const string ChainInc = "uniform float scriptableFloat1;\nvec3 CxOracleGrade(vec3 c) { return c * (1.0 + scriptableFloat1); }\n",
+    internal const string ChainInc = "uniform float scriptableFloat1;\nvec3 CxOracleGrade(vec3 c) { return c * (1.0 + scriptableFloat1); }\n",
         ChainFs = "#define SHADER_TYPE 2\n#include \"inc_common\"\n#include \"inc_oracle\"\nuniform sampler2D texFBColor;\nvoid main()\n{\n"
                 + "    vec4 c = texture2D(texFBColor, vVertexTexCoords);\n    gl_FragColor = vec4(CxOracleGrade(c.rgb), c.a);\n}\n",
         NativeFs = "#pragma cx_image cxGlare view 2 rgba16f\nuniform sampler2D cxGlare;\nvoid main() { gl_FragColor = texture(cxGlare, vec2(0.5)); }\n";

@@ -43,6 +43,22 @@ public sealed unsafe partial class AlloyRenderer
     internal static VkProgramText ShaderOracleDispatch(string resref, ExtenderLog log)
         => VkDefText(resref, null, "shader oracle", log) is ({ } t, _) ? t : new VkProgramText { Error = "record contract" };
 
+    /// <summary>Program <paramref name="id"/> by the renderer's own ladder, each text it tries compiled and then offered to
+    /// <paramref name="device"/> as (text, vertex module, fragment module): what drew, or null.</summary>
+    internal static string? ShaderOracleBuild(VkPrograms.Id id, ExtenderLog log, bool allowEmbeddedFallback, Func<VkProgramText, byte[], byte[], bool> device)
+        => VkBuild(id, log, false, allowEmbeddedFallback, null,
+                   t => VkCompile(t, $"{id}", log, out byte[] vs, out byte[] fs) && device(t, vs, fs) ? new VkProg() : null) is { } p
+            ? p.Embedded ? "the embedded program" : "the program" : null;
+
+    /// <summary>Dispatch <paramref name="resref"/> by its overridable build, its module offered to <paramref name="load"/>.</summary>
+    internal static string ShaderOracleDispatchBuild(string resref, string? define, ExtenderLog log, Func<byte[], bool, bool> load)
+        => VkDefBuild(null!, resref, define, "shader oracle dispatch", log, ShaderResource.Override(resref, log), out bool content, default, load) is { } st
+            ? $"{(content ? "the override" : "the embedded stage")}{(st.External ? ", external" : "")}" : "nothing";
+
+    /// <summary>The reflections' colour downsampler into its slot.</summary>
+    internal static void ShaderOracleSpd(ExtenderLog log)
+        => VkSsrLoadSpd(null!, RustHost.SsrSlotMip, "vk ssr colour chain", t => t, true, log);
+
     private static Case OracleDef(string resref, string? define, ExtenderLog log, VkPushTail tail = default)
     {
         string name = $"compute {resref}{(define == null ? "" : $" [{define.Replace("\n", ", ")}]")}";
