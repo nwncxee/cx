@@ -286,8 +286,8 @@ internal static unsafe partial class PostChainVk
                     return LevelImg(s, 0);
                 case RustHost.PassNeedPrograms:
                     if ((o.Need & 1 << RustHost.BloomSlotChain) != 0) LoadChain(vk, s.BloomFmt, o.Group, log);
-                    if ((o.Need & 1 << RustHost.BloomSlotDown) != 0) LoadStage(vk, RustHost.BloomSlotDown, PostChain.ShdBloomDownFs, "bloom downsample", log);
-                    if ((o.Need & 1 << RustHost.BloomSlotUp) != 0) LoadStage(vk, RustHost.BloomSlotUp, PostChain.ShdBloomUpFs, "bloom upsample", log);
+                    if ((o.Need & 1 << RustHost.BloomSlotDown) != 0) LoadStage(vk, RustHost.BloomSlotDown, log);
+                    if ((o.Need & 1 << RustHost.BloomSlotUp) != 0) LoadStage(vk, RustHost.BloomSlotUp, log);
                     break;
                 case RustHost.PassNeedRoom:
                     // the levels come to a third of level 0 past it, which is a quarter of the base
@@ -350,15 +350,22 @@ internal static unsafe partial class PostChainVk
     /// <summary>The resolve stage (<c>cx_resolve_fs</c> over the full-screen vertex stage), handed to Rust: the override
     /// first, then (logged) the embedded texts when it did not build. Cold: once per device and shader reload.</summary>
     private static void LoadResolve(VkBackend vk, ExtenderLog log)
+        => LoadOverridable(vk, RustHost.PassResolve, 0, PostChain.ShdResolveFs, ResolveSource(), "the resolve", log);
+
+    /// <summary>The resolve as shipped.</summary>
+    internal static PostSource ResolveSource()
+        => new(ShaderStages.Source(PostChain.ShdPostVs), ShaderStages.Source(PostChain.ShdResolveFs), "resolve", ResolveTail());
+
+    /// <summary>Slot <paramref name="slot"/> of <paramref name="pass"/> from fragment stage <paramref name="fsRef"/> over the
+    /// full-screen vertex stage: their overrides first, then (logged) <paramref name="shipped"/> when those did not build.</summary>
+    private static void LoadOverridable(VkBackend vk, byte pass, byte slot, string fsRef, in PostSource shipped, string named, ExtenderLog log)
     {
-        const string Label = "resolve";
-        string embVs = ShaderStages.Source(PostChain.ShdPostVs);
-        string embFs = ShaderStages.Source(PostChain.ShdResolveFs);
-        bool stock = ShaderTexts.Pair(PostChain.ShdPostVs, embVs, PostChain.ShdResolveFs, embFs, log, $"PostChainVk {Label}", out string vs, out string fs);
-        if (LoadReflected(vk, RustHost.PassResolve, 0, vs, fs, Label, stock, log, ResolveTail()) == 0 || stock) return;
-        log.Always($"PostChainVk: the {Label}'s override did not build (logged above) -- building the embedded stage");
-        AlloyRenderer.NotePassShaderFallback($"post {Label}");
-        LoadReflected(vk, RustHost.PassResolve, 0, embVs, embFs, Label, last: true, log, ResolveTail());
+        bool stock = ShaderTexts.Pair(PostChain.ShdPostVs, shipped.Vs, fsRef, shipped.Fs, log, $"PostChainVk {shipped.Label}",
+                                      out string vs, out string fs);
+        if (LoadReflected(vk, pass, slot, shipped with { Vs = vs, Fs = fs }, stock, log) == 0 || stock) return;
+        log.Always($"PostChainVk: {named}'s override did not build (logged above) -- building the embedded stage");
+        AlloyRenderer.NotePassShaderFallback($"post {shipped.Label}");
+        LoadReflected(vk, pass, slot, in shipped, last: true, log);
     }
 
     /// <summary><paramref name="t"/> by role for a Rust post pass, with the frame's noise, fog volume and overlay, this
@@ -393,36 +400,49 @@ internal static unsafe partial class PostChainVk
         return p;
     }
 
-    /// <summary>Fragment bloom stage <paramref name="fsRef"/> over the full-screen vertex stage, handed to Rust's bloom
-    /// slot <paramref name="slot"/>: the override first, then (logged) the embedded texts when it did not build. Cold:
-    /// once per device and shader reload.</summary>
-    private static void LoadStage(VkBackend vk, byte slot, string fsRef, string label, ExtenderLog log)
+    /// <summary>Fragment bloom stage <paramref name="slot"/> handed to Rust: the override first, then (logged) the embedded
+    /// texts when it did not build. Cold: once per device and shader reload.</summary>
+    private static void LoadStage(VkBackend vk, byte slot, ExtenderLog log)
     {
-        string embVs = ShaderStages.Source(PostChain.ShdPostVs);
-        string embFs = ShaderStages.Source(fsRef);
-        bool stock = ShaderTexts.Pair(PostChain.ShdPostVs, embVs, fsRef, embFs, log, $"PostChainVk {label}", out string vs, out string fs);
-        if (LoadReflected(vk, RustHost.PassBloom, slot, vs, fs, label, stock, log) == 0 || stock) return;
-        log.Always($"PostChainVk: {label}'s override did not build (logged above) -- building the embedded stage");
-        AlloyRenderer.NotePassShaderFallback($"post {label}");
-        LoadReflected(vk, RustHost.PassBloom, slot, embVs, embFs, label, last: true, log);
+        PostSource shipped = BloomSource(slot, out string fsRef);
+        LoadOverridable(vk, RustHost.PassBloom, slot, fsRef, in shipped, shipped.Label, log);
     }
 
-    /// <summary>A post program as a Rust pass's reflected slot: its sizing tokens expanded as GL's compile expands them,
-    /// its unbound samplers given units, then <see cref="ReflectedProgram.Load"/>. A program built from native stage
-    /// <paramref name="stage"/> gives that stage's images units too, and <paramref name="declared"/> takes its opaque
-    /// declarations. 0, or the refusal Rust answered (a text whose units clash reaches Rust as refused).</summary>
-    internal static byte LoadReflected(VkBackend vk, byte pass, byte slot, string vs, string fs, string label, bool last,
-                                       ExtenderLog log, VkPushTail pushTail = default, int stage = -1, List<VkOpaque>? declared = null)
+    /// <summary>Fragment bloom stage <paramref name="slot"/> as shipped, and the resref that overrides it.</summary>
+    internal static PostSource BloomSource(byte slot, out string fsRef)
     {
-        vs = ShaderResource.Tokens(vs);
-        fs = ShaderResource.Tokens(fs);
-        if (SharedUnit(fs) is { } clash) log.Always($"PostChainVk: post {label} puts {clash} -- BOTH read whichever image binds last");
-        if (StageResources.VkUnits(UnitsFor(fs), fs, stage, -1, StageResources.DrawImgUnits, out string why) is not { } units)
+        bool down = slot == RustHost.BloomSlotDown;
+        fsRef = down ? PostChain.ShdBloomDownFs : PostChain.ShdBloomUpFs;
+        return new(ShaderStages.Source(PostChain.ShdPostVs), ShaderStages.Source(fsRef), down ? "bloom downsample" : "bloom upsample");
+    }
+
+    /// <summary>A post program as its pass names it: its two stages' GL text, the label it is logged under and the
+    /// scalars it pushes.</summary>
+    internal readonly record struct PostSource(string Vs, string Fs, string Label, VkPushTail Tail = default);
+
+    /// <summary>Post program <paramref name="p"/> translated: its sizing tokens expanded as GL's compile expands them and
+    /// its unbound samplers given units, the images of native stage <paramref name="stage"/> too. Null, with
+    /// <paramref name="why"/>, when two of its units clash.</summary>
+    internal static VkProgramText? Text(in PostSource p, int stage, ExtenderLog log, out string why)
+    {
+        string vs = ShaderResource.Tokens(p.Vs), fs = ShaderResource.Tokens(p.Fs);
+        if (SharedUnit(fs) is { } clash) log.Always($"PostChainVk: post {p.Label} puts {clash} -- BOTH read whichever image binds last");
+        return StageResources.VkUnits(UnitsFor(fs), fs, stage, -1, StageResources.DrawImgUnits, out why) is { } units
+            ? VkGlsl.Translate(vs, fs, units, pushTail: p.Tail) : null;
+    }
+
+    /// <summary>Post program <paramref name="p"/> as a Rust pass's reflected slot (<see cref="ReflectedProgram.Load"/>),
+    /// built from native stage <paramref name="stage"/> when it has one. <paramref name="declared"/> takes its opaque
+    /// declarations. 0, or the refusal Rust answered (a text whose units clash reaches Rust as refused).</summary>
+    internal static byte LoadReflected(VkBackend vk, byte pass, byte slot, in PostSource p, bool last,
+                                       ExtenderLog log, int stage = -1, List<VkOpaque>? declared = null)
+    {
+        if (Text(in p, stage, log, out string why) is not { } t)
         {
-            log.Always($"PostChainVk: post {label} -- {why}");
-            return ReflectedProgram.Refuse(vk, pass, slot, $"post {label}", last);
+            log.Always($"PostChainVk: post {p.Label} -- {why}");
+            return ReflectedProgram.Refuse(vk, pass, slot, $"post {p.Label}", last);
         }
-        return ReflectedProgram.Load(vk, pass, slot, vs, fs, units, $"post {label}", last, log, pushTail, declared);
+        return ReflectedProgram.Load(vk, pass, slot, t, $"post {p.Label}", last, log, declared);
     }
 
     /// <summary>The defines that hand <c>cx_bloom_cs</c> the tile the dispatch counts groups by and, where the
@@ -636,20 +656,12 @@ internal static unsafe partial class PostChainVk
     /// golden records several in one engine frame.</summary>
     internal static uint Gen => _s.Gen;
 
-    /// <summary>Post program <paramref name="label"/> from its two stages' GL text, its sizing tokens expanded as GL's
-    /// compile expands them, translated and compiled. Null (logged) when a step refused.</summary>
-    internal static GuiVkProg? Program(VkBackend vk, string vs, string fs, string label, Action<GuiVkProg> locate, ExtenderLog log,
-                                       VkPushTail pushTail = default)
+    /// <summary>Post program <paramref name="p"/> translated and compiled. Null (logged) when a step refused.</summary>
+    internal static GuiVkProg? Program(VkBackend vk, in PostSource p, Action<GuiVkProg> locate, ExtenderLog log)
     {
-        vs = ShaderResource.Tokens(vs);
-        fs = ShaderResource.Tokens(fs);
-        if (SharedUnit(fs) is { } clash) log.Always($"PostChainVk: post {label} puts {clash} -- BOTH read whichever image binds last");
-        if (StageResources.VkUnits(UnitsFor(fs), fs, -1, -1, StageResources.DrawImgUnits, out string why) is not { } units)
-        {
-            log.Always($"PostChainVk: post {label} -- {why}");
-            return null;
-        }
-        return GuiVkProg.Build(vk, vs, fs, units, $"post {label}", locate, log, pushTail);
+        if (Text(in p, -1, log, out string why) is { } t) return GuiVkProg.Build(vk, t, $"post {p.Label}", locate, log);
+        log.Always($"PostChainVk: post {p.Label} -- {why}");
+        return null;
     }
 
     /// <summary>Two samplers <paramref name="fs"/> declares that <see cref="Units"/> puts on one unit, as

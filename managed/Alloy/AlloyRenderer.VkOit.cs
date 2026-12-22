@@ -93,22 +93,28 @@ public sealed unsafe partial class AlloyRenderer
     private static void VkOitLoad(VkBackend vk, byte need, ExtenderLog log)
     {
         if ((need & (1 << RustHost.OitSlotResolve)) != 0)
-            PostChainVk.LoadReflected(vk, RustHost.PassOit, RustHost.OitSlotResolve, PostChain.FullscreenVs, OitPass.OitResolveFs,
-                                      "oit resolve", last: true, log);
+            PostChainVk.LoadReflected(vk, RustHost.PassOit, RustHost.OitSlotResolve, VkOitSource(RustHost.OitSlotResolve), last: true, log);
         if ((need & (1 << RustHost.OitSlotReact)) != 0)
-            PostChainVk.LoadReflected(vk, RustHost.PassOit, RustHost.OitSlotReact, PostChain.FullscreenVs,
-                                      ShaderStages.WithDefine(OitPass.OitResolveFs, "CX_OIT_REACT_ONLY 1"), "oit reactive", last: true, log);
+            PostChainVk.LoadReflected(vk, RustHost.PassOit, RustHost.OitSlotReact, VkOitSource(RustHost.OitSlotReact), last: true, log);
         if ((need & (1 << RustHost.OitSlotComposite)) != 0)
         {
             const string label = "vk oit resolve compute";
-            string src = ShaderStages.WithDefine(ShaderResource.Tokens(ShaderSource.Get("cx_oitresolve_cs.glsl")),
-                                                 $"CX_OITRESOLVE_GROUP {_vkOit.Group}");
-            byte[]? cs = VulkanToolchain.Compile(VkBackend.Translate(src), label, ShaderStage.Compute, out string error);
+            byte[]? cs = VulkanToolchain.Compile(VkBackend.Translate(VkOitResolveText(_vkOit.Group)), label, ShaderStage.Compute, out string error);
             if (cs == null) log.Always($"AlloyRenderer: {label} did not compile -- {error}");
             VkOitLoadCs(vk, RustHost.OitSlotComposite, cs ?? [], last: true);
         }
         vk.WakeLinkerIfQueued();
     }
+
+    /// <summary>The composite's full-screen program for <paramref name="slot"/>: the resolve, or its reactive mask alone.</summary>
+    private static PostChainVk.PostSource VkOitSource(byte slot)
+        => slot == RustHost.OitSlotResolve
+            ? new(PostChain.FullscreenVs, OitPass.OitResolveFs, "oit resolve")
+            : new(PostChain.FullscreenVs, ShaderStages.WithDefine(OitPass.OitResolveFs, "CX_OIT_REACT_ONLY 1"), "oit reactive");
+
+    /// <summary>The compute composite at workgroup side <paramref name="group"/>, in Vulkan GLSL.</summary>
+    private static string VkOitResolveText(int group)
+        => ShaderStages.WithDefine(ShaderResource.Tokens(ShaderSource.Get("cx_oitresolve_cs.glsl")), $"CX_OITRESOLVE_GROUP {group}");
 
     /// <summary>A compute stage's SPIR-V into Rust's slot; empty is a refusal (for good under <paramref name="last"/>).</summary>
     private static bool VkOitLoadCs(VkBackend vk, byte slot, byte[] spirv, bool last)

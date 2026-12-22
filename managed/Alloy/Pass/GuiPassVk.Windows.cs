@@ -160,6 +160,13 @@ internal static unsafe partial class GuiPassVk
         }
     }
 
+    /// <summary>The program CX's windows draw <paramref name="kind"/> with.</summary>
+    internal static VkProgramText WindowText(UiDrawKind kind)
+        => VkGlsl.Translate(Vk460(TextRig.VertexText), Vk460(TextRig.FragmentText(kind)), new Dictionary<string, uint>(StringComparer.Ordinal)
+        {
+            ["uTex"] = 0, ["uPal"] = 1, ["uDepth"] = TextureSlots.HiliteDepth,
+        });
+
     /// <summary>The window programs and the UI vertex layout (pos2, uv2, rgb3, alpha1), made on the first replay. A
     /// refusal is said once and CX's windows are NOT DRAWN on Vulkan for the session.</summary>
     private static bool WinEnsure(VkBackend vk, WinState w, ExtenderLog log)
@@ -172,18 +179,14 @@ internal static unsafe partial class GuiPassVk
             new(0, 2, VertexType.Float, 0), new(1, 2, VertexType.Float, 2 * sizeof(float)),
             new(2, 3, VertexType.Float, 4 * sizeof(float)), new(3, 1, VertexType.Float, 7 * sizeof(float)),
         ], stride, "ui windows"));
-        var units = new Dictionary<string, uint>(StringComparer.Ordinal)
-        {
-            ["uTex"] = 0, ["uPal"] = 1, ["uDepth"] = TextureSlots.HiliteDepth,
-        };
-        string vs = Vk460(TextRig.VertexText);
+        var texts = new VkProgramText[KindCount];
         if (!w.Layout.IsNull)
         {
             var batch = new List<(string Source, string Name, ShaderStage Kind)>(KindCount * 2);
             for (int k = 0; k < KindCount; k++)
             {
                 string label = $"{PipeFeatures.CxWindowProgram}{(UiDrawKind)k}";
-                VkProgramText t = VkGlsl.Translate(vs, Vk460(TextRig.FragmentText((UiDrawKind)k)), units);
+                VkProgramText t = texts[k] = WindowText((UiDrawKind)k);
                 if (t.Error != null) continue;
                 batch.Add((VkBackend.Translate(t.Vs), $"vk {label} vs", ShaderStage.Vertex));
                 batch.Add((VkBackend.Translate(t.Fs), $"vk {label} fs", ShaderStage.Fragment));
@@ -193,8 +196,8 @@ internal static unsafe partial class GuiPassVk
         w.Loaded = 0;
         for (int k = 0; k < KindCount && !w.Layout.IsNull; k++)
         {
-            if (ReflectedProgram.LoadGui(vk, RustHost.GuiProgWindow + (uint)k, vs, Vk460(TextRig.FragmentText((UiDrawKind)k)), units,
-                                         $"{PipeFeatures.CxWindowProgram}{(UiDrawKind)k}", false, true, log) != 0) break;
+            if (ReflectedProgram.LoadGui(vk, RustHost.GuiProgWindow + (uint)k, texts[k], $"{PipeFeatures.CxWindowProgram}{(UiDrawKind)k}",
+                                         false, true, log) != 0) break;
             w.Loaded++;
         }
         w.Ok = !w.Layout.IsNull && w.Loaded == KindCount;

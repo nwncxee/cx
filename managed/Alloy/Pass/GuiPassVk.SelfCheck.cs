@@ -98,7 +98,7 @@ internal static unsafe partial class GuiPassVk
         check.Expect(mvCover.Contains("if (k == 0) discard;", StringComparison.Ordinal)
                      && mvCover.Contains("d[j - 1] > v", StringComparison.Ordinal),
                      "cx_mvcover_f discards uncovered pixels and resolves half-covered depth in GUI ascending order");
-        Block(check, log, "model coverage seed", full, Text("cx_a2cseed_f.glsl", log), SeedUnits(), [], requireBlock: false);
+        Block(check, log, "model coverage seed", full, Text("cx_a2cseed_f.glsl", log), CoverSeedUnits, [], requireBlock: false);
         Block(check, log, "model coverage resolve", full, mvCover,
               new Dictionary<string, uint>(StringComparer.Ordinal), [], requireBlock: false);
         CheckWeighted(check, log, Text("cx_gui_f.glsl", log));

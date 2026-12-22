@@ -192,24 +192,25 @@ public sealed unsafe partial class AlloyRenderer
     private static void VkSsrLoad(VkBackend vk, byte need, int dryGroup, ExtenderLog log)
     {
         if ((need & (1 << RustHost.SsrSlotHiZ)) != 0)
-            VkSsrLoadSpd(vk, RustHost.SsrSlotHiZ, "vk ssr hi-Z", t => ShaderStages.WithDefine(t, SpdHiZ), true, log);
+            VkSsrLoadSpd(vk, RustHost.SsrSlotHiZ, "vk ssr hi-Z", SpdHiZText, true, log);
         if ((need & (1 << RustHost.SsrSlotHiZHalf)) != 0)
             VkSsrLoadSpd(vk, RustHost.SsrSlotHiZHalf, "vk ssr hi-Z half", VkSsrHiZHalfText, false, log);
         if ((need & (1 << RustHost.SsrSlotMip)) != 0)
             VkSsrLoadSpd(vk, RustHost.SsrSlotMip, "vk ssr colour chain", t => t, true, log);
         if ((need & (1 << RustHost.SsrSlotDry)) != 0)
             VkSsrLoadCs(vk, RustHost.SsrSlotDry, VkSsrDryText(dryGroup), "vk ssr dry scan", true, log);
-        if ((need & (1 << RustHost.SsrSlotTrace)) != 0)
-            PostChainVk.LoadReflected(vk, RustHost.PassSsr, RustHost.SsrSlotTrace, PostChain.FullscreenVs,
-                                      ShaderSource.Get("cx_ssrtrace_f.glsl"), "ssr trace", last: true, log);
-        if ((need & (1 << RustHost.SsrSlotResolve)) != 0)
-            PostChainVk.LoadReflected(vk, RustHost.PassSsr, RustHost.SsrSlotResolve, PostChain.FullscreenVs,
-                                      ShaderSource.Get("cx_ssrres_f.glsl"), "ssr resolve", last: true, log);
-        if ((need & (1 << RustHost.SsrSlotHist)) != 0)
-            PostChainVk.LoadReflected(vk, RustHost.PassSsr, RustHost.SsrSlotHist, PostChain.FullscreenVs,
-                                      ShaderSource.Get("cx_ssrhist_f.glsl"), "ssr history", last: true, log);
+        foreach (byte slot in (ReadOnlySpan<byte>)[RustHost.SsrSlotTrace, RustHost.SsrSlotResolve, RustHost.SsrSlotHist])
+            if ((need & (1 << slot)) != 0) PostChainVk.LoadReflected(vk, RustHost.PassSsr, slot, VkSsrSource(slot), last: true, log);
         vk.WakeLinkerIfQueued();   // a pipeline linked from libraries left its optimised link queued
     }
+
+    /// <summary>The reflections' full-screen program for <paramref name="slot"/>.</summary>
+    private static PostChainVk.PostSource VkSsrSource(byte slot) => slot switch
+    {
+        RustHost.SsrSlotTrace => new(PostChain.FullscreenVs, ShaderSource.Get("cx_ssrtrace_f.glsl"), "ssr trace"),
+        RustHost.SsrSlotResolve => new(PostChain.FullscreenVs, ShaderSource.Get("cx_ssrres_f.glsl"), "ssr resolve"),
+        _ => new(PostChain.FullscreenVs, ShaderSource.Get("cx_ssrhist_f.glsl"), "ssr history"),
+    };
 
     /// <summary>A downsampler into <paramref name="slot"/>: the override's text through <paramref name="shape"/> first,
     /// then the embedded stage's. <paramref name="noted"/> counts an override that did not build as a pass's shader
@@ -254,7 +255,7 @@ public sealed unsafe partial class AlloyRenderer
                              + "               max(CxInvZ(texelFetch(uSrc, min(sp + ivec2(0, 1), lim), 0).r),\n"
                              + "                   CxInvZ(texelFetch(uSrc, min(sp + ivec2(1, 1), lim), 0).r)));\n"
                              + "}";
-        string hi = ShaderStages.WithDefine(src, SpdHiZ).Replace("\r\n", "\n");
+        string hi = SpdHiZText(src).Replace("\r\n", "\n");
         return hi.Contains(oldBase, StringComparison.Ordinal) ? hi.Replace(oldBase, newBase, StringComparison.Ordinal) : null;
     }
 

@@ -126,7 +126,7 @@ internal static partial class GpuGolden
         const string vs = Version + "flat out float vId;\nvoid main()\n{\n    int q = gl_VertexID / 6, k = gl_VertexID % 6;\n"
                         + "    vec2 c = vec2(k == 1 || k == 2 || k == 4 ? 1.0 : 0.0, k == 2 || k == 4 || k == 5 ? 1.0 : -1.0);\n"
                         + "    vId = float(q + 1);\n    gl_Position = vec4(c.x - float(1 - q), c.y, q == 0 ? 0.5 : -0.5, 1.0);\n}\n";
-        GuiVkProg? gui = GuiVkProg.Build(vk, vs, ZFs, new Dictionary<string, uint>(), "golden E5 gui", _ => { }, log);
+        GuiVkProg? gui = GuiVkProg.Build(vk, VkGlsl.Translate(vs, ZFs, new Dictionary<string, uint>()), "golden E5 gui", _ => { }, log);
         CasterPass.VkCastProg? cast = CasterPass.VkCastBuild(vk, vs, ZFs, "golden E5 caster", log);
         check.Expect(gui != null && cast != null, "E5: the GUI or caster stage did not build (logged above)");
         foreach ((string who, ShaderId v, ShaderId f) in (ReadOnlySpan<(string, ShaderId, ShaderId)>)

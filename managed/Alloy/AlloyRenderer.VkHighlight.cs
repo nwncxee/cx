@@ -247,15 +247,17 @@ public sealed unsafe partial class AlloyRenderer
             int bit = 1 << slot;
             if ((need & ~s.Handed & bit) == 0) continue;
             s.Handed |= bit;
-            (string fs, string label) = slot switch
-            {
-                RustHost.HlComp => (Highlight.HighlightCompFs, "highlight composite"),
-                RustHost.HlResolve => (Highlight.HighlightResolveFs, "highlight resolve"),
-                _ => (ShaderSource.Get(TriggerHighlight.Fs), "trigger highlight"),
-            };
-            PostChainVk.LoadReflected(vk, RustHost.PassHighlight, slot, PostChain.FullscreenVs, fs, label, last: true, log);
+            PostChainVk.LoadReflected(vk, RustHost.PassHighlight, slot, VkHlSource(slot), last: true, log);
         }
     }
+
+    /// <summary>The highlight's full-screen program for <paramref name="slot"/>.</summary>
+    private static PostChainVk.PostSource VkHlSource(byte slot) => slot switch
+    {
+        RustHost.HlComp => new(PostChain.FullscreenVs, Highlight.HighlightCompFs, "highlight composite"),
+        RustHost.HlResolve => new(PostChain.FullscreenVs, Highlight.HighlightResolveFs, "highlight resolve"),
+        _ => new(PostChain.FullscreenVs, ShaderSource.Get(TriggerHighlight.Fs), "trigger highlight"),
+    };
 
     /// <summary>The highlight's state on <paramref name="vk"/>, replaced whole when the device is another.</summary>
     private static VkHlState VkHlOwner(VkBackend vk)

@@ -109,22 +109,21 @@ internal static class ShaderOracleContent
     /// the engine compiles it.</summary>
     private static IEnumerable<Case> Gui(ExtenderLog log)
     {
-        var none = new Dictionary<string, uint>(StringComparer.Ordinal);
-        Case Twin(string name, string vs, string? fs, string why)
-            => Case.Pair(name, fs == null ? new VkProgramText { Error = why } : VkGlsl.Translate(vs, Pinned(fs), none));
-        string gui = GuiPassVk.Text("cx_gui_v.glsl", log);
-        string? noise = GuiContent.TwinFs("vslit", "cx_sc_twinnoise", [], n => n == "cx_sc_twinnoise" ? TwinNoise : null, log, out string w);
-        yield return Twin("gui twin", gui, noise, w);
+        const string Noise = "cx_sc_twinnoise", V = "cx_test_mdl_v", F = "cx_test_mdl_f";
+        static Case Twin(string name, VkProgramText? t)
+        {
+            if (t == null) return Case.Pair(name, new VkProgramText { Error = "refused (logged)" });
+            (t.Vs, t.Fs) = (Pinned(t.Vs), Pinned(t.Fs));
+            return Case.Pair(name, t);
+        }
+        yield return Twin("gui twin", GuiContent.TwinText("vslit", Noise, [], n => n == Noise ? TwinNoise : null, log, false, out string vs, out string fs));
         foreach (bool front in (bool[])[true, false])
-            yield return Twin(front ? "gui twin front" : "gui twin accumulation", gui, noise == null ? null : GuiPassVk.WeightedText(noise, front, log), w);
-        static string? Chain(string n) => n == "cx_test_mdl_v" ? ModelVs : n == "cx_test_mdl_f" ? ModelFs : null;
-        string head = ShaderSource.Get("cx_model_v.glsl");
-        ContentStage.Result vertex = ContentStage.ModelVertex("cx_test_mdl_v", "cx_test_mdl_f", Chain, head, log);
-        string vs = ShaderResource.Tokens(VanillaShader.Splice(head.Replace("//$MODEL-VERTEX", vertex.Host, StringComparison.Ordinal), log, "shader oracle", true, true));
-        string? fs = GuiContent.TwinFs("cx_test_mdl_v", "cx_test_mdl_f", vertex.Params, Chain, log, out w, vertex);
-        yield return Twin("gui model pair", Pinned(vs), fs, vertex.Refused ?? w);
-        yield return Case.Pair("gui engine pair", VkGlsl.Translate(GuiContent.Vulkan(GuiContent.Located(EngineVs)), GuiContent.Vulkan(EngineFs),
-                                                                   new Dictionary<string, uint>(StringComparer.Ordinal) { ["texUnit0"] = 0 }));
+            yield return Twin(front ? "gui twin front" : "gui twin accumulation", GuiPassVk.VariantText(vs, fs, front, log));
+        static string? Chain(string n) => n == V ? ModelVs : n == F ? ModelFs : null;
+        // the pair's lanes, which the renderer reads off the pair's facts
+        ContentStage.Param[] lanes = ContentStage.ModelVertex(V, F, Chain, ShaderSource.Get("cx_model_v.glsl"), log).Params;
+        yield return Twin("gui model pair", GuiContent.TwinText(V, F, lanes, Chain, log, true, out _, out _));
+        yield return Case.Pair("gui engine pair", GuiContent.EngineText(EngineVs, EngineFs, out _, out _));
     }
 
     private const string ChainInc = "uniform float scriptableFloat1;\nvec3 CxOracleGrade(vec3 c) { return c * (1.0 + scriptableFloat1); }\n",
@@ -150,12 +149,7 @@ internal static class ShaderOracleContent
                     StageResources.Prefix + FbPostStage.ChainStage when native => System.Text.Encoding.UTF8.GetBytes(NativeFs),
                     _ => null,
                 };
-                FbPostStage.Arm(0, 2);
-                string raw = FbPostStage.Hosting(ShaderStages.Source(FbPostStage.ShdFs), log);
-                string vs = ShaderResource.Tokens(ShaderStages.Source(PostChain.ShdPostVs)),
-                       fs = ShaderResource.Tokens(VanillaShader.Splice(raw, log, "shader oracle"));
-                t = StageResources.VkUnits(PostChainVk.UnitsFor(fs), fs, FbPostStage.NativeId, -1, StageResources.DrawImgUnits, out string why) is { } units
-                    ? VkGlsl.Translate(vs, fs, units) : new VkProgramText { Error = why };
+                t = PostStack.OracleHosted(2, log);
             }
             finally
             {

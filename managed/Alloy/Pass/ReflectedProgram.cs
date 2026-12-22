@@ -9,32 +9,30 @@ using CX.Rhi;
 namespace CX.Alloy;
 
 /// <summary>Hands a Rust pass one content-overridable program (<c>cx_alloy::reflect</c>): the override lookup
-/// stays with the caller, the text is translated by <see cref="VkGlsl"/> and compiled here, and Rust gets the two
+/// and the translation
+/// (<see cref="VkGlsl"/>) stay with the caller, the text is compiled here, and Rust gets the two
 /// modules with the translator's declarations, reflects <c>CxLoose</c> from those very modules and plans its
 /// bindings. A program whose text did not translate or compile reaches Rust as empty modules, so the pass's slot
 /// learns of the refusal the same way. Cold: once per program load.</summary>
 internal static unsafe class ReflectedProgram
 {
-    /// <summary>Slot <paramref name="slot"/> of pass <paramref name="pass"/> (<c>RustHost.Pass*</c>) from the
-    /// two stage texts. <paramref name="last"/>: the caller has no other text for the slot (an override failed and
+    /// <summary>Slot <paramref name="slot"/> of pass <paramref name="pass"/> (<c>RustHost.Pass*</c>) from its
+    /// translated text <paramref name="t"/>. <paramref name="last"/>: the caller has no other text for the slot (an override failed and
     /// the shipped text did too), so a refusal is final. <paramref name="declared"/>, when given, takes the program's
     /// opaque declarations as translated. 0, or the refusal code Rust answered.</summary>
-    internal static byte Load(VkBackend vk, byte pass, byte slot, string vs, string fs, IReadOnlyDictionary<string, uint> units,
-                              string label, bool last, ExtenderLog log, VkPushTail pushTail = default, List<VkOpaque>? declared = null)
-        => Hand(vk, pass, slot, 0, false, vs, fs, units, label, last, log, pushTail, declared);
+    internal static byte Load(VkBackend vk, byte pass, byte slot, VkProgramText t, string label, bool last, ExtenderLog log,
+                              List<VkOpaque>? declared = null)
+        => Hand(vk, pass, slot, 0, false, t, label, last, log, declared);
 
     /// <summary>Program <paramref name="id"/> of the GUI pass (<c>cx_alloy::gui</c>'s ids, <see cref="RustHost.GuiProgGui"/>
-    /// and on) from the two stage texts, as <see cref="Load"/> does; <paramref name="accum"/>: a weighted variant, which
+    /// and on) from its translated text, as <see cref="Load"/> does; <paramref name="accum"/>: a weighted variant, which
     /// writes the accumulation targets. 0, or the refusal code Rust answered.</summary>
-    internal static byte LoadGui(VkBackend vk, uint id, string vs, string fs, IReadOnlyDictionary<string, uint> units,
-                                 string label, bool accum, bool last, ExtenderLog log)
-        => Hand(vk, RustHost.PassGui, 0, id, accum, vs, fs, units, label, last, log, default, null);
+    internal static byte LoadGui(VkBackend vk, uint id, VkProgramText t, string label, bool accum, bool last, ExtenderLog log)
+        => Hand(vk, RustHost.PassGui, 0, id, accum, t, label, last, log, null);
 
-    private static byte Hand(VkBackend vk, byte pass, byte slot, uint guiId, bool accum, string vs, string fs,
-                             IReadOnlyDictionary<string, uint> units, string label, bool last, ExtenderLog log, VkPushTail pushTail,
-                             List<VkOpaque>? declared)
+    private static byte Hand(VkBackend vk, byte pass, byte slot, uint guiId, bool accum, VkProgramText t, string label, bool last,
+                             ExtenderLog log, List<VkOpaque>? declared)
     {
-        VkProgramText t = VkGlsl.Translate(vs, fs, units, pushTail: pushTail);
         byte[]? vb = null, fb = null;
         if (t.Error != null) log.Always($"ReflectedProgram: {label} did not translate -- {t.Error}");
         else

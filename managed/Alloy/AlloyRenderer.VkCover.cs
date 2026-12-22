@@ -99,13 +99,16 @@ public sealed unsafe partial class AlloyRenderer
     private static void VkCoverLoad(VkBackend vk, byte need, ExtenderLog log)
     {
         if ((need & (1 << RustHost.CoverSlotSeed)) != 0)
-            PostChainVk.LoadReflected(vk, RustHost.PassCover, RustHost.CoverSlotSeed, PostChain.FullscreenVs, CoverageLayer.SeedFs,
-                                      "a2c seed", last: true, log);
+            PostChainVk.LoadReflected(vk, RustHost.PassCover, RustHost.CoverSlotSeed, VkCoverSource(RustHost.CoverSlotSeed), last: true, log);
         if ((need & (1 << RustHost.CoverSlotResolve)) != 0)
-            PostChainVk.LoadReflected(vk, RustHost.PassCover, RustHost.CoverSlotResolve, PostChain.FullscreenVs,
-                                      CoverageLayer.ResolveFs, "a2c resolve", last: true, log);
+            PostChainVk.LoadReflected(vk, RustHost.PassCover, RustHost.CoverSlotResolve, VkCoverSource(RustHost.CoverSlotResolve), last: true, log);
         vk.WakeLinkerIfQueued();
     }
+
+    /// <summary>The coverage pass's program for <paramref name="slot"/>.</summary>
+    private static PostChainVk.PostSource VkCoverSource(byte slot)
+        => slot == RustHost.CoverSlotSeed ? new(PostChain.FullscreenVs, CoverageLayer.SeedFs, "a2c seed")
+                                          : new(PostChain.FullscreenVs, CoverageLayer.ResolveFs, "a2c resolve");
 
     /// <summary>The run, after the deferred walk lit the frame: depth-only seed and coverage tail in one multisampled
     /// pass (colour target fast-cleared to zero), then one unified resolve pass for colour, reactive mask, and

@@ -101,16 +101,24 @@ internal static unsafe partial class SmaaStage
     /// override first, then (logged) the embedded stage. Cold: once per level and reload.</summary>
     internal static bool LoadVk(VkBackend vk, byte slot, ExtenderLog log)
     {
-        bool edge = slot < RustHost.StackSmaaWeight;
-        Level = slot - (edge ? RustHost.StackSmaaEdge : RustHost.StackSmaaWeight);
-        string fsRef = edge ? ShdEdgeFs : ShdWeightFs, label = edge ? "SMAA edges" : "SMAA weights";
-        string vs = ShaderStages.Source(PostChain.ShdPostVs), embFs = ShaderStages.Source(fsRef);
-        bool stock = ShaderTexts.Pair(PostChain.ShdPostVs, vs, fsRef, embFs, log, label, out string v, out string f);
-        if (PostChainVk.LoadReflected(vk, RustHost.PassStack, slot, v, f, label, stock, log) == 0) return true;
+        PostChainVk.PostSource shipped = VkSource(slot, out string fsRef);
+        string label = shipped.Label;
+        bool stock = ShaderTexts.Pair(PostChain.ShdPostVs, shipped.Vs, fsRef, shipped.Fs, log, label, out string v, out string f);
+        if (PostChainVk.LoadReflected(vk, RustHost.PassStack, slot, shipped with { Vs = v, Fs = f }, stock, log) == 0) return true;
         if (stock) return false;
         AlloyRenderer.NotePassShaderFallback(label);
         log.Always($"SmaaStage: {label}'s override did not build (logged above) -- falling back to the embedded stage");
-        return PostChainVk.LoadReflected(vk, RustHost.PassStack, slot, vs, embFs, label, last: true, log) == 0;
+        return PostChainVk.LoadReflected(vk, RustHost.PassStack, slot, in shipped, last: true, log) == 0;
+    }
+
+    /// <summary>Stack slot <paramref name="slot"/>'s SMAA pass as shipped, and the resref that overrides it. The slot's
+    /// preset becomes <see cref="Level"/>, which the texts are made at.</summary>
+    internal static PostChainVk.PostSource VkSource(byte slot, out string fsRef)
+    {
+        bool edge = slot < RustHost.StackSmaaWeight;
+        Level = slot - (edge ? RustHost.StackSmaaEdge : RustHost.StackSmaaWeight);
+        fsRef = edge ? ShdEdgeFs : ShdWeightFs;
+        return new(ShaderStages.Source(PostChain.ShdPostVs), ShaderStages.Source(fsRef), edge ? "SMAA edges" : "SMAA weights");
     }
 
     /// <summary>The two embedded tables, uploaded once per device.</summary>

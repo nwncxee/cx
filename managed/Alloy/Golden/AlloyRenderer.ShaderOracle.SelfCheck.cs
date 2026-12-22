@@ -21,7 +21,7 @@ public sealed unsafe partial class AlloyRenderer
         foreach (Case c in OracleDispatches(log)) yield return c;
         foreach (Case c in OraclePlainDispatches()) yield return c;
         foreach (Case c in OracleEffects(log)) yield return c;
-        foreach (Case c in OraclePost()) yield return c;
+        foreach (Case c in OraclePost(log)) yield return c;
         foreach (Case c in OracleGui(log)) yield return c;
         foreach (Case c in OracleSkyEngine(log)) yield return c;
     }
@@ -81,23 +81,21 @@ public sealed unsafe partial class AlloyRenderer
     {
         yield return Case.Raw("plain frustum cull", CullPass.CullCs);
         yield return Case.Raw("plain rank sort", CullPass.SortCs);
-        string hiz = ShaderSource.Get("cx_hiz_c.glsl"), spd = ShaderStages.Source(SpdCs);
-        yield return Case.Raw("plain hi-Z level", hiz);
-        yield return Case.Raw("plain hi-Z first level", hiz.Replace(VkGlsl.Version, VkGlsl.Version + "#define CX_HIZ_FIRST\n"));
+        string spd = ShaderStages.Source(SpdCs);
+        yield return Case.Raw("plain hi-Z level", CullPassVk.HiZCs);
+        yield return Case.Raw("plain hi-Z first level", CullPassVk.HiZFirstCs);
         yield return Case.Raw("plain caster cull", CasterGather.GatherCs);
         yield return Case.Raw("plain layered caster cull", CasterGather.LayerCs);
         yield return Case.Raw("plain ssao half depth", SsaoPassVk.HalfDepthCs());
         yield return Case.Raw("plain halo occlusion", ShaderSource.Get(Halos.OccCs + ".glsl"));
         yield return Case.Raw("plain frame tap copy", FrameTap.ReadbackCs(FrameTap.ColourWords));
         yield return Case.Raw("plain spd", spd);
-        yield return Case.Raw("plain spd hi-Z", ShaderStages.WithDefine(spd, SpdHiZ));
+        yield return Case.Raw("plain spd hi-Z", SpdHiZText(spd));
         yield return Case.Raw("plain spd half hi-Z", VkSsrHiZHalfText(spd) ?? "#error the half hi-Z base was not found\n");
         foreach (int group in (int[])[8, 16])
         {
-            yield return Case.Raw($"plain oit resolve [group {group}]",
-                                  ShaderStages.WithDefine(ShaderResource.Tokens(ShaderSource.Get("cx_oitresolve_cs.glsl")), $"CX_OITRESOLVE_GROUP {group}"));
-            yield return Case.Raw($"plain display encode [group {group}]",
-                                  ShaderStages.WithDefine(ShaderResource.Tokens(ShaderSource.Get("cx_hdrspace_cs.glsl")), $"CX_HDRSPACE_GROUP {group}"));
+            yield return Case.Raw($"plain oit resolve [group {group}]", VkOitResolveText(group));
+            yield return Case.Raw($"plain display encode [group {group}]", VkHdrSpaceText(group));
             yield return Case.Raw($"plain ssr dry scan [group {group}]", VkSsrDryText(group));
             foreach (Format f in (Format[])[PackedColour.Packed, PackedColour.Wide])
                 yield return Case.Raw($"plain bloom [group {group}, {f}]", PostChainVk.BloomText(ShaderStages.Source(PostChain.ShdBloomCs), f, group));
@@ -153,67 +151,60 @@ public sealed unsafe partial class AlloyRenderer
                                   new Dictionary<string, uint>(StringComparer.Ordinal) { ["uId"] = 0 });
     }
 
-    private static Case OraclePostPair(string name, string vs, string fs, VkPushTail tail = default)
-    {
-        vs = ShaderResource.Tokens(vs);
-        fs = ShaderResource.Tokens(fs);
-        return Case.Pair("post " + name, VkGlsl.Translate(vs, fs, PostChainVk.UnitsFor(fs), pushTail: tail));
-    }
+    private static Case OraclePostCase(string name, in PostChainVk.PostSource p, ExtenderLog log)
+        => Case.Pair("post " + name, PostChainVk.Text(in p, -1, log, out string why) ?? new VkProgramText { Error = why });
 
     /// <summary>The full-screen chain. The hosted post chain is built at option mask 0 and each sharpen quality the
     /// engine's options reach; its stage without a chain to host is what is recorded.</summary>
-    private static IEnumerable<Case> OraclePost()
+    private static IEnumerable<Case> OraclePost(ExtenderLog log)
     {
-        string post = ShaderStages.Source(PostChain.ShdPostVs), full = PostChain.FullscreenVs;
-        yield return OraclePostPair("resolve", post, ShaderStages.Source(PostChain.ShdResolveFs), PostChainVk.ResolveTail());
-        yield return OraclePostPair("bloom down", post, ShaderStages.Source(PostChain.ShdBloomDownFs));
-        yield return OraclePostPair("bloom up", post, ShaderStages.Source(PostChain.ShdBloomUpFs));
-        yield return OraclePostPair("oit resolve", full, OitPass.OitResolveFs);
-        yield return OraclePostPair("oit reactive", full, ShaderStages.WithDefine(OitPass.OitResolveFs, "CX_OIT_REACT_ONLY 1"));
-        yield return OraclePostPair("coverage seed", full, CoverageLayer.SeedFs);
-        yield return OraclePostPair("coverage resolve", full, CoverageLayer.ResolveFs);
-        yield return OraclePostPair("highlight composite", full, Highlight.HighlightCompFs);
-        yield return OraclePostPair("highlight resolve", full, Highlight.HighlightResolveFs);
-        yield return OraclePostPair("trigger highlight", full, ShaderSource.Get(TriggerHighlight.Fs));
-        foreach (string f in (string[])["cx_ssrtrace_f.glsl", "cx_ssrres_f.glsl", "cx_ssrhist_f.glsl", PostStack.SkyCoverFs, PostStack.SkyFogFs, PostStack.DofSkyFs])
-            yield return OraclePostPair(f, full, ShaderSource.Get(f));
-        yield return OraclePostPair("taa resolve", full, TaaStage.TaaFs);
-        yield return OraclePostPair("movie", full, ShaderSource.Get("cx_movie_vk_f.glsl"));
+        yield return OraclePostCase("resolve", PostChainVk.ResolveSource(), log);
+        yield return OraclePostCase("bloom down", PostChainVk.BloomSource(RustHost.BloomSlotDown, out _), log);
+        yield return OraclePostCase("bloom up", PostChainVk.BloomSource(RustHost.BloomSlotUp, out _), log);
+        yield return OraclePostCase("oit resolve", VkOitSource(RustHost.OitSlotResolve), log);
+        yield return OraclePostCase("oit reactive", VkOitSource(RustHost.OitSlotReact), log);
+        yield return OraclePostCase("coverage seed", VkCoverSource(RustHost.CoverSlotSeed), log);
+        yield return OraclePostCase("coverage resolve", VkCoverSource(RustHost.CoverSlotResolve), log);
+        yield return OraclePostCase("highlight composite", VkHlSource(RustHost.HlComp), log);
+        yield return OraclePostCase("highlight resolve", VkHlSource(RustHost.HlResolve), log);
+        yield return OraclePostCase("trigger highlight", VkHlSource(RustHost.HlTrig), log);
+        yield return OraclePostCase("cx_ssrtrace_f.glsl", VkSsrSource(RustHost.SsrSlotTrace), log);
+        yield return OraclePostCase("cx_ssrres_f.glsl", VkSsrSource(RustHost.SsrSlotResolve), log);
+        yield return OraclePostCase("cx_ssrhist_f.glsl", VkSsrSource(RustHost.SsrSlotHist), log);
+        yield return OraclePostCase(PostStack.SkyCoverFs, PostStack.AuxSource(RustHost.PostAuxCover), log);
+        yield return OraclePostCase(PostStack.SkyFogFs, PostStack.AuxSource(RustHost.PostAuxSkyFog), log);
+        yield return OraclePostCase(PostStack.DofSkyFs, PostStack.AuxSource(RustHost.PostAuxDofSky), log);
+        yield return OraclePostCase("taa resolve", PostStack.AuxSource(RustHost.PostAuxTaa), log);
+        yield return OraclePostCase("movie", MovieService.VkSource(), log);
         foreach (string r in PostStack.OracleStages())
-            if (r != FbPostStage.ShdFs) yield return OraclePostPair($"stack {r}", post, ShaderStages.Source(r));
-        yield return OraclePostPair("stack sharpen+vibrance", full, PostStack.SharpVibText());
+            if (r != FbPostStage.ShdFs) yield return OraclePostCase($"stack {r}", PostStack.OracleStage(r), log);
+        yield return OraclePostCase("stack sharpen+vibrance", PostStack.SharpVibSource(), log);
         for (int q = 0; q < 3; q++)
         {
             FbPostStage.Arm(0, q);
-            yield return OraclePostPair($"stack {FbPostStage.ShdFs} [quality {q}]", post, ShaderStages.Source(FbPostStage.ShdFs));
+            yield return OraclePostCase($"stack {FbPostStage.ShdFs} [quality {q}]", PostStack.OracleStage(FbPostStage.ShdFs), log);
         }
         FbPostStage.DropProgram();
         int level = SmaaStage.Level;
-        for (int l = 0; l < RustHost.StackSmaaWeight - RustHost.StackSmaaEdge; l++)
+        for (byte l = 0; l < RustHost.StackSmaaWeight - RustHost.StackSmaaEdge; l++)
         {
-            SmaaStage.Level = l;
-            yield return OraclePostPair($"smaa edges [{SmaaStage.PresetName(l)}]", post, ShaderStages.Source(SmaaStage.ShdEdgeFs));
-            yield return OraclePostPair($"smaa weights [{SmaaStage.PresetName(l)}]", post, ShaderStages.Source(SmaaStage.ShdWeightFs));
+            yield return OraclePostCase($"smaa edges [{SmaaStage.PresetName(l)}]", SmaaStage.VkSource((byte)(RustHost.StackSmaaEdge + l), out _), log);
+            yield return OraclePostCase($"smaa weights [{SmaaStage.PresetName(l)}]", SmaaStage.VkSource((byte)(RustHost.StackSmaaWeight + l), out _), log);
         }
         SmaaStage.Level = level;
-        yield return OraclePostPair("smaa blend", post, ShaderStages.Source(SmaaStage.ShdBlendFs));
+        yield return OraclePostCase("smaa blend", PostStack.OracleStage(SmaaStage.ShdBlendFs), log);
     }
 
     private static IEnumerable<Case> OracleGui(ExtenderLog log)
     {
-        var none = new Dictionary<string, uint>(StringComparer.Ordinal);
-        foreach ((_, string v, string f, string label) in GuiPassVk.Stages)
-            yield return OracleScreen($"gui {label}", GuiPassVk.Text(v, log), GuiPassVk.Text(f, log), none);
-        string full = GuiPassVk.Text("cx_fullscreen_v.glsl", log), gui = GuiPassVk.Text("cx_gui_f.glsl", log);
-        yield return OracleScreen("gui model OIT resolve", full, GuiPassVk.Text("cx_mvoit_f.glsl", log), none);
-        yield return OracleScreen("gui model coverage resolve", full, GuiPassVk.Text("cx_mvcover_f.glsl", log), none);
+        foreach (GuiPassVk.GuiProgram st in GuiPassVk.AllPrograms)
+            yield return Case.Pair($"gui {st.Label}", GuiPassVk.Text(in st, log, false, out _, out _));
         foreach (bool front in (bool[])[true, false])
-            yield return OracleScreen(front ? "gui model front" : "gui model accumulation", GuiPassVk.Text("cx_gui_v.glsl", log),
-                                      GuiPassVk.WeightedText(gui, front, log) ?? "", none);
-        var units = new Dictionary<string, uint>(StringComparer.Ordinal) { ["uTex"] = 0, ["uPal"] = 1, ["uDepth"] = TextureSlots.HiliteDepth };
+            yield return Case.Pair(front ? "gui model front" : "gui model accumulation",
+                                   GuiPassVk.VariantText(GuiPassVk.Text("cx_gui_v.glsl", log), GuiPassVk.Text("cx_gui_f.glsl", log), front, log)
+                                   ?? new VkProgramText { Error = "no weighted text" });
         for (int k = 0; k < GuiPassVk.KindCount; k++)
-            yield return OracleScreen($"gui window {(UiDrawKind)k}", GuiPassVk.Vk460(TextRig.VertexText),
-                                      GuiPassVk.Vk460(TextRig.FragmentText((UiDrawKind)k)), units);
+            yield return Case.Pair($"gui window {(UiDrawKind)k}", GuiPassVk.WindowText((UiDrawKind)k));
     }
 
     /// <summary>CX's own sky engine: its dome and the passes its <c>cx_pass</c> lines declare, built as a module's native

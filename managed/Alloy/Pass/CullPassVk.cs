@@ -309,10 +309,11 @@ internal static unsafe class CullPassVk
         return true;
     }
 
-    private static string HiZCs => ShaderSource.Get("cx_hiz_c.glsl");
+    /// <summary>The hi-Z fold, a level from the one before it.</summary>
+    internal static string HiZCs => ShaderSource.Get("cx_hiz_c.glsl");
 
-    /// <summary>The first line of every embedded stage; a variant's define goes right after it.</summary>
-    private const string VersionLine = VkGlsl.Version;
+    /// <summary>The hi-Z fold's first level, which reads the depth itself.</summary>
+    internal static string HiZFirstCs => HiZCs.Replace(VkGlsl.Version, VkGlsl.Version + "#define CX_HIZ_FIRST\n");
 
     /// <summary>The stages Rust asked for (<paramref name="need"/>, a bit per slot), compiled and handed over. The
     /// stages are embedded, so each load is the last: Rust fails the cull (and says so once) on a refusal, empty
@@ -325,8 +326,7 @@ internal static unsafe class CullPassVk
         if ((need & 1 << RustHost.CullSlotSort) != 0)
             ok &= LoadStage(vk, RustHost.CullSlotSort, CullPass.SortCs, "CullPassVk back-to-front rank sort", log);
         if ((need & 1 << RustHost.CullSlotHiZFirst) != 0)
-            ok &= LoadStage(vk, RustHost.CullSlotHiZFirst, HiZCs.Replace(VersionLine, VersionLine + "#define CX_HIZ_FIRST\n"),
-                            "CullPassVk hi-Z first level", log);
+            ok &= LoadStage(vk, RustHost.CullSlotHiZFirst, HiZFirstCs, "CullPassVk hi-Z first level", log);
         if ((need & 1 << RustHost.CullSlotHiZ) != 0)
             ok &= LoadStage(vk, RustHost.CullSlotHiZ, HiZCs, "CullPassVk hi-Z level", log);
         return ok;

@@ -813,6 +813,9 @@ interface	gui Alloy theme transition	loose=48,vec4 uWave@0+16/0,vec4 uGlow@16+16
 stage	gui model OIT resolve	Vertex	001a4254cbbe2d84	vk-828ac4642ee90506b3d902e0edf419edd4dd30a54ae211870680d0141205ecdf.spv	2040	7604585cda8b444f
 stage	gui model OIT resolve	Fragment	295b3a016d3b22c9	vk-cb12df881677a373cca31959510b224eb719d4c612784d93d7f8250eca4b0604.spv	2684	7668607bc9634083
 interface	gui model OIT resolve	opaque=sampler2D uAccum@0.0t,sampler2D uReveal@0.1t; push.Vertex=32; push.Fragment=32; Vertex= writes 0; Fragment=0 1 writes 0
+stage	gui model coverage seed	Vertex	001a4254cbbe2d84	vk-828ac4642ee90506b3d902e0edf419edd4dd30a54ae211870680d0141205ecdf.spv	2040	7604585cda8b444f
+stage	gui model coverage seed	Fragment	009a306100c1f1f6	vk-b842a3e7efb7b52e3a5d9693aaa97fb3f8bb6af6512c033292e310c9fd496ce2.spv	1272	eb470aa80195e0be
+interface	gui model coverage seed	opaque=sampler2D uDepth@0.0t; push.Vertex=32; push.Fragment=32; Vertex= writes 0; Fragment=0 writes 0
 stage	gui model coverage resolve	Vertex	001a4254cbbe2d84	vk-828ac4642ee90506b3d902e0edf419edd4dd30a54ae211870680d0141205ecdf.spv	2040	7604585cda8b444f
 stage	gui model coverage resolve	Fragment	529b90fcbcadf0e0	vk-7f6bd0c2c04c16b57f81d09ff56e6716646a6efbd23055c2e2a503a6e941da1a.spv	4540	8ef9a3b2908f264b
 interface	gui model coverage resolve	opaque=sampler2DMS uColourMs@0.0t,sampler2DMS uDepthMs@0.1t; push.Vertex=32; push.Fragment=32; Vertex= writes 0; Fragment=0 1 writes 0

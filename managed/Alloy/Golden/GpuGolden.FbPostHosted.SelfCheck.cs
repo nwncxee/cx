@@ -44,8 +44,8 @@ internal static partial class GpuGolden
             check.Expect(false, "FbPost hosted golden: PostChainVk.Ensure refused (logged above)");
             return;
         }
-        bool loaded = PostChainVk.LoadReflected(vk, RustHost.PassStack, PostStack.FbPostSlot, PostChain.FullscreenVs, FbHostFs,
-                                                "golden fbpost", last: true, log) == 0;
+        bool loaded = PostChainVk.LoadReflected(vk, RustHost.PassStack, PostStack.FbPostSlot,
+                                                new(PostChain.FullscreenVs, FbHostFs, "golden fbpost"), last: true, log) == 0;
         ImageId src = PostImage(vk, Format.Rgba8, FbHostW, FbHostH, ImageUse.Sampled | ImageUse.CopyDst, "golden fbpost src");
         ImageId into = PostImage(vk, Format.Rgba8, FbHostW, FbHostH, ImageUse.ColorTarget | ImageUse.CopySrc, "golden fbpost out");
         BufferId rb = vk.CreateBuffer(new BufferDesc(FbHostW * FbHostH * 4, BufferUse.CopyDst | BufferUse.CopySrc,

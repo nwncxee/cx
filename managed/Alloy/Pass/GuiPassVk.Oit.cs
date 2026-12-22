@@ -49,8 +49,7 @@ internal static partial class GuiPassVk
         if (!s.ResolveTried)
         {
             s.ResolveTried = true;
-            if (LoadStage(vk, RustHost.GuiProgModelResolve, "cx_fullscreen_v.glsl", "cx_mvoit_f.glsl", EmptyUnits, "model OIT resolve",
-                          false, log, out _, out _, out _) != 0)
+            if (LoadStage(vk, in ModelResolve, log, out _, out _, out _) != 0)
             {
                 s.ResolveFailed = true;
                 log.Always("GuiPassVk: weighted resolve unavailable, keeping sorted previews");
@@ -69,14 +68,18 @@ internal static partial class GuiPassVk
         return true;
     }
 
+    /// <summary>The front-distance (<paramref name="front"/>) or accumulation variant of a pair whose stages are
+    /// <paramref name="vs"/> and <paramref name="fs"/>; null when the fragment stage has no such text.</summary>
+    internal static VkProgramText? VariantText(string vs, string fs, bool front, ExtenderLog log)
+        => WeightedText(fs, front, log) is { } weighted ? VkGlsl.Translate(vs, weighted, EmptyUnits) : null;
+
     /// <summary><paramref name="p"/>'s front-distance (<paramref name="front"/>) or accumulation variant loaded under
     /// a program id of its own: the id, or <see cref="RustHost.GuiNoProg"/> when it has no text or did not build.</summary>
     private static uint Variant(VkBackend vk, GuiContent.VkPair p, bool front, ExtenderLog log)
     {
-        if (p.ModelVs == null || p.ModelFs == null || WeightedText(p.ModelFs, front, log) is not { } fs) return RustHost.GuiNoProg;
+        if (p.ModelVs == null || p.ModelFs == null || VariantText(p.ModelVs, p.ModelFs, front, log) is not { } t) return RustHost.GuiNoProg;
         uint id = GuiContent.TakeId(vk);
-        if (ReflectedProgram.LoadGui(vk, id, p.ModelVs, fs, EmptyUnits, p.Label + (front ? " front" : " accumulation"),
-                                     !front, true, log) == 0) return id;
+        if (ReflectedProgram.LoadGui(vk, id, t, p.Label + (front ? " front" : " accumulation"), !front, true, log) == 0) return id;
         GuiContent.GiveId(id);
         return RustHost.GuiNoProg;
     }

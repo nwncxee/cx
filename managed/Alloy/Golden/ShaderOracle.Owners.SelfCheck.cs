@@ -11,6 +11,17 @@ internal static unsafe partial class PostStack
 {
     /// <summary>The stack's stages' resrefs, for the shader oracle's table.</summary>
     internal static IEnumerable<string> OracleStages() => _stages.Select(s => s.Resref);
+
+    /// <summary>Stage <paramref name="resref"/>'s program as shipped.</summary>
+    internal static PostChainVk.PostSource OracleStage(string resref)
+        => StageSource(Array.Find(_stages, s => s.Resref == resref)!, ShaderStages.Source(resref));
+
+    /// <summary>The hosted chain's program over the resource chain as it answers now, at option mask 0.</summary>
+    internal static VkProgramText OracleHosted(int quality, ExtenderLog log)
+    {
+        string fs = HostedChain(0, quality, log, out _, out _);
+        return PostChainVk.Text(StageSource(_fbpost, fs), FbPostStage.NativeId, log, out string why) ?? new VkProgramText { Error = why };
+    }
 }
 
 internal static unsafe partial class StageResources

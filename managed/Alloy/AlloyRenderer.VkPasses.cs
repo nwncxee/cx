@@ -504,9 +504,7 @@ public sealed unsafe partial class AlloyRenderer
         if (RustHost.cxrs_alloy_hdr_space_arm(vk.Handle, inv, &o) == RustHost.PassNeedPrograms)
         {
             const string label = "vk hdr space bracket";
-            string src = ShaderStages.WithDefine(ShaderResource.Tokens(ShaderSource.Get("cx_hdrspace_cs.glsl")),
-                                                 $"CX_HDRSPACE_GROUP {o.Group}");
-            byte[]? cs = CX.Graphics.VulkanToolchain.Compile(VkBackend.Translate(src), label, ShaderStage.Compute, out string error);
+            byte[]? cs = CX.Graphics.VulkanToolchain.Compile(VkBackend.Translate(VkHdrSpaceText(o.Group)), label, ShaderStage.Compute, out string error);
             if (cs == null) log.Always($"AlloyRenderer: {label} did not compile -- {error}");
             cs ??= [];
             fixed (byte* p = cs)
@@ -515,6 +513,10 @@ public sealed unsafe partial class AlloyRenderer
         }
         return o.Status == RustHost.PassReady;
     }
+
+    /// <summary>The colour-space bracket at workgroup side <paramref name="group"/>, in Vulkan GLSL.</summary>
+    private static string VkHdrSpaceText(int group)
+        => ShaderStages.WithDefine(ShaderResource.Tokens(ShaderSource.Get("cx_hdrspace_cs.glsl")), $"CX_HDRSPACE_GROUP {group}");
 
     /// <summary>Convert <paramref name="hdr"/> in place between linear HDR and display-encoded values (Rust's record).</summary>
     internal static void VkHdrSpaceDispatch(VkBackend vk, CommandList cl, ImageId hdr, int w, int h, bool toDisplay)

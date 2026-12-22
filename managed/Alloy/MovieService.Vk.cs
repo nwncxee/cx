@@ -22,6 +22,9 @@ public sealed unsafe partial class MovieService
 
     private static MovieVkState _vk = new();
 
+    /// <summary>The movie quad's program.</summary>
+    internal static PostChainVk.PostSource VkSource() => new(PostChain.FullscreenVs, ShaderSource.Get("cx_movie_vk_f.glsl"), "movie");
+
     /// <summary><see cref="Draw"/> on Vulkan. False = the engine's own quad draws this frame.</summary>
     private static bool DrawVk(int frameW, int frameH, int w, int h)
     {
@@ -34,7 +37,7 @@ public sealed unsafe partial class MovieService
         {
             s.Tried = true;
             s.Cmds = new CommandList("vulkan movie", 1 << 12, _log!);
-            s.Prog = PostChainVk.Program(vk, PostChain.FullscreenVs, ShaderSource.Get("cx_movie_vk_f.glsl"), "movie", _ => { }, _log!);
+            s.Prog = PostChainVk.Program(vk, VkSource(), _ => { }, _log!);
         }
         if (s.Prog == null || !PostChainVk.Ensure(vk, _log!)) return Stand("the Vulkan movie program was refused (logged above)");
         ReadOnlySpan<byte> rgba = MovieFrame.RgbaVk(frameW, frameH);

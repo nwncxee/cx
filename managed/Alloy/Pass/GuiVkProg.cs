@@ -16,7 +16,6 @@ internal sealed class GuiVkProg
     public string Label = "";
     public ShaderId Vs, Fs;
     // Material variants live exactly as long as the base program and share its epoch.
-    public string? ModelVs, ModelFs;
     public GuiVkProg? Front, Accum;
     public GuiContent.TwinTerms? ModelTerms;
     public bool VariantFailed, IsAccum;
@@ -27,24 +26,16 @@ internal sealed class GuiVkProg
     /// <summary>Pipelines by <see cref="GuiPassVk"/>'s state key.</summary>
     public readonly Dictionary<long, PipelineId> Pipes = new();
 
-    /// <summary>Program <paramref name="label"/> from the text of its two stages: translated, compiled to SPIR-V
+    /// <summary>Program <paramref name="label"/> from its translated text <paramref name="t"/>: compiled to SPIR-V
     /// for both the module and the reflection, its loose block laid out, then <paramref name="locate"/> run with
-    /// locations answered from that block. <paramref name="pushTail"/> names the per-pass scalars the program
-    /// pushes instead of staging. Null (logged) when a step refused.</summary>
-    internal static GuiVkProg? Build(VkBackend vk, string vs, string fs, IReadOnlyDictionary<string, uint> units,
-                                     string label, Action<GuiVkProg> locate, ExtenderLog log, VkPushTail pushTail = default)
+    /// locations answered from that block. Null (logged) when a step refused.</summary>
+    internal static GuiVkProg? Build(VkBackend vk, VkProgramText t, string label, Action<GuiVkProg> locate, ExtenderLog log)
     {
-        VkProgramText t = VkGlsl.Translate(vs, fs, units, pushTail: pushTail);
         if (t.Error != null) { log.Always($"GuiVkProg: {label} did not translate -- {t.Error}"); return null; }
         byte[]? vb = VulkanToolchain.Compile(VkBackend.Translate(t.Vs), $"vk {label} vs", ShaderStage.Vertex, out string ve);
         byte[]? fb = VulkanToolchain.Compile(VkBackend.Translate(t.Fs), $"vk {label} fs", ShaderStage.Fragment, out string fe);
         if (vb == null || fb == null) { log.Always($"GuiVkProg: {label} did not compile -- {(vb == null ? ve : fe)}"); return null; }
         var p = new GuiVkProg { Label = label, Opaques = t.Opaques.ToArray() };
-        if (fs.Contains("out vec4 frag;", StringComparison.Ordinal) && fs.Contains("uGui[", StringComparison.Ordinal))
-        {
-            p.ModelVs = vs;
-            p.ModelFs = fs;
-        }
         p.Vs = vk.CreateShader(ShaderStage.Vertex, vb, $"vk {label} vs");
         p.Fs = vk.CreateShader(ShaderStage.Fragment, fb, $"vk {label} fs");
         if (p.Vs.IsNull || p.Fs.IsNull)
