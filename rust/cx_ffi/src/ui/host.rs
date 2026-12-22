@@ -91,26 +91,6 @@ pub extern "C" fn cxrs_ui_host_call_nk_next(aa: f32) {
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn cxrs_ui_host_swap_hooked() -> u8 {
-    u8::from(ui_host::swap_hooked())
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn cxrs_ui_host_nk_hooked() -> u8 {
-    u8::from(ui_host::nk_hooked())
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn cxrs_ui_host_view_hooked() -> u8 {
-    u8::from(ui_host::view_hooked())
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn cxrs_ui_host_ttf_guard_hooked() -> u8 {
-    u8::from(ui_host::ttf_guard_hooked())
-}
-
-#[unsafe(no_mangle)]
 pub extern "C" fn cxrs_ui_host_owe_hand_back() {
     ui_host::owe_hand_back();
 }

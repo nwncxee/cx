@@ -11,28 +11,26 @@ use cx_core::alloy::db::scene_db::{
     HitBoxFaceOut, HitCellFit, HitPointOut, HitSlabOut, HitSyncPlan, HoistFogSelect,
     KeyholeCorridorOut, Mat4F32, PartRangeClamped, PartUnderResult, SceneLightAttenOut,
     SceneLightOwnerSlot, Vec3F32, Vec4F32, cam_clip_to_screen, cam_depth_class, cam_depth_range,
-    cam_has_gui_model_mode, cam_map_to_screen, cam_mouse_dir, cam_pick_far,
-    cam_pick_segment_ortho, cam_rect, cam_sanitize_extent, clamp_part_range, content_lane_addr,
-    content_param_fits, content_short_pressure, content_snapshot_layout, content_span_of,
-    db_inputs_quantise_mix, db_list_move_plan, db_list_remove_in_bounds, feed_object_pass_mask,
-    feed_part_deform_skip, flicker_eval, flicker_is_pulse, flicker_wave, gui_prefix_eq_ascii_ci,
-    gui_server_lanes, gui_should_sync_textures, gui_texel_alpha_is_coverage, hit_admit_object_gates,
+    cam_map_to_screen, cam_mouse_dir, cam_pick_far, cam_pick_segment_ortho, cam_rect,
+    cam_sanitize_extent, clamp_part_range, content_lane_addr, content_param_fits,
+    content_short_pressure, content_snapshot_layout, db_inputs_quantise_mix, db_list_move_plan,
+    db_list_remove_in_bounds, feed_object_pass_mask, flicker_eval, flicker_is_pulse, flicker_wave,
+    gui_prefix_eq_ascii_ci, gui_server_lanes, gui_should_sync_textures, gui_texel_alpha_is_coverage,
     hit_box_face, hit_box_hit, hit_clip_slab, hit_ground_zero, hit_ignore_bit_test,
     hit_is_floor_probe, hit_layer_cell_fit, hit_layer_origin, hit_next_pool_cap, hit_poly_hit,
-    hit_poly_hit_plane, hit_probe_bucket, hit_sphere_hit, hit_static_part_admits, hit_surface_bit,
-    hit_sync_plan, hit_test_text_quad_local, hit_text_quad_bounds, hoist_fog_moved,
-    hoist_select_fog_path, keyhole_corridor_bounds, keyhole_pitch_deg, part_tree_is_under,
-    part_tree_lod_hidden, part_tree_merge_can_add, part_tree_subtree_enabled, scene_light_atten,
-    scene_light_owner_slot, scene_unique_name_prefix_len, snap_reach_far_accept, xform_bound_radius,
-    xform_build_trs, xform_near_matrix, xform_rot_of, xform_round_bbox_grid, xform_scale_of,
-    xform_snap_pose_changed, xform_transform_aabb,
+    hit_poly_hit_plane, hit_probe_bucket, hit_sphere_hit, hit_surface_bit, hit_sync_plan,
+    hit_test_text_quad_local, hit_text_quad_bounds, hoist_fog_moved, hoist_select_fog_path,
+    keyhole_corridor_bounds, keyhole_pitch_deg, part_tree_is_under, part_tree_lod_hidden,
+    part_tree_merge_can_add, part_tree_subtree_enabled, scene_light_atten, scene_light_owner_slot,
+    scene_unique_name_prefix_len, snap_reach_far_accept, xform_bound_radius, xform_build_trs,
+    xform_near_matrix, xform_rot_of, xform_round_bbox_grid, xform_scale_of, xform_snap_pose_changed,
+    xform_transform_aabb,
 };
 use cx_host::runtime::frame::FrameHost;
 use cx_host::runtime::hooks::HookManager;
 use cx_host::services::alloy::hit_test::{
-    HitTestRustService, hit_test_frames, hit_test_is_armed, hit_test_min_door_alpha,
-    hit_test_period_tick, hit_test_periods_fired, hit_test_reset_period, hit_test_set_min_door_alpha,
-    hit_test_set_walk_mesh_default, hit_test_walk_mesh_default,
+    HitTestRustService, hit_test_period_tick, hit_test_set_min_door_alpha,
+    hit_test_set_walk_mesh_default,
 };
 
 use crate::bytes_from_raw;
@@ -88,28 +86,8 @@ pub unsafe extern "C" fn cxrs_p18_db_scene_hit_init(
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn cxrs_p18_db_scene_hit_is_armed() -> u8 {
-    u8::from(hit_test_is_armed())
-}
-
-#[unsafe(no_mangle)]
 pub extern "C" fn cxrs_p18_db_scene_hit_period_tick() -> u8 {
     u8::from(hit_test_period_tick())
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn cxrs_p18_db_scene_hit_frames() -> i32 {
-    hit_test_frames()
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn cxrs_p18_db_scene_hit_periods_fired() -> u64 {
-    hit_test_periods_fired()
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn cxrs_p18_db_scene_hit_reset_period() {
-    hit_test_reset_period();
 }
 
 #[unsafe(no_mangle)]
@@ -118,18 +96,8 @@ pub extern "C" fn cxrs_p18_db_scene_hit_set_min_door_alpha(v: f32) {
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn cxrs_p18_db_scene_hit_min_door_alpha() -> f32 {
-    hit_test_min_door_alpha()
-}
-
-#[unsafe(no_mangle)]
 pub extern "C" fn cxrs_p18_db_scene_hit_set_walk_mesh_default(v: u8) {
     hit_test_set_walk_mesh_default(v != 0);
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn cxrs_p18_db_scene_hit_walk_mesh_default() -> u8 {
-    u8::from(hit_test_walk_mesh_default())
 }
 
 // ===========================================================================
@@ -146,30 +114,6 @@ pub extern "C" fn cxrs_p18_db_scene_hit_probe_bucket(
 }
 
 #[unsafe(no_mangle)]
-#[allow(clippy::too_many_arguments)]
-pub extern "C" fn cxrs_p18_db_scene_hit_admit_gates(
-    same_scene: u8,
-    visible: u8,
-    cls: u8,
-    skip_chars: u8,
-    alpha_pos: u8,
-    door_alpha_gate: u8,
-    fade_above_min: u8,
-    ignored: u8,
-) -> u8 {
-    u8::from(hit_admit_object_gates(
-        same_scene != 0,
-        visible != 0,
-        cls,
-        skip_chars != 0,
-        alpha_pos != 0,
-        door_alpha_gate != 0,
-        fade_above_min != 0,
-        ignored != 0,
-    ))
-}
-
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn cxrs_p18_db_scene_hit_ignore_bit_test(
     bits_ptr: *const u64,
     bits_len: usize,
@@ -179,21 +123,6 @@ pub unsafe extern "C" fn cxrs_p18_db_scene_hit_ignore_bit_test(
         return 0;
     };
     u8::from(hit_ignore_bit_test(bits, obj_idx))
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn cxrs_p18_db_scene_hit_static_part_admits(
-    trigger: u8,
-    walkmesh: u8,
-    want_walkmesh: u8,
-    want_static_placeables: u8,
-) -> u8 {
-    u8::from(hit_static_part_admits(
-        trigger != 0,
-        walkmesh != 0,
-        want_walkmesh != 0,
-        want_static_placeables != 0,
-    ))
 }
 
 #[unsafe(no_mangle)]
@@ -575,21 +504,6 @@ pub extern "C" fn cxrs_p18_db_scene_feed_pass_mask(dirty: u32, is_static: u8) ->
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn cxrs_p18_db_scene_feed_deform_skip(
-    dirty: u32,
-    recipe: i32,
-    slot: i32,
-    retrying: u8,
-) -> u8 {
-    u8::from(feed_part_deform_skip(dirty, recipe, slot, retrying != 0))
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn cxrs_p18_db_scene_content_span_of(lanes: i32) -> i32 {
-    content_span_of(lanes)
-}
-
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn cxrs_p18_db_scene_content_lane_addr(
     lane: i32,
     cp_n: u32,
@@ -918,11 +832,6 @@ pub unsafe extern "C" fn cxrs_p18_db_scene_cam_clip_to_screen(
     }
     unsafe { *out = cam_clip_to_screen(x, y, w, h, screen_w, screen_h) };
     1
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn cxrs_p18_db_scene_cam_has_gui_model(valid: u8, mode: i32) -> u8 {
-    u8::from(cam_has_gui_model_mode(valid != 0, mode))
 }
 
 #[unsafe(no_mangle)]

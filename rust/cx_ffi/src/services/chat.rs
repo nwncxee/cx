@@ -138,11 +138,6 @@ pub unsafe extern "C" fn cxrs_voice_menu_init(
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn cxrs_voice_menu_current_qc() -> isize {
-    voice_menu::current_qc()
-}
-
-#[unsafe(no_mangle)]
 pub extern "C" fn cxrs_voice_menu_reset() {
     voice_menu::reset();
 }

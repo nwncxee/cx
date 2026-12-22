@@ -14,32 +14,28 @@ use core::mem::size_of;
 
 use cx_core::alloy::sims::{
     AIR_TOKEN_UNKNOWN, AirAreaEpochState, AirLookResult, AirTileSummary, AnimKeyResult,
-    DanglyBodyBoxResult, DanglyGridPlan, DanglyPartWind, DanglySpringParams, DanglyStateHeader,
-    DanglyStepParams, FootDustPackedRec, FootDustSim, MIST_CELLS, Mat4F, MistBox, MistCoastOut,
-    MistStepOut, MistVisChunkAddr,
-    MorphFrameResult, NavBasisResult, ParentChainWalk, QuatWxyz, QuatXyzw, VanillaStateHeader,
-    Vec2F, Vec3F, Vec4F, air_clamp_dust, air_classify_corner_tag, air_is_water_edge_tag,
-    air_parse_cx_bool, air_parse_cx_quality, air_parse_place_token, air_tile_coords,
-    air_tile_count, anim_key_sample, anim_morph_frames, anim_slerp, anim_walk_parent_chain,
-    behavior_clamp, behavior_cross, behavior_focus_step, behavior_gui_scaled, behavior_lag,
-    behavior_nav_basis, behavior_quat_dot, behavior_quat_forward, behavior_quat_mul,
-    behavior_quat_normalize, behavior_quat_pitch, behavior_quat_roll, behavior_quat_rotate,
-    behavior_quat_yaw, behavior_rig, behavior_round, behavior_step, behavior_viewport_span,
-    behavior_yaw_of, behavior_yaw_pitch_roll, behavior_zoom, dangly_air_at, dangly_air_at_part,
-    dangly_air_gust, dangly_air_sample_part, dangly_body_add_box, dangly_body_closest,
-    dangly_body_push, dangly_classify, dangly_colliders_push, dangly_compute_spring,
-    dangly_grid_plan_f32, dangly_height_correlation, dangly_joints_step, mist_air_carry_step,
-    mist_air_coast_step, mist_air_substeps_f32, mist_area_level, mist_box_clamp, mist_box_expand,
-    mist_column_f32, mist_corner_for, mist_drift_step, mist_eddy,
-    mist_fine_index_f32, mist_flow_step, mist_hauls, mist_lift_falls_step, mist_lobes_of,
-    mist_lobes_phases, mist_next_stamp, mist_raise_floor, mist_try_slope, mist_vis_chunk_addr,
-    mist_vis_tri_span_ok, vanilla_dangly_run,
+    DanglyBodyBoxResult, DanglyGridPlan, DanglySpringParams, DanglyStateHeader, DanglyStepParams,
+    FootDustPackedRec, FootDustSim, MIST_CELLS, Mat4F, MistBox, MistCoastOut, MistStepOut,
+    MistVisChunkAddr, MorphFrameResult, NavBasisResult, QuatWxyz, QuatXyzw, VanillaStateHeader,
+    Vec2F, Vec3F, Vec4F, air_classify_corner_tag, air_is_water_edge_tag, air_tile_coords,
+    air_tile_count, anim_key_sample, anim_morph_frames, anim_slerp, behavior_clamp, behavior_cross,
+    behavior_focus_step, behavior_gui_scaled, behavior_lag, behavior_nav_basis, behavior_quat_dot,
+    behavior_quat_forward, behavior_quat_mul, behavior_quat_normalize, behavior_quat_pitch,
+    behavior_quat_roll, behavior_quat_rotate, behavior_quat_yaw, behavior_rig, behavior_round,
+    behavior_step, behavior_viewport_span, behavior_yaw_of, behavior_yaw_pitch_roll, behavior_zoom,
+    dangly_air_at, dangly_body_add_box, dangly_body_closest, dangly_body_push, dangly_classify,
+    dangly_colliders_push, dangly_compute_spring, dangly_grid_plan_f32, dangly_height_correlation,
+    dangly_joints_step, mist_air_carry_step, mist_air_coast_step, mist_air_substeps_f32,
+    mist_area_level, mist_box_clamp, mist_column_f32, mist_corner_for, mist_drift_step, mist_eddy,
+    mist_fine_index_f32, mist_flow_step, mist_lift_falls_step, mist_lobes_of, mist_lobes_phases,
+    mist_next_stamp, mist_raise_floor, mist_try_slope, mist_vis_chunk_addr, mist_vis_tri_span_ok,
+    vanilla_dangly_run,
 };
 use cx_host::runtime::frame::FrameHost;
 use cx_host::runtime::hooks::HookManager;
 use cx_host::services::alloy::sims::{
     AirAreaEnterCb, AirAreaRustService, BehaviorRustService, air_area_commit_enter,
-    air_area_epoch_state, air_area_reset, air_area_set_table_ready, air_places_clear_overrides,
+    air_area_epoch_state, air_area_set_table_ready, air_places_clear_overrides,
     air_places_lookup_table, air_places_put_override, air_places_resolve, behavior_run_selfcheck,
     set_air_enter_callback,
 };
@@ -174,11 +170,6 @@ pub unsafe extern "C" fn cxrs_p17_as_air_area_commit_enter(
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn cxrs_p17_as_air_area_reset() -> u64 {
-    air_area_reset()
-}
-
-#[unsafe(no_mangle)]
 pub extern "C" fn cxrs_p17_as_air_places_clear_overrides() {
     air_places_clear_overrides();
 }
@@ -271,35 +262,6 @@ pub unsafe extern "C" fn cxrs_p17_as_air_is_water_edge(tag_ptr: *const u8, tag_l
     u8::from(air_is_water_edge_tag(tag))
 }
 
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn cxrs_p17_as_air_parse_place(raw_ptr: *const u8, raw_len: usize) -> u8 {
-    let Some(raw) = (unsafe { bytes_checked(raw_ptr, raw_len) }) else {
-        return AIR_TOKEN_UNKNOWN;
-    };
-    air_parse_place_token(raw)
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn cxrs_p17_as_air_parse_quality(raw_ptr: *const u8, raw_len: usize) -> u8 {
-    let Some(raw) = (unsafe { bytes_checked(raw_ptr, raw_len) }) else {
-        return 255;
-    };
-    air_parse_cx_quality(raw)
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn cxrs_p17_as_air_parse_bool(raw_ptr: *const u8, raw_len: usize) -> u8 {
-    let Some(raw) = (unsafe { bytes_checked(raw_ptr, raw_len) }) else {
-        return 255;
-    };
-    air_parse_cx_bool(raw)
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn cxrs_p17_as_air_clamp_dust(v: f32) -> f32 {
-    air_clamp_dust(v)
-}
-
 // ===========================================================================
 // 2. Dangly Physics
 // ===========================================================================
@@ -354,11 +316,6 @@ pub unsafe extern "C" fn cxrs_p17_as_dangly_grid_plan(
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn cxrs_p17_as_dangly_air_gust(carried: f32, across: f32) -> f32 {
-    dangly_air_gust(carried, across)
-}
-
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn cxrs_p17_as_dangly_air_at(
     at: *const Vec3F,
     t: f32,
@@ -370,34 +327,6 @@ pub unsafe extern "C" fn cxrs_p17_as_dangly_air_at(
         return 0;
     }
     unsafe { *out = dangly_air_at(*at, t, *mean, field) };
-    1
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn cxrs_p17_as_dangly_air_sample_part(
-    origin: *const Vec3F,
-    t: f32,
-    mean: *const Vec3F,
-    field: f32,
-    out: *mut DanglyPartWind,
-) -> u8 {
-    if !ptr_ok(origin) || !ptr_ok(mean) || !mut_ptr_ok(out) {
-        return 0;
-    }
-    unsafe { *out = dangly_air_sample_part(*origin, t, *mean, field) };
-    1
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn cxrs_p17_as_dangly_air_at_part(
-    w: *const DanglyPartWind,
-    delta: *const Vec3F,
-    out: *mut Vec3F,
-) -> u8 {
-    if !ptr_ok(w) || !ptr_ok(delta) || !mut_ptr_ok(out) {
-        return 0;
-    }
-    unsafe { *out = dangly_air_at_part(&*w, *delta) };
     1
 }
 
@@ -826,21 +755,6 @@ pub unsafe extern "C" fn cxrs_p17_as_mist_box_clamp(
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn cxrs_p17_as_mist_box_expand(dst: *mut MistBox, add: *const MistBox) -> u8 {
-    if !mut_ptr_ok(dst) || !ptr_ok(add) {
-        return 0;
-    }
-    let full = MistBox { x0: 0, x1: 255, y0: 0, y1: 255 };
-    let d_in = unsafe { *dst };
-    let a_in = unsafe { *add };
-    let mut d = mist_box_clamp(d_in.x0 as i64, d_in.x1 as i64, d_in.y0 as i64, d_in.y1 as i64, &full);
-    let a = mist_box_clamp(a_in.x0 as i64, a_in.x1 as i64, a_in.y0 as i64, a_in.y1 as i64, &full);
-    mist_box_expand(&mut d, &a);
-    unsafe { *dst = d };
-    1
-}
-
-#[unsafe(no_mangle)]
 pub extern "C" fn cxrs_p17_as_mist_vis_tri_span_ok(wx0: i64, wx1: i64, wy0: i64, wy1: i64) -> u8 {
     u8::from(mist_vis_tri_span_ok(wx0, wx1, wy0, wy1))
 }
@@ -895,11 +809,6 @@ pub unsafe extern "C" fn cxrs_p17_as_mist_try_slope(
         }
         None => 0,
     }
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn cxrs_p17_as_mist_hauls(v: f32) -> f32 {
-    mist_hauls(v)
 }
 
 #[unsafe(no_mangle)]
@@ -1234,27 +1143,6 @@ pub unsafe extern "C" fn cxrs_p17_as_anim_morph_frames(
         return 0;
     }
     unsafe { *out = anim_morph_frames(frame, vf, tf) };
-    1
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn cxrs_p17_as_anim_walk_parent_chain(
-    parents_ptr: *const i32,
-    len: usize,
-    start: i32,
-    max_hops: usize,
-    out: *mut ParentChainWalk,
-) -> u8 {
-    if !mut_ptr_ok(out) {
-        return 0;
-    }
-    let Some(parents) = (unsafe { slice_from_raw(parents_ptr, len) }) else {
-        return 0;
-    };
-    if parents.len() > u32::MAX as usize || max_hops > u32::MAX as usize {
-        return 0;
-    }
-    unsafe { *out = anim_walk_parent_chain(parents, start, max_hops) };
     1
 }
 

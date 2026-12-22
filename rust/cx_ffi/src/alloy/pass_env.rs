@@ -16,37 +16,34 @@ use core::mem::size_of;
 
 use cx_core::alloy::pass::env::{
     BeamDirOut, ClosestTriOut, CoverDirStatePod, EnvMat4, EnvVec2, EnvVec3, EnvVec4, FootPod,
-    GRASS_MASK_CELLS, GRASS_PUSH_BYTES, GrassAtlasCellPod, GroundFoot, MapFitOut, PartBasisOut, PartFrameOut,
-    PartGroupDesc, PartTintModeOut, PrintShapePod, PushBounds, RecSpan, SplashVelState,
-    StormColorParsed, StormEvalIn, StormEvalOut, StormPaletteOut, StormSegRec, StormStrokeDef,
-    SurfaceIntegrators, TRACK_CELLS, TrackRowSpanOut, TrackTagUnpacked, TrackTexelAddr,
-    TrackTexelPod, TriHitOut, WEATHER_KIND_NONE, WEATHER_KIND_SNOW, WEATHER_MAX_ROWS,
-    WeatherPhaseOut, beam_can_enroll, beam_clamp_staged, beam_direction_from_sun,
-    beam_direction_of_light, beam_sanitize_alpha, feet_closest_point_on_tri_2d, feet_plant,
-    foot_ring_next, foot_side_bucket, grass_atlas_classify, grass_blades_for_face,
-    grass_border_point_in_tri_2d, grass_box_distance, grass_box_far, grass_box_visible,
-    grass_cull_bounds, grass_cull_rect_field, grass_frustum_planes, grass_ground_foot, grass_hash,
-    grass_horizon_far_dist, grass_keep, grass_on_grass, grass_rnd, grass_snow_thin_share,
-    grass_sphere_visible, grass_splat_bounds, grass_splat_field, grass_split_groups,
-    grass_take_record_budget, halo_batch_sort_indices, halo_elements_count, halo_fade_advance,
+    GRASS_MASK_CELLS, GRASS_PUSH_BYTES, GrassAtlasCellPod, GroundFoot, MapFitOut, PartBasisOut,
+    PartFrameOut, PartGroupDesc, PartTintModeOut, PrintShapePod, PushBounds, RecSpan,
+    SplashVelState, StormColorParsed, StormEvalIn, StormEvalOut, StormPaletteOut, StormSegRec,
+    StormStrokeDef, SurfaceIntegrators, TRACK_CELLS, TrackRowSpanOut, TrackTagUnpacked,
+    TrackTexelAddr, TrackTexelPod, TriHitOut, WEATHER_KIND_NONE, WEATHER_KIND_SNOW,
+    WEATHER_MAX_ROWS, WeatherPhaseOut, beam_can_enroll, beam_direction_from_sun,
+    beam_direction_of_light, feet_closest_point_on_tri_2d, feet_plant, foot_ring_next,
+    foot_side_bucket, grass_atlas_classify, grass_blades_for_face, grass_border_point_in_tri_2d,
+    grass_box_distance, grass_box_visible, grass_cull_bounds, grass_cull_rect_field,
+    grass_frustum_planes, grass_ground_foot, grass_hash, grass_horizon_far_dist, grass_keep,
+    grass_on_grass, grass_rnd, grass_snow_thin_share, grass_sphere_visible, grass_splat_bounds,
+    grass_splat_field, grass_take_record_budget, halo_batch_sort_indices, halo_elements_count,
     halo_fade_step, halo_flares, halo_reaches, halo_reserve_cap, halo_tint, map_fit,
-    map_soak_factor, part_axis_x, part_axis_z, part_basis, part_blend_class,
-    part_clamp_color_byte, part_effective_count, part_emissive_clamp, part_group_emitters,
-    part_next_buf_cap, part_norm3, part_prev_centre, part_qmul, part_resolve_tint_mode,
-    part_return_rec_span, part_rsqrt, part_soft_suppressed, part_softness_for, part_take_rec_span,
-    part_tint_accumulate_light, part_tint_as_stored, part_tint_clamp_cell, part_uv_frame,
-    part_will_sort, smoothstep_f32, splash_tick, splash_velocity_step, splash_wanted,
-    storm_build_cloud_crawler, storm_build_forked_bolt, storm_clamp_stroke_count,
-    storm_derive_lightning_palette, storm_effective_chance, storm_evaluate_lighting,
-    storm_is_chromatic, storm_next_u32, storm_step_strength, storm_try_parse_color,
-    surface_tick_step, track_classify_surface_text, track_floor_div, track_foot_live,
-    track_pack_tag_f32, track_print_depth, track_print_shape, track_resolve_print_kind,
-    track_row_spans, track_stamp_texel, track_stock_surface_kind, track_texel_addr,
-    track_texel_shows, track_unpack_tag_f32, weather_clamp_density_pct, weather_compute_fall,
-    weather_cover_dir_update, weather_draws_where, weather_edge_taps_clamp, weather_esm_size_for,
+    map_soak_factor, part_axis_x, part_axis_z, part_basis, part_blend_class, part_effective_count,
+    part_emissive_clamp, part_group_emitters, part_next_buf_cap, part_norm3, part_prev_centre,
+    part_qmul, part_resolve_tint_mode, part_return_rec_span, part_rsqrt, part_softness_for,
+    part_take_rec_span, part_tint_accumulate_light, part_tint_as_stored, part_tint_clamp_cell,
+    part_uv_frame, part_will_sort, splash_tick, splash_velocity_step, splash_wanted,
+    storm_build_cloud_crawler, storm_build_forked_bolt, storm_derive_lightning_palette,
+    storm_effective_chance, storm_evaluate_lighting, storm_is_chromatic, storm_next_u32,
+    storm_step_strength, storm_try_parse_color, surface_tick_step, track_classify_surface_text,
+    track_floor_div, track_foot_live, track_pack_tag_f32, track_print_depth, track_print_shape,
+    track_resolve_print_kind, track_row_spans, track_stamp_texel, track_stock_surface_kind,
+    track_texel_addr, track_texel_shows, track_unpack_tag_f32, weather_clamp_density_pct,
+    weather_compute_fall, weather_cover_dir_update, weather_draws_where, weather_edge_taps_clamp,
     weather_kind_of, weather_motion_wanted, weather_parse_row_list, weather_shelter_params,
-    weather_shelter_size_for, weather_step_phase, weather_veil_share, wet_step_choose,
-    wet_step_grounded, wet_step_group, wet_step_is_dry_surface, wet_step_row,
+    weather_step_phase, weather_veil_share, wet_step_choose, wet_step_grounded, wet_step_group,
+    wet_step_row,
 };
 
 use crate::{bytes_from_raw, ranges_disjoint};
@@ -180,16 +177,6 @@ pub extern "C" fn cxrs_p18_pass_env_weather_motion_wanted(fsr: u8, taa: u8, late
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn cxrs_p18_pass_env_weather_esm_size_for(map_size: i32) -> i32 {
-    weather_esm_size_for(map_size)
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn cxrs_p18_pass_env_weather_shelter_size_for(cache_on: u8, map_size: i32) -> i32 {
-    weather_shelter_size_for(cache_on != 0, map_size)
-}
-
-#[unsafe(no_mangle)]
 pub extern "C" fn cxrs_p18_pass_env_weather_edge_taps_clamp(taps: i32) -> i32 {
     weather_edge_taps_clamp(taps)
 }
@@ -286,16 +273,6 @@ pub extern "C" fn cxrs_p18_pass_env_storm_effective_chance(
 #[unsafe(no_mangle)]
 pub extern "C" fn cxrs_p18_pass_env_storm_next_u32(rng: u32) -> u32 {
     storm_next_u32(rng)
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn cxrs_p18_pass_env_storm_clamp_stroke_count(raw: i32) -> usize {
-    storm_clamp_stroke_count(raw)
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn cxrs_p18_pass_env_storm_smoothstep(e0: f32, e1: f32, x: f32) -> f32 {
-    smoothstep_f32(e0, e1, x)
 }
 
 #[unsafe(no_mangle)]
@@ -739,11 +716,6 @@ pub extern "C" fn cxrs_p18_pass_env_wet_step_group(size: i32, is_player: u8) -> 
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn cxrs_p18_pass_env_wet_step_is_dry_surface(surface: i32) -> u8 {
-    u8::from(wet_step_is_dry_surface(surface))
-}
-
-#[unsafe(no_mangle)]
 pub extern "C" fn cxrs_p18_pass_env_wet_step_choose(
     open: u8,
     surface: i32,
@@ -848,11 +820,6 @@ pub extern "C" fn cxrs_p18_pass_env_part_will_sort(cls: i32, parts: i32) -> u8 {
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn cxrs_p18_pass_env_part_soft_suppressed(splat: u8, render_type: i32) -> u8 {
-    u8::from(part_soft_suppressed(splat != 0, render_type))
-}
-
-#[unsafe(no_mangle)]
 pub extern "C" fn cxrs_p18_pass_env_part_softness_for(
     splat: u8,
     render_type: i32,
@@ -887,11 +854,6 @@ pub unsafe extern "C" fn cxrs_p18_pass_env_part_resolve_tint_mode(
     }
     unsafe { *out = part_resolve_tint_mode(draws_lit != 0, is_tinted != 0) };
     1
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn cxrs_p18_pass_env_part_clamp_color_byte(v: f32) -> u8 {
-    part_clamp_color_byte(v)
 }
 
 #[unsafe(no_mangle)]
@@ -1235,11 +1197,6 @@ pub extern "C" fn cxrs_p18_pass_env_grass_blades_for_face(authored: i32, per: f3
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn cxrs_p18_pass_env_grass_split_groups(max_blades: i64) -> i32 {
-    grass_split_groups(max_blades)
-}
-
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn cxrs_p18_pass_env_grass_take_record_budget(
     used: *mut i64,
     want: i64,
@@ -1346,18 +1303,6 @@ pub unsafe extern "C" fn cxrs_p18_pass_env_grass_box_distance(
         return f32::INFINITY;
     }
     grass_box_distance(unsafe { *min }, unsafe { *max }, unsafe { *p })
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn cxrs_p18_pass_env_grass_box_far(
-    min: *const EnvVec3,
-    max: *const EnvVec3,
-    p: *const EnvVec3,
-) -> f32 {
-    if !ptr_ok(min) || !ptr_ok(max) || !ptr_ok(p) {
-        return 0.0;
-    }
-    grass_box_far(unsafe { *min }, unsafe { *max }, unsafe { *p })
 }
 
 #[unsafe(no_mangle)]
@@ -1554,11 +1499,6 @@ pub extern "C" fn cxrs_p18_pass_env_halo_fade_step(dt: f32) -> f32 {
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn cxrs_p18_pass_env_halo_fade_advance(cur: f32, visible: u8, dt: f32) -> f32 {
-    halo_fade_advance(cur, visible != 0, dt)
-}
-
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn cxrs_p18_pass_env_halo_tint(
     colour: *const EnvVec3,
     shift: *const EnvVec3,
@@ -1646,11 +1586,6 @@ pub extern "C" fn cxrs_p18_pass_env_beam_can_enroll(count: usize) -> u8 {
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn cxrs_p18_pass_env_beam_clamp_staged(count: usize) -> usize {
-    beam_clamp_staged(count)
-}
-
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn cxrs_p18_pass_env_beam_direction_from_sun(
     has_sun: u8,
     sun_dir: *const EnvVec3,
@@ -1677,11 +1612,6 @@ pub unsafe extern "C" fn cxrs_p18_pass_env_beam_direction_of_light(
     }
     unsafe { *out = beam_direction_of_light(valid_light != 0, range, cast_shadows, kind, *pos) };
     1
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn cxrs_p18_pass_env_beam_sanitize_alpha(has_alpha: u8, raw_alpha: f32) -> f32 {
-    beam_sanitize_alpha(has_alpha != 0, raw_alpha)
 }
 
 // ===========================================================================

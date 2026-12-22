@@ -8,10 +8,9 @@ use alloc::vec::Vec;
 use core::mem::{ManuallyDrop, size_of};
 
 use cx_core::nui::tails::{
-    HeldModelState, ITEM_REF_LEN, LookData, VFX_MAX_ROWS, VfxRow, blend_over, classify_held,
-    decode_plt_layer, emit_tga_cropped, fnv1a_32, format_winning_source, is_vfx_all,
-    model_ref_hash_u16, parse_look, parse_stand_in, parse_vfx_list, part_of_node, plan_vfx,
-    plt_texel, vfx_problem, why_other,
+    HeldModelState, ITEM_REF_LEN, LookData, VFX_MAX_ROWS, VfxRow, blend_over, decode_plt_layer,
+    emit_tga_cropped, fnv1a_32, format_winning_source, is_vfx_all, model_ref_hash_u16, parse_look,
+    parse_stand_in, parse_vfx_list, part_of_node, plan_vfx, plt_texel, vfx_problem, why_other,
 };
 use cx_core::services::panels::{
     PanelStyleData, align_shift, anchor_pos, classify_icon_src, decode_style, encode_cards,
@@ -468,19 +467,6 @@ pub unsafe extern "C" fn cxrs_held_model_stale(
         return 0;
     }
     u8::from(unsafe { (*st).stale(epoch, enabled != 0) })
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn cxrs_held_model_classify(
-    ptr: *const u8,
-    len: usize,
-    out_oid: *mut u32,
-) -> u8 {
-    let cls = classify_held(unsafe { bytes_from_raw(ptr, len) });
-    if !out_oid.is_null() {
-        unsafe { *out_oid = cls.oid };
-    }
-    cls.kind
 }
 
 #[unsafe(no_mangle)]

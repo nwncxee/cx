@@ -428,7 +428,7 @@ pub fn behavior_yaw_of(v: Vec3F) -> f32 {
     if v.y == 0.0 && v.x == 0.0 { 0.0 } else { atan2_f32(-v.x, v.y) * BEHAVIOR_RAD2DEG }
 }
 
-/// Cross product (`BehaviorMath.Cross`).
+/// Cross product, the engine's `cross(Vector const&, Vector const&)` @0x5b3aa0.
 #[cfg_attr(verus_keep_ghost, verifier::external)]
 #[inline]
 pub fn behavior_cross(a: Vec3F, b: Vec3F) -> Vec3F {

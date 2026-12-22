@@ -29,7 +29,7 @@ use cx_host::services::alloy::seam::{
     note_redundant_retire, note_stale_call, note_unimplemented, part_note_after_death,
     part_note_alloc, part_note_drain_to_spare, part_note_retire, period_step, set_callbacks,
     set_stood_down, shell_drop_all_pop, shell_note_alloc, shell_pop_expired_overflow, shell_retire,
-    shell_try_reuse, stood_down, vtable_by_value, vtable_digest, vtable_layout_words_for_os,
+    shell_try_reuse, stood_down, vtable_by_value, vtable_layout_words_for_os,
     vtable_live_slots_for_os, vtable_logical, vtable_offset_to_top, vtable_order_len,
     vtable_selfcheck,
 };
@@ -306,11 +306,6 @@ pub extern "C" fn cxrs_p17_sm_vtable_layout_words(is_windows: u8) -> usize {
 #[unsafe(no_mangle)]
 pub extern "C" fn cxrs_p17_sm_vtable_live_slots(is_windows: u8) -> usize {
     vtable_live_slots_for_os(is_windows != 0)
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn cxrs_p17_sm_vtable_digest() -> u64 {
-    vtable_digest()
 }
 
 #[unsafe(no_mangle)]

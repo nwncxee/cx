@@ -14,52 +14,41 @@ use core::mem::size_of;
 
 use cx_core::alloy::assets::tables::{
     ArturoStepResult, ArturoTxiParse, AtlasSizeResult, CycleStepResult, DebugCaptureOutcome,
-    DebugPlaceResult, DebugPostRecord, DrawFunnelVerdict, EnhancePixelResult, FontNameParse,
-    GlyphCoordsResult, GlyphTrimResult, MarkupStepResult, ModelKeySplit, MovieDrawDecision,
-    MoviePendingFrame, MoviePlateFit, MtrLineClassification, PLT_LAYERS, PLT_WORDS_PER_RECORD,
-    PltClampResult, PltComposePlan, PltRecordPack, PltWordIndexCheck, ResLoosePathResult,
-    SnapOrthoResult, TexScanCellBounds, TextMarkupRing, TextQuadAllocPlan, TxiCycleParse,
-    arturo_clamp_grid, arturo_is_pow2, arturo_step_clock, debug_clamp_alpha, debug_clamp_grid_cell,
-    debug_face_px, debug_place, debug_sanitize_channel, debug_slice_text_len,
-    draw_funnel_boot_verdict, draw_funnel_parse_mode, model_feed_split_key, movie_age_present,
-    movie_is_on_screen, movie_plate_fit, movie_validate_frame_dims, mtr_clamp_emissive,
-    mtr_clamp_ext_unit, mtr_classify_line, mtr_extract_render_hint, mtr_feed_enqueue_decision,
-    mtr_parse_flag, mtr_sanitize_int_param, plt_clamp_row, plt_compose_plan, plt_compose_slot,
-    plt_pack_record_words, plt_row_is_graded, plt_unpack_row, plt_verify_pixel_bytes,
-    plt_word_index, res_locate_fnv1a_lower, res_locate_loose_path_plan, tex_scan_cell_bounds,
-    tex_scan_dxt_bytes, tex_stream_budget_ms, tex_stream_can_hold, tex_stream_segment,
-    text_crop_width, text_enhance_pixel, text_fit_atlas_size, text_glyph_coords, text_glyph_trim,
-    text_markup_classify_token, text_markup_step, text_next_pow2, text_parse_font_name,
-    text_quads_alloc_plan, text_quads_snap_ortho, text_remap_font_name, text_ttf_slot_source,
-    txi_cycle_step, txi_normalize_grid, txi_parse_arturo, txi_parse_cycle,
+    DebugPlaceResult, DrawFunnelVerdict, EnhancePixelResult, GlyphCoordsResult, GlyphTrimResult,
+    MarkupStepResult, ModelKeySplit, MovieDrawDecision, MoviePendingFrame, MoviePlateFit,
+    PLT_LAYERS, PLT_WORDS_PER_RECORD, PltClampResult, PltRecordPack, PltWordIndexCheck,
+    ResLoosePathResult, SnapOrthoResult, TexScanCellBounds, TextMarkupRing, TextQuadAllocPlan,
+    TxiCycleParse, arturo_clamp_grid, arturo_is_pow2, arturo_step_clock, debug_clamp_alpha,
+    debug_face_px, debug_place, debug_sanitize_channel, model_feed_split_key, movie_plate_fit,
+    mtr_clamp_emissive, mtr_clamp_ext_unit, mtr_extract_render_hint, mtr_feed_enqueue_decision,
+    mtr_parse_flag, mtr_sanitize_int_param, plt_clamp_row, plt_compose_slot, plt_pack_record_words,
+    plt_row_is_graded, plt_unpack_row, plt_verify_pixel_bytes, plt_word_index,
+    res_locate_fnv1a_lower, res_locate_loose_path_plan, tex_scan_cell_bounds, tex_scan_dxt_bytes,
+    tex_stream_budget_ms, tex_stream_can_hold, tex_stream_segment, text_crop_width,
+    text_enhance_pixel, text_fit_atlas_size, text_glyph_coords, text_glyph_trim,
+    text_markup_classify_token, text_markup_step, text_next_pow2, text_quads_alloc_plan,
+    text_quads_snap_ortho, text_remap_font_name, text_ttf_slot_source, txi_cycle_step,
+    txi_normalize_grid, txi_parse_arturo, txi_parse_cycle,
 };
 use cx_core::alloy::seam::slots::{
-    AttachCapResult, CAMERA_VIEW_PLANES, CameraClipCheck, CameraPickHit, CameraViewportCheck,
-    CreaturePartChoice, CreaturePrefetchFlags, HotReloadPartMatch, LineRingSlotPlan,
-    LodParseResult, MatParamKind, ObjectTexReplaceMode, ScaleChannelResult, SkyAlphaStep,
-    TwinBodyPartResult, TxiSamplerParse, camera_behavior_index_valid,
-    camera_hit_view_volume_nearest, camera_pick_budget_allow, camera_slot_index_valid,
-    camera_validate_clip, camera_validate_viewport, camera_view_plane_valid,
-    creature_decode_flags, creature_select_part_variation, hot_reload_match_part_snap,
-    object_apply_scale_channel, object_attach_grow_cap, object_attach_mode, object_carry_next_cap,
-    object_gather_can_descend, object_parse_lod_tokens, object_part_range_valid,
-    object_tex_classify_replace, object_tex_is_clear_env, object_try_twin_body_part,
-    scene_geom_fade_enabled, scene_geom_fade_valid, scene_set_sky_alpha, scene_sky_slot_valid,
-    scene_slot_index_valid, string_line_ring_plan, string_slot_index_valid,
-    tex_seam_classify_mat_param, tex_seam_parse_txi_attrs, tex_seam_same_material,
+    AttachCapResult, CAMERA_VIEW_PLANES, CameraPickHit, CreaturePartChoice, CreaturePrefetchFlags,
+    HotReloadPartMatch, LineRingSlotPlan, LodParseResult, MatParamKind, ObjectTexReplaceMode,
+    ScaleChannelResult, SkyAlphaStep, TwinBodyPartResult, TxiSamplerParse,
+    camera_hit_view_volume_nearest, creature_decode_flags, creature_select_part_variation,
+    hot_reload_match_part_snap, object_apply_scale_channel, object_attach_grow_cap,
+    object_attach_mode, object_parse_lod_tokens, object_tex_classify_replace,
+    object_try_twin_body_part, scene_geom_fade_enabled, scene_geom_fade_valid, scene_set_sky_alpha,
+    string_line_ring_plan, tex_seam_classify_mat_param, tex_seam_parse_txi_attrs,
 };
 use cx_host::runtime::frame::FrameHost;
 use cx_host::runtime::hooks::HookManager;
 use cx_host::services::alloy::misc_services::{
     DebugConsumeResult, DebugDrawCb, DebugStringRustService, DrawFunnelRustService, MovieDrawCb,
-    MovieRustService, debug_capture, debug_commit_and_consume, debug_consume_only, debug_copy_text,
-    debug_count, debug_get_post, debug_is_armed, debug_is_unchanged, debug_overflowed, debug_reset,
-    debug_set_armed, debug_set_draw_callback, funnel_evaluate_boot, funnel_is_armed,
-    funnel_last_verdict, funnel_mode, funnel_reset, funnel_set_armed, movie_age_present_host,
-    movie_evaluate_draw, movie_frames_drawn, movie_idle_count, movie_is_armed,
-    movie_is_on_screen_host, movie_is_stood, movie_note_drawn, movie_peek_pending,
-    movie_record_show_frame, movie_reset, movie_set_draw_callback, movie_set_idle_count,
-    movie_set_stood, movie_take_pending,
+    MovieRustService, debug_capture, debug_consume_only, debug_count, debug_is_armed,
+    debug_overflowed, debug_reset, debug_set_armed, debug_set_draw_callback, funnel_evaluate_boot,
+    funnel_is_armed, funnel_reset, movie_age_present_host, movie_evaluate_draw,
+    movie_is_on_screen_host, movie_is_stood, movie_note_drawn, movie_record_show_frame, movie_reset,
+    movie_set_draw_callback, movie_set_stood, movie_take_pending,
 };
 
 use crate::host::services::init_rust_service;
@@ -129,33 +118,6 @@ pub unsafe extern "C" fn cxrs_p18_seam_assets_obj_attach_grow_cap(
     }
     unsafe { *out = object_attach_grow_cap(count, cap) };
     1
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn cxrs_p18_seam_assets_obj_carry_next_cap(
-    len: usize,
-    top: usize,
-    out: *mut AttachCapResult,
-) -> u8 {
-    if !mut_ptr_ok(out) {
-        return 0;
-    }
-    unsafe { *out = object_carry_next_cap(len, top) };
-    1
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn cxrs_p18_seam_assets_obj_gather_can_descend(depth: usize) -> u8 {
-    u8::from(object_gather_can_descend(depth))
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn cxrs_p18_seam_assets_obj_part_range_valid(
-    first: i32,
-    count: i32,
-    max_parts: usize,
-) -> u8 {
-    u8::from(object_part_range_valid(first, count, max_parts))
 }
 
 #[unsafe(no_mangle)]
@@ -255,17 +217,6 @@ pub unsafe extern "C" fn cxrs_p18_seam_assets_obj_tex_classify_replace(
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn cxrs_p18_seam_assets_obj_tex_is_clear_env(
-    name: *const u8,
-    len: usize,
-) -> u8 {
-    let Some(s) = (unsafe { slice_from_raw(name, len) }) else {
-        return 0;
-    };
-    u8::from(object_tex_is_clear_env(s))
-}
-
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn cxrs_p18_seam_assets_hot_reload_match_part_snap(
     target_lod: u8,
     lods: *const u8,
@@ -305,16 +256,6 @@ pub extern "C" fn cxrs_p18_seam_assets_scene_geom_fade_enabled(props: i32) -> u8
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn cxrs_p18_seam_assets_scene_sky_slot_valid(slot: i32) -> u8 {
-    u8::from(scene_sky_slot_valid(slot))
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn cxrs_p18_seam_assets_scene_slot_index_valid(slot: i32) -> u8 {
-    u8::from(scene_slot_index_valid(slot))
-}
-
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn cxrs_p18_seam_assets_scene_set_sky_alpha(
     cur: i32,
     desired: i32,
@@ -327,70 +268,6 @@ pub unsafe extern "C" fn cxrs_p18_seam_assets_scene_set_sky_alpha(
         return 0;
     }
     unsafe { *out = scene_set_sky_alpha(cur, desired, cur_t, alpha, mode) };
-    1
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn cxrs_p18_seam_assets_camera_behavior_valid(index: i32) -> u8 {
-    u8::from(camera_behavior_index_valid(index))
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn cxrs_p18_seam_assets_camera_view_plane_valid(index: i32) -> u8 {
-    u8::from(camera_view_plane_valid(index))
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn cxrs_p18_seam_assets_camera_slot_valid(slot: i32) -> u8 {
-    u8::from(camera_slot_index_valid(slot))
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn cxrs_p18_seam_assets_camera_pick_budget_allow(
-    world: u8,
-    cam_index: i32,
-    max_cameras: usize,
-    world_said: i32,
-    world_max: i32,
-    gui_said: i32,
-    gui_max: i32,
-) -> u8 {
-    u8::from(camera_pick_budget_allow(
-        world != 0,
-        cam_index,
-        max_cameras,
-        world_said,
-        world_max,
-        gui_said,
-        gui_max,
-    ))
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn cxrs_p18_seam_assets_camera_validate_viewport(
-    x: f32,
-    y: f32,
-    w: f32,
-    h: f32,
-    out: *mut CameraViewportCheck,
-) -> u8 {
-    if !mut_ptr_ok(out) {
-        return 0;
-    }
-    unsafe { *out = camera_validate_viewport(x, y, w, h) };
-    1
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn cxrs_p18_seam_assets_camera_validate_clip(
-    near: f32,
-    far: f32,
-    out: *mut CameraClipCheck,
-) -> u8 {
-    if !mut_ptr_ok(out) {
-        return 0;
-    }
-    unsafe { *out = camera_validate_clip(near, far) };
     1
 }
 
@@ -469,27 +346,6 @@ pub unsafe extern "C" fn cxrs_p18_seam_assets_tex_seam_classify_mat_param(
     };
     unsafe { *out = tex_seam_classify_mat_param(ns, vs) };
     1
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn cxrs_p18_seam_assets_tex_seam_same_material(
-    a: *const u8,
-    a_len: usize,
-    b: *const u8,
-    b_len: usize,
-) -> u8 {
-    let Some(sa) = (unsafe { slice_from_raw(a, a_len) }) else {
-        return 0;
-    };
-    let Some(sb) = (unsafe { slice_from_raw(b, b_len) }) else {
-        return 0;
-    };
-    u8::from(tex_seam_same_material(sa, sb))
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn cxrs_p18_seam_assets_string_slot_valid(slot: i32) -> u8 {
-    u8::from(string_slot_index_valid(slot))
 }
 
 #[unsafe(no_mangle)]
@@ -802,22 +658,6 @@ pub unsafe extern "C" fn cxrs_p18_seam_assets_plt_word_index(
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn cxrs_p18_seam_assets_plt_compose_plan(
-    slot: i32,
-    w: i32,
-    h: i32,
-    master_len: usize,
-    rgba_len: usize,
-    out: *mut PltComposePlan,
-) -> u8 {
-    if !mut_ptr_ok(out) {
-        return 0;
-    }
-    unsafe { *out = plt_compose_plan(slot, w, h, master_len, rgba_len) };
-    1
-}
-
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn cxrs_p18_seam_assets_plt_compose_slot(
     master: *mut u8,
     master_len: usize,
@@ -869,22 +709,6 @@ pub unsafe extern "C" fn cxrs_p18_seam_assets_plt_verify_pixel_bytes(
             0
         }
     }
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn cxrs_p18_seam_assets_mtr_classify_line(
-    line: *const u8,
-    len: usize,
-    out: *mut MtrLineClassification,
-) -> u8 {
-    if !mut_ptr_ok(out) {
-        return 0;
-    }
-    let Some(s) = (unsafe { slice_from_raw(line, len) }) else {
-        return 0;
-    };
-    unsafe { *out = mtr_classify_line(s) };
-    1
 }
 
 #[unsafe(no_mangle)]
@@ -959,22 +783,6 @@ pub unsafe extern "C" fn cxrs_p18_seam_assets_text_fit_atlas_size(
         return 0;
     }
     unsafe { *out = text_fit_atlas_size(pixel_size, glyphs, max_width) };
-    1
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn cxrs_p18_seam_assets_text_parse_font_name(
-    name: *const u8,
-    len: usize,
-    out: *mut FontNameParse,
-) -> u8 {
-    if !mut_ptr_ok(out) {
-        return 0;
-    }
-    let Some(s) = (unsafe { slice_from_raw(name, len) }) else {
-        return 0;
-    };
-    unsafe { *out = text_parse_font_name(s) };
     1
 }
 
@@ -1182,32 +990,6 @@ pub unsafe extern "C" fn cxrs_p18_seam_assets_debug_place(
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn cxrs_p18_seam_assets_debug_clamp_grid(
-    col: i32,
-    row: i32,
-    len: i32,
-    cols: i32,
-    rows: i32,
-    out_col: *mut i32,
-    out_row: *mut i32,
-) -> u8 {
-    if cols <= 0
-        || rows <= 0
-        || !mut_ptr_ok(out_col)
-        || !mut_ptr_ok(out_row)
-        || !ranges_disjoint(out_col, 1, out_row, 1)
-    {
-        return 0;
-    }
-    let (cc, cr) = debug_clamp_grid_cell(col, row, len, cols, rows);
-    unsafe {
-        *out_col = cc;
-        *out_row = cr;
-    }
-    1
-}
-
-#[unsafe(no_mangle)]
 pub extern "C" fn cxrs_p18_seam_assets_debug_face_px(gui: f32, atlas_max_px: f32) -> f32 {
     debug_face_px(gui, atlas_max_px)
 }
@@ -1220,30 +1002,6 @@ pub extern "C" fn cxrs_p18_seam_assets_debug_clamp_alpha(a: f32) -> f32 {
 #[unsafe(no_mangle)]
 pub extern "C" fn cxrs_p18_seam_assets_debug_sanitize_channel(c: f32) -> f32 {
     debug_sanitize_channel(c)
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn cxrs_p18_seam_assets_debug_slice_len(
-    raw: *const u8,
-    raw_len: usize,
-    out_stored: *mut usize,
-    out_full: *mut usize,
-) -> u8 {
-    if !mut_ptr_ok(out_stored)
-        || !mut_ptr_ok(out_full)
-        || !ranges_disjoint(out_stored, 1, out_full, 1)
-    {
-        return 0;
-    }
-    let Some(s) = (unsafe { slice_from_raw(raw, raw_len) }) else {
-        return 0;
-    };
-    let (l, f) = debug_slice_text_len(s);
-    unsafe {
-        *out_stored = l;
-        *out_full = f;
-    }
-    1
 }
 
 #[unsafe(no_mangle)]
@@ -1277,54 +1035,6 @@ pub extern "C" fn cxrs_p18_seam_assets_debug_count() -> u32 {
 #[unsafe(no_mangle)]
 pub extern "C" fn cxrs_p18_seam_assets_debug_overflowed() -> u8 {
     u8::from(debug_overflowed())
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn cxrs_p18_seam_assets_debug_get_post(
-    idx: u32,
-    out: *mut DebugPostRecord,
-) -> u8 {
-    if !mut_ptr_ok(out) {
-        return 0;
-    }
-    match debug_get_post(idx as usize) {
-        Some(p) => {
-            unsafe { *out = p };
-            1
-        }
-        None => 0,
-    }
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn cxrs_p18_seam_assets_debug_copy_text(
-    idx: u32,
-    out_buf: *mut u8,
-    cap: usize,
-) -> usize {
-    let Some(dst) = (unsafe { slice_from_raw_mut(out_buf, cap) }) else {
-        return 0;
-    };
-    debug_copy_text(idx as usize, dst)
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn cxrs_p18_seam_assets_debug_is_unchanged(vw: i32, vh: i32, gui: f32) -> u8 {
-    u8::from(debug_is_unchanged(vw, vh, gui))
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn cxrs_p18_seam_assets_debug_commit_and_consume(
-    vw: i32,
-    vh: i32,
-    gui: f32,
-    out: *mut DebugConsumeResult,
-) -> u8 {
-    if !mut_ptr_ok(out) {
-        return 0;
-    }
-    unsafe { *out = debug_commit_and_consume(vw, vh, gui) };
-    1
 }
 
 #[unsafe(no_mangle)]
@@ -1372,56 +1082,8 @@ pub unsafe extern "C" fn cxrs_p18_seam_assets_funnel_init(
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn cxrs_p18_seam_assets_funnel_parse_mode(
-    mode: *const u8,
-    len: usize,
-) -> u8 {
-    let Some(ms) = (unsafe { slice_from_raw(mode, len) }) else {
-        return 0;
-    };
-    draw_funnel_parse_mode(ms)
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn cxrs_p18_seam_assets_funnel_boot_verdict(
-    alloy_enabled: u8,
-    mode_code: u8,
-    symbols_resolved: u8,
-    out: *mut DrawFunnelVerdict,
-) -> u8 {
-    if !mut_ptr_ok(out) {
-        return 0;
-    }
-    unsafe {
-        *out = draw_funnel_boot_verdict(alloy_enabled != 0, mode_code, symbols_resolved != 0);
-    }
-    1
-}
-
-#[unsafe(no_mangle)]
 pub extern "C" fn cxrs_p18_seam_assets_funnel_is_armed() -> u8 {
     u8::from(funnel_is_armed())
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn cxrs_p18_seam_assets_funnel_set_armed(armed: u8) {
-    funnel_set_armed(armed != 0);
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn cxrs_p18_seam_assets_funnel_mode() -> u8 {
-    funnel_mode()
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn cxrs_p18_seam_assets_funnel_last_verdict(
-    out: *mut DrawFunnelVerdict,
-) -> u8 {
-    if !mut_ptr_ok(out) {
-        return 0;
-    }
-    unsafe { *out = funnel_last_verdict() };
-    1
 }
 
 #[unsafe(no_mangle)]
@@ -1446,11 +1108,6 @@ pub unsafe extern "C" fn cxrs_p18_seam_assets_movie_init(
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn cxrs_p18_seam_assets_movie_is_armed() -> u8 {
-    u8::from(movie_is_armed())
-}
-
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn cxrs_p18_seam_assets_movie_plate_fit(
     frame_w: i32,
     frame_h: i32,
@@ -1466,38 +1123,8 @@ pub unsafe extern "C" fn cxrs_p18_seam_assets_movie_plate_fit(
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn cxrs_p18_seam_assets_movie_age_present_pure(idle: u32) -> u32 {
-    movie_age_present(idle)
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn cxrs_p18_seam_assets_movie_is_on_screen_pure(idle: u32) -> u8 {
-    u8::from(movie_is_on_screen(idle))
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn cxrs_p18_seam_assets_movie_validate_frame_dims(
-    frame_w: i32,
-    frame_h: i32,
-    tex_w: i32,
-    tex_h: i32,
-) -> u8 {
-    u8::from(movie_validate_frame_dims(frame_w, frame_h, tex_w, tex_h))
-}
-
-#[unsafe(no_mangle)]
 pub extern "C" fn cxrs_p18_seam_assets_movie_on_screen() -> u8 {
     u8::from(movie_is_on_screen_host())
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn cxrs_p18_seam_assets_movie_idle_count() -> u32 {
-    movie_idle_count()
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn cxrs_p18_seam_assets_movie_set_idle_count(idle: u32) {
-    movie_set_idle_count(idle);
 }
 
 #[unsafe(no_mangle)]
@@ -1528,17 +1155,6 @@ pub unsafe extern "C" fn cxrs_p18_seam_assets_movie_take_pending(
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn cxrs_p18_seam_assets_movie_peek_pending(
-    out: *mut MoviePendingFrame,
-) -> u8 {
-    if !mut_ptr_ok(out) {
-        return 0;
-    }
-    unsafe { *out = movie_peek_pending() };
-    1
-}
-
-#[unsafe(no_mangle)]
 pub extern "C" fn cxrs_p18_seam_assets_movie_is_stood() -> u8 {
     u8::from(movie_is_stood())
 }
@@ -1551,11 +1167,6 @@ pub extern "C" fn cxrs_p18_seam_assets_movie_set_stood(stood: u8) {
 #[unsafe(no_mangle)]
 pub extern "C" fn cxrs_p18_seam_assets_movie_note_drawn() -> u64 {
     movie_note_drawn()
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn cxrs_p18_seam_assets_movie_frames_drawn() -> u64 {
-    movie_frames_drawn()
 }
 
 #[unsafe(no_mangle)]

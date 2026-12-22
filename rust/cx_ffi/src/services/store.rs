@@ -3,9 +3,8 @@
 use core::mem::size_of;
 
 use cx_core::services::store::{
-    BuyPromptCore, buy_affordable_max, buy_apply_backspace, buy_apply_digit, buy_chip_qty,
-    buy_clamp_qty, buy_step_mods, buy_total_cost, calc_buy_cap, calc_sell_cap,
-    calc_sell_stack_price, classify_inv_trade_click, classify_store_click,
+    BuyPromptCore, buy_apply_backspace, buy_apply_digit, buy_chip_qty, buy_clamp_qty, buy_step_mods,
+    buy_total_cost, calc_buy_cap, calc_sell_cap, calc_sell_stack_price, classify_inv_trade_click,
 };
 use cx_host::runtime::frame::FrameHost;
 use cx_host::runtime::hooks::HookManager;
@@ -141,27 +140,6 @@ pub unsafe extern "C" fn cxrs_store_bulk_sell_progress(out_status: *mut BulkSell
 // ---- pure cx_core::services::store exports ----
 
 #[unsafe(no_mangle)]
-pub extern "C" fn cxrs_store_classify_store_click(
-    enabled: u8,
-    fast_buy_mode: u8,
-    multi_buy: u8,
-    shift: u8,
-    ctrl: u8,
-    alt: u8,
-    right_click: u8,
-) -> u8 {
-    classify_store_click(
-        enabled != 0,
-        fast_buy_mode,
-        multi_buy != 0,
-        shift != 0,
-        ctrl != 0,
-        alt != 0,
-        right_click != 0,
-    )
-}
-
-#[unsafe(no_mangle)]
 pub extern "C" fn cxrs_store_classify_inv_click(
     enabled: u8,
     store_open: u8,
@@ -188,12 +166,6 @@ pub extern "C" fn cxrs_store_classify_inv_click(
         ctrl != 0,
         alt != 0,
     )
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn cxrs_store_buy_affordable_max(unit_price: u32, player_gold: u32, cap: i32) -> i32 {
-    let clamped_cap = cap.clamp(0, cx_core::services::store::MULTI_BUY_MAX_QTY);
-    buy_affordable_max(unit_price, player_gold, clamped_cap)
 }
 
 #[unsafe(no_mangle)]

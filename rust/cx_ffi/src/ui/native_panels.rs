@@ -204,20 +204,3 @@ pub unsafe extern "C" fn cxrs_native_panels_project_box(
 pub extern "C" fn cxrs_native_panels_debug_count() -> usize {
     native_panels::debug_live_count()
 }
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn cxrs_native_panels_debug_entry(
-    index: usize,
-    key_out: *mut u8,
-    key_cap: usize,
-    rect_out: *mut PlaceRect,
-) -> usize {
-    if key_out.is_null() || key_cap == 0 || rect_out.is_null() {
-        return 0;
-    }
-    let key_buf = unsafe { core::slice::from_raw_parts_mut(key_out, key_cap) };
-    let mut r = PlaceRect::default();
-    let n = native_panels::debug_live_panel(index, key_buf, &mut r);
-    unsafe { *rect_out = r };
-    n
-}

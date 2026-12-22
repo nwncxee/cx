@@ -13,17 +13,16 @@ use cx_core::alloy::assets::{
     MTR_EXTRA_COUNT, MTR_NAME_BUF, MdlCapResult, MdlIntScan, MdlLineSpan, MdlWordSpan,
     MtrExtraSlotParse, MtrParamParse, NsycFrameInfo, NwSyncPackKey, ObjBlockState, ObjShapeResult,
     RasterPltCheck, SqlitePageStep, TileBlockState, TileWalkOutcome, mdl_axis_angle_to_quat,
-    mdl_blob_slice_fits, mdl_break_parent_cycles, mdl_build_touch_counts, mdl_build_touch_fill, mdl_cap_elements,
-    mdl_classify_model_type, mdl_classify_node_kind, mdl_classify_render_hint,
+    mdl_blob_slice_fits, mdl_break_parent_cycles, mdl_build_touch_counts, mdl_build_touch_fill,
+    mdl_cap_elements, mdl_classify_model_type, mdl_classify_node_kind, mdl_classify_render_hint,
     mdl_classify_top_command, mdl_count_words, mdl_cstr_len, mdl_derive_aabb_plane,
-    mdl_eq_ascii_icase, mdl_first_word_end, mdl_float_prefix_end, mdl_is_sep, mdl_is_space,
-    mdl_next_line, mdl_normalize_vec3, mdl_pack_color_rgb, mdl_parse_bool, mdl_parse_int_or_bool,
+    mdl_eq_ascii_icase, mdl_first_word_end, mdl_float_prefix_end, mdl_is_space, mdl_next_line,
+    mdl_normalize_vec3, mdl_pack_color_rgb, mdl_parse_bool, mdl_parse_int_or_bool,
     mdl_prune_to_anim_root, mdl_purge_degenerate_faces, mdl_reorder_children, mdl_scan_int,
     mdl_scan_word, mdl_skin_bone_slot_index, mdl_skip_blanks, mdl_starts_with_exact, mdl_track_fits,
     mdl_word_at, mtr_parse_cx_parameter_line, mtr_parse_extra_texture_line, mtr_slot_mask_add,
-    mtr_slot_mask_valid, nwsync_classify_sqlite_path, nwsync_effective_bg_cap,
-    nwsync_is_packable_restype, nwsync_is_safe_rel_path, nwsync_is_sqlite_busy,
-    nwsync_is_valid_sha1_hex, nwsync_normalize_resref, nwsync_parse_pack_key,
+    nwsync_classify_sqlite_path, nwsync_effective_bg_cap, nwsync_is_packable_restype,
+    nwsync_is_sqlite_busy, nwsync_is_valid_sha1_hex, nwsync_normalize_resref, nwsync_parse_pack_key,
     nwsync_sha1_prefix_u64, nwsync_should_enqueue_pack, nwsync_validate_nsyc_header,
     obj_record_appearance, obj_shape_match, obj_stand_down, obj_track_step, raster_first_diff,
     raster_prepare_tga_eligible, raster_tga_fields_agree, raster_tga_post_classify,
@@ -66,11 +65,6 @@ unsafe fn slice_from_raw_mut<'a, T>(ptr: *mut T, len: usize) -> Option<&'a mut [
 // ===========================================================================
 // 1. MdlTokens (`cxrs_p17_aa_mdl_*`)
 // ===========================================================================
-
-#[unsafe(no_mangle)]
-pub extern "C" fn cxrs_p17_aa_mdl_is_sep(c: u8) -> u8 {
-    u8::from(mdl_is_sep(c))
-}
 
 #[unsafe(no_mangle)]
 pub extern "C" fn cxrs_p17_aa_mdl_is_space(c: u8) -> u8 {
@@ -684,14 +678,6 @@ pub unsafe extern "C" fn cxrs_p17_aa_nwsync_classify_sqlite_path(
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn cxrs_p17_aa_nwsync_is_safe_rel_path(ptr: *const u8, len: usize) -> u8 {
-    let Some(s) = (unsafe { slice_from_raw(ptr, len) }) else {
-        return 0;
-    };
-    u8::from(nwsync_is_safe_rel_path(s))
-}
-
-#[unsafe(no_mangle)]
 pub extern "C" fn cxrs_p17_aa_nwsync_is_packable_restype(restype: u16, background: u8) -> u8 {
     u8::from(nwsync_is_packable_restype(restype, background != 0))
 }
@@ -856,11 +842,6 @@ pub unsafe extern "C" fn cxrs_p17_aa_mtr_slot_mask_add(
             0
         }
     }
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn cxrs_p17_aa_mtr_slot_mask_valid(mask: u64) -> u8 {
-    u8::from(mtr_slot_mask_valid(mask))
 }
 
 #[unsafe(no_mangle)]

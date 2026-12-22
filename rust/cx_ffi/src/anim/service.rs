@@ -5,36 +5,32 @@ use alloc::boxed::Box;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use cx_core::anim::curves::{crossfade_ease, eval_position, eval_turn, slope_vec3, spin_vec3};
+use cx_core::anim::curves::{crossfade_ease, eval_position, eval_turn};
 use cx_core::anim::upper::{
     BONE_COUNT, ascii_lower, clamp_hit_vec2, diagonal_ease, diagonal_lag, diagonal_played,
     diagonal_step_time, diagonal_straight, diagonal_target, diagonal_walked, footfall_due,
-    is_denied_name, is_locomotion, rig_key_bytes, upper_is_attack, upper_launch,
-    upper_lean_target, upper_look_excess, upper_magnitude, upper_rotations, upper_turn_quat,
+    is_denied_name, rig_key_bytes, upper_is_attack, upper_launch, upper_lean_target,
+    upper_rotations, upper_turn_quat,
 };
 use cx_core::anim::gait_clip::{
     GaitClipData, SAMPLE_LEN, analyse as gait_clip_analyse, has_footsteps_packed,
     synthetic_clip, synthetic_foot,
 };
 use cx_core::anim::legs::{
-    FloorSample, FootFloor, FootPlacementFeet, Footing, HoldLimits, LegCounters, LegFrame,
-    LegLayoutInfo, LegPose, LegState, diagonal_step, follow_advance, follow_in_world,
-    follow_steady, follow_trail, foot_ease, foot_floor_combine, foot_floor_disagree,
+    FloorSample, FootFloor, Footing, HoldLimits, LegCounters, LegFrame, LegLayoutInfo, LegPose,
+    LegState, diagonal_step, follow_advance, follow_steady, foot_floor_combine, foot_floor_disagree,
     foot_swing_target, foot_tilt, foot_weight, gait_accel, leg_layout_info, legs_aim, legs_axes,
     legs_gap, legs_hold, legs_lift, legs_need, legs_pelvis, legs_place, legs_placing, legs_spread,
     legs_step, legs_stretch, legs_stride, legs_targets, legs_tilting, legs_turn, mass_advance,
     mass_chest, mass_load, mass_settle, mass_step, pose_motion, settle_arc, settle_fade,
     settle_feet, settle_stop, settle_wants, skating_is_shuffle, skating_speed, stride_begun,
-    stride_locked_time, stride_matched, stride_pace, stride_played, stride_rate_share,
-    stride_ratio, stride_rebase, stride_seconds_to, stride_start, stride_start_back,
-    stride_warp_ankle, stride_warp_step, transition_movement, transition_step_bone,
-    transition_step_params, weight_cue,
+    stride_locked_time, stride_matched, stride_pace, stride_played, stride_rate_share, stride_ratio,
+    stride_seconds_to, stride_start, stride_start_back, stride_warp_ankle, transition_movement,
+    transition_step_bone, transition_step_params, weight_cue,
 };
 use cx_core::anim::pose_math::{
-    arc_quat, quat_exp, quat_log, quat_wxyz_to_xyzw, quat_xyzw_to_wxyz, smooth_cd, soften_reach,
-    tip_quat, two_bone_ik, wobble_cd,
+    quat_wxyz_to_xyzw, quat_xyzw_to_wxyz, smooth_cd, soften_reach, tip_quat, two_bone_ik, wobble_cd,
 };
-use cx_host::engine::abi::Vec3;
 use cx_host::runtime::frame::FrameHost;
 use cx_host::runtime::hooks::HookManager;
 use cx_host::services::anim::bridge as anim_bridge;
@@ -141,14 +137,6 @@ pub extern "C" fn cxrs_anim_soften(c: f32, animated: f32, reach: f32) -> f32 {
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn cxrs_anim_arc(u3: *const f32, v3: *const f32, out4: *mut f32) {
-    if u3.is_null() || v3.is_null() || out4.is_null() {
-        return;
-    }
-    unsafe { write4(out4, arc_quat(read3(u3), read3(v3))) };
-}
-
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn cxrs_anim_tip(
     right3: *const f32,
     fwd3: *const f32,
@@ -160,22 +148,6 @@ pub unsafe extern "C" fn cxrs_anim_tip(
         return;
     }
     unsafe { write4(out4, tip_quat(read3(right3), read3(fwd3), r, f)) };
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn cxrs_anim_log(q4: *const f32, out3: *mut f32) {
-    if q4.is_null() || out3.is_null() {
-        return;
-    }
-    unsafe { write3(out3, quat_log(read4(q4))) };
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn cxrs_anim_exp(r3: *const f32, out4: *mut f32) {
-    if r3.is_null() || out4.is_null() {
-        return;
-    }
-    unsafe { write4(out4, quat_exp(read3(r3))) };
 }
 
 #[unsafe(no_mangle)]
@@ -297,34 +269,6 @@ pub unsafe extern "C" fn cxrs_anim_key_turn(
     }
 }
 
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn cxrs_anim_key_slope(
-    d0_3: *const f32,
-    h0: f32,
-    d1_3: *const f32,
-    h1: f32,
-    out3: *mut f32,
-) {
-    if d0_3.is_null() || d1_3.is_null() || out3.is_null() {
-        return;
-    }
-    unsafe { write3(out3, slope_vec3(read3(d0_3), h0, read3(d1_3), h1)) };
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn cxrs_anim_key_spin(
-    back3: *const f32,
-    hb: f32,
-    on3: *const f32,
-    ho: f32,
-    out3: *mut f32,
-) {
-    if back3.is_null() || on3.is_null() || out3.is_null() {
-        return;
-    }
-    unsafe { write3(out3, spin_vec3(read3(back3), hb, read3(on3), ho)) };
-}
-
 // ---- SceneRay ----
 
 #[unsafe(no_mangle)]
@@ -357,66 +301,6 @@ pub extern "C" fn cxrs_anim_scene_ray_armed() -> u8 {
 #[unsafe(no_mangle)]
 pub extern "C" fn cxrs_anim_scene_ray_world_scene() -> isize {
     scene_ray::world_scene()
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn cxrs_anim_scene_ray_cast(
-    scene: isize,
-    from3: *const f32,
-    to3: *const f32,
-    ignore: isize,
-    statics: u8,
-    out_hit3: *mut f32,
-    out_gob: *mut isize,
-) -> u8 {
-    if from3.is_null() || to3.is_null() || out_hit3.is_null() || out_gob.is_null() {
-        return 0;
-    }
-    let from = unsafe {
-        Vec3 {
-            x: *from3,
-            y: *from3.add(1),
-            z: *from3.add(2),
-        }
-    };
-    let to = unsafe {
-        Vec3 {
-            x: *to3,
-            y: *to3.add(1),
-            z: *to3.add(2),
-        }
-    };
-    match scene_ray::cast(scene, from, to, ignore, statics != 0) {
-        Some((hit, gob)) => {
-            unsafe {
-                write3(out_hit3, [hit.x, hit.y, hit.z]);
-                *out_gob = gob;
-            }
-            1
-        }
-        None => {
-            unsafe {
-                write3(out_hit3, [0.0, 0.0, 0.0]);
-                *out_gob = 0;
-            }
-            0
-        }
-    }
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn cxrs_anim_scene_ray_is_placeable(gob: isize) -> u8 {
-    u8::from(scene_ray::is_placeable(gob))
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn cxrs_anim_scene_ray_is_tile(gob: isize) -> u8 {
-    u8::from(scene_ray::is_tile(gob))
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn cxrs_anim_scene_ray_release() {
-    scene_ray::release();
 }
 
 // ---- RigMap ----
@@ -704,21 +588,6 @@ pub unsafe extern "C" fn cxrs_anim_diagonal_init(
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn cxrs_anim_diagonal_hooked() -> u8 {
-    u8::from(anim_bridge::diagonal_hooked())
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn cxrs_anim_diagonal_swapped() -> i32 {
-    anim_bridge::diagonal_swapped_count()
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn cxrs_anim_diagonal_set_swapped(v: i32) {
-    anim_bridge::set_diagonal_swapped(v);
-}
-
-#[unsafe(no_mangle)]
 pub extern "C" fn cxrs_anim_diagonal_straight(anim: u16) -> u16 {
     diagonal_straight(anim)
 }
@@ -782,21 +651,6 @@ pub unsafe extern "C" fn cxrs_anim_footfall_init(
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn cxrs_anim_footfall_armed() -> u8 {
-    u8::from(anim_bridge::footfall_armed())
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn cxrs_anim_footfall_steps() -> i32 {
-    anim_bridge::footfall_steps()
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn cxrs_anim_footfall_set_steps(v: i32) {
-    anim_bridge::set_footfall_steps(v);
-}
-
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn cxrs_anim_footfall_due(
     since: *mut f32,
     touched: u8,
@@ -808,11 +662,6 @@ pub unsafe extern "C" fn cxrs_anim_footfall_due(
     let (ns, fire) = unsafe { footfall_due(*since, touched != 0, dt) };
     unsafe { *since = ns };
     u8::from(fire)
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn cxrs_anim_footfall_play(creature: isize) -> u8 {
-    u8::from(anim_bridge::play_footstep_for(creature))
 }
 
 #[unsafe(no_mangle)]
@@ -832,46 +681,6 @@ pub unsafe extern "C" fn cxrs_anim_upper_init(
 #[unsafe(no_mangle)]
 pub extern "C" fn cxrs_anim_upper_ready() -> u8 {
     u8::from(anim_bridge::aim_ready())
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn cxrs_anim_upper_looked() -> i32 {
-    anim_bridge::looked_count()
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn cxrs_anim_upper_set_looked(v: i32) {
-    anim_bridge::set_looked_count(v);
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn cxrs_anim_upper_add_looked() {
-    anim_bridge::add_looked();
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn cxrs_anim_upper_aimed() -> i32 {
-    anim_bridge::aimed_count()
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn cxrs_anim_upper_set_aimed(v: i32) {
-    anim_bridge::set_aimed_count(v);
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn cxrs_anim_upper_hits() -> i32 {
-    anim_bridge::hits_count()
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn cxrs_anim_upper_set_hits(v: i32) {
-    anim_bridge::set_hits_count(v);
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn cxrs_anim_upper_magnitude(damage: i32, crit: u8) -> f32 {
-    upper_magnitude(damage, crit != 0)
 }
 
 #[unsafe(no_mangle)]
@@ -952,23 +761,6 @@ pub unsafe extern "C" fn cxrs_anim_upper_rotations(
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn cxrs_anim_upper_look_excess(
-    q4: *const f32,
-    out_yaw: *mut f32,
-    out_pitch: *mut f32,
-) -> u8 {
-    if q4.is_null() || out_yaw.is_null() || out_pitch.is_null() {
-        return 0;
-    }
-    let (ok, y, p) = unsafe { upper_look_excess(read4(q4)) };
-    unsafe {
-        *out_yaw = y;
-        *out_pitch = p;
-    }
-    u8::from(ok)
-}
-
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn cxrs_anim_upper_turn_quat(
     up3: *const f32,
     side3: *const f32,
@@ -1019,11 +811,6 @@ pub unsafe extern "C" fn cxrs_anim_upper_clamp_hit(hit2: *mut f32) {
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn cxrs_anim_gob_of_vanilla(creature: isize) -> isize {
-    anim_bridge::gob_of_vanilla(creature)
-}
-
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn cxrs_anim_part_world_vanilla(
     part: isize,
     out_pos3: *mut f32,
@@ -1041,19 +828,6 @@ pub unsafe extern "C" fn cxrs_anim_part_world_vanilla(
     } else {
         0
     }
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn cxrs_anim_part_set_local_vanilla(part: isize, q4: *const f32) {
-    if q4.is_null() {
-        return;
-    }
-    unsafe { anim_bridge::part_set_local_vanilla(part, read4(q4)) };
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn cxrs_anim_is_locomotion(anim: i32) -> u8 {
-    u8::from(is_locomotion(anim))
 }
 
 #[unsafe(no_mangle)]
@@ -1199,48 +973,8 @@ pub extern "C" fn cxrs_anim_skating_speed_gap(gap: f32, ms: u32, measured: f32) 
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn cxrs_anim_skating_speed_engine(creature: isize, measured: f32) -> f32 {
-    anim_bridge::skating_speed_engine(creature, measured)
-}
-
-#[unsafe(no_mangle)]
 pub extern "C" fn cxrs_anim_gait_accel(speed: f32, was: f32, ms: u32) -> f32 {
     gait_accel(speed, was, ms)
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn cxrs_anim_gait_rate(anim: i32, creature: isize) -> f32 {
-    anim_bridge::gait_rate(anim, creature)
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn cxrs_anim_gait_remaining(creature: isize) -> f32 {
-    anim_bridge::gait_remaining(creature)
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn cxrs_anim_gait_read_creature(
-    creature: isize,
-    anim: i32,
-    out_mode: *mut u8,
-    out_speed: *mut f32,
-    out_factor: *mut f32,
-    out_ms: *mut u32,
-) -> u8 {
-    let (valid, mode, speed, factor, ms) = anim_bridge::gait_read_creature(creature, anim);
-    if !out_mode.is_null() {
-        unsafe { *out_mode = mode };
-    }
-    if !out_speed.is_null() {
-        unsafe { *out_speed = speed };
-    }
-    if !out_factor.is_null() {
-        unsafe { *out_factor = factor };
-    }
-    if !out_ms.is_null() {
-        unsafe { *out_ms = ms };
-    }
-    u8::from(valid)
 }
 
 #[unsafe(no_mangle)]
@@ -1435,21 +1169,6 @@ pub unsafe extern "C" fn cxrs_anim_transition_step_bone(
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn cxrs_anim_follow_trailed() -> i32 {
-    anim_bridge::follow_trailed()
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn cxrs_anim_follow_set_trailed(v: i32) {
-    anim_bridge::set_follow_trailed(v);
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn cxrs_anim_follow_add_trailed() {
-    anim_bridge::add_follow_trailed();
-}
-
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn cxrs_anim_follow_advance(
     spin3: *const f32,
     accel3: *const f32,
@@ -1505,42 +1224,6 @@ pub unsafe extern "C" fn cxrs_anim_follow_advance(
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn cxrs_anim_follow_trail(
-    x3: *mut f32,
-    v3: *mut f32,
-    dw3: *const f32,
-    accel3: *const f32,
-    pivot3: *const f32,
-    hang3: *const f32,
-    dt: f32,
-) {
-    if x3.is_null()
-        || v3.is_null()
-        || dw3.is_null()
-        || accel3.is_null()
-        || pivot3.is_null()
-        || hang3.is_null()
-    {
-        return;
-    }
-    let mut x = unsafe { read3(x3) };
-    let mut v = unsafe { read3(v3) };
-    unsafe {
-        follow_trail(
-            &mut x,
-            &mut v,
-            read3(dw3),
-            read3(accel3),
-            read3(pivot3),
-            read3(hang3),
-            dt,
-        );
-        write3(x3, x);
-        write3(v3, v);
-    }
-}
-
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn cxrs_anim_follow_steady(
     q4: *mut f32,
     v3: *mut f32,
@@ -1559,75 +1242,6 @@ pub unsafe extern "C" fn cxrs_anim_follow_steady(
         write3(v3, v);
         write3(out_lag3, lag);
     }
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn cxrs_anim_follow_in_world(
-    lag3: *const f32,
-    fwd3: *const f32,
-    right3: *const f32,
-    out4: *mut f32,
-) {
-    if lag3.is_null() || fwd3.is_null() || right3.is_null() || out4.is_null() {
-        return;
-    }
-    unsafe { write4(out4, follow_in_world(read3(lag3), read3(fwd3), read3(right3))) };
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn cxrs_anim_fp_rays() -> i32 {
-    anim_bridge::fp_rays()
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn cxrs_anim_fp_set_rays(v: i32) {
-    anim_bridge::set_fp_rays(v);
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn cxrs_anim_fp_tile() -> i32 {
-    anim_bridge::fp_tile()
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn cxrs_anim_fp_set_tile(v: i32) {
-    anim_bridge::set_fp_tile(v);
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn cxrs_anim_fp_placeable() -> i32 {
-    anim_bridge::fp_placeable()
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn cxrs_anim_fp_set_placeable(v: i32) {
-    anim_bridge::set_fp_placeable(v);
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn cxrs_anim_fp_stairs() -> i32 {
-    anim_bridge::fp_stairs()
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn cxrs_anim_fp_set_stairs(v: i32) {
-    anim_bridge::set_fp_stairs(v);
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn cxrs_anim_fp_ease(
-    s: *mut LegState,
-    f: *const LegFrame,
-    p: *const LegPose,
-    out_feet: *mut FootPlacementFeet,
-) {
-    if s.is_null() || f.is_null() || p.is_null() || out_feet.is_null() {
-        return;
-    }
-    let mut c = LegCounters::default();
-    let feet = unsafe { foot_ease(&mut *s, &*f, &*p, &mut c) };
-    anim_bridge::merge_leg_counters(&c);
-    unsafe { *out_feet = feet };
 }
 
 #[unsafe(no_mangle)]
@@ -1664,27 +1278,6 @@ pub unsafe extern "C" fn cxrs_anim_fp_tilt(
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn cxrs_anim_fp_floor_offset(
-    scene: isize,
-    self_gob: isize,
-    ankle3: *const f32,
-    ref_z: f32,
-    max: f32,
-    out_off: *mut f32,
-) -> u8 {
-    if ankle3.is_null() || out_off.is_null() {
-        return 0;
-    }
-    if let Some(off) = anim_bridge::foot_floor_offset(scene, self_gob, unsafe { read3(ankle3) }, ref_z, max) {
-        unsafe { *out_off = off };
-        1
-    } else {
-        unsafe { *out_off = 0.0 };
-        0
-    }
-}
-
-#[unsafe(no_mangle)]
 pub extern "C" fn cxrs_anim_stride_locked_time(
     own: f32,
     own_length: f32,
@@ -1694,55 +1287,6 @@ pub extern "C" fn cxrs_anim_stride_locked_time(
     looping: u8,
 ) -> f32 {
     stride_locked_time(own, own_length, body, body_length, lead, looping != 0)
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn cxrs_anim_stride_add_strided() {
-    anim_bridge::stride_add_strided();
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn cxrs_anim_stride_add_synced() {
-    anim_bridge::stride_add_synced();
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn cxrs_anim_stride_add_unlocked() {
-    anim_bridge::stride_add_unlocked();
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn cxrs_anim_stride_period(
-    frames: i32,
-    out_strided: *mut f32,
-    out_synced: *mut f32,
-    out_unlocked: *mut f32,
-) {
-    let (a, b, c) = anim_bridge::stride_period_take(frames);
-    if !out_strided.is_null() {
-        unsafe { *out_strided = a };
-    }
-    if !out_synced.is_null() {
-        unsafe { *out_synced = b };
-    }
-    if !out_unlocked.is_null() {
-        unsafe { *out_unlocked = c };
-    }
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn cxrs_anim_stride_warp_dropped(drop: f32) {
-    anim_bridge::stride_warp_dropped(drop);
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn cxrs_anim_stride_warp_add_matched() {
-    anim_bridge::stride_warp_add_matched();
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn cxrs_anim_stride_warp_add_started() {
-    anim_bridge::stride_warp_add_started();
 }
 
 #[unsafe(no_mangle)]
@@ -1763,26 +1307,6 @@ pub unsafe extern "C" fn cxrs_anim_stride_warp_period(
     unsafe {
         *out_ptr = ptr;
         *out_len = len;
-    }
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn cxrs_anim_stride_warp_step(
-    s: *mut LegState,
-    f: *const LegFrame,
-    p: *mut LegPose,
-    out_dr3: *mut f32,
-    out_dl3: *mut f32,
-) {
-    if s.is_null() || f.is_null() || p.is_null() || out_dr3.is_null() || out_dl3.is_null() {
-        return;
-    }
-    let mut c = LegCounters::default();
-    let (dr, dl) = unsafe { stride_warp_step(&mut *s, &*f, &mut *p, &mut c) };
-    anim_bridge::merge_leg_counters(&c);
-    unsafe {
-        write3(out_dr3, dr);
-        write3(out_dl3, dl);
     }
 }
 
@@ -1874,14 +1398,6 @@ pub unsafe extern "C" fn cxrs_anim_stride_warp_ankle(
             stride_warp_ankle(read3(a3), read3(hip3), read3(dir3), floor, stride, w),
         );
     }
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn cxrs_anim_stride_warp_rebase(f: *mut Footing, u: f32) {
-    if f.is_null() {
-        return;
-    }
-    unsafe { stride_rebase(&mut *f, u) };
 }
 
 #[unsafe(no_mangle)]
@@ -2394,6 +1910,7 @@ pub unsafe extern "C" fn cxrs_anim_pose_motion(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use cx_host::engine::abi::Vec3;
 
     #[test]
     fn anim_p13_ffi_math_and_curves() {

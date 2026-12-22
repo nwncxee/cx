@@ -16,33 +16,27 @@ use cx_core::alloy::db::{
     HlodSettleAction, HlodSettleState, HlodTagDecoded, LightAdjustedF32, LightSlotDecoded,
     TextCaretWalkResult, TextDeletePlan, TextPermVerdict, TextQuadBounds, TextScrollPlan,
     TileGridCoord, TileOrientCosSin, TilePosF32, TriggerHitF32, door_box_enter_face,
-    door_fade_clamp, door_fade_scene_changed, door_fade_step, door_opaque, edit_backspace_key,
-    edit_caret_at, edit_clear_collapsed_anchor, edit_locate, edit_next_buf_cap,
-    edit_selection_range, edit_total_bytes, edit_word_at, edit_word_left, edit_word_right,
-    hlod_accept_bucket, hlod_bucket_can_add, hlod_chunk_key_pack, hlod_chunk_key_unpack,
-    hlod_next_cap, hlod_settle_step, hlod_tag_decode_bits, hlod_tag_encode_bits, light_adjust,
-    light_area_term_clamp, light_classify_admit, light_decode_slot_word, light_effective_bin_cap,
-    light_fnv1a_mix, light_is_static_word, light_pack_slot_word, light_resync_due,
-    light_static_source_eligible, light_subtracts, stitch_cell_key_3d, stitch_cell_key_3d_i64,
-    stitch_neighbor_coord, stitch_neighbor_slot, stitch_on_perimeter, stitch_validate_index_buffer,
-    stitch_validate_tri_indices, text_align_to_pixel, text_caret_alpha, text_caret_column_walk,
-    text_delete_at_caret_clamp, text_delete_line_scroll_fixup, text_gui_to_pixel_valid,
-    text_index_in_bounds, text_indexed_color_len, text_item_array_cap, text_max_lines_norm,
-    text_quad_vert_count, text_validate_permutation, tile_cell_from_pos, tile_cell_pos,
-    tile_orient_cos_sin, tile_orient_norm, tile_past_ring, tile_ring_for_area,
-    trigger_sanitize_height, trigger_segment_mesh, trigger_segment_tri, trigger_surface_admits,
-    trigger_tri_vert_count,
+    door_fade_clamp, edit_backspace_key, edit_caret_at, edit_clear_collapsed_anchor, edit_locate,
+    edit_next_buf_cap, edit_selection_range, edit_total_bytes, edit_word_at, edit_word_left,
+    edit_word_right, hlod_accept_bucket, hlod_bucket_can_add, hlod_chunk_key_pack,
+    hlod_chunk_key_unpack, hlod_next_cap, hlod_settle_step, hlod_tag_decode_bits,
+    hlod_tag_encode_bits, light_adjust, light_area_term_clamp, light_classify_admit,
+    light_decode_slot_word, light_fnv1a_mix, light_is_static_word, light_pack_slot_word,
+    light_subtracts, stitch_cell_key_3d, stitch_cell_key_3d_i64, stitch_neighbor_coord,
+    stitch_on_perimeter, stitch_validate_index_buffer, text_align_to_pixel, text_caret_alpha,
+    text_caret_column_walk, text_delete_at_caret_clamp, text_delete_line_scroll_fixup,
+    text_gui_to_pixel_valid, text_index_in_bounds, text_indexed_color_len, text_item_array_cap,
+    text_max_lines_norm, text_quad_vert_count, text_validate_permutation, tile_cell_from_pos,
+    tile_cell_pos, tile_orient_cos_sin, tile_past_ring, tile_ring_for_area, trigger_sanitize_height,
+    trigger_segment_mesh, trigger_segment_tri, trigger_surface_admits, trigger_tri_vert_count,
 };
 use cx_host::runtime::frame::FrameHost;
 use cx_host::runtime::hooks::HookManager;
 use cx_host::services::alloy::db::{
     DbTriggersRustService, EditSelectRustService, door_cache_active_count, door_cache_lookup,
-    door_cache_reset, door_cache_scene_epoch, door_cache_track, door_cache_untrack,
-    edit_clear_collapsed, edit_enabled, edit_focused, edit_get_state, edit_gui_man, edit_is_armed,
-    edit_on_focus, edit_on_mouse_down, edit_on_mouse_up, edit_set_anchor, edit_set_enabled,
-    edit_set_gui_man, text_pool_alloc, text_pool_free, text_pool_live_count, text_pool_valid,
-    triggers_clear, triggers_count, triggers_is_armed, triggers_next_synthetic_id, triggers_remove,
-    triggers_set_highlight, triggers_upsert, triggers_version,
+    door_cache_reset, door_cache_track, door_cache_untrack, edit_get_state, edit_on_focus,
+    edit_on_mouse_down, edit_on_mouse_up, triggers_clear, triggers_next_synthetic_id,
+    triggers_remove, triggers_set_highlight, triggers_upsert,
 };
 
 use crate::host::services::init_rust_service;
@@ -104,11 +98,6 @@ pub unsafe extern "C" fn cxrs_p17_db_trigger_init(
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn cxrs_p17_db_trigger_is_armed() -> u8 {
-    u8::from(triggers_is_armed())
-}
-
-#[unsafe(no_mangle)]
 pub extern "C" fn cxrs_p17_db_trigger_tri_vert_count(raw_verts: i32) -> i32 {
     trigger_tri_vert_count(raw_verts)
 }
@@ -146,16 +135,6 @@ pub extern "C" fn cxrs_p17_db_trigger_set_highlight(ptr: usize, enabled: u8) -> 
 #[unsafe(no_mangle)]
 pub extern "C" fn cxrs_p17_db_trigger_clear() {
     triggers_clear();
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn cxrs_p17_db_trigger_count() -> usize {
-    triggers_count()
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn cxrs_p17_db_trigger_version() -> u64 {
-    triggers_version()
 }
 
 #[unsafe(no_mangle)]
@@ -231,38 +210,8 @@ pub unsafe extern "C" fn cxrs_p17_db_edit_init(
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn cxrs_p17_db_edit_is_armed() -> u8 {
-    u8::from(edit_is_armed())
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn cxrs_p17_db_edit_enabled() -> u8 {
-    u8::from(edit_enabled())
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn cxrs_p17_db_edit_set_enabled(v: u8) {
-    edit_set_enabled(v != 0);
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn cxrs_p17_db_edit_set_gui_man(ptr: usize) {
-    edit_set_gui_man(ptr);
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn cxrs_p17_db_edit_gui_man() -> usize {
-    edit_gui_man()
-}
-
-#[unsafe(no_mangle)]
 pub extern "C" fn cxrs_p17_db_edit_on_focus(edit_ptr: usize) {
     edit_on_focus(edit_ptr);
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn cxrs_p17_db_edit_focused() -> usize {
-    edit_focused()
 }
 
 #[unsafe(no_mangle)]
@@ -298,16 +247,6 @@ pub unsafe extern "C" fn cxrs_p17_db_edit_get_state(out: *mut EditSelectState) -
     }
     unsafe { *out = edit_get_state() };
     1
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn cxrs_p17_db_edit_set_anchor(anchor: i32) {
-    edit_set_anchor(anchor);
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn cxrs_p17_db_edit_clear_collapsed(caret: i32, total: i32) -> i32 {
-    edit_clear_collapsed(caret, total)
 }
 
 #[unsafe(no_mangle)]
@@ -462,23 +401,8 @@ pub extern "C" fn cxrs_p17_db_door_cache_active_count() -> usize {
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn cxrs_p17_db_door_cache_scene_epoch() -> u64 {
-    door_cache_scene_epoch()
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn cxrs_p17_db_door_scene_changed(cur_scene: i32, new_scene: i32) -> u8 {
-    u8::from(door_fade_scene_changed(cur_scene, new_scene))
-}
-
-#[unsafe(no_mangle)]
 pub extern "C" fn cxrs_p17_db_door_clamp(alpha: f32, floor: f32) -> f32 {
     door_fade_clamp(alpha, floor)
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn cxrs_p17_db_door_step(alpha: f32, dt: f32, opaque: u8, floor: f32) -> f32 {
-    door_fade_step(alpha, dt, opaque != 0, floor)
 }
 
 #[unsafe(no_mangle)]
@@ -500,54 +424,9 @@ pub extern "C" fn cxrs_p17_db_door_box_enter_face(
     door_box_enter_face(ax, ay, az, bx, by, bz, minx, miny, minz, maxx, maxy, maxz)
 }
 
-#[unsafe(no_mangle)]
-#[allow(clippy::too_many_arguments)]
-pub extern "C" fn cxrs_p17_db_door_opaque(
-    ax: f32,
-    ay: f32,
-    az: f32,
-    bx: f32,
-    by: f32,
-    bz: f32,
-    minx: f32,
-    miny: f32,
-    minz: f32,
-    maxx: f32,
-    maxy: f32,
-    maxz: f32,
-    nx: f32,
-    ny: f32,
-    nz: f32,
-    has_norm: u8,
-) -> u8 {
-    u8::from(door_opaque(
-        ax,
-        ay,
-        az,
-        bx,
-        by,
-        bz,
-        minx,
-        miny,
-        minz,
-        maxx,
-        maxy,
-        maxz,
-        nx,
-        ny,
-        nz,
-        has_norm != 0,
-    ))
-}
-
 // ===========================================================================
 // 4. TileBuild, TileBuild.Stitch & TileHlod
 // ===========================================================================
-
-#[unsafe(no_mangle)]
-pub extern "C" fn cxrs_p17_db_tile_orient_norm(orient: i32) -> u8 {
-    tile_orient_norm(orient)
-}
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn cxrs_p17_db_tile_orient_cos_sin(
@@ -609,11 +488,6 @@ pub unsafe extern "C" fn cxrs_p17_db_tile_cell_from_pos(
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn cxrs_p17_db_stitch_neighbor_slot(dx: i32, dy: i32) -> i32 {
-    stitch_neighbor_slot(dx, dy)
-}
-
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn cxrs_p17_db_stitch_neighbor_coord(
     gx: i32,
     gy: i32,
@@ -626,16 +500,6 @@ pub unsafe extern "C" fn cxrs_p17_db_stitch_neighbor_coord(
     }
     unsafe { *out = stitch_neighbor_coord(gx, gy, dx, dy) };
     1
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn cxrs_p17_db_stitch_validate_tri(
-    i0: u32,
-    i1: u32,
-    i2: u32,
-    vert_count: usize,
-) -> u8 {
-    u8::from(stitch_validate_tri_indices(i0, i1, i2, vert_count))
 }
 
 #[unsafe(no_mangle)]
@@ -768,37 +632,6 @@ pub unsafe extern "C" fn cxrs_p17_db_light_decode_slot_word(
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn cxrs_p17_db_light_static_source_eligible(
-    is_tile: u8,
-    dynamic: u8,
-    ambient_only: u8,
-    lens_flare: u8,
-    shadow_caster: u8,
-) -> u8 {
-    u8::from(light_static_source_eligible(
-        is_tile != 0,
-        dynamic != 0,
-        ambient_only != 0,
-        lens_flare != 0,
-        shadow_caster != 0,
-    ))
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn cxrs_p17_db_light_resync_due(since_resync: i32) -> u8 {
-    u8::from(light_resync_due(since_resync))
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn cxrs_p17_db_light_effective_bin_cap(
-    configured: i32,
-    light_count: i32,
-    prev_cap: i32,
-) -> i32 {
-    light_effective_bin_cap(configured, light_count, prev_cap)
-}
-
-#[unsafe(no_mangle)]
 pub extern "C" fn cxrs_p17_db_light_fnv1a_mix(h: u64, v: u64) -> u64 {
     light_fnv1a_mix(h, v)
 }
@@ -848,26 +681,6 @@ pub unsafe extern "C" fn cxrs_p17_db_light_adjust(
 // ===========================================================================
 // 6. TextObjects & TextSlots
 // ===========================================================================
-
-#[unsafe(no_mangle)]
-pub extern "C" fn cxrs_p17_db_text_pool_alloc() -> u32 {
-    text_pool_alloc()
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn cxrs_p17_db_text_pool_valid(handle: u32) -> u8 {
-    u8::from(text_pool_valid(handle))
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn cxrs_p17_db_text_pool_free(handle: u32) -> u8 {
-    u8::from(text_pool_free(handle))
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn cxrs_p17_db_text_pool_live_count() -> usize {
-    text_pool_live_count()
-}
 
 #[unsafe(no_mangle)]
 pub extern "C" fn cxrs_p17_db_text_max_lines_norm(max_lines: i32) -> i32 {

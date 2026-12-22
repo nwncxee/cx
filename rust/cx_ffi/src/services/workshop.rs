@@ -4,17 +4,15 @@
 use cx_host::runtime::frame::FrameHost;
 use cx_host::runtime::hooks::HookManager;
 use cx_host::services::workshop::service::{
-    ReloadCallbackFn, WorkshopRustService, activate_mod_at, activate_mod_uid_at_slot,
-    add_separator, auto_sort_tier, clear_all_file_pins_host, clear_file_pin_host,
-    configure_ext, create_manifest_uid, encode_snapshot, find_tileset_culprits_text,
-    force_dev_reload,
-    ingest_steam_details_json, link_add, link_remove, missing_meta_ids, move_mod, move_mod_to,
-    move_mod_uid_delta, poll_dev_watch, profile_create, profile_delete, profile_export_code,
-    profile_import_code, profile_select, remove_separator, report_text, request_reload,
-    reset_order, reset_order_tier, set_all_enabled, set_all_enabled_tier,
-    set_cfg_dir_and_reload_cb, set_dev_master_off, set_file_pin_host, set_mod_enabled,
-    set_mod_enabled_uid, set_mod_title, set_mod_title_uid, set_separator_collapsed,
-    set_separator_color, status_line, take_hot_reload_batch_encoded,
+    ReloadCallbackFn, WorkshopRustService, activate_mod_at, activate_mod_uid_at_slot, add_separator,
+    auto_sort_tier, clear_all_file_pins_host, clear_file_pin_host, configure_ext,
+    create_manifest_uid, encode_snapshot, find_tileset_culprits_text, force_dev_reload,
+    ingest_steam_details_json, link_add, link_remove, missing_meta_ids, poll_dev_watch,
+    profile_create, profile_delete, profile_export_code, profile_import_code, profile_select,
+    remove_separator, report_text, request_reload, reset_order_tier, set_all_enabled,
+    set_all_enabled_tier, set_cfg_dir_and_reload_cb, set_dev_master_off, set_file_pin_host,
+    set_mod_enabled_uid, set_mod_title_uid, set_separator_collapsed, set_separator_color,
+    status_line, take_hot_reload_batch_encoded,
 };
 
 use crate::host::services::{init_rust_service, slice_or_empty};
@@ -105,31 +103,6 @@ pub extern "C" fn cxrs_workshop_force_dev_reload() -> u8 {
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn cxrs_workshop_set_mod_enabled(mod_id: u64, enabled: u8) -> u8 {
-    u8::from(set_mod_enabled(mod_id, enabled != 0))
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn cxrs_workshop_move_mod(mod_id: u64, delta: i32) -> u8 {
-    u8::from(move_mod(mod_id, delta))
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn cxrs_workshop_move_mod_to(mod_id: u64, new_index: usize) -> u8 {
-    u8::from(move_mod_to(mod_id, new_index))
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn cxrs_workshop_set_mod_title(
-    mod_id: u64,
-    title_ptr: *const u8,
-    title_len: usize,
-) -> u8 {
-    let title = unsafe { read_utf8(title_ptr, title_len) };
-    u8::from(set_mod_title(mod_id, title))
-}
-
-#[unsafe(no_mangle)]
 pub extern "C" fn cxrs_workshop_activate_mod_at(mod_id: u64, target_active_idx: usize) -> u8 {
     u8::from(activate_mod_at(mod_id, target_active_idx))
 }
@@ -159,17 +132,6 @@ pub unsafe extern "C" fn cxrs_workshop_activate_mod_uid_at(
 ) -> u8 {
     let uid = unsafe { read_utf8(uid_ptr, uid_len) };
     u8::from(activate_mod_uid_at_slot(tier, uid, target_active_idx))
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn cxrs_workshop_move_mod_uid(
-    tier: u8,
-    uid_ptr: *const u8,
-    uid_len: usize,
-    delta: i32,
-) -> u8 {
-    let uid = unsafe { read_utf8(uid_ptr, uid_len) };
-    u8::from(move_mod_uid_delta(tier, uid, delta))
 }
 
 #[unsafe(no_mangle)]
@@ -324,11 +286,6 @@ pub unsafe extern "C" fn cxrs_workshop_ingest_steam_json(
         return 0;
     }
     ingest_steam_details_json(bytes)
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn cxrs_workshop_reset_order() -> u8 {
-    u8::from(reset_order())
 }
 
 #[unsafe(no_mangle)]

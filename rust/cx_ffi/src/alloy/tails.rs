@@ -89,59 +89,6 @@ pub unsafe extern "C" fn cxrs_p19_tails_cull_decode_hlod(w: f32, out: *mut HlodD
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn cxrs_p19_tails_cull_pack_src(
-    idx_count: i32,
-    byte_off: i64,
-    base_vertex: i32,
-    slot: i32,
-    batch: i32,
-    batch_start: i32,
-    idx_count1: i32,
-    byte_off1: i64,
-    idx_count2: i32,
-    byte_off2: i64,
-    out: *mut CullSrcRecPod,
-) -> u8 {
-    if !mut_ptr_ok(out) {
-        return 0;
-    }
-    unsafe {
-        *out = cull_pack_src_rec(
-            idx_count,
-            byte_off,
-            base_vertex,
-            slot,
-            batch,
-            batch_start,
-            idx_count1,
-            byte_off1,
-            idx_count2,
-            byte_off2,
-        );
-    }
-    1
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn cxrs_p19_tails_cull_dispatch_groups(draw_n: u32, group_size: u32) -> u32 {
-    cull_dispatch_groups(draw_n, group_size)
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn cxrs_p19_tails_cull_buffer_sizes(
-    draw_n: u32,
-    group_count: u32,
-    sphere_slots: u32,
-    out: *mut CullBufferSizes,
-) -> u8 {
-    if !mut_ptr_ok(out) {
-        return 0;
-    }
-    unsafe { *out = cull_buffer_sizes(draw_n, group_count, sphere_slots); }
-    1
-}
-
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn cxrs_p19_tails_cull_extract_planes(
     vp: *const f32,
     out_planes: *mut CullPlanePod,
@@ -682,24 +629,6 @@ pub unsafe extern "C" fn cxrs_p19_tails_tex_slots_check_contract() -> u8 {
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn cxrs_p19_tails_tex_slots_find_collision(
-    units: *const u32,
-    name_hashes: *const u64,
-    len: usize,
-) -> i32 {
-    if len > i32::MAX as usize {
-        return -1;
-    }
-    let (Some(us), Some(hs)) = (
-        unsafe { slice_from_raw(units, len) },
-        unsafe { slice_from_raw(name_hashes, len) },
-    ) else {
-        return -1;
-    };
-    tex_slots_find_collision(us, hs)
-}
-
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn cxrs_p19_tails_shadow_cascade_radius(
     i: i32,
     count: i32,
@@ -792,22 +721,6 @@ pub unsafe extern "C" fn cxrs_p19_tails_shadow_point_face_vp(
         return 0;
     }
     let m = shadow_point_face_vp([lx, ly, lz], face, near, far);
-    unsafe { *(out_m16 as *mut [f32; 16]) = m; }
-    1
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn cxrs_p19_tails_shadow_cube_face_view(
-    ex: f32,
-    ey: f32,
-    ez: f32,
-    face: i32,
-    out_m16: *mut f32,
-) -> u8 {
-    if !mut_ptr_ok(out_m16) {
-        return 0;
-    }
-    let m = shadow_cube_face_view([ex, ey, ez], face);
     unsafe { *(out_m16 as *mut [f32; 16]) = m; }
     1
 }
@@ -1297,11 +1210,6 @@ pub unsafe extern "C" fn cxrs_p19_tails_air_mist_shown(
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn cxrs_p19_tails_air_wrap_span(v: f32, min_v: f32, span: f32) -> f32 {
-    air_wrap_span(v, min_v, span)
-}
-
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn cxrs_p19_tails_air_edge_fade(
     px: f32,
     py: f32,
@@ -1434,35 +1342,6 @@ pub unsafe extern "C" fn cxrs_p19_tails_air_step_pollen(
     };
     air_step_pollen(unsafe { &*params }, fl, gm, sp, sv, sk, ss, sph, sr, sd, shu);
     1
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn cxrs_p19_tails_air_pack_pollen(
-    clock: f32,
-    feet_x: f32,
-    feet_y: f32,
-    pos: *const [f32; 3],
-    dark: *const u8,
-    born: *const f32,
-    src_n: usize,
-    into: *mut [f32; 4],
-    into_len: usize,
-) -> i32 {
-    if !ranges_disjoint(into, into_len, pos, src_n)
-        || !ranges_disjoint(into, into_len, dark, src_n)
-        || !ranges_disjoint(into, into_len, born, src_n)
-    {
-        return 0;
-    }
-    let (Some(sp), Some(sd), Some(sb), Some(si)) = (
-        unsafe { slice_from_raw(pos, src_n) },
-        unsafe { checked_bytes(dark, src_n) },
-        unsafe { slice_from_raw(born, src_n) },
-        unsafe { slice_from_raw_mut(into, into_len) },
-    ) else {
-        return 0;
-    };
-    air_pack_pollen(clock, feet_x, feet_y, sp, sd, sb, si)
 }
 
 #[unsafe(no_mangle)]

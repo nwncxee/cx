@@ -6,9 +6,10 @@ use core::mem::size_of;
 
 use cx_core::nui::window_place::PlaceRect;
 use cx_core::ui::window_frame::{
-    FrameGrab, FrameZones, RELEASE_NONE, STEP_IDLE, SnapSettings, anchor_of, clamp_span, drag_passed,
-    ease_out_cubic, grid_line, open_fade, place_from_anchor, resize_axis, size_bounds, snap_far, snap_move,
-    snap_rect, snap_resize_to_rects, snap_to_rects, square_fit, square_target, sync_snap_settings, zone_edges,
+    FrameGrab, FrameZones, RELEASE_NONE, STEP_IDLE, SnapSettings, anchor_of, clamp_span,
+    drag_passed, grid_line, open_fade, place_from_anchor, resize_axis, size_bounds, snap_far,
+    snap_move, snap_rect, snap_resize_to_rects, snap_to_rects, square_fit, square_target,
+    sync_snap_settings, zone_edges,
 };
 
 #[inline]
@@ -236,11 +237,6 @@ pub extern "C" fn cxrs_ui_frame_grid_line(v: f32, centre: f32, px: f32) -> f32 {
 #[unsafe(no_mangle)]
 pub extern "C" fn cxrs_ui_frame_drag_passed(dx: f32, dy: f32, threshold: f32, inclusive: u8) -> u8 {
     drag_passed(dx, dy, threshold, inclusive != 0) as u8
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn cxrs_ui_frame_ease_out_cubic(t: f32) -> f32 {
-    ease_out_cubic(t)
 }
 
 /// [`open_fade`]: writes the alpha to `*alpha` and answers 1 while the fade runs; a bad `alpha`

@@ -57,14 +57,6 @@ pub unsafe extern "C" fn cxrs_handle_table_count(t: *const HandleTable) -> i32 {
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn cxrs_handle_table_next(t: *const HandleTable) -> i32 {
-    if t.is_null() {
-        return 0;
-    }
-    unsafe { (*t).next_slot() as i32 }
-}
-
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn cxrs_handle_table_live_slots(
     t: *const HandleTable,
     out: *mut u32,

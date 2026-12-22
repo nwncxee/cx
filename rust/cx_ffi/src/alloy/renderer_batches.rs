@@ -12,23 +12,19 @@
 use core::mem::size_of;
 
 use cx_core::alloy::renderer_batches::{
-    BatchBoundariesOut, BatchCutDecision, BatchCutKeyPod, CUT_TERM_COUNT, ChunkRangeOut,
-    CoolingOut, CullSrcRecPod, DemoteOut, DirtySpanPod, DrawRecordPod, GpuLodEstOut, LodTrisOut,
-    MAX_OWNED, PASS_BYTES, ParamRowPod, PassBlockFillIn, RecordFrameStatePod,
-    RecordUploadTrackerPod, StaticWatchPod, UploadPlanOut, Vec3Pod, Vec4Pod,
-    add_cut_census_slices, ao_why, apply_cut_census, blend_comp, blend_gl, blend_rank_of,
-    blend_tie_of, classify_batch_cut, coalesce_dirty_spans, comp_dis, comp_pos,
+    BatchBoundariesOut, BatchCutDecision, BatchCutKeyPod, CUT_TERM_COUNT, ChunkRangeOut, CoolingOut,
+    CullSrcRecPod, DemoteOut, DirtySpanPod, DrawRecordPod, GpuLodEstOut, LodTrisOut, MAX_OWNED,
+    PASS_BYTES, ParamRowPod, PassBlockFillIn, RecordFrameStatePod, RecordUploadTrackerPod,
+    StaticWatchPod, UploadPlanOut, Vec3Pod, Vec4Pod, add_cut_census_slices, apply_cut_census,
+    blend_comp, blend_rank_of, classify_batch_cut, coalesce_dirty_spans, comp_dis, comp_pos,
     compute_batch_boundaries, cooling_static_step, demote_static_step, diff_cut_census_slices,
-    encode_feat_w, estimate_gpu_lod, feat_prim_key_of, fill_pass_block_bytes, ghost_curve,
-    linearize_fog_color, mat4_moved, merges_textures, oc_bucket, offset_i32_slice, oit_grouped,
-    oit_state_rank_of, order_watch_radix, pack_blend_key, pack_fog, pack_pixel_params,
-    param_ext2_get_footprints, param_ext2_get_orm, param_ext2_set_footprints, param_ext2_set_orm,
-    param_parse_footprint_value, param_row_set, plan_draw_upload, rebase_cull_src_and_tris,
-    record_upload_claim, record_upload_note_delta, record_upload_note_marks,
-    record_upload_note_whole, record_upload_reset_period, relocate_cull_src, should_split_draws,
-    sits_oit_out, skip_plain_blended_fallback, sort_blended_bulk, sort_key_of, sort_u64_keys,
-    splits_solid, stage_chunk_bounds, vanilla_border_color, world_content_variant,
-    write_per_frame,
+    encode_feat_w, estimate_gpu_lod, feat_prim_key_of, fill_pass_block_bytes, linearize_fog_color,
+    offset_i32_slice, order_watch_radix, pack_fog, pack_pixel_params, param_ext2_get_footprints,
+    param_ext2_get_orm, param_ext2_set_footprints, param_ext2_set_orm, param_parse_footprint_value,
+    param_row_set, plan_draw_upload, rebase_cull_src_and_tris, record_upload_claim,
+    record_upload_note_delta, record_upload_note_marks, record_upload_note_whole,
+    record_upload_reset_period, relocate_cull_src, should_split_draws, sort_blended_bulk,
+    sort_key_of, sort_u64_keys, stage_chunk_bounds, vanilla_border_color, write_per_frame,
 };
 
 use crate::{bytes_from_raw_mut, ranges_disjoint};
@@ -97,22 +93,6 @@ pub extern "C" fn cxrs_p19_batches_feat_prim_key_of(
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn cxrs_p19_batches_blend_tie_of(transparency_hint: i32, part: i32) -> u32 {
-    blend_tie_of(transparency_hint, part)
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn cxrs_p19_batches_oit_state_rank_of(
-    wash: i32,
-    lit: u8,
-    no_cull: u8,
-    vao: i32,
-    feat: i32,
-) -> i32 {
-    oit_state_rank_of(wash, lit != 0, no_cull != 0, vao, feat)
-}
-
-#[unsafe(no_mangle)]
 pub extern "C" fn cxrs_p19_batches_blend_rank_of(
     decal: u8,
     free: u8,
@@ -137,44 +117,6 @@ pub extern "C" fn cxrs_p19_batches_comp_pos(comp: u64) -> i32 {
 #[unsafe(no_mangle)]
 pub extern "C" fn cxrs_p19_batches_comp_dis(comp: u64) -> u8 {
     u8::from(comp_dis(comp))
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn cxrs_p19_batches_oc_bucket(cls: u8, dis: u8, a2c: u8) -> i32 {
-    oc_bucket(cls, dis != 0, a2c != 0) as i32
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn cxrs_p19_batches_pack_blend_key(
-    wash: u8,
-    cls_blends: u8,
-    src: u8,
-    dst: u8,
-) -> i32 {
-    pack_blend_key(wash, cls_blends != 0, src, dst)
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn cxrs_p19_batches_merges_textures(
-    lit: u8,
-    cls: u8,
-    unlit_by_handle: u8,
-) -> u8 {
-    u8::from(merges_textures(lit != 0, cls, unlit_by_handle != 0))
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn cxrs_p19_batches_oit_grouped(
-    obj_alpha: f32,
-    decal: u8,
-    wash_splits: u8,
-) -> u8 {
-    u8::from(oit_grouped(obj_alpha, decal != 0, wash_splits != 0))
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn cxrs_p19_batches_ghost_curve(a: f32, layers: f32) -> f32 {
-    ghost_curve(a, layers)
 }
 
 #[unsafe(no_mangle)]
@@ -608,89 +550,6 @@ pub unsafe extern "C" fn cxrs_p19_batches_offset_i32_slice(
 // ===========================================================================
 
 #[unsafe(no_mangle)]
-pub extern "C" fn cxrs_p19_batches_ao_why(
-    prepassed: u8,
-    g: i32,
-    opaque_end: i32,
-    cls: u8,
-    out_of_prepass: u8,
-    dis: u8,
-) -> i32 {
-    ao_why(prepassed != 0, g, opaque_end, cls, out_of_prepass != 0, dis != 0)
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn cxrs_p19_batches_world_content_variant(
-    deferred: u8,
-    hosted_deferred: u8,
-    blend_forward: u8,
-    alters_alpha: u8,
-    opaque_forward: u8,
-    forward_only: u8,
-    coverage_pass: u8,
-) -> u8 {
-    world_content_variant(
-        deferred != 0,
-        hosted_deferred != 0,
-        blend_forward != 0,
-        alters_alpha != 0,
-        opaque_forward != 0,
-        forward_only != 0,
-        coverage_pass != 0,
-    )
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn cxrs_p19_batches_skip_plain_blended_fallback(
-    hosted_deferred: u8,
-    alters_alpha: u8,
-    may_move: u8,
-    split_ran: u8,
-) -> u8 {
-    u8::from(skip_plain_blended_fallback(
-        hosted_deferred != 0,
-        alters_alpha != 0,
-        may_move != 0,
-        split_ran != 0,
-    ))
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn cxrs_p19_batches_sits_oit_out(
-    blended_alpha_host: u8,
-    src: i32,
-    dst: i32,
-) -> u8 {
-    u8::from(sits_oit_out(blended_alpha_host != 0, src, dst))
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn cxrs_p19_batches_splits_solid(
-    wash: u8,
-    wash_splits: u8,
-    twin: u8,
-    decal: u8,
-    src: i32,
-    dst: i32,
-    unhosted_alpha: u8,
-) -> u8 {
-    u8::from(splits_solid(
-        wash,
-        wash_splits != 0,
-        twin != 0,
-        decal != 0,
-        src,
-        dst,
-        unhosted_alpha != 0,
-    ))
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn cxrs_p19_batches_blend_gl(aurora: i32) -> u32 {
-    blend_gl(aurora)
-}
-
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn cxrs_p19_batches_plan_draw_upload(
     own_cap: i32,
     max_sky_draws: i32,
@@ -755,23 +614,6 @@ pub unsafe extern "C" fn cxrs_p19_batches_coalesce_dirty_spans(
 #[unsafe(no_mangle)]
 pub extern "C" fn cxrs_p19_batches_encode_feat_w(dangly: u8, uv_sets: u8) -> f32 {
     encode_feat_w(dangly != 0, uv_sets != 0)
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn cxrs_p19_batches_mat4_moved(
-    a: *const f32,
-    b: *const f32,
-    step: f32,
-) -> u8 {
-    let (Some(sa), Some(sb)) = (
-        unsafe { slice_from_raw(a, 16) },
-        unsafe { slice_from_raw(b, 16) },
-    ) else {
-        return 0;
-    };
-    let arr_a: &[f32; 16] = sa.try_into().unwrap();
-    let arr_b: &[f32; 16] = sb.try_into().unwrap();
-    u8::from(mat4_moved(arr_a, arr_b, step))
 }
 
 #[unsafe(no_mangle)]

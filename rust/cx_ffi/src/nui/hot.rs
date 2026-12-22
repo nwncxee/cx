@@ -113,13 +113,6 @@ pub unsafe extern "C" fn cxrs_nui_nuklear_end_row(panel: isize, save: *const Row
     }
 }
 
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn cxrs_nui_nuklear_read_clip(panel: isize, box_ptr: *mut WidgetBox) {
-    if !box_ptr.is_null() && panel != 0 {
-        unsafe { nui_widget::read_clip(panel, &mut *box_ptr) };
-    }
-}
-
 // ---------------------------------------------------------------------------
 // NuiColorHooks + NuiColorText
 // ---------------------------------------------------------------------------
@@ -509,27 +502,6 @@ pub unsafe extern "C" fn cxrs_nui_hit_inside(ctx: isize, b: *const WidgetBox) ->
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn cxrs_nui_hit_query(
-    self_ptr: isize,
-    ctx: isize,
-    out_box: *mut WidgetBox,
-) -> u8 {
-    if out_box.is_null() {
-        return 0;
-    }
-    match unsafe { nui_hit_test::query(self_ptr, ctx) } {
-        Some(b) => {
-            unsafe { *out_box = b };
-            1
-        }
-        None => {
-            unsafe { *out_box = WidgetBox::default() };
-            0
-        }
-    }
-}
-
-#[unsafe(no_mangle)]
 pub extern "C" fn cxrs_nui_hit_begin() {
     nui_hit_test::begin();
 }
@@ -538,34 +510,6 @@ pub extern "C" fn cxrs_nui_hit_begin() {
 pub unsafe extern "C" fn cxrs_nui_hit_record(element: isize, b: *const WidgetBox) {
     if !b.is_null() {
         unsafe { nui_hit_test::record(element, &*b) };
-    }
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn cxrs_nui_hit_pointer(
-    ctx: isize,
-    out_x: *mut f32,
-    out_y: *mut f32,
-) -> u8 {
-    match unsafe { nui_hit_test::pointer(ctx) } {
-        Some((x, y)) => {
-            if !out_x.is_null() {
-                unsafe { *out_x = x };
-            }
-            if !out_y.is_null() {
-                unsafe { *out_y = y };
-            }
-            1
-        }
-        None => {
-            if !out_x.is_null() {
-                unsafe { *out_x = 0.0 };
-            }
-            if !out_y.is_null() {
-                unsafe { *out_y = 0.0 };
-            }
-            0
-        }
     }
 }
 
@@ -613,11 +557,6 @@ pub unsafe extern "C" fn cxrs_nui_hit_sc_end(snap: *mut HitSelfCheckSnapshot) {
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn cxrs_nui_hit_sc_set_ctx_slot(ctx_slot: *mut isize) {
-    nui_hit_test::set_selfcheck_ctx_slot(ctx_slot);
-}
-
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn cxrs_nui_hit_sc_watch_state(
     out_watching: *mut u8,
     out_name: *mut u8,
@@ -634,11 +573,6 @@ pub unsafe extern "C" fn cxrs_nui_hit_sc_watch_state(
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn cxrs_nui_spot_init(hooks: *mut HookManager, frames: *mut FrameHost) {
-    let _ = unsafe { with_ffi_host_ctx(hooks, frames, |ctx| nui_hit_test::init_image_spot(ctx)) };
-}
-
-#[unsafe(no_mangle)]
 pub extern "C" fn cxrs_nui_spot_watch(slot_idx: i32, tex: u32) {
     if slot_idx >= 0 {
         nui_hit_test::spot_watch(slot_idx as usize, tex);
@@ -652,11 +586,6 @@ pub extern "C" fn cxrs_nui_spot_pointer_on(slot_idx: i32) -> u8 {
     } else {
         u8::from(nui_hit_test::spot_pointer_on(slot_idx as usize))
     }
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn cxrs_nui_spot_track() {
-    unsafe { nui_hit_test::track_spots() };
 }
 
 #[unsafe(no_mangle)]

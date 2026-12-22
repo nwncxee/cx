@@ -25,39 +25,6 @@ impl Default for NativeSshSig {
     }
 }
 
-/// Base64-decode and validate an `ssh-ed25519` public key blob.
-/// Writes the raw decoded blob into `blob_out` (length into `*blob_len`) and the 32-byte key into `pk_out`.
-/// Returns `1` on success, `0` if invalid.
-///
-/// # Safety
-/// `pk_out` and `blob_len` must be non-null; slices must be valid for their lengths when non-zero.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn cxrs_ssh_parse_key_b64(
-    b64: *const u8,
-    b64_len: usize,
-    blob_out: *mut u8,
-    blob_cap: usize,
-    blob_len: *mut usize,
-    pk_out: *mut u8,
-) -> i32 {
-    if pk_out.is_null() || blob_len.is_null() {
-        return 0;
-    }
-    let src = unsafe { bytes_from_raw(b64, b64_len) };
-    let dst = unsafe { bytes_from_raw_mut(blob_out, blob_cap) };
-    let mut pk = [0u8; 32];
-    match sshsig::parse_ed25519_key_b64(src, dst, &mut pk) {
-        Some(n) => {
-            unsafe {
-                core::ptr::copy_nonoverlapping(pk.as_ptr(), pk_out, 32);
-                blob_len.write(n);
-            }
-            1
-        }
-        None => 0,
-    }
-}
-
 /// Unarmor and parse an OpenSSH `SSHSIG` v1 signature block into `*out`.
 /// Returns `1` on success, `0` on failure (with `out.err` and optional `diag_out` populated).
 ///

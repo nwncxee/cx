@@ -41,14 +41,6 @@ pub unsafe extern "C" fn cxrs_anim_pool_run_count(p: *const RunBlockPool, obj: i
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn cxrs_anim_pool_take_block(p: *mut RunBlockPool, obj: i32) -> i32 {
-    if p.is_null() || obj < 0 {
-        return -1;
-    }
-    unsafe { (*p).take_block(obj as usize) }
-}
-
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn cxrs_anim_pool_give_block(p: *mut RunBlockPool, obj: i32) -> i32 {
     if p.is_null() || obj < 0 {
         return -1;

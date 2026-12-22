@@ -12,28 +12,23 @@ use cx_core::framework::service_closure::{
     AdaptiveConeF32, FpsAccumulator, StreamingBarF32, StreamingBarState, TileToneF32,
     adaptive_cone_f32, compute_tile_tone, fps_accum_step, fps_clamp_scale_milli, held_holds_cursor,
     held_overlay_transition, held_parse_cursor, held_should_probe, map_can_insert_marker,
-    map_can_insert_overlay, map_clamp_ping_duration_ms, map_fog_tile_visible,
-    map_infer_server_clock, map_is_unavailable, map_marker_id_valid, map_parse_clock_hms,
-    map_parse_hex_color, map_parse_shape, map_ping_evict_count, map_resolve_policy_allow,
-    map_sanitize_resref, map_should_interact_minimap, map_should_show_full,
+    map_can_insert_overlay, map_clamp_ping_duration_ms, map_infer_server_clock, map_is_unavailable,
+    map_marker_id_valid, map_parse_clock_hms, map_parse_hex_color, map_parse_shape,
+    map_ping_evict_count, map_sanitize_resref, map_should_interact_minimap, map_should_show_full,
     map_should_show_minimap, map_should_show_tip, nui_items_route_press,
     spell_best_subspell_relevance, spell_decode_exclusions, spell_encode_exclusions,
     spell_fnv1a_utf16, spell_is_hex8, spell_route_quickbar_drop, spell_safe_key,
     spell_spontaneous_uses, spell_uses_with_master_fallback, stock_tooltip_decide_draw,
     stock_tooltip_decide_show, stock_tooltip_trim_and_bound, streaming_bar_fill_f32,
     streaming_bar_fill_milli, streaming_bar_step_f32, streaming_bar_step_ms, tone_dark_mode_step,
-    tone_luma_f32, update_http_redirect_decision, update_key_match_index, update_notice_gate,
-    update_os_channel, update_payload_size_ok, update_tls_source_allowed,
-    update_version_beyond_mark,
+    tone_luma_f32, update_http_redirect_decision, update_notice_gate, update_os_channel,
+    update_payload_size_ok, update_tls_source_allowed, update_version_beyond_mark,
 };
 use cx_host::runtime::frame::FrameHost;
 use cx_host::runtime::hooks::HookManager;
-use cx_host::services::system::service_closure::{
-    NuiItemsRustService, fps_reset, fps_tick, nui_items_active_mask,
-};
+use cx_host::services::system::service_closure::{NuiItemsRustService, fps_reset, fps_tick};
 use cx_host::services::ui::stock_tooltip::{
-    StockTooltipCallbacks, StockTooltipRustService, is_armed as stock_tooltip_is_armed,
-    set_callbacks as stock_tooltip_set_callbacks,
+    StockTooltipCallbacks, StockTooltipRustService, set_callbacks as stock_tooltip_set_callbacks,
 };
 use cx_host::services::system::update::{
     Ed25519CheckFn, Sha512Fn, TrustedReleaseKey, UpdateRustService, parse_allowed_signers,
@@ -133,11 +128,6 @@ pub unsafe extern "C" fn cxrs_sc_stock_tooltip_init(
     stock_tooltip_set_callbacks(cbs);
     let mut svc = StockTooltipRustService;
     unsafe { init_rust_service(&mut svc, hooks, frames) }
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn cxrs_sc_stock_tooltip_armed() -> u8 {
-    u8::from(stock_tooltip_is_armed())
 }
 
 #[unsafe(no_mangle)]
@@ -269,44 +259,6 @@ pub extern "C" fn cxrs_sc_map_is_unavailable(
         has_tile_data != 0,
         global_disabled != 0,
         area_disabled != 0,
-    ))
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn cxrs_sc_map_resolve_policy_allow(
-    is_full_map: u8,
-    user_enabled: u8,
-    server_knob_disabled: u8,
-    global_disabled: u8,
-    area_disabled: u8,
-    opened_by_popup: u8,
-) -> u8 {
-    u8::from(map_resolve_policy_allow(
-        is_full_map != 0,
-        user_enabled != 0,
-        server_knob_disabled != 0,
-        global_disabled != 0,
-        area_disabled != 0,
-        opened_by_popup != 0,
-    ))
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn cxrs_sc_map_fog_tile_visible(
-    tx: i32,
-    ty: i32,
-    tile_w: i32,
-    tile_h: i32,
-    explored_bit: u8,
-    overlay_ignores_fog: u8,
-) -> u8 {
-    u8::from(map_fog_tile_visible(
-        tx,
-        ty,
-        tile_w,
-        tile_h,
-        explored_bit,
-        overlay_ignores_fog != 0,
     ))
 }
 
@@ -530,36 +482,6 @@ pub unsafe extern "C" fn cxrs_sc_update_beyond_mark(
         unsafe { bytes_from_raw(ver_ptr, ver_len) },
         unsafe { bytes_from_raw(mark_ptr, mark_len) },
     ))
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn cxrs_sc_update_key_match(
-    pk32: *const u8,
-    keys_flat: *const u8,
-    key_count: usize,
-) -> i32 {
-    if pk32.is_null() || key_count == 0 || keys_flat.is_null() {
-        return -1;
-    }
-    let Some(total_bytes) = key_count.checked_mul(32) else {
-        return -1;
-    };
-    if total_bytes > isize::MAX as usize {
-        return -1;
-    }
-    let mut pk = [0u8; 32];
-    unsafe { core::ptr::copy_nonoverlapping(pk32, pk.as_mut_ptr(), 32) };
-    let flat = unsafe { core::slice::from_raw_parts(keys_flat, total_bytes) };
-    let mut keys = Vec::with_capacity(key_count);
-    for chunk in flat.chunks_exact(32) {
-        let mut arr = [0u8; 32];
-        arr.copy_from_slice(chunk);
-        keys.push(arr);
-    }
-    match update_key_match_index(&pk, &keys) {
-        Some(idx) if idx <= i32::MAX as usize => idx as i32,
-        _ => -1,
-    }
 }
 
 /// Parse `allowed_signers` text into packed `[count:u32, (name_len:u32, name, pk32, blob_len:u32, blob)*]`.
@@ -974,11 +896,6 @@ pub extern "C" fn cxrs_sc_nui_items_route_press(
         drag_owns != 0,
         has_pick != 0,
     )
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn cxrs_sc_nui_items_surface_mask(nui_enabled: u8) -> u8 {
-    nui_items_active_mask(nui_enabled != 0)
 }
 
 // ===========================================================================

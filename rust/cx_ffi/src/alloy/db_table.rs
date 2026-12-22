@@ -198,24 +198,6 @@ pub unsafe extern "C" fn cxrs_db_table_mark(t: *mut DbTable, i: i32, d: u32) {
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn cxrs_db_table_mark_clock(t: *const DbTable) -> i64 {
-    if t.is_null() {
-        return 0;
-    }
-    unsafe { (*t).mark_clock }
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn cxrs_db_table_mark_at(t: *const DbTable, i: i32) -> i64 {
-    if t.is_null() || i < 0 {
-        return 0;
-    }
-    let tbl = unsafe { &*t };
-    let idx = i as usize;
-    if idx >= tbl.cap { 0 } else { tbl.mark_at[idx] }
-}
-
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn cxrs_db_table_dirty_at(t: *const DbTable, i: i32) -> u32 {
     if t.is_null() || i < 0 {
         return 0;

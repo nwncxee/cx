@@ -12,12 +12,11 @@ use cx_core::alloy::tex_owned::{
     OwnedResEntryPod, OwnedSamplerPod, OwnedStatsSnap, OwnedTexMetaPod, OwnedTexStatPod,
     OwnedTransSnap, PackCheckOut, RasterForcedCheckOut, TranscodeDripStepOut, UploadCellCheckOut,
     VK_FMT_UNKNOWN, VkEvictCandidatePod, VkSamplerDescPod, VkTexEntryMetaPod, VkTexStatsSnap,
-    content_key_fnv1a, dds_beyond_copy_bytes, dds_block_bytes, dds_chain_bytes_checked,
-    dds_channels_of, dds_engine_format, dds_engine_uploads, dds_gl_format, dds_level_size_checked,
-    dds_prepare_alloc_size, dds_uploadable, engine_levels, engine_sampler,
+    content_key_fnv1a, dds_beyond_copy_bytes, dds_chain_bytes_checked, dds_engine_format,
+    dds_level_size_checked, dds_prepare_alloc_size, dds_uploadable, engine_levels, engine_sampler,
     raster_validate_forced_unpack, raster_validate_plt_decode, raster_validate_tga_decode,
-    raw_bpp_valid, texload_entry_expired, texload_kind_rank, texload_map_fits_dds,
-    texload_map_fits_tga, texload_map_reservation, texload_pick_format, texload_png_beats_winner,
+    raw_bpp_valid, texload_entry_expired, texload_map_fits_dds, texload_map_fits_tga,
+    texload_map_reservation, texload_pick_format, texload_png_beats_winner,
     texload_preview_eligible, texload_publish_bytes, texload_raster_tag_offset,
     texload_should_sweep, texload_validate_read_window, transcode_drip_step, validate_grid_cell,
     validate_raster_chain_bounds, validate_solid_bytes, validate_upload_raw_cell, vk_align_level,
@@ -27,7 +26,7 @@ use cx_core::alloy::tex_owned::{
 use cx_host::services::alloy::owned_textures::{
     dds_answers_lookup, dds_answers_put, dds_answers_remove, dds_beyond_counts, dds_note_beyond,
     dds_probe_once, dds_probed_mask, owned_borrow_add, owned_borrow_count_kind,
-    owned_borrow_declined, owned_borrow_forget, owned_borrow_get_why, owned_borrow_has_why,
+    owned_borrow_declined, owned_borrow_forget, owned_borrow_has_why,
     owned_borrow_inc_cutout_chains, owned_borrow_inc_empty, owned_borrow_max_tex,
     owned_borrow_pre_ctx, owned_borrow_refreshed, owned_borrow_reset_ledger, owned_borrow_restore,
     owned_borrow_set_max_tex, owned_borrow_set_refreshed, owned_borrow_snapshot,
@@ -38,27 +37,26 @@ use cx_host::services::alloy::owned_textures::{
     owned_drip_tick, owned_evict, owned_evict_if_due, owned_filter_retire, owned_forget,
     owned_fresh_name, owned_get_budget_cfg_mb, owned_get_budget_override, owned_get_drip_frame,
     owned_get_retired, owned_get_stats_snap, owned_get_tex_delete, owned_high_water_check,
-    owned_index_clear, owned_index_contains, owned_index_copy_all, owned_index_get,
-    owned_index_len, owned_index_set, owned_is_armed, owned_is_engine_held, owned_is_owned,
-    owned_is_single, owned_mark_single_adopt, owned_meta_check_warm, owned_meta_clear,
-    owned_meta_copy_all, owned_meta_count, owned_meta_remove, owned_meta_set,
-    owned_module_unloaded, owned_note_dds_format_result, owned_note_delete_disabled,
-    owned_pending_at, owned_pending_handles_contains, owned_pending_handles_len,
-    owned_pending_handles_remove, owned_pending_len, owned_pending_remove_range, owned_plt_get,
-    owned_plt_on_reclear, owned_plt_set, owned_prepare_drop_dead_handles, owned_record_cache_miss,
-    owned_replace, owned_res_clear, owned_res_contains, owned_res_copy_all, owned_res_get,
-    owned_res_len, owned_res_set, owned_retire, owned_set_armed, owned_set_budget_cfg_mb,
+    owned_index_clear, owned_index_contains, owned_index_copy_all, owned_index_get, owned_index_len,
+    owned_index_set, owned_is_armed, owned_is_engine_held, owned_is_owned, owned_is_single,
+    owned_mark_single_adopt, owned_meta_check_warm, owned_meta_clear, owned_meta_copy_all,
+    owned_meta_count, owned_meta_remove, owned_meta_set, owned_module_unloaded,
+    owned_note_dds_format_result, owned_note_delete_disabled, owned_pending_at,
+    owned_pending_handles_contains, owned_pending_handles_len, owned_pending_handles_remove,
+    owned_pending_len, owned_pending_remove_range, owned_plt_get, owned_plt_on_reclear,
+    owned_plt_set, owned_prepare_drop_dead_handles, owned_record_cache_miss, owned_replace,
+    owned_res_clear, owned_res_contains, owned_res_copy_all, owned_res_get, owned_res_len,
+    owned_res_set, owned_retire, owned_set_armed, owned_set_budget_cfg_mb,
     owned_set_budget_override, owned_set_drip_frame, owned_set_len, owned_set_retired,
     owned_set_stat, owned_set_add, owned_set_clear, owned_set_copy_all, owned_stand_in_get,
-    owned_stand_in_set_black, owned_stand_in_set_white, owned_trans_check_live,
-    owned_trans_enqueue, owned_trans_note_done, owned_trans_note_fail, owned_trans_note_stale,
-    owned_trans_release, owned_trans_snap, owned_try_stat, owned_warm_commit_cells,
-    owned_warm_resolve_cells, vk_alloc_name, vk_attach_device, vk_bytes, vk_clone_entry,
-    vk_commit_evict, vk_commit_restore, vk_copy_due_restores, vk_copy_evict_candidates,
-    vk_defer_restore, vk_forget, vk_get_meta, vk_has, vk_is_wanted, vk_mark_drawn, vk_mark_held,
-    vk_note_refusal, vk_park, vk_park_synthetic, vk_parked_len, vk_resident, vk_resident_image,
-    vk_sampler_id_of, vk_seat, vk_seat_synthetic, vk_select_evict, vk_set_gen_mips_parked,
-    vk_stats_snap, vk_unpark_synthetic,
+    owned_stand_in_set_black, owned_stand_in_set_white, owned_trans_check_live, owned_trans_enqueue,
+    owned_trans_note_done, owned_trans_note_fail, owned_trans_note_stale, owned_trans_release,
+    owned_trans_snap, owned_try_stat, owned_warm_commit_cells, owned_warm_resolve_cells,
+    vk_alloc_name, vk_attach_device, vk_bytes, vk_clone_entry, vk_commit_evict, vk_commit_restore,
+    vk_copy_due_restores, vk_copy_evict_candidates, vk_defer_restore, vk_forget, vk_get_meta,
+    vk_has, vk_is_wanted, vk_mark_drawn, vk_mark_held, vk_note_refusal, vk_park, vk_park_synthetic,
+    vk_parked_len, vk_resident, vk_resident_image, vk_sampler_id_of, vk_seat, vk_seat_synthetic,
+    vk_select_evict, vk_set_gen_mips_parked, vk_stats_snap, vk_unpark_synthetic,
 };
 
 use crate::{bytes_from_raw, bytes_from_raw_mut, ranges_disjoint};
@@ -603,11 +601,6 @@ pub extern "C" fn cxrs_p19_tex_borrow_count(kind: i32) -> i64 {
 #[unsafe(no_mangle)]
 pub extern "C" fn cxrs_p19_tex_borrow_has_why(etid: i32) -> u8 {
     u8::from(owned_borrow_has_why(etid))
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn cxrs_p19_tex_borrow_get_why(etid: i32) -> u8 {
-    owned_borrow_get_why(etid)
 }
 
 #[unsafe(no_mangle)]
@@ -1169,26 +1162,6 @@ pub extern "C" fn cxrs_p19_tex_dds_engine_format(fi: i32) -> u32 {
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn cxrs_p19_tex_dds_engine_uploads(fmt: u8) -> u8 {
-    u8::from(dds_engine_uploads(fmt))
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn cxrs_p19_tex_dds_channels_of(fmt: u8) -> i32 {
-    dds_channels_of(fmt)
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn cxrs_p19_tex_dds_block_bytes(channels: i32) -> i32 {
-    dds_block_bytes(channels)
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn cxrs_p19_tex_dds_gl_format(fmt: u8) -> u32 {
-    dds_gl_format(fmt)
-}
-
-#[unsafe(no_mangle)]
 pub extern "C" fn cxrs_p19_tex_dds_uploadable(fmt: u8, owns_uploads: u8, probed_mask: i32) -> u8 {
     dds_uploadable(fmt, owns_uploads != 0, probed_mask)
 }
@@ -1294,11 +1267,6 @@ pub extern "C" fn cxrs_p19_tex_validate_raster_chain(
 #[unsafe(no_mangle)]
 pub extern "C" fn cxrs_p19_tex_validate_solid_bytes(w: i32, h: i32, max_tex: i32) -> i32 {
     validate_solid_bytes(w, h, max_tex)
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn cxrs_p19_tex_load_kind_rank(kind: i32) -> i32 {
-    texload_kind_rank(kind)
 }
 
 #[unsafe(no_mangle)]
