@@ -127,6 +127,8 @@ fn every_slot_has_a_program_and_no_other_does() {
     assert!(find(PASS_RESOLVE, u32::from(resolve::SLOT_RESOLVE)).unwrap().tail);
 }
 
+/// Not under Miri, as the tests of [`super::super::dispatch`].
+#[cfg(not(miri))]
 #[test]
 fn every_shipped_slot_translates() {
     let _g = TEST_SERIAL.lock().unwrap_or_else(|e| e.into_inner());
@@ -158,10 +160,13 @@ fn nothing_loads_without_a_device_or_off_the_games_thread() {
     let code = |dev, pass| load(dev, pass, 0, None, opts).code;
     assert_eq!(code(None::<&FakeDevice>, PASS_BLOOM), BAD);
     assert_eq!(code(Some(&dev), 255), u32::from(status::BAD_SLOT));
-    std::thread::spawn(chain::claim_game_thread).join().unwrap();
-    assert_eq!(code(Some(&dev), PASS_BLOOM), BAD);
-    assert_eq!(load_interface(Some(&dev), 9, "x", ("", ""), &BTreeMap::new(), opts), BAD);
-    chain::claim_game_thread();
+    // Miri's host layer gives every thread one id
+    if cfg!(not(miri)) {
+        std::thread::spawn(chain::claim_game_thread).join().unwrap();
+        assert_eq!(code(Some(&dev), PASS_BLOOM), BAD);
+        assert_eq!(load_interface(Some(&dev), 9, "x", ("", ""), &BTreeMap::new(), opts), BAD);
+        chain::claim_game_thread();
+    }
     assert_eq!(dev.live("shader"), 0);
 }
 

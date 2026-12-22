@@ -3,11 +3,7 @@
 
 use alloc::vec::Vec;
 
-use cx_vk::error::Refusal;
-
 use super::*;
-use crate::TEST_SERIAL;
-use crate::fake::FakeDevice;
 
 const PASS: Pass = Pass { resref: "cxdemo_vol", what: "Vulkan pass (cx_demo: cxdemo_vol)", images: &[] };
 const BODY: &str = "#version 460 core\nlayout(local_size_x = 4) in;\nuniform vec4 uMine;\nvoid main() { }\n";
@@ -92,8 +88,12 @@ fn a_binding_no_declaration_names_is_not_run() {
     assert_eq!((made, log), (None, [(true, why.into())].into()));
 }
 
+/// Not under Miri, as the tests of [`super::super::dispatch`].
+#[cfg(not(miri))]
 #[test]
 fn a_load_ends_with_a_pipeline_of_the_callers_or_none() {
+    use crate::{TEST_SERIAL, fake::FakeDevice};
+    use cx_vk::error::Refusal;
     let _g = TEST_SERIAL.lock().unwrap_or_else(|e| e.into_inner());
     let (dev, opts) = (FakeDevice::new(78), DeviceOpts::default());
     let made = load(Some(&dev), &PASS, opts, &Bare::default()).unwrap();

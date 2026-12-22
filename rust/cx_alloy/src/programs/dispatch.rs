@@ -422,5 +422,6 @@ pub fn stage(pass: u8, slot: u32, src: &str, device: DeviceOpts, with: &dyn Comp
     build(&d, &text, &t, with, &mut HostLog).map(|b| (b.a, b.authored))
 }
 
-#[cfg(test)]
+// whole shipped stages go through the translator there, which is safe code: a minute each under Miri
+#[cfg(all(test, not(miri)))]
 mod tests;
