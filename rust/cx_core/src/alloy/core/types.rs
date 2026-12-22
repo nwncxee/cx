@@ -205,6 +205,8 @@ pub const SELF_ILLUM_NAME: &str = "cxSelfIllum";
 pub const GL_FRAG_Z: &str = "cxGlFragZ";
 pub const PRE_FN: &str = "CxContentMain";
 pub const POST_FN: &str = "CxContentPost";
+/// The stage's whole `main`, where both halves run it: one that calls `ComputeLighting()` itself.
+pub const RUN_FN: &str = "CxContentRun";
 pub const MAIN_ENTRY: &str = "CxVanMain";
 pub const MAIN_OUT: &str = "CxVanOut";
 

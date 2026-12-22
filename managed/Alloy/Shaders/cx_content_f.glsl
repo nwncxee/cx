@@ -4,7 +4,8 @@
 //
 // The stage runs as a SURFACE MODIFIER: stock setup has already run (FragmentColor is the texel, vFragmentNormal the
 // shading normal, the material globals synthesised), the body edits them, and Alloy lights what it leaves. Its
-// ApplyStandardShader is the stand-in's no-op; what follows the call runs on the lit colour (CxHostPost).
+// ApplyStandardShader is the stand-in's no-op; what follows the call runs on the lit colour (CxHostPost). A stage that
+// inlines that function and calls ComputeLighting itself is lit at that call (CxConLitBegin).
 //
 // The engine's vocabulary (inc_common, inc_uniforms, the GLRender prologue) comes in three kinds here: a name
 // mapped onto the Alloy value that IS it, a name with no Alloy source held at the value it has on a world part
@@ -318,9 +319,58 @@ vec4 CxTexFBColorFetch(ivec2 p, int lod) { return texelFetch(texFBColor, p, lod)
 #ifndef CX_CON_HAS_AlphaDiscard
 void AlphaDiscard(float a) { if (uAlphaCut >= 0.0 && a <= uAlphaCut) discard; }
 #endif
+// A stage that inlines ApplyStandardShader calls ComputeLighting itself, and is lit at that call. Its main runs once for
+// the surface it hands the call. Where all it does afterwards is add light, the call answers black, so the colour it
+// ends on is its self-illumination and the deferred twin can light it. Where it edits the lit colour, main runs again
+// after the lights with the call answering that colour, forward only. The translator picks (cx_core's inline_lighting);
+// a stage whose call is compiled out never sets cxConLitSeen, and its colour is drawn as it leaves it.
+// ponytail: a global the stage accumulates into without resetting it in main counts both runs.
+#define CX_LIT_SURFACE 1
+#define CX_LIT_REPLAY 2
+#define CX_LIT_ADDS 3
+int cxConLitRun = 0;
+bool cxConLitSeen = false;
+vec4 cxConLit = vec4(0.0), cxConLitPbr = vec4(0.0);
+vec3 cxConLitSpec = vec3(0.0), cxConLitN = vec3(0.0), cxConLitN0 = vec3(0.0);
+void CxConLitBegin(int run) { cxConLitRun = run; cxConLitSeen = false; cxConLitN0 = vFragmentNormal; }
+// the surface is what the call was handed; the alpha stays the one the stage ended on, its coverage
+void CxConLitEnd()
+{
+    if (cxConLitSeen)
+    {
+        if (cxConLitRun == CX_LIT_ADDS) cxSelfIllum += ApplyColorSpace(FragmentColor.rgb);
+        FragmentColor.rgb = cxConLit.rgb;
+        vFragmentNormal = cxConLitN;
+        fSpecularity = cxConLitPbr.x; fRoughness = cxConLitPbr.y; fMetallicness = cxConLitPbr.z; fEnvMapLevel = cxConLitPbr.w;
+        SpecularColor = cxConLitSpec;
+    }
+    cxConLit.a = FragmentColor.a;
+    cxConLitRun = 0;
+}
+// FragmentColor holds the lit colour in display space here, and the engine's ComputeLighting leaves a linear one
+void CxConLitReplay()
+{
+    cxConLitRun = CX_LIT_REPLAY;
+    cxConLit = vec4(ApplyColorSpace(FragmentColor.rgb), FragmentColor.a);
+    FragmentColor = vec4(1.0);
+    vFragmentNormal = cxConLitN0;
+    cxConUV = CxHostUV;
+    fEnvMapLevel = CxHostMat.z;
+    fOcclusion = 1.0;
+}
 // What Alloy does itself, after the body: shading, keyholing, fog, the view vector, the specular synthesis.
 #ifndef CX_CON_HAS_ComputeLighting
-void ComputeLighting(inout vec4 c, vec3 n) { }
+void ComputeLighting(inout vec4 c, vec3 n)
+{
+    if (cxConLitRun == CX_LIT_REPLAY) { c.rgb = cxConLit.rgb; return; }
+    if (cxConLitRun == 0 || cxConLitSeen) return;
+    cxConLitSeen = true;
+    cxConLit = c;
+    cxConLitN = n;
+    cxConLitPbr = vec4(fSpecularity, fRoughness, fMetallicness, fEnvMapLevel);
+    cxConLitSpec = SpecularColor;
+    if (cxConLitRun == CX_LIT_ADDS) c.rgb = vec3(0.0);
+}
 #endif
 #ifndef CX_CON_HAS_ApplyKeyhole
 void ApplyKeyhole(inout vec4 c) { }
@@ -328,6 +378,10 @@ void ApplyKeyhole(inout vec4 c) { }
 #ifndef CX_CON_HAS_ApplyFog
 void ApplyFog(inout vec3 c) { }
 void ApplyFog(inout vec4 c) { }
+#endif
+// inc_standard's debug view, off in the shipped client (SHADER_DEBUG_MODE 0); an inlined ApplyStandardShader calls it
+#ifndef CX_CON_HAS_ApplyDebugModeOutput
+void ApplyDebugModeOutput(inout vec4 c) { }
 #endif
 #ifndef CX_CON_HAS_ApplyTargetGroundHighlighting
 void ApplyTargetGroundHighlighting(inout vec4 c) { }

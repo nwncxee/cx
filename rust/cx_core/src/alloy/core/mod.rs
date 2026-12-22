@@ -15,6 +15,7 @@
 pub mod content_pool;
 pub mod content_programs;
 pub mod content_stage;
+mod inline_lighting;
 pub mod renderer_contract;
 pub mod types;
 pub mod vanilla_shader;

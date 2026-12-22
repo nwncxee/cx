@@ -308,8 +308,12 @@ works out its own colour calls it after it has both. Where the engine would ligh
 - the statements before the call are the surface body;
 - the statements after it run on the **lit** colour, in display space, as the engine hands it back (a local
   they read is carried over);
-- a stage that never calls `ApplyStandardShader()` lights itself, so all of it runs on the lit colour and its
-  result is drawn as it leaves it.
+- a stage that calls `ComputeLighting()` itself, as an inlined or renamed copy of `ApplyStandardShader()` does, is lit
+  at that call. If all it does to the colour afterwards is add light while it is linear, convert it once with
+  `RevertColorSpace()` and set the alpha, the light it adds becomes its self-illumination and it stays deferred.
+  Any other edit runs its `main` a second time, with the call answering the lit colour, and draws forward only;
+- a stage that calls neither, or defines its own `ComputeLighting()`, lights itself, so all of it runs on the lit
+  colour and its result is drawn as it leaves it.
 
 A pair whose statements after the call change the colour, or one that reads the engine's per-light arrays, draws forward only:
 the deferred path has no lit colour to give it. Statements that only set the alpha and discard on it do not count, and

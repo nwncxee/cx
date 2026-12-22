@@ -225,6 +225,80 @@ fn split_main_handles_post_hoist_alpha_unlit_and_deep_call_chain() {
     assert!(ac_split_main(bad, false, false).refused.is_some());
 }
 
+/// A stage with its own copy of the stock lighting call, the shape SWLOR's Havoc shaders have; `tail` follows the
+/// call in the copy, `end` closes `main`.
+fn inline_stage(tail: &str, end: &str) -> String {
+    alloc::format!(
+        "#define LIGHTING 1\n#define KEYHOLING 1\nfloat Glow() {{ return 0.5; }}\nfloat Lum() {{ return FragmentColor.r; }}\n\
+         void Own(vec3 e)\n{{\n#if LIGHTING == 1\n#if FRAGMENT_LIGHTING == 1 || FRAGMENT_NORMAL == 1\n\
+         ComputeLighting(FragmentColor, vFragmentNormal);\n#else\n#if SELF_ILLUMINATION_MAP == 1\nif (texture5Bound != 0) {{ FragmentColor.rgb *= 2.0; }}\n\
+         else\n#endif\n{{ FragmentColor *= VertexColor; }}\n#endif\n#endif\n{tail}\n}}\n\
+         void CxContentMain()\n{{\nFragmentColor = vec4(0.5);\nOwn(vec3(0.1));\n{end}\n}}\n"
+    )
+}
+
+const TO_DISPLAY: &str = "FragmentColor.rgb = RevertColorSpace(FragmentColor.rgb);";
+
+#[test]
+fn a_stage_that_only_adds_light_after_its_own_lighting_call_is_deferred() {
+    let havoc = alloc::format!(
+        "FragmentColor.rgb += ApplyColorSpace(e);\n#if KEYHOLING == 1\nApplyKeyhole(FragmentColor);\n#endif\n{TO_DISPLAY}\n\
+         #if FOG == 1\nApplyFog(FragmentColor);\n#endif\n#if GAMMA_CORRECTION == 1\n#if COLOR_CORRECTION_TYPE == 1\n\
+         FragmentColor = ColorClamp(FragmentColor);\n#elif COLOR_CORRECTION_TYPE == 2\nFragmentColor.rgb = ACESFilm(FragmentColor.rgb);\n\
+         #endif\n#endif\nApplyDebugModeOutput(FragmentColor);"
+    );
+    for (tail, end) in [
+        (havoc.as_str(), "FragmentColor = vec4(FragmentColor.rgb, 0.5);"),
+        (havoc.as_str(), "FragmentColor = FragmentColor;"),
+        (TO_DISPLAY, "FragmentColor.a = FragmentColor.a * Glow();"),
+        ("float k = Glow();\nFragmentColor.rgb += e * k;", TO_DISPLAY),
+    ] {
+        let r = ac_split_main(&inline_stage(tail, end), false, false);
+        assert!(r.refused.is_none() && r.post && r.alpha_post && r.self_illum && r.sets_alpha, "{tail} / {end}");
+        assert!(r.text.contains("CxConLitBegin(CX_LIT_ADDS);\n    CxContentRun();"));
+        assert!(r.text.contains("void CxContentPost()\n{\n    FragmentColor.a = cxConLit.a;\n}"));
+    }
+}
+
+#[test]
+fn a_stage_that_edits_the_lit_colour_after_its_own_lighting_call_runs_again() {
+    let glow = alloc::format!("FragmentColor.rgb += e;\n{TO_DISPLAY}");
+    let forward = |src: &str, why: &str| {
+        let r = ac_split_main(src, false, false);
+        assert!(r.refused.is_none() && r.post && !r.alpha_post && !r.self_illum, "{why}");
+        assert!(r.text.contains("CxConLitReplay();\n    CxContentRun();"), "{why}");
+    };
+    for (tail, why) in [
+        ("FragmentColor.rgb *= 0.5;", "scales the lit colour"),
+        ("FragmentColor.rgb += e * FragmentColor.g;", "adds a share of the lit colour"),
+        ("FragmentColor.rgb += e * Lum();", "reads the lit colour through a function"),
+        ("vec3 c = FragmentColor.rgb;", "copies the lit colour"),
+        ("if (Glow() > 0.1) { FragmentColor.rgb += e; }", "a conditional edit is not read"),
+        ("ApplyTargetGroundHighlighting(FragmentColor);", "a server's own inc_target may answer that"),
+        ("#if UNKNOWN_MACRO == 1\nFragmentColor.rgb *= 0.5;\n#endif", "a branch that may be compiled"),
+        ("#define FC FragmentColor\nFC.rgb *= 0.5;", "a macro hides the edit"),
+        ("if (e.r > 0.5) return;", "leaves before it converts"),
+        ("#if ((((((((((((((((((((((((((((((((((((((((1))))))))))))))))))))))))))))))))))))))))\nFragmentColor.rgb *= 0.5;\n#endif", "an expression nested past the cap"),
+    ] {
+        forward(&inline_stage(&alloc::format!("{tail}\n{glow}"), ""), why);
+    }
+    forward(&inline_stage(&glow, "FragmentColor.rgb += vec3(0.1);"), "adds in display space");
+    forward(&inline_stage(&glow, TO_DISPLAY), "converts twice");
+    forward(&inline_stage("FragmentColor.rgb += e;", ""), "never converts, so the sum is not linear");
+    forward(&inline_stage(&glow, "FragmentColor = vec4(FragmentColor.rgb, 1.0) * vec4(2.0);"), "scales past the constructor");
+    let sure = inline_stage(&glow, "");
+    forward(&sure.replace("#if LIGHTING == 1", "#if UNKNOWN_MACRO == 1"), "the call may not be compiled");
+    forward(&sure.replace("Own(vec3(0.1));", "if (Glow() > 0.1) Own(vec3(0.1));"), "the call may not be reached");
+    forward(&sure.replace("Own(vec3(0.1));", "Own(vec3(0.1));\nOwn(vec3(0.1));"), "lit twice");
+    forward(&alloc::format!("void ApplyFog(inout vec4 c) {{ c *= 0.5; }}\n{sure}"), "brings its own ApplyFog");
+
+    // One that brings its own ComputeLighting, or names it only in a comment, still lights itself
+    let own = alloc::format!("void ComputeLighting(inout vec4 c, vec3 n) {{ c *= 0.5; }}\n{sure}");
+    assert!(!ac_split_main(&own, false, false).text.contains("CxContentRun"));
+    let named = "void CxContentMain()\n{\n    // ComputeLighting(FragmentColor, n);\n    FragmentColor = vec4(1.0);\n}\n";
+    assert!(!ac_split_main(named, false, false).text.contains("CxContentRun"));
+}
+
 #[test]
 fn splice_marker_fixes_same_line_end_and_crlf_bugs() {
     // Same-line END must not produce end_at < eol + 1 (C# threw ArgumentOutOfRangeException).

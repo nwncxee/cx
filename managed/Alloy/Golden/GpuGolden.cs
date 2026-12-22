@@ -195,6 +195,7 @@ internal static partial class GpuGolden
         EvictFoundSelfCheck(vk, check, log);
         ContentTintApprovedSelfCheck(vk, check, log);
         ContentSelfIllumSelfCheck(vk, check, log);
+        ContentInlineSelfCheck(vk, check, log);
         RainRingSelfCheck(vk, check, log);
         WeatherImpulseSelfCheck(vk, check, log);
         FluidNsSelfCheck(vk, check, log);

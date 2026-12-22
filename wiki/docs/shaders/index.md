@@ -46,7 +46,8 @@ Any `.mtr` naming both `customShaderVS` and `customShaderFS` compiles its own pr
 - **Fragment half:** Starts with Alloy's standard inputs already loaded (`FragmentColor`, `vFragmentNormal`, `fSpecularity`, `fRoughness`, `fMetallicness`, `SpecularColor`). Your call to `ApplyStandardShader()` splits the shader into two phases:
     - **Before `ApplyStandardShader()`:** Shapes surface color, normal, and material properties.
     - **After `ApplyStandardShader()`:** Runs on the lit color in display space, just like on the stock client.
-    - **Without `ApplyStandardShader()`:** Your shader lights itself and Alloy draws its output as-is.
+    - **Your own copy of `ApplyStandardShader()`:** If your shader calls `ComputeLighting()` itself, Alloy lights it at that call. Light you add straight afterwards (a glow, for example) is treated as self-illumination and stays in the faster deferred path. Any other change to the lit color draws in the forward path.
+    - **Neither call:** Your shader lights itself and Alloy draws its output as-is.
 
 Shaders that run code after `ApplyStandardShader()`, or read per-light arrays (`numLights`, `lightPosition`, `lightColor`), automatically draw in Alloy's forward path. The alpha left in `FragmentColor` controls coverage.
 

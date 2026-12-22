@@ -9,6 +9,7 @@ use crate::graphics::vk::glsl::glsl_mask_comments;
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 
+use super::inline_lighting::only_adds_after_lighting;
 use super::types::*;
 use super::vanilla_shader::ac_parse_include_line;
 
@@ -1838,15 +1839,16 @@ pub struct SplitMainOut {
     pub unlit_post: bool,
     pub sets_alpha: bool,
     pub cuts: bool,
+    pub self_illum: bool,
     pub notes: Vec<String>,
     pub refused: Option<String>,
 }
 
 #[cfg_attr(verus_keep_ghost, verifier::external)]
 #[derive(Clone, Debug)]
-struct FnInfo {
+pub(super) struct FnInfo {
     params: Vec<String>,
-    body: String,
+    pub(super) body: String,
 }
 
 #[cfg_attr(verus_keep_ghost, verifier::external)]
@@ -2886,7 +2888,7 @@ pub fn ac_indexed_rewrite(text: &str, ident: &str, call_prefix: &str) -> String 
 
 /// Extract function definition/prototype names at line start (`ContentStage.FnDef`).
 #[cfg_attr(verus_keep_ghost, verifier::external)]
-fn extract_fn_def_names(text: &str) -> Vec<String> {
+pub(super) fn extract_fn_def_names(text: &str) -> Vec<String> {
     let stripped = ac_strip_comments_to_space(text);
     let mut names = Vec::new();
     let mut seen = BTreeSet::new();
@@ -2996,7 +2998,7 @@ pub fn ac_own_copies(text: &str, ahead: &str) -> String {
 
 /// Split top-level statements inside `blank[from..to]` (saturating `depth`/`paren` at 0).
 #[cfg_attr(verus_keep_ghost, verifier::external)]
-fn split_statements(blank: &[u8], from: usize, to: usize) -> Vec<(usize, usize)> {
+pub(super) fn split_statements(blank: &[u8], from: usize, to: usize) -> Vec<(usize, usize)> {
     let mut list = Vec::new();
     let mut depth = 0usize;
     let mut paren = 0usize;
@@ -3344,7 +3346,7 @@ fn is_alpha_only(post: &str) -> bool {
 
 /// Extract all top-level function definitions from comment-blanked `blank` (`ContentStage.TopLevelFunctions`).
 #[cfg_attr(verus_keep_ghost, verifier::external)]
-fn top_level_functions(blank: &str) -> BTreeMap<String, Vec<FnInfo>> {
+pub(super) fn top_level_functions(blank: &str) -> BTreeMap<String, Vec<FnInfo>> {
     let b = blank.as_bytes();
     let n = b.len();
     let mut map: BTreeMap<String, Vec<FnInfo>> = BTreeMap::new();
@@ -3470,7 +3472,7 @@ fn collect_idents(span: &str) -> BTreeSet<String> {
 
 /// True iff `span` uses `target` as a non-member identifier.
 #[cfg_attr(verus_keep_ghost, verifier::external)]
-fn uses_target_ident(span: &str, target: &str) -> bool {
+pub(super) fn uses_target_ident(span: &str, target: &str) -> bool {
     let b = span.as_bytes();
     let t = target.as_bytes();
     let n = b.len();
@@ -3521,7 +3523,7 @@ pub(super) fn collect_call_names(span: &str) -> Vec<String> {
 /// Iterative worklist computing every function reading global `FragmentColor` directly or transitively
 /// (`ContentStage.FragmentReaders`, safe for 6,000+ deep call chains without stack recursion).
 #[cfg_attr(verus_keep_ghost, verifier::external)]
-fn fragment_readers(fns: &BTreeMap<String, Vec<FnInfo>>) -> BTreeSet<String> {
+pub(super) fn fragment_readers(fns: &BTreeMap<String, Vec<FnInfo>>) -> BTreeSet<String> {
     let mut readers = BTreeSet::new();
     readers.insert("ApplyStandardShader".to_string());
     readers.insert("SetupStandardShaderInputs".to_string());
@@ -3553,7 +3555,7 @@ fn fragment_readers(fns: &BTreeMap<String, Vec<FnInfo>>) -> BTreeSet<String> {
 }
 
 #[cfg_attr(verus_keep_ghost, verifier::external)]
-fn calls_fragment_reader(span: &str, readers: &BTreeSet<String>) -> bool {
+pub(super) fn calls_fragment_reader(span: &str, readers: &BTreeSet<String>) -> bool {
     collect_call_names(span)
         .iter()
         .any(|c| readers.contains(c))
@@ -3565,7 +3567,7 @@ fn has_cond_directive(body: &str) -> bool {
 }
 
 #[cfg_attr(verus_keep_ghost, verifier::external)]
-fn parse_top_call(st: &str) -> Option<(String, Vec<String>)> {
+pub(super) fn parse_top_call(st: &str) -> Option<(String, Vec<String>)> {
     let b = st.as_bytes();
     let n = b.len();
     if n == 0 || !ac_is_ident_start(b[0]) {
@@ -3887,7 +3889,7 @@ fn overwrites_target(
 
 /// Find `void CxContentMain()` header in `blank`, returning `(start, end)`.
 #[cfg_attr(verus_keep_ghost, verifier::external)]
-fn find_pre_fn_head(blank: &str) -> Option<(usize, usize)> {
+pub(super) fn find_pre_fn_head(blank: &str) -> Option<(usize, usize)> {
     let b = blank.as_bytes();
     let n = b.len();
     let mut i = 0usize;
@@ -4148,6 +4150,35 @@ fn blank_dead_ifdefs(full_src: &str, slice: &str) -> String {
     out
 }
 
+/// Does the stage call the engine's `ComputeLighting()` itself, as a renamed or inlined copy of
+/// `ApplyStandardShader()` does? One that defines its own lights itself.
+#[cfg_attr(verus_keep_ghost, verifier::external)]
+fn lights_inline(text: &str, blank: &str) -> bool {
+    let name = "ComputeLighting";
+    collect_call_names(blank).iter().any(|n| n == name)
+        && !extract_fn_def_names(text).iter().any(|n| n == name)
+}
+
+/// The stage's `main` (header at `head_start..head_end`) as a function the surface body runs for what it hands
+/// `ComputeLighting()`. One that only `adds` to the lit colour is done then: the call answers black, so the colour
+/// it ends on is its self-illumination. Any other runs again as the post body, with the call answering the lit
+/// colour. The helpers are `cx_content_f.glsl`'s.
+#[cfg_attr(verus_keep_ghost, verifier::external)]
+fn lit_at_own_call(text: &str, head_start: usize, head_end: usize, adds: bool) -> String {
+    let (run, post) = if adds {
+        ("CX_LIT_ADDS", "    FragmentColor.a = cxConLit.a;\n".to_string())
+    } else {
+        ("CX_LIT_SURFACE", alloc::format!("    CxConLitReplay();\n    {RUN_FN}();\n"))
+    };
+    alloc::format!(
+        "{}void {RUN_FN}(){}\n\
+         void {PRE_FN}()\n{{\n    CxConLitBegin({run});\n    {RUN_FN}();\n    CxConLitEnd();\n}}\n\
+         void {POST_FN}()\n{{\n{post}}}\n",
+        &text[..head_start],
+        &text[head_end..],
+    )
+}
+
 /// Split a fragment half's `CxContentMain()` at its top-level `ApplyStandardShader()` call,
 /// classifying `Post`, `AlphaPost`, `UnlitPost`, `SetsAlpha`, `Cuts` and hoisting locals shared
 /// with the post body (`ContentStage.SplitMain`).
@@ -4205,6 +4236,24 @@ pub fn ac_split_main(text: &str, reads_lights: bool, writes_depth: bool) -> Spli
         if !edits_after(blank, apply_end, close) {
             return out;
         }
+    }
+
+    if apply.is_none() && lights_inline(text, blank) {
+        let adds = only_adds_after_lighting(blank);
+        out.post = true;
+        out.alpha_post = adds;
+        out.self_illum = adds;
+        out.sets_alpha = adds || ac_writes_alpha(blank[b0..close].as_bytes());
+        out.notes.push(
+            if adds {
+                "calls ComputeLighting() itself: Alloy lights it at that call, and what it adds after it is its self-illumination"
+            } else {
+                "calls ComputeLighting() itself: Alloy lights it at that call, and its main() runs twice to edit the lit colour"
+            }
+            .to_string(),
+        );
+        out.text = lit_at_own_call(text, head_start, head_end, adds);
+        return out;
     }
 
     let (post_from, pre_to) = match apply {

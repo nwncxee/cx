@@ -60,8 +60,8 @@ pub struct P17AcSplitMeta {
     pub sets_alpha: u8,
     pub cuts: u8,
     pub has_refused: u8,
+    pub self_illum: u8,
     pub _pad0: u8,
-    pub _pad1: u8,
     pub note_count: u32,
 }
 
@@ -466,8 +466,8 @@ pub unsafe extern "C" fn cxrs_p17_ac_split_main(
             sets_alpha: u8::from(r.sets_alpha),
             cuts: u8::from(r.cuts),
             has_refused,
+            self_illum: u8::from(r.self_illum),
             _pad0: 0,
-            _pad1: 0,
             note_count: r.notes.len().min(u32::MAX as usize) as u32,
         };
         *out_buf = vec_to_buf(payload);

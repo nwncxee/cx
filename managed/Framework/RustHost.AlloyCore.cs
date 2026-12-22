@@ -52,7 +52,8 @@ internal struct RustP17AcSplitMeta
     public byte SetsAlpha;
     public byte Cuts;
     public byte HasRefused;
-    private byte _p0, _p1;
+    public byte SelfIllum;
+    private byte _p0;
     public uint NoteCount;
 }
 
@@ -60,7 +61,7 @@ internal struct RustP17AcSplitMeta
 internal sealed class RustP17AcSplitResult
 {
     public string Text = "";
-    public bool Post, AlphaPost, UnlitPost, SetsAlpha, Cuts;
+    public bool Post, AlphaPost, UnlitPost, SetsAlpha, Cuts, SelfIllum;
     public string? Refused;
     public readonly List<string> Notes = new();
 }
@@ -600,6 +601,7 @@ public static unsafe partial class RustHost
         r.UnlitPost = meta.UnlitPost != 0;
         r.SetsAlpha = meta.SetsAlpha != 0;
         r.Cuts = meta.Cuts != 0;
+        r.SelfIllum = meta.SelfIllum != 0;
         if (meta.HasRefused != 0) r.Refused = ReadStr(payload, ref off);
         for (uint i = 0; i < meta.NoteCount; i++) r.Notes.Add(ReadStr(payload, ref off));
         return r;

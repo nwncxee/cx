@@ -8,7 +8,9 @@ internal static partial class ContentStage
     /// <summary>A fragment half's <c>main</c> (already <see cref="PreFn"/>), split where the engine's lighting runs: the
     /// statements before its top-level <c>ApplyStandardShader()</c> stay the surface body, the ones after become
     /// <see cref="PostFn"/>, run on the lit colour. A local the post body reads becomes a global, renamed so it can
-    /// clash with nothing. A stage that never makes the call is all post: it lights itself, as it does in the engine.</summary>
+    /// clash with nothing. A stage that never makes the call is all post: it lights itself, as it does in the engine. One that
+    /// calls <c>ComputeLighting()</c> instead, an inlined copy of that function, is lit at that call: what it only adds
+    /// afterwards is its self-illumination, and one that edits the lit colour runs its whole <c>main</c> in both halves.</summary>
     private static string SplitMain(string text, Result r)
     {
         RustP17AcSplitResult res = RustHost.P17AcSplitMain(text, r.ReadsLights, r.WritesDepth);
@@ -22,6 +24,7 @@ internal static partial class ContentStage
         r.UnlitPost = res.UnlitPost;
         r.SetsAlpha = res.SetsAlpha;
         if (res.Cuts) r.Cuts = true;
+        if (res.SelfIllum) r.SelfIllum = true;
         foreach (string note in res.Notes) r.Notes.Add(note);
         return res.Text;
     }
