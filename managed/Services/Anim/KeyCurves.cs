@@ -24,10 +24,6 @@ public sealed class KeyCurveService : IExtenderService
     internal static bool Turn(ReadOnlySpan<float> times, ReadOnlySpan<float> values, int n, float t, out Quaternion q)
         => RustHost.AnimKeyTurn(times, values, n, t, out q);
 
-    internal static Vector3 Slope(Vector3 d0, float h0, Vector3 d1, float h1) => RustHost.AnimKeySlope(d0, h0, d1, h1);
-
-    internal static Vector3 Spin(Vector3 back, float hb, Vector3 on, float ho) => RustHost.AnimKeySpin(back, hb, on, ho);
-
     public static void SelfCheck(ExtenderLog log)
     {
         var check = new Checker(log);

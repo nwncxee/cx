@@ -10,8 +10,6 @@ internal static class Skating
 {
     internal static bool IsShuffle(int anim) => RustHost.AnimSkatingIsShuffle(anim);
 
-    internal static float Speed(IntPtr creature, float measured) => RustHost.AnimSkatingSpeed(creature, measured);
-
     internal static float Speed(float gap, uint ms, float measured) => RustHost.AnimSkatingSpeed(gap, ms, measured);
 
     internal static bool SelfCheck()
