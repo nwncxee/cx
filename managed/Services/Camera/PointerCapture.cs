@@ -7,20 +7,6 @@ namespace CX.Services.Camera;
 /// pointer and measuring its motion, now backed by <c>cx_host::services::ui::pointer_capture</c>.</summary>
 internal static class PointerCapture
 {
-    internal static void Init(ExtenderLog log, HookService hooks)
-    {
-        _ = log;
-        RustHost.PointerCaptureInit(hooks);
-    }
-
-    internal static void Begin(int x, int y, bool warped) => RustHost.PointerCaptureBegin(x, y, warped);
-
-    internal static void End() => RustHost.PointerCaptureEnd();
-
-    internal static void EndAt(int x, int y) => RustHost.PointerCaptureEndAt(x, y);
-
-    internal static bool Delta(IntPtr ev, out int dx, out int dy) => RustHost.PointerCaptureDelta(ev, out dx, out dy);
-
     internal static string Report()
     {
         RustPointerCaptureStats s = RustHost.PointerCaptureStats();

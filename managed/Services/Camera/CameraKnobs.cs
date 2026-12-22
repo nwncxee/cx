@@ -382,17 +382,11 @@ internal static class MouseLook
     internal static Knob<bool> Right => M.Right;
     internal static Knob<bool> Invert => M.Invert;
     internal static Knob<bool> Action => M.Action;
-    internal static Knob<bool> AltToggle => M.AltToggle;
-    internal static Knob<string> CursorKey => M.CursorKey;
     internal static Knob<bool> HeadTrack => M.HeadTrack;
-    internal static Knob<bool> Assist => M.Assist;
-    internal static Knob<bool> AutoTarget => M.AutoTarget;
-    internal static Knob<bool> Feedback => M.Feedback;
     internal static Knob<float> Sens => M.Sens;
     internal static Knob<float> HeadYaw => M.HeadYaw;
     internal static Knob<float> HeadPitch => M.HeadPitch;
     internal static Knob<int> Threshold => M.Threshold;
-    internal static Knob<int> AssistPx => M.AssistPx;
 }
 
 /// <summary>The <c>tabtarget</c> group: one master, the cast mode, the targeting keys and the candidate

@@ -130,16 +130,11 @@ public sealed unsafe class CameraService : IExtenderService
     private static void DbBefore(IntPtr self, float dt) => RustHost.CameraDbBefore(self, dt);
     private static void DbAfter(IntPtr self, float dt) => RustHost.CameraDbAfter(self, dt);
 
-    public static void SettleCollision(IntPtr module) => RustHost.CameraSettleCollision(module);
-
     internal static void SettleFlag(ref int flags, bool rigWantsOff, ref bool weSet)
         => RustHost.CameraSettleFlag(ref flags, rigWantsOff, ref weSet);
 
     internal static IntPtr PlayerCreature() => RustHost.CameraPlayerCreature();
     internal static IntPtr App() => RustHost.CameraApp();
-    public static bool GateUp => RustHost.CameraGateUp();
-    internal static string GateName => GateNames[Math.Clamp(RustHost.CameraGate(), 0, GateNames.Length - 1)];
-    internal static bool Live => RustHost.CameraLive();
     internal static void Rendered(out Vector3 pos, out float yaw, out float pitch, out float fov)
         => RustHost.CameraRendered(out pos, out yaw, out pitch, out fov);
     internal static int Mode => RustHost.CameraMode();

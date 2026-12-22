@@ -98,11 +98,7 @@ internal sealed class HeldImageModel
         ModelKey = Kind == HeldKind.Model ? value[ImageNames.Model.Length..] : "";
     }
 
-    /// <summary>The kind of <paramref name="value"/>, and the item id when it is an <c>@item:</c>.</summary>
-    internal static HeldKind Classify(string value, out uint oid)
-        => (HeldKind)RustHost.HeldModelClassify(value, out oid);
-
-    /// <summary>Why <see cref="Classify"/> drew nothing for <paramref name="value"/>, for <c>/policy</c>.</summary>
+    /// <summary>Why <paramref name="value"/> drew nothing, for <c>/policy</c>.</summary>
     internal static string WhyOther(string value) => RustHost.HeldModelWhyOther(value);
 
     /// <summary>Oracle: hand-written names and values, and a hand-driven clock and draw counter.</summary>

@@ -110,8 +110,6 @@ internal static unsafe class NuiModelVfx
         if (count > 0) _v.Log?.Always($"NuiModelVfx: the doll wears effect rows {string.Join(',', rows.Take(count).Select(e => $"{e.Row}:{e.Part}"))}{(mute ? ", sounds muted" : "")}");
     }
 
-    /// <summary>The <c>vfx</c> value that mirrors the target's own effects instead of listing rows.</summary>
-    internal const string AllValue = "all";
     /// <summary>The part number a node name the parts do not name stands for: the root.</summary>
     private const byte RootPart = 255;
     /// <summary>The most nodes one walk of a creature's effect list visits, so a damaged list ends the walk.</summary>

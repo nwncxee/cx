@@ -22,8 +22,6 @@ internal static unsafe partial class NuiItemIcons
     /// <summary>The widest layer read: icons are tens of texels and stand-ins portrait- to splash-sized, so this only
     /// stops a forged size from allocating its canvas, layer and decode (16 bytes a texel) before anything is checked.</summary>
     internal const int MaxLayerSide = 4096;
-    /// <summary>A master-palette row is 256 RGBA entries: <c>ImageDecode</c> addresses row r at <c>r &lt;&lt; 10</c>.</summary>
-    private const int PaletteRowShift = 10;
     /// <summary>std::string {data, size, capacity} as <c>DataBlock::FromBase64</c> reads it: libstdc++ size at +8;
     /// MSVC size at +0x10 and capacity at +0x18, whose data field is a pointer only when capacity >= 16.</summary>
 

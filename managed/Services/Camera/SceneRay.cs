@@ -11,14 +11,9 @@ namespace CX.Services.Camera;
 /// hit wins -- backed by Rust (`cx_host::services::scene_ray`). With Alloy on it routes through <see cref="HitTest"/>.</summary>
 public static unsafe class SceneRay
 {
-    /// <summary>The engine's own nudge past a hit before re-casting (UpdateNormalCameraCollision's 0.001).</summary>
-    public const float Nudge = 0.001f;
-
     /// <summary>The ignore list, one slot, allocated once: a <see cref="HitQuery"/> carries it by reference and
     /// a cast runs per creature per frame.</summary>
     private static readonly DbId[] _dbIgnore = new DbId[1];
-
-    public static bool Armed => RustHost.AnimSceneRayArmed();
 
     public static void Init()
     {
@@ -34,24 +29,14 @@ public static unsafe class SceneRay
         RustHost.AnimSceneRayInit(alloy);
     }
 
-    /// <summary>The world scene being animated/rendered, or zero (no area, or a GUI panel's scene).</summary>
-    public static IntPtr WorldScene() => CX.Alloy.Renderer.On ? DbWorldShell() : RustHost.AnimSceneRayWorldScene();
-
     private static IntPtr DbWorldShell()
     {
         DbId world = DbScene.World();
         return world.IsNull ? IntPtr.Zero : (IntPtr)SceneDb.SceneFacade[world.Index];
     }
 
-    /// <summary>Nearest hit on <paramref name="from"/>-&gt;<paramref name="to"/>, skipping <paramref name="ignore"/>
-    /// (the followed gob). <paramref name="gob"/> is the gob hit, zero for a tile part or a static placeable.</summary>
-    public static bool Cast(IntPtr scene, Vector3 from, Vector3 to, IntPtr ignore, out Vector3 hit, out IntPtr gob, bool statics = false)
-    {
-        if (CX.Alloy.Renderer.On) return DbCast(scene, from, to, ignore, out hit, out gob, statics);
-        return RustHost.AnimSceneRayCast(scene, from, to, ignore, out hit, out gob, statics);
-    }
-
-    /// <inheritdoc cref="Cast(IntPtr, Vector3, Vector3, IntPtr, out Vector3, out IntPtr, bool)"/>
+    /// <summary>The segment <paramref name="from"/> to <paramref name="to"/> against <paramref name="scene"/>, past
+    /// <paramref name="ignore"/>: the nearest hit and the gob it struck.</summary>
     internal static bool DbCast(IntPtr scene, Vector3 from, Vector3 to, IntPtr ignore,
                                out Vector3 hit, out IntPtr gob, bool statics)
     {
@@ -67,21 +52,6 @@ public static unsafe class SceneRay
         hit = r.Point;
         gob = r.Obj.IsNull ? IntPtr.Zero : (IntPtr)Facade.ObjectShell(r.Obj);
         return true;
-    }
-
-    public static bool IsPlaceable(IntPtr gob) => RustHost.AnimSceneRayIsPlaceable(gob);
-
-    public static bool IsTile(IntPtr gob)
-    {
-        if (gob == IntPtr.Zero) return false;
-        if (!CX.Alloy.Renderer.On) return RustHost.AnimSceneRayIsTile(gob);
-        DbId id = Facade.ObjectId(gob);
-        return !id.IsNull && (SceneDb.ObjFlags[id.Index] & ObjFlag.Tile) != 0;
-    }
-
-    public static void Release()
-    {
-        if (!CX.Alloy.Renderer.On) RustHost.AnimSceneRayRelease();
     }
 
     [UnmanagedCallersOnly(CallConvs = [typeof(System.Runtime.CompilerServices.CallConvCdecl)])]

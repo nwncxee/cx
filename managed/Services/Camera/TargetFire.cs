@@ -35,8 +35,6 @@ internal static unsafe partial class TargetFire
     }
 
     internal static CoverPick? CurrentCover => State.Cover;
-    internal static bool Ready => RustHost.TargetFireReady;
-    internal static bool InFlight => RustHost.TargetFireInFlight;
 
     internal static IntPtr Live()
     {
