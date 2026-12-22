@@ -7,7 +7,7 @@ namespace CX.Framework;
 public static class Product
 {
     public const string Name = "NWNCX:EE";
-    public const string Author = "Michał Piasecki";
+    public const string Authors = "Michał Piasecki and vickydotbat";
     public const string Contact = "mpiasecki720@protonmail.com";
     public const string Url = "https://github.com/nwncxee/cx/releases";
     /// <summary>Where a crash with the extender loaded is reported (<c>CrashReport</c>).</summary>
@@ -31,13 +31,13 @@ public static class Product
         set => _state.GpuInfo = value;
     }
 
-    /// <summary>The About status lines: name + version, author, contact, and (when Vulkan probed) GPU + driver.
+    /// <summary>The About status lines: name + version, authors, contact, and (when Vulkan probed) GPU + driver.
     /// The releases URL is the group's link row, which the bare command prints beneath these.</summary>
     public static string About()
     {
         string? gpu = _state.GpuInfo?.Invoke();
         return gpu is { Length: > 0 }
-            ? $"{Name} {Version}\nauthor: {Author}\ncontact: {Contact}\ngpu: {gpu}"
-            : $"{Name} {Version}\nauthor: {Author}\ncontact: {Contact}";
+            ? $"{Name} {Version}\nauthors: {Authors}\ncontact: {Contact}\ngpu: {gpu}"
+            : $"{Name} {Version}\nauthors: {Authors}\ncontact: {Contact}";
     }
 }
