@@ -228,6 +228,12 @@ pub(crate) const fn in_words(offset: i64, bytes: i64, size: i64) -> bool {
     inside(offset, bytes, size) && offset % 4 == 0 && bytes % 4 == 0
 }
 
+/// A tightly packed image block's bytes at `offset` fit `size`: the offset is on a word, the length is any. The
+/// smallest mips of a one- or two-byte format hold one, two or six bytes, and Vulkan copies them as they are.
+pub(crate) const fn image_block_fits(offset: i64, bytes: i64, size: i64) -> bool {
+    inside(offset, bytes, size) && offset % 4 == 0
+}
+
 /// `[a_start, a_end)` overlaps `[b_start, b_start + b_bytes)` without adding offsets.
 pub(crate) const fn overlaps(a_start: i64, a_end: i64, b_start: i64, b_bytes: i64) -> bool {
     if b_bytes <= 0 || a_end <= b_start {
@@ -817,6 +823,19 @@ mod tests {
         assert!(!in_words(-4, 4, 16));
         assert!(!in_words(i64::MAX - 3, 8, i64::MAX));
         assert!(inside(16, 0, 16));
+    }
+
+    #[test]
+    fn an_image_block_is_any_length_on_a_word() {
+        // R8 1x1, Rg8 1x1, Rg8 3x1, R8 3x3
+        for bytes in [1, 2, 6, 9] {
+            assert!(image_block_fits(16, bytes, 32));
+        }
+        assert!(image_block_fits(28, 2, 30));
+        assert!(!image_block_fits(28, 4, 30));
+        assert!(!image_block_fits(2, 2, 16));
+        assert!(!image_block_fits(-4, 2, 16));
+        assert!(!image_block_fits(i64::MAX - 3, 8, i64::MAX));
     }
 
     #[test]
