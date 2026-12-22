@@ -71,10 +71,10 @@ internal static class ShaderOracle
             SmaaStage.Level = 0;
             List<Case> cases = [.. AlloyRenderer.ShaderOracleCases(log), .. VkGlsl.ShaderOracleCases(), .. ShaderOracleContent.Cases(log)];
             programs = cases.Count;
-            // the device's answer to scalar layout reaches the text; a program it does not move is recorded once
+            // the layout the client never asks for, so a change of that is held to rows; a program it does not move has one row
             VkGlsl.ScalarBlocks = true;
             var std140 = cases.ToDictionary(c => c.Name, c => c, StringComparer.Ordinal);
-            foreach (Case c in AlloyRenderer.ShaderOracleCases(log))
+            foreach (Case c in AlloyRenderer.ShaderOracleCases(log).Concat(ShaderOracleContent.Cases(log)))
                 if (!c.Stages.SequenceEqual(std140[c.Name].Stages)) cases.Add(c with { Name = c.Name + " @scalar" });
             VkGlsl.ScalarBlocks = false;
             stages = Programs(cases, got, texts);

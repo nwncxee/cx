@@ -192,8 +192,8 @@ internal static partial class GpuGolden
         return u;
     }
 
-    /// <summary>Block <paramref name="b"/> into <paramref name="u"/> as the bytes this device reads it from. The
-    /// std140 expansion is taken on the stack only on a device that needs it.</summary>
+    /// <summary>Block <paramref name="b"/> into <paramref name="u"/> in the layout the stages are built with, the
+    /// std140 expansion taken on the stack.</summary>
     private static bool EngineBlockUpload(VkBackend vk, BufferId u, in EngineBlockPacked b)
     {
         if (VkGlsl.ScalarBlocks) return vk.Upload(u, 0, MemoryMarshal.AsBytes(new ReadOnlySpan<EngineBlockPacked>(in b)));

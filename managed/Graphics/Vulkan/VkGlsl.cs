@@ -118,15 +118,15 @@ internal static partial class VkGlsl
     /// module cached from it, is the same either way.</summary>
     internal const uint VizOnConstant = 1001;
 
-    /// <summary>The macro a uniform block whose layout follows the device takes its qualifier from
-    /// (<c>cx_envblk.glsl</c>). The text defines it to <c>std140</c> itself, so a stage read on its own lays out the
-    /// same everywhere; a stage that names it gets the device's answer defined ahead of it instead.</summary>
+    /// <summary>The macro a uniform block that can be laid out <c>scalar</c> takes its qualifier from
+    /// (<c>cx_envblk.glsl</c>). The text defines it to <c>std140</c> itself, which is what every stage is built with
+    /// unless <see cref="ScalarBlocks"/> has it defined ahead of the text.</summary>
     internal const string LayoutMacro = "CX_ENGBLK";
 
-    /// <summary>The device lays out a block declared <c>scalar</c> -- <c>VK_EXT_scalar_block_layout</c>, core in
-    /// Vulkan 1.2 -- so <see cref="LayoutMacro"/> resolves to <c>scalar</c> and an array element costs its own size
-    /// rather than a whole vec4. The backend sets it as it opens, before any stage is translated, and the staged
-    /// struct follows it.</summary>
+    /// <summary><see cref="LayoutMacro"/> resolves to <c>scalar</c> (<c>VK_EXT_scalar_block_layout</c>, core in Vulkan 1.2),
+    /// so an array element costs its own size rather than a whole vec4, and the staged struct follows. Nothing in the
+    /// client sets it, whatever the device offers: every block is <c>std140</c>. The shader oracle sets it to record the
+    /// other layout; a client that set it would have to before any stage is translated.</summary>
     internal static bool ScalarBlocks { get; set; }
 
     /// <summary>A fragment's GL window depth in rewritten content text: <c>gl_FragCoord.z</c> where the program keeps GL's

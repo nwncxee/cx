@@ -4,9 +4,10 @@
 # stage      program, stage, hash of the text shaderc is given, the disk cache's file name for it, module length, hash of the module
 #            (or `error` and what shaderc said)
 # interface  program, what is read back from its modules and its text: loose block, opaques, storage writes, defaults, push block
-#            (`as X` where it is X's, and `@scalar` a program a device with scalar block layout gets other text for)
+#            (`as X` where it is X's, and `@scalar` a program whose text is another with VkGlsl.ScalarBlocks set, which no client does)
 # refused    program, why the translator would not have it
-# behaviour  case, outcome: content stages, declarations, lookup order, overrides, the disk cache, module checks
+# behaviour  case, outcome: content stages, declarations, lookup order, overrides, the disk cache, module checks, what follows a refused program,
+#            silhouette looks
 #
 # Hashes are the first 16 hex digits of a SHA-256; the cache file name carries the whole key.
 #
@@ -1090,6 +1091,66 @@ interface	sky pass cx_se_lens @scalar	as sky pass cx_se_lens
 stage	sky engine dome @scalar	Vertex	cf8d0c6bf0779280	vk-d75fd415d414124a926e65bd3b249411506eaf1f01902636ef095584c800a8d3.spv	11620	e4954d7e68ee462e
 stage	sky engine dome @scalar	Fragment	72447c4ecadb23df	vk-b3eba63139e0ddf3486cf16f277c313b4e2ec8c6702ab33137435d2fedefcb59.spv	418452	062ba28bef7d0017
 interface	sky engine dome @scalar	as sky engine dome
+stage	content pair Forward @scalar	Vertex	6b94a687370d7780	vk-d8a609c774097f7e00fc2e448ad39f8df941453ee7190858dc991691eed3f51d.spv	40188	6dd1f0bed59af81f
+stage	content pair Forward @scalar	Fragment	2290cef83ecdddc1	vk-35c99f572cd2282da7a91013f351d9bef63f35f5fd2aaebb7c217a25a0b17695.spv	369576	f5ffec2365c537b1
+interface	content pair Forward @scalar	as content pair Forward
+stage	content pair Deferred @scalar	Vertex	6b94a687370d7780	vk-d8a609c774097f7e00fc2e448ad39f8df941453ee7190858dc991691eed3f51d.spv	40188	6dd1f0bed59af81f
+stage	content pair Deferred @scalar	Fragment	48ffa7c35b3bc8e7	vk-df03694b2dfa7d37ae30cdc53eb94a5e48a8da71519bdbe56238310e7bdd7f45.spv	390592	694393e3a1d06d91
+interface	content pair Deferred @scalar	as content pair Deferred
+stage	content pair Depth @scalar	Vertex	6b94a687370d7780	vk-d8a609c774097f7e00fc2e448ad39f8df941453ee7190858dc991691eed3f51d.spv	40188	6dd1f0bed59af81f
+stage	content pair Depth @scalar	Fragment	1a819b31aa549920	vk-2d2a94e0d407cdad3ee786a9044612addcfa45310b9d18096056d1d16da26648.spv	385204	72ba2dc33d0efcb0
+interface	content pair Depth @scalar	as content pair Depth
+stage	content pair Caster @scalar	Vertex	20219325c0d11a16	vk-a202372d9a35048bb7c45ca328e56c4f8fb12b7c3c11744b86cf63e7eda03113.spv	37780	72b6739e3a3b63e9
+stage	content pair Caster @scalar	Fragment	4e21213aef911d04	vk-dfe2704404898065fd7dd7cb6795125a38d8b1ead37620686286fe050159e93f.spv	373564	2066cb83f4f1a609
+interface	content pair Caster @scalar	as content pair Depth
+stage	content pair CasterLayer @scalar	Vertex	f0e3afe41a855a61	vk-34f2844ff6333d8a1ec68f7ecdc11b193b550e52d98a8344fb04018ccbed8718.spv	38660	ea002bf253bff37b
+stage	content pair CasterLayer @scalar	Fragment	4e21213aef911d04	vk-dfe2704404898065fd7dd7cb6795125a38d8b1ead37620686286fe050159e93f.spv	373564	2066cb83f4f1a609
+interface	content pair CasterLayer @scalar	as content pair CasterLayer
+stage	content stub Forward @scalar	Vertex	bb8ba30b490acb28	vk-691db199c6824fd1fa348f2bc616b2b3babbdf3675600041c0a1a2f8d08820fe.spv	18072	ec3b1e847831fa28
+stage	content stub Forward @scalar	Fragment	b2052c13c9456b32	vk-c7073b5e50e4ded5fcadb64ffc4ca52939990cfe4ddcfd1897ff78b88e457db1.spv	358376	940b486591a1d239
+interface	content stub Forward @scalar	as world LitBlended
+stage	content stub Deferred @scalar	Vertex	bb8ba30b490acb28	vk-691db199c6824fd1fa348f2bc616b2b3babbdf3675600041c0a1a2f8d08820fe.spv	18072	ec3b1e847831fa28
+stage	content stub Deferred @scalar	Fragment	71302dc8b9ea304e	vk-2cd143297796af5fb5361df32bfe02437568669a4a89821aae16e6e72a70cfce.spv	377792	ac4b1dad59be0471
+interface	content stub Deferred @scalar	as world Lit
+stage	content stub Depth @scalar	Vertex	bb8ba30b490acb28	vk-691db199c6824fd1fa348f2bc616b2b3babbdf3675600041c0a1a2f8d08820fe.spv	18072	ec3b1e847831fa28
+stage	content stub Depth @scalar	Fragment	bcc14a4917cd3d5f	vk-3006c374273faf5d9d0850c03022ee5f2cf45d4d8eea45022d69d0f56f9e10ee.spv	372296	6fe5a91a0f30db0b
+interface	content stub Depth @scalar	as world Lit
+stage	content stub Caster @scalar	Vertex	00ad1f9a16179287	vk-e1ab4ae8a711174c48573cb152515b4ff946dab7305978ef9ad86731f1cfb02d.spv	17620	b6e78d884bfc7433
+stage	content stub Caster @scalar	Fragment	429f3dd2f629f59c	vk-79653bea63bf5e2cd2445beeb7eb0e7e6b26470ae3b3a2e6be52ae1fda41e2ac.spv	360944	d1afb4d46f7801f4
+interface	content stub Caster @scalar	as world Lit
+stage	content stub CasterLayer @scalar	Vertex	900c1290a7826d2b	vk-3df093ac1327cef83398945b236adff929e0c1cd20f34833f314d949abb9123f.spv	18532	68d5c6aa3c90c387
+stage	content stub CasterLayer @scalar	Fragment	429f3dd2f629f59c	vk-79653bea63bf5e2cd2445beeb7eb0e7e6b26470ae3b3a2e6be52ae1fda41e2ac.spv	360944	d1afb4d46f7801f4
+interface	content stub CasterLayer @scalar	as content stub CasterLayer
+stage	content pair under a server's inc_target @scalar	Vertex	245aa62e72b41c6f	vk-f9d30280456247474bbbe3895747226ba524313ae544ef1f505254baf4c850cc.spv	39388	12f4d7940a53ac1b
+stage	content pair under a server's inc_target @scalar	Fragment	bc86398da2835b97	vk-0ed6e7d8136b1f56e451bea81700d077d62116eb2768e287d56d012a684b02ba.spv	359128	21eac6a6d4692703
+interface	content pair under a server's inc_target @scalar	as content pair under a server's inc_target
+stage	sky pair @scalar	Vertex	29eb2b201dab61a7	vk-ef952e1ebbc2ef4e0f6f4d756553557ace71a49fd9ca25dd7db1662c88d1d975.spv	33248	6842151baff7fd0e
+stage	sky pair @scalar	Fragment	8be21eb051dd1c80	vk-4069ba32281ddf5589afcf69322e742709d961063b141698342edaa104bf6f3c.spv	22416	246737eaa23c9c83
+interface	sky pair @scalar	as sky pair
+stage	sky stock vertex @scalar	Vertex	a1cb247c2870377b	vk-33f3594f7c4cd63a3e06e194cd494e7c32b253ac16ab16ab26f83929906953f1.spv	11420	07b57db6c86eb793
+stage	sky stock vertex @scalar	Fragment	13b95fa1a3cf2f95	vk-146ee33ca95271152075623b2422ffd469bf65e743acb7051f27e7ab92bf00e4.spv	22364	3cea7eb2e2d43a9c
+interface	sky stock vertex @scalar	as sky stock vertex
+stage	sky native stage @scalar	Vertex	164c1a3f328f662f	vk-efd754ffd5e4cc93e30f1ab8a252bf5e8e2530099aa437de72852cdc65f3fc16.spv	11236	15b341f4fb407615
+stage	sky native stage @scalar	Fragment	e8de6735c13f7611	vk-1f81f346ff6c82d5046dfc972f7ce895c579d751a742221c07a16256f142ab83.spv	19336	146ce937e3d0807a
+interface	sky native stage @scalar	as sky native stage
+stage	gui twin @scalar	Vertex	3d0e0f19623ec098	vk-b717b21edbe8247f04f2ddd8f108e0bfd8b56a940c62fe6eb04a6844a6fddff1.spv	10200	6107034ee4f33ffe
+stage	gui twin @scalar	Fragment	b7a72d29cfc64347	vk-04efe854e044d6981b9190166309149d2528512c47a8b6e31d0b4c1a2eb4f324.spv	48296	82256b1716f5fcf0
+interface	gui twin @scalar	as gui twin
+stage	gui twin front @scalar	Vertex	3d0e0f19623ec098	vk-b717b21edbe8247f04f2ddd8f108e0bfd8b56a940c62fe6eb04a6844a6fddff1.spv	10200	6107034ee4f33ffe
+stage	gui twin front @scalar	Fragment	1953c6ae40c140f0	vk-638de6dd930cc7477e5e99d643382cb6ed7c64e82709742d31a74593d5b9c9fd.spv	48692	6ea1399ebcfd730b
+interface	gui twin front @scalar	as gui twin
+stage	gui twin accumulation @scalar	Vertex	3d0e0f19623ec098	vk-b717b21edbe8247f04f2ddd8f108e0bfd8b56a940c62fe6eb04a6844a6fddff1.spv	10200	6107034ee4f33ffe
+stage	gui twin accumulation @scalar	Fragment	627a8cfc005b3ffb	vk-b3642514a4cffa409635dc64020a8bb7ae6cbeb6e40c44333ad4818b69323978.spv	50364	9601289c311da93e
+interface	gui twin accumulation @scalar	as gui twin accumulation
+stage	gui model pair @scalar	Vertex	e6060a03e6cdd84f	vk-d009bece127bf25a98d93578b3be3edbd53e68e740ba6c4ce0d95ea54e7a9197.spv	18672	113aaffee9d7fbe4
+stage	gui model pair @scalar	Fragment	c5ca576039de4be4	vk-43b8e726f73e99d3895ffbdf3fe6111cdc09c750286405363c0936ee2a4be544.spv	54600	5f53eda6f081be74
+interface	gui model pair @scalar	as gui model pair
+stage	post chain @scalar	Vertex	f636dddb283c6c47	vk-89ed9cebbeb8e1d3a65e2cbe73546358687d01bb96ae8655da2948abce3fed87.spv	3024	16f6579fb1c31ed1
+stage	post chain @scalar	Fragment	140a803fb5e3f900	vk-faaab895573148b0b9794cf7c980096704ade2924d896e9b5d2ff2b17453aa91.spv	6612	9aa0b35ab7f4ad9d
+interface	post chain @scalar	as post chain
+stage	post chain, native stage @scalar	Vertex	e98de4c8ee0a8513	vk-da2b2581e967003d15bb8f197f4d53d5da1011ae038a63af64f1a1463a10057a.spv	2968	740bb81e9de99ca1
+stage	post chain, native stage @scalar	Fragment	cf6bab4352aaa04f	vk-5f51853db2b1534f8113071f8341d1bdb8bce14a317e9bf6a712bb8275829b1e.spv	6152	644e9c3a1373357f
+interface	post chain, native stage @scalar	as post chain, native stage
 behaviour	stage cx_fixalphaoflit fragment	e1a296552a75c259 cuts post setsalpha forwardonly |  |  | , edits on the lit colour (forward only)
 behaviour	stage cx_fixalphaoflit vertex	348881eda021adb1 |  |  | 
 behaviour	stage cx_fixalphaoflit sky	95fa4289f1915407 cuts |  |  | 

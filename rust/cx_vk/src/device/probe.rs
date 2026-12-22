@@ -104,8 +104,8 @@ pub struct DeviceProps {
     pub(crate) has: vk::PhysicalDeviceFeatures,
     /// Vulkan 1.2 `shaderOutputViewportIndex`: makes `VK_EXT_shader_viewport_index_layer` legal to enable.
     pub(crate) viewport_index: bool,
-    /// Vulkan 1.2 `scalarBlockLayout`, enabled when offered: the engine block is then laid out `scalar` (the
-    /// shim's `VkGlsl.ScalarBlocks`).
+    /// Vulkan 1.2 `scalarBlockLayout`, enabled when offered. The shim's `VkGlsl.ScalarBlocks` does not follow it, so
+    /// the engine block is `std140` either way.
     pub(crate) scalar_block_layout: bool,
     /// A memory type is lazily allocated; set by `open`.
     pub(crate) lazy_memory: bool,

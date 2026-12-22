@@ -62,8 +62,8 @@ internal static class UboSlots
         ["CxMotionCam"] = (MotionCam, ["cx_motioncam_f.glsl"]),
     };
 
-    /// <summary>A uniform block's declaration: std140, scalar block layout, or the macro a block whose layout
-    /// follows the device takes its qualifier from. The point is a literal or a macro (<see cref="Point"/>).</summary>
+    /// <summary>A uniform block's declaration: std140, scalar block layout, or the macro a block that can be
+    /// either takes its qualifier from. The point is a literal or a macro (<see cref="Point"/>).</summary>
     private static readonly Regex Decl =
         new(@"layout\((?:std140|scalar|" + VkGlsl.LayoutMacro + @"),\s*binding\s*=\s*(\w+)\)\s*uniform\s+(\w+)");
 

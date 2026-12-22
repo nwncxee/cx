@@ -47,7 +47,7 @@ internal struct EngineTail
 /// <summary>The <c>CxEngine</c> block (<c>cx_envblk.glsl</c>) as std140 lays it out: the scene terms the engine's own
 /// <c>SetUniforms</c> hands every program by NAME and only a content stage reads -- the module calendar, the frame
 /// counter, the weather kind, the mouse, the wind's point sources, the engine's projection and the solid-noise
-/// handle. A device without scalar block layout reads the block from here.</summary>
+/// handle. Every device reads the block from here (<see cref="VkGlsl.ScalarBlocks"/>).</summary>
 internal struct EngineBlock
 {
     public Matrix4x4 Proj, View, ViewInv;
@@ -55,7 +55,7 @@ internal struct EngineBlock
     public EngineTail Tail;
 }
 
-/// <summary>The same block as scalar block layout lays it out, which is what the frame fills: the five parallel wind
+/// <summary>The same block as scalar block layout lays it out, which is what the frame fills on the CPU side: the five parallel wind
 /// lanes hold 512 B of data each instead of 2 KB, and the block is about 3.7 KB rather than 10.3 KB.</summary>
 internal struct EngineBlockPacked
 {
@@ -64,8 +64,8 @@ internal struct EngineBlockPacked
     public WindLane Radius, Duration, Intensity, Remaining;
     public EngineTail Tail;
 
-    /// <summary>The filled block for a device without scalar block layout: each wind lane element padded out to a
-    /// whole vec4, which is where std140 has the shader read it.</summary>
+    /// <summary>The filled block as a std140 shader reads it: each wind lane element padded out to a
+    /// whole vec4.</summary>
     internal static void ToStd140(in EngineBlockPacked src, ref EngineBlock dst)
     {
         dst.Proj = src.Proj;
@@ -208,11 +208,11 @@ public sealed unsafe partial class AlloyRenderer
         return ref _engineU.Blk.Stage;
     }
 
-    /// <summary>The staged block's length, as the device's own block layout lays it out.</summary>
+    /// <summary>The staged block's length in the layout the stages are built with (<see cref="VkGlsl.ScalarBlocks"/>).</summary>
     internal static int EngineBytes => VkGlsl.ScalarBlocks ? sizeof(EngineBlockPacked) : sizeof(EngineBlock);
 
-    /// <summary>Block <paramref name="b"/> as the bytes this device reads it from: the packed block itself where the
-    /// device offers scalar block layout, else its std140 expansion, staged in the block's own owner.</summary>
+    /// <summary>Block <paramref name="b"/> as the bytes a stage reads it from: its std140 expansion, staged in the block's own
+    /// owner, or the packed block itself under <see cref="VkGlsl.ScalarBlocks"/>.</summary>
     internal static ReadOnlySpan<byte> EngineBlockBytes(in EngineBlockPacked b)
     {
         if (VkGlsl.ScalarBlocks) return MemoryMarshal.AsBytes(new ReadOnlySpan<EngineBlockPacked>(in b));
