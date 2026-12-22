@@ -724,3 +724,32 @@ fn content_pair_verdict_cover_wanted_requests_forward_even_without_alpha_alter()
     assert_eq!(missing.is_forward_wanted, 0);
     assert_eq!(missing.is_plain, 1);
 }
+
+#[test]
+fn content_pair_verdict_lets_only_a_surface_body_write_the_decal_layer() {
+    let road = ContentPairFlags {
+        exists: 1,
+        facts_read: 1,
+        vs_stock: 1,
+        cuts: 1,
+        sets_alpha: 1,
+        surface_only: 1,
+        fwd: CONTENT_VK_READY,
+        def: CONTENT_VK_READY,
+        ..ContentPairFlags::default()
+    };
+    let v = ac_content_pair_verdict(road);
+    assert_eq!((v.writes_decal, v.may_alter_alpha), (1, 1));
+    let refused = [
+        ("missing", ContentPairFlags { exists: 0, ..road }),
+        ("unsettled", ContentPairFlags { fwd: 0, def: 0, ..road }),
+        ("forward only", ContentPairFlags { def: 0, ..road }),
+        ("edits the lit colour or adds light", ContentPairFlags { surface_only: 0, ..road }),
+        ("vertex half not known stock", ContentPairFlags { vs_stock: 0, ..road }),
+        ("moves", ContentPairFlags { moves: 1, ..road }),
+        ("writes its own depth", ContentPairFlags { writes_depth: 1, ..road }),
+    ];
+    for (why, f) in refused {
+        assert_eq!(ac_content_pair_verdict(f).writes_decal, 0, "{why}");
+    }
+}

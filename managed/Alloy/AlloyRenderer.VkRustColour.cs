@@ -48,7 +48,7 @@ public sealed unsafe partial class AlloyRenderer
         foreach (VkSsboEntry b in plan.Ssbos)
             e[n++] = new RustAlloyPlanEntry { Binding = b.Binding, Class = 1, Kind = (byte)b.Kind };
         foreach (VkStorageImageEntry im in plan.Images)
-            e[n++] = new RustAlloyPlanEntry { Binding = im.Binding, Class = 2, Flags = im.IsDecalSurf ? RustPlanDecalSurf : (byte)0 };
+            e[n++] = new RustAlloyPlanEntry { Binding = im.Binding, Class = 2, Kind = (byte)im.Image };
         foreach (VkSampledEntry sm in plan.Sampled)
             e[n++] = new RustAlloyPlanEntry
             {
@@ -63,8 +63,8 @@ public sealed unsafe partial class AlloyRenderer
                 : RustHost.cxrs_alloy_colour_prog_add_gs(vk.Handle, vs.Value, gs.Value, fs.Value, pe, (nuint)n, pl, (nuint)name.Length);
     }
 
-    /// <summary><c>cx_alloy::colour::plan</c>'s entry flags.</summary>
-    private const byte RustPlanShadow = 1, RustPlanDecalSurf = 2;
+    /// <summary><c>cx_alloy::colour::plan</c>'s entry flag.</summary>
+    private const byte RustPlanShadow = 1;
 
     /// <summary>Add what <paramref name="p"/>'s plan reads to <paramref name="r"/>.</summary>
     private static void VkRustRead(VkProg p, ref VkRustReads r)
@@ -131,11 +131,7 @@ public sealed unsafe partial class AlloyRenderer
             t.Ssbo[(int)VkSsboKind.Chart] = new BufferBinding(RustAnySlot, LightmapBake.VkChart);
         }
 
-        if (r.Images)
-        {
-            t.Decal = VkDecalImage(false, s);
-            t.DecalSurf = VkDecalImage(true, s);
-        }
+        if (r.Images) VkRustDecalImages(ref t, s);
 
         // the per-draw kinds (a unit, the diffuse, a name) are each draw's own (VkRustOwn), never the frame's
         ulong frame = r.Sampled & ~(1ul << (int)VkSampledKind.StandIn | 1ul << (int)VkSampledKind.TexUnit

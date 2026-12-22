@@ -125,6 +125,11 @@ internal static unsafe class Programs
         return fs.Insert(fs.IndexOf('\n', v) + 1, "#define CX_DEFERRED 1\n#define CX_GBUF_OUT 1\n");
     }
 
+    /// <summary><see cref="WithDeferred"/> without the sun: <c>cx_defsun_cs</c> adds it once per visible pixel, or the
+    /// area has none. Shared by the stock G-buffer program and every content pair's.</summary>
+    internal static string WithDeferredNoSun(string fs)
+        => ShaderStages.WithDefine(WithDeferred(WithoutSunSoft(fs)), "CX_DEFERRED_SUN 1");
+
     /// <summary>Resolve one lit program's loose-block members. Called once per program at build, once per
     /// program and twin.</summary>
     internal static LitLoc LitLocs()

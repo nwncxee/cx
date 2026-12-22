@@ -1174,11 +1174,14 @@ internal static partial class DbSelfCheck
         ContentPrograms.SelfCheckSettle(conFeat, vsStock: true, cuts: true, setsAlpha: true);
         bool conAlphaRefused = conDecal >= 0
                             && !AlloyRenderer.DbDecal(conDecal, DrawRecipe.Flags(conDecal), ObjFlag.Static, env: false);
+        ContentPrograms.SelfCheckSettle(conFeat, vsStock: true, cuts: true, setsAlpha: true, surfaceOnly: true);
+        bool conOwnWriterAdmitted = conDecal >= 0
+                                 && AlloyRenderer.DbDecal(conDecal, DrawRecipe.Flags(conDecal), ObjFlag.Static, env: false);
         ContentPrograms.SelfCheckSettle(conFeat, vsStock: true, cuts: false, setsAlpha: false);
         bool conPlainAlphaAdmitted = conDecal >= 0
                                   && AlloyRenderer.DbDecal(conDecal, DrawRecipe.Flags(conDecal), ObjFlag.Static, env: false);
         bool ok = hinted >= 0 && plain >= 0 && canopy >= 0 && noSnow >= 0 && allowSnow >= 0 && noWet >= 0 && allowWet >= 0 && noFp >= 0 && forceFp >= 0
-               && conUnsettledRefused && conAlphaRefused && conPlainAlphaAdmitted
+               && conUnsettledRefused && conAlphaRefused && conOwnWriterAdmitted && conPlainAlphaAdmitted
                && DrawRecipe.Cls(hinted) == (int)AlloyClass.Cutout && DrawRecipe.Cls(plain) == (int)AlloyClass.Cutout
                && AlloyRenderer.DbDecal(hinted, DrawRecipe.Flags(hinted), ObjFlag.Static, env: false)
                && !AlloyRenderer.DbDecal(plain, DrawRecipe.Flags(plain), ObjFlag.Static, env: false)

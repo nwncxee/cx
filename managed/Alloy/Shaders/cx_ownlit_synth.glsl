@@ -69,6 +69,38 @@ vec2 CxDisplace(vec2 uv, mat3 tsb, vec3 V, float depth, float screenH, vec2 du1,
 #ifdef CX_DECAL_WRITE
 // the layer's writer draws no views, so every lit input only a view reads folds out of it
 #define uViz 0
+#elif !defined(CX_GLOW_WRITE) && !defined(CX_OIT_FOLIAGE)
+/// CX-273: the decal layer's reader -- any surface the nearest decal lies on (the prepassed ground, or a cutout or wash
+/// interior drawn over it) takes the decals' albedo over its own, before anything is lit, so they shade as one.
+/// `own` is d.emi.w: 1 on a tileset's own surface, the only kind a dipping or slope-bridging decal folds into.
+/// Returns how much of the albedo the decals took.
+float CxDecalFold(inout vec3 albedo, float own)
+{
+    if (uDecal != 1 && uDecal != 4) return 0.0;
+    ivec2 dp = ivec2(gl_FragCoord.xy);
+    vec4 dl = imageLoad(uDecalLayer, dp);
+    bool tileSurf = own > 0.5;
+    if (!(dl.a < 1.0 && CxDecalOn(gl_FragCoord.z, imageLoad(uDecalSurf, dp).g, tileSurf ? CX_DECAL_DIP : CX_DECAL_TOL, tileSurf ? CX_DECAL_TILE_M : CX_DECAL_TOL_M)))
+        return 0.0;
+    albedo = albedo * dl.a + dl.rgb;
+    return 1.0 - dl.a;
+}
+#ifdef CX_CONTENT_PROGRAM
+/// CX-273: where a content pair's own body drew the folded decals, their normal and material go over the surface's
+/// too: that sheet had relief and gloss of its own, and hides those of the grass below it. `base` is the folded
+/// albedo as CxSpecColor takes it. Hosted ground alone: in the stock program it costs every G-buffer pixel of every
+/// area (0.1 ms at 2544x1371 on an RTX 3070), so stock ground keeps its own relief under any decal.
+void CxDecalMaterial(inout vec3 N, inout vec3 pbr, vec3 base)
+{
+    ivec2 dp = ivec2(gl_FragCoord.xy);
+    vec4 n = imageLoad(uDecalNrm, dp);
+    if (n.a >= 1.0) return;
+    vec3 m = imageLoad(uDecalPbr, dp).rgb, s = N * n.a + n.rgb;
+    N = s * inversesqrt(max(dot(s, s), 1e-12));
+    SpecularColor = mix(CxSpecColor(vec4(0.0), base, m.z / (1.0 - n.a), 0), SpecularColor, n.a);
+    pbr = pbr * n.a + m;
+}
+#endif
 #endif
 
 void main()
@@ -398,30 +430,8 @@ void main()
     float envLevel = alphaIsEnv ? 1.0 - texel.a : 0.0;
     texel.rgb = mix(texel.rgb, CX_ENV_GREY, envLevel);
     vec3 albedo = CxLinear(texel.rgb);
-#ifdef CX_DECAL_WRITE
-    // CX-273: the layer's writer. A fragment lying on the prepassed surface goes into the layer at its coverage
-    // and is done -- the surface's own lit stage shades it; any other is left to the blended pass.
-    {
-        float z = texelFetch(uSceneDepth, ivec2(gl_FragCoord.xy), 0).r;
-        float c = clamp(coverage * d.rot.w * kh, 0.0, 1.0);
-        if (c <= 0.0 || !CxDecalOn(z, vDepth, CX_DECAL_DIP, d.emi.w > 0.5 ? CX_DECAL_TILE_M : CX_DECAL_TOL_M)) discard;
-        frag = vec4(albedo * c, c);
-        oDecalSurf = vec2(z, vDepth);
-        return;
-    }
-#else
-    // CX-273: ...and its reader -- any surface the nearest decal lies on (the prepassed ground, or a cutout or wash
-    // interior drawn over it) takes the decals' albedo over its own, before anything is lit, so they shade as one
-    float cxDecalCover = 0.0;
-    if (uDecal == 1)
-    {
-        ivec2 dp = ivec2(gl_FragCoord.xy);
-        vec4 dl = imageLoad(uDecalLayer, dp);
-        // d.emi.w: 1 on a tileset's own surface, the only kind a dipping or slope-bridging decal folds into
-        bool tileSurf = d.emi.w > 0.5;
-        if (dl.a < 1.0 && CxDecalOn(gl_FragCoord.z, imageLoad(uDecalSurf, dp).g, tileSurf ? CX_DECAL_DIP : CX_DECAL_TOL, tileSurf ? CX_DECAL_TILE_M : CX_DECAL_TOL_M))
-        { albedo = albedo * dl.a + dl.rgb; cxDecalCover = 1.0 - dl.a; }
-    }
+#if !defined(CX_DECAL_WRITE) && !defined(CX_CONTENT_PROGRAM)
+    float cxDecalCover = CxDecalFold(albedo, d.emi.w);
     // 53 = the decal layer: how much of this surface's albedo the folded decals took, black where none did
     if (uViz == 53) { frag = vec4(vec3(cxDecalCover), 1.0); return; }
 #endif
@@ -477,7 +487,7 @@ void main()
         coverage = FragmentColor.a;
 #ifdef CX_CONTENT_ALPHA_POST
         // this post body sets only the alpha and cuts: both are known before any light, as the depth twin's are
-#ifndef CX_DEFERRED
+#if !defined(CX_DEFERRED) && !defined(CX_DECAL_WRITE)
         if (uSolid != 0)
 #endif
             coverage = CxHostPost(FragmentColor).a;
@@ -492,6 +502,30 @@ void main()
         if (uOit != 0 && coverage * d.rot.w <= 0.0) discard;
 #endif
     }
+#ifdef CX_DECAL_WRITE
+    // CX-273: the layer's writer, after a content pair's own body: its colour and coverage are what the layer takes.
+    // A fragment lying on the prepassed surface goes in at its coverage and is done -- the surface's own lit stage
+    // shades it; any other is left to the blended pass.
+    {
+        float z = texelFetch(uSceneDepth, ivec2(gl_FragCoord.xy), 0).r;
+        float c = clamp(coverage * d.rot.w * kh, 0.0, 1.0);
+        if (c <= 0.0 || !CxDecalOn(z, vDepth, CX_DECAL_DIP, d.emi.w > 0.5 ? CX_DECAL_TILE_M : CX_DECAL_TOL_M)) discard;
+        frag = vec4(albedo * c, c);
+        oDecalSurf = vec2(z, vDepth);
+#ifdef CX_CONTENT_PROGRAM
+        oDecalNrm = vec4(N * c, c);
+        oDecalPbr = vec4(clamp(pbr, 0.0, 1.0) * c, c);
+#else
+        oDecalNrm = oDecalPbr = vec4(0.0);   // blends as nothing: a stock decal lies in the surface's own relief
+#endif
+        return;
+    }
+#elif defined(CX_CONTENT_PROGRAM)
+    // a hosted surface folds the decals over what its body made: the ground's snow or moss is not the road's
+    float cxDecalCover = CxDecalFold(albedo, d.emi.w);
+    if (uViz == 53) { frag = vec4(vec3(cxDecalCover), 1.0); return; }
+    if (uDecal == 4 && cxDecalCover > 0.0) CxDecalMaterial(N, pbr, albedo * matDiffuse);
+#endif
 #ifdef CX_DEPTH_ONLY
     // CX-303: a content pair's depth and caster twins stop here, with every discard the colour pass makes made --
     // the stage's own, the stand-in's stock cut, the keyhole -- and nothing lit. A post body cuts too, on the

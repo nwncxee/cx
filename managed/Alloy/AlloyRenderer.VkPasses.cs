@@ -1052,6 +1052,16 @@ public sealed unsafe partial class AlloyRenderer
              & VkIssue(ref b, tail, to, r, vp, viewport, near, far, indirect);
     }
 
+    /// <summary>Content pair <paramref name="feat"/>'s <paramref name="v"/> program for batch <paramref name="g"/>, or null
+    /// while it or its pipeline is still being built off the frame. Under the loading hold only the program is awaited.</summary>
+    private static VkProg? VkContentReady(int feat, ContentVariant v, int g, VkTargets targets, int blendKey, bool underHold)
+    {
+        VkProg? p = VkContent(feat, v);
+        int fmt = _gVao[g] & ~DbArenaVaoBit;
+        return p != null && !underHold && (uint)fmt < MeshArena.Formats && !MeshArena.VkVbo((MeshArena.Fmt)fmt).IsNull
+               && !VkTryPipeline(p, fmt, targets, blendKey, out _, asyncOnly: true) ? null : p;
+    }
+
     /// <summary>One range of batches, deciding per batch: the program, the
     /// cut, the blend pair, the depth rule, the wash's pull toward the eye, the cull. Water sits out (its pass is not on Vulkan); a
     /// content pair draws through the plain lit program until content programs port. False only on a refused bind.</summary>
@@ -1103,14 +1113,11 @@ public sealed unsafe partial class AlloyRenderer
                 if (blendForward) ContentPrograms.WantBlended(feat);
                 if (coveragePass) ContentPrograms.WantCoverage(feat);
             }
-            VkProg? contentProg = variant is { } v ? VkContent(feat, v) : null;
-            if (contentProg != null && !underHold)
-            {
-                int fmt = _gVao[g] & ~DbArenaVaoBit;
-                if ((uint)fmt < MeshArena.Formats && !MeshArena.VkVbo((MeshArena.Fmt)fmt).IsNull
-                    && !VkTryPipeline(contentProg, fmt, r.Targets, blendKey, out _, asyncOnly: true))
-                    contentProg = null;
-            }
+            // the pair's own G-buffer program follows the stock one: no sun of its own while cx_defsun_cs adds it, or
+            // while there is none. Its inline-sun twin draws until that one is built.
+            VkProg? contentProg = variant == ContentVariant.Deferred && r.Targets != VkTargets.Glow && _vkdef.SunGbufActive
+                                ? VkContentReady(feat, ContentVariant.DeferredNoSun, g, r.Targets, blendKey, underHold) : null;
+            contentProg ??= variant is { } v ? VkContentReady(feat, v, g, r.Targets, blendKey, underHold) : null;
             if (!r.Gbuf && !r.Interior && contentProg == null
                 && Issue.SkipPlainBlendedFallback(content, altersAlpha, ContentPrograms.MayMove(feat), split && r.SplitRan))
                 continue;
@@ -1136,7 +1143,7 @@ public sealed unsafe partial class AlloyRenderer
             push.SsaoOn = lit && ssaoLive ? Issue.AoWhy(g) : 0;
             push.AoDirect = push.SsaoOn > 0 ? aoDirect : 0f;
             // CX-273: fold the layer (a surface pass), or drop a decal batch's fragments it already took
-            push.Decal = r.Decal == DecalLayer.ModeSkip && !_gDecal[g] ? DecalLayer.ModeNone : r.Decal;
+            push.Decal = VkDecalMode(r.Decal, g);
             bool inherit = BatchUsesLightRec(decalRecord, blend, _gDecal[g], content || forwardOnly || altersAlpha, g >= _gOpaqueEnd && g < _gBlendEnd);
             if (s.LightRec != inherit) { s.LightRec = inherit; b.Prog = null; }
             push.Pull = wash ? pull : 0f;

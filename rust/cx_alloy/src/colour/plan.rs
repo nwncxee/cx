@@ -91,11 +91,19 @@ pub mod stand_in {
 
 /// [`PlanEntry::flags`]: the declaration's type ends in `Shadow`.
 pub const FLAG_SHADOW: u8 = 1;
-/// [`PlanEntry::flags`]: the storage image named `uDecalSurf`.
-pub const FLAG_DECAL_SURF: u8 = 2;
+
+/// The decal layer's images, a storage-image declaration's kind (C# `DecalImage`, same order): any other name takes
+/// the albedo layer.
+pub mod decal {
+    pub const ALBEDO: u8 = 0;
+    pub const DEPTHS: u8 = 1;
+    pub const NORMAL: u8 = 2;
+    pub const MATERIAL: u8 = 3;
+    pub const KINDS: usize = 4;
+}
 
 /// One set-0 declaration, resolved (C# mirror `RustAlloyPlanEntry`): its binding, [`class`], kind within the class,
-/// the [`stand_in`] of its type (sampled only) and [`FLAG_SHADOW`] / [`FLAG_DECAL_SURF`].
+/// the [`stand_in`] of its type (sampled only) and [`FLAG_SHADOW`].
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Pod, Zeroable)]
 #[repr(C)]
 pub struct PlanEntry {
@@ -113,7 +121,7 @@ pub fn usable(plan: &[PlanEntry]) -> bool {
         let ok = match e.class {
             class::UBO => (e.kind as usize) < ubo::KINDS,
             class::SSBO => (e.kind as usize) < ssbo::KINDS,
-            class::STORAGE_IMAGE => true,
+            class::STORAGE_IMAGE => (e.kind as usize) < decal::KINDS,
             class::SAMPLED => (e.kind as usize) < sampled::KINDS && (e.stand_in as usize) < stand_in::KINDS,
             _ => false,
         };
@@ -125,7 +133,7 @@ pub fn usable(plan: &[PlanEntry]) -> bool {
     n[0] <= UNIFORM_SLOTS && n[1] <= STORAGE_SLOTS && n[2] <= IMAGE_SLOTS && n[3] <= SAMPLED_SLOTS
 }
 
-/// The frame's resources by kind (C# mirror `RustAlloyFrameBinds`, 1184 bytes), filled by the shim once per pass
+/// The frame's resources by kind (C# mirror `RustAlloyFrameBinds`, 1192 bytes), filled by the shim once per pass
 /// call with the kinds the call's programs read. Slots are ignored: each entry is placed on the declaration's.
 /// - `ubo[ZERO]` is the zero uniform buffer and `ssbo[ZERO]` the zero storage buffer, every fallback's;
 /// - `ubo[PASS]` / `ubo[ENGINE]`: the staged block in the arena, or a null buffer when it could not be staged,
@@ -133,7 +141,7 @@ pub fn usable(plan: &[PlanEntry]) -> bool {
 /// - another null buffer falls back to the zero one, as the C# bind does;
 /// - `sampled[k]` a null image: not live this frame, so the stand-in. The four shadow kinds carry the raw sampler;
 ///   a `*Shadow` declaration takes [`Self::shadow`] instead;
-/// - `decal`: the storage images a decal-reading program binds, `[other, uDecalSurf]`.
+/// - `decal`: the storage images a decal-reading program binds, by [`decal`].
 #[derive(Clone, Copy, Debug, Pod, Zeroable)]
 #[repr(C)]
 pub struct FrameBinds {
@@ -141,7 +149,7 @@ pub struct FrameBinds {
     pub ssbo: [BufferBinding; ssbo::KINDS],
     pub sampled: [ImageBinding; sampled::KINDS],
     pub stand_in: [ImageBinding; stand_in::KINDS],
-    pub decal: [ImageId; 2],
+    pub decal: [ImageId; decal::KINDS],
     pub shadow: SamplerId,
     pub _pad: u32,
 }
@@ -265,7 +273,7 @@ pub fn resolve(
             class::STORAGE_IMAGE => {
                 let b = by_slot(own.images, slot, |b| b.slot).unwrap_or(ImageBinding {
                     slot,
-                    image: t.decal[usize::from(e.flags & FLAG_DECAL_SURF != 0)],
+                    image: t.decal[e.kind as usize],
                     ..ImageBinding::default()
                 });
                 out.images[out.n[2]] = b;

@@ -132,11 +132,16 @@ uniform int uLmMoverOff;
 // coverage-weighted, into uDecalLayer (alpha = the share of the surface left showing); uDecalSurf keeps the prepass
 // depth it was judged on (.r) and the nearest decal's view depth (.g). Every surface lying under that decal -- the
 // prepassed ground, a cutout drawn over it, a wash's interior -- folds the layer into its albedo and is lit once.
-uniform int uDecal;      // 1 = fold the layer into this surface; 2 = a decal batch whose on-surface fragments the layer took
+// uDecalNrm and uDecalPbr take the shading normal and (spec, rough, metal) of a decal its content pair's own body
+// drew, weighted alike (alpha = the share they leave to the surface); a stock decal leaves both alone.
+uniform int uDecal;      // 1 = fold the layer into this surface; 2 = a decal batch whose on-surface fragments the layer took;
+                         // 4 = as 1, and a content pair's own body drew some of the layer: uDecalNrm and uDecalPbr hold it
 uniform vec2 uDecalZ;    // the folded projection's (M33, M43), as CxDepthViewZ takes them
 #if !defined(CX_GLOW_WRITE) && !defined(CX_OIT_FOLIAGE)
 layout(rgba16f, binding = 6) readonly uniform image2D uDecalLayer;
 layout(rg32f, binding = 7) readonly uniform image2D uDecalSurf;
+layout(rgba16f, binding = 4) readonly uniform image2D uDecalNrm;
+layout(rgba8, binding = 5) readonly uniform image2D uDecalPbr;
 #endif
 /// How high above a surface a decal may lie and still fold into it: metres, plus a share of view depth for the
 /// reversed-Z D32F depth buffer's own precision (5e-5 = 0.5 mm at 10 m, ~400x D32F ULP; keeps ~1 cm rugs from
