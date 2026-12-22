@@ -128,7 +128,6 @@ public sealed unsafe partial class AlloyRenderer
         public bool Probed;
         public string? Ext;
         public int TotalKib;
-        public int Skip;
     }
 
     private static VramState _vram = new();
@@ -137,7 +136,6 @@ public sealed unsafe partial class AlloyRenderer
     internal static long VramTotalMib => _vram.TotalKib / 1024;
     /// <summary>ATI_meminfo (Mesa) answers FREE, never total; at probe time that is most of the card.</summary>
     internal static long VramFreeMib => _vram.FreeKib / 1024;
-    internal static bool VramProbed => _vram.Probed;
 
     /// <summary>The <c>/knobs</c> residency line: what Alloy is holding, and what the device will say about
     /// the pool it is holding it in. Null until the bracket has probed, which is the honest answer before a

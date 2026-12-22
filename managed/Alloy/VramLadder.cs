@@ -59,9 +59,6 @@ internal static class VramLadder
     /// <summary>What a shadow size row in <c>/settings</c> says while the ladder draws it below its value.</summary>
     internal const string LoweredNote = "lowered to fit VRAM";
 
-    /// <summary>The smallest cube size the shadow rung halves: at or under it the rung is passed over.</summary>
-    internal const int SmallestLowered = 256;
-
     /// <summary>What the ladder has given this session, and the shadow sizes it was armed with.</summary>
     private sealed class LadderState
     {

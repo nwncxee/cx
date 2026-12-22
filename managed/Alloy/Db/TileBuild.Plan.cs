@@ -271,11 +271,6 @@ public static partial class TileBuild
     private static Quaternion Normalise(Quaternion q)
         => q.LengthSquared() > 1e-12f ? Quaternion.Normalize(q) : Quaternion.Identity;
 
-    /// <summary>The merged primitive is indexed as 16 bits, so a bucket's vertices have to fit one
-    /// (<c>CreatePartBuckets</c>' own <c>&lt; 0xffff</c> test, and Alloy's index type is
-    /// <c>GL_UNSIGNED_SHORT</c> everywhere).</summary>
-    private const int MaxBucketVerts = 65535;
-
     /// <summary>The ANIMATED half of a tile, as <c>CollapsePartTree</c> @0x562ff0 splits it: the subtree under
     /// the node named <c>&lt;resref&gt;a</c>, which <c>SpawnPartsForTile</c> @0x563450 gives the tile as a real
     /// <c>Gob</c>'s part tree while everything else is merged and filed. So a node under that one never merges,

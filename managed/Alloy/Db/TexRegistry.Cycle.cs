@@ -74,10 +74,6 @@ internal static unsafe partial class TexRegistry
         cycle = r.Cycle != 0; fps = r.Fps; data = r.Data != 0;
     }
 
-    /// <summary>The widest <c>numx</c>/<c>numy</c> read: a one-texel cell across the largest texture side, and
-    /// <c>numx*numy</c> stays well inside an int.</summary>
-    private const int MaxGridSide = 16384;
-
     /// <summary>Off-device: file <paramref name="txi"/>'s material words on a landed stand-in, as its offer would.</summary>
     internal static void TxiForCheck(TexId id, string? txi)
     {

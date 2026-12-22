@@ -29,10 +29,6 @@ internal static unsafe class TexCoverageOf
     /// is fractional (tolerance absorbs BCn alpha-ramp quantization).</summary>
     internal const int CutoutAt = 2, OpaqueAt = 253;
 
-    /// <summary>A texture is <see cref="TexCoverage.Blended"/> only once more than <c>1 / SoftDenom</c> (0.5%) of its
-    /// texels carry fractional alpha, so a BC3 binary cutout with a few ramp-artifact texels stays a cutout.</summary>
-    internal const int SoftDenom = 200;
-
     [DllImport("cxrs"), SuppressGCTransition]
     private static extern byte cxrs_tex_cov_raster(byte* px, nuint pxLen, uint w, uint h, uint stride);
 
@@ -44,9 +40,6 @@ internal static unsafe class TexCoverageOf
 
     [DllImport("cxrs"), SuppressGCTransition]
     private static extern uint cxrs_tex_cov_stats_bcn(byte* blocks, nuint blocksLen, uint w, uint h, byte fmt);
-
-    /// <summary>Does <paramref name="soft"/> fractional texels out of <paramref name="total"/> cross the soft-alpha floor?</summary>
-    internal static bool IsSoft(long soft, long total) => soft > total / SoftDenom;
 
     /// <summary>The verdict for an RGBA8 image, read off the alpha channel at <paramref name="stride"/>-byte
     /// intervals. <paramref name="stride"/> 1 or 3 means there is no alpha channel at all.</summary>

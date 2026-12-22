@@ -84,10 +84,6 @@ public sealed unsafe partial class AlloyRenderer
     /// <summary>The probe's mip count as the pass block carries it: 0 = no probe for this pass.</summary>
     private static float VkProbeMips => VkProbeLive ? _vkProbe.View.Mips : 0f;
 
-    /// <summary>The prefiltered cube for a <c>uProbe</c> declaration, or null when the probe is not live.</summary>
-    private static ImageBinding? VkProbeImage(in VkOpaque o)
-        => o.Name == "uProbe" && VkProbeLive ? new ImageBinding(o.Binding, _vkProbe.Tex, _vkProbe.Trilinear) : null;
-
     /// <summary>The SH9 block for the <see cref="UboSlots.ProbeSh"/> point, or null when the probe is not live.</summary>
     private static BufferBinding? VkProbeSh(uint binding)
         => binding == UboSlots.ProbeSh && VkProbeLive ? new BufferBinding(binding, new BufferId(_vkProbe.View.Sh), 0, VkProbeShBytes) : null;

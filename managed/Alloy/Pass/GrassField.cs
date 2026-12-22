@@ -45,10 +45,6 @@ internal static unsafe partial class GrassField
     private const int NearSegments = 2, FarSegments = 1;
     /// <summary>Floats per drawn record: the card stage's two instance vec4s plus the ground's normal.</summary>
     private const int InstFloats = 12;
-    /// <summary>SSBO bindings of the scatter, on shared points: it rebinds all of them before every dispatch, and
-    /// the blade draw rebinds <see cref="BindMats"/> itself.</summary>
-    private const uint BindFaces = SsboSlots.GrassFaces, BindPatches = SsboSlots.GrassPatches, BindMats = SsboSlots.GrassMats,
-                       BindOut = SsboSlots.GrassOut, BindCmd = SsboSlots.GrassCmd;
     /// <summary>vec4s per material in the shared table (<c>cx_gbladebuf.glsl</c>'s <c>CX_GRASS_MATV</c>).</summary>
     private const int MatVec4 = 16;
     /// <summary>Patches baked per frame. Walking into a fresh area makes every visible bin new at once, and
@@ -59,9 +55,6 @@ internal static unsafe partial class GrassField
     /// scene paths share this function, so the lines are comparable between modes line for line.</summary>
     private const int DumpFaces = 6;
     private static int _dumped;
-    /// <summary>A face that wants more blades than this is a bad read, not a meadow -- refuse it rather than
-    /// scatter a million quads off one triangle.</summary>
-    private const int MaxBladesPerFace = 4096;
     /// <summary>One face's blade count: the tileset's authored number scaled by the density dial, truncated,
     /// and capped. The one definition, so the SelfCheck can call it rather than restate the arithmetic.
     /// </summary>

@@ -32,9 +32,6 @@ internal static unsafe partial class Unseen
     /// silhouette draws solid at; under it the game is fading the creature in or out.</summary>
     internal const float EngineAlpha = 0.5f;
 
-    /// <summary>Seconds a creature takes to darken into its silhouette, or to brighten back out of it.</summary>
-    internal const float FadeSeconds = 0.5f;
-
     /// <summary>Silhouettes held at once. ponytail: past it the rest draw see-through as the game has them, logged once;
     /// a perception list this long is the cue for a table keyed by object.</summary>
     internal const int MaxMarks = 256;

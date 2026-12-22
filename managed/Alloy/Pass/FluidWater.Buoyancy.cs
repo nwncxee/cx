@@ -43,9 +43,6 @@ internal static partial class FluidWater
     /// <summary>Total number of currently tracked buoyancy entries (probed or settling).</summary>
     internal static int BuoyancyCount => _s.BuoyCount;
 
-    /// <summary>Number of objects with a non-zero active buoyancy offset or tilt.</summary>
-    internal static int BuoyancyActiveCount => _s.BuoyActiveCount;
-
     /// <summary>Number of objects requesting a GPU wave-height/slope probe this frame.</summary>
     internal static int BuoyancyProbeCount => _s.BuoyProbeCount;
 

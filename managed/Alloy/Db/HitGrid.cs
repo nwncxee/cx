@@ -15,9 +15,6 @@ public static unsafe class HitGrid
     /// <c>Scene::InitBSP</c>), which makes a CX cell exactly one vanilla BSP cell -- so the index's
     /// granularity is not a new tuning parameter.</summary>
     public const float CellSize = 10f;
-    /// <summary>Cells one object may be filed into before it goes on the oversize list, which every query
-    /// visits: filing a cathedral into hundreds of cells costs more than visiting the handful of them.</summary>
-    public const int MaxCellsPerObject = 32;
     /// <summary>Cells one query may walk, and the ceiling on the candidate span a caller must provide.</summary>
     public const int MaxQuery = 4096;
 

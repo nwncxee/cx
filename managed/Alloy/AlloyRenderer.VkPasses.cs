@@ -929,7 +929,7 @@ public sealed unsafe partial class AlloyRenderer
 
     /// <summary>Upper batch bound of a prepass phase: <see cref="CullPassVk.PhasePrepass"/> takes solid-interior
     /// blended batches up to <paramref name="blendEnd"/>, while <see cref="CullPassVk.PhaseRetest"/> stops at
-    /// <paramref name="opaqueEnd"/> (<see cref="CullPassVk.CompactBelow"/>) -- sorted batches are never hi-Z tested in
+    /// <paramref name="opaqueEnd"/> (the first blended batch) -- sorted batches are never hi-Z tested in
     /// phase one and <c>RecordRetest</c> writes neither their commands nor their slots.</summary>
     internal static int PrepassBatchEnd(int phase, int opaqueEnd, int blendEnd)
         => phase == CullPassVk.PhaseRetest ? opaqueEnd : blendEnd;

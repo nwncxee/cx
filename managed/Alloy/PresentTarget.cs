@@ -11,13 +11,6 @@ internal static class PresentTarget
 
     internal static void Attach(ExtenderLog log) => _log = log;
 
-    /// <summary>The framebuffer GL code would bind for the screen. ponytail: GL paths still compiled in bind 0;
-    /// none runs on Vulkan, and they go with the GL backend.</summary>
-    internal static uint Fbo46 => 0;
-
-    /// <summary>Is there a GL target for a frame to land on? Never: the frame is Vulkan's.</summary>
-    internal static bool Usable => false;
-
     /// <summary>The screen's size.</summary>
     internal static int Width => RustHost.P19RendererPresentStats().Width;
     /// <inheritdoc cref="Width"/>

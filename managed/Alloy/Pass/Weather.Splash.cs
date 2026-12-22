@@ -35,9 +35,6 @@ internal static unsafe partial class Weather
     /// <summary>Lifetimes the splash clock is wrapped at. A whole number of them, so the slice index the
     /// stage floors out of the clock is continuous across the wrap and no frame re-rolls the whole field.</summary>
     private const int SplashWrapSlices = 8192;
-    /// <summary>Crowns at full rain per unit of the density knob, as a share of <see cref="MaxCount"/>, bounded by
-    /// <see cref="MaxSplashes"/> so the splash budget stays bounded as rain density scales.</summary>
-    private const float SplashShare = 0.025f;
     private const int MaxSplashes = 3000;
 
     internal static Knob<float> Impacts = null!, ImpactRange = null!;
@@ -46,10 +43,6 @@ internal static unsafe partial class Weather
     /// <summary>The disc centre's smoothed xy velocity, and the centre and clock it was last measured at.</summary>
     private static Vector2 _splashVel, _splashWasC;
     private static float _splashWasT = -1f;
-    /// <summary>Seconds the centre velocity is smoothed over: frame pacing must not jitter every crown.</summary>
-    private const float SplashVelTau = 0.1f;
-    /// <summary>A centre step past this many m/s is a teleport or an area edge, not motion: velocity resets.</summary>
-    private const float SplashVelMax = 20f;
     private static int _splashes;
 
     internal struct SpLoc { public int View, Proj, Eye, Lit, P, C, V, CoverDepth, CoverVp, CoverVpInv, Depth, Tint, Alpha, Rain, Foot, FootW, WxMapXf, WxMapP, Late, Screen, StandOn, Viz; }

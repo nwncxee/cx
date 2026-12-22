@@ -9,22 +9,11 @@ namespace CX.Alloy;
 /// stream (<see cref="Db.TileBuild"/>) runs it over the database's own tile boxes. Pure and allocation-free.</summary>
 internal static class TileFadeRamp
 {
-    /// <summary>Factors per second, from <c>DeltaT * 4.0</c> in all three ramps (the two fade buckets and the
-    /// fog-of-war step in the BSP visitor).</summary>
-    private const float Rate = 4f;
-
-    /// <summary>Seconds of consistent intent before the fade starts moving: the +/-0.1 band
-    /// <c>TileData+0x78</c> has to leave. Stops a tile on the plane boundary flickering.</summary>
-    private const float Hysteresis = 0.1f;
-
-    /// <summary>Below this horizontal component of the unit camera-to-target direction the engine stands the
-    /// whole fade down (<c>SQRT(__x) &lt; 0.4</c> @0x47ffd6): a top-down camera has no "between".</summary>
-    private const float MinHorizontal = 0.4f;
-
     /// <summary><c>Scene::geomFadeEnabled</c>'s three values: the plane test, no fade, and every roof out.</summary>
     private const int ModeAuto = 1, ModeNever = 2, ModeAlways = 4;
 
-    /// <summary>The plane maths on its own, so the SelfCheck can pin it to numbers.</summary>
+    /// <summary>The plane maths on its own, so the SelfCheck can pin it to numbers. False when the unit
+    /// camera-to-target direction's horizontal part is under 0.4 (@0x47ffd6): a top-down camera has no "between".</summary>
     internal static bool Plane(Vector3 target, Vector3 camPos, out float nx, out float ny, out float d)
         => RustHost.P18SceneTileFadePlane(target, camPos, out nx, out ny, out d);
 

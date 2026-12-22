@@ -10,7 +10,7 @@ namespace CX.Alloy;
 public sealed unsafe partial class AlloyRenderer
 {
     /// <summary>Every set-0 binding the deferred dispatches may declare, by kind, written out by hand from
-    /// <c>cx_deferred_cs</c>, <c>cx_defshadow_cs</c> and the air dust stages, whose march reads the sun's shadow and the fog -- the contract <see cref="VkDefBindSet"/> implements. A
+    /// <c>cx_deferred_cs</c>, <c>cx_defshadow_cs</c> and the air dust stages, whose march reads the sun's shadow and the fog -- the contract <see cref="VkDefBindFill"/> implements. A
     /// stage that decorates one not listed here is a descriptor the host leaves unwritten.</summary>
     private static readonly (VkBindKind Kind, uint[] Bindings)[] VkDefContract =
     [

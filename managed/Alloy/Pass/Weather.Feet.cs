@@ -14,14 +14,6 @@ internal static unsafe partial class Weather
 {
     /// <summary>Feet read off one body, at most: a skin's every bone slot may be one.</summary>
     private const int FeetMax = AlloyRenderer.BoneCount;
-    /// <summary>Metres over the ground line under which a foot is planted: a lifted paw and a tail held 3 cm up clear it.</summary>
-    private const float PlantedTol = 0.025f;
-    /// <summary>The planted feet a grade must reach before a flatter one is taken over one that plants more.</summary>
-    private const int StanceFeet = 2;
-    /// <summary>The steepest ground a stride is read on, rise over run along the heading.</summary>
-    private const float GradeMax = 1f;
-    /// <summary>Metres along the heading a foot must sit off the centre to set the ground's grade.</summary>
-    private const float GradeRunMin = 0.05f;
     /// <summary>Maximum vertical drift between the creature's origin and its lowest foot for the level fallback plane:
     /// covers walking animations whose feet dip below or hover above the origin while refusing floating upper-body meshes.</summary>
     private const float GroundDriftMax = 0.25f;

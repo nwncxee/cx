@@ -41,7 +41,7 @@ internal static unsafe class CullPassVk
         public bool Publish;
         public int Groups, DrawN, SphereSlots;
         /// <summary>The block Rust staged for this frame, kept for the per-draw detail mirror
-        /// (<see cref="ResolveDrawLod(in CullSrcRec, in Sphere, out int, out int, out int)"/>).</summary>
+        /// (<see cref="ResolveDrawLod(in CullSrcRec, in Sphere, in CullBox, out int, out int, out int)"/>).</summary>
         public CullBlock Block;
     }
 
@@ -69,10 +69,6 @@ internal static unsafe class CullPassVk
 
     /// <summary>Phase <paramref name="p"/>'s compacted draw-to-record order, on the draw-index point.</summary>
     internal static BufferId Slots(int p) => new(_s.View.Slot[p]);
-
-    /// <summary>The first blended batch: batches below this are opaque/cutout; only batches satisfying
-    /// <see cref="IsSortedBatch(int)"/> defer to <c>cx_cullsort_c.glsl</c> (dense, zero-instance tail padding).</summary>
-    internal static int CompactBelow => _s.Block.CompactBelow;
 
     /// <summary>True when batch <paramref name="g"/> runs <c>cx_cullsort_c.glsl</c> (dense back-to-front commands);
     /// false when <c>cx_cull_c.glsl</c> compacts it directly into <see cref="Counts"/> (opaque, cutout, OIT-eligible
@@ -140,11 +136,6 @@ internal static unsafe class CullPassVk
     internal static void ResolveDrawLod(in CullSrcRec src, in Sphere sph, in CullBox box,
                                         out int count, out int firstIndex, out int baseVertex)
         => ResolveDrawLod(in _s.Block, in src, in sph, in box, Ran, out count, out firstIndex, out baseVertex);
-
-    /// <inheritdoc cref="ResolveDrawLod(in CullBlock, in CullSrcRec, in Sphere, in CullBox, bool, out int, out int, out int)"/>
-    internal static void ResolveDrawLod(in CullSrcRec src, in Sphere sph,
-                                        out int count, out int firstIndex, out int baseVertex)
-        => ResolveDrawLod(in _s.Block, in src, in sph, default, Ran, out count, out firstIndex, out baseVertex);
 
     private static bool HasSortedBatches(in CullBlock b, int groups)
     {

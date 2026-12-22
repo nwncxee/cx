@@ -15,7 +15,6 @@ namespace CX.Alloy;
 internal static unsafe partial class LightmapBake
 {
     internal const int PageSize = 4096;
-    internal const int PageCSize = PageSize / 2;
     internal const int MaxPages = 32;
     /// <summary>A rect's side is capped at a quarter page: the density scales down past it.</summary>
     private const int MaxRect = PageSize / 2;
@@ -35,10 +34,6 @@ internal static unsafe partial class LightmapBake
     /// each, C (RGBA8 mover shares at half resolution 2048x2048, raw: a block would leak one channel's share
     /// into another's) at one per full-res texel (4 bytes per 2x2).</summary>
     internal const int TexelBytes = 3;
-    /// <summary>One compressed plane's layer, in bytes: 16 a 4x4 block.</summary>
-    private const int LayerBlockBytes = PageSize * PageSize;
-    /// <summary>The compressed planes' formats.</summary>
-    private const uint FormatA = EngineTokens.COMPRESSED_RGB_BPTC_UNSIGNED_FLOAT, FormatB = EngineTokens.COMPRESSED_RGBA_BPTC_UNORM;
     /// <summary>The encoder's work group side, in blocks (<c>cx_bakeenc_c</c>'s <c>local_size</c>).</summary>
     internal const int EncGroup = 8;
     /// <summary>One resident page over its three planes, in MiB.</summary>
@@ -67,10 +62,6 @@ internal static unsafe partial class LightmapBake
     /// so the pushed triangles (<see cref="BakeGs"/>) that overlap along a shared edge add a light ONCE -- the
     /// second fragment on the texel fails the test. The bake stays additive with no clear per light.</summary>
     internal const int BakeDepthSteps = 1 << 16;
-    private static int _cubeSize;
-    private static int _bDepth;
-    private static int _bSlot, _bRect, _bLight, _bColor, _bMode, _bCubeTex, _bDynTex, _bCubeCount, _bSoftWorld, _bChan;
-    private static int _eRegion;
 
     /// <summary>The bake in flight: one page, its rect list and light list, a cursor over the lights.</summary>
     private static int _bakePage = -1, _bakeLight, _bakeSteps;
@@ -490,10 +481,6 @@ internal static unsafe partial class LightmapBake
         if (_vkb.ReadQueued || _vkb.Draining) return;
         for (int i = 0; i < ReadBufs; i++) if (_cache.Busy[i] == 0) _readBufs[i] = null!;
     }
-
-    /// <summary>Bytes a frame of a sliced readback copy moves: a small share normally, a large one under the
-    /// hold, where the backdrop hides it.</summary>
-    private const long ReadCopyPerFrame = 4L << 20, HoldReadCopyPerFrame = 48L << 20;
 
     /// <summary>Pure: how far a sliced copy stands after one slice -- never past the total.</summary>
     private static long SliceEnd(long done, long total, long per) => RustHost.P18PassLightLmSliceEnd(done, total, per);

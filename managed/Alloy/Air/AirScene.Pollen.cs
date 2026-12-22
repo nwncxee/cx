@@ -8,20 +8,14 @@ namespace CX.Alloy;
 /// drifts with the air, and is lit by the sun or the moon.</summary>
 internal static partial class AirScene
 {
-    /// <summary>The grains of pollen about the player, and the records <see cref="PackPollen"/> writes at most: a head and one a grain.</summary>
-    internal const int MaxPollen = 2048, PollenPacked = MaxPollen + 1;
+    /// <summary>The grains of pollen about the player at most.</summary>
+    internal const int MaxPollen = 2048;
 
     /// <summary>How far either side of the player's feet the pollen floats, metres, and the share of its radius it fades out over at the edge.</summary>
     private const float PollenHalf = 22f, PollenEdge = 0.35f;
 
-    /// <summary>How high over the floor the lowest and the highest grain rests, metres.</summary>
-    private const float PollenLow = 0.35f, PollenHigh = 7.0f;
-
-    /// <summary>The share of the air's drift a grain takes, and how fast a grain thrown up or down drifts back to its height, seconds.</summary>
-    private const float PollenShare = 1f, PollenSettle = 3f;
-
-    /// <summary>Turns the pollen's draws from the motes', so a grain and a mote of one index take different paths.</summary>
-    private const uint PollenSalt = 0x5BD1E995u; // not-an-offset: a hash salt
+    /// <summary>The share of the air's drift a grain takes.</summary>
+    private const float PollenShare = 1f;
 
     /// <summary>Does the area float pollen: was it seeded on entry and is the pollen toggle on?</summary>
     private static bool Glints(AirSceneState s) => Air.Pollen.V && s.Pollen.Seeded;
@@ -84,28 +78,12 @@ internal static partial class AirScene
         }
     }
 
-    /// <summary><paramref name="v"/> wrapped into the half-open interval [<paramref name="min"/>, <paramref name="min"/> + <paramref name="span"/>).</summary>
-    private static float WrapSpan(float v, float min, float span)
-        => RustHost.P19TailsAirWrapSpan(v, min, span);
-
     /// <summary>Radial edge fade within <see cref="PollenHalf"/> of <paramref name="feet"/> so pollen dissolves smoothly with no square seam.</summary>
     private static float PollenFade(Vector3 p, Vector2 feet)
         => RustHost.P19TailsAirEdgeFade(p, feet, PollenHalf, PollenEdge);
 
     /// <summary>Does pollen glint this frame: the air on, in a place that floats it?</summary>
     internal static bool Glinting => _s.Laid && On(_s) && Glints(_s);
-
-    /// <summary>Write the lit pollen into <paramref name="into"/> as the mote stage's sky-lit build reads it: a head holding
-    /// their count, then each grain's place and how brightly it
-    /// shows, fading in once set afloat and out toward the disc's edge. Returns the records written, 0 when none
-    /// glints. Hot: allocates nothing.</summary>
-    internal static int PackPollen(Span<Vector4> into)
-    {
-        if (!Glinting || into.Length < 1) return 0;
-        AirPollen g = _s.Pollen;
-        GroundMist.Corner(out _, out _, out Vector2 feet);
-        return RustHost.P19TailsAirPackPollen(g.Clock, feet, g.Pos, g.Dark, g.Born, into);
-    }
 }
 
 /// <summary>One area's pollen about the player, and each grain's height over the floor it rests at.</summary>

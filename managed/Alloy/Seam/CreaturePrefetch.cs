@@ -21,7 +21,6 @@ internal static unsafe class CreaturePrefetch
     private const uint InvalidObjectId = 0x7f000000u;   // not-an-offset: OBJECT_INVALID sentinel
     /// <summary>Body/armor part count in <c>CAPart.2da</c> and <c>CCAppearanceInfo</c>; slot 18 is the robe.</summary>
     private const int PartCount = 19;
-    private const int RobePart = 18;
     /// <summary>Hook chain priority: runs before the engine body, non-exclusive.</summary>
     private const int HookPriority = 0;
 

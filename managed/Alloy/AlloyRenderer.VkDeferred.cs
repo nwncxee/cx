@@ -722,26 +722,7 @@ public sealed unsafe partial class AlloyRenderer
              };
     }
 
-    /// <summary>One compute stage's set 0: every declaration it makes, on its real resource where that is on
-    /// Vulkan and on the stand-in of its kind otherwise. <paramref name="img0"/> and <paramref name="img1"/> are
-    /// the two stores the stage writes, in its own declaration order. <paramref name="shadowOn"/> binds the visibility
-    /// record pair (<c>uShVis</c>/<c>uShKey</c>); <paramref name="moverOccOn"/> binds <c>uMoverOcc</c>; false leaves
-    /// unused bindings on zero stand-ins so an unused alias lane stays untouched.</summary>
-    private static void VkDefBindSet(CommandList cl, VkDefStage st, ImageId img0, ImageId img1, int loose, int pass, BufferId slots,
-                                     ImageId hist = default, bool shadowOn = false, bool moverOccOn = false, bool depthOn = true,
-                                     ImageId lightVol = default, ImageId folAlbedo = default, ImageId folNormal = default)
-    {
-        Span<BufferBinding> ubo = stackalloc BufferBinding[(int)UboSlots.Budget];
-        Span<BufferBinding> ssbo = stackalloc BufferBinding[(int)SsboSlots.Budget];
-        Span<ImageBinding> sampled = stackalloc ImageBinding[(int)VkBackend.SampledSlots];
-        Span<ImageBinding> images = stackalloc ImageBinding[(int)VkBackend.ImageSlots];
-        (int nu, int ns, int nt, int ni) = VkDefBindFill(st, img0, img1, loose, pass, slots, ubo, ssbo, sampled, images, hist, shadowOn,
-                                                         moverOccOn, depthOn, lightVol, folAlbedo, folNormal);
-        VkBindTally.Count(VkBindBy.Compute);
-        cl.BindSet(0, new BindSet(ubo[..nu], ssbo[..ns], sampled[..nt], images[..ni]));
-    }
-
-    /// <summary><see cref="VkDefBindSet"/>'s bindings into the caller's spans (each at least its budget long), for a
+    /// <summary>A deferred stage's set-0 bindings into the caller's spans (each at least its budget long), for a
     /// pass that records in Rust; the counts filled.</summary>
     private static (int Nu, int Ns, int Nt, int Ni) VkDefBindFill(VkDefStage st, ImageId img0, ImageId img1, int loose, int pass,
         BufferId slots, Span<BufferBinding> ubo, Span<BufferBinding> ssbo, Span<ImageBinding> sampled, Span<ImageBinding> images,

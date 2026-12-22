@@ -25,9 +25,6 @@ internal static partial class AirScene
     /// <summary>Dust a column holds at Dust 1, metres of full density.</summary>
     private const float BaseDust = 0.1f;
 
-    /// <summary>How tall the dust stands at rest, metres: below a standing character's knee.</summary>
-    private const float RestHeight = 0.4f;
-
     /// <summary>Haze a column among the trunks holds, metres of full density, and how tall it stands, metres: over the crowns' undersides.</summary>
     private const float BaseHaze = 0.03f, HazeHeight = 6f;
 
@@ -63,9 +60,6 @@ internal static partial class AirScene
 
     /// <summary>The share of the wind's speed the air drifts at over the floor.</summary>
     private const float DriftShare = 0.5f;
-
-    /// <summary>How much more dust a column by a wall holds at rest, against one in the open.</summary>
-    private const float WallGather = 1f;
 
     /// <summary>How fast that falls off away from the wall, metres, and the furthest a wall is looked for, whole columns.</summary>
     private const float GatherFall = 1f;

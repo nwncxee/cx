@@ -125,7 +125,6 @@ public static unsafe partial class DbAnim
     [DllImport("cxrs"), SuppressGCTransition] private static extern void cxrs_dirty_cursor_set_obj(IntPtr c, int upTo);
     [DllImport("cxrs"), SuppressGCTransition] private static extern int cxrs_dirty_cursor_begin_part(IntPtr c, int takes);
     [DllImport("cxrs"), SuppressGCTransition] private static extern void cxrs_dirty_cursor_set_part(IntPtr c, int upTo);
-    [DllImport("cxrs"), SuppressGCTransition] private static extern byte cxrs_dirty_cursor_part_is_newer(IntPtr c, int obj, long markAt);
     [DllImport("cxrs"), SuppressGCTransition] private static extern void cxrs_dirty_cursor_set_part_clock(IntPtr c, int obj, long clock);
 
     private readonly struct BlockView { public int this[int i] => cxrs_anim_pool_block_of(_animPool, i); }

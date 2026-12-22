@@ -91,9 +91,6 @@ internal static unsafe class SkyStage
         SkyEngine.Unlatch();
     }
 
-    /// <summary>The program for a material's custom fragment stage <paramref name="fs"/> (with stock vertex half).</summary>
-    internal static uint Program(string fs) => Program("", fs);
-
     /// <summary>The program for a material's custom stage pair (<paramref name="vs"/>/<paramref name="fs"/>, either empty
     /// for stock), built on first sight and cached for the module. 0 when it cannot be built (logged there), which refuses
     /// the sky rather than drawing a dome whose whole look that stage was. Staging path: once per staged sky part per frame.</summary>

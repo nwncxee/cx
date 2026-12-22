@@ -142,15 +142,6 @@ public sealed unsafe partial class AlloyRenderer
         };
     }
 
-    /// <summary>The sampler a water read takes: the colour copy filters linearly, the <c>D32F</c> depth copy uses
-    /// nearest filtering (Vulkan 1.3 does not guarantee linear filtering on <c>D32F</c>), and noise repeats.</summary>
-    private static SamplerId VkWaterSampler(string name)
-        => name == "uNoise" ? _vkWater.Noise : name == "uFbDepth" ? _vkc.Raw : _vkWater.Snap;
-
-    /// <summary>Does <paramref name="name"/> name one of the water stage's own reads?</summary>
-    private static bool VkIsWaterTex(string name)
-        => name is "uFbColor" or "uFbDepth" or "uNoise" or "uEnvMap";
-
     /// <summary>The scene colour and depth into the snapshot pair, recorded between the blended pass and the water
     /// one as <see cref="PassId.FbCopy"/> sits. False (logged) = no snapshot, so the class sits out this frame.</summary>
     private static bool VkWaterCopy(VkBackend vk, CommandList cl, int w, int h, ExtenderLog log)

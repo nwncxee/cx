@@ -106,8 +106,6 @@ public sealed unsafe partial class AlloyRenderer
     /// <summary>The radix sort's scratch and its 9-bit counters (two passes cover
     /// <see cref="MaxOwned"/>'s 18 bits).</summary>
     private static readonly int[] _visTmp = new int[MaxOwned];
-    private const int RadixBits = 9, RadixBuckets = 1 << RadixBits, RadixMask = RadixBuckets - 1;
-    private static readonly int[] _radix = new int[RadixBuckets];
 
     /// <summary>Rebuild the area index and the two order-derived lists. Called at the end of every enrolment
     /// -- the one edge that changes which slot holds which part -- so nothing incremental is needed and a slot
@@ -624,12 +622,6 @@ public sealed unsafe partial class AlloyRenderer
         c.DisAsked++;
         return SceneDb.PartDissolve[part] < 1f;
     }
-
-    /// <summary>The tile fade factor this part draws at -- the camera-occlusion ramp times the fog-of-war
-    /// exploration ramp, both from <see cref="TileFadeRamp"/>, which owns them. Vanilla draws an unexplored
-    /// interior tile fogged to black (<c>RenderDrawBucket</c> @0x46d060); Alloy fades it by alpha at the same
-    /// 4/s rate. ponytail: alpha, not fog-to-black -- a per-draw fog scale in the record is the upgrade.</summary>
-    private static float TileFade(int i, IntPtr tri) => SceneDb.PartFade[_oDbPart[i]];
 
     /// <summary>The [alloy] line's clause.</summary>
     private static string ChaseNote()

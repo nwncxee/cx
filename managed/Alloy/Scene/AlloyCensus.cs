@@ -41,12 +41,6 @@ internal static unsafe partial class AlloyCensus
     /// <summary>The engine's late draw bucket: <c>sample_framebuffer 1</c> parts.</summary>
     internal const int LateBucket = 5;
 
-    /// <summary>Distinct unrecognised custom-shader names the diag names. A handful is a report; the whole
-    /// set would be a wall, and past a handful the answer is "port more features", not "list them all".</summary>
-    internal const int MaxUnknown = 6;
-
-    internal static readonly string[] _unknown = new string[MaxUnknown];
-
     /// <summary>Does a material's pair of late-draw keywords refuse the part outright? <c>volumetric</c> always
     /// does -- the engine draws it twice per pass, back then front faces, and files it in buckets 3 AND 5 -- and so
     /// does any <c>sample_framebuffer</c> that is neither water nor <see cref="SampleFbLate"/>. <paramref name="water"/>

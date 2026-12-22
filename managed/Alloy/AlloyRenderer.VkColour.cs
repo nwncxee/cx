@@ -324,7 +324,7 @@ public sealed unsafe partial class AlloyRenderer
         public int WorldPasses;
         public int W, H;
         public BufferId Records, Slots, BonesA, BonesB, TexH, Arena, ZeroUbo, ZeroSsbo, Plt, Impulses, Sky;
-        public long RecCap, SlotCap, BoneCapA, BoneCapB, TexHCap, PltCap;
+        public long RecCap, SlotCap, BoneCapA, BoneCapB, PltCap;
         public int BonesParity, BoneSeedAllFrames = 2;
         /// <summary>Frame clock latched once at the head of <see cref="VkRecordFrame"/>, shared by every program's <c>uNow</c>.</summary>
         public float FrameNow;
@@ -1215,13 +1215,6 @@ public sealed unsafe partial class AlloyRenderer
                   + $"{(CasterPass.VkCubeMap.IsNull ? "STAND-IN" : "the bake's")}, mover cubes "
                   + $"{(CasterPass.VkCubeDynMap.IsNull ? "STAND-IN" : "the bake's")}, sun cascades "
                   + $"{(CasterPass.VkCascadeMap.IsNull ? "STAND-IN" : "the bake's")}");
-    }
-
-    /// <summary>Zero loose member <paramref name="name"/>, when the program declares it.</summary>
-    private static void VkZero(VkProg p, string name)
-    {
-        if (p.Names.TryGetValue(name, out int i))
-            p.Block.AsSpan(p.Members[i].Offset, Math.Min(p.Members[i].Bytes, p.Block.Length - p.Members[i].Offset)).Clear();
     }
 
     /// <summary>Rewind the frame's uniform arena, and with it every memo of an offset in it: the pass block, the

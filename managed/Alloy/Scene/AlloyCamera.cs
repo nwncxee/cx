@@ -72,10 +72,6 @@ internal static unsafe class AlloyCamera
         else _guiViews++;
     }
 
-    /// <summary>The state of the view rendering right now: what <see cref="GuiCapture"/> records a GUI draw's
-    /// view and projection from.</summary>
-    internal static ref readonly AlloyView ActiveView => ref _activeView;
-
     /// <summary>The MODEL matrix every world-frame draw sits on: the IDENTITY. Derived, not assumed -- every
     /// engine walk brackets its own model writes with <c>Push</c>/<c>PopCurrentMatrix</c>,
     /// <c>Camera::ModifyGUIMatrix</c> @0x5a61e0 cannot fire for the world view and is popped anyway, and

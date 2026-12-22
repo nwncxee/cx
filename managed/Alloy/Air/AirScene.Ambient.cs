@@ -26,7 +26,6 @@ internal static partial class AirScene
     /// <summary>Capacity and player-centred horizontal wrap span (metres) for the ambient preset grain pool.</summary>
     internal const int MaxAmbient = 512;
     private const float AmbientHalf = 24f, AmbientEdge = 0.35f;
-    private const uint AmbientSalt = 0x3C6EF372u; // not-an-offset: a hash salt
 
     private static bool AmbientEnabled(AirLayer layer) => layer switch
     {

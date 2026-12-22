@@ -8,14 +8,11 @@ namespace CX.Alloy;
 /// drift, races with a live front and is gone once it reaches the floor.</summary>
 internal static partial class AirScene
 {
-    /// <summary>The trunks a forest seats at most, the leaves aloft at once at most, and the records <see cref="PackLeaves"/> writes at most.</summary>
-    internal const int MaxTrunks = 4096, MaxLeaves = 256, LeavesPacked = MaxLeaves + 1, MaxSkitter = 64;
+    /// <summary>The trunks a forest seats at most, the leaves aloft at once at most, and the leaves skittering over the ground at most.</summary>
+    internal const int MaxTrunks = 4096, MaxLeaves = 256, MaxSkitter = 64;
 
     /// <summary>How near the player's feet a trunk sheds, metres, and how far the feet move before the near trunks are counted again.</summary>
     private const float LeafReach = 16f, NearMove = 2f;
-
-    /// <summary>Leaves loosed a second in calm air, and how many times more for each metre a second of wind.</summary>
-    private const float LeafRate = 0.4f, LeafPerSpeed = 4.5f;
 
     /// <summary>How far from its trunk a crown looses a leaf, metres, and the lowest and highest it looses one over the floor.</summary>
     private const float LeafCrown = 2f, LeafLow = 3f, LeafHigh = 6f;
@@ -188,23 +185,6 @@ internal static partial class AirScene
 
     /// <summary>Do visual ground-skittering leaves show outdoors in wind?</summary>
     internal static bool HasSkitter => _s.Laid && On(_s) && Falls(_s) && _s.Leaves.SkitterAny;
-
-    /// <summary>Write the leaves aloft into <paramref name="into"/> as the mote stage's sky-lit build reads them: a head
-    /// holding their count, then each leaf's place and how
-    /// brightly it shows, fading in once loosed. Returns the records written, 0 when none fall. Hot: allocates nothing.</summary>
-    internal static int PackLeaves(Span<Vector4> into)
-    {
-        if (!Falling || into.Length < 1) return 0;
-        AirLeaves l = _s.Leaves;
-        int n = 0;
-        for (int i = 0; i < MaxLeaves && n + 1 < into.Length; i++)
-        {
-            if (l.Dark[i]) continue;
-            into[++n] = new Vector4(l.Pos[i], Math.Clamp((l.Clock - l.Born[i]) / MoteFadeIn, 0f, 1f));
-        }
-        into[0] = new Vector4(n, 0f, 0f, 0f);
-        return n + 1;
-    }
 }
 
 /// <summary>One area's trunks and the leaves aloft, each leaf out of sight until a crown looses it.</summary>

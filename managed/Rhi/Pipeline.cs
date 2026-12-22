@@ -39,7 +39,7 @@ public enum Topology : byte { Triangles, TriangleStrip }
 /// <summary>Which faces are culled.</summary>
 public enum CullMode : byte { None, Back, Front }
 
-/// <summary>Rasterizer state. The bias constants are dynamic (<c>SetDepthBias</c>); only the switch is here.</summary>
+/// <summary>Rasterizer state. The bias constants are dynamic (<see cref="Op.SetDepthBias"/>); only the switch is here.</summary>
 public readonly record struct RasterState(CullMode Cull = CullMode.None, bool FrontCw = false, bool DepthBias = false,
                                           bool DepthClamp = false);
 
@@ -157,19 +157,4 @@ public enum Access : byte
 {
     SampledRead, ColorWrite, DepthRead, DepthWrite, StorageRead, StorageWrite, IndirectRead, VertexRead,
     IndexRead, UniformRead, CopySrc, CopyDst, HostRead,
-}
-
-/// <summary>One resource a pass reads or writes: an image or a buffer, never both.</summary>
-public readonly record struct ResourceUse(ImageId Image, BufferId Buffer, Access Access)
-{
-    public static ResourceUse Of(ImageId i, Access a) => new(i, default, a);
-    public static ResourceUse Of(BufferId b, Access a) => new(default, b, a);
-}
-
-/// <summary>A pass's declared reads and writes, the input the frame graph derives barriers from.</summary>
-public readonly ref struct PassIo
-{
-    public readonly ReadOnlySpan<ResourceUse> Reads, Writes;
-
-    public PassIo(ReadOnlySpan<ResourceUse> reads, ReadOnlySpan<ResourceUse> writes) { Reads = reads; Writes = writes; }
 }

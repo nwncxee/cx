@@ -72,9 +72,6 @@ internal static partial class DbInputs
     /// <summary>Dense backing slice of registered emitter part indices (<c>[0, EmitterCount)</c>).</summary>
     internal static ReadOnlySpan<int> EmitterParts => _emitters.Part.AsSpan(0, _emitters.Count);
 
-    /// <summary>Dense backing slice of registered emitter definitions, parallel to <see cref="EmitterParts"/>.</summary>
-    internal static ReadOnlySpan<EmitterDef?> EmitterDefs => _emitters.Def.AsSpan(0, _emitters.Count);
-
     /// <summary>Part index of light entry <paramref name="k"/>, or -1 if out of range.</summary>
     internal static int LightPart(int k)
     {
@@ -390,27 +387,6 @@ internal static partial class DbInputs
     /// <summary>Is this one of a tile model's own lights (its main lights, its night windows)? Those light
     /// their surroundings as a local ambient, never as a source: no direction, no shadow, no highlight.</summary>
     internal static bool TileLight(in DbLight l) => l.Lit >= 0 && !SceneDb.LitTile[l.Lit].IsNull;
-
-    /// <summary>Lightweight emitter header read avoiding the 64-byte world matrix copy on the simulation walk.</summary>
-    internal static bool EmitterHead(int k, out DbEmitterHead head)
-    {
-        head = default;
-        EmitterTableState em = _emitters;
-        if ((uint)k >= (uint)em.Count) return false;
-        int p = em.Part[k];
-        if (!SceneDb.Parts.LiveAt(p)) return false;
-        DbId obj = SceneDb.PartObj[p];
-        ref Matrix4x4 pw = ref SceneDb.PartWorld[p];
-        head = new DbEmitterHead
-        {
-            Part = p,
-            Obj = obj,
-            Pos = new Vector3(pw.M41, pw.M42, pw.M43),
-            Def = em.Def[k],
-            Enabled = SceneDb.ObjVisible[obj.Index],
-        };
-        return true;
-    }
 
     /// <summary>Emitter <paramref name="k"/>: its part, its model-declared parameters and its world placement.
     /// A CHUNK emitter spawns objects rather than particles, which is why its spawn goes back through the
@@ -752,16 +728,6 @@ internal struct DbLight
     /// part index for an object light. Never dereferenced -- stored and compared -- and unlike the engine's
     /// <c>PartLight*</c> it is not recycled by an allocator.</summary>
     internal IntPtr Id;
-}
-
-/// <summary>Lightweight emitter descriptor avoiding copying the 64-byte world transform on hot walks.</summary>
-internal struct DbEmitterHead
-{
-    internal int Part;
-    internal DbId Obj;
-    internal Vector3 Pos;
-    internal EmitterDef? Def;
-    internal bool Enabled;
 }
 
 /// <summary>One emitter the particle simulation takes in DB mode.</summary>

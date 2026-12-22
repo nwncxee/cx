@@ -252,7 +252,7 @@ public sealed unsafe partial class AlloyRenderer
         // current serial skips the whole resolve block in StageDbPart -- the handle block, the tid and the
         // clear with them -- so a retire that marks without resetting the stamp binds the retired name,
         // keeps the zeroed handle and force-routes the slot for the rest of the session. None of these three
-        // paths is a registry event, so the serial cannot catch it: MarkTexStale is the one funnel.
+        // paths is a registry event, so the serial cannot catch it: the retire scan moves the mark and the memo together.
         _stageTexSerial = TexRegistry.InvalidateSerial;
         for (int i = 0; i < 4; i++) { _gate[i].TexStale = false; _recTexStamp[i] = _stageTexSerial; }
         NoteOwnedNameRetired(77);
@@ -383,12 +383,6 @@ public sealed unsafe partial class AlloyRenderer
         NoteTexStalePending();
     }
 
-    /// <summary>The one funnel every setter of <see cref="RouteGate.TexStale"/> goes through: the texture MARK
-    /// and the texture MEMO move together, always. None of the marking paths is a registry event, so marking
-    /// without zeroing <see cref="_recTexStamp"/> leaves <c>StageDbPart</c>'s resolve skipped -- the mark never
-    /// clears, the retired name or zeroed handle stays bound and the slot force-routes for the session.</summary>
-    private static void MarkTexStale(int i) { _gate[i].TexStale = true; _recTexStamp[i] = 0; }
-
     /// <summary>Mark every record that minted a handle on <paramref name="name"/>. Cold (once per retired
     /// name), MaxOwned x 8 int compares.</summary>
     internal static void NoteOwnedNameRetired(uint name)
@@ -481,8 +475,6 @@ public sealed unsafe partial class AlloyRenderer
     /// <summary>The handle table changed since its last upload. Apart from the shared record dirty list,
     /// which movers touch every frame -- the bake must not pay a handle upload for a matrix write.</summary>
     internal static bool _texHDirty;
-    /// <summary>The names one retire batch is marking records against, reused between batches.</summary>
-    private static readonly HashSet<int> _nameMark = new();
     private static readonly int[] _recTidS = new int[MaxOwned * MapSlots];
     private static readonly int[] _recSlotMask = new int[MaxOwned];
     /// <summary>How many record slots the persistent GPU buffer holds for OWNED parts, the sky's

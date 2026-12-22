@@ -17,10 +17,6 @@ internal sealed class DeviceStateAttribute : Attribute;
 [AttributeUsage(AttributeTargets.Class)]
 internal sealed class SessionStateAttribute : Attribute;
 
-/// <summary>Marks a lifetime-owner <c>...State</c> class keyed on content (resrefs, hashes) that survives area edges by design.</summary>
-[AttributeUsage(AttributeTargets.Class)]
-internal sealed class ContentCacheStateAttribute : Attribute;
-
 /// <summary>Monotonic area epoch advanced on every world/area revoke (<see cref="PassRegistry.Revoke"/>).
 /// Every <see cref="AreaSlot{T}"/> compares against this epoch on access, so stale per-area state can never be
 /// observed in a new area even if a pass has no manual reset hook.</summary>

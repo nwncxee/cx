@@ -49,9 +49,6 @@ internal static unsafe partial class CasterGatherVk
     /// <summary>The staged source is non-empty and the dispatches are armed.</summary>
     internal static bool Active => _s.View.Active != 0;
 
-    /// <summary>The dynamic source is standing for this frame.</summary>
-    internal static bool DynamicReady => _s.View.DynamicReady != 0;
-
     /// <summary>Forget the frame's staging: a frame that stages nothing
     /// bakes empty views rather than the previous frame's world.</summary>
     internal static void Stand()

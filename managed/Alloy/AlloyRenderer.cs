@@ -17,11 +17,6 @@ namespace CX.Alloy;
 public sealed unsafe partial class AlloyRenderer : IExtenderService
 {
     internal const int LogEvery = 900;
-    /// <summary>Frames before the FIRST period line. The 900-frame cadence is right for steady-state cost,
-    /// but it is also the only proof this pass runs at all -- and at 900 a short session (or one that ends at
-    /// a module unload) produces no line, which reads as "never armed" rather than "not yet". Report once
-    /// early, then settle into the long cadence.</summary>
-    internal const int FirstLogAt = 120;
     /// <summary>Ownership capacity; the surplus is not drawn, there being no engine walk behind a refusal. A
     /// ceiling that should not be reachable rather than a budget to tune: ~29x the parts a large stock area
     /// carries, ~400 bytes per slot (62.5MB resident). WHICH parts spill is a first-come-first-served hash
@@ -120,7 +115,6 @@ public sealed unsafe partial class AlloyRenderer : IExtenderService
     /// "shiny" content whose diffuse alpha is a reflectivity mask. FROZEN at 64: shipped
     /// <c>cx_ownlit_fs.shd</c> overrides carry a copy, so a new slot takes the next free bit, never this one.</summary>
     internal const int EnvSlot = 64;
-    internal const uint GlUnsignedShort = 0x1403;   // not-an-offset: GL enum
     /// <summary>The GL blend factors <see cref="Issue.BlendGl"/> maps the Aurora ones onto.</summary>
     internal const uint GlZero = 0, GlOne = 1, GlSrcColor = 0x0300, GlSrcAlpha = 0x0302,   // not-an-offset: GL blend-factor enums
                        GlOneMinusSrcAlpha = 0x0303, GlDstColor = 0x0306, GlOneMinusDstAlpha = 0x0305;   // not-an-offset: as above
@@ -250,9 +244,6 @@ public sealed unsafe partial class AlloyRenderer : IExtenderService
     }
     /// <summary>Monotonic presented-frame counter: the light SSBO uploads once per frame, not once per pass.</summary>
     private static int _frameSeq;
-
-    /// <summary>Advance <see cref="PassGen"/> through the Rust overflow-safe monotonic clock (never 0 or negative).</summary>
-    internal static int StepPassGen() => PassGen = RustHost.P19RendererStepPassGen();
 
     private static nint EndFrameThunkPtr => (nint)(delegate* unmanaged[Cdecl]<void>)&EndFrameThunk;
 
@@ -504,7 +495,6 @@ public sealed unsafe partial class AlloyRenderer : IExtenderService
         _recCapGpu = 0; InvalidateRecords(RecordWhole.Device);
         // #257: the target latch goes too -- every name in it belonged to the device that just went.
         ForgetTarget();
-        DepthResource.Revoke();
         PresentTarget.ContextLost();   // #456: names only -- the images died with the device
         GuiPass.ContextLost();
         VkContentCompile.Clear();
@@ -596,8 +586,6 @@ public sealed unsafe partial class AlloyRenderer : IExtenderService
     /// <summary>The engine's water draw bucket (<c>Scene::RenderSinglePass</c> @0x46e5f0's "Water" scope).
     /// One name, read by the ownable-bucket list and by the suppression that has to agree with it.</summary>
     internal const int WaterBucket = 6;
-    internal static Matrix4x4 _waterView, _waterProj;
-    internal static float _waterNear = 1f, _waterFar = 100f;
 
     /// <summary>One uniform location per scriptable slot of one kind.</summary>
     [System.Runtime.CompilerServices.InlineArray(ScriptableSlots)]
@@ -634,9 +622,6 @@ public sealed unsafe partial class AlloyRenderer : IExtenderService
     /// stages read it under the name <c>cameraFocus</c> -- not the camera POSITION (<c>CamPos</c>, +0x64): in
     /// chase cam the pivot sits on the controlled character, which content measures a sight range against.</summary>
     internal static ShaderExposedRuntimeData Rt => new((IntPtr)_runtime);
-    /// <summary>Is <see cref="Rt"/> readable at all? The null check every reader of it owes, for a caller
-    /// outside this class (the sky stage uploads eight of the struct's scalars).</summary>
-    internal static bool HasRuntime => _runtime != null;
     /// <summary>The keyhole terms inside <see cref="SymbolMap.GlGlobalShaderConstantsF"/>: the diameter pair, stored
     /// unordered (SetUniforms uploads min as <c>keyholeDiameterMin</c> and max as <c>keyholeDiameterMax</c>, so the
     /// ordering happens here too), then <c>keyholeMinZOffset</c>, the height over the player nothing below dissolves.</summary>
@@ -671,7 +656,7 @@ public sealed unsafe partial class AlloyRenderer : IExtenderService
     /// batch, so the maps live above it and are bound once per pass.</summary>
     internal const uint SunUnit = TextureSlots.SunShadow, CubeUnit = TextureSlots.LocalShadow,
                         CubeDynUnit = TextureSlots.LocalShadowDyn,
-                        SunDynUnit = TextureSlots.SunShadowDyn, SunDynUnitGrass = TextureSlots.SunShadowDynGrass;
+                        SunDynUnit = TextureSlots.SunShadowDyn;
     /// <summary>Shadow depth bias in WORLD units, sent per cascade as a fraction of that cascade's published
     /// depth range so it stays a constant world distance whatever the fit. Small because the receiver's normal
     /// offset carries most of the acne fight; <c>/shadow csmbias</c> tunes it.</summary>

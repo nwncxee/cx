@@ -317,9 +317,7 @@ internal static unsafe partial class EmitterSim
     private sealed class BounceState { public int Casts, Hits, Landed; }
     private static readonly BounceState _bounce = new();
 
-    private const float BounceLoss = 0.75f, DtRef = 0.033f, MinBounceScale = 0.5f,
-                        LandSpeed2 = 0.5f, LandLift = 0.02f, P2pHitLift = 0.005f,
-                        BounceBias = HitTest.EdgeEps;
+    private const float BounceLoss = 0.75f, LandLift = 0.02f, P2pHitLift = 0.005f;
 
     /// <summary>Sweep <paramref name="was"/>..<paramref name="end"/> against static walkmesh geometry,
     /// placing <paramref name="p"/> at the contact point and returning its surface normal on a hit.</summary>
@@ -332,15 +330,6 @@ internal static unsafe partial class EmitterSim
         p.Pos = hit.Point;
         n = hit.Normal.LengthSquared() > 1e-12f ? hit.Normal : Vector3.UnitZ;
         return true;
-    }
-
-    private static void SettleSplat(Particle p, Vector3 n)
-    {
-        _bounce.Landed++;
-        p.Splat = 1;
-        p.Quat = RotationArc(Vector3.UnitZ, n);
-        p.Pos += n * LandLift;
-        p.SplatNormal = n;
     }
 
     /// <summary>Standard-mover collision and bounce against static walkmesh geometry, matching

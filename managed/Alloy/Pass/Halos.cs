@@ -18,9 +18,6 @@ internal static unsafe partial class Halos
     /// <summary>The SSBO binding point the draw reads this frame's records from.</summary>
     private const uint BindHalos = SsboSlots.Halos;
     private const int InitialHalos = 64;
-    /// <summary><c>ManageSceneBSP</c> @0x47fa80 gathers the frame's light candidates around the scene focus out to
-    /// this or the fog end, whichever is further, past each light's own adjusted radius.</summary>
-    private const float MinFocusReach = 45f;
     /// <summary>The soft range, in metres, of the per-pixel cut and the probe: a surface this far in front of the
     /// light starts to hide it.</summary>
     private const float OcclusionSoftness = 0.6f;

@@ -19,10 +19,6 @@ internal static unsafe partial class Weather
     /// sparse tile atlas keyed on the tiles the player has visited.</summary>
     private const int MapSizeMax = 512;
     private const int MapSizeMin = 64;
-    /// <summary>Compute workgroup side, matching both compute stages' <c>local_size</c>.</summary>
-    private const int MapGroup = 8;
-    /// <summary>The image unit the two passes bind the map to, and the texture unit consumers sample it on.</summary>
-    private const uint MapImageUnit = 0;
     /// <summary>Slack on the scatter dispatch rect: the cover fit re-latches only past a quarter of its
     /// extent (<c>CasterPass.CoverSlack</c>), so the window can sit that far off the focus.</summary>
     private const float MapRectSlack = 1.35f;
@@ -89,10 +85,6 @@ internal static unsafe partial class Weather
 
     /// <summary>Context loss: the map texture went with the context, so nothing is latched to an area any more.</summary>
     private static void MapLost() { _mapArea = IntPtr.Zero; _mapClear = true; _mapTicks = 0; }
-
-    /// <summary>GL internal format of the map. Not on <see cref="Gl"/>: the one other RGBA32F target
-    /// (<see cref="OitPass"/>) names it locally too.</summary>
-    private const uint RgbaFloat = 0x8814;   // not-an-offset: GL internal-format enum GL_RGBA32F
 
     /// <summary>The map's square fit over an area's XY extent: the requested detail, capped both ways, and
     /// the texels per metre that actually results. 0 = no area extent yet, so no map.</summary>

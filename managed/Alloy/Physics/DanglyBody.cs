@@ -10,13 +10,6 @@ public sealed class DanglyBody
 {
     public const int MaxCapsules = 32;
 
-    /// <summary>How far a joint stays off a capsule's surface: the thickness of the strand around it.</summary>
-    internal const float Clearance = 0.03f;
-
-    /// <summary>A part thinner than this (world units) is a finger, an eye or a buckle, nothing a strand rests
-    /// on; longer than <see cref="MaxLength"/>, a weapon or an effect, not a limb.</summary>
-    internal const float MinRadius = 0.04f, MaxLength = 1.5f;
-
     internal readonly Vector3[] A = new Vector3[MaxCapsules], B = new Vector3[MaxCapsules];
     internal readonly float[] R = new float[MaxCapsules];
     public int Count;

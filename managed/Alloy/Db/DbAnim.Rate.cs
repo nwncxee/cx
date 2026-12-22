@@ -23,16 +23,6 @@ public static unsafe partial class DbAnim
     /// <summary>Band-edge hysteresis, as a fraction of the edge distance, so an object pacing an edge does not
     /// take its dangly parts down to rest and back every pass.</summary>
     private const float BandHyst = 0.15f;
-    /// <summary>The longest animation time one reduced step may carry. A reduced step is one slow frame to the
-    /// queue wrap, the event window and the dangly clamp, so past this the stride gives way rather than hand
-    /// them a frame longer than the engine itself would.</summary>
-    private const float MaxHeld = 0.1f;
-    /// <summary>Hard ceiling on held animation time past which an overdue reduced-rate object always flushes
-    /// regardless of <see cref="MaxOverdueFlushesPerPass"/> so distant creatures never starve at very low fps.</summary>
-    private const float MaxHeldHard = 0.25f;
-    /// <summary>Maximum off-phase reduced-rate root objects flushed early for exceeding <see cref="MaxHeld"/> in a
-    /// single world pass, preventing a single hitch frame from waking every throttled creature simultaneously.</summary>
-    private const int MaxOverdueFlushesPerPass = 6;
     /// <summary>Active in-view creature count below which <c>alloy.animdist</c> stays at full range.</summary>
     internal const int CrowdSoftStart = 16;
     /// <summary>Active in-view creature count at which crowd scaling reaches <see cref="CrowdMinScale"/>.</summary>
@@ -43,8 +33,6 @@ public static unsafe partial class DbAnim
     internal const int RankBand1Max = 12, RankBand2Max = 28, RankBand4Max = 48;
     /// <summary>Preallocated per-pass non-PC root creature distance buffer capacity (zero hot-path allocations).</summary>
     private const int RankCap = 256;
-    /// <summary>Squared <see cref="BandHyst"/> multiplier so rank hysteresis operates directly on squared distances.</summary>
-    private const float RankHystSq = (1f + BandHyst) * (1f + BandHyst);
 
     /// <summary>The band layer's whole state: the eye this pass bands against, the band and next-due pass of
     /// each object, the animation time each is holding, and the period counters.</summary>
@@ -75,10 +63,6 @@ public static unsafe partial class DbAnim
 
     private static RateState _rate = new();
 
-    /// <summary>Monotonic world-scene animate pass counter (advances even when <c>alloy.animdist</c> is 0).</summary>
-    internal static int RateWorldPass => _rate.WorldPass;
-    /// <summary>Latched count of active in-view root creatures from the previous world animate pass.</summary>
-    internal static int RateCrowdCreatures => _rate.LastCreatures;
     /// <summary>Player creature's root object index latched for the current world animate pass (0 when unknown).</summary>
     internal static int RatePlayerRoot => _rate.PlayerRoot;
 

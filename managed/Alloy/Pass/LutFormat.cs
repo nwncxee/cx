@@ -35,9 +35,6 @@ internal static class LutFormat
     /// <summary>Maximum raw asset byte size accepted for a single LUT file (16 MiB).</summary>
     internal const int MaxFileBytes = 16 * 1024 * 1024;
 
-    /// <summary>Sentinel value explicitly disabling LUT grading (stops fallback to global or 2DA defaults).</summary>
-    internal const string NoneToken = "none";
-
     /// <summary>Validate and normalize a NWN resref (1..16 ASCII letters, digits, or <c>_</c>). Returns empty string if invalid.</summary>
     internal static string SanitizeResRef(string? raw)
         => RustHost.P18PassLightLutSanitizeResRef(raw) ?? "";

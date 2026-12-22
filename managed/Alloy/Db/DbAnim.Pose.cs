@@ -339,11 +339,8 @@ public static unsafe partial class DbAnim
     internal static int TakeComposedPieces() { int v = _graftPosed; _graftPosed = 0; return v; }
 
     /// <summary><c>NewController::Control</c> @0x498f20: sample the track and blend it into the column the
-    /// controller's id names, by <paramref name="w"/>. True when the target column mutated vs its previous value.</summary>
-    private static bool Control(int p, ControllerTrack c, float t, float w, float posScale)
-        => Control(p, c, t, w, posScale, out _);
-
-    /// <inheritdoc cref="Control(int, ControllerTrack, float, float, float)"/>
+    /// controller's id names, by <paramref name="w"/>. True when the target column mutated vs its previous value;
+    /// <paramref name="xform"/> when that column is part of the transform.</summary>
     private static bool Control(int p, ControllerTrack c, float t, float w, float posScale, out bool xform)
     {
         xform = false;

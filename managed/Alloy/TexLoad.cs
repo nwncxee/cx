@@ -243,8 +243,6 @@ internal static unsafe partial class TexLoad
     internal static int Pick(ReadOnlySpan<int> kinds)
         => kinds.Length < 4 ? -1 : RustHost.P19TexLoadPickFormat(kinds[0], kinds[1], kinds[2], kinds[3]);
 
-    internal static int KindRank(int kind) => RustHost.P19TexLoadKindRank(kind);
-
     private static string Race(byte* name)
     {
         ResRef rr = ResRef.Of(name);

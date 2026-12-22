@@ -14,8 +14,8 @@ internal static partial class AirScene
     /// <summary>The records <see cref="PackMotes"/> writes at most: a head and one a mote.</summary>
     internal const int MotesPacked = MaxMotes + 1;
 
-    /// <summary>How long a mote takes to show once set afloat, seconds, and the share of its lamp's reach it fades out over at the edge.</summary>
-    private const float MoteFadeIn = 1f, MoteEdge = 0.2f;
+    /// <summary>How long a mote takes to show once set afloat, seconds.</summary>
+    private const float MoteFadeIn = 1f;
 
     /// <summary>Two lamps closer than this, metres, are one lamp.</summary>
     private const float SameLamp = 0.25f;

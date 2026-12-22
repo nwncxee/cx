@@ -153,10 +153,6 @@ internal sealed class LightmapAreaPlan
     /// not one of ours.</summary>
     private const int MaxSet = 1 << 16, MaxRects = 1 << 20;
 
-    /// <summary>Hex digits in a page blob's name: <see cref="BakeCache.Save"/> mints it as the UTC ticks in 16
-    /// lowercase hex digits.</summary>
-    private const int BlobNameDigits = 16;
-
     /// <summary>True for exactly the name <see cref="BakeCache.Save"/> mints (16 lowercase hex digits and
     /// <see cref="BakeCache.Ext"/>), so a plan can never name <c>..</c> or a path the cache folder does not hold.</summary>
     internal static bool IsBlobName(string file)

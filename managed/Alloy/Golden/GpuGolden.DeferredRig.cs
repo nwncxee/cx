@@ -411,7 +411,7 @@ public sealed unsafe partial class AlloyRenderer
         return RigBuffer(vk, st.Block, BufferUse.Uniform, "rig loose");
     }
 
-    /// <summary>A deferred stage's set 0 over the rig's frame: the same routing as <see cref="VkDefBindSet"/>, onto
+    /// <summary>A deferred stage's set 0 over the rig's frame: the same routing as <see cref="VkDefBindFill"/>, onto
     /// the rig's own resources and stand-ins.</summary>
     private static void RigBind(CommandList cl, VkDefStage st, RigFrame f, BufferId loose)
     {

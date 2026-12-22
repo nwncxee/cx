@@ -23,12 +23,8 @@ public sealed unsafe partial class RasterReader
         public byte PixelBits;
         public byte Descriptor;
     }
-    /// <summary><c>ReadUnmappedRLETGA</c>'s refusal: more decoded bytes than this and the demand fails.</summary>
-    private const uint TgaRleMax = 0x0fffffff;   // not-an-offset: a size cap
     /// <summary>One PLT layer's palette row: 256 four-byte entries (<c>ImageDecode</c>'s <c>row &lt;&lt; 10</c>).</summary>
     private const int PltRowBytes = 1024;
-    /// <summary><c>ImageDecode</c>'s stack cache holds 15 rows; more overrun it.</summary>
-    private const int PltMaxLayers = 15;
 
     internal enum Verdict { Pixels, Rejects, Unchecked }
 

@@ -166,7 +166,6 @@ internal static unsafe partial class EmitterSim
 
     private readonly struct PartMapView
     {
-        public int Length => _tables.SlotOfPart.Length;
         public int this[int part]
         {
             get => (uint)part < (uint)_tables.SlotOfPart.Length ? _tables.SlotOfPart[part] : 0;
@@ -1273,14 +1272,6 @@ internal static unsafe partial class EmitterSim
         string node = m != null && (uint)n < (uint)m.Nodes.Length ? m.Nodes[n].Name : "?";
         _log?.Info($"EmitterSim: [db census] {m?.Name ?? "?"}/{node} part={part} obj={SceneDb.PartObj[part].Value} -> {verdict}");
         return true;
-    }
-
-    /// <summary>As <see cref="Census"/>, with the parameters that decide whether a walked emitter spawns
-    /// anything -- the question a bare verdict leaves open.</summary>
-    private static void CensusE(in Emitter e, string verdict)
-    {
-        if (!Census(e.Part, verdict)) return;
-        CensusParams(in e);
     }
 
     /// <summary>The parameter half of a census line, for a verdict <see cref="Census"/> has already accepted --

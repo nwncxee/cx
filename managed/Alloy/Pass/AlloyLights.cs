@@ -38,14 +38,9 @@ internal static unsafe class AlloyLights
     /// <summary>Words of header per cluster: n | live, the light volume's two entry counts (a byte each) | the live floor candidates, the cold candidates'
     /// end | the kept prefix (cx_lightbuild's layout). The <c>CxCluster*</c> accessors are the only readers.</summary>
     internal const int ClusterHeadWords = 3;
-    /// <summary>Stats words: the overflow count, then a sampled build's binned / kept / candidate entry totals.</summary>
-    private const int StatsWords = 4;
     /// <summary>One build in this many frames adds its entry totals to the stats: the counters stay far from
     /// wrapping and the atomics off every other frame.</summary>
     private const int TallyEvery = 16;
-    /// <summary>SSBO binding points, shared by the compute and the lit fragment program.</summary>
-    private const uint BindLights = SsboSlots.Lights, BindCounts = SsboSlots.ClusterCount, BindIndices = SsboSlots.ClusterIdx,
-                       BindStats = SsboSlots.LightStats, BindMovers = SsboSlots.Movers;
     /// <summary>Point-light attenuation, as the ENGINE computes it: <c>f2 = d^2 / R^2</c> (R is
     /// <c>GetLightAdjustedRadius</c>, which is what we upload) and <c>att = (1 - f2) / (mi + ff * f2)</c>,
     /// verified against <c>inc_lighting.shd</c> at <c>GAMMA_CORRECTION == 1</c>. Range-NORMALISED, so the
@@ -160,12 +155,6 @@ internal static unsafe class AlloyLights
     /// the carried-light discriminator: a module-placed light is authored at max channel &lt;= 1 and has no
     /// surplus at all. 0, which ships, is the engine's own behaviour -- an overbright light is wider.</summary>
     internal static float OverbrightScale => Lighting.Overbright.V;
-
-    /// <summary>The scale an overbright colour (max channel past 1) takes: <c>GetLightAdjustedColor</c> @0x4c0b60
-    /// divides it down to a max of 1 and spends the surplus on reach, and <see cref="OverbrightScale"/> keeps a
-    /// share of that surplus as centre intensity, pre-compensated for the receiver's pow 2.2. 1 for any other.</summary>
-    internal static float OverbrightK(float maxc)
-        => RustHost.P18PassLightLightsOverbrightK(maxc, OverbrightScale);
 
     /// <summary>The atten pair and the shader-quality gate, for the arm-time log.</summary>
     internal static string DescribeAtten() =>
@@ -549,14 +538,8 @@ internal static unsafe class AlloyLights
     /// <see cref="Forget"/> replaces it.</summary>
     private sealed class LightsGlState
     {
-        public uint Prog, BufLights, BufCounts, BufIndices, BufStats, BufMovers;
         /// <summary>What the last dispatch's uniforms carried (<see cref="Terms"/>).</summary>
         public BuildTerms Terms;
-        public int MoversGen = -1;
-        public int LocView = -1, LocProjXY = -1, LocZ = -1, LocCount = -1, LocGrid = -1, LocReach = -1, LocBinCap = -1, LocBinAtten = -1;
-        public int LocDynPage = -1, LocHot = -1, LocRel = -1, LocPad = -1, LocTally = -1, LocFloor = -1;
-        /// <summary>Lights the SSBO is currently sized for; a denser area re-allocates it once.</summary>
-        public int SsboLights;
         public int Uploaded, UploadedCubes, AdaptiveBinCap, UploadFrame = -1, UploadGen;
         /// <summary>The lights the light volume holds this frame, and the froxel cap the ones left would run under.</summary>
         public RustLightVolumeOut Volume;
@@ -583,7 +566,6 @@ internal static unsafe class AlloyLights
     /// its binds get <c>uBounds</c> 0 whatever their viewport says.</summary>
     internal static bool BorrowedTable;
     private static float _builtNear, _builtFar;
-    private static int _queryAt;
 
     /// <summary>Light staging: two vec4 per light (pos+range, colour+pad), filled straight from the walk
     /// snapshot. Grown to whatever the snapshot holds and kept, so the per-frame upload allocates nothing in
@@ -740,10 +722,6 @@ internal static unsafe class AlloyLights
         p00 = p.P00; p11 = p.P11; near = p.Near; far = p.Far;
         return p.Valid != 0;
     }
-
-    /// <summary>Tolerance on the projection's w row. A perspective GL projection puts exactly -1 there; the
-    /// slack only absorbs float noise, never a different projection class.</summary>
-    private const float WRowEpsilon = 1e-4f;
 
     /// <summary>Bin this pass's lights into the froxel grid for a <paramref name="vpW"/> x
     /// <paramref name="vpH"/> viewport. <paramref name="view"/> is the engine's view matrix as raw bytes

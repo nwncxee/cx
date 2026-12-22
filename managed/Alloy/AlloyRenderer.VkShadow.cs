@@ -7,22 +7,11 @@ namespace CX.Alloy;
 
 public sealed unsafe partial class AlloyRenderer
 {
-    /// <summary>The per-draw records the caster bake's vertex stages read through <c>uDraw</c>, this frame's as the
-    /// colour bracket's uploads left them.</summary>
-    internal static BufferId VkDrawRecords => _vkc.Records;
-
     /// <summary>This frame's bone block, which the bake skins with.</summary>
     internal static BufferId VkBones => (_vkc.BonesParity == 0 ? _vkc.BonesA : _vkc.BonesB) is { IsNull: false } b ? b : _vkc.ZeroSsbo;
 
     /// <summary>Previous frame's bone block, which the mover velocity pass skins with.</summary>
     internal static BufferId VkPrevBones => (_vkc.BonesParity == 0 ? _vkc.BonesB : _vkc.BonesA) is { IsNull: false } b ? b : _vkc.ZeroSsbo;
-
-    /// <summary>The handle table a masked caster samples its own diffuse through.</summary>
-    internal static BufferId VkTexH => _vkc.TexH;
-
-    /// <summary>The stand-in blocks a declaration with nothing behind it yet reads as zeros.</summary>
-    internal static BufferId VkZeroUbo => _vkc.ZeroUbo;
-    internal static BufferId VkZeroSsbo => _vkc.ZeroSsbo;
 
     /// <summary>The transparent-black 2D stand-in, for a sampler whose texture did not resolve.</summary>
     internal static ImageId VkStandIn2D => _vkc.Tex2D;

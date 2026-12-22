@@ -10,10 +10,6 @@ internal static partial class Halos
     /// <summary>The occlusion probe's compute stage.</summary>
     internal const string OccCs = "cx_haloocc_c";
 
-    /// <summary><c>Scene::RenderLensFlares</c> @0x471860's own integration terms: the fade travels 3.0 per second on
-    /// a delta floored at 0.02 s, so a flare takes a third of a second to appear or vanish however fast the frame runs.</summary>
-    private const float FlareRate = 3.0f, FlareDtFloor = 0.02f;
-
     /// <summary>The probe's push constants, as <c>cx_haloocc_c</c>'s <c>CxHaloOcc</c> block lays them out.</summary>
     [StructLayout(LayoutKind.Sequential)]
     internal struct OccConsts

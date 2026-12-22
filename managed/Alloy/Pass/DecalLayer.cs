@@ -22,13 +22,7 @@ internal static unsafe class DecalLayer
     private sealed class DecalState
     {
         public ExtenderLog? Log;
-        public uint Fbo, Layer, Surf;
-        public int W, H;
         public bool Failed;
-        /// <summary>The layer holds this frame's decals, bound for reading: the opaque pass folds it and the
-        /// blended pass drops what it took.</summary>
-        public bool Live;
-        public int Mode;
         /// <summary>The projection's M33 and M43, which turn a window depth back into a view depth.</summary>
         public float Z0, Z1;
         public long Frames, Groups;
@@ -45,7 +39,6 @@ internal static unsafe class DecalLayer
 
     private static DecalState _s = new();
 
-    internal static int Mode => _s.Mode;
     internal static float Z0 => _s.Z0;
     internal static float Z1 => _s.Z1;
 

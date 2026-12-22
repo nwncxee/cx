@@ -27,8 +27,6 @@ internal static unsafe partial class TexRegistry
     /// <summary>The grid edge both <c>arturowidth</c> and <c>arturoheight</c> default to.</summary>
     private const int ArturoGrid = 15;
 
-    /// <summary>The controller's clock: <c>Control</c> runs one sub-step per 0.03 s and warps on every third.</summary>
-    private const float ArturoTick = 0.03f;
     /// <summary>A height byte read as a full turn, which is how the angled warp turns it into a direction.</summary>
     private const float ArturoByteToRadians = 0.024543693f;
     /// <summary>The axis-aligned warp's height scale: a byte's distance from the midpoint over 128.</summary>

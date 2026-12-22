@@ -37,7 +37,6 @@ public sealed unsafe partial class CasterPass : IExtenderService
     /// makes the comparison an equality, and in float <c>MathF.Sqrt(2)^2 == 1.9999999</c>, so the true
     /// sqrt(2) rejects the very corner it is meant to keep.</summary>
     internal const float FaceConeSlope = 1.4143f;
-    internal const uint GlUnsignedShort = 0x1403;   // not-an-offset: GL enum
 
     /// <summary>The cadence LADDER, not a blanket rate: cube ranks below <c>/shadow dynfull</c> and sun
     /// cascades below <c>/shadow sunfull</c> bake their dynamic half every frame, the rest every other frame

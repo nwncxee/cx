@@ -126,7 +126,6 @@ internal static unsafe class GuiCapture
     private static readonly StagingState _st = new();
 
     internal static Layer[] Layers => _st.Layers;
-    internal static int[] ModelOrder => _st.ModelOrder;
     internal static Draw[] Draws => _st.Draws;
     internal static GuiRec[] Records => _st.Records;
     internal static BonePalette[] Bones => _st.Bones;

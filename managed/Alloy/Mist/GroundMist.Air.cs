@@ -8,19 +8,11 @@ namespace CX.Alloy;
 /// dies away, and carries the mist and the height it was thrown up to along with it.</summary>
 internal static partial class GroundMist
 {
-    /// <summary>The longest air step, in seconds, and the most of a column one step carries across one edge.</summary>
-    private const float AirStep = 0.05f, MaxCourant = 0.2f;
+    /// <summary>The most of a column one air step carries across one edge.</summary>
+    private const float MaxCourant = 0.2f;
 
-    /// <summary>The air's drag: seconds a slow eddy takes to die, and the extra drag per metre a second of speed,
-    /// so a blast's gust dies in a second while a walker's eddies linger for a few.</summary>
-    private const float AirTau = 3f, AirQuad = 0.4f;
-
-    /// <summary>The fastest the air moves, in metres a second, and the speed under which it is still.</summary>
-    private const float MaxAir = 10f, AirRest = 0.005f;
-
-    /// <summary>Air slower than this, in metres a second, swirls the mist without hauling it, so a walker's eddies stir
-    /// what they pushed aside in place while a blast's gust rolls its ring outward.</summary>
-    private const float Grip = 1.2f;
+    /// <summary>The fastest the air moves, in metres a second.</summary>
+    private const float MaxAir = 10f;
 
     /// <summary>A blast's gust at its rim, in metres a second, and how far out it blows, in blast radii.</summary>
     private const float BlastSpeed = 8f, BlastWind = 2f;
@@ -32,9 +24,8 @@ internal static partial class GroundMist
     /// fall back, and the most of it a column holds.</summary>
     private const float LiftGain = 1.2f, LiftTau = 3f, LiftCap = 2f;
 
-    /// <summary>A walker's bow wave, in metres a second at its feet, its two trailing eddies' speed and core radius,
-    /// and how fast a step stirs the air toward them.</summary>
-    private const float BowSpeed = 2.6f, Swirl = 2.4f, SwirlCore = 1.2f, Stir = 0.6f;
+    /// <summary>A walker's bow wave, in metres a second at its feet, and how fast a step stirs the air toward it.</summary>
+    private const float BowSpeed = 2.6f, Stir = 0.6f;
 
     /// <summary>How far, in metres, a walker's bow wave reaches the air around its feet.</summary>
     internal const float BowReach = 3.5f;

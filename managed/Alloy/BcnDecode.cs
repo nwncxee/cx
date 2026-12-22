@@ -15,24 +15,7 @@ internal static unsafe class BcnDecode
     internal const int BlockBytes = 16;
 
     [DllImport("cxrs")]
-    private static extern int cxrs_bc3_alpha_block(byte* block, nuint blockLen, byte* rampOut, ulong* bitsOut);
-
-    [DllImport("cxrs")]
     private static extern int cxrs_bcn_unpack(byte* blocks, nuint blocksLen, uint w, uint h, byte fmt, byte* dst, nuint dstLen);
-
-    /// <summary>A BC3 alpha block's eight-entry ramp into <paramref name="ramp"/> and its sixteen 3-bit indices
-    /// into <paramref name="bits"/>: endpoints then interpolants (or 0/255 when a0 &lt;= a1).</summary>
-    internal static void AlphaBlock(ReadOnlySpan<byte> block, Span<byte> ramp, out ulong bits)
-    {
-        ulong b = 0;
-        if (ramp.Length >= 8)
-            fixed (byte* src = block, dst = ramp)
-                cxrs_bc3_alpha_block(src, (nuint)block.Length, dst, &b);
-        bits = b;
-    }
-
-    /// <summary>Texel <paramref name="t"/>'s alpha out of the ramp and index bits <see cref="AlphaBlock"/> read.</summary>
-    internal static byte AlphaAt(ReadOnlySpan<byte> ramp, ulong bits, int t) => ramp[(int)((bits >> (3 * t)) & 7)];
 
     /// <summary>Bytes per decoded pixel: BC1 comes out RGB (the engine never sees its alpha), the rest RGBA.</summary>
     internal static int PixelBytes(Fmt f) => f == Fmt.Bc1 ? 3 : 4;

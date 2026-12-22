@@ -686,8 +686,6 @@ internal static unsafe partial class DrawRecipe
     /// writing as a dependent (<c>TexRegistry.AddDependent</c>) and be TOLD when the texture lands
     /// instead of re-resolving it every frame.</summary>
     internal static TexId Tex(int r, int s) => new(_texId[r * TexSlots + s]);
-    /// <summary>Is this slot's diffuse a PLT, i.e. does its record need the per-instance palette rows?</summary>
-    internal static bool TexIsPlt(int r, int s) => TexRegistry.KindOf(new TexId(_texId[r * TexSlots + s])) == TexKind.Plt;
     internal static string TexName(int r, int s) => _tex[r * TexSlots + s] ?? "";
 
     /// <summary>The recipe for node <paramref name="node"/> of <paramref name="model"/>, building it on first

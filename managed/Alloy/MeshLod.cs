@@ -133,10 +133,6 @@ internal static class MeshLod
         => RustHost.P19AsyncLodCullThresholds(On, Lod.Px1.V, Lod.Px2.V, Lod.Chars.V, Lod.PlayerFull.V,
                                               Lod.CharPx1.V, Lod.CharPx2.V, Lod.Bias.V);
 
-    /// <summary>Batch LOD selection for arrays of part radii and distances in one Rust call.</summary>
-    internal static int LevelBatch(ReadOnlySpan<float> radii, ReadOnlySpan<float> dists, float scale, Span<byte> outLevels)
-        => RustHost.P19AsyncLodLevelBatch(radii, dists, scale, Lod.Px1.V, Lod.Px2.V, Lod.Bias.V, outLevels);
-
     /// <summary>The two bound thresholds a SHADOW view's detail pick compares a caster against:
     /// <see cref="Level"/>'s curve with <paramref name="texel"/>, the view's world units per shadow texel, in
     /// place of the screen projection. 0/0 = every caster bakes the base run (detail off, or a view with no

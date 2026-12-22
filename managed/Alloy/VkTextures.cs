@@ -522,14 +522,6 @@ internal static class VkTextures
     /// <summary>The textures refused for room that wait to be placed again.</summary>
     internal static int Waiting => RustHost.P19TexVkParkedLen();
 
-    /// <summary>One line for the period report.</summary>
-    internal static string Line()
-    {
-        if (_s.Dev == null) return "";
-        RustVkTexStatsSnap st = RustHost.P19TexVkStatsSnap();
-        return $"VkTextures: {st.ByNameCount} mirrored ({st.Mirrored} made, {st.Refused} refused, {st.Evictions} evicted, {st.ParkedCount} waiting for room)";
-    }
-
     /// <summary>Oracle: the GL tokens glcorearb.h assigns, hand-written, against the seam formats they are.</summary>
     [SelfCheckSuite(SuitePhase.BeforeServices)]
     internal static bool SelfCheck(ExtenderLog log)

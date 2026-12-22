@@ -8,7 +8,7 @@ namespace CX.Alloy.Db;
 /// <see cref="DbId"/> for <c>this</c>. Game thread only, allocation-free, every setter marks its own record.
 /// <c>ShellPoseSync</c> is required for GUI attachments because game-side <c>CAurBehavior</c> writes placement
 /// straight into the shell interior; non-world scenes and objects with a game-side <c>CAurBehavior</c> are exempt
-/// from distance rate-banding (<see cref="RateWorldPass"/>).</summary>
+/// from distance rate-banding.</summary>
 public static unsafe partial class DbAnim
 {
     // ---- CAurObject slot 7: PlayAnimation(char const*, float, int, float) ----
