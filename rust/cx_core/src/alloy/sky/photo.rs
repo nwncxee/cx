@@ -18,6 +18,7 @@ use super::{FIELDS, Field, Group, SKY_FLOATS, SceneNow, SkySession, off};
 pub use super::photo_ui_gen::UI;
 
 pub mod animate;
+pub mod saved;
 use animate::Anim;
 
 /// How the Sky tab draws a field.
@@ -222,6 +223,8 @@ pub struct Photo {
     error: String,
     /// The animation: its timeline, transport and clock.
     anim: Anim,
+    /// What the last save or load left in a file ([`saved`]); `None` before either.
+    filed: Option<String>,
 }
 
 impl Default for Photo {
@@ -279,6 +282,7 @@ impl Photo {
             dirty: false,
             error: String::new(),
             anim: Anim::new(),
+            filed: None,
         }
     }
 

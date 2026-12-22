@@ -31,7 +31,7 @@ use crate::platform::sdl::{
 use crate::runtime::service::HostContext;
 use crate::services::camera::service::{CamSink, gate_name, mode_invert, mode_sens};
 use crate::services::camera::bridge::{
-    chat_wants_key, keyboard_free, notify_camera_cut, sync_free_cam_speed, ui_hit_test,
+    chat_wants_key, keyboard_free, notify_camera_cut, sync_free_cam_speed, ui_any_keyboard_owner, ui_hit_test,
 };
 use crate::services::{read_slot, read_trampoline, store_opt_fn};
 use crate::services::ui::{pointer_capture, ui_input};
@@ -530,7 +530,8 @@ unsafe extern "C" fn on_win_message(ev: isize) -> i32 {
             let sc = unsafe { raw.scancode() };
             let sym = unsafe { raw.sym() };
             let rep = unsafe { raw.repeat() };
-            let chat_busy = chat_wants_key();
+            // the chat, or a text box of CX's (the toolset's own name box is one): what is typed there flies nothing
+            let chat_busy = chat_wants_key() || ui_any_keyboard_owner();
             if sc == SC_ESCAPE && !chat_busy {
                 if down && rep == 0 {
                     leave(WHY_USER);

@@ -25,6 +25,8 @@ mod looks_tests;
 #[cfg(test)]
 mod photo_tests;
 #[cfg(test)]
+mod saved_tests;
+#[cfg(test)]
 mod tests;
 #[cfg(test)]
 mod timeline_tests;

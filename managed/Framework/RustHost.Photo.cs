@@ -135,6 +135,49 @@ public static unsafe partial class RustHost
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     internal static extern nuint cxrs_photo_ui_text(uint i, byte which, byte* buf, nuint cap);
 
+    /// <summary>The skies saved in the folder at <paramref name="dir"/>, read again: how many.</summary>
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern uint cxrs_photo_saved_open(byte* dir, nuint len);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern nuint cxrs_photo_saved_name(uint i, byte* buf, nuint cap);
+
+    /// <summary>Save (<paramref name="cmd"/> 0), load (1) or delete (2) the sky of that name: 1 done, 0 refused, 2 when
+    /// it would lose something and <paramref name="sure"/> is 0.</summary>
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern byte cxrs_photo_saved_do(byte cmd, byte* name, nuint len, byte sure);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern nuint cxrs_photo_saved_said(byte* buf, nuint cap);
+
+    /// <summary>The names of the skies saved in <paramref name="dir"/>. Allocates: read when the list is opened and
+    /// after a command.</summary>
+    internal static string[] PhotoSavedNames(string dir)
+    {
+        byte[] b = System.Text.Encoding.UTF8.GetBytes(dir);
+        uint n;
+        fixed (byte* p = b) n = cxrs_photo_saved_open(p, (nuint)b.Length);
+        var names = new string[n];
+        for (uint i = 0; i < n; i++)
+        {
+            byte[] buf = new byte[(int)cxrs_photo_saved_name(i, null, 0)];
+            fixed (byte* p = buf) cxrs_photo_saved_name(i, p, (nuint)buf.Length);
+            names[i] = System.Text.Encoding.UTF8.GetString(buf);
+        }
+        return names;
+    }
+
+    internal static byte PhotoSavedDo(byte cmd, string name, bool sure, out string said)
+    {
+        byte[] b = System.Text.Encoding.UTF8.GetBytes(name);
+        byte r;
+        fixed (byte* p = b) r = cxrs_photo_saved_do(cmd, p, (nuint)b.Length, sure ? (byte)1 : (byte)0);
+        byte[] buf = new byte[(int)cxrs_photo_saved_said(null, 0)];
+        fixed (byte* p = buf) cxrs_photo_saved_said(p, (nuint)buf.Length);
+        said = System.Text.Encoding.UTF8.GetString(buf);
+        return r;
+    }
+
     /// <summary>The look the tab draws over; empty for the server's sky. Allocates: read on entry.</summary>
     internal static string PhotoBase()
     {

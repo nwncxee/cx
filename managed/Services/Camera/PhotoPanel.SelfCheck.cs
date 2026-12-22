@@ -99,6 +99,12 @@ internal static unsafe partial class PhotoPanel
         check.Expect(Humanize("HCATHA") == "H'Catha" && Humanize("MOON2_COL") == "Selune 2 col"
                      && Humanize("COLORSPRAY_PLACE") == "Color Spray place", "a body's fields start with its name");
 
+        bool names = true;
+        foreach (string bad in new[] { "", "../x", "a/b", "nul", new string('x', 41) })
+            names &= RustHost.PhotoSavedDo(SavedSave, bad, sure: true, out string why) == 0 && why.Length > 0;
+        check.Expect(names, "a name that cannot be a file's saves nothing and says why");
+        check.Expect(!OnKey(KeyEscape, 0) && !InNameBox(0f, 0f), "with nothing typed the toolset takes no key");
+
         CheckStrip(check);
 
         log.Info(check.Ok ? "PhotoPanel.SelfCheck: passed" : "PhotoPanel.SelfCheck: FAILED");

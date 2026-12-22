@@ -56,6 +56,7 @@ pub mod pass_water;
 pub mod pass_world;
 pub mod photo_anim;
 pub mod photo_mode;
+pub mod photo_saved;
 pub mod pass_weather;
 pub mod pass_wx_surface;
 pub mod renderer_batches;

@@ -1059,7 +1059,7 @@ fn key_starts(parts: &[&str], prefix: &str) -> bool {
 
 /// A JSON number's value, or `None` for anything else (or a number `f64` cannot hold).
 #[cfg_attr(verus_keep_ghost, verifier::external)]
-fn number(n: &JsonNode, src: &str) -> Option<f64> {
+pub(super) fn number(n: &JsonNode, src: &str) -> Option<f64> {
     match n.kind {
         JsonKind::Num => n.raw(src).parse::<f64>().ok().filter(|v| v.is_finite()),
         _ => None,

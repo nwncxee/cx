@@ -102,8 +102,8 @@ internal static unsafe partial class PhotoPanel
 
     private static bool Anim(uint cmd, int arg = 0, double v = 0) => RustHost.cxrs_photo_anim_do(cmd, arg, v) == 1;
 
-    /// <summary>The Animate button in the toolset's header.</summary>
-    private static void AnimateButton(VertexBatch b, Skin? skin, GlyphAtlas small, float x0, float cy, float x1)
+    /// <summary>The Animate button in the toolset's header; where it ends.</summary>
+    private static float AnimateButton(VertexBatch b, Skin? skin, GlyphAtlas small, float x0, float cy, float x1)
     {
         bool on = S.Strip.V.On != 0;
         float w = MathF.Round(UiText.Measure(small, "Animate") + 2f * S.Pad), bx1 = MathF.Min(x0 + w, x1);
@@ -112,6 +112,7 @@ internal static unsafe partial class PhotoPanel
         if (hot)
             Hover("photo:animate", "Bring the sky to life: a timeline along the bottom of the screen. Run the time of day, or set keys " +
                   "and play from one sky to the next.", x0, cy, cy + S.RowH);
+        return bx1;
     }
 
     /// <summary>Rust's state of the animation, into the preallocated copy.</summary>
