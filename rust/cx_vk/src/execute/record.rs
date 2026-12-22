@@ -1675,8 +1675,8 @@ fn copy_to_buffer(sh: &Shared, b: &mut Backend, cx: Ctx, c: &CopyToBufferCmd) ->
         refuse!(b, "CopyImageToBuffer: {sl} {why}");
     }
     let bytes = vk_level_bytes(s.desc.kind, s.desc.fmt, c.w, c.h, 1, 0);
-    if !update::in_words(c.offset, bytes, size) {
-        refuse!(b, "CopyImageToBuffer: {bytes} bytes at {} of {dl}'s {size}, or not on a word", c.offset);
+    if !update::image_block_fits(c.offset, bytes, size) {
+        refuse!(b, "CopyImageToBuffer: {bytes} bytes at {} are outside {dl}'s {size}, or start off a word", c.offset);
     }
     transition(b, c.src, vk::ImageLayout::TRANSFER_SRC_OPTIMAL, false);
     barriers::use_buffer(b, c.dst, crate::types::Access::CopyDst);
@@ -1695,7 +1695,7 @@ fn copy_to_buffer(sh: &Shared, b: &mut Backend, cx: Ctx, c: &CopyToBufferCmd) ->
         image_extent: vk::Extent3D { width: c.w as u32, height: c.h as u32, depth: 1 },
     };
     // SAFETY: `cx.cmd` is recording outside rendering; the image is live in TRANSFER_SRC_OPTIMAL after the flush,
-    // the block lies inside it, and the packed bytes lie inside the live buffer on a word.
+    // the block lies inside it, and the packed bytes lie inside the live buffer from a word.
     unsafe { sh.gpu.device.cmd_copy_image_to_buffer(cx.cmd, s.image, vk::ImageLayout::TRANSFER_SRC_OPTIMAL, db, &[region]) };
     barriers::use_buffer(b, c.dst, crate::types::Access::HostRead);
     Ok(())
