@@ -9,6 +9,7 @@ pub mod db_scene;
 pub mod db_table;
 pub mod draw_recipe;
 pub mod emitter_pool;
+pub mod fluid_hull;
 pub mod fluid_water;
 pub mod hit_grid;
 pub mod lightmap_pack;

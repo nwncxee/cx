@@ -24,14 +24,14 @@ internal struct RustAlloyUboKinds { private BufferBinding _e; }
 internal struct RustAlloySsboKinds { private BufferBinding _e; }
 
 /// <summary>The frame's sampled images by <c>VkSampledKind</c>.</summary>
-[InlineArray(34)]
+[InlineArray(35)]
 internal struct RustAlloySampledKinds { private ImageBinding _e; }
 
 /// <summary>The stand-ins by <c>VkStandInKind</c>.</summary>
 [InlineArray(8)]
 internal struct RustAlloyStandIns { private ImageBinding _e; }
 
-/// <summary>The frame's resources by kind, matching <c>cx_alloy::colour::FrameBinds</c> (1168 bytes; checked against
+/// <summary>The frame's resources by kind, matching <c>cx_alloy::colour::FrameBinds</c> (1184 bytes; checked against
 /// <c>cxrs_alloy_colour_abi_size</c> by <c>SkyStage.SelfCheck</c>), filled by <c>AlloyRenderer.VkRustBinds</c>. A null
 /// entry is a resource not live this frame: the bind takes the zero buffer or the stand-in, except the pass and
 /// engine blocks, which a program that reads them cannot draw without.</summary>

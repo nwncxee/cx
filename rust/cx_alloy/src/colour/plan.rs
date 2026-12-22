@@ -69,8 +69,9 @@ pub mod sampled {
     pub const LOCAL_DYN_SHADOW: u8 = 9;
     /// The deferred walk's surface record: bound only to the draws that inherit it, which the shim says per bind.
     pub const LIGHT_REC: u8 = 10;
-    pub const CUSTOM_NAME: u8 = 33;
-    pub const KINDS: usize = 34;
+    /// The last kind: `KINDS` follows it, and the shim's self-check holds its enum to the same count.
+    pub const CUSTOM_NAME: u8 = 34;
+    pub const KINDS: usize = CUSTOM_NAME as usize + 1;
 
     /// Read through the comparison sampler when the declaration's type is a `*Shadow` one, else raw.
     pub const fn shadowed(kind: u8) -> bool {
@@ -124,7 +125,7 @@ pub fn usable(plan: &[PlanEntry]) -> bool {
     n[0] <= UNIFORM_SLOTS && n[1] <= STORAGE_SLOTS && n[2] <= IMAGE_SLOTS && n[3] <= SAMPLED_SLOTS
 }
 
-/// The frame's resources by kind (C# mirror `RustAlloyFrameBinds`, 1168 bytes), filled by the shim once per pass
+/// The frame's resources by kind (C# mirror `RustAlloyFrameBinds`, 1184 bytes), filled by the shim once per pass
 /// call with the kinds the call's programs read. Slots are ignored: each entry is placed on the declaration's.
 /// - `ubo[ZERO]` is the zero uniform buffer and `ssbo[ZERO]` the zero storage buffer, every fallback's;
 /// - `ubo[PASS]` / `ubo[ENGINE]`: the staged block in the arena, or a null buffer when it could not be staged,

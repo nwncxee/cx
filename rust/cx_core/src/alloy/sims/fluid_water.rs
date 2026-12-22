@@ -4575,7 +4575,7 @@ fn clip_segment_2d(
 
 #[cfg_attr(verus_keep_ghost, verifier::external)]
 #[allow(clippy::too_many_arguments)]
-fn stamp_supercover_segment(
+pub(super) fn stamp_supercover_segment(
     out_mask: &mut [u8],
     grid_res: u32,
     obs_ox: f32,

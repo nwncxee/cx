@@ -190,6 +190,9 @@ internal static class TextureSlots
     internal const uint FluidVel = 23;
     /// <summary>Compute-only 128x128 Red-Black SOR pressure buffer (<c>uFlNsPres</c>, RG32F) for the Navier-Stokes solver.</summary>
     internal const uint FluidNsPres = 24;
+    /// <summary>The dry interiors of boats and ships (<c>uFlHull</c>, RG8), read by <c>cx_flwater_fs</c>,
+    /// <c>cx_flwet_cs</c> and <c>cx_flpart_cs</c>. <see cref="FluidNsPres"/>'s unit: only the Navier-Stokes stages read that one.</summary>
+    internal const uint FluidHull = FluidNsPres;
     /// <summary>Compute-only 128x128 divergence RHS + symmetric open-neighbor bitmask (<c>uFlNsDiv</c>, RG32F) for the Navier-Stokes solver.</summary>
     internal const uint FluidNsDiv = 25;
     /// <summary>The baked tile lights' volume (<c>uLightVol</c>) in the deferred walk.

@@ -11,6 +11,8 @@ const float CX_FL_OBS_Z_ABOVE     = 10.0;
 const float CX_FL_OBS_SLAB_ABOVE  = 0.60;
 const float CX_FL_WALL_HEIGHT_MAX = 6.375;
 const float CX_FL_OBS_RES         = 512.0;
+const float CX_FL_HULL_RES        = 1024.0;
+const float CX_FL_HULL_CAP_STEP   = 0.05;
 
 layout(std140, binding = 6) uniform CxFluid
 {
