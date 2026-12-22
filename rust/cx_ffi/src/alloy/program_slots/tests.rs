@@ -21,6 +21,7 @@ fn taken(b: P16GlslBuf) -> Vec<u8> {
 #[test]
 fn bad_arguments_are_refused() {
     let mut two = ProgOut::default();
+    let mut pass = StagePassOut::default();
     let mut out = P16GlslBuf::default();
     let bad = HostedIn { fs: BAD_TEXT, images: NONE, native: 0 };
     let odd = null::<HostedIn>().wrapping_byte_add(1);
@@ -49,8 +50,13 @@ fn bad_arguments_are_refused() {
         assert_eq!(cxrs_prog_weighted(null(), 1, 0, &mut out), 0);
         assert_eq!(cxrs_prog_weighted(&[NONE, BAD_TEXT], 1, 0, &mut out), 0);
         assert_eq!(cxrs_prog_weighted(&[NONE, NONE], 1, 0, null_mut()), 0);
+        assert_eq!(cxrs_prog_load_stage_pass(null(), &[NONE; 3], 0, null_mut()), 0);
+        assert_eq!(cxrs_prog_load_stage_pass(null(), &[NONE; 3], 0, &mut pass), 0, "no device");
+        assert_eq!(cxrs_prog_load_stage_pass(null(), null(), 0, &mut pass), 0);
+        assert_eq!(cxrs_prog_stage_pass_text(&[NONE, BAD_TEXT, NONE], 0, &mut out), 0);
+        assert_eq!(cxrs_prog_stage_pass_text(&[NONE; 3], 0, null_mut()), 0);
     }
-    assert!(out.ptr.is_null() && [two.lost, two.declared, two.layout].iter().all(|b| b.ptr.is_null()));
+    assert!(out.ptr.is_null() && [two.lost, two.declared, two.layout, pass.made.declared].iter().all(|b| b.ptr.is_null()));
 }
 
 #[test]

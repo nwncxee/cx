@@ -256,8 +256,11 @@ impl Source for Live {
     }
 
     fn module(&mut self, resref: &str) -> Option<Vec<u8>> {
-        let got = self.ask(KIND_SHD, resref);
-        got.bytes.filter(|b| got.says & SAYS_MODULES != 0 && spirv_is_module(b))
+        // not kept with the texts: it is asked for once a build, and only where one is taken
+        if !self.says(SAYS_MODULES) {
+            return None;
+        }
+        self.ask(KIND_SHD, resref).bytes.filter(|b| spirv_is_module(b))
     }
 
     fn hush(&mut self, quiet: bool) -> bool {

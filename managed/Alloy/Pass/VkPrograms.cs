@@ -403,7 +403,7 @@ internal static class VkPrograms
         VkProgramText oitReact = SlotPrograms.Text(RustHost.PassOit, RustHost.OitSlotReact);
         check.Expect(oitReact.Error == null, $"VkPrograms oit resolve (reactive) translates cleanly ({oitReact.Error})");
         VkGlsl.Compiles(check, "VkPrograms oit resolve (reactive)", oitReact);
-        string oitCsSrc = ShaderStages.WithDefine(RustHost.ShdTokens(ShaderSource.Get("cx_oitresolve_cs.glsl")), "CX_OITRESOLVE_GROUP 16");
+        string oitCsSrc = SlotPrograms.Text(RustHost.PassOit, RustHost.OitSlotComposite, new ProgAt(16)).Cs;
         byte[]? oitCsSpv = VulkanToolchain.Compile(VkBackend.Translate(oitCsSrc), "vk oit resolve compute check",
                                                    ShaderStage.Compute, out string oitCsErr);
         check.Expect(oitCsSpv != null, $"cx_oitresolve_cs translates and compiles to SPIR-V ({oitCsErr})");

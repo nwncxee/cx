@@ -8,10 +8,12 @@ use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use cx_core::alloy::pass::{hdr_space, ssr};
+use cx_core::alloy::pass::{deferred, hdr_space, probe, ssr};
 use cx_core::alloy::shader::Log;
 use cx_core::alloy::shader::authored::{self, Kind};
-use cx_core::alloy::shader::dispatch::{self, At, Dispatch, From, Made, Plain, Resolved, Text, Who};
+use cx_core::alloy::shader::dispatch::{
+    self, AIR_DIV, At, Dispatch, From, Made, Plain, REC_CAP_DEFINE, Resolved, Text, WAVE, Who,
+};
 use cx_core::alloy::shader::program::DeviceOpts;
 use cx_core::graphics::vk::glsl::GlslProgramOut;
 use cx_core::graphics::vk::glsl::types::{GLSL_LOOSE_BINDING, VK_UNIFORM_BASE};
@@ -24,9 +26,13 @@ use super::slots;
 use super::source::{self as chain, HostLog, with_chain, with_chain_if_here};
 use crate::device::PassDevice;
 use crate::{
-    PASS_BLOOM, PASS_CASTER_GATHER, PASS_CULL, PASS_HDR_SPACE, PASS_MOTION, PASS_SSAO, PASS_SSR,
+    PASS_AIR, PASS_BLOOM, PASS_CASTER_GATHER, PASS_CULL, PASS_DEFERRED, PASS_FOG, PASS_HDR_SPACE, PASS_LIGHT_GRID,
+    PASS_LIGHTMAP, PASS_MOTION, PASS_OIT, PASS_OWNED, PASS_PROBE, PASS_SKY_VIEW, PASS_SSAO, PASS_SSR, PASS_WEATHER,
+    PASS_WX_SURFACE,
 };
-use crate::{bloom, caster_gather, cull, motion, ssao, status};
+use crate::{
+    air, bloom, caster_gather, cull, fog, light_grid, lightmap, motion, oit, sky_view, ssao, status, weather,
+};
 
 /// The dispatch slot `slot` of `pass` holds; `None` for one that is not a slot of the kind loaded here.
 pub fn find(pass: u8, slot: u32) -> Option<Dispatch> {
@@ -69,12 +75,101 @@ pub fn find(pass: u8, slot: u32) -> Option<Dispatch> {
         (PASS_SSR, ssr::SLOT_HIZ_HALF) => Dispatch::chained("vk ssr hi-Z half", SPD, Plain::HiZHalf, false),
         (PASS_SSR, ssr::SLOT_MIP) => Dispatch::chained("vk ssr colour chain", SPD, Plain::File, true),
         (PASS_SSR, ssr::SLOT_DRY) => plain(Who::Renderer, "vk ssr dry scan", Plain::DryScan),
+        (PASS_DEFERRED, deferred::SLOT_SHADOW) => {
+            Dispatch::defined("vk deferred shadow record", "cx_defshadow_cs", "", WAVE)
+        }
+        (PASS_DEFERRED, deferred::SLOT_WALK) => Dispatch::held("vk deferred walk", WALK),
+        (PASS_DEFERRED, deferred::SLOT_FILM) => Dispatch::defined("vk deferred film", WALK, "CX_FILM_PASS 1", ""),
+        (PASS_DEFERRED, deferred::SLOT_DEBT) => Dispatch::defined("vk mover debt", "cx_moverdebt", "", WAVE),
+        (PASS_DEFERRED, deferred::SLOT_SUN) => Dispatch::held("vk deferred sun", "cx_defsun_cs"),
+        (PASS_DEFERRED, deferred::SLOT_INLOOP) => {
+            Dispatch::defined("vk deferred in-loop taps", WALK, "CX_SH_INLOOP 1", "")
+        }
+        (PASS_DEFERRED, deferred::SLOT_WAVE) => {
+            Dispatch::defined("vk deferred walk with wave lockstep", WALK, WAVE, "")
+        }
+        (PASS_DEFERRED, deferred::SLOT_WAVE_FILM) => {
+            Dispatch::defined("vk deferred film with wave lockstep", WALK, "CX_FILM_PASS 1\nCX_WALK_WAVE 1", "")
+        }
+        (PASS_LIGHT_GRID, light_grid::SLOT_CLUSTER) => Dispatch::held("vk froxel build", "cx_cluster_cs"),
+        (PASS_LIGHT_GRID, light_grid::SLOT_VOLUME) => Dispatch::held("vk light volume fill", "cx_lightvol_c"),
+        (PASS_OIT, oit::SLOT_COMPOSITE) => {
+            let sided = Plain::Sided("CX_OITRESOLVE_GROUP");
+            Dispatch::plain(Who::Renderer, "vk oit resolve compute", "cx_oitresolve_cs", sided)
+        }
+        (PASS_OIT, oit::SLOT_FOLIAGE) => Dispatch::held("vk oit foliage light", "cx_oitfol_cs"),
+        (PASS_OIT, oit::SLOT_FOLIAGE_WAVE) => {
+            Dispatch::defined("vk oit foliage light (wave)", "cx_oitfol_cs", WAVE, "")
+        }
+        (PASS_LIGHTMAP, lightmap::SLOT_ENCODER) => {
+            Dispatch::defined("vk lightmap encoder", "cx_bakeenc_c", "CX_BAKEENC_LAYER 1", "")
+        }
+        (PASS_FOG, fog::SLOT_LIGHT) => Dispatch::held("vk vfog light", "cx_vfog_cs"),
+        (PASS_FOG, fog::SLOT_SUM) => Dispatch::held("vk vfog integrate", "cx_vfogsum_cs"),
+        (PASS_WEATHER, weather::SLOT_CULL) => {
+            Dispatch::defined("vk weather cull", "cx_wx_cull_cs", REC_CAP_DEFINE, "CX_WX_WAVE 1")
+        }
+        (PASS_WX_SURFACE, n) => {
+            let (label, file) = *SURFACE.get(n as usize)?;
+            Dispatch::held(label, file)
+        }
+        (PASS_AIR, air::SLOT_DUST) => Dispatch::defined("vk air dust", "cx_airdust_cs", AIR_DIV, ""),
+        (PASS_SKY_VIEW, sky_view::SLOT_BAKE) => Dispatch::untold("vk sky bake", "cx_skybake", false),
+        (PASS_PROBE, probe::SLOT_BOX) => Dispatch::untold("vk probe box chain", "cx_probe_box_c", false),
+        (PASS_PROBE, probe::SLOT_GGX) => Dispatch::untold("vk probe GGX prefilter", "cx_probe_ggx", true),
+        (PASS_PROBE, probe::SLOT_SH) => Dispatch::untold("vk probe SH9 projection", "cx_probe_sh", false),
+        (PASS_OWNED, OWNED_GRASS) => {
+            Dispatch { label: "vk grass scatter", file: "cx_grass_c", who: Who::Renderer, made: Made::Scatter }
+        }
+        (PASS_OWNED, n) => {
+            let (label, file) = *OWNED.get(n as usize)?;
+            Dispatch::held(label, file)
+        }
         _ => return None,
     })
 }
 
-/// The single-pass downsampler.
+/// The single-pass downsampler, and the deferred walk.
 const SPD: &str = "cx_spd_c";
+const WALK: &str = "cx_deferred_cs";
+
+/// The weather surface's stages, by slot.
+const SURFACE: [(&str, &str); 7] = [
+    ("vk weather map scatter", "cx_wx_scat_c"),
+    ("vk weather map integrate", "cx_wx_int_c"),
+    ("vk weather shelter cache", "cx_wx_shel_c"),
+    ("vk weather noise tile", "cx_wx_noise_c"),
+    ("vk weather ripple tile", "cx_wx_ripl_c"),
+    ("vk weather snow downsample", "cx_wx_snowdn_c"),
+    ("vk weather snow blur", "cx_wx_snowblur_c"),
+];
+
+/// The grass's scatter, in [`PASS_OWNED`] past the stages of [`OWNED`].
+const OWNED_GRASS: u8 = OWNED.len() as u8;
+
+/// The dispatches the shim records itself, by their slot in [`PASS_OWNED`] (the shim's `ProgOwned`).
+const OWNED: [(&str, &str); 20] = [
+    ("vk weather splash prepass", "cx_splash_cs"),
+    ("vk mover debt apply", "cx_moverapply"),
+    ("vk fluid fft init", "cx_flfft_init_cs"),
+    ("vk fluid fft spec", "cx_flfft_spec_cs"),
+    ("vk fluid fft h", "cx_flfft_h_cs"),
+    ("vk fluid fft v", "cx_flfft_v_cs"),
+    ("vk fluid fft pack", "cx_flfft_pack_cs"),
+    ("vk fluid obstacle", "cx_flobs_cs"),
+    ("vk fluid obs diffuse", "cx_flobs_diff_cs"),
+    ("vk fluid obs apply", "cx_flobs_up_cs"),
+    ("vk fluid flow iter", "cx_flflow_it_cs"),
+    ("vk fluid flow grad", "cx_flflow_gr_cs"),
+    ("vk fluid ns adv", "cx_flns_adv_cs"),
+    ("vk fluid ns div", "cx_flns_div_cs"),
+    ("vk fluid ns sor", "cx_flns_sor_cs"),
+    ("vk fluid ns prj", "cx_flns_prj_cs"),
+    ("vk fluid rip", "cx_flrip_cs"),
+    ("vk fluid ground wet", "cx_flwet_cs"),
+    ("vk fluid particles cs", "cx_flpart_cs"),
+    ("vk fluid bob", "cx_flbob_cs"),
+];
 
 /// What the host fills and binds of a dispatch it records itself.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -111,6 +206,14 @@ pub struct Offer<'a> {
     pub layout: &'a Layout,
     /// There is no other text after it, so a refusal is for good.
     pub last: bool,
+}
+
+/// Adds `binding` to a layout's `slots`, counting past what they hold.
+pub fn note(slots: &mut [u32], n: &mut i32, binding: u32) {
+    if let Some(s) = slots.get_mut(*n as usize) {
+        *s = binding;
+    }
+    *n += 1;
 }
 
 /// How a load went.
@@ -251,7 +354,7 @@ fn hand(dev: Option<&impl PassDevice>, pass: u8, slot: u32, o: &Offer) -> u8 {
 }
 
 /// Makes a pipeline of `o` for a caller that owns it, as the pass's own load would.
-fn own(dev: Option<&impl PassDevice>, pass: u8, slot: u32, o: &Offer, pipe: &mut PipelineId) -> u8 {
+pub(super) fn own(dev: Option<&impl PassDevice>, pass: u8, slot: u32, o: &Offer, pipe: &mut PipelineId) -> u8 {
     if let Some(code) = slots::seam(pass, slot, o.label, o.a, o.b, o.last) {
         return code;
     }
@@ -295,16 +398,17 @@ pub fn load(
     Loaded { pipe, ..out }
 }
 
-/// Dispatch slot `slot` of `pass` made at `at` and out of `from`, as Vulkan GLSL; an error in its place says why there is
-/// none. Any thread: off the game's the chain is empty.
-pub fn text(pass: u8, slot: u32, at: At, from: From, device: DeviceOpts) -> Option<GlslProgramOut> {
+/// Dispatch slot `slot` of `pass` made at `at` and out of `from`, as Vulkan GLSL, and whether an override was stood down on
+/// the way; an error in its place says why there is none. Any thread: off the game's the chain is empty.
+pub fn text(pass: u8, slot: u32, at: At, from: From, device: DeviceOpts) -> Option<(GlslProgramOut, bool)> {
     let d = find(pass, slot)?;
     let sizes = chain::sizes();
     let r = with_chain_if_here(false, |c| dispatch::resolve(&d, at, from, &sizes, c, &mut HostLog));
-    Some(match r.text {
+    let made = match r.text {
         Some(t) => dispatch::translate(&d, &t, device),
         None => GlslProgramOut { error: Some("record contract".into()), ..GlslProgramOut::default() },
-    })
+    };
+    Some((made, r.stood_down))
 }
 
 #[cfg(test)]

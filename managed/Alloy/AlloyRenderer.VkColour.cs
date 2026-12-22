@@ -627,20 +627,26 @@ public sealed unsafe partial class AlloyRenderer
             if (VkDefText(resref, define, label, log, over, out _, pushTail, embeddedOnly) is ({ } t, _) && t.Error == null)
                 batch.Add((VkBackend.Translate(t.Cs), label, ShaderStage.Compute));
         }
-        AddDef(DeferredShadows.ShdCs, VkDefWaveOr(vk, null), "vk deferred shadow record");
-        AddDef(DeferredLights.ShdCs, null, "vk deferred walk");
-        AddDef(DeferredLights.ShdCs, "CX_FILM_PASS 1", "vk deferred film");
-        AddDef(ShdOitFolCs, null, "vk oit foliage light");
+        void AddDispatch(byte pass, uint slot, string label)
+        {
+            VkProgramText t = SlotPrograms.Text(pass, slot, new ProgAt(Wave: vk.WaveOps), live: !embeddedOnly, out bool stoodDown);
+            if (stoodDown) NotePassShaderFallback(label);
+            if (t.Error == null) batch.Add((VkBackend.Translate(t.Cs), label, ShaderStage.Compute));
+        }
+        AddDispatch(RustHost.PassDeferred, RustHost.DefSlotShadow, "vk deferred shadow record");
+        AddDispatch(RustHost.PassDeferred, RustHost.DefSlotWalk, "vk deferred walk");
+        AddDispatch(RustHost.PassDeferred, RustHost.DefSlotFilm, "vk deferred film");
+        AddDispatch(RustHost.PassOit, RustHost.OitSlotFoliage, "vk oit foliage light");
         if (vk.WaveOps)
         {
-            AddDef(DeferredLights.ShdCs, VkDefWave, "vk deferred walk with wave lockstep");
-            AddDef(DeferredLights.ShdCs, "CX_FILM_PASS 1\n" + VkDefWave, "vk deferred film with wave lockstep");
-            AddDef(ShdOitFolCs, VkDefWave, "vk oit foliage light with wave lockstep");
+            AddDispatch(RustHost.PassDeferred, RustHost.DefSlotWave, "vk deferred walk with wave lockstep");
+            AddDispatch(RustHost.PassDeferred, RustHost.DefSlotWaveFilm, "vk deferred film with wave lockstep");
+            AddDispatch(RustHost.PassOit, RustHost.OitSlotFoliageWave, "vk oit foliage light with wave lockstep");
         }
-        AddDef(MoverDebt.ShdCs, VkDefWaveOr(vk, null), "vk mover debt");
-        AddDef(AlloyLights.ShdClusterCs, null, "vk froxel build");
-        AddDef(ShdLightVol, null, "vk light volume fill");
-        AddDef("cx_bakeenc_c", "CX_BAKEENC_LAYER 1", "vk lightmap encoder");
+        AddDispatch(RustHost.PassDeferred, RustHost.DefSlotDebt, "vk mover debt");
+        AddDispatch(RustHost.PassLightGrid, RustHost.LightGridSlotCluster, "vk froxel build");
+        AddDispatch(RustHost.PassLightGrid, RustHost.LightGridSlotVolume, "vk light volume fill");
+        AddDispatch(RustHost.PassLightmap, RustHost.LightmapSlotEncoder, "vk lightmap encoder");
         AddDef("cx_probe_box_c", null, PipeFeatures.Probe + "box chain");
         AddDef("cx_probe_ggx", null, PipeFeatures.Probe + "GGX prefilter", VkProbeGgxTail());
         AddDef("cx_probe_sh", null, PipeFeatures.Probe + "SH9 projection");

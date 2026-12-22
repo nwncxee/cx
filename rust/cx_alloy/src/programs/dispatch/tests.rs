@@ -178,7 +178,7 @@ fn every_dispatch_translates_and_names_its_pass() {
         for slot in (0..64).filter(|&s| find(pass, s).is_some()) {
             assert!(slots::find(pass, slot).is_none(), "{pass}.{slot} is loaded one way");
             for wave in [false, true] {
-                let t = text(pass, slot, At { wave, ..AT }, From::Embedded, DeviceOpts::default()).unwrap();
+                let t = text(pass, slot, At { wave, ..AT }, From::Embedded, DeviceOpts::default()).unwrap().0;
                 assert_eq!(t.error, None, "{pass}.{slot}");
                 assert!(t.cs.contains("#version") || t.fs.contains("#version"), "{pass}.{slot}");
             }
@@ -189,7 +189,7 @@ fn every_dispatch_translates_and_names_its_pass() {
 }
 
 /// The dispatches the table holds.
-const COUNT: usize = 17;
+const COUNT: usize = 17 + 14 + 15 + 21;
 
 /// A pass on a device: what it holds of a load, what it asks for again, and what a caller that owns the pipeline gets.
 #[test]

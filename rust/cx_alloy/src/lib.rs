@@ -135,7 +135,7 @@ pub const PASS_SSAO: u8 = 1;
 pub const PASS_MOTION: u8 = 2;
 pub const PASS_BLOOM: u8 = 3;
 pub const PASS_FOG: u8 = 4;
-/// The sky bake loads through `cxrs_alloy_sky_view_load` (its program carries a reflected layout); it drops here.
+/// The sky bake ([`sky_view`]): one compute slot.
 pub const PASS_SKY_VIEW: u8 = 10;
 /// The caster cull's two embedded stages (slots `caster_gather::SLOT_VIEW`, `SLOT_LAYER`).
 pub const PASS_CASTER_GATHER: u8 = 11;
@@ -179,13 +179,14 @@ pub const PASS_COVER: u8 = 61;
 pub const PASS_SSR: u8 = 62;
 /// The HDR colour-space bracket ([`hdr_space`]): one compute slot.
 pub const PASS_HDR_SPACE: u8 = 63;
-/// The environment probe ([`probe`]): three compute slots, loaded through `cxrs_alloy_probe_load` (each carries a
-/// reflected layout); they drop here.
+/// The environment probe ([`probe`]): three compute slots.
 pub const PASS_PROBE: u8 = 64;
 /// The highlight's full-screen draws ([`highlight`]): three reflected slots.
 pub const PASS_HIGHLIGHT: u8 = 65;
 /// The GUI pass ([`gui`]).
 pub const PASS_GUI: u8 = 70;
+/// No pass: the dispatches the shim still records, each a pipeline of its own ([`programs::slots::Form::Owned`]).
+pub const PASS_OWNED: u8 = 71;
 
 /// Loads one dispatch slot of `pass`. 0 or a refusal code; [`status::BAD_SLOT`] for an unknown pass or slot.
 pub fn load_program(dev: &impl PassDevice, pass: u8, slot: u8, o: &programs::dispatch::Offer) -> u8 {
@@ -195,6 +196,8 @@ pub fn load_program(dev: &impl PassDevice, pass: u8, slot: u8, o: &programs::dis
         PASS_MOTION => motion::MOTION.lock().load_program(dev, slot, a, b, last),
         PASS_BLOOM => bloom::BLOOM.lock().load_program(dev, slot, a, b, last),
         PASS_FOG => fog::FOG.lock().load_program(dev, slot, a, b, last),
+        PASS_SKY_VIEW => sky_view::SKY_VIEW.lock().load_program(dev, a, &sky_view::SkyLayout::of(o), last),
+        PASS_PROBE => probe::PROBE.lock().load_program(dev, slot, a, &probe::ProbeLayout::of(o), last),
         PASS_CASTER_GATHER => caster_gather::CASTER_GATHER.lock().load_program(dev, slot, a),
         PASS_CULL => cull::CULL.lock().load_program(dev, slot, a),
         PASS_DEFERRED => deferred::DEFERRED.lock().load_program(dev, slot, a, b, last),

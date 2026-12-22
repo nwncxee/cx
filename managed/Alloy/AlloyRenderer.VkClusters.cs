@@ -135,7 +135,7 @@ public sealed unsafe partial class AlloyRenderer
             fixed (RustAlloyClusterFrame* pf = &f) st = RustHost.cxrs_alloy_light_grid_cluster_begin(vk.Handle, pf, &o);
             _vkcl.Grid = o.View;
             if (st == RustHost.PassReady) break;
-            if (st == RustHost.PassNeedPrograms) VkClusterLoad(vk, c, log);
+            if (st == RustHost.PassNeedPrograms) VkClusterLoad(vk, c);
             else if (st != RustHost.PassNeedRoom
                      || !vk.MakeRoom((long)f.Clusters * f.Cap * sizeof(uint), ref evictions, ref lastTry))
                 return null;
@@ -173,22 +173,11 @@ public sealed unsafe partial class AlloyRenderer
         return true;
     }
 
-    /// <summary>The build stage Rust asked for, compiled and handed over with its reflection kept here: it ends loaded
-    /// or refused, so the next begin does not ask again. Cold: once per device and shader reload.</summary>
-    private static void VkClusterLoad(VkBackend vk, VkClusterState c, ExtenderLog log)
+    /// <summary>The build stage Rust asked for, loaded, with its reflection kept here: it ends loaded or refused, so the next
+    /// begin does not ask again. Cold: once per device and shader reload.</summary>
+    private static void VkClusterLoad(VkBackend vk, VkClusterState c)
     {
-        c.Build = VkDefBuild(vk, AlloyLights.ShdClusterCs, null, "vk froxel build", log,
-                             ShaderResource.Override(AlloyLights.ShdClusterCs, log), out _, default,
-                             (spirv, last) => VkLightGridLoad(vk, RustHost.LightGridSlotCluster, spirv, last));
-        if (c.Build == null) VkLightGridLoad(vk, RustHost.LightGridSlotCluster, [], true);
+        c.Build = VkDefLoaded(vk, RustHost.PassLightGrid, RustHost.LightGridSlotCluster);
         vk.WakeLinkerIfQueued();   // a pipeline linked from libraries left its optimised link queued
-    }
-
-    /// <summary>One light-grid stage's SPIR-V to Rust; <paramref name="last"/>: no other text to try, so a refusal is final.</summary>
-    private static bool VkLightGridLoad(VkBackend vk, byte slot, byte[] spirv, bool last)
-    {
-        fixed (byte* p = spirv)
-            return RustHost.cxrs_alloy_program_load(vk.Handle, RustHost.PassLightGrid, slot, p, (nuint)spirv.Length, null, 0,
-                                                    last ? (byte)1 : (byte)0) == 0;
     }
 }

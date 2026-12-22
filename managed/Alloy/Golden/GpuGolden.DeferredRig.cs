@@ -1,6 +1,7 @@
 using System;
 using System.Numerics;
 using System.Runtime.InteropServices;
+using System.Text;
 using CX.Framework;
 using CX.Graphics;
 using CX.Graphics.Rhi;
@@ -155,15 +156,29 @@ public sealed unsafe partial class AlloyRenderer
         }
     }
 
+    /// <summary>The scene's walk: slot <paramref name="slot"/>, over the scene's own text of it where it has one.</summary>
+    private static VkDefStage? RigWalk(VkBackend vk, byte slot, DeferredRigScene sc)
+    {
+        Func<string, ushort, byte[]?>? saved = ShaderResource.FreshLooseOverride;
+        try
+        {
+            if (sc.WalkOverride is { } text)
+                ShaderResource.FreshLooseOverride = (r, type) => type == ShaderResource.ResTypeShd && r == DeferredLights.ShdCs ? Encoding.UTF8.GetBytes(text) : null;
+            VkDefStage? walk = VkDefOwned(vk, RustHost.PassDeferred, slot);
+            sc.WalkFromContent = sc.WalkOverride != null && walk is { External: true };
+            return walk;
+        }
+        finally { ShaderResource.FreshLooseOverride = saved; }
+    }
+
     /// <summary>The scene's HDR target after the walk and the film pass, as RGBA halves widened to floats, row by
     /// row from the top; null (logged) when a stage or a resource was refused.</summary>
     internal static float[]? DeferredRig(VkBackend vk, DeferredRigScene sc, ExtenderLog log)
     {
-        string? wave = sc.Wave && !sc.NoWave ? VkDefWaveOr(vk, null) : null;
-        VkDefStage? walk = VkDefBuild(vk, DeferredLights.ShdCs, wave, "rig walk", log, sc.WalkOverride, out sc.WalkFromContent);
-        VkDefStage? film = VkDefBuild(vk, DeferredLights.ShdCs, sc.Wave && !sc.NoWave ? VkDefWaveOr(vk, "CX_FILM_PASS 1") : "CX_FILM_PASS 1",
-                                      "rig film", log, null, out _);
-        VkDefStage? build = VkDefBuild(vk, AlloyLights.ShdClusterCs, null, "rig froxel build", log, null, out _);
+        bool wave = sc.Wave && !sc.NoWave && vk.WaveOps;
+        VkDefStage? walk = RigWalk(vk, wave ? RustHost.DefSlotWave : RustHost.DefSlotWalk, sc);
+        VkDefStage? film = VkDefOwned(vk, RustHost.PassDeferred, wave ? RustHost.DefSlotWaveFilm : RustHost.DefSlotFilm);
+        VkDefStage? build = VkDefOwned(vk, RustHost.PassLightGrid, RustHost.LightGridSlotCluster);
         PipelineId fill = vk.CreateCompute(RigFillText(), "rig fill");
         var f = new RigFrame();
         float[]? got = null;

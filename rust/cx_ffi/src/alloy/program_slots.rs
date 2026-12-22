@@ -13,12 +13,14 @@ use cx_alloy::PASS_GUI;
 use cx_alloy::programs::build::{NoticeFn, Shaderc, set_notice};
 use cx_alloy::programs::dispatch;
 use cx_alloy::programs::slots::{self as loads, Form, TakeFn, set_taker};
+use cx_alloy::programs::stage_pass::{self, Pass};
 use cx_core::alloy::shader::dispatch::{At, From};
 use cx_core::alloy::shader::program::DeviceOpts;
 use cx_core::alloy::shader::slots::{self, Hosted, StageImage};
 use cx_core::graphics::vk::glsl::GlslProgramOut;
 use cx_vk::Device;
 use cx_vk::error::Refusal;
+use cx_vk::types::PipelineId;
 
 use super::pass::{bytes_in, dev_in, out_ok};
 use super::shader::{Text, give, text_in};
@@ -94,18 +96,23 @@ fn slot_out(d: loads::Loaded, hosted: bool) -> (u32, ProgOut) {
     (d.code, ProgOut { lost: vec_to_buf(lost.into_bytes()), declared, ..ProgOut::default() })
 }
 
-fn dispatch_out(d: dispatch::Loaded, label: &str) -> (u32, ProgOut) {
-    let declares = GlslProgramOut { loose: d.declares.loose, opaques: d.declares.opaques, ..Default::default() };
-    let words = d.layout.members.iter().flat_map(|m| [m.offset, m.size]);
-    let layout: Vec<u8> = core::iter::once(d.layout.bytes).chain(words).flat_map(i32::to_le_bytes).collect();
-    let out = ProgOut {
-        lost: vec_to_buf([label, "\n"].concat().repeat(d.lost as usize).into_bytes()),
+/// What the shim fills and binds of a dispatch, and the pipeline it owns.
+fn made_out(declares: GlslProgramOut, l: &dispatch::Layout, pipe: PipelineId) -> ProgOut {
+    let declares = GlslProgramOut { loose: declares.loose, opaques: declares.opaques, ..Default::default() };
+    let words = l.members.iter().flat_map(|m| [m.offset, m.size]);
+    let layout: Vec<u8> = core::iter::once(l.bytes).chain(words).flat_map(i32::to_le_bytes).collect();
+    ProgOut {
         declared: vec_to_buf(pack_program(&declares)),
-        layout: if d.layout.bytes == 0 { P16GlslBuf::default() } else { vec_to_buf(layout) },
-        pipe: d.pipe.0,
-        external: u8::from(d.external),
-    };
-    (d.code, out)
+        layout: if l.bytes == 0 { P16GlslBuf::default() } else { vec_to_buf(layout) },
+        pipe: pipe.0,
+        ..ProgOut::default()
+    }
+}
+
+fn dispatch_out(d: dispatch::Loaded, label: &str) -> (u32, ProgOut) {
+    let lost = vec_to_buf([label, "\n"].concat().repeat(d.lost as usize).into_bytes());
+    let out = made_out(d.declares, &d.layout, d.pipe);
+    (d.code, ProgOut { lost, external: u8::from(d.external), ..out })
 }
 
 /// Loads slot `slot` of pass `pass` (`cx_alloy::PASS_*`) in form `variant` (`cx_alloy::programs::slots::Form`): the
@@ -174,8 +181,9 @@ pub unsafe extern "C" fn cxrs_prog_load_interface(
 }
 
 /// The text of a slot as Vulkan GLSL into `*out`, packed as a translated program: the shipped one, `hosted`'s in its place,
-/// or, for a dispatch under [`TEXT_LIVE`], what a load would build first. `variant` as for [`cxrs_prog_load`]. 1; 0 with
-/// nothing written for a bad argument or a slot not loaded by it. **Thread:** any; [`TEXT_LIVE`] is the game's.
+/// or, for a dispatch under [`TEXT_LIVE`], what a load would build first. `variant` as for [`cxrs_prog_load`]. 1, or 2 when
+/// a dispatch's override was stood down for the shipped text; 0 with nothing written for a bad argument or a slot not loaded
+/// by it. **Thread:** any; [`TEXT_LIVE`] is the game's.
 ///
 /// # Safety
 /// `hosted` as in [`cxrs_prog_load`]; `out` writable.
@@ -197,9 +205,71 @@ pub unsafe extern "C" fn cxrs_prog_slot_text(
         let from = if flags & TEXT_LIVE != 0 { From::Chain } else { From::Embedded };
         dispatch::text(pass, slot, at, from, device(flags))
     } else {
-        unsafe { with_hosted(hosted, |h| loads::text(pass, slot, h, device(flags))) }.flatten()
+        unsafe { with_hosted(hosted, |h| loads::text(pass, slot, h, device(flags))) }.flatten().map(|t| (t, false))
     };
-    let Some(t) = text else { return 0 };
+    let Some((t, stood_down)) = text else { return 0 };
+    unsafe { out.write(vec_to_buf(pack_program(&t))) };
+    1 + u8::from(stood_down)
+}
+
+/// How a pass's build went, for [`cxrs_prog_load_stage_pass`]; the buffers are the caller's to free.
+#[repr(C)]
+#[derive(Default)]
+pub struct StagePassOut {
+    pub made: ProgOut,
+    /// The workgroup's side along each axis.
+    pub group: [i32; 3],
+}
+
+/// Runs `f` over the pass `texts` names; `None` for one that cannot be read.
+///
+/// # Safety
+/// `texts` null or readable, each valid for its length.
+unsafe fn with_pass<T>(texts: *const [Text; 3], f: impl FnOnce(&Pass) -> T) -> Option<T> {
+    if !out_ok(texts.cast_mut()) {
+        return None;
+    }
+    let [resref, what, list] = unsafe { *texts }.map(|t| unsafe { text_in(t.ptr, t.len) });
+    let list = images(list?);
+    Some(f(&Pass { resref: resref?, what: what?, images: &list }))
+}
+
+/// Builds a pass a native stage declares as a pipeline of the caller's: `texts` are its resref, its name in the log and the
+/// images of its stage, as [`HostedIn::images`]. 1 with how it went in `*out`; 0, said, when it was refused. The shim wakes
+/// the pipeline linker after. **Thread:** game.
+///
+/// # Safety
+/// `dev` as [`dev_in`]; `texts` readable and each valid for its length; `out` writable.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_prog_load_stage_pass(
+    dev: *const Device,
+    texts: *const [Text; 3],
+    flags: u32,
+    out: *mut StagePassOut,
+) -> u8 {
+    if !out_ok(out) {
+        return 0;
+    }
+    unsafe { out.write(StagePassOut::default()) };
+    let dev = unsafe { dev_in(dev) };
+    let made = unsafe { with_pass(texts, |p| stage_pass::load(dev, p, device(flags), &Shaderc)) }.flatten();
+    let Some(m) = made else { return 0 };
+    unsafe { out.write(StagePassOut { made: made_out(m.declares, &m.layout, m.pipe), group: m.group }) };
+    1
+}
+
+/// The text of such a pass in the shipped wrapper as Vulkan GLSL into `*out`, packed as a translated program. 1; 0 with
+/// nothing written for a bad argument. **Thread:** any.
+///
+/// # Safety
+/// `texts` readable and each valid for its length; `out` writable.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_prog_stage_pass_text(texts: *const [Text; 3], flags: u32, out: *mut P16GlslBuf) -> u8 {
+    if !out_ok(out) {
+        return 0;
+    }
+    unsafe { out.write(P16GlslBuf::default()) };
+    let Some(t) = (unsafe { with_pass(texts, |p| stage_pass::text(p, device(flags))) }) else { return 0 };
     unsafe { out.write(vec_to_buf(pack_program(&t))) };
     1
 }

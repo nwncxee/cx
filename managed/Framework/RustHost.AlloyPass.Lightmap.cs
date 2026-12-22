@@ -89,6 +89,8 @@ public static unsafe partial class RustHost
 {
     /// <summary><c>cx_alloy::PASS_LIGHTMAP</c>: its encoder loads through <c>cxrs_alloy_program_load</c>.</summary>
     internal const byte PassLightmap = 52;
+    /// <summary>The slot of <c>cx_alloy::lightmap</c>'s encoder.</summary>
+    internal const byte LightmapSlotEncoder = 0;
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     internal static extern byte cxrs_alloy_lightmap_frame(nint dev, RustAlloyLightmapView* view, RustAlloyLightmapOut* output);

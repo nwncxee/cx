@@ -142,63 +142,24 @@ public sealed unsafe partial class AlloyRenderer
     internal const int VkDefWalkWord = 8;
     /// <summary>The define that compiles the walk's wave lockstep (L1), on a device whose subgroups offer ballot.</summary>
     private const string VkDefWave = "CX_WALK_WAVE 1";
-    private const string VkDefWaveFilm = "CX_FILM_PASS 1\n" + VkDefWave;
-
-    /// <summary>Each Rust slot's cx.log label, as the stage was always named.</summary>
-    private static readonly string[] VkDefLabels =
-    [
-        "vk deferred shadow record", "vk deferred walk", "vk deferred film", "vk mover debt", "vk deferred sun",
-        "vk deferred in-loop taps", "vk deferred walk with wave lockstep", "vk deferred film with wave lockstep",
-    ];
-
-    /// <summary>A Rust slot's stage text and define: the record writer and the debt with the wave lockstep where the
-    /// device runs it, the walk's variants, and the sun.</summary>
-    private static (string Resref, string? Define) VkDefSource(VkBackend vk, byte slot) => slot switch
+    /// <summary>The stages Rust asked for, loaded, with their reflection kept here: each slot ends loaded or refused (Rust says
+    /// which refusals stand the path down), so the next ask does not repeat. Cold: once per device and shader reload.</summary>
+    private static void VkDefLoad(VkBackend vk, VkDeferredState d, byte need)
     {
-        RustHost.DefSlotShadow => (DeferredShadows.ShdCs, VkDefWaveOr(vk, null)),
-        RustHost.DefSlotWalk => (DeferredLights.ShdCs, null),
-        RustHost.DefSlotFilm => (DeferredLights.ShdCs, "CX_FILM_PASS 1"),
-        RustHost.DefSlotDebt => (MoverDebt.ShdCs, VkDefWaveOr(vk, null)),
-        RustHost.DefSlotSun => (ShdDefSunCs, null),
-        RustHost.DefSlotInLoop => (DeferredLights.ShdCs, "CX_SH_INLOOP 1"),
-        RustHost.DefSlotWave => (DeferredLights.ShdCs, VkDefWave),
-        _ => (DeferredLights.ShdCs, VkDefWaveFilm),
-    };
-
-    /// <summary>The stages Rust asked for, compiled and handed over with their reflection kept here: each slot ends
-    /// loaded or refused (Rust says which refusals stand the path down), so the next ask does not repeat. Cold: once
-    /// per device and shader reload.</summary>
-    private static void VkDefLoad(VkBackend vk, VkDeferredState d, byte need, ExtenderLog log)
-    {
-        nint dev = vk.Handle;
-        static bool Load(nint dev, byte slot, byte[] spirv, bool last)
-        {
-            fixed (byte* p = spirv)
-                return RustHost.cxrs_alloy_program_load(dev, RustHost.PassDeferred, slot, p, (nuint)spirv.Length, null, 0,
-                                                        last ? (byte)1 : (byte)0) == 0;
-        }
         for (byte slot = 0; slot < RustHost.DefSlots; slot++)
-        {
-            if ((need & (1 << slot)) == 0) continue;
-            (string resref, string? define) = VkDefSource(vk, slot);
-            byte at = slot;
-            VkDefStage? st = VkDefBuild(vk, resref, define, VkDefLabels[slot], log, ShaderResource.Override(resref, log), out _,
-                                        default, (spirv, last) => Load(dev, at, spirv, last));
-            if (st == null) Load(dev, slot, [], true);
-            d.Stages[slot] = st;
-        }
+            if ((need & (1 << slot)) != 0) d.Stages[slot] = VkDefLoaded(vk, RustHost.PassDeferred, slot);
         vk.WakeLinkerIfQueued();   // a pipeline linked from libraries left its optimised link queued
     }
 
     /// <summary>One answer of a round loop: 1 settled, 0 ask again (the stages loaded or room made), -1 give up.</summary>
     private static int VkDefSettle(VkBackend vk, VkDeferredState d, in RustAlloyDeferredOut o, long room, ref int evictions,
-                                   ref bool lastTry, ExtenderLog log)
+                                   ref bool lastTry)
     {
         VkDefSee(d, in o);
         switch (o.Status)
         {
             case RustHost.PassReady or RustHost.PassRecorded: return 1;
-            case RustHost.PassNeedPrograms: VkDefLoad(vk, d, o.Need, log); return 0;
+            case RustHost.PassNeedPrograms: VkDefLoad(vk, d, o.Need); return 0;
             case RustHost.PassNeedRoom: return vk.MakeRoom(room, ref evictions, ref lastTry) ? 0 : -1;
             default: return -1;
         }
@@ -230,7 +191,7 @@ public sealed unsafe partial class AlloyRenderer
         for (int round = 0; round < VkFogMaxRounds; round++)
         {
             _ = RustHost.cxrs_alloy_deferred_ensure(vk.Handle, want, vk.WaveOps ? (byte)1 : (byte)0, lastTry ? (byte)1 : (byte)0, &o);
-            int r = VkDefSettle(vk, d, in o, Std140.BlockBytes<DeferredBlock>(), ref evictions, ref lastTry, log);
+            int r = VkDefSettle(vk, d, in o, Std140.BlockBytes<DeferredBlock>(), ref evictions, ref lastTry);
             if (r < 0) return false;
             if (r > 0) return VkDefHeld(vk, d, o.Ready);
         }
@@ -275,7 +236,7 @@ public sealed unsafe partial class AlloyRenderer
             fr.LastTry = lastTry ? (byte)1 : (byte)0;
             fixed (float* pr = rig, pd = dynPage)
                 _ = RustHost.cxrs_alloy_deferred_begin(vk.Handle, &fr, pr, (nuint)rig.Length, pd, (nuint)dynPage.Length, &b);
-            int r = VkDefSettle(vk, d, in b.Out, Math.Max((long)rig.Length * sizeof(float), 64), ref evictions, ref lastTry, log);
+            int r = VkDefSettle(vk, d, in b.Out, Math.Max((long)rig.Length * sizeof(float), 64), ref evictions, ref lastTry);
             if (r < 0) return;
             if (r > 0) break;
         }
@@ -412,10 +373,6 @@ public sealed unsafe partial class AlloyRenderer
     /// list -- <c>light.deferredtiles</c> off, or an area with more lights than the tile's bitmasks span.</summary>
     internal static int VkDefTiles(bool tiles, bool table, int lights)
         => RustHost.cxrs_alloy_deferred_tiles(tiles ? (byte)1 : (byte)0, table ? (byte)1 : (byte)0, lights);
-
-    /// <summary><paramref name="define"/> with the walk's wave lockstep added where <paramref name="vk"/> runs it.</summary>
-    private static string? VkDefWaveOr(VkBackend vk, string? define)
-        => !vk.WaveOps ? define : define == null ? VkDefWave : define + "\n" + VkDefWave;
 
     /// <summary>The one cx.log line a device without wave operations gets, the first time; null after it, and on a
     /// device with them (<c>cx_core::alloy::pass::deferred::WAVE_NOTE</c>).</summary>
@@ -561,7 +518,7 @@ public sealed unsafe partial class AlloyRenderer
         {
             fixed (byte* pr = rig)
                 _ = RustHost.cxrs_alloy_deferred_light_rig(vk.Handle, pr, (nuint)rig.Length, uploadGen, lastTry ? (byte)1 : (byte)0, &o);
-            int r = VkDefSettle(vk, d, in o, Math.Max(rig.Length, 64), ref evictions, ref lastTry, log);
+            int r = VkDefSettle(vk, d, in o, Math.Max(rig.Length, 64), ref evictions, ref lastTry);
             if (r < 0) return false;
             if (r == 0) continue;
             cl.AppendRust(o.Bytes);
@@ -891,6 +848,14 @@ public sealed unsafe partial class AlloyRenderer
             st.Members = LooseBlock.Members(t.Loose, l.Members);
             st.Block = new byte[(l.Bytes + 15) & ~15];
         }
+        VkDefResolve(st);
+        log.Info($"AlloyRenderer: {label} is built -- {st.Members.Length} loose members, {st.Opaques.Length} declarations");
+        return st;
+    }
+
+    /// <summary>Where each term the frame writes sits in <paramref name="st"/>'s block.</summary>
+    private static void VkDefResolve(VkDefStage st)
+    {
         st.Names = LooseBlock.Index(st.Members);
         LooseBlock.Resolve(st.Names, () =>
         {
@@ -938,7 +903,27 @@ public sealed unsafe partial class AlloyRenderer
             st.L.DisplayBlend = LooseBlock.Loc("uDisplayBlend");
             st.L.LightVolLive = LooseBlock.Loc("uLightVolLive");
         });
-        log.Info($"AlloyRenderer: {label} is built -- {st.Members.Length} loose members, {st.Opaques.Length} declarations");
+    }
+
+    /// <summary>Dispatch slot <paramref name="slot"/> of <paramref name="pass"/>, loaded, as its reflection; its pipeline is the
+    /// pass's. Null, logged, when no text of it was taken.</summary>
+    private static VkDefStage? VkDefLoaded(VkBackend? vk, byte pass, uint slot)
+        => VkDefReflection(SlotPrograms.Dispatch(vk, pass, slot, new ProgAt(Wave: vk?.WaveOps ?? false)));
+
+    /// <summary>The same as a stage that owns its pipeline, which no pass holds.</summary>
+    private static VkDefStage? VkDefOwned(VkBackend? vk, byte pass, uint slot)
+        => VkDefReflection(SlotPrograms.Owned(vk, pass, slot, new ProgAt(Wave: vk?.WaveOps ?? false)));
+
+    /// <summary>A loaded dispatch's declarations and loose block, with the pipeline when the load handed it over; null for one
+    /// that was refused.</summary>
+    private static VkDefStage? VkDefReflection(ProgLoaded p)
+    {
+        if (p.Code != 0) return null;
+        VkProgramText t = VkGlsl.ToProgramText(p.Declares);
+        var st = new VkDefStage { Pipe = new PipelineId(p.Pipe), Opaques = t.Opaques.ToArray(), External = p.External };
+        st.Plan = VkDefBindPlan.Build(st.Opaques);
+        (st.Members, st.Block) = p.Loose(t);
+        VkDefResolve(st);
         return st;
     }
 }

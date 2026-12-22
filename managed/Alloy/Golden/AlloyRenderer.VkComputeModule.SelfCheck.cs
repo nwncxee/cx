@@ -10,7 +10,7 @@ public sealed unsafe partial class AlloyRenderer
     internal static void VkComputeModuleSelfCheck(VkBackend vk, Checker check, ExtenderLog log)
     {
         int before = vk.LiveShaders;
-        VkDefStage? st = VkDefBuild(vk, DeferredLights.ShdCs, null, "golden compute module", log, null, out _);
+        VkDefStage? st = VkDefOwned(vk, RustHost.PassDeferred, RustHost.DefSlotWalk);
         check.Expect(st != null, "the deferred walk did not build (logged above)");
         if (st == null) return;
         vk.Destroy(st.Pipe);

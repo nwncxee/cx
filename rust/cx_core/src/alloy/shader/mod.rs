@@ -1,7 +1,7 @@
 //! The text a shader program is built from: the embedded stages and libraries ([`texts`]), the include expansion and
 //! library swap over them ([`source`]), which override wins ([`overrides`]), the engine's and a server's own text spliced
 //! into it ([`splice`]) and the sizes a stage is told ([`tokens`]); and which of them each program is made of
-//! ([`program`], the passes' own [`slots`], the compute [`dispatch`]es, [`edits`], [`units`]). Pure text: what the resource chain holds comes in through [`overrides::Source`], and what is worth a log line goes out through [`Log`].
+//! ([`program`], the passes' own [`slots`], the compute [`dispatch`]es, a native stage's own ([`stage_pass`]), [`edits`], [`units`]). Pure text: what the resource chain holds comes in through [`overrides::Source`], and what is worth a log line goes out through [`Log`].
 
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -14,6 +14,7 @@ pub mod program;
 pub mod slots;
 pub mod source;
 pub mod splice;
+pub mod stage_pass;
 pub mod stages;
 pub mod texts;
 pub mod tokens;
@@ -48,5 +49,7 @@ mod program_tests;
 mod slots_tests;
 #[cfg(test)]
 mod splice_tests;
+#[cfg(test)]
+mod stage_pass_tests;
 #[cfg(test)]
 mod tests;

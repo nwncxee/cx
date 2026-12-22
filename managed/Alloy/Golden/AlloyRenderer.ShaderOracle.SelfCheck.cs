@@ -61,24 +61,32 @@ public sealed unsafe partial class AlloyRenderer
         return Case.Compute(name, VkDefText(resref, define, name, log, tail) is ({ } t, _) ? t : new VkProgramText { Error = "record contract" });
     }
 
-    /// <summary>The dispatches that go through the overridable compute build.</summary>
+    private static Case OracleSlot(string name, byte pass, uint slot, ProgAt at = default) => Case.Compute("compute " + name, SlotPrograms.Text(pass, slot, at));
+
+    /// <summary>The dispatches a resource may override.</summary>
     private static IEnumerable<Case> OracleDispatches(ExtenderLog log)
     {
         foreach (string? wave in (string?[])[null, VkDefWave])
         {
-            yield return OracleDef(DeferredShadows.ShdCs, wave, log);
-            yield return OracleDef(DeferredLights.ShdCs, wave, log);
-            yield return OracleDef(DeferredLights.ShdCs, wave == null ? "CX_FILM_PASS 1" : VkDefWaveFilm, log);
-            yield return OracleDef(MoverDebt.ShdCs, wave, log);
-            yield return OracleDef(ShdOitFolCs, wave, log);
+            bool w = wave != null;
+            string on = w ? " [CX_WALK_WAVE 1]" : "";
+            yield return OracleSlot(DeferredShadows.ShdCs + on, RustHost.PassDeferred, RustHost.DefSlotShadow, new ProgAt(Wave: w));
+            yield return OracleSlot(DeferredLights.ShdCs + on, RustHost.PassDeferred, w ? RustHost.DefSlotWave : RustHost.DefSlotWalk);
+            yield return OracleSlot($"{DeferredLights.ShdCs} [CX_FILM_PASS 1{(w ? ", CX_WALK_WAVE 1" : "")}]", RustHost.PassDeferred, w ? RustHost.DefSlotWaveFilm : RustHost.DefSlotFilm);
+            yield return OracleSlot(MoverDebt.ShdCs + on, RustHost.PassDeferred, RustHost.DefSlotDebt, new ProgAt(Wave: w));
+            yield return OracleSlot(ShdOitFolCs + on, RustHost.PassOit, w ? RustHost.OitSlotFoliageWave : RustHost.OitSlotFoliage);
             yield return OracleDef(Weather.ShdWeatherCull, VkWxCullDefine(wave != null), log);
         }
-        yield return OracleDef(DeferredLights.ShdCs, "CX_SH_INLOOP 1", log);
-        yield return OracleDef(VkLmEncShd, VkLmEncDefine, log);
+        yield return OracleSlot(DeferredLights.ShdCs + " [CX_SH_INLOOP 1]", RustHost.PassDeferred, RustHost.DefSlotInLoop);
+        yield return OracleSlot("cx_bakeenc_c [CX_BAKEENC_LAYER 1]", RustHost.PassLightmap, RustHost.LightmapSlotEncoder);
         yield return OracleDef("cx_probe_ggx", null, log, VkProbeGgxTail());
         yield return OracleDef(AirScene.ShdCs, VkAirDiv, log);
+        yield return OracleSlot(MoverDebt.ApplyCs, RustHost.PassOwned, (uint)ProgOwned.MoverApply);
+        yield return OracleSlot(ShdDefSunCs, RustHost.PassDeferred, RustHost.DefSlotSun);
+        yield return OracleSlot(AlloyLights.ShdClusterCs, RustHost.PassLightGrid, RustHost.LightGridSlotCluster);
+        yield return OracleSlot(ShdLightVol, RustHost.PassLightGrid, RustHost.LightGridSlotVolume);
         foreach (string resref in (string[])
-                 [MoverDebt.ApplyCs, ShdDefSunCs, AlloyLights.ShdClusterCs, ShdLightVol, "cx_probe_box_c", "cx_probe_sh", SkyView.Shd,
+                 ["cx_probe_box_c", "cx_probe_sh", SkyView.Shd,
                   FluidWater.ShdFftInitCs, FluidWater.ShdFftSpecCs, FluidWater.ShdFftHCs, FluidWater.ShdFftVCs, FluidWater.ShdFftPackCs,
                   FluidWater.ShdObsCs, FluidWater.ShdObsDiffCs, FluidWater.ShdObsApplyCs, FluidWater.ShdFlowIterCs, FluidWater.ShdFlowGradCs,
                   FluidWater.ShdNsAdvCs, FluidWater.ShdNsDivCs, FluidWater.ShdNsSorCs, FluidWater.ShdNsPrjCs, FluidWater.ShdRipCs,
@@ -107,7 +115,7 @@ public sealed unsafe partial class AlloyRenderer
         yield return OraclePlain("spd half hi-Z", RustHost.PassSsr, RustHost.SsrSlotHiZHalf);
         foreach (int group in (int[])[8, 16])
         {
-            yield return Case.Raw($"plain oit resolve [group {group}]", VkOitResolveText(group));
+            yield return OraclePlain($"oit resolve [group {group}]", RustHost.PassOit, RustHost.OitSlotComposite, new ProgAt(group));
             yield return OraclePlain($"display encode [group {group}]", RustHost.PassHdrSpace, RustHost.HdrSpaceSlot, new ProgAt(group));
             yield return OraclePlain($"ssr dry scan [group {group}]", RustHost.PassSsr, RustHost.SsrSlotDry, new ProgAt(group));
             foreach (Format f in (Format[])[PackedColour.Packed, PackedColour.Wide])

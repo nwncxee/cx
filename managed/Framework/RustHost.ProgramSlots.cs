@@ -32,6 +32,22 @@ internal struct RustProgOut
     public byte External;
 }
 
+/// <summary>How a native stage's pass was built (<c>StagePassOut</c>, <c>cx_ffi/src/alloy/program_slots.rs</c>).</summary>
+[StructLayout(LayoutKind.Sequential)]
+internal unsafe struct RustProgStagePassOut
+{
+    public RustProgOut Made;
+    public fixed int Group[3];
+}
+
+/// <summary>The dispatches recorded here rather than by a pass in Rust, by their slot in <see cref="RustHost.PassOwned"/>
+/// (<c>OWNED</c>, <c>cx_alloy/src/programs/dispatch.rs</c>).</summary>
+internal enum ProgOwned : uint
+{
+    SplashPre, MoverApply, FftInit, FftSpec, FftH, FftV, FftPack, Obstacle, ObsDiffuse, ObsApply, FlowIter, FlowGrad,
+    NsAdvect, NsDivergence, NsSor, NsProject, Ripple, GroundWet, Particles, Bob, GrassScatter,
+}
+
 /// <summary>What a dispatch's text is made at: the workgroup's side, for one that takes it, and whether the device runs wave
 /// operations and packs the bloom's levels.</summary>
 internal readonly record struct ProgAt(int Side = 0, bool Wave = false, bool Packed = false)
@@ -39,6 +55,13 @@ internal readonly record struct ProgAt(int Side = 0, bool Wave = false, bool Pac
     /// <summary>The form a load takes for it (<c>cx_alloy::programs::slots::Form</c>), its program a pipeline of the caller's
     /// when <paramref name="owned"/>.</summary>
     internal uint Form(bool owned) => (uint)(Side | (Wave ? 0x1000 : 0) | (Packed ? 0x2000 : 0)) << 16 | (owned ? 0x3ffu : RustHost.ProgPlain);
+}
+
+/// <summary>Where one loose uniform sits in its block: its byte offset and size.</summary>
+[StructLayout(LayoutKind.Sequential)]
+internal struct ProgField
+{
+    public int Offset, Size;
 }
 
 /// <summary>How a load went.</summary>
@@ -50,8 +73,9 @@ internal sealed class ProgLoaded
     public string[] Lost = [];
     /// <summary>What a hosted stage's program or a dispatch's declares.</summary>
     public RustP16GlslProgram Declares = new();
-    /// <summary>A dispatch's loose block: its bytes, then each loose uniform's offset and size; empty for none.</summary>
-    public int[] Layout = [];
+    /// <summary>A dispatch's loose block: its bytes, 0 for none, and where each loose uniform sits in it.</summary>
+    public int BlockBytes;
+    public ProgField[] Fields = [];
     /// <summary>The pipeline, under a form that hands it over.</summary>
     public uint Pipe;
     /// <summary>The dispatch is an override's or an author's module.</summary>
@@ -65,7 +89,16 @@ public static unsafe partial class RustHost
     /// <summary>A load's answer for a slot with no text for this module (<c>slots::NOTHING</c>).</summary>
     internal const uint ProgNothing = 0x100;
 
+    /// <summary><c>cx_alloy::PASS_OWNED</c>: no pass, the dispatches of <see cref="ProgOwned"/>.</summary>
+    internal const byte PassOwned = 71;
+
     private const uint ProgScalarBlocks = 1, ProgTextLive = 2;
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    private static extern byte cxrs_prog_load_stage_pass(nint dev, RustShdText* texts, uint flags, RustProgStagePassOut* outMade);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    private static extern byte cxrs_prog_stage_pass_text(RustShdText* texts, uint flags, RustP16GlslBuf* outText);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern uint cxrs_prog_load(nint dev, byte pass, uint slot, uint variant, RustProgHostedIn* hosted, uint flags, RustProgOut* outLoaded);
@@ -158,14 +191,53 @@ public static unsafe partial class RustHost
             var h = new RustProgHostedIn { Fs = Lend(f, fs), Images = Lend(i, images), Native = hosted?.Images != null ? (byte)1 : (byte)0 };
             code = cxrs_prog_load(dev, pass, slot, form, hosted != null ? &h : null, scalarBlocks ? ProgScalarBlocks : 0, &o);
         }
+        return TakeLoaded(code, in o);
+    }
+
+    private static ProgLoaded TakeLoaded(uint code, in RustProgOut o)
+    {
         string names = TakeP16GlslString(o.Lost);
         byte[] declared = TakeP16GlslBytes(o.Declared), layout = TakeP16GlslBytes(o.Layout);
         ShdRethrow();
         return new ProgLoaded
         {
             Code = code, Lost = names.Split('\n', StringSplitOptions.RemoveEmptyEntries), Declares = UnpackProgram(declared),
-            Layout = MemoryMarshal.Cast<byte, int>(layout).ToArray(), Pipe = o.Pipe, External = o.External != 0,
+            BlockBytes = layout.Length > 0 ? MemoryMarshal.Read<int>(layout) : 0,
+            Fields = layout.Length > 0 ? MemoryMarshal.Cast<byte, ProgField>(layout.AsSpan(sizeof(int))).ToArray() : [], Pipe = o.Pipe, External = o.External != 0,
         };
+    }
+
+    /// <summary>Builds the pass <paramref name="resref"/> a native stage declares as a pipeline of the caller's,
+    /// <paramref name="what"/> its name in the log and <paramref name="images"/> the stage's, as <see cref="ProgStageUnits"/>
+    /// takes them; <paramref name="group"/> its workgroup's side along each axis. Null, logged, when refused.</summary>
+    internal static ProgLoaded? ProgLoadStagePass(nint dev, string resref, string what, string images, bool scalarBlocks, out (int X, int Y, int Z) group)
+    {
+        byte[] r = Encoding.UTF8.GetBytes(resref), w = Encoding.UTF8.GetBytes(what), i = Encoding.UTF8.GetBytes(images);
+        RustProgStagePassOut o = default;
+        bool made;
+        fixed (byte* rp = r) fixed (byte* wp = w) fixed (byte* ip = i)
+        {
+            RustShdText* texts = stackalloc RustShdText[3] { Lend(rp, r), Lend(wp, w), Lend(ip, i) };
+            made = cxrs_prog_load_stage_pass(dev, texts, scalarBlocks ? ProgScalarBlocks : 0, &o) != 0;
+        }
+        group = (o.Group[0], o.Group[1], o.Group[2]);
+        ProgLoaded p = TakeLoaded(0, in o.Made);
+        return made ? p : null;
+    }
+
+    /// <summary>The text of such a pass in the shipped wrapper as Vulkan GLSL.</summary>
+    internal static RustP16GlslProgram ProgStagePassText(string resref, string what, string images, bool scalarBlocks)
+    {
+        byte[] r = Encoding.UTF8.GetBytes(resref), w = Encoding.UTF8.GetBytes(what), i = Encoding.UTF8.GetBytes(images);
+        RustP16GlslBuf buf = default;
+        fixed (byte* rp = r) fixed (byte* wp = w) fixed (byte* ip = i)
+        {
+            RustShdText* texts = stackalloc RustShdText[3] { Lend(rp, r), Lend(wp, w), Lend(ip, i) };
+            cxrs_prog_stage_pass_text(texts, scalarBlocks ? ProgScalarBlocks : 0, &buf);
+        }
+        byte[] packed = TakeP16GlslBytes(buf);
+        ShdRethrow();
+        return UnpackProgram(packed);
     }
 
     /// <summary>Loads interface program <paramref name="id"/> from the two stages given: 0 or the refusal.</summary>
@@ -183,20 +255,22 @@ public static unsafe partial class RustHost
     }
 
     /// <summary>The shipped program of a slot in form <paramref name="form"/> as Vulkan GLSL, over <paramref name="hosted"/>'s
-    /// fragment text when given; for a dispatch under <paramref name="live"/> what a load would build first.</summary>
-    internal static RustP16GlslProgram ProgSlotText(byte pass, uint slot, uint form, ProgHosted? hosted, bool live, bool scalarBlocks)
+    /// fragment text when given; for a dispatch under <paramref name="live"/> what a load would build first,
+    /// <paramref name="stoodDown"/> when that is not its override.</summary>
+    internal static RustP16GlslProgram ProgSlotText(byte pass, uint slot, uint form, ProgHosted? hosted, bool live, bool scalarBlocks, out bool stoodDown)
     {
         RustP16GlslBuf buf = default;
         byte[] fs = Encoding.UTF8.GetBytes(hosted?.Fs ?? ""), images = Encoding.UTF8.GetBytes(hosted?.Images ?? "");
-        bool known;
+        byte known;
         fixed (byte* f = fs) fixed (byte* i = images)
         {
             var h = new RustProgHostedIn { Fs = Lend(f, fs), Images = Lend(i, images), Native = hosted?.Images != null ? (byte)1 : (byte)0 };
-            known = cxrs_prog_slot_text(pass, slot, form, hosted != null ? &h : null, (scalarBlocks ? ProgScalarBlocks : 0) | (live ? ProgTextLive : 0), &buf) != 0;
+            known = cxrs_prog_slot_text(pass, slot, form, hosted != null ? &h : null, (scalarBlocks ? ProgScalarBlocks : 0) | (live ? ProgTextLive : 0), &buf);
         }
         byte[] packed = TakeP16GlslBytes(buf);
         ShdRethrow();
-        return known ? UnpackProgram(packed) : new RustP16GlslProgram { Error = $"pass {pass} has no slot {slot}" };
+        stoodDown = known == 2;
+        return known != 0 ? UnpackProgram(packed) : new RustP16GlslProgram { Error = $"pass {pass} has no slot {slot}" };
     }
 
     /// <summary><paramref name="units"/> with a binding for every one of <paramref name="images"/> that <paramref name="text"/>

@@ -31,9 +31,6 @@ public sealed unsafe partial class AlloyRenderer
         public ImageBinding[] Own = new ImageBinding[8], Images = new ImageBinding[4];
     }
 
-    /// <summary>The encoder's stage and define.</summary>
-    private const string VkLmEncShd = "cx_bakeenc_c", VkLmEncDefine = "CX_BAKEENC_LAYER 1";
-
     private static VkLmState _vkLm = new();
 
     /// <summary>Runs <paramref name="body"/> with the lightmap programs dropped, as a shader hot-reload leaves them, and
@@ -79,8 +76,7 @@ public sealed unsafe partial class AlloyRenderer
         if (g == null) log.Always($"AlloyRenderer: the Vulkan lightmap bake's geometry stage did not compile -- {ge}");
         ShaderId gid = g == null ? default : vk.CreateShader(ShaderStage.Geometry, g, "vk lightmap bake gs");
         nint dev = vk.Handle;
-        s.Enc = VkDefBuild(vk, VkLmEncShd, VkLmEncDefine, "vk lightmap encoder", log, ShaderResource.Override(VkLmEncShd, log), out _,
-                           default, (spirv, last) => VkLmLoad(dev, spirv, last));
+        s.Enc = VkDefLoaded(vk, RustHost.PassLightmap, RustHost.LightmapSlotEncoder);
         vk.WakeLinkerIfQueued();
         if (p != null)
             LooseBlock.Resolve(p.Names, () =>
@@ -145,14 +141,6 @@ public sealed unsafe partial class AlloyRenderer
         push.Append(" };\n#define uBakeDepth (float(uSsaoOn) / ").Append(LightmapBake.BakeDepthSteps).Append(".0)\n");
         gs = ShaderStages.AfterVersion(g.Replace("uniform float uBakeDepth;", "", StringComparison.Ordinal), push.ToString());
         return VkGlsl.Translate(v, f, VkPrograms.Units);
-    }
-
-    /// <summary>The encoder's SPIR-V handed to Rust's slot 0; false (and, on the last try, refused) when the device
-    /// would not take it.</summary>
-    private static bool VkLmLoad(nint dev, byte[] spirv, bool last)
-    {
-        fixed (byte* p = spirv)
-            return RustHost.cxrs_alloy_program_load(dev, RustHost.PassLightmap, 0, p, (nuint)spirv.Length, null, 0, last ? (byte)1 : (byte)0) == 0;
     }
 
     private static string VkLmFinal(string src, ExtenderLog log, string what)

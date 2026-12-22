@@ -66,12 +66,10 @@ public sealed unsafe partial class AlloyRenderer
         vk.Destroy(folVs);
 
         // 2. Build shipped cx_oitfol_cs (scalar + optional wave lockstep) and cx_oitresolve_cs.
-        VkDefStage? folScalar = VkDefBuild(vk, ShdOitFolCs, null, "golden oitfol scalar", log, null, out _);
-        VkDefStage? folWave = vk.WaveOps ? VkDefBuild(vk, ShdOitFolCs, VkDefWave, "golden oitfol wave", log, null, out _) : null;
+        VkDefStage? folScalar = VkDefOwned(vk, RustHost.PassOit, RustHost.OitSlotFoliage);
+        VkDefStage? folWave = vk.WaveOps ? VkDefOwned(vk, RustHost.PassOit, RustHost.OitSlotFoliageWave) : null;
         int resGroup = VkHdrSpaceGroupFor(vk.Caps.MaxComputeInvocations);
-        string resSrc = ShaderStages.WithDefine(RustHost.ShdTokens(ShaderSource.Get("cx_oitresolve_cs.glsl")),
-                                                $"CX_OITRESOLVE_GROUP {resGroup}");
-        PipelineId resCs = vk.CreateCompute(resSrc, "golden oitfol resolve cs");
+        var resCs = new PipelineId(SlotPrograms.Owned(vk, RustHost.PassOit, RustHost.OitSlotComposite, new ProgAt(resGroup)).Pipe);
         if (folScalar == null || resCs.IsNull || (vk.WaveOps && folWave == null))
         {
             check.Expect(false, $"OIT foliage compute stages refused to build ({vk.LastFault})");

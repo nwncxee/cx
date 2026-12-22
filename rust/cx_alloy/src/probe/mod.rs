@@ -10,7 +10,10 @@
 
 use cx_core::alloy::pass::probe::{SH_BYTES, SLOT_BOX, SLOT_GGX, SLOT_SH, SLOTS, box_level, chain_groups, mips_of};
 use cx_core::alloy::pass::sky_view::{BLOCK_CAP, block_fits, member_fits};
-use cx_core::graphics::vk::glsl::types::GLSL_PUSH_TAIL_AT;
+use cx_core::graphics::vk::glsl::types::{
+    BIND_SAMPLED, BIND_STORAGE_BLOCK, BIND_STORAGE_IMAGE, BIND_UNIFORM_BLOCK, GLSL_LOOSE_BINDING as LOOSE,
+    GLSL_PUSH_TAIL_AT,
+};
 use cx_host::platform::sync::SpinMutex;
 use cx_host::runtime::log::global_always;
 use cx_vk::error::Refusal;
@@ -23,6 +26,7 @@ use cx_vk::types::{
 use bytemuck::{Pod, Zeroable};
 
 use crate::device::{Made, PassDevice, Program, ProgramKind};
+use crate::programs::dispatch::{Offer, note};
 use crate::{encoded, status};
 
 /// The stages' labels, by slot (C# `PipeFeatures.Probe` and what each one is).
@@ -63,6 +67,23 @@ pub struct ProbeLayout {
 }
 
 impl ProbeLayout {
+    /// What `o`'s stage declares, counted as [`crate::sky_view::SkyLayout::of`].
+    pub fn of(o: &Offer) -> Self {
+        let at_origin = o.layout.offset(o.declares, "uOrigin");
+        let mut l = Self { block_bytes: o.layout.bytes, at_origin, ..Self::NONE };
+        for d in o.declares.opaques.iter().filter(|d| d.set == 0) {
+            match d.kind {
+                BIND_UNIFORM_BLOCK if d.binding == LOOSE => l.loose_slot = LOOSE as i32,
+                BIND_UNIFORM_BLOCK => note(&mut l.zero_slots, &mut l.zero_n, d.binding),
+                BIND_SAMPLED => note(&mut l.sampled_slots, &mut l.sampled_n, d.binding),
+                BIND_STORAGE_IMAGE => note(&mut l.storage_slots, &mut l.storage_n, d.binding),
+                BIND_STORAGE_BLOCK => note(&mut l.buffer_slots, &mut l.buffer_n, d.binding),
+                _ => {}
+            }
+        }
+        l
+    }
+
     const NONE: Self = Self {
         block_bytes: 0,
         at_origin: -1,
