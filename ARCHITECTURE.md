@@ -13,7 +13,7 @@ Load path (the "hard work", you never touch it):
 Read before working in the area: `docs/owned-resource-lifetimes.md` (what creates and kills each owned table, per scene layer),
 `managed/Alloy/Core/AlloyGate.cs` (session-atomic Alloy refusal verdicts), `docs/audio.md` (Steam Audio behind the engine's OpenAL).
 Every file under `managed/Alloy/Shaders/` is GLSL under a `cx_*` resref <= 16 chars -- the hak limit, so each
-is overridable as `<resref>.shd` -- translated and compiled to SPIR-V at runtime (`VkGlsl`, shaderc). FSR 3.1's and FidelityFX DoF's shaders
+is overridable as `<resref>.shd` -- embedded in the Rust library (`rust/cx_core/build.rs`, read through `cx_core::alloy::shader`), translated and compiled to SPIR-V at runtime (`VkGlsl`, shaderc). FSR 3.1's and FidelityFX DoF's shaders
 are the exception: AMD's GLSL, compiled when `build.sh` runs (`tools/ffx/`) and bound by AMD's backend, so
 `check-shaders.py`, the SSBO and UBO slot gates and the `cx_*.shd` contract never see them; they change through
 `native/ffx/sdk-1.1.4.patch`.

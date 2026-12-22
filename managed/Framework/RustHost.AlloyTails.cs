@@ -53,15 +53,6 @@ internal struct RustTailsStd140OffsetOut
 }
 
 [StructLayout(LayoutKind.Sequential)]
-internal struct RustTailsShaderSliceBoundsOut
-{
-    public int Start;
-    public int Len;
-    public byte Found;
-    private byte _p0, _p1, _p2;
-}
-
-[StructLayout(LayoutKind.Sequential)]
 internal struct RustTailsSpirvValidateOut
 {
     public byte Valid;
@@ -379,22 +370,6 @@ public static unsafe partial class RustHost
     [SuppressGCTransition]
     private static extern byte cxrs_p19_tails_std140_member_offset(
         byte* body, nuint bodyLen, byte* name, nuint nameLen, byte scalarLayout, RustTailsStd140OffsetOut* outOff);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    [SuppressGCTransition]
-    private static extern byte cxrs_p19_tails_shader_budget_take_expansion(int* expansions, byte* exceeded);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    [SuppressGCTransition]
-    private static extern byte cxrs_p19_tails_shader_budget_take_chars(int* chars, int count, byte* exceeded);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    [SuppressGCTransition]
-    private static extern byte cxrs_p19_tails_shader_parse_include_line(byte* line, nuint len, RustTailsShaderSliceBoundsOut* outBounds);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    [SuppressGCTransition]
-    private static extern byte cxrs_p19_tails_shader_is_valid_embedded_name(byte* name, nuint len);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     [SuppressGCTransition]
@@ -939,49 +914,6 @@ public static unsafe partial class RustHost
             cxrs_p19_tails_std140_member_offset(pb, (nuint)bLen, pn, (nuint)nLen, scalarLayout ? (byte)1 : (byte)0, &r);
         size = r.Size;
         return r.Offset;
-    }
-
-    internal static bool P19TailsShaderTakeExpansion(ref int expansions, ref bool exceeded)
-    {
-        int e = expansions;
-        byte ex = exceeded ? (byte)1 : (byte)0;
-        bool ok = cxrs_p19_tails_shader_budget_take_expansion(&e, &ex) != 0;
-        expansions = e;
-        exceeded = ex != 0;
-        return ok;
-    }
-
-    internal static bool P19TailsShaderTakeChars(ref int chars, int count, ref bool exceeded)
-    {
-        int c = chars;
-        byte ex = exceeded ? (byte)1 : (byte)0;
-        bool ok = cxrs_p19_tails_shader_budget_take_chars(&c, count, &ex) != 0;
-        chars = c;
-        exceeded = ex != 0;
-        return ok;
-    }
-
-    internal static string P19TailsShaderParseIncludeLine(string line)
-    {
-        Span<byte> buf = stackalloc byte[512];
-        RustTailsShaderSliceBoundsOut b = default;
-        if (TryUtf8Stack(line, buf, out byte[]? heap, out int len))
-        {
-            fixed (byte* p = buf) cxrs_p19_tails_shader_parse_include_line(p, (nuint)len, &b);
-            return b.Found != 0 ? Encoding.UTF8.GetString(buf.Slice(b.Start, b.Len)) : "";
-        }
-        fixed (byte* p = heap) cxrs_p19_tails_shader_parse_include_line(p, (nuint)len, &b);
-        return b.Found != 0 && heap != null ? Encoding.UTF8.GetString(heap, b.Start, b.Len) : "";
-    }
-
-    internal static bool P19TailsShaderIsValidEmbeddedName(string name)
-    {
-        Span<byte> buf = stackalloc byte[128];
-        if (TryUtf8Stack(name, buf, out byte[]? heap, out int len))
-        {
-            fixed (byte* p = buf) return cxrs_p19_tails_shader_is_valid_embedded_name(p, (nuint)len) != 0;
-        }
-        fixed (byte* p = heap) return cxrs_p19_tails_shader_is_valid_embedded_name(p, (nuint)len) != 0;
     }
 
     internal static bool P19TailsSpirvIsModule(ReadOnlySpan<byte> bytes)

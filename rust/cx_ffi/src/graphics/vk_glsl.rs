@@ -44,7 +44,7 @@ impl Default for P16GlslBuf {
     }
 }
 
-fn vec_to_buf(v: Vec<u8>) -> P16GlslBuf {
+pub(crate) fn vec_to_buf(v: Vec<u8>) -> P16GlslBuf {
     if v.capacity() == 0 {
         return P16GlslBuf::default();
     }

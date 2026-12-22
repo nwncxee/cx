@@ -135,9 +135,8 @@ internal static class RendererContract
             ("uCloudMap", AlloyRenderer.PbShadeMap), ("uCloudSlope", AlloyRenderer.PbShadeSlope), ("uCloudShade", AlloyRenderer.PbShade) };
         int end = PinnedEnd(members, pinned, bad);
         if (end > AlloyRenderer.PassBytes || members.Split(';').Length - 1 != pinned.Length) bad.Add($"the block is {end}B / has a member C# does not stage");
-        foreach (string res in typeof(RendererContract).Assembly.GetManifestResourceNames())
+        foreach (string res in ShaderSource.Files)
         {
-            if (!res.EndsWith(".glsl", StringComparison.Ordinal)) continue;
             string src = ShaderSource.Get(res);
             if (src.Contains("#version") && !PassSafe(src)) bad.Add(res);
         }

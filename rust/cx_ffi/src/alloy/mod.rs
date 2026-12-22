@@ -65,6 +65,7 @@ pub mod renderer_scene;
 pub mod scene_sim;
 pub mod seam;
 pub mod seam_assets;
+pub mod shader;
 pub mod simplify;
 pub mod sims;
 pub mod sky_engine;

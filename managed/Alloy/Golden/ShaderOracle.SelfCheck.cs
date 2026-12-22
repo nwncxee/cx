@@ -97,12 +97,7 @@ internal static class ShaderOracle
     /// <summary>Every embedded shader file's own text, so a row that moved can be told from a shader that was edited.</summary>
     private static void Sources(List<string> rows)
     {
-        var asm = typeof(ShaderOracle).Assembly;
-        foreach (string res in asm.GetManifestResourceNames().Where(n => n.EndsWith(".glsl", StringComparison.Ordinal)).Order(StringComparer.Ordinal))
-        {
-            using var r = new StreamReader(asm.GetManifestResourceStream(res)!);
-            rows.Add($"source\t{res}\t{Short(r.ReadToEnd().Replace("\r\n", "\n"))}");
-        }
+        foreach (string res in ShaderSource.Files) rows.Add($"source\t{res}\t{Short(ShaderSource.Raw(res)!)}");
     }
 
     /// <summary>A row per stage (text, cache key, module) and one per program (its interface), in the order given. A stage
@@ -209,8 +204,7 @@ internal static class ShaderOracle
     private static void Reached(Checker check, List<Case> cases)
     {
         var stages = new Dictionary<string, HashSet<int>>(StringComparer.Ordinal);
-        var asm = typeof(ShaderOracle).Assembly;
-        string[] files = asm.GetManifestResourceNames().Where(n => n.EndsWith(".glsl", StringComparison.Ordinal)).Order(StringComparer.Ordinal).ToArray();
+        ReadOnlySpan<string> files = ShaderSource.Files;
         foreach (string f in files)
         {
             stages[ShaderSource.LibMark + f[..^5]] = [];

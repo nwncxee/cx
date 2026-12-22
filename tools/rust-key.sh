@@ -14,6 +14,8 @@ cd "$(dirname "$0")/.."
   # The Linux cdylib links libcxfsr.a in (tools/cargo-src.sh); absent on the Windows legs, whose library does not.
   if [ -f build/libcxfsr.a.key ]; then cat build/libcxfsr.a.key; fi
   sha256sum .cargo/config.toml tools/cargo-src.sh managed/Framework/Builds/*.tsv
+  # rust/cx_core/build.rs writes the embedded shader table from these.
+  find managed/Alloy/Shaders -type f -name '*.glsl' -print0 | LC_ALL=C sort -z | xargs -0 sha256sum
   find rust -type f \( -name '*.rs' -o -name 'Cargo.toml' -o -name 'Cargo.lock' \) -print0 \
     | LC_ALL=C sort -z | xargs -0 sha256sum
 } | sha256sum | cut -d' ' -f1
