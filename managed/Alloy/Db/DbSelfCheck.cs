@@ -61,6 +61,7 @@ internal static partial class DbSelfCheck
             check.Expect(StagedHandle(), "a staged part's record carries its diffuse's handle: a row left empty is the white stand-in on every lit surface");
             check.Expect(TexReplace(), "Gob::ReplaceTexture: a part already showing the texture asked for is refreshed to the model's own first, so the SAME pair issued twice swaps again");
             check.Expect(PltMtrDiffuse(), "a PLT/plain replace never overrides a .mtr slot that names a texture (1:1 vanilla parity), and a separate-name material drops on Restore and reattaches on PLT replace");
+            check.Expect(PltSubtree(), "Gob::ReplaceTextureSubtree: a body part's PLT lands on every mesh under the named node, grafts included, and on no other piece whose bitmap has that name");
             check.Expect(LateCoverage(), "a .mtr that lands after a recipe was interned re-seeds the coverage mode, which no texture serial would move");
             MaterialFaces(check);
             SampleFbWaterClass(check);
@@ -418,6 +419,67 @@ internal static partial class DbSelfCheck
         if (Shows(p) != "" || SceneDb.PartPltOwn[p]) return false;
         if (SceneDb.PartTexName(p, 0) != "cx_armour_d") return false;
         return Seam.ObjectTex.MtrDiffuseKept == stood + 2;
+    }
+
+    // Given a chest whose mesh borrows the neck's bitmap, as stock pfh0_chest005 does
+    // When the chest and then the neck are dressed, in CreateBodyParts' order
+    // Then each piece shows its own PLT
+    /// <summary><c>Gob::ReplaceTextureSubtree</c> @0x43ed40 picks a part by NODE name and takes its whole subtree.
+    /// Oracle: the names typed here.</summary>
+    private static bool PltSubtree()
+    {
+        Reset();
+        MtrDef.Forget();
+        MtrDef.Bytes = _ => null;
+        var kinds = new[] { NodeKind.Dummy, NodeKind.TriMesh };
+        DbId Piece(string name, string bitmap)
+        {
+            DbId o = NewObject();
+            return PartTree.Build(o, Model(name, new[] { -1, 0 }, kinds, new MeshDef?[] { null, Quad(bitmap) },
+                                           new[] { name, name + "g" })) ? o : default;
+        }
+        static bool Graft(DbId body, DbId piece, int at)
+        {
+            SceneDb.SetAttachTo(piece.Index, body);
+            SceneDb.SetAttachPart(piece.Index, at);
+            return SceneDb.PieceLink(body, piece);
+        }
+        static int Mesh(DbId o) => SceneDb.ObjPartFirst[o.Index] + 1;
+
+        DbId body = NewObject();
+        if (!PartTree.Build(body, Model("cx_body", new[] { -1, 0, 0 }, new[] { NodeKind.Dummy, NodeKind.Dummy, NodeKind.Dummy },
+                                        new MeshDef?[] { null, null, null }, new[] { "cx_body", "torso_g", "neck_g" }))) return false;
+        DbId chest = Piece("cx_chest005", "cx_neck001"), neck = Piece("cx_neck001", "cx_neck001"), badge = Piece("cx_badge", "cx_badge_d");
+        if (chest.IsNull || neck.IsNull || badge.IsNull) return false;
+        int torsoG = SceneDb.ObjPartFirst[body.Index] + 1;
+        if (!Graft(body, chest, torsoG) || !Graft(body, neck, torsoG + 1) || !Graft(chest, badge, Mesh(chest))) return false;
+        try
+        {
+            Span<int> chestRows = stackalloc int[SceneDb.PltLayers], neckRows = stackalloc int[SceneDb.PltLayers];
+            for (int l = 0; l < SceneDb.PltLayers; l++) { chestRows[l] = l + 1; neckRows[l] = l + 21; }
+
+            if (Seam.ObjectTex.ReplaceSubtree(body, "cx_chest005", "cx_chest_plt", chestRows) != 2) return false;
+            if (Shows(Mesh(chest)) != "cx_chest_plt" || Shows(Mesh(badge)) != "cx_chest_plt" || Shows(Mesh(neck)) != "") return false;
+            if (Seam.ObjectTex.ReplaceSubtree(body, "cx_neck001", "cx_neck_plt", neckRows) != 1) return false;
+            if (Shows(Mesh(neck)) != "cx_neck_plt" || Shows(Mesh(chest)) != "cx_chest_plt") return false;
+            if (SceneDb.PartPltRow[Mesh(chest) * SceneDb.PltLayers] != 1 || SceneDb.PartPltRow[Mesh(neck) * SceneDb.PltLayers] != 21) return false;
+
+            // a bitmap's name is not a node's: nothing is found, and nothing moves
+            return Seam.ObjectTex.ReplaceSubtree(body, "cx_badge_d", "cx_neck_plt", neckRows) == -1
+                   && Seam.ObjectTex.ReplaceSubtree(body, null, "cx_neck_plt", neckRows) == -1
+                   && Shows(Mesh(badge)) == "cx_chest_plt";
+        }
+        finally
+        {
+            Seam.ObjectTex.Restore(body);
+            SceneDb.PieceDropAll(chest);
+            SceneDb.PieceDropAll(body);
+            foreach (DbId o in (ReadOnlySpan<DbId>)[chest, neck, badge])
+            {
+                SceneDb.SetAttachTo(o.Index, default);
+                SceneDb.SetAttachPart(o.Index, -1);
+            }
+        }
     }
 
     /// <summary>One armour part as <c>CreateBodyParts</c> @0x734440 grafts it: the model named for the part
