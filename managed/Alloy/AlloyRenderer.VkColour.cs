@@ -893,7 +893,7 @@ public sealed unsafe partial class AlloyRenderer
         }
         if (p != null)
         {
-            p.Feat = feat; p.Epoch = epoch; p.Deferred = v == ContentVariant.Deferred; p.Variant = v;
+            p.Feat = feat; p.Epoch = epoch; p.Deferred = v is ContentVariant.Deferred or ContentVariant.DeferredNoSun; p.Variant = v;
             _log.Always($"AlloyRenderer: Vulkan {p.Label} built -- its parts draw the content's own stages");
         }
         else s.ContentFailed[key] = epoch;

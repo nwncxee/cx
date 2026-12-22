@@ -1057,6 +1057,8 @@ def pair_programs(name, vtext, ftext, fres, vres):
     out = {name: (vb, fb)}
     if fres is None or not fres.forward_only():
         out[f"{name} (deferred twin)"] = (vb, with_define(with_define(fb, "CX_GBUF_OUT 1"), "CX_DEFERRED 1"))
+        out[f"{name} (deferred twin, deferred sun)"] = (vb, with_define(with_define(with_define(nosun(fb), "CX_GBUF_OUT 1"),
+                                                                              "CX_DEFERRED 1"), "CX_DEFERRED_SUN 1"))
         out[f"{name} (decal writer)"] = (vb, with_define(fb, "CX_DECAL_WRITE 1"))
     if (fres is not None and fres.cuts) or vres is not None:
         depth = with_define(fb, "CX_DEPTH_ONLY 1")

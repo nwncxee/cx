@@ -7,12 +7,12 @@ using CX.Graphics.Rhi;
 namespace CX.Alloy;
 
 /// <summary>Which of a content pair's six programs a draw binds (<see cref="ContentPrograms"/>).</summary>
-internal enum ContentVariant : byte { Forward, Deferred, Depth, Caster, CasterLayer, Decal }
+internal enum ContentVariant : byte { Forward, Deferred, Depth, Caster, CasterLayer, Decal, DeferredNoSun }
 
 /// <summary>
 /// The CONTENT pairs: every <c>customShaderVS</c>/<c>customShaderFS</c> pair a <c>.mtr</c> names, keyed as the engine's
 /// cache keys them, each with programs spliced from the lit stages with its halves translated (<see cref="ContentStage"/>):
-/// forward, deferred, a ground-decal writer, and -- for a pair placing or cutting its own depth -- depth and caster twins. They compile in the
+/// forward, deferred (with the sun inline and without), a ground-decal writer, and -- for a pair placing or cutting its own depth -- depth and caster twins. They compile in the
 /// background from the frame a batch first asks; until then the parts draw plain.
 /// </summary>
 internal static unsafe class ContentPrograms
@@ -297,14 +297,14 @@ internal static unsafe class ContentPrograms
     /// to build for this module)? Non-content ids also read plain; an unsettled or running pair reads false.</summary>
     internal static bool IsPlain(int feat) => VerdictOf(feat).IsPlain != 0;
 
-    /// <summary>The GL program behind one of a pair's six variants, or 0 when the pair does not carry it.</summary>
+    /// <summary>The GL program behind one of a pair's seven variants, or 0 when the pair does not carry it.</summary>
     internal static uint ProgramOf(int feat, ContentVariant v)
     {
         if (Of(feat) is not { } s) return 0;
         return v switch
         {
             ContentVariant.Forward => s.P.Fwd,
-            ContentVariant.Deferred => s.P.Def,
+            ContentVariant.Deferred or ContentVariant.DeferredNoSun => s.P.Def,
             ContentVariant.Depth => s.P.Depth,
             ContentVariant.Caster => s.P.Cast,
             ContentVariant.Decal => WritesDecal(feat) ? s.P.Fwd : 0,
@@ -337,6 +337,7 @@ internal static unsafe class ContentPrograms
             return (vs, ShaderStages.AfterVersion(CX.Alloy.Programs.WithoutSunSoft(fs),
                 "#define CX_BLENDED_LIT 1\n#define CX_NO_HOT 1\n"));
         if (v == ContentVariant.Deferred) return (vs, CX.Alloy.Programs.WithDeferred(fs));
+        if (v == ContentVariant.DeferredNoSun) return (vs, CX.Alloy.Programs.WithDeferredNoSun(fs));
         if (v == ContentVariant.Depth) return (vs, ShaderStages.WithDefine(fs, "CX_DEPTH_ONLY 1"));
         if (v == ContentVariant.Decal) return (vs, ShaderStages.WithDefine(fs, "CX_DECAL_WRITE 1"));
         return (ShaderStages.WithDefine(vs, v == ContentVariant.Caster ? "CX_CAST 1" : "CX_CAST_LAYER 1"),
@@ -465,7 +466,11 @@ internal static unsafe class ContentPrograms
         NoteSettled();
         if (Renderer.OnVulkan)
         {
-            if (p.Def != 0) VkContentCompile.Prequeue(feat, ContentVariant.Deferred, _reg.Log);
+            if (p.Def != 0)
+            {
+                VkContentCompile.Prequeue(feat, ContentVariant.Deferred, _reg.Log);
+                VkContentCompile.Prequeue(feat, ContentVariant.DeferredNoSun, _reg.Log);
+            }
             if (p.Def == 0 || s.WaterWanted || s.CoverWanted || (s.BlendWanted && (s.Cuts || s.SetsAlpha)))
                 VkContentCompile.Prequeue(feat, ContentVariant.Forward, _reg.Log);
             if (p.CastLayer != 0) VkContentCompile.Prequeue(feat, ContentVariant.CasterLayer, _reg.Log);
