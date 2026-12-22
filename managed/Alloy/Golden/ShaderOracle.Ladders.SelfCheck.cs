@@ -40,6 +40,7 @@ internal static partial class ShaderOracleBehaviour
         Action<string>? noted = AlloyRenderer.OnPassShaderFallback;
         Programs.ProgramsState programs = Programs.State;
         int smaa = SmaaStage.Level;
+        ExtenderLog? bridge = RustHost.RedirectThread(ear);   // what Rust says on the way is heard where it falls between C#'s lines
         try
         {
             AlloyRenderer.OnPassShaderFallback = notes.Add;
@@ -52,6 +53,7 @@ internal static partial class ShaderOracleBehaviour
         }
         finally
         {
+            RustHost.RedirectThread(bridge);
             ReflectedProgram.Over.Taker = null;
             VanillaShader.Winner.Content = null;
             Programs.State = programs;
