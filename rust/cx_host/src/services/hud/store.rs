@@ -10,7 +10,7 @@ use alloc::vec::Vec;
 use core::ffi::c_void;
 use core::sync::atomic::{AtomicPtr, Ordering};
 
-use cx_core::services::inventory::{BAG_PAGES, BAG_ROWS, EQUIPPED_ITEMS_COUNT, INVALID_OID, LOOT_ROWS, TYPE_ITEM};
+use cx_core::services::inventory::{BAG_PAGES, BAG_ROWS, INVALID_OID, LOOT_ROWS, TYPE_ITEM};
 use cx_core::services::store::{
     BulkSellQueue, FAST_BUY_OFF, MULTI_BUY_MP_PACE_MS, MultiBuyQueue, QUEUE_STATE_IDLE,
     QUEUE_STATE_RUNNING, QUEUE_STEP_SEND, QUICK_SELL_SHIFT_RIGHT, RADIAL_FLAG_EQUIPPED,
@@ -602,20 +602,7 @@ pub fn is_store_open() -> bool {
 
 /// True when `oid` is currently equipped in any of the player's 18 equipment slots.
 pub fn is_item_equipped(oid: u32) -> bool {
-    if oid == INVALID_OID {
-        return false;
-    }
-    let cre = creature_ptr(player_id());
-    if cre == 0 {
-        return false;
-    }
-    let ptr = CNWCCreature::new(cre).equipped_items_ptr();
-    for i in 0..EQUIPPED_ITEMS_COUNT {
-        if unsafe { core::ptr::read_unaligned(ptr.add(i)) } == oid {
-            return true;
-        }
-    }
-    false
+    super::inventory::player_wears(oid)
 }
 
 /// Identify whether a radial slot's callback function pointer is `CGuiItemMenu::RadialMenuItemBuy` (`1`),

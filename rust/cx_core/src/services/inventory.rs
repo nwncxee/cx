@@ -59,6 +59,13 @@ pub const SLOT_MASKS: [u32; SLOT_COUNT] = [
     0x0200, // neck
 ];
 
+/// The head's slot mask; its bit is index 0 of `CNWCCreature::EquippedItems`.
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const HEAD_SLOT_MASK: u32 = 0x0001;
+
+/// The head's place in `SLOT_MASKS` order.
+pub const HEAD_SLOT_INDEX: usize = 6;
+
 /// Bit positions `log2(SLOT_MASKS[i])` indexing `CNWCCreature::EquippedItems[18]`.
 pub const SLOT_BITS: [usize; SLOT_COUNT] = [12, 13, 11, 7, 4, 10, 0, 1, 2, 8, 5, 3, 6, 9];
 
@@ -925,6 +932,29 @@ pub fn first_free_cell(
         p += 1;
     }
     (false, -1, -1)
+}
+
+/// The creature's worn ids without a helmet that was taken off. A confirmed unequip empties every creature slot but
+/// the head, which waits for an appearance update; the server sends none for a helmet hidden when equipped, so the id
+/// would stay for good. The item's own slot field (`head_item_slot`) is reset either way, so it decides.
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(out =>
+    ensures
+        forall|k: int| 0 <= k < EQUIPPED_ITEMS_COUNT ==>
+            out[k] == (if k == 0 && head_item_slot != HEAD_SLOT_MASK {
+                INVALID_OID
+            } else {
+                worn[k]
+            }),
+))]
+pub fn settle_worn_head(
+    worn: [u32; EQUIPPED_ITEMS_COUNT],
+    head_item_slot: u32,
+) -> [u32; EQUIPPED_ITEMS_COUNT] {
+    let mut out = worn;
+    if head_item_slot != HEAD_SLOT_MASK {
+        out[0] = INVALID_OID;
+    }
+    out
 }
 
 /// Resolve each paper-doll slot's displayed item id (`InventoryNative.WornIds`):
@@ -1797,6 +1827,34 @@ mod tests {
         assert_eq!(out[7], 0x100);
         assert_eq!(out[4], 0x300);
         assert_eq!(out[0], INVALID_OID);
+    }
+
+    #[test]
+    fn a_helmet_taken_off_leaves_the_doll_while_the_creature_still_names_it() {
+        const HELMET: u32 = 0x501;
+        const RING: u32 = 0x502;
+        const TAKEN_OFF: u32 = 0xffff_ffff;
+        let head = HEAD_SLOT_INDEX;
+        let ring = 3;
+        assert_eq!(SLOT_MASKS[head], HEAD_SLOT_MASK);
+        let boxes = [INVALID_OID; SLOT_COUNT];
+        let mut worn = [INVALID_OID; EQUIPPED_ITEMS_COUNT];
+        worn[0] = HELMET;
+        worn[7] = RING;
+
+        let off = resolve_worn_ids(&boxes, &settle_worn_head(worn, TAKEN_OFF));
+        assert_eq!(off[head], INVALID_OID);
+        assert_eq!(off[ring], RING);
+
+        // A container opened first: no box is filled, and the worn helmet still shows.
+        let on = resolve_worn_ids(&boxes, &settle_worn_head(worn, 0x1));
+        assert_eq!(on[head], HELMET);
+        assert_eq!(on[ring], RING);
+
+        // An appearance change took the slot, and the box keeps the helmet.
+        let mut boxed = boxes;
+        boxed[head] = HELMET;
+        assert_eq!(resolve_worn_ids(&boxed, &settle_worn_head(worn, TAKEN_OFF))[head], HELMET);
     }
 
     #[test]
