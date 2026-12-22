@@ -120,8 +120,10 @@ float CxRipSampleFoam(vec2 sampleUv, int gridN, float fallback, out float fMin, 
 }
 
 /// Read neighbor ripple height with exact Neumann reflection (dh/dn = 0) at dry solid boundaries
-/// and across water elevation cliffs (upper waterfall tier vs. lower plunge pool).
-float CxRipReadNbH(ivec2 nbCoord, ivec2 shift, int gridN, float hCenter, bool obsReady, float refWaterZ, float selfWaterZ, float invN)
+/// and across water elevation cliffs (upper waterfall tier vs. lower plunge pool). `carry` is how far (uv) the
+/// current moved the centre's water this substep: the neighbour is read from the same moved water, or the
+/// Laplacian gains a slope term that pumps waves running upstream and kills those running down.
+float CxRipReadNbH(ivec2 nbCoord, ivec2 shift, vec2 carry, int gridN, float hCenter, bool obsReady, float refWaterZ, float selfWaterZ, float invN)
 {
     if (obsReady)
     {
@@ -129,6 +131,11 @@ float CxRipReadNbH(ivec2 nbCoord, ivec2 shift, int gridN, float hCenter, bool ob
         vec4 nbObs = CxRipFetchObs(nbUv, refWaterZ);
         if (nbObs.a < -0.5 || abs(nbObs.r - selfWaterZ) > 0.45)
             return hCenter;
+    }
+    if (dot(carry, carry) > 0.0)
+    {
+        float h = textureLod(uFlSim, (vec2(nbCoord + shift) + 0.5) * invN - carry, 0.0).r;
+        return (isnan(h) || isinf(h)) ? hCenter : clamp(h, -0.28, 0.28);
     }
     return clamp(CxRipReadPrev(nbCoord, shift, gridN).r, -0.28, 0.28);
 }
@@ -270,6 +277,7 @@ void main()
     vec4 prevC = CxRipReadPrev(tc, shift, gridN);
     float hC  = clamp(prevC.r, -0.28, 0.28);
     float vhC = clamp(prevC.g, -3.5, 3.5);
+    vec2 ripCarry = vec2(0.0);
     vec2 ripAdvVel = nsMask > 0.05 ? mix(riverVel, nsVel, nsMask) : riverVel;
     if (length(ripAdvVel) > 0.05)
     {
@@ -283,13 +291,14 @@ void main()
             {
                 hC  = clamp(advHV.r, -0.28, 0.28);
                 vhC = clamp(advHV.g, -3.5, 3.5);
+                ripCarry = ripAdvStep * uFlOrigin.w;
             }
         }
     }
-    float hL  = CxRipReadNbH(tc - ivec2(1, 0), shift, gridN, hC, obsReady, refWaterZ, localWaterZ, invN);
-    float hR  = CxRipReadNbH(tc + ivec2(1, 0), shift, gridN, hC, obsReady, refWaterZ, localWaterZ, invN);
-    float hD  = CxRipReadNbH(tc - ivec2(0, 1), shift, gridN, hC, obsReady, refWaterZ, localWaterZ, invN);
-    float hU  = CxRipReadNbH(tc + ivec2(0, 1), shift, gridN, hC, obsReady, refWaterZ, localWaterZ, invN);
+    float hL  = CxRipReadNbH(tc - ivec2(1, 0), shift, ripCarry, gridN, hC, obsReady, refWaterZ, localWaterZ, invN);
+    float hR  = CxRipReadNbH(tc + ivec2(1, 0), shift, ripCarry, gridN, hC, obsReady, refWaterZ, localWaterZ, invN);
+    float hD  = CxRipReadNbH(tc - ivec2(0, 1), shift, ripCarry, gridN, hC, obsReady, refWaterZ, localWaterZ, invN);
+    float hU  = CxRipReadNbH(tc + ivec2(0, 1), shift, ripCarry, gridN, hC, obsReady, refWaterZ, localWaterZ, invN);
 
     // ---- 1. Strictly CFL-Safe Damped 2D Verlet Wave Integration -----------------------------
     const float waveSpeed = 2.4;
