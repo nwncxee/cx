@@ -692,6 +692,7 @@ impl SkyEngine {
                 | Group::Nebula
                 | Group::Aurora
                 | Group::Eclipse
+                | Group::Shafts
                 | Group::Lightning => w,
                 g => LAYERS.iter().zip(layer.iter()).find(|((_, lg), _)| *lg == g).map_or(w, |(_, lw)| *lw),
             };

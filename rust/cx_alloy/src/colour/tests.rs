@@ -23,7 +23,7 @@ fn e(binding: u32, class: u8, kind: u8) -> PlanEntry {
 fn table() -> FrameBinds {
     let mut t = FrameBinds::default();
     t.ubo[ubo::ZERO as usize].buffer = BufferId(1);
-    t.ubo[ubo::PASS as usize] = BufferBinding { slot: 0, buffer: BufferId(9), offset: 256, bytes: 3664 };
+    t.ubo[ubo::PASS as usize] = BufferBinding { slot: 0, buffer: BufferId(9), offset: 256, bytes: 5744 };
     t.ssbo[ssbo::ZERO as usize].buffer = BufferId(2);
     t.ssbo[ssbo::DRAW as usize].buffer = BufferId(20);
     t.sampled[sampled::SUN_SHADOW as usize] = ImageBinding { slot: 0, image: ImageId(30), sampler: SamplerId(3), mip: 0 };
@@ -61,7 +61,7 @@ fn the_plan_resolves_own_then_frame_then_stand_in() {
     let b = s.bindings();
     assert_eq!(b.uniforms, &[
         BufferBinding { slot: 5, ..loose },
-        BufferBinding { slot: 6, buffer: BufferId(9), offset: 256, bytes: 3664 },
+        BufferBinding { slot: 6, buffer: BufferId(9), offset: 256, bytes: 5744 },
         BufferBinding { slot: 7, buffer: BufferId(1), offset: 0, bytes: 0 },
     ]);
     assert_eq!(b.storage.iter().map(|x| (x.slot, x.buffer.0)).collect::<Vec<_>>(), vec![(64, 20), (65, 2), (66, 88)]);

@@ -229,6 +229,7 @@ Rules for shims:
 #pragma cx_pass    once|frame <pass resref> <image>
 #pragma cx_fog     <image> <x> <y>
 #pragma cx_overlay <image>
+#pragma cx_shade   <image>
 ```
 
 - Separate every token with spaces (write `128 128`, never `128x128`).
@@ -333,6 +334,7 @@ void main()
 ```
 
 - **`#pragma cx_fog <image> <x> <y>`:** Picks one texel of a `tex2d` image (in linear light, written by a `frame` pass) as the horizon color that area fog blends into, avoiding a mismatched seam between ground fog and a custom sky. Read back asynchronously (reaches fog 2 frames later). One per module.
+- **`#pragma cx_shade <image>`:** Hands the world the shadow of your sky's clouds: a `tex2d 32 33 r32f` image, written by a `frame` pass, of 32 x 32 ground cells (the share of sunlight that gets through, 0 to 1) and a last row that places them: world x and y of the first cell's centre, cells per metre, then the metres the light moves in x and y per metre up. Everything the area's sun lights takes it. Read back asynchronously, 2 frames late. One per module.
 - **`#pragma cx_overlay <image>`:** Adds a `tex2d` or `view` image (written by a `frame` pass) as linear light over both scene and sky after tone mapping — ideal for lens flares, screen frost, or vignettes. One per module. If your stock post chain draws a fallback version, declare `uniform int cxOverlay;` inside `#ifdef CX_ALLOY` and skip it while `cxOverlay == 1`.
 
 ## Debugging, fallbacks & limits
@@ -367,6 +369,6 @@ def load_cxi(path):
 | `tex2d` max side | 4,096 px |
 | `tex3d` max side | 256 px |
 | Total image memory across all native shaders | 512 MiB |
-| `cx_fog` / `cx_overlay` per module | 1 each |
+| `cx_fog` / `cx_overlay` / `cx_shade` per module | 1 each |
 
 Next: want to restyle Alloy's own built-in renderer stages? See [Replacing Alloy's Shaders](replacing-alloy-shaders.md).

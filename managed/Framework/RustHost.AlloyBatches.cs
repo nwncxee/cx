@@ -467,7 +467,8 @@ public static unsafe partial class RustHost
         float* sunRadius, nuint sunRadiusLen,
         float* cubeLights, nuint cubeLightsLen,
         float* cubeDynPage, nuint cubeDynPageLen,
-        float* cubeFade, nuint cubeFadeLen);
+        float* cubeFade, nuint cubeFadeLen,
+        float* shade, nuint shadeLen);
 
     // -----------------------------------------------------------------------
     // Managed Wrappers
@@ -766,10 +767,11 @@ public static unsafe partial class RustHost
         byte* blk, int blkLen, in RustPassBlockFillIn inp,
         ReadOnlySpan<float> sunVp, ReadOnlySpan<float> sunTexel, ReadOnlySpan<float> sunRange,
         ReadOnlySpan<float> sunDyn, ReadOnlySpan<float> sunRadius,
-        ReadOnlySpan<float> cubeLights, ReadOnlySpan<float> cubeDynPage, ReadOnlySpan<float> cubeFade)
+        ReadOnlySpan<float> cubeLights, ReadOnlySpan<float> cubeDynPage, ReadOnlySpan<float> cubeFade,
+        ReadOnlySpan<float> shade)
     {
         fixed (RustPassBlockFillIn* pInp = &inp)
-        fixed (float* pVp = sunVp, pTex = sunTexel, pRng = sunRange, pDyn = sunDyn, pRad = sunRadius, pCl = cubeLights, pCdp = cubeDynPage, pCf = cubeFade)
+        fixed (float* pVp = sunVp, pTex = sunTexel, pRng = sunRange, pDyn = sunDyn, pRad = sunRadius, pCl = cubeLights, pCdp = cubeDynPage, pCf = cubeFade, pSh = shade)
         {
             return cxrs_p19_batches_fill_pass_block(
                 blk, (nuint)blkLen, pInp,
@@ -780,7 +782,8 @@ public static unsafe partial class RustHost
                 pRad, (nuint)sunRadius.Length,
                 pCl, (nuint)cubeLights.Length,
                 pCdp, (nuint)cubeDynPage.Length,
-                pCf, (nuint)cubeFade.Length) != 0;
+                pCf, (nuint)cubeFade.Length,
+                pSh, (nuint)shade.Length) != 0;
         }
     }
 }

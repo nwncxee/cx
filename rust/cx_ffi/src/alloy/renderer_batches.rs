@@ -978,6 +978,8 @@ pub unsafe extern "C" fn cxrs_p19_batches_fill_pass_block(
     cube_dyn_page_len: usize,
     cube_fade: *const f32,
     cube_fade_len: usize,
+    shade: *const f32,
+    shade_len: usize,
 ) -> u8 {
     if blk_len < PASS_BYTES || !const_ptr_ok(inp) {
         return 0;
@@ -991,6 +993,7 @@ pub unsafe extern "C" fn cxrs_p19_batches_fill_pass_block(
         || !ranges_disjoint(blk, blk_len, cube_lights, cube_lights_len)
         || !ranges_disjoint(blk, blk_len, cube_dyn_page, cube_dyn_page_len)
         || !ranges_disjoint(blk, blk_len, cube_fade, cube_fade_len)
+        || !ranges_disjoint(blk, blk_len, shade, shade_len)
     {
         return 0;
     }
@@ -1004,6 +1007,7 @@ pub unsafe extern "C" fn cxrs_p19_batches_fill_pass_block(
         Some(cl_s),
         Some(cdp_s),
         Some(cf_s),
+        Some(sh_s),
     ) = (
         unsafe { checked_bytes_mut(blk, blk_len) },
         unsafe { slice_from_raw(sun_vp, sun_vp_len) },
@@ -1014,6 +1018,7 @@ pub unsafe extern "C" fn cxrs_p19_batches_fill_pass_block(
         unsafe { slice_from_raw(cube_lights, cube_lights_len) },
         unsafe { slice_from_raw(cube_dyn_page, cube_dyn_page_len) },
         unsafe { slice_from_raw(cube_fade, cube_fade_len) },
+        unsafe { slice_from_raw(shade, shade_len) },
     )
     else {
         return 0;
@@ -1029,6 +1034,7 @@ pub unsafe extern "C" fn cxrs_p19_batches_fill_pass_block(
         cl_s,
         cdp_s,
         cf_s,
+        sh_s,
     ))
 }
 
@@ -1159,6 +1165,8 @@ mod tests {
                     blk.as_mut_ptr(),
                     blk.len(),
                     &inp,
+                    core::ptr::null(),
+                    0,
                     core::ptr::null(),
                     0,
                     core::ptr::null(),

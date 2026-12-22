@@ -150,6 +150,15 @@ sky.profile.blight={"CLOUD_GLOW":0.2,"CLOUD_GLOW_COL":[0.4,1,0.5],"CLOUD_UNDERLI
 
 The glow is added to the light the clouds already get, so in daylight a glow of 0.2 tints white clouds rather than lighting them; it shows best at dusk, at night and under a storm's dark deck. Strengths above about 0.5 make a closed night deck a flat sheet of colour.
 
+### Cloud shadows
+
+The clouds shade the world. When one passes in front of the sun, the ground under it darkens, and so do the grass, the water, the characters and the fog, and the shadow's edge sweeps the area as the wind carries the cloud on. By night Selune's light does the same. Where no sky engine draws, and indoors, nothing changes.
+
+- `CLOUD_SHADOW`: how much of the light the thickest cloud takes, 0 to 1. 0 casts none and costs nothing.
+- `CLOUD_SHADOW_SCALE`: how large the shadows lie. At 1, the default, they are true to size, so an area darkens as the sun goes behind a cloud in the sky above it. One cloud often covers a whole area; at 0.2 several patches of sun and shade lie in it at once, which looks well in a wide picture but no longer matches the sun overhead.
+
+Under a closed deck there are no patches, only an even, softer shade.
+
 ### Cloud veins
 
 Veins are lines of a light of their own running through the clouds: magma cracks in a hellish deck, lightning crawling through a storm plane's clouds, a necrotic fire in a cursed sky. They lie inside the cloud body, so cloud in front of them hides them, and they follow its shapes: thickest where the cloud is dense and near its base, thinning up into it. They creep slowly through the cloud and beat with a pulse that runs along them like a wave; with `VEINS_FLICKER` they flash and die out instead, as an electric discharge would. Each lights the cloud around it a little (`VEINS_HALO`) and gives some of its colour to the air under the deck and the area's fog (`VEINS_AIR`). They are in display terms like the lit clouds above, so they read the same by day and by night. `VEINS` is 0 by default, which draws none and costs nothing.
@@ -265,6 +274,16 @@ sky.profile.fey={"AURORA":1,"AURORA_COL":[1,0.78,0.35],"AURORA_COL2":[1,0.38,0.7
 ```
 
 The rays are fine, so a small window shows a curtain as a smooth glow; they read at 1280x720 and up.
+
+### Shafts of light
+
+Under broken cloud the air fills with shafts of light: bright where the sun comes through a gap, dark behind a cloud, spreading from the sun. They come from the same clouds that shade the ground, so a shaft stands where the ground is lit. They are strongest toward the light and with the sun low; a clear sky and a closed deck show none. By night Selune throws faint ones.
+
+The columns, all in the [field reference](sky-engine-fields.md#shafts):
+
+- `SHAFTS`: how strong, 0 to 4. 1 is natural, and 0 draws none and costs nothing.
+- `SHAFTS_COL`: a tint on the light's own colour.
+- `SHAFTS_FOCUS`: how closely they gather round the light.
 
 ### Eclipse
 

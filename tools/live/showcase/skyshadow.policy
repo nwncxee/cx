@@ -1,0 +1,2 @@
+sky.driver=server
+sky.scene={"sun":[225,14],"cover":0.6,"storm":0}

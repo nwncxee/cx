@@ -481,6 +481,7 @@ light, so the stage converts its display colour under `#ifdef CX_NATIVE`, `pow(c
 #pragma cx_pass    <once|frame> <resref> <image>
 #pragma cx_fog     <image> <x> <y>
 #pragma cx_overlay <image>
+#pragma cx_shade   <image>
 ```
 
 Every token is a **GLSL identifier or a decimal integer**, and nothing else: a GLSL preprocessor tokenises the
@@ -507,6 +508,8 @@ the stage.
   work-group size is declared once, in the GLSL, and read back off the program.
 - `cx_fog` names the texel that holds **the colour the area's fog converges to**, linear: one texel of a
   `tex2d` image, inside it. See "The fog colour" below.
+- `cx_shade` names the **clouds' shadow on the ground**: a `tex2d 32 33 r32f` image a `frame` pass writes. See "The
+  cloud shadow" below.
 - `cx_overlay` names an image the resolve adds **over the whole frame**, sky and scene alike: a lens flare,
   frost on the glass, a vignette. A `tex2d` or `view` image that a `frame` pass writes as an image. See "The
   overlay" below.
@@ -514,8 +517,8 @@ the stage.
 Budgets, refused loudly past the edge: 32 native stages a module; per stage, 32 images, 32 passes, 2d sides up to
 4096, 3d sides up to 256;
 512 MiB of image memory across every native stage, taken at build over the fixed-size images and again with the
-measured sizes whenever the view-sized ones are made. A module has **one** fog colour and **one** overlay: a stage
-naming either while another live stage holds it is refused. Passes run in **declaration order**.
+measured sizes whenever the view-sized ones are made. A module has **one** fog colour, **one** overlay and **one** cloud shadow: a stage
+naming any while another live stage holds it is refused. Passes run in **declaration order**.
 
 ### Binding, by name
 
@@ -606,6 +609,19 @@ colour arrives two frames late and is the colour total fog converges to from the
 mean. A frame pass should write it, since a sky changes over the day; any native stage may name it, a sky's being
 the usual one. The area's own colour still owns the near and middle of the ramp.
 
+### The cloud shadow
+
+A sky that grows clouds can shade the world under them. Its `cx_shade` image is a grid of 32 x 32 cells on the ground,
+each the share of the area's sunlight that reaches it (0 none, 1 all), and a 33rd row whose first five texels place it:
+the world x and y of cell (0, 0)'s centre, the cells per metre, and how many metres the light walks sideways (x, y) for
+each metre it climbs. A cell size of 0 casts nothing. Put the cells on whole multiples of their size in the world: a
+grid that moves with the eye by less than a cell makes the shadows' edges crawl.
+
+It is copied back as the fog's colour is, two frames late, and goes into the `CxPass` block (`uCloudMap`,
+`uCloudSlope`, `uCloudShade`), so it costs no texture. `CxSunShadow` (`cx_sunshadow`) multiplies it in, and with it
+every surface, blade, wave, particle and wisp of fog the area's sun lights; a stage that asks `CxSunCast` instead gets
+the scene's own shadows alone. Past the grid the nearest cell stands. Interiors take none.
+
 ### The volumetric fog
 
 With `vfog.enabled` on, the fog a stage takes through `CxFog`, `CxFogFactor` and `CxFogReveal` (`cx_fog`), and the
@@ -668,7 +684,7 @@ two differences. Its text is embedded in the extender: `VanillaShader.Owned` ans
 and a content `.shd` of the same name still wins (ADR-0024). And its stage is declared with `embedded`: its
 name is one of Alloy's own embedded files, which `StageResources.Reserved` refuses for a content stage.
 
-Its values arrive in one std140 block, `CxSky` at binding 7 (`vec4 cxSkyV[204]`, 3264 bytes), packed each frame by
+Its values arrive in one std140 block, `CxSky` at binding 7 (`vec4 cxSkyV[206]`, 3296 bytes), packed each frame by
 Rust (`cx_core::alloy::sky`) and uploaded through the colour pass's buffer table. The block is declared through the
 `CX_SKY_DECL` macro in `cx_se_block.glsl`, not written out: the content translator rewrites a `uniform` declaration
 it sees, and a macro it does not expand is the one form that reaches the compiler as written. Which field is which

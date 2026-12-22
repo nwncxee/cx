@@ -253,13 +253,32 @@ float CxSunShadowGate(float sunNdl, float sunDot, vec2 sss, float snowWrap)
     return g;
 }
 
-// Sun visibility at a world point, 0 (fully shadowed) .. 1 (lit). Four hardware-PCF fetches on a
+// The share of the sky's light the clouds let through to a world point: CX's sky works out a coarse grid of it on the
+// ground each frame (cx_se_ground, a stage's cx_shade), and a point above the ground reads the cell its light comes
+// down through. 1 with no such sky drawn. A cloud's edge is wider than a cell, so bilinear shows no grid.
+float CxShadeCell(ivec2 c)
+{
+    int i = c.y * 32 + c.x;
+    uint word = uCloudShade[i >> 3][(i >> 1) & 3];
+    return float((i & 1) == 0 ? word & 0xFFFFu : word >> 16u) * (1.0 / 65535.0);
+}
+float CxCloudShade(vec3 worldPos)
+{
+    if (!(uCloudMap.z > 0.0)) return 1.0;
+    vec2 g = clamp((worldPos.xy - uCloudSlope.xy * worldPos.z - uCloudMap.xy) * uCloudMap.z, vec2(0.0), vec2(31.0));
+    ivec2 i = min(ivec2(g), ivec2(30));
+    vec2 f = g - vec2(i);
+    return mix(mix(CxShadeCell(i), CxShadeCell(i + ivec2(1, 0)), f.x),
+               mix(CxShadeCell(i + ivec2(0, 1)), CxShadeCell(i + ivec2(1, 1)), f.x), f.y);
+}
+
+// What the scene's own casters let through at a world point, 0 (fully shadowed) .. 1 (lit). Four hardware-PCF fetches on a
 // half-texel cross: each fetch is itself a bilinear 2x2 comparison, so the kernel is a 4x4 filter for
 // the price of four samples and the edge is soft without any per-pixel loop.
 // `ndl` gates: the lit stage passes its WRAPPED value so a wrap-lit terminator fragment can still be
 // shadowed. `ndlRaw` is the geometric dot for the slope terms -- the wrap inflates it exactly where
 // grazing incidence needs the extra bias, so the two must stay separate arguments.
-float CxSunShadow(vec3 worldPos, vec3 N, float ndl, float ndlRaw)
+float CxSunCast(vec3 worldPos, vec3 N, float ndl, float ndlRaw)
 {
     if (uSunCascades <= 0 || !(ndl > 0.0)) return 1.0;
     if (any(isnan(N))) return 0.0;
@@ -307,6 +326,13 @@ float CxSunShadow(vec3 worldPos, vec3 N, float ndl, float ndlRaw)
         return v;
     }
     return 1.0;   // past the outermost cascade: no shadow information, and lit is the safe answer
+}
+
+// Sun visibility at a world point: what the scene's casters let through (CxSunCast) of what the clouds do.
+float CxSunShadow(vec3 worldPos, vec3 N, float ndl, float ndlRaw)
+{
+    if (!(ndl > 0.0)) return 1.0;
+    return CxSunCast(worldPos, N, ndl, ndlRaw) * CxCloudShade(worldPos);
 }
 #endif
 

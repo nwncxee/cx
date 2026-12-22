@@ -43,7 +43,7 @@ HOST_DOC = os.path.join(ROOT, "docs", "shader-overrides.md")
 
 COLUMNS = ["name", "type", "group", "default", "range", "blend", "description"]
 GROUPS = ["state", "global", "atmosphere", "clouds", "veins", "sun", "moon", "tears", "stars", "horizon", "motes", "nebula",
-          "aurora", "eclipse", "lightning"]
+          "aurora", "eclipse", "shafts", "lightning"]
 BLENDS = ["lerp", "colour", "pick"]
 NAME = re.compile(r"^[A-Z][A-Z0-9_]*$")
 TYPE = re.compile(r"^(float|vec[234])$|^float\[([1-9][0-9]*)\]$")
@@ -321,6 +321,9 @@ GROUP_DOC = {
                   "look's. The storm system decides when and where it strikes; a server's weather.stormcolor or an "
                   "area's lightning colour wins over LIGHTNING_COL. Blended by the blend weight between the two drawn "
                   "profiles."),
+    "shafts": ("Shafts of light in the air under the clouds, a feature of their own: SHAFTS is 1, so they show wherever "
+               "broken cloud stands under the sun or Selune, and 0 turns them off and costs nothing. Blended by the "
+               "blend weight between the two drawn profiles."),
     "eclipse": ("A dark disc over the sun with its corona, a feature of its own: ECLIPSE is 0 and it costs nothing until "
                 "a profile sets it. The sky's light dims and greys with it, the clouds' and the fog's too, and the "
                 "flare dies with the sun. Blended by the blend weight between the two drawn profiles."),

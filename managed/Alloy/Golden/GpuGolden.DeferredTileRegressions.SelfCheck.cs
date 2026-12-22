@@ -281,7 +281,7 @@ internal static partial class GpuGolden
         string face = Function(lf, "vec3 CxFaceNormal(");
         string transl = Function(lf, "vec3 CxTranslucent(");
         string sunNdc = Function(ss, "vec3 CxSunNdc(");
-        string sunSh = Function(ss, "float CxSunShadow(");
+        string sunSh = Function(ss, "float CxSunCast(") + "float CxCloudShade(vec3 p) { return 1.0; }\n" + Function(ss, "float CxSunShadow(");
         check.Expect(face.Length > 0 && transl.Length > 0 && sunNdc.Length > 0 && sunSh.Length > 0,
                      "B2 NaN safety: cx_lightfrag and cx_sunshadow declare CxFaceNormal, CxTranslucent, CxSunNdc, CxSunShadow");
         if (face.Length == 0 || transl.Length == 0 || sunNdc.Length == 0 || sunSh.Length == 0) return;

@@ -35,6 +35,9 @@
 #pragma cx_image skyCloud   view 2 rgba16f history
 #pragma cx_image skyLens    view 2 rgba16f
 #pragma cx_image skyFlash   view 4 rgba16f
+#pragma cx_image skyGround  tex2d 32 33 r32f
+#pragma cx_image skyShade   tex2d 256 256 r16f mips clamp
+#pragma cx_image skyShafts  view 4 rgba16f
 #pragma cx_image skySunSeen tex2d 8 8 rgba32f clamp
 #pragma cx_pass once  cx_se_noise   skyShape
 #pragma cx_pass once  cx_se_weather skyWeather
@@ -46,9 +49,13 @@
 #pragma cx_pass frame cx_se_cloud   skyCloudFresh
 #pragma cx_pass frame cx_se_cloudr  skyCloud
 #pragma cx_pass frame cx_se_flash  skyFlash
+#pragma cx_pass frame cx_se_ground  skyGround
+#pragma cx_pass frame cx_se_shade   skyShade
+#pragma cx_pass frame cx_se_shafts  skyShafts
 #pragma cx_pass frame cx_se_lens    skyLens
 #pragma cx_fog  skyConst 8 0
 #pragma cx_overlay skyLens
+#pragma cx_shade skyGround
 
 #include "cx_se_cloudlib.glsl"
 #include "cx_se_night.glsl"
@@ -84,6 +91,21 @@ float StrikeInCloud(vec2 uv)
     for (int i = 0; i < 4; i++)
         sum += textureLod(skyFlash, uv + (vec2(i, j) - 1.5) * px, 0.0).rg;
     return sum.x / max(sum.y, 0.02 * 16.0);
+}
+
+/// `air` (display-linear) with the shafts of light under the clouds (cx_se_shafts) in front of it: four taps over the
+/// texels about this pixel, as each marched from its own offset. What a cloud's shadow takes dims the air and keeps its
+/// hue, and never puts it out. The main view's only.
+uniform sampler2D skyShafts;
+vec3 Shafts(vec3 air, float K)
+{
+    if (SHAFTS <= 0.0 || cxMain != 1)
+        return air;
+    vec2 uv = gl_FragCoord.xy / vec2(cxView), px = 1.0 / vec2(textureSize(skyShafts, 0));
+    vec3 s = K * 0.25 * (textureLod(skyShafts, uv + vec2(-px.x, -px.y), 0.0).rgb + textureLod(skyShafts, uv + vec2(px.x, -px.y), 0.0).rgb
+                 + textureLod(skyShafts, uv + vec2(-px.x, px.y), 0.0).rgb + textureLod(skyShafts, uv + px, 0.0).rgb);
+    float take = max(-SkyLuma(s), 0.0), has = max(SkyLuma(air), 1e-4);
+    return take > 0.0 ? air * (has / (has + take)) : air + s;
 }
 
 vec3 StrikeLight(vec3 dir, float clA)
@@ -262,7 +284,7 @@ void main()
     if (starNight > 0.0)
         cloud = mix(cloud, cloud * CloudNightKeep(dir) + sky * ((1.0 - cl.a) * NIGHT_CLOUD_AIR), starNight);
     // the storm's strike lighting the clouds (cx_se_flash), or heat lightning on the horizon, under the shoulder
-    vec3 col = Shoulder(sky * cl.a + cloud + StrikeLight(dir, cl.a)) + sun * (cl.a * cl.a) + art * (show * (1.0 - sunHide));
+    vec3 col = Shoulder(Shafts(sky * cl.a + cloud, K) + StrikeLight(dir, cl.a)) + sun * (cl.a * cl.a) + art * (show * (1.0 - sunHide));
 
     // Selune: opaque, so she occults the stars and, in an eclipse, the sun
     if (MOONDISC > 0.0)

@@ -27,9 +27,9 @@ internal static unsafe class SkyEngine
     private const string Group = "sky";
     internal const string PolicyPrefix = Group + ".";
 
-    /// <summary>The CxSky block: <c>vec4 cxSkyV[204]</c> at <see cref="UboSlots.Sky"/>. The self-check holds Rust's
+    /// <summary>The CxSky block: <c>vec4 cxSkyV[206]</c> at <see cref="UboSlots.Sky"/>. The self-check holds Rust's
     /// count and the GLSL's to it.</summary>
-    internal const int BlockFloats = 816, BlockBytes = BlockFloats * sizeof(float);
+    internal const int BlockFloats = 824, BlockBytes = BlockFloats * sizeof(float);
 
     /// <summary>The <c>capability</c> name: <c>cx_cap_sky</c>.</summary>
     internal const string CapName = Group;
