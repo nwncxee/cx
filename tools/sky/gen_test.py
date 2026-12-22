@@ -42,6 +42,11 @@ check(f"[UiField; {len(gen.ui_rows(rows))+1}]" in text, "and the table grows by 
 veins = [r["name"] for _, r in gen.ui_rows(rows2) if r["group"] == "veins"]
 check(veins[0] == "VEINS", "a feature's amount still leads its section")
 
+planets = [r for _, r in gen.ui_rows(rows) if r["group"] == "planets"]
+at = [i for i, r in enumerate(planets) if r["name"] == "KARPRI"][0]
+check(all(r["name"].startswith("KARPRI_") for r in planets[at + 1:at + 7]) and gen.ui_kind(planets[at], rows) == "Amount",
+      "in a group of several each feature's amount leads its own rows")
+
 try:
     with_rows(["PHOTO_TEST_BARE\tfloat\tclouds\t1\t-\tlerp\tno range"])
     check(False, "a field the panel shows with no range is refused")

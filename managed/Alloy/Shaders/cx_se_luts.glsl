@@ -31,6 +31,8 @@ const int SKYC_FOG = 8;         // the horizon as the dome draws it, exposed: th
 const int SKYC_LENS = 9;        // the sun for the flare: where the light of it the dome showed last frame is centred on
                                 // screen (uv), its disc's radius in screen heights, and the share of the disc it showed
                                 // (0: none, or behind the camera)
+const int SKYC_LENS_MORE = 10;  // ..12: the same for each extra sun (SUN2 .. SUN4)
+const int SKYC_SUN_MORE = 13;   // ..15: each extra sun's light at the viewer (.a = its elevation); 0 for one that is off
 
 /// A soft shoulder for the air and the clouds, which a sky pixel's present does not tonemap: linear
 /// up to SKY_SHOULDER, then rolling off toward 1 on the brightest channel (hue kept). The sun and the moon
@@ -56,16 +58,6 @@ vec3 SkyTransmittance(float r, float mu)
 vec3 SkyLightTrans(float r, float muL)
 {
     return SkyTransmittance(r, muL) * SkyLimbVisible(r, muL);
-}
-#endif
-
-#ifndef CX_SE_WRITING_MULTI
-uniform sampler2D skyMulti;
-/// The multiple-scattering source at radius r under a unit light at cos(zenith) muL.
-vec3 SkyMultiScat(float r, float muL)
-{
-    vec2 uv = vec2(muL * 0.5 + 0.5, (r - SKY_RG) / (SKY_RT - SKY_RG));
-    return textureLod(skyMulti, SkyLutTex(uv, textureSize(skyMulti, 0)), 0.0).rgb;
 }
 #endif
 

@@ -121,7 +121,46 @@ vec3 SkyMoonLitDir()
 /// Whole-disc illuminated fraction: 0 at new, 1 at full.
 float SkyMoonLit() { return 0.5 * (1.0 - cos(SKY_TAU * SkyMoonPhase())); }
 
-float SkySunElev() { return SkySunDir().z; }
+// ---- More suns, more Selunes (SUN2 .. SUN4, MOON2 .. MOON4) ---------------------------------------------------------
+// Each keeps its distance from the first as the sky turns. An extra sun is a sun in all but the eclipses: it lights the
+// air (cx_se_view) and the clouds (CloudMarchFar), keeps the day, and flares (cx_se_lens). The world's own light and
+// the clouds' shadows on it stay the first sun's.
+const int SUN_MORE = 3;
+const int MOON_MORE = 3;
+
+/// The direction `apart.x` degrees behind `d` on the path the sky's turn takes it, then `apart.y` degrees nearer the
+/// pole it turns about.
+vec3 SkyApart(vec3 d, vec2 apart)
+{
+    vec3 pole = normalize(SKY_STAR_AXIS);
+    vec2 a = radians(apart);
+    d = d * cos(a.x) + cross(pole, d) * sin(a.x) + pole * dot(pole, d) * (1.0 - cos(a.x));
+    vec3 to = pole - d * dot(pole, d);
+    float l = length(to);
+    return l > 1e-4 ? d * cos(a.y) + to * (sin(a.y) / l) : d;
+}
+
+float SunMoreGain(int i) { return i == 0 ? SUN2 : i == 1 ? SUN3 : SUN4; }
+bool SunMoreAny() { return SUN2 + SUN3 + SUN4 > 0.0; }
+float SunMoreRadius(int i) { return radians(0.5 * (i == 0 ? SUN2_SIZE : i == 1 ? SUN3_SIZE : SUN4_SIZE)); }
+vec3 SunMoreDir(int i) { return SkyApart(SkySunDir(), i == 0 ? SUN2_APART : i == 1 ? SUN3_APART : SUN4_APART); }
+/// Its illuminance on the air, the first sun's being the unit: its colour at full, times its amount.
+vec3 SunMoreIllum(int i)
+{
+    vec3 c = ApplyColorSpace(i == 0 ? SUN2_COL : i == 1 ? SUN3_COL : SUN4_COL);
+    return c * (SunMoreGain(i) / max(max(c.r, max(c.g, c.b)), 1e-3));
+}
+
+/// How high the day's light stands, a sine: the highest sun's, a dim one counting for less than its height.
+float SkySunElev()
+{
+    float e = SkySunDir().z;
+    if (SunMoreAny())
+        for (int i = 0; i < SUN_MORE; i++)
+            if (SunMoreGain(i) > 0.0)
+                e = max(e, SunMoreDir(i).z - 0.35 * (1.0 - SkySat(2.5 * SkyLuma(SunMoreIllum(i)))));
+    return e;
+}
 
 /// 0 = full night, 1 = full day. The single day/night authority for the sky.
 float SkyDayness() { return smoothstep(SKY_NIGHT_ELEV, SKY_DAY_ELEV, SkySunElev()); }
@@ -178,7 +217,8 @@ float SkyLunarUmbra(float anti)
 }
 
 // What of the disc the dome shows, for the flare (cx_se_lens): an 8 x 8 grid over it, each cell stamped by the
-// pixel that holds its centre with what that pixel lets through and the frame it was drawn on (skySunSeen).
+// pixel that holds its centre with what that pixel lets through and the frame it was drawn on (skySunSeen). One grid for
+// each sun, the first's on top.
 const int SUN_SEEN_GRID = 8;
 
 /// Two unit axes square to the sun's direction: the disc's own plane.
@@ -192,9 +232,9 @@ void SunAxes(vec3 S, out vec3 side, out vec3 up)
 vec2 SunSeenCell(ivec2 ij) { return (vec2(ij) + 0.5) / float(SUN_SEEN_GRID) * 2.0 - 1.0; }
 
 /// ...and its direction.
-vec3 SunSeenDir(vec3 S, vec3 side, vec3 up, vec2 c)
+vec3 SunSeenDir(vec3 S, float R, vec3 side, vec3 up, vec2 c)
 {
-    return normalize(S + (side * c.x + up * c.y) * tan(SUN_ANG_RADIUS));
+    return normalize(S + (side * c.x + up * c.y) * tan(R));
 }
 
 /// The share of the sun's disc Selune covers right now (the discs' exact overlap): an eclipse dims
@@ -333,6 +373,41 @@ vec3 SkyAuroraAir(float up, float night)
     return c * (AURORA * AURORA_AIR * share * SkyArtShow(night, AURORA_DAY) * exp(-max(up, 0.0) / 0.25));
 }
 
+// ---- Things placed by hand (the planets, the great nebulae) ---------------------------------------------------------
+/// The direction at compass bearing `at.x` and height `at.y`, degrees.
+vec3 SkyPlace(vec2 at)
+{
+    vec2 a = radians(at);
+    return vec3(sin(a.x) * cos(a.y), cos(a.x) * cos(a.y), sin(a.y));
+}
+
+/// `dir` where a thing that turns with the stars is placed: the sky as it stands at midnight on the engine's own
+/// clock. A thing placed at P shows where this is P, so P is where it stands at midnight.
+vec3 SkyAtMidnight(vec3 dir)
+{
+    vec3 pole = normalize(SKY_STAR_AXIS);
+    float a = SKY_STAR_ANGLE - SKY_PI;
+    return dir * cos(a) + cross(pole, dir) * sin(a) + pole * dot(pole, dir) * (1.0 - cos(a));
+}
+
+/// Two axes square to unit `c`, rolled clockwise by `roll` degrees as seen from inside the sky: `right` to the
+/// viewer's right, `up` toward the zenith.
+void SkyFace(vec3 c, float roll, out vec3 right, out vec3 up)
+{
+    vec3 r = normalize(cross(c, abs(c.z) < 0.995 ? vec3(0.0, 0.0, 1.0) : vec3(0.0, 1.0, 0.0)));
+    vec3 u = cross(r, c);
+    float cs = cos(radians(roll)), sn = sin(radians(roll));
+    right = r * cs - u * sn;
+    up = u * cs + r * sn;
+}
+
+/// The direction through `uv` of the main view: what a texel of an image that covers the view shows.
+vec3 SkyPassDir(vec2 uv)
+{
+    vec4 w = cxInvVp * vec4(uv * 2.0 - 1.0, 1.0, 1.0);
+    return normalize(w.xyz / w.w - cxEye);
+}
+
 /// What every per-pixel term of the dome reads: where it looks, a pixel's angular size there, the
 /// exposure, and the engine's clock, SKY_TIME (cosmetic only: twinkle, glitter, shimmer).
 struct SkyPixel
@@ -357,8 +432,12 @@ float SkyLoopTicks(float rate) { return floor(abs(rate) * 86400.0 + 0.5); }
 /// Relative radiance -> display-linear, from the sun's elevation (see SKY_EXPOSURE_*).
 float SkyExposure()
 {
-    float e = SkySunDir().z;
-    return SKY_EXPOSURE_DAY * exp2(SKY_EXPOSURE_TWILIGHT_STOPS * smoothstep(SKY_EXPOSURE_TWILIGHT_BAND.x,
+    float e = SkySunElev(), more = 0.0;
+    // the eye narrows for the extra suns that are up
+    if (SunMoreAny())
+        for (int i = 0; i < SUN_MORE; i++)
+            more += SunMoreGain(i) > 0.0 ? SkyLuma(SunMoreIllum(i)) * smoothstep(-0.05, 0.25, SunMoreDir(i).z) : 0.0;
+    return SKY_EXPOSURE_DAY / (1.0 + 0.55 * more) * exp2(SKY_EXPOSURE_TWILIGHT_STOPS * smoothstep(SKY_EXPOSURE_TWILIGHT_BAND.x,
                                                                                SKY_EXPOSURE_TWILIGHT_BAND.y, e));
 }
 

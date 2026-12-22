@@ -251,10 +251,23 @@ internal static unsafe partial class PhotoPanel
 
     /// <summary>A schema name as a label: <c>SKY_NIGHT_ELEV</c> reads "Sky night elev", and the moon goes by her
     /// name: <c>MOON_TINT</c> reads "Selune tint". The 2DA columns keep their own names.</summary>
+    private static readonly (string Field, string Body)[] Bodies =
+    [
+        ("SUN2", "Sun 2"), ("SUN3", "Sun 3"), ("SUN4", "Sun 4"),
+        ("MOON2", "Selune 2"), ("MOON3", "Selune 3"), ("MOON4", "Selune 4"),
+        ("GALLEON", "Galleon"), ("COLORSPRAY", "Color Spray"), ("ANADIA", "Anadia"), ("COLIAR", "Coliar"),
+        ("TORIL", "Toril"), ("KARPRI", "Karpri"), ("CHANDOS", "Chandos"), ("GLYTH", "Glyth"), ("GARDEN", "Garden"),
+        ("HCATHA", "H'Catha"),
+    ];
+
     internal static string Humanize(string name)
     {
         if (name.Length == 0) return name;
         if (name == "MOONDISC") return "Selune disc";
+        // a body's rows start with its name, which no rule of case spells
+        foreach (var (field, body) in Bodies)
+            if (name.StartsWith(field, StringComparison.Ordinal) && (name.Length == field.Length || name[field.Length] == '_'))
+                return body + name[field.Length..].Replace('_', ' ').ToLowerInvariant();
         var c = new char[name.Length];
         for (int i = 0; i < name.Length; i++)
         {

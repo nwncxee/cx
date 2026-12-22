@@ -418,13 +418,21 @@ impl SkyState {
 /// Values the schema blends that a timeline switches half way instead. They say how large a drifting pattern is, or how
 /// fast a pattern turns that the shaders round to whole turns a day: easing one would sweep the pattern past by as much
 /// as the sky's clock has run, hours of it. The clouds' own averaging softens the switch of the first two.
-const WHOLE: [usize; 5] = [off::CLOUD_DETAIL_KM, off::VEINS_SCALE, off::AURORA_SPEED, off::NEBULA_DRIFT, off::ECLIPSE_SHIMMER];
+const WHOLE: [usize; 6] = [
+    off::CLOUD_DETAIL_KM,
+    off::VEINS_SCALE,
+    off::AURORA_SPEED,
+    off::NEBULA_DRIFT,
+    off::ECLIPSE_SHIMMER,
+    off::PLANETS_SPIN,
+];
 
-/// The amount that fades group `g`: its layer's switch or its feature's strength. `None` for what is always there.
+/// The amount that fades field `f`: its layer's switch or its feature's strength. `None` for what is always there.
 #[cfg_attr(verus_keep_ghost, verifier::external)]
-fn amount(g: Group) -> Option<usize> {
-    Some(match g {
+fn amount(f: &Field) -> Option<usize> {
+    Some(match f.group {
         Group::State | Group::Global | Group::Atmosphere => return None,
+        Group::Nebulae | Group::Suns | Group::Moons | Group::Planets => return f.amount,
         Group::Clouds => off::CLOUDS,
         Group::Sun => off::SUNDISC,
         Group::Moon => off::MOONDISC,
@@ -537,7 +545,7 @@ fn field(sp: &Span<'_, SkyState>, f: &Field, out: &mut [f32]) {
     let (a, b) = (&sp.a.state, &sp.b.state);
     debug_assert!(a.vals.len() == SKY_FLOATS && b.vals.len() == SKY_FLOATS);
     let r = f.offset..f.offset + f.width;
-    let amt = amount(f.group).filter(|i| *i != f.offset);
+    let amt = amount(f).filter(|i| *i != f.offset);
     if let Some(i) = amt {
         match (a.has(i), b.has(i)) {
             // only the next key has it: its values from the start, unseen until the amount rises

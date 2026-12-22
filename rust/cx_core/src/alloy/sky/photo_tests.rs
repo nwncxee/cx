@@ -397,9 +397,14 @@ fn the_generated_rows_cover_every_field_a_look_sets_once() {
     for (f, n) in FIELDS.iter().zip(seen.iter()) {
         assert_eq!(*n, if f.group == Group::State { 0 } else { 1 }, "{}", f.name);
     }
-    // a feature's amount leads its section; the global group comes last
+    // a feature's amount leads its section, or in a section of several the rows it fades; the global group comes last
     for (k, u) in UI.iter().enumerate() {
-        if u.kind == UiKind::Amount {
+        let f = &FIELDS[u.field];
+        if let Some(i) = f.amount {
+            assert_eq!(u.kind == UiKind::Amount, i == f.offset, "{}", u.name);
+            let led = i == f.offset || FIELDS[UI[k - 1].field].amount == Some(i);
+            assert!(led, "{} does not follow its feature's amount", u.name);
+        } else if u.kind == UiKind::Amount {
             assert!(k == 0 || UI[k - 1].group != u.group, "{} is not its section's first row", u.name);
         }
     }

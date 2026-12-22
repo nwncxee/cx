@@ -1,5 +1,5 @@
 //=============================================================================
-// cx_se_const -- sky pass: the frame's constants (skyConst, 10 x 1).
+// cx_se_const -- sky pass: the frame's constants (skyConst, 16 x 1).
 // Light colours at the eye and at the clouds, the sky's ambient and horizon,
 // and the exposure and phase scalars -- computed once here, read with one
 // texelFetch by every later pass and by the dome (texel map: cx_se_luts).
@@ -80,10 +80,10 @@ vec3 FogColour()
 /// The sun as the camera sees it, from the cells of its disc the dome stamped last frame: where the light it showed is
 /// centred on the screen, the disc's radius there, and the share it showed, weighted to the disc's core (LENS_CORE). A
 /// cell with an older stamp was not drawn -- the scene covers it, or it is off the screen -- and shows nothing.
-vec4 LensSun()
+/// `S` and `R` are the sun's direction and radius, `grid` which of skySunSeen's grids is its own.
+vec4 LensSun(vec3 S, float R, int grid)
 {
-    vec3 S = SkySunDir();
-    if (S.z < -SUN_ANG_RADIUS)
+    if (S.z < -R)
         return vec4(0.0);
     vec3 side, up;
     SunAxes(S, side, up);
@@ -97,15 +97,15 @@ vec4 LensSun()
             continue;
         float k = exp(-dot(cell, cell) / (2.0 * LENS_CORE * LENS_CORE));
         cells += k;
-        vec4 s = imageLoad(skySunSeen, ivec2(i, j));
+        vec4 s = imageLoad(skySunSeen, ivec2(i, j + grid * SUN_SEEN_GRID));
         float w = abs(s.g - last) < 0.5 ? s.r * k : 0.0;
         seen += w;
         at += w * cell;
     }
     mat4 vp = inverse(cxInvVp);
-    vec4 c = vp * vec4(cxEye + SunSeenDir(S, side, up, at / max(seen, 1e-6)) * 1000.0, 1.0);
+    vec4 c = vp * vec4(cxEye + SunSeenDir(S, R, side, up, at / max(seen, 1e-6)) * 1000.0, 1.0);
     vec4 o = vp * vec4(cxEye + S * 1000.0, 1.0);
-    vec4 e = vp * vec4(cxEye + SunSeenDir(S, side, up, vec2(1.0, 0.0)) * 1000.0, 1.0);
+    vec4 e = vp * vec4(cxEye + SunSeenDir(S, R, side, up, vec2(1.0, 0.0)) * 1000.0, 1.0);
     if (seen <= 0.0 || c.w <= 0.0 || o.w <= 0.0)
         return vec4(0.0);
     float rad = length((e.xy / e.w - o.xy / o.w) * 0.5 * vec2(float(cxView.x) / float(cxView.y), 1.0));
@@ -136,6 +136,16 @@ void main()
     else if (i == SKYC_MOON_CLOUD) v = vec4(SkyMoonIllum() * SkyLightTrans(rc, M.z), M.z);
     else if (i == SKYC_ZENITH)    v = vec4(SkyViewRadiance(vec3(0.0, 0.0, 1.0)), 1.0);
     else if (i == SKYC_FOG)       v = vec4(FogColour(), 1.0);
-    else if (i == SKYC_LENS)      v = LensSun();
+    else if (i == SKYC_LENS)      v = LensSun(S, SUN_ANG_RADIUS, 0);
+    else
+    {
+        int k = (i - SKYC_LENS_MORE) % SUN_MORE;
+        if (SunMoreGain(k) > 0.0)
+        {
+            vec3 D = SunMoreDir(k);
+            v = i < SKYC_SUN_MORE ? LensSun(D, SunMoreRadius(k), k + 1)
+                                  : vec4(SunMoreIllum(k) * SkyLightTrans(r0, D.z), D.z);
+        }
+    }
     imageStore(skyConst, ivec2(i, 0), v);
 }

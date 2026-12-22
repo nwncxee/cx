@@ -369,7 +369,7 @@ fn nebula_aurora_and_eclipse_are_off_by_default_and_pack_what_a_profile_sends() 
     assert_eq!(get(&block, "ECLIPSE"), &[0.0], "no eclipse unless a profile asks");
     for f in FIELDS.iter() {
         let n = f.name;
-        if n.starts_with("NEBULA") {
+        if n.starts_with("NEBULA") && !n.starts_with("NEBULAE_") {
             assert_eq!(f.group, Group::Nebula, "{n} is in the nebula island");
         } else if n.starts_with("AURORA") {
             assert_eq!(f.group, Group::Aurora, "{n} is in the aurora island");
@@ -431,6 +431,52 @@ fn nebula_aurora_and_eclipse_are_off_by_default_and_pack_what_a_profile_sends() 
         let v = get(&block, name);
         assert!(close(v[0], want[0]) && close(v[1], want[1]), "{name} {v:?} want {want:?}");
     }
+}
+
+/// The bodies and nebulae a sky may add, each a feature of its own in a group of several.
+const SEVERAL: [&str; 16] = [
+    "GALLEON", "COLORSPRAY", "SUN2", "SUN3", "SUN4", "MOON2", "MOON3", "MOON4", "ANADIA", "COLIAR", "TORIL", "KARPRI",
+    "CHANDOS", "GLYTH", "GARDEN", "HCATHA",
+];
+
+#[test]
+fn every_extra_body_is_off_by_default_and_owns_its_fields() {
+    let block = packed(&SkyEngine::new(), 0.0);
+    for name in SEVERAL {
+        assert_eq!(get(&block, name), &[0.0], "no {name} unless a profile asks");
+        let own = field(name).unwrap().offset;
+        let mine = alloc::format!("{name}_");
+        let mut n = 0;
+        for f in FIELDS.iter().filter(|f| f.name == name || f.name.starts_with(&mine)) {
+            assert_eq!(f.amount, Some(own), "{} fades with {name}", f.name);
+            assert!(matches!(f.group, Group::Nebulae | Group::Suns | Group::Moons | Group::Planets), "{}", f.name);
+            n += 1;
+        }
+        assert!(n >= 4, "{name} has a place, a size and colours: {n}");
+    }
+    // nothing else names an amount: what is left of those groups is what their members share
+    let amounts: Vec<usize> = SEVERAL.iter().map(|n| field(n).unwrap().offset).collect();
+    for f in FIELDS.iter() {
+        assert!(f.amount.is_none_or(|i| amounts.contains(&i)), "{}", f.name);
+    }
+    for shared in ["PLANETS_LIGHT", "PLANETS_SPIN", "PLANETS_DAY", "NEBULAE_TURN"] {
+        assert_eq!(field(shared).unwrap().amount, None, "{shared}");
+    }
+}
+
+#[test]
+fn a_body_only_one_profile_has_fades_where_it_stands() {
+    let mut e = SkyEngine::new();
+    ok(&mut e, "sky.profile.a", r#"{"SUN2":1,"SUN2_SIZE":4,"TORIL":1,"TORIL_PLACE":[90,10]}"#, 0.0);
+    ok(&mut e, "sky.profile.b", r#"{"KARPRI":2,"KARPRI_PLACE":[10,60],"KARPRI_SIZE":30,"TORIL":1,"TORIL_PLACE":[110,30]}"#, 0.0);
+    ok(&mut e, "sky.blend", r#"{"a":"a","b":"b","w":0.25}"#, 0.0);
+    let block = packed(&e, 0.0);
+    assert!(close(get(&block, "KARPRI")[0], 0.5) && close(get(&block, "SUN2")[0], 0.75), "the amounts fade by the weight");
+    assert_eq!(get(&block, "KARPRI_PLACE"), &[10.0, 60.0], "coming in where the profile that has it puts it");
+    assert_eq!(get(&block, "KARPRI_SIZE"), &[30.0]);
+    assert_eq!(get(&block, "SUN2_SIZE"), &[4.0], "and going out where it was");
+    let at = get(&block, "TORIL_PLACE");
+    assert!(close(at[0], 95.0) && close(at[1], 15.0), "a body both have moves between its places: {at:?}");
 }
 
 #[test]
@@ -834,7 +880,7 @@ fn status_names_the_driver_and_what_draws() {
     let mut e = SkyEngine::new();
     let s = e.status(0.0);
     assert!(
-        s.starts_with("driver none; 0 profile(s); drawn defaults; looks 9 look(s) from CX's cx_skylooks.2da, 0 refused; clock 12.00h"),
+        s.starts_with("driver none; 0 profile(s); drawn defaults; looks 10 look(s) from CX's cx_skylooks.2da, 0 refused; clock 12.00h"),
         "{s}"
     );
     ok(&mut e, "sky.driver", "server", 0.0);
