@@ -145,28 +145,13 @@ public static unsafe partial class RustHost
     private static extern void cxrs_store_bulk_sell_progress(RustStoreBulkSellStatus* outStatus);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern byte cxrs_store_classify_store_click(
-        byte enabled, byte fastBuyMode, byte multiBuy, byte shift, byte ctrl, byte alt, byte rightClick);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern byte cxrs_store_classify_inv_click(
         byte enabled, byte storeOpen, byte quickSellMode, byte multiSell, byte guardEquipped, byte isEquipped,
         byte isContainer, byte rightClick, byte shift, byte ctrl, byte alt);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern int cxrs_store_buy_affordable_max(uint unitPrice, uint playerGold, int cap);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern int cxrs_store_buy_cap(
-        uint unitPrice, uint playerGold, int maxStack, int storeStack, byte invW, byte invH, byte* outReason);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern uint cxrs_store_sell_stack_price(
         int qty, int stackSize, uint totalBaseCost, byte stolen, byte markDown, byte bmMarkDown, int maxBuyPrice);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern int cxrs_store_sell_cap(
-        int stackSize, uint totalBaseCost, byte stolen, byte markDown, byte bmMarkDown, int maxBuyPrice, int storeGold, byte* outReason);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern int cxrs_store_buy_clamp_qty(int maxQty, int v);
@@ -251,13 +236,6 @@ public static unsafe partial class RustHost
         return st;
     }
 
-    internal static byte StoreClassifyStoreClick(
-        bool enabled, byte fastBuyMode, bool multiBuy, bool shift, bool ctrl, bool alt, bool rightClick)
-        => cxrs_store_classify_store_click(
-            enabled ? (byte)1 : (byte)0, fastBuyMode, multiBuy ? (byte)1 : (byte)0,
-            shift ? (byte)1 : (byte)0, ctrl ? (byte)1 : (byte)0, alt ? (byte)1 : (byte)0,
-            rightClick ? (byte)1 : (byte)0);
-
     internal static byte StoreClassifyInvClick(
         bool enabled, bool storeOpen, byte quickSellMode, bool multiSell, bool guardEquipped, bool isEquipped,
         bool isContainer, bool rightClick, bool shift, bool ctrl, bool alt)
@@ -268,32 +246,10 @@ public static unsafe partial class RustHost
             rightClick ? (byte)1 : (byte)0, shift ? (byte)1 : (byte)0,
             ctrl ? (byte)1 : (byte)0, alt ? (byte)1 : (byte)0);
 
-    internal static int StoreBuyAffordableMax(uint unitPrice, uint playerGold, int cap = MultiBuyMaxQty)
-        => cxrs_store_buy_affordable_max(unitPrice, playerGold, cap);
-
-    internal static int StoreBuyCap(
-        uint unitPrice, uint playerGold, int maxStack, int storeStack, byte invW, byte invH, out byte reason)
-    {
-        byte r = 0;
-        int cap = cxrs_store_buy_cap(unitPrice, playerGold, maxStack, storeStack, invW, invH, &r);
-        reason = r;
-        return cap;
-    }
-
     internal static uint StoreSellStackPrice(
         int qty, int stackSize, uint totalBaseCost, bool stolen, byte markDown, byte bmMarkDown, int maxBuyPrice)
         => cxrs_store_sell_stack_price(
             qty, stackSize, totalBaseCost, stolen ? (byte)1 : (byte)0, markDown, bmMarkDown, maxBuyPrice);
-
-    internal static int StoreSellCap(
-        int stackSize, uint totalBaseCost, bool stolen, byte markDown, byte bmMarkDown, int maxBuyPrice, int storeGold, out byte reason)
-    {
-        byte r = 0;
-        int cap = cxrs_store_sell_cap(
-            stackSize, totalBaseCost, stolen ? (byte)1 : (byte)0, markDown, bmMarkDown, maxBuyPrice, storeGold, &r);
-        reason = r;
-        return cap;
-    }
 
     internal static int StoreBuyClampQty(int maxQty, int v) => cxrs_store_buy_clamp_qty(maxQty, v);
     internal static int StoreBuyChipQty(int idx, int maxQty) => cxrs_store_buy_chip_qty(idx, maxQty);

@@ -5,46 +5,6 @@ using System.Text;
 
 namespace CX.Framework;
 
-/// <summary>Trimmed MDL line span matching <c>cx_core::alloy_assets_core::MdlLineSpan</c>.</summary>
-[StructLayout(LayoutKind.Sequential)]
-internal struct RustP17AaMdlLineSpan
-{
-    public nuint Start;
-    public nuint End;
-    public nuint NextAt;
-    public byte Dropped;
-    private byte _p0, _p1, _p2, _p3, _p4, _p5, _p6;
-}
-
-/// <summary>MDL word span matching <c>cx_core::alloy_assets_core::MdlWordSpan</c>.</summary>
-[StructLayout(LayoutKind.Sequential)]
-internal struct RustP17AaMdlWordSpan
-{
-    public nuint Start;
-    public nuint End;
-    public byte Found;
-    private byte _p0, _p1, _p2, _p3, _p4, _p5, _p6;
-}
-
-/// <summary>MDL integer scan outcome matching <c>cx_core::alloy_assets_core::MdlIntScan</c>.</summary>
-[StructLayout(LayoutKind.Sequential)]
-internal struct RustP17AaMdlIntScan
-{
-    public int Value;
-    public byte Matched;
-    private byte _p0, _p1, _p2;
-    public nuint NextAt;
-}
-
-/// <summary>MDL array element cap outcome matching <c>cx_core::alloy_assets_core::MdlCapResult</c>.</summary>
-[StructLayout(LayoutKind.Sequential)]
-internal struct RustP17AaMdlCapResult
-{
-    public int Count;
-    public byte Clamped;
-    private byte _p0, _p1, _p2;
-}
-
 /// <summary>Parsed 160-bit NWSync pack key matching <c>cx_core::alloy_assets_core::NwSyncPackKey</c>.</summary>
 [StructLayout(LayoutKind.Sequential)]
 internal struct RustP17AaNwSyncPackKey
@@ -79,27 +39,6 @@ internal struct RustP17AaSqlitePageStep
     public uint Kind;
     public uint Page;
     public uint Pages;
-}
-
-/// <summary>Parsed <c>.mtr</c> extra texture line matching <c>cx_core::alloy_assets_core::MtrExtraSlotParse</c>.</summary>
-[StructLayout(LayoutKind.Sequential)]
-internal struct RustP17AaMtrExtraSlotParse
-{
-    public byte Matched;
-    public byte SlotIdx;
-    private byte _p0, _p1;
-    public uint SlotNum;
-    public nuint NameStart;
-    public nuint NameLen;
-}
-
-/// <summary>Parsed <c>.mtr</c> CX parameter line matching <c>cx_core::alloy_assets_core::MtrParamParse</c>.</summary>
-[StructLayout(LayoutKind.Sequential)]
-internal struct RustP17AaMtrParamParse
-{
-    public byte Kind;
-    private byte _p0, _p1, _p2;
-    public int Value;
 }
 
 /// <summary>PLT validation outcome matching <c>cx_core::alloy_assets_core::RasterPltCheck</c>.</summary>
@@ -204,138 +143,6 @@ public static unsafe partial class RustHost
     internal const byte P17AaTrackContinue = 1;
     internal const byte P17AaTrackComplete = 2;
 
-    // ---- 1. MdlTokens / MdlAscii / MdlPost (`cxrs_p17_aa_mdl_*`) ----
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern byte cxrs_p17_aa_mdl_is_sep(byte c);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern byte cxrs_p17_aa_mdl_is_space(byte c);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern nuint cxrs_p17_aa_mdl_cstr_len(byte* ptr, nuint len);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern byte cxrs_p17_aa_mdl_next_line(byte* ptr, nuint len, nuint at, RustP17AaMdlLineSpan* outSpan);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern nuint cxrs_p17_aa_mdl_first_word_end(byte* ptr, nuint len);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern nuint cxrs_p17_aa_mdl_skip_blanks(byte* ptr, nuint len);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern byte cxrs_p17_aa_mdl_eq_ascii_icase(byte* aPtr, nuint aLen, byte* bPtr, nuint bLen);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern byte cxrs_p17_aa_mdl_starts_with_exact(byte* sPtr, nuint sLen, byte* pPtr, nuint pLen);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern byte cxrs_p17_aa_mdl_scan_word(byte* ptr, nuint len, nuint at, RustP17AaMdlWordSpan* outSpan);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern byte cxrs_p17_aa_mdl_word_at(byte* ptr, nuint len, int idx, RustP17AaMdlWordSpan* outSpan);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern nuint cxrs_p17_aa_mdl_count_words(byte* ptr, nuint len);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern byte cxrs_p17_aa_mdl_scan_int(byte* ptr, nuint len, nuint at, int oldVal, RustP17AaMdlIntScan* outScan);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern int cxrs_p17_aa_mdl_parse_int_or_bool(byte* ptr, nuint len, int oldVal);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern byte cxrs_p17_aa_mdl_parse_bool(byte* ptr, nuint len, byte oldVal);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern nuint cxrs_p17_aa_mdl_float_prefix_end(byte* ptr, nuint len, nuint at);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern byte cxrs_p17_aa_mdl_classify_node_kind(byte* ptr, nuint len);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern byte cxrs_p17_aa_mdl_classify_model_type(byte* ptr, nuint len);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern int cxrs_p17_aa_mdl_classify_render_hint(byte* ptr, nuint len);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern byte cxrs_p17_aa_mdl_classify_top_command(byte* ptr, nuint len);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern byte cxrs_p17_aa_mdl_cap_elements(int declared, nuint remaining, int stride, byte isBlob, RustP17AaMdlCapResult* outRes);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern byte cxrs_p17_aa_mdl_blob_slice_fits(nuint at, nuint dataLen, int count, int stride, nuint* outBytes);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern byte cxrs_p17_aa_mdl_track_fits(int ctlType, int columns, byte bezier, nuint keyCount, nuint valueCount);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern nuint cxrs_p17_aa_mdl_break_parent_cycles(int* parents, nuint len);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern byte cxrs_p17_aa_mdl_prune_to_anim_root(
-        int* parents, nuint len, int rootIdx, byte* outKeep, byte* outClearCtl, int* outRemap, nuint* outKept);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern byte cxrs_p17_aa_mdl_reorder_children(
-        int* children, nuint childLen, byte* isMesh, int* transHint, nuint nodeCount);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern byte cxrs_p17_aa_mdl_build_touch_counts(
-        int* v0, int* v1, int* v2, nuint faceCount, nuint verts, int* outAt, nuint outAtLen, nuint* outTotal);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern byte cxrs_p17_aa_mdl_build_touch_fill(
-        int* v0, int* v1, int* v2, nuint faceCount, nuint verts, int* at, nuint atLen, int* outList, nuint listLen);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern byte cxrs_p17_aa_mdl_purge_degenerate_faces(
-        int* v0, int* v1, int* v2, nuint faceCount, int* outKeep, nuint outKeepCap, nuint* outKept);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern byte cxrs_p17_aa_mdl_skin_bone_slot_index(int vertIdx, int slot, nuint boneIndicesLen, nuint* outIdx);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern byte cxrs_p17_aa_mdl_normalize_vec3(float x, float y, float z, float* outXyz);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern int cxrs_p17_aa_mdl_derive_aabb_plane(float* c0Min, float* c0Max, float* c1Min, float* c1Max);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern byte cxrs_p17_aa_mdl_axis_angle_to_quat(float x, float y, float z, float angle, float* outXyzw);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern uint cxrs_p17_aa_mdl_pack_color_rgb(float r, float g, float b);
-
-    internal static bool P17AaMdlIsSep(byte c) => cxrs_p17_aa_mdl_is_sep(c) != 0;
-    internal static bool P17AaMdlIsSpace(byte c) => cxrs_p17_aa_mdl_is_space(c) != 0;
-
-    internal static int P17AaMdlCstrLen(ReadOnlySpan<byte> s)
-    {
-        fixed (byte* p = s) return (int)cxrs_p17_aa_mdl_cstr_len(p, (nuint)s.Length);
-    }
-
-    internal static RustP17AaMdlLineSpan P17AaMdlNextLine(ReadOnlySpan<byte> data, int at)
-    {
-        RustP17AaMdlLineSpan span = default;
-        fixed (byte* p = data)
-            _ = cxrs_p17_aa_mdl_next_line(p, (nuint)data.Length, at < 0 ? 0 : (nuint)at, &span);
-        return span;
-    }
-
-    internal static Vector3 P17AaMdlNormalizeVec3(Vector3 v)
-    {
-        float* o = stackalloc float[3];
-        _ = cxrs_p17_aa_mdl_normalize_vec3(v.X, v.Y, v.Z, o);
-        return new Vector3(o[0], o[1], o[2]);
-    }
-
-    internal static uint P17AaMdlPackColorRgb(Vector3 c)
-        => cxrs_p17_aa_mdl_pack_color_rgb(c.X, c.Y, c.Z);
-
     // ---- 2. NwSyncReader (`cxrs_p17_aa_nwsync_*`) ----
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
@@ -352,9 +159,6 @@ public static unsafe partial class RustHost
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern byte cxrs_p17_aa_nwsync_classify_sqlite_path(byte* ptr, nuint len);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern byte cxrs_p17_aa_nwsync_is_safe_rel_path(byte* ptr, nuint len);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern byte cxrs_p17_aa_nwsync_is_packable_restype(ushort restype, byte background);
@@ -424,11 +228,6 @@ public static unsafe partial class RustHost
         fixed (byte* p = path) return cxrs_p17_aa_nwsync_classify_sqlite_path(p, (nuint)path.Length);
     }
 
-    internal static bool P17AaNwSyncIsSafeRelPath(ReadOnlySpan<byte> path)
-    {
-        fixed (byte* p = path) return cxrs_p17_aa_nwsync_is_safe_rel_path(p, (nuint)path.Length) != 0;
-    }
-
     internal static bool P17AaNwSyncIsPackableResType(ushort restype, bool background)
         => cxrs_p17_aa_nwsync_is_packable_restype(restype, background ? (byte)1 : (byte)0) != 0;
 
@@ -485,18 +284,6 @@ public static unsafe partial class RustHost
     // ---- 3. MaterialExtraSlots (`cxrs_p17_aa_mtr_*`) ----
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern byte cxrs_p17_aa_mtr_parse_extra_texture_line(byte* ptr, nuint len, RustP17AaMtrExtraSlotParse* outRes);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern byte cxrs_p17_aa_mtr_parse_cx_parameter_line(byte* ptr, nuint len, RustP17AaMtrParamParse* outRes);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern byte cxrs_p17_aa_mtr_slot_mask_add(ulong mask, uint slotNum, ulong* outMask);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern byte cxrs_p17_aa_mtr_slot_mask_valid(ulong mask);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern byte cxrs_p17_aa_mtr_note(nuint shared, byte* linePtr, nuint lineLen);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
@@ -513,33 +300,6 @@ public static unsafe partial class RustHost
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern byte cxrs_p17_aa_mtr_forget(nuint shared, nuint* outTex4, nuint outLen);
-
-    internal static RustP17AaMtrExtraSlotParse P17AaMtrParseExtraTextureLine(ReadOnlySpan<byte> line)
-    {
-        RustP17AaMtrExtraSlotParse local = default;
-        fixed (byte* p = line)
-            _ = cxrs_p17_aa_mtr_parse_extra_texture_line(p, (nuint)line.Length, &local);
-        return local;
-    }
-
-    internal static RustP17AaMtrParamParse P17AaMtrParseCxParameterLine(ReadOnlySpan<byte> line)
-    {
-        RustP17AaMtrParamParse local = default;
-        fixed (byte* p = line)
-            _ = cxrs_p17_aa_mtr_parse_cx_parameter_line(p, (nuint)line.Length, &local);
-        return local;
-    }
-
-    internal static bool P17AaMtrSlotMaskAdd(ulong mask, uint slotNum, out ulong nextMask)
-    {
-        ulong next = mask;
-        bool ok = cxrs_p17_aa_mtr_slot_mask_add(mask, slotNum, &next) != 0;
-        nextMask = next;
-        return ok;
-    }
-
-    internal static bool P17AaMtrSlotMaskValid(ulong mask)
-        => cxrs_p17_aa_mtr_slot_mask_valid(mask) != 0;
 
     internal static bool P17AaMtrNote(IntPtr shared, ReadOnlySpan<byte> line)
     {

@@ -30,29 +30,6 @@ internal struct RustContentLaneAddr
 }
 
 [StructLayout(LayoutKind.Sequential)]
-internal struct RustContentSnapLayout
-{
-    public nuint RowCount, PoolEntries, TotalBytes;
-    public byte Ok;
-    private byte _p0, _p1, _p2, _p3, _p4, _p5, _p6;
-}
-
-[StructLayout(LayoutKind.Sequential)]
-internal struct RustPartUnderResult
-{
-    public byte Under, Deep;
-    private byte _p0, _p1;
-}
-
-[StructLayout(LayoutKind.Sequential)]
-internal struct RustHitCellFit
-{
-    public int Lx0, Ly0, Lx1, Ly1;
-    public byte InWindow, Fits;
-    private byte _p0, _p1;
-}
-
-[StructLayout(LayoutKind.Sequential)]
 internal struct RustHitSyncPlan
 {
     public int Start;
@@ -72,14 +49,6 @@ internal struct RustHoistFogSelect
     public int Path;
     public byte On;
     private byte _p0, _p1, _p2;
-}
-
-[StructLayout(LayoutKind.Sequential)]
-internal struct RustSceneLightOwnerSlot
-{
-    public byte Kind;
-    private byte _p0, _p1, _p2;
-    public int Index;
 }
 
 [StructLayout(LayoutKind.Sequential)]
@@ -162,14 +131,6 @@ internal struct RustFlickerPulseOut
 }
 
 [StructLayout(LayoutKind.Sequential)]
-internal struct RustFlickerEvalOut
-{
-    public byte Flickered;
-    private byte _p0, _p1, _p2;
-    public float Radius, Multiplier, Keep, Phase, Wave;
-}
-
-[StructLayout(LayoutKind.Sequential)]
 internal struct RustGuiServerLanesOut
 {
     public float AmbX, AmbY, AmbZ, AmbW, ColX, ColY, ColZ, ColW;
@@ -191,16 +152,7 @@ public static unsafe partial class RustHost
     private static extern byte cxrs_p18_db_scene_hit_init(nint hooks, nint frames);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
-    private static extern byte cxrs_p18_db_scene_hit_is_armed();
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
     private static extern byte cxrs_p18_db_scene_hit_period_tick();
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
-    private static extern int cxrs_p18_db_scene_hit_frames();
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
-    private static extern void cxrs_p18_db_scene_hit_reset_period();
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
     private static extern void cxrs_p18_db_scene_hit_set_min_door_alpha(float v);
@@ -211,13 +163,7 @@ public static unsafe partial class RustHost
     internal static bool P18DbSceneHitInit(HookService hooks)
         => cxrs_p18_db_scene_hit_init(hooks.RustHandle, FrameRegistry.Global.RustHandle) != 0;
 
-    internal static bool P18DbSceneHitIsArmed() => cxrs_p18_db_scene_hit_is_armed() != 0;
-
     internal static bool P18DbSceneHitPeriodTick() => cxrs_p18_db_scene_hit_period_tick() != 0;
-
-    internal static int P18DbSceneHitFrames() => cxrs_p18_db_scene_hit_frames();
-
-    internal static void P18DbSceneHitResetPeriod() => cxrs_p18_db_scene_hit_reset_period();
 
     internal static void P18DbSceneHitSetMinDoorAlpha(float v) => cxrs_p18_db_scene_hit_set_min_door_alpha(v);
 

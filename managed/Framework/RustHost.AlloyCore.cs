@@ -155,16 +155,6 @@ internal struct RustP17AcSettlePlan
     public uint CastLayer;
 }
 
-/// <summary>Shockwave envelope matching `cx_core::alloy_core_stages::WaveEnvelopeOut`.</summary>
-[StructLayout(LayoutKind.Sequential)]
-internal struct RustP17AcWaveEnvelope
-{
-    public float RFront;
-    public float Cavity;
-    public float Crest;
-    public float Glow;
-}
-
 /// <summary>Blast outcome matching `cx_core::alloy_core_stages::BlastOutcome`.</summary>
 [StructLayout(LayoutKind.Sequential)]
 internal struct RustP17AcBlastOutcome
@@ -849,9 +839,6 @@ public static unsafe partial class RustHost
     private static extern byte cxrs_p17_ac_imp_init(RustP17AcImpCore* core);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
-    private static extern byte cxrs_p17_ac_imp_clear_active(RustP17AcImpCore* core);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
     private static extern byte cxrs_p17_ac_imp_frame_step(RustP17AcImpCore* core, byte enabled, uint scene, int frame, float dt);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
@@ -881,9 +868,6 @@ public static unsafe partial class RustHost
     private static extern byte cxrs_p17_ac_imp_weapon_swing(
         RustP17AcImpCore* core, byte enabled, byte combatOn, float ox, float oy, float oz, float fx, float fy,
         float reach, float maxJump);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
-    private static extern byte cxrs_p17_ac_imp_wave_envelope(float elapsed, float targetR, RustP17AcWaveEnvelope* outEnv);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern uint cxrs_p17_ac_imp_model_hash(byte* ptr, nuint len);
@@ -919,12 +903,6 @@ public static unsafe partial class RustHost
     {
         fixed (RustP17AcImpCore* p = &core)
             cxrs_p17_ac_imp_init(p);
-    }
-
-    internal static void P17AcImpClearActive(ref RustP17AcImpCore core)
-    {
-        fixed (RustP17AcImpCore* p = &core)
-            cxrs_p17_ac_imp_clear_active(p);
     }
 
     internal static void P17AcImpFrameStep(ref RustP17AcImpCore core, bool enabled, uint scene, int frame, float dt)
@@ -982,13 +960,6 @@ public static unsafe partial class RustHost
         fixed (RustP17AcImpCore* p = &core)
             return cxrs_p17_ac_imp_weapon_swing(p, enabled ? (byte)1 : (byte)0, combatOn ? (byte)1 : (byte)0,
                 origin.X, origin.Y, origin.Z, fwd.X, fwd.Y, reach, maxJump) != 0;
-    }
-
-    internal static RustP17AcWaveEnvelope P17AcImpWaveEnvelope(float elapsed, float targetR)
-    {
-        RustP17AcWaveEnvelope env = default;
-        cxrs_p17_ac_imp_wave_envelope(elapsed, targetR, &env);
-        return env;
     }
 
     internal static uint P17AcImpModelHash(string? name)

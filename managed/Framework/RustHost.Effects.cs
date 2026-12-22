@@ -143,8 +143,6 @@ public static unsafe partial class RustHost
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern byte cxrs_effects_test_inject(RustEfSample* samples, uint n, ulong nowMs);
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern void cxrs_effects_test_tick(float dtMs, float motion);
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern void cxrs_effects_test_release();
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern byte cxrs_effects_test_text(uint ns, uint id, byte* text, uint len);
@@ -218,7 +216,6 @@ public static unsafe partial class RustHost
             return cxrs_effects_test_inject(p, (uint)samples.Length, nowMs) != 0;
     }
 
-    internal static void EffectsTestTick(float dtMs, float motion) => cxrs_effects_test_tick(dtMs, motion);
     internal static void EffectsTestRelease() => cxrs_effects_test_release();
 
     /// <summary>Test seam: hold the panel and drive the preview script at <paramref name="nowMs"/> from its start,

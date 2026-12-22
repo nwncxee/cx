@@ -125,9 +125,6 @@ public static unsafe partial class RustHost
     private static extern byte cxrs_voice_menu_init(nint hooks, nint frames, nuint openedCb);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern nint cxrs_voice_menu_current_qc();
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern void cxrs_voice_menu_reset();
 
     internal static bool ChatInit(HookService hooks, nuint ingestCb, nuint openCb, nuint openTellCb, nuint openSetFocusCb)
@@ -143,8 +140,6 @@ public static unsafe partial class RustHost
 
     internal static bool VoiceMenuInit(HookService hooks, nuint openedCb)
         => cxrs_voice_menu_init(hooks.RustHandle, FrameRegistry.Global.RustHandle, openedCb) != 0;
-
-    internal static nint VoiceMenuCurrentQc() => cxrs_voice_menu_current_qc();
 
     internal static void VoiceMenuReset() => cxrs_voice_menu_reset();
 

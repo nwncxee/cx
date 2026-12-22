@@ -13,22 +13,6 @@ internal struct RustWaveResRefKey
     private byte _p0, _p1, _p2, _p3, _p4, _p5, _p6;
 }
 
-/// <summary>Validated RIFF/WAVE header parameters matching `cx_core::alloy::async_jobs::WaveRiffParamsOut`.</summary>
-[StructLayout(LayoutKind.Sequential)]
-internal struct RustWaveRiffParamsOut
-{
-    public byte Valid;
-    private byte _p0;
-    public ushort Channels;
-    public uint PcmBytes;
-    public uint RiffSize;
-    public uint SampleRate;
-    public uint ByteRate;
-    public ushort BlockAlign;
-    private ushort _p1;
-    public ulong TotalBytes;
-}
-
 /// <summary>Hot-hook probe outcome matching `cx_core::alloy::async_jobs::WaveProbeOut`.</summary>
 [StructLayout(LayoutKind.Sequential)]
 internal struct RustWaveProbeOut
@@ -134,21 +118,6 @@ internal struct RustMovieRowsOut
     public long RgbaBytes;
 }
 
-/// <summary>Validated I420 Y/U/V plane layout matching `cx_core::alloy::async_jobs::MovieI420LayoutOut`.</summary>
-[StructLayout(LayoutKind.Sequential)]
-internal struct RustMovieI420LayoutOut
-{
-    public byte Ok;
-    private byte _p0, _p1, _p2;
-    public uint ChromaW;
-    public uint ChromaH;
-    private uint _p3;
-    public ulong YBytes;
-    public ulong UBytes;
-    public ulong VBytes;
-    public ulong TotalBytes;
-}
-
 /// <summary>FrameDiff pass gate outcome matching `cx_core::alloy::async_jobs::FrameDiffGateOut`.</summary>
 [StructLayout(LayoutKind.Sequential)]
 internal struct RustFrameDiffGateOut
@@ -213,18 +182,6 @@ internal struct RustFrameDiffRayHitOut
     public float T;
 }
 
-/// <summary>FrameDiff comparison metrics matching `cx_core::alloy::async_jobs::FrameDiffMetricsOut`.</summary>
-[StructLayout(LayoutKind.Sequential)]
-internal struct RustFrameDiffMetricsOut
-{
-    public ulong ValidCount;
-    public ulong NanCount;
-    public float MaxAbs;
-    public float MeanAbs;
-    public float Rmse;
-    private uint _p0;
-}
-
 public static unsafe partial class RustHost
 {
     // Shared status constants matching cx_core::alloy::async_jobs::types
@@ -263,15 +220,8 @@ public static unsafe partial class RustHost
     // =======================================================================
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern byte cxrs_p19_async_wave_init(nint hooks, nint frames);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     [SuppressGCTransition]
     private static extern void cxrs_p19_async_wave_set_armed(byte armed);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    [SuppressGCTransition]
-    private static extern byte cxrs_p19_async_wave_is_armed();
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     [SuppressGCTransition]
@@ -284,10 +234,6 @@ public static unsafe partial class RustHost
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     [SuppressGCTransition]
     private static extern byte cxrs_p19_async_wave_is_bmu(byte* rawPtr, nuint rawLen);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    [SuppressGCTransition]
-    private static extern byte cxrs_p19_async_wave_validate_riff(uint pcmBytes, ushort channels, uint sampleRate, RustWaveRiffParamsOut* outParams);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     [SuppressGCTransition]
@@ -382,12 +328,7 @@ public static unsafe partial class RustHost
     [SuppressGCTransition]
     private static extern void cxrs_p19_async_wave_restore_telemetry(ulong decoded, ulong decodedBytes, ulong plainSeen, ulong evicted);
 
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    [SuppressGCTransition]
-    private static extern void cxrs_p19_async_wave_set_max_cache_for_test(ulong maxBytes);
-
     internal static void P19AsyncWaveSetArmed(bool armed) => cxrs_p19_async_wave_set_armed(armed ? (byte)1 : (byte)0);
-    internal static bool P19AsyncWaveIsArmed() => cxrs_p19_async_wave_is_armed() != 0;
 
     internal static RustWaveResRefKey P19AsyncWavePackResRef(ReadOnlySpan<byte> raw)
     {
@@ -416,12 +357,6 @@ public static unsafe partial class RustHost
     {
         fixed (byte* p = dst)
             return cxrs_p19_async_wave_write_riff(p, (nuint)dst.Length, pcmBytes, channels, sampleRate) != 0;
-    }
-
-    internal static ulong P19AsyncWaveValidateSyncCapture(ReadOnlySpan<byte> hdr)
-    {
-        fixed (byte* p = hdr)
-            return cxrs_p19_async_wave_validate_sync_capture(p, (nuint)hdr.Length);
     }
 
     internal static ulong P19AsyncWaveValidateSyncCapturePtr(byte* hdrPtr, int hdrLen)
@@ -521,9 +456,6 @@ public static unsafe partial class RustHost
     internal static void P19AsyncWaveRestoreTelemetry(ulong decoded, ulong decodedBytes, ulong plainSeen, ulong evicted)
         => cxrs_p19_async_wave_restore_telemetry(decoded, decodedBytes, plainSeen, evicted);
 
-    internal static void P19AsyncWaveSetMaxCacheForTest(ulong maxBytes)
-        => cxrs_p19_async_wave_set_max_cache_for_test(maxBytes);
-
     // =======================================================================
     // 2. SlotJobTable (`cxrs_p19_async_slot_*`)
     // =======================================================================
@@ -535,10 +467,6 @@ public static unsafe partial class RustHost
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     [SuppressGCTransition]
     private static extern int cxrs_p19_async_slot_key_slot(long key);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    [SuppressGCTransition]
-    private static extern int cxrs_p19_async_slot_key_item(long key);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     [SuppressGCTransition]
@@ -576,13 +504,8 @@ public static unsafe partial class RustHost
     [SuppressGCTransition]
     private static extern byte cxrs_p19_async_slot_file_matches(byte hasEntry, ulong claimSig, ulong jobSig, ulong jobGen, ulong curGen);
 
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    [SuppressGCTransition]
-    private static extern nuint cxrs_p19_async_slot_filter_keys(long* keysPtr, nuint keysLen, int slot, long* outPtr, nuint outLen);
-
     internal static long P19AsyncSlotKeyPack(int slot, int item) => cxrs_p19_async_slot_key_pack(slot, item);
     internal static int P19AsyncSlotKeySlot(long key) => cxrs_p19_async_slot_key_slot(key);
-    internal static int P19AsyncSlotKeyItem(long key) => cxrs_p19_async_slot_key_item(key);
 
     internal static RustSlotQueueCounters P19AsyncSlotQueueNew(int maxPending)
     {
@@ -636,12 +559,6 @@ public static unsafe partial class RustHost
     internal static bool P19AsyncSlotFileMatches(bool hasEntry, ulong claimSig, ulong jobSig, ulong jobGen, ulong curGen)
         => cxrs_p19_async_slot_file_matches(hasEntry ? (byte)1 : (byte)0, claimSig, jobSig, jobGen, curGen) != 0;
 
-    internal static int P19AsyncSlotFilterKeys(ReadOnlySpan<long> keys, int slot, Span<long> dst)
-    {
-        fixed (long* kp = keys, dp = dst)
-            return (int)cxrs_p19_async_slot_filter_keys(kp, (nuint)keys.Length, slot, dp, (nuint)dst.Length);
-    }
-
     // =======================================================================
     // 3. ModelLoad & AreaKey (`cxrs_p19_async_model_*`, `cxrs_p19_async_areakey_*`)
     // =======================================================================
@@ -690,12 +607,6 @@ public static unsafe partial class RustHost
     [SuppressGCTransition]
     private static extern ulong cxrs_p19_async_areakey_compute_final(
         ulong tilesetFold, int tileW, int tileH, ulong tileFold, ulong objFold, int objFoldN, uint areaFlags, ulong settingsHash);
-
-    internal static bool P19AsyncModelIsMdlExt(ReadOnlySpan<byte> ext)
-    {
-        fixed (byte* p = ext)
-            return cxrs_p19_async_model_is_mdl_ext(p, (nuint)ext.Length) != 0;
-    }
 
     internal static bool P19AsyncModelIsMdlExtPtr(byte* extPtr, int extLen)
         => extPtr != null && extLen > 0 && cxrs_p19_async_model_is_mdl_ext(extPtr, (nuint)extLen) != 0;
@@ -759,18 +670,6 @@ public static unsafe partial class RustHost
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     [SuppressGCTransition]
-    private static extern byte cxrs_p19_async_verify_mesh_bounds(int vertCount, int idxCount);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    [SuppressGCTransition]
-    private static extern byte cxrs_p19_async_verify_index_bounds(ushort* idxPtr, nuint idxLen, nuint vertCount, byte rejectDegenerate);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    [SuppressGCTransition]
-    private static extern byte cxrs_p19_async_verify_scale_agrees(float cxScale, float engScale, float eps);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    [SuppressGCTransition]
     private static extern byte cxrs_p19_async_verify_eval_lookup(
         ulong minePtr, ulong engPtr, float mineScale, float engScale, byte memoMatches, float memoScale, float eps);
 
@@ -778,19 +677,6 @@ public static unsafe partial class RustHost
         => ptr == null || maxLen <= 0 ? 0 : (int)cxrs_p19_async_verify_name_len(ptr, (nuint)maxLen);
 
     internal static bool P19AsyncVerifyChainStep(int depth) => cxrs_p19_async_verify_chain_step(depth) != 0;
-
-    internal static bool P19AsyncVerifyMeshBounds(int vertCount, int idxCount)
-        => cxrs_p19_async_verify_mesh_bounds(vertCount, idxCount) != 0;
-
-    internal static bool P19AsyncVerifyIndexBounds(ReadOnlySpan<ushort> indices, int vertCount, bool rejectDegenerate)
-    {
-        if (vertCount <= 0) return false;
-        fixed (ushort* p = indices)
-            return cxrs_p19_async_verify_index_bounds(p, (nuint)indices.Length, (nuint)vertCount, rejectDegenerate ? (byte)1 : (byte)0) != 0;
-    }
-
-    internal static bool P19AsyncVerifyScaleAgrees(float cxScale, float engScale, float eps)
-        => cxrs_p19_async_verify_scale_agrees(cxScale, engScale, eps) != 0;
 
     internal static byte P19AsyncVerifyEvalLookup(
         ulong minePtr, ulong engPtr, float mineScale, float engScale, bool memoMatches, float memoScale, float eps)
@@ -803,11 +689,6 @@ public static unsafe partial class RustHost
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     [SuppressGCTransition]
     private static extern int cxrs_p19_async_lod_level(float r, float dist, float scale, float px1, float px2, float bias);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    [SuppressGCTransition]
-    private static extern nuint cxrs_p19_async_lod_level_batch(
-        float* rPtr, float* dPtr, nuint len, float scale, float px1, float px2, float bias, byte* outPtr, nuint outLen);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     [SuppressGCTransition]
@@ -840,14 +721,6 @@ public static unsafe partial class RustHost
 
     internal static int P19AsyncLodLevel(float r, float dist, float scale, float px1, float px2, float bias)
         => cxrs_p19_async_lod_level(r, dist, scale, px1, px2, bias);
-
-    internal static int P19AsyncLodLevelBatch(ReadOnlySpan<float> radii, ReadOnlySpan<float> dists, float scale, float px1, float px2, float bias, Span<byte> outLevels)
-    {
-        int n = Math.Min(radii.Length, dists.Length);
-        fixed (float* rp = radii, dp = dists)
-        fixed (byte* op = outLevels)
-            return (int)cxrs_p19_async_lod_level_batch(rp, dp, (nuint)n, scale, px1, px2, bias, op, (nuint)outLevels.Length);
-    }
 
     internal static RustMeshLodShadowThreshOut P19AsyncLodShadowThresholds(bool on, float texel, float px1, float px2, float bias)
     {
@@ -1032,16 +905,6 @@ public static unsafe partial class RustHost
     private static extern byte cxrs_p19_async_movie_rows_widen(
         int bpp, int width, int height, int pitch, byte* srcPtr, nuint srcLen, byte* dstPtr, nuint dstLen);
 
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    [SuppressGCTransition]
-    private static extern byte cxrs_p19_async_movie_i420_validate(
-        int width, int height, uint yStride, uint uStride, uint vStride,
-        ulong yOffset, ulong uOffset, ulong vOffset, ulong bufLen, RustMovieI420LayoutOut* outLayout);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    [SuppressGCTransition]
-    private static extern byte cxrs_p19_async_movie_i420_packed(int width, int height, RustMovieI420LayoutOut* outLayout);
-
     internal static RustMovieRowsOut P19AsyncMovieRowsOf(int selector, int extFormat, int width, int height, int align)
     {
         RustMovieRowsOut o = default;
@@ -1053,24 +916,6 @@ public static unsafe partial class RustHost
     {
         fixed (byte* sp = src, dp = dst)
             return cxrs_p19_async_movie_rows_widen(bpp, width, height, pitch, sp, (nuint)src.Length, dp, (nuint)dst.Length) != 0;
-    }
-
-    internal static bool P19AsyncMovieI420Validate(
-        int width, int height, uint yStride, uint uStride, uint vStride,
-        ulong yOffset, ulong uOffset, ulong vOffset, ulong bufLen, out RustMovieI420LayoutOut layout)
-    {
-        RustMovieI420LayoutOut l = default;
-        byte ok = cxrs_p19_async_movie_i420_validate(width, height, yStride, uStride, vStride, yOffset, uOffset, vOffset, bufLen, &l);
-        layout = l;
-        return ok != 0;
-    }
-
-    internal static bool P19AsyncMovieI420Packed(int width, int height, out RustMovieI420LayoutOut layout)
-    {
-        RustMovieI420LayoutOut l = default;
-        byte ok = cxrs_p19_async_movie_i420_packed(width, height, &l);
-        layout = l;
-        return ok != 0;
     }
 
     // =======================================================================
@@ -1102,11 +947,6 @@ public static unsafe partial class RustHost
     [SuppressGCTransition]
     private static extern nuint cxrs_p19_async_framediff_select_top_k(
         float* keysPtr, int* idxPtr, nuint len, nuint k, int* outIdxPtr, float* outKeysPtr, nuint outCap);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    [SuppressGCTransition]
-    private static extern byte cxrs_p19_async_framediff_compare_metrics(
-        float* aPtr, float* bPtr, nuint len, RustFrameDiffMetricsOut* outM);
 
     internal static RustFrameDiffGateOut P19AsyncFrameDiffStepGate(int want, long passCount, bool done)
     {
@@ -1150,15 +990,5 @@ public static unsafe partial class RustHost
         fixed (float* kp = keys, okp = outKeys)
         fixed (int* ip = indices, oip = outIdx)
             return (int)cxrs_p19_async_framediff_select_top_k(kp, ip, (nuint)len, (nuint)k, oip, okp, (nuint)cap);
-    }
-
-    internal static RustFrameDiffMetricsOut P19AsyncFrameDiffCompareMetrics(ReadOnlySpan<float> a, ReadOnlySpan<float> b)
-    {
-        RustFrameDiffMetricsOut m = default;
-        int len = Math.Min(a.Length, b.Length);
-        if (len <= 0) return m;
-        fixed (float* ap = a, bp = b)
-            _ = cxrs_p19_async_framediff_compare_metrics(ap, bp, (nuint)len, &m);
-        return m;
     }
 }

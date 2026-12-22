@@ -56,10 +56,6 @@ public static unsafe partial class RustHost
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern nuint cxrs_native_panels_debug_count();
 
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern nuint cxrs_native_panels_debug_entry(
-        nuint index, byte* keyOut, nuint keyCap, NuiSnapRect* rectOut);
-
     /// <summary>Arms moving and snapping of built-in native game panels.</summary>
     internal static bool NativePanelsInit(HookService hooks, nuint cxRectsCb, nuint savePosCb)
         => cxrs_native_panels_init(hooks.RustHandle, FrameRegistry.Global.RustHandle, cxRectsCb, savePosCb) != 0;
@@ -157,16 +153,4 @@ public static unsafe partial class RustHost
 
     /// <summary>Number of currently tracked live native panels (diagnostic).</summary>
     internal static int NativePanelsDebugCount() => (int)cxrs_native_panels_debug_count();
-
-    /// <summary>Reads one live native panel's key and clipped screen rect (diagnostic).</summary>
-    internal static bool NativePanelsDebugEntry(int index, out string key, out NuiSnapRect rect)
-    {
-        byte* buf = stackalloc byte[64];
-        NuiSnapRect tmp = default;
-        nuint n = cxrs_native_panels_debug_entry((nuint)index, buf, 64, &tmp);
-        rect = tmp;
-        if (n == 0) { key = ""; return false; }
-        key = Encoding.UTF8.GetString(buf, (int)n);
-        return true;
-    }
 }

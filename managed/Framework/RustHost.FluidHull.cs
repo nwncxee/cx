@@ -11,9 +11,6 @@ public static unsafe partial class RustHost
     private static extern nint cxrs_fluid_hulls_new();
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern void cxrs_fluid_hulls_free(nint ptr);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern void cxrs_fluid_hulls_clear(nint ptr);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
@@ -49,8 +46,6 @@ public static unsafe partial class RustHost
         uint wallsLen);
 
     public static nint FluidHullsNew() => cxrs_fluid_hulls_new();
-
-    public static void FluidHullsFree(nint ptr) => cxrs_fluid_hulls_free(ptr);
 
     /// <summary>Forget every cached hull.</summary>
     public static void FluidHullsClear(nint ptr) => cxrs_fluid_hulls_clear(ptr);

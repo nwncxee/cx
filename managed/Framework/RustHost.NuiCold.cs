@@ -148,13 +148,6 @@ public static unsafe partial class RustHost
         byte* valBuf, nuint valCap, nuint* valLen,
         byte* reasonBuf, nuint reasonCap, nuint* reasonLen);
 
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern byte cxrs_nui_cx_event_push_refusal(
-        nint window, byte kind,
-        byte* keyPtr, nuint keyLen,
-        byte* valPtr, nuint valLen,
-        byte* reasonPtr, nuint reasonLen);
-
     internal static bool NuiCxInit(HookService hooks, nuint policySetCb)
         => cxrs_nui_cx_init(hooks.RustHandle, FrameRegistry.Global.RustHandle, policySetCb) != 0;
 
@@ -287,16 +280,5 @@ public static unsafe partial class RustHost
         fixed (byte* rp = rb)
             cxrs_nui_cx_plan_refusal_at(plan, idx, &kind, kp, kl, &kl, vp, vl, &vl, rp, rl, &rl);
         return (kind, Encoding.UTF8.GetString(kb), Encoding.UTF8.GetString(vb), Encoding.UTF8.GetString(rb));
-    }
-
-    internal static bool NuiCxEventPushRefusal(nint window, byte kind, string key, string value, string reason)
-    {
-        byte[] kb = Encoding.UTF8.GetBytes(key);
-        byte[] vb = Encoding.UTF8.GetBytes(value);
-        byte[] rb = Encoding.UTF8.GetBytes(reason);
-        fixed (byte* kp = kb)
-        fixed (byte* vp = vb)
-        fixed (byte* rp = rb)
-            return cxrs_nui_cx_event_push_refusal(window, kind, kp, (nuint)kb.Length, vp, (nuint)vb.Length, rp, (nuint)rb.Length) != 0;
     }
 }

@@ -4,37 +4,6 @@ using System.Runtime.InteropServices;
 
 namespace CX.Framework;
 
-/// <summary>12-term batch-cut key matching `cx_core::alloy::renderer_batches::BatchCutKeyPod`.</summary>
-[StructLayout(LayoutKind.Sequential)]
-internal struct RustBatchCutKey
-{
-    public long GobKey;
-    public int Vao;
-    public int Tex;
-    public int Feat;
-    public int Cls;
-    public int Blend;
-    public uint Mode;
-    public byte Lit;
-    public byte Dis;
-    public byte NoCull;
-    public byte A2c;
-    public byte Decal;
-    private byte _p0, _p1, _p2;
-}
-
-/// <summary>Cut decision matching `cx_core::alloy::renderer_batches::BatchCutDecision`.</summary>
-[StructLayout(LayoutKind.Sequential)]
-internal struct RustBatchCutDecision
-{
-    public byte ShouldCut;
-    public byte CullOnlyCut;
-    public byte CensusBucket;
-    private byte _p0;
-    public ushort ReasonMask;
-    private ushort _p1;
-}
-
 /// <summary>Class &amp; OIT boundaries matching `cx_core::alloy::renderer_batches::BatchBoundariesOut`.</summary>
 [StructLayout(LayoutKind.Sequential)]
 internal struct RustBatchBoundariesOut
@@ -49,34 +18,6 @@ internal struct RustBatchBoundariesOut
     private int _p0;
 }
 
-/// <summary>Per-frame record diff inputs matching `cx_core::alloy::renderer_batches::RecordFrameStatePod`.</summary>
-[StructLayout(LayoutKind.Sequential)]
-internal struct RustRecordFrameState
-{
-    public Matrix4x4 Model;
-    public float Dissolve;
-    public float Alpha;
-    public float AmbR, AmbG, AmbB;
-    public float DifR, DifG, DifB;
-    public float EmiR, EmiG, EmiB;
-    public float Slots;
-    public float FeatX, FeatY;
-    public byte HasModel;
-    public byte Lit;
-    private byte _p0, _p1;
-}
-
-/// <summary>Static-watch radix entry matching `cx_core::alloy::renderer_batches::StaticWatchPod`.</summary>
-[StructLayout(LayoutKind.Sequential)]
-internal struct RustStaticWatch
-{
-    public int Slot;
-    public int Part;
-    public byte DissolveLt1;
-    public byte CanCut;
-    private byte _p0, _p1;
-}
-
 /// <summary>Per-LOD triangle counts matching `cx_core::alloy::renderer_batches::LodTrisOut`.</summary>
 [StructLayout(LayoutKind.Sequential)]
 internal struct RustLodTrisOut
@@ -85,14 +26,6 @@ internal struct RustLodTrisOut
     public int Lod1;
     public int Lod2;
     private int _p0;
-}
-
-/// <summary>Estimated GPU LOD matching `cx_core::alloy::renderer_batches::GpuLodEstOut`.</summary>
-[StructLayout(LayoutKind.Sequential)]
-internal struct RustGpuLodEstOut
-{
-    public int Level;
-    public int Count;
 }
 
 /// <summary>Static-slot demote transition matching `cx_core::alloy::renderer_batches::DemoteOut`.</summary>
@@ -125,14 +58,6 @@ internal struct RustUploadPlanOut
     public int DirtyCount;
     public byte Whole;
     private byte _p0, _p1, _p2;
-}
-
-/// <summary>Contiguous dirty-record span matching `cx_core::alloy::renderer_batches::DirtySpanPod`.</summary>
-[StructLayout(LayoutKind.Sequential)]
-internal struct RustDirtySpan
-{
-    public int Start;
-    public int Count;
 }
 
 /// <summary>Upload tracker matching `cx_core::alloy::renderer_batches::RecordUploadTrackerPod`.</summary>
@@ -236,63 +161,7 @@ public static unsafe partial class RustHost
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     [SuppressGCTransition]
-    private static extern int cxrs_p19_batches_sort_key_of(byte noCull, byte lit, int vao);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    [SuppressGCTransition]
-    private static extern int cxrs_p19_batches_feat_prim_key_of(int feat, int prim, int featCeiling);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    [SuppressGCTransition]
-    private static extern uint cxrs_p19_batches_blend_tie_of(int transparencyHint, int part);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    [SuppressGCTransition]
-    private static extern int cxrs_p19_batches_oit_state_rank_of(int wash, byte lit, byte noCull, int vao, int feat);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    [SuppressGCTransition]
-    private static extern ulong cxrs_p19_batches_blend_rank_of(byte decal, byte free, byte oitOut, int gob, byte dis, int rank);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    [SuppressGCTransition]
-    private static extern ulong cxrs_p19_batches_blend_comp(ulong rank, int pos, byte dis);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    [SuppressGCTransition]
-    private static extern int cxrs_p19_batches_comp_pos(ulong comp);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    [SuppressGCTransition]
-    private static extern byte cxrs_p19_batches_comp_dis(ulong comp);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    [SuppressGCTransition]
-    private static extern int cxrs_p19_batches_oc_bucket(byte cls, byte dis, byte a2c);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    [SuppressGCTransition]
-    private static extern int cxrs_p19_batches_pack_blend_key(byte wash, byte clsBlends, byte src, byte dst);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    [SuppressGCTransition]
-    private static extern byte cxrs_p19_batches_merges_textures(byte lit, byte cls, byte unlitByHandle);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    [SuppressGCTransition]
-    private static extern byte cxrs_p19_batches_oit_grouped(float objAlpha, byte decal, byte washSplits);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    [SuppressGCTransition]
-    private static extern float cxrs_p19_batches_ghost_curve(float a, float layers);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    [SuppressGCTransition]
     private static extern byte cxrs_p19_batches_should_split_draws(byte hasAfterStaticBlend, byte hasStaticBlend, int lastDynOc, int lastStaticOc, byte hasDecals);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    [SuppressGCTransition]
-    private static extern byte cxrs_p19_batches_estimate_gpu_lod(int lvl, int c0, int c1, int c2, RustGpuLodEstOut* outRes);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     [SuppressGCTransition]
@@ -326,14 +195,6 @@ public static unsafe partial class RustHost
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     [SuppressGCTransition]
-    private static extern byte cxrs_p19_batches_classify_cut(int curGroups, RustBatchCutKey* prev, RustBatchCutKey* next, byte sameSlots, RustBatchCutDecision* outRes);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    [SuppressGCTransition]
-    private static extern byte cxrs_p19_batches_apply_cut_census(long* counts, nuint len, ushort mask);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    [SuppressGCTransition]
     private static extern byte cxrs_p19_batches_add_cut_census(long* dst, long* src, nuint len);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
@@ -354,47 +215,11 @@ public static unsafe partial class RustHost
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     [SuppressGCTransition]
-    private static extern int cxrs_p19_batches_ao_why(byte prepassed, int g, int opaqueEnd, byte cls, byte outOfPrepass, byte dis);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    [SuppressGCTransition]
-    private static extern byte cxrs_p19_batches_world_content_variant(byte deferred, byte hostedDeferred, byte blendForward, byte altersAlpha, byte opaqueForward, byte forwardOnly, byte coveragePass);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    [SuppressGCTransition]
-    private static extern byte cxrs_p19_batches_skip_plain_blended_fallback(byte hostedDeferred, byte altersAlpha, byte mayMove, byte splitRan);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    [SuppressGCTransition]
-    private static extern byte cxrs_p19_batches_sits_oit_out(byte blendedAlphaHost, int src, int dst);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    [SuppressGCTransition]
-    private static extern byte cxrs_p19_batches_splits_solid(byte wash, byte washSplits, byte twin, byte decal, int src, int dst, byte unhostedAlpha);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    [SuppressGCTransition]
-    private static extern uint cxrs_p19_batches_blend_gl(int aurora);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    [SuppressGCTransition]
     private static extern byte cxrs_p19_batches_plan_draw_upload(int ownCap, int maxSkyDraws, int capGpu, byte dirtyAll, int dirtyN, int dirtyBufLen, RustUploadPlanOut* outRes);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     [SuppressGCTransition]
-    private static extern byte cxrs_p19_batches_coalesce_dirty_spans(int* dirty, nuint dirtyLen, int cap, int maxGap, RustDirtySpan* outSpans, nuint outCap, nuint* outWritten);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    [SuppressGCTransition]
     private static extern float cxrs_p19_batches_encode_feat_w(byte dangly, byte uvSets);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    [SuppressGCTransition]
-    private static extern byte cxrs_p19_batches_mat4_moved(float* a, float* b, float step);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    [SuppressGCTransition]
-    private static extern byte cxrs_p19_batches_write_per_frame(void* rec, RustRecordFrameState* state, byte roll, byte fresh);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     [SuppressGCTransition]
@@ -474,54 +299,8 @@ public static unsafe partial class RustHost
     // Managed Wrappers
     // -----------------------------------------------------------------------
 
-    internal static int P19BatchesSortKeyOf(bool noCull, bool lit, int vao)
-        => cxrs_p19_batches_sort_key_of(noCull ? (byte)1 : (byte)0, lit ? (byte)1 : (byte)0, vao);
-
-    internal static int P19BatchesFeatPrimKeyOf(int feat, int prim, int featCeiling)
-        => cxrs_p19_batches_feat_prim_key_of(feat, prim, featCeiling);
-
-    internal static uint P19BatchesBlendTieOf(int transparencyHint, int part)
-        => cxrs_p19_batches_blend_tie_of(transparencyHint, part);
-
-    internal static int P19BatchesOitStateRankOf(int wash, bool lit, bool noCull, int vao, int feat)
-        => cxrs_p19_batches_oit_state_rank_of(wash, lit ? (byte)1 : (byte)0, noCull ? (byte)1 : (byte)0, vao, feat);
-
-    internal static ulong P19BatchesBlendRankOf(bool decal, bool free, bool oitOut, int gob, bool dis, int rank)
-        => cxrs_p19_batches_blend_rank_of(decal ? (byte)1 : (byte)0, free ? (byte)1 : (byte)0, oitOut ? (byte)1 : (byte)0, gob, dis ? (byte)1 : (byte)0, rank);
-
-    internal static ulong P19BatchesBlendComp(ulong rank, int pos, bool dis)
-        => cxrs_p19_batches_blend_comp(rank, pos, dis ? (byte)1 : (byte)0);
-
-    internal static int P19BatchesCompPos(ulong comp)
-        => cxrs_p19_batches_comp_pos(comp);
-
-    internal static bool P19BatchesCompDis(ulong comp)
-        => cxrs_p19_batches_comp_dis(comp) != 0;
-
-    internal static int P19BatchesOcBucket(byte cls, bool dis, bool a2c)
-        => cxrs_p19_batches_oc_bucket(cls, dis ? (byte)1 : (byte)0, a2c ? (byte)1 : (byte)0);
-
-    internal static int P19BatchesPackBlendKey(byte wash, bool clsBlends, byte src, byte dst)
-        => cxrs_p19_batches_pack_blend_key(wash, clsBlends ? (byte)1 : (byte)0, src, dst);
-
-    internal static bool P19BatchesMergesTextures(bool lit, int cls, bool unlitByHandle)
-        => cxrs_p19_batches_merges_textures(lit ? (byte)1 : (byte)0, (byte)cls, unlitByHandle ? (byte)1 : (byte)0) != 0;
-
-    internal static bool P19BatchesOitGrouped(float objAlpha, bool decal, bool washSplits)
-        => cxrs_p19_batches_oit_grouped(objAlpha, decal ? (byte)1 : (byte)0, washSplits ? (byte)1 : (byte)0) != 0;
-
-    internal static float P19BatchesGhostCurve(float a, float layers)
-        => cxrs_p19_batches_ghost_curve(a, layers);
-
     internal static bool P19BatchesShouldSplitDraws(bool hasAfterStaticBlend, bool hasStaticBlend, int lastDynOc, int lastStaticOc, bool hasDecals)
         => cxrs_p19_batches_should_split_draws(hasAfterStaticBlend ? (byte)1 : (byte)0, hasStaticBlend ? (byte)1 : (byte)0, lastDynOc, lastStaticOc, hasDecals ? (byte)1 : (byte)0) != 0;
-
-    internal static RustGpuLodEstOut P19BatchesEstimateGpuLod(int lvl, int c0, int c1, int c2)
-    {
-        RustGpuLodEstOut o = default;
-        cxrs_p19_batches_estimate_gpu_lod(lvl, c0, c1, c2, &o);
-        return o;
-    }
 
     internal static RustDemoteOut P19BatchesDemoteStaticStep(int curEnroll, byte curStrikes, int slotEnroll, int frameSeq)
     {
@@ -581,20 +360,6 @@ public static unsafe partial class RustHost
             cxrs_p19_batches_order_watch_radix(src, dst, pWork, (nuint)count);
     }
 
-    internal static RustBatchCutDecision P19BatchesClassifyCut(int curGroups, in RustBatchCutKey prev, in RustBatchCutKey next, bool sameSlots)
-    {
-        RustBatchCutDecision o = default;
-        fixed (RustBatchCutKey* pPrev = &prev, pNext = &next)
-            cxrs_p19_batches_classify_cut(curGroups, pPrev, pNext, sameSlots ? (byte)1 : (byte)0, &o);
-        return o;
-    }
-
-    internal static void P19BatchesApplyCutCensus(Span<long> counts, ushort mask)
-    {
-        fixed (long* p = counts)
-            cxrs_p19_batches_apply_cut_census(p, (nuint)counts.Length, mask);
-    }
-
     internal static void P19BatchesAddCutCensus(Span<long> dst, ReadOnlySpan<long> src)
     {
         fixed (long* pDst = dst, pSrc = src)
@@ -632,32 +397,6 @@ public static unsafe partial class RustHost
             cxrs_p19_batches_offset_i32_slice(pSrc, pDst, (nuint)n, delta);
     }
 
-    internal static int P19BatchesAoWhy(bool prepassed, int g, int opaqueEnd, byte cls, bool outOfPrepass, bool dis)
-        => cxrs_p19_batches_ao_why(prepassed ? (byte)1 : (byte)0, g, opaqueEnd, cls, outOfPrepass ? (byte)1 : (byte)0, dis ? (byte)1 : (byte)0);
-
-    internal static byte P19BatchesWorldContentVariant(bool deferred, bool hostedDeferred, bool blendForward, bool altersAlpha, bool opaqueForward, bool forwardOnly, bool coveragePass)
-        => cxrs_p19_batches_world_content_variant(
-            deferred ? (byte)1 : (byte)0, hostedDeferred ? (byte)1 : (byte)0,
-            blendForward ? (byte)1 : (byte)0, altersAlpha ? (byte)1 : (byte)0,
-            opaqueForward ? (byte)1 : (byte)0, forwardOnly ? (byte)1 : (byte)0,
-            coveragePass ? (byte)1 : (byte)0);
-
-    internal static bool P19BatchesSkipPlainBlendedFallback(bool hostedDeferred, bool altersAlpha, bool mayMove, bool splitRan)
-        => cxrs_p19_batches_skip_plain_blended_fallback(
-            hostedDeferred ? (byte)1 : (byte)0, altersAlpha ? (byte)1 : (byte)0,
-            mayMove ? (byte)1 : (byte)0, splitRan ? (byte)1 : (byte)0) != 0;
-
-    internal static bool P19BatchesSitsOitOut(bool blendedAlphaHost, int src, int dst)
-        => cxrs_p19_batches_sits_oit_out(blendedAlphaHost ? (byte)1 : (byte)0, src, dst) != 0;
-
-    internal static bool P19BatchesSplitsSolid(byte wash, bool washSplits, bool twin, bool decal, int src, int dst, bool unhostedAlpha)
-        => cxrs_p19_batches_splits_solid(
-            wash, washSplits ? (byte)1 : (byte)0, twin ? (byte)1 : (byte)0, decal ? (byte)1 : (byte)0,
-            src, dst, unhostedAlpha ? (byte)1 : (byte)0) != 0;
-
-    internal static uint P19BatchesBlendGl(int aurora)
-        => cxrs_p19_batches_blend_gl(aurora);
-
     internal static RustUploadPlanOut P19BatchesPlanDrawUpload(int ownCap, int maxSkyDraws, int capGpu, bool dirtyAll, int dirtyN, int dirtyBufLen)
     {
         RustUploadPlanOut o = default;
@@ -665,29 +404,8 @@ public static unsafe partial class RustHost
         return o;
     }
 
-    internal static int P19BatchesCoalesceDirtySpans(Span<int> dirty, int cap, int maxGap, Span<RustDirtySpan> outSpans)
-    {
-        nuint written = 0;
-        fixed (int* pDirty = dirty)
-        fixed (RustDirtySpan* pOut = outSpans)
-            cxrs_p19_batches_coalesce_dirty_spans(pDirty, (nuint)dirty.Length, cap, maxGap, pOut, (nuint)outSpans.Length, &written);
-        return (int)written;
-    }
-
     internal static float P19BatchesEncodeFeatW(bool dangly, bool uvSets)
         => cxrs_p19_batches_encode_feat_w(dangly ? (byte)1 : (byte)0, uvSets ? (byte)1 : (byte)0);
-
-    internal static bool P19BatchesMat4Moved(in Matrix4x4 a, in Matrix4x4 b, float step)
-    {
-        fixed (Matrix4x4* pa = &a, pb = &b)
-            return cxrs_p19_batches_mat4_moved((float*)pa, (float*)pb, step) != 0;
-    }
-
-    internal static bool P19BatchesWritePerFrame(void* rec, in RustRecordFrameState state, bool roll, bool fresh)
-    {
-        fixed (RustRecordFrameState* ps = &state)
-            return cxrs_p19_batches_write_per_frame(rec, ps, roll ? (byte)1 : (byte)0, fresh ? (byte)1 : (byte)0) != 0;
-    }
 
     internal static bool P19BatchesParamExt2GetOrm(float ext2Y)
         => cxrs_p19_batches_param_ext2_get_orm(ext2Y) != 0;

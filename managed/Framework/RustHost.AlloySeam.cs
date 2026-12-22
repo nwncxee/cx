@@ -355,22 +355,10 @@ public static unsafe partial class RustHost
     private static extern int cxrs_p17_sm_vtable_logical(byte table, int linuxSlot);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern byte cxrs_p17_sm_vtable_by_value(int logical);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern int cxrs_p17_sm_vtable_offset_to_top(byte table);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern nuint cxrs_p17_sm_vtable_order_len(byte table, byte isWindows);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern nuint cxrs_p17_sm_vtable_layout_words(byte isWindows);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern nuint cxrs_p17_sm_vtable_live_slots(byte isWindows);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern ulong cxrs_p17_sm_vtable_digest();
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern byte cxrs_p17_sm_point_bit_check(
@@ -417,22 +405,11 @@ public static unsafe partial class RustHost
     internal static int P17SmVtableLogical(byte table, int linuxSlot)
         => cxrs_p17_sm_vtable_logical(table, linuxSlot);
 
-    internal static bool P17SmVtableByValue(int logical)
-        => cxrs_p17_sm_vtable_by_value(logical) != 0;
-
-    internal static int P17SmVtableOffsetToTop(byte table)
-        => cxrs_p17_sm_vtable_offset_to_top(table);
-
-    internal static int P17SmVtableOrderLen(byte table, bool isWindows)
-        => (int)cxrs_p17_sm_vtable_order_len(table, isWindows ? (byte)1 : (byte)0);
-
     internal static int P17SmVtableLayoutWords(bool isWindows)
         => (int)cxrs_p17_sm_vtable_layout_words(isWindows ? (byte)1 : (byte)0);
 
     internal static int P17SmVtableLiveSlots(bool isWindows)
         => (int)cxrs_p17_sm_vtable_live_slots(isWindows ? (byte)1 : (byte)0);
-
-    internal static ulong P17SmVtableDigest() => cxrs_p17_sm_vtable_digest();
 
     internal static bool P17SmPointBitCheck(
         nint vptr, nint tableBase, nint tableBytes, int pointBitsLen, out RustSmPointBitCheck res)
@@ -523,10 +500,6 @@ public static unsafe partial class RustHost
     private static extern nuint cxrs_p17_sm_hit_memo_buf_cap(nuint curLen, nuint effIgnore);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern byte cxrs_p17_sm_aabb_is_degenerate(
-        float minX, float minY, float minZ, float maxX, float maxY, float maxZ);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern float cxrs_p17_sm_aabb_surface_area(
         float minX, float minY, float minZ, float maxX, float maxY, float maxZ);
 
@@ -582,9 +555,6 @@ public static unsafe partial class RustHost
         => (int)cxrs_p17_sm_hit_memo_buf_cap(
             curLen > 0 ? (nuint)curLen : 0,
             effIgnore > 0 ? (nuint)effIgnore : 0);
-
-    internal static bool P17SmAabbIsDegenerate(Vector3 bmin, Vector3 bmax)
-        => cxrs_p17_sm_aabb_is_degenerate(bmin.X, bmin.Y, bmin.Z, bmax.X, bmax.Y, bmax.Z) != 0;
 
     internal static float P17SmAabbSurfaceArea(Vector3 bmin, Vector3 bmax)
         => cxrs_p17_sm_aabb_surface_area(bmin.X, bmin.Y, bmin.Z, bmax.X, bmax.Y, bmax.Z);

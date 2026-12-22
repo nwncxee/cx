@@ -133,22 +133,10 @@ public static unsafe partial class RustHost
     // ---- 1. Pose, Runs, LookAt & Behavior (`cxrs_p18_db_anim_run_*`, `pose_*`, `lookat_*`, `beh_*`) ----
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
-    private static extern int cxrs_p18_db_anim_run_slot_index(nuint block, nuint k);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
     private static extern int cxrs_p18_db_anim_run_next_pass(int curFrame);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
     private static extern byte cxrs_p18_db_anim_run_gates_allow(byte sceneValid, byte sceneAnimOn, uint objFlags);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
-    private static extern int cxrs_p18_db_anim_run_current_index(int* flagsPtr, nuint count);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
-    private static extern int cxrs_p18_db_anim_run_insert_index(int* flagsPtr, nuint count, int newFlags);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
-    private static extern byte cxrs_p18_db_anim_run_is_settled(int* flagsPtr, byte* hasAnimPtr, byte* blendFullPtr, nuint count);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
     private static extern byte cxrs_p18_db_anim_run_ramp_step(float cur, float target, float rate, float dt, RustP18AnimRampOut* outRamp);
@@ -181,19 +169,7 @@ public static unsafe partial class RustHost
     private static extern byte cxrs_p18_db_anim_pose_build_inverse(int* nodeMapPtr, nuint nodeMapLen, int* invOutPtr, nuint invOutLen);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
-    private static extern byte cxrs_p18_db_anim_pose_control_dispatch(int ctlType, byte partKind);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
     private static extern float cxrs_p18_db_anim_pose_bezier_f32(float p0, float outT, float p3, float inT, float t);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
-    private static extern float cxrs_p18_db_anim_pose_sample_float(float* timesPtr, nuint timesLen, float* valuesPtr, nuint valuesLen, nuint cols, byte bezier, float t);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
-    private static extern byte cxrs_p18_db_anim_pose_sample_vec3(float* timesPtr, nuint timesLen, float* valuesPtr, nuint valuesLen, nuint cols, byte bezier, float t, Vector3* outVec);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
-    private static extern byte cxrs_p18_db_anim_pose_sample_quat(float* timesPtr, nuint timesLen, float* valuesPtr, nuint valuesLen, nuint cols, byte bezier, float t, Quaternion* outQuat);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
     private static extern float cxrs_p18_db_anim_pose_blend_scalar(float was, float target, float w);
@@ -224,9 +200,6 @@ public static unsafe partial class RustHost
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
     private static extern byte cxrs_p18_db_anim_beh_is_cross_scene_attach(int kind);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
-    private static extern byte cxrs_p18_db_anim_beh_depth_ok(int depth);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
     private static extern byte cxrs_p18_db_anim_beh_navigate_step(Vector3* pos, Quaternion* rot, float yawRate, float pitchRate, float forward, float strafe, float dt, RustP18BehaviorPoseOut* outPose);
@@ -377,15 +350,6 @@ public static unsafe partial class RustHost
     private static extern int cxrs_p18_db_anim_skin_slot_count(int* mapPtr, nuint mapLen);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
-    private static extern int cxrs_p18_db_anim_skin_palette_limit(int slots);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
-    private static extern int cxrs_p18_db_anim_skin_part_bone_slot(int partBoneBase);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
-    private static extern int cxrs_p18_db_anim_skin_bone_base_from_slot(int slot);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
     private static extern byte cxrs_p18_db_anim_skin_palette_tail_plan(uint limit, int slot, byte freshSlot, int tailSlot, uint tailLimit, RustP18SkinTailPlan* outPlan);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
@@ -395,40 +359,16 @@ public static unsafe partial class RustHost
     private static extern int cxrs_p18_db_anim_skin_map_node(int* mapPtr, nuint mapLen, int slot);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
-    private static extern byte cxrs_p18_db_anim_skin_name_is_root(byte* namePtr, nuint nameLen);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
-    private static extern byte cxrs_p18_db_anim_skin_name_eq_ci(byte* aPtr, nuint aLen, byte* bPtr, nuint bLen);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
-    private static extern ulong cxrs_p18_db_anim_skin_name_hash_ci(byte* namePtr, nuint nameLen);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
     private static extern byte cxrs_p18_db_anim_skin_store_affine(Matrix4x4* src, Matrix4x4* outMat);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
-    private static extern byte cxrs_p18_db_anim_stitch_can_accept(nuint partCount, nuint vertCount);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
-    private static extern uint cxrs_p18_db_anim_stitch_part_mask_bit(nuint partIdx);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
     private static extern uint cxrs_p18_db_anim_stitch_pair_key(nuint a, nuint b);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
-    private static extern long cxrs_p18_db_anim_stitch_cell_key_i64(int ix, int iy, int iz);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
     private static extern long cxrs_p18_db_anim_stitch_cell_key_f32(float px, float py, float pz, float dx, float dy, float dz);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
-    private static extern byte cxrs_p18_db_anim_stitch_slot_budget_can_add(nuint currentCount);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
     private static extern byte cxrs_p18_db_anim_stitch_pack_bone_indices(ushort* idxPtr, nuint idxLen, uint* outPtr, nuint outLen, RustP18StitchPackResult* outRes);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
-    private static extern int cxrs_p18_db_anim_weave_normalize_influences(Vector4* weights, ushort* boneIndices4, int* bonePartsPtr, nuint bonePartsLen, byte validNameMask, ushort* outSlots4, float* outWeights4);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
     private static extern byte cxrs_p18_db_anim_weave_matrix_near(Matrix4x4* a, Matrix4x4* b);
@@ -444,8 +384,6 @@ public static unsafe partial class RustHost
         fixed (int* p = map)
             return cxrs_p18_db_anim_skin_slot_count(p, (nuint)map.Length);
     }
-
-    internal static int P18DbAnimSkinPaletteLimit(int slots) => cxrs_p18_db_anim_skin_palette_limit(slots);
 
     internal static RustP18SkinTailPlan P18DbAnimSkinTailPlan(int limit, int slot, bool freshSlot, int tailSlot, int tailLimit)
     {
@@ -520,9 +458,6 @@ public static unsafe partial class RustHost
     private static extern int cxrs_p18_db_anim_dangly_cell_for(int bones);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
-    private static extern int cxrs_p18_db_anim_dangly_cell_class(nuint cell);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
     private static extern float cxrs_p18_db_anim_dangly_reach(byte isShear, float arm, float cone, float* jointCapsPtr, nuint jointCapsLen, float cage);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
@@ -569,9 +504,6 @@ public static unsafe partial class RustHost
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
     private static extern ulong cxrs_p18_db_anim_dyn_splitmix64(ulong z);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
-    private static extern nuint cxrs_p18_db_anim_dyn_next_list_cap(nuint cur, nuint maxParts);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
     private static extern byte cxrs_p18_db_anim_dyn_morph_plan(float t, float period, int vf, int tf, RustP18DynMorphPlan* outPlan);
@@ -671,19 +603,7 @@ public static unsafe partial class RustHost
     private static extern byte cxrs_p18_db_anim_event_depth_ok(int depth);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
-    private static extern byte cxrs_p18_db_anim_event_names_can_intern(nuint count);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
-    private static extern nuint cxrs_p18_db_anim_event_name_clamp_len(nuint len);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
     private static extern nuint cxrs_p18_db_anim_event_collect_window(float* timesPtr, nuint timesLen, float from, float to, byte reverse, uint* outPtr, nuint outCap);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
-    private static extern uint cxrs_p18_db_anim_rate_stride(int band);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
-    private static extern byte cxrs_p18_db_anim_rate_phase_due(int pass, int rootIdx, int band);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
     private static extern byte cxrs_p18_db_anim_rate_rests_dangly(byte rateOn, byte band);
@@ -708,9 +628,6 @@ public static unsafe partial class RustHost
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
     private static extern byte cxrs_p18_db_anim_rate_step_time(float dt, float held, int band, int due, int pass, int rootIdx, byte overdueSamePass, int overdueFlushes, RustP18RateStepOut* outStep);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
-    private static extern int cxrs_p18_db_anim_census_cause_index(int cause);
 
     internal static bool P18DbAnimEventDepthOk(int depth) => cxrs_p18_db_anim_event_depth_ok(depth) != 0;
 

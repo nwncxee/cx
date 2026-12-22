@@ -173,34 +173,12 @@ public static unsafe partial class RustHost
     private static extern byte cxrs_workshop_force_dev_reload();
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern byte cxrs_workshop_set_mod_enabled(ulong modId, byte enabled);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern byte cxrs_workshop_move_mod(ulong modId, int delta);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern byte cxrs_workshop_move_mod_to(ulong modId, nuint newIndex);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern byte cxrs_workshop_set_mod_title(ulong modId, byte* titlePtr, nuint titleLen);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern byte cxrs_workshop_activate_mod_at(ulong modId, nuint targetActiveIdx);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern byte cxrs_workshop_set_all_enabled(byte enabled);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern byte cxrs_workshop_set_mod_enabled_uid(
         byte tier, byte* uidPtr, nuint uidLen, byte enabled);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern byte cxrs_workshop_activate_mod_uid_at(
         byte tier, byte* uidPtr, nuint uidLen, nuint targetActiveIdx);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern byte cxrs_workshop_move_mod_uid(
-        byte tier, byte* uidPtr, nuint uidLen, int delta);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern byte cxrs_workshop_set_mod_title_uid(
@@ -254,9 +232,6 @@ public static unsafe partial class RustHost
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern nuint cxrs_workshop_ingest_steam_json(byte* jsonPtr, nuint jsonLen);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern byte cxrs_workshop_reset_order();
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern nuint cxrs_workshop_status_line(byte* outBuf, nuint cap);
@@ -320,28 +295,6 @@ public static unsafe partial class RustHost
     internal static byte WorkshopRequestReload() => cxrs_workshop_request_reload();
     internal static byte WorkshopForceDevReload() => cxrs_workshop_force_dev_reload();
 
-    internal static bool WorkshopSetModEnabled(ulong modId, bool enabled)
-        => cxrs_workshop_set_mod_enabled(modId, enabled ? (byte)1 : (byte)0) != 0;
-
-    internal static bool WorkshopMoveMod(ulong modId, int delta)
-        => cxrs_workshop_move_mod(modId, delta) != 0;
-
-    internal static bool WorkshopMoveModTo(ulong modId, int newIndex)
-        => newIndex >= 0 && cxrs_workshop_move_mod_to(modId, (nuint)newIndex) != 0;
-
-    internal static bool WorkshopActivateModAt(ulong modId, int targetActiveIdx)
-        => targetActiveIdx >= 0 && cxrs_workshop_activate_mod_at(modId, (nuint)targetActiveIdx) != 0;
-
-    internal static bool WorkshopSetAllEnabled(bool enabled)
-        => cxrs_workshop_set_all_enabled(enabled ? (byte)1 : (byte)0) != 0;
-
-    internal static bool WorkshopSetModTitle(ulong modId, string? title)
-    {
-        byte[] bytes = string.IsNullOrEmpty(title) ? Array.Empty<byte>() : Encoding.UTF8.GetBytes(title);
-        fixed (byte* p = bytes)
-            return cxrs_workshop_set_mod_title(modId, p, (nuint)bytes.Length) != 0;
-    }
-
     internal static bool WorkshopSetModEnabledUid(byte tier, string uid, bool enabled)
     {
         if (string.IsNullOrEmpty(uid)) return false;
@@ -356,14 +309,6 @@ public static unsafe partial class RustHost
         byte[] bytes = Encoding.UTF8.GetBytes(uid);
         fixed (byte* p = bytes)
             return cxrs_workshop_activate_mod_uid_at(tier, p, (nuint)bytes.Length, (nuint)targetIdx) != 0;
-    }
-
-    internal static bool WorkshopMoveModUid(byte tier, string uid, int delta)
-    {
-        if (string.IsNullOrEmpty(uid)) return false;
-        byte[] bytes = Encoding.UTF8.GetBytes(uid);
-        fixed (byte* p = bytes)
-            return cxrs_workshop_move_mod_uid(tier, p, (nuint)bytes.Length, delta) != 0;
     }
 
     internal static bool WorkshopSetModTitleUid(string uid, string? title)
@@ -464,8 +409,6 @@ public static unsafe partial class RustHost
             return cxrs_workshop_remove_link(p, (nuint)bytes.Length) != 0;
     }
 
-    internal static bool WorkshopPollDevWatch() => cxrs_workshop_poll_dev_watch() == 1;
-
     /// <summary>OS-native directory watch step: returns 0 after blocking cleanly in the kernel,
     /// 1 when dev changes were queued, or 2 when paused/fallback (caller should sleep briefly).</summary>
     internal static byte WorkshopPollDevWatchEx() => cxrs_workshop_poll_dev_watch();
@@ -529,8 +472,6 @@ public static unsafe partial class RustHost
         fixed (byte* p = utf8Json)
             return (int)cxrs_workshop_ingest_steam_json(p, (nuint)utf8Json.Length);
     }
-
-    internal static bool WorkshopResetOrder() => cxrs_workshop_reset_order() != 0;
 
     internal static string WorkshopAddSeparator(byte tier, string title, byte color, int insertAt)
     {

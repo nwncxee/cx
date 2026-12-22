@@ -131,9 +131,6 @@ public static unsafe partial class RustHost
     private static extern void cxrs_ui_set_key_diag(byte on);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern byte cxrs_ui_win_msg_hooked();
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern byte cxrs_ui_snap_suppressed();
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
@@ -147,9 +144,6 @@ public static unsafe partial class RustHost
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern byte cxrs_ui_mouse_state(int* outX, int* outY);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern byte cxrs_ui_native_dialog_open();
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern byte cxrs_ui_cutscene_mode();
@@ -262,7 +256,6 @@ public static unsafe partial class RustHost
     internal static bool UiSetAppFocused(bool focused) => cxrs_ui_set_app_focused(focused ? (byte)1 : (byte)0) != 0;
     internal static bool UiKeyDiag() => cxrs_ui_key_diag() != 0;
     internal static void UiSetKeyDiag(bool on) => cxrs_ui_set_key_diag(on ? (byte)1 : (byte)0);
-    internal static bool UiWinMsgHooked() => cxrs_ui_win_msg_hooked() != 0;
     internal static bool UiSnapSuppressed() => cxrs_ui_snap_suppressed() != 0;
     internal static sbyte UiSetSnapSuppressedOverride(sbyte mode) => cxrs_ui_set_snap_suppressed_override(mode);
     internal static uint UiGuiTagU32(nint gui) => cxrs_ui_gui_tag_u32(gui);
@@ -274,7 +267,6 @@ public static unsafe partial class RustHost
         mx = x; my = y;
         return ok;
     }
-    internal static bool UiNativeDialogOpen() => cxrs_ui_native_dialog_open() != 0;
     internal static bool UiCutsceneMode() => cxrs_ui_cutscene_mode() != 0;
 
     internal static bool UiInputInit(HookService hooks, in UiManagedCallbacks cbs)

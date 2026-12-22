@@ -136,9 +136,6 @@ public static unsafe partial class RustHost
     private static extern byte cxrs_sc_stock_tooltip_init(nint hooks, nint frames, RustStockTooltipCallbacks cbs);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern byte cxrs_sc_stock_tooltip_armed();
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern byte cxrs_sc_stock_tooltip_decide_draw(
         byte cardSuppresses, byte stocktipsOn, byte inGame, byte loadPanelUp,
         byte hasAtlas, byte hovering, byte uiOrNuiCovered, byte alphaPositive);
@@ -149,8 +146,6 @@ public static unsafe partial class RustHost
 
     internal static bool StockTooltipInit(HookService hooks, in RustStockTooltipCallbacks cbs)
         => cxrs_sc_stock_tooltip_init(hooks.RustHandle, FrameRegistry.Global.RustHandle, cbs) != 0;
-
-    internal static bool StockTooltipArmed() => cxrs_sc_stock_tooltip_armed() != 0;
 
     internal static byte StockTooltipDecideDraw(
         bool cardSuppresses, bool stocktipsOn, bool inGame, bool loadPanelUp,
