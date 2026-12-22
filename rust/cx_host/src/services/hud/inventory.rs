@@ -16,14 +16,14 @@ use core::sync::atomic::{AtomicBool, AtomicI32, AtomicPtr, Ordering};
 
 use cx_core::services::inventory::{
     ALL_ASSOCIATES_CAN_INTERACT, BAG_MAX_ITEMS, BAG_PAGES, BAG_ROWS, BARTER_BOX_TAG,
-    CAST_SPELL_PROPERTY, EQUIPPED_ITEMS_COUNT, HIT_MASK, INBOUND_INV_EXTERNAL_CHANGE,
+    CAST_SPELL_PROPERTY, EQUIPPED_ITEMS_COUNT, HEAD_SLOT_INDEX, HIT_MASK, INBOUND_INV_EXTERNAL_CHANGE,
     INBOUND_INV_SELECT_PANEL, INVALID_OID, InvItemData, LOOT_COLS, LOOT_MAX_ITEMS, LOOT_MAX_PAGES,
     LOOT_ROWS, LabelKey, LabelState, MAX_LABEL_LINES, MAX_SEEN, NO_PROPERTY, QUICK_ITEM_PROP,
     QUICKBAR_BUTTON_COUNT, RADIAL_EQUIPPED, RADIAL_POSSESSED, SIZEOF_HIT_INFO, SLOT_COUNT,
     SLOT_MASKS, STORE_BOX_TAG, TYPE_CREATURE, TYPE_ITEM, VERB_BARTER, VERB_DROP, VERB_NONE,
     VERB_USE, WORLD_GROUND, WORLD_OBJECT, WorldHitData, classify_inbound_inv_packet, drop_cell,
     drop_verb_code, flip_row, gold_target_allowed, label_invalidate, label_observe, label_reset,
-    label_synced, mix_item, pack_item_flags, resolve_worn_ids,
+    label_synced, mix_item, pack_item_flags, resolve_worn_ids, settle_worn_head,
 };
 
 use crate::engine::abi::{ResRef, ResRefArg, Vec3, VectorArg};
@@ -1010,6 +1010,26 @@ fn read_equip_boxes() -> [u32; SLOT_COUNT] {
     ids
 }
 
+/// The ids in the creature's own equip slots, less a helmet already taken off (`settle_worn_head`).
+fn worn_items(app: isize, c: CNWCCreature) -> [u32; EQUIPPED_ITEMS_COUNT] {
+    let mut worn = [INVALID_OID; EQUIPPED_ITEMS_COUNT];
+    let ptr = c.equipped_items_ptr();
+    for (i, slot) in worn.iter_mut().enumerate() {
+        *slot = unsafe { core::ptr::read_unaligned(ptr.add(i)) };
+    }
+    let helmet = item_ptr(app, worn[0]);
+    if helmet == 0 {
+        return worn;
+    }
+    settle_worn_head(worn, unsafe { CNWCItem::new(helmet).equip_slot() })
+}
+
+/// True when the player's creature wears `oid` in any equip slot.
+pub fn player_wears(oid: u32) -> bool {
+    let cre = creature_ptr(player_id());
+    oid != INVALID_OID && cre != 0 && worn_items(app_ptr(), CNWCCreature::new(cre)).contains(&oid)
+}
+
 /// Per-frame backpack + paper-doll copy (`InventoryNative.Fill`).
 /// Render thread: zero heap allocations on steady-state frames.
 pub fn fill_backpack(
@@ -1027,11 +1047,7 @@ pub fn fill_backpack(
 
     let gold_u32 = unsafe { c.gold() };
     let carried_weight = unsafe { c.carried_weight() };
-    let mut worn = [INVALID_OID; EQUIPPED_ITEMS_COUNT];
-    let worn_ptr = c.equipped_items_ptr();
-    for (i, slot) in worn.iter_mut().enumerate() {
-        *slot = unsafe { core::ptr::read_unaligned(worn_ptr.add(i)) };
-    }
+    let worn = worn_items(app, c);
     let boxes = read_equip_boxes();
     let worn_ids = resolve_worn_ids(&boxes, &worn);
 
@@ -1136,8 +1152,8 @@ pub fn fill_backpack(
 
     if stat_changed {
         crate::runtime::log::global_info(&format!(
-            "[inv] worn/stat change gold={gold_u32} weight={carried_weight} chest=0x{:x}",
-            worn[1]
+            "[inv] worn/stat change gold={gold_u32} weight={carried_weight} chest=0x{:x} head=0x{:x}",
+            worn[1], worn_ids[HEAD_SLOT_INDEX]
         ));
     }
     if label_changed {
@@ -1889,19 +1905,10 @@ pub fn activate_radial(oid: u32, flags_override: i32) {
     }
     let flags = if flags_override >= 0 {
         flags_override
+    } else if player_wears(oid) {
+        RADIAL_EQUIPPED
     } else {
-        let cre = creature_ptr(player_id());
-        let mut worn = false;
-        if cre != 0 {
-            let ptr = CNWCCreature::new(cre).equipped_items_ptr();
-            for i in 0..EQUIPPED_ITEMS_COUNT {
-                if unsafe { core::ptr::read_unaligned(ptr.add(i)) } == oid {
-                    worn = true;
-                    break;
-                }
-            }
-        }
-        if worn { RADIAL_EQUIPPED } else { RADIAL_POSSESSED }
+        RADIAL_POSSESSED
     };
     let _passthrough = super::store::RadialPassthroughGuard::enter();
     unsafe { CNWCItem::new(it).item_activate_radial_menu(flags) };
