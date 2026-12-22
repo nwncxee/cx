@@ -95,7 +95,7 @@ public sealed unsafe partial class AlloyRenderer
                 if (o.Set != 0) continue;
                 uint[]? listed = Array.Find(VkDefContract, r => r.Kind == o.Kind).Bindings;
                 check.Expect(listed != null && Array.IndexOf(listed, o.Binding) >= 0,
-                    $"{s.Label}: {o.Name} declares {o.Kind} binding {o.Binding}, which VkDefBindSet has no row for");
+                    $"{s.Label}: {o.Name} declares {o.Kind} binding {o.Binding}, which VkDefBindFill has no row for");
             }
             // the apply stage walks no light, and the air dust stage reads the lamps from its own buffer, so the lighting libraries' loose terms are not its to carry
             if (s.Ref is MoverDebt.ApplyCs or AirScene.ShdCs) continue;
