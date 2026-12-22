@@ -222,7 +222,7 @@ if [ -f "$REAL_USER_DIR/nwn.ini" ]; then
 fi
 # cdkey.ini is the only file with no sane default; settings.tml carries the graphics/UI state we then
 # override. Both are copies, never links: the client rewrites them on exit.
-for f in cdkey.ini nwnplayer.ini settings.tml; do
+for f in cdkey.ini nwnplayer.ini settings.tml userpatch.ini; do
     [ -f "$REAL_USER_DIR/$f" ] && cp -f "$REAL_USER_DIR/$f" "$USER_DIR/$f"
 done
 # The character. One stock pregenerated .bic and ONLY one: test mode takes the single local-vault
