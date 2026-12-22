@@ -37,3 +37,9 @@ cx_cargo_fetch() {
 CX_CARGO_SHIP=(--features ffx)
 # shellcheck disable=SC2034
 CX_CDYLIB_LINK=(-- -C "link-arg=$PWD/build/libcxfsr.a" -C link-arg=-lm -C link-arg=-lgcc_s)
+# Builds both Linux libraries, build/rust-target/release/libcx_rs.a and libcx_rs.so, compiling cx_ffi once for the
+# two. The link arguments reach only the cdylib: a static library is archived, not linked.
+cx_cargo_ship_linux() {
+  cargo rustc --manifest-path rust/Cargo.toml --target-dir build/rust-target "${CX_CARGO_SRC[@]}" --release --offline --quiet \
+    -p cx_ffi "${CX_CARGO_SHIP[@]}" --lib --crate-type staticlib,cdylib "${CX_CDYLIB_LINK[@]}"
+}
