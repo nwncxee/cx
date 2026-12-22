@@ -12,15 +12,14 @@ internal static unsafe partial class PostStack
     /// <summary>The stack's stages' resrefs, for the shader oracle's table.</summary>
     internal static IEnumerable<string> OracleStages() => _stages.Select(s => s.Resref);
 
-    /// <summary>Stage <paramref name="resref"/>'s program as shipped.</summary>
-    internal static PostChainVk.PostSource OracleStage(string resref)
-        => StageSource(Array.Find(_stages, s => s.Resref == resref)!, ShaderStages.Source(resref));
+    /// <summary>The slot of the stage whose text is <paramref name="resref"/>.</summary>
+    internal static uint OracleSlot(string resref) => (uint)Array.FindIndex(_stages, s => s.Resref == resref);
 
     /// <summary>The hosted chain's program over the resource chain as it answers now, at option mask 0.</summary>
     internal static VkProgramText OracleHosted(int quality, ExtenderLog log)
     {
         string fs = HostedChain(0, quality, log, out _, out _);
-        return PostChainVk.Text(StageSource(_fbpost, fs), FbPostStage.NativeId, log, out string why) ?? new VkProgramText { Error = why };
+        return SlotPrograms.Text(RustHost.PassStack, FbPostSlot, new ProgHosted(fs, FbPostStage.HostsNative ? StageResources.VkImageList(FbPostStage.NativeId, -1) : null));
     }
 
     /// <summary>Stage <paramref name="name"/> built as a frame builds it, again while a refusal asks for another try: how
@@ -46,11 +45,18 @@ internal static unsafe partial class PostStack
     }
 
     /// <summary>The fused sharpen and vibrance stage: whether it is used and loaded.</summary>
-    internal static string OracleSharpVib(ExtenderLog log)
+    internal static string OracleSharpVib()
     {
         var s = new StackVkState();
-        return SharpVibReady(null!, s, log) ? "ready" : s.SharpVibStock ? "refused" : "not fused";
+        return SharpVibReady(null!, s) ? "ready" : s.SharpVibStock ? "refused" : "not fused";
     }
+}
+
+internal static partial class GuiPassVk
+{
+    /// <summary>An interface pair as a model view's front-distance (<paramref name="front"/>) or accumulation pass.</summary>
+    internal static VkProgramText? OracleWeighted(string vs, string fs, bool front)
+        => RustHost.ProgWeighted(vs, fs, front, VkGlsl.ScalarBlocks) is { } p ? VkGlsl.ToProgramText(p) : null;
 }
 
 internal static unsafe partial class Unseen

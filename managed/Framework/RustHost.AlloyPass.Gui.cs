@@ -159,8 +159,6 @@ public static unsafe partial class RustHost
                         GuiRouteWeighted = 32, GuiRouteCoverage = 64;
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    internal static extern byte cxrs_alloy_gui_load(nint dev, uint id, RustAlloyReflected* src, byte accum, byte last);
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     internal static extern void cxrs_alloy_gui_drop(nint dev, uint id);
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
     internal static extern byte cxrs_alloy_gui_has(uint id);

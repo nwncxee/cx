@@ -33,7 +33,8 @@ internal static partial class GpuGolden
         try
         {
             PostChain.JitterX = PostChain.JitterY = 0f;
-            bool made = AlloyRenderer.VkFixtureEnsure(vk, TrigSide, TrigSide, log) && PostChainVk.Ensure(vk, log)
+            PostChainVk.Ensure(vk, log);
+            bool made = AlloyRenderer.VkFixtureEnsure(vk, TrigSide, TrigSide, log)
                         && !screen.IsNull && !depth.IsNull && !rb.IsNull;
             check.Expect(made, "trigger highlight: the golden's images were made (logged above)");
             if (!made) return;

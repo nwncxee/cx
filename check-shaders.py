@@ -797,7 +797,7 @@ def programs(g):
            for t, d, n in (("float", "", 1), ("float", "", 2), ("uint", "#define CX_READBACK_UINT 1\n", 1), ("uint", "#define CX_READBACK_UINT 1\n", 4))},
         "grass blades": (g["cx_gblade_vs"], g["cx_gblade_fs"]),
         # the depth and velocity variants compile the vertex light rig out (GrassField.UnlitOn), and the velocity
-        # arm in (GrassField.MotionOn), as GrassField.VkDepthTexts makes them
+        # arm in (GrassField.MotionOn), as the program table's grass depth entries make them
         "grass blade depth": (define(g["cx_gblade_vs"], "CX_GRASS_UNLIT 1"), g["cx_gblade_df"]),
         "grass motion vectors": (define(define(g["cx_grass_vs"], "CX_GRASS_UNLIT 1"), "CX_MOTION 1"), define(g["cx_grassdepth_f"], "CX_MOTION 1")),
         "grass blade motion vectors": (define(define(g["cx_gblade_vs"], "CX_GRASS_UNLIT 1"), "CX_MOTION 1"), define(g["cx_gblade_df"], "CX_MOTION 1")),

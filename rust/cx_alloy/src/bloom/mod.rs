@@ -34,7 +34,7 @@ pub const SLOT_UP: u8 = 2;
 /// The one role a bloom stage's sampler can take: the level (or scene) it reads.
 const ROLE_SRC: u8 = 0;
 
-/// A fragment bloom stage's role for sampler `name`, as C# `PostChainVk.Images` names the source.
+/// A fragment bloom stage's role for sampler `name`.
 fn role_of(name: &str) -> u8 {
     match name {
         "uSrc" | "uHdr" | "uCur" | "texFBColor" => ROLE_SRC,

@@ -30,6 +30,20 @@ pub(crate) unsafe fn bytes_in<'a>(ptr: *const u8, len: usize) -> Option<&'a [u8]
     Some(unsafe { core::slice::from_raw_parts(ptr, len) })
 }
 
+/// `n` elements at `p`: 0 accepts null; else non-null, aligned, no size overflow.
+///
+/// # Safety
+/// When accepted, `p` is valid for reads of `n` elements for `'a`.
+pub(super) unsafe fn slice_in<'a, T>(p: *const T, n: usize) -> Option<&'a [T]> {
+    if n == 0 {
+        return Some(&[]);
+    }
+    if p.is_null() || !p.is_aligned() || n.checked_mul(size_of::<T>())? > isize::MAX as usize {
+        return None;
+    }
+    Some(unsafe { core::slice::from_raw_parts(p, n) })
+}
+
 /// Bytes out, as [`bytes_in`].
 ///
 /// # Safety

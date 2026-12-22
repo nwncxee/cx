@@ -71,6 +71,26 @@ const SKY: &[(&str, u32)] = &[
     ("texUnitNoise", 15),
 ];
 
+/// The full-screen programs': one unit per name, distinct within any one program.
+const POST: &[(&str, u32)] = &[
+    ("uSrc", 10),
+    ("uHdr", 10),
+    ("uCur", 10),
+    ("uMask", 10),
+    ("texFBColor", 10),
+    ("uBloom", 11),
+    ("uReact", 11),
+    ("uWx", 11),
+    ("uDepth", 12),
+    ("texFBDepth", 12),
+    ("uOverlay", 13),
+    ("uHist", 14),
+    ("uGlow", 14),
+    ("uVel", 15),
+    ("uLut", 16),
+    ("uLutPrev", 17),
+];
+
 /// Which table a program's samplers are named by.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Units {
@@ -79,6 +99,8 @@ pub enum Units {
     Sky,
     /// The world's with the flare where the diffuse texture would be.
     Halo,
+    /// The full-screen programs' alone.
+    Post,
 }
 
 impl Units {
@@ -88,13 +110,17 @@ impl Units {
             1 => Some(Self::Grass),
             2 => Some(Self::Sky),
             3 => Some(Self::Halo),
+            4 => Some(Self::Post),
             _ => None,
         }
     }
 
     pub fn table(self) -> BTreeMap<String, u32> {
+        if self == Self::Post {
+            return POST.iter().map(|&(n, b)| (n.into(), b)).collect();
+        }
         let over = match self {
-            Self::World => &[][..],
+            Self::World | Self::Post => &[][..],
             Self::Grass => GRASS,
             Self::Sky => SKY,
             Self::Halo => &[("uFlare", 0)],

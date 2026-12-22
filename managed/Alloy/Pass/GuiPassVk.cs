@@ -278,12 +278,10 @@ internal static unsafe partial class GuiPassVk
         {
             for (int i = 0; i < Stages.Length; i++)
             {
-                (uint id, string label) = (Stages[i].Id, Stages[i].Label);
-                byte rc = LoadStage(vk, in Stages[i], log, out bool fb, out string vs, out string fs);
-                if (fb) fallbacks++;
-                if (rc != 0) { kept++; continue; }
-                rebuilt++;
-                if (id == RustHost.GuiProgGui) s.GuiPair.Keep(vs, fs);
+                bool loaded = LoadStage(vk, Stages[i], out bool fellBack);
+                if (fellBack) fallbacks++;
+                if (loaded) rebuilt++;
+                else kept++;
             }
         }
         s.Failed = false;
@@ -349,46 +347,23 @@ internal static unsafe partial class GuiPassVk
         return true;
     }
 
-    /// <summary>One of the pass's own programs: its Rust id, its two stages' files, its label and its samplers' units.</summary>
-    internal readonly record struct GuiProgram(uint Id, string Vs, string Fs, string Label, IReadOnlyDictionary<string, uint> Units);
-
-    /// <summary>The units the coverage seed's one sampler takes, and the ones a program with none to seat takes. Ahead of
-    /// the programs that name them, which initialise after them.</summary>
-    private static readonly Dictionary<string, uint> CoverSeedUnits = new(StringComparer.Ordinal) { ["uDepth"] = 0 };
-    internal static readonly Dictionary<string, uint> EmptyUnits = new(StringComparer.Ordinal);
-
     /// <summary>The three fixed programs: Alloy's GUI program, the model-view solve and the theme reveal.</summary>
-    private static readonly GuiProgram[] Stages =
-    [
-        new(RustHost.GuiProgGui, "cx_gui_v.glsl", "cx_gui_f.glsl", "Alloy GUI", EmptyUnits),
-        new(RustHost.GuiProgSolve, "cx_fullscreen_v.glsl", "cx_mvsolve_f.glsl", "Alloy model view solve", EmptyUnits),
-        new(RustHost.GuiProgTheme, "cx_fullscreen_v.glsl", "cx_theme_f.glsl", "Alloy theme transition", EmptyUnits),
-    ];
-
-    /// <summary>The programs a model view asks for: the weighted blend's resolve, the coverage seed and its resolve.</summary>
-    private static readonly GuiProgram
-        ModelResolve = new(RustHost.GuiProgModelResolve, "cx_fullscreen_v.glsl", "cx_mvoit_f.glsl", "model OIT resolve", EmptyUnits),
-        CoverSeed = new(RustHost.GuiProgCoverSeed, "cx_fullscreen_v.glsl", "cx_a2cseed_f.glsl", "model coverage seed", CoverSeedUnits),
-        CoverResolve = new(RustHost.GuiProgCoverResolve, "cx_fullscreen_v.glsl", "cx_mvcover_f.glsl", "model coverage resolve", EmptyUnits);
-
-    /// <summary>Every program <see cref="LoadStage"/> loads.</summary>
-    internal static IEnumerable<GuiProgram> AllPrograms => [.. Stages, ModelResolve, CoverSeed, CoverResolve];
+    private static readonly uint[] Stages = [RustHost.GuiProgGui, RustHost.GuiProgSolve, RustHost.GuiProgTheme];
 
     /// <summary>Everything that does not follow the frame: the three programs, the arena layouts, the samplers, the
     /// stand-in texels and the flush's command list.</summary>
     private static bool Make(VkBackend vk, GuiVkState s, ExtenderLog log)
     {
         nint dev = vk.Handle;
-        if (LoadStage(vk, in Stages[0], log, out _, out string vs, out string fs) != 0)
+        if (!LoadStage(vk, Stages[0], out _))
         {
             Fail("the Vulkan GUI program did not build (logged above)", log);
             return false;
         }
-        s.GuiPair.Keep(vs, fs);
-        if (LoadStage(vk, in Stages[1], log, out _, out _, out _) != 0)
+        if (!LoadStage(vk, Stages[1], out _))
             log.Always("GuiPassVk: the Vulkan model-view solve did not build (logged above) -- a view "
                      + "with additive draws keeps the single pass, so its background shows through them");
-        if (LoadStage(vk, in Stages[2], log, out _, out _, out _) != 0)
+        if (!LoadStage(vk, Stages[2], out _))
             log.Always("GuiPassVk: the Vulkan theme transition shader did not build (logged above) -- theme switches apply immediately");
         for (int f = 0; f < MeshArena.Formats; f++)
         {
@@ -396,7 +371,7 @@ internal static unsafe partial class GuiPassVk
             if (s.ArenaLayout[f].IsNull)
             {
                 Array.Clear(s.ArenaLayout, 0, f);
-                foreach (var stage in Stages) RustHost.cxrs_alloy_gui_drop(dev, stage.Id);
+                foreach (uint id in Stages) RustHost.cxrs_alloy_gui_drop(dev, id);
                 Fail($"the Vulkan device refused GUI arena layout {(MeshArena.Fmt)f}", log);
                 return false;
             }
@@ -417,7 +392,7 @@ internal static unsafe partial class GuiPassVk
             vk.Destroy(s.MapStandIn); s.MapStandIn = default;
             vk.Destroy(s.StandInCube); s.StandInCube = default;
             Array.Clear(s.ArenaLayout);
-            foreach (var stage in Stages) RustHost.cxrs_alloy_gui_drop(dev, stage.Id);
+            foreach (uint id in Stages) RustHost.cxrs_alloy_gui_drop(dev, id);
             Fail("the Vulkan GUI pass's constant resources were refused (logged above)", log);
             return false;
         }
@@ -436,34 +411,16 @@ internal static unsafe partial class GuiPassVk
 
     /// <summary>A GUI stage's text as it is compiled: the library overrides, then the vanilla splice and the sizing
     /// tokens -- the same two steps <see cref="VkPrograms"/> takes.</summary>
-    internal static string Text(string resref, ExtenderLog log, bool embeddedOnly = false)
+    internal static string Text(string resref, ExtenderLog log)
     {
         string what = $"GuiPassVk {resref}";
-        string raw = embeddedOnly ? ShaderSource.Get(resref)
-                                  : ShaderTexts.Lib(ShaderSource.Get(resref), log, what);
-        return VanillaShader.Finish(raw, log, what);
+        return VanillaShader.Finish(ShaderSource.Lib(ShaderSource.Get(resref), log, what), log, what);
     }
 
-    /// <summary><paramref name="st"/>'s two stages as they are compiled, translated.</summary>
-    internal static VkProgramText Text(in GuiProgram st, ExtenderLog log, bool embeddedOnly, out string vs, out string fs)
-        => VkGlsl.Translate(vs = Text(st.Vs, log, embeddedOnly), fs = Text(st.Fs, log, embeddedOnly), st.Units);
-
-    /// <summary><paramref name="st"/> of the Rust pass, overrides first and the embedded stages when an override does not
-    /// build: 0 or the refusal code, and the texts it loaded. A failed reload keeps the program that drew.</summary>
-    internal static byte LoadStage(VkBackend vk, in GuiProgram st, ExtenderLog log, out bool fellBack, out string vs, out string fs)
-    {
-        fellBack = false;
-        VkProgramText t = Text(in st, log, false, out vs, out fs), emb = Text(in st, log, true, out string embVs, out string embFs);
-        bool same = embVs == vs && embFs == fs;
-        byte rc = ReflectedProgram.LoadGui(vk, st.Id, t, st.Label, false, same, log);
-        if (rc == 0 || same) return rc;
-        log.Always($"GuiPassVk: {st.Label}'s shader override did not build (logged above) -- falling back to the embedded stage");
-        AlloyRenderer.NotePassShaderFallback(st.Label);
-        fellBack = true;
-        vs = embVs;
-        fs = embFs;
-        return ReflectedProgram.LoadGui(vk, st.Id, emb, st.Label, false, true, log);
-    }
+    /// <summary>Program <paramref name="id"/> of the Rust pass, overrides first and the embedded stages when an override does
+    /// not build. A failed reload keeps the program that drew.</summary>
+    private static bool LoadStage(VkBackend vk, uint id, out bool fellBack)
+        => SlotPrograms.Load(vk, RustHost.PassGui, id, RustHost.ProgPlain, null, out fellBack, out _) == 0;
 
     /// <summary>Nothing draws the game's panels after this -- the scene database has no engine traversal underneath --
     /// so it is a hard failure naming the way out, as GL's is.</summary>

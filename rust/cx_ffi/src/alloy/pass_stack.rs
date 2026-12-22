@@ -1,5 +1,5 @@
 //! The post stack's stages' C ABI (`cx_alloy::stack`), for the shim's `PostStack` and `SmaaStage`: one stage
-//! draw recorded into the shared encoder, the hosted chain's (`fbpost`) with its terms and images. The stages load through `cxrs_alloy_program_load_reflected` (pass
+//! draw recorded into the shared encoder, the hosted chain's (`fbpost`) with its terms and images. The stages load through `cxrs_prog_load` (pass
 //! `cx_alloy::PASS_STACK`).
 //!
 //! **Thread:** every export is the game thread's.

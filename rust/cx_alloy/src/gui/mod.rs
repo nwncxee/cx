@@ -25,6 +25,7 @@ use cx_core::alloy::pass::gui_draw::{
     PHASE_BASE, PHASE_COVERAGE, PHASE_FRONT, PHASE_HOSTED, admit, blend_key, key_factors, model_samples, needs_solve,
     sorted_alpha, topology, window_scissor,
 };
+use cx_core::alloy::shader::slots;
 use cx_host::platform::sync::SpinMutex;
 use cx_host::runtime::log::global_always;
 use cx_vk::execute::encode::{Bindings, Encoder};
@@ -482,6 +483,9 @@ struct Prog {
     pipes: Vec<(u64, PipelineId)>,
     /// An order-free accumulation variant: two targets (colour and revealage) under their own blends.
     accum: bool,
+    /// The two stages as the translator took them, kept for a model view's weighted variants; `None` for a program that has
+    /// none.
+    model: Option<(String, String)>,
 }
 
 enum Entry {
@@ -859,7 +863,7 @@ impl GuiState {
             Ok(r) => {
                 self.drop_one(dev, id);
                 let t = Terms::of(&r);
-                self.progs[i] = Entry::Ready(Prog { r, t, pipes: Vec::new(), accum });
+                self.progs[i] = Entry::Ready(Prog { r, t, pipes: Vec::new(), accum, model: None });
                 0
             }
             Err(r) => {
@@ -871,6 +875,20 @@ impl GuiState {
                 r.code()
             }
         }
+    }
+
+    /// Keeps the text program `id` was loaded from, when a model view's weighted variants can be made of it.
+    pub fn keep_text(&mut self, id: u32, vs: &str, fs: &str) {
+        if let Some(p) = prog_mut(&mut self.progs, id) {
+            p.model = slots::is_model(fs).then(|| (vs.into(), fs.into()));
+        }
+    }
+
+    /// Program `id`'s label and the text kept for its variants.
+    pub fn text_of(&mut self, id: u32) -> Option<(String, String, String)> {
+        let p = prog_mut(&mut self.progs, id)?;
+        let (vs, fs) = p.model.clone()?;
+        Some((p.r.label().into(), vs, fs))
     }
 
     /// Program `id` and its pipelines go (the shim let its program go).

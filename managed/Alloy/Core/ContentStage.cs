@@ -467,7 +467,7 @@ internal static partial class ContentStage
     internal static Result ModelVertex(string vs, string fs, Func<string, string?> chain, string ahead, CX.Framework.ExtenderLog log)
     {
         (int v, int rev) = Build();
-        string env = ShaderTexts.Lib(ShaderSource.Get("cx_modelenv.glsl"), log, "model vertex");
+        string env = ShaderSource.Lib(ShaderSource.Get("cx_modelenv.glsl"), log, "model vertex");
         return Translate(vs, false, chain, env, "", ahead, v, rev, partner: fs, modelView: true);
     }
 

@@ -194,6 +194,9 @@ internal static partial class VkGlsl
         return arr;
     }
 
+    /// <summary>One declaration as Rust packs one.</summary>
+    internal static VkOpaque ToOpaque(RustP16GlslOpaque o) => new(o.Name, o.Type, o.Set, o.Binding, (VkBindKind)o.Kind);
+
     /// <summary>A program as Rust packs one, for the shim's readers.</summary>
     internal static VkProgramText ToProgramText(RustP16GlslProgram p, VkPushTail tail = default)
     {
@@ -208,7 +211,7 @@ internal static partial class VkGlsl
             Error = p.Error,
         };
         foreach (RustP16GlslLoose l in p.Loose) r.Loose.Add(new VkLoose(l.Type, l.Name, l.Array));
-        foreach (RustP16GlslOpaque o in p.Opaques) r.Opaques.Add(new VkOpaque(o.Name, o.Type, o.Set, o.Binding, (VkBindKind)o.Kind));
+        foreach (RustP16GlslOpaque o in p.Opaques) r.Opaques.Add(ToOpaque(o));
         foreach (string init in p.Initializers) r.Initializers.Add(init);
         return r;
     }

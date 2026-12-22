@@ -246,7 +246,7 @@ fn push_str(dst: &mut Vec<u8>, s: &str) {
     dst.extend_from_slice(s.as_bytes());
 }
 
-fn unpack_units(raw: &[u8]) -> BTreeMap<String, u32> {
+pub(crate) fn unpack_units(raw: &[u8]) -> BTreeMap<String, u32> {
     let mut map = BTreeMap::new();
     let mut pos = 0usize;
     let Some(count) = read_u32_le(raw, &mut pos) else {

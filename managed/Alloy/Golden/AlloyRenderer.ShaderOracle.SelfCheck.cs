@@ -148,57 +148,81 @@ public sealed unsafe partial class AlloyRenderer
         yield return Case.Pair("effect id view", VkIdVizText());
     }
 
-    private static Case OraclePostCase(string name, in PostChainVk.PostSource p, ExtenderLog log)
-        => Case.Pair("post " + name, PostChainVk.Text(in p, -1, log, out string why) ?? new VkProgramText { Error = why });
+    /// <summary>The names <c>cx_resolve_f</c> pushes, each beside the field that fills it: Rust declares them to the
+    /// translator, and the row says where the module holds each.</summary>
+    private static VkPushTail OracleResolveTail()
+    {
+        var p = new RustAlloyResolvePush();
+        return VkPushTail.Of<RustAlloyResolvePush>(
+            VkPush.Of("int", "uSkyRaw", ref p, ref p.SkyRaw),
+            VkPush.Of("int", "uSkyBare", ref p, ref p.SkyBare),
+            VkPush.Of("int", "uSkyCover", ref p, ref p.SkyCover),
+            VkPush.Of("int", "uSkyFogged", ref p, ref p.SkyFogged),
+            VkPush.Of("float", "uStrength", ref p, ref p.Strength),
+            VkPush.Of("int", "uMode", ref p, ref p.Mode),
+            VkPush.Of("float", "uKnee", ref p, ref p.Knee),
+            VkPush.Of("float", "uExposure", ref p, ref p.Exposure),
+            VkPush.Of("float", "uAcesMix", ref p, ref p.AcesMix),
+            VkPush.Of("float", "uDither", ref p, ref p.Dither),
+            VkPush.Of("int", "uViz", ref p, ref p.Viz),
+            VkPush.Of("int", "uOverlayOn", ref p, ref p.OverlayOn),
+            VkPush.Of("int", "uGlowOn", ref p, ref p.GlowOn),
+            VkPush.Of("float", "uGamma", ref p, ref p.Gamma),
+            VkPush.Of("float", "uVibrance", ref p, ref p.Vibrance));
+    }
+
+    private static Case OraclePostCase(string name, byte pass, uint slot) => Case.Pair("post " + name, SlotPrograms.Text(pass, slot));
 
     /// <summary>The full-screen chain. The hosted post chain is built at option mask 0 and each sharpen quality the
     /// engine's options reach; its stage without a chain to host is what is recorded.</summary>
     private static IEnumerable<Case> OraclePost(ExtenderLog log)
     {
-        yield return OraclePostCase("resolve", PostChainVk.ResolveSource(), log);
-        yield return OraclePostCase("bloom down", PostChainVk.BloomSource(RustHost.BloomSlotDown, out _), log);
-        yield return OraclePostCase("bloom up", PostChainVk.BloomSource(RustHost.BloomSlotUp, out _), log);
-        yield return OraclePostCase("oit resolve", VkOitSource(RustHost.OitSlotResolve), log);
-        yield return OraclePostCase("oit reactive", VkOitSource(RustHost.OitSlotReact), log);
-        yield return OraclePostCase("coverage seed", VkCoverSource(RustHost.CoverSlotSeed), log);
-        yield return OraclePostCase("coverage resolve", VkCoverSource(RustHost.CoverSlotResolve), log);
-        yield return OraclePostCase("highlight composite", VkHlSource(RustHost.HlComp), log);
-        yield return OraclePostCase("highlight resolve", VkHlSource(RustHost.HlResolve), log);
-        yield return OraclePostCase("trigger highlight", VkHlSource(RustHost.HlTrig), log);
-        yield return OraclePostCase("cx_ssrtrace_f.glsl", VkSsrSource(RustHost.SsrSlotTrace), log);
-        yield return OraclePostCase("cx_ssrres_f.glsl", VkSsrSource(RustHost.SsrSlotResolve), log);
-        yield return OraclePostCase("cx_ssrhist_f.glsl", VkSsrSource(RustHost.SsrSlotHist), log);
-        yield return OraclePostCase(PostStack.SkyCoverFs, PostStack.AuxSource(RustHost.PostAuxCover), log);
-        yield return OraclePostCase(PostStack.SkyFogFs, PostStack.AuxSource(RustHost.PostAuxSkyFog), log);
-        yield return OraclePostCase(PostStack.DofSkyFs, PostStack.AuxSource(RustHost.PostAuxDofSky), log);
-        yield return OraclePostCase("taa resolve", PostStack.AuxSource(RustHost.PostAuxTaa), log);
-        yield return OraclePostCase("movie", MovieService.VkSource(), log);
+        VkProgramText resolve = SlotPrograms.Text(RustHost.PassResolve, 0);
+        resolve.Tail = OracleResolveTail();
+        yield return Case.Pair("post resolve", resolve);
+        yield return OraclePostCase("bloom down", RustHost.PassBloom, RustHost.BloomSlotDown);
+        yield return OraclePostCase("bloom up", RustHost.PassBloom, RustHost.BloomSlotUp);
+        yield return OraclePostCase("oit resolve", RustHost.PassOit, RustHost.OitSlotResolve);
+        yield return OraclePostCase("oit reactive", RustHost.PassOit, RustHost.OitSlotReact);
+        yield return OraclePostCase("coverage seed", RustHost.PassCover, RustHost.CoverSlotSeed);
+        yield return OraclePostCase("coverage resolve", RustHost.PassCover, RustHost.CoverSlotResolve);
+        yield return OraclePostCase("highlight composite", RustHost.PassHighlight, RustHost.HlComp);
+        yield return OraclePostCase("highlight resolve", RustHost.PassHighlight, RustHost.HlResolve);
+        yield return OraclePostCase("trigger highlight", RustHost.PassHighlight, RustHost.HlTrig);
+        yield return OraclePostCase("cx_ssrtrace_f.glsl", RustHost.PassSsr, RustHost.SsrSlotTrace);
+        yield return OraclePostCase("cx_ssrres_f.glsl", RustHost.PassSsr, RustHost.SsrSlotResolve);
+        yield return OraclePostCase("cx_ssrhist_f.glsl", RustHost.PassSsr, RustHost.SsrSlotHist);
+        yield return OraclePostCase(PostStack.SkyCoverFs, RustHost.PassPostAux, RustHost.PostAuxCover);
+        yield return OraclePostCase(PostStack.SkyFogFs, RustHost.PassPostAux, RustHost.PostAuxSkyFog);
+        yield return OraclePostCase(PostStack.DofSkyFs, RustHost.PassPostAux, RustHost.PostAuxDofSky);
+        yield return OraclePostCase("taa resolve", RustHost.PassPostAux, RustHost.PostAuxTaa);
+        yield return OraclePostCase("movie", RustHost.PassPostAux, RustHost.PostAuxMovie);
         foreach (string r in PostStack.OracleStages())
-            if (r != FbPostStage.ShdFs) yield return OraclePostCase($"stack {r}", PostStack.OracleStage(r), log);
-        yield return OraclePostCase("stack sharpen+vibrance", PostStack.SharpVibSource(), log);
+            if (r != FbPostStage.ShdFs) yield return OraclePostCase($"stack {r}", RustHost.PassStack, PostStack.OracleSlot(r));
+        yield return OraclePostCase("stack sharpen+vibrance", RustHost.PassStack, RustHost.StackSharpVib);
         for (int q = 0; q < 3; q++)
         {
             FbPostStage.Arm(0, q);
-            yield return OraclePostCase($"stack {FbPostStage.ShdFs} [quality {q}]", PostStack.OracleStage(FbPostStage.ShdFs), log);
+            yield return OraclePostCase($"stack {FbPostStage.ShdFs} [quality {q}]", RustHost.PassStack, PostStack.FbPostSlot);
         }
         FbPostStage.DropProgram();
-        int level = SmaaStage.Level;
         for (byte l = 0; l < RustHost.StackSmaaWeight - RustHost.StackSmaaEdge; l++)
         {
-            yield return OraclePostCase($"smaa edges [{SmaaStage.PresetName(l)}]", SmaaStage.VkSource((byte)(RustHost.StackSmaaEdge + l), out _), log);
-            yield return OraclePostCase($"smaa weights [{SmaaStage.PresetName(l)}]", SmaaStage.VkSource((byte)(RustHost.StackSmaaWeight + l), out _), log);
+            yield return OraclePostCase($"smaa edges [{SmaaStage.PresetName(l)}]", RustHost.PassStack, (uint)(RustHost.StackSmaaEdge + l));
+            yield return OraclePostCase($"smaa weights [{SmaaStage.PresetName(l)}]", RustHost.PassStack, (uint)(RustHost.StackSmaaWeight + l));
         }
-        SmaaStage.Level = level;
-        yield return OraclePostCase("smaa blend", PostStack.OracleStage(SmaaStage.ShdBlendFs), log);
+        yield return OraclePostCase("smaa blend", RustHost.PassStack, PostStack.OracleSlot(SmaaStage.ShdBlendFs));
     }
 
     private static IEnumerable<Case> OracleGui(ExtenderLog log)
     {
-        foreach (GuiPassVk.GuiProgram st in GuiPassVk.AllPrograms)
-            yield return Case.Pair($"gui {st.Label}", GuiPassVk.Text(in st, log, false, out _, out _));
+        foreach ((string label, uint id) in ((string, uint)[])
+                 [("Alloy GUI", RustHost.GuiProgGui), ("Alloy model view solve", RustHost.GuiProgSolve), ("Alloy theme transition", RustHost.GuiProgTheme),
+                  ("model OIT resolve", RustHost.GuiProgModelResolve), ("model coverage seed", RustHost.GuiProgCoverSeed), ("model coverage resolve", RustHost.GuiProgCoverResolve)])
+            yield return Case.Pair($"gui {label}", SlotPrograms.Text(RustHost.PassGui, id));
         foreach (bool front in (bool[])[true, false])
             yield return Case.Pair(front ? "gui model front" : "gui model accumulation",
-                                   GuiPassVk.VariantText(GuiPassVk.Text("cx_gui_v.glsl", log), GuiPassVk.Text("cx_gui_f.glsl", log), front, log)
+                                   GuiPassVk.OracleWeighted(GuiPassVk.Text("cx_gui_v.glsl", log), GuiPassVk.Text("cx_gui_f.glsl", log), front)
                                    ?? new VkProgramText { Error = "no weighted text" });
         for (int k = 0; k < GuiPassVk.KindCount; k++)
             yield return Case.Pair($"gui window {(UiDrawKind)k}", GuiPassVk.WindowText((UiDrawKind)k));

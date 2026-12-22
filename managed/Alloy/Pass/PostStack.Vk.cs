@@ -152,7 +152,7 @@ internal static unsafe partial class PostStack
         StackVkState s = _vk;
         PostChainVk.BeginFrame();
         if (FbPostStage.Stale(Mask(), Quality())) s.Stages[Array.IndexOf(_stages, _fbpost)] = new StageVk();
-        if (!PostChainVk.Ensure(vk, log)) return false;
+        PostChainVk.Ensure(vk, log);
         int dw = display[2], dh = display[3];
         int* full = stackalloc int[4] { 0, 0, dw, dh };
         int depthW = viewport[2], depthH = viewport[3];
@@ -219,7 +219,7 @@ internal static unsafe partial class PostStack
         if (live != 0 && !Pair(vk, s, s.Up ? viewport[2] : dw, s.Up ? viewport[3] : dh, log)) { live = 0; taa = false; _targetBad = true; }
         TaaLive = taa;
         int sharpVibMask = (1 << SharpenAt) | (1 << VibranceAt);
-        bool fuseSharpVib = live != 0 && (live & sharpVibMask) == sharpVibMask && SharpVibReady(vk, s, log);
+        bool fuseSharpVib = live != 0 && (live & sharpVibMask) == sharpVibMask && SharpVibReady(vk, s);
         s.VkRecorded = true;
         s.ExecutedMask = live;
         s.FoldedMask = folded;
@@ -369,42 +369,31 @@ internal static unsafe partial class PostStack
         return names;
     }
 
-    /// <summary>The fused stock sharpen+vibrance stage: both stages' bodies in one, sharpening first.</summary>
-    internal static string SharpVibText()
-        => PostStageHead + "\n"
-         + SharpenStageFs.Replace("vec4 CxStage(", "vec4 CxSharpStage(", StringComparison.Ordinal) + "\n"
-         + VibranceStageFs.Replace("vec4 CxStage(", "vec4 CxVibStage(", StringComparison.Ordinal) + "\n"
-         + "vec4 CxStage(vec4 c) { return CxVibStage(CxSharpStage(c)); }\n"
-         + PostStageMain;
-
     /// <summary>Build the fused stock sharpen+vibrance stage once per device/module when neither stage is overridden.</summary>
-    private static bool SharpVibReady(VkBackend vk, StackVkState s, ExtenderLog log)
+    private static bool SharpVibReady(VkBackend vk, StackVkState s)
     {
         StageVk v = s.SharpVib;
         if (v.Tried) return s.SharpVibStock && v.Ready;
         v.Tried = true;
-        s.SharpVibStock = ShaderResource.Override(ShdSharpenFs, null) == null
-                       && ShaderResource.Override(ShdVibranceFs, null) == null
-                       && ShaderResource.Override(PostChain.ShdPostVs, null) == null;
-        if (!s.SharpVibStock) return false;
-        v.Ready = PostChainVk.LoadReflected(vk, RustHost.PassStack, RustHost.StackSharpVib, SharpVibSource(), last: true, log) == 0;
-        return v.Ready;
+        uint code = SlotPrograms.Load(vk, RustHost.PassStack, RustHost.StackSharpVib, RustHost.ProgPlain, null, out _, out _);
+        s.SharpVibStock = code != RustHost.ProgNothing;
+        return v.Ready = code == 0;
     }
 
-    /// <summary>The fused stage's program.</summary>
-    internal static PostChainVk.PostSource SharpVibSource() => new(PostChain.FullscreenVs, SharpVibText(), "stack sharpen+vibrance");
-
-    /// <summary>Stage <paramref name="st"/>'s program as GL builds it: the overridable pair, or the embedded text when
-    /// the override breaks the stack's display-space contract. A refusal is said once and sits the stage out.</summary>
+    /// <summary>Stage <paramref name="st"/>'s program: the overridable pair, or the shipped text when the override breaks the
+    /// stack's display-space contract or does not build. A refusal is said once and sits the stage out.</summary>
     private static void Build(VkBackend vk, Stage st, StageVk v, ExtenderLog log)
     {
         v.Tried = true;
-        string embedded = ShaderStages.Source(st.Resref);
-        string raw = embedded;
-        if (st == _fbpost)
+        ProgHosted? chain = null;
+        // the hosted chain's program may be built from its native stage, whose images it binds and frame terms it reads;
+        // while that stage stands, a refusal is not final: the chain is built again without it
+        bool hosted = st == _fbpost;
+        int native = -1;
+        if (hosted)
         {
             // an untouched text is no chain to host
-            string spliced = HostedChain(Mask(), Quality(), log, out raw, out bool anyContent);
+            string spliced = HostedChain(Mask(), Quality(), log, out string raw, out bool anyContent);
             if (spliced == raw) return;
             if (!FbPostStage.HostsNative && FbPostStage.BuildMask == 0
                 && ShaderResource.Override(FbPostStage.ShdFs, null) == null
@@ -413,51 +402,17 @@ internal static unsafe partial class PostStack
                 log.Info("PostStack: fbpost is stock-only with no active option bits -- skipped");
                 return;
             }
-            raw = spliced;
-        }
-        bool stock = ShaderTexts.Pair(PostChain.ShdPostVs, ShaderStages.Source(PostChain.ShdPostVs), st.Resref, raw,
-                                      log, $"PostStack {st.Name}", out string vs, out string fs);
-        if (!(ShaderContract.DisplaySafe(fs) && RendererContract.SlotSafe(fs, "uSrc")))
-        {
-            log.Info($"PostStack: the {st.Name} override is refused on Vulkan too -- it converts colour space or dropped uSrc");
-            AlloyRenderer.NotePassShaderFallback($"post {st.Name}");
-            if (!stock && ShaderContract.DisplaySafe(raw) && RendererContract.SlotSafe(raw, "uSrc"))
-            {
-                vs = ShaderStages.Source(PostChain.ShdPostVs);
-                fs = raw;
-                stock = true;
-            }
-            else if (st == _fbpost)
-            {
-                return;
-            }
-            else
-            {
-                vs = ShaderStages.Source(PostChain.ShdPostVs);
-                fs = embedded;
-                stock = true;
-            }
+            native = FbPostStage.NativeId;
+            chain = new ProgHosted(spliced, FbPostStage.HostsNative ? StageResources.VkImageList(native, -1) : null);
         }
         byte slot = (byte)Array.IndexOf(_stages, st);
-        PostChainVk.PostSource source = StageSource(st, raw);
-        // the hosted chain's program may be built from its native stage, whose images it binds and frame terms it reads;
-        // while that stage stands, a refusal is not final: the chain is built again without it
-        bool hosted = st == _fbpost;
-        int native = hosted ? FbPostStage.NativeId : -1;
-        bool final = !(hosted && FbPostStage.HostsNative);
-        List<VkOpaque>? declared = hosted ? new List<VkOpaque>() : null;
-        v.Ready = PostChainVk.LoadReflected(vk, RustHost.PassStack, slot, source with { Vs = vs, Fs = fs }, stock && final, log, native, declared) == 0;
-        if (!v.Ready && !stock)
-        {
-            AlloyRenderer.NotePassShaderFallback($"post {st.Name}");
-            log.Always($"PostStack: the {st.Name} override did not build on Vulkan (logged above) -- building the embedded stage");
-            declared?.Clear();
-            v.Ready = PostChainVk.LoadReflected(vk, RustHost.PassStack, slot, in source, last: final, log, native, declared) == 0;
-        }
+        uint code = SlotPrograms.Load(vk, RustHost.PassStack, slot, RustHost.ProgPlain, chain, out _, out List<VkOpaque> declared);
+        if (code == RustHost.ProgNothing) return;
+        v.Ready = code == 0;
         if (v.Ready)
         {
             v.WxOn = st.Name == "taa" && Declares(vk, slot, "uWxOn"u8);
-            if (declared != null)
+            if (hosted)
             {
                 v.Native = native;
                 v.Binds = native >= 0 ? StageResources.VkBinds(declared, native, -1, draw: true) : [];
@@ -465,7 +420,7 @@ internal static unsafe partial class PostStack
             }
             return;
         }
-        if (!final)
+        if (FbPostStage.HostsNative && hosted)
         {
             FbPostStage.RefuseNative("its Vulkan post program did not build (logged above)", log);
             v.Tried = false;
@@ -483,9 +438,6 @@ internal static unsafe partial class PostStack
         unspliced = FbPostStage.Hosting(ShaderStages.Source(FbPostStage.ShdFs), log);
         return VanillaShader.Splice(unspliced, log, "PostStack fbpost", out anyContent);
     }
-
-    /// <summary>Stage <paramref name="st"/> with <paramref name="fs"/> over the shipped full-screen vertex stage.</summary>
-    private static PostChainVk.PostSource StageSource(Stage st, string fs) => new(ShaderStages.Source(PostChain.ShdPostVs), fs, $"stack {st.Name}");
 
     /// <summary>The stages, each a Rust stack slot by its place (the slots past them are the fused and SMAA ones).</summary>
     internal static int StageCount => _stages.Length;
@@ -509,11 +461,11 @@ internal static unsafe partial class PostStack
     /// a reload): the stage, the fused sharpen and vibrance, or a SMAA pass. False when it was refused.</summary>
     private static bool LoadSlot(VkBackend vk, StackVkState s, byte slot, ExtenderLog log)
     {
-        if (slot >= RustHost.StackSmaaEdge) return SmaaStage.LoadVk(vk, slot, log);
+        if (slot >= RustHost.StackSmaaEdge) return SmaaStage.LoadVk(vk, slot);
         if (slot == RustHost.StackSharpVib)
         {
             s.SharpVib = new StageVk();
-            return SharpVibReady(vk, s, log);
+            return SharpVibReady(vk, s);
         }
         if (slot >= _stages.Length) return false;
         StageVk v = s.Stages[slot];
@@ -729,7 +681,8 @@ internal static unsafe partial class PostStack
         if (_vk.Dev != vk) _vk = new StackVkState { Dev = vk };
         StackVkState s = _vk;
         s.SkyFogged = false;
-        if (dome || !FogVolume.Built || !PostChainVk.Ensure(vk, log)) return false;
+        if (dome || !FogVolume.Built) return false;
+        PostChainVk.Ensure(vk, log);
         bool drew = false;
         if (AuxReady(vk, s, RustHost.PostAuxSkyFog, log))
         {
@@ -759,7 +712,7 @@ internal static unsafe partial class PostStack
     {
         if (_vk.Dev != vk) _vk = new StackVkState { Dev = vk };
         StackVkState s = _vk;
-        if (!PostChainVk.Ensure(vk, log)) return sky;
+        PostChainVk.Ensure(vk, log);
         if (s.DofSkyImg.IsNull || s.DofSkyW != w || s.DofSkyH != h)
         {
             vk.Destroy(s.DofSkyImg);
@@ -900,15 +853,6 @@ internal static unsafe partial class PostStack
     /// <summary>The bytes the programs' uniform arena asks of the device (<c>cx_alloy::reflect::UniformArena</c>).</summary>
     private const long AuxBlockBytes = 32 << 10;
 
-    /// <summary>The chain's own full-screen program for <paramref name="slot"/>.</summary>
-    internal static PostChainVk.PostSource AuxSource(byte slot) => slot switch
-    {
-        RustHost.PostAuxTaa => new(PostChain.FullscreenVs, TaaStage.TaaFs, "TAA resolve"),
-        RustHost.PostAuxCover => new(PostChain.FullscreenVs, ShaderSource.Get(SkyCoverFs), "sky coverage"),
-        RustHost.PostAuxSkyFog => new(PostChain.FullscreenVs, ShaderSource.Get(SkyFogFs), "bare-sky fog"),
-        _ => new(PostChain.FullscreenVs, ShaderSource.Get(DofSkyFs), "dof sky coverage"),
-    };
-
     /// <summary>Program <paramref name="slot"/> handed to Rust once per device and shader reload; false when it was refused
     /// (said once).</summary>
     private static bool AuxReady(VkBackend vk, StackVkState s, byte slot, ExtenderLog log)
@@ -917,7 +861,7 @@ internal static unsafe partial class PostStack
         if ((s.AuxTried & bit) == 0)
         {
             s.AuxTried |= bit;
-            if (PostChainVk.LoadReflected(vk, RustHost.PassPostAux, slot, AuxSource(slot), last: true, log) == 0)
+            if (SlotPrograms.Load(vk, RustHost.PassPostAux, slot))
             {
                 s.AuxRefused &= ~bit;
             }
@@ -930,6 +874,16 @@ internal static unsafe partial class PostStack
             }
         }
         return (s.AuxRefused & bit) == 0;
+    }
+
+    /// <summary>A movie's frame on its plate, over a black screen. False when its program was refused.</summary>
+    internal static bool MovieVk(VkBackend vk, CommandList cl, ImageId frame, Rect plate, ExtenderLog log)
+    {
+        if (_vk.Dev != vk) _vk = new StackVkState { Dev = vk };
+        PostChainVk.Ensure(vk, log);
+        var f = new RustAlloyPostAuxFrame { RectX = plate.X, RectY = plate.Y, Images = PostChainVk.PostImages(new PostChainVk.Inputs(frame)) };
+        ImageId screen = vk.Screen();
+        return Aux(vk, cl, _vk, RustHost.PostAuxMovie, ref f, screen, PostChainVk.FormatOf(screen), LoadOp.Clear, plate.W, plate.H, log) != AuxDrawn.Failed;
     }
 
     /// <summary>One draw of program <paramref name="slot"/> over <paramref name="w"/> x <paramref name="h"/> of

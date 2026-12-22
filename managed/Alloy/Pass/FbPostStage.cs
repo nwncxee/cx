@@ -165,7 +165,7 @@ internal static unsafe class FbPostStage
         check.Expect(spliced != null, "MainText splices a framebuffer-reading fsfbpostpr body");
         if (spliced != null)
         {
-            string? clash = PostChainVk.SharedUnit(env + spliced);
+            string? clash = RustHost.ProgSharedUnit(env + spliced);
             check.Expect(clash == null, $"spliced fsfbpostpr has no shared Vulkan sampler units, not {clash}");
             check.Expect(!spliced.Contains("0.414214") && !spliced.Contains("0.828427") && !spliced.Contains("0.78539816"),
               "inc_framebuffer's hardcoded 45° FOV macros are stripped so uNdcToView governs");

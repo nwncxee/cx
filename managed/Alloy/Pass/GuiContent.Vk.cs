@@ -8,8 +8,8 @@ namespace CX.Alloy;
 
 internal static unsafe partial class GuiContent
 {
-    /// <summary>One content pair on Vulkan: the id <c>cx_alloy</c>'s GUI pass holds its program under, its weighted
-    /// variants' ids once a model view asked for them, and the text those variants are built from.</summary>
+    /// <summary>One content pair on Vulkan: the id <c>cx_alloy</c>'s GUI pass holds its program under, and its
+    /// weighted variants' ids once a model view asked for them.</summary>
     internal sealed class VkPair
     {
         public uint Id = RustHost.GuiNoProg, Front = RustHost.GuiNoProg, Accum = RustHost.GuiNoProg;
@@ -17,17 +17,7 @@ internal static unsafe partial class GuiContent
         /// <summary>This pair runs inside the GUI's own program: the pair and lane layout it was translated against.
         /// Null for a pair compiled the way the engine compiles it.</summary>
         public TwinTerms? Twin;
-        /// <summary>The stages a model view's weighted variants rewrite; null when the fragment stage is not a model one.</summary>
-        public string? ModelVs, ModelFs;
         public bool VariantFailed;
-
-        /// <summary>A pair whose fragment stage writes <c>frag</c> from the GUI record carries its text for the variants.</summary>
-        internal void Keep(string vs, string fs)
-        {
-            bool model = fs.Contains("out vec4 frag;", StringComparison.Ordinal) && fs.Contains("uGui[", StringComparison.Ordinal);
-            ModelVs = model ? vs : null;
-            ModelFs = model ? fs : null;
-        }
 
         /// <summary>The pair's programs go: its own id (a fixed one stays the pass's) and its variants'.</summary>
         internal void Release(VkBackend vk)
@@ -82,20 +72,15 @@ internal static unsafe partial class GuiContent
     /// <summary>The device went with the context: every id is free.</summary>
     internal static void ForgetIds() => _ids = new IdState();
 
-    /// <summary>Pair <paramref name="label"/>, <paramref name="t"/> as translated from its two stages, into a fresh id; null (the id given back) when the pass refused it.</summary>
-    private static VkPair? Load(VkBackend vk, VkProgramText t, string vs, string fs, string label, ExtenderLog log)
+    /// <summary>Pair <paramref name="label"/> of these two stages into a fresh id; null (the id given back) when the pass refused it.</summary>
+    private static VkPair? Load(VkBackend vk, string vs, string fs, IReadOnlyDictionary<string, uint> units, string label)
     {
         uint id = TakeId(vk);
         if (id == RustHost.GuiNoProg) return null;
-        if (ReflectedProgram.LoadGui(vk, id, t, label, false, true, log) != 0)
-        {
-            RustHost.cxrs_alloy_gui_drop(vk.Handle, id);
-            GiveId(id);
-            return null;
-        }
-        var pair = new VkPair { Id = id, Label = label };
-        pair.Keep(vs, fs);
-        return pair;
+        if (SlotPrograms.LoadInterface(vk, id, label, vs, fs, units)) return new VkPair { Id = id, Label = label };
+        RustHost.cxrs_alloy_gui_drop(vk.Handle, id);
+        GiveId(id);
+        return null;
     }
 
     /// <summary>How a pair runs on a GUI part. <see cref="Route.Engine"/>: as the engine compiles it, fed the engine's
@@ -130,14 +115,14 @@ internal static unsafe partial class GuiContent
         why = "";
         string what = $"GuiContent twin {vs}/{fs}";
         string text = VkGlsl.Version + (vertex == null ? "" : "#define CX_MODEL_VERTEX 1\n") + head[..at] + r.Host + head[(at + TwinMark.Length)..];
-        return VanillaShader.Finish(ShaderTexts.Lib(text, log, what), log, what);
+        return VanillaShader.Finish(ShaderSource.Lib(text, log, what), log, what);
     }
 
-    /// <summary>The twin of pair <paramref name="vs"/>/<paramref name="fs"/> on <paramref name="lanes"/> translated, and the
-    /// two texts it came from; null (logged) when a half is refused. <paramref name="modelView"/>: the pair's own vertex
+    /// <summary>The twin of pair <paramref name="vs"/>/<paramref name="fs"/> on <paramref name="lanes"/> as two
+    /// stages; false (logged) when a half is refused. <paramref name="modelView"/>: the pair's own vertex
     /// half runs, in the model view's vertex stage.</summary>
-    internal static VkProgramText? TwinText(string vs, string fs, ContentStage.Param[] lanes, Func<string, string?> chain, ExtenderLog log,
-                                            bool modelView, out string vertexText, out string text)
+    internal static bool TwinText(string vs, string fs, ContentStage.Param[] lanes, Func<string, string?> chain, ExtenderLog log,
+                                  bool modelView, out string vertexText, out string text)
     {
         string what = $"GuiContent twin {vs}/{fs}";
         vertexText = text = "";
@@ -150,27 +135,28 @@ internal static unsafe partial class GuiContent
                 !lanes.AsSpan(0, vertex.Params.Length).SequenceEqual(vertex.Params))
             {
                 log.Always($"{what}: model vertex refused: {vertex.Refused ?? "parameter layout changed"}");
-                return null;
+                return false;
             }
             vertex.Params = lanes;
-            vertexText = VanillaShader.Finish(ShaderTexts.Lib(head.Replace("//$MODEL-VERTEX", vertex.Host, StringComparison.Ordinal), log, what),
+            vertexText = VanillaShader.Finish(ShaderSource.Lib(head.Replace("//$MODEL-VERTEX", vertex.Host, StringComparison.Ordinal), log, what),
                                               log, what);
         }
         else vertexText = GuiPassVk.Text("cx_gui_v.glsl", log);
         if (TwinFs(vs, fs, lanes, chain, log, out string why, vertex) is not { } twin)
         {
             log.Always($"{what}: NOT RUN -- {why}. These GUI parts draw through Alloy's own GUI program");
-            return null;
+            return false;
         }
-        return VkGlsl.Translate(vertexText, text = twin, GuiPassVk.EmptyUnits);
+        text = twin;
+        return true;
     }
 
     /// <summary>The twin of pair <paramref name="vs"/>/<paramref name="fs"/> on <paramref name="lanes"/>; null (logged) when refused.</summary>
     internal static VkPair? VkTwin(VkBackend vk, string vs, string fs, ContentStage.Param[] lanes, Func<string, string?> chain, ExtenderLog log, bool modelView = false)
     {
         string what = $"GuiContent twin {vs}/{fs}";
-        if (TwinText(vs, fs, lanes, chain, log, modelView, out string vertexText, out string text) is not { } t) return null;
-        if (Load(vk, t, vertexText, text, what, log) is not { } pair)
+        if (!TwinText(vs, fs, lanes, chain, log, modelView, out string vertexText, out string text)) return null;
+        if (Load(vk, vertexText, text, NoUnits, what) is not { } pair)
         {
             log.Always($"{what}: NOT RUN on Vulkan (logged above) -- these GUI parts draw through Alloy's own GUI program");
             return null;
@@ -180,14 +166,16 @@ internal static unsafe partial class GuiContent
         return pair;
     }
 
-    /// <summary>A pair on the engine's route translated, from its texts <paramref name="v"/> and <paramref name="f"/> as the
+    /// <summary>A pair on the engine's route as two stages, from its texts <paramref name="v"/> and <paramref name="f"/> as the
     /// engine compiles them.</summary>
-    internal static VkProgramText EngineText(string v, string f, out string vs, out string fs)
-        => VkGlsl.Translate(vs = Vulkan(Located(v)), fs = Vulkan(f), VkUnits);
+    internal static (string Vs, string Fs) EnginePair(string v, string f) => (Vulkan(Located(v)), Vulkan(f));
 
     /// <summary>The samplers a pair on the engine's route may declare: a pair that declares another takes
     /// <see cref="Route.Twin"/> or <see cref="Route.None"/>, so this route has nothing else to bind.</summary>
-    private static readonly Dictionary<string, uint> VkUnits = new(StringComparer.Ordinal) { ["texUnit0"] = 0 };
+    internal static readonly Dictionary<string, uint> VkUnits = new(StringComparer.Ordinal) { ["texUnit0"] = 0 };
+
+    /// <summary>A twin names every binding itself.</summary>
+    private static readonly Dictionary<string, uint> NoUnits = new(StringComparer.Ordinal);
 
     /// <summary>The engine's attribute declarations, which carry no location of their own: Vulkan has no attribute
     /// binding by name, so each is given the location the mesh arena's layout feeds that stream at.</summary>
@@ -219,7 +207,8 @@ internal static unsafe partial class GuiContent
                 if (twin?.Twin is { } t) { t.Feat = feat; t.Epoch = ContentPrograms.Epoch(feat); }
                 return twin;
         }
-        if (Load(vk, EngineText(v, f, out string vs, out string fs), vs, fs, What(key), log) is not { } p)
+        (string vs, string fs) = EnginePair(v, f);
+        if (Load(vk, vs, fs, VkUnits, What(key)) is not { } p)
         {
             log.Always($"{What(key)}: NOT RUN on Vulkan (logged above) -- these GUI parts draw through Alloy's own GUI program");
             return null;

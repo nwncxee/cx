@@ -84,10 +84,6 @@ internal static unsafe partial class StageResources
     /// <summary>One RGBA texel of the widest format a fog image can have, and the readback ring's slots.</summary>
     private const int VkFogBytes = 16, VkFogSlots = 3;
 
-    /// <summary>The declaration types a stage image can be read through: <c>sampler2D</c>, <c>sampler3D</c>,
-    /// <c>image2D</c> and <c>image3D</c>.</summary>
-    private static bool StageImageType(string type) => type is "sampler2D" or "sampler3D" or "image2D" or "image3D";
-
     /// <summary>A compute stage's work-group size, one axis per match.</summary>
     private static readonly Regex LocalSize = new(@"\blocal_size_([xyz])\s*=\s*(\w+)", RegexOptions.CultureInvariant);
 
@@ -126,33 +122,19 @@ internal static unsafe partial class StageResources
                                                               int b, uint imgUnits, out string why)
     {
         why = "";
-        if (!Live(a) && !Live(b)) return baseUnits;
-        var d = new Dictionary<string, uint>(baseUnits, StringComparer.Ordinal);
-        var taken = new HashSet<string>(StringComparer.Ordinal);
-        uint tex = TextureSlots.ResourceBase, img = 0;
-        var opaques = VkGlsl.Opaques(text);
-        foreach (bool images in (ReadOnlySpan<bool>)[true, false])
-        foreach ((string type, string name, _, _) in opaques)
-        {
-            if (type.StartsWith("image", StringComparison.Ordinal) != images) continue;
-            if (!StageImageType(type) || !FindImage(a, b, name, out int stage, out int image, out bool prev) || !taken.Add(name)) continue;
-            Img im = _gl.Stages[stage]!.Images[image];
-            if (prev && !im.History) { why = $"the program reads `{name}`, but `{im.Name}` is not declared `history`"; return null; }
-            bool wants3d = type.EndsWith("3D", StringComparison.Ordinal);
-            if (wants3d != (im.Shape == Shape.Tex3d))
-            { why = $"`{name}` is declared {(wants3d ? "3D" : "2D")} but its cx_image is {(im.Shape == Shape.Tex3d ? "3d" : "2d")}"; return null; }
-            if (type.StartsWith("image", StringComparison.Ordinal))
-            {
-                if (img >= imgUnits) { why = $"more than {imgUnits} image units are needed"; return null; }
-                d[name] = img++;
-            }
-            else
-            {
-                if (tex >= VkSampledTop) { why = $"more than {VkSampledTop - TextureSlots.ResourceBase} stage samplers are needed on Vulkan"; return null; }
-                d[name] = tex++;
-            }
-        }
-        return d;
+        return Live(a) || Live(b) ? RustHost.ProgStageUnits(baseUnits, text, VkImageList(a, b), imgUnits, out why) : baseUnits;
+    }
+
+    /// <summary>The images of stages <paramref name="a"/> and <paramref name="b"/>, as <see cref="RustHost.ProgStageUnits"/>
+    /// takes them.</summary>
+    internal static string VkImageList(int a, int b)
+    {
+        if (!Live(a) && !Live(b)) return "";
+        var list = new System.Text.StringBuilder();
+        foreach (int id in new[] { a, b })
+            if (At(id) is { Failed: false } s)
+                foreach (Img i in s.Images) list.Append((char)('0' + (i.History ? 1 : 0) + (i.Shape == Shape.Tex3d ? 2 : 0))).Append(i.Name).Append('\n');
+        return list.ToString();
     }
 
     /// <summary>The declarations of a translated program that name stages <paramref name="a"/> and <paramref name="b"/>'s
@@ -515,7 +497,7 @@ internal static unsafe partial class StageResources
     /// Vulkan with stage <paramref name="id"/>'s images on units of their own; null with <paramref name="why"/> when they do not fit.</summary>
     internal static VkProgramText? PassText(string wrapper, string resref, int id, string what, ExtenderLog? log, out string why)
     {
-        string text = VanillaShader.Finish(ShaderTexts.Lib(wrapper.Replace(CsToken, resref, StringComparison.Ordinal), log, what), log, what);
+        string text = VanillaShader.Finish(ShaderSource.Lib(wrapper.Replace(CsToken, resref, StringComparison.Ordinal), log, what), log, what);
         return VkUnits(VkPrograms.Units, text, id, -1, PassImgUnits, out why) is { } units ? VkGlsl.TranslateCompute(text, units) : null;
     }
 

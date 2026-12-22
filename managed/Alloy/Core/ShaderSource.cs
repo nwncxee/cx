@@ -58,6 +58,11 @@ internal static class ShaderSource
     internal static string Content(string src, ExtenderLog? log)
         => HasLibs(src) ? RustHost.ShdSwap(src, quiet: log == null) ?? src : src;
 
+    /// <summary><see cref="Content(string, ExtenderLog?)"/>, refused for the embedded libraries when the swap leaves the
+    /// stage reading a uniform block's terms as loose uniforms (<see cref="RustHost.ShdBlocksSafe"/>).</summary>
+    internal static string Lib(string src, ExtenderLog? log, string what)
+        => HasLibs(src) ? RustHost.ShdLib(src, what, quiet: log == null) ?? src : src;
+
     /// <summary><see cref="Content(string, ExtenderLog?)"/> with the resource chain stood in by <paramref name="lookup"/>.</summary>
     internal static string Content(string src, Func<string, string?> lookup)
         => HasLibs(src) ? RustHost.ShdContent(src, lookup) ?? src : src;

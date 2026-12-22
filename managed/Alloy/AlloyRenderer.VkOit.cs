@@ -93,9 +93,9 @@ public sealed unsafe partial class AlloyRenderer
     private static void VkOitLoad(VkBackend vk, byte need, ExtenderLog log)
     {
         if ((need & (1 << RustHost.OitSlotResolve)) != 0)
-            PostChainVk.LoadReflected(vk, RustHost.PassOit, RustHost.OitSlotResolve, VkOitSource(RustHost.OitSlotResolve), last: true, log);
+            SlotPrograms.Load(vk, RustHost.PassOit, RustHost.OitSlotResolve);
         if ((need & (1 << RustHost.OitSlotReact)) != 0)
-            PostChainVk.LoadReflected(vk, RustHost.PassOit, RustHost.OitSlotReact, VkOitSource(RustHost.OitSlotReact), last: true, log);
+            SlotPrograms.Load(vk, RustHost.PassOit, RustHost.OitSlotReact);
         if ((need & (1 << RustHost.OitSlotComposite)) != 0)
         {
             const string label = "vk oit resolve compute";
@@ -105,12 +105,6 @@ public sealed unsafe partial class AlloyRenderer
         }
         vk.WakeLinkerIfQueued();
     }
-
-    /// <summary>The composite's full-screen program for <paramref name="slot"/>: the resolve, or its reactive mask alone.</summary>
-    private static PostChainVk.PostSource VkOitSource(byte slot)
-        => slot == RustHost.OitSlotResolve
-            ? new(PostChain.FullscreenVs, OitPass.OitResolveFs, "oit resolve")
-            : new(PostChain.FullscreenVs, ShaderStages.WithDefine(OitPass.OitResolveFs, "CX_OIT_REACT_ONLY 1"), "oit reactive");
 
     /// <summary>The compute composite at workgroup side <paramref name="group"/>, in Vulkan GLSL.</summary>
     private static string VkOitResolveText(int group)

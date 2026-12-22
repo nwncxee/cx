@@ -265,13 +265,4 @@ internal static unsafe partial class Highlight
     /// <summary>The mask rasterisation's depth bias: pulled toward the viewer so the re-draw passes LEQUAL
     /// against its own colour-pass depth everywhere, instead of speckling on exact-equality precision.</summary>
     private const float MaskOffsetFactor = -1f, MaskOffsetUnits = -2f;
-
-    /// <summary>The composite: fill where the mask has coverage (its bilinear edge antialiases the rim, and
-    /// rgb rides the same fetch so per-object colours cost nothing), outline where a ring-tap dilation of
-    /// the coverage lands OUTSIDE it, coloured by the taps' own coverage-weighted rgb. Coverage through
-    /// smoothstep is what makes the outline read as one thick soft stroke rather than an aliased wireframe.</summary>
-    internal static string HighlightCompFs => ShaderSource.Get("cx_hilitecomp_f.glsl");
-
-    /// <summary>The mask resolved over frames, so the jitter that moves a single frame's edge averages out.</summary>
-    internal static string HighlightResolveFs => ShaderSource.Get("cx_hiliteres_f.glsl");
 }

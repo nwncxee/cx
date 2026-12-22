@@ -226,7 +226,7 @@ fn the_bindless_rewrite_wants_both_halves() {
 #[test]
 fn unit_tables_differ_where_they_should() {
     let [world, grass, sky, halo] = [0, 1, 2, 3].map(|n| Units::of(n).unwrap().table());
-    assert_eq!(Units::of(4), None);
+    assert_eq!(Units::of(5), None);
     assert_eq!((world["uSunDynShadow"], grass["uSunDynShadow"]), (10, 13));
     assert_eq!((world.get("uFlare"), halo.get("uFlare"), halo.get("uTex")), (None, Some(&0), None));
     let sampled: Vec<u32> = (1..=10).map(|i| sky[&["texUnit", &i.to_string()].concat()]).collect();

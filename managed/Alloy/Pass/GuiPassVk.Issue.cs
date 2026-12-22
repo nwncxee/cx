@@ -159,8 +159,8 @@ internal static unsafe partial class GuiPassVk
         if (wantCover && !s.CoverTried)
         {
             s.CoverTried = true;
-            LoadStage(vk, in CoverSeed, log, out _, out _, out _);
-            LoadStage(vk, in CoverResolve, log, out _, out _, out _);
+            LoadStage(vk, RustHost.GuiProgCoverSeed, out _);
+            LoadStage(vk, RustHost.GuiProgCoverResolve, out _);
         }
     }
 

@@ -98,7 +98,7 @@ internal static unsafe partial class GuiPassVk
         check.Expect(mvCover.Contains("if (k == 0) discard;", StringComparison.Ordinal)
                      && mvCover.Contains("d[j - 1] > v", StringComparison.Ordinal),
                      "cx_mvcover_f discards uncovered pixels and resolves half-covered depth in GUI ascending order");
-        Block(check, log, "model coverage seed", full, Text("cx_a2cseed_f.glsl", log), CoverSeedUnits, [], requireBlock: false);
+        Block(check, log, "model coverage seed", full, Text("cx_a2cseed_f.glsl", log), new Dictionary<string, uint>(StringComparer.Ordinal) { ["uDepth"] = 0 }, [], requireBlock: false);
         Block(check, log, "model coverage resolve", full, mvCover,
               new Dictionary<string, uint>(StringComparer.Ordinal), [], requireBlock: false);
         CheckWeighted(check, log, Text("cx_gui_f.glsl", log));
@@ -115,8 +115,11 @@ internal static unsafe partial class GuiPassVk
     /// held at the offset and size the hand-written oracle gives it.</summary>
     private static LooseBlock.Member[]? Block(Checker check, ExtenderLog log, string what, string vs, string fs,
                               IReadOnlyDictionary<string, uint> units, (string Name, int Offset, int Bytes)[] want, bool requireBlock = true)
+        => Block(check, log, what, VkGlsl.Translate(vs, fs, units), want, requireBlock);
+
+    private static LooseBlock.Member[]? Block(Checker check, ExtenderLog log, string what, VkProgramText t,
+                                              (string Name, int Offset, int Bytes)[] want, bool requireBlock = true)
     {
-        VkProgramText t = VkGlsl.Translate(vs, fs, units);
         if (t.Error != null) { check.Expect(false, $"{what} translates ({t.Error})"); return null; }
         byte[]? vb = VulkanToolchain.Compile(VkBackend.Translate(t.Vs), $"{what} vs", ShaderStage.Vertex, out string ve);
         byte[]? fb = VulkanToolchain.Compile(VkBackend.Translate(t.Fs), $"{what} fs", ShaderStage.Fragment, out string fe);
@@ -154,10 +157,10 @@ internal static unsafe partial class GuiPassVk
     {
         foreach (bool front in new[] { true, false })
         {
-            string? variant = WeightedText(fs, front, log);
+            RustP16GlslProgram? variant = RustHost.ProgWeighted(Text("cx_gui_v.glsl", log), fs, front, VkGlsl.ScalarBlocks);
             check.Expect(variant != null, "the model shader supports both weighted passes");
             if (variant != null) Block(check, log, front ? "model front" : "model accumulation",
-                Text("cx_gui_v.glsl", log), variant, new Dictionary<string, uint>(StringComparer.Ordinal), []);
+                VkGlsl.ToProgramText(variant), []);
         }
     }
 

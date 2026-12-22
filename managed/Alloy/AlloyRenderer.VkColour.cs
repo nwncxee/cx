@@ -692,8 +692,8 @@ public sealed unsafe partial class AlloyRenderer
         AddPair(SsaoPassVk.Text(postVs, ShaderStages.Source(SsaoPass.ShdSsaoFs)), "vk SSAO visibility");
         AddPair(SsaoPassVk.Text(postVs, ShaderStages.Source(SsaoPass.ShdSsaoBlurFs)), "vk SSAO blur");
         AddPair(SsaoPassVk.Text(PostChain.FullscreenVs, SsaoPass.AccumFs), "vk SSAO accumulate");
-        AddPair(PostChainVk.Text(PostStack.AuxSource(RustHost.PostAuxCover), -1, log, out _), "vk post sky coverage");
-        AddPair(PostChainVk.Text(PostStack.AuxSource(RustHost.PostAuxDofSky), -1, log, out _), "vk post dof sky coverage");
+        AddPair(SlotPrograms.Text(RustHost.PassPostAux, RustHost.PostAuxCover), "vk post sky coverage");
+        AddPair(SlotPrograms.Text(RustHost.PassPostAux, RustHost.PostAuxDofSky), "vk post dof sky coverage");
         AddPair(VkPrograms.Text(VkPrograms.Effect.StormSky, log, embeddedOnly: true), "vk storm sky");
         AddPair(VkPrograms.Text(VkPrograms.Effect.StormBolts, log, embeddedOnly: true), "vk storm bolts");
         AddPair(VkPrograms.Text(VkPrograms.Effect.FluidSplash, log), "vk fluid splash");

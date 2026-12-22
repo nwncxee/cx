@@ -200,17 +200,9 @@ public sealed unsafe partial class AlloyRenderer
         if ((need & (1 << RustHost.SsrSlotDry)) != 0)
             VkSsrLoadCs(vk, RustHost.SsrSlotDry, VkSsrDryText(dryGroup), "vk ssr dry scan", true, log);
         foreach (byte slot in (ReadOnlySpan<byte>)[RustHost.SsrSlotTrace, RustHost.SsrSlotResolve, RustHost.SsrSlotHist])
-            if ((need & (1 << slot)) != 0) PostChainVk.LoadReflected(vk, RustHost.PassSsr, slot, VkSsrSource(slot), last: true, log);
+            if ((need & (1 << slot)) != 0) SlotPrograms.Load(vk, RustHost.PassSsr, slot);
         vk.WakeLinkerIfQueued();   // a pipeline linked from libraries left its optimised link queued
     }
-
-    /// <summary>The reflections' full-screen program for <paramref name="slot"/>.</summary>
-    private static PostChainVk.PostSource VkSsrSource(byte slot) => slot switch
-    {
-        RustHost.SsrSlotTrace => new(PostChain.FullscreenVs, ShaderSource.Get("cx_ssrtrace_f.glsl"), "ssr trace"),
-        RustHost.SsrSlotResolve => new(PostChain.FullscreenVs, ShaderSource.Get("cx_ssrres_f.glsl"), "ssr resolve"),
-        _ => new(PostChain.FullscreenVs, ShaderSource.Get("cx_ssrhist_f.glsl"), "ssr history"),
-    };
 
     /// <summary>A downsampler into <paramref name="slot"/>: the override's text through <paramref name="shape"/> first,
     /// then the embedded stage's. <paramref name="noted"/> counts an override that did not build as a pass's shader
@@ -233,7 +225,7 @@ public sealed unsafe partial class AlloyRenderer
         string error = "the stage's text has no base to replace";
         byte[]? cs = text.Length == 0 ? null : VulkanToolchain.Compile(VkBackend.Translate(text), label, ShaderStage.Compute, out error);
         if (cs == null) log.Always($"AlloyRenderer: {label} did not compile -- {error}");
-        return ReflectedProgram.LoadCompute(vk, RustHost.PassSsr, slot, label, cs ?? [], last);
+        return SlotPrograms.LoadCompute(vk, RustHost.PassSsr, slot, label, cs ?? [], last);
     }
 
     /// <summary>The half-resolution hi-Z: the SPD hi-Z <paramref name="src"/> whose base reduces the full-res depth by a

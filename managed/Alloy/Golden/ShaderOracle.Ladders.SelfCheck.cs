@@ -46,7 +46,7 @@ internal static partial class ShaderOracleBehaviour
             AlloyRenderer.OnPassShaderFallback = notes.Add;
             Programs.State = new Programs.ProgramsState();
             VanillaShader.Winner.Content = r => chain(r) != null;
-            ReflectedProgram.Over.Taker = o => Take($"{o.Label} in {o.Pass}.{o.Slot}", o.Vs, o.Fs, o.Last) ? (byte)0 : (byte)1;
+            RustHost.ProgTaker = o => Take($"{o.Label} in {o.Pass}.{o.Slot}", o.Vs, o.Fs, o.Last) ? (byte)0 : (byte)1;
             string end = Under(chain, () => run(ear, Take), out _);
             return $"{string.Join("; ", offers)} | {end} | noted {(notes.Count == 0 ? "nothing" : string.Join(", ", notes))} | "
                  + string.Join(" / ", said.Where(l => l.Contains("SPIR-V", StringComparison.Ordinal) || Speakers.Any(s => l.StartsWith(s, StringComparison.Ordinal))));
@@ -54,7 +54,7 @@ internal static partial class ShaderOracleBehaviour
         finally
         {
             RustHost.RedirectThread(bridge);
-            ReflectedProgram.Over.Taker = null;
+            RustHost.ProgTaker = null;
             VanillaShader.Winner.Content = null;
             Programs.State = programs;
             AlloyRenderer.OnPassShaderFallback = noted;
@@ -125,9 +125,9 @@ internal static partial class ShaderOracleBehaviour
             ("an override that drops its source", Chain((sharp, Utf8(VkGlsl.Version + "out vec4 frag;\nvoid main() { frag = vec4(1.0); }\n"))), Takes),
         })
             yield return ($"ladder stack sharpen, {name}", Climb(chain, device, (log, _) => PostStack.OracleBuild("sharpen", log)));
-        yield return ("ladder stack sharpen+vibrance", Climb(Chain(), Takes, (log, _) => PostStack.OracleSharpVib(log)));
-        yield return ("ladder stack sharpen+vibrance, the device refuses", Climb(Chain(), Refuses, (log, _) => PostStack.OracleSharpVib(log)));
-        yield return ("ladder stack sharpen+vibrance, one overridden", Climb(Chain(fine), Takes, (log, _) => PostStack.OracleSharpVib(log)));
+        yield return ("ladder stack sharpen+vibrance", Climb(Chain(), Takes, (_, _) => PostStack.OracleSharpVib()));
+        yield return ("ladder stack sharpen+vibrance, the device refuses", Climb(Chain(), Refuses, (_, _) => PostStack.OracleSharpVib()));
+        yield return ("ladder stack sharpen+vibrance, one overridden", Climb(Chain(fine), Takes, (_, _) => PostStack.OracleSharpVib()));
 
         string host = FbPostStage.ShdFs, native = StageResources.Prefix + FbPostStage.ChainStage;
         (string, byte[]) chainFs = (FbPostStage.ChainStage, Utf8(ShaderOracleContent.ChainFs)), inc = ("inc_oracle", Utf8(ShaderOracleContent.ChainInc)),
@@ -162,11 +162,11 @@ internal static partial class ShaderOracleBehaviour
     {
         foreach ((string what, string resref, Func<ExtenderLog, string> load) in new (string, string, Func<ExtenderLog, string>)[]
         {
-            ("resolve", PostChain.ShdResolveFs, log => { PostChainVk.LoadResolve(null!, log); return Handed; }),
-            ("bloom downsample", PostChain.ShdBloomDownFs, log => { PostChainVk.LoadStage(null!, RustHost.BloomSlotDown, log); return Handed; }),
-            ("bloom upsample", PostChain.ShdBloomUpFs, log => { PostChainVk.LoadStage(null!, RustHost.BloomSlotUp, log); return Handed; }),
-            ("smaa edges", SmaaStage.ShdEdgeFs, log => SmaaStage.LoadVk(null!, RustHost.StackSmaaEdge, log) ? "ready" : "refused"),
-            ("smaa weights", SmaaStage.ShdWeightFs, log => SmaaStage.LoadVk(null!, RustHost.StackSmaaWeight, log) ? "ready" : "refused"),
+            ("resolve", PostChain.ShdResolveFs, _ => { SlotPrograms.Load(null, RustHost.PassResolve, 0); return Handed; }),
+            ("bloom downsample", PostChain.ShdBloomDownFs, _ => { SlotPrograms.Load(null, RustHost.PassBloom, RustHost.BloomSlotDown); return Handed; }),
+            ("bloom upsample", PostChain.ShdBloomUpFs, _ => { SlotPrograms.Load(null, RustHost.PassBloom, RustHost.BloomSlotUp); return Handed; }),
+            ("smaa edges", SmaaStage.ShdEdgeFs, _ => SmaaStage.LoadVk(null, RustHost.StackSmaaEdge) ? "ready" : "refused"),
+            ("smaa weights", SmaaStage.ShdWeightFs, _ => SmaaStage.LoadVk(null, RustHost.StackSmaaWeight) ? "ready" : "refused"),
         })
             foreach ((string, string) row in Rungs(what, resref, load)) yield return row;
 
@@ -225,17 +225,16 @@ internal static partial class ShaderOracleBehaviour
             ("an override that does not compile", Chain((ssao, Bad(ShaderStages.Source(ssao)))), Takes),
         })
             yield return ($"ladder ssao, {name}", Climb(chain, device, SsaoRun));
-        GuiPassVk.GuiProgram gui = GuiPassVk.AllPrograms.First(p => p.Id == RustHost.GuiProgGui);
-        string lib = Library(ShaderSource.Get(gui.Fs), out string libText);
+        string lib = Library(ShaderSource.Get("cx_gui_f.glsl"), out string libText);
         foreach ((string name, Func<string, byte[]?> chain, Device device) in new (string, Func<string, byte[]?>, Device)[]
         {
             ("nothing overridden, the device refuses", Chain(), Refuses),
             ("a library that does not compile", Chain((lib, Utf8(Broken + libText))), Takes),
             ("a library that does not compile, the device refuses the rest", Chain((lib, Utf8(Broken + libText))), Refuses),
         })
-            yield return ($"ladder gui program, {name}", Climb(chain, device, (log, _) =>
+            yield return ($"ladder gui program, {name}", Climb(chain, device, (_, _) =>
             {
-                byte rc = GuiPassVk.LoadStage(null!, in gui, log, out bool fell, out string _, out string _);
+                uint rc = SlotPrograms.Load(null, RustHost.PassGui, RustHost.GuiProgGui, RustHost.ProgPlain, null, out bool fell, out _);
                 return $"{(rc == 0 ? "loaded" : "refused")}{(fell ? ", fell back" : "")}";
             }));
     }

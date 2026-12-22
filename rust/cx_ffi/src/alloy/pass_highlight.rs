@@ -1,6 +1,6 @@
 //! The highlight's C ABI (`cx_alloy::highlight`), for the shim's highlight composite, glow resolve and trigger
 //! highlight: arming the mask and its history, then each full-screen draw, recorded into the shared encoder. The
-//! programs load through `cxrs_alloy_program_load_reflected` (pass `cx_alloy::PASS_HIGHLIGHT`).
+//! programs load through `cxrs_prog_load` (pass `cx_alloy::PASS_HIGHLIGHT`).
 //!
 //! **Thread:** every export is the game thread's.
 

@@ -188,8 +188,9 @@ internal static unsafe class SsaoPassVk
     {
         string embVs = ShaderStages.Source(PostChain.ShdPostVs);
         string embFs = ShaderStages.Source(fsRef);
-        bool stock = ShaderTexts.Pair(PostChain.ShdPostVs, embVs, fsRef, embFs, log, label, out string vsSrc, out string fsSrc);
-        bool built = Compile(fsRef, vsSrc, fsSrc, label, log, out byte[] v, out byte[] f);
+        (string? ovVs, string? ovFs, _) = RustHost.ShdPair(PostChain.ShdPostVs, embVs, fsRef, embFs, label, quiet: false, check: true);
+        bool stock = ovVs == null && ovFs == null;
+        bool built = Compile(fsRef, ovVs ?? embVs, ovFs ?? embFs, label, log, out byte[] v, out byte[] f);
         if (built && take(v, f, stock)) return true;
         if (stock) return !built && take([], [], true);
         AlloyRenderer.NotePassShaderFallback(label);

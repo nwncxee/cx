@@ -75,6 +75,7 @@ public static unsafe partial class VulkanToolchain
             byte ok;
             fixed (byte* p = folder) ok = VkNative.cxrs_vk_tc_init(p, (nuint)folder.Length);
             _state.Refusal = ok != 0 ? "" : VkNative.Text(&VkNative.cxrs_vk_tc_refusal);
+            RustHost.ProgSetNotice(CX.Alloy.LightmapBake.CompileNotice);
             Volatile.Write(ref _state.Loaded, ok != 0 ? 1 : 2);
         }
         // shaderc and the module cache need no Vulkan loader: the folder is named whatever else was refused
@@ -97,10 +98,16 @@ public static unsafe partial class VulkanToolchain
     internal static byte[]? CompileOffThread(string source, string name, ShaderStage kind, out string error)
         => CompileCore(source, name, kind, notify: false, out error);
 
-    private static byte[]? CompileCore(string source, string name, ShaderStage kind, bool notify, out string error)
+    /// <summary>The toolchain and its cache folder are named to Rust: ahead of a compile, here or by Rust itself.</summary>
+    internal static void Prepare()
     {
         Init();
         SyncCacheDir();
+    }
+
+    private static byte[]? CompileCore(string source, string name, ShaderStage kind, bool notify, out string error)
+    {
+        Prepare();
         byte[] src = Encoding.UTF8.GetBytes(source), label = Encoding.UTF8.GetBytes(name);
         IntPtr r = CompileNative(src, label, kind, notify);
         // A stage no cache holds comes back uncompiled with a notice owed: the notice goes up before the compile.
@@ -117,7 +124,7 @@ public static unsafe partial class VulkanToolchain
 
     /// <summary>Moves the names of the damaged files the Rust toolchain threw away into <see cref="CacheFile"/>'s
     /// tally, which says them in its one line. Allocates nothing when there are none.</summary>
-    private static void DrainCacheDamage()
+    internal static void DrainCacheDamage()
     {
         const int cap = 1024;
         byte* buf = stackalloc byte[cap];

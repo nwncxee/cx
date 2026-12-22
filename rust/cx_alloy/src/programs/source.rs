@@ -166,6 +166,13 @@ pub fn claim_game_thread() {
     CHAIN.lock().thread = id;
 }
 
+/// The calling thread may reach the chain: it is the game's, or no thread has been claimed yet.
+pub fn on_game_thread() -> bool {
+    let here = current_thread_id();
+    let thread = CHAIN.lock().thread;
+    thread == 0 || thread == here
+}
+
 /// A module or content edge, or a shader reload: every kept answer is dropped.
 pub fn edge() {
     let mut s = CHAIN.lock();

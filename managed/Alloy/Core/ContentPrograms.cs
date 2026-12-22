@@ -48,7 +48,7 @@ internal static unsafe class ContentPrograms
         public bool CoverWanted;
         public string? VsSrc, FsSrc;
         /// <summary>The pair's spliced and token-expanded forward texts (<see cref="VkPrograms.Splice"/>), reused
-        /// across every variant so <c>ShaderTexts.Lib</c> and <c>VanillaShader.Splice</c> run once per pair.</summary>
+        /// across every variant so <c>ShaderSource.Lib</c> and <c>VanillaShader.Splice</c> run once per pair.</summary>
         public string? SplicedVs, SplicedFs;
         /// <summary>The pair could not translate or build against this module. A fact about the source, kept until the
         /// module changes.</summary>

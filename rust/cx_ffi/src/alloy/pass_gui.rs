@@ -9,8 +9,7 @@ use cx_alloy::gui::{GUI, GuiBind, GuiDraw, GuiFrame, GuiLayer, GuiOut, GuiTheme,
 use cx_vk::Device;
 use cx_vk::types::VertexLayoutId;
 
-use super::pass::{bytes_in, dev_in, out_ok};
-use super::reflected::{ReflectedFfi, slice_in, source_in};
+use super::pass::{bytes_in, dev_in, out_ok, slice_in};
 
 /// `n` elements at `p`, writable: 0 accepts null; else non-null, aligned, no size overflow.
 ///
@@ -41,20 +40,6 @@ unsafe fn read_in<T: Copy>(p: *const T) -> Option<T> {
 unsafe fn answer(out: *mut GuiOut, o: GuiOut) -> u8 {
     unsafe { out.write(o) };
     o.status
-}
-
-/// Loads program `id` (`cx_alloy::gui::PROG_*`, or a content program or variant from `PROG_DYNAMIC`) from `*src`;
-/// an empty `vs` is the shim saying its text did not translate or compile. `accum` 1: an order-free accumulation
-/// variant (two targets). `last` 1: a refusal is final. 0, a refusal code, or `BAD_SLOT`.
-///
-/// # Safety
-/// `dev` as [`dev_in`]; `src` as [`source_in`].
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn cxrs_alloy_gui_load(dev: *const Device, id: u32, src: *const ReflectedFfi, accum: u8, last: u8) -> u8 {
-    const BAD: u8 = cx_vk::error::Refusal::BadArg.code();
-    let Some(d) = (unsafe { dev_in(dev) }) else { return BAD };
-    let Some(src) = (unsafe { source_in(src) }) else { return BAD };
-    GUI.lock().load(d, id, &src, accum != 0, last != 0)
 }
 
 /// Program `id` and its pipelines go (the shim let its program go).
@@ -250,8 +235,6 @@ mod tests {
         let null = core::ptr::null();
         let mut o = GuiOut::default();
         let failed = cx_alloy::status::FAILED;
-        let bad = cx_vk::error::Refusal::BadArg.code();
-        assert_eq!(unsafe { cxrs_alloy_gui_load(null, 0, core::ptr::null(), 0, 1) }, bad);
         assert_eq!(unsafe { cxrs_alloy_gui_begin(null, &GuiFrame::default(), core::ptr::null(), 0, core::ptr::null(), 0) }, cx_alloy::status::BAD_SLOT);
         assert_eq!(unsafe { cxrs_alloy_gui_clear(null, &[0.0; 4], &mut o) }, failed);
         let a = GuiArrays {

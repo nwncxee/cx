@@ -126,14 +126,18 @@ internal static class ShaderOracleContent
             (t.Vs, t.Fs) = (Pinned(t.Vs), Pinned(t.Fs));
             return Case.Pair(name, t);
         }
-        yield return Twin("gui twin", GuiContent.TwinText("vslit", Noise, [], n => n == Noise ? TwinNoise : null, log, false, out string vs, out string fs));
+        static VkProgramText? Text(bool made, string vs, string fs) => made ? VkGlsl.Translate(vs, fs, new Dictionary<string, uint>()) : null;
+        bool twin = GuiContent.TwinText("vslit", Noise, [], n => n == Noise ? TwinNoise : null, log, false, out string vs, out string fs);
+        yield return Twin("gui twin", Text(twin, vs, fs));
         foreach (bool front in (bool[])[true, false])
-            yield return Twin(front ? "gui twin front" : "gui twin accumulation", GuiPassVk.VariantText(vs, fs, front, log));
+            yield return Twin(front ? "gui twin front" : "gui twin accumulation", GuiPassVk.OracleWeighted(vs, fs, front));
         static string? Chain(string n) => n == V ? ModelVs : n == F ? ModelFs : null;
         // the pair's lanes, which the renderer reads off the pair's facts
         ContentStage.Param[] lanes = ContentStage.ModelVertex(V, F, Chain, ShaderSource.Get("cx_model_v.glsl"), log).Params;
-        yield return Twin("gui model pair", GuiContent.TwinText(V, F, lanes, Chain, log, true, out _, out _));
-        yield return Case.Pair("gui engine pair", GuiContent.EngineText(EngineVs, EngineFs, out _, out _));
+        bool model = GuiContent.TwinText(V, F, lanes, Chain, log, true, out string mvs, out string mfs);
+        yield return Twin("gui model pair", Text(model, mvs, mfs));
+        (string evs, string efs) = GuiContent.EnginePair(EngineVs, EngineFs);
+        yield return Case.Pair("gui engine pair", VkGlsl.Translate(evs, efs, GuiContent.VkUnits));
     }
 
     internal const string ChainInc = "uniform float scriptableFloat1;\nvec3 CxOracleGrade(vec3 c) { return c * (1.0 + scriptableFloat1); }\n",

@@ -418,6 +418,30 @@ fn the_arena_aligns_fills_and_starts_over_each_frame() {
 }
 
 #[test]
+fn a_block_may_end_at_the_arenas_end_and_not_one_byte_past() {
+    let dev = FakeDevice::new(1);
+    let mut e = Encoder::new();
+    let mut a = UniformArena::new();
+    a.ensure(&dev, "arena", true).unwrap();
+    // the buffer's 32 KiB written as a number
+    a.used = 32768 - 256;
+    assert_eq!(a.put(&mut e, LOOSE_SLOT, &[0; 257]), None);
+    assert_eq!(a.put(&mut e, LOOSE_SLOT, &[0; 256]).map(|b| b.offset + b.bytes), Some(32768));
+}
+
+#[test]
+fn twenty_content_samplers_are_all_bound() {
+    let dev = FakeDevice::new(1);
+    let mut d = Decl::empty();
+    for i in 0..20u32 {
+        d.opaque("sampler2D", &format!("uContent{i}"), i, BIND_SAMPLED);
+    }
+    let r = Reflected::load(&dev, &d.source(&bare(), &bare()), role_of).unwrap();
+    let slots: Vec<u32> = r.sampled().map(|(b, _, _)| b).collect();
+    assert_eq!((slots.len(), slots.last()), (20, Some(&19)));
+}
+
+#[test]
 fn load_with_sees_bindings_lists_storage_and_writes_a_bare_block() {
     let dev = FakeDevice::new(1);
     let mut d = Decl::new();

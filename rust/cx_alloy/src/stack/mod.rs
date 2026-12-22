@@ -29,6 +29,11 @@ const NO_HOST: u8 = 0xFF;
 /// The slots the C# side fills: its stages by place, the fused sharpen and vibrance, then SMAA's edge and weight
 /// passes by preset.
 pub const SLOTS: usize = 16;
+/// Sharpen and vibrance in one, past the stages' own slots.
+pub const SLOT_FUSED: u8 = 7;
+/// SMAA's edge and weight passes, one slot a preset.
+pub const SLOT_SMAA_EDGE: u8 = 8;
+pub const SLOT_SMAA_WEIGHT: u8 = 12;
 
 /// [`StageFrame::terms`]: which of the stage-specific terms the draw writes.
 pub mod terms {

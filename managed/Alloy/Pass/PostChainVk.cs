@@ -14,44 +14,21 @@ namespace CX.Alloy;
 /// helpers every post program on Vulkan draws through.</summary>
 internal static unsafe partial class PostChainVk
 {
-    /// <summary><c>cx_resolve_f</c>'s own push members, each beside the field that fills it.</summary>
-    internal static VkPushTail ResolveTail()
-    {
-        var p = new RustAlloyResolvePush();
-        return VkPushTail.Of<RustAlloyResolvePush>(
-            VkPush.Of("int", "uSkyRaw", ref p, ref p.SkyRaw),
-            VkPush.Of("int", "uSkyBare", ref p, ref p.SkyBare),
-            VkPush.Of("int", "uSkyCover", ref p, ref p.SkyCover),
-            VkPush.Of("int", "uSkyFogged", ref p, ref p.SkyFogged),
-            VkPush.Of("float", "uStrength", ref p, ref p.Strength),
-            VkPush.Of("int", "uMode", ref p, ref p.Mode),
-            VkPush.Of("float", "uKnee", ref p, ref p.Knee),
-            VkPush.Of("float", "uExposure", ref p, ref p.Exposure),
-            VkPush.Of("float", "uAcesMix", ref p, ref p.AcesMix),
-            VkPush.Of("float", "uDither", ref p, ref p.Dither),
-            VkPush.Of("int", "uViz", ref p, ref p.Viz),
-            VkPush.Of("int", "uOverlayOn", ref p, ref p.OverlayOn),
-            VkPush.Of("int", "uGlowOn", ref p, ref p.GlowOn),
-            VkPush.Of("float", "uGamma", ref p, ref p.Gamma),
-            VkPush.Of("float", "uVibrance", ref p, ref p.Vibrance));
-    }
-
     /// <summary>Everything on one device, replaced whole when the device is.</summary>
     private sealed class PostVkState
     {
         public VkBackend? Dev;
-        public bool Tried, Failed;
+        public bool Tried;
         /// <summary>The levels' format on this device, settled once: both chains write it, and
         /// <c>cx_bloom_cs</c>'s storage qualifier is built against it.</summary>
         public Format BloomFmt;
         /// <summary>The last bloom record's answer: the levels Rust holds and their sizes, read by the fragment chain,
         /// the resolve and the log without asking again.</summary>
         public RustAlloyBloomOut Out;
-        public BufferId Ubo;
         /// <summary>Post frames begun on this device: the Rust post passes' uniform arenas start over on a new one.</summary>
         public uint Gen;
         public SamplerId Linear, Nearest, Repeat;
-        public bool Said, VizSaid, EngineSaid, ResolveSaid;
+        public bool Said, VizSaid, ResolveSaid;
         /// <summary>Both bloom stages are the embedded texts: no content override reached either, so the chain may run
         /// as compute. Rust draws them as fragments otherwise.</summary>
         public bool BloomStock;
@@ -70,7 +47,6 @@ internal static unsafe partial class PostChainVk
         RustHost.cxrs_alloy_programs_drop(vk.Handle, RustHost.PassBloom);
         RustHost.cxrs_alloy_programs_drop(vk.Handle, RustHost.PassResolve);
         _s.Tried = false;
-        _s.Failed = false;
         _s.BloomStock = false;
         _s.ResolveStock = false;
         _s.Said = false;
@@ -88,21 +64,6 @@ internal static unsafe partial class PostChainVk
     /// <summary>What a level asks of no format though <see cref="BloomUse"/> stands for it: level 0 is copied out
     /// whole into a buffer and nothing blits it, so a device that cannot scale the format need not be refused.</summary>
     private const uint BloomUnneeded = VkNumbers.VK_FORMAT_FEATURE_BLIT_SRC_BIT;
-
-    /// <summary>The loose blocks one frame's post programs fill: the bloom levels, the resolve and the stack.</summary>
-    private const int UboBytes = 32 << 10;
-
-    /// <summary>The samplers the post programs declare without a binding: one unit per name, distinct within any
-    /// one program.</summary>
-    private static readonly IReadOnlyDictionary<string, uint> Units = new Dictionary<string, uint>(StringComparer.Ordinal)
-    {
-        ["uSrc"] = TextureSlots.PostHdr, ["uHdr"] = TextureSlots.PostHdr, ["uCur"] = TextureSlots.PostHdr,
-        ["uBloom"] = TextureSlots.PostBloom, ["uDepth"] = TextureSlots.PostDepth, ["uOverlay"] = TextureSlots.PostOverlay,
-        ["uHist"] = TextureSlots.PostHist, ["uVel"] = TextureSlots.PostVel, ["uMask"] = TextureSlots.PostHdr,
-        ["uReact"] = TextureSlots.PostReact, ["uWx"] = TextureSlots.PostWx, ["uGlow"] = TextureSlots.PostGlow,
-        ["uLut"] = TextureSlots.PostLut, ["uLutPrev"] = TextureSlots.PostLutPrev,
-        ["texFBColor"] = TextureSlots.PostHdr, ["texFBDepth"] = TextureSlots.PostDepth,
-    };
 
     /// <summary>What a post draw samples, by the role its declaration names: <c>uSrc</c>/<c>uHdr</c>/<c>uCur</c>
     /// read <see cref="Src"/>, then <c>uBloom</c>, <c>uDepth</c>, <c>uHist</c>, <c>uVel</c>, <c>uReact</c>, <c>uWx</c> and SMAA's four;
@@ -133,10 +94,6 @@ internal static unsafe partial class PostChainVk
         internal static GlowInput None => default;
     }
 
-    /// <summary>How a post draw meets its target: replacing it, adding to it, alpha-over it, or (<see cref="Fog"/>) scaling it
-    /// by the draw's alpha and adding its colour.</summary>
-    internal enum Blend : byte { None, Add, Over, Fog }
-
     /// <summary>Bloom, then the resolve of <paramref name="hdr"/> into <paramref name="into"/> at
     /// <paramref name="rect"/>, telling sky from scene by <paramref name="sky"/>, with the additive layer <paramref name="glow"/> on top, dithered only when it is the frame's last write; <c>/post viz 4</c> paints <paramref name="vel"/>
     /// instead. False (logged) when a program or target was refused: the frame has no other way to the screen.
@@ -146,7 +103,7 @@ internal static unsafe partial class PostChainVk
                                 float gamma = PostStack.EngineGamma, float vibrance = 0f, bool upscaled = false,
                                 LutPass.LutBind? lutOverride = null)
     {
-        if (!Ensure(vk, log)) return false;
+        Ensure(vk, log);
         PostVkState s = _s;
         int srcW = viewport[2], srcH = viewport[3];
         bool bloom = Post.Bloom.V > 0f && StockConfig.HdrBloom;
@@ -234,7 +191,7 @@ internal static unsafe partial class PostChainVk
     /// asked for and drawn as fragments is refused, so the golden never compares the fragments with themselves.</summary>
     internal static ImageId BloomVk(VkBackend vk, CommandList cl, ImageId hdr, int w, int h, bool compute, ExtenderLog log)
     {
-        if (!Ensure(vk, log)) return default;
+        Ensure(vk, log);
         PostVkState s = _s;
         ImageId level0 = Chain(vk, cl, s, hdr, w, h, w, h, halfRes: false, upscaled: false, compute, log);
         return compute && s.Out.Computed == 0 ? default : level0;
@@ -286,8 +243,8 @@ internal static unsafe partial class PostChainVk
                     return LevelImg(s, 0);
                 case RustHost.PassNeedPrograms:
                     if ((o.Need & 1 << RustHost.BloomSlotChain) != 0) LoadChain(vk, s.BloomFmt, o.Group, log);
-                    if ((o.Need & 1 << RustHost.BloomSlotDown) != 0) LoadStage(vk, RustHost.BloomSlotDown, log);
-                    if ((o.Need & 1 << RustHost.BloomSlotUp) != 0) LoadStage(vk, RustHost.BloomSlotUp, log);
+                    if ((o.Need & 1 << RustHost.BloomSlotDown) != 0) SlotPrograms.Load(vk, RustHost.PassBloom, RustHost.BloomSlotDown);
+                    if ((o.Need & 1 << RustHost.BloomSlotUp) != 0) SlotPrograms.Load(vk, RustHost.PassBloom, RustHost.BloomSlotUp);
                     break;
                 case RustHost.PassNeedRoom:
                     // the levels come to a third of level 0 past it, which is a quarter of the base
@@ -324,7 +281,7 @@ internal static unsafe partial class PostChainVk
                         vk.WakeLinkerIfQueued();   // the resolve makes its pipeline per target format as it records
                         return true;
                     case RustHost.PassNeedPrograms:
-                        LoadResolve(vk, log);
+                        SlotPrograms.Load(vk, RustHost.PassResolve, 0);
                         break;
                     case RustHost.PassNeedRoom:
                         if (!vk.MakeRoom(ResolveBlockBytes, ref evictions, ref lastTry)) return Refused(s, log);
@@ -347,29 +304,8 @@ internal static unsafe partial class PostChainVk
     /// <summary>What a resolve record asks room for: its one uniform arena.</summary>
     private const long ResolveBlockBytes = 32 << 10;
 
-    /// <summary>The resolve stage (<c>cx_resolve_fs</c> over the full-screen vertex stage), handed to Rust: the override
-    /// first, then (logged) the embedded texts when it did not build. Cold: once per device and shader reload.</summary>
-    internal static void LoadResolve(VkBackend vk, ExtenderLog log)
-        => LoadOverridable(vk, RustHost.PassResolve, 0, PostChain.ShdResolveFs, ResolveSource(), "the resolve", log);
-
-    /// <summary>The resolve as shipped.</summary>
-    internal static PostSource ResolveSource()
-        => new(ShaderStages.Source(PostChain.ShdPostVs), ShaderStages.Source(PostChain.ShdResolveFs), "resolve", ResolveTail());
-
-    /// <summary>Slot <paramref name="slot"/> of <paramref name="pass"/> from fragment stage <paramref name="fsRef"/> over the
-    /// full-screen vertex stage: their overrides first, then (logged) <paramref name="shipped"/> when those did not build.</summary>
-    private static void LoadOverridable(VkBackend vk, byte pass, byte slot, string fsRef, in PostSource shipped, string named, ExtenderLog log)
-    {
-        bool stock = ShaderTexts.Pair(PostChain.ShdPostVs, shipped.Vs, fsRef, shipped.Fs, log, $"PostChainVk {shipped.Label}",
-                                      out string vs, out string fs);
-        if (LoadReflected(vk, pass, slot, shipped with { Vs = vs, Fs = fs }, stock, log) == 0 || stock) return;
-        log.Always($"PostChainVk: {named}'s override did not build (logged above) -- building the embedded stage");
-        AlloyRenderer.NotePassShaderFallback($"post {shipped.Label}");
-        LoadReflected(vk, pass, slot, in shipped, last: true, log);
-    }
-
     /// <summary><paramref name="t"/> by role for a Rust post pass, with the frame's noise, fog volume and overlay, this
-    /// device's samplers and the stand-ins (what <see cref="Images"/> binds by name).</summary>
+    /// device's samplers and the stand-ins.</summary>
     internal static RustAlloyPostImages PostImages(in Inputs t)
     {
         PostVkState s = _s;
@@ -398,51 +334,6 @@ internal static unsafe partial class PostChainVk
         p.Image[RustHost.PostRoleVFogVol] = AlloyRenderer.VkFogVolume.Value;
         p.Image[RustHost.PostRoleOverlay] = StageResources.VkOverlay.Value;
         return p;
-    }
-
-    /// <summary>Fragment bloom stage <paramref name="slot"/> handed to Rust: the override first, then (logged) the embedded
-    /// texts when it did not build. Cold: once per device and shader reload.</summary>
-    internal static void LoadStage(VkBackend vk, byte slot, ExtenderLog log)
-    {
-        PostSource shipped = BloomSource(slot, out string fsRef);
-        LoadOverridable(vk, RustHost.PassBloom, slot, fsRef, in shipped, shipped.Label, log);
-    }
-
-    /// <summary>Fragment bloom stage <paramref name="slot"/> as shipped, and the resref that overrides it.</summary>
-    internal static PostSource BloomSource(byte slot, out string fsRef)
-    {
-        bool down = slot == RustHost.BloomSlotDown;
-        fsRef = down ? PostChain.ShdBloomDownFs : PostChain.ShdBloomUpFs;
-        return new(ShaderStages.Source(PostChain.ShdPostVs), ShaderStages.Source(fsRef), down ? "bloom downsample" : "bloom upsample");
-    }
-
-    /// <summary>A post program as its pass names it: its two stages' GL text, the label it is logged under and the
-    /// scalars it pushes.</summary>
-    internal readonly record struct PostSource(string Vs, string Fs, string Label, VkPushTail Tail = default);
-
-    /// <summary>Post program <paramref name="p"/> translated: its sizing tokens expanded as GL's compile expands them and
-    /// its unbound samplers given units, the images of native stage <paramref name="stage"/> too. Null, with
-    /// <paramref name="why"/>, when two of its units clash.</summary>
-    internal static VkProgramText? Text(in PostSource p, int stage, ExtenderLog log, out string why)
-    {
-        string vs = RustHost.ShdTokens(p.Vs), fs = RustHost.ShdTokens(p.Fs);
-        if (SharedUnit(fs) is { } clash) log.Always($"PostChainVk: post {p.Label} puts {clash} -- BOTH read whichever image binds last");
-        return StageResources.VkUnits(UnitsFor(fs), fs, stage, -1, StageResources.DrawImgUnits, out why) is { } units
-            ? VkGlsl.Translate(vs, fs, units, pushTail: p.Tail) : null;
-    }
-
-    /// <summary>Post program <paramref name="p"/> as a Rust pass's reflected slot (<see cref="ReflectedProgram.Load"/>),
-    /// built from native stage <paramref name="stage"/> when it has one. <paramref name="declared"/> takes its opaque
-    /// declarations. 0, or the refusal Rust answered (a text whose units clash reaches Rust as refused).</summary>
-    internal static byte LoadReflected(VkBackend vk, byte pass, byte slot, in PostSource p, bool last,
-                                       ExtenderLog log, int stage = -1, List<VkOpaque>? declared = null)
-    {
-        if (Text(in p, stage, log, out string why) is not { } t)
-        {
-            log.Always($"PostChainVk: post {p.Label} -- {why}");
-            return ReflectedProgram.Refuse(vk, pass, slot, $"post {p.Label}", last);
-        }
-        return ReflectedProgram.Load(vk, pass, slot, t, $"post {p.Label}", last, log, declared);
     }
 
     /// <summary>The defines that hand <c>cx_bloom_cs</c> the tile the dispatch counts groups by and, where the
@@ -487,7 +378,7 @@ internal static unsafe partial class PostChainVk
         const string Label = "bloom compute";
         byte[]? cs = VulkanToolchain.Compile(VkBackend.Translate(text), Label, ShaderStage.Compute, out string error);
         if (cs == null) log.Always($"PostChainVk: {Label} did not compile -- {error}");
-        return ReflectedProgram.LoadCompute(vk, RustHost.PassBloom, RustHost.BloomSlotChain, Label, cs ?? [], last);
+        return SlotPrograms.LoadCompute(vk, RustHost.PassBloom, RustHost.BloomSlotChain, Label, cs ?? [], last);
     }
 
     /// <summary><paramref name="src"/> with the tile and, where the levels are packed, the qualifier spliced in. A
@@ -503,105 +394,11 @@ internal static unsafe partial class PostChainVk
     internal static Format FormatOf(ImageId into)
         => _s.Dev is { } vk && vk.DescOf(into, out ImageDesc d) ? d.Fmt : Format.Rgba16F;
 
-    /// <summary>One full-screen triangle of <paramref name="p"/> into <paramref name="into"/> at <paramref name="vp"/>,
-    /// its loose block at <paramref name="at"/>, sampling <paramref name="t"/>. False, with nothing drawn (logged), when
-    /// the device refused the pipeline.</summary>
-    internal static bool Draw(CommandList cl, GuiVkProg p, Format f, Blend add, ImageId into, LoadOp load, Rect vp, int at,
-                              in Inputs t, ExtenderLog? log)
-    {
-        PipelineId pipe = Pipe(p, f, add, log);
-        if (pipe.IsNull) return false;
-        PostVkState s = _s;
-        Span<ImageBinding> img = stackalloc ImageBinding[SampledMax];
-        (int n, bool engine, bool impulses) = Images(p, in t, img);
-        Span<BufferBinding> ubo = stackalloc BufferBinding[3];
-        int nu = 0;
-        if (p.Block.Length > 0) ubo[nu++] = new(UboSlots.Loose, s.Ubo, at, p.Block.Length);
-        if (engine)
-        {
-            int e = AlloyRenderer.VkStageEngine(cl, out BufferId arena, out int len);
-            if (e < 0)
-            {
-                if (!s.EngineSaid) log?.Always($"PostChainVk: post {p.Label} NOT DRAWN -- the frame's uniform arena could not stage the engine block it reads");
-                s.EngineSaid = true;
-                return false;
-            }
-            ubo[nu++] = new(UboSlots.Engine, arena, e, len);
-        }
-        if (impulses)
-        {
-            BufferId impBuf = AlloyRenderer.VkImpulsesBuf();
-            if (!impBuf.IsNull) ubo[nu++] = new(UboSlots.Impulses, impBuf);
-        }
-        ReadOnlySpan<ColorAttachment> colors = [new(into, 0, 0, load, StoreOp.Store, new Vector4(0f, 0f, 0f, 1f))];
-        cl.BeginRenderPass(new RenderPassDesc(colors));
-        cl.SetPipeline(pipe);
-        cl.SetViewport(vp.X, vp.Y, vp.W, vp.H);
-        ReadOnlySpan<BufferBinding> sto = t.Storage.Buffer.IsNull ? default : [t.Storage];
-        VkBindTally.Count(VkBindBy.Post);
-        cl.BindSet(0, new BindSet(ubo[..nu], sto, img[..n], default));
-        cl.Draw(3);
-        cl.EndRenderPass();
-        return true;
-    }
-
-    /// <summary>Sampled images one post draw binds: every sampled binding the set has.</summary>
-    private const int SampledMax = (int)VkBackend.SampledSlots;
-
-    /// <summary>The set-0 images <paramref name="p"/> declares, bound by role into <paramref name="img"/>, and whether it
-    /// reads the engine or impulses uniform block.</summary>
-    internal static (int Sampled, bool Engine, bool Impulses) Images(GuiVkProg p, in Inputs t, Span<ImageBinding> img)
-    {
-        PostVkState s = _s;
-        int n = 0;
-        bool engine = false, impulses = false;
-        foreach (VkOpaque o in p.Opaques)
-        {
-            if (o.Set != 0) continue;
-            engine |= o.Kind == VkBindKind.UniformBlock && o.Binding == UboSlots.Engine;
-            impulses |= o.Kind == VkBindKind.UniformBlock && o.Binding == UboSlots.Impulses;
-            if (o.Kind != VkBindKind.Sampled || n == img.Length) continue;
-            (ImageId i, SamplerId smp) = o.Name switch
-            {
-                "uSrc" or "uHdr" or "uCur" or "texFBColor" => (t.Src, s.Linear),
-                "texFBDepth" => (t.Depth, s.Nearest),
-                "texUnitNoise" => (VkTextures.Image(FrameSnapshot.Noise), s.Repeat),
-                "uBloom" => (t.Bloom, s.Linear),
-                "uDepth" or "uTrigDepth" => (t.Depth, s.Nearest),
-                "uHist" => (t.Hist, t.HistLinear ? s.Linear : s.Nearest),
-                "uVel" => (t.Vel, s.Linear),
-                "uReact" => (t.React, s.Linear),
-                "uWx" => (t.Wx, s.Linear),
-                "uGlow" => (t.Glow, s.Linear),
-                "uLut" => (t.Lut, s.Linear),
-                "uLutPrev" => (t.LutPrev, s.Linear),
-                "uMask" => (t.Mask, s.Linear),
-                "uEdges" => (t.Edges, s.Linear),
-                "uArea" => (t.Area, s.Linear),
-                "uSearch" => (t.Search, s.Nearest),
-                "uBlend" => (t.Weights, s.Linear),
-                "uVFogVol" => (AlloyRenderer.VkFogVolume, s.Linear),
-                "uOverlay" => (StageResources.VkOverlay, s.Linear),
-                _ => (default(ImageId), s.Linear),
-            };
-            if (i.IsNull) i = o.Type == "sampler3D" ? AlloyRenderer.VkStandIn3D : AlloyRenderer.VkStandIn2D;
-            img[n++] = new ImageBinding(o.Binding, i, smp);
-        }
-        return (n, engine, impulses);
-    }
-
-    /// <summary>Off-device: a post program that declares twenty samplers draws with all twenty bound, the stage the
-    /// levels' format builds declares that format, and the bloom structs match Rust's. Oracles: the twenty
-    /// hand-written declarations; the two storage qualifiers Vulkan spells the two formats, by hand; the sizes Rust
-    /// reports. The tile and the chain's sizes are Rust's (<c>cx_core::alloy::pass::post</c> tests).</summary>
+    /// <summary>Off-device: the stage the levels' format builds declares that format, and the bloom structs match
+    /// Rust's. Oracles: the two storage qualifiers Vulkan spells the two formats, by hand; the sizes Rust reports. The tile and the chain's sizes are Rust's (<c>cx_core::alloy::pass::post</c> tests).</summary>
     internal static bool SelfCheck(ExtenderLog log)
     {
         var check = new Checker(log, "PostChainVk.SelfCheck");
-        var p = new GuiVkProg { Opaques = new VkOpaque[20] };
-        for (uint i = 0; i < 20; i++) p.Opaques[i] = new VkOpaque($"uContent{i}", "sampler2D", 0, i, VkBindKind.Sampled);
-        Span<ImageBinding> img = stackalloc ImageBinding[SampledMax];
-        (int n, _, _) = Images(p, new Inputs(default), img);
-        check.Expect(n == 20 && img[19].Slot == 19, $"a post program's twenty samplers are all bound, not {n}");
         string src = ShaderStages.Source(PostChain.ShdBloomCs);
         string packed = BloomText(src, PackedColour.Packed, 16);
         string wide = BloomText(src, PackedColour.Wide, 16);
@@ -653,92 +450,19 @@ internal static unsafe partial class PostChainVk
     /// golden records several in one engine frame.</summary>
     internal static uint Gen => _s.Gen;
 
-    /// <summary>Post program <paramref name="p"/> translated and compiled. Null (logged) when a step refused.</summary>
-    internal static GuiVkProg? Program(VkBackend vk, in PostSource p, Action<GuiVkProg> locate, ExtenderLog log)
-    {
-        if (Text(in p, -1, log, out string why) is { } t) return GuiVkProg.Build(vk, t, $"post {p.Label}", locate, log);
-        log.Always($"PostChainVk: post {p.Label} -- {why}");
-        return null;
-    }
-
-    /// <summary>Two samplers <paramref name="fs"/> declares that <see cref="Units"/> puts on one unit, as
-    /// "uA and uB on unit n"; null when every one has its own. Two on one unit read whichever image binds last.</summary>
-    internal static string? SharedUnit(string fs)
-    {
-        var seen = new Dictionary<uint, string>();
-        foreach (string name in Unbound(fs))
-        {
-            if (!Units.TryGetValue(name, out uint u)) continue;
-            if (seen.TryGetValue(u, out string? other) && other != name) return $"{other} and {name} on unit {u}";
-            seen[u] = name;
-        }
-        return null;
-    }
-
-    /// <summary>The samplers <paramref name="fs"/> declares without a binding, in order: the names the host owes a
-    /// texture unit, which is every sampled declaration and no storage image.</summary>
-    private static IEnumerable<string> Unbound(string fs)
-    {
-        foreach ((_, string name, uint? binding, VkBindKind kind) in VkGlsl.Opaques(fs))
-            if (binding == null && kind == VkBindKind.Sampled) yield return name;
-    }
-
-    /// <summary>The first unit a content stage's own unbound sampler takes: past every unit Alloy names.</summary>
-    private const uint ContentUnitBase = 40;
-
-    /// <summary><see cref="Units"/>, plus a unit of its own for every sampler a content chain declares without a binding
-    /// and Alloy does not name -- the engine's <c>texUnit</c><i>n</i> set, which <see cref="Draw"/> binds by name.</summary>
-    internal static IReadOnlyDictionary<string, uint> UnitsFor(string fs)
-    {
-        Dictionary<string, uint>? extra = null;
-        uint next = ContentUnitBase;
-        foreach (string name in Unbound(fs))
-        {
-            if (Units.ContainsKey(name) || extra?.ContainsKey(name) == true) continue;
-            extra ??= new Dictionary<string, uint>(Units, StringComparer.Ordinal);
-            extra[name] = next++;
-        }
-        return extra ?? Units;
-    }
-
-    /// <summary><paramref name="p"/>'s pipeline into one <paramref name="f"/> attachment, adding under
-    /// <paramref name="add"/>; made on first ask, a null id (logged once) when the device refused it.</summary>
-    private static PipelineId Pipe(GuiVkProg p, Format f, Blend add, ExtenderLog? log)
-    {
-        long key = (long)f | (long)add << 32;
-        if (p.Pipes.TryGetValue(key, out PipelineId id)) return id;
-        var d = new PipelineDesc { Vs = p.Vs, Fs = p.Fs, Label = $"vk {p.Label} {f} {add}" };
-        d.Targets.ColorCount = 1;
-        d.Targets.Colors[0] = f;
-        d.Targets.Samples = 1;
-        if (add == Blend.Add) d.Blend[0] = new AttachmentBlend(true, BlendFactor.One, BlendFactor.One, BlendFactor.One, BlendFactor.One);
-        else if (add == Blend.Over)
-            d.Blend[0] = new AttachmentBlend(true, BlendFactor.SrcAlpha, BlendFactor.OneMinusSrcAlpha, BlendFactor.SrcAlpha, BlendFactor.OneMinusSrcAlpha);
-        else if (add == Blend.Fog)
-            d.Blend[0] = new AttachmentBlend(true, BlendFactor.One, BlendFactor.SrcAlpha, BlendFactor.Zero, BlendFactor.One);
-        id = _s.Dev!.CreatePipeline(in d);
-        if (id.IsNull) log?.Always($"PostChainVk: the device REFUSED pipeline {d.Label} (logged above) -- that post draw sits out");
-        p.Pipes[key] = id;
-        return id;
-    }
-
     /// <summary>The last record's level <paramref name="i"/>: its image and its sides.</summary>
     private static ImageId LevelImg(PostVkState s, int i) => new(s.Out.Level[i]);
     private static int LevelW(PostVkState s, int i) => s.Out.Size[i].W;
     private static int LevelH(PostVkState s, int i) => s.Out.Size[i].H;
 
-    /// <summary>A block of <paramref name="bytes"/> staged at <paramref name="at"/> runs past the frame's uniform buffer.</summary>
-    internal static bool UboOver(int at, int bytes) => at + bytes > UboBytes;
-
-    /// <summary>The device's samplers, block buffer and the chain's three programs, made once. A refusal is said
-    /// once and fails the frame: there is no other encode on Vulkan.</summary>
-    internal static bool Ensure(VkBackend vk, ExtenderLog log)
+    /// <summary>The device's samplers, the levels' format and which stages stand as shipped, settled once a device and shader
+    /// reload.</summary>
+    internal static void Ensure(VkBackend vk, ExtenderLog log)
     {
         PostVkState s = _s;
         if (s.Dev != vk) _s = s = new PostVkState { Dev = vk };
-        if (s.Tried) return !s.Failed;
+        if (s.Tried) return;
         s.Tried = true;
-        if (s.Ubo.IsNull) s.Ubo = vk.CreateBuffer(new BufferDesc(UboBytes, BufferUse.Uniform, MemoryKind.Upload, "vk post blocks"));
         if (s.Linear.IsNull) s.Linear = vk.CreateSampler(new SamplerDesc(Filter.Linear, Filter.Linear, MipMode.Nearest, Wrap.Clamp));
         if (s.Nearest.IsNull) s.Nearest = vk.CreateSampler(new SamplerDesc(Filter.Nearest, Filter.Nearest, MipMode.Nearest, Wrap.Clamp));
         if (s.Repeat.IsNull) s.Repeat = vk.CreateSampler(new SamplerDesc(Filter.Linear, Filter.Linear, MipMode.Linear, Wrap.Repeat));
@@ -746,19 +470,13 @@ internal static unsafe partial class PostChainVk
         if (s.BloomFmt == Format.Unknown) s.BloomFmt = PackedColour.Or16F(vk, BloomUse, "the bloom levels", log, BloomUnneeded);
         s.BloomStock = StockStage(PostChain.ShdBloomDownFs, "bloom downsample", log) && StockStage(PostChain.ShdBloomUpFs, "bloom upsample", log);
         s.ResolveStock = StockStage(PostChain.ShdResolveFs, "resolve", log) && ShaderResource.Override(PostChain.ShdResolveFs, null) == null;
-        s.Failed = s.Ubo.IsNull;
-        if (s.Failed)
-        {
-            log.Always("PostChainVk: the post programs' uniform block was REFUSED (logged above) -- the Vulkan frame cannot reach the screen");
-        }
-        return !s.Failed;
     }
 
-    /// <summary>No content override reaches post stage <paramref name="fsRef"/> or the full-screen vertex stage, as
-    /// <see cref="Make"/> would read the pair.</summary>
+    /// <summary>No content override reaches post stage <paramref name="fsRef"/> or the full-screen vertex stage, as a load
+    /// would read the pair.</summary>
     private static bool StockStage(string fsRef, string label, ExtenderLog log)
-        => ShaderTexts.Pair(PostChain.ShdPostVs, ShaderStages.Source(PostChain.ShdPostVs), fsRef, ShaderStages.Source(fsRef),
-                            log, $"PostChainVk {label}", out _, out _);
+        => RustHost.ShdPair(PostChain.ShdPostVs, ShaderStages.Source(PostChain.ShdPostVs), fsRef, ShaderStages.Source(fsRef),
+                            $"PostChainVk {label}", quiet: false, check: true) is (null, null, _);
 
     /// <summary>A post image of <paramref name="f"/> a pass renders and a later one samples, with
     /// <paramref name="extra"/> uses.</summary>

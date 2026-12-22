@@ -66,6 +66,7 @@ struct Seen {
     colors: Vec<(ImageId, u8)>,
     sampled: Vec<ImageBinding>,
     draws: usize,
+    plate: [i32; 4],
 }
 
 fn seen(out: &ResolveOut) -> Seen {
@@ -78,6 +79,7 @@ fn seen(out: &ResolveOut) -> Seen {
             Cmd::UpdateBuffer { bytes, .. } => v.block = bytes.to_vec(),
             Cmd::BeginRenderPass { colors, .. } => v.colors = colors.iter().map(|c| (c.image, c.load)).collect(),
             Cmd::BindSet { sampled, .. } => v.sampled = sampled.to_vec(),
+            Cmd::SetViewport(r) => v.plate = [r.x, r.y, r.w, r.h],
             Cmd::Draw(_) => v.draws += 1,
             _ => {}
         }
@@ -150,7 +152,27 @@ fn a_refused_program_fails_its_draws_only_and_a_refused_pipeline_skips_said_once
     assert_eq!(seen(&out).draws, 0);
     s.drop_programs(&dev);
     assert_eq!(rec(&mut s, &dev, &frame(SLOT_COVER)).status, status::NEED_PROGRAMS);
-    assert_eq!(s.load_reflected(&dev, 4, &d.source(&[], &[]), true), status::BAD_SLOT);
+    assert_eq!(s.load_reflected(&dev, 5, &d.source(&[], &[]), true), status::BAD_SLOT);
+}
+
+#[test]
+fn a_movie_clears_the_screen_and_fills_its_plate() {
+    let _serial = TEST_SERIAL.lock();
+    let dev = FakeDevice::new(1);
+    let mut s = AuxState::fresh(0);
+    let mut d = Decl::empty();
+    d.opaque("sampler2D", "uSrc", 10, BIND_SAMPLED);
+    assert_eq!(s.load_reflected(&dev, SLOT_MOVIE, &d.source(&bare(), &bare()), true), 0);
+    let mut f = frame(SLOT_MOVIE);
+    f.load = LoadOp::Clear as u8;
+    f.rect = [40, 60, 560, 240];
+    let out = rec(&mut s, &dev, &f);
+    assert_eq!((out.status, out.skipped, out.binds), (status::RECORDED, 0, 1));
+    let v = seen(&out);
+    assert_eq!((v.draws, v.block.len()), (1, 0));
+    assert_eq!(v.colors, [(INTO, LoadOp::Clear as u8)]);
+    assert_eq!(v.plate, [40, 60, 560, 240]);
+    assert_eq!(v.sampled.iter().map(|i| (i.slot, i.image)).collect::<Vec<_>>(), [(10, CUR)]);
 }
 
 #[test]
@@ -158,7 +180,7 @@ fn a_malformed_frame_records_nothing() {
     let _serial = TEST_SERIAL.lock();
     let dev = FakeDevice::new(1);
     let mut s = AuxState::fresh(0);
-    for f in [AuxFrame { into: ImageId::NULL, ..frame(0) }, AuxFrame { load: 9, ..frame(0) }, AuxFrame { rect: [0, 0, 4, 0], ..frame(0) }, frame(4)] {
+    for f in [AuxFrame { into: ImageId::NULL, ..frame(0) }, AuxFrame { load: 9, ..frame(0) }, AuxFrame { rect: [0, 0, 4, 0], ..frame(0) }, frame(5)] {
         assert_eq!(rec(&mut s, &dev, &f).status, status::FAILED);
     }
     assert_eq!(size_of::<AuxFrame>(), 272);

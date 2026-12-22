@@ -11,12 +11,12 @@ namespace CX.Framework;
 public static unsafe partial class RustHost
 {
     /// <summary>The one form a program is built in: every attachment its fragment stage writes (<c>Variant::PLAIN</c>).</summary>
-    private const uint ProgPlain = 0xff;
+    internal const uint ProgPlain = 0xff;
 
     private const uint ProgTextEmbedded = 1, ProgTextQuiet = 2, ProgTextFellBack = 2;
 
     /// <summary>The tables <see cref="ProgUnits"/> answers for.</summary>
-    internal const uint ProgUnitsWorld = 0, ProgUnitsGrass = 1, ProgUnitsSky = 2;
+    internal const uint ProgUnitsWorld = 0, ProgUnitsGrass = 1, ProgUnitsSky = 2, ProgUnitsPost = 4;
 
     /// <summary>What <see cref="ProgEdit"/> does to a fragment stage.</summary>
     internal const uint ProgEditBindless = 0, ProgEditDeferred = 1, ProgEditNoSunSoft = 2;
@@ -65,10 +65,15 @@ public static unsafe partial class RustHost
     internal static Dictionary<string, uint> ProgUnits(uint table)
     {
         RustP16GlslBuf buf = default;
-        int count = (int)cxrs_prog_units(table, &buf);
-        byte[] packed = TakeP16GlslBytes(buf);
+        cxrs_prog_units(table, &buf);
+        return ReadUnits(TakeP16GlslBytes(buf));
+    }
+
+    /// <summary>A binding table as Rust packs one, the reverse of <see cref="PackUnits"/>.</summary>
+    private static Dictionary<string, uint> ReadUnits(byte[] packed)
+    {
+        int pos = 0, count = (int)ReadPackU32(packed, ref pos);
         var units = new Dictionary<string, uint>(count, StringComparer.Ordinal);
-        int pos = 4;
         for (int i = 0; i < count; i++)
         {
             string name = ReadPackStr(packed, ref pos);

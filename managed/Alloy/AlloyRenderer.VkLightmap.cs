@@ -156,7 +156,7 @@ public sealed unsafe partial class AlloyRenderer
     }
 
     private static string VkLmFinal(string src, ExtenderLog log, string what)
-        => VanillaShader.Finish(ShaderTexts.Lib(src, log, what), log, what);
+        => VanillaShader.Finish(ShaderSource.Lib(src, log, what), log, what);
 
     /// <summary>One bake pass over <paramref name="draws"/> into the scratch planes of <paramref name="view"/>: coverage
     /// (<paramref name="step"/> 0, clearing the planes first) or light step <paramref name="step"/> of the page, its

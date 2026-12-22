@@ -48,7 +48,7 @@ internal static class TextureSlots
     /// <summary>The taa stage's history, post stack only -- after the world pass, so the probe and snapshot units
     /// are free on the same argument as <see cref="PostHdr"/>. The accumulate and the copy-out also read
     /// <see cref="PostDepth"/>. The aa stage's own tables take units of their own from
-    /// <c>PostChainVk.UnitsFor</c>, which names no unit this table does.</summary>
+    /// Rust's post table, which gives every sampler it does not name a unit past the named ones.</summary>
     internal const uint PostHist = 14;
     /// <summary>The taa accumulate's velocity. <see cref="SceneDepth"/>'s unit: no post program reads the scene depth,
     /// and every other post sampler, <see cref="PostOverlay"/> among them, sits below it.</summary>
@@ -452,6 +452,12 @@ internal static class TextureSlots
             check.Expect(VkPrograms.Units.TryGetValue(name, out uint at) && at == unit, $"Rust's binding table puts {name} on unit {unit}, where the pass binds it");
         for (int i = 0; i < MapSamplers.Length; i++)
             check.Expect(VkPrograms.Units.TryGetValue(MapSamplers[i], out uint at) && at == MapBase + (uint)i, $"Rust's binding table puts {MapSamplers[i]} on unit {MapBase + i}");
+        Dictionary<string, uint> post = RustHost.ProgUnits(RustHost.ProgUnitsPost);
+        foreach ((string name, uint unit) in (ReadOnlySpan<(string, uint)>)
+                 [("uSrc", PostHdr), ("uHdr", PostHdr), ("uCur", PostHdr), ("uMask", PostHdr), ("texFBColor", PostHdr), ("uBloom", PostBloom),
+                  ("uReact", PostReact), ("uWx", PostWx), ("uDepth", PostDepth), ("texFBDepth", PostDepth), ("uOverlay", PostOverlay),
+                  ("uHist", PostHist), ("uGlow", PostGlow), ("uVel", PostVel), ("uLut", PostLut), ("uLutPrev", PostLutPrev)])
+            check.Expect(post.TryGetValue(name, out uint at) && at == unit, $"Rust's post table puts {name} on unit {unit}");
         check.Expect(GrassField.VkUnits["uPushTex"] == GrassPush && GrassField.VkUnits["uGround"] == GrassGround && GrassField.VkUnits["uSunDynShadow"] == SunShadowDynGrass,
           "the grass stages' own units are the pass's");
         check.Expect(VkPrograms.SkyUnits["texUnit1"] == MapBase && VkPrograms.SkyUnits["texUnitNoise"] == (uint)FrameSnapshot.NoiseUnit
