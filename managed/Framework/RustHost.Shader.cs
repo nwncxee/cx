@@ -147,7 +147,7 @@ public static unsafe partial class RustHost
     internal const uint ShdKindState = 0, ShdKindShd = 1, ShdKindLook = 2, ShdKindFresh = 3, ShdKindEngine = 4, ShdKindWinner = 5;
 
     /// <summary>What a <see cref="ShdReader"/> says beside its bytes: <c>SAYS_*</c>, <c>cx_alloy/src/programs/source.rs</c>.</summary>
-    internal const uint ShdSaysKeep = 1, ShdSaysRetry = 2, ShdSaysModules = 4, ShdSaysUp = 8, ShdSaysBridge = 0x10, ShdSaysHost = 0x20,
+    internal const uint ShdSaysKeep = 1, ShdSaysRetry = 2, ShdSaysModules = 4, ShdSaysUp = 8, ShdSaysBridge = 0x10, ShdSaysHost = 0x20,   // not-an-offset: answer bits
                         ShdSaysStub = 0x40, ShdSaysOnDisk = 0x80, ShdSaysNoEngine = 0x100, ShdSaysContent = 0x200;
 
     /// <summary>Reads the resource chain for Rust: the bytes behind <paramref name="name"/>, null for none, the content edge

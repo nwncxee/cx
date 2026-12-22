@@ -87,7 +87,7 @@ internal sealed class ProgLoaded
 public static unsafe partial class RustHost
 {
     /// <summary>A load's answer for a slot with no text for this module (<c>slots::NOTHING</c>).</summary>
-    internal const uint ProgNothing = 0x100;
+    internal const uint ProgNothing = 0x100;   // not-an-offset: an answer no refusal code reaches
 
     /// <summary><c>cx_alloy::PASS_OWNED</c>: no pass, the dispatches of <see cref="ProgOwned"/>.</summary>
     internal const byte PassOwned = 71;

@@ -11,7 +11,7 @@ namespace CX.Framework;
 public static unsafe partial class RustHost
 {
     /// <summary>The one form a program is built in: every attachment its fragment stage writes (<c>Variant::PLAIN</c>).</summary>
-    internal const uint ProgPlain = 0xff;
+    internal const uint ProgPlain = 0xff;   // not-an-offset: a form number
 
     private const uint ProgTextEmbedded = 1, ProgTextQuiet = 2, ProgTextFellBack = 2;
 
