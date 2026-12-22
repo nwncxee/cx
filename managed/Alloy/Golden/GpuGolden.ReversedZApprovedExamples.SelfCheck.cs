@@ -127,7 +127,7 @@ internal static partial class GpuGolden
                         + "    vec2 c = vec2(k == 1 || k == 2 || k == 4 ? 1.0 : 0.0, k == 2 || k == 4 || k == 5 ? 1.0 : -1.0);\n"
                         + "    vId = float(q + 1);\n    gl_Position = vec4(c.x - float(1 - q), c.y, q == 0 ? 0.5 : -0.5, 1.0);\n}\n";
         (ShaderId Vs, ShaderId Fs) gui = ZModules(vk, VkGlsl.Translate(vs, ZFs, new Dictionary<string, uint>()), "golden E5 gui", log);
-        CasterPass.VkCastProg? cast = CasterPass.VkCastBuild(vk, vs, ZFs, "golden E5 caster", log);
+        CasterPass.VkCastProg? cast = CasterPass.VkCastOf(vk, SlotPrograms.Pair(vk, "golden E5 caster", vs, ZFs, new Dictionary<string, uint> { ["uTex"] = 0 }, RustHost.ProgGetGlDepth));
         check.Expect(!gui.Vs.IsNull && cast != null, "E5: the GUI or caster stage did not build (logged above)");
         foreach ((string who, ShaderId v, ShaderId f) in (ReadOnlySpan<(string, ShaderId, ShaderId)>)
                  [("GUI", gui.Vs, gui.Fs), ("caster", cast?.Vs ?? default, cast?.Fs ?? default)])
@@ -141,7 +141,7 @@ internal static partial class GpuGolden
             check.Expect(left == 0.75f && right == 0.25f, $"E5: the {who} stage's clip z 0.5 / -0.5 landed at {left} / {right}, not 0.75 / 0.25");
         }
         vk.Destroy(gui.Vs); vk.Destroy(gui.Fs);
-        if (cast != null) { vk.Destroy(cast.Vs); vk.Destroy(cast.Fs); }
+        CasterPass.VkCastFree(vk, ref cast);
     }
 
     /// <summary>The fixture's fragment stage: the quad's id and its window depth.</summary>

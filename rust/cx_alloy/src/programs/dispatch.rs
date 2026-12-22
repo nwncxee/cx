@@ -345,7 +345,7 @@ pub fn climb(
 
 /// Hands one program to the pass, or to the seam when it is set; with neither a device nor a seam it is refused.
 fn hand(dev: Option<&impl PassDevice>, pass: u8, slot: u32, o: &Offer) -> u8 {
-    if let Some(code) = slots::seam(pass, slot, o.label, o.a, o.b, o.last) {
+    if let Some(code) = slots::seam_slot(pass, slot, o.label, o.a, o.b, o.last) {
         return code;
     }
     let Some(dev) = dev else { return Refusal::BadArg.code() };
@@ -355,7 +355,7 @@ fn hand(dev: Option<&impl PassDevice>, pass: u8, slot: u32, o: &Offer) -> u8 {
 
 /// Makes a pipeline of `o` for a caller that owns it, as the pass's own load would.
 pub(super) fn own(dev: Option<&impl PassDevice>, pass: u8, slot: u32, o: &Offer, pipe: &mut PipelineId) -> u8 {
-    if let Some(code) = slots::seam(pass, slot, o.label, o.a, o.b, o.last) {
+    if let Some(code) = slots::seam_slot(pass, slot, o.label, o.a, o.b, o.last) {
         return code;
     }
     let refused = Refusal::BadArg.code();

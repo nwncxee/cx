@@ -79,25 +79,21 @@ public sealed unsafe partial class AlloyRenderer
             return false;
         }
         s.MotionTried = true;
-        VkProg? p = BuildWxMotionProg(vk, s, VkPrograms.Text(VkPrograms.Effect.RainMotion, log, embeddedOnly: s.RainEmbedded), log);
+        VkProg? p = VkGet(vk, VkPrograms.Effect.RainMotion, m => VkWxMotionReady(vk, s, m), embeddedOnly: s.RainEmbedded);
         s.Motion = p;
         if (p == null)
             log.Always("AlloyRenderer: the Vulkan precipitation velocity was REFUSED (logged above) -- rain keeps the ground's vectors this session");
         return p != null;
     }
 
-    private static VkProg? BuildWxMotionProg(VkBackend vk, VkWxState s, VkProgramText t, ExtenderLog log)
+    private static bool VkWxMotionReady(VkBackend vk, VkWxState w, VkProg p)
     {
-        VkProg? p = VkBuild(vk, t, "weather velocity", true, log);
-        if (p == null) return null;
-        VkWxState w = s;
         LooseBlock.Resolve(p.Names, () =>
         {
             w.ML = Weather.VkLocs();
             w.MVp = LooseBlock.Loc("uVp"); w.MPrevVp = LooseBlock.Loc("uPrevVP");
             w.MJitter = LooseBlock.Loc("uJitter"); w.MSize = LooseBlock.Loc("uSize");
         });
-        if (!VkWorldPlainPipeline(vk, p, true, VkTargets.Velocity)) { VkProgFree(vk, p); return null; }
-        return p;
+        return VkWorldPlainPipeline(vk, p, true, VkTargets.Velocity);
     }
 }

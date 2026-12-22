@@ -4,9 +4,8 @@
 //!
 //! # What stays in the shim, and the seam
 //!
-//! - **Programs.** Text resolution, translation, SPIR-V and the shader modules stay in `VkPrograms`/`VkBuild`; so
-//!   does the program's reflected loose block (`VkProg.Block`, filled through `LooseBlock`) until reflected
-//!   programs move here. The shim registers a built program once ([`ColourState::add`], C#
+//! - **Programs.** Their texts and modules are Rust's ([`crate::programs::graphics`]); the program's loose block
+//!   (`VkProg.Block`, filled through `LooseBlock`) stays in the shim until what fills it moves. The shim registers a built program once ([`ColourState::add`], C#
 //!   `AlloyRenderer.VkRustProg`) and removes it in `VkProgFree`; Rust owns its pipelines from then.
 //! - **Bind plan.** `VkBindPlan.Build` still reads the reflected declarations, once per program; the plan reaches
 //!   Rust as numbers ([`PlanEntry`]) when the program is registered, so the C# and Rust binds never disagree.

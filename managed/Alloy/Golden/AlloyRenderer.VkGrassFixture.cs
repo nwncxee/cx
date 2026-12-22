@@ -60,7 +60,7 @@ public sealed unsafe partial class AlloyRenderer
         try
         {
             if (!VkFixtureEnsure(vk, side, side, log)) { why = "the colour pass refused"; return null; }
-            p = VkBuild(vk, WorldDepth.Translate(GrassFixtureVs(), GrassFixtureFs, new Dictionary<string, uint>()), "golden grass", false, log);
+            p = VkProgOf(vk, SlotPrograms.Pair(vk, "golden grass", GrassFixtureVs(), GrassFixtureFs, new Dictionary<string, uint>()), lit: false);
             if (p == null) { why = "the fixture program was refused"; return null; }
             var cmds = new GrassFixtureCmd[GrassFixturePlan.Length];
             uint first = 0;

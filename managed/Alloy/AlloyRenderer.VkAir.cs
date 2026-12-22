@@ -406,7 +406,7 @@ public sealed unsafe partial class AlloyRenderer
             s.Dust = VkDefLoaded(vk, RustHost.PassAir, RustHost.AirSlotDust);
             if (s.DustUpProg == null)
             {
-                s.DustUpProg = VkAirBuildGfx(vk, VkPrograms.Effect.AirDustUp, "vk air dust up", log);
+                s.DustUpProg = VkGet(vk, VkPrograms.Effect.AirDustUp);
                 if (s.DustUpProg is VkProg up && VkRustProg(vk, up) == 0) { VkProgFree(vk, up); s.DustUpProg = null; }
             }
             if (s.Dust != null)
@@ -455,7 +455,7 @@ public sealed unsafe partial class AlloyRenderer
     {
         if (g.Prog != null) return true;
         if (g.Failed) return false;
-        VkProg? p = VkAirBuildGfx(vk, id, label, log);
+        VkProg? p = VkGet(vk, id);
         if (p != null)
         {
             LooseBlock.Resolve(p.Names, () =>
@@ -482,17 +482,12 @@ public sealed unsafe partial class AlloyRenderer
         return false;
     }
 
-    private static VkProg? VkAirBuildGfx(VkBackend vk, VkPrograms.Effect id, string label, ExtenderLog log)
-        => VkBuild(vk, VkPrograms.Text(id, log), label, false, log);
-
     /// <summary>Device check helper for golden verification: builds an air graphics program and destroys it cleanly.</summary>
-    internal static bool VkAirGfxBuildCheck(VkBackend vk, VkPrograms.Effect id, string label, ExtenderLog log)
+    internal static bool VkAirGfxBuildCheck(VkBackend vk, VkPrograms.Effect id)
     {
-        VkProg? p = VkAirBuildGfx(vk, id, label, log);
-        if (p == null) return false;
-        vk.Destroy(p.Vs);
-        vk.Destroy(p.Fs);
-        return true;
+        VkProg? p = VkGet(vk, id);
+        VkProgFree(vk, p);
+        return p != null;
     }
 
     /// <summary>A list's loose block staged and its draw <paramref name="d"/> filled for Rust, its reads added to

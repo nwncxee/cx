@@ -151,12 +151,13 @@ public sealed unsafe partial class AlloyRenderer
         string key = $"{(natVs ? StageResources.Prefix : "")}{vs}/{(natFs ? StageResources.Prefix : "")}{fs}";
         if (k.Hosted.TryGetValue(key, out VkProg? hit)) return hit;
         VkProg? p = null;
-        if (VkPrograms.SkyText(vs, fs, natVs, natFs, stageVs, stageFs, log, out ContentStage.Param[] skyParams) is { } t && _vkSky.Dev is { } dev)
+        if (VkPrograms.SkyPair(vs, fs, natVs, natFs, stageVs, stageFs, log) is { } t && _vkSky.Dev is { } dev)
         {
-            p = VkBuild(dev, t, $"sky {key}", lit: false, log);
+            if (t.Error != null) log.Always($"AlloyRenderer: the Vulkan sky {key} program did not translate -- {t.Error}");
+            else p = VkProgOf(dev, SlotPrograms.Pair(dev, $"sky {key}", t.Vs, t.Fs, t.Units, RustHost.ProgGetExact), lit: false);
             if (p != null)
             {
-                VkAttachSkyParams(p, skyParams);
+                VkAttachSkyParams(p, t.Params);
                 int sa = natVs && stageVs >= 0 ? stageVs : (natFs ? stageFs : -1);
                 int sb = natVs && stageVs >= 0 && natFs && stageFs >= 0 ? stageFs : -1;
                 if (sa >= 0) VkStageAttach(p, sa, sb);

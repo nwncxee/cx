@@ -234,14 +234,7 @@ public sealed unsafe partial class AlloyRenderer
     {
         VkFluidWaterState s = _vkFluid;
         if (s.Dev != vk) return;
-        if (contentEdge && s.WaterProg != null && _log != null)
-        {
-            VkProgramText t = VkPrograms.Text(VkPrograms.Id.WaterFluid, _log, embeddedOnly: false);
-            if (t.Error == null
-                && string.Equals(s.WaterProg.SrcVs, t.Vs, StringComparison.Ordinal)
-                && string.Equals(s.WaterProg.SrcFs, t.Fs, StringComparison.Ordinal))
-                return;
-        }
+        if (contentEdge && s.WaterProg != null && (RustHost.ProgCurrent(vk.Handle, s.WaterProg.Handle, VkGlsl.ScalarBlocks) & RustHost.ProgCurrentVk) != 0) return;
         VkProgFree(vk, s.WaterProg); s.WaterProg = null;
         if (contentEdge) return;
         VkDefStageFree(vk, ref s.FftInitCs);
@@ -510,7 +503,7 @@ public sealed unsafe partial class AlloyRenderer
                 new(3, 1, VertexType.Float, 32),
             ], FluidSubdivVertBytes, "vk fluid subdiv water"));
         if (s.WaterProg != null) return !s.LinearClamp.IsNull && !s.LinearRepeat.IsNull && !s.SubdivLayout.IsNull;
-        s.WaterProg = VkBuild(vk, VkPrograms.Id.WaterFluid, log);
+        s.WaterProg = VkGet(vk, VkPrograms.Id.WaterFluid);
         if (s.WaterProg == null || s.LinearClamp.IsNull || s.LinearRepeat.IsNull || s.SubdivLayout.IsNull)
         {
             VkProgFree(vk, s.WaterProg); s.WaterProg = null;
@@ -1964,7 +1957,7 @@ public sealed unsafe partial class AlloyRenderer
         }
         if (s.ObsSolidProg == null && !s.ObsSolidFailed)
         {
-            s.ObsSolidProg = VkBuild(vk, VkPrograms.Id.FluidObs, log);
+            s.ObsSolidProg = VkGet(vk, VkPrograms.Id.FluidObs);
             if (s.ObsSolidProg == null)
             {
                 s.ObsSolidFailed = true;
@@ -3250,7 +3243,7 @@ public sealed unsafe partial class AlloyRenderer
     {
         if (s.PartProg != null) return true;
         if (s.PartFailed) return false;
-        VkProg? p = VkBuild(vk, VkPrograms.Text(VkPrograms.Effect.FluidSplash, log), "fluid splash", false, log);
+        VkProg? p = VkGet(vk, VkPrograms.Effect.FluidSplash);
         if (p != null)
         {
             LooseBlock.Resolve(p.Names, () =>
@@ -3485,7 +3478,7 @@ public sealed unsafe partial class AlloyRenderer
     {
         if (s.UnderProg != null) return true;
         if (s.UnderFailed) return false;
-        VkProg? p = VkBuild(vk, VkPrograms.Text(VkPrograms.Effect.FluidUnderwater, log), "fluid underwater", false, log);
+        VkProg? p = VkGet(vk, VkPrograms.Effect.FluidUnderwater);
         if (p != null)
         {
             LooseBlock.Resolve(p.Names, () =>

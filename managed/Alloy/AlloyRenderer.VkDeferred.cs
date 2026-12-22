@@ -424,8 +424,8 @@ public sealed unsafe partial class AlloyRenderer
     /// <summary>Ensure a lazy G-buffer variant (<see cref="VkPrograms.Id.LitDeferredNoSun"/> or
     /// <see cref="VkPrograms.Id.LitDeferredNoSoft"/>) matches the current <see cref="VkPrograms.Id.LitDeferred"/>
     /// instance and is compiled on <paramref name="vk"/>.</summary>
-    private static bool VkDefGbufProgReady(VkBackend vk, VkColourState s, VkPrograms.Id id, string label,
-                                           ref VkProg? prog, ref VkProg? baseProg, ref bool failed, ExtenderLog log)
+    private static bool VkDefGbufProgReady(VkBackend vk, VkColourState s, VkPrograms.Id id, ref VkProg? prog, ref VkProg? baseProg,
+                                           ref bool failed)
     {
         VkProg? curBase = s.Progs[(int)VkPrograms.Id.LitDeferred];
         if (baseProg != curBase)
@@ -437,29 +437,8 @@ public sealed unsafe partial class AlloyRenderer
         }
         if (prog == null && !failed)
         {
-            VkProgramText t = VkPrograms.Text(id, log);
-            VkProg? p = VkBuild(vk, t, label, true, log);
-            bool usedFallback = false;
-            if (p == null)
-            {
-                VkProgramText emb = VkPrograms.Text(id, log, embeddedOnly: true);
-                if (emb.Vs != t.Vs || emb.Fs != t.Fs)
-                {
-                    p = VkBuild(vk, emb, label, true, log);
-                    usedFallback = p != null;
-                }
-            }
-            if (p != null)
-            {
-                p.Id = id;
-                p.Deferred = true;
-                p.Embedded = usedFallback;
-                prog = p;
-            }
-            else
-            {
-                failed = true;
-            }
+            prog = VkGet(vk, id);
+            failed = prog == null;
         }
         return prog != null;
     }
@@ -467,20 +446,18 @@ public sealed unsafe partial class AlloyRenderer
 
     /// <summary>Ensure the sun-stripped G-buffer program (<see cref="VkPrograms.Id.LitDeferredNoSun"/>) is ready
     /// on <paramref name="vk"/> (used for dry/rain nights with zero sun diffuse without launching <c>cx_defsun_cs</c>).</summary>
-    private static bool VkDefNoSunGbufReady(VkBackend vk, VkColourState s, ExtenderLog log)
+    private static bool VkDefNoSunGbufReady(VkBackend vk, VkColourState s)
     {
         VkDeferredState d = VkDefOn(vk);
-        return VkDefGbufProgReady(vk, s, VkPrograms.Id.LitDeferredNoSun, "LitDeferredNoSun",
-                                  ref d.SunGbuf, ref d.SunGbufBase, ref d.SunGbufFailed, log);
+        return VkDefGbufProgReady(vk, s, VkPrograms.Id.LitDeferredNoSun, ref d.SunGbuf, ref d.SunGbufBase, ref d.SunGbufFailed);
     }
 
     /// <summary>Ensure the <c>CX_SUN_SOFT</c>-stripped G-buffer program (<see cref="VkPrograms.Id.LitDeferredNoSoft"/>)
     /// is ready on <paramref name="vk"/> (used whenever <c>CascadeCount == 0</c> and inline sun or snow probe terms remain active).</summary>
-    private static bool VkDefNoSoftGbufReady(VkBackend vk, VkColourState s, ExtenderLog log)
+    private static bool VkDefNoSoftGbufReady(VkBackend vk, VkColourState s)
     {
         VkDeferredState d = VkDefOn(vk);
-        return VkDefGbufProgReady(vk, s, VkPrograms.Id.LitDeferredNoSoft, "LitDeferredNoSoft",
-                                  ref d.NoSoftGbuf, ref d.NoSoftGbufBase, ref d.NoSoftGbufFailed, log);
+        return VkDefGbufProgReady(vk, s, VkPrograms.Id.LitDeferredNoSoft, ref d.NoSoftGbuf, ref d.NoSoftGbufBase, ref d.NoSoftGbufFailed);
     }
 
     /// <summary>Ensure both the dedicated deferred sun compute pass and the sun-stripped G-buffer program are ready
@@ -489,8 +466,7 @@ public sealed unsafe partial class AlloyRenderer
     {
         VkDeferredState d = VkDefOn(vk);
         if (!VkDefEnsure(vk, d, RustHost.DefWantSun) || (d.Ready & RustHost.DefWantSun) == 0) return false;
-        return VkDefGbufProgReady(vk, s, VkPrograms.Id.LitDeferredNoSun, "LitDeferredNoSun",
-                                  ref d.SunGbuf, ref d.SunGbufBase, ref d.SunGbufFailed, log);
+        return VkDefGbufProgReady(vk, s, VkPrograms.Id.LitDeferredNoSun, ref d.SunGbuf, ref d.SunGbufBase, ref d.SunGbufFailed);
     }
 
     /// <summary>The consumers of the three surface records: the walk, its shadow pass, mover debt, the baked

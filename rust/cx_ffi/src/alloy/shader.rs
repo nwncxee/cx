@@ -77,6 +77,16 @@ pub extern "C" fn cxrs_shd_edge() {
     chain::edge();
 }
 
+/// Whether override regions keep their stub for the rest of the module, a content copy in one having broken a program: set for
+/// `set` 1, cleared for 0, only read for anything else. What it was. **Thread:** any.
+#[unsafe(no_mangle)]
+pub extern "C" fn cxrs_shd_stub(set: u8) -> u8 {
+    u8::from(match set {
+        0 | 1 => chain::set_stub(set == 1),
+        _ => chain::stubbed(),
+    })
+}
+
 /// Embedded file `name` (`cx_ownlit_fs.glsl`) into `*out` (freed with `cxrs_p16_glsl_buf_free`), its includes spliced
 /// when `expand` is set. 1 when there is such a file; `expand` logs one that is missing.
 ///

@@ -186,6 +186,8 @@ pub const PASS_HIGHLIGHT: u8 = 65;
 pub const PASS_GUI: u8 = 70;
 /// No pass: the dispatches the shim still records, each a pipeline of its own ([`programs::slots::Form::Owned`]).
 pub const PASS_OWNED: u8 = 71;
+/// No pass: the table's programs, in the slots their ids number ([`programs::graphics`]).
+pub const PASS_PROGRAMS: u8 = 72;
 
 /// Loads one dispatch slot of `pass`. 0 or a refusal code; [`status::BAD_SLOT`] for an unknown pass or slot.
 pub fn load_program(dev: &impl PassDevice, pass: u8, slot: u8, o: &programs::dispatch::Offer) -> u8 {
@@ -295,12 +297,20 @@ pub fn forget_device(key: usize) {
     fsr::FSR.lock().forget(key);
     lut::LUT.lock().forget(key);
     gui::GUI.lock().forget(key);
+    programs::graphics::GRAPHICS.lock().forget(key);
 }
 
 /// Serialises tests that share the process-wide owners (a test module, so the statics gate does not count it).
 #[cfg(test)]
 mod serial {
     pub(crate) static TEST_SERIAL: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    /// [`TEST_SERIAL`] held on the game's thread, whichever test claimed it last.
+    pub(crate) fn as_game() -> std::sync::MutexGuard<'static, ()> {
+        let held = TEST_SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        crate::programs::source::claim_game_thread();
+        held
+    }
 }
 #[cfg(test)]
-pub(crate) use serial::TEST_SERIAL;
+pub(crate) use serial::{TEST_SERIAL, as_game};

@@ -139,9 +139,9 @@ public sealed unsafe partial class AlloyRenderer
                         && VkDefSunReady(vk, s, log);
         bool noSunGbuf = !sunDeferred && gbuf && !_capturing && viz == 0 && !hasSunDiffuse
                       && Weather.Viz.V == 0
-                      && VkDefNoSunGbufReady(vk, s, log);
+                      && VkDefNoSunGbufReady(vk, s);
         bool noSoftGbuf = !sunDeferred && !noSunGbuf && gbuf && !_capturing && viz == 0 && !hasCascades
-                       && VkDefNoSoftGbufReady(vk, s, log);
+                       && VkDefNoSoftGbufReady(vk, s);
         _vkdef.SunActive = sunDeferred;
         _vkdef.SunGbufActive = sunDeferred || noSunGbuf;
         _vkdef.NoSoftGbufActive = noSoftGbuf;

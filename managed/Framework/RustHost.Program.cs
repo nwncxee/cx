@@ -5,6 +5,42 @@ using System.Text;
 
 namespace CX.Framework;
 
+/// <summary>How a request for a program went (<c>ProgGot</c>, <c>cx_ffi/src/alloy/program.rs</c>).</summary>
+[StructLayout(LayoutKind.Sequential)]
+internal struct RustProgGot
+{
+    public ulong Handle;
+    public RustP16GlslBuf Lost;
+    public uint Says;
+}
+
+/// <summary>What a program declares (<c>ProgLayoutOut</c>, <c>cx_ffi/src/alloy/program.rs</c>).</summary>
+[StructLayout(LayoutKind.Sequential)]
+internal unsafe struct RustProgLayoutOut
+{
+    public RustP16GlslBuf Label, Declared, Layout;
+    public fixed uint Shaders[5];
+    public uint Writes;
+}
+
+/// <summary>How a request for a program went: its handle in Rust, 0 when refused (said there); whether there is a program at
+/// all, which the self-checks' seam takes with no device to hold it; whether it is of the shipped stages; the name each lost
+/// override is counted under.</summary>
+internal readonly record struct ProgGot(ulong Handle, bool Made, bool Embedded, string[] Lost);
+
+/// <summary>What a program in Rust declares: its modules (vertex, fragment, task, mesh, geometry; 0 for none), its images and
+/// blocks, its loose block as <see cref="ProgLoaded"/> has one, and the optional attachments it writes
+/// (<c>RustHost.ProgWrites*</c>).</summary>
+internal sealed class ProgView
+{
+    public string Label = "";
+    public RustP16GlslProgram Declares = new();
+    public int BlockBytes;
+    public ProgField[] Fields = [];
+    public readonly uint[] Shaders = new uint[5];
+    public uint Writes;
+}
+
 /// <summary>The program table in Rust (<c>cx_core::alloy::shader::program</c>): what each program is made of, its text as
 /// Vulkan GLSL, the binding tables and the text edits. <see cref="ProgText"/> is the game thread's unless it asks for the
 /// shipped text; the rest runs on any.</summary>
@@ -21,6 +57,37 @@ public static unsafe partial class RustHost
     /// <summary>What <see cref="ProgEdit"/> does to a fragment stage.</summary>
     internal const uint ProgEditBindless = 0, ProgEditDeferred = 1, ProgEditNoSunSoft = 2;
 
+    /// <summary>How <see cref="ProgGet"/> asks: the shipped stages alone; no going back to them when an override does not
+    /// build. How <see cref="ProgBuild"/> translates: GL's window depth kept; the wash's pull; the fragment stage exact.</summary>
+    internal const uint ProgGetEmbedded = 2, ProgGetNoFallback = 4, ProgGetGlDepth = 8, ProgGetPull = 16, ProgGetExact = 32;   // not-an-offset: flags
+
+    private const uint ProgGotMade = 1, ProgGotEmbedded = 2;
+
+    /// <summary><see cref="ProgCurrent"/>: the text as GL would compile it is the program's; it as Vulkan GLSL is; an override
+    /// broke the program's own contract.</summary>
+    internal const uint ProgCurrentGl = 1, ProgCurrentVk = 2, ProgCurrentFellBack = 4;
+
+    /// <summary><see cref="ProgView.Writes"/>: the reflection record, the reactive mask, the deferred foliage's layers.</summary>
+    internal const uint ProgWritesReflection = 1, ProgWritesReactive = 2, ProgWritesFoliage = 4;
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    private static extern void cxrs_prog_get(nint dev, uint id, uint variant, uint flags, ulong held, RustProgGot* outGot);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    private static extern void cxrs_prog_next(nint dev, ulong handle, uint flags, RustProgGot* outGot);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    private static extern void cxrs_prog_build(nint dev, RustShdText* texts, byte* units, nuint unitsLen, uint flags, RustProgGot* outGot);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    private static extern byte cxrs_prog_free(nint dev, ulong handle);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    private static extern uint cxrs_prog_current(nint dev, ulong handle, uint flags);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    private static extern byte cxrs_prog_layout(nint dev, ulong handle, RustProgLayoutOut* outLayout);
+
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern uint cxrs_prog_text(uint id, uint variant, uint flags, RustP16GlslBuf* outText);
 
@@ -32,6 +99,70 @@ public static unsafe partial class RustHost
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern byte cxrs_prog_edit(uint edit, RustShdText* texts, RustP16GlslBuf* outText);
+
+    /// <summary>Builds program <paramref name="id"/> on <paramref name="dev"/> as <paramref name="flags"/> ask
+    /// (<c>ProgGet*</c>). <paramref name="held"/>, a program this one may stand in for, is answered itself while its text is still
+    /// the one asked for, and else stays the caller's. The game's thread, as every call here that takes a device.</summary>
+    internal static ProgGot ProgGet(nint dev, uint id, uint flags, ulong held, bool scalarBlocks)
+    {
+        RustProgGot g = default;
+        cxrs_prog_get(dev, id, ProgPlain, flags | (scalarBlocks ? ProgScalarBlocks : 0), held, &g);
+        return TakeGot(in g);
+    }
+
+    /// <summary>The program after <paramref name="handle"/>, one whose pipeline the device refused and which this frees.</summary>
+    internal static ProgGot ProgNext(nint dev, ulong handle, bool scalarBlocks)
+    {
+        RustProgGot g = default;
+        cxrs_prog_next(dev, handle, scalarBlocks ? ProgScalarBlocks : 0, &g);
+        return TakeGot(in g);
+    }
+
+    /// <summary>Builds a pair whose text the caller has, translated as <paramref name="flags"/> say.</summary>
+    internal static ProgGot ProgBuild(nint dev, string label, string vs, string fs, IReadOnlyDictionary<string, uint> units, uint flags, bool scalarBlocks)
+    {
+        byte[] l = Encoding.UTF8.GetBytes(label), v = Encoding.UTF8.GetBytes(vs), f = Encoding.UTF8.GetBytes(fs), u = PackUnits(units);
+        RustProgGot g = default;
+        fixed (byte* lp = l) fixed (byte* vp = v) fixed (byte* fp = f) fixed (byte* up = u)
+        {
+            RustShdText* texts = stackalloc RustShdText[3] { Lend(lp, l), Lend(vp, v), Lend(fp, f) };
+            cxrs_prog_build(dev, texts, up, (nuint)u.Length, flags | (scalarBlocks ? ProgScalarBlocks : 0), &g);
+        }
+        return TakeGot(in g);
+    }
+
+    private static ProgGot TakeGot(in RustProgGot g)
+    {
+        string lost = TakeP16GlslString(g.Lost);
+        ShdRethrow();
+        return new ProgGot(g.Handle, (g.Says & ProgGotMade) != 0, (g.Says & ProgGotEmbedded) != 0, lost.Split('\n', StringSplitOptions.RemoveEmptyEntries));
+    }
+
+    /// <summary>Frees a program and its modules; the pipelines made of them are their makers'.</summary>
+    internal static void ProgFree(nint dev, ulong handle) => cxrs_prog_free(dev, handle);
+
+    /// <summary>Whether a program's text is still what the resource chain gives (<c>ProgCurrent*</c>).</summary>
+    internal static uint ProgCurrent(nint dev, ulong handle, bool scalarBlocks)
+    {
+        uint says = cxrs_prog_current(dev, handle, scalarBlocks ? ProgScalarBlocks : 0);
+        ShdRethrow();
+        return says;
+    }
+
+    /// <summary>What a program declares; null for one that is not held on <paramref name="dev"/>.</summary>
+    internal static ProgView? ProgLayout(nint dev, ulong handle)
+    {
+        RustProgLayoutOut o = default;
+        if (cxrs_prog_layout(dev, handle, &o) == 0) return null;
+        byte[] layout = TakeP16GlslBytes(o.Layout);
+        var v = new ProgView
+        {
+            Label = TakeP16GlslString(o.Label), Declares = UnpackProgram(TakeP16GlslBytes(o.Declared)), Writes = o.Writes,
+            BlockBytes = LayoutBytes(layout), Fields = LayoutFields(layout),
+        };
+        for (int i = 0; i < v.Shaders.Length; i++) v.Shaders[i] = o.Shaders[i];
+        return v;
+    }
 
     /// <summary>Program <paramref name="id"/>'s stages as GL would compile them, a mesh program's in its task and mesh
     /// fields; the error says why there are none. <paramref name="fellBack"/>: an override broke the program's own contract

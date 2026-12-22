@@ -55,8 +55,12 @@ pub struct Lent {
 }
 
 impl Lent {
-    fn of(s: &str) -> Self {
-        Self { ptr: s.as_ptr(), len: s.len() }
+    pub(super) fn of(s: &str) -> Self {
+        Self::bytes(s.as_bytes())
+    }
+
+    pub(super) fn bytes(b: &[u8]) -> Self {
+        Self { ptr: b.as_ptr(), len: b.len() }
     }
 }
 
@@ -102,8 +106,6 @@ pub const SAYS_UP: u32 = 8;
 pub const SAYS_BRIDGE: u32 = 0x10;
 /// Content regions are translated (`alloy.hostfs`).
 pub const SAYS_HOST: u32 = 0x20;
-/// Override regions keep their stub until the module changes.
-pub const SAYS_STUB: u32 = 0x40;
 /// The file is on the disk and could not be read: the engine's memory of it is stale and is not asked.
 pub const SAYS_ON_DISK: u32 = 0x80;
 /// The engine's reader was not found in this client.
@@ -128,6 +130,9 @@ struct ChainState {
     /// The lit pair ahead of its splice: a dozen programs and every content pair start from it.
     lit: Option<(String, String)>,
     sizes: Sizes,
+    /// Override regions keep their stub: a content copy spliced into one made a program fail to compile, so every program
+    /// built for the rest of the module draws Alloy's own in its place.
+    stub: bool,
 }
 
 static CHAIN: SpinMutex<ChainState> = SpinMutex::new(ChainState {
@@ -139,6 +144,7 @@ static CHAIN: SpinMutex<ChainState> = SpinMutex::new(ChainState {
     engine_edge: i64::MIN,
     lit: None,
     sizes: Sizes::new(),
+    stub: false,
 });
 
 /// Registers the shim's reader and translator, for the process. False when they are registered already.
@@ -159,6 +165,17 @@ pub fn set_sizes(sizes: Sizes) {
 /// The sizes a stage's tokens stand for.
 pub fn sizes() -> Sizes {
     CHAIN.lock().sizes
+}
+
+/// Whether override regions keep their stub.
+pub fn stubbed() -> bool {
+    CHAIN.lock().stub
+}
+
+/// Has override regions keep their stub, or splice again: set by a program's ladder, cleared with the module. What was set
+/// before.
+pub fn set_stub(on: bool) -> bool {
+    core::mem::replace(&mut CHAIN.lock().stub, on)
 }
 
 /// The calling thread is the game's: the frame says so before it starts a worker that builds shader text.
@@ -311,7 +328,7 @@ impl Source for Live {
 
     fn gates(&mut self) -> Gates {
         let says = self.ask(KIND_STATE, "").says;
-        Gates { bridge: says & SAYS_BRIDGE != 0, host: says & SAYS_HOST != 0, stub: says & SAYS_STUB != 0 }
+        Gates { bridge: says & SAYS_BRIDGE != 0, host: says & SAYS_HOST != 0, stub: stubbed() }
     }
 
     fn lit_pair(&mut self) -> Option<(String, String)> {

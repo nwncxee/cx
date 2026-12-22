@@ -23,7 +23,8 @@ public sealed unsafe partial class AlloyRenderer
         /// <summary>This frame's prepass wrote the target, so the viz may paint it.</summary>
         public bool Armed;
         public PipelineId Viz;
-        public ShaderId VizVs, VizFs;
+        /// <summary>Its program in Rust.</summary>
+        public ulong VizProg;
         /// <summary>The viz was built once and refused: it is not tried again, and says nothing more.</summary>
         public bool VizRefused;
         public SamplerId Nearest;
@@ -37,8 +38,7 @@ public sealed unsafe partial class AlloyRenderer
         VkIdState s = _vkIds;
         if (s.Dev != vk) return;
         vk.Destroy(s.Viz); s.Viz = default;
-        vk.Destroy(s.VizVs); s.VizVs = default;
-        vk.Destroy(s.VizFs); s.VizFs = default;
+        RustHost.ProgFree(vk.Handle, s.VizProg); s.VizProg = 0;
         s.VizRefused = false;
     }
 
@@ -111,29 +111,20 @@ public sealed unsafe partial class AlloyRenderer
         cl.EndRenderPass();
     }
 
-    /// <summary>The vis-ID view's program.</summary>
-    private static VkProgramText VkIdVizText()
-        => VkGlsl.Translate(ShaderSource.Get("cx_fullscreen_v.glsl"), IdTarget.VizFs, new Dictionary<string, uint>(StringComparer.Ordinal) { ["uId"] = 0 });
-
     /// <summary>The viz's own pipeline, built the first time the mode is asked for.</summary>
     private static bool VkIdVizMade(VkBackend vk, VkIdState s, ExtenderLog log)
     {
         if (!s.Viz.IsNull) return true;
         if (s.VizRefused) return false;
-        VkProgramText t = VkIdVizText();
-        string ve = "", fe = "";
-        byte[]? vs = t.Error == null ? CX.Graphics.VulkanToolchain.Compile(VkBackend.Translate(t.Vs), "vk id viz vs", ShaderStage.Vertex, out ve) : null;
-        byte[]? fs = t.Error == null ? CX.Graphics.VulkanToolchain.Compile(VkBackend.Translate(t.Fs), "vk id viz fs", ShaderStage.Fragment, out fe) : null;
-        if (vs == null || fs == null)
+        s.VizProg = SlotPrograms.Get(vk, (uint)VkPrograms.Effect.IdView).Handle;
+        if (RustHost.ProgLayout(vk.Handle, s.VizProg) is not { } made)
         {
             s.VizRefused = true;
-            log.Always($"AlloyRenderer: the Vulkan vis-ID viz did not build -- {t.Error ?? (vs == null ? ve : fe)}; /alloy viz 40 paints nothing");
+            log.Always("AlloyRenderer: the Vulkan vis-ID viz did not build (logged above); /alloy viz 40 paints nothing");
             return false;
         }
-        s.VizVs = vk.CreateShader(ShaderStage.Vertex, vs, "vk id viz vs");
-        s.VizFs = vk.CreateShader(ShaderStage.Fragment, fs, "vk id viz fs");
         if (s.Nearest.IsNull) s.Nearest = vk.CreateSampler(new SamplerDesc(Filter.Nearest, Filter.Nearest, MipMode.None, Wrap.Clamp));
-        var d = new PipelineDesc { Vs = s.VizVs, Fs = s.VizFs, Label = "vk id viz" };
+        var d = new PipelineDesc { Vs = new ShaderId(made.Shaders[0]), Fs = new ShaderId(made.Shaders[1]), Label = "vk id viz" };
         d.Targets.ColorCount = 1;
         d.Targets.Colors[0] = Format.Rgba16F;
         d.Targets.Samples = 1;
@@ -141,10 +132,8 @@ public sealed unsafe partial class AlloyRenderer
         s.VizRefused = s.Viz.IsNull;
         if (s.VizRefused)
         {
-            vk.Destroy(s.VizVs);
-            vk.Destroy(s.VizFs);
-            s.VizVs = default;
-            s.VizFs = default;
+            RustHost.ProgFree(vk.Handle, s.VizProg);
+            s.VizProg = 0;
             log.Always("AlloyRenderer: the Vulkan vis-ID viz pipeline was REFUSED -- /alloy viz 40 paints nothing");
         }
         return !s.Viz.IsNull;

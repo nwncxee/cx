@@ -97,14 +97,21 @@ fn slot_out(d: loads::Loaded, hosted: bool) -> (u32, ProgOut) {
     (d.code, ProgOut { lost: vec_to_buf(lost.into_bytes()), declared, ..ProgOut::default() })
 }
 
+/// A loose block as [`ProgOut::layout`] has one.
+pub(super) fn layout_buf(l: &dispatch::Layout) -> P16GlslBuf {
+    if l.bytes == 0 {
+        return P16GlslBuf::default();
+    }
+    let words = l.members.iter().flat_map(|m| [m.offset, m.size]);
+    vec_to_buf(core::iter::once(l.bytes).chain(words).flat_map(i32::to_le_bytes).collect())
+}
+
 /// What the shim fills and binds of a dispatch, and the pipeline it owns.
 fn made_out(declares: GlslProgramOut, l: &dispatch::Layout, pipe: PipelineId) -> ProgOut {
     let declares = GlslProgramOut { loose: declares.loose, opaques: declares.opaques, ..Default::default() };
-    let words = l.members.iter().flat_map(|m| [m.offset, m.size]);
-    let layout: Vec<u8> = core::iter::once(l.bytes).chain(words).flat_map(i32::to_le_bytes).collect();
     ProgOut {
         declared: vec_to_buf(pack_program(&declares)),
-        layout: if l.bytes == 0 { P16GlslBuf::default() } else { vec_to_buf(layout) },
+        layout: layout_buf(l),
         pipe: pipe.0,
         ..ProgOut::default()
     }

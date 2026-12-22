@@ -112,9 +112,8 @@ internal static class VanillaShader
     internal static string? MainText(string stock, string resref, string env) => RustHost.ShdMainText(stock, resref, env);
 
     /// <summary>What the chain says beside an answer's bytes about the bridge: whether it is on, whether content regions
-    /// are translated, whether override regions keep their stub.</summary>
-    internal static uint Says => (_armed ? RustHost.ShdSaysBridge : 0) | (_hostArmed ? RustHost.ShdSaysHost : 0)
-                               | (Programs.State.OverrideStub ? RustHost.ShdSaysStub : 0);
+    /// are translated.</summary>
+    internal static uint Says => (_armed ? RustHost.ShdSaysBridge : 0) | (_hostArmed ? RustHost.ShdSaysHost : 0);
 
     /// <summary>The bytes of a stock <c>.shd</c> read past the engine's own memory of it, and what stands in the way of
     /// asking the engine when there are none.</summary>

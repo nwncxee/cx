@@ -20,8 +20,18 @@ internal struct RustProgHostedIn
 internal sealed record ProgHosted(string Fs, string? Images = null);
 
 /// <summary>One program on its way to a pass: the slot (the GUI pass's program id), the modules, empty for a text that did
-/// not compile, and whether it is the last text there is.</summary>
-internal readonly record struct ProgOffer(byte Pass, uint Slot, string Label, byte[] Vs, byte[] Fs, bool Last);
+/// not compile, and whether it is the last text there is. One of the table's own (<see cref="RustHost.PassPrograms"/>, its
+/// slot the program's number) comes with the Vulkan GLSL the two are of.</summary>
+internal readonly record struct ProgOffer(byte Pass, uint Slot, string Label, byte[] Vs, byte[] Fs, bool Last, string VsText, string FsText);
+
+/// <summary>The same as it is handed over (<c>Offered</c>, <c>cx_alloy/src/programs/slots.rs</c>).</summary>
+[StructLayout(LayoutKind.Sequential)]
+internal struct RustProgOffered
+{
+    public RustShdText Label, A, B, AText, BText;
+    public uint Slot;
+    public byte Pass, Last;
+}
 
 /// <summary>How a load went (<c>ProgOut</c>, <c>cx_ffi/src/alloy/program_slots.rs</c>).</summary>
 [StructLayout(LayoutKind.Sequential)]
@@ -92,6 +102,9 @@ public static unsafe partial class RustHost
     /// <summary><c>cx_alloy::PASS_OWNED</c>: no pass, the dispatches of <see cref="ProgOwned"/>.</summary>
     internal const byte PassOwned = 71;
 
+    /// <summary><c>cx_alloy::PASS_PROGRAMS</c>: no pass, the table's graphics programs.</summary>
+    internal const byte PassPrograms = 72;
+
     private const uint ProgScalarBlocks = 1, ProgTextLive = 2;
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
@@ -128,7 +141,7 @@ public static unsafe partial class RustHost
     private static extern void cxrs_prog_set_notice(delegate* unmanaged[Cdecl]<void> notice);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern void cxrs_prog_take(delegate* unmanaged[Cdecl]<byte, uint, byte*, nuint, byte*, nuint, byte*, nuint, byte, byte> take);
+    private static extern void cxrs_prog_take(delegate* unmanaged[Cdecl]<RustProgOffered*, byte> take);
 
     /// <summary>What a load calls back.</summary>
     private sealed class ProgCallbacks
@@ -148,14 +161,14 @@ public static unsafe partial class RustHost
     }
 
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
-    private static byte ProgTakeThunk(byte pass, uint slot, byte* label, nuint labelLen, byte* vs, nuint vsLen, byte* fs, nuint fsLen, byte last)
+    private static byte ProgTakeThunk(RustProgOffered* o)
     {
         const byte Refused = 1;
         if (_progCalls.Taker is not { } take || _shdSource.Thrown != null) return Refused;
         try
         {
-            return take(new ProgOffer(pass, slot, Encoding.UTF8.GetString(label, (int)labelLen),
-                                      new ReadOnlySpan<byte>(vs, (int)vsLen).ToArray(), new ReadOnlySpan<byte>(fs, (int)fsLen).ToArray(), last != 0));
+            return take(new ProgOffer(o->Pass, o->Slot, Encoding.UTF8.GetString(Lent(o->Label)), Lent(o->A).ToArray(), Lent(o->B).ToArray(),
+                                      o->Last != 0, Encoding.UTF8.GetString(Lent(o->AText)), Encoding.UTF8.GetString(Lent(o->BText))));
         }
         catch (Exception e)
         {
@@ -163,6 +176,8 @@ public static unsafe partial class RustHost
             return Refused;
         }
     }
+
+    private static ReadOnlySpan<byte> Lent(RustShdText t) => new(t.Ptr, (int)t.Len);
 
     /// <summary>Registers what a load calls ahead of a compile that holds the game's thread up.</summary>
     internal static void ProgSetNotice(Action notice)
@@ -208,10 +223,14 @@ public static unsafe partial class RustHost
         return new ProgLoaded
         {
             Code = code, Lost = names.Split('\n', StringSplitOptions.RemoveEmptyEntries), Declares = UnpackProgram(declared),
-            BlockBytes = layout.Length > 0 ? MemoryMarshal.Read<int>(layout) : 0,
-            Fields = layout.Length > 0 ? MemoryMarshal.Cast<byte, ProgField>(layout.AsSpan(sizeof(int))).ToArray() : [], Pipe = o.Pipe, External = o.External != 0,
+            BlockBytes = LayoutBytes(layout), Fields = LayoutFields(layout), Pipe = o.Pipe, External = o.External != 0,
         };
     }
+
+    private static int LayoutBytes(byte[] layout) => layout.Length > 0 ? MemoryMarshal.Read<int>(layout) : 0;
+
+    private static ProgField[] LayoutFields(byte[] layout)
+        => layout.Length > 0 ? MemoryMarshal.Cast<byte, ProgField>(layout.AsSpan(sizeof(int))).ToArray() : [];
 
     /// <summary>Builds the pass <paramref name="resref"/> a native stage declares as a pipeline of the caller's,
     /// <paramref name="what"/> its name in the log and <paramref name="images"/> the stage's, as <see cref="ProgStageUnits"/>

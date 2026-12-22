@@ -9,7 +9,7 @@ use cx_core::graphics::vk::glsl::types::BIND_SAMPLED;
 use cx_vk::types::ShaderKind;
 
 use super::*;
-use crate::TEST_SERIAL;
+use crate::{TEST_SERIAL, as_game};
 use crate::fake::FakeDevice;
 use crate::reflect::tests::bare;
 
@@ -155,7 +155,7 @@ fn a_form_is_read_from_its_word() {
 
 #[test]
 fn nothing_loads_without_a_device_or_off_the_games_thread() {
-    let _g = TEST_SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    let _g = as_game();
     let (dev, opts) = (FakeDevice::new(1), DeviceOpts::default());
     let code = |dev, pass| load(dev, pass, 0, None, opts).code;
     assert_eq!(code(None::<&FakeDevice>, PASS_BLOOM), BAD);

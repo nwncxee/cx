@@ -189,18 +189,7 @@ public sealed unsafe partial class AlloyRenderer
         if (s.Tried) return s.Prog != null;
         s.Tried = true;
         if (s.Samp.IsNull) s.Samp = vk.CreateSampler(new SamplerDesc(Filter.Linear, Filter.Linear, MipMode.Linear, Wrap.Clamp));
-        VkProgramText gl = VkPrograms.Gl(VkPrograms.Effect.Halos, log);
-        VkProg? p = BuildHaloProg(vk, s, gl, log);
-        if (p == null)
-        {
-            VkProgramText own = VkPrograms.Gl(VkPrograms.Effect.Halos, log, embeddedOnly: true);
-            if (own.Vs != gl.Vs || own.Fs != gl.Fs)
-            {
-                log.Always("AlloyRenderer: halos' shader override did not build (logged above) -- falling back to the embedded stage");
-                NotePassShaderFallback("halos");
-                p = BuildHaloProg(vk, s, own, log);
-            }
-        }
+        VkProg? p = VkGet(vk, VkPrograms.Effect.Halos, h => VkHaloReady(vk, s, h));
         if (p != null)
         {
             s.Occ = vk.CreateCompute(ShaderSource.Get(Halos.OccCs + ".glsl"), "vk halo occlusion");
@@ -211,10 +200,8 @@ public sealed unsafe partial class AlloyRenderer
         return p != null;
     }
 
-    private static VkProg? BuildHaloProg(VkBackend vk, VkHaloState s, VkProgramText gl, ExtenderLog log)
+    private static bool VkHaloReady(VkBackend vk, VkHaloState s, VkProg p)
     {
-        VkProg? p = VkBuild(vk, VkPrograms.Vulkan(VkPrograms.Effect.Halos, gl), "halos", false, log);
-        if (p == null) return null;
         LooseBlock.Resolve(p.Names, () =>
         {
             s.View = LooseBlock.Loc("uView"); s.Proj = LooseBlock.Loc("uProj"); s.Viz = LooseBlock.Loc("uViz");
@@ -222,8 +209,6 @@ public sealed unsafe partial class AlloyRenderer
         });
         s.FlareSlot = VkPartSlot(p, "uFlare");
         s.DepthSlot = VkPartSlot(p, "uSceneDepth");
-        if (VkWorldPlainPipeline(vk, p, strip: true, VkTargets.Halos, VkHaloBlend)) return p;
-        VkProgFree(vk, p);
-        return null;
+        return VkWorldPlainPipeline(vk, p, strip: true, VkTargets.Halos, VkHaloBlend);
     }
 }

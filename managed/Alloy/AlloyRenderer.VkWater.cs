@@ -110,7 +110,7 @@ public sealed unsafe partial class AlloyRenderer
         if (s.Dev != vk) return;
         if (contentEdge && s.Prog != null && _log is ExtenderLog log)
         {
-            VkProg? next = VkBuild(vk, VkPrograms.Id.Water, log, reuse: s.Prog);
+            VkProg? next = VkGet(vk, VkPrograms.Id.Water, reuse: s.Prog);
             if (ReferenceEquals(next, s.Prog)) return;
             if (next != null) { VkProgFree(vk, s.Prog); s.Prog = next; s.Failed = false; VkWaterLocs(next, s); return; }
         }
@@ -247,7 +247,7 @@ public sealed unsafe partial class AlloyRenderer
         if (s.Failed) return false;
         if (s.Prog != null) return true;
         bool samplers = VkWaterSamplers(vk, s);
-        s.Prog = VkBuild(vk, VkPrograms.Id.Water, log);
+        s.Prog = VkGet(vk, VkPrograms.Id.Water);
         if (s.Prog == null || !samplers)
         {
             VkWaterDropPrograms(vk);

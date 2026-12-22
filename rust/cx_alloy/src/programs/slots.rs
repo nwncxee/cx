@@ -19,7 +19,7 @@ use cx_core::graphics::vk::glsl::GlslProgramOut;
 use cx_vk::error::Refusal;
 
 use super::build::{BuildError, Built, Compiler, SHIM, Shaderc, build};
-use super::source::{self as chain, HostLog, with_chain, with_chain_if_here};
+use super::source::{self as chain, HostLog, Lent, with_chain, with_chain_if_here};
 use crate::device::PassDevice;
 use crate::{bloom, cover, gui, oit, post_aux, reflect, resolve, ssr, stack, status};
 use crate::{
@@ -212,19 +212,23 @@ fn offer(
     }
 }
 
-/// Self-check seam: takes each program in place of its pass, and answers the pass's code. `label` is `label_len` bytes, the
-/// modules `vs_len` and `fs_len`.
-pub type TakeFn = unsafe extern "C" fn(
-    pass: u8,
-    slot: u32,
-    label: *const u8,
-    label_len: usize,
-    vs: *const u8,
-    vs_len: usize,
-    fs: *const u8,
-    fs_len: usize,
-    last: u8,
-) -> u8;
+/// One program on its way to its pass, as the self-checks' seam sees it.
+#[repr(C)]
+pub struct Offered {
+    pub label: Lent,
+    /// The modules: a compute stage alone in `a`, a pair's vertex and fragment stages; empty for a text that did not build.
+    pub a: Lent,
+    pub b: Lent,
+    /// The Vulkan GLSL the two are of, for one of the table's programs ([`crate::PASS_PROGRAMS`]).
+    pub a_text: Lent,
+    pub b_text: Lent,
+    pub slot: u32,
+    pub pass: u8,
+    pub last: u8,
+}
+
+/// Self-check seam: takes each program in place of its pass, and answers the pass's code.
+pub type TakeFn = unsafe extern "C" fn(*const Offered) -> u8;
 
 /// Sets the seam, or takes it away.
 pub fn set_taker(f: Option<TakeFn>) {
@@ -232,15 +236,21 @@ pub fn set_taker(f: Option<TakeFn>) {
 }
 
 /// What the seam answers for a program; `None` while it is not set.
-pub(super) fn seam(pass: u8, slot: u32, l: &str, v: &[u8], s: &[u8], last: bool) -> Option<u8> {
+pub(super) fn seam(o: &Offered) -> Option<u8> {
     let f = SHIM.lock().taker?;
     // SAFETY: the shim's callback reads each text for its length, for the call only
-    Some(unsafe { f(pass, slot, l.as_ptr(), l.len(), v.as_ptr(), v.len(), s.as_ptr(), s.len(), u8::from(last)) })
+    Some(unsafe { f(o) })
+}
+
+/// [`seam`] for a pass's slot.
+pub(super) fn seam_slot(pass: u8, slot: u32, label: &str, a: &[u8], b: &[u8], last: bool) -> Option<u8> {
+    let (label, a, b) = (Lent::of(label), Lent::bytes(a), Lent::bytes(b));
+    seam(&Offered { label, a, b, a_text: Lent::of(""), b_text: Lent::of(""), slot, pass, last: u8::from(last) })
 }
 
 /// Hands one program to the pass, or to the seam when it is set; with neither a device nor a seam it is refused.
 fn hand(dev: Option<&impl PassDevice>, pass: u8, slot: u32, src: &reflect::Source, accum: bool, last: bool) -> u8 {
-    if let Some(code) = seam(pass, slot, src.label, src.vs, src.fs, last) {
+    if let Some(code) = seam_slot(pass, slot, src.label, src.vs, src.fs, last) {
         return code;
     }
     let Some(dev) = dev else { return Refusal::BadArg.code() };

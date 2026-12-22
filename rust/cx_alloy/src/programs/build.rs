@@ -98,17 +98,40 @@ impl Built {
     }
 }
 
-/// Builds `t`'s vertex and fragment stages, named `vk <name> vs` and `vk <name> fs`. Any thread.
-pub fn build(t: &GlslProgramOut, name: &str, with: &dyn Compiler) -> Result<Built, BuildError> {
+/// A stage's SPIR-V.
+pub type Module = (ShaderKind, Vec<u8>);
+
+/// Compiles every stage `t` has, and the geometry stage `geom` when there is one, named `vk <name> vs` and so on. Any
+/// thread.
+pub fn stages(t: &GlslProgramOut, geom: &str, name: &str, with: &dyn Compiler) -> Result<Vec<Module>, BuildError> {
     if let Some(e) = &t.error {
         return Err(BuildError::Text(e.clone()));
     }
     let one = |text: &str, end: &str, kind| {
-        with.compile(&text.replace("gl_VertexID", "gl_VertexIndex"), &alloc::format!("vk {name} {end}"), kind)
+        with.compile(text, &alloc::format!("vk {name} {end}"), kind).map(|m| (kind, m))
     };
-    // both are compiled whatever the first one's fate, so a second build of either finds it cached
-    let (vs, fs) = (one(&t.vs, "vs", ShaderKind::Vertex), one(&t.fs, "fs", ShaderKind::Fragment));
-    let mut b = Built { vs: vs.map_err(BuildError::Compile)?, fs: fs.map_err(BuildError::Compile)?, ..Built::default() };
+    let respelt = |text: &str, end, kind| one(&text.replace("gl_VertexID", "gl_VertexIndex"), end, kind);
+    let mut made = Vec::new();
+    // all are compiled whatever the first one's fate, so a second build of any finds it cached
+    if t.ts.is_empty() {
+        made.push(respelt(&t.vs, "vs", ShaderKind::Vertex));
+    } else {
+        made.push(one(&t.ts, "ts", ShaderKind::Task));
+        made.push(one(&t.ms, "ms", ShaderKind::Mesh));
+    }
+    made.push(respelt(&t.fs, "fs", ShaderKind::Fragment));
+    if !geom.is_empty() {
+        made.push(respelt(geom, "gs", ShaderKind::Geometry));
+    }
+    made.into_iter().collect::<Result<_, _>>().map_err(BuildError::Compile)
+}
+
+/// [`stages`] of a pair, as a pass reflects them.
+pub fn build(t: &GlslProgramOut, name: &str, with: &dyn Compiler) -> Result<Built, BuildError> {
+    let mut b = Built::default();
+    for (kind, module) in stages(t, "", name, with)? {
+        *(if kind == ShaderKind::Fragment { &mut b.fs } else { &mut b.vs }) = module;
+    }
     b.declare(t);
     Ok(b)
 }

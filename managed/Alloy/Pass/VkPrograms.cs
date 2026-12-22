@@ -28,6 +28,7 @@ internal static class VkPrograms
     {
         Halos = Id.GrassBladeMotion + 1, HighlightGlow, Beams, Particles, ParticleMotion, Rain, Snow, RainMesh, SnowMesh, Splashes, RainMotion,
         StormSky, StormBolts, AirParticles, AirRibbons, AirDustUp, FluidSplash, FluidUnderwater, ContentLit,
+        CasterDepth, CasterMasked, LightmapBake, IdView,
     }
 
     internal static readonly Id[] All =
@@ -141,16 +142,16 @@ internal static class VkPrograms
     /// the table in Rust says for Alloy's own: the depth twin draws the highlight mask too.</summary>
     internal static bool Pulled(ContentVariant v) => v is not (ContentVariant.Caster or ContentVariant.CasterLayer);
 
-    /// <summary>The hosted sky's NATIVE program for content stage <paramref name="resref"/> on native stage
-    /// <paramref name="stage"/>, its stage images given bindings of their own; null when the text is not in the chain.</summary>
-    /// <summary>The hosted sky's program for content pair (<paramref name="vs"/>/<paramref name="fs"/>), translated for
-    /// Vulkan from the same text <see cref="SkyStage"/> builds (native stages under <c>CX_NATIVE</c> with their Vulkan
-    /// images assigned non-colliding units). Null when either content stage is missing; sets <see cref="VkProgramText.Error"/>
-    /// on translation or unit-budget refusal, and returns <paramref name="skyParams"/> for <c>.mtr</c> parameters.</summary>
-    internal static VkProgramText? SkyText(string vs, string fs, bool nativeVs, bool nativeFs, int stageVs, int stageFs,
-                                          ExtenderLog? log, out ContentStage.Param[] skyParams)
+    /// <summary>A hosted sky's two stages as GL would compile them, the binding of every sampler they declare without one, the
+    /// <c>.mtr</c> parameters they read, and why there is no program of them.</summary>
+    internal sealed record SkyPairText(string Vs, string Fs, IReadOnlyDictionary<string, uint> Units, ContentStage.Param[] Params, string? Error);
+
+    /// <summary>The hosted sky's program for content pair (<paramref name="vs"/>/<paramref name="fs"/>), made
+    /// for Vulkan from the same text <see cref="SkyStage"/> builds (native stages under <c>CX_NATIVE</c> with their Vulkan
+    /// images assigned non-colliding units). Null when either content stage is missing; says so in
+    /// <see cref="SkyPairText.Error"/> when a stage or the unit budget refused it.</summary>
+    internal static SkyPairText? SkyPair(string vs, string fs, bool nativeVs, bool nativeFs, int stageVs, int stageFs, ExtenderLog? log)
     {
-        skyParams = [];
         if (!SkyStage.Texts(vs, fs, nativeVs, nativeFs, out var pair, out _)) return null;
         string hostVs = vs.Length == 0 ? "" : nativeVs ? StageResources.Prefix + vs : vs;
         string hostFs = fs.Length == 0 ? "" : nativeFs ? StageResources.Prefix + fs : fs;
@@ -161,19 +162,24 @@ internal static class VkPrograms
         ContentStage.Result? vr = hostVs.Length > 0 ? ContentStage.LastSky(false, hostVs, hostFs) : null;
         ContentStage.Result? fr = hostFs.Length > 0 ? ContentStage.LastSky(true, hostVs, hostFs) : null;
         if (vr?.Refused != null || fr?.Refused != null)
-            return new VkProgramText { Error = vr?.Refused ?? fr?.Refused };
-        skyParams = (fr ?? vr)?.Params ?? [];
+            return new SkyPairText(finalVs, finalFs, SkyUnits, [], vr?.Refused ?? fr?.Refused);
+        ContentStage.Param[] skyParams = (fr ?? vr)?.Params ?? [];
         IReadOnlyDictionary<string, uint> units = SkyUnits;
         int sa = nativeVs && stageVs >= 0 ? stageVs : (nativeFs ? stageFs : -1);
         int sb = nativeVs && stageVs >= 0 && nativeFs && stageFs >= 0 ? stageFs : -1;
         if (sa >= 0)
         {
             if (StageResources.VkUnits(units, finalVs + "\n" + finalFs, sa, sb, StageResources.DrawImgUnits, out string why) is not { } u)
-                return new VkProgramText { Error = why };
+                return new SkyPairText(finalVs, finalFs, units, skyParams, why);
             units = u;
         }
-        return WorldDepth.Translate(finalVs, finalFs, units, exact: true);
+        return new SkyPairText(finalVs, finalFs, units, skyParams, null);
     }
+
+    /// <summary><see cref="SkyPair"/> translated for Vulkan.</summary>
+    internal static VkProgramText? SkyText(string vs, string fs, bool nativeVs, bool nativeFs, int stageVs, int stageFs, ExtenderLog? log)
+        => SkyPair(vs, fs, nativeVs, nativeFs, stageVs, stageFs, log) is not { } p ? null
+         : p.Error != null ? new VkProgramText { Error = p.Error } : WorldDepth.Translate(p.Vs, p.Fs, p.Units, exact: true);
 
     /// <summary>The lit pair a content pair is spliced from on Vulkan: the text GL's lit build compiles, ahead of its
     /// splice.</summary>

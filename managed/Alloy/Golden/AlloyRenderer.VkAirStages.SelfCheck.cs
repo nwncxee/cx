@@ -17,7 +17,7 @@ public sealed unsafe partial class AlloyRenderer
                   (VkPrograms.Effect.AirRibbons, "golden air ribbons"),
                   (VkPrograms.Effect.AirDustUp, "golden air dust up")])
         {
-            check.Expect(VkAirGfxBuildCheck(vk, id, label, log), $"the {label} program did not build (logged above)");
+            check.Expect(VkAirGfxBuildCheck(vk, id), $"the {label} program did not build (logged above)");
         }
     }
 }

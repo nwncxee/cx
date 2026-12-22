@@ -58,22 +58,8 @@ public sealed unsafe partial class AlloyRenderer
     {
         VkGrassState g = _vkGrass;
         if (g.Dev != vk) return;
-        if (contentEdge && g.Tried && g.Scatter != null && g.Cards != null && !g.Cards.Embedded && _log is ExtenderLog log)
-        {
-            VkProgramText cg = VkPrograms.Gl(VkPrograms.Id.Grass, log);
-            bool cardsSame = cg.Error == null
-                && string.Equals(g.Cards.GlVs, cg.Vs, StringComparison.Ordinal)
-                && string.Equals(g.Cards.GlFs, cg.Fs, StringComparison.Ordinal);
-            bool bladesSame = false;
-            if (cardsSame && g.Blades != null && !g.Blades.Embedded)
-            {
-                VkProgramText bg = VkPrograms.Gl(VkPrograms.Id.GrassBlade, log);
-                bladesSame = bg.Error == null
-                    && string.Equals(g.Blades.GlVs, bg.Vs, StringComparison.Ordinal)
-                    && string.Equals(g.Blades.GlFs, bg.Fs, StringComparison.Ordinal);
-            }
-            if (cardsSame && bladesSame) return;
-        }
+        if (contentEdge && g.Tried && g.Scatter != null && g.Cards is { Embedded: false } cards && VkGrassCurrent(vk, cards, "GrassField Vulkan Cards")
+            && g.Blades is { Embedded: false } blades && VkGrassCurrent(vk, blades, "GrassField Vulkan Blades")) return;
         g.CastCards = g.CastBlades = g.MotionCards = g.MotionBlades = false;
         VkDefStageFree(vk, ref g.Scatter);
         VkProgFree(vk, g.Cards); VkProgFree(vk, g.Blades);
@@ -83,6 +69,15 @@ public sealed unsafe partial class AlloyRenderer
         g.Tried = false;
         g.Prepass = false;
         g.Step = 0;
+    }
+
+    /// <summary>Is <paramref name="p"/>'s text still what the resource chain gives? An override that broke the stage's contract on
+    /// the way is counted under <paramref name="note"/>.</summary>
+    private static bool VkGrassCurrent(VkBackend vk, VkProg p, string note)
+    {
+        uint now = RustHost.ProgCurrent(vk.Handle, p.Handle, VkGlsl.ScalarBlocks);
+        if ((now & RustHost.ProgCurrentFellBack) != 0) NotePassShaderFallback(note);
+        return (now & RustHost.ProgCurrentGl) != 0;
     }
 
     /// <summary>What one grass draw writes: the scene colour, the cards' prepass depth, a sun cascade's depth, or the
@@ -631,7 +626,7 @@ public sealed unsafe partial class AlloyRenderer
     private static VkProg? VkGrassProgram(VkBackend vk, VkPrograms.Id id, GrassField.VkLocs v, ExtenderLog log,
                                           bool forceEmbedded = false, bool allowEmbeddedFallback = true)
     {
-        VkProg? p = VkBuild(vk, id, log, forceEmbedded, allowEmbeddedFallback);
+        VkProg? p = VkGet(vk, id, forceEmbedded, allowEmbeddedFallback);
         if (p == null) return null;
         LooseBlock.Resolve(p.Names, () => { v.L = GrassField.Locate(); v.F = Programs.FeatLocs(); });
         return p;

@@ -23,8 +23,10 @@ internal static partial class ShaderOracleBehaviour
         ["AlloyRenderer:", "PostChainVk:", "PostStack:", "SmaaStage:", "SsaoPassVk:", "GuiPassVk:", "ReflectedProgram:", "Unseen:", "StageResources:"];
 
     /// <summary>One ladder run to its end: every program offered (its modules' hashes, whether it was the last text, whether
-    /// it was taken), how it ended, each fallback noted and each line said.</summary>
-    private static string Climb(Func<string, byte[]?> chain, Device device, Func<ExtenderLog, Func<string, byte[], byte[], bool?, bool>, string> run)
+    /// it was taken), how it ended, each fallback noted and each line said. <paramref name="name"/> names its offers where the
+    /// row was recorded under another name than <see cref="OfferName"/>'s.</summary>
+    private static string Climb(Func<string, byte[]?> chain, Device device, Func<ExtenderLog, Func<string, byte[], byte[], bool?, bool>, string> run,
+                                string? name = null)
     {
         var offers = new List<string>();
         var notes = new List<string>();
@@ -39,14 +41,16 @@ internal static partial class ShaderOracleBehaviour
         }
         Action<string>? noted = AlloyRenderer.OnPassShaderFallback;
         Programs.ProgramsState programs = Programs.State;
+        bool stub = RustHost.ShdStub;
         int smaa = SmaaStage.Level;
         ExtenderLog? bridge = RustHost.RedirectThread(ear);   // what Rust says on the way is heard where it falls between C#'s lines
         try
         {
             AlloyRenderer.OnPassShaderFallback = notes.Add;
             Programs.State = new Programs.ProgramsState();
+            RustHost.ShdStub = false;
             VanillaShader.Winner.Content = r => chain(r) != null;
-            RustHost.ProgTaker = o => Take(OfferName(o), o.Vs, o.Fs, o.Last) ? (byte)0 : (byte)1;
+            RustHost.ProgTaker = o => Take(name ?? OfferName(o), o.Vs, o.Fs, o.Last) ? (byte)0 : (byte)1;
             string end = Under(chain, () => run(ear, Take), out _);
             return $"{string.Join("; ", offers)} | {end} | noted {(notes.Count == 0 ? "nothing" : DispatchName(string.Join(", ", notes)))} | "
                  + DispatchName(string.Join(" / ", said.Where(l => l.Contains("SPIR-V", StringComparison.Ordinal) || Speakers.Any(s => l.StartsWith(s, StringComparison.Ordinal)))));
@@ -57,13 +61,16 @@ internal static partial class ShaderOracleBehaviour
             RustHost.ProgTaker = null;
             VanillaShader.Winner.Content = null;
             Programs.State = programs;
+            RustHost.ShdStub = stub;
             AlloyRenderer.OnPassShaderFallback = noted;
             SmaaStage.Level = smaa;
         }
     }
 
-    /// <summary>What the table calls an offer: the visibility pass's by the name its rows were recorded under.</summary>
-    private static string OfferName(ProgOffer o) => o.Pass switch { RustHost.PassSsao => "ssao", RustHost.PassDeferred => "dispatch", _ => $"{o.Label} in {o.Pass}.{o.Slot}" };
+    /// <summary>What the table calls an offer: the visibility pass's by the name its rows were recorded under, a world program
+    /// by its two texts.</summary>
+    private static string OfferName(ProgOffer o) => o.Pass switch { RustHost.PassSsao => "ssao", RustHost.PassDeferred => "dispatch",
+                                                                    RustHost.PassPrograms => $"{ShaderOracle.Short(o.VsText)} {ShaderOracle.Short(o.FsText)}", _ => $"{o.Label} in {o.Pass}.{o.Slot}" };
 
     /// <summary>The table's name for the dispatch it records by itself, whichever variant of the walk stands for it.</summary>
     private static string DispatchName(string s)
@@ -107,11 +114,10 @@ internal static partial class ShaderOracleBehaviour
             ("a target shape that does not compile in a good override", VkPrograms.Id.Lit, Chain(target, litFine), Takes, true),
             ("a target shape and an override that do not compile", VkPrograms.Id.Lit, Chain(target, litBad), Takes, true),
         })
-            yield return ($"ladder {id}, {name}", Climb(chain, device, (log, take) =>
+            yield return ($"ladder {id}, {name}", Climb(chain, device, (_, _) =>
             {
-                string? drew = AlloyRenderer.ShaderOracleBuild(id, log, fallback,
-                    (t, vs, fs) => take($"{ShaderOracle.Short(t.Vs)} {ShaderOracle.Short(t.Fs)}", vs, fs, null));
-                return $"{drew ?? "nothing"} draws{(Programs.State.OverrideStub ? ", the stub stays" : "")}";
+                string? drew = AlloyRenderer.ShaderOracleBuild(id, fallback);
+                return $"{drew ?? "nothing"} draws{(RustHost.ShdStub ? ", the stub stays" : "")}";
             }));
     }
 
@@ -284,8 +290,8 @@ internal static partial class ShaderOracleBehaviour
             yield return ("authored module, ssao, of another stage", Climb(Chain((ssao, cs)), Takes, SsaoRun));
             yield return ("authored module, ssao, of a binding the host lacks", Climb(Chain((ssao, bound)), Takes, SsaoRun));
             yield return ("authored module, dispatch with a define", Climb(Chain((dispatch, cs)), Takes, (_, _) => DispatchRun(RustHost.DefSlotFilm)));
-            yield return ("authored module, world program", Climb(Chain((AlloyRenderer.ShdFullbrightFs, fs)), Takes, (log, take)
-                => (AlloyRenderer.ShaderOracleBuild(VkPrograms.Id.SkyDome, log, true, (_, v, f) => take("SkyDome", v, f, null)) ?? "nothing") + " draws"));
+            yield return ("authored module, world program", Climb(Chain((AlloyRenderer.ShdFullbrightFs, fs)), Takes, (_, _)
+                => (AlloyRenderer.ShaderOracleBuild(VkPrograms.Id.SkyDome, true) ?? "nothing") + " draws", "SkyDome"));
         }
         finally { Renderer.Spirv.Boot = boot; }
     }

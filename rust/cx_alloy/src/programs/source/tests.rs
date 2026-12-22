@@ -175,11 +175,13 @@ fn the_shim_says_what_the_splice_may_ask_for() {
     let _g = TEST_SERIAL.lock().unwrap_or_else(|e| e.into_inner());
     let mut live = fresh();
     for (says, bridge, host, stub) in
-        [(0, false, false, false), (SAYS_BRIDGE, true, false, false), (SAYS_HOST | SAYS_STUB, false, true, true)]
+        [(0, false, false, false), (SAYS_BRIDGE, true, false, false), (SAYS_HOST, false, true, true)]
     {
         shim(says, &[]);
+        set_stub(stub);
         assert_eq!(live.gates(), Gates { bridge, host, stub });
     }
+    assert!(set_stub(false) && !stubbed());
     shim(SAYS_CONTENT | SAYS_UP, &[]);
     assert!(live.from_content("a") && live.up());
     shim(0, &[]);

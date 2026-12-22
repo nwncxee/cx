@@ -148,7 +148,19 @@ public static unsafe partial class RustHost
 
     /// <summary>What a <see cref="ShdReader"/> says beside its bytes: <c>SAYS_*</c>, <c>cx_alloy/src/programs/source.rs</c>.</summary>
     internal const uint ShdSaysKeep = 1, ShdSaysRetry = 2, ShdSaysModules = 4, ShdSaysUp = 8, ShdSaysBridge = 0x10, ShdSaysHost = 0x20,   // not-an-offset: answer bits
-                        ShdSaysStub = 0x40, ShdSaysOnDisk = 0x80, ShdSaysNoEngine = 0x100, ShdSaysContent = 0x200;
+                        ShdSaysOnDisk = 0x80, ShdSaysNoEngine = 0x100, ShdSaysContent = 0x200;
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    private static extern byte cxrs_shd_stub(byte set);
+
+    /// <summary>Override regions keep their stub: a content copy spliced into one made a program fail to compile, so every
+    /// program built for the rest of this module draws Alloy's own in its place. Set by the world programs' ladder in
+    /// Rust, cleared with the module's programs. Any thread.</summary>
+    internal static bool ShdStub
+    {
+        get => cxrs_shd_stub(byte.MaxValue) != 0;
+        set => cxrs_shd_stub(value ? (byte)1 : (byte)0);
+    }
 
     /// <summary>Reads the resource chain for Rust: the bytes behind <paramref name="name"/>, null for none, the content edge
     /// now current, and the <c>ShdSays*</c> bits. Runs on the game thread, inside a call that thread made.</summary>

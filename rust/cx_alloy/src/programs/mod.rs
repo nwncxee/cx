@@ -1,9 +1,11 @@
 //! Shader programs by name. [`source`] is the live resource chain a program's text is resolved through; the text itself
 //! is `cx_core::alloy::shader`'s. [`slots`] loads the full-screen and interface programs into the passes that draw them, over the
-//! modules [`build`] makes, [`dispatch`] the compute ones, and [`stage_pass`] a native stage's passes.
+//! modules [`build`] makes, [`dispatch`] the compute ones, and [`stage_pass`] a native stage's passes; [`graphics`]
+//! holds the programs the shim fills and draws.
 
 pub mod build;
 pub mod dispatch;
+pub mod graphics;
 pub mod slots;
 pub mod source;
 pub mod stage_pass;

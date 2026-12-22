@@ -555,19 +555,9 @@ public sealed unsafe partial class AlloyRenderer
     {
         if (s.Tried[k]) return s.Prog[k] != null;
         s.Tried[k] = true;
-        string label = VkWxLabel(k);
         VkPrograms.Effect id = VkWxProgram(k);
-        VkProgramText gl = VkPrograms.Gl(id, log), own = VkPrograms.Gl(id, log, embeddedOnly: true);
-        bool usedEmbeddedVs = gl.Vs == own.Vs;
-        VkProg? p = BuildWxProg(vk, s, k, gl, label, log);
-        if (p == null && (own.Vs != gl.Vs || own.Fs != gl.Fs))
-        {
-            log.Always($"AlloyRenderer: {label}'s shader override did not build (logged above) -- falling back to the embedded stage");
-            NotePassShaderFallback(label);
-            p = BuildWxProg(vk, s, k, own, label, log);
-            usedEmbeddedVs = true;
-        }
-        if (k == 0) s.RainEmbedded = p != null && usedEmbeddedVs;
+        VkProg? p = VkGet(vk, id, q => VkWxReady(vk, s, k, q));
+        if (k == 0) s.RainEmbedded = p != null && (p.Embedded || VkPrograms.Gl(id, null).Vs == VkPrograms.Gl(id, null, embeddedOnly: true).Vs);
         s.Prog[k] = p;
         if (p == null)
             log.Always(k == VkSplashProg ? "AlloyRenderer: the Vulkan splash program was REFUSED (logged above) -- no rain impacts on Vulkan this session"
@@ -579,11 +569,8 @@ public sealed unsafe partial class AlloyRenderer
     private static VkPrograms.Effect VkWxProgram(int k)
         => k == VkSplashProg ? VkPrograms.Effect.Splashes : k == 1 ? VkPrograms.Effect.Snow : VkPrograms.Effect.Rain;
 
-    private static VkProg? BuildWxProg(VkBackend vk, VkWxState s, int k, VkProgramText gl, string label, ExtenderLog log)
+    private static bool VkWxReady(VkBackend vk, VkWxState w, int k, VkProg p)
     {
-        VkProg? p = VkBuild(vk, VkPrograms.Vulkan(VkWxProgram(k), gl), label, true, log);
-        if (p == null) return null;
-        VkWxState w = s;
         if (k == VkSplashProg)
         {
             LooseBlock.Resolve(p.Names, () =>
@@ -593,8 +580,7 @@ public sealed unsafe partial class AlloyRenderer
             });
         }
         else LooseBlock.Resolve(p.Names, () => w.L[k] = Weather.VkLocs());
-        if (!VkWorldPlainPipeline(vk, p, true, VkTargets.Particles, VkWxBlend)) { VkProgFree(vk, p); return null; }
-        return p;
+        return VkWorldPlainPipeline(vk, p, true, VkTargets.Particles, VkWxBlend);
     }
 
     /// <summary>Under the loading hold: step weather compute cull, splash compute pre-pass, scene pipelines, late-resolve pipelines, and mesh

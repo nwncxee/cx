@@ -138,7 +138,7 @@ public sealed unsafe partial class AlloyRenderer
     {
         if (s.Tried) return s.Prog != null;
         s.Tried = true;
-        VkProg? p = VkBuild(vk, VkPrograms.Text(VkPrograms.Effect.Beams, log), "beams", false, log);
+        VkProg? p = VkGet(vk, VkPrograms.Effect.Beams);
         if (p != null)
             LooseBlock.Resolve(p.Names, () =>
             {

@@ -9,7 +9,7 @@ use cx_core::alloy::shader::tokens::Sizes;
 
 use super::super::slots::tests::Picky;
 use super::*;
-use crate::TEST_SERIAL;
+use crate::{TEST_SERIAL, as_game};
 use crate::fake::FakeDevice;
 
 const REFUSED: u8 = Refusal::BadArg.code();
@@ -194,7 +194,7 @@ const COUNT: usize = 17 + 14 + 15 + 21;
 /// A pass on a device: what it holds of a load, what it asks for again, and what a caller that owns the pipeline gets.
 #[test]
 fn a_load_ends_in_its_pass_or_with_its_caller() {
-    let _g = TEST_SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    let _g = as_game();
     let (dev, opts) = (FakeDevice::new(77), DeviceOpts::default());
     let hdr = (PASS_HDR_SPACE, u32::from(hdr_space::SLOT_SPACE));
     let load = |at, owned, with: &Picky| load(Some(&dev), at, AT, owned, opts, with);

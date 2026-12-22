@@ -58,5 +58,5 @@ public sealed unsafe partial class CasterPass
     /// <summary>Layered masked fragment stage with <c>uTex</c> rewritten to Alloy's bindless handle table
     /// (<c>CxTexH</c> / <c>uTexH[(vDraw &lt;&lt; 3) + 0]</c>) so all masked casters sharing
     /// <c>(cut, vao, prim)</c> draw in one batch without per-texture descriptor binds.</summary>
-    internal static string CastLayerMaskFs => AlloyRenderer.BindlessFs(CastLayerMaskVs, CastMaskFs);
+    internal static string CastLayerMaskFs => VkPrograms.Gl(VkPrograms.Effect.CasterMasked, null, embeddedOnly: true).Fs;
 }

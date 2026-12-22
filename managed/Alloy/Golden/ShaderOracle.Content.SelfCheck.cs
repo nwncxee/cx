@@ -79,7 +79,7 @@ internal static class ShaderOracleContent
             ShaderResource.FreshLooseOverride = (r, type) => type == ShaderResource.ResTypeShd && chain(r) is { } text
                 ? System.Text.Encoding.UTF8.GetBytes(text) : null;
             int stage = native ? StageResources.Declare(StageResources.Prefix + fs, log) : -1;
-            VkProgramText t = VkPrograms.SkyText(vs, fs, false, native, -1, stage, log, out _) ?? new VkProgramText { Error = "no sky text" };
+            VkProgramText t = VkPrograms.SkyText(vs, fs, false, native, -1, stage, log) ?? new VkProgramText { Error = "no sky text" };
             (t.Vs, t.Fs) = (Pinned(t.Vs), Pinned(t.Fs));
             return Case.Pair(name, t);
         }

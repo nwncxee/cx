@@ -27,10 +27,6 @@ internal static unsafe class Programs
         /// so already-interned content materials rebuild immediately.</summary>
         public bool SpliceKeepWanted;
 
-        /// <summary>Override regions keep their stub: a content copy spliced into one made a program fail to compile,
-        /// so every program built for the rest of this module draws Alloy's own in its place.</summary>
-        public bool OverrideStub;
-
         /// <summary>Dev hot-reload modified a <c>.shd</c> file: rebuild Vulkan scene/content/post programs inside the next
         /// frame's record bracket.</summary>
         public volatile bool ShaderReloadWanted;
@@ -62,6 +58,7 @@ internal static unsafe class Programs
     {
         bool reload = State.ShaderReloadWanted;
         State = new ProgramsState { ShaderReloadWanted = reload };
+        RustHost.ShdStub = false;
         Unseen.Undress();
         ResLocate.ClearPaths();
         // grass splices content too; its stages rebuild from the module now loaded

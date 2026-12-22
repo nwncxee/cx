@@ -36,6 +36,34 @@ internal static class SlotPrograms
         return p;
     }
 
+    /// <summary>Program <paramref name="id"/> of the table on <paramref name="vk"/> (<see cref="RustHost.ProgGet"/>).</summary>
+    internal static ProgGot Get(VkBackend? vk, uint id, uint flags = 0, ulong held = 0)
+    {
+        VulkanToolchain.Prepare();
+        return Settled(RustHost.ProgGet(vk?.Handle ?? 0, id, flags, held, VkGlsl.ScalarBlocks));
+    }
+
+    /// <summary>The program after one whose pipeline was refused (<see cref="RustHost.ProgNext"/>).</summary>
+    internal static ProgGot Next(VkBackend vk, ulong handle)
+    {
+        VulkanToolchain.Prepare();
+        return Settled(RustHost.ProgNext(vk.Handle, handle, VkGlsl.ScalarBlocks));
+    }
+
+    /// <summary>A pair whose text the caller has (<see cref="RustHost.ProgBuild"/>).</summary>
+    internal static ProgGot Pair(VkBackend vk, string label, string vs, string fs, IReadOnlyDictionary<string, uint> units, uint flags = 0)
+    {
+        VulkanToolchain.Prepare();
+        return Settled(RustHost.ProgBuild(vk.Handle, label, vs, fs, units, flags, VkGlsl.ScalarBlocks));
+    }
+
+    private static ProgGot Settled(ProgGot got)
+    {
+        VulkanToolchain.DrainCacheDamage();
+        foreach (string name in got.Lost) AlloyRenderer.NotePassShaderFallback(name);
+        return got;
+    }
+
     /// <summary>Dispatch slot <paramref name="slot"/> of <paramref name="pass"/> made at <paramref name="at"/>, overrides
     /// first.</summary>
     internal static ProgLoaded Dispatch(VkBackend? vk, byte pass, uint slot, ProgAt at = default) => Run(vk, pass, slot, at.Form(owned: false), null);
@@ -84,11 +112,14 @@ internal static class SlotPrograms
 
     /// <summary>The loose block <paramref name="p"/>'s dispatch lays out for <paramref name="t"/>, what it declares; empty for
     /// none.</summary>
-    internal static (LooseBlock.Member[] Members, byte[] Block) Loose(this ProgLoaded p, VkProgramText t)
+    internal static (LooseBlock.Member[] Members, byte[] Block) Loose(this ProgLoaded p, VkProgramText t) => Loose(p.BlockBytes, p.Fields, t);
+
+    /// <summary>The same of a block of <paramref name="bytes"/> whose loose uniforms sit at <paramref name="fields"/>.</summary>
+    internal static (LooseBlock.Member[] Members, byte[] Block) Loose(int bytes, ProgField[] fields, VkProgramText t)
     {
-        if (p.BlockBytes == 0) return ([], []);
+        if (bytes == 0) return ([], []);
         var at = new Dictionary<string, (int Offset, int Size)>(t.Loose.Count, StringComparer.Ordinal);
-        for (int i = 0; i < t.Loose.Count; i++) at[t.Loose[i].Name] = (p.Fields[i].Offset, p.Fields[i].Size);
-        return (LooseBlock.Members(t.Loose, at), new byte[p.BlockBytes]);
+        for (int i = 0; i < t.Loose.Count; i++) at[VkGlsl.Spelling(t.Loose[i].Name)] = (fields[i].Offset, fields[i].Size);
+        return (LooseBlock.Members(t.Loose, at), new byte[bytes]);
     }
 }

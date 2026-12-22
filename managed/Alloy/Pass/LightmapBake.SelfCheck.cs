@@ -25,6 +25,8 @@ internal static unsafe partial class LightmapBake
         check.Expect(ChartBufDecl.Contains($"CX_LM_PAGE = {PageSize}.0") && BakeVs.Contains($"CX_LM_PAGE = {PageSize}.0") && BakeGs.Contains($"CX_LM_PAGE = {PageSize}.0"), "the GLSL page size drifted from PageSize");
         check.Expect(BakeFs.Contains("CxPointLight(") && BakeFs.Contains("CxPointDiffuse(") && BakeFs.Contains("CxLocalShadow("),
           "the bake stage does not run the lit stage's own per-light body");
+        check.Expect(VkPrograms.Gl(VkPrograms.Effect.LightmapBake, null, embeddedOnly: true).Cs.Contains($"#define uBakeDepth (float(uSsaoOn) / {BakeDepthSteps}.0)"),
+          "the bake's pushed depth step drifted from BakeDepthSteps");
         // CX-54 step 0: the key sample must be the area's lowest key whatever order the rects arrive in
         check.Expect(KeySampleBeats(false, 0ul, ulong.MaxValue), "the first rect offered is not taken as the sample");
         check.Expect(KeySampleBeats(true, 9ul, 8ul) && !KeySampleBeats(true, 8ul, 9ul) && !KeySampleBeats(true, 8ul, 8ul),

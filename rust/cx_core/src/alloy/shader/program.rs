@@ -2,11 +2,12 @@
 //! ([`translate`]). A request is in two halves. Resolving asks the resource chain and so is the game thread's; what it
 //! gives is plain text, and translating that takes no [`Source`], so no thread can reach the engine from there.
 
+use alloc::collections::BTreeMap;
 use alloc::format;
 use alloc::string::String;
 
 use super::Log;
-use super::edits::{bindless, deferred, define, instanced, without_sun_soft};
+use super::edits::{after_version, bindless, deferred, define, instanced, without_sun_soft};
 use super::overrides::{self, Source, Stage};
 use super::source::get;
 use super::splice::{self, Ask};
@@ -65,10 +66,17 @@ pub enum Id {
     FluidUnderwater,
     /// Not a program: the lit pair ahead of its splice, which a content pair is made from.
     ContentLit,
+    /// The layered shadow caster, and the one that punches a cutout's holes.
+    CasterDepth,
+    CasterMasked,
+    /// The lightmap bake, with a geometry stage of its own.
+    LightmapBake,
+    /// The view of the prepass's ids.
+    IdView,
 }
 
 /// Every id, by its number.
-pub const IDS: [Id; 45] = [
+pub const IDS: [Id; 49] = [
     Id::Fullbright,
     Id::Lit,
     Id::LitDeferred,
@@ -114,6 +122,10 @@ pub const IDS: [Id; 45] = [
     Id::FluidSplash,
     Id::FluidUnderwater,
     Id::ContentLit,
+    Id::CasterDepth,
+    Id::CasterMasked,
+    Id::LightmapBake,
+    Id::IdView,
 ];
 
 impl Id {
@@ -177,6 +189,8 @@ pub struct DeviceOpts {
 pub struct ResolvedText {
     pub task: String,
     pub vs: String,
+    /// The lightmap bake's geometry stage, Vulkan's already; empty for any other program.
+    pub geom: String,
     pub fs: String,
     /// An override was read and stood down for the shipped stages, by a contract of this program's own.
     pub fell_back: bool,
@@ -185,13 +199,21 @@ pub struct ResolvedText {
 /// Why a velocity program of the grass has no text.
 pub const NO_SWAY: &str = "its vertex stage does not put last frame's blade back (an override without the sway's velocity arm)";
 
-/// The binding table `id`'s samplers are named by.
-fn units(id: Id) -> Units {
-    match id {
+/// The bindings `id`'s samplers take by name.
+fn units(id: Id) -> BTreeMap<String, u32> {
+    let table = match id {
+        Id::CasterDepth | Id::CasterMasked => return [("uTex".into(), 0)].into(),
+        Id::IdView => return [("uId".into(), 0)].into(),
         Id::Grass | Id::GrassBlade | Id::GrassDepth | Id::GrassBladeDepth | Id::GrassMotion | Id::GrassBladeMotion => Units::Grass,
         Id::Halos => Units::Halo,
         _ => Units::World,
-    }
+    };
+    table.table()
+}
+
+/// Does `id` keep GL's window depth: a shadow map's, or a stage with no depth of the world's to write?
+fn gl_depth(id: Id) -> bool {
+    matches!(id, Id::CasterDepth | Id::CasterMasked | Id::LightmapBake | Id::IdView)
 }
 
 /// Does `id` draw wash batches, and so add the batch's pull to its clip z? The colour phase's programs, the alpha-tested
@@ -339,6 +361,7 @@ pub fn resolve(key: Key, opts: Opts, chain: &mut dyn Source, log: &mut dyn Log) 
 fn label(id: Id) -> String {
     match id {
         Id::ContentLit => "VkPrograms content lit pair".into(),
+        Id::LightmapBake => "LightmapBake vk bake".into(),
         _ => format!("VkPrograms {id:?}"),
     }
 }
@@ -419,8 +442,35 @@ fn stages(id: Id, c: &mut Ctx) -> Result<ResolvedText, &'static str> {
             }
             Ok(ResolvedText { vs: c.finish(&instanced(&vs), true), fs: c.finish(&fs, true), fell_back, ..Default::default() })
         }
+        Id::LightmapBake => Ok(bake(c)),
         _ => Ok(effect(id, c)),
     }
+}
+
+/// The bake's per-rect terms on the push block: a light step is hundreds of draws, past what a loose block for each would
+/// leave of the arena. In the push block's own words, in its order: the slot, the rect's origin and scale, the disc's floor,
+/// the channel and the depth step.
+const BAKE_PUSH: &str = "layout(push_constant) uniform CxBatch { int uDrawBase; float uAlphaCut; int uSsaoOn; float uAoDirect; \
+int uDecal; int uSolid; int uOitGob; float uPull; };\n#define uBakeDepth (float(uSsaoOn) / 65536.0)\n";
+
+fn bake(c: &mut Ctx) -> ResolvedText {
+    let what = c.what.clone();
+    let mut stage = |file: &str| {
+        let own = c.own(file);
+        let lib = if c.opts.embedded { None } else { overrides::lib(&own, c.chain, &what, c.opts.quiet, c.log) };
+        c.finish(&lib.unwrap_or(own), true)
+    };
+    let (vs, geom, fs) = (stage("cx_bake_v"), stage("cx_bake_g"), stage("cx_bake_f"));
+    let vs = vs.replace("uniform int uSlot;", "uniform int uDrawBase;\n#define uSlot uDrawBase\n").replace(
+        "uniform vec4 uRect;",
+        "uniform int uDecal;\nuniform int uSolid;\nuniform float uAlphaCut;\n\
+         #define uRect vec4(float(uDecal), float(uSolid), uAlphaCut, 0.0)\n",
+    );
+    let fs = fs
+        .replace("uniform int uBakeChan;", "uniform int uOitGob;\n#define uBakeChan uOitGob\n")
+        .replace("uniform float uLocalSoftWorld;", "uniform float uAoDirect;\n#define uLocalSoftWorld uAoDirect\n");
+    let geom = after_version(&geom.replace("uniform float uBakeDepth;", ""), BAKE_PUSH);
+    ResolvedText { vs, geom, fs, ..Default::default() }
 }
 
 /// A pair nothing overrides.
@@ -484,6 +534,13 @@ fn effect(id: Id, c: &mut Ctx) -> ResolvedText {
             let (vs, fs) = c.shipped(Files("cx_fullscreen_v", "cx_airdustup"));
             (vs, define(&fs, AIR_DIV))
         }
+        Id::CasterDepth => c.shipped(Files("cx_castlayer_v", "cx_cast_f")),
+        Id::CasterMasked => {
+            let (vs, fs) = c.shipped(Files("cx_castlaymask_v", "cx_castmask_f"));
+            let fs = bindless(&vs, &fs);
+            (vs, fs)
+        }
+        Id::IdView => c.shipped(Files("cx_fullscreen_v", "cx_idviz_f")),
         Id::HighlightGlow => c.shipped(Files("cx_gobglow_v", "cx_gobglow_f")),
         Id::Beams => c.shipped(Files("cx_beamdb_v", "cx_beam_f")),
         Id::AirParticles => c.shipped(Files("cx_airpart_v", "cx_airpart_f")),
@@ -502,11 +559,11 @@ fn effect(id: Id, c: &mut Ctx) -> ResolvedText {
 const AIR_DIV: &str = "CX_AIR_DIV 4";
 
 /// `text` as Vulkan GLSL: its loose uniforms in a block, its samplers on the units `key`'s program binds, its depth the
-/// world's reversed one. Any thread.
+/// world's reversed one but for a program that keeps GL's. A geometry stage is Vulkan's as it is resolved. Any thread.
 pub fn translate(key: Key, text: &ResolvedText, device: DeviceOpts) -> GlslProgramOut {
-    let units = units(key.id).table();
+    let units = units(key.id);
     if matches!(key.id, Id::RainMesh | Id::SnowMesh) {
         return glsl_translate_mesh(&text.task, &text.vs, &text.fs, &units, device.scalar_blocks);
     }
-    glsl_translate_graphics(&text.vs, &text.fs, &units, false, &[], 0, pulled(key.id), device.scalar_blocks)
+    glsl_translate_graphics(&text.vs, &text.fs, &units, gl_depth(key.id), &[], 0, pulled(key.id), device.scalar_blocks)
 }

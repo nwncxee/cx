@@ -301,7 +301,7 @@ public sealed unsafe partial class AlloyRenderer
         if (s.PrewarmStep == 0)
         {
             if (s.Samp.IsNull) s.Samp = vk.CreateSampler(new SamplerDesc(Filter.Linear, Filter.Linear, MipMode.None, Wrap.Clamp));
-            VkProg? p = VkBuild(vk, VkPrograms.Text(VkPrograms.Effect.Particles, log), "particles", false, log);
+            VkProg? p = VkGet(vk, VkPrograms.Effect.Particles);
             if (p != null)
                 LooseBlock.Resolve(p.Names, () =>
                 {

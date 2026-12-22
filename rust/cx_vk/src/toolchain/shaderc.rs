@@ -733,6 +733,16 @@ fn cache_key(source: &str, kind: ShaderKind) -> Key {
     sha.finish()
 }
 
+/// SHA-256 of `texts`, each ahead of its length: equal for two programs of the same texts. Any thread.
+pub fn digest(texts: &[&str]) -> [u8; 32] {
+    let mut sha = Sha256::new();
+    for t in texts {
+        sha.update(t.as_bytes());
+        sha.update(&(t.len() as u64).to_le_bytes());
+    }
+    sha.finish()
+}
+
 /// Appends `key` as 64 lowercase hex digits.
 fn push_hex(out: &mut String, key: &Key) {
     const DIGITS: &[u8; 16] = b"0123456789abcdef";

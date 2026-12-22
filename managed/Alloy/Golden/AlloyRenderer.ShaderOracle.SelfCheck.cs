@@ -40,11 +40,10 @@ public sealed unsafe partial class AlloyRenderer
     }
 
     /// <summary>Program <paramref name="id"/> by the renderer's own ladder, each text it tries compiled and then offered to
-    /// <paramref name="device"/> as (text, vertex module, fragment module): what drew, or null.</summary>
-    internal static string? ShaderOracleBuild(VkPrograms.Id id, ExtenderLog log, bool allowEmbeddedFallback, Func<VkProgramText, byte[], byte[], bool> device)
-        => VkBuild(id, log, false, allowEmbeddedFallback, null,
-                   t => VkCompile(t, $"{id}", log, out byte[] vs, out byte[] fs) && device(t, vs, fs) ? new VkProg() : null) is { } p
-            ? p.Embedded ? "the embedded program" : "the program" : null;
+    /// <see cref="RustHost.ProgTaker"/>: what drew, or null.</summary>
+    internal static string? ShaderOracleBuild(VkPrograms.Id id, bool allowEmbeddedFallback)
+        => SlotPrograms.Get(null, (uint)id, allowEmbeddedFallback ? 0 : RustHost.ProgGetNoFallback) is { Made: true } got
+            ? got.Embedded ? "the embedded program" : "the program" : null;
 
     private static Case OracleSlot(string name, byte pass, uint slot, ProgAt at = default) => Case.Compute("compute " + name, SlotPrograms.Text(pass, slot, at));
 
@@ -142,15 +141,15 @@ public sealed unsafe partial class AlloyRenderer
             VkProgramText t = VkPrograms.Text(id, log);
             yield return id is VkPrograms.Effect.RainMesh or VkPrograms.Effect.SnowMesh ? Case.Mesh("effect " + name, t) : Case.Pair("effect " + name, t);
         }
-        VkProgramText bake = VkLmText(log, out string gs);
-        yield return Case.Pair("effect lightmap bake", bake, gs);
-        yield return Case.Pair("effect casters", CasterPass.VkCastText(CasterPass.CastLayerVs, CasterPass.CastFs));
-        yield return Case.Pair("effect masked casters", CasterPass.VkCastText(CasterPass.CastLayerMaskVs, CasterPass.CastLayerMaskFs));
+        VkProgramText bake = VkPrograms.Gl(VkPrograms.Effect.LightmapBake, log);   // its geometry stage comes in the compute field
+        yield return Case.Pair("effect lightmap bake", VkPrograms.Vulkan(VkPrograms.Effect.LightmapBake, bake), bake.Cs);
+        yield return Case.Pair("effect casters", VkPrograms.Text(VkPrograms.Effect.CasterDepth, log));
+        yield return Case.Pair("effect masked casters", VkPrograms.Text(VkPrograms.Effect.CasterMasked, log));
         yield return Case.Pair("effect ssao", SlotPrograms.Text(RustHost.PassSsao, SsaoPassVk.SlotVisibility));
         yield return Case.Pair("effect ssao blur", SlotPrograms.Text(RustHost.PassSsao, SsaoPassVk.SlotBlur));
         yield return Case.Pair("effect ssao accumulate", SlotPrograms.Text(RustHost.PassSsao, SsaoPassVk.SlotAccumulate));
         yield return Case.Pair("effect camera velocity", SlotPrograms.Text(RustHost.PassMotion, MotionVectors.SlotCamera));
-        yield return Case.Pair("effect id view", VkIdVizText());
+        yield return Case.Pair("effect id view", VkPrograms.Text(VkPrograms.Effect.IdView, log));
     }
 
     /// <summary>The name <c>cx_probe_ggx</c> pushes, the level it writes, as <see cref="OracleResolveTail"/>.</summary>
@@ -255,7 +254,7 @@ public sealed unsafe partial class AlloyRenderer
         foreach (string p in StageResources.OraclePasses(id))
             yield return Case.Compute($"sky pass {p}", VkGlsl.ToProgramText(RustHost.ProgStagePassText(p, $"oracle {p}", StageResources.VkImageList(id, -1), VkGlsl.ScalarBlocks)));
         string stage = SkyStage.ShdEngine[StageResources.Prefix.Length..];
-        VkProgramText dome = VkPrograms.SkyText("", stage, false, true, -1, id, log, out _) ?? new VkProgramText { Error = "no sky text" };
+        VkProgramText dome = VkPrograms.SkyText("", stage, false, true, -1, id, log) ?? new VkProgramText { Error = "no sky text" };
         dome.Fs = ShaderOracleContent.Pinned(dome.Fs);
         yield return Case.Pair("sky engine dome", dome);
         StageResources.Forget();
