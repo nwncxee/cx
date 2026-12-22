@@ -163,6 +163,7 @@ internal sealed class FluidWaterState
 
     public FluidWaterBox[] WaterBoxes = [];
     public int WaterBoxCount;
+    public readonly FluidWater.WaterGridState Grid = new();
     public readonly WetObjectEntry[] WetEntries = new WetObjectEntry[FluidWater.MaxWetObjects];
     public readonly short[] WetSlotByObj = FluidWater.NewWetSlotMap();
     public readonly uint[] WetUpperByObj = new uint[SceneDb.MaxObjects];
@@ -1443,6 +1444,7 @@ internal static partial class FluidWater
         s.Last = summary;
         float wetDt = float.IsFinite(dt) ? Math.Clamp(dt, 0f, 1f) : 0f;
         s.LastFrameDt = wetDt;
+        GatherWaterCandidates(s, scene);
         StepWetness(s, scene, frameSeq, wetDt);
         StepBuoyancy(s, scene, frameSeq, wetDt);
         GatherMovers(s, core, focus, float.IsFinite(dt) ? Math.Clamp(dt, 0f, 0.1f) : 0f, summary.NeedsReset != 0);

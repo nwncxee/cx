@@ -92,6 +92,18 @@ public static class HitFeed
         SceneDb.HitPartTrigger[p] = payload;
     }
 
+    /// <summary>Refresh the bounds of an object its parent just carried, outside the dirty-list fold, and move its
+    /// index entry with it. A bare <see cref="HitBounds.Refresh"/> here leaves the index stale, and the next cast
+    /// refiles the whole area for one moved weapon.</summary>
+    internal static void RefreshCarried(int o)
+    {
+        bool canInc = HitTest.IndexIsExact();
+        HitBounds.Refresh(o);
+        if (!canInc) return;
+        HitTest.IndexUpsert(o);
+        HitTest.IndexCommitStamp();
+    }
+
     private const Dirty HitDirty = Dirty.Xform | Dirty.Tree | Dirty.Created | Dirty.Visible | Dirty.Text;
 
     private sealed class SyncState
@@ -315,6 +327,7 @@ public static class HitFeed
          + (MeshBvh.Refused > 0 ? $", {MeshBvh.Refused} REFUSED (too many faces)" : "")
          + (MeshBvh.Degraded > 0 ? $", {MeshBvh.Degraded} node(s) degraded to leaves" : "")
          + (MeshBvh.StackFull > 0 ? $", {MeshBvh.StackFull} traversal(s) hit the stack cap" : "")
+         + $"; index refiled whole {HitTest.IndexRebuilds} time(s)"
          + $"; {HitTest.Casts} cast(s) walking {HitTest.CellVisits} cell(s), {HitTest.ObjTests} object(s), "
          + $"{HitTest.PartTests} part(s), {HitTest.FaceTests} face(s)"
          + (HitTest.GroundHits > 0 ? $"; {HitTest.GroundHits} cast(s) answered the z=0 ground plane" : "")

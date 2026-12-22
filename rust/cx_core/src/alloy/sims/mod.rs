@@ -17,6 +17,7 @@
 pub mod emitter_pool;
 pub mod fluid_hull;
 pub mod fluid_water;
+pub mod water_grid;
 pub mod waterfall;
 
 pub mod air;
