@@ -91,7 +91,7 @@ public sealed unsafe partial class AlloyRenderer
             bool domeArrived = EnvProbe.Ready && !_probeDome && _skyN > 0;
             if (!domeArrived && !EnvProbe.Wanted(_eyePos, _frameSeq)) return;
             if (!ProbeLightSettled() || !EnvProbe.LightsSettled(AlloyLights.LastLightCount)) return;
-            if (!VkProbeEnsure(vk, s, log)) return;
+            if (!VkProbeEnsure(vk, s)) return;
 
             if (vk.UnderHold)
             {
@@ -236,7 +236,7 @@ public sealed unsafe partial class AlloyRenderer
 
     /// <summary>The three stages, the two cubes, the face depth and the SH9 block, made by Rust once per device; a
     /// refusal is said once and the probe sits out on Vulkan until a shader reload. Cold: at a capture's start.</summary>
-    private static bool VkProbeEnsure(VkBackend vk, VkProbeState s, ExtenderLog log)
+    private static bool VkProbeEnsure(VkBackend vk, VkProbeState s)
     {
         int size = EnvProbe.Size;
         long room = (long)size * size * 6 * 8 * 4 / 3 * 2 + (long)size * size * 4;

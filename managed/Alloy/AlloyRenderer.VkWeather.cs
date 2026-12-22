@@ -154,7 +154,7 @@ public sealed unsafe partial class AlloyRenderer
         bool any = count > 0 || drips > 0;
         // rain's own motion is drawn again from the cull's records, which only the compute path keeps
         bool mesh = any && VkWxMeshPath(vk, s, k, drips, Weather.MotionWanted(Fsr.On, PostChain.TaaOn, late), log);
-        bool culls = !mesh && any && VkWxCullEnsure(vk, s, log);
+        bool culls = !mesh && any && VkWxCullEnsure(vk, s);
         bool fall = count > 0 && (mesh || culls && VkWxEnsure(vk, s, k, log));
         bool drip = drips > 0 && (mesh || culls && VkWxEnsure(vk, s, 0, log));
         bool lit = lightingOn && AlloyLights.Ready;
@@ -380,7 +380,7 @@ public sealed unsafe partial class AlloyRenderer
     /// compiled here (through the compute path every resref takes, so a content override gets its guards and its
     /// fallback to the embedded stage) when Rust asks, room made when it asks. Refused, nothing falls until a shader
     /// reload, said once by Rust.</summary>
-    private static bool VkWxCullEnsure(VkBackend vk, VkWxState s, ExtenderLog log)
+    private static bool VkWxCullEnsure(VkBackend vk, VkWxState s)
     {
         RustAlloyWeatherBegin b;
         int evictions = 0;
@@ -422,7 +422,7 @@ public sealed unsafe partial class AlloyRenderer
     {
         if (s.SplashPreTried) return s.SplashPre != null;
         s.SplashPreTried = true;
-        s.SplashPre = VkDefOwned(vk, RustHost.PassOwned, (uint)ProgOwned.SplashPre);
+        s.SplashPre = VkDefOwned(vk, ProgOwned.SplashPre);
         s.SplashBuf = vk.CreateBuffer(new BufferDesc((long)Weather.MaxSplashCrowns * 6 * 16, BufferUse.Storage,
                                                      MemoryKind.Device, "vk splash crowns"));
         if (s.SplashPre == null || s.SplashBuf.IsNull)
@@ -607,7 +607,7 @@ public sealed unsafe partial class AlloyRenderer
         if (vk.MeshShaders && !VkWxMeshPrewarmStep(vk, deadlineTicks, log)) return false;
         if (s.Cull == null)
         {
-            VkWxCullEnsure(vk, s, log);
+            VkWxCullEnsure(vk, s);
             if (Stopwatch.GetTimestamp() >= deadlineTicks) return false;
         }
         if (!s.SplashPreTried)

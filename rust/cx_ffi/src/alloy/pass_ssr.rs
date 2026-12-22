@@ -1,8 +1,7 @@
 //! Screen-space reflections' C ABI (`cx_alloy::ssr`), for the shim's `AlloyRenderer.VkSsr`: arming the pass ahead
 //! of the colour pass (the record pair it attaches), the planar mirror's targets, and recording the frame's two
 //! parts: the dry scan ahead of the mirror, the chains and the three stages after it. A scan's completion lands
-//! through `cxrs_alloy_ssr_landed`. The programs load through `cxrs_alloy_program_load` and
-//! `cxrs_prog_load` (pass `cx_alloy::PASS_SSR`).
+//! through `cxrs_alloy_ssr_landed`. The programs load through `cxrs_prog_load` (pass `cx_alloy::PASS_SSR`).
 //!
 //! **Thread:** every export is the game thread's.
 

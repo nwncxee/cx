@@ -69,19 +69,8 @@ internal static unsafe class ShaderResource
     /// <summary>Discard the overrides kept for this module, on a module/content edge or shader hot-reload.</summary>
     internal static void ClearCache() => RustHost.ShdEdge();
 
-    /// <summary>The raw SPIR-V a content author supplied for <paramref name="resref"/>, or null when the resource
-    /// is absent, is GLSL text, or the <c>spirv</c> capability gate is off. What may be read off it is checked in
-    /// <see cref="ShaderBinary.Validate"/>; the text machinery -- tokens, library splice, the stage contracts --
-    /// reaches no module, so the author owns the interface it declares.</summary>
-    internal static byte[]? OverrideSpirv(string resref, ExtenderLog? log)
-    {
-        if (!SpirvArmed) return null;
-        byte[]? b = Blob(resref, ResTypeShd, log);
-        return b != null && ShaderBinary.IsModule(b) ? b : null;
-    }
-
     /// <summary>Restart gate: a binary stage is opted into, because none of the text machinery can audit one --
-    /// only what <see cref="ShaderBinary.Validate"/> reads off the module itself.</summary>
+    /// only what can be read off the module itself (<c>cx_core::alloy::shader::authored</c>).</summary>
     internal static bool SpirvArmed => Renderer.Spirv.Boot;
 
     private sealed class FreshLooseState

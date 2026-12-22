@@ -92,7 +92,7 @@ internal static partial class GpuGolden
         DestroyedBufferSelfCheck(vk, check, log);
         PassCrumbSelfCheck(vk, check, log);
         IndirectRangeSelfCheck(vk, check, log);
-        AlloyRenderer.VkComputeModuleSelfCheck(vk, check, log);
+        AlloyRenderer.VkComputeModuleSelfCheck(vk, check);
         AlloyRenderer.VkAirStagesSelfCheck(vk, check, log);
         WhenDoneSelfCheck(vk, check, log);
         ReversedZSelfCheck(vk, check, log);

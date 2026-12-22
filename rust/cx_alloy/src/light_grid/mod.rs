@@ -29,7 +29,7 @@ use cx_vk::types::{
 use crate::device::{Made, PassDevice, Program, ProgramKind};
 use crate::{encoded, status};
 
-/// Program slots, the bit each sets in [`LightGridOut::need`] and the `slot` of `cxrs_alloy_program_load`.
+/// Program slots, the bit each sets in [`LightGridOut::need`] and the `slot` of `cxrs_prog_load`.
 pub const SLOT_CLUSTER: u8 = 0;
 pub const SLOT_VOLUME: u8 = 1;
 const SLOTS: usize = 2;

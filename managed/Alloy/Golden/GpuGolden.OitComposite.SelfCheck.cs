@@ -78,7 +78,7 @@ internal static partial class GpuGolden
         ];
         cl.BeginRenderPass(new RenderPassDesc(seed));
         cl.EndRenderPass();
-        bool recorded = AlloyRenderer.VkOitFixtureResolve(vk, cl, side, side, drew, oitOut, oitDisp, log,
+        bool recorded = AlloyRenderer.VkOitFixtureResolve(vk, cl, side, side, drew, oitOut, oitDisp,
                                                           out bool disp, out bool hdrDisplayed);
         check.Expect(recorded, $"GpuGolden: oit composite {label} records");
         bool shown = oitDisp && oitOut > 0;

@@ -257,7 +257,7 @@ internal static unsafe partial class GuiPassVk
     internal static void RequestReload() => _s.ReloadWanted = true;
 
     /// <summary>Drop cached GUI content programs and rebuild the base GUI shaders on <paramref name="vk"/>.</summary>
-    internal static (int Rebuilt, int Kept, int Fallbacks) DropContentPrograms(VkBackend vk, ExtenderLog log, bool fromWorldReload = true)
+    internal static (int Rebuilt, int Kept, int Fallbacks) DropContentPrograms(VkBackend vk, bool fromWorldReload = true)
     {
         GuiVkState s = _s;
         if (!s.ReloadWanted) return (0, 0, 0);
@@ -317,7 +317,7 @@ internal static unsafe partial class GuiPassVk
     {
         if (_s.Dev != vk) _s = new GuiVkState { Dev = vk };
         GuiVkState s = _s;
-        if (s.ReloadWanted) DropContentPrograms(vk, log, fromWorldReload: false);
+        if (s.ReloadWanted) DropContentPrograms(vk, fromWorldReload: false);
         if (s.Failed) return false;
         if (!s.Made && !Make(vk, s, log)) { s.Failed = true; return false; }
         int w = PresentTarget.Width, h = PresentTarget.Height;

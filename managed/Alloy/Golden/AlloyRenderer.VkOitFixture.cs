@@ -14,7 +14,7 @@ public sealed unsafe partial class AlloyRenderer
     internal static bool VkOitFixture(VkBackend vk, int w, int h, ExtenderLog log, out ImageId accum, out ImageId reveal,
                                       out ImageId hdr)
     {
-        bool ok = VkEnsure(vk, w, h, log) && VkOitReady(vk, w, h, log);
+        bool ok = VkEnsure(vk, w, h, log) && VkOitReady(vk, w, h);
         accum = ok ? _vkOit.Accum : default;
         reveal = ok ? _vkOit.Reveal : default;
         hdr = ok ? _vkc.Hdr : default;
@@ -24,15 +24,14 @@ public sealed unsafe partial class AlloyRenderer
     /// <summary>The composite into <paramref name="cl"/> as the frame's blended range records it, after a pass that
     /// <paramref name="drew"/> into the pair and sat <paramref name="oitOut"/> batches out of it, blending in display space
     /// under <paramref name="oitDisp"/>; false when not recorded.</summary>
-    internal static bool VkOitFixtureResolve(VkBackend vk, CommandList cl, int w, int h, bool drew, int oitOut, bool oitDisp,
-                                             ExtenderLog log, out bool disp, out bool hdrDisplayed)
+    internal static bool VkOitFixtureResolve(VkBackend vk, CommandList cl, int w, int h, bool drew, int oitOut, bool oitDisp, out bool disp, out bool hdrDisplayed)
     {
         VkColourState s = _vkc;
         int keep = s.OitOut;
         s.OitOut = oitOut;
         disp = false;
         hdrDisplayed = false;
-        try { return VkOitResolve(vk, cl, s, w, h, drew, oitDisp, ref disp, ref hdrDisplayed, log); }
+        try { return VkOitResolve(vk, cl, s, w, h, drew, oitDisp, ref disp, ref hdrDisplayed); }
         finally { s.OitOut = keep; }
     }
 }

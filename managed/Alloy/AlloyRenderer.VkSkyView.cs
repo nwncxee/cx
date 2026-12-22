@@ -52,7 +52,7 @@ public sealed unsafe partial class AlloyRenderer
 
     /// <summary>The bake into <paramref name="cl"/>, after the flush that rendered <paramref name="depth"/>. A refusal
     /// is said once and the term stays at 1 everywhere until a shader reload.</summary>
-    private static void VkSkyBake(VkBackend vk, CommandList cl, ImageId depth, in SkyFit fit, ExtenderLog log)
+    private static void VkSkyBake(VkBackend vk, CommandList cl, ImageId depth, in SkyFit fit)
     {
         var f = new RustAlloySkyFrame
         {

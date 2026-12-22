@@ -246,7 +246,7 @@ internal static unsafe partial class PostStack
         ImageId vel = taa || fsr ? VkVelocity : default;
         ImageId layer = AlloyRenderer.VkGlowLayer;
         ImageId held = (fsr || taa) && !layer.IsNull
-            ? AlloyRenderer.VkGlowResolve(vk, cl, layer, depth, depthW, depthH, *vpClean, fsr ? s.FsrReset : !s.HistValid, log)
+            ? AlloyRenderer.VkGlowResolve(vk, cl, layer, depth, depthW, depthH, *vpClean, fsr ? s.FsrReset : !s.HistValid)
             : default;
         PostChainVk.GlowInput glow = !held.IsNull ? PostChainVk.GlowInput.Resolved(held)
                                    : taa ? PostChainVk.GlowInput.Resolved(layer) : PostChainVk.GlowInput.Shifted(layer);

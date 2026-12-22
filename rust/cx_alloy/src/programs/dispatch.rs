@@ -411,5 +411,16 @@ pub fn text(pass: u8, slot: u32, at: At, from: From, device: DeviceOpts) -> Opti
     Some((made, r.stood_down))
 }
 
+/// Vulkan GLSL `src` as slot `slot` of `pass`, a compute one, would build it: the module, and whether it is an author's for
+/// the slot's file rather than compiled. For the checks. Game thread.
+pub fn stage(pass: u8, slot: u32, src: &str, device: DeviceOpts, with: &dyn Compiler) -> Result<(Vec<u8>, bool), String> {
+    let d = find(pass, slot).filter(|d| !matches!(d.made, Made::Pair { .. })).ok_or("no such compute slot")?;
+    let module = with_chain(false, |c| c.module(d.file));
+    let text = Text { src: src.into(), module, ..Text::default() };
+    // the text is already Vulkan's: only what it declares is wanted of the translation
+    let t = GlslProgramOut { cs: src.into(), ..dispatch::translate(&d, &text, device) };
+    build(&d, &text, &t, with, &mut HostLog).map(|b| (b.a, b.authored))
+}
+
 #[cfg(test)]
 mod tests;

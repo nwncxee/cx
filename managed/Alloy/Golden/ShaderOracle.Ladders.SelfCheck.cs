@@ -48,8 +48,8 @@ internal static partial class ShaderOracleBehaviour
             VanillaShader.Winner.Content = r => chain(r) != null;
             RustHost.ProgTaker = o => Take(OfferName(o), o.Vs, o.Fs, o.Last) ? (byte)0 : (byte)1;
             string end = Under(chain, () => run(ear, Take), out _);
-            return $"{string.Join("; ", offers)} | {end} | noted {(notes.Count == 0 ? "nothing" : string.Join(", ", notes))} | "
-                 + string.Join(" / ", said.Where(l => l.Contains("SPIR-V", StringComparison.Ordinal) || Speakers.Any(s => l.StartsWith(s, StringComparison.Ordinal))));
+            return $"{string.Join("; ", offers)} | {end} | noted {(notes.Count == 0 ? "nothing" : DispatchName(string.Join(", ", notes)))} | "
+                 + DispatchName(string.Join(" / ", said.Where(l => l.Contains("SPIR-V", StringComparison.Ordinal) || Speakers.Any(s => l.StartsWith(s, StringComparison.Ordinal)))));
         }
         finally
         {
@@ -63,7 +63,11 @@ internal static partial class ShaderOracleBehaviour
     }
 
     /// <summary>What the table calls an offer: the visibility pass's by the name its rows were recorded under.</summary>
-    private static string OfferName(ProgOffer o) => o.Pass == RustHost.PassSsao ? "ssao" : $"{o.Label} in {o.Pass}.{o.Slot}";
+    private static string OfferName(ProgOffer o) => o.Pass switch { RustHost.PassSsao => "ssao", RustHost.PassDeferred => "dispatch", _ => $"{o.Label} in {o.Pass}.{o.Slot}" };
+
+    /// <summary>The table's name for the dispatch it records by itself, whichever variant of the walk stands for it.</summary>
+    private static string DispatchName(string s)
+        => s.Replace("vk deferred walk", "shader oracle dispatch", StringComparison.Ordinal).Replace("vk deferred film", "shader oracle dispatch", StringComparison.Ordinal);
 
     private const string Broken = "#error oracle\n";
 
@@ -216,8 +220,7 @@ internal static partial class ShaderOracleBehaviour
             ("an override that does not compile", Chain((cs, Bad(ShaderStages.Source(cs)))), Takes),
         })
         {
-            yield return ($"ladder dispatch, {name}", Climb(chain, device, (log, take)
-                => AlloyRenderer.ShaderOracleDispatchBuild(cs, null, log, (m, last) => take("dispatch", m, [], last)) + " runs"));
+            yield return ($"ladder dispatch, {name}", Climb(chain, device, (_, _) => DispatchRun(RustHost.DefSlotWalk)));
         }
         string ssao = SsaoPass.ShdSsaoFs;
         foreach ((string name, Func<string, byte[]?> chain, Device device) in new (string, Func<string, byte[]?>, Device)[]
@@ -242,6 +245,17 @@ internal static partial class ShaderOracleBehaviour
             }));
     }
 
+    /// <summary>The deferred walk, or its film under a define, loaded into the device that stands in, and whose text it was: an
+    /// override's offer is never the last.</summary>
+    private static string DispatchRun(byte slot)
+    {
+        Func<ProgOffer, byte>? device = RustHost.ProgTaker;
+        bool last = false;
+        RustHost.ProgTaker = o => { last = o.Last; return device!(o); };
+        ProgLoaded p = SlotPrograms.Dispatch(null, RustHost.PassDeferred, slot);
+        return p.Code != 0 ? "nothing runs" : $"{(last ? "the embedded stage" : "the override")}{(p.External ? ", external" : "")} runs";
+    }
+
     private static string SsaoRun(ExtenderLog log, Func<string, byte[], byte[], bool?, bool> take)
         => SlotPrograms.Dispatch(null, RustHost.PassSsao, SsaoPassVk.SlotVisibility).Code == 0 ? "taken" : "refused";
 
@@ -263,15 +277,13 @@ internal static partial class ShaderOracleBehaviour
                 Renderer.Spirv.Boot = on;
                 string gate = on ? "gate on" : "gate off";
                 yield return ($"authored module, {gate}, ssao", Climb(Chain((ssao, fs)), Takes, SsaoRun));
-                yield return ($"authored module, {gate}, dispatch", Climb(Chain((dispatch, cs)), Takes, (log, take)
-                    => AlloyRenderer.ShaderOracleDispatchBuild(dispatch, null, log, (m, last) => take("dispatch", m, [], last)) + " runs"));
+                yield return ($"authored module, {gate}, dispatch", Climb(Chain((dispatch, cs)), Takes, (_, _) => DispatchRun(RustHost.DefSlotWalk)));
             }
             Renderer.Spirv.Boot = true;
             yield return ("authored module, ssao, the device refuses it", Climb(Chain((ssao, fs)), Refuses, SsaoRun));
             yield return ("authored module, ssao, of another stage", Climb(Chain((ssao, cs)), Takes, SsaoRun));
             yield return ("authored module, ssao, of a binding the host lacks", Climb(Chain((ssao, bound)), Takes, SsaoRun));
-            yield return ("authored module, dispatch with a define", Climb(Chain((dispatch, cs)), Takes, (log, take)
-                => AlloyRenderer.ShaderOracleDispatchBuild(dispatch, "CX_FILM_PASS 1", log, (m, last) => take("dispatch", m, [], last)) + " runs"));
+            yield return ("authored module, dispatch with a define", Climb(Chain((dispatch, cs)), Takes, (_, _) => DispatchRun(RustHost.DefSlotFilm)));
             yield return ("authored module, world program", Climb(Chain((AlloyRenderer.ShdFullbrightFs, fs)), Takes, (log, take)
                 => (AlloyRenderer.ShaderOracleBuild(VkPrograms.Id.SkyDome, log, true, (_, v, f) => take("SkyDome", v, f, null)) ?? "nothing") + " draws"));
         }

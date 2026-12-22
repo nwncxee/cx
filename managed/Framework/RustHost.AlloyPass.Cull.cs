@@ -91,7 +91,7 @@ internal struct RustAlloyCullOut
 /// <summary>The colour cull's exports (<c>rust/cx_ffi/src/alloy/pass_cull.rs</c>). Game thread only.</summary>
 public static unsafe partial class RustHost
 {
-    /// <summary><c>cx_alloy::PASS_CULL</c>: its four stages load through <c>cxrs_alloy_program_load</c>.</summary>
+    /// <summary><c>cx_alloy::PASS_CULL</c>: its four stages load through <c>cxrs_prog_load</c>.</summary>
     internal const byte PassCull = 50;
     /// <summary><c>cx_alloy::cull</c>'s stage slots.</summary>
     internal const byte CullSlotCull = 0, CullSlotSort = 1, CullSlotHiZFirst = 2, CullSlotHiZ = 3;

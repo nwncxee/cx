@@ -51,8 +51,6 @@ public static unsafe partial class RustHost
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
     internal static extern byte cxrs_alloy_take(byte* dst, nuint len);
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    internal static extern byte cxrs_alloy_program_load(nint dev, byte pass, byte slot, byte* a, nuint aLen, byte* b, nuint bLen, byte last);
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     internal static extern byte cxrs_alloy_programs_drop(nint dev, byte pass);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]

@@ -28,7 +28,7 @@ use cx_vk::types::{
 use crate::device::{Made, PassDevice, Program, ProgramKind};
 use crate::{encoded, status};
 
-/// The one program slot, the bit it sets in [`MotionOut::need`] and the `slot` of `cxrs_alloy_program_load`.
+/// The one program slot, the bit it sets in [`MotionOut::need`] and the `slot` of `cxrs_prog_load`.
 pub const SLOT_CAMERA: u8 = 0;
 
 /// The `layout(binding)` of the depth the stage reads (`cx_motioncam_f.glsl`).

@@ -53,17 +53,6 @@ internal struct RustTailsStd140OffsetOut
 }
 
 [StructLayout(LayoutKind.Sequential)]
-internal struct RustTailsSpirvValidateOut
-{
-    public byte Valid;
-    private byte _p0, _p1, _p2;
-    public int ErrCode;
-    public uint Detail0;
-    public uint Detail1;
-    public int WordCount;
-}
-
-[StructLayout(LayoutKind.Sequential)]
 internal struct RustTailsSkyFitOut
 {
     public Matrix4x4 Vp;
@@ -370,14 +359,6 @@ public static unsafe partial class RustHost
     [SuppressGCTransition]
     private static extern byte cxrs_p19_tails_std140_member_offset(
         byte* body, nuint bodyLen, byte* name, nuint nameLen, byte scalarLayout, RustTailsStd140OffsetOut* outOff);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    [SuppressGCTransition]
-    private static extern byte cxrs_p19_tails_spirv_is_module(byte* bytes, nuint len);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    [SuppressGCTransition]
-    private static extern byte cxrs_p19_tails_spirv_validate(byte* bytes, nuint len, byte stage, RustTailsSpirvValidateOut* outVal);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     [SuppressGCTransition]
@@ -914,21 +895,6 @@ public static unsafe partial class RustHost
             cxrs_p19_tails_std140_member_offset(pb, (nuint)bLen, pn, (nuint)nLen, scalarLayout ? (byte)1 : (byte)0, &r);
         size = r.Size;
         return r.Offset;
-    }
-
-    internal static bool P19TailsSpirvIsModule(ReadOnlySpan<byte> bytes)
-    {
-        fixed (byte* p = bytes)
-            return cxrs_p19_tails_spirv_is_module(p, (nuint)bytes.Length) != 0;
-    }
-
-    internal static bool P19TailsSpirvValidate(ReadOnlySpan<byte> bytes, byte stage, out RustTailsSpirvValidateOut res)
-    {
-        RustTailsSpirvValidateOut tmp = default;
-        fixed (byte* p = bytes)
-            cxrs_p19_tails_spirv_validate(p, (nuint)bytes.Length, stage, &tmp);
-        res = tmp;
-        return tmp.Valid != 0;
     }
 
     internal static bool P19TailsTexSlotsCheckContract()

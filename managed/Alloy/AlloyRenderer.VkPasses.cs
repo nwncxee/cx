@@ -33,9 +33,9 @@ public sealed unsafe partial class AlloyRenderer
         cl.BeginLabel("post"u8);
         if (!PostStack.RecordVk(vk, cl, hdr, depth, vp, vpClean, viewport, display, near, far, proj.M34 != 0f ? 2f * MathF.Atan(1f / proj.M22) : 0f, log)) return false;
         VkWarmGlow(vk, screen, log);
-        VkHighlightComposite(vk, cl, screen, depth, *vpClean, display, log);
+        VkHighlightComposite(vk, cl, screen, depth, *vpClean, display);
         if (!VkGlowPass(vk, cl, _vkc, screen, view, proj, display, log)) return false;
-        TriggerHighlight.DrawVk(vk, cl, screen, depth, *vpClean, display, log);
+        TriggerHighlight.DrawVk(vk, cl, screen, depth, *vpClean, display);
         cl.EndLabel();
         return true;
     }
@@ -74,7 +74,7 @@ public sealed unsafe partial class AlloyRenderer
         if (CasterPass.VkSkyTake(out ImageId sky, out var skyFit))
         {
             cl.BeginLabel("sky bake"u8);
-            VkSkyBake(vk, cl, sky, in skyFit, log);
+            VkSkyBake(vk, cl, sky, in skyFit);
             cl.EndLabel();
         }
         // the weather's surface maps off the cover layer the bake just landed, ahead of every stage that reads them
@@ -91,7 +91,7 @@ public sealed unsafe partial class AlloyRenderer
         rec.Lightmap = tScene0 - tLm0;
         // the froxel table every lit stage walks: ahead of the opaque class, whose forward-only parts light themselves
         cl.BeginLabel("light clusters"u8);
-        VkClusterBuild(vk, cl, log);
+        VkClusterBuild(vk, cl);
         cl.EndLabel();
         // the submit the async fog waits on: the bake, the froxel table and the uploads it reads are in it, and the
         // prepass through the sky run beside it. On the default synchronous path the volume builds right here, ahead of
@@ -118,7 +118,7 @@ public sealed unsafe partial class AlloyRenderer
         int viz = _capturing ? 0 : _lightViz;
         bool gbuf = lightingOn && perspective && Lighting.Deferred.V && (viz == 0 || viz == VizLightFrom);
         bool wantG3 = gbuf && Weather.WantG3;
-        bool refl = VkSsrArm(vk, w, h, gbuf, viz, log);
+        bool refl = VkSsrArm(vk, w, h, gbuf, viz);
         VkTargets colour = !gbuf ? VkTargets.Forward
                          : wantG3 ? (refl ? VkTargets.ColourRefl : VkTargets.Colour)
                                   : (refl ? VkTargets.ColourReflDry : VkTargets.ColourDry);
@@ -174,7 +174,7 @@ public sealed unsafe partial class AlloyRenderer
         cl.BeginLabel("AO"u8);
         if (_depthPrepass)
             VkCopyDepth(cl, s);
-        fixed (Matrix4x4* pr = &proj) SsaoPassVk.Record(vk, cl, s.DepthRead, _depthPrepass, pr, vp, vpClean, viewport, log);
+        fixed (Matrix4x4* pr = &proj) SsaoPassVk.Record(vk, cl, s.DepthRead, _depthPrepass, pr, vp, vpClean, viewport);
         cl.EndLabel();
         cl.BeginLabel("decals"u8);
         // CX-273: the ground decals into their layer, off the list the cull just compacted and against the prepass
@@ -187,7 +187,7 @@ public sealed unsafe partial class AlloyRenderer
         cl.BeginLabel("G-buffer"u8);
         // The rig was staged before the prepass. UploadedLights covers live and baked tile-volume lights.
         bool keep = _capturing || viz != 0 || NeedsSurfaceRecords(AlloyLights.UploadedLights, s.MoverDebt, Weather.Film, AlloyLights.Volume.Baked > 0, sunDeferred);
-        if (!VkGbufPass(vk, cl, s, vp, viewport, near, far, indirect, colour, gbuf, wantG3, refl, keep, log, out bool cover)) return false;
+        if (!VkGbufPass(vk, cl, s, vp, viewport, near, far, indirect, colour, gbuf, wantG3, refl, keep, out bool cover)) return false;
         cl.EndLabel();
 
         // the sky after the G-buffer writers rather than between them as GL's graph has it: the dome draws only
@@ -213,7 +213,7 @@ public sealed unsafe partial class AlloyRenderer
         // before the blended one. A sky pixel has no G-buffer record, so both passes leave it alone.
         // Only outer labels receive Vulkan GPU timestamps, so VkDeferred emits its own top-level labels
         // ("deferred sun", "light volume", "def shadow", "def debt", "def walk", "def film") directly.
-        VkDeferred(vk, cl, vp, view, proj, viewport, near, far, indirect ? CullPassVk.Slots(CullPassVk.PhaseColour) : s.Slots, log);
+        VkDeferred(vk, cl, vp, view, proj, viewport, near, far, indirect ? CullPassVk.Slots(CullPassVk.PhaseColour) : s.Slots);
         // the passes the reactive mask covers, the coverage layer's first, add their own coverage, so it starts at zero
         cl.BeginLabel("reactive clear"u8);
         VkReactiveBegin(cl, s, log);
@@ -245,7 +245,7 @@ public sealed unsafe partial class AlloyRenderer
         bool washes = _gOpaqueEnd < _gBlendEnd;
         Span<ColorAttachment> colors = stackalloc ColorAttachment[ColourTargets];
         bool ok = true;
-        bool oit = VkOitArm(vk, w, h, log);
+        bool oit = VkOitArm(vk, w, h);
         VkHandOverReads(cl, s);
         cl.BeginLabel("glow occluder"u8);
         if (!VkHighlightGather(vk, cl, s, vp, viewport, near, far, groups, log)) return false;
@@ -297,11 +297,11 @@ public sealed unsafe partial class AlloyRenderer
             {
                 cl.BeginLabel("oit foliage"u8);
                 if (!VkOitFoliageLight(vk, cl, s, vp, view, proj, viewport, near, far,
-                                       indirect ? CullPassVk.Slots(CullPassVk.PhaseColour) : s.Slots, oitDisp, log))
+                                       indirect ? CullPassVk.Slots(CullPassVk.PhaseColour) : s.Slots, oitDisp))
                     return false;
                 cl.EndLabel();
             }
-            if (!VkOitResolve(vk, cl, s, w, h, oitDrew, oitDisp, ref disp, ref hdrDisplayed, log)) return false;
+            if (!VkOitResolve(vk, cl, s, w, h, oitDrew, oitDisp, ref disp, ref hdrDisplayed)) return false;
             arena0 = s.ArenaUsed;
             b = new VkBound { Tex = -1 };
             VkWorldBegin(WorldKindBlended);
@@ -931,8 +931,7 @@ public sealed unsafe partial class AlloyRenderer
     /// (<paramref name="cover"/>), then the wash interiors, gathered for Rust and recorded in one call.
     /// <paramref name="keep"/> stores the G-buffer for a reader after the pass; false leaves it to the pass alone.</summary>
     private static bool VkGbufPass(VkBackend vk, CommandList cl, VkColourState s, in Matrix4x4 vp, int* viewport, float near,
-                                   float far, bool indirect, VkTargets colour, bool gbuf, bool wantG3, bool refl, bool keep,
-                                   ExtenderLog log, out bool cover)
+                                   float far, bool indirect, VkTargets colour, bool gbuf, bool wantG3, bool refl, bool keep, out bool cover)
     {
         cover = false;
         int arena0 = s.ArenaUsed;
@@ -949,7 +948,7 @@ public sealed unsafe partial class AlloyRenderer
         ok &= VkIssueClass(ref b, 0, _gCutoutStart, plain, vp, viewport, near, far, indirect);
         ok &= VkIssueClass(ref b, _gCutoutStart, _gA2cStart, plain, vp, viewport, near, far, indirect);
         // the coverage tail waits for its layer whenever one arms; otherwise it draws here, cut
-        cover = VkCoverArm(vk, vp, viewport, log);
+        cover = VkCoverArm(vk, vp, viewport);
         if (!cover) ok &= VkIssue(ref b, _gA2cStart, _gOpaqueEnd, plain with { MatchDepth = false }, vp, viewport, near, far, indirect);
         if (_gOpaqueEnd < _gBlendEnd) ok &= VkIssue(ref b, _gOpaqueEnd, _gBlendEnd, plain with { Interior = true }, vp, viewport, near, far, indirect);
         if (!ok) { VkWorldAbandon(arena0); return false; }

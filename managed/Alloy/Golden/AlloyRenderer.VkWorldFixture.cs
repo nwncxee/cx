@@ -283,7 +283,7 @@ public sealed unsafe partial class AlloyRenderer
         if (!VkPrepass(cl, s, vp, viewport, 0.5f, 100f, indirect, CullPassVk.PhasePrepass)) return false;
         VkCopyDepth(cl, s);
         if (!VkGbufPass(vk, cl, s, vp, viewport, 0.5f, 100f, indirect, VkTargets.ColourDry, gbuf: true, wantG3: false, refl: false,
-                        keep: true, log, out _))
+                        keep: true, out _))
             return false;
         long drawn = s.Drawn, skipped = s.Skipped;
         // the opaque pair as ground decals, each on its own prepassed surface where it is the nearest

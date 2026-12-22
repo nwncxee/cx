@@ -101,6 +101,12 @@ public static unsafe partial class RustHost
     private static extern byte cxrs_prog_stage_pass_text(RustShdText* texts, uint flags, RustP16GlslBuf* outText);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    private static extern byte cxrs_prog_stage_module(byte pass, uint slot, byte* src, nuint len, RustP16GlslBuf* outModule);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    private static extern byte cxrs_prog_module_refusal(byte* module, nuint moduleLen, byte fragment, byte* host, nuint hostLen, RustP16GlslBuf* outWhy);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern uint cxrs_prog_load(nint dev, byte pass, uint slot, uint variant, RustProgHostedIn* hosted, uint flags, RustProgOut* outLoaded);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
@@ -238,6 +244,34 @@ public static unsafe partial class RustHost
         byte[] packed = TakeP16GlslBytes(buf);
         ShdRethrow();
         return UnpackProgram(packed);
+    }
+
+    /// <summary>For the checks: Vulkan GLSL <paramref name="src"/> as compute slot <paramref name="slot"/> of
+    /// <paramref name="pass"/> would build it, by an author's module for the slot's file when there is one
+    /// (<paramref name="authored"/>) or the compiler. Null when neither made one.</summary>
+    internal static byte[]? ProgStageModule(byte pass, uint slot, string src, out bool authored)
+    {
+        byte[] s = Encoding.UTF8.GetBytes(src);
+        RustP16GlslBuf buf = default;
+        byte made;
+        fixed (byte* p = s) made = cxrs_prog_stage_module(pass, slot, p, (nuint)s.Length, &buf);
+        byte[] module = TakeP16GlslBytes(buf);
+        ShdRethrow();
+        authored = made == 2;
+        return made != 0 ? module : null;
+    }
+
+    /// <summary>For the checks: why <paramref name="module"/> cannot stand in for the compute stage <paramref name="host"/>, or
+    /// for a <paramref name="fragment"/> stage that declares the same; null when it can.</summary>
+    internal static string? ProgModuleRefusal(byte[] module, bool fragment, string host)
+    {
+        byte[] h = Encoding.UTF8.GetBytes(host);
+        RustP16GlslBuf buf = default;
+        byte refused;
+        fixed (byte* m = module) fixed (byte* p = h)
+            refused = cxrs_prog_module_refusal(m, (nuint)module.Length, fragment ? (byte)1 : (byte)0, p, (nuint)h.Length, &buf);
+        string why = TakeP16GlslString(buf);
+        return refused != 0 ? why : null;
     }
 
     /// <summary>Loads interface program <paramref name="id"/> from the two stages given: 0 or the refusal.</summary>

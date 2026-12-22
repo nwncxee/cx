@@ -18,10 +18,10 @@ public sealed unsafe partial class AlloyRenderer
         foreach (VkPrograms.Id id in Enum.GetValues<VkPrograms.Id>())
             yield return Case.Pair($"world {id}", VkPrograms.Text(id, log));
         yield return OracleHook(log);
-        foreach (Case c in OracleDispatches(log)) yield return c;
+        foreach (Case c in OracleDispatches()) yield return c;
         foreach (Case c in OraclePlainDispatches()) yield return c;
         foreach (Case c in OracleEffects(log)) yield return c;
-        foreach (Case c in OraclePost(log)) yield return c;
+        foreach (Case c in OraclePost()) yield return c;
         foreach (Case c in OracleGui(log)) yield return c;
         foreach (Case c in OracleSkyEngine(log)) yield return c;
     }
@@ -39,10 +39,6 @@ public sealed unsafe partial class AlloyRenderer
         finally { ShaderResource.FreshLooseOverride = saved; }
     }
 
-    /// <summary>Overridable dispatch <paramref name="resref"/> as its build translates it now.</summary>
-    internal static VkProgramText ShaderOracleDispatch(string resref, ExtenderLog log)
-        => VkDefText(resref, null, "shader oracle", log) is ({ } t, _) ? t : new VkProgramText { Error = "record contract" };
-
     /// <summary>Program <paramref name="id"/> by the renderer's own ladder, each text it tries compiled and then offered to
     /// <paramref name="device"/> as (text, vertex module, fragment module): what drew, or null.</summary>
     internal static string? ShaderOracleBuild(VkPrograms.Id id, ExtenderLog log, bool allowEmbeddedFallback, Func<VkProgramText, byte[], byte[], bool> device)
@@ -50,21 +46,10 @@ public sealed unsafe partial class AlloyRenderer
                    t => VkCompile(t, $"{id}", log, out byte[] vs, out byte[] fs) && device(t, vs, fs) ? new VkProg() : null) is { } p
             ? p.Embedded ? "the embedded program" : "the program" : null;
 
-    /// <summary>Dispatch <paramref name="resref"/> by its overridable build, its module offered to <paramref name="load"/>.</summary>
-    internal static string ShaderOracleDispatchBuild(string resref, string? define, ExtenderLog log, Func<byte[], bool, bool> load)
-        => VkDefBuild(null!, resref, define, "shader oracle dispatch", log, ShaderResource.Override(resref, log), out bool content, default, load) is { } st
-            ? $"{(content ? "the override" : "the embedded stage")}{(st.External ? ", external" : "")}" : "nothing";
-
-    private static Case OracleDef(string resref, string? define, ExtenderLog log, VkPushTail tail = default)
-    {
-        string name = $"compute {resref}{(define == null ? "" : $" [{define.Replace("\n", ", ")}]")}";
-        return Case.Compute(name, VkDefText(resref, define, name, log, tail) is ({ } t, _) ? t : new VkProgramText { Error = "record contract" });
-    }
-
     private static Case OracleSlot(string name, byte pass, uint slot, ProgAt at = default) => Case.Compute("compute " + name, SlotPrograms.Text(pass, slot, at));
 
     /// <summary>The dispatches a resource may override.</summary>
-    private static IEnumerable<Case> OracleDispatches(ExtenderLog log)
+    private static IEnumerable<Case> OracleDispatches()
     {
         foreach (bool w in (bool[])[false, true])
         {
@@ -89,12 +74,16 @@ public sealed unsafe partial class AlloyRenderer
         yield return OracleSlot("cx_probe_box_c", RustHost.PassProbe, 0);
         yield return OracleSlot("cx_probe_sh", RustHost.PassProbe, 2);
         yield return OracleSlot(SkyView.Shd, RustHost.PassSkyView, 0);
-        foreach (string resref in (string[])
-                 [FluidWater.ShdFftInitCs, FluidWater.ShdFftSpecCs, FluidWater.ShdFftHCs, FluidWater.ShdFftVCs, FluidWater.ShdFftPackCs,
-                  FluidWater.ShdObsCs, FluidWater.ShdObsDiffCs, FluidWater.ShdObsApplyCs, FluidWater.ShdFlowIterCs, FluidWater.ShdFlowGradCs,
-                  FluidWater.ShdNsAdvCs, FluidWater.ShdNsDivCs, FluidWater.ShdNsSorCs, FluidWater.ShdNsPrjCs, FluidWater.ShdRipCs,
-                  FluidWater.ShdWetCs, FluidWater.ShdPartCs, FluidWater.ShdBobCs])
-            yield return OracleDef(resref, null, log);
+        foreach ((string resref, ProgOwned slot) in new[]
+        {
+            (FluidWater.ShdFftInitCs, ProgOwned.FftInit), (FluidWater.ShdFftSpecCs, ProgOwned.FftSpec), (FluidWater.ShdFftHCs, ProgOwned.FftH),
+            (FluidWater.ShdFftVCs, ProgOwned.FftV), (FluidWater.ShdFftPackCs, ProgOwned.FftPack), (FluidWater.ShdObsCs, ProgOwned.Obstacle),
+            (FluidWater.ShdObsDiffCs, ProgOwned.ObsDiffuse), (FluidWater.ShdObsApplyCs, ProgOwned.ObsApply), (FluidWater.ShdFlowIterCs, ProgOwned.FlowIter),
+            (FluidWater.ShdFlowGradCs, ProgOwned.FlowGrad), (FluidWater.ShdNsAdvCs, ProgOwned.NsAdvect), (FluidWater.ShdNsDivCs, ProgOwned.NsDivergence),
+            (FluidWater.ShdNsSorCs, ProgOwned.NsSor), (FluidWater.ShdNsPrjCs, ProgOwned.NsProject), (FluidWater.ShdRipCs, ProgOwned.Ripple),
+            (FluidWater.ShdWetCs, ProgOwned.GroundWet), (FluidWater.ShdPartCs, ProgOwned.Particles), (FluidWater.ShdBobCs, ProgOwned.Bob),
+        })
+            yield return OracleSlot(resref, RustHost.PassOwned, (uint)slot);
         yield return OracleSlot(FogVolume.ShdLightCs, RustHost.PassFog, VkFogSlotLight);
         yield return OracleSlot(FogVolume.ShdSumCs, RustHost.PassFog, VkFogSlotSum);
         yield return OracleSlot(Weather.ShdSplashCs, RustHost.PassOwned, (uint)ProgOwned.SplashPre);
@@ -105,7 +94,7 @@ public sealed unsafe partial class AlloyRenderer
             ("cx_wx_snowblur_c", RustHost.WxSlotSnowBlur),
         })
             yield return OracleSlot(resref, RustHost.PassWxSurface, slot);
-        yield return Case.Compute("compute grass scatter", VkGrassScatterText(out _));
+        yield return OracleSlot("grass scatter", RustHost.PassOwned, (uint)ProgOwned.GrassScatter);
     }
 
     private static Case OraclePlain(string name, byte pass, uint slot, ProgAt at = default) => Case.Raw("plain " + name, SlotPrograms.Text(pass, slot, at).Cs);
@@ -203,7 +192,7 @@ public sealed unsafe partial class AlloyRenderer
 
     /// <summary>The full-screen chain. The hosted post chain is built at option mask 0 and each sharpen quality the
     /// engine's options reach; its stage without a chain to host is what is recorded.</summary>
-    private static IEnumerable<Case> OraclePost(ExtenderLog log)
+    private static IEnumerable<Case> OraclePost()
     {
         VkProgramText resolve = SlotPrograms.Text(RustHost.PassResolve, 0);
         resolve.Tail = OracleResolveTail();
@@ -263,9 +252,8 @@ public sealed unsafe partial class AlloyRenderer
         StageResources.Forget();
         ContentStage.Forget();
         int id = StageResources.Declare(SkyStage.ShdEngine, log, embedded: true);
-        string wrapper = ShaderStages.Source(StageResources.ShdPassCs);
         foreach (string p in StageResources.OraclePasses(id))
-            yield return Case.Compute($"sky pass {p}", StageResources.PassText(wrapper, p, id, $"oracle {p}", log, out string why) ?? new VkProgramText { Error = why });
+            yield return Case.Compute($"sky pass {p}", VkGlsl.ToProgramText(RustHost.ProgStagePassText(p, $"oracle {p}", StageResources.VkImageList(id, -1), VkGlsl.ScalarBlocks)));
         string stage = SkyStage.ShdEngine[StageResources.Prefix.Length..];
         VkProgramText dome = VkPrograms.SkyText("", stage, false, true, -1, id, log, out _) ?? new VkProgramText { Error = "no sky text" };
         dome.Fs = ShaderOracleContent.Pinned(dome.Fs);

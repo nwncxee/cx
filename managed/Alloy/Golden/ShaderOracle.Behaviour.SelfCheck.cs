@@ -15,7 +15,7 @@ namespace CX.Alloy;
 internal static partial class ShaderOracleBehaviour
 {
     internal static IEnumerable<(string Name, string Value)> Rows(ExtenderLog log)
-        => ContentStages().Concat(Declarations()).Concat(Lookups(log)).Concat(Overrides(log)).Concat(Compiler()).Concat(Cache()).Concat(Modules(log))
+        => ContentStages().Concat(Declarations()).Concat(Lookups(log)).Concat(Overrides(log)).Concat(Compiler()).Concat(Cache()).Concat(Modules())
                          .Concat(Ladders()).Concat(AuthoredModules()).Concat(Looks());
 
     // ---- content stages ----
@@ -133,8 +133,12 @@ internal static partial class ShaderOracleBehaviour
             yield return Row($"world {id}", () => VkPrograms.Text(id, log));
             yield return Row($"world {id} (embedded only)", () => VkPrograms.Text(id, log, embeddedOnly: true));
         }
-        foreach (string resref in (string[])[DeferredLights.ShdCs, DeferredShadows.ShdCs, FluidWater.ShdFftInitCs, FogVolume.ShdLightCs])
-            yield return Row($"compute {resref}", () => AlloyRenderer.ShaderOracleDispatch(resref, log));
+        foreach ((string resref, byte pass, uint slot) in new[]
+        {
+            (DeferredLights.ShdCs, RustHost.PassDeferred, (uint)RustHost.DefSlotWalk), (DeferredShadows.ShdCs, RustHost.PassDeferred, RustHost.DefSlotShadow),
+            (FluidWater.ShdFftInitCs, RustHost.PassOwned, (uint)ProgOwned.FftInit), (FogVolume.ShdLightCs, RustHost.PassFog, 0u),
+        })
+            yield return Row($"compute {resref}", () => SlotPrograms.Text(pass, slot, default, live: true));
         yield return Row("halos", () => VkPrograms.Gl(VkPrograms.Effect.Halos, log));
         yield return Row("rain", () => VkPrograms.Gl(VkPrograms.Effect.Rain, log));
         yield return Row("rain mesh", () => VkPrograms.Gl(VkPrograms.Effect.RainMesh, log));
@@ -189,7 +193,8 @@ internal static partial class ShaderOracleBehaviour
         yield return ("override embedded only", Built(Under(r => r == fsRef ? Utf8(marked) : null, () => VkPrograms.Text(VkPrograms.Id.SkyDome, log, embeddedOnly: true), out _)));
         // the compute build's own ladder: the stage, its block contract, its record contract
         string cs = ShaderStages.Source(DeferredLights.ShdCs);
-        string dispatch = AlloyRenderer.ShaderOracleDispatch(DeferredLights.ShdCs, log).Cs;
+        static VkProgramText Walk() => SlotPrograms.Text(RustHost.PassDeferred, RustHost.DefSlotWalk, default, live: true);
+        string dispatch = Walk().Cs;
         foreach ((string name, string text) in new[]
         {
             ("dispatch", ShaderStages.AfterVersion(cs, Marker)),
@@ -198,7 +203,7 @@ internal static partial class ShaderOracleBehaviour
             ("dispatch without its libraries", VkGlsl.Version + Marker + "layout(local_size_x = 1) in;\nvoid main() { }\n"),
         })
         {
-            VkProgramText t = Under(r => r == DeferredLights.ShdCs ? Utf8(text) : null, () => AlloyRenderer.ShaderOracleDispatch(DeferredLights.ShdCs, log), out _);
+            VkProgramText t = Under(r => r == DeferredLights.ShdCs ? Utf8(text) : null, Walk, out _);
             yield return ($"override {name}", t.Error != null ? "refused: " + t.Error : t.Cs == dispatch ? "embedded" : ShaderOracle.Short(t.Cs));
         }
     }
@@ -295,23 +300,22 @@ internal static partial class ShaderOracleBehaviour
 
     /// <summary>A content author's SPIR-V: with the gate off it is not taken, and what the validator says of modules a
     /// stage cannot use.</summary>
-    private static IEnumerable<(string, string)> Modules(ExtenderLog log)
+    private static IEnumerable<(string, string)> Modules()
     {
         const string Cs = "#version 460\nlayout(local_size_x = 1) in;\nlayout(std430, binding = 2) buffer B { uint b[]; };\nvoid main() { b[0] = 1u; }\n";
         byte[] m = VulkanToolchain.Compile(Cs, "oracle.probe", ShaderStage.Compute, out _) ?? [];
         if (m.Length == 0) yield break;   // likewise
-        VkOpaque[] named = [new("B", "B", 0, 2, VkBindKind.StorageBlock)];
         yield return ("module offered, gate " + (ShaderResource.SpirvArmed ? "on" : "off"),
-            Under(_ => m, () => ShaderBinary.Stage("cx_oracle", ShaderStage.Compute, named, Probe, "oracle.probe", log, out _, out bool binary) is { } b
-                ? $"{(binary ? "taken" : "compiled")} {ShaderOracle.Short(b)}" : "nothing", out var asked) + $", asked for {(asked.Count == 0 ? "nothing" : string.Join(' ', asked))}");
+            Under(_ => m, () => RustHost.ProgStageModule(RustHost.PassDeferred, RustHost.DefSlotWalk, Probe, out bool authored) is { } b
+                ? $"{(authored ? "taken" : "compiled")} {ShaderOracle.Short(b)}" : "nothing", out var asked) + $", asked for {(asked.Count == 0 ? "nothing" : string.Join(' ', asked))}");
         int half = (m.Length / 8 + 1) * 4;
         byte[] With(int word, uint value) { byte[] c = [.. m]; BitConverter.TryWriteBytes(c.AsSpan(word * 4), value); return c; }
-        foreach ((string name, byte[] module, ShaderStage kind, VkOpaque[] binds) in new (string, byte[], ShaderStage, VkOpaque[])[]
+        foreach ((string name, byte[] module, bool fragment, string host) in new (string, byte[], bool, string)[]
         {
-            ("sound", m, ShaderStage.Compute, named), ("another stage", m, ShaderStage.Fragment, named), ("a binding the host lacks", m, ShaderStage.Compute, []),
-            ("not a module", Utf8(Probe), ShaderStage.Compute, named), ("not whole words", m[..^1], ShaderStage.Compute, named), ("cut mid instruction", m[..half], ShaderStage.Compute, named),
-            ("a later SPIR-V", With(1, 0x00010700), ShaderStage.Compute, named), ("no id bound", With(3, 0), ShaderStage.Compute, named), ("empty", [], ShaderStage.Compute, named),
+            ("sound", m, false, Cs), ("another stage", m, true, Cs), ("a binding the host lacks", m, false, Probe),
+            ("not a module", Utf8(Probe), false, Cs), ("not whole words", m[..^1], false, Cs), ("cut mid instruction", m[..half], false, Cs),
+            ("a later SPIR-V", With(1, 0x00010700), false, Cs), ("no id bound", With(3, 0), false, Cs), ("empty", [], false, Cs),
         })
-            yield return ($"module {name}", ShaderBinary.Validate(module, kind, binds, out string why) ? "accepted" : why);
+            yield return ($"module {name}", RustHost.ProgModuleRefusal(module, fragment, host) ?? "accepted");
     }
 }

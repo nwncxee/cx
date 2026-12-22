@@ -111,7 +111,7 @@ internal static unsafe partial class PostChainVk
         if (bloom)
         {
             cl.BeginLabel("bloom"u8);
-            level0 = Chain(vk, cl, s, hdr, srcW, srcH, rect[2], rect[3], Post.HalfRes.V, upscaled, s.BloomStock, log);
+            level0 = Chain(vk, cl, s, hdr, srcW, srcH, rect[2], rect[3], Post.HalfRes.V, upscaled, s.BloomStock);
             bool compute = s.Out.Computed != 0;
             if (!level0.IsNull && !s.ComputeSaid && (compute || !s.BloomStock))
             {
@@ -193,7 +193,7 @@ internal static unsafe partial class PostChainVk
     {
         Ensure(vk, log);
         PostVkState s = _s;
-        ImageId level0 = Chain(vk, cl, s, hdr, w, h, w, h, halfRes: false, upscaled: false, compute, log);
+        ImageId level0 = Chain(vk, cl, s, hdr, w, h, w, h, halfRes: false, upscaled: false, compute);
         return compute && s.Out.Computed == 0 ? default : level0;
     }
 
@@ -206,7 +206,7 @@ internal static unsafe partial class PostChainVk
     /// refused) the overridable fragment stages draw it here. Its level 0, with <see cref="PostVkState.Out"/> holding
     /// the levels; the null id when a level was refused for good, which Rust said.</summary>
     private static ImageId Chain(VkBackend vk, CommandList cl, PostVkState s, ImageId hdr, int srcW, int srcH, int dstW, int dstH,
-                                 bool halfRes, bool upscaled, bool compute, ExtenderLog log)
+                                 bool halfRes, bool upscaled, bool compute)
     {
         var f = new RustAlloyBloomFrame
         {
@@ -423,13 +423,13 @@ internal static unsafe partial class PostChainVk
         if (s.Repeat.IsNull) s.Repeat = vk.CreateSampler(new SamplerDesc(Filter.Linear, Filter.Linear, MipMode.Linear, Wrap.Repeat));
         // the chain carries three never-negative channels and no alpha: the threshold floors it and the tent adds
         if (s.BloomFmt == Format.Unknown) s.BloomFmt = PackedColour.Or16F(vk, BloomUse, "the bloom levels", log, BloomUnneeded);
-        s.BloomStock = StockStage(PostChain.ShdBloomDownFs, "bloom downsample", log) && StockStage(PostChain.ShdBloomUpFs, "bloom upsample", log);
-        s.ResolveStock = StockStage(PostChain.ShdResolveFs, "resolve", log) && ShaderResource.Override(PostChain.ShdResolveFs, null) == null;
+        s.BloomStock = StockStage(PostChain.ShdBloomDownFs, "bloom downsample") && StockStage(PostChain.ShdBloomUpFs, "bloom upsample");
+        s.ResolveStock = StockStage(PostChain.ShdResolveFs, "resolve") && ShaderResource.Override(PostChain.ShdResolveFs, null) == null;
     }
 
     /// <summary>No content override reaches post stage <paramref name="fsRef"/> or the full-screen vertex stage, as a load
     /// would read the pair.</summary>
-    private static bool StockStage(string fsRef, string label, ExtenderLog log)
+    private static bool StockStage(string fsRef, string label)
         => RustHost.ShdPair(PostChain.ShdPostVs, ShaderStages.Source(PostChain.ShdPostVs), fsRef, ShaderStages.Source(fsRef),
                             $"PostChainVk {label}", quiet: false, check: true) is (null, null, _);
 

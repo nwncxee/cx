@@ -1,7 +1,7 @@
 //! Phase 19 Slice 6 (`AlloyTails`) C ABI exports and Miri alignment/aliasing-guard tests for
 //! `cx_core::alloy::tails`:
 //! - Pass/Pool: `CullPass`, `CasterPass.Stage`, `StageResources`, `StagePool`
-//! - Core: `FrameGraph`, `FrameInputs`, `PassRegistry`, `Std140`, `ShaderSource`, `ShaderBinary`,
+//! - Core: `FrameGraph`, `FrameInputs`, `PassRegistry`, `Std140`, `ShaderSource`,
 //!   `TextureSlots`, `ShadowMath`, `SkyMath`, `WorldDepth`
 //! - Air/Db: `AirNoise`, `AirScene.*`, `TileBuild.Plan`, `TileBuild.Fade`, `TextFontBake`,
 //!   `DbEmitterChannels`, `SeamDraw`
@@ -526,32 +526,6 @@ pub unsafe extern "C" fn cxrs_p19_tails_std140_member_offset(
         return 0;
     };
     unsafe { *out = std140_member_offset(bs, ns, scalar_layout != 0); }
-    1
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn cxrs_p19_tails_spirv_is_module(bytes: *const u8, len: usize) -> u8 {
-    let Some(bs) = (unsafe { checked_bytes(bytes, len) }) else {
-        return 0;
-    };
-    u8::from(spirv_is_module(bs))
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn cxrs_p19_tails_spirv_validate(
-    bytes: *const u8,
-    len: usize,
-    stage: u8,
-    out: *mut SpirvValidateOut,
-) -> u8 {
-    if !mut_ptr_ok(out) || len > i32::MAX as usize || !ranges_disjoint(out, 1, bytes, len) {
-        return 0;
-    }
-    let Some(bs) = (unsafe { checked_bytes(bytes, len) }) else {
-        return 0;
-    };
-    let model = spirv_exec_model_for_stage(stage);
-    unsafe { *out = spirv_validate_module(bs, model); }
     1
 }
 

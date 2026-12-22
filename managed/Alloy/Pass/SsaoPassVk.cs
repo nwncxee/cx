@@ -111,7 +111,7 @@ internal static unsafe class SsaoPassVk
     /// each pixel's ownership against. <paramref name="vp"/> and <paramref name="vpClean"/> are this frame's
     /// jittered and unjittered view-projections, which the accumulator reprojects its history through.</summary>
     internal static void Record(VkBackend vk, CommandList cl, ImageId depth, bool depthFilled, Matrix4x4* proj,
-                                in Matrix4x4 vp, in Matrix4x4 vpClean, int* viewport, ExtenderLog log)
+                                in Matrix4x4 vp, in Matrix4x4 vpClean, int* viewport)
     {
         var f = new RustAlloySsaoFrame
         {

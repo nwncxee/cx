@@ -345,7 +345,7 @@ public sealed unsafe partial class AlloyRenderer
             GridX = RigGridX, GridY = RigGridY, GridZ = RigGridZ, Lights = lights, Ran = 1,
         };
         // a generation no frame sends, so the zeros go up whatever a frame sent before
-        if (VkClusterBegin(vk, VkClusterOn(vk), ref g, log) == null
+        if (VkClusterBegin(vk, VkClusterOn(vk), ref g) == null
             || !VkClusterRecord(cl, new BufferBinding(VkGlsl.LooseBinding, f.LooseBuild), f.Lights, RigSpheres, int.MinValue))
         {
             log.Info("AlloyRenderer: rig frame -- the light grid recorded no froxel build");

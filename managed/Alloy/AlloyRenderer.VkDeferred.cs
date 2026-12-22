@@ -13,9 +13,9 @@ namespace CX.Alloy;
 /// The deferred path on Vulkan (ADR 0029): the shim over the Rust pass (<c>rust/cx_alloy/src/deferred</c>), which owns
 /// the light records and their upload, the counters and their readback, the block, the light record, the visibility
 /// record and the mover occlusion, the eight stages' pipelines, and the six dispatches -- the sun, the visibility record,
-/// the mover debt, the walk (or its in-loop-tap or wave variant) and the film. This file compiles the stage texts Rust
+/// the mover debt, the walk (or its in-loop-tap or wave variant) and the film. This file loads the stages Rust
 /// asks for, keeps their reflection, writes their loose blocks into the uniform arena, fills their bind sets through the
-/// shared bind plan and splices the recorded commands in place; the bind plan and <see cref="VkDefBuild(VkBackend, string, string?, string, ExtenderLog, VkPushTail)"/>
+/// shared bind plan and splices the recorded commands in place; the bind plan and <see cref="VkDefLoaded"/>
 /// stay the shared face of the other compute passes.
 /// </summary>
 public sealed unsafe partial class AlloyRenderer
@@ -182,7 +182,7 @@ public sealed unsafe partial class AlloyRenderer
     /// <summary>The device's base stages (and the optional ones of <paramref name="want"/>), its counters and block.
     /// False when Rust stood the path down (said there): a deferred frame with no walk would leave every twin-drawn
     /// surface unlit by its point lights.</summary>
-    private static bool VkDefEnsure(VkBackend vk, VkDeferredState d, byte want, ExtenderLog log)
+    private static bool VkDefEnsure(VkBackend vk, VkDeferredState d, byte want)
     {
         RustAlloyDeferredOut o;
         int evictions = 0;
@@ -202,8 +202,7 @@ public sealed unsafe partial class AlloyRenderer
     /// rasterised with (every world position is reconstructed from its inverse) and <paramref name="slots"/> the draw
     /// order the colour pass drew from, which is how a G-buffer record index resolves to its draw.</summary>
     internal static void VkDeferred(VkBackend vk, CommandList cl, in Matrix4x4 vp, in Matrix4x4 view,
-                                    in Matrix4x4 proj, int* viewport, float near, float far, BufferId slots,
-                                    ExtenderLog log)
+                                    in Matrix4x4 proj, int* viewport, float near, float far, BufferId slots)
     {
         VkDeferredState d = VkDefOn(vk);
         VkColourState s = _vkc;
@@ -250,7 +249,7 @@ public sealed unsafe partial class AlloyRenderer
         bool table = !VkClusterCounts.IsNull, fillVol = false;
         RustLightVolumeOut v = AlloyLights.Volume;
         bool vol = walk.L.LightVolMap >= 0 && VkDefTiles(Lighting.DeferredTiles.V, table, v.Live) != 0
-                && VkLightVolReady(vk, in v, log, out fillVol);
+                && VkLightVolReady(vk, in v, out fillVol);
         int lights = vol ? v.Live : AlloyLights.UploadedLights;
         int shadowLights = AlloyLights.UploadedCubeLights;
         var t = new RustAlloyDeferredTargets
@@ -489,7 +488,7 @@ public sealed unsafe partial class AlloyRenderer
     private static bool VkDefSunReady(VkBackend vk, VkColourState s, ExtenderLog log)
     {
         VkDeferredState d = VkDefOn(vk);
-        if (!VkDefEnsure(vk, d, RustHost.DefWantSun, log) || (d.Ready & RustHost.DefWantSun) == 0) return false;
+        if (!VkDefEnsure(vk, d, RustHost.DefWantSun) || (d.Ready & RustHost.DefWantSun) == 0) return false;
         return VkDefGbufProgReady(vk, s, VkPrograms.Id.LitDeferredNoSun, "LitDeferredNoSun",
                                   ref d.SunGbuf, ref d.SunGbufBase, ref d.SunGbufFailed, log);
     }
@@ -507,7 +506,7 @@ public sealed unsafe partial class AlloyRenderer
 
     /// <summary>This frame's light records into the device's copy, grown when a denser area arrives. The bytes are
     /// the rig's own staging, so the two devices walk identical records. False when Rust refused the buffer (said there).</summary>
-    private static bool VkDefLights(VkBackend vk, CommandList cl, ReadOnlySpan<byte> rig, int uploadGen, ExtenderLog log)
+    private static bool VkDefLights(VkBackend vk, CommandList cl, ReadOnlySpan<byte> rig, int uploadGen)
     {
         VkDeferredState d = VkDefOn(vk);
         RustAlloyDeferredOut o;
@@ -754,104 +753,6 @@ public sealed unsafe partial class AlloyRenderer
         return (nu, ns, nt, ni);
     }
 
-    /// <summary>Stage <paramref name="resref"/>'s text as GL would compile it -- its override, the library swaps inside
-    /// it -- with <paramref name="define"/> on top, translated for Vulkan; the embedded stage, logged, for an override the
-    /// block or record contract refuses. Null when the embedded stage itself is refused (logged).</summary>
-    private static (VkProgramText Text, string Src)? VkDefText(string resref, string? define, string label, ExtenderLog log,
-                                                              VkPushTail pushTail = default)
-        => VkDefText(resref, define, label, log, ShaderResource.Override(resref, log), out _, pushTail);
-
-    /// <summary><see cref="VkDefText(string, string?, string, ExtenderLog, VkPushTail)"/> over <paramref name="content"/> in place of the
-    /// resource chain's override (null = the embedded stage); <paramref name="fromContent"/> says whose text it is.
-    /// <paramref name="embeddedOnly"/>: the libraries are the embedded ones too, for the warm-up's thread, which may not
-    /// read the chain.</summary>
-    private static (VkProgramText Text, string Src)? VkDefText(string resref, string? define, string label, ExtenderLog log,
-                                                              string? content, out bool fromContent, VkPushTail pushTail = default,
-                                                              bool embeddedOnly = false)
-    {
-        string embedded = ShaderStages.Source(resref);
-        fromContent = content != null;
-        string src = embeddedOnly ? embedded : ShaderSource.Content(content ?? embedded, log);
-        if (fromContent && !RustHost.ShdBlocksSafe(embedded, src))
-        {
-            log.Always($"AlloyRenderer: {label}'s override reads a uniform block's terms outside the block -- building the embedded stage");
-            NotePassShaderFallback(label);
-            src = ShaderSource.Content(embedded, log);
-            fromContent = false;
-        }
-        if (!RustHost.P17AcRecordSafe(src, "CxDraw", AlloyRenderer.DrawFloats) || !ShaderContract.RecordSafe(src, "CxChart", LightmapBake.RecFloats))
-        {
-            if (!fromContent)
-            {
-                log.Always($"AlloyRenderer: {label}'s CxDraw or CxChart record disagrees with the extender's");
-                return null;
-            }
-            log.Always($"AlloyRenderer: {label}'s override declares a CxDraw or CxChart record older than the extender's -- building the embedded stage");
-            NotePassShaderFallback(label);
-            return VkDefText(resref, define, label, log, null, out fromContent, pushTail);
-        }
-        if (define != null) src = ShaderStages.AfterVersion(src, "#define " + define.Replace("\n", "\n#define ") + "\n");
-        // the compile-time text GL's own compute build makes: the vanilla splice, then the sizing tokens
-        src = VanillaShader.Finish(src, log, label);
-        return (VkGlsl.TranslateCompute(src, VkPrograms.Units, pushTail), src);
-    }
-
-    /// <summary>Stage <paramref name="resref"/> (with <paramref name="define"/>, as GL's variants are defined)
-    /// translated, compiled and linked, its loose block reflected and its locations resolved. <paramref name="pushTail"/>
-    /// names the per-dispatch scalars it pushes. Null, logged, for a text a contract, the translator or the toolchain refused.</summary>
-    private static VkDefStage? VkDefBuild(VkBackend vk, string resref, string? define, string label, ExtenderLog log,
-                                          VkPushTail pushTail = default)
-        => VkDefBuild(vk, resref, define, label, log, ShaderResource.Override(resref, log), out _, pushTail);
-
-    /// <summary><see cref="VkDefBuild(VkBackend, string, string?, string, ExtenderLog, VkPushTail)"/> over <paramref name="content"/>
-    /// (null = the embedded stage): an override that does not build falls back, logged, to the embedded stage.</summary>
-    private static VkDefStage? VkDefBuild(VkBackend vk, string resref, string? define, string label, ExtenderLog log,
-                                          string? content, out bool fromContent, VkPushTail pushTail = default,
-                                          Func<byte[], bool, bool>? load = null)
-    {
-        if (VkDefText(resref, define, label, log, content, out fromContent, pushTail) is not ({ } t, { } src)) return null;
-        // a SPIR-V stand-in is for the stage as shipped
-        bool last = !fromContent;
-        VkDefStage? st = VkDefCompile(vk, t, src, label, log, define is null ? resref : null,
-                                      load == null ? null : spirv => load(spirv, last));
-        if (st != null) st.External |= fromContent;
-        if (st != null || !fromContent) return st;
-        log.Always($"AlloyRenderer: {label}'s override did not build (logged above) -- building the embedded stage");
-        NotePassShaderFallback(label);
-        return VkDefBuild(vk, resref, define, label, log, null, out fromContent, pushTail, load);
-    }
-
-    /// <summary>A translated compute stage compiled and linked, its loose block reflected against
-    /// <paramref name="src"/> (the text it came from) and its locations resolved. A SPIR-V <c>&lt;resref&gt;.shd</c>
-    /// stands in for the compile where <paramref name="binRef"/> names one. Null, logged, when refused. A pass whose
-    /// pipeline Rust owns hands the SPIR-V to <paramref name="make"/> (false: refused) and keeps only the reflection.</summary>
-    private static VkDefStage? VkDefCompile(VkBackend vk, VkProgramText t, string src, string label, ExtenderLog log,
-                                            string? binRef = null, Func<byte[], bool>? make = null)
-    {
-        if (t.Error != null) { log.Always($"AlloyRenderer: {label} did not translate -- {t.Error}"); return null; }
-        byte[]? spirv = ShaderBinary.Stage(binRef, ShaderStage.Compute, t.Opaques, VkBackend.Translate(t.Cs),
-                                           label, log, out string e, out bool binary);
-        if (spirv == null) { log.Always($"AlloyRenderer: {label} did not compile -- {e}"); return null; }
-        var st = new VkDefStage { Opaques = t.Opaques.ToArray(), External = binary };
-        if (make != null) { if (!make(spirv)) return null; }
-        else
-        {
-            st.Pipe = vk.CreateCompute(spirv, label);
-            if (st.Pipe.IsNull) return null;
-        }
-        st.Plan = VkDefBindPlan.Build(st.Opaques);
-        var names = new List<string>(t.Loose.Count);
-        foreach (VkLoose u in t.Loose) names.Add(u.Name);
-        if (VkSpirv.Block(spirv, 0, VulkanToolchain.UniformBase + VkGlsl.LooseBinding, names) is { } l)
-        {
-            st.Members = LooseBlock.Members(t.Loose, l.Members);
-            st.Block = new byte[(l.Bytes + 15) & ~15];
-        }
-        VkDefResolve(st);
-        log.Info($"AlloyRenderer: {label} is built -- {st.Members.Length} loose members, {st.Opaques.Length} declarations");
-        return st;
-    }
-
     /// <summary>Where each term the frame writes sits in <paramref name="st"/>'s block.</summary>
     private static void VkDefResolve(VkDefStage st)
     {
@@ -912,6 +813,9 @@ public sealed unsafe partial class AlloyRenderer
     /// <summary>The same as a stage that owns its pipeline, which no pass holds.</summary>
     private static VkDefStage? VkDefOwned(VkBackend? vk, byte pass, uint slot)
         => VkDefReflection(SlotPrograms.Owned(vk, pass, slot, new ProgAt(Wave: vk?.WaveOps ?? false)));
+
+    /// <summary>Dispatch <paramref name="slot"/>, which no pass records.</summary>
+    private static VkDefStage? VkDefOwned(VkBackend? vk, ProgOwned slot) => VkDefOwned(vk, RustHost.PassOwned, (uint)slot);
 
     /// <summary>A loaded dispatch's declarations and loose block, with the pipeline when the load handed it over; null for one
     /// that was refused.</summary>

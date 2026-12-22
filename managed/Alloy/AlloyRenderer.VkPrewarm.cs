@@ -58,10 +58,10 @@ public sealed unsafe partial class AlloyRenderer
         long since = Stopwatch.GetTimestamp();
         long deadline = since + (long)(VkPrewarmBudgetMs * Stopwatch.Frequency / 1000.0);
         if (!_capturing && !_planar && _vkc.Dev == vk && !VkPrewarmSpent(since))
-            VkWarmCoverage(vk, log, deadline);
+            VkWarmCoverage(vk, deadline);
         if (VkPrewarmSpent(since) || !VkPrewarmMaterials(vk, log, since) || !CasterPass.VkPrewarm(vk, since) || VkPrewarmSpent(since)) return;
         // ponytail: the probe's three stages build in one frame, past the budget on a slow compiler; split it if one stalls
-        if (EnvProbe.On) VkProbeEnsure(vk, VkProbeOwner(vk), log);
+        if (EnvProbe.On) VkProbeEnsure(vk, VkProbeOwner(vk));
         if (VkPrewarmSpent(since)) return;
         GuiPassVk.PrewarmWindows(vk, since, log);
         if (VkPrewarmSpent(since)) return;

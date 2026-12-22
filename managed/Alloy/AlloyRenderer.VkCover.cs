@@ -55,11 +55,11 @@ public sealed unsafe partial class AlloyRenderer
 
     /// <summary>Does the coverage tail wait for the layer this frame? GL's gate -- a tail, no capture, the layer armed --
     /// with the targets made at the render size. False leaves the tail in the cutout pass, cut.</summary>
-    private static bool VkCoverArm(VkBackend vk, in Matrix4x4 vp, int* viewport, ExtenderLog log)
+    private static bool VkCoverArm(VkBackend vk, in Matrix4x4 vp, int* viewport)
     {
         VkCoverState c = VkCoverOn(vk);
         c.Armed = false;
-        if (!VkCoverReady(vk, viewport[2], viewport[3], _capturing, _gA2cStart < _gOpaqueEnd, log)) return false;
+        if (!VkCoverReady(vk, viewport[2], viewport[3], _capturing, _gA2cStart < _gOpaqueEnd)) return false;
         Matrix4x4 m = vp;
         CoverageRect(&m, viewport, out c.Rx, out c.Ry, out c.Rw, out c.Rh);
         c.Rx -= viewport[0]; c.Ry -= viewport[1];
@@ -70,7 +70,7 @@ public sealed unsafe partial class AlloyRenderer
     /// <summary>Rust's layer armed at <paramref name="w"/> x <paramref name="h"/> for a frame that is
     /// <paramref name="capturing"/> and <paramref name="hasTail"/>: the programs loaded and the pair made, room made for
     /// it as asked. True with the pair in <see cref="VkCoverState.Col"/> and <see cref="VkCoverState.Dep"/>.</summary>
-    private static bool VkCoverReady(VkBackend vk, int w, int h, bool capturing, bool hasTail, ExtenderLog log)
+    private static bool VkCoverReady(VkBackend vk, int w, int h, bool capturing, bool hasTail)
     {
         VkCoverState c = VkCoverOn(vk);
         RustAlloyCoverArm a = VkCoverTerms(vk, w, h);
@@ -83,7 +83,7 @@ public sealed unsafe partial class AlloyRenderer
         {
             a.LastTry = lastTry ? (byte)1 : (byte)0;
             RustHost.cxrs_alloy_cover_arm(vk.Handle, &a, &r);
-            if (r.Status == RustHost.PassNeedPrograms) VkCoverLoad(vk, r.Need, log);
+            if (r.Status == RustHost.PassNeedPrograms) VkCoverLoad(vk, r.Need);
             else if (r.Status != RustHost.PassNeedRoom
                      || !vk.MakeRoom((long)w * h * Math.Max(r.Samples, 1) * 12, ref evictions, ref lastTry)) break;
         }
@@ -96,7 +96,7 @@ public sealed unsafe partial class AlloyRenderer
 
     /// <summary>The stages Rust asked for, built and handed over: each slot ends loaded or refused, so the next call does
     /// not ask again. Cold: once per device and shader reload.</summary>
-    private static void VkCoverLoad(VkBackend vk, byte need, ExtenderLog log)
+    private static void VkCoverLoad(VkBackend vk, byte need)
     {
         if ((need & (1 << RustHost.CoverSlotSeed)) != 0)
             SlotPrograms.Load(vk, RustHost.PassCover, RustHost.CoverSlotSeed);
@@ -186,7 +186,7 @@ public sealed unsafe partial class AlloyRenderer
 
     /// <summary>Both pipelines built ahead under the hold, a stage per step within <paramref name="deadline"/>; a refusal
     /// leaves the frame one ordinary attempt.</summary>
-    private static void VkWarmCoverage(VkBackend vk, ExtenderLog log, long deadline)
+    private static void VkWarmCoverage(VkBackend vk, long deadline)
     {
         VkCoverState c = VkCoverOn(vk);
         RustAlloyCoverArm a = VkCoverTerms(vk, 0, 0);
@@ -195,7 +195,7 @@ public sealed unsafe partial class AlloyRenderer
         {
             RustHost.cxrs_alloy_cover_warm(vk.Handle, &a, &r);
             if (r.Status != RustHost.PassNeedPrograms) break;
-            VkCoverLoad(vk, (byte)(r.Need & -r.Need), log);
+            VkCoverLoad(vk, (byte)(r.Need & -r.Need));
             if (Stopwatch.GetTimestamp() >= deadline) return;
         }
         c.Samples = r.Samples;

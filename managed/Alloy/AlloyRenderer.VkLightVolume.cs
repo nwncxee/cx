@@ -56,7 +56,7 @@ public sealed unsafe partial class AlloyRenderer
 
     /// <summary>Whether this frame's walk may leave <paramref name="v"/>'s baked lights out: there are some, and the stage
     /// and an image of the grid's size stand. <paramref name="fill"/> is true when the texels have to be written first.</summary>
-    private static bool VkLightVolReady(VkBackend vk, in RustLightVolumeOut v, ExtenderLog log, out bool fill)
+    private static bool VkLightVolReady(VkBackend vk, in RustLightVolumeOut v, out bool fill)
     {
         fill = false;
         VkLightVolState s = _vkLightVol;

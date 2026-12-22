@@ -68,7 +68,7 @@ public sealed unsafe partial class AlloyRenderer
     /// <summary>Ahead of the colour pass: Rust's programs and targets at the frame's size, armed when the reflections
     /// are on and the pass writes the G-buffer -- the record pair rides that attachment set. False = no records this
     /// frame.</summary>
-    private static bool VkSsrArm(VkBackend vk, int w, int h, bool gbuf, int viz, ExtenderLog log)
+    private static bool VkSsrArm(VkBackend vk, int w, int h, bool gbuf, int viz)
     {
         VkSsrState s = VkSsrOn(vk);
         s.Armed = false;

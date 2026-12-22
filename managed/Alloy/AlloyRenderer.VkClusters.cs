@@ -67,7 +67,7 @@ public sealed unsafe partial class AlloyRenderer
     /// <summary>The build into <paramref name="cl"/>, ahead of everything that reads a froxel list. Records nothing
     /// (and leaves the readers on the stand-in) when the GL rig did not build this frame -- a probe capture, a
     /// stood-down rig -- or when the device refused the stage.</summary>
-    internal static void VkClusterBuild(VkBackend vk, CommandList cl, ExtenderLog log)
+    internal static void VkClusterBuild(VkBackend vk, CommandList cl)
     {
         VkClusterState c = VkClusterOn(vk);
         AlloyLights.BuildTerms t = AlloyLights.Terms;
@@ -79,12 +79,12 @@ public sealed unsafe partial class AlloyRenderer
             GridX = t.GridX, GridY = t.GridY, GridZ = t.GridZ, Lights = t.LightCount,
             Ran = t.Ran && AlloyLights.Ready ? (byte)1 : (byte)0,
         };
-        VkDefStage? b = VkClusterBegin(vk, c, ref f, log);
+        VkDefStage? b = VkClusterBegin(vk, c, ref f);
         if (b == null) return;
         // the records the build bins, uploaded here rather than at the deferred pass: this dispatch is the first
         // reader of them in the frame, and a bind of a buffer that does not exist yet faults the whole recording
         if (!VkDefLights(vk, cl, System.Runtime.InteropServices.MemoryMarshal.AsBytes(AlloyLights.Staged),
-                         AlloyLights.UploadGen, log)
+                         AlloyLights.UploadGen)
             || VkDeferredLights().IsNull) return;
         VkColourState s = _vkc;
         int arena0 = s.ArenaUsed;
@@ -122,7 +122,7 @@ public sealed unsafe partial class AlloyRenderer
 
     /// <summary>The light grid's begin for <paramref name="f"/>, with the stage loaded and room made as it asks: the
     /// build's reflection when the table is ready to record, else null (nothing to record this frame).</summary>
-    private static VkDefStage? VkClusterBegin(VkBackend vk, VkClusterState c, ref RustAlloyClusterFrame f, ExtenderLog log)
+    private static VkDefStage? VkClusterBegin(VkBackend vk, VkClusterState c, ref RustAlloyClusterFrame f)
     {
         RustAlloyLightGridOut o;
         int evictions = 0;

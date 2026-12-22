@@ -47,15 +47,15 @@ public sealed unsafe partial class AlloyRenderer
 
     /// <summary>Does the blended range go through the pair this frame? GL's gate -- something blended, no capture,
     /// <see cref="OitPass.OrderFree"/> -- and the pair and resolve made at the render size.</summary>
-    private static bool VkOitArm(VkBackend vk, int w, int h, ExtenderLog log)
+    private static bool VkOitArm(VkBackend vk, int w, int h)
     {
         if (_vkOit.Dev != vk) _vkOit = new VkOitState { Dev = vk, Group = VkHdrSpaceGroupFor(vk.Caps.MaxComputeInvocations) };
         if (_gBlendEnd <= _gOpaqueEnd || _capturing || !OitPass.OrderFree) return false;
-        return VkOitReady(vk, w, h, log);
+        return VkOitReady(vk, w, h);
     }
 
     /// <summary>The pair and the composite made at the render size on <paramref name="vk"/>, whatever the frame holds.</summary>
-    private static bool VkOitReady(VkBackend vk, int w, int h, ExtenderLog log)
+    private static bool VkOitReady(VkBackend vk, int w, int h)
     {
         VkOitState o = _vkOit;
         if (o.Dev != vk) _vkOit = o = new VkOitState { Dev = vk, Group = VkHdrSpaceGroupFor(vk.Caps.MaxComputeInvocations) };
@@ -172,7 +172,7 @@ public sealed unsafe partial class AlloyRenderer
     /// per covered pixel (<c>cx_oitfol_cs</c>) and add the weighted lit colour into <c>o.Accum</c> ahead of OIT resolve.</summary>
     private static bool VkOitFoliageLight(VkBackend vk, CommandList cl, VkColourState s, in Matrix4x4 vp, in Matrix4x4 view,
                                           in Matrix4x4 proj, int* viewport, float near, float far, BufferId slots,
-                                          bool displayBlend, ExtenderLog log)
+                                          bool displayBlend)
     {
         VkOitState o = _vkOit;
         int w = viewport[2], h = viewport[3];
@@ -180,7 +180,7 @@ public sealed unsafe partial class AlloyRenderer
         if (!Matrix4x4.Invert(vp, out Matrix4x4 invVp) || !Matrix4x4.Invert(view, out Matrix4x4 camToWorld)) return true;
         if (!VkDefEnsureBlock(vk)) return false;
         ReadOnlySpan<byte> rig = MemoryMarshal.AsBytes(AlloyLights.Staged);
-        if (!VkDefLights(vk, cl, rig, AlloyLights.UploadGen, log)) return false;
+        if (!VkDefLights(vk, cl, rig, AlloyLights.UploadGen)) return false;
 
         VkDefStage st = vk.WaveOps && Lighting.DeferredWave.V && o.FolWave != null ? o.FolWave : o.FolLight!;
         bool table = !VkClusterCounts.IsNull;
@@ -262,7 +262,7 @@ public sealed unsafe partial class AlloyRenderer
     /// <paramref name="disp"/> answers whether the hosted batches blend in display space, <paramref name="hdrDisplayed"/>
     /// whether the step was recorded here. False when the composite could not be recorded.</summary>
     private static bool VkOitResolve(VkBackend vk, CommandList cl, VkColourState s, int w, int h, bool drew, bool oitDisp,
-                                     ref bool disp, ref bool hdrDisplayed, ExtenderLog log)
+                                     ref bool disp, ref bool hdrDisplayed)
     {
         VkOitState o = _vkOit;
         var f = new RustAlloyOitFrame

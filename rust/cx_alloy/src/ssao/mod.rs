@@ -28,7 +28,7 @@ use cx_vk::types::{
 use crate::device::{Made, PassDevice, Program, ProgramKind};
 use crate::{encoded, status};
 
-/// Program slots, the bit each sets in [`SsaoOut::need`] and the `slot` of `cxrs_alloy_program_load`.
+/// Program slots, the bit each sets in [`SsaoOut::need`] and the `slot` of `cxrs_prog_load`.
 pub const SLOT_VISIBILITY: u8 = 0;
 pub const SLOT_BLUR: u8 = 1;
 pub const SLOT_ACCUMULATE: u8 = 2;

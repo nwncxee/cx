@@ -24,11 +24,10 @@
 //! [`Made::Room`]: answer [`status::NEED_ROOM`] and the shim evicts and records the pass again (its last try
 //! may spill to system RAM); any other refusal is final.
 //!
-//! **Programs.** The shim keeps text resolution and compilation (`.shd` overrides, translation, the toolchain,
-//! the embedded fallback) and hands the pass SPIR-V through `cxrs_alloy_program_load(dev, pass, slot, a, b, last)`.
-//! The pass makes the pipeline ([`device::load_program`]) and destroys the modules. A record that finds a
-//! slot it needs still [`Program::Wanted`] answers [`status::NEED_PROGRAMS`] with the slots' bits; the shim
-//! loads them, wakes the pipeline linker (`VkBackend.WakeLinkerIfQueued`: a linked pipeline queues its optimised
+//! **Programs.** [`programs`] turns a slot number into SPIR-V (`.shd` overrides, translation, the toolchain, the
+//! embedded fallback) and offers it to the pass, which makes the pipeline ([`device::load_program`]) and destroys the
+//! modules. A record that finds a slot it needs still [`Program::Wanted`] answers [`status::NEED_PROGRAMS`] with the
+//! slots' bits; the shim loads them by number (`cxrs_prog_load`), wakes the pipeline linker (`VkBackend.WakeLinkerIfQueued`: a linked pipeline queues its optimised
 //! link) and records again. Add the pass to [`load_program`] and [`drop_programs`] below.
 //!
 //! **Recording.** A pass records into the shared encoder ([`encoded::record`]) and answers the byte count;
@@ -126,11 +125,11 @@ pub mod status {
     pub const FAILED: u8 = 4;
     /// A two-call pass's begin: the terms are ready; write the blocks and call its record.
     pub const READY: u8 = 5;
-    /// `cxrs_alloy_program_load`: no such pass or slot.
+    /// `cxrs_prog_load`: no such pass or slot.
     pub const BAD_SLOT: u8 = 0xFE;
 }
 
-/// The passes `cxrs_alloy_program_load` and `cxrs_alloy_programs_drop` name.
+/// The passes `cxrs_prog_load` and `cxrs_alloy_programs_drop` name.
 pub const PASS_SSAO: u8 = 1;
 pub const PASS_MOTION: u8 = 2;
 pub const PASS_BLOOM: u8 = 3;

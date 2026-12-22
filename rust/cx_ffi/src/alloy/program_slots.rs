@@ -14,10 +14,11 @@ use cx_alloy::programs::build::{NoticeFn, Shaderc, set_notice};
 use cx_alloy::programs::dispatch;
 use cx_alloy::programs::slots::{self as loads, Form, TakeFn, set_taker};
 use cx_alloy::programs::stage_pass::{self, Pass};
+use cx_core::alloy::shader::authored;
 use cx_core::alloy::shader::dispatch::{At, From};
 use cx_core::alloy::shader::program::DeviceOpts;
 use cx_core::alloy::shader::slots::{self, Hosted, StageImage};
-use cx_core::graphics::vk::glsl::GlslProgramOut;
+use cx_core::graphics::vk::glsl::{GlslProgramOut, glsl_translate_compute};
 use cx_vk::Device;
 use cx_vk::error::Refusal;
 use cx_vk::types::PipelineId;
@@ -331,6 +332,50 @@ pub unsafe extern "C" fn cxrs_prog_weighted(texts: *const [Text; 2], front: u8, 
     let Some(fs) = loads::weighted_text(fs, front != 0) else { return 0 };
     unsafe { out.write(vec_to_buf(pack_program(&slots::plain(vs, &fs, &BTreeMap::new(), device(flags))))) };
     1
+}
+
+/// Vulkan GLSL `src` as compute slot `slot` of `pass` would build it into `*out`: 2 by an author's module for the slot's
+/// file, 1 by the compiler; 0 with nothing written when neither made one. For the checks. **Thread:** game.
+///
+/// # Safety
+/// `src` valid for `len` bytes; `out` writable.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_prog_stage_module(pass: u8, slot: u32, src: *const u8, len: usize, out: *mut P16GlslBuf) -> u8 {
+    if !out_ok(out) {
+        return 0;
+    }
+    unsafe { out.write(P16GlslBuf::default()) };
+    let Some(src) = (unsafe { text_in(src, len) }) else { return 0 };
+    let Ok((module, authored)) = dispatch::stage(pass, slot, src, device(0), &Shaderc) else { return 0 };
+    unsafe { out.write(vec_to_buf(module)) };
+    1 + u8::from(authored)
+}
+
+/// Why `module` cannot stand in for the compute stage `host`, or for a `fragment` stage that declares the same, into
+/// `*out`: 1; 0 with nothing written when it can. For the checks. **Thread:** any.
+///
+/// # Safety
+/// `module` and `host` valid for their lengths; `out` writable.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_prog_module_refusal(
+    module: *const u8,
+    module_len: usize,
+    fragment: u8,
+    host: *const u8,
+    host_len: usize,
+    out: *mut P16GlslBuf,
+) -> u8 {
+    if !out_ok(out) {
+        return 0;
+    }
+    let kind = if fragment != 0 { authored::Kind::Fragment } else { authored::Kind::Compute };
+    let why = match (unsafe { bytes_in(module, module_len) }, unsafe { text_in(host, host_len) }) {
+        (Some(m), Some(h)) => {
+            authored::refusal(m, kind, &glsl_translate_compute(h, &BTreeMap::new(), &[], 0, false).opaques)
+        }
+        _ => Some("a bad argument".into()),
+    };
+    unsafe { give(why, out) }
 }
 
 /// Registers what puts "compiling shaders" on screen: a load calls it ahead of a stage no cache holds. **Thread:** any,

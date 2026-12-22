@@ -55,6 +55,10 @@ fn bad_arguments_are_refused() {
         assert_eq!(cxrs_prog_load_stage_pass(null(), null(), 0, &mut pass), 0);
         assert_eq!(cxrs_prog_stage_pass_text(&[NONE, BAD_TEXT, NONE], 0, &mut out), 0);
         assert_eq!(cxrs_prog_stage_pass_text(&[NONE; 3], 0, null_mut()), 0);
+        assert_eq!(cxrs_prog_stage_module(POST_STACK, 0, null(), 1, &mut out), 0);
+        assert_eq!(cxrs_prog_stage_module(POST_STACK, 0, null(), 0, &mut out), 0, "no dispatch");
+        assert_eq!(cxrs_prog_stage_module(POST_STACK, 0, null(), 0, null_mut()), 0);
+        assert_eq!(cxrs_prog_module_refusal(null(), 0, 0, null(), 0, null_mut()), 0);
     }
     assert!(out.ptr.is_null() && [two.lost, two.declared, two.layout, pass.made.declared].iter().all(|b| b.ptr.is_null()));
 }
@@ -71,6 +75,16 @@ fn a_native_stages_images_cross_as_lines() {
     assert_eq!(units, [("uA".into(), 36), ("uB_prev".into(), 37)]);
     assert_eq!(unsafe { cxrs_prog_stage_units(&[text(fs), text("0uA\n0uB\n")], null(), 0, 6, &mut out) }, 0);
     assert_eq!(taken(out), b"the program reads `uB_prev`, but `uB` is not declared `history`");
+}
+
+#[test]
+fn a_modules_refusal_crosses() {
+    let mut out = P16GlslBuf::default();
+    let not = b"#version 460\n";
+    assert_eq!(unsafe { cxrs_prog_module_refusal(not.as_ptr(), not.len(), 0, null(), 0, &mut out) }, 1);
+    assert_eq!(taken(out), b"it does not open with SPIR-V's magic word");
+    assert_eq!(unsafe { cxrs_prog_module_refusal(null(), 4, 0, null(), 0, &mut out) }, 1);
+    assert_eq!(taken(out), b"a bad argument");
 }
 
 #[test]

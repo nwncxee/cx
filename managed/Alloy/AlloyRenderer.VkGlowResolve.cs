@@ -18,12 +18,12 @@ public sealed unsafe partial class AlloyRenderer
     /// into its history, unjittered; <paramref name="reset"/> drops the history, as FSR's own reset does. None when the pass
     /// was refused, so the caller reads the layer raw.</summary>
     internal static ImageId VkGlowResolve(VkBackend vk, CommandList cl, ImageId glow, ImageId depth, int w, int h,
-                                          in Matrix4x4 vpClean, bool reset, ExtenderLog log)
-        => VkGlowResolveAt(FrameSeq, vk, cl, glow, depth, w, h, vpClean, reset, log);
+                                          in Matrix4x4 vpClean, bool reset)
+        => VkGlowResolveAt(FrameSeq, vk, cl, glow, depth, w, h, vpClean, reset);
 
     /// <summary><see cref="VkGlowResolve"/> on frame <paramref name="seq"/>: the history carries over from the frame before it.</summary>
     internal static ImageId VkGlowResolveAt(int seq, VkBackend vk, CommandList cl, ImageId glow, ImageId depth, int w, int h,
-                                            in Matrix4x4 vpClean, bool reset, ExtenderLog log)
+                                            in Matrix4x4 vpClean, bool reset)
     {
         if (glow.IsNull) return default;
         RustAlloyHlFrame f = VkHlFrame(RustHost.HlGlow, depth, in vpClean, null);
@@ -32,7 +32,7 @@ public sealed unsafe partial class AlloyRenderer
         f.GlowFmt = (byte)(vk.DescOf(glow, out ImageDesc gd) ? gd.Fmt : Format.Rgba16F);
         f.W = w; f.H = h;
         f.Reset = reset ? (byte)1 : (byte)0;
-        RustAlloyHlOut o = VkHlRun(vk, cl, ref f, default, log);
+        RustAlloyHlOut o = VkHlRun(vk, cl, ref f, default);
         return o.Status == RustHost.PassRecorded ? new ImageId(o.Image) : default;
     }
 }

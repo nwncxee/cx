@@ -20,7 +20,7 @@ public sealed unsafe partial class AlloyRenderer
         Renderer.A2c.V = samples;
         try
         {
-            bool ok = VkEnsure(vk, w, h, log) && VkCoverReady(vk, w, h, capturing: false, hasTail: true, log);
+            bool ok = VkEnsure(vk, w, h, log) && VkCoverReady(vk, w, h, capturing: false, hasTail: true);
             hdr = ok ? _vkc.Hdr : default;
             depth = ok ? _vkc.Depth : default;
             return ok;

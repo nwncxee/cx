@@ -167,7 +167,7 @@ public sealed unsafe partial class AlloyRenderer
         Programs.State.ShaderReloadWanted = false;
         ContentPrograms.EnsureWanted();
         System.Threading.Volatile.Write(ref _vkReload.ReloadFallbacks, 0);
-        (int guiRebuilt, int guiKept, _) = GuiPassVk.DropContentPrograms(vk, log, fromWorldReload: true);
+        (int guiRebuilt, int guiKept, _) = GuiPassVk.DropContentPrograms(vk, fromWorldReload: true);
         VkDropSkyHosted(vk);
         VkWorldDropPrograms(vk);
         VkDefDropPrograms(vk);
@@ -621,12 +621,6 @@ public sealed unsafe partial class AlloyRenderer
             if (!string.IsNullOrEmpty(t.Vs)) batch.Add((VkBackend.Translate(t.Vs), $"vk {ids[i]} vs", ShaderStage.Vertex));
             if (!string.IsNullOrEmpty(t.Fs)) batch.Add((VkBackend.Translate(t.Fs), $"vk {ids[i]} fs", ShaderStage.Fragment));
         }
-        void AddDef(string resref, string? define, string label, VkPushTail pushTail = default)
-        {
-            string? over = embeddedOnly ? null : ShaderResource.Override(resref, log);
-            if (VkDefText(resref, define, label, log, over, out _, pushTail, embeddedOnly) is ({ } t, _) && t.Error == null)
-                batch.Add((VkBackend.Translate(t.Cs), label, ShaderStage.Compute));
-        }
         void AddDispatch(byte pass, uint slot, string label)
         {
             VkProgramText t = SlotPrograms.Text(pass, slot, new ProgAt(Wave: vk.WaveOps), live: !embeddedOnly, out bool stoodDown);
@@ -652,23 +646,23 @@ public sealed unsafe partial class AlloyRenderer
         AddDispatch(RustHost.PassProbe, 2, PipeFeatures.Probe + "SH9 projection");
         AddDispatch(RustHost.PassSkyView, 0, "vk sky bake");
         AddDispatch(RustHost.PassAir, RustHost.AirSlotDust, "vk air dust");
-        AddDef(FluidWater.ShdFftInitCs, null, "vk fluid fft init");
-        AddDef(FluidWater.ShdFftSpecCs, null, "vk fluid fft spec");
-        AddDef(FluidWater.ShdFftHCs, null, "vk fluid fft h");
-        AddDef(FluidWater.ShdFftVCs, null, "vk fluid fft v");
-        AddDef(FluidWater.ShdFftPackCs, null, "vk fluid fft pack");
-        AddDef(FluidWater.ShdObsCs, null, "vk fluid obstacle");
-        AddDef(FluidWater.ShdObsDiffCs, null, "vk fluid obs diffuse");
-        AddDef(FluidWater.ShdObsApplyCs, null, "vk fluid obs apply");
-        AddDef(FluidWater.ShdFlowIterCs, null, "vk fluid flow iter");
-        AddDef(FluidWater.ShdFlowGradCs, null, "vk fluid flow grad");
-        AddDef(FluidWater.ShdNsAdvCs, null, "vk fluid ns adv");
-        AddDef(FluidWater.ShdNsDivCs, null, "vk fluid ns div");
-        AddDef(FluidWater.ShdNsSorCs, null, "vk fluid ns sor");
-        AddDef(FluidWater.ShdNsPrjCs, null, "vk fluid ns prj");
-        AddDef(FluidWater.ShdWetCs, null, "vk fluid ground wet");
-        AddDef(FluidWater.ShdRipCs, null, "vk fluid rip");
-        AddDef(FluidWater.ShdPartCs, null, "vk fluid particles cs");
+        AddDispatch(RustHost.PassOwned, (uint)ProgOwned.FftInit, "vk fluid fft init");
+        AddDispatch(RustHost.PassOwned, (uint)ProgOwned.FftSpec, "vk fluid fft spec");
+        AddDispatch(RustHost.PassOwned, (uint)ProgOwned.FftH, "vk fluid fft h");
+        AddDispatch(RustHost.PassOwned, (uint)ProgOwned.FftV, "vk fluid fft v");
+        AddDispatch(RustHost.PassOwned, (uint)ProgOwned.FftPack, "vk fluid fft pack");
+        AddDispatch(RustHost.PassOwned, (uint)ProgOwned.Obstacle, "vk fluid obstacle");
+        AddDispatch(RustHost.PassOwned, (uint)ProgOwned.ObsDiffuse, "vk fluid obs diffuse");
+        AddDispatch(RustHost.PassOwned, (uint)ProgOwned.ObsApply, "vk fluid obs apply");
+        AddDispatch(RustHost.PassOwned, (uint)ProgOwned.FlowIter, "vk fluid flow iter");
+        AddDispatch(RustHost.PassOwned, (uint)ProgOwned.FlowGrad, "vk fluid flow grad");
+        AddDispatch(RustHost.PassOwned, (uint)ProgOwned.NsAdvect, "vk fluid ns adv");
+        AddDispatch(RustHost.PassOwned, (uint)ProgOwned.NsDivergence, "vk fluid ns div");
+        AddDispatch(RustHost.PassOwned, (uint)ProgOwned.NsSor, "vk fluid ns sor");
+        AddDispatch(RustHost.PassOwned, (uint)ProgOwned.NsProject, "vk fluid ns prj");
+        AddDispatch(RustHost.PassOwned, (uint)ProgOwned.GroundWet, "vk fluid ground wet");
+        AddDispatch(RustHost.PassOwned, (uint)ProgOwned.Ripple, "vk fluid rip");
+        AddDispatch(RustHost.PassOwned, (uint)ProgOwned.Particles, "vk fluid particles cs");
         AddDispatch(RustHost.PassFog, VkFogSlotLight, "vk vfog light");
         AddDispatch(RustHost.PassFog, VkFogSlotSum, "vk vfog integrate");
         AddDispatch(RustHost.PassWeather, 0, "vk weather cull");
