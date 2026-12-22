@@ -15,7 +15,7 @@ namespace CX.Alloy;
 internal static unsafe partial class PostChainVk
 {
     /// <summary><c>cx_resolve_f</c>'s own push members, each beside the field that fills it.</summary>
-    private static VkPushTail ResolveTail()
+    internal static VkPushTail ResolveTail()
     {
         var p = new RustAlloyResolvePush();
         return VkPushTail.Of<RustAlloyResolvePush>(
@@ -475,7 +475,7 @@ internal static unsafe partial class PostChainVk
 
     /// <summary><paramref name="src"/> with the tile and, where the levels are packed, the qualifier spliced in. A
     /// qualifier that disagrees with the view makes the store undefined, so the define follows the image.</summary>
-    private static string BloomText(string src, Format fmt, int group)
+    internal static string BloomText(string src, Format fmt, int group)
     {
         string t = ShaderStages.WithDefine(src, $"{BloomGroupDefine} {group}");
         return fmt == PackedColour.Packed ? ShaderStages.WithDefine(t, $"{BloomPackedDefine} 1") : t;

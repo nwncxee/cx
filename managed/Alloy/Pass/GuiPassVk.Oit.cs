@@ -13,7 +13,7 @@ internal static partial class GuiPassVk
 
     // Same material body for both passes. The preview stores positive view depth directly
     // because its projection does not use the world's reversed depth mapping.
-    private static string? WeightedText(string fs, bool front, ExtenderLog log)
+    internal static string? WeightedText(string fs, bool front, ExtenderLog log)
     {
         int at = fs.LastIndexOf("void main()", StringComparison.Ordinal);
         if (at < 0 || !fs.Contains("out vec4 frag;", StringComparison.Ordinal)) return null;

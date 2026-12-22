@@ -369,6 +369,14 @@ internal static unsafe partial class PostStack
         return names;
     }
 
+    /// <summary>The fused stock sharpen+vibrance stage: both stages' bodies in one, sharpening first.</summary>
+    internal static string SharpVibText()
+        => PostStageHead + "\n"
+         + SharpenStageFs.Replace("vec4 CxStage(", "vec4 CxSharpStage(", StringComparison.Ordinal) + "\n"
+         + VibranceStageFs.Replace("vec4 CxStage(", "vec4 CxVibStage(", StringComparison.Ordinal) + "\n"
+         + "vec4 CxStage(vec4 c) { return CxVibStage(CxSharpStage(c)); }\n"
+         + PostStageMain;
+
     /// <summary>Build the fused stock sharpen+vibrance stage once per device/module when neither stage is overridden.</summary>
     private static bool SharpVibReady(VkBackend vk, StackVkState s, ExtenderLog log)
     {
@@ -379,12 +387,7 @@ internal static unsafe partial class PostStack
                        && ShaderResource.Override(ShdVibranceFs, null) == null
                        && ShaderResource.Override(PostChain.ShdPostVs, null) == null;
         if (!s.SharpVibStock) return false;
-        string fs = PostStageHead + "\n"
-                  + SharpenStageFs.Replace("vec4 CxStage(", "vec4 CxSharpStage(", StringComparison.Ordinal) + "\n"
-                  + VibranceStageFs.Replace("vec4 CxStage(", "vec4 CxVibStage(", StringComparison.Ordinal) + "\n"
-                  + "vec4 CxStage(vec4 c) { return CxVibStage(CxSharpStage(c)); }\n"
-                  + PostStageMain;
-        v.Ready = PostChainVk.LoadReflected(vk, RustHost.PassStack, RustHost.StackSharpVib, PostChain.FullscreenVs, fs,
+        v.Ready = PostChainVk.LoadReflected(vk, RustHost.PassStack, RustHost.StackSharpVib, PostChain.FullscreenVs, SharpVibText(),
                                             "stack sharpen+vibrance", last: true, log) == 0;
         return v.Ready;
     }

@@ -26,7 +26,7 @@ internal static unsafe partial class GuiPassVk
         public readonly int[] ListVertN = new int[NowList + 1];
     }
 
-    private const int KindCount = (int)UiDrawKind.IconPlt + 1;
+    internal const int KindCount = (int)UiDrawKind.IconPlt + 1;
 
     /// <summary>The vertex buffer <see cref="ReplayNow"/>'s list takes, past every band's.</summary>
     private static readonly int NowList = UiHost.Layers.Length;
@@ -206,5 +206,5 @@ internal static unsafe partial class GuiPassVk
 
     /// <summary>The replay's GL 3.3 text at the version the Vulkan translation targets. The newline is part of the
     /// match, so the line goes as a line and <see cref="VkGlsl.Version"/> arrives whole.</summary>
-    private static string Vk460(string glsl) => glsl.Replace("#version 330 core\n", VkGlsl.Version, StringComparison.Ordinal);
+    internal static string Vk460(string glsl) => glsl.Replace("#version 330 core\n", VkGlsl.Version, StringComparison.Ordinal);
 }

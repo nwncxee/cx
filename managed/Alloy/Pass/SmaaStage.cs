@@ -9,7 +9,7 @@ internal static partial class SmaaStage
 {
     /// <summary>The preset compiled in (0 none, 1 MEDIUM, 2 HIGH, 3 ULTRA): the <c>$AA$</c> token
     /// <see cref="ShaderResource.Tokens"/> expands, so an override reads the same preset as the embedded text.</summary>
-    internal static int Level { get; private set; }
+    internal static int Level { get; set; }
     /// <summary>The three passes' resrefs (override points), same rules as every post-chain stage.</summary>
     internal const string ShdEdgeFs = "cx_smaaedge_fs", ShdWeightFs = "cx_smaawgt_fs", ShdBlendFs = "cx_smaablend_fs";
     /// <summary>The reference tables, RG8 160x560 and R8 64x16, as the repo ships them (Textures/*.h upstream).</summary>

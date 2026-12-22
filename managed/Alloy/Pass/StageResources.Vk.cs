@@ -511,15 +511,21 @@ internal static unsafe partial class StageResources
         return true;
     }
 
+    /// <summary>One pass wrapper with the region's resref written in, its libraries and its stage spliced, translated for
+    /// Vulkan with stage <paramref name="id"/>'s images on units of their own; null with <paramref name="why"/> when they do not fit.</summary>
+    internal static VkProgramText? PassText(string wrapper, string resref, int id, string what, ExtenderLog? log, out string why)
+    {
+        string text = ShaderResource.Tokens(VanillaShader.Splice(ShaderTexts.Lib(wrapper.Replace(CsToken, resref, StringComparison.Ordinal),
+                                                                               log, what), log, what, true, true));
+        return VkUnits(VkPrograms.Units, text, id, -1, PassImgUnits, out why) is { } units ? VkGlsl.TranslateCompute(text, units) : null;
+    }
+
     /// <summary>One pass wrapper with the region's resref written in, translated, compiled and linked, its loose block
     /// reflected and its locations resolved against it. Null, logged, when refused.</summary>
     private static VkPassProg? VkPass(VkBackend vk, string wrapper, string resref, int id, string what, ExtenderLog? log)
     {
-        string text = ShaderResource.Tokens(VanillaShader.Splice(ShaderTexts.Lib(wrapper.Replace(CsToken, resref, StringComparison.Ordinal),
-                                                                               log, what), log, what, true, true));
-        if (VkUnits(VkPrograms.Units, text, id, -1, PassImgUnits, out string why) is not { } units)
+        if (PassText(wrapper, resref, id, what, log, out string why) is not { } t)
         { log?.Always($"StageResources: {what} -- {why}"); return null; }
-        VkProgramText t = VkGlsl.TranslateCompute(text, units);
         if (t.Error != null) { log?.Always($"StageResources: {what} did not translate -- {t.Error}"); return null; }
         foreach (VkOpaque o in t.Opaques)
             if (o.Set == 0 && (o.Kind == VkBindKind.StorageBlock

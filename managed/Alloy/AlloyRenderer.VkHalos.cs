@@ -211,11 +211,17 @@ public sealed unsafe partial class AlloyRenderer
         return p != null;
     }
 
-    private static VkProg? BuildHaloProg(VkBackend vk, VkHaloState s, string vs, string fs, ExtenderLog log)
+    /// <summary>The world's sampler units with the halo's flare on the diffuse one.</summary>
+    private static System.Collections.Generic.Dictionary<string, uint> VkHaloUnits()
     {
         var units = new System.Collections.Generic.Dictionary<string, uint>(VkPrograms.Units) { ["uFlare"] = TextureSlots.Diffuse };
         units.Remove("uTex");
-        VkProgramText t = WorldDepth.Translate(ShaderResource.Tokens(vs), ShaderResource.Tokens(fs), units);
+        return units;
+    }
+
+    private static VkProg? BuildHaloProg(VkBackend vk, VkHaloState s, string vs, string fs, ExtenderLog log)
+    {
+        VkProgramText t = WorldDepth.Translate(ShaderResource.Tokens(vs), ShaderResource.Tokens(fs), VkHaloUnits());
         VkProg? p = VkBuild(vk, t, "halos", false, log);
         if (p == null) return null;
         LooseBlock.Resolve(p.Names, () =>

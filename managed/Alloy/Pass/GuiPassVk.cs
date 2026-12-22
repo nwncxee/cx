@@ -350,7 +350,7 @@ internal static unsafe partial class GuiPassVk
     }
 
     /// <summary>The pass's three fixed programs: Alloy's GUI program, the model-view solve and the theme reveal.</summary>
-    private static readonly (uint Id, string Vs, string Fs, string Label)[] Stages =
+    internal static readonly (uint Id, string Vs, string Fs, string Label)[] Stages =
     [
         (RustHost.GuiProgGui, "cx_gui_v.glsl", "cx_gui_f.glsl", "Alloy GUI"),
         (RustHost.GuiProgSolve, "cx_fullscreen_v.glsl", "cx_mvsolve_f.glsl", "Alloy model view solve"),
