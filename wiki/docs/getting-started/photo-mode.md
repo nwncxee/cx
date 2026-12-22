@@ -39,7 +39,17 @@ With the CX sky on, the tab shows:
 
 A field you have changed is marked, and its **x** button puts it back to the look's value. **Reset all** returns every field and the scene to the look you picked. The line above the buttons says how many fields you have changed.
 
-Your changes last until the game closes. Leaving photo mode stops drawing them and hands the sky back; entering photo mode again brings them back as you left them.
+Your changes last until the game closes. Leaving photo mode stops drawing them and hands the sky back; entering photo mode again brings them back as you left them. To keep a sky for good, save it.
+
+## Saving and loading skies
+
+**Saved**, beside **Animate**, shows the skies you have saved in place of the Sky tab's controls. Press **Sky** or **Saved** again to go back.
+
+To save, click the box, type a name and press **Save** or Enter. While you type, no key moves the camera; Escape leaves the box. A saved sky holds the look, every field you changed, the scene (hour or placement, Selûne and her Tears, weather) and the whole animation with its keys. It does not hold the camera, a strike or a comet.
+
+**Load** brings a sky back in place of what you have, stopped at the start of its animation if it has one. **Delete** removes it. A press that would lose something asks for a second one: saving over a sky, loading over changes you have not saved, and deleting. Clicking a sky's name puts the name in the box, to save over it.
+
+Each sky is one file in the `cx-photo` folder of your Neverwinter Nights user folder, beside `cx.cfg` (hover the line over the list to see where). You can give the file to another player or put theirs there. A sky made over the server's sky saves only your own changes, so it looks different on another server. If it uses a look the module does not have, or something your version of CX does not know, the line at the bottom says so and the rest is loaded.
 
 ## Animate
 

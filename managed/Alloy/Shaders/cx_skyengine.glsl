@@ -23,11 +23,12 @@
 
 #pragma cx_image skyShape   tex3d 128 128 128 rgba8 mips
 #pragma cx_image skyDetail  tex3d 128 128 128 rgba8 mips
+#pragma cx_image skyGas     tex3d 128 128 128 rgba8 mips
 #pragma cx_image skyWeather tex2d 1024 1024 rgba8 mips
 #pragma cx_image skyTrans   tex2d 256 64 rgba16f clamp
 #pragma cx_image skyMulti   tex2d 32 32 rgba16f clamp
 #pragma cx_image skyView    tex2d 256 128 rgba16f
-#pragma cx_image skyConst   tex2d 10 1 rgba16f clamp
+#pragma cx_image skyConst   tex2d 16 1 rgba16f clamp
 #pragma cx_image skyPano    tex2d 512 128 rgba16f
 #pragma cx_image skyCloudFresh view 4 rgba16f
 #pragma cx_image skyCloudFar view 4 r16f
@@ -38,8 +39,10 @@
 #pragma cx_image skyGround  tex2d 32 33 r32f
 #pragma cx_image skyShade   tex2d 256 256 r16f mips clamp
 #pragma cx_image skyShafts  view 4 rgba16f
-#pragma cx_image skySunSeen tex2d 8 8 rgba32f clamp
+#pragma cx_image skyNebula  view 2 rgba16f clamp
+#pragma cx_image skySunSeen tex2d 8 32 rgba32f clamp
 #pragma cx_pass once  cx_se_noise   skyShape
+#pragma cx_pass once  cx_se_gas     skyGas
 #pragma cx_pass once  cx_se_weather skyWeather
 #pragma cx_pass frame cx_se_trans   skyTrans
 #pragma cx_pass frame cx_se_multi   skyMulti
@@ -47,11 +50,13 @@
 #pragma cx_pass frame cx_se_const   skyConst
 #pragma cx_pass frame cx_se_pano    skyPano
 #pragma cx_pass frame cx_se_cloud   skyCloudFresh
+#pragma cx_pass frame cx_se_cloudsun skyCloudFresh
 #pragma cx_pass frame cx_se_cloudr  skyCloud
 #pragma cx_pass frame cx_se_flash  skyFlash
 #pragma cx_pass frame cx_se_ground  skyGround
 #pragma cx_pass frame cx_se_shade   skyShade
 #pragma cx_pass frame cx_se_shafts  skyShafts
+#pragma cx_pass frame cx_se_gasview skyNebula
 #pragma cx_pass frame cx_se_lens    skyLens
 #pragma cx_fog  skyConst 8 0
 #pragma cx_overlay skyLens
@@ -62,7 +67,7 @@
 #include "cx_se_bodies.glsl"
 #include "cx_se_horiz.glsl"
 #include "cx_se_motes.glsl"
-#include "cx_se_nebula.glsl"
+#include "cx_se_planets.glsl"
 #include "cx_se_aurora.glsl"
 
 layout(rgba32f) uniform writeonly image2D skySunSeen;   // what of the sun each grid cell shows (cx_se_bodies)
@@ -72,6 +77,7 @@ layout(rgba32f) uniform writeonly image2D skySunSeen;   // what of the sun each 
 layout(early_fragment_tests) in;
 uniform sampler2D skyCloud;     // this frame's view clouds, half resolution
 uniform sampler2D skyPano;      // the cloud panorama: probe faces
+uniform sampler2D skyNebula;    // the nebulae the camera sees, half resolution (cx_se_gasview)
 uniform sampler2D skyFlash;     // the strike's light in this frame's clouds, quarter resolution (cx_se_flash)
 
 // The strike's light, linear: SKY_STRIKE_COL x SKY_FLASH_POWER x LIGHTNING x this (the clouds' lit share is a
@@ -80,6 +86,8 @@ uniform sampler2D skyFlash;     // the strike's light in this frame's clouds, qu
 const float LIGHTNING_GAIN = 12.0;
 const float LIGHTNING_PROBE = 0.1;
 const float LIGHTNING_HEAT = 0.12;
+
+const int NEBULA_PROBE_STEPS = 6;   // the nebula's march in a probe face, which has no skyNebula of its own
 
 /// The strike's light per unit of cloud in the view at `uv`: skyFlash's light over its cover, both averaged over four
 /// of its texels each way. Sixteen taps a texel apart weigh every step of its 4 x 4 dither the same, so none of it shows.
@@ -141,23 +149,23 @@ vec3 NightGlow(vec3 dir, vec3 ds)
     return NIGHT_GLOW * (NIGHT_GLOW_HDR.x / (1.0 + NIGHT_GLOW_HDR.y * up)) + NIGHT_WISP * wisp * (NIGHT_WISP_HDR.y * up);
 }
 
-/// Stamp the skySunSeen cell whose centre this pixel holds with `seen`, what it lets through of the sun, and the
-/// frame. On screen only: a probe face's sun is not the one in the camera.
-void NoteSunSeen(SkyPixel px, vec3 S, float seen)
+/// Stamp the cell of skySunSeen's grid `grid` whose centre this pixel holds with `seen`, what it lets through of the sun
+/// at `S`, `R` rad in radius, and the frame. On screen only: a probe face's sun is not the one in the camera.
+void NoteSunSeen(SkyPixel px, vec3 S, float R, int grid, float seen)
 {
-    if (cxMain != 1 || dot(px.dir, S) < cos(SUN_ANG_RADIUS * 1.2))
+    if (cxMain != 1 || dot(px.dir, S) < cos(R * 1.2))
         return;
     vec3 side, up;
     SunAxes(S, side, up);
     vec3 d = px.dir / dot(px.dir, S);
-    vec2 t = vec2(dot(d, side), dot(d, up)) / tan(SUN_ANG_RADIUS);
+    vec2 t = vec2(dot(d, side), dot(d, up)) / tan(R);
     ivec2 ij = ivec2(floor((t * 0.5 + 0.5) * float(SUN_SEEN_GRID)));
     if (any(lessThan(ij, ivec2(0))) || any(greaterThanEqual(ij, ivec2(SUN_SEEN_GRID))))
         return;
     // the pixel nearest the centre, give or take: a cell stamped twice is stamped with the same thing
-    if (length(px.dir - SunSeenDir(S, side, up, SunSeenCell(ij))) > 0.75 * px.pix)
+    if (length(px.dir - SunSeenDir(S, R, side, up, SunSeenCell(ij))) > 0.75 * px.pix)
         return;
-    imageStore(skySunSeen, ij, vec4(seen, float(cxFrame & 0xFFFF), 0.0, 0.0));
+    imageStore(skySunSeen, ij + ivec2(0, grid * SUN_SEEN_GRID), vec4(seen, float(cxFrame & 0xFFFF), 0.0, 0.0));
 }
 
 /// A silhouette's display colour `albedo` lit by exposure `ex`, warmed by the low sun's
@@ -222,25 +230,21 @@ void main()
     // sky reddens nothing, as Selune keeps her silver -- and drowned by a bright sky, faint stars first
     vec3 art = vec3(0.0);
     vec3 extGrey = vec3(SkyLuma(SkyTransmittance(SkyEyeR(), max(dir.z, 0.0))));
-    // the nebula's gas behind them (cx_se_nebula): its dust hides the stars behind it, and it holds more of them
-    SkyNebula neb;
-    neb.light = vec3(0.0);
-    neb.dust = 0.0;
-    neb.stars = 1.0;
-    float nebShow = 0.0;
-    if (NEBULA > 0.0)
-    {
-        nebShow = mix(artNight, 1.0, SkySat(NEBULA_DAY));
-        if (nebShow > 0.0 && dir.z > 0.0)
-            neb = Nebula(ds, px);
-    }
+    // the nebulae's gas behind them (cx_se_wonders): its dust hides the stars behind it, and it holds more of them
+    vec4 neb = vec4(0.0);
+    if (NEBULA + GALLEON + COLORSPRAY > 0.0 && dir.z > 0.0)
+        neb = cxMain == 1 ? textureLod(skyNebula, gl_FragCoord.xy / vec2(cxView), 0.0)
+                          : SkyGas(dir, px.pix, px.time, starNight, NEBULA_PROBE_STEPS);
     if (artNight > 0.0)
     {
         if (starNight <= 0.0)
             StarTintsLoad();
         float contrast = 1.0 / (1.0 + STAR_CONTRAST_HDR * SkyLuma(sky));
         float twinkle = mix(STAR_TWINKLE_HDR.x, STAR_TWINKLE_HDR.y, 1.0 - smoothstep(0.0, STAR_TWINKLE_HDR.z, dir.z));
-        art += StarField(ds, px, twinkle, neb.stars) * (contrast * (1.0 - neb.dust));
+        art += StarField(ds, px, twinkle, 1.0 + NEBULA_STARS * SkySat(1.6 * SkyLuma(neb.rgb))) * (contrast * (1.0 - neb.a));
+        // and young ones, big and blue-white, where its hearts burn
+        if (NEBULA_HEARTS > 0.0 && neb.b > 0.05)
+            art += StarLayer(ds, px, 46.0, 0.7 * SkySat(1.8 * SkyLuma(neb.rgb) - 0.2), 7.0, twinkle, 53u) * (1.0 - neb.a);
         art += Constellations(ds, px);
         art += Comet(ds, px);
         art *= extGrey * (above * artNight * STARS);
@@ -250,7 +254,7 @@ void main()
         if (tears > 0.0)
             art += TearsOfSelune(px, false) * extGrey * (above * artNight * tears);
     }
-    art += neb.light * (extGrey * (above * nebShow));
+    art += neb.rgb * (extGrey * above);
     // the aurora's curtains in front of them, still behind the clouds (cx_se_aurora)
     if (AURORA > 0.0)
     {
@@ -276,6 +280,7 @@ void main()
         else
             sun = SunDisc(px, S, SkyConst(SKYC_SUN_EYE).rgb, 1.0) * SUNDISC;
     }
+    vec3 suns = SunMoreAny() ? SunsMore(px) : vec3(0.0);
     // the sun burns through thin cloud, but its wide aureole must not glow through a deck: T^2 keeps the
     // first and kills the second (cl.a is the half-resolution texel's MEAN transmittance)
     float storm = SkyStorm();
@@ -284,11 +289,16 @@ void main()
     if (starNight > 0.0)
         cloud = mix(cloud, cloud * CloudNightKeep(dir) + sky * ((1.0 - cl.a) * NIGHT_CLOUD_AIR), starNight);
     // the storm's strike lighting the clouds (cx_se_flash), or heat lightning on the horizon, under the shoulder
-    vec3 col = Shoulder(Shafts(sky * cl.a + cloud, K) + StrikeLight(dir, cl.a)) + sun * (cl.a * cl.a) + art * (show * (1.0 - sunHide));
+    vec3 col = Shoulder(Shafts(sky * cl.a + cloud, K) + StrikeLight(dir, cl.a)) + (sun + suns) * (cl.a * cl.a) + art * (show * (1.0 - sunHide));
 
+    float planetHide = 0.0;
+    if (PlanetsAny())
+        col = Planets(col, px, S, sky, show, 1.0 - starNight, sun + suns, planetHide);
+    if (MOON2 + MOON3 + MOON4 > 0.0)
+        col = MoonsMore(col, px, S, sky, show, 1.0 - starNight, suns);
     // Selune: opaque, so she occults the stars and, in an eclipse, the sun
     if (MOONDISC > 0.0)
-        col = mix(col, Moon(col, px, S, sky, show, 1.0 - starNight), MOONDISC);
+        col = mix(col, Moon(col, px, S, sky, show, 1.0 - starNight, suns), MOONDISC);
 
     // the near-side Tears cross in front of her disc
     if (starNight > 0.0 && TEARS * MOONDISC > 0.0)
@@ -308,7 +318,11 @@ void main()
         vec3 lit = SilhouetteLight(HORIZON_COLOUR, ex, hue, horizonAir, horizonShare);
         col = mix(col, mix(lit, Shoulder(sky), painted.y), paintA);
     }
-    NoteSunSeen(px, S, (1.0 - paintA) * cl.a * cl.a * (SkySunSent() ? SUNDISC : 0.0) * (1.0 - sunHide));
+    NoteSunSeen(px, S, SUN_ANG_RADIUS, 0, (1.0 - paintA) * cl.a * cl.a * (SkySunSent() ? SUNDISC : 0.0) * (1.0 - sunHide) * (1.0 - planetHide));
+    if (SunMoreAny())
+        for (int i = 0; i < SUN_MORE; i++)
+            if (SunMoreGain(i) > 0.0)
+                NoteSunSeen(px, SunMoreDir(i), SunMoreRadius(i), i + 1, (1.0 - paintA) * cl.a * cl.a * (1.0 - planetHide));
 
     // motes drifting in the air in front of it all (cx_se_motes): the main view's only, nothing at MOTES 0
     if (MOTES > 0.0 && cxMain == 1)

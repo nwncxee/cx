@@ -343,7 +343,7 @@ float CloudShadeLight(out vec3 Ld)
     bool sun = S.z > -CLOUD_SUN_KEY;
     Ld = sun ? S : SkyMoonDir();
     float up = smoothstep(0.0, 0.08, Ld.z);
-    return sun ? up : MoonVisible() ? up * smoothstep(CLOUD_SUN_KEY, CLOUD_SUN_KEY + 0.08, -S.z) : 0.0;
+    return sun ? up : MoonVisible() ? up * smoothstep(CLOUD_SUN_KEY, CLOUD_SUN_KEY + 0.08, -SkySunElev()) : 0.0;
 }
 
 // The map of that light under the clouds (skyShade, cx_se_shade): this many km across, centred on the eye to the whole
@@ -490,6 +490,12 @@ vec3 CloudAt(float r0, float mu, vec3 dir, float t) { return vec3(cxEye.xy * 0.0
 /// `coarse` = levels more, for a caller that sees less.
 float CloudLod(float t, float coarse) { return clamp(log2(1.0 + t / CLOUD_LOD_KM) + coarse, 0.0, CLOUD_LOD_MAX); }
 
+// Whether the march can light the clouds with the extra suns. The view's march is built both ways (cx_se_cloud and
+// cx_se_cloudsun) and one of them runs: the code alone, on or off, would double what the clouds cost under one sun.
+#ifndef CLOUD_SUNS
+#define CLOUD_SUNS 1
+#endif
+
 /// March one view ray through the layer. rgb = light scattered toward the eye, already faded into the air in
 /// front and EXPOSED (display-linear, SKYC_FRAME's exposure): relative radiance at night is ~1e-6, under a half
 /// float's normal range, where it keeps a few dozen steps -- grain once the dome exposes it. a = transmittance.
@@ -522,6 +528,29 @@ vec4 CloudMarchFar(vec3 dir, float jitter, int steps, int lightSteps, out float 
     float groundLit = (1.0 - CLOUD_GROUND_SHADE.x * SkyDeckClosed()) * mix(1.0, CLOUD_GROUND_SHADE.y, c.storm);
     vec3 bounce = (SkyConst(SKYC_SUN_EYE).rgb * max(S.z, 0.0) + SkyConst(SKYC_AMBIENT).rgb)
                 * (SKY_GROUND_ALBEDO / SKY_PI) * (1.0 - 0.5 * c.cover) * groundLit * CLOUD_BOUNCE;
+
+#if CLOUD_SUNS
+    // the extra suns (SUN2 .. SUN4): each lights the cloud beside the key light, with a light march of its own
+    int suns = 0;
+    vec3 sunL[SUN_MORE], sunE[SUN_MORE], sunPh[SUN_MORE];
+    float sunTau[SUN_MORE];
+    if (SunMoreAny())
+        for (int k = 0; k < SUN_MORE; k++)
+        {
+            vec3 D = SunMoreGain(k) > 0.0 ? SunMoreDir(k) : vec3(0.0, 0.0, -1.0);
+            if (D.z <= -CLOUD_SUN_KEY)
+                continue;
+            float ct = dot(dir, D);
+            sunL[suns] = D;
+            sunE[suns] = SunMoreIllum(k) * (1.0 - 0.7 * c.storm * smoothstep(0.5, 0.9, c.cover));
+            // a softer peak than the key light's: its own march is too coarse for the thin bright rims that would draw
+            sunPh[suns] = vec3(CloudPhase(ct, 0.6), CloudPhase(ct, 0.4), CloudPhase(ct, 0.25));
+            sunTau[suns] = 0.0;
+            bounce += SkyConst(SKYC_SUN_MORE + k).rgb * max(D.z, 0.0)
+                    * (SKY_GROUND_ALBEDO / SKY_PI) * (1.0 - 0.5 * c.cover) * groundLit * CLOUD_BOUNCE;
+            suns++;
+        }
+#endif
 
     // light of the clouds' own, display-linear: off (a cheap test per sample) unless the profile sets it
     bool lit = CloudLit();
@@ -627,6 +656,18 @@ vec4 CloudMarchFar(vec3 dir, float jitter, int steps, int lightSteps, out float 
                 // closed deck's own light comes from above, and there the recess, with less cloud over it, is the paler
                 float hang = 1.0 - exp(-max(h - c.low, 0.0) / CLOUD_HANG_KM);
                 vec3 diffuse = (El * max(Ld.z, 0.05) + ambIrr) * (0.5 * diff / SKY_PI) * mix(1.0, 0.65 + 0.9 * hang, closed);
+#if CLOUD_SUNS
+                for (int k = 0; k < suns; k++)
+                {
+                    if (front)
+                        sunTau[k] = CloudShade(p, sunL[k], c, dlod, max(lightSteps - 2, 2), 2.6, false);
+                    float tk = CLOUD_DECK_TAU * pow(max(sunTau[k], 0.5) / CLOUD_DECK_TAU, 1.0 - 0.85 * closed);
+                    vec3 Ek = sunE[k] * SkyLightTrans(rs, sunL[k].z);
+                    direct += Ek * (CLOUD_MS_GAIN * mix(1.0, powder, 0.5) * dot(sunPh[k] * vec3(1.0, 0.5, 0.25), exp(-tk * vec3(1.0, 0.5, 0.25))));
+                    diffuse += Ek * (max(sunL[k].z, 0.05) * 0.5 / SKY_PI * exp(-c.absorb * tk) / (1.0 + CLOUD_DIFFUSE.x * tk)
+                                     * (1.0 - exp(-CLOUD_DIFFUSE.y * tk)) * mix(1.0, 0.65 + 0.9 * hang, closed));
+                }
+#endif
                 float hf = SkySat(cs.hf);
                 float open = mix(1.35 - 0.75 * hang, 1.15 - 0.75 * SkySat(cs.v * 1.5), free);
                 // under a storm's deck that light is all there is: two taps below and to the sides tell a hollow between
@@ -736,11 +777,7 @@ vec4 SkyCubic(sampler2D img, vec2 uv)
 }
 
 /// The direction through `uv` of the main view: what a texel of the view's cloud images shows.
-vec3 CloudViewDir(vec2 uv)
-{
-    vec4 w = cxInvVp * vec4(uv * 2.0 - 1.0, 1.0, 1.0);
-    return normalize(w.xyz / w.w - cxEye);
-}
+vec3 CloudViewDir(vec2 uv) { return SkyPassDir(uv); }
 
 /// Which texel of the 2 x 2 block `b` of the half-resolution view is marched this frame -- 0, 3, 1, 2 in turn, each
 /// block on its own phase, so no frame refreshes whole rows -- and `k`, the block's own frame count.

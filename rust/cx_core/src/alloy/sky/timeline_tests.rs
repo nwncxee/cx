@@ -119,6 +119,21 @@ fn a_feature_only_one_key_has_fades_by_its_amount_with_its_own_values() {
 }
 
 #[test]
+fn a_planet_only_one_key_has_fades_in_place_and_leaves_the_others_alone() {
+    let bare = with(|s| (s.vals[off::KARPRI], s.vals[off::TORIL]) = (0.0, 1.0));
+    let both = with(|s| {
+        (s.vals[off::KARPRI], s.vals[off::KARPRI_SIZE], s.vals[off::KARPRI_PLACE]) = (2.0, 40.0, 300.0);
+        (s.vals[off::TORIL], s.vals[off::TORIL_SIZE]) = (1.0, bare.vals[off::TORIL_SIZE] + 10.0);
+    });
+    let from = bare.vals[off::TORIL_SIZE];
+    let t = line(10.0, [(0.0, Ease::Linear, bare), (10.0, Ease::Linear, both)].into());
+    let v = at(&t, 2.5, false).state.vals;
+    assert!(close(v[off::KARPRI] as f64, 0.5), "its amount rises from nothing");
+    assert_eq!((v[off::KARPRI_SIZE], v[off::KARPRI_PLACE]), (40.0, 300.0), "where the key that has it puts it");
+    assert!(close(v[off::TORIL_SIZE] as f64, from as f64 + 2.5), "one both keys have goes on changing");
+}
+
+#[test]
 fn a_moon_switched_off_between_keys_fades_with_her_light_and_her_tears() {
     let off_key = with(|s| (s.moon_on, s.tears_on, s.phase) = (false, false, 0.1));
     let t = line(10.0, [(0.0, Ease::Linear, base()), (10.0, Ease::Linear, off_key.clone())].into());

@@ -6,6 +6,7 @@ pub mod light_volume;
 pub mod misc_services;
 pub mod model_compile;
 pub mod owned_textures;
+pub mod photo_saved;
 pub mod renderer;
 pub mod scene_inputs;
 pub mod seam;

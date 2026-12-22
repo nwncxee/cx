@@ -24,28 +24,51 @@
 #include "cx_se_luts.glsl"
 
 // ---- The sun ----------------------------------------------------------------
-/// The sun's disc and aureole toward the pixel, display-linear. `sunEye` is its light at the eye. SUN_DISC_PEAK is
+/// A sun's disc, `R` rad in radius and tinted by `tint`, and its aureole toward the pixel, display-linear. `sunEye` is
+/// its light at the eye. SUN_DISC_PEAK is
 /// the disc's brightest channel (it blooms), SUN_AUREOLE the aureole's share of the light, scaled by `aureole` (an
-/// eclipse's disc takes its share of it).
-vec3 SunDisc(SkyPixel px, vec3 S, vec3 sunEye, float aureole)
+/// eclipse's disc takes its share of it) and drawn in `tight` times.
+vec3 SunDiscAt(SkyPixel px, vec3 S, float R, vec3 tint, vec3 sunEye, float aureole, float tight)
 {
     float K = px.K, pix = px.pix;
     float c = dot(px.dir, S);
     float ang = acos(clamp(c, -1.0, 1.0));
-    vec3 col = sunEye * K * SUN_AUREOLE * aureole * SkyMiePhase(c, SUN_AUREOLE_G);
-    if (ang < SUN_ANG_RADIUS + 2.0 * pix)
+    vec3 col = sunEye * K * SUN_AUREOLE * aureole
+             * SkyMiePhase(tight == 1.0 ? c : cos(min(ang * tight, SKY_PI)), SUN_AUREOLE_G);
+    if (ang < R + 2.0 * pix)
     {
-        float x = min(ang / SUN_ANG_RADIUS, 1.0);
+        float x = min(ang / R, 1.0);
         float mu = sqrt(max(1.0 - x * x, 0.0));
         float limb = 1.0 - SUN_LIMB.x * (1.0 - mu) - SUN_LIMB.y * (1.0 - mu) * (1.0 - mu);
-        float disc = 1.0 - smoothstep(SUN_ANG_RADIUS - 1.5 * pix, SUN_ANG_RADIUS + 1.5 * pix, ang);
+        float disc = 1.0 - smoothstep(R - 1.5 * pix, R + 1.5 * pix, ang);
         vec3 hue = sunEye / max(max(sunEye.r, max(sunEye.g, sunEye.b)), 1e-6);
         // brightness follows the light that gets through, but never past the peak: a channel past 1
         // would clip the low sun to yellow-white instead of the deep gold it is
         float lum = SUN_DISC_PEAK * smoothstep(0.0, SUN_DISC_RAMP, max(sunEye.r, max(sunEye.g, sunEye.b)));
-        col += hue * lum * limb * disc * SUN_TINT;
+        col += hue * lum * limb * disc * tint;
     }
     return col;
+}
+
+/// The first sun's.
+vec3 SunDisc(SkyPixel px, vec3 S, vec3 sunEye, float aureole)
+{
+    return SunDiscAt(px, S, SUN_ANG_RADIUS, SUN_TINT, sunEye, aureole, 1.0);
+}
+
+/// The extra suns' discs (SUN2 .. SUN4) toward the pixel, cut off at the horizon. A small sun's glare hugs its disc.
+vec3 SunsMore(SkyPixel px)
+{
+    vec3 col = vec3(0.0);
+    for (int i = 0; i < SUN_MORE; i++)
+    {
+        if (SunMoreGain(i) <= 0.0)
+            continue;
+        vec4 eye = SkyConst(SKYC_SUN_MORE + i);
+        float R = SunMoreRadius(i);
+        col += SunDiscAt(px, SunMoreDir(i), R, vec3(1.0), eye.rgb, 1.0, clamp(0.07 / R, 1.0, 8.0));
+    }
+    return col * smoothstep(-0.012, 0.004, px.dir.z);
 }
 
 /// Smooth noise around a circle: `s` in cells, `n` cells to the turn (so it closes on itself), each cell's value
@@ -186,37 +209,47 @@ vec2 MoonFace(vec3 n)
     return vec2(clamp(alb + MOON_CRATER_RELIEF.x * (c1.y + c2.y), MOON_CRATER_RELIEF.y, 1.0), c1.x + c2.x);
 }
 
-/// Selune toward the pixel over the background `bg` (display-linear). `S` is the sun, which eclipses her
-/// and which she eclipses; her face is lit from SKY_MOON_LIT (SkyMoonLitDir), the sun's own direction when
-/// the server placed her and gave her phase, else the light her phase says. `show` is how much of her the
+/// A Selune to draw: the first, or one of MOON2 .. MOON4.
+struct SkyMoonDisc
+{
+    vec3 dir;       // toward her
+    float radius;   // rad
+    vec3 light;     // the way to the light on her face
+    float lit;      // the share of her disc that is lit
+    vec3 tint;
+    vec3 eye;       // her light at the viewer, over SKY_MOON_ILLUM: her halo's
+    bool first;     // the one that eclipses the sun and enters Toril's shadow
+};
+
+/// Selune `m` toward the pixel over the background `bg` (display-linear). `S` is the sun, which eclipses her
+/// and which she eclipses; her face is lit from `m.light`: for the first SKY_MOON_LIT (SkyMoonLitDir), the sun's own
+/// direction when the server placed her and gave her phase, else the light her phase says. `suns` is the light of the
+/// extra suns' discs there, which she hides even by day. `show` is how much of her the
 /// cloud in front lets through; `day` 0 night look .. 1 the pale day disc (MOON_DAY_ALPHA);
 /// `sky` the clear air there, which is in FRONT of her: her unlit face is that air with
 /// only the stars behind it gone, never darker than the sky around her.
-vec3 Moon(vec3 bg, SkyPixel px, vec3 S, vec3 sky, float show, float day)
+vec3 MoonAt(SkyMoonDisc m, vec3 bg, SkyPixel px, vec3 S, vec3 sky, float show, float day, vec3 suns)
 {
-    if (!MoonVisible())
-        return bg;
     vec3 dir = px.dir;
-    float K = px.K, pix = px.pix;
-    vec3 M = SkyMoonDir();
-    if (M.z < -(MOON_ANG_RADIUS * MOON_SET_DEPTH))
+    float K = px.K, pix = px.pix, R = m.radius;
+    vec3 M = m.dir;
+    if (M.z < -(R * MOON_SET_DEPTH))
         return bg;
     float c = dot(dir, M);
     float ang = acos(clamp(c, -1.0, 1.0));
-    float litFrac = SkyMoonLit();
+    float litFrac = m.lit;
     // the halo: the glare close to her (only a night sky can show it) -- her phase, colour and eclipse
-    // through the air (SKYC_MOON_EYE over its scale), at its own display-linear strength, not the night's
+    // through the air (`m.eye`), at its own display-linear strength, not the night's
     // exposure: the air around her stays dark
-    vec3 moonEye = SkyConst(SKYC_MOON_EYE).rgb / SKY_MOON_ILLUM;
-    vec3 halo = moonEye * MOON_HALO * SkyMiePhase(c, MOON_HALO_G) * (1.0 - day) * show;
+    vec3 halo = m.eye * MOON_HALO * SkyMiePhase(c, MOON_HALO_G) * (1.0 - day) * show;
     bg += halo;
-    if (ang > MOON_ANG_RADIUS + 2.0 * pix)
+    if (ang > R + 2.0 * pix)
         return bg;
 
     vec3 right, up;
     MoonBasis(M, right, up);
     vec3 planar = dir - M * c;
-    vec2 p = vec2(dot(planar, right), dot(planar, up)) / MOON_ANG_RADIUS;
+    vec2 p = vec2(dot(planar, right), dot(planar, up)) / (m.first ? R : sin(R));
     float r2 = min(dot(p, p), 1.0);
     float muV = sqrt(max(1.0 - r2, 0.0));
     vec3 nl = vec3(p, muV);
@@ -229,7 +262,7 @@ vec3 Moon(vec3 bg, SkyPixel px, vec3 S, vec3 sky, float show, float day)
     vec3 n = right * p.x + up * p.y - M * muV;
     vec3 nb = normalize(n - MOON_BUMP * (slope.x * right + slope.y * up));
 
-    vec3 L = SkyMoonLitDir();
+    vec3 L = m.light;
     float mu0 = dot(nb, L);
     float ls = mu0 > 0.0 ? 2.0 * mu0 / (mu0 + max(muV, 0.05)) : 0.0;
     float phaseAng = acos(clamp(dot(L, -M), -1.0, 1.0));
@@ -237,7 +270,7 @@ vec3 Moon(vec3 bg, SkyPixel px, vec3 S, vec3 sky, float show, float day)
     // the lunar eclipse, at the real scale: this pixel's place on a true-sized Selune against Toril's shadow
     // axis, so a partial eclipse's edge sweeps across her face. The penumbra dims, the umbra leaves only
     // the copper of every sunset at once.
-    float anti = SkyLunarShadowDistance(p, S, M, right, up);
+    float anti = m.first ? SkyLunarShadowDistance(p, S, M, right, up) : 1.0;
     float pen = SkyLunarPenumbra(anti);
     float umbra = SkyLunarUmbra(anti);
     vec3 direct = vec3(face.x * ls * surge) * (1.0 - ECLIPSE_PENUMBRA_DIM * pen) * (1.0 - umbra);
@@ -250,21 +283,63 @@ vec3 Moon(vec3 bg, SkyPixel px, vec3 S, vec3 sky, float show, float day)
     float r0 = SkyEyeR();
     vec3 ext = vec3(SkyLuma(SkyTransmittance(r0, max(M.z, 0.0))) / max(SkyLuma(SkyTransmittance(r0, 1.0)), 1e-4));
     vec3 night = Shoulder(sky) + halo
-               + (shine + (direct + copper) * MOON_GAIN * MOON_LIGHT_TINT) * ext * MOON_TINT;
+               + (shine + (direct + copper) * MOON_GAIN * MOON_LIGHT_TINT) * ext * m.tint;
 
     // by day: a pale disc the sky partly hides, faded near the sun's glare, dark against it in an eclipse
     float sep = acos(clamp(dot(M, S), -1.0, 1.0));
     float glareFade = smoothstep(MOON_GLARE_FADE.x, MOON_GLARE_FADE.y, sep);
-    float eclipse = 1.0 - smoothstep(0.0, 2.0 * MOON_ANG_RADIUS, sep);
-    vec3 dayCol = mix(sky, vec3(face.x) * MOON_TINT * MOON_DAY_GAIN * K * ext, smoothstep(0.0, MOON_DAY_LIT, mu0));
+    float eclipse = m.first ? 1.0 - smoothstep(0.0, 2.0 * R, sep) : 0.0;
+    vec3 dayCol = mix(sky, vec3(face.x) * m.tint * MOON_DAY_GAIN * K * ext, smoothstep(0.0, MOON_DAY_LIT, mu0));
     float dayAlpha = MOON_DAY_ALPHA * glareFade;
     dayCol = mix(dayCol, sky * MOON_ECLIPSE_DARK, eclipse);
-    dayAlpha = mix(dayAlpha, 1.0, eclipse);
+    dayAlpha = mix(dayAlpha, 1.0, max(eclipse, SkySat(SkyLuma(suns))));
 
-    float disc = 1.0 - smoothstep(MOON_ANG_RADIUS - 1.2 * pix, MOON_ANG_RADIUS + 1.2 * pix, ang);
+    float disc = 1.0 - smoothstep(R - 1.2 * pix, R + 1.2 * pix, ang);
     vec3 col = mix(night, dayCol, day);
     float alpha = mix(1.0, dayAlpha, day);
     return mix(bg, col, disc * alpha * show);
+}
+
+/// The first Selune.
+vec3 Moon(vec3 bg, SkyPixel px, vec3 S, vec3 sky, float show, float day, vec3 suns)
+{
+    if (!MoonVisible())
+        return bg;
+    SkyMoonDisc m = SkyMoonDisc(SkyMoonDir(), MOON_ANG_RADIUS, SkyMoonLitDir(), SkyMoonLit(), MOON_TINT,
+                                SkyConst(SKYC_MOON_EYE).rgb / SKY_MOON_ILLUM, true);
+    return MoonAt(m, bg, px, S, sky, show, day, suns);
+}
+
+/// The light that makes a Selune at `M` show `phase` (0 new, 0.5 full): the engine's lit_by_phase.
+vec3 MoonLight(vec3 M, float phase)
+{
+    vec3 right, up;
+    MoonBasis(M, right, up);
+    return M * cos(SKY_TAU * phase) - right * sin(SKY_TAU * phase);
+}
+
+/// More Selunes (MOON2 .. MOON4): each her own size, tint and phase, at her own distance from the first -- where the
+/// first stands or would stand, so they show in a look or a scene without her.
+vec3 MoonsMore(vec3 bg, SkyPixel px, vec3 S, vec3 sky, float show, float day, vec3 suns)
+{
+    for (int i = 0; i < MOON_MORE; i++)
+    {
+        float gain = i == 0 ? MOON2 : i == 1 ? MOON3 : MOON4;
+        if (gain <= 0.0)
+            continue;
+        float R = radians(0.5 * (i == 0 ? MOON2_SIZE : i == 1 ? MOON3_SIZE : MOON4_SIZE));
+        vec3 M = SkyApart(SkyMoonDir(), i == 0 ? MOON2_APART : i == 1 ? MOON3_APART : MOON4_APART);
+        // past her halo's reach she costs a dot product
+        if (M.z < -R || (dot(px.dir, M) < 0.5 && R < 0.5))
+            continue;
+        float phase = fract((MoonVisible() ? SKY_MOON_PHASE : 0.5) + (i == 0 ? MOON2_PHASE : i == 1 ? MOON3_PHASE : MOON4_PHASE));
+        float lit = 0.5 * (1.0 - cos(SKY_TAU * phase));
+        vec3 tint = ApplyColorSpace(i == 0 ? MOON2_COL : i == 1 ? MOON3_COL : MOON4_COL) * max(gain, 1.0);
+        vec3 eye = tint * SKY_MOON_COLOR * (lit * lit * SkyLuma(SkyLightTrans(SkyEyeR(), M.z)) * min(R / 0.04, 1.0));
+        SkyMoonDisc m = SkyMoonDisc(M, R, MoonLight(M, phase), lit, tint, eye, false);
+        bg = mix(bg, MoonAt(m, bg, px, S, sky, show * smoothstep(-0.012, 0.004, px.dir.z), day, suns), min(gain, 1.0));
+    }
+    return bg;
 }
 
 #endif // CX_SE_BODIES

@@ -1437,6 +1437,23 @@ def native_check_bindings(images, text):
     return errs, written
 
 
+def stage_sampler_room():
+    """How many of its images one native stage may sample on Vulkan: the sampled slots past TextureSlots.ResourceBase,
+    both read out of the C# that hands them out (StageResources.Vk.cs refuses the program past it, at run time)."""
+    slots = re.search(r"\bSampledSlots = (\d+)", open(os.path.join(MANAGED, "Graphics/Vulkan/VkBackend.cs"), encoding="utf-8").read())
+    base = re.search(r"\bTextureSlots\.ResourceBase == (\d+)",
+                     open(os.path.join(MANAGED, "Alloy/Pass/StageResources.SelfCheck.cs"), encoding="utf-8").read())
+    return int(slots.group(1)) - int(base.group(1))
+
+
+def stage_samplers(src, images):
+    """The stage's own images one program samples, counted as the client counts them: every declaration in its text takes
+    a slot, one the preprocessor would drop included, but for an image the program writes."""
+    names = {i["name"] for i in images}
+    return sorted(n for n, (kind, _) in native_bindings(COMMENTS_RE.sub(" ", src)).items()
+                  if kind.startswith("sampler") and (n[:-5] if n.endswith("_prev") else n) in names)
+
+
 # Mirrors FbPostStage: the engine's post program the wrapper's whole-stage region names.
 POST_STAGE, POST_REGION = "fsfbpostpr", "// $VANILLA-MAIN "
 
@@ -1684,6 +1701,14 @@ def engine_programs(raw, g):
             fail(f"`{im['name']}` is declared `history` but no frame pass writes it as an image")
     if overlay is not None and overlay not in written:
         fail(f"the overlay image `{overlay}` is not written as an image by any frame pass")
+    room, sampled = stage_sampler_room(), 0
+    for name, stages in texts.items():
+        got = stage_samplers(stages[-1], images)
+        sampled = max(sampled, len(got))
+        if len(got) > room:
+            fail(f"{name}: samples {len(got)} of its images, past the {room} a stage has slots for: {', '.join(got)}")
+    if not sampled:
+        fail("no program samples an image: the sampler count reads nothing")
     most = 0
     for name, stages in texts.items():
         for k, s in enumerate(stages):
@@ -1707,7 +1732,7 @@ def engine_programs(raw, g):
         if hit:
             fail(f"the CxSky block's {', '.join(hit)} collide with {host}.glsl's own -- rename the schema field")
     print(f"{tag}: sky, {len(images)} image(s), {len(passes)} pass(es), {len(names)} block names, at most {most} "
-          f"uniform block(s) a stage of {UBO_BUDGET}" + ("" if bad else " -- ok"))
+          f"uniform block(s) a stage of {UBO_BUDGET}, at most {sampled} sampled image(s) of {room}" + ("" if bad else " -- ok"))
     out.update(texts)
     return out, bad
 

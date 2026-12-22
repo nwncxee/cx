@@ -100,6 +100,7 @@ internal static unsafe partial class PhotoPanel
         // This frame's measures.
         public float Sc, Pad, RowH, Gap;
         public readonly PhotoStripState Strip = new();
+        public readonly PhotoSavedState Saved = new();
         /// <summary>The rect last written to the log, so a move or resize is logged once.</summary>
         public float LogX = -1f, LogY, LogW, LogH;
     }
@@ -123,6 +124,9 @@ internal static unsafe partial class PhotoPanel
             OnMouseButton = OnMouseButton,
             OnMouseMotion = OnMouseMotion,
             OnMouseWheel = OnMouseWheel,
+            OnKey = OnKey,
+            OnText = OnText,
+            OnFocusLost = StopTyping,
             HitTestOverride = HitTest,
         };
         FrameRegistry.Global.Register(FramePhase.Start, 53, Tick, "PhotoPanel.tick", log);
@@ -150,6 +154,7 @@ internal static unsafe partial class PhotoPanel
             if (on) Enter();
             else Leave();
         }
+        if (S.Saved.Typing && !Shown()) StopTyping();
         if (on) RustHost.cxrs_photo_flush(SkyEngine.NowSec);
     }
 
@@ -158,6 +163,7 @@ internal static unsafe partial class PhotoPanel
         RustHost.cxrs_photo_enter();
         ReadTable();
         ReadLooks();
+        if (S.Saved.Open) ReadSaved();
         S.Press = false;
         S.Drag = 0;
         S.Status = "";
@@ -251,10 +257,23 @@ internal static unsafe partial class PhotoPanel
 
     /// <summary>A schema name as a label: <c>SKY_NIGHT_ELEV</c> reads "Sky night elev", and the moon goes by her
     /// name: <c>MOON_TINT</c> reads "Selune tint". The 2DA columns keep their own names.</summary>
+    private static readonly (string Field, string Body)[] Bodies =
+    [
+        ("SUN2", "Sun 2"), ("SUN3", "Sun 3"), ("SUN4", "Sun 4"),
+        ("MOON2", "Selune 2"), ("MOON3", "Selune 3"), ("MOON4", "Selune 4"),
+        ("GALLEON", "Galleon"), ("COLORSPRAY", "Color Spray"), ("ANADIA", "Anadia"), ("COLIAR", "Coliar"),
+        ("TORIL", "Toril"), ("KARPRI", "Karpri"), ("CHANDOS", "Chandos"), ("GLYTH", "Glyth"), ("GARDEN", "Garden"),
+        ("HCATHA", "H'Catha"),
+    ];
+
     internal static string Humanize(string name)
     {
         if (name.Length == 0) return name;
         if (name == "MOONDISC") return "Selune disc";
+        // a body's rows start with its name, which no rule of case spells
+        foreach (var (field, body) in Bodies)
+            if (name.StartsWith(field, StringComparison.Ordinal) && (name.Length == field.Length || name[field.Length] == '_'))
+                return body + name[field.Length..].Replace('_', ' ').ToLowerInvariant();
         var c = new char[name.Length];
         for (int i = 0; i < name.Length; i++)
         {
@@ -291,12 +310,14 @@ internal static unsafe partial class PhotoPanel
         if (!down)
         {
             bool had = S.Drag != 0;
-            had |= S.Scroll.MouseUp();
+            had |= Column.MouseUp();
             S.Drag = 0;
+            S.Saved.Name.MouseUp();
             return had || Inside(x, y);
         }
+        if (!InNameBox(x, y)) StopTyping();
         if (!Inside(x, y)) return false;
-        if (button == ButtonLeft && !S.Scroll.MouseDown(x, y))
+        if (button == ButtonLeft && !Column.MouseDown(x, y))
         {
             S.Press = true;
             S.PressX = x;
@@ -310,7 +331,9 @@ internal static unsafe partial class PhotoPanel
         S.Mx = x;
         S.My = y;
         if (!Shown()) return false;
-        if (S.Scroll.MouseMove(x, y)) return true;
+        if (S.Saved.Typing && S.Saved.Name.Dragging && S.Faces.Small is { } face)
+            return S.Saved.Name.MouseMove(face, S.Saved.Bx0 + S.Gap, S.Saved.Bx1 - S.Gap, x);
+        if (Column.MouseMove(x, y)) return true;
         return S.Drag != 0;
     }
 
@@ -318,7 +341,7 @@ internal static unsafe partial class PhotoPanel
     {
         if (!Shown() || !Inside(S.Mx, S.My)) return false;
         if (InsideStrip(S.Mx, S.My)) return true;
-        S.Scroll.MouseWheel(dy, S.RowH * 2f);
+        Column.MouseWheel(dy, S.RowH * 2f);
         return true;
     }
 
@@ -417,12 +440,17 @@ internal static unsafe partial class PhotoPanel
 
         // The tab strip: the Sky tab, room for more, and the hide button.
         float tabW = MathF.Round(UiText.Measure(text, "Sky") + 4f * S.Pad);
-        UiChrome.Tab(b, skin, x0, cy, x0 + tabW, cy + S.RowH, active: true, Hot(x0, cy, x0 + tabW, cy + S.RowH));
+        UiChrome.Tab(b, skin, x0, cy, x0 + tabW, cy + S.RowH, active: !(full && S.Saved.Open), Hot(x0, cy, x0 + tabW, cy + S.RowH));
         UiText.Draw(b, text, "Sky", x0 + 2f * S.Pad, Baseline(text, cy, S.RowH), Hi, x0 + tabW);
-        if (full) AnimateButton(b, skin, small, x0 + tabW + S.Gap, cy, x1);
+        if (S.Saved.Open && Clicked(x0, cy, x0 + tabW, cy + S.RowH)) ShowSaved(false);
         string hide = HideLabel();
         float hideW = MathF.Round(UiText.Measure(small, hide) + 2f * S.Pad);
         float hx0 = x1 - hideW;
+        if (full)
+        {
+            float ax1 = AnimateButton(b, skin, small, x0 + tabW + S.Gap, cy, x1);
+            SavedButton(b, skin, small, ax1 + S.Gap, cy, hx0 - S.Gap);
+        }
         bool hideHot = Hot(hx0, cy, x1, cy + S.RowH);
         UiChrome.Button(b, skin, hx0, cy, x1, cy + S.RowH, active: false, hideHot);
         UiText.Draw(b, small, hide, hx0 + S.Pad, Baseline(small, cy, S.RowH), hideHot ? Hi : Tx2, x1);
@@ -445,7 +473,7 @@ internal static unsafe partial class PhotoPanel
         Switch(b, x1 - MathF.Round(44f * S.Sc), cy + S.RowH * 0.18f, x1, sy1 - S.RowH * 0.18f, sky, swHot);
         if (swHot)
             Hover("photo:cxsky", "Draw the CX sky engine here, for you alone: your edits sit over the look you pick and " +
-                  "are kept until the game closes. Off lets everything go back to the server's sky.", x0, cy, sy1);
+                  "are kept until the game closes (Saved keeps them for good). Off lets everything go back to the server's sky.", x0, cy, sy1);
         if (Clicked(x0, cy, x1, sy1)) RustHost.cxrs_photo_set_sky(sky ? (byte)0 : (byte)1);
         cy = sy1 + S.Gap * 0.5f;
 
@@ -453,13 +481,15 @@ internal static unsafe partial class PhotoPanel
         {
             UiText.Draw(b, small, blocked ?? "Switch it on to pick a look and set the scene.", x0,
                         Baseline(small, cy, S.RowH), blocked != null ? Warn : Tx3, x1);
-            S.Scroll.ContentH = 0f;
+            S.Scroll.ContentH = S.Saved.Scroll.ContentH = 0f;
+            StopTyping();
         }
         else
         {
             float footH = S.RowH * 2f + S.Gap * 2f;
             float vy0 = cy, vy1 = y + h - S.Pad - footH;
-            Content(b, text, small, x0, vy0, x1, vy1);
+            if (S.Saved.Open) SavedContent(b, small, x0, vy0, x1, vy1);
+            else Content(b, text, small, x0, vy0, x1, vy1);
             Footer(b, skin, small, x0, vy1 + S.Gap, x1);
         }
 

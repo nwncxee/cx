@@ -694,6 +694,11 @@ impl SkyEngine {
                 | Group::Eclipse
                 | Group::Shafts
                 | Group::Lightning => w,
+                // a body only one profile has keeps that one's place, size and colours while its amount fades
+                Group::Nebulae | Group::Suns | Group::Moons | Group::Planets => match f.amount {
+                    Some(i) if i != f.offset && (a[i] > 0.0) != (b[i] > 0.0) => f32::from(b[i] > 0.0),
+                    _ => w,
+                },
                 g => LAYERS.iter().zip(layer.iter()).find(|((_, lg), _)| *lg == g).map_or(w, |(_, lw)| *lw),
             };
             blend_field(f.blend, same, wt, &a[r.clone()], &b[r.clone()], &mut out[r]);
@@ -1054,7 +1059,7 @@ fn key_starts(parts: &[&str], prefix: &str) -> bool {
 
 /// A JSON number's value, or `None` for anything else (or a number `f64` cannot hold).
 #[cfg_attr(verus_keep_ghost, verifier::external)]
-fn number(n: &JsonNode, src: &str) -> Option<f64> {
+pub(super) fn number(n: &JsonNode, src: &str) -> Option<f64> {
     match n.kind {
         JsonKind::Num => n.raw(src).parse::<f64>().ok().filter(|v| v.is_finite()),
         _ => None,

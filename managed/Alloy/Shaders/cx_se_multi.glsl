@@ -4,7 +4,6 @@
 // second-order scattering over the whole sphere with an isotropic phase, and
 // sum the geometric series of higher orders as 1 / (1 - f_ms).
 //=============================================================================
-#define CX_SE_WRITING_MULTI
 #include "cx_se_luts.glsl"
 
 layout(local_size_x = 8, local_size_y = 8) in;

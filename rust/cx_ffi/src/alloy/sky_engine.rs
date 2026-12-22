@@ -338,10 +338,10 @@ mod tests {
         assert!(list.starts_with("default: "), "{list}");
         let shipped = cx_core::alloy::sky::LookSet::shipped();
         assert_eq!(list.lines().count(), shipped.looks().len());
-        assert!(text(cxrs_sky_looks_report).starts_with("9 look(s) from CX's cx_skylooks.2da, 0 refused"));
+        assert!(text(cxrs_sky_looks_report).starts_with("10 look(s) from CX's cx_skylooks.2da, 0 refused"));
         let (k, v) = ("sky.look", "default");
         assert_eq!(unsafe { cxrs_sky_local(k.as_ptr(), k.len(), v.as_ptr(), v.len(), 0.0, err.as_mut_ptr(), 64) }, 0);
-        assert!(status(0.0).contains("drawn look default (built-in); looks 9 look(s)"), "{}", status(0.0));
+        assert!(status(0.0).contains("drawn look default (built-in); looks 10 look(s)"), "{}", status(0.0));
         // a module's file replaces CX's whole: one look, one refused row, and the refusal is the caller's to log
         let file = b"2DA V2.0\n\n   Label Description STARS\n0  storm \"A storm.\" 0\n1  Bad \"Bad id.\" 0\n";
         unsafe { cxrs_sky_load_looks(file.as_ptr(), file.len(), 1) };

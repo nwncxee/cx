@@ -51,13 +51,15 @@ internal static unsafe partial class PhotoPanel
                 lastTitle = RustHost.PhotoUiText(i, 2);
             }
             else first = false;
-            if (r.Kind == 0 && !first) amountFirst = false;
+            // a section of several features (the planets): each amount leads the rows that carry its name
+            if (r.Kind == 0 && !first && !(i + 1 < n && RustHost.PhotoUiText(i + 1, 0).StartsWith(RustHost.PhotoUiText(i, 0) + "_", StringComparison.Ordinal)))
+                amountFirst = false;
             if (RustHost.PhotoUiText(i, 0).Length == 0) named = false;
         }
         check.Expect(rowsOk, $"every row is a schema field the block holds, once, shaped as its kind draws it {badRow}");
         check.Expect(ranged, "every row has a range for its slider");
         check.Expect(contiguous, "each section's rows sit together");
-        check.Expect(amountFirst, "a feature's amount is its section's first row");
+        check.Expect(amountFirst, "a feature's amount is its section's first row, or leads the rows named after it");
         check.Expect(named, "every row has a name");
         check.Expect(lastTitle == "Advanced", $"the global section draws last, as Advanced ({lastTitle})");
         RustHost.PhotoUiRow past;
@@ -94,6 +96,14 @@ internal static unsafe partial class PhotoPanel
         check.Expect(Humanize("SKY_NIGHT_ELEV") == "Sky night elev" && Humanize("") == "", "schema names read as labels");
         check.Expect(Humanize("MOON_TINT") == "Selune tint" && Humanize("SKY_MOON_COLOR") == "Sky Selune color"
                      && Humanize("MOONDISC") == "Selune disc", "the moon's fields go by her name");
+        check.Expect(Humanize("HCATHA") == "H'Catha" && Humanize("MOON2_COL") == "Selune 2 col"
+                     && Humanize("COLORSPRAY_PLACE") == "Color Spray place", "a body's fields start with its name");
+
+        bool names = true;
+        foreach (string bad in new[] { "", "../x", "a/b", "nul", new string('x', 41) })
+            names &= RustHost.PhotoSavedDo(SavedSave, bad, sure: true, out string why) == 0 && why.Length > 0;
+        check.Expect(names, "a name that cannot be a file's saves nothing and says why");
+        check.Expect(!OnKey(KeyEscape, 0) && !InNameBox(0f, 0f), "with nothing typed the toolset takes no key");
 
         CheckStrip(check);
 

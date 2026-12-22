@@ -386,16 +386,42 @@ Luminous gas behind the stars (a nebula, the Milky Way), a feature of its own: N
 | Field | JSON | Default | Range | Blend | Notes |
 | --- | --- | --- | --- | --- | --- |
 | `NEBULA` | number | `0` | 0..4 | lerp | how brightly luminous gas glows behind the stars (a nebula, the Milky Way, the Astral's drifting colour), in display terms so it reads the same by day and by night: at 1 its brightest knots glow softly against a night sky. It is fixed among the stars and turns with them; clouds, the sun and Selune hide it; 0 is off and costs nothing |
-| `NEBULA_COL` | array of 3 numbers | `[0.55, 0.4, 0.9]` | 0..1 | colour | the gas's first colour, display rgb: it fills the broad clouds |
-| `NEBULA_COL2` | array of 3 numbers | `[0.25, 0.6, 0.85]` | 0..1 | colour | the gas's second colour, display rgb: it gathers in the bright threads and knots, and the two mix across the structure. The same as NEBULA_COL for one colour |
+| `NEBULA_COL` | array of 3 numbers | `[0.15, 0.33, 0.62]` | 0..1 | colour | the gas's first colour, display rgb: it fills the broad clouds |
+| `NEBULA_COL2` | array of 3 numbers | `[0.75, 0.2, 0.42]` | 0..1 | colour | the gas's second colour, display rgb: it gathers in the bright threads and knots, and the two mix across the structure. The same as NEBULA_COL for one colour |
 | `NEBULA_SCALE` | number | `1.5` | 0.3..8 | lerp | how large its clouds are: about how many of them span the sky from one horizon to the other. 0.5 a few great veils, 2 a field of clouds, 6 many small knots |
-| `NEBULA_SHAPE` | array of 2 numbers | `[0.5, 0.5]` | 0..1 | lerp | x how stringy the gas is: 0 soft billows, 1 thin bright filaments; y its contrast: 0 an even haze, 1 bright knots on dark sky |
-| `NEBULA_DUST` | number | `0.4` | 0..1 | lerp | dark lanes of dust across the gas, which also hide the stars behind them; 0 none |
+| `NEBULA_SHAPE` | array of 2 numbers | `[0.8, 0.7]` | 0..1 | lerp | x how stringy the gas is: 0 soft billows, 1 thin bright filaments; y its contrast: 0 an even haze, 1 bright knots on dark sky |
+| `NEBULA_DUST` | number | `0.7` | 0..1 | lerp | dark lanes of dust across the gas, which also hide the stars behind them; 0 none |
 | `NEBULA_BAND` | number | `0` | 0..90 | lerp | gathers the gas into a band across the sky this many degrees wide, like the Milky Way: 15 a narrow band, 40 a broad one; 0 spreads it over the whole sky |
 | `NEBULA_BAND_AXIS` | array of 3 numbers | `[0.35, 0.55, 0.75]` | -1..1 | lerp | the pole of the band's great circle among the stars (x east, y north, z up as the stars stand at the start of the year): the band runs square to it, so 0,0,1 lays it along the horizon and 1,0,0 arches it overhead from north to south. Turns with the stars |
 | `NEBULA_DRIFT` | number | `0` | 0..4 | lerp | how fast the gas churns and drifts among the stars: 1 a slow roil you notice over a minute; 0 holds it still. It loops seamlessly over the day |
 | `NEBULA_DAY` | number | `0` | 0..1 | lerp | how much of it stays by day: 0 shows it only at night, as the stars come out; 1 keeps it at full strength at noon too, faint against a bright sky |
 | `NEBULA_STARS` | number | `1` | 0..4 | lerp | more stars where the gas is thick, as in the Milky Way: 1 about doubles them in its brightest parts; 0 leaves the stars as they are |
+| `NEBULA_COL3` | array of 3 numbers | `[1, 0.62, 0.27]` | 0..1 | colour | the colour of its glowing hearts (NEBULA_HEARTS), where young stars light the gas from inside, display rgb |
+| `NEBULA_HEARTS` | number | `1` | 0..3 | lerp | how strongly young stars burning inside the gas light it up: bright hearts of NEBULA_COL3 that fade out through NEBULA_COL2 to NEBULA_COL, and rims of light on the dust round them; 0 an even, cold gas |
+| `NEBULA_DUST_COL` | array of 3 numbers | `[0.5, 0.24, 0.14]` | 0..1 | colour | the colour the dust's edges take where the light of a heart falls on them, display rgb |
+
+## Nebulae
+
+The two great nebulae of Realmspace, each a feature of its own: GALLEON and COLORSPRAY are 0 and cost nothing until a profile sets one. They stand among the stars, behind the planets, the clouds, the sun and Selune. Blended by the blend weight between the two drawn profiles.
+
+| Field | JSON | Default | Range | Blend | Notes |
+| --- | --- | --- | --- | --- | --- |
+| `NEBULAE_TURN` | number | `0` | 0..1 | pick | whether the Galleon and the Color Spray turn with the stars: 0 they hold still where they are placed; 1 they rise and set with the stars and stand at their place at midnight |
+| `NEBULAE_DAY` | number | `0` | 0..1 | lerp | how much of the Galleon and the Color Spray stays by day: 0 shows them only at night, as the stars come out; 1 keeps them at full strength at noon too |
+| `GALLEON` | number | `0` | 0..4 | lerp | the Galleon Nebula: how brightly it glows, 0 none and costs nothing. A cloud of many colours in the shape of a ship under full sail, seen from Toril in autumn and early winter |
+| `GALLEON_PLACE` | array of 2 numbers | `[180, 38]` | 0..360 | lerp | where the Galleon Nebula stands: x the compass bearing in degrees (0 north, 90 east), y its height in degrees above the horizon |
+| `GALLEON_SIZE` | number | `55` | 2..160 | lerp | how long the Galleon Nebula is, in degrees of sky; Selune is about 5 |
+| `GALLEON_ROLL` | number | `0` | -180..180 | lerp | how far the Galleon Nebula is rolled in the sky, in degrees, clockwise |
+| `GALLEON_COL` | array of 3 numbers | `[0.95, 0.45, 0.2]` | 0..1 | colour | the Galleon's hull, embers and gold, display rgb |
+| `GALLEON_COL2` | array of 3 numbers | `[0.3, 0.6, 0.95]` | 0..1 | colour | the Galleon's sails, display rgb |
+| `GALLEON_COL3` | array of 3 numbers | `[0.95, 0.35, 0.7]` | 0..1 | colour | the colour the sails blush to, and the sea of gas under the keel, display rgb |
+| `COLORSPRAY` | number | `0` | 0..4 | lerp | the Color Spray Nebula: how brightly it glows, 0 none and costs nothing. A fan of clashing colours bursting from a single bright point, like the spell; it stands opposite the Galleon, so Toril never sees the two at once |
+| `COLORSPRAY_PLACE` | array of 2 numbers | `[0, 42]` | 0..360 | lerp | where the Color Spray Nebula stands: x the compass bearing in degrees (0 north, 90 east), y its height in degrees above the horizon |
+| `COLORSPRAY_SIZE` | number | `60` | 2..160 | lerp | how long the Color Spray Nebula is, in degrees of sky; Selune is about 5 |
+| `COLORSPRAY_ROLL` | number | `0` | -180..180 | lerp | how far the Color Spray Nebula is rolled in the sky, in degrees, clockwise |
+| `COLORSPRAY_COL` | array of 3 numbers | `[1, 0.25, 0.55]` | 0..1 | colour | the first colour of the Color Spray's fan, display rgb |
+| `COLORSPRAY_COL2` | array of 3 numbers | `[1, 0.75, 0.2]` | 0..1 | colour | the colour through the middle of the fan, display rgb |
+| `COLORSPRAY_COL3` | array of 3 numbers | `[0.2, 0.6, 1]` | 0..1 | colour | the colour at the fan's other side, display rgb |
 
 ## Aurora
 
@@ -412,6 +438,116 @@ Curtains of light in the upper air (an aurora), a feature of their own: AURORA i
 | `AURORA_FOLD` | array of 2 numbers | `[5, 6]` | 0..24 | lerp | x how many great folds the curtains bend into around the compass; y how deeply they bend, in degrees of elevation. Where a curtain folds you see it edge-on and it burns brighter |
 | `AURORA_SPEED` | number | `1` | 0..4 | lerp | how fast the folds drift and the rays ripple along the curtains: 1 a calm aurora, 3 a restless one; 0 holds them still. It loops seamlessly over the day |
 | `AURORA_DAY` | number | `0` | 0..1 | lerp | how much of it stays by day: 0 shows it only at night, as the stars come out; 1 keeps it at full strength at noon too, faint against a bright sky |
+
+## Suns
+
+More suns, each a feature of its own: SUN2, SUN3 and SUN4 are 0 and cost nothing until a profile sets one. Each lights the air and the clouds. Blended by the blend weight between the two drawn profiles.
+
+| Field | JSON | Default | Range | Blend | Notes |
+| --- | --- | --- | --- | --- | --- |
+| `SUN2` | number | `0` | 0..2 | lerp | the second sun: how brightly it shines beside the first, 0 none and costs nothing. It lights the air and the clouds in its own colour, keeps the day while it is up, and flares; 0.2 a dim ember, 1 as bright as the first |
+| `SUN2_SIZE` | number | `4` | 0.2..60 | lerp | how wide the second sun's disc is, in degrees; the first sun is 8 as it comes |
+| `SUN2_COL` | array of 3 numbers | `[1, 0.6, 0.28]` | 0..1 | colour | the second sun's colour, display rgb: its disc and the light it casts |
+| `SUN2_APART` | array of 2 numbers | `[13, 7]` | -180..180 | lerp | where the second sun stands from the first, in degrees: x how far it trails along the day's path (negative goes before it), y how far it stands toward the pole the sky turns about. It goes wherever the first goes |
+| `SUN3` | number | `0` | 0..2 | lerp | the third sun: how brightly it shines beside the first, 0 none and costs nothing. It lights the air and the clouds in its own colour, keeps the day while it is up, and flares; 0.2 a dim ember, 1 as bright as the first |
+| `SUN3_SIZE` | number | `2` | 0.2..60 | lerp | how wide the third sun's disc is, in degrees; the first sun is 8 as it comes |
+| `SUN3_COL` | array of 3 numbers | `[0.6, 0.76, 1]` | 0..1 | colour | the third sun's colour, display rgb: its disc and the light it casts |
+| `SUN3_APART` | array of 2 numbers | `[-20, 9]` | -180..180 | lerp | where the third sun stands from the first, in degrees: x how far it trails along the day's path (negative goes before it), y how far it stands toward the pole the sky turns about. It goes wherever the first goes |
+| `SUN4` | number | `0` | 0..2 | lerp | the fourth sun: how brightly it shines beside the first, 0 none and costs nothing. It lights the air and the clouds in its own colour, keeps the day while it is up, and flares; 0.2 a dim ember, 1 as bright as the first |
+| `SUN4_SIZE` | number | `16` | 0.2..60 | lerp | how wide the fourth sun's disc is, in degrees; the first sun is 8 as it comes |
+| `SUN4_COL` | array of 3 numbers | `[1, 0.32, 0.16]` | 0..1 | colour | the fourth sun's colour, display rgb: its disc and the light it casts |
+| `SUN4_APART` | array of 2 numbers | `[48, -6]` | -180..180 | lerp | where the fourth sun stands from the first, in degrees: x how far it trails along the day's path (negative goes before it), y how far it stands toward the pole the sky turns about. It goes wherever the first goes |
+
+## Moons
+
+More Selunes, each a feature of its own: MOON2, MOON3 and MOON4 are 0 and cost nothing until a profile sets one. Blended by the blend weight between the two drawn profiles.
+
+| Field | JSON | Default | Range | Blend | Notes |
+| --- | --- | --- | --- | --- | --- |
+| `MOON2` | number | `0` | 0..2 | lerp | the second Selune: how brightly she shows, 0 none and costs nothing; 1 as bright as the first. She shows even in a look with no first Selune |
+| `MOON2_SIZE` | number | `2.8` | 0.2..90 | lerp | how wide the second Selune's disc is, in degrees; the first Selune is about 4.6 as she comes |
+| `MOON2_COL` | array of 3 numbers | `[1, 0.86, 0.7]` | 0..1 | colour | the second Selune's tint, display rgb; 1,1,1 is Selune's own silver |
+| `MOON2_PHASE` | number | `0.06` | 0..1 | lerp | how far the second Selune's phase runs ahead of the first's: 0 the same, 0.5 the opposite (new while the first is full) |
+| `MOON2_APART` | array of 2 numbers | `[14, 9]` | -180..180 | lerp | where the second Selune stands from the first, in degrees: x how far she trails along the night's path (negative goes before her), y how far she stands toward the pole the sky turns about. She goes wherever the first goes |
+| `MOON3` | number | `0` | 0..2 | lerp | the third Selune: how brightly she shows, 0 none and costs nothing; 1 as bright as the first. She shows even in a look with no first Selune |
+| `MOON3_SIZE` | number | `1.6` | 0.2..90 | lerp | how wide the third Selune's disc is, in degrees; the first Selune is about 4.6 as she comes |
+| `MOON3_COL` | array of 3 numbers | `[0.72, 0.86, 1]` | 0..1 | colour | the third Selune's tint, display rgb; 1,1,1 is Selune's own silver |
+| `MOON3_PHASE` | number | `0.9` | 0..1 | lerp | how far the third Selune's phase runs ahead of the first's: 0 the same, 0.5 the opposite (new while the first is full) |
+| `MOON3_APART` | array of 2 numbers | `[-15, 5]` | -180..180 | lerp | where the third Selune stands from the first, in degrees: x how far she trails along the night's path (negative goes before her), y how far she stands toward the pole the sky turns about. She goes wherever the first goes |
+| `MOON4` | number | `0` | 0..2 | lerp | the fourth Selune: how brightly she shows, 0 none and costs nothing; 1 as bright as the first. She shows even in a look with no first Selune |
+| `MOON4_SIZE` | number | `9` | 0.2..90 | lerp | how wide the fourth Selune's disc is, in degrees; the first Selune is about 4.6 as she comes |
+| `MOON4_COL` | array of 3 numbers | `[1, 0.62, 0.55]` | 0..1 | colour | the fourth Selune's tint, display rgb; 1,1,1 is Selune's own silver |
+| `MOON4_PHASE` | number | `0.2` | 0..1 | lerp | how far the fourth Selune's phase runs ahead of the first's: 0 the same, 0.5 the opposite (new while the first is full) |
+| `MOON4_APART` | array of 2 numbers | `[36, -8]` | -180..180 | lerp | where the fourth Selune stands from the first, in degrees: x how far she trails along the night's path (negative goes before her), y how far she stands toward the pole the sky turns about. She goes wherever the first goes |
+
+## Planets
+
+The planets of Realmspace, each a feature of its own: every one is 0 and costs nothing until a profile sets it. They stand in front of the stars and the nebulae and behind Selune and the clouds. Blended by the blend weight between the two drawn profiles.
+
+| Field | JSON | Default | Range | Blend | Notes |
+| --- | --- | --- | --- | --- | --- |
+| `PLANETS_TURN` | number | `0` | 0..1 | pick | whether the planets turn with the stars: 0 they hold still where they are placed; 1 they rise and set with the stars and stand at their place at midnight |
+| `PLANETS_DAY` | number | `0.4` | 0..1 | lerp | how much of the planets stays by day: 0 shows them only at night, 0.4 pale discs in the blue, 1 solid at noon too |
+| `PLANETS_LIGHT` | array of 3 numbers | `[0, 0, 0]` | -1..1 | lerp | the direction the planets' light comes from (x east, y north, z up), which sets their phases; 0,0,0 the sun's own, wherever it stands |
+| `PLANETS_DARK` | number | `0.006` | 0..1 | lerp | how much of a planet's night side can be seen: 0 black, 1 as bright as its day side |
+| `PLANETS_AIR` | number | `1` | 0..4 | lerp | how brightly the planets' own air glows round their edges; 0 none, bare rock against the sky |
+| `PLANETS_SPIN` | number | `1` | 0..8 | lerp | how fast the planets turn on their axes and their clouds go by: 1 a turn in forty minutes; 0 holds them still. It loops seamlessly over the day |
+| `ANADIA` | number | `0` | 0..2 | lerp | Anadia: how brightly it shows, 0 none and costs nothing. The first of the Dawn Heralds, small and amber: a scorched desert cut by enormous canyons, with green hills only round its poles |
+| `ANADIA_PLACE` | array of 2 numbers | `[236, 20]` | 0..360 | lerp | where Anadia stands: x the compass bearing in degrees (0 north, 90 east), y its height in degrees above the horizon |
+| `ANADIA_SIZE` | number | `5` | 0.02..120 | lerp | how wide Anadia is, in degrees; Selune is about 5. Under 0.3 it is a bright wandering star, as Toril sees it |
+| `ANADIA_TILT` | array of 2 numbers | `[18, 24]` | -180..180 | lerp | how Anadia's axis leans, in degrees: x over to the side, y its north pole toward you |
+| `ANADIA_COL` | array of 3 numbers | `[0.88, 0.56, 0.2]` | 0..1 | colour | Anadia's deserts, display rgb |
+| `ANADIA_COL2` | array of 3 numbers | `[0.27, 0.46, 0.15]` | 0..1 | colour | Anadia's green poles, display rgb |
+| `ANADIA_COL3` | array of 3 numbers | `[0.4, 0.15, 0.05]` | 0..1 | colour | Anadia's canyons, display rgb |
+| `COLIAR` | number | `0` | 0..2 | lerp | Coliar: how brightly it shows, 0 none and costs nothing. The second Dawn Herald, a giant of air wrapped in grey and white cloud |
+| `COLIAR_PLACE` | array of 2 numbers | `[200, 32]` | 0..360 | lerp | where Coliar stands: x the compass bearing in degrees (0 north, 90 east), y its height in degrees above the horizon |
+| `COLIAR_SIZE` | number | `18` | 0.02..120 | lerp | how wide Coliar is, in degrees; Selune is about 5. Under 0.3 it is a bright wandering star, as Toril sees it |
+| `COLIAR_TILT` | array of 2 numbers | `[-14, 10]` | -180..180 | lerp | how Coliar's axis leans, in degrees: x over to the side, y its north pole toward you |
+| `COLIAR_COL` | array of 3 numbers | `[0.6, 0.61, 0.65]` | 0..1 | colour | Coliar's grey bands, display rgb |
+| `COLIAR_COL2` | array of 3 numbers | `[0.97, 0.95, 0.91]` | 0..1 | colour | Coliar's white bands and storms, display rgb |
+| `COLIAR_COL3` | array of 3 numbers | `[0.33, 0.37, 0.46]` | 0..1 | colour | the depths that show between Coliar's clouds, display rgb |
+| `TORIL` | number | `0` | 0..2 | lerp | Toril: how brightly it shows, 0 none and costs nothing. The world itself, for a sky that is not its own: Selune, the Tears, the Sea of Night. Oceans, green lands, ice and turning weather |
+| `TORIL_PLACE` | array of 2 numbers | `[150, 40]` | 0..360 | lerp | where Toril stands: x the compass bearing in degrees (0 north, 90 east), y its height in degrees above the horizon |
+| `TORIL_SIZE` | number | `16` | 0.02..120 | lerp | how wide Toril is, in degrees; Selune is about 5. Under 0.3 it is a bright wandering star, as Toril sees it |
+| `TORIL_TILT` | array of 2 numbers | `[23, 12]` | -180..180 | lerp | how Toril's axis leans, in degrees: x over to the side, y its north pole toward you |
+| `TORIL_COL` | array of 3 numbers | `[0.03, 0.14, 0.38]` | 0..1 | colour | Toril's oceans, display rgb |
+| `TORIL_COL2` | array of 3 numbers | `[0.2, 0.34, 0.12]` | 0..1 | colour | Toril's lands, display rgb |
+| `TORIL_COL3` | array of 3 numbers | `[1, 1, 1]` | 0..1 | colour | Toril's clouds and ice, display rgb |
+| `KARPRI` | number | `0` | 0..2 | lerp | Karpri: how brightly it shows, 0 none and costs nothing. The first of the Five Wanderers, an ocean with no land: a sapphire globe with great white polar caps and a belt of seaweed |
+| `KARPRI_PLACE` | array of 2 numbers | `[165, 24]` | 0..360 | lerp | where Karpri stands: x the compass bearing in degrees (0 north, 90 east), y its height in degrees above the horizon |
+| `KARPRI_SIZE` | number | `9` | 0.02..120 | lerp | how wide Karpri is, in degrees; Selune is about 5. Under 0.3 it is a bright wandering star, as Toril sees it |
+| `KARPRI_TILT` | array of 2 numbers | `[-20, 22]` | -180..180 | lerp | how Karpri's axis leans, in degrees: x over to the side, y its north pole toward you |
+| `KARPRI_COL` | array of 3 numbers | `[0.03, 0.17, 0.68]` | 0..1 | colour | Karpri's ocean, display rgb |
+| `KARPRI_COL2` | array of 3 numbers | `[0.93, 0.97, 1]` | 0..1 | colour | Karpri's polar caps, display rgb |
+| `KARPRI_COL3` | array of 3 numbers | `[0.06, 0.36, 0.27]` | 0..1 | colour | the seaweed round Karpri's equator, display rgb |
+| `CHANDOS` | number | `0` | 0..2 | lerp | Chandos: how brightly it shows, 0 none and costs nothing. A water world where piles of rock rise and sink without end: hundreds of islands that never stay |
+| `CHANDOS_PLACE` | array of 2 numbers | `[120, 30]` | 0..360 | lerp | where Chandos stands: x the compass bearing in degrees (0 north, 90 east), y its height in degrees above the horizon |
+| `CHANDOS_SIZE` | number | `11` | 0.02..120 | lerp | how wide Chandos is, in degrees; Selune is about 5. Under 0.3 it is a bright wandering star, as Toril sees it |
+| `CHANDOS_TILT` | array of 2 numbers | `[12, -10]` | -180..180 | lerp | how Chandos's axis leans, in degrees: x over to the side, y its north pole toward you |
+| `CHANDOS_COL` | array of 3 numbers | `[0.07, 0.27, 0.34]` | 0..1 | colour | Chandos's shallow seas, display rgb |
+| `CHANDOS_COL2` | array of 3 numbers | `[0.47, 0.36, 0.25]` | 0..1 | colour | Chandos's islands, display rgb |
+| `CHANDOS_COL3` | array of 3 numbers | `[0.86, 0.92, 0.94]` | 0..1 | colour | Chandos's surf and clouds, display rgb |
+| `GLYTH` | number | `0` | 0..2 | lerp | Glyth: how brightly it shows, 0 none and costs nothing. The mind flayers' world: a greenish-brown smudge of burnt land under dead ice caps, with four rings of ice and two small moons |
+| `GLYTH_PLACE` | array of 2 numbers | `[96, 36]` | 0..360 | lerp | where Glyth stands: x the compass bearing in degrees (0 north, 90 east), y its height in degrees above the horizon |
+| `GLYTH_SIZE` | number | `9` | 0.02..120 | lerp | how wide Glyth is, in degrees; Selune is about 5. Under 0.3 it is a bright wandering star, as Toril sees it |
+| `GLYTH_TILT` | array of 2 numbers | `[-18, 16]` | -180..180 | lerp | how Glyth's axis leans, in degrees: x over to the side, y its north pole toward you |
+| `GLYTH_COL` | array of 3 numbers | `[0.33, 0.37, 0.16]` | 0..1 | colour | Glyth's sickly ground, display rgb |
+| `GLYTH_COL2` | array of 3 numbers | `[0.38, 0.23, 0.13]` | 0..1 | colour | Glyth's burnt scars, display rgb |
+| `GLYTH_COL3` | array of 3 numbers | `[0.8, 0.77, 0.72]` | 0..1 | colour | Glyth's rings, display rgb |
+| `GARDEN` | number | `0` | 0..2 | lerp | Garden: how brightly it shows, 0 none and costs nothing. No planet but a cluster of drifting earth bound together by one enormous plant, Yggdrasil's Child |
+| `GARDEN_PLACE` | array of 2 numbers | `[262, 34]` | 0..360 | lerp | where Garden stands: x the compass bearing in degrees (0 north, 90 east), y its height in degrees above the horizon |
+| `GARDEN_SIZE` | number | `9` | 0.02..120 | lerp | how wide Garden is, in degrees; Selune is about 5. Under 0.3 it is a bright wandering star, as Toril sees it |
+| `GARDEN_TILT` | array of 2 numbers | `[0, 0]` | -180..180 | lerp | how Garden's axis leans, in degrees: x over to the side, y its north pole toward you |
+| `GARDEN_COL` | array of 3 numbers | `[0.44, 0.34, 0.26]` | 0..1 | colour | Garden's drifting earth, display rgb |
+| `GARDEN_COL2` | array of 3 numbers | `[0.18, 0.52, 0.14]` | 0..1 | colour | Garden's leaves, display rgb |
+| `GARDEN_COL3` | array of 3 numbers | `[0.34, 0.27, 0.12]` | 0..1 | colour | the great plant's stems, display rgb |
+| `HCATHA` | number | `0` | 0..2 | lerp | H'Catha: how brightly it shows, 0 none and costs nothing. The last of the Five Wanderers, the beholders' world: a flat disc of clear water like a wagon wheel, the mountain called the Spindle at its hub, fog falling from its rim |
+| `HCATHA_PLACE` | array of 2 numbers | `[312, 40]` | 0..360 | lerp | where H'Catha stands: x the compass bearing in degrees (0 north, 90 east), y its height in degrees above the horizon |
+| `HCATHA_SIZE` | number | `10` | 0.02..120 | lerp | how wide H'Catha is, in degrees; Selune is about 5. Under 0.3 it is a bright wandering star, as Toril sees it |
+| `HCATHA_TILT` | array of 2 numbers | `[14, 28]` | -180..180 | lerp | how H'Catha's axis leans, in degrees: x over to the side, y its north pole toward you |
+| `HCATHA_COL` | array of 3 numbers | `[0.4, 0.78, 0.92]` | 0..1 | colour | H'Catha's water, display rgb |
+| `HCATHA_COL2` | array of 3 numbers | `[0.52, 0.47, 0.52]` | 0..1 | colour | the Spindle, display rgb |
+| `HCATHA_COL3` | array of 3 numbers | `[0.94, 1, 0.97]` | 0..1 | colour | the fog round H'Catha's rim, display rgb |
 
 ## Eclipse
 
@@ -481,4 +617,4 @@ profile that names one is refused.
 | `SKY_LAPSE` | 2 | how fast photo mode's animation runs the sky this frame, 0 while nothing does: x the seconds SKY_TIME moved since the last frame when its clock is sped up (the clouds' history is carried down the wind by it), y how little of the last frames' clouds to keep, 0 the usual share .. 1 hardly any |
 | `SKY_CLOUD_QUALITY` | 1 | how finely the clouds are drawn, the player's sky.clouds and at least 2 in photo mode: 0 low, 1 normal, 2 high, 3 photo. The clouds stand in the same places at every level; only the cost and the fineness of their light change |
 
-The block holds 350 fields in 206 vec4s (3296 bytes).
+The block holds 458 fields in 261 vec4s (4176 bytes).

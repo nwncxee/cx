@@ -97,16 +97,28 @@ pub struct AnimView {
     pub running: u32,
 }
 
-/// The tab's edits as they were before the timeline took the controls.
-struct Aside {
-    base: Option<String>,
-    vals: Vec<f32>,
-    touched: Vec<bool>,
-    scene: [f32; SCENE_SLOTS],
-    scene_touched: [bool; SCENE_SLOTS],
-    place: bool,
-    moon: Option<bool>,
-    tears: Option<(bool, f32)>,
+/// The tab's own edits: as they were before the timeline took the controls, and as a saved sky holds them.
+#[derive(Clone)]
+pub(super) struct Aside {
+    pub(super) base: Option<String>,
+    pub(super) vals: Vec<f32>,
+    pub(super) touched: Vec<bool>,
+    pub(super) scene: [f32; SCENE_SLOTS],
+    pub(super) scene_touched: [bool; SCENE_SLOTS],
+    pub(super) place: bool,
+    pub(super) moon: Option<bool>,
+    pub(super) tears: Option<(bool, f32)>,
+}
+
+/// The animation as a saved sky holds it: everything but what plays and where.
+pub(super) struct Kept {
+    pub(super) on: bool,
+    pub(super) mode: u32,
+    pub(super) length: f64,
+    pub(super) speed: f64,
+    pub(super) run: f64,
+    pub(super) motion: f64,
+    pub(super) keys: Vec<(f64, Ease, SkyState)>,
 }
 
 pub(super) struct Anim {
@@ -578,23 +590,80 @@ impl Photo {
     fn set_aside(&mut self) {
         if self.anim.keyed() {
             if self.anim.aside.is_none() {
-                self.anim.aside = Some(Aside {
-                    base: self.base.clone(),
-                    vals: self.vals.clone(),
-                    touched: self.touched.clone(),
-                    scene: self.scene,
-                    scene_touched: self.scene_touched,
-                    place: self.place,
-                    moon: self.moon,
-                    tears: self.tears,
-                });
+                self.anim.aside = Some(self.worn());
             }
         } else if let Some(a) = self.anim.aside.take() {
-            (self.base, self.vals, self.touched) = (a.base, a.vals, a.touched);
-            (self.scene, self.scene_touched, self.place) = (a.scene, a.scene_touched, a.place);
-            (self.moon, self.tears) = (a.moon, a.tears);
-            self.dirty = true;
+            self.wear(a);
         }
+    }
+
+    /// The tab's edits as they stand.
+    #[cfg_attr(verus_keep_ghost, verifier::external)]
+    fn worn(&self) -> Aside {
+        Aside {
+            base: self.base.clone(),
+            vals: self.vals.clone(),
+            touched: self.touched.clone(),
+            scene: self.scene,
+            scene_touched: self.scene_touched,
+            place: self.place,
+            moon: self.moon,
+            tears: self.tears,
+        }
+    }
+
+    #[cfg_attr(verus_keep_ghost, verifier::external)]
+    fn wear(&mut self, a: Aside) {
+        (self.base, self.vals, self.touched) = (a.base, a.vals, a.touched);
+        (self.scene, self.scene_touched, self.place) = (a.scene, a.scene_touched, a.place);
+        (self.moon, self.tears) = (a.moon, a.tears);
+        self.dirty = true;
+    }
+
+    /// The player's own edits, whatever the keys or run time show in the tab now.
+    #[cfg_attr(verus_keep_ghost, verifier::external)]
+    pub(super) fn own(&self) -> Aside {
+        let mut own = self.anim.aside.clone().unwrap_or_else(|| self.worn());
+        if self.anim.aside.is_none() && self.anim.hours.is_some() {
+            (own.scene[SCENE_HOUR], own.scene_touched[SCENE_HOUR]) = self.anim.hour_was;
+        }
+        own
+    }
+
+    #[cfg_attr(verus_keep_ghost, verifier::external)]
+    pub(super) fn kept(&self) -> Kept {
+        let a = &self.anim;
+        Kept {
+            on: a.on,
+            mode: a.mode,
+            length: a.line.length,
+            speed: a.speed,
+            run: a.run,
+            motion: a.motion,
+            keys: a.line.sky.keys().iter().map(|k| (k.time, k.ease, k.state.clone())).collect(),
+        }
+    }
+
+    /// A saved sky in place of the tab's edits and the timeline, stopped at its start; numbers past their ranges are
+    /// brought into them.
+    #[cfg_attr(verus_keep_ghost, verifier::external)]
+    pub(super) fn put_back(&mut self, own: Aside, kept: Kept) {
+        self.halt();
+        self.anim.aside = None;
+        self.wear(own);
+        let a = &mut self.anim;
+        a.line.sky.clear();
+        for (t, ease, mut state) in kept.keys {
+            state.days = state.days.min(DAYS_MAX);
+            a.line.sky.insert(t.clamp(0.0, LENGTH_MAX), ease, state);
+        }
+        a.line.length = kept.length.clamp(LENGTH_MIN, LENGTH_MAX).max(a.line.sky.end());
+        (a.on, a.mode, a.sel, a.head) = (kept.on, kept.mode.min(MODE_ONCE), None, 0.0);
+        a.speed = kept.speed.clamp(SPEED_MIN, SPEED_MAX);
+        a.run = kept.run.clamp(-RUN_MAX, RUN_MAX);
+        a.motion = kept.motion.clamp(0.0, MOTION_MAX);
+        a.stale = true;
+        self.set_aside();
     }
 
     /// One frame of the animation at monotonic second `now`: the playhead, the hour and the sky's clock move on, and the

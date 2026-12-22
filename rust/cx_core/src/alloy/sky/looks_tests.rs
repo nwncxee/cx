@@ -169,7 +169,7 @@ fn cx_ships_its_looks_with_nothing_refused_and_gen_py_agrees() {
     assert!(set.refusals().is_empty(), "{}", set.report());
     assert_eq!(set.from(), LooksFrom::Cx);
     assert!(set.summary().starts_with(&alloc::format!("{} look(s) from CX's cx_skylooks.2da, 0 refused", set.looks().len())));
-    for id in ["default", "avernus", "shadowfell", "feywild", "astral", "ashfall", "anauroch"] {
+    for id in ["default", "avernus", "shadowfell", "feywild", "astral", "ashfall", "anauroch", "wildspace"] {
         assert!(set.get(id).is_some(), "CX ships {id}");
     }
     assert_eq!(set.outcome(), expected(SHIPPED_OUTCOME), "tools/sky/cx_skylooks.outcome is gen.py's reading of the same file");

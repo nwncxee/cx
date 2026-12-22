@@ -3,7 +3,7 @@
 !!! info "Good to know first"
     Read [Server Settings (NWScript)](server-settings-nwscript.md) (stock NWScript `cx_policy`) or [Server Settings (C# / Anvil)](server-settings-anvil.md) (`PolicySet` plugins) first. The field list for profiles is generated: [Sky Engine Field Reference](sky-engine-fields.md).
 
-CX ships its own sky: a physically based atmosphere, volumetric clouds with weather, a sun, a moon with phases, a turning star field, lightning, a comet and the Tears of Selûne. It runs on Alloy's Vulkan renderer and replaces the area's sky dome while it draws. Your server drives it with `sky.*` policy lines.
+CX ships its own sky: a physically based atmosphere, volumetric clouds with weather, one or more suns and moons with their phases, the planets of Realmspace, a turning star field, nebulae, lightning, a comet and the Tears of Selûne. It runs on Alloy's Vulkan renderer and replaces the area's sky dome while it draws. Your server drives it with `sky.*` policy lines.
 
 The engine does no astronomy. With only a clock it draws a plain day: the sun rises in the east at 6, stands 60 degrees up in the south at noon and sets in the west at 18, a full moon rides nearly opposite the sun with the Tears of Selûne around her, and the stars turn with them. Anything else you say: where the sun and moon are and how fast they turn. The client only rotates them and eases the weather between the states you send, so your server keeps its own calendar and the sky follows it without per-frame traffic. For a sky set by hand, with no clock at all, see [The simple way](#the-simple-way).
 
@@ -229,27 +229,97 @@ Keep `MOTES_DRIFT` steady while a look draws: where a mote is follows from the d
 
 ### Nebula and the Milky Way
 
-A nebula is luminous gas among the stars: a Milky Way across a northern night, the Astral Plane's drifting colour, a strange sky over a fey wood. Broad clouds of one colour (`NEBULA_COL`) carry bright threads and knots of a second (`NEBULA_COL2`), and dark lanes of dust run through them and hide the stars behind. The gas is fixed among the stars and turns with them through the night. Clouds, the sun and Selune hide it, and it never washes the stars out: where it is thick there are more of them (`NEBULA_STARS`), as in the Milky Way. It is in display terms like the lit clouds, so it reads the same by day and by night, and it comes out as the stars do unless `NEBULA_DAY` keeps it by day. `NEBULA` is 0 by default, which draws none and costs nothing.
+A nebula is luminous gas among the stars: a Milky Way across a northern night, the Astral Plane's drifting colour, a strange sky over a fey wood. It has depth. Broad masses of one colour (`NEBULA_COL`) carry threads of a second (`NEBULA_COL2`) along their edges, and here and there a heart of a third (`NEBULA_COL3`) burns inside, where young stars light the gas around them. Dark dust stands in front of it all and hides the stars behind. The gas is fixed among the stars and turns with them through the night. Clouds, the sun and Selune hide it, and it never washes the stars out: where it is thick there are more of them (`NEBULA_STARS`), as in the Milky Way. It is in display terms like the lit clouds, so it reads the same by day and by night, and it comes out as the stars do unless `NEBULA_DAY` keeps it by day. `NEBULA` is 0 by default, which draws none.
 
 The columns, all in the [field reference](sky-engine-fields.md#nebula):
 
 - `NEBULA`: how bright, 0 to 4.
-- `NEBULA_COL` and `NEBULA_COL2`: the broad clouds' colour, and the threads' and knots'.
+- `NEBULA_COL`, `NEBULA_COL2` and `NEBULA_COL3`: the masses' colour, the threads', and the burning hearts'.
+- `NEBULA_HEARTS`: how many hearts burn in it, 0 for none.
 - `NEBULA_SCALE`: about how many clouds span the sky, from a few great veils to many small knots.
 - `NEBULA_SHAPE`: how stringy the gas is (x), and its contrast, from an even haze to bright knots on dark sky (y).
-- `NEBULA_DUST`: the dark lanes.
+- `NEBULA_DUST` and `NEBULA_DUST_COL`: the dark dust, and the tint of its lit edges.
 - `NEBULA_BAND` and `NEBULA_BAND_AXIS`: gathers the gas into a band this many degrees wide, like the Milky Way, square to the axis; 0 spreads it over the whole sky.
 - `NEBULA_DRIFT`: how fast it churns. It loops seamlessly over the day.
 - `NEBULA_DAY`: how much of it stays by day.
 - `NEBULA_STARS`: how many more stars it brings where it is thick.
 
-The defaults are a violet and blue gas over the whole sky. The same field as a faint Milky Way, a narrow band of grey-white light with dark dust down it, as CX's `icewind` draws it:
+The defaults are deep blue gas with rose threads and amber hearts over the whole sky. The same field as a faint Milky Way, a narrow band of grey-white light with dark dust down it, as CX's `icewind` draws it:
 
 ```
-sky.profile.north={"NEBULA":0.2,"NEBULA_BAND":18,"NEBULA_COL":[0.7,0.76,0.9],"NEBULA_COL2":[0.9,0.85,0.78],"NEBULA_SHAPE":[0.2,0.5],"NEBULA_DUST":0.65,"NEBULA_STARS":1.5,"NEBULA_SCALE":2.5}
+sky.profile.north={"NEBULA":0.2,"NEBULA_BAND":18,"NEBULA_COL":[0.7,0.76,0.9],"NEBULA_COL2":[0.9,0.85,0.78],"NEBULA_COL3":[1,0.86,0.7],"NEBULA_SHAPE":[0.2,0.5],"NEBULA_DUST":0.65,"NEBULA_STARS":1.5,"NEBULA_SCALE":2.5}
 ```
 
 A Milky Way should stay faint: at `NEBULA` 0.2 it reads as a band of light, and above about 0.5 it looks like coloured cloud. The Astral Plane's sky (`astral`) is the other end, at 1.3 with `NEBULA_DAY` 1, so the gas fills the sky at every hour.
+
+### The great nebulae
+
+Two nebulae of Realmspace have a shape of their own. `GALLEON` is the Galleon Nebula, a ship of many-coloured gas under full sail; `COLORSPRAY` is the Color Spray Nebula, a fan of colour bursting from one bright point. Each is off (0) by default and has:
+
+- `_PLACE`: where it stands, x the compass bearing in degrees and y the height above the horizon.
+- `_SIZE` and `_ROLL`: how many degrees it spans, and how it leans.
+- `_COL`, `_COL2`, `_COL3`: its three colours.
+
+`NEBULAE_TURN` 0, the default, keeps them where they are put; 1 makes each place the one at midnight and turns the nebula with the stars from there. `NEBULAE_DAY` is how much of them stays by day. In the lore the two stand opposite each other, so Toril never sees both at once, and the Galleon belongs to autumn and early winter. CX does not enforce that: a server that keeps a calendar can fade one out as the other comes in with `sky.blend`.
+
+### Planets
+
+Eight worlds of Realmspace can hang in the sky, each a feature of its own that any look may switch on, move, resize and recolour:
+
+| Field | World | Drawn as |
+| --- | --- | --- |
+| `ANADIA` | Anadia | amber desert cut by canyons, green hills and snow at the poles |
+| `COLIAR` | Coliar | a giant of air in grey and white bands, with two great storms |
+| `TORIL` | Toril | oceans, lands, ice and weather, for a sky seen from outside the world |
+| `KARPRI` | Karpri | a sapphire ocean with great polar caps and a belt of seaweed |
+| `CHANDOS` | Chandos | shallow seas whose rock islands slowly rise and sink |
+| `GLYTH` | Glyth | burnt green-brown land, four rings of ice and two of its moons |
+| `GARDEN` | Garden | drifting earth bound together by one enormous plant |
+| `HCATHA` | H'Catha | a flat disc of water with the Spindle at its hub and fog falling from its rim |
+
+Each amount runs from 0 (off, the default, which costs nothing) through 1 to 2, and each world has:
+
+- `_PLACE`: x the compass bearing in degrees, y the height above the horizon.
+- `_SIZE`: how many degrees across. The first sun is about 8 degrees across, so 20 is a looming world. Under about 0.3 it is a steady bright point, as the planets look from Toril.
+- `_TILT`: how its axis leans, in degrees: x to the right, y toward the viewer.
+- `_COL`, `_COL2`, `_COL3`: its colours; the field reference says what each paints.
+
+They share these:
+
+- `PLANETS_TURN`: 1 makes each place the one at midnight and turns the planets with the stars; 0, the default, keeps them where they are put.
+- `PLANETS_LIGHT`: the way their light comes from. `0,0,0`, the default, is the sun, wherever it stands, so their phases follow the hour.
+- `PLANETS_DARK`: how bright a night side stays. `PLANETS_AIR`: how strongly the air glows round their edges.
+- `PLANETS_DAY`: how much of them shows through a day sky.
+- `PLANETS_SPIN`: how fast they turn; 1 is a turn in forty minutes.
+
+They stand behind Selune and in front of the stars, the nebulae and the suns, so a planet can eclipse a sun's disc. It does not darken the day; `ECLIPSE` does that. Clouds hide them.
+
+A ringed world over a moonlit night, and the Dawn Heralds as two bright points in the morning:
+
+```
+sky.profile.glyth={"GLYTH":1,"GLYTH_PLACE":[120,35],"GLYTH_SIZE":24}
+sky.profile.heralds={"ANADIA":1,"ANADIA_SIZE":0.2,"ANADIA_PLACE":[95,18],"COLIAR":1,"COLIAR_SIZE":0.25,"COLIAR_PLACE":[102,26]}
+```
+
+CX's `wildspace` look shows all eight from the Sea of Night.
+
+### More suns
+
+`SUN2`, `SUN3` and `SUN4` add suns to the first. Each is a real light of the sky: it colours the air and lights the clouds, reddens as it sets, and flares in the lens. The amount is its brightness beside the first sun's, and 0 is off. Each has `_SIZE` (degrees across), `_COL`, and `_APART`, how far it stands from the first in degrees: x behind it along its path through the day, y toward the sky's pole. So the suns rise and set together or one after another, and with a far `_APART` one is always up.
+
+```
+sky.profile.twins={"SUN2":0.5,"SUN2_SIZE":4,"SUN2_COL":[1,0.45,0.25],"SUN2_APART":[25,8]}
+```
+
+The world's own light, its shadows and the cloud shadows on the ground still follow the first sun alone.
+
+### More Selunes
+
+`MOON2`, `MOON3` and `MOON4` add moons, each another Selune with a size (`_SIZE`, degrees across), a tint (`_COL`) and a place (`_APART`, degrees from the first: x behind her along her path, y toward the pole) of her own. `_PHASE` is how far her phase runs from the first one's, 0 to 1: at 0 they wax together, at 0.5 one is new when the other is full. They keep their places when the first Selune is switched off, and they pass behind her. Only the first has Tears and eclipses, and only she lights the clouds.
+
+```
+sky.profile.sisters={"MOON2":1,"MOON2_COL":[1,0.6,0.5],"MOON3":1,"MOON3_PHASE":0.35}
+```
 
 ### Aurora
 
@@ -330,7 +400,7 @@ The looks are data, not code. They come from a 2DA, `cx_skylooks.2da`, with one 
 - `sky.blend` can name a look as it names a profile you sent: `sky.blend={"a":"shadowfell","b":"avernus","w":0.3}` fades from one to the other. Looks do not count toward the 16 profiles.
 - `sky.look=<id>` draws that look alone, as `sky.blend={"a":"<id>"}` would. While it is held it wins over `sky.blend`, the way `sky.scene` wins over the keys it covers. Your `sky.blend` line is kept, and draws again once you release `sky.look`.
 - A look sets no weather. Cover, storm and tint stay what `sky.weather` or `sky.scene` says, so send them with the look.
-- The engine has one sun and one moon, and the sun lights the sky whatever the look does. A look with no sun disc (`astral`) keeps its noon dark by its exposure, not by taking the sun away; `shadowfell` covers its sun with an [eclipse](#eclipse), which darkens the sky's light itself.
+- The first sun is always in the sky, and it lights the sky whatever the look does. A look with no sun disc (`astral`) keeps its noon dark by its exposure, not by taking the sun away; `shadowfell` covers its sun with an [eclipse](#eclipse), which darkens the sky's light itself.
 
 ### Pieces, not presets
 
@@ -379,7 +449,7 @@ SkyEngine: looks 2 look(s) from the module's cx_skylooks.2da, 1 refused
 SkyEngine: looks refused: the module's cx_skylooks.2da row 1 (Bad): the label is not 1..32 of a-z, 0-9 and _; the row is refused
 ```
 
-`/sky looks` shows the same summary and refusals above the list of looks, and `/sky` says where the looks came from (`looks 9 look(s) from CX's cx_skylooks.2da, 0 refused`) and when one draws: `drawn look avernus (built-in)`, or `(sent profile)` when your profile of that id is the one drawing. Check your file with a test client and `/sky looks` before you ship it.
+`/sky looks` shows the same summary and refusals above the list of looks, and `/sky` says where the looks came from (`looks 10 look(s) from CX's cx_skylooks.2da, 0 refused`) and when one draws: `drawn look avernus (built-in)`, or `(sent profile)` when your profile of that id is the one drawing. Check your file with a test client and `/sky looks` before you ship it.
 
 ### Authoring a look in photo mode
 

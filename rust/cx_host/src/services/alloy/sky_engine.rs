@@ -3,23 +3,28 @@
 //! sky block, and holding the looks read from `cx_skylooks.2da`. Nothing here logs: a line is applied silently and a
 //! refusal goes back to the caller, and the looks' refusals are the caller's to read and log.
 
+use alloc::format;
 use alloc::string::String;
 
 use cx_core::alloy::sky::lightning::{self, Placement, StormIn, StormOut, StrikeFeed};
 use cx_core::alloy::sky::photo::animate::{AnimView, DO_PLAY};
+use cx_core::alloy::sky::photo::saved::name_refusal;
 use cx_core::alloy::sky::photo::{Photo, SCENE_SLOTS};
 use cx_core::alloy::sky::{FIELDS, LookSet, LooksFrom, SkySession};
 
+use super::photo_saved::{self, ASKS, DO_DELETE, DO_LOAD, DO_SAVE, DONE, REFUSED, SavedSkies};
 use crate::platform::sync::{LazyGlobal, SpinMutex};
 
-/// The service's one lifetime owner: the session and photo mode's Sky tab that feeds it, behind one lock.
+/// The service's one lifetime owner: the session, photo mode's Sky tab that feeds it, and the skies saved from it,
+/// behind one lock.
 struct SkyEngineState {
     session: SkySession,
     photo: Photo,
+    saved: SavedSkies,
 }
 
 fn new_state() -> SpinMutex<SkyEngineState> {
-    SpinMutex::new(SkyEngineState { session: SkySession::new(), photo: Photo::new() })
+    SpinMutex::new(SkyEngineState { session: SkySession::new(), photo: Photo::new(), saved: SavedSkies::default() })
 }
 
 static STATE: LazyGlobal<SpinMutex<SkyEngineState>> = LazyGlobal::new();
@@ -33,7 +38,7 @@ fn with<R>(f: impl FnOnce(&mut SkySession) -> R) -> R {
 /// Runs `f` on photo mode's Sky tab and the session it feeds, under the owner's one lock.
 fn with_photo<R>(f: impl FnOnce(&mut Photo, &mut SkySession) -> R) -> R {
     let mut g = STATE.get_or_init(new_state).lock();
-    let SkyEngineState { session, photo } = &mut *g;
+    let SkyEngineState { session, photo, .. } = &mut *g;
     f(photo, session)
 }
 
@@ -195,6 +200,85 @@ pub fn photo_error() -> String {
 /// "Copy as 2DA row": a header naming the changed columns and one row. See [`Photo::export`].
 pub fn photo_export() -> String {
     with_photo(|p, s| p.export(s))
+}
+
+/// Runs `f` on the saved skies' list under the owner's lock.
+fn with_saved<R>(f: impl FnOnce(&mut SavedSkies) -> R) -> R {
+    f(&mut STATE.get_or_init(new_state).lock().saved)
+}
+
+/// The skies saved in folder `dir`, read again; how many. The folder is read outside the lock.
+pub fn photo_saved_open(dir: &str) -> usize {
+    let names = photo_saved::list(dir);
+    with_saved(|v| {
+        v.dir.clear();
+        v.dir.push_str(dir);
+        v.names = names;
+        v.names.len()
+    })
+}
+
+/// Saved sky `i`'s name, or empty past the end.
+pub fn photo_saved_name(i: usize) -> String {
+    with_saved(|v| v.names.get(i).cloned().unwrap_or_default())
+}
+
+/// What the last [`photo_saved_do`] has to say to the player.
+pub fn photo_saved_said() -> String {
+    with_saved(|v| v.said.clone())
+}
+
+/// Save the sky the tab has under `name`, load the one saved so, or delete it (`photo_saved::DO_*`): one of its answers.
+/// What would lose something (a sky of that name, changes in no file, the file itself) asks first unless `sure`.
+pub fn photo_saved_do(cmd: u8, name: &str, sure: bool) -> u8 {
+    let (dir, listed) = with_saved(|v| (v.dir.clone(), v.listed(name).map(String::from)));
+    let (answer, said) = saved_do(cmd, name, sure, &dir, listed);
+    let names = (answer == DONE).then(|| photo_saved::list(&dir));
+    with_saved(|v| {
+        v.said = said;
+        v.names = names.unwrap_or_else(|| core::mem::take(&mut v.names));
+    });
+    answer
+}
+
+fn saved_do(cmd: u8, name: &str, sure: bool, dir: &str, listed: Option<String>) -> (u8, String) {
+    if let Some(why) = name_refusal(name) {
+        return (REFUSED, String::from(why));
+    }
+    if dir.is_empty() {
+        return (REFUSED, String::from("There is no folder to save in."));
+    }
+    if cmd == DO_SAVE {
+        if listed.is_some() && !sure {
+            return (ASKS, format!("That replaces {name}: press it again."));
+        }
+        let text = with_photo(|p, _| p.to_file());
+        let name = listed.as_deref().unwrap_or(name);
+        if !photo_saved::write(dir, name, &text) {
+            return (REFUSED, format!("Could not write in {dir}"));
+        }
+        with_photo(|p, _| p.mark_filed(text));
+        return (DONE, format!("Saved {name}."));
+    }
+    let Some(name) = listed else { return (REFUSED, format!("There is no saved sky called {name}.")) };
+    match cmd {
+        DO_LOAD => {
+            if !sure && with_photo(|p, _| p.unfiled()) {
+                return (ASKS, String::from("That drops changes you have not saved: press it again."));
+            }
+            let Some(text) = photo_saved::read(dir, &name) else {
+                return (REFUSED, format!("Could not read {name}."));
+            };
+            match with_photo(|p, s| p.open_file(s, &text)) {
+                Ok(note) => (DONE, format!("Loaded {name}.{note}")),
+                Err(why) => (REFUSED, why),
+            }
+        }
+        DO_DELETE if !sure => (ASKS, format!("That deletes {name} for good: press it again.")),
+        DO_DELETE if photo_saved::delete(dir, &name) => (DONE, format!("Deleted {name}.")),
+        DO_DELETE => (REFUSED, format!("Could not delete {name}.")),
+        _ => (REFUSED, String::new()),
+    }
 }
 
 /// What the animation strip shows. See [`Photo::anim_view`].

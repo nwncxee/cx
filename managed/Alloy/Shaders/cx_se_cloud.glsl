@@ -6,8 +6,12 @@
 // One march per 2 x 2 block of the half-resolution view, at the texel whose
 // turn it is (cx_se_cloudlib's CloudTurn), the start jittered a step along the
 // golden-ratio sequence each time the turn comes round. cx_se_cloudr folds
-// them into the view's clouds.
+// them into the view's clouds. Under more suns than one cx_se_cloudsun, this
+// same march with their light in it, runs in its place.
 //=============================================================================
+#ifndef CLOUD_SUNS
+#define CLOUD_SUNS 0
+#endif
 #include "cx_se_cloudlib.glsl"
 
 layout(local_size_x = 8, local_size_y = 8) in;
@@ -19,7 +23,7 @@ const float AIM_SPREAD = 0.8;       // texels, across
 void main()
 {
     ivec2 b = ivec2(gl_GlobalInvocationID.xy);
-    if (any(greaterThanEqual(b, imageSize(skyCloudFresh))))
+    if (SunMoreAny() != (CLOUD_SUNS == 1) || any(greaterThanEqual(b, imageSize(skyCloudFresh))))
         return;
     // the half-resolution view's extent, as the host rounds a `view 2` image
     ivec2 hsize = (cxView + 1) / 2;

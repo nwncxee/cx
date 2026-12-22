@@ -25,6 +25,8 @@ mod looks_tests;
 #[cfg(test)]
 mod photo_tests;
 #[cfg(test)]
+mod saved_tests;
+#[cfg(test)]
 mod tests;
 #[cfg(test)]
 mod timeline_tests;
@@ -49,7 +51,7 @@ pub enum Blend {
 
 /// Which weight blends a field: the engine writes `State`, `Global` and `Atmosphere` take the profile weight, a
 /// layer's values take that layer's weight, and a feature of its own (`Veins`, `Tears`, `Motes`, `Nebula`,
-/// `Aurora`, `Eclipse`, `Shafts`, `Lightning`) takes the profile weight.
+/// `Nebulae`, `Aurora`, `Suns`, `Moons`, `Planets`, `Eclipse`, `Shafts`, `Lightning`) takes the profile weight.
 #[derive(Copy, Clone, Debug, Eq, PartialEq)]
 pub enum Group {
     State,
@@ -64,7 +66,11 @@ pub enum Group {
     Tears,
     Motes,
     Nebula,
+    Nebulae,
     Aurora,
+    Suns,
+    Moons,
+    Planets,
     Eclipse,
     Shafts,
     Lightning,
@@ -87,6 +93,9 @@ pub struct Field {
     pub range: Option<(f32, f32)>,
     pub blend: Blend,
     pub group: Group,
+    /// In a group of several features (`Nebulae`, `Suns`, `Moons`, `Planets`), the first float of the amount that fades
+    /// this field: its own for an amount, `None` for a field they all share and in every other group.
+    pub amount: Option<usize>,
 }
 
 /// The field named `name`, if the block has one. ASCII case is ignored: chat lowercases what a player types, and

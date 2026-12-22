@@ -66,23 +66,17 @@ vec3 GhostAt(vec2 P, vec2 Q, float pos, float r, float gain, vec3 tint)
                               Ghost(P, at * (1.0 - split), r * (1.0 - 0.5 * split)));
 }
 
-void main()
+/// One sun's flare at pixel `px` of the overlay, `size` wide and high: `sun` is the part of it in view on screen
+/// (cx_se_const), `eye` its light at the viewer, `open` the share of it no eclipse covers.
+vec3 Flare(ivec2 px, ivec2 size, vec4 sun, vec3 eye, float open)
 {
-    ivec2 px = ivec2(gl_GlobalInvocationID.xy), size = imageSize(skyLens);
-    if (any(greaterThanEqual(px, size)))
-        return;
-    // the part of the sun in view, on screen (cx_se_const), and the disc's light as SunDisc draws it, less the
-    // share Selune covers -- and less again as the disc is covered: a sun mostly behind something reads as hidden
-    vec4 sun = SkyConst(SKYC_LENS);
-    vec3 eye = SkyConst(SKYC_SUN_EYE).rgb;
+    // the disc's light as SunDisc draws it, less the share covered -- and less again as the disc is hidden: a sun
+    // mostly behind something reads as hidden
     float peak = max(eye.r, max(eye.g, eye.b));
     vec3 light = eye / max(peak, 1e-6) * SUN_DISC_PEAK * smoothstep(0.0, LENS_LIGHT_RAMP, peak)
-               * pow(sun.w, LENS_SHARE_POW) * (1.0 - SkyConst(SKYC_FRAME).w);
-    if (SKY_LENS <= 0.5 || max(light.r, max(light.g, light.b)) <= 1e-5)
-    {
-        imageStore(skyLens, px, vec4(0.0));
-        return;
-    }
+               * pow(sun.w, LENS_SHARE_POW) * open;
+    if (max(light.r, max(light.g, light.b)) <= 1e-5)
+        return vec3(0.0);
     float aspect = float(cxView.x) / float(cxView.y);
     vec2 uv = (vec2(px) + 0.5) / vec2(size);
     // screen heights from the frame's centre
@@ -126,5 +120,24 @@ void main()
     // the veil: light the glass scatters everywhere, thicker toward the sun
     col += LENS_VEIL / (1.0 + LENS_VEIL_FALL * r);
 
-    imageStore(skyLens, px, vec4(col * light, 1.0));
+    return col * light;
+}
+
+void main()
+{
+    ivec2 px = ivec2(gl_GlobalInvocationID.xy), size = imageSize(skyLens);
+    if (any(greaterThanEqual(px, size)))
+        return;
+    vec3 col = vec3(0.0);
+    if (SKY_LENS > 0.5)
+    {
+        col = Flare(px, size, SkyConst(SKYC_LENS), SkyConst(SKYC_SUN_EYE).rgb, 1.0 - SkyConst(SKYC_FRAME).w);
+        for (int k = 0; k < SUN_MORE; k++)
+            if (SunMoreGain(k) > 0.0)
+            {
+                vec3 eye = SkyConst(SKYC_SUN_MORE + k).rgb;
+                col += Flare(px, size, SkyConst(SKYC_LENS_MORE + k), eye, SkySat(SunMoreGain(k)));
+            }
+    }
+    imageStore(skyLens, px, vec4(col, 1.0));
 }
