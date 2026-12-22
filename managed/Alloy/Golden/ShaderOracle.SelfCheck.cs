@@ -79,6 +79,7 @@ internal static class ShaderOracle
             VkGlsl.ScalarBlocks = false;
             stages = Programs(cases, got, texts);
             Reached(check, cases);
+            foreach ((string name, string value) in ShaderOracleBehaviour.Rows(log)) got.Add($"behaviour\t{name}\t{Escape(value)}");
         }
         finally
         {

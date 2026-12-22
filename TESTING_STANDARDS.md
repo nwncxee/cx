@@ -20,6 +20,7 @@ Test rules and verification surfaces; build & run commands live in [`AGENTS.md`]
 - **Shaders:** Run `./check-shaders.py` after shader changes.
 - **Live & Windows:** See [`docs/live-harness.md`](docs/live-harness.md) for `tools/live/run-live.sh` (`--ladder`, `--stock`), and [`BUILDING.md`](BUILDING.md) for `./build-win.sh`, `./run-proton.sh`, and `tools/live/run-proton-live.sh`.
 - **Vulkan validation:** `tools/vk/validate.sh` runs synchronization and GPU-assisted validation over the goldens (`tools/vk/report.py` confirms the validation layer actually loaded; `tools/vk/mutants.sh` holds the positive controls, five one-line faults in `rust/cx_vk` and `rust/cx_core` that show whether the layers still catch real hazards; its header says which have been measured on the current sites).
+- **Shader path table:** `ShaderOracle.SelfCheck` rebuilds every program's text, SPIR-V, interface and cache key and compares them with `managed/Alloy/Golden/Fixtures/ShaderOracle.tsv`. A shader edit re-records the rows it moves (the file's header says how); a change to the shader path itself never does.
 - **Test props:** Fixtures a self-check needs live beside it under `managed/`. Throwaway scripts or captures go in `.scratch/` (gitignored) — never leave test props in `media/`, `cx-linux-x64/`, or `cx-windows-x64/`.
 
 ## Self-checks
