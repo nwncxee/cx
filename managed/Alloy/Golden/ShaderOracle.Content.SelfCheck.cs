@@ -69,27 +69,37 @@ internal static class ShaderOracleContent
     private static IEnumerable<Case> Variants(string name, string vs, string fs, ExtenderLog log)
         => Enum.GetValues<ContentVariant>().Select(v => Variant($"{name} {v}", vs, fs, v, log));
 
-    private static Case SkyCase(string name, string vs, string fs, IReadOnlyDictionary<string, uint> units, ExtenderLog log)
-        => Case.Pair(name, VkPrograms.Exact(WorldDepth.Translate(ShaderResource.Tokens(ShaderTexts.Lib(vs, log, name)),
-                                                                 ShaderResource.Tokens(ShaderTexts.Lib(fs, log, name)), units)));
+    private static Case SkyCase(string name, string vs, string fs, bool native, Func<string, string?> chain, ExtenderLog log)
+    {
+        var saved = ShaderResource.FreshLooseOverride;
+        try
+        {
+            StageResources.Forget();
+            ContentStage.Forget();
+            ShaderResource.FreshLooseOverride = (r, type) => type == ShaderResource.ResTypeShd && chain(r) is { } text
+                ? System.Text.Encoding.UTF8.GetBytes(text) : null;
+            int stage = native ? StageResources.Declare(StageResources.Prefix + fs, log) : -1;
+            VkProgramText t = VkPrograms.SkyText(vs, fs, false, native, -1, stage, log, out _) ?? new VkProgramText { Error = "no sky text" };
+            (t.Vs, t.Fs) = (Pinned(t.Vs), Pinned(t.Fs));
+            return Case.Pair(name, t);
+        }
+        finally
+        {
+            ShaderResource.FreshLooseOverride = saved;
+            StageResources.Forget();
+            ContentStage.Forget();
+        }
+    }
 
+    /// <summary>A server's hosted sky by the renderer's own path, the resource chain answering with the fixtures.</summary>
     private static IEnumerable<Case> Sky(ExtenderLog log)
     {
-        const string V = "cx_fixskyv", F = "cx_fixskyf", Native = "cx_sc_nat_sky", Mark = "// $VANILLA-MAIN $SKYFS$";
-        ContentStage.Result? vr = null;
-        string vs = ShaderStages.AfterVersion(
-            Fill(ContentPrograms.WithRegion(ShaderStages.Source(AlloyRenderer.ShdLitVs), ContentPrograms.VsLib, VanillaShader.SkyVsMark, V, F, ContentPrograms.VsStub)!,
-                 VanillaShader.SkyVsMark, ahead => (vr = Translate(V, false, ahead, partner: F, sky: true)).Host), AlloyRenderer.BindlessPrologue);
-        string stockVs = ShaderStages.Source(AlloyRenderer.ShdFullbrightVs), baseFs = ShaderStages.Source(SkyStage.ShdFs);
-        string fs = Fill(baseFs, Mark, ahead => Translate(F, true, ahead, vr, V, sky: true).Host);
-        yield return SkyCase("sky pair", vs, fs, VkPrograms.SkyUnits, log);
-        yield return SkyCase("sky stock vertex", stockVs, Fill(baseFs, Mark, ahead => Translate(F, true, ahead, sky: true).Host), VkPrograms.SkyUnits, log);
+        const string V = "cx_fixskyv", F = "cx_fixskyf", Native = "sc_nat_sky";
         const string Text = "#pragma cx_image uSkyLut tex2d 16 16 rgba16f\nlayout(rgba16f) uniform writeonly image2D uSkyLut;\n"
                           + "void main() { gl_FragColor = vec4(1.0, 0.5, 0.25, 1.0) + vec4(lightAreaDiffuse, 0.0); }\n";
-        string native = ShaderStages.WithDefine(
-            Fill(baseFs, Mark, ahead => Translate(Native, true, ahead, sky: true, chain: n => n == Native ? Text : null).Host), StageResources.NativeDefine);
-        yield return SkyCase("sky native stage", stockVs, native,
-                             new Dictionary<string, uint>(VkPrograms.SkyUnits) { ["uSkyLut"] = TextureSlots.ResourceBase }, log);
+        yield return SkyCase("sky pair", V, F, false, ContentStage.FixtureText, log);
+        yield return SkyCase("sky stock vertex", "", F, false, ContentStage.FixtureText, log);
+        yield return SkyCase("sky native stage", "", Native, true, n => n == StageResources.Prefix + Native ? Text : null, log);
     }
 
     private const string TwinNoise = "#define SHADER_TYPE 2\n#define LIGHTING 1\n#include \"inc_standard\"\nuniform sampler2D texUnitNoise;\n"
