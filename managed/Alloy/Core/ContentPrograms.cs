@@ -326,7 +326,8 @@ internal static unsafe class ContentPrograms
         return VariantText(vs, fs, v);
     }
 
-    private static (string Vs, string Fs) VariantText(string vs, string fs, ContentVariant v)
+    /// <summary>A pair's <paramref name="v"/> texts from its own: the defines the variant compiles under.</summary>
+    internal static (string Vs, string Fs) VariantText(string vs, string fs, ContentVariant v)
     {
         if (v == ContentVariant.Forward)
             return (vs, ShaderStages.AfterVersion(CX.Alloy.Programs.WithoutSunSoft(fs),

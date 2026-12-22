@@ -54,22 +54,20 @@ internal static class ShaderOracleContent
         const string Target = "void ApplyTargetGroundHighlighting(inout vec4 FragmentColor) { FragmentColor.rgb *= 1.0; }\n";
         string server = Fill(Fill(region, VanillaShader.Override + TargetOverride.Resref, _ => Target + TargetOverride.Adapter(Target, null)),
                              VanillaShader.ContentMark, ahead => Translate(F, true, ahead, vr, V).Host);
-        yield return Case.Pair("content pair under a server's inc_target",
-                               VkPrograms.ContentTranslate(vs, server, ContentVariant.Forward, -1, -1, "shader oracle", log));
+        yield return Variant("content pair under a server's inc_target", vs, server, ContentVariant.Forward, log);
+    }
+
+    /// <summary>One variant of a pair by the renderer's own steps: the splice once for the pair, the variant's defines on
+    /// the spliced texts, then the translation its worker runs.</summary>
+    private static Case Variant(string name, string vs, string fs, ContentVariant v, ExtenderLog log)
+    {
+        (string splicedVs, string splicedFs) = VkPrograms.Splice(vs, fs, log, "shader oracle");
+        (string variantVs, string variantFs) = ContentPrograms.VariantText(splicedVs, splicedFs, v);
+        return Case.Pair(name, VkPrograms.ContentTranslateSpliced(variantVs, variantFs, v, -1, -1, out _));
     }
 
     private static IEnumerable<Case> Variants(string name, string vs, string fs, ExtenderLog log)
-    {
-        yield return Case.Pair($"{name} {ContentVariant.Forward}", VkPrograms.ContentTranslate(vs, fs, ContentVariant.Forward, -1, -1, "shader oracle", log));
-        foreach (var (_, tv, tf, slot) in ContentPrograms.Twins(vs, fs, forwardOnly: false, ownDepth: true))
-        {
-            ContentVariant v = slot switch
-            {
-                1 => ContentVariant.Deferred, 2 => ContentVariant.Depth, 3 => ContentVariant.Caster, _ => ContentVariant.CasterLayer,
-            };
-            yield return Case.Pair($"{name} {v}", VkPrograms.ContentTranslate(tv, tf, v, -1, -1, "shader oracle", log));
-        }
-    }
+        => Enum.GetValues<ContentVariant>().Select(v => Variant($"{name} {v}", vs, fs, v, log));
 
     private static Case SkyCase(string name, string vs, string fs, IReadOnlyDictionary<string, uint> units, ExtenderLog log)
         => Case.Pair(name, VkPrograms.Exact(WorldDepth.Translate(ShaderResource.Tokens(ShaderTexts.Lib(vs, log, name)),
