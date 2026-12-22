@@ -170,7 +170,7 @@ internal static class ShaderOracleContent
     }
 
     /// <summary><paramref name="text"/> told of the recorded client build in place of the one this process carries.</summary>
-    private static string Pinned(string text)
+    internal static string Pinned(string text)
         => string.Join('\n', text.Split('\n').Select(l => l.StartsWith("#define BUILD_VERSION ", StringComparison.Ordinal) ? $"#define BUILD_VERSION {BuildVersion}"
                                                         : l.StartsWith("#define BUILD_REVISION ", StringComparison.Ordinal) ? $"#define BUILD_REVISION {BuildRevision}" : l));
 }

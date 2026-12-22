@@ -227,7 +227,9 @@ public sealed unsafe partial class AlloyRenderer
         foreach (string p in StageResources.OraclePasses(id))
             yield return Case.Compute($"sky pass {p}", StageResources.PassText(wrapper, p, id, $"oracle {p}", log, out string why) ?? new VkProgramText { Error = why });
         string stage = SkyStage.ShdEngine[StageResources.Prefix.Length..];
-        yield return Case.Pair("sky engine dome", VkPrograms.SkyText("", stage, false, true, -1, id, log, out _) ?? new VkProgramText { Error = "no sky text" });
+        VkProgramText dome = VkPrograms.SkyText("", stage, false, true, -1, id, log, out _) ?? new VkProgramText { Error = "no sky text" };
+        dome.Fs = ShaderOracleContent.Pinned(dome.Fs);
+        yield return Case.Pair("sky engine dome", dome);
         StageResources.Forget();
         ContentStage.Forget();
     }
