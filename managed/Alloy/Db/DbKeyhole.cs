@@ -346,12 +346,12 @@ internal static unsafe class DbKeyhole
         SayOnce(p8, p9, sc, target, dist, near, 1);
     }
 
-    /// <summary>Is the camera someone else's than the player's -- the free camera, or the engine's cutscene flag
+    /// <summary>Is the camera someone else's than the player's -- photo mode, or the engine's cutscene flag
     /// (<c>CClientExoApp::InCutscene</c>, the int <c>SetCutsceneMode</c> @0x745580 stores)? A directed shot shows
     /// the scene whole: no roof is cut.</summary>
     private static bool Directed()
     {
-        if (FreeCameraService.Active) return true;
+        if (PhotoModeService.Active) return true;
         IntPtr app = CameraService.App();
         return app != IntPtr.Zero && new CClientExoApp(app).Internal.CutsceneMode != 0;
     }

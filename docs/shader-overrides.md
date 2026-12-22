@@ -660,6 +660,33 @@ uniform whose `layout` format or 2D/3D-ness disagrees with its declaration, and 
 no frame pass writes all fail there too. `tools/sky/preview.py` renders a native sky offline through that same
 parser.
 
+### The sky engine
+
+CX's own sky (`cx_skyengine`, with its libraries `cx_se_*`) is a native sky stage like any content one, with
+two differences. Its text is embedded in the extender: `VanillaShader.Owned` answers those names from
+`ShaderSource` whatever `alloy.vanillabridge` and `alloy.native` say and whether or not the module ships a sky,
+and a content `.shd` of the same name still wins (ADR-0024). And its stage is declared with `embedded`: its
+name is one of Alloy's own embedded files, which `StageResources.Reserved` refuses for a content stage.
+
+Its values arrive in one std140 block, `CxSky` at binding 7 (`vec4 cxSkyV[204]`, 3264 bytes), packed each frame by
+Rust (`cx_core::alloy::sky`) and uploaded through the colour pass's buffer table. The block is declared through the
+`CX_SKY_DECL` macro in `cx_se_block.glsl`, not written out: the content translator rewrites a `uniform` declaration
+it sees, and a macro it does not expand is the one form that reaches the compiler as written. Which field is which
+vec4 lane is generated from `tools/sky/schema.tsv` by `tools/sky/gen.py`, into the GLSL, the Rust table and the
+wiki's field reference; the `sky-schema` gate fails when any of the three is stale.
+
+It fails like any native stage (above): logged once, then the area's own sky draws. The latch is the session's
+(`cxrs_sky_failed`), cleared by a module change, a device loss or an `alloy.native` edit, and while it is held the
+client stops advertising `cx_cap_sky` at its next login. `tools/sky/preview.py --engine` renders the embedded
+engine offline, with `--profile` taking a `sky.profile` JSON object; the server side is in
+[the policy contract](ui-policy-contract.md#sky-engine).
+
+The engine's looks are data beside its shaders and fall back the same way: `cx_skylooks.2da` from the game's
+resources wins whole, and with none the copy embedded in the extender (`tools/sky/cx_skylooks.2da`) is held. A file
+that is there but will not read, or is not a 2DA, does not fall back to CX's copy: it leaves only the look `default`,
+so a broken module file shows as a plain sky and a logged reason rather than as CX's looks passing for the module's.
+`preview.py --engine --look <id>` draws a look from CX's copy, or from a file given with `--looks`.
+
 ## The guards
 
 An override that fails to compile or link costs you a log line and nothing else: the

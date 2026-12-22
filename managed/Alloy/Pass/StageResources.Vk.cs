@@ -294,7 +294,7 @@ internal static unsafe partial class StageResources
         for (int i = 0; i < g.Count; i++)
         {
             if (g.Stages[i] is not { } s) continue;
-            if (s.Failed) { VkRelease(vk, v.Stages[i]); continue; }
+            if (s.Failed || s.Retired) { VkRelease(vk, v.Stages[i]); continue; }
             if (Res(i) is not { } r) continue;
             if (r.Passes == null && !VkBuildPasses(vk, i, s, r, log)) continue;
             if (!VkEnsure(vk, cl, i, s, r, viewport, log)) continue;
@@ -436,6 +436,10 @@ internal static unsafe partial class StageResources
             switch (o.Kind)
             {
                 // a loose block the compiler dropped is in no module: nothing to bind
+                // the sky engine's block is one buffer for the frame, packed ahead of the passes
+                case VkBindKind.UniformBlock when o.Binding == UboSlots.Sky:
+                    if (nu < ubo.Length) ubo[nu++] = new BufferBinding(o.Binding, AlloyRenderer.VkSkyBuf());
+                    break;
                 case VkBindKind.UniformBlock when o.Binding != UboSlots.Engine && q.Block.Length == 0:
                     break;
                 case VkBindKind.UniformBlock:
@@ -514,11 +518,16 @@ internal static unsafe partial class StageResources
         if (t.Error != null) { log?.Always($"StageResources: {what} did not translate -- {t.Error}"); return null; }
         foreach (VkOpaque o in t.Opaques)
             if (o.Set == 0 && (o.Kind == VkBindKind.StorageBlock
-                               || o.Kind == VkBindKind.UniformBlock && o.Binding != UboSlots.Engine && o.Binding != VkGlsl.LooseBinding))
+                               || o.Kind == VkBindKind.UniformBlock && o.Binding != UboSlots.Engine && o.Binding != UboSlots.Sky
+                                  && o.Binding != VkGlsl.LooseBinding))
             { log?.Always($"StageResources: {what} declares block {o.Name}, which a pass has no buffer for on Vulkan"); return null; }
         byte[]? spirv = VulkanToolchain.Compile(VkBackend.Translate(t.Cs), what, ShaderStage.Compute, out string e);
         if (spirv == null) { log?.Always($"StageResources: {what} did not compile -- {e}"); return null; }
         List<uint> used = VkPrograms.Bindings(spirv);
+        // a binding the module reads and no opaque names is one the dispatch leaves unbound: a GPU hang, not a wrong picture
+        foreach (uint bound in used)
+            if (!t.Opaques.Exists(o => o.Set == 0 && VkPrograms.Shifted(o) == bound))
+            { log?.Always($"StageResources: {what} reads set 0 binding {bound}, which its translation names no resource for -- not run"); return null; }
         var q = new VkPassProg { Opaques = t.Opaques.FindAll(o => o.Set != 0 || used.Contains(VkPrograms.Shifted(o))).ToArray() };
         q.Pipe = vk.CreateCompute(spirv, what);
         if (q.Pipe.IsNull) return null;

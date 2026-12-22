@@ -1,0 +1,102 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using CX.Alloy;
+using CX.Framework;
+
+namespace CX.Services.Camera;
+
+internal static unsafe partial class PhotoPanel
+{
+    /// <summary>Off-device proof of the toolset: the generated table the Sky tab draws reads whole and in the shape
+    /// the drawing assumes (every row a field the block holds, its row and component fitting a slider's id, ranged, the sections contiguous, each feature's amount
+    /// first, the global section last), the scene's ranges, the rect at 1280x720 and at 4K with UI scale, nothing
+    /// taking the pointer while photo mode is off, and where "Copy as 2DA row" falls back to.</summary>
+    internal static void SelfCheck(ExtenderLog log)
+    {
+        var check = new Checker(log, "PhotoPanel.SelfCheck");
+        uint n = RustHost.cxrs_photo_ui_count(), fields = RustHost.cxrs_photo_field_count();
+        check.Expect(n > 0 && fields >= n && n < 1u << 16, $"the Sky tab's table has rows ({n}) over the schema's fields ({fields}), few enough for a slider's id");
+
+        bool rowsOk = true, ranged = true, contiguous = true, amountFirst = true, named = true;
+        string badRow = "";
+        uint lastGroup = uint.MaxValue;
+        var seen = new HashSet<uint>();
+        var fieldsSeen = new HashSet<uint>();
+        bool first = false;
+        string lastTitle = "";
+        for (uint i = 0; i < n; i++)
+        {
+            RustHost.PhotoUiRow r;
+            if (RustHost.cxrs_photo_ui_row(i, &r) == 0) { rowsOk = false; badRow = $"row {i} unread"; break; }
+            bool shape = r.Kind switch
+            {
+                0 or 1 => r.Width == 1,
+                2 => r.Width == 3,
+                3 => r.Width is >= 2 and <= 4,
+                4 => r.Width is >= 2 and < 256,
+                _ => false,
+            };
+            if (r.Field >= fields || !shape || r.Offset + r.Width > SkyEngine.BlockFloats || !fieldsSeen.Add(r.Field))
+            {
+                rowsOk = false;
+                badRow = $"row {i}: field {r.Field} kind {r.Kind} width {r.Width} offset {r.Offset}";
+            }
+            if (!(r.Hi > r.Lo)) ranged = false;
+            if (r.Group != lastGroup)
+            {
+                contiguous &= seen.Add(r.Group);
+                lastGroup = r.Group;
+                first = true;
+                lastTitle = RustHost.PhotoUiText(i, 2);
+            }
+            else first = false;
+            if (r.Kind == 0 && !first) amountFirst = false;
+            if (RustHost.PhotoUiText(i, 0).Length == 0) named = false;
+        }
+        check.Expect(rowsOk, $"every row is a schema field the block holds, once, shaped as its kind draws it {badRow}");
+        check.Expect(ranged, "every row has a range for its slider");
+        check.Expect(contiguous, "each section's rows sit together");
+        check.Expect(amountFirst, "a feature's amount is its section's first row");
+        check.Expect(named, "every row has a name");
+        check.Expect(lastTitle == "Advanced", $"the global section draws last, as Advanced ({lastTitle})");
+        RustHost.PhotoUiRow past;
+        check.Expect(RustHost.cxrs_photo_ui_row(n, &past) == 0 && RustHost.PhotoUiText(n, 0).Length == 0,
+                     "a row past the table is refused");
+
+        bool scene = true;
+        float* r3 = stackalloc float[3];
+        for (uint slot = 0; slot < SceneSlots; slot++)
+            scene &= RustHost.cxrs_photo_scene_range(slot, r3) != 0 && r3[0] < r3[1] && r3[2] >= r3[0] && r3[2] <= r3[1];
+        check.Expect(scene && RustHost.cxrs_photo_scene_range(SceneSlots, r3) == 0,
+                     "every scene slot has a range holding its default, and none past them");
+
+        bool hints = RustHost.PhotoMoonHintText(0).Length == 0 && RustHost.PhotoMoonHintText(HintCodes).Length == 0;
+        for (byte code = 1; code < HintCodes; code++) hints &= RustHost.PhotoMoonHintText(code).StartsWith("Selune is on", StringComparison.Ordinal);
+        check.Expect(hints, "every Moon hint code below HintCodes has its line, and 0 and past them none");
+
+        foreach ((int vw, int vh, float s) in new[] { (1280, 720, 1f), (1280, 720, 1.5f), (1920, 1080, 1f), (3840, 2160, 2f) })
+        {
+            float rowH = 26f * s;
+            Rect(vw, vh, s, rowH, full: true, out float x, out float y, out float w, out float h);
+            bool fits = x >= 0f && y >= 0f && x + w <= vw && y + h <= vh && w >= 300f * MathF.Min(s, 1.4f) && h >= rowH * 12f;
+            bool docked = vw - (x + w) < 40f * s && vh - (y + h) < 40f * s;
+            check.Expect(fits && docked, $"the toolset fits bottom-right at {vw}x{vh} scale {s} ({x},{y} {w}x{h})");
+            Rect(vw, vh, s, rowH, full: false, out _, out float cy, out _, out float ch);
+            check.Expect(ch < h && cy + ch <= vh, $"switched off, the toolset is its header and a line at {vw}x{vh} scale {s}");
+        }
+
+        check.Expect(!RustHost.FreeCamActive && !Shown() && !HitTest(1200f, 600f),
+                     "with photo mode off the toolset is not shown and takes no pointer");
+        string cfgDir = Path.GetDirectoryName(EngineLink.ConfigPath("cx.cfg")) ?? "";
+        check.Expect(Path.GetFileName(ExportPath) == ExportFile && Path.GetDirectoryName(ExportPath) == cfgDir,
+                     $"Copy as 2DA row falls back to the CX user folder ({ExportPath})");
+        check.Expect(Humanize("SKY_NIGHT_ELEV") == "Sky night elev" && Humanize("") == "", "schema names read as labels");
+        check.Expect(Humanize("MOON_TINT") == "Selune tint" && Humanize("SKY_MOON_COLOR") == "Sky Selune color"
+                     && Humanize("MOONDISC") == "Selune disc", "the moon's fields go by her name");
+
+        CheckStrip(check);
+
+        log.Info(check.Ok ? "PhotoPanel.SelfCheck: passed" : "PhotoPanel.SelfCheck: FAILED");
+    }
+}

@@ -1647,7 +1647,7 @@ public static unsafe partial class EngineLayout
     public static readonly int ModuleCameraMaxDist = Field<float>("CNWCModule", "cameraMaxDist");
     /// <summary>CNWCCreature -&gt; combat state int, server-fed: <c>SetCombatState(int)</c> (Linux @0x722160, Windows
     /// rva 0x80a230, the callee right after the AI-flags cluster in the creature update handler) stores it
-    /// first thing. The free camera stands down on it.</summary>
+    /// first thing. Photo mode stands down on it.</summary>
     public static readonly int CreatureCombatState = Field<int>("CNWCCreature", "combatState");
     /// <summary>CGuiInGame -&gt; "toggled off" int: <c>ToggleOff</c> returns early when set, <c>UnToggleOff</c> when
     /// clear, and <c>SetCutsceneMode</c> reads it to know whether the exit should un-toggle. Linux +0x3d4, Windows +0x374.</summary>

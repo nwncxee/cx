@@ -84,7 +84,7 @@ Use `"*"` instead of `"vfog.*"` to release every hold your server has set for th
 
 ### Disable balance-sensitive features on login
 
-Servers can lock off features that conflict with gameplay or roleplay rules (for example hotkeys, free camera, interact keys, tab-targeting, out-of-sight silhouettes, or see-through invisibility):
+Servers can lock off features that conflict with gameplay or roleplay rules (for example hotkeys, photo mode, interact keys, tab-targeting, out-of-sight silhouettes, or see-through invisibility):
 
 ```c
 void OnClientEnter()
@@ -95,7 +95,7 @@ void OnClientEnter()
 
     json jRules = JsonObject();
     jRules = JsonObjectSet(jRules, "hotkeys.enabled", JsonInt(0));
-    jRules = JsonObjectSet(jRules, "free.enabled", JsonInt(0));
+    jRules = JsonObjectSet(jRules, "photo.enabled", JsonInt(0));
     jRules = JsonObjectSet(jRules, "interact.enabled", JsonInt(0));
     jRules = JsonObjectSet(jRules, "tabtarget.enabled", JsonInt(0));
     jRules = JsonObjectSet(jRules, "silhouette.enabled", JsonInt(0));
@@ -129,6 +129,8 @@ void CxPushLivePolicy(object oPC, json jChanges)
 A bound carrier also delivers `"refused"` NUI events if your module handles `OnNuiEvent` (`NuiGetEventType() == "refused"`, `NuiGetEventElement() == "cx"`, payload `[kind, key, value, reason]`) whenever a key isn't holdable or a value is out of range.
 
 *(You can also pass a newline-separated `PolicySet` string — such as `"vfog.*=\nvfog.enabled=1\nvfog.haze=0.3\n"` — instead of a JSON object.)*
+
+Keys that take a JSON value of their own (`card.*`, `cardstyle`, `nameplatestyle` and the [Sky Engine](sky-engine.md)'s `sky.*`) accept a JSON object as it is, with no need to turn it into a string first.
 
 ## What settings can be held?
 

@@ -69,7 +69,7 @@ internal static unsafe class CameraBridge
     private static void DbSetFov(uint dbVal, float fov) => DbCamera.SetViewAngle(new DbId(dbVal), fov);
 
     [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
-    private static void FreeSpeedSync(float speed) => FreeCam.Speed.Set(speed);
+    private static void FreeSpeedSync(float speed) => PhotoMode.Speed.Set(speed);
 
     internal static void Configure()
     {

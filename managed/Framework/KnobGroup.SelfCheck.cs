@@ -84,6 +84,9 @@ public sealed partial class KnobGroup
         int confirmed = 0;
         var cbtn = g.Button("wipe", "Wipe", () => confirmed++, Tier.Advanced, confirm: true);
         check.Expect(cbtn.Confirm && g.Command("wipe") == "[cx-selfcheck] wipe" && confirmed == 1, "a confirming button fires straight away from chat; the two-click rule is the panel's");
+        cbtn.PanelOnly = true;
+        check.Expect(g.Command("wipe")!.StartsWith("[cx-selfcheck] unknown knob") && !g.Command("nosuch 1")!.Contains("wipe") && confirmed == 1,
+                     "a panel-only button has no command and is not offered as one");
         dens.Set(1f); tg.Set(false); nohelp.Set(true);
         g.ResetRows();
         check.Expect(dens.IsDefault && nohelp.IsDefault && !tg.V && sw.V == 0xffeeddccu, "ResetRows restores the User and Advanced rows and leaves ChatOnly and Hidden keys alone");

@@ -23,7 +23,7 @@ internal static class DbSky
     /// dst zero) scaled by (1-t); the incoming one and the cross-fade object draw as an ordinary OVER blend.
     /// Aurora 1 and 2 are easy to read the wrong way round, and the difference is a sky that brightens
     /// through every cross-fade.</summary>
-    private const int BlendSrcAlpha = 0, BlendZero = 3, BlendOverAlpha = 1;
+    internal const int BlendSrcAlpha = 0, BlendZero = 3, BlendOverAlpha = 1;
 
     /// <summary>Roles one frame can have: the current sky, the one fading in over it, and the cross-fade
     /// object.</summary>

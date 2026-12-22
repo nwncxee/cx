@@ -32,7 +32,7 @@ public sealed unsafe partial class AlloyRenderer
 
         // Bolt stage loose uniform locations
         public int BoltView = -1, BoltProj = -1, BoltEye = -1, BoltScreen = -1, BoltParams = -1,
-                   BoltFlashCol = -1, BoltFlashTail = -1, BoltSkyGrade = -1, BoltSkyTone = -1;
+                   BoltFlashCol = -1, BoltFlashTail = -1, BoltSkyGrade = -1, BoltSkyTone = -1, BoltFar = -1;
 
         public double DriftX, DriftY;
         public float LastTime;
@@ -141,6 +141,7 @@ public sealed unsafe partial class AlloyRenderer
         public float Mood, SkyFlash, Sheet, Time, Spread, BoltNow, Afterglow, Strength, Graded;
         public Vector3 Eye, FlashDir, FlashCol, FlashTail;
         public Vector2 Drift;
+        public int Far;     // 1 under the sky engine: the bolt stands behind everything the area draws
     }
 
     /// <summary>The storm's state this frame, with <paramref name="s"/>'s cloud drift.</summary>
@@ -151,6 +152,7 @@ public sealed unsafe partial class AlloyRenderer
         BoltNow = Weather.StormBoltNow, Afterglow = Weather.StormAfterglow, Strength = Weather.StormStrength,
         Graded = Post.SkyRaw.V && skyDomeDrew ? 1f : 0f, Eye = _eyePos, FlashDir = Weather.StormFlashDir,
         FlashCol = Weather.StormFlashColor, FlashTail = Weather.StormFlashTailColor, Drift = new((float)s.DriftX, (float)s.DriftY),
+        Far = Weather.StormUnderSky ? 1 : 0,
     };
 
     /// <summary>Fixture entry for <see cref="GpuGolden"/> still-frame checks: draws steady brooding storm clouds
@@ -276,6 +278,7 @@ public sealed unsafe partial class AlloyRenderer
             LooseBlock.Set(s.BoltFlashTail, look.FlashTail);
             LooseBlock.Set(s.BoltSkyGrade, look.Graded, Post.Exposure.V, Post.TmKnee.V, Post.AcesMix.V);
             LooseBlock.Set(s.BoltSkyTone, Post.Tonemap.V);
+            LooseBlock.Set(s.BoltFar, look.Far);
         }
         finally { LooseBlock.EndCapture(); }
         int loose = VkArena(p.Block);
@@ -380,6 +383,7 @@ public sealed unsafe partial class AlloyRenderer
             s.BoltFlashTail = LooseBlock.Loc("uFlashTail");
             s.BoltSkyGrade = LooseBlock.Loc("uSkyGrade");
             s.BoltSkyTone = LooseBlock.Loc("uSkyTone");
+            s.BoltFar = LooseBlock.Loc("uBoltFar");
         });
         if (!VkWorldPlainPipeline(vk, p, true, VkTargets.Storm, StormBoltBlend)) { VkProgFree(vk, p); return null; }
         return p;

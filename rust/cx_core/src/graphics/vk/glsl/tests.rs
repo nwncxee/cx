@@ -198,6 +198,34 @@ fn glsl_viz_bindless_and_compute_refusals() {
 }
 
 #[test]
+fn glsl_macro_declared_uniform_block_is_an_opaque() {
+    let units = BTreeMap::new();
+    // the block is declared through a macro, its binding point through another: the module has it, so the list must
+    let cs = glsl_translate_compute(
+        "#version 460\nlayout(local_size_x = 1) in;\n#define SKY_AT 7\n#define SKY_DECL layout(std140, binding = SKY_AT) uniform CxSky { vec4 v[4]; }\nSKY_DECL;\nvoid main() {}\n",
+        &units,
+        &[],
+        0,
+        false,
+    );
+    assert_eq!(cs.error, None);
+    let sky: alloc::vec::Vec<_> = cs.opaques.iter().filter(|o| o.name == "CxSky").collect();
+    assert_eq!(sky.len(), 1);
+    assert_eq!((sky[0].set, sky[0].binding, sky[0].kind), (0, 7, BIND_UNIFORM_BLOCK));
+    // a literal point reads the same; a macro that declares no block, or one whose point resolves to nothing, adds none
+    let lit = glsl_translate_compute(
+        "#version 460\nlayout(local_size_x = 1) in;\n#define A layout(std140, binding = 3) uniform Blk { vec4 v; }\n#define B layout(std140, binding = NOWHERE) uniform Lost { vec4 v; }\n#define C layout(location = 0)\nA;\nvoid main() {}\n",
+        &units,
+        &[],
+        0,
+        false,
+    );
+    assert_eq!(lit.error, None);
+    assert!(lit.opaques.iter().any(|o| o.name == "Blk" && o.binding == 3 && o.kind == BIND_UNIFORM_BLOCK));
+    assert!(!lit.opaques.iter().any(|o| o.name == "Lost"));
+}
+
+#[test]
 fn toolchain_probe_policy_and_include_scanner() {
     let v13 = vk_make_api_version(0, 1, 3, 0);
     assert_eq!(v13, VK_API_VERSION_1_3);

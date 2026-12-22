@@ -80,7 +80,7 @@ internal static unsafe partial class StageResources
         bytes = StageBytes(s, vw, vh);
         long total = bytes;
         for (int i = 0; i < g.Count; i++)
-            if (g.Stages[i] is { Failed: false } t && !ReferenceEquals(t, s)) total += StageBytes(t, vw, vh);
+            if (g.Stages[i] is { Failed: false, Retired: false } t && !ReferenceEquals(t, s)) total += StageBytes(t, vw, vh);
         if (total <= MaxImageBytes) return true;
         why = $"its images come to {bytes / (1024.0 * 1024.0):F1} MiB, and every native stage's together "
             + $"{total / (1024.0 * 1024.0):F1} MiB, past the budget of {MaxImageBytes / (1024 * 1024)} MiB";

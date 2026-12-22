@@ -1139,7 +1139,7 @@ pub fn parse_buoyancy_cell_milli(cell: &[u8]) -> Option<u32> {
 }
 
 #[cfg_attr(verus_keep_ghost, verifier::external_body)]
-fn trim_ascii_ws(mut s: &[u8]) -> &[u8] {
+pub(crate) fn trim_ascii_ws(mut s: &[u8]) -> &[u8] {
     while let Some(&b) = s.first() {
         if b == b' ' || b == b'\t' || b == b'\r' {
             s = &s[1..];
@@ -1158,7 +1158,7 @@ fn trim_ascii_ws(mut s: &[u8]) -> &[u8] {
 }
 
 #[cfg_attr(verus_keep_ghost, verifier::external_body)]
-fn next_2da_token<'a>(line: &'a [u8], pos: &mut usize) -> Option<&'a [u8]> {
+pub(crate) fn next_2da_token<'a>(line: &'a [u8], pos: &mut usize) -> Option<&'a [u8]> {
     let n = line.len();
     let mut i = *pos;
     while i < n && (line[i] == b' ' || line[i] == b'\t' || line[i] == b'\r') {

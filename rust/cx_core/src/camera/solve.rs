@@ -1,6 +1,6 @@
 //! Verus-verified camera gate/collision/locomotion/feedback/debounce logic and pure `#![no_std]`
 //! 3D camera, free-cam, head-tracking, and aim-assist projection math (`CameraService.cs`,
-//! `FreeCameraService.cs`, `HeadTrackService.cs`, `ActionFeedback.cs`, `AimAssist.cs`).
+//! `PhotoModeService.cs`, `HeadTrackService.cs`, `ActionFeedback.cs`, `AimAssist.cs`).
 
 use core::f32::consts::PI;
 

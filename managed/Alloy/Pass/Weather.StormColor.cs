@@ -70,7 +70,7 @@ internal static unsafe partial class Weather
     {
         G.Section("Thunderstorms");
         color = G.Text("stormcolor", "Lightning color", "auto", Tier.Advanced,
-                       help: "Tint for lightning bolts and flashes. Leave as auto to match the area, or enter a hex color, RGB values, or a color name.",
+                       help: "Tint for lightning bolts and flashes. Leave as auto to match the area (or, under the CX sky engine, the look's lightning colour), or enter a hex color, RGB values, or a color name.",
                        changed: OnStormColorKnobChanged).AllowServer();
         ApplyStormColorKnob(color.V);
     }

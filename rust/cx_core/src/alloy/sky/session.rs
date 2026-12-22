@@ -1,0 +1,339 @@
+//! The sky engine's session: the server's `sky.*` lines and the player's own (`/sky key=value`) over one
+//! [`SkyEngine`], the switch (`sky.engine` auto|on|off) and the build-failure latch. A local line overrides the
+//! server's line for the same key until `/sky clear`; the server's line is still checked and kept, so it takes over
+//! the moment the local one goes. `sky.look` and `sky.blend` both choose what draws, so a local line for either
+//! hides the server's lines for both. Keys are matched with ASCII case ignored, as the policy channel matches them.
+
+use alloc::format;
+use alloc::string::String;
+use alloc::sync::Arc;
+use alloc::vec::Vec;
+
+use super::{DirectSky, LookSet, SKY_FLOATS, SkyEngine};
+use crate::nui::cx_windows::{JsonKind, parse_json};
+
+/// The simple key, and the fields its chat forms may set.
+const SCENE: &str = "sky.scene";
+const SCENE_FIELDS: [&str; 7] = ["sun", "moon", "phase", "stars", "cover", "storm", "tint"];
+
+/// The key that holds a look.
+const LOOK: &str = "sky.look";
+
+/// The keys that choose what draws: a local line for one hides the server's lines for all of them.
+const DRAW_KEYS: [&str; 2] = ["sky.look", "sky.blend"];
+
+/// `sky.engine=auto`: the engine draws when the server drives it (`sky.driver=server`).
+pub const MODE_AUTO: u8 = 0;
+/// `sky.engine=on`: the engine draws whatever the server says.
+pub const MODE_ON: u8 = 1;
+/// `sky.engine=off`: never; the sky is what it was before the engine.
+pub const MODE_OFF: u8 = 2;
+
+/// One line as it arrived: its key (lowercased), its value, and the monotonic second it arrived at, which a
+/// rebuild replays it at so a clock or a turn keeps its phase.
+struct Line {
+    key: String,
+    value: String,
+    at: f64,
+}
+
+/// The session: one [`SkyEngine`] fed by both sets of lines.
+pub struct SkySession {
+    engine: SkyEngine,
+    mode: u8,
+    failed: bool,
+    server: Vec<Line>,
+    local: Vec<Line>,
+    /// Counts every change to the server's lines, so a reader of [`Self::server_values`] knows when to read again.
+    server_gen: u32,
+}
+
+impl Default for SkySession {
+    #[cfg_attr(verus_keep_ghost, verifier::external)]
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verifier::external)]
+fn starts_ci(key: &str, prefix: &str) -> bool {
+    key.len() >= prefix.len() && key.as_bytes()[..prefix.len()].eq_ignore_ascii_case(prefix.as_bytes())
+}
+
+/// `held` (a scene line already taken, or none) with `fields`' entries over it, as one JSON object. A field the
+/// scene does not know is refused here, so every key written back is a plain name.
+#[cfg_attr(verus_keep_ghost, verifier::external)]
+fn merge_scene(held: Option<&str>, fields: &str) -> Result<String, String> {
+    let entries = |src: &str| match parse_json(src).map(|n| n.kind) {
+        Ok(JsonKind::Obj(e)) => Ok(e),
+        Ok(_) => Err(format!("{SCENE}: not a JSON object")),
+        Err(()) => Err(format!("{SCENE}: not valid JSON")),
+    };
+    let new = entries(fields)?;
+    if let Some((k, _)) = new.iter().find(|(k, _)| !SCENE_FIELDS.contains(&k.as_str())) {
+        return Err(format!("{SCENE}: unknown field {k}"));
+    }
+    let mut out = String::from("{");
+    let mut put = |k: &str, raw: &str| {
+        if out.len() > 1 {
+            out.push(',');
+        }
+        out.push_str(&format!("\"{k}\":{raw}"));
+    };
+    if let Some(held) = held {
+        for (k, v) in entries(held)?.iter().filter(|(k, _)| !new.iter().any(|(n, _)| n == k)) {
+            put(k, v.raw(held));
+        }
+    }
+    for (k, v) in new.iter() {
+        put(k, v.raw(fields));
+    }
+    out.push('}');
+    Ok(out)
+}
+
+/// Whether a local line for `local` hides the server's line for `server`: the same key, or two keys that choose what
+/// draws. Both are lowercased already.
+#[cfg_attr(verus_keep_ghost, verifier::external)]
+fn hides(local: &str, server: &str) -> bool {
+    local == server || (DRAW_KEYS.contains(&local) && DRAW_KEYS.contains(&server))
+}
+
+/// Keep `key`'s latest line: replace it, drop it for an empty value, else append it.
+#[cfg_attr(verus_keep_ghost, verifier::external)]
+fn record(lines: &mut Vec<Line>, key: String, value: &str, at: f64) {
+    lines.retain(|l| l.key != key);
+    if !value.trim().is_empty() {
+        lines.push(Line { key, value: String::from(value), at });
+    }
+}
+
+impl SkySession {
+    #[cfg_attr(verus_keep_ghost, verifier::external)]
+    pub fn new() -> Self {
+        Self { engine: SkyEngine::new(), mode: MODE_AUTO, failed: false, server: Vec::new(), local: Vec::new(), server_gen: 0 }
+    }
+
+    /// The engine both sets of lines feed.
+    #[cfg_attr(verus_keep_ghost, verifier::external)]
+    pub fn engine(&self) -> &SkyEngine {
+        &self.engine
+    }
+
+    /// The engine, for the storm's state that is not a line (the area's weather, the fed strike, a taken request).
+    #[cfg_attr(verus_keep_ghost, verifier::external)]
+    pub fn engine_mut(&mut self) -> &mut SkyEngine {
+        &mut self.engine
+    }
+
+    /// The looks were read again (the game's resources changed): the engine draws the new set from now on. A held
+    /// `sky.look` stays held by id, so it draws the new file's look of that id, or the defaults when the file lost it.
+    #[cfg_attr(verus_keep_ghost, verifier::external)]
+    pub fn set_looks(&mut self, looks: LookSet) {
+        self.engine.set_looks(Arc::new(looks));
+    }
+
+    /// Photo mode's animation draws `sky` in place of every line until `None`. See [`SkyEngine::set_direct`].
+    #[cfg_attr(verus_keep_ghost, verifier::external)]
+    pub fn photo_direct(&mut self, sky: Option<&DirectSky>) {
+        match sky {
+            Some(d) => {
+                self.engine.set_direct(d);
+            }
+            None => self.engine.clear_direct(),
+        }
+    }
+
+    /// Photo mode's animation runs the sky's clock. See [`SkyEngine::set_sky_clock`].
+    #[cfg_attr(verus_keep_ghost, verifier::external)]
+    pub fn photo_clock(&mut self, time: Option<f64>, lapse: [f32; 2]) {
+        self.engine.set_sky_clock(time, lapse);
+    }
+
+    /// Set the switch; an unknown value is auto. Setting it again is the player's retry, so it lifts the latch.
+    #[cfg_attr(verus_keep_ghost, verifier::external)]
+    pub fn set_mode(&mut self, mode: u8) {
+        self.mode = if mode <= MODE_OFF { mode } else { MODE_AUTO };
+        self.failed = false;
+    }
+
+    /// `sky.clouds`: 0 low, 1 normal, 2 high, 3 photo.
+    #[cfg_attr(verus_keep_ghost, verifier::external)]
+    pub fn set_clouds(&mut self, quality: u8) {
+        self.engine.live_mut().clouds = Some(quality);
+    }
+
+    #[cfg_attr(verus_keep_ghost, verifier::external)]
+    pub fn mode(&self) -> u8 {
+        self.mode
+    }
+
+    /// The engine program would not build: draw the old sky until the switch is set again or the device is new.
+    #[cfg_attr(verus_keep_ghost, verifier::external)]
+    pub fn fail(&mut self) {
+        self.failed = true;
+    }
+
+    /// A new device: the next frame may try the build again.
+    #[cfg_attr(verus_keep_ghost, verifier::external)]
+    pub fn unfail(&mut self) {
+        self.failed = false;
+    }
+
+    #[cfg_attr(verus_keep_ghost, verifier::external)]
+    pub fn failed(&self) -> bool {
+        self.failed
+    }
+
+    /// Does the engine draw the sky this frame? Off, or latched failed: no. On: yes. Auto: when the server drives it.
+    #[cfg_attr(verus_keep_ghost, verifier::external)]
+    pub fn engine_on(&self) -> bool {
+        !self.failed && (self.mode == MODE_ON || (self.mode == MODE_AUTO && self.engine.driver_on()))
+    }
+
+    /// The server's line. Checked whether or not a local line hides it: a refusal is the server's to see.
+    #[cfg_attr(verus_keep_ghost, verifier::external)]
+    pub fn server_apply(&mut self, key: &str, value: &str, now: f64) -> Result<(), String> {
+        let key = key.to_ascii_lowercase();
+        if self.local.iter().any(|l| hides(&l.key, &key)) {
+            SkyEngine::with_looks(self.engine.looks().clone()).apply(&key, value, now)?;
+        } else {
+            self.engine.apply(&key, value, now)?;
+        }
+        record(&mut self.server, key, value, now);
+        self.server_gen = self.server_gen.wrapping_add(1);
+        Ok(())
+    }
+
+    /// The server released every key under `prefix`: a local line there still stands.
+    #[cfg_attr(verus_keep_ghost, verifier::external)]
+    pub fn server_release(&mut self, prefix: &str) {
+        self.server.retain(|l| !starts_ci(&l.key, prefix));
+        self.server_gen = self.server_gen.wrapping_add(1);
+        self.engine.release(prefix);
+        for l in self.local.iter().filter(|l| starts_ci(&l.key, prefix)) {
+            let _ = self.engine.apply(&l.key, &l.value, l.at);
+        }
+    }
+
+    /// The server's policy was cleared (a new login): its lines go, the player's stay.
+    #[cfg_attr(verus_keep_ghost, verifier::external)]
+    pub fn server_clear(&mut self) {
+        self.server.clear();
+        self.server_gen = self.server_gen.wrapping_add(1);
+        self.rebuild();
+    }
+
+    /// Changes whenever the server's lines change (a line, a release, a clear).
+    #[cfg_attr(verus_keep_ghost, verifier::external)]
+    pub fn server_generation(&self) -> u32 {
+        self.server_gen
+    }
+
+    /// The profile values the server's lines alone draw (no local line over them), packed into `out` (resized to
+    /// [`SKY_FLOATS`]). Builds an engine of its own, so it is for an edit, not for every frame.
+    #[cfg_attr(verus_keep_ghost, verifier::external)]
+    pub fn server_values(&self, out: &mut Vec<f32>) {
+        let mut e = SkyEngine::with_looks(self.engine.looks().clone());
+        for l in self.server.iter() {
+            if e.apply(&l.key, &l.value, l.at).is_err() && l.key == LOOK {
+                e.hold_look(&l.value);
+            }
+        }
+        out.resize(SKY_FLOATS, 0.0);
+        e.pack(0.0, out);
+    }
+
+    /// The player's own line, through the same parse as the server's. An empty value drops the local line and lets
+    /// the server's take over again.
+    #[cfg_attr(verus_keep_ghost, verifier::external)]
+    pub fn local_apply(&mut self, key: &str, value: &str, now: f64) -> Result<(), String> {
+        let key = key.trim().to_ascii_lowercase();
+        if value.trim().is_empty() {
+            if !self.local.iter().any(|l| l.key == key) {
+                return Err(format!("{key}: no local line to drop"));
+            }
+            self.local.retain(|l| l.key != key);
+            self.rebuild();
+            return Ok(());
+        }
+        self.engine.apply(&key, value, now)?;
+        let draws = DRAW_KEYS.contains(&key.as_str());
+        record(&mut self.local, key, value, now);
+        if draws {
+            // the server's sky.look or sky.blend may be in the engine still; this line hides both
+            self.rebuild();
+        }
+        Ok(())
+    }
+
+    /// The player's chat forms (`/sky sun 180 30`): `fields`, a JSON object of `sky.scene` fields, merged into the
+    /// local `sky.scene` line, each field replacing the one it names and the rest kept. The merged line is checked
+    /// whole; refused, nothing changes.
+    #[cfg_attr(verus_keep_ghost, verifier::external)]
+    pub fn local_scene(&mut self, fields: &str, now: f64) -> Result<(), String> {
+        let held = self.local.iter().find(|l| l.key == SCENE).map(|l| l.value.as_str());
+        let merged = merge_scene(held, fields)?;
+        self.local_apply(SCENE, &merged, now)
+    }
+
+    /// `/sky clear`: every local line goes; the server's lines stand as they arrived.
+    #[cfg_attr(verus_keep_ghost, verifier::external)]
+    pub fn local_clear(&mut self) {
+        self.local.clear();
+        self.rebuild();
+    }
+
+    /// The keys the player holds, in the order they were set.
+    #[cfg_attr(verus_keep_ghost, verifier::external)]
+    pub fn local_keys(&self) -> impl Iterator<Item = &str> {
+        self.local.iter().map(|l| l.key.as_str())
+    }
+
+    /// The engine rebuilt from the lines kept: the server's that no local line hides, then the player's, each at the
+    /// second it arrived. A line that was taken once is taken again, so nothing here is refused, except a `sky.look`
+    /// whose look a reread file lost: that one stays held by id and draws the defaults, as it did before the rebuild.
+    #[cfg_attr(verus_keep_ghost, verifier::external)]
+    fn rebuild(&mut self) {
+        let live = self.engine.live;
+        let mut fresh = SkyEngine::with_looks(self.engine.looks().clone());
+        fresh.keep_direct(&mut self.engine);
+        fresh.live = live;
+        self.engine = fresh;
+        let lines = self.server.iter().filter(|s| !self.local.iter().any(|l| hides(&l.key, &s.key))).chain(self.local.iter());
+        for l in lines {
+            if self.engine.apply(&l.key, &l.value, l.at).is_err() && l.key == LOOK {
+                self.engine.hold_look(&l.value);
+            }
+        }
+    }
+
+    /// `/sky`'s line: the engine's status, the switch, and which keys are local.
+    #[cfg_attr(verus_keep_ghost, verifier::external)]
+    pub fn status(&self, now: f64) -> String {
+        let mode = match self.mode {
+            MODE_ON => "on",
+            MODE_OFF => "off",
+            _ => "auto",
+        };
+        let mut s = format!(
+            "{}; engine {} (sky.engine={mode}{})",
+            self.engine.status(now),
+            if self.engine_on() { "drawing" } else { "idle" },
+            if self.failed { ", failed to build" } else { "" }
+        );
+        if self.engine.direct_on() {
+            s.push_str("; photo mode's animation draws over the lines");
+        }
+        if self.local.is_empty() {
+            s.push_str("; local: none");
+        } else {
+            s.push_str("; local:");
+            for l in self.local.iter() {
+                s.push(' ');
+                s.push_str(&l.key);
+            }
+        }
+        s
+    }
+}

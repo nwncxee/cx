@@ -1,0 +1,4 @@
+sky.driver=server
+sky.clock={"hour":14}
+sky.scene={"cover":0.95,"storm":1}
+sky.look=default

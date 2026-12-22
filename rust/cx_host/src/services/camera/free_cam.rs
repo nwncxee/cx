@@ -1,4 +1,4 @@
-//! Pure-Rust free camera service (`managed/Services/Camera/FreeCameraService.cs`).
+//! Pure-Rust photo mode camera (the free camera, `managed/Services/Camera/PhotoModeService.cs`).
 //!
 //! Chains `WinMessageHandler` at priority 110, moves/rolls the detached camera with the
 //! engine's own drive keys + Space/C/Z/X + right-drag look, enforces server/knob leash,
@@ -66,14 +66,14 @@ const STRAFE_R: usize = 5;
 const TURN_PER_PX: f32 = -288.0;
 const TILT_PER_PX: f32 = -121.5;
 
-static FREE_ENABLED: KnobRef = KnobRef::new(b"free.enabled");
-static FREE_EXIT_ON_COMBAT: KnobRef = KnobRef::new(b"free.exitoncombat");
-static FREE_SPEED: KnobRef = KnobRef::new(b"free.speed");
-static FREE_LEASH: KnobRef = KnobRef::new(b"free.leash");
-static FREE_FOV: KnobRef = KnobRef::new(b"free.fov");
-static FREE_SENS: KnobRef = KnobRef::new(b"free.sens");
-static FREE_TURN: KnobRef = KnobRef::new(b"free.turn");
-static FREE_ROLL: KnobRef = KnobRef::new(b"free.roll");
+static FREE_ENABLED: KnobRef = KnobRef::new(b"photo.enabled");
+static FREE_EXIT_ON_COMBAT: KnobRef = KnobRef::new(b"photo.exitoncombat");
+static FREE_SPEED: KnobRef = KnobRef::new(b"photo.speed");
+static FREE_LEASH: KnobRef = KnobRef::new(b"photo.leash");
+static FREE_FOV: KnobRef = KnobRef::new(b"photo.fov");
+static FREE_SENS: KnobRef = KnobRef::new(b"photo.sens");
+static FREE_TURN: KnobRef = KnobRef::new(b"photo.turn");
+static FREE_ROLL: KnobRef = KnobRef::new(b"photo.roll");
 
 pub type NoticeCb = unsafe extern "C" fn(why: u8, leash_r: f32, server_max: f32, gate: u8);
 /// The host's toggle: it calls [`toggle`] and shows the player the outcome.
@@ -104,10 +104,16 @@ struct FreeCamState {
     my: i32,
     entries: i32,
     leash_hits: i32,
-    /// SDL keycode of `free.togglekey`; 0 = unbound.
+    /// SDL keycode of `photo.togglekey`; 0 = unbound.
     toggle_code: i32,
-    /// SDL keycodes of `free.{up,down,rollleft,rollright}key`; 0 = unbound.
+    /// SDL keycodes of `photo.{up,down,rollleft,rollright}key`; 0 = unbound.
     flight_codes: [i32; FLIGHT_KEY_COUNT],
+    /// SDL keycode of `photo.panelkey`, which hides and shows the photo mode toolset; 0 = unbound.
+    panel_code: i32,
+    /// SDL keycode of `photo.playkey`, which plays and pauses the sky animation, toolset hidden or not; 0 = unbound.
+    play_code: i32,
+    /// The toolset is hidden (`photo.panelkey` or its own button): every entry starts it shown.
+    panel_hidden: bool,
 }
 
 impl FreeCamState {
@@ -139,6 +145,9 @@ impl FreeCamState {
             leash_hits: 0,
             toggle_code: 0,
             flight_codes: [b' ' as i32, b'c' as i32, b'z' as i32, b'x' as i32],
+            panel_code: b'\t' as i32,
+            play_code: b'p' as i32,
+            panel_hidden: false,
         }
     }
 
@@ -194,7 +203,7 @@ pub struct FreeCamToggleResult {
     /// 0 = turned off, 1 = entered, 2 = refused.
     pub outcome: u8,
     /// Refusal code when `outcome == 2`:
-    /// 0 = not armed, 1 = not live camera, 2 = camera gate up, 3 = no creature, 4 = in combat, 5 = no world camera, 6 = disabled (`free.enabled = 0`).
+    /// 0 = not armed, 1 = not live camera, 2 = camera gate up, 3 = no creature, 4 = in combat, 5 = no world camera, 6 = disabled (`photo.enabled = 0`).
     pub refusal_kind: u8,
     pub gate: u8,
     pub leash_r: f32,
@@ -419,9 +428,9 @@ const fn toggle_key_hit(code: i32, sym: i32) -> bool {
     code != 0 && sym == code
 }
 
-/// Handles a press of `free.togglekey`, entering or leaving the free camera. Returns true when
+/// Handles a press of `photo.togglekey`, entering or leaving photo mode. Returns true when
 /// the event was the toggle key's and is swallowed (its repeats too, so a held key fires once and
-/// never reaches the key's stock binding). Typing, a CX keyboard owner or `free.enabled` off
+/// never reaches the key's stock binding). Typing, a CX keyboard owner or `photo.enabled` off
 /// leaves the key alone.
 unsafe fn toggle_key_press(ev: isize) -> bool {
     let code = STATE.lock().toggle_code;
@@ -526,6 +535,19 @@ unsafe extern "C" fn on_win_message(ev: isize) -> i32 {
                 if down && rep == 0 {
                     leave(WHY_USER);
                 }
+                return 0;
+            }
+            if !chat_busy && toggle_key_hit(STATE.lock().panel_code, sym) {
+                if down && rep == 0 {
+                    let mut st = STATE.lock();
+                    st.panel_hidden = !st.panel_hidden;
+                }
+                return 0;
+            }
+            if !chat_busy
+                && toggle_key_hit(STATE.lock().play_code, sym)
+                && crate::services::alloy::sky_engine::photo_anim_key_press(down && rep == 0)
+            {
                 return 0;
             }
             if (sc == SC_LSHIFT || sc == SC_RSHIFT) && (!chat_busy || !down) {
@@ -775,6 +797,7 @@ pub fn toggle() -> FreeCamToggleResult {
         st.ate = 0;
         st.we_hid_ui = hid_ui;
         st.entries += 1;
+        st.panel_hidden = false;
     }
     PENDING_WHY.store(WHY_NONE, Ordering::Release);
     ACTIVE.store(true, Ordering::Release);
@@ -832,12 +855,39 @@ pub fn set_toggle_cb(cb: Option<ToggleCb>) {
     store_opt_fn(&TOGGLE_CB, cb);
 }
 
-/// Binds `free.togglekey` to SDL keycode `code`; 0 unbinds it.
+/// Binds `photo.togglekey` to SDL keycode `code`; 0 unbinds it.
 pub fn set_toggle_key(code: i32) {
     STATE.lock().toggle_code = code.max(0);
 }
 
-/// Binds `free.{up,down,rollleft,rollright}key` to SDL keycodes; 0 unbinds a slot.
+/// Binds `photo.panelkey` to SDL keycode `code`; 0 unbinds it (the toolset's own button still hides it).
+pub fn set_panel_key(code: i32) {
+    STATE.lock().panel_code = code.max(0);
+}
+
+/// Binds `photo.playkey` to SDL keycode `code`; 0 unbinds it (the strip's own button still plays).
+pub fn set_play_key(code: i32) {
+    STATE.lock().play_code = code.max(0);
+}
+
+/// Whether the toolset was hidden this photo mode session.
+#[inline]
+pub fn panel_hidden() -> bool {
+    STATE.lock().panel_hidden
+}
+
+/// Hides or shows the toolset (its own hide button); the next entry shows it again.
+pub fn set_panel_hidden(hidden: bool) {
+    STATE.lock().panel_hidden = hidden;
+}
+
+/// Photo mode is on and its toolset is up: the cursor stays visible for it.
+#[inline]
+pub fn panel_shown() -> bool {
+    active() && !panel_hidden()
+}
+
+/// Binds `photo.{up,down,rollleft,rollright}key` to SDL keycodes; 0 unbinds a slot.
 pub fn set_flight_keys(up: i32, down: i32, roll_l: i32, roll_r: i32) {
     let mut st = STATE.lock();
     st.flight_codes = [up.max(0), down.max(0), roll_l.max(0), roll_r.max(0)];
@@ -858,7 +908,7 @@ pub fn init(ctx: &mut HostContext<'_>) -> bool {
             SymId::GuiInGameToggleOff,
             SymId::GuiInGameUnToggleOff,
         ],
-        "FreeCamera",
+        "PhotoMode",
     ) {
         return false;
     }
@@ -869,7 +919,7 @@ pub fn init(ctx: &mut HostContext<'_>) -> bool {
     );
     NEXT_WIN_MSG.store(next.cast::<c_void>(), Ordering::Release);
     if next.is_null() {
-        ctx.log.info("FreeCamera: standing down (WinMessageHandler chain refused)");
+        ctx.log.info("PhotoMode: standing down (WinMessageHandler chain refused)");
         return false;
     }
     let _ = ctx.frames.register_native(
@@ -877,14 +927,14 @@ pub fn init(ctx: &mut HostContext<'_>) -> bool {
         51,
         on_frame_end,
         0,
-        "FreeCamera",
+        "PhotoMode",
     );
     let keymap_ok = ctx.builds.require_classes(&KEYMAP_CLASSES);
     let mut st = STATE.lock();
     st.keymap_ok = keymap_ok;
     st.armed = true;
     drop(st);
-    ctx.log.info("FreeCamera: ready (/free enter)");
+    ctx.log.info("PhotoMode: ready (/photomode or /pm)");
     true
 }
 
@@ -907,7 +957,7 @@ mod tests {
     fn free_enabled_gates_toggle_and_leaves_active_cam() {
         let _guard = TEST_LOCK.lock();
         reset_for_test();
-        let _ = knobs::bind_bool(b"free.enabled", false, true);
+        let _ = knobs::bind_bool(b"photo.enabled", false, true);
         let refused = toggle();
         assert_eq!(refused.outcome, 2);
         assert_eq!(refused.refusal_kind, 6);
@@ -918,7 +968,7 @@ mod tests {
         assert_eq!(PENDING_WHY.load(Ordering::Acquire), WHY_DISABLED);
         assert_eq!(why_name(WHY_DISABLED), "disabled");
 
-        let _ = knobs::bind_bool(b"free.enabled", true, true);
+        let _ = knobs::bind_bool(b"photo.enabled", true, true);
         let not_armed = toggle();
         assert_eq!(not_armed.outcome, 2);
         assert_eq!(not_armed.refusal_kind, 0);
@@ -930,9 +980,9 @@ mod tests {
         let _guard = TEST_LOCK.lock();
         reset_for_test();
         assert!(exit_on_combat());
-        let _ = knobs::bind_bool(b"free.exitoncombat", false, false);
+        let _ = knobs::bind_bool(b"photo.exitoncombat", false, false);
         assert!(!exit_on_combat());
-        let _ = knobs::bind_bool(b"free.exitoncombat", true, true);
+        let _ = knobs::bind_bool(b"photo.exitoncombat", true, true);
         assert!(exit_on_combat());
         reset_for_test();
     }
@@ -948,6 +998,28 @@ mod tests {
         assert!(toggle_key_hit(code, b'f' as i32) && !toggle_key_hit(code, b'g' as i32));
         set_toggle_key(-4);
         assert_eq!(STATE.lock().toggle_code, 0, "a mouse button code binds nothing");
+        reset_for_test();
+    }
+
+    #[test]
+    fn panel_key_defaults_to_tab_and_the_toolset_shows_only_while_active() {
+        let _guard = TEST_LOCK.lock();
+        reset_for_test();
+        assert_eq!(STATE.lock().panel_code, b'\t' as i32);
+        assert!(!panel_shown(), "no toolset outside photo mode");
+        ACTIVE.store(true, Ordering::Release);
+        assert!(panel_shown());
+        set_panel_hidden(true);
+        assert!(!panel_shown() && panel_hidden());
+        set_panel_hidden(false);
+        assert!(panel_shown());
+        set_panel_key(-1);
+        assert_eq!(STATE.lock().panel_code, 0, "a mouse button code binds nothing");
+        set_panel_key(b'p' as i32);
+        assert!(toggle_key_hit(STATE.lock().panel_code, b'p' as i32));
+        assert_eq!(STATE.lock().play_code, b'p' as i32, "photo.playkey is P until it is bound");
+        set_play_key(-1);
+        assert_eq!(STATE.lock().play_code, 0, "a mouse button code binds nothing");
         reset_for_test();
     }
 

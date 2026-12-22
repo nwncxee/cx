@@ -14,6 +14,9 @@ public sealed partial class KnobGroup
 {
     /// <summary>The key prefix, submenu id and chat command: <c>grass</c>.</summary>
     public string Name { get; }
+    /// <summary>The name a renamed group had (<c>free</c> for <c>photo</c>), or null: a chat alias and a second policy
+    /// key per knob.</summary>
+    public string? Formerly { get; }
     public string Category { get; }
     public string Submenu { get; }
     /// <summary>Submenu header text; a group with no master says why here.</summary>
@@ -32,6 +35,10 @@ public sealed partial class KnobGroup
     /// <summary>The group's diagnostic line: bare <c>/&lt;group&gt;</c> and <c>/knobs</c> print it instead of every
     /// row's value when set. Never the panel's -- counters and engine state are developer text.</summary>
     public Func<string>? Status;
+    /// <summary>A form of the group's command the generated handler does not know (<c>/sky clear</c>,
+    /// <c>/sky key=value</c>): given the whole trimmed argument string, it answers with a line, or null to leave the
+    /// argument to the generated forms. Asked after the bare form, before any knob is looked up.</summary>
+    public Func<string, string?>? Extra;
     /// <summary>The line the settings panel shows atop the group's rows, written for a player ("Approved on this
     /// server: …"). Null for almost every group; a group with no rows and no panel status has no submenu.</summary>
     public Func<string>? PanelStatus;
@@ -73,29 +80,34 @@ public sealed partial class KnobGroup
     /// <summary>Declare a group. <paramref name="master"/> labels <c>&lt;group&gt;.enabled</c>, the first row, User
     /// tier (so <paramref name="masterHelp"/> is required); a <paramref name="masterTier"/> below User keeps that
     /// switch in chat and <c>cx.cfg</c> only. <paramref name="parent"/> names another group's master by KEY, later
-    /// if need be; groups sharing a <paramref name="submenu"/> sit under their <paramref name="title"/> in <paramref name="order"/>.</summary>
+    /// if need be; groups sharing a <paramref name="submenu"/> sit under their <paramref name="title"/> in <paramref name="order"/>.
+    /// <paramref name="formerly"/> is the name a renamed group had: its chat command and a server's policy keys
+    /// under it (<c>&lt;formerly&gt;.&lt;knob&gt;</c>) still reach the same knobs. An older <c>cx.cfg</c>'s keys are
+    /// <see cref="Settings"/>' to carry over, as retired keys.</summary>
     public static KnobGroup Declare(string name, string category, string submenu, string? master = null,
                                     string? masterHelp = null, bool masterDefault = true,
                                     Effect masterEffect = Effect.Live, Action? masterChanged = null,
                                     string? parent = null, string header = "", Tier masterTier = Tier.User,
-                                    int order = 0, string? title = null, bool alloyOnly = false)
+                                    int order = 0, string? title = null, bool alloyOnly = false, string? formerly = null)
         => new(name, category, submenu, master, masterHelp, masterDefault, masterEffect, masterChanged, parent, header,
-               register: true, masterTier, order, title, alloyOnly);
+               register: true, masterTier, order, title, alloyOnly, formerly);
 
     internal KnobGroup(string name, string category, string submenu, string? master, string? masterHelp,
                        bool masterDefault, Effect masterEffect, Action? masterChanged, string? parent,
                        string header, bool register, Tier masterTier = Tier.User, int order = 0, string? title = null,
-                       bool alloyOnly = false)
+                       bool alloyOnly = false, string? formerly = null)
     {
         Name = name.ToLowerInvariant(); Category = category; Submenu = submenu; ParentKey = parent; Header = header;
         Registered = register; Order = order; Title = title ?? submenu; AlloyOnly = alloyOnly;
+        Formerly = formerly?.ToLowerInvariant();
         if (register)
             lock (_all) _all.Add(this);
         if (master != null)
             Master = Toggle("enabled", master, masterDefault, masterTier, masterEffect, masterHelp, masterChanged);
         if (register)
             CommandRegistry.Global.Register("/" + Name,
-                $"report or set the {Submenu} knobs; /{Name} <knob> <value>, /{Name} reset", Command);
+                $"report or set the {Submenu} knobs; /{Name} <knob> <value>, /{Name} reset", Command,
+                Formerly != null ? new[] { "/" + Formerly } : Array.Empty<string>());
     }
 
     /// <summary>Knobs declared after this carry <paramref name="name"/> as their section header.</summary>
@@ -251,6 +263,12 @@ public sealed partial class KnobGroup
             {
                 if (_byKey.ContainsKey(k.Key)) Violation($"{k.Key} declared twice");
                 _byKey[k.Key] = k;
+                if (Formerly != null)
+                {
+                    k.FormerKey = Formerly + "." + k.Name;
+                    if (_byKey.ContainsKey(k.FormerKey)) Violation($"{k.FormerKey} (a former name) declared twice");
+                    _byKey[k.FormerKey] = k;
+                }
             }
         return k;
     }
@@ -310,13 +328,14 @@ public sealed partial class KnobGroup
     {
         string[] a = args.Split(' ', 2, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
         if (a.Length == 0 || Settable() == 0) return $"[{Name}] {Bare()}";
+        if (Extra?.Invoke(args.Trim()) is { } extra) return $"[{Name}] {extra}";
         if (a[0] == "reset" && a.Length == 1)
         {
             Reset();
             return $"[{Name}] reset -> {Bare()}";
         }
         Knob? k = Get(a[0]);
-        if (k == null || k.Tier == Tier.Hidden) return $"[{Name}] unknown knob \"{a[0]}\" -- try {Names()}";
+        if (k == null || !Spoken(k)) return $"[{Name}] unknown knob \"{a[0]}\" -- try {Names()}";
         if (k is KnobButton b)
         {
             b.Press();
@@ -351,9 +370,12 @@ public sealed partial class KnobGroup
     {
         var sb = new StringBuilder();
         for (int i = 0; i < _knobs.Count; i++)
-            if (_knobs[i].Tier != Tier.Hidden) sb.Append(sb.Length == 0 ? "" : ", ").Append(_knobs[i].Name);
+            if (Spoken(_knobs[i])) sb.Append(sb.Length == 0 ? "" : ", ").Append(_knobs[i].Name);
         return sb.ToString();
     }
+
+    /// <summary>Whether the group's command answers to this knob: Hidden state and a panel-only button do not.</summary>
+    private static bool Spoken(Knob k) => k.Tier != Tier.Hidden && k is not KnobButton { PanelOnly: true };
 
     /// <summary>The <c>/knobs</c> walk: groups in declaration order, one <see cref="Knob.Describe"/> line each.
     /// Hidden state has no surface, so it is not here either.</summary>

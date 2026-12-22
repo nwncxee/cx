@@ -12,6 +12,7 @@ span from its count row and a NativeBuffer<T> from its allocation.
 A count here is a FLOOR, not the file's total: the type has to be written out to be counted, so the
 target-typed `new(p, n)` in an argument or an initialiser is invisible to a regex and needs the compiler.
 """
+import os
 import re
 import subprocess
 import sys
@@ -54,6 +55,8 @@ def args_of(text, at):
 
 files = subprocess.run(["git", "ls-files", "--cached", "--others", "--exclude-standard", "managed"],
                        capture_output=True, text=True).stdout.split()
+# An index entry deleted from the working tree (a rename not yet staged) has no text to scan.
+files = [f for f in files if os.path.isfile(f)]
 for f in sorted(files):
     if not f.endswith(".cs") or f.startswith("managed/Framework/"):
         continue

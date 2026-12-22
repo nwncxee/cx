@@ -76,6 +76,9 @@ public abstract class Knob
     /// <summary>When non-null, a modal key scope (e.g. <c>"free"</c>) that only clashes with other keys in the same
     /// scope or the same <see cref="Group"/>, rather than normal-play keybinds.</summary>
     internal string? KeyScope;
+    /// <summary>The key this knob had before its group was renamed (<see cref="KnobGroup.Formerly"/>), or null: a
+    /// server's policy line may still name it.</summary>
+    internal string? FormerKey;
     /// <summary>A press-to-bind row that takes keys only: a thumb button leaves it waiting, for a reader that reads no mouse button.</summary>
     internal bool KeysOnly;
     /// <summary>A press-to-bind row that accepts modifier chords (Ctrl/Shift/Alt + key or Mouse1-5): holding a modifier
@@ -628,6 +631,9 @@ public sealed class KnobButton : ValuelessKnob
     /// <summary>When set and false, the panel greys the row and ignores its press (spec §4.5's Bind row outside a
     /// session); chat still presses, so the action guards itself. Read per frame: must not allocate.</summary>
     public Func<bool>? Enabled;
+    /// <summary>The button is the panel's alone: <c>/&lt;group&gt; &lt;button&gt;</c> does not press it and no listing of
+    /// the group's words names it. For an action with a command of its own.</summary>
+    public bool PanelOnly;
 
     internal KnobButton(KnobGroup group, string name, string label, Tier tier, string section, string help, Action press, bool confirm)
         : base(group, name, label, KnobKind.Button, tier, section, help)

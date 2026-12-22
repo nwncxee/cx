@@ -328,6 +328,36 @@ fn builtins_rewrite(src: &str) -> (String, bool) {
     (s, draw_params)
 }
 
+/// The uniform blocks `src` declares through a macro: a line `#define NAME layout(.. binding = B ..) uniform Block {`,
+/// with `B` a literal or a `#define` of one. A stage hosted through the content translator declares a block this
+/// way so that translator leaves it alone; the statement scan sees only `NAME;`, so without this the block is in the
+/// compiled module and in no opaque list, and nothing binds it.
+#[cfg_attr(verus_keep_ghost, verifier::external)]
+fn macro_uniform_blocks(src: &str) -> Vec<(String, u32)> {
+    let mut out: Vec<(String, u32)> = Vec::new();
+    for line in src.lines() {
+        let Some(rest) = line.trim_start().strip_prefix("#define") else { continue };
+        let rest = rest.trim_start();
+        let name_len = rest.bytes().take_while(|&b| is_ident_cont(b)).count();
+        let Some(body) = rest[name_len..].trim_start().strip_prefix("layout") else { continue };
+        let Some(body) = body.trim_start().strip_prefix('(') else { continue };
+        let Some(close) = body.find(')') else { continue };
+        let Some(decl) = body[close + 1..].trim_start().strip_prefix("uniform") else { continue };
+        let decl = decl.trim_start();
+        let block_len = decl.bytes().take_while(|&b| is_ident_cont(b)).count();
+        if block_len == 0 || !decl[block_len..].trim_start().starts_with('{') {
+            continue;
+        }
+        let Some(word) = extract_layout_qual_word(&body[..close], "binding") else { continue };
+        let Some(b) = glsl_resolve_int(word, src).and_then(|v| u32::try_from(v).ok()) else { continue };
+        let block = decl[..block_len].to_string();
+        if !out.iter().any(|(n, _)| *n == block) {
+            out.push((block, b));
+        }
+    }
+    out
+}
+
 /// Resolve a decimal literal, `#define NAME N`, or `const u?int NAME = N` inside `src`.
 #[cfg_attr(verus_keep_ghost, verifier::external)]
 pub fn glsl_resolve_int(expr: &str, src: &str) -> Option<i32> {
@@ -1023,6 +1053,9 @@ fn emit_stage(
     let mut reserved: BTreeSet<i32> = BTreeSet::new();
     let mut pending: Vec<(Stmt, Decl)> = Vec::new();
 
+    for (name, binding) in macro_uniform_blocks(src) {
+        add_opaque(r, GlslOpaqueOut { name: name.clone(), ty: name, set: 0, binding, kind: BIND_UNIFORM_BLOCK });
+    }
     for st in stmts {
         let Some(d) = parse_decl(st) else {
             continue;

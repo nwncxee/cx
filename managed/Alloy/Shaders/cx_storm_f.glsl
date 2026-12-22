@@ -11,6 +11,7 @@ uniform vec3 uFlashTail;   // linear deep saturated outer-halo colour
 uniform vec2 uScreen;
 uniform vec4 uSkyGrade;    // (skyRaw01, exposure, tmKnee, acesMix)
 uniform int uSkyTone;      // Post.Tonemap mode for bare-sky continuity under Post.SkyRaw
+uniform int uBoltFar;      // 1 under the CX sky engine: the strike is kilometres off, behind everything the area draws
 
 in vec2 vLocal;
 in float vHalfBody;
@@ -59,6 +60,8 @@ void main()
     float rawD = texture(uSceneDepth, screenUv).r;
     if (rawD > 0.0)
     {
+        // drawn at a stand-in distance, so the depths do not compare: a far cliff would cut the channel in pieces
+        if (uBoltFar != 0) discard;
         float sceneZ = CxSceneViewZ(screenUv);
         float gap = sceneZ - vViewZ;
         if (gap <= 0.0) discard;

@@ -9,11 +9,13 @@
 # to a seam BufferBinding (uniform or storage; managed/Rhi/'s own self-check exempt).
 cd "$(dirname "$0")/../.." || exit 2
 python3 - <<'EOF' || exit 1
-import re, subprocess, sys
+import os, re, subprocess, sys
 slots = open("managed/Alloy/Core/SsboSlots.cs").read()
 budget = int(re.search(r"const uint Budget = (\d+);", slots).group(1))
 files = subprocess.run(["git", "ls-files", "--cached", "--others", "--exclude-standard", "managed"],
                        capture_output=True, text=True).stdout.split()
+# An index entry deleted from the working tree (a rename not yet staged) has no text to scan.
+files = [f for f in files if os.path.isfile(f)]
 bad = []
 for f in files:
     if not f.endswith((".cs", ".glsl")): continue

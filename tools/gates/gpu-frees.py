@@ -12,6 +12,7 @@ the engine's renderer, the files CX0003 lists.
 Those own their objects for the session and never free one, so the census is empty and the shrink-only
 ratchet refuses every site it finds.
 """
+import os
 import re
 import subprocess
 import sys
@@ -20,6 +21,8 @@ SITE = re.compile(r"\bGl\.Delete(?:Textures|Buffers|Framebuffers|VertexArrays|Re
 
 files = subprocess.run(["git", "ls-files", "--cached", "--others", "--exclude-standard", "managed"],
                        capture_output=True, text=True).stdout.split()
+# An index entry deleted from the working tree (a rename not yet staged) has no text to scan.
+files = [f for f in files if os.path.isfile(f)]
 for f in sorted(files):
     if not f.endswith(".cs"):
         continue

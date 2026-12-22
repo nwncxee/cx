@@ -19,6 +19,7 @@ nav = [
     { "Spellbook, Quickcast & Spell Radial" = "getting-started/spellbook.md" },
     { "Action Queue & Effects List" = "getting-started/hud-panels.md" },
     { "Area Map & Minimap" = "getting-started/map.md" },
+    { "Photo Mode" = "getting-started/photo-mode.md" },
   ] },
   { "Mods, Assets & Graphics" = [
     { "Mod & Asset Manager" = "assets/mod-manager.md" },
@@ -37,6 +38,9 @@ nav = [
     { "Replacing Game Tooltips" = "server/replacing-game-tooltips.md" },
     { "Model Views & Paperdolls" = "server/model-views.md" },
     { "Area Map & Minimap" = "server/map-and-minimap.md" },
+    { "Sky Engine" = "server/sky-engine.md" },
+    { "Sky Engine Field Reference" = "server/sky-engine-fields.md" },
+    { "Sky Engine Looks" = "server/sky-engine-looks.md" },
     { "Example: Character Creator" = "server/character-creator-example.md" },
     { "Server Settings (NWScript)" = "server/server-settings-nwscript.md" },
     { "Server Settings (C# / Anvil)" = "server/server-settings-anvil.md" },

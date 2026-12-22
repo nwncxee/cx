@@ -92,7 +92,7 @@ mod tests {
     #[test]
     fn the_mirrors_have_their_sizes() {
         assert_eq!(cxrs_alloy_colour_abi_size(0), 8);
-        assert_eq!(cxrs_alloy_colour_abi_size(1), 1144);
+        assert_eq!(cxrs_alloy_colour_abi_size(1), 1168);
         assert_eq!(cxrs_alloy_colour_abi_size(2), 32);
         assert_eq!(cxrs_alloy_colour_abi_size(3), 0);
     }

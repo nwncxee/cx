@@ -1682,7 +1682,7 @@ internal static unsafe class SymbolMap
     public const string SdlGetWindowGrab = "SDL_GetWindowGrab";
     /// <summary><c>CGuiInGame::ToggleOff()</c> @0x66dda0 / <c>UnToggleOff()</c> @0x66e930 -- the engine's own
     /// hide/show of the whole in-game GUI (every panel, quick chat, the NUI scope), the pair the server's
-    /// Cutscene_HideGui message (major 0x33 minor 7) and <c>SetCutsceneMode</c> call. The free camera
+    /// Cutscene_HideGui message (major 0x33 minor 7) and <c>SetCutsceneMode</c> call. Photo mode
     /// hides the UI through exactly these; <c>this</c> = <c>CClientExoAppInternal+0x90</c>.</summary>
     [Fn("void(CGuiInGame this)")]
     public const string GuiInGameToggleOff = "_ZN10CGuiInGame9ToggleOffEv";

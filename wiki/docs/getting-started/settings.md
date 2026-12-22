@@ -64,7 +64,7 @@ To pin a window to a specific corner, edge, or centre instead of **Auto**:
 
 ## When a setting is greyed out
 
-A multiplayer server — or a single-player module's area variables — can temporarily lock certain Graphics, Interface, or Controls settings for the current area or play session (such as setting area fog or disabling free camera for balance).
+A multiplayer server — or a single-player module's area variables — can temporarily lock certain Graphics, Interface, or Controls settings for the current area or play session (such as setting area fog or disabling photo mode for balance).
 
 When that happens:
 

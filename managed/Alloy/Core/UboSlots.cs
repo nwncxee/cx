@@ -35,6 +35,12 @@ internal static class UboSlots
     /// own block.</summary>
     internal const uint Loose = 4;
 
+    /// <summary>The sky engine's CxSky block (cx_se_block.glsl): the blended sky profile and the sky state the engine
+    /// resolves each frame. Owned outright like the persistent points, so the dome and every pass it dispatches read
+    /// it without a rebind. The GLSL writes it as <c>binding = CX_SKY_BINDING</c>, a macro cx_se_lib.glsl defines
+    /// ahead of the block; <see cref="Check"/> resolves the macro and holds it to this point.</summary>
+    internal const uint Sky = 7;
+
     /// <summary>Every block name the GLSL declares, the point C# binds it on, and -- on a shared point -- every
     /// text allowed to declare it. The list is the one net for the hazard a text-at-a-time scan cannot see:
     /// two blocks on one point inside one program both source that point's buffer, and nothing in the GLSL
@@ -46,6 +52,7 @@ internal static class UboSlots
         ["CxEngine"] = (Engine, []),
         ["CxImpulses"] = (Impulses, []),
         ["CxFluid"] = (Fluid, []),
+        ["CxSky"] = (Sky, []),
         ["CxCull"] = (Cull, ["cx_cullblk.glsl", "cx_cull_c.glsl", "cx_cullsort_c.glsl"]),
         ["CxDeferred"] = (Deferred, ["cx_defblk.glsl", "cx_deferred_cs.glsl", "cx_defsun_cs.glsl", "cx_oitfol_cs.glsl", "cx_moverdebt.glsl", "cx_moverapply.glsl", "cx_airdust_cs.glsl",
                                    "cx_airdustup.glsl"]),
@@ -56,9 +63,27 @@ internal static class UboSlots
     };
 
     /// <summary>A uniform block's declaration: std140, scalar block layout, or the macro a block whose layout
-    /// follows the device takes its qualifier from.</summary>
+    /// follows the device takes its qualifier from. The point is a literal or a macro (<see cref="Point"/>).</summary>
     private static readonly Regex Decl =
-        new(@"layout\((?:std140|scalar|" + VkGlsl.LayoutMacro + @"),\s*binding\s*=\s*(\d+)\)\s*uniform\s+(\w+)");
+        new(@"layout\((?:std140|scalar|" + VkGlsl.LayoutMacro + @"),\s*binding\s*=\s*(\w+)\)\s*uniform\s+(\w+)");
+
+    /// <summary>The point a declaration names: its literal, or the value the last <c>#define NAME &lt;digits&gt;</c> ahead
+    /// of it in the same text gives its macro; null when nothing ahead defines the macro.</summary>
+    private static uint? Point(string src, Match m)
+    {
+        string at = m.Groups[1].Value;
+        if (uint.TryParse(at, out uint n)) return n;
+        uint? found = null;
+        foreach (Match d in Regex.Matches(src[..m.Index], @"^[ \t]*#[ \t]*define[ \t]+" + Regex.Escape(at) + @"[ \t]+(\d+)[ \t]*$",
+                                          RegexOptions.Multiline))
+            found = uint.Parse(d.Groups[1].Value);
+        return found;
+    }
+
+    /// <summary>A library that leaves its block's point to the text including it, and says so: it refuses to compile
+    /// until the macro is defined (<c>#ifndef NAME</c> then <c>#error</c>), so on its own it binds nothing.</summary>
+    private static bool LeftToIncluder(string src, string macro) =>
+        Regex.IsMatch(src, @"#[ \t]*ifndef[ \t]+" + Regex.Escape(macro) + @"\b[^\n]*\n[ \t]*#[ \t]*error\b");
 
     /// <summary>Oracle: the GLSL text itself -- every embedded stage and library with its includes spliced,
     /// plus the stages composed in C#. Each declaration is under the budget, at its table point, and alone on
@@ -69,15 +94,24 @@ internal static class UboSlots
         var check = new Checker(log);
         int decls = 0;
         var declared = new HashSet<(string Block, string Text)>();
+        var deferred = new HashSet<string>();
+        var bound = new HashSet<string>();
         foreach ((string name, string src) in ShaderSource.EveryStage())
         {
             var claimed = new Dictionary<uint, string>();
             foreach (Match m in Decl.Matches(src))
             {
                 decls++;
-                uint at = uint.Parse(m.Groups[1].Value);
                 string block = m.Groups[2].Value;
+                if (Point(src, m) is not uint at)
+                {
+                    check.Expect(LeftToIncluder(src, m.Groups[1].Value),
+                      $"{name}: {block}'s binding {m.Groups[1].Value} is defined nowhere ahead of it");
+                    deferred.Add(block);
+                    continue;
+                }
                 declared.Add((block, name));
+                bound.Add(block);
                 check.Expect(at < Budget, $"{name}: {block} on point {at}, past the budget of {Budget}");
                 if (Blocks.TryGetValue(block, out (uint At, string[] Texts) row))
                 {
@@ -97,6 +131,9 @@ internal static class UboSlots
         foreach ((string block, (uint _, string[] texts)) in Blocks)
             foreach (string text in texts)
                 check.Expect(declared.Contains((block, text)), $"UboSlots lists {text} for {block}, which no longer declares it");
+        // a block whose library leaves the point to its includer is checked only where some text defines it
+        foreach (string block in deferred)
+            check.Expect(bound.Contains(block), $"{block}'s binding macro is defined by no text that includes it");
         EngineBlockPacked.Pin(check);
         CullBlock.Pin(check);
         DeferredBlock.Pin(check);

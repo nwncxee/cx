@@ -178,7 +178,7 @@ internal static class SpringArmGoneApprovedExamples
         check.Expect(ran && listed != null, "S8 /knobs answers");
         foreach ((string what, string text) in new[] { ("/knobs", listed ?? ""), ("the copied settings", copied) })
         {
-            check.Expect(text.Contains("free.speed=", StringComparison.Ordinal), $"S8 {what} lists the free camera keys");
+            check.Expect(text.Contains("photo.speed=", StringComparison.Ordinal), $"S8 {what} lists the photo mode keys");
             foreach (string k in ArmKeys)
                 check.Expect(!text.Contains(k, StringComparison.OrdinalIgnoreCase), $"S8 {what} has no {k}");
         }

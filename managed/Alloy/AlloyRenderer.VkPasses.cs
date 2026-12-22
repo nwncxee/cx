@@ -615,6 +615,8 @@ public sealed unsafe partial class AlloyRenderer
             WorldImpulses.PackBlock(out ImpulseBlock imp);
             cl.UpdateBuffer(s.Impulses, 0, MemoryMarshal.AsBytes(new ReadOnlySpan<ImpulseBlock>(in imp)));
         }
+        if (!s.Sky.IsNull && SkyEngine.Pack() is { } sky)
+            cl.UpdateBuffer(s.Sky, 0, MemoryMarshal.AsBytes(sky.AsSpan()));
         int cap = _recOwnCap + MaxSkyDraws;
         bool whole = s.DirtyAll;
         if (s.RecCap < cap)

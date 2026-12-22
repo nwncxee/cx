@@ -350,7 +350,8 @@ fn ascii_eq_ignore_case(a: &[u8], b: &[u8]) -> bool {
     true
 }
 
-/// Retired `cx.cfg` keys dropped on boot read and migrated once if needed (`managed/Framework/Settings.cs`).
+/// Retired `cx.cfg` keys dropped on boot read and migrated once if needed (`managed/Framework/Settings.cs`). Photo
+/// mode was the free camera: its `free.*` keys carry on as the `photo.*` keys of the same names.
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r => ensures true))]
 pub fn is_retired_key(key: &[u8]) -> bool {
     ascii_eq_ignore_case(key, b"chase.actionkey")
@@ -367,6 +368,19 @@ pub fn is_retired_key(key: &[u8]) -> bool {
         || ascii_eq_ignore_case(key, b"vfog.mist")
         || ascii_eq_ignore_case(key, b"chat.complete")
         || ascii_eq_ignore_case(key, b"water.rect")
+        || ascii_eq_ignore_case(key, b"free.enabled")
+        || ascii_eq_ignore_case(key, b"free.exitoncombat")
+        || ascii_eq_ignore_case(key, b"free.togglekey")
+        || ascii_eq_ignore_case(key, b"free.upkey")
+        || ascii_eq_ignore_case(key, b"free.downkey")
+        || ascii_eq_ignore_case(key, b"free.rollleftkey")
+        || ascii_eq_ignore_case(key, b"free.rollrightkey")
+        || ascii_eq_ignore_case(key, b"free.speed")
+        || ascii_eq_ignore_case(key, b"free.leash")
+        || ascii_eq_ignore_case(key, b"free.fov")
+        || ascii_eq_ignore_case(key, b"free.sens")
+        || ascii_eq_ignore_case(key, b"free.turn")
+        || ascii_eq_ignore_case(key, b"free.roll")
 }
 
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r => ensures true))]
@@ -528,6 +542,8 @@ mod tests {
         assert!(is_retired_key(b"Chat.Complete"));
         assert!(is_retired_key(b"Water.Rect"));
         assert!(!is_retired_key(b"walls.other"));
+        assert!(is_retired_key(b"free.enabled") && is_retired_key(b"Free.RollRightKey") && is_retired_key(b"free.togglekey"));
+        assert!(!is_retired_key(b"photo.enabled") && !is_retired_key(b"free.enter"));
 
         let mut km = knob_model_new(1, 1, true);
         assert!(knob_model_enforce(&mut km, 0));

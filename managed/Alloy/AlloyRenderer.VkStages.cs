@@ -37,6 +37,9 @@ public sealed unsafe partial class AlloyRenderer
     /// <summary>This frame's <c>CxImpulses</c> uniform buffer (or zero stand-in before the colour pass opens).</summary>
     internal static BufferId VkImpulsesBuf() => !_vkc.Impulses.IsNull ? _vkc.Impulses : _vkc.ZeroUbo;
 
+    /// <summary>This frame's <c>CxSky</c> uniform buffer (or the zero stand-in before the colour pass opens).</summary>
+    internal static BufferId VkSkyBuf() => !_vkc.Sky.IsNull ? _vkc.Sky : _vkc.ZeroUbo;
+
     /// <summary>Main view inverse view-projection even in interiors without a sky dome.</summary>
     internal static System.Numerics.Matrix4x4 MainInvVp => _vkc.MainInvVp;
 

@@ -230,7 +230,7 @@ public sealed class ServerRulesPolicyService
             {
                 _policy.Apply(player,
                     ("hotkeys.enabled", "0"),
-                    ("free.enabled", "0"),
+                    ("photo.enabled", "0"),
                     ("interact.enabled", "0"),
                     ("tabtarget.enabled", "0"),
                     ("silhouette.enabled", "0"),
