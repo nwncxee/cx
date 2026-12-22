@@ -213,6 +213,7 @@ internal static unsafe partial class GrassField
         Vector3 lo = SceneDb.HitObjBMin[i], hi = SceneDb.HitObjBMax[i];
         if (lo.X > hi.X) { if (collect) _pushNoGeom++; return; }
         bool creature = (of & ObjFlag.Creature) != 0;
+        if (!creature && OffGrass(lo, hi, cullOn ? shrink : 0f, rTex)) { if (collect) _pushOut++; return; }
         Vector3 c = creature ? SceneDb.ObjPos[i] : (lo + hi) * 0.5f;
         float hx = 0f, hy = 0f;
         if (cullOn && !creature)
@@ -254,6 +255,23 @@ internal static unsafe partial class GrassField
             }
         }
     }
+
+    /// <summary>True when a solid object's whole box, grown by the farthest its bend or its cull stamp can reach, is
+    /// outside the window or over no grass. Its footprint lies inside that box, so an object this refuses is one
+    /// <see cref="VisitPusherObject"/> would drop after measuring it; in a town that is most of them.</summary>
+    private static bool OffGrass(Vector3 lo, Vector3 hi, float shrink, float rTex)
+    {
+        float grow = MathF.Max(shrink - 1f, 0f) * 0.5f, pad = rTex + OffGrassPadTexels;
+        float gx = (hi.X - lo.X) * grow, gy = (hi.Y - lo.Y) * grow;
+        float x0 = (lo.X - gx - _pushOriginX) * _pushPerUnit - pad, x1 = (hi.X + gx - _pushOriginX) * _pushPerUnit + pad;
+        float y0 = (lo.Y - gy - _pushOriginY) * _pushPerUnit - pad, y1 = (hi.Y + gy - _pushOriginY) * _pushPerUnit + pad;
+        if (!(x1 >= 0f && y1 >= 0f && x0 < PushRes && y0 < PushRes)) return true;
+        return !OnGrass((int)MathF.Max(x0, 0f), (int)MathF.Max(y0, 0f),
+                        (int)MathF.Min(x1, PushRes - 1), (int)MathF.Min(y1, PushRes - 1));
+    }
+
+    /// <summary>Texels the splat and cull rects may round outward by, and one to spare.</summary>
+    private const float OffGrassPadTexels = 3f;
 
     /// <summary>One collected pusher into the field, growing <see cref="_pushRx0"/>..<see cref="_pushRy1"/> by
     /// exactly what the two writers can touch.</summary>

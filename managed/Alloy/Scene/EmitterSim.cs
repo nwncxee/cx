@@ -186,6 +186,8 @@ internal static unsafe partial class EmitterSim
         public byte Kind, Mode, RequiresSeed, IsVpr, KnowNotMist, HasRefChild, NeedTarget, WasInView,
                     ExpectHasSlot, HasBirthRate, ExpectChunk, IsEffect, HasWind,
                     TracksMotion, InheritsLocal, InheritsPart, InheritsVel, HadBlock;
+        /// <summary>The view plane that last put a culled emitter out of view, tested first next frame.</summary>
+        public byte OutPlane;
         public int ExpectSlot, Obj, Node, ObjPartFirst, ObjPartCount, ObjComposeCount, NextFree;
         public ModelDef? Model, ObjModel;
         public long PartMark, PoseClock;
@@ -664,7 +666,8 @@ internal static unsafe partial class EmitterSim
                 sl.ObjComposeCount = cCompose;
                 sl.PoseClock = cPose;
             }
-            if (!cull || InView(cPos, sl.Radius))
+            if (!cull || (_viewPlanes[sl.OutPlane].SignedDistance(cPos) >= -sl.Radius
+                          && InView(cPos, sl.Radius, out sl.OutPlane)))
             {
                 WakeSleep(part);
                 return false;
@@ -1536,10 +1539,14 @@ internal static unsafe partial class EmitterSim
     /// @0x47a290: the emitter's WORLD position (taken fresh by the snapshot rather than off last frame's cached
     /// <c>PartEmitter+0x1e8</c>) against its own view radius, one sphere-vs-plane test per plane. Finer than the
     /// engine's, which also required the emitter's whole BSP node to be in the frustum.</summary>
-    private static bool InView(Vector3 pos, float r)
+    private static bool InView(Vector3 pos, float r) => InView(pos, r, out _);
+
+    /// <inheritdoc cref="InView(Vector3, float)"/>
+    private static bool InView(Vector3 pos, float r, out byte outPlane)
     {
-        for (int i = 0; i < 6; i++)
-            if (_viewPlanes[i].SignedDistance(pos) < -r) return false;
+        for (outPlane = 0; outPlane < 6; outPlane++)
+            if (_viewPlanes[outPlane].SignedDistance(pos) < -r) return false;
+        outPlane = 0;
         return true;
     }
 

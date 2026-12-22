@@ -188,13 +188,12 @@ internal static partial class FluidWater
         hasAuthFlow = false;
         hasZoneBuoy = false;
         zoneBuoyMilli = 0u;
-        int n = s.WaterBoxCount;
-        if (n <= 0) return false;
+        if (s.WaterBoxCount <= 0) return false;
         FluidWaterBox[] boxes = s.WaterBoxes;
         float bestZ = float.NegativeInfinity;
         bool hit = false;
         bool hitBand = false;
-        for (int i = 0; i < n; i++)
+        foreach (uint i in WaterBoxesAt(s, x, y))
         {
             ref FluidWaterBox b = ref boxes[i];
             if (b.OptOut) continue;
@@ -409,8 +408,8 @@ internal static partial class FluidWater
         return (h ^ (bobbing ? 1UL : 0UL)) * 1099511628211UL;
     }
 
-    /// <summary>Track swimming creatures and waterline-touching placeables, stepping critically damped wave
-    /// buoyancy springs via Verus-verified Rust. Hot: allocates nothing.</summary>
+    /// <summary>Track this frame's water candidates (swimming creatures, waterline-touching placeables), stepping
+    /// critically damped wave buoyancy springs via Verus-verified Rust. Hot: allocates nothing.</summary>
     private static void StepBuoyancy(FluidWaterState s, DbId scene, int frameSeq, float dt)
     {
         if (!Active)
@@ -429,23 +428,16 @@ internal static partial class FluidWater
 
         ulong hullWatch = 0;
         int boxCount = s.WaterBoxCount;
-        DbList? objs = SceneDb.Scenes.Valid(scene) && SceneDb.SceneIsWorld[scene.Index]
-            ? SceneDb.SceneObjects[scene.Index]
-            : null;
+        ReadOnlySpan<DbId> objs = s.Grid.Cand.AsSpan(0, s.Grid.CandCount);
 
-        if (objs != null && (boxCount > 0 || s.BuoyCount > 0))
+        if (boxCount > 0 || s.BuoyCount > 0)
         {
-            int nObjs = objs.Count;
-            for (int k = 0; k < nObjs; k++)
+            foreach (DbId id in objs)
             {
-                DbId id = objs[k];
-                if (!SceneDb.Objects.Valid(id)) continue;
                 int o = id.Index;
-                if (!SceneDb.ObjVisible[o] || SceneDb.ObjKindOf[o] != ObjKind.Model) continue;
                 ObjFlag flags = SceneDb.ObjFlags[o];
                 if ((flags & BuoyExcludeFlags) != 0) continue;
                 if ((SceneDb.HitObjClass[o] & (HitTest.ClassEffect | HitTest.ClassDoor)) != 0) continue;
-                if (SceneDb.Objects.Valid(SceneDb.ObjAttachTo[o])) continue;
 
                 bool isCreature = (flags & ObjFlag.Creature) != 0;
                 bool isPlaceable = !isCreature && (flags & ObjFlag.Placeable) != 0;

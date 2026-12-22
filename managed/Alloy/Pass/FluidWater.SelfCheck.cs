@@ -49,6 +49,7 @@ internal static partial class FluidWater
             CheckBuoyancy(check);
             CheckWaterZones(check);
             CheckLargeQuadRefWaterZ(check);
+            CheckWaterGrid(check);
         }
         finally
         {
@@ -1575,6 +1576,71 @@ internal static partial class FluidWater
         check.Expect(MathF.Abs(ReferenceWaterZ - 0f) < 1e-4f
                   && TakeObstacleCapture(out _, out _, out _, out _, out _),
             $"UpdateReferenceWaterZ switches back to sea (0m) past hysteresis margin (got {ReferenceWaterZ:F2})");
+    }
+
+    /// <summary>The box grid answers what a walk over every box would, and the per-frame steps are handed only what
+    /// stands in water. Oracle: boxes 10 m wide at hand-picked spots.</summary>
+    private static void CheckWaterGrid(Checker check)
+    {
+        Water.Enabled.SetTransient(true);
+        Water.Fluid.SetTransient(true);
+        Reset();
+        ReadOnlySpan<FluidWaterBox> boxes =
+        [
+            new FluidWaterBox { MinX = 0f, MaxX = 10f, MinY = 0f, MaxY = 10f, WaterZ = 1f },
+            new FluidWaterBox { MinX = 200f, MaxX = 210f, MinY = 0f, MaxY = 10f, WaterZ = 2f },
+            new FluidWaterBox { MinX = 200f, MaxX = 210f, MinY = 0f, MaxY = 10f, WaterZ = 7f },
+        ];
+        SetWaterBoxes(boxes);
+        FluidWaterState s = _s;
+        float ZAt(float x, float y) => SampleBuoyancyWaterBox(s, x, y, false, 0f, 0f, out float z, out _, out _, out _, out _) ? z : -1f;
+        check.Expect(ZAt(5f, 5f) == 1f && ZAt(205f, 5f) == 7f && ZAt(100f, 5f) == -1f && ZAt(-50f, 5f) == -1f && ZAt(5f, 900f) == -1f,
+            "a point finds its own water, the higher of two stacked surfaces, and none on dry ground or outside the grid");
+        check.Expect(ZAt(10.1f, 5f) == 1f && ZAt(10.2f, 5f) == -1f && ZAt(210.1f, 10.1f) == 7f && ZAt(-0.1f, -0.1f) == 1f,
+            "...with the 15 cm of padding a box always had, at the grid's own edges too");
+
+        DbId sc = SceneDb.Scenes.Alloc();
+        Span<DbId> ids = [SceneDb.Objects.Alloc(), SceneDb.Objects.Alloc(), SceneDb.Objects.Alloc()];
+        DbList? prevList = SceneDb.SceneObjects[sc.Index];
+        try
+        {
+            SceneDb.SceneIsWorld[sc.Index] = true;
+            var list = new DbList();
+            // over water by pivot, by box centre alone, and on dry ground between the two pools
+            ReadOnlySpan<Vector2> pivot = [new(5f, 5f), new(190f, 5f), new(100f, 5f)];
+            ReadOnlySpan<Vector2> centre = [new(5f, 5f), new(204f, 5f), new(100f, 5f)];
+            for (int i = 0; i < ids.Length; i++)
+            {
+                int o = ids[i].Index;
+                SceneDb.ObjKindOf[o] = ObjKind.Model;
+                SceneDb.ObjVisible[o] = true;
+                SceneDb.ObjAttachTo[o] = default;
+                SceneDb.ObjWorld[o] = Matrix4x4.CreateTranslation(pivot[i].X, pivot[i].Y, 0f);
+                SceneDb.HitObjBMin[o] = new Vector3(centre[i] - Vector2.One, 0f);
+                SceneDb.HitObjBMax[o] = new Vector3(centre[i] + Vector2.One, 2f);
+                list.Add(ids[i]);
+            }
+            SceneDb.SceneObjects[sc.Index] = list;
+            GatherWaterCandidates(s, sc);
+            check.Expect(s.Grid.CandCount == 2 && s.Grid.Cand[0] == ids[0] && s.Grid.Cand[1] == ids[1],
+                $"only what stands over water, by pivot or by box centre, is stepped (got {s.Grid.CandCount} of 3)");
+            SetWaterBoxes(default);
+            GatherWaterCandidates(s, sc);
+            check.Expect(s.Grid.CandCount == 0, "a dry area steps nothing");
+        }
+        finally
+        {
+            SceneDb.SceneObjects[sc.Index] = prevList;
+            SceneDb.SceneIsWorld[sc.Index] = false;
+            foreach (DbId id in ids)
+            {
+                SceneDb.ObjVisible[id.Index] = false;
+                SceneDb.ObjKindOf[id.Index] = ObjKind.Free;
+                SceneDb.Objects.Free(id);
+            }
+            SceneDb.Scenes.Free(sc);
+            Reset();
+        }
     }
 
     private static byte SliceCell(byte[] mask, int x, int y, int width) => mask.AsSpan(y * width, width)[x];

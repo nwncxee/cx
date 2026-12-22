@@ -170,6 +170,7 @@ internal static partial class FluidWater
             Array.Resize(ref s.WaterBoxes, Math.Max(32, n));
         boxes.CopyTo(s.WaterBoxes);
         s.WaterBoxCount = n;
+        BuildWaterGrid(s);
         float minX = float.MaxValue, maxX = float.MinValue, minY = float.MaxValue, maxY = float.MinValue;
         for (int i = 0; i < n; i++)
         {
@@ -302,12 +303,11 @@ internal static partial class FluidWater
     private static bool SampleWaterSubmersion(FluidWaterState s, float x, float y, float baseZ, out float submersionM)
     {
         submersionM = 0f;
-        int n = s.WaterBoxCount;
-        if (n <= 0) return false;
+        if (s.WaterBoxCount <= 0) return false;
         FluidWaterBox[] boxes = s.WaterBoxes;
         float bestSub = 0f;
         bool hit = false;
-        for (int i = 0; i < n; i++)
+        foreach (uint i in WaterBoxesAt(s, x, y))
         {
             ref FluidWaterBox b = ref boxes[i];
             if (x < b.MinX - WaterBoxPadXY || x > b.MaxX + WaterBoxPadXY
@@ -393,31 +393,24 @@ internal static partial class FluidWater
         if (prevUpper == 0u && upperBits != 0u) s.WetClock++;
     }
 
-    /// <summary>Detect water submersion for live world creatures and dynamic non-tile objects, and step
+    /// <summary>Detect water submersion for this frame's water candidates (creatures and non-tile objects), and step
     /// 60-second drying and dripping rates via Verus-verified Rust. Hot: allocates nothing.</summary>
     private static void StepWetness(FluidWaterState s, DbId scene, int frameSeq, float dt)
     {
         int boxCount = s.WaterBoxCount;
-        DbList? objs = SceneDb.Scenes.Valid(scene) && SceneDb.SceneIsWorld[scene.Index]
-            ? SceneDb.SceneObjects[scene.Index]
-            : null;
+        ReadOnlySpan<DbId> objs = s.Grid.Cand.AsSpan(0, s.Grid.CandCount);
 
-        if (objs != null && (boxCount > 0 || s.WaterfallCount > 0 || s.WetCount > 0))
+        if (boxCount > 0 || s.WaterfallCount > 0 || s.WetCount > 0)
         {
-            int nObjs = objs.Count;
             ReadOnlySpan<CxFluidWaterfallLine> wfLines = s.WaterfallCount > 0
                 ? s.WaterfallLines.AsSpan(0, s.WaterfallCount)
                 : default;
-            for (int k = 0; k < nObjs; k++)
+            foreach (DbId id in objs)
             {
-                DbId id = objs[k];
-                if (!SceneDb.Objects.Valid(id)) continue;
                 int o = id.Index;
-                if (!SceneDb.ObjVisible[o] || SceneDb.ObjKindOf[o] != ObjKind.Model) continue;
                 ObjFlag flags = SceneDb.ObjFlags[o];
                 if ((flags & WetExcludeFlags) != 0) continue;
                 if ((SceneDb.HitObjClass[o] & 1) != 0) continue; // skip VFX / effect models
-                if (SceneDb.Objects.Valid(SceneDb.ObjAttachTo[o])) continue; // track roots; riders inherit via ObjRunRoot
 
                 bool isCreature = (flags & ObjFlag.Creature) != 0;
                 int existing = s.WetSlotByObj[o];
