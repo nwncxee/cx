@@ -61,6 +61,11 @@ internal static partial class ContentStage
                          + "    ApplyDebugModeOutput(FragmentColor);\n}\nvoid main()\n{\n    FragmentColor = vec4(1.0);\n"
                          + "    SetupStandardShaderInputs();\n    FragmentColor = vec4(slotM.rgb, 1.0);\n    ApplyOwnShader(vec3(slotM.a));\n"
                          + "    gl_FragColor = vec4(FragmentColor.rgb, 0.5);\n}\n",
+        // The same call with an edit of the lit colour after it, which only a colour that exists can take.
+        ["cx_fixinlinegrade"] = "#define LIGHTING 1\n#include \"inc_standard\"\nuniform vec4 slotM;\nvoid main()\n{\n    FragmentColor = vec4(1.0);\n"
+                              + "    SetupStandardShaderInputs();\n    FragmentColor = vec4(slotM.rgb, 1.0);\n"
+                              + "    ComputeLighting(FragmentColor, vFragmentNormal);\n    FragmentColor.rgb = RevertColorSpace(FragmentColor.rgb);\n"
+                              + "    FragmentColor.rgb *= 0.5;\n    gl_FragColor = vec4(FragmentColor.rgb, 0.5);\n}\n",
         ["cx_fixwhole"] = "void main()\n{\n    gl_FragColor = vec4(1.0, 0.0, 0.0, 1.0);\n}\n",
         // The engine-named set declared the way stock content declares it: inc_uniforms' whole block, inc_sunm's
         // lone scalar, fswater's wind loop, vs_beamvol's inline m_proj.
@@ -329,9 +334,13 @@ internal static partial class ContentStage
                      && whole.Host.Contains("void CxContentMain()\n{\n}") && whole.Notes.Any(n => n.Contains("lights itself")),
                      "CX_CONTENT_OWN_ALPHA or whole-post routing drifted");
         Result inline = Plain("cx_fixinline");
-        check.Expect(inline.Refused == null && inline.ForwardOnly && inline.SetsAlpha && inline.Host.Contains("void CxContentRun()")
-                     && inline.Host.Contains("    CxConLitReplay();\n    CxContentRun();"),
-                     $"a stage that calls ComputeLighting itself is not lit at that call ({inline.Refused ?? inline.RouteNote})");
+        check.Expect(inline.Refused == null && ContentPrograms.GetsDeferredTwin(inline, VkPrograms.LitPair(log).Item2) && inline.AlphaPost
+                     && inline.Host.Contains("#define CX_CONTENT_SELFILLUM 1") && inline.Host.Contains("    CxConLitBegin(CX_LIT_ADDS);\n    CxContentRun();"),
+                     $"a stage that only adds light after its own ComputeLighting call is not deferred ({inline.Refused ?? inline.RouteNote})");
+        Result grade = Plain("cx_fixinlinegrade");
+        check.Expect(grade.Refused == null && grade.ForwardOnly && !grade.SelfIllum && grade.SetsAlpha
+                     && grade.Host.Contains("    CxConLitReplay();\n    CxContentRun();"),
+                     $"a stage that edits the colour after its own ComputeLighting call does not run again on the lit colour ({grade.Refused ?? grade.RouteNote})");
         Result mine = Translate("cx_fixown", true, FixtureText, AlloyRenderer.ContentEnvFs, AlloyRenderer.VanillaEnvDefs,
                                 "vec3 ApplyColorSpace(vec3 c) { return c; }\n", 8193, 37);
         check.Expect(mine.Refused == null && mine.Host.Contains("vec3 CxConOwn_ApplyColorSpace(vec3 c) { return c * c; }")

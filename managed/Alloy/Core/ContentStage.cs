@@ -76,7 +76,7 @@ internal static partial class ContentStage
                                     : ", edits on the lit colour (forward only)")
                                  + (ReadsLights ? ", lights itself (forward only)" : "")
                                  + (WritesDepth ? ", writes its own depth (forward only)" : "");
-        /// <summary>Does the fragment half name <see cref="ContentStage.SelfIllumName"/>? Only then does its program zero and add it,
+        /// <summary>Does the fragment half name <see cref="ContentStage.SelfIllumName"/>, or add light after its own lighting call? Only then does its program zero and add it,
         /// so an environment override that predates the term still compiles every stage that never sets it.</summary>
         public bool SelfIllum;
         /// <summary>Does the fragment half switch keyholing off (<c>#define KEYHOLING 0</c>)? Its parts never dissolve.</summary>

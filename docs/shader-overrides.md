@@ -309,8 +309,9 @@ works out its own colour calls it after it has both. Where the engine would ligh
 - the statements after it run on the **lit** colour, in display space, as the engine hands it back (a local
   they read is carried over);
 - a stage that calls `ComputeLighting()` itself, as an inlined or renamed copy of `ApplyStandardShader()` does, is lit
-  at that call: its `main` runs once for the surface it hands the call and again with the call answering the lit
-  colour, so a glow added after it lands on top. It draws forward only;
+  at that call. If all it does to the colour afterwards is add light while it is linear, convert it once with
+  `RevertColorSpace()` and set the alpha, the light it adds becomes its self-illumination and it stays deferred.
+  Any other edit runs its `main` a second time, with the call answering the lit colour, and draws forward only;
 - a stage that calls neither, or defines its own `ComputeLighting()`, lights itself, so all of it runs on the lit
   colour and its result is drawn as it leaves it.
 

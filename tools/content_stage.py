@@ -962,11 +962,249 @@ def lights_inline(text, b):
     return bool(re.search(r"\bComputeLighting\s*\(", b)) and "ComputeLighting" not in FN_DEF.findall(COMMENTS.sub(" ", text))
 
 
-def replay_at_lighting(text, head):
-    """Mirrors cx_core's replay_at_lighting."""
+# Mirrors cx_core's inline_lighting: the macros the environment decides ahead of a stage's own text (None = undefined).
+LIT_HOST = {"FRAGMENT_LIGHTING": 1, "GAMMA_CORRECTION": 1, "SHADER_TYPE": 2, "SHADER_DEBUG_MODE": 0, "LIGHTING": 0,
+            "COLOR_CORRECTION_TYPE": None}
+LIT_NO_OPS = ("ApplyKeyhole", "ApplyFog", "ApplyDebugModeOutput")
+LIT_OPS = (("||", 1), ("&&", 2), ("==", 3), ("!=", 3), ("<=", 4), (">=", 4), ("<", 4), (">", 4), ("+", 5), ("-", 5))
+NO, MAYBE, YES = 0, 1, 2
+
+
+def lit_tri(v):
+    return MAYBE if v is None else YES if v else NO
+
+
+def lit_eval(text, macros):
+    """An #if expression's value, None where the text does not settle it. macros: name -> int, None (undefined) or
+    "opaque"/"unknown"."""
+    at = 0
+
+    def skip():
+        nonlocal at
+        while at < len(text) and text[at].isspace():
+            at += 1
+
+    def eat(s):
+        nonlocal at
+        skip()
+        if not text.startswith(s, at):
+            return False
+        at += len(s)
+        return True
+
+    def word():
+        nonlocal at
+        skip()
+        m = re.compile(r"[A-Za-z0-9_]*").match(text, at)
+        at = m.end()
+        return m.group(0)
+
+    def binary(least, depth):
+        nonlocal at
+        if depth > 32:
+            raise ValueError
+        a = unary(depth)
+        while True:
+            skip()
+            hit = next(((o, lv) for o, lv in LIT_OPS if text.startswith(o, at)), None)
+            if hit is None or hit[1] < least:
+                return a
+            at += len(hit[0])
+            b = binary(hit[1] + 1, depth + 1)
+            if hit[0] in ("||", "&&"):
+                t = (max if hit[0] == "||" else min)(lit_tri(a), lit_tri(b))
+                a = None if t == MAYBE else int(t == YES)
+            elif a is None or b is None:
+                a = None
+            else:
+                a = int({"==": a == b, "!=": a != b, "<=": a <= b, ">=": a >= b, "<": a < b, ">": a > b,
+                         "+": a + b, "-": a - b}[hit[0]])
+
+    def unary(depth):
+        if eat("("):
+            v = binary(1, depth + 1)
+            if not eat(")"):
+                raise ValueError
+            return v
+        if eat("!"):
+            v = binary(6, depth + 1)
+            return None if v is None else int(v == 0)
+        if eat("-"):
+            v = binary(6, depth + 1)
+            return None if v is None else -v
+        w = word()
+        if not w:
+            raise ValueError
+        if w[0].isdigit():
+            return int(w)
+        if w == "defined":
+            paren = eat("(")
+            m = macros.get(word(), "unknown")
+            if paren and not eat(")"):
+                raise ValueError
+            return None if m == "unknown" else int(m is not None)
+        m = macros.get(w, "unknown")
+        return 0 if m is None else m if isinstance(m, int) else None
+
+    try:
+        v = binary(1, 1)
+        skip()
+        return v if at == len(text) else None
+    except ValueError:
+        return None
+
+
+def lit_compile(b):
+    """The text that may be compiled, the text that surely is, and its live #define lines; None on unbalanced conditionals."""
+    macros, frames, cur, may, sure, defines, cont = dict(LIT_HOST), [], YES, [], [], [], False
+    for line in b.splitlines(keepends=True):
+        body = line.rstrip()
+        d = body.lstrip()
+        part = cont or d.startswith("#")
+        gap = re.sub(r"[^\n]", " ", line)
+        may.append(line if cur != NO and not part else gap)
+        sure.append(line if cur == YES and not part else gap)
+        if not part:
+            continue
+        was, cont = cont, body.endswith("\\")
+        if was:
+            defines.append(line)
+            continue
+        w, rest = re.match(r"#\s*(\w*)(.*)$", d, re.S).groups()
+        rest = rest.strip()
+        name = re.match(r"\w*", rest).group(0)
+        value = rest[len(name):]
+        if w in ("if", "elif"):
+            on = MAYBE if cont else lit_tri(lit_eval(rest, macros))
+        elif w in ("ifdef", "ifndef"):
+            m = macros.get(name, "unknown")
+            has = MAYBE if m == "unknown" else NO if m is None else YES
+            on = has if w == "ifdef" else YES - has
+        if w in ("if", "ifdef", "ifndef"):
+            frames.append([cur, on])
+            cur = min(cur, on)
+        elif w in ("elif", "else", "endif"):
+            if not frames:
+                return None
+            around, taken = frames[-1]
+            if w == "endif":
+                frames.pop()
+                cur = around
+            else:
+                on = on if w == "elif" else YES
+                cur = min(around, YES - taken, on)
+                frames[-1][1] = max(taken, on)
+        elif w in ("define", "undef") and cur != NO:
+            if cur == MAYBE:
+                macros[name] = "unknown"
+            elif w == "undef":
+                macros[name] = None
+            elif cont or not value.strip() or value.startswith("("):
+                macros[name] = "opaque"
+            else:
+                v = lit_eval(value, macros)
+                macros[name] = "opaque" if v is None else v
+            defines.append(line)
+    return None if frames else ("".join(may), "".join(sure), "".join(defines))
+
+
+def lit_statements(body):
+    st = statements(body, 0, len(body))
+    return None if body[st[-1][1] if st else 0:].strip() else [body[s:e].strip() for s, e in st]
+
+
+def lit_unlit_expr(e):
+    depth = 0
+    for c in e:
+        depth += (c == "(") - (c == ")")
+        if depth < 0:
+            return False
+    return all(re.match(r"\.a(?!\w)", after) for after in e.split(SHADOWED)[1:])
+
+
+def only_adds_after_lighting(b):
+    """Mirrors cx_core's only_adds_after_lighting."""
+    c = lit_compile(b)
+    if c is None:
+        return False
+    may, sure, defines = c
+    host = ("RevertColorSpace", "ApplyColorSpace") + LIT_NO_OPS
+    if set(re.findall(r"\w+", defines)) & {SHADOWED, "ComputeLighting", "return", *host} or set(FN_DEF.findall(may)) & set(host):
+        return False
+    named = lambda text, name: sum(m.group(1) == name for m in CALL_NAME.finditer(text))
+    if named(may, "ComputeLighting") != 1 or named(sure, "ComputeLighting") != 1:
+        return False
+    head = re.search(r"\bvoid\s+" + PRE_FN + r"\s*\(\s*\)", may)
+    op = may.find("{", head.end()) if head else -1
+    close = matching(may, op) if op >= 0 else -1
+    if close < 0:
+        return False
+    main, fns = may[op + 1:close], top_level_functions(may)
+    stmts = lit_statements(main)
+    if stmts is None:
+        return False
+
+    def lights(st):
+        t = top_call(st)
+        return t is not None and t[0] == "ComputeLighting" and len(t[1]) == 2 and t[1][0] == SHADOWED
+
+    at = next((i for i, st in enumerate(stmts) if lights(st)), -1)
+    bodies = [main]
+    if at >= 0:
+        after = stmts[at + 1:]
+    else:
+        for at, st in enumerate(stmts):
+            t = top_call(st)
+            if t and len(fns.get(t[0], ())) == 1 and named(fns[t[0]][0][1], "ComputeLighting") == 1:
+                break
+        else:
+            return False
+        if named(may, t[0]) != 2 or named(sure, t[0]) != 2 or any(FRAG_COLOR_USE.search(a) for a in t[1]):
+            return False
+        inner = lit_statements(fns[t[0]][0][1])
+        call = next((i for i, st in enumerate(inner or ()) if lights(st)), -1)
+        if call < 0:
+            return False
+        after = inner[call + 1:] + stmts[at + 1:]
+        bodies.append(fns[t[0]][0][1])
+    if any(RETURN_WORD.search(x) for x in bodies):
+        return False
+    display = False
+    for st in after:
+        if calls_fragment_reader(st, fns):
+            return False
+        if not FRAG_COLOR_USE.search(st):
+            continue
+        s = re.sub(r"\s+", "", st)
+        if not s.endswith(";"):
+            return False
+        s = s[:-1]
+        if s == "FragmentColor=FragmentColor" or s in {f"{n}({a})" for n in LIT_NO_OPS for a in (SHADOWED, SHADOWED + ".rgb")}:
+            continue
+        if s in ("FragmentColor.rgb=RevertColorSpace(FragmentColor.rgb)", "FragmentColor=RevertColorSpace(FragmentColor)"):
+            if display:
+                return False
+            display = True
+            continue
+        vec = "FragmentColor=vec4(FragmentColor.rgb,"
+        if s.startswith("FragmentColor.rgb+="):
+            ok = not display and lit_unlit_expr(s[len("FragmentColor.rgb+="):])
+        elif s.startswith(vec) and s.endswith(")"):
+            ok = lit_unlit_expr(s[len(vec):-1])
+        else:
+            ok = s.startswith("FragmentColor.a=") and lit_unlit_expr(s[len("FragmentColor.a="):])
+        if not ok:
+            return False
+    return display
+
+
+def lit_at_own_call(text, head, adds):
+    """Mirrors cx_core's lit_at_own_call."""
+    run = "CX_LIT_ADDS" if adds else "CX_LIT_SURFACE"
+    post = "    FragmentColor.a = cxConLit.a;\n" if adds else f"    CxConLitReplay();\n    {RUN_FN}();\n"
     return (text[:head.start()] + f"void {RUN_FN}()" + text[head.end():]
-            + f"\nvoid {PRE_FN}()\n{{\n    CxConLitBegin();\n    {RUN_FN}();\n    CxConLitEnd();\n}}\n"
-            + f"void {POST_FN}()\n{{\n    CxConLitReplay();\n    {RUN_FN}();\n}}\n")
+            + f"\nvoid {PRE_FN}()\n{{\n    CxConLitBegin({run});\n    {RUN_FN}();\n    CxConLitEnd();\n}}\n"
+            + f"void {POST_FN}()\n{{\n{post}}}\n")
 
 
 def split_main(text, r):
@@ -1000,10 +1238,14 @@ def split_main(text, r):
     pre_to = apply if apply >= 0 else b0
     r.post = True
     if apply < 0 and lights_inline(text, b):
-        r.sets_alpha = writes_alpha(b[b0:close])
-        r.notes.append("inlines ApplyStandardShader() and calls ComputeLighting() itself: Alloy lights it at that call, "
-                       "and its main() runs twice")
-        return replay_at_lighting(text, head)
+        adds = only_adds_after_lighting(b)
+        r.alpha_post = adds
+        r.self_illum = r.self_illum or adds
+        r.sets_alpha = adds or writes_alpha(b[b0:close])
+        r.notes.append("calls ComputeLighting() itself: Alloy lights it at that call, and "
+                       + ("what it adds after it is its self-illumination" if adds
+                          else "its main() runs twice to edit the lit colour"))
+        return lit_at_own_call(text, head, adds)
     r.alpha_post = apply >= 0 and alpha_only(b[post_from:close])
     unlit_cuts = False
     if apply >= 0 and not r.alpha_post and not r.reads_lights and not r.writes_depth:
@@ -1320,6 +1562,10 @@ FIXTURE = {
                      "    ApplyDebugModeOutput(FragmentColor);\n}\nvoid main()\n{\n    FragmentColor = vec4(1.0);\n"
                      "    SetupStandardShaderInputs();\n    FragmentColor = vec4(slotM.rgb, 1.0);\n    ApplyOwnShader(vec3(slotM.a));\n"
                      "    gl_FragColor = vec4(FragmentColor.rgb, 0.5);\n}\n"),
+    "cx_fixinlinegrade": ('#define LIGHTING 1\n#include "inc_standard"\nuniform vec4 slotM;\nvoid main()\n{\n    FragmentColor = vec4(1.0);\n'
+                          "    SetupStandardShaderInputs();\n    FragmentColor = vec4(slotM.rgb, 1.0);\n"
+                          "    ComputeLighting(FragmentColor, vFragmentNormal);\n    FragmentColor.rgb = RevertColorSpace(FragmentColor.rgb);\n"
+                          "    FragmentColor.rgb *= 0.5;\n    gl_FragColor = vec4(FragmentColor.rgb, 0.5);\n}\n"),
     "cx_fixwhole": "void main()\n{\n    gl_FragColor = vec4(1.0, 0.0, 0.0, 1.0);\n}\n",
     "cx_fixshadowlocal": "#include \"inc_standard\"\nvoid main()\n{\n    SetupStandardShaderInputs();\n    ApplyStandardShader();\n    vec4 FragmentColor = vec4(0.25, 0.5, 0.75, 1.0);\n    gl_FragColor = FragmentColor;\n}\n",
     "cx_fixshadowparam": "#include \"inc_standard\"\nvoid Hand(vec4 FragmentColor)\n{\n    gl_FragColor = FragmentColor;\n}\nvoid main()\n{\n    SetupStandardShaderInputs();\n    ApplyStandardShader();\n    Hand(vec4(0.25, 0.5, 0.75, 1.0));\n}\n",
@@ -1579,9 +1825,17 @@ def selfcheck(env_fs, env_vs, defs, vanfs, std_fs, std_vs, lit_vs, env_sky_fs=No
     if whole.refused or not whole.post or whole.cuts or whole.sets_alpha or "void CxContentMain()\n{\n}" not in whole.host:
         bad.append("a whole stage is not all post body")
     inline = translate("cx_fixinline", True, FIXTURE.get, env_fs, defs, vanfs, std_fs, "")
-    if inline.refused or not inline.post or not inline.forward_only() or not inline.sets_alpha \
-       or "void CxContentRun()" not in inline.host or "    CxConLitReplay();\n    CxContentRun();" not in inline.host:
-        bad.append("a stage that calls ComputeLighting itself is not lit at that call")
+    if inline.refused or inline.forward_only() or not inline.alpha_post or not inline.self_illum \
+       or "    CxConLitBegin(CX_LIT_ADDS);\n    CxContentRun();" not in inline.host or "CxConLitReplay();\n    CxContentRun();" in inline.host:
+        bad.append("a stage that only adds light after its own ComputeLighting call is not deferred")
+    grade = translate("cx_fixinlinegrade", True, FIXTURE.get, env_fs, defs, vanfs, std_fs, "")
+    if grade.refused or not grade.forward_only() or grade.self_illum or not grade.sets_alpha \
+       or "    CxConLitReplay();\n    CxContentRun();" not in grade.host:
+        bad.append("a stage that edits the colour after its own ComputeLighting call does not run again on the lit colour")
+    for n, v in LIT_HOST.items():
+        said = re.findall(r"^[ \t]*#[ \t]*define[ \t]+" + n + r"\b[ \t]*(\S*)", defs + "\n" + env_fs, re.M)
+        if (said[-1] if said else None) != (None if v is None else str(v)):
+            bad.append(f"LIT_HOST has {n} as {v}, the environment as {said[-1] if said else None}")
     if "#define CX_CONTENT_OWN_ALPHA 1" not in r.host \
        or "#define CX_CONTENT_OWN_ALPHA 1" not in cut.host \
        or "#define CX_CONTENT_OWN_ALPHA 1" not in alpha.host \
