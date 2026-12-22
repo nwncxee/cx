@@ -301,7 +301,8 @@ impl LookSet {
         let mut pos = 0;
         while let Some(tok) = next_2da_token(header, &mut pos) {
             let name = text(tok);
-            let taken = |c: &Column| match (c, field(&name)) {
+            let found = field(&name);
+            let taken = |c: &Column| match (c, found) {
                 (Column::Label, _) => eq_ci(tok, "Label"),
                 (Column::Description, _) => eq_ci(tok, "Description"),
                 (Column::Field(f), Some(g)) => core::ptr::eq(*f, g),
@@ -315,7 +316,7 @@ impl LookSet {
             } else if eq_ci(tok, "Description") {
                 Column::Description
             } else {
-                match field(&name) {
+                match found {
                     Some(f) if writable(f) => Column::Field(f),
                     Some(f) => {
                         set.refuse(

@@ -255,7 +255,7 @@ mod tests {
         String::from_utf8(buf).unwrap()
     }
 
-    /// One test drives the process-wide owner end to end, so no lock orders tests against each other.
+    /// The owner is the process's one: every test that drives it takes the same lock.
     #[test]
     fn the_sky_owner_round_trips_through_the_c_abi() {
         let _lock = SKY_TEST_LOCK.lock();
