@@ -53,6 +53,18 @@ fn lines(s: &SkySession) -> Vec<String> {
 }
 
 #[test]
+fn the_time_photo_mode_was_closed_for_never_plays() {
+    let (mut s, mut p) = up();
+    p.leave(&mut s, 1.0);
+    p.enter();
+    assert_eq!(p.anim_do(&s, DO_DAY_PASSES, 0, 0.0), DONE);
+    p.flush(&mut s, 100.0);
+    assert_eq!(p.anim_view().head, 0.0, "the first frame only starts the clock");
+    p.flush(&mut s, 100.1);
+    assert!((p.anim_view().head - 0.1).abs() < 1e-9, "{:?}", p.anim_view());
+}
+
+#[test]
 fn a_key_draws_what_the_same_sky_draws_by_lines() {
     for (place, moon) in [(false, true), (true, true), (false, false)] {
         let (mut s, mut p) = up();

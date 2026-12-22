@@ -325,6 +325,7 @@ impl Photo {
     #[cfg_attr(verus_keep_ghost, verifier::external)]
     pub fn enter(&mut self) {
         self.active = true;
+        self.wind_up();
         self.dirty = true;
     }
 

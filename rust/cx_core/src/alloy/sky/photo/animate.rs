@@ -438,6 +438,12 @@ impl Photo {
         }
     }
 
+    /// Photo mode came up: the first frame starts the clock, so the time it was closed for never plays.
+    #[cfg_attr(verus_keep_ghost, verifier::external)]
+    pub(super) fn wind_up(&mut self) {
+        self.anim.last = None;
+    }
+
     /// Stopped: run time gives the hour back.
     #[cfg_attr(verus_keep_ghost, verifier::external)]
     pub(super) fn halt(&mut self) {
