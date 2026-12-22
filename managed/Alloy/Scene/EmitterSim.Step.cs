@@ -171,7 +171,7 @@ internal static unsafe partial class EmitterSim
             float raw = acc * rate;
             int wantBirths = float.IsFinite(raw) ? (int)MathF.Min(MaxSlots, MathF.Max(0f, raw)) : MaxSlots;
             int births = Room(ref slot, wantBirths);
-            for (int i = 0; i < births; i++) Spawn(ref slot, ref e, dt, 1f);
+            for (int i = 0; i < births; i++) Spawn(ref slot, ref e, dt, e.Scale);
             e.M.SpawnAcc = 0f;
             return;
         }
@@ -190,7 +190,7 @@ internal static unsafe partial class EmitterSim
         for (int i = 0; i < count; i++)
         {
             int before = slot.Live;
-            Spawn(ref slot, ref e, dt, 1f);
+            Spawn(ref slot, ref e, dt, e.Scale);
             // A birth the cap refused must not re-place the PREVIOUS particle, which is what reading
             // `Live - 1` unconditionally would do -- the chain's last link would jump instead of the new one.
             if (slot.Live == before) break;
@@ -214,6 +214,7 @@ internal static unsafe partial class EmitterSim
             if (slot.Live > 0) Kill(ref slot, 0);
             return false;
         }
+        // Unscaled on purpose: SingleEmitter::Update never asks the gob for its adjusted scale.
         if (slot.Live == 0) { Spawn(ref slot, ref e, dt, 1f); return false; }
         Particle p = At(ref slot, 0);
         float life = e.Life;
@@ -295,7 +296,7 @@ internal static unsafe partial class EmitterSim
                     }
                 }
                 n = Room(ref slot, n);
-                for (int i = 0; i < n; i++) Spawn(ref slot, ref e, dt, 1f);
+                for (int i = 0; i < n; i++) Spawn(ref slot, ref e, dt, e.Scale);
             }
         }
         e.M.ModeClock = latch;

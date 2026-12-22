@@ -90,6 +90,17 @@ internal static unsafe partial class EmitterSim
         for (int i = 0; i < 21; i++) Tick(ref slot, ref e, 1f / 60f);
         check.Expect(slot.Live == 1, "a p2p fountain of spawntype 0 births by time, target or not");
 
+        // ---- the spawn rectangle shrinks with the object. Fountain and Explosion hand Particle::initialize
+        // Gob::GetAdjustedScale and Single hands it 1. Oracle: half of 10 cm is 5 cm, a tenth of that 5 mm.
+        float full = SpawnReach(ModeFountain, 1f), tenth = SpawnReach(ModeFountain, 0.1f);
+        check.Expect(full > 0.03f && full <= 0.05f, $"a 10 cm fountain births up to 5 cm off its centre ({full:F4})");
+        check.Expect(tenth > 0.003f && tenth <= 0.005f,
+          $"...and on an object scaled to a tenth, up to 5 mm: a candle flame stays on its wick ({tenth:F4})");
+        tenth = SpawnReach(ModeExplosion, 0.1f);
+        check.Expect(tenth > 0.003f && tenth <= 0.005f, $"an explosion's burst shrinks the same way ({tenth:F4})");
+        check.Expect(SpawnReach(ModeSingle, 0.1f) == SpawnReach(ModeSingle, 1f),
+          "a single-particle emitter ignores the object's scale, as the engine's does");
+
         // ---- lifetime and death, and the ORDER death leaves behind. An index-domain fade and the linked
         // render type both read the live slice as oldest-first, so a swap-remove would recolour the chain.
         Reset();
@@ -977,6 +988,30 @@ internal static unsafe partial class EmitterSim
     {
         FountainAge(ref slot, ref e, dt);
         FountainBirth(ref slot, ref e, dt);
+    }
+
+    /// <summary>How far from the emitter, along either axis, a 10 x 10 cm spawn rectangle puts its newborns on an
+    /// object of this scale: 64 of them, or the one a Single emitter has.</summary>
+    private static float SpawnReach(int mode, float scale)
+    {
+        Reset();
+        Emitter e = Params(mode);
+        e.SpawnX = e.SpawnY = 10f; e.Scale = scale; e.BirthRate = 64f; e.Life = 10f;
+        Slot0(in e, 64);
+        ref Slot slot = ref _tab[0];
+        switch (mode)
+        {
+            case ModeFountain: FountainBirth(ref slot, ref e, 1f); break;
+            case ModeExplosion: e.Detonate = true; ExplosionBirth(ref slot, ref e, IntPtr.Zero, 1f / 60f); break;
+            default: Single(ref slot, ref e, 1f / 60f); break;
+        }
+        float reach = 0f;
+        for (int i = 0; i < slot.Live; i++)
+        {
+            Vector3 at = At(ref slot, i).Pos;
+            reach = MathF.Max(reach, MathF.Max(MathF.Abs(at.X), MathF.Abs(at.Y)));
+        }
+        return reach;
     }
 
     private static Span<byte> Lit(string s)
