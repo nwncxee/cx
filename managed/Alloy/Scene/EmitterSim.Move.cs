@@ -17,7 +17,10 @@ internal static unsafe partial class EmitterSim
     /// <summary>Birth one particle: place it, orient it, give it a speed, and pick its first UV frame.
     /// <para>The order is the engine's and two steps of it are not interchangeable -- the inherited velocity
     /// is measured against the position the spawn rectangle just chose, and the launch direction is composed
-    /// ONTO the emitter's own orientation rather than replacing it.</para></summary>
+    /// ONTO the emitter's own orientation rather than replacing it.</para>
+    /// <para><paramref name="scale"/> shrinks the spawn rectangle with the object. <c>FountainEmitter::Update</c>
+    /// @0x4b1c70 and <c>ExplosionEmitter::Update</c> @0x4b23a0 pass <c>Gob::GetAdjustedScale</c>;
+    /// <c>SingleEmitter::Update</c> @0x4b2740 passes 1.</para></summary>
     private static void Spawn(ref Slot slot, ref Emitter e, float dt, float scale)
     {
         Particle p = Take(ref slot);
