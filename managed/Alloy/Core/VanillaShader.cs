@@ -117,7 +117,8 @@ internal static unsafe class VanillaShader
             int bodyStart = (int)m.Eol + 1;
             int end = (int)m.EndAt;
             string stub = Encoding.UTF8.GetString(utf8, bodyStart, end - bodyStart);
-            bool ask = fromContent && _armed && ((host && _hostArmed) || !content);
+            // CX's own stages (the sky engine) answer from the embedded text whatever the bridge's knobs say
+            bool ask = Owned(resref) || (fromContent && _armed && ((host && _hostArmed) || !content));
             sb.Append(Encoding.UTF8.GetString(utf8, cursor, bodyStart - cursor)); // keep the marker line: it names the source
             if (seen.Contains(resref))
             {
@@ -308,6 +309,7 @@ internal static unsafe class VanillaShader
     /// data -- a bare one kills the client.</summary>
     private static string? EngineText(string resref, ExtenderLog? log)
     {
+        if (Owned(resref)) return OwnedText(resref, log);
         if (resref.Length > ShaderResource.ResRefBytes) return null;
         byte[]? fresh = ShaderResource.TryReadFreshLoose(resref, ShaderResource.ResTypeShd, out bool foundOnDisk, log);
         if (fresh != null) return Capped(Encoding.UTF8.GetString(fresh).TrimStart('\uFEFF'), resref, log, "VanillaShader");
@@ -324,6 +326,23 @@ internal static unsafe class VanillaShader
         }), resref, log, "VanillaShader");
     }
 
+    /// <summary>Is <paramref name="resref"/> one of CX's own content stages -- the sky engine (<c>cx_skyengine</c>) and
+    /// its libraries (<c>cx_se_*</c>)? Those read from the embedded text, independent of the resource chain and of the
+    /// bridge's knobs (<c>alloy.vanillabridge</c>, <c>alloy.native</c>), so the engine runs on a client that has not
+    /// armed the bridge. A content <c>.shd</c> of the same name still overrides (ADR-0024). Allocates nothing.</summary>
+    internal static bool Owned(string resref)
+        => resref.Equals(SkyStage.ShdEngine, StringComparison.OrdinalIgnoreCase)
+        || resref.StartsWith(SkyStage.ShdLibPrefix, StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>An owned stage's text: a content override when one ships, else the embedded file, both with their
+    /// includes expanded (the translator resolves no <c>#include</c> past a 16-character resref). Null when neither has it.</summary>
+    private static string? OwnedText(string resref, ExtenderLog? log)
+    {
+        string? text = ShaderResource.ChainUp ? ShaderResource.Override(resref, log) : null;
+        if (string.IsNullOrEmpty(text)) text = ShaderSource.Get(resref.ToLowerInvariant() + ".glsl");
+        return text.Length == 0 ? null : Capped(text, resref, log, "VanillaShader");
+    }
+
     /// <summary><paramref name="text"/>, or null when it is over <see cref="CX.Alloy.ContentStage.MaxStageChars"/>:
     /// one file, or a stage with its includes, that large is no shader content ships, and the scans that read it are
     /// not all linear. Every reader of the chain's text comes through here, so none of them reads a larger one.</summary>
@@ -337,13 +356,13 @@ internal static unsafe class VanillaShader
 
     /// <summary>The resource chain's text for <paramref name="resref"/><c>.shd</c>, or null -- also when the bridge is
     /// disarmed, which then asks the engine for nothing. The reader a content stage's translation resolves through.</summary>
-    internal static string? ChainText(string resref) => _armed && resref.Length <= ShaderResource.ResRefBytes ? EngineText(resref, null) : null;
+    internal static string? ChainText(string resref) => (_armed || Owned(resref)) && resref.Length <= ShaderResource.ResRefBytes ? EngineText(resref, null) : null;
 
     /// <summary>Can the resource chain answer for this resref, and is the bridge armed to ask? A
     /// caller whose fallback stub is not a usable picture asks BEFORE building, and refuses instead of
     /// linking a program that draws the stub -- the sky, whose stub is a black dome. Cold, and it reads the
     /// file a second time at the splice; a program builds once per module.</summary>
-    internal static bool InChain(string resref) => _armed && EngineText(resref, null) != null;
+    internal static bool InChain(string resref) => (_armed || Owned(resref)) && EngineText(resref, null) != null;
 
     /// <summary>Does this source carry a marked region at all? The question a failed compile asks before it
     /// decides whether there is a stub to retry with.</summary>

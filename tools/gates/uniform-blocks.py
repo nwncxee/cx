@@ -9,6 +9,7 @@ program switch is CPU the frame does not have. Alloy writes the Vulkan block its
 CX's own text rig drawn on the engine's renderer. Sampler units count too: they are opaque, so a file need
 not reach zero -- the ratchet is shrink-only, not a target of zero.
 """
+import os
 import re
 import subprocess
 import sys
@@ -17,6 +18,8 @@ SITE = re.compile(r"\bGl\.Uniform[0-9A-Za-z]*\(")
 
 files = subprocess.run(["git", "ls-files", "--cached", "--others", "--exclude-standard", "managed"],
                        capture_output=True, text=True).stdout.split()
+# An index entry deleted from the working tree (a rename not yet staged) has no text to scan.
+files = [f for f in files if os.path.isfile(f)]
 for f in sorted(files):
     if not f.endswith(".cs"):
         continue

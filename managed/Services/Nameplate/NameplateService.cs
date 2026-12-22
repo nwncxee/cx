@@ -229,7 +229,7 @@ public sealed unsafe class NameplateService : IExtenderService
 
     /// <summary>Whether world-anchored plates and bubbles may draw this frame. Vanilla <c>CGuiInGame::ToggleOff</c>
     /// (<c>H</c>) hides HUD panels without suppressing per-object hover tooltips, so plates stay visible while in-world
-    /// with the HUD hidden, while still yielding to menus, free camera, and cutscenes.</summary>
+    /// with the HUD hidden, while still yielding to menus, photo mode, and cutscenes.</summary>
     internal static bool ShouldDraw(bool inGame, bool inWorld, bool optionsOpen, bool freeCam, bool cutscene)
         => RustHost.NameplateShouldDraw(inGame, inWorld, optionsOpen, freeCam, cutscene);
 
@@ -245,7 +245,7 @@ public sealed unsafe class NameplateService : IExtenderService
         check.Expect(!ShouldDraw(inGame: false, inWorld: true, optionsOpen: true, freeCam: false, cutscene: false),
             "hidden while ESC/options panel is open");
         check.Expect(!ShouldDraw(inGame: false, inWorld: true, optionsOpen: false, freeCam: true, cutscene: false),
-            "hidden while free camera is active");
+            "hidden while photo mode is active");
         check.Expect(!ShouldDraw(inGame: false, inWorld: true, optionsOpen: false, freeCam: false, cutscene: true),
             "hidden during cutscenes");
 
@@ -280,7 +280,7 @@ public sealed unsafe class NameplateService : IExtenderService
 
         _hitCount[_hitCur ^ 1] = 0;
         if (!ShouldDraw(GameGate.InGame, GameGate.InWorld, GameGate.OptionsOpen,
-                        FreeCameraService.Active, RustHost.UiCutsceneMode()))
+                        PhotoModeService.Active, RustHost.UiCutsceneMode()))
         { Publish(0); return; }
         GlyphAtlas? atlas = TextRig.Atlas;
         if (atlas == null || !want) { Publish(0); return; }

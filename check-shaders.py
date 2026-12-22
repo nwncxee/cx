@@ -56,6 +56,7 @@ RESREF = re.compile(r'"(cx_\w+)"')
 # A file is reached when C# names it, whether it hands the name straight to ShaderSource.Get or to a helper
 # that does (GuiPassVk.Text, say), so reachability reads the quoted file name itself.
 NAMED = re.compile(r'"(cx_\w+\.glsl)"')
+AUDIT_PASS = re.compile(r"^\s*#pragma\s+cx_pass\s+(?:once|frame)\s+(cx_\w+)\s")
 
 # --- the SPIR-V compile -------------------------------------------------------------------------------------
 # The runtime hands each stage to shaderc for one Vulkan environment, after VkGlsl has rewritten the text; the
@@ -191,6 +192,10 @@ def audit(g):
     included = {m.group(1) for f in g
                 for m in (INCLUDE.match(l) for l in open(os.path.join(SHADERS, f + ".glsl")))
                 if m}
+    # an embedded native stage's passes are named by its own #pragma cx_pass lines, which the host follows
+    included |= {m.group(1) + ".glsl" for f in g
+                 for m in (AUDIT_PASS.match(l) for l in open(os.path.join(SHADERS, f + ".glsl")))
+                 if m}
     files = {f + ".glsl" for f in g}
     bad = 0
     for n in sorted(named - files):
@@ -1556,6 +1561,139 @@ def native_programs(raw, g):
     return out, bad
 
 
+# --- the sky engine ------------------------------------------------------------------------------------------
+# The CX sky engine is a native sky stage like any content tree's, but its dome and every pass it names are
+# EMBEDDED (cx_skyengine.glsl, cx_se_*.glsl): the host reads them through ShaderSource, not the resource chain, so
+# they are checked here from the embedded files alone -- no content checkout, no CX_CONTENT_SHD -- and built the
+# way native_programs builds a content tree's: the dome in cx_sky_fs under CX_NATIVE, each pass in cx_pass_cs.
+ENGINE_DOME = re.search(r'ShdEngine = "(\w+)";', open(os.path.join(MANAGED, "Alloy/Pass/SkyStage.cs")).read()).group(1)
+_UBO_SRC = open(os.path.join(MANAGED, "Alloy/Core/UboSlots.cs")).read()
+UBO_BUDGET = int(re.search(r"const uint Budget = (\d+);", _UBO_SRC).group(1))
+UBO_SKY = int(re.search(r"const uint Sky = (\d+);", _UBO_SRC).group(1))
+# Mirrors UboSlots.Decl: a uniform block's layout and point, the point a literal or a macro.
+UBO_DECL = re.compile(r"layout\((?:std140|scalar|" + VK_LAYOUT_MACRO + r"),\s*binding\s*=\s*(\w+)\)\s*uniform\s+(\w+)")
+ENGINE_BLOCK = "cx_se_block"
+
+
+class EmbeddedChain:
+    """The resource chain a sky-engine stage reads from: the embedded files alone, by resref, each with its includes
+    spliced as ShaderSource.Get splices them."""
+    def __init__(self, raw):
+        self.raw = raw
+        self.files = {k: os.path.join(SHADERS, k + ".glsl") for k in raw}
+        self.stock = {}
+
+    def __call__(self, resref):
+        r = resref.lower()
+        return self.raw.get(r[:-5] if r.endswith(".glsl") else r)
+
+
+def ubo_points(text):
+    """{block: point} for every uniform block a program's text declares, a macro point resolved through the last
+    #define of it ahead of the declaration (as UboSlots.Point does); None for a macro nothing defines."""
+    body = COMMENTS_RE.sub(" ", text)
+    out = {}
+    for m in UBO_DECL.finditer(body):
+        at = m.group(1)
+        if not at.isdigit():
+            defs = re.findall(rf"^[ \t]*#[ \t]*define[ \t]+{at}[ \t]+(\d+)[ \t]*$", body[:m.start()], re.M)
+            at = defs[-1] if defs else None
+        out[m.group(2)] = int(at) if at is not None else None
+    return out
+
+
+def engine_names(raw):
+    """Every name the CxSky block puts in a program: its macros and its array accessors."""
+    text = COMMENTS_RE.sub(" ", raw[ENGINE_BLOCK])
+    return set(re.findall(r"^[ \t]*#[ \t]*define[ \t]+(\w+)", text, re.M)) | \
+        set(re.findall(r"^[ \t]*(?:float|vec[234]|int)\s+(\w+)\s*\(\s*int\b", text, re.M))
+
+
+def engine_programs(raw, g):
+    """The sky engine's dome and passes, built from the embedded files the way native_programs builds a content
+    tree's native stage, refused on the same grounds; plus what only an embedded stage must answer for -- every
+    pass resolves to an embedded file, the CxSky block sits on UboSlots.Sky in every program within the per-stage
+    block budget, and none of the block's names is a name the host environments already use."""
+    out, bad = {}, 0
+    tag = f"sky engine: {ENGINE_DOME}"
+
+    def fail(msg):
+        nonlocal bad
+        print(f"{tag}: FAILED -- {msg}")
+        bad = 1
+
+    chain = EmbeddedChain(raw)
+    text = chain(ENGINE_DOME)
+    if text is None:
+        fail("no embedded file answers for it")
+        return out, bad
+    try:
+        images, passes, _, overlay = native_decls(text)
+    except ValueError as e:
+        fail(e)
+        return out, bad
+    gone = [p["ref"] for p in passes if chain(p["ref"]) is None]
+    if gone:
+        fail("pass stage(s) with no embedded file: " + ", ".join(sorted(gone)))
+        return out, bad
+    if native_host(ENGINE_DOME, text) != "sky":
+        fail(f"its text reads as a {native_host(ENGINE_DOME, text)} stage, not a sky")
+        return out, bad
+    svt, sft, _, sfr = sky_pair(g, None, ENGINE_DOME, chain, native_fs=True)
+    if sfr is not None and sfr.refused:
+        fail(sfr.refused)
+        return out, bad
+    own = native_bindings(text)
+    for im in images:
+        for n in (im["name"], im["name"] + "_prev"):
+            if n in own and re.search(rf"^\s*#\s*define\s+{n}\b", sft, re.M):
+                fail(f"`{n}` was translated away from the image it names")
+    texts, written = {f"sky engine {ENGINE_DOME}": (svt, sft)}, set()
+    for p in passes:
+        cs = splice(raw["cx_pass_cs"].replace("$PASSCS$", p["ref"]), {}, raw, read=chain)
+        if "void CxVanMain() { }" in cs:
+            fail(f"pass {p['ref']} was not spliced into cx_pass_cs -- the stub would compile in its place")
+        texts[f"sky engine pass {p['ref']}"] = (cs,)
+        errs, wrote = native_check_bindings(images, chain(p["ref"]))
+        if not p["once"]:
+            written |= wrote
+        for e in errs:
+            fail(f"pass {p['ref']}: {e}")
+    for e in native_check_bindings(images, text)[0]:
+        fail(e)
+    for im in images:
+        if im["history"] and im["name"] not in written:
+            fail(f"`{im['name']}` is declared `history` but no frame pass writes it as an image")
+    if overlay is not None and overlay not in written:
+        fail(f"the overlay image `{overlay}` is not written as an image by any frame pass")
+    most = 0
+    for name, stages in texts.items():
+        for k, s in enumerate(stages):
+            points = ubo_points(s)
+            most = max(most, len(points))
+            # the dome's fragment stage and every pass read the block; the sky vertex stage is Alloy's own
+            if ("CxSky" in points or k == len(stages) - 1) and points.get("CxSky") != UBO_SKY:
+                fail(f"{name}: CxSky is on point {points.get('CxSky', 'none (undeclared)')}, UboSlots.Sky is {UBO_SKY}")
+            if len(points) > UBO_BUDGET:
+                fail(f"{name}: {len(points)} uniform blocks, past the per-stage budget of {UBO_BUDGET}")
+            taken = {}
+            for block, at in points.items():
+                if at in taken and taken[at] != block:
+                    fail(f"{name}: {block} and {taken[at]} both claim point {at}")
+                taken[at] = block
+    # The block's names are macros and functions in every program that includes it; a host environment using one
+    # of them for its own would be rewritten under it. Renaming is the schema's job (tools/sky/gen.py), not the host's.
+    names = engine_names(raw)
+    for host in ("cx_sky_fs", "cx_skyenv_f", "cx_vanwhole_f", "cx_stageenv", "cx_pass_cs"):
+        hit = sorted(names & set(re.findall(r"\b[A-Za-z_]\w*\b", COMMENTS_RE.sub(" ", g[host]))))
+        if hit:
+            fail(f"the CxSky block's {', '.join(hit)} collide with {host}.glsl's own -- rename the schema field")
+    print(f"{tag}: sky, {len(images)} image(s), {len(passes)} pass(es), {len(names)} block names, at most {most} "
+          f"uniform block(s) a stage of {UBO_BUDGET}" + ("" if bad else " -- ok"))
+    out.update(texts)
+    return out, bad
+
+
 # The C#<->Python pin. CX.Alloy.StageResources.SelfCheck asserts its grammar on literal declaration lines and the
 # enum each format maps to; those literals are read back out of that file here and run through THIS parser,
 # which has to reach the same verdicts. Two parsers for one grammar stay one grammar only if something says so.
@@ -1637,6 +1775,8 @@ def main():
     progs.update(post_programs(raw, g))
     native, bad_native = native_programs(raw, g)
     progs.update(native)
+    engine, bad_engine = engine_programs(raw, g)
+    progs.update(engine)
     strict, bad_target = target_fixtures(raw)
     progs.update(strict)
 
@@ -1661,6 +1801,7 @@ def main():
              + (" and validates" if validate else ", unvalidated")))
     bad |= bad_content
     bad |= bad_native
+    bad |= bad_engine
     bad |= bad_target
     bad |= check_native_grammar()
     bad |= check_ssbo(progs)

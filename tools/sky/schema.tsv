@@ -1,0 +1,357 @@
+# The CX sky engine schema: every value the sky engine's shaders read from the CxSky uniform block.
+# tools/sky/gen.py reads this file and writes managed/Alloy/Shaders/cx_se_block.glsl,
+# rust/cx_core/src/alloy/sky/schema_gen.rs, photo mode's Sky tab rows (rust/cx_core/src/alloy/sky/photo_ui_gen.rs) and the
+# server-owner field reference wiki/docs/server/sky-engine-fields.md;
+# `python3 tools/sky/gen.py --check` (gate sky-schema) fails when any of them is stale.
+# Columns: name (the shader's name for the value), type (float|vec2|vec3|vec4|float[N]), group (state: written by the
+# engine each frame; global/atmosphere: blended by the profile weight; clouds/sun/moon/stars/horizon: blended by that
+# layer's weight; veins/tears/motes/nebula/aurora/eclipse: features of their own, blended by the profile weight), default (comma-separated; one
+# number fills every lane), range (lo..hi, or - for any finite value; only a state field may have -: photo mode's Sky tab draws every other field as a slider between its ends), blend (lerp; colour: lerp in decoded gamma-2.2 space; pick: the first profile's below weight 0.5, else the second's),
+# description (shown in the field reference: say what the value does, never where it came from). The defaults are the
+# reference server's sky (the content CX's sky stages were first built against), so an engine with no profile draws it.
+name	type	group	default	range	blend	description
+SKY_SUN_DIR	vec3	state	0,-0.5,0.8660254	-	pick	engine-written: sun direction now, unit (x east, y north, z up): the sky.scene sun, else sky.sun rotated about its axis, else the built-in arc the clock drives
+SKY_MOON_DIR	vec3	state	0,0.5735764,-0.819152	-	pick	engine-written: moon direction now, unit: the sky.scene moon, else sky.moon rotated about its axis, else the built-in path 5 degrees off the point opposite the built-in sun (exactly there she would be eclipsed)
+SKY_MOON_PHASE	float	state	0.5	-	pick	engine-written: moon phase 0..1 (0 new, 0.5 full): the sky.scene phase, else sky.moon's, else a full moon; negative: no moon
+SKY_MOON_LIT	vec3	state	0,-0.5735764,0.819152	-	pick	engine-written: the direction the sun lights Selune from, unit: the sun's own when sky.moon gives a dir and a phase (eclipses and all), else turned about her by her phase so the disc shows that phase wherever she stands (0: from behind her, 0.5: from behind the viewer)
+SKY_STAR_AXIS	vec3	state	0,0.8660254,0.5	-	pick	engine-written: star-frame rotation axis, unit (sky.stars, else the built-in sky's pole)
+SKY_STAR_ANGLE	float	state	0	-	pick	engine-written: star-frame rotation angle now, radians in [0, 2pi) (the sky.scene turn, else sky.stars, else a turn a day from noon)
+SKY_COVER	float	state	0	0..1	pick	engine-written: cloud cover now, eased toward sky.weather cover
+SKY_STORM	float	state	0	0..1	pick	engine-written: storminess now, eased toward sky.weather storm
+SKY_CLOUD_TINT	vec3	state	1,1,1	-	pick	engine-written: cloud tint rgb now, eased toward sky.weather tint; (1,1,1) is neutral
+SKY_FLASH_POWER	float	state	0	-	pick	engine-written: the strike's light now: the storm system's live strike, else sky.flash's own envelope
+SKY_FLASH_AZIMUTH	float	state	0	-	pick	engine-written: the strike's azimuth, degrees clockwise from north
+SKY_STRIKE	vec4	state	6,1.5,0,3	-	pick	engine-written: the strike: x its distance along the ground and y its height, km; z its kind (0 a sheet inside the deck, 1 a bolt from the base, 2 heat lightning past the horizon); w how far a sheet wanders, km
+SKY_STRIKE_COL	vec4	state	0.88,0.93,1,0	-	pick	engine-written: the strike's colour now (linear rgb) and w a seed for its wander
+SKY_COMET	vec4	state	0	-	pick	engine-written: comet (active 0/1, progress 0..1, seed, brightness) from sky.comet
+SKY_TEARS	vec2	state	1,0	-	pick	engine-written: Tears of Selune (on 0/1, seed) from sky.tears; on with seed 0 when no line says otherwise
+SKY_TIME	float	state	0	-	pick	engine-written: engine seconds for cosmetic animation, wrapped at 86400
+SKY_LENS	float	state	1	0..1	pick	engine-written: lens flare enable (1 for now)
+CLOUD_SHAPE_KM	float	global	6	0..50	lerp	look; default: the reference look
+CLOUD_DETAIL_KM	float	global	1.1	0..5	lerp	look; default: the reference look
+CLOUD_WEATHER_KM	float	global	54	0..100	lerp	look; default: the reference look
+CLOUD_MAX_KM	float	global	72	0..500	lerp	look; default: the reference look
+CLOUD_AP_KM	float	global	34	0..200	lerp	look; default: the reference look
+CLOUD_WIND_KMS	float	global	0.009	0..0.1	lerp	look; default: the reference look
+CLOUD_BOIL_KMS	float	global	0.0012	0..0.02	lerp	look; default: the reference look
+CLOUD_COVER_KNOTS	float[11]	global	0,0.204,0.285,0.349,0.411,0.474,0.537,0.605,0.692,0.75,1	0..5	pick	look; default: the reference look
+CLOUD_COVER_SPREAD	float	global	0.9	0..5	lerp	look; default: the reference look
+CLOUD_EROSION	float	global	0.55	0..5	lerp	look; default: the reference look
+CLOUD_MS_GAIN	float	global	2.2	0..20	lerp	look; default: the reference look
+CLOUD_BOUNCE	float	global	0.35	0..2	lerp	look; default: the reference look
+CLOUD_LIFT_KM	float	global	0.25	0..5	lerp	look; default: the reference look
+CLOUD_MID_KM	float	global	2.4	0..10	lerp	look; default: the reference look
+SKY_EXPOSURE_DAY	float	global	9	0..100	lerp	look; default: the reference look
+SKY_EXPOSURE_TWILIGHT_STOPS	float	global	7.5	0..50	lerp	look; default: the reference look
+SKY_SHOULDER	float	global	0.62	0..5	lerp	look; default: the reference look
+SUN_AUREOLE_G	float	global	0.94	-0.999..0.999	lerp	look; default: the reference look
+SUN_LIMB	vec2	global	0.56,0.2	0..5	lerp	look; default: the reference look
+SUN_DISC_RAMP	float	global	0.25	0..1	lerp	look; default: the reference look
+CRATER_RADIUS	vec2	global	0.18,0.3	0..2	lerp	look; default: the reference look
+CRATER_BOWL	vec2	global	-0.55,0.8	-5..5	lerp	look; default: the reference look
+CRATER_RIM	vec2	global	0.25,0.1	0..1	lerp	look; default: the reference look
+CRATER_ALBEDO	vec3	global	0.05,0.05,0.3	0..2	lerp	look; default: the reference look
+MOON_SEA_SCALES	vec2	global	0.16,0.38	0..2	lerp	look; default: the reference look
+MOON_SEA_EDGE	vec2	global	0.5,0.66	0..5	lerp	look; default: the reference look
+MOON_SEA_MIX	float	global	0.7	0..5	lerp	look; default: the reference look
+MOON_ALBEDO	vec2	global	0.82,0.46	0..5	lerp	look; default: the reference look
+MOON_GRAIN	vec3	global	0.92,0.16,1.3	0..10	lerp	look; default: the reference look
+MOON_CRATER_SHARE	vec2	global	0.16,0.03	0..1	lerp	look; default: the reference look
+MOON_CRATERS_WIDE	vec3	global	6,1,0.03	0..50	lerp	look; default: the reference look
+MOON_CRATERS_FINE	vec3	global	13,0.8,0.012	0..100	lerp	look; default: the reference look
+MOON_CRATER_RELIEF	vec2	global	0.6,0.2	0..5	lerp	look; default: the reference look
+MOON_HALO_G	float	global	0.965	-0.999..0.999	lerp	look; default: the reference look
+MOON_SURGE	vec2	global	0.35,0.12	0..2	lerp	look; default: the reference look
+MOON_EARTHSHINE_TINT	vec3	global	0.88,0.93,1	0..5	lerp	look; default: the reference look
+MOON_LIGHT_TINT	vec3	global	1,0.985,0.96	0..5	lerp	look; default: the reference look
+MOON_DAY_GAIN	float	global	0.063	0..0.5	lerp	look; default: the reference look
+STAR_TINT_WARMEST	vec3	global	1,0.72,0.48	0..5	lerp	look; default: the reference look
+STAR_TINT_WHITE	vec3	global	0.95,0.97,1	0..5	lerp	look; default: the reference look
+STAR_TINT_SHARES	vec3	global	0.18,0.55,0.88	0..5	lerp	look; default: the reference look
+STAR_BRIGHT_SPREAD	vec2	global	0.06,5	0..20	lerp	look; default: the reference look
+STAR_TWINKLE_RATES	vec4	global	2,5,1.3,3	0..20	lerp	look; default: the reference look
+STAR_LAYERS_HDR	float[9]	global	150,0.06,0.3,70,0.06,0.65,28,0.075,1	0..1000	pick	look; default: the reference look
+CONST_STAR_SIGMA_HDR	vec2	global	0.0009,0.62	0..5	lerp	look; default: the reference look
+CONST_TWINKLE_DEPTH_HDR	float	global	0.35	0..2	lerp	look; default: the reference look
+CONST_STAR_GAIN_HDR	float	global	0.75	0..5	lerp	look; default: the reference look
+COMET_TAIL_CURVE_HDR	float	global	1.5	0..10	lerp	look; default: the reference look
+COMET_HEAD_GAIN_HDR	float	global	2.6	0..20	lerp	look; default: the reference look
+COMET_TAIL_GAIN_HDR	float	global	0.55	0..5	lerp	look; default: the reference look
+NIGHT_GLOW_HDR	vec2	global	0.5,9	0..50	lerp	look; default: the reference look
+NIGHT_WISP_HDR	vec2	global	1.6,5	0..20	lerp	look; default: the reference look
+STAR_CONTRAST_HDR	float	global	70	0..500	lerp	look; default: the reference look
+STAR_TWINKLE_HDR	vec3	global	0.1,0.55,0.5	0..5	lerp	look; default: the reference look
+ECLIPSE_MOONLIGHT_HDR	vec3	global	0.018,0.0054,0.0018	0..0.1	lerp	look; default: the reference look
+UNDER_DECK_CLOSE_HDR	float	global	0.7	0..5	lerp	look; default: the reference look
+UNDER_DECK_HDR	vec4	global	0.3,0.045,0.3,0.85	0..5	lerp	look; default: the reference look
+UNDER_DECK_GREY_HDR	float	global	0.75	0..5	lerp	look; default: the reference look
+CLOUD_BASE_KM	vec4	global	1.55,1.05,0.25,0.45	0..50	lerp	look; default: the reference look
+CLOUD_DEPTH_KM	vec3	global	1.5,2.4,3.2	0..20	lerp	look; default: the reference look
+CLOUD_TOWER_STORM	vec2	global	0.55,0.9	0..5	lerp	look; default: the reference look
+CLOUD_LIFT_CLOSE	vec2	global	0.65,0.95	0..5	lerp	look; default: the reference look
+CLOUD_EXTINCTION	vec2	global	38,52	0..500	lerp	look; default: the reference look
+CLOUD_ALBEDO	vec2	global	0.985,0.93	0..5	lerp	look; default: the reference look
+CLOUD_ABSORB	vec4	global	0.004,0.05,0.2,0.85	0..5	lerp	look; default: the reference look
+CLOUD_FIELD_MIX	float	global	0.85	0..5	lerp	look; default: the reference look
+CLOUD_COVER_FADE_IN	float	global	0.06	0..0.5	lerp	look; default: the reference look
+CLOUD_STRATUS	vec3	global	0.08,0.2,0.45	0..5	lerp	look; default: the reference look
+CLOUD_CUMULUS	vec2	global	0.04,0.22	0..2	lerp	look; default: the reference look
+CLOUD_SHEAR	float	global	0.45	0..10	lerp	look; default: the reference look
+CLOUD_UNDULATE	float	global	0.14	0..2	lerp	look; default: the reference look
+CLOUD_TYPE	vec4	global	0.9,0.3,0.8,0.3	-5..5	lerp	look; default: the reference look
+CLOUD_TYPE_FLATTEN	float	global	0.7	0..5	lerp	look; default: the reference look
+CLOUD_STORM_DENSITY	float	global	1.8	0..10	lerp	look; default: the reference look
+CLOUD_DETAIL_WARP	float	global	0.1	0..1	lerp	look; default: the reference look
+CLOUD_DETAIL_FLIP	float	global	4	0..20	lerp	look; default: the reference look
+CLOUD_PHASE	vec3	global	0.78,-0.22,0.28	-0.99..0.99	lerp	look; default: the reference look
+CLOUD_SUN_KEY	float	global	0.16	0..1	lerp	look; default: the reference look
+CLOUD_GROUND_SHADE	vec2	global	0.9,0.35	0..5	lerp	look; default: the reference look
+CLOUD_POWDER	vec2	global	0.12,0.65	0..5	lerp	look; default: the reference look
+CLOUD_DIFFUSE	vec2	global	0.15,0.2	0..1	lerp	look; default: the reference look
+CLOUD_AMBIENT	vec2	global	0.22,0.08	0..5	lerp	look; default: the reference look
+WEATHER_LIFT	vec2	global	0.3,0.7	0..5	lerp	look; default: the reference look
+SKY_EXPOSURE_TWILIGHT_BAND	vec2	global	0.1,-0.22	-1..1	lerp	look; default: the reference look
+FOG_HORIZON_ELEV	float	global	0.035	0..0.2	lerp	look; default: the reference look
+SILHOUETTE_WARM_HDR	float	global	0.45	0..2	lerp	look; default: the reference look
+HORIZON_MIST_HDR	vec2	global	0.1,0.05	0..0.5	lerp	look; default: the reference look
+LENS_APERTURE_ROUND	float	global	0.2	0..1	lerp	look; default: the reference look
+LENS_GHOST_SOFT	vec2	global	0.1,0.002	0..0.5	lerp	look; default: the reference look
+LENS_GHOST_RIM	vec2	global	0.45,0.45	0..2	lerp	look; default: the reference look
+LENS_FRINGE_BASE	float	global	0.004	0..0.02	lerp	look; default: the reference look
+LENS_LIGHT_RAMP	float	global	0.25	0..1	lerp	look; default: the reference look
+LENS_SPIKE_ROOT	float	global	0.85	0..5	lerp	look; default: the reference look
+LENS_SPIKE_WIDTH	vec2	global	1.4,0.003	0..10	lerp	look; default: the reference look
+LENS_SPIKE_VARY	vec2	global	0.75,0.5	0..5	lerp	look; default: the reference look
+LENS_SPIKE_CHROMA	vec3	global	1.1,1,0.9	0..5	lerp	look; default: the reference look
+LENS_RAY_BINS	float	global	0.75	0..5	lerp	look; default: the reference look
+LENS_RAY_SHAPE	vec3	global	6,0.01,0.04	0..50	lerp	look; default: the reference look
+LENS_GHOST_POS	float[8]	global	0.62,0.36,0.13,-0.2,-0.44,-0.68,-1,-1.32	-10..10	pick	look; default: the reference look
+LENS_GHOST_SIZE	float[8]	global	0.03,0.065,0.018,0.1,0.042,0.15,0.06,0.23	0..1	pick	look; default: the reference look
+LENS_GHOST_GAIN	float[8]	global	0.05,0.022,0.065,0.014,0.032,0.01,0.026,0.007	0..0.5	pick	look; default: the reference look
+LENS_GHOST_TINT	float[24]	global	1,0.78,0.52,0.62,1,0.74,0.72,0.82,1,0.8,0.66,1,1,0.86,0.62,0.56,0.86,1,1,0.7,0.62,0.7,1,0.86	0..5	pick	look; default: the reference look
+LENS_RING_RADIUS	float	global	0.46	0..2	lerp	look; default: the reference look
+LENS_RING_CHROMA	vec3	global	1.03,1,0.97	0..5	lerp	look; default: the reference look
+LENS_RING_WIDTH	float	global	0.012	0..0.05	lerp	look; default: the reference look
+LENS_RING_SIDE	vec2	global	-0.3,0.9	-5..5	lerp	look; default: the reference look
+LENS_RING_FADE	vec2	global	0.02,0.25	0..1	lerp	look; default: the reference look
+LENS_VEIL_FALL	float	global	3	0..20	lerp	look; default: the reference look
+CLOUDS	float	global	1	0..1	lerp	layer switch (clouds); default: the reference profile; 1 when the profile has its layer
+STARS	float	global	1	0..1	lerp	layer switch (stars); default: the reference profile; 1 when the profile has its layer
+BORDERTEXTURE	float	global	0	0..1	lerp	layer switch (horizon); default: the reference profile; 1 when the profile has its layer
+SUNDISC	float	global	1	0..1	lerp	layer switch (sun); default: the reference profile; 1 when the profile has its layer
+MOONDISC	float	global	1	0..1	lerp	layer switch (moon); default: the reference profile; 1 when the profile has its layer
+SKY_NIGHT_ELEV	float	atmosphere	-0.13	-5..5	lerp	day-cycle maths; default: the reference profile
+SKY_DAY_ELEV	float	atmosphere	0.15	0..10	lerp	day-cycle maths; default: the reference profile
+SKY_TWILIGHT_HALF	float	atmosphere	0.2	0..1	lerp	day-cycle maths; default: the reference profile
+SKY_STARS_ELEV	float	atmosphere	-0.04	-10..10	lerp	day-cycle maths; default: the reference profile
+NIGHT_SCUD_LO	vec3	atmosphere	0.012,0.018,0.022	0..1	colour	look (nightclouds); default: the reference profile
+NIGHT_SCUD_HI	vec3	atmosphere	0.1,0.13,0.13	0..1	colour	look (nightclouds); default: the reference profile
+NIGHT_SCUD_STRENGTH	float	atmosphere	0.9	0..5	lerp	look (nightclouds); default: the reference profile
+NIGHT_WISP	vec3	atmosphere	0.002,0,0.002	0..0.2	lerp	look (nightclouds); default: the reference profile
+NIGHT_CLOUD_AIR	float	atmosphere	0.85	0..5	lerp	look (nightclouds); default: the reference profile
+NIGHT_CLOUD_LIGHT	float	atmosphere	0.2	0..5	lerp	look (nightclouds); default: the reference profile
+NIGHT_CLOUD_RIM	float	atmosphere	0.45	0..5	lerp	look (nightclouds); default: the reference profile
+SKY_RG	float	atmosphere	6360	1000..20000	lerp	look (atmosphere); default: the reference profile
+SKY_RT	float	atmosphere	6460	1000..20000	lerp	look (atmosphere); default: the reference profile
+SKY_EYE_KM	float	atmosphere	0.06	0..0.5	lerp	look (atmosphere); default: the reference profile
+SKY_RAY_SCAT	vec3	atmosphere	0.005802,0.013558,0.0331	0..0.2	lerp	look (atmosphere); default: the reference profile
+SKY_RAY_H	float	atmosphere	8	0..50	lerp	look (atmosphere); default: the reference profile
+SKY_MIE_SCAT	float	atmosphere	0.003996	0..0.2	lerp	look (atmosphere); default: the reference profile
+SKY_MIE_EXT	float	atmosphere	0.0044	0..0.5	lerp	look (atmosphere); default: the reference profile
+SKY_MIE_H	float	atmosphere	1.2	0..20	lerp	look (atmosphere); default: the reference profile
+SKY_MIE_G	float	atmosphere	0.8	-0.999..0.999	lerp	look (atmosphere); default: the reference profile
+SKY_OZONE_ABS	vec3	atmosphere	0.00065,0.001881,0.000085	0..0.5	lerp	look (atmosphere); default: the reference profile
+SKY_GROUND_ALBEDO	float	atmosphere	0.3	0..2	lerp	look (atmosphere); default: the reference profile
+NIGHT_GLOW	vec3	atmosphere	0.1,0.2,0.4	0..5	lerp	look (palette); default: the reference profile
+SKY_HAZE_WEATHER	vec2	atmosphere	1.2,3	0..20	lerp	look (atmosphere); default: the reference profile
+SKY_OZONE_KM	vec2	atmosphere	25,15	0..100	lerp	look (atmosphere); default: the reference profile
+COVER_CLOSE_START	float	clouds	0.75	0..5	lerp	look (clouds); default: the reference profile
+COVER_CLOSE_FULL	float	clouds	0.95	0..5	lerp	look (clouds); default: the reference profile
+STORM_SCUD_LO	vec3	clouds	0.004,0.006,0.009	0..1	colour	look (clouds); default: the reference profile
+STORM_SCUD_HI	vec3	clouds	0.03,0.06,0.08	0..1	colour	look (clouds); default: the reference profile
+SKY_PANO_LOW	float	clouds	-0.105	-0.5..0.5	lerp	look (clouds); default: the reference profile
+NIGHT_ART_SHOW	vec2	clouds	0.15,0.55	0..5	lerp	look (clouds); default: the reference profile
+THUNDER_MIX	vec2	clouds	0.5,0.7	0..5	lerp	look (clouds); default: the reference profile
+COVER_SEAL_START	float	clouds	0.8	0..5	lerp	look (clouds); default: the reference profile
+CLOUD_WIND_DIR	vec2	clouds	-0.3827,-0.9239	-1..1	lerp	look (clouds); default: the reference profile
+CLOUD_GLOW	float	clouds	0	0..4	lerp	how brightly the cloud body glows with a light of its own (embers in smoke, a necrotic or fey glow), in display terms so it reads the same by day and by night: at 1 a thick core shows CLOUD_GLOW_COL at full strength. The glow is seen through the cloud in front of it and fades into the air with distance; 0 is off
+CLOUD_GLOW_COL	vec3	clouds	1,1,1	0..1	colour	the colour of the clouds' own glow (CLOUD_GLOW), display rgb
+CLOUD_GLOW_CORE	float	clouds	2	0..4	lerp	how much the glow gathers in the clouds' thick cores: the glow follows the density raised to this power, so 0 lights the whole body evenly, wisps and all, and 2 or more keeps it to the dense hearts (embers inside smoke)
+CLOUD_UNDERLIGHT	float	clouds	0	0..4	lerp	how brightly light from below the deck (lava fields, a burning plain, a city's glow) lights the clouds from underneath, in display terms so it reads the same by day and by night: at 1 a cloud's base shows CLOUD_UNDERLIGHT_COL at full strength, dying away up into the cloud (CLOUD_UNDERLIGHT_FALL); 0 is off
+CLOUD_UNDERLIGHT_COL	vec3	clouds	1,1,1	0..1	colour	the colour of the light from below (CLOUD_UNDERLIGHT), display rgb
+CLOUD_UNDERLIGHT_FALL	vec2	clouds	6,0.8	0..16	lerp	how fast the light from below dies going up into a cloud: x per height of the layer (0 at the base, 1 at the top), y per unit of optical depth of the cloud between the point and the base. Low values light the whole cloud, high ones only its underside
+CLOUD_LIT_AIR	vec2	clouds	0.2,0.15	0..4	lerp	the light the air under the clouds takes from their glow and the light from below: x the share of it, times the cover, the air shows at the horizon -- and with it the area's fog, so the world under a red-lit deck is not fogged grey -- y the sine of the elevation over which it fades toward the zenith
+CLOUD_HEAPS	float	clouds	1	0..2	lerp	how much heaped cloud (fair-weather cumulus: flat bases, cauliflower tops) the sky grows: 1 as the weather calls for it (cover, storm and CLOUD_TYPE pick the mix), 0 never, 2 everywhere the cover allows
+CLOUD_TOWERS	float	clouds	1	0..2	lerp	how much towering storm cloud the sky grows, tall cells with a spreading anvil (CLOUD_ANVIL): 1 as the storm calls for it (CLOUD_TOWER_STORM), 0 never, 2 at full height in any weather that has cloud
+CLOUD_ROLLS	float	clouds	1	0..2	lerp	how much stratocumulus the sky grows, low cloud in long rolls and cells: 1 as the weather calls for it, 0 never, 2 everywhere the cover allows
+CLOUD_SHEETS	float	clouds	1	0..2	lerp	how much stratus the sky grows, the smooth grey sheet of an overcast day: 1 as the weather calls for it, 0 never, 2 everywhere the cover allows
+CLOUD_SCUD	float	clouds	1	0..2	lerp	how much torn cloud hangs under the base: 1 as the weather calls for it (a wet, stormy deck), 0 never, 2 in any weather that has cloud
+CLOUD_ANVIL	float	clouds	0.8	0..1	lerp	how far a storm tower spreads at its top: 0 a plain column, 1 a broad anvil
+CLOUD_BILLOWS	float	clouds	1	0..2	lerp	how strongly heaped cloud bulges into lumps: 0 smooth domes, 1 cauliflower, 2 ragged and broken
+SUN_ANG_RADIUS	float	sun	0.0699999999997249	0..0.5	pick	look (sun); default: the reference profile
+SUN_TINT	vec3	sun	1,1,1	0..5	pick	look (sun); default: the reference profile
+SUN_DISC_PEAK	float	sun	2.6	0..20	lerp	look (sun); default: the reference profile
+SUN_AUREOLE	float	sun	0.012	0..0.2	lerp	look (sun); default: the reference profile
+LENS_CORE	float	sun	0.4	0..2	lerp	look (sun); default: the reference profile
+LENS_BLADES_ROT	float	sun	0.26	0..2	lerp	look (sun); default: the reference profile
+LENS_SPIKES	float	sun	0.26	0..2	lerp	look (sun); default: the reference profile
+LENS_SPIKE_LEN	float	sun	0.045	0..0.2	lerp	look (sun); default: the reference profile
+LENS_RAYS	float	sun	0.06	0..0.5	lerp	look (sun); default: the reference profile
+LENS_RING	float	sun	0.01	0..0.05	lerp	look (sun); default: the reference profile
+LENS_VEIL	float	sun	0.0045	0..0.02	lerp	look (sun); default: the reference profile
+LENS_FRINGE	float	sun	0.018	0..0.1	lerp	look (sun); default: the reference profile
+LENS_SHARE_POW	float	sun	2	0..10	lerp	look (sun); default: the reference profile
+SKY_SUN_COLOR	vec3	sun	1,0.985,0.955	0..5	lerp	look (sun); default: the reference profile
+MOON_EARTHSHINE	float	moon	0.008	0..0.05	lerp	look (moon); default: the reference profile
+MOON_ANG_RADIUS	float	moon	0.039999999999593465	0..0.5	pick	look (moon); default: the reference profile
+MOON_TINT	vec3	moon	1,1,1	0..5	pick	look (moon); default: the reference profile
+MOON_DAY_ALPHA	float	moon	0.35	0..2	lerp	look (moon); default: the reference profile
+MOON_GAIN	float	moon	0.8	0..5	lerp	look (moon); default: the reference profile
+MOON_HALO	float	moon	0.0012	0..0.2	lerp	look (moon); default: the reference profile
+MOON_BUMP	float	moon	0.6	0..5	lerp	look (moon); default: the reference profile
+SKY_MOON_COLOR	vec3	moon	0.88,0.92,1	0..5	lerp	look (moon); default: the reference profile
+SKY_MOON_ILLUM	float	moon	0.00003	0..0.0002	lerp	look (moon); default: the reference profile
+SKY_UMBRA_RAD	float	moon	0.0122	0..0.05	lerp	look (moon); default: the reference profile
+SKY_PENUMBRA_RAD	float	moon	0.0222	0..0.1	lerp	look (moon); default: the reference profile
+SKY_MOON_TRUE_RAD	float	moon	0.0045	0..0.02	lerp	look (moon); default: the reference profile
+ECLIPSE_UMBRA_SOFT	float	moon	0.0008	0..0.005	lerp	look (moon); default: the reference profile
+ECLIPSE_COPPER	vec3	moon	0.3,0.075,0.025	0..2	lerp	look (moon); default: the reference profile
+MOON_SET_DEPTH	float	moon	2.5	0..10	lerp	look (moon); default: the reference profile
+ECLIPSE_COPPER_RAMP	vec2	moon	0.55,0.45	0..5	lerp	look (moon); default: the reference profile
+ECLIPSE_PENUMBRA_DIM	float	moon	0.8	0..5	lerp	look (moon); default: the reference profile
+MOON_GLARE_FADE	vec2	moon	0.2,0.5	0..2	lerp	look (moon); default: the reference profile
+MOON_DAY_LIT	float	moon	0.45	0..2	lerp	look (moon); default: the reference profile
+MOON_ECLIPSE_DARK	float	moon	0.05	0..0.2	lerp	look (moon); default: the reference profile
+TEARS	float	tears	1	0..1	lerp	how brightly the Tears of Selune, the shards that trail the moon, show: 1 the full Tears, 0 none and they cost nothing. They show only where Selune does (a phase, MOONDISC), and only at night; sky.tears turns them off or picks another scatter
+TEARS_SHARD_GAIN_HDR	float	tears	1.6	0..10	lerp	look (tears); default: the reference look
+TEARS_SHARDS	float	tears	36	0..128	lerp	look (tears); default: the reference profile
+TEARS_PER_CLUSTER	float	tears	9	1..32	lerp	look (tears); default: the reference profile
+TEARS_CLUSTER_DIST	vec2	tears	0.055,0.17	0..1	lerp	look (tears); default: the reference profile
+TEARS_ARC	float	tears	0.9	0..5	lerp	look (tears); default: the reference profile
+TEARS_RADIAL	float	tears	0.09	0..0.5	lerp	look (tears); default: the reference profile
+TEARS_CLEAR	float	tears	1.15	0..5	lerp	look (tears); default: the reference profile
+TEARS_SPRAY	float	tears	0.022	0..0.1	lerp	look (tears); default: the reference profile
+TEARS_SIZE	vec2	tears	0.0013,0.0037	0..0.02	lerp	look (tears); default: the reference profile
+TEARS_SQUASH	float	tears	0.6	0..5	lerp	look (tears); default: the reference profile
+TEARS_EDGE	vec3	tears	0.85,0.15,0.08	0..5	lerp	look (tears); default: the reference profile
+TEARS_LOBES	vec2	tears	3,5	0..20	lerp	look (tears); default: the reference profile
+TEARS_CORE	vec2	tears	0.2,1.3	0..10	lerp	look (tears); default: the reference profile
+TEARS_AURA	vec2	tears	3,0.25	0..20	lerp	look (tears); default: the reference profile
+TEARS_NEAR_SHARE	float	tears	0.35	0..2	lerp	look (tears); default: the reference profile
+TEARS_GLITTER	vec3	tears	0.85,0.45,4	0..20	lerp	look (tears); default: the reference profile
+TEARS_SET_DEPTH	float	tears	0.5	0..2	lerp	look (tears); default: the reference profile
+TEARS_SET_FADE	vec2	tears	-0.06,0.02	-0.5..0.5	lerp	look (tears); default: the reference profile
+TEARS_MIST	vec2	tears	12,0.04	0..50	lerp	look (tears); default: the reference profile
+TEARS_SHARD_COL	vec3	tears	0.6741,0.8279,1	0..2	colour	look (tears); default: the reference profile
+TEARS_MIST_COL	vec3	tears	0.4812,0.6442,0.9532	0..2	colour	look (tears); default: the reference profile
+STAR_SIGMA	float	stars	0.00042	0..0.002	lerp	look (stars); default: the reference profile
+STAR_GAIN	float	stars	0.85	0..10	lerp	look (stars); default: the reference profile
+COMET_START	vec4	stars	3,4,2,0.1	0..20	lerp	look (stars); default: the reference profile
+COMET_SIDE	vec2	stars	0.6,0.9	0..5	lerp	look (stars); default: the reference profile
+COMET_BOUNDS	vec2	stars	2.5,7.5	0..50	lerp	look (stars); default: the reference profile
+COMET_DROP	vec2	stars	0.6,0.25	0..5	lerp	look (stars); default: the reference profile
+COMET_EASE	float	stars	0.6	0..5	lerp	look (stars); default: the reference profile
+COMET_SHRINK	float	stars	0.8	0..5	lerp	look (stars); default: the reference profile
+COMET_TAIL	vec2	stars	0.3,0.1	0..2	lerp	look (stars); default: the reference profile
+COMET_TWINKLE	vec3	stars	0.82,0.1,0.08	0..5	lerp	look (stars); default: the reference profile
+COMET_TWINKLE_RATE	vec2	stars	11,6	0..50	lerp	look (stars); default: the reference profile
+COMET_FADE	vec3	stars	0.06,0.4,0.6	0..5	lerp	look (stars); default: the reference profile
+COMET_TINT_A	vec3	stars	0.72,0.85,1	0..2	colour	look (stars); default: the reference profile
+COMET_TINT_B	vec3	stars	0.9,0.95,1	0..2	colour	look (stars); default: the reference profile
+SKY_CONST_COUNT	float	stars	0	0..32	pick	look (stars); default: the reference profile
+SKY_CONST_FIGURES	float	stars	0	0..32	pick	look (stars); default: the reference profile
+SKY_CONST_STARS	float[96]	stars	0	-10..32	pick	look (stars); default: the reference profile
+STAR_TINT_WARM	vec3	stars	1,0.9628,0.9035	0..2	colour	look (stars); default: the reference profile
+STAR_TINT_COOL	vec3	stars	0.8503,0.9137,1	0..2	colour	look (stars); default: the reference profile
+CONST_STAR_COL	vec3	stars	1,0.9676,0.9137	0..2	colour	look (stars); default: the reference profile
+CONST_REACH	float	stars	0.93	0..5	lerp	look (stars); default: the reference profile
+CONST_TWINKLE_RATE	float	stars	5	0..20	lerp	look (stars); default: the reference profile
+COMET_HEAD	vec2	stars	0.006,0.0015	0..0.05	lerp	look (stars); default: the reference profile
+COMET_CORE	vec2	stars	0.0035,0.001	0..0.02	lerp	look (stars); default: the reference profile
+COMET_TAIL_COL	vec3	stars	0.8047,1,0.9137	0..2	colour	look (stars); default: the reference profile
+STARS_HORIZON_FADE	float	stars	0.05	0..0.2	lerp	look (stars); default: the reference profile
+SKY_CONST_CENTRES	float[64]	stars	0	-10..10	pick	look (stars); default: the reference profile
+BORDER_DAY	float	horizon	1	0..5	lerp	look (horizon); default: the reference profile
+BORDER_NIGHT	float	horizon	0.1	0..0.5	lerp	look (horizon); default: the reference profile
+BORDER_RAIN	float	horizon	0.3	0..2	lerp	look (horizon); default: the reference profile
+HORIZON_KIND	float	horizon	0	0..6	pick	painted, named: 7 values (horizon); default: the reference profile
+HORIZON_HEIGHT	float	horizon	0	0..45	lerp	painted (horizon); default: the reference profile
+HORIZON_ROUGHNESS	float	horizon	0	0..1	lerp	painted (horizon); default: the reference profile
+HORIZON_HAZE	float	horizon	0	0..1	lerp	painted (horizon); default: the reference profile
+HORIZON_COLOUR	vec3	horizon	0,0,0	0..1	colour	painted (horizon); default: the reference profile
+HORIZON_RIDGES_CELLS	vec3	horizon	7,19,61	0..500	lerp	look (horizon); default: the reference profile
+HORIZON_RIDGES	vec4	horizon	0.1,0.55,0.2,0.15	0..5	lerp	look (horizon); default: the reference profile
+HORIZON_DUNES_CELLS	vec2	horizon	9,97	0..500	lerp	look (horizon); default: the reference profile
+HORIZON_DUNES	vec3	horizon	0.35,0.55,0.1	0..5	lerp	look (horizon); default: the reference profile
+HORIZON_TREELINE_CELLS	vec2	horizon	110,13	0..500	lerp	look (horizon); default: the reference profile
+HORIZON_TREELINE	vec3	horizon	0.55,0.35,0.15	0..5	lerp	look (horizon); default: the reference profile
+HORIZON_SKYLINE_CELLS	vec2	horizon	41,67	0..500	lerp	look (horizon); default: the reference profile
+HORIZON_SKYLINE	vec4	horizon	0.3,0.55,0.15,0.35	0..5	lerp	look (horizon); default: the reference profile
+HORIZON_SKYLINE_SPIRE	vec4	horizon	0.08,0.35,0.04,0.15	0..2	lerp	look (horizon); default: the reference profile
+HORIZON_SPIRES_CELLS	vec2	horizon	29,23	0..200	lerp	look (horizon); default: the reference profile
+HORIZON_SPIRES	vec4	horizon	0.4,0.3,0.18,0.35	0..2	lerp	look (horizon); default: the reference profile
+HORIZON_SPIRES_FLOOR	vec2	horizon	0.15,0.2	0..1	lerp	look (horizon); default: the reference profile
+HORIZON_SEA_CELLS	vec2	horizon	5,31	0..200	lerp	look (horizon); default: the reference profile
+HORIZON_SEA	vec3	horizon	0.55,0.8,0.4	0..5	lerp	look (horizon); default: the reference profile
+HORIZON_MIST_FALL	vec2	horizon	2,0.5	0..10	lerp	look (horizon); default: the reference profile
+VEINS	float	veins	0	0..4	lerp	how brightly veins of a light of their own (magma, lightning, necrotic fire) run through the clouds, in display terms so they read the same by day and by night: at 1 a vein's core shows VEINS_HOT at full strength. They lie inside the cloud, are seen through the cloud in front of them and fade into the air with distance; 0 is off and costs nothing
+VEINS_COL	vec3	veins	1,0.3,0.05	0..1	colour	the veins' colour at their edges and in the light they spread into the cloud around them (VEINS_HALO), display rgb
+VEINS_HOT	vec3	veins	1,0.7,0.3	0..1	colour	the colour of a vein's hottest core, display rgb; the same as VEINS_COL for an even line
+VEINS_SCALE	float	veins	1.5	0.1..12	lerp	km between neighbouring veins: 0.3 is a fine crackle, 1 to 2 a web of cracks, 6 or more a few broad rivers across the deck
+VEINS_WIDTH	float	veins	0.02	0.005..0.5	lerp	how thick a vein is, as a share of VEINS_SCALE: 0.01 a hair-thin sharp line, 0.15 a soft band. A vein too thin for the screen widens and dims instead of breaking up
+VEINS_HALO	float	veins	0.4	0..4	lerp	how much light a vein spreads into the cloud around it, a soft glow out to about a fifth of VEINS_SCALE; 0 leaves only the line
+VEINS_GATHER	vec2	veins	1,2	0..16	lerp	where in the cloud the veins show: x gathers them in the thick cores (they follow the density raised to this power; 0 shows them through the whole body, wisps and all), y keeps them low (they fade by this much from the base of the layer to its top; 0 lights the whole height)
+VEINS_CREEP	float	veins	3	0..100	lerp	m/s the web creeps through the cloud: seen from below its lines slowly crawl, join and part. It also rides the clouds' wind
+VEINS_PULSE	vec2	veins	0.15,0.4	0..4	lerp	a beat of light along the veins: x beats a second, each part of the web on its own phase so the beat runs along it like a wave; y how deep it goes (0 steady, 1 down to dark)
+VEINS_FLICKER	float	veins	0	0..1	lerp	0 is a steady glow (magma); toward 1 the web turns nervous like an electric discharge: parts of it flash bright and die out a few times a second while the rest stays dim
+VEINS_AIR	vec2	veins	0.15,0.15	0..4	lerp	the light the air under the clouds takes from the veins: x the share of it, times the cover, at the horizon -- and so in the area's fog -- y the sine of the elevation over which it fades toward the zenith
+MOTES	float	motes	0	0..1	lerp	how many motes drift in the air in front of the sky (embers, ash, sand, spores): at 1 a few hundred in view in each of three layers of depth; 0 is off and costs nothing. They are part of the sky, drawn over the clouds and the horizon, so anything in the world in front hides them
+MOTES_COL	vec3	motes	1,0.55,0.15	0..1	colour	a mote's colour: a glowing mote's (MOTES_GLOW) as it flares up, a dull one's in the light of the sky, display rgb
+MOTES_COL2	vec3	motes	0.75,0.1,0.02	0..1	colour	the colour a glowing mote cools to as it dies (MOTES_TWINKLE), display rgb; the same as MOTES_COL for a steady colour
+MOTES_SIZE	float	motes	0.06	0.005..2	lerp	a mote's radius in metres (most a little under it, a few up to twice it). A mote smaller than a pixel dims instead of flickering
+MOTES_DRIFT	vec3	motes	0.6,0.3,1.5	-30..30	lerp	m/s the motes drift: x east, y north, z up (up rises like embers, down falls like ash). Keep it steady: the field is the drift times the clock, so a live change to it jumps every mote
+MOTES_SWIRL	float	motes	0.4	0..1	lerp	how far each mote sways off the common drift on a slow path of its own; 0 moves them in lockstep
+MOTES_GLOW	float	motes	2	0..8	lerp	0 makes dull flakes that show only by the light of the sky (dark against a bright sky, nearly gone at night like the clouds' own light); above 0 the motes give light of their own at this strength, in display terms, so they shine by day and by night
+MOTES_TWINKLE	float	motes	0.6	0..1	lerp	how a glowing mote lives: 0 burns steady; 1 flares, flickers and fades through MOTES_COL2 to nothing, each on its own few-second life
+MOTES_DEPTH	vec2	motes	15,250	1..5000	lerp	metres from the eye to the nearest and the farthest of the three layers, the middle one between: near layers sweep past as the camera turns about the player, far ones hang in the distance
+MOTES_GATHER	float	motes	1.5	0..8	lerp	how much the motes crowd toward the horizon (or toward MOTES_TOWARD) and thin away from it; 0 spreads them evenly
+MOTES_TOWARD	vec3	motes	0,0,0	-1..1	lerp	a direction for the motes to crowd toward instead of the horizon (x east, y north, z up): 0,0,-1 for embers that thicken looking down over a burning plain; 0,0,0 is the horizon all round
+NEBULA	float	nebula	0	0..4	lerp	how brightly luminous gas glows behind the stars (a nebula, the Milky Way, the Astral's drifting colour), in display terms so it reads the same by day and by night: at 1 its brightest knots glow softly against a night sky. It is fixed among the stars and turns with them; clouds, the sun and Selune hide it; 0 is off and costs nothing
+NEBULA_COL	vec3	nebula	0.55,0.4,0.9	0..1	colour	the gas's first colour, display rgb: it fills the broad clouds
+NEBULA_COL2	vec3	nebula	0.25,0.6,0.85	0..1	colour	the gas's second colour, display rgb: it gathers in the bright threads and knots, and the two mix across the structure. The same as NEBULA_COL for one colour
+NEBULA_SCALE	float	nebula	1.5	0.3..8	lerp	how large its clouds are: about how many of them span the sky from one horizon to the other. 0.5 a few great veils, 2 a field of clouds, 6 many small knots
+NEBULA_SHAPE	vec2	nebula	0.5,0.5	0..1	lerp	x how stringy the gas is: 0 soft billows, 1 thin bright filaments; y its contrast: 0 an even haze, 1 bright knots on dark sky
+NEBULA_DUST	float	nebula	0.4	0..1	lerp	dark lanes of dust across the gas, which also hide the stars behind them; 0 none
+NEBULA_BAND	float	nebula	0	0..90	lerp	gathers the gas into a band across the sky this many degrees wide, like the Milky Way: 15 a narrow band, 40 a broad one; 0 spreads it over the whole sky
+NEBULA_BAND_AXIS	vec3	nebula	0.35,0.55,0.75	-1..1	lerp	the pole of the band's great circle among the stars (x east, y north, z up as the stars stand at the start of the year): the band runs square to it, so 0,0,1 lays it along the horizon and 1,0,0 arches it overhead from north to south. Turns with the stars
+NEBULA_DRIFT	float	nebula	0	0..4	lerp	how fast the gas churns and drifts among the stars: 1 a slow roil you notice over a minute; 0 holds it still. It loops seamlessly over the day
+NEBULA_DAY	float	nebula	0	0..1	lerp	how much of it stays by day: 0 shows it only at night, as the stars come out; 1 keeps it at full strength at noon too, faint against a bright sky
+NEBULA_STARS	float	nebula	1	0..4	lerp	more stars where the gas is thick, as in the Milky Way: 1 about doubles them in its brightest parts; 0 leaves the stars as they are
+AURORA	float	aurora	0	0..4	lerp	how brightly curtains of light hang in the upper air (an aurora, a fey shimmer, a ward), in display terms so they read the same by day and by night: at 1 a bright aurora against a night sky. They stand in the world, in front of the stars and behind the clouds; 0 is off and costs nothing
+AURORA_COL	vec3	aurora	0.25,1,0.5	0..1	colour	the curtains' colour at their bright lower edge, display rgb
+AURORA_COL2	vec3	aurora	0.55,0.25,0.95	0..1	colour	the colour they fade to toward their tops, display rgb; the same as AURORA_COL for one colour
+AURORA_TOWARD	vec2	aurora	0,180	0..360	lerp	where on the compass they hang: x the compass bearing in degrees (0 north, 90 east), y how far either side of it they reach, in degrees; 180 rings the whole sky
+AURORA_HEIGHT	vec2	aurora	12,60	0..89	lerp	the band of the sky they fill, in degrees of elevation: x where the lowest curtains' lower edge sits, y how high the nearest curtains' tops reach. Nearer curtains stand higher and taller, as distant ones sink toward the horizon
+AURORA_RAYS	float	aurora	1.5	0.2..8	lerp	how fine the vertical rays of the curtains are: rays to a degree of compass on the nearest curtain. 0.5 a coarse comb, 3 fine threads
+AURORA_FOLD	vec2	aurora	5,6	0..24	lerp	x how many great folds the curtains bend into around the compass; y how deeply they bend, in degrees of elevation. Where a curtain folds you see it edge-on and it burns brighter
+AURORA_SPEED	float	aurora	1	0..4	lerp	how fast the folds drift and the rays ripple along the curtains: 1 a calm aurora, 3 a restless one; 0 holds them still. It loops seamlessly over the day
+AURORA_DAY	float	aurora	0	0..1	lerp	how much of it stays by day: 0 shows it only at night, as the stars come out; 1 keeps it at full strength at noon too, faint against a bright sky
+ECLIPSE	float	eclipse	0	0..1	lerp	how much of the sun a dark disc covers: 0 an ordinary sun and costs nothing, 0.5 a bite out of it, 1 a total eclipse with its corona. The sky dims by ECLIPSE_DIM as the sun goes; it is drawn only where the sun is (SUNDISC), and the flare dies with the light
+ECLIPSE_COL	vec3	eclipse	0,0,0	0..1	colour	the dark disc's colour, display rgb: black for a moon, a deep red for a blood eclipse
+ECLIPSE_CORONA_COL	vec3	eclipse	0.85,0.9,1	0..1	colour	the corona's colour, display rgb: the thin bright ring at the disc's edge and the streamers out from it
+ECLIPSE_CORONA	vec2	eclipse	3,1.5	0..12	lerp	x how far the corona reaches, in sun radii; y how bright it is. It shows as the eclipse nears totality
+ECLIPSE_STREAMERS	float	eclipse	7	0..32	lerp	about how many long streamers the corona throws out around the disc; 0 an even glow
+ECLIPSE_RAGGED	float	eclipse	0.5	0..1	lerp	how uneven the streamers are: 0 a tidy star of even rays, 1 ragged, bent and of every length
+ECLIPSE_SHIMMER	float	eclipse	0.3	0..1	lerp	how much the corona flickers and its streamers stir; 0 holds it still. It loops seamlessly over the day
+ECLIPSE_BEAD	float	eclipse	0	0..4	lerp	a diamond ring: a bead of sunlight blazing on the disc's edge, this bright; 0 none. The flare does not take it
+ECLIPSE_DIM	float	eclipse	0.8	0..1	lerp	how much the sky darkens and greys as the sun is covered: at 1 a total eclipse turns noon nearly to night, at 0.5 to a dull dusk; 0 leaves the light as it is. The clouds, the ambient light and the fog follow it
+LIGHTNING	float	lightning	1	0..4	lerp	how brightly a strike lights the clouds from inside: 1 natural, 0 none (the storm still flashes the world). The light is a point in the deck where the strike is, falling off over LIGHTNING_REACH: thick cloud between it and the eye stays a dark silhouette, thin edges and the base round the channel glare. It shows in any cloud, more the more cloud there is
+LIGHTNING_COL	vec3	lightning	0.944,0.968,1	0..1	colour	the strike's colour at its peak, display rgb; a server's weather.stormcolor or an area's lightning colour wins over it
+LIGHTNING_AFTERGLOW_COL	vec3	lightning	0.659,0.768,1	0..1	colour	the colour a strike cools to as it fades, display rgb
+LIGHTNING_RATE	float	lightning	1	0..4	lerp	how often the storm strikes under this look: the area's (or the sky's own storm's) lightning chance times this; 0 none but asked-for strikes
+LIGHTNING_BOLTS	float	lightning	0.54	0..1	lerp	the share of strikes that are bolts to the ground; the rest are sheets inside the deck. 0 sheets only
+LIGHTNING_REACH	float	lightning	2.5	0.2..20	lerp	km over which a strike's light falls off through the cloud: small keeps it to a knot round the channel, large lights the whole deck
+LIGHTNING_DRY	float	lightning	0	0..1	lerp	lightning with no storm needed (dry lightning, a restless plane): the chance it adds, 1 about as often as a heavy storm. It still needs cloud to show in; with none it flickers as heat lightning at the horizon
+LIGHTNING_THUNDER	float	lightning	1	0..1	lerp	the share of strikes heard: 1 all, 0 silent sheets
+SKY_LAPSE	vec2	state	0	-	pick	engine-written: how fast photo mode's animation runs the sky this frame, 0 while nothing does: x the seconds SKY_TIME moved since the last frame when its clock is sped up (the clouds' history is carried down the wind by it), y how little of the last frames' clouds to keep, 0 the usual share .. 1 hardly any
+SKY_CLOUD_QUALITY	float	state	1	-	pick	engine-written: how finely the clouds are drawn, the player's sky.clouds and at least 2 in photo mode: 0 low, 1 normal, 2 high, 3 photo. The clouds stand in the same places at every level; only the cost and the fineness of their light change

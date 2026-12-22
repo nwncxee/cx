@@ -23,6 +23,12 @@ internal static unsafe class SkyStage
     /// <see cref="ShaderResource.Tokens"/> entry: the splice runs BEFORE token expansion, so a marker naming
     /// a token would ask the resource chain for a file called <c>$SKYFS$</c>.</summary>
     private const string FsToken = "$SKYFS$";
+    /// <summary>The CX sky engine's dome: a native sky stage hosted here under <c>CX_NATIVE</c>, its text and the
+    /// passes its <c>#pragma cx_pass</c> lines name embedded (<c>cx_se_*.glsl</c>) rather than read off the resource
+    /// chain. A content file of this resref overrides it like any other.</summary>
+    internal const string ShdEngine = "cx_skyengine";
+    /// <summary>The engine's libraries' prefix: <c>cx_se_*</c>, read from the embedded text as the engine is.</summary>
+    internal const string ShdLibPrefix = "cx_se_";
 
     /// <summary>Cached sky stage pairs per session; 32 leaves ample headroom beyond typical area packs while still
     /// bounding pathological thrashing.</summary>
@@ -45,6 +51,9 @@ internal static unsafe class SkyStage
         /// <summary>Is that native stage what this half hosts? False = the stage the engine runs is hosted plainly.</summary>
         public bool NatVsLive;
         public bool NatFsLive;
+        /// <summary>The CX sky engine's entry (<see cref="EngineProgram"/>), which no material names: a content stage
+        /// that happens to be called <c>skyengine</c> is its own entry.</summary>
+        public bool Engine;
     }
 
     /// <summary>Every sky stage this session built, in one object: a device change replaces it, so neither a
@@ -58,11 +67,19 @@ internal static unsafe class SkyStage
     private static SkyState _gl = new();
     private static ExtenderLog? _log;
 
-    internal static void Attach(ExtenderLog log) => _log = log;
+    internal static void Attach(ExtenderLog log)
+    {
+        _log = log;
+        SkyEngine.Attach(log);
+    }
 
     /// <summary>Device loss: every program name is gone, and a failure latch taken against the old device is
     /// not evidence about the new one.</summary>
-    internal static void Forget() => _gl = new SkyState();
+    internal static void Forget()
+    {
+        _gl = new SkyState();
+        SkyEngine.DeviceLost();
+    }
 
     /// <summary>Module change: the spliced text came off THAT module's resource chain, so it has a module
     /// lifetime (the server-switch trap -- a program built from one server's chain running on another's). Rebuilds
@@ -70,6 +87,8 @@ internal static unsafe class SkyStage
     internal static void DropPrograms()
     {
         _gl = new SkyState();
+        // the engine's text can come off the module's chain too (a content override), so its latch lives as long
+        SkyEngine.Unlatch();
     }
 
     /// <summary>The program for a material's custom fragment stage <paramref name="fs"/> (with stock vertex half).</summary>
@@ -84,7 +103,7 @@ internal static unsafe class SkyStage
         string vsRef = vs.ToLowerInvariant(), fsRef = fs.ToLowerInvariant();
         var g = _gl;
         for (int i = 0; i < g.Count; i++)
-            if (string.Equals(vsRef, g.Progs[i].Vs, StringComparison.OrdinalIgnoreCase)
+            if (!g.Progs[i].Engine && string.Equals(vsRef, g.Progs[i].Vs, StringComparison.OrdinalIgnoreCase)
                 && string.Equals(fsRef, g.Progs[i].Fs, StringComparison.OrdinalIgnoreCase))
             {
                 ref Entry hit = ref g.Progs[i];
@@ -128,6 +147,75 @@ internal static unsafe class SkyStage
             ? $"SkyStage: {name} hosted for the sky -- native stage in linear HDR"
             : $"SkyStage: {name} hosted for the sky");
         return e.Prog;
+    }
+
+    /// <summary>The CX sky engine's dome: <see cref="ShdEngine"/> hosted as a native fragment stage over the fullbright
+    /// vertex stage, its text embedded (<see cref="VanillaShader.Owned"/>), built on first sight and cached for the
+    /// module. A stage put away by <see cref="RetireEngine"/> is declared again here. 0 when it cannot run -- the
+    /// table is full, the stage or its program would not build -- and then the latch is taken (said once): the
+    /// area's own sky draws for the rest of the session. Staging path: once per staged sky per frame.</summary>
+    internal static uint EngineProgram()
+    {
+        var g = _gl;
+        for (int i = 0; i < g.Count; i++)
+        {
+            if (!g.Progs[i].Engine) continue;
+            ref Entry hit = ref g.Progs[i];
+            if (hit.Failed) { SkyEngine.Latch(); return 0; }
+            if (!StageResources.Live(hit.NatFs) && StageResources.Declare(ShdEngine, _log, embedded: true) != hit.NatFs)
+                return EngineFailed(ref hit, "its native stage was declared afresh under another id");
+            if (!StageResources.Live(hit.NatFs)) return EngineFailed(ref hit, "its native stage stood down (see the line above)");
+            StageResources.Use(hit.NatFs);
+            return hit.Prog;
+        }
+        if (g.Count >= MaxProgs)
+        {
+            if (!SkyEngine.Failed)
+                _log?.Always($"SkyStage: more than {MaxProgs} distinct sky stage pairs in one session -- the CX sky engine is "
+                           + "not drawn, and the area's own sky is, for the rest of the session");
+            SkyEngine.Latch();
+            return 0;
+        }
+        uint vkName = VkNameBase + (uint)g.Count;
+        ref Entry e = ref g.Progs[g.Count++];
+        e.Engine = true;
+        e.Vs = "";
+        e.Fs = ShdEngine[StageResources.Prefix.Length..];
+        e.NatVs = -1;
+        e.NatFs = StageResources.Declare(ShdEngine, _log, embedded: true);
+        e.NatFsLive = true;
+        if (!StageResources.Live(e.NatFs)) return EngineFailed(ref e, "its native stage would not declare (see the line above)");
+        e.Prog = Build("", e.Fs, false, true, vkName);
+        if (e.Prog == 0)
+        {
+            StageResources.Fail(e.NatFs, "the sky engine's program did not build (see the compile log above)", _log);
+            return EngineFailed(ref e, "its program did not build");
+        }
+        StageResources.Use(e.NatFs);
+        _log?.Info($"SkyStage: the CX sky engine ({ShdEngine}) hosted for the sky -- native stage in linear HDR");
+        return e.Prog;
+    }
+
+    /// <summary>The engine cannot run this session: the latch taken, said once, the area's own sky drawn instead.</summary>
+    private static uint EngineFailed(ref Entry e, string why)
+    {
+        bool said = e.Failed;
+        e.Failed = true;
+        e.Prog = 0;
+        SkyEngine.Latch();
+        if (!said)
+            _log?.Always($"SkyStage: the CX sky engine is not drawn -- {why}. The area's own sky draws for the rest of the "
+                       + "session (a new device or the next module tries again).");
+        return 0;
+    }
+
+    /// <summary>The engine stopped drawing (switched off, or the server let it go): its images and passes go back
+    /// (<see cref="StageResources.Retire"/>). The program stays cached, so switching back on costs no compile.</summary>
+    internal static void RetireEngine()
+    {
+        var g = _gl;
+        for (int i = 0; i < g.Count; i++)
+            if (g.Progs[i].Engine && g.Progs[i].NatFs >= 0) StageResources.Retire(g.Progs[i].NatFs);
     }
 
     /// <summary>Move one entry off dead native half/halves and onto the plain stage the engine runs.</summary>
@@ -359,6 +447,22 @@ internal static unsafe class SkyStage
         check.Expect(RustHost.cxrs_alloy_caster_layers_abi_size(0) == (nuint)Unsafe.SizeOf<RustAlloyCasterCuts>()
                   && RustHost.cxrs_alloy_caster_layers_abi_size(1) == (nuint)Unsafe.SizeOf<RustAlloyCasterLayersOut>(),
                      "the caster cut blocks and layer clears' inputs and answer mirror Rust's byte for byte");
+        // --- the CX sky engine resolves from its embedded text, whatever the bridge's knobs and the chain say
+        check.Expect(VanillaShader.Owned(ShdEngine) && VanillaShader.Owned("CX_SE_LIB") && !VanillaShader.Owned(ShdFs)
+                  && !VanillaShader.Owned("sky_fs") && !VanillaShader.Owned("cx_sky"),
+                     "the engine and its cx_se_* libraries are CX's own stages, and nothing else is");
+        string? engineText = VanillaShader.ChainText(ShdEngine);
+        check.Expect(engineText != null && VanillaShader.InChain(ShdEngine)
+                  && engineText.Contains("#pragma cx_pass", StringComparison.Ordinal)
+                  && engineText.Contains("#pragma cx_image", StringComparison.Ordinal)
+                  && !engineText.Contains("#include", StringComparison.Ordinal),
+                     "cx_skyengine reads as a native stage from its embedded text, its passes and images declared and every include expanded");
+        check.Expect(VanillaShader.InChain("cx_se_weather") && VanillaShader.InChain("cx_se_view") && !VanillaShader.InChain("cx_se_nosuchpass"),
+                     "the engine's passes resolve embedded, and a name no file answers does not");
+        check.Expect(StageResources.Fits(ShdEngine[StageResources.Prefix.Length..])
+                  && ShdEngine.StartsWith(StageResources.Prefix, StringComparison.Ordinal),
+                     "the engine's dome is the native version of a stage the sky host can name");
         log.Info(check.Ok ? "SkyStage.SelfCheck: passed" : "SkyStage.SelfCheck: FAILED");
+        SkyEngine.SelfCheck(log);
     }
 }

@@ -1,0 +1,42 @@
+2DA V2.0
+DEFAULT: ****
+
+   Label Description STARS SKY_RAY_SCAT nosuchfield SKY_TIME stars STAR_LAYERS_HDR CLOUD_BASE_KM
+0 good "A good look: no stars, a thin red air." 0 0.01,0.02,0.03 x x x 1,2,3 ****
+1 short "Too few cells." 0
+2 Bad-Id "A label that is not an id." **** **** x x x **** ****
+3 default "The defaults, restyled." 0 **** x x x **** ****
+4 good "A second row labelled good." **** **** x x x **** ****
+5 nodesc **** **** **** x x x **** ****
+6 count "A vector of two numbers." **** 0.1,0.2 x x x **** ****
+7 word "A word for a number." abc **** x x x **** ****
+8 huge "Past what an f32 holds." **** **** x x x 1e39 ****
+9 range "A switch past 1." 2 **** x x x **** ****
+10 nan "NaN is not a number here." nan **** x x x **** ****
+11 gap "An empty component." **** 1,,2 x x x **** ****
+12 exp "An exponent with no digits." 1.5e **** x x x **** ****
+13 vec "Cells written every way the grammar allows." .5 1e-3,+2.5e-2,-0 x x x 5. 1,2,3,4
+14 toomany "An array of ten." **** **** x x x 1,2,3,4,5,6,7,8,9,10 ****
+15 long "LLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLL" **** **** x x x **** ****
+16 f00 "Filler 0." **** **** x x x **** 0,0,0,0
+17 f01 "Filler 1." **** **** x x x **** 1,0,0,0
+18 f02 "Filler 2." **** **** x x x **** 2,0,0,0
+19 f03 "Filler 3." **** **** x x x **** 3,0,0,0
+20 f04 "Filler 4." **** **** x x x **** 4,0,0,0
+21 f05 "Filler 5." **** **** x x x **** 5,0,0,0
+22 f06 "Filler 6." **** **** x x x **** 6,0,0,0
+23 f07 "Filler 7." **** **** x x x **** 7,0,0,0
+24 f08 "Filler 8." **** **** x x x **** 8,0,0,0
+25 f09 "Filler 9." **** **** x x x **** 9,0,0,0
+26 f10 "Filler 10." **** **** x x x **** 10,0,0,0
+27 f11 "Filler 11." **** **** x x x **** 11,0,0,0
+28 f12 "Filler 12." **** **** x x x **** 12,0,0,0
+29 f13 "Filler 13." **** **** x x x **** 13,0,0,0
+30 f14 "Filler 14." **** **** x x x **** 14,0,0,0
+31 f15 "Filler 15." **** **** x x x **** 15,0,0,0
+32 f16 "Filler 16." **** **** x x x **** 16,0,0,0
+33 f17 "Filler 17." **** **** x x x **** 17,0,0,0
+34 f18 "Filler 18." **** **** x x x **** 18,0,0,0
+35 f19 "Filler 19." **** **** x x x **** 19,0,0,0
+36 f20 "Filler 20." **** **** x x x **** 20,0,0,0
+37 over "One past the cap." **** **** x x x **** ****

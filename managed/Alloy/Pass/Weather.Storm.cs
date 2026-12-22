@@ -120,6 +120,12 @@ internal static unsafe partial class Weather
         public readonly PendingThunder[] Thunders = new PendingThunder[ThunderQueueCap];
         public int ThunderCount;
         public int StrikesTotal;
+
+        // The sky engine's side of the frame (Weather.StormSky.cs): what it said, and where the strike is in its sky
+        public RustSkyStormOut Sky;
+        public float StrikePower = 1f;
+        public float SkyAzimuth, SkyDistKm, SkyHeightKm, SkySpreadKm, SkyHaze = 1f;
+        public byte SkyKind;
     }
 
     private static StormState _storm = new();
@@ -132,7 +138,7 @@ internal static unsafe partial class Weather
         enabled = G.Toggle("storm", "Thunderstorms", true,
                            help: "Adds forked lightning, flashing storm clouds, darkened skies, and distance-delayed thunder in stormy areas.").AllowServer();
         mood = G.Slider("stormmood", "Storm sky & mood", 0f, 1f, 0.05f, 1f, tier: Tier.Advanced,
-                        help: "Darkens the atmosphere and rolls heavy storm clouds overhead during thunderstorms. 0 keeps regular rain lighting.").AllowServer();
+                        help: "Darkens the atmosphere and rolls heavy storm clouds overhead during thunderstorms. 0 keeps regular rain lighting. Under the CX sky engine its own clouds are the storm's, and this darkens only the world's light.").AllowServer();
         bolts = G.Toggle("stormbolts", "Lightning bolts", true, Tier.Advanced,
                          help: "Draws branching 3D lightning bolts flashing down from storm clouds toward the horizon.").AllowServer();
         flash = G.Slider("stormflash", "Lightning flash brightness", 0f, 2f, 0.05f, 1f, tier: Tier.Advanced,
@@ -140,7 +146,7 @@ internal static unsafe partial class Weather
         thunder = G.Toggle("stormthunder", "Thunder audio", true, Tier.Advanced,
                            help: "Plays thunder cracks and distant rumbles delayed naturally by how far away each lightning strike hit.").AllowServer();
         chance = G.Slider("stormchance", "Storm chance override", 0, 100, 5, 0, "%", Tier.ChatOnly,
-                          help: "Override the area's lightning chance (0 = use the area's own setting). Useful for testing thunderstorms in any raining or snowing area.").AllowServer();
+                          help: "Override the area's lightning chance (0 = use the area's own setting). Useful for testing thunderstorms in any raining or snowing area. Under the CX sky engine a storm the server sets strikes too, and the look scales the rate.").AllowServer();
     }
 
     private static void InstallStorm(ExtenderLog log, HookService hooks)
@@ -260,7 +266,7 @@ internal static unsafe partial class Weather
     internal static float StormAfterglow => _storm.AfterglowShare;
     /// <summary>Whether the sky-dome storm cloud / sheet-lightning pass has anything to draw this frame.</summary>
     internal static bool StormSkyActive
-        => StormBaseActive && (_storm.Strength * StormMood.V > 0.002f || _storm.SkyFlashIntensity > 0.002f);
+        => StormBaseActive && _storm.Sky.On == 0 && (_storm.Strength * StormMood.V > 0.002f || _storm.SkyFlashIntensity > 0.002f);
     /// <summary>Whether the post-effects distant aerial flash scatter pass has anything to draw this frame.</summary>
     internal static bool StormAerialActive
         => StormBaseActive && _storm.SkyFlashIntensity > 0.005f;
@@ -281,6 +287,9 @@ internal static unsafe partial class Weather
     internal static Vector3 StormFlashColor => _storm.FlashColor;
     /// <summary>Deep saturated outer-halo and backlit-cloud hue matching the active lightning colour.</summary>
     internal static Vector3 StormFlashTailColor => _storm.FlashTailColor;
+
+    /// <summary>Whether the sky engine places the strikes: kilometres off, behind everything the area draws.</summary>
+    internal static bool StormUnderSky => _storm.Sky.On != 0;
     /// <summary>Whether the current strike is an intra-cloud sheet discharge.</summary>
     internal static bool StormStrikeIsSheet => _storm.StrikeIsSheet;
     /// <summary>Storm clock in seconds for cloud drift and plasma shimmer.</summary>
@@ -315,15 +324,18 @@ internal static unsafe partial class Weather
         long now = Stopwatch.GetTimestamp();
         float dt = s.LastTicks == 0 ? 0f : MathF.Min((float)(now - s.LastTicks) / Stopwatch.Frequency, 0.1f);
         s.LastTicks = now;
+        TickStormSky(s, now);
         StepStorm(s, dt, eye, camFwd, focus, wind, now);
+        FeedStormSky(s, now);
     }
 
     /// <summary>Pure simulation step (split out so self-checks can drive deterministic ticks without wall clock).</summary>
     internal static void StepStorm(StormState s, float dt, Vector3 eye, Vector3 camFwd, Vector3 focus, Vector2 wind, long nowTicks)
     {
         SyncStormReset(s);
-        bool active = Storming;
-        int chance = EffectiveStormChance;
+        bool sky = s.Sky.On != 0;
+        int chance = sky ? s.Sky.Chance : EffectiveStormChance;
+        bool active = Storming || (sky && StormBaseActive && chance > 0);
         if (!StormBaseActive)
         {
             s.Strength = 0f;
@@ -337,8 +349,13 @@ internal static unsafe partial class Weather
         s.Strength = RustHost.P18EnvStormStepStrength(
             s.Strength, active, Density, chance, safeDt, (_wet >= 0.95f || _snow >= 0.95f) && Arrive.V);
 
-        // Lightning scheduling while actively storming
-        if (active && safeDt > 0f)
+        // A strike asked for (sky.flash, /sky flash, photo mode): now, whatever the chance
+        if (s.Sky.Request != 0)
+            TriggerStrike(s, eye, camFwd, focus, wind, nowTicks, forceBolt: false, want: s.Sky.Request - 1,
+                          azimuthDeg: s.Sky.ReqAzimuth, power: s.Sky.ReqPower, thunder: s.Sky.ReqThunder != 0);
+
+        // Lightning scheduling while actively storming (not while photo mode holds a strike)
+        if (active && safeDt > 0f && s.Sky.Hold == 0)
         {
             s.NextCheckSec -= safeDt;
             if (s.NextCheckSec <= 0f)
@@ -351,7 +368,9 @@ internal static unsafe partial class Weather
         }
 
         // Advance active lightning strike envelope
-        if (s.StrikeActive)
+        if (s.StrikeActive && s.Sky.Hold != 0)
+            s.StrikeAge = s.Strokes[0].Start + 0.012f;
+        else if (s.StrikeActive)
         {
             s.StrikeAge += safeDt;
             if (s.StrikeAge >= s.StrikeDuration)
@@ -362,36 +381,54 @@ internal static unsafe partial class Weather
         }
 
         EvaluateLighting(s);
+        SkyAfterLighting(s);
     }
 
     /// <summary>Spawns a procedural lightning strike (cloud-to-ground forked bolt or intra-cloud sheet flash)
     /// and queues its physically delayed thunder audio.</summary>
-    internal static void TriggerStrike(StormState s, Vector3 eye, Vector3 camFwd, Vector3 focus, Vector2 wind, long nowTicks, bool forceBolt)
+    /// <remarks>Under the sky engine (Weather.StormSky.cs) the strike goes where the engine has cloud. <paramref name="want"/>
+    /// 1 asks for a bolt, 2 a sheet; <paramref name="azimuthDeg"/> a bearing (NaN: the storm's choice);
+    /// <paramref name="thunder"/> false keeps it silent.</remarks>
+    internal static void TriggerStrike(StormState s, Vector3 eye, Vector3 camFwd, Vector3 focus, Vector2 wind, long nowTicks, bool forceBolt,
+                                       int want = 0, float azimuthDeg = float.NaN, float power = 1f, bool thunder = true)
     {
+        bool sky = s.Sky.On != 0;
+        s.StrikePower = float.IsFinite(power) ? Math.Clamp(power, 0f, 4f) : 1f;
         s.StrikeActive = true;
         s.StrikeAge = 0f;
         s.StrikeSeed = NextU32(s);
         Interlocked.Increment(ref s.StrikesTotal);
 
-        bool wantBolt = forceBolt || (StormBolts.V && NextFloat(s) < 0.54f);
+        bool wantBolt = forceBolt || want == 1 || (want != 2 && StormBolts.V && NextFloat(s) < (sky ? s.Sky.Bolts : 0.54f));
         s.StrikeIsSheet = !wantBolt;
 
         // Horizontal direction: bias toward the camera's forward hemisphere so players actually witness bolts & clouds lighting up
         Vector2 fwd2 = new(camFwd.X, camFwd.Y);
         float baseYaw = fwd2.LengthSquared() > 1e-4f ? MathF.Atan2(fwd2.Y, fwd2.X) : NextFloat(s) * MathF.Tau;
-        bool inFront = NextFloat(s) < (wantBolt ? 0.68f : 0.78f);
-        float yawOffset = inFront ? (NextFloat(s) - 0.5f) * 2.15f : (NextFloat(s) - 0.5f) * MathF.Tau;
-        float yaw = baseYaw + yawOffset;
+        // a strike asked for (sky.flash, photo mode's Strike) under the sky engine is always in view
+        bool asked = sky && s.Sky.Request != 0;
+        bool inFront = asked || NextFloat(s) < (wantBolt ? 0.68f : 0.78f);
+        float yawOffset = inFront ? (NextFloat(s) - 0.5f) * (asked ? 0.8f : 2.15f) : (NextFloat(s) - 0.5f) * MathF.Tau;
+        float yaw = float.IsFinite(azimuthDeg) ? (90f - azimuthDeg) * (MathF.PI / 180f) : baseYaw + yawOffset;
+        float dist, cloudHeight;
+        bool inCloud = true;
+        if (sky)
+        {
+            inCloud = PlaceSkyStrike(s, eye, ref yaw, wantBolt, nowTicks, out dist, out cloudHeight);
+            wantBolt &= inCloud;
+            s.StrikeIsSheet = !wantBolt;
+        }
+        else
+        {
+            dist = wantBolt
+                ? (NextFloat(s) < 0.48f ? 42f + NextFloat(s) * 44f : 86f + NextFloat(s) * 84f)
+                : 65f + NextFloat(s) * 95f;
+            cloudHeight = wantBolt
+                ? MathF.Max(52f, dist * (0.48f + NextFloat(s) * 0.24f))
+                : MathF.Max(46f, dist * (0.44f + NextFloat(s) * 0.42f));
+        }
         Vector2 horiz = new(MathF.Cos(yaw), MathF.Sin(yaw));
-
-        float dist = wantBolt
-            ? (NextFloat(s) < 0.48f ? 42f + NextFloat(s) * 44f : 86f + NextFloat(s) * 84f)
-            : 65f + NextFloat(s) * 95f;
         s.StrikeDistance = dist;
-
-        float cloudHeight = wantBolt
-            ? MathF.Max(52f, dist * (0.48f + NextFloat(s) * 0.24f))
-            : MathF.Max(46f, dist * (0.44f + NextFloat(s) * 0.42f));
         Vector3 cloudOrigin = new(eye.X + horiz.X * dist, eye.Y + horiz.Y * dist, eye.Z + cloudHeight);
         s.StrikeOrigin = cloudOrigin;
         s.StrikeDir = Vector3.Normalize(cloudOrigin - eye);
@@ -428,7 +465,7 @@ internal static unsafe partial class Weather
             BuildForkedBolt(s, cloudOrigin, target, dist);
             s.SegGen++;
         }
-        else if (StormBolts.V && NextFloat(s) < 0.42f)
+        else if (inCloud && StormBolts.V && NextFloat(s) < 0.42f)
         {
             // High-altitude anvil crawler arcing across the cloud deck
             Vector2 perp = new(-horiz.Y, horiz.X);
@@ -441,7 +478,8 @@ internal static unsafe partial class Weather
         }
 
         // Schedule distance-delayed thunder audio on the game thread
-        if (StormThunder.V && nowTicks > 0)
+        bool heard = sky ? inCloud && thunder && (asked || NextFloat(s) < s.Sky.Thunder) : thunder;
+        if (StormThunder.V && heard && nowTicks > 0)
         {
             float delaySec = wantBolt
                 ? Math.Clamp(0.08f + (dist - 35f) / 115f, 0.08f, 1.85f)
@@ -668,6 +706,7 @@ internal static unsafe partial class Weather
                       && bf.Contains("fragReact") && sf.Contains("fragReact"),
                 "storm bolt and storm sky fragment shaders stay linear and write reactive mask");
             StormColorSelfCheck(check);
+            StormSkySelfCheck(check);
         }
         finally
         {

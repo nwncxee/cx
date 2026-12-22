@@ -42,6 +42,9 @@ public static class ServerPolicy
     private static readonly object _lock = new();
     private static readonly List<(string Prefix, Func<string, string, bool> Set, Action<string> Release, Func<string> Report)> _handlers = new();
     private static readonly List<Action> _onClear = new();
+    /// <summary>Prefixes whose lines a server sends often (a weather script's): a message of only these lines writes no
+    /// "applied" log line. Refusals still reach <c>/policy</c>.</summary>
+    private static readonly List<string> _quiet = new();
     private static readonly HashSet<string> _contained = new();
 
     /// <summary>Bumps on every change; a window re-reads its properties when it moves (a field compare per frame).</summary>
@@ -73,6 +76,26 @@ public static class ServerPolicy
     internal static void Unhandle(string prefix)
     {
         lock (_lock) _handlers.RemoveAll(h => h.Prefix == prefix);
+    }
+
+    /// <summary>A message holding only lines under <paramref name="prefix"/> is applied without its log line (see
+    /// <see cref="_quiet"/>).</summary>
+    internal static void Quiet(string prefix)
+    {
+        lock (_lock)
+            if (!_quiet.Contains(prefix)) _quiet.Add(prefix);
+    }
+
+    /// <summary>Is every key of the message under a <see cref="Quiet"/> prefix? Cold: once per message, before the log.</summary>
+    private static bool AllQuiet(List<string> keys)
+    {
+        lock (_lock)
+        {
+            if (_quiet.Count == 0 || keys.Count == 0) return false;
+            foreach (string k in keys)
+                if (!_quiet.Exists(p => k.StartsWith(p, StringComparison.OrdinalIgnoreCase))) return false;
+            return true;
+        }
     }
 
     /// <summary>Hands every key under <paramref name="prefix"/> to a feature that parses its own values (<c>card.</c>). <paramref name="set"/>
@@ -178,6 +201,7 @@ public static class ServerPolicy
             return 0;
         }
         int n = 0;
+        var keys = new List<string>(spans.Length);
         foreach (var s in spans)
         {
             if (s.HasEq == 0)
@@ -188,9 +212,11 @@ public static class ServerPolicy
             }
             string key = Encoding.UTF8.GetString(utf8, (int)s.KeyStart, (int)s.KeyLen);
             string val = Encoding.UTF8.GetString(utf8, (int)s.ValStart, (int)s.ValLen);
+            keys.Add(key);
             if (Set(key, val)) n++;
         }
-        Log?.Info($"ServerPolicy: applied {n}/{spans.Length} line(s); {Count} key(s) held");
+        if (!AllQuiet(keys))
+            Log?.Info($"ServerPolicy: applied {n}/{spans.Length} line(s); {Count} key(s) held");
         return n;
     }
 
@@ -290,7 +316,9 @@ public static class ServerPolicy
         lock (_lock)
         {
             for (int i = _held.Count - 1; i >= 0; i--)
-                if (_held[i].Key.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)) { _held[i].Release(); _held.RemoveAt(i); }
+                if (_held[i].Key.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)
+                    || (prefix.Length > 0 && _held[i].FormerKey?.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) == true))
+                { _held[i].Release(); _held.RemoveAt(i); }
             RustHost.PolicyReleasePrefix(prefix);
         }
     }

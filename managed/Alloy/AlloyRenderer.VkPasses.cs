@@ -340,16 +340,13 @@ public sealed unsafe partial class AlloyRenderer
         if (!needForwardPass) VkWorldAbandon(arena0);
         else if (!VkWorldRecord(s, arena0, colors[..1], in sceneDepth, w, h, indirect, CullPassVk.PhaseColour)) return false;
         if (!oit) disp = wantDisp && _vkWorld.AnyDrawn;
-        if (disp && !hdrDisplayed)
-        {
-            cl.BeginLabel("hdr to display"u8);
-            VkHdrSpaceDispatch(vk, cl, s.Hdr, w, h, toDisplay: true);
-            cl.EndLabel();
-        }
+        bool ahead = disp && !hdrDisplayed;
+        if (ahead) VkHdrToDisplayAhead(vk, cl, s, w, h, needForwardPass ? _vkWorld.Bytes : 0);
         if (needForwardPass)
         {
             cl.BeginLabel("hosted and depth"u8);
-            cl.AppendRust(_vkWorld.Bytes);
+            if (ahead) cl.Append(s.Side!);
+            else cl.AppendRust(_vkWorld.Bytes);
             cl.EndLabel();
         }
         if (disp)
@@ -528,6 +525,19 @@ public sealed unsafe partial class AlloyRenderer
         VkBindTally.Count(VkBindBy.Post);
     }
 
+    /// <summary>The scene colour into display space ahead of the <paramref name="bytes"/>-byte pass Rust has just
+    /// recorded, which is left in <c>s.Side</c> for the caller to append. Rust holds one recorded pass at a time and the
+    /// conversion records its own, so a pass still held there when it runs would be lost.</summary>
+    private static void VkHdrToDisplayAhead(VkBackend vk, CommandList cl, VkColourState s, int w, int h, int bytes)
+    {
+        CommandList side = s.Side!;
+        side.Reset();
+        side.AppendRust(bytes);
+        cl.BeginLabel("hdr to display"u8);
+        VkHdrSpaceDispatch(vk, cl, s.Hdr, w, h, toDisplay: true);
+        cl.EndLabel();
+    }
+
     /// <summary>Viewport and index buffer for a pass recorded aside.</summary>
     private static void VkPassStart(CommandList side, int w, int h)
     {
@@ -615,6 +625,8 @@ public sealed unsafe partial class AlloyRenderer
             WorldImpulses.PackBlock(out ImpulseBlock imp);
             cl.UpdateBuffer(s.Impulses, 0, MemoryMarshal.AsBytes(new ReadOnlySpan<ImpulseBlock>(in imp)));
         }
+        if (!s.Sky.IsNull && SkyEngine.Pack() is { } sky)
+            cl.UpdateBuffer(s.Sky, 0, MemoryMarshal.AsBytes(sky.AsSpan()));
         int cap = _recOwnCap + MaxSkyDraws;
         bool whole = s.DirtyAll;
         if (s.RecCap < cap)

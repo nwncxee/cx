@@ -6,6 +6,10 @@
     tools/sky/preview.py --compare --sheet tools/sky/sheet.txt -o out/    # the stage beside its native cx_ stage
     tools/sky/preview.py --bench 30 --size 2560x1440 --sheet ... -o out/  # median GPU time per pass
     tools/sky/preview.py --coverage skyPano --scene 'hour=12'              # cloud share overhead per cover
+    tools/sky/preview.py --engine --sheet tools/sky/sheet.txt -o out/     # CX's own sky engine (cx_skyengine)
+    tools/sky/preview.py --engine --motion 4 --sheet turn.txt -o out/     # frames mid-turn, against the settled view
+    tools/sky/preview.py --engine --look avernus --sheet tools/sky/sheet.txt -o out/  # one of CX's looks
+    tools/sky/preview.py --engine --looks my_module/cx_skylooks.2da --look storm ...  # a look from your own file
 
 The sky is drawn from the real pieces: the dome mesh out of the material's ASCII .mdl, its textures, the embedded
 cx_sky_fs wrapper with the content stage spliced into its region (check-shaders.py's own splice), and -- for a
@@ -14,9 +18,21 @@ cx_pass_cs. Frame passes run --frames times per scene with the camera held still
 converged the way it would in a held view. The frame is then presented the way the resolve presents a sky pixel:
 its own value plus the bloom bleed, encoded, no exposure and no tonemap.
 
+--engine draws CX's own sky engine instead: the embedded cx_skyengine dome and its cx_se_* passes (a content file of
+the same name still wins, as in the client), with the CxSky block filled the way the engine fills it each frame --
+the schema's defaults (tools/sky/schema.tsv), --look's look over them (from tools/sky/cx_skylooks.2da, or --looks's
+file, read by the client's rules: a refused row or column is reported and left out), --profile's fields over that,
+and the engine-written state taken from
+the scene (the sun from the calendar, as a server's sky.sun line would place it; Selune on the engine's built-in path
+at the scene's hour with the scene's phase, lit from that phase, and her Tears, as the engine draws them with nothing
+sent -- moon=0 is the engine's "no moon", tears=0 its "sky.tears off", tearseed= the seed; cover, storm, tint, flash,
+comet, t). It reads the scene; it does not run the engine's easing or a server's sky.* lines, so a fade or a rotation
+rate shows as its end state.
+
 Needs the NVIDIA EGL device (headless), numpy and Pillow. Content resolves from --content (default: the
 CONTENT_SHADERS path, tools/paths.py) and then from the game's own shaders.
 """
+import json
 import argparse
 import ctypes as C
 import importlib.util
@@ -269,11 +285,16 @@ def is_image_type(t):
 # rectangles in screen fractions from the top left, at a depth the dome fails, as an area's opaque set does. spin= turns the
 # camera that many degrees of yaw per frame and dt= runs the clock that many seconds per frame, both ending on the scene's
 # own yaw and t, so temporal accumulation is seen under motion; orbit= puts the eye that many metres behind the point it
-# turns about, as the game's camera circles the player. Another sky sets its own uniforms raw: u.<name>=x[,y[,z[,w]]] for a float/vec,
+# turns about, as the game's camera circles the player. tears= (0 or 1) and tearseed= are the engine's sky.tears; with
+# --engine, aim=moon points at the engine's built-in moon rather than the calendar's. With --engine, flash= is the
+# strike's power and flashaz= its bearing (degrees clockwise from north); strike=dist,height,kind,spread places it
+# (km out and up, kind 0 a sheet, 1 a bolt, 2 heat lightning; the engine's SKY_STRIKE, default its schema row) and
+# strikeseed= sets where a sheet has wandered; its colour is the look's LIGHTNING_COL. Another sky sets its own uniforms raw: u.<name>=x[,y[,z[,w]]] for a float/vec,
 # i.<name>=n for an int (e.g. u.scriptableVec3=0,0,1,0).
 DEFAULTS = dict(year=1372, month=6, day=15, hour=12.0, cover=0.0, storm=0.0, phase=0.5, tint=(0, 0, 0),
                 flash=0.0, flashaz=0.0, comet=-1.0, cometseed=0.37, noir=0, yaw=180.0, pitch=15.0, fov=70.0,
-                t=3600.0, moon=1, armed=1, aim="", main=1, eyez=8.0, flare=1, occlude=(), spin=0.0, dt=0.0, orbit=0.0)
+                t=3600.0, moon=1, armed=1, aim="", main=1, eyez=8.0, flare=1, occlude=(), spin=0.0, dt=0.0, orbit=0.0,
+                tears=1, tearseed=0.0, strike=(), strikeseed=0.0, clouds=1)
 
 
 def parse_scene(text):
@@ -285,7 +306,7 @@ def parse_scene(text):
             continue
         if k not in s:
             sys.exit(f"unknown scene key {k} (have: {', '.join(s)})")
-        s[k] = (tuple(float(x) for x in v.split(",")) if k in ("tint", "occlude") else v if k == "aim"
+        s[k] = (tuple(float(x) for x in v.split(",")) if k in ("tint", "occlude", "strike") else v if k == "aim"
                 else int(v) if isinstance(s[k], int) else float(v))
     return s
 
@@ -305,6 +326,31 @@ def body_dir(s, which):
     se = math.sin(LAT) * math.sin(decl) + math.cos(LAT) * math.cos(decl) * math.cos(H)
     d = np.array([-math.sin(H) * math.cos(decl), (math.sin(decl) - se * math.sin(LAT)) / math.cos(LAT), se])
     return d / np.linalg.norm(d)
+
+
+# The engine's built-in sky (rust/cx_core/src/alloy/sky/engine.rs): the moon at noon 5 degrees nearer the pole than
+# the point opposite the noon sun, turned a full turn per 24 game hours about the south pole.
+ENGINE_NOON_MOON = np.array([0.0, 0.5735764, -0.819152])
+ENGINE_SOUTH_POLE = np.array([0.0, -0.8660254, -0.5])
+
+
+def rotate(v, k, angle):
+    """`v` turned `angle` radians about unit `k`, right-handed (Rodrigues), as the engine's rotate."""
+    c, s = math.cos(angle), math.sin(angle)
+    return v * c + np.cross(k, v) * s + k * np.dot(k, v) * (1.0 - c)
+
+
+def engine_moon_dir(s):
+    """The engine's built-in moon at the scene's hour: where she stands with no sky.moon line."""
+    return rotate(ENGINE_NOON_MOON, ENGINE_SOUTH_POLE, 2.0 * math.pi / 24.0 * (s["hour"] - 12.0))
+
+
+def lit_by_phase(m, phase):
+    """The engine's lit_by_phase: the light on a moon at unit `m` that makes her face show `phase` (0 new, 0.5 full)."""
+    e = math.pi if phase < 0.0 else 2.0 * math.pi * phase
+    ref = np.array([1.0, 0.0, 0.0]) if abs(m[2]) > 0.97 else np.array([0.0, 0.0, 1.0])
+    r = np.cross(ref, m)
+    return math.cos(e) * m - math.sin(e) * r / np.linalg.norm(r)
 
 
 def look(yaw, pitch):
@@ -396,8 +442,13 @@ class Sky:
     def __init__(self, gl, cs, content, stage, native, size, assets):
         self.gl, self.cs, self.content, self.size = gl, cs, content, size
         self.g = cs.shaders()
-        # the resource chain the game reads the stage from: the content folder over the game's own shaders
-        self.read = content_stage.Chain([content], content_stage.stock_shaders(paths.get("NWN_DIR") or ""))
+        # the resource chain the game reads the stage from: the content folder over the game's own shaders, and for
+        # the sky engine's own names the embedded files after both (VanillaShader.Owned / OwnedText)
+        embedded = cs.EmbeddedChain(self.g)
+        self.read = content_stage.Chain([content], content_stage.stock_shaders(paths.get("NWN_DIR") or ""),
+                                        extra=lambda r: embedded(r) if engine_owned(r) else None)
+        self.block = None   # the CxSky floats (--engine): set by main, uploaded with each program's uniforms
+        self.block_at = {}
         self.stage = stage
         self.native = native
         self.images_decl, self.passes_decl, self.overlay = sky_decls(cs, self.read(stage) or "") if native else ({}, [], None)
@@ -486,8 +537,22 @@ class Sky:
                     gl.Uniform1i(gl.loc(prog, uname), unit)
                     unit += 1
 
+    def engine_block(self, prog, s):
+        """The CxSky block for this scene, into the program's own copy of it (each program has its block buffer)."""
+        if self.block is None:
+            return
+        if prog not in self.block_at:
+            m = self.gl.loc(prog, "cxSkyV[0]")
+            self.block_at[prog] = m if isinstance(m, Member) else None
+        m = self.block_at[prog]
+        if m is None:
+            return
+        data = self.block.scene(s)
+        self.gl.NamedBufferSubData(m.buffer, m.offset, data.nbytes, data.ctypes.data)
+
     def uniforms(self, prog, s, eye, vp, inv_clean, proj, main):
         gl = self.gl
+        self.engine_block(prog, s)
         L = lambda n: gl.loc(prog, n)
         hour = s["hour"]
         ihour = int(hour)
@@ -637,12 +702,52 @@ def present(hdr, overlay=None, bloom=0.06, thresh=1.0, knee=0.5, gamma=2.2):
     return (out * 255 + 0.5).astype(np.uint8)
 
 
-def render(gl, sky, s, size, fbo, color, vao, count, model, frames, ms_out=None):
+def read_color(gl, color, size):
+    """The scene colour, linear, top row first."""
+    buf = (C.c_float * (size[0] * size[1] * 4))()
+    gl.GetTextureImage(color, 0, 0x1908, 0x1406, C.sizeof(buf), buf)   # not-an-offset: GL_RGBA, GL_FLOAT
+    return np.frombuffer(buf, dtype=np.float32).reshape(size[1], size[0], 4)[::-1]
+
+
+def relief(img):
+    """How much fine detail a picture (display bytes) holds: the mean step between neighbouring pixels."""
+    g = img.astype(np.float32).mean(axis=2)
+    return float(np.abs(np.diff(g, axis=0)).mean() + np.abs(np.diff(g, axis=1)).mean())
+
+
+def motion(gl, sky, name, s, size, fbo, color, vao, count, model, frames, last, out):
+    """--motion: the scene's last frames as they are drawn while its camera turns (spin=, orbit=) and its clock runs
+    (dt=), each saved, and measured against the same view held still until it has settled: how far off it is (rms, of
+    255), how much of the settled view's fine detail it shows, and how much two frames in a row differ beyond that."""
+    seen = []
+    sky.fresh = True
+    render(gl, sky, s, size, fbo, color, vao, count, model, frames, seen=seen)
+    seen = [present(f) for f in seen[-last:]]
+    for i, f in enumerate(seen):
+        Image.fromarray(f).save(os.path.join(out, f"{re.sub(r'\W+', '_', name)}_m{i:02d}.png"))
+    still = []
+    for i in range(last):
+        at = dict(s, yaw=s["yaw"] - s["spin"] * (last - 1 - i), t=s["t"] - s["dt"] * (last - 1 - i), spin=0.0, dt=0.0)
+        sky.fresh = True
+        still.append(present(render(gl, sky, at, size, fbo, color, vao, count, model, 96)))
+    Image.fromarray(still[-1]).save(os.path.join(out, f"{re.sub(r'\W+', '_', name)}_still.png"))
+    sky.fresh = True
+    off = [a.astype(np.float32) - b.astype(np.float32) for a, b in zip(seen, still)]
+    rms = lambda d: float(np.sqrt((d ** 2).mean()))
+    print(f"MOTION {name:18s} off the settled view {np.mean([rms(d) for d in off]):.2f}  "
+          f"detail kept {np.mean([relief(a) / relief(b) for a, b in zip(seen, still)]):.3f}  "
+          f"flicker {np.mean([rms(b - a) for a, b in zip(off, off[1:])]) if last > 1 else 0.0:.2f}")
+
+
+def render(gl, sky, s, size, fbo, color, vao, count, model, frames, ms_out=None, seen=None):
     end = s
 
     def camera(k):
         s = dict(end, yaw=end["yaw"] - end["spin"] * (frames - 1 - k), t=end["t"] - end["dt"] * (frames - 1 - k))
-        fwd = body_dir(s, s["aim"]) if s["aim"] in ("sun", "moon") else look(s["yaw"], s["pitch"])
+        if s["aim"] == "moon" and sky.block is not None:
+            fwd = engine_moon_dir(s)
+        else:
+            fwd = body_dir(s, s["aim"]) if s["aim"] in ("sun", "moon") else look(s["yaw"], s["pitch"])
         y = math.radians(s["yaw"])
         eye = np.array([500.0 - s["orbit"] * math.sin(y), 500.0 - s["orbit"] * math.cos(y), s["eyez"]])
         return (s, eye, *view_proj(eye, fwd, s["fov"], size[0] / size[1]))
@@ -694,6 +799,8 @@ def render(gl, sky, s, size, fbo, color, vao, count, model, frames, ms_out=None)
         gl.BindVertexArray(vao)
         gl.DrawArrays(0x0004, 0, count)   # not-an-offset: GL_TRIANGLES
         gl.DepthRange(0.0, 1.0); gl.Disable(0x864F); gl.Disable(0x0B71)   # not-an-offset: GL_DEPTH_CLAMP, GL_DEPTH_TEST
+        if seen is not None:
+            seen.append(read_color(gl, color, size).copy())
         # one cxFrame for a frame's passes and its dome, as in the extender
         sky.frame += 1
         if k == frames - 1:
@@ -707,9 +814,7 @@ def render(gl, sky, s, size, fbo, color, vao, count, model, frames, ms_out=None)
             v = C.c_uint64(0)
             gl.GetQueryObjectui64v(tq, 0x8866, C.byref(v))   # not-an-offset: GL_QUERY_RESULT
             ms_out.append((ref, v.value / 1e6))
-    buf = (C.c_float * (size[0] * size[1] * 4))()
-    gl.GetTextureImage(color, 0, 0x1908, 0x1406, C.sizeof(buf), buf)   # not-an-offset: GL_RGBA, GL_FLOAT
-    img = np.frombuffer(buf, dtype=np.float32).reshape(size[1], size[0], 4)[::-1]
+    img = read_color(gl, color, size)
     sky.last_overlay = None
     if sky.overlay:
         im = sky.images[sky.overlay]
@@ -720,6 +825,80 @@ def render(gl, sky, s, size, fbo, color, vao, count, model, frames, ms_out=None)
         sky.last_overlay = np.stack([np.asarray(Image.fromarray(np.ascontiguousarray(arr[..., i]), "F")
                                              .resize(tuple(size), Image.BILINEAR)) for i in range(3)], axis=2)
     return img
+
+
+# --- the sky engine's block (--engine) ---------------------------------------------------------------------------------
+def engine_owned(resref):
+    """VanillaShader.Owned: the engine's dome and every cx_se_ library resolve embedded when no content file has them."""
+    r = resref.lower()
+    return r == "cx_skyengine" or r.startswith("cx_se_")
+
+
+class EngineBlock:
+    """The CxSky block as the engine packs it: schema defaults, a profile over them, the state from the scene."""
+    def __init__(self, profile, look_id="", looks_file=""):
+        spec = importlib.util.spec_from_file_location("sky_gen", os.path.join(ROOT, "tools", "sky", "gen.py"))
+        gen = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(gen)
+        rows = gen.read_schema(gen.SCHEMA)
+        self.vals = np.zeros(gen.pack(rows) * 4, dtype=np.float32)
+        self.at = {}
+        for r in rows:
+            self.vals[r["offset"]:r["offset"] + r["width"]] = r["defaults"]
+            self.at[r["name"]] = r
+        if look_id:
+            path = looks_file or gen.LOOKS
+            with open(path, "rb") as f:
+                got = gen.read_looks(f.read(), rows, "content" if looks_file else "cx")
+            for refusal in got["refusals"]:
+                print(f"--looks: {refusal[3]}", file=sys.stderr)
+            looks = {lk["id"]: lk for lk in got["looks"]}
+            look = looks.get(look_id.lower())
+            if look is None:
+                sys.exit(f"--look: unknown look '{look_id}'; the looks are {', '.join(looks)}")
+            for r, v in look["cells"]:
+                self.vals[r["offset"]:r["offset"] + len(v)] = v
+        for name, v in (profile or {}).items():
+            r = self.at.get(name.upper())
+            if r is None or r["group"] == "state":
+                sys.exit(f"--profile: {name} is not a profile field (tools/sky/schema.tsv)")
+            v = v if isinstance(v, list) else [v]
+            if len(v) != r["width"] and not (r["array"] and 0 < len(v) <= r["width"]):
+                sys.exit(f"--profile: {name} takes {r['width']} number(s)")
+            self.vals[r["offset"]:r["offset"] + len(v)] = v
+
+    def set(self, out, name, *v):
+        r = self.at[name]
+        out[r["offset"]:r["offset"] + len(v)] = v
+
+    def scene(self, s):
+        out = self.vals.copy()
+        self.set(out, "SKY_SUN_DIR", *body_dir(s, "sun"))
+        moon = engine_moon_dir(s)
+        phase = s["phase"] % 1.0 if s["moon"] else -1.0
+        self.set(out, "SKY_MOON_DIR", *moon)
+        self.set(out, "SKY_MOON_PHASE", phase)
+        self.set(out, "SKY_MOON_LIT", *lit_by_phase(moon, phase))
+        self.set(out, "SKY_TEARS", 1.0 if s["tears"] else 0.0, s["tearseed"])
+        self.set(out, "SKY_COVER", min(max(s["cover"], 0.0), 1.0))
+        self.set(out, "SKY_STORM", min(max(s["storm"], 0.0), 1.0))
+        tint = s["tint"] if any(s["tint"]) else (1.0, 1.0, 1.0)
+        self.set(out, "SKY_CLOUD_TINT", *tint)
+        self.set(out, "SKY_FLASH_POWER", s["flash"])
+        self.set(out, "SKY_FLASH_AZIMUTH", s["flashaz"])
+        if s["strike"]:
+            self.set(out, "SKY_STRIKE", *(list(s["strike"]) + [0.0, 1.5, 0.0, 3.0][len(s["strike"]):4]))
+        lc = self.at["LIGHTNING_COL"]["offset"]
+        self.set(out, "SKY_STRIKE_COL", *[max(float(c), 0.0) ** 2.2 for c in out[lc:lc + 3]], s["strikeseed"])
+        if s["comet"] >= 0.0:
+            self.set(out, "SKY_COMET", 1.0, min(s["comet"], 1.0), s["cometseed"], 1.0)
+        self.set(out, "SKY_TIME", s["t"] % 86400.0)
+        self.set(out, "SKY_LENS", 1.0 if s["flare"] else 0.0)
+        # as photo mode's animation reports a sped-up clock (rust/cx_core/src/alloy/sky/photo/animate.rs, lapse)
+        lapse = s["dt"] if s["dt"] > 0.02 else 0.0
+        self.set(out, "SKY_LAPSE", lapse, min(lapse / 1.5, 1.0))
+        self.set(out, "SKY_CLOUD_QUALITY", s["clouds"])
+        return out
 
 
 def label(img, text):
@@ -738,14 +917,24 @@ def main():
     ap.add_argument("--content", default=paths.get("CONTENT_SHADERS") or "")
     ap.add_argument("--assets", default="", help="where the .mdl/.mtr/.dds live (default: <content>/../skyboxes)")
     ap.add_argument("--scene", default="", help="space-separated key=value overrides of " + ", ".join(DEFAULTS))
-    ap.add_argument("--sheet", help="a file of scenes, one per line ('label: key=value ...')")
+    ap.add_argument("--sheet", help="a file of scenes, one per line ('label: key=value ...', or "
+                    "'key=value ...' alone, labelled by itself)")
     ap.add_argument("--compare", action="store_true", help="the stage itself beside its native cx_ stage")
     ap.add_argument("--vanilla", action="store_true", help="render the stage itself, not its native stage")
+    ap.add_argument("--engine", action="store_true", help="render CX's sky engine (cx_skyengine) with its CxSky block")
+    ap.add_argument("--profile", default="", help="with --engine: a JSON object of profile fields, as a "
+                    "sky.profile.<id> line carries it, or @file holding one")
+    ap.add_argument("--look", default="", help="with --engine: a look's id (tools/sky/cx_skylooks.2da, or --looks), "
+                    "drawn as sky.look=<id> draws it; --profile's fields go over it")
+    ap.add_argument("--looks", default="", help="with --look: a cx_skylooks.2da to read the look from instead of CX's "
+                    "own, as a module's file replaces CX's in the client")
     ap.add_argument("--size", default="960x540")
     ap.add_argument("--frames", type=int, default=24, help="frames of temporal accumulation per scene")
     ap.add_argument("--bench", type=int, default=0, help="time this many frames per scene and report medians")
     ap.add_argument("--coverage", metavar="IMAGE", help="measure the share of the sky overhead (20..90 degrees) a "
                     "cloud panorama IMAGE (u azimuth, v = sqrt of elevation from -6 degrees) holds as cloud, per cover")
+    ap.add_argument("--motion", type=int, default=0, metavar="N", help="save each sheet line's last N frames as they "
+                    "are drawn in motion (spin=, orbit=, dt=) and measure them against the same views held still")
     ap.add_argument("--raw", action="store_true", help="also save each frame's linear HDR as .npy")
     ap.add_argument("--nolabel", action="store_true", help="leave the scene/stage/time label off the PNGs")
     ap.add_argument("--uniforms", metavar="SNAP", help="replay a /alloy snap's uniforms: the set's path prefix, "
@@ -782,9 +971,24 @@ def main():
     gl.NamedFramebufferTexture(fbo, 0x8D00, depth, 0)   # not-an-offset: GL_DEPTH_ATTACHMENT
     focus = np.array([500.0, 500.0, 0.0])
     model = np.identity(4); model[:3, 3] = focus
+    if a.look and not a.engine:
+        sys.exit("--look is a look of the sky engine: it needs --engine")
+    if a.looks and not a.look:
+        sys.exit("--looks is the file --look reads its look from: it needs --look")
+    if a.engine:
+        if a.compare or a.vanilla:
+            sys.exit("--engine draws the engine's own stage: it has no content stage to compare or draw vanilla")
+        a.stage = "skyengine"
     native = "cx_" + a.stage
     variants = [(a.stage, False), (native, True)] if a.compare else [((a.stage, False) if a.vanilla else (native, True))]
     skies = [Sky(gl, cs, a.content, st, tw, size, tex) for st, tw in variants]
+    if a.engine:
+        text = open(a.profile[1:]).read() if a.profile.startswith("@") else (a.profile or "{}")
+        profile = json.loads(text)
+        if not isinstance(profile, dict):
+            sys.exit("--profile: not a JSON object")
+        for sky in skies:
+            sky.block = EngineBlock(profile, a.look, a.looks)
     for sky in skies if a.uniforms else ():
         sky.load_game(a.uniforms)
     scenes = []
@@ -792,35 +996,51 @@ def main():
         for line in open(a.sheet):
             line = line.split("#")[0].strip()
             if line:
-                name, _, rest = line.partition(":")
+                # 'label: scene', or a bare scene that labels itself: a line with no colon read as a label alone
+                # would draw the defaults (noon, no cloud) whatever its keys said
+                name, colon, rest = line.partition(":")
+                if not colon:
+                    name, rest = line, line
                 scenes.append((name.strip(), parse_scene(a.scene + " " + rest)))
     else:
         scenes.append(("scene", parse_scene(a.scene)))
     if a.coverage:
         sky = skies[-1]
-        for cover in (0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9):
-            s = parse_scene(a.scene + f" cover={cover}")
-            sky.fresh = True
-            render(gl, sky, s, size, fbo, color, vao, len(pos), model, 1)
-            im = sky.images[a.coverage]
-            w, h = im["dims"][:2]
-            buf = (C.c_float * (w * h * 4))()
-            gl.GetTextureImage(im["tex"][0], 0, 0x1908, 0x1406, C.sizeof(buf), buf)   # not-an-offset: GL_RGBA, GL_FLOAT
-            T = np.frombuffer(buf, dtype=np.float32).reshape(h, w, 4)[..., 3]
-            v = (np.arange(h) + 0.5) / h
-            low = -0.105
-            el = low + v * v * (math.pi / 2 - low)
-            wgt = np.cos(el) * 2.0 * v * (math.pi / 2 - low)
-            sel = el > math.radians(20.0)
-            cloud = (T < 0.5).astype(np.float64)
-            frac = float((cloud[sel] * wgt[sel, None]).sum() / (wgt[sel].sum() * w))
-            print(f"cover {cover:.1f}: cloud share overhead {frac:.3f}")
+        # the share at the scene's clock, and the mean and range over twelve skies an hour's drift apart: one sky is a
+        # few clouds' worth of the map, and may hold more or less than the forecast's share of them
+        for cover in (0.0, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1.0):
+            shares = []
+            for hours in range(12):
+                s = parse_scene(a.scene + f" cover={cover}")
+                s["t"] = (s["t"] + hours * 3600.0) % 86400.0
+                sky.fresh = True
+                render(gl, sky, s, size, fbo, color, vao, len(pos), model, 1)
+                im = sky.images[a.coverage]
+                w, h = im["dims"][:2]
+                buf = (C.c_float * (w * h * 4))()
+                gl.GetTextureImage(im["tex"][0], 0, 0x1908, 0x1406, C.sizeof(buf), buf)   # not-an-offset: GL_RGBA, GL_FLOAT
+                T = np.frombuffer(buf, dtype=np.float32).reshape(h, w, 4)[..., 3]
+                v = (np.arange(h) + 0.5) / h
+                low = -0.105
+                el = low + v * v * (math.pi / 2 - low)
+                wgt = np.cos(el) * 2.0 * v * (math.pi / 2 - low)
+                sel = el > math.radians(20.0)
+                cloud = (T < 0.5).astype(np.float64)
+                shares.append(float((cloud[sel] * wgt[sel, None]).sum() / (wgt[sel].sum() * w)))
+            print(f"cover {cover:.1f}: cloud share overhead {shares[0]:.3f}  mean {np.mean(shares):.3f}  "
+                  f"range {min(shares):.3f}..{max(shares):.3f}")
         return
     tiles = []
     if a.sheet:
         os.makedirs(a.out, exist_ok=True)
     for name, s in scenes:
         row = []
+        if a.motion:
+            if not a.sheet:
+                sys.exit("--motion saves a set of frames: it needs --sheet and a folder for -o")
+            for sky in skies:
+                motion(gl, sky, name, s, size, fbo, color, vao, len(pos), model, a.frames, a.motion, a.out)
+            continue
         for sky in skies:
             ms = []
             sky.fresh = True
@@ -831,11 +1051,14 @@ def main():
                     m2 = []
                     render(gl, sky, s, size, fbo, color, vao, len(pos), model, 1, m2)
                     runs.append(m2)
-                med = lambda xs: float(np.median(xs))
+                # the median, and the tenth percentile in brackets: a pass that outlasts the driver's time slice is
+                # charged for whatever else draws on this GPU, so the low end is what the pass itself takes
+                med = lambda xs: (float(np.median(xs)), float(np.percentile(xs, 10)))
                 parts = [("dome", med([r[0] for r in runs]))] + [
                     (ref, med([r[1 + j][1] for r in runs])) for j, (ref, _) in enumerate(runs[0][1:])]
-                print(f"BENCH {name:18s} {sky.stage:11s} total {sum(t for _, t in parts):.3f} ms  "
-                      + "  ".join(f"{r.replace('sowsky_', '')} {t:.3f}" for r, t in parts))
+                print(f"BENCH {name:18s} {sky.stage:11s} total {sum(t for _, (t, _) in parts):.3f} "
+                      f"({sum(t for _, (_, t) in parts):.3f}) ms  "
+                      + "  ".join(f"{r.replace('sowsky_', '')} {t:.3f} ({lo:.3f})" for r, (t, lo) in parts))
             if a.raw:
                 np.save(os.path.join(a.out if a.sheet else os.path.dirname(a.out) or ".",
                                      re.sub(r"\W+", "_", name) + "_" + sky.stage + "_hdr.npy"), img)
@@ -865,6 +1088,8 @@ def main():
         if a.sheet:
             os.makedirs(a.out, exist_ok=True)
             Image.fromarray(tiles[-1]).save(os.path.join(a.out, re.sub(r"\W+", "_", name) + ".png"))
+    if a.motion:
+        return
     if a.sheet:
         Image.fromarray(np.vstack(tiles)).save(os.path.join(a.out, "sheet.png"))
     else:

@@ -25,7 +25,7 @@ Not everything has a custom UI version yet. For now we have a replacers for:
 
 **Sound.** Real 3D positional sound with Steam Audio using HRTF. Reverb is traced from an area's own geometry - a cave will actually echo like a real cave, and walls muffle sound that comes from behind them. Loud soundscapes are much less annoying and grating, and music and ambience crossfade.
 
-**Camera.** Improved camera settings including smoothing, field of view and ability to move the camera's anchor point. You can set up the camera to play like true 3rd person. There's also a new Action Camera inspired by several popular MMO franchises, and a Free Camera mode for screenshots.
+**Camera.** Improved camera settings including smoothing, field of view and ability to move the camera's anchor point. You can set up the camera to play like true 3rd person. There's also a new Action Camera inspired by several popular MMO franchises, and a Photo Mode for screenshots, with a toolset to set the scene's sky.
 
 CX also features various bug and crash fixes. Everything is modular and accessible in the settings panel by typing `/settings` in chat, or by clicking the gear in the lower-left corner of the main menu.
 

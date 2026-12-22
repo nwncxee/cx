@@ -32,7 +32,9 @@ pub mod ubo {
     pub const PROBE_SH: u8 = 4;
     pub const IMPULSES: u8 = 5;
     pub const FLUID: u8 = 6;
-    pub const KINDS: usize = 7;
+    /// The sky engine's `CxSky` block (point 7), packed once a frame.
+    pub const SKY: u8 = 7;
+    pub const KINDS: usize = 8;
 }
 
 /// A storage block's kind (C# `VkSsboKind`, same order).
@@ -122,7 +124,7 @@ pub fn usable(plan: &[PlanEntry]) -> bool {
     n[0] <= UNIFORM_SLOTS && n[1] <= STORAGE_SLOTS && n[2] <= IMAGE_SLOTS && n[3] <= SAMPLED_SLOTS
 }
 
-/// The frame's resources by kind (C# mirror `RustAlloyFrameBinds`, 1144 bytes), filled by the shim once per pass
+/// The frame's resources by kind (C# mirror `RustAlloyFrameBinds`, 1168 bytes), filled by the shim once per pass
 /// call with the kinds the call's programs read. Slots are ignored: each entry is placed on the declaration's.
 /// - `ubo[ZERO]` is the zero uniform buffer and `ssbo[ZERO]` the zero storage buffer, every fallback's;
 /// - `ubo[PASS]` / `ubo[ENGINE]`: the staged block in the arena, or a null buffer when it could not be staged,
@@ -242,7 +244,7 @@ pub fn resolve(
                         }
                         on(slot, b)
                     }
-                    ubo::PROBE_SH | ubo::IMPULSES | ubo::FLUID => {
+                    ubo::PROBE_SH | ubo::IMPULSES | ubo::FLUID | ubo::SKY => {
                         let b = t.ubo[e.kind as usize];
                         if b.buffer.is_null() { zero_ubo(slot) } else { on(slot, b) }
                     }

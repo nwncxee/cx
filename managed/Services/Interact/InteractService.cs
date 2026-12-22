@@ -79,7 +79,7 @@ internal sealed unsafe class InteractEngineWorld : IInteractWorld
     {
         get
         {
-            if (!GameGate.InModule || FreeCameraService.Active) return false;
+            if (!GameGate.InModule || PhotoModeService.Active) return false;
             IntPtr app = CameraService.App();
             if (app == IntPtr.Zero) return false;
             CClientExoAppInternal intern = new CClientExoApp(app).Internal;

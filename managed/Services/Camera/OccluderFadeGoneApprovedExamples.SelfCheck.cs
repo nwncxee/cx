@@ -41,7 +41,7 @@ internal static class OccluderFadeGoneApprovedExamples
     // Given CX with Alloy on, or with Alloy off
     // When the player opens the CX settings at the Camera tab
     // Then it has no Walls group, and no row called Fade objects that hide you, Faded opacity or Fade ray width
-    // Partner: the Free camera group is still there, with its Enter the free camera button
+    // Partner: the Photo mode group is still there, with its Enter photo mode button
     private static void NoPanelRows(Checker check)
     {
         bool walls = false, free = false, enter = false;
@@ -49,16 +49,16 @@ internal static class OccluderFadeGoneApprovedExamples
         {
             if (g.Category != "Camera") continue;
             walls |= g.Name == "walls" || g.Title == "Walls";
-            if (g.Name == "free" && g.Title == "Free camera")
+            if (g.Name == "photo" && g.Title == "Photo mode")
             {
                 free = true;
-                foreach (Knob k in g.Knobs) enter |= k is KnobButton && k.Label == "Enter the free camera";
+                foreach (Knob k in g.Knobs) enter |= k is KnobButton && k.Label == "Enter photo mode";
             }
             foreach (Knob k in g.Knobs)
                 check.Expect(Array.IndexOf(FadeRows, k.Label) < 0, $"R1 the Camera tab has no {k.Label} row");
         }
         check.Expect(!walls, "R1 the Camera tab has no Walls group");
-        check.Expect(free && enter, "R1 the Camera tab still has Free camera and its Enter the free camera button");
+        check.Expect(free && enter, "R1 the Camera tab still has Photo mode and its Enter photo mode button");
     }
 
     // Given a cx.cfg that holds walls.fade, walls.floor and walls.radius, one of them in mixed case
@@ -87,7 +87,7 @@ internal static class OccluderFadeGoneApprovedExamples
 
     // Given any cx.cfg
     // When the player lists /knobs or copies their settings for a bug report
-    // Then no walls key appears, and the free camera keys do
+    // Then no walls key appears, and the photo mode keys do
     private static void NoListing(Checker check)
     {
         bool was = General.Commands.V;
@@ -98,7 +98,7 @@ internal static class OccluderFadeGoneApprovedExamples
         check.Expect(ran && listed != null, "R3 /knobs answers");
         foreach ((string what, string text) in new[] { ("/knobs", listed ?? ""), ("the copied settings", copied) })
         {
-            check.Expect(text.Contains("free.speed=", StringComparison.Ordinal), $"R3 {what} lists the free camera keys");
+            check.Expect(text.Contains("photo.speed=", StringComparison.Ordinal), $"R3 {what} lists the photo mode keys");
             check.Expect(!text.Contains("walls.", StringComparison.OrdinalIgnoreCase), $"R3 {what} has no walls key");
         }
     }

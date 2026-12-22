@@ -1,0 +1,298 @@
+//=============================================================================
+//
+// cx_skyengine.glsl
+//
+// The CX sky engine's dome: a native sky stage the host runs in place of the sky
+// (docs/shader-overrides.md, "Native stages, images and passes"), its text embedded
+// rather than read from the resource chain. Every value it draws with is the CxSky
+// block's (cx_se_block.glsl): the blended sky profile, and the state the engine
+// resolves each frame -- where the sun, Selune and the stars stand, the weather,
+// the lightning, the comet and the Tears. Drawn with what GL 4.6 gives the host:
+//
+//   - the air as a real atmosphere (Rayleigh, Mie, ozone; Hillaire's LUTs),
+//     so dawn, dusk and the blue hour come from the sun's light through it;
+//   - clouds as a volume over a curved planet, marched at half resolution and
+//     carried over from frame to frame, lit by the sun or Selune;
+//   - HDR: the sun blooms, the moon glows, and both are coloured by the air.
+//
+// The declarations below are the host's contract: the images this sky keeps on
+// the GPU, the compute passes that fill them, in run order, the texel holding
+// the colour of its horizon, which the area's fog meets, and the sun's flare,
+// the overlay the host adds over the whole frame.
+//=============================================================================
+
+#pragma cx_image skyShape   tex3d 128 128 128 rgba8 mips
+#pragma cx_image skyDetail  tex3d 128 128 128 rgba8 mips
+#pragma cx_image skyWeather tex2d 1024 1024 rgba8 mips
+#pragma cx_image skyTrans   tex2d 256 64 rgba16f clamp
+#pragma cx_image skyMulti   tex2d 32 32 rgba16f clamp
+#pragma cx_image skyView    tex2d 256 128 rgba16f
+#pragma cx_image skyConst   tex2d 10 1 rgba16f clamp
+#pragma cx_image skyPano    tex2d 512 128 rgba16f
+#pragma cx_image skyCloudFresh view 4 rgba16f
+#pragma cx_image skyCloudFar view 4 r16f
+#pragma cx_image skyCloudClock tex2d 1 1 rgba32f clamp
+#pragma cx_image skyCloud   view 2 rgba16f history
+#pragma cx_image skyLens    view 2 rgba16f
+#pragma cx_image skyFlash   view 4 rgba16f
+#pragma cx_image skySunSeen tex2d 8 8 rgba32f clamp
+#pragma cx_pass once  cx_se_noise   skyShape
+#pragma cx_pass once  cx_se_weather skyWeather
+#pragma cx_pass frame cx_se_trans   skyTrans
+#pragma cx_pass frame cx_se_multi   skyMulti
+#pragma cx_pass frame cx_se_view    skyView
+#pragma cx_pass frame cx_se_const   skyConst
+#pragma cx_pass frame cx_se_pano    skyPano
+#pragma cx_pass frame cx_se_cloud   skyCloudFresh
+#pragma cx_pass frame cx_se_cloudr  skyCloud
+#pragma cx_pass frame cx_se_flash  skyFlash
+#pragma cx_pass frame cx_se_lens    skyLens
+#pragma cx_fog  skyConst 8 0
+#pragma cx_overlay skyLens
+
+#include "cx_se_cloudlib.glsl"
+#include "cx_se_night.glsl"
+#include "cx_se_bodies.glsl"
+#include "cx_se_horiz.glsl"
+#include "cx_se_motes.glsl"
+#include "cx_se_nebula.glsl"
+#include "cx_se_aurora.glsl"
+
+layout(rgba32f) uniform writeonly image2D skySunSeen;   // what of the sun each grid cell shows (cx_se_bodies)
+
+// The depth test BEFORE this stage runs: only a pixel the scene leaves to the sky may stamp skySunSeen, so a cell
+// behind a roof, a tree or the player keeps an old stamp and the flare reads it as hidden.
+layout(early_fragment_tests) in;
+uniform sampler2D skyCloud;     // this frame's view clouds, half resolution
+uniform sampler2D skyPano;      // the cloud panorama: probe faces
+uniform sampler2D skyFlash;     // the strike's light in this frame's clouds, quarter resolution (cx_se_flash)
+
+// The strike's light, linear: SKY_STRIKE_COL x SKY_FLASH_POWER x LIGHTNING x this (the clouds' lit share is a
+// fraction, cx_se_flash); a probe face, which has no skyFlash, sees a glow of the same light round the strike's bearing
+// on the cloud it shows, and heat lightning (no cloud to light) is a glow on the horizon at the strike's bearing.
+const float LIGHTNING_GAIN = 12.0;
+const float LIGHTNING_PROBE = 0.1;
+const float LIGHTNING_HEAT = 0.12;
+
+/// The strike's light per unit of cloud in the view at `uv`: skyFlash's light over its cover, both averaged over four
+/// of its texels each way. Sixteen taps a texel apart weigh every step of its 4 x 4 dither the same, so none of it shows.
+float StrikeInCloud(vec2 uv)
+{
+    vec2 px = 1.0 / vec2(textureSize(skyFlash, 0));
+    vec2 sum = vec2(0.0);
+    for (int j = 0; j < 4; j++)
+    for (int i = 0; i < 4; i++)
+        sum += textureLod(skyFlash, uv + (vec2(i, j) - 1.5) * px, 0.0).rg;
+    return sum.x / max(sum.y, 0.02 * 16.0);
+}
+
+vec3 StrikeLight(vec3 dir, float clA)
+{
+    if (SKY_FLASH_POWER <= 0.0 || LIGHTNING <= 0.0)
+        return vec3(0.0);
+    vec3 lcol = SKY_STRIKE_COL.rgb * (SKY_FLASH_POWER * LIGHTNING * LIGHTNING_GAIN);
+    float az = radians(SKY_FLASH_AZIMUTH);
+    float bearing = dot(normalize(dir.xy + 1e-5), vec2(sin(az), cos(az)));
+    if (SKY_STRIKE.z > 1.5)
+    {
+        float low = smoothstep(-0.02, 0.01, dir.z) * (1.0 - smoothstep(0.0, 0.12, dir.z));
+        return lcol * (LIGHTNING_HEAT * low * pow(max(bearing, 0.0), 40.0));
+    }
+    if (cxMain == 1)
+        return lcol * (StrikeInCloud(gl_FragCoord.xy / vec2(cxView)) * (1.0 - clA));
+    return lcol * (LIGHTNING_PROBE * (1.0 - clA) * pow(max(bearing, 0.0), 4.0));
+}
+
+// The horizon silhouette's exposure: BORDER_DAY, BORDER_NIGHT, and BORDER_RAIN on a rain-dark day.
+// The night's own glow -- airglow and the stars too faint to resolve -- is a night gradient,
+// NIGHT_GLOW at half strength on the horizon, with its faint purple wisps (NIGHT_WISP), strongest
+// overhead. A night cloud is seen by the stars it puts out, not by its own light: it is the night air in front of
+// it, NIGHT_CLOUD_AIR of it, and keeps NIGHT_CLOUD_LIGHT of the light the march gave it -- all of it within
+// NIGHT_CLOUD_RIM (rad) of Selune, where her light scatters forward through the cloud into a silver lining.
+
+/// The night's own glow toward `dir`, display space: the gradient, and the wisps drifting with the
+/// stars (sampled in the star frame `ds`, a 3D noise -- no pole for them to converge on).
+vec3 NightGlow(vec3 dir, vec3 ds)
+{
+    float up = max(dir.z, 0.0);
+    float wisp = textureLod(skyShape, ds * NIGHT_WISP_HDR.x + vec3(0.33, 0.71, 0.19), 0.0).r * 2.0 - 1.0;
+    return NIGHT_GLOW * (NIGHT_GLOW_HDR.x / (1.0 + NIGHT_GLOW_HDR.y * up)) + NIGHT_WISP * wisp * (NIGHT_WISP_HDR.y * up);
+}
+
+/// Stamp the skySunSeen cell whose centre this pixel holds with `seen`, what it lets through of the sun, and the
+/// frame. On screen only: a probe face's sun is not the one in the camera.
+void NoteSunSeen(SkyPixel px, vec3 S, float seen)
+{
+    if (cxMain != 1 || dot(px.dir, S) < cos(SUN_ANG_RADIUS * 1.2))
+        return;
+    vec3 side, up;
+    SunAxes(S, side, up);
+    vec3 d = px.dir / dot(px.dir, S);
+    vec2 t = vec2(dot(d, side), dot(d, up)) / tan(SUN_ANG_RADIUS);
+    ivec2 ij = ivec2(floor((t * 0.5 + 0.5) * float(SUN_SEEN_GRID)));
+    if (any(lessThan(ij, ivec2(0))) || any(greaterThanEqual(ij, ivec2(SUN_SEEN_GRID))))
+        return;
+    // the pixel nearest the centre, give or take: a cell stamped twice is stamped with the same thing
+    if (length(px.dir - SunSeenDir(S, side, up, SunSeenCell(ij))) > 0.75 * px.pix)
+        return;
+    imageStore(skySunSeen, ij, vec4(seen, float(cxFrame & 0xFFFF), 0.0, 0.0));
+}
+
+/// A silhouette's display colour `albedo` lit by exposure `ex`, warmed by the low sun's
+/// `hue` through twilight and faded `airShare` toward `air`.
+vec3 SilhouetteLight(vec3 albedo, float ex, vec3 hue, vec3 air, float airShare)
+{
+    vec3 grey = vec3(SkyLuma(albedo));
+    vec3 sil = ApplyColorSpace(max(ex * mix(grey, albedo, ex), 0.0));
+    sil *= mix(vec3(1.0), hue, SILHOUETTE_WARM_HDR * SkyTwilight());
+    return mix(sil, air, airShare);
+}
+
+/// The clouds toward `dir`: rgb = their light (exposed), a = what they let through.
+vec4 Clouds(vec3 dir)
+{
+    if (cxMain == 1)
+        return SkyCubic(skyCloud, gl_FragCoord.xy / vec2(cxView));
+    vec2 uv = SkyPanoUv(dir);
+    float h = float(textureSize(skyPano, 0).y);
+    uv.y = clamp(uv.y, 0.5 / h, 1.0 - 0.5 / h);
+    return textureLod(skyPano, uv, 0.0);
+}
+
+void main()
+{
+    vec4 frame = SkyConst(SKYC_FRAME);
+    float dayness = frame.y, starNight = frame.z;
+    SkyPixel px;
+    px.dir = normalize(vPosWorld.xyz - m_view_inv[3].xyz);
+    px.pix = max(length(fwidth(px.dir)), 1e-5);
+    px.K = frame.x;
+    px.time = SKY_TIME;
+    vec3 dir = px.dir;
+    float K = px.K;
+    vec3 S = SkySunDir();
+    float above = smoothstep(0.0, STARS_HORIZON_FADE, dir.z);
+    // the night's art comes out in a total eclipse's darkness too (ECLIPSE_DIM)
+    float artNight = ECLIPSE > 0.0 ? max(starNight, SkyEclipseNight()) : starNight;
+
+    // the clear air, and the night's own faint glow
+    vec3 ds = SkyStarFrame(dir);
+    vec3 sky = SkyUnderDeck(SkyViewRadiance(dir)) * K;
+    if (starNight > 0.0)
+    {
+        StarTintsLoad();
+        sky += ApplyColorSpace(max(NightGlow(dir, ds), 0.0)) * starNight;
+    }
+    // the air under clouds with light of their own takes some of it (the fog does too: cx_se_const)
+    if (CloudLit())
+        sky += SkyLitAir(dir.z) * CLOUDS;
+    // and the air low in the sky takes a little of the aurora's light (the fog too)
+    if (AURORA > 0.0)
+        sky += SkyAuroraAir(dir.z, starNight);
+
+    // a layer the profile leaves out draws nothing: its switch (CLOUDS, STARS, SUNDISC, MOONDISC, BORDERTEXTURE) is 0,
+    // and Selune's Tears go with her disc
+    vec4 cl = mix(vec4(0.0, 0.0, 0.0, 1.0), Clouds(dir), CLOUDS);
+    // night art dies behind cloud faster than the cloud's alpha says (SkyNightArtShow)
+    float show = SkyNightArtShow(1.0 - cl.a);
+
+    // the night's point art, behind everything: dimmed by the air near the horizon, in grey -- a night
+    // sky reddens nothing, as Selune keeps her silver -- and drowned by a bright sky, faint stars first
+    vec3 art = vec3(0.0);
+    vec3 extGrey = vec3(SkyLuma(SkyTransmittance(SkyEyeR(), max(dir.z, 0.0))));
+    // the nebula's gas behind them (cx_se_nebula): its dust hides the stars behind it, and it holds more of them
+    SkyNebula neb;
+    neb.light = vec3(0.0);
+    neb.dust = 0.0;
+    neb.stars = 1.0;
+    float nebShow = 0.0;
+    if (NEBULA > 0.0)
+    {
+        nebShow = mix(artNight, 1.0, SkySat(NEBULA_DAY));
+        if (nebShow > 0.0 && dir.z > 0.0)
+            neb = Nebula(ds, px);
+    }
+    if (artNight > 0.0)
+    {
+        if (starNight <= 0.0)
+            StarTintsLoad();
+        float contrast = 1.0 / (1.0 + STAR_CONTRAST_HDR * SkyLuma(sky));
+        float twinkle = mix(STAR_TWINKLE_HDR.x, STAR_TWINKLE_HDR.y, 1.0 - smoothstep(0.0, STAR_TWINKLE_HDR.z, dir.z));
+        art += StarField(ds, px, twinkle, neb.stars) * (contrast * (1.0 - neb.dust));
+        art += Constellations(ds, px);
+        art += Comet(ds, px);
+        art *= extGrey * (above * artNight * STARS);
+        // the far-side Tears lie among the stars but are Selune's, a feature of their own (TEARS): a look with no
+        // stars keeps them, and one with no moon disc has none
+        float tears = TEARS * MOONDISC;
+        if (tears > 0.0)
+            art += TearsOfSelune(px, false) * extGrey * (above * artNight * tears);
+    }
+    art += neb.light * (extGrey * (above * nebShow));
+    // the aurora's curtains in front of them, still behind the clouds (cx_se_aurora)
+    if (AURORA > 0.0)
+    {
+        float auroraShow = mix(artNight, 1.0, SkySat(AURORA_DAY));
+        if (auroraShow > 0.0)
+            art += Aurora(px) * (extGrey * (above * auroraShow));
+    }
+
+    vec3 sun = vec3(0.0);
+    float sunHide = 0.0;
+    if (SkySunSent())
+    {
+        if (ECLIPSE > 0.0)
+        {
+            // an eclipse (cx_se_bodies): the sun's face keeps its own brightness where it still shows (the
+            // dimming is the sky's, SkySunIllum), the disc hides it and what lies behind, the corona rings it
+            float cover = SkySunCover();
+            vec3 face = SkyConst(SKYC_SUN_EYE).rgb * exp2(ECLIPSE_DIM_STOPS * SkyEclipseDark());
+            vec4 e = EclipseSun(px, S, face);
+            sun = (SunDisc(px, S, face, 1.0 - cover) * (1.0 - e.a) + e.rgb) * SUNDISC;
+            sunHide = e.a * SUNDISC;
+        }
+        else
+            sun = SunDisc(px, S, SkyConst(SKYC_SUN_EYE).rgb, 1.0) * SUNDISC;
+    }
+    // the sun burns through thin cloud, but its wide aureole must not glow through a deck: T^2 keeps the
+    // first and kills the second (cl.a is the half-resolution texel's MEAN transmittance)
+    float storm = SkyStorm();
+    // (a lit cloud's march graded its own scattered light already: CloudMarch)
+    vec3 cloud = (CloudLit() ? cl.rgb : ScudGrade(cl.rgb, SkyCover(), storm, starNight)) * CLOUDS;
+    if (starNight > 0.0)
+        cloud = mix(cloud, cloud * CloudNightKeep(dir) + sky * ((1.0 - cl.a) * NIGHT_CLOUD_AIR), starNight);
+    // the storm's strike lighting the clouds (cx_se_flash), or heat lightning on the horizon, under the shoulder
+    vec3 col = Shoulder(sky * cl.a + cloud + StrikeLight(dir, cl.a)) + sun * (cl.a * cl.a) + art * (show * (1.0 - sunHide));
+
+    // Selune: opaque, so she occults the stars and, in an eclipse, the sun
+    if (MOONDISC > 0.0)
+        col = mix(col, Moon(col, px, S, sky, show, 1.0 - starNight), MOONDISC);
+
+    // the near-side Tears cross in front of her disc
+    if (starNight > 0.0 && TEARS * MOONDISC > 0.0)
+        col += TearsOfSelune(px, true) * starNight * above * show * extGrey * (TEARS * MOONDISC);
+
+    // the horizon over everything, exposed by the hour and the weather, lit by the hour: the painted silhouette
+    // (cx_se_horiz), its foot misted toward the clear air
+    float ex = mix(BORDER_NIGHT, mix(BORDER_DAY, BORDER_RAIN, SkyCover()), dayness);
+    vec3 sunEye = SkyConst(SKYC_SUN_EYE).rgb;
+    vec3 hue = sunEye / max(max(sunEye.r, max(sunEye.g, sunEye.b)), 1e-4);
+    vec3 horizonAir = SkyUnderDeck(SkyConst(SKYC_HORIZON).rgb) * K;
+    float horizonShare = HORIZON_MIST_HDR.x * SkySat(SkyMieScale() - 1.0) + HORIZON_MIST_HDR.y;
+    vec2 painted = SkyHorizonAt(dir, int(HORIZON_KIND + 0.5), HORIZON_HEIGHT, HORIZON_ROUGHNESS, HORIZON_HAZE);
+    float paintA = painted.x * BORDERTEXTURE;
+    if (paintA > 0.0)
+    {
+        vec3 lit = SilhouetteLight(HORIZON_COLOUR, ex, hue, horizonAir, horizonShare);
+        col = mix(col, mix(lit, Shoulder(sky), painted.y), paintA);
+    }
+    NoteSunSeen(px, S, (1.0 - paintA) * cl.a * cl.a * (SkySunSent() ? SUNDISC : 0.0) * (1.0 - sunHide));
+
+    // motes drifting in the air in front of it all (cx_se_motes): the main view's only, nothing at MOTES 0
+    if (MOTES > 0.0 && cxMain == 1)
+        col = Motes(px, col, S, starNight);
+
+    // linear HDR out (CX_NATIVE). Write gl_FragColor so the host routes it to CxVanOut; writing FragmentColor
+    // alone leaves CxVanOut black.
+    gl_FragColor = vec4(col, 1.0);
+}

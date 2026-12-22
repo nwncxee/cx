@@ -313,15 +313,11 @@ public sealed unsafe partial class AlloyRenderer
         disp = (r.Display & RustHost.OitDisplayHosted) != 0;
         if (r.Status == RustHost.PassIdle) return true;
         if (r.Status != RustHost.PassRecorded) return false;
-        if ((r.Display & RustHost.OitDisplayFirst) != 0)
-        {
-            cl.BeginLabel("hdr to display"u8);
-            VkHdrSpaceDispatch(vk, cl, s.Hdr, w, h, toDisplay: true);
-            cl.EndLabel();
-            hdrDisplayed = true;
-        }
+        hdrDisplayed = (r.Display & RustHost.OitDisplayFirst) != 0;
+        if (hdrDisplayed) VkHdrToDisplayAhead(vk, cl, s, w, h, r.Bytes);
         cl.BeginLabel("oit resolve"u8);
-        cl.AppendRust(r.Bytes);
+        if (hdrDisplayed) cl.Append(s.Side!);
+        else cl.AppendRust(r.Bytes);
         VkBindTally.Count(VkBindBy.Post, r.Binds);
         cl.EndLabel();
         return true;

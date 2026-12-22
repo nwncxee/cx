@@ -3,7 +3,7 @@ using CX.Framework;
 
 namespace CX.Services.Camera;
 
-/// <summary>The cursor capture mouse-look and the free camera turn by: one owner for hiding the cursor, grabbing the
+/// <summary>The cursor capture mouse-look and photo mode's camera turn by: one owner for hiding the cursor, grabbing the
 /// pointer and measuring its motion, now backed by <c>cx_host::services::ui::pointer_capture</c>.</summary>
 internal static class PointerCapture
 {

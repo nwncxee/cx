@@ -47,7 +47,7 @@ public sealed unsafe class CameraDriveService : IExtenderService
         7 => "no player creature",
         8 => "creature not drivable",
         9 => "forward and back cancel",
-        10 => "free camera",
+        10 => "photo mode",
         11 => "CX camera off for this mode",
         12 => "turning the camera",
         _ => "unknown",

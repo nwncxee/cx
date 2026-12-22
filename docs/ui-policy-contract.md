@@ -55,7 +55,7 @@ To apply or release session-scoped policy holds (such as `vfog.*`, `air.*`, `ui.
 - **No window opens:** CX intercepts `cx_policy` at construction, suppresses initialization and rendering completely, and accepts an empty or non-empty `sId` (using a stable id such as `"cx_policy"` is recommended so repeated `NuiCreate` calls replace any prior carrier window server-side).
 - **Session-scoped lifetime:** Holds applied through `cx_policy` behave identically to `PolicySet` (`0x36` / `0x47`) and **survive `NuiDestroy`**, window replacement, and area transitions until released (`null`, `""`, `<prefix>.*`, or `*`) or the next login.
 - **Three payload forms:**
-  - **JSON object:** `{"key": value, ...}` taking numbers, booleans (`true` -> `1`, `false` -> `0`), strings, numeric arrays (`[0, 90, 0]`), `null` / `""` to release, `{"bind": "name"}` for per-key live updates, or raw JSON objects/arrays for `card.*`, `cardstyle`, and `nameplatestyle` keys (emitted verbatim without double-stringifying; `[]` opts an item/element out of cards while `null`/`""` releases the key). Object keys are applied wildcard-first (`*`, then `<prefix>.*`, then all remaining keys) so a single call can cleanly reset a group before applying new holds.
+  - **JSON object:** `{"key": value, ...}` taking numbers, booleans (`true` -> `1`, `false` -> `0`), strings, numeric arrays (`[0, 90, 0]`), `null` / `""` to release, `{"bind": "name"}` for per-key live updates, or raw JSON objects/arrays for `card.*`, `cardstyle`, `nameplatestyle` and `sky.*` keys (emitted verbatim without double-stringifying; `[]` opts an item/element out of cards while `null`/`""` releases the key). Object keys are applied wildcard-first (`*`, then `<prefix>.*`, then all remaining keys) so a single call can cleanly reset a group before applying new holds.
   - **`PolicySet` string:** `{"cx_policy": "vfog.*=\nvfog.enabled=1\nvfog.haze=0.3\n"}`, parsed line-by-line in exact order.
   - **Whole-payload bind:** `{"cx_policy": {"bind": "policy"}}`, registering a persistent carrier so subsequent `NuiSetBind(oPC, nToken, "policy", ...)` calls can push either JSON objects or `PolicySet` strings (or `JsonNull()` as a no-op) without recreating the window.
 - **Refusals:** Invalid keys, unholdable knobs, out-of-range values, or malformed lines/values are recorded in `/policy` and reported back as `refused` NUI events (`element = "cx"`) while the carrier window remains open. A refusal whose cause is the player's own machine is the exception: it is listed in `/policy` but never sent (see [Events from CX](#events-from-cx)).
@@ -143,6 +143,7 @@ as device properties (`GetPlayerDeviceProperty`, names lowercase):
 | `cx_cap_map` | `1`: the CX area map & persistent minimap is active (`map.enabled` on and hooks resolved), supporting custom markers (`map.marker.<id>`), custom illustrated map overlays (`map.overlay` / `map.overlay.<area_resref>`), transient pings (`map.ping`), zero-polling server clock sync (`map.time`), header overrides (`map.title` / `map.subtitle`), and click/marker/ping `UiEvent`s (see [Area map & minimap](#area-map--minimap)) |
 | `cx_cap_lut` | `1`: 3D color-grading LUTs are active (Alloy capable, HDR resolve configured, and `lut.enabled` on), supporting server-shipped `.txt` (Adobe `.cube`) and `.tga` (2D strip or Hald CLUT) 3D LUTs via `lut.*` knobs, per-area `lut.area.<area_resref>` policy rules, and `cx_lut.2da` (see [Color grading (LUT)](#color-grading-lut)) |
 | `cx_cap_nameplate` | `1`: CX overhead nameplates & chat bubbles are active (`nameplate.enabled` on and hooks resolved), integrating with the active UI theme (`ui.look` / `ui.palette` / `ui.motion`) and supporting the `nameplatestyle` JSON policy key and holdable `nameplate.*` styling knobs (see [Nameplates & chat bubbles](#nameplates--chat-bubbles)) |
+| `cx_cap_sky` | `1`: the CX sky engine can draw: Alloy draws on Vulkan, the screen is Alloy's, and the engine has not failed to build on this machine. The `sky.*` lines of [Sky engine](#sky-engine) drive it. The player's `sky.engine` knob is not part of the predicate: a player who switched the engine off still advertises it and keeps the area's sky |
 
 A property is sent only while the capability is live: its hooks resolved and its knob (`nui.enabled`,
 `nui.itemicons`, `nui.cards`) is on. **Absent or `0` means the client does not draw it**; send the vanilla version (a plain
@@ -186,7 +187,7 @@ A client that sends an older value reads less. Each line says what that value la
 
 | line | meaning |
 |---|---|
-| `inventory.mode=tabbed` | a key naming a declared knob **holds** it at that value (validated as the knob would validate chat input, and a slider's value outside its range is refused rather than clamped; a bad value is refused and logged). Knobs are denied by default and explicitly opted in via `AllowServer()` / `AllowServerDisableOnly()`: safe live visual, UI, camera, and gameplay knobs in **Graphics**, **Interface**, and **Controls** (for example `vfog.*`, `air.*`, `ui.look`, `actionqueue.*` and `activeeffects.*` (all but their session-only `preview`), `free.enabled=0`, `interact.enabled=0`, `tabtarget.enabled=0`, `silhouette.enabled=0`) are holdable; `hotkeys.enabled` and `snippets.enabled` are disable-only (`0` or release; a server may never force them on); and **General**, **Audio**, **Workshop**, `quality.*` hardware presets, `[restart]` knobs, hidden window coordinates/state, `chat.histsave`, `chat.notify`, `snippets.list`, `lightmap.disk`/`vram`/`hold`, and local-file/diagnostic knobs stay the player's alone. A typeface is held only at a name the client lists, so a font your hak or NWSync supplies is held once that content has loaded (see [Fonts](#fonts)). A key setting, a press-to-bind key or a text key row such as `quickbar.keys`, is never held at Escape or Mouse1-3: a row naming one in any chord is refused whole |
+| `inventory.mode=tabbed` | a key naming a declared knob **holds** it at that value (validated as the knob would validate chat input, and a slider's value outside its range is refused rather than clamped; a bad value is refused and logged). Knobs are denied by default and explicitly opted in via `AllowServer()` / `AllowServerDisableOnly()`: safe live visual, UI, camera, and gameplay knobs in **Graphics**, **Interface**, and **Controls** (for example `vfog.*`, `air.*`, `ui.look`, `actionqueue.*` and `activeeffects.*` (all but their session-only `preview`), `photo.enabled=0` (the old key `free.enabled=0` holds it too), `interact.enabled=0`, `tabtarget.enabled=0`, `silhouette.enabled=0`) are holdable; `hotkeys.enabled` and `snippets.enabled` are disable-only (`0` or release; a server may never force them on); and **General**, **Audio**, **Workshop**, `quality.*` hardware presets, `[restart]` knobs, hidden window coordinates/state, `chat.histsave`, `chat.notify`, `snippets.list`, `lightmap.disk`/`vram`/`hold`, and local-file/diagnostic knobs stay the player's alone. A typeface is held only at a name the client lists, so a font your hak or NWSync supplies is held once that content has loaded (see [Fonts](#fonts)). A key setting, a press-to-bind key or a text key row such as `quickbar.keys`, is never held at Escape or Mouse1-3: a row naming one in any chord is refused whole |
 | `inventory.gold.visible=0` | any other key is a component property |
 | `inventory.gold.visible=` | an empty value releases the key |
 | `inventory.*=` | releases every key under the prefix |
@@ -976,6 +977,73 @@ it). Holding `vfog.quality` overrides that call; hold the switch and the look, a
 
 In single player an area can carry its own fog as `cx.vfog.*` local variables ([Holdable Settings Reference](https://nwncxee.github.io/cx/server/holdable-settings/#single-player-area-variables-and-moonglow-plugin)). A server
 wanting fog per area sends the lines above from its extender when a player enters the area.
+
+## Sky engine
+
+When a client advertises `cx_cap_sky=1`, a server can replace the area's sky dome with CX's own: an atmosphere,
+volumetric clouds and weather, a sun, a moon with phases, a turning star field, lightning, a comet and the Tears of
+Selune. The server says where the bodies are and how fast they turn; the client turns them and eases the weather between
+states, so a clock needs one line per change, not one per frame.
+
+| key | value | meaning |
+|---|---|---|
+| `sky.driver` | `server` \| `none` | `server` draws the engine while the player's `sky.engine` knob is `auto` (the default) |
+| `sky.profile.<id>` | JSON object of schema fields | a named look; id 1..32 of `a-z0-9_`, at most 16 held. Fields and ranges are the generated table in `wiki/docs/server/sky-engine-fields.md` (`tools/sky/schema.tsv`); engine-written state fields are refused |
+| `sky.blend` | `{"a","b","w"}` | profile `a` blended toward `b` (default `a`) by `w` 0..1 (default 0); an id with no profile draws the defaults. An id may name a look; a profile sent under the same id wins over it |
+| `sky.look` | a look's id, a plain word (ASCII case ignored) | draw one of the looks of `cx_skylooks.2da` (below), as `sky.blend={"a":"<id>"}` would. While held it wins over `sky.blend`, which is kept. An id the looks do not hold is refused with the held ids in the reason. A local `sky.look` or `sky.blend` hides the server's lines for both |
+| `sky.clock` | `{"hour","rate"}` | game hour now; it advances `rate` game hours per real second. With no line the hour is 12 and still |
+| `sky.sun`, `sky.moon` | `{"dir","axis","rate","at"}`, moon adds `"phase"` 0..1 | the body is at `dir` at game hour `at` and turns `rate` rad per game hour about `axis`. With `dir`: `axis` defaults to the south pole `[0,-0.866,-0.5]` (a positive rate moves east to west), `rate` to 0, `at` to the clock's hour on arrival. Without `dir` (or with no line) the body keeps the built-in arc, a turn a day with the sun at `[0,-0.5,0.866]` at 12 and the moon 5 degrees nearer the pole than opposite it, and the fields given change it. The moon with no line, or with no phase, is full (0.5); a negative phase draws no moon and no Tears. Her face is lit from her phase wherever she stands, unless the line gives both `dir` and `phase`: then the sun lights her where it stands |
+| `sky.stars` | `{"axis","angle","rate","at"}` | the star field's turn, `angle` at hour `at`; `axis` defaults to `[0,0.866,0.5]`, which turns the stars with the built-in sun at a positive rate. With `angle`, `rate` defaults to 0 and `at` to the clock's hour; without it (or with no line) the field keeps the built-in turn, 0 at 12 and a turn a day |
+| `sky.scene` | `{"sun","moon","phase","stars","cover","storm","tint"}` | a still sky set by hand: `sun`, `moon` `[azimuth, elevation]` in degrees (azimuth clockwise from north, elevation -90..90), `phase` 0..1 or negative for no moon, `stars` a turn in degrees, `cover`, `storm` 0..1 and `tint` RGB applied at once. A field it names overrides the matching fine key while the line is held; each line is the whole scene |
+| `sky.weather` | `{"cover","storm","tint","fade"}` | eases from what is on screen to the targets over `fade` s; an omitted field keeps its target |
+| `sky.flash` | `{"power","azimuth","kind","thunder","hold","seed","seconds"}` | a strike request to the storm system (`Weather.Storm`), taken once within 1 s of arrival: `kind` `bolt`\|`sheet`\|`any`, `azimuth` degrees clockwise from north (absent: in view), `thunder` false when the server plays its own. `hold` pins the strike at its peak with no new thunder; a line of only `hold` strikes nothing. A line no storm system takes (thunderstorms off) draws the engine's own sheet, `seconds` long (0.5 by default), falling as `(1-t)^2`. The same line again while it shows is the same strike |
+| `sky.tears` | `{"on","seed"}` | the Tears of Selune: on (seed 0) with no line; `on` defaults to true and `seed` to 0, `{"on":false}` hides them |
+| `sky.comet` | `{"seed","seconds","brightness","start"}` | one comet over `seconds`, starting `start` s from arrival |
+
+Directions are in the area's frame (x east, y north, z up) and are normalised; angles are radians. An empty value
+releases a key, `sky.*=` releases the group. The `sky.*` lines are session state, cleared at login with the rest of
+the policy.
+
+A refused line (unknown key or field, bad JSON, out of range, the 17th profile) changes nothing and is listed under
+`refused:` in `/policy` as kind `property` with its reason. The group is quiet: an applied line writes nothing to
+the client log, because a weather script may send one a minute.
+
+The player's `/sky <key>=<value>` sets a local line, which overrides the server's line for the same key until
+`/sky clear` (or an empty local value). The server's line is still validated, refused or kept while overridden, and
+takes over again when the local one goes. `/sky sun|moon|stars|weather ...` merge fields into the player's local
+`sky.scene` line (the merge is Rust's, `SkySession::local_scene`), `/sky hour` sets a local `sky.clock`, and `/sky
+flash|comet|tears` send those keys locally. `/sky look <id>` sets a local `sky.look`, which hides the server's
+`sky.look` and `sky.blend` alike (the two decide together what draws), and `/sky look` or `/sky looks` prints where
+the looks came from, each refusal, and the looks (`LookSet::report` and `LookSet::list`). `/sky` alone prints the
+state, marks a drawn look `(built-in)`, `(sent profile)` or `(missing: defaults)`, and says where the looks came from.
+The `sky.engine` knob (`auto`, `on`,
+`off`) is the player's and is not holdable. Where it draws, the engine replaces every sky role of the area except the
+fog-tinted band; interiors keep their stock drawing. Rationale: ADR-0068.
+
+### Looks (`cx_skylooks.2da`)
+
+A look is a named profile the client holds without a server sending it. The looks are one 2DA V2.0, resref
+`cx_skylooks`: CX embeds its own (`tools/sky/cx_skylooks.2da`, `include_str!` in `cx_core::alloy::sky::looks`), and
+the file the game's resource order finds first (module, hak, override, NWSync) replaces that set whole. There is no
+merge, so a server that wants CX's looks beside its own copies their rows. With no such resource CX's own are held.
+`SkyEngine.SyncLooks` (C#) only fetches the bytes, on the game thread, when `NwSyncReader.ContentEdge` or
+`GameGate.InModule` changes; it is called before the sky stages and before a sky line, `/sky` or `/sky looks` is
+handled. Rust (`LookSet::parse`) parses and checks, and `SkySession::set_looks` swaps the set and replays the held
+lines, so a drawn look is resolved in the new set; an id the new set lacks draws the defaults and `/sky` marks it
+`(missing: defaults)`.
+
+Columns: `Label` (the id, 1..32 of `a-z0-9_`), `Description` (quoted, 1..200 characters) and any profile field by its
+schema name, in any order. A cell is `****`, a number, or a vector's or array prefix's numbers comma-joined with no
+spaces. The rules are a `sky.profile` line's (shared helpers in `looks.rs`). Refused with a reason naming the file, the
+row and the column, while the rest loads: an unknown, state-field or repeated column (the column is ignored); a row
+with the wrong cell count, a malformed or repeated label, the label `default`, a bad description, a cell with the
+wrong count of numbers, a non-number, a non-finite `f32` or a value out of range, or past 24 looks (the row is
+refused). A file that is not a 2DA V2.0, lacks `Label` or `Description`, or will not read leaves only `default`.
+`default` is the schema defaults, always held, and cannot be restyled by a row. Looks do not count toward the 16
+profiles, and a `sky.profile.<id>` sent under a look's id wins over it. The client logs one
+`SkyEngine: looks <n> look(s) from <file>, <m> refused` line per read, then one `SkyEngine: looks refused: ...` line
+per refusal. `tools/sky/gen.py` reads CX's file by the same rules (the `sky-schema` gate refuses a refused row), and
+`tools/sky/cx_skylooks.outcome` and `tools/sky/looks_cases.outcome` hold the Rust and Python readers to one reading.
 
 ## Area map & minimap
 

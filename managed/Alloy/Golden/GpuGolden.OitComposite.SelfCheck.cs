@@ -9,7 +9,7 @@ namespace CX.Alloy;
 /// <summary>
 /// GPU golden for the OIT composite as the frame records it (<c>cx_alloy::oit</c>): the weighted pair seeded to one
 /// layer, then the production record over the colour pass's scene colour, read back. The fused compute stage (nothing
-/// sat the pair out), the graphics pass (a batch sat it out) and the fused stage blending in display space each land
+/// sat the pair out), the graphics pass (a batch sat it out) and either of them blending in display space each land
 /// the analytic weighted mean <c>c * (1 - reveal) + bg * reveal</c>; a pixel the pair left whole, and a frame whose
 /// pair drew nothing, keep the background.
 /// </summary>
@@ -45,6 +45,7 @@ internal static partial class GpuGolden
             OitCompositeCase(vk, check, log, rb, bg, accum, reveal, drew: true, oitOut: 0, oitDisp: false, linear, "fused");
             OitCompositeCase(vk, check, log, rb, bg, accum, reveal, drew: true, oitOut: 1, oitDisp: false, linear, "graphics");
             OitCompositeCase(vk, check, log, rb, bg, accum, reveal, drew: true, oitOut: 0, oitDisp: true, display, "fused display");
+            OitCompositeCase(vk, check, log, rb, bg, accum, reveal, drew: true, oitOut: 1, oitDisp: true, display, "graphics display");
             OitCompositeCase(vk, check, log, rb, bg, accum, 1f, drew: true, oitOut: 0, oitDisp: false, whole, "fused uncovered");
             OitCompositeCase(vk, check, log, rb, bg, accum, 1f, drew: true, oitOut: 1, oitDisp: false, whole, "graphics uncovered");
             OitCompositeCase(vk, check, log, rb, bg, accum, reveal, drew: false, oitOut: 0, oitDisp: false, whole, "nothing drew");
@@ -53,7 +54,8 @@ internal static partial class GpuGolden
     }
 
     /// <summary>Seed the scene colour to <paramref name="bg"/> and the pair to one layer, record the composite as the
-    /// frame does, and expect every probed pixel at <paramref name="want"/>.</summary>
+    /// frame does, and expect every probed pixel at <paramref name="want"/>. The graphics pass in display space leaves the
+    /// scene colour there for the batches that sat out, and the frame takes it back after them.</summary>
     private static void OitCompositeCase(VkBackend vk, Checker check, ExtenderLog log, BufferId rb, Vector4 bg, Vector4 accumAt,
                                          float revealAt, bool drew, int oitOut, bool oitDisp, Vector3 want, string label)
     {
@@ -66,6 +68,8 @@ internal static partial class GpuGolden
         }
         var cl = new CommandList($"golden oit composite {label}", 1 << 14, log);
         PostChainVk.BeginFrame();
+        // the frame asks for display space only once its bracket is armed
+        if (oitDisp) check.Expect(AlloyRenderer.VkHdrSpaceReady(vk, log), $"GpuGolden: oit composite {label}, the display bracket arms");
         ReadOnlySpan<ColorAttachment> seed =
         [
             new(hdr, 0, 0, LoadOp.Clear, StoreOp.Store, bg),
@@ -77,8 +81,10 @@ internal static partial class GpuGolden
         bool recorded = AlloyRenderer.VkOitFixtureResolve(vk, cl, side, side, drew, oitOut, oitDisp, log,
                                                           out bool disp, out bool hdrDisplayed);
         check.Expect(recorded, $"GpuGolden: oit composite {label} records");
-        check.Expect(!disp && !hdrDisplayed,
-                     $"GpuGolden: oit composite {label} leaves the scene colour linear for the hosted batches (disp {disp}, step {hdrDisplayed})");
+        bool shown = oitDisp && oitOut > 0;
+        check.Expect(disp == shown && hdrDisplayed == shown,
+                     $"GpuGolden: oit composite {label} leaves the scene colour {(shown ? "in display space" : "linear")} for the hosted batches (disp {disp}, step {hdrDisplayed})");
+        if (disp) AlloyRenderer.VkHdrSpaceDispatch(vk, cl, hdr, side, side, toDisplay: false);
         if (!recorded || !vk.Submit(cl) || PostRead(vk, log, hdr, side, side, 8, rb) is not { } bytes)
         {
             check.Expect(false, $"GpuGolden: oit composite {label}, the record or its readback was refused (logged above)");

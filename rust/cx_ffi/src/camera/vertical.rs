@@ -289,7 +289,7 @@ pub unsafe extern "C" fn cxrs_camera_take_period(offset_on: u8, out: *mut Camera
     }
 }
 
-// ---- FreeCameraService ----
+// ---- PhotoModeService (photo mode's camera, formerly the free camera) ----
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn cxrs_free_cam_init(
@@ -319,6 +319,30 @@ pub unsafe extern "C" fn cxrs_free_cam_toggle(out: *mut FreeCamToggleResult) {
 #[unsafe(no_mangle)]
 pub extern "C" fn cxrs_free_cam_set_toggle_key(code: i32) {
     free_cam::set_toggle_key(code);
+}
+
+/// Binds `photo.panelkey`, the key that hides the photo mode toolset; 0 unbinds it.
+#[unsafe(no_mangle)]
+pub extern "C" fn cxrs_free_cam_set_panel_key(code: i32) {
+    free_cam::set_panel_key(code);
+}
+
+/// Binds `photo.playkey`, the key that plays and pauses the sky animation; 0 unbinds it.
+#[unsafe(no_mangle)]
+pub extern "C" fn cxrs_free_cam_set_play_key(code: i32) {
+    free_cam::set_play_key(code);
+}
+
+/// 1 while photo mode is on and its toolset is not hidden.
+#[unsafe(no_mangle)]
+pub extern "C" fn cxrs_free_cam_panel_shown() -> u8 {
+    u8::from(free_cam::panel_shown())
+}
+
+/// Hides (1) or shows (0) the photo mode toolset; the next entry shows it again.
+#[unsafe(no_mangle)]
+pub extern "C" fn cxrs_free_cam_set_panel_hidden(hidden: u8) {
+    free_cam::set_panel_hidden(hidden != 0);
 }
 
 #[unsafe(no_mangle)]

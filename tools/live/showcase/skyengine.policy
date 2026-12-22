@@ -1,0 +1,4 @@
+sky.driver=server
+sky.clock={"hour":15}
+sky.scene={"cover":0.6,"storm":0.2}
+sky.look=avernus

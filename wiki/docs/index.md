@@ -15,7 +15,7 @@ You don't need to know how CX is built to use it. Pick the path that matches wha
 :   Start with the [Mod & Asset Manager](assets/mod-manager.md). If you create textures, models, or area atmosphere, continue with [Live Hot-Reload & Manifests](assets/live-hot-reload.md), [Air and Ground Mist](assets/air-and-ground-mist.md), [Fluid Simulation](assets/fluid-simulation.md), [Color Grading (3D LUTs)](assets/color-grading-luts.md), [MTR Additions](assets/mtr-additions.md), and the [PBR & Asset Standard](assets/pbr-asset-standard.md).
 
 **I build server interfaces or manage a server**
-:   Start with [Server NUI Primitives](server/nui-primitives.md), then [Using CX From Your Server](server/using-from-your-server.md). From there, jump into [Rich Tooltips](server/rich-tooltips.md), [Model Views & Paperdolls](server/model-views.md), [Area Map & Minimap](server/map-and-minimap.md), or [Server Settings (NWScript)](server/server-settings-nwscript.md).
+:   Start with [Server NUI Primitives](server/nui-primitives.md), then [Using CX From Your Server](server/using-from-your-server.md). From there, jump into [Rich Tooltips](server/rich-tooltips.md), [Model Views & Paperdolls](server/model-views.md), [Area Map & Minimap](server/map-and-minimap.md), [Sky Engine](server/sky-engine.md), or [Server Settings (NWScript)](server/server-settings-nwscript.md).
 
 **I write shaders or graphics mods**
 :   Read [Alloy and Vulkan](assets/alloy-and-vulkan.md) and [MTR Additions](assets/mtr-additions.md) first, then move on to [Custom Shaders](shaders/index.md).

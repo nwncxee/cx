@@ -756,6 +756,7 @@ fn is_raw_json_policy_key(key: &str) -> bool {
     key.eq_ignore_ascii_case("cardstyle")
         || key.eq_ignore_ascii_case("nameplatestyle")
         || (key.len() > 5 && key.as_bytes()[..5].eq_ignore_ascii_case(b"card."))
+        || (key.len() > 4 && key.as_bytes()[..4].eq_ignore_ascii_case(b"sky."))
 }
 
 #[cfg_attr(verus_keep_ghost, verifier::external)]
@@ -1394,6 +1395,29 @@ mod tests {
         assert_eq!(upd.sets.len(), 2);
         assert_eq!(upd.sets[0].value, r#"{"pad":8}"#);
         assert_eq!(upd.sets[1].value, r#"[{"blocks":[{"text":"Helm"}]}]"#);
+    }
+
+    #[test]
+    fn cx_policy_sky_keys_emit_raw_json_objects() {
+        let p = translate(
+            "",
+            r#"{"cx_policy":{"sky.driver":"server","sky.look":"avernus","sky.sun":{"dir":[0,1,0],"rate":0.5},"sky.profile.dusk":{"CLOUDS":1}}}"#,
+        );
+        assert!(p.refused.is_empty(), "refused: {:?}", p.refused);
+        assert!(p.sets.contains(&CxSet { key: "sky.driver".into(), value: "server".into(), bind: None }));
+        assert!(
+            p.sets.contains(&CxSet { key: "sky.look".into(), value: "avernus".into(), bind: None }),
+            "sky.look is a plain word, as sky.driver is"
+        );
+        assert!(p.sets.contains(&CxSet { key: "sky.sun".into(), value: r#"{"dir":[0,1,0],"rate":0.5}"#.into(), bind: None }));
+        assert!(p.sets.contains(&CxSet { key: "sky.profile.dusk".into(), value: r#"{"CLOUDS":1}"#.into(), bind: None }));
+        assert_eq!(
+            bound_policy_value_from_json("SKY.weather", r#"{"cover":0.5}"#).as_deref(),
+            Some(r#"{"cover":0.5}"#)
+        );
+        // the bare prefix is no key
+        assert!(!is_raw_json_policy_key("sky."));
+        assert!(is_raw_json_policy_key("sky.scene"), "the simple key takes its object raw, as every sky. key does");
     }
 
     #[test]

@@ -1,0 +1,786 @@
+//! Photo mode's animation: the timeline's transport, "run time" with no keys at all, the speed of the sky's own motion,
+//! and how the Sky tab edits a key. The keys and what lies between them are [`super::super::timeline`]'s.
+//!
+//! While it draws, the evaluated sky goes to the engine whole ([`DirectSky`]) and photo mode holds no line but the
+//! switch, so nothing is written or parsed per frame. The same sky is written into the tab's own edit state, so every
+//! control shows the moment under the playhead and every edit works as it always did: it is then stored in the key the
+//! playhead stands on, and with none there in a new key, so a change is never lost and never lands in a moment that is
+//! not on screen. What the player had before the first key is kept aside and comes back when the keys or the animation
+//! go.
+
+use alloc::string::String;
+use alloc::vec;
+use alloc::vec::Vec;
+
+use super::super::engine::DirectSky;
+use super::super::looks::writable;
+use super::super::timeline::{Ease, KEYS_MAX, SkyClock, SkyNow, SkyState, Timeline, wrap};
+use super::super::{FIELDS, SKY_FLOATS, SkySession, off};
+use super::{
+    Photo, SCENE_COVER, SCENE_HOUR, SCENE_MOON_AZ, SCENE_MOON_EL, SCENE_PHASE, SCENE_RANGE, SCENE_SLOTS, SCENE_STARS,
+    SCENE_STORM, SCENE_SUN_AZ, SCENE_SUN_EL, SCENE_TINT_R, clamp_to,
+};
+
+/// The transport.
+pub const STOPPED: u32 = 0;
+pub const PLAYING: u32 = 1;
+/// Everything stands, the clouds and the stars too: a still for a photograph.
+pub const PAUSED: u32 = 2;
+
+/// What the end of the timeline does.
+pub const MODE_LOOP: u32 = 0;
+pub const MODE_BACK: u32 = 1;
+pub const MODE_ONCE: u32 = 2;
+
+/// [`Photo::anim_do`]'s commands: `arg` and `v` as each says.
+pub const DO_ON: u32 = 0; // arg: 1 on, 0 off
+pub const DO_PLAY: u32 = 1; // play, or pause what plays
+pub const DO_STOP: u32 = 2;
+pub const DO_SCRUB: u32 = 3; // v: seconds; arg: how near (ms) a key takes the playhead
+pub const DO_MODE: u32 = 4; // arg: MODE_*
+pub const DO_LENGTH: u32 = 5; // v: seconds
+pub const DO_SPEED: u32 = 6; // v: times
+pub const DO_RUN: u32 = 7; // v: game hours a second, below 0 back
+pub const DO_MOTION: u32 = 8; // v: times
+pub const DO_SELECT: u32 = 9; // arg: the key's index
+pub const DO_MOVE: u32 = 10; // v: seconds, the selected key's new time
+pub const DO_SET_KEY: u32 = 11;
+pub const DO_DUPLICATE: u32 = 12;
+pub const DO_DELETE: u32 = 13;
+pub const DO_EASE: u32 = 14; // arg: Ease
+pub const DO_DAYS: u32 = 15; // arg: whole days on the way to the next key
+pub const DO_CLEAR: u32 = 16;
+pub const DO_DAY_PASSES: u32 = 17;
+pub const DO_STORM: u32 = 18;
+pub const DO_LOOK: u32 = 19; // arg: the look's index
+
+/// [`Photo::anim_do`]'s answers.
+pub const REFUSED: u8 = 0;
+pub const DONE: u8 = 1;
+/// Run time has nothing to move: the sun, moon and stars are placed by hand.
+pub const PLACED: u8 = 2;
+
+/// The most real seconds one frame counts: after a stall the animation goes on, it does not leap.
+const FRAME_MAX: f64 = 0.25;
+const LENGTH_MIN: f64 = 1.0;
+const LENGTH_MAX: f64 = 600.0;
+/// Up to a day in ten seconds, either way.
+const RUN_MAX: f64 = 2.4;
+const SPEED_MIN: f64 = 0.1;
+const SPEED_MAX: f64 = 8.0;
+/// The clouds cross half the sky a second or two at this: past it they would only flicker.
+const MOTION_MAX: f64 = 120.0;
+const DAYS_MAX: u32 = 30;
+/// Sky seconds and game hours a frame from which last frame's clouds are hardly kept (SKY_LAPSE.y 1).
+const LAPSE_SECONDS: f64 = 1.5;
+const LAPSE_HOURS: f64 = 0.02;
+
+/// What the panel shows of the animation, as C# reads it.
+#[repr(C)]
+#[derive(Copy, Clone, Debug, Default, PartialEq)]
+pub struct AnimView {
+    pub head: f64,
+    pub length: f64,
+    pub speed: f64,
+    pub run: f64,
+    pub motion: f64,
+    pub sel_time: f64,
+    pub on: u32,
+    pub state: u32,
+    pub mode: u32,
+    pub keys: u32,
+    /// The selected key's index, -1 for none.
+    pub sel: i32,
+    pub sel_ease: u32,
+    pub sel_days: u32,
+    /// "Run time" holds the hour (playing or paused, with no keys).
+    pub running: u32,
+}
+
+/// The tab's edits as they were before the timeline took the controls.
+struct Aside {
+    base: Option<String>,
+    vals: Vec<f32>,
+    touched: Vec<bool>,
+    scene: [f32; SCENE_SLOTS],
+    scene_touched: [bool; SCENE_SLOTS],
+    place: bool,
+    moon: Option<bool>,
+    tears: Option<(bool, f32)>,
+}
+
+pub(super) struct Anim {
+    on: bool,
+    state: u32,
+    mode: u32,
+    line: Timeline,
+    /// The selected key's id; the playhead stands on it.
+    sel: Option<u32>,
+    head: f64,
+    /// There-and-back's way back.
+    back: bool,
+    speed: f64,
+    run: f64,
+    /// "Run time": the hour now, and the hour slot as it was.
+    hours: Option<f64>,
+    hour_was: (f32, bool),
+    motion: f64,
+    clock: Option<SkyClock>,
+    last: Option<f64>,
+    aside: Option<Aside>,
+    /// What shows was changed other than by time passing.
+    stale: bool,
+    /// The engine holds something of the animation's.
+    fed: bool,
+    drove: bool,
+    now: SkyNow,
+    direct: DirectSky,
+}
+
+impl Anim {
+    #[cfg_attr(verus_keep_ghost, verifier::external)]
+    pub(super) fn new() -> Self {
+        Self {
+            on: false,
+            state: STOPPED,
+            mode: MODE_LOOP,
+            line: Timeline { length: 60.0, ..Timeline::default() },
+            sel: None,
+            head: 0.0,
+            back: false,
+            speed: 1.0,
+            run: 0.4,
+            hours: None,
+            hour_was: (0.0, false),
+            motion: 1.0,
+            clock: None,
+            last: None,
+            aside: None,
+            stale: true,
+            fed: false,
+            drove: false,
+            now: SkyNow::default(),
+            direct: DirectSky::default(),
+        }
+    }
+
+    #[cfg_attr(verus_keep_ghost, verifier::external)]
+    fn keyed(&self) -> bool {
+        self.on && !self.line.sky.keys().is_empty()
+    }
+
+    #[cfg_attr(verus_keep_ghost, verifier::external)]
+    fn selected(&self) -> Option<usize> {
+        self.sel.and_then(|id| self.line.sky.index_of(id))
+    }
+
+    /// Move the playhead by `dt` seconds of timeline.
+    #[cfg_attr(verus_keep_ghost, verifier::external)]
+    fn advance(&mut self, dt: f64) {
+        let len = self.line.length;
+        let mut t = self.head + if self.back { -dt } else { dt };
+        match self.mode {
+            MODE_LOOP => t = wrap(t, len),
+            MODE_BACK => {
+                // a frame longer than the timeline may turn more than once
+                t = wrap(if self.back { 2.0 * len - self.head + dt } else { t }, 2.0 * len);
+                self.back = t > len;
+                if self.back {
+                    t = 2.0 * len - t;
+                }
+            }
+            _ => {
+                if t >= len {
+                    t = len;
+                    self.state = STOPPED;
+                }
+            }
+        }
+        self.head = t;
+    }
+}
+
+/// How little of the last frames' clouds to keep when a frame moves the sky by `secs` of its clock and `hours` of the
+/// day: 0 at the ordinary pace.
+#[cfg_attr(verus_keep_ghost, verifier::external)]
+pub(in crate::alloy::sky) fn lapse(secs: f64, hours: f64) -> f32 {
+    let hours = if hours < 0.0 { -hours } else { hours } / LAPSE_HOURS;
+    let secs = secs / LAPSE_SECONDS;
+    (if secs > hours { secs } else { hours }).clamp(0.0, 1.0) as f32
+}
+
+impl Photo {
+    /// The keys have the Sky tab's controls: they show the playhead's moment.
+    #[cfg_attr(verus_keep_ghost, verifier::external)]
+    pub fn anim_keyed(&self) -> bool {
+        self.anim.keyed()
+    }
+
+    #[cfg_attr(verus_keep_ghost, verifier::external)]
+    pub fn anim_on(&self) -> bool {
+        self.active && self.sky && self.anim.on
+    }
+
+    /// The animation draws the sky, not photo mode's lines.
+    #[cfg_attr(verus_keep_ghost, verifier::external)]
+    pub(super) fn driving(&self) -> bool {
+        self.anim_on() && (self.anim.keyed() || self.anim.hours.is_some())
+    }
+
+    #[cfg_attr(verus_keep_ghost, verifier::external)]
+    pub fn anim_view(&self) -> AnimView {
+        let a = &self.anim;
+        let sel = a.selected();
+        let key = sel.map(|i| &a.line.sky.keys()[i]);
+        AnimView {
+            head: a.head,
+            length: a.line.length,
+            speed: a.speed,
+            run: a.run,
+            motion: a.motion,
+            sel_time: key.map_or(0.0, |k| k.time),
+            on: a.on as u32,
+            state: a.state,
+            mode: a.mode,
+            keys: a.line.sky.keys().len() as u32,
+            sel: sel.map_or(-1, |i| i as i32),
+            sel_ease: key.map_or(0, |k| k.ease as u32),
+            sel_days: key.map_or(0, |k| k.state.days),
+            running: a.hours.is_some() as u32,
+        }
+    }
+
+    /// Key `i`'s time and easing.
+    #[cfg_attr(verus_keep_ghost, verifier::external)]
+    pub fn anim_key(&self, i: usize) -> Option<(f64, Ease)> {
+        self.anim.line.sky.keys().get(i).map(|k| (k.time, k.ease))
+    }
+
+    /// Key `i`'s whole sky.
+    #[cfg_attr(verus_keep_ghost, verifier::external)]
+    pub fn anim_key_state(&self, i: usize) -> Option<&SkyState> {
+        self.anim.line.sky.keys().get(i).map(|k| &k.state)
+    }
+
+    /// One command of the strip's: `DO_*`.
+    #[cfg_attr(verus_keep_ghost, verifier::external)]
+    pub fn anim_do(&mut self, s: &SkySession, cmd: u32, arg: i32, v: f64) -> u8 {
+        if !v.is_finite() {
+            return REFUSED;
+        }
+        let ok = match cmd {
+            DO_ON => {
+                if arg == 0 {
+                    self.halt();
+                }
+                self.anim.on = arg != 0;
+                true
+            }
+            DO_PLAY => {
+                if !self.anim_on() {
+                    false
+                } else if self.anim.state == PLAYING {
+                    self.anim.state = PAUSED;
+                    true
+                } else {
+                    let a = &mut self.anim;
+                    if a.keyed() {
+                        if a.mode == MODE_ONCE && a.head >= a.line.length {
+                            a.head = 0.0;
+                        }
+                        a.sel = None;
+                    } else if self.place {
+                        return PLACED;
+                    } else if a.hours.is_none() {
+                        let hour = self.scene(s, SCENE_HOUR);
+                        self.anim.hour_was = (self.scene[SCENE_HOUR], self.scene_touched[SCENE_HOUR]);
+                        self.anim.hours = Some(hour as f64);
+                        self.show_hour();
+                    }
+                    self.anim.state = PLAYING;
+                    true
+                }
+            }
+            DO_STOP => {
+                self.halt();
+                self.anim.head = 0.0;
+                self.anim.sel = None;
+                true
+            }
+            DO_SCRUB => {
+                let t = v.clamp(0.0, self.anim.line.length);
+                let near = arg.max(0) as f64 / 1000.0;
+                let dist = |k: f64| if k < t { t - k } else { k - t };
+                let key = self.anim.line.sky.keys().iter().filter(|k| dist(k.time) <= near);
+                let key = key.min_by(|a, b| dist(a.time).total_cmp(&dist(b.time))).map(|k| (k.id, k.time));
+                self.hold_still();
+                self.anim.sel = key.map(|(id, _)| id);
+                self.anim.head = key.map_or(t, |(_, at)| at);
+                true
+            }
+            DO_MODE => {
+                self.anim.mode = (arg.max(0) as u32).min(MODE_ONCE);
+                self.anim.back = false;
+                true
+            }
+            DO_LENGTH => {
+                // the keys keep their times: the speed is what stretches them
+                self.anim.line.length = v.clamp(LENGTH_MIN, LENGTH_MAX).max(self.anim.line.sky.end());
+                self.anim.head = self.anim.head.min(self.anim.line.length);
+                true
+            }
+            DO_SPEED => {
+                self.anim.speed = v.clamp(SPEED_MIN, SPEED_MAX);
+                true
+            }
+            DO_RUN => {
+                self.anim.run = v.clamp(-RUN_MAX, RUN_MAX);
+                true
+            }
+            DO_MOTION => {
+                self.anim.motion = v.clamp(0.0, MOTION_MAX);
+                true
+            }
+            DO_SELECT => self.select(arg.max(0) as usize),
+            DO_MOVE => {
+                let t = v.clamp(0.0, self.anim.line.length);
+                let moved = self.anim.sel.is_some_and(|id| self.anim.line.sky.move_to(id, t));
+                if moved {
+                    self.anim.head = t;
+                }
+                moved
+            }
+            DO_SET_KEY => self.store(s),
+            DO_DUPLICATE => {
+                let a = &mut self.anim;
+                let Some(i) = a.selected() else { return REFUSED };
+                let k = &a.line.sky.keys()[i];
+                let (state, ease, step) = (k.state.clone(), k.ease, a.line.length / 20.0);
+                let at = if k.time + step <= a.line.length { k.time + step } else { k.time - step };
+                self.add(at, ease, state)
+            }
+            DO_DELETE => {
+                let gone = self.anim.sel.take().is_some_and(|id| self.anim.line.sky.remove(id));
+                if gone && self.anim.line.sky.keys().is_empty() {
+                    self.halt();
+                    self.anim.head = 0.0;
+                }
+                gone
+            }
+            DO_EASE | DO_DAYS => {
+                let Some(i) = self.anim.selected() else { return REFUSED };
+                if let Some(k) = self.anim.line.sky.get_mut(i) {
+                    if cmd == DO_EASE {
+                        k.ease = Ease::of(arg.max(0) as u32);
+                    } else {
+                        k.state.days = (arg.max(0) as u32).min(DAYS_MAX);
+                    }
+                }
+                true
+            }
+            DO_CLEAR => {
+                self.halt();
+                self.anim.line.sky.clear();
+                self.anim.sel = None;
+                self.anim.head = 0.0;
+                true
+            }
+            DO_DAY_PASSES => self.day_passes(s),
+            DO_STORM => self.storm_rolls_in(s),
+            DO_LOOK => self.into_look(s, arg.max(0) as usize),
+            _ => false,
+        };
+        self.set_aside();
+        self.anim.stale = true;
+        if ok { DONE } else { REFUSED }
+    }
+
+    /// Runs one of the tab's edits. With keys on the timeline the change is stored in the selected key, else in a new
+    /// one at the playhead; what plays is paused, so it is stored in the moment the player sees.
+    #[cfg_attr(verus_keep_ghost, verifier::external)]
+    pub fn edit<R>(&mut self, s: &SkySession, f: impl FnOnce(&mut Self, &SkySession) -> R) -> R {
+        if !self.anim.keyed() {
+            return f(self, s);
+        }
+        let was = core::mem::replace(&mut self.dirty, false);
+        let r = f(self, s);
+        if self.dirty {
+            self.hold_still();
+            if !self.store(s) {
+                self.error = String::from("The timeline is full: delete a key first.");
+            }
+            self.anim.stale = true;
+        }
+        self.dirty |= was;
+        r
+    }
+
+    /// [`Photo::set_base`] as an edit: between two keys nearly every field is held off its look, so a look picked there
+    /// is taken whole.
+    #[cfg_attr(verus_keep_ghost, verifier::external)]
+    pub fn edit_base(&mut self, s: &SkySession, id: &str) -> bool {
+        let between = self.anim.keyed() && self.anim.selected().is_none();
+        self.edit(s, |p, s| {
+            let taken = p.set_base(s, id);
+            if taken && between {
+                p.touched.iter_mut().for_each(|t| *t = false);
+                p.dirty = true;
+            }
+            taken
+        })
+    }
+
+    /// Stop what plays where it is.
+    #[cfg_attr(verus_keep_ghost, verifier::external)]
+    fn hold_still(&mut self) {
+        if self.anim.state == PLAYING {
+            self.anim.state = PAUSED;
+        }
+    }
+
+    /// Photo mode came up: the first frame starts the clock, so the time it was closed for never plays.
+    #[cfg_attr(verus_keep_ghost, verifier::external)]
+    pub(super) fn wind_up(&mut self) {
+        self.anim.last = None;
+    }
+
+    /// Stopped: run time gives the hour back.
+    #[cfg_attr(verus_keep_ghost, verifier::external)]
+    pub(super) fn halt(&mut self) {
+        self.anim.state = STOPPED;
+        self.anim.back = false;
+        if self.anim.hours.take().is_some() {
+            (self.scene[SCENE_HOUR], self.scene_touched[SCENE_HOUR]) = self.anim.hour_was;
+        }
+    }
+
+    #[cfg_attr(verus_keep_ghost, verifier::external)]
+    fn select(&mut self, i: usize) -> bool {
+        let Some((id, t)) = self.anim.line.sky.keys().get(i).map(|k| (k.id, k.time)) else { return false };
+        self.hold_still();
+        self.anim.sel = Some(id);
+        self.anim.head = t;
+        true
+    }
+
+    #[cfg_attr(verus_keep_ghost, verifier::external)]
+    fn add(&mut self, t: f64, ease: Ease, state: SkyState) -> bool {
+        let Some(id) = self.anim.line.sky.insert(t, ease, state) else { return false };
+        self.hold_still();
+        self.anim.sel = Some(id);
+        self.anim.head = t;
+        true
+    }
+
+    /// What the tab shows into the selected key, else a key at the playhead, else a new one there.
+    #[cfg_attr(verus_keep_ghost, verifier::external)]
+    fn store(&mut self, s: &SkySession) -> bool {
+        let head = self.anim.head;
+        let here = |k: &f64| *k >= head - 0.02 && *k <= head + 0.02;
+        let at = self.anim.selected().or_else(|| self.anim.line.sky.keys().iter().position(|k| here(&k.time)));
+        let Some(i) = at else {
+            if self.anim.line.sky.keys().len() >= KEYS_MAX {
+                return false;
+            }
+            let state = self.shown_sky(s);
+            // run time has said its hour: the key has it now, and the slot goes back to what it was
+            if self.anim.hours.take().is_some() {
+                (self.scene[SCENE_HOUR], self.scene_touched[SCENE_HOUR]) = self.anim.hour_was;
+            }
+            return self.add(head, Ease::Smooth, state);
+        };
+        let state = self.shown_sky(s);
+        let Some(k) = self.anim.line.sky.get_mut(i) else { return false };
+        k.state = SkyState { days: k.state.days, ..state };
+        self.select(i)
+    }
+
+    /// The sky the tab shows, whole.
+    #[cfg_attr(verus_keep_ghost, verifier::external)]
+    fn shown_sky(&self, s: &SkySession) -> SkyState {
+        let mut vals = self.effective(s);
+        for f in FIELDS.iter().filter(|f| writable(f)) {
+            vals[f.offset..f.offset + f.width].iter_mut().for_each(|v| *v = clamp_to(f, *v));
+        }
+        let hour = self.scene(s, SCENE_HOUR);
+        let (sun, moon, stars) = if self.place {
+            let at = |i| self.scene(s, i);
+            ([at(SCENE_SUN_AZ), at(SCENE_SUN_EL)], [at(SCENE_MOON_AZ), at(SCENE_MOON_EL)], at(SCENE_STARS))
+        } else {
+            s.engine().bodies_at(hour as f64)
+        };
+        let force = self.in_force(s);
+        SkyState {
+            base: self.base.clone(),
+            vals,
+            place: self.place,
+            hour,
+            days: 0,
+            sun,
+            moon,
+            stars,
+            phase: self.scene(s, SCENE_PHASE),
+            moon_on: self.moon.unwrap_or(self.scene_touched[SCENE_PHASE] || force.phase >= 0.0),
+            tears_on: self.tears.map_or(force.tears, |(on, _)| on),
+            seed: self.tears.map_or(force.seed, |(_, seed)| seed),
+            cover: self.scene(s, SCENE_COVER),
+            storm: self.scene(s, SCENE_STORM),
+            tint: [0, 1, 2].map(|c| self.scene(s, SCENE_TINT_R + c)),
+        }
+    }
+
+    /// The evaluated sky into the tab's edit state. Allocates nothing.
+    #[cfg_attr(verus_keep_ghost, verifier::external)]
+    fn show_sky(&mut self, s: &SkySession, now: &SkyNow) {
+        let st = &now.state;
+        if self.base != st.base {
+            self.base.clone_from(&st.base);
+        }
+        self.vals.copy_from_slice(&st.vals);
+        let mut touched = core::mem::take(&mut self.touched);
+        let base = self.base_vals(s);
+        for (t, f) in touched.iter_mut().zip(FIELDS.iter()) {
+            let r = f.offset..f.offset + f.width;
+            *t = writable(f) && st.vals[r.clone()] != base[r];
+        }
+        self.touched = touched;
+        self.place = st.place;
+        let (sun, moon, stars) =
+            if st.place { (st.sun, st.moon, st.stars) } else { s.engine().bodies_at(now.hours) };
+        let v = &mut self.scene;
+        v[SCENE_HOUR] = st.hour;
+        [v[SCENE_SUN_AZ], v[SCENE_SUN_EL]] = sun;
+        [v[SCENE_MOON_AZ], v[SCENE_MOON_EL]] = moon;
+        v[SCENE_STARS] = stars;
+        v[SCENE_PHASE] = st.phase;
+        v[SCENE_COVER] = st.cover;
+        v[SCENE_STORM] = st.storm;
+        v[SCENE_TINT_R..SCENE_TINT_R + 3].copy_from_slice(&st.tint);
+        for (v, (lo, hi, _)) in v.iter_mut().zip(SCENE_RANGE) {
+            *v = v.clamp(lo, hi);
+        }
+        self.scene_touched = [true; SCENE_SLOTS];
+        self.moon = Some(st.moon_on);
+        self.tears = Some((st.tears_on, st.seed));
+    }
+
+    /// Run time's hour in the hour slot.
+    #[cfg_attr(verus_keep_ghost, verifier::external)]
+    fn show_hour(&mut self) {
+        if let Some(h) = self.anim.hours {
+            self.scene[SCENE_HOUR] = wrap(h, 24.0) as f32;
+            self.scene_touched[SCENE_HOUR] = true;
+        }
+    }
+
+    /// The tab's edits put aside when the keys take its controls, and back when they let go.
+    #[cfg_attr(verus_keep_ghost, verifier::external)]
+    fn set_aside(&mut self) {
+        if self.anim.keyed() {
+            if self.anim.aside.is_none() {
+                self.anim.aside = Some(Aside {
+                    base: self.base.clone(),
+                    vals: self.vals.clone(),
+                    touched: self.touched.clone(),
+                    scene: self.scene,
+                    scene_touched: self.scene_touched,
+                    place: self.place,
+                    moon: self.moon,
+                    tears: self.tears,
+                });
+            }
+        } else if let Some(a) = self.anim.aside.take() {
+            (self.base, self.vals, self.touched) = (a.base, a.vals, a.touched);
+            (self.scene, self.scene_touched, self.place) = (a.scene, a.scene_touched, a.place);
+            (self.moon, self.tears) = (a.moon, a.tears);
+            self.dirty = true;
+        }
+    }
+
+    /// One frame of the animation at monotonic second `now`: the playhead, the hour and the sky's clock move on, and the
+    /// engine and the tab get the sky they make. A flag's worth of work while it is off.
+    #[cfg_attr(verus_keep_ghost, verifier::external)]
+    pub(super) fn animate(&mut self, s: &mut SkySession, now: f64) {
+        let last = self.anim.last.replace(now);
+        if !self.anim_on() {
+            if self.anim.fed {
+                s.photo_direct(None);
+                s.photo_clock(None, [0.0; 2]);
+                self.anim.fed = false;
+            }
+            self.anim.clock = None;
+            self.dirty |= core::mem::replace(&mut self.anim.drove, false);
+            return;
+        }
+        let dt = last.map_or(0.0, |l| (now - l).clamp(0.0, FRAME_MAX));
+        let playing = self.anim.state == PLAYING;
+        self.anim.stale |= self.dirty;
+        let hours_was = self.anim.now.hours;
+        if self.anim.keyed() {
+            if playing {
+                let step = dt * self.anim.speed;
+                self.anim.advance(step);
+            }
+            if playing || self.anim.stale {
+                self.keys_show(s);
+            }
+        } else if let Some(h) = self.anim.hours {
+            // the hour slider moved under it: go on from there
+            let at = if self.scene[SCENE_HOUR] == wrap(h, 24.0) as f32 { h } else { self.scene[SCENE_HOUR] as f64 };
+            let at = if self.scene_touched[SCENE_HOUR] { at } else { h };
+            let at = at + if playing { dt * self.anim.run } else { 0.0 };
+            self.anim.hours = Some(at);
+            self.anim.now.hours = at;
+            self.show_hour();
+            if playing || self.anim.stale {
+                self.run_shows(s);
+            }
+        }
+        self.anim.stale = false;
+        let driving = self.driving();
+        if !driving && self.anim.drove {
+            s.photo_direct(None);
+        }
+        self.dirty |= driving != self.anim.drove;
+        self.anim.drove = driving;
+        // the sky's own motion: its clock is taken over the first time it is to run at another speed than the engine's,
+        // and while the animation draws, which may change how fast the wind blows by it
+        let speed = if self.anim.state == PAUSED { 0.0 } else { self.anim.motion };
+        if self.anim.clock.is_none() && (speed != 1.0 || driving) {
+            self.anim.clock = Some(SkyClock::from(last.unwrap_or(now)));
+        }
+        let step = self.anim.clock.as_mut().map_or(0.0, |c| c.run(dt, speed));
+        let hours = if playing && driving { wrap(self.anim.now.hours - hours_was + 12.0, 24.0) - 12.0 } else { 0.0 };
+        let fast = if speed > 1.0 { step } else { 0.0 };
+        s.photo_clock(self.anim.clock.map(|c| c.seconds()), [fast as f32, lapse(fast, hours)]);
+        self.anim.fed = true;
+    }
+
+    /// The timeline's sky at the playhead, to the engine and the tab.
+    #[cfg_attr(verus_keep_ghost, verifier::external)]
+    fn keys_show(&mut self, s: &mut SkySession) {
+        let mut now = core::mem::take(&mut self.anim.now);
+        let round = self.anim.mode == MODE_LOOP;
+        match self.anim.selected() {
+            // the key itself, whichever other stands at the same moment
+            Some(i) => {
+                now.state.copy(&self.anim.line.sky.keys()[i].state);
+                now.hours = now.state.hour as f64;
+            }
+            None => {
+                self.anim.line.at(self.anim.head, round, &mut now);
+            }
+        }
+        self.show_sky(s, &now);
+        let (st, d) = (&now.state, &mut self.anim.direct);
+        d.vals.clear();
+        d.vals.extend_from_slice(&st.vals);
+        d.hours = Some(now.hours);
+        d.sun = st.place.then_some(st.sun);
+        d.moon = st.place.then_some(st.moon);
+        d.stars = st.place.then_some(st.stars);
+        d.phase = Some(if st.moon_on { st.phase } else { -1.0 });
+        d.cover = Some(st.cover);
+        d.storm = Some(st.storm);
+        d.tint = Some(st.tint);
+        d.tears = Some((st.tears_on, st.seed));
+        s.photo_direct(Some(d));
+        self.anim.now = now;
+    }
+
+    /// The tab's own sky at run time's hour, to the engine: what its lines would say, with the hour moving.
+    #[cfg_attr(verus_keep_ghost, verifier::external)]
+    fn run_shows(&mut self, s: &mut SkySession) {
+        let mut d = core::mem::take(&mut self.anim.direct);
+        d.vals.clear();
+        d.vals.extend_from_slice(self.base_vals(s));
+        d.vals.resize(SKY_FLOATS, 0.0);
+        for (i, f) in FIELDS.iter().enumerate().filter(|(i, _)| self.touched[*i]) {
+            debug_assert!(self.touched[i]);
+            d.vals[f.offset..f.offset + f.width].copy_from_slice(&self.vals[f.offset..f.offset + f.width]);
+        }
+        let (v, t) = (&self.scene, &self.scene_touched);
+        let at = |i: usize| t[i].then_some(v[i]);
+        let pair = |a: usize, b: usize| (self.place && (t[a] || t[b])).then_some([v[a], v[b]]);
+        d.hours = self.anim.hours;
+        d.sun = pair(SCENE_SUN_AZ, SCENE_SUN_EL);
+        d.moon = pair(SCENE_MOON_AZ, SCENE_MOON_EL);
+        d.stars = if self.place { at(SCENE_STARS) } else { None };
+        d.phase = if self.moon == Some(false) { Some(-1.0) } else { at(SCENE_PHASE) };
+        // a slot the player has not moved is the server's, as its lines have it now
+        let force = self.in_force(s);
+        d.cover = Some(at(SCENE_COVER).unwrap_or(force.cover));
+        d.storm = Some(at(SCENE_STORM).unwrap_or(force.storm));
+        d.tint = Some(if t[SCENE_TINT_R] { [v[SCENE_TINT_R], v[SCENE_TINT_R + 1], v[SCENE_TINT_R + 2]] } else { force.tint });
+        d.tears = self.tears;
+        s.photo_direct(Some(&d));
+        self.anim.direct = d;
+    }
+
+    // ---- the starting points: ordinary keys, made from the sky the tab shows ----
+
+    /// The sky now, with Selune and her Tears given to a look that has none.
+    #[cfg_attr(verus_keep_ghost, verifier::external)]
+    fn sky_with_moon(&self, s: &SkySession) -> SkyState {
+        let mut st = self.shown_sky(s);
+        (st.moon_on, st.tears_on) = (true, true);
+        for i in [off::MOONDISC, off::TEARS] {
+            if st.vals[i] <= 0.0 {
+                st.vals[i] = 1.0;
+            }
+        }
+        st
+    }
+
+    /// The timeline replaced by `keys` over `length` seconds and set going, the sky's motion quickened with it.
+    #[cfg_attr(verus_keep_ghost, verifier::external)]
+    fn begin(&mut self, length: f64, mode: u32, keys: Vec<(f64, SkyState)>) -> bool {
+        self.halt();
+        let a = &mut self.anim;
+        a.line.sky.clear();
+        a.line.length = length;
+        for (t, st) in keys {
+            a.line.sky.insert(t, Ease::Smooth, st);
+        }
+        (a.on, a.sel, a.head, a.mode, a.speed) = (true, None, 0.0, mode, 1.0);
+        a.motion = 10.0;
+        a.state = PLAYING;
+        true
+    }
+
+    /// "Day passes": round the clock in a minute, from the hour that shows.
+    #[cfg_attr(verus_keep_ghost, verifier::external)]
+    fn day_passes(&mut self, s: &SkySession) -> bool {
+        let mut st = self.sky_with_moon(s);
+        st.place = false;
+        let from = st.hour as f64;
+        let keys = [0.0, 6.0, 12.0, 18.0].map(|h| {
+            let hour = wrap(from + h, 24.0);
+            let (sun, moon, stars) = s.engine().bodies_at(hour);
+            (h * 2.5, SkyState { hour: hour as f32, sun, moon, stars, ..st.clone() })
+        });
+        self.begin(60.0, MODE_LOOP, Vec::from(keys))
+    }
+
+    /// "Storm rolls in": clear, building, the full storm, clearing, and round to clear.
+    #[cfg_attr(verus_keep_ghost, verifier::external)]
+    fn storm_rolls_in(&mut self, s: &SkySession) -> bool {
+        let mut st = self.shown_sky(s);
+        if st.vals[off::CLOUDS] <= 0.0 {
+            st.vals[off::CLOUDS] = 1.0;
+        }
+        let keys = [(0.0, 0.15, 0.0), (12.0, 0.65, 0.3), (22.0, 1.0, 1.0), (32.0, 1.0, 1.0), (42.0, 0.5, 0.15)];
+        let keys = keys.map(|(t, cover, storm)| (t, SkyState { cover, storm, ..st.clone() }));
+        self.begin(50.0, MODE_LOOP, Vec::from(keys))
+    }
+
+    /// "Into another look": the sky now, then look `i` in the same place and weather, there and back.
+    #[cfg_attr(verus_keep_ghost, verifier::external)]
+    fn into_look(&mut self, s: &SkySession, i: usize) -> bool {
+        let Some(id) = s.engine().looks().looks().get(i).map(|l| l.id.clone()) else { return false };
+        let Some(look) = s.engine().looks().get(&id).map(Vec::from) else { return false };
+        let from = self.shown_sky(s);
+        let to = SkyState { base: Some(id), vals: look, ..from.clone() };
+        self.begin(12.0, MODE_BACK, vec![(1.0, from), (11.0, to)])
+    }
+}

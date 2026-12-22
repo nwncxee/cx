@@ -395,18 +395,20 @@ pub(crate) const fn hud_cursor_hidden_for(
 
 #[inline]
 pub fn hud_cursor_hidden() -> bool {
-    hud_cursor_hidden_for(
-        HIDE_HUD_CURSOR.bool_or(true),
-        UI_HIDE_HUD_CURSOR.bool_or(false),
-        mode_action_allowed(mode()),
-        game_gate::in_game(),
-        game_gate::in_world(),
-        game_gate::options_open(),
-        crate::platform::sdl::cutscene_mode(),
-        crate::platform::sdl::native_dialog_open(),
-        keyboard_free(),
-        crate::services::ui::ui_input::focused(),
-    )
+    // the photo mode toolset needs its pointer, whatever hid the HUD
+    !crate::services::camera::free_cam::panel_shown()
+        && hud_cursor_hidden_for(
+            HIDE_HUD_CURSOR.bool_or(true),
+            UI_HIDE_HUD_CURSOR.bool_or(false),
+            mode_action_allowed(mode()),
+            game_gate::in_game(),
+            game_gate::in_world(),
+            game_gate::options_open(),
+            crate::platform::sdl::cutscene_mode(),
+            crate::platform::sdl::native_dialog_open(),
+            keyboard_free(),
+            crate::services::ui::ui_input::focused(),
+        )
 }
 
 #[inline]

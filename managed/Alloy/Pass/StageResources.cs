@@ -100,6 +100,9 @@ internal static unsafe partial class StageResources
         public Img[] Images = [];
         public Pass[] Passes = [];
         public bool Failed;
+        /// <summary>Put away, not failed: its host stopped drawing it (the sky engine switched off), so its images went
+        /// back and its passes stopped. Declaring it again brings it back.</summary>
+        public bool Retired;
         public string Reason = "";
         public bool Said;
         public bool Made;
@@ -197,7 +200,20 @@ internal static unsafe partial class StageResources
     }
 
     /// <summary>Is this id a native stage that may run? A failed one is a stage whose host runs the plain one.</summary>
-    internal static bool Live(int id) => At(id) is { Failed: false };
+    internal static bool Live(int id) => At(id) is { Failed: false, Retired: false };
+
+    /// <summary>Put stage <paramref name="id"/> away: its images and passes released at the next frame's head, its fog
+    /// texel and overlay given up, its budget freed for the stages that still run. Not a failure: a later
+    /// <see cref="Declare"/> of the same resref brings it back. Cold: an on/off edge.</summary>
+    internal static void Retire(int id)
+    {
+        if (At(id) is not { Failed: false } s) return;
+        var g = _gl;
+        s.Retired = true;
+        Release(s);
+        if (g.FogStage == id) { g.FogStage = -1; g.HaveFog = false; }
+        if (g.OverlayStage == id) g.OverlayStage = -1;
+    }
 
     private static Stage? At(int id)
     {
@@ -263,6 +279,7 @@ internal static unsafe partial class StageResources
             if (g.Stages[i] is not { } s) continue;
             if (i > 0) sb.Append("; ");
             if (s.Failed) { sb.Append(s.Ref).Append(" FELL BACK: ").Append(s.Reason); continue; }
+            if (s.Retired) { sb.Append(s.Ref).Append(" (put away: its host stopped drawing it)"); continue; }
             sb.Append(s.Ref).Append($" ({s.Passes.Length} pass(es), {s.Runs} ran this period, {s.FreshRuns} frame(s) with no history, "
                                      + $"{s.Images.Length} image(s), ")
               .Append($"{s.Bytes / (1024.0 * 1024.0):F1} MiB");
@@ -309,11 +326,21 @@ internal static unsafe partial class StageResources
     /// <summary>Parse a native stage's own <c>#pragma cx_*</c> lines, take the budgets, give its images their units and
     /// build its passes. Always hands back an id (so the period line can name a refusal), -1 only when the table is
     /// full. The declarations are read from the stage's TOP-LEVEL text alone: an include is a library.</summary>
-    internal static int Declare(string nativeRef, ExtenderLog? log)
+    /// <paramref name="embedded"/>: one of CX's own stages (the sky engine), whose text is embedded and so reads as a
+    /// library to <see cref="Reserved"/>; it is declared all the same.
+    internal static int Declare(string nativeRef, ExtenderLog? log, bool embedded = false)
     {
         var g = _gl;
         for (int i = 0; i < g.Count; i++)
-            if (g.Stages[i] is { } have && string.Equals(have.Ref, nativeRef, StringComparison.Ordinal)) return i;
+            if (g.Stages[i] is { } have && string.Equals(have.Ref, nativeRef, StringComparison.Ordinal))
+            {
+                if (have.Retired && !have.Failed)
+                {
+                    have.Retired = false;
+                    if (!Claim(i, have, out string refused)) Fail(i, refused, log);
+                }
+                return i;
+            }
         if (g.Count >= MaxStages)
         {
             if (!g.SaidFull)
@@ -325,7 +352,7 @@ internal static unsafe partial class StageResources
         int id = g.Count++;
         var s = new Stage { Ref = nativeRef };
         g.Stages[id] = s;
-        if (Reserved(nativeRef))
+        if (!embedded && Reserved(nativeRef))
         { Fail(id, $"{nativeRef} is one of Alloy's own resrefs, not a native stage", log); return id; }
         string? text = VanillaShader.ChainText(nativeRef);
         if (text == null) { Fail(id, "the resource chain has no such file (or alloy.vanillabridge=0)", log); return id; }

@@ -1,0 +1,363 @@
+//! Live owner of the sky engine's session (`cx_core::alloy::sky::SkySession`): one per client, fed by the server's
+//! `sky.*` policy lines and the player's `/sky` lines, switched by `sky.engine`, and packed once a frame into the
+//! sky block, and holding the looks read from `cx_skylooks.2da`. Nothing here logs: a line is applied silently and a
+//! refusal goes back to the caller, and the looks' refusals are the caller's to read and log.
+
+use alloc::string::String;
+
+use cx_core::alloy::sky::lightning::{self, Placement, StormIn, StormOut, StrikeFeed};
+use cx_core::alloy::sky::photo::animate::{AnimView, DO_PLAY};
+use cx_core::alloy::sky::photo::{Photo, SCENE_SLOTS};
+use cx_core::alloy::sky::{FIELDS, LookSet, LooksFrom, SkySession};
+
+use crate::platform::sync::{LazyGlobal, SpinMutex};
+
+/// The service's one lifetime owner: the session and photo mode's Sky tab that feeds it, behind one lock.
+struct SkyEngineState {
+    session: SkySession,
+    photo: Photo,
+}
+
+fn new_state() -> SpinMutex<SkyEngineState> {
+    SpinMutex::new(SkyEngineState { session: SkySession::new(), photo: Photo::new() })
+}
+
+static STATE: LazyGlobal<SpinMutex<SkyEngineState>> = LazyGlobal::new();
+
+/// Runs `f` on the session under the owner's lock.
+fn with<R>(f: impl FnOnce(&mut SkySession) -> R) -> R {
+    let mut g = STATE.get_or_init(new_state).lock();
+    f(&mut g.session)
+}
+
+/// Runs `f` on photo mode's Sky tab and the session it feeds, under the owner's one lock.
+fn with_photo<R>(f: impl FnOnce(&mut Photo, &mut SkySession) -> R) -> R {
+    let mut g = STATE.get_or_init(new_state).lock();
+    let SkyEngineState { session, photo } = &mut *g;
+    f(photo, session)
+}
+
+/// As [`with_photo`] for an edit of the Sky tab's: with keys on the animation's timeline it is stored in one of them.
+fn with_edit<R>(f: impl FnOnce(&mut Photo, &SkySession) -> R) -> R {
+    with_photo(|p, s| p.edit(s, f))
+}
+
+/// Photo mode came up: the Sky tab's kept edits go back in on the next flush.
+pub fn photo_enter() {
+    with_photo(|p, _| p.enter());
+}
+
+/// Photo mode went: every line the Sky tab holds is dropped now; the edits are kept for the session.
+pub fn photo_leave(now: f64) {
+    with_photo(|p, s| p.leave(s, now));
+}
+
+/// Bring the session's lines to what the Sky tab says. Cheap when nothing changed. See [`Photo::flush`].
+pub fn photo_flush(now: f64) -> bool {
+    with_photo(|p, s| p.flush(s, now))
+}
+
+pub fn photo_active() -> bool {
+    with_photo(|p, _| p.active())
+}
+
+/// The "CX sky" switch.
+pub fn photo_set_sky(on: bool) {
+    with_photo(|p, _| p.set_sky(on));
+}
+
+pub fn photo_sky() -> bool {
+    with_photo(|p, _| p.sky())
+}
+
+/// Draw over look `id`, or over the server's sky for an empty id; false for a look the loaded file lacks.
+pub fn photo_set_base(id: &str) -> bool {
+    with_photo(|p, s| p.edit_base(s, id))
+}
+
+/// The look the edits lie over; empty for the server's sky.
+pub fn photo_base() -> String {
+    with_photo(|p, _| String::from(p.base().unwrap_or("")))
+}
+
+/// Every shown value (`SKY_FLOATS`-shaped) and, per [`cx_core::alloy::sky::FIELDS`] index, 1 where the player moved
+/// the field. Writes as much as fits; allocates nothing.
+pub fn photo_view(vals: &mut [f32], touched: &mut [u8]) {
+    with_photo(|p, s| {
+        for (i, f) in FIELDS.iter().enumerate() {
+            if let Some(t) = touched.get_mut(i) {
+                *t = p.touched(i) as u8;
+            }
+            for c in 0..f.width {
+                if let Some(v) = vals.get_mut(f.offset + c) {
+                    *v = p.get(s, i, c);
+                }
+            }
+        }
+    });
+}
+
+/// Move component `comp` of field `i`, clamped to its range. See [`Photo::set`].
+pub fn photo_set(i: usize, comp: usize, v: f32) -> bool {
+    with_edit(|p, s| p.set(s, i, comp, v))
+}
+
+pub fn photo_reset(i: usize) {
+    with_edit(|p, _| p.reset(i));
+}
+
+pub fn photo_reset_all() {
+    with_edit(|p, _| p.reset_all());
+}
+
+/// The scene slots' values (the player's where moved, else what is in force) and, per slot, 1 where the player moved
+/// it.
+pub fn photo_scene_view(vals: &mut [f32], touched: &mut [u8]) {
+    with_photo(|p, s| {
+        for slot in 0..SCENE_SLOTS {
+            if let Some(v) = vals.get_mut(slot) {
+                *v = p.scene(s, slot);
+            }
+            if let Some(t) = touched.get_mut(slot) {
+                *t = p.scene_touched(slot) as u8;
+            }
+        }
+    });
+}
+
+pub fn photo_set_scene(slot: usize, v: f32) -> bool {
+    with_edit(|p, s| p.set_scene(s, slot, v))
+}
+
+pub fn photo_reset_scene(slot: usize) {
+    with_edit(|p, _| p.reset_scene(slot));
+}
+
+/// Place the sun, moon and stars by hand (true) or by the hour.
+pub fn photo_set_place(place: bool) {
+    with_edit(|p, _| p.set_place(place));
+}
+
+pub fn photo_place() -> bool {
+    with_photo(|p, _| p.place())
+}
+
+/// A flash or a comet (`EVENT_*`); false while the switch is off.
+pub fn photo_event(kind: u8) -> bool {
+    with_photo(|p, _| p.event(kind))
+}
+
+/// Photo mode's Hold is on.
+pub fn photo_hold() -> bool {
+    with_photo(|p, _| p.hold())
+}
+
+/// Whether Selune draws by what the Sky tab says. See [`Photo::moon_on`].
+pub fn photo_moon() -> bool {
+    with_photo(|p, s| p.moon_on(s))
+}
+
+/// The Moon switch. See [`Photo::set_moon`].
+pub fn photo_set_moon(on: bool) {
+    with_edit(|p, s| p.set_moon(s, on));
+}
+
+/// Whether the Tears draw by what the Sky tab says. See [`Photo::tears_on`].
+pub fn photo_tears() -> bool {
+    with_photo(|p, s| p.tears_on(s))
+}
+
+/// The Tears switch. See [`Photo::set_tears`].
+pub fn photo_set_tears(on: bool) {
+    with_edit(|p, s| p.set_tears(s, on));
+}
+
+/// "Shuffle": the Tears on, scattered anew.
+pub fn photo_shuffle_tears() {
+    with_edit(|p, s| p.shuffle_tears(s));
+}
+
+/// Why Selune, switched on, does not show: a `HINT_*` code. See [`Photo::moon_hint`].
+pub fn photo_moon_hint() -> u8 {
+    with_photo(|p, s| p.moon_hint(s))
+}
+
+/// How many fields the player moved.
+pub fn photo_touched_count() -> usize {
+    with_photo(|p, _| p.touched_count())
+}
+
+/// The last refusal a flush met, or empty.
+pub fn photo_error() -> String {
+    with_photo(|p, _| String::from(p.error()))
+}
+
+/// "Copy as 2DA row": a header naming the changed columns and one row. See [`Photo::export`].
+pub fn photo_export() -> String {
+    with_photo(|p, s| p.export(s))
+}
+
+/// What the animation strip shows. See [`Photo::anim_view`].
+pub fn photo_anim_view() -> AnimView {
+    with_photo(|p, _| p.anim_view())
+}
+
+/// The keys' times and easings, as many as fit; how many there are.
+pub fn photo_anim_keys(times: &mut [f64], eases: &mut [u8]) -> usize {
+    with_photo(|p, _| {
+        for (i, (t, e)) in times.iter_mut().zip(eases.iter_mut()).enumerate() {
+            let Some((time, ease)) = p.anim_key(i) else { break };
+            (*t, *e) = (time, ease as u8);
+        }
+        p.anim_view().keys as usize
+    })
+}
+
+/// The index of the look the edits lie over; -1 for the server's sky, or a look the loaded file lost.
+pub fn photo_base_index() -> i32 {
+    with_photo(|p, s| {
+        let looks = s.engine().looks().looks();
+        p.base().and_then(|id| looks.iter().position(|l| l.id == id)).map_or(-1, |i| i as i32)
+    })
+}
+
+/// One command of the strip's (`animate::DO_*`). See [`Photo::anim_do`].
+pub fn photo_anim_do(cmd: u32, arg: i32, v: f64) -> u8 {
+    with_photo(|p, s| p.anim_do(s, cmd, arg, v))
+}
+
+/// `photo.playkey`: play or pause. False (the key is the game's) while the animation is off.
+pub fn photo_anim_key_press(down: bool) -> bool {
+    with_photo(|p, s| {
+        let on = p.anim_on();
+        if on && down {
+            p.anim_do(s, DO_PLAY, 0, 0.0);
+        }
+        on
+    })
+}
+
+/// How many looks the loaded file gave (`default` first).
+pub fn photo_look_count() -> usize {
+    with(|s| s.engine().looks().looks().len())
+}
+
+/// Look `i`'s id and description, or `None` past the end.
+pub fn photo_look(i: usize) -> Option<(String, String)> {
+    with(|s| s.engine().looks().looks().get(i).map(|l| (l.id.clone(), l.description.clone())))
+}
+
+/// Apply one of the server's `sky.*` policy lines at monotonic second `now`. See [`SkySession::server_apply`].
+pub fn sky_apply(key: &str, value: &str, now: f64) -> Result<(), String> {
+    with(|s| s.server_apply(key, value, now))
+}
+
+/// Release every server `sky.*` key under `prefix` (ASCII case ignored). See [`SkySession::server_release`].
+pub fn sky_release(prefix: &str) {
+    with(|s| s.server_release(prefix));
+}
+
+/// Policy cleared: the server's lines go, the player's stay.
+pub fn sky_clear() {
+    with(|s| s.server_clear());
+}
+
+/// The player's own line (`/sky key=value`). See [`SkySession::local_apply`].
+pub fn sky_local(key: &str, value: &str, now: f64) -> Result<(), String> {
+    with(|s| s.local_apply(key, value, now))
+}
+
+/// The player's `/sky sun ...` forms: `sky.scene` fields merged into the local scene line. See
+/// [`SkySession::local_scene`].
+pub fn sky_local_scene(fields: &str, now: f64) -> Result<(), String> {
+    with(|s| s.local_scene(fields, now))
+}
+
+/// `/sky clear`: the player's lines go, photo mode's with them (they come back on its next change).
+pub fn sky_local_clear() {
+    with_photo(|p, s| {
+        s.local_clear();
+        p.forget_lines();
+    });
+}
+
+/// The server drives the sky (`sky.driver=server`).
+pub fn sky_driver_on() -> bool {
+    with(|s| s.engine().driver_on())
+}
+
+/// `sky.engine`: 0 auto, 1 on, 2 off. Lifts the build-failure latch.
+pub fn sky_set_mode(mode: u8) {
+    with(|s| s.set_mode(mode));
+}
+
+/// `sky.clouds`: how finely the clouds are drawn, 0 low, 1 normal, 2 high, 3 photo.
+pub fn sky_set_clouds(quality: u8) {
+    with(|s| s.set_clouds(quality));
+}
+
+/// The engine program failed to build: latch off until the switch is set again or the device is new.
+pub fn sky_fail() {
+    with(|s| s.fail());
+}
+
+/// A new device: lift the latch.
+pub fn sky_unfail() {
+    with(|s| s.unfail());
+}
+
+pub fn sky_failed() -> bool {
+    with(|s| s.failed())
+}
+
+/// Does the engine draw the sky this frame?
+pub fn sky_engine_on() -> bool {
+    with(|s| s.engine_on())
+}
+
+/// Write the whole sky block for monotonic second `now`; false when `out` is shorter than the block. Allocates
+/// nothing once the owner exists.
+pub fn sky_pack(now: f64, out: &mut [f32]) -> bool {
+    with(|s| s.engine().pack(now, out))
+}
+
+/// The looks, read again: `Some(bytes)`, the `cx_skylooks.2da` the game's resources hold (empty when it could not be
+/// read, which refuses the whole file), or `None` when they hold none and CX's own file applies. A held look stays
+/// held by id. See [`SkySession::set_looks`].
+pub fn sky_load_looks(content: Option<&[u8]>) {
+    let looks = match content {
+        Some(bytes) => LookSet::parse(bytes, LooksFrom::Content),
+        None => LookSet::shipped(),
+    };
+    with(|s| s.set_looks(looks));
+}
+
+/// `/sky looks`: one line per look, its id and its description.
+pub fn sky_looks() -> String {
+    with(|s| s.engine().looks().list())
+}
+
+/// Where the looks came from and what was refused: the summary line, then one line per refusal.
+pub fn sky_looks_report() -> String {
+    with(|s| s.engine().looks().report())
+}
+
+/// One status line for `/sky` and the logs.
+pub fn sky_status(now: f64) -> String {
+    with(|s| s.status(now))
+}
+/// The storm system's frame with the sky: the area's weather in, a request, the hold, the chance and the look's
+/// lightning out. See [`lightning::storm_tick`].
+pub fn sky_storm_tick(inp: &StormIn, out: &mut StormOut) {
+    with(|s| lightning::storm_tick(s, inp, out));
+}
+
+/// Where a strike goes in the drawn sky now. See [`lightning::place`].
+pub fn sky_strike_place(now: f64, eye_km: [f32; 2], azimuth: f32, seed: u32, bolt: bool) -> Placement {
+    with(|s| lightning::place_now(s, now, eye_km, azimuth, seed, bolt))
+}
+
+/// The storm system's live strike this frame, for the engine to light its clouds with.
+pub fn sky_strike_feed(f: &StrikeFeed, now: f64) {
+    with(|s| s.engine_mut().live_mut().feed(*f, now));
+}

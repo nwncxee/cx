@@ -15,6 +15,7 @@ record as `a[i * N + 1]`, and `a[at + k * N]` is the same read with its terms th
 only the ones with a trailing `+ k` would leave every record's zeroth lane invisible and make two spellings
 of one read count differently.
 """
+import os
 import re
 import subprocess
 import sys
@@ -33,6 +34,8 @@ def sites(line):
 
 files = subprocess.run(["git", "ls-files", "--cached", "--others", "--exclude-standard", "managed"],
                        capture_output=True, text=True).stdout.split()
+# An index entry deleted from the working tree (a rename not yet staged) has no text to scan.
+files = [f for f in files if os.path.isfile(f)]
 for f in sorted(files):
     if not f.endswith(".cs") or f.startswith("managed/Framework/"):
         continue
