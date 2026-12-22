@@ -87,7 +87,7 @@ internal static unsafe partial class CasterGatherVk
         s.Log = log;
         if (s.Failed) return false;
         if (s.Checked) return true;
-        if (!Load(vk, log))
+        if (!Load(vk))
         {
             s.Failed = true;
             return false;
@@ -108,20 +108,11 @@ internal static unsafe partial class CasterGatherVk
         if (_s.Dev != vk) _s = new GatherVkState { Dev = vk, Log = _s.Log };
     }
 
-    /// <summary>Both stages compiled and handed to Rust. The stages are embedded, so each load is the last: Rust
-    /// stands the bake down (and says so once) on a refusal, empty SPIR-V included. Cold: once per device.</summary>
-    private static bool Load(VkBackend vk, ExtenderLog log)
-        => LoadStage(vk, RustHost.GatherSlotView, CasterGather.GatherCs, ViewLabel, log)
-         & LoadStage(vk, RustHost.GatherSlotLayer, CasterGather.LayerCs, LayerLabel, log);
-
-    private static bool LoadStage(VkBackend vk, byte slot, string glsl, string label, ExtenderLog log)
-    {
-        byte[]? spirv = VulkanToolchain.Compile(VkBackend.Translate(glsl), label, ShaderStage.Compute, out string error);
-        if (spirv == null) log.Always($"CasterGatherVk: {label} did not compile -- {error}");
-        spirv ??= [];
-        fixed (byte* p = spirv)
-            return RustHost.cxrs_alloy_program_load(vk.Handle, RustHost.PassCasterGather, slot, p, (nuint)spirv.Length, null, 0, 1) == 0;
-    }
+    /// <summary>Both stages into Rust. They are embedded, so each load is the last: Rust stands the bake down (and says so
+    /// once) on a refusal. Cold: once per device.</summary>
+    private static bool Load(VkBackend vk)
+        => SlotPrograms.Dispatch(vk, RustHost.PassCasterGather, RustHost.GatherSlotView).Code == 0
+         & SlotPrograms.Dispatch(vk, RustHost.PassCasterGather, RustHost.GatherSlotLayer).Code == 0;
 
     /// <summary>An operation's inputs: the receiver frustum and the colour cull's published bounds.</summary>
     private static RustAlloyGatherArgs Args(byte op, int n)
@@ -157,7 +148,7 @@ internal static unsafe partial class CasterGatherVk
                 if (r.Binds > 0) VkBindTally.Count(VkBindBy.Casters, r.Binds);
                 break;
             }
-            if (st == RustHost.PassNeedPrograms && _s.Log is { } log && Load(vk, log)) continue;
+            if (st == RustHost.PassNeedPrograms && _s.Log != null && Load(vk)) continue;
             if (st == RustHost.PassNeedRoom && vk.MakeRoom(r.Room, ref evictions, ref lastTry)) continue;
             break;
         }

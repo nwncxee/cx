@@ -167,198 +167,19 @@ internal static unsafe class CasterGather
     /// stages -- <c>AlloyRenderer.DrawBufDecl</c>'s pattern, so the three cannot drift apart.</summary>
     internal static string ViewTblDecl => ShaderSource.Get("cx_viewtbl.glsl");
 
-    /// <summary>The per-dispatch block's declaration, spliced into both dispatches from the one text, so neither
-    /// can drift from <see cref="GatherBlock"/>.</summary>
-    internal static string GatherBlockDecl => ShaderSource.Get("cx_gatherblk.glsl");
-
     /// <summary>Layered dispatches issued, and views they covered -- the period line's halves.</summary>
     internal static long LayerDispatches, LayerViews;
 
     private static readonly string Slope =
         CasterPass.FaceConeSlope.ToString("R", System.Globalization.CultureInfo.InvariantCulture);
 
-    /// <summary>The two culls both dispatches share, <c>@SLOPE@</c> unexpanded: the receiver cull
-    /// and the point-light face cull. Spliced, then the slope is interpolated over the whole text.</summary>
-    private static string ReceiverCullLib => ShaderSource.Get("cx_recvcull.glsl");
+    /// <summary>The cull (<c>cx_core::alloy::shader::stages::caster_cull</c>). One thread per staged draw; a survivor appends
+    /// into its batch's own output region.</summary>
+    internal static string GatherCs => SlotPrograms.Text(RustHost.PassCasterGather, RustHost.GatherSlotView).Cs;
 
-    // CX-50: the per-view detail pick, spliced into BOTH dispatches from this one text so they cannot drift.
-    // The thresholds are BOUNDS, not pixels: the CPU already divided its two pixel thresholds by the view's
-    // world units per shadow texel, so the pick is two compares. lq is the caster's own bound, over its
-    // distance from the light for a cube face (a 90deg face spans 2d at depth d, so its texels grow with
-    // it). The ladder is MeshArena.Draw's, term for term -- level 2 falls back to level 1 and then to the
-    // base run -- so a level the simplifier declined bakes the finer one and never nothing. Two cases need
-    // no arithmetic at all and fall out of it: thresholds of 0 (detail off) and a bound exempt from the cull
-    // (1e30, a slot with no caster sphere either), both of which keep the base run.
-    // A posed skin or dangly reads its caster sphere here (uCast), so it is reach-culled per view; it still
-    // bakes its base run, because no coarser run is generated for a skinned or dangly mesh.
-    /// <summary>The detail pick's GLSL, with the view's focus, its point flag and its two bound thresholds
-    /// spelled as the calling dispatch reads them. Leaves <c>cnt</c>/<c>first</c> declared: the command
-    /// write takes them instead of the record's level-0 words.</summary>
-    private static string LodPick(string focus, string point, string r1, string r2) => "\n" + $$"""
-                uint cnt = uSrc[b], first = uSrc[b + 1u], lvl = 0u;
-                if (cnt != 0u && {{r1}} > 0.0)
-                {
-                    float lq = {{point}} ? s.w / max(length(s.xyz - {{focus}}), 1e-4) : s.w;
-                    if (lq < {{r1}})
-                    {
-                        uint c1 = uSrc[b + {{Cnt1Word}}u], c2 = uSrc[b + {{Cnt2Word}}u];
-                        if (lq < {{r2}} && c2 != 0u) { cnt = c2; first = uSrc[b + {{First2Word}}u]; lvl = 2u; }
-                        else if (c1 != 0u) { cnt = c1; first = uSrc[b + {{First1Word}}u]; lvl = 1u; }
-                    }
-                }
-                atomicAdd(uCnt[uint(uGroups) + 1u + lvl], cnt / 3u);
-        """ + "\n";
-
-    /// <summary>The cull. One thread per staged draw; a survivor appends into its batch's own output region
-    /// with an <c>atomicAdd</c>, so every batch keeps its boundaries and only its interior order moves. Both
-    /// view tests are the CPU reference's, term for term, and the cone test is conservative BY CONSTRUCTION:
-    /// admitting a caster a face cannot see costs a depth draw, rejecting one it can see deletes a shadow.</summary>
-    internal static readonly string GatherCs = ("""
-        #version 460 core
-        layout(local_size_x = 64) in;   // GroupSize
-
-        layout(std430, binding = 9) readonly buffer CxCullSphere { vec4 uSph[]; };
-        layout(std430, binding = 12) readonly buffer CxCastSphere { vec4 uCast[]; };
-        layout(std430, binding = 8) readonly buffer CxGatherSrc  { uint uSrc[]; };
-        layout(std430, binding = 10) writeonly buffer CxGatherCmd { uint uCmd[]; };
-        layout(std430, binding = 11) buffer CxGatherCount         { uint uCnt[]; };
-
-        """ + GatherBlockDecl + """
-
-        """ + ReceiverCullLib + """
-        void main()
-        {
-            uint i = gl_GlobalInvocationID.x;
-            if (i >= uint(uDrawN)) return;
-            uint b = i * 11u;
-            // #305: the set filter, ahead of the cull and NOT gated on uCull -- which half of the split a
-            // caster belongs in is what the two arrays' contents mean, not a cull /shadow gather 0 may waive.
-            if (uSet == 1 && uSrc[b + 6u] != 0u) return;
-            if (uSet == 2 && uSrc[b + 6u] == 0u) return;
-            int slot = int(uSrc[b + 3u]);
-            // a slot above the bound generation's own count has no colour-cull bound in it: exempt, not zero
-            vec4 s = slot < uSphN ? uSph[slot] : vec4(0.0, 0.0, 0.0, 1e30);
-            // a bound the colour cull exempts (posed skin, dangly, displacing) takes the caster's geometric
-            // sphere, pose slack included; only a slot with neither stays never reach-culled
-            if (s.w >= 1e29) { vec4 g = uCast[slot]; if (g.w > 0.0 && g.w < 1e29) s = g; }
-            if (uCull != 0 && s.w < 1e29)
-            {
-                float r = s.w;
-                vec3 d = s.xyz - uFocus;
-                float t = dot(d, uDir);
-                bool offAxis, offEnds, rx = uRx != 0;
-                vec3 p1 = s.xyz; float r0 = r, r1 = r;
-                if (uPoint != 0)
-                {
-                    float dSq = dot(d, d);
-                    offAxis = dSq > (uReach + r) * (uReach + r);
-                    if (offAxis) return;
-                    offEnds = CxFaceCulls(d, dSq, t, r);
-                    if (offEnds) return;
-                    // the tangent cone from the light, out to its reach; a light inside the caster keeps it
-                    if (rx)
-                    {
-                        float dist = sqrt(dSq);
-                        if (dist <= r) rx = false;
-                        else { float k = 1.0 / (dist - r); r0 = r * dist * k; r1 = r * uReach * k; p1 = uFocus + d * (uReach / dist); }
-                    }
-                }
-                else
-                {
-                    vec3 perp = d - t * uDir;
-                    offAxis = dot(perp, perp) > (uReach + r) * (uReach + r);
-                    offEnds = abs(t) > uAlong + r;
-                    if (offAxis || offEnds) return;
-                    if (rx) p1 = s.xyz + uDir * max(0.0, uAlong - t);
-                }
-                if (rx && CxShadowMisses(s.xyz, r0, p1, r1)) { atomicAdd(uCnt[uGroups], 1u); return; }
-            }
-        """ + LodPick("uFocus", "uPoint != 0", "uLodR1", "uLodR2") + """
-            uint o = uSrc[b + 5u] + atomicAdd(uCnt[uSrc[b + 4u]], 1u);
-            uint q = o * 5u;
-            uCmd[q] = cnt;                 // count, at this view's detail level
-            uCmd[q + 1u] = 1u;             // instanceCount
-            uCmd[q + 2u] = first;          // firstIndex, in INDICES
-            uCmd[q + 3u] = uSrc[b + 2u];   // baseVertex
-            uCmd[q + 4u] = uint(slot);     // baseInstance IS the ownership slot the depth stages read uDraw at
-        }
-        """).Replace("@SLOPE@", Slope);
-
-    /// <summary>The layered cull -- <see cref="GatherCs"/>'s tests, term for term, with the view's parameters
-    /// read out of the view table instead of uniforms and one thread per (draw, view) pair. A survivor's
-    /// command region is its batch's staged region scaled by the chunk's view count, and its
-    /// <c>baseInstance</c> packs the view-table index above the ownership slot, for routing by <c>gl_Layer</c>.</summary>
-    internal static readonly string LayerCs = ("""
-        #version 460 core
-        layout(local_size_x = 64, local_size_y = 1) in;   // GroupSize
-
-        layout(std430, binding = 9) readonly buffer CxCullSphere { vec4 uSph[]; };
-        layout(std430, binding = 12) readonly buffer CxCastSphere { vec4 uCast[]; };
-        layout(std430, binding = 8) readonly buffer CxGatherSrc  { uint uSrc[]; };
-        layout(std430, binding = 10) writeonly buffer CxGatherCmd { uint uCmd[]; };
-        layout(std430, binding = 11) buffer CxGatherCount         { uint uCnt[]; };
-
-        """ + ViewTblDecl + """
-
-        """ + GatherBlockDecl + """
-
-        """ + ReceiverCullLib + """
-        void main()
-        {
-            uint i = gl_GlobalInvocationID.x;
-            uint vi = gl_GlobalInvocationID.y;
-            if (i >= uint(uDrawN) || vi >= uint(uViewN)) return;
-            uint b = i * 11u;
-            vec4 vc = uViewTbl[vi].c;
-            int set = int(vc.z);
-            if (set == 1 && uSrc[b + 6u] != 0u) return;
-            if (set == 2 && uSrc[b + 6u] == 0u) return;
-            int slot = int(uSrc[b + 3u]);
-            vec4 s = slot < uSphN ? uSph[slot] : vec4(0.0, 0.0, 0.0, 1e30);
-            if (s.w >= 1e29) { vec4 g = uCast[slot]; if (g.w > 0.0 && g.w < 1e29) s = g; }
-            if (uCull != 0 && s.w < 1e29)
-            {
-                float r = s.w;
-                vec3 d = s.xyz - uViewTbl[vi].a.xyz;
-                float reach = uViewTbl[vi].a.w;
-                vec3 dir = uViewTbl[vi].b.xyz;
-                float t = dot(d, dir);
-                bool offAxis, offEnds, rx = uRx != 0 && vc.x != 0.0;
-                vec3 p1 = s.xyz; float r0 = r, r1 = r;
-                if (vc.y != 0.0)
-                {
-                    float dSq = dot(d, d);
-                    offAxis = dSq > (reach + r) * (reach + r);
-                    if (offAxis) return;
-                    offEnds = CxFaceCulls(d, dSq, t, r);
-                    if (offEnds) return;
-                    if (rx)
-                    {
-                        float dist = sqrt(dSq);
-                        if (dist <= r) rx = false;
-                        else { float k = 1.0 / (dist - r); r0 = r * dist * k; r1 = r * reach * k; p1 = uViewTbl[vi].a.xyz + d * (reach / dist); }
-                    }
-                }
-                else
-                {
-                    vec3 perp = d - t * dir;
-                    offAxis = dot(perp, perp) > (reach + r) * (reach + r);
-                    offEnds = abs(t) > uViewTbl[vi].b.w + r;
-                    if (offAxis || offEnds) return;
-                    if (rx) p1 = s.xyz + dir * max(0.0, uViewTbl[vi].b.w - t);
-                }
-                if (rx && CxShadowMisses(s.xyz, r0, p1, r1)) { atomicAdd(uCnt[uGroups], 1u); return; }
-            }
-        """ + LodPick("uViewTbl[vi].a.xyz", "vc.y != 0.0", "uViewTbl[vi].d.x", "uViewTbl[vi].d.y") + """
-            uint o = uSrc[b + 5u] * uint(uViewN) + atomicAdd(uCnt[uSrc[b + 4u]], 1u);
-            uint q = o * 5u;
-            uCmd[q] = cnt;                 // count, at this view's detail level
-            uCmd[q + 1u] = 1u;             // instanceCount
-            uCmd[q + 2u] = first;          // firstIndex, in INDICES
-            uCmd[q + 3u] = uSrc[b + 2u];   // baseVertex
-            uCmd[q + 4u] = uint(slot) | (vi << 18u);   // baseInstance = ownership slot | view index
-        }
-        """).Replace("@SLOPE@", Slope);
+    /// <summary>The layered cull: <see cref="GatherCs"/>'s tests with the view's parameters read out of the view table, and one
+    /// thread per (draw, view) pair.</summary>
+    internal static string LayerCs => SlotPrograms.Text(RustHost.PassCasterGather, RustHost.GatherSlotLayer).Cs;
 
     /// <summary>Where the view record keeps its first detail threshold, in bytes, measured off the record itself.</summary>
     private static long ViewLodAt()
@@ -370,91 +191,97 @@ internal static unsafe class CasterGather
     /// <summary>What <c>CasterPass.SelfCheck</c> pins about the layered dispatch, on <see cref="SourceSafe"/>'s
     /// argument: every term whose silent drift deletes a shadow, spelled from the same constants.</summary>
     internal static bool LayerSafe()
-        => LayerCs.Contains($"float lim = t * {Slope} + 2.0 * r;")
-           && LayerCs.Contains("offEnds = abs(t) > uViewTbl[vi].b.w + r;")
-           && LayerCs.Contains("offAxis = dot(perp, perp) > (reach + r) * (reach + r);")
-           && LayerCs.Contains($"binding = {CullPass.BindSphere})") && LayerCs.Contains("CxCullSphere")
-           && LayerCs.Contains($"binding = {BindCast})") && LayerCs.Contains("if (s.w >= 1e29) { vec4 g = uCast[slot];")
-           && LayerCs.Contains("vec4 s = slot < uSphN ? uSph[slot] : vec4(0.0, 0.0, 0.0, 1e30);")
-           && LayerCs.Contains("if (uCull != 0 && s.w < 1e29)")
-           && LayerCs.Contains($"uint b = i * {SrcUints}u;")
-           && LayerCs.Contains("if (set == 1 && uSrc[b + 6u] != 0u) return;")
-           && LayerCs.Contains("if (set == 2 && uSrc[b + 6u] == 0u) return;")
+    {
+        string layer = LayerCs;
+        return layer.Contains($"float lim = t * {Slope} + 2.0 * r;")
+            && layer.Contains("offEnds = abs(t) > uViewTbl[vi].b.w + r;")
+            && layer.Contains("offAxis = dot(perp, perp) > (reach + r) * (reach + r);")
+            && layer.Contains($"binding = {CullPass.BindSphere})") && layer.Contains("CxCullSphere")
+            && layer.Contains($"binding = {BindCast})") && layer.Contains("if (s.w >= 1e29) { vec4 g = uCast[slot];")
+            && layer.Contains("vec4 s = slot < uSphN ? uSph[slot] : vec4(0.0, 0.0, 0.0, 1e30);")
+            && layer.Contains("if (uCull != 0 && s.w < 1e29)")
+            && layer.Contains($"uint b = i * {SrcUints}u;")
+            && layer.Contains("if (set == 1 && uSrc[b + 6u] != 0u) return;")
+            && layer.Contains("if (set == 2 && uSrc[b + 6u] == 0u) return;")
            // CX-50: the detail pick, reading this view's own thresholds out of the view table's d lane --
            // whose float offsets are pinned against the struct DECLARATION both depth stages share -- and
            // the command taking the PICKED run. A pick whose result nothing reads is full detail
            // everywhere, silently, and a lane one float over is another view's thresholds.
-           && ViewTblDecl.Contains("struct CxView { mat4 vp; vec4 a; vec4 b; vec4 c; vec4 d; };")
-           && ViewFloats == 32 && sizeof(CasterViewRec) == 32 * sizeof(float) && ViewLodAt() == 28 * sizeof(float)
-           && LayerCs.Contains("float lq = vc.y != 0.0 ? s.w / max(length(s.xyz - uViewTbl[vi].a.xyz), 1e-4) : s.w;")
-           && LayerCs.Contains("if (lq < uViewTbl[vi].d.x)")
-           && LayerCs.Contains("if (lq < uViewTbl[vi].d.y && c2 != 0u) { cnt = c2; first = uSrc[b + 10u]; lvl = 2u; }")
-           && LayerCs.Contains("else if (c1 != 0u) { cnt = c1; first = uSrc[b + 8u]; lvl = 1u; }")
-           && LayerCs.Contains("atomicAdd(uCnt[uint(uGroups) + 1u + lvl], cnt / 3u);")
-           && LayerCs.Contains("uint c1 = uSrc[b + 7u], c2 = uSrc[b + 9u];")
-           && LayerCs.Contains("uCmd[q] = cnt;") && LayerCs.Contains("uCmd[q + 2u] = first;")
+            && ViewTblDecl.Contains("struct CxView { mat4 vp; vec4 a; vec4 b; vec4 c; vec4 d; };")
+            && ViewFloats == 32 && sizeof(CasterViewRec) == 32 * sizeof(float) && ViewLodAt() == 28 * sizeof(float)
+            && layer.Contains("float lq = vc.y != 0.0 ? s.w / max(length(s.xyz - uViewTbl[vi].a.xyz), 1e-4) : s.w;")
+            && layer.Contains("if (lq < uViewTbl[vi].d.x)")
+            && layer.Contains("if (lq < uViewTbl[vi].d.y && c2 != 0u) { cnt = c2; first = uSrc[b + 10u]; lvl = 2u; }")
+            && layer.Contains("else if (c1 != 0u) { cnt = c1; first = uSrc[b + 8u]; lvl = 1u; }")
+            && layer.Contains("atomicAdd(uCnt[uint(uGroups) + 1u + lvl], cnt / 3u);")
+            && layer.Contains("uint c1 = uSrc[b + 7u], c2 = uSrc[b + 9u];")
+            && layer.Contains("uCmd[q] = cnt;") && layer.Contains("uCmd[q + 2u] = first;")
            // the pack: the shift is ViewShift on both sides, the batch region scales by the view count, and
            // the slot rides the low bits the depth stage masks back out
-           && LayerCs.Contains($"uCmd[q + 4u] = uint(slot) | (vi << {ViewShift}u);")
-           && LayerCs.Contains("uint o = uSrc[b + 5u] * uint(uViewN) + atomicAdd(uCnt[uSrc[b + 4u]], 1u);")
-           && LayerCs.Contains($"binding = {BindView})")
+            && layer.Contains($"uCmd[q + 4u] = uint(slot) | (vi << {ViewShift}u);")
+            && layer.Contains("uint o = uSrc[b + 5u] * uint(uViewN) + atomicAdd(uCnt[uSrc[b + 4u]], 1u);")
+            && layer.Contains($"binding = {BindView})")
            // #488: the receiver cull is per-VIEW flagged (c.x), inside the uCull gate, and conservative in
            // the two-spheres form; a rejection tallies past the batch counts, never into one
-           && LayerCs.Contains("bool offAxis, offEnds, rx = uRx != 0 && vc.x != 0.0;")
-           && LayerCs.Contains("if (dot(pl.xyz, p0) + pl.w < -r0 && dot(pl.xyz, p1) + pl.w < -r1) return true;")
-           && LayerCs.Contains("if (rx && CxShadowMisses(s.xyz, r0, p1, r1)) { atomicAdd(uCnt[uGroups], 1u); return; }")
-           && LayerCs.Contains("if (dist <= r) rx = false;")
-           && LayerCs.Contains("p1 = s.xyz + dir * max(0.0, uViewTbl[vi].b.w - t);")
-           && LayerCs.Contains($"binding = {BindSrc})") && LayerCs.Contains($"binding = {BindCmd})")
-           && LayerCs.Contains($"binding = {BindCount})");
+            && layer.Contains("bool offAxis, offEnds, rx = uRx != 0 && vc.x != 0.0;")
+            && layer.Contains("if (dot(pl.xyz, p0) + pl.w < -r0 && dot(pl.xyz, p1) + pl.w < -r1) return true;")
+            && layer.Contains("if (rx && CxShadowMisses(s.xyz, r0, p1, r1)) { atomicAdd(uCnt[uGroups], 1u); return; }")
+            && layer.Contains("if (dist <= r) rx = false;")
+            && layer.Contains("p1 = s.xyz + dir * max(0.0, uViewTbl[vi].b.w - t);")
+            && layer.Contains($"binding = {BindSrc})") && layer.Contains($"binding = {BindCmd})")
+            && layer.Contains($"binding = {BindCount})");
+    }
 
     /// <summary>What <c>CasterPass.SelfCheck</c> pins about the dispatch: the cull it runs is the CPU
     /// reference's, over the SHARED sphere buffer, with the shared exemption, conservative in the direction
     /// that costs a draw. Text rather than arithmetic because GLSL cannot be run headless, but every term
     /// that would silently delete a shadow if it drifted is named here.</summary>
     internal static bool SourceSafe()
-        => GatherCs.Contains("if (t < -r) return true;")
-           && GatherCs.Contains($"float lim = t * {Slope} + 2.0 * r;")
-           && GatherCs.Contains("return lim < 0.0 || dSq - t * t > lim * lim;")
-           && GatherCs.Contains("offEnds = abs(t) > uAlong + r;")
-           && GatherCs.Contains("offAxis = dot(perp, perp) > (uReach + r) * (uReach + r);")
+    {
+        string gather = GatherCs;
+        return gather.Contains("if (t < -r) return true;")
+            && gather.Contains($"float lim = t * {Slope} + 2.0 * r;")
+            && gather.Contains("return lim < 0.0 || dSq - t * t > lim * lim;")
+            && gather.Contains("offEnds = abs(t) > uAlong + r;")
+            && gather.Contains("offAxis = dot(perp, perp) > (uReach + r) * (uReach + r);")
            // #303: the shared bounds, at the colour cull's own binding, with its own exemption value.
-           && GatherCs.Contains($"binding = {CullPass.BindSphere})") && GatherCs.Contains("CxCullSphere")
-           && GatherCs.Contains($"binding = {BindCast})") && GatherCs.Contains("if (s.w >= 1e29) { vec4 g = uCast[slot];")
+            && gather.Contains($"binding = {CullPass.BindSphere})") && gather.Contains("CxCullSphere")
+            && gather.Contains($"binding = {BindCast})") && gather.Contains("if (s.w >= 1e29) { vec4 g = uCast[slot];")
            // CX-530 review: a slot the bound generation does not reach is exempt, never a zero-radius bound
            // at the origin, which would cull every caster the generation is short of
-           && GatherCs.Contains("vec4 s = slot < uSphN ? uSph[slot] : vec4(0.0, 0.0, 0.0, 1e30);")
-           && GatherCs.Contains("if (uCull != 0 && s.w < 1e29)")
-           && GatherCs.Contains("uCmd[q + 4u] = uint(slot);")
+            && gather.Contains("vec4 s = slot < uSphN ? uSph[slot] : vec4(0.0, 0.0, 0.0, 1e30);")
+            && gather.Contains("if (uCull != 0 && s.w < 1e29)")
+            && gather.Contains("uCmd[q + 4u] = uint(slot);")
            // #488: same receiver cull, flagged per dispatch
-           && GatherCs.Contains("bool offAxis, offEnds, rx = uRx != 0;")
-           && GatherCs.Contains("if (dot(pl.xyz, p0) + pl.w < -r0 && dot(pl.xyz, p1) + pl.w < -r1) return true;")
-           && GatherCs.Contains("if (rx && CxShadowMisses(s.xyz, r0, p1, r1)) { atomicAdd(uCnt[uGroups], 1u); return; }")
-           && GatherCs.Contains("if (dist <= r) rx = false;")
-           && GatherCs.Contains("p1 = s.xyz + uDir * max(0.0, uAlong - t);")
+            && gather.Contains("bool offAxis, offEnds, rx = uRx != 0;")
+            && gather.Contains("if (dot(pl.xyz, p0) + pl.w < -r0 && dot(pl.xyz, p1) + pl.w < -r1) return true;")
+            && gather.Contains("if (rx && CxShadowMisses(s.xyz, r0, p1, r1)) { atomicAdd(uCnt[uGroups], 1u); return; }")
+            && gather.Contains("if (dist <= r) rx = false;")
+            && gather.Contains("p1 = s.xyz + uDir * max(0.0, uAlong - t);")
            // #305: the set filter reads the staged dynamic flag at the record stride, in BOTH directions --
            // a filter that lost either arm bakes the same caster into both arrays, and min() then hides it.
            // CX-50: ...and the stride is the one the staging writes, spelled as a LITERAL in the GLSL and
            // interpolated here, so a record that grows on one side only fails this.
-           && GatherCs.Contains("uint b = i * 11u;") && SrcUints == 11
-           && GatherCs.Contains("if (uSet == 1 && uSrc[b + 6u] != 0u) return;")
-           && GatherCs.Contains("if (uSet == 2 && uSrc[b + 6u] == 0u) return;")
+            && gather.Contains("uint b = i * 11u;") && SrcUints == 11
+            && gather.Contains("if (uSet == 1 && uSrc[b + 6u] != 0u) return;")
+            && gather.Contains("if (uSet == 2 && uSrc[b + 6u] == 0u) return;")
            // CX-50: the detail pick, and the command taking the PICKED run rather than the record's level-0
            // words -- a pick whose result nothing reads is full detail everywhere, silently. Every word index
            // is a LITERAL in the GLSL against the const the staging writes at, so the two cannot renumber
            // apart; the ladder is MeshArena.Draw's (level 2 where it exists, else level 1, else the base
            // run); and an entry turned OFF (count 0) stays off at every level.
-           && Cnt1Word == 7 && First1Word == 8 && Cnt2Word == 9 && First2Word == 10
-           && GatherCs.Contains("float lq = uPoint != 0 ? s.w / max(length(s.xyz - uFocus), 1e-4) : s.w;")
-           && GatherCs.Contains("if (lq < uLodR1)")
-           && GatherCs.Contains("if (lq < uLodR2 && c2 != 0u) { cnt = c2; first = uSrc[b + 10u]; lvl = 2u; }")
-           && GatherCs.Contains("else if (c1 != 0u) { cnt = c1; first = uSrc[b + 8u]; lvl = 1u; }")
+            && Cnt1Word == 7 && First1Word == 8 && Cnt2Word == 9 && First2Word == 10
+            && gather.Contains("float lq = uPoint != 0 ? s.w / max(length(s.xyz - uFocus), 1e-4) : s.w;")
+            && gather.Contains("if (lq < uLodR1)")
+            && gather.Contains("if (lq < uLodR2 && c2 != 0u) { cnt = c2; first = uSrc[b + 10u]; lvl = 2u; }")
+            && gather.Contains("else if (c1 != 0u) { cnt = c1; first = uSrc[b + 8u]; lvl = 1u; }")
            // ...and the per-level tally sits past the batch counts and the receiver word, where Sample reads it
-           && GatherCs.Contains($"atomicAdd(uCnt[uint(uGroups) + {TriWord(0, 0)}u + lvl], cnt / 3u);")
-           && CountExtra == 4 && MeshLod.Levels == 3
-           && GatherCs.Contains("uint c1 = uSrc[b + 7u], c2 = uSrc[b + 9u];")
-           && GatherCs.Contains("if (cnt != 0u && uLodR1 > 0.0)")
-           && GatherCs.Contains("uCmd[q] = cnt;") && GatherCs.Contains("uCmd[q + 2u] = first;")
-           && GatherCs.Contains($"binding = {BindSrc})") && GatherCs.Contains($"binding = {BindCmd})")
-           && GatherCs.Contains($"binding = {BindCount})");
+            && gather.Contains($"atomicAdd(uCnt[uint(uGroups) + {TriWord(0, 0)}u + lvl], cnt / 3u);")
+            && CountExtra == 4 && MeshLod.Levels == 3
+            && gather.Contains("uint c1 = uSrc[b + 7u], c2 = uSrc[b + 9u];")
+            && gather.Contains("if (cnt != 0u && uLodR1 > 0.0)")
+            && gather.Contains("uCmd[q] = cnt;") && gather.Contains("uCmd[q + 2u] = first;")
+            && gather.Contains($"binding = {BindSrc})") && gather.Contains($"binding = {BindCmd})")
+            && gather.Contains($"binding = {BindCount})");
+    }
 }

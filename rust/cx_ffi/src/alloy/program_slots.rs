@@ -9,8 +9,11 @@ use alloc::collections::BTreeMap;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use cx_alloy::programs::build::{NoticeFn, set_notice};
+use cx_alloy::PASS_GUI;
+use cx_alloy::programs::build::{NoticeFn, Shaderc, set_notice};
+use cx_alloy::programs::dispatch;
 use cx_alloy::programs::slots::{self as loads, Form, TakeFn, set_taker};
+use cx_core::alloy::shader::dispatch::{At, From};
 use cx_core::alloy::shader::program::DeviceOpts;
 use cx_core::alloy::shader::slots::{self, Hosted, StageImage};
 use cx_core::graphics::vk::glsl::GlslProgramOut;
@@ -23,6 +26,8 @@ use crate::graphics::vk_glsl::{P16GlslBuf, pack_program, pack_units, unpack_unit
 
 /// Uniform blocks that can be are laid out `scalar` (the shim's `VkGlsl.ScalarBlocks`).
 pub const SCALAR_BLOCKS: u32 = 1;
+/// [`cxrs_prog_slot_text`]: over the resource chain.
+pub const TEXT_LIVE: u32 = 2;
 
 const BAD: u32 = Refusal::BadArg.code() as u32;
 
@@ -66,11 +71,47 @@ unsafe fn with_hosted<T>(p: *const HostedIn, f: impl FnOnce(Option<Hosted>) -> T
     Some(f(Some(Hosted { fs, images: (h.native != 0).then_some(&list[..]) })))
 }
 
+/// How a load went, for [`cxrs_prog_load`]; the buffers are the caller's to free.
+#[repr(C)]
+#[derive(Default)]
+pub struct ProgOut {
+    /// The names each lost override is counted under, a line each.
+    pub lost: P16GlslBuf,
+    /// What the program that loaded declares, packed as a translated program: a hosted stage's or a dispatch's.
+    pub declared: P16GlslBuf,
+    /// A dispatch's loose block: its bytes, then each loose uniform's offset and size, as `i32`s; empty for none.
+    pub layout: P16GlslBuf,
+    /// The pipeline the caller now owns, under a form that asks for one.
+    pub pipe: u32,
+    /// The dispatch is an override's or an author's module.
+    pub external: u8,
+}
+
+fn slot_out(d: loads::Loaded, hosted: bool) -> (u32, ProgOut) {
+    let declares = GlslProgramOut { opaques: d.declared.opaques, ..Default::default() };
+    let declared = if hosted { vec_to_buf(pack_program(&declares)) } else { P16GlslBuf::default() };
+    let lost = d.lost.iter().flat_map(|l| [l.as_str(), "\n"]).collect::<String>();
+    (d.code, ProgOut { lost: vec_to_buf(lost.into_bytes()), declared, ..ProgOut::default() })
+}
+
+fn dispatch_out(d: dispatch::Loaded, label: &str) -> (u32, ProgOut) {
+    let declares = GlslProgramOut { loose: d.declares.loose, opaques: d.declares.opaques, ..Default::default() };
+    let words = d.layout.members.iter().flat_map(|m| [m.offset, m.size]);
+    let layout: Vec<u8> = core::iter::once(d.layout.bytes).chain(words).flat_map(i32::to_le_bytes).collect();
+    let out = ProgOut {
+        lost: vec_to_buf([label, "\n"].concat().repeat(d.lost as usize).into_bytes()),
+        declared: vec_to_buf(pack_program(&declares)),
+        layout: if d.layout.bytes == 0 { P16GlslBuf::default() } else { vec_to_buf(layout) },
+        pipe: d.pipe.0,
+        external: u8::from(d.external),
+    };
+    (d.code, out)
+}
+
 /// Loads slot `slot` of pass `pass` (`cx_alloy::PASS_*`) in form `variant` (`cx_alloy::programs::slots::Form`): the
-/// overrides first, then the shipped text. `hosted` is the hosted stage's text, null for any other slot. `out` takes the
-/// names each lost override is counted under, a line each, and for a hosted stage what the program that loaded declares,
-/// packed as a translated program. 0, the pass's refusal code, or `NOTHING` when the slot has no text for this module.
-/// The shim wakes the pipeline linker after. **Thread:** game.
+/// overrides first, then the shipped text. `hosted` is the hosted stage's text, null for any other slot. `out` takes how
+/// it went. 0, the pass's refusal code, or `NOTHING` when the slot has no text for this module. The shim wakes the
+/// pipeline linker after. **Thread:** game.
 ///
 /// # Safety
 /// `dev` as [`dev_in`]; `hosted` null or readable, its texts valid; `out` writable.
@@ -82,29 +123,31 @@ pub unsafe extern "C" fn cxrs_prog_load(
     variant: u32,
     hosted: *const HostedIn,
     flags: u32,
-    out: *mut [P16GlslBuf; 2],
+    out: *mut ProgOut,
 ) -> u32 {
     if !out_ok(out) {
         return BAD;
     }
-    unsafe { out.write(Default::default()) };
+    unsafe { out.write(ProgOut::default()) };
     let Some(form) = Form::of(variant) else { return BAD };
-    let dev = unsafe { dev_in(dev) };
-    let Some(done) = (unsafe { with_hosted(hosted, |h| loads::load(dev, pass, slot, form, h, device(flags))) }) else {
-        return BAD;
+    let (dev, opts) = (unsafe { dev_in(dev) }, device(flags));
+    let (code, went) = match (form, dispatch::find(pass, slot)) {
+        (Form::Plain(at) | Form::Owned(at), Some(d)) if hosted.is_null() => {
+            let owned = matches!(form, Form::Owned(_));
+            dispatch_out(dispatch::load(dev, (pass, slot), at, owned, opts, &Shaderc), d.label)
+        }
+        (Form::Plain(at), None) if at == At::default() => {
+            let done = unsafe { with_hosted(hosted, |h| loads::load(dev, pass, slot, h, opts)) };
+            let Some(done) = done else { return BAD };
+            slot_out(done, !hosted.is_null())
+        }
+        (Form::Weighted { of, front }, None) if pass == PASS_GUI => {
+            slot_out(loads::load_weighted(dev, slot, of, front, opts), false)
+        }
+        _ => return BAD,
     };
-    let mut lost = String::new();
-    for l in &done.lost {
-        lost.push_str(l);
-        lost.push('\n');
-    }
-    let declared = if hosted.is_null() {
-        P16GlslBuf::default()
-    } else {
-        vec_to_buf(pack_program(&GlslProgramOut { opaques: done.declared.opaques, ..Default::default() }))
-    };
-    unsafe { out.write([vec_to_buf(lost.into_bytes()), declared]) };
-    done.code
+    unsafe { out.write(went) };
+    code
 }
 
 /// Loads interface program `id` from a text the shim made: `texts` are its label and its two stages, `units` (`units_len`
@@ -130,8 +173,9 @@ pub unsafe extern "C" fn cxrs_prog_load_interface(
     loads::load_interface(dev, id, label, (vs, fs), &unpack_units(units), device(flags))
 }
 
-/// The shipped text of a slot as Vulkan GLSL into `*out`, packed as a translated program, or `hosted`'s in its place. 1; 0
-/// with nothing written for a bad argument or a slot not loaded by [`cxrs_prog_load`]. **Thread:** any.
+/// The text of a slot as Vulkan GLSL into `*out`, packed as a translated program: the shipped one, `hosted`'s in its place,
+/// or, for a dispatch under [`TEXT_LIVE`], what a load would build first. `variant` as for [`cxrs_prog_load`]. 1; 0 with
+/// nothing written for a bad argument or a slot not loaded by it. **Thread:** any; [`TEXT_LIVE`] is the game's.
 ///
 /// # Safety
 /// `hosted` as in [`cxrs_prog_load`]; `out` writable.
@@ -139,6 +183,7 @@ pub unsafe extern "C" fn cxrs_prog_load_interface(
 pub unsafe extern "C" fn cxrs_prog_slot_text(
     pass: u8,
     slot: u32,
+    variant: u32,
     hosted: *const HostedIn,
     flags: u32,
     out: *mut P16GlslBuf,
@@ -147,7 +192,13 @@ pub unsafe extern "C" fn cxrs_prog_slot_text(
         return 0;
     }
     unsafe { out.write(P16GlslBuf::default()) };
-    let text = unsafe { with_hosted(hosted, |h| loads::text(pass, slot, h, device(flags))) }.flatten();
+    let Some(Form::Plain(at)) = Form::of(variant) else { return 0 };
+    let text = if hosted.is_null() && dispatch::find(pass, slot).is_some() {
+        let from = if flags & TEXT_LIVE != 0 { From::Chain } else { From::Embedded };
+        dispatch::text(pass, slot, at, from, device(flags))
+    } else {
+        unsafe { with_hosted(hosted, |h| loads::text(pass, slot, h, device(flags))) }.flatten()
+    };
     let Some(t) = text else { return 0 };
     unsafe { out.write(vec_to_buf(pack_program(&t))) };
     1

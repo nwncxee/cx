@@ -187,8 +187,9 @@ pub const PASS_HIGHLIGHT: u8 = 65;
 /// The GUI pass ([`gui`]).
 pub const PASS_GUI: u8 = 70;
 
-/// Loads one program slot of `pass`. 0 or a refusal code; [`status::BAD_SLOT`] for an unknown pass or slot.
-pub fn load_program(dev: &impl PassDevice, pass: u8, slot: u8, a: &[u8], b: &[u8], last: bool) -> u8 {
+/// Loads one dispatch slot of `pass`. 0 or a refusal code; [`status::BAD_SLOT`] for an unknown pass or slot.
+pub fn load_program(dev: &impl PassDevice, pass: u8, slot: u8, o: &programs::dispatch::Offer) -> u8 {
+    let (a, b, last) = (o.a, o.b, o.last);
     match pass {
         PASS_SSAO => ssao::SSAO.lock().load_program(dev, slot, a, b, last),
         PASS_MOTION => motion::MOTION.lock().load_program(dev, slot, a, b, last),

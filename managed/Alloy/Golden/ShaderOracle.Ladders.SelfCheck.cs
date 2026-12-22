@@ -46,7 +46,7 @@ internal static partial class ShaderOracleBehaviour
             AlloyRenderer.OnPassShaderFallback = notes.Add;
             Programs.State = new Programs.ProgramsState();
             VanillaShader.Winner.Content = r => chain(r) != null;
-            RustHost.ProgTaker = o => Take($"{o.Label} in {o.Pass}.{o.Slot}", o.Vs, o.Fs, o.Last) ? (byte)0 : (byte)1;
+            RustHost.ProgTaker = o => Take(OfferName(o), o.Vs, o.Fs, o.Last) ? (byte)0 : (byte)1;
             string end = Under(chain, () => run(ear, Take), out _);
             return $"{string.Join("; ", offers)} | {end} | noted {(notes.Count == 0 ? "nothing" : string.Join(", ", notes))} | "
                  + string.Join(" / ", said.Where(l => l.Contains("SPIR-V", StringComparison.Ordinal) || Speakers.Any(s => l.StartsWith(s, StringComparison.Ordinal))));
@@ -61,6 +61,9 @@ internal static partial class ShaderOracleBehaviour
             SmaaStage.Level = smaa;
         }
     }
+
+    /// <summary>What the table calls an offer: the visibility pass's by the name its rows were recorded under.</summary>
+    private static string OfferName(ProgOffer o) => o.Pass == RustHost.PassSsao ? "ssao" : $"{o.Label} in {o.Pass}.{o.Slot}";
 
     private const string Broken = "#error oracle\n";
 
@@ -182,7 +185,7 @@ internal static partial class ShaderOracleBehaviour
             ("an override that names no packed levels", Chain((cs, Fine(src.Replace("CX_BLOOM_PACKED", "CX_ORACLE_PACKED", StringComparison.Ordinal)))), Takes, PackedColour.Packed),
             ("an override that names no packed levels, wide", Chain((cs, Fine(src.Replace("CX_BLOOM_PACKED", "CX_ORACLE_PACKED", StringComparison.Ordinal)))), Takes, PackedColour.Wide),
         })
-            yield return ($"ladder bloom compute, {name}", Climb(chain, device, (log, _) => { PostChainVk.LoadChain(null!, fmt, 8, log); return Handed; }));
+            yield return ($"ladder bloom compute, {name}", Climb(chain, device, (log, _) => { SlotPrograms.Dispatch(null, RustHost.PassBloom, RustHost.BloomSlotChain, PostChainVk.BloomAt(fmt, 8)); return Handed; }));
     }
 
     /// <summary>One overridable slot: shipped, overridden, and both ways an override is lost.</summary>
@@ -203,7 +206,7 @@ internal static partial class ShaderOracleBehaviour
     /// <summary>The ladders of the reflections' downsampler, SSAO, the overridable dispatches and the GUI's programs.</summary>
     private static IEnumerable<(string, string)> OtherLadders()
     {
-        foreach ((string, string) row in Rungs("spd", AlloyRenderer.SpdCs, log => { AlloyRenderer.ShaderOracleSpd(log); return Handed; })) yield return row;
+        foreach ((string, string) row in Rungs("spd", AlloyRenderer.SpdCs, _ => { SlotPrograms.Dispatch(null, RustHost.PassSsr, RustHost.SsrSlotMip); return Handed; })) yield return row;
         string cs = DeferredLights.ShdCs;
         foreach ((string name, Func<string, byte[]?> chain, Device device) in new (string, Func<string, byte[]?>, Device)[]
         {
@@ -240,7 +243,7 @@ internal static partial class ShaderOracleBehaviour
     }
 
     private static string SsaoRun(ExtenderLog log, Func<string, byte[], byte[], bool?, bool> take)
-        => SsaoPassVk.Overridable(SsaoPass.ShdSsaoFs, "vk SSAO visibility", log, (v, f, last) => take("ssao", v, f, last)) ? "taken" : "refused";
+        => SlotPrograms.Dispatch(null, RustHost.PassSsao, SsaoPassVk.SlotVisibility).Code == 0 ? "taken" : "refused";
 
     /// <summary>A content author's SPIR-V with the setting on, through the stages that take one: accepted, refused by the
     /// validator, refused by the device, and offered to a variant whose define it could not have been built with.</summary>

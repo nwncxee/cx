@@ -55,10 +55,6 @@ public sealed unsafe partial class AlloyRenderer
         => VkDefBuild(null!, resref, define, "shader oracle dispatch", log, ShaderResource.Override(resref, log), out bool content, default, load) is { } st
             ? $"{(content ? "the override" : "the embedded stage")}{(st.External ? ", external" : "")}" : "nothing";
 
-    /// <summary>The reflections' colour downsampler into its slot.</summary>
-    internal static void ShaderOracleSpd(ExtenderLog log)
-        => VkSsrLoadSpd(null!, RustHost.SsrSlotMip, "vk ssr colour chain", t => t, true, log);
-
     private static Case OracleDef(string resref, string? define, ExtenderLog log, VkPushTail tail = default)
     {
         string name = $"compute {resref}{(define == null ? "" : $" [{define.Replace("\n", ", ")}]")}";
@@ -92,29 +88,30 @@ public sealed unsafe partial class AlloyRenderer
         yield return Case.Compute("compute grass scatter", VkGrassScatterText(out _));
     }
 
+    private static Case OraclePlain(string name, byte pass, uint slot, ProgAt at = default) => Case.Raw("plain " + name, SlotPrograms.Text(pass, slot, at).Cs);
+
     /// <summary>The dispatches written in Vulkan GLSL, which only the backend's own respelling reaches.</summary>
     private static IEnumerable<Case> OraclePlainDispatches()
     {
-        yield return Case.Raw("plain frustum cull", CullPass.CullCs);
-        yield return Case.Raw("plain rank sort", CullPass.SortCs);
-        string spd = ShaderStages.Source(SpdCs);
-        yield return Case.Raw("plain hi-Z level", CullPassVk.HiZCs);
-        yield return Case.Raw("plain hi-Z first level", CullPassVk.HiZFirstCs);
-        yield return Case.Raw("plain caster cull", CasterGather.GatherCs);
-        yield return Case.Raw("plain layered caster cull", CasterGather.LayerCs);
-        yield return Case.Raw("plain ssao half depth", SsaoPassVk.HalfDepthCs());
+        yield return OraclePlain("frustum cull", RustHost.PassCull, RustHost.CullSlotCull);
+        yield return OraclePlain("rank sort", RustHost.PassCull, RustHost.CullSlotSort);
+        yield return OraclePlain("hi-Z level", RustHost.PassCull, RustHost.CullSlotHiZ);
+        yield return OraclePlain("hi-Z first level", RustHost.PassCull, RustHost.CullSlotHiZFirst);
+        yield return OraclePlain("caster cull", RustHost.PassCasterGather, RustHost.GatherSlotView);
+        yield return OraclePlain("layered caster cull", RustHost.PassCasterGather, RustHost.GatherSlotLayer);
+        yield return OraclePlain("ssao half depth", RustHost.PassSsao, SsaoPassVk.SlotHalfDepth);
         yield return Case.Raw("plain halo occlusion", ShaderSource.Get(Halos.OccCs + ".glsl"));
         yield return Case.Raw("plain frame tap copy", FrameTap.ReadbackCs(FrameTap.ColourWords));
-        yield return Case.Raw("plain spd", spd);
-        yield return Case.Raw("plain spd hi-Z", SpdHiZText(spd));
-        yield return Case.Raw("plain spd half hi-Z", VkSsrHiZHalfText(spd) ?? "#error the half hi-Z base was not found\n");
+        yield return OraclePlain("spd", RustHost.PassSsr, RustHost.SsrSlotMip);
+        yield return OraclePlain("spd hi-Z", RustHost.PassSsr, RustHost.SsrSlotHiZ);
+        yield return OraclePlain("spd half hi-Z", RustHost.PassSsr, RustHost.SsrSlotHiZHalf);
         foreach (int group in (int[])[8, 16])
         {
             yield return Case.Raw($"plain oit resolve [group {group}]", VkOitResolveText(group));
-            yield return Case.Raw($"plain display encode [group {group}]", VkHdrSpaceText(group));
-            yield return Case.Raw($"plain ssr dry scan [group {group}]", VkSsrDryText(group));
+            yield return OraclePlain($"display encode [group {group}]", RustHost.PassHdrSpace, RustHost.HdrSpaceSlot, new ProgAt(group));
+            yield return OraclePlain($"ssr dry scan [group {group}]", RustHost.PassSsr, RustHost.SsrSlotDry, new ProgAt(group));
             foreach (Format f in (Format[])[PackedColour.Packed, PackedColour.Wide])
-                yield return Case.Raw($"plain bloom [group {group}, {f}]", PostChainVk.BloomText(ShaderStages.Source(PostChain.ShdBloomCs), f, group));
+                yield return OraclePlain($"bloom [group {group}, {f}]", RustHost.PassBloom, RustHost.BloomSlotChain, PostChainVk.BloomAt(f, group));
         }
     }
 
@@ -136,15 +133,14 @@ public sealed unsafe partial class AlloyRenderer
             VkProgramText t = VkPrograms.Text(id, log);
             yield return id is VkPrograms.Effect.RainMesh or VkPrograms.Effect.SnowMesh ? Case.Mesh("effect " + name, t) : Case.Pair("effect " + name, t);
         }
-        string post = ShaderStages.Source(PostChain.ShdPostVs);
         VkProgramText bake = VkLmText(log, out string gs);
         yield return Case.Pair("effect lightmap bake", bake, gs);
         yield return Case.Pair("effect casters", CasterPass.VkCastText(CasterPass.CastLayerVs, CasterPass.CastFs));
         yield return Case.Pair("effect masked casters", CasterPass.VkCastText(CasterPass.CastLayerMaskVs, CasterPass.CastLayerMaskFs));
-        yield return Case.Pair("effect ssao", SsaoPassVk.Text(post, ShaderStages.Source(SsaoPass.ShdSsaoFs)));
-        yield return Case.Pair("effect ssao blur", SsaoPassVk.Text(post, ShaderStages.Source(SsaoPass.ShdSsaoBlurFs)));
-        yield return Case.Pair("effect ssao accumulate", SsaoPassVk.Text(PostChain.FullscreenVs, SsaoPass.AccumFs));
-        yield return Case.Pair("effect camera velocity", MotionVectors.CameraText());
+        yield return Case.Pair("effect ssao", SlotPrograms.Text(RustHost.PassSsao, SsaoPassVk.SlotVisibility));
+        yield return Case.Pair("effect ssao blur", SlotPrograms.Text(RustHost.PassSsao, SsaoPassVk.SlotBlur));
+        yield return Case.Pair("effect ssao accumulate", SlotPrograms.Text(RustHost.PassSsao, SsaoPassVk.SlotAccumulate));
+        yield return Case.Pair("effect camera velocity", SlotPrograms.Text(RustHost.PassMotion, MotionVectors.SlotCamera));
         yield return Case.Pair("effect id view", VkIdVizText());
     }
 

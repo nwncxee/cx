@@ -674,24 +674,28 @@ public sealed unsafe partial class AlloyRenderer
         AddDef("cx_wx_ripl_c", null, "vk weather ripple tile");
         AddDef("cx_wx_snowdn_c", null, "vk weather snow downsample");
         AddDef("cx_wx_snowblur_c", null, "vk weather snow blur");
-        // Pure embedded compute stages for cull, caster gather and hi-Z.
-        batch.Add((VkBackend.Translate(CullPass.CullCs), "CullPassVk frustum cull", ShaderStage.Compute));
-        batch.Add((VkBackend.Translate(CullPass.SortCs), "CullPassVk back-to-front rank sort", ShaderStage.Compute));
-        batch.Add((VkBackend.Translate(CullPassVk.HiZFirstCs), "CullPassVk hi-Z first level", ShaderStage.Compute));
-        batch.Add((VkBackend.Translate(CullPassVk.HiZCs), "CullPassVk hi-Z level", ShaderStage.Compute));
-        batch.Add((VkBackend.Translate(CasterGather.GatherCs), "CasterGatherVk caster cull", ShaderStage.Compute));
-        batch.Add((VkBackend.Translate(CasterGather.LayerCs), "CasterGatherVk layered caster cull", ShaderStage.Compute));
-        batch.Add((VkBackend.Translate(SsaoPassVk.HalfDepthCs()), "vk ssao half depth", ShaderStage.Compute));
         void AddPair(VkProgramText? t, string label)
         {
             if (t is not { Error: null }) return;
             batch.Add((VkBackend.Translate(t.Vs), $"{label} vs", ShaderStage.Vertex));
             batch.Add((VkBackend.Translate(t.Fs), $"{label} fs", ShaderStage.Fragment));
         }
-        string postVs = ShaderStages.Source(PostChain.ShdPostVs);
-        AddPair(SsaoPassVk.Text(postVs, ShaderStages.Source(SsaoPass.ShdSsaoFs)), "vk SSAO visibility");
-        AddPair(SsaoPassVk.Text(postVs, ShaderStages.Source(SsaoPass.ShdSsaoBlurFs)), "vk SSAO blur");
-        AddPair(SsaoPassVk.Text(PostChain.FullscreenVs, SsaoPass.AccumFs), "vk SSAO accumulate");
+        void AddSlot(byte pass, uint slot, string label)
+        {
+            VkProgramText t = SlotPrograms.Text(pass, slot);
+            if (t.Cs.Length > 0) batch.Add((VkBackend.Translate(t.Cs), label, ShaderStage.Compute));
+            else AddPair(t, label);
+        }
+        AddSlot(RustHost.PassCull, RustHost.CullSlotCull, "CullPassVk frustum cull");
+        AddSlot(RustHost.PassCull, RustHost.CullSlotSort, "CullPassVk back-to-front rank sort");
+        AddSlot(RustHost.PassCull, RustHost.CullSlotHiZFirst, "CullPassVk hi-Z first level");
+        AddSlot(RustHost.PassCull, RustHost.CullSlotHiZ, "CullPassVk hi-Z level");
+        AddSlot(RustHost.PassCasterGather, RustHost.GatherSlotView, "CasterGatherVk caster cull");
+        AddSlot(RustHost.PassCasterGather, RustHost.GatherSlotLayer, "CasterGatherVk layered caster cull");
+        AddSlot(RustHost.PassSsao, SsaoPassVk.SlotHalfDepth, "vk ssao half depth");
+        AddSlot(RustHost.PassSsao, SsaoPassVk.SlotVisibility, "vk SSAO visibility");
+        AddSlot(RustHost.PassSsao, SsaoPassVk.SlotBlur, "vk SSAO blur");
+        AddSlot(RustHost.PassSsao, SsaoPassVk.SlotAccumulate, "vk SSAO accumulate");
         AddPair(SlotPrograms.Text(RustHost.PassPostAux, RustHost.PostAuxCover), "vk post sky coverage");
         AddPair(SlotPrograms.Text(RustHost.PassPostAux, RustHost.PostAuxDofSky), "vk post dof sky coverage");
         AddPair(VkPrograms.Text(VkPrograms.Effect.StormSky, log, embeddedOnly: true), "vk storm sky");

@@ -76,7 +76,7 @@ internal static partial class GpuGolden
 
     private static void DisplayBlendSelfCheck(VkBackend vk, Checker check, ExtenderLog log)
     {
-        bool space = AlloyRenderer.VkHdrSpaceReady(vk, log);
+        bool space = AlloyRenderer.VkHdrSpaceReady(vk);
         byte[]? vsSpv = VulkanToolchain.Compile(BlendVs, "golden disp blend vs", ShaderStage.Vertex, out string ve);
         byte[]? fsSpv = VulkanToolchain.Compile(DisplayBlendFs, "golden disp blend fs", ShaderStage.Fragment, out string fe);
         ShaderId vs = vsSpv == null ? default : vk.CreateShader(ShaderStage.Vertex, vsSpv, "golden disp blend vs");

@@ -69,7 +69,7 @@ internal static partial class GpuGolden
         var cl = new CommandList($"golden oit composite {label}", 1 << 14, log);
         PostChainVk.BeginFrame();
         // the frame asks for display space only once its bracket is armed
-        if (oitDisp) check.Expect(AlloyRenderer.VkHdrSpaceReady(vk, log), $"GpuGolden: oit composite {label}, the display bracket arms");
+        if (oitDisp) check.Expect(AlloyRenderer.VkHdrSpaceReady(vk), $"GpuGolden: oit composite {label}, the display bracket arms");
         ReadOnlySpan<ColorAttachment> seed =
         [
             new(hdr, 0, 0, LoadOp.Clear, StoreOp.Store, bg),

@@ -4,6 +4,8 @@
 //!
 //! **Thread:** every export is the game thread's, as the `VkBackend` calls it wraps.
 
+use cx_alloy::programs::dispatch::{Layout, Offer};
+use cx_core::graphics::vk::glsl::GlslProgramOut;
 use cx_vk::Device;
 
 /// The device behind `p`, or `None` for null or misaligned.
@@ -99,7 +101,8 @@ pub unsafe extern "C" fn cxrs_alloy_program_load(
     else {
         return BAD;
     };
-    cx_alloy::load_program(d, pass, slot, a, b, last != 0)
+    let (declares, layout) = (GlslProgramOut::default(), Layout::default());
+    cx_alloy::load_program(d, pass, slot, &Offer { label: "", a, b, declares: &declares, layout: &layout, last: last != 0 })
 }
 
 /// Drops pass `pass`'s pipelines on `dev` (a shader reload), keeping its targets. 1 for a known pass.

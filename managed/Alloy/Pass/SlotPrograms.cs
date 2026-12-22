@@ -21,13 +21,32 @@ internal static class SlotPrograms
     /// <paramref name="declared"/>: what the hosted stage's program declares.</summary>
     internal static uint Load(VkBackend? vk, byte pass, uint slot, uint form, ProgHosted? hosted, out bool fellBack, out List<VkOpaque> declared)
     {
+        ProgLoaded p = Run(vk, pass, slot, form, hosted);
+        fellBack = p.Lost.Length > 0;
+        declared = p.Declares.Opaques.ConvertAll(VkGlsl.ToOpaque);
+        return p.Code;
+    }
+
+    private static ProgLoaded Run(VkBackend? vk, byte pass, uint slot, uint form, ProgHosted? hosted)
+    {
         VulkanToolchain.Prepare();
-        uint code = RustHost.ProgLoad(vk?.Handle ?? 0, pass, slot, form, hosted, VkGlsl.ScalarBlocks, out string[] lost, out var opaques);
+        ProgLoaded p = RustHost.ProgLoad(vk?.Handle ?? 0, pass, slot, form, hosted, VkGlsl.ScalarBlocks);
         VulkanToolchain.DrainCacheDamage();
-        foreach (string name in lost) AlloyRenderer.NotePassShaderFallback(name);
-        fellBack = lost.Length > 0;
-        declared = opaques.ConvertAll(VkGlsl.ToOpaque);
-        return code;
+        foreach (string name in p.Lost) AlloyRenderer.NotePassShaderFallback(name);
+        return p;
+    }
+
+    /// <summary>Dispatch slot <paramref name="slot"/> of <paramref name="pass"/> made at <paramref name="at"/>, overrides
+    /// first.</summary>
+    internal static ProgLoaded Dispatch(VkBackend? vk, byte pass, uint slot, ProgAt at = default) => Run(vk, pass, slot, at.Form(owned: false), null);
+
+    /// <summary>The same as a pipeline the caller owns, the pass untouched: null in <see cref="ProgLoaded.Pipe"/> when
+    /// refused.</summary>
+    internal static ProgLoaded Owned(VkBackend? vk, byte pass, uint slot, ProgAt at = default)
+    {
+        ProgLoaded p = Run(vk, pass, slot, at.Form(owned: true), null);
+        vk?.WakeLinkerIfQueued();
+        return p;
     }
 
     /// <summary>Program <paramref name="id"/> of the GUI pass from two stages made here: a content pair's or a window's. False
@@ -42,14 +61,10 @@ internal static class SlotPrograms
 
     /// <summary>The shipped program of a slot as Vulkan GLSL, over <paramref name="hosted"/>'s text when given. Any thread.</summary>
     internal static VkProgramText Text(byte pass, uint slot, ProgHosted? hosted = null)
-        => VkGlsl.ToProgramText(RustHost.ProgSlotText(pass, slot, hosted, VkGlsl.ScalarBlocks));
+        => VkGlsl.ToProgramText(RustHost.ProgSlotText(pass, slot, RustHost.ProgPlain, hosted, live: false, VkGlsl.ScalarBlocks));
 
-    /// <summary>Compute stage <paramref name="cs"/> into slot <paramref name="slot"/> of pass <paramref name="pass"/>; empty
-    /// is a refusal, for good under <paramref name="last"/>. False when the slot did not take it.</summary>
-    internal static unsafe bool LoadCompute(VkBackend? vk, byte pass, byte slot, string label, byte[] cs, bool last)
-    {
-        if (RustHost.ProgTaker is { } take) return take(new ProgOffer(pass, slot, label, cs, [], last)) == 0;
-        fixed (byte* p = cs)
-            return RustHost.cxrs_alloy_program_load(vk?.Handle ?? 0, pass, slot, p, (nuint)cs.Length, null, 0, last ? (byte)1 : (byte)0) == 0;
-    }
+    /// <summary>The text of a dispatch slot made at <paramref name="at"/>: the shipped one, or, <paramref name="live"/> and on the
+    /// game's thread, what a load would build first.</summary>
+    internal static VkProgramText Text(byte pass, uint slot, ProgAt at, bool live = false)
+        => VkGlsl.ToProgramText(RustHost.ProgSlotText(pass, slot, at.Form(owned: false), null, live, VkGlsl.ScalarBlocks));
 }

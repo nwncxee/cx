@@ -85,7 +85,7 @@ public sealed unsafe partial class AlloyRenderer
         {
             a.LastTry = lastTry ? (byte)1 : (byte)0;
             RustHost.cxrs_alloy_ssr_arm(vk.Handle, &a, &r);
-            if (r.Status == RustHost.PassNeedPrograms) VkSsrLoad(vk, r.Need, r.DryGroup, log);
+            if (r.Status == RustHost.PassNeedPrograms) VkSsrLoad(vk, r.Need, r.DryGroup);
             else if (r.Status != RustHost.PassNeedRoom || !vk.MakeRoom((long)w * h * 64, ref evictions, ref lastTry)) break;
         }
         if (r.Status != RustHost.PassReady) return false;
@@ -185,96 +185,16 @@ public sealed unsafe partial class AlloyRenderer
         RustHost.cxrs_alloy_ssr_landed(arg, read ? (byte)1 : (byte)0, hit);
     }
 
-    /// <summary>The stages Rust asked for, built and handed over: each slot ends loaded or refused, so the next arm does
-    /// not ask again. The downsamplers take a content override of <c>cx_spd_c</c> first and fall back, logged, to the
-    /// embedded stage; the dry scan is compiled at Rust's <paramref name="dryGroup"/>. Cold: once per device and shader
-    /// reload.</summary>
-    private static void VkSsrLoad(VkBackend vk, byte need, int dryGroup, ExtenderLog log)
+    /// <summary>The stages Rust asked for: each slot ends loaded or refused, so the next arm does not ask again. The dry scan is
+    /// made at Rust's <paramref name="dryGroup"/>. Cold: once per device and shader reload.</summary>
+    private static void VkSsrLoad(VkBackend vk, byte need, int dryGroup)
     {
-        if ((need & (1 << RustHost.SsrSlotHiZ)) != 0)
-            VkSsrLoadSpd(vk, RustHost.SsrSlotHiZ, "vk ssr hi-Z", SpdHiZText, true, log);
-        if ((need & (1 << RustHost.SsrSlotHiZHalf)) != 0)
-            VkSsrLoadSpd(vk, RustHost.SsrSlotHiZHalf, "vk ssr hi-Z half", VkSsrHiZHalfText, false, log);
-        if ((need & (1 << RustHost.SsrSlotMip)) != 0)
-            VkSsrLoadSpd(vk, RustHost.SsrSlotMip, "vk ssr colour chain", t => t, true, log);
-        if ((need & (1 << RustHost.SsrSlotDry)) != 0)
-            VkSsrLoadCs(vk, RustHost.SsrSlotDry, VkSsrDryText(dryGroup), "vk ssr dry scan", true, log);
+        foreach (byte slot in (ReadOnlySpan<byte>)[RustHost.SsrSlotHiZ, RustHost.SsrSlotHiZHalf, RustHost.SsrSlotMip, RustHost.SsrSlotDry])
+            if ((need & (1 << slot)) != 0) SlotPrograms.Dispatch(vk, RustHost.PassSsr, slot, new ProgAt(slot == RustHost.SsrSlotDry ? dryGroup : 0));
         foreach (byte slot in (ReadOnlySpan<byte>)[RustHost.SsrSlotTrace, RustHost.SsrSlotResolve, RustHost.SsrSlotHist])
             if ((need & (1 << slot)) != 0) SlotPrograms.Load(vk, RustHost.PassSsr, slot);
         vk.WakeLinkerIfQueued();   // a pipeline linked from libraries left its optimised link queued
     }
-
-    /// <summary>A downsampler into <paramref name="slot"/>: the override's text through <paramref name="shape"/> first,
-    /// then the embedded stage's. <paramref name="noted"/> counts an override that did not build as a pass's shader
-    /// fallback, as <see cref="VkSpdPipe"/> does.</summary>
-    private static void VkSsrLoadSpd(VkBackend vk, byte slot, string label, Func<string, string?> shape, bool noted, ExtenderLog log)
-    {
-        if (ShaderResource.Override(SpdCs, log) is { } over && shape(over) is { } text)
-        {
-            if (VkSsrLoadCs(vk, slot, text, label, false, log)) return;
-            log.Always($"AlloyRenderer: {label}'s {SpdCs} override did not build (logged above) -- building the embedded stage");
-            if (noted) NotePassShaderFallback(label);
-        }
-        VkSsrLoadCs(vk, slot, shape(ShaderStages.Source(SpdCs)) ?? "", label, true, log);
-    }
-
-    /// <summary><paramref name="text"/> compiled and loaded into Rust's <paramref name="slot"/>: false when it did not
-    /// compile or Rust refused it (for good under <paramref name="last"/>).</summary>
-    private static bool VkSsrLoadCs(VkBackend vk, byte slot, string text, string label, bool last, ExtenderLog log)
-    {
-        string error = "the stage's text has no base to replace";
-        byte[]? cs = text.Length == 0 ? null : VulkanToolchain.Compile(VkBackend.Translate(text), label, ShaderStage.Compute, out error);
-        if (cs == null) log.Always($"AlloyRenderer: {label} did not compile -- {error}");
-        return SlotPrograms.LoadCompute(vk, RustHost.PassSsr, slot, label, cs ?? [], last);
-    }
-
-    /// <summary>The half-resolution hi-Z: the SPD hi-Z <paramref name="src"/> whose base reduces the full-res depth by a
-    /// 2x2 max straight into half-res level 0, for the coarser block details that never read the full-res level; null
-    /// when the text has no base of the stock shape to replace.</summary>
-    private static string? VkSsrHiZHalfText(string src)
-    {
-        const string oldBase = "CxV CxBase(ivec2 p, ivec2 sz)\n{\n    float d = texelFetch(uSrc, p, 0).r;\n    return (uNf.x + d * (uNf.y - uNf.x)) / (uNf.x * uNf.y);\n}";
-        const string newBase = "CxV CxInvZ(float d) { return (uNf.x + d * (uNf.y - uNf.x)) / (uNf.x * uNf.y); }\n"
-                             + "CxV CxBase(ivec2 p, ivec2 sz)\n"
-                             + "{\n"
-                             + "    ivec2 lim = textureSize(uSrc, 0) - ivec2(1);\n"
-                             + "    ivec2 sp = p * 2;\n"
-                             + "    return max(max(CxInvZ(texelFetch(uSrc, min(sp, lim), 0).r),\n"
-                             + "                   CxInvZ(texelFetch(uSrc, min(sp + ivec2(1, 0), lim), 0).r)),\n"
-                             + "               max(CxInvZ(texelFetch(uSrc, min(sp + ivec2(0, 1), lim), 0).r),\n"
-                             + "                   CxInvZ(texelFetch(uSrc, min(sp + ivec2(1, 1), lim), 0).r)));\n"
-                             + "}";
-        string hi = SpdHiZText(src).Replace("\r\n", "\n");
-        return hi.Contains(oldBase, StringComparison.Ordinal) ? hi.Replace(oldBase, newBase, StringComparison.Ordinal) : null;
-    }
-
-    /// <summary>The dry scan at <paramref name="group"/>: does any texel of the record carry a reflective weight above
-    /// the threshold under the roughness cap? One word ORed into the ring's device word.</summary>
-    private static string VkSsrDryText(int group)
-        => VkGlsl.Version
-         + $"layout(local_size_x = {group}, local_size_y = {group}) in;\n"
-         + "layout(binding = 0) uniform sampler2D uRecN;\n"
-         + "layout(binding = 1) uniform sampler2D uRecW;\n"
-         + $"layout(std430, binding = {SsboSlots.ReadbackOut}) writeonly buffer CxReadbackOut {{ uint uOut[]; }};\n"
-         + "layout(push_constant) uniform CxSsrDryPush { float uCap; };\n"
-         + "shared uint sHit;\n"
-         + "void main()\n"
-         + "{\n"
-         + "    if (gl_LocalInvocationIndex == 0u) sHit = 0u;\n"
-         + "    barrier();\n"
-         + "    ivec2 p = ivec2(gl_GlobalInvocationID.xy), sz = textureSize(uRecW, 0);\n"
-         + "    if (all(lessThan(p, sz)) && sHit == 0u)\n"
-         + "    {\n"
-         + "        vec3 w = texelFetch(uRecW, p, 0).rgb;\n"
-         + "        if (max(w.r, max(w.g, w.b)) > 0.005)\n"
-         + "        {\n"
-         + "            vec4 r = texelFetch(uRecN, p, 0);\n"
-         + "            if (r.w > 0.0 && r.z < uCap) atomicOr(sHit, 1u);\n"
-         + "        }\n"
-         + "    }\n"
-         + "    barrier();\n"
-         + "    if (gl_LocalInvocationIndex == 0u && sHit != 0u) atomicOr(uOut[0], 1u);\n"
-         + "}\n";
 
     /// <summary>The world edge and a camera cut: the reflection history shows another place, so the next frame's
     /// resolve stands alone, and the dry ring's answers another view.</summary>

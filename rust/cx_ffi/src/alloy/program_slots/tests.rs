@@ -20,7 +20,7 @@ fn taken(b: P16GlslBuf) -> Vec<u8> {
 
 #[test]
 fn bad_arguments_are_refused() {
-    let mut two = [P16GlslBuf::default(); 2];
+    let mut two = ProgOut::default();
     let mut out = P16GlslBuf::default();
     let bad = HostedIn { fs: BAD_TEXT, images: NONE, native: 0 };
     let odd = null::<HostedIn>().wrapping_byte_add(1);
@@ -28,15 +28,19 @@ fn bad_arguments_are_refused() {
         assert_eq!(cxrs_prog_load(null(), POST_STACK, 0, PLAIN, null(), 0, null_mut()), BAD);
         assert_eq!(cxrs_prog_load(null(), POST_STACK, 0, PLAIN, null(), 0, &mut two), BAD, "no device");
         assert_eq!(cxrs_prog_load(null(), POST_STACK, 0, 0, null(), 0, &mut two), BAD, "no such form");
+        let (sided, owned) = (0x0008_00ff, 0x3ff);
+        assert_eq!(cxrs_prog_load(null(), POST_STACK, 0, sided, null(), 0, &mut two), BAD, "only a dispatch takes a side");
+        assert_eq!(cxrs_prog_load(null(), POST_STACK, 0, owned, null(), 0, &mut two), BAD, "only a dispatch is owned");
+        assert_eq!(cxrs_prog_load(null(), cx_alloy::PASS_CULL, 0, PLAIN, &bad, 0, &mut two), BAD, "a dispatch hosts nothing");
         assert_eq!(cxrs_prog_load(null(), POST_STACK, 4, PLAIN, &bad, 0, &mut two), BAD);
         assert_eq!(cxrs_prog_load(null(), POST_STACK, 4, PLAIN, odd, 0, &mut two), BAD);
         assert_eq!(cxrs_prog_load_interface(null(), 9, null(), null(), 0, 0), BAD);
         assert_eq!(cxrs_prog_load_interface(null(), 9, &[NONE, BAD_TEXT, NONE], null(), 0, 0), BAD);
         assert_eq!(cxrs_prog_load_interface(null(), 9, &[NONE; 3], null(), 4, 0), BAD);
         assert_eq!(cxrs_prog_load_interface(null(), 9, &[NONE; 3], null(), 0, 0), BAD, "no device");
-        assert_eq!(cxrs_prog_slot_text(POST_STACK, 0, null(), 0, null_mut()), 0);
-        assert_eq!(cxrs_prog_slot_text(POST_STACK, 99, null(), 0, &mut out), 0);
-        assert_eq!(cxrs_prog_slot_text(POST_STACK, 4, &bad, 0, &mut out), 0);
+        assert_eq!(cxrs_prog_slot_text(POST_STACK, 0, PLAIN, null(), 0, null_mut()), 0);
+        assert_eq!(cxrs_prog_slot_text(POST_STACK, 99, PLAIN, null(), 0, &mut out), 0);
+        assert_eq!(cxrs_prog_slot_text(POST_STACK, 4, PLAIN, &bad, 0, &mut out), 0);
         assert_eq!(cxrs_prog_stage_units(null(), null(), 0, 6, &mut out), 0);
         assert_eq!(cxrs_prog_stage_units(&[BAD_TEXT, NONE], null(), 0, 6, &mut out), 0);
         assert_eq!(cxrs_prog_stage_units(&[NONE, NONE], null(), 0, 6, null_mut()), 0);
@@ -46,7 +50,7 @@ fn bad_arguments_are_refused() {
         assert_eq!(cxrs_prog_weighted(&[NONE, BAD_TEXT], 1, 0, &mut out), 0);
         assert_eq!(cxrs_prog_weighted(&[NONE, NONE], 1, 0, null_mut()), 0);
     }
-    assert!(out.ptr.is_null() && two.iter().all(|b| b.ptr.is_null()));
+    assert!(out.ptr.is_null() && [two.lost, two.declared, two.layout].iter().all(|b| b.ptr.is_null()));
 }
 
 #[test]
@@ -66,7 +70,7 @@ fn a_native_stages_images_cross_as_lines() {
 #[test]
 fn texts_cross_by_slot() {
     let mut out = P16GlslBuf::default();
-    assert_eq!(unsafe { cxrs_prog_slot_text(POST_STACK, 2, null(), 0, &mut out) }, 1);
+    assert_eq!(unsafe { cxrs_prog_slot_text(POST_STACK, 2, PLAIN, null(), 0, &mut out) }, 1);
     assert!(taken(out).len() > 500);
     let clash = "uniform sampler2D uSrc;\nuniform sampler2D uHdr;\n";
     assert_eq!(unsafe { cxrs_prog_shared_unit(clash.as_ptr(), clash.len(), &mut out) }, 1);

@@ -263,7 +263,7 @@ public sealed unsafe partial class AlloyRenderer
         // the layer's readers are done with the blended range: additive takes it as GL does after DecalLayer.End
         VkRange add = fwd with { DepthMask = false, Decal = DecalLayer.ModeNone };
         bool disp = false, hdrDisplayed = false, needForwardPass = true;
-        bool wantDisp = !_capturing && viz == 0 && _gOpaqueEnd < _gBlendEnd && VkHdrSpaceReady(vk, log);
+        bool wantDisp = !_capturing && viz == 0 && _gOpaqueEnd < _gBlendEnd && VkHdrSpaceReady(vk);
         if (oit)
         {
             bool oitDisp = wantDisp && OitPass.Viz == 0;
@@ -497,26 +497,17 @@ public sealed unsafe partial class AlloyRenderer
 
     /// <summary>Is Rust's in-place HDR colour-space bracket there on <paramref name="vk"/>: its text is compiled, at the
     /// side Rust asks for, the first time it is wanted (again after a shader reload).</summary>
-    internal static bool VkHdrSpaceReady(VkBackend vk, ExtenderLog log)
+    internal static bool VkHdrSpaceReady(VkBackend vk)
     {
         RustAlloyHdrSpaceOut o = default;
         uint inv = (uint)Math.Max(vk.Caps.MaxComputeInvocations, 0);
         if (RustHost.cxrs_alloy_hdr_space_arm(vk.Handle, inv, &o) == RustHost.PassNeedPrograms)
         {
-            const string label = "vk hdr space bracket";
-            byte[]? cs = CX.Graphics.VulkanToolchain.Compile(VkBackend.Translate(VkHdrSpaceText(o.Group)), label, ShaderStage.Compute, out string error);
-            if (cs == null) log.Always($"AlloyRenderer: {label} did not compile -- {error}");
-            cs ??= [];
-            fixed (byte* p = cs)
-                RustHost.cxrs_alloy_program_load(vk.Handle, RustHost.PassHdrSpace, RustHost.HdrSpaceSlot, p, (nuint)cs.Length, null, 0, 1);
+            SlotPrograms.Dispatch(vk, RustHost.PassHdrSpace, RustHost.HdrSpaceSlot, new ProgAt(o.Group));
             RustHost.cxrs_alloy_hdr_space_arm(vk.Handle, inv, &o);
         }
         return o.Status == RustHost.PassReady;
     }
-
-    /// <summary>The colour-space bracket at workgroup side <paramref name="group"/>, in Vulkan GLSL.</summary>
-    private static string VkHdrSpaceText(int group)
-        => ShaderStages.WithDefine(RustHost.ShdTokens(ShaderSource.Get("cx_hdrspace_cs.glsl")), $"CX_HDRSPACE_GROUP {group}");
 
     /// <summary>Convert <paramref name="hdr"/> in place between linear HDR and display-encoded values (Rust's record).</summary>
     internal static void VkHdrSpaceDispatch(VkBackend vk, CommandList cl, ImageId hdr, int w, int h, bool toDisplay)

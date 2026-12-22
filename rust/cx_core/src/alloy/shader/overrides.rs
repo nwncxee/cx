@@ -5,6 +5,7 @@
 use alloc::collections::BTreeMap;
 use alloc::format;
 use alloc::string::String;
+use alloc::vec::Vec;
 
 use super::Log;
 use super::source::{content, expand, get};
@@ -49,6 +50,11 @@ pub trait Source {
     /// The text to swap in for the embedded library `resref`.
     fn library(&mut self, resref: &str) -> Option<String> {
         self.shd(resref).text()
+    }
+
+    /// The bytes of `<resref>.shd` where [`Self::shd`] answered [`Lookup::Module`]; `None` while modules are not taken.
+    fn module(&mut self, _resref: &str) -> Option<Vec<u8>> {
+        None
     }
 
     /// Holds back the chain's own log lines, or lets them out again. What was set before.

@@ -39,7 +39,7 @@ internal struct MotionCamBlock
 internal static unsafe class MotionVectors
 {
     /// <summary><c>cx_alloy::motion::SLOT_CAMERA</c>.</summary>
-    private const byte SlotCamera = 0;
+    internal const byte SlotCamera = 0;
 
     /// <summary>A record's rounds, as <c>SsaoPassVk</c>'s: a program load, the evictions, the last try, the record.</summary>
     private const int MaxRounds = 72;
@@ -126,7 +126,7 @@ internal static unsafe class MotionVectors
                     cl.EndLabel();
                     return true;
                 case RustHost.PassNeedPrograms:
-                    LoadPrograms(vk, o.Need, log);
+                    LoadPrograms(vk, o.Need);
                     break;
                 case RustHost.PassNeedRoom:
                     if (!vk.MakeRoom((long)f.W * f.H * 4, ref evictions, ref lastTry)) return false;
@@ -141,37 +141,13 @@ internal static unsafe class MotionVectors
         return false;
     }
 
-    /// <summary>The camera stage compiled and handed over; an empty pair for a text that did not compile, which Rust
-    /// marks refused. Embedded only: the stage is no <c>.shd</c> override point. Cold: once per device and reload.</summary>
-    private static void LoadPrograms(VkBackend vk, byte need, ExtenderLog log)
+    /// <summary>The camera stage into its slot. Embedded only: the stage is no <c>.shd</c> override point. Cold: once per
+    /// device and reload.</summary>
+    private static void LoadPrograms(VkBackend vk, byte need)
     {
         if ((need & (1 << SlotCamera)) == 0) return;
-        Compile(log, out byte[] v, out byte[] f);
-        fixed (byte* pa = v) fixed (byte* pb = f)
-            RustHost.cxrs_alloy_program_load(vk.Handle, RustHost.PassMotion, SlotCamera, pa, (nuint)v.Length, pb, (nuint)f.Length, 1);
+        SlotPrograms.Dispatch(vk, RustHost.PassMotion, SlotCamera);
         vk.WakeLinkerIfQueued();
-    }
-
-    /// <summary>The camera stage's program.</summary>
-    internal static VkProgramText CameraText() => VkGlsl.Translate(PostChain.FullscreenVs, CameraFs, VkPrograms.Units);
-
-    private static bool Compile(ExtenderLog log, out byte[] vs, out byte[] fs)
-    {
-        const string Label = "vk camera velocity";
-        vs = []; fs = [];
-        VkProgramText t = CameraText();
-        if (t.Error != null) { log.Always($"MotionVectors: {Label} did not translate -- {t.Error}"); return false; }
-        if (t.Loose.Count > 0)
-        {
-            log.Always($"MotionVectors: {Label} declares {t.Loose.Count} loose uniforms ({t.Loose[0].Name} first) -- "
-                     + "the pass fills the CxMotionCam block alone");
-            return false;
-        }
-        byte[]? v = VulkanToolchain.Compile(VkBackend.Translate(t.Vs), $"{Label} vs", ShaderStage.Vertex, out string ve);
-        byte[]? f = VulkanToolchain.Compile(VkBackend.Translate(t.Fs), $"{Label} fs", ShaderStage.Fragment, out string fe);
-        if (v == null || f == null) { log.Always($"MotionVectors: {Label} did not compile -- {(v == null ? ve : fe)}"); return false; }
-        vs = v; fs = f;
-        return true;
     }
 
     internal static string Stats(int frames)

@@ -3,5 +3,6 @@
 //! modules [`build`] makes.
 
 pub mod build;
+pub mod dispatch;
 pub mod slots;
 pub mod source;

@@ -43,7 +43,7 @@ internal static partial class GpuGolden
 
     private static void AoAccumSelfCheck(VkBackend vk, Checker check, ExtenderLog log)
     {
-        PipelineId accum = SsaoPassVk.AccumPipeline(vk, log);
+        PipelineId accum = new(SlotPrograms.Owned(vk, RustHost.PassSsao, SsaoPassVk.SlotAccumulate).Pipe);
         SamplerId linear = vk.CreateSampler(new SamplerDesc(Filter.Linear, Filter.Linear, MipMode.None, Wrap.Clamp));
         check.Expect(!accum.IsNull && !linear.IsNull, "the accumulator golden's stage and sampler build for the device");
         if (accum.IsNull || linear.IsNull) { vk.Destroy(accum); vk.Destroy(linear); return; }

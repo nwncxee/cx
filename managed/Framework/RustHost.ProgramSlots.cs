@@ -23,6 +23,41 @@ internal sealed record ProgHosted(string Fs, string? Images = null);
 /// not compile, and whether it is the last text there is.</summary>
 internal readonly record struct ProgOffer(byte Pass, uint Slot, string Label, byte[] Vs, byte[] Fs, bool Last);
 
+/// <summary>How a load went (<c>ProgOut</c>, <c>cx_ffi/src/alloy/program_slots.rs</c>).</summary>
+[StructLayout(LayoutKind.Sequential)]
+internal struct RustProgOut
+{
+    public RustP16GlslBuf Lost, Declared, Layout;
+    public uint Pipe;
+    public byte External;
+}
+
+/// <summary>What a dispatch's text is made at: the workgroup's side, for one that takes it, and whether the device runs wave
+/// operations and packs the bloom's levels.</summary>
+internal readonly record struct ProgAt(int Side = 0, bool Wave = false, bool Packed = false)
+{
+    /// <summary>The form a load takes for it (<c>cx_alloy::programs::slots::Form</c>), its program a pipeline of the caller's
+    /// when <paramref name="owned"/>.</summary>
+    internal uint Form(bool owned) => (uint)(Side | (Wave ? 0x1000 : 0) | (Packed ? 0x2000 : 0)) << 16 | (owned ? 0x3ffu : RustHost.ProgPlain);
+}
+
+/// <summary>How a load went.</summary>
+internal sealed class ProgLoaded
+{
+    /// <summary>0, the pass's refusal or <see cref="RustHost.ProgNothing"/>.</summary>
+    public uint Code;
+    /// <summary>The name each lost override is counted under.</summary>
+    public string[] Lost = [];
+    /// <summary>What a hosted stage's program or a dispatch's declares.</summary>
+    public RustP16GlslProgram Declares = new();
+    /// <summary>A dispatch's loose block: its bytes, then each loose uniform's offset and size; empty for none.</summary>
+    public int[] Layout = [];
+    /// <summary>The pipeline, under a form that hands it over.</summary>
+    public uint Pipe;
+    /// <summary>The dispatch is an override's or an author's module.</summary>
+    public bool External;
+}
+
 /// <summary>The passes' program slots in Rust (<c>cx_alloy::programs::slots</c>). A load, and the callbacks it makes, is the
 /// game thread's; the rest runs on any.</summary>
 public static unsafe partial class RustHost
@@ -30,16 +65,16 @@ public static unsafe partial class RustHost
     /// <summary>A load's answer for a slot with no text for this module (<c>slots::NOTHING</c>).</summary>
     internal const uint ProgNothing = 0x100;
 
-    private const uint ProgScalarBlocks = 1;
+    private const uint ProgScalarBlocks = 1, ProgTextLive = 2;
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern uint cxrs_prog_load(nint dev, byte pass, uint slot, uint variant, RustProgHostedIn* hosted, uint flags, RustP16GlslBuf* outTwo);
+    private static extern uint cxrs_prog_load(nint dev, byte pass, uint slot, uint variant, RustProgHostedIn* hosted, uint flags, RustProgOut* outLoaded);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern uint cxrs_prog_load_interface(nint dev, uint id, RustShdText* texts, byte* units, nuint unitsLen, uint flags);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern byte cxrs_prog_slot_text(byte pass, uint slot, RustProgHostedIn* hosted, uint flags, RustP16GlslBuf* outText);
+    private static extern byte cxrs_prog_slot_text(byte pass, uint slot, uint variant, RustProgHostedIn* hosted, uint flags, RustP16GlslBuf* outText);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern byte cxrs_prog_stage_units(RustShdText* texts, byte* units, nuint unitsLen, uint storage, RustP16GlslBuf* outUnits);
@@ -112,26 +147,25 @@ public static unsafe partial class RustHost
     /// view's front-distance (<paramref name="front"/>) or accumulation pass.</summary>
     internal static uint ProgWeightedForm(uint of, bool front) => of << 16 | (front ? 0x1ffu : 0x2ffu);
 
-    /// <summary>Loads slot <paramref name="slot"/> of pass <paramref name="pass"/>: 0, the pass's refusal or
-    /// <see cref="ProgNothing"/>. <paramref name="lost"/>: the name each lost override is counted under.
-    /// <paramref name="declared"/>: what the hosted stage's program declares.</summary>
-    internal static uint ProgLoad(nint dev, byte pass, uint slot, uint form, ProgHosted? hosted, bool scalarBlocks,
-                                  out string[] lost, out List<RustP16GlslOpaque> declared)
+    /// <summary>Loads slot <paramref name="slot"/> of pass <paramref name="pass"/> in form <paramref name="form"/>.</summary>
+    internal static ProgLoaded ProgLoad(nint dev, byte pass, uint slot, uint form, ProgHosted? hosted, bool scalarBlocks)
     {
-        RustP16GlslBuf* two = stackalloc RustP16GlslBuf[2];
-        two[0] = two[1] = default;
+        RustProgOut o = default;
         byte[] fs = Encoding.UTF8.GetBytes(hosted?.Fs ?? ""), images = Encoding.UTF8.GetBytes(hosted?.Images ?? "");
         uint code;
         fixed (byte* f = fs) fixed (byte* i = images)
         {
             var h = new RustProgHostedIn { Fs = Lend(f, fs), Images = Lend(i, images), Native = hosted?.Images != null ? (byte)1 : (byte)0 };
-            code = cxrs_prog_load(dev, pass, slot, form, hosted != null ? &h : null, scalarBlocks ? ProgScalarBlocks : 0, two);
+            code = cxrs_prog_load(dev, pass, slot, form, hosted != null ? &h : null, scalarBlocks ? ProgScalarBlocks : 0, &o);
         }
-        string names = TakeP16GlslString(two[0]);
-        declared = UnpackProgram(TakeP16GlslBytes(two[1])).Opaques;
+        string names = TakeP16GlslString(o.Lost);
+        byte[] declared = TakeP16GlslBytes(o.Declared), layout = TakeP16GlslBytes(o.Layout);
         ShdRethrow();
-        lost = names.Split('\n', StringSplitOptions.RemoveEmptyEntries);
-        return code;
+        return new ProgLoaded
+        {
+            Code = code, Lost = names.Split('\n', StringSplitOptions.RemoveEmptyEntries), Declares = UnpackProgram(declared),
+            Layout = MemoryMarshal.Cast<byte, int>(layout).ToArray(), Pipe = o.Pipe, External = o.External != 0,
+        };
     }
 
     /// <summary>Loads interface program <paramref name="id"/> from the two stages given: 0 or the refusal.</summary>
@@ -148,8 +182,9 @@ public static unsafe partial class RustHost
         return code;
     }
 
-    /// <summary>The shipped program of a slot as Vulkan GLSL, over <paramref name="hosted"/>'s fragment text when given.</summary>
-    internal static RustP16GlslProgram ProgSlotText(byte pass, uint slot, ProgHosted? hosted, bool scalarBlocks)
+    /// <summary>The shipped program of a slot in form <paramref name="form"/> as Vulkan GLSL, over <paramref name="hosted"/>'s
+    /// fragment text when given; for a dispatch under <paramref name="live"/> what a load would build first.</summary>
+    internal static RustP16GlslProgram ProgSlotText(byte pass, uint slot, uint form, ProgHosted? hosted, bool live, bool scalarBlocks)
     {
         RustP16GlslBuf buf = default;
         byte[] fs = Encoding.UTF8.GetBytes(hosted?.Fs ?? ""), images = Encoding.UTF8.GetBytes(hosted?.Images ?? "");
@@ -157,7 +192,7 @@ public static unsafe partial class RustHost
         fixed (byte* f = fs) fixed (byte* i = images)
         {
             var h = new RustProgHostedIn { Fs = Lend(f, fs), Images = Lend(i, images), Native = hosted?.Images != null ? (byte)1 : (byte)0 };
-            known = cxrs_prog_slot_text(pass, slot, hosted != null ? &h : null, scalarBlocks ? ProgScalarBlocks : 0, &buf) != 0;
+            known = cxrs_prog_slot_text(pass, slot, form, hosted != null ? &h : null, (scalarBlocks ? ProgScalarBlocks : 0) | (live ? ProgTextLive : 0), &buf) != 0;
         }
         byte[] packed = TakeP16GlslBytes(buf);
         ShdRethrow();

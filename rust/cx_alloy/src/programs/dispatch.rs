@@ -1,0 +1,311 @@
+//! Which dispatch each pass's compute slot holds, and loading it: the override, then the shipped stage, each resolved
+//! ([`cx_core::alloy::shader::dispatch`]), built and offered to the pass in turn until it takes one ([`climb`]).
+//!
+//! **Thread:** the game's, but for [`text`]. **Locks:** as [`super::slots`].
+
+use alloc::format;
+use alloc::string::String;
+use alloc::vec;
+use alloc::vec::Vec;
+
+use cx_core::alloy::pass::{hdr_space, ssr};
+use cx_core::alloy::shader::Log;
+use cx_core::alloy::shader::authored::{self, Kind};
+use cx_core::alloy::shader::dispatch::{self, At, Dispatch, From, Made, Plain, Resolved, Text, Who};
+use cx_core::alloy::shader::program::DeviceOpts;
+use cx_core::graphics::vk::glsl::GlslProgramOut;
+use cx_core::graphics::vk::glsl::types::{GLSL_LOOSE_BINDING, VK_UNIFORM_BASE};
+use cx_core::graphics::vk::spirv::{MemberLayout, STORAGE_UNIFORM, reflect_block};
+use cx_vk::error::Refusal;
+use cx_vk::types::{PipelineId, ShaderKind};
+
+use super::build::Compiler;
+use super::slots;
+use super::source::{self as chain, HostLog, with_chain, with_chain_if_here};
+use crate::device::PassDevice;
+use crate::{
+    PASS_BLOOM, PASS_CASTER_GATHER, PASS_CULL, PASS_HDR_SPACE, PASS_MOTION, PASS_SSAO, PASS_SSR,
+};
+use crate::{bloom, caster_gather, cull, motion, ssao, status};
+
+/// The dispatch slot `slot` of `pass` holds; `None` for one that is not a slot of the kind loaded here.
+pub fn find(pass: u8, slot: u32) -> Option<Dispatch> {
+    const FULLSCREEN: &str = "cx_fullscreen_v";
+    let at = u8::try_from(slot).ok()?;
+    let plain = |who, label, plain| Dispatch::plain(who, label, "", plain);
+    Some(match (pass, at) {
+        (PASS_CULL, cull::SLOT_CULL) => Dispatch::plain(Who::Cull, "CullPassVk frustum cull", "cx_cull_c", Plain::File),
+        (PASS_CULL, cull::SLOT_SORT) => {
+            Dispatch::plain(Who::Cull, "CullPassVk back-to-front rank sort", "cx_cullsort_c", Plain::File)
+        }
+        (PASS_CULL, cull::SLOT_HIZ_FIRST) => {
+            Dispatch::plain(Who::Cull, "CullPassVk hi-Z first level", "cx_hiz_c", Plain::Defined("CX_HIZ_FIRST"))
+        }
+        (PASS_CULL, cull::SLOT_HIZ) => Dispatch::plain(Who::Cull, "CullPassVk hi-Z level", "cx_hiz_c", Plain::File),
+        (PASS_CASTER_GATHER, caster_gather::SLOT_VIEW) => {
+            plain(Who::Gather, "CasterGatherVk caster cull", Plain::CasterCull { layers: false })
+        }
+        (PASS_CASTER_GATHER, caster_gather::SLOT_LAYER) => {
+            plain(Who::Gather, "CasterGatherVk layered caster cull", Plain::CasterCull { layers: true })
+        }
+        (PASS_HDR_SPACE, hdr_space::SLOT_SPACE) => {
+            Dispatch::plain(Who::Renderer, "vk hdr space bracket", "cx_hdrspace_cs", Plain::Sided("CX_HDRSPACE_GROUP"))
+        }
+        (PASS_BLOOM, bloom::SLOT_CHAIN) => {
+            Dispatch { label: "bloom compute", file: "cx_bloom_cs", who: Who::Bloom, made: Made::Bloom }
+        }
+        (PASS_MOTION, motion::SLOT_CAMERA) => {
+            Dispatch::pair(Who::Motion, "vk camera velocity", FULLSCREEN, "cx_motioncam_f", false)
+        }
+        (PASS_SSAO, ssao::SLOT_VISIBILITY) => {
+            Dispatch::pair(Who::Ssao, "vk SSAO visibility", "cx_post_vs", "cx_ssao_fs", true)
+        }
+        (PASS_SSAO, ssao::SLOT_BLUR) => Dispatch::pair(Who::Ssao, "vk SSAO blur", "cx_post_vs", "cx_ssaoblur_fs", true),
+        (PASS_SSAO, ssao::SLOT_ACCUMULATE) => {
+            Dispatch::pair(Who::Ssao, "vk SSAO accumulate", FULLSCREEN, "cx_aoaccum_f", false)
+        }
+        (PASS_SSAO, ssao::SLOT_HALF_DEPTH) => plain(Who::Ssao, "vk ssao half depth", Plain::HalfDepth),
+        (PASS_SSR, ssr::SLOT_HIZ) => Dispatch::chained("vk ssr hi-Z", SPD, Plain::HiZ, true),
+        (PASS_SSR, ssr::SLOT_HIZ_HALF) => Dispatch::chained("vk ssr hi-Z half", SPD, Plain::HiZHalf, false),
+        (PASS_SSR, ssr::SLOT_MIP) => Dispatch::chained("vk ssr colour chain", SPD, Plain::File, true),
+        (PASS_SSR, ssr::SLOT_DRY) => plain(Who::Renderer, "vk ssr dry scan", Plain::DryScan),
+        _ => return None,
+    })
+}
+
+/// The single-pass downsampler.
+const SPD: &str = "cx_spd_c";
+
+/// What the host fills and binds of a dispatch it records itself.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Layout {
+    /// The loose block's bytes, rounded to 16; 0 for none.
+    pub bytes: i32,
+    /// Its members, one for each loose uniform the translation declares; empty for no block.
+    pub members: Vec<MemberLayout>,
+}
+
+impl Layout {
+    /// The loose block `spirv` lays out for `t`; none for an author's module that keeps no such block.
+    pub fn of(t: &GlslProgramOut, spirv: &[u8]) -> Self {
+        let words: Vec<u32> = spirv.chunks_exact(4).map(|c| u32::from_le_bytes([c[0], c[1], c[2], c[3]])).collect();
+        let mut members = vec![MemberLayout { offset: 0, size: 0 }; t.loose.len()];
+        let at = VK_UNIFORM_BASE + GLSL_LOOSE_BINDING;
+        let r = reflect_block(&words, STORAGE_UNIFORM, 0, at, members.len(), &mut members);
+        if r.found == 0 { Self::default() } else { Self { bytes: r.block_bytes, members } }
+    }
+
+    /// Where the member `name` of `t` starts; -1 for a block without it.
+    pub fn offset(&self, t: &GlslProgramOut, name: &str) -> i32 {
+        t.loose.iter().zip(&self.members).find(|(l, _)| l.name == name).map_or(-1, |(_, m)| m.offset)
+    }
+}
+
+/// What a pass is offered: a compute stage in `a`, or a pair's two. Empty for a text that did not build.
+#[derive(Clone, Copy, Debug)]
+pub struct Offer<'a> {
+    pub label: &'a str,
+    pub a: &'a [u8],
+    pub b: &'a [u8],
+    pub declares: &'a GlslProgramOut,
+    pub layout: &'a Layout,
+    /// There is no other text after it, so a refusal is for good.
+    pub last: bool,
+}
+
+/// How a load went.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Loaded {
+    /// 0, or the refusal code the pass answered last.
+    pub code: u32,
+    /// How many overrides were lost on the way, each counted under the dispatch's label.
+    pub lost: u32,
+    /// It is an override's, or an author's module: it may write every pixel regardless of who reads it.
+    pub external: bool,
+    /// The program the caller owns, where it asked for one.
+    pub pipe: PipelineId,
+    pub declares: GlslProgramOut,
+    pub layout: Layout,
+}
+
+/// A text's modules.
+struct Built {
+    a: Vec<u8>,
+    b: Vec<u8>,
+    authored: bool,
+}
+
+/// The author's module when `text` has one that can stand in for a stage of `kind`; either way it is said.
+fn module(d: &Dispatch, text: &Text, label: &str, kind: Kind, t: &GlslProgramOut, log: &mut dyn Log) -> Option<Vec<u8>> {
+    let (m, file) = (text.module.as_ref()?, d.file);
+    if let Some(why) = authored::refusal(m, kind, &t.opaques) {
+        log.always(&format!(
+            "shader override: {file}.shd is a SPIR-V module Alloy REFUSES -- {why}. {label} builds from the stage this \
+             extender ships; see docs/shader-overrides.md"
+        ));
+        return None;
+    }
+    log.always(&format!(
+        "shader override: {file}.shd is a SPIR-V module Alloy accepts ({} bytes) -- it IS {label}, and none of the text \
+         machinery ran for it",
+        m.len()
+    ));
+    Some(m.clone())
+}
+
+/// Builds `t`, `text`'s translation; `Err` is what the log says after the dispatch's label. Any thread: it takes no
+/// resource chain.
+fn build(d: &Dispatch, text: &Text, t: &GlslProgramOut, with: &dyn Compiler, log: &mut dyn Log) -> Result<Built, String> {
+    if let Some(e) = &t.error {
+        return Err(format!("did not translate -- {e}"));
+    }
+    if let Some(why) = d.loose(t) {
+        return Err(why);
+    }
+    let label = d.label;
+    let mut one = |src: &str, name: &str, kind, stands: Option<Kind>| {
+        if let Some(m) = stands.and_then(|k| module(d, text, name, k, t, log)) {
+            return Ok((m, true));
+        }
+        with.compile(&src.replace("gl_VertexID", "gl_VertexIndex"), name, kind).map(|m| (m, false))
+    };
+    let refused = |e| format!("did not compile -- {e}");
+    if matches!(d.made, Made::Pair { .. }) {
+        // both are compiled whatever the first one's fate, so a second build of either finds it cached
+        let v = one(&t.vs, &format!("{label} vs"), ShaderKind::Vertex, None);
+        let f = one(&t.fs, &format!("{label} fs"), ShaderKind::Fragment, Some(Kind::Fragment));
+        let (a, (b, authored)) = (v.map_err(refused)?.0, f.map_err(refused)?);
+        return Ok(Built { a, b, authored });
+    }
+    if t.cs.is_empty() {
+        return Err(refused("the stage's text has no base to replace".into()));
+    }
+    let (a, authored) = one(&t.cs, label, ShaderKind::Compute, Some(Kind::Compute)).map_err(refused)?;
+    Ok(Built { a, b: Vec::new(), authored })
+}
+
+/// Offers `d`'s texts through `take` until one is taken: `next`'s for [`From::Chain`], then, when that was an override's
+/// and is lost, its text for [`From::Shipped`]. The pass is always told when there is nothing more to try.
+pub fn climb(
+    d: &Dispatch,
+    next: &mut dyn FnMut(From, &mut dyn Log) -> Resolved,
+    device: DeviceOpts,
+    with: &dyn Compiler,
+    take: &mut dyn FnMut(&Offer) -> u8,
+    log: &mut dyn Log,
+) -> Loaded {
+    let (who, label) = (d.who.name(), d.label);
+    let mut out = Loaded { code: u32::from(Refusal::BadArg.code()), ..Loaded::default() };
+    let (none, empty) = (GlslProgramOut::default(), Layout::default());
+    let nothing = |last| Offer { label, a: &[], b: &[], declares: &none, layout: &empty, last };
+    let mut told = false;
+    for from in [From::Chain, From::Shipped] {
+        let r = next(from, log);
+        out.lost += u32::from(r.stood_down);
+        let Some(text) = r.text else { break };
+        let last = !text.over;
+        let t = dispatch::translate(d, &text, device);
+        match build(d, &text, &t, with, log) {
+            Ok(b) => {
+                let layout = Layout::of(&t, &b.a);
+                told |= last;
+                out.code = u32::from(take(&Offer { label, a: &b.a, b: &b.b, declares: &t, layout: &layout, last }));
+                if out.code == 0 {
+                    if matches!(d.made, Made::Held { told: true, .. } | Made::Scatter) {
+                        let (members, opaques) = (layout.members.len(), t.opaques.len());
+                        log.info(&format!(
+                            "{who}: {label} is built -- {members} loose members, {opaques} declarations"
+                        ));
+                    }
+                    (out.external, out.declares, out.layout) = (text.over || b.authored, t, layout);
+                    return out;
+                }
+            }
+            Err(why) => {
+                log.always(&format!("{who}: {label} {why}"));
+                if !last && d.offers_nothing() {
+                    out.code = u32::from(take(&nothing(false)));
+                }
+            }
+        }
+        if last {
+            break;
+        }
+        log.always(&d.lost());
+        out.lost += u32::from(d.counts());
+    }
+    if !told {
+        out.code = u32::from(take(&nothing(true)));
+    }
+    out
+}
+
+/// Hands one program to the pass, or to the seam when it is set; with neither a device nor a seam it is refused.
+fn hand(dev: Option<&impl PassDevice>, pass: u8, slot: u32, o: &Offer) -> u8 {
+    if let Some(code) = slots::seam(pass, slot, o.label, o.a, o.b, o.last) {
+        return code;
+    }
+    let Some(dev) = dev else { return Refusal::BadArg.code() };
+    let Ok(slot) = u8::try_from(slot) else { return status::BAD_SLOT };
+    crate::load_program(dev, pass, slot, o)
+}
+
+/// Makes a pipeline of `o` for a caller that owns it, as the pass's own load would.
+fn own(dev: Option<&impl PassDevice>, pass: u8, slot: u32, o: &Offer, pipe: &mut PipelineId) -> u8 {
+    if let Some(code) = slots::seam(pass, slot, o.label, o.a, o.b, o.last) {
+        return code;
+    }
+    let refused = Refusal::BadArg.code();
+    let Some(dev) = dev.filter(|_| !o.a.is_empty()) else { return refused };
+    let made = if o.b.is_empty() {
+        dev.compute(o.a, o.label)
+    } else {
+        ssao::build(dev, slot as u8, o.a, o.b).filter(|_| pass == PASS_SSAO).ok_or(Refusal::BadArg)
+    };
+    match made {
+        Ok(p) => {
+            *pipe = p;
+            0
+        }
+        Err(r) => r.code(),
+    }
+}
+
+/// Loads dispatch slot `slot` of `pass` made at `at`, into its pass or, `owned`, as a pipeline of the caller's.
+pub fn load(
+    dev: Option<&impl PassDevice>,
+    (pass, slot): (u8, u32),
+    at: At,
+    owned: bool,
+    device: DeviceOpts,
+    with: &dyn Compiler,
+) -> Loaded {
+    let refused = |code: u8| Loaded { code: u32::from(code), ..Loaded::default() };
+    if !slots::may_load(dev) {
+        return refused(Refusal::BadArg.code());
+    }
+    let Some(d) = find(pass, slot) else { return refused(status::BAD_SLOT) };
+    let sizes = chain::sizes();
+    let mut next = |from, log: &mut dyn Log| {
+        with_chain(false, |c| dispatch::resolve(&d, at, from, &sizes, c, log))
+    };
+    let mut pipe = PipelineId::NULL;
+    let mut take = |o: &Offer| if owned { own(dev, pass, slot, o, &mut pipe) } else { hand(dev, pass, slot, o) };
+    let out = climb(&d, &mut next, device, with, &mut take, &mut HostLog);
+    Loaded { pipe, ..out }
+}
+
+/// Dispatch slot `slot` of `pass` made at `at` and out of `from`, as Vulkan GLSL; an error in its place says why there is
+/// none. Any thread: off the game's the chain is empty.
+pub fn text(pass: u8, slot: u32, at: At, from: From, device: DeviceOpts) -> Option<GlslProgramOut> {
+    let d = find(pass, slot)?;
+    let sizes = chain::sizes();
+    let r = with_chain_if_here(false, |c| dispatch::resolve(&d, at, from, &sizes, c, &mut HostLog));
+    Some(match r.text {
+        Some(t) => dispatch::translate(&d, &t, device),
+        None => GlslProgramOut { error: Some("record contract".into()), ..GlslProgramOut::default() },
+    })
+}
+
+#[cfg(test)]
+mod tests;

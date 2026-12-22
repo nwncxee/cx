@@ -242,7 +242,7 @@ internal static unsafe partial class PostChainVk
                     vk.WakeLinkerIfQueued();   // the fragment chain makes its pipelines as it records
                     return LevelImg(s, 0);
                 case RustHost.PassNeedPrograms:
-                    if ((o.Need & 1 << RustHost.BloomSlotChain) != 0) LoadChain(vk, s.BloomFmt, o.Group, log);
+                    if ((o.Need & 1 << RustHost.BloomSlotChain) != 0) SlotPrograms.Dispatch(vk, RustHost.PassBloom, RustHost.BloomSlotChain, BloomAt(s.BloomFmt, o.Group));
                     if ((o.Need & 1 << RustHost.BloomSlotDown) != 0) SlotPrograms.Load(vk, RustHost.PassBloom, RustHost.BloomSlotDown);
                     if ((o.Need & 1 << RustHost.BloomSlotUp) != 0) SlotPrograms.Load(vk, RustHost.PassBloom, RustHost.BloomSlotUp);
                     break;
@@ -336,58 +336,13 @@ internal static unsafe partial class PostChainVk
         return p;
     }
 
-    /// <summary>The defines that hand <c>cx_bloom_cs</c> the tile the dispatch counts groups by and, where the
-    /// levels are packed, the storage qualifier that agrees with them.</summary>
-    private const string BloomGroupDefine = "CX_BLOOM_GROUP", BloomPackedDefine = "CX_BLOOM_PACKED";
+    /// <summary>The define <c>cx_bloom_cs</c> is built with where the levels are packed, for the storage qualifier that agrees
+    /// with them.</summary>
+    private const string BloomPackedDefine = "CX_BLOOM_PACKED";
 
-    /// <summary><c>cx_bloom_cs</c> for one device, built with the tile <paramref name="group"/> Rust counts its groups by
-    /// and the storage qualifier of the levels' format <paramref name="fmt"/>, and handed to Rust. The override is read
-    /// here rather than left to the pipeline, since the defines have to reach the text that is built; one that does not
-    /// take its group from the define, or that does not build, falls back to the embedded stage, logged. Cold: once per
-    /// device, shader reload and tile.</summary>
-    internal static void LoadChain(VkBackend vk, Format fmt, int group, ExtenderLog log)
-    {
-        string embedded = ShaderStages.Source(PostChain.ShdBloomCs);
-        string over = ShaderResource.Override(PostChain.ShdBloomCs, log) ?? embedded;
-        if (!ReferenceEquals(over, embedded) && !over.Contains(BloomGroupDefine, StringComparison.Ordinal))
-        {
-            log.Always($"PostChainVk: the compute bloom's {PostChain.ShdBloomCs} override names no {BloomGroupDefine} -- a group "
-                     + "size of its own covers part of each level and leaves the rest unwritten, so the embedded stage builds");
-            AlloyRenderer.NotePassShaderFallback("bloom compute");
-            over = embedded;
-        }
-        if (fmt == PackedColour.Packed && !over.Contains(BloomPackedDefine, StringComparison.Ordinal))
-        {
-            log.Always($"PostChainVk: the compute bloom's {PostChain.ShdBloomCs} override names no {BloomPackedDefine} -- the "
-                     + "levels are packed on this device and a storage qualifier that disagrees with them stores nothing "
-                     + "defined, so the embedded stage builds");
-            AlloyRenderer.NotePassShaderFallback("bloom compute");
-            over = embedded;
-        }
-        bool stock = ReferenceEquals(over, embedded);
-        if (LoadCs(vk, BloomText(over, fmt, group), stock, log) || stock) return;
-        log.Always($"PostChainVk: the compute bloom's {PostChain.ShdBloomCs} override did not build (logged above) -- building the embedded stage");
-        AlloyRenderer.NotePassShaderFallback("bloom compute");
-        LoadCs(vk, BloomText(embedded, fmt, group), true, log);
-    }
-
-    /// <summary><paramref name="text"/> compiled and loaded into Rust's chain slot; empty SPIR-V for a text that did
-    /// not compile, which Rust takes as refused (for good under <paramref name="last"/>).</summary>
-    private static bool LoadCs(VkBackend vk, string text, bool last, ExtenderLog log)
-    {
-        const string Label = "bloom compute";
-        byte[]? cs = VulkanToolchain.Compile(VkBackend.Translate(text), Label, ShaderStage.Compute, out string error);
-        if (cs == null) log.Always($"PostChainVk: {Label} did not compile -- {error}");
-        return SlotPrograms.LoadCompute(vk, RustHost.PassBloom, RustHost.BloomSlotChain, Label, cs ?? [], last);
-    }
-
-    /// <summary><paramref name="src"/> with the tile and, where the levels are packed, the qualifier spliced in. A
-    /// qualifier that disagrees with the view makes the store undefined, so the define follows the image.</summary>
-    internal static string BloomText(string src, Format fmt, int group)
-    {
-        string t = ShaderStages.WithDefine(src, $"{BloomGroupDefine} {group}");
-        return fmt == PackedColour.Packed ? ShaderStages.WithDefine(t, $"{BloomPackedDefine} 1") : t;
-    }
+    /// <summary>What the bloom's chain is built at: the tile <paramref name="group"/> Rust counts its groups by, and whether the
+    /// levels' format <paramref name="fmt"/> is the packed one.</summary>
+    internal static ProgAt BloomAt(Format fmt, int group) => new(group, Packed: fmt == PackedColour.Packed);
 
     /// <summary>The attachment format a post draw into <paramref name="into"/> renders: the image's own (the screen's
     /// is the window's 8-bit format), half-float for an image the device does not know.</summary>
@@ -400,8 +355,8 @@ internal static unsafe partial class PostChainVk
     {
         var check = new Checker(log, "PostChainVk.SelfCheck");
         string src = ShaderStages.Source(PostChain.ShdBloomCs);
-        string packed = BloomText(src, PackedColour.Packed, 16);
-        string wide = BloomText(src, PackedColour.Wide, 16);
+        string packed = SlotPrograms.Text(RustHost.PassBloom, RustHost.BloomSlotChain, BloomAt(PackedColour.Packed, 16)).Cs;
+        string wide = SlotPrograms.Text(RustHost.PassBloom, RustHost.BloomSlotChain, BloomAt(PackedColour.Wide, 16)).Cs;
         check.Expect(packed.Contains($"#define {BloomPackedDefine} ", StringComparison.Ordinal)
                   && !wide.Contains($"#define {BloomPackedDefine} ", StringComparison.Ordinal),
             $"the compute bloom is built with {BloomPackedDefine} where the levels are {PackedColour.Packed} and without "

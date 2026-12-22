@@ -11,6 +11,7 @@ use alloc::vec::Vec;
 
 use cx_core::alloy::pass::highlight as hl;
 use cx_core::alloy::shader::Log;
+use cx_core::alloy::shader::dispatch::At;
 use cx_core::alloy::shader::program::DeviceOpts;
 use cx_core::alloy::shader::slots::{self, Hosted, Ladder, Made, Rung, Slot, StageImage};
 use cx_core::alloy::shader::tokens::Sizes;
@@ -92,23 +93,38 @@ pub fn find(pass: u8, slot: u32) -> Option<Slot> {
 /// Which form of a slot's program is wanted.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Form {
-    Plain,
+    /// The slot's own, a dispatch's made at `At`.
+    Plain(At),
+    /// A dispatch slot's program as a pipeline the caller owns, its pass untouched.
+    Owned(At),
     /// The interface program `of` as a model view's front-distance (`front`) or accumulation pass, in a slot of its own.
     Weighted { of: u32, front: bool },
 }
 
 impl Form {
-    /// From the shim's word: every attachment (`0xff`), then 1 the front-distance and 2 the accumulation pass of the
-    /// interface program in the high half.
+    /// From the shim's word: `0xff` the slot's own, `0x3ff` a pipeline of the caller's, both with [`at`]'s half above;
+    /// `0x1ff` the front-distance and `0x2ff` the accumulation pass of the interface program in the high half.
     pub const fn of(word: u32) -> Option<Self> {
-        let of = word >> 16;
-        match word & 0xffff {
-            0xff if of == 0 => Some(Self::Plain),
-            0x1ff => Some(Self::Weighted { of, front: true }),
-            0x2ff => Some(Self::Weighted { of, front: false }),
+        let high = word >> 16;
+        match (word & 0xffff, at(high)) {
+            (0xff, Some(at)) => Some(Self::Plain(at)),
+            (0x3ff, Some(at)) => Some(Self::Owned(at)),
+            (0x1ff, _) => Some(Self::Weighted { of: high, front: true }),
+            (0x2ff, _) => Some(Self::Weighted { of: high, front: false }),
             _ => None,
         }
     }
+}
+
+/// What a dispatch's text is made at, from the shim's half word: the workgroup's side, then a bit for a device with wave
+/// operations and one for packed bloom levels.
+const fn at(half: u32) -> Option<At> {
+    const WAVE: u32 = 0x1000;
+    const PACKED: u32 = 0x2000;
+    if half & !(0xfff | WAVE | PACKED) != 0 {
+        return None;
+    }
+    Some(At { side: half & 0xfff, wave: half & WAVE != 0, packed: half & PACKED != 0 })
 }
 
 /// How a load went.
@@ -215,15 +231,17 @@ pub fn set_taker(f: Option<TakeFn>) {
     SHIM.lock().taker = f;
 }
 
+/// What the seam answers for a program; `None` while it is not set.
+pub(super) fn seam(pass: u8, slot: u32, l: &str, v: &[u8], s: &[u8], last: bool) -> Option<u8> {
+    let f = SHIM.lock().taker?;
+    // SAFETY: the shim's callback reads each text for its length, for the call only
+    Some(unsafe { f(pass, slot, l.as_ptr(), l.len(), v.as_ptr(), v.len(), s.as_ptr(), s.len(), u8::from(last)) })
+}
+
 /// Hands one program to the pass, or to the seam when it is set; with neither a device nor a seam it is refused.
 fn hand(dev: Option<&impl PassDevice>, pass: u8, slot: u32, src: &reflect::Source, accum: bool, last: bool) -> u8 {
-    let seam = SHIM.lock().taker;
-    if let Some(f) = seam {
-        let (l, v, s) = (src.label, src.vs, src.fs);
-        // SAFETY: the shim's callback reads each text for its length, for the call only
-        return unsafe {
-            f(pass, slot, l.as_ptr(), l.len(), v.as_ptr(), v.len(), s.as_ptr(), s.len(), u8::from(last))
-        };
+    if let Some(code) = seam(pass, slot, src.label, src.vs, src.fs, last) {
+        return code;
     }
     let Some(dev) = dev else { return Refusal::BadArg.code() };
     if pass == PASS_GUI {
@@ -233,26 +251,22 @@ fn hand(dev: Option<&impl PassDevice>, pass: u8, slot: u32, src: &reflect::Sourc
 }
 
 /// Whether a load may run at all: on the game's thread, with a device or the seam to take it.
-fn may_load(dev: Option<&impl PassDevice>) -> bool {
+pub(super) fn may_load(dev: Option<&impl PassDevice>) -> bool {
     chain::on_game_thread() && (dev.is_some() || SHIM.lock().taker.is_some())
 }
 
-/// Loads slot `slot` of `pass` in `form`: the overrides first, then, said, the shipped text. `hosted` is the text of the post
-/// stack's hosted stage.
+/// Loads slot `slot` of `pass`: the overrides first, then, said, the shipped text. `hosted` is the text of the post stack's
+/// hosted stage.
 pub fn load(
     dev: Option<&impl PassDevice>,
     pass: u8,
     slot: u32,
-    form: Form,
     hosted: Option<Hosted>,
     device: DeviceOpts,
 ) -> Loaded {
     let refused = |code| Loaded { code, ..Loaded::default() };
     if !may_load(dev) {
         return refused(BAD);
-    }
-    if let Form::Weighted { of, front } = form {
-        return if pass == PASS_GUI { weighted(dev, slot, of, front, device, &Shaderc) } else { refused(BAD) };
     }
     let Some(s) = find(pass, slot) else { return refused(u32::from(status::BAD_SLOT)) };
     let sizes = chain::sizes();
@@ -277,7 +291,20 @@ pub fn load(
     out
 }
 
-/// A weighted variant of interface program `of` in slot `id`; [`NOTHING`] when that one has no stages to make it from.
+/// Interface program `of` in slot `id` as a model view's weighted pass; [`NOTHING`] when it has no stages to make one from.
+pub fn load_weighted(
+    dev: Option<&impl PassDevice>,
+    id: u32,
+    of: u32,
+    front: bool,
+    device: DeviceOpts,
+) -> Loaded {
+    if !may_load(dev) {
+        return Loaded { code: BAD, ..Loaded::default() };
+    }
+    weighted(dev, id, of, front, device, &Shaderc)
+}
+
 fn weighted(
     dev: Option<&impl PassDevice>,
     id: u32,
@@ -346,4 +373,4 @@ pub fn text(pass: u8, slot: u32, hosted: Option<Hosted>, device: DeviceOpts) -> 
 }
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;

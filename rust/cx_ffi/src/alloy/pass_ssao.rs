@@ -8,7 +8,7 @@ use cx_vk::Device;
 use cx_vk::error::TextOut;
 use cx_vk::types::{BufferId, ImageId, PipelineId, Rect, SamplerId};
 
-use super::pass::{bytes_in, bytes_out, dev_in, out_ok};
+use super::pass::{bytes_out, dev_in, out_ok};
 
 /// Records the frame's estimate into the shared encoder with the live knobs, and answers what the shim does
 /// next in `*out` (a `cx_alloy::status` code, also returned): splice `out.bytes` with `cxrs_alloy_take`, load
@@ -91,19 +91,6 @@ pub unsafe extern "C" fn cxrs_alloy_ssao_history_follow(dev: *const Device, h0: 
         valid.write(u8::from(t.valid));
     }
     1
-}
-
-/// A pipeline for slot `slot` (`cx_alloy::ssao::SLOT_*`) the caller owns and destroys: the golden's. 0 when refused.
-///
-/// # Safety
-/// `dev` as [`dev_in`]; `a` and `b` valid for their lengths.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn cxrs_alloy_ssao_build(dev: *const Device, slot: u8, a: *const u8, a_len: usize, b: *const u8, b_len: usize) -> u32 {
-    let (Some(d), Some(a), Some(b)) = (unsafe { dev_in(dev) }, unsafe { bytes_in(a, a_len) }, unsafe { bytes_in(b, b_len) })
-    else {
-        return 0;
-    };
-    ssao::build(d, slot, a, b).map_or(0, |p| p.0)
 }
 
 /// The raw stage (and the blur, when `blur` is not 0) into `target` over `depth`, as the frame records them,
@@ -203,7 +190,6 @@ mod tests {
         unsafe { cxrs_alloy_ssao_view(0, core::ptr::null_mut()) };
         assert_eq!(unsafe { cxrs_alloy_ssao_stats(1, core::ptr::null_mut(), 4) }, 0);
         assert_eq!(unsafe { cxrs_alloy_ssao_history_follow(core::ptr::null(), 1, 2, core::ptr::null_mut(), core::ptr::null_mut()) }, 0);
-        assert_eq!(unsafe { cxrs_alloy_ssao_build(core::ptr::null(), 0, core::ptr::null(), 0, core::ptr::null(), 0) }, 0);
         assert_eq!(cxrs_alloy_ssao_abi_size(0), 232);
         assert_eq!(cxrs_alloy_ssao_abi_size(1), 12);
         assert_eq!(cxrs_alloy_ssao_abi_size(2), 8);

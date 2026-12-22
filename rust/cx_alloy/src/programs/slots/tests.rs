@@ -15,9 +15,9 @@ use crate::reflect::tests::bare;
 
 /// Refuses every text that holds one of `refuse`; anything else is a module that declares nothing. Keeps the names asked.
 #[derive(Default)]
-struct Picky {
-    refuse: Vec<&'static str>,
-    asked: RefCell<Vec<String>>,
+pub(crate) struct Picky {
+    pub refuse: Vec<&'static str>,
+    pub asked: RefCell<Vec<String>>,
 }
 
 impl Compiler for Picky {
@@ -143,22 +143,23 @@ fn every_shipped_slot_translates() {
 
 #[test]
 fn a_form_is_read_from_its_word() {
-    assert_eq!(Form::of(0xff), Some(Form::Plain));
+    assert_eq!(Form::of(0xff), Some(Form::Plain(At::default())));
+    assert_eq!(Form::of(0x1008_00ff), Some(Form::Plain(At { side: 8, wave: true, packed: false })));
+    assert_eq!(Form::of(0x2010_03ff), Some(Form::Owned(At { side: 16, wave: false, packed: true })));
     assert_eq!(Form::of(0x0005_01ff), Some(Form::Weighted { of: 5, front: true }));
     assert_eq!(Form::of(0x02ff), Some(Form::Weighted { of: 0, front: false }));
-    assert_eq!((Form::of(0), Form::of(0x3ff), Form::of(0x0001_00ff)), (None, None, None));
+    assert_eq!((Form::of(0), Form::of(0x4ff), Form::of(0x4000_00ff)), (None, None, None));
 }
 
 #[test]
 fn nothing_loads_without_a_device_or_off_the_games_thread() {
     let _g = TEST_SERIAL.lock().unwrap_or_else(|e| e.into_inner());
     let (dev, opts) = (FakeDevice::new(1), DeviceOpts::default());
-    let code = |dev, pass, form| load(dev, pass, 0, form, None, opts).code;
-    assert_eq!(code(None::<&FakeDevice>, PASS_BLOOM, Form::Plain), BAD);
-    assert_eq!(code(Some(&dev), PASS_BLOOM, Form::Weighted { of: 0, front: true }), BAD, "only the interface has them");
-    assert_eq!(code(Some(&dev), 255, Form::Plain), u32::from(status::BAD_SLOT));
+    let code = |dev, pass| load(dev, pass, 0, None, opts).code;
+    assert_eq!(code(None::<&FakeDevice>, PASS_BLOOM), BAD);
+    assert_eq!(code(Some(&dev), 255), u32::from(status::BAD_SLOT));
     std::thread::spawn(chain::claim_game_thread).join().unwrap();
-    assert_eq!(code(Some(&dev), PASS_BLOOM, Form::Plain), BAD);
+    assert_eq!(code(Some(&dev), PASS_BLOOM), BAD);
     assert_eq!(load_interface(Some(&dev), 9, "x", ("", ""), &BTreeMap::new(), opts), BAD);
     chain::claim_game_thread();
     assert_eq!(dev.live("shader"), 0);

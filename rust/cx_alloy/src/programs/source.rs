@@ -19,6 +19,7 @@ use cx_core::alloy::shader::Log;
 use cx_core::alloy::shader::overrides::{Cache, Lookup, Source, decode};
 use cx_core::alloy::shader::splice::{Gates, Region};
 use cx_core::alloy::shader::tokens::Sizes;
+use cx_core::alloy::tails::spirv_is_module;
 use cx_host::platform::image::current_thread_id;
 use cx_host::platform::sync::SpinMutex;
 use cx_host::runtime::log;
@@ -252,6 +253,11 @@ impl Source for Live {
             return self.shd(resref).text();
         }
         String::from_utf8(self.ask(KIND_LOOK, resref).bytes?).ok()
+    }
+
+    fn module(&mut self, resref: &str) -> Option<Vec<u8>> {
+        let got = self.ask(KIND_SHD, resref);
+        got.bytes.filter(|b| got.says & SAYS_MODULES != 0 && spirv_is_module(b))
     }
 
     fn hush(&mut self, quiet: bool) -> bool {

@@ -309,36 +309,14 @@ internal static unsafe class CullPassVk
         return true;
     }
 
-    /// <summary>The hi-Z fold, a level from the one before it.</summary>
-    internal static string HiZCs => ShaderSource.Get("cx_hiz_c.glsl");
-
-    /// <summary>The hi-Z fold's first level, which reads the depth itself.</summary>
-    internal static string HiZFirstCs => HiZCs.Replace(VkGlsl.Version, VkGlsl.Version + "#define CX_HIZ_FIRST\n");
-
-    /// <summary>The stages Rust asked for (<paramref name="need"/>, a bit per slot), compiled and handed over. The
-    /// stages are embedded, so each load is the last: Rust fails the cull (and says so once) on a refusal, empty
-    /// SPIR-V included. Cold: once per device.</summary>
-    private static bool Load(VkBackend vk, ExtenderLog log, byte need)
+    /// <summary>The stages Rust asked for (<paramref name="need"/>, a bit per slot). The stages are embedded, so each load is
+    /// the last: Rust fails the cull (and says so once) on a refusal. Cold: once per device.</summary>
+    private static bool Load(VkBackend vk, byte need)
     {
         bool ok = true;
-        if ((need & 1 << RustHost.CullSlotCull) != 0)
-            ok &= LoadStage(vk, RustHost.CullSlotCull, CullPass.CullCs, "CullPassVk frustum cull", log);
-        if ((need & 1 << RustHost.CullSlotSort) != 0)
-            ok &= LoadStage(vk, RustHost.CullSlotSort, CullPass.SortCs, "CullPassVk back-to-front rank sort", log);
-        if ((need & 1 << RustHost.CullSlotHiZFirst) != 0)
-            ok &= LoadStage(vk, RustHost.CullSlotHiZFirst, HiZFirstCs, "CullPassVk hi-Z first level", log);
-        if ((need & 1 << RustHost.CullSlotHiZ) != 0)
-            ok &= LoadStage(vk, RustHost.CullSlotHiZ, HiZCs, "CullPassVk hi-Z level", log);
+        foreach (byte slot in (ReadOnlySpan<byte>)[RustHost.CullSlotCull, RustHost.CullSlotSort, RustHost.CullSlotHiZFirst, RustHost.CullSlotHiZ])
+            if ((need & 1 << slot) != 0) ok &= SlotPrograms.Dispatch(vk, RustHost.PassCull, slot).Code == 0;
         return ok;
-    }
-
-    private static bool LoadStage(VkBackend vk, byte slot, string glsl, string label, ExtenderLog log)
-    {
-        byte[]? spirv = VulkanToolchain.Compile(VkBackend.Translate(glsl), label, ShaderStage.Compute, out string error);
-        if (spirv == null) log.Always($"CullPassVk: {label} did not compile -- {error}");
-        spirv ??= [];
-        fixed (byte* p = spirv)
-            return RustHost.cxrs_alloy_program_load(vk.Handle, RustHost.PassCull, slot, p, (nuint)spirv.Length, null, 0, 1) == 0;
     }
 
     /// <summary>One operation run to its answer into <paramref name="cl"/>: stages loaded and room made as Rust asks,
@@ -375,7 +353,7 @@ internal static unsafe class CullPassVk
                     if (r.Binds > 0) VkBindTally.Count(VkBindBy.Compute, r.Binds);
                     break;
                 }
-                if (st == RustHost.PassNeedPrograms && _s.Log is { } log && Load(vk, log, r.Need)) continue;
+                if (st == RustHost.PassNeedPrograms && _s.Log != null && Load(vk, r.Need)) continue;
                 if (st == RustHost.PassNeedRoom && vk.MakeRoom(r.Room, ref evictions, ref lastTry)) continue;
                 break;
             }
