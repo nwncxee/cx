@@ -110,8 +110,7 @@ jobs:
             mkdir -p build
             rust_key=$(bash tools/rust-key.sh)
             . tools/cargo-src.sh
-            cargo build --manifest-path rust/Cargo.toml --target-dir build/rust-target "${CX_CARGO_SRC[@]}" --release --offline --quiet -p cx_ffi "${CX_CARGO_SHIP[@]}"
-            cargo rustc --manifest-path rust/Cargo.toml --target-dir build/rust-target "${CX_CARGO_SRC[@]}" --release --offline --quiet -p cx_ffi "${CX_CARGO_SHIP[@]}" --lib --crate-type cdylib "${CX_CDYLIB_LINK[@]}"
+            cx_cargo_ship_linux
             cp build/rust-target/release/libcx_rs.a build/libcx_rs.a
             cp build/rust-target/release/libcx_rs.so build/libcxrs.so
             echo "$rust_key" > build/libcx_rs.a.key
