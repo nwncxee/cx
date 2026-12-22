@@ -694,13 +694,6 @@ public sealed unsafe partial class AlloyRenderer
         AddPair(postVs, ShaderStages.Source(SsaoPass.ShdSsaoFs), VkPrograms.Units, "vk SSAO visibility");
         AddPair(postVs, ShaderStages.Source(SsaoPass.ShdSsaoBlurFs), VkPrograms.Units, "vk SSAO blur");
         AddPair(PostChain.FullscreenVs, SsaoPass.AccumFs, VkPrograms.Units, "vk SSAO accumulate");
-        VkProgramText under = WorldDepth.Translate(ShaderResource.Tokens(postVs),
-            ShaderResource.Tokens(ShaderSource.Get(FluidWater.ShdUnderFs + ".glsl")), VkPrograms.Units);
-        if (under.Error == null)
-        {
-            batch.Add((VkBackend.Translate(under.Vs), "fluid underwater vs", ShaderStage.Vertex));
-            batch.Add((VkBackend.Translate(under.Fs), "fluid underwater fs", ShaderStage.Fragment));
-        }
         // Both coverage programs are embedded and use no content-stage images. Match
         // PostChainVk.Program's tokens and bindings without creating targets or touching history.
         void AddSkyCoverage(string file, string label)
