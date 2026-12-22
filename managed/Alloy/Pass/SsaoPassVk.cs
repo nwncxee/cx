@@ -202,6 +202,9 @@ internal static unsafe class SsaoPassVk
     private static bool Accum(ExtenderLog log, out byte[] vs, out byte[] fs)
         => Compile(null, PostChain.FullscreenVs, SsaoPass.AccumFs, "vk SSAO accumulate", log, out vs, out fs);
 
+    /// <summary>One of the pass's pairs translated.</summary>
+    internal static VkProgramText Text(string vs, string fs) => VkGlsl.Translate(vs, fs, VkPrograms.Units);
+
     /// <summary>One pair translated and compiled; false, logged and with both outputs empty for a text the
     /// toolchain refused or one that declares a loose uniform (every term of these stages is a <c>CxSsao</c>
     /// member: a loose one would be a block this pass never fills). <paramref name="fsRef"/> null: an embedded
@@ -209,7 +212,7 @@ internal static unsafe class SsaoPassVk
     private static bool Compile(string? fsRef, string vsSrc, string fsSrc, string label, ExtenderLog log, out byte[] vs, out byte[] fs)
     {
         vs = []; fs = [];
-        VkProgramText t = VkGlsl.Translate(vsSrc, fsSrc, VkPrograms.Units);
+        VkProgramText t = Text(vsSrc, fsSrc);
         if (t.Error != null) { log.Always($"SsaoPassVk: {label} did not translate -- {t.Error}"); return false; }
         if (t.Loose.Count > 0)
         {

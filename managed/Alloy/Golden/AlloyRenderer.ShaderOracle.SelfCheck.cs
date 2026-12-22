@@ -73,7 +73,7 @@ public sealed unsafe partial class AlloyRenderer
                   FluidWater.ShdWetCs, FluidWater.ShdPartCs, FluidWater.ShdBobCs, FogVolume.ShdLightCs, FogVolume.ShdSumCs, Weather.ShdSplashCs,
                   "cx_wx_scat_c", "cx_wx_int_c", "cx_wx_shel_c", "cx_wx_noise_c", "cx_wx_ripl_c", "cx_wx_snowdn_c", "cx_wx_snowblur_c"])
             yield return OracleDef(resref, null, log);
-        yield return Case.Compute("compute grass scatter", VkGlsl.TranslateCompute(ShaderResource.Tokens(GrassField.ScatterCs), GrassField.VkUnits));
+        yield return Case.Compute("compute grass scatter", VkGrassScatterText(out _));
     }
 
     /// <summary>The dispatches written in Vulkan GLSL, which only the backend's own respelling reaches.</summary>
@@ -102,53 +102,42 @@ public sealed unsafe partial class AlloyRenderer
         }
     }
 
-    private static Case OracleWorld(string name, string vs, string fs, bool tokens = true)
-        => Case.Pair(name, tokens ? WorldDepth.Translate(ShaderResource.Tokens(vs), ShaderResource.Tokens(fs), VkPrograms.Units)
-                                  : WorldDepth.Translate(vs, fs, VkPrograms.Units));
-
-    private static Case OracleScreen(string name, string vs, string fs, IReadOnlyDictionary<string, uint> units)
-        => Case.Pair(name, VkGlsl.Translate(vs, fs, units));
-
     /// <summary>The effect draws: halos, beams, particles, weather, storm, air, fluid, the bake, casters and SSAO.</summary>
     private static IEnumerable<Case> OracleEffects(ExtenderLog log)
     {
         (string vs, string fs) = Halos.VkTexts(log);
-        yield return Case.Pair("effect halos", WorldDepth.Translate(ShaderResource.Tokens(vs), ShaderResource.Tokens(fs), VkHaloUnits()));
-        yield return OracleWorld("effect highlight glow", ShaderSource.Get("cx_gobglow_v.glsl"), ShaderSource.Get("cx_gobglow_f.glsl"));
-        yield return OracleWorld("effect beams", Beams.VkVs, Beams.VkFs, tokens: false);
+        yield return Case.Pair("effect halos", VkHaloText(vs, fs));
+        yield return Case.Pair("effect highlight glow", VkGlowText());
+        yield return Case.Pair("effect beams", VkBeamText());
         yield return Case.Pair("effect particles", VkPartText());
         yield return Case.Pair("effect particle velocity", VkPartMotionText());
         foreach (bool snow in (bool[])[false, true])
         {
             (vs, fs) = Weather.VkTexts(snow, log);
-            yield return OracleWorld(snow ? "effect snow" : "effect rain", vs, fs);
+            yield return Case.Pair(snow ? "effect snow" : "effect rain", VkPrograms.Own(vs, fs));
             (string ts, string ms, fs) = Weather.VkMeshTexts(snow, log);
-            yield return Case.Mesh(snow ? "effect snow mesh" : "effect rain mesh",
-                                   VkGlsl.TranslateMesh(ShaderResource.Tokens(ts), ShaderResource.Tokens(ms), ShaderResource.Tokens(fs), VkPrograms.Units));
+            yield return Case.Mesh(snow ? "effect snow mesh" : "effect rain mesh", VkWxMeshText(ts, ms, fs));
         }
         (vs, fs) = Weather.VkSplashTexts(log);
-        yield return OracleWorld("effect splashes", vs, fs);
-        yield return OracleWorld("effect weather velocity", ShaderStages.AfterVersion(Weather.VkTexts(false, log).Vs, "#define CX_MOTION 1\n"), Weather.MotionFs);
+        yield return Case.Pair("effect splashes", VkPrograms.Own(vs, fs));
+        yield return Case.Pair("effect weather velocity", VkWxMotionText(Weather.VkTexts(false, log).Vs));
         string post = ShaderStages.Source(PostChain.ShdPostVs);
-        yield return OracleWorld("effect storm sky", post, ShaderStages.Source(Weather.ShdStormSkyFs));
-        yield return OracleWorld("effect storm bolts", ShaderStages.Source(Weather.ShdStormVs), ShaderStages.Source(Weather.ShdStormFs));
-        yield return OracleWorld("effect air particles", ShaderSource.Get(AirScene.PartVs + ".glsl"), ShaderSource.Get(AirScene.PartFs + ".glsl"));
-        yield return OracleWorld("effect air ribbons", ShaderSource.Get(AirScene.RibbonVs + ".glsl"), ShaderSource.Get(AirScene.RibbonFs + ".glsl"));
-        yield return OracleWorld("effect air dust up", ShaderSource.Get("cx_fullscreen_v.glsl"),
-                                 ShaderStages.WithDefine(ShaderSource.Get(AirScene.DustUpFs + ".glsl"), VkAirDiv));
-        yield return OracleWorld("effect fluid splash", ShaderSource.Get(FluidWater.ShdPartVs + ".glsl"), ShaderSource.Get(FluidWater.ShdPartFs + ".glsl"));
-        yield return OracleWorld("effect fluid underwater", post, ShaderSource.Get(FluidWater.ShdUnderFs + ".glsl"));
+        yield return Case.Pair("effect storm sky", VkPrograms.Own(post, ShaderStages.Source(Weather.ShdStormSkyFs)));
+        yield return Case.Pair("effect storm bolts", VkPrograms.Own(ShaderStages.Source(Weather.ShdStormVs), ShaderStages.Source(Weather.ShdStormFs)));
+        yield return Case.Pair("effect air particles", VkAirGfxText(AirScene.PartVs, AirScene.PartFs));
+        yield return Case.Pair("effect air ribbons", VkAirGfxText(AirScene.RibbonVs, AirScene.RibbonFs));
+        yield return Case.Pair("effect air dust up", VkAirGfxText("cx_fullscreen_v", AirScene.DustUpFs, VkAirDiv));
+        yield return Case.Pair("effect fluid splash", VkFluidSplashText());
+        yield return Case.Pair("effect fluid underwater", VkFluidUnderwaterText());
         VkProgramText bake = VkLmText(log, out string gs);
         yield return Case.Pair("effect lightmap bake", bake, gs);
-        var tex = new Dictionary<string, uint>(StringComparer.Ordinal) { ["uTex"] = 0 };
-        yield return OracleScreen("effect casters", CasterPass.CastLayerVs, CasterPass.CastFs, tex);
-        yield return OracleScreen("effect masked casters", CasterPass.CastLayerMaskVs, CasterPass.CastLayerMaskFs, tex);
-        yield return OracleScreen("effect ssao", post, ShaderStages.Source(SsaoPass.ShdSsaoFs), VkPrograms.Units);
-        yield return OracleScreen("effect ssao blur", post, ShaderStages.Source(SsaoPass.ShdSsaoBlurFs), VkPrograms.Units);
-        yield return OracleScreen("effect ssao accumulate", PostChain.FullscreenVs, SsaoPass.AccumFs, VkPrograms.Units);
-        yield return OracleScreen("effect camera velocity", PostChain.FullscreenVs, MotionVectors.CameraFs, VkPrograms.Units);
-        yield return OracleScreen("effect id view", ShaderSource.Get("cx_fullscreen_v.glsl"), IdTarget.VizFs,
-                                  new Dictionary<string, uint>(StringComparer.Ordinal) { ["uId"] = 0 });
+        yield return Case.Pair("effect casters", CasterPass.VkCastText(CasterPass.CastLayerVs, CasterPass.CastFs));
+        yield return Case.Pair("effect masked casters", CasterPass.VkCastText(CasterPass.CastLayerMaskVs, CasterPass.CastLayerMaskFs));
+        yield return Case.Pair("effect ssao", SsaoPassVk.Text(post, ShaderStages.Source(SsaoPass.ShdSsaoFs)));
+        yield return Case.Pair("effect ssao blur", SsaoPassVk.Text(post, ShaderStages.Source(SsaoPass.ShdSsaoBlurFs)));
+        yield return Case.Pair("effect ssao accumulate", SsaoPassVk.Text(PostChain.FullscreenVs, SsaoPass.AccumFs));
+        yield return Case.Pair("effect camera velocity", MotionVectors.CameraText());
+        yield return Case.Pair("effect id view", VkIdVizText());
     }
 
     private static Case OraclePostCase(string name, in PostChainVk.PostSource p, ExtenderLog log)

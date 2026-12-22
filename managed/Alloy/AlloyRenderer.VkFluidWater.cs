@@ -3244,16 +3244,17 @@ public sealed unsafe partial class AlloyRenderer
         => x.Tex == y.Tex && x.Blend == y.Blend && x.Cull == y.Cull && x.FlowMap.Image == y.FlowMap.Image
            && x.FlowMap.Sampler == y.FlowMap.Sampler && x.Flow == y.Flow && x.Tune == y.Tune && x.Matter == y.Matter;
 
+    /// <summary>The splash particles' program.</summary>
+    private static VkProgramText VkFluidSplashText()
+        => VkPrograms.Own(ShaderSource.Get(FluidWater.ShdPartVs + ".glsl"), ShaderSource.Get(FluidWater.ShdPartFs + ".glsl"));
+
     /// <summary>Ensure the ballistic splash particle graphics program exists and Rust holds it; Rust makes its pipeline
     /// the first frame it draws (<c>cx_alloy::fluid_fx</c>'s splash state).</summary>
     private static bool VkFluidSplashEnsure(VkBackend vk, VkFluidWaterState s, ExtenderLog log)
     {
         if (s.PartProg != null) return true;
         if (s.PartFailed) return false;
-        string vsSrc = ShaderResource.Tokens(ShaderSource.Get(FluidWater.ShdPartVs + ".glsl"));
-        string fsSrc = ShaderResource.Tokens(ShaderSource.Get(FluidWater.ShdPartFs + ".glsl"));
-        VkProgramText t = WorldDepth.Translate(vsSrc, fsSrc, VkPrograms.Units);
-        VkProg? p = VkBuild(vk, t, "fluid splash", false, log);
+        VkProg? p = VkBuild(vk, VkFluidSplashText(), "fluid splash", false, log);
         if (p != null)
         {
             LooseBlock.Resolve(p.Names, () =>
@@ -3482,16 +3483,17 @@ public sealed unsafe partial class AlloyRenderer
         VkFluidFxRecord(vk, null, c, s, s.UnderProg!, RustHost.FluidFxLens, -1, -1, c.ArenaUsed, 0, 0, warm: true);
     }
 
+    /// <summary>The underwater lens's program.</summary>
+    private static VkProgramText VkFluidUnderwaterText()
+        => VkPrograms.Own(ShaderStages.Source(PostChain.ShdPostVs), ShaderSource.Get(FluidWater.ShdUnderFs + ".glsl"));
+
     /// <summary>Ensure the fullscreen underwater and split-lens meniscus graphics program exists and Rust holds it; Rust
     /// makes its pipeline (<c>cx_alloy::fluid_fx</c>'s lens state).</summary>
     private static bool VkFluidUnderwaterEnsure(VkBackend vk, VkFluidWaterState s, ExtenderLog log)
     {
         if (s.UnderProg != null) return true;
         if (s.UnderFailed) return false;
-        string vsSrc = ShaderResource.Tokens(ShaderStages.Source(PostChain.ShdPostVs));
-        string fsSrc = ShaderResource.Tokens(ShaderSource.Get(FluidWater.ShdUnderFs + ".glsl"));
-        VkProgramText t = WorldDepth.Translate(vsSrc, fsSrc, VkPrograms.Units);
-        VkProg? p = VkBuild(vk, t, "fluid underwater", false, log);
+        VkProg? p = VkBuild(vk, VkFluidUnderwaterText(), "fluid underwater", false, log);
         if (p != null)
         {
             LooseBlock.Resolve(p.Names, () =>

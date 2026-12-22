@@ -134,10 +134,7 @@ public sealed unsafe partial class AlloyRenderer
                   (AirScene.RibbonVs, AirScene.RibbonFs, null, "air ribbons"),
                   ("cx_fullscreen_v", AirScene.DustUpFs, VkAirDiv, "air dust up")])
         {
-            string fsSrc = ShaderSource.Get(g.Fs + ".glsl");
-            if (g.Define != null) fsSrc = ShaderStages.WithDefine(fsSrc, g.Define);
-            VkProgramText gt = WorldDepth.Translate(ShaderResource.Tokens(ShaderSource.Get(g.Vs + ".glsl")),
-                                                    ShaderResource.Tokens(fsSrc), VkPrograms.Units);
+            VkProgramText gt = VkAirGfxText(g.Vs, g.Fs, g.Define);
             check.Expect(gt.Error == null, $"{g.Label} translates -- {gt.Error}");
             if (gt.Error != null) continue;
             byte[]? vsSpv = VulkanToolchain.Compile(VkBackend.Translate(gt.Vs), g.Label + " vs", ShaderStage.Vertex, out string ve);

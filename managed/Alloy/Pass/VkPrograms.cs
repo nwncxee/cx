@@ -211,6 +211,11 @@ internal static class VkPrograms
         return TranslateGl(id, t.Vs, t.Fs);
     }
 
+    /// <summary>A world pass's own pair translated as the world's programs are: its sizing tokens expanded, its depth
+    /// reversed and its samplers on the world's units, or on <paramref name="units"/>.</summary>
+    internal static VkProgramText Own(string vs, string fs, IReadOnlyDictionary<string, uint>? units = null)
+        => WorldDepth.Translate(ShaderResource.Tokens(vs), ShaderResource.Tokens(fs), units ?? Units);
+
     /// <summary>Translate pre-spliced GLSL stages from <see cref="GlText"/> for Vulkan.</summary>
     internal static VkProgramText TranslateGl(Id id, string vs, string fs)
         => WorldDepth.Translate(vs, fs, IsGrass(id) ? GrassField.VkUnits : Units, pull: Pulled(id));

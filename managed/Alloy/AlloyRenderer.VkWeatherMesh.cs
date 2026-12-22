@@ -111,11 +111,14 @@ public sealed unsafe partial class AlloyRenderer
         return true;
     }
 
+    /// <summary>A precipitation mesh program from its three stages' text.</summary>
+    private static VkProgramText VkWxMeshText(string ts, string ms, string fs)
+        => VkGlsl.TranslateMesh(ShaderResource.Tokens(ts), ShaderResource.Tokens(ms), ShaderResource.Tokens(fs), VkPrograms.Units);
+
     private static VkProg? BuildWxMeshStage(VkBackend vk, VkWxMeshState m, int k, string ts, string ms, string fs,
                                             string label, ExtenderLog log)
     {
-        VkProgramText t = VkGlsl.TranslateMesh(ShaderResource.Tokens(ts), ShaderResource.Tokens(ms), ShaderResource.Tokens(fs), VkPrograms.Units);
-        VkProg? p = VkBuildMesh(vk, t, label, log);
+        VkProg? p = VkBuildMesh(vk, VkWxMeshText(ts, ms, fs), label, log);
         if (p == null) return null;
         LooseBlock.Resolve(p.Names, () => m.L[k] = Weather.VkLocs());
         return p;

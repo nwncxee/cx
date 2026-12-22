@@ -111,13 +111,16 @@ public sealed unsafe partial class AlloyRenderer
         cl.EndRenderPass();
     }
 
+    /// <summary>The vis-ID view's program.</summary>
+    private static VkProgramText VkIdVizText()
+        => VkGlsl.Translate(ShaderSource.Get("cx_fullscreen_v.glsl"), IdTarget.VizFs, new Dictionary<string, uint>(StringComparer.Ordinal) { ["uId"] = 0 });
+
     /// <summary>The viz's own pipeline, built the first time the mode is asked for.</summary>
     private static bool VkIdVizMade(VkBackend vk, VkIdState s, ExtenderLog log)
     {
         if (!s.Viz.IsNull) return true;
         if (s.VizRefused) return false;
-        var units = new Dictionary<string, uint>(StringComparer.Ordinal) { ["uId"] = 0 };
-        VkProgramText t = VkGlsl.Translate(ShaderSource.Get("cx_fullscreen_v.glsl"), IdTarget.VizFs, units);
+        VkProgramText t = VkIdVizText();
         string ve = "", fe = "";
         byte[]? vs = t.Error == null ? CX.Graphics.VulkanToolchain.Compile(VkBackend.Translate(t.Vs), "vk id viz vs", ShaderStage.Vertex, out ve) : null;
         byte[]? fs = t.Error == null ? CX.Graphics.VulkanToolchain.Compile(VkBackend.Translate(t.Fs), "vk id viz fs", ShaderStage.Fragment, out fe) : null;

@@ -152,11 +152,14 @@ internal static unsafe class MotionVectors
         vk.WakeLinkerIfQueued();
     }
 
+    /// <summary>The camera stage's program.</summary>
+    internal static VkProgramText CameraText() => VkGlsl.Translate(PostChain.FullscreenVs, CameraFs, VkPrograms.Units);
+
     private static bool Compile(ExtenderLog log, out byte[] vs, out byte[] fs)
     {
         const string Label = "vk camera velocity";
         vs = []; fs = [];
-        VkProgramText t = VkGlsl.Translate(PostChain.FullscreenVs, CameraFs, VkPrograms.Units);
+        VkProgramText t = CameraText();
         if (t.Error != null) { log.Always($"MotionVectors: {Label} did not translate -- {t.Error}"); return false; }
         if (t.Loose.Count > 0)
         {

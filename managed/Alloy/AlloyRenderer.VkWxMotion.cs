@@ -89,11 +89,13 @@ public sealed unsafe partial class AlloyRenderer
         return p != null;
     }
 
+    /// <summary>The velocity program over the rain's vertex stage <paramref name="vs"/>.</summary>
+    private static VkProgramText VkWxMotionText(string vs)
+        => VkPrograms.Own(ShaderStages.AfterVersion(vs, "#define CX_MOTION 1\n"), Weather.MotionFs);
+
     private static VkProg? BuildWxMotionProg(VkBackend vk, VkWxState s, string vs, ExtenderLog log)
     {
-        string srcVs = ShaderStages.AfterVersion(vs, "#define CX_MOTION 1\n");
-        VkProgramText t = WorldDepth.Translate(ShaderResource.Tokens(srcVs), ShaderResource.Tokens(Weather.MotionFs), VkPrograms.Units);
-        VkProg? p = VkBuild(vk, t, "weather velocity", true, log);
+        VkProg? p = VkBuild(vk, VkWxMotionText(vs), "weather velocity", true, log);
         if (p == null) return null;
         VkWxState w = s;
         LooseBlock.Resolve(p.Names, () =>

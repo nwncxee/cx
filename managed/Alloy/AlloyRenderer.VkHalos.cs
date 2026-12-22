@@ -219,10 +219,12 @@ public sealed unsafe partial class AlloyRenderer
         return units;
     }
 
+    /// <summary>The halo program from its two stages' text.</summary>
+    private static VkProgramText VkHaloText(string vs, string fs) => VkPrograms.Own(vs, fs, VkHaloUnits());
+
     private static VkProg? BuildHaloProg(VkBackend vk, VkHaloState s, string vs, string fs, ExtenderLog log)
     {
-        VkProgramText t = WorldDepth.Translate(ShaderResource.Tokens(vs), ShaderResource.Tokens(fs), VkHaloUnits());
-        VkProg? p = VkBuild(vk, t, "halos", false, log);
+        VkProg? p = VkBuild(vk, VkHaloText(vs, fs), "halos", false, log);
         if (p == null) return null;
         LooseBlock.Resolve(p.Names, () =>
         {

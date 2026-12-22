@@ -530,6 +530,10 @@ public sealed unsafe partial class AlloyRenderer
     /// (only when the paired colour stage is itself embedded).</summary>
     internal static bool GrassAuxiliaryAllowsFallback(bool mainStageIsEmbedded) => mainStageIsEmbedded;
 
+    /// <summary>The scatter dispatch, translated from <paramref name="src"/>.</summary>
+    private static VkProgramText VkGrassScatterText(out string src)
+        => VkGlsl.TranslateCompute(src = ShaderResource.Tokens(GrassField.ScatterCs), GrassField.VkUnits);
+
     private static bool VkGrassAdvance(VkBackend vk, VkGrassState g, long deadlineTicks, ExtenderLog log)
     {
         const int DoneStep = 6;
@@ -542,8 +546,7 @@ public sealed unsafe partial class AlloyRenderer
                     if (g.Clamp.IsNull) g.Clamp = vk.CreateSampler(new SamplerDesc(Filter.Linear, Filter.Linear, MipMode.None, Wrap.Clamp));
                     // the blades read three channels of the ground and none of them negative, so it needs no alpha and no sign
                     if (g.GroundFmt == Format.Unknown) g.GroundFmt = PackedColour.Or16F(vk, GroundUse, PipeFeatures.Grass + "ground copy", log);
-                    string src = ShaderResource.Tokens(GrassField.ScatterCs);
-                    g.Scatter = VkDefCompile(vk, VkGlsl.TranslateCompute(src, GrassField.VkUnits), src, PipeFeatures.Grass + "scatter", log);
+                    g.Scatter = VkDefCompile(vk, VkGrassScatterText(out string src), src, PipeFeatures.Grass + "scatter", log);
                     if (g.Scatter != null)
                     {
                         VkGrassState s = g;

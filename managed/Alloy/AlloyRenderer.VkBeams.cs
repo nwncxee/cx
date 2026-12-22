@@ -132,14 +132,16 @@ public sealed unsafe partial class AlloyRenderer
         return VkWorldFlush(cl, c, arena0, colors, depth, w, h, indirect: false, phase: 0, writesDepth: false);
     }
 
+    /// <summary>The shafts' program, whose stages hold no sizing token.</summary>
+    private static VkProgramText VkBeamText() => WorldDepth.Translate(Beams.VkVs, Beams.VkFs, VkPrograms.Units);
+
     /// <summary>The program and its pipeline per arena format, made once per device; a refusal is said once and the
     /// shafts sit out.</summary>
     private static bool VkBeamEnsure(VkBackend vk, VkBeamState s, ExtenderLog log)
     {
         if (s.Tried) return s.Prog != null;
         s.Tried = true;
-        VkProgramText t = WorldDepth.Translate(Beams.VkVs, Beams.VkFs, VkPrograms.Units);
-        VkProg? p = VkBuild(vk, t, "beams", false, log);
+        VkProg? p = VkBuild(vk, VkBeamText(), "beams", false, log);
         if (p != null)
             LooseBlock.Resolve(p.Names, () =>
             {

@@ -494,12 +494,13 @@ public sealed unsafe partial class AlloyRenderer
     }
 
     private static VkProg? VkAirBuildGfx(VkBackend vk, string vs, string fs, string label, ExtenderLog log, string? fsDefine = null)
+        => VkBuild(vk, VkAirGfxText(vs, fs, fsDefine), label, false, log);
+
+    /// <summary>An air pass's draw program from the embedded stages <paramref name="vs"/> and <paramref name="fs"/>.</summary>
+    private static VkProgramText VkAirGfxText(string vs, string fs, string? fsDefine = null)
     {
         string fsSrc = ShaderSource.Get(fs + ".glsl");
-        if (fsDefine != null) fsSrc = ShaderStages.WithDefine(fsSrc, fsDefine);
-        VkProgramText t = WorldDepth.Translate(ShaderResource.Tokens(ShaderSource.Get(vs + ".glsl")),
-                                               ShaderResource.Tokens(fsSrc), VkPrograms.Units);
-        return VkBuild(vk, t, label, false, log);
+        return VkPrograms.Own(ShaderSource.Get(vs + ".glsl"), fsDefine == null ? fsSrc : ShaderStages.WithDefine(fsSrc, fsDefine));
     }
 
     /// <summary>Device check helper for golden verification: builds an air graphics program and destroys it cleanly.</summary>

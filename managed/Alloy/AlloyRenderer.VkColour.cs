@@ -677,46 +677,28 @@ public sealed unsafe partial class AlloyRenderer
         // Pure embedded compute stages for cull, caster gather and hi-Z.
         batch.Add((VkBackend.Translate(CullPass.CullCs), "CullPassVk frustum cull", ShaderStage.Compute));
         batch.Add((VkBackend.Translate(CullPass.SortCs), "CullPassVk back-to-front rank sort", ShaderStage.Compute));
-        string hiz = ShaderSource.Get("cx_hiz_c.glsl");
-        batch.Add((VkBackend.Translate(hiz.Replace(VkGlsl.Version, VkGlsl.Version + "#define CX_HIZ_FIRST\n")), "CullPassVk hi-Z first level", ShaderStage.Compute));
-        batch.Add((VkBackend.Translate(hiz), "CullPassVk hi-Z level", ShaderStage.Compute));
+        batch.Add((VkBackend.Translate(CullPassVk.HiZFirstCs), "CullPassVk hi-Z first level", ShaderStage.Compute));
+        batch.Add((VkBackend.Translate(CullPassVk.HiZCs), "CullPassVk hi-Z level", ShaderStage.Compute));
         batch.Add((VkBackend.Translate(CasterGather.GatherCs), "CasterGatherVk caster cull", ShaderStage.Compute));
         batch.Add((VkBackend.Translate(CasterGather.LayerCs), "CasterGatherVk layered caster cull", ShaderStage.Compute));
         batch.Add((VkBackend.Translate(SsaoPassVk.HalfDepthCs()), "vk ssao half depth", ShaderStage.Compute));
-        // SSAO fullscreen stages (embedded).
-        void AddPair(string vsGlsl, string fsGlsl, IReadOnlyDictionary<string, uint> units, string label)
+        void AddPair(VkProgramText? t, string label)
         {
-            VkProgramText t = VkGlsl.Translate(vsGlsl, fsGlsl, units);
-            if (t.Error != null) return;
+            if (t is not { Error: null }) return;
             batch.Add((VkBackend.Translate(t.Vs), $"{label} vs", ShaderStage.Vertex));
             batch.Add((VkBackend.Translate(t.Fs), $"{label} fs", ShaderStage.Fragment));
         }
         string postVs = ShaderStages.Source(PostChain.ShdPostVs);
-        AddPair(postVs, ShaderStages.Source(SsaoPass.ShdSsaoFs), VkPrograms.Units, "vk SSAO visibility");
-        AddPair(postVs, ShaderStages.Source(SsaoPass.ShdSsaoBlurFs), VkPrograms.Units, "vk SSAO blur");
-        AddPair(PostChain.FullscreenVs, SsaoPass.AccumFs, VkPrograms.Units, "vk SSAO accumulate");
-        // Both coverage programs are embedded and use no content-stage images. Match
-        // PostChainVk.Program's tokens and bindings without creating targets or touching history.
-        void AddSkyCoverage(string file, string label)
-        {
-            string fs = ShaderResource.Tokens(ShaderSource.Get(file));
-            AddPair(ShaderResource.Tokens(PostChain.FullscreenVs), fs, PostChainVk.UnitsFor(fs), label);
-        }
-        AddSkyCoverage(PostStack.SkyCoverFs, "vk post sky coverage");
-        AddSkyCoverage(PostStack.DofSkyFs, "vk post dof sky coverage");
-        // Thunderstorm sky & bolt stages (use WorldDepth.Translate so SPIR-V cache keys match BuildStorm*Prog).
-        void AddWorldPair(string vsGlsl, string fsGlsl, IReadOnlyDictionary<string, uint> units, string label)
-        {
-            VkProgramText t = WorldDepth.Translate(ShaderResource.Tokens(vsGlsl), ShaderResource.Tokens(fsGlsl), units);
-            if (t.Error != null) return;
-            batch.Add((VkBackend.Translate(t.Vs), $"{label} vs", ShaderStage.Vertex));
-            batch.Add((VkBackend.Translate(t.Fs), $"{label} fs", ShaderStage.Fragment));
-        }
-        AddWorldPair(postVs, ShaderStages.Source(Weather.ShdStormSkyFs), VkPrograms.Units, "vk storm sky");
-        AddWorldPair(ShaderStages.Source(Weather.ShdStormVs), ShaderStages.Source(Weather.ShdStormFs), VkPrograms.Units, "vk storm bolts");
-        AddWorldPair(ShaderSource.Get(FluidWater.ShdPartVs + ".glsl"), ShaderSource.Get(FluidWater.ShdPartFs + ".glsl"), VkPrograms.Units, "vk fluid splash");
-        AddWorldPair(postVs, ShaderSource.Get(FluidWater.ShdUnderFs + ".glsl"), VkPrograms.Units, "vk fluid underwater");
-        AddWorldPair(ShaderSource.Get("cx_gobglow_v.glsl"), ShaderSource.Get("cx_gobglow_f.glsl"), VkPrograms.Units, "vk highlight glow");
+        AddPair(SsaoPassVk.Text(postVs, ShaderStages.Source(SsaoPass.ShdSsaoFs)), "vk SSAO visibility");
+        AddPair(SsaoPassVk.Text(postVs, ShaderStages.Source(SsaoPass.ShdSsaoBlurFs)), "vk SSAO blur");
+        AddPair(SsaoPassVk.Text(PostChain.FullscreenVs, SsaoPass.AccumFs), "vk SSAO accumulate");
+        AddPair(PostChainVk.Text(PostStack.AuxSource(RustHost.PostAuxCover), -1, log, out _), "vk post sky coverage");
+        AddPair(PostChainVk.Text(PostStack.AuxSource(RustHost.PostAuxDofSky), -1, log, out _), "vk post dof sky coverage");
+        AddPair(VkPrograms.Own(postVs, ShaderStages.Source(Weather.ShdStormSkyFs)), "vk storm sky");
+        AddPair(VkPrograms.Own(ShaderStages.Source(Weather.ShdStormVs), ShaderStages.Source(Weather.ShdStormFs)), "vk storm bolts");
+        AddPair(VkFluidSplashText(), "vk fluid splash");
+        AddPair(VkFluidUnderwaterText(), "vk fluid underwater");
+        AddPair(VkGlowText(), "vk highlight glow");
         VulkanToolchain.PrecompileBatch(CollectionsMarshal.AsSpan(batch));
         var compSpirvs = new List<byte[]>(32);
         for (int i = 0; i < batch.Count; i++)

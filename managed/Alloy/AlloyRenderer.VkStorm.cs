@@ -311,8 +311,7 @@ public sealed unsafe partial class AlloyRenderer
 
     private static VkProg? BuildStormSkyProg(VkBackend vk, VkStormState s, string vs, string fs, ExtenderLog log)
     {
-        VkProgramText t = WorldDepth.Translate(ShaderResource.Tokens(vs), ShaderResource.Tokens(fs), VkPrograms.Units);
-        VkProg? p = VkBuild(vk, t, "vk storm sky", lit: false, log);
+        VkProg? p = VkBuild(vk, VkPrograms.Own(vs, fs), "vk storm sky", lit: false, log);
         if (p == null) return null;
         LooseBlock.Resolve(p.Names, () =>
         {
@@ -369,8 +368,7 @@ public sealed unsafe partial class AlloyRenderer
 
     private static VkProg? BuildStormBoltProg(VkBackend vk, VkStormState s, string vs, string fs, ExtenderLog log)
     {
-        VkProgramText t = WorldDepth.Translate(ShaderResource.Tokens(vs), ShaderResource.Tokens(fs), VkPrograms.Units);
-        VkProg? p = VkBuild(vk, t, "vk storm bolts", lit: false, log);
+        VkProg? p = VkBuild(vk, VkPrograms.Own(vs, fs), "vk storm bolts", lit: false, log);
         if (p == null) return null;
         LooseBlock.Resolve(p.Names, () =>
         {

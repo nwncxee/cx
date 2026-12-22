@@ -590,8 +590,7 @@ public sealed unsafe partial class AlloyRenderer
 
     private static VkProg? BuildWxProg(VkBackend vk, VkWxState s, int k, string vs, string fs, string label, ExtenderLog log)
     {
-        VkProgramText t = WorldDepth.Translate(ShaderResource.Tokens(vs), ShaderResource.Tokens(fs), VkPrograms.Units);
-        VkProg? p = VkBuild(vk, t, label, true, log);
+        VkProg? p = VkBuild(vk, VkPrograms.Own(vs, fs), label, true, log);
         if (p == null) return null;
         VkWxState w = s;
         if (k == VkSplashProg)

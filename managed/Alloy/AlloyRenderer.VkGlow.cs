@@ -205,6 +205,10 @@ public sealed unsafe partial class AlloyRenderer
         return VkArena(p.Block);
     }
 
+    /// <summary>The highlight glow's program.</summary>
+    private static VkProgramText VkGlowText()
+        => VkPrograms.Own(ShaderSource.Get("cx_gobglow_v.glsl"), ShaderSource.Get("cx_gobglow_f.glsl"));
+
     /// <summary>The program, and its additive, depth-less pipeline into a screen of <paramref name="target"/>'s format
     /// prewarmed, made once per device and again when the format changes; a refusal is said once and the glow sits
     /// out.</summary>
@@ -214,9 +218,7 @@ public sealed unsafe partial class AlloyRenderer
         if (s.Tried) return s.Prog != null;
         s.GlowTarget = target;
         s.Tried = true;
-        VkProgramText t = WorldDepth.Translate(ShaderResource.Tokens(ShaderSource.Get("cx_gobglow_v.glsl")),
-                                               ShaderResource.Tokens(ShaderSource.Get("cx_gobglow_f.glsl")), VkPrograms.Units);
-        VkProg? p = VkBuild(vk, t, "highlight glow", false, log);
+        VkProg? p = VkBuild(vk, VkGlowText(), "highlight glow", false, log);
         if (p != null)
         {
             LooseBlock.Resolve(p.Names, () =>
