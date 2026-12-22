@@ -6,16 +6,17 @@ namespace CX.Alloy;
 
 /// <summary>Deferred ground decals: ahead of the opaque pass every ground decal lying on the prepassed surface
 /// over-blends its albedo into a screen layer, and each surface drawn under the nearest decal (ground, cutout, wash
-/// interior) folds that layer into its albedo, so surface and decal are lit once. The rest stays in the blended
-/// pass: <c>cx_ownlit_head</c>'s <c>CxDecalOn</c> splits every decal fragment between the two on the same inputs.</summary>
+/// interior) folds that layer into its albedo, so surface and decal are lit once. A decal its content pair's own body
+/// draws brings its normal and material too, onto ground a content pair draws; any other takes the surface's. The rest stays in the blended pass:
+/// <c>cx_ownlit_head</c>'s <c>CxDecalOn</c> splits every decal fragment between the two on the same inputs.</summary>
 internal static unsafe class DecalLayer
 {
-    /// <summary>Image units the lit stage reads the layer and its surface depth on (<c>cx_ownlit_head</c>). Above
-    /// the three every compute pass binds, so no dispatch between the opaque and blended passes rebinds them.</summary>
-    internal const uint ImgLayer = 6, ImgSurf = 7;
+    /// <summary>Image units the lit stage reads the layer, its surface depth and its content pairs' normal and
+    /// material on (<c>cx_ownlit_head</c>).</summary>
+    internal const uint ImgLayer = 6, ImgSurf = 7, ImgNrm = 4, ImgPbr = 5;
 
     /// <summary>What <see cref="Issue"/> does with a lit program's <c>uDecal</c> right now.</summary>
-    internal const int ModeNone = 0, ModeFold = 1, ModeSkip = 2, ModeWrite = 3;
+    internal const int ModeNone = 0, ModeFold = 1, ModeSkip = 2, ModeWrite = 3, ModeFoldOwn = 4;
 
     /// <summary>Everything the GL context owns, plus the frame's latches and the period's counters, in one
     /// object: context loss replaces it, keeping only the log.</summary>
@@ -87,6 +88,9 @@ internal static unsafe class DecalLayer
           "the albedo layer's image unit is the one cx_ownlit_head declares");
         check.Expect(head.Contains($"layout(rg32f, binding = {ImgSurf}) readonly uniform image2D uDecalSurf;"),
           "the surface depth's image unit is the one cx_ownlit_head declares");
+        check.Expect(head.Contains($"layout(rgba16f, binding = {ImgNrm}) readonly uniform image2D uDecalNrm;")
+          && head.Contains($"layout(rgba8, binding = {ImgPbr}) readonly uniform image2D uDecalPbr;"),
+          "the decals' normal and material image units are the ones cx_ownlit_head declares");
         check.Expect(synth.Contains("oDecalSurf = vec2(z, vDepth);")
           && synth.Contains("CxDecalOn(gl_FragCoord.z, imageLoad(uDecalSurf, dp).g, ")
           && synth.Contains("uDecal == 2 && CxDecalOn(imageLoad(uDecalSurf, ivec2(gl_FragCoord.xy)).r, vDepth, "),
@@ -94,7 +98,8 @@ internal static unsafe class DecalLayer
         check.Expect(synth.Contains("!CxDecalOn(z, vDepth, CX_DECAL_DIP, d.emi.w > 0.5 ? CX_DECAL_TILE_M : CX_DECAL_TOL_M)) discard;")
           && synth.Contains("uDecal == 2 && CxDecalOn(imageLoad(uDecalSurf, ivec2(gl_FragCoord.xy)).r, vDepth, CX_DECAL_DIP, d.emi.w > 0.5 ? CX_DECAL_TILE_M : CX_DECAL_TOL_M)) discard;"),
           "the writer and the blended pass split decal fragments on the same test");
-        check.Expect(synth.Contains($"uDecal == {ModeFold}") && synth.Contains($"uDecal == {ModeSkip}"),
+        check.Expect(synth.Contains($"uDecal != {ModeFold} && uDecal != {ModeFoldOwn}") && synth.Contains($"uDecal == {ModeSkip}")
+          && synth.Contains($"uDecal == {ModeFoldOwn} && cxDecalCover > 0.0"),
           "the fold and skip modes are the values the stage tests");
         check.Expect(ShaderSource.Get("cx_ownlit_v.glsl").Contains("invariant gl_Position;")
           && synth.Contains("|| CxSolidCut(coverage, alpha);"),
@@ -118,7 +123,7 @@ internal static unsafe class DecalLayer
         check.Expect(head.Contains("const float CX_DECAL_DIP = 0.001;")
           && head.Contains("return h > -max(dip, CX_DECAL_TOL) * s && h < above + eps;"),
           "cx_ownlit_head declares the dip a decal may lie under tileset ground, and CxDecalOn enforces both bounds");
-        check.Expect(synth.Contains("bool tileSurf = d.emi.w > 0.5;")
+        check.Expect(synth.Contains("bool tileSurf = own > 0.5;")
           && synth.Contains("CxDecalOn(gl_FragCoord.z, imageLoad(uDecalSurf, dp).g, tileSurf ? CX_DECAL_DIP : CX_DECAL_TOL, tileSurf ? CX_DECAL_TILE_M : CX_DECAL_TOL_M))"),
           "only a tileset's own surface (emi.w = 1) folds a dipping or slope-bridging decal; an object or a creature keeps tight bounds");
         static bool EvalDecalOn(float s, float h, float under, float above)

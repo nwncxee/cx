@@ -121,7 +121,8 @@ internal struct RustP17AcPairFlags
     public byte NoKeyhole;
     public byte FactsRead;
     public byte CoverWanted;
-    private byte _p1, _p2;
+    public byte SurfaceOnly;
+    private byte _p2;
     public uint Fwd;
     public uint Def;
 }
@@ -138,6 +139,7 @@ internal struct RustP17AcPairVerdict
     public byte IsForwardWanted;
     public byte HasDeferred;
     public byte IsForwardOnly;
+    public byte WritesDecal;
 }
 
 /// <summary>`ContentPrograms.SelfCheckSettle` plan matching `cx_core::alloy_core_stages::ContentSettlePlan`.</summary>

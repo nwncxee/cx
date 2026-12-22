@@ -368,7 +368,8 @@ pub struct ContentPairFlags {
     pub no_keyhole: u8,
     pub facts_read: u8,
     pub cover_wanted: u8,
-    pub _pad1: u8,
+    /// Its fragment half hands back a surface and an alpha: nothing lit, added or replaced after the lighting call.
+    pub surface_only: u8,
     pub _pad2: u8,
     pub fwd: u32,
     pub def: u32,
@@ -386,6 +387,8 @@ pub struct ContentPairVerdict {
     pub is_forward_wanted: u8,
     pub has_deferred: u8,
     pub is_forward_only: u8,
+    /// May its own body write the ground decal layer (`ContentVariant.Decal`)?
+    pub writes_decal: u8,
 }
 
 /// Verus-verified `ContentPrograms.SelfCheckSettle` slot & flag plan.

@@ -30,7 +30,7 @@ public sealed unsafe partial class AlloyRenderer
         (true, VkPrograms.Id.Depth or VkPrograms.Id.DepthKey, _) => PrepassSets,
         (false, _, ContentVariant.Depth) => ContentDepthSets,
         (true, VkPrograms.Id.DepthFeat, _) => FeatDepthSets,
-        (true, VkPrograms.Id.Decal, _) => DecalSets,
+        (true, VkPrograms.Id.Decal, _) or (false, _, ContentVariant.Decal) => DecalSets,
         (true, VkPrograms.Id.HighlightMask or VkPrograms.Id.GlowOcclude, _) => MaskSets,
         (true, VkPrograms.Id.Motion, _) => VelocitySets,
         _ => default,

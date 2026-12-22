@@ -631,15 +631,20 @@ pub fn pipe_state(f: &WorldFrame, b: &WorldBatch, prog_flags: u8) -> Option<Pipe
             blend[0] = masked(ColorMask::all());
         }
         targets::OIT_DEPTH => t.color_count = 0,
-        // the layer's pair (VkDecalBlend): the albedo blends premultiplied over, the depths take a MIN (whose
-        // factors the equation ignores); no depth attachment
+        // the layer's four (VkDecalBlend): the albedo, normal and material blend premultiplied over, the depths take
+        // a MIN (whose factors the equation ignores); no depth attachment
         targets::DECAL => {
             t.depth = Format::Unknown as u8;
-            t.color_count = 2;
+            t.color_count = 4;
             t.colors[0] = Format::Rgba16F as u8;
             t.colors[1] = Format::Rg32F as u8;
-            blend[0] = AttachmentBlend { src_a: BlendFactor::Zero as u8, ..blend_of(BlendFactor::One, BlendFactor::OneMinusSrcAlpha) };
+            t.colors[2] = Format::Rgba16F as u8;
+            t.colors[3] = Format::Rgba8 as u8;
+            let over = AttachmentBlend { src_a: BlendFactor::Zero as u8, ..blend_of(BlendFactor::One, BlendFactor::OneMinusSrcAlpha) };
+            blend[0] = over;
             blend[1] = AttachmentBlend { op: BlendOp::Min as u8, ..blend_of(BlendFactor::One, BlendFactor::One) };
+            blend[2] = over;
+            blend[3] = over;
         }
         // the weighted pair (OitPass.Attachments): accumulation adds, revealage multiplies by 1 - a
         targets::OIT => {

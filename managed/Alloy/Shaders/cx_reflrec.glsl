@@ -5,8 +5,12 @@
 #define CX_REFLREC
 #include "cx_ssrrec.glsl"
 #ifndef CX_BLENDED_LIT
+#ifdef CX_DECAL_WRITE
+vec4 oReflN, oReflW;   // the decal layer's writer returns before any light: its own outputs take 2 and 3 (cx_oitout)
+#else
 layout(location = 2) out vec4 oReflN;   // octahedral world normal, roughness, view depth
 layout(location = 3) out vec4 oReflW;   // the reflection's weight as it reaches the screen (split-sum, dissolve, fog); no alpha
+#endif
 /// A surface's record. The view depth lets the trace reject a record a later draw covered without writing one.
 void CxReflOut(vec3 N, float rough, vec3 w)
 {

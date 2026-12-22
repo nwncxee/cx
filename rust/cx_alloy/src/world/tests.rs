@@ -414,19 +414,18 @@ fn the_decal_and_oit_targets_take_their_layers_blends() {
     };
     let decal = pipe_state(&f, &batch(0, 0, 1, targets::DECAL), 0).unwrap();
     assert_eq!(decal.targets.depth, Format::Unknown as u8, "the layer draws without a depth attachment");
+    assert_eq!(decal.targets.color_count, 4);
     assert_eq!(
-        (decal.targets.color_count, decal.targets.colors[0], decal.targets.colors[1]),
-        (2, Format::Rgba16F as u8, Format::Rg32F as u8)
+        &decal.targets.colors[..4],
+        &[Format::Rgba16F as u8, Format::Rg32F as u8, Format::Rgba16F as u8, Format::Rgba8 as u8]
     );
-    assert_eq!(
-        decal.blend[0],
-        AttachmentBlend {
-            dst_rgb: BlendFactor::OneMinusSrcAlpha as u8,
-            src_a: BlendFactor::Zero as u8,
-            dst_a: BlendFactor::OneMinusSrcAlpha as u8,
-            ..add
-        }
-    );
+    let over = AttachmentBlend {
+        dst_rgb: BlendFactor::OneMinusSrcAlpha as u8,
+        src_a: BlendFactor::Zero as u8,
+        dst_a: BlendFactor::OneMinusSrcAlpha as u8,
+        ..add
+    };
+    assert_eq!((decal.blend[0], decal.blend[2], decal.blend[3]), (over, over, over));
     assert_eq!(decal.blend[1], AttachmentBlend { op: BlendOp::Min as u8, ..add });
     let oit = pipe_state(&f, &batch(0, 0, 1, targets::OIT), 0).unwrap();
     assert_eq!((oit.targets.color_count, oit.targets.colors[1]), (2, Format::R16F as u8));
@@ -445,13 +444,13 @@ fn a_pass_without_depth_opens_none_and_an_inside_one_opens_nothing() {
     let dev = FakeDevice::new(1);
     let (mut s, mut c) = (WorldState::fresh(0), ColourState::fresh(0));
     let h = c.add(&dev, ShaderId(1), ShaderId(2), &plan(), "lit");
-    let mut f = WorldFrame { kind: kind::DECAL, n_colors: 2, ..frame() };
+    let mut f = WorldFrame { kind: kind::DECAL, n_colors: 4, ..frame() };
     f.depth.image = ImageId::NULL;
     let mut batches = [batch(0, 0, 1, targets::DECAL)];
     let r = run(&mut s, &mut c, &dev, &f, &mut batches, &[bind(h)]);
     assert_eq!((r.out.status, r.out.drawn), (status::RECORDED, 1));
     let v = cmds(&r.words);
-    assert!(v.iter().any(|c| matches!(c, Cmd::BeginRenderPass { pass, colors } if pass.has_depth == 0 && colors.len() == 2)));
+    assert!(v.iter().any(|c| matches!(c, Cmd::BeginRenderPass { pass, colors } if pass.has_depth == 0 && colors.len() == 4)));
     let inside = WorldFrame { inside: 1, kind: kind::COVER, ..frame() };
     let mut batches = [batch(0, 0, 1, targets::FORWARD)];
     let r = run(&mut s, &mut c, &dev, &inside, &mut batches, &[bind(h)]);

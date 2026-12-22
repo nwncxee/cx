@@ -157,7 +157,7 @@ internal static class VkContentCompile
         }
 
         var item = new WorkItem(feat, variant, epoch, na, nb, gen, label, spliced.Vs, spliced.Fs);
-        ConcurrentQueue<WorkItem> targetQueue = cv is ContentVariant.Deferred or ContentVariant.Forward ? s.HighQueue : s.Queue;
+        ConcurrentQueue<WorkItem> targetQueue = cv is ContentVariant.Deferred or ContentVariant.Forward or ContentVariant.Decal ? s.HighQueue : s.Queue;
         if (s.Pending.TryAdd(key, item))
         {
             targetQueue.Enqueue(item);

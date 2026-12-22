@@ -6,13 +6,13 @@ using CX.Graphics.Rhi;
 
 namespace CX.Alloy;
 
-/// <summary>Which of a content pair's five programs a draw binds (<see cref="ContentPrograms"/>).</summary>
-internal enum ContentVariant : byte { Forward, Deferred, Depth, Caster, CasterLayer }
+/// <summary>Which of a content pair's six programs a draw binds (<see cref="ContentPrograms"/>).</summary>
+internal enum ContentVariant : byte { Forward, Deferred, Depth, Caster, CasterLayer, Decal }
 
 /// <summary>
 /// The CONTENT pairs: every <c>customShaderVS</c>/<c>customShaderFS</c> pair a <c>.mtr</c> names, keyed as the engine's
 /// cache keys them, each with programs spliced from the lit stages with its halves translated (<see cref="ContentStage"/>):
-/// forward, deferred, and -- for a pair placing or cutting its own depth -- depth and caster twins. They compile in the
+/// forward, deferred, a ground-decal writer, and -- for a pair placing or cutting its own depth -- depth and caster twins. They compile in the
 /// background from the frame a batch first asks; until then the parts draw plain.
 /// </summary>
 internal static unsafe class ContentPrograms
@@ -57,6 +57,9 @@ internal static unsafe class ContentPrograms
         /// is built for it.</summary>
         public bool Plain;
         public bool Cuts, Moves, WritesDepth, ReadsPlt, ForwardOnly, NoKeyhole, SetsAlpha;
+        /// <summary>The fragment half hands back a surface and an alpha alone: nothing it does after its lighting call
+        /// lights, adds to or replaces the colour, so <see cref="DecalLayer"/> can take what it made.</summary>
+        public bool SurfaceOnly;
         /// <summary>Is the vertex half known to add nothing to stock -- off the feed's text at registration, then the
         /// chain's at the build? A pair not known so may move its vertices, so its parts never frustum-cull.</summary>
         public bool VsStock;
@@ -181,6 +184,7 @@ internal static unsafe class ContentPrograms
             NoKeyhole = s.NoKeyhole ? (byte)1 : (byte)0,
             FactsRead = s.FactsRead ? (byte)1 : (byte)0,
             CoverWanted = s.CoverWanted ? (byte)1 : (byte)0,
+            SurfaceOnly = s.SurfaceOnly ? (byte)1 : (byte)0,
             Fwd = s.P.Fwd,
             Def = s.P.Def,
         };
@@ -293,7 +297,7 @@ internal static unsafe class ContentPrograms
     /// to build for this module)? Non-content ids also read plain; an unsettled or running pair reads false.</summary>
     internal static bool IsPlain(int feat) => VerdictOf(feat).IsPlain != 0;
 
-    /// <summary>The GL program behind one of a pair's five variants, or 0 when the pair does not carry it.</summary>
+    /// <summary>The GL program behind one of a pair's six variants, or 0 when the pair does not carry it.</summary>
     internal static uint ProgramOf(int feat, ContentVariant v)
     {
         if (Of(feat) is not { } s) return 0;
@@ -303,6 +307,7 @@ internal static unsafe class ContentPrograms
             ContentVariant.Deferred => s.P.Def,
             ContentVariant.Depth => s.P.Depth,
             ContentVariant.Caster => s.P.Cast,
+            ContentVariant.Decal => WritesDecal(feat) ? s.P.Fwd : 0,
             _ => s.P.CastLayer,
         };
     }
@@ -333,6 +338,7 @@ internal static unsafe class ContentPrograms
                 "#define CX_BLENDED_LIT 1\n#define CX_NO_HOT 1\n"));
         if (v == ContentVariant.Deferred) return (vs, CX.Alloy.Programs.WithDeferred(fs));
         if (v == ContentVariant.Depth) return (vs, ShaderStages.WithDefine(fs, "CX_DEPTH_ONLY 1"));
+        if (v == ContentVariant.Decal) return (vs, ShaderStages.WithDefine(fs, "CX_DECAL_WRITE 1"));
         return (ShaderStages.WithDefine(vs, v == ContentVariant.Caster ? "CX_CAST 1" : "CX_CAST_LAYER 1"),
                 ShaderStages.AfterVersion(fs, "#define CX_CAST 1\n#define CX_DEPTH_ONLY 1\n"));
     }
@@ -355,12 +361,16 @@ internal static unsafe class ContentPrograms
 
     /// <summary>May this pair's fragment half alter coverage or alpha -- either not yet settled, or running
     /// with <see cref="Stage.Cuts"/> or <see cref="Stage.SetsAlpha"/>? Used by <see cref="AlloyRenderer.DbDecal"/>
-    /// so a content pair that computes alpha or discards in its own fragment half stays out of the plain decal layer.</summary>
+    /// so a content pair that computes alpha or discards in its own fragment half never takes the plain decal writer.</summary>
     internal static bool MayAlterAlpha(int feat) => VerdictOf(feat).MayAlterAlpha != 0;
+
+    /// <summary>May this pair's own body write <see cref="DecalLayer"/> (<see cref="ContentVariant.Decal"/>)? A settled
+    /// pair on the stock vertex half whose fragment half makes a surface and an alpha and leaves the lit colour alone.</summary>
+    internal static bool WritesDecal(int feat) => VerdictOf(feat).WritesDecal != 0;
 
     /// <summary>Off-device only: settle a registered content pair with explicit facts for self-checks.</summary>
     internal static void SelfCheckSettle(int feat, bool vsStock, bool cuts, bool setsAlpha, bool plain = false, bool failed = false,
-                                         bool writesDepth = false, bool forwardOnly = false)
+                                         bool writesDepth = false, bool forwardOnly = false, bool surfaceOnly = false)
     {
         if (Of(feat) is not { } s) return;
         bool wasSetsAlpha = s.SetsAlpha;
@@ -373,6 +383,7 @@ internal static unsafe class ContentPrograms
         s.Cuts = cuts;
         s.WritesDepth = writesDepth;
         s.SetsAlpha = setsAlpha;
+        s.SurfaceOnly = surfaceOnly;
         s.ForwardOnly = plan.NoDef != 0;
         s.P = new ProgramSet
         {
@@ -520,6 +531,7 @@ internal static unsafe class ContentPrograms
         s.ReadsPlt = (f?.ReadsPlt ?? false) || (v?.ReadsPlt ?? false);
         s.ForwardOnly = f?.ForwardOnly ?? false;
         s.NoKeyhole = f?.NoKeyhole ?? false;
+        s.SurfaceOnly = f == null || (!f.Post || f.AlphaPost) && !f.SelfIllum && !f.ReadsLights;
         s.Params = f?.Params ?? v!.Params;
         return true;
     }
@@ -601,7 +613,7 @@ internal static unsafe class ContentPrograms
         bool hadSetsAlpha = s.SetsAlpha;
         s.P = new ProgramSet();
         s.Failed = false; s.Plain = false; s.Cuts = false; s.Moves = false; s.WritesDepth = false; s.Wanted = false; s.WaterWanted = false; s.BlendWanted = false; s.CoverWanted = false; s.FactsRead = false;
-        s.ReadsPlt = false; s.SetsAlpha = false; s.NoKeyhole = false; s.ForwardOnly = false;
+        s.ReadsPlt = false; s.SetsAlpha = false; s.NoKeyhole = false; s.ForwardOnly = false; s.SurfaceOnly = false;
         s.VsSrc = null; s.FsSrc = null;
         s.SplicedVs = null; s.SplicedFs = null;
         s.VsStock = Stock(MtrFeed.ShaderText(s.Vs), false);
@@ -764,6 +776,12 @@ internal static unsafe class ContentPrograms
             check.Expect(Settled(a) && !MayAlterAlpha(a) && !OwnDepth(a) && HasDeferred(a) && !IsForwardOnly(a)
                          && Issue.HostedBody(true, a) && !Issue.ForwardOnlyHost(true, a),
                          "a settled deferred content pair that alters neither alpha nor coverage nor depth stops blocking DecalLayer/prepass");
+            SelfCheckSettle(a, vsStock: true, cuts: true, setsAlpha: true, surfaceOnly: true);
+            check.Expect(WritesDecal(a) && MayAlterAlpha(a) && ProgramOf(a, ContentVariant.Decal) != 0,
+                         "a pair that only sets its alpha has no ground-decal writer, so its roads are lit twice");
+            SelfCheckSettle(a, vsStock: true, cuts: true, setsAlpha: true);
+            check.Expect(!WritesDecal(a) && ProgramOf(a, ContentVariant.Decal) == 0,
+                         "a pair that edits the lit colour writes the decal layer, which holds no light");
             SelfCheckSettle(a, vsStock: false, cuts: true, setsAlpha: false, forwardOnly: true);
             check.Expect(Settled(a) && !HasDeferred(a) && IsForwardOnly(a) && !Issue.HostedBody(true, a)
                          && Issue.ForwardOnlyHost(true, a) && OwnDepth(a) && ShaderFeatures.OutOfPrepass(a) && IsForwardWanted(a),

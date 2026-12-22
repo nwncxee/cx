@@ -1136,7 +1136,7 @@ public sealed unsafe partial class AlloyRenderer
             push.SsaoOn = lit && ssaoLive ? Issue.AoWhy(g) : 0;
             push.AoDirect = push.SsaoOn > 0 ? aoDirect : 0f;
             // CX-273: fold the layer (a surface pass), or drop a decal batch's fragments it already took
-            push.Decal = r.Decal == DecalLayer.ModeSkip && !_gDecal[g] ? DecalLayer.ModeNone : r.Decal;
+            push.Decal = VkDecalMode(r.Decal, g);
             bool inherit = BatchUsesLightRec(decalRecord, blend, _gDecal[g], content || forwardOnly || altersAlpha, g >= _gOpaqueEnd && g < _gBlendEnd);
             if (s.LightRec != inherit) { s.LightRec = inherit; b.Prog = null; }
             push.Pull = wash ? pull : 0f;

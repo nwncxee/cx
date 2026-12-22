@@ -596,7 +596,7 @@ internal static class VkPrograms
     }
 
     /// <summary>A content pair with both halves its own, spliced from the lit pair as the pair build splices it, compiles
-    /// in all five variants, and every vertex stage but the casters' is pulled. Oracles: shaderc; the table written here.</summary>
+    /// in all six variants, and every vertex stage but the casters' is pulled. Oracles: shaderc; the table written here.</summary>
     private static void ContentVariants(Checker check, ExtenderLog log)
     {
         (string litVs, string litFs) = LitPair(log);
@@ -615,6 +615,7 @@ internal static class VkPrograms
                 _ => (ContentVariant.CasterLayer, false, tv, tf),
             });
         check.Expect(variants.Count == 5, $"a pair with its own depth has a forward program and four twins, not {variants.Count}");
+        variants.Add((ContentVariant.Decal, true, vs, ShaderStages.WithDefine(fs, "CX_DECAL_WRITE 1")));
         foreach ((ContentVariant v, bool pulled, string cvs, string cfs) in variants)
         {
             VkProgramText t = ContentTranslate(cvs, cfs, v, -1, -1, $"VkPrograms content fixture {v}", log);

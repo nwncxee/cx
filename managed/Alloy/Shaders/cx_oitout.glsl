@@ -1,7 +1,10 @@
 #include "cx_oitweight.glsl"
 #ifdef CX_DECAL_WRITE
-// the decal layer's writer: location 1 is its surface pair (prepass depth, decal view depth), never revealage
+// the decal layer's writer: location 1 is its surface pair (prepass depth, decal view depth), never revealage; 2 and 3
+// a content pair's own normal and (spec, rough, metal), coverage-weighted
 layout(location = 1) out vec2 oDecalSurf;
+layout(location = 2) out vec4 oDecalNrm;
+layout(location = 3) out vec4 oDecalPbr;
 float oReveal;
 #elif defined(CX_DEPTH_ONLY)
 // CX-303: a content pair's depth twin writes the prepass's vis-ID on location 1, as the plain depth stages do
