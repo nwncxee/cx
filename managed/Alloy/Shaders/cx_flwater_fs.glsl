@@ -3,7 +3,7 @@
 // 2-octave derivative-AA micro-capillary ripples, top-down solid obstacle map (uFlObstacle),
 // and local interactive backwash/wading/shockwave ripples & advected foam (uFlSim).
 // Features pre-divided Jacobian-corrected FFT slopes, razor-sharp wet capillary detail,
-// rich jewel-like teal/navy deep troughs & clear emerald refracted shallows with sun + firelight
+// a body in the material's own average colour with stock water's absorption, a refracted bed with sun + firelight
 // caustics, F0=0.02->1.0 mirror-like Fresnel SSR + sky/fire reflections, sparkling GGX glints,
 // and multi-source lacy sea foam (advected impact trails, surging obstacle contact, whitecaps).
 #version 460 core
@@ -27,7 +27,7 @@ flat in int vDraw;
 #include "cx_border.glsl"
 #include "cx_fluidblk.glsl"
 
-uniform sampler2D uTex;        // material diffuse: its average hue tints water, and uFlMatter.w draws the texture itself
+uniform sampler2D uTex;        // material diffuse: its average colour is the water's body, and uFlMatter.w draws the texture itself
 uniform sampler2D uFbColor;    // linear HDR scene snapshot
 uniform sampler2D uFbDepth;    // reversed scene depth (read only via CxMarchZ / CxRayIntersect / CxReflectionCoords)
 uniform sampler2D uNoise;      // engine solid_noise texture
@@ -80,15 +80,8 @@ const vec2  CX_FL_BODY_SHADOW = vec2(0.95, 0.995);
 /// channel, set by the diffuse texture's average alpha.
 const float CX_FL_STOCK_SIGMA = 0.25 * 0.69314718;
 
-/// How far a water material's average colour (linear) reads as blue sea: 0 for brown, olive, red or grey water,
-/// 1 from a slight blue on. Relative to the colour's own brightness, because every water texture is dark. The base
-/// game's blue waters measure (b - r) / max >= 0.17, its swamp, sewer and rural waters <= 0.
-float CxFlSeaHue(vec3 base)
-{
-    float peak = max(base.r, max(base.g, base.b));
-    return smoothstep(0.0, 0.15, (base.b - base.r) / max(peak, 1e-4));
-}
-
+/// How much of a cast shadow lies on the water's own body: none while the bed shows through (the shadow is on the
+/// bed, and is seen there), all of it once the water hides the bed. tr is the transmittance straight down.
 float CxFlBodyShadow(float tr)
 {
     return smoothstep(CX_FL_BODY_SHADOW.x, CX_FL_BODY_SHADOW.y, clamp(1.0 - tr, 0.0, 1.0));
@@ -331,21 +324,15 @@ float CxFlPlungeFoamLace(vec2 relXY, vec2 outDir, float t, out float surgeWarp)
     return clamp(mix(raw, web, 0.28), 0.0, 1.0);
 }
 
-/// Crisp dual-sample animated underwater caustic filaments (4 taps with chromatic shift).
-vec3 CxFlCaustics(vec2 bedXY, float t, vec2 windDir, vec2 sunXY)
+/// Crisp dual-sample animated underwater caustic filaments (2 taps). One value: a net split by colour drew oil rainbows.
+float CxFlCaustics(vec2 bedXY, float t, vec2 windDir)
 {
     vec2 wPerp = vec2(-windDir.y, windDir.x);
     vec2 uvA = bedXY * 0.26 + windDir * (t * 0.068);
     vec2 uvB = bedXY * 0.34 - (windDir * 0.52 - wPerp * 0.85) * (t * 0.052);
-    vec2 disp = (dot(sunXY, sunXY) > 1e-4 ? normalize(sunXY) : windDir) * 0.011;
-
-    float nG0 = texture(uNoise, uvA).r;
-    vec2 warp = vec2(nG0 * 0.14, -nG0 * 0.11);
-    float nG1 = texture(uNoise, uvB + warp).r;
-    float nR1 = texture(uNoise, uvB - disp + warp).r;
-    float nB1 = texture(uNoise, uvB + disp + warp).r;
-
-    vec3 d = clamp(vec3(1.0) - abs(vec3(nG0) - vec3(nR1, nG1, nB1)) * 2.85, vec3(0.0), vec3(1.0));
+    float n0 = texture(uNoise, uvA).r;
+    float n1 = texture(uNoise, uvB + vec2(n0 * 0.14, -n0 * 0.11)).r;
+    float d = clamp(1.0 - abs(n0 - n1) * 2.85, 0.0, 1.0);
     return d * d * d;
 }
 
@@ -1146,21 +1133,19 @@ void main()
     }
 
     float clarity = clamp(uFlLook.x, 0.2, 3.0) * clamp(uFlMatter.z, 0.05, 3.0);
-    float seaHue = CxFlSeaHue(waterBase.rgb);
-    vec3 pureSigma = vec3(0.48, 0.21, 0.16);
-    vec3 biomeSigma = -log(clamp(waterBase.rgb, vec3(0.08), vec3(0.96))) * 0.32;
-    // Clear sea water takes the red out of the bed. Murky water hides it evenly, as stock water does: losing red
-    // first would turn a brown bed green.
+    // Water hides its bed evenly, by the texture's alpha, as stock water does: taking one channel out first would
+    // tint the bed, and the water with it.
     float stockAlpha = clamp(waterBase.a, 0.0, 0.98);
-    vec3 murkSigma = vec3(CX_FL_STOCK_SIGMA * stockAlpha / (1.0 - stockAlpha));
-    vec3 liquidSigma = mix(murkSigma, mix(pureSigma, biomeSigma, 0.28), seaHue);
+    vec3 liquidSigma = vec3(CX_FL_STOCK_SIGMA * stockAlpha / (1.0 - stockAlpha));
     // A thick material absorbs in its own colour rather than in water's.
-    vec3 sigma = mix(liquidSigma, biomeSigma, matThick) / clarity;
+    vec3 thickSigma = -log(clamp(waterBase.rgb, vec3(0.08), vec3(0.96))) * 0.32;
+    vec3 sigma = mix(liquidSigma, thickSigma, matThick) / clarity;
 
     // ---- 2. Ray-Marched Refraction, True Reversed Depth & Beer-Lambert Absorption -----------
     float refrBedZ = screenBedZ;
     float waterDepth = rawDepth;
-    float optPath = rawDepth / max(baseNdotV, 0.28);
+    // Depths here are measured along the view, so they already grow as the view flattens.
+    float optPath = rawDepth;
     vec3 colorRefraction = vec3(0.0);
     if (!underView)
     {
@@ -1192,18 +1177,22 @@ void main()
             }
 
             waterDepth = max(refrBedZ - surfViewZ, 0.0);
-            optPath = waterDepth / max(baseNdotV, 0.28);
+            optPath = waterDepth;
             colorRefraction = texture(uFbColor, refrUv).rgb;
         }
     }
 
-    // Keep falling curtains visibly filled with aerated aqua-emerald water body from cliff wall to
+    // Keep falling curtains visibly filled with aerated water body from cliff wall to
     // cliff wall (effective optical thickness ~0.55..1.45 m) while still letting wet cliff rock behind
     // thinner spots refract softly through.
     float wfOptPath = clamp(optPath, 0.55, mix(1.45, 0.78, wfRibbon));
     float effOptPath = mix(optPath, wfOptPath, fallW);
-    vec3 transmittance = exp(-sigma * effOptPath) * (1.0 - matThick);
+    vec3 bedTr = exp(-sigma * effOptPath);
+    vec3 transmittance = bedTr * (1.0 - matThick);
     float rawTr = dot(transmittance, vec3(0.30, 0.50, 0.20));
+    // Metres straight down under the surface, from the depth along the view. Zero slope at eye level, never clamped up:
+    // a floor here would read shallow water as deep from a low camera.
+    float rayDrop = clamp((uEyePos.z - vWorld.z) / max(surfViewZ, 0.05), 0.0, 1.0);
 
     // ---- 3. Smooth Single-Lobe GGX Roughness with Toksvig AA & Analytic Sub-Pixel Floor -----
     // Unresolved sub-pixel capillary ripples convert into micro-roughness at distance instead of
@@ -1222,15 +1211,24 @@ void main()
     if (uSplash > 0.01 && flatFactor > 0.5)
         rough = CxWeatherRippleRough(rough, splashFade, 0.85, uSplash);
 
+    // The sun and lamp glints keep their own, tighter lobe. `rough` widens with distance and wave slope to blur the
+    // sky's reflection; a highlight that wide is a pale veil over the whole surface, with a hard edge at every shadow.
+    float glintRough = sqrt(clamp(0.028 * 0.028 + nVar * 0.018 + unresolvedCap * 0.0025 + nsVort * 0.001, 0.0008, 0.008));
+    if (fallW > 0.01) glintRough = mix(glintRough, rough, fallW);
+    if (uSplash > 0.01 && flatFactor > 0.5)
+        glintRough = CxWeatherRippleRough(glintRough, splashFade, 0.85, uSplash);
+
     float NdotV = max(dot(N, V), 0.001);
     float sunRaw = clamp(dot(upN, uAreaDir), 0.0, 1.0);
     float sunVis = CxSunShadow(vWorld, upN, sunRaw, sunRaw);
-    float bodyShW = underView ? 0.0 : CxFlBodyShadow(rawTr);
+    // Judged on the depth straight down, so a shadow does not climb from the bed to the surface as the camera drops.
+    vec3 downTr = exp(-sigma * mix(rawDepth * rayDrop, effOptPath, fallW)) * (1.0 - matThick);
+    float bodyShW = underView ? 0.0 : CxFlBodyShadow(dot(downTr, vec3(0.30, 0.50, 0.20)));
     float sunBodyVis = mix(1.0, sunVis, bodyShW);
 
     vec3 pointSpec;
     cxDiffShadow = bodyShW;
-    vec3 pointDiffuse = CxClusteredLight(vWorld, upN, V, vDepth, 0.0, rough, 1.0, pointSpec);
+    vec3 pointDiffuse = CxClusteredLight(vWorld, upN, V, vDepth, 0.0, glintRough, 1.0, pointSpec);
     cxDiffShadow = 1.0;
 
     // Animated underwater caustics on submerged beds/walls, lit by BOTH sun AND harbor torches/fires.
@@ -1238,17 +1236,20 @@ void main()
     if (!underView && causticGain > 0.005 && rawTr > 0.04 && waterDepth > 0.04 && waterDepth < 4.5 && flatFactor > 0.35)
     {
         vec3 bedWorld = uEyePos + (vWorld - uEyePos) * (refrBedZ / surfViewZ);
+        // Sunlight nets the bed where the sun reaches the bed: a shadow falls on it metres away from where the same
+        // shadow crosses the surface.
+        float bedSun = CxSunShadow(bedWorld, upN, sunRaw, sunRaw);
         bedWorld.xy += N.xy * min(waterDepth * 0.28, 0.75);
         vec2 caustDrift = flowSpeed > 0.05 ? staticFlowDir * clamp(flowSpeed * 0.9, 0.4, 3.2) : windDir;
-        vec3 cNet = CxFlCaustics(bedWorld.xy, simT, caustDrift, uAreaDir.xy);
+        float cNet = CxFlCaustics(bedWorld.xy, simT, caustDrift);
         float cMask = smoothstep(0.04, 0.22, waterDepth) * (1.0 - smoothstep(1.9, 4.3, waterDepth));
         float sunHeight = smoothstep(0.02, 0.30, uAreaDir.z);
-        vec3 cLight = uAreaDiffuse * (sunVis * sunHeight * 1.40) + pointDiffuse * 1.15 + uAreaAmbient * 0.24;
+        vec3 cLight = uAreaDiffuse * (bedSun * sunHeight * 1.40) + pointDiffuse * 1.15 + uAreaAmbient * 0.24;
         colorRefraction += colorRefraction * cNet * cLight * (0.86 * causticGain * cMask * flatFactor)
                          + cNet * cLight * (0.14 * causticGain * cMask * flatFactor);
     }
 
-    // ---- 4. High-Contrast Jewel-Like Deep Body Scatter & Emerald Crest SSS ------------------
+    // ---- 4. Body Colour (the material's own) & Backlit Crest Glow ---------------------------
     float sunWrap = max(dot(upBaseNrm, uAreaDir) + CX_FL_SSS_WRAP, 0.0) / (1.0 + CX_FL_SSS_WRAP);
     vec3 subsurfaceLight = (uAreaDiffuse * (sunWrap * sunBodyVis) + pointDiffuse + uAreaAmbient) * CX_FL_SSS_ENERGY;
 
@@ -1259,41 +1260,27 @@ void main()
                                         : (d.emi.w < 0.5 && CxBorderDist(d.model[3].xyz) > 0.0))));
     if (waterBorder && uBorderBox.z < 1.5) subsurfaceLight *= uBorderColor.rgb;
 
-    // Rich photographic ocean body: luminous cerulean/teal in daylight for blue water. Any other hue (swamp, sewer,
-    // blood, lava) keeps the texture's own average colour, as stock water draws it. Dark at night via subsurfaceLight.
-    vec3 baseTint = clamp(waterBase.rgb, vec3(0.03), vec3(0.95));
-    float seaBias = smoothstep(0.0, 0.18, max(baseTint.b, baseTint.g * 0.85) - baseTint.r * 0.85 + 0.12);
-    vec3 shallowBody = mix(baseTint * vec3(0.86, 1.10, 1.12), vec3(0.045, 0.28, 0.34), 0.46 * seaBias);
-    vec3 deepBody    = mix(baseTint * vec3(0.28, 0.50, 0.64), vec3(0.016, 0.115, 0.215), 0.68 * seaBias);
-    shallowBody = mix(waterBase.rgb, shallowBody, seaHue);
-    deepBody    = mix(waterBase.rgb * 0.75, deepBody, seaHue);
-    float troughContrast = mix(0.78, 1.12, smoothstep(-0.22, 0.24, vDispZ));
-    vec3 bodyAlbedo = mix(shallowBody, deepBody, smoothstep(0.32, 4.2, waterDepth)) * troughContrast;
+    // The body is the texture's average colour and nothing else, as stock water draws it: what a tileset's water
+    // looks like is its author's choice. Waves shade it evenly, about 1 at the level surface.
+    float troughContrast = mix(0.88, 1.12, smoothstep(-0.24, 0.24, vDispZ));
 
-    // Volumetric sunlit water-column scattering keeps midday seas vividly blue-teal even toward the horizon.
-    float daySun = smoothstep(0.05, 0.35, uAreaDir.z);
-    vec3 colScatter = mix(deepBody, shallowBody, 0.36) * uAreaDiffuse
-                    * (sunBodyVis * daySun * 0.52 * (0.45 + 0.55 * NdotV));
-
-    // Backlit emerald-jade subsurface glow on raised thin 3D FFT wave crests.
+    // Sunlight coming through a raised wave crest towards the eye, in the water's own colour.
     float sssDot = clamp(dot(V, normalize(-uAreaDir + N * 0.45)), 0.0, 1.0);
     float sssView = sssDot * sssDot * sssDot;
     float sssCrest = smoothstep(0.05, 0.26, vDispZ) * smoothstep(0.15, 1.2, waterDepth) * flatFactor;
     if (fallW > 0.01)
     {
-        // Luminous backlit emerald-teal glow through thin aerated falling sheets.
+        // Luminous backlit glow through thin aerated falling sheets.
         float fallGlow = mix(0.24, 0.58, wfRibbon) * fallW * (0.45 + 0.55 * smoothstep(0.06, 0.34, tFall));
         sssCrest = max(sssCrest, fallGlow);
     }
-    vec3 sssTint = mix(shallowBody * 1.5, vec3(0.022, 0.21, 0.19) + shallowBody * vec3(0.18, 0.78, 0.74), seaHue);
-    vec3 sssLight = uAreaDiffuse * (sunBodyVis * (0.30 + 1.25 * sssView))
-                  + pointDiffuse * 0.55
-                  + uAreaAmbient * 0.12;
-    vec3 sssCol = sssTint * sssLight * sssCrest * clamp(clarity * 0.52, 0.22, 1.0);
+    vec3 sssLight = uAreaDiffuse * (sunBodyVis * (0.30 * fallW + 1.25 * sssView))
+                  + (pointDiffuse * 0.55 + uAreaAmbient * 0.12) * fallW;
+    vec3 sssCol = waterBase.rgb * 1.5 * sssLight * sssCrest * clamp(clarity * 0.52, 0.22, 1.0);
 
     // A textured body is lit as the plain surface it is in vanilla (sun, local lights, ambient), not as a
     // scattering water column, so the texture reads in its own colours under the waves and reflections.
-    vec3 bodyLit = bodyAlbedo * subsurfaceLight + colScatter;
+    vec3 bodyLit = waterBase.rgb * subsurfaceLight * troughContrast;
     if (matTex > 0.001)
     {
         vec3 texLight = uAreaDiffuse * (sunRaw * sunBodyVis) + pointDiffuse + uAreaAmbient;
@@ -1303,15 +1290,16 @@ void main()
     }
 
     vec3 visTrans = transmittance * (1.0 - CxFogRevealFactor(vWorld, vDepth, d.ext2.w));
-    vec3 colorLiquid = mix(bodyLit, colorRefraction, visTrans) + sssCol;
+    // Stock dims the bed's light once more on its way up, by the slope of the view.
+    vec3 colorLiquid = mix(bodyLit, colorRefraction * pow(bedTr, vec3(baseNdotV)), visTrans) + sssCol;
 
     // ---- 5. Rough-Surface Water Fresnel, Crisp Geometry SSR & Restrained Sky IBL ------------
     float om = 1.0 - NdotV;
     float om2 = om * om;
     float fresnel = 0.02 + 0.98 * (om2 * om2 * om);
 
-    vec3 sunSpec = uAreaDiffuse * (sunRaw * sunVis) * CxSpecLobe(N, V, uAreaDir, rough, 1.0);
-    vec3 rawDirectSpec = (sunSpec + pointSpec) * CxSpecBase(NdotV, rough);
+    vec3 sunSpec = uAreaDiffuse * (sunRaw * sunVis) * CxSpecLobe(N, V, uAreaDir, glintRough, 1.0);
+    vec3 rawDirectSpec = (sunSpec + pointSpec) * CxSpecBase(NdotV, glintRough);
     // Crisp HDR rolloff preserves sparkling firelight & sunlight specular highlights without white-out glare.
     vec3 directSpec = rawDirectSpec / (vec3(1.0) + rawDirectSpec * 0.32);
 
@@ -1505,10 +1493,8 @@ void main()
                 float subCloud = 0.0;
                 CxFlFoamSurface(vWorld.xy, drift, simT, foot, flatDensity, flatCover, flatRelief, foamBump, foamSparkle, subCloud);
                 subBubble = subCloud * flatFactor;
-                vec3 seaBubble = mix(shallowBody * 1.38 + vec3(0.03, 0.12, 0.15), vec3(0.26, 0.56, 0.62), 0.46);
-                // Air in murky water pales the water's own colour instead of turning it aqua.
-                vec3 murkBubble = mix(shallowBody * 1.38, vec3(0.48), 0.30);
-                subBubbleCol = mix(murkBubble, seaBubble, seaHue) * subsurfaceLight;
+                // Air under the surface pales the water's own colour.
+                subBubbleCol = mix(waterBase.rgb * 1.38, vec3(0.48), 0.30) * subsurfaceLight;
             }
 
             // Preserve vertical waterfall curtain foam ribbons cleanly on sloped/vertical faces.
@@ -1532,12 +1518,12 @@ void main()
             foamAlpha = clamp(max(flatCover * flatFactor, fallCover), 0.0, 0.92);
             float foamRelief = mix(flatRelief, clamp(fallLace * 0.85 + 0.15, 0.0, 1.0), fallW);
 
-            // 3D lumpy pillow relief lighting: cool sea-teal shadowed crevices vs bright sunlit aerated crests,
+            // 3D lumpy pillow relief lighting: grey shadowed crevices vs bright sunlit aerated crests,
             // thin-edge backlit scatter, and crisp wet micro-bubble specular glints.
             vec3 foamN = normalize(upN - vec3(foamBump * (0.58 * flatFactor), 0.0));
             float sunFoam = clamp(dot(foamN, uAreaDir) * 0.72 + 0.28, 0.0, 1.0);
             float backScatter = pow(clamp(dot(V, -uAreaDir), 0.0, 1.0), 4.0) * (1.0 - flatRelief * 0.5) * 0.28;
-            vec3 creviceTint = mix(mix(vec3(0.72), vec3(0.56, 0.74, 0.80), seaHue), waterBase.rgb * 0.24 + vec3(0.58), 0.15);
+            vec3 creviceTint = mix(vec3(0.72), waterBase.rgb * 0.24 + vec3(0.58), 0.15);
             vec3 crestTint   = mix(vec3(0.96, 0.98, 1.0),  waterBase.rgb * 0.12 + vec3(0.86), 0.12);
             vec3 foamAlbedo  = mix(creviceTint, crestTint, smoothstep(0.08, 0.82, foamRelief));
             float bubbleSpec = CxSpecLobe(foamN, V, uAreaDir, 0.34, 1.0) * (0.14 + 0.32 * foamSparkle) * sunFoam * sunVis;
@@ -1609,8 +1595,8 @@ void main()
             transmittedSky += uAreaDiffuse * (sunThrough * sunElev * (0.45 + 0.55 * sunVis));
         }
 
-        // Total Internal Reflection: deep turquoise/navy underwater reflection + SSR + critical-angle caustic glint.
-        vec3 tirBase = mix(shallowBody, deepBody, 0.65) * subsurfaceLight;
+        // Total Internal Reflection: the water's own body + SSR + critical-angle caustic glint.
+        vec3 tirBase = waterBase.rgb * subsurfaceLight;
         vec3 tirReflection = tirBase;
         if (underR > 0.25)
         {
@@ -1626,20 +1612,20 @@ void main()
                 vec3 ssrCol = texture(uFbColor, ruv).rgb;
                 vec3 reflNormal = CxMarchNormal(uFbDepth, uProj, uNearFar, uPixel.xy, ruv);
                 reflMod *= edgeFade * clamp(0.28 - 3.5 * dot(reflNormal, vReflect), 0.0, 1.0);
-                tirReflection = mix(tirBase, ssrCol * mix(vec3(0.84), vec3(0.58, 0.88, 0.94), seaHue), clamp(reflMod * 0.82, 0.0, 0.85));
+                tirReflection = mix(tirBase, ssrCol * 0.84, clamp(reflMod * 0.82, 0.0, 0.85));
             }
         }
 
         float critD = (sinT2 - 1.0) * 3.8;
         float critRing = exp(-critD * critD);
-        vec3 underCaust = CxFlCaustics(vBaseXY, simT, windDir, uAreaDir.xy);
+        float underCaust = CxFlCaustics(vBaseXY, simT, windDir);
         float sunElevTir = smoothstep(0.02, 0.28, uAreaDir.z);
         tirReflection += underCaust
                        * (uAreaDiffuse * (0.55 * sunElevTir) + uAreaAmbient * 0.22 + pointDiffuse * 0.35)
                        * ((0.12 + 0.48 * critRing) * causticGain);
 
         vec3 underLit = mix(transmittedSky, tirReflection, underR);
-        vec3 lit = mix(underLit, foamLit * mix(vec3(0.89), vec3(0.76, 0.92, 0.96), seaHue), foamAlpha * 0.55);
+        vec3 lit = mix(underLit, foamLit * 0.89, foamAlpha * 0.55);
 
         if (uViz == 9)  { frag = vec4(transmittedSky, 1.0); fragReact = 0.0; return; }
         if (uViz == 10) { frag = vec4(tirReflection, 1.0); fragReact = 0.0; return; }
@@ -1658,7 +1644,7 @@ void main()
     }
 
     // ---- 7. Clean Glassy Composite, Shoreline Feathering & Area Border ----------------------
-    // Rough-surface grazing Fresnel keeps distant open water predominantly rich ocean blue-teal
+    // Rough-surface grazing Fresnel keeps distant open water predominantly its own colour
     // with a clear sky sheen (never a milky sky mirror), while preserving crisp geometry/fire SSR
     // and sparkling sun/firelight specular glints.
     float roughMask = clamp(1.0 - rough * 1.45, 0.32, 1.0);
@@ -1666,7 +1652,7 @@ void main()
     float envFresnel = clamp(fresnel * roughMask * 0.68, 0.02, distSkyCap) * mix(1.0, 0.52, fallW);
     float ssrFresnel = clamp(fresnel * roughMask * 0.92, 0.04, 0.62) * mix(1.0, 0.65, fallW);
     float effFresnel = mix(envFresnel, ssrFresnel, ssrWeight) * (1.0 - foamAlpha * 0.85);
-    float specFresnel = clamp(0.04 + 0.58 * (om2 * om2), 0.04, 0.62) * (1.0 - foamAlpha * 0.85);
+    float specFresnel = min(fresnel, 0.62) * (1.0 - foamAlpha * 0.85);
     vec3 aeratedLiquid = mix(colorLiquid, subBubbleCol, subBubble * (1.0 - foamAlpha * 0.55));
     vec3 waterLit = CxLitFloor(mix(aeratedLiquid, colorReflection, effFresnel) + directSpec * specFresnel);
     vec3 lit = mix(waterLit, foamLit, foamAlpha);

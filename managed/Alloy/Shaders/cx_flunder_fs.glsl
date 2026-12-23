@@ -2,7 +2,7 @@
 // (paired with cx_post_vs.glsl): evaluates the live 3D dual-cascade FFT + ripple heightfield at the
 // camera near plane for a millimeter-aligned split-lens waterline with refractive glass-edge meniscus,
 // dark TIR core, and bright upper sky-glint rim; applies Beer-Lambert RGB absorption, depth-aware
-// emerald-to-sapphire in-scattering, animated world-space underwater caustics, crepuscular sun shafts,
+// in-scattering in the water's own colour, animated world-space underwater caustics, crepuscular sun shafts,
 // 3D-parallax suspended marine snow/micro-bubbles, subtle immersion vignette, and emerging wet-lens
 // gravity droplets & runoff streaks.
 #version 460 core
@@ -25,6 +25,7 @@ uniform mat4 uInvVp;           // inverse of jittered reversed-Z main VP (s.Main
 uniform vec3 uEye;             // world-space camera eye position
 uniform vec2 uNearFar;         // (near, far) clip planes (m)
 uniform vec4 uUnderParams;     // x = baseWaterZ, y = lensWet (0..1), z = overWater (0 or 1), w = submergeFrac (0..1)
+uniform vec3 uUnderTint;       // the water's own colour (linear): the average of the diffuse its surface is drawn with
 uniform vec3 uUnderCamRight;   // world-space camera right unit vector
 uniform vec3 uUnderCamUp;      // world-space camera up unit vector
 
@@ -67,21 +68,15 @@ void CxUnderObs(vec2 worldXY, float fallbackZ, out float baseZ, out float openne
     if (!isnan(oRaw) && !isinf(oRaw)) openness = mix(0.65, clamp(oRaw, 0.0, 1.0), mask);
 }
 
-/// Dual-layer chromatic animated underwater caustic filaments matching cx_flwater_fs.glsl.
-vec3 CxFlUnderCaustics(vec2 bedXY, float t, vec2 windDir, vec2 sunXY)
+/// Dual-layer animated underwater caustic filaments matching cx_flwater_fs.glsl.
+float CxFlUnderCaustics(vec2 bedXY, float t, vec2 windDir)
 {
     vec2 wPerp = vec2(-windDir.y, windDir.x);
     vec2 uvA = bedXY * 0.26 + windDir * (t * 0.068);
     vec2 uvB = bedXY * 0.34 - (windDir * 0.52 - wPerp * 0.85) * (t * 0.052);
-    vec2 disp = (dot(sunXY, sunXY) > 1e-4 ? normalize(sunXY) : windDir) * 0.011;
-
-    float nG0 = texture(uNoise, uvA).r;
-    vec2 warp = vec2(nG0 * 0.14, -nG0 * 0.11);
-    float nG1 = texture(uNoise, uvB + warp).r;
-    float nR1 = texture(uNoise, uvB - disp + warp).r;
-    float nB1 = texture(uNoise, uvB + disp + warp).r;
-
-    vec3 d = clamp(vec3(1.0) - abs(vec3(nG0) - vec3(nR1, nG1, nB1)) * 2.85, vec3(0.0), vec3(1.0));
+    float n0 = texture(uNoise, uvA).r;
+    float n1 = texture(uNoise, uvB + vec2(n0 * 0.14, -n0 * 0.11)).r;
+    float d = clamp(1.0 - abs(n0 - n1) * 2.85, 0.0, 1.0);
     return d * d * d;
 }
 
@@ -289,7 +284,10 @@ void main()
 
     // ---- 3. Underwater World Optics (Beer-Lambert, Caustics, God-Rays, Marine Snow) ---------
     vec3 litUnder = vec3(0.0);
-    vec3 deepScatterTint = vec3(0.007, 0.044, 0.088);
+    // Every tint below is the water's own colour, only darker with depth: a swamp is brown from below too.
+    vec3 waterTint = max(uUnderTint, vec3(0.0));
+    vec3 deepScatterTint = waterTint * 0.45;
+    vec3 waterHue = waterTint / max(max(waterTint.r, max(waterTint.g, waterTint.b)), 1e-3);
     if (underMask > 0.001)
     {
         vec2 radial = vUV - vec2(0.5);
@@ -308,7 +306,7 @@ void main()
         {
             float subDepth = max(waterSurfZ - sceneWorld.z, 0.0);
             vec2 caustXY = sceneWorld.xy + subDepth * 0.16 * uAreaDir.xy;
-            vec3 cNet = CxFlUnderCaustics(caustXY, simT, windDir, uAreaDir.xy);
+            float cNet = CxFlUnderCaustics(caustXY, simT, windDir);
             float upCatch = smoothstep(-0.12, 0.45, surfN.z) * 0.72 + smoothstep(-0.25, 0.15, surfN.z) * 0.28;
             float depthFade = exp(-subDepth * 0.22) * smoothstep(0.05, 0.24, subDepth);
             float distFade = 1.0 - smoothstep(10.0, 22.0, rayDist);
@@ -316,17 +314,17 @@ void main()
             underCol += (underCol * 0.82 + vec3(0.065)) * cNet * cLight * (upCatch * depthFade * distFade * causticGain);
         }
 
-        // Physically-based Beer-Lambert RGB absorption & depth-aware emerald-to-sapphire in-scattering.
+        // Beer-Lambert absorption, even across the channels, & depth-aware in-scattering.
         float clarity = clamp(uFlLook.x, 0.25, 2.5);
-        vec3 sigma = vec3(0.42, 0.135, 0.088) / clarity;
-        vec3 transmittance = exp(-rayDist * sigma);
+        float sigma = 0.17 / clarity;
+        float transmittance = exp(-rayDist * sigma);
 
         float camSubDepth = max(waterSurfZ - uEye.z, 0.0);
         float midSubDepth = max(waterSurfZ - (nearRefr.z + rayDir.z * min(rayDist, 14.0) * 0.5), 0.0);
         float depthMix = clamp(smoothstep(0.0, 7.0, midSubDepth) * 0.75 + smoothstep(0.0, 5.0, camSubDepth) * 0.25, 0.0, 1.0);
-        vec3 scatterTint = mix(vec3(0.032, 0.160, 0.180), deepScatterTint, depthMix);
+        vec3 scatterTint = mix(waterTint, deepScatterTint, depthMix);
         vec3 inScatter = scatterTint * waterLight;
-        litUnder = underCol * transmittance + inScatter * (vec3(1.0) - transmittance);
+        litUnder = underCol * transmittance + inScatter * (1.0 - transmittance);
 
         // Crepuscular underwater god-rays / sun forward scatter through animated wave-projected shafts.
         float sunCos = clamp(dot(rayDir, uAreaDir), 0.0, 1.0);
@@ -338,7 +336,7 @@ void main()
         float s1 = texture(uNoise, shaftUv * 1.9 - windDir * (simT * 0.05) + vec2(3.1, 1.7)).r;
         float shaftPat = smoothstep(0.32, 0.84, s0 * 0.62 + s1 * 0.38);
         float phase = pow(sunCos, 4.0) * 0.65 + pow(sunCos, 16.0) * 0.55 + 0.12;
-        litUnder += vec3(0.28, 0.78, 0.84) * uAreaDiffuse
+        litUnder += mix(waterHue, vec3(1.0), 0.35) * 0.70 * uAreaDiffuse
                   * (sunElev * shaftDist * shaftDepth * upBias * phase * shaftPat * 0.28 * clamp(clarity, 0.5, 1.5));
 
         // 2 parallax layers of suspended marine snow / micro-bubbles (strictly occluded by solid depth).
@@ -356,7 +354,7 @@ void main()
             if (pMid.z < waterSurfZ - 0.08)
                 mMid = CxUnderMoteLayer(pMid, 0.95, simT * 0.85, 4.7) * smoothstep(4.6, 6.0, rayDist);
         }
-        vec3 moteCol = mix(scatterTint * 2.4, vec3(0.45, 0.72, 0.78), 0.35) * waterLight;
+        vec3 moteCol = mix(scatterTint * 2.4, vec3(0.67), 0.35) * waterLight;
         litUnder += moteCol * (mNear * 0.28 + mMid * 0.16);
 
         // Subtle immersion edge vignette (~10% at screen corners when submerged).
@@ -423,14 +421,14 @@ void main()
         vec3 tirCore = deepScatterTint * waterLight * 0.28;
         col = mix(col, tirCore, menTir * 0.84);
 
-        // Crisp bright sky/firelight specular rim along the upper meniscus lip + subtle teal lower refracted rim.
+        // Crisp bright sky/firelight specular rim along the upper meniscus lip + subtle lower refracted rim.
         float lipRipple = 0.74 + 0.26 * sin(vUV.x * 47.0 + simT * 3.8);
         float sunGlint = pow(max(dot(normalize(nearWorld - uEye), uAreaDir), 0.0), 12.0) * sunElev;
-        vec3 localSheen = max(menCol, vec3(0.035, 0.105, 0.125)) * 1.35;
+        vec3 localSheen = max(menCol, vec3(0.09)) * 1.35;
         vec3 rimCol = (localSheen + uAreaAmbient * 1.15 + uAreaDiffuse * (0.58 * sunElev + 1.35 * sunGlint))
-                    * vec3(0.84, 0.96, 1.0);
+                    * 0.94;
         col += rimCol * (menRim * lipRipple * 0.78);
-        col += (vec3(0.14, 0.58, 0.64) * max(waterLight, vec3(0.18)) + localSheen * 0.35)
+        col += (mix(waterHue, vec3(1.0), 0.35) * 0.50 * max(waterLight, vec3(0.18)) + localSheen * 0.35)
              * (menSubRim * lipRipple * 0.45);
     }
 

@@ -15,7 +15,7 @@ internal static partial class GpuGolden
     /// <summary>What one wading run left on the ripple clipmap: the tallest ripple, the densest foam, how far
     /// from the wader's path any visible foam lies, and the tallest ripple more than a metre up and down stream of
     /// where the current has carried the start point.</summary>
-    private readonly record struct WadeResult(bool Ok, float MaxH, float MaxFoam, float FoamSpread, float UpH, float DownH);
+    private readonly record struct WadeResult(bool Ok, float MaxH, float MaxFoam, float FoamSpread, float UpH, float DownH, float White);
 
     /// <summary>One texel of the ripple clipmap <c>uFlSim</c>, as <c>cx_flrip_cs</c> writes it.</summary>
     [StructLayout(LayoutKind.Sequential)]
@@ -28,7 +28,9 @@ internal static partial class GpuGolden
     /// knee-deep along +X at several speeds. A walk must ripple and lay no foam; a run must lay thin foam that
     /// stays on the path and is gone seconds after the runner stops (the pond is open water, where foam lasts longest); a sprint must lay more, and no speed may
     /// stack the wake past the bow hump. Ankle-deep, a runner's footfalls must still hit the water. In a river, the ring
-    /// off a body dropped in and drifting with the current must stand as tall downstream as upstream. <paramref name="pond"/> is the block the Navier-Stokes golden builds.</summary>
+    /// off a body dropped in and drifting with the current must stand as tall downstream as upstream. A spell's blast on
+    /// the surface throws a ring and lace, never a solid white disc; a bolt a metre over the water dents it and froths
+    /// nothing, and a blow landed on a wader does both. <paramref name="pond"/> is the block the Navier-Stokes golden builds.</summary>
     private static void FluidWadeCase(VkBackend vk, Checker check, ExtenderLog log, BufferId fluidUbo, BufferId impUbo,
                                       BufferId readBuf, ImageId obsImg, ImageId flowImg, ImageId zeroImg, ImageId velImg,
                                       SamplerId linearClamp, FluidBlock pond)
@@ -54,8 +56,13 @@ internal static partial class GpuGolden
             int uboBytes = Marshal.SizeOf<FluidBlock>();
             const float dt = 1f / 60f, pathY = 32f, cell = 64f / WadeGoldN;
 
-            WadeResult Run(float speed, int moveSteps, int restSteps, float feetZ = -0.6f, float current = 0f, float sink = 0f)
+            // The share of a blast's disc counted white, and the foam that is: the surface draws it as solid cover.
+            const float blastR = 5f, whiteFoam = 0.6f;
+            WadeResult Run(float speed, int moveSteps, int restSteps, float feetZ = -0.6f, float current = 0f, float sink = 0f,
+                           Action<int>? impulse = null)
             {
+                WorldImpulses.Reset();
+                var impArr = new byte[Marshal.SizeOf<ImpulseBlock>()];
                 var uboArr = new byte[uboBytes];
                 ImageId rd = simA, wr = simB;
                 for (int step = 0; step < moveSteps + restSteps; step++)
@@ -64,7 +71,8 @@ internal static partial class GpuGolden
                     blk.Time.Y = step * dt;
                     // A negative turbulence is river mode: the current runs whatever the basin's openness.
                     if (current > 0f) blk.River = new Vector4(current, 0f, -1f, 1f);
-                    if (step < moveSteps)
+                    impulse?.Invoke(step);
+                    if (impulse == null && step < moveSteps)
                     {
                         blk.Counts.X = 1;
                         blk.MoverPos[0] = new Vector4(20f + speed * dt * step, pathY, feetZ, 0.42f);
@@ -82,6 +90,13 @@ internal static partial class GpuGolden
                         cl.ReadImages([simA]);
                     }
                     cl.UpdateBuffer(fluidUbo, 0, uboArr);
+                    if (impulse != null)
+                    {
+                        WorldImpulses.Step(dt);
+                        WorldImpulses.PackBlock(out ImpulseBlock imp);
+                        MemoryMarshal.Write(impArr, in imp);
+                        cl.UpdateBuffer(impUbo, 0, impArr);
+                    }
                     Span<BufferBinding> ubos = stackalloc BufferBinding[4];
                     Span<BufferBinding> ssbos = stackalloc BufferBinding[2];
                     Span<ImageBinding> sampled = stackalloc ImageBinding[8];
@@ -127,6 +142,7 @@ internal static partial class GpuGolden
                 if (!vk.ReadBack(readBuf, MemoryMarshal.AsBytes(sim.AsSpan()))) return default;
                 float maxH = 0f, maxFoam = 0f, spread = 0f, upH = 0f, downH = 0f;
                 // cx_flrip_cs carries ripples at 0.8 of the current.
+                int disc = 0, white = 0;
                 float carriedX = 20f + 0.8f * current * dt * (moveSteps + restSteps);
                 for (int y = 0; y < WadeGoldN; y++)
                 {
@@ -141,10 +157,15 @@ internal static partial class GpuGolden
                         float downstream = (x + 0.5f) * cell - carriedX;
                         if (downstream < -1f) upH = MathF.Max(upH, MathF.Abs(h));
                         else if (downstream > 1f) downH = MathF.Max(downH, MathF.Abs(h));
+                        if (Vector2.Distance(new Vector2((x + 0.5f) * cell, (y + 0.5f) * cell), new Vector2(32f, pathY)) < blastR)
+                        {
+                            disc++;
+                            if (foam > whiteFoam) white++;
+                        }
                         if (foam > 0.05f) spread = MathF.Max(spread, MathF.Abs((y + 0.5f) * cell - pathY));
                     }
                 }
-                return new WadeResult(true, maxH, maxFoam, spread, upH, downH);
+                return new WadeResult(true, maxH, maxFoam, spread, upH, downH, white / (float)disc);
             }
 
             WadeResult walk = Run(1.6f, 180, 0);
@@ -155,7 +176,32 @@ internal static partial class GpuGolden
             WadeResult shallowWalk = Run(1.6f, 180, 0, feetZ: -0.05f);
             WadeResult stillDrop = Run(0f, 6, 114, feetZ: -0.05f, sink: 2f);
             WadeResult riverDrop = Run(1.5f, 6, 114, feetZ: -0.05f, current: 1.5f, sink: 2f);
-            if (!walk.Ok || !run.Ok || !rested.Ok || !sprint.Ok || !shallows.Ok || !shallowWalk.Ok || !stillDrop.Ok || !riverDrop.Ok)
+            WadeResult blast = default, bolt = default, highBolt = default, hit = default;
+            bool wasOn = WorldImpulses.Enabled.V, wasCombat = WorldImpulses.Combat.V;
+            float wasStr = WorldImpulses.Strength.V, wasWater = WorldImpulses.Water.V;
+            try
+            {
+                WorldImpulses.Enabled.SetTransient(true);
+                WorldImpulses.Combat.SetTransient(true);
+                WorldImpulses.Strength.SetTransient(1f);
+                WorldImpulses.Water.SetTransient(1f);
+                void Bolt(int step, float z)
+                {
+                    if (step < 30) WorldImpulses.ProjectileWake(new Vector3(26f + step * 0.4f, pathY, z), new Vector3(26.4f + step * 0.4f, pathY, z), default);
+                }
+                blast = Run(0f, 45, 0, impulse: step => { if (step == 0) WorldImpulses.Blast(new Vector3(32f, pathY, 0f), blastR); });
+                bolt = Run(0f, 40, 0, impulse: step => Bolt(step, 0.9f));
+                highBolt = Run(0f, 40, 0, impulse: step => Bolt(step, 2.5f));
+                hit = Run(0f, 20, 0, impulse: step => { if (step == 0) WorldImpulses.CombatHit(new Vector3(32f, pathY, -0.35f), Vector2.UnitX, 0.5f); });
+            }
+            finally
+            {
+                WorldImpulses.Reset();
+                WorldImpulses.Enabled.SetTransient(wasOn); WorldImpulses.Combat.SetTransient(wasCombat);
+                WorldImpulses.Strength.SetTransient(wasStr); WorldImpulses.Water.SetTransient(wasWater);
+            }
+            if (!walk.Ok || !run.Ok || !rested.Ok || !sprint.Ok || !shallows.Ok || !shallowWalk.Ok || !stillDrop.Ok || !riverDrop.Ok
+                || !blast.Ok || !bolt.Ok || !highBolt.Ok || !hit.Ok)
             {
                 check.Expect(false, "FluidWade golden GPU runs succeeded");
                 return;
@@ -177,6 +223,13 @@ internal static partial class GpuGolden
                       && riverDrop.UpH < 1.25f * riverDrop.DownH && riverDrop.DownH < 1.25f * riverDrop.UpH
                       && riverDrop.UpH < 1.25f * stillDrop.UpH,
                 $"FluidWade river: a current carries a ring and feeds neither side of it (upstream={riverDrop.UpH * 1000f:F2} mm, downstream={riverDrop.DownH * 1000f:F2} mm; still water {stillDrop.UpH * 1000f:F2} / {stillDrop.DownH * 1000f:F2} mm)");
+            check.Expect(blast.MaxH > 0.03f && blast.MaxFoam > 0.15f && blast.White < 0.05f,
+                $"FluidWade blast: a ring and lace, no solid white disc (h={blast.MaxH:F3}, foam={blast.MaxFoam:F3}, white={blast.White:P0} of the disc)");
+            check.Expect(bolt.MaxH > 0.002f && bolt.MaxFoam < 0.02f && highBolt.MaxH == 0f && highBolt.MaxFoam == 0f,
+                $"FluidWade bolt: dents the water from 0.9 m, froths nothing, and from 2.5 m does neither (h={bolt.MaxH:F4}, foam={bolt.MaxFoam:F3}; high h={highBolt.MaxH:F4}, foam={highBolt.MaxFoam:F3})");
+            check.Expect(hit.MaxH > 0.001f && hit.MaxFoam > 0.005f,
+                $"FluidWade hit: a blow on a wader reaches the water (h={hit.MaxH:F4}, foam={hit.MaxFoam:F3})");
+            log.Info($"GpuGolden FluidWade: blast h={blast.MaxH:F3} foam={blast.MaxFoam:F3} white={blast.White:F2}; bolt h={bolt.MaxH:F4} foam={bolt.MaxFoam:F3}; hit h={hit.MaxH:F4} foam={hit.MaxFoam:F3}");
             log.Info($"GpuGolden FluidWade: walk h={walk.MaxH:F3} foam={walk.MaxFoam:F3}; run h={run.MaxH:F3} foam={run.MaxFoam:F3} spread={run.FoamSpread:F2}; rested foam={rested.MaxFoam:F3}; sprint h={sprint.MaxH:F3} foam={sprint.MaxFoam:F3}; shallows h={shallows.MaxH:F3} foam={shallows.MaxFoam:F3}; river ring up={riverDrop.UpH * 1000f:F2} mm down={riverDrop.DownH * 1000f:F2} mm (still {stillDrop.UpH * 1000f:F2} / {stillDrop.DownH * 1000f:F2})");
         }
         finally
