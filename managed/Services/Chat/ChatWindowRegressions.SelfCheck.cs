@@ -427,7 +427,7 @@ internal static class ChatWindowRegressions
 
     /// <summary>A window with one tab has no tab row: the text starts at its top, its gear sits on a backdrop over the text,
     /// its body moves it, and a tell window shows its name beside the gear. Oracle: a 400 x 300 window at 500,500 with an
-    /// 8 px scrollbar gutter, the 22 px gear 3 px clear of it and of the top.</summary>
+    /// 8 px scrollbar gutter, the 22 px gear 3 px clear of it and of the frame's 3 px top edge.</summary>
     private static void LoneTab(Checker check, GlyphAtlas atlas)
     {
         // Given a window whose only tab is called "ana", with the pointer over it
@@ -437,8 +437,11 @@ internal static class ChatWindowRegressions
         RenderFrame f = Build(win, atlas, false, hover: true);
         check.Expect(win.HeaderShown && !TabBar(f, 500, 500) && Typed(f).Count == 0, "a lone tab is not drawn");
         win.BodyRect(out _, out float by, out _, out float bh, win.HeaderShown);
-        check.Expect(by == 500f && bh == 300f, $"with one tab the text has the whole window ({by},{bh})");
-        static bool Backdrop(RenderFrame f) => Quads(f).Exists(q => !q.Glyph && q.X0 == 867f && q.X1 == 889f && q.Y0 == 503f && q.Y1 == 525f);
+        check.Expect(by == 503f && bh == 294f, $"with one tab the text has the whole window inside the frame's 3 px edge ({by},{bh})");
+        check.Expect(ChatWindow.FrameEdgeAt(true, 1f) == 3f && ChatWindow.FrameEdgeAt(true, 1.4f) == 3f && ChatWindow.FrameEdgeAt(true, 2f) == 6f
+                     && ChatWindow.FrameEdgeAt(false, 2f) == 3f, "the native frame's edge grows with the game's GUI scale as its art does, the flat one never");
+        check.Expect(f.By == 503f && f.By + f.Bh == 797f, $"scrolled lines are cut inside the frame, top and bottom ({f.By}..{f.By + f.Bh})");
+        static bool Backdrop(RenderFrame f) => Quads(f).Exists(q => !q.Glyph && q.X0 == 867f && q.X1 == 889f && q.Y0 == 506f && q.Y1 == 528f);
         check.Expect(Backdrop(f) && !Backdrop(Build(win, atlas, false)), "the gear's backdrop shows only under the pointer");
         check.Expect(win.OverGear(878, 514) && !win.OverGear(895, 514) && !win.OverGear(878, 530) && !win.OverGear(860, 514),
                      "the gear is its backdrop, clear of the scrollbar");
@@ -481,7 +484,7 @@ internal static class ChatWindowRegressions
         // When it draws
         // Then her name is there as plain text, left of the gear on the same backdrop
         f = Build(Lone(new Tab("T:ana", 0x002) { PinnedName = "ana" }), atlas, false, hover: true);
-        check.Expect(!TabBar(f, 500, 500) && Typed(f).Count == 3 && Typed(f).TrueForAll(q => q.X0 >= 700f && q.X1 <= 867f && q.Y0 >= 503f && q.Y1 <= 525f),
+        check.Expect(!TabBar(f, 500, 500) && Typed(f).Count == 3 && Typed(f).TrueForAll(q => q.X0 >= 700f && q.X1 <= 867f && q.Y0 >= 506f && q.Y1 <= 528f),
                      $"a tell window says who it is with ({Typed(f).Count} letters, want 3)");
     }
 

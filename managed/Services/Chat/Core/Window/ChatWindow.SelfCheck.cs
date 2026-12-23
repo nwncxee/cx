@@ -38,7 +38,7 @@ public sealed partial class ChatWindow
             ChatWindow tab = Drag(120, 70);
             check.Expect(tab.Y == 100 && tab.H == 300 && tab.ActiveTab == 1, "stretchtop: a tab still selects under the bar");
             tab.BodyRect(out _, out float by, out _, out float bh);
-            check.Expect(by == 140 && bh == 260, $"stretchtop: the text starts under the bar and the tabs ({by},{bh})");
+            check.Expect(by == 140 && bh == 257, $"stretchtop: the text starts under the bar and the tabs ({by},{bh})");
             check.Expect(tab.OverGear(490, 130) && !tab.OverGear(490, 105), "stretchtop: the gear sits in the tab row, the bar over it is the bar's");
             check.Expect(!tab.GrabHot && tab.SetHoverTab(300, 105, default) && tab.GrabHot && !tab.SetHoverTab(301, 105, default)
                 && tab.SetHoverTab(300, 200, default) && !tab.GrabHot, "stretchtop: the bar lights while the pointer is on it");

@@ -51,8 +51,8 @@ public static partial class WindowRenderer
             check.Expect(q.X == ChatWindow.Pad, "quad sits in the left gutter (bx + Pad)");
             check.Expect(q.W == atlas.LineHeight, "quad keeps the gutter width");
             check.Expect(q.H == ph, "quad is grown tall to the portrait aspect");
-            // newest line fills the lowest block: its top = body-bottom - BottomPad - block height (padded to the portrait).
-            check.Expect(q.Y == win.Y + win.H - BottomPad - ph, "quad anchored to the padded block's top");
+            // newest line fills the lowest block: its top = body-bottom (3 px inside the frame) - BottomPad - block height (padded to the portrait).
+            check.Expect(q.Y == win.Y + win.H - 3f - BottomPad - ph, "quad anchored to the padded block's top");
         }
 
         // MeasureBlock (the ingest slide/hold distance): a portrait line is padded up to the portrait height;

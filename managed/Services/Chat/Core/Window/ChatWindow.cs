@@ -892,16 +892,22 @@ public sealed partial class ChatWindow
         Active.ScrollPx = o < 0f ? 0f : (o > max ? max : o);
     }
 
+    /// <summary>How deep the window's edge draws, in screen px; the text stays inside it. The native frame art's 3 px border
+    /// grows by whole steps with the game's GUI scale, not this window's; the flat look's outline and bevel never do.</summary>
+    internal static float FrameEdge => FrameEdgeAt(Render.ChatSkin.Native, Metrics.GameUiScale);
+    internal static float FrameEdgeAt(bool native, float gameUiScale)
+        => native ? 3f * RustHost.UiChromeSkinBorderScale(0f, gameUiScale) : 3f;
+
     /// <summary>Body rectangle: everything between the tab bar and the frame's bottom, less the input strip's row
-    /// while it shows. When <paramref name="headerVisible"/> is false the body expands upward into the header band.</summary>
+    /// while it shows. When <paramref name="headerVisible"/> is false the body expands upward into the header band. Where
+    /// the frame's own edge bounds it, top or bottom, it stops inside that edge (<see cref="FrameEdge"/>).</summary>
     public void BodyRect(out float bx, out float by, out float bw, out float bh, bool headerVisible = true)
     {
-        float top = headerVisible ? HeaderH : 0f;
-        bx = X; by = Y + top; bw = W; bh = H - top;
-        if (!FooterVisible) return;
-        if (!InputOnTop) { bh -= WinFooterH; return; }
-        float below = StripTop + WinFooterH;
-        bh -= below - by; by = below;
+        float edge = FrameEdge, top = headerVisible ? HeaderH : 0f;
+        bool stripTop = FooterVisible && InputOnTop, stripBottom = FooterVisible && !InputOnTop;
+        bx = X; bw = W;
+        by = stripTop ? StripTop + WinFooterH : Y + (top > 0f ? top : edge);
+        bh = Y + H - (stripBottom ? WinFooterH : edge) - by;
     }
 
     /// <summary>Copy all per-window settings (look, not identity) from <paramref name="src"/>. Tabs and rect
