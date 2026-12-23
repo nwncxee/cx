@@ -23,6 +23,12 @@ internal struct GaitContactBuf
     private byte _b;
 }
 
+[InlineArray(GaitClip.Samples + 1)]
+internal struct GaitAnkleBuf
+{
+    private Vector3 _v;
+}
+
 /// <summary>C-ABI fixed-layout mirror of `cx_core::gait_clip::GaitClipData`.</summary>
 [StructLayout(LayoutKind.Sequential)]
 internal struct GaitClipRaw
@@ -36,6 +42,7 @@ internal struct GaitClipRaw
     public GaitSwingBuf SwingR, SwingL;
     public GaitContactBuf ContactR, ContactL;
     public byte _pad1_0, _pad1_1;
+    public GaitAnkleBuf AnkleR, AnkleL;
 }
 
 /// <summary>
@@ -80,6 +87,14 @@ internal sealed unsafe class GaitClip
     internal float Swing(bool right, float phase)
     {
         fixed (GaitClipRaw* p = &_raw) return RustHost.AnimGaitClipSwing(p, right, phase);
+    }
+
+    /// <summary>The phase a run of this clip that has just begun is taken up at, -1 to leave it: where the ankles
+    /// <paramref name="r"/> and <paramref name="l"/> are for a body already <paramref name="walking"/>, else a first step.
+    /// <paramref name="planted"/>: bit 0 the right foot, bit 1 the left.</summary>
+    internal float Seed(bool walking, float rate, Vector3 r, Vector3 l, byte planted)
+    {
+        fixed (GaitClipRaw* p = &_raw) return RustHost.AnimStrideWarpSeed(p, walking, rate, r, l, planted);
     }
 
     internal static GaitClip Analyse(ReadOnlySpan<Vector3> r, ReadOnlySpan<Vector3> l, ReadOnlySpan<Vector3> hip,

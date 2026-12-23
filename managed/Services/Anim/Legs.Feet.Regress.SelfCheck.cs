@@ -119,13 +119,14 @@ internal static class LegsFeetRegress
                      && StrideWarp.Ratio(false, 2f, 1.1f, -1.4f) == 1f && StrideWarp.Ratio(true, 2f, 1.1f, 0f) == 1f;
         bool begun = StrideWarp.Begun(0.99f, -1.4f, 1f) && !StrideWarp.Begun(0.5f, -1f, 1f) && StrideWarp.Begun(0.05f, 1f, 1f)
                      && !StrideWarp.Begun(0.05f, -1f, 1f);
-        bool start = MathF.Abs(StrideWarp.StartBack(true, 0.6f, 0.1f) - 0.54f) < 1e-5f
-                     && MathF.Abs(StrideWarp.StartBack(false, 0.6f, 0.1f) - 0.04f) < 1e-5f;
         bool played = StrideWarp.Played(true, 1f, true) == 1f && StrideWarp.Played(false, 0.25f, true) == 0.75f
                       && StrideWarp.Played(false, 0.25f, false) == 0.25f;
         GaitClip walk = GaitClip.Synthetic(LegRig.HipZ, LegRig.Floor, LegRig.Speed, LegRig.SwingLift);
         const float Edge = 3f / GaitClip.Samples;
         bool ups = MathF.Abs(walk.UpR - 0.6f) < Edge && MathF.Abs(walk.UpL - 0.1f) < Edge;
+        Vector3 fore = new(0f, 0.3f, LegRig.Floor), aft = new(0f, -0.3f, LegRig.Floor);
+        bool start = MathF.Abs(walk.Seed(walking: false, -1f, aft, fore, planted: 3) - 0.54f) < Edge
+                     && MathF.Abs(walk.Seed(walking: false, -1f, fore, aft, planted: 3) - 0.04f) < Edge;
         check.Expect(ratio && begun && start && played && ups,
                      $"feet: the pieces of a backwards walk: stride ratio {ratio}, fresh at the end {begun}, start {start}, swing progress {played}, lift-offs {walk.UpR:0.000} / {walk.UpL:0.000}");
     }
