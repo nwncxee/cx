@@ -61,6 +61,7 @@ Servers cannot override:
 | Key | Type & range | Default | What it sets |
 | --- | --- | --- | --- |
 | `water.fluid` | bool (`0` / `1`) | `0` | Enables GPU fluid water simulation (waves, wakes, caustics, foam, splashes, submersion wetness, underwater optics) |
+| `water.fluid_materials` | bool (`0` / `1`) | `1` | Simulates the water whose `.mtr` says `cx_fluid_enable 1` while `water.fluid` is `0` |
 | `water.fluid_quality` | `low` / `medium` / `high` | `medium` | Ripple grid, solver substeps, splash cap, and mesh density (usually left to the player's hardware) |
 | `water.splashes` | bool (`0` / `1`) | `1` | Ballistic water droplets, shore spray, and landing puddles |
 | `water.wet_lens` | bool (`0` / `1`) | `1` | Camera wet-lens droplets and runoff streaks after surfacing |

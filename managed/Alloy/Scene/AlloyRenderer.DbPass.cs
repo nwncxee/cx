@@ -150,6 +150,7 @@ public sealed unsafe partial class AlloyRenderer
         long tMist = FrameZones.Now;
         GroundMist.Frame(scene, DbFeed.FrameSeq, PlayerPos, FrameInputs.FogOn && h.HaveArea, h.FogAmount, dt, wind, h.Interior);
         _seamTiming.MistTicks += FrameZones.Now - tMist;
+        FluidWater.NoteAsked(VkFluidAnyMaterialAsks());
         FluidWater.Frame(scene, DbFeed.FrameSeq, PlayerPos, wind, Weather.SplashRate(false), dt);
         long tAir = FrameZones.Now;
         AirScene.Frame(scene, DbFeed.FrameSeq, h.Interior, h.Night, dt, wind);
