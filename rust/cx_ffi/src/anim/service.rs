@@ -24,12 +24,11 @@ use cx_core::anim::legs::{
     legs_step, legs_stretch, legs_stride, legs_targets, legs_tilting, legs_turn, mass_advance,
     mass_chest, mass_load, mass_settle, mass_step, pose_motion, settle_arc, settle_fade,
     settle_feet, settle_stop, settle_wants, skating_is_shuffle, skating_speed, stride_begun,
-    stride_locked_time, stride_matched, stride_pace, stride_played, stride_rate_share, stride_ratio,
-    stride_seconds_to, stride_start, stride_start_back, stride_warp_ankle, transition_movement,
-    transition_step_bone, transition_step_params, weight_cue,
+    stride_locked_time, stride_pace, stride_played, stride_rate_share, stride_ratio,
+    stride_seconds_to, stride_seed, stride_warp_ankle, weight_cue,
 };
 use cx_core::anim::pose_math::{
-    quat_wxyz_to_xyzw, quat_xyzw_to_wxyz, smooth_cd, soften_reach, tip_quat, two_bone_ik, wobble_cd,
+    smooth_cd, soften_reach, tip_quat, two_bone_ik, wobble_cd,
 };
 use cx_host::runtime::frame::FrameHost;
 use cx_host::runtime::hooks::HookManager;
@@ -836,7 +835,7 @@ pub unsafe extern "C" fn cxrs_anim_is_denied(name_ptr: *const u8) -> u8 {
     u8::from(is_denied_name(bytes))
 }
 
-// ---- Slice 4B: GaitClip, FootFloor, Skating, Gait, Weight, Mass, Transition, Follow, FootPlacement, Stride*, Settle, Legs ----
+// ---- Slice 4B: GaitClip, FootFloor, Skating, Gait, Weight, Mass, Follow, FootPlacement, Stride*, Settle, Legs ----
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn cxrs_anim_gait_clip_analyse(
@@ -1083,92 +1082,6 @@ pub unsafe extern "C" fn cxrs_anim_mass_step(
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn cxrs_anim_transition_blends() -> i32 {
-    anim_bridge::transition_blends()
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn cxrs_anim_transition_set_blends(v: i32) {
-    anim_bridge::set_transition_blends(v);
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn cxrs_anim_transition_add_blend() {
-    anim_bridge::add_transition_blend();
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn cxrs_anim_transition_movement(anim: i32) -> u8 {
-    u8::from(transition_movement(anim))
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn cxrs_anim_transition_step_params(
-    blend_t: f32,
-    dt: f32,
-    out_w: *mut f32,
-    out_decay: *mut f32,
-) {
-    let (w, decay) = transition_step_params(blend_t, dt);
-    if !out_w.is_null() {
-        unsafe { *out_w = w };
-    }
-    if !out_decay.is_null() {
-        unsafe { *out_decay = decay };
-    }
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn cxrs_anim_transition_step_bone(
-    blending: u8,
-    same: u8,
-    dt: f32,
-    w: f32,
-    decay: f32,
-    e_xyzw4: *const f32,
-    src_wxyz4: *mut f32,
-    src_spin3: *mut f32,
-    out_wxyz4: *mut f32,
-    spin3: *mut f32,
-    out_write_xyzw4: *mut f32,
-) -> u8 {
-    if e_xyzw4.is_null()
-        || src_wxyz4.is_null()
-        || src_spin3.is_null()
-        || out_wxyz4.is_null()
-        || spin3.is_null()
-        || out_write_xyzw4.is_null()
-    {
-        return 0;
-    }
-    let e_xyzw = unsafe { read4(e_xyzw4) };
-    let mut src_xyzw = quat_wxyz_to_xyzw(unsafe { read4(src_wxyz4) });
-    let mut s_spin = unsafe { read3(src_spin3) };
-    let mut out_xyzw = quat_wxyz_to_xyzw(unsafe { read4(out_wxyz4) });
-    let mut spin = unsafe { read3(spin3) };
-    let (write, q) = transition_step_bone(
-        blending != 0,
-        same != 0,
-        dt,
-        w,
-        decay,
-        e_xyzw,
-        &mut src_xyzw,
-        &mut s_spin,
-        &mut out_xyzw,
-        &mut spin,
-    );
-    unsafe {
-        write4(src_wxyz4, quat_xyzw_to_wxyz(src_xyzw));
-        write3(src_spin3, s_spin);
-        write4(out_wxyz4, quat_xyzw_to_wxyz(out_xyzw));
-        write3(spin3, spin);
-        write4(out_write_xyzw4, q);
-    }
-    u8::from(write)
-}
-
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn cxrs_anim_follow_advance(
     spin3: *const f32,
     accel3: *const f32,
@@ -1330,23 +1243,22 @@ pub extern "C" fn cxrs_anim_stride_warp_played(on: u8, u: f32, back: u8) -> f32 
     stride_played(on != 0, u, back != 0)
 }
 
+/// `stride_seed`, or -1 to leave the run where it is. `planted`: bit 0 the right foot, bit 1 the left.
 #[unsafe(no_mangle)]
-pub extern "C" fn cxrs_anim_stride_warp_matched(phase: f32, old_down: f32, new_down: f32) -> f32 {
-    stride_matched(phase, old_down, new_down)
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn cxrs_anim_stride_warp_start(right_in_front: u8, down_r: f32, down_l: f32) -> f32 {
-    stride_start(right_in_front != 0, down_r, down_l)
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn cxrs_anim_stride_warp_start_back(
-    right_in_front: u8,
-    up_r: f32,
-    up_l: f32,
+pub unsafe extern "C" fn cxrs_anim_stride_warp_seed(
+    clip: *const GaitClipData,
+    walking: u8,
+    rate: f32,
+    r3: *const f32,
+    l3: *const f32,
+    planted: u8,
 ) -> f32 {
-    stride_start_back(right_in_front != 0, up_r, up_l)
+    if clip.is_null() || r3.is_null() || l3.is_null() {
+        return -1.0;
+    }
+    let (r, l) = unsafe { (read3(r3), read3(l3)) };
+    let planted = [planted & 1 != 0, planted & 2 != 0];
+    stride_seed(unsafe { &*clip }, walking != 0, rate, r, l, planted).unwrap_or(-1.0)
 }
 
 #[unsafe(no_mangle)]
@@ -2054,6 +1966,14 @@ mod tests {
         assert_eq!(gait.verdict, 0);
         assert_eq!(unsafe { cxrs_anim_gait_clip_contact(&gait, 1, 0.3) }, 1);
         assert!(unsafe { cxrs_anim_gait_clip_swing(&gait, 1, 0.8) } < 0.6);
+
+        // Right foot in front of the left on the ground: the synthetic walk is there 0.1 of a cycle in.
+        let (r3, l3) = ([0.1f32, 0.3, 0.08], [-0.1f32, -0.45, 0.08]);
+        let seed = |walking, planted| unsafe {
+            cxrs_anim_stride_warp_seed(&gait, walking, 1.0, r3.as_ptr(), l3.as_ptr(), planted)
+        };
+        assert!((seed(1, 1) - 0.1).abs() < 0.05, "{}", seed(1, 1));
+        assert!(unsafe { cxrs_anim_stride_warp_seed(&gait, 1, 1.0, core::ptr::null(), l3.as_ptr(), 0) } < 0.0);
 
         let mut s = LegState::default();
         let f = LegFrame {

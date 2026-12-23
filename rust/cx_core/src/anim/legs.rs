@@ -1,7 +1,8 @@
-//! `#![no_std]` procedural leg, gait, settle, weight, mass, follow, transition, and foot-placement core
+//! `#![no_std]` procedural leg, gait, settle, weight, mass, follow, and foot-placement core
 //! (`Legs*.cs`, `StrideWarp.cs`, `Stride.cs`, `Settle.cs`, `FootPlacement.cs`, `Skating.cs`, `Gait.cs`,
-//! `Weight.cs`, `Mass.cs`, `Follow.cs`, `Transition.cs`, `Diagonal.Step`).
+//! `Weight.cs`, `Mass.cs`, `Follow.cs`, `Diagonal.Step`).
 
+use crate::anim::gait_clip::GaitClipData;
 use crate::anim::upper::{
     diagonal_ease, diagonal_lag, diagonal_step_time, diagonal_target, diagonal_walked,
     is_locomotion,
@@ -10,7 +11,7 @@ use crate::math::{abs_f32, atan2_f32, clamp_f32, cos_f32, max_f32, min_f32, sin_
 use crate::math::{quat_mul, quat_transform, sqrt_f32};
 use crate::math::floor_f32;
 use crate::anim::pose_math::{WOBBLE_MAX_STEPS, WOBBLE_STEP, arc_quat, quat_exp, quat_log, smooth_cd, smooth_cd_vec2, wobble_cd};
-use crate::math::{QUAT_ID_XYZW, ceil_f32, exp_f32, ieee_remainder_f32, q_conj, q_from_axis_angle, q_norm, q_slerp, v3_add, v3_cross, v3_dist, v3_dot, v3_len, v3_len_sq, v3_scale, v3_sub};
+use crate::math::{QUAT_ID_XYZW, ceil_f32, ieee_remainder_f32, q_conj, q_from_axis_angle, q_norm, v3_add, v3_cross, v3_dist, v3_dot, v3_len, v3_len_sq, v3_scale, v3_sub};
 
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
@@ -115,10 +116,6 @@ const DIP_ZETA: f32 = 0.6;
 const CHEST_HZ: f32 = 1.6;
 const CHEST_ZETA: f32 = 0.5;
 const LOADED_DIP: f32 = 1e-3;
-
-pub const TRANSITION_BLEND_TIME: f32 = 0.3;
-pub const TRANSITION_SPIN_HALF_LIFE: f32 = 0.06;
-const TRANSITION_MAX_SPIN: f32 = 15.0;
 
 const DEG: f32 = core::f32::consts::PI / 180.0;
 const FOLLOW_HZ: f32 = 1.8;
@@ -695,67 +692,6 @@ pub const fn transition_movement(anim: i32) -> bool {
     anim == 0 || anim == 1 || (anim >= 0x50 && anim <= 0x53) || is_locomotion(anim)
 }
 
-#[inline]
-pub fn transition_ease01(x: f32) -> f32 {
-    if x <= 0.0 {
-        0.0
-    } else if x >= 1.0 {
-        1.0
-    } else {
-        x * x * (3.0 - 2.0 * x)
-    }
-}
-
-#[inline]
-pub fn transition_clamp_spin(v: [f32; 3]) -> [f32; 3] {
-    let l = v3_len(v);
-    if l > TRANSITION_MAX_SPIN {
-        v3_scale(v, TRANSITION_MAX_SPIN / l)
-    } else {
-        v
-    }
-}
-
-/// Steps one bone of `Transition.Pose`. Returns `(write_local, new_local_xyzw)`.
-pub fn transition_step_bone(
-    blending: bool,
-    same: bool,
-    dt: f32,
-    w: f32,
-    decay: f32,
-    e_xyzw: [f32; 4],
-    src_xyzw: &mut [f32; 4],
-    src_spin: &mut [f32; 3],
-    out_xyzw: &mut [f32; 4],
-    spin: &mut [f32; 3],
-) -> (bool, [f32; 4]) {
-    let mut q = e_xyzw;
-    let mut write = false;
-    if blending && same {
-        let v = v3_scale(*src_spin, decay);
-        let from = q_norm(quat_mul(quat_exp(v3_scale(v, dt)), *src_xyzw));
-        *src_spin = v;
-        *src_xyzw = from;
-        q = q_norm(q_slerp(from, e_xyzw, w));
-        write = true;
-    }
-    *spin = if same && dt > 0.0 {
-        let dq = quat_mul(q, q_conj(*out_xyzw));
-        transition_clamp_spin(v3_scale(quat_log(dq), 1.0 / dt))
-    } else {
-        [0.0; 3]
-    };
-    *out_xyzw = q;
-    (write, q)
-}
-
-pub fn transition_step_params(blend_t: f32, dt: f32) -> (f32, f32) {
-    (
-        transition_ease01(blend_t / TRANSITION_BLEND_TIME),
-        exp_f32(-dt * core::f32::consts::LN_2 / TRANSITION_SPIN_HALF_LIFE),
-    )
-}
-
 pub fn follow_trail(
     x: &mut [f32; 3],
     v: &mut [f32; 3],
@@ -1059,11 +995,6 @@ pub fn stride_played(on: bool, u: f32, back: bool) -> f32 {
 }
 
 #[inline]
-pub fn stride_matched(phase: f32, old_down: f32, new_down: f32) -> f32 {
-    wrap01(new_down + phase - old_down)
-}
-
-#[inline]
 pub fn stride_start(right_in_front: bool, down_r: f32, down_l: f32) -> f32 {
     wrap01((if right_in_front { down_r } else { down_l }) + JUST_AFTER)
 }
@@ -1071,6 +1002,28 @@ pub fn stride_start(right_in_front: bool, down_r: f32, down_l: f32) -> f32 {
 #[inline]
 pub fn stride_start_back(right_in_front: bool, up_r: f32, up_l: f32) -> f32 {
     wrap01((if right_in_front { up_r } else { up_l }) - JUST_AFTER)
+}
+
+/// The phase a walk that has just begun is taken up at, or none to leave it where it is. A body already `walking` takes
+/// it up where its feet are, `r` and `l` (model frame), with the `planted` ones on the ground: a sidestep turned back
+/// halfway carries on from there. One that stood starts as the foot in front has just landed.
+pub fn stride_seed(
+    clip: &GaitClipData,
+    walking: bool,
+    rate: f32,
+    r: [f32; 3],
+    l: [f32; 3],
+    planted: [bool; 2],
+) -> Option<f32> {
+    if walking {
+        return Some(clip.nearest_phase(r, l, planted));
+    }
+    let ahead = (r[0] - l[0]) * clip.dir[0] + (r[1] - l[1]) * clip.dir[1];
+    if rate < 0.0 {
+        (clip.up_r >= 0.0 && clip.up_l >= 0.0).then(|| stride_start_back(ahead <= 0.0, clip.up_r, clip.up_l))
+    } else {
+        (clip.down_r >= 0.0 && clip.down_l >= 0.0).then(|| stride_start(ahead >= 0.0, clip.down_r, clip.down_l))
+    }
 }
 
 #[inline]
@@ -2326,7 +2279,7 @@ pub fn pose_motion(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::anim::gait_clip::{synthetic_clip, synthetic_foot};
+    use crate::anim::gait_clip::{SAMPLE_LEN, analyse, synthetic_clip, synthetic_foot};
 
     #[test]
     fn foot_floor_combine_and_disagree_match_selfchecks() {
@@ -2657,6 +2610,116 @@ mod tests {
         }
     }
 
+    const STRAFE: f32 = 1.6;
+    const STRAFE_LENGTH: f32 = 0.5;
+    const STRAFE_FADE: f32 = 0.2;
+
+    /// A sidestep toward `dir` (1 right, -1 left) timed as the game's own: a 0.5 s cycle whose feet close to 0.22 apart
+    /// and open to 1.18.
+    fn strafe_feet(dir: f32, phase: f32) -> ([f32; 3], [f32; 3]) {
+        let foot = |q: f32, side: f32| {
+            let v = synthetic_foot(q, 0.0, 0.08, STRAFE * STRAFE_LENGTH, 0.12);
+            [side + dir * v[1], 0.0, v[2]]
+        };
+        (foot(phase, 0.35), foot(phase + 0.5, -0.35))
+    }
+
+    fn strafe_clip(dir: f32) -> GaitClipData {
+        let mut r = [[0.0f32; 3]; SAMPLE_LEN];
+        let mut l = r;
+        for i in 0..SAMPLE_LEN {
+            (r[i], l[i]) = strafe_feet(dir, i as f32 / (SAMPLE_LEN - 1) as f32);
+        }
+        analyse(&r, &l, &[[0.0, 0.0, 0.85]; SAMPLE_LEN], 0.9, STRAFE_LENGTH)
+    }
+
+    /// Sidesteps left and right by turns every `period` as the game plays them -- the run before is gone at once, the new
+    /// one fades in over 0.2 s from the pose on screen -- through `stride_seed` and the leg solve. The least and the most
+    /// the feet are apart after the first second.
+    fn strafe_by_turns(period: f32, dt: f32) -> (f32, f32) {
+        let clips = [strafe_clip(-1.0), strafe_clip(1.0)];
+        assert!(clips.iter().all(|c| c.is_walk() && abs_f32(c.speed - STRAFE) < 0.05));
+        let mut rig = Rig::new();
+        let (mut r, mut l) = ([0.1, 0.0, 0.08], [-0.1, 0.0, 0.08]);
+        let (mut on, mut time, mut fade) = (usize::MAX, 0.0f32, 0.0f32);
+        let (mut least, mut most) = (f32::MAX, f32::MIN);
+        for i in 0..(5.0 / dt) as i32 {
+            let t = i as f32 * dt;
+            let k = ((t / period) as usize) & 1;
+            let (was, changed) = (on, k != on);
+            if changed {
+                (on, time, fade) = (k, 0.0, 0.0);
+            }
+            let (clip, dir) = (&clips[k], k as f32 * 2.0 - 1.0);
+            time = (time + dt * rig.p.rate_next) % STRAFE_LENGTH;
+            fade = min_f32(1.0, fade + dt / STRAFE_FADE);
+            let (cr, cl) = strafe_feet(dir, time / STRAFE_LENGTH);
+            r = v3_add(r, v3_scale(v3_sub(cr, r), fade));
+            l = v3_add(l, v3_scale(v3_sub(cl, l), fade));
+            rig.origin[0] += STRAFE * dir * dt;
+            rig.vel[0] += (STRAFE * dir - rig.vel[0]) * dt / POSE_MOTION_TIME;
+            let at = |v: [f32; 3]| v3_add(rig.origin, v);
+            let phase = time / STRAFE_LENGTH;
+            let mut f = rig.frame();
+            (f.dt, f.ground, f.vel, f.loco, f.paced) = (dt, STRAFE, rig.vel, 1, 1);
+            (f.r_ankle, f.l_ankle) = (at(r), at(l));
+            (f.r_thigh, f.l_thigh) = (at([0.1, 0.0, 0.85]), at([-0.1, 0.0, 0.85]));
+            f.anim = if k == 0 { 0x4e } else { 0x4f };
+            f.walk = LegWalk {
+                present: 1,
+                weight: fade,
+                strides: fade * stride_ratio(true, STRAFE, clip.speed, rig.p.rate_next),
+                dir: v3_scale(clip.dir, fade),
+                lead_dir: clip.dir,
+                speed: clip.speed,
+                engine_rate: 1.0,
+                rate: rig.p.rate_next,
+                phase,
+                length: clip.length,
+                cyclic: clip.cyclic,
+                authored: 1,
+                changed: u8::from(changed),
+                floor_r: clip.floor_r,
+                floor_l: clip.floor_l,
+                leg_length: clip.leg_length,
+                down_r: clip.down_r,
+                down_l: clip.down_l,
+                land_r: clip.land_r,
+                land_l: clip.land_l,
+                contact_r: u8::from(clip.contact(true, phase)),
+                contact_l: u8::from(clip.contact(false, phase)),
+                swing_r: clip.swing(true, phase),
+                swing_l: clip.swing(false, phase),
+            };
+            let on_ground = |s: u8| s == FOOTING_HELD || s == FOOTING_STEPPING;
+            let planted = [on_ground(rig.s.footing_r.stage), on_ground(rig.s.footing_l.stage)];
+            let mut p = LegPose::default();
+            legs_turn(&mut rig.s, &f, &mut p);
+            rig.finish(f, p);
+            if changed {
+                time = stride_seed(clip, was != usize::MAX, 1.0, r, l, planted).unwrap() * STRAFE_LENGTH;
+            }
+            if t > 1.0 {
+                least = min_f32(least, rig.r[0] - rig.l[0]);
+                most = max_f32(most, rig.r[0] - rig.l[0]);
+            }
+        }
+        (least, most)
+    }
+
+    /// Q and E by turns keep the legs stepping: they close and open instead of standing still under the body. Oracle: the
+    /// distance the body goes between two presses, which one planted foot alone would open the legs by.
+    #[test]
+    fn quick_strafes_open_and_close_the_legs() {
+        for fps in [30.0f32, 60.0, 120.0, 240.0] {
+            for period in [0.12f32, 0.2, 0.33, 0.5] {
+                let (least, most) = strafe_by_turns(period, 1.0 / fps);
+                let goes = min_f32(STRAFE * period, 0.96);
+                assert!(most - least > goes, "every {period} s at {fps}: {least} to {most} apart, the body goes {goes}");
+            }
+        }
+    }
+
     /// #335: a stop puts its first foot in the air at once, wherever the walk left it, and both feet end on the stance.
     /// Oracle: the hand-placed walk and stance spots, their gaps 0.16 and 0.4.
     #[test]
@@ -2688,7 +2751,7 @@ mod tests {
     }
 
     #[test]
-    fn follow_and_transition_checks() {
+    fn follow_checks() {
         let mut arm_r = [0.0; 3];
         let mut arm_rv = [0.0; 3];
         let mut arm_l = [0.0; 3];
@@ -2727,23 +2790,5 @@ mod tests {
         );
         assert!(v3_len(arm_r) <= FOLLOW_MAX_LAG + 1e-4 && v3_len(arm_r) > 0.5 * FOLLOW_MAX_LAG);
 
-        let mut src = QUAT_ID_XYZW;
-        let mut src_spin = [0.0; 3];
-        let mut out = QUAT_ID_XYZW;
-        let mut bspin = [0.0; 3];
-        let (write, q) = transition_step_bone(
-            true,
-            true,
-            dt,
-            0.5,
-            0.9,
-            QUAT_ID_XYZW,
-            &mut src,
-            &mut src_spin,
-            &mut out,
-            &mut bspin,
-        );
-        assert!(write);
-        assert!(abs_f32(q[3] - 1.0) < 1e-5);
     }
 }

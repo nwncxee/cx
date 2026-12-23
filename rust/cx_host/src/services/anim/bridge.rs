@@ -433,7 +433,6 @@ const RAY_NUDGE: f32 = 0.001;
 
 static MASS_LOADED: AtomicI32 = AtomicI32::new(0);
 static FOLLOW_TRAILED: AtomicI32 = AtomicI32::new(0);
-static TRANSITION_BLENDS: AtomicI32 = AtomicI32::new(0);
 static SETTLE_STEPS: AtomicI32 = AtomicI32::new(0);
 static FP_RAYS: AtomicI32 = AtomicI32::new(0);
 static FP_TILE: AtomicI32 = AtomicI32::new(0);
@@ -516,21 +515,6 @@ pub fn set_follow_trailed(v: i32) {
 #[inline]
 pub fn add_follow_trailed() {
     FOLLOW_TRAILED.fetch_add(1, Ordering::Relaxed);
-}
-
-#[inline]
-pub fn transition_blends() -> i32 {
-    TRANSITION_BLENDS.load(Ordering::Relaxed)
-}
-
-#[inline]
-pub fn set_transition_blends(v: i32) {
-    TRANSITION_BLENDS.store(v, Ordering::Relaxed);
-}
-
-#[inline]
-pub fn add_transition_blend() {
-    TRANSITION_BLENDS.fetch_add(1, Ordering::Relaxed);
 }
 
 #[inline]
@@ -643,7 +627,6 @@ pub fn stride_warp_period_take(frames: i32, walks: i32, others: i32) -> String {
 pub fn reset_4b_counters() {
     MASS_LOADED.store(0, Ordering::Relaxed);
     FOLLOW_TRAILED.store(0, Ordering::Relaxed);
-    TRANSITION_BLENDS.store(0, Ordering::Relaxed);
     SETTLE_STEPS.store(0, Ordering::Relaxed);
     FP_RAYS.store(0, Ordering::Relaxed);
     FP_TILE.store(0, Ordering::Relaxed);

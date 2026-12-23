@@ -17,8 +17,8 @@ namespace CX.Services.Anim;
 /// The procedural pose layer. Delegates runtime pose execution to Rust (<c>cx_host::services::pose</c>), chaining
 /// <c>Gob::Animate</c> or riding <c>DbAnim</c>'s step through <see cref="RustHost.PoseDbVtable"/> callbacks: after the
 /// engine has posed a humanoid creature the modules correct it in order -- <see cref="FootPlacement"/>,
-/// <see cref="Stride"/>, <see cref="UpperBody"/>, <see cref="Follow"/> -- over an animation layer of
-/// <see cref="Transition"/> and <see cref="Diagonal"/>. <b>Hot</b>, no allocation.
+/// <see cref="Stride"/>, <see cref="UpperBody"/>, <see cref="Follow"/> -- over <see cref="Diagonal"/>'s animation
+/// layer. <b>Hot</b>, no allocation.
 /// </summary>
 public sealed unsafe class PoseService : IExtenderService
 {
@@ -80,17 +80,6 @@ public sealed unsafe class PoseService : IExtenderService
         /// <summary><see cref="Diagonal"/>: whether the body has hips to turn, and <see cref="Swaps"/>'s last answer
         /// (the diagonal it plays is the straight cycle).</summary>
         public bool Hips, Swapped;
-        /// <summary><see cref="Transition"/>: last frame's anim id, whether a blend runs and seconds into it, and per bone
-        /// (<see cref="BoneIndex"/> order) the animation layer's last output (w-first) with its angular velocity
-        /// (rad/s, parent frame), the old movement being carried on with its velocity, and the part each came from.</summary>
-        public int LastAnim;
-        public bool Blending;
-        public float BlendT;
-        public BoneQuats Out;
-        public BoneVecs Spin;
-        public BoneQuats Src;
-        public BoneVecs SrcSpin;
-        public BoneParts OutParts;
         /// <summary><see cref="FootPlacement.Weight"/>'s stairs grade and the moving hold timer.</summary>
         public float Grade, Moving;
         /// <summary><see cref="Anim.Gait"/>: the engine's own locomotion, read rather than measured. <c>Gait</c> is
@@ -156,13 +145,6 @@ public sealed unsafe class PoseService : IExtenderService
         private Quat _bone;
     }
 
-    /// <summary>One vector per bone, in <see cref="BoneIndex"/> order.</summary>
-    [InlineArray(Bones.Count)]
-    internal struct BoneVecs
-    {
-        private Vector3 _bone;
-    }
-
     /// <summary>The engine part each bone came from, in <see cref="BoneIndex"/> order.</summary>
     [InlineArray(Bones.Count)]
     internal struct BoneParts
@@ -205,7 +187,7 @@ public sealed unsafe class PoseService : IExtenderService
         Footfall.Install(log, hooks);
         Diagonal.Install(log, hooks);
         string mode = db ? "riding DbAnim's step" : "chained Gob::Animate";
-        log.Info($"Pose: {mode} (blend {On(AnimKnobs.Blend.V)}, diagonal {On(AnimKnobs.Diagonal.V)}, pivot {On(AnimKnobs.Pivot.V)}, footik {On(AnimKnobs.FootIk.V)}, stride {On(AnimKnobs.Stride.V)}, footsteps {On(AnimKnobs.Footsteps.V)}, lookbody {On(AnimKnobs.LookBody.V)}, follow {On(AnimKnobs.Follow.V)}, lean {AnimKnobs.Lean.V:0}%, mass {On(AnimKnobs.Mass.V)}, aim {On(AnimKnobs.Aim.V)}, hitreact {AnimKnobs.Hit.V:0}%)");
+        log.Info($"Pose: {mode} (diagonal {On(AnimKnobs.Diagonal.V)}, pivot {On(AnimKnobs.Pivot.V)}, footik {On(AnimKnobs.FootIk.V)}, stride {On(AnimKnobs.Stride.V)}, footsteps {On(AnimKnobs.Footsteps.V)}, lookbody {On(AnimKnobs.LookBody.V)}, follow {On(AnimKnobs.Follow.V)}, lean {AnimKnobs.Lean.V:0}%, mass {On(AnimKnobs.Mass.V)}, aim {On(AnimKnobs.Aim.V)}, hitreact {AnimKnobs.Hit.V:0}%)");
     }
 
     private static string On(bool b) => b ? "on" : "off";
@@ -456,7 +438,7 @@ public sealed unsafe class PoseService : IExtenderService
 
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
     private static void DbStrideGather(
-        nint gob, nint* bones16, byte paced, float groundScale, float* mr3, float* ml3,
+        nint gob, nint* bones16, byte paced, float groundScale, float* mr3, float* ml3, byte planted,
         void* rates4, long* seeded, nuint* plantClip, void* outWalk, int* outMatched, int* outStarted)
     {
         if (bones16 == null || mr3 == null || ml3 == null || rates4 == null
@@ -466,7 +448,7 @@ public sealed unsafe class PoseService : IExtenderService
         var rp = (RunRate*)rates4;
         Span<RunRate> rates = stackalloc RunRate[Stride.TrackedRuns];
         for (int i = 0; i < Stride.TrackedRuns; i++) rates[i] = rp[i];
-        StrideWarp.GatherRaw(gob, bones, paced != 0, groundScale, *(Vector3*)mr3, *(Vector3*)ml3, rates,
+        StrideWarp.GatherRaw(gob, bones, paced != 0, groundScale, *(Vector3*)mr3, *(Vector3*)ml3, planted, rates,
             ref *seeded, ref *plantClip, out *(LegWalk*)outWalk, out *outMatched, out *outStarted);
     }
 
@@ -728,7 +710,6 @@ public sealed unsafe class PoseService : IExtenderService
             check.Expect(BoneIndex(a, st) == 9 && BoneIndex(b, st) == 13 && BoneIndex(c, st) == 11 && BoneIndex(d, st) == 15
                          && BoneIndex(e, st) == -1 && BoneIndex(g, st) == -1,
                          "the hips and arms match by their _g bone names only");
-        check.Expect(Transition.SelfCheck(), "movement changes: the old movement carries on and crossfades into the new one, continuous where it starts, a reversal slows through zero instead of flipping");
         check.Expect(Mass.SelfCheck(), "mass: a start, a stop and the bottom of a drop dip the pelvis and it settles back a little past neutral; steady walking and a steady descent carry no dip; the chest's lean overshoots a step by under a fifth");
         check.Expect(Diagonal.SelfCheck(), "diagonals: the sideways diagonal plays the straight walk or run, turned so it faces the travel; walking back diagonally leads with its back; the hips come round over one step of the gait, without overshoot, and a swapped diagonal is no movement change");
         check.Expect(Legs.SelfCheck(), "leg core: a walk stepped at its own pace on flat ground draws every ankle where it is animated and leaves the pelvis where it is: no correction");
@@ -773,7 +754,7 @@ public sealed unsafe class PoseService : IExtenderService
                && Unsafe.SizeOf<HoldLimits>() == r.HoldLimitsSize
                && Unsafe.SizeOf<LegState>() == r.LegStateSize
                && Unsafe.SizeOf<FootPlacement.Feet>() == r.FeetSize
-               && Unsafe.SizeOf<GaitClipRaw>() == 736
+               && Unsafe.SizeOf<GaitClipRaw>() == 2296
                && Unsafe.SizeOf<RunRate>() == 16
                && offWalk == r.FrameWalkOff
                && offFloorR == r.FrameFloorROff

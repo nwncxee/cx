@@ -22,7 +22,7 @@ use cx_core::anim::legs::{
     follow_advance, follow_in_world, follow_steady, foot_floor_disagree, foot_weight, gait_accel,
     legs_axes, legs_place, legs_placing, legs_stride, legs_targets, legs_tilting, legs_turn,
     mass_chest, pose_motion, settle_fade, settle_wants, stride_locked_time, transition_movement,
-    transition_step_bone, transition_step_params, weight_cue,
+    weight_cue,
 };
 use cx_core::anim::pose_math::{
     QUAT_ID_XYZW, abs_f32, atan2_f32, clamp_f32, cos_f32, max_f32, q_conj, q_from_axis_angle,
@@ -88,7 +88,6 @@ static K_FOOTSTEPS: KnobRef = KnobRef::new(b"anim.footsteps");
 static K_SYNC_ATTACH: KnobRef = KnobRef::new(b"anim.syncattach");
 static K_LOOK_BODY: KnobRef = KnobRef::new(b"anim.lookbody");
 static K_DIAGONAL: KnobRef = KnobRef::new(b"anim.diagonal");
-static K_BLEND: KnobRef = KnobRef::new(b"anim.blend");
 static K_PIVOT: KnobRef = KnobRef::new(b"anim.pivot");
 static K_FOLLOW: KnobRef = KnobRef::new(b"anim.follow");
 static K_LEAN: KnobRef = KnobRef::new(b"anim.lean");
@@ -126,7 +125,6 @@ fn any_on() -> bool {
         || K_AIM.bool_or(false)
         || K_HIT.f32_or(0.0) > 0.0
         || K_DIAGONAL.bool_or(false)
-        || K_BLEND.bool_or(false)
         || K_MASS.bool_or(false)
         || K_PIVOT.bool_or(false)
         || K_FOLLOW.bool_or(false)
@@ -191,6 +189,7 @@ pub struct PoseDbVtable {
             ground_scale: f32,
             mr3: *const f32,
             ml3: *const f32,
+            planted: u8,
             rates4: *const RunRate,
             seeded: *mut i64,
             plant_clip: *mut usize,
@@ -261,14 +260,6 @@ struct PoseSlot {
     vel: [f32; 2],
     hips: bool,
     swapped: bool,
-    last_anim: i32,
-    blending: bool,
-    blend_t: f32,
-    out_q: [[f32; 4]; BONE_COUNT],
-    spin: [[f32; 3]; BONE_COUNT],
-    src_q: [[f32; 4]; BONE_COUNT],
-    src_spin: [[f32; 3]; BONE_COUNT],
-    out_parts: [isize; BONE_COUNT],
     grade: f32,
     moving: f32,
     gait: u8,
@@ -350,14 +341,6 @@ impl Default for PoseSlot {
             vel: [0.0; 2],
             hips: false,
             swapped: false,
-            last_anim: 0,
-            blending: false,
-            blend_t: 0.0,
-            out_q: [QUAT_ID_XYZW; BONE_COUNT],
-            spin: [[0.0; 3]; BONE_COUNT],
-            src_q: [QUAT_ID_XYZW; BONE_COUNT],
-            src_spin: [[0.0; 3]; BONE_COUNT],
-            out_parts: [0; BONE_COUNT],
             grade: 0.0,
             moving: 0.0,
             gait: GAIT_NONE,
@@ -2638,30 +2621,6 @@ fn apply_gob(
         let tracked = !snap && since < track_ticks;
         gait_read(s, creature, gob, anim, tracked, db, v);
         s.cue = weight_cue(s.gait, s.accel, s.gait_accel, !tracked, dt);
-        let played = cx_core::anim::upper::diagonal_played(anim, s.swapped);
-        let change = played != s.last_anim
-            && is_locomotion(played)
-            && is_locomotion(s.last_anim);
-        s.last_anim = played;
-        let blending = if gbool(&K_BLEND) && tracked {
-            if change {
-                s.blending = true;
-                s.blend_t = 0.0;
-                anim_bridge::add_transition_blend();
-                s.src_q = s.out_q;
-                s.src_spin = s.spin;
-            }
-            if s.blending {
-                s.blend_t += dt;
-                if s.blend_t >= cx_core::anim::legs::TRANSITION_BLEND_TIME {
-                    s.blending = false;
-                }
-            }
-            s.blending
-        } else {
-            s.blending = false;
-            false
-        };
         s.hips = bones[9] != 0;
 
         frame_for_gather = LegFrame {
@@ -2688,35 +2647,15 @@ fn apply_gob(
 
         let mut p = LegPose::default();
         legs_turn(&mut s.leg, &frame_for_gather, &mut p);
-        let saved = blending || p.turned != 0;
+        let saved = p.turned != 0;
         if saved {
             save_slot(s, root, kids_slice, bones, db, v);
         }
-        let (tw, decay) = transition_step_params(s.blend_t, dt);
-        for i in 0..BONE_COUNT {
-            let bp = bones[i];
-            let same = tracked && bp != 0 && s.out_parts[i] == bp;
-            s.out_parts[i] = bp;
-            if bp == 0 {
-                continue;
-            }
-            let e = rig_local(bp, db, v);
-            let (write, q) = transition_step_bone(
-                blending,
-                same,
-                dt,
-                tw,
-                decay,
-                e,
-                &mut s.src_q[i],
-                &mut s.src_spin[i],
-                &mut s.out_q[i],
-                &mut s.spin[i],
-            );
-            if write {
-                rig_set_local(bp, q, db, v);
-            }
-        }
+        let torso_posed = if bones[TORSO_BONE] != 0 {
+            rig_local(bones[TORSO_BONE], db, v)
+        } else {
+            QUAT_ID_XYZW
+        };
         if p.turned != 0 {
             write_diagonal(bones, p.turn, db, v);
             st.turned += 1;
@@ -2749,6 +2688,10 @@ fn apply_gob(
         gather_seeded = s.seeded;
         gather_plant = s.plant_clip;
         let settle_none = s.leg.settle_stage == cx_core::anim::legs::SETTLE_NONE;
+        let on_ground = |f: &cx_core::anim::legs::Footing| {
+            matches!(f.stage, cx_core::anim::legs::FOOTING_HELD | cx_core::anim::legs::FOOTING_STEPPING)
+        };
+        let planted = u8::from(on_ground(&s.leg.footing_r)) | (u8::from(on_ground(&s.leg.footing_l)) << 1);
 
         drop(st);
 
@@ -2770,6 +2713,7 @@ fn apply_gob(
                         frame_for_gather.ground / scale,
                         mr.as_ptr(),
                         ml.as_ptr(),
+                        planted,
                         gather_rates.as_ptr(),
                         &mut gather_seeded,
                         &mut gather_plant,
@@ -2996,7 +2940,7 @@ fn apply_gob(
             }
         }
         if bones[6] != 0 {
-            s.torso_fix = quat_log(quat_mul(rig_local(bones[6], db, v), q_conj(s.out_q[TORSO_BONE])));
+            s.torso_fix = quat_log(quat_mul(rig_local(bones[6], db, v), q_conj(torso_posed)));
         }
         if follow {
             write_follow(s, bones, fwd_h, right, dt, db, v);
@@ -3434,7 +3378,6 @@ pub fn stats(frames: i32, walks: i32, others: i32) -> String {
     let hits = anim_bridge::hits_count();
     let steps = anim_bridge::footfall_steps();
     let swapped = anim_bridge::diagonal_swapped_count();
-    let blends = anim_bridge::transition_blends();
     let settle_steps = anim_bridge::settle_steps();
 
     anim_bridge::set_fp_rays(0);
@@ -3448,11 +3391,10 @@ pub fn stats(frames: i32, walks: i32, others: i32) -> String {
     anim_bridge::set_hits_count(0);
     anim_bridge::set_footfall_steps(0);
     anim_bridge::set_diagonal_swapped(0);
-    anim_bridge::set_transition_blends(0);
     anim_bridge::set_settle_steps(0);
 
     format!(
-        "pose {:.2} ms/f, {:.1} gobs/f, {:.1} rays/f, hits {:.1} tile + {:.1} placeable/f, refused {:.1} gated + {:.1} no slot/f, {:.1} on stairs/f, {:.1} strided, {}, {:.1} attachment runs synced ({:.1}/f on their own clock, another length) + {:.1} attachments posed/f, {:.1} looking/f, {:.1} trailing/f, {:.1} aiming/f, {:.1} pelvis loaded/f, {} flinches, {} footsteps on contact, {:.1} turned into a diagonal/f + {} diagonal names swapped, {} movement changes blended, {} settle steps",
+        "pose {:.2} ms/f, {:.1} gobs/f, {:.1} rays/f, hits {:.1} tile + {:.1} placeable/f, refused {:.1} gated + {:.1} no slot/f, {:.1} on stairs/f, {:.1} strided, {}, {:.1} attachment runs synced ({:.1}/f on their own clock, another length) + {:.1} attachments posed/f, {:.1} looking/f, {:.1} trailing/f, {:.1} aiming/f, {:.1} pelvis loaded/f, {} flinches, {} footsteps on contact, {:.1} turned into a diagonal/f + {} diagonal names swapped, {} settle steps",
         ms_per_f,
         gobs as f32 / f,
         rays as f32 / f,
@@ -3474,7 +3416,6 @@ pub fn stats(frames: i32, walks: i32, others: i32) -> String {
         steps,
         turned as f32 / f,
         swapped,
-        blends,
         settle_steps,
     )
 }

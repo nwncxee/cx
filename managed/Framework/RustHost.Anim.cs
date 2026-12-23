@@ -490,26 +490,6 @@ public static unsafe partial class RustHost
         void* s, float cue, float rise, float scale, byte on, byte gated, byte snap, float dt);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern int cxrs_anim_transition_blends();
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern void cxrs_anim_transition_set_blends(int v);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern void cxrs_anim_transition_add_blend();
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern byte cxrs_anim_transition_movement(int anim);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern void cxrs_anim_transition_step_params(float blendT, float dt, float* outW, float* outDecay);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern byte cxrs_anim_transition_step_bone(
-        byte blending, byte same, float dt, float w, float decay,
-        float* eXyzw4, float* srcWxyz4, float* srcSpin3, float* outWxyz4, float* spin3, float* outWriteXyzw4);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern void cxrs_anim_follow_advance(
         float* spin3, float* accel3, byte live, byte reset, float dt,
         float* torsoSpin3, float* armR3, float* armRv3, float* armL3, float* armLv3, float* followW, float* followWv);
@@ -540,13 +520,7 @@ public static unsafe partial class RustHost
     private static extern float cxrs_anim_stride_warp_played(byte on, float u, byte back);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern float cxrs_anim_stride_warp_matched(float phase, float oldDown, float newDown);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern float cxrs_anim_stride_warp_start(byte rightInFront, float downR, float downL);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern float cxrs_anim_stride_warp_start_back(byte rightInFront, float upR, float upL);
+    private static extern float cxrs_anim_stride_warp_seed(void* clip, byte walking, float rate, float* r3, float* l3, byte planted);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern float cxrs_anim_stride_warp_seconds_to(float phase, float down, float length, float rate);
@@ -711,30 +685,6 @@ public static unsafe partial class RustHost
         void* s, float cue, float rise, float scale, bool on, bool gated, bool snap, float dt)
         => cxrs_anim_mass_step(s, cue, rise, scale, on ? (byte)1 : (byte)0, gated ? (byte)1 : (byte)0, snap ? (byte)1 : (byte)0, dt);
 
-    internal static int AnimTransitionBlends() => cxrs_anim_transition_blends();
-    internal static void AnimTransitionSetBlends(int v) => cxrs_anim_transition_set_blends(v);
-    internal static void AnimTransitionAddBlend() => cxrs_anim_transition_add_blend();
-    internal static bool AnimTransitionMovement(int anim) => cxrs_anim_transition_movement(anim) != 0;
-
-    internal static void AnimTransitionStepParams(float blendT, float dt, out float w, out float decay)
-    {
-        float ww = 0, dd = 0;
-        cxrs_anim_transition_step_params(blendT, dt, &ww, &dd);
-        w = ww; decay = dd;
-    }
-
-    internal static bool AnimTransitionStepBone(
-        bool blending, bool same, float dt, float w, float decay,
-        Quaternion e, float* srcWxyz, Vector3* srcSpin, float* outWxyz, Vector3* spin, out Quaternion writeQ)
-    {
-        Quaternion q = default;
-        bool write = cxrs_anim_transition_step_bone(
-            blending ? (byte)1 : (byte)0, same ? (byte)1 : (byte)0, dt, w, decay,
-            (float*)&e, srcWxyz, (float*)srcSpin, outWxyz, (float*)spin, (float*)&q) != 0;
-        writeQ = q;
-        return write;
-    }
-
     internal static void AnimFollowAdvance(
         Vector3 spin, Vector3 accel, bool live, bool reset, float dt,
         ref Vector3 torsoSpin, ref Vector3 armR, ref Vector3 armRv, ref Vector3 armL, ref Vector3 armLv,
@@ -784,14 +734,8 @@ public static unsafe partial class RustHost
     internal static float AnimStrideWarpPlayed(bool on, float u, bool back)
         => cxrs_anim_stride_warp_played(on ? (byte)1 : (byte)0, u, back ? (byte)1 : (byte)0);
 
-    internal static float AnimStrideWarpMatched(float phase, float oldDown, float newDown)
-        => cxrs_anim_stride_warp_matched(phase, oldDown, newDown);
-
-    internal static float AnimStrideWarpStart(bool rightInFront, float downR, float downL)
-        => cxrs_anim_stride_warp_start(rightInFront ? (byte)1 : (byte)0, downR, downL);
-
-    internal static float AnimStrideWarpStartBack(bool rightInFront, float upR, float upL)
-        => cxrs_anim_stride_warp_start_back(rightInFront ? (byte)1 : (byte)0, upR, upL);
+    internal static float AnimStrideWarpSeed(void* clip, bool walking, float rate, Vector3 r, Vector3 l, byte planted)
+        => cxrs_anim_stride_warp_seed(clip, walking ? (byte)1 : (byte)0, rate, (float*)&r, (float*)&l, planted);
 
     internal static float AnimStrideWarpSecondsTo(float phase, float down, float length, float rate)
         => cxrs_anim_stride_warp_seconds_to(phase, down, length, rate);
@@ -940,7 +884,7 @@ public static unsafe partial class RustHost
         public delegate* unmanaged[Cdecl]<nint, int, float, void> RunSetRate;
         public delegate* unmanaged[Cdecl]<nint, int, byte, float, byte, float, float, void> RunSetClock;
         public delegate* unmanaged[Cdecl]<nint, int, nint, int, byte> RunSameName;
-        public delegate* unmanaged[Cdecl]<nint, nint*, byte, float, float*, float*, void*, long*, nuint*, void*, int*, int*, void> StrideGather;
+        public delegate* unmanaged[Cdecl]<nint, nint*, byte, float, float*, float*, byte, void*, long*, nuint*, void*, int*, int*, void> StrideGather;
         public delegate* unmanaged[Cdecl]<nint, nint, nint, float*, float*, float, float*, float*, byte> SettleStance;
         public delegate* unmanaged[Cdecl]<nint, void*, void> RecordFrame;
         public delegate* unmanaged[Cdecl]<nint, nint*, int, int> RootChildren;
