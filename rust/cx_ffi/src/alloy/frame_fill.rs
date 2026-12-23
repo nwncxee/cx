@@ -87,7 +87,7 @@ pub struct EffectCall {
 ///
 /// # Safety
 /// `c` null or readable, its pointers null or valid for their counts.
-unsafe fn with_effect<R>(c: *const EffectCall, f: impl FnOnce(&Call<'_>) -> R) -> Option<R> {
+pub(super) unsafe fn with_effect<R>(c: *const EffectCall, f: impl FnOnce(&Call<'_>) -> R) -> Option<R> {
     if !on_game_thread() {
         return None;
     }

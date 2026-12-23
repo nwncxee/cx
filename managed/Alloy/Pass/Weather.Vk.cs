@@ -42,40 +42,16 @@ internal static unsafe partial class Weather
 
     internal const string ShdWxTask = "cx_wx_task", ShdWxMesh = "cx_wx_mesh";
 
-    /// <summary>The draw's members of the loose block being resolved.</summary>
-    internal static Loc VkLocs() => new()
-    {
-        View = LooseBlock.Loc("uView"), Proj = LooseBlock.Loc("uProj"), Eye = LooseBlock.Loc("uEye"),
-        Centre = LooseBlock.Loc("uCentre"), Fall = LooseBlock.Loc("uFall"), Phase = LooseBlock.Loc("uPhase"),
-        Time = LooseBlock.Loc("uTime"), Box = LooseBlock.Loc("uBox"), Size = LooseBlock.Loc("uQuad"),
-        Kind = LooseBlock.Loc("uKind"), Drift = LooseBlock.Loc("uDrift"), Tint = LooseBlock.Loc("uTint"),
-        Alpha = LooseBlock.Loc("uAlpha"), Soft = LooseBlock.Loc("uSoft"), Viz = LooseBlock.Loc("uViz"),
-        CoverLayer = LooseBlock.Loc("uCoverLayer"), Lit = LooseBlock.Loc("uLit"), Back = LooseBlock.Loc("uBack"),
-        CoverVp = LooseBlock.Loc("uCoverVp"), CoverSoft = LooseBlock.Loc("uCoverSoft"),
-        Count = LooseBlock.Loc("uCount"), Slot = LooseBlock.Loc("uSlot"), FallStep = LooseBlock.Loc("uFallStep"), Screen = LooseBlock.Loc("uScreen"),
-        Speed = LooseBlock.Loc("uSpeed"), Blur = LooseBlock.Loc("uBlur"), PxScale = LooseBlock.Loc("uPxScale"),
-    };
-
-    /// <summary>The cull's own terms into the open capture: the <paramref name="count"/> lattice points it walks, the
-    /// draw command <paramref name="slot"/> its survivors count into, and the metres <paramref name="fallStep"/> the field
-    /// fell since the last frame at speed 1.</summary>
-    internal static void WriteCullVk(in Loc l, int count, int slot, float fallStep)
-    {
-        LooseBlock.Set(l.FallStep, fallStep);
-        LooseBlock.Set(l.Count, count);
-        LooseBlock.Set(l.Slot, slot);
-    }
-
     /// <summary>The draw's terms for <paramref name="kind"/> (1 rain, 2 snow, 3 drips), drawn into a target
     /// <paramref name="screenH"/> pixels tall.</summary>
-    internal static RustAlloyWeatherTerms Terms(int kind, Matrix4x4* view, Matrix4x4* proj, Vector3 eye, bool lit, float screenH)
+    internal static RustAlloyWeatherTerms Terms(int kind, in Matrix4x4 view, in Matrix4x4 proj, Vector3 eye, bool lit, float screenH)
     {
         bool snow = kind == 2, cover = Cover.V && CasterPass.CoverFresh;
         float c = snow ? Brightness.V * 1.67f : Brightness.V;
         return new RustAlloyWeatherTerms
         {
-            View = *view, Proj = *proj, Eye = eye, Centre = eye, Fall = _hold?.Fall ?? _fall, Phase = (float)(_hold?.Phase ?? _phase),
-            Time = _wobble, Speed = snow ? SnowSpeed.V : RainSpeed.V, Blur = Blur.V, PxScale = MathF.Abs(proj->M22) * screenH * 0.5f,
+            View = view, Proj = proj, Eye = eye, Centre = eye, Fall = _hold?.Fall ?? _fall, Phase = (float)(_hold?.Phase ?? _phase),
+            Time = _wobble, Speed = snow ? SnowSpeed.V : RainSpeed.V, Blur = Blur.V, PxScale = MathF.Abs(proj.M22) * screenH * 0.5f,
             Extent = new(Box), Quad = new(snow ? FlakeSize.V : 0f), Falls = kind, Drift = snow ? 0.4f : 0f, Tint = new(c),
             Lit = lit ? 1 : 0, Back = snow ? Backscatter.V : 0f,
             Alpha = snow ? 0.9f : kind == 3 ? MathF.Min(Opacity.V * 2f, 1f) : Opacity.V, Soft = Soft.V, Viz = Viz.V,
@@ -83,47 +59,6 @@ internal static unsafe partial class Weather
             CoverLayer = _hold != null ? 0f : CasterPass.CoverLayer, CoverSoft = CoverSoft.V,
         };
     }
-
-    /// <summary>Those terms into the open capture.</summary>
-    internal static void WriteVk(in Loc l, int kind, Matrix4x4* view, Matrix4x4* proj, Vector3 eye, bool lit, float screenH)
-    {
-        RustAlloyWeatherTerms t = Terms(kind, view, proj, eye, lit, screenH);
-        LooseBlock.Set(l.Speed, t.Speed);
-        LooseBlock.Set(l.Blur, t.Blur);
-        LooseBlock.Set(l.PxScale, t.PxScale);
-        LooseBlock.Set(l.View, t.View);
-        LooseBlock.Set(l.Proj, t.Proj);
-        LooseBlock.Set(l.Eye, t.Eye);
-        LooseBlock.Set(l.Centre, t.Centre);
-        LooseBlock.Set(l.Fall, t.Fall);
-        LooseBlock.Set(l.Phase, t.Phase);
-        LooseBlock.Set(l.Time, t.Time);
-        LooseBlock.Set(l.Box, t.Extent);
-        LooseBlock.Set(l.Size, t.Quad);
-        LooseBlock.Set(l.Kind, t.Falls);
-        LooseBlock.Set(l.Drift, t.Drift);
-        LooseBlock.Set(l.Tint, t.Tint);
-        LooseBlock.Set(l.Lit, t.Lit);
-        LooseBlock.Set(l.Back, t.Back);
-        LooseBlock.Set(l.Alpha, t.Alpha);
-        LooseBlock.Set(l.Soft, t.Soft);
-        LooseBlock.Set(l.Viz, t.Viz);
-        LooseBlock.Set(l.CoverVp, t.CoverVp);
-        LooseBlock.Set(l.CoverLayer, t.CoverLayer);
-        LooseBlock.Set(l.CoverSoft, t.CoverSoft);
-    }
-
-    /// <summary>The splash draw's members of the loose block being resolved.</summary>
-    internal static SpLoc VkSplashLocs(string vizName = "uViz") => new()
-    {
-        View = LooseBlock.Loc("uView"), Proj = LooseBlock.Loc("uProj"), Eye = LooseBlock.Loc("uEye"),
-        Lit = LooseBlock.Loc("uLit"), P = LooseBlock.Loc("uSplashP"), C = LooseBlock.Loc("uSplashC"),
-        V = LooseBlock.Loc("uSplashV"), CoverVp = LooseBlock.Loc("uCoverVp"), CoverVpInv = LooseBlock.Loc("uCoverVpInv"),
-        Tint = LooseBlock.Loc("uTint"), Alpha = LooseBlock.Loc("uAlpha"), Rain = LooseBlock.Loc("uSplashRain"),
-        Foot = LooseBlock.Loc("uFoot"), FootW = LooseBlock.Loc("uFootW"),
-        WxMapXf = LooseBlock.Loc("uWxMapXf"), WxMapP = LooseBlock.Loc("uWxMapP"),
-        Late = LooseBlock.Loc("uLate"), Screen = LooseBlock.Loc("uScreen"), StandOn = LooseBlock.Loc("uStandOn"), Viz = LooseBlock.Loc(vizName),
-    };
 
     /// <summary>Logs the rain crowns' gates each time one flips while rain wants crowns: whether impacts can show, and
     /// which of the cover map and its filtered copy stands in the way.</summary>
@@ -136,10 +71,11 @@ internal static unsafe partial class Weather
         _log?.Always($"Weather: rain impacts {(cover ? "SHOW" : "HELD")} -- cover wanted {CoverWanted}, baked this frame {CasterPass.CoverFresh}, filtered {CoverDepthOk}");
     }
 
-    /// <summary>The splash draw's terms into the open capture: its instance count,
-    /// 0 when nothing lands this frame. Called after <see cref="StageVk"/>, which stepped the splash clock.</summary>
-    internal static int WriteSplashVk(in SpLoc l, Matrix4x4* view, Matrix4x4* proj, int* viewport, Vector3 eye, bool lit)
+    /// <summary>Terms of the crowns for a stage that finds where they land: how many parts, 0 (and no landing term) when
+    /// nothing lands this frame. Called after <see cref="StageVk"/>, which stepped the splash clock.</summary>
+    internal static int CrownTerms(in Matrix4x4 view, in Matrix4x4 proj, int* viewport, Vector3 eye, bool lit, out RustAlloySplashTerms t)
     {
+        t = default;
         _splashes = 0; _footSplashes = 0;
         int crowns = SplashCount(), feet = FootLive(TrackNow);
         Matrix4x4 vp = default, inv = default;
@@ -147,28 +83,34 @@ internal static unsafe partial class Weather
         if (cover) vp = CasterPass.CoverVp;
         else crowns = 0;
         CrownGateSay(cover);
-        if (crowns + feet <= 0 || !AlloyLights.TryPerspective(WorldDepth.Unfold(*proj), out _, out float p11, out _, out _)) return 0;
-        LooseBlock.Set(l.View, *view);
-        LooseBlock.Set(l.Proj, *proj);
-        LooseBlock.Set(l.Eye, [eye.X, eye.Y, eye.Z]);
+        if (crowns + feet <= 0) return 0;
+        _splashes = crowns;
+        if (!SplashSeen(in view, in proj, viewport, eye, lit, ref t)) { _splashes = 0; return 0; }
+        t.Has = RustAlloySplashTerms.Lands;
         Vector3 centre = FrameInputs.HasFocus ? FrameInputs.Focus : eye;
-        LooseBlock.Set(l.C, [centre.X, centre.Y, CasterPass.CoverCentre.Z]);
-        Vector2 vel = SplashVelocity(new Vector2(centre.X, centre.Y));
-        LooseBlock.Set(l.V, [vel.X, vel.Y]);
-        LooseBlock.Set(l.P, [_splashT, SplashLifeSec, ImpactRange.V, p11 * viewport[3] * 0.5f]);
-        LooseBlock.Set(l.CoverVp, vp);
-        LooseBlock.Set(l.CoverVpInv, inv);
-        LooseBlock.Set(l.Rain, crowns * SplashParts);
-        LooseBlock.Set(l.Foot, System.Runtime.InteropServices.MemoryMarshal.Cast<Vector4, float>(_footLive.AsSpan(0, feet)));
-        LooseBlock.Set(l.FootW, [WetShown, FootSplash.V]);
-        UploadMap(l.WxMapXf, l.WxMapP, false);
-        float c = Brightness.V;
-        LooseBlock.Set(l.Tint, [c, c, c]);
-        LooseBlock.Set(l.Alpha, MathF.Min(Opacity.V * 1.5f, 1f));
-        LooseBlock.Set(l.Lit, lit ? 1 : 0);
-        _splashes = crowns; _footSplashes = feet;
+        t.Centre = new(centre.X, centre.Y, CasterPass.CoverCentre.Z);
+        t.Velocity = SplashVelocity(new Vector2(centre.X, centre.Y));
+        (t.CoverVp, t.CoverVpInv) = (vp, inv);
+        _footLive.AsSpan(0, feet).CopyTo(t.Foot);
+        t.FootWet = new(WetShown, FootSplash.V);
+        MapTerms(false, out t.MapXf, out t.MapP);
+        _footSplashes = feet;
         int n = (crowns + feet * FootCrowns) * SplashParts;
         _drawn += n;
         return n;
+    }
+
+    /// <summary>The terms every stage of the crowns takes, for the crowns <see cref="CrownTerms"/> counted; none without a
+    /// perspective view.</summary>
+    internal static bool SplashSeen(in Matrix4x4 view, in Matrix4x4 proj, int* viewport, Vector3 eye, bool lit, ref RustAlloySplashTerms t)
+    {
+        if (!AlloyLights.TryPerspective(WorldDepth.Unfold(proj), out _, out float p11, out _, out _)) return false;
+        (t.View, t.Proj, t.Eye) = (view, proj, eye);
+        t.Clock = new(_splashT, SplashLifeSec, ImpactRange.V, p11 * viewport[3] * 0.5f);
+        t.Rain = _splashes * SplashParts;
+        t.Tint = new(Brightness.V);
+        t.Alpha = MathF.Min(Opacity.V * 1.5f, 1f);
+        t.Lit = lit ? 1 : 0;
+        return true;
     }
 }

@@ -1,6 +1,8 @@
 using System;
 using CX.Framework;
+using CX.Graphics;
 using CX.Graphics.Rhi;
+using CX.Rhi;
 
 namespace CX.Alloy;
 
@@ -59,6 +61,41 @@ public sealed unsafe partial class AlloyRenderer
             ok = RustHost.cxrs_alloy_effect_each(s.ArenaKey, VkLooseOf(p, s), &c, o, (nuint)(own.Length / at.Length), (nuint)at.Length, a) != 0;
         }
         if (ok) LooseBlock.Tap(p.Members, s.ArenaBytes.Slice(at[0], p.Block.Length));
+        return ok;
+    }
+
+    /// <summary>One dispatch of an effect's compute stage: its block filled and staged, with the pass block beside it when
+    /// <paramref name="pass"/>, and its set 0 resolved into <paramref name="set"/>'s arrays: the caller's own buffers and
+    /// images by slot, then the maps it takes by name, then the frame's <paramref name="binds"/>. One call. False when the
+    /// dispatch must sit out: the arena is full (said), or Rust refused the stage. Hot: allocates nothing.</summary>
+    private static bool VkEffectDispatch<T>(VkDefStage st, in T terms, bool pass, in RustAlloyFrameBinds binds, ReadOnlySpan<BufferBinding> storage,
+                                            ReadOnlySpan<ImageBinding> sampled, ReadOnlySpan<ImageBinding> images, RustAlloyFogBindSet* set,
+                                            out RustAlloyStaged at) where T : unmanaged, IRustEffect
+    {
+        VkColourState s = _vkc;
+        at = new RustAlloyStaged { Loose = -1, Pass = -1 };
+        ReadOnlySpan<byte> block = pass ? PassStaged : default;
+        if (pass && block.IsEmpty) return false;
+        Span<ImageBinding> named = stackalloc ImageBinding[sampled.Length + (int)VkBackend.SampledSlots];
+        sampled.CopyTo(named);
+        int n = sampled.Length + VkNamed(st, named[sampled.Length..]);
+        bool ok;
+        fixed (T* t = &terms)
+        fixed (RustAlloyFrameBinds* pf = &binds)
+        fixed (BufferBinding* pb = storage)
+        fixed (ImageBinding* ps = named, pi = images)
+        fixed (byte* pp = block)
+        fixed (RustAlloyStaged* pa = &at)
+        {
+            var c = new RustAlloyEffectDispatch
+            {
+                Effect = new RustAlloyEffectCall { Terms = t, TermsLen = (uint)sizeof(T), Kind = T.Kind },
+                Binds = pf, Sampled = ps, Images = pi, Storage = pb, Block = pp, BlockLen = (nuint)block.Length, Stamp = _ps.Stamp,
+                NSampled = (uint)n, NImages = (uint)images.Length, NStorage = (uint)storage.Length, Mips = VkProbeMips,
+            };
+            ok = RustHost.cxrs_alloy_dispatch_effect(s.ArenaKey, VkDispatchOf(st, s), &c, set, pa) != 0;
+        }
+        if (ok) LooseBlock.Tap(st.Members, s.ArenaBytes.Slice(at.Loose, st.Block.Length));
         return ok;
     }
 }

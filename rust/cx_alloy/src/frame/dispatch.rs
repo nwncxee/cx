@@ -1,7 +1,8 @@
 //! The compute stages that shade or light: the deferred walk, its film, sun, shadow records and mover debt, the blended
-//! foliage's light, the baked tile lights' volume, the froxel table, and the fog's two. One call fills a stage's loose
-//! block, stages it and the pass block in the frame's arena, and resolves the stage's set 0 ([`DispatchState::stage`]);
-//! the pass that dispatches it records over that set.
+//! foliage's light, the baked tile lights' volume, the froxel table, and the fog's two; and the effects' ([`super::effect`]),
+//! which bind as a draw does. One call fills a stage's loose
+//! block, stages it and the pass block in the frame's arena, and resolves the stage's set 0 ([`DispatchState::stage`],
+//! [`DispatchState::effect`]); the pass that dispatches it records over that set.
 //!
 //! **Tolerance.** As [`super::fill`]: a name the stage lacks takes nothing, a retyped one the value converted. A
 //! [`kind`] writes its own terms alone, so a member an author adds under another kind's name stays zero.
@@ -15,13 +16,14 @@ use alloc::boxed::Box;
 use bytemuck::{Pod, Zeroable};
 use cx_core::alloy::pass::deferred::MAX_CUBES;
 use cx_host::platform::sync::SpinMutex;
-use cx_vk::types::{BufferBinding, ImageBinding};
+use cx_vk::types::{BufferBinding, BufferId, ImageBinding};
 
 use super::arena::ARENAS;
+use super::effect::{Call, Resolved};
 use super::feat::{FeatLocs, FeatTerms};
 use super::fill::LitTerms;
 use super::slots::{Handle, Slots};
-use crate::colour::plan::SetScratch;
+use crate::colour::plan::{self, FrameBinds, Own, SetScratch, ubo};
 use crate::deferred::plan::{DispatchFrame, DispatchImages, DispatchPlan};
 use crate::fog::FogTerms;
 use crate::reflect::{Block, Loc, Loose};
@@ -466,6 +468,27 @@ struct Stage {
     loose: Loose,
     locs: Box<Locs>,
     plan: DispatchPlan,
+    /// An effect's stage: where its terms sit, from its first dispatch on.
+    effect: Option<Resolved>,
+}
+
+/// Stages `block` in the arena of `key`, then the pass block when `pass` is given: where they went and the arena's buffer.
+/// `None` when it is full (said).
+fn staged(key: usize, block: &[u8], pass: Option<&PassIn<'_>>) -> Option<(Staged, BufferId)> {
+    ARENAS
+        .lock()
+        .head(key, |a| {
+            let loose = a.stage(block);
+            let pass = pass.map_or(-1, |p| a.pass(p.block, p.stamp, p.mips, p.since));
+            (Staged { loose, pass }, a.buffer)
+        })
+        .filter(|(at, _)| at.loose >= 0 && (pass.is_none() || at.pass >= 0))
+}
+
+/// The slices [`staged`] answered, as set 0 binds them.
+fn slices(at: Staged, buffer: BufferId, loose: usize, pass: Option<&PassIn<'_>>) -> (BufferBinding, Option<BufferBinding>) {
+    let of = |at: i32, bytes: usize| BufferBinding { slot: 0, buffer, offset: i64::from(at), bytes: bytes as i64 };
+    (of(at.loose, loose), pass.map(|p| of(at.pass, p.block.len())))
 }
 
 /// Every dispatch's block and plan, by handle.
@@ -480,7 +503,7 @@ impl DispatchState {
 
     /// Takes a stage of the device `key` (0 for a check's), its names resolved. Cold: once per stage loaded.
     pub fn add(&mut self, key: usize, loose: Loose, plan: DispatchPlan) -> Handle {
-        self.stages.add(key, Stage { locs: Box::new(Locs::of(&loose)), loose, plan })
+        self.stages.add(key, Stage { locs: Box::new(Locs::of(&loose)), loose, plan, effect: None })
     }
 
     /// The shim let go of the stage. False for a handle nothing answers to.
@@ -509,27 +532,43 @@ impl DispatchState {
         pass: Option<&PassIn<'_>>,
         set: Option<(&SetIn<'_>, &mut SetScratch)>,
     ) -> Option<Staged> {
-        let Stage { loose, locs, plan } = self.stages.get(key, h)?;
+        let Stage { loose, locs, plan, .. } = self.stages.get(key, h)?;
         if t.slots.len() > MAX_CUBES || t.dark.len() > DARK_ROWS {
             return None;
         }
         let mut whole = None;
         let block = loose.write(|b| whole = locs.write(b, t));
         whole?;
-        let bytes = block.len() as i64;
-        let (at, buffer) = ARENAS.lock().head(key, |a| {
-            let loose = a.stage(block);
-            let pass = pass.map_or(-1, |p| a.pass(p.block, p.stamp, p.mips, p.since));
-            (Staged { loose, pass }, a.buffer)
-        })?;
-        if at.loose < 0 || (pass.is_some() && at.pass < 0) {
-            return None;
-        }
+        let (at, buffer) = staged(key, block, pass)?;
         if let Some((s, out)) = set {
-            let own = BufferBinding { slot: 0, buffer, offset: i64::from(at.loose), bytes };
-            let shared = pass.map(|p| BufferBinding { slot: 0, buffer, offset: i64::from(at.pass), bytes: p.block.len() as i64 });
+            let (own, shared) = slices(at, buffer, block.len(), pass);
             plan.resolve(s, own, shared, out);
         }
+        Some(at)
+    }
+
+    /// The same for an effect's stage, `c` its terms. Its set is a draw's over the frame's `binds` and the caller's `own`
+    /// ([`plan::resolve`]); with no `pass` a declared pass block is the zero buffer. `None` as [`Self::stage`]. Hot: allocates
+    /// nothing past the stage's first.
+    pub fn effect(
+        &mut self,
+        key: usize,
+        h: Handle,
+        c: &Call<'_>,
+        pass: Option<&PassIn<'_>>,
+        binds: &FrameBinds,
+        own: &Own<'_>,
+        out: &mut SetScratch,
+    ) -> Option<Staged> {
+        let Stage { loose, plan, effect, .. } = self.stages.get(key, h)?;
+        let block = Resolved::fill(effect, loose, c)?;
+        let (at, buffer) = staged(key, block, pass)?;
+        let (loose, shared) = slices(at, buffer, block.len(), pass);
+        let mut fb = *binds;
+        let zero = fb.ubo[ubo::ZERO as usize];
+        fb.ubo[ubo::PASS as usize] = shared.unwrap_or(zero);
+        fb.ubo[ubo::ENGINE as usize] = zero;
+        plan::resolve(plan.entries(), &fb, Some(loose), own, out).ok()?;
         Some(at)
     }
 }

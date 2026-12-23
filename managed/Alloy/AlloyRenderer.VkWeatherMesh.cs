@@ -19,9 +19,8 @@ public sealed unsafe partial class AlloyRenderer
     private sealed class VkWxMeshState
     {
         public readonly VkProg?[] Prog = new VkProg?[2];
-        public readonly PipelineId[] Pipe = new PipelineId[2], LatePipe = new PipelineId[2];
-        public readonly Weather.Loc[] L = new Weather.Loc[2];
-        public readonly bool[] Tried = new bool[2], PipeTried = new bool[2], LateTried = new bool[2];
+        /// <summary>The program was asked for; its pipeline over the scene, and after the resolve, is made.</summary>
+        public readonly bool[] Tried = new bool[2], Made = new bool[2], LateMade = new bool[2];
     }
 
     /// <summary>Lattice points one task workgroup walks: <c>CX_WX_GROUP</c> in <c>cx_wx_load</c>.</summary>
@@ -55,133 +54,70 @@ public sealed unsafe partial class AlloyRenderer
     }
 
     /// <summary>Program <paramref name="k"/> (0 rain and drips, 1 snow) as task, mesh and fragment stages, and its
-    /// pipeline, made once per device (or queued asynchronously on <c>LinkWorker</c> when <paramref name="sync"/> is
-    /// false). False on a device without mesh shaders, while compiling in flight, or when refused.</summary>
+    /// pipeline over the scene, made once per device (or by the link worker unless <paramref name="sync"/>). False on a
+    /// device without mesh shaders, while the worker still builds it, or when refused.</summary>
     private static bool VkWxMeshEnsure(VkBackend vk, VkWxState s, int k, ExtenderLog log, bool sync = false)
     {
         if (!vk.MeshShaders) return false;
         VkWxMeshState m = s.MeshState ??= new VkWxMeshState();
+        if (m.Made[k]) return true;
+        if (m.Tried[k] && m.Prog[k] == null) return false;
         if (!m.Tried[k])
         {
             m.Tried[k] = true;
-            string label = $"{VkWxLabel(k)} mesh";
-            ProgEffect id = k == 1 ? ProgEffect.SnowMesh : ProgEffect.RainMesh;
-            VkProg? p = VkGet(vk, id);
-            if (p != null) LooseBlock.Resolve(p.Names, () => m.L[k] = Weather.VkLocs());
-            m.Prog[k] = p;
-            if (p == null)
-            {
-                m.PipeTried[k] = true;
-                log.Always($"AlloyRenderer: the Vulkan {label} program was REFUSED (logged above) -- the precipitation is culled in compute instead");
-                return false;
-            }
+            m.Prog[k] = VkGet(vk, k == 1 ? ProgEffect.SnowMesh : ProgEffect.RainMesh);
         }
-        if (m.Prog[k] == null || m.PipeTried[k]) return false;
-        if (!m.Pipe[k].IsNull) return true;
-        PipelineDesc d = VkWxMeshPipeDesc(m.Prog[k]!, $"vk {VkWxLabel(k)} mesh", true);
-        if (sync)
-        {
-            m.Pipe[k] = vk.CreatePipeline(in d);
-            if (!m.Pipe[k].IsNull) return true;
-            m.PipeTried[k] = true;
-            VkProgFree(vk, m.Prog[k]);
-            m.Prog[k] = null;
-            log.Always($"AlloyRenderer: the Vulkan {VkWxLabel(k)} mesh program was REFUSED (logged above) -- the precipitation is culled in compute instead");
-            return false;
-        }
-        if (!vk.CreatePipelineAsync(in d, out PipelineId ready))
-        {
-            m.PipeTried[k] = true;
-            VkProgFree(vk, m.Prog[k]);
-            m.Prog[k] = null;
-            log.Always($"AlloyRenderer: the Vulkan {VkWxLabel(k)} mesh program was REFUSED (logged above) -- the precipitation is culled in compute instead");
-            return false;
-        }
-        if (ready.IsNull) return false;
-        m.Pipe[k] = ready;
-        return true;
+        WorldPipe pipe = m.Prog[k] is { } p ? VkWorldPipeline(vk, p, true, VkTargets.Particles, VkWxBlend, default, wait: sync) : WorldPipe.Refused;
+        if (pipe != WorldPipe.Refused) return m.Made[k] = pipe == WorldPipe.Made;
+        VkProgFree(vk, m.Prog[k]);
+        m.Prog[k] = null;
+        log.Always($"AlloyRenderer: the Vulkan {VkWxLabel(k)} mesh program was REFUSED (logged above) -- the precipitation is culled in compute instead");
+        return false;
     }
 
-    /// <summary><see cref="VkWxPipeDesc"/> over a mesh program's task and mesh stages.</summary>
-    private static PipelineDesc VkWxMeshPipeDesc(VkProg p, string label, bool scene)
+    /// <summary>Whether mesh program <paramref name="k"/> has its pipeline after the resolve, built by the link worker so no
+    /// frame waits for it; refused, it is said once and the precipitation draws in the scene from the next frame.</summary>
+    private static bool VkWxMeshLateReady(VkBackend vk, VkWxState s, int k, ExtenderLog log)
     {
-        PipelineDesc d = VkWxPipeDesc(p, label, scene);
-        d.Vs = default; d.Ts = p.Ts; d.Ms = p.Ms;
-        return d;
-    }
-
-    /// <summary>Program <paramref name="k"/>'s depth-less mesh pipeline, compiled asynchronously onto <c>LinkWorker</c>
-    /// so post-hold triggers never block the frame thread; default while still compiling or when refused.</summary>
-    private static PipelineId VkWxMeshLatePipe(VkBackend vk, VkWxMeshState m, VkWxState s, int k, ExtenderLog log)
-    {
-        if (!m.LatePipe[k].IsNull) return m.LatePipe[k];
-        if (m.LateTried[k] || m.Prog[k] == null) return default;
-        PipelineDesc d = VkWxMeshPipeDesc(m.Prog[k]!, $"vk {VkWxLabel(k)} mesh after the resolve", false);
-        if (!vk.CreatePipelineAsync(in d, out PipelineId ready))
-        {
-            m.LateTried[k] = true;
-            VkWxLateRefused(s, $"its {VkWxLabel(k)} mesh pipeline was REFUSED (logged above)", log);
-            return default;
-        }
-        if (!ready.IsNull) m.LatePipe[k] = ready;
-        return ready;
+        if (s.MeshState is not { } m || m.Prog[k] is not { } p) return false;
+        if (m.LateMade[k] || s.LateFailed) return m.LateMade[k];
+        WorldPipe pipe = VkWorldPipeline(vk, p, true, VkTargets.WeatherLate, VkWxBlend, default, wait: false);
+        if (pipe == WorldPipe.Refused) VkWxLateRefused(s, $"its {VkWxLabel(k)} mesh pipeline was REFUSED (logged above)", log);
+        return m.LateMade[k] = pipe == WorldPipe.Made;
     }
 
     /// <summary>Under the loading hold: step weather mesh stage compilation and queue both scene and late mesh
-    /// pipelines onto <c>LinkWorker</c> within <paramref name="deadlineTicks"/>. True when done (or disabled/unsupported).</summary>
+    /// pipelines onto the link worker within <paramref name="deadlineTicks"/>. True when done (or disabled/unsupported).</summary>
     internal static bool VkWxMeshPrewarmStep(VkBackend vk, long deadlineTicks, ExtenderLog log)
     {
         if (!Weather.Enabled.V || !vk.MeshShaders) return true;
         VkWxState s = _vkWx;
         if (s.Dev != vk) _vkWx = s = new VkWxState { Dev = vk };
-        VkWxMeshState m = s.MeshState ??= new VkWxMeshState();
         for (int k = 0; k < 2; k++)
         {
-            bool builtStage = !m.Tried[k];
-            VkWxMeshEnsure(vk, s, k, log, sync: false);
-            if (m.Prog[k] != null && m.LatePipe[k].IsNull && !m.LateTried[k])
-            {
-                PipelineDesc d = VkWxMeshPipeDesc(m.Prog[k]!, $"vk {VkWxLabel(k)} mesh after the resolve", false);
-                if (!vk.CreatePipelineAsync(in d, out PipelineId ready)) m.LateTried[k] = true;
-                else if (!ready.IsNull) m.LatePipe[k] = ready;
-            }
+            bool builtStage = s.MeshState is not { } m || !m.Tried[k];
+            VkWxMeshEnsure(vk, s, k, log);
+            VkWxMeshLateReady(vk, s, k, log);
             if (builtStage && Stopwatch.GetTimestamp() >= deadlineTicks) return false;
         }
         return true;
     }
 
     /// <summary><paramref name="count"/> lattice points of <paramref name="kind"/> (1 rain, 2 snow, 3 drips) through mesh
-    /// program <paramref name="k"/>: in the scene, or <paramref name="late"/> after the resolve. False only when the arena is full.</summary>
-    private static bool VkWxMeshDraw(VkBackend vk, CommandList side, VkWxState s, VkColourState c, int k, int kind, int count,
-                                     bool late, Matrix4x4* view, Matrix4x4* proj, int* viewport, float near, float far, bool lit,
-                                     ExtenderLog log, ReadOnlySpan<ImageBinding> own = default)
+    /// program <paramref name="k"/> join the world pass being gathered: over the scene, or <paramref name="late"/> after the
+    /// resolve. False only when the arena is full.</summary>
+    private static bool VkWxMeshDraw(VkWxState s, int k, int kind, int count, in Matrix4x4 view, in Matrix4x4 proj, int* viewport,
+                                     float near, float far, bool lit, bool late, ReadOnlySpan<ImageBinding> own = default)
     {
-        VkWxMeshState m = s.MeshState!;
-        VkProg p = m.Prog[k]!;
-        PipelineId pipe = late ? VkWxMeshLatePipe(vk, m, s, k, log) : m.Pipe[k];
-        if (pipe.IsNull || count <= 0) return true;
-        side.SetPipeline(pipe);
-        Array.Clear(p.Block);
-        LooseBlock.Capture(p.Members, p.Block);
-        try
-        {
-            BindPass(p.CubeCount, viewport, near, far);
-            Weather.WriteVk(in m.L[k], kind, view, proj, _eyePos, lit, viewport[3]);
-            Weather.WriteCullVk(in m.L[k], count, 0, s.Step);
-            LooseBlock.Set(m.L[k].Screen, [(float)viewport[2], viewport[3]]);
-        }
-        finally { LooseBlock.EndCapture(); }
-        int loose = VkArena(p.Block), pass = VkArenaPass();
+        if (count <= 0) return true;
+        VkProg p = s.MeshState!.Prog[k]!;
+        RustAlloyWeatherTerms t = VkWxTerms(RustAlloyWeatherTerms.Draws | RustAlloyWeatherTerms.Walks, kind, view, proj, viewport, near, far, lit);
+        (t.Count, t.FallStep) = (count, s.Step);
+        int loose = VkEffect(p, in t), pass = VkArenaPass();
         if (loose < 0 || pass < 0) return false;
-        BufferId lights = VkDeferredLights();
-        Span<BufferBinding> storage = stackalloc BufferBinding[4];
-        int n = 0;
-        if (!lights.IsNull) storage[n++] = new BufferBinding(SsboSlots.Lights, lights);
-        if (!VkClusterCounts.IsNull) storage[n++] = new BufferBinding(SsboSlots.ClusterCount, VkClusterCounts);
-        if (!VkClusterIdx.IsNull) storage[n++] = new BufferBinding(SsboSlots.ClusterIdx, VkClusterIdx);
-        if (!VkMovers.IsNull) storage[n++] = new BufferBinding(SsboSlots.Movers, VkMovers);
-        VkBindSet(side, p, c, loose, pass, c.Slots, 0, default, storage[..n], own);
-        side.DrawMeshTasks((count + VkWxTaskGroup - 1) / VkWxTaskGroup);
+        if (VkWorldOwnBind(p, loose, default, pass, 0, own))
+            VkWorldMesh((count + VkWxTaskGroup - 1) / VkWxTaskGroup, late ? VkWxLateDepth : VkWxDepth,
+                        late ? VkTargets.WeatherLate : VkTargets.Particles, VkWxBlend);
         return true;
     }
 }

@@ -23,12 +23,21 @@ fn program<'a>(members: impl IntoIterator<Item = (&'a str, i32, bool)>) -> Loose
     Loose::of_shim("test", &names, &fields, (at as usize).next_multiple_of(16)).unwrap()
 }
 
-/// `k`'s own members, each with room for any type.
+/// `k`'s own members, each with room for any type and the splash's array for all of its footfalls.
 fn every(k: &Kind) -> Loose {
-    let mut names = Vec::new();
-    (k.names)(&mut |n| names.push(String::from(n)));
-    program(names.iter().map(|n| (n.as_str(), 16, false)))
+    let mut names = String::new();
+    let mut fields = Vec::new();
+    (k.names)(&mut |n| {
+        let name = Span { at: names.len() as u32, len: n.len() as u32 };
+        names.push_str(n);
+        let stride = if n == "uFoot" { 16 } else { 0 };
+        fields.push(LooseField { name, offset: fields.len() as i32 * ROOM, bytes: ROOM, stride, ints: 0 });
+    });
+    Loose::of_shim("test", &names, &fields, fields.len() * ROOM as usize).unwrap()
 }
+
+/// The bytes [`every`] gives a member.
+const ROOM: i32 = 16 * FEET as i32;
 
 /// Terms whose every word is a number of its own, as a float and as an int, with every bit low enough to be a presence bit
 /// set, and every lane of a sky's in use.
@@ -44,8 +53,7 @@ fn filled(k: &Kind, p: &mut Loose, words: &[u32], feat: &FeatTerms) -> Vec<u8> {
     let r = Resolved::of(k.id, p).unwrap();
     let c = Call { kind: k.id, terms: bytemuck::cast_slice(words), feat: Some(feat), native: None };
     assert!(r.takes(&c));
-    let (f, n) = (FeatLocs::of(&|n| p.loc(n)), NativeLocs::of(&|n| p.loc(n)));
-    p.write(|b| r.write(b, &c, &f, &n)).to_vec()
+    p.write(|b| r.write(b, &c)).to_vec()
 }
 
 fn lanes(b: &[u8]) -> Vec<f32> {
@@ -65,7 +73,7 @@ fn every_term_reaches_the_block() {
         for w in 0..k.bytes / 4 {
             let mut t = terms_of(k);
             t[w] ^= 0x81;
-            assert_ne!(filled(k, &mut p, &t, &feat), was, "word {w} of kind {} is written nowhere", k.id);
+            assert!(filled(k, &mut p, &t, &feat) != was, "word {w} of kind {} is written nowhere", k.id);
         }
         assert_eq!(p.stats().dropped, 0, "kind {}", k.id);
     }
@@ -93,6 +101,46 @@ fn a_kind_takes_the_engines_state_it_says() {
         let mut p = program([("uFogParams", 4, false), ("uPixel", 4, false), ("uAreaWind", 4, false)]);
         let b = lanes(&filled(k, &mut p, &alloc::vec![0; k.bytes / 4], &feat));
         assert_eq!([b[0], b[4], b[8]], want, "kind {kind}");
+    }
+}
+
+/// What only some of a struct's stages read is written under its bit, and left at zero without it.
+#[test]
+fn a_term_marked_with_a_bit_waits_for_it() {
+    let bits = |kind: u32, members: &[(&str, i32, bool)], fill: &dyn Fn(u32) -> Vec<u8>| -> Vec<Vec<bool>> {
+        let k = &KINDS[kind as usize];
+        [0, 1, 2, 4, 8]
+            .map(|has| {
+                let mut p = program(members.iter().copied());
+                let words: Vec<u32> = fill(has).chunks_exact(4).map(bytemuck::pod_read_unaligned).collect();
+                let b = filled(k, &mut p, &words, &FeatTerms::default());
+                let mut at = 0;
+                members
+                    .iter()
+                    .map(|&(_, w, _)| {
+                        at += w as usize * 4;
+                        b[at - w as usize * 4..at].iter().any(|&x| x != 0)
+                    })
+                    .collect()
+            })
+            .into()
+    };
+    let one = |n: usize| alloc::vec![1u32; n / 4];
+    let weather = |has: u32| {
+        let t = WeatherTerms { has, ..bytemuck::pod_read_unaligned(bytemuck::cast_slice(&one(size_of::<WeatherTerms>()))) };
+        bytemuck::bytes_of(&t).to_vec()
+    };
+    let got = bits(kind::WEATHER, &[("uBlur", 1, false), ("uScreen", 2, false), ("uCount", 1, true), ("uVp", 16, false), ("uLocalCubes", 1, true)], &weather);
+    for (i, row) in got.iter().enumerate() {
+        assert_eq!(*row, (0..5).map(|j| j == 0 || j == i).collect::<Vec<_>>(), "weather {i}");
+    }
+    let splash = |has: u32| {
+        let t = SplashTerms { has, ..bytemuck::pod_read_unaligned(bytemuck::cast_slice(&one(size_of::<SplashTerms>()))) };
+        bytemuck::bytes_of(&t).to_vec()
+    };
+    let got = bits(kind::SPLASH, &[("uSplashP", 4, false), ("uFootW", 2, false), ("uSplashPre", 1, true), ("uSplashCrowns", 1, true)], &splash);
+    for (i, row) in got.iter().take(4).enumerate() {
+        assert_eq!(*row, (0..4).map(|j| j == 0 || j == i).collect::<Vec<_>>(), "splash {i}");
     }
 }
 

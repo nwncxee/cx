@@ -110,16 +110,10 @@ public sealed unsafe partial class AlloyRenderer
         {
             string at = $"{name}, {st.Name}";
             OracleGathered(r, at, s.Prog[k]!, () => VkWxDraw(s, k, kind, 1, r.View, r.Proj, r.Viewport, OracleNear, OracleFar, lit, late: st.Oit));
-            int loose = -1;
-            r.To.Taps($"cull {at}", () => loose = VkWxCullBlock(s, kind, 4096 + kind, kind == 3 ? 1 : 0, 0.04f, r.View, r.Proj, r.Viewport, OracleNear, OracleFar, lit));
-            (r.Loose, r.Pass, r.LooseLen) = (loose, VkArenaPass(), s.Cull!.Block.Length);
-            OracleSet(r, $"cull {at}", cl => VkWxComputeBind(cl, s.Cull!, c, r.Loose, r.Pass, [new(SsboSlots.WxDrops, s.Drops), new(SsboSlots.WxCmd, s.Cmd)]));
-            VkProg mesh = s.MeshState!.Prog[k]!;
-            OracleTapSet(r, $"{name} mesh, {st.Name}", mesh, cl =>
-            {
-                Matrix4x4 v = r.View, p = r.Proj;
-                r.To.Check.Expect(VkWxMeshDraw(r.Vk, cl, s, c, k, kind, 777, false, &v, &p, r.Viewport, OracleNear, OracleFar, lit, r.Log), $"{name}'s mesh path draws");
-            });
+            VkDispatchFrame(in s.Cull!.Reads, c.Slots, out RustAlloyDispatchFrame frame);
+            OracleDispatched(r, $"cull {at}", s.Cull, (RustAlloyFogBindSet* set, out RustAlloyStaged where) =>
+                VkWxCullStage(s, in frame, kind, 4096 + kind, kind == 3 ? 1 : 0, 0.04f, r.View, r.Proj, r.Viewport, OracleNear, OracleFar, lit, default, set, out where));
+            OracleWorldSet(r, $"{name} mesh, {st.Name}", s.MeshState!.Prog[k]!, () => VkWxMeshDraw(s, k, kind, 777, r.View, r.Proj, r.Viewport, OracleNear, OracleFar, lit, false));
             OracleGathered(r, $"{name} motion, {st.Name}", s.Motion!, () => { Matrix4x4 m = vp; VkWxMotionDraw(s, kind, 0, OracleW, OracleH, &m, in prev); });
         }
         int n = 0;
@@ -127,24 +121,66 @@ public sealed unsafe partial class AlloyRenderer
         // the dispatch and its set stand only where a crown lives
         r.To.Taps($"splash crowns, {st.Name}", () => r.To.Check.Expect(VkSplashPre(r.Vk, r.Cl, s, c, r.View, r.Proj, r.Viewport, OracleNear, OracleFar, lit, r.Log, out n, out ran) && ran, "the splash crowns are staged"));
         r.To.Say("count", $"splash parts, {st.Name}", n.ToString(CultureInfo.InvariantCulture));
-        (r.Loose, r.Pass, r.LooseLen) = (n > 0 ? OracleArenaAt(s.SplashPre!.Block) : -1, n > 0 ? VkArenaPass() : -1, s.SplashPre!.Block.Length);
-        if (n > 0) OracleSet(r, $"splash crowns, {st.Name}", _ => { });
-        else r.Cl.TakePending();
-        OracleGathered(r, $"splashes, {st.Name}", s.Prog[VkSplashProg]!, () => VkSplashDraw(s, c, r.View, r.Proj, r.Viewport, OracleNear, OracleFar, lit, late: st.Oit, n, preRan: true));
-        OracleGathered(r, $"splashes by vertex, {st.Name}", s.Prog[VkSplashProg]!, () => VkSplashDraw(s, c, r.View, r.Proj, r.Viewport, OracleNear, OracleFar, lit, late: false, 0, preRan: false));
+        VkProg splash = s.Prog[VkSplashProg]!;
+        if (n > 0) OracleBoundSet(r, $"splash crowns, {st.Name}", s.SplashPre!);
+        else
+        {
+            // no stage is filled where nothing lands: the terms it would have had are recorded all the same
+            r.Cl.TakePending();
+            r.To.Taps($"splash crowns, {st.Name}", () => OracleCall(s.SplashPre!, VkSplashPreTerms(r.View, r.Proj, r.Viewport, OracleNear, OracleFar, lit, out _)));
+            r.To.Taps($"splashes by vertex, {st.Name}", () => { int none = 0; VkEffect(splash, VkSplashTerms(s, c, r.View, r.Proj, r.Viewport, OracleNear, OracleFar, lit, false, false, ref none)); });
+        }
+        OracleGathered(r, $"splashes, {st.Name}", splash, () => VkSplashDraw(s, c, r.View, r.Proj, r.Viewport, OracleNear, OracleFar, lit, late: st.Oit, n, preRan: true));
+        OracleGathered(r, $"splashes by vertex, {st.Name}", splash, () => VkSplashDraw(s, c, r.View, r.Proj, r.Viewport, OracleNear, OracleFar, lit, late: false, 0, preRan: false));
     }
 
-    /// <summary>Where the arena holds <paramref name="block"/>, the last block staged with these bytes.</summary>
-    private static int OracleArenaAt(byte[] block)
-        => _vkc.ArenaBytes.Slice(0, _vkc.ArenaUsed).LastIndexOf(block);
-
-    /// <summary>A pass that fills, stages and binds in one call onto a command list of its own.</summary>
-    private static void OracleTapSet(OracleRun r, string name, VkProg p, Action<CommandList> record)
+    /// <summary>The one set a pass bound on <see cref="OracleRun.Cl"/> for its own dispatch, whose block and pass block are the
+    /// arena's last.</summary>
+    private static void OracleBoundSet(OracleRun r, string name, VkDefStage st)
     {
-        using var cl = new CommandList("uniform oracle side", 1 << 14, r.Log);
-        r.To.Taps(name, () => record(cl));
-        (r.Loose, r.Pass, r.LooseLen) = (OracleArenaAt(p.Block), _vkc.PassAt, p.Block.Length);
-        OracleSet(r, name, to => to.Append(cl));
+        r.LooseLen = st.Block.Length;
+        r.Pass = _vkc.PassAt;
+        // where the block went is what the set itself says; the bytes there are the ones the fill's row holds
+        r.Loose = -1;
+        OracleSet(r, name, _ => { });
+        r.To.Check.Expect(r.Loose >= 0 && r.To.Fills[^1].Block.AsSpan().SequenceEqual(_vkc.ArenaBytes.Slice(Math.Max(r.Loose, 0), r.LooseLen)),
+                          $"{name}: the set names the block that was filled");
+    }
+
+    /// <summary>An effect's dispatch into a set nobody reads.</summary>
+    private static void OracleCall<T>(VkDefStage st, in T terms) where T : unmanaged, IRustEffect
+    {
+        BufferBinding* ub = stackalloc BufferBinding[(int)UboSlots.Budget], sb = stackalloc BufferBinding[(int)SsboSlots.Budget];
+        ImageBinding* tb = stackalloc ImageBinding[(int)VkBackend.SampledSlots], ib = stackalloc ImageBinding[(int)VkBackend.ImageSlots];
+        RustAlloyFogBindSet set = new VkSetRoom(ub, sb, tb, ib)[0];
+        VkDispatchFrame(in st.Reads, default, out RustAlloyDispatchFrame frame);
+        VkEffectDispatch(st, in terms, true, in frame.Binds, default, default, default, &set, out _);
+    }
+
+    /// <summary>The one bind <paramref name="run"/> adds to a world pass, and its set 0 as Rust's record resolves it.</summary>
+    private static void OracleWorldSet(OracleRun r, string name, VkProg p, Func<bool> run)
+    {
+        VkWorldState w = _vkWorld;
+        VkWorldBegin(WorldKindWeather);
+        r.To.Taps(name, () => r.To.Check.Expect(run() && w.NBinds == 1 && w.NBatches == 1, $"{name} joins the pass"));
+        w.Collecting = false;
+        if (w.NBinds != 1) return;
+        (r.Loose, r.LooseLen, r.Pass) = (w.Binds[0].LooseAt, w.Binds[0].LooseLen, w.Binds[0].PassAt);
+        VkWorldShared(w, _vkc, out RustAlloyFrameBinds binds, out RustAlloyWorldFrame f);
+        BufferBinding* ub = stackalloc BufferBinding[(int)UboSlots.Budget], sb = stackalloc BufferBinding[(int)SsboSlots.Budget];
+        ImageBinding* tb = stackalloc ImageBinding[(int)VkBackend.SampledSlots], ib = stackalloc ImageBinding[(int)VkBackend.ImageSlots];
+        RustAlloyFogBindSet set = new VkSetRoom(ub, sb, tb, ib)[0];
+        byte ok;
+        fixed (RustAlloyPlanEntry* plan = p.Plan)
+        fixed (RustAlloyWorldBind* pd = w.Binds)
+        fixed (ImageBinding* ps = w.Sampled, pi = w.Images)
+        fixed (BufferBinding* pst = w.Storage)
+        {
+            var lists = new RustAlloyWorldLists { Binds = pd, Sampled = ps, Images = pi, Storage = pst, NBinds = w.NBinds, NSampled = w.NSampled, NImages = w.NImages, NStorage = w.NStorage };
+            ok = RustHost.cxrs_alloy_world_set(plan, (nuint)p.Plan.Length, &f, &lists, &binds, _vkc.Arena.Value, 0, &set);
+        }
+        r.To.Check.Expect(ok != 0, $"{name}'s set resolves");
+        if (ok != 0) r.To.Say("bind", name, OracleBinds(r, set.UniformsFilled, set.StorageFilled, set.SampledFilled, set.ImagesFilled));
     }
 
     private static readonly string[] OracleSurfaceNames = ["cover scatter", "wetness", "shelter", "noise", "ripples", "snow field down", "snow field blur"];
@@ -153,38 +189,30 @@ public sealed unsafe partial class AlloyRenderer
     private static void OracleWeatherSurface(OracleRun r, OracleState st, VkWxSurfState s)
     {
         CommandList cl = r.Cl;
-        int Close(VkDefStage d) => VkWxClose(cl, d);
         (s.NSteps, s.HasCopy, s.NoiseQueued) = (0, false, false);
         r.To.Taps($"snow field, {st.Name}", () => VkWxFilterRecord(cl, s, st.Full ? CasterPass.VkCascadeMap : OracleImage(r.Vk, "sun cascades"), 3, 1024, 512));
-        r.To.Taps($"wetness, {st.Name}", () =>
-        {
-            VkWxOpen(s.Int!);
-            Weather.WriteIntegrateVk(s.Int!.Names, 0.25f, clear: !st.Full);
-            VkWxDispatch(s, RustHost.WxSlotIntegrate, s.Int, Close(s.Int), s.Map, default, 512, 512);
-        });
+        r.To.Taps($"wetness, {st.Name}", () => VkWxStep(cl, s, RustHost.WxSlotIntegrate, s.Int!, Weather.WetStep(0.25f, clear: !st.Full), s.Map, default, 512, 512));
         r.To.Taps($"cover scatter, {st.Name}", () =>
         {
-            VkWxOpen(s.Scat!);
-            Weather.WriteScatterVk(s.Scat!.Names, out _, out _, out int w, out int h);
-            VkWxDispatch(s, RustHost.WxSlotScatter, s.Scat, Close(s.Scat), s.Map, s.CoverDepth, w, h);
+            Weather.WetScatter(out RustAlloyWetScatterTerms t, out int w, out int h);
+            VkWxStep(cl, s, RustHost.WxSlotScatter, s.Scat!, in t, s.Map, s.CoverDepth, w, h);
         });
         r.To.Taps($"shelter, {st.Name}", () =>
         {
-            VkWxOpen(s.Shel!);
-            Weather.WriteShelterVk(s.Shel!.Names, 256);
-            VkWxDispatch(s, RustHost.WxSlotShelter, s.Shel, Close(s.Shel), s.ShelTex, s.CoverDepth, 256, 256);
+            r.To.Check.Expect(Weather.Shelter(256, out RustAlloyShelterTerms t), "the cover view inverts");
+            VkWxStep(cl, s, RustHost.WxSlotShelter, s.Shel!, in t, s.ShelTex, s.CoverDepth, 256, 256);
         });
         r.To.Taps($"noise, {st.Name}", () => VkWxNoiseRecord(cl, s, Weather.NoiseSizeVk));
-        r.To.Taps($"ripples, {st.Name}", () => VkWxRippleRecord(cl, s, Weather.RippleRateVk, Weather.RippleSizeVk));
+        r.To.Taps($"ripples, {st.Name}", () => VkWxStep(cl, s, RustHost.WxSlotRipple, s.Rip!, Weather.Ripple(Weather.RippleRateVk), s.RipTex, default, Weather.RippleSizeVk, Weather.RippleSizeVk));
         cl.TakePending();
         for (int k = 0; k < s.NSteps; k++)
         {
             RustAlloyWxStep q = s.Steps[k];
-            Span<BufferBinding> ubo = s.Ubo.AsSpan(k * VkWxsUbos, (int)q.Set.Nu);
+            Span<BufferBinding> ubo = s.Ubo.AsSpan(k * (int)UboSlots.Budget, (int)q.Set.Nu);
             // each step has a block of its own; what it is told by is the stage it is bound to
             foreach (BufferBinding b in ubo) if (b.Buffer == _vkc.Arena) (r.Loose, r.LooseLen) = ((int)b.Offset, (int)b.Bytes);
             r.To.Say("bind", $"{OracleSurfaceNames[Array.IndexOf(OracleSurfaceSlots, q.Slot)]}, {st.Name}", string.Create(CultureInfo.InvariantCulture, $"{q.W}x{q.H} into {OracleName(q.Target)}: ")
-                + OracleBinds(r, ubo, default, s.Sampled.AsSpan(k * VkWxsSamples, (int)q.Set.Nt), s.Images.AsSpan(k * VkWxsImages, (int)q.Set.Ni)));
+                + OracleBinds(r, ubo, s.Ssbo.AsSpan(k * (int)SsboSlots.Budget, (int)q.Set.Ns), s.Sampled.AsSpan(k * (int)VkBackend.SampledSlots, (int)q.Set.Nt), s.Images.AsSpan(k * (int)VkBackend.ImageSlots, (int)q.Set.Ni)));
         }
         (s.NSteps, s.HasCopy, s.NoiseQueued) = (0, false, false);
     }

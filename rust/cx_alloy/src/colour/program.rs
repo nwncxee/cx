@@ -11,6 +11,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use cx_host::platform::sync::SpinMutex;
+use cx_vk::error::Refusal;
 use cx_vk::types::{
     AttachmentBlend, AttachmentFormats, DepthState, MAX_COLORS, PipelineDescFfi, PipelineId, RasterState, ShaderId,
     VertexLayoutId,
@@ -42,13 +43,31 @@ pub struct PipeState {
     pub prewarmed: u8,
 }
 
+/// A program's modules, which stay their owner's; null for a stage it lacks.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Stages {
+    pub vs: ShaderId,
+    /// Between the vertices and the fragments (the lightmap bake's).
+    pub gs: ShaderId,
+    /// In place of the vertex stage (the precipitation's).
+    pub ts: ShaderId,
+    pub ms: ShaderId,
+    pub fs: ShaderId,
+}
+
+/// What [`ColourState::pipeline_ahead`] found.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Ahead {
+    Refused,
+    Made,
+    /// A worker is building it; ask again.
+    Building,
+}
+
 /// One registered program.
 pub struct ColourProg {
     serial: u32,
-    pub(crate) vs: ShaderId,
-    /// A geometry stage between them (the lightmap bake's), or null.
-    pub(crate) gs: ShaderId,
-    pub(crate) fs: ShaderId,
+    pub(crate) stages: Stages,
     plan: Vec<PlanEntry>,
     pub(crate) label: String,
     /// Made pipelines by state; a null id is a refused one, not asked again until the program is replaced.
@@ -94,29 +113,19 @@ impl ColourState {
     /// Registers a program built of `vs` and `fs` (their owner's modules) binding as `plan` says; its handle, or 0
     /// when the plan holds what the bind cannot place or a module is null.
     pub fn add(&mut self, dev: &impl PassDevice, vs: ShaderId, fs: ShaderId, plan: &[PlanEntry], label: &str) -> ProgHandle {
-        self.add_with(dev, vs, ShaderId(0), fs, plan, label)
+        self.add_with(dev, Stages { vs, fs, ..Stages::default() }, plan, label)
     }
 
-    /// [`Self::add`] with a geometry stage `gs` (a module too) between the two.
-    pub fn add_with(
-        &mut self,
-        dev: &impl PassDevice,
-        vs: ShaderId,
-        gs: ShaderId,
-        fs: ShaderId,
-        plan: &[PlanEntry],
-        label: &str,
-    ) -> ProgHandle {
+    /// [`Self::add`] of any stages: fragments, and vertices or meshes.
+    pub fn add_with(&mut self, dev: &impl PassDevice, stages: Stages, plan: &[PlanEntry], label: &str) -> ProgHandle {
         self.adopt(dev.key());
-        if vs.is_null() || fs.is_null() || !plan::usable(plan) {
+        if (stages.vs.is_null() && stages.ms.is_null()) || stages.fs.is_null() || !plan::usable(plan) {
             return 0;
         }
         self.serial = self.serial.wrapping_add(1).max(1);
         let p = ColourProg {
             serial: self.serial,
-            vs,
-            gs,
-            fs,
+            stages,
             plan: plan.to_vec(),
             label: String::from(label),
             pipes: Vec::new(),
@@ -172,13 +181,56 @@ impl ColourState {
         }
         let i = self.slot(h)?;
         let p = self.progs[i].as_mut()?;
-        if let Some(&(_, id)) = p.pipes.iter().find(|(s, _)| s == st) {
+        if let Some(id) = p.made(st) {
             return (!id.is_null()).then_some(id);
         }
+        let (d, label) = p.wanted(st, what);
+        let id = dev.pipeline(&d, &label).unwrap_or(PipelineId::NULL);
+        p.pipes.push((*st, id));
+        (!id.is_null()).then_some(id)
+    }
+
+    /// The same without waiting for the build: a worker makes it, and [`Self::pipeline`] finds it once this says
+    /// [`Ahead::Made`]. Cold.
+    pub fn pipeline_ahead(&mut self, dev: &impl PassDevice, h: ProgHandle, st: &PipeState, what: &str) -> Ahead {
+        let slot = if self.key == dev.key() { self.slot(h) } else { None };
+        let Some(p) = slot.and_then(|i| self.progs[i].as_mut()) else { return Ahead::Refused };
+        let id = match p.made(st) {
+            Some(id) => id,
+            None => {
+                let (d, label) = p.wanted(st, what);
+                let id = match dev.pipeline_ahead(&d, &label) {
+                    Err(Refusal::NotYet) => return Ahead::Building,
+                    got => got.unwrap_or(PipelineId::NULL),
+                };
+                p.pipes.push((*st, id));
+                id
+            }
+        };
+        if id.is_null() { Ahead::Refused } else { Ahead::Made }
+    }
+
+    /// Live programs, for tests and the shim's census.
+    pub fn count(&self) -> usize {
+        self.progs.iter().filter(|p| p.is_some()).count()
+    }
+}
+
+impl ColourProg {
+    /// The pipeline under `st`, null for a refused one; `None` when it was not asked for yet.
+    fn made(&self, st: &PipeState) -> Option<PipelineId> {
+        self.pipes.iter().find(|(s, _)| s == st).map(|&(_, id)| id)
+    }
+
+    /// What to ask the device for, and its name in the device's log.
+    fn wanted(&self, st: &PipeState, what: &str) -> (PipelineDescFfi, String) {
+        let s = &self.stages;
         let d = PipelineDescFfi {
-            vs: p.vs,
-            gs: p.gs,
-            fs: p.fs,
+            vs: s.vs,
+            gs: s.gs,
+            ts: s.ts,
+            ms: s.ms,
+            fs: s.fs,
             layout: st.layout,
             topo: st.topo,
             raster: st.raster,
@@ -189,25 +241,17 @@ impl ColourState {
             prewarmed: st.prewarmed,
             ..PipelineDescFfi::default()
         };
-        let label = alloc::format!("vk {} {what}", p.label);
-        let id = dev.pipeline(&d, &label).unwrap_or(PipelineId::NULL);
-        p.pipes.push((*st, id));
-        (!id.is_null()).then_some(id)
-    }
-
-    /// Live programs, for tests and the shim's census.
-    pub fn count(&self) -> usize {
-        self.progs.iter().filter(|p| p.is_some()).count()
+        (d, alloc::format!("vk {} {what}", self.label))
     }
 }
 
 /// Registers program `h` of the table ([`crate::programs::graphics`]) with the plan of its declarations; 0 for one that is
-/// not held on `dev`, or has no vertex stage (a mesh program). Cold: once per program and device.
+/// not held on `dev`. Cold: once per program and device.
 pub fn register(dev: &impl PassDevice, h: graphics::Handle) -> ProgHandle {
     // copied out, for the table's lock is taken alone
     let read = graphics::with(dev, h, |v| (v.shaders, declared::build(&v.declares.opaques), String::from(v.label)));
-    let Some(([vs, fs, _, _, gs], plan, label)) = read else { return 0 };
-    COLOUR.lock().add_with(dev, vs, gs, fs, &plan, &label)
+    let Some(([vs, fs, ts, ms, gs], plan, label)) = read else { return 0 };
+    COLOUR.lock().add_with(dev, Stages { vs, gs, ts, ms, fs }, &plan, &label)
 }
 
 /// The lifetime owner: every colour program Rust draws, keyed by device. Lock order: this, then a pass's own

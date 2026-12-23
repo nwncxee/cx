@@ -131,6 +131,23 @@ public sealed unsafe partial class AlloyRenderer
         ReadOnlySpan<int> a = MemoryMarshal.Cast<byte, int>(_vkc.ArenaBytes.Slice(one + at.Offset, 8)), b = MemoryMarshal.Cast<byte, int>(_vkc.ArenaBytes.Slice(two + at.Offset, 8));
         r.To.Check.Expect(a.SequenceEqual([640, 32]) && b.SequenceEqual([704, 16]), "a swaying part's block says where it stood");
 
+        // the recorded rows walk the mesh path with a field that has not fallen: what it fell, and how many it walks, are each draw's own
+        VkProg mesh = e.Wx.MeshState!.Prog[0]!;
+        VkWorldBegin(WorldKindWeather);
+        float stepWas = e.Wx.Step;
+        e.Wx.Step = 0.04f;
+        bool drew = VkWxMeshDraw(e.Wx, 0, 1, 777, r.View, r.Proj, r.Viewport, OracleNear, OracleFar, true, false);
+        e.Wx.Step = 0.07f;
+        drew &= VkWxMeshDraw(e.Wx, 0, 3, 333, r.View, r.Proj, r.Viewport, OracleNear, OracleFar, true, false);
+        e.Wx.Step = stepWas;
+        r.To.Check.Expect(drew && _vkWorld.NBinds == 2 && Of("uFallStep", 0) == BitConverter.SingleToInt32Bits(0.04f) && Of("uFallStep", 1) == BitConverter.SingleToInt32Bits(0.07f)
+                          && Of("uCount", 0) == 777 && Of("uCount", 1) == 333, "a mesh draw's block says how far its field fell and how much of it to walk");
+        r.To.Check.Expect(_vkWorld.Batches[0].Len == 25 && _vkWorld.Batches[1].Len == 11, "a task workgroup walks 32 lattice points");
+        _vkWorld.Collecting = false;
+
+        int Of(string name, int bind)
+            => MemoryMarshal.Read<int>(_vkc.ArenaBytes.Slice(_vkWorld.Binds[bind].LooseAt + Array.Find(mesh.Members, m => m.Name == name).Offset, 4));
+
         Frames(2);
         AllocMark before = AllocMark.Start();
         Frames(8);
@@ -142,6 +159,9 @@ public sealed unsafe partial class AlloyRenderer
         {
             Matrix4x4 m = r.Vp, v = r.View, p = r.Proj;
             StormLook look = StormLookNow(e.Storm, skyDomeDrew: true);
+            BufferBinding* ub = stackalloc BufferBinding[(int)UboSlots.Budget], sb = stackalloc BufferBinding[(int)SsboSlots.Budget];
+            ImageBinding* tb = stackalloc ImageBinding[(int)VkBackend.SampledSlots], ib = stackalloc ImageBinding[(int)VkBackend.ImageSlots];
+            RustAlloyFogBindSet set = new VkSetRoom(ub, sb, tb, ib)[0];
             for (int f = 0; f < n; f++)
             {
                 VkArenaRewind();
@@ -153,6 +173,16 @@ public sealed unsafe partial class AlloyRenderer
                 VkPartBlocks(e.Part, &v, &p, _eyePos, 0, 4, false, false, true, r.Viewport, OracleNear, OracleFar);
                 VkPartMotionBlock(e.Part, e.Part.Motion!, false, in prev, OracleW, OracleH);
                 VkWxMotionDraw(e.Wx, 1, 0, OracleW, OracleH, &m, in prev);
+                VkWxDraw(e.Wx, 0, 1, 0, v, p, r.Viewport, OracleNear, OracleFar, true, false);
+                VkWxMeshDraw(e.Wx, 1, 2, 777, v, p, r.Viewport, OracleNear, OracleFar, true, false);
+                VkSplashPre(r.Vk, r.Cl, e.Wx, _vkc, v, p, r.Viewport, OracleNear, OracleFar, true, r.Log, out int crowns, out _);
+                VkSplashDraw(e.Wx, _vkc, v, p, r.Viewport, OracleNear, OracleFar, true, false, crowns, true);
+                VkDispatchFrame(in e.Wx.Cull!.Reads, default, out RustAlloyDispatchFrame frame);
+                RustAlloyFogBindSet to = set;
+                VkWxCullStage(e.Wx, in frame, 1, 4096, 0, 0.04f, v, p, r.Viewport, OracleNear, OracleFar, true, default, &to, out _);
+                e.Surf.NSteps = 0;
+                VkWxStep(r.Cl, e.Surf, RustHost.WxSlotSnowDown, e.Surf.SnowDn!, Weather.SnowDown(512), e.Surf.Esm1, e.Surf.CoverDepth, 512, 512);
+                r.Cl.Reset();
                 _vkWorld.Collecting = false;
             }
         }

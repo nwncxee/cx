@@ -1,6 +1,7 @@
-//! The loose blocks of the effects: the sky, the storm, the sprites and what moves them. A stage's terms are one struct the
+//! The loose blocks of the effects: the sky, the storm, the weather, the sprites and what moves them. A stage's terms are one struct the
 //! shim gathers whole, and [`effects!`] is the one list of what each term is called and written as: it makes the struct,
-//! its names and its writer. One call fills a block ([`super::fill::FillState::effect`]).
+//! its names and its writer. One call fills a block ([`super::fill::FillState::effect`]), or a compute stage's and its set
+//! ([`super::dispatch::DispatchState::effect`]).
 //!
 //! **Tolerance.** As [`super::fill`]: a name the program lacks takes nothing, one an author retyped the value converted, said
 //! once. A term marked `if` a bit is written only under that bit of its struct's `has`.
@@ -39,6 +40,9 @@ pub trait Effect: Pod {
     /// The terms into the zeroed block, `at` their places. Hot: allocates nothing.
     fn write(&self, b: &mut Block<'_>, at: &[Loc]);
 }
+
+/// The footfalls that throw water at once (C# `Weather.FootMax`).
+pub const FEET: usize = 16;
 
 /// A field's type by the writer it goes through.
 macro_rules! lane {
@@ -228,21 +232,24 @@ effects! {
         additive: i32 = "uAdditive",
     }
 
-    /// The precipitation's velocity: a drop, flake or drip as it is drawn, and where the camera stood.
+    /// A field of rain, snow or drips: its draw, the cull's walk of it, both at once through task and mesh stages, and its
+    /// velocity. What only some of them read goes by a bit of `has`: 1 a draw's screen, 2 the walk, 4 the velocity's two
+    /// cameras, 8 the light it falls through.
     WeatherTerms = WEATHER 10, None {
         view: mat4 = "uView",
         proj: mat4 = "uProj",
         cover_vp: mat4 = "uCoverVp",
-        vp: mat4 = "uVp",
-        prev_vp: mat4 = "uPrevVP",
+        vp: mat4 = "uVp" if 4,
+        prev_vp: mat4 = "uPrevVP" if 4,
         eye: vec3 = "uEye",
         centre: vec3 = "uCentre",
         fall: vec3 = "uFall",
         tint: vec3 = "uTint",
         extent: vec2 = "uBox",
         quad: vec2 = "uQuad",
-        jitter: vec2 = "uJitter",
-        size: vec2 = "uSize",
+        jitter: vec2 = "uJitter" if 4,
+        size: vec2 = "uSize" if 4,
+        screen: vec2 = "uScreen" if 1,
         phase: f32 = "uPhase",
         time: f32 = "uTime",
         drift: f32 = "uDrift",
@@ -254,9 +261,95 @@ effects! {
         speed: f32 = "uSpeed",
         blur: f32 = "uBlur",
         px_scale: f32 = "uPxScale",
+        fall_step: f32 = "uFallStep" if 2,
         kind: i32 = "uKind",
         viz: i32 = "uViz",
         lit: i32 = "uLit",
+        count: i32 = "uCount" if 2,
+        slot: i32 = "uSlot" if 2,
+        cubes: i32 = "uLocalCubes" if 8;
+        has: u32,
+    }
+
+    /// The rain's and the footfalls' crowns: 1 of `has` is a stage that finds where they land (the draw does too when no
+    /// compute stage ran ahead of it), 2 the draw, 4 that compute stage.
+    SplashTerms = SPLASH 11, None {
+        view: mat4 = "uView",
+        proj: mat4 = "uProj",
+        cover_vp: mat4 = "uCoverVp" if 1,
+        cover_vp_inv: mat4 = "uCoverVpInv" if 1,
+        clock: vec4 = "uSplashP",
+        map_xf: vec4 = "uWxMapXf" if 1,
+        map_p: vec4 = "uWxMapP" if 1,
+        foot: each_vec4 [FEET] = "uFoot" if 1,
+        eye: vec3 = "uEye",
+        centre: vec3 = "uSplashC" if 1,
+        tint: vec3 = "uTint",
+        velocity: vec2 = "uSplashV" if 1,
+        foot_wet: vec2 = "uFootW" if 1,
+        screen: vec2 = "uScreen" if 2,
+        alpha: f32 = "uAlpha",
+        rain: i32 = "uSplashRain",
+        lit: i32 = "uLit",
+        cubes: i32 = "uLocalCubes",
+        late: i32 = "uLate" if 2,
+        stand_on: i32 = "uStandOn" if 2,
+        pre: i32 = "uSplashPre" if 2,
+        viz: i32 = "uViz" if 2,
+        crowns: i32 = "uSplashCrowns" if 4,
+        pre_viz: i32 = "uWxViz" if 4;
+        has: u32,
+    }
+
+    /// The snow field's downsample of the cover.
+    SnowDownTerms = SNOW_DOWN 12, None {
+        size: ivec2 = "uSize",
+        gap: f32 = "uGap",
+    }
+
+    /// One axis of the snow field's blur.
+    SnowBlurTerms = SNOW_BLUR 13, None {
+        size: ivec2 = "uSize",
+        axis: ivec2 = "uAxis",
+        params: vec4 = "uParams",
+    }
+
+    /// The wetness map's step over time.
+    WetStepTerms = WET_STEP 14, None {
+        map_size: ivec2 = "uMapSize",
+        step: vec4 = "uStep",
+        fill: vec4 = "uFill",
+    }
+
+    /// The cover bake scattered into the wetness map.
+    WetScatterTerms = WET_SCATTER 15, None {
+        cover_vp: mat4 = "uCoverVp",
+        cover_vp_inv: mat4 = "uCoverVpInv",
+        map_xf: vec4 = "uMapXf",
+        map_size: ivec2 = "uMapSize",
+        rect_min: ivec2 = "uRectMin",
+        basin: vec2 = "uBasin",
+    }
+
+    /// The shelter cache's bake.
+    ShelterTerms = SHELTER 16, None {
+        cover_vp: mat4 = "uCoverVp",
+        cover_vp_inv: mat4 = "uCoverVpInv",
+        edge: vec4 = "uEdge",
+        size: ivec2 = "uSize",
+        hollow: f32 = "uHollow",
+    }
+
+    /// The weather's noise tile.
+    WeatherNoiseTerms = WEATHER_NOISE 17, None {
+        size: i32 = "uSize",
+    }
+
+    /// The puddles' ripple tile.
+    RippleTerms = RIPPLE 18, None {
+        time_of_day: i32 = "uTimeOfDay",
+        size: i32 = "uSize",
+        rate: f32 = "uRate",
     }
 }
 
@@ -324,6 +417,8 @@ pub struct Call<'a> {
 pub struct Resolved {
     kind: &'static Kind,
     at: Vec<Loc>,
+    feat: FeatLocs,
+    native: NativeLocs,
     /// Where [`Effect::OWN`] sits.
     own: Vec<Loc>,
 }
@@ -334,11 +429,18 @@ impl Resolved {
         let kind = KINDS.iter().find(|k| k.id == kind)?;
         let mut at = Vec::new();
         (kind.names)(&mut |n| at.push(p.loc(n)));
-        Some(Self { kind, at, own: kind.own.iter().map(|(n, _)| p.loc(n)).collect() })
+        let (feat, native) = (FeatLocs::of(&|n| p.loc(n)), NativeLocs::of(&|n| p.loc(n)));
+        Some(Self { kind, at, feat, native, own: kind.own.iter().map(|(n, _)| p.loc(n)).collect() })
     }
 
-    pub fn is(&self, kind: u32) -> bool {
-        self.kind.id == kind
+    /// `c` into `p`'s zeroed block, its names resolved in `kept` at the first call of its kind. `None` for a call its kind
+    /// refuses. Hot: allocates nothing past the first.
+    pub fn fill<'p>(kept: &mut Option<Self>, p: &'p mut Loose, c: &Call<'_>) -> Option<&'p [u8]> {
+        if kept.as_ref().is_none_or(|e| e.kind.id != c.kind) {
+            *kept = Self::of(c.kind, p);
+        }
+        let e = kept.as_ref().filter(|e| e.takes(c))?;
+        Some(p.write(|b| e.write(b, c)))
     }
 
     /// How many words a draw has of its own.
@@ -365,18 +467,18 @@ impl Resolved {
     }
 
     /// `c`, which the kind [`Self::takes`], into the zeroed block. Hot: allocates nothing.
-    pub fn write(&self, b: &mut Block<'_>, c: &Call<'_>, feat: &FeatLocs, native: &NativeLocs) {
+    pub fn write(&self, b: &mut Block<'_>, c: &Call<'_>) {
         (self.kind.write)(c.terms, b, &self.at);
         match (self.kind.feat, c.feat) {
             (Feat::All, Some(f)) => {
-                feat.write(b, f);
-                feat.write_no_target(b, f);
+                self.feat.write(b, f);
+                self.feat.write_no_target(b, f);
             }
-            (Feat::Fog, Some(f)) => feat.write_fog(b, f),
+            (Feat::Fog, Some(f)) => self.feat.write_fog(b, f),
             _ => {}
         }
         if let Some(n) = c.native {
-            native.write(b, n);
+            self.native.write(b, n);
         }
     }
 }

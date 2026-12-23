@@ -45,8 +45,6 @@ internal static unsafe partial class Weather
     private static float _splashWasT = -1f;
     private static int _splashes;
 
-    internal struct SpLoc { public int View, Proj, Eye, Lit, P, C, V, CoverDepth, CoverVp, CoverVpInv, Depth, Tint, Alpha, Rain, Foot, FootW, WxMapXf, WxMapP, Late, Screen, StandOn, Viz; }
-
     private static void DeclareSplashKnobs()
     {
         G.Section("Rain & snow");
@@ -80,21 +78,6 @@ internal static unsafe partial class Weather
     }
 
     private static void SplashTick(float dt) => _splashT = RustHost.P18EnvSplashTick(_splashT, dt);
-
-    /// <summary>Stages only the draw-side uniforms when <see cref="WriteSplashVk"/> already populated the compute pre-pass.</summary>
-    internal static void WriteSplashDrawVk(in SpLoc l, Matrix4x4* view, Matrix4x4* proj, int* viewport, Vector3 eye, bool lit)
-    {
-        if (!AlloyLights.TryPerspective(WorldDepth.Unfold(*proj), out _, out float p11, out _, out _)) return;
-        LooseBlock.Set(l.View, *view);
-        LooseBlock.Set(l.Proj, *proj);
-        LooseBlock.Set(l.Eye, [eye.X, eye.Y, eye.Z]);
-        LooseBlock.Set(l.P, [_splashT, SplashLifeSec, ImpactRange.V, p11 * viewport[3] * 0.5f]);
-        LooseBlock.Set(l.Rain, _splashes * SplashParts);
-        float c = Brightness.V;
-        LooseBlock.Set(l.Tint, [c, c, c]);
-        LooseBlock.Set(l.Alpha, MathF.Min(Opacity.V * 1.5f, 1f));
-        LooseBlock.Set(l.Lit, lit ? 1 : 0);
-    }
 
     private static string SplashStats() => Impacts.V <= 0f ? "" : $", {_splashes} splashes";
 

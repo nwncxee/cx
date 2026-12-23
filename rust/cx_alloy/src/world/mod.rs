@@ -23,7 +23,7 @@ use cx_vk::types::{
     RasterState, Rect, Topology, VertexLayoutId,
 };
 
-use crate::colour::{self, Arena, ColourState, Draw, FrameBinds, Names, Own, PipeState, ProgHandle, Recorder, SetScratch, plan};
+use crate::colour::{self, Ahead, Arena, ColourState, Draw, FrameBinds, Names, Own, PipeState, ProgHandle, Recorder, SetScratch, plan};
 use crate::device::PassDevice;
 use crate::{encoded, status};
 
@@ -99,6 +99,8 @@ pub mod plain {
     pub const INSTANCED: u8 = 3;
     /// `len` vertices from vertex `start` of the batch's own `vertices` laid out by its `layout`, one instance.
     pub const VERTICES: u8 = 4;
+    /// `len` task workgroups of a mesh program.
+    pub const MESH: u8 = 5;
 }
 
 /// Which of the frame's world passes a record is ([`WorldFrame::kind`]): named in its LIVE line, said once each.
@@ -308,7 +310,7 @@ pub struct WorldBatch {
     pub tag: u8,
     /// A plain batch ([`plain`]) reads no index, and no vertices but [`plain::VERTICES`]'s own, and pushes its
     /// `push` as it is: [`plain::COMMANDS`] draws its commands with no count, [`plain::DIRECT`] and
-    /// [`plain::VERTICES`] their vertices, [`plain::INSTANCED`] its instances.
+    /// [`plain::VERTICES`] their vertices, [`plain::INSTANCED`] its instances, [`plain::MESH`] its workgroups.
     pub plain: u8,
     /// Its triangles are a strip.
     pub strip: u8,
@@ -409,7 +411,7 @@ impl WorldState {
                         plain::NO => !f.index.is_null() && !b.layout.is_null() && !b.vertices.is_null(),
                         plain::COMMANDS => !f.commands.is_null(),
                         plain::VERTICES => !b.layout.is_null() && !b.vertices.is_null(),
-                        _ => matches!(b.plain, plain::DIRECT | plain::INSTANCED),
+                        _ => matches!(b.plain, plain::DIRECT | plain::INSTANCED | plain::MESH),
                     }
                 })
                 .and_then(|bind| Some((bind.prog, pipe_state(f, b, bind.flags)?)))
@@ -428,7 +430,6 @@ impl WorldState {
         let colours = &*colours;
         let frame = dev.frame();
         let mut fb = *input.frame_binds;
-        let zero = BufferBinding { slot: 0, buffer: fb.ubo[plan::ubo::ZERO as usize].buffer, offset: 0, bytes: 0 };
         let mut set = SetScratch::default();
         let (mut drawn, mut draws) = (0i32, 0i32);
         let batches = &mut *input.batches;
@@ -466,20 +467,10 @@ impl WorldState {
                 }
                 if bound.is_none_or(|(i, _)| i != b.bind) {
                     let bind = &input.binds[b.bind as usize];
-                    let ok = colours.prog(dev, bind.prog).is_some_and(|p| {
-                        fb.ubo[plan::ubo::PASS as usize] = staged(arena, bind.pass_at, f.pass_bytes).unwrap_or(zero);
-                        fb.ubo[plan::ubo::ENGINE as usize] = staged(arena, bind.engine_at, f.engine_bytes).unwrap_or(zero);
-                        fb.sampled[plan::sampled::LIGHT_REC as usize] =
-                            if bind.light_rec != 0 { f.light_rec } else { ImageBinding::default() };
-                        let own = Own {
-                            sampled: slice(input.sampled, bind.own_at, bind.own_n),
-                            images: slice(input.images, bind.images_at, bind.images_n),
-                            storage: slice(input.storage, bind.storage_at, bind.storage_n),
-                            names: Some(Names { units: core::slice::from_ref(&bind.tex), frame }),
-                        };
-                        let loose = staged(arena, bind.loose_at, bind.loose_len);
-                        plan::resolve(p.plan(), &fb, loose, &own, &mut set).is_ok()
-                    });
+                    let lists = BindLists { sampled: input.sampled, images: input.images, storage: input.storage };
+                    let ok = colours
+                        .prog(dev, bind.prog)
+                        .is_some_and(|p| bind_set(p.plan(), f, bind, &lists, &mut fb, arena.buffer(), frame, &mut set));
                     if ok {
                         r.bind(&set);
                     }
@@ -498,6 +489,8 @@ impl WorldState {
                     r.push(0, bytemuck::bytes_of(&b.push));
                     r.draw(if matches!(b.plain, plain::DIRECT | plain::VERTICES) {
                         Draw::Plain { verts: b.len, insts: 1, first_vert: b.start, first_inst: 0 }
+                    } else if b.plain == plain::MESH {
+                        Draw::Mesh { groups: b.len }
                     } else if b.plain == plain::INSTANCED {
                         Draw::Plain { verts: b.group, insts: b.len, first_vert: 0, first_inst: b.start }
                     } else {
@@ -523,7 +516,7 @@ impl WorldState {
                 }
                 b.drawn = 1;
                 drawn += 1;
-                draws += if matches!(b.plain, plain::DIRECT | plain::INSTANCED | plain::VERTICES) { 1 } else { b.len };
+                draws += if matches!(b.plain, plain::DIRECT | plain::INSTANCED | plain::VERTICES | plain::MESH) { 1 } else { b.len };
             }
             r.close();
         });
@@ -564,9 +557,42 @@ const fn live_bit(kind: u8) -> u64 {
     1u64 << if kind < 63 { kind } else { 63 }
 }
 
-/// The arena range `[at, at + bytes)`, `None` for `at` -1 (or any negative).
-fn staged(arena: &Arena<'_>, at: i32, bytes: i32) -> Option<BufferBinding> {
-    (at >= 0).then(|| BufferBinding { slot: 0, buffer: arena.buffer(), offset: i64::from(at), bytes: i64::from(bytes.max(0)) })
+/// A call's lists a bind's own bindings are runs of.
+#[derive(Clone, Copy, Debug)]
+pub struct BindLists<'a> {
+    pub sampled: &'a [ImageBinding],
+    pub images: &'a [ImageBinding],
+    pub storage: &'a [BufferBinding],
+}
+
+/// Set 0 of `bind`, whose program binds as `plan` says, into `set`: over the frame's resources `fb`, which take the bind's
+/// blocks staged in `arena` and its light record, a texture it names marked drawn in frame `now`. False when a block it reads
+/// is missing.
+#[allow(clippy::too_many_arguments)]
+pub fn bind_set(
+    plan: &[plan::PlanEntry],
+    f: &WorldFrame,
+    bind: &WorldBind,
+    lists: &BindLists<'_>,
+    fb: &mut FrameBinds,
+    arena: BufferId,
+    now: i64,
+    set: &mut SetScratch,
+) -> bool {
+    let staged = |at: i32, bytes: i32| {
+        (at >= 0).then(|| BufferBinding { slot: 0, buffer: arena, offset: i64::from(at), bytes: i64::from(bytes.max(0)) })
+    };
+    let zero = BufferBinding { buffer: fb.ubo[plan::ubo::ZERO as usize].buffer, ..BufferBinding::default() };
+    fb.ubo[plan::ubo::PASS as usize] = staged(bind.pass_at, f.pass_bytes).unwrap_or(zero);
+    fb.ubo[plan::ubo::ENGINE as usize] = staged(bind.engine_at, f.engine_bytes).unwrap_or(zero);
+    fb.sampled[plan::sampled::LIGHT_REC as usize] = if bind.light_rec != 0 { f.light_rec } else { ImageBinding::default() };
+    let own = Own {
+        sampled: slice(lists.sampled, bind.own_at, bind.own_n),
+        images: slice(lists.images, bind.images_at, bind.images_n),
+        storage: slice(lists.storage, bind.storage_at, bind.storage_n),
+        names: Some(Names { units: core::slice::from_ref(&bind.tex), frame: now }),
+    };
+    plan::resolve(plan, fb, staged(bind.loose_at, bind.loose_len), &own, set).is_ok()
 }
 
 /// Blending on, `src` and `dst` for colour and alpha alike, added.
@@ -744,9 +770,21 @@ pub fn pipe_state(f: &WorldFrame, b: &WorldBatch, prog_flags: u8) -> Option<Pipe
 }
 
 /// Builds the pipeline batch `b` of program `prog` (its bind's [`flags`] `prog_flags`) draws with under frame `f`,
-/// ahead of its first record (a prewarm step): true when it is made, or was. Cold.
-pub fn prewarm(colours: &mut ColourState, dev: &impl PassDevice, prog: ProgHandle, f: &WorldFrame, b: &WorldBatch, prog_flags: u8) -> bool {
-    pipe_state(f, b, prog_flags).is_some_and(|st| colours.pipeline(dev, prog, &st, "world").is_some())
+/// ahead of its first record (a prewarm step), here when `wait` and by a worker otherwise. Cold.
+pub fn prewarm(
+    colours: &mut ColourState,
+    dev: &impl PassDevice,
+    prog: ProgHandle,
+    f: &WorldFrame,
+    b: &WorldBatch,
+    prog_flags: u8,
+    wait: bool,
+) -> Ahead {
+    match pipe_state(f, b, prog_flags) {
+        Some(st) if !wait => colours.pipeline_ahead(dev, prog, &st, "world"),
+        Some(st) if colours.pipeline(dev, prog, &st, "world").is_some() => Ahead::Made,
+        _ => Ahead::Refused,
+    }
 }
 
 /// A plain batch's command: `VkDrawIndirectCommand`.

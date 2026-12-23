@@ -60,7 +60,7 @@ public sealed unsafe partial class AlloyRenderer
             if (!VkFixtureFrame(vk, cl)) { why = "the frame's uploads were refused"; return null; }
             cl.ClearDepthLayers(new ClearDepthCmd(sun, 0, 1, 0.25f));
             cl.ClearDepthLayers(new ClearDepthCmd(sun, 1, 1, 0.6f));
-            if (!VkWxFilterRecord(cl, s, sun, 1, n, es) || !VkWxNoiseRecord(cl, s, nn) || !VkWxRippleRecord(cl, s, 1f, rs)
+            if (!VkWxFilterRecord(cl, s, sun, 1, n, es) || !VkWxNoiseRecord(cl, s, nn) || !VkWxStep(cl, s, RustHost.WxSlotRipple, s.Rip!, Weather.Ripple(1f), s.RipTex, default, rs, rs)
                 || !VkWxFlush(cl, s))
             {
                 why = "the recording was refused";

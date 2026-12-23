@@ -3,7 +3,7 @@
 //! **Calls:** one per dispatch, which fills its block, stages it with the pass block and resolves its set 0.
 //! **Thread:** every export is the game thread's.
 
-use cx_alloy::colour::plan::{PlanEntry, SetScratch};
+use cx_alloy::colour::plan::{FrameBinds, Own, PlanEntry, SetScratch};
 use cx_alloy::deferred::plan::{DispatchFrame, DispatchImages, DispatchPlan};
 use cx_alloy::device::PassDevice;
 use cx_alloy::fog::FogTerms;
@@ -13,8 +13,9 @@ use cx_alloy::frame::fill::LitTerms;
 use cx_alloy::programs::source::on_game_thread;
 use cx_alloy::reflect::{Loose, LooseField, Span};
 use cx_vk::Device;
-use cx_vk::types::ImageBinding;
+use cx_vk::types::{BufferBinding, ImageBinding};
 
+use super::frame_fill::{EffectCall, with_effect};
 use super::pass::{bytes_in, dev_in, out_ok, slice_in};
 use super::pass_fog::FogBindSet;
 use super::pass_gui::read_in;
@@ -62,6 +63,27 @@ pub struct DispatchCall {
     pub mips: f32,
     pub since: i32,
     pub images: DispatchImages,
+    pub _pad: u32,
+}
+
+/// One effect's dispatch (C# mirror `RustAlloyEffectDispatch`): its terms, the frame's resources by kind and the caller's own
+/// by slot; `block` is the pass block to stage beside it, null for none.
+#[derive(Clone, Copy, Debug)]
+#[repr(C)]
+pub struct EffectDispatch {
+    pub effect: EffectCall,
+    pub binds: *const FrameBinds,
+    pub sampled: *const ImageBinding,
+    pub images: *const ImageBinding,
+    pub storage: *const BufferBinding,
+    pub block: *const u8,
+    pub block_len: usize,
+    pub stamp: i64,
+    pub n_sampled: u32,
+    pub n_images: u32,
+    pub n_storage: u32,
+    pub mips: f32,
+    pub since: i32,
     pub _pad: u32,
 }
 
@@ -135,10 +157,71 @@ unsafe fn stage(key: usize, now: i64, h: u64, c: &DispatchCall, set: *mut FogBin
         return Some(());
     }
     let (frame, named) = unsafe { (slice_in(c.frame, 1)?.first()?, slice_in(c.named, c.n_named as usize)?) };
-    let mut room = unsafe { read_in(set) }?;
     let mut scratch = SetScratch::default();
     let s = SetIn { frame, images: &c.images, named, now };
     let at = DISPATCHES.lock().stage(key, h, &t, pass.as_ref(), Some((&s, &mut scratch)))?;
+    unsafe { answer(&scratch, at, set, staged) }
+}
+
+/// Fills an effect's stage `h`, stages it and resolves its set 0 (`DispatchState::effect`), as [`cxrs_alloy_dispatch_stage`]
+/// does a shading one's. `key` is the device's, 0 for a check's.
+///
+/// # Safety
+/// As [`cxrs_alloy_dispatch_stage`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_alloy_dispatch_effect(
+    key: usize,
+    h: u64,
+    call: *const EffectDispatch,
+    set: *mut FogBindSet,
+    staged: *mut Staged,
+) -> u8 {
+    if !on_game_thread() || !out_ok(staged) {
+        return 0;
+    }
+    u8::from(unsafe { read_in(call).and_then(|c| effect(key, h, &c, set, staged)) }.is_some())
+}
+
+/// # Safety
+/// As [`cxrs_alloy_dispatch_effect`], `staged` checked.
+unsafe fn effect(key: usize, h: u64, c: &EffectDispatch, set: *mut FogBindSet, staged: *mut Staged) -> Option<()> {
+    let binds = unsafe { slice_in(c.binds, 1) }?.first()?;
+    let own = unsafe {
+        Own {
+            sampled: slice_in(c.sampled, c.n_sampled as usize)?,
+            images: slice_in(c.images, c.n_images as usize)?,
+            storage: slice_in(c.storage, c.n_storage as usize)?,
+            names: None,
+        }
+    };
+    let block = unsafe { bytes_in(c.block, c.block_len) }?;
+    let pass = (!block.is_empty()).then_some(PassIn { block, stamp: c.stamp, mips: c.mips, since: c.since });
+    let mut scratch = SetScratch::default();
+    let at = unsafe {
+        with_effect(&c.effect, |e| DISPATCHES.lock().effect(key, h, e, pass.as_ref(), binds, &own, &mut scratch))
+    }??;
+    unsafe { answer(&scratch, at, set, staged) }
+}
+
+/// The resolved set into `*set`'s arrays and the offsets into `*staged`. `None` when the arrays have no room.
+///
+/// # Safety
+/// As [`put_set`]; `staged` writable.
+unsafe fn answer(scratch: &SetScratch, at: Staged, set: *mut FogBindSet, staged: *mut Staged) -> Option<()> {
+    unsafe {
+        put_set(scratch, set)?;
+        staged.write(at);
+    }
+    Some(())
+}
+
+/// The resolved set into `*set`'s arrays, whose counts say their room on the way in and what is filled on the way out.
+/// `None` when it does not fit.
+///
+/// # Safety
+/// `set` null or writable, its arrays for their counts.
+pub(super) unsafe fn put_set(scratch: &SetScratch, set: *mut FogBindSet) -> Option<()> {
+    let mut room = unsafe { read_in(set) }?;
     let b = scratch.bindings();
     unsafe {
         put(b.uniforms, room.uniforms.cast_mut(), &mut room.nu)?;
@@ -146,7 +229,6 @@ unsafe fn stage(key: usize, now: i64, h: u64, c: &DispatchCall, set: *mut FogBin
         put(b.sampled, room.sampled.cast_mut(), &mut room.nt)?;
         put(b.storage_images, room.storage_images.cast_mut(), &mut room.ni)?;
         set.write(room);
-        staged.write(at);
     }
     Some(())
 }
@@ -186,7 +268,7 @@ pub unsafe extern "C" fn cxrs_alloy_dispatch_kinds(key: usize, h: u64, out: *mut
 }
 
 /// The byte size of a shared struct, for the shim's mirror check: 0 `DispatchTerms`, 1 `TableTerms`, 2 `DispatchFrame`,
-/// 3 `DispatchImages`, 4 `DispatchCall`, 5 `DispatchNew`, 6 `Staged`; 0 for another.
+/// 3 `DispatchImages`, 4 `DispatchCall`, 5 `DispatchNew`, 6 `Staged`, 7 `EffectDispatch`; 0 for another.
 #[unsafe(no_mangle)]
 pub extern "C" fn cxrs_alloy_dispatch_abi_size(which: u8) -> usize {
     match which {
@@ -197,6 +279,7 @@ pub extern "C" fn cxrs_alloy_dispatch_abi_size(which: u8) -> usize {
         4 => size_of::<DispatchCall>(),
         5 => size_of::<DispatchNew>(),
         6 => size_of::<Staged>(),
+        7 => size_of::<EffectDispatch>(),
         _ => 0,
     }
 }
@@ -229,6 +312,7 @@ mod tests {
         let mut at = Staged { loose: 7, pass: 7 };
         assert_eq!(unsafe { cxrs_alloy_dispatch_stage(null(), 1, null(), core::ptr::null_mut(), &mut at) }, 0);
         assert_eq!(unsafe { cxrs_alloy_dispatch_stage(null(), 1, null(), core::ptr::null_mut(), core::ptr::null_mut()) }, 0);
+        assert_eq!(unsafe { cxrs_alloy_dispatch_effect(0, 1, null(), core::ptr::null_mut(), &mut at) }, 0);
         assert_eq!(at, Staged { loose: 7, pass: 7 }, "a refusal writes nothing");
         assert_eq!(cxrs_alloy_dispatch_remove(0, u64::MAX), 0);
         assert_eq!(unsafe { cxrs_alloy_dispatch_kinds(0, u64::MAX, core::ptr::null_mut(), 0) }, 0);
@@ -251,6 +335,6 @@ mod tests {
 
     #[test]
     fn the_mirrors_have_their_sizes() {
-        assert_eq!([0, 1, 2, 3, 4, 5, 6, 7].map(|k| cxrs_alloy_dispatch_abi_size(k)), [312, 156, 1224, 40, 160, 80, 8, 0]);
+        assert_eq!([0, 1, 2, 3, 4, 5, 6, 7, 8].map(|k| cxrs_alloy_dispatch_abi_size(k)), [312, 156, 1224, 40, 160, 80, 8, 112, 0]);
     }
 }

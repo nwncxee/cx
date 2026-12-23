@@ -310,12 +310,7 @@ struct Fill {
 impl Fill {
     /// `c` into the zeroed block. `None` for a call its kind refuses.
     fn effect(&mut self, c: &Call<'_>) -> Option<&[u8]> {
-        if self.effect.as_ref().is_none_or(|e| !e.is(c.kind)) {
-            self.effect = Resolved::of(c.kind, &self.loose);
-        }
-        let e = self.effect.as_ref().filter(|e| e.takes(c))?;
-        let l = &self.locs;
-        Some(self.loose.write(|b| e.write(b, c, &l.feat, &l.native)))
+        Resolved::fill(&mut self.effect, &mut self.loose, c)
     }
 }
 

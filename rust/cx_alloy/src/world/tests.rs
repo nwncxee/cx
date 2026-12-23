@@ -9,7 +9,7 @@ use cx_vk::types::{CompareOp, ImageId, LoadOp, SamplerId, ShaderId, StoreOp};
 
 use super::*;
 use crate::colour::plan::{class, sampled, ssbo, ubo};
-use crate::colour::{FrameBinds, PlanEntry};
+use crate::colour::{FrameBinds, PlanEntry, Stages};
 use crate::fake::FakeDevice;
 use crate::{TEST_SERIAL, status};
 
@@ -547,7 +547,7 @@ fn direct_batches_draw_their_vertices_with_their_cut_and_the_particles_layers_bl
     assert_eq!((glow.blend[0].enable, glow.blend[0].src_rgb, glow.blend[0].dst_rgb), (1, BlendFactor::SrcAlpha as u8, BlendFactor::One as u8));
     assert_eq!((glow.blend[1].enable, glow.blend[1].dst_rgb), (1, BlendFactor::OneMinusSrcColor as u8), "the mask takes coverage");
     // a program with no mask output leaves the mask alone, and the scene layer is the HDR target
-    assert!(prewarm(&mut c, &dev, h, &f, &direct(0, 0, 6, targets::PARTICLES, 0, 0.2), 0));
+    assert_eq!(prewarm(&mut c, &dev, h, &f, &direct(0, 0, 6, targets::PARTICLES, 0, 0.2), 0, true), Ahead::Made);
     let punch = dev.s.borrow().last_pipe.unwrap();
     assert_eq!((punch.targets.colors[0], punch.blend[0].enable), (Format::Rgba16F as u8, 0));
     assert_eq!((punch.blend[1].enable, punch.blend[1].masked), (0, ColorMask::all().bits()));
@@ -727,7 +727,7 @@ fn a_plain_batch_with_no_commands_sits_out_and_a_cast_clamps() {
     let r = run(&mut s, &mut c, &dev, &f, &mut batches, &[bind(h)]);
     assert_eq!((r.out.drawn, r.out.sat_out), (0, 1));
     let f = WorldFrame { depth_clamp: 1, ..frame() };
-    assert!(prewarm(&mut c, &dev, h, &f, &plain(0, 0, targets::CAST, true), 0));
+    assert_eq!(prewarm(&mut c, &dev, h, &f, &plain(0, 0, targets::CAST, true), 0, true), Ahead::Made);
     let p = dev.s.borrow().last_pipe.unwrap();
     assert_eq!(
         (p.targets.color_count, p.raster.depth_clamp, p.raster.cull, p.topo),
@@ -778,11 +778,45 @@ fn the_precipitation_draws_its_commands_and_crowns_over_the_scene_and_after_the_
     assert_eq!((p.blend[1].enable, p.blend[1].dst_rgb), (1, BlendFactor::OneMinusSrcColor as u8), "the mask takes coverage");
     // after the resolve: one colour target, no depth and no mask
     let late = WorldBatch { depth: DepthState::default(), blend: 18, ..plain(0, 0, targets::WEATHER_LATE, true) };
-    assert!(prewarm(&mut c, &dev, h, &f, &late, flags::REACT));
+    assert_eq!(prewarm(&mut c, &dev, h, &f, &late, flags::REACT, true), Ahead::Made);
     let p = dev.s.borrow().last_pipe.unwrap();
     assert_eq!((p.targets.color_count, p.targets.colors[0], p.targets.depth), (1, Format::Rgba16F as u8, Format::Unknown as u8));
     assert_eq!((p.blend[0].src_rgb, p.blend[0].dst_rgb), (BlendFactor::One as u8, BlendFactor::OneMinusSrcAlpha as u8));
     assert_eq!(kind::name(kind::WEATHER_LATE), "the precipitation after the resolve");
+}
+
+/// The task and mesh stages draw in the same pass as the crowns, by a pipeline a worker built ahead.
+#[test]
+fn a_mesh_program_draws_its_workgroups_by_the_pipeline_built_ahead() {
+    let _serial = TEST_SERIAL.lock();
+    let dev = FakeDevice::new(1);
+    let (mut s, mut c) = (WorldState::fresh(0), ColourState::fresh(0));
+    let mesh = Stages { ts: ShaderId(5), ms: ShaderId(6), fs: ShaderId(2), ..Stages::default() };
+    let h = c.add_with(&dev, mesh, &plan(), "rain mesh");
+    let f = WorldFrame { index: BufferId::NULL, commands: BufferId::NULL, kind: kind::WEATHER, ..frame() };
+    let mut batches = [WorldBatch { plain: plain::MESH, blend: 18, ..plain(0, 0, targets::PARTICLES, true) }.with_len(25)];
+    dev.refuse("vk rain mesh world", Refusal::NotYet);
+    assert_eq!(prewarm(&mut c, &dev, h, &f, &batches[0], 0, false), Ahead::Building);
+    assert_eq!(dev.live("pipeline"), 0);
+    dev.s.borrow_mut().refuse.clear();
+    assert_eq!(prewarm(&mut c, &dev, h, &f, &batches[0], 0, false), Ahead::Made, "asked again once it is built");
+    let p = dev.s.borrow().last_pipe.unwrap();
+    assert_eq!((p.vs, p.ts, p.ms, p.fs), (ShaderId(0), ShaderId(5), ShaderId(6), ShaderId(2)));
+    let r = run(&mut s, &mut c, &dev, &f, &mut batches, &[bind(h)]);
+    assert_eq!((r.out.status, r.out.drawn, r.out.draws, dev.live("pipeline")), (status::RECORDED, 1, 1, 1));
+    let tasks: Vec<_> = cmds(&r.words).iter().filter_map(|c| if let Cmd::DrawMeshTasks(d) = c { Some((d.x, d.y, d.z)) } else { None }).collect();
+    assert_eq!(tasks, vec![(25, 1, 1)]);
+    // a refusal is kept, and an unknown program is one
+    let late = WorldBatch { targets: targets::WEATHER_LATE, ..batches[0] };
+    dev.refuse("vk rain mesh world", Refusal::Driver);
+    assert_eq!(prewarm(&mut c, &dev, h, &f, &late, 0, false), Ahead::Refused);
+    dev.s.borrow_mut().refuse.clear();
+    assert_eq!(prewarm(&mut c, &dev, h, &f, &late, 0, false), Ahead::Refused);
+    assert_eq!(prewarm(&mut c, &dev, 0xDEAD, &f, &late, 0, false), Ahead::Refused);
+    assert!(c.remove(&dev, h));
+    assert_eq!(dev.live("pipeline"), 0, "the pipelines go with their program");
+    let no_mesh = Stages { ts: ShaderId(5), fs: ShaderId(2), ..Stages::default() };
+    assert_eq!(c.add_with(&dev, no_mesh, &plan(), "no mesh"), 0);
 }
 
 #[test]
@@ -817,7 +851,7 @@ fn the_storm_draws_its_sky_and_bolts_keeping_the_scene_alpha() {
     assert_eq!((p.blend[1].enable, p.blend[1].dst_rgb), (1, BlendFactor::OneMinusSrcColor as u8), "the mask takes coverage");
     // the clouds before the effects: the scene colour alone, premultiplied, its alpha kept
     let clouds = WorldBatch { depth: tested, blend: 18, ..full.with_len(1) };
-    assert!(prewarm(&mut c, &dev, sky, &f, &WorldBatch { targets: targets::STORM_SKY, ..clouds }, flags::REACT));
+    assert_eq!(prewarm(&mut c, &dev, sky, &f, &WorldBatch { targets: targets::STORM_SKY, ..clouds }, flags::REACT, true), Ahead::Made);
     let p = dev.s.borrow().last_pipe.unwrap();
     assert_eq!((p.targets.color_count, p.targets.colors[0], p.targets.depth), (1, Format::Rgba16F as u8, Format::D32F as u8));
     assert_eq!(

@@ -329,7 +329,8 @@ internal static unsafe class SkyStage
                   && RustHost.cxrs_alloy_dispatch_abi_size(3) == (nuint)Unsafe.SizeOf<RustAlloyDispatchImages>()
                   && RustHost.cxrs_alloy_dispatch_abi_size(4) == (nuint)Unsafe.SizeOf<RustAlloyDispatchCall>()
                   && RustHost.cxrs_alloy_dispatch_abi_size(5) == (nuint)Unsafe.SizeOf<RustAlloyDispatchNew>()
-                  && RustHost.cxrs_alloy_dispatch_abi_size(6) == (nuint)Unsafe.SizeOf<RustAlloyStaged>(),
+                  && RustHost.cxrs_alloy_dispatch_abi_size(6) == (nuint)Unsafe.SizeOf<RustAlloyStaged>()
+                  && RustHost.cxrs_alloy_dispatch_abi_size(7) == (nuint)sizeof(RustAlloyEffectDispatch),
                      "a shading dispatch's terms, resources, call and answer mirror Rust's byte for byte");
         check.Expect(RustHost.cxrs_alloy_sky_abi_size(0) == (nuint)Unsafe.SizeOf<RustAlloySkyPassFrame>()
                   && RustHost.cxrs_alloy_sky_abi_size(1) == (nuint)Unsafe.SizeOf<RustAlloySkyDome>()

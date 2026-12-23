@@ -112,20 +112,16 @@ public sealed unsafe partial class AlloyRenderer
         at = new RustAlloyStaged { Loose = -1, Pass = -1 };
         ReadOnlySpan<byte> block = PassStaged;
         if (block.IsEmpty) return false;
-        ImageBinding* named = stackalloc ImageBinding[(int)VkBackend.SampledSlots];
-        uint n = 0;
-        foreach (ref readonly RustAlloyPlanEntry e in st.Declared.AsSpan())
-            if (e.Class == RustAlloyPlanEntry.Sampled && (VkSampledKind)e.Kind == VkSampledKind.CustomName && n < VkBackend.SampledSlots
-                && VkSampledLive(in e, st.Opaques, s, 0, default, out ImageBinding b))
-                named[n++] = b;
-        c.Named = named;
-        c.NNamed = n;
+        Span<ImageBinding> named = stackalloc ImageBinding[(int)VkBackend.SampledSlots];
+        c.NNamed = (uint)VkNamed(st, named);
         (c.Stamp, c.Mips, c.Since) = (_ps.Stamp, VkProbeMips, since);
         fixed (byte* pb = block)
+        fixed (ImageBinding* pn = named)
         fixed (RustAlloyDispatchTerms* pt = &g.Terms)
         fixed (RustAlloyFeatTerms* pf = &g.Feat)
         fixed (RustAlloyDispatchFrame* pr = &g.Frame)
         {
+            c.Named = pn;
             c.Block = pb;
             c.BlockLen = (nuint)block.Length;
             c.Terms = pt;
@@ -133,6 +129,18 @@ public sealed unsafe partial class AlloyRenderer
             c.Frame = pr;
             return VkDispatchCall(st, ref c, set, out at);
         }
+    }
+
+    /// <summary>The images <paramref name="st"/> takes by a name Rust has no table of (the lightmap's pages, the weather's maps),
+    /// into <paramref name="into"/>. How many.</summary>
+    private static int VkNamed(VkDefStage st, Span<ImageBinding> into)
+    {
+        int n = 0;
+        foreach (ref readonly RustAlloyPlanEntry e in st.Declared.AsSpan())
+            if (e.Class == RustAlloyPlanEntry.Sampled && (VkSampledKind)e.Kind == VkSampledKind.CustomName && n < into.Length
+                && VkSampledLive(in e, st.Opaques, _vkc, 0, default, out ImageBinding b))
+                into[n++] = b;
+        return n;
     }
 
     /// <summary>The call itself, over pinned terms.</summary>

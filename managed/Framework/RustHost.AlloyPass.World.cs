@@ -115,5 +115,8 @@ public static unsafe partial class RustHost
     internal static extern nuint cxrs_alloy_world_abi_size(byte which);
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     internal static extern byte cxrs_alloy_world_pipeline(nint dev, ulong prog, RustAlloyWorldFrame* frame, RustAlloyWorldBatch* batch,
-                                                          byte flags);
+                                                          byte flags, byte wait);
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern byte cxrs_alloy_world_set(RustAlloyPlanEntry* plan, nuint nPlan, RustAlloyWorldFrame* frame, RustAlloyWorldLists* lists,
+                                                     RustAlloyFrameBinds* binds, uint arena, nuint at, RustAlloyFogBindSet* set);
 }

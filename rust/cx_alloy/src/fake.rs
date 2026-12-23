@@ -97,6 +97,9 @@ impl PassDevice for FakeDevice {
         self.s.borrow_mut().last_pipe = Some(*d);
         self.make("pipeline", label).map(PipelineId)
     }
+    fn pipeline_ahead(&self, d: &PipelineDescFfi, label: &str) -> Outcome<PipelineId> {
+        self.pipeline(d, label)
+    }
     fn compute(&self, _spirv: &[u8], label: &str) -> Outcome<PipelineId> {
         self.make("pipeline", label).map(PipelineId)
     }

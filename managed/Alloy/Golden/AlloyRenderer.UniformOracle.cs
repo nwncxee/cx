@@ -360,7 +360,10 @@ public sealed unsafe partial class AlloyRenderer
             {
                 case Op.BindSet:
                     BindSetCmd c = read.Read<BindSetCmd>();
-                    r.To.Say("bind", name, OracleBinds(r, read.Span<BufferBinding>(c.Uniforms), read.Span<BufferBinding>(c.Storage), read.Span<ImageBinding>(c.Sampled), read.Span<ImageBinding>(c.StorageImages)));
+                    ReadOnlySpan<BufferBinding> ubo = read.Span<BufferBinding>(c.Uniforms);
+                    // a pass that stages for itself says in its set where its block went
+                    if (r.Loose < 0) foreach (BufferBinding b in ubo) if (b.Slot == UboSlots.Loose && b.Buffer == _vkc.Arena) r.Loose = (int)b.Offset;
+                    r.To.Say("bind", name, OracleBinds(r, ubo, read.Span<BufferBinding>(c.Storage), read.Span<ImageBinding>(c.Sampled), read.Span<ImageBinding>(c.StorageImages)));
                     sets++;
                     break;
                 case Op.PushConstants: r.To.Block($"{name}, pushed", read.Span<byte>(read.Read<PushConstantsCmd>().Bytes)); break;

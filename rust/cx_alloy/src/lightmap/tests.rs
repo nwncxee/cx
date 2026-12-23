@@ -9,7 +9,7 @@ use cx_vk::types::ShaderId;
 
 use super::*;
 use crate::colour::plan::{class, sampled, ubo};
-use crate::colour::{FrameBinds, PlanEntry};
+use crate::colour::{FrameBinds, PlanEntry, Stages};
 use crate::fake::FakeDevice;
 use crate::{TEST_SERIAL, status};
 
@@ -182,6 +182,10 @@ fn a_readback_copies_three_planes_into_one_buffer_kept_while_it_holds_them() {
     assert!(s.view().read.is_null());
 }
 
+fn bake_stages() -> Stages {
+    Stages { vs: ShaderId(1), gs: ShaderId(9), fs: ShaderId(2), ..Stages::default() }
+}
+
 fn bake_plan() -> Vec<PlanEntry> {
     vec![
         PlanEntry { binding: 5, class: class::UBO, kind: ubo::LOOSE, ..PlanEntry::default() },
@@ -219,7 +223,7 @@ fn a_step_draws_each_rect_scissored_to_its_texels() {
     let _serial = TEST_SERIAL.lock();
     let dev = FakeDevice::new(1);
     let mut c = ColourState::fresh(0);
-    let h = c.add_with(&dev, ShaderId(1), ShaderId(9), ShaderId(2), &bake_plan(), "lightmap bake");
+    let h = c.add_with(&dev, bake_stages(), &bake_plan(), "lightmap bake");
     let mut s = armed(&dev, HALF, 1);
     let mut o = LightmapOut::default();
     s.ready(&mut c, &dev, h, VertexLayoutId(40), &mut o);
@@ -266,7 +270,7 @@ fn coverage_clears_and_tests_nothing() {
     let _serial = TEST_SERIAL.lock();
     let dev = FakeDevice::new(1);
     let mut c = ColourState::fresh(0);
-    let h = c.add_with(&dev, ShaderId(1), ShaderId(9), ShaderId(2), &bake_plan(), "lightmap bake");
+    let h = c.add_with(&dev, bake_stages(), &bake_plan(), "lightmap bake");
     let mut s = armed(&dev, HALF, 1);
     let mut bytes = vec![0u8; 4096];
     let mut arena = Arena::new(&mut bytes, 0, 0, 64, ARENA).unwrap();
@@ -291,7 +295,7 @@ fn a_bake_without_its_static_pipeline_or_scratch_fails() {
     let _serial = TEST_SERIAL.lock();
     let dev = FakeDevice::new(1);
     let mut c = ColourState::fresh(0);
-    let h = c.add_with(&dev, ShaderId(1), ShaderId(9), ShaderId(2), &bake_plan(), "lightmap bake");
+    let h = c.add_with(&dev, bake_stages(), &bake_plan(), "lightmap bake");
     let mut s = armed(&dev, HALF, 1);
     let mut o = LightmapOut::default();
     dev.refuse("vk lightmap bake Static coverage", Refusal::Driver);

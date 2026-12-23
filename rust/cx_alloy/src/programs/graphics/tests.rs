@@ -359,11 +359,18 @@ fn a_program_is_registered_by_its_handle_alone() {
     {
         let c = COLOUR.lock();
         let p = c.prog(&dev, h).expect("registered");
-        assert_eq!((p.vs, p.fs, p.gs, p.label.as_str()), (shaders[0], shaders[1], shaders[4], "lightmap bake"));
+        let s = p.stages;
+        assert_eq!([s.vs, s.fs, s.ts, s.ms, s.gs], shaders);
+        assert_eq!(p.label, "lightmap bake");
         assert!(!plan.is_empty() && p.plan() == plan);
     }
-    assert_eq!(register(&dev, mesh), 0, "a mesh program has no vertex stage");
+    let m = register(&dev, mesh);
+    {
+        let c = COLOUR.lock();
+        let s = c.prog(&dev, m).expect("a mesh program has no vertex stage and is registered all the same").stages;
+        assert!(s.vs.is_null() && s.gs.is_null() && !s.ts.is_null() && !s.ms.is_null() && !s.fs.is_null());
+    }
     assert_eq!(register(&FakeDevice::new(909), bake), 0, "another device's");
-    assert!(COLOUR.lock().remove(&dev, h) && free(&dev, bake) && free(&dev, mesh));
+    assert!(COLOUR.lock().remove(&dev, m) && COLOUR.lock().remove(&dev, h) && free(&dev, bake) && free(&dev, mesh));
     assert_eq!(register(&dev, bake), 0, "freed");
 }

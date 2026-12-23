@@ -24,6 +24,8 @@ pub trait PassDevice {
     fn sampler(&self, desc: &SamplerDescFfi) -> Outcome<SamplerId>;
     fn shader(&self, spirv: &[u8], kind: ShaderKind, label: &str) -> Outcome<ShaderId>;
     fn pipeline(&self, desc: &PipelineDescFfi, label: &str) -> Outcome<PipelineId>;
+    /// The same, built by a worker: [`Refusal::NotYet`] until it is.
+    fn pipeline_ahead(&self, desc: &PipelineDescFfi, label: &str) -> Outcome<PipelineId>;
     fn compute(&self, spirv: &[u8], label: &str) -> Outcome<PipelineId>;
     fn drop_buffer(&self, id: BufferId);
     fn drop_image(&self, id: ImageId);
@@ -59,6 +61,9 @@ impl PassDevice for Device {
     }
     fn pipeline(&self, desc: &PipelineDescFfi, label: &str) -> Outcome<PipelineId> {
         api::pipe_create(self, desc, label)
+    }
+    fn pipeline_ahead(&self, desc: &PipelineDescFfi, label: &str) -> Outcome<PipelineId> {
+        api::pipe_create_async(self, desc, label)
     }
     fn compute(&self, spirv: &[u8], label: &str) -> Outcome<PipelineId> {
         api::pipe_create_compute_spirv(self, spirv, label)

@@ -48,8 +48,8 @@ public sealed unsafe partial class AlloyRenderer
     private static bool VkWxMotionDraw(VkWxState s, int kind, int slot, int w, int h, Matrix4x4* vp, in Matrix4x4 prevVp)
     {
         VkProg p = s.Motion!;
-        Matrix4x4 view = s.View, proj = s.Proj;
-        RustAlloyWeatherTerms t = Weather.Terms(kind, &view, &proj, _eyePos, false, h);
+        RustAlloyWeatherTerms t = Weather.Terms(kind, in s.View, in s.Proj, _eyePos, false, h);
+        t.Has = RustAlloyWeatherTerms.Moves;
         (t.Vp, t.PrevVp, t.Jitter, t.Size) = (*vp, prevVp, new(PostChain.JitterX, PostChain.JitterY), new(w, h));
         int loose = VkEffect(p, in t);
         if (loose < 0) return false;

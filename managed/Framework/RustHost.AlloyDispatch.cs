@@ -87,6 +87,25 @@ internal unsafe struct RustAlloyDispatchCall
     private uint _pad;
 }
 
+/// <summary>One effect's dispatch, matching <c>cx_ffi::alloy::frame_dispatch::EffectDispatch</c> (112 bytes): its terms, the
+/// frame's resources by kind and the caller's own by slot.</summary>
+[StructLayout(LayoutKind.Sequential)]
+internal unsafe struct RustAlloyEffectDispatch
+{
+    public RustAlloyEffectCall Effect;
+    public RustAlloyFrameBinds* Binds;
+    public ImageBinding* Sampled, Images;
+    public BufferBinding* Storage;
+    /// <summary>The pass block to stage beside the dispatch's own; null for none.</summary>
+    public byte* Block;
+    public nuint BlockLen;
+    public long Stamp;
+    public uint NSampled, NImages, NStorage;
+    public float Mips;
+    public int Since;
+    private uint _pad;
+}
+
 /// <summary>Where a dispatch's blocks were staged, matching <c>cx_alloy::frame::dispatch::Staged</c>; -1 for no pass
 /// block.</summary>
 [StructLayout(LayoutKind.Sequential)]
@@ -122,6 +141,9 @@ public static unsafe partial class RustHost
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     internal static extern byte cxrs_alloy_dispatch_stage(nint dev, ulong h, RustAlloyDispatchCall* call, RustAlloyFogBindSet* set,
                                                           RustAlloyStaged* staged);
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern byte cxrs_alloy_dispatch_effect(nint key, ulong h, RustAlloyEffectDispatch* call, RustAlloyFogBindSet* set,
+                                                           RustAlloyStaged* staged);
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     internal static extern nuint cxrs_alloy_dispatch_kinds(nint key, ulong h, byte* output, nuint cap);
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]

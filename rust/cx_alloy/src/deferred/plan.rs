@@ -169,6 +169,11 @@ impl DispatchPlan {
         })
     }
 
+    /// The program's own plan, which an effect's dispatch is bound by ([`crate::frame::dispatch::DispatchState::effect`]).
+    pub fn entries(&self) -> &[PlanEntry] {
+        &self.plan
+    }
+
     /// The [`kind`] of each entry, in the plan's order.
     pub fn kinds(&self) -> &[u8] {
         &self.kinds

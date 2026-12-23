@@ -1,5 +1,4 @@
 using System;
-using System.Collections.Generic;
 using System.Diagnostics;
 using System.Numerics;
 using CX.Engine;
@@ -99,15 +98,12 @@ internal static unsafe partial class Weather
     /// <summary>The bimodal snow field's side for a <paramref name="mapSize"/> cover map.</summary>
     internal static int EsmSizeFor(int mapSize) => Math.Min(mapSize, SnowFieldMax);
 
-    /// <summary>Pass 0 (4x4 downsample) uniforms for <c>cx_wx_snowdn_c</c>.</summary>
-    internal static void WriteSnowDownVk(Dictionary<string, int> n, int size)
-    {
-        LooseBlock.Set(Member(n, "uSize"), [size, size]);
-        LooseBlock.Set(Member(n, "uGap"), SnowGapM / (CoverDepthRadii * MathF.Max(CoverRange.V, 1f)));
-    }
+    /// <summary>The 4x4 downsample's terms over <paramref name="size"/> texels.</summary>
+    internal static RustAlloySnowDownTerms SnowDown(int size)
+        => new() { Size = new(size, size), Gap = SnowGapM / (CoverDepthRadii * MathF.Max(CoverRange.V, 1f)) };
 
-    /// <summary>Pass 1/2 separable bimodal Gaussian blur uniforms for <c>cx_wx_snowblur_c</c>.</summary>
-    internal static void WriteSnowBlurVk(Dictionary<string, int> n, int size, bool horizontal)
+    /// <summary>One axis of the separable bimodal blur over <paramref name="size"/> texels.</summary>
+    internal static RustAlloySnowBlurTerms SnowBlur(int size, bool horizontal)
     {
         float radius = MathF.Max(CoverRange.V, 1f);
         float sigmaM = MathF.Max(CoverSoft.V * SnowSigmaShare, SnowSigmaMinM);
@@ -118,10 +114,7 @@ internal static unsafe partial class Weather
         int r = Math.Clamp((int)MathF.Ceiling(2.4f * sigmaStep), 2, 12);
         float inv2s2 = 0.5f / MathF.Max(sigmaStep * sigmaStep, 0.25f);
         float gap = SnowGapM / (CoverDepthRadii * radius);
-        ReadOnlySpan<int> axis = horizontal ? [stride, 0] : [0, stride];
-        LooseBlock.Set(Member(n, "uSize"), [size, size]);
-        LooseBlock.Set(Member(n, "uAxis"), axis);
-        LooseBlock.Set(Member(n, "uParams"), [inv2s2, (float)r, gap, horizontal ? 0f : 1f]);
+        return new() { Size = new(size, size), Axis = horizontal ? new(stride, 0) : new(0, stride), Params = new(inv2s2, r, gap, horizontal ? 0f : 1f) };
     }
 
     /// <summary>The bake <paramref name="bake"/> was filtered (<paramref name="ok"/>) on Vulkan: the lit and grass stages'
@@ -188,41 +181,43 @@ internal static unsafe partial class Weather
         _log?.Always("Weather: the Vulkan wetness map was REFUSED (logged above) -- wetness falls back to the per-fragment estimate");
     }
 
-    /// <summary>The integrate stage's terms, <see cref="Integrate"/>'s on GL.</summary>
-    internal static void WriteIntegrateVk(Dictionary<string, int> n, float dt, bool clear)
+    /// <summary>The integrate stage's terms over <paramref name="dt"/> seconds, or its <paramref name="clear"/>.</summary>
+    internal static RustAlloyWetStepTerms WetStep(float dt, bool clear)
     {
         int size = _vks.MapSize;
-        LooseBlock.Set(Member(n, "uMapSize"), [size, size]);
         bool rain = !_arr.AwaitingPlacement && CurrentKind == Kind.Rain && Density > 0f;
         float soak = rain ? Density / MathF.Max(AccumSec.V, 1e-3f) : 0f;
         float dry = 1f / MathF.Max(DrySec.V, 1e-3f);
         float mode = clear ? -1f : _mapArrive && !_arr.PendingArrive && rain && Arrive.V ? 1f : 0f;
         if (mode > 0f) _mapArrive = false;
-        LooseBlock.Set(Member(n, "uStep"), [dt, soak, dry, mode]);
-        LooseBlock.Set(Member(n, "uFill"), [PuddleThreshold.V, 1f / MathF.Max(AccumSec.V, 1e-3f), 0.5f / MathF.Max(DrySec.V, 1e-3f), 0f]);
         _mapTicksDone++;
+        return new()
+        {
+            MapSize = new(size, size), Step = new(dt, soak, dry, mode),
+            Fill = new(PuddleThreshold.V, 1f / MathF.Max(AccumSec.V, 1e-3f), 0.5f / MathF.Max(DrySec.V, 1e-3f), 0f),
+        };
     }
 
-    /// <summary>The scatter's terms for this cover bake, <see cref="MapScatter"/>'s on GL; false when the bake's window
-    /// misses the map. <paramref name="x0"/>/<paramref name="y0"/> and the size are the dispatch rect in texels.</summary>
-    internal static bool WriteScatterVk(Dictionary<string, int> n, out int x0, out int y0, out int w, out int h)
+    /// <summary>The scatter's terms for this cover bake; false when the bake's window misses the map. From
+    /// <see cref="RustAlloyWetScatterTerms.RectMin"/>, <paramref name="w"/> by <paramref name="h"/> texels are dispatched.</summary>
+    internal static bool WetScatter(out RustAlloyWetScatterTerms t, out int w, out int h)
     {
-        x0 = y0 = w = h = 0;
+        t = default;
+        w = h = 0;
         if (!Map.V || !MapLive || !Matrix4x4.Invert(CasterPass.CoverVp, out Matrix4x4 inv)) return false;
         Vector2 c = new(CasterPass.CoverCentre.X, CasterPass.CoverCentre.Y);
         float reach = CoverRange.V * MapRectSlack;
         int size = _vks.MapSize;
         float ox = -_vks.MapPad, oy = -_vks.MapPad;
-        x0 = Math.Max((int)MathF.Floor((c.X - reach - ox) * _mapTpm), 0); y0 = Math.Max((int)MathF.Floor((c.Y - reach - oy) * _mapTpm), 0);
+        int x0 = Math.Max((int)MathF.Floor((c.X - reach - ox) * _mapTpm), 0), y0 = Math.Max((int)MathF.Floor((c.Y - reach - oy) * _mapTpm), 0);
         int x1 = Math.Min((int)MathF.Ceiling((c.X + reach - ox) * _mapTpm), size), y1 = Math.Min((int)MathF.Ceiling((c.Y + reach - oy) * _mapTpm), size);
         w = x1 - x0; h = y1 - y0;
         if (w <= 0 || h <= 0) return false;
-        LooseBlock.Set(Member(n, "uCoverVp"), CasterPass.CoverVp);
-        LooseBlock.Set(Member(n, "uCoverVpInv"), inv);
-        LooseBlock.Set(Member(n, "uMapXf"), [ox, oy, _mapTpm, CasterPass.CoverCentre.Z]);
-        LooseBlock.Set(Member(n, "uMapSize"), [size, size]);
-        LooseBlock.Set(Member(n, "uRectMin"), [x0, y0]);
-        LooseBlock.Set(Member(n, "uBasin"), [Basin.V, MathF.Max(PuddleDepth.V * 4f, 0.05f)]);
+        t = new()
+        {
+            CoverVp = CasterPass.CoverVp, CoverVpInv = inv, MapXf = new(ox, oy, _mapTpm, CasterPass.CoverCentre.Z), MapSize = new(size, size),
+            RectMin = new(x0, y0), Basin = new(Basin.V, MathF.Max(PuddleDepth.V * 4f, 0.05f)),
+        };
         _mapScatters++;
         return true;
     }
@@ -240,16 +235,17 @@ internal static unsafe partial class Weather
         }
     }
 
-    /// <summary>The shelter stage's terms over a <paramref name="size"/>-texel cache, <see cref="ShelterBake"/>'s on GL.</summary>
-    internal static bool WriteShelterVk(Dictionary<string, int> n, int size)
+    /// <summary>The shelter stage's terms over a <paramref name="size"/>-texel cache; false without a cover view.</summary>
+    internal static bool Shelter(int size, out RustAlloyShelterTerms t)
     {
+        t = default;
         if (!Matrix4x4.Invert(CasterPass.CoverVp, out Matrix4x4 inv)) return false;
         Vector4 p = ShelterParams();
-        LooseBlock.Set(Member(n, "uCoverVp"), CasterPass.CoverVp);
-        LooseBlock.Set(Member(n, "uCoverVpInv"), inv);
-        LooseBlock.Set(Member(n, "uSize"), [size, size]);
-        LooseBlock.Set(Member(n, "uEdge"), [p.X, p.Y, p.Z, p.W]);
-        LooseBlock.Set(Member(n, "uHollow"), HollowStepM / (CoverDepthRadii * MathF.Max(CoverRange.V, 1f)));
+        t = new()
+        {
+            CoverVp = CasterPass.CoverVp, CoverVpInv = inv, Size = new(size, size), Edge = p,
+            Hollow = HollowStepM / (CoverDepthRadii * MathF.Max(CoverRange.V, 1f)),
+        };
         _shelBaked = p;
         return true;
     }
@@ -262,18 +258,14 @@ internal static unsafe partial class Weather
     internal static bool NoiseOwedVk => !_vks.NoiseDone;
     internal static void NoiseDoneVk() => _vks.NoiseDone = true;
 
-    internal static void WriteNoiseVk(Dictionary<string, int> n) => LooseBlock.Set(Member(n, "uSize"), NoiseSize);
-
     /// <summary>This frame's ripple rate, 0 while nothing rings; the tile's side.</summary>
     internal static float RippleRateVk => SplashRate(false);
     internal static int RippleSizeVk => RippleSize;
 
-    internal static void WriteRippleVk(Dictionary<string, int> n, float rate)
+    internal static RustAlloyRippleTerms Ripple(float rate)
     {
-        LooseBlock.Set(Member(n, "uTimeOfDay"), AlloyRenderer.TimeOfDay);
-        LooseBlock.Set(Member(n, "uSize"), RippleSize);
-        LooseBlock.Set(Member(n, "uRate"), rate);
         _ripBakes++;
+        return new() { TimeOfDay = AlloyRenderer.TimeOfDay, Size = RippleSize, Rate = rate };
     }
 
     /// <summary>Whether any print rows (or a full clear) wait to upload into the Vulkan print field.</summary>
@@ -302,7 +294,4 @@ internal static unsafe partial class Weather
 
     /// <summary>The print field's side.</summary>
     internal static int TrackSizeVk => TrackSize;
-
-    /// <summary>A stage's member index for <paramref name="name"/>, or -1 where it declares none.</summary>
-    private static int Member(Dictionary<string, int> n, string name) => n.TryGetValue(name, out int i) ? i : -1;
 }

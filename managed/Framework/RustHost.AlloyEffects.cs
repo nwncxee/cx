@@ -1,6 +1,7 @@
 using System.Numerics;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
+using CX.Alloy;
 
 namespace CX.Framework;
 
@@ -137,18 +138,112 @@ internal struct RustAlloyParticleMotionTerms : IRustEffect
     public int Additive;
 }
 
-/// <summary>The precipitation's velocity (<c>WeatherTerms</c>).</summary>
+/// <summary>A field of rain, snow or drips (<c>WeatherTerms</c>): its draw, the cull's walk of it, and its velocity.</summary>
 [StructLayout(LayoutKind.Sequential)]
 internal struct RustAlloyWeatherTerms : IRustEffect
 {
     public static uint Kind => 10;
+    /// <summary><see cref="Has"/>: a draw's screen, the cull's walk, the velocity's two cameras, the light it falls through.</summary>
+    public const uint Draws = 1, Walks = 2, Moves = 4, Lights = 8;
     public Matrix4x4 View, Proj, CoverVp, Vp, PrevVp;
     public Vector3 Eye, Centre, Fall, Tint;
     /// <summary><c>uBox</c> and <c>uQuad</c>: the field's extent and a flake's size.</summary>
-    public Vector2 Extent, Quad, Jitter, Size;
+    public Vector2 Extent, Quad, Jitter, Size, Screen;
     public float Phase, Time, Drift, Alpha, Soft, Back, CoverLayer, CoverSoft, Speed, Blur, PxScale;
+    /// <summary>The metres the field fell since the last frame at speed 1.</summary>
+    public float FallStep;
     /// <summary><c>uKind</c>: 1 rain, 2 snow, 3 drips.</summary>
     public int Falls, Viz, Lit;
+    /// <summary>The lattice points the cull walks, and the draw command its survivors count into.</summary>
+    public int Count, Slot;
+    public int Cubes;
+    public uint Has;
+}
+
+/// <summary>The rain's and the footfalls' crowns (<c>SplashTerms</c>).</summary>
+[StructLayout(LayoutKind.Sequential)]
+internal struct RustAlloySplashTerms : IRustEffect
+{
+    public static uint Kind => 11;
+    /// <summary><see cref="Has"/>: a stage that finds where they land, the draw, the compute stage ahead of it.</summary>
+    public const uint Lands = 1, Draws = 2, Ahead = 4;
+    public Matrix4x4 View, Proj, CoverVp, CoverVpInv;
+    public Vector4 Clock, MapXf, MapP;
+    public Feet Foot;
+    public Vector3 Eye, Centre, Tint;
+    public Vector2 Velocity, FootWet, Screen;
+    public float Alpha;
+    public int Rain, Lit, Cubes, Late, StandOn, Pre, Viz, Crowns, PreViz;
+    public uint Has;
+
+    [InlineArray(CX.Alloy.Weather.FootMax)]
+    internal struct Feet { private Vector4 _foot; }
+}
+
+/// <summary>The snow field's downsample (<c>SnowDownTerms</c>).</summary>
+[StructLayout(LayoutKind.Sequential)]
+internal struct RustAlloySnowDownTerms : IRustEffect
+{
+    public static uint Kind => 12;
+    public Int2 Size;
+    public float Gap;
+}
+
+/// <summary>One axis of the snow field's blur (<c>SnowBlurTerms</c>).</summary>
+[StructLayout(LayoutKind.Sequential)]
+internal struct RustAlloySnowBlurTerms : IRustEffect
+{
+    public static uint Kind => 13;
+    public Int2 Size, Axis;
+    public Vector4 Params;
+}
+
+/// <summary>The wetness map's step over time (<c>WetStepTerms</c>).</summary>
+[StructLayout(LayoutKind.Sequential)]
+internal struct RustAlloyWetStepTerms : IRustEffect
+{
+    public static uint Kind => 14;
+    public Int2 MapSize;
+    public Vector4 Step, Fill;
+}
+
+/// <summary>The cover bake scattered into the wetness map (<c>WetScatterTerms</c>).</summary>
+[StructLayout(LayoutKind.Sequential)]
+internal struct RustAlloyWetScatterTerms : IRustEffect
+{
+    public static uint Kind => 15;
+    public Matrix4x4 CoverVp, CoverVpInv;
+    public Vector4 MapXf;
+    public Int2 MapSize, RectMin;
+    public Vector2 Basin;
+}
+
+/// <summary>The shelter cache's bake (<c>ShelterTerms</c>).</summary>
+[StructLayout(LayoutKind.Sequential)]
+internal struct RustAlloyShelterTerms : IRustEffect
+{
+    public static uint Kind => 16;
+    public Matrix4x4 CoverVp, CoverVpInv;
+    public Vector4 Edge;
+    public Int2 Size;
+    public float Hollow;
+}
+
+/// <summary>The weather's noise tile (<c>WeatherNoiseTerms</c>).</summary>
+[StructLayout(LayoutKind.Sequential)]
+internal struct RustAlloyWeatherNoiseTerms : IRustEffect
+{
+    public static uint Kind => 17;
+    public int Size;
+}
+
+/// <summary>The puddles' ripple tile (<c>RippleTerms</c>).</summary>
+[StructLayout(LayoutKind.Sequential)]
+internal struct RustAlloyRippleTerms : IRustEffect
+{
+    public static uint Kind => 18;
+    public int TimeOfDay, Size;
+    public float Rate;
 }
 
 /// <summary>One fill of an effect's block, matching <c>cx_ffi::alloy::frame_fill::EffectCall</c> (32 bytes).</summary>
@@ -183,7 +278,9 @@ public static unsafe partial class RustHost
             && Is<RustAlloySkyTerms>() && Is<RustAlloyStormSkyTerms>() && Is<RustAlloyStormBoltTerms>() && Is<RustAlloyBeamTerms>()
             && Is<RustAlloyHaloTerms>() && Is<RustAlloyGlowTerms>() && Is<RustAlloyMaskTerms>() && Is<RustAlloyMoverTerms>()
             && Is<RustAlloyParticleTerms>() && Is<RustAlloyParticleMotionTerms>()
-            && Is<RustAlloyWeatherTerms>();
+            && Is<RustAlloyWeatherTerms>() && Is<RustAlloySplashTerms>() && Is<RustAlloySnowDownTerms>() && Is<RustAlloySnowBlurTerms>()
+            && Is<RustAlloyWetStepTerms>() && Is<RustAlloyWetScatterTerms>() && Is<RustAlloyShelterTerms>()
+            && Is<RustAlloyWeatherNoiseTerms>() && Is<RustAlloyRippleTerms>();
 
         static bool Is<T>() where T : unmanaged, IRustEffect => cxrs_alloy_effect_abi_size(T.Kind) == (nuint)sizeof(T);
     }

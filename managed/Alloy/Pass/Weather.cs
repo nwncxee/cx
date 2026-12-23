@@ -275,12 +275,12 @@ internal static unsafe partial class Weather
         IntPtr two = (IntPtr)0x2000;   // not-an-offset: a second stand-in area pointer
         load(two, IntPtr.Zero, IntPtr.Zero);
         check.Expect(_area == two, "the area load names the area a live master flip re-issues to");
-        bool mapArrive = _mapArrive; int mapTicks = _mapTicksDone; var none = new Dictionary<string, int>();
+        bool mapArrive = _mapArrive; int mapTicks = _mapTicksDone;
         next = &StubLoad;
-        load(one, IntPtr.Zero, IntPtr.Zero); weather(one, 1, 100f); WriteIntegrateVk(none, 0.1f, false);
+        load(one, IntPtr.Zero, IntPtr.Zero); weather(one, 1, 100f); WetStep(0.1f, false);
         check.Expect(_mapArrive, "the wetness map waits for the arrival decision before it soaks in one step");
         _surfTick = new SurfaceTickState(); _surfTicks = Stopwatch.GetTimestamp() - Stopwatch.Frequency / 10; TickSurface(1);
-        WriteIntegrateVk(none, 0.1f, false);
+        WetStep(0.1f, false);
         check.Expect(!_mapArrive, "rain already falling at arrival soaks the wetness map in one step");
         load(one, IntPtr.Zero, IntPtr.Zero); weather(one, 0, 0f); _arr.PlacedTicks -= Stopwatch.Frequency * 60; weather(one, 1, 100f);
         _surfTick = new SurfaceTickState(); _surfTicks = Stopwatch.GetTimestamp() - Stopwatch.Frequency / 10; TickSurface(1);
@@ -299,7 +299,7 @@ internal static unsafe partial class Weather
           $"snow before placement does not accumulate or spend arrival (await {_arr.AwaitingPlacement}, snow {_snow:F2})");
         load(one, IntPtr.Zero, IntPtr.Zero); weather(one, 1, 14f);
         _surfTick.Frame = -1; _surfTicks = Stopwatch.GetTimestamp() - Stopwatch.Frequency / 10; TickSurface(2);
-        WriteIntegrateVk(none, 0.1f, false);
+        WetStep(0.1f, false);
         check.Expect(_arr.AwaitingPlacement && _wet == 0f && _puddle == 0f && _mapArrive,
           "rain before placement neither wets surfaces nor soaks the wetness map");
 
@@ -323,7 +323,7 @@ internal static unsafe partial class Weather
         load(one, IntPtr.Zero, IntPtr.Zero); weather(one, 1, 14f);
         placed((IntPtr)(&forwarded));
         _surfTick.Frame = -1; _surfTicks = Stopwatch.GetTimestamp() - Stopwatch.Frequency / 10; TickSurface(6);
-        WriteIntegrateVk(none, 0.1f, false);
+        WetStep(0.1f, false);
         _mapClear = false;
         weather(one, 0, 100f);
         _surfTick.Frame = -1; _surfTicks = Stopwatch.GetTimestamp() - Stopwatch.Frequency / 10; TickSurface(7);

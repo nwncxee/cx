@@ -15,7 +15,7 @@ namespace CX.Alloy;
 public sealed unsafe partial class AlloyRenderer
 {
     /// <summary>Program <paramref name="p"/> as Rust holds it on <paramref name="vk"/>, registered
-    /// the first time a Rust pass draws it; 0 (said once) when Rust refused it -- no vertex stage (a mesh program), or
+    /// the first time a Rust pass draws it; 0 (said once) when Rust refused it -- neither a vertex nor a mesh stage, or
     /// a plan past the set's slots -- and its draws sit out. Cold: once per program and device.</summary>
     private static ulong VkRustProg(VkBackend vk, VkProg p)
     {
@@ -23,7 +23,7 @@ public sealed unsafe partial class AlloyRenderer
         p.Rust = RustHost.cxrs_alloy_colour_prog_add(vk.Handle, p.Handle);
         p.RustDev = vk.Handle;
         if (p.Rust == 0)
-            _log?.Always($"AlloyRenderer: Rust REFUSED the Vulkan program {p.Label} (no vertex stage, or more bindings than the set holds) -- its draws sit out");
+            _log?.Always($"AlloyRenderer: Rust REFUSED the Vulkan program {p.Label} (no vertex or mesh stage, or more bindings than the set holds) -- its draws sit out");
         return p.Rust;
     }
 

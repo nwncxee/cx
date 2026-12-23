@@ -269,6 +269,73 @@ fn the_set_names_the_blocks_it_was_staged_with() {
     ARENAS.lock().forget(K);
 }
 
+/// An effect's stage binds as a draw does: its own by slot, then the frame's, then the stand-ins.
+#[test]
+fn an_effects_set_is_a_draws_over_the_callers_own() {
+    use crate::colour::plan::{sampled, ssbo, ubo};
+    use crate::frame::effect::{MaskTerms, SnowBlurTerms, kind as effects};
+    const K: usize = 0xD154;
+    open(K);
+    let entry = |binding, class, kind| PlanEntry { binding, class, kind, ..PlanEntry::default() };
+    let plan = [
+        entry(5, class::UBO, ubo::LOOSE),
+        entry(0, class::UBO, ubo::PASS),
+        entry(1, class::SSBO, ssbo::ZERO),
+        entry(2, class::SSBO, ssbo::ZERO),
+        entry(0, class::STORAGE_IMAGE, 0),
+        entry(3, class::SAMPLED, sampled::STAND_IN),
+        entry(4, class::SAMPLED, sampled::STAND_IN),
+    ];
+    let mut d = DispatchState::new();
+    let members = [("uSize", 2, 1, true), ("uParams", 4, 1, false), ("uMine", 4, 1, false)];
+    let h = d.add(K, stage_of(&members).0, DispatchPlan::of(&plan, |_| "").unwrap());
+    let mut fb = FrameBinds::default();
+    fb.ubo[ubo::ZERO as usize].buffer = BufferId(800);
+    fb.ssbo[ssbo::ZERO as usize].buffer = BufferId(801);
+    fb.stand_in[0].image = ImageId(500);
+    let own = Own {
+        sampled: &[ImageBinding { slot: 4, image: ImageId(44), ..ImageBinding::default() }],
+        images: &[ImageBinding { slot: 0, image: ImageId(40), ..ImageBinding::default() }],
+        storage: &[BufferBinding { slot: 2, buffer: BufferId(22), ..BufferBinding::default() }],
+        names: None,
+    };
+    let t = SnowBlurTerms { size: [3, 4], params: [0.5; 4], ..SnowBlurTerms::zeroed() };
+    let c = Call { kind: effects::SNOW_BLUR, terms: bytemuck::bytes_of(&t), feat: None, native: None };
+    let mut out = SetScratch::default();
+    let at = d.effect(K, h, &c, None, &fb, &own, &mut out).unwrap();
+    assert_eq!(at, Staged { loose: 0, pass: -1 });
+    let b = out.bindings();
+    let block = |s: u32| b.uniforms.iter().find(|b| b.slot == s).map(|b| (b.buffer, b.offset, b.bytes)).unwrap();
+    assert_eq!((block(5), block(0).0), ((BufferId(77), 0, 48), BufferId(800)), "with no pass block, the zero buffer");
+    assert_eq!(b.storage.iter().map(|b| (b.slot, b.buffer)).collect::<Vec<_>>(), [(1, BufferId(801)), (2, BufferId(22))]);
+    assert_eq!(b.storage_images.iter().map(|b| (b.slot, b.image)).collect::<Vec<_>>(), [(0, ImageId(40))]);
+    assert_eq!(b.sampled.iter().map(|b| (b.slot, b.image)).collect::<Vec<_>>(), [(3, ImageId(500)), (4, ImageId(44))]);
+    let words = ARENAS.lock().head(K, |a| lanes::<f32>(&a.bytes_mut()[..48])).unwrap();
+    assert_eq!((words[0].to_bits(), words[1].to_bits(), words[4], words[8]), (3, 4, 0.5, 0.0), "a member it adds is zero");
+    // the terms it is handed next are the ones it stages, and the pass block goes beside them
+    let block_of = [1u8; 400];
+    let pass = PassIn { block: &block_of, stamp: 8, mips: 0.0, since: 0 };
+    let t = SnowBlurTerms { size: [5, 6], ..t };
+    let next = d.effect(K, h, &Call { terms: bytemuck::bytes_of(&t), ..c }, Some(&pass), &fb, &own, &mut out).unwrap();
+    assert_eq!(next, Staged { loose: 256, pass: 512 });
+    let b = out.bindings();
+    let at = |s: u32| b.uniforms.iter().find(|b| b.slot == s).map(|b| (b.offset, b.bytes)).unwrap();
+    assert_eq!((at(5), at(0)), ((256, 48), (512, 400)));
+    assert_eq!(ARENAS.lock().head(K, |a| lanes::<i32>(&a.bytes_mut()[256..264])).unwrap(), [5, 6]);
+    // another kind's terms on the same stage are resolved anew; what cannot be filled or bound is refused, staging nothing
+    let mask = MaskTerms::zeroed();
+    let c2 = Call { kind: effects::MASK, terms: bytemuck::bytes_of(&mask), ..c };
+    assert!(d.effect(K, h, &c2, None, &fb, &own, &mut out).is_some() && d.effect(K, h, &c, None, &fb, &own, &mut out).is_some());
+    let was = used(K);
+    assert_eq!(d.effect(K, h, &Call { kind: effects::MASK, ..c }, None, &fb, &own, &mut out), None, "another kind's bytes");
+    assert_eq!(d.effect(K, h + 1, &c, None, &fb, &own, &mut out), None);
+    assert_eq!(d.effect(K + 9, h, &c, None, &fb, &own, &mut out), None);
+    assert_eq!(used(K), was);
+    fb.ubo[ubo::ZERO as usize].buffer = BufferId::NULL;
+    assert_eq!(d.effect(K, h, &c, None, &fb, &own, &mut out), None, "a declared block with nothing to read");
+    ARENAS.lock().forget(K);
+}
+
 /// Every word of every struct a fill is handed reaches some kind's block, but [`DispatchTerms::kind`]: a term added to a
 /// struct and forgotten in the fill fails here.
 #[test]
