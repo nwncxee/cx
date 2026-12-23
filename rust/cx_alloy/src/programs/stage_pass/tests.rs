@@ -92,9 +92,9 @@ fn a_binding_no_declaration_names_is_not_run() {
 #[cfg(not(miri))]
 #[test]
 fn a_load_ends_with_a_pipeline_of_the_callers_or_none() {
-    use crate::{TEST_SERIAL, fake::FakeDevice};
+    use crate::{as_game, fake::FakeDevice};
     use cx_vk::error::Refusal;
-    let _g = TEST_SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    let _g = as_game();
     let (dev, opts) = (FakeDevice::new(78), DeviceOpts::default());
     let made = load(Some(&dev), &PASS, opts, &Bare::default()).unwrap();
     assert_eq!((dev.live("pipeline"), made.group), (1, [1; 3]), "with no chain the wrapper's stub stands");

@@ -172,7 +172,7 @@ fn nothing_loads_without_a_device_or_off_the_games_thread() {
 
 #[test]
 fn a_weighted_pass_is_made_of_the_text_its_program_took() {
-    let _g = TEST_SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    let _g = as_game();
     let (dev, opts, with) = (FakeDevice::new(0x51), DeviceOpts::default(), Picky::default());
     let of = 40;
     let make = |id, front, with: &Picky| weighted(Some(&dev), id, of, front, opts, with).code;
