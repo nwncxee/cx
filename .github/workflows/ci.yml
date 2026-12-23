@@ -1,7 +1,7 @@
 # Pull-request validation. `ci` builds the extender and proves it loads C# into a foreign process
 # (run-demo.sh + tools/selfcheck/run.sh, no game needed). `windows` builds the Windows leg with
 # build-win-native.sh, the script release.yml ships, beside `ci`. `rust-miri` and `rust-verus` run
-# Miri and Verus over rust/ in parallel. `gates` runs tools/gates/run.sh on every PR.
+# Miri and Verus over rust/ in parallel. `gates` runs tools/gates/run.sh and check-shaders.py on every PR.
 # tools/ci-changes.sh maps changed paths to jobs; a draft PR runs none of them. Releases are built by
 # release.yml on a v* tag.
 name: ci
@@ -255,3 +255,7 @@ jobs:
       # The rule gates (tools/gates/); the build job skips them (build.sh --no-gates) so they run here, in parallel.
       - name: Rule gates
         run: nix develop -f . gates --command bash tools/gates/run.sh
+
+      # Here because it needs no build: the shader sources and glslang, about 100 CPU seconds spread over the runner's cores.
+      - name: Shaders compile
+        run: nix develop -f . gates --command ./check-shaders.py

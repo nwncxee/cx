@@ -16,7 +16,7 @@ Composition is not written down here. Every stage is a `managed/Alloy/Shaders/*.
 `#include` lines name the libraries it is built from (#707), and this script compiles those same
 files -- the ones the extender embeds -- so a stage checked here is the stage that ships, by
 construction. Only program *linkage* -- which stages link together, including the depth-only ones
-that have no resref -- lives below. `ShaderResource.Tokens`' sizing tokens are expanded with
+that have no resref -- lives below. The sizing tokens (`cx_core::alloy::shader::tokens`) are expanded with
 stand-in values, since only the shapes matter here.
 
 Why a second copy of a composition is never tolerable: a `CxDraw` record layout that lives in C#
@@ -25,7 +25,7 @@ stale copies read every draw out of a neighbour's slot and the world went black.
 now, and nothing here restates one either.
 
 The audit at the end is the other half of that: every `ShaderSource.Get("x.glsl")` in C# names a
-file that exists, and every file is reached by something. A typo'd name is otherwise a stage that
+file that exists, and every file is reached by something in C# or Rust. A typo'd name is otherwise a stage that
 composes to nothing, on a machine that reaches that feature.
 
 Needs glslangValidator (Arch: `glslang`); the module validation and the material pass also need
@@ -33,6 +33,7 @@ spirv-val and spirv-opt/spirv-dis (Arch: `spirv-tools`), and skip themselves wit
 they are absent.
 """
 import atexit
+import concurrent.futures
 import os
 import re
 import shutil
@@ -43,7 +44,7 @@ import tempfile
 ROOT = os.path.dirname(os.path.abspath(__file__))
 SHADERS = os.path.join(ROOT, "managed/Alloy/Shaders")
 MANAGED = os.path.join(ROOT, "managed")
-# ShaderResource.Tokens' sizing tokens. Any legal value compiles the same shapes.
+# The sizing tokens of cx_core::alloy::shader::tokens. Any legal value compiles the same shapes.
 TOKENS = {"$CAP$": "128", "$SORT$": "32", "$DYNSPH$": "4", "$CUBES$": "64", "$GROUP$": "8", "$SRGB$": "2.2", "$BAND$": "45.0, 0.0667", "$AA$": "3",
           # #352: the hosted post chain built with sharpen + vibrance on (the two hosted option bits), high quality
           "$POSTMASK$": "9", "$SQM$": "2"}
@@ -1853,9 +1854,10 @@ def main():
     validate = shutil.which("spirv-val") is not None
     if not validate:
         print("spirv-val: SKIPPED -- not installed (Arch: spirv-tools); modules are compiled, not validated")
-    with tempfile.TemporaryDirectory() as tmp:
-        for name, stages in progs.items():
-            err = check_program(name, stages, tmp, validate)
+    with tempfile.TemporaryDirectory() as tmp, concurrent.futures.ThreadPoolExecutor(os.cpu_count()) as pool:
+        # each check waits on a glslang process, so threads are enough; the report keeps the table's order
+        errs = pool.map(lambda p: check_program(*p, tmp, validate), progs.items())
+        for (name, stages), err in zip(progs.items(), errs):
             stub = with_override_stubs(stages) if err is not None and name not in strict else stages
             if stub != stages and check_program(name, stub, tmp, validate) is None:
                 print(f"{name}: ok (fallback: the content inc_target.shd does not compile here, so Alloy's shape draws, "

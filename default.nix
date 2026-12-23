@@ -51,8 +51,10 @@ let
     assert expect "Python" "3.14" pythonBase.version;
     true;
 
-  # tools/gates/run.sh
+  # tools/gates/run.sh and check-shaders.py, which CI's gates job runs after it
   gatesPackages = [
+    pkgs.glslang
+    pkgs.spirv-tools
     pythonBase
     pkgs.git
     pkgs.actionlint
