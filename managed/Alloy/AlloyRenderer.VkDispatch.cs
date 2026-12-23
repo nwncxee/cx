@@ -14,7 +14,7 @@ namespace CX.Alloy;
 public sealed unsafe partial class AlloyRenderer
 {
     /// <summary>One translated compute stage: its pipeline, the declarations the host binds, and its loose block.</summary>
-    private sealed class VkDefStage
+    internal sealed class VkDefStage
     {
         public PipelineId Pipe;
         /// <summary>A supplied shader may write every pixel regardless of who reads it.</summary>
@@ -167,7 +167,7 @@ public sealed unsafe partial class AlloyRenderer
     }
 
     /// <summary>The arrays of a call's bind sets, on the caller's stack.</summary>
-    private readonly struct VkSetRoom(BufferBinding* ubo, BufferBinding* ssbo, ImageBinding* sampled, ImageBinding* images)
+    internal readonly struct VkSetRoom(BufferBinding* ubo, BufferBinding* ssbo, ImageBinding* sampled, ImageBinding* images)
     {
         /// <summary>Set <paramref name="i"/>'s arrays with their room as counts, as a dispatch fills them.</summary>
         public RustAlloyFogBindSet this[int i] => new()
@@ -192,7 +192,7 @@ public sealed unsafe partial class AlloyRenderer
 
     /// <summary>A loaded dispatch's declarations and loose block, with the pipeline when the load handed it over; null for one
     /// that was refused.</summary>
-    private static VkDefStage? VkDefReflection(ProgLoaded p)
+    internal static VkDefStage? VkDefReflection(ProgLoaded p)
     {
         if (p.Code != 0) return null;
         VkProgramText t = p.Declares;
@@ -208,7 +208,7 @@ public sealed unsafe partial class AlloyRenderer
     }
 
     /// <summary>Destroy one compute stage's pipeline and clear its slot.</summary>
-    private static void VkDefStageFree(VkBackend vk, ref VkDefStage? st)
+    internal static void VkDefStageFree(VkBackend vk, ref VkDefStage? st)
     {
         if (st == null) return;
         vk.Destroy(st.Pipe);

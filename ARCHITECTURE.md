@@ -27,7 +27,7 @@ unlit, content pair, its caster) is filled there too (`cx_alloy::frame::fill`): 
 (`AlloyRenderer.VkTerms.cs`), those a pass shares once for the pass and those of a bind at the bind, and one call fills and stages the
 block; a bind whose terms are byte for byte its program's last keeps the slice without a call. A term is added to a struct on both
 sides and written in `fill.rs`; one that can move inside a pass goes in `BindTerms`. An effect (a sky dome, the storm, the
-water, the lens, the grass, the air, the sprites, a velocity pass, the lightmap's bake) has a struct of its own in `cx_alloy::frame::effect`, where one list says each term's type and uniform;
+water, the lens, the grass, the air, the sprites, a velocity pass, the lightmap's bake, a native stage's own pass) has a struct of its own in `cx_alloy::frame::effect`, where one list says each term's type and uniform;
 its pass fills the C# mirror (`RustHost.AlloyEffects.cs`) and makes one call a block (`AlloyRenderer.VkEffects.cs`), or one for a
 run of draws that differ in a member or two; an effect's compute stage (the weather's cull, its crowns, its surface maps, the grass's scatter, the air's dust) is one
 call too, which stages the block and resolves the set as a draw's. A draw's set is resolved by the Rust record that draws it, never in C#. A compute stage that shades or lights (the deferred walk

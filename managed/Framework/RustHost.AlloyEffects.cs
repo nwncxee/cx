@@ -406,7 +406,8 @@ public static unsafe partial class RustHost
             && Is<RustAlloyWeatherNoiseTerms>() && Is<RustAlloyRippleTerms>()
             && Is<RustAlloyWaterTerms>() && Is<RustAlloyFluidSplashTerms>() && Is<RustAlloyLensTerms>()
             && Is<RustAlloyGrassTerms>() && Is<RustAlloyGrassScatterTerms>() && Is<RustAlloyAirTerms>() && Is<RustAlloyAirDustTerms>()
-            && Is<RustAlloyBakeTerms>() && Is<RustAlloyBakeEncodeTerms>();
+            && Is<RustAlloyBakeTerms>() && Is<RustAlloyBakeEncodeTerms>()
+            && Is<RustAlloyNativeTerms>();
 
         static bool Is<T>() where T : unmanaged, IRustEffect => cxrs_alloy_effect_abi_size(T.Kind) == (nuint)sizeof(T);
     }

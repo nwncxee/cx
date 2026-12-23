@@ -39,7 +39,7 @@ const TARGET_INTS: [&str; 9] = [
 ];
 
 /// The engine's live world state every Alloy stage reads (C# mirror `RustAlloyFeatTerms`, 760 bytes): what
-/// `AlloyRenderer.UploadFeatureTerms` uploads, as values. Matrices are the shim's raw row-major bytes.
+/// `AlloyRenderer.FeatureTerms` gathers. Matrices are the shim's raw row-major bytes.
 #[derive(Clone, Copy, Debug, PartialEq, Pod, Zeroable)]
 #[repr(C)]
 pub struct FeatTerms {
@@ -280,14 +280,15 @@ impl NativeLocs {
     pub const NONE: Self =
         Self { frame: [Loc::NONE; 3], vp: [Loc::NONE; 2], eye: Loc::NONE, view: Loc::NONE, overlay: Loc::NONE };
 
+    /// What a stage calls them, in [`Self::at`]'s order.
+    pub const NAMES: [&str; 8] = ["cxFrame", "cxMain", "cxFresh", "cxInvVp", "cxPrevVp", "cxEye", "cxView", "cxOverlay"];
+
     pub fn of(loc: &dyn Fn(&str) -> Loc) -> Self {
-        Self {
-            frame: ["cxFrame", "cxMain", "cxFresh"].map(loc),
-            vp: ["cxInvVp", "cxPrevVp"].map(loc),
-            eye: loc("cxEye"),
-            view: loc("cxView"),
-            overlay: loc("cxOverlay"),
-        }
+        Self::at(Self::NAMES.map(loc))
+    }
+
+    pub fn at([frame, main, fresh, inv_vp, prev_vp, eye, view, overlay]: [Loc; 8]) -> Self {
+        Self { frame: [frame, main, fresh], vp: [inv_vp, prev_vp], eye, view, overlay }
     }
 
     pub fn write(&self, b: &mut Block<'_>, t: &NativeTerms) {

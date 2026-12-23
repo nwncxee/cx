@@ -565,31 +565,6 @@ public sealed unsafe partial class AlloyRenderer : IExtenderService
     /// One name, read by the ownable-bucket list and by the suppression that has to agree with it.</summary>
     internal const int WaterBucket = 6;
 
-    /// <summary>One uniform location per scriptable slot of one kind.</summary>
-    [System.Runtime.CompilerServices.InlineArray(ScriptableSlots)]
-    internal struct ScriptableLocs { private int _e; }
-    [System.Runtime.CompilerServices.InlineArray(TgtInts)]
-    internal struct TargetIntLocs { private int _e; }
-
-    /// <summary>Every location the shared feature terms upload to, the eye and the four fog-target terms
-    /// included: the fog colour is direction-dependent, so every stage that fogs uploads the same five values
-    /// through <see cref="UploadFog"/>.</summary>
-    internal unsafe struct FeatLoc { internal int Time, Wind, Flags, Cam, CamFocus, Player, Fog, FogColor, KhDia, KhCam,
-                                       Pixel, ShaderQuality, Eye, FogSky, FogSkyColor, FogSun, FogSunColor, FogOrigin, VFog, VFogVp, LodBias,
-                                       TgtSizeXL, TgtSizeYL, TgtRangeL, TgtColL, TgtWorldL, Now;
-        /// <summary>The engine's target ints, slots <see cref="TgtShape"/> to <see cref="TgtObjType"/>, by location.</summary>
-        internal TargetIntLocs TgtInt;
-        /// <summary>The WHOLE scriptable block, by location. Picking entries one feature at a time was a
-        /// standing bug: a content shader that starts reading a new slot compiles, links and reads zero --
-        /// a feature that silently does nothing under Alloy and works under the engine. Filled at program
-        /// build; a slot the stage does not use is -1, which the loose block drops.</summary>
-        internal ScriptableLocs SInt;
-        internal ScriptableLocs SFloat;
-        internal ScriptableLocs SVec;
-        /// <summary>Bit i set when slot i of that kind resolved to a live location, so the upload walks only
-        /// what the program declares instead of 48 calls, nearly all of them to -1.</summary>
-        internal int SIntLive, SFloatLive, SVecLive;
-    }
     /// <summary><c>GLRender::m_shaderExposedRuntimeData</c>, the struct the engine's own SetUniforms uploads
     /// these five from. Null (symbol unresolved) leaves the wind still and the roofs wherever they were
     /// authored, which is a stock look rather than a misrender.</summary>

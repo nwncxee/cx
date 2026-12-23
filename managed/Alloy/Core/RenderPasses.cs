@@ -223,7 +223,7 @@ internal static class RenderPasses
             Revoke = EnvProbe.Revoke,
         }, log);
         // #341: the fog's TARGET, which is a look decision and therefore a set of dials -- the ramp itself
-        // stays the area author's. No frame slot: every stage uploads it through UploadFeatureTerms.
+        // stays the area author's. No frame slot: every stage takes it in its FeatureTerms.
         Reg(new PassLifecycle
         {
             Name = "fog",

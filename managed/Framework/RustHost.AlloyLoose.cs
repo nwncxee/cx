@@ -41,10 +41,12 @@ internal struct RustAlloyLitTerms
 }
 
 /// <summary>A native stage's frame terms (<c>cxInvVp</c>, <c>cxFrame</c> ...), matching
-/// <c>cx_alloy::frame::feat::NativeTerms</c> (164 bytes).</summary>
+/// <c>cx_alloy::frame::feat::NativeTerms</c> (164 bytes); for one of the stage's own passes, all it takes besides the engine's
+/// state.</summary>
 [StructLayout(LayoutKind.Sequential)]
-internal struct RustAlloyNativeTerms
+internal struct RustAlloyNativeTerms : IRustEffect
 {
+    public static uint Kind => 28;
     public Matrix4x4 InvVp, PrevVp;
     public Vector3 Eye;
     public int Frame, Main, Fresh, ViewW, ViewH, Overlay;

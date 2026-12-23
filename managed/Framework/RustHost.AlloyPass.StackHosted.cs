@@ -5,8 +5,7 @@ using CX.Rhi;
 namespace CX.Framework;
 
 /// <summary>The engine's live world state every Alloy stage reads, as values, matching
-/// <c>cx_alloy::stack::FeatTerms</c> (760 bytes): what <c>AlloyRenderer.FeatureTerms</c> fills, and what
-/// <c>AlloyRenderer.UploadFeatureTerms</c> writes by name for a stage still drawn from C#. A term the shim could not
+/// <c>cx_alloy::stack::FeatTerms</c> (760 bytes): what <c>AlloyRenderer.FeatureTerms</c> fills. A term the shim could not
 /// read this frame has its <see cref="Has"/> bit clear and is left unwritten.</summary>
 [StructLayout(LayoutKind.Sequential)]
 internal unsafe struct RustAlloyFeatTerms

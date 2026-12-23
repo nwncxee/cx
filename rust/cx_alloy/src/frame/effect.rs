@@ -1,5 +1,5 @@
 //! The loose blocks of the effects: the sky, the storm, the weather, the water, the grass, the air, the sprites and what
-//! moves them, and the lightmap's bake. A stage's terms are one struct the
+//! moves them, the lightmap's bake, and a native stage's own passes. A stage's terms are one struct the
 //! shim gathers whole, and [`effects!`] is the one list of what each term is called and written as: it makes the struct,
 //! its names and its writer. One call fills a block ([`super::fill::FillState::effect`]), or a compute stage's and its set
 //! ([`super::dispatch::DispatchState::effect`]).
@@ -81,6 +81,8 @@ macro_rules! effects {
         /// The kinds as the shim names them.
         pub mod kind {
             $( pub const $kind: u32 = $id; )*
+            /// A native stage's own pass, whose terms are the stage's frame ([`super::NativeTerms`]).
+            pub const STAGE_PASS: u32 = 28;
         }
         $(
             $(#[$m])*
@@ -113,7 +115,7 @@ macro_rules! effects {
             }
         )*
         /// Every kind, by number.
-        static KINDS: &[Kind] = &[$( Kind::of::<$name>() ),*];
+        static KINDS: &[Kind] = &[$( Kind::of::<$name>(), )* Kind::of::<NativeTerms>()];
     };
 }
 
@@ -520,6 +522,22 @@ mod sky_lanes {
                 b.i32(on, bit(&t.lanes_on, i) as i32);
                 b.vec4(val, *v);
             }
+        }
+    }
+}
+
+impl Effect for NativeTerms {
+    const KIND: u32 = kind::STAGE_PASS;
+    const FEAT: Feat = Feat::All;
+    const OWN: &'static [(&'static str, usize)] = &[];
+
+    fn names(each: &mut dyn FnMut(&str)) {
+        NativeLocs::NAMES.iter().for_each(|n| each(n));
+    }
+
+    fn write(&self, b: &mut Block<'_>, at: &[Loc]) {
+        if let Ok(at) = <[Loc; 8]>::try_from(at) {
+            NativeLocs::at(at).write(b, self);
         }
     }
 }

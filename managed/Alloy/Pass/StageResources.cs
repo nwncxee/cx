@@ -78,8 +78,6 @@ internal static unsafe partial class StageResources
         public string ImageRef = "";
         public int Image = -1;
         public int Gx = 1, Gy = 1, Gz = 1;
-        public StageEnvLoc Env;
-        public FrameLoc Frame;
         public ImageBind[] Binds = [], Samplers = [];
     }
 

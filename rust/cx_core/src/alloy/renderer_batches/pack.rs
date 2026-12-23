@@ -1065,7 +1065,7 @@ pub fn vanilla_border_color(
     }
 }
 
-/// Viewport pixel parameters `(1/w, 1/h, w/h)` (`UploadFeatureTerms`).
+/// Viewport pixel parameters `(1/w, 1/h, w/h)` (`FeatureTerms`).
 #[inline]
 #[cfg_attr(verus_keep_ghost, verifier::external)]
 pub fn pack_pixel_params(vp_w: i32, vp_h: i32) -> Vec3Pod {

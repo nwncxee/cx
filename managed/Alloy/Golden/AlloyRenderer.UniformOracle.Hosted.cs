@@ -25,6 +25,7 @@ public sealed unsafe partial class AlloyRenderer
         OracleArena(r);
         OracleReuse(r);
         OracleSkyPass(r);
+        OracleNativeAllocates(r);
     }
 
     /// <summary><paramref name="text"/> as the renderer would hold it once built.</summary>
@@ -263,6 +264,39 @@ public sealed unsafe partial class AlloyRenderer
         StageResources.Fail(stage, "the oracle stands it down", null);
         OracleDome(r, "sky, native, stood down", p);
         return 0;
+    });
+
+    /// <summary>A native stage's own passes take nothing from the heap once its images are made.</summary>
+    private static void OracleNativeAllocates(OracleRun r) => HostedFixture.Over(OracleNativeText, () =>
+    {
+        using UniformPins pins = OraclePins(r, OracleStates[0]);
+        pins.Hold(_frameSeq, v => _frameSeq = v, _frameSeq);
+        int stage = StageResources.Declare("cx_oracle_sky", r.Log);
+        Frames(2);
+        AllocMark before = AllocMark.Start();
+        int ran = Frames(8);
+        long took = before.Delta();
+        r.To.Check.Expect(ran == 8 && took == 0, $"a native stage's passes allocate nothing ({took} bytes over 8 frames, {ran} ran)");
+        StageResources.Fail(stage, "the oracle stands it down", null);
+        VkArenaRewind();
+        return 0;
+
+        int Frames(int n)
+        {
+            int ran = 0;
+            Matrix4x4 vp = r.Vp;
+            for (int f = 0; f < n; f++)
+            {
+                _frameSeq++;
+                VkArenaRewind();
+                StageResources.NoteView(r.Viewport, &vp, _eyePos);
+                StageResources.Use(stage);
+                StageResources.VkRun(r.Vk, r.Cl, r.Viewport, capturing: false, null);
+                if (_vkc.ArenaUsed > 0) ran++;
+                r.Cl.Reset();
+            }
+            return ran;
+        }
     });
 
     /// <summary>A world program built from a native stage takes the frame terms the sky does: <paramref name="sky"/>, the block the
