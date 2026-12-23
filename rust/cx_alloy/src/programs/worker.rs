@@ -1,12 +1,12 @@
-//! The threads that build programs while the game draws: jobs in queues, taken best first by a worker that starts with the
-//! first job and is joined before its device goes ([`stop`]); and [`each`], for work a caller waits for, on threads that have
-//! ended when it returns.
+//! The threads that build programs while the game draws: jobs in queues, taken best first by a worker that starts with
+//! the first job and is joined before its device goes ([`stop`]); and [`each`], for work a caller waits for, on threads
+//! that have ended when it returns.
 //!
 //! A job is given all it needs as plain text ([`Job`]) and no resource chain, so nothing here reaches the engine. What it
 //! made it leaves with whoever queued it, who looks for it on the game's thread.
 //!
-//! **Threads:** [`push`], [`end_warm`] and [`stop`] are the game's; [`each`] is anyone's. **Locks:** [`POOL`] is held for a queue's push or pop alone, never while
-//! a job runs or a thread is joined.
+//! **Threads:** [`push`], [`end_warm`] and [`stop`] are the game's; [`each`] is anyone's. **Locks:** [`POOL`] is held for a
+//! queue's push or pop alone, never while a job runs or a thread is joined.
 
 use alloc::boxed::Box;
 use alloc::collections::VecDeque;
@@ -44,7 +44,10 @@ struct PoolState {
     /// A warm job runs, and it is to end early.
     warming: bool,
     enough: bool,
-    /// The CPUs a worker runs on: the main thread is pinned to one, which its children inherit.
+    /// [`attach`] has run: the wake-ups are made.
+    attached: bool,
+    /// The CPUs a worker runs on: the main thread is pinned to one, which its children inherit. None where the OS names
+    /// none, as on Windows, which pins nothing.
     cpus: Option<Cpus>,
     /// The OS gave no thread, which has been said: jobs run where they are looked for.
     refused: bool,
@@ -56,6 +59,7 @@ static POOL: SpinMutex<PoolState> = SpinMutex::new(PoolState {
     stop: false,
     warming: false,
     enough: false,
+    attached: false,
     cpus: None,
     refused: false,
 });
@@ -68,9 +72,12 @@ static WARMED: Wake = Wake::new();
 /// Keeps the calling thread's CPUs for the workers. The extender's start calls it, before the frame pins the main thread;
 /// a later call changes nothing.
 pub fn attach() {
-    let here = Cpus::here();
+    keep(Cpus::here());
+}
+
+fn keep(here: Option<Cpus>) {
     let mut p = POOL.lock();
-    if p.cpus.is_none() {
+    if !core::mem::replace(&mut p.attached, true) {
         p.cpus = here;
         WAKE.init();
         WARMED.init();

@@ -98,13 +98,32 @@ impl Job for Long {
     }
 }
 
+/// Oracle: a wake-up posted between two attaches is there after the second, which a semaphore made anew would have lost.
+/// `None` is what Windows names. Not under Miri, whose semaphores count nothing.
+#[cfg(all(not(miri), target_os = "linux"))]
+#[test]
+fn a_later_attach_changes_nothing_where_the_os_names_no_cpus() {
+    let _g = as_game();
+    stop();
+    let held = core::mem::replace(&mut POOL.lock().cpus, None);
+    POOL.lock().attached = false;
+    keep(None);
+    WAKE.post();
+    keep(None);
+    let from = std::time::Instant::now();
+    WAKE.wait(5_000);
+    let waited = from.elapsed();
+    POOL.lock().cpus = held;
+    assert!(waited < std::time::Duration::from_secs(4), "the wake-up was lost: {waited:?}");
+}
+
 /// Oracle: the marks a job leaves as it starts and as it ends.
 #[cfg(all(not(miri), target_os = "linux"))]
 #[test]
-fn a_warm_job_goes_last_and_has_ended_when_it_is_told_to_or_the_pool_stops() {
+fn a_warm_job_goes_last_and_has_ended_when_it_is_told_to_or_its_device_goes() {
     let _g = as_game();
     attach();
-    for ends in [end_warm, stop] {
+    for ends in [end_warm, stop, crate::leave_device] {
         did();
         push(Box::new(Long), Rank::Warm);
         push(Box::new(Note(7)), Rank::Then);
