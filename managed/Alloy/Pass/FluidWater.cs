@@ -97,6 +97,8 @@ internal struct FluidWaterBox
     public float Viscosity;
     public int FlowMode;
     public int TexId;
+    /// <summary>The registry's id of the surface's diffuse, whose average colour is the water's.</summary>
+    public TexId Diffuse;
     public int BodyId;
     public int ClaimedRowIndex;
     public bool HasZoneBuoyancy;
@@ -203,6 +205,8 @@ internal sealed class FluidWaterState
     public float LastFrameDt;
     public bool CamOverWater, CamNearWater, CamUnderwaterActive;
     public float CamWaterZ, CamLensWet, CamSubmergeFrac, CamAudioMuffle;
+    /// <summary>The diffuse of the water the camera is over or in; none away from water.</summary>
+    public TexId CamDiffuse;
     public uint CamLensWetMs;
 
     public bool HasWaterUnion, ObsHasBounds, ObsAreaLocked, ObsBoundsDirty, ObsForceDirty;

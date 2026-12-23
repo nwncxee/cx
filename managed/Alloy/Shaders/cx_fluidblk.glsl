@@ -43,6 +43,14 @@ vec2 CxFlClosestOnSeg(vec2 p, vec2 a, vec2 b, out float segT)
     return a + ab * segT;
 }
 
+/// How much of a projectile's or a blow's wake reaches the water, by its height over the surface (m, below is
+/// negative). A swing or a hit is emitted at chest height and a bolt flies there, so the air they push carries over a
+/// metre down, as it does on stock water.
+float CxFluidWakeGate(float zRel)
+{
+    return (1.0 - smoothstep(0.35, 1.35, zRel)) * (1.0 - smoothstep(1.2, 2.2, -zRel));
+}
+
 /// World XY (metres) to local interactive ripple clipmap UV in [0, 1].
 vec2 CxFluidUv(vec2 worldXY)
 {

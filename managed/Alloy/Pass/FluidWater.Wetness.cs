@@ -50,6 +50,9 @@ internal static partial class FluidWater
     /// <summary>Active water surface elevation (m) under the camera, or scene reference water Z when dry.</summary>
     internal static float CameraWaterZ => _s.CamWaterZ;
 
+    /// <summary>The diffuse texture of that water, whose average is the colour the lens sees by; none away from water.</summary>
+    internal static TexId CameraWaterDiffuse => _s.CamDiffuse;
+
     /// <summary>Normalized wet-lens droplet runoff intensity in <c>[0, 1]</c> after emerging from water.</summary>
     internal static float CameraLensWet => _s.CamLensWet;
 
@@ -65,6 +68,7 @@ internal static partial class FluidWater
         s.CamNearWater = false;
         s.CamUnderwaterActive = false;
         s.CamWaterZ = 0f;
+        s.CamDiffuse = default;
         s.CamLensWet = 0f;
         s.CamSubmergeFrac = 0f;
         s.CamAudioMuffle = 0f;
@@ -90,6 +94,7 @@ internal static partial class FluidWater
 
         bool overWater = false;
         float waterZ = s.RefWaterZ;
+        TexId diffuse = default;
         int boxCount = s.WaterBoxCount;
         if (boxCount > 0)
         {
@@ -105,6 +110,7 @@ internal static partial class FluidWater
                 if (!overWater || b.WaterZ > bestZ)
                 {
                     bestZ = b.WaterZ;
+                    diffuse = b.Diffuse;
                     overWater = true;
                 }
             }
@@ -147,6 +153,7 @@ internal static partial class FluidWater
 
         s.CamOverWater = overWater;
         s.CamWaterZ = overWater ? waterZ : s.RefWaterZ;
+        s.CamDiffuse = diffuse;
         s.CamLensWetMs = nextWetMs;
         s.CamLensWet = nextWetMs * (1f / 4500f);
         s.CamSubmergeFrac = subMilli * 0.001f;

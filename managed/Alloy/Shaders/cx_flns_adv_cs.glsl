@@ -318,8 +318,7 @@ void main()
                     continue;
             }
             float zRel = closest.z - localWaterZ;
-            if (zRel > 0.35 || zRel < -2.2) continue;
-            float zGate = (1.0 - smoothstep(0.10, 0.35, zRel)) * (1.0 - smoothstep(1.2, 2.2, max(-zRel, 0.0)));
+            float zGate = CxFluidWakeGate(zRel);
             if (zGate <= 1e-3) continue;
 
             vec2 off = worldXY - closest.xy;

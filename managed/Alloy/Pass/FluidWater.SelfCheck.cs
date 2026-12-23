@@ -703,10 +703,9 @@ internal static partial class FluidWater
             "both fluid water stages declare the per-material uFlMatter uniform");
         check.Expect(matFs.Contains("uFlMatter.w < 0.0 ? matThick") && matFs.Contains("textureGrad(uTex"),
             "the fluid water fragment stage draws the material's own diffuse texture by the uFlMatter.w weight");
-        check.Expect(matFs.Contains("float seaHue = CxFlSeaHue(waterBase.rgb);")
-                  && matFs.Contains("shallowBody = mix(waterBase.rgb, shallowBody, seaHue);")
-                  && matFs.Contains("mix(murkSigma, mix(pureSigma, biomeSigma, 0.28), seaHue)"),
-            "only blue water is graded to teal: swamp, sewer and rural water keep the diffuse's average colour and stock's even absorption");
+        check.Expect(matFs.Contains("vec3 bodyLit = waterBase.rgb * subsurfaceLight * troughContrast;")
+                  && matFs.Contains("vec3 liquidSigma = vec3(CX_FL_STOCK_SIGMA * stockAlpha / (1.0 - stockAlpha));"),
+            "no water is graded: every surface keeps its diffuse's average colour and stock's even absorption");
 
         // Focus river selection packs nearest flowing box velocity into FluidBlock.River.
         Water.Enabled.SetTransient(true);
