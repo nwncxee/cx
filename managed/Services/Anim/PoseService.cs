@@ -701,8 +701,7 @@ public sealed unsafe class PoseService : IExtenderService
         check.Expect(SampleCheck(), "clip sampler: a thigh keyed from rest to a quarter turn puts its ankle, half way, where the leg worked by hand puts it, and an unkeyed leg stays at rest");
         check.Expect(GaitClip.SelfCheck(), "gait analysis: a synthetic walk reads its 1.5 units/s stance speed, its travel direction, 60 % contact per foot a half cycle apart and its swing progress; a crawl and a swim are refused as not upright, a float as off the ground and a stand as no stride");
         check.Expect(Settle.SelfCheck(), "stops and turns through the feet: the settle step's arc leaves the ground and lands back on it, a run caught mid-stride steps both feet at once onto their stance spots and holds them there through the fade, the weighted foot does not move through the crossfade and only the other one lifts, a foot left a foot's width from its stance spot takes a second step and one left nearer does not; a standing turn steps round foot by foot, the turning side first, and ends on the stance");
-        check.Expect(StrideWarp.SelfCheck(), "stride warp: the pace splits as the square root between rate and stride and the rate takes what the stride cannot, never under half the engine's rate, so a body held to a crawl by a wall keeps stepping; a walk driven from half to twice its pace never slides a planted foot nor jumps a drawn one, and a foot on the ground moves only lifted");
-        check.Expect(Legs.FootCheck(), "foot hold: a landed foot keeps its world point and heading; past its hold, its twist or the leg's reach it is let go and steps, lifted, onto the animation; a swing eases its lift-off offset out before it lands");
+        check.Expect(StrideWarp.SelfCheck(), "stride warp: the pace splits as the square root between rate and stride and the rate takes what the stride cannot, never under half the engine's rate, so a body held to a crawl by a wall keeps stepping");
         check.Expect(Stride.SelfCheck(), "an attachment whose clip runs another length than its body's keeps its own clock, so it never loops at the body's end; one of the body's length takes the body's time less the lead, wrapping only a loop");
         check.Expect(Footfall.SelfCheck(), "a footstep plays once per planted foot, a double within a sprint's gap merged");
         check.Expect(Gait.SelfCheck(), "gait: the acceleration is positive up the ramp, zero in cruise and negative through the ease");
@@ -751,10 +750,9 @@ public sealed unsafe class PoseService : IExtenderService
                && Unsafe.SizeOf<StrideWarp.Ahead>() == r.AheadSize
                && Unsafe.SizeOf<LegPose>() == r.LegPoseSize
                && Unsafe.SizeOf<Footing>() == r.FootingSize
-               && Unsafe.SizeOf<HoldLimits>() == r.HoldLimitsSize
                && Unsafe.SizeOf<LegState>() == r.LegStateSize
                && Unsafe.SizeOf<FootPlacement.Feet>() == r.FeetSize
-               && Unsafe.SizeOf<GaitClipRaw>() == 2296
+               && Unsafe.SizeOf<GaitClipRaw>() == 2304
                && Unsafe.SizeOf<RunRate>() == 16
                && offWalk == r.FrameWalkOff
                && offFloorR == r.FrameFloorROff

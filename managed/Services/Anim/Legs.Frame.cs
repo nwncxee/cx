@@ -96,6 +96,12 @@ internal struct LegWalk
     /// <summary>At <see cref="Phase"/>: each foot on the ground, and 0..1 through its swing (1 on the ground).</summary>
     public bool ContactR, ContactL;
     public float SwingR, SwingL;
+    /// <summary>The lead clip's own ankles at <see cref="Phase"/> (model frame) and their velocity as it plays, unblended, and
+    /// the seconds until each comes down (-1: it does not say).</summary>
+    public Vector3 AtR, AtL, VelR, VelL;
+    public float LeftR, LeftL;
+    /// <summary>Where the hips ride along the clip's travel, and how many times its own stride its legs reach.</summary>
+    public float Mid, Reach;
 }
 
 /// <summary>Everything one body's leg solve reads for one frame, as plain values: no engine handle, no call out.
@@ -175,7 +181,7 @@ internal struct LegState
     /// <summary><see cref="Diagonal"/>: the hips' turn off the facing (radians, positive = left), its spring velocity,
     /// and the facing's yaw it was last measured against.</summary>
     public float Turn, TurnV, Heading;
-    /// <summary>Each foot's hold, step or swing (<see cref="Legs.Hold"/>), and whether the walk has been blended in to plant them.</summary>
+    /// <summary>Each foot's hold, step or swing, and whether the walk has been blended in to plant them.</summary>
     public Footing FootingR, FootingL;
     public bool Planting;
     /// <summary>The pelvis drop (world units, down) and its easing spring, and the leg's length last read off a walk.</summary>
@@ -209,4 +215,7 @@ internal struct LegState
     /// <summary><see cref="Mass"/>: the pelvis dip (world units, negative is down) and its spring velocity, and the
     /// eased vertical speed (world units/s) and its change, the landing's load.</summary>
     public float Dip, DipV, Climb, ClimbA;
+    /// <summary>The walk clip's phase and playing speed (cycles a second) last frame, and what the body moved since.</summary>
+    public float Phase, Cycles;
+    public Vector3 Moved;
 }

@@ -250,16 +250,7 @@ internal static class LegsSlope
             f.RAnkle = AnimR; f.LAnkle = AnimL;
             f.RThigh = ThighR = Origin + new Vector3(LegRig.Side, 0f, LegRig.HipZ);
             f.LThigh = ThighL = Origin + new Vector3(-LegRig.Side, 0f, LegRig.HipZ);
-            f.Walk = new LegWalk
-            {
-                Present = true, Weight = 1f, Strides = Math.Clamp(k / rate, StrideWarp.WarpMin, StrideWarp.WarpMax), Dir = Vector3.UnitY,
-                LeadDir = Vector3.UnitY, Speed = LegRig.Speed, EngineRate = k, Rate = rate, Phase = q, Length = 1f, Cyclic = true,
-                Authored = true, Changed = _first, FloorR = LegRig.Floor, FloorL = LegRig.Floor, LegLength = LegRig.LegLength,
-                DownR = 0f, DownL = 0.5f,
-                LandR = new Vector3(LegRig.Side, LegRig.Speed * LegRig.Stance * 0.5f, LegRig.Floor),
-                LandL = new Vector3(-LegRig.Side, LegRig.Speed * LegRig.Stance * 0.5f, LegRig.Floor),
-                ContactR = Down(q), ContactL = Down(q + 0.5f), SwingR = Swing(q), SwingL = Swing(q + 0.5f),
-            };
+            f.Walk = LegRig.Digest(q, rate, k, Math.Clamp(k / rate, StrideWarp.WarpMin, StrideWarp.WarpMax), _first);
             Legs.Turn(ref S, f, out P);
             Legs.Stride(ref S, f, ref P);
             Cast(ref f.FloorR, P.FootR, P.AheadR);

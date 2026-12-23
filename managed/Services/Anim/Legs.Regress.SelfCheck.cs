@@ -148,7 +148,8 @@ internal static class LegsRegress
         a.Run(side, tracked: false, since: 0.15f);
         b.Run(side);
         float hold = Apart(a.P, b.P);
-        a.S.WarpL = b.S.WarpL = new Vector3(0f, 0.3f, 0f);
+        a.Put(a.P.WarpR, new Vector3(0f, 0.3f, 0f));
+        b.Put(b.P.WarpR, new Vector3(0f, 0.3f, 0f));
         for (int n = 0; n < 6; n++) { a.Stand(); b.Stand(); }
         bool settling = a.S.SettleStage != Settle.None;
         a.Stand(tracked: false, since: 0.15f);
@@ -170,8 +171,7 @@ internal static class LegsRegress
     {
         var w = new Walker();
         while (w.T < 1f) w.Run();
-        w.S.WarpR = new Vector3(0.1f, 0f, 0f);
-        w.S.WarpL = new Vector3(0f, 0.3f, 0f);
+        w.Put(new Vector3(0.1f, 0f, 0f), new Vector3(0f, 0.3f, 0f));
         w.S.YawR = 0.3f;
         w.S.Planting = false;
         float air = 0f;
@@ -246,16 +246,24 @@ internal static class LegsRegress
         return jump;
     }
 
-    /// <summary>A walk of the synthetic run seen again after a real gap while it is blended in at half weight: it does not
-    /// hold its feet under the partial blend. Oracle: plants start only once a walk is blended in.</summary>
+    /// <summary>A walk of the synthetic run seen again after a real gap while it is blended in at half weight: over the next
+    /// ten frames no drawn foot moves by over 5 mm more than its animation does. Oracle: a foot does not jump in a frame.</summary>
     private static void GapFadeIn(Checker check)
     {
         var w = new Walker();
         while (w.T < 1f) w.Run();
         w.Skip(0.6f);
         w.RunAt(0.5f, tracked: false, since: 0.6f + Walker.Dt);
-        for (int n = 0; n < 10; n++) w.RunAt(0.5f);
-        check.Expect(!w.S.Planting, "regress: after a gap a half-blended walk does not hold its feet");
+        float met = MathF.Max(w.P.WarpR.Length(), w.P.WarpL.Length()), jump = 0f;
+        for (int n = 0; n < 10; n++)
+        {
+            Vector3 ar = w.StandR, al = w.StandL, dr = ar + w.P.WarpR, dl = al + w.P.WarpL;
+            w.RunAt(0.5f);
+            jump = MathF.Max(jump, MathF.Max(Vector3.Distance(w.StandR + w.P.WarpR, dr) - Vector3.Distance(w.StandR, ar),
+                                             Vector3.Distance(w.StandL + w.P.WarpL, dl) - Vector3.Distance(w.StandL, al)));
+        }
+        check.Expect(met < 1e-3f && jump < 0.005f,
+                     $"regress: a half-blended walk seen after a gap starts on the animation and does not jump: met {met:0.0000} off it, largest jump {jump:0.0000}");
     }
 
     /// <summary>A stop handing over a foot 3 cm up, a walk resumed two frames on and stopped again two frames after: the
@@ -264,8 +272,7 @@ internal static class LegsRegress
     {
         var w = new Walker();
         while (w.T < 1f) w.Run();
-        w.S.WarpR = new Vector3(0f, 0f, 0.03f);
-        w.S.WarpL = new Vector3(0f, 0.3f, 0f);
+        w.Put(new Vector3(0f, 0f, 0.03f), new Vector3(0f, 0.3f, 0f));
         float prev = 0.03f, jump = 0f;
         for (int n = 0; n < 16; n++)
         {
@@ -278,7 +285,8 @@ internal static class LegsRegress
 
     /// <summary>A walk of the synthetic run travelling 30° off its legs' line (so its feet are held off the animation),
     /// whose walk clip goes while it still moves (a clip that is no walk, no stop to take the feet): over the next ten frames
-    /// neither foot's offset off its animation changes by over 5 mm a frame. Oracle: a foot does not jump in a frame.</summary>
+    /// neither foot's offset off its animation changes by over a tenth of what it was a frame. Oracle: a foot let go of goes
+    /// back over a tenth of a second and more, not in a frame.</summary>
     private static void WalkLost(Checker check)
     {
         var w = new Walker();
@@ -295,7 +303,7 @@ internal static class LegsRegress
             jump = MathF.Max(jump, MathF.Max(Vector3.Distance(w.P.WarpR, pr), Vector3.Distance(w.P.WarpL, pl)));
             pr = w.P.WarpR; pl = w.P.WarpL;
         }
-        check.Expect(held > 0.02f && jump < 0.005f,
+        check.Expect(held > 0.02f && jump < 0.1f * held,
                      $"regress: a walk gone with no stop lets its feet go over frames: held {held:0.0000} off, largest change {jump:0.0000} a frame");
     }
 
@@ -363,23 +371,25 @@ internal static class LegsRegress
     }
 
     /// <summary>The synthetic run met for the first time travelling 25° off its legs' line, one foot planted and one half
-    /// way through its swing: neither foot is drawn off the animation that frame; met with a foot nine tenths through its
-    /// swing, past where a swing is aimed, it lands unaimed. Oracle: a foot met anew has no aim or hold to carry yet, and
-    /// none to start that late; the analytic walk at its own pace needs no correction.</summary>
+    /// way through its swing: neither foot is drawn off the animation that frame. Met with a foot nine tenths through its
+    /// swing, that foot starts on the animation too and comes down nearer to where it does on the same walk met a
+    /// cycle before than to its animation. Oracle: a foot met anew has nothing to carry yet; the same walk already under way.</summary>
     private static void FreshFeet(Checker check)
     {
         var w = new Walker { T = 0.3f };
         w.Run(Aslant);
         float off = MathF.Max(w.P.WarpR.Length(), w.P.WarpL.Length());
         var late = new Walker { T = 0.45f };
-        float lateOff = 0f;
-        for (int n = 0; n < 4; n++)
-        {
-            late.Run(Aslant);
-            lateOff = MathF.Max(lateOff, late.P.WarpL.Length());
-        }
-        check.Expect(off < 1e-3f && lateOff < 1e-3f,
-                     $"regress: feet met anew start on the animation: drawn {off:0.0000} off it, {lateOff:0.0000} met late in a swing");
+        var early = new Walker { T = -0.55f };
+        while (early.T < 0.45f - 0.5f * Walker.Dt) early.Run(Aslant);
+        late.Run(Aslant);
+        early.Run(Aslant);
+        float first = late.P.WarpL.Length();
+        for (int n = 0; n < 8; n++) { late.Run(Aslant); early.Run(Aslant); }
+        bool down = late.S.FootingL.Stage == Footing.Held && early.S.FootingL.Stage == Footing.Held;
+        float apart = Vector3.Distance(late.P.WarpL, early.P.WarpL);
+        check.Expect(off < 1e-3f && first < 1e-3f && down && apart < late.P.WarpL.Length(),
+                     $"regress: feet met anew start on the animation: drawn {off:0.0000} off it, {first:0.0000} met late in a swing, down {down} and {apart:0.0000} from the walk under way against {late.P.WarpL.Length():0.0000} from the animation");
     }
 
     /// <summary>Two walks of the synthetic run travelling 25° off its legs' line (so the swing is aimed), the second told its
@@ -499,8 +509,7 @@ internal static class LegsRegress
     {
         var w = new Walker();
         while (w.T < 1f) w.Run();
-        w.S.WarpR = new Vector3(0f, 0f, 0.03f);
-        w.S.WarpL = new Vector3(0f, 0.3f, 0f);
+        w.Put(new Vector3(0f, 0f, 0.03f), new Vector3(0f, 0.3f, 0f));
         float prev = 0.03f, jump = 0f;
         for (int n = 0; n < 30; n++)
         {
@@ -562,16 +571,17 @@ internal static class LegsRegress
             StandR = f.RAnkle;
             StandL = f.LAnkle;
             _standAt = Origin;
-            f.Walk = new LegWalk
-            {
-                Present = true, Weight = 1f, Strides = 1f, Dir = Vector3.UnitY, LeadDir = Vector3.UnitY, Speed = LegRig.Speed,
-                EngineRate = Rate, Rate = Rate, Phase = q, Length = 1f, Cyclic = true, Authored = true, Changed = _first || changed,
-                FloorR = LegRig.Floor, FloorL = LegRig.Floor, LegLength = LegRig.LegLength, DownR = 0f, DownL = 0.5f,
-                LandR = new Vector3(LegRig.Side, 0.45f, LegRig.Floor), LandL = new Vector3(-LegRig.Side, 0.45f, LegRig.Floor),
-                ContactR = Stance(q), ContactL = Stance(q + 0.5f), SwingR = Swing(q), SwingL = Swing(q + 0.5f),
-            };
+            f.Walk = LegRig.Digest(q, Rate, Rate, 1f, _first || changed);
             _first = false;
             return f;
+        }
+
+        /// <summary>Draws each foot of the last frame <paramref name="r"/> and <paramref name="l"/> off its animation.</summary>
+        public void Put(Vector3 r, Vector3 l)
+        {
+            Vector3 up = new(0f, 0f, Origin.Z);
+            S.FootingR.Pos = StandR + r - up;
+            S.FootingL.Pos = StandL + l - up;
         }
 
         /// <summary>One running frame through <see cref="Legs.Step"/>.</summary>

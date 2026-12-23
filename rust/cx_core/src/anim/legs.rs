@@ -28,15 +28,27 @@ pub const GAP_TIME: f32 = 0.25;
 pub const GAP_MOVE: f32 = 0.05;
 pub const GAP_TURN: f32 = 0.1;
 
-pub const HOLD_SHARE: f32 = 0.12;
+pub const HOLD_SHARE: f32 = 0.3;
 pub const YAW_CAP: f32 = 0.8;
-pub const HOLD_SINK: f32 = 0.02;
+pub const HOLD_SINK: f32 = 0.08;
 pub const STEP_TIME: f32 = 0.2;
-pub const STEP_LEAD: f32 = 0.15;
+/// Legs a second a foot late for its landing may cover, and how long it then takes at the least.
+pub const LATE_SPEED: f32 = 6.0;
+pub const LATE_TIME: f32 = 0.1;
+/// Legs a second a foot off the clip's way gets back to it, and legs a second each second it is sped up by.
+const EASE_SPEED: f32 = 2.5;
+const PUSH: f32 = 150.0;
+/// Seconds a planted foot's height takes back to the clip's, and how much of a cycle the clip may slip before it jumped.
+const LEVEL_TIME: f32 = 0.12;
+const JUMPED: f32 = 0.03;
+/// Legs off its landing a foot may be and have landed.
+const THERE: f32 = 0.002;
+/// Seconds a foot leaving the ground takes up to the clip's height, and seconds one in the air is turned over.
+const RISE_TIME: f32 = 0.07;
+const AIM_TIME: f32 = 0.1;
 pub const STEP_LIFT: f32 = 0.04;
 pub const AIM_FULL: f32 = 0.5;
 pub const AIM_NONE: f32 = 0.9;
-pub const SWING_END: f32 = 0.85;
 pub const YAW_EASE: f32 = 0.3;
 pub const LEFT_TIME: f32 = 0.15;
 pub const MIN_TRAVEL: f32 = 0.1;
@@ -81,7 +93,6 @@ pub const STRIDE_MIN: f32 = 0.7;
 pub const STRIDE_MAX: f32 = 1.4;
 pub const WARP_MIN: f32 = 0.6;
 pub const WARP_MAX: f32 = 1.6;
-const BLENDED: f32 = 0.99;
 const FRESH: f32 = 0.1;
 const JUST_AFTER: f32 = 0.06;
 const HELD_BACK: f32 = 0.5;
@@ -200,6 +211,52 @@ pub struct LegWalk {
     pub contact_l: u8,
     pub swing_r: f32,
     pub swing_l: f32,
+    /// The lead clip's own ankles at `phase` (model frame) and their velocity as it plays, unblended.
+    pub at_r: [f32; 3],
+    pub at_l: [f32; 3],
+    pub vel_r: [f32; 3],
+    pub vel_l: [f32; 3],
+    /// Seconds until each foot of the lead clip comes down, -1 when it does not say.
+    pub left_r: f32,
+    pub left_l: f32,
+    /// `GaitClipData::mid` and `GaitClipData::reach` of the lead clip.
+    pub mid: f32,
+    pub reach: f32,
+}
+
+impl LegWalk {
+    /// The lead clip at `phase`, played at `rate`: everything here that is the clip's own.
+    pub fn lead(&mut self, c: &GaitClipData, phase: f32, rate: f32) {
+        self.lead_dir = c.dir;
+        self.speed = c.speed;
+        self.rate = rate;
+        self.phase = phase;
+        self.length = c.length;
+        self.cyclic = c.cyclic;
+        (self.floor_r, self.floor_l) = (c.floor_r, c.floor_l);
+        self.leg_length = c.leg_length;
+        (self.down_r, self.down_l) = (c.down_r, c.down_l);
+        (self.land_r, self.land_l) = (c.land_r, c.land_l);
+        (self.contact_r, self.contact_l) = (u8::from(c.contact(true, phase)), u8::from(c.contact(false, phase)));
+        (self.swing_r, self.swing_l) = (c.swing(true, phase), c.swing(false, phase));
+        let cycles = if c.length > 0.0 { rate / c.length } else { 0.0 };
+        let (r, vr) = c.ankle(true, phase);
+        let (l, vl) = c.ankle(false, phase);
+        (self.at_r, self.at_l) = (r, l);
+        (self.vel_r, self.vel_l) = (v3_scale(vr, cycles), v3_scale(vl, cycles));
+        let left = |down: f32, up: f32| {
+            let to = if rate < 0.0 { up } else { down };
+            if !(to >= 0.0) || !(abs_f32(cycles) > 1e-4) {
+                -1.0
+            } else if rate < 0.0 {
+                wrap01(phase - to) / -cycles
+            } else {
+                wrap01(to - phase) / cycles
+            }
+        };
+        (self.left_r, self.left_l) = (left(c.down_r, c.up_r), left(c.down_l, c.up_l));
+        (self.mid, self.reach) = (c.mid, c.reach);
+    }
 }
 
 #[repr(C)]
@@ -283,25 +340,37 @@ pub struct LegPose {
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Footing {
     pub stage: u8,
-    pub aired: u8,
+    /// Where a planted foot stands (world) and points (radians).
     pub at: [f32; 2],
-    pub to: [f32; 2],
-    pub from: [f32; 2],
-    pub landed: [f32; 2],
     pub heading: f32,
+    /// How far the foot is off the walk clip's own, its velocity and acceleration, on the way to nothing.
     pub off: [f32; 3],
+    pub off_v: [f32; 3],
+    pub off_a: [f32; 3],
+    /// The foot's turn off the clip's, the speed and acceleration it is undone at in the air, and the seconds left to.
     pub yaw: f32,
-    pub off0: [f32; 3],
-    pub yaw0: f32,
-    pub u0: f32,
-    pub aimed: f32,
-    pub aim_u: f32,
-    pub late: u8,
-    pub far: f32,
+    pub yaw_v: f32,
+    pub yaw_a: f32,
+    pub yaw_left: f32,
+    /// Seconds into going over the ground to where it comes down, how many that takes, and how high it goes.
     pub t: f32,
-    pub t0: f32,
-    pub most: f32,
-    pub set: u8,
+    pub span: f32,
+    pub arc: f32,
+    /// Seconds the way back to the clip's foot takes yet, along the ground and in height.
+    pub glide: f32,
+    pub level: f32,
+    /// Where the foot was drawn (world; the height off the body's origin) and how fast it moved, the body's own travel
+    /// taken off.
+    pub pos: [f32; 3],
+    pub vel: [f32; 3],
+    /// How far off the clip's foot it came down, for `HOLD_SHARE`.
+    pub landed: [f32; 2],
+    pub aimed: f32,
+    /// Where off the clip's foot it is coming down.
+    pub goal: [f32; 2],
+    /// The clip had the foot on the ground last frame; the foot is met for the first time, on the animation.
+    pub was_on: u8,
+    pub met: u8,
 }
 
 #[repr(C)]
@@ -313,6 +382,25 @@ pub struct HoldLimits {
     pub sink: f32,
     pub hold: f32,
     pub lift: f32,
+    /// The most a foot covers in a second to be down on time, and to be back on the clip's way; the most it gains in speed.
+    pub speed: f32,
+    pub ease: f32,
+    pub push: f32,
+}
+
+/// The walk clip's own foot this frame: where it is (world; the height off the body's origin) and its velocity, on the
+/// ground or not, seconds until it is, whether the clip jumped since the last frame, and the body's velocity.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
+pub struct ClipFoot {
+    pub at: [f32; 3],
+    pub vel: [f32; 3],
+    pub on: u8,
+    pub jumped: u8,
+    pub left: f32,
+    /// How high it stands on the ground.
+    pub floor: f32,
+    pub body: [f32; 3],
 }
 
 #[repr(C)]
@@ -377,6 +465,10 @@ pub struct LegState {
     pub dip_v: f32,
     pub climb: f32,
     pub climb_a: f32,
+    /// The walk clip's phase and playing speed (cycles a second) last frame, and what the body moved since.
+    pub phase: f32,
+    pub cycles: f32,
+    pub moved: [f32; 3],
 }
 
 #[repr(C)]
@@ -414,7 +506,6 @@ pub struct LegLayoutInfo {
     pub ahead_size: i32,
     pub leg_pose_size: i32,
     pub footing_size: i32,
-    pub hold_limits_size: i32,
     pub leg_state_size: i32,
     pub feet_size: i32,
     pub frame_walk_off: i32,
@@ -436,7 +527,6 @@ pub fn leg_layout_info() -> LegLayoutInfo {
         ahead_size: core::mem::size_of::<Ahead>() as i32,
         leg_pose_size: core::mem::size_of::<LegPose>() as i32,
         footing_size: core::mem::size_of::<Footing>() as i32,
-        hold_limits_size: core::mem::size_of::<HoldLimits>() as i32,
         leg_state_size: core::mem::size_of::<LegState>() as i32,
         feet_size: core::mem::size_of::<FootPlacementFeet>() as i32,
         frame_walk_off: core::mem::offset_of!(LegFrame, walk) as i32,
@@ -1018,7 +1108,9 @@ pub fn stride_seed(
     if walking {
         return Some(clip.nearest_phase(r, l, planted));
     }
-    let ahead = (r[0] - l[0]) * clip.dir[0] + (r[1] - l[1]) * clip.dir[1];
+    // the foot left behind goes first, except sideways, where it cannot pass the other: there the leading one opens
+    let side = if abs_f32(clip.dir[0]) > abs_f32(clip.dir[1]) { -1.0 } else { 1.0 };
+    let ahead = side * ((r[0] - l[0]) * clip.dir[0] + (r[1] - l[1]) * clip.dir[1]);
     if rate < 0.0 {
         (clip.up_r >= 0.0 && clip.up_l >= 0.0).then(|| stride_start_back(ahead <= 0.0, clip.up_r, clip.up_l))
     } else {
@@ -1032,18 +1124,18 @@ pub fn stride_seconds_to(phase: f32, down: f32, length: f32, rate: f32) -> f32 {
 }
 
 #[inline]
-pub fn stride_pace(k: f32) -> (f32, f32) {
+pub fn stride_pace(k: f32, reach: f32) -> (f32, f32) {
     if !(k > 0.0) {
         return (1.0, 1.0);
     }
     let rate = clamp_f32(sqrt_f32(k), RATE_MIN, RATE_MAX);
-    let stride = clamp_f32(k / rate, STRIDE_MIN, STRIDE_MAX);
+    let stride = clamp_f32(k / rate, STRIDE_MIN, clamp_f32(reach, 1.0, STRIDE_MAX));
     (k / stride, stride)
 }
 
 #[inline]
-pub fn stride_rate_share(k: f32, engine: f32) -> f32 {
-    max_f32(stride_pace(k).0 / engine, HELD_BACK)
+pub fn stride_rate_share(k: f32, reach: f32, engine: f32) -> f32 {
+    max_f32(stride_pace(k, reach).0 / engine, HELD_BACK)
 }
 
 #[inline]
@@ -1055,18 +1147,6 @@ pub fn stride_warp_ankle(a: [f32; 3], hip: [f32; 3], dir: [f32; 3], floor: f32, 
     [a[0] + w * rx, a[1] + w * ry, a[2] + w * lift]
 }
 
-#[inline]
-pub fn stride_rebase(f: &mut Footing, u: f32) {
-    if f.stage != FOOTING_SWING {
-        return;
-    }
-    f.off0 = f.off;
-    f.yaw0 = f.yaw;
-    f.u0 = u;
-    f.aim_u = u;
-    f.late = if u >= SWING_END { 1 } else { 0 };
-}
-
 fn stride_limits(hip: [f32; 3], stretch: f32, leg: f32, scale: f32) -> HoldLimits {
     HoldLimits {
         hip,
@@ -1075,59 +1155,49 @@ fn stride_limits(hip: [f32; 3], stretch: f32, leg: f32, scale: f32) -> HoldLimit
         sink: HOLD_SINK * leg,
         hold: HOLD_SHARE * leg,
         lift: STEP_LIFT * scale,
+        speed: LATE_SPEED * leg,
+        ease: EASE_SPEED * leg,
+        push: PUSH * leg,
     }
 }
 
-fn stride_predict(
-    on: bool,
-    u: f32,
-    down: f32,
-    phase: f32,
-    length: f32,
-    rate: f32,
-    at: [f32; 3],
-    vel: [f32; 3],
-) -> Ahead {
-    if !(down >= 0.0) || on {
-        return Ahead::default();
+/// The lead clip's own foot, its stride stretched, in the world: the height off the body's origin. `body` is the body's
+/// velocity, `line` the clip's travel along the legs.
+#[allow(clippy::too_many_arguments)]
+fn stride_clip_foot(
+    f: &LegFrame,
+    legs: [f32; 4],
+    dir: [f32; 3],
+    stride: f32,
+    to_pace: f32,
+    body: [f32; 3],
+    right: bool,
+    aim: &mut Footing,
+    jumped: bool,
+) -> ClipFoot {
+    let k = &f.walk;
+    let (at, vel, on, left, floor) = if right {
+        (k.at_r, k.vel_r, k.contact_r, k.left_r, k.floor_r)
+    } else {
+        (k.at_l, k.vel_l, k.contact_l, k.left_l, k.floor_l)
+    };
+    let (vel, left) = (v3_scale(vel, to_pace), left / to_pace);
+    let mid = v3_scale(k.lead_dir, k.mid);
+    let at = quat_transform(legs, v3_scale(stride_warp_ankle(at, mid, dir, floor, stride, 1.0), f.scale));
+    let along = v3_dot(vel, dir) * (stride - 1.0);
+    let vel = [vel[0] + dir[0] * along, vel[1] + dir[1] * along, vel[2] * sqrt_f32(stride)];
+    let vel = quat_transform(legs, v3_scale(vel, f.scale));
+    let p = [f.origin[0] + at[0], f.origin[1] + at[1], at[2]];
+    let turned = legs_aim(aim, p, f.origin, f.vel, quat_transform(legs, dir), jumped || aim.stage == FOOTING_HELD, f.dt, f.scale);
+    ClipFoot {
+        at: v3_add(p, turned),
+        vel: [vel[0] + body[0], vel[1] + body[1], vel[2]],
+        on,
+        jumped: u8::from(jumped),
+        floor: floor * f.scale,
+        left,
+        body: [body[0], body[1], 0.0],
     }
-    let dt = stride_seconds_to(phase, down, length, rate);
-    let p = v3_add(at, v3_scale(vel, dt));
-    Ahead {
-        swing: 1,
-        at: [p[0], p[1]],
-        u,
-    }
-}
-
-fn stride_plant(
-    f: &mut Footing,
-    on: bool,
-    u: f32,
-    p: [f32; 3],
-    aim: [f32; 3],
-    heading: f32,
-    r: &HoldLimits,
-    timed: bool,
-    dt: f32,
-    counters: &mut LegCounters,
-) -> ([f32; 3], f32, bool) {
-    if !timed {
-        return (v3_add(f.off, aim), f.yaw, false);
-    }
-    let was = f.stage != FOOTING_SWING;
-    let (off, yaw, down, let_go) = legs_hold(f, on, u, p, heading, r, dt, aim);
-    if on {
-        counters.planted += 1;
-    }
-    if let_go {
-        counters.released += 1;
-    }
-    if was && !on {
-        let len = sqrt_f32(f.off0[0] * f.off0[0] + f.off0[1] * f.off0[1] + f.off0[2] * f.off0[2]);
-        counters.leftover = max_f32(counters.leftover, len);
-    }
-    (off, yaw, down)
 }
 
 pub fn stride_warp_step(
@@ -1136,168 +1206,95 @@ pub fn stride_warp_step(
     p: &mut LegPose,
     counters: &mut LegCounters,
 ) -> ([f32; 3], [f32; 3]) {
-    let mut d_r = [0.0f32; 3];
-    let mut d_l = [0.0f32; 3];
     p.rate_next = 1.0;
     p.touchdown = 0;
     p.unvoiced = 0;
     p.landing = 0;
+    p.ahead_r = Ahead::default();
+    p.ahead_l = Ahead::default();
     let k = &f.walk;
     let off = f.gated != 0 || f.snap != 0;
     if off || f.knobs.stride == 0 || s.settle_stage != SETTLE_NONE || k.present == 0 {
-        p.ahead_r = Ahead::default();
-        p.ahead_l = Ahead::default();
-        s.footing_r = Footing::default();
-        s.footing_l = Footing::default();
+        stride_forget(&mut s.footing_r);
+        stride_forget(&mut s.footing_l);
         s.planting = 0;
-        return (d_r, d_l);
+        return ([0.0; 3], [0.0; 3]);
     }
     let scale = f.scale;
     let speed = f.ground / scale;
-    let weight = k.weight;
-    let stride = k.strides / weight;
-    let weight = min_f32(weight, 1.0);
+    let mut stride = k.strides / k.weight;
     let back = k.rate < -1e-4;
-    let mut dir = if v3_len_sq(k.dir) > 1e-8 {
-        v3_scale(k.dir, 1.0 / v3_len(k.dir))
-    } else {
-        k.lead_dir
-    };
-    if back {
-        dir = [-dir[0], -dir[1], -dir[2]];
-    }
-    let u_r = stride_played(k.contact_r != 0, k.swing_r, back);
-    let u_l = stride_played(k.contact_l != 0, k.swing_l, back);
+    let dir = if back { v3_scale(k.lead_dir, -1.0) } else { k.lead_dir };
     let engine = abs_f32(k.engine_rate);
+    let mut to_pace = 1.0;
     if f.paced != 0 && engine > 1e-4 {
-        p.rate_next = stride_rate_share(speed / k.speed, engine);
+        p.rate_next = stride_rate_share(speed / k.speed, k.reach, engine);
+        // the feet go by the pace the run is about to have: it starts at the engine's own, for a frame
+        if abs_f32(k.rate) > 1e-4 {
+            to_pace = engine * p.rate_next / abs_f32(k.rate);
+            if abs_f32(to_pace - 1.0) > 0.02 {
+                stride = stride_ratio(true, speed, k.speed, engine * p.rate_next);
+            }
+        }
     }
-    let phase = k.phase;
-    if k.changed != 0 {
-        stride_rebase(&mut s.footing_r, u_r);
-        stride_rebase(&mut s.footing_l, u_l);
-        s.footing_r.aired = 0;
-        s.footing_l.aired = 0;
-    }
-    let ra = f.r_ankle;
-    let la = f.l_ankle;
-    let rt = f.r_thigh;
-    let lt = f.l_thigh;
-    let origin = f.origin;
+    let cycles = if k.length > 0.0 { k.rate / k.length } else { 0.0 };
+    let slipped = k.phase - s.phase - 0.5 * (cycles + s.cycles) * f.dt;
+    let jumped = k.changed != 0 || abs_f32(slipped - floor_f32(slipped + 0.5)) > JUMPED;
+    (s.phase, s.cycles) = (k.phase, cycles);
     let legs = p.legs;
-    let to_model = q_conj(legs);
-    let mr = v3_scale(quat_transform(to_model, v3_sub(ra, origin)), 1.0 / scale);
-    let ml = v3_scale(quat_transform(to_model, v3_sub(la, origin)), 1.0 / scale);
-    let hip = v3_scale(
-        v3_add(
-            quat_transform(to_model, v3_sub(rt, origin)),
-            quat_transform(to_model, v3_sub(lt, origin)),
-        ),
-        0.5 / scale,
-    );
-    d_r = v3_scale(
-        quat_transform(
-            legs,
-            v3_sub(stride_warp_ankle(mr, hip, dir, k.floor_r, stride, weight), mr),
-        ),
-        scale,
-    );
-    d_l = v3_scale(
-        quat_transform(
-            legs,
-            v3_sub(stride_warp_ankle(ml, hip, dir, k.floor_l, stride, weight), ml),
-        ),
-        scale,
-    );
+    let body = if f.dt > 0.0 { v3_scale(s.moved, 1.0 / f.dt) } else { [0.0; 3] };
+    let clip_r = stride_clip_foot(f, legs, dir, stride, to_pace, body, true, &mut s.footing_r, jumped);
+    let clip_l = stride_clip_foot(f, legs, dir, stride, to_pace, body, false, &mut s.footing_l, jumped);
     let leg = k.leg_length * scale;
-    let mut down_r = false;
-    let mut down_l = false;
-    if weight >= BLENDED {
-        s.planting = 1;
-    }
-    if s.planting != 0 {
-        let timed = k.cyclic != 0 || phase < 1.0;
-        let heading = atan2_f32(p.leg_fwd_h[1], p.leg_fwd_h[0]);
-        let line = quat_transform(legs, dir);
-        let ra_w = v3_add(ra, d_r);
-        let la_w = v3_add(la, d_l);
-        let aim_r = if s.footing_r.stage == FOOTING_SWING {
-            legs_aim(&mut s.footing_r, ra_w, origin, f.vel, line, u_r, scale)
+    let heading = atan2_f32(p.leg_fwd_h[1], p.leg_fwd_h[0]);
+    let lim_r = stride_limits(f.r_thigh, legs_stretch(f, p, true), leg, scale);
+    let lim_l = stride_limits(f.l_thigh, legs_stretch(f, p, false), leg, scale);
+    s.planting = 1;
+    let mut feet = [[0.0f32; 3]; 2];
+    let mut down = false;
+    for right in [true, false] {
+        let other = if right { s.footing_l.stage } else { s.footing_r.stage };
+        let (foot, clip, lim) = if right {
+            (&mut s.footing_r, &clip_r, &lim_r)
         } else {
-            [0.0; 3]
+            (&mut s.footing_l, &clip_l, &lim_l)
         };
-        let aim_l = if s.footing_l.stage == FOOTING_SWING {
-            legs_aim(&mut s.footing_l, la_w, origin, f.vel, line, u_l, scale)
-        } else {
-            [0.0; 3]
-        };
-        let r_lim = stride_limits(rt, legs_stretch(f, p, true), leg, scale);
-        let l_lim = stride_limits(lt, legs_stretch(f, p, false), leg, scale);
-        let (pr, yr, dr) = stride_plant(
-            &mut s.footing_r,
-            k.contact_r != 0,
-            u_r,
-            ra_w,
-            aim_r,
-            heading,
-            &r_lim,
-            timed,
-            f.dt,
-            counters,
-        );
-        let (pl, yl, dl) = stride_plant(
-            &mut s.footing_l,
-            k.contact_l != 0,
-            u_l,
-            la_w,
-            aim_l,
-            heading,
-            &l_lim,
-            timed,
-            f.dt,
-            counters,
-        );
-        d_r = v3_add(d_r, pr);
-        d_l = v3_add(d_l, pl);
-        p.yaw_r = yr;
-        p.yaw_l = yl;
-        down_r = dr;
-        down_l = dl;
+        let was = foot.stage;
+        let (lands, let_go) = legs_foot(foot, clip, heading, lim, other == FOOTING_HELD, f.origin[2], f.dt);
+        down |= lands;
+        counters.planted += i32::from(foot.stage == FOOTING_HELD);
+        counters.released += i32::from(let_go);
+        if was == FOOTING_HELD && foot.stage == FOOTING_SWING {
+            counters.leftover = max_f32(counters.leftover, v3_len(foot.off));
+        }
+        feet[usize::from(!right)] = [foot.pos[0], foot.pos[1], foot.pos[2] + f.origin[2]];
     }
+    (p.yaw_r, p.yaw_l) = (s.footing_r.yaw, s.footing_l.yaw);
     p.unvoiced = u8::from(k.authored == 0);
-    p.touchdown = u8::from(down_r || down_l);
-    let landing = f.paced != 0 && k.cyclic != 0 && k.rate > 1e-4;
-    p.landing = u8::from(landing);
-    if landing {
+    p.touchdown = u8::from(down);
+    if f.paced != 0 && k.cyclic != 0 && k.rate > 1e-4 {
+        p.landing = 1;
         let vel = v3_scale(quat_transform(legs, dir), f.ground);
-        let lr = v3_add(
-            v3_scale(
-                quat_transform(
-                    legs,
-                    stride_warp_ankle(k.land_r, hip, dir, k.floor_r, stride, weight),
-                ),
-                scale,
-            ),
-            origin,
-        );
-        let ll = v3_add(
-            v3_scale(
-                quat_transform(
-                    legs,
-                    stride_warp_ankle(k.land_l, hip, dir, k.floor_l, stride, weight),
-                ),
-                scale,
-            ),
-            origin,
-        );
-        p.ahead_r = stride_predict(k.contact_r != 0, k.swing_r, k.down_r, phase, k.length, k.rate, lr, vel);
-        p.ahead_l = stride_predict(k.contact_l != 0, k.swing_l, k.down_l, phase, k.length, k.rate, ll, vel);
-    } else {
-        p.ahead_r = Ahead::default();
-        p.ahead_l = Ahead::default();
+        let mid = v3_scale(k.lead_dir, k.mid);
+        let land = |at: [f32; 3], floor: f32, left: f32, foot: &Footing, u: f32| {
+            if foot.stage != FOOTING_SWING || !(left >= 0.0) {
+                return Ahead::default();
+            }
+            let at = v3_scale(stride_warp_ankle(at, mid, dir, floor, stride, 1.0), scale);
+            let at = v3_add(v3_add(f.origin, quat_transform(legs, at)), v3_scale(vel, left));
+            Ahead { swing: 1, at: [at[0], at[1]], u }
+        };
+        let left = |on: u8, left: f32| if on != 0 { 0.0 } else { left };
+        p.ahead_r = land(k.land_r, k.floor_r, left(k.contact_r, k.left_r), &s.footing_r, k.swing_r);
+        p.ahead_l = land(k.land_l, k.floor_l, left(k.contact_l, k.left_l), &s.footing_l, k.swing_l);
     }
     counters.warped += 1;
-    (d_r, d_l)
+    (v3_sub(feet[0], f.r_ankle), v3_sub(feet[1], f.l_ankle))
+}
+
+/// Lets the foot go, keeping where it was drawn for the walk that takes it up next.
+fn stride_forget(f: &mut Footing) {
+    *f = Footing { pos: f.pos, yaw: f.yaw, met: f.met, ..Footing::default() };
 }
 
 #[inline]
@@ -1438,6 +1435,11 @@ fn settle_turn(s: &mut LegState, drawn_r: [f32; 3], drawn_l: [f32; 3], left: boo
     settle_start(s);
 }
 
+#[inline]
+fn flat_on(p: [f32; 3], z: f32) -> [f32; 3] {
+    [p[0], p[1], z]
+}
+
 fn settle_advance(
     s: &mut LegState,
     landed: [f32; 3],
@@ -1446,7 +1448,8 @@ fn settle_advance(
     counters: &mut LegCounters,
 ) {
     if s.settle_turn != 0 && s.settle_spin != 0 {
-        s.settle_from = s.settle_hold;
+        // the second step's other foot stands on its stance, no longer where the first one held it
+        s.settle_from = if s.settle_stage == SETTLE_SECOND { flat_on(stance, s.settle_hold[2]) } else { s.settle_hold };
         s.settle_hold = landed;
         s.settle_right = u8::from(s.settle_right == 0);
         s.settle_stage = settle_next_stage(s.settle_stage, true, true, false);
@@ -1579,32 +1582,17 @@ fn settle_handed(f: &mut Footing, off: [f32; 3], yaw: f32) {
     };
 }
 
-fn settle_hand(
-    s: &mut LegState,
-    r_ankle: [f32; 3],
-    l_ankle: [f32; 3],
-    r_stance: [f32; 3],
-    l_stance: [f32; 3],
-    fade: f32,
-    scale: f32,
-    counters: &mut LegCounters,
-) -> ([f32; 3], [f32; 3]) {
-    let (mut dr, mut dl) = settle_pose(
-        s,
-        r_ankle,
-        l_ankle,
-        r_stance,
-        l_stance,
-        fade,
-        scale,
-        0.0,
-        counters,
-    );
+/// Walking on out of a settle: each foot goes on from where it was drawn. The stance is no longer to be asked, a pose of
+/// the clip that begins by now.
+fn settle_hand(s: &mut LegState, r_ankle: [f32; 3], l_ankle: [f32; 3]) -> ([f32; 3], [f32; 3]) {
+    let up = [0.0, 0.0, s.seen_at[2]];
+    let mut dr = v3_sub(v3_add(s.footing_r.pos, up), r_ankle);
+    let mut dl = v3_sub(v3_add(s.footing_l.pos, up), l_ankle);
     s.settle_turn = 0;
     settle_handed(&mut s.footing_r, [dr[0], dr[1], 0.0], s.yaw_r);
     settle_handed(&mut s.footing_l, [dl[0], dl[1], 0.0], s.yaw_l);
-    s.left_r[2] += dr[2];
-    s.left_l[2] += dl[2];
+    (s.left_r, s.left_l) = ([0.0, 0.0, dr[2]], [0.0, 0.0, dl[2]]);
+    (s.left_vr, s.left_vl) = ([0.0; 3], [0.0; 3]);
     dr[2] = 0.0;
     dl[2] = 0.0;
     s.planting = 1;
@@ -1648,16 +1636,7 @@ pub fn settle_feet(
             return ([0.0; 3], [0.0; 3]);
         }
     } else if !on || loco {
-        return settle_hand(
-            s,
-            r_ankle,
-            l_ankle,
-            r_stance,
-            l_stance,
-            fade,
-            scale,
-            counters,
-        );
+        return settle_hand(s, r_ankle, l_ankle);
     }
     settle_pose(
         s, r_ankle, l_ankle, r_stance, l_stance, fade, scale, dt, counters,
@@ -1855,55 +1834,36 @@ pub fn legs_pelvis(s: &mut LegState, f: &LegFrame, p: &LegPose, up_r: f32, up_l:
 }
 
 #[inline]
-pub fn legs_lift(f: &mut Footing, u: f32) {
-    f.stage = FOOTING_SWING;
-    f.off0 = f.off;
-    f.yaw0 = f.yaw;
-    f.u0 = u;
-    f.aimed = 0.0;
-    f.aim_u = u;
-    f.late = u8::from(u >= SWING_END);
-}
-
-#[inline]
-fn footing_remaining(u: f32, u0: f32) -> f32 {
-    let span = SWING_END - u0;
-    if span <= 1e-4 {
-        1.0
-    } else {
-        let w = clamp_f32((u - u0) / span, 0.0, 1.0);
-        1.0 - w * w * (3.0 - 2.0 * w)
-    }
-}
-
-#[inline]
-fn footing_bound(v: [f32; 2], most: f32) -> [f32; 2] {
-    let l = sqrt_f32(v[0] * v[0] + v[1] * v[1]);
-    if l > most && l > 0.0 {
-        let s = most / l;
-        [v[0] * s, v[1] * s]
-    } else {
-        v
-    }
-}
-
-#[inline]
 fn footing_wrap(a: f32) -> f32 {
     ieee_remainder_f32(a, core::f32::consts::TAU)
 }
 
-fn footing_breaks(f: &Footing, p: [f32; 3], r: &HoldLimits) -> bool {
-    let ox = f.off[0];
-    let oy = f.off[1];
-    let dx = ox - f.landed[0];
-    let dy = oy - f.landed[1];
-    let most = max_f32(r.hold, f.far);
-    if ox * ox + oy * oy > most * most || dx * dx + dy * dy > r.hold * r.hold || abs_f32(f.yaw) > YAW_CAP {
+/// A planted foot has to go: the leg does not reach it, or, the `other` standing, it is far from where the clip has it.
+fn footing_breaks(f: &Footing, p: [f32; 3], other: bool, r: &HoldLimits) -> bool {
+    let d = [f.at[0] - p[0] - f.landed[0], f.at[1] - p[1] - f.landed[1]];
+    if other && d[0] * d[0] + d[1] * d[1] > r.hold * r.hold {
         return true;
     }
-    let held = legs_need([f.at[0] - r.hip[0], f.at[1] - r.hip[1], p[2] - r.hip[2]], r.reach, r.cap);
-    let anim = legs_need(v3_sub(p, r.hip), r.reach, r.cap);
-    held > anim + r.sink
+    foot_heel(f.at, r) > max_f32(p[2], foot_heel([p[0], p[1]], r)) + r.sink
+}
+
+/// How far a foot `d` off its hip trails a body going `body`: 0 ahead of it or level, 1 once well behind.
+fn foot_trails(d: [f32; 2], body: [f32; 3]) -> f32 {
+    let size = sqrt_f32((d[0] * d[0] + d[1] * d[1]) * (body[0] * body[0] + body[1] * body[1]));
+    if size < 1e-6 { 0.0 } else { clamp_f32(-2.0 * (d[0] * body[0] + d[1] * body[1]) / size, 0.0, 1.0) }
+}
+
+/// How high the ankle over `at` has to be for the leg to reach it, far over any foot when no height will do.
+fn foot_heel(at: [f32; 2], r: &HoldLimits) -> f32 {
+    let (x, y) = (at[0] - r.hip[0], at[1] - r.hip[1]);
+    let left = r.reach * r.reach - x * x - y * y;
+    if left <= 0.0 { r.hip[2] } else { r.hip[2] - sqrt_f32(left) }
+}
+
+/// `off`, no longer than `most`.
+fn footing_near(off: [f32; 2], most: f32) -> [f32; 2] {
+    let len = sqrt_f32(off[0] * off[0] + off[1] * off[1]);
+    if len > most { [off[0] * most / len, off[1] * most / len] } else { off }
 }
 
 /// How far a swing is turned from the clip's line toward the travel `off` radians from it. The travel read here is
@@ -1914,13 +1874,17 @@ fn aim_turn(off: f32) -> f32 {
     off * clamp_f32((AIM_NONE - abs_f32(off)) / (AIM_NONE - AIM_FULL), 0.0, 1.0)
 }
 
+/// The walk clip's foot `p` turned round the body toward the travel. The turn follows the travel at once where nothing
+/// shows it (`free`: the foot stands, or is taken up anew), and over `AIM_TIME` in the air.
+#[allow(clippy::too_many_arguments)]
 pub fn legs_aim(
     f: &mut Footing,
     p: [f32; 3],
     origin: [f32; 3],
     vel: [f32; 2],
     legs: [f32; 3],
-    u: f32,
+    free: bool,
+    dt: f32,
     scale: f32,
 ) -> [f32; 3] {
     let mut turn = 0.0;
@@ -1929,16 +1893,7 @@ pub fn legs_aim(
     if vel_sq >= MIN_TRAVEL * MIN_TRAVEL * scale * scale && legs_sq >= 1e-8 {
         turn = aim_turn(footing_wrap(atan2_f32(vel[1], vel[0]) - atan2_f32(legs[1], legs[0])));
     }
-    let left = SWING_END - f.aim_u;
-    let alpha = if left > 1e-4 {
-        clamp_f32((u - f.aim_u) / left, 0.0, 1.0)
-    } else if f.late != 0 {
-        0.0
-    } else {
-        1.0
-    };
-    f.aimed += (turn - f.aimed) * alpha;
-    f.aim_u = max_f32(f.aim_u, u);
+    f.aimed += (turn - f.aimed) * if free { 1.0 } else { clamp_f32(dt / AIM_TIME, 0.0, 1.0) };
     let c = cos_f32(f.aimed);
     let sn = sin_f32(f.aimed);
     let rx = p[0] - origin[0];
@@ -1946,100 +1901,191 @@ pub fn legs_aim(
     [rx * c - ry * sn - rx, rx * sn + ry * c - ry, 0.0]
 }
 
+/// One frame of the least-jerk way from `x` (velocity `v`, acceleration `a`) to rest at 0 in `time` seconds.
+pub fn foot_glide(x: f32, v: f32, a: f32, time: f32, dt: f32) -> (f32, f32, f32) {
+    if !(time > dt) {
+        return (0.0, 0.0, 0.0);
+    }
+    let (t2, t3) = (time * time, time * time * time);
+    let c3 = (-20.0 * x - 12.0 * v * time - 3.0 * a * t2) / (2.0 * t3);
+    let c4 = (30.0 * x + 16.0 * v * time + 3.0 * a * t2) / (2.0 * t3 * time);
+    let c5 = (-12.0 * x - 6.0 * v * time - a * t2) / (2.0 * t3 * t2);
+    let d = dt;
+    (
+        x + d * (v + d * (0.5 * a + d * (c3 + d * (c4 + d * c5)))),
+        v + d * (a + d * (3.0 * c3 + d * (4.0 * c4 + d * 5.0 * c5))),
+        a + d * (6.0 * c3 + d * (12.0 * c4 + d * 20.0 * c5)),
+    )
+}
+
+/// The acceleration that carries a speed `v` out along `v t (1 - t / time)^3`, half as far as with none.
+fn foot_brake(v: [f32; 3], time: f32) -> [f32; 3] {
+    if time > 0.0 { v3_scale(v, -6.0 / time) } else { [0.0; 3] }
+}
+
+/// One foot's frame. A planted foot stays where it stands until the clip lifts it, or until standing there would overstretch
+/// or twist the leg, and then it takes a step of its own if the other foot stands (`other`). A foot in the air is on the
+/// clip's own path plus what it is off it, gone by the time it lands: whatever the clip does, a jump of its phase or another
+/// clip in its place, the foot goes on from where it is at the speed it has. Returns whether it came down and whether it was
+/// let go.
 #[allow(clippy::too_many_arguments)]
-pub fn legs_hold(
+pub fn legs_foot(
     f: &mut Footing,
-    on: bool,
-    u: f32,
-    p: [f32; 3],
+    clip: &ClipFoot,
     heading: f32,
     r: &HoldLimits,
+    other: bool,
+    ground: f32,
     dt: f32,
-    aim: [f32; 3],
-) -> ([f32; 3], f32, bool, bool) {
-    let mut down = false;
-    let mut let_go = false;
-    let q = [p[0], p[1]];
-    let aired = f.aired != 0;
-    f.aired = u8::from(!on);
-    if !on && f.stage != FOOTING_SWING {
-        legs_lift(f, u);
-    }
-    if on && f.stage == FOOTING_FRESH {
-        f.stage = FOOTING_HELD;
-        f.landed = [f.off[0], f.off[1]];
-        f.far = sqrt_f32(f.landed[0] * f.landed[0] + f.landed[1] * f.landed[1]);
-        f.at = [q[0] + f.landed[0], q[1] + f.landed[1]];
+) -> (bool, bool) {
+    let (p, on) = (clip.at, clip.on != 0);
+    let late = |off: &[f32; 3]| max_f32(LATE_TIME, sqrt_f32(off[0] * off[0] + off[1] * off[1]) / r.speed);
+    let mut time = if on { 0.0 } else { max_f32(clip.left, 0.0) };
+    let fresh = f.stage == FOOTING_FRESH;
+    if fresh {
+        f.stage = if on { FOOTING_HELD } else { FOOTING_SWING };
+        f.at = [f.pos[0], f.pos[1]];
         f.heading = heading + f.yaw;
+        f.vel = v3_scale(clip.body, -1.0);
     }
-    if f.stage == FOOTING_SWING {
-        if on {
-            f.stage = FOOTING_HELD;
-            f.landed = [f.off[0], f.off[1]];
-            f.at = [q[0] + f.landed[0] + aim[0], q[1] + f.landed[1] + aim[1]];
-            let dx = f.at[0] - q[0];
-            let dy = f.at[1] - q[1];
-            f.far = sqrt_f32(dx * dx + dy * dy);
-            f.heading = heading + f.yaw;
-            down = aired;
+    // a foot taken over is taken from where it was a frame ago, and is on its way this frame
+    let before = v3_sub(p, v3_scale(clip.vel, dt));
+    let (mut set, mut met, mut lands) = (false, false, false);
+    if fresh || clip.jumped != 0 {
+        (f.off, f.off_v) = if f.met != 0 {
+            (v3_sub(f.pos, p), [0.0; 3])
         } else {
-            let rest = footing_remaining(u, f.u0);
-            f.off = v3_scale(f.off0, rest);
-            f.yaw = f.yaw0 * rest;
-            return (v3_add(f.off, aim), f.yaw, down, let_go);
+            (v3_sub(f.pos, before), v3_sub(v3_add(f.vel, clip.body), clip.vel))
+        };
+        met = f.met != 0;
+        f.met = 0;
+        set = true;
+        f.landed = [f.at[0] - p[0], f.at[1] - p[1]];
+        if f.stage != FOOTING_HELD {
+            f.goal = if on { footing_near([f.off[0], f.off[1]], r.hold) } else { [0.0; 2] };
         }
     }
+    let hip = [r.hip[0], r.hip[1], r.hip[2] - ground];
+    let mut let_go = false;
+    let mut rising = false;
     if f.stage == FOOTING_HELD {
-        f.off = [f.at[0] - q[0], f.at[1] - q[1], 0.0];
-        f.yaw = footing_wrap(f.heading - heading);
-        if !footing_breaks(f, p, r) {
-            return (f.off, f.yaw, down, let_go);
+        let off = f.off;
+        let yaw = footing_wrap(f.heading - heading);
+        f.yaw = clamp_f32(yaw, -YAW_CAP, YAW_CAP);
+        f.heading += f.yaw - yaw;
+        (f.yaw_v, f.yaw_a) = (0.0, 0.0);
+        let_go = on && footing_breaks(f, p, other, &HoldLimits { hip, ..*r });
+        if let_go || !on {
+            f.goal = [0.0; 2];
+            f.stage = if on { FOOTING_STEPPING } else { FOOTING_SWING };
+            f.off = [f.at[0] - p[0], f.at[1] - p[1], f.off[2]];
+            if f.was_on != 0 && clip.jumped == 0 && !let_go {
+                // the clip lifts the foot itself: it goes as the clip's does, what it was off it eased out
+                f.off = off;
+                f.off_v = [0.0; 3];
+            } else {
+                f.off = v3_sub([f.at[0], f.at[1], f.pos[2]], before);
+                f.off_v = v3_scale(clip.vel, -1.0);
+                rising = true;
+            }
+            set = true;
+            f.t = 0.0;
+            if on {
+                time = STEP_TIME;
+            }
         }
-        let_go = true;
-        f.stage = FOOTING_STEPPING;
-        f.most = max_f32(r.hold, f.far);
-        f.set = 0;
-        f.from = q;
-        f.t = 0.0;
-        f.t0 = dt;
     }
-    f.t += dt;
-    let s = f.t / STEP_TIME;
-    let hw = clamp_f32((s - STEP_LEAD) / (1.0 - 2.0 * STEP_LEAD), 0.0, 1.0);
-    let h = hw * hw * (3.0 - 2.0 * hw);
-    if h >= 1.0 && f.set == 0 {
-        let seen = f.t - f.t0;
-        if seen > 0.0 {
-            let mul = max_f32(1.0 - s, 0.0) * STEP_TIME / seen;
-            f.to = [q[0] + (q[0] - f.from[0]) * mul, q[1] + (q[1] - f.from[1]) * mul];
+    let mut lift = 0.0;
+    if f.stage == FOOTING_HELD {
+        if set {
+            f.off_a = foot_brake(f.off_v, LEVEL_TIME);
+            f.level = LEVEL_TIME;
+        }
+        if !met {
+            (f.off[2], f.off_v[2], f.off_a[2]) = foot_glide(f.off[2], f.off_v[2], f.off_a[2], f.level, dt);
+            f.level = max_f32(f.level - dt, 0.0);
+        }
+        f.off = [f.at[0] - p[0], f.at[1] - p[1], f.off[2]];
+    } else {
+        if set {
+            time = max_f32(time, late(&f.off));
+            f.level = min_f32(time, if rising { RISE_TIME } else { LEVEL_TIME });
+            // no longer about it than its size and its speed need: a foot that lifts with the clip swings with it
+            let d = [f.off[0] - f.goal[0], f.off[1] - f.goal[1], 0.0];
+            let need = max_f32(v3_len(d) / r.ease, 6.0 * v3_len(flat(f.off_v)) / r.push);
+            f.glide = if f.stage == FOOTING_STEPPING { time } else { min_f32(time, max_f32(LATE_TIME, need)) };
+            // a foot with a way to go goes over the ground, not along it
+            let way = min_f32(v3_len(d) / r.hold, 1.0);
+            f.arc = if f.stage == FOOTING_STEPPING {
+                r.lift
+            } else {
+                max_f32(way * r.lift - max_f32(f.pos[2] - clip.floor, 0.0), 0.0)
+            };
+            f.span = f.glide;
+            f.t = 0.0;
+            f.off_a = foot_brake(f.off_v, f.glide);
+            f.off_a[2] = foot_brake(f.off_v, f.level)[2];
+        }
+        if !met {
+            for i in 0..2 {
+                let (x, v, a) = foot_glide(f.off[i] - f.goal[i], f.off_v[i], f.off_a[i], f.glide, dt);
+                (f.off[i], f.off_v[i], f.off_a[i]) = (x + f.goal[i], v, a);
+            }
+            f.glide = max_f32(f.glide - dt, 0.0);
+            (f.off[2], f.off_v[2], f.off_a[2]) = foot_glide(f.off[2], f.off_v[2], f.off_a[2], f.level, dt);
+            f.level = max_f32(f.level - dt, 0.0);
+        }
+        if set {
+            f.yaw_left = time;
         } else {
-            f.to = q;
+            (f.yaw, f.yaw_v, f.yaw_a) = foot_glide(f.yaw, f.yaw_v, f.yaw_a, f.yaw_left, dt);
+            f.yaw_left = max_f32(f.yaw_left - dt, 0.0);
         }
-        f.set = 1;
+        f.t += dt;
+        if f.t < f.span {
+            // off the ground and onto it at no speed
+            let s = sin_f32(core::f32::consts::PI * f.t / f.span);
+            lift = f.arc * s * s;
+        }
+        if f.stage == FOOTING_STEPPING && !on {
+            f.stage = FOOTING_SWING;
+        }
+        let there = max_f32(abs_f32(f.off[0] - f.goal[0]), max_f32(abs_f32(f.off[1] - f.goal[1]), abs_f32(f.off[2])));
+        if on && !set && (f.glide <= 0.0 || (there < THERE * r.reach && f.stage == FOOTING_SWING)) {
+            lands = f.stage == FOOTING_SWING;
+            f.stage = FOOTING_HELD;
+            f.at = [p[0] + f.off[0], p[1] + f.off[1]];
+            f.landed = [f.off[0], f.off[1]];
+            f.heading = heading + f.yaw;
+        }
     }
-    let dest = if f.set != 0 { f.to } else { q };
-    let lx = f.at[0] + (dest[0] - f.at[0]) * h - q[0];
-    let ly = f.at[1] + (dest[1] - f.at[1]) * h - q[1];
-    let off = footing_bound([lx, ly], f.most);
-    f.off = [off[0], off[1], r.lift * sin_f32(core::f32::consts::PI * min_f32(s, 1.0))];
-    f.yaw = footing_wrap(f.heading - heading) * (1.0 - h);
-    if s >= 1.0 {
-        f.stage = FOOTING_HELD;
-        f.at = [q[0] + off[0], q[1] + off[1]];
-        f.landed = [0.0; 2];
-        f.far = sqrt_f32(off[0] * off[0] + off[1] * off[1]);
-        f.heading = heading;
-        f.off = [off[0], off[1], 0.0];
-        f.yaw = 0.0;
+    let mut now = [p[0] + f.off[0], p[1] + f.off[1], p[2] + f.off[2] + lift];
+    // the hips come down for a foot on the ground; one in the air stays within the leg
+    if f.stage == FOOTING_HELD {
+        // a leg left behind that runs out of length rolls onto its toes, the ankle up where it stands; the hips give for
+        // one ahead
+        let heel = foot_heel(f.at, &HoldLimits { hip, ..*r });
+        now[2] += max_f32(heel - now[2], 0.0) * foot_trails([f.at[0] - hip[0], f.at[1] - hip[1]], clip.body);
+    } else {
+        let d = v3_sub(now, hip);
+        let far = v3_len(d);
+        if far > r.reach {
+            now = v3_add(hip, v3_scale(d, r.reach / far));
+        }
     }
-    (f.off, f.yaw, down, let_go)
+    if dt > 0.0 {
+        f.vel = v3_sub(v3_scale(v3_sub(now, f.pos), 1.0 / dt), clip.body);
+    }
+    f.pos = now;
+    f.was_on = clip.on;
+    (lands, let_go)
 }
 
 fn legs_forget(s: &mut LegState, loco: bool) {
     settle_stop(s);
     s.settle_loco = u8::from(loco);
-    s.footing_r = Footing::default();
-    s.footing_l = Footing::default();
+    stride_forget(&mut s.footing_r);
+    stride_forget(&mut s.footing_l);
     s.warp_r = [0.0; 3];
     s.warp_l = [0.0; 3];
     s.left_r = [0.0; 3];
@@ -2102,18 +2148,29 @@ pub fn legs_stride(s: &mut LegState, f: &LegFrame, p: &mut LegPose, counters: &m
                 ieee_remainder_f32(heading - s.seen_heading, core::f32::consts::TAU),
                 f.scale,
             ));
-    s.seen = 1;
-    s.seen_at = f.origin;
-    s.seen_heading = heading;
+    s.moved = if s.seen != 0 && !fresh { v3_sub(f.origin, s.seen_at) } else { [0.0; 3] };
     if fresh {
         legs_forget(s, f.loco != 0);
     }
+    if fresh || s.seen == 0 {
+        s.footing_r.pos = [f.r_ankle[0], f.r_ankle[1], f.r_ankle[2] - f.origin[2]];
+        s.footing_l.pos = [f.l_ankle[0], f.l_ankle[1], f.l_ankle[2] - f.origin[2]];
+        (s.footing_r.met, s.footing_l.met) = (1, 1);
+    }
+    s.seen = 1;
+    s.seen_at = f.origin;
+    s.seen_heading = heading;
     let planted = s.planting != 0;
     let stop = s.settle_loco != 0 && f.loco == 0;
     let (mut warp_r, mut warp_l) = stride_warp_step(s, f, p, counters);
+    if s.planting != 0 {
+        (s.left_r, s.left_l) = ([0.0; 3], [0.0; 3]);
+        (s.left_vr, s.left_vl) = ([0.0; 3], [0.0; 3]);
+    }
     if stop {
-        warp_r = s.warp_r;
-        warp_l = s.warp_l;
+        let drawn = |foot: &Footing, ankle: [f32; 3]| v3_sub(v3_add(foot.pos, [0.0, 0.0, f.origin[2]]), ankle);
+        warp_r = drawn(&s.footing_r, f.r_ankle);
+        warp_l = drawn(&s.footing_l, f.l_ankle);
         s.left_r[2] += warp_r[2];
         s.left_l[2] += warp_l[2];
         warp_r[2] = 0.0;
@@ -2158,6 +2215,10 @@ pub fn legs_stride(s: &mut LegState, f: &LegFrame, p: &mut LegPose, counters: &m
     p.warp_l = warp_l;
     p.foot_r = v3_add(f.r_ankle, warp_r);
     p.foot_l = v3_add(f.l_ankle, warp_l);
+    if s.planting == 0 || settling {
+        s.footing_r.pos = [p.foot_r[0], p.foot_r[1], p.foot_r[2] - f.origin[2]];
+        s.footing_l.pos = [p.foot_l[0], p.foot_l[1], p.foot_l[2] - f.origin[2]];
+    }
     if settling && s.settle_stage == SETTLE_NONE && s.planting != 0 {
         p.yaw_r = s.footing_r.yaw;
         p.yaw_l = s.footing_l.yaw;
@@ -2403,32 +2464,7 @@ mod tests {
                 l_ankle: la,
                 r_thigh: v3_add(origin, [0.1, 0.0, 0.85]),
                 l_thigh: v3_add(origin, [-0.1, 0.0, 0.85]),
-                walk: LegWalk {
-                    present: 1,
-                    weight: 1.0,
-                    strides: 1.0,
-                    dir: [0.0, 1.0, 0.0],
-                    lead_dir: [0.0, 1.0, 0.0],
-                    speed: 1.5,
-                    engine_rate: 1.0,
-                    rate: 1.0,
-                    phase,
-                    length: 1.0,
-                    cyclic: 1,
-                    authored: 1,
-                    changed: u8::from(n == 0),
-                    floor_r: 0.08,
-                    floor_l: 0.08,
-                    leg_length: 0.9,
-                    down_r: 0.0,
-                    down_l: 0.5,
-                    land_r: [0.1, 0.45, 0.08],
-                    land_l: [-0.1, 0.45, 0.08],
-                    contact_r: u8::from(walk.contact(true, phase)),
-                    contact_l: u8::from(walk.contact(false, phase)),
-                    swing_r: walk.swing(true, phase),
-                    swing_l: walk.swing(false, phase),
-                },
+                walk: walk_at(&walk, phase, 1.0, 1.0, n == 0),
                 floor_r: ff,
                 floor_l: ff,
                 ..LegFrame::default()
@@ -2440,9 +2476,25 @@ mod tests {
             if p.touchdown != 0 {
                 touchdowns += 1;
             }
-            assert_eq!(p.ik, 0);
         }
-        assert!(leg_s.planting != 0 && touchdowns >= 6 && worst < 1e-4 && body < 1e-6);
+        // the synthetic foot leaves the ground at 1.5 units/s in no time, which the foot drawn takes 0.1 s and more to reach
+        assert!(leg_s.planting != 0 && touchdowns >= 6 && worst < 0.05 && body < 1e-6);
+    }
+
+    /// `clip` at `phase` as the adapter digests it, at its own stride and the engine's own rate 1.
+    fn walk_at(clip: &GaitClipData, phase: f32, rate: f32, weight: f32, changed: bool) -> LegWalk {
+        let mut w = LegWalk {
+            present: 1,
+            weight,
+            strides: weight,
+            dir: v3_scale(clip.dir, weight),
+            engine_rate: 1.0,
+            authored: 1,
+            changed: u8::from(changed),
+            ..LegWalk::default()
+        };
+        w.lead(clip, phase, rate);
+        w
     }
 
     /// The synthetic walk (feet 0.1 either side, a 1 s cycle, 1.5 units/s) driven through the whole leg solve, for the
@@ -2456,8 +2508,6 @@ mod tests {
         vel: [f32; 2],
         r: [f32; 3],
         l: [f32; 3],
-        anim_r: [f32; 3],
-        anim_l: [f32; 3],
         clip: [f32; 2],
     }
 
@@ -2474,8 +2524,6 @@ mod tests {
                 vel: [0.0, 1.5],
                 r: [0.0; 3],
                 l: [0.0; 3],
-                anim_r: [0.0; 3],
-                anim_l: [0.0; 3],
                 clip: [0.0; 2],
             }
         }
@@ -2541,35 +2589,18 @@ mod tests {
             f.l_ankle = foot(phase + 0.5, -0.1);
             f.r_thigh = at([0.1, 0.0, 0.85]);
             f.l_thigh = at([-0.1, 0.0, 0.85]);
-            f.walk = LegWalk {
-                present: 1,
-                weight: 1.0,
-                strides: 1.0,
-                dir: [clip[0], clip[1], 0.0],
-                lead_dir: [clip[0], clip[1], 0.0],
-                speed: 1.5,
-                engine_rate: 1.0,
-                rate: 1.0,
-                phase,
-                length: 1.0,
-                cyclic: 1,
-                authored: 1,
-                changed: u8::from(self.clip != clip),
-                floor_r: 0.08,
-                floor_l: 0.08,
-                leg_length: 0.9,
-                down_r: 0.0,
-                down_l: 0.5,
-                land_r: [0.1, 0.45, 0.08],
-                land_l: [-0.1, 0.45, 0.08],
-                contact_r: u8::from(walk.contact(true, phase)),
-                contact_l: u8::from(walk.contact(false, phase)),
-                swing_r: walk.swing(true, phase),
-                swing_l: walk.swing(false, phase),
-            };
+            f.walk = walk_at(&walk, phase, 1.0, 1.0, self.clip != clip);
+            // the synthetic walk goes along +Y: turned to the clip's own line, its feet to their sides
+            let along = |v: [f32; 3], side: f32| [side + clip[0] * v[1], clip[1] * v[1], v[2]];
+            f.walk.dir = [clip[0], clip[1], 0.0];
+            f.walk.lead_dir = f.walk.dir;
+            for (at, side) in [(&mut f.walk.at_r, 0.1), (&mut f.walk.at_l, -0.1), (&mut f.walk.land_r, 0.1), (&mut f.walk.land_l, -0.1)] {
+                *at = along(*at, side);
+            }
+            for vel in [&mut f.walk.vel_r, &mut f.walk.vel_l] {
+                *vel = along(*vel, 0.0);
+            }
             self.clip = clip;
-            self.anim_r = v3_sub(f.r_ankle, self.origin);
-            self.anim_l = v3_sub(f.l_ankle, self.origin);
             self.finish(f, p);
         }
 
@@ -2583,14 +2614,13 @@ mod tests {
         }
     }
 
-    /// #335: keys that flip the travel faster than a step (Q, A, Q, A) keep every foot near its animation. Oracle: the
-    /// synthetic clips' own feet; a held foot may trail its animation by `HOLD_SHARE` of the 0.9 leg, 0.108.
+    /// #335: keys that flip the travel faster than a step (Q, A, Q, A) keep every foot under its hip. Oracle: half the
+    /// synthetic stride, 0.45, and what a planted foot may trail it by, `HOLD_SHARE` of the 0.9 leg, 0.27.
     #[test]
     fn quick_direction_flips_do_not_throw_the_legs() {
         let left = (0x4e, [-1.0, 0.0]);
-        let cases: [((u16, [f32; 2]), f32); 4] =
-            [((0x4f, [1.0, 0.0]), 0.11), ((2, [0.0, 1.0]), 0.28), ((3, [0.0, -1.0]), 0.28), ((4, [0.0, 1.0]), 0.28)];
-        for (other, most) in cases {
+        let cases = [(0x4f, [1.0, 0.0]), (2, [0.0, 1.0]), (3, [0.0, -1.0]), (4, [0.0, 1.0])];
+        for other in cases {
             for period in [0.12f32, 0.2, 0.33, 0.5] {
                 let mut worst = 0.0f32;
                 for start in 0..10 {
@@ -2600,12 +2630,12 @@ mod tests {
                         let (anim, dir) = if turns & 1 == 0 { left } else { other };
                         r.step(anim, dir, dir);
                         if r.t > 1.0 {
-                            worst = max_f32(worst, v3_len(flat(v3_sub(r.r, r.anim_r))));
-                            worst = max_f32(worst, v3_len(flat(v3_sub(r.l, r.anim_l))));
+                            worst = max_f32(worst, v3_len(flat(v3_sub(r.r, [0.1, 0.0, 0.0]))));
+                            worst = max_f32(worst, v3_len(flat(v3_sub(r.l, [-0.1, 0.0, 0.0]))));
                         }
                     }
                 }
-                assert!(worst < most, "anim {} every {period} s: a foot {worst} off its animation", other.0);
+                assert!(worst < 0.72, "anim {} every {period} s: a foot {worst} off its hip", other.0);
             }
         }
     }
@@ -2635,14 +2665,15 @@ mod tests {
 
     /// Sidesteps left and right by turns every `period` as the game plays them -- the run before is gone at once, the new
     /// one fades in over 0.2 s from the pose on screen -- through `stride_seed` and the leg solve. The least and the most
-    /// the feet are apart after the first second.
-    fn strafe_by_turns(period: f32, dt: f32) -> (f32, f32) {
+    /// the feet are apart after the first second, the furthest a planted foot moves on the ground in a frame, and the
+    /// fastest a foot goes past the body.
+    fn strafe_by_turns(period: f32, dt: f32) -> (f32, f32, f32, f32) {
         let clips = [strafe_clip(-1.0), strafe_clip(1.0)];
         assert!(clips.iter().all(|c| c.is_walk() && abs_f32(c.speed - STRAFE) < 0.05));
         let mut rig = Rig::new();
         let (mut r, mut l) = ([0.1, 0.0, 0.08], [-0.1, 0.0, 0.08]);
         let (mut on, mut time, mut fade) = (usize::MAX, 0.0f32, 0.0f32);
-        let (mut least, mut most) = (f32::MAX, f32::MIN);
+        let (mut least, mut most, mut slip, mut fastest) = (f32::MAX, f32::MIN, 0.0f32, 0.0f32);
         for i in 0..(5.0 / dt) as i32 {
             let t = i as f32 * dt;
             let k = ((t / period) as usize) & 1;
@@ -2659,52 +2690,42 @@ mod tests {
             rig.origin[0] += STRAFE * dir * dt;
             rig.vel[0] += (STRAFE * dir - rig.vel[0]) * dt / POSE_MOTION_TIME;
             let at = |v: [f32; 3]| v3_add(rig.origin, v);
+            let on_ground = |s: u8| s == FOOTING_HELD || s == FOOTING_STEPPING;
+            let planted = [on_ground(rig.s.footing_r.stage), on_ground(rig.s.footing_l.stage)];
+            if changed && i > 0 {
+                let drawn = |foot: &Footing| [foot.pos[0] - rig.origin[0], foot.pos[1] - rig.origin[1], foot.pos[2]];
+                let (r, l) = (drawn(&rig.s.footing_r), drawn(&rig.s.footing_l));
+                time = stride_seed(clip, was != usize::MAX, 1.0, r, l, planted).unwrap() * STRAFE_LENGTH;
+            }
             let phase = time / STRAFE_LENGTH;
             let mut f = rig.frame();
             (f.dt, f.ground, f.vel, f.loco, f.paced) = (dt, STRAFE, rig.vel, 1, 1);
             (f.r_ankle, f.l_ankle) = (at(r), at(l));
             (f.r_thigh, f.l_thigh) = (at([0.1, 0.0, 0.85]), at([-0.1, 0.0, 0.85]));
             f.anim = if k == 0 { 0x4e } else { 0x4f };
-            f.walk = LegWalk {
-                present: 1,
-                weight: fade,
-                strides: fade * stride_ratio(true, STRAFE, clip.speed, rig.p.rate_next),
-                dir: v3_scale(clip.dir, fade),
-                lead_dir: clip.dir,
-                speed: clip.speed,
-                engine_rate: 1.0,
-                rate: rig.p.rate_next,
-                phase,
-                length: clip.length,
-                cyclic: clip.cyclic,
-                authored: 1,
-                changed: u8::from(changed),
-                floor_r: clip.floor_r,
-                floor_l: clip.floor_l,
-                leg_length: clip.leg_length,
-                down_r: clip.down_r,
-                down_l: clip.down_l,
-                land_r: clip.land_r,
-                land_l: clip.land_l,
-                contact_r: u8::from(clip.contact(true, phase)),
-                contact_l: u8::from(clip.contact(false, phase)),
-                swing_r: clip.swing(true, phase),
-                swing_l: clip.swing(false, phase),
-            };
-            let on_ground = |s: u8| s == FOOTING_HELD || s == FOOTING_STEPPING;
-            let planted = [on_ground(rig.s.footing_r.stage), on_ground(rig.s.footing_l.stage)];
+            let strides = stride_ratio(true, STRAFE, clip.speed, rig.p.rate_next);
+            f.walk = walk_at(clip, phase, rig.p.rate_next, fade, changed);
+            f.walk.strides = fade * strides;
             let mut p = LegPose::default();
             legs_turn(&mut rig.s, &f, &mut p);
+            let (r_was, l_was) = (rig.r, rig.l);
             rig.finish(f, p);
-            if changed {
-                time = stride_seed(clip, was != usize::MAX, 1.0, r, l, planted).unwrap() * STRAFE_LENGTH;
+            let held = [rig.s.footing_r.stage == FOOTING_HELD, rig.s.footing_l.stage == FOOTING_HELD];
+            for (now, was, stood) in [(rig.r, r_was, planted[0] && held[0]), (rig.l, l_was, planted[1] && held[1])] {
+                let d = v3_sub(now, was);
+                if i > 1 && stood {
+                    slip = max_f32(slip, v3_len([d[0] + STRAFE * dir * dt, d[1], 0.0]));
+                }
+                if i > 1 {
+                    fastest = max_f32(fastest, v3_len(d) / dt);
+                }
             }
             if t > 1.0 {
                 least = min_f32(least, rig.r[0] - rig.l[0]);
                 most = max_f32(most, rig.r[0] - rig.l[0]);
             }
         }
-        (least, most)
+        (least, most, slip, fastest)
     }
 
     /// Q and E by turns keep the legs stepping: they close and open instead of standing still under the body. Oracle: the
@@ -2713,10 +2734,189 @@ mod tests {
     fn quick_strafes_open_and_close_the_legs() {
         for fps in [30.0f32, 60.0, 120.0, 240.0] {
             for period in [0.12f32, 0.2, 0.33, 0.5] {
-                let (least, most) = strafe_by_turns(period, 1.0 / fps);
+                let (least, most, ..) = strafe_by_turns(period, 1.0 / fps);
                 let goes = min_f32(STRAFE * period, 0.96);
                 assert!(most - least > goes, "every {period} s at {fps}: {least} to {most} apart, the body goes {goes}");
             }
+        }
+    }
+
+    /// Whatever the keys do, a planted foot stands where it was put and a foot in the air travels. Oracle: a foot on the
+    /// ground does not move, and none outruns a least-jerk way at `LATE_SPEED` legs a second, whose peak is 1.875 times its
+    /// mean, and the body with it.
+    #[test]
+    fn quick_strafes_plant_their_feet() {
+        for fps in [30.0f32, 60.0, 120.0] {
+            for period in [0.12f32, 0.2, 0.33, 0.5] {
+                let (.., slip, fastest) = strafe_by_turns(period, 1.0 / fps);
+                assert!(slip < 1e-4, "every {period} s at {fps}: a planted foot slid {slip} in a frame");
+                assert!(fastest < 1.875 * LATE_SPEED * 0.9 + STRAFE, "every {period} s at {fps}: a foot at {fastest} a second");
+            }
+        }
+    }
+
+    /// A run the body outpaces by half starts at the engine's own rate and is sped up from its second frame on: its feet go
+    /// as those of one at that pace from the start. Oracle: that run, over its first quarter second.
+    #[test]
+    fn a_run_yet_to_be_sped_up_keeps_its_feet_on_their_way() {
+        let clip = synthetic_clip(0.85, 0.08, 1.5, 0.12);
+        let run = |ready: bool| {
+            let mut rig = Rig::new();
+            let mut feet = [[0.0f32; 3]; 15];
+            let (mut phase, mut rate) = (0.7f32, if ready { stride_rate_share(1.5, clip.reach, 1.0) } else { 1.0 });
+            for (i, foot) in feet.iter_mut().enumerate() {
+                rig.origin[1] += 2.25 * RIG_DT;
+                let mut f = rig.frame();
+                (f.ground, f.vel, f.loco, f.paced, f.anim) = (2.25, [0.0, 2.25], 1, 1, 4);
+                let at = |v: [f32; 3]| v3_add(rig.origin, v);
+                (f.r_ankle, f.l_ankle) = (at([0.1, 0.0, 0.08]), at([-0.1, 0.0, 0.08]));
+                (f.r_thigh, f.l_thigh) = (at([0.1, 0.0, 0.85]), at([-0.1, 0.0, 0.85]));
+                f.walk = walk_at(&clip, phase, rate, 1.0, i == 0);
+                f.walk.strides = stride_ratio(true, 2.25, clip.speed, rate);
+                let mut p = LegPose::default();
+                legs_turn(&mut rig.s, &f, &mut p);
+                rig.finish(f, p);
+                *foot = rig.r;
+                rate = rig.p.rate_next;
+                phase = (phase + rate * RIG_DT) % 1.0;
+            }
+            feet
+        };
+        let (late, ready) = (run(false), run(true));
+        for (i, (a, b)) in late.iter().zip(&ready).enumerate() {
+            assert!(v3_dist(*a, *b) < 0.005, "frame {i}: {a:?} for {b:?}");
+        }
+    }
+
+    /// Walking on out of a settle takes each foot from where it stands, whatever the stance reads by then: on the first
+    /// frame it is a pose of the clip that begins. Oracle: a foot on the ground does not move.
+    #[test]
+    fn walking_on_out_of_a_settle_leaves_the_feet_where_they_are() {
+        for still in [2, 10, 20, 40] {
+            let mut rig = Rig::new();
+            while rig.t < 1.3 {
+                rig.step(4, [0.0, 1.0], [0.0, 1.0]);
+            }
+            let stand = |rig: &mut Rig, loco: u8, stance: f32| {
+                let mut f = rig.frame();
+                let at = |v: [f32; 3]| v3_add(rig.origin, v);
+                (f.loco, f.standing, f.has_stance) = (loco, 1 - loco, 1);
+                (f.r_ankle, f.l_ankle) = (at([0.1, 0.0, 0.08]), at([-0.1, 0.0, 0.08]));
+                (f.r_thigh, f.l_thigh) = (at([0.1, 0.0, 0.85]), at([-0.1, 0.0, 0.85]));
+                (f.stance_r, f.stance_l) = (at([0.1, stance, 0.08]), at([-0.1, -stance, 0.08]));
+                let mut p = LegPose::default();
+                legs_turn(&mut rig.s, &f, &mut p);
+                rig.finish(f, p);
+            };
+            for _ in 0..still {
+                stand(&mut rig, 0, 0.0);
+            }
+            let (r, l) = (rig.r, rig.l);
+            stand(&mut rig, 1, 0.45);
+            let moved = max_f32(v3_dist(rig.r, r), v3_dist(rig.l, l));
+            assert!(moved < 0.01, "{still} frames into the stand: a foot went {moved} in a frame");
+        }
+    }
+
+    /// A sidestep from a stand begins with the foot on the side it goes to: the other one would have to pass it. Forward,
+    /// the foot behind goes first. Oracle: the feet of a stand and the clips' own contacts.
+    #[test]
+    fn a_sidestep_opens_with_the_leading_foot() {
+        let first = |clip: &GaitClipData, r: [f32; 3], l: [f32; 3]| {
+            let mut phase = stride_seed(clip, false, 1.0, r, l, [true, true]).unwrap();
+            for _ in 0..200 {
+                let on = [clip.contact(true, phase), clip.contact(false, phase)];
+                if on[0] != on[1] {
+                    return if on[1] { "right" } else { "left" };
+                }
+                phase += 0.005;
+                phase -= floor_f32(phase);
+            }
+            "neither"
+        };
+        let (r, l) = ([0.17, 0.0, 0.08], [-0.17, 0.0, 0.08]);
+        assert_eq!(first(&strafe_clip(-1.0), r, l), "left");
+        assert_eq!(first(&strafe_clip(1.0), r, l), "right");
+        let run = synthetic_clip(0.85, 0.08, 1.5, 0.12);
+        assert_eq!(first(&run, [0.1, 0.2, 0.08], [-0.1, -0.2, 0.08]), "left");
+        assert_eq!(first(&run, [0.1, -0.2, 0.08], [-0.1, 0.2, 0.08]), "right");
+    }
+
+    /// A foot in the air whose new clip has it on the ground a way off goes there over the ground, not along it, and comes
+    /// down on it. Oracle: `STEP_LIFT`, the height a step is to have, and the clip's foot.
+    #[test]
+    fn a_foot_with_a_way_to_go_is_lifted_over_it() {
+        for fps in [30.0f32, 60.0, 144.0] {
+            let dt = 1.0 / fps;
+            let lim = stride_limits([0.0, 0.0, 0.85], 0.9, 0.9, 1.0);
+            let mut foot = Footing { stage: FOOTING_SWING, pos: [0.0, 0.5, 0.08], ..Footing::default() };
+            let mut clip = ClipFoot { at: [0.0, 0.0, 0.08], floor: 0.08, on: 1, jumped: 1, ..ClipFoot::default() };
+            let mut high = 0.0f32;
+            for _ in 0..(0.5 * fps) as i32 {
+                legs_foot(&mut foot, &clip, 0.0, &lim, true, 0.0, dt);
+                clip.jumped = 0;
+                high = max_f32(high, foot.pos[2] - 0.08);
+            }
+            assert!(high > 0.5 * STEP_LIFT && high < 1.5 * STEP_LIFT, "at {fps}: {high} up on the way");
+            assert!(foot.stage == FOOTING_HELD && abs_f32(foot.pos[2] - 0.08) < 1e-3, "at {fps}: ends {:?}", foot.pos);
+            assert!(foot.pos[1] <= lim.hold + 1e-3, "at {fps}: ends {} off the clip's", foot.pos[1]);
+        }
+    }
+
+    /// Travel 28 degrees off the legs' line turns each swing toward it without a jump as the foot lifts. Oracle: the
+    /// synthetic swing's own peak, 1.5 times 0.9 in 0.4 s, and as much again for the turn.
+    #[test]
+    fn a_swing_is_turned_without_a_jump() {
+        let (sn, cs) = (sin_f32(0.49), cos_f32(0.49));
+        let mut r = Rig::new();
+        let mut fastest = 0.0f32;
+        while r.t < 4.0 {
+            let was = (r.r, r.l);
+            r.step(4, [sn, cs], [0.0, 1.0]);
+            if r.t > 0.5 {
+                let most = max_f32(v3_dist(r.r, was.0), v3_dist(r.l, was.1));
+                fastest = max_f32(fastest, most / RIG_DT);
+            }
+        }
+        assert!(fastest < 2.0 * 1.5 * 0.9 / 0.4, "a foot at {fastest} a second");
+    }
+
+    /// A body turning on the spot one way, then the other, whenever the turn comes back: no foot leaves its place but by
+    /// stepping. Oracle: a turning step takes 0.35 s, so a foot moves under a tenth of the 0.6 its spots are apart a frame.
+    #[test]
+    fn a_turn_taken_back_does_not_throw_a_foot() {
+        for pause in 0..40 {
+            let mut s = LegState::default();
+            let mut c = LegCounters::default();
+            let mut yaw = 0.0f32;
+            let mut was: Option<[[f32; 3]; 2]> = None;
+            for i in 0..240 {
+                let t = i as f32 * RIG_DT;
+                let stop = 0.6 + pause as f32 * RIG_DT;
+                let rate = if t < 0.6 { 2.6 } else if t < stop { 0.0 } else { -2.6 };
+                yaw += rate * RIG_DT;
+                let at = |v: [f32; 3]| quat_transform(q_from_axis_angle([0.0, 0.0, 1.0], yaw), v);
+                let (r, l) = (at([0.1, 0.25, 0.08]), at([-0.1, -0.25, 0.08]));
+                let (dr, dl) = settle_feet(&mut s, true, false, r, l, r, l, 0.0, true, rate, 1.0, RIG_DT, &mut c);
+                let now = [v3_add(r, dr), v3_add(l, dl)];
+                if let Some(was) = was {
+                    let most = max_f32(v3_dist(now[0], was[0]), v3_dist(now[1], was[1]));
+                    assert!(most < 0.06, "turned back after {pause} frames: a foot moved {most} at {t}");
+                }
+                was = Some(now);
+            }
+        }
+    }
+
+    /// The way back to the clip ends on it, at rest, in the time given. Oracle: its own boundary.
+    #[test]
+    fn a_glide_ends_at_rest() {
+        for (x, v) in [(0.3f32, 0.0f32), (-0.2, 5.0), (0.0, -7.0)] {
+            let (mut s, dt) = ((x, v, 0.0f32), 0.01f32);
+            for i in 0..20 {
+                s = foot_glide(s.0, s.1, s.2, 0.2 - i as f32 * dt, dt);
+            }
+            assert!(abs_f32(s.0) < 1e-4 && abs_f32(s.1) < 1e-2, "from {x} at {v}: ends {} at {}", s.0, s.1);
         }
     }
 

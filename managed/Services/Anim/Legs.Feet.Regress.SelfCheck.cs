@@ -11,89 +11,32 @@ internal static class LegsFeetRegress
     /// <summary>Runs every foot regression into <paramref name="check"/>.</summary>
     internal static void Run(Checker check)
     {
-        LetGoFollows(check);
         BoundedRuns(check);
-        AimedLetGo(check);
         Backward(check);
         BackwardParts(check);
     }
 
-    /// <summary>The farthest a foot of the synthetic 0.9 leg may be drawn off its warped animation, world units: 0.12 of
-    /// the leg, the share a hold may sit off it before it is let go, worked by hand.</summary>
+    /// <summary>The farthest a foot of the synthetic 0.9 leg is drawn off its warped animation on a run that never turns nor
+    /// jumps, world units: 0.12 of the leg.</summary>
     private const float Bound = 0.108f;
     /// <summary>World units of float rounding allowed past a bound.</summary>
     private const float Eps = 1e-4f;
 
-    /// <summary>A held foot whose animation point runs on at 4 units/s for 1 s at 120 fps: every hold it cannot keep is
-    /// let go, each step ends with the foot on its animation point as it is then, and no frame draws it further off than
-    /// <see cref="Bound"/>. Oracle: the hand-worked bound, and a step's end on the animation.</summary>
-    private static void LetGoFollows(Checker check)
-    {
-        const float Dt = 1f / 120f, Pace = 4f;
-        var r = new HoldLimits { Reach = 5f, Cap = 0.108f, Sink = 0.018f, Hold = Bound, Lift = 0.04f };
-        Footing f = default;
-        f.Stage = Footing.Swing;
-        f.Aired = true;
-        int lets = 0, steps = 0;
-        float worst = 0f, ended = 0f;
-        for (int n = 0; n < 120; n++)
-        {
-            float y = Pace * n * Dt;
-            r.Hip = new Vector3(0f, y, 0.85f);
-            byte was = f.Stage;
-            Vector3 off = Legs.Hold(ref f, true, 1f, new Vector3(0f, y, 0.08f), MathF.PI / 2f, r, Dt, out _, out _, out bool let);
-            float flat = new Vector2(off.X, off.Y).Length();
-            worst = MathF.Max(worst, flat);
-            if (let) lets++;
-            if (was == Footing.Stepping && f.Stage == Footing.Held) { steps++; ended = MathF.Max(ended, flat); }
-        }
-        check.Expect(lets >= 2 && steps >= 2 && ended < Eps && worst <= Bound + Eps,
-                     $"feet: a hold let go at run pace steps back onto the animation: {lets} let go, {steps} steps ended, worst {ended:0.0000} off at a step's end, worst {worst:0.0000} off any frame (bound {Bound})");
-    }
-
     /// <summary>The synthetic run 6 s on the rig, the pace ramping from the clip's own to 1.6 times it over 2 s and held,
-    /// straight ahead and along a hip-turned forward diagonal (whose swings are not aimed): no foot is drawn further off its
-    /// warped animation than <see cref="Bound"/>. Oracle: the hand-worked bound.</summary>
+    /// straight ahead and along a hip-turned forward diagonal: no foot is drawn further off its warped animation than
+    /// <see cref="Bound"/>, the diagonal from its second cycle on (in the first the hips turn over a foot that stands).
+    /// Oracle: the hand-worked bound.</summary>
     private static void BoundedRuns(Checker check)
     {
         float d = MathF.Sqrt(0.5f);
-        float ahead = Worst(4, false, new Vector2(0f, 1f)), diagonal = Worst(0x56, true, new Vector2(-d, d)); // not-an-offset: anim id
+        float ahead = Worst(4, false, new Vector2(0f, 1f), 0f), diagonal = Worst(0x56, true, new Vector2(-d, d), 1f); // not-an-offset: anim id
         check.Expect(ahead <= Bound + Eps && diagonal <= Bound + Eps,
                      $"feet: a ramping run keeps its feet within {Bound} of the animation: {ahead:0.0000} ahead, {diagonal:0.0000} diagonal");
     }
 
-    /// <summary>The synthetic run 4 s on the rig 28° off its legs' line, so each swing is aimed off the animation and
-    /// let go as it lands: on the frame after, still rising, the foot is drawn where it landed (within a millimetre), not
-    /// pulled toward the animation in a frame. Oracle: a step rises before it moves.</summary>
-    private static void AimedLetGo(Checker check)
-    {
-        var r = new LegRig();
-        const float Off = 28f * MathF.PI / 180f;
-        Vector2 way = LegRig.Speed * new Vector2(MathF.Sin(Off), MathF.Cos(Off));
-        int lets = 0;
-        float worst = 0f;
-        bool watch = false;
-        Vector2 landed = default;
-        while (r.Time < 4f)
-        {
-            byte was = r.S.FootingR.Stage;
-            r.Run(1f, 0x4f, false, way); // not-an-offset: anim id
-            Vector3 drawn = r.Drawn(true);
-            if (watch) { worst = MathF.Max(worst, Vector2.Distance(new Vector2(drawn.X, drawn.Y), landed)); watch = false; }
-            if (was == Footing.Swing && r.S.FootingR.Stage == Footing.Stepping)
-            {
-                lets++;
-                watch = true;
-                landed = new Vector2(drawn.X, drawn.Y);
-            }
-        }
-        check.Expect(lets >= 2 && worst < 1e-3f,
-                     $"feet: a foot let go as it lands sets off from where it landed: {lets} let go, moved {worst:0.0000} the frame after");
-    }
-
     /// <summary>The farthest either foot is drawn off its warped animation over a ramped run along <paramref name="way"/>
-    /// (model frame, unit).</summary>
-    private static float Worst(int anim, bool swapped, Vector2 way)
+    /// (model frame, unit), <paramref name="from"/> seconds in on.</summary>
+    private static float Worst(int anim, bool swapped, Vector2 way, float from)
     {
         var r = new LegRig();
         float worst = 0f;
@@ -101,7 +44,7 @@ internal static class LegsFeetRegress
         {
             float k = 1f + 0.6f * MathF.Min(r.Time / 2f, 1f);
             r.Run(k, anim, swapped, way * (k * LegRig.Speed));
-            worst = MathF.Max(worst, MathF.Max(Flat(r.S.FootingR.Off), Flat(r.S.FootingL.Off)));
+            if (r.Time > from) worst = MathF.Max(worst, MathF.Max(Flat(r.S.FootingR.Off), Flat(r.S.FootingL.Off)));
         }
         return worst;
     }
@@ -155,7 +98,7 @@ internal static class LegsFeetRegress
                 w.S.FootingR.At += new Vector2(0.05f, 0f);
                 nudged = true;
             }
-            if (nudged && !on && wasOn && landedOff < 0f) carried = Flat(w.S.FootingR.Off0);
+            if (nudged && !on && wasOn && landedOff < 0f) carried = Flat(w.S.FootingR.Off);
             if (nudged && on && !wasOn && landedOff < 0f) landedOff = Flat(w.S.FootingR.Off);
             wasOn = on;
         }
@@ -206,16 +149,7 @@ internal static class LegsFeetRegress
             f.LAnkle = Origin + GaitClip.SyntheticFoot(Q + 0.5f, -LegRig.Side, LegRig.Floor, LegRig.Speed, LegRig.SwingLift);
             f.FloorR = LegRig.Flat(0f);
             f.FloorL = LegRig.Flat(0f);
-            f.Walk = new LegWalk
-            {
-                Present = true, Weight = 1f, Strides = Math.Clamp(Pace / MathF.Abs(rate), StrideWarp.WarpMin, StrideWarp.WarpMax),
-                Dir = Vector3.UnitY, LeadDir = Vector3.UnitY, Speed = LegRig.Speed, EngineRate = Engine, Rate = rate, Phase = Q,
-                Length = 1f, Cyclic = true, Authored = true, Changed = _first, FloorR = LegRig.Floor, FloorL = LegRig.Floor,
-                LegLength = LegRig.LegLength, DownR = 0f, DownL = 0.5f,
-                LandR = new Vector3(LegRig.Side, LegRig.Speed * LegRig.Stance * 0.5f, LegRig.Floor),
-                LandL = new Vector3(-LegRig.Side, LegRig.Speed * LegRig.Stance * 0.5f, LegRig.Floor),
-                ContactR = On(Q), ContactL = On(Q + 0.5f), SwingR = Swing(Q), SwingL = Swing(Q + 0.5f),
-            };
+            f.Walk = LegRig.Digest(Q, rate, Engine, Math.Clamp(Pace / MathF.Abs(rate), StrideWarp.WarpMin, StrideWarp.WarpMax), _first);
             Legs.Step(ref S, f, out P);
             RateNext = P.RateNext;
             _first = false;
