@@ -29,7 +29,7 @@ public static class ObjectBridge
     public static System.Func<DbId, string>? ObjectName;
 
     /// <summary>The object's ADJUSTED scale -- what <c>Gob::GetAdjustedScale</c> (CAurObject vtbl +0x2d8)
-    /// answers, which is the object's own scale folded with its attachment chain's.
+    /// answers: the object's own scale and visual transform, with nothing of what it is attached to.
     /// <c>Scene::GetObjectScale</c> @0x55e240 is nothing but a tail-call to it, so the scene slot must ask the
     /// object rather than read the raw column. Set by seam-obj.</summary>
     public static System.Func<DbId, float>? ObjectAdjustedScale;

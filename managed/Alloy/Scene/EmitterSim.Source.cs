@@ -93,8 +93,8 @@ internal struct Emitter
     internal Quat OwnerRot;
     /// <summary>Is the owner forcing animation while the scene is not animating?</summary>
     internal bool ForceAnimated;
-    /// <summary>The owner's adjusted scale, which every spawn extent is measured in. One without an owner is
-    /// unscaled.</summary>
+    /// <summary>The scale sprites and spawn extents are measured in: the one that placed the emitter on its object
+    /// (<see cref="EmitterSim.PlacedScale"/>). One without an owner is unscaled.</summary>
     internal float Scale;
     /// <summary>The emitter part's own scale -- the lightning zigzag's amplitude is measured in it.</summary>
     internal float PartScale;
@@ -183,12 +183,20 @@ internal static unsafe partial class EmitterSim
         e.SizeStartY = Ch1(rest, b, ChSizeStartY);
         e.SizeEndY = Ch1(rest, b, ChSizeEndY);
 
-        e.Scale = ObjectBridge.ObjectAdjustedScale?.Invoke(obj) ?? SceneDb.ObjScale[o];
-        if (e.Scale <= 0f) e.Scale = 1f;
+        e.Scale = PlacedScale(o);
         e.Faded = IsPartFaded(part);
         e.M.Pos = new Vector3(w.M41, w.M42, w.M43);
         if (type == 1) e.M.Orient = RotationOf(in w);
         return true;
+    }
+
+    /// <summary>Object <paramref name="o"/>'s composed scale, its wearer's included: what multiplied the emitter's offset
+    /// into <see cref="SceneDb.PartWorld"/>. The engine leaves the wearer's visual scale out of a particle's place and
+    /// size alike; CX has it in the place, so a size without it pulls a lightsaber's blade off its hilt.</summary>
+    internal static float PlacedScale(int o)
+    {
+        float s = DbAnim.ScaleOf(in SceneDb.ObjWorld[o]);
+        return s > 0f ? s : 1f;
     }
 
     /// <summary>Fill a snapshot from the scene database -- <see cref="EmitterDef"/>, the node's rest keys
@@ -361,8 +369,7 @@ internal static unsafe partial class EmitterSim
         e.ForceAnimated = false;
         if (d.IsChunk || mode == ModeLightning || e.SpawnX != 0f || e.SpawnY != 0f)
         {
-            e.Scale = ObjectBridge.ObjectAdjustedScale?.Invoke(obj) ?? SceneDb.ObjScale[o];
-            if (e.Scale <= 0f) e.Scale = 1f;
+            e.Scale = PlacedScale(o);
         }
         else
         {
@@ -467,8 +474,7 @@ internal static unsafe partial class EmitterSim
         e.OwnerPos = ow.Translation;
         e.OwnerRot = SceneDb.ObjRot[o];
         e.ForceAnimated = false;
-        e.Scale = ObjectBridge.ObjectAdjustedScale?.Invoke(obj) ?? SceneDb.ObjScale[o];
-        if (e.Scale <= 0f) e.Scale = 1f;
+        e.Scale = PlacedScale(o);
         e.PartScale = SceneDb.PartScale[part] > 0f ? SceneDb.PartScale[part] : 1f;
         // PartEmitter::AnimateParticles @0x5ac660 exits while the owning TileData's reveal (+0xc8) is below 1;
         // PartFade (roof fade) and PartReveal (fog of war) were split into separate columns, so check both.
