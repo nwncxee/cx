@@ -166,6 +166,34 @@ fn residency_memory_and_cache() {
 }
 
 #[test]
+fn a_readback_is_asked_for_smaller_until_the_least() {
+    const LEAST: i64 = 64 << 10;
+    // 16 MiB refused all the way: eight halvings reach 64 KiB, and that refusal is the last
+    let mut asks = [0i64; 16];
+    let (mut n, mut ask) = (0, 16 << 20);
+    while ask != 0 {
+        asks[n] = ask;
+        n += 1;
+        ask = vk_readback_next_ask(ask, LEAST);
+    }
+    assert_eq!((n, asks[1], asks[n - 1]), (9, 8 << 20, LEAST));
+    assert_eq!(vk_readback_next_ask(100 << 10, LEAST), LEAST);
+    assert_eq!(vk_readback_next_ask(1024, 1024), 0);
+    assert_eq!(vk_readback_next_ask(1024, 0), 0);
+    assert_eq!(vk_readback_next_ask(i64::MAX, 1), i64::MAX / 2);
+}
+
+#[test]
+fn a_readback_piece_takes_whole_rows_that_fit() {
+    assert_eq!(vk_readback_rows(8192, 2048, 64 << 10), 8);
+    assert_eq!(vk_readback_rows(8192, 3, 64 << 10), 3);
+    assert_eq!(vk_readback_rows(8192, 2048, 8191), 0);
+    assert_eq!(vk_readback_rows(8192, 0, 64 << 10), 0);
+    assert_eq!(vk_readback_rows(0, 4, 64 << 10), 0);
+    assert_eq!(vk_readback_rows(1, i32::MAX, i64::MAX), i32::MAX);
+}
+
+#[test]
 fn timing_tally_stall_and_depth_range() {
     let mut ts = PassTsState::default();
     let b0 = vk_pass_ts_begin(2, true, &mut ts);

@@ -309,6 +309,11 @@ pub fn buf_create(dev: &Device, desc: &BufferDescFfi, label: &str, last_try: boo
     dev.game("buf_create", |sh, b| buffers::create(sh, b, desc, label, last_try))
 }
 
+/// A readback buffer of `want` bytes or the largest half of it, down to `least`, that has room, with its size.
+pub fn buf_create_readback(dev: &Device, want: i64, least: i64, label: &str) -> Outcome<(BufferId, i64)> {
+    dev.game("buf_create_readback", |sh, b| buffers::create_readback(sh, b, want, least, label))
+}
+
 /// Destroys a buffer.
 pub fn buf_destroy(dev: &Device, id: BufferId) -> Outcome<()> {
     dev.game("buf_destroy", |sh, b| buffers::destroy(sh, b, id))

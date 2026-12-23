@@ -3,7 +3,7 @@
 use alloc::string::String;
 use ash::vk;
 use cx_core::graphics::vk::backend::{
-    vk_buffer_is_high_priority, vk_buffer_overflow_policy, vk_is_no_room_result, OVERFLOW_SYSTEM_RAM,
+    vk_buffer_is_high_priority, vk_buffer_overflow_policy, vk_is_no_room_result, vk_readback_next_ask, OVERFLOW_SYSTEM_RAM,
 };
 use cx_core::graphics::vk::staging::STAGING_BLOCK_BYTES;
 
@@ -106,6 +106,8 @@ pub(crate) fn create(sh: &Shared, b: &mut Backend, desc: &BufferDescFfi, label: 
         usage |= vk::BufferUsageFlags::TRANSFER_SRC;
         match host_buffer(sh, size, usage) {
             Ok(m) => m,
+            // not the last try: a smaller one may be asked for next ([`create_readback`])
+            Err(r) if !last_try && vk_is_no_room_result(r.as_raw()) => return Err(Refusal::NoRoom),
             Err(r) => {
                 let k = if vk_is_no_room_result(r.as_raw()) { Refusal::NoRoom } else { Refusal::Driver };
                 return Err(b.faults.note(k, format_args!("readback buffer {label}: VMA refused {bytes} bytes")));
@@ -169,6 +171,25 @@ pub(crate) fn create(sh: &Shared, b: &mut Backend, desc: &BufferDescFfi, label: 
         update::queue_zero(b, id);
     }
     Ok(id)
+}
+
+/// A copy-target readback buffer of `want` bytes, or the largest of its halves down to `least` that has room, and
+/// the bytes it holds. `NoRoom`, not logged, when `least` was refused too: the caller goes on without the read.
+pub(crate) fn create_readback(sh: &Shared, b: &mut Backend, want: i64, least: i64, label: &str) -> Outcome<(BufferId, i64)> {
+    let mut bytes = want;
+    loop {
+        let desc = BufferDescFfi { bytes, usage: BufferUse::COPY_DST.bits(), memory: MemoryKind::Readback as u8, _pad: [0; 6] };
+        match create(sh, b, &desc, label, false) {
+            Ok(id) => return Ok((id, bytes)),
+            Err(Refusal::NoRoom) => {
+                bytes = vk_readback_next_ask(bytes, least);
+                if bytes == 0 {
+                    return Err(Refusal::NoRoom);
+                }
+            }
+            Err(e) => return Err(e),
+        }
+    }
 }
 
 /// Destroys a buffer: it retires behind the next submit (which may carry a list recorded before this call) and

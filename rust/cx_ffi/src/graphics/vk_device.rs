@@ -46,7 +46,8 @@
 //! `cxrs_vk_buf_create`/`cxrs_vk_img_create` refuse with `NoRoom` (status 8 via last refusal) and record the
 //! bytes wanted (`cxrs_vk_res_evict_wanted`). The shim evicts with `cxrs_vk_img_destroy_now` and retries;
 //! when nothing more can be evicted it retries once with `last_try` 1, which may place the resource in
-//! system RAM. Rust never calls back to evict.
+//! system RAM. Rust never calls back to evict. Buffers the CPU reads or writes stay out of it: the shim creates them
+//! with `last_try` 1, and an eviction reads back through `cxrs_vk_buf_create_readback`.
 
 use alloc::boxed::Box;
 use core::mem::size_of;
@@ -656,6 +657,36 @@ pub unsafe extern "C" fn cxrs_vk_buf_create(
         return 0;
     };
     id_or_zero(api::buf_create(d, &desc[0], label, last_try != 0), |id| id.0)
+}
+
+/// Creates a readback buffer of `want` bytes, or the largest of its halves down to `least` that has room, and writes
+/// its size to `out_bytes`; 0 when refused (for want of room: without a log line). It never follows the no-room
+/// protocol: an eviction is what asks for one. **Thread:** game.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_vk_buf_create_readback(
+    dev: *const Device,
+    want: i64,
+    least: i64,
+    label: *const u8,
+    label_len: usize,
+    out_bytes: *mut i64,
+) -> u32 {
+    let d = dev_or!(dev, 0);
+    let (Some(out), Some(label)) = (unsafe { slice_out(out_bytes, 1) }, unsafe { str_in(label, label_len) }) else {
+        return 0;
+    };
+    out[0] = 0;
+    id_or_zero(api::buf_create_readback(d, want, least, label), |(id, bytes)| {
+        out[0] = bytes;
+        id.0
+    })
+}
+
+/// Rows of `row_bytes` the next readback piece takes of the `rows_left` of an image level, with `room` bytes left in
+/// the buffer.
+#[unsafe(no_mangle)]
+pub extern "C" fn cxrs_vk_buf_readback_rows(row_bytes: i64, rows_left: i32, room: i64) -> i32 {
+    cx_core::graphics::vk::backend::vk_readback_rows(row_bytes, rows_left, room)
 }
 
 /// Destroys a buffer. **Thread:** game.

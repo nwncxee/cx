@@ -118,6 +118,50 @@ pub const fn vk_next_move_back_frame(frame: i64) -> i64 {
     }
 }
 
+/// The size of the readback to ask for after one of `asked` bytes found no room: half of it, never under `least`.
+/// 0 when `least` itself was refused, so a caller asks a bounded number of times.
+#[inline]
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
+    ensures
+        asked <= least || least <= 0 ==> r == 0,
+        asked > least && least > 0 ==> least <= r < asked,
+))]
+pub const fn vk_readback_next_ask(asked: i64, least: i64) -> i64 {
+    if least <= 0 || asked <= least {
+        0
+    } else if asked / 2 > least {
+        asked / 2
+    } else {
+        least
+    }
+}
+
+/// Rows of an image level, `row_bytes` each (a row of blocks for a compressed format), that the next readback
+/// piece takes: what is left of the level, or as many as `room` holds.
+#[inline]
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
+    ensures
+        row_bytes <= 0 || rows_left <= 0 || room < row_bytes ==> r == 0,
+        row_bytes > 0 && rows_left > 0 && room >= row_bytes ==> 1 <= r <= rows_left,
+        r > 0 ==> r <= room / row_bytes,
+))]
+pub const fn vk_readback_rows(row_bytes: i64, rows_left: i32, room: i64) -> i32 {
+    if row_bytes <= 0 || rows_left <= 0 || room < row_bytes {
+        return 0;
+    }
+    let fit = room / row_bytes;
+    #[cfg(verus_keep_ghost)]
+    proof! {
+        assert(fit >= 1) by(nonlinear_arith)
+            requires fit == room / row_bytes, room >= row_bytes, row_bytes > 0;
+    }
+    if fit < rows_left as i64 {
+        fit as i32
+    } else {
+        rows_left
+    }
+}
+
 /// True when every device-local memory type is also host-visible (integrated / unified memory)
 /// (`VkBackend.UnifiedMemory`).
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
