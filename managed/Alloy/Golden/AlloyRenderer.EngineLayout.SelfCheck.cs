@@ -20,7 +20,7 @@ public sealed unsafe partial class AlloyRenderer
             {
                 VkBackend.Adopt(new VkNative.DeviceFeaturesFfi { ScalarBlocks = has });
                 check.Expect(VulkanToolchain.ScalarBlocks == (has != 0), $"a device {(has != 0 ? "with" : "without")} scalarBlockLayout has its blocks laid out so");
-                int bytes = EngineBytes, staged = EngineBlockBytes(default).Length;
+                int bytes = EngineBytes, staged = RustHost.EngineBlockBytes(default, VulkanToolchain.ScalarBlocks).Length;
                 check.Expect(bytes == staged && (has != 0 ? bytes < 4096 : bytes > 10240), $"...and {bytes} B of engine block, {staged} B of it staged");
             }
         }

@@ -73,7 +73,7 @@ fn load_vec(s: &mut GuiState, dev: &FakeDevice, id: u32, a: &str, b: &str, sampl
 fn begun(dev: &FakeDevice, views: &[GuiView]) -> GuiState {
     let mut s = GuiState::fresh(0);
     assert_eq!(load(&mut s, dev, PROG_GUI, "uBoneStart", "uGamma", &["uTex"]), 0);
-    assert_eq!(s.begin(dev, &frame(), views, &[]), status::READY);
+    assert_eq!(s.begin(dev, &frame(), views, &EngineTerms::zeroed()), status::READY);
     s
 }
 
@@ -176,7 +176,7 @@ fn nothing_records_before_a_flush_begins() {
     let mut s = GuiState::fresh(0);
     let o = record(&mut s, &dev, &[layer(0, VIEW_SCREEN, 0, 1)], &mut [draw(1)]);
     assert_eq!(o.status, status::BAD_SLOT);
-    assert_eq!(s.begin(&dev, &GuiFrame::default(), &[], &[]), status::BAD_SLOT);
+    assert_eq!(s.begin(&dev, &GuiFrame::default(), &[], &EngineTerms::zeroed()), status::BAD_SLOT);
 }
 
 #[test]
@@ -280,7 +280,7 @@ fn a_model_view_with_translucent_draws_is_solved_over_black_and_white() {
     dd.opaque("sampler2D", "uWhite", 1, BIND_SAMPLED);
     let fs = module(LOOSE_AT, &[T_VEC4], &[0]);
     assert_eq!(s.load(&dev, PROG_SOLVE, &dd.source(&bare(), &fs), false, true), 0);
-    assert_eq!(s.begin(&dev, &frame(), &[view], &[]), status::READY);
+    assert_eq!(s.begin(&dev, &frame(), &[view], &EngineTerms::zeroed()), status::READY);
     let o = record(&mut s, &dev, &[l], &mut [d]);
     assert_eq!(o.drawn, 2);
     let v = seen(&o);

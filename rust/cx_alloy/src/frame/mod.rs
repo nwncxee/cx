@@ -3,3 +3,4 @@
 //! **Thread:** the game's.
 
 pub mod arena;
+pub mod engine;

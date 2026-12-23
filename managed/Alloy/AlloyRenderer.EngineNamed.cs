@@ -25,17 +25,8 @@ internal struct WindLane
     private float _e;
 }
 
-/// <summary>One <c>windPointSources*</c> array under std140, which pads every element out to a whole vec4. A float
-/// array's lane uses <c>.X</c>, the position array's <c>.XYZ</c>.</summary>
-[InlineArray(AlloyRenderer.MaxWindUniforms)]
-internal struct WindPadLane
-{
-    private Vector4 _e;
-}
-
 /// <summary>Everything the <c>CxEngine</c> block holds past the wind lanes -- the mouse, the noise handle, the module
-/// calendar, the frame counter and the weather. Every member is four-byte aligned and lands at the same offset within
-/// this run under either block layout, so both staging structs share it.</summary>
+/// calendar, the frame counter and the weather. Every member is four-byte aligned.</summary>
 internal struct EngineTail
 {
     public Int2 Mouse;
@@ -45,20 +36,12 @@ internal struct EngineTail
     public float IntoTransition, TransitionTime, WeatherDensity;
 }
 
-/// <summary>The <c>CxEngine</c> block (<c>cx_envblk.glsl</c>) as std140 lays it out: the scene terms the engine's own
-/// <c>SetUniforms</c> hands every program by NAME and only a content stage reads -- the module calendar, the frame
-/// counter, the weather kind, the mouse, the wind's point sources, the engine's projection and the solid-noise
-/// handle. A device without <c>scalarBlockLayout</c> reads the block from here, every other from
-/// <see cref="EngineBlockPacked"/> (<see cref="VulkanToolchain.ScalarBlocks"/>).</summary>
-internal struct EngineBlock
-{
-    public Matrix4x4 Proj, View, ViewInv;
-    public WindPadLane Pos, Radius, Duration, Intensity, Remaining;
-    public EngineTail Tail;
-}
-
-/// <summary>The same block as scalar block layout lays it out, which is what the frame fills on the CPU side: the five parallel wind
-/// lanes hold 512 B of data each instead of 2 KB, and the block is about 3.7 KB rather than 10.3 KB.</summary>
+/// <summary>The <c>CxEngine</c> block (<c>cx_envblk.glsl</c>): the scene terms the engine's own <c>SetUniforms</c> hands
+/// every program by NAME and only a content stage reads -- the module calendar, the frame counter, the weather kind, the
+/// mouse, the wind's point sources, the engine's projection and the solid-noise handle. Filled as the scalar block layout
+/// lays it out, matching <c>cx_alloy::frame::engine::EngineTerms</c> (3848 bytes); Rust makes of it what the device's
+/// stages read.</summary>
+[StructLayout(LayoutKind.Sequential)]
 internal struct EngineBlockPacked
 {
     public Matrix4x4 Proj, View, ViewInv;
@@ -66,32 +49,17 @@ internal struct EngineBlockPacked
     public WindLane Radius, Duration, Intensity, Remaining;
     public EngineTail Tail;
 
-    /// <summary>The filled block as a std140 shader reads it: each wind lane element padded out to a
-    /// whole vec4.</summary>
-    internal static void ToStd140(in EngineBlockPacked src, ref EngineBlock dst)
-    {
-        dst.Proj = src.Proj;
-        dst.View = src.View;
-        dst.ViewInv = src.ViewInv;
-        for (int i = 0; i < AlloyRenderer.MaxWindUniforms; i++)
-        {
-            dst.Pos[i] = new Vector4(src.Pos[i], 0f);
-            dst.Radius[i] = new Vector4(src.Radius[i], 0f, 0f, 0f);
-            dst.Duration[i] = new Vector4(src.Duration[i], 0f, 0f, 0f);
-            dst.Intensity[i] = new Vector4(src.Intensity[i], 0f, 0f, 0f);
-            dst.Remaining[i] = new Vector4(src.Remaining[i], 0f, 0f, 0f);
-        }
-        dst.Tail = src.Tail;
-    }
+    /// <summary>The block's size in std140, which pads every wind lane element out to a whole vec4.</summary>
+    internal const int Std140Bytes = 10504;   // not-an-offset: a size
 
-    /// <summary>The GLSL against both staging structs, under both layouts a device may hand the block. A member
-    /// moved in either file stages every term after it into its neighbour -- a stage would read the calendar out of
-    /// the wind.</summary>
+    /// <summary>The GLSL against the struct the frame fills and against what Rust makes of it in std140. A member moved in
+    /// any of the three stages every term after it into its neighbour -- a stage would read the calendar out of the
+    /// wind.</summary>
     internal static void Pin(Checker check)
     {
         string src = ShaderSource.Get("cx_envblk.glsl");
         var b = default(EngineBlockPacked);
-        Std140.Pin(check, src, "CxEngine", UboSlots.Engine, Unsafe.SizeOf<EngineBlockPacked>(),
+        (string Name, int Offset)[] pins =
         [
             ("uEngProj", Std140.At(ref b, ref b.Proj)),
             ("uEngView", Std140.At(ref b, ref b.View)),
@@ -100,18 +68,19 @@ internal struct EngineBlockPacked
             ("uWindDuration", Std140.At(ref b, ref b.Duration)), ("uWindIntensity", Std140.At(ref b, ref b.Intensity)),
             ("uWindRemain", Std140.At(ref b, ref b.Remaining)),
             .. TailPins(Std140.At(ref b, ref b.Tail), ref b.Tail),
-        ], BlockLayout.Scalar);
-        var p = default(EngineBlock);
-        Std140.Pin(check, src, "CxEngine", UboSlots.Engine, Unsafe.SizeOf<EngineBlock>(),
-        [
-            ("uEngProj", Std140.At(ref p, ref p.Proj)),
-            ("uEngView", Std140.At(ref p, ref p.View)),
-            ("uEngViewInv", Std140.At(ref p, ref p.ViewInv)),
-            ("uWindPos", Std140.At(ref p, ref p.Pos)), ("uWindRadius", Std140.At(ref p, ref p.Radius)),
-            ("uWindDuration", Std140.At(ref p, ref p.Duration)), ("uWindIntensity", Std140.At(ref p, ref p.Intensity)),
-            ("uWindRemain", Std140.At(ref p, ref p.Remaining)),
-            .. TailPins(Std140.At(ref p, ref p.Tail), ref p.Tail),
-        ]);
+        ];
+        Std140.Pin(check, src, "CxEngine", UboSlots.Engine, Unsafe.SizeOf<EngineBlockPacked>(), pins, BlockLayout.Scalar);
+        Std140.Pin(check, src, "CxEngine", UboSlots.Engine, Std140Bytes, Array.ConvertAll(pins, p => (p.Name, Widened(p.Offset))));
+        check.Expect(Widened(pins[3].Offset + 12) - Widened(pins[3].Offset) == 16 && Widened(pins[7].Offset + 4) - Widened(pins[7].Offset) == 16,
+            "a wind lane's elements are a vec4 apart in std140");
+    }
+
+    /// <summary>Where Rust puts the four bytes the filled block has at <paramref name="at"/> in std140; -1 for nowhere.</summary>
+    private static int Widened(int at)
+    {
+        var b = default(EngineBlockPacked);
+        MemoryMarshal.Write(MemoryMarshal.AsBytes(new Span<EngineBlockPacked>(ref b))[at..], 0x5A5A5A5A);   // not-an-offset: a mark
+        return RustHost.EngineBlockBytes(in b, scalar: false).AsSpan().IndexOf((ReadOnlySpan<byte>)[0x5A, 0x5A, 0x5A, 0x5A]);
     }
 
     /// <summary>The tail's members, each at <paramref name="at"/> plus its own offset inside <paramref name="t"/>.</summary>
@@ -142,9 +111,6 @@ public sealed unsafe partial class AlloyRenderer
     private sealed class EngineNamedState
     {
         public readonly UniformBlock<EngineBlockPacked> Blk = new();
-        /// <summary>Where the std140 expansion is staged, taken on the first stage for a device without scalar
-        /// block layout and never on one that offers it, the block being 10 KB of padding to hold.</summary>
-        public UniformBlock<EngineBlock>? Pad;
         public Matrix4x4 Proj, View, CurView;
         public ulong Noise;
         public int Frame = -1, Count;
@@ -210,18 +176,8 @@ public sealed unsafe partial class AlloyRenderer
         return ref _engineU.Blk.Stage;
     }
 
-    /// <summary>The staged block's length in the layout the stages are built with (<see cref="VulkanToolchain.ScalarBlocks"/>).</summary>
-    internal static int EngineBytes => VulkanToolchain.ScalarBlocks ? sizeof(EngineBlockPacked) : sizeof(EngineBlock);
-
-    /// <summary>Block <paramref name="b"/> as the bytes a stage reads it from: its std140 expansion, staged in the block's own
-    /// owner, or the packed block itself under <see cref="VulkanToolchain.ScalarBlocks"/>.</summary>
-    internal static ReadOnlySpan<byte> EngineBlockBytes(in EngineBlockPacked b)
-    {
-        if (VulkanToolchain.ScalarBlocks) return MemoryMarshal.AsBytes(new ReadOnlySpan<EngineBlockPacked>(in b));
-        ref EngineBlock pad = ref (_engineU.Pad ??= new()).Stage;
-        EngineBlockPacked.ToStd140(in b, ref pad);
-        return MemoryMarshal.AsBytes(new ReadOnlySpan<EngineBlock>(in pad));
-    }
+    /// <summary>The block's length in the layout the stages are built with (<see cref="VulkanToolchain.ScalarBlocks"/>).</summary>
+    internal static int EngineBytes => VulkanToolchain.ScalarBlocks ? sizeof(EngineBlockPacked) : EngineBlockPacked.Std140Bytes;
 
     private static bool IsFiniteMatrix(in Matrix4x4 m)
         => float.IsFinite(m.M11) && float.IsFinite(m.M12) && float.IsFinite(m.M13) && float.IsFinite(m.M14)

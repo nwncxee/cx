@@ -2331,6 +2331,13 @@ pub fn vk_mark_drawn(gl: u32, has_dev: bool, frame: i64) -> (bool, u32, u32) {
     (true, e.image_id, e.handle)
 }
 
+/// The bindless index behind record-table handle `handle`, 0 when it has none or waits for room. Marks it as
+/// [`vk_mark_drawn`] does, in `frame` when there is a device.
+pub fn vk_index_of_handle(handle: u64, frame: Option<i64>) -> u32 {
+    let gl = cx_core::alloy::tex_owned::vk_gl_of_handle(handle);
+    if gl == 0 { 0 } else { vk_mark_drawn(gl, frame.is_some(), frame.unwrap_or(0)).2 }
+}
+
 /// The image and sampler a bound read of `gl` goes through, both 0 when it has no image to read. As
 /// [`vk_mark_drawn`] does, it marks the entry drawn in `frame`, and wanted when it is parked, which brings it back.
 pub fn vk_bound(gl: u32, frame: i64) -> (u32, u32) {

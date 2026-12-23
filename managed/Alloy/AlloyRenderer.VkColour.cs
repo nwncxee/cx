@@ -935,18 +935,13 @@ public sealed unsafe partial class AlloyRenderer
         VkShadowSay(p);
     }
 
-    /// <summary>This frame's <c>CxEngine</c> block in the arena, staged at the first program that reads it, its noise
-    /// handle as a bindless index; negative (logged once) when the arena is full.</summary>
+    /// <summary>This frame's <c>CxEngine</c> block in the arena, staged at the first program that reads it; negative (logged once) when the arena is full.</summary>
     private static int VkEngine()
     {
         VkColourState s = _vkc;
         if (s.EngineAt != -1) return s.EngineAt;
-        EngineBlockPacked b = EngineBlockStaged();
-        ulong h = (ulong)b.Tail.Noise.Y << 32 | b.Tail.Noise.X;
-        b.Tail.Noise = new UInt2(h != 0 ? VkTextures.IndexOfHandle(h) : 0u, 0u);
-        if (b.Tail.Noise.X == 0) b.Tail.Noise.X = s.NullIndex;
-        ReadOnlySpan<byte> block = EngineBlockBytes(in b);
-        fixed (byte* p = block) return RustHost.cxrs_alloy_arena_engine(s.ArenaKey, p, (nuint)block.Length);
+        fixed (EngineBlockPacked* b = &EngineBlockStaged())
+            return RustHost.cxrs_alloy_engine_terms(s.ArenaKey, b, s.NullIndex, VulkanToolchain.ScalarBlocks ? (byte)1 : (byte)0);
     }
 
     /// <summary>The content table into its Vulkan copy, its palette handles as bindless indices (an empty slot the

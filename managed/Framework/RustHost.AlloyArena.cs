@@ -1,5 +1,6 @@
 using System;
 using System.Runtime.InteropServices;
+using CX.Alloy;
 using CX.Rhi;
 
 namespace CX.Framework;
@@ -32,7 +33,20 @@ public static unsafe partial class RustHost
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     internal static extern int cxrs_alloy_arena_pass(nint key, byte* block, nuint len, long stamp, float mips, int since);
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    internal static extern int cxrs_alloy_arena_engine(nint key, byte* block, nuint len);
+    internal static extern int cxrs_alloy_engine_terms(nint dev, EngineBlockPacked* terms, uint nullIndex, byte scalar);
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    private static extern nuint cxrs_alloy_engine_block(EngineBlockPacked* terms, byte scalar, byte* output, nuint cap);
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     internal static extern void cxrs_alloy_arena_abandon(nint key, int from);
+
+    /// <summary>Engine block <paramref name="b"/> as the bytes a stage reads it from, for a self-check's own buffer: Rust
+    /// stages the frame's itself.</summary>
+    internal static byte[] EngineBlockBytes(in EngineBlockPacked b, bool scalar)
+    {
+        var o = new byte[EngineBlockPacked.Std140Bytes];
+        nuint n;
+        fixed (EngineBlockPacked* p = &b)
+        fixed (byte* po = o) n = cxrs_alloy_engine_block(p, scalar ? (byte)1 : (byte)0, po, (nuint)o.Length);
+        return o[..(int)n];
+    }
 }

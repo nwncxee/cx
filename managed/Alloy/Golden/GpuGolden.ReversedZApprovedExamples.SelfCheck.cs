@@ -200,15 +200,9 @@ internal static partial class GpuGolden
         return u;
     }
 
-    /// <summary>Block <paramref name="b"/> into <paramref name="u"/> in the layout the stages are built with, the
-    /// std140 expansion taken on the stack.</summary>
+    /// <summary>Block <paramref name="b"/> into <paramref name="u"/> in the layout the stages are built with.</summary>
     private static bool EngineBlockUpload(VkBackend vk, BufferId u, in EngineBlockPacked b)
-    {
-        if (VulkanToolchain.ScalarBlocks) return vk.Upload(u, 0, MemoryMarshal.AsBytes(new ReadOnlySpan<EngineBlockPacked>(in b)));
-        var pad = default(EngineBlock);
-        EngineBlockPacked.ToStd140(in b, ref pad);
-        return vk.Upload(u, 0, MemoryMarshal.AsBytes(new ReadOnlySpan<EngineBlock>(in pad)));
-    }
+        => vk.Upload(u, 0, RustHost.EngineBlockBytes(in b, VulkanToolchain.ScalarBlocks));
 
     /// <summary><paramref name="quads"/> quads of stages <paramref name="v"/> and <paramref name="f"/> into an RG32F
     /// target and a D32F depth, under the world's clear and test when <paramref name="world"/>, else always written;

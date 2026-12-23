@@ -286,10 +286,9 @@ internal static unsafe partial class GuiPassVk
             Armed = (byte)(CoverageLayer.Armed ? 1 : 0), OrderFree = (byte)(OitPass.OrderFree ? 1 : 0),
             ScreenFmt = (byte)(vk.DescOf(screen, out ImageDesc sd) ? sd.Fmt : ViewFormat),
         };
-        ReadOnlySpan<byte> engine = AlloyRenderer.EngineBlockBytes(in AlloyRenderer.EngineBlockStaged());
         fixed (RustAlloyGuiView* views = s.ViewTerms)
-        fixed (byte* e = engine)
-            return RustHost.cxrs_alloy_gui_begin(vk.Handle, &f, views, (nuint)s.ViewTerms.Length, e, (nuint)engine.Length) == RustHost.PassReady;
+        fixed (EngineBlockPacked* e = &AlloyRenderer.EngineBlockStaged())
+            return RustHost.cxrs_alloy_gui_begin(vk.Handle, &f, views, (nuint)s.ViewTerms.Length, e) == RustHost.PassReady;
     }
 
     /// <summary>The engine's swallowed frame clear when this flush owes it, in its own clear colour and unscissored,

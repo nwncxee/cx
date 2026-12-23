@@ -37,6 +37,7 @@ use cx_vk::types::{
 };
 
 use crate::device::PassDevice;
+use crate::frame::engine::{self, EngineTerms, STD140_BYTES};
 use crate::reflect::{Block, ENGINE_SLOT, LOOSE_SLOT, Loc, NO_ROLE, Reflected, Source};
 use crate::{encoded, status};
 
@@ -949,7 +950,7 @@ impl GuiState {
 
     /// A flush begins: its terms, the views' targets and the engine block a twin binds. The views whose slot
     /// closed, or whose layer or mode went, give their order-free and coverage targets back.
-    pub fn begin(&mut self, dev: &impl PassDevice, f: &GuiFrame, views: &[GuiView], engine: &[u8]) -> u8 {
+    pub fn begin(&mut self, dev: &impl PassDevice, f: &GuiFrame, views: &[GuiView], engine: &EngineTerms) -> u8 {
         self.adopt(dev.key());
         if f.loose.is_null() || f.loose_cap <= 0 {
             self.begun = false;
@@ -965,7 +966,9 @@ impl GuiState {
         self.arena.align = (f.uniform_align.max(16) as usize).next_power_of_two();
         self.arena.need = 0;
         self.engine.clear();
-        self.engine.extend_from_slice(engine);
+        self.engine.resize(STD140_BYTES, 0);
+        let n = engine.write(usize::try_from(f.engine_bytes) == Ok(engine::bytes(true)), &mut self.engine);
+        self.engine.truncate(n);
         self.engine_at = -1;
         self.gui_block_at = -1;
         self.pass = NO_PASS;
