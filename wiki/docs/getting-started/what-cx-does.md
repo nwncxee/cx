@@ -28,7 +28,7 @@ CX faithfully keeps the stock interface working while adding quality-of-life imp
 - Overhead nameplates & chat bubbles
 - Radial menu & dedicated panels for CX settings and mod management
 
-Camera upgrades include smoothing, field-of-view and anchor controls for true third-person play, an Action Camera mode, and a [Photo Mode](photo-mode.md) for screenshots, with a toolset to set the sky.
+Camera upgrades include smoothing, field-of-view and anchor controls for true third-person play, an Action Camera mode, and a [Photo Mode](photo-mode.md) for screenshots, with a toolset to set the sky and grade the colors.
 
 ## Sound
 

@@ -256,7 +256,8 @@ internal static unsafe partial class LutPass
         error = null;
         string? txtErr = null;
 
-        byte[]? txtBytes = TexRegistry.ReadResourceBytes(resref, ResTypes.Txt, out string? whyTxt);
+        string? whyTxt = null;
+        byte[]? txtBytes = OwnFile(resref) ?? TexRegistry.ReadResourceBytes(resref, ResTypes.Txt, out whyTxt);
         if (txtBytes != null)
         {
             if (LutFormat.TryLoad(resref, txtBytes, tga: false, out LutCube? cube, out string cubeWhy))
@@ -290,6 +291,7 @@ internal static unsafe partial class LutPass
             Now = nowSec, Want = t.Cube?.Id ?? 0, Strength = t.Strength, Fade = t.FadeSec, ContentGen = t.ContentGen,
             Lane = RustHost.LutLaneLive,
         };
+        TakeLook(ref f);
         return Prepare(vk, f);
     }
 

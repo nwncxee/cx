@@ -1,5 +1,6 @@
 pub mod assets;
 pub mod caster_pass;
+pub mod color_look;
 pub mod db;
 pub mod hit_test;
 pub mod light_volume;

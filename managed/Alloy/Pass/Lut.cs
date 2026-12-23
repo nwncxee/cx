@@ -1,4 +1,5 @@
 using CX.Framework;
+using CX.Services.Camera;
 
 namespace CX.Alloy;
 
@@ -11,6 +12,7 @@ internal static class Lut
     internal static readonly Knob<bool> Enabled;
     internal static readonly Knob<string> Name;
     internal static readonly Knob<float> Strength, Fade;
+    internal static readonly KnobButton Build;
 
     static Lut()
     {
@@ -24,6 +26,9 @@ internal static class Lut
                               alloyOnly: true);
         G.Status = LutPass.Describe;
         Enabled = G.Master!.AllowServer();
+        Build = G.Button("build", "Make your own look", PhotoPanel.OpenColor,
+                         help: "Opens photo mode on its Color tab, where sliders and curves make a LUT of your own while you watch the game. Save it there to use it while playing.");
+        Build.Enabled = static () => PhotoMode.Enabled.V;
         Name = G.Text("name", "Active LUT", "", tier: Tier.Advanced,
                       help: "3D LUT resref (.txt Adobe .cube or .tga strip/Hald CLUT) from haks, NWSync, or override. Leave blank or set to none to disable.")
                 .AllowServer();

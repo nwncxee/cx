@@ -8,8 +8,8 @@ using static CX.Ui.PanelChrome;
 
 namespace CX.Services.Camera;
 
-/// <summary>Photo mode's toolset: a panel docked bottom-right while photo mode is on, with a tab strip (one tab,
-/// Sky, for now). The Sky tab turns the CX sky on for this player alone and tunes it: a look, the scene (the hour or
+/// <summary>Photo mode's toolset: a panel docked bottom-right while photo mode is on, with a tab strip: Sky, and Color
+/// (<c>PhotoPanel.Color.cs</c>), where the player builds a LUT. The Sky tab turns the CX sky on for this player alone and tunes it: a look, the scene (the hour or
 /// the sun, moon and stars by hand), the weather, the sky's events, and every field a look sets, in sections drawn
 /// from the schema's generated table (<c>cxrs_photo_ui_row</c>), so a new field shows up with no change here. The
 /// edits live in Rust (<c>cx_core::alloy::sky::photo</c>) and reach the sky through the local lines <c>/sky</c> uses.
@@ -30,6 +30,8 @@ internal static unsafe partial class PhotoPanel
     // What a press or a drag is on: the kind in the top byte, the row or slot below it.
     private const int IdFieldSlider = 1 << 24, IdSceneSlider = 2 << 24;
 
+    private const int TabSky = 0, TabColor = 1;
+
     private sealed class PhotoPanelState
     {
         public ExtenderLog? Log;
@@ -40,6 +42,8 @@ internal static unsafe partial class PhotoPanel
         public readonly ScrollColumn Scroll = new() { BarWidthPx = 8f };
         public VertexBatch? Batch;
         public bool Ready, WasOn, TableRead;
+        /// <summary>The tab shown: <see cref="TabSky"/> or <see cref="TabColor"/>.</summary>
+        public int Tab;
 
         // The generated table, read once: its rows in drawing order, their labels and tooltips, and its sections.
         public RustHost.PhotoUiRow[] Rows = [];
@@ -100,7 +104,8 @@ internal static unsafe partial class PhotoPanel
         // This frame's measures.
         public float Sc, Pad, RowH, Gap;
         public readonly PhotoStripState Strip = new();
-        public readonly PhotoSavedState Saved = new();
+        public readonly PhotoSavedState SkySaved = new(40), ColorSaved = new(16);
+        public readonly PhotoColorState Color = new();
         /// <summary>The rect last written to the log, so a move or resize is logged once.</summary>
         public float LogX = -1f, LogY, LogW, LogH;
     }
@@ -154,8 +159,10 @@ internal static unsafe partial class PhotoPanel
             if (on) Enter();
             else Leave();
         }
-        if (S.Saved.Typing && !Shown()) StopTyping();
-        if (on) RustHost.cxrs_photo_flush(SkyEngine.NowSec);
+        if (Saved.Typing && !Shown()) StopTyping();
+        if (!on) return;
+        RustHost.cxrs_photo_flush(SkyEngine.NowSec);
+        TickColor();
     }
 
     private static void Enter()
@@ -163,7 +170,8 @@ internal static unsafe partial class PhotoPanel
         RustHost.cxrs_photo_enter();
         ReadTable();
         ReadLooks();
-        if (S.Saved.Open) ReadSaved();
+        if (S.SkySaved.Open) ReadSkies();
+        if (S.Tab == TabColor) EnterColor();
         S.Press = false;
         S.Drag = 0;
         S.Status = "";
@@ -173,7 +181,8 @@ internal static unsafe partial class PhotoPanel
     {
         RustHost.cxrs_photo_leave(SkyEngine.NowSec);
         S.Press = false;
-        S.Drag = 0;
+        LetGo();
+        LutPass.ShowLook(LutPass.LookShown.Off);
         S.Tip.Cut();
     }
 
@@ -302,7 +311,7 @@ internal static unsafe partial class PhotoPanel
         if (!Shown())
         {
             S.Press = false;
-            S.Drag = 0;
+            LetGo();
             return false;
         }
         S.Mx = x;
@@ -311,8 +320,8 @@ internal static unsafe partial class PhotoPanel
         {
             bool had = S.Drag != 0;
             had |= Column.MouseUp();
-            S.Drag = 0;
-            S.Saved.Name.MouseUp();
+            LetGo();
+            Saved.Name.MouseUp();
             return had || Inside(x, y);
         }
         if (!InNameBox(x, y)) StopTyping();
@@ -331,8 +340,8 @@ internal static unsafe partial class PhotoPanel
         S.Mx = x;
         S.My = y;
         if (!Shown()) return false;
-        if (S.Saved.Typing && S.Saved.Name.Dragging && S.Faces.Small is { } face)
-            return S.Saved.Name.MouseMove(face, S.Saved.Bx0 + S.Gap, S.Saved.Bx1 - S.Gap, x);
+        if (Saved.Typing && Saved.Name.Dragging && S.Faces.Small is { } face)
+            return Saved.Name.MouseMove(face, Saved.Bx0 + S.Gap, Saved.Bx1 - S.Gap, x);
         if (Column.MouseMove(x, y)) return true;
         return S.Drag != 0;
     }
@@ -401,7 +410,7 @@ internal static unsafe partial class PhotoPanel
         if (!Shown())
         {
             S.Press = false;
-            S.Drag = 0;
+            LetGo();
             S.Tip.Cut();
             return;
         }
@@ -418,11 +427,13 @@ internal static unsafe partial class PhotoPanel
         S.Gap = MathF.Round(6f * S.Sc);
         S.RowH = MathF.Round(text.LineHeight + 8f * S.Sc);
         S.TipKey = null;
-        Refresh();
+        bool color = S.Tab == TabColor;
+        if (color) RefreshColor();
+        else Refresh();
 
-        bool sky = RustHost.cxrs_photo_sky() != 0;
-        string? blocked = Blocked();
-        bool full = sky && blocked == null;
+        bool on = color ? Lut.Enabled.V : RustHost.cxrs_photo_sky() != 0;
+        string? blocked = color ? ColorBlocked() : Blocked();
+        bool full = on && blocked == null;
         Rect(vw, vh, S.Sc, S.RowH, full, out float x, out float y, out float w, out float h);
         S.Win.X = x;
         S.Win.Y = y;
@@ -438,18 +449,16 @@ internal static unsafe partial class PhotoPanel
         float x0 = x + S.Pad, x1 = x + w - S.Pad;
         float cy = y + S.Pad * 0.8f;
 
-        // The tab strip: the Sky tab, room for more, and the hide button.
-        float tabW = MathF.Round(UiText.Measure(text, "Sky") + 4f * S.Pad);
-        UiChrome.Tab(b, skin, x0, cy, x0 + tabW, cy + S.RowH, active: !(full && S.Saved.Open), Hot(x0, cy, x0 + tabW, cy + S.RowH));
-        UiText.Draw(b, text, "Sky", x0 + 2f * S.Pad, Baseline(text, cy, S.RowH), Hi, x0 + tabW);
-        if (S.Saved.Open && Clicked(x0, cy, x0 + tabW, cy + S.RowH)) ShowSaved(false);
+        // The tab strip: the tabs, what the one shown adds, and the hide button.
+        float tx = Tab(b, skin, text, "Sky", TabSky, full, x0, cy);
+        tx = Tab(b, skin, text, "Color", TabColor, full, tx + 2f * S.Sc, cy);
         string hide = HideLabel();
         float hideW = MathF.Round(UiText.Measure(small, hide) + 2f * S.Pad);
         float hx0 = x1 - hideW;
         if (full)
         {
-            float ax1 = AnimateButton(b, skin, small, x0 + tabW + S.Gap, cy, x1);
-            SavedButton(b, skin, small, ax1 + S.Gap, cy, hx0 - S.Gap);
+            if (!color) tx = AnimateButton(b, skin, small, tx + S.Gap, cy, x1);
+            SavedButton(b, skin, small, tx + S.Gap, cy, hx0 - S.Gap);
         }
         bool hideHot = Hot(hx0, cy, x1, cy + S.RowH);
         UiChrome.Button(b, skin, hx0, cy, x1, cy + S.RowH, active: false, hideHot);
@@ -467,33 +476,44 @@ internal static unsafe partial class PhotoPanel
         // The switch.
         float sy1 = cy + S.RowH;
         bool swHot = Hot(x0, cy, x1, sy1);
-        UiText.Draw(b, text, "CX sky", x0, Baseline(text, cy, S.RowH), Tx, x1);
-        UiText.Draw(b, small, sky ? "on" : "off, the server's sky",
-                    x0 + UiText.Measure(text, "CX sky") + S.Gap * 2f, Baseline(small, cy, S.RowH), Tx3, x1 - 60f * S.Sc);
-        Switch(b, x1 - MathF.Round(44f * S.Sc), cy + S.RowH * 0.18f, x1, sy1 - S.RowH * 0.18f, sky, swHot);
-        if (swHot)
+        string title = color ? "Color grading" : "CX sky";
+        UiText.Draw(b, text, title, x0, Baseline(text, cy, S.RowH), Tx, x1);
+        UiText.Draw(b, small, on ? "on" : color ? "off" : "off, the server's sky",
+                    x0 + UiText.Measure(text, title) + S.Gap * 2f, Baseline(small, cy, S.RowH), Tx3, x1 - 60f * S.Sc);
+        Switch(b, x1 - MathF.Round(44f * S.Sc), cy + S.RowH * 0.18f, x1, sy1 - S.RowH * 0.18f, on, swHot);
+        if (swHot && color)
+            Hover("photo:grading", "Color grading, here and while you play: the same switch as Color grading (LUT) in the settings. " +
+                  "What you change on this tab is kept until the game closes; Saved keeps it for good.", x0, cy, sy1);
+        else if (swHot)
             Hover("photo:cxsky", "Draw the CX sky engine here, for you alone: your edits sit over the look you pick and " +
                   "are kept until the game closes (Saved keeps them for good). Off lets everything go back to the server's sky.", x0, cy, sy1);
-        if (Clicked(x0, cy, x1, sy1)) RustHost.cxrs_photo_set_sky(sky ? (byte)0 : (byte)1);
+        if (Clicked(x0, cy, x1, sy1))
+        {
+            if (color) SwitchGrading(!on);
+            else RustHost.cxrs_photo_set_sky(on ? (byte)0 : (byte)1);
+        }
         cy = sy1 + S.Gap * 0.5f;
 
-        if (blocked != null || !sky)
+        if (!full)
         {
-            UiText.Draw(b, small, blocked ?? "Switch it on to pick a look and set the scene.", x0,
+            string off = color ? "Switch it on to make a look of your own." : "Switch it on to pick a look and set the scene.";
+            UiText.Draw(b, small, blocked ?? off, x0,
                         Baseline(small, cy, S.RowH), blocked != null ? Warn : Tx3, x1);
-            S.Scroll.ContentH = S.Saved.Scroll.ContentH = 0f;
+            S.Scroll.ContentH = S.Color.Scroll.ContentH = Saved.Scroll.ContentH = 0f;
             StopTyping();
         }
         else
         {
-            float footH = S.RowH * 2f + S.Gap * 2f;
+            float footH = color ? StatusH() + S.RowH * 2f + S.Gap * 3f : S.RowH * 2f + S.Gap * 2f;
             float vy0 = cy, vy1 = y + h - S.Pad - footH;
-            if (S.Saved.Open) SavedContent(b, small, x0, vy0, x1, vy1);
+            if (Saved.Open) SavedContent(b, small, x0, vy0, x1, vy1);
+            else if (color) ColorContent(b, small, x0, vy0, x1, vy1);
             else Content(b, text, small, x0, vy0, x1, vy1);
-            Footer(b, skin, small, x0, vy1 + S.Gap, x1);
+            if (color) ColorFooter(b, skin, small, x0, vy1 + S.Gap, x1);
+            else Footer(b, skin, small, x0, vy1 + S.Gap, x1);
         }
 
-        if (full) DrawStrip(b, skin, small, vh, x);
+        if (full && !color) DrawStrip(b, skin, small, vh, x);
         else S.Strip.Drawn = false;
         S.Press = false;
         if (S.TipKey != null) S.Tip.Hover(S.TipKey, S.TipText, S.TipX, S.TipTop, S.TipBottom);
@@ -502,6 +522,39 @@ internal static unsafe partial class PhotoPanel
         S.Tip.DrawThemed(b, small, UiChrome.FlatOnly, vw, vh);
         skin?.Flush();
         TextRig.DrawBatch(b.AsSpan(), b.VertexCount);
+    }
+
+    /// <summary>One tab's button at <paramref name="x0"/>; where it ends. The one shown leads back from its Saved list.</summary>
+    private static float Tab(VertexBatch b, Skin? skin, GlyphAtlas text, string label, int tab, bool full, float x0, float cy)
+    {
+        float x1 = x0 + MathF.Round(UiText.Measure(text, label) + 2.4f * S.Pad), y1 = cy + S.RowH;
+        bool shown = S.Tab == tab, hot = Hot(x0, cy, x1, y1);
+        UiChrome.Tab(b, skin, x0, cy, x1, y1, active: shown && !(full && Saved.Open), hot);
+        UiText.Draw(b, text, label, x0 + 1.2f * S.Pad, Baseline(text, cy, S.RowH), shown || hot ? Hi : Tx2, x1);
+        if (Clicked(x0, cy, x1, y1)) PickTab(tab);
+        return x1;
+    }
+
+    private static void PickTab(int tab)
+    {
+        if (S.Tab == tab)
+        {
+            if (Saved.Open) ShowSaved(false);
+            return;
+        }
+        StopTyping();
+        LetGo();
+        S.Color.UseOnSave = false;
+        S.Tab = tab;
+        S.Status = "";
+        if (tab == TabColor && RustHost.FreeCamActive) EnterColor();
+    }
+
+    /// <summary>Whatever a held button dragged is let go of.</summary>
+    private static void LetGo()
+    {
+        if (S.Drag != 0) ColorLetGo();
+        S.Drag = 0;
     }
 
     private static float Baseline(GlyphAtlas a, float top, float h) => MathF.Round(top + (h - a.LineHeight) * 0.5f + a.Ascent);
@@ -871,14 +924,15 @@ internal static unsafe partial class PhotoPanel
         if (HotIn(lx, cy, lx + lw, cy + S.RowH)) Hover(tipKey, tip, lx, cy, cy + S.RowH);
     }
 
-    private static bool ResetButton(VertexBatch b, GlyphAtlas small, float x0, float y0, float x1, float y1)
+    private static bool ResetButton(VertexBatch b, GlyphAtlas small, float x0, float y0, float x1, float y1,
+                                    string tip = "Back to the look's value.")
     {
         float inset = MathF.Round(S.RowH * 0.12f);
         bool hot = HotIn(x0, y0, x1, y1);
         UiChrome.Button(b, UiChrome.FlatOnly, x0, y0 + inset, x1, y1 - inset, active: false, hot);
         float gw = UiText.Measure(small, "x");
         UiText.Draw(b, small, "x", MathF.Round((x0 + x1 - gw) * 0.5f), Baseline(small, y0, y1 - y0), hot ? Hi : Tx2, x1);
-        if (hot) Hover("photo:reset", "Back to the look's value.", x0, y0, y1);
+        if (hot) Hover(tip, tip, x0, y0, y1);
         return ClickedIn(x0, y0, x1, y1);
     }
 
@@ -889,9 +943,11 @@ internal static unsafe partial class PhotoPanel
     }
 
     /// <summary>A slider from the label column to the value, over <paramref name="lo"/>..<paramref name="hi"/>. True,
-    /// with the new value, while a drag moves it. <paramref name="tapered"/>: the low end takes more of the track.</summary>
+    /// with the new value, while a drag moves it. <paramref name="tapered"/>: the low end takes more of the track.
+    /// <paramref name="step"/>: the value lands on multiples of it. <paramref name="centered"/>: the bar runs from the
+    /// middle, for a value that goes both ways from none.</summary>
     private static bool Slider(VertexBatch b, GlyphAtlas small, int id, float v, float lo, float hi, float x0, float cy, float x1,
-                               out float next, bool tapered = false)
+                               out float next, bool tapered = false, float step = 0f, bool centered = false)
     {
         next = v;
         float rb = ResetW(), valW = MathF.Round(52f * S.Sc);
@@ -903,11 +959,12 @@ internal static unsafe partial class PhotoPanel
         bool hot = HotIn(tx0, cy, tx1, cy + S.RowH) || S.Drag == id;
         // the theme's Track is near the panel's own fill: the groove takes the faint text colour so its length shows
         Fill(b, tx0, my - th * 0.5f, tx1, my + th * 0.5f, Tx3, 0.35f);
-        Fill(b, tx0, my - th * 0.5f, tx0 + (tx1 - tx0) * f, my + th * 0.5f, Accent, hot ? 1f : 0.8f);
+        float from = centered ? 0.5f : 0f;
+        Fill(b, tx0 + (tx1 - tx0) * MathF.Min(from, f), my - th * 0.5f, tx0 + (tx1 - tx0) * MathF.Max(from, f), my + th * 0.5f, Accent, hot ? 1f : 0.8f);
         float kw = MathF.Round(6f * S.Sc), kx = tx0 + (tx1 - tx0) * f;
         Fill(b, kx - kw * 0.5f, cy + S.RowH * 0.22f, kx + kw * 0.5f, cy + S.RowH * 0.78f, hot ? Hi : Tx);
 
-        float shown = S.Drag == id ? ValueAt(S.Mx, lo, hi, tx0, tx1, tapered) : v;
+        float shown = S.Drag == id ? ValueAt(S.Mx, lo, hi, tx0, tx1, tapered, step) : v;
         if (shown.TryFormat(S.Fmt, out int n, ValueFormat(shown), CultureInfo.InvariantCulture))
         {
             ReadOnlySpan<char> s = S.Fmt.AsSpan(0, n);
@@ -917,7 +974,7 @@ internal static unsafe partial class PhotoPanel
 
         if (ClickedIn(tx0 - kw, cy, tx1 + kw, cy + S.RowH)) S.Drag = id;
         if (S.Drag != id || span <= 0f) return false;
-        next = ValueAt(S.Mx, lo, hi, tx0, tx1, tapered);
+        next = ValueAt(S.Mx, lo, hi, tx0, tx1, tapered, step);
         return next != v;
     }
 
@@ -931,8 +988,8 @@ internal static unsafe partial class PhotoPanel
         _ => "0.#####",
     };
 
-    private static float ValueAt(float mx, float lo, float hi, float tx0, float tx1, bool tapered)
-        => RustHost.KpSliderSnapF32(RustHost.KpSliderXToNorm(mx, tx0, tx1), lo, hi, 0f, tapered);
+    private static float ValueAt(float mx, float lo, float hi, float tx0, float tx1, bool tapered, float step = 0f)
+        => RustHost.KpSliderSnapF32(RustHost.KpSliderXToNorm(mx, tx0, tx1), lo, hi, step, tapered);
 
     // ---- the footer ----
 
