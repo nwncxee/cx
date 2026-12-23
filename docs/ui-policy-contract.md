@@ -1119,6 +1119,8 @@ When a client advertises `cx_cap_lut=1`, a server can ship custom 3D color LUTs 
 
 Setting `none` at any higher level explicitly disables LUT grading without falling through to lower levels.
 
+Photo mode's Color tab, where a player builds a LUT, shows the player's look in place of 3 and 4 while photo mode is on. It never shows over 1 or 2, and it is off while `lut.enabled` is held at 0. Outside photo mode the order above always decides.
+
 ## Nameplates & chat bubbles
 
 When a client advertises `cx_cap_nameplate=1` (`nameplate.enabled` on and hooks resolved), overhead nameplates and chat bubbles follow the player's active UI theme (`ui.look`, `ui.palette`, custom palettes, server `cxpal_*.txt` palettes, and `ui.motion`) and can be themed or styled per session via holdable `nameplate.*` knobs and the `nameplatestyle` JSON policy key (`PolicySet` or `cx_policy`).

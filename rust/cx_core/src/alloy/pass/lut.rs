@@ -197,9 +197,23 @@ pub fn half_bits(v: f32) -> u16 {
     sign | (h + u32::from(up)) as u16
 }
 
+/// The value of a binary16's bits: [`half_bits`] the other way, exact.
+#[cfg_attr(verus_keep_ghost, verifier::external)]
+pub fn half_f32(h: u16) -> f32 {
+    let sign = u32::from(h & 0x8000) << 16;
+    let (exp, man) = (u32::from(h >> 10 & 0x1f), u32::from(h & 0x3ff));
+    let magnitude = match exp {
+        // a subnormal counts in steps of 2^-24
+        0 => return f32::from_bits((man as f32 * f32::from_bits(0x3380_0000)).to_bits() | sign),
+        0x1f => 0x7f80_0000 | man << 13,
+        _ => (exp + 112) << 23 | man << 13,
+    };
+    f32::from_bits(sign | magnitude)
+}
+
 /// One `Rgba16F` texel's bytes (little-endian halves, alpha 1).
 #[cfg_attr(verus_keep_ghost, verifier::external)]
-fn put(out: &mut [u8], at: usize, rgb: [f32; 3]) {
+pub(super) fn put(out: &mut [u8], at: usize, rgb: [f32; 3]) {
     let o = at * TEXEL_BYTES;
     let h = [half_bits(rgb[0]), half_bits(rgb[1]), half_bits(rgb[2]), 0x3c00];
     for (c, v) in h.iter().enumerate() {
@@ -336,7 +350,8 @@ mod tests {
     use super::*;
     use alloc::vec;
 
-    fn half_f32(h: u16) -> f32 {
+    /// The oracle for [`super::half_f32`], by the format's definition.
+    fn half_by_hand(h: u16) -> f32 {
         let s = if h & 0x8000 != 0 { -1.0f64 } else { 1.0 };
         let e = i32::from((h >> 10) & 0x1f);
         let m = f64::from(h & 0x3ff);
@@ -362,6 +377,7 @@ mod tests {
         for h in 0..=u16::MAX {
             let is_nan = (h & 0x7c00) == 0x7c00 && (h & 0x3ff) != 0;
             if !is_nan {
+                assert_eq!(half_f32(h), half_by_hand(h), "{h:#06x}");
                 assert_eq!(half_bits(half_f32(h)), h, "{h:#06x}");
             }
         }

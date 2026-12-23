@@ -1,6 +1,7 @@
 pub mod assets;
 pub mod async_jobs;
 pub mod bake_cache;
+pub mod color_look;
 pub mod content_pool;
 pub mod content_pairs;
 pub mod content_stage;
