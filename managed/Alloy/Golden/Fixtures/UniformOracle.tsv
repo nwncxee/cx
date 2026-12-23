@@ -86,6 +86,8 @@ bind	FluidObs, on	u4=LOOSE; u6=fluid block 512+1024; s0=draw records; s1=draw or
 own	FluidObs, on	flags 0 light-record: nothing
 bind	GlowOcclude, on	as DepthFeat, on
 own	GlowOcclude, on	flags 0 light-record: nothing
+bind	stock water, on	as Water, on
+own	stock water, on	as Water, on
 block	pass block, on	5744 33001f2fba02fdf1	ebb0 dfc1 0 0 0 0 0 0 0 0 0 0 0 0 0 0 aae1 6c32 0 0 0 0 0 0 0 0 0 0 0 0 0 0 3bce 5a40 0 0 0 0 0 0 0 0 0 0 0 0 0 0 8023 0d77 3fe6 0 7813 a13f 1f90 4e21 fdce b539 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0
 block	engine block, on	10504 c4fc47f095fc077e	737a d101 57eb 6304 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0b79 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 8c8e 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 b086 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 483b 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 1d95 1691
 block	engine block, on @scalar	3848 445c4dea8b6c9929	737a d101 57eb a5cd 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 7210 0 0 0 0 0 0 0 e430 0 0 0 0 0 0 0 2cd2 0 0 0 0 0 0 0 d0f9 0 0 0 0 0 0 0 1d95 1691
@@ -127,6 +129,8 @@ bind	FluidObs, off	u4=LOOSE; u6=vk zero block; s0=draw records; s1=draw order; s
 own	FluidObs, off	flags 0: nothing
 bind	GlowOcclude, off	as DepthFeat, off
 own	GlowOcclude, off	flags 0: nothing
+bind	stock water, off	as Water, off
+own	stock water, off	flags 0 PASS ENGINE: t0=texture A
 block	pass block, off	5744 99fea98d9c50a36d	0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 421c a47a d95a e16e 88bf 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0
 block	engine block, off	10504 84246e589fc2adf5	737a d101 57eb 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 914d 0
 block	engine block, off @scalar	3848 b54073bc221afb2a	737a d101 57eb 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 914d 0
@@ -168,6 +172,8 @@ bind	FluidObs, capture	as FluidObs, on
 own	FluidObs, capture	flags 0: nothing
 bind	GlowOcclude, capture	as DepthFeat, on
 own	GlowOcclude, capture	flags 0: nothing
+bind	stock water, capture	as Water, capture
+own	stock water, capture	as Water, capture
 block	pass block, capture	5744 30b34e6a0d09a20f	ebb0 dfc1 0 0 0 0 0 0 0 0 0 0 0 0 0 0 aae1 6c32 0 0 0 0 0 0 0 0 0 0 0 0 0 0 3bce 5a40 0 0 0 0 0 0 0 0 0 0 0 0 0 0 8023 0d77 3fe6 0 7813 159f 3089 4e21 fdce 5943 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0
 block	engine block, capture	as engine block, on
 block	engine block, capture @scalar	as engine block, on @scalar
@@ -209,6 +215,8 @@ bind	FluidObs, mirror	as FluidObs, on
 own	FluidObs, mirror	flags 0: nothing
 bind	GlowOcclude, mirror	as DepthFeat, on
 own	GlowOcclude, mirror	flags 0: nothing
+bind	stock water, mirror	as Water, capture
+own	stock water, mirror	as Water, capture
 block	pass block, mirror	5744 5c46fd9420c1e85a	ebb0 dfc1 0 0 0 0 0 0 0 0 0 0 0 0 0 0 aae1 6c32 0 0 0 0 0 0 0 0 0 0 0 0 0 0 3bce 5a40 0 0 0 0 0 0 0 0 0 0 0 0 0 0 8023 0d77 3fe6 0 7813 159f 9d6a 4e21 fdce 5943 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0
 block	engine block, mirror	as engine block, on
 block	engine block, mirror @scalar	as engine block, on @scalar
@@ -250,6 +258,8 @@ bind	FluidObs, oit	as FluidObs, on
 own	FluidObs, oit	flags 0 light-record: nothing
 bind	GlowOcclude, oit	as DepthFeat, on
 own	GlowOcclude, oit	flags 0 light-record: nothing
+bind	stock water, oit	as Water, on
+own	stock water, oit	as Water, on
 block	pass block, oit	as pass block, on
 block	engine block, oit	as engine block, on
 block	engine block, oit @scalar	as engine block, on @scalar
@@ -291,6 +301,8 @@ bind	FluidObs, indoors	u4=LOOSE; u6=fluid block 512+1024; s0=draw records; s1=dr
 own	FluidObs, indoors	flags 0 light-record: nothing
 bind	GlowOcclude, indoors	as DepthFeat, indoors
 own	GlowOcclude, indoors	flags 0 light-record: nothing
+bind	stock water, indoors	as Water, on
+own	stock water, indoors	as Water, on
 block	pass block, indoors	5744 afca9df17f361322	ebb0 dfc1 0 0 0 0 0 0 0 0 0 0 0 0 0 0 aae1 6c32 0 0 0 0 0 0 0 0 0 0 0 0 0 0 3bce 5a40 0 0 0 0 0 0 0 0 0 0 0 0 0 0 8023 0d77 3fe6 0 7813 a13f 1f90 4e21 885f b539 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0
 block	engine block, indoors	as engine block, on
 block	engine block, indoors @scalar	as engine block, on @scalar
@@ -1157,6 +1169,7 @@ fill	WaterFluid, on	736 77e23106b9361c68	736 77e23106b9361c68	WaterFluid, on	08a
 fill	FluidObs, on	144 78c1702abdf94347	144 78c1702abdf94347	Depth, on	08a1 bd18 1613 3e22 44b3 720a 3fff 9581 19bc
 members	GlowOcclude, on	uTimeOfDay uLodBias uNow uAreaWind uAreaFlags uCamPos uPlayerPos uCamFocus uVP uFogParams uFogColor uFogSky uFogSkyColor uFogSun uFogSunColor uFogOrigin uVFog uVFogVp uEyePos uKeyholeDia uKeyholeCam uPixel uHlColor
 fill	GlowOcclude, on	416 844079d91bf6e6e7	416 844079d91bf6e6e7	GlowOcclude, on	08a1 bd18 1613 3e22 44b3 720a 3fff 9581 19bc f53c c3a3 05ff 2c0d 2bec 374b bb08 9f82 1441 720a cf5b d5e3 f7c1 bf2f
+fill	stock water, on	688 29cd00d45bed3269	688 29cd00d45bed3269	Water, on	19bc 08a1 bd18 8902 3e22 44b3 720a 3fff 9581 f53c c3a3 05ff 2c0d 2bec 374b bb08 9f82 1441 720a cf5b d5e3 f7c1 67ab 5545 d101 0594 447e 0 2594 0 0 0 0 0 0 6662 50c8 1fc3 775b c8b6 1fa1 a508 6c26 8a9e 895d 483a 1a4c aad5 afc6 3e84
 fill	Fullbright, off	400 457122ebdd56f566	400 457122ebdd56f566	Fullbright, on	0 0 1613 0 0 0 0 0 19bc c245 0 8a31 0 5e1e aab9 565a 9280 43b2 0 fd9f a597 0 720a 0 0
 fill	Lit, off	1008 6a3b79486840e6ab	1008 6a3b79486840e6ab	Lit, on	0 0 1613 0 0 0 0 0 19bc 5e1e aab9 565a 9280 43b2 0 fd9f a597 0 720a 0 0 f7c1 0 0 e9d7 c245 0 0 0 26b2 e00e 8b64 0 0 0 0 0 0 0 d0cb 0 0 0 0 0 4d5b 7ab8 0 0 0 04b8 2518 0 833a 12cd 0 e8e4 0 a29c 2a00 1f65 5a02 0 2a96 0 0 0 0 0 0 0 0 0 0 0 0 0 0
 fill	LitDeferred, off	1008 6a3b79486840e6ab	1008 6a3b79486840e6ab	Lit, on	0 0 1613 0 0 0 0 0 19bc 5e1e aab9 565a 9280 43b2 0 fd9f a597 0 720a 0 0 f7c1 0 0 e9d7 c245 0 0 0 26b2 e00e 8b64 0 0 0 0 0 0 0 d0cb 0 0 0 0 0 4d5b 7ab8 0 0 0 04b8 2518 0 833a 12cd 0 e8e4 0 a29c 2a00 1f65 5a02 0 2a96 0 0 0 0 0 0 0 0 0 0 0 0 0 0
@@ -1175,6 +1188,7 @@ fill	Water, off	688 a6bca530081278d0	688 a6bca530081278d0	Water, on	19bc 0 0 890
 fill	WaterFluid, off	736 c5812c867eb04c2f	736 c5812c867eb04c2f	WaterFluid, on	0 0 1613 0 0 0 0 0 19bc 0 0 0 5e1e aab9 565a 9280 43b2 0 fd9f a597 0 720a 0 0 f7c1 0 0 0 0 c245 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0
 fill	FluidObs, off	144 8298caa9921ae8b3	144 8298caa9921ae8b3	Depth, on	0 0 1613 0 0 0 0 0 19bc
 fill	GlowOcclude, off	416 6bc0ab60014651cc	416 6bc0ab60014651cc	GlowOcclude, on	0 0 1613 0 0 0 0 0 19bc 5e1e aab9 565a 9280 43b2 0 fd9f a597 0 720a 0 0 f7c1 bf2f
+fill	stock water, off	688 cce7764edad4f673	688 cce7764edad4f673	Water, on	19bc 0 0 8902 0 0 0 0 0 5e1e aab9 565a 9280 43b2 0 fd9f a597 0 720a 0 0 f7c1 0 5545 d101 0594 c245 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0
 fill	Fullbright, capture	400 6031c21f16f16f27	400 6031c21f16f16f27	Fullbright, on	08a1 bd18 1613 3e22 44b3 720a 3fff 9581 19bc 0 0 8a31 0 f53c aab9 807f 9280 2bec 0 bb08 a597 0 720a 0 0
 fill	Lit, capture	1008 36262918f64d0f4b	1008 36262918f64d0f4b	Lit, on	08a1 bd18 1613 3e22 44b3 720a 3fff 9581 19bc f53c aab9 807f 9280 2bec 0 bb08 a597 0 720a cf5b d5e3 f7c1 fb5e 0 e9d7 0 67ab 0 67ab 26b2 0 264e 0 0 0 fa42 2594 0 67ab d0cb 0 0 2594 0 0 1831 e2fb 67ab 0 0 66df b40e 0 7de6 1bd4 0 6d62 0 1962 c3b8 b36c 0b02 0 2a96 50c8 1fc3 775b c8b6 1fa1 a508 6c26 8a9e 895d 483a 1a4c aad5 afc6 3e84
 fill	LitDeferred, capture	1008 36262918f64d0f4b	1008 36262918f64d0f4b	Lit, on	08a1 bd18 1613 3e22 44b3 720a 3fff 9581 19bc f53c aab9 807f 9280 2bec 0 bb08 a597 0 720a cf5b d5e3 f7c1 fb5e 0 e9d7 0 67ab 0 67ab 26b2 0 264e 0 0 0 fa42 2594 0 67ab d0cb 0 0 2594 0 0 1831 e2fb 67ab 0 0 66df b40e 0 7de6 1bd4 0 6d62 0 1962 c3b8 b36c 0b02 0 2a96 50c8 1fc3 775b c8b6 1fa1 a508 6c26 8a9e 895d 483a 1a4c aad5 afc6 3e84
@@ -1193,6 +1207,7 @@ fill	Water, capture	688 c9f73970bbbdaa70	688 c9f73970bbbdaa70	Water, on	19bc 08a
 fill	WaterFluid, capture	736 f4db4a04f4200d3a	736 f4db4a04f4200d3a	WaterFluid, on	08a1 bd18 1613 3e22 44b3 720a 3fff 9581 19bc 0 0 0 f53c aab9 807f 9280 2bec 0 bb08 a597 0 720a cf5b d5e3 f7c1 0 0 0 0 0 67ab 0 0 0 0 0 0 0 0 50c8 1fc3 775b c8b6 1fa1 a508 6c26 8a9e 895d 483a 1a4c aad5 afc6 3e84
 fill	FluidObs, capture	144 78c1702abdf94347	144 78c1702abdf94347	Depth, on	08a1 bd18 1613 3e22 44b3 720a 3fff 9581 19bc
 fill	GlowOcclude, capture	416 6977e9e62793ae11	416 6977e9e62793ae11	GlowOcclude, on	08a1 bd18 1613 3e22 44b3 720a 3fff 9581 19bc f53c aab9 807f 9280 2bec 0 bb08 a597 0 720a cf5b d5e3 f7c1 bf2f
+fill	stock water, capture	688 39f06919245c5a1f	688 39f06919245c5a1f	Water, on	19bc 08a1 bd18 8902 3e22 44b3 720a 3fff 9581 f53c aab9 807f 9280 2bec 0 bb08 a597 0 720a cf5b d5e3 f7c1 67ab 5545 d101 0594 0 0 2594 0 0 0 0 0 0 0 50c8 1fc3 775b c8b6 1fa1 a508 6c26 8a9e 895d 483a 1a4c aad5 afc6 3e84
 fill	Fullbright, mirror	400 6031c21f16f16f27	400 6031c21f16f16f27	Fullbright, on	08a1 bd18 1613 3e22 44b3 720a 3fff 9581 19bc 0 0 8a31 0 f53c aab9 807f 9280 2bec 0 bb08 a597 0 720a 0 0
 fill	Lit, mirror	1008 18d326772de63c57	1008 18d326772de63c57	Lit, on	08a1 bd18 1613 3e22 44b3 720a 3fff 9581 19bc f53c aab9 807f 9280 2bec 0 bb08 a597 0 720a cf5b d5e3 f7c1 fb5e 5ba0 d18c 0 26b2 072e 67ab 26b2 0 264e 0 0 0 fa42 2594 0 67ab d0cb 0 0 2594 0 0 1831 e2fb 67ab 0 0 66df b40e 0 7de6 1bd4 0 6d62 0 1962 c3b8 b36c 0b02 0 2a96 50c8 1fc3 775b c8b6 1fa1 a508 6c26 8a9e 895d 483a 1a4c aad5 afc6 3e84
 fill	LitDeferred, mirror	1008 18d326772de63c57	1008 18d326772de63c57	Lit, on	08a1 bd18 1613 3e22 44b3 720a 3fff 9581 19bc f53c aab9 807f 9280 2bec 0 bb08 a597 0 720a cf5b d5e3 f7c1 fb5e 5ba0 d18c 0 26b2 072e 67ab 26b2 0 264e 0 0 0 fa42 2594 0 67ab d0cb 0 0 2594 0 0 1831 e2fb 67ab 0 0 66df b40e 0 7de6 1bd4 0 6d62 0 1962 c3b8 b36c 0b02 0 2a96 50c8 1fc3 775b c8b6 1fa1 a508 6c26 8a9e 895d 483a 1a4c aad5 afc6 3e84
@@ -1211,6 +1226,7 @@ fill	Water, mirror	688 c9f73970bbbdaa70	688 c9f73970bbbdaa70	Water, on	19bc 08a1
 fill	WaterFluid, mirror	736 f3d432d2fdaf9318	736 f3d432d2fdaf9318	WaterFluid, on	08a1 bd18 1613 3e22 44b3 720a 3fff 9581 19bc 0 0 0 f53c aab9 807f 9280 2bec 0 bb08 a597 0 720a cf5b d5e3 f7c1 0 0 0 0 0 26b2 0 0 0 0 0 0 0 0 50c8 1fc3 775b c8b6 1fa1 a508 6c26 8a9e 895d 483a 1a4c aad5 afc6 3e84
 fill	FluidObs, mirror	144 78c1702abdf94347	144 78c1702abdf94347	Depth, on	08a1 bd18 1613 3e22 44b3 720a 3fff 9581 19bc
 fill	GlowOcclude, mirror	416 6977e9e62793ae11	416 6977e9e62793ae11	GlowOcclude, on	08a1 bd18 1613 3e22 44b3 720a 3fff 9581 19bc f53c aab9 807f 9280 2bec 0 bb08 a597 0 720a cf5b d5e3 f7c1 bf2f
+fill	stock water, mirror	688 39f06919245c5a1f	688 39f06919245c5a1f	Water, on	19bc 08a1 bd18 8902 3e22 44b3 720a 3fff 9581 f53c aab9 807f 9280 2bec 0 bb08 a597 0 720a cf5b d5e3 f7c1 67ab 5545 d101 0594 0 0 2594 0 0 0 0 0 0 0 50c8 1fc3 775b c8b6 1fa1 a508 6c26 8a9e 895d 483a 1a4c aad5 afc6 3e84
 fill	Fullbright, oit	400 4704a0ffa3cede35	400 4704a0ffa3cede35	Fullbright, on	08a1 bd18 1613 3e22 44b3 720a 3fff 9581 19bc 447e 0 8a31 67ab f53c c3a3 05ff 2c0d 2bec 374b bb08 9f82 1441 720a 67ab 0
 fill	Lit, oit	1008 5d041b0c900f6539	1008 5d041b0c900f6539	Lit, on	08a1 bd18 1613 3e22 44b3 720a 3fff 9581 19bc f53c c3a3 05ff 2c0d 2bec 374b bb08 9f82 1441 720a cf5b d5e3 f7c1 fb5e 5ba0 d18c 447e 0 0 67ab 26b2 0 264e 0 0 67ab fa42 2594 67ab 67ab d0cb 67ab 0 2594 0 0 1831 e2fb 67ab 0 0 fc7d b40e 3d13 3989 5fe7 e00e e8e4 03d4 1962 c3b8 b36c 0b02 0927 2a8b 50c8 1fc3 775b c8b6 1fa1 a508 6c26 8a9e 895d 483a 1a4c aad5 afc6 3e84
 fill	LitDeferred, oit	1008 5d041b0c900f6539	1008 5d041b0c900f6539	Lit, on	08a1 bd18 1613 3e22 44b3 720a 3fff 9581 19bc f53c c3a3 05ff 2c0d 2bec 374b bb08 9f82 1441 720a cf5b d5e3 f7c1 fb5e 5ba0 d18c 447e 0 0 67ab 26b2 0 264e 0 0 67ab fa42 2594 67ab 67ab d0cb 67ab 0 2594 0 0 1831 e2fb 67ab 0 0 fc7d b40e 3d13 3989 5fe7 e00e e8e4 03d4 1962 c3b8 b36c 0b02 0927 2a8b 50c8 1fc3 775b c8b6 1fa1 a508 6c26 8a9e 895d 483a 1a4c aad5 afc6 3e84
@@ -1229,6 +1245,7 @@ fill	Water, oit	688 21e0ee3992ad7965	688 21e0ee3992ad7965	Water, on	19bc 08a1 bd
 fill	WaterFluid, oit	736 77e23106b9361c68	736 77e23106b9361c68	WaterFluid, on	08a1 bd18 1613 3e22 44b3 720a 3fff 9581 19bc 0 0 0 f53c c3a3 05ff 2c0d 2bec 374b bb08 9f82 1441 720a cf5b d5e3 f7c1 0 0 0 0 447e 0 0 0 0 0 0 0 0 0 50c8 1fc3 775b c8b6 1fa1 a508 6c26 8a9e 895d 483a 1a4c aad5 afc6 3e84
 fill	FluidObs, oit	144 78c1702abdf94347	144 78c1702abdf94347	Depth, on	08a1 bd18 1613 3e22 44b3 720a 3fff 9581 19bc
 fill	GlowOcclude, oit	416 844079d91bf6e6e7	416 844079d91bf6e6e7	GlowOcclude, on	08a1 bd18 1613 3e22 44b3 720a 3fff 9581 19bc f53c c3a3 05ff 2c0d 2bec 374b bb08 9f82 1441 720a cf5b d5e3 f7c1 bf2f
+fill	stock water, oit	688 29cd00d45bed3269	688 29cd00d45bed3269	Water, on	19bc 08a1 bd18 8902 3e22 44b3 720a 3fff 9581 f53c c3a3 05ff 2c0d 2bec 374b bb08 9f82 1441 720a cf5b d5e3 f7c1 67ab 5545 d101 0594 447e 0 2594 0 0 0 0 0 0 6662 50c8 1fc3 775b c8b6 1fa1 a508 6c26 8a9e 895d 483a 1a4c aad5 afc6 3e84
 fill	Fullbright, indoors	400 228e08bddc27f366	400 228e08bddc27f366	Fullbright, on	08a1 bd18 1613 3e22 44b3 720a 3fff 9581 19bc 447e 0 8a31 0 747f c3a3 05ff 2c0d 2bec 374b bb08 453a 1441 720a 0 0
 fill	Lit, indoors	1008 d052103365182b14	1008 d052103365182b14	Lit, on	08a1 bd18 1613 3e22 44b3 720a 3fff 9581 19bc 747f c3a3 05ff 2c0d 2bec 374b bb08 453a 1441 720a cf5b d5e3 f7c1 fb5e 0 e9d7 447e 0 0 67ab 26b2 0 264e 0 0 67ab fa42 2594 0 0 d0cb 0 0 2594 0 0 1831 e2fb 67ab 0 0 fc7d b40e 3d13 3989 5fe7 e00e 6d62 03d4 1962 c3b8 b36c 0b02 0927 2a8b 50c8 1fc3 775b c8b6 1fa1 a508 6c26 8a9e 895d 483a 1a4c aad5 afc6 3e84
 fill	LitDeferred, indoors	1008 d052103365182b14	1008 d052103365182b14	Lit, on	08a1 bd18 1613 3e22 44b3 720a 3fff 9581 19bc 747f c3a3 05ff 2c0d 2bec 374b bb08 453a 1441 720a cf5b d5e3 f7c1 fb5e 0 e9d7 447e 0 0 67ab 26b2 0 264e 0 0 67ab fa42 2594 0 0 d0cb 0 0 2594 0 0 1831 e2fb 67ab 0 0 fc7d b40e 3d13 3989 5fe7 e00e 6d62 03d4 1962 c3b8 b36c 0b02 0927 2a8b 50c8 1fc3 775b c8b6 1fa1 a508 6c26 8a9e 895d 483a 1a4c aad5 afc6 3e84
@@ -1247,6 +1264,7 @@ fill	Water, indoors	688 3dd7b1c8461f7f4b	688 3dd7b1c8461f7f4b	Water, on	19bc 08a
 fill	WaterFluid, indoors	736 1ce5bf56de7fb65f	736 1ce5bf56de7fb65f	WaterFluid, on	08a1 bd18 1613 3e22 44b3 720a 3fff 9581 19bc 0 0 0 747f c3a3 05ff 2c0d 2bec 374b bb08 453a 1441 720a cf5b d5e3 f7c1 0 0 0 0 447e 0 0 0 0 0 0 0 0 0 50c8 1fc3 775b c8b6 1fa1 a508 6c26 8a9e 895d 483a 1a4c aad5 afc6 3e84
 fill	FluidObs, indoors	144 78c1702abdf94347	144 78c1702abdf94347	Depth, on	08a1 bd18 1613 3e22 44b3 720a 3fff 9581 19bc
 fill	GlowOcclude, indoors	416 d9f4d98df60c5571	416 d9f4d98df60c5571	GlowOcclude, on	08a1 bd18 1613 3e22 44b3 720a 3fff 9581 19bc 747f c3a3 05ff 2c0d 2bec 374b bb08 453a 1441 720a cf5b d5e3 f7c1 bf2f
+fill	stock water, indoors	688 f0699189bb069cff	688 f0699189bb069cff	Water, on	19bc 08a1 bd18 8902 3e22 44b3 720a 3fff 9581 747f c3a3 05ff 2c0d 2bec 374b bb08 453a 1441 720a cf5b d5e3 f7c1 67ab 5545 d101 0594 447e 0 2594 0 0 0 0 0 0 6662 50c8 1fc3 775b c8b6 1fa1 a508 6c26 8a9e 895d 483a 1a4c aad5 afc6 3e84
 members	deferred shadow record, on	uLmPages uLocalCubes uLocalSoftWorld uLocalMedia uLightOcc uMaterial uLmMovers uRect uInvVp uProj uView uShSize uShRes uLightCount uTiles
 fill	deferred shadow record, on	304 797be24fa540ebf2	304 797be24fa540ebf2	deferred shadow record, on	0 2594 0 0 1831 e2fb 67ab e92f 9cb2 737a d101 bda6 26b2 dcd1 26b2
 members	deferred walk, on	uLmPages uLocalCubes uLocalSoftWorld uLocalMedia uLightOcc uMaterial uLmMovers uMoverOccOn uLightVolMap uWalkCount uBinCap

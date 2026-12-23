@@ -420,6 +420,9 @@ public sealed unsafe partial class AlloyRenderer
             using UniformPins pins = OraclePins(r, st);
             VkArenaRewind();
             foreach ((string name, VkProg p) in progs) OracleWorldBind(r, $"{name}, {st.Name}", p);
+            // the row above is a program no stage finished: this one is built as the water class builds it
+            r.To.Check.Expect(VkWaterProgramEnsure(r.Vk, _vkWater, r.Log), "the stock water builds");
+            if (_vkWater.Prog is { } stock) OracleWorldBind(r, $"stock water, {st.Name}", stock);
             r.To.Block($"pass block, {st.Name}", _vkc.ArenaBytes.Slice(Math.Max(_vkc.PassAt, 0), PassBytes));
             r.To.Block($"engine block, {st.Name}", _vkc.ArenaBytes.Slice(Math.Max(VkEngine(), 0), EngineBytes));
             OracleFrameBinds(r, st.Name);
