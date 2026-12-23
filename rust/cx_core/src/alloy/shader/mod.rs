@@ -45,6 +45,8 @@ impl Log for Vec<(bool, String)> {
 #[cfg(test)]
 mod authored_tests;
 #[cfg(test)]
+mod content_tests;
+#[cfg(test)]
 mod dispatch_tests;
 #[cfg(test)]
 mod overrides_tests;

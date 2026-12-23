@@ -518,12 +518,12 @@ internal static unsafe class DbGui
             }
             if (TexRegistry.TryResident(id, out uint name, out _)) con.Maps[k] = (int)name;
             else if (TexRegistry.StateOf(id) == TexState.Loading) ready = false;
-            else if (TexRegistry.StateOf(id) == TexState.Failed && GuiCapture.LayerN > 0 &&
-                     GuiCapture.Layers[GuiCapture.LayerN - 1].Target != 0 && Renderer.ModelMaterials.Boot)
+            else if (TexRegistry.StateOf(id) == TexState.Failed)
             {
-                // A white stand-in must not become a normal or opacity sample.
+                // unbound, as in the world: the stage's texture{N}Bound reads 0
                 con.Slots &= ~DrawRecipe.MaskBitOf(DrawRecipe.SlotOfUnit(k + 1), con.Feat);
-                con.FailedUnits |= 1 << (k + 1);
+                if (GuiCapture.LayerN > 0 && GuiCapture.Layers[GuiCapture.LayerN - 1].Target != 0 && Renderer.ModelMaterials.Boot)
+                    con.FailedUnits |= 1 << (k + 1);
             }
         }
         // Request all maps together even when an earlier slot is still streaming.

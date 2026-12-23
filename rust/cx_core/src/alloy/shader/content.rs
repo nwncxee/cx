@@ -18,8 +18,8 @@ use super::scan::{self, Item};
 use super::source::{END_MARK, LIB_MARK, get, units};
 use super::splice::{MAX_STAGE_CHARS, RESREF_CHARS, Region, chain_text};
 use crate::alloy::core::content_stage::{
-    ac_alloy_branch, ac_brace_delta, ac_defined_cx_mask, ac_include_allowed, ac_indexed_rewrite, ac_own_copies,
-    ac_split_main, ac_stage_branch, ac_stage_facts, ac_strip_comments_to_space, ac_strip_directives,
+    ac_alloy_branch, ac_brace_delta, ac_defined_cx_mask, ac_has_ident, ac_include_allowed, ac_indexed_rewrite,
+    ac_own_copies, ac_split_main, ac_stage_branch, ac_stage_facts, ac_strip_comments_to_space, ac_strip_directives,
     ac_strip_line_comments, ac_to_working_colour, parse_cond_line,
 };
 use crate::alloy::core::types::{AC_MAX_LANES, BuildVersion, MAIN_OUT, StageFacts};
@@ -590,6 +590,64 @@ fn own_reads(text: &str, writes_depth: bool) -> String {
     })
 }
 
+/// The map units a stage may cut on: the sampler, the flag that says a texture is bound to it, and the read that answers for
+/// both. Units 7 to 10 hold palettes, which white would recolour.
+const MASKS: [(&str, &str, &str); 5] = [
+    ("texUnit1", "texture1Bound", "CxCutMap1("),
+    ("texUnit2", "texture2Bound", "CxCutMap2("),
+    ("texUnit3", "texture3Bound", "CxCutMap3("),
+    ("texUnit4", "texture4Bound", "CxCutMap4("),
+    ("texUnit5", "texture5Bound", "CxCutMap5("),
+];
+
+/// How far a texture read's arguments are followed: a server's text may leave every bracket open.
+const MAX_ARGUMENTS: usize = 512;
+
+/// The one-channel reads a stage that discards makes of a map without asking whether one is bound, through
+/// [`mask_functions`]: a material may name a map no resource holds. A read of a colour stays as written. The engine leaves the
+/// last draw's texture on such a unit (`GLRender::SetActiveTextureAndBind` @0x4c94d0 with texture 0 only clears the unit's
+/// enabled bit), so what is cut there is chance; a constant black cuts it all.
+fn mask_reads(text: &str, flat: &str) -> String {
+    let has = |name: &str| ac_has_ident(flat.as_bytes(), name.as_bytes());
+    if !has("discard") {
+        return text.into();
+    }
+    scan::reword(text, |word, mut p| {
+        if !matches!(word, "texture2D" | "texture") {
+            return None;
+        }
+        p.gap();
+        if !p.eat(b'(') {
+            return None;
+        }
+        p.gap();
+        let sampler = p.word();
+        let mask = MASKS.iter().find(|m| m.0 == sampler && !has(m.1))?;
+        p.gap();
+        if !p.eat(b',') {
+            return None;
+        }
+        p.gap();
+        let read = (mask.2, p.at);
+        (p.close(MAX_ARGUMENTS) && p.eat(b'.') && matches!(p.word(), "r" | "g" | "b" | "a" | "x" | "y" | "z" | "w")).then_some(read)
+    })
+}
+
+/// The reads [`mask_reads`] left in `text`: the map, or white where none is bound, which cuts nothing. Unbound is a clear
+/// flag over the one-texel stand-in, since an unlit part's record carries no flags. A maximum and not a branch, so the map's
+/// level still comes from the screen's derivatives.
+fn mask_functions(text: &str) -> String {
+    let mut out = String::new();
+    for (unit, bound, read) in MASKS.iter().filter(|m| ac_has_ident(text.as_bytes(), m.2.trim_end_matches('(').as_bytes())) {
+        for (parameter, argument) in [("", ""), (", float bias", ", bias")] {
+            out.push_str(&format!(
+                "vec4 {read}vec2 uv{parameter}) {{ return max(texture({unit}, uv{argument}), vec4({bound} == 0 && textureSize({unit}, 0) == ivec2(1) ? 1.0 : 0.0)); }}\n"
+            ));
+        }
+    }
+    out
+}
+
 /// `text`'s `main`s under the name `to`, which is given with its brackets.
 fn rename_main(text: &str, to: &str) -> String {
     scan::reword(text, |word, mut p| {
@@ -722,7 +780,8 @@ pub fn translate(s: &Stage, chain: &mut Chain, log: &mut dyn Log) -> Half {
         half.cuts |= split.cuts;
         half.self_illum |= split.self_illum;
         half.notes.extend(split.notes);
-        text = split.text;
+        // after the split, whose alpha-only test knows the engine's calls by name
+        text = mask_reads(&split.text, &flat);
     }
     half.host = assemble(s, &half, &text, &d, &taken, &facts);
     half
@@ -781,6 +840,9 @@ fn assemble(s: &Stage, half: &Half, text: &str, d: &Declared, taken: &[&String],
     }
     functions.iter().for_each(|f| o.add(&["#define ", HAS, f, "\n"]));
     o.lines(s.env);
+    if surface {
+        o.add(&[&mask_functions(&stage)]);
+    }
     for l in &d.sky_lanes {
         o.0.push_str(&format!("uniform vec4 cxSkyP{l};\nuniform int cxSkyOn{l};\n"));
     }

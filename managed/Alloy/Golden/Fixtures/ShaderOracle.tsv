@@ -1188,7 +1188,7 @@ behaviour	stage cx_fixcastpre sky	706b60f061ab85b1 cuts |  |  |
 behaviour	stage cx_fixcasttex2b fragment	4b49980925693bc1 cuts post alphapost setsalpha |  |  | , sets its alpha after the lighting call
 behaviour	stage cx_fixcasttex2b vertex	487675e00b0e1971 |  |  | 
 behaviour	stage cx_fixcasttex2b sky	98d60ca5a8c48099 cuts |  |  | 
-behaviour	stage cx_fixcutpre fragment	5a9e11a9a0909001 cuts post alphapost setsalpha |  |  | , sets its alpha after the lighting call
+behaviour	stage cx_fixcutpre fragment	25bbac926e2feedc cuts post alphapost setsalpha |  |  | , sets its alpha after the lighting call
 behaviour	stage cx_fixcutpre vertex	a8dd8065c73ba27d |  |  | 
 behaviour	stage cx_fixcutpre sky	05fc84923303d78c cuts |  |  | 
 behaviour	stage cx_fixdualf fragment	f06c313ef62ce5e8 cuts post alphapost setsalpha | fDualDark:Float:0 |  | reads vDualCol, which its vertex half does not write -- held at zero, sets its alpha after the lighting call
@@ -1248,7 +1248,7 @@ behaviour	stage cx_fixplain sky	de7353e4737d6c0a cuts | vDye:Vec4:0 |  |
 behaviour	stage cx_fixpost fragment	a2ad7ae6440e1b3f lights post nokeyhole forwardonly |  |  | , edits on the lit colour (forward only), lights itself (forward only)
 behaviour	stage cx_fixpost vertex	ab93254994d7e41d |  |  | 
 behaviour	stage cx_fixpost sky	c742c12acdd55e3b lights nokeyhole forwardonly |  |  | , lights itself (forward only)
-behaviour	stage cx_fixpostalpha fragment	7b581048091c0c0b cuts post setsalpha forwardonly |  |  | , edits on the lit colour (forward only)
+behaviour	stage cx_fixpostalpha fragment	0ee83678e6c791ec cuts post setsalpha forwardonly |  |  | , edits on the lit colour (forward only)
 behaviour	stage cx_fixpostalpha vertex	47fe0976d70bdfa5 |  |  | 
 behaviour	stage cx_fixpostalpha sky	e8650eb4c83c9d39 cuts |  |  | 
 behaviour	stage cx_fixppbrace fragment	5835857c0a452a00 post forwardonly |  |  | never calls ApplyStandardShader(), so it lights itself: its colour is drawn as it leaves it, edits on the lit colour (forward only)
@@ -1317,7 +1317,7 @@ behaviour	stage pair cx_fixdualv/cx_fixdualf fragment	fe7a7d482b341e95 cuts post
 behaviour	stage pair cx_fixfbv/cx_fixfbf vertex	71ae55540180e64d |  | vRayOrigin | 
 behaviour	stage pair cx_fixfbv/cx_fixfbf fragment	9eeeeac8f4168381 post depth forwardonly |  |  | never calls ApplyStandardShader(), so it lights itself: its colour is drawn as it leaves it, edits on the lit colour (forward only), writes its own depth (forward only)
 behaviour	stage example cx_fixalpha	1d4f45059cf5a84b cuts post alphapost setsalpha |  |  | , sets its alpha after the lighting call
-behaviour	stage example cx_fixalphacut	6d278f3502755e60 cuts post alphapost setsalpha | fCut:Float:0 |  | , sets its alpha after the lighting call
+behaviour	stage example cx_fixalphacut	f3c88e2f2b9b0f95 cuts post alphapost setsalpha | fCut:Float:0 |  | , sets its alpha after the lighting call
 behaviour	stage example cx_fixshadowblock	ec98ffd05b91e0e6 post forwardonly | iTint:Int:0 |  | , edits on the lit colour (forward only)
 behaviour	stage example cx_fixshadowcall	5a50b0a97cd73e22 post forwardonly |  |  | , edits on the lit colour (forward only)
 behaviour	stage example cx_fixshadowinit	cc9689fc06436e0f post forwardonly |  |  | , edits on the lit colour (forward only)
