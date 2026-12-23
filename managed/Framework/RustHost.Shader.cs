@@ -157,14 +157,16 @@ public static unsafe partial class RustHost
     /// now current, and the <c>ShdSays*</c> bits. Runs on the game thread, inside a call that thread made.</summary>
     internal delegate uint ShdReader(uint kind, string name, bool quiet, out byte[]? bytes, out long edge);
 
-    /// <summary>The reader, and what it threw during the call now running: it waits here until that call is back.</summary>
     private sealed class ShdSourceState
     {
         public ShdReader? Read;
-        public ExceptionDispatchInfo? Thrown;
     }
 
     private static readonly ShdSourceState _shdSource = new();
+
+    /// <summary>What a callback threw during the call this thread is in: it waits here until that call is back. A callback runs
+    /// on the thread that made the call, so another thread's is never taken for it.</summary>
+    [ThreadStatic] private static ExceptionDispatchInfo? _shdThrown;
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern byte cxrs_shd_set_source(delegate* unmanaged[Cdecl]<uint, byte*, nuint, byte, void*, long*, uint> read);
@@ -218,7 +220,7 @@ public static unsafe partial class RustHost
         *edge = 0;
         ShdSourceState s = _shdSource;
         // a failed read is not an absent resource, so nothing is kept of it
-        if (s.Read == null || s.Thrown != null) return ShdSaysRetry;
+        if (s.Read == null || _shdThrown != null) return ShdSaysRetry;
         try
         {
             uint says = s.Read(kind, Encoding.UTF8.GetString(name, (int)len), quiet != 0, out byte[]? bytes, out *edge);
@@ -228,17 +230,18 @@ public static unsafe partial class RustHost
         }
         catch (Exception e)
         {
-            s.Thrown = ExceptionDispatchInfo.Capture(e);
+            _shdThrown = ExceptionDispatchInfo.Capture(e);
             return ShdSaysRetry;
         }
     }
 
-    /// <summary>Rethrows what the reader threw during the native call just back.</summary>
+    /// <summary>Rethrows what the reader threw during the native call just back. What that call made is freed first, for the
+    /// caller never hears of it.</summary>
     private static void ShdRethrow()
     {
-        ExceptionDispatchInfo? thrown = _shdSource.Thrown;
+        ExceptionDispatchInfo? thrown = _shdThrown;
         if (thrown == null) return;
-        _shdSource.Thrown = null;
+        _shdThrown = null;
         thrown.Throw();
     }
 

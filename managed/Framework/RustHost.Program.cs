@@ -136,7 +136,7 @@ public static unsafe partial class RustHost
     {
         RustProgGot g = default;
         cxrs_prog_get(dev, id, ProgPlain, flags | (scalarBlocks ? ProgScalarBlocks : 0), held, &g);
-        return TakeGot(in g);
+        return TakeGot(dev, in g, held);
     }
 
     /// <summary>The program after <paramref name="handle"/>, one whose pipeline the device refused and which this frees.</summary>
@@ -144,7 +144,7 @@ public static unsafe partial class RustHost
     {
         RustProgGot g = default;
         cxrs_prog_next(dev, handle, scalarBlocks ? ProgScalarBlocks : 0, &g);
-        return TakeGot(in g);
+        return TakeGot(dev, in g);
     }
 
     /// <summary>Builds a pair whose text the caller has, translated as <paramref name="flags"/> say.</summary>
@@ -157,12 +157,14 @@ public static unsafe partial class RustHost
             RustShdText* texts = stackalloc RustShdText[3] { Lend(lp, l), Lend(vp, v), Lend(fp, f) };
             cxrs_prog_build(dev, texts, up, (nuint)u.Length, flags | (scalarBlocks ? ProgScalarBlocks : 0), &g);
         }
-        return TakeGot(in g);
+        return TakeGot(dev, in g);
     }
 
-    private static ProgGot TakeGot(in RustProgGot g)
+    /// <summary><paramref name="held"/> is the caller's own program, which an answer may name.</summary>
+    private static ProgGot TakeGot(nint dev, in RustProgGot g, ulong held = 0)
     {
         string lost = TakeP16GlslString(g.Lost);
+        if (_shdThrown != null && g.Handle != 0 && g.Handle != held) cxrs_prog_free(dev, g.Handle);
         ShdRethrow();
         return new ProgGot(g.Handle, (g.Says & ProgGotMade) != 0, (g.Says & ProgGotEmbedded) != 0, lost.Split('\n', StringSplitOptions.RemoveEmptyEntries));
     }

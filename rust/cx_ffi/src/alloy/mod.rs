@@ -67,6 +67,7 @@ pub mod scene_sim;
 pub mod seam;
 pub mod seam_assets;
 pub mod program;
+pub mod program_abi;
 pub mod program_slots;
 pub mod shader;
 pub mod simplify;

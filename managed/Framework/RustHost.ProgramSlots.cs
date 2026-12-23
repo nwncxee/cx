@@ -156,16 +156,16 @@ public static unsafe partial class RustHost
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
     private static void ProgNoticeThunk()
     {
-        if (_shdSource.Thrown != null) return;
+        if (_shdThrown != null) return;
         try { _progCalls.Notice?.Invoke(); }
-        catch (Exception e) { _shdSource.Thrown = ExceptionDispatchInfo.Capture(e); }
+        catch (Exception e) { _shdThrown = ExceptionDispatchInfo.Capture(e); }
     }
 
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
     private static byte ProgTakeThunk(RustProgOffered* o)
     {
         const byte Refused = 1;
-        if (_progCalls.Taker is not { } take || _shdSource.Thrown != null) return Refused;
+        if (_progCalls.Taker is not { } take || _shdThrown != null) return Refused;
         try
         {
             return take(new ProgOffer(o->Pass, o->Slot, Encoding.UTF8.GetString(Lent(o->Label)), Lent(o->A).ToArray(), Lent(o->B).ToArray(),
@@ -173,7 +173,7 @@ public static unsafe partial class RustHost
         }
         catch (Exception e)
         {
-            _shdSource.Thrown = ExceptionDispatchInfo.Capture(e);
+            _shdThrown = ExceptionDispatchInfo.Capture(e);
             return Refused;
         }
     }
@@ -213,13 +213,14 @@ public static unsafe partial class RustHost
             var h = new RustProgHostedIn { Fs = Lend(f, fs), Images = Lend(i, images), Native = hosted?.Images != null ? (byte)1 : (byte)0 };
             code = cxrs_prog_load(dev, pass, slot, form, hosted != null ? &h : null, scalarBlocks ? ProgScalarBlocks : 0, &o);
         }
-        return TakeLoaded(code, in o);
+        return TakeLoaded(dev, code, in o);
     }
 
-    private static ProgLoaded TakeLoaded(uint code, in RustProgOut o)
+    private static ProgLoaded TakeLoaded(nint dev, uint code, in RustProgOut o)
     {
         string names = TakeP16GlslString(o.Lost);
         byte[] declared = TakeP16GlslBytes(o.Declared), layout = TakeP16GlslBytes(o.Layout);
+        if (_shdThrown != null && o.Pipe != 0) VkNative.cxrs_vk_pipe_destroy(dev, o.Pipe);
         ShdRethrow();
         return new ProgLoaded
         {
@@ -247,7 +248,7 @@ public static unsafe partial class RustHost
             made = cxrs_prog_load_stage_pass(dev, texts, scalarBlocks ? ProgScalarBlocks : 0, &o) != 0;
         }
         group = (o.Group[0], o.Group[1], o.Group[2]);
-        ProgLoaded p = TakeLoaded(0, in o.Made);
+        ProgLoaded p = TakeLoaded(dev, 0, in o.Made);
         return made ? p : null;
     }
 

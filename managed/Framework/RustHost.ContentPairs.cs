@@ -104,6 +104,7 @@ public static unsafe partial class RustHost
             read = cxrs_prog_content_read(&args, &o);
         }
         byte[] vertex = TakeP16GlslBytes(o.Vertex), fragment = TakeP16GlslBytes(o.Fragment);
+        if (_shdThrown != null && o.Pair != 0) cxrs_prog_content_drop(o.Pair);
         ShdRethrow();
         refused = read is PairReads or PairPlain ? null : Encoding.UTF8.GetString(vertex);
         if (read != PairReads) return null;
@@ -176,7 +177,7 @@ public static unsafe partial class RustHost
             there = cxrs_prog_sky(dev, &args, Lend(ip, i), scalarBlocks ? ProgScalarBlocks : 0, &o);
         }
         byte[] lanes = TakeP16GlslBytes(o.Params);
-        ProgGot got = TakeGot(in o.Got);
+        ProgGot got = TakeGot(dev, in o.Got);
         int pos = 0;
         return there == 0 ? null : (got, ReadParams(lanes, ref pos));
     }
