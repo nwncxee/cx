@@ -2586,10 +2586,13 @@ pub fn nav_hit_f32(cy: f32, em: f32, nav_h: f32, count: i32) -> i32 {
     if idx >= 0 && idx < count { idx } else { -1 }
 }
 
+/// Where on its track (`0..=1`) a slider's grip sits for `val`. A `tapered` slider's value grows with the square of
+/// the grip's position, which spreads the low end of the range over more of the track.
 #[inline]
 #[cfg_attr(verus_keep_ghost, verifier::external)]
-pub fn slider_norm_f32(val: f32, min: f32, max: f32) -> f32 {
-    if max > min { (val - min) / (max - min) } else { 0.0 }
+pub fn slider_norm_f32(val: f32, min: f32, max: f32, tapered: bool) -> f32 {
+    let share = if max > min { (val - min) / (max - min) } else { 0.0 };
+    if tapered { crate::math::sqrt_f32(share) } else { share }
 }
 
 #[inline]
@@ -2615,14 +2618,23 @@ pub fn slider_x_to_norm_f32(mx: f32, x0: f32, x1: f32) -> f32 {
     }
 }
 
+/// The value under a grip at `norm`, snapped to `step`: the inverse of [`slider_norm_f32`].
 #[inline]
 #[cfg_attr(verus_keep_ghost, verifier::external)]
-pub fn slider_snap_f32(norm: f32, min: f32, max: f32, step: f32) -> f32 {
-    let mut v = min + norm * (max - min);
-    if step > 0.0 {
-        v = min + round_f32_ties_to_even((v - min) / step) * step;
+pub fn slider_snap_f32(norm: f32, min: f32, max: f32, step: f32, tapered: bool) -> f32 {
+    let share = if tapered { norm * norm } else { norm };
+    let v = min + share * (max - min);
+    if step <= 0.0 {
+        return v;
     }
-    v
+    let steps = round_f32_ties_to_even((v - min) / step);
+    // A step that is one n-th (0.001) divides by n: 0.001 has no exact f32, and its multiples would print as 0.056000002.
+    let n = round_f32_ties_to_even(1.0 / step);
+    if n >= 1.0 && crate::math::abs_f32(n * step - 1.0) < 1e-5 {
+        min + steps / n
+    } else {
+        min + steps * step
+    }
 }
 
 #[inline]
@@ -3094,6 +3106,34 @@ mod tests {
         assert_eq!(&out[..2], b"01");
         assert!(strips_stale(&[1, 0], &[0, 0]));
         assert!(!strips_stale(&[1, 0], &[0, 1]));
+    }
+
+    #[test]
+    fn tapered_slider_spreads_the_low_end() {
+        // the square by hand over 0..0.9: a tenth of the track is 0.009, half is 0.225, and both ends stay put
+        for (norm, want) in [(0.0, 0.0), (0.1, 0.009), (0.5, 0.225), (1.0, 0.9)] {
+            let v = slider_snap_f32(norm, 0.0, 0.9, 0.001, true);
+            assert_eq!(v, want);
+            assert!((slider_norm_f32(v, 0.0, 0.9, true) - norm).abs() < 1e-3);
+        }
+        // the grip rests where the value was picked, for every step of the range
+        for k in 0..=900 {
+            let v = k as f32 / 1000.0;
+            assert_eq!(slider_snap_f32(slider_norm_f32(v, 0.0, 0.9, true), 0.0, 0.9, 0.001, true), v);
+        }
+        assert_eq!(slider_norm_f32(0.225, 0.0, 0.9, false), 0.25);
+        assert_eq!(slider_norm_f32(5.0, 1.0, 1.0, true), 0.0);
+    }
+
+    #[test]
+    fn slider_steps_are_the_nearest_float_to_their_decimal() {
+        for k in 0..=1000 {
+            assert_eq!(slider_snap_f32(k as f32 / 1000.0, 0.0, 1.0, 0.001, false), k as f32 / 1000.0);
+        }
+        // a step that is no whole fraction, and one above 1, keep the plain multiple
+        assert_eq!(slider_snap_f32(0.5, 0.0, 3.0, 0.75, false), 1.5);
+        assert_eq!(slider_snap_f32(0.5, 0.0, 400.0, 10.0, false), 200.0);
+        assert_eq!(slider_snap_f32(0.3, 0.0, 1.0, 0.0, false), 0.3);
     }
 
     #[test]

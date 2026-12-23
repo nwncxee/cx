@@ -113,11 +113,13 @@ def read_schema(path):
                 raise SchemaError(f"{where}: {len(vals)} default numbers for a {typ}")
             if rng == "-":
                 lo = hi = None
+                tapered = False
             else:
-                r = re.match(r"^(-?[0-9.]+)\.\.(-?[0-9.]+)$", rng)
+                r = re.match(r"^(-?[0-9.]+)\.\.(-?[0-9.]+)(\^2)?$", rng)
                 if not r:
-                    raise SchemaError(f"{where}: range '{rng}' is not lo..hi or -")
+                    raise SchemaError(f"{where}: range '{rng}' is not lo..hi, lo..hi^2 or -")
                 lo, hi = number(r.group(1), where), number(r.group(2), where)
+                tapered = r.group(3) is not None
                 if lo > hi:
                     raise SchemaError(f"{where}: range {rng} is empty")
                 if any(v < lo or v > hi for v in vals):
@@ -128,7 +130,7 @@ def read_schema(path):
                 raise SchemaError(f"{where}: {name} has no range: photo mode's Sky tab draws every field a look sets "
                                   "as a slider, and a slider needs its two ends")
             rows.append({"name": name, "type": typ, "array": array, "width": width, "defaults": vals,
-                         "lo": lo, "hi": hi, "blend": blend, "group": group, "desc": desc.strip()})
+                         "lo": lo, "hi": hi, "tapered": tapered, "blend": blend, "group": group, "desc": desc.strip()})
     if header is None or not rows:
         raise SchemaError(f"{path}: no rows")
     return rows
@@ -233,7 +235,9 @@ def photo_ui(rows):
     for i, r in shown:
         out.append(f"    UiField {{ field: {i}, name: \"{r['name']}\", group: Group::{r['group'].capitalize()}, "
                    f"kind: UiKind::{ui_kind(r, rows)}, desc: {rust_str(r['desc'])} }},")
-    out += ["];", ""]
+    tapered = [str(i) for i, r in shown if r["tapered"]]
+    out += ["];", "", "/// The fields (indices into `FIELDS`) whose slider spreads the low end of its range: the schema's `lo..hi^2`.",
+            f"pub static TAPERED: [usize; {len(tapered)}] = [{', '.join(tapered)}];", ""]
     return "\n".join(out)
 
 

@@ -417,8 +417,8 @@ pub extern "C" fn cxrs_kp_pack_rgba_channel(rgba: u32, channel: i32, value: i32)
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn cxrs_kp_slider_norm_f32(val: f32, min: f32, max: f32) -> f32 {
-    slider_norm_f32(val, min, max)
+pub extern "C" fn cxrs_kp_slider_norm_f32(val: f32, min: f32, max: f32, tapered: u8) -> f32 {
+    slider_norm_f32(val, min, max, tapered != 0)
 }
 
 #[unsafe(no_mangle)]
@@ -432,8 +432,8 @@ pub extern "C" fn cxrs_kp_slider_x_to_norm(mx: f32, x0: f32, x1: f32) -> f32 {
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn cxrs_kp_slider_snap_f32(norm: f32, min: f32, max: f32, step: f32) -> f32 {
-    slider_snap_f32(norm, min, max, step)
+pub extern "C" fn cxrs_kp_slider_snap_f32(norm: f32, min: f32, max: f32, step: f32, tapered: u8) -> f32 {
+    slider_snap_f32(norm, min, max, step, tapered != 0)
 }
 
 #[unsafe(no_mangle)]

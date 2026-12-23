@@ -66,6 +66,14 @@ internal static unsafe partial class PhotoPanel
         check.Expect(RustHost.cxrs_photo_ui_row(n, &past) == 0 && RustHost.PhotoUiText(n, 0).Length == 0,
                      "a row past the table is refused");
 
+        // half of an even 0..20 track is 10; tapered it is a quarter, 5; both ends stay the range's
+        check.Expect(ValueAt(150f, 0f, 20f, 100f, 200f, false) == 10f && ValueAt(150f, 0f, 20f, 100f, 200f, true) == 5f
+                     && ValueAt(0f, 0f, 20f, 100f, 200f, true) == 0f && ValueAt(900f, 0f, 20f, 100f, 200f, true) == 20f,
+                     "a tapered row's slider spreads the low end of its range and keeps its ends");
+        check.Expect(0.0044f.ToString(ValueFormat(0.0044f), System.Globalization.CultureInfo.InvariantCulture) == "0.0044"
+                     && 1.2f.ToString(ValueFormat(1.2f), System.Globalization.CultureInfo.InvariantCulture) == "1.2",
+                     "a small value shows the digits a drag moves");
+
         bool scene = true;
         float* r3 = stackalloc float[3];
         for (uint slot = 0; slot < SceneSlots; slot++)

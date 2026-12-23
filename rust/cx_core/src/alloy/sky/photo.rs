@@ -15,7 +15,7 @@ use core::fmt::Write;
 use super::looks::{packed_defaults, writable};
 use super::{FIELDS, Field, Group, SKY_FLOATS, SceneNow, SkySession, off};
 
-pub use super::photo_ui_gen::UI;
+pub use super::photo_ui_gen::{TAPERED, UI};
 
 pub mod animate;
 pub mod saved;
