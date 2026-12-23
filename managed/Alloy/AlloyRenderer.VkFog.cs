@@ -101,21 +101,7 @@ public sealed unsafe partial class AlloyRenderer
         // both stages' blocks staged, then the arena range they took sent ahead of the first dispatch reading it
         VkColourState c = _vkc;
         int arena0 = c.ArenaUsed;
-        Array.Clear(l.Block);
-        LooseBlock.Capture(l.Members, l.Block);
-        try
-        {
-            FogVolume.WriteLight(in b.Terms, in s.L, viewport, near, far);
-            LooseBlock.Set(s.SunMedia, 1f);
-            LooseBlock.Set(s.LocalMedia, 1f);
-        }
-        finally { LooseBlock.EndCapture(); }
-        int loose = VkArena(l.Block), pass = VkArenaPass(since: arena0);
-        Array.Clear(m.Block);
-        LooseBlock.Capture(m.Members, m.Block);
-        try { FogVolume.WriteSum(in b.Terms, in s.S); }
-        finally { LooseBlock.EndCapture(); }
-        int looseSum = VkArena(m.Block);
+        VkFogBlocks(s, l, m, in b.Terms, viewport, near, far, arena0, out int loose, out int pass, out int looseSum);
         if (loose < 0 || pass < 0 || looseSum < 0) return;
         int len = (c.ArenaUsed - arena0 + 3) & ~3;
         cl.UpdateBuffer(c.Arena, arena0, c.ArenaBytes.AsSpan(arena0, Math.Min(len, ArenaCap - arena0)));
@@ -140,6 +126,29 @@ public sealed unsafe partial class AlloyRenderer
         if (rec != RustHost.PassRecorded) return;
         cl.AppendRust(o.Bytes);
         VkBindTally.Count(VkBindBy.Compute, o.Binds);
+    }
+
+    /// <summary>The light and sum stages' loose blocks and the pass block, in this frame's arena at or after
+    /// <paramref name="arena0"/>: their offsets, negative for one it had no room for.</summary>
+    private static void VkFogBlocks(VkFogState s, VkDefStage l, VkDefStage m, in RustAlloyFogTerms terms, int* viewport,
+                                    float near, float far, int arena0, out int loose, out int pass, out int looseSum)
+    {
+        Array.Clear(l.Block);
+        LooseBlock.Capture(l.Members, l.Block);
+        try
+        {
+            FogVolume.WriteLight(in terms, in s.L, viewport, near, far);
+            LooseBlock.Set(s.SunMedia, 1f);
+            LooseBlock.Set(s.LocalMedia, 1f);
+        }
+        finally { LooseBlock.EndCapture(); }
+        loose = VkArena(l.Block);
+        pass = VkArenaPass(since: arena0);
+        Array.Clear(m.Block);
+        LooseBlock.Capture(m.Members, m.Block);
+        try { FogVolume.WriteSum(in terms, in s.S); }
+        finally { LooseBlock.EndCapture(); }
+        looseSum = VkArena(m.Block);
     }
 
     /// <summary>The stages Rust asked for, loaded, with their reflection kept here: each slot ends loaded or refused, so

@@ -119,12 +119,7 @@ public sealed unsafe partial class AlloyRenderer
             {
                 if (p == s.Mask)
                 {
-                    Array.Clear(p.Block);
-                    LooseBlock.Capture(p.Members, p.Block);
-                    LooseBlock.Set(p.Vp, vp);
-                    LooseBlock.Set(s.Color, in rgb);
-                    LooseBlock.EndCapture();
-                    int loose = VkArena(p.Block);
+                    int loose = VkHlMaskBlock(p, s, in vp, in rgb);
                     if (loose < 0 || !VkWorldOwnBind(p, loose, default)) { VkWorldAbandon(arena0); return false; }
                 }
                 else
@@ -153,6 +148,17 @@ public sealed unsafe partial class AlloyRenderer
             return true;
         drew = w.AnyDrawn;
         return true;
+    }
+
+    /// <summary>The mask program's loose block for a group in <paramref name="rgb"/>; negative when the arena is full.</summary>
+    private static int VkHlMaskBlock(VkProg p, VkHlState s, in Matrix4x4 vp, in Vector3 rgb)
+    {
+        Array.Clear(p.Block);
+        LooseBlock.Capture(p.Members, p.Block);
+        LooseBlock.Set(p.Vp, vp);
+        LooseBlock.Set(s.Color, in rgb);
+        LooseBlock.EndCapture();
+        return VkArena(p.Block);
     }
 
     /// <summary>Can a part of content pair <paramref name="feat"/>, whose depth is its own, draw into the mask?</summary>

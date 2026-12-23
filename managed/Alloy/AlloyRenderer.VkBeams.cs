@@ -101,6 +101,20 @@ public sealed unsafe partial class AlloyRenderer
         int f = (int)MeshArena.PubFormat(range);
         if (MeshArena.VkVbo((MeshArena.Fmt)f).IsNull) return 0;
         VkProg p = s.Prog!;
+        int at = VkBeamLoose(p, s, in model, in view, in proj, src, zClip, color);
+        if (at < 0) return -1;
+        if (!VkWorldOwnBind(p, at, default)) return 0;
+        s.Count[k] = count;
+        s.Off[k] = off;
+        s.Base[k] = baseVertex;
+        VkWorldIndexed(f, k, VkBeamDepth, VkTargets.Particles, VkBeamBlend);
+        return 1;
+    }
+
+    /// <summary>One volume's loose block in this frame's arena; negative when it is full.</summary>
+    private static int VkBeamLoose(VkProg p, VkBeamState s, in Matrix4x4 model, in Matrix4x4 view, in Matrix4x4 proj, Vector4 src,
+                                   float zClip, Vector4 color)
+    {
         Array.Clear(p.Block);
         LooseBlock.Capture(p.Members, p.Block);
         try
@@ -113,14 +127,7 @@ public sealed unsafe partial class AlloyRenderer
             LooseBlock.Set(s.Color, color);
         }
         finally { LooseBlock.EndCapture(); }
-        int at = VkArena(p.Block);
-        if (at < 0) return -1;
-        if (!VkWorldOwnBind(p, at, default)) return 0;
-        s.Count[k] = count;
-        s.Off[k] = off;
-        s.Base[k] = baseVertex;
-        VkWorldIndexed(f, k, VkBeamDepth, VkTargets.Particles, VkBeamBlend);
-        return 1;
+        return VkArena(p.Block);
     }
 
     /// <summary>The gathered beams recorded into <paramref name="cl"/> over the scene colour, the mask

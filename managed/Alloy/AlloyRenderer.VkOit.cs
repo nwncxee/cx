@@ -188,25 +188,7 @@ public sealed unsafe partial class AlloyRenderer
         int lights = volOn ? _vkLightVol.FrameLive : AlloyLights.UploadedLights;
 
         int arena0 = s.ArenaUsed;
-        Array.Clear(st.Block);
-        LooseBlock.Capture(st.Members, st.Block);
-        try
-        {
-            BindPass(st.L.Cubes, viewport, near, far);
-            UploadMaterialModel(st.L.Material);
-            LooseBlock.Set(st.L.LightOcc, [Lighting.HiddenLights.V ? 1f : 0f, GlossyRough]);
-            LooseBlock.Set(st.L.LightVolMap, volOn ? _vkLightVol.FrameMap : Vector4.Zero);
-            LooseBlock.Set(st.L.LightVolLive, volOn ? _vkLightVol.FrameLive : 0);
-            LooseBlock.Set(st.L.SunMedia, 0f);
-            LooseBlock.Set(st.L.DisplayBlend, displayBlend ? 1 : 0);
-            if (st.L.Feat.Fog >= 0) UploadFog(st.L.Feat);
-            SkyView.UploadLitVk(st.L.SkyVp, st.L.SkyTerm, VkSkyMap, capturing: false);
-            Weather.UploadLit(st.L.Weather, st.L.WeatherLook, st.L.CoverVp, st.L.CoverLayer,
-                              -1, -1, -1, st.L.WxEdge, -1, -1, -1, capturing: false);
-            Weather.UploadMap(st.L.WxMapXf, st.L.WxMapP, capturing: false);
-        }
-        finally { LooseBlock.EndCapture(); }
-        int loose = VkArena(st.Block);
+        int loose = VkOitFoliageBlock(st, volOn, viewport, near, far, displayBlend);
         int pass = VkArenaPass();
         if (loose < 0 || pass < 0) return false;
         int len = (s.ArenaUsed - arena0 + 3) & ~3;
@@ -254,6 +236,31 @@ public sealed unsafe partial class AlloyRenderer
         cl.AppendRust(r.Bytes);
         VkBindTally.Count(VkBindBy.Compute, r.Binds);
         return true;
+    }
+
+    /// <summary>The foliage light's loose block in this frame's arena, the pass block staged inside it; negative when it is
+    /// full. <paramref name="volOn"/> reads the baked lights' volume.</summary>
+    private static int VkOitFoliageBlock(VkDefStage st, bool volOn, int* viewport, float near, float far, bool displayBlend)
+    {
+        Array.Clear(st.Block);
+        LooseBlock.Capture(st.Members, st.Block);
+        try
+        {
+            BindPass(st.L.Cubes, viewport, near, far);
+            UploadMaterialModel(st.L.Material);
+            LooseBlock.Set(st.L.LightOcc, [Lighting.HiddenLights.V ? 1f : 0f, GlossyRough]);
+            LooseBlock.Set(st.L.LightVolMap, volOn ? _vkLightVol.FrameMap : Vector4.Zero);
+            LooseBlock.Set(st.L.LightVolLive, volOn ? _vkLightVol.FrameLive : 0);
+            LooseBlock.Set(st.L.SunMedia, 0f);
+            LooseBlock.Set(st.L.DisplayBlend, displayBlend ? 1 : 0);
+            if (st.L.Feat.Fog >= 0) UploadFog(st.L.Feat);
+            SkyView.UploadLitVk(st.L.SkyVp, st.L.SkyTerm, VkSkyMap, capturing: false);
+            Weather.UploadLit(st.L.Weather, st.L.WeatherLook, st.L.CoverVp, st.L.CoverLayer,
+                              -1, -1, -1, st.L.WxEdge, -1, -1, -1, capturing: false);
+            Weather.UploadMap(st.L.WxMapXf, st.L.WxMapP, capturing: false);
+        }
+        finally { LooseBlock.EndCapture(); }
+        return VkArena(st.Block);
     }
 
     /// <summary>The composite over the scene colour, recorded by Rust: the fused compute stage when nothing sat the

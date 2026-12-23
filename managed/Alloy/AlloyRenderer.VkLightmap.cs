@@ -73,6 +73,29 @@ public sealed unsafe partial class AlloyRenderer
         nint dev = vk.Handle;
         s.Enc = VkDefLoaded(vk, RustHost.PassLightmap, RustHost.LightmapSlotEncoder);
         vk.WakeLinkerIfQueued();
+        VkLmLocs(s, p);
+        if (p != null && s.Enc != null)
+        {
+            p.Rust = VkRustAdd(vk, p.Vs, p.Fs, p.Plan ??= VkBindPlan.Build(p.Opaques), p.Label, p.Gs);
+            p.RustDev = dev;
+            RustAlloyLightmapView view = default;
+            RustAlloyLightmapOut o;
+            if (p.Rust != 0
+                && RustHost.cxrs_alloy_lightmap_ready(dev, p.Rust, _vkc.Layouts[(int)MeshArena.Fmt.Static].Value, &view, &o) == RustHost.PassReady)
+            {
+                s.Bake = p;
+                return true;
+            }
+        }
+        VkLmFree(vk, s, p);
+        log.Always("AlloyRenderer: the Vulkan lightmap bake or encoder was REFUSED (logged above) -- nothing bakes on Vulkan "
+                 + "this session; surfaces with a cached bake still read it");
+        return false;
+    }
+
+    /// <summary>Where the bake program <paramref name="p"/> and the encoder take their terms, and what the encoder binds.</summary>
+    private static void VkLmLocs(VkLmState s, VkProg? p)
+    {
         if (p != null)
             LooseBlock.Resolve(p.Names, () =>
             {
@@ -98,23 +121,6 @@ public sealed unsafe partial class AlloyRenderer
                 else if (o.Kind == VkBindKind.StorageImage) s.EncImg |= bit;
             }
         }
-        if (p != null && s.Enc != null)
-        {
-            p.Rust = VkRustAdd(vk, p.Vs, p.Fs, p.Plan ??= VkBindPlan.Build(p.Opaques), p.Label, p.Gs);
-            p.RustDev = dev;
-            RustAlloyLightmapView view = default;
-            RustAlloyLightmapOut o;
-            if (p.Rust != 0
-                && RustHost.cxrs_alloy_lightmap_ready(dev, p.Rust, _vkc.Layouts[(int)MeshArena.Fmt.Static].Value, &view, &o) == RustHost.PassReady)
-            {
-                s.Bake = p;
-                return true;
-            }
-        }
-        VkLmFree(vk, s, p);
-        log.Always("AlloyRenderer: the Vulkan lightmap bake or encoder was REFUSED (logged above) -- nothing bakes on Vulkan "
-                 + "this session; surfaces with a cached bake still read it");
-        return false;
     }
 
     /// <summary>One bake pass over <paramref name="draws"/> into the scratch planes of <paramref name="view"/>: coverage

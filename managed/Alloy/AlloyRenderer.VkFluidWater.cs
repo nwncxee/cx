@@ -3546,6 +3546,18 @@ public sealed unsafe partial class AlloyRenderer
 
         int arena0 = c.ArenaUsed;
         VkProg p = s.UnderProg!;
+        int loose = VkFluidLensBlock(p, s, c, camRight, camUp, viewport, near, far);
+        int pass = VkArenaPass();
+        if (loose >= 0 && pass >= 0)
+            VkFluidFxRecord(vk, cl, c, s, p, RustHost.FluidFxLens, loose, pass, arena0, w, h);
+        VkWaterDone();
+        cl.EndLabel();
+    }
+
+    /// <summary>The lens's loose block in this frame's arena, the pass block staged inside it; negative when it is full.</summary>
+    private static int VkFluidLensBlock(VkProg p, VkFluidWaterState s, VkColourState c, Vector3 camRight, Vector3 camUp,
+                                        int* viewport, float near, float far)
+    {
         Array.Clear(p.Block);
         LooseBlock.Capture(p.Members, p.Block);
         try
@@ -3563,11 +3575,6 @@ public sealed unsafe partial class AlloyRenderer
             StagePass(viewport, near, far);
         }
         finally { LooseBlock.EndCapture(); }
-        int loose = VkArena(p.Block);
-        int pass = VkArenaPass();
-        if (loose >= 0 && pass >= 0)
-            VkFluidFxRecord(vk, cl, c, s, p, RustHost.FluidFxLens, loose, pass, arena0, w, h);
-        VkWaterDone();
-        cl.EndLabel();
+        return VkArena(p.Block);
     }
 }

@@ -88,6 +88,18 @@ public sealed unsafe partial class AlloyRenderer
             || VkDeferredLights().IsNull) return;
         VkColourState s = _vkc;
         int arena0 = s.ArenaUsed;
+        int loose = VkClusterBlock(b, in t);
+        if (loose < 0) return;
+        int len = (s.ArenaUsed - arena0 + 3) & ~3;
+        if (len > 0) cl.UpdateBuffer(s.Arena, arena0, s.ArenaBytes.AsSpan(arena0, Math.Min(len, ArenaCap - arena0)));
+        VkClusterRecord(cl, new BufferBinding(UboSlots.Loose, s.Arena, loose, b.Block.Length), VkDeferredLights(),
+                        spheres, CasterPass.CubeDynSphereGen);
+    }
+
+    /// <summary>The build's loose block in this frame's arena: the grid, the light curve and the mover pages; negative when
+    /// it is full.</summary>
+    private static int VkClusterBlock(VkDefStage b, in AlloyLights.BuildTerms t)
+    {
         Array.Clear(b.Block);
         LooseBlock.Capture(b.Members, b.Block);
         try
@@ -112,12 +124,7 @@ public sealed unsafe partial class AlloyRenderer
             LooseBlock.SetEach(b.L.DynPage, CasterPass.CubeDynPage.AsSpan(0, CasterPass.MaxCubes));
         }
         finally { LooseBlock.EndCapture(); }
-        int loose = VkArena(b.Block);
-        if (loose < 0) return;
-        int len = (s.ArenaUsed - arena0 + 3) & ~3;
-        if (len > 0) cl.UpdateBuffer(s.Arena, arena0, s.ArenaBytes.AsSpan(arena0, Math.Min(len, ArenaCap - arena0)));
-        VkClusterRecord(cl, new BufferBinding(UboSlots.Loose, s.Arena, loose, b.Block.Length), VkDeferredLights(),
-                        spheres, CasterPass.CubeDynSphereGen);
+        return VkArena(b.Block);
     }
 
     /// <summary>The light grid's begin for <paramref name="f"/>, with the stage loaded and room made as it asks: the
