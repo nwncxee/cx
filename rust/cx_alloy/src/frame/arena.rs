@@ -7,9 +7,9 @@
 //! without a call: they read and bump the [`ArenaHead`] it is lent. Everything with a rule goes through the exports:
 //! [`ArenaHead::rewind`], [`ArenaHead::pass`], [`ArenaHead::engine`], [`ArenaHead::abandon`].
 //!
-//! **What an offset is good for.** Until the next rewind, which bumps [`ArenaHead::generation`]: whoever remembers an offset
-//! remembers the generation with it. An offset staged for an upload that never happened is no good either
-//! ([`ArenaHead::abandon`]), nor is one another queue uploads ([`ArenaHead::pass`]'s `since`).
+//! **What an offset is good for.** Until [`ArenaHead::generation`] moves: whoever remembers an offset remembers the
+//! generation with it. A rewind bumps it, and so does a pass given up after it staged something, whose upload never happens
+//! ([`ArenaHead::abandon`]). No good either is one another queue uploads ([`ArenaHead::pass`]'s `since`).
 //!
 //! **Lifetime.** One seat per device ([`ArenaState::open`]), and one for a check's device that makes nothing (key 0).
 //! A device that goes leaves its seat closed -- no room, no buffer, a new generation -- and its memory in place for the
@@ -50,7 +50,7 @@ pub struct ArenaHead {
     pub used: i32,
     /// The device's uniform offset alignment, a power of two.
     pub align: i32,
-    /// How many times it was rewound or changed hands.
+    /// How many times it was rewound, changed hands or lost what a pass had staged.
     pub generation: i32,
     /// The pass block staged last, -1 for none, and the block's stamp and probe mips it was staged of.
     pub pass_at: i32,
@@ -134,8 +134,12 @@ impl ArenaHead {
     }
 
     /// What was staged from `from` on is never uploaded (its pass was given up, or not recorded): the shared blocks
-    /// among it are staged again by their next reader. The room is not handed back.
+    /// among it are staged again by their next reader, and a program's block too, by the new generation -- the ones already
+    /// uploaded with it, which costs each a copy. The room is not handed back.
     pub fn abandon(&mut self, from: i32) {
+        if self.used > from {
+            self.generation = self.generation.wrapping_add(1);
+        }
         if self.pass_at >= from {
             self.pass_at = -1;
         }

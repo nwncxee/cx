@@ -152,6 +152,25 @@ fn a_rewind_retires_every_programs_slice() {
 }
 
 #[test]
+fn a_pass_given_up_retires_the_slices_it_staged_and_an_empty_one_none() {
+    let (mut s, _) = open();
+    on(&mut s, |h| {
+        let uploaded = Held { at: h.stage(&[1; 64]), generation: h.generation };
+        // nothing was staged past the last upload: every slice stands
+        h.abandon(h.used);
+        assert_eq!(uploaded.generation, h.generation);
+        let from = h.used;
+        let dropped = Held { at: h.stage(&[2; 64]), generation: h.generation };
+        assert!(uploaded.at >= 0 && dropped.at >= from);
+        h.abandon(from);
+        assert_ne!(dropped.generation, h.generation, "the slice no upload carries still answers");
+        // asked for anew it lands in what the next pass uploads
+        let end = h.used;
+        assert!(h.stage_or(&[2; 64], -1) >= end);
+    });
+}
+
+#[test]
 fn a_lend_names_what_is_staged_or_nothing() {
     let (mut s, _) = open();
     on(&mut s, |h| h.stage(&[1; 300]));

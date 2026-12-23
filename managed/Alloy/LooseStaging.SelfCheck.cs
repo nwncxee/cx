@@ -5,8 +5,9 @@ using CX.Graphics.Rhi;
 
 namespace CX.Alloy;
 
-/// <summary>Two binds of a depth program inside one frame: one view's block, then another's. Oracle: the
-/// hand-written views and arena offsets, and the block's own bytes read back out of the arena.</summary>
+/// <summary>Two binds of a depth program inside one frame: one view's block, then another's; and
+/// one whose pass was given up. Oracle: the hand-written views and arena offsets, and the block's own bytes read back out of
+/// the arena.</summary>
 public sealed unsafe partial class AlloyRenderer
 {
     /// <summary>A depth program as <c>VkProgOf</c> leaves one that declares the view alone: its block as Rust
@@ -52,6 +53,15 @@ public sealed unsafe partial class AlloyRenderer
         VkArenaRewind();
         int next = LooseStagingBind(p, in b);
         check.Expect(next == 0, $"the first bind of a new frame did not start the arena over ({next})");
+
+        // a pass given up uploads nothing it staged: the next one's upload starts where the arena ends, and its bind is inside it
+        VkWorldAbandon(next);
+        int upload = _vkc.ArenaUsed, retaken = LooseStagingBind(p, in b);
+        check.Expect(retaken >= upload, $"a block of a pass given up, at {next}, was bound at {retaken} by a pass that uploads from {upload} on");
+        // one given up with nothing staged takes no block an earlier pass uploaded
+        VkWorldAbandon(_vkc.ArenaUsed);
+        int kept = LooseStagingBind(p, in b);
+        check.Expect(kept == retaken, $"a pass given up empty cost the block of the pass before it ({retaken}, then {kept})");
 
         RustHost.cxrs_alloy_loose_remove(p.LooseDev, p.Loose);
         _frameSeq = frameWas;
