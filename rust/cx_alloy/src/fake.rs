@@ -25,6 +25,8 @@ pub struct Fake {
     pub images: Vec<(String, ImageDescFfi, String)>,
     /// `moved_back` answers this once, then false.
     pub moved: bool,
+    /// The frame number it answers.
+    pub frame: i64,
     /// Uploads made: (image, bytes).
     pub uploads: Vec<(u32, Vec<u8>)>,
 }
@@ -71,6 +73,9 @@ impl FakeDevice {
 }
 
 impl PassDevice for FakeDevice {
+    fn frame(&self) -> i64 {
+        self.s.borrow().frame
+    }
     fn key(&self) -> usize {
         self.key
     }
@@ -91,6 +96,9 @@ impl PassDevice for FakeDevice {
     fn pipeline(&self, d: &PipelineDescFfi, label: &str) -> Outcome<PipelineId> {
         self.s.borrow_mut().last_pipe = Some(*d);
         self.make("pipeline", label).map(PipelineId)
+    }
+    fn pipeline_ahead(&self, d: &PipelineDescFfi, label: &str) -> Outcome<PipelineId> {
+        self.pipeline(d, label)
     }
     fn compute(&self, _spirv: &[u8], label: &str) -> Outcome<PipelineId> {
         self.make("pipeline", label).map(PipelineId)

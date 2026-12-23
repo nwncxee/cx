@@ -13,7 +13,7 @@ namespace CX.Alloy;
 /// whose light count then stops before those lights' records. Which lights are in it and the grid it is laid on are
 /// <see cref="AlloyLights.Volume"/>'s. Any refusal keeps every light in the walk. The image, its pipeline, when it is
 /// made, kept or written again and the fill's dispatch are the Rust pass's (<c>cx_alloy::light_grid</c>); this shim
-/// compiles the stage, keeps its reflection, writes its block and fills its bindings.
+/// compiles the stage, keeps its reflection and gathers what the fill reads.
 /// </summary>
 public sealed unsafe partial class AlloyRenderer
 {
@@ -26,7 +26,6 @@ public sealed unsafe partial class AlloyRenderer
     {
         public VkBackend? Dev;
         public VkDefStage? Fill;
-        public int MapLoc = -1, RangeLoc = -1;
         /// <summary>The volume the walk samples, mirrored from Rust.</summary>
         public ImageId Image;
         /// <summary>The grid and the walked light count as this frame's deferred walk read them, for the blended lit
@@ -51,7 +50,7 @@ public sealed unsafe partial class AlloyRenderer
         RustHost.cxrs_alloy_programs_drop(vk.Handle, RustHost.PassLightGrid);
         VkLightVolState s = _vkLightVol;
         if (s.Dev != vk) return;
-        s.Fill = null;
+        VkDefLetGo(ref s.Fill);
     }
 
     /// <summary>Whether this frame's walk may leave <paramref name="v"/>'s baked lights out: there are some, and the stage
@@ -107,36 +106,22 @@ public sealed unsafe partial class AlloyRenderer
     /// frame does not ask again. Cold: once per device and shader reload.</summary>
     private static void VkLightVolLoad(VkBackend vk, VkLightVolState s)
     {
+        VkDefLetGo(ref s.Fill);
         s.Fill = VkDefLoaded(vk, RustHost.PassLightGrid, RustHost.LightGridSlotVolume);
-        if (s.Fill != null)
-        {
-            VkLightVolState f = s;
-            LooseBlock.Resolve(s.Fill.Names, () =>
-            {
-                f.MapLoc = LooseBlock.Loc("uLvMap");
-                f.RangeLoc = LooseBlock.Loc("uLvRange");
-            });
-        }
         vk.WakeLinkerIfQueued();   // a pipeline linked from libraries left its optimised link queued
     }
 
-    /// <summary>The fill's loose block and the pass block into the frame's arena. False when the arena is full.</summary>
-    private static bool VkLightVolBlocks(in RustLightVolumeOut v, int* viewport, float near, float far, out int loose, ref int pass)
+    /// <summary>The fill filled, staged and bound over what the frame's shading dispatches share, for a frame whose walk stops
+    /// before <paramref name="v"/>'s baked lights. False when it must sit out.</summary>
+    private static bool VkLightVolDispatch(in RustLightVolumeOut v, ref VkShade g, RustAlloyFogBindSet* set, out RustAlloyStaged at)
     {
         VkLightVolState s = _vkLightVol;
-        VkDefStage st = s.Fill!;
-        Array.Clear(st.Block);
-        LooseBlock.Capture(st.Members, st.Block);
-        try
-        {
-            BindPass(st.L.Cubes, viewport, near, far);
-            LooseBlock.Set(s.MapLoc, VkLightVolMap(in v));
-            LooseBlock.Set(s.RangeLoc, v.Live, v.Live + v.Baked);
-        }
-        finally { LooseBlock.EndCapture(); }
-        loose = VkArena(st.Block);
-        if (pass < 0) pass = VkArenaPass();
-        return loose >= 0 && pass >= 0;
+        g.Terms.Kind = RustHost.DispatchVolume;
+        g.Terms.LightVolMap = VkLightVolMap(in v);
+        g.Terms.Range = new Int2(v.Live, v.Live + v.Baked);
+        RustAlloyDispatchCall c = default;
+        c.Images.First = s.Image;
+        return VkDispatch(s.Fill!, ref g, ref c, set, out at);
     }
 
     /// <summary>This frame's deferred walk sampled the volume and stopped before <paramref name="v"/>'s baked lights: the
@@ -162,24 +147,10 @@ public sealed unsafe partial class AlloyRenderer
     private static Vector4 VkLightVolMap(in RustLightVolumeOut v) => new(v.Origin, 1f / v.Cell);
 
     /// <summary>Write every texel, ahead of the walk that samples them.</summary>
-    private static void VkLightVolFill(CommandList cl, int loose, int pass, BufferId slots)
+    private static void VkLightVolFill(CommandList cl, RustAlloyFogBindSet* set)
     {
-        VkLightVolState s = _vkLightVol;
-        Span<BufferBinding> ubo = stackalloc BufferBinding[(int)UboSlots.Budget];
-        Span<BufferBinding> ssbo = stackalloc BufferBinding[(int)SsboSlots.Budget];
-        Span<ImageBinding> sampled = stackalloc ImageBinding[(int)VkBackend.SampledSlots];
-        Span<ImageBinding> images = stackalloc ImageBinding[(int)VkBackend.ImageSlots];
-        (int nu, int ns, int nt, int ni) = VkDefBindFill(s.Fill!, s.Image, default, loose, pass, slots, ubo, ssbo, sampled, images,
-                                                         depthOn: false);
         RustAlloyLightGridOut o;
-        byte rec;
-        fixed (BufferBinding* pu = ubo, ps = ssbo)
-        fixed (ImageBinding* pt = sampled, pi = images)
-        {
-            var set = new RustAlloyFogBindSet { Uniforms = pu, Storage = ps, Sampled = pt, StorageImages = pi,
-                                                Nu = (uint)nu, Ns = (uint)ns, Nt = (uint)nt, Ni = (uint)ni };
-            rec = RustHost.cxrs_alloy_light_grid_fill(&set, &o);
-        }
+        byte rec = RustHost.cxrs_alloy_light_grid_fill(set, &o);
         _vkcl.Grid = o.View;
         if (rec != RustHost.PassRecorded) return;
         cl.AppendRust(o.Bytes);

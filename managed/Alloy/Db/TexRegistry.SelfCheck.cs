@@ -11,6 +11,15 @@ namespace CX.Alloy.Db;
 /// missing-texture state. No engine, no GL -- run-demo runs all of it.</summary>
 internal static unsafe partial class TexRegistry
 {
+    /// <summary>For the uniform oracle: a texture of mean colour <paramref name="mean"/> that landed, in the last slot, which no
+    /// suite fills.</summary>
+    internal static TexId UniformOracleTexture(UniformPins p, System.Numerics.Vector3 mean)
+    {
+        const int i = MaxSlots - 1;
+        p.Hold((_state[i], _name[i], _mean[i], _meanOk[i]), v => (_state[i], _name[i], _mean[i], _meanOk[i]) = v, (TexState.Resident, 1u, mean, true));
+        return TexId.Make(i, _gen[i]);
+    }
+
     internal static bool SelfCheck(ExtenderLog log)
     {
         bool ok = PltCheck(log) & PaletteCheck(log) & RegistryCheck(log) & PltColors.SelfCheck(log)

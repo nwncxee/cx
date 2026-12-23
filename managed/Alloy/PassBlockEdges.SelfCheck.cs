@@ -1,3 +1,4 @@
+using System;
 using System.Numerics;
 using CX.Framework;
 
@@ -8,6 +9,15 @@ namespace CX.Alloy;
 /// hand-written values, build counts and arena offsets.</summary>
 public sealed unsafe partial class AlloyRenderer
 {
+    /// <summary>The staged pass block as a dispatch of a list on another queue asks for it, from arena offset
+    /// <paramref name="since"/> on.</summary>
+    private static int PassSince(int since)
+    {
+        ReadOnlySpan<byte> block = PassStaged;
+        fixed (byte* p = block)
+            return RustHost.cxrs_alloy_arena_pass(_vkc.ArenaKey, p, (nuint)block.Length, _ps.Stamp, VkProbeMips, since);
+    }
+
     internal static bool PassBlockEdgesSelfCheck(ExtenderLog log)
     {
         var check = new Checker(log, "AlloyRenderer.PassBlockEdges.SelfCheck");
@@ -15,8 +25,11 @@ public sealed unsafe partial class AlloyRenderer
         bool hasWas = FrameInputs.HasAreaAmbient, latchWas = Diag._ambientFallbackLogged;
         Vector3 ambWas = FrameInputs.AreaAmbient;
         float ambScaleWas = Lighting.Ambient.V;
+        VkColourState keep = _vkc;
         try
         {
+            // an arena of the check's own: the goldens' device closed the one it had when it went
+            _vkc = new VkColourState();
             _frameSeq = 7;
             ResetPassPeriod();
 
@@ -49,13 +62,14 @@ public sealed unsafe partial class AlloyRenderer
             int graphics = VkArenaPass();
             int own = _vkc.ArenaUsed;
             PassBinds2(0, 0, 640, 480, 1);
-            int async = VkArenaPass(since: own);
+            int async = PassSince(own);
             check.Expect(graphics >= 0 && async >= own, $"the async list reused the copy at {graphics}, below its own upload at {own}");
             check.Expect(VkArenaPass() == async, "a graphics bind after the async list took a third copy");
             VkArenaRewind();
         }
         finally
         {
+            _vkc = keep;
             Lighting.Ambient.V = ambScaleWas;
             CasterPass.CubeCount = cubesWas;
             FrameInputs.HasAreaAmbient = hasWas; FrameInputs.AreaAmbient = ambWas;

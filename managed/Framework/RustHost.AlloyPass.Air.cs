@@ -37,7 +37,7 @@ internal struct RustAlloyAirOut
 {
     public byte Status, Dust;
     private byte _p0, _p1;
-    public int Drawn, Bytes, Used;
+    public int Drawn, Bytes;
 }
 
 /// <summary>Bridge to the Rust air pass (<c>rust/cx_alloy/src/air</c>, exports in
@@ -48,10 +48,16 @@ public static unsafe partial class RustHost
     internal const byte PassAir = 56;
     internal const byte AirSlotDust = 0;
 
+    /// <summary>The set a draw binds with <paramref name="own"/> over the frame's <paramref name="binds"/>, as every record resolves
+    /// it, into <paramref name="set"/>; 1 when it resolved. For the self-checks, whose device records nothing.</summary>
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern byte cxrs_alloy_colour_set(RustAlloyPlanEntry* plan, nuint nPlan, RustAlloyFogBindSet* own, RustAlloyFrameBinds* binds,
+                                                      RustAlloyFogBindSet* set);
+
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     internal static extern byte cxrs_alloy_air_record(nint dev, RustAlloyAirFrame* frame, RustAlloyFogBindSet* march,
                                                       RustAlloyFogBindSet* lift, RustAlloyFrameBinds* binds,
-                                                      RustAlloyArena* arena, RustAlloyAirOut* output);
+                                                      int arenaFrom, RustAlloyAirOut* output);
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
     internal static extern nuint cxrs_alloy_air_abi_size(byte which);
 }

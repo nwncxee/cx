@@ -16,9 +16,25 @@ Every file under `managed/Alloy/Shaders/` is GLSL under a `cx_*` resref <= 16 ch
 is overridable as `<resref>.shd` -- embedded in the Rust library (`rust/cx_core/build.rs`, read through `cx_core::alloy::shader`), translated and compiled to SPIR-V at runtime (`cx_core::graphics::vk::glsl`, shaderc).
 Which program is made of which stages is one table (`cx_core::alloy::shader::program`); `cx_alloy::programs` builds from it, tries
 the texts a program falls back through and holds the modules. A pass in C# has a program by handle (`SlotPrograms.Get`) and reads
-what it declares to fill its blocks and bind its images. Resolving a text asks the resource chain and is the game thread's; building
+what it declares to fill its blocks and bind its images, by the plan Rust makes of those declarations and binds by itself
+(`cx_alloy::colour::declared`); a draw's texture goes to Rust as the engine's name, looked up and marked drawn as its set is made. Resolving a text asks the resource chain and is the game thread's; building
 one takes only text, so a server's content pairs are read on the game's thread and compiled on a thread `cx_alloy::programs::worker`
-owns and joins before the device goes. All of the table is compiled ahead of its first draw (`cx_alloy::programs::warm`): the
+owns and joins before the device goes. What a frame's binds read is staged into one uniform arena Rust owns
+(`cx_alloy::frame::arena`): C# reads its offsets and bytes through the head it is lent, and calls only to rewind it, to stage the
+pass or the engine block anew, or to give back a pass that was not recorded. A program's loose block is laid out from its own modules
+(`cx_alloy::reflect::Loose`) and stays in Rust: no member's offset is known to C# but the caster cuts' two and what a compute stage hands over as it loads. The `CxEngine` block's layout and its noise index are
+Rust's (`cx_alloy::frame::engine`): C# reads the engine's values into `EngineBlockPacked` and hands them over. A world program's loose block (lit,
+unlit, content pair, its caster) is filled there too (`cx_alloy::frame::fill`): C# gathers the values into term structs
+(`AlloyRenderer.VkTerms.cs`), those a pass shares once for the pass and those of a bind at the bind, and one call fills and stages the
+block; a bind whose terms are byte for byte its program's last keeps the slice without a call. A term is added to a struct on both
+sides and written in `fill.rs`; one that can move inside a pass goes in `BindTerms`. An effect (a sky dome, the storm, the
+water, the lens, the grass, the air, the sprites, a velocity pass, the lightmap's bake, a native stage's own pass) has a struct of its own in `cx_alloy::frame::effect`, where one list says each term's type and uniform;
+its pass fills the C# mirror (`RustHost.AlloyEffects.cs`) and makes one call a block (`AlloyRenderer.VkEffects.cs`), or one for a
+run of draws that differ in a member or two; an effect's compute stage (the weather's cull, its crowns, its surface maps, the grass's scatter, the air's dust) is one
+call too, which stages the block and resolves the set as a draw's. A draw's set is resolved by the Rust record that draws it, never in C#. A compute stage that shades or lights (the deferred walk
+and its helpers, the froxel table, the light volume, the blended foliage's light, the fog) is filled and bound by
+`cx_alloy::frame::dispatch`: `AlloyRenderer.VkDispatch.cs` reads what the dispatches recorded together share once, and one call a
+dispatch fills its block, stages it with the pass block and resolves its set by `cx_alloy::deferred::plan`. All of the table is compiled ahead of its first draw (`cx_alloy::programs::warm`): the
 shipped texts on that thread from when the window opens, then, as the world's renderer is made, whatever content changed. FSR 3.1's and FidelityFX DoF's shaders
 are the exception: AMD's GLSL, compiled when `build.sh` runs (`tools/ffx/`) and bound by AMD's backend, so
 `check-shaders.py`, the SSBO and UBO slot gates and the `cx_*.shd` contract never see them; they change through

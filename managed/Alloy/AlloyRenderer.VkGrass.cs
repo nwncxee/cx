@@ -23,9 +23,11 @@ public sealed unsafe partial class AlloyRenderer
         public VkBackend? Dev;
         public bool Tried, Live, CastLive, MotionLive, Prepass;
         public VkProg? Cards, Blades, CardDepth, BladeDepth, CardMotion, BladeMotion;
-        public readonly GrassField.VkLocs LC = new(), LB = new(), LCD = new(), LBD = new(), LCM = new(), LBM = new();
         public VkDefStage? Scatter;
-        public GrassField.ScatterLoc LS;
+        /// <summary>The draws of one list: each one's slot, its atlas and its material's colours (the cards'), and where its block
+        /// went.</summary>
+        public readonly int[] Slot = new int[GrassField.VkCmds], Tid = new int[GrassField.VkCmds], At = new int[GrassField.VkCmds];
+        public readonly GrassMatter[] Matter = new GrassMatter[GrassField.VkCmds];
         /// <summary>Rust made the stages' cascade and velocity pipelines (a refused one's path casts, or paints, nothing).</summary>
         public bool CastCards, CastBlades, MotionCards, MotionBlades;
         public BufferId Faces, Patches, Mats, Out, Cmd;
@@ -79,6 +81,9 @@ public sealed unsafe partial class AlloyRenderer
         if ((now & RustHost.ProgCurrentFellBack) != 0) NotePassShaderFallback(note);
         return (now & RustHost.ProgCurrentGl) != 0;
     }
+
+    /// <summary>A card slot's material colours, as its draw has them of its own.</summary>
+    private readonly record struct GrassMatter(Vector3 Diffuse, Vector3 Ambient);
 
     /// <summary>What one grass draw writes: the scene colour, the cards' prepass depth, a sun cascade's depth, or the
     /// velocity field.</summary>
@@ -212,14 +217,22 @@ public sealed unsafe partial class AlloyRenderer
             // both scatter blocks staged, then the arena range they took sent ahead of the dispatches reading it
             arena0 = c.ArenaUsed;
             VkDefStage sc = g.Scatter!;
-            int scatter = VkGrassScatterBlock(g, &glClean, 0), clamp = VkGrassScatterBlock(g, &glClean, f.Mats);
-            if (scatter < 0 || clamp < 0) { g.ScatterValid = false; return false; }
-            int len = (c.ArenaUsed - arena0 + 3) & ~3;
-            cl.UpdateBuffer(c.Arena, arena0, c.ArenaBytes.AsSpan(arena0, Math.Min(len, ArenaCap - arena0)));
+            BufferBinding* ub = stackalloc BufferBinding[2 * (int)UboSlots.Budget], sb = stackalloc BufferBinding[2 * (int)SsboSlots.Budget];
+            ImageBinding* tb = stackalloc ImageBinding[2 * (int)VkBackend.SampledSlots], ib = stackalloc ImageBinding[2 * (int)VkBackend.ImageSlots];
+            var room = new VkSetRoom(ub, sb, tb, ib);
+            RustAlloyFogBindSet scatter = room[0], clamp = room[1];
+            VkDispatchFrame(in sc.Reads, c.Slots, out RustAlloyDispatchFrame frame);
+            RustAlloyGrassScatterTerms t = GrassField.VkScatterTerms(in glClean);
+            if (!VkGrassScatter(g, in frame, ref t, 0, &scatter, out _) || !VkGrassScatter(g, in frame, ref t, f.Mats, &clamp, out _))
+            {
+                g.ScatterValid = false;
+                return false;
+            }
+            VkArenaUpload(cl, arena0);
             cl.SetPipeline(sc.Pipe);
-            VkGrassScatterBind(cl, g, c, scatter);
+            VkGrassScatterBind(cl, in scatter);
             cl.Dispatch(f.Patches, f.Split);
-            VkGrassScatterBind(cl, g, c, clamp);
+            VkGrassScatterBind(cl, in clamp);
             cl.Dispatch(1);
 
             g.ScatterValid = true;
@@ -254,20 +267,7 @@ public sealed unsafe partial class AlloyRenderer
 
         VkWorldBegin(WorldKindGrass);
         arena0 = c.ArenaUsed;
-        bool prepass = f.Slots > 0 && g.Prepass;
-        if (prepass)
-        {
-            var pre = new VkGrassView(GrassDraw.Prepass, &m, null, viewport, near, far, false, ground, true);
-            if (!VkGrassDraws(g, g.CardDepth!, g.LCD, in f, in pre, true, VkTargets.ForwardDepth, 0,
-                              new DepthState(true, true, WorldDepth.Nearer), own, storage[..ns])) { VkWorldAbandon(arena0); return false; }
-        }
-        var colour = new VkGrassView(GrassDraw.Colour, &m, null, viewport, near, far, lightingOn, ground, prepass);
-        if (f.BladeNear + f.BladeFar > 0 && g.Blades != null
-            && !VkGrassDraws(g, g.Blades, g.LB, in f, in colour, false, VkTargets.Forward, 0,
-                             new DepthState(true, true, WorldDepth.NearerOrEqual), own, storage[..ns])) { VkWorldAbandon(arena0); return false; }
-        if (f.Slots > 0 && g.Cards != null
-            && !VkGrassDraws(g, g.Cards, g.LC, in f, in colour, true, VkTargets.Forward, prepass ? GrassFringe : 0,
-                             new DepthState(true, !prepass, WorldDepth.NearerOrEqual), own, storage[..ns])) { VkWorldAbandon(arena0); return false; }
+        if (!VkGrassColour(g, in f, &m, viewport, near, far, lightingOn, ground, own, storage[..ns])) { VkWorldAbandon(arena0); return false; }
         ReadOnlySpan<ColorAttachment> colors = [new(c.Hdr, 0, 0, LoadOp.Load, StoreOp.Store, default)];
         if (_vkWorld.NBatches == 0) VkWorldAbandon(arena0);
         else if (!VkWorldFlush(cl, c, arena0, colors, new DepthAttachment(c.Depth, 0, 0, LoadOp.Load, StoreOp.Store, WorldDepth.Clear),
@@ -288,6 +288,28 @@ public sealed unsafe partial class AlloyRenderer
         return true;
     }
 
+    /// <summary>The colour pass's draws in their order, into the world pass being gathered: the cards' depth, the blades, then
+    /// the cards over the depth they left. False only when the uniform arena is full.</summary>
+    private static bool VkGrassColour(VkGrassState g, in GrassField.VkFrame f, Matrix4x4* vp, int* viewport, float near, float far, bool lightingOn,
+                                      bool ground, ReadOnlySpan<ImageBinding> own, ReadOnlySpan<BufferBinding> storage)
+    {
+        bool prepass = f.Slots > 0 && g.Prepass;
+        if (prepass)
+        {
+            var pre = new VkGrassView(GrassDraw.Prepass, vp, null, viewport, near, far, false, ground, true);
+            if (!VkGrassDraws(g, g.CardDepth!, in f, in pre, true, VkTargets.ForwardDepth, 0,
+                              new DepthState(true, true, WorldDepth.Nearer), own, storage)) return false;
+        }
+        var colour = new VkGrassView(GrassDraw.Colour, vp, null, viewport, near, far, lightingOn, ground, prepass);
+        if (f.BladeNear + f.BladeFar > 0 && g.Blades != null
+            && !VkGrassDraws(g, g.Blades, in f, in colour, false, VkTargets.Forward, 0,
+                             new DepthState(true, true, WorldDepth.NearerOrEqual), own, storage)) return false;
+        if (f.Slots > 0 && g.Cards != null
+            && !VkGrassDraws(g, g.Cards, in f, in colour, true, VkTargets.Forward, prepass ? GrassFringe : 0,
+                             new DepthState(true, !prepass, WorldDepth.NearerOrEqual), own, storage)) return false;
+        return true;
+    }
+
     /// <summary>A late draw's state for the LIVE line: both paths armed, or which one was refused.</summary>
     private static string VkGrassArmed(bool cards, bool blades, VkProg? bladeStage)
         => !cards ? "REFUSED" : bladeStage != null && !blades ? "armed for cards, REFUSED for blades" : "armed";
@@ -296,46 +318,62 @@ public sealed unsafe partial class AlloyRenderer
     /// being gathered, each draw a plain batch on its own bind and block, into <paramref name="targets"/> blended by engine
     /// pair <paramref name="blend"/> under <paramref name="depth"/>. A program Rust refused sits its draws out (said once).
     /// False only when the uniform arena is full.</summary>
-    private static bool VkGrassDraws(VkGrassState g, VkProg p, GrassField.VkLocs v, in GrassField.VkFrame f, in VkGrassView d,
+    private static bool VkGrassDraws(VkGrassState g, VkProg p, in GrassField.VkFrame f, in VkGrassView d,
                                      bool cards, VkTargets targets, int blend, DepthState depth, ReadOnlySpan<ImageBinding> own,
                                      ReadOnlySpan<BufferBinding> storage)
     {
-        int n = cards ? f.Slots : 2;
-        for (int k = 0; k < n; k++)
+        int n = 0;
+        if (!cards)
         {
-            int tid = 0;
-            Vector3 dif = default, amb = default;
-            if (cards) { if ((tid = GrassField.VkSlot(k, out dif, out amb)) == 0) continue; }
-            else if ((k == 0 ? f.BladeNear : f.BladeFar) <= 0 || (d.Kind == GrassDraw.Motion && k == 1)) continue;
-            int at = VkGrassBlock(p, v, in d, cards, k == 1, dif, amb);
-            int pass = d.Kind == GrassDraw.Colour ? VkArenaPass() : -1;
-            if (at < 0 || d.Kind == GrassDraw.Colour && pass < 0) return false;
-            if (!VkWorldOwnBind(p, at, storage, pass, tid, own)) continue;
-            VkWorldPlain(cards ? 2 + k : k, !cards, depth, targets, blend);
+            if (f.BladeNear > 0) g.Slot[n++] = 0;
+            if (f.BladeFar > 0 && d.Kind != GrassDraw.Motion) g.Slot[n++] = 1;
         }
+        else
+            for (int k = 0; k < f.Slots; k++)
+            {
+                int tid = GrassField.VkSlot(k, out Vector3 dif, out Vector3 amb);
+                if (tid == 0) continue;
+                (g.Slot[n], g.Tid[n], g.Matter[n]) = (k, tid, new GrassMatter(dif, amb));
+                n++;
+            }
+        return n == 0 || VkGrassBinds(g, p, n, in d, cards, targets, blend, depth, own, storage);
+    }
+
+    /// <summary>The first <paramref name="n"/> draws listed in <paramref name="g"/>, their blocks staged and each on its own bind:
+    /// the cards' in one call, a blade region's in one each. As <see cref="VkGrassDraws"/>.</summary>
+    private static bool VkGrassBinds(VkGrassState g, VkProg p, int n, in VkGrassView d, bool cards, VkTargets targets, int blend,
+                                     DepthState depth, ReadOnlySpan<ImageBinding> own, ReadOnlySpan<BufferBinding> storage)
+    {
+        RustAlloyGrassTerms t = VkGrassTerms(in d, cards, out RustAlloyFeatTerms f);
+        if (cards)
+        {
+            if (!VkEffectEach(p, in t, &f, MemoryMarshal.Cast<GrassMatter, float>(g.Matter.AsSpan(0, n)), g.At.AsSpan(0, n))) return false;
+        }
+        else
+            for (int i = 0; i < n; i++)
+            {
+                t.Segments = GrassField.VkSegments(g.Slot[i] == 1);
+                if ((g.At[i] = VkEffect(p, in t, &f)) < 0) return false;
+            }
+        int pass = d.Kind == GrassDraw.Colour ? VkArenaPass() : -1;
+        if (d.Kind == GrassDraw.Colour && pass < 0) return false;
+        for (int i = 0; i < n; i++)
+            if (VkWorldOwnBind(p, g.At[i], storage, pass, cards ? g.Tid[i] : 0, own))
+                VkWorldPlain(cards ? 2 + g.Slot[i] : g.Slot[i], !cards, depth, targets, blend);
         return true;
     }
 
-    /// <summary>A draw's loose block: the colour terms (the pass block staged inside) or the depth ones, then the blade
-    /// strip's segments or the card material's colours. Its arena offset.</summary>
-    private static int VkGrassBlock(VkProg p, GrassField.VkLocs v, in VkGrassView d, bool cards, bool farBlades, Vector3 dif, Vector3 amb)
+    /// <summary>What a list's draws share: the colour terms, the pass block staged for the view, or the depth ones.</summary>
+    private static RustAlloyGrassTerms VkGrassTerms(in VkGrassView d, bool cards, out RustAlloyFeatTerms feat)
     {
-        Array.Clear(p.Block);
-        LooseBlock.Capture(p.Members, p.Block);
-        try
-        {
-            if (d.Kind == GrassDraw.Colour)
-                GrassField.VkColourTerms(v, d.Vp, d.Viewport, d.Near, d.Far, d.LightingOn, d.Ground, cards, d.Soft);
-            else GrassField.VkDepthTerms(v, d.Vp, d.Viewport, d.Kind == GrassDraw.Cast, d.Soft, d.PrevVp, d.Ground);
-            if (cards)
-            {
-                LooseBlock.Set(v.L.MatDif, [dif.X, dif.Y, dif.Z]);
-                LooseBlock.Set(v.L.MatAmb, [amb.X, amb.Y, amb.Z]);
-            }
-            else LooseBlock.Set(v.L.Segments, GrassField.VkSegments(farBlades));
-        }
-        finally { LooseBlock.EndCapture(); }
-        return VkArena(p.Block);
+        FeatureTerms(d.Viewport[2], d.Viewport[3], out feat);
+        if (d.Kind == GrassDraw.Motion)
+            return GrassField.VkMotionTerms(in *d.Vp, in *d.PrevVp, new Vector2(d.Viewport[2], d.Viewport[3]), d.Soft, d.Ground);
+        if (d.Kind != GrassDraw.Colour) return GrassField.VkDepthTerms(in *d.Vp, d.Kind == GrassDraw.Cast, d.Soft, d.Ground);
+        RustAlloyGrassTerms t = GrassField.VkColourTerms(in *d.Vp, d.LightingOn, d.Ground, cards, d.Soft);
+        StagePass(d.Viewport, d.Near, d.Far);
+        t.Cubes = PassCubes;
+        return t;
     }
 
     /// <summary>Last pass's blades and cards into the sun cascade layers the caster flush just re-baked -- the bits of
@@ -367,8 +405,8 @@ public sealed unsafe partial class AlloyRenderer
                 var d = new VkGrassView(GrassDraw.Cast, &vp, null, viewport, 0f, 0f, false, false, false);
                 VkWorldBegin(WorldKindGrassCast);
                 int arena0 = c.ArenaUsed;
-                if (blades && !VkGrassDraws(g, g.BladeDepth!, g.LBD, in f, in d, false, VkTargets.Cast, 0, cast, ownB, storage)
-                    || cards && !VkGrassDraws(g, g.CardDepth!, g.LCD, in f, in d, true, VkTargets.Cast, 0, cast, ownC, storage))
+                if (blades && !VkGrassDraws(g, g.BladeDepth!, in f, in d, false, VkTargets.Cast, 0, cast, ownB, storage)
+                    || cards && !VkGrassDraws(g, g.CardDepth!, in f, in d, true, VkTargets.Cast, 0, cast, ownC, storage))
                 {
                     VkWorldAbandon(arena0);
                     return;
@@ -400,9 +438,9 @@ public sealed unsafe partial class AlloyRenderer
         int n = 0;
         own[n++] = new ImageBinding(TextureSlots.GrassPush, g.Push, g.Clamp);
         own[n++] = new ImageBinding(TextureSlots.GrassGround, c.Tex2D, g.Clamp);
-        foreach (VkOpaque o in p.Opaques)
-            if (o.Set == 0 && o.Kind == VkBindKind.Sampled && !VkShadowMap(o.Name).IsNull && n < own.Length)
-                own[n++] = VkStandInOf(in o, c);
+        foreach (ref readonly RustAlloyPlanEntry e in p.Plan.AsSpan())
+            if (e.Class == RustAlloyPlanEntry.Sampled && !VkShadowMap(p.Opaques[e.Decl].Name).IsNull && n < own.Length)
+                own[n++] = VkStandInOf((VkStandInKind)e.StandIn, e.Binding, c);
         return n;
     }
 
@@ -424,8 +462,8 @@ public sealed unsafe partial class AlloyRenderer
         var tested = new DepthState(true, false, WorldDepth.NearerOrEqual);
         VkWorldBegin(WorldKindGrassMotion);
         int arena0 = c.ArenaUsed;
-        if (blades && !VkGrassDraws(g, g.BladeMotion!, g.LBM, in f, in d, false, VkTargets.Velocity, 0, tested, own, storage)
-            || cards && !VkGrassDraws(g, g.CardMotion!, g.LCM, in f, in d, true, VkTargets.Velocity, 0, tested, own, storage)
+        if (blades && !VkGrassDraws(g, g.BladeMotion!, in f, in d, false, VkTargets.Velocity, 0, tested, own, storage)
+            || cards && !VkGrassDraws(g, g.CardMotion!, in f, in d, true, VkTargets.Velocity, 0, tested, own, storage)
             || _vkWorld.NBatches == 0)
         {
             VkWorldAbandon(arena0);
@@ -442,48 +480,22 @@ public sealed unsafe partial class AlloyRenderer
         }
     }
 
-    /// <summary>One scatter dispatch's loose block, <paramref name="clamp"/> its pass switch; its arena offset.</summary>
-    private static int VkGrassScatterBlock(VkGrassState g, Matrix4x4* vp, int clamp)
+    /// <summary>One scatter dispatch, <paramref name="clamp"/> its pass switch: its block staged, and its set over the five buffers it
+    /// reads and writes and the push field. False as <see cref="VkEffectDispatch"/>.</summary>
+    private static bool VkGrassScatter(VkGrassState g, in RustAlloyDispatchFrame frame, ref RustAlloyGrassScatterTerms t, int clamp,
+                                       RustAlloyFogBindSet* set, out RustAlloyStaged at)
     {
-        VkDefStage sc = g.Scatter!;
-        Array.Clear(sc.Block);
-        LooseBlock.Capture(sc.Members, sc.Block);
-        try { GrassField.VkScatterTerms(in g.LS, vp, clamp); }
-        finally { LooseBlock.EndCapture(); }
-        return VkArena(sc.Block);
+        t.Clamp = clamp;
+        return VkEffectDispatch(g.Scatter!, in t, false, in frame.Binds,
+                                [new(SsboSlots.GrassFaces, g.Faces), new(SsboSlots.GrassPatches, g.Patches), new(SsboSlots.GrassMats, g.Mats),
+                                 new(SsboSlots.GrassOut, g.Out), new(SsboSlots.GrassCmd, g.Cmd)],
+                                [new(TextureSlots.GrassPush, g.Push, g.Clamp)], default, set, out at);
     }
 
-    /// <summary>The scatter's set: its block, the five buffers it reads and writes, the push field.</summary>
-    private static void VkGrassScatterBind(CommandList cl, VkGrassState g, VkColourState c, int loose)
+    private static void VkGrassScatterBind(CommandList cl, in RustAlloyFogBindSet set)
     {
-        VkDefStage sc = g.Scatter!;
-        Span<BufferBinding> ubo = stackalloc BufferBinding[4];
-        Span<BufferBinding> ssbo = stackalloc BufferBinding[8];
-        Span<ImageBinding> sampled = stackalloc ImageBinding[4];
-        int nu = 0, ns = 0, nt = 0;
-        foreach (VkOpaque o in sc.Opaques)
-        {
-            if (o.Set != 0) continue;
-            switch (o.Kind)
-            {
-                case VkBindKind.UniformBlock:
-                    ubo[nu++] = o.Binding == UboSlots.Loose ? new BufferBinding(o.Binding, c.Arena, loose, sc.Block.Length)
-                              : new BufferBinding(o.Binding, c.ZeroUbo);
-                    break;
-                case VkBindKind.StorageBlock:
-                    ssbo[ns++] = new BufferBinding(o.Binding, o.Binding switch
-                    {
-                        SsboSlots.GrassFaces => g.Faces, SsboSlots.GrassPatches => g.Patches, SsboSlots.GrassMats => g.Mats,
-                        SsboSlots.GrassOut => g.Out, SsboSlots.GrassCmd => g.Cmd, _ => c.ZeroSsbo,
-                    });
-                    break;
-                case VkBindKind.Sampled:
-                    sampled[nt++] = new ImageBinding(o.Binding, g.Push, g.Clamp);
-                    break;
-            }
-        }
         VkBindTally.Count(VkBindBy.Effects);
-        cl.BindSet(0, new BindSet(ubo[..nu], ssbo[..ns], sampled[..nt], default));
+        cl.BindSet(0, new BindSet(set.UniformsFilled, set.StorageFilled, set.SampledFilled, set.ImagesFilled));
     }
 
     /// <summary>How the ground copy is reached: the scene colour blits into it and the blades sample it, filtered.</summary>
@@ -538,21 +550,16 @@ public sealed unsafe partial class AlloyRenderer
                     // the blades read three channels of the ground and none of them negative, so it needs no alpha and no sign
                     if (g.GroundFmt == Format.Unknown) g.GroundFmt = PackedColour.Or16F(vk, GroundUse, PipeFeatures.Grass + "ground copy", log);
                     g.Scatter = VkDefOwned(vk, ProgOwned.GrassScatter);
-                    if (g.Scatter != null)
-                    {
-                        VkGrassState s = g;
-                        LooseBlock.Resolve(g.Scatter.Names, () => s.LS = GrassField.ScatterLocs());
-                    }
                     g.Step = 1;
                     break;
                 }
                 case 1:
-                    g.Cards = VkGrassProgram(vk, ProgId.Grass, g.LC, log);
+                    g.Cards = VkGet(vk, ProgId.Grass);
                     if (g.Cards != null && !VkWorldPlainPipeline(vk, g.Cards, false, VkTargets.Forward)) { VkProgFree(vk, g.Cards); g.Cards = null; }
                     g.Step = 2;
                     break;
                 case 2:
-                    g.Blades = VkGrassProgram(vk, ProgId.GrassBlade, g.LB, log);
+                    g.Blades = VkGet(vk, ProgId.GrassBlade);
                     if (g.Blades != null && !VkWorldPlainPipeline(vk, g.Blades, true, VkTargets.Forward))
                     {
                         VkProgFree(vk, g.Blades);
@@ -581,10 +588,8 @@ public sealed unsafe partial class AlloyRenderer
                 case 4:
                 {
                     bool cardsEmbedded = g.Cards!.Embedded;
-                    g.CardDepth = VkGrassProgram(vk, ProgId.GrassDepth, g.LCD, log,
-                                                 forceEmbedded: cardsEmbedded, allowEmbeddedFallback: GrassAuxiliaryAllowsFallback(cardsEmbedded));
-                    g.CardMotion = VkGrassProgram(vk, ProgId.GrassMotion, g.LCM, log,
-                                                  forceEmbedded: cardsEmbedded, allowEmbeddedFallback: GrassAuxiliaryAllowsFallback(cardsEmbedded));
+                    g.CardDepth = VkGet(vk, ProgId.GrassDepth, embeddedOnly: cardsEmbedded, allowEmbeddedFallback: GrassAuxiliaryAllowsFallback(cardsEmbedded));
+                    g.CardMotion = VkGet(vk, ProgId.GrassMotion, embeddedOnly: cardsEmbedded, allowEmbeddedFallback: GrassAuxiliaryAllowsFallback(cardsEmbedded));
                     // the prepass needs both its core and the cards' blended fringe over it
                     g.Prepass = g.CardDepth != null && VkWorldPlainPipeline(vk, g.CardDepth, false, VkTargets.ForwardDepth)
                              && VkWorldPlainPipeline(vk, g.Cards, false, VkTargets.Forward, GrassFringe);
@@ -597,10 +602,8 @@ public sealed unsafe partial class AlloyRenderer
                     if (g.Blades != null)
                     {
                         bool bladesEmbedded = g.Blades.Embedded;
-                        g.BladeDepth = VkGrassProgram(vk, ProgId.GrassBladeDepth, g.LBD, log,
-                                                      forceEmbedded: bladesEmbedded, allowEmbeddedFallback: GrassAuxiliaryAllowsFallback(bladesEmbedded));
-                        g.BladeMotion = VkGrassProgram(vk, ProgId.GrassBladeMotion, g.LBM, log,
-                                                       forceEmbedded: bladesEmbedded, allowEmbeddedFallback: GrassAuxiliaryAllowsFallback(bladesEmbedded));
+                        g.BladeDepth = VkGet(vk, ProgId.GrassBladeDepth, embeddedOnly: bladesEmbedded, allowEmbeddedFallback: GrassAuxiliaryAllowsFallback(bladesEmbedded));
+                        g.BladeMotion = VkGet(vk, ProgId.GrassBladeMotion, embeddedOnly: bladesEmbedded, allowEmbeddedFallback: GrassAuxiliaryAllowsFallback(bladesEmbedded));
                         g.CastBlades = g.BladeDepth != null && VkWorldPlainPipeline(vk, g.BladeDepth, true, VkTargets.Cast);
                         g.MotionBlades = g.BladeMotion != null && VkWorldPlainPipeline(vk, g.BladeMotion, true, VkTargets.Velocity);
                     }
@@ -620,15 +623,5 @@ public sealed unsafe partial class AlloyRenderer
         }
         g.Tried = true;
         return true;
-    }
-
-    /// <summary>Program <paramref name="id"/> and its locations, or null (logged by the build).</summary>
-    private static VkProg? VkGrassProgram(VkBackend vk, ProgId id, GrassField.VkLocs v, ExtenderLog log,
-                                          bool forceEmbedded = false, bool allowEmbeddedFallback = true)
-    {
-        VkProg? p = VkGet(vk, id, forceEmbedded, allowEmbeddedFallback);
-        if (p == null) return null;
-        LooseBlock.Resolve(p.Names, () => { v.L = GrassField.Locate(); v.F = Programs.FeatLocs(); });
-        return p;
     }
 }

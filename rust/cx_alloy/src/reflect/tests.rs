@@ -241,6 +241,65 @@ fn a_write_of_the_other_kind_is_converted_and_counted() {
     assert_eq!(r.stats().mismatched, 2);
 }
 
+/// A block written lane by lane, as words: a `float` at 0, a `vec2` at 16, a `vec3` at 32, a `vec4` at 48 and a `vec3[2]`
+/// at 64, 96 bytes, so every member but the `vec4` has padding after it.
+fn lanes() -> Loose {
+    let field = |at: u32, len: u32, offset: i32, bytes: i32, stride: i32| LooseField {
+        name: Span { at, len },
+        offset,
+        bytes,
+        stride,
+        ints: 0,
+    };
+    let fields = [field(0, 2, 0, 4, 0), field(2, 2, 16, 8, 0), field(4, 2, 32, 12, 0), field(6, 2, 48, 16, 0), field(8, 2, 64, 32, 16)];
+    Loose::of_shim("lanes", "u1u2u3u4uA", &fields, 96).unwrap()
+}
+
+#[test]
+fn a_vector_write_stays_out_of_the_padding() {
+    let mut l = lanes();
+    let (x, y, z, w, each) = (l.loc("u1"), l.loc("u2"), l.loc("u3"), l.loc("u4"), l.loc("uA"));
+    let one = |l: &mut Loose, write: &dyn Fn(&mut Block<'_>)| floats(l.write(|b| write(b)));
+    let mut want = [0.0f32; 24];
+    want[0] = 1.5;
+    assert_eq!(one(&mut l, &|b| b.f32(x, 1.5)), want);
+    want = [0.0; 24];
+    want[4..6].copy_from_slice(&[2.5, 3.5]);
+    assert_eq!(one(&mut l, &|b| b.vec2(y, [2.5, 3.5])), want);
+    want = [0.0; 24];
+    want[8..11].copy_from_slice(&[4.5, 5.5, 6.5]);
+    assert_eq!(one(&mut l, &|b| b.vec3(z, [4.5, 5.5, 6.5])), want);
+    want = [0.0; 24];
+    want[12..16].copy_from_slice(&[7.5, 8.5, 9.5, 10.5]);
+    assert_eq!(one(&mut l, &|b| b.vec4(w, [7.5, 8.5, 9.5, 10.5])), want);
+    want = [0.0; 24];
+    want[16..19].copy_from_slice(&[11.5, 12.5, 13.5]);
+    assert_eq!(one(&mut l, &|b| b.vec3(each, [11.5, 12.5, 13.5])), want);
+}
+
+#[test]
+fn every_lane_written_as_the_other_kind_is_converted() {
+    let mut l = lanes();
+    let (y, z, w) = (l.loc("u2"), l.loc("u3"), l.loc("u4"));
+    let got = floats(l.write(|b| {
+        b.ivec2(y, [1781, 965]);
+        b.ivec3(z, [1, -2, 3]);
+        b.ivec4(w, [4, 5, -6, 7]);
+    }));
+    let mut want = [0.0f32; 24];
+    want[4..6].copy_from_slice(&[1781.0, 965.0]);
+    want[8..11].copy_from_slice(&[1.0, -2.0, 3.0]);
+    want[12..16].copy_from_slice(&[4.0, 5.0, -6.0, 7.0]);
+    assert_eq!(got, want);
+
+    let ints = [LooseField { name: Span { at: 0, len: 2 }, offset: 0, bytes: 8, stride: 0, ints: 1 }];
+    let mut l = Loose::of_shim("ints", "uI", &ints, 16).unwrap();
+    let i = l.loc("uI");
+    let b = l.write(|b| b.vec2(i, [1781.75, -965.25])).to_vec();
+    let got: Vec<i32> = b.chunks_exact(4).map(|c| i32::from_le_bytes([c[0], c[1], c[2], c[3]])).collect();
+    assert_eq!(got, [1781, -965, 0, 0]);
+}
+
 #[test]
 fn a_stale_loc_never_writes_past_the_block() {
     let dev = FakeDevice::new(1);
@@ -461,4 +520,35 @@ fn load_with_sees_bindings_lists_storage_and_writes_a_bare_block() {
     assert_eq!(i32::from_le_bytes([bytes[64], bytes[65], bytes[66], bytes[67]]), 7);
     let again = r.write_block(|_| {}).to_vec();
     assert!(again.iter().all(|&b| b == 0), "each write starts from zero");
+}
+
+#[test]
+fn a_tables_program_lays_its_block_out_as_a_handed_over_one() {
+    let declared = |ty: &str, name: &str, array: &str| GlslLooseOut { ty: ty.into(), name: name.into(), array: array.into() };
+    let loose = [declared("mat4", "uVP", ""), declared("uvec2", "uAt", ""), declared("vec4", "uPlanes", "[2]")];
+    let at = [(0, 64), (64, 8), (80, 32)].map(|(offset, size)| MemberLayout { offset, size });
+    let mut of = Loose::of("a table's", &loose, &at, 112).unwrap();
+    let fields = [
+        LooseField { name: Span { at: 0, len: 3 }, offset: 0, bytes: 64, stride: 0, ints: 0 },
+        LooseField { name: Span { at: 3, len: 3 }, offset: 64, bytes: 8, stride: 0, ints: 1 },
+        LooseField { name: Span { at: 6, len: 7 }, offset: 80, bytes: 32, stride: 16, ints: 0 },
+    ];
+    let mut shim = Loose::of_shim("a shim's", "uVPuAtuPlanes", &fields, 112).unwrap();
+    assert!(of.members().eq(shim.members()));
+    assert_eq!(of.bytes(), shim.bytes());
+    for name in ["uVP", "uAt", "uPlanes", "uNone"] {
+        assert_eq!(of.loc(name), shim.loc(name));
+    }
+    let fill = |l: &mut Loose| {
+        let (a, p) = (l.loc("uAt"), l.loc("uPlanes"));
+        l.write(|b| {
+            b.ivec2(a, [7, 9]);
+            b.each_vec4(p, &[[1.0, 2.0, 3.0, 4.0], [5.0, 6.0, 7.0, 8.0]]);
+        })
+        .to_vec()
+    };
+    assert_eq!(fill(&mut of), fill(&mut shim));
+    // a program whose modules keep no block has no members, whatever its text declares
+    let none = Loose::of("none", &loose, &[], 0).unwrap();
+    assert_eq!((none.members().count(), none.bytes()), (0, 0));
 }

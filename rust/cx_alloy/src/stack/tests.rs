@@ -9,6 +9,7 @@ use cx_vk::types::{BufferBinding, BufferId, Format, ImageBinding, SamplerId};
 
 use super::*;
 use crate::fake::FakeDevice;
+use crate::frame::feat::{FeatTerms, has};
 use crate::post::role;
 use crate::reflect::tests::{Decl, LOOSE_AT, T_FLOAT, T_INT, T_MAT4, T_VEC4, bare, module};
 use crate::{TEST_SERIAL, status};

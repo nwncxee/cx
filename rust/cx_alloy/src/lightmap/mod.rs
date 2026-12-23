@@ -7,8 +7,8 @@
 //! The CPU half stays the shim's: the cache, the pack, the page and light order, the records and their upload, the
 //! readback's copy-out and the uploads of cache hits run on the ids this pass publishes ([`LightmapView`], written
 //! back on every call, so a read costs no call). The bake's colour program (its text rewrites, its geometry stage)
-//! is built by the shim and registered with [`crate::colour`]; its loose block and pass block are filled there too
-//! (`LooseBlock`, `AlloyLights.FillDraw`). The encoder is this pass's own program ([`SLOT_ENCODER`]).
+//! is built by the shim and registered with [`crate::colour`]; its pass block is filled there too (`AlloyLights.FillDraw`), and
+//! both programs' loose blocks are staged ahead ([`crate::frame::effect`]). The encoder is this pass's own program ([`SLOT_ENCODER`]).
 //!
 //! The integer decisions are `cx_core::alloy::pass::lightmap_gpu` (Verus) and the readback size
 //! `lm_validate_readback_bytes`.
@@ -29,7 +29,7 @@ use cx_vk::types::{
     StoreOp, Topology, VertexLayoutId, Wrap,
 };
 
-use crate::colour::{Arena, ColourState, Draw, FrameBinds, Own, PipeState, ProgHandle, Recorder, SetScratch, plan};
+use crate::colour::{Arena, ColourState, Draw, FrameBinds, Names, Own, PipeState, ProgHandle, Recorder, SetScratch, plan};
 use crate::device::{PassDevice, Program, ProgramKind};
 use crate::{encoded, status};
 
@@ -149,14 +149,14 @@ pub struct LightmapBakeFrame {
 /// The bake's lists, borrowed for one call.
 pub struct LightmapBakeInputs<'a> {
     pub draws: &'a [LightmapDraw],
-    /// The program's loose block, filled by the shim.
-    pub block: &'a [u8],
+    /// The program's loose block in the arena; `None` for one with no members.
+    pub loose: Option<BufferBinding>,
     /// The program's own sampled bindings (a light step's cube); empty at coverage.
     pub own: &'a [ImageBinding],
     pub binds: &'a FrameBinds,
 }
 
-/// One encode band (C# mirror `RustAlloyLightmapEncodeFrame`, 48 bytes).
+/// One encode band (C# mirror `RustAlloyLightmapEncodeFrame`, 52 bytes).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Pod, Zeroable)]
 #[repr(C)]
 pub struct LightmapEncodeFrame {
@@ -176,7 +176,9 @@ pub struct LightmapEncodeFrame {
     /// The uniform binding the loose block is (C# `UboSlots.Loose`); every other one reads the zero buffer.
     pub loose_slot: u32,
     pub zero_ubo: BufferId,
-    pub _pad: u32,
+    /// Its loose block in the arena: offset and length.
+    pub loose_at: i32,
+    pub loose_len: i32,
 }
 
 /// One landed cell to copy from the block images into the pages (C# mirror `RustAlloyLightmapCell`, 20 bytes).
@@ -663,20 +665,9 @@ impl LightmapState {
             out.status = status::FAILED;
             return;
         };
-        let loose = if input.block.is_empty() {
-            None
-        } else {
-            match arena.stage(input.block) {
-                Some(b) => Some(b),
-                None => {
-                    out.status = status::FAILED;
-                    return;
-                }
-            }
-        };
         let mut set = SetScratch::default();
-        let own = Own { sampled: input.own, images: &[], storage: &[] };
-        if plan::resolve(p.plan(), input.binds, loose, &own, &mut set).is_err() {
+        let own = Own { sampled: input.own, names: Some(Names { units: &[], frame: dev.frame() }), ..Own::default() };
+        if plan::resolve(p.plan(), input.binds, input.loose, &own, &mut set).is_err() {
             out.status = status::FAILED;
             return;
         }
@@ -741,8 +732,8 @@ impl LightmapState {
     }
 
     /// One band of the finish: the encoder reads the scratch's three planes and writes the BC6H/BC7 blocks and plane
-    /// C's layer (C# `VkLmEncode`).
-    pub fn encode(&mut self, dev: &impl PassDevice, f: &LightmapEncodeFrame, block: &[u8], arena: &mut Arena<'_>, out: &mut LightmapOut) {
+    /// C's layer (C# `VkLmEncode`); `loose` is its block in the arena.
+    pub fn encode(&mut self, dev: &impl PassDevice, f: &LightmapEncodeFrame, loose: Option<BufferBinding>, arena: &mut Arena<'_>, out: &mut LightmapOut) {
         *out = LightmapOut::default();
         self.adopt(dev.key());
         let pipe = match self.enc {
@@ -757,11 +748,6 @@ impl LightmapState {
             }
         };
         if self.cols == 0 || self.layers <= 0 || f.bw <= 0 || f.bh <= 0 {
-            out.status = status::FAILED;
-            return;
-        }
-        let loose = if block.is_empty() { None } else { arena.stage(block) };
-        if loose.is_none() && !block.is_empty() {
             out.status = status::FAILED;
             return;
         }

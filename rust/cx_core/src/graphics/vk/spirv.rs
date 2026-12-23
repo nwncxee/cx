@@ -1,5 +1,5 @@
-//! Verus-verified SPIR-V uniform/push-constant block reflection and `LooseBlock` std140
-//! bounds checking (`managed/Graphics/Vulkan/LooseBlock.cs`).
+//! Verus-verified SPIR-V uniform/push-constant block reflection and the bounds of a write into a loose block's
+//! member.
 //!
 //! Guarantees termination on arbitrary SPIR-V word streams (including zero-length
 //! instructions and cyclic `OpTypeArray`/`OpTypeVector`/`OpTypeMatrix` graphs), zero OOB
@@ -602,19 +602,6 @@ pub fn reflect_block(
         };
     }
     none
-}
-
-/// Round a non-negative loose uniform block size up to 16-byte alignment, or `-1` on overflow/negative.
-#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
-    ensures
-        r >= 0 ==> (r >= bytes && r % 16 == 0 && r - bytes < 16),
-        bytes < 0 ==> r == -1,
-))]
-pub fn loose_block_align(bytes: i32) -> i32 {
-    if bytes < 0 || bytes > i32::MAX - 15 {
-        return -1;
-    }
-    ((bytes + 15) / 16) * 16
 }
 
 /// Compute the byte offset for writing `write_bytes` into element `elem` of a loose uniform member,

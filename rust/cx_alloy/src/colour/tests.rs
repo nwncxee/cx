@@ -4,6 +4,7 @@
 use alloc::vec;
 use alloc::vec::Vec;
 
+use cx_host::services::alloy::owned_textures;
 use cx_vk::error::Refusal;
 use cx_vk::execute::encode::Encoder;
 use cx_vk::execute::stream::{Cmd, Reader};
@@ -48,10 +49,10 @@ fn the_plan_resolves_own_then_frame_then_stand_in() {
         e(2, class::STORAGE_IMAGE, decal::ALBEDO),
         e(6, class::STORAGE_IMAGE, decal::MATERIAL),
         e(7, class::STORAGE_IMAGE, decal::NORMAL),
-        PlanEntry { binding: 3, class: class::SAMPLED, kind: sampled::SUN_SHADOW, stand_in: 3, flags: FLAG_SHADOW },
-        PlanEntry { binding: 4, class: class::SAMPLED, kind: sampled::SUN_DYN_SHADOW, stand_in: 3, flags: FLAG_SHADOW },
-        PlanEntry { binding: 8, class: class::SAMPLED, kind: sampled::DIFFUSE, stand_in: 0, flags: 0 },
-        PlanEntry { binding: 9, class: class::SAMPLED, kind: sampled::DIFFUSE, stand_in: 1, flags: 0 },
+        PlanEntry { binding: 3, class: class::SAMPLED, kind: sampled::SUN_SHADOW, stand_in: 3, flags: FLAG_SHADOW, ..PlanEntry::default() },
+        PlanEntry { binding: 4, class: class::SAMPLED, kind: sampled::SUN_DYN_SHADOW, stand_in: 3, flags: FLAG_SHADOW, ..PlanEntry::default() },
+        PlanEntry { binding: 8, class: class::SAMPLED, kind: sampled::DIFFUSE, stand_in: 0, ..PlanEntry::default() },
+        PlanEntry { binding: 9, class: class::SAMPLED, kind: sampled::DIFFUSE, stand_in: 1, ..PlanEntry::default() },
     ];
     assert!(plan::usable(&plan));
     let t = table();
@@ -236,4 +237,82 @@ fn engine_blend_indices_map_as_the_shim_s() {
     for (i, f) in want.iter().enumerate() {
         assert_eq!(engine_factor(i as u8), *f as u8);
     }
+}
+
+/// Textures of the table a test seats and takes out again.
+struct Seated(&'static [u32]);
+
+impl Drop for Seated {
+    fn drop(&mut self) {
+        self.0.iter().for_each(|&gl| owned_textures::vk_unpark_synthetic(gl));
+    }
+}
+
+const SEATED: u32 = 0x7A00_0001;
+const PARKED: u32 = 0x7A00_0002;
+const BLACK: u32 = 0x7A00_0003;
+const FRAME: i64 = 4321;
+
+fn textures() -> Seated {
+    owned_textures::vk_seat_synthetic(SEATED, 601);
+    owned_textures::vk_seat_synthetic(BLACK, 603);
+    owned_textures::vk_park_synthetic(PARKED);
+    Seated(&[SEATED, PARKED, BLACK])
+}
+
+fn drawn(gl: u32) -> i64 {
+    owned_textures::vk_get_meta(gl).unwrap().drawn
+}
+
+/// The image each entry of `plan` binds for a draw of textures `units`.
+fn named(plan: &[PlanEntry], units: &[i32]) -> Vec<u32> {
+    let mut s = SetScratch::default();
+    let own = Own { names: Some(Names { units, frame: FRAME }), ..Own::default() };
+    plan::resolve(plan, &table(), None, &own, &mut s).unwrap();
+    s.bindings().sampled.iter().map(|b| b.image.0).collect()
+}
+
+fn unit(n: u16) -> PlanEntry {
+    PlanEntry { binding: u32::from(n), class: class::SAMPLED, kind: sampled::TEX_UNIT, unit: n, ..PlanEntry::default() }
+}
+
+const DIFFUSE: PlanEntry =
+    PlanEntry { binding: 0, class: class::SAMPLED, kind: sampled::DIFFUSE, stand_in: 0, flags: 0, unit: 0, decl: 0 };
+
+#[test]
+fn a_draws_textures_are_found_by_their_names() {
+    let _serial = crate::TEST_SERIAL.lock();
+    let _t = textures();
+    let was = owned_textures::owned_stand_in_get().1;
+    owned_textures::owned_stand_in_set_black(0);
+    let (a, parked, nobody) = (SEATED as i32, PARKED as i32, 0x7A00_0009);
+    assert_eq!(named(&[DIFFUSE], &[a]), [601]);
+    for none in [&[parked][..], &[nobody], &[0], &[]] {
+        assert_eq!(named(&[DIFFUSE], none), [100], "{none:?} leaves the stand-in");
+    }
+    assert_eq!(named(&[unit(1), unit(2), unit(9)], &[0, parked, a]), [100, 601, 100], "no black map yet");
+    owned_textures::owned_stand_in_set_black(BLACK);
+    assert_eq!(named(&[unit(1), unit(2), unit(9), DIFFUSE], &[0, parked, a]), [603, 601, 603, 100], "a unit alone falls to it");
+
+    // what the caller lists for a slot wins, and a pass that gives no names leaves both kinds their stand-ins
+    let mut s = SetScratch::default();
+    let listed = [ImageBinding { slot: 0, image: ImageId(77), ..ImageBinding::default() }];
+    let names = Some(Names { units: &[a], frame: FRAME });
+    plan::resolve(&[DIFFUSE], &table(), None, &Own { sampled: &listed, names, ..Own::default() }, &mut s).unwrap();
+    assert_eq!(s.bindings().sampled[0].image, ImageId(77));
+    plan::resolve(&[DIFFUSE, unit(1)], &table(), None, &Own::default(), &mut s).unwrap();
+    assert_eq!(s.bindings().sampled.iter().map(|b| b.image.0).collect::<Vec<_>>(), [100, 100]);
+    owned_textures::owned_stand_in_set_black(was);
+}
+
+/// A texture is kept, and brought back, by being asked for: a lookup that did not say so would lose it for good.
+#[test]
+fn a_texture_a_bind_names_is_marked_drawn_and_wanted_when_it_is_away() {
+    let _serial = crate::TEST_SERIAL.lock();
+    let _t = textures();
+    assert!(drawn(SEATED) != FRAME && !owned_textures::vk_is_wanted(PARKED));
+    named(&[DIFFUSE], &[SEATED as i32]);
+    assert_eq!((drawn(SEATED), owned_textures::vk_is_wanted(SEATED)), (FRAME, false));
+    named(&[DIFFUSE], &[PARKED as i32]);
+    assert_eq!((drawn(PARKED), owned_textures::vk_is_wanted(PARKED)), (FRAME, true));
 }

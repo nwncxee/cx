@@ -345,3 +345,32 @@ fn every_program_has_a_name_of_its_own() {
         assert!(!labels[..i].contains(l), "{l} names two programs");
     }
 }
+
+/// What `colour::program::register` hands the records: the program's own modules and the plan of what it declares.
+#[test]
+fn a_program_is_registered_by_its_handle_alone() {
+    use crate::colour::{COLOUR, declared, program::register};
+    let _g = as_game();
+    let (dev, with, opts) = (FakeDevice::new(908), Picky::default(), DeviceOpts::default());
+    let of = |id| get(Some(&dev), key(id), NOW, 0, opts, &with).handle;
+    let (bake, mesh) = (of(Id::LightmapBake), of(Id::RainMesh));
+    let h = register(&dev, bake);
+    let (shaders, plan) = super::with(&dev, bake, |v| (v.shaders, declared::build(&v.declares.opaques))).unwrap();
+    {
+        let c = COLOUR.lock();
+        let p = c.prog(&dev, h).expect("registered");
+        let s = p.stages;
+        assert_eq!([s.vs, s.fs, s.ts, s.ms, s.gs], shaders);
+        assert_eq!(p.label, "lightmap bake");
+        assert!(!plan.is_empty() && p.plan() == plan);
+    }
+    let m = register(&dev, mesh);
+    {
+        let c = COLOUR.lock();
+        let s = c.prog(&dev, m).expect("a mesh program has no vertex stage and is registered all the same").stages;
+        assert!(s.vs.is_null() && s.gs.is_null() && !s.ts.is_null() && !s.ms.is_null() && !s.fs.is_null());
+    }
+    assert_eq!(register(&FakeDevice::new(909), bake), 0, "another device's");
+    assert!(COLOUR.lock().remove(&dev, m) && COLOUR.lock().remove(&dev, h) && free(&dev, bake) && free(&dev, mesh));
+    assert_eq!(register(&dev, bake), 0, "freed");
+}

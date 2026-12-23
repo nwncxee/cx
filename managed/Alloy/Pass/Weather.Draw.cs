@@ -35,8 +35,6 @@ internal static unsafe partial class Weather
     /// <summary>The density knob's ceiling, a multiple of the area's own weather.</summary>
     private const float DensityMax = 3f;
 
-    /// <summary>The precipitation program's uniform locations, resolved once per program.</summary>
-    internal struct Loc { public int View, Proj, Eye, Centre, Fall, Phase, Time, Box, Size, Kind, Drift, Depth, Tint, Alpha, Soft, Viz, Cover, CoverVp, CoverLayer, CoverSoft, Lit, Back, Count, Slot, FallStep, Screen, Speed, Blur, PxScale; }
     private static double _phase;
     private static float _wobble;
     private static long _ticks;

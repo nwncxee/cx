@@ -113,11 +113,11 @@ internal static unsafe partial class GuiPassVk
 
     /// <summary>One pair translated and compiled, its loose block reflected, and each <paramref name="want"/> member
     /// held at the offset and size the hand-written oracle gives it.</summary>
-    private static LooseBlock.Member[]? Block(Checker check, ExtenderLog log, string what, string vs, string fs,
+    private static LooseMember[]? Block(Checker check, ExtenderLog log, string what, string vs, string fs,
                               IReadOnlyDictionary<string, uint> units, (string Name, int Offset, int Bytes)[] want, bool requireBlock = true)
         => Block(check, log, what, RustHost.GlslPair(vs, fs, units), want, requireBlock);
 
-    private static LooseBlock.Member[]? Block(Checker check, ExtenderLog log, string what, VkProgramText t,
+    private static LooseMember[]? Block(Checker check, ExtenderLog log, string what, VkProgramText t,
                                               (string Name, int Offset, int Bytes)[] want, bool requireBlock = true)
     {
         if (t.Error != null) { check.Expect(false, $"{what} translates ({t.Error})"); return null; }
@@ -266,13 +266,10 @@ internal static unsafe partial class GuiPassVk
         int at = Array.FindIndex(members, m => m.Name == "uRows");
         check.Expect(at >= 0, "the PLT icon window declares uRows as a loose member");
         if (at < 0) return;
-        LooseBlock.Member rows = members[at];
+        LooseMember rows = members[at];
         check.Expect(rows.Stride == 16, $"uRows steps 16 bytes per element (got {rows.Stride})");
-        var block = LooseBlock.Block(rows.Offset + 16 * 10);
         int[] want = [0, 1, 770, 771, 1025, 1026, 1283, 1284, 0, 0];
-        LooseBlock.Capture(members, block);
-        LooseBlock.SetEach(at, want);
-        LooseBlock.EndCapture();
+        byte[] block = new FixtureBlock(members, rows.Offset + 16 * 10).SetEach("uRows", want).Bytes;
         for (int i = 0; i < want.Length; i++)
         {
             int got = System.Runtime.InteropServices.MemoryMarshal.Read<int>(block.AsSpan(rows.Offset + 16 * i));

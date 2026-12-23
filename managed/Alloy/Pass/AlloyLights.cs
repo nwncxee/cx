@@ -13,7 +13,7 @@ namespace CX.Alloy;
 /// for the opaque and cutout set (each tile's list gathered off the froxels, or each pixel's froxel list under
 /// <c>light.deferredtiles 0</c>); the forward consumers -- water, grass, particles, weather, probe -- take the rest.
 /// </summary>
-internal static unsafe class AlloyLights
+internal static unsafe partial class AlloyLights
 {
     /// <summary>Froxel grid: 32x18 tiles (~80px at 1440p), 24 exponential depth slices. The per-fragment cost
     /// of clustered shading is the LIGHT LIST LENGTH of the fragment's tile, so denser tiles cut
@@ -539,7 +539,8 @@ internal static unsafe class AlloyLights
     private sealed class LightsGlState
     {
         /// <summary>What the last dispatch's uniforms carried (<see cref="Terms"/>).</summary>
-        public BuildTerms Terms;
+        public RustAlloyTableTerms Terms;
+        public bool TermsRan;
         public int Uploaded, UploadedCubes, AdaptiveBinCap, UploadFrame = -1, UploadGen;
         /// <summary>The lights the light volume holds this frame, and the froxel cap the ones left would run under.</summary>
         public RustLightVolumeOut Volume;
@@ -610,23 +611,11 @@ internal static unsafe class AlloyLights
     /// <summary>Monotonic upload generation incremented each time <see cref="Upload"/> refreshes <see cref="Staged"/>.</summary>
     internal static int UploadGen => _gl.UploadGen;
 
-    /// <summary>Every loose term <see cref="Build"/> sent its dispatch, under the stage's own uniform names, so a
-    /// second device can replay the same build instead of transcribing the rules it was derived from.</summary>
-    internal struct BuildTerms
-    {
-        public Matrix4x4 View;
-        public int GridX, GridY, GridZ, LightCount, BinCap, Tally;
-        /// <summary>One more than the index of the first light <see cref="Volume"/> holds, 0 with none baked: the build
-        /// gathers those lights' entries where the blended walk steps over them whole.</summary>
-        public int VolLive;
-        public float ProjX, ProjY, Near, Far, Reach, Floor, Gain, LightFar;
-        public float AttenX, AttenY, HotX, HotY, RelX, RelY, PadX, PadY;
-        /// <summary>The build ran this frame: its outputs are this view's and may be read.</summary>
-        public bool Ran;
-    }
-
     /// <summary>The terms of the last build, for the Vulkan recorder's own dispatch of the same stage.</summary>
-    internal static BuildTerms Terms => _gl.Terms;
+    internal static ref readonly RustAlloyTableTerms Terms => ref _gl.Terms;
+
+    /// <summary>The build ran this frame: its outputs are this view's and may be read.</summary>
+    internal static bool TermsRan => _gl.TermsRan;
 
     internal static void Attach(ExtenderLog log)
     {
@@ -743,7 +732,8 @@ internal static unsafe class AlloyLights
         // CX-188 budget: light.floor and master gain * DayDim, so the build's per-light reach cut matches the lit stage's
         // -- conservatively: cx_lightbuild's ReachCut takes max(c, c^3) over pow(c, 2.2), so its lum stays >= walk's
         // and the build can only ever bin a light the walk then windows out.
-        _gl.Terms = new BuildTerms
+        _gl.TermsRan = true;
+        _gl.Terms = new RustAlloyTableTerms
         {
             View = view, GridX = GridX, GridY = GridY, GridZ = GridZ, LightCount = _gl.Uploaded, BinCap = EffectiveBinCap,
             VolLive = _gl.Volume.Baked > 0 ? _gl.Volume.Live + 1 : 0,
@@ -751,7 +741,7 @@ internal static unsafe class AlloyLights
             Reach = _binReach, Floor = LightFloor, Gain = _gain * DayDim, LightFar = tally ? Lighting.FarDist.V : 0f,
             AttenX = _atten.X, AttenY = _atten.Y,
             HotX = Lightmap.Movers.V ? 1f : 0f, HotY = Shadows.CubeDist.V, RelX = boundsOk ? _rel : 0f, RelY = ReachUniform,
-            PadX = 2f / Math.Max(vpW, 1), PadY = 2f / Math.Max(vpH, 1), Ran = true,
+            PadX = 2f / Math.Max(vpW, 1), PadY = 2f / Math.Max(vpH, 1),
         };
         // the Vulkan frame records this build itself, from the terms just staged
         return true;

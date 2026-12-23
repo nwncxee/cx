@@ -15,7 +15,7 @@ use cx_core::alloy::shader::dispatch::{
     self, AIR_DIV, At, Dispatch, From, Made, Plain, REC_CAP_DEFINE, Resolved, Text, WAVE, Who,
 };
 use cx_core::alloy::shader::program::DeviceOpts;
-use cx_core::graphics::vk::glsl::GlslProgramOut;
+use cx_core::graphics::vk::glsl::{GlslLooseOut, GlslProgramOut};
 use cx_core::graphics::vk::glsl::types::{GLSL_LOOSE_BINDING, VK_UNIFORM_BASE};
 use cx_core::graphics::vk::spirv::{MemberLayout, STORAGE_UNIFORM, reflect_block};
 use cx_vk::error::Refusal;
@@ -181,10 +181,10 @@ pub struct Layout {
 }
 
 impl Layout {
-    /// The loose block `spirv` lays out for `t`; none for an author's module that keeps no such block.
-    pub fn of(t: &GlslProgramOut, spirv: &[u8]) -> Self {
+    /// The block `spirv` lays out for the uniforms `loose`; none for an author's module that keeps no such block.
+    pub fn of(loose: &[GlslLooseOut], spirv: &[u8]) -> Self {
         let words: Vec<u32> = spirv.chunks_exact(4).map(|c| u32::from_le_bytes([c[0], c[1], c[2], c[3]])).collect();
-        let mut members = vec![MemberLayout { offset: 0, size: 0 }; t.loose.len()];
+        let mut members = vec![MemberLayout { offset: 0, size: 0 }; loose.len()];
         let at = VK_UNIFORM_BASE + GLSL_LOOSE_BINDING;
         let r = reflect_block(&words, STORAGE_UNIFORM, 0, at, members.len(), &mut members);
         if r.found == 0 { Self::default() } else { Self { bytes: r.block_bytes, members } }
@@ -310,7 +310,7 @@ pub fn climb(
         let t = dispatch::translate(d, &text, device);
         match build(d, &text, &t, with, log) {
             Ok(b) => {
-                let layout = Layout::of(&t, &b.a);
+                let layout = Layout::of(&t.loose, &b.a);
                 told |= last;
                 out.code = u32::from(take(&Offer { label, a: &b.a, b: &b.b, declares: &t, layout: &layout, last }));
                 if out.code == 0 {

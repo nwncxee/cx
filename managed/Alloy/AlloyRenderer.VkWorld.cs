@@ -25,6 +25,8 @@ public sealed unsafe partial class AlloyRenderer
     {
         /// <summary>A pass is being gathered.</summary>
         public bool Collecting;
+        /// <summary>The passes begun so far.</summary>
+        public long Passes;
         /// <summary>The pass is the depth prepass, whose batches measure <see cref="_gPrepassed"/>.</summary>
         public bool Prepass;
         /// <summary>Which pass (<c>cx_alloy::world::kind</c>), for its LIVE line.</summary>
@@ -42,7 +44,7 @@ public sealed unsafe partial class AlloyRenderer
         public RustAlloyWorldBind[] Binds = new RustAlloyWorldBind[64];
         public ImageBinding[] Sampled = new ImageBinding[256], Images = new ImageBinding[16];
         public BufferBinding[] Storage = new BufferBinding[8];
-        public VkRustReads Reads;
+        public RustAlloyReads Reads;
         /// <summary>The draw table a pass with its own (<see cref="VkWorldOwnDraws"/>) reads in place of the frame's.</summary>
         public int[]? Counts, Bases;
         public nint[]? Offsets;
@@ -67,13 +69,14 @@ public sealed unsafe partial class AlloyRenderer
 
     /// <summary>A plain batch's draw (Rust `world::plain`): one of the commands the record is handed, its vertices, or
     /// its instances.</summary>
-    private const byte WorldPlainCommands = 1, WorldPlainDirect = 2, WorldPlainInstanced = 3;
+    private const byte WorldPlainCommands = 1, WorldPlainDirect = 2, WorldPlainInstanced = 3, WorldPlainMesh = 5;
 
     /// <summary>Start gathering world pass <paramref name="kind"/>.</summary>
     private static void VkWorldBegin(byte kind)
     {
         VkWorldState w = _vkWorld;
         w.Collecting = true;
+        w.Passes++;
         w.Prepass = kind == WorldKindPrepass;
         w.Kind = kind;
         w.AnyDrawn = false;
@@ -103,10 +106,8 @@ public sealed unsafe partial class AlloyRenderer
     /// their next reader.</summary>
     private static void VkWorldAbandon(int arena0)
     {
-        VkColourState s = _vkc;
         _vkWorld.Collecting = false;
-        if (s.PassAt >= arena0) s.PassAt = -1;
-        if (s.EngineAt >= arena0) s.EngineAt = -1;
+        VkArenaAbandon(arena0);
     }
 
     /// <summary>Batch <paramref name="g"/> joins the pass being gathered, its program staged and listed as a new bind
@@ -152,30 +153,29 @@ public sealed unsafe partial class AlloyRenderer
         return true;
     }
 
-    /// <summary>Program <paramref name="p"/>'s bind, staged as <see cref="VkBindProgram"/> stages it and listed for Rust
+    /// <summary>Program <paramref name="p"/>'s bind, staged (<see cref="VkStageProgram"/>) and listed for Rust
     /// with its own images. False when the arena had no room.</summary>
     private static bool VkWorldBind(VkWorldState w, VkColourState s, VkProg p, ulong prog, int tex, in Matrix4x4 vp,
                                     int* viewport, float near, float far)
     {
         if (!VkStageProgram(p, in vp, viewport, near, far, out int loose, out int pass)) return false;
-        VkBindPlan plan = p.Plan ??= VkBindPlan.Build(p.Opaques);
         VkRustRoom(ref w.Binds, w.NBinds + 1);
-        VkRustRoom(ref w.Sampled, w.NSampled + plan.Sampled.Length);
-        VkRustRoom(ref w.Images, w.NImages + plan.Images.Length);
+        VkRustRoom(ref w.Sampled, w.NSampled + p.Plan.Length);
+        VkRustRoom(ref w.Images, w.NImages + p.Plan.Length);
         ref RustAlloyWorldBind d = ref w.Binds[w.NBinds++];
         d = new RustAlloyWorldBind
         {
-            Prog = prog, LooseAt = loose, LooseLen = p.Block.Length, PassAt = pass,
+            Prog = prog, LooseAt = loose, LooseLen = p.BlockBytes, PassAt = pass,
             EngineAt = p.ReadsEngine ? VkEngine() : -1, OwnAt = w.NSampled, ImagesAt = w.NImages,
-            LightRec = s.LightRec ? (byte)1 : (byte)0,
+            LightRec = s.LightRec ? (byte)1 : (byte)0, Tex = tex,
             Flags = (byte)((p.Deferred ? WorldFlagDeferred : 0) | (p.Refl ? WorldFlagRefl : 0)
                            | (p.Id == ProgId.Lit ? WorldFlagProbeAlpha : 0)
                            | (p.Id == ProgId.LitOitFoliage ? WorldFlagOitFoliage : 0)),
         };
-        VkRustOwn(p, s, tex, default, w.Sampled, ref w.NSampled, w.Images, ref w.NImages);
+        VkRustOwn(p, s, w.Sampled, ref w.NSampled, w.Images, ref w.NImages);
         d.OwnN = w.NSampled - d.OwnAt;
         d.ImagesN = w.NImages - d.ImagesAt;
-        VkRustRead(p, ref w.Reads);
+        w.Reads.Add(in p.Reads);
         VkBindTally.Count(VkBindBy.Colour);
         return true;
     }
@@ -192,26 +192,25 @@ public sealed unsafe partial class AlloyRenderer
         VkWorldState w = _vkWorld;
         ulong prog = VkRustProg(s.Dev!, p);
         if (prog == 0) return false;
-        VkBindPlan plan = p.Plan ??= VkBindPlan.Build(p.Opaques);
         VkRustRoom(ref w.Binds, w.NBinds + 1);
-        VkRustRoom(ref w.Sampled, w.NSampled + sampledOwn.Length + plan.Sampled.Length);
-        VkRustRoom(ref w.Images, w.NImages + plan.Images.Length);
+        VkRustRoom(ref w.Sampled, w.NSampled + sampledOwn.Length + p.Plan.Length);
+        VkRustRoom(ref w.Images, w.NImages + p.Plan.Length);
         VkRustRoom(ref w.Storage, w.NStorage + storage.Length);
         ref RustAlloyWorldBind d = ref w.Binds[w.NBinds++];
         d = new RustAlloyWorldBind
         {
-            Prog = prog, LooseAt = loose, LooseLen = p.Block.Length, PassAt = pass,
+            Prog = prog, LooseAt = loose, LooseLen = p.BlockBytes, PassAt = pass,
             EngineAt = p.ReadsEngine ? VkEngine() : -1, OwnAt = w.NSampled, ImagesAt = w.NImages, StorageAt = w.NStorage,
-            StorageN = storage.Length, Flags = p.React ? WorldFlagReact : (byte)0,
+            StorageN = storage.Length, Tex = tex, Flags = p.React ? WorldFlagReact : (byte)0,
         };
         sampledOwn.CopyTo(w.Sampled.AsSpan(w.NSampled));
         w.NSampled += sampledOwn.Length;
-        VkRustOwn(p, s, tex, default, w.Sampled, ref w.NSampled, w.Images, ref w.NImages);
+        VkRustOwn(p, s, w.Sampled, ref w.NSampled, w.Images, ref w.NImages);
         d.OwnN = w.NSampled - d.OwnAt;
         d.ImagesN = w.NImages - d.ImagesAt;
         storage.CopyTo(w.Storage.AsSpan(w.NStorage));
         w.NStorage += storage.Length;
-        VkRustRead(p, ref w.Reads);
+        w.Reads.Add(in p.Reads);
         VkBindTally.Count(VkBindBy.Effects);
         return true;
     }
@@ -336,24 +335,40 @@ public sealed unsafe partial class AlloyRenderer
         o.Strip = 1;
     }
 
+    /// <summary><paramref name="groups"/> task workgroups of a mesh program join the pass on the last bind
+    /// (<see cref="VkWorldOwnBind"/>), under <paramref name="depth"/> into <paramref name="targets"/>, blended by engine pair
+    /// <paramref name="blend"/>.</summary>
+    private static void VkWorldMesh(int groups, DepthState depth, VkTargets targets, int blend)
+    {
+        VkWorldPlain(0, true, depth, targets, blend);
+        ref RustAlloyWorldBatch o = ref _vkWorld.Batches[_vkWorld.NBatches - 1];
+        o.Len = groups;
+        o.Plain = WorldPlainMesh;
+    }
+
     /// <summary>The pipeline a plain batch (<see cref="VkWorldPlain"/>, <see cref="VkWorldDirect"/>) of program
     /// <paramref name="p"/> draws with, made ahead of its first record (a prewarm step). False when Rust refused the
     /// program or the pipeline (logged). Cold.</summary>
     private static bool VkWorldPlainPipeline(VkBackend vk, VkProg p, bool strip, VkTargets targets, int blend = 0,
                                              Format screen = default)
-        => VkWorldPipeline(vk, p, strip, targets, blend, default, screen);
+        => VkWorldPipeline(vk, p, strip, targets, blend, default, screen) == WorldPipe.Made;
+
+    /// <summary>What <see cref="VkWorldPipeline"/> found (<c>cx_alloy::colour::Ahead</c>).</summary>
+    private enum WorldPipe : byte { Refused, Made, Building }
 
     /// <summary>The pipeline an indexed batch (<see cref="VkWorldIndexed"/>) of arena format <paramref name="fmt"/>
     /// draws with, as <see cref="VkWorldPlainPipeline"/> makes a plain batch's.</summary>
     private static bool VkWorldIndexedPipeline(VkBackend vk, VkProg p, int fmt, VkTargets targets, int blend)
-        => VkWorldPipeline(vk, p, false, targets, blend, _vkc.Layouts[fmt]);
+        => VkWorldPipeline(vk, p, false, targets, blend, _vkc.Layouts[fmt]) == WorldPipe.Made;
 
-    /// <summary>Both prewarms: a batch's pipeline under its <paramref name="layout"/> (none for a plain batch).</summary>
-    private static bool VkWorldPipeline(VkBackend vk, VkProg p, bool strip, VkTargets targets, int blend, VertexLayoutId layout,
-                                        Format screen = default)
+    /// <summary>Every prewarm: a batch's pipeline under its <paramref name="layout"/> (none for a plain batch), made here, or
+    /// by the link worker without <paramref name="wait"/>.</summary>
+    private static WorldPipe VkWorldPipeline(VkBackend vk, VkProg p, bool strip, VkTargets targets, int blend, VertexLayoutId layout,
+                                             Format screen = default, bool wait = true)
     {
         ulong prog = VkRustProg(vk, p);
-        if (prog == 0) return false;
+        if (prog == 0) return WorldPipe.Refused;
+        if (vk.Fake != null) return WorldPipe.Made;
         var f = new RustAlloyWorldFrame
         {
             DepthClamp = vk.HasDepthClamp ? (byte)1 : (byte)0, Compare = (byte)WorldDepth.NearerOrEqual, Samples = 1,
@@ -364,7 +379,9 @@ public sealed unsafe partial class AlloyRenderer
             Targets = (byte)targets, Blend = (byte)blend, Plain = WorldPlainCommands, Strip = strip ? (byte)1 : (byte)0, Sorted = 1,
             Len = 1, Layout = layout,
         };
-        return RustHost.cxrs_alloy_world_pipeline(vk.Handle, prog, &f, &b, p.React ? WorldFlagReact : (byte)0) != 0;
+        var got = (WorldPipe)RustHost.cxrs_alloy_world_pipeline(vk.Handle, prog, &f, &b, p.React ? WorldFlagReact : (byte)0, wait ? (byte)1 : (byte)0);
+        if (got == WorldPipe.Building) vk.WakeLinkerIfQueued();
+        return got;
     }
 
     /// <summary>The gathered pass into <paramref name="cl"/> (<see cref="VkWorldRecord"/>, spliced at once). False
@@ -401,26 +418,19 @@ public sealed unsafe partial class AlloyRenderer
         VkWorldState k = _vkWorld;
         k.Collecting = false;
         // the binds were made before the pass's depth was written, so the frame's resources are read before that too
-        VkRustBinds(s, in k.Reads, -1, -1, k.Slots.IsNull ? s.Slots : k.Slots, out RustAlloyFrameBinds binds);
-        var f = new RustAlloyWorldFrame
-        {
-            Depth = depth, NColors = colors.Length, ViewportW = w, ViewportH = h, Index = MeshArena.VkEbo,
-            Commands = !commands.IsNull ? commands : indirect ? CullPassVk.Commands(phase) : default,
-            Counts = indirect && commands.IsNull ? CullPassVk.Counts(phase) : default,
-            CmdStride = CullPass.CmdUints * sizeof(uint), PassBytes = PassBytes, EngineBytes = EngineBytes,
-            LightRec = new ImageBinding(RustAnySlot, _vkdef.LightRec), Samples = (byte)_vkCover.Samples,
-            SsrRecW = (byte)s.SsrRecW, DepthClamp = s.Dev!.HasDepthClamp ? (byte)1 : (byte)0,
-            Indirect = indirect ? (byte)1 : (byte)0, Compare = (byte)WorldDepth.NearerOrEqual, Prepass = k.Prepass ? (byte)1 : (byte)0,
-            Kind = k.Kind, Inside = inside ? (byte)1 : (byte)0, ViewportX = x, ViewportY = y, Screen = (byte)screen,
-            BiasFactor = biasFactor, BiasUnits = biasUnits,
-        };
+        VkWorldShared(k, s, out RustAlloyFrameBinds binds, out RustAlloyWorldFrame f);
+        (f.Depth, f.NColors, f.ViewportW, f.ViewportH, f.ViewportX, f.ViewportY) = (depth, colors.Length, w, h, x, y);
+        f.Commands = !commands.IsNull ? commands : indirect ? CullPassVk.Commands(phase) : default;
+        f.Counts = indirect && commands.IsNull ? CullPassVk.Counts(phase) : default;
+        (f.Indirect, f.Inside, f.Screen) = (indirect ? (byte)1 : (byte)0, inside ? (byte)1 : (byte)0, (byte)screen);
+        (f.BiasFactor, f.BiasUnits) = (biasFactor, biasUnits);
         for (int i = 0; i < colors.Length; i++) f.Colors[i] = colors[i];
         if (!depth.Image.IsNull && depth.Image == s.Depth)
         {
             if (writesDepth) s.Snapshot.Wrote();
             s.WorldPasses++;
         }
-        RustAlloyWorldOut o;
+        RustAlloyWorldOut o = default;
         byte rec;
         int[] counts = k.Counts ?? _dCount, bases = k.Bases ?? _dBase;
         nint[] offsets = k.Offsets ?? _dOff;
@@ -430,7 +440,6 @@ public sealed unsafe partial class AlloyRenderer
         fixed (BufferBinding* pst = k.Storage)
         fixed (int* pc = counts, pbase = bases)
         fixed (nint* po = offsets)
-        fixed (byte* pa = s.ArenaBytes)
         {
             var lists = new RustAlloyWorldLists
             {
@@ -438,9 +447,8 @@ public sealed unsafe partial class AlloyRenderer
                 NBatches = k.NBatches, NBinds = k.NBinds, NSampled = k.NSampled, NImages = k.NImages, NDraws = Math.Min(counts.Length, Math.Min(bases.Length, offsets.Length)),
                 NStorage = k.NStorage,
             };
-            var arena = new RustAlloyArena { Bytes = pa, Cap = ArenaCap, From = arena0, Used = s.ArenaUsed, Align = s.Align, Buffer = s.Arena };
-            rec = RustHost.cxrs_alloy_world_record(s.Dev.Handle, &f, &lists, &binds, &arena, &o);
-            s.ArenaUsed = arena.Used;
+            rec = s.Dev.Fake?.World is { } taken ? taken(f) ? RustHost.PassRecorded : RustHost.PassFailed
+                : RustHost.cxrs_alloy_world_record(s.Dev.Handle, &f, &lists, &binds, arena0, &o);
         }
         VkWorldSettle(k, s);
         if (rec != RustHost.PassRecorded)
@@ -451,6 +459,20 @@ public sealed unsafe partial class AlloyRenderer
         }
         k.Bytes = o.Bytes;
         return true;
+    }
+
+    /// <summary>What every record of the gathered pass reads of the frame: its resources by kind, and the blocks' sizes and the
+    /// record a bind may inherit.</summary>
+    private static void VkWorldShared(VkWorldState k, VkColourState s, out RustAlloyFrameBinds binds, out RustAlloyWorldFrame f)
+    {
+        VkRustBinds(s, in k.Reads, -1, -1, k.Slots.IsNull ? s.Slots : k.Slots, out binds);
+        f = new RustAlloyWorldFrame
+        {
+            Index = MeshArena.VkEbo, CmdStride = CullPass.CmdUints * sizeof(uint), PassBytes = PassBytes, EngineBytes = EngineBytes,
+            LightRec = new ImageBinding(RustAnySlot, _vkdef.LightRec), Samples = (byte)_vkCover.Samples,
+            SsrRecW = (byte)s.SsrRecW, DepthClamp = s.Dev!.HasDepthClamp ? (byte)1 : (byte)0, Compare = (byte)WorldDepth.NearerOrEqual,
+            Prepass = k.Prepass ? (byte)1 : (byte)0, Kind = k.Kind,
+        };
     }
 
     /// <summary>The counters for Rust's answer: a drawn batch's draws are drawn, a sat-out one's skipped and taken

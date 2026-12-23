@@ -24,12 +24,16 @@ pub trait PassDevice {
     fn sampler(&self, desc: &SamplerDescFfi) -> Outcome<SamplerId>;
     fn shader(&self, spirv: &[u8], kind: ShaderKind, label: &str) -> Outcome<ShaderId>;
     fn pipeline(&self, desc: &PipelineDescFfi, label: &str) -> Outcome<PipelineId>;
+    /// The same, built by a worker: [`Refusal::NotYet`] until it is.
+    fn pipeline_ahead(&self, desc: &PipelineDescFfi, label: &str) -> Outcome<PipelineId>;
     fn compute(&self, spirv: &[u8], label: &str) -> Outcome<PipelineId>;
     fn drop_buffer(&self, id: BufferId);
     fn drop_image(&self, id: ImageId);
     fn drop_sampler(&self, id: SamplerId);
     fn drop_shader(&self, id: ShaderId);
     fn drop_pipeline(&self, id: PipelineId);
+    /// The device's frame number, which a texture drawn is marked with; 0 when it cannot say.
+    fn frame(&self) -> i64;
     /// Did any of `ids` move back to device memory (and so lose its contents) since `seen`?
     fn moved_back(&self, seen: &mut i32, ids: &[ImageId]) -> bool;
     /// Writes `bytes` into mip 0, layer 0 of `id` now; false when refused (logged by `cx_vk`).
@@ -37,6 +41,9 @@ pub trait PassDevice {
 }
 
 impl PassDevice for Device {
+    fn frame(&self) -> i64 {
+        api::res_move_back_checks(self).unwrap_or(0)
+    }
     fn key(&self) -> usize {
         self as *const Device as usize
     }
@@ -54,6 +61,9 @@ impl PassDevice for Device {
     }
     fn pipeline(&self, desc: &PipelineDescFfi, label: &str) -> Outcome<PipelineId> {
         api::pipe_create(self, desc, label)
+    }
+    fn pipeline_ahead(&self, desc: &PipelineDescFfi, label: &str) -> Outcome<PipelineId> {
+        api::pipe_create_async(self, desc, label)
     }
     fn compute(&self, spirv: &[u8], label: &str) -> Outcome<PipelineId> {
         api::pipe_create_compute_spirv(self, spirv, label)

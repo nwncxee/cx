@@ -399,34 +399,30 @@ public sealed unsafe partial class AlloyRenderer
     /// <summary>Stage <paramref name="st"/>'s loose block filled with the rig's literals, on a buffer of its own.</summary>
     private static BufferId RigLoose(VkBackend vk, VkDefStage st, DeferredRigScene sc, int lights, int w)
     {
-        Array.Clear(st.Block);
-        LooseBlock.Capture(st.Members, st.Block);
-        try
-        {
-            LooseBlock.Set(st.L.Cubes, sc.Cubes.Length);
-            LooseBlock.Set(st.L.Material, 1f, 0.5f, 1f, 0f);
-            LooseBlock.Set(st.L.LightOcc, [1f, GlossyRough]);
-            LooseBlock.Set(st.L.LmMovers, 0);
-            LooseBlock.Set(st.L.View, in sc.View);
-            LooseBlock.Set(st.L.Grid, (ReadOnlySpan<int>)[RigGridX, RigGridY, RigGridZ]);
-            LooseBlock.Set(st.L.ProjXY, (ReadOnlySpan<float>)[sc.Proj.M11, sc.Proj.M22]);
-            LooseBlock.Set(st.L.Z, (ReadOnlySpan<float>)[sc.Near, sc.Far]);
-            LooseBlock.Set(st.L.LightCount, lights);
-            LooseBlock.Set(st.L.Reach, 0.8f);
-            LooseBlock.Set(st.L.LightFloor, (ReadOnlySpan<float>)[0.0003f, 1f]);
-            LooseBlock.Set(st.L.BinCap, 0);
-            LooseBlock.Set(st.L.Atten, (ReadOnlySpan<float>)[0f, 0f]);
-            LooseBlock.Set(st.L.Hot, (ReadOnlySpan<float>)[0f, 0f]);
-            LooseBlock.Set(st.L.Rel, (ReadOnlySpan<float>)[0.01f, 0.8f]);
-            LooseBlock.Set(st.L.Pad, (ReadOnlySpan<float>)[2f / w, 2f / sc.H]);
-            LooseBlock.Set(st.L.Tally, 0);
-            LooseBlock.Set(st.L.WalkCount, 1);
-        }
-        finally { LooseBlock.EndCapture(); }
-        return RigBuffer(vk, st.Block, BufferUse.Uniform, "rig loose");
+        byte[] loose = new FixtureBlock(st.Members, st.BlockBytes)
+            .Set("uLocalCubes", sc.Cubes.Length)
+            .Set("uMaterial", 1f, 0.5f, 1f, 0f)
+            .Set("uLightOcc", [1f, GlossyRough])
+            .Set("uLmMovers", 0)
+            .Set("uView", sc.View)
+            .Set("uGrid", [RigGridX, RigGridY, RigGridZ])
+            .Set("uProjXY", [sc.Proj.M11, sc.Proj.M22])
+            .Set("uZ", [sc.Near, sc.Far])
+            .Set("uLightCount", lights)
+            .Set("uReach", 0.8f)
+            .Set("uLightFloor", [0.0003f, 1f])
+            .Set("uBinCap", 0)
+            .Set("uAtten", [0f, 0f])
+            .Set("uHot", [0f, 0f])
+            .Set("uRel", [0.01f, 0.8f])
+            .Set("uPad", [2f / w, 2f / sc.H])
+            .Set("uTally", 0)
+            .Set("uWalkCount", 1)
+            .Bytes;
+        return RigBuffer(vk, loose, BufferUse.Uniform, "rig loose");
     }
 
-    /// <summary>A deferred stage's set 0 over the rig's frame: the same routing as <see cref="VkDefBindFill"/>, onto
+    /// <summary>A deferred stage's set 0 over the rig's frame: the same routing as Rust's (<c>cx_alloy::deferred::plan</c>), onto
     /// the rig's own resources and stand-ins.</summary>
     private static void RigBind(CommandList cl, VkDefStage st, RigFrame f, BufferId loose)
     {

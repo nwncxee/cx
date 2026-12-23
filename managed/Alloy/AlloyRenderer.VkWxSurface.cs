@@ -35,19 +35,17 @@ public sealed unsafe partial class AlloyRenderer
         public int EsmMoves, MapMoves, ShelMoves, NoiseMoves, RipMoves;
         public SamplerId Clamp, NearClamp, Tile, Print;
         /// <summary>This frame's dispatches for the one Rust record, each step's bindings in its own run of the binding
-        /// arrays (<see cref="VkWxsUbos"/>, <see cref="VkWxsSamples"/> and <see cref="VkWxsImages"/> a step); the cover
-        /// layer's copy ahead of them; whether the noise tile's top level is among them.</summary>
+        /// arrays (<see cref="VkSetRoom"/>); the cover layer's copy ahead of them; whether the noise tile's top level is
+        /// among them.</summary>
         public readonly RustAlloyWxStep[] Steps = new RustAlloyWxStep[RustHost.WxMaxSteps];
-        public readonly BufferBinding[] Ubo = new BufferBinding[RustHost.WxMaxSteps * VkWxsUbos];
-        public readonly ImageBinding[] Sampled = new ImageBinding[RustHost.WxMaxSteps * VkWxsSamples];
-        public readonly ImageBinding[] Images = new ImageBinding[RustHost.WxMaxSteps * VkWxsImages];
+        public readonly BufferBinding[] Ubo = new BufferBinding[RustHost.WxMaxSteps * (int)UboSlots.Budget];
+        public readonly BufferBinding[] Ssbo = new BufferBinding[RustHost.WxMaxSteps * (int)SsboSlots.Budget];
+        public readonly ImageBinding[] Sampled = new ImageBinding[RustHost.WxMaxSteps * (int)VkBackend.SampledSlots];
+        public readonly ImageBinding[] Images = new ImageBinding[RustHost.WxMaxSteps * (int)VkBackend.ImageSlots];
         public int NSteps;
         public bool HasCopy, NoiseQueued;
         public CopyImageCmd Copy;
     }
-
-    /// <summary>Bindings of each kind one surface step holds at most.</summary>
-    private const int VkWxsUbos = 4, VkWxsSamples = 4, VkWxsImages = 2;
 
     private static VkWxSurfState _vkWxs = new();
 
@@ -225,29 +223,9 @@ public sealed unsafe partial class AlloyRenderer
         if (sun.IsNull || s.CoverDepth.IsNull || s.Esm0.IsNull || s.Esm1.IsNull) return false;
         s.Copy = new CopyImageCmd(sun, new ImageRegion(0, 0, 0, layer), s.CoverDepth, new ImageRegion(0, 0, 0, 0), mapSize, mapSize, 1);
         s.HasCopy = true;
-        VkDefStage dn = s.SnowDn!;
-        VkWxOpen(dn);
-        int at0;
-        try { Weather.WriteSnowDownVk(dn.Names, es); }
-        finally { at0 = VkWxClose(cl, dn); }
-        if (at0 < 0) return false;
-        VkWxDispatch(s, RustHost.WxSlotSnowDown, dn, at0, s.Esm1, s.CoverDepth, es, es);
-
-        VkDefStage bl = s.SnowBlur!;
-        VkWxOpen(bl);
-        int at1;
-        try { Weather.WriteSnowBlurVk(bl.Names, es, horizontal: true); }
-        finally { at1 = VkWxClose(cl, bl); }
-        if (at1 < 0) return false;
-        VkWxDispatch(s, RustHost.WxSlotSnowBlur, bl, at1, s.Esm0, s.Esm1, es, es);
-
-        VkWxOpen(bl);
-        int at2;
-        try { Weather.WriteSnowBlurVk(bl.Names, es, horizontal: false); }
-        finally { at2 = VkWxClose(cl, bl); }
-        if (at2 < 0) return false;
-        VkWxDispatch(s, RustHost.WxSlotSnowBlur, bl, at2, s.Esm1, s.Esm0, es, es);
-        return true;
+        return VkWxStep(cl, s, RustHost.WxSlotSnowDown, s.SnowDn!, Weather.SnowDown(es), s.Esm1, s.CoverDepth, es, es)
+            && VkWxStep(cl, s, RustHost.WxSlotSnowBlur, s.SnowBlur!, Weather.SnowBlur(es, horizontal: true), s.Esm0, s.Esm1, es, es)
+            && VkWxStep(cl, s, RustHost.WxSlotSnowBlur, s.SnowBlur!, Weather.SnowBlur(es, horizontal: false), s.Esm1, s.Esm0, es, es);
     }
 
     /// <summary>The wetness map's step: made or cleared on an area edge, latched from a new cover bake, integrated on
@@ -263,23 +241,9 @@ public sealed unsafe partial class AlloyRenderer
             if (s.Map.IsNull) { Weather.MapRefusedVk(); return; }
         }
         if (s.Map.IsNull) return;
-        if (step != 0)
-        {
-            VkDefStage st = s.Int!;
-            int loose;
-            VkWxOpen(st);
-            try { Weather.WriteIntegrateVk(st.Names, dt, step == 1); }
-            finally { loose = VkWxClose(cl, st); }
-            if (loose >= 0) VkWxDispatch(s, RustHost.WxSlotIntegrate, st, loose, s.Map, default, size, size);
-        }
-        if (!latch || s.CoverDepth.IsNull) return;
-        VkDefStage sc = s.Scat!;
-        int x0, y0, w, h, at;
-        bool ok;
-        VkWxOpen(sc);
-        try { ok = Weather.WriteScatterVk(sc.Names, out x0, out y0, out w, out h); }
-        finally { at = VkWxClose(cl, sc); }
-        if (at >= 0 && ok) VkWxDispatch(s, RustHost.WxSlotScatter, sc, at, s.Map, s.CoverDepth, w, h);
+        if (step != 0) VkWxStep(cl, s, RustHost.WxSlotIntegrate, s.Int!, Weather.WetStep(dt, step == 1), s.Map, default, size, size);
+        if (!latch || s.CoverDepth.IsNull || !Weather.WetScatter(out RustAlloyWetScatterTerms t, out int w, out int h)) return;
+        VkWxStep(cl, s, RustHost.WxSlotScatter, s.Scat!, in t, s.Map, s.CoverDepth, w, h);
     }
 
     /// <summary>The shelter disk and snow drift, baked once per cover bake (or knob move) from the plain cover depth.</summary>
@@ -293,15 +257,9 @@ public sealed unsafe partial class AlloyRenderer
             s.ShelSize = size;
             if (s.ShelTex.IsNull) return;
         }
-        VkDefStage st = s.Shel!;
-        bool ok;
-        int at;
-        VkWxOpen(st);
-        try { ok = Weather.WriteShelterVk(st.Names, size); }
-        finally { at = VkWxClose(cl, st); }
-        if (at < 0 || !ok) return;
-        VkWxDispatch(s, RustHost.WxSlotShelter, st, at, s.ShelTex, s.CoverDepth, size, size);
-        Weather.ShelteredVk();
+        if (Weather.Shelter(size, out RustAlloyShelterTerms t)
+            && VkWxStep(cl, s, RustHost.WxSlotShelter, s.Shel!, in t, s.ShelTex, s.CoverDepth, size, size))
+            Weather.ShelteredVk();
     }
 
     /// <summary>The noise tile once per device (its mips the frame after), and this frame's ripple tile while it rains.</summary>
@@ -325,34 +283,15 @@ public sealed unsafe partial class AlloyRenderer
         }
         // about 40 Hz at most: Rust paces the tile and marks it written once its dispatch records
         if (s.RipTex.IsNull || RustHost.cxrs_alloy_wx_surface_ripple_due(Stopwatch.GetTimestamp(), Stopwatch.Frequency) == 0) return;
-        VkWxRippleRecord(cl, s, rate, rs);
+        VkWxStep(cl, s, RustHost.WxSlotRipple, s.Rip!, Weather.Ripple(rate), s.RipTex, default, rs, rs);
     }
 
     /// <summary>The noise tile's <paramref name="n"/>-texel top level; false without the tile or with the arena full.</summary>
     private static bool VkWxNoiseRecord(CommandList cl, VkWxSurfState s, int n)
     {
-        if (s.NoiseTex.IsNull) return false;
-        VkDefStage st = s.Noise!;
-        int at;
-        VkWxOpen(st);
-        try { Weather.WriteNoiseVk(st.Names); }
-        finally { at = VkWxClose(cl, st); }
-        if (at < 0) return false;
-        VkWxDispatch(s, RustHost.WxSlotNoise, st, at, s.NoiseTex, default, n, n);
+        if (s.NoiseTex.IsNull || !VkWxStep(cl, s, RustHost.WxSlotNoise, s.Noise!, new RustAlloyWeatherNoiseTerms { Size = n }, s.NoiseTex, default, n, n))
+            return false;
         s.NoiseQueued = true;
-        return true;
-    }
-
-    /// <summary>The ripple tile's <paramref name="rs"/> texels at <paramref name="rate"/>; false with the arena full.</summary>
-    private static bool VkWxRippleRecord(CommandList cl, VkWxSurfState s, float rate, int rs)
-    {
-        VkDefStage rp = s.Rip!;
-        int r;
-        VkWxOpen(rp);
-        try { Weather.WriteRippleVk(rp.Names, rate); }
-        finally { r = VkWxClose(cl, rp); }
-        if (r < 0) return false;
-        VkWxDispatch(s, RustHost.WxSlotRipple, rp, r, s.RipTex, default, rs, rs);
         return true;
     }
 
@@ -391,62 +330,40 @@ public sealed unsafe partial class AlloyRenderer
         }
     }
 
-    /// <summary>Open a capture into <paramref name="st"/>'s cleared loose block.</summary>
-    private static void VkWxOpen(VkDefStage st)
-    {
-        Array.Clear(st.Block);
-        LooseBlock.Capture(st.Members, st.Block);
-    }
-
-    /// <summary>Close <see cref="VkWxOpen"/>'s capture, append the block to the arena and send it ahead of the
-    /// dispatch that reads it (no pass flush uploads these); its offset, or -1 when the arena is full.</summary>
-    private static int VkWxClose(CommandList cl, VkDefStage st)
-    {
-        LooseBlock.EndCapture();
-        int at = VkArena(st.Block);
-        if (at >= 0) cl.UpdateBuffer(_vkc.Arena, at, st.Block);
-        return at;
-    }
-
-    /// <summary>One dispatch over <paramref name="w"/> x <paramref name="h"/> texels writing <paramref name="target"/>
-    /// (storage binding 0), sampling <paramref name="cover"/> where the stage names <c>uCoverDepth</c> or <c>uSrc</c>,
-    /// queued for <see cref="VkWxFlush"/>, which hands the target over for every later read.</summary>
-    private static void VkWxDispatch(VkWxSurfState s, byte slot, VkDefStage st, int loose, ImageId target, ImageId cover, int w, int h)
+    /// <summary>One dispatch over <paramref name="w"/> x <paramref name="h"/> texels writing <paramref name="target"/>, sampling
+    /// <paramref name="cover"/> where the stage names <c>uCoverDepth</c> or <c>uSrc</c>: filled, staged and bound, its block sent
+    /// ahead of it (no pass flush uploads these), and queued for <see cref="VkWxFlush"/>, which hands the target over for every
+    /// later read. False when it must sit out: the arena is full (said), or Rust refused the stage.</summary>
+    private static bool VkWxStep<T>(CommandList cl, VkWxSurfState s, byte slot, VkDefStage st, in T terms, ImageId target, ImageId cover, int w, int h)
+        where T : unmanaged, IRustEffect
     {
         int k = s.NSteps;
-        if (k >= s.Steps.Length) return;
-        VkColourState c = _vkc;
-        Span<BufferBinding> ubo = s.Ubo.AsSpan(k * VkWxsUbos, VkWxsUbos);
-        Span<ImageBinding> sampled = s.Sampled.AsSpan(k * VkWxsSamples, VkWxsSamples);
-        Span<ImageBinding> images = s.Images.AsSpan(k * VkWxsImages, VkWxsImages);
-        int nu = 0, nt = 0, ni = 0;
-        foreach (VkOpaque o in st.Opaques)
+        if (k >= s.Steps.Length) return false;
+        Span<ImageBinding> from = stackalloc ImageBinding[2], to = stackalloc ImageBinding[(int)VkBackend.ImageSlots];
+        int nf = 0, nt = 0;
+        foreach (ref readonly RustAlloyPlanEntry e in st.Declared.AsSpan())
         {
-            if (o.Set != 0) continue;
-            switch (o.Kind)
-            {
-                case VkBindKind.UniformBlock:
-                    if (nu < ubo.Length)
-                        ubo[nu++] = o.Binding == UboSlots.Loose ? new BufferBinding(o.Binding, c.Arena, loose, st.Block.Length)
-                                                                : new BufferBinding(o.Binding, c.ZeroUbo);
-                    break;
-                case VkBindKind.StorageImage:
-                    if (ni < images.Length) images[ni++] = new ImageBinding(o.Binding, target);
-                    break;
-                case VkBindKind.StorageBlock:
-                    break;
-                default:
-                    if (nt < sampled.Length)
-                        sampled[nt++] = o.Name == "uCoverDepth" && !cover.IsNull ? new ImageBinding(o.Binding, cover, s.Clamp)
-                                      : o.Name == "uSrc" && !cover.IsNull ? new ImageBinding(o.Binding, cover, s.NearClamp)
-                                      : new ImageBinding(o.Binding, c.Tex2D, c.Linear);
-                    break;
-            }
+            if (e.Class == RustAlloyPlanEntry.Image && nt < to.Length) to[nt++] = new ImageBinding(e.Binding, target);
+            if (e.Class != RustAlloyPlanEntry.Sampled || cover.IsNull || nf >= from.Length) continue;
+            string name = st.Opaques[e.Decl].Name;
+            if (name == "uCoverDepth") from[nf++] = new ImageBinding(e.Binding, cover, s.Clamp);
+            else if (name == "uSrc") from[nf++] = new ImageBinding(e.Binding, cover, s.NearClamp);
         }
-        // the pointers are set where the arrays are pinned, in the flush
-        s.Steps[k] = new RustAlloyWxStep { Set = new RustAlloyFogBindSet { Nu = (uint)nu, Nt = (uint)nt, Ni = (uint)ni },
-                                           Slot = slot, W = w, H = h, Target = target.Value };
+        VkColourState c = _vkc;
+        VkDispatchFrame(in st.Reads, default, out RustAlloyDispatchFrame frame);
+        ref RustAlloyWxStep q = ref s.Steps[k];
+        RustAlloyStaged at;
+        fixed (BufferBinding* ubo = s.Ubo, ssbo = s.Ssbo)
+        fixed (ImageBinding* sampled = s.Sampled, images = s.Images)
+        {
+            RustAlloyFogBindSet set = new VkSetRoom(ubo, ssbo, sampled, images)[k];
+            if (!VkEffectDispatch(st, in terms, false, in frame.Binds, default, from[..nf], to[..nt], &set, out at)) return false;
+            // the pointers are set again where the arrays are pinned, in the flush
+            q = new RustAlloyWxStep { Set = set, Slot = slot, W = w, H = h, Target = target.Value };
+        }
+        cl.UpdateBuffer(c.Arena, at.Loose, c.ArenaBytes.Slice(at.Loose, st.BlockBytes));
         s.NSteps = k + 1;
+        return true;
     }
 
     /// <summary>The frame's queued copy and dispatches recorded by Rust into <paramref name="cl"/>, then the queue
@@ -463,14 +380,17 @@ public sealed unsafe partial class AlloyRenderer
         byte st;
         CopyImageCmd cp = s.Copy;
         fixed (RustAlloyWxStep* steps = s.Steps)
-        fixed (BufferBinding* ubo = s.Ubo)
+        fixed (BufferBinding* ubo = s.Ubo, ssbo = s.Ssbo)
         fixed (ImageBinding* sampled = s.Sampled, images = s.Images)
         {
+            var room = new VkSetRoom(ubo, ssbo, sampled, images);
             for (int k = 0; k < n; k++)
             {
-                steps[k].Set.Uniforms = ubo + k * VkWxsUbos;
-                steps[k].Set.Sampled = sampled + k * VkWxsSamples;
-                steps[k].Set.StorageImages = images + k * VkWxsImages;
+                RustAlloyFogBindSet at = room[k];
+                steps[k].Set.Uniforms = at.Uniforms;
+                steps[k].Set.Storage = at.Storage;
+                steps[k].Set.Sampled = at.Sampled;
+                steps[k].Set.StorageImages = at.StorageImages;
             }
             st = RustHost.cxrs_alloy_wx_surface_record(copy ? &cp : null, steps, (uint)n, &o);
         }

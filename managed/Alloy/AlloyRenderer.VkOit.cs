@@ -25,7 +25,7 @@ public sealed unsafe partial class AlloyRenderer
         /// <summary>The fused composite's group side on this device, its text built with it.</summary>
         public int Group;
         /// <summary>Deferred once-per-pixel foliage lighting compute stages (<c>cx_oitfol_cs</c>), scalar and wave-lockstep:
-        /// the bind plan and loose block of the stage whose pipeline Rust holds.</summary>
+        /// the declarations and loose block of the stage whose pipeline Rust holds.</summary>
         public VkDefStage? FolLight, FolWave;
         public int FrontDepthMoves;
         public bool FrontDepthCleared, FolTried, FolWaveFailed;
@@ -39,8 +39,8 @@ public sealed unsafe partial class AlloyRenderer
         VkOitState o = _vkOit;
         if (o.Dev != vk) return;
         RustHost.cxrs_alloy_programs_drop(vk.Handle, RustHost.PassOit);
-        o.FolLight = null;
-        o.FolWave = null;
+        VkDefLetGo(ref o.FolLight);
+        VkDefLetGo(ref o.FolWave);
         o.FolTried = false;
         o.FolWaveFailed = false;
     }
@@ -188,29 +188,15 @@ public sealed unsafe partial class AlloyRenderer
         int lights = volOn ? _vkLightVol.FrameLive : AlloyLights.UploadedLights;
 
         int arena0 = s.ArenaUsed;
-        Array.Clear(st.Block);
-        LooseBlock.Capture(st.Members, st.Block);
-        try
+        BufferBinding* ub = stackalloc BufferBinding[(int)UboSlots.Budget], sb = stackalloc BufferBinding[(int)SsboSlots.Budget];
+        ImageBinding* tb = stackalloc ImageBinding[(int)VkBackend.SampledSlots], ib = stackalloc ImageBinding[(int)VkBackend.ImageSlots];
+        RustAlloyFogBindSet set = new VkSetRoom(ub, sb, tb, ib)[0];
+        if (!VkOitFoliageDispatch(st, volOn, viewport, near, far, displayBlend, o.Accum, slots, &set, out _))
         {
-            BindPass(st.L.Cubes, viewport, near, far);
-            UploadMaterialModel(st.L.Material);
-            LooseBlock.Set(st.L.LightOcc, [Lighting.HiddenLights.V ? 1f : 0f, GlossyRough]);
-            LooseBlock.Set(st.L.LightVolMap, volOn ? _vkLightVol.FrameMap : Vector4.Zero);
-            LooseBlock.Set(st.L.LightVolLive, volOn ? _vkLightVol.FrameLive : 0);
-            LooseBlock.Set(st.L.SunMedia, 0f);
-            LooseBlock.Set(st.L.DisplayBlend, displayBlend ? 1 : 0);
-            if (st.L.Feat.Fog >= 0) UploadFog(st.L.Feat);
-            SkyView.UploadLitVk(st.L.SkyVp, st.L.SkyTerm, VkSkyMap, capturing: false);
-            Weather.UploadLit(st.L.Weather, st.L.WeatherLook, st.L.CoverVp, st.L.CoverLayer,
-                              -1, -1, -1, st.L.WxEdge, -1, -1, -1, capturing: false);
-            Weather.UploadMap(st.L.WxMapXf, st.L.WxMapP, capturing: false);
+            VkArenaAbandon(arena0);
+            return false;
         }
-        finally { LooseBlock.EndCapture(); }
-        int loose = VkArena(st.Block);
-        int pass = VkArenaPass();
-        if (loose < 0 || pass < 0) return false;
-        int len = (s.ArenaUsed - arena0 + 3) & ~3;
-        if (len > 0) cl.UpdateBuffer(s.Arena, arena0, s.ArenaBytes.AsSpan(arena0, Math.Min(len, ArenaCap - arena0)));
+        VkArenaUpload(cl, arena0);
 
         // the deferred block and the walk's dispatch, recorded by Rust over the stage's set 0
         var f = new RustAlloyOitFoliageFrame
@@ -224,29 +210,14 @@ public sealed unsafe partial class AlloyRenderer
             TilesKnob = Lighting.DeferredTiles.V ? (byte)1 : (byte)0, Table = table ? (byte)1 : (byte)0,
             Wave = st == o.FolWave ? (byte)1 : (byte)0,
         };
-        Span<BufferBinding> ub = stackalloc BufferBinding[(int)UboSlots.Budget];
-        Span<BufferBinding> sb = stackalloc BufferBinding[(int)SsboSlots.Budget];
-        Span<ImageBinding> tb = stackalloc ImageBinding[(int)VkBackend.SampledSlots];
-        Span<ImageBinding> ib = stackalloc ImageBinding[(int)VkBackend.ImageSlots];
-        var bs = new VkDefSetMem(ub, sb, tb, ib);
         RustAlloyOitOut r;
-        fixed (BufferBinding* pu = ub, ps = sb)
-        fixed (ImageBinding* pt = tb, pi = ib)
-        {
-            bs.Pu = pu;
-            bs.Ps = ps;
-            bs.Pt = pt;
-            bs.Pi = pi;
-            RustAlloyFogBindSet set = VkDefSet(ref bs, 0, st, o.Accum, default, loose, pass, slots, depthOn: false,
-                                               lightVol: volOn ? _vkLightVol.Image : default,
-                                               folAlbedo: o.FolAlbedo, folNormal: o.FolNormal);
-            RustHost.cxrs_alloy_oit_foliage(vk.Handle, &f, &set, &r);
-        }
+        RustHost.cxrs_alloy_oit_foliage(vk.Handle, &f, &set, &r);
         if (r.Status == RustHost.PassNeedPrograms)
         {
             // the stage went with a reload Rust saw first: built again next frame, the foliage unlit this one
             o.FolTried = false;
-            o.FolLight = o.FolWave = null;
+            VkDefLetGo(ref o.FolLight);
+            VkDefLetGo(ref o.FolWave);
             o.FolWaveFailed = false;
             return true;
         }
@@ -254,6 +225,28 @@ public sealed unsafe partial class AlloyRenderer
         cl.AppendRust(r.Bytes);
         VkBindTally.Count(VkBindBy.Compute, r.Binds);
         return true;
+    }
+
+    /// <summary>The foliage's light filled, staged and bound, its lit colour going into <paramref name="accum"/>.
+    /// <paramref name="volOn"/> reads the baked lights' volume. False when it must sit out.</summary>
+    private static bool VkOitFoliageDispatch(VkDefStage st, bool volOn, int* viewport, float near, float far, bool displayBlend,
+                                             ImageId accum, BufferId slots, RustAlloyFogBindSet* set, out RustAlloyStaged at)
+    {
+        VkShade g = default;
+        g.Add(st);
+        VkShadeRead(ref g, viewport, near, far, slots);
+        ref RustAlloyDispatchTerms t = ref g.Terms;
+        t.Kind = RustHost.DispatchFoliage;
+        t.DisplayBlend = displayBlend ? 1 : 0;
+        RustAlloyDispatchCall c = default;
+        c.Images = new RustAlloyDispatchImages { First = accum, FolAlbedo = _vkOit.FolAlbedo, FolNormal = _vkOit.FolNormal };
+        if (volOn) (t.LightVolMap, t.LightVolLive, c.Images.LightVol) = (_vkLightVol.FrameMap, _vkLightVol.FrameLive, _vkLightVol.Image);
+        RustAlloyLitTerms l = default;
+        SkyView.LitTerms(VkSkyMap, capturing: false, out l.SkyVp, out l.SkyTerm);
+        Weather.LitTerms(ref l, capturing: false, ref _vkc.Terms.Tracks);
+        Weather.MapTerms(capturing: false, out l.WxMapXf, out l.WxMapP);
+        c.Lit = &l;
+        return VkDispatch(st, ref g, ref c, set, out at);
     }
 
     /// <summary>The composite over the scene colour, recorded by Rust: the fused compute stage when nothing sat the

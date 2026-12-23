@@ -7,7 +7,7 @@
 //! The same recorder serves a depth-only layered target (a caster pass: no colours, the depth at layer -1, one
 //! indirect-count draw per group) and a colour target with indexed draws.
 
-use cx_vk::execute::encode::{Bindings, Encoder};
+use cx_vk::execute::encode::Encoder;
 use cx_vk::types::{
     PUSH_CONSTANT_BYTES, BufferId, ColorAttachment, DepthAttachment, DepthState, DrawIndexedCmd, IndexBufferCmd, IndirectCmd, PipelineId,
     RasterState, Rect,
@@ -17,13 +17,15 @@ use super::plan::SetScratch;
 
 /// One draw: indexed from the bound index buffer, or a run of indexed commands read from a buffer (and, when
 /// [`IndirectCmd::count`] is not null, how many of them from another); or, with no index buffer, `verts`
-/// vertices of `insts` instances, or a run of such commands read from a buffer (16 bytes each).
+/// vertices of `insts` instances, or a run of such commands read from a buffer (16 bytes each); or, of a mesh program,
+/// `groups` task workgroups.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Draw {
     Indexed(DrawIndexedCmd),
     Indirect(IndirectCmd),
     Plain { verts: i32, insts: i32, first_vert: i32, first_inst: i32 },
     PlainIndirect { commands: BufferId, offset: i64, max_draws: i32 },
+    Mesh { groups: i32 },
 }
 
 /// The encoder of one recording with the draw state it last set (see the module docs).
@@ -129,11 +131,6 @@ impl<'e> Recorder<'e> {
         self.e.bind_set(0, &s.bindings());
     }
 
-    /// Binds set 0 as the caller filled it, outside any plan (a pass's own stage).
-    pub fn bind_raw(&mut self, b: &Bindings<'_>) {
-        self.e.bind_set(0, b);
-    }
-
     /// Pushes `data` at `offset` unless those exact bytes are what was pushed last at that offset.
     pub fn push(&mut self, offset: i32, data: &[u8]) {
         let at = usize::try_from(offset).unwrap_or(usize::MAX);
@@ -155,6 +152,7 @@ impl<'e> Recorder<'e> {
             Draw::Indirect(c) => self.e.draw_indexed_indirect(c),
             Draw::Plain { verts, insts, first_vert, first_inst } => self.e.draw(verts, insts, first_vert, first_inst),
             Draw::PlainIndirect { commands, offset, max_draws } => self.e.draw_indirect(commands, offset, max_draws),
+            Draw::Mesh { groups } => self.e.draw_mesh_tasks(groups),
         }
     }
 

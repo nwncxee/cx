@@ -48,19 +48,10 @@ public sealed unsafe partial class AlloyRenderer
     private static bool VkWxMotionDraw(VkWxState s, int kind, int slot, int w, int h, Matrix4x4* vp, in Matrix4x4 prevVp)
     {
         VkProg p = s.Motion!;
-        Matrix4x4 view = s.View, proj = s.Proj;
-        Array.Clear(p.Block);
-        LooseBlock.Capture(p.Members, p.Block);
-        try
-        {
-            Weather.WriteVk(in s.ML, kind, &view, &proj, _eyePos, false, h);
-            LooseBlock.Set(s.MVp, *vp);
-            LooseBlock.Set(s.MPrevVp, prevVp);
-            LooseBlock.Set(s.MJitter, [PostChain.JitterX, PostChain.JitterY]);
-            LooseBlock.Set(s.MSize, [(float)w, h]);
-        }
-        finally { LooseBlock.EndCapture(); }
-        int loose = VkArena(p.Block);
+        RustAlloyWeatherTerms t = Weather.Terms(kind, in s.View, in s.Proj, _eyePos, false, h);
+        t.Has = RustAlloyWeatherTerms.Moves;
+        (t.Vp, t.PrevVp, t.Jitter, t.Size) = (*vp, prevVp, new(PostChain.JitterX, PostChain.JitterY), new(w, h));
+        int loose = VkEffect(p, in t);
         if (loose < 0) return false;
         ReadOnlySpan<BufferBinding> drops = [new(SsboSlots.WxDrops, s.Drops)];
         if (VkWorldOwnBind(p, loose, drops)) VkWorldPlain(slot, true, VkWxDepth, VkTargets.Velocity);
@@ -79,21 +70,10 @@ public sealed unsafe partial class AlloyRenderer
             return false;
         }
         s.MotionTried = true;
-        VkProg? p = VkGet(vk, ProgEffect.RainMotion, m => VkWxMotionReady(vk, s, m), embeddedOnly: s.RainEmbedded);
+        VkProg? p = VkGet(vk, ProgEffect.RainMotion, m => VkWorldPlainPipeline(vk, m, true, VkTargets.Velocity), embeddedOnly: s.RainEmbedded);
         s.Motion = p;
         if (p == null)
             log.Always("AlloyRenderer: the Vulkan precipitation velocity was REFUSED (logged above) -- rain keeps the ground's vectors this session");
         return p != null;
-    }
-
-    private static bool VkWxMotionReady(VkBackend vk, VkWxState w, VkProg p)
-    {
-        LooseBlock.Resolve(p.Names, () =>
-        {
-            w.ML = Weather.VkLocs();
-            w.MVp = LooseBlock.Loc("uVp"); w.MPrevVp = LooseBlock.Loc("uPrevVP");
-            w.MJitter = LooseBlock.Loc("uJitter"); w.MSize = LooseBlock.Loc("uSize");
-        });
-        return VkWorldPlainPipeline(vk, p, true, VkTargets.Velocity);
     }
 }

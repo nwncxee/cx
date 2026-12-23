@@ -11,8 +11,8 @@ namespace CX.Alloy;
 
 /// <summary>
 /// The lightmap bake's GPU half on Vulkan, a shim over <c>cx_alloy::lightmap</c> (pass 52): this side builds the bake
-/// program (its three stages translated from GL's) and the encoder, fills their loose blocks and the bake's pass block,
-/// and hands Rust the draws; Rust owns the pipelines, every image and records the steps, the encodes and the copies.
+/// program (its three stages translated from GL's) and the encoder, gathers their terms, fills the bake's pass block and
+/// hands Rust the draws; Rust fills the loose blocks, owns the pipelines, every image and records the steps, the encodes and the copies.
 /// <see cref="LightmapBake"/> owns the flow.
 /// </summary>
 public sealed unsafe partial class AlloyRenderer
@@ -26,7 +26,6 @@ public sealed unsafe partial class AlloyRenderer
         public VkProg? Bake;
         public VkDefStage? Enc;
         public uint EncUbo, EncTex, EncImg;
-        public int BLight = -1, BColor = -1, BMode = -1, BCube = -1, BCubes = -1, ERegion = -1, ELayer = -1, EBand = -1;
         public ImageBinding[] Own = new ImageBinding[8], Images = new ImageBinding[4];
     }
 
@@ -73,34 +72,10 @@ public sealed unsafe partial class AlloyRenderer
         nint dev = vk.Handle;
         s.Enc = VkDefLoaded(vk, RustHost.PassLightmap, RustHost.LightmapSlotEncoder);
         vk.WakeLinkerIfQueued();
-        if (p != null)
-            LooseBlock.Resolve(p.Names, () =>
-            {
-                s.BLight = LooseBlock.Loc("uBakeLight"); s.BColor = LooseBlock.Loc("uBakeColor");
-                s.BMode = LooseBlock.Loc("uBakeMode"); s.BCube = LooseBlock.Loc("uBakeCube");
-                s.BCubes = LooseBlock.Loc("uLocalCubes");
-            });
-        if (s.Enc != null)
-        {
-            LooseBlock.Resolve(s.Enc.Names, () =>
-            {
-                s.ERegion = LooseBlock.Loc("uRegion");
-                s.ELayer = LooseBlock.Loc("uPageLayer");
-                s.EBand = LooseBlock.Loc("uBandX");
-            });
-            s.EncUbo = s.EncTex = s.EncImg = 0;
-            foreach (VkOpaque o in s.Enc.Opaques)
-            {
-                if (o.Set != 0 || (uint)o.Binding >= 32) continue;
-                uint bit = 1u << (int)o.Binding;
-                if (o.Kind == VkBindKind.UniformBlock) s.EncUbo |= bit;
-                else if (o.Kind == VkBindKind.Sampled) s.EncTex |= bit;
-                else if (o.Kind == VkBindKind.StorageImage) s.EncImg |= bit;
-            }
-        }
+        VkLmEncoderBinds(s);
         if (p != null && s.Enc != null)
         {
-            p.Rust = VkRustAdd(vk, p.Vs, p.Fs, p.Plan ??= VkBindPlan.Build(p.Opaques), p.Label, p.Gs);
+            p.Rust = RustHost.cxrs_alloy_colour_prog_add(dev, p.Handle);
             p.RustDev = dev;
             RustAlloyLightmapView view = default;
             RustAlloyLightmapOut o;
@@ -117,6 +92,21 @@ public sealed unsafe partial class AlloyRenderer
         return false;
     }
 
+    /// <summary>What the encoder binds, a bit a slot.</summary>
+    private static void VkLmEncoderBinds(VkLmState s)
+    {
+        s.EncUbo = s.EncTex = s.EncImg = 0;
+        if (s.Enc == null) return;
+        foreach (VkOpaque o in s.Enc.Opaques)
+        {
+            if (o.Set != 0 || (uint)o.Binding >= 32) continue;
+            uint bit = 1u << (int)o.Binding;
+            if (o.Kind == VkBindKind.UniformBlock) s.EncUbo |= bit;
+            else if (o.Kind == VkBindKind.Sampled) s.EncTex |= bit;
+            else if (o.Kind == VkBindKind.StorageImage) s.EncImg |= bit;
+        }
+    }
+
     /// <summary>One bake pass over <paramref name="draws"/> into the scratch planes of <paramref name="view"/>: coverage
     /// (<paramref name="step"/> 0, clearing the planes first) or light step <paramref name="step"/> of the page, its
     /// shadow in slot <paramref name="cube"/> of <paramref name="cubes"/>, the planes' column 0 at page column
@@ -129,14 +119,7 @@ public sealed unsafe partial class AlloyRenderer
         VkColourState vc = _vkc;
         if (s.Bake is not VkProg p || s.Dev is not VkBackend vk) return false;
         bool cover = step == 0;
-        Array.Clear(p.Block);
-        LooseBlock.Capture(p.Members, p.Block);
-        LooseBlock.Set(s.BMode, cover ? 0 : 1);
-        LooseBlock.Set(s.BLight, [light.X, light.Y, light.Z, light.W]);
-        LooseBlock.Set(s.BColor, [colour.X, colour.Y, colour.Z]);
-        LooseBlock.Set(s.BCube, cube);
-        LooseBlock.Set(s.BCubes, cover ? 0 : cube + 1);
-        LooseBlock.EndCapture();
+        var t = new RustAlloyBakeTerms { Light = light, Color = colour, Mode = cover ? 0 : 1, Cube = cube, Cubes = cover ? 0 : cube + 1 };
         int arena0 = vc.ArenaUsed;
         PassBlock blk = default;
         int* vp = stackalloc int[4] { 0, 0, LightmapBake.PageSize, LightmapBake.PageSize };
@@ -151,21 +134,20 @@ public sealed unsafe partial class AlloyRenderer
             blk.LocalPcss = new Vector4(AlloyLights.ShadowSource, 0f, 16f, 0f);
             blk.Fade[cube].Value = 1f;
         }
-        var reads = default(VkRustReads);
-        VkRustRead(p, ref reads);
+        ref readonly RustAlloyReads reads = ref p.Reads;
         int pass = VkArena(MemoryMarshal.AsBytes(new ReadOnlySpan<PassBlock>(in blk)));
+        int loose = VkEffect(p, in t);
         int engine = (reads.Ubo & 1u << (int)VkUboKind.Engine) != 0 ? VkEngine() : -1;
         VkRustBinds(vc, in reads, pass, engine, vc.Slots, out RustAlloyFrameBinds binds);
-        VkBindPlan plan = p.Plan!;
-        VkRustRoom(ref s.Own, 2 + plan.Sampled.Length);
-        VkRustRoom(ref s.Images, plan.Images.Length);
+        VkRustRoom(ref s.Own, 2 + p.Plan.Length);
+        VkRustRoom(ref s.Images, p.Plan.Length);
         int no = 0, ni = 0;
         if (!cover)
         {
             s.Own[no++] = new ImageBinding(CubeUnit, cubes, vc.Shadow);
             s.Own[no++] = new ImageBinding(TextureSlots.LocalShadowRaw, cubes, vc.Raw);
         }
-        VkRustOwn(p, vc, 0, default, s.Own, ref no, s.Images, ref ni);
+        VkRustOwn(p, vc, s.Own, ref no, s.Images, ref ni);
         var f = new RustAlloyLightmapBakeFrame
         {
             Prog = p.Rust, Index = MeshArena.VkEbo, Step = step, BandX = bandX,
@@ -175,19 +157,16 @@ public sealed unsafe partial class AlloyRenderer
         };
         RustAlloyLightmapOut o = default;
         byte rec = RustHost.PassFailed;
-        if (pass >= 0)
+        if (pass >= 0 && loose >= 0)
             fixed (RustAlloyLightmapDraw* pd = draws)
-            fixed (byte* pb = p.Block, pa = vc.ArenaBytes)
             fixed (ImageBinding* po = s.Own)
             fixed (RustAlloyLightmapView* pv = &view)
             {
                 var lists = new RustAlloyLightmapLists
                 {
-                    Draws = pd, Block = pb, Own = po, NDraws = draws.Length, NBlock = p.Block.Length, NOwn = no,
+                    Draws = pd, Own = po, NDraws = draws.Length, NOwn = no, LooseAt = loose, LooseLen = p.BlockBytes,
                 };
-                var arena = new RustAlloyArena { Bytes = pa, Cap = ArenaCap, From = arena0, Used = vc.ArenaUsed, Align = vc.Align, Buffer = vc.Arena };
-                rec = RustHost.cxrs_alloy_lightmap_bake(vk.Handle, &f, &lists, &binds, &arena, pv, &o);
-                vc.ArenaUsed = arena.Used;
+                rec = RustHost.cxrs_alloy_lightmap_bake(vk.Handle, &f, &lists, &binds, arena0, pv, &o);
             }
         return VkLmLanded(cl, vc, arena0, rec, o.Bytes);
     }
@@ -199,8 +178,7 @@ public sealed unsafe partial class AlloyRenderer
     {
         if (rec != RustHost.PassRecorded)
         {
-            if (vc.PassAt >= arena0) vc.PassAt = -1;
-            if (vc.EngineAt >= arena0) vc.EngineAt = -1;
+            VkArenaAbandon(arena0);
             return false;
         }
         cl.AppendRust(bytes);
@@ -217,27 +195,19 @@ public sealed unsafe partial class AlloyRenderer
         VkLmState s = _vkLm;
         VkColourState vc = _vkc;
         if (s.Enc is not VkDefStage st || s.Dev is not VkBackend vk) return false;
-        Array.Clear(st.Block);
-        LooseBlock.Capture(st.Members, st.Block);
-        LooseBlock.Set(s.ERegion, (ReadOnlySpan<int>)[bx, by, bw, bh]);
-        LooseBlock.Set(s.ELayer, layer);
-        LooseBlock.Set(s.EBand, bandX);
-        LooseBlock.EndCapture();
+        var t = new RustAlloyBakeEncodeTerms { Region = new Int4(bx, by, bw, bh), Layer = layer, BandX = bandX };
+        int arena0 = vc.ArenaUsed;
         var f = new RustAlloyLightmapEncodeFrame
         {
             Layer = layer, Bx = bx, By = by, Bw = bw, Bh = bh, BandX = bandX,
             UboMask = s.EncUbo, TexMask = s.EncTex, ImgMask = s.EncImg, LooseSlot = (uint)UboSlots.Loose, ZeroUbo = vc.ZeroUbo,
+            LooseAt = VkEffectBlock(st, in t), LooseLen = st.BlockBytes,
         };
-        int arena0 = vc.ArenaUsed;
-        RustAlloyLightmapOut o;
-        byte rec;
-        fixed (byte* pb = st.Block, pa = vc.ArenaBytes)
-        fixed (RustAlloyLightmapView* pv = &view)
-        {
-            var arena = new RustAlloyArena { Bytes = pa, Cap = ArenaCap, From = arena0, Used = vc.ArenaUsed, Align = vc.Align, Buffer = vc.Arena };
-            rec = RustHost.cxrs_alloy_lightmap_encode(vk.Handle, &f, pb, st.Block.Length, &arena, pv, &o);
-            vc.ArenaUsed = arena.Used;
-        }
+        RustAlloyLightmapOut o = default;
+        byte rec = RustHost.PassFailed;
+        if (f.LooseAt >= 0)
+            fixed (RustAlloyLightmapView* pv = &view)
+                rec = RustHost.cxrs_alloy_lightmap_encode(vk.Handle, &f, arena0, pv, &o);
         return VkLmLanded(cl, vc, arena0, rec, o.Bytes);
     }
 }

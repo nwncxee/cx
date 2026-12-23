@@ -10,7 +10,7 @@ namespace CX.Alloy;
 public sealed unsafe partial class AlloyRenderer
 {
     /// <summary>Every set-0 binding the deferred dispatches may declare, by kind, written out by hand from
-    /// <c>cx_deferred_cs</c>, <c>cx_defshadow_cs</c> and the air dust stages, whose march reads the sun's shadow and the fog -- the contract <see cref="VkDefBindFill"/> implements. A
+    /// <c>cx_deferred_cs</c>, <c>cx_defshadow_cs</c> and the air dust stages, whose march reads the sun's shadow and the fog -- the contract <c>cx_alloy::deferred::plan</c> implements. A
     /// stage that decorates one not listed here is a descriptor the host leaves unwritten.</summary>
     private static readonly (VkBindKind Kind, uint[] Bindings)[] VkDefContract =
     [
@@ -96,7 +96,7 @@ public sealed unsafe partial class AlloyRenderer
                 if (o.Set != 0) continue;
                 uint[]? listed = Array.Find(VkDefContract, r => r.Kind == o.Kind).Bindings;
                 check.Expect(listed != null && Array.IndexOf(listed, o.Binding) >= 0,
-                    $"{s.Label}: {o.Name} declares {o.Kind} binding {o.Binding}, which VkDefBindFill has no row for");
+                    $"{s.Label}: {o.Name} declares {o.Kind} binding {o.Binding}, which no dispatch has a row for");
             }
             // the apply stage walks no light, and the air dust stage reads the lamps from its own buffer, so the lighting libraries' loose terms are not its to carry
             if (s.Pass is RustHost.PassOwned or RustHost.PassAir) continue;

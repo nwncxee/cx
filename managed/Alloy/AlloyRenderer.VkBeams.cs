@@ -16,13 +16,12 @@ namespace CX.Alloy;
 /// </summary>
 public sealed unsafe partial class AlloyRenderer
 {
-    /// <summary>The pass's program, its loose block's locations and its draw table, on one device.</summary>
+    /// <summary>The pass's program and its draw table, on one device.</summary>
     private sealed class VkBeamState
     {
         public VkBackend? Dev;
         public VkProg? Prog;
         public bool Tried, Live;
-        public int Model = -1, View = -1, Proj = -1, Src = -1, ZClip = -1, Color = -1;
         /// <summary>The pass's own draw table (<see cref="VkWorldOwnDraws"/>): a staged volume's index count, index byte
         /// offset and base vertex.</summary>
         public int[] Count = new int[16], Base = new int[16];
@@ -101,19 +100,7 @@ public sealed unsafe partial class AlloyRenderer
         int f = (int)MeshArena.PubFormat(range);
         if (MeshArena.VkVbo((MeshArena.Fmt)f).IsNull) return 0;
         VkProg p = s.Prog!;
-        Array.Clear(p.Block);
-        LooseBlock.Capture(p.Members, p.Block);
-        try
-        {
-            LooseBlock.Set(s.Model, model);
-            LooseBlock.Set(s.View, view);
-            LooseBlock.Set(s.Proj, proj);
-            LooseBlock.Set(s.Src, src);
-            LooseBlock.Set(s.ZClip, zClip);
-            LooseBlock.Set(s.Color, color);
-        }
-        finally { LooseBlock.EndCapture(); }
-        int at = VkArena(p.Block);
+        int at = VkEffect(p, new RustAlloyBeamTerms { Model = model, View = view, Proj = proj, Src = src, ZClip = zClip, Color = color });
         if (at < 0) return -1;
         if (!VkWorldOwnBind(p, at, default)) return 0;
         s.Count[k] = count;
@@ -139,12 +126,6 @@ public sealed unsafe partial class AlloyRenderer
         if (s.Tried) return s.Prog != null;
         s.Tried = true;
         VkProg? p = VkGet(vk, ProgEffect.Beams);
-        if (p != null)
-            LooseBlock.Resolve(p.Names, () =>
-            {
-                s.Model = LooseBlock.Loc("uModel"); s.View = LooseBlock.Loc("uView"); s.Proj = LooseBlock.Loc("uProj");
-                s.Src = LooseBlock.Loc("uProjSrc"); s.ZClip = LooseBlock.Loc("uZClip"); s.Color = LooseBlock.Loc("uColor");
-            });
         for (int f = 0; p != null && f < MeshArena.Formats; f++)
         {
             if (VkWorldIndexedPipeline(vk, p, f, VkTargets.Particles, VkBeamBlend)) continue;

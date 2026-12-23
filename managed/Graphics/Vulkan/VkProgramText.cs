@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using CX.Framework;
 
 namespace CX.Graphics.Rhi;
 
@@ -34,5 +35,9 @@ internal sealed class VkProgramText
     /// <summary>Loose uniforms that carried a GL initializer, as <c>name = text</c>: a block member has none, so
     /// the caller writes the value.</summary>
     public readonly List<string> Initializers = new();
+    /// <summary>How set 0's declarations are bound, class by class: Rust's plan, which its passes bind by too.</summary>
+    public RustAlloyPlanEntry[] Plan = [];
+    /// <summary>What <see cref="Plan"/> reads.</summary>
+    public RustAlloyReads Reads;
     public string? Error;
 }

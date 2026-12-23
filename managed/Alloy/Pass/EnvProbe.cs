@@ -10,7 +10,7 @@ namespace CX.Alloy;
 /// engine's pseudo-spheremap, which squashes the AREA's authored env map over a view-space normal -- which is
 /// why indoor metal reflects an outdoor sky -- so the scene env map is never bound by the Alloy pass.
 /// </summary>
-internal static class EnvProbe
+internal static partial class EnvProbe
 {
     /// <summary>Face resolution. Small on purpose -- this is an irradiance-ish source, not a mirror, and the
     /// whole cube is one 6 x 128^2 RGBA16F allocation (~0.8MB with mips). <c>light.probesize</c> sets it: it

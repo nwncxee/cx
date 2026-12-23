@@ -101,11 +101,16 @@ fn frame(step: u8, prog: ProgHandle) -> FluidFxFrame {
 }
 
 fn run(s: &mut FluidFxState, c: &mut ColourState, dev: &FakeDevice, f: &FluidFxFrame, pass: bool) -> FluidFxOut {
+    run_used(s, c, dev, f, pass).0
+}
+
+/// [`run`], and the arena's end after it.
+fn run_used(s: &mut FluidFxState, c: &mut ColourState, dev: &FakeDevice, f: &FluidFxFrame, pass: bool) -> (FluidFxOut, usize) {
     let mut bytes = vec![0u8; 4096];
     let mut arena = Arena::new(&mut bytes, 64, 96, 64, ARENA).unwrap();
     let mut out = FluidFxOut::default();
     s.record(c, dev, f, &binds(pass), &mut arena, &mut out);
-    out
+    (out, arena.used())
 }
 
 #[test]
@@ -114,8 +119,8 @@ fn the_splash_draws_its_strips_indirect_over_colour_mask_and_depth() {
     let dev = FakeDevice::new(1);
     let (mut s, mut c) = (FluidFxState::fresh(0), ColourState::fresh(0));
     let p = c.add(&dev, ShaderId(1), ShaderId(2), &plan(true), "fluid splash");
-    let out = run(&mut s, &mut c, &dev, &frame(STEP_SPLASH, p), true);
-    assert_eq!((out.status, out.drawn, out.used), (status::RECORDED, 1, 96));
+    let (out, used) = run_used(&mut s, &mut c, &dev, &frame(STEP_SPLASH, p), true);
+    assert_eq!((out.status, out.drawn, used), (status::RECORDED, 1, 96));
     assert_eq!(
         seen(out.bytes),
         vec![

@@ -5,11 +5,12 @@
 //!
 //! **Thread:** every export is the game thread's.
 
+use cx_alloy::frame::engine::EngineTerms;
 use cx_alloy::gui::{GUI, GuiBind, GuiDraw, GuiFrame, GuiLayer, GuiOut, GuiTheme, GuiView, GuiWin, GuiWinBind, UiCmd};
 use cx_vk::Device;
 use cx_vk::types::VertexLayoutId;
 
-use super::pass::{bytes_in, dev_in, out_ok, slice_in};
+use super::pass::{dev_in, out_ok, slice_in};
 
 /// `n` elements at `p`, writable: 0 accepts null; else non-null, aligned, no size overflow.
 ///
@@ -29,7 +30,7 @@ unsafe fn slice_mut_in<'a, T>(p: *mut T, n: usize) -> Option<&'a mut [T]> {
 ///
 /// # Safety
 /// `p` null or valid for a read.
-unsafe fn read_in<T: Copy>(p: *const T) -> Option<T> {
+pub(super) unsafe fn read_in<T: Copy>(p: *const T) -> Option<T> {
     (!p.is_null() && p.is_aligned()).then(|| unsafe { p.read() })
 }
 
@@ -81,25 +82,24 @@ pub unsafe extern "C" fn cxrs_alloy_gui_release(dev: *const Device) {
     }
 }
 
-/// A flush begins over `*frame`, the `view_n` views' targets and the `engine_len` bytes of the engine block a twin
+/// A flush begins over `*frame`, the `view_n` views' targets and the engine block's terms a twin
 /// binds: READY, or BAD_SLOT (no loose arena; nothing records until the next begin).
 ///
 /// # Safety
-/// `dev` as [`dev_in`]; `frame` readable and aligned; `views` and `engine` valid for their counts (0 accepts null).
+/// `dev` as [`dev_in`]; `frame` and `engine` readable and aligned; `views` valid for its count (0 accepts null).
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn cxrs_alloy_gui_begin(
     dev: *const Device,
     frame: *const GuiFrame,
     views: *const GuiView,
     view_n: usize,
-    engine: *const u8,
-    engine_len: usize,
+    engine: *const EngineTerms,
 ) -> u8 {
     const BAD: u8 = cx_alloy::status::BAD_SLOT;
     let Some(d) = (unsafe { dev_in(dev) }) else { return BAD };
-    let parts = unsafe { (read_in(frame), slice_in(views, view_n), bytes_in(engine, engine_len)) };
+    let parts = unsafe { (read_in(frame), slice_in(views, view_n), read_in(engine)) };
     let (Some(f), Some(v), Some(e)) = parts else { return BAD };
-    GUI.lock().begin(d, &f, v, e)
+    GUI.lock().begin(d, &f, v, &e)
 }
 
 /// Records the frame's clear (the screen to `*rgba`, its depth to the far plane). The status, also in `out`.
@@ -235,7 +235,7 @@ mod tests {
         let null = core::ptr::null();
         let mut o = GuiOut::default();
         let failed = cx_alloy::status::FAILED;
-        assert_eq!(unsafe { cxrs_alloy_gui_begin(null, &GuiFrame::default(), core::ptr::null(), 0, core::ptr::null(), 0) }, cx_alloy::status::BAD_SLOT);
+        assert_eq!(unsafe { cxrs_alloy_gui_begin(null, &GuiFrame::default(), core::ptr::null(), 0, core::ptr::null()) }, cx_alloy::status::BAD_SLOT);
         assert_eq!(unsafe { cxrs_alloy_gui_clear(null, &[0.0; 4], &mut o) }, failed);
         let a = GuiArrays {
             layers: core::ptr::null(),

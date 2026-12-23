@@ -3,12 +3,19 @@
 //!
 //! **Thread:** every export is the game thread's.
 
-use cx_alloy::colour::{Arena, ArenaView, COLOUR, FrameBinds};
-use cx_alloy::world::{WORLD, WorldBatch, WorldBind, WorldFrame, WorldInputs, WorldOut, WorldPush, prewarm};
+use cx_alloy::colour::plan::usable;
+use cx_alloy::colour::{Ahead, COLOUR, FrameBinds, PlanEntry, SetScratch};
+use cx_alloy::device::PassDevice as _;
+use cx_alloy::frame::arena::ARENAS;
+use cx_alloy::programs::source::on_game_thread;
+use cx_alloy::world::{BindLists, WORLD, WorldBatch, WorldBind, WorldFrame, WorldInputs, WorldOut, WorldPush, bind_set, prewarm};
 use cx_vk::Device;
-use cx_vk::types::{BufferBinding, ImageBinding};
+use cx_vk::types::{BufferBinding, BufferId, ImageBinding};
 
-use super::pass::{bytes_out, dev_in, out_ok};
+use super::frame_dispatch::put_set;
+use super::pass::{dev_in, out_ok, slice_in};
+use super::pass_fog::FogBindSet;
+use super::pass_gui::read_in;
 
 /// The lists one record reads (C# mirror `RustAlloyWorldLists`, 88 bytes): the batches (written back: each one's
 /// `drawn`), the binds they name, the binds' own sampled and storage images and storage buffers, and the draw
@@ -58,20 +65,19 @@ unsafe fn items_mut<'a, T>(p: *mut T, n: i32) -> Option<&'a mut [T]> {
 }
 
 /// Records one world pass into the shared encoder; `*out` says what happened (its status is returned too), each
-/// batch's `drawn` whether it drew, and `arena.used` comes back as it was (the shim staged every block).
+/// batch's `drawn` whether it drew, and the upload starts at `arena_from` (the shim staged every block).
 /// `cx_alloy::status::FAILED` for a bad argument.
 ///
 /// # Safety
-/// `dev` as [`dev_in`]; `frame`, `lists`, `binds` readable and `arena`, `out` writable, all aligned; the lists
-/// valid for their counts, the batches writable; `arena.bytes` valid for writes of `arena.cap` bytes and aliasing
-/// nothing else passed.
+/// `dev` as [`dev_in`]; `frame`, `lists`, `binds` readable and `out` writable, all aligned; the lists valid
+/// for their counts, the batches writable.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn cxrs_alloy_world_record(
     dev: *const Device,
     frame: *const WorldFrame,
     lists: *const WorldLists,
     binds: *const FrameBinds,
-    arena: *mut ArenaView,
+    arena_from: i32,
     out: *mut WorldOut,
 ) -> u8 {
     const FAILED: u8 = cx_alloy::status::FAILED;
@@ -82,12 +88,11 @@ pub unsafe extern "C" fn cxrs_alloy_world_record(
         || !lists.is_aligned()
         || binds.is_null()
         || !binds.is_aligned()
-        || !out_ok(arena)
         || !out_ok(out)
     {
         return FAILED;
     }
-    let (f, l, mut view) = unsafe { (frame.read(), lists.read(), arena.read()) };
+    let (f, l) = unsafe { (frame.read(), lists.read()) };
     let frame_binds = unsafe { &*binds };
     let (Some(batches), Some(binds), Some(sampled), Some(images), Some(storage), Some(counts), Some(offsets), Some(bases)) = (
         unsafe { items_mut(l.batches, l.n_batches) },
@@ -101,24 +106,22 @@ pub unsafe extern "C" fn cxrs_alloy_world_record(
     ) else {
         return FAILED;
     };
-    let Some(bytes) = (unsafe { bytes_out(view.bytes, usize::try_from(view.cap).unwrap_or(usize::MAX)) }) else {
-        return FAILED;
-    };
-    let Some(a) = Arena::new(bytes, view.from, view.used, view.align, view.buffer) else { return FAILED };
     let mut input = WorldInputs { batches, binds, sampled, images, storage, counts, offsets, bases, frame_binds };
     let mut o = WorldOut::default();
-    let mut colours = COLOUR.lock();
-    WORLD.lock().record(&mut colours, d, &f, &mut input, &a, &mut o);
-    view.used = o.used;
-    unsafe {
-        arena.write(view);
-        out.write(o);
+    let lent = ARENAS.lock().lend(d.key(), arena_from, |a| {
+        let mut colours = COLOUR.lock();
+        WORLD.lock().record(&mut colours, d, &f, &mut input, a, &mut o);
+    });
+    if lent.is_none() {
+        return FAILED;
     }
+    unsafe { out.write(o) };
     o.status
 }
 
 /// Builds the pipeline `*batch` of program `prog` (its bind's flags `flags`) draws with under `*frame`, ahead of its
-/// first record (the grass's prewarm steps): 1 when made (or already), 0 when refused or for a bad argument.
+/// first record (a prewarm step): 1 when made (or already), 0 when refused or for a bad argument; with no `wait` a worker
+/// builds it, and 2 says it still does.
 ///
 /// # Safety
 /// `dev` as [`dev_in`]; `frame` and `batch` readable and aligned.
@@ -129,6 +132,7 @@ pub unsafe extern "C" fn cxrs_alloy_world_pipeline(
     frame: *const WorldFrame,
     batch: *const WorldBatch,
     flags: u8,
+    wait: u8,
 ) -> u8 {
     let Some(d) = (unsafe { dev_in(dev) }) else { return 0 };
     if frame.is_null() || !frame.is_aligned() || batch.is_null() || !batch.is_aligned() {
@@ -136,7 +140,43 @@ pub unsafe extern "C" fn cxrs_alloy_world_pipeline(
     }
     let (f, b) = unsafe { (*frame, *batch) };
     let mut colours = COLOUR.lock();
-    u8::from(prewarm(&mut colours, d, prog, &f, &b, flags))
+    match prewarm(&mut colours, d, prog, &f, &b, flags, wait != 0) {
+        Ahead::Refused => 0,
+        Ahead::Made => 1,
+        Ahead::Building => 2,
+    }
+}
+
+/// Set 0 of bind `at` of the lists, as the record resolves it (`cx_alloy::world::bind_set`), into `*set`'s arrays; its program
+/// binds as `plan` says, and `arena` is the buffer its blocks are staged in. 1 when it resolved. For the self-checks, whose
+/// device records nothing.
+///
+/// # Safety
+/// `plan` null or valid for `n_plan`; the others null or readable, their pointers null or valid for their counts; `set`
+/// writable, its arrays for theirs.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_alloy_world_set(
+    plan: *const PlanEntry,
+    n_plan: usize,
+    frame: *const WorldFrame,
+    lists: *const WorldLists,
+    binds: *const FrameBinds,
+    arena: u32,
+    at: usize,
+    set: *mut FogBindSet,
+) -> u8 {
+    if !on_game_thread() {
+        return 0;
+    }
+    let one = || unsafe {
+        let (f, l, mut fb) = (read_in(frame)?, read_in(lists)?, read_in(binds)?);
+        let plan = slice_in(plan, n_plan).filter(|p| usable(p))?;
+        let bind = items(l.binds, l.n_binds)?.get(at)?;
+        let own = BindLists { sampled: items(l.sampled, l.n_sampled)?, images: items(l.images, l.n_images)?, storage: items(l.storage, l.n_storage)? };
+        let mut scratch = SetScratch::default();
+        bind_set(plan, &f, bind, &own, &mut fb, BufferId(arena), 0, &mut scratch).then(|| put_set(&scratch, set))?
+    };
+    u8::from(one().is_some())
 }
 
 /// The byte size of a shared struct, for the shim's mirror check: 0 `WorldFrame`, 1 `WorldBind`, 2 `WorldBatch`,
@@ -181,11 +221,9 @@ mod tests {
     fn bad_pointers_are_refused() {
         let f = WorldFrame::default();
         let b = FrameBinds::default();
-        let mut bytes = [0u8; 64];
-        let mut v = ArenaView { bytes: bytes.as_mut_ptr(), cap: 64, from: 0, used: 0, align: 16, buffer: cx_vk::types::BufferId(1), _pad: 0 };
         let mut o = WorldOut::default();
         for l in [lists(0, 0), lists(1, 0), lists(0, 2), lists(-1, 0), WorldLists { n_storage: 1, ..lists(0, 0) }] {
-            assert_eq!(unsafe { cxrs_alloy_world_record(core::ptr::null(), &f, &l, &b, &mut v, &mut o) }, cx_alloy::status::FAILED);
+            assert_eq!(unsafe { cxrs_alloy_world_record(core::ptr::null(), &f, &l, &b, 0, &mut o) }, cx_alloy::status::FAILED);
         }
         assert!(unsafe { items_mut::<WorldBatch>(core::ptr::null_mut(), 1) }.is_none());
         assert!(unsafe { items::<i32>(core::ptr::null(), -1) }.is_none());
@@ -195,7 +233,28 @@ mod tests {
     #[test]
     fn a_bad_prewarm_is_refused() {
         let (f, b) = (WorldFrame::default(), WorldBatch::default());
-        assert_eq!(unsafe { cxrs_alloy_world_pipeline(core::ptr::null(), 1, &f, &b, 0) }, 0);
+        assert_eq!(unsafe { cxrs_alloy_world_pipeline(core::ptr::null(), 1, &f, &b, 0, 1) }, 0);
+    }
+
+    #[test]
+    fn a_set_is_resolved_for_a_check_and_a_bad_one_refused() {
+        use cx_alloy::colour::plan::{class, ubo};
+        let plan = [PlanEntry { binding: 5, class: class::UBO, kind: ubo::LOOSE, ..PlanEntry::default() }];
+        let (f, b) = (WorldFrame::default(), FrameBinds::default());
+        let bind = WorldBind { loose_at: 256, loose_len: 64, pass_at: -1, engine_at: -1, ..WorldBind::default() };
+        let l = WorldLists { binds: &bind, n_binds: 1, ..lists(0, 0) };
+        let mut to = [BufferBinding::default(); 1];
+        let none = core::ptr::null();
+        let mut set =
+            FogBindSet { uniforms: to.as_mut_ptr(), storage: core::ptr::null(), sampled: none, storage_images: none, nu: 1, ns: 0, nt: 0, ni: 0 };
+        let mut ask = |plan: &[PlanEntry], l: *const WorldLists, at| unsafe {
+            cxrs_alloy_world_set(plan.as_ptr(), plan.len(), &f, l, &b, 77, at, &mut set)
+        };
+        assert_eq!(ask(&plan, &l, 0), 1);
+        assert_eq!([ask(&plan, &l, 1), ask(&plan, core::ptr::null(), 0)], [0, 0]);
+        assert_eq!(ask(&[PlanEntry { class: 9, ..plan[0] }], &l, 0), 0, "a plan no set holds");
+        assert_eq!(ask(&plan, &lists(0, 0), 0), 0);
+        assert_eq!((to[0].slot, to[0].buffer, to[0].offset, to[0].bytes), (5, BufferId(77), 256, 64));
     }
 
     #[test]
@@ -203,7 +262,7 @@ mod tests {
         assert_eq!(cxrs_alloy_world_abi_size(0), 360);
         assert_eq!(cxrs_alloy_world_abi_size(1), 56);
         assert_eq!(cxrs_alloy_world_abi_size(2), 72);
-        assert_eq!(cxrs_alloy_world_abi_size(3), 24);
+        assert_eq!(cxrs_alloy_world_abi_size(3), 20);
         assert_eq!(cxrs_alloy_world_abi_size(4), 88);
         assert_eq!(cxrs_alloy_world_abi_size(5), 32);
         assert_eq!(cxrs_alloy_world_abi_size(6), 0);

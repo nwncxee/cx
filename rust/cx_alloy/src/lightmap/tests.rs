@@ -9,7 +9,7 @@ use cx_vk::types::ShaderId;
 
 use super::*;
 use crate::colour::plan::{class, sampled, ubo};
-use crate::colour::{FrameBinds, PlanEntry};
+use crate::colour::{FrameBinds, PlanEntry, Stages};
 use crate::fake::FakeDevice;
 use crate::{TEST_SERIAL, status};
 
@@ -182,11 +182,15 @@ fn a_readback_copies_three_planes_into_one_buffer_kept_while_it_holds_them() {
     assert!(s.view().read.is_null());
 }
 
+fn bake_stages() -> Stages {
+    Stages { vs: ShaderId(1), gs: ShaderId(9), fs: ShaderId(2), ..Stages::default() }
+}
+
 fn bake_plan() -> Vec<PlanEntry> {
     vec![
         PlanEntry { binding: 5, class: class::UBO, kind: ubo::LOOSE, ..PlanEntry::default() },
         PlanEntry { binding: 6, class: class::UBO, kind: ubo::PASS, ..PlanEntry::default() },
-        PlanEntry { binding: 3, class: class::SAMPLED, kind: sampled::TEX_UNIT, stand_in: 0, flags: 0 },
+        PlanEntry { binding: 3, class: class::SAMPLED, kind: sampled::TEX_UNIT, ..PlanEntry::default() },
     ]
 }
 
@@ -219,7 +223,7 @@ fn a_step_draws_each_rect_scissored_to_its_texels() {
     let _serial = TEST_SERIAL.lock();
     let dev = FakeDevice::new(1);
     let mut c = ColourState::fresh(0);
-    let h = c.add_with(&dev, ShaderId(1), ShaderId(9), ShaderId(2), &bake_plan(), "lightmap bake");
+    let h = c.add_with(&dev, bake_stages(), &bake_plan(), "lightmap bake");
     let mut s = armed(&dev, HALF, 1);
     let mut o = LightmapOut::default();
     s.ready(&mut c, &dev, h, VertexLayoutId(40), &mut o);
@@ -232,7 +236,7 @@ fn a_step_draws_each_rect_scissored_to_its_texels() {
     let cube = [ImageBinding { slot: 3, image: ImageId(77), sampler: SamplerId(2), mip: 0 }];
     let t = binds();
     let draws = [draw(0, 2048), draw(1, 2112), draw(2, 2200), draw(1, 2300)];
-    let input = LightmapBakeInputs { draws: &draws, block: &[9; 16], own: &cube, binds: &t };
+    let input = LightmapBakeInputs { draws: &draws, loose: arena.stage(&[9; 16]), own: &cube, binds: &t };
     s.bake(&mut c, &dev, &frame(h, 2), &input, &mut arena, &mut o);
     assert_eq!((o.status, o.kept, o.skipped), (status::RECORDED, 3, 1), "a format not on Vulkan sits out");
     assert!(dev.has("vk lightmap bake Skinned light"));
@@ -266,12 +270,12 @@ fn coverage_clears_and_tests_nothing() {
     let _serial = TEST_SERIAL.lock();
     let dev = FakeDevice::new(1);
     let mut c = ColourState::fresh(0);
-    let h = c.add_with(&dev, ShaderId(1), ShaderId(9), ShaderId(2), &bake_plan(), "lightmap bake");
+    let h = c.add_with(&dev, bake_stages(), &bake_plan(), "lightmap bake");
     let mut s = armed(&dev, HALF, 1);
     let mut bytes = vec![0u8; 4096];
     let mut arena = Arena::new(&mut bytes, 0, 0, 64, ARENA).unwrap();
     let t = binds();
-    let input = LightmapBakeInputs { draws: &[draw(0, 2048)], block: &[1; 16], own: &[], binds: &t };
+    let input = LightmapBakeInputs { draws: &[draw(0, 2048)], loose: arena.stage(&[1; 16]), own: &[], binds: &t };
     let mut o = LightmapOut::default();
     s.bake(&mut c, &dev, &frame(h, 0), &input, &mut arena, &mut o);
     assert_eq!(o.status, status::RECORDED);
@@ -291,7 +295,7 @@ fn a_bake_without_its_static_pipeline_or_scratch_fails() {
     let _serial = TEST_SERIAL.lock();
     let dev = FakeDevice::new(1);
     let mut c = ColourState::fresh(0);
-    let h = c.add_with(&dev, ShaderId(1), ShaderId(9), ShaderId(2), &bake_plan(), "lightmap bake");
+    let h = c.add_with(&dev, bake_stages(), &bake_plan(), "lightmap bake");
     let mut s = armed(&dev, HALF, 1);
     let mut o = LightmapOut::default();
     dev.refuse("vk lightmap bake Static coverage", Refusal::Driver);
@@ -300,7 +304,7 @@ fn a_bake_without_its_static_pipeline_or_scratch_fails() {
     let mut bytes = vec![0u8; 256];
     let mut arena = Arena::new(&mut bytes, 0, 0, 16, ARENA).unwrap();
     let t = binds();
-    let input = LightmapBakeInputs { draws: &[draw(0, 2048)], block: &[], own: &[], binds: &t };
+    let input = LightmapBakeInputs { draws: &[draw(0, 2048)], loose: None, own: &[], binds: &t };
     s.bake(&mut c, &dev, &frame(h, 0), &input, &mut arena, &mut o);
     assert_eq!(o.status, status::FAILED);
     s.free_scratch(&dev);
@@ -325,16 +329,18 @@ fn the_encoder_dispatches_a_group_per_eight_blocks() {
         img_mask: 0b111,
         loose_slot: 4,
         zero_ubo: BufferId(800),
-        _pad: 0,
+        ..LightmapEncodeFrame::default()
     };
     let mut bytes = vec![0u8; 256];
     let mut arena = Arena::new(&mut bytes, 0, 0, 16, ARENA).unwrap();
+    let loose = arena.stage(&[3; 32]);
+    assert!(loose.is_some());
     let mut o = LightmapOut::default();
-    s.encode(&dev, &f, &[3; 32], &mut arena, &mut o);
+    s.encode(&dev, &f, loose, &mut arena, &mut o);
     assert_eq!(o.status, status::NEED_PROGRAMS);
     assert_eq!(s.load_program(&dev, SLOT_ENCODER, &[0; 8], &[], false), 0);
     assert!(s.encoder_ready());
-    s.encode(&dev, &f, &[3; 32], &mut arena, &mut o);
+    s.encode(&dev, &f, loose, &mut arena, &mut o);
     assert_eq!(o.status, status::RECORDED);
     let w = take(&o);
     let v = cmds(&w);

@@ -102,7 +102,7 @@ impl Built {
     fn declare(&mut self, t: &GlslProgramOut) {
         for l in &t.loose {
             // `[4]`: the translator has worked the length out
-            let count = l.array.trim_matches(['[', ']']).parse().unwrap_or(1);
+            let count = l.count();
             let (name, ty) = (self.name(&l.name), self.name(&l.ty));
             self.loose.push(LooseFfi { name, ty, count });
         }

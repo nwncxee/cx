@@ -18,7 +18,7 @@ use cx_vk::types::{
     Rect, StoreOp, Topology, VertexLayoutId,
 };
 
-use crate::colour::{self, Arena, ColourState, Draw, FrameBinds, Own, PipeState, ProgHandle, Recorder, SetScratch, plan};
+use crate::colour::{self, Arena, ColourState, Draw, FrameBinds, Names, Own, PipeState, ProgHandle, Recorder, SetScratch, plan};
 use crate::device::PassDevice;
 use crate::{encoded, status};
 
@@ -50,7 +50,7 @@ pub struct SkyFrame {
     pub _pad: u8,
 }
 
-/// One staged dome (C# mirror `RustAlloySkyDome`, 64 bytes).
+/// One staged dome (C# mirror `RustAlloySkyDome`, 104 bytes).
 #[derive(Clone, Copy, Debug, Default, Pod, Zeroable)]
 #[repr(C)]
 pub struct SkyDome {
@@ -75,10 +75,14 @@ pub struct SkyDome {
     pub own_n: i32,
     pub images_at: i32,
     pub images_n: i32,
-    pub _pad1: i32,
+    /// The engine's names of its textures: the diffuse, then units 1 to 10; 0 for none.
+    pub tex: [i32; UNITS],
 }
 
-/// What a record answers (C# mirror `RustAlloySkyPassOut`, 20 bytes).
+/// The texture units a dome's material may name.
+const UNITS: usize = 11;
+
+/// What a record answers (C# mirror `RustAlloySkyPassOut`, 16 bytes).
 #[derive(Clone, Copy, Debug, Default, Pod, Zeroable)]
 #[repr(C)]
 pub struct SkyOut {
@@ -90,8 +94,6 @@ pub struct SkyOut {
     pub sat_out: i32,
     /// The bytes pending for `cxrs_alloy_take`.
     pub bytes: i32,
-    /// The arena's end after the call, for the shim's `ArenaUsed`.
-    pub used: i32,
 }
 
 /// Everything one call hands over besides the frame and the arena.
@@ -182,6 +184,7 @@ impl SkyState {
         }
         let ready = &self.ready;
         let colours = &*colours;
+        let frame = dev.frame();
         let mut set = SetScratch::default();
         let mut drawn = 0i32;
         let bytes = encoded::record(|e| {
@@ -209,7 +212,12 @@ impl SkyState {
             for rd in ready {
                 let d = &input.domes[rd.dome];
                 let Some(p) = colours.prog(dev, d.prog) else { continue };
-                let own = Own { sampled: slice(input.sampled, d.own_at, d.own_n), images: slice(input.images, d.images_at, d.images_n), storage: &[] };
+                let own = Own {
+                    sampled: slice(input.sampled, d.own_at, d.own_n),
+                    images: slice(input.images, d.images_at, d.images_n),
+                    names: Some(Names { units: &d.tex, frame }),
+                    ..Own::default()
+                };
                 if plan::resolve(p.plan(), input.binds, rd.loose, &own, &mut set).is_err() {
                     continue;
                 }
@@ -232,7 +240,6 @@ impl SkyState {
         let sat = sat_out + self.ready.len() as i32 - drawn;
         self.sat_out += sat as u64;
         out.sat_out = sat;
-        out.used = arena.used() as i32;
         out.status = match bytes {
             None => {
                 global_always("AlloyRenderer: the Vulkan sky's recording was refused (logged above) -- the sky is NOT DRAWN");

@@ -1,6 +1,6 @@
 //! Phase 16 Slice 3 (`vk_glsl_p16`) C ABI exports and Miri alignment-guard tests:
 //! - `Rhi/Bounds` overflow-free range & word-alignment checks
-//! - `LooseBlock` alignment, integer kinds, array strides and member write bounds
+//! - loose uniform blocks: alignment, integer kinds and array strides
 //! - the GLSL translator for a pair or a compute stage the shim composed, and the opaque declarations of a text; the
 //!   packed form a program crosses to C# in
 
@@ -9,10 +9,11 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use core::mem::ManuallyDrop;
 
+use cx_alloy::colour::declared;
 use cx_core::graphics::vk::glsl::{
     GlslProgramOut, PushTailMember, bounds_in_words, bounds_in_words_i64, bounds_inside, bounds_inside_i64,
-    glsl_scan_opaques, glsl_translate_compute, glsl_translate_graphics, loose_array_stride, loose_block_align_bytes,
-    loose_is_int_kind, loose_member_write_offset,
+    glsl_scan_opaques, glsl_translate_compute, glsl_translate_graphics, loose_array_stride,
+    loose_is_int_kind,
 };
 
 use cx_core::graphics::vk::spirv_exact;
@@ -87,25 +88,8 @@ pub extern "C" fn cxrs_p16_bounds_in_words_i64(at: i64, n: i64, size: i64) -> u8
 }
 
 // ===========================================================================
-// 2. LooseBlock
+// 2. Loose uniform blocks
 // ===========================================================================
-
-#[unsafe(no_mangle)]
-pub extern "C" fn cxrs_p16_loose_block_align(bytes: i32) -> i32 {
-    loose_block_align_bytes(bytes)
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn cxrs_p16_loose_member_span(
-    offset: i32,
-    bytes: i32,
-    stride: i32,
-    elem: i32,
-    write_bytes: i32,
-    block_len: i32,
-) -> i32 {
-    loose_member_write_offset(offset, bytes, stride, elem, write_bytes, block_len)
-}
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn cxrs_p16_loose_is_int_kind(ty_ptr: *const u8, ty_len: usize) -> u8 {
@@ -253,6 +237,9 @@ pub(crate) fn pack_program(r: &GlslProgramOut) -> Vec<u8> {
     for init in &r.initializers {
         push_str(&mut out, init);
     }
+
+    // its bind plan and what that reads, as `cx_alloy::colour` has them
+    declared::pack(&r.opaques, &mut out);
     out
 }
 
@@ -377,8 +364,6 @@ mod tests {
         assert_eq!(cxrs_p16_bounds_in_words_i64(8, 16, 100), 1);
 
         unsafe {
-            assert_eq!(cxrs_p16_loose_block_align(4), 16);
-            assert_eq!(cxrs_p16_loose_member_span(16, 32, 16, 1, 16, 48), 32);
             assert_eq!(cxrs_p16_loose_is_int_kind(b"ivec3".as_ptr(), 5), 1);
             assert_eq!(cxrs_p16_loose_array_stride(32, 2), 16);
         }

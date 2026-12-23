@@ -117,6 +117,15 @@ internal unsafe struct RustAlloyFogBindSet
     public BufferBinding* Uniforms, Storage;
     public ImageBinding* Sampled, StorageImages;
     public uint Nu, Ns, Nt, Ni;
+
+    /// <summary>What was filled of each array, while the caller's memory behind it lives.</summary>
+    public readonly System.ReadOnlySpan<BufferBinding> UniformsFilled => new(Uniforms, (int)Nu);
+    public readonly System.ReadOnlySpan<BufferBinding> StorageFilled => new(Storage, (int)Ns);
+    public readonly System.ReadOnlySpan<ImageBinding> SampledFilled => new(Sampled, (int)Nt);
+    public readonly System.ReadOnlySpan<ImageBinding> ImagesFilled => new(StorageImages, (int)Ni);
+    /// <summary>The room of an image array while its count still says it, for a caller that fills it.</summary>
+    public readonly System.Span<ImageBinding> SampledRoom => new(Sampled, (int)Nt);
+    public readonly System.Span<ImageBinding> ImagesRoom => new(StorageImages, (int)Ni);
 }
 
 /// <summary>Bridge to the Rust volumetric fog (<c>rust/cx_alloy/src/fog</c>, exports in

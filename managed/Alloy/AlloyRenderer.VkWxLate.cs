@@ -90,9 +90,8 @@ public sealed unsafe partial class AlloyRenderer
     private static bool VkWxHeld(VkBackend vk, VkWxState s)
         => s.Dev == vk && s.Late && (s.Fell || s.Dripped || s.Splashed) && !_capturing;
 
-    /// <summary>The held fall, drips and crowns onto <paramref name="into"/>: the mesh path's fall and drips in a pass of
-    /// their own (the world pass records no task and mesh stages), then the rest through the world pass. A
-    /// <paramref name="clear"/> with nothing to draw still clears. False only when the arena is full.</summary>
+    /// <summary>The held fall, drips and crowns onto <paramref name="into"/> in one pass. A <paramref name="clear"/> with
+    /// nothing to draw still clears. False only when the arena is full.</summary>
     private static bool VkWxLateDraws(VkBackend vk, CommandList cl, VkWxState s, VkColourState c, ImageId into, bool clear, int w,
                                       int h, Matrix4x4 view, Matrix4x4 proj, int* full, float near, float far, int preN, bool preRan,
                                       ExtenderLog log)
@@ -100,21 +99,8 @@ public sealed unsafe partial class AlloyRenderer
         int arena0 = c.ArenaUsed;
         int k = s.Kind == 2 ? 1 : 0;
         LoadOp load = clear ? LoadOp.Clear : LoadOp.Load;
-        if (s.Mesh && (s.Fell || s.Dripped))
-        {
-            CommandList side = s.LateSide ??= new CommandList("vulkan weather mesh after the resolve", 1 << 12, log);
-            side.Reset();
-            side.SetViewport(0, 0, w, h);
-            if (s.Fell && !VkWxMeshDraw(vk, side, s, c, k, s.Kind, s.Count, true, &view, &proj, full, near, far, s.Lit, log)) return false;
-            if (s.Dripped && !VkWxMeshDraw(vk, side, s, c, 0, 3, s.Drips, true, &view, &proj, full, near, far, s.Lit, log)) return false;
-            ReadOnlySpan<ColorAttachment> first = [new(into, 0, 0, load, StoreOp.Store, default)];
-            VkFlushPass(cl, side, arena0, new RenderPassDesc(first), writesDepth: false);
-            arena0 = c.ArenaUsed;
-            load = LoadOp.Load;
-        }
         VkWorldBegin(WorldKindWeatherLate);
-        if ((!s.Mesh && s.Fell && VkWxLateReady(vk, s, k, log) && !VkWxDraw(s, k, s.Kind, 0, view, proj, full, near, far, s.Lit, true))
-            || (!s.Mesh && s.Dripped && VkWxLateReady(vk, s, 0, log) && !VkWxDraw(s, 0, 3, 1, view, proj, full, near, far, s.Lit, true))
+        if ((s.Fell && !Fall(k, s.Kind, 0, s.Count)) || (s.Dripped && !Fall(0, 3, 1, s.Drips))
             || (s.Splashed && VkWxLateReady(vk, s, VkSplashProg, log)
                 && !VkSplashDraw(s, c, view, proj, full, near, far, s.Lit, true, preN, preRan)))
         {
@@ -128,6 +114,11 @@ public sealed unsafe partial class AlloyRenderer
         }
         ReadOnlySpan<ColorAttachment> colors = [new(into, 0, 0, load, StoreOp.Store, default)];
         return VkWorldFlush(cl, c, arena0, colors, default, w, h, indirect: false, phase: 0, writesDepth: false, commands: s.Cmd);
+
+        // a field whose pipeline is not there yet draws nothing
+        bool Fall(int prog, int kind, int slot, int count)
+            => s.Mesh ? !VkWxMeshLateReady(vk, s, prog, log) || VkWxMeshDraw(s, prog, kind, count, view, proj, full, near, far, s.Lit, true)
+                      : !VkWxLateReady(vk, s, prog, log) || VkWxDraw(s, prog, kind, slot, view, proj, full, near, far, s.Lit, true);
     }
 
     /// <summary>Whether program <paramref name="k"/> has its world pass pipeline after the resolve, made the first time it

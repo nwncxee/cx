@@ -22,6 +22,13 @@ internal struct UInt2(uint x, uint y)
     public uint X = x, Y = y;
 }
 
+/// <summary>GLSL's <c>ivec3</c>, twelve bytes: std140 pads it to sixteen where the block does.</summary>
+[StructLayout(LayoutKind.Sequential)]
+internal struct Int3(int x, int y, int z)
+{
+    public int X = x, Y = y, Z = z;
+}
+
 /// <summary>std140's <c>ivec4</c>.</summary>
 [StructLayout(LayoutKind.Sequential)]
 internal struct Int4(int x, int y, int z, int w)

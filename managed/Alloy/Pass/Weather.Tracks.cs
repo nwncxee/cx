@@ -162,7 +162,7 @@ internal static unsafe partial class Weather
     }
 
     /// <summary>Seconds since the area edge: the clock prints and foot splashes are stamped in.</summary>
-    private static float TrackNow => (float)((Stopwatch.GetTimestamp() - _trackEpoch) / (double)Stopwatch.Frequency);
+    private static float TrackNow => HeldInputs.S.TrackNow > 0f ? HeldInputs.S.TrackNow : (float)((Stopwatch.GetTimestamp() - _trackEpoch) / (double)Stopwatch.Frequency);
 
     /// <summary>Per-row <c>surfacemat.2da</c> footprint classification cache, keyed by the live <c>C2DA*</c> pointer
     /// so custom module tables are honoured with zero per-footstep allocations.</summary>

@@ -33,7 +33,6 @@ public sealed unsafe partial class AlloyRenderer
         public bool Tried, Live;
         public BufferId Dangly, Slots, Cmds;
         public long DanglyCap, SlotCap, CmdCap;
-        public int PrevVp = -1, Jitter = -1, Size = -1, DanglyLoc = -1;
         public int[] StageSlot = [], StageDangly = [], OrderSlots = [];
         public byte[] StageBucket = [];
         public MoverDrawCommand[] StageCmd = [], OrderCmds = [];
@@ -184,7 +183,7 @@ public sealed unsafe partial class AlloyRenderer
         int mdiCalls = 0;
         if (batchedN > 0)
         {
-            int loose = VkMvStageLoose(p, s, vp, in prevVp, w, h, 0, 0);
+            int loose = VkMvStageLoose(p, vp, in prevVp, w, h, 0, 0);
             if (loose < 0 || !VkWorldOwnBind(p, loose, own)) { VkWorldAbandon(arena0); return; }
             for (int f = 0; f < MeshArena.Formats; f++)
                 for (int di = 0; di < MoverDepthKinds; di++)
@@ -218,7 +217,7 @@ public sealed unsafe partial class AlloyRenderer
             if (i != boundDangly)
             {
                 boundDangly = i;
-                int loose = VkMvStageLoose(p, s, vp, in prevVp, w, h, _oDpBase[i], _oDpN[i]);
+                int loose = VkMvStageLoose(p, vp, in prevVp, w, h, _oDpBase[i], _oDpN[i]);
                 if (loose < 0 || !VkWorldOwnBind(p, loose, own)) { VkWorldAbandon(arena0); return; }
             }
             s.OrderSlots[total] = i;
@@ -244,19 +243,14 @@ public sealed unsafe partial class AlloyRenderer
         }
     }
 
-    private static int VkMvStageLoose(VkProg p, VkMvState s, Matrix4x4* vp, in Matrix4x4 prevVp,
-                                      int w, int h, int danglyBase, int danglyCount)
-    {
-        Array.Clear(p.Block);
-        LooseBlock.Capture(p.Members, p.Block);
-        LooseBlock.Set(p.Vp, *vp);
-        LooseBlock.Set(s.PrevVp, prevVp);
-        LooseBlock.Set(s.Jitter, PostChain.JitterX, PostChain.JitterY);
-        LooseBlock.Set(s.Size, (float)w, (float)h);
-        LooseBlock.Set(s.DanglyLoc, danglyBase, danglyCount);
-        LooseBlock.EndCapture();
-        return VkArena(p.Block);
-    }
+    /// <summary>The sweep's block for the binds after it, <paramref name="danglyBase"/> and <paramref name="danglyCount"/> the
+    /// part's place in the pre-solve positions; negative when the arena is full.</summary>
+    private static int VkMvStageLoose(VkProg p, Matrix4x4* vp, in Matrix4x4 prevVp, int w, int h, int danglyBase, int danglyCount)
+        => VkEffect(p, new RustAlloyMoverTerms
+        {
+            Vp = *vp, PrevVp = prevVp, Jitter = new(PostChain.JitterX, PostChain.JitterY), Size = new(w, h),
+            DanglyBase = danglyBase, DanglyCount = danglyCount,
+        });
 
     private static void VkMvEnsureStageCap(VkMvState s, int need)
     {
@@ -290,13 +284,7 @@ public sealed unsafe partial class AlloyRenderer
         if (s.Tried) return s.Prog != null;
         s.Tried = true;
         s.Prog = VkGet(vk, ProgId.Motion);
-        if (s.Prog != null)
-            LooseBlock.Resolve(s.Prog.Names, () =>
-            {
-                s.PrevVp = LooseBlock.Loc("uPrevVP"); s.Jitter = LooseBlock.Loc("uJitter");
-                s.Size = LooseBlock.Loc("uSize"); s.DanglyLoc = LooseBlock.Loc("uDangly");
-            });
-        else log.Always("AlloyRenderer: the Vulkan mover velocity program was REFUSED (logged above) -- movers keep camera-only vectors");
+        if (s.Prog == null) log.Always("AlloyRenderer: the Vulkan mover velocity program was REFUSED (logged above) -- movers keep camera-only vectors");
         return s.Prog != null;
     }
 }

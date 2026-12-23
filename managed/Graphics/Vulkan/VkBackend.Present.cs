@@ -95,7 +95,7 @@ internal sealed unsafe partial class VkBackend
     internal Format ScreenFormat => HasScreen ? (Format)cxrs_vk_swap_screen_format(_dev) : Format.Unknown;
 
     /// <summary>The height to flip <paramref name="i"/>'s rows at when it is stored top row first; 0 otherwise.</summary>
-    internal int FlipHeight(ImageId i) => i.IsNull ? 0 : cxrs_vk_img_flip_height(_dev, i.Value);
+    internal int FlipHeight(ImageId i) => i.IsNull || Fake != null ? 0 : cxrs_vk_img_flip_height(_dev, i.Value);
 
     /// <summary>Why a surface whose images allow only <paramref name="usage"/> (raw <c>VkImageUsageFlags</c> bits) cannot
     /// be presented to, or null when it can: the swapchain draws into its images and blits the frame into them. Touches

@@ -21,14 +21,9 @@ public sealed unsafe partial class AlloyRenderer
     {
         public VkBackend? Dev;
         public readonly VkProg?[] Prog = new VkProg?[3];
-        public readonly Weather.Loc[] L = new Weather.Loc[2];
-        public Weather.SpLoc Sp;
         public readonly bool[] Tried = new bool[3];
-        /// <summary>The mesh path's own pass over the scene; every other draw records through the world pass.</summary>
-        public CommandList? Side;
         /// <summary>The cull stage's reflection; its pipeline is Rust's (<c>cx_alloy::weather</c>).</summary>
         public VkDefStage? Cull;
-        public Weather.Loc CullL;
         /// <summary>Rust's cull survivors, five vec4 each, its two draw commands (the fall, then the drips) and their
         /// readback copy, as this frame's begin answered them.</summary>
         public BufferId Drops, Cmd, CmdRead;
@@ -48,13 +43,9 @@ public sealed unsafe partial class AlloyRenderer
         public bool BareSaid;
         /// <summary>Per-crown splash compute pre-pass and its SSBO (<c>6 vec4</c>s per crown).</summary>
         public VkDefStage? SplashPre;
-        public Weather.SpLoc SpPre;
-        public int SpPreCrownsLoc, SpDrawPreLoc;
         public BufferId SplashBuf;
         public bool SplashPreTried;
         public VkProg? Motion;
-        public Weather.Loc ML;
-        public int MVp, MPrevVp, MJitter, MSize;
         public bool MotionTried, MotionLive;
         /// <summary>The camera the weather pass drew with, for the velocity's contact fade and the late draw.</summary>
         public Matrix4x4 View, Proj;
@@ -65,8 +56,6 @@ public sealed unsafe partial class AlloyRenderer
         public bool Splashed;
         /// <summary>The rain, snow and splash pipelines without depth, for the frame after the resolve, are made.</summary>
         public readonly bool[] LateMade = new bool[3];
-        /// <summary>The mesh path's own pass after the resolve.</summary>
-        public CommandList? LateSide;
         /// <summary>Where the late draw last said it drew; the scene until it first draws.</summary>
         public Weather.Site LateSaid;
         /// <summary>The display-size overlay the taa stage composites the precipitation from, and its size. It aliases
@@ -86,9 +75,6 @@ public sealed unsafe partial class AlloyRenderer
 
     /// <summary>Both commands' records, the room a refused begin asks for: five vec4s each.</summary>
     private const long VkWxDropsBytes = 2L * VkWxRecCap * 5 * 16;
-
-    /// <summary>One weather compute set's bindings, as <see cref="VkWxComputeFill"/> fills them.</summary>
-    private const int VkWxUbos = 12, VkWxSsbos = 16, VkWxTextures = 48;
 
     /// <summary>Every precipitation pipeline's depth: tested against the scene's target, never written. The pass
     /// hands <see cref="DepthState.Write"/> to the flush, so this is the one place it is decided.</summary>
@@ -111,7 +97,7 @@ public sealed unsafe partial class AlloyRenderer
         VkWxState s = _vkWx;
         RustHost.cxrs_alloy_programs_drop(vk.Handle, RustHost.PassWeather);
         if (s.Dev != vk) return;
-        s.Cull = null;
+        VkDefLetGo(ref s.Cull);
         VkDefStageFree(vk, ref s.SplashPre);
         s.SplashPreTried = false;
         for (int i = 0; i < s.Prog.Length; i++)
@@ -124,18 +110,8 @@ public sealed unsafe partial class AlloyRenderer
         s.MotionTried = false;
         s.RainEmbedded = false;
         s.LateFailed = false;
-        if (s.MeshState is { } m)
-        {
-            for (int i = 0; i < m.Pipe.Length; i++)
-            {
-                vk.Destroy(m.Pipe[i]); m.Pipe[i] = default;
-                vk.Destroy(m.LatePipe[i]); m.LatePipe[i] = default;
-                VkProgFree(vk, m.Prog[i]); m.Prog[i] = null;
-                m.Tried[i] = false;
-                m.PipeTried[i] = false;
-                m.LateTried[i] = false;
-            }
-        }
+        if (s.MeshState is { } m) foreach (VkProg? p in m.Prog) VkProgFree(vk, p);
+        s.MeshState = null;
     }
 
     /// <summary>The precipitation into <paramref name="cl"/> as its own pass; false only when the arena is full.</summary>
@@ -188,21 +164,11 @@ public sealed unsafe partial class AlloyRenderer
             int arena0 = c.ArenaUsed;
             ReadOnlySpan<ColorAttachment> colors = [new(c.Hdr, 0, 0, LoadOp.Load, StoreOp.Store, default), VkReactiveAttach(c)];
             var depth = new DepthAttachment(c.Depth, 0, 0, LoadOp.Load, StoreOp.Store, WorldDepth.Clear);
-            // the world pass records no task and mesh stages: the mesh path's fall and drips take a pass of their own first
-            if (mesh && (fall || drip))
-            {
-                CommandList side = s.Side ??= new CommandList("vulkan weather mesh", 1 << 12, log);
-                side.Reset();
-                side.SetViewport(0, 0, viewport[2], viewport[3]);
-                Matrix4x4 mv = view, mp = proj;
-                if (fall && !VkWxMeshDraw(vk, side, s, c, k, s.Kind, count, false, &mv, &mp, viewport, near, far, lit, log)) return false;
-                if (drip && !VkWxMeshDraw(vk, side, s, c, 0, 3, drips, false, &mv, &mp, viewport, near, far, lit, log)) return false;
-                VkFlushPass(cl, side, arena0, new RenderPassDesc(colors, depth), writesDepth: VkWxDepth.Write);
-                arena0 = c.ArenaUsed;
-            }
             VkWorldBegin(WorldKindWeather);
-            if ((!mesh && fall && !VkWxDraw(s, k, s.Kind, 0, view, proj, viewport, near, far, lit, false))
-                || (!mesh && drip && !VkWxDraw(s, 0, 3, 1, view, proj, viewport, near, far, lit, false))
+            if ((fall && !(mesh ? VkWxMeshDraw(s, k, s.Kind, count, view, proj, viewport, near, far, lit, false)
+                                : VkWxDraw(s, k, s.Kind, 0, view, proj, viewport, near, far, lit, false)))
+                || (drip && !(mesh ? VkWxMeshDraw(s, 0, 3, drips, view, proj, viewport, near, far, lit, false)
+                                   : VkWxDraw(s, 0, 3, 1, view, proj, viewport, near, far, lit, false)))
                 || (splash && !VkSplashDraw(s, c, view, proj, viewport, near, far, lit, false, preN, preRan)))
             {
                 VkWorldAbandon(arena0);
@@ -217,6 +183,19 @@ public sealed unsafe partial class AlloyRenderer
         return true;
     }
 
+    /// <summary>The terms of <paramref name="kind"/> (1 rain, 2 snow, 3 drips) for a stage that reads <paramref name="has"/>
+    /// (<see cref="RustAlloyWeatherTerms.Has"/>) and the light it falls through; the pass block is staged for the view.</summary>
+    private static RustAlloyWeatherTerms VkWxTerms(uint has, int kind, in Matrix4x4 view, in Matrix4x4 proj, int* viewport, float near, float far,
+                                                   bool lit)
+    {
+        StagePass(viewport, near, far);
+        RustAlloyWeatherTerms t = Weather.Terms(kind, in view, in proj, _eyePos, lit, viewport[3]);
+        t.Has = has | RustAlloyWeatherTerms.Lights;
+        t.Cubes = PassCubes;
+        t.Screen = new(viewport[2], viewport[3]);
+        return t;
+    }
+
     /// <summary>The draw of <paramref name="kind"/> (1 rain, 2 snow, 3 drips) through program <paramref name="k"/>, its own
     /// loose block, indirect from the cull's command <paramref name="slot"/>, joins the world pass being gathered: over the
     /// scene, or <paramref name="late"/> after the resolve. False only when the arena is full.</summary>
@@ -224,17 +203,7 @@ public sealed unsafe partial class AlloyRenderer
                                  float near, float far, bool lit, bool late, ReadOnlySpan<ImageBinding> own = default)
     {
         VkProg p = s.Prog[k]!;
-        Matrix4x4 v = view, pr = proj;
-        Array.Clear(p.Block);
-        LooseBlock.Capture(p.Members, p.Block);
-        try
-        {
-            BindPass(p.L.CubeCount, viewport, near, far);
-            Weather.WriteVk(in s.L[k], kind, &v, &pr, _eyePos, lit, viewport[3]);
-            LooseBlock.Set(s.L[k].Screen, [(float)viewport[2], viewport[3]]);
-        }
-        finally { LooseBlock.EndCapture(); }
-        int loose = VkArena(p.Block), pass = VkArenaPass();
+        int loose = VkEffect(p, VkWxTerms(RustAlloyWeatherTerms.Draws, kind, view, proj, viewport, near, far, lit)), pass = VkArenaPass();
         if (loose < 0 || pass < 0) return false;
         ReadOnlySpan<BufferBinding> drops = [new(SsboSlots.WxDrops, s.Drops)];
         if (VkWorldOwnBind(p, loose, drops, pass, 0, own))
@@ -242,7 +211,7 @@ public sealed unsafe partial class AlloyRenderer
         return true;
     }
 
-    /// <summary>The cull into <paramref name="cl"/>: both loose blocks staged here, then Rust's reset of both commands, one
+    /// <summary>The cull into <paramref name="cl"/>: each dispatch filled, staged and bound, then Rust's reset of both commands, one
     /// dispatch for the fall's <paramref name="count"/> lattice points and one for the <paramref name="drips"/>, and every
     /// thirtieth cull the commands copied back; false only when the arena is full, <paramref name="culled"/> false when
     /// nothing was recorded.</summary>
@@ -252,34 +221,34 @@ public sealed unsafe partial class AlloyRenderer
     {
         culled = false;
         int arena0 = c.ArenaUsed;
-        int fall = count > 0 ? VkWxCullBlock(s, kind, count, 0, step, view, proj, viewport, near, far, lit) : 0;
-        int fallPass = count > 0 ? VkArenaPass() : 0;
-        int drip = drips > 0 ? VkWxCullBlock(s, 3, drips, 1, step, view, proj, viewport, near, far, lit) : 0;
-        int dripPass = drips > 0 ? VkArenaPass() : 0;
-        if (fall < 0 || fallPass < 0 || drip < 0 || dripPass < 0) return false;
-        int len = (c.ArenaUsed - arena0 + 3) & ~3;
-        cl.UpdateBuffer(c.Arena, arena0, c.ArenaBytes.AsSpan(arena0, Math.Min(len, ArenaCap - arena0)));
-        Span<BufferBinding> fu = stackalloc BufferBinding[VkWxUbos], du = stackalloc BufferBinding[VkWxUbos];
-        Span<BufferBinding> fs = stackalloc BufferBinding[VkWxSsbos], ds = stackalloc BufferBinding[VkWxSsbos];
-        Span<ImageBinding> ft = stackalloc ImageBinding[VkWxTextures], dt = stackalloc ImageBinding[VkWxTextures];
-        ReadOnlySpan<BufferBinding> storage = [new(SsboSlots.WxCmd, s.Cmd), new(SsboSlots.WxDrops, s.Drops)];
-        (int fnu, int fns, int fnt) = count > 0 ? VkWxComputeFill(s.Cull!, c, fall, fallPass, storage, own, fu, fs, ft) : default;
-        (int dnu, int dns, int dnt) = drips > 0 ? VkWxComputeFill(s.Cull!, c, drip, dripPass, storage, own, du, ds, dt) : default;
+        VkDefStage st = s.Cull!;
+        VkDispatchFrame(in st.Reads, c.Slots, out RustAlloyDispatchFrame frame);
+        BufferBinding* ub = stackalloc BufferBinding[2 * (int)UboSlots.Budget], sb = stackalloc BufferBinding[2 * (int)SsboSlots.Budget];
+        ImageBinding* tb = stackalloc ImageBinding[2 * (int)VkBackend.SampledSlots], ib = stackalloc ImageBinding[2 * (int)VkBackend.ImageSlots];
+        var room = new VkSetRoom(ub, sb, tb, ib);
+        RustAlloyFogBindSet f = room[0], d = room[1];
+        if (count > 0 && !VkWxCullStage(s, in frame, kind, count, 0, step, view, proj, viewport, near, far, lit, own, &f, out _)) return false;
+        if (drips > 0 && !VkWxCullStage(s, in frame, 3, drips, 1, step, view, proj, viewport, near, far, lit, own, &d, out _)) return false;
+        VkArenaUpload(cl, arena0);
         RustAlloyWeatherOut o;
-        byte rec;
-        fixed (BufferBinding* pfu = fu, pfs = fs, pdu = du, pds = ds)
-        fixed (ImageBinding* pft = ft, pdt = dt)
-        {
-            var f = new RustAlloyFogBindSet { Uniforms = pfu, Storage = pfs, Sampled = pft, Nu = (uint)fnu, Ns = (uint)fns, Nt = (uint)fnt };
-            var d = new RustAlloyFogBindSet { Uniforms = pdu, Storage = pds, Sampled = pdt, Nu = (uint)dnu, Ns = (uint)dns, Nt = (uint)dnt };
-            rec = RustHost.cxrs_alloy_weather_record(&f, &d, count, drips, &o);
-        }
-        if (rec != RustHost.PassRecorded) return true;
+        if (RustHost.cxrs_alloy_weather_record(&f, &d, count, drips, &o) != RustHost.PassRecorded) return true;
         cl.AppendRust(o.Bytes);
         VkBindTally.Count(VkBindBy.Effects, o.Binds);
         if (o.Sample != 0) cl.WhenDone(VkWxSampleLanded, o.Sample);
         culled = true;
         return true;
+    }
+
+    /// <summary>One of the cull's dispatches filled, staged and bound into <paramref name="set"/>: the <paramref name="count"/>
+    /// lattice points of <paramref name="kind"/> it walks, the draw command <paramref name="slot"/> its survivors count into, and
+    /// the metres <paramref name="step"/> the field fell since the last frame at speed 1.</summary>
+    private static bool VkWxCullStage(VkWxState s, in RustAlloyDispatchFrame frame, int kind, int count, int slot, float step, in Matrix4x4 view,
+                                      in Matrix4x4 proj, int* viewport, float near, float far, bool lit, ReadOnlySpan<ImageBinding> own,
+                                      RustAlloyFogBindSet* set, out RustAlloyStaged at)
+    {
+        RustAlloyWeatherTerms t = VkWxTerms(RustAlloyWeatherTerms.Walks, kind, view, proj, viewport, near, far, lit);
+        (t.Count, t.Slot, t.FallStep) = (count, slot, step);
+        return VkEffectDispatch(s.Cull!, in t, true, in frame.Binds, [new(SsboSlots.WxCmd, s.Cmd), new(SsboSlots.WxDrops, s.Drops)], own, default, set, out at);
     }
 
     private static readonly Action<int, bool> VkWxSampleLanded = OnVkWxSample;
@@ -301,79 +270,6 @@ public sealed unsafe partial class AlloyRenderer
         bool read = ran && s.Dev != null && !s.CmdRead.IsNull
                     && s.Dev.ReadMapped(s.CmdRead, 0, System.Runtime.InteropServices.MemoryMarshal.AsBytes(words));
         fixed (uint* w = words) RustHost.cxrs_alloy_weather_sampled(gen, read ? w : null);
-    }
-
-    /// <summary>One cull dispatch's loose block, the pass block staged inside it: <paramref name="kind"/>'s terms, the
-    /// <paramref name="count"/> it walks and the command <paramref name="slot"/> its survivors count into.</summary>
-    private static int VkWxCullBlock(VkWxState s, int kind, int count, int slot, float step, in Matrix4x4 view, in Matrix4x4 proj,
-                                     int* viewport, float near, float far, bool lit)
-    {
-        VkDefStage st = s.Cull!;
-        Matrix4x4 v = view, pr = proj;
-        Array.Clear(st.Block);
-        LooseBlock.Capture(st.Members, st.Block);
-        try
-        {
-            BindPass(st.L.Cubes, viewport, near, far);
-            Weather.WriteVk(in s.CullL, kind, &v, &pr, _eyePos, lit, viewport[3]);
-            Weather.WriteCullVk(in s.CullL, count, slot, step);
-        }
-        finally { LooseBlock.EndCapture(); }
-        return VkArena(st.Block);
-    }
-
-    /// <summary>Binds set 0 for a weather compute dispatch: uniform blocks (probe SH, loose and pass), caller-provided
-    /// plus global storage buffers, and sampled textures/stand-ins.</summary>
-    private static void VkWxComputeBind(CommandList cl, VkDefStage st, VkColourState c, int loose, int pass,
-                                        ReadOnlySpan<BufferBinding> storage, ReadOnlySpan<ImageBinding> own = default)
-    {
-        Span<BufferBinding> ubo = stackalloc BufferBinding[VkWxUbos];
-        Span<BufferBinding> ssbo = stackalloc BufferBinding[VkWxSsbos];
-        Span<ImageBinding> sampled = stackalloc ImageBinding[VkWxTextures];
-        (int nu, int ns, int nt) = VkWxComputeFill(st, c, loose, pass, storage, own, ubo, ssbo, sampled);
-        VkBindTally.Count(VkBindBy.Effects);
-        cl.BindSet(0, new BindSet(ubo[..nu], ssbo[..ns], sampled[..nt], default));
-    }
-
-    /// <summary>Set 0 of a weather compute stage into <paramref name="ubo"/>, <paramref name="ssbo"/> and
-    /// <paramref name="sampled"/>, answering how many of each: <see cref="VkWxComputeBind"/>'s bindings, for a set
-    /// Rust binds.</summary>
-    private static (int Nu, int Ns, int Nt) VkWxComputeFill(VkDefStage st, VkColourState c, int loose, int pass,
-                                                           ReadOnlySpan<BufferBinding> storage, ReadOnlySpan<ImageBinding> own,
-                                                           Span<BufferBinding> ubo, Span<BufferBinding> ssbo, Span<ImageBinding> sampled)
-    {
-        int nu = 0, ns = 0, nt = 0;
-        BufferId lights = VkDeferredLights();
-        foreach (VkOpaque o in st.Opaques)
-        {
-            if (o.Set != 0) continue;
-            switch (o.Kind)
-            {
-                case VkBindKind.UniformBlock:
-                    ubo[nu++] = VkProbeSh(o.Binding) is { } sh ? sh
-                              : o.Binding == UboSlots.Loose ? new BufferBinding(o.Binding, c.Arena, loose, st.Block.Length)
-                              : o.Binding == UboSlots.Pass ? new BufferBinding(o.Binding, c.Arena, pass, PassBytes)
-                              : o.Binding == UboSlots.Impulses && !c.Impulses.IsNull ? new BufferBinding(o.Binding, c.Impulses)
-                              : new BufferBinding(o.Binding, c.ZeroUbo);
-                    break;
-                case VkBindKind.StorageBlock:
-                    ssbo[ns++] = Bound(storage, o.Binding) ?? new BufferBinding(o.Binding, o.Binding switch
-                    {
-                        SsboSlots.Lights when !lights.IsNull => lights,
-                        SsboSlots.ClusterCount when !VkClusterCounts.IsNull => VkClusterCounts,
-                        SsboSlots.ClusterIdx when !VkClusterIdx.IsNull => VkClusterIdx,
-                        SsboSlots.Movers when !VkMovers.IsNull => VkMovers,
-                        _ => c.ZeroSsbo,
-                    });
-                    break;
-                case VkBindKind.StorageImage:
-                    break;
-                default:
-                    sampled[nt++] = Own(own, o.Binding) ?? VkSampled(o, c, 0);
-                    break;
-            }
-        }
-        return (nu, ns, nt);
     }
 
     /// <summary>Rust's cull stage and buffers on <paramref name="vk"/>, this frame's ids in <paramref name="s"/>: the stage
@@ -406,11 +302,9 @@ public sealed unsafe partial class AlloyRenderer
     /// again. Cold: once per device and shader reload.</summary>
     private static void VkWxCullLoad(VkBackend vk, VkWxState s)
     {
+        VkDefLetGo(ref s.Cull);
         s.Cull = VkDefLoaded(vk, RustHost.PassWeather, 0);
-        if (s.Cull == null) return;
-        VkWxState w = s;
-        LooseBlock.Resolve(s.Cull.Names, () => w.CullL = Weather.VkLocs());
-        vk.WakeLinkerIfQueued();
+        if (s.Cull != null) vk.WakeLinkerIfQueued();
     }
 
     /// <summary>The splash program's slot in <see cref="VkWxState"/>, past rain's and snow's.</summary>
@@ -427,19 +321,13 @@ public sealed unsafe partial class AlloyRenderer
                                                      MemoryKind.Device, "vk splash crowns"));
         if (s.SplashPre == null || s.SplashBuf.IsNull)
         {
-            if (s.SplashPre != null) vk.Destroy(s.SplashPre.Pipe);
+            VkDefStageFree(vk, ref s.SplashPre);
             vk.Destroy(s.SplashBuf);
-            s.SplashPre = null; s.SplashBuf = default;
+            s.SplashBuf = default;
             Weather.SetSplashStandingFromMap(false);
             log.Always("AlloyRenderer: the Vulkan splash compute pre-pass was REFUSED (logged above) -- falling back to per-vertex crown evaluation");
             return false;
         }
-        VkWxState w = s;
-        LooseBlock.Resolve(s.SplashPre.Names, () =>
-        {
-            w.SpPre = Weather.VkSplashLocs("uWxViz");
-            w.SpPreCrownsLoc = LooseBlock.Loc("uSplashCrowns");
-        });
         Weather.SetSplashStandingFromMap(true);
         return true;
     }
@@ -453,30 +341,31 @@ public sealed unsafe partial class AlloyRenderer
         n = 0; ran = false;
         if (!VkSplashPreEnsure(vk, s, log)) return true;
         VkDefStage st = s.SplashPre!;
-        Matrix4x4 v = view, pr = proj;
         int arena0 = c.ArenaUsed;
-        Array.Clear(st.Block);
-        LooseBlock.Capture(st.Members, st.Block);
-        try
-        {
-            BindPass(st.L.Cubes, viewport, near, far);
-            n = Weather.WriteSplashVk(in s.SpPre, &v, &pr, viewport, _eyePos, lit);
-            LooseBlock.Set(s.SpPre.Viz, Weather.Viz.V);
-            if (n > 0) LooseBlock.Set(s.SpPreCrownsLoc, n / Weather.SplashParts);
-        }
-        finally { LooseBlock.EndCapture(); }
+        RustAlloySplashTerms t = VkSplashPreTerms(view, proj, viewport, near, far, lit, out n);
         ran = true;
         if (n == 0) return true;
-        int loose = VkArena(st.Block), pass = VkArenaPass();
-        if (loose < 0 || pass < 0) return false;
-        int len = (c.ArenaUsed - arena0 + 3) & ~3;
-        if (len > 0) cl.UpdateBuffer(c.Arena, arena0, c.ArenaBytes.AsSpan(arena0, Math.Min(len, ArenaCap - arena0)));
+        VkDispatchFrame(in st.Reads, c.Slots, out RustAlloyDispatchFrame frame);
+        BufferBinding* ub = stackalloc BufferBinding[(int)UboSlots.Budget], sb = stackalloc BufferBinding[(int)SsboSlots.Budget];
+        ImageBinding* tb = stackalloc ImageBinding[(int)VkBackend.SampledSlots], ib = stackalloc ImageBinding[(int)VkBackend.ImageSlots];
+        RustAlloyFogBindSet set = new VkSetRoom(ub, sb, tb, ib)[0];
+        if (!VkEffectDispatch(st, in t, true, in frame.Binds, [new(SsboSlots.WxDrops, s.SplashBuf)], default, default, &set, out _)) return false;
+        VkArenaUpload(cl, arena0);
         cl.SetPipeline(st.Pipe);
-        ReadOnlySpan<BufferBinding> outBuf = [new(SsboSlots.WxDrops, s.SplashBuf)];
-        VkWxComputeBind(cl, st, c, loose, pass, outBuf);
-        int crowns = n / Weather.SplashParts;
-        cl.Dispatch((crowns + 63) / 64);
+        VkBindTally.Count(VkBindBy.Effects);
+        cl.BindSet(0, new BindSet(set.UniformsFilled, set.StorageFilled, set.SampledFilled, set.ImagesFilled));
+        cl.Dispatch((t.Crowns + 63) / 64);
         return true;
+    }
+
+    /// <summary>The pre-pass's terms and the crown parts <paramref name="n"/> it finds; the pass block is staged for the view.</summary>
+    private static RustAlloySplashTerms VkSplashPreTerms(in Matrix4x4 view, in Matrix4x4 proj, int* viewport, float near, float far, bool lit, out int n)
+    {
+        StagePass(viewport, near, far);
+        n = Weather.CrownTerms(in view, in proj, viewport, _eyePos, lit, out RustAlloySplashTerms t);
+        t.Has |= RustAlloySplashTerms.Ahead;
+        (t.Cubes, t.PreViz, t.Crowns) = (PassCubes, Weather.Viz.V, n / Weather.SplashParts);
+        return t;
     }
 
     /// <summary>The rain and footfall crowns through the splash program, joining the world pass being gathered: in the
@@ -487,37 +376,10 @@ public sealed unsafe partial class AlloyRenderer
     {
         if (preRan && preN == 0) return true;
         VkProg p = s.Prog[VkSplashProg]!;
-        Matrix4x4 v = view, pr = proj;
         int n = preN;
-        Array.Clear(p.Block);
-        LooseBlock.Capture(p.Members, p.Block);
-        try
-        {
-            BindPass(p.L.CubeCount, viewport, near, far);
-            if (preRan)
-            {
-                Weather.WriteSplashDrawVk(in s.Sp, &v, &pr, viewport, _eyePos, lit);
-                LooseBlock.Set(s.Sp.StandOn, 0);
-                LooseBlock.Set(s.SpDrawPreLoc, 1);
-            }
-            else
-            {
-                n = Weather.WriteSplashVk(in s.Sp, &v, &pr, viewport, _eyePos, lit);
-                LooseBlock.Set(s.Sp.StandOn, c.G3Written ? 1 : 0);
-                LooseBlock.Set(s.SpDrawPreLoc, 0);
-                if (!c.G3Written && !s.BareSaid)
-                {
-                    s.BareSaid = true;
-                    _log?.Always("AlloyRenderer: the rain crowns read every landing point as bare ground -- this frame recorded no standing water (the deferred G-buffer is off), so puddles throw full crowns");
-                }
-            }
-            LooseBlock.Set(s.Sp.Late, late ? 1 : 0);
-            LooseBlock.Set(s.Sp.Viz, Weather.Viz.V);
-            LooseBlock.Set(s.Sp.Screen, [(float)viewport[2], viewport[3]]);
-        }
-        finally { LooseBlock.EndCapture(); }
+        RustAlloySplashTerms t = VkSplashTerms(s, c, view, proj, viewport, near, far, lit, late, preRan, ref n);
         if (n == 0) return true;
-        int loose = VkArena(p.Block), pass = VkArenaPass();
+        int loose = VkEffect(p, in t), pass = VkArenaPass();
         if (loose < 0 || pass < 0) return false;
         ReadOnlySpan<BufferBinding> crowns = [new(SsboSlots.WxDrops, s.SplashBuf)];
         if (VkWorldOwnBind(p, loose, preRan ? crowns : default, pass))
@@ -525,29 +387,35 @@ public sealed unsafe partial class AlloyRenderer
         return true;
     }
 
+    /// <summary>The crowns' draw terms: what the pre-pass left in its buffer when it <paramref name="preRan"/>, else all of it, and
+    /// the parts <paramref name="n"/> found. The pass block is staged for the view.</summary>
+    private static RustAlloySplashTerms VkSplashTerms(VkWxState s, VkColourState c, in Matrix4x4 view, in Matrix4x4 proj, int* viewport,
+                                                      float near, float far, bool lit, bool late, bool preRan, ref int n)
+    {
+        StagePass(viewport, near, far);
+        RustAlloySplashTerms t = default;
+        if (preRan)
+        {
+            Weather.SplashSeen(in view, in proj, viewport, _eyePos, lit, ref t);
+            t.Pre = 1;
+        }
+        else
+        {
+            n = Weather.CrownTerms(in view, in proj, viewport, _eyePos, lit, out t);
+            t.StandOn = c.G3Written ? 1 : 0;
+            if (!c.G3Written && !s.BareSaid)
+            {
+                s.BareSaid = true;
+                _log?.Always("AlloyRenderer: the rain crowns read every landing point as bare ground -- this frame recorded no standing water (the deferred G-buffer is off), so puddles throw full crowns");
+            }
+        }
+        t.Has |= RustAlloySplashTerms.Draws;
+        (t.Cubes, t.Late, t.Viz, t.Screen) = (PassCubes, late ? 1 : 0, Weather.Viz.V, new(viewport[2], viewport[3]));
+        return t;
+    }
+
     /// <summary>Program <paramref name="k"/>'s name in logs and pipeline labels.</summary>
     private static string VkWxLabel(int k) => k == VkSplashProg ? "splash" : k == 1 ? "snow" : "rain";
-
-    /// <summary>The mesh path's premultiplied pipeline over <paramref name="p"/>, as the world pass makes every other
-    /// precipitation draw's: in the <paramref name="scene"/> it is depth-tested against the frame's target and writes the
-    /// reactive mask beside the colour; after the resolve it has neither.</summary>
-    private static PipelineDesc VkWxPipeDesc(VkProg p, string label, bool scene)
-    {
-        var d = new PipelineDesc
-        {
-            Vs = p.Vs, Fs = p.Fs, Topo = Topology.TriangleStrip, Raster = new RasterState(CullMode.None), Label = label,
-        };
-        if (scene) d.Depth = VkWxDepth;
-        // after the resolve there is no mask to write: the stage's second output has no attachment there, and a
-        // fragment output with none is discarded
-        d.Targets.ColorCount = scene ? 2 : 1;
-        d.Targets.Colors[0] = Format.Rgba16F;
-        if (scene) { d.Targets.Colors[1] = Format.R8; d.Targets.Depth = Format.D32F; }
-        d.Targets.Samples = 1;
-        d.Blend[0] = new AttachmentBlend(true, BlendFactor.One, BlendFactor.OneMinusSrcAlpha, BlendFactor.One, BlendFactor.OneMinusSrcAlpha);
-        if (scene) d.Blend[1] = ReactiveBlend(p);
-        return d;
-    }
 
     /// <summary>Program <paramref name="k"/> (0 rain, 1 snow, 2 splash) and its world pass pipeline over the scene, made once
     /// per device.</summary>
@@ -556,7 +424,7 @@ public sealed unsafe partial class AlloyRenderer
         if (s.Tried[k]) return s.Prog[k] != null;
         s.Tried[k] = true;
         ProgEffect id = VkWxProgram(k);
-        VkProg? p = VkGet(vk, id, q => VkWxReady(vk, s, k, q));
+        VkProg? p = VkGet(vk, id, q => VkWorldPlainPipeline(vk, q, true, VkTargets.Particles, VkWxBlend));
         if (k == 0) s.RainEmbedded = p != null && (p.Embedded || SlotPrograms.Gl(id, null).Vs == SlotPrograms.Gl(id, null, embeddedOnly: true).Vs);
         s.Prog[k] = p;
         if (p == null)
@@ -568,20 +436,6 @@ public sealed unsafe partial class AlloyRenderer
     /// <summary>Program <paramref name="k"/> of <see cref="VkWxEnsure"/> in Rust's table.</summary>
     private static ProgEffect VkWxProgram(int k)
         => k == VkSplashProg ? ProgEffect.Splashes : k == 1 ? ProgEffect.Snow : ProgEffect.Rain;
-
-    private static bool VkWxReady(VkBackend vk, VkWxState w, int k, VkProg p)
-    {
-        if (k == VkSplashProg)
-        {
-            LooseBlock.Resolve(p.Names, () =>
-            {
-                w.Sp = Weather.VkSplashLocs();
-                w.SpDrawPreLoc = LooseBlock.Loc("uSplashPre");
-            });
-        }
-        else LooseBlock.Resolve(p.Names, () => w.L[k] = Weather.VkLocs());
-        return VkWorldPlainPipeline(vk, p, true, VkTargets.Particles, VkWxBlend);
-    }
 
     /// <summary>Under the loading hold: step weather compute cull, splash compute pre-pass, scene pipelines, late-resolve pipelines, and mesh
     /// variants within <paramref name="deadlineTicks"/> without needing viewport targets. True when done (or off).</summary>

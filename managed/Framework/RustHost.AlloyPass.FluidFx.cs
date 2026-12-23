@@ -18,13 +18,13 @@ internal struct RustAlloyFluidFxFrame
     public byte Step, Compare, WritesReact, Warm;
 }
 
-/// <summary>What a fluid effects record answers, matching <c>cx_alloy::fluid_fx::FluidFxOut</c> (16 bytes).</summary>
+/// <summary>What a fluid effects record answers, matching <c>cx_alloy::fluid_fx::FluidFxOut</c> (12 bytes).</summary>
 [StructLayout(LayoutKind.Sequential)]
 internal struct RustAlloyFluidFxOut
 {
     public byte Status;
     private byte _p0, _p1, _p2;
-    public int Drawn, Bytes, Used;
+    public int Drawn, Bytes;
 }
 
 /// <summary>Bridge to the Rust fluid effects (<c>rust/cx_alloy/src/fluid_fx</c>, exports in
@@ -37,7 +37,7 @@ public static unsafe partial class RustHost
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     internal static extern byte cxrs_alloy_fluid_fx_record(nint dev, RustAlloyFluidFxFrame* frame, RustAlloyFrameBinds* binds,
-                                                           RustAlloyArena* arena, RustAlloyFluidFxOut* output);
+                                                           int arenaFrom, RustAlloyFluidFxOut* output);
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
     internal static extern nuint cxrs_alloy_fluid_fx_abi_size(byte which);
 }

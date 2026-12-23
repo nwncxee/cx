@@ -44,7 +44,6 @@ public sealed unsafe partial class CasterPass
         public ulong Handle;
         public ShaderId Vs, Fs;
         public string Label = "";
-        public VkOpaque[] Opaques = [];
         /// <summary>The loose block's size, and the byte offset of each member in it; -1 for one it does not declare.</summary>
         public int Bytes;
         public int AtDither = -1, AtEnv = -1;
@@ -521,20 +520,20 @@ public sealed unsafe partial class CasterPass
     /// <summary>Depth program <paramref name="id"/> of Rust's table; null when refused, said there.</summary>
     private static VkCastProg? VkCastGet(VkBackend vk, ProgEffect id) => VkCastOf(vk, SlotPrograms.Get(vk, (uint)id));
 
-    /// <summary>What a depth program needs here: its modules, its images, and where its loose block's members sit.</summary>
+    /// <summary>What a depth program needs here: its modules, and where its loose block's members sit.</summary>
     internal static VkCastProg? VkCastOf(VkBackend vk, ProgGot got)
     {
-        if (got.Handle == 0 || RustHost.ProgLayout(vk.Handle, got.Handle) is not { } v) return null;
-        int At(string name)
-        {
-            int i = v.Declares.Loose.FindIndex(l => l.Name == name);
-            return i >= 0 && i < v.Fields.Length ? v.Fields[i].Offset : -1;
-        }
+        if (AlloyRenderer.VkProgViewOf(vk, got) is not { } v) return null;
+        ulong loose = RustHost.cxrs_alloy_loose_of(vk.Handle, got.Handle);
+        LooseMember[] members = RustHost.LooseMembers(vk.Handle, loose);
+        RustHost.cxrs_alloy_loose_remove(vk.Handle, loose);
         return new VkCastProg
         {
             Handle = got.Handle, Label = v.Label, Vs = new ShaderId(v.Shaders[0]), Fs = new ShaderId(v.Shaders[1]),
-            Opaques = v.Declares.Opaques.ToArray(), Bytes = v.BlockBytes, AtDither = At("uDither"), AtEnv = At("uEnvAlpha"),
+            Bytes = v.BlockBytes, AtDither = At("uDither"), AtEnv = At("uEnvAlpha"),
         };
+
+        int At(string name) => Array.FindIndex(members, m => m.Name == name) is >= 0 and int i ? members[i].Offset : -1;
     }
 
     /// <summary>The three cut kinds' loose blocks for this frame -- the dither each kind asks for and the env-alpha
@@ -712,7 +711,7 @@ public sealed unsafe partial class CasterPass
     private static ulong VkRustCast(VkBackend vk, VkCastProg p)
     {
         if (p.RustDev == vk.Handle) return p.Rust;
-        p.Rust = AlloyRenderer.VkRustCastProg(vk, p.Vs, p.Fs, p.Opaques, p.Label);
+        p.Rust = RustHost.cxrs_alloy_colour_prog_add(vk.Handle, p.Handle);
         p.RustDev = vk.Handle;
         return p.Rust;
     }

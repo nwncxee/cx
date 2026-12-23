@@ -135,7 +135,7 @@ internal static class TranslatorFixtures
         // the fixture's block by hand: the int at 0, four bytes, the vec4 that follows it aligned to 16
         int at = Array.FindIndex(got.Members, m => m.Name == "uViz");
         int tint = Array.FindIndex(got.Members, m => m.Name == "uTint");
-        check.Expect(at >= 0 && got.Members[at] == new LooseBlock.Member("uViz", 0, 4, 0, true),
+        check.Expect(at >= 0 && got.Members[at] == new LooseMember("uViz", 0, 4, 0, true),
             $"the capture table carries the selector under uViz at the offset the module gives it, so a host "
           + $"writes it by the name the stage declared (got {string.Join(", ", got.Members)})");
         check.Expect(tint >= 0 && got.Members[tint].Offset == 16 && got.Bytes == 32,

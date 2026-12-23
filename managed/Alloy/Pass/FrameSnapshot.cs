@@ -87,6 +87,7 @@ internal static unsafe partial class FrameSnapshot
     /// would leave a <c>CAurTexture</c> queued on its <c>RefreshTextures</c> list.</summary>
     internal static int OwnNoise()
     {
+        if (HeldInputs.S.Noise != 0) return HeldInputs.S.Noise;
         if (!_ownNoiseAsked) { _ownNoiseAsked = true; _ownNoise = Db.TexRegistry.Acquire(NoiseResref); }
         return Db.TexRegistry.TryResident(_ownNoise, out uint name, out _) ? (int)name : 0;
     }

@@ -66,7 +66,7 @@ fn build(
     }
     let used = bindings(&spirv);
     t.opaques.retain(|o| o.set != 0 || used.contains(&shifted(o)));
-    let (layout, group) = (Layout::of(&t, &spirv), local_size(&t.cs));
+    let (layout, group) = (Layout::of(&t.loose, &spirv), local_size(&t.cs));
     let pipe = make(&Offer { label: p.what, a: &spirv, b: &[], declares: &t, layout: &layout, last: true }).ok_or(None)?;
     Ok(Made { pipe, declares: t, layout, group })
 }

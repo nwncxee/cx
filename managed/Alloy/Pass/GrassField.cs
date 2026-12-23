@@ -518,20 +518,24 @@ internal static unsafe partial class GrassField
         }
     }
 
-    /// <summary>The scatter's terms but its pass switch (<c>uClamp</c>), into the open loose block.</summary>
-    private static void ScatterTerms(in ScatterLoc l, ReadOnlySpan<Vector4> planes, Vector3* eye, float fadeFrom, float farDist, in Vector3 pw)
+    /// <summary>The scatter's terms under camera <paramref name="vp"/>, but its pass switch
+    /// (<see cref="RustAlloyGrassScatterTerms.Clamp"/>).</summary>
+    internal static RustAlloyGrassScatterTerms VkScatterTerms(in Matrix4x4 vp)
     {
-        LooseBlock.SetEach(l.Planes, 4, MemoryMarshal.Cast<Vector4, float>(planes));
-        LooseBlock.Set(l.Eye, *eye);
-        LooseBlock.Set(l.Lod, Grass.Lod.V, Grass.LodMin.V, Grass.LodWidth.V, Grass.LodHeight.V);
-        LooseBlock.Set(l.Fade, fadeFrom, farDist);
-        LooseBlock.Set(l.SnowThin, SnowThinShare(Weather.Snow, Weather.CurrentKind == Weather.Kind.Snow ? Weather.Density : 0f));
-        LooseBlock.Set(l.Near, Grass.BladeLod.V);
-        LooseBlock.Set(l.Clump, ClumpCell, Grass.Clump.V);
-        LooseBlock.Set(l.CardKeep, 1f / MathF.Max(BladeMul, 1f));
-        LooseBlock.Set(l.BladeCap, _bladeNear, _bladeFar);
-        LooseBlock.Set(l.PushWindow, pw);
+        FramePlan p = _vkg.Plan;
+        var t = new RustAlloyGrassScatterTerms
+        {
+            Lod = new Vector4(Grass.Lod.V, Grass.LodMin.V, Grass.LodWidth.V, Grass.LodHeight.V), Eye = p.Eye, PushWindow = PushWindow,
+            Fade = new Vector2(p.Near, p.Far), Clump = new Vector2(ClumpCell, Grass.Clump.V), BladeCap = new Int2(_bladeNear, _bladeFar),
+            SnowThin = SnowThinShare(Weather.Snow, Weather.CurrentKind == Weather.Kind.Snow ? Weather.Density : 0f),
+            Near = Grass.BladeLod.V, CardKeep = 1f / MathF.Max(BladeMul, 1f),
+        };
+        Frustum(in vp, t.Planes);
+        return t;
     }
+
+    /// <summary>The push field's world origin, and its uv a world unit.</summary>
+    private static Vector3 PushWindow => new(_pushOriginX, _pushOriginY, _pushPerUnit / PushRes);
 
     /// <summary>World size of a clump cell: procedural blades inside one share a lean and a height.</summary>
     private const float ClumpCell = 0.6f;
@@ -543,25 +547,40 @@ internal static unsafe partial class GrassField
         return MathF.Sqrt(dx * dx + dy * dy + dz * dz);
     }
 
-    /// <summary>Everything a colour program reads beyond the shared terms: the light rig, the sun cascades,
-    /// the local cubes, the ground copy.</summary>
-    private static void ColourUniforms(in Loc loc, in AlloyRenderer.FeatLoc feat, Matrix4x4* vp, Vector3* eye,
-                                       float nearDist, float farDist, in Vector3 pw, int* viewport, float near, float far,
-                                       bool lightingOn, bool ground)
+    /// <summary>Everything a colour program reads: the shared terms, the light rig, the weather's surface, the sky's map, the ground
+    /// copy; the cards' own two when <paramref name="cards"/>, the fringe blended when <paramref name="soft"/> (the prepass laid
+    /// the core's depth).</summary>
+    internal static RustAlloyGrassTerms VkColourTerms(in Matrix4x4 vp, bool lightingOn, bool ground, bool cards, bool soft)
     {
-        SharedUniforms(in loc, in feat, vp, eye, nearDist, farDist, false, pw, viewport, vlit: Grass.VLight.V && lightingOn);
-        LooseBlock.Set(loc.Shade, Grass.Shade.V);
-        LooseBlock.Set(loc.Viz, AlloyRenderer._lightViz);
-        LooseBlock.Set(loc.Lit, lightingOn ? 1 : 0);
-        LooseBlock.Set(loc.RootAo, Grass.RootAo.V);
-        LooseBlock.Set(loc.GroundTint, Grass.GTint.V);
-        LooseBlock.Set(loc.GroundOn, ground ? 1 : 0);
-        LooseBlock.Set(loc.Look, Grass.Backlight.V, Grass.Sheen.V, Weather.WetShown, Weather.WetDark.V);
-        Weather.UploadMap(loc.WxMapXf, loc.WxMapP, false);
-        Weather.UploadGrassEdge(loc.CoverVp, loc.CoverLayer, loc.WxEdge, loc.WxCache);
-        Weather.BindEsm(loc.CoverEsm, false);
-        SkyView.UploadLit(loc.SkyVp, loc.SkyTerm, capturing: false);
-        AlloyRenderer.BindPass(loc.CubeCount, viewport, near, far);
+        RustAlloyGrassTerms t = SharedTerms(in vp, vlit: Grass.VLight.V && lightingOn, ground, still: false);
+        t.Has = RustAlloyGrassTerms.Coloured;
+        (t.Shade, t.RootAo, t.GroundTint) = (Grass.Shade.V, Grass.RootAo.V, Grass.GTint.V);
+        (t.Viz, t.Lit) = (AlloyRenderer._lightViz, lightingOn ? 1 : 0);
+        t.Look = new Vector4(Grass.Backlight.V, Grass.Sheen.V, Weather.WetShown, Weather.WetDark.V);
+        if (cards) (t.SoftEdge, t.GroundViz) = (soft ? 1 : 0, Grass.GViz.V);
+        Weather.GrassTerms(ref t);
+        SkyView.LitTerms(AlloyRenderer.VkSkyMap, capturing: false, out t.SkyVp, out t.SkyTerm);
+        return t;
+    }
+
+    /// <summary>A depth stage's terms: the shared ones under no light rig, then the draw's own -- a <paramref name="cast"/> view
+    /// widens the blades, skips the keyhole and holds the dither still (a cascade is held across frames); the prepass lays the
+    /// core alone when the fringe blends (<paramref name="soft"/>).</summary>
+    internal static RustAlloyGrassTerms VkDepthTerms(in Matrix4x4 vp, bool cast, bool soft, bool ground)
+    {
+        RustAlloyGrassTerms t = SharedTerms(in vp, vlit: false, ground, still: cast);
+        (t.Cast, t.SoftEdge) = (cast ? 1 : 0, soft ? 1 : 0);
+        return t;
+    }
+
+    /// <summary>The velocity's terms: a depth stage's, and last frame's camera <paramref name="prevVp"/> and clock.</summary>
+    internal static RustAlloyGrassTerms VkMotionTerms(in Matrix4x4 vp, in Matrix4x4 prevVp, Vector2 size, bool soft, bool ground)
+    {
+        RustAlloyGrassTerms t = VkDepthTerms(in vp, cast: false, soft, ground);
+        t.Has = RustAlloyGrassTerms.Moves;
+        (t.PrevVp, t.PrevTime, t.GustPrev) = (prevVp, MotionVectors.FieldPrevClock, AirScene.GustPrevUniform);
+        (t.Jitter, t.Size) = (new Vector2(PostChain.JitterX, PostChain.JitterY), size);
+        return t;
     }
 
     /// <summary>Share of the blades gone by rank: the cover's thinning, or while snow falls the
@@ -569,32 +588,21 @@ internal static unsafe partial class GrassField
     internal static float SnowThinShare(float cover, float falling)
         => RustHost.P18EnvGrassSnowThinShare(cover, falling, Grass.SnowThin.V, Grass.SnowFall.V);
 
-    /// <summary>The uniforms both grass programs read: camera, ladder, fade, wind, push map, feature terms.</summary>
-    private static void SharedUniforms(in Loc loc, in AlloyRenderer.FeatLoc feat, Matrix4x4* vp, Vector3* eye,
-                                       float nearDist, float farDist, bool msaa, in Vector3 pw, int* viewport, bool vlit)
+    /// <summary>What every grass program reads: camera, ladder, fade, wind, push map. The dither moves with the frame while the
+    /// temporal pass reconstructs from it, unless <paramref name="still"/>.</summary>
+    private static RustAlloyGrassTerms SharedTerms(in Matrix4x4 vp, bool vlit, bool ground, bool still)
     {
-        LooseBlock.Set(loc.Vp, *vp);
-        LooseBlock.Set(loc.Tuft, (float)Grass.Tuft.V);   // a float member: the int knob must not land as its bit pattern
-        LooseBlock.Set(loc.Width, Grass.Width.V);
-        LooseBlock.Set(loc.VLit, vlit ? 1 : 0);   // the depth program never lights: its vertex stage skips the rig
-        LooseBlock.Set(loc.Cast, 0);
-        LooseBlock.Set(loc.CastWidth, Grass.CastWidth.V);
-        // the snow on the ground (Weather's integrator) thins the field by rank and winters the survivors
-        LooseBlock.Set(loc.Snow, SnowThinShare(Weather.Snow, Weather.CurrentKind == Weather.Kind.Snow ? Weather.Density : 0f), Weather.Snow * Grass.SnowLook.V);
-        LooseBlock.Set(loc.Eye, *eye);
-        LooseBlock.Set(loc.Fade, nearDist, farDist);
-        LooseBlock.Set(loc.Frame, PostChain.TaaOn ? AlloyRenderer.FrameSeq & 63 : 0);
-        LooseBlock.Set(loc.Lod, Grass.Lod.V, Grass.LodMin.V, Grass.LodWidth.V, Grass.LodHeight.V);
-        LooseBlock.Set(loc.Tex, 0);
-        LooseBlock.Set(loc.WindGain, Grass.Wind.V);
-        LooseBlock.Set(loc.WindSpeed, Grass.WindSpeed.V);
-        LooseBlock.Set(loc.AirGust, AirScene.GustUniform);
-        LooseBlock.Set(loc.Msaa, msaa ? 1 : 0);
-        LooseBlock.Set(loc.Edge, MathF.Max(Grass.Edge.V, 0.01f));
-        LooseBlock.Set(loc.PushTex, (int)PushUnit);
-        LooseBlock.Set(loc.PushGain, Grass.Push.V);
-        LooseBlock.Set(loc.PushWindow, pw);
-        AlloyRenderer.UploadFeatureTerms(feat, viewport);
+        FramePlan p = _vkg.Plan;
+        return new RustAlloyGrassTerms
+        {
+            Vp = vp, Tuft = Grass.Tuft.V, Width = Grass.Width.V, CastWidth = Grass.CastWidth.V, VertexLit = vlit ? 1 : 0,
+            // the snow on the ground (Weather's integrator) thins the field by rank and winters the survivors
+            Snow = new Vector2(SnowThinShare(Weather.Snow, Weather.CurrentKind == Weather.Kind.Snow ? Weather.Density : 0f), Weather.Snow * Grass.SnowLook.V),
+            Fade = new Vector2(p.Near, p.Far), Frame = !still && PostChain.TaaOn ? AlloyRenderer.FrameSeq & 63 : 0,
+            Lod = new Vector4(Grass.Lod.V, Grass.LodMin.V, Grass.LodWidth.V, Grass.LodHeight.V),
+            WindGain = Grass.Wind.V, WindSpeed = Grass.WindSpeed.V, Gust = AirScene.GustUniform, Edge = MathF.Max(Grass.Edge.V, 0.01f),
+            PushGain = Grass.Push.V, PushWindow = PushWindow, GroundOn = ground ? 1 : 0,
+        };
     }
 
     // ---- the distance ladder (#355) ----------------------------------------------------------

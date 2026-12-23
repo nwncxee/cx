@@ -64,22 +64,11 @@ public sealed unsafe partial class AlloyRenderer
     /// <summary>The velocity arm's loose block: the camera the colour pass drew with, last frame's view-projection, the
     /// jitter and the render size, and the additive switch that picks the coverage rule.</summary>
     private static int VkPartMotionBlock(VkPartState s, VkProg p, bool additive, in Matrix4x4 prevVp, int w, int h)
-    {
-        Array.Clear(p.Block);
-        LooseBlock.Capture(p.Members, p.Block);
-        try
+        => VkEffect(p, new RustAlloyParticleMotionTerms
         {
-            LooseBlock.Set(s.MView, s.DrewView);
-            LooseBlock.Set(s.MProj, s.DrewProj);
-            LooseBlock.Set(s.MEye, [s.DrewEye.X, s.DrewEye.Y, s.DrewEye.Z]);
-            LooseBlock.Set(s.MAdd, additive ? 1 : 0);
-            LooseBlock.Set(s.MPrevVp, prevVp);
-            LooseBlock.Set(s.MJitter, [PostChain.JitterX, PostChain.JitterY]);
-            LooseBlock.Set(s.MSize, [(float)w, h]);
-        }
-        finally { LooseBlock.EndCapture(); }
-        return VkArena(p.Block);
-    }
+            View = s.DrewView, Proj = s.DrewProj, Eye = s.DrewEye, Additive = additive ? 1 : 0, PrevVp = prevVp,
+            Jitter = new(PostChain.JitterX, PostChain.JitterY), Size = new(w, h),
+        });
 
     /// <summary>The velocity program and its pipeline (the world pass's), made once per device; refused, particles keep the
     /// field of what stands behind them this session, said once.</summary>
@@ -90,13 +79,6 @@ public sealed unsafe partial class AlloyRenderer
         VkProg? p = VkGet(vk, ProgEffect.ParticleMotion);
         if (p != null)
         {
-            VkPartState t = s;
-            LooseBlock.Resolve(p.Names, () =>
-            {
-                t.MView = LooseBlock.Loc("uView"); t.MProj = LooseBlock.Loc("uProj"); t.MEye = LooseBlock.Loc("uEye");
-                t.MAdd = LooseBlock.Loc("uAdditive"); t.MPrevVp = LooseBlock.Loc("uPrevVP");
-                t.MJitter = LooseBlock.Loc("uJitter"); t.MSize = LooseBlock.Loc("uSize");
-            });
             s.MTexSlot = VkPartSlot(p, "uTex");
             if (!VkWorldPlainPipeline(vk, p, false, VkTargets.Velocity)) { VkProgFree(vk, p); p = null; }
         }

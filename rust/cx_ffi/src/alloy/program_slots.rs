@@ -90,7 +90,7 @@ fn slot_out(d: loads::Loaded, hosted: bool) -> (u32, ProgOut) {
 }
 
 /// A loose block as [`ProgOut::layout`] has one.
-pub(super) fn layout_buf(l: &dispatch::Layout) -> P16GlslBuf {
+fn layout_buf(l: &dispatch::Layout) -> P16GlslBuf {
     if l.bytes == 0 {
         return P16GlslBuf::default();
     }

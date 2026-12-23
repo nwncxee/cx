@@ -1,22 +1,22 @@
 //! The colour-pass machinery a Rust pass draws world geometry with: the shim's colour programs and their
-//! pipelines ([`program`]), the frame's uniform arena ([`arena`]), the shared bind plan and the frame's
+//! pipelines ([`program`]), the frame's uniform arena ([`crate::frame::arena`]), the shared bind plan and the frame's
 //! resources ([`plan`]), and the draw recorder ([`draw`]).
 //!
 //! # What stays in the shim, and the seam
 //!
-//! - **Programs.** Their texts and modules are Rust's ([`crate::programs::graphics`]); the program's loose block
-//!   (`VkProg.Block`, filled through `LooseBlock`) stays in the shim until what fills it moves. The shim registers a
-//!   built program once ([`ColourState::add`], C# `AlloyRenderer.VkRustProg`) and removes it in `VkProgFree`; Rust owns
-//!   its pipelines from then.
-//! - **Bind plan.** `VkBindPlan.Build` still reads the reflected declarations, once per program; the plan reaches
-//!   Rust as numbers ([`PlanEntry`]) when the program is registered, so the C# and Rust binds never disagree.
+//! - **Programs.** Their texts and modules are Rust's ([`crate::programs::graphics`]), and their loose blocks are
+//!   filled here ([`crate::frame::fill`], [`crate::frame::effect`]) from terms the shim gathers. The shim has a
+//!   built program registered once ([`program::register`], C# `AlloyRenderer.VkRustProg`) and removes it in `VkProgFree`;
+//!   its pipelines are here from then.
+//! - **Bind plan.** Built from the program's declarations ([`declared`]). The shim is handed the same entries with the
+//!   declarations, so its binds and these never disagree.
 //! - **Frame resources.** The images and buffers a frame binds by kind live in C# subsystems not yet ported (the
 //!   shadow maps, the probe, water, fluid, the lightmap pages). The shim fills [`FrameBinds`] once per pass call
 //!   with the kinds that call's programs read (`AlloyRenderer.VkRustBinds`), and resolves what only a draw knows
-//!   (its engine texture units, its diffuse, a page by name, a hosted stage's images) into the draw's [`Own`]
+//!   (its textures by the engine's name, a page by name, a hosted stage's images) into the draw's [`Own`]
 //!   lists. Both cross with the one record call: no crossing per draw.
-//! - **Arena.** The bytes and the buffer stay the shim's (C# passes stage into them too); a call borrows them
-//!   ([`ArenaView`]) and answers how far it staged.
+//! - **Arena.** The bytes, the buffer and its rules are Rust's ([`crate::frame::arena`]); the shim reads the head it is lent and
+//!   appends through a call. A record names where the range it uploads starts, and stages past it.
 //!
 //! # Drawing with it (the how-to)
 //!
@@ -34,17 +34,16 @@
 //!    The recorder drops a repeated pipeline, vertex buffer or identical push; the draw is
 //!    [`Draw::Indexed`] or [`Draw::Indirect`] (with a count buffer when `count` is not null).
 //!
-//! The shim's side (`AlloyRenderer.VkRustColour.cs`): `VkRustProg` registers each program it hands over,
-//! `VkRustRead` gathers what the call's programs read, `VkRustStage` stages the pass and engine blocks before the
-//! arena is lent, `VkRustBinds` fills [`FrameBinds`] and `VkRustOwn` lists a draw's own images. The bridge lends
-//! the arena as [`ArenaView`] from the `ArenaUsed` it had before staging, and writes `used` back.
+//! The shim's side (`AlloyRenderer.VkRustColour.cs`): `VkRustProg` registers each program it draws with,
+//! [`Reads`] or'ed over the call's programs say what it reads, `VkRustStage` stages the pass and engine blocks before the
+//! arena is lent, `VkRustBinds` fills [`FrameBinds`] and `VkRustOwn` lists a draw's own images (its textures go as names). The bridge hands
+//! a record the arena's end as it was before staging, where the record's upload starts.
 //!
 //! **Porting the layered caster loop** (`CasterPass.Vk.cs` `VkDrawLayered`/`VkCastBind`): one render pass per
 //! view chunk, opened with [`Recorder::open`] with no colours and the shadow array's depth at layer `-1` (every
 //! layer, the stage picks its view), `LoadOp::Load`/`StoreOp::Store`; the pipeline's [`PipeState`] has no
 //! colour target (`targets.color_count` 0, depth `D32F`), cull none and `depth_clamp` for a directional view.
-//! Register the plain and masked depth programs (and each content caster twin) through [`ColourState::add`]
-//! with their reflected plans; their `ViewTbl` storage is not a frame kind, so it goes in [`Own::storage`]
+//! Register the plain and masked depth programs (and each content caster twin) through [`program::register`]; their `ViewTbl` storage is not a frame kind, so it goes in [`Own::storage`]
 //! (the gather's views buffer), and the cut block is the `loose` binding handed straight to
 //! [`plan::resolve`] (the cut buffer at `cut * stride`), not staged. Per batch: the push at `CutPushAt` (four
 //! bytes, the cut) and one [`Draw::Indirect`] from the gather's layer commands at
@@ -52,7 +51,7 @@
 //! gather dispatch that fills those buffers must be recorded before the render pass opens (it is a compute
 //! dispatch), so the chunk loop stays one Rust record per chunk, or the gather moves into the same record.
 
-pub mod arena;
+pub mod declared;
 pub mod draw;
 pub mod plan;
 pub mod program;
@@ -60,10 +59,11 @@ pub mod program;
 #[cfg(test)]
 mod tests;
 
-pub use arena::{Arena, ArenaView};
+pub use crate::frame::arena::Arena;
+pub use declared::Reads;
 pub use draw::{Draw, Recorder};
-pub use plan::{FrameBinds, Missing, Own, PlanEntry, SetScratch};
-pub use program::{COLOUR, ColourState, PipeState, ProgHandle};
+pub use plan::{FrameBinds, Missing, Names, Own, PlanEntry, SetScratch};
+pub use program::{Ahead, COLOUR, ColourState, PipeState, ProgHandle, Stages};
 
 use cx_vk::types::BlendFactor;
 

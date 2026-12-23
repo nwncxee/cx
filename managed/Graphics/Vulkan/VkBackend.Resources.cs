@@ -47,6 +47,7 @@ internal sealed unsafe partial class VkBackend
     public BufferId CreateBuffer(in BufferDesc d)
     {
         if (!OnThread("CreateBuffer")) return default;
+        if (Fake != null) return new BufferId(Fake.Make(d.Label));
         var f = new BufferDescFfi { Bytes = d.Bytes, Usage = (byte)d.Use, Memory = (byte)d.Memory };
         byte[] label = Bytes(d.Label);
         uint id;
@@ -61,6 +62,7 @@ internal sealed unsafe partial class VkBackend
     public ImageId CreateImage(in ImageDesc d)
     {
         if (!OnThread("CreateImage")) return default;
+        if (Fake != null) return new ImageId(Fake.Make(d.Label));
         ImageDescFfi f = Ffi(d);
         byte[] label = Bytes(d.Label), alias = Bytes(d.Alias);
         long bytes = ImageBytes(d);
@@ -121,6 +123,7 @@ internal sealed unsafe partial class VkBackend
     public SamplerId CreateSampler(in SamplerDesc d)
     {
         if (!OnThread("CreateSampler")) return default;
+        if (Fake != null) return new SamplerId(Fake.Make(FakeName(in d)));
         var f = new SamplerDescFfi
         {
             Min = (byte)d.Min, Mag = (byte)d.Mag, Mip = (byte)d.Mip, Wrap = (byte)d.Wrap,
@@ -162,6 +165,7 @@ internal sealed unsafe partial class VkBackend
     internal PipelineId CreateCompute(byte[] spirv, string label)
     {
         if (!OnThread("CreateCompute")) return default;
+        if (Fake != null) return new PipelineId(Fake.Make(label));
         byte[] l = Bytes(label);
         fixed (byte* s = spirv) fixed (byte* lp = l)
             return new PipelineId(cxrs_vk_pipe_create_compute_spirv(_dev, s, (nuint)spirv.Length, lp, (nuint)l.Length));
@@ -171,6 +175,7 @@ internal sealed unsafe partial class VkBackend
     internal VertexLayoutId CreateVertexLayout(in VertexLayoutDesc d)
     {
         if (!OnThread("CreateVertexLayout")) return default;
+        if (Fake != null) return new VertexLayoutId(Fake.Make(d.Label));
         VertexAttrib[] a = d.Attribs ?? [];
         Span<VertexAttribFfi> f = a.Length <= 16 ? stackalloc VertexAttribFfi[a.Length] : new VertexAttribFfi[a.Length];
         for (int i = 0; i < a.Length; i++)
@@ -186,6 +191,7 @@ internal sealed unsafe partial class VkBackend
     public PipelineId CreatePipeline(in PipelineDesc d)
     {
         if (!OnThread("CreatePipeline")) return default;
+        if (Fake != null) return new PipelineId(Fake.Make(d.Label));
         PipelineDescFfi f = Ffi(d);
         byte[] l = Bytes(d.Label ?? "pipeline");
         uint id;
@@ -200,6 +206,7 @@ internal sealed unsafe partial class VkBackend
     {
         ready = default;
         if (!OnThread("CreatePipelineAsync")) return false;
+        if (Fake != null) { ready = new PipelineId(Fake.Make(d.Label)); return true; }
         PipelineDescFfi f = Ffi(d);
         byte[] l = Bytes(d.Label ?? "pipeline");
         uint id = 0;
@@ -243,17 +250,17 @@ internal sealed unsafe partial class VkBackend
         return f;
     }
 
-    public void Destroy(BufferId b) { if (!b.IsNull && OnThread("Destroy")) cxrs_vk_buf_destroy(_dev, b.Value); }
+    public void Destroy(BufferId b) { if (!b.IsNull && Fake == null && OnThread("Destroy")) cxrs_vk_buf_destroy(_dev, b.Value); }
 
     public void Destroy(ImageId i)
     {
-        if (i.IsNull || !OnThread("Destroy")) return;
+        if (i.IsNull || Fake != null || !OnThread("Destroy")) return;
         cxrs_vk_img_destroy(_dev, i.Value);
     }
 
-    public void Destroy(SamplerId s) { if (!s.IsNull && OnThread("Destroy")) cxrs_vk_smp_destroy(_dev, s.Value); }
-    public void Destroy(ShaderId s) { if (!s.IsNull && OnThread("Destroy")) cxrs_vk_shd_destroy(_dev, s.Value); }
-    public void Destroy(PipelineId p) { if (!p.IsNull && OnThread("Destroy")) cxrs_vk_pipe_destroy(_dev, p.Value); }
+    public void Destroy(SamplerId s) { if (!s.IsNull && Fake == null && OnThread("Destroy")) cxrs_vk_smp_destroy(_dev, s.Value); }
+    public void Destroy(ShaderId s) { if (!s.IsNull && Fake == null && OnThread("Destroy")) cxrs_vk_shd_destroy(_dev, s.Value); }
+    public void Destroy(PipelineId p) { if (!p.IsNull && Fake == null && OnThread("Destroy")) cxrs_vk_pipe_destroy(_dev, p.Value); }
 
     /// <summary>Free <paramref name="i"/> and its bindless seat <paramref name="h"/> now, not after the frames in
     /// flight: for an image the GPU has never been handed.</summary>
@@ -267,12 +274,14 @@ internal sealed unsafe partial class VkBackend
     internal bool Upload(ImageId i, int mip, int layer, ReadOnlySpan<byte> bytes)
     {
         if (!OnThread("Upload")) return false;
+        if (Fake != null) return true;
         fixed (byte* p = bytes) return Ok(cxrs_vk_img_upload(_dev, i.Value, mip, layer, p, (nuint)bytes.Length));
     }
 
     internal bool Upload(BufferId b, long offset, ReadOnlySpan<byte> bytes)
     {
         if (!OnThread("Upload")) return false;
+        if (Fake != null) return true;
         fixed (byte* p = bytes) return Ok(cxrs_vk_buf_upload(_dev, b.Value, offset, p, (nuint)bytes.Length));
     }
 

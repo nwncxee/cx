@@ -99,27 +99,13 @@ public static unsafe partial class RustHost
     internal static bool P16BoundsInWords(long at, long bytes, long size)
         => cxrs_p16_bounds_in_words_i64(at, bytes, size) != 0;
 
-    // ---- 2. LooseBlock ----
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
-    private static extern int cxrs_p16_loose_block_align(int bytes);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
-    private static extern int cxrs_p16_loose_member_span(
-        int offset, int bytes, int stride, int elem, int writeBytes, int blockLen);
+    // ---- 2. Loose uniform blocks ----
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern byte cxrs_p16_loose_is_int_kind(byte* tyPtr, nuint tyLen);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
     private static extern int cxrs_p16_loose_array_stride(int size, int count);
-
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    internal static int P16LooseBlockAlign(int bytes) => cxrs_p16_loose_block_align(bytes);
-
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    internal static int P16LooseMemberSpan(int offset, int bytes, int stride, int elem, int writeBytes, int blockLen)
-        => cxrs_p16_loose_member_span(offset, bytes, stride, elem, writeBytes, blockLen);
 
     internal static bool P16LooseIsIntKind(string type)
     {
@@ -302,6 +288,14 @@ public static unsafe partial class RustHost
             pos += 4;
             for (int i = 0; i < initCount && pos < packed.Length; i++)
                 r.Initializers.Add(ReadPackStr(packed, ref pos));
+        }
+        int reads = Unsafe.SizeOf<RustAlloyReads>();
+        if (pos + reads + 4 <= packed.Length)
+        {
+            r.Reads = MemoryMarshal.Read<RustAlloyReads>(packed.AsSpan(pos));
+            pos += reads;
+            int len = (int)ReadPackU32(packed, ref pos) * Unsafe.SizeOf<RustAlloyPlanEntry>();
+            if (len <= packed.Length - pos) r.Plan = MemoryMarshal.Cast<byte, RustAlloyPlanEntry>(packed.AsSpan(pos, len)).ToArray();
         }
         return r;
     }

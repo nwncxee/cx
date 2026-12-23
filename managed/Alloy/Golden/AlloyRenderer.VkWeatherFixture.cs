@@ -64,19 +64,16 @@ public sealed unsafe partial class AlloyRenderer
     }
 
     /// <summary>Everything the fixture's own <see cref="VkWxState"/> made on <paramref name="vk"/>: each program's shaders
-    /// and pipelines on either path (the world pass's go with their program). The cull's stage and buffers are Rust's,
-    /// the live pass's too, and stay.</summary>
+    /// on either path; their pipelines go with them. The cull's stage and buffers are Rust's, the live pass's too, and
+    /// stay.</summary>
     private static void VkWxFixtureFree(VkBackend vk, VkWxState s)
     {
         foreach (VkProg? p in s.Prog) VkProgFree(vk, p);
-        if (s.MeshState is not { } m) return;
-        foreach (PipelineId pipe in m.Pipe) vk.Destroy(pipe);
-        foreach (PipelineId pipe in m.LatePipe) vk.Destroy(pipe);
-        foreach (VkProg? p in m.Prog) VkProgFree(vk, p);
+        if (s.MeshState is { } m) foreach (VkProg? p in m.Prog) VkProgFree(vk, p);
     }
 
-    /// <summary>The fixture's one frame: the field into <paramref name="col"/> (and the compute path's mask into
-    /// <paramref name="react"/>) over a far depth, its alpha read back.</summary>
+    /// <summary>The fixture's one frame: the field into <paramref name="col"/> and its mask into
+    /// <paramref name="react"/> over a far depth, its alpha read back.</summary>
     private static float[]? VkWxFixtureDraw(VkBackend vk, VkColourState c, VkWxState s, Weather.WxPath path, int k, int kind,
                                             ImageId col, ImageId react, ImageId cover, BufferId rb, ExtenderLog log)
     {
@@ -101,27 +98,18 @@ public sealed unsafe partial class AlloyRenderer
         ReadOnlySpan<ImageId> read = [c.DepthRead, cover];
         cl.ReadImages(read);
         var depth = new DepthAttachment(c.Depth, 0, 0, LoadOp.Load, StoreOp.Store, WorldDepth.Clear);
-        if (path == Weather.WxPath.Mesh)
-        {
-            CommandList side = new("golden weather draw", 1 << 14, log);
-            side.SetViewport(0, 0, n, n);
-            if (!VkWxMeshDraw(vk, side, s, c, k, kind, kind == 3 ? drips : fall, false, &view, &proj, viewport, 0.1f, 100f, false, log, own))
-                return null;
-            ReadOnlySpan<ColorAttachment> colors = [new(col, 0, 0, LoadOp.Clear, StoreOp.Store, default)];
-            VkFlushPass(cl, side, 0, new RenderPassDesc(colors, depth));
-        }
-        else
-        {
-            // the live pass's own world kind, its colour and mask
-            VkWorldBegin(WorldKindWeather);
-            bool ok = VkWxCull(cl, s, c, kind == 3 ? 1 : kind, fall, drips, 0f, view, proj, viewport, 0.1f, 100f, false, out bool culled, own)
-                      && culled && VkWxDraw(s, k, kind, kind == 3 ? 1 : 0, view, proj, viewport, 0.1f, 100f, false, false, own);
-            ReadOnlySpan<ColorAttachment> colors = [new(col, 0, 0, LoadOp.Clear, StoreOp.Store, default),
-                                                    new(react, 0, 0, LoadOp.Clear, StoreOp.Store, default)];
-            if (!ok || _vkWorld.NBatches == 0
-                || !VkWorldFlush(cl, c, 0, colors, in depth, n, n, indirect: false, phase: 0, writesDepth: false, commands: s.Cmd))
-                return null;
-        }
+        // the live pass's own world kind, its colour and mask
+        VkWorldBegin(WorldKindWeather);
+        bool culled = true;
+        bool ok = path == Weather.WxPath.Mesh
+            ? VkWxMeshDraw(s, k, kind, VkWxFixtureCount, view, proj, viewport, 0.1f, 100f, false, false, own)
+            : VkWxCull(cl, s, c, kind == 3 ? 1 : kind, fall, drips, 0f, view, proj, viewport, 0.1f, 100f, false, out culled, own)
+              && culled && VkWxDraw(s, k, kind, kind == 3 ? 1 : 0, view, proj, viewport, 0.1f, 100f, false, false, own);
+        ReadOnlySpan<ColorAttachment> colors = [new(col, 0, 0, LoadOp.Clear, StoreOp.Store, default),
+                                                new(react, 0, 0, LoadOp.Clear, StoreOp.Store, default)];
+        if (!ok || _vkWorld.NBatches == 0
+            || !VkWorldFlush(cl, c, 0, colors, in depth, n, n, indirect: false, phase: 0, writesDepth: false, commands: s.Cmd))
+            return null;
         cl.CopyImageToBuffer(new CopyToBufferCmd(col, new ImageRegion(0, 0, 0, 0), n, n, rb, 0));
         var bytes = new byte[n * n * 8];
         if (!vk.Submit(cl) || !vk.ReadBack(rb, bytes)) return null;

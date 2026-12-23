@@ -4,15 +4,40 @@ using CX.Rhi;
 
 namespace CX.Framework;
 
-/// <summary>One set-0 declaration of a colour program, matching <c>cx_alloy::colour::PlanEntry</c> (8 bytes): its
+/// <summary>One set-0 declaration of a colour program, matching <c>cx_alloy::colour::PlanEntry</c> (12 bytes): its
 /// binding, class (0 uniform, 1 storage, 2 storage image, 3 sampled), kind within the class (the shim's
 /// <c>VkUboKind</c> / <c>VkSsboKind</c> / <c>DecalImage</c> / <c>VkSampledKind</c>, same order), its type's stand-in
-/// (<c>VkStandInKind</c>) and flags (1: a <c>*Shadow</c> type).</summary>
+/// (<c>VkStandInKind</c>), flags (1: a <c>*Shadow</c> type), the engine unit of a <c>texUnit</c><i>n</i>, and which of the
+/// program's declarations (<see cref="VkProgramText.Opaques"/>) it is.</summary>
 [StructLayout(LayoutKind.Sequential)]
 internal struct RustAlloyPlanEntry
 {
     public uint Binding;
     public byte Class, Kind, StandIn, Flags;
+    public ushort Unit, Decl;
+
+    public const byte Uniform = 0, Storage = 1, Image = 2, Sampled = 3;
+    public const byte Shadow = 1;
+}
+
+/// <summary>The kinds a program's plan reads, a bit each (a call's programs or'ed together), matching
+/// <c>cx_alloy::colour::Reads</c> (24 bytes).</summary>
+[StructLayout(LayoutKind.Sequential)]
+internal struct RustAlloyReads
+{
+    public ulong Sampled;
+    public uint Ubo, Ssbo;
+    /// <summary>1 when a program reads a storage image.</summary>
+    public uint Images;
+    private uint _pad;
+
+    public void Add(in RustAlloyReads o)
+    {
+        Sampled |= o.Sampled;
+        Ubo |= o.Ubo;
+        Ssbo |= o.Ssbo;
+        Images |= o.Images;
+    }
 }
 
 /// <summary>The frame's uniform blocks by <c>VkUboKind</c>.</summary>
@@ -47,23 +72,14 @@ internal struct RustAlloyFrameBinds
     private uint _pad;
 }
 
-/// <summary>The frame's uniform arena lent to one record, matching <c>cx_alloy::colour::ArenaView</c> (32 bytes):
-/// the record stages its blocks from <c>Used</c> and uploads <c>[From, Used)</c>; <c>Used</c> comes back past them.</summary>
-[StructLayout(LayoutKind.Sequential)]
-internal unsafe struct RustAlloyArena
-{
-    public byte* Bytes;
-    public int Cap, From, Used, Align;
-    public BufferId Buffer;
-    private uint _pad;
-}
-
 /// <summary>The colour machinery's exports (<c>rust/cx_ffi/src/alloy/pass_colour.rs</c>). Game thread only.</summary>
 public static unsafe partial class RustHost
 {
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    internal static extern ulong cxrs_alloy_colour_prog_add(nint dev, uint vs, uint fs, RustAlloyPlanEntry* plan, nuint n,
-                                                            byte* label, nuint labelLen);
+    internal static extern ulong cxrs_alloy_colour_prog_add(nint dev, ulong handle);
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern nuint cxrs_alloy_colour_own(RustAlloyPlanEntry* plan, nuint nPlan, int* units, nuint nUnits, ImageBinding* own, nuint nOwn,
+                                                       ImageBinding* output, nuint cap);
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     internal static extern byte cxrs_alloy_colour_prog_remove(nint dev, ulong h);
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]

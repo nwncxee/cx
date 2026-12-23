@@ -66,6 +66,14 @@ pub struct GlslLooseOut {
 }
 
 #[cfg_attr(verus_keep_ghost, verifier::external)]
+impl GlslLooseOut {
+    /// Its elements: the literal in [`Self::array`]'s brackets, 1 for no array.
+    pub fn count(&self) -> i32 {
+        self.array.trim_matches(['[', ']']).parse().unwrap_or(1)
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verifier::external)]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct GlslOpaqueOut {
     pub name: String,

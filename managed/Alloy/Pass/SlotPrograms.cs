@@ -165,14 +165,11 @@ internal static class SlotPrograms
 
     /// <summary>The loose block <paramref name="p"/>'s dispatch lays out for <paramref name="t"/>, what it declares; empty for
     /// none.</summary>
-    internal static (LooseBlock.Member[] Members, byte[] Block) Loose(this ProgLoaded p, VkProgramText t) => Loose(p.BlockBytes, p.Fields, t);
-
-    /// <summary>The same of a block of <paramref name="bytes"/> whose loose uniforms sit at <paramref name="fields"/>.</summary>
-    internal static (LooseBlock.Member[] Members, byte[] Block) Loose(int bytes, ProgField[] fields, VkProgramText t)
+    internal static LooseMember[] Loose(this ProgLoaded p, VkProgramText t)
     {
-        if (bytes == 0) return ([], []);
+        if (p.BlockBytes == 0) return [];
         var at = new Dictionary<string, (int Offset, int Size)>(t.Loose.Count, StringComparer.Ordinal);
-        for (int i = 0; i < t.Loose.Count; i++) at[t.Loose[i].Name] = (fields[i].Offset, fields[i].Size);
-        return (LooseBlock.Members(t.Loose, at), new byte[bytes]);
+        for (int i = 0; i < t.Loose.Count; i++) at[t.Loose[i].Name] = (p.Fields[i].Offset, p.Fields[i].Size);
+        return LooseMember.Of(t.Loose, at);
     }
 }

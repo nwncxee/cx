@@ -17,17 +17,11 @@ internal static unsafe partial class StageResources
     /// image, which half, and whether it is bound as a storage image.</summary>
     internal readonly record struct VkBind(uint Binding, int Stage, int Image, bool Prev, bool Storage);
 
-    /// <summary>One pass as a compute pipeline, its loose block and the locations its uploads write.</summary>
+    /// <summary>One pass as a compute pipeline, and which of its declarations are stage images.</summary>
     private sealed class VkPassProg
     {
-        public PipelineId Pipe;
-        public VkOpaque[] Opaques = [];
+        public AlloyRenderer.VkDefStage? Stage;
         public VkBind[] Binds = [];
-        public LooseBlock.Member[] Members = [];
-        public Dictionary<string, int> Names = new();
-        public byte[] Block = [];
-        public StageEnvLoc Env;
-        public FrameLoc Frame;
         public int Gx = 1, Gy = 1, Gz = 1;
     }
 
@@ -172,14 +166,19 @@ internal static unsafe partial class StageResources
         return new ImageBinding(b.Binding, i, v.Samplers[(im?.Mips == true ? 2 : 0) + (clamp ? 1 : 0)]);
     }
 
-    /// <summary>The frame terms (<c>cxFrame</c>, <c>cxInvVp</c> ...) into the block being captured, for a program built
-    /// from stages <paramref name="a"/> and <paramref name="b"/>. Hot.</summary>
-    internal static void VkUploadFrame(in FrameLoc loc, int a, int b, bool main)
+    /// <summary>The frame terms (<c>cxFrame</c>, <c>cxInvVp</c> ...) of a program built from stages <paramref name="a"/> and
+    /// <paramref name="b"/>, as values. Hot.</summary>
+    internal static void VkNativeTerms(int a, int b, bool main, out RustAlloyNativeTerms t)
     {
-        if (loc.Any) loc.Upload(FrameFor(a, b), main, !VkOverlay.IsNull);
+        StageFrame f = FrameFor(a, b);
+        t = new RustAlloyNativeTerms
+        {
+            InvVp = f.InvVp, PrevVp = f.PrevVp, Eye = f.Eye, Frame = f.Seq, Main = main ? 1 : 0, Fresh = f.Fresh ? 1 : 0,
+            ViewW = f.W, ViewH = f.H, Overlay = VkOverlay.IsNull ? 0 : 1,
+        };
     }
 
-    /// <summary>What <see cref="VkUploadFrame"/> writes, as values into a hosted draw's terms, marked as the native
+    /// <summary><see cref="VkNativeTerms"/> into a hosted draw's terms, marked as the native
     /// stage's. Hot.</summary>
     internal static void VkFrameTerms(int a, int b, bool main, ref RustAlloyHostTerms h)
     {
@@ -238,8 +237,7 @@ internal static unsafe partial class StageResources
         VkDropImages(vk, r);
         foreach (VkPassProg? p in r.Passes ?? [])
         {
-            if (p == null) continue;
-            vk.Destroy(p.Pipe);
+            if (p != null) AlloyRenderer.VkDefStageFree(vk, ref p.Stage);
         }
         r.Passes = null;
     }
@@ -401,51 +399,24 @@ internal static unsafe partial class StageResources
 
     private static bool VkDispatch(CommandList cl, int id, Stage s, VkStageRes r, Pass p, VkPassProg q, int* viewport)
     {
-        Array.Clear(q.Block);
-        LooseBlock.Capture(q.Members, q.Block);
-        try
-        {
-            q.Env.Upload(viewport);
-            VkUploadFrame(q.Frame, id, -1, main: true);
-        }
-        finally { LooseBlock.EndCapture(); }
-        Span<BufferBinding> ubo = stackalloc BufferBinding[4];
+        if (q.Stage is not { } st) return false;
         Span<ImageBinding> sampled = stackalloc ImageBinding[(int)VkSampledTop];
         Span<ImageBinding> images = stackalloc ImageBinding[(int)PassImgUnits];
-        int nu = 0, nt = 0, ni = 0;
-        foreach (VkOpaque o in q.Opaques)
-        {
-            if (o.Set != 0) continue;
-            switch (o.Kind)
-            {
-                // a loose block the compiler dropped is in no module: nothing to bind
-                // the sky engine's block is one buffer for the frame, packed ahead of the passes
-                case VkBindKind.UniformBlock when o.Binding == UboSlots.Sky:
-                    if (nu < ubo.Length) ubo[nu++] = new BufferBinding(o.Binding, AlloyRenderer.VkSkyBuf());
-                    break;
-                case VkBindKind.UniformBlock when o.Binding != UboSlots.Engine && q.Block.Length == 0:
-                    break;
-                case VkBindKind.UniformBlock:
-                    BufferId arena;
-                    int len, at = o.Binding == UboSlots.Engine ? AlloyRenderer.VkStageEngine(cl, out arena, out len)
-                                                               : AlloyRenderer.VkStageUniforms(cl, q.Block, out arena, out len);
-                    if (at < 0) return false;
-                    if (nu < ubo.Length) ubo[nu++] = new BufferBinding(o.Binding, arena, at, len);
-                    break;
-                case VkBindKind.StorageImage:
-                    if (ni < images.Length && VkImageFor(q.Binds, o.Binding, true) is { } w) images[ni++] = w;
-                    break;
-                case VkBindKind.Sampled:
-                    if (nt < sampled.Length)
-                        sampled[nt++] = VkImageFor(q.Binds, o.Binding, false)
-                                        ?? new ImageBinding(o.Binding, o.Type == "sampler3D" ? AlloyRenderer.VkStandIn3D : AlloyRenderer.VkStandIn2D,
-                                                            _vk.Samplers[1]);
-                    break;
-            }
-        }
-        cl.SetPipeline(q.Pipe);
+        int nt = 0, ni = 0;
+        foreach (ref readonly RustAlloyPlanEntry e in st.Declared.AsSpan())
+            if (e.Class == RustAlloyPlanEntry.Image && ni < images.Length && VkImageFor(q.Binds, e.Binding, true) is { } w) images[ni++] = w;
+            else if (e.Class == RustAlloyPlanEntry.Sampled && nt < sampled.Length)
+                sampled[nt++] = VkImageFor(q.Binds, e.Binding, false)
+                                ?? new ImageBinding(e.Binding, st.Opaques[e.Decl].Type == "sampler3D" ? AlloyRenderer.VkStandIn3D : AlloyRenderer.VkStandIn2D,
+                                                    _vk.Samplers[1]);
+        VkNativeTerms(id, -1, main: true, out RustAlloyNativeTerms native);
+        BufferBinding* ub = stackalloc BufferBinding[(int)UboSlots.Budget], sb = stackalloc BufferBinding[(int)SsboSlots.Budget];
+        ImageBinding* tb = stackalloc ImageBinding[(int)VkBackend.SampledSlots], ib = stackalloc ImageBinding[(int)VkBackend.ImageSlots];
+        RustAlloyFogBindSet set = new AlloyRenderer.VkSetRoom(ub, sb, tb, ib)[0];
+        if (!AlloyRenderer.VkStagePass(cl, st, viewport, in native, sampled[..nt], images[..ni], &set)) return false;
+        cl.SetPipeline(st.Pipe);
         VkBindTally.Count(VkBindBy.Effects);
-        cl.BindSet(0, new BindSet(ubo[..nu], default, sampled[..nt], images[..ni]));
+        cl.BindSet(0, new BindSet(set.UniformsFilled, set.StorageFilled, set.SampledFilled, set.ImagesFilled));
         int x = r.W[p.Image], y = r.H[p.Image], z = r.D[p.Image];
         cl.Dispatch((int)Groups(x, q.Gx), (int)Groups(y, q.Gy), (int)Groups(z, q.Gz));
         foreach (VkBind b in q.Binds)
@@ -482,16 +453,13 @@ internal static unsafe partial class StageResources
         return true;
     }
 
-    /// <summary>One pass as a pipeline of this stage's, its loose block's locations resolved. Null, logged, when refused.</summary>
+    /// <summary>One pass as a pipeline of this stage's. Null, logged, when refused.</summary>
     private static VkPassProg? VkPass(VkBackend? vk, string resref, int id, string what)
     {
         if (SlotPrograms.StagePass(vk, resref, what, VkImageList(id, -1), out (int X, int Y, int Z) group) is not { } p) return null;
-        VkProgramText t = p.Declares;
-        var q = new VkPassProg { Pipe = new PipelineId(p.Pipe), Opaques = t.Opaques.ToArray(), Gx = group.X, Gy = group.Y, Gz = group.Z };
-        (q.Members, q.Block) = p.Loose(t);
-        q.Names = LooseBlock.Index(q.Members);
-        LooseBlock.Resolve(q.Names, () => { q.Env = StageEnvLoc.Locate(); q.Frame = FrameLoc.Locate(); });
-        q.Binds = VkBinds(q.Opaques, id, -1, draw: false);
+        if (AlloyRenderer.VkDefReflection(p) is not { } st) return null;
+        var q = new VkPassProg { Stage = st, Gx = group.X, Gy = group.Y, Gz = group.Z };
+        q.Binds = VkBinds(st.Opaques, id, -1, draw: false);
         return q;
     }
 

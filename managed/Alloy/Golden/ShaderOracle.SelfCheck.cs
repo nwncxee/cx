@@ -161,7 +161,7 @@ internal static class ShaderOracle
                 else
                 {
                     sb.Append(inv, $"{b.Bytes}");
-                    var laid = LooseBlock.Members(t.Loose, ProgramChecks.Declared(t, b.Members)).ToDictionary(m => m.Name, StringComparer.Ordinal);
+                    var laid = LooseMember.Of(t.Loose, ProgramChecks.Declared(t, b.Members)).ToDictionary(m => m.Name, StringComparer.Ordinal);
                     foreach (VkLoose u in t.Loose)
                         sb.Append(inv, $",{u.Type} {u.Name}{u.Array}").Append(laid.TryGetValue(u.Name, out var m)
                             ? string.Create(inv, $"@{m.Offset}+{m.Bytes}/{m.Stride}{(m.Ints ? "i" : "")}") : "@none");

@@ -33,12 +33,9 @@ public sealed unsafe partial class AlloyRenderer
         public SamplerId Samp;
         /// <summary>The bindings of the program's texture and scene depth, and of the velocity program's texture (-1 none).</summary>
         public int TexSlot = -1, DepthSlot = -1, MTexSlot = -1;
-        public int View = -1, Proj = -1, Eye = -1, Add = -1, React = -1, Lit = -1, Emis = -1, Viz = -1, Soft = -1;
-        public int SunMedia = -1, LocalMedia = -1, Cubes = -1;
         /// <summary>The velocity arm: the same stages with the motion define, re-issuing this frame's groups.</summary>
         public VkProg? Motion;
         public bool MotionTried, MotionLive;
-        public int MView = -1, MProj = -1, MEye = -1, MAdd = -1, MPrevVp = -1, MJitter = -1, MSize = -1;
         /// <summary>The frame the pass last drew in, its group count, and the camera it drew with.</summary>
         public int DrewSeq = -1, DrewGroups;
         public Matrix4x4 DrewView, DrewProj;
@@ -47,8 +44,11 @@ public sealed unsafe partial class AlloyRenderer
         /// <summary>The first texture names that drew on the stand-in, each said once.</summary>
         public readonly uint[] NoTexSaid = new uint[8];
         public int NoTexSaidN;
-        /// <summary>Cached per-layer invariant loose-block templates for unlit and lit particle groups.</summary>
-        public byte[] BaseUnlit = [], BaseLit = [];
+        /// <summary>One layer's groups, the unlit from the front and the lit from <see cref="Lit"/>: each one's emissive, and
+        /// where its loose block was staged.</summary>
+        public float[] Emissive = new float[128];
+        public int[] BlockAt = new int[128];
+        public int Lit;
     }
 
     private static VkPartState _vkPart = new();
@@ -129,6 +129,10 @@ public sealed unsafe partial class AlloyRenderer
         return true;
     }
 
+    /// <summary>Does group <paramref name="g"/> draw into the layer, the additive one or the scene's?</summary>
+    private static bool VkPartInLayer(VkPartState s, in Particles.VkGroup g, bool additive)
+        => g.Parts != 0 && Particles.VkInGlow(g.Cls) == additive && s.ClassLive[g.Cls];
+
     /// <summary>This frame's groups of one layer as world batches: the additive class alone (<paramref name="additive"/>),
     /// which draws into the glow layer, or every other class, which draws into the scene. A bind is listed when a
     /// group's blocks or texture differ from the group before. The count of groups listed, or -1 when the arena is
@@ -141,23 +145,29 @@ public sealed unsafe partial class AlloyRenderer
         long prevTex = -1;
         bool bound = false;
         punched = false;
-        // Hoist invariant per-layer loose block bytes: within one VkPartGroups call, only groupLit and Emissive vary.
-        bool unlitBuilt = false, litBuilt = false;
-        int unlitLastAt = -1, unlitEmis1At = -1, litLastAt = -1, litEmis1At = -1;
-        float unlitLastEmis = float.NaN, litLastEmis = float.NaN;
+        VkRustRoom(ref s.Emissive, 2 * groups);
+        VkRustRoom(ref s.BlockAt, 2 * groups);
+        s.Lit = groups;
+        int unlitN = 0, litN = 0;
         for (int gi = 0; gi < groups; gi++)
         {
             Particles.VkGroup g = Particles.VkGroupAt(gi);
-            if (g.Parts == 0 || Particles.VkInGlow(g.Cls) != additive || !s.ClassLive[g.Cls]) continue;
+            if (!VkPartInLayer(s, in g, additive)) continue;
+            if (lit && g.Cls == Particles.VkBlend) s.Emissive[s.Lit + litN++] = g.Emissive;
+            else s.Emissive[unlitN++] = g.Emissive;
+        }
+        if (!VkPartBlocks(s, v, p, eye, 0, unlitN, false, additive, soft, viewport, near, far)
+            || !VkPartBlocks(s, v, p, eye, s.Lit, litN, true, additive, soft, viewport, near, far)) return -1;
+        unlitN = litN = 0;
+        for (int gi = 0; gi < groups; gi++)
+        {
+            Particles.VkGroup g = Particles.VkGroupAt(gi);
+            if (!VkPartInLayer(s, in g, additive)) continue;
             int cls = g.Cls;
             bool groupLit = lit && cls == Particles.VkBlend;
-            int loose = groupLit
-                ? VkPartStageBlock(s, v, p, eye, g.Emissive, true, additive, soft, viewport, near, far,
-                                   ref litBuilt, ref s.BaseLit, ref litLastAt, ref litEmis1At, ref litLastEmis)
-                : VkPartStageBlock(s, v, p, eye, g.Emissive, false, additive, soft, viewport, near, far,
-                                   ref unlitBuilt, ref s.BaseUnlit, ref unlitLastAt, ref unlitEmis1At, ref unlitLastEmis);
+            int loose = s.BlockAt[groupLit ? s.Lit + litN++ : unlitN++];
             int pass = groupLit ? VkArenaPass() : -1;
-            if (loose < 0 || (groupLit && pass < 0)) return -1;
+            if (groupLit && pass < 0) return -1;
             if (loose != prevLoose || pass != prevPass || (long)g.Tex != prevTex)
             {
                 bound = VkPartWorldBind(s, s.Prog!, s.TexSlot, c, loose, pass, g.Tex, soft);
@@ -175,63 +185,26 @@ public sealed unsafe partial class AlloyRenderer
     /// batch's push block, where the translation puts uAlphaCut: a loose-block write would land nowhere.</summary>
     internal static float VkPartCut(int cls) => cls == Particles.VkPunch ? Particles.VkPunchCut : Particles.VkNoCut;
 
-    /// <summary>Stage a particle group's loose block from a once-captured layer template, updating only <c>uEmissive</c>
-    /// and reusing prior arena slices when emissive matches.</summary>
-    private static int VkPartStageBlock(VkPartState s, Matrix4x4* view, Matrix4x4* proj, Vector3 eye,
-                                        float emissive, bool lit, bool additive, bool soft, int* viewport, float near, float far,
-                                        ref bool built, ref byte[] cache, ref int lastAt, ref int emis1At, ref float lastEmis)
+    /// <summary>The loose blocks of <paramref name="n"/> groups of a layer that differ in <c>uEmissive</c> alone, theirs from
+    /// <paramref name="at"/> on in <see cref="VkPartState.Emissive"/> and <see cref="VkPartState.BlockAt"/>: one call, groups
+    /// that are alike sharing a slice. False when the arena is full.</summary>
+    private static bool VkPartBlocks(VkPartState s, Matrix4x4* view, Matrix4x4* proj, Vector3 eye, int at, int n, bool lit, bool additive,
+                                     bool soft, int* viewport, float near, float far)
     {
-        VkProg p = s.Prog!;
-        if (!built)
+        if (n == 0) return true;
+        var t = new RustAlloyParticleTerms
         {
-            built = true;
-            if (cache.Length != p.Block.Length) cache = new byte[p.Block.Length];
-            VkPartFillBase(s, view, proj, eye, emissive, lit, additive, soft, viewport, near, far);
-            p.Block.AsSpan().CopyTo(cache);
-            lastAt = VkArena(cache);
-            lastEmis = emissive;
-            if (emissive == 1f) emis1At = lastAt;
-            return lastAt;
-        }
-        if (emissive == lastEmis) return lastAt;
-        if (emissive == 1f && emis1At >= 0) return emis1At;
-        if (s.Emis >= 0)
-            MemoryMarshal.Write(cache.AsSpan(p.Members[s.Emis].Offset), emissive);
-        int at = VkArena(cache);
-        lastAt = at; lastEmis = emissive;
-        if (emissive == 1f) emis1At = at;
-        return at;
-    }
-
-    /// <summary>Populate <see cref="VkProg.Block"/> once with the camera, fog, class switches and lit pass block for a
-    /// particle layer's groups.</summary>
-    private static void VkPartFillBase(VkPartState s, Matrix4x4* view, Matrix4x4* proj, Vector3 eye, float emissive,
-                                       bool lit, bool additive, bool soft, int* viewport, float near, float far)
-    {
-        VkProg p = s.Prog!;
-        Array.Clear(p.Block);
-        LooseBlock.Capture(p.Members, p.Block);
-        try
+            View = *view, Proj = *proj, Eye = eye, Additive = additive ? 1 : 0, React = !(PostChain.Jittered && additive) ? 1 : 0,
+            Lit = lit ? 1 : 0, Viz = Particles.VizMode, Soft = soft ? 1 : 0, SunMedia = 1f, LocalMedia = 1f, Has = lit ? 1u : 0u,
+        };
+        if (lit)
         {
-            LooseBlock.Set(s.View, *view);
-            LooseBlock.Set(s.Proj, *proj);
-            LooseBlock.Set(s.Eye, [eye.X, eye.Y, eye.Z]);
-            UploadFog(p.F);
-            LooseBlock.Set(s.Add, additive ? 1 : 0);
-            LooseBlock.Set(s.React, !(PostChain.Jittered && additive) ? 1 : 0);
-            LooseBlock.Set(s.Lit, lit ? 1 : 0);
-            LooseBlock.Set(s.Emis, emissive);
-            LooseBlock.Set(s.Viz, Particles.VizMode);
-            LooseBlock.Set(s.Soft, soft ? 1 : 0);
-            if (lit)
-            {
-                BindPass(s.Cubes, viewport, near, far);
-                if (!Particles.ShadowsOn) LooseBlock.Set(s.Cubes, 0);
-                LooseBlock.Set(s.SunMedia, 1f);
-                LooseBlock.Set(s.LocalMedia, 1f);
-            }
+            StagePass(viewport, near, far);
+            t.Cubes = Particles.ShadowsOn ? PassCubes : 0;
         }
-        finally { LooseBlock.EndCapture(); }
+        RustAlloyFeatTerms fog = default;
+        FogTerms(ref fog);
+        return VkEffectEach(s.Prog!, in t, &fog, s.Emissive.AsSpan(at, n), s.BlockAt.AsSpan(at, n));
     }
 
     /// <summary>Say, once per texture and for the first few, that a group's texture has no Vulkan copy: its sprites
@@ -302,15 +275,6 @@ public sealed unsafe partial class AlloyRenderer
         {
             if (s.Samp.IsNull) s.Samp = vk.CreateSampler(new SamplerDesc(Filter.Linear, Filter.Linear, MipMode.None, Wrap.Clamp));
             VkProg? p = VkGet(vk, ProgEffect.Particles);
-            if (p != null)
-                LooseBlock.Resolve(p.Names, () =>
-                {
-                    s.View = LooseBlock.Loc("uView"); s.Proj = LooseBlock.Loc("uProj"); s.Eye = LooseBlock.Loc("uEye");
-                    s.Add = LooseBlock.Loc("uAdditive"); s.React = LooseBlock.Loc("uReactOn"); s.Lit = LooseBlock.Loc("uLit");
-                    s.Emis = LooseBlock.Loc("uEmissive"); s.Viz = LooseBlock.Loc("uViz"); s.Soft = LooseBlock.Loc("uSoftOn");
-                    s.SunMedia = LooseBlock.Loc("uSunMedia"); s.LocalMedia = LooseBlock.Loc("uLocalMedia");
-                    s.Cubes = LooseBlock.Loc("uLocalCubes");
-                });
             s.Prog = p;
             if (p != null) { s.TexSlot = VkPartSlot(p, "uTex"); s.DepthSlot = VkPartSlot(p, "uSceneDepth"); }
             if (p == null)

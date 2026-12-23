@@ -1,15 +1,16 @@
 //! The bind plan: what each set-0 declaration of a colour program binds, resolved once per program, and the
 //! bind set a draw gets from it and the frame's resources.
 //!
-//! The plan is the shim's `VkBindPlan` (`AlloyRenderer.VkColour.cs`), built once per program from its reflected
-//! declarations and handed over as [`PlanEntry`]s when the program is registered ([`super::program`]). A record then
-//! resolves each entry, in the order the C# `VkBindSet` does, against:
+//! The plan is built once per program from what it declares ([`super::declared`]). A record resolves each entry against:
 //! - the item's own bindings ([`Own`]): what only the caller knows for this draw (a hosted stage's images, a
-//!   material's engine units, a lightmap page by name, a pass's own storage);
+//!   lightmap page by name, a pass's own storage);
+//! - the textures it goes by the engine's names for ([`Names`]): its diffuse and its engine units, looked up in the
+//!   texture table ([`owned_textures`]) as the set is made;
 //! - the frame's resources by kind ([`FrameBinds`]), which the shim fills once per pass call;
 //! - the stand-in of the declaration's type, which reads as zero.
 
 use bytemuck::{Pod, Zeroable};
+use cx_host::services::alloy::owned_textures::{owned_stand_in_get, vk_bound};
 use cx_vk::execute::encode::Bindings;
 use cx_vk::pipeline::layout::{IMAGE_SLOTS, SAMPLED_SLOTS, STORAGE_SLOTS, UNIFORM_SLOTS};
 use cx_vk::types::{BufferBinding, ImageBinding, ImageId, SamplerId};
@@ -55,20 +56,44 @@ pub mod ssbo {
 }
 
 /// A sampler declaration's kind (C# `VkSampledKind`, same order). The frame kinds come from
-/// [`super::FrameBinds::sampled`]; [`sampled::TEX_UNIT`], [`sampled::DIFFUSE`] and
-/// [`sampled::CUSTOM_NAME`] are per draw, so only the item's
-/// own bindings carry them.
+/// [`super::FrameBinds::sampled`]; [`sampled::TEX_UNIT`] and [`sampled::DIFFUSE`] are the draw's ([`super::Names`]), and
+/// [`sampled::CUSTOM_NAME`] only the item's own bindings carry.
 pub mod sampled {
     pub const STAND_IN: u8 = 0;
     pub const TEX_UNIT: u8 = 1;
     pub const TEX_UNIT_NOISE: u8 = 2;
     pub const DIFFUSE: u8 = 3;
+    pub const PLT_PAL: u8 = 4;
+    pub const PROBE: u8 = 5;
     pub const SUN_SHADOW: u8 = 6;
     pub const SUN_DYN_SHADOW: u8 = 7;
     pub const LOCAL_SHADOW: u8 = 8;
     pub const LOCAL_DYN_SHADOW: u8 = 9;
     /// The deferred walk's surface record: bound only to the draws that inherit it, which the shim says per bind.
     pub const LIGHT_REC: u8 = 10;
+    pub const LIGHT_VOL: u8 = 11;
+    pub const SSAO: u8 = 12;
+    pub const SCENE_DEPTH: u8 = 13;
+    pub const VFOG_VOL: u8 = 14;
+    pub const SKY_MAP: u8 = 15;
+    pub const OIT_DEPTH_OR_COVER_ESM: u8 = 16;
+    pub const WATER_FB_COLOR: u8 = 17;
+    pub const WATER_FB_DEPTH: u8 = 18;
+    pub const WATER_NOISE: u8 = 19;
+    pub const WATER_ENV_MAP: u8 = 20;
+    pub const FLUID_SIM: u8 = 21;
+    pub const FLUID_OCEAN_C0: u8 = 22;
+    pub const FLUID_OCEAN_C0N: u8 = 23;
+    pub const FLUID_OCEAN_C1: u8 = 24;
+    pub const FLUID_ENV: u8 = 25;
+    pub const FLUID_OBSTACLE: u8 = 26;
+    pub const FLUID_HULL: u8 = 27;
+    pub const FLUID_FLOW_MAP: u8 = 28;
+    pub const FLUID_FLOW_FIELD: u8 = 29;
+    pub const FLUID_VEL: u8 = 30;
+    pub const FLUID_GROUND_WET: u8 = 31;
+    pub const FLUID_WATER_DEP: u8 = 32;
+    pub const WX_STAND: u8 = 33;
     /// The last kind: `KINDS` follows it, and the shim's self-check holds its enum to the same count.
     pub const CUSTOM_NAME: u8 = 34;
     pub const KINDS: usize = CUSTOM_NAME as usize + 1;
@@ -86,6 +111,14 @@ pub mod sampled {
 
 /// A sampler declaration's stand-in (C# `VkStandInKind`, same order).
 pub mod stand_in {
+    pub const TEX_2D: u8 = 0;
+    pub const TEX_U2D: u8 = 1;
+    pub const TEX_2D_ARRAY: u8 = 2;
+    pub const DEPTH_2D_ARRAY_SHADOW: u8 = 3;
+    pub const TEX_CUBE: u8 = 4;
+    pub const DEPTH_CUBE_ARRAY: u8 = 5;
+    pub const DEPTH_CUBE_ARRAY_SHADOW: u8 = 6;
+    pub const TEX_3D: u8 = 7;
     pub const KINDS: usize = 8;
 }
 
@@ -102,8 +135,9 @@ pub mod decal {
     pub const KINDS: usize = 4;
 }
 
-/// One set-0 declaration, resolved (C# mirror `RustAlloyPlanEntry`): its binding, [`class`], kind within the class,
-/// the [`stand_in`] of its type (sampled only) and [`FLAG_SHADOW`].
+/// One set-0 declaration, resolved (C# mirror `RustAlloyPlanEntry`, 12 bytes): its binding, [`class`], kind within the
+/// class; for a sampler the [`stand_in`] of its type, [`FLAG_SHADOW`] and the engine unit of a [`sampled::TEX_UNIT`]; and
+/// which of the program's declarations it is, for its name.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Pod, Zeroable)]
 #[repr(C)]
 pub struct PlanEntry {
@@ -112,6 +146,8 @@ pub struct PlanEntry {
     pub kind: u8,
     pub stand_in: u8,
     pub flags: u8,
+    pub unit: u16,
+    pub decl: u16,
 }
 
 /// Can [`resolve`] bind every entry: known classes and kinds, and no more of a class than the set has slots.
@@ -160,12 +196,50 @@ impl Default for FrameBinds {
     }
 }
 
-/// What a draw binds that only it knows, each by binding: these win over the frame's and the stand-ins.
+/// What a draw binds that only it knows, by binding and by texture name: these win over the frame's and the stand-ins.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Own<'a> {
     pub sampled: &'a [ImageBinding],
     pub images: &'a [ImageBinding],
     pub storage: &'a [BufferBinding],
+    pub uniforms: &'a [BufferBinding],
+    /// `None` leaves a diffuse or an engine unit its stand-in.
+    pub names: Option<Names<'a>>,
+}
+
+/// The engine's names of a draw's textures.
+#[derive(Clone, Copy, Debug)]
+pub struct Names<'a> {
+    /// The diffuse, then engine unit 1, 2, ...; 0 (or past the end) is none.
+    pub units: &'a [i32],
+    /// [`crate::device::PassDevice::frame`], what a texture looked up is marked drawn in.
+    pub frame: i64,
+}
+
+impl Names<'_> {
+    /// Texture `gl` for `slot`, or `None` when it has no image to read now. Asking marks it drawn, and wanted when it is
+    /// parked: a texture nothing asks for is what gets evicted, and one nothing wants stays away.
+    fn image(&self, slot: u32, gl: u32) -> Option<ImageBinding> {
+        let (image, sampler) = if gl == 0 { (0, 0) } else { vk_bound(gl, self.frame) };
+        (image != 0).then_some(ImageBinding { slot, image: ImageId(image), sampler: SamplerId(sampler), mip: 0 })
+    }
+
+    /// Sampled entry `e` when it goes by a name of the draw's: its diffuse, or an engine unit -- the black map's where the
+    /// draw has none there. `None` for one to be bound as the frame has it.
+    pub fn bound(&self, e: &PlanEntry) -> Option<ImageBinding> {
+        let unit = |n: u16| self.units.get(usize::from(n)).map_or(0, |&gl| gl as u32);
+        match e.kind {
+            sampled::DIFFUSE => self.image(e.binding, unit(0)),
+            sampled::TEX_UNIT => self.image(e.binding, unit(e.unit)).or_else(|| self.image(e.binding, owned_stand_in_get().1)),
+            _ => None,
+        }
+    }
+}
+
+/// What sampled entry `e` of a draw's plan binds that is the draw's own: its caller's image for the slot, else its
+/// texture by name.
+pub fn own_sampled(e: &PlanEntry, own: &Own<'_>) -> Option<ImageBinding> {
+    by_slot(own.sampled, e.binding, |b| b.slot).or_else(|| own.names.as_ref()?.bound(e))
 }
 
 /// A block the program reads that the frame could not stage: the draw sits out, as the C# sky's did.
@@ -209,6 +283,30 @@ impl Default for SetScratch {
 }
 
 impl SetScratch {
+    pub(crate) fn clear(&mut self) {
+        self.n = [0; 4];
+    }
+
+    pub(crate) fn uniform(&mut self, b: BufferBinding) {
+        self.ubo[self.n[0]] = b;
+        self.n[0] += 1;
+    }
+
+    pub(crate) fn storage(&mut self, b: BufferBinding) {
+        self.ssbo[self.n[1]] = b;
+        self.n[1] += 1;
+    }
+
+    pub(crate) fn image(&mut self, b: ImageBinding) {
+        self.images[self.n[2]] = b;
+        self.n[2] += 1;
+    }
+
+    pub(crate) fn sampled(&mut self, b: ImageBinding) {
+        self.sampled[self.n[3]] = b;
+        self.n[3] += 1;
+    }
+
     /// The set as the encoder takes it.
     pub fn bindings(&self) -> Bindings<'_> {
         Bindings {
@@ -237,13 +335,17 @@ pub fn resolve(
     own: &Own<'_>,
     out: &mut SetScratch,
 ) -> Result<(), Missing> {
-    out.n = [0; 4];
+    out.clear();
     let zero_ubo = |slot| BufferBinding { slot, buffer: t.ubo[ubo::ZERO as usize].buffer, offset: 0, bytes: 0 };
     let zero_ssbo = |slot| BufferBinding { slot, buffer: t.ssbo[ssbo::ZERO as usize].buffer, offset: 0, bytes: 0 };
     for e in plan {
         let slot = e.binding;
         match e.class {
             class::UBO => {
+                if let Some(b) = by_slot(own.uniforms, slot, |b| b.slot) {
+                    out.uniform(b);
+                    continue;
+                }
                 let b = match e.kind {
                     ubo::LOOSE => loose.map_or(zero_ubo(slot), |l| on(slot, l)),
                     ubo::PASS | ubo::ENGINE => {
@@ -259,16 +361,14 @@ pub fn resolve(
                     }
                     _ => zero_ubo(slot),
                 };
-                out.ubo[out.n[0]] = b;
-                out.n[0] += 1;
+                out.uniform(b);
             }
             class::SSBO => {
                 let b = by_slot(own.storage, slot, |b| b.slot).unwrap_or_else(|| {
                     let b = t.ssbo[e.kind as usize];
                     if e.kind == ssbo::ZERO || b.buffer.is_null() { zero_ssbo(slot) } else { on(slot, b) }
                 });
-                out.ssbo[out.n[1]] = b;
-                out.n[1] += 1;
+                out.storage(b);
             }
             class::STORAGE_IMAGE => {
                 let b = by_slot(own.images, slot, |b| b.slot).unwrap_or(ImageBinding {
@@ -276,21 +376,19 @@ pub fn resolve(
                     image: t.decal[e.kind as usize],
                     ..ImageBinding::default()
                 });
-                out.images[out.n[2]] = b;
-                out.n[2] += 1;
+                out.image(b);
             }
             _ => {
-                let b = by_slot(own.sampled, slot, |b| b.slot).unwrap_or_else(|| sampled_of(e, t));
-                out.sampled[out.n[3]] = b;
-                out.n[3] += 1;
+                let b = own_sampled(e, own).unwrap_or_else(|| sampled_of(e, t));
+                out.sampled(b);
             }
         }
     }
     Ok(())
 }
 
-/// A sampler declaration no own binding covers: the frame's image of its kind, else the stand-in of its type.
-fn sampled_of(e: &PlanEntry, t: &FrameBinds) -> ImageBinding {
+/// A sampler declaration that is not the draw's own: the frame's image of its kind, else the stand-in of its type.
+pub(crate) fn sampled_of(e: &PlanEntry, t: &FrameBinds) -> ImageBinding {
     let slot = e.binding;
     if e.kind != sampled::STAND_IN && !sampled::per_draw(e.kind) {
         let mut b = t.sampled[e.kind as usize];

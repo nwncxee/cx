@@ -112,7 +112,7 @@ internal static partial class GpuGolden
         if (ProgramChecks.Layout(text, vsSpv, fsSpv) is { } looseLayout)
         {
             looseBytes = Math.Max(looseLayout.Bytes, 16);
-            foreach (LooseBlock.Member m in looseLayout.Members)
+            foreach (LooseMember m in looseLayout.Members)
                 if (m.Name == "uCastDither") { ditherOff = m.Offset; break; }
         }
         check.Expect(ditherOff >= 0, $"content caster ({label}): reflected loose block carries uCastDither");

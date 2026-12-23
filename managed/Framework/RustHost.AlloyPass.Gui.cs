@@ -1,5 +1,6 @@
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
+using CX.Alloy;
 using CX.Rhi;
 using CX.Ui;
 
@@ -168,7 +169,7 @@ public static unsafe partial class RustHost
     internal static extern void cxrs_alloy_gui_release(nint dev);
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     internal static extern byte cxrs_alloy_gui_begin(nint dev, RustAlloyGuiFrame* frame, RustAlloyGuiView* views, nuint viewN,
-                                                     byte* engine, nuint engineLen);
+                                                     EngineBlockPacked* engine);
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     internal static extern byte cxrs_alloy_gui_clear(nint dev, float* rgba, RustAlloyGuiOut* output);
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]

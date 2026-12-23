@@ -10,25 +10,9 @@ using CX.Graphics.Rhi;
 
 namespace CX.Alloy;
 
-/// <summary>The pass's shader side: the uniform locations each stage resolves, the CPU tables both halves of
-/// the frame read, and the shader resrefs an override replaces.</summary>
+/// <summary>The pass's shader side: the CPU tables both halves of the frame read, and the shader resrefs an override replaces.</summary>
 internal static unsafe partial class GrassField
 {
-    internal struct Loc
-    {
-        public int Look, Segments, Width, Probe;
-        public int WxMapXf, WxMapP;   // R2: the area wetness map's fit and look
-        public int CoverVp, CoverLayer, WxEdge, WxCache, CoverEsm;   // R5: the cover map's shelter test and snow field, shared with the lit stage
-        public int SkyVp, SkyTerm;   // the overhead sky view's fit and look terms, shared with the lit stage
-        public int Frame, Vp, Eye, Fade, Tex, MatAmb, MatDif, Lit, WindGain, WindSpeed, Msaa, Edge, Lod, Shade, Viz, Tuft, VLit, Cast, CastWidth, RootAo, GroundTint, Ground, GroundOn, GroundViz, SoftEdge, Snow;
-        public int PushTex, PushGain, PushWindow;
-        public int PrevVp, PrevTime, Jitter, MSize;   // the velocity arm's last-frame camera and clock, and the field's convention
-        public int AirGust, AirGustPrev;
-        public int SunTex, SunDynTex, CubeTex, CubeCount, CubeDynTex;   // CX-43: the rest of the receiver rides CxPass
-    }
-    /// <summary>The scatter's uniforms.</summary>
-    internal struct ScatterLoc { public int Planes, Eye, Lod, Fade, SnowThin, Clamp, PushTex, PushWindow, Near, Clump, CardKeep, BladeCap; }
-
     /// <summary>The CPU halves both backends draw from: the resident faces and the push field, allocated once.</summary>
     private static void EnsureCpu()
     {
@@ -50,44 +34,7 @@ internal static unsafe partial class GrassField
     /// <summary>...and the procedural blade's, for the suites that assert both carry one wetness path.</summary>
     internal static string EmbeddedBladeFs => ShaderStages.Source(ShdBladeFs);
 
-    /// <summary>The scatter's locations in program <paramref name="c"/>.</summary>
-    internal static ScatterLoc ScatterLocs()
-        => new ScatterLoc
-        {
-            Planes = LooseBlock.Loc("uPlanes"), Eye = LooseBlock.Loc("uEyePos"), Lod = LooseBlock.Loc("uLod"),
-            Fade = LooseBlock.Loc("uFade"), SnowThin = LooseBlock.Loc("uSnowThin"), Clamp = LooseBlock.Loc("uClamp"),
-            PushTex = LooseBlock.Loc("uPushTex"), PushWindow = LooseBlock.Loc("uPushWindow"),
-            Near = LooseBlock.Loc("uNear"), Clump = LooseBlock.Loc("uClump"), CardKeep = LooseBlock.Loc("uCardKeep"),
-            BladeCap = LooseBlock.Loc("uBladeCap"),
-        };
-
     internal static string ScatterCs => ShaderSource.Get("cx_grass_c.glsl");
-
-    internal static Loc Locate()
-        => new Loc
-        {
-            Vp = LooseBlock.Loc("uVP"), Eye = LooseBlock.Loc("uEyePos"), Frame = LooseBlock.Loc("uFrame"),
-            Fade = LooseBlock.Loc("uFade"), Tex = LooseBlock.Loc("uTex"),
-            Lod = LooseBlock.Loc("uLod"), Shade = LooseBlock.Loc("uShade"), Viz = LooseBlock.Loc("uViz"),
-            Look = LooseBlock.Loc("uLook"), Probe = LooseBlock.Loc("uProbe"), Segments = LooseBlock.Loc("uSegments"), Width = LooseBlock.Loc("uWidth"),
-            Tuft = LooseBlock.Loc("uTuft"), VLit = LooseBlock.Loc("uVLit"), Cast = LooseBlock.Loc("uCast"), CastWidth = LooseBlock.Loc("uCastWidth"), Snow = LooseBlock.Loc("uSnow"),
-            RootAo = LooseBlock.Loc("uRootAo"), GroundTint = LooseBlock.Loc("uGroundTint"), Ground = LooseBlock.Loc("uGround"), GroundOn = LooseBlock.Loc("uGroundOn"), GroundViz = LooseBlock.Loc("uGroundViz"), SoftEdge = LooseBlock.Loc("uSoftEdge"),
-            MatAmb = LooseBlock.Loc("uMatAmbient"), MatDif = LooseBlock.Loc("uMatDiffuse"),
-            Lit = LooseBlock.Loc("uLit"), WindGain = LooseBlock.Loc("uWindGain"),
-            WindSpeed = LooseBlock.Loc("uWindSpeed"),
-            Msaa = LooseBlock.Loc("uMsaa"), Edge = LooseBlock.Loc("uEdge"),
-            PushTex = LooseBlock.Loc("uPushTex"), PushGain = LooseBlock.Loc("uPushGain"),
-            PushWindow = LooseBlock.Loc("uPushWindow"),
-            SunTex = LooseBlock.Loc("uSunShadow"), SunDynTex = LooseBlock.Loc("uSunDynShadow"),
-            CubeTex = LooseBlock.Loc("uLocalShadow"), CubeDynTex = LooseBlock.Loc("uLocalDynShadow"),
-            CubeCount = LooseBlock.Loc("uLocalCubes"),
-            WxMapXf = LooseBlock.Loc("uWxMapXf"), WxMapP = LooseBlock.Loc("uWxMapP"),
-            CoverVp = LooseBlock.Loc("uCoverVp"), CoverLayer = LooseBlock.Loc("uCoverLayer"), WxEdge = LooseBlock.Loc("uWxEdge"), WxCache = LooseBlock.Loc("uWxCache"), CoverEsm = LooseBlock.Loc("uCoverEsmP"),
-            SkyVp = LooseBlock.Loc("uSkyVp"), SkyTerm = LooseBlock.Loc("uSkyTerm"),
-            PrevVp = LooseBlock.Loc("uPrevVP"), PrevTime = LooseBlock.Loc("uPrevTimeOfDay"),
-            Jitter = LooseBlock.Loc("uJitter"), MSize = LooseBlock.Loc("uSize"),
-            AirGust = LooseBlock.Loc("uAirGust"), AirGustPrev = LooseBlock.Loc("uAirGustPrev"),
-        };
 
     // ---- shaders -----------------------------------------------------------------------------
 

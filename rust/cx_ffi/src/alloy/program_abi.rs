@@ -5,7 +5,7 @@ use cx_core::alloy::shader::tokens::Sizes;
 
 use super::content_pairs::{PairNames, PollIn, PollOut, ReadOut, SkyOut};
 use super::content_stage::TranslateIn;
-use super::program::{ProgGot, ProgLayoutOut};
+use super::program::{ProgGot, ProgDeclaresOut};
 use super::program_slots::{HostedIn, ProgOut, StagePassOut};
 use super::shader::{FinishIn, PairIn, Text};
 
@@ -16,7 +16,7 @@ const SIZES: [usize; 16] = [
     size_of::<Sizes>(),
     size_of::<TranslateIn>(),
     size_of::<ProgGot>(),
-    size_of::<ProgLayoutOut>(),
+    size_of::<ProgDeclaresOut>(),
     size_of::<HostedIn>(),
     size_of::<Offered>(),
     size_of::<ProgOut>(),
@@ -42,7 +42,7 @@ mod tests {
     #[test]
     fn every_struct_has_its_size() {
         let all: [usize; 16] = core::array::from_fn(|i| cxrs_prog_abi_size(i as u32));
-        assert_eq!(all, [16, 88, 40, 32, 112, 40, 96, 40, 88, 80, 96, 40, 64, 32, 32, 64]);
+        assert_eq!(all, [16, 88, 40, 32, 112, 40, 80, 40, 88, 80, 96, 40, 64, 32, 32, 64]);
         assert_eq!(cxrs_prog_abi_size(16), 0);
     }
 }

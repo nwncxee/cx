@@ -81,7 +81,7 @@ public static unsafe partial class RustHost
         [
             (nameof(RustShdText), sizeof(RustShdText)), (nameof(RustShdPairIn), sizeof(RustShdPairIn)), (nameof(RustShdFinishIn), sizeof(RustShdFinishIn)),
             (nameof(RustShdSizes), sizeof(RustShdSizes)), (nameof(RustShdTranslateIn), sizeof(RustShdTranslateIn)), (nameof(RustProgGot), sizeof(RustProgGot)),
-            (nameof(RustProgLayoutOut), sizeof(RustProgLayoutOut)), (nameof(RustProgHostedIn), sizeof(RustProgHostedIn)), (nameof(RustProgOffered), sizeof(RustProgOffered)),
+            (nameof(RustProgDeclaresOut), sizeof(RustProgDeclaresOut)), (nameof(RustProgHostedIn), sizeof(RustProgHostedIn)), (nameof(RustProgOffered), sizeof(RustProgOffered)),
             (nameof(RustProgOut), sizeof(RustProgOut)), (nameof(RustProgStagePassOut), sizeof(RustProgStagePassOut)), (nameof(RustProgPairNames), sizeof(RustProgPairNames)),
             (nameof(RustProgPairOut), sizeof(RustProgPairOut)), (nameof(RustProgPollIn), sizeof(RustProgPollIn)), (nameof(RustProgPollOut), sizeof(RustProgPollOut)),
             (nameof(RustProgSkyOut), sizeof(RustProgSkyOut)),

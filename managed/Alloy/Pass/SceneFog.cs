@@ -12,7 +12,7 @@ namespace CX.Alloy;
 /// converges TO: the SKY (the dome texture's mean, role-weighted, or a native stage's cx_fog texel), which removes the
 /// horizon seam vanilla paints over. ponytail: one colour for the whole dome, not a gradient by elevation.
 /// </summary>
-internal static unsafe class SceneFog
+internal static unsafe partial class SceneFog
 {
     /// <summary>The dials are <see cref="Fog"/>'s, read through these so <c>fog.enabled</c> off makes every
     /// one read as 0 -- vanilla's flat colour, view-depth metric and no cull -- without a branch at each site.
