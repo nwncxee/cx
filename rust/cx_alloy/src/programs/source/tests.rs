@@ -70,19 +70,26 @@ pub(in crate::programs) fn hold(holds: &[(&'static str, &'static [u8])]) {
     shim(SAYS_KEEP, holds);
 }
 
-struct SaidState(Vec<String>);
+/// Who listens to the log, and what it heard.
+struct SaidState(u64, Vec<String>);
 
-static SAID: SpinMutex<SaidState> = SpinMutex::new(SaidState(Vec::new()));
+static SAID: SpinMutex<SaidState> = SpinMutex::new(SaidState(0, Vec::new()));
 
 unsafe extern "C" fn say(_: usize, _: u8, line: *const u8, len: usize) {
     let line = unsafe { core::slice::from_raw_parts(line, len) };
-    SAID.lock().0.push(String::from_utf8_lossy(line).into());
+    let mut s = SAID.lock();
+    if s.0 == current_thread_id() {
+        s.1.push(String::from_utf8_lossy(line).into());
+    }
 }
 
-/// What the log was told since the last call, from the first one on; the caller has [`alone`].
+/// What this thread told the log since the last call, from the first one on; the caller has [`alone`]. The log is the
+/// process's, and tests that do not hold the serial lock write to it meanwhile.
 pub(in crate::programs) fn said() -> Vec<String> {
+    let mut s = SAID.lock();
+    s.0 = current_thread_id();
     set_global_log(Some(say), 0);
-    core::mem::take(&mut SAID.lock().0)
+    core::mem::take(&mut s.1)
 }
 
 fn asked() -> Vec<String> {
