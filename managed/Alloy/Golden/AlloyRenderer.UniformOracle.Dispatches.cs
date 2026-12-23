@@ -122,6 +122,7 @@ public sealed unsafe partial class AlloyRenderer
             OracleAir(r, st, air);
         }
         OracleBinCaps(r, def);
+        OracleFogQueue(r, fog);
         OracleDispatchAllocates(r, def, foliage[0], volume, table, fog);
     }
 
@@ -298,6 +299,35 @@ public sealed unsafe partial class AlloyRenderer
         r.To.Check.Expect(ok, "the fog's blocks fit the arena");
         OracleSet(r, $"fog light, {st.Name}", l, in light, atLight);
         OracleSet(r, $"fog sum, {st.Name}", m, in sum, atSum);
+    }
+
+    /// <summary>The fog's list may run on another queue beside the graphics list that uploaded this view's pass block, so it
+    /// binds a copy of its own. Oracle: where the fog's own upload starts.</summary>
+    private static void OracleFogQueue(OracleRun r, VkFogState fog)
+    {
+        if (fog.Light is not { } l || fog.Sum is not { } m) return;
+        using UniformPins pins = OraclePins(r, OracleStates[0]);
+        ImageId cur = OracleImage(r.Vk, "fog scatter", ImageKind.Tex3D), total = OracleImage(r.Vk, "fog volume", ImageKind.Tex3D);
+        BufferBinding* ub = stackalloc BufferBinding[2 * (int)UboSlots.Budget], sb = stackalloc BufferBinding[2 * (int)SsboSlots.Budget];
+        ImageBinding* tb = stackalloc ImageBinding[2 * (int)VkBackend.SampledSlots], ib = stackalloc ImageBinding[2 * (int)VkBackend.ImageSlots];
+        var room = new VkSetRoom(ub, sb, tb, ib);
+        VkArenaRewind();
+        StagePass(r.Viewport, OracleNear, OracleFar);
+        int graphics = VkArenaPass();
+        // from the arena's start the fog finds the graphics list's copy: the guard is all that keeps it off
+        r.To.Check.Expect(graphics >= 0 && Run(0, out RustAlloyStaged shared, out _) && shared.Pass == graphics, "the fog's view is the one the graphics list staged");
+        int arena0 = _vkc.ArenaUsed;
+        bool ok = Run(arena0, out RustAlloyStaged atLight, out RustAlloyStaged atSum);
+        r.To.Check.Expect(ok && atLight.Pass >= arena0 && atSum.Pass >= arena0,
+                          $"the fog binds a pass block its own list uploads, from {arena0} on (the light's at {atLight.Pass}, the sum's at {atSum.Pass}, the graphics list's at {graphics})");
+        VkArenaRewind();
+
+        bool Run(int from, out RustAlloyStaged atLight, out RustAlloyStaged atSum)
+        {
+            RustAlloyFogBindSet light = room[0], sum = room[1];
+            RustAlloyFogTerms t = default;
+            return VkFogDispatches(l, m, ref t, r.Viewport, OracleNear, OracleFar, cur, default, total, _vkc.Slots, from, &light, &sum, out atLight, out atSum);
+        }
     }
 
     private static void OracleAir(OracleRun r, OracleState st, VkAirState s)

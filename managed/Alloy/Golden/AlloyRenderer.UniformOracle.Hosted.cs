@@ -416,7 +416,7 @@ public sealed unsafe partial class AlloyRenderer
 
         VkArenaRewind();
         Say("two lit binds share one pass block", $"{Bind(lit, in vp)}; {Bind(lit, in vp)}, used {s.ArenaUsed}");
-        Say("the pass block, asked for from past it", $"{VkArenaPass()} {VkArenaPass(s.PassAt + 1)} {VkArenaPass()}");
+        Say("the pass block, asked for from past it", $"{VkArenaPass()} {PassSince(s.PassAt + 1)} {VkArenaPass()}");
         int before = s.PassAt;
         _ps.Stamp++;
         Say("the pass block, staged anew by its writer", $"{before} {VkArenaPass()} {VkArenaPass()}");

@@ -893,16 +893,16 @@ public sealed unsafe partial class AlloyRenderer
 
     /// <summary>The pass block <see cref="StagePass"/> staged, in the arena with the probe as Vulkan has it (0 mips for none):
     /// copied the first time a block is asked for, and the same offset for every bind that reuses it. A list on another
-    /// queue passes the first offset its own upload covers: a copy below it rides a list that may still be running.</summary>
-    private static int VkArenaPass(int since = 0)
+    /// queue takes its own through <see cref="VkDispatch"/>'s <c>since</c>.</summary>
+    private static int VkArenaPass()
     {
         ReadOnlySpan<byte> block = PassStaged;
         if (block.IsEmpty) return -1;
         RustAlloyArenaHead* a = _vkc.ArenaHead;
         float mips = VkProbeMips;
-        if (a->PassAt >= since && a->PassStamp == _ps.Stamp && a->PassMips == mips) return a->PassAt;
+        if (a->PassAt >= 0 && a->PassStamp == _ps.Stamp && a->PassMips == mips) return a->PassAt;
         fixed (byte* p = block)
-            return RustHost.cxrs_alloy_arena_pass(_vkc.ArenaKey, p, (nuint)block.Length, _ps.Stamp, mips, since);
+            return RustHost.cxrs_alloy_arena_pass(_vkc.ArenaKey, p, (nuint)block.Length, _ps.Stamp, mips, 0);
     }
 
     /// <summary>A snap frame's Vulkan half, after the frame's submit: the finished scene colour beside the set.</summary>
