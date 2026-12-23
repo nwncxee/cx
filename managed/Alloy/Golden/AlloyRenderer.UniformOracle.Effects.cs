@@ -166,6 +166,13 @@ public sealed unsafe partial class AlloyRenderer
         w.Collecting = false;
         if (w.NBinds != 1) return;
         (r.Loose, r.LooseLen, r.Pass) = (w.Binds[0].LooseAt, w.Binds[0].LooseLen, w.Binds[0].PassAt);
+        OracleWorldResolved(r, name, p);
+    }
+
+    /// <summary>Set 0 of the one bind the world pass gathered, of <paramref name="p"/>, as Rust's record resolves it.</summary>
+    private static void OracleWorldResolved(OracleRun r, string name, VkProg p)
+    {
+        VkWorldState w = _vkWorld;
         VkWorldShared(w, _vkc, out RustAlloyFrameBinds binds, out RustAlloyWorldFrame f);
         BufferBinding* ub = stackalloc BufferBinding[(int)UboSlots.Budget], sb = stackalloc BufferBinding[(int)SsboSlots.Budget];
         ImageBinding* tb = stackalloc ImageBinding[(int)VkBackend.SampledSlots], ib = stackalloc ImageBinding[(int)VkBackend.ImageSlots];

@@ -465,8 +465,8 @@ public sealed unsafe partial class AlloyRenderer
     private static void VkWorldShared(VkWorldState k, VkColourState s, out RustAlloyFrameBinds binds, out RustAlloyWorldFrame f)
     {
         VkRustBinds(s, in k.Reads, -1, -1, k.Slots.IsNull ? s.Slots : k.Slots, out binds);
-        // VkRustBinds asks for the probe's harmonics by the wrong slot and gets none; the falling drops are lit by them
-        if (k.Kind is WorldKindWeather or WorldKindWeatherLate && VkProbeSh(UboSlots.ProbeSh) is { } sh) binds.Ubo[(int)VkUboKind.ProbeSh] = sh;
+        // VkRustBinds asks for the probe's harmonics by the wrong slot and gets none; what the world draws is lit by them
+        if ((k.Reads.Ubo & 1u << (int)VkUboKind.ProbeSh) != 0 && VkProbeSh(UboSlots.ProbeSh) is { } sh) binds.Ubo[(int)VkUboKind.ProbeSh] = sh;
         f = new RustAlloyWorldFrame
         {
             Index = MeshArena.VkEbo, CmdStride = CullPass.CmdUints * sizeof(uint), PassBytes = PassBytes, EngineBytes = EngineBytes,

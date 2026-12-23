@@ -426,8 +426,8 @@ public sealed unsafe partial class AlloyRenderer
         }
     }
 
-    /// <summary>One bind of <paramref name="p"/> as the frame makes one: its loose block filled and staged, then its set, by the
-    /// command list and by the world pass that hands Rust the program's own images.</summary>
+    /// <summary>One bind of <paramref name="p"/> as the frame makes one: its loose block filled and staged, then its set as the
+    /// world pass's record resolves it, and what of it the program hands Rust as its own.</summary>
     private static void OracleWorldBind(OracleRun r, string name, VkProg p, int tex = OracleTexA)
     {
         Matrix4x4 vp = r.Vp;
@@ -438,12 +438,11 @@ public sealed unsafe partial class AlloyRenderer
             r.To.Check.Expect(ok, $"{name} is staged");
         });
         r.LooseLen = p.Block.Length;
-        ReadOnlySpan<int> none = default;
-        OracleSet(r, name, cl => VkBindSet(cl, p, s, r.Loose, r.Pass, s.Slots, tex, extra: [OracleTexB, 0, OracleTexParked, OracleTexNone]));
         VkWorldBegin(WorldKindGbuf);
         VkWorldBind(_vkWorld, s, p, p.Rust, tex, in vp, r.Viewport, OracleNear, OracleFar);
-        OracleWorldLast(r, name, p);
         _vkWorld.Collecting = false;
+        OracleWorldResolved(r, name, p);
+        OracleWorldLast(r, name, p);
     }
 
     /// <summary>The last bind the world pass gathered: the offsets and flags it hands Rust, and the program's own images.</summary>
