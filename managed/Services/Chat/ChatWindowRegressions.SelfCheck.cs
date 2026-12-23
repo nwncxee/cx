@@ -1,6 +1,7 @@
 using CX.Framework;
 using CX.Services.Chat.Core;
 using CX.Services.Chat.Core.Model;
+using CX.Services.Chat.Render;
 using CX.Ui;
 using static CX.Services.Chat.ChatExamplesKit;
 
@@ -15,6 +16,8 @@ internal static class ChatWindowRegressions
     {
         var check = new Checker(log, "ChatWindowRegressions.SelfCheck");
         var atlas = Atlas();
+        LoneTab(check, atlas);
+        foreach (bool bar in new[] { false, true }) TellToLoneTab(check, atlas, bar);
 
         // Given the typing bar is open in Main
         // When the player clicks a tab in a second window that can send on Party
@@ -421,4 +424,100 @@ internal static class ChatWindowRegressions
 
         if (check.Ok) log.Info("ChatWindowRegressions.SelfCheck: passed");
     }
+
+    /// <summary>A window's only tab is not drawn, and its place moves the window; a tell window keeps its name.</summary>
+    private static void LoneTab(Checker check, GlyphAtlas atlas)
+    {
+        // Given a window whose only tab is called "ana", with its header showing
+        // When it draws, and the player drags where the tab would be
+        // Then no tab and no name are drawn, and the window moves
+        ChatWindow win = Lone(new Tab("ana", uint.MaxValue));
+        RenderFrame f = Build(win, atlas, false, hover: true);
+        check.Expect(win.HeaderShown && !TabBar(f, 500, 500) && Typed(f).Count == 0, "a lone tab is not drawn");
+        check.Expect(win.MouseDown(540, 510) && win.Placing && !win.TabDragActive, "the lone tab's place is the move handle");
+        win.MouseUp(540, 510);
+
+        // Given a second tab
+        // When the window draws, then loses it again
+        // Then both tabs draw, then none
+        win.AddTab(new Tab("bob", 0x001));
+        check.Expect(TabBar(Build(win, atlas, false, hover: true), 500, 500), "a second tab brings the tabs back");
+        win.RemoveTab(1);
+        check.Expect(!TabBar(Build(win, atlas, false, hover: true), 500, 500), "back to one tab, none is drawn");
+
+        // Given a window whose only tab is a tell to ana
+        // When it draws
+        // Then her name is there as plain text, in the header
+        f = Build(Lone(new Tab("T:ana", 0x002) { PinnedName = "ana" }), atlas, false, hover: true);
+        check.Expect(!TabBar(f, 500, 500) && Typed(f).Count == 3 && Typed(f).TrueForAll(q => q.Y1 <= 528f),
+                     $"a tell window says who it is with ({Typed(f).Count} letters, want 3)");
+    }
+
+    /// <summary>A tell that opens a tab in a one-tab window is never missed: the tabs come back, over an auto-hidden
+    /// header too, and the new one flashes until it is clicked. With and without the grab bar.</summary>
+    private static void TellToLoneTab(Checker check, GlyphAtlas atlas, bool bar)
+    {
+        bool savedBar = ChatKnobs.StretchTop.V;
+        var roster = new TellTarget.FakeRoster { Local = 1u };
+        roster.Add(42u, player: "ana", character: "Ana");
+        ChatWindow win = Lone(new Tab("Party", 0x040));
+        win.AutoHideHeader = true;
+        var layout = new ChatLayout(win);
+        ChatLayout? wasLayout = ChatService.UseLayout(layout);
+        IPlayerResolver? wasRoster = ChatService.UsePlayerResolver(roster);
+        try
+        {
+            ChatKnobs.StretchTop.V = bar;
+            float top = bar ? 512f : 500f;
+            string at = bar ? "with the grab bar" : "without the grab bar";
+            void Arrive(TellAutoOpen mode)
+            {
+                var line = new ChatLine(0x002, "ana", 42u, "", System.Array.Empty<ColorRun>(), System.DateTime.UtcNow, "psst");
+                ChatService.RouteIncomingTell(line, mode);
+                TellRouter.MarkUnread(layout.Windows, line, TellRouter.IsIncoming(line, 1u));
+            }
+
+            // Given a window with one Party tab, its header hidden while the pointer is away
+            // When ana sends a tell and tells open a tab
+            // Then the header and both tabs show, and hers flashes
+            Build(win, atlas, false);
+            check.Expect(!win.HeaderShown, $"precondition: the header hides, {at}");
+            Arrive(TellAutoOpen.NewTab);
+            RenderFrame f = Build(win, atlas, false);
+            check.Expect(win.Tabs.Count == 2 && win.Tabs[1].Unread && win.HeaderShown && TabBar(f, 500, top),
+                         $"a tell to a one-tab window brings both tabs up, {at}");
+            var blink = Quads(f.Verts.AsSpan(f.BlinkStart * VertexBatch.Floats, (f.BlinkEnd - f.BlinkStart) * VertexBatch.Floats));
+            check.Expect(blink.Exists(q => q.X0 == 620f && q.X1 == 740f && q.Y0 == top && q.Y1 == top + 27f), $"the tell's tab flashes, {at}");
+
+            // When the player clicks it, then closes it with its cross
+            // Then it shows and stops flashing, and the one tab left is not drawn
+            win.MouseDown(680, top + 10f); win.MouseUp(680, top + 10f);
+            check.Expect(win.ActiveTab == 1 && !win.Tabs[1].Unread, $"a click opens the tell and stops the flash, {at}");
+            win.MouseDown(735, top + 10f); win.MouseUp(735, top + 10f);
+            check.Expect(win.Tabs.Count == 1 && !TabBar(Build(win, atlas, false, hover: true), 500, top), $"closing it leaves the lone tab undrawn, {at}");
+
+            // When a tell flashes behind the lone tab again and that tab goes instead
+            // Then the tell is what the window shows, and it counts as seen
+            Arrive(TellAutoOpen.NewTab);
+            check.Expect(win.Tabs[1].Unread && win.RemoveTab(0) && win.Active.PinnedName == "ana" && !win.Active.Unread,
+                         $"a flashing tell left as the only tab shows and stops flashing, {at}");
+            win.InsertTab(new Tab("Party", 0x040), 0);
+            win.RemoveTab(1);
+
+            // When tells open a window instead
+            // Then hers shows the tell itself, so nothing needs to flash, and a later tell lands there too
+            Arrive(TellAutoOpen.NewWindow);
+            Arrive(TellAutoOpen.NewWindow);
+            check.Expect(layout.Count == 2 && layout.Windows[1].Active.PinnedName == "ana" && !layout.Windows[1].Active.Unread && win.Tabs.Count == 1,
+                         $"a tell window shows its tells on its only tab, {at}");
+        }
+        finally
+        {
+            ChatKnobs.StretchTop.V = savedBar;
+            ChatService.UseLayout(wasLayout);
+            ChatService.UsePlayerResolver(wasRoster);
+        }
+    }
+
+    private static ChatWindow Lone(Tab tab) => new(500, 500, 400, 300, new[] { tab });
 }

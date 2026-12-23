@@ -286,6 +286,14 @@ public sealed unsafe partial class ChatService
         TextRig.DrawBatch(b.AsSpan(), b.VertexCount);
     }
 
+    /// <summary><c>chat.stretchtop</c> changed: every header grows or loses its grab bar, so all windows re-lay out at the
+    /// next content draw.</summary>
+    private static void RelayoutHeaders()
+    {
+        DirtyAll();
+        _ingest.Pending = true;
+    }
+
     /// <summary>Mark every window dirty (config change, UI-scale change, session reset).</summary>
     private static void DirtyAll()
     {

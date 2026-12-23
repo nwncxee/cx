@@ -281,6 +281,15 @@ public sealed partial class ChatWindow
     // the static defaults bit-for-bit).
     public static float TabBarH => 28f * Metrics.Scale;
     public float WinTabBarH => 28f * ChromeScale;
+    /// <summary>The grab bar's height, in design px: the full-width bar over the tab row that stretches the window
+    /// (<c>chat.stretchtop</c>), as deep as the stock chat's.</summary>
+    private const float GrabBarPx = 12f;
+    /// <summary>The grab bar's height now: 0 with the setting off or the window locked.</summary>
+    public float WinGrabH => StretchesFromTop ? GrabBarPx * ChromeScale : 0f;
+    /// <summary>Top y of the tab row, under the grab bar.</summary>
+    public float TabsTop => Y + WinGrabH;
+    /// <summary>The whole header: the grab bar and the tab row.</summary>
+    public float HeaderH => WinGrabH + WinTabBarH;
     /// <summary>Maximum tab width (when few tabs). Tabs shrink to share the bar evenly.</summary>
     public static float MaxTabW => 120f * Metrics.Scale;
     public float WinMaxTabW => 120f * ChromeScale;
@@ -426,7 +435,7 @@ public sealed partial class ChatWindow
 
     /// <summary>Top y of the one-row input strip, inside the frame: along its bottom edge, or with
     /// <see cref="InputOnTop"/> under the tab bar -- in its place while it hides. Only live while <see cref="FooterVisible"/>.</summary>
-    public float StripTop => InputOnTop ? Y + (HeaderShown ? WinTabBarH : 0f) : Y + H - WinFooterH;
+    public float StripTop => InputOnTop ? Y + (HeaderShown ? HeaderH : 0f) : Y + H - WinFooterH;
     /// <summary>The dropdown button (closed state) on the strip's top row (where the renderer draws it).</summary>
     public bool OverDropdownButton(float mx, float my)
         => mx >= X && mx < X + WinDropdownW && my >= StripTop && my < StripTop + WinFooterH;
@@ -460,19 +469,24 @@ public sealed partial class ChatWindow
 
     /// <summary>The move and resize: the tab bar's background moves the window (a tab does not), the bottom-right
     /// <see cref="WinResizeGrip"/> corner resizes it, the far edge on the grid, flush with the screen edge or a
-    /// neighbouring window within the magnet, and at least the minimum. With <c>chat.stretchtop</c> on, the top
-    /// <see cref="TopBandPx"/> of the tab bar, tabs included, stretches the window upward from its still bottom edge,
-    /// no higher than the screen's top. A locked window's grip still eats the press; its bar press, top band
-    /// included, falls through to the tab path. The chat clamps nothing (a
+    /// neighbouring window within the magnet, and at least the minimum. With <c>chat.stretchtop</c> on, the
+    /// grab bar over the tab row stretches the window upward from its still bottom edge, no higher than the screen's
+    /// top. A locked window's grip still eats the press; its bar press falls through to the tab path. The chat clamps nothing (a
     /// window may hang off the screen), and its own regions set the cursor.</summary>
     private readonly WindowFrame _frame;
     /// <summary>Pixel distance the pointer must travel from the tab press before drag activates.</summary>
     private const float TabDragThreshold = 6f;
-    /// <summary>Depth of the top edge's stretch band, in design px.</summary>
-    private const float TopBandPx = 6f;
 
-    /// <summary>Whether a drag of the top edge stretches this window now.</summary>
+    /// <summary>Whether this window has a grab bar that stretches it.</summary>
     internal bool StretchesFromTop => ChatKnobs.StretchTop.V && !Locked;
+
+    /// <summary>The pointer is on the grab bar, as <see cref="SetHoverTab"/> last saw it.</summary>
+    private bool _grabHover;
+    /// <summary>The grab bar draws lit: the pointer is on it or is stretching the window by it.</summary>
+    internal bool GrabHot => _grabHover || Stretching;
+    private bool Stretching => (_frame.GrabEdges & RustHost.FrameEdgeTop) != 0;
+
+    private bool OverGrab(float mx, float my) => StretchesFromTop && Contains(mx, my) && my <= TabsTop;
 
     /// <summary>True while a tab is being dragged (for cross-window drop detection).
     /// The hold phase (pre-threshold) is not a drag — no reorder, no cross-window drop.</summary>
@@ -490,7 +504,7 @@ public sealed partial class ChatWindow
             ResizeEdges = (byte)(RustHost.FrameEdgeTop | RustHost.FrameEdgeRight | RustHost.FrameEdgeBottom),
             GripCorners = RustHost.FrameGripBottomRight,
             GripPx = 14f,
-            EdgePx = TopBandPx,
+            EdgePx = GrabBarPx,
             BandFilter = (_, _, bands) => StretchesFromTop ? (byte)(bands & RustHost.FrameEdgeTop) : (byte)0,
             ZoneScale = () => ChromeScale,
             InclusiveZones = true,
@@ -502,7 +516,7 @@ public sealed partial class ChatWindow
             SnapExclude = this,
             ShowsGrid = false,
             Cursor = FrameCursor.None,
-            MoveHandle = (mx, my) => my <= Y + WinTabBarH && TabAt(mx, my) < 0,
+            MoveHandle = (mx, my) => my <= Y + HeaderH && TabAt(mx, my) < 0,
         };
     }
 
@@ -549,6 +563,7 @@ public sealed partial class ChatWindow
         var next = new Tab[old.Length - 1];
         System.Array.Copy(old, 0, next, 0, index);
         System.Array.Copy(old, index + 1, next, index, old.Length - index - 1);
+        next[newActive].Unread = false;   // it may only now be showing
         _tabs = next;
         RestoreChannel();
         return true;
@@ -592,7 +607,7 @@ public sealed partial class ChatWindow
     public int TabBarDropIndex(float mx, float my)
     {
         if (ClickThrough) return -1;
-        if (my < Y || my > Y + WinTabBarH || mx < X || mx >= X + W - ButtonsW) return -1;
+        if (my < Y || my > Y + HeaderH || mx < X || mx >= X + W - ButtonsW) return -1;
         int n = _tabs.Length;
         float tw = TabWFor(n);
         int i = (int)((mx - X) / tw);
@@ -690,7 +705,7 @@ public sealed partial class ChatWindow
 
     /// <summary>True when the pointer is over the [⚙] button (rightmost slot of the tab bar).</summary>
     public bool OverGear(float mx, float my)
-        => mx >= X + W - WinGearW && mx < X + W && my >= Y && my <= Y + WinTabBarH;
+        => mx >= X + W - WinGearW && mx < X + W && my >= TabsTop && my <= TabsTop + WinTabBarH;
 
     /// <summary>Width of the ephemeral tab close button at the right edge.</summary>
     public static float TabBtnW => 16f * Metrics.Scale;
@@ -704,21 +719,26 @@ public sealed partial class ChatWindow
         return mx >= right - WinTabBtnW && mx < right;
     }
 
-    /// <summary>Record the tab under the pointer for the hover plate; true when it changed (a rebuild is due).</summary>
+    /// <summary>Record the tab under the pointer for the hover plate, and whether it is on the grab bar; true when
+    /// either changed (a rebuild is due).</summary>
     public bool SetHoverTab(float mx, float my, System.DateTime now)
     {
         int t = Contains(mx, my) && !OverGear(mx, my) ? TabAt(mx, my) : -1;
-        if (t == HoveredTab) return false;
+        bool grab = OverGrab(mx, my), grabChanged = grab != _grabHover;
+        _grabHover = grab;
+        if (t == HoveredTab) return grabChanged;
         if (HoveredTab >= 0) { LeftTab = HoveredTab; LeftSince = now; }
         HoveredTab = t; HoverSince = now;
         return true;
     }
 
-    /// <summary>Tab index under the pointer in the tab bar, or -1 (bar background = the move handle).</summary>
+    /// <summary>Tab index under the pointer in the tab bar, or -1 (bar background = the move handle). A lone tab is not
+    /// drawn, so its bar is all move handle.</summary>
     private int TabAt(float mx, float my)
     {
-        if (my < Y || my > Y + WinTabBarH) return -1;
+        if (my < TabsTop || my > TabsTop + WinTabBarH) return -1;
         int n = _tabs.Length;
+        if (n <= 1) return -1;
         float tw = TabWFor(n);
         int i = (int)((mx - X) / tw);
         return (i >= 0 && i < n && mx >= X && mx < X + n * tw) ? i : -1;
@@ -849,7 +869,7 @@ public sealed partial class ChatWindow
     /// while it shows. When <paramref name="headerVisible"/> is false the body expands upward into the header band.</summary>
     public void BodyRect(out float bx, out float by, out float bw, out float bh, bool headerVisible = true)
     {
-        float top = headerVisible ? WinTabBarH : 0f;
+        float top = headerVisible ? HeaderH : 0f;
         bx = X; by = Y + top; bw = W; bh = H - top;
         if (!FooterVisible) return;
         if (!InputOnTop) { bh -= WinFooterH; return; }

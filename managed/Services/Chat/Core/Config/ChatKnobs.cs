@@ -16,7 +16,7 @@ internal static class ChatKnobs
     internal static readonly Knob<bool> Notify;
     internal static readonly Knob<bool> PlayerTip;
     internal static readonly Knob<bool> BehindWindows;
-    /// <summary>Dragging a chat window's top edge stretches it (<c>ChatWindow</c>'s top band).</summary>
+    /// <summary>A grab bar along the top of each chat window stretches it (<see cref="ChatWindow.WinGrabH"/>).</summary>
     internal static readonly Knob<bool> StretchTop;
     internal static readonly Knob<bool> Pairs, Markup, Counter;
     internal static readonly Knob<int> Tab;
@@ -50,7 +50,7 @@ internal static class ChatKnobs
         BehindWindows = G.Toggle("behindwindows", "Keep chat behind game windows", false,
                                  help: "Let game panels and NUI windows cover the chat and receive clicks and scrolling. Overrides Draw above NUI.");
         StretchTop = G.Toggle("stretchtop", "Stretch chat from the top edge", false,
-                              help: "Drag the top edge of a chat window to make it taller or shorter while the bottom stays put, as in the stock chat. The corner grip still works.");
+                              help: "Adds a grab bar along the top of each chat window. Drag it to make the window taller or shorter while the bottom stays put, as in the stock chat. The corner grip still works.");
         PlayerTip = G.Toggle("playertip", "Player name on portrait hover", true,
                              help: "Hovering a portrait in the chat log shows the login name of the player who sent the line. With portraits off, hover the character's name instead.");
         Notify = G.Toggle("notify", "Desktop chat notifications", false,

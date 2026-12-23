@@ -235,7 +235,7 @@ public static partial class WindowRenderer
             var opStore = new ChatStore();
             opStore.Append(new ChatLine(1u, "", 0, "", new[] { new ColorRun("x", 1, 1, 1) }, System.DateTime.UtcNow, "x"));
             var os = new SettingsWindow();
-            var ow = new ChatWindow(0, 0, 400, 300, new[] { new Tab("ALL", 0xffffffff) }) { AutoHideHeader = false, AutoHideFrame = false };
+            var ow = new ChatWindow(0, 0, 400, 300, new[] { new Tab("ALL", 0xffffffff), new Tab("PARTY", 0x040) }) { AutoHideHeader = false, AutoHideFrame = false };   // two tabs: one is not drawn
             ow.Toggles &= ~(ChatToggle.Timestamp | ChatToggle.Portrait);
 
             // Flat default (0.74 -> 189/255): bg & outline = 189/255, header = 217/255, input = 230/255.

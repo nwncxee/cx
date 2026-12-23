@@ -72,9 +72,11 @@ To pin a window to a specific corner, edge, or centre instead of **Auto**:
 - **Chat windows:** Click the window's gear icon (or select a click-through window from the **Window** dropdown at the top of chat settings) and change **Anchor**.
 - **HUD widgets:** Open `/settings` and set **Anchor point** / **Minimap anchor** / **Quickcast anchor** / **Target frame anchor** (under Advanced settings) for the quickbar, minimap, Quickcast widget, FPS overlay, or tab-target frame, and **Anchor point** under **Action Queue** or **Effects List** for those panels, which anchor the corner they grow from ([HUD panels](hud-panels.md#where-the-panels-sit)).
 
-## Stretching a chat window
+## Chat window header and stretching
 
-Drag the grip in a chat window's bottom-right corner to resize it. To pull it taller from the top instead, as in the stock chat, turn on **Stretch chat from the top edge** (`chat.stretchtop`, off by default) under **Chatbox** in `/settings`. A short bar then marks the middle of the top edge while the pointer is over the window. Drag anywhere along that edge, and the bottom stays where it is. A locked window does not stretch.
+Drag the grip in a chat window's bottom-right corner to resize it. To pull it taller from the top instead, as in the stock chat, turn on **Stretch chat from the top edge** (`chat.stretchtop`, off by default) under **Chatbox** in `/settings`. Each chat window's header then gets a full-width grab bar above its tabs. Drag the bar anywhere along its length, and the bottom of the window stays where it is. A locked window has no bar. With **Auto-hide header** on, the bar hides with the rest of the header until the pointer is over the window.
+
+A window with a single tab does not draw that tab. The tabs appear as soon as there are two, for example when a tell opens its own. A tell window keeps the player's name in its header.
 
 ## When a setting is greyed out
 

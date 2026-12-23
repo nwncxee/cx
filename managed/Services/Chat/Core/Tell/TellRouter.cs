@@ -19,7 +19,9 @@ public static class TellRouter
         { Action = action; WindowIndex = windowIndex; TabIndex = tabIndex; }
     }
 
-    /// <summary>Decide what to do with an incoming Tell from <paramref name="senderName"/>.</summary>
+    /// <summary>Decide what to do with an incoming Tell from <paramref name="senderName"/>. A click-through window never
+    /// shows its tabs, so no tab is opened there and one hidden there does not count as the sender's: the tell goes to
+    /// Main, which is never click-through, instead of to a tab the player cannot see or reach.</summary>
     public static Decision Route(TellAutoOpen mode, ChatWindow[] windows, int focusedIndex, string senderName)
     {
         int modeTag = mode switch
@@ -33,11 +35,12 @@ public static class TellRouter
         {
             var tabs = windows[i].Tabs;
             for (int j = 0; j < tabs.Count; j++)
-                if (tabs[j].PinnedName == senderName) { existingWin = i; existingTab = j; break; }
+                if (tabs[j].PinnedName == senderName && (j == windows[i].ActiveTab || !windows[i].ClickThrough)) { existingWin = i; existingTab = j; break; }
         }
         int firstTellsHere = -1;
         for (int i = 0; i < windows.Length; i++)
-            if (windows[i].TellsHere) { firstTellsHere = i; break; }
+            if (windows[i].TellsHere && !windows[i].ClickThrough) { firstTellsHere = i; break; }
+        if ((uint)focusedIndex < (uint)windows.Length && windows[focusedIndex].ClickThrough) focusedIndex = 0;
 
         RustTellDecision d = RustHost.ChatRouteTell(modeTag, focusedIndex, windows.Length, firstTellsHere, existingWin, existingTab);
         TellRoute action = d.Action switch
@@ -130,6 +133,19 @@ public static class TellRouter
         d = Route(TellAutoOpen.NewTab, wins, 1, "Bob");
         check.Expect(d.Action == TellRoute.NewTab && d.WindowIndex == 0, "NewTab targets TellsHere window");
         wins[0].TellsHere = false;
+
+        // Click-through: its tabs never show, so neither its Tells here nor its focus takes the tell; Main does.
+        wins[1].ClickThrough = wins[1].TellsHere = true;
+        d = Route(TellAutoOpen.NewTab, wins, 1, "Bob");
+        check.Expect(d.Action == TellRoute.NewTab && d.WindowIndex == 0, "NewTab skips a click-through window, focused and Tells here");
+        wins[1].AddTab(new Tab("Tell:Bob", 0x002) { PinnedName = "Bob" });
+        d = Route(TellAutoOpen.NewTab, wins, 1, "Bob");
+        check.Expect(d.Action == TellRoute.NewTab && d.WindowIndex == 0, "a tab hidden in a click-through window does not hold the tell");
+        wins[1].SelectTab(1);
+        d = Route(TellAutoOpen.NewTab, wins, 1, "Bob");
+        check.Expect(d.Action == TellRoute.Exists && d.WindowIndex == 1, "one showing in a click-through window does");
+        wins[1].RemoveTab(1);
+        wins[1].ClickThrough = wins[1].TellsHere = false;
 
         // NewWindow mode.
         d = Route(TellAutoOpen.NewWindow, wins, 0, "Carol");
