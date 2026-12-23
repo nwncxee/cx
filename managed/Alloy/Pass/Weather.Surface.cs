@@ -161,43 +161,66 @@ internal static unsafe partial class Weather
         _puddle = next.Puddle;
     }
 
-    /// <summary>Per lit program bind: the amounts, the look, and the cover view (zero matrix = no map, which the
-    /// stage reads as fully exposed). Absent on a stale content override (location -1): the block drops it.</summary>
-    internal static void UploadLit(int locWeather, int locLook, int locCoverVp, int locCoverLayer, int locSnowLook, int locSnowLight, int locSnowPom, int locEdge, int locRun, int locCache, int locTrackBounds, bool capturing)
+    /// <summary>The footprints' clock and box as the frame's first lit bind read them: a clock that ran on would refill every
+    /// lit block at every pass.</summary>
+    internal struct TrackLatch
     {
-        if (locWeather < 0) return;
+        public int Frame;
+        public bool On;
+        public Vector2 Clock;
+        public Vector4 Bounds;
+    }
+
+    /// <summary>What a lit stage reads of the weather: the amounts, the look, and the cover view (zero matrix = no map, which
+    /// the stage reads as fully exposed).</summary>
+    internal static void LitTerms(ref RustAlloyLitTerms t, bool capturing, ref TrackLatch tracks)
+    {
         TickSurface(AlloyRenderer.FrameSeq);
         bool on = !capturing && !_off && Enabled.V;
-        LooseBlock.Set(locWeather, on ? _wet * WetStrength.V : 0f, on ? _snow * SnowStrength.V : 0f, on ? _puddle : 0f, on ? Viz.V : 0f);
+        t.Weather = new Vector4(on ? _wet * WetStrength.V : 0f, on ? _snow * SnowStrength.V : 0f, on ? _puddle : 0f, on ? Viz.V : 0f);
         float radius = MathF.Max(CoverRange.V, 1f);
         // w = the water film's roughness in the engine's alpha units; the knob is perceptual
-        LooseBlock.Set(locLook, WetDark.V, SnowAlbedo.V, PuddleEdge.V, FilmRough.V * FilmRough.V);
-        LooseBlock.Set(locSnowLook, SnowSparkle.V, SnowBump.V, SnowPile.V, MathF.Cos(SnowSlope.V * MathF.PI / 180f));
+        t.WeatherLook = new Vector4(WetDark.V, SnowAlbedo.V, PuddleEdge.V, FilmRough.V * FilmRough.V);
+        t.SnowLook = new Vector4(SnowSparkle.V, SnowBump.V, SnowPile.V, MathF.Cos(SnowSlope.V * MathF.PI / 180f));
         // z = the drift width in cover-view uv (the fit is 2 x radius across), w = ground variation
-        LooseBlock.Set(locSnowLight, SnowWrap.V, SnowSky.V, SnowPileWidth.V * 0.5f / radius, SnowVary.V);
-        LooseBlock.Set(locSnowPom, SnowDepth.V, SnowSteps.V, TilesetSkipsSnow ? 1f : 0f, 0f);
+        t.SnowLight = new Vector4(SnowWrap.V, SnowSky.V, SnowPileWidth.V * 0.5f / radius, SnowVary.V);
+        t.SnowPom = new Vector4(SnowDepth.V, SnowSteps.V, TilesetSkipsSnow ? 1f : 0f, 0f);
         bool cover = on && Cover.V && CasterPass.CoverFresh;
-        Matrix4x4 vp = cover ? CasterPass.CoverVp : default;
-        LooseBlock.Set(locCoverVp, vp);
+        t.CoverVp = cover ? CasterPass.CoverVp : default;
         // z = uv per metre in the cover view (the fit is 2 x radius across), for the soft-edge taps
-        LooseBlock.Set(locCoverLayer, CasterPass.CoverLayer, HollowStepM / (CoverDepthRadii * radius), CoverSoft.V * 0.5f / radius, SplashRate(capturing));
-        UploadEdge(locEdge, cover);
-        UploadCache(locCache, cover);
+        t.CoverLayer = new Vector4(CasterPass.CoverLayer, HollowStepM / (CoverDepthRadii * radius), CoverSoft.V * 0.5f / radius, SplashRate(capturing));
+        t.WxEdge = EdgeTerms(cover);
+        t.WxCache = cover && ShelterCache.V && ShelOk ? 1f : 0f;
         BindTracks();
-        Vector2 tk = TrackUniform(on);
-        if (locRun >= 0) LooseBlock.Set(locRun, on ? RunOff.V : 0f, on ? ShoreRim.V : 0f, tk.X, tk.Y);
-        if (locTrackBounds >= 0) LooseBlock.Set(locTrackBounds, TrackBoundsUniform(on));
+        if (tracks.Frame != AlloyRenderer.FrameSeq || tracks.On != on)
+            tracks = new TrackLatch { Frame = AlloyRenderer.FrameSeq, On = on, Clock = TrackUniform(on), Bounds = TrackBoundsUniform(on) };
+        t.WxRun = new Vector4(on ? RunOff.V : 0f, on ? ShoreRim.V : 0f, tracks.Clock.X, tracks.Clock.Y);
+        t.TrackBounds = tracks.Bounds;
+    }
+
+    /// <summary>The part of <see cref="LitTerms"/> the foliage light reads, into the open loose block. Absent on a stale content
+    /// override (<paramref name="locWeather"/> -1): none of it is written.</summary>
+    internal static void UploadLit(int locWeather, int locLook, int locCoverVp, int locCoverLayer, int locEdge)
+    {
+        if (locWeather < 0) return;
+        RustAlloyLitTerms t = default;
+        TrackLatch tracks = default;
+        LitTerms(ref t, capturing: false, ref tracks);
+        LooseBlock.Set(locWeather, t.Weather);
+        LooseBlock.Set(locLook, t.WeatherLook);
+        LooseBlock.Set(locCoverVp, t.CoverVp);
+        LooseBlock.Set(locCoverLayer, t.CoverLayer);
+        LooseBlock.Set(locEdge, t.WxEdge);
     }
 
     /// <summary>R5: the shelter kernel <c>cx_wx_edge</c>'s <c>CxWetOpen</c> runs -- uv per metre in the cover
     /// view, the kernel's world radius, the breakup amount and the tap count. A zero uv per metre is "no
     /// cover map" and every consumer falls back to its own coarse read, so this is also how the test stands
     /// down on a captured or weather-less frame.</summary>
-    private static void UploadEdge(int locEdge, bool cover)
+    private static Vector4 EdgeTerms(bool cover)
     {
-        if (locEdge < 0) return;
         float radius = MathF.Max(CoverRange.V, 1f);
-        LooseBlock.Set(locEdge, cover ? 0.5f / radius : 0f, MathF.Max(CoverSoft.V * EdgeKernelShare, EdgeKernelMinM), EdgeBreak.V, RustHost.P18EnvWeatherEdgeTapsClamp(EdgeTaps.V));
+        return new Vector4(cover ? 0.5f / radius : 0f, MathF.Max(CoverSoft.V * EdgeKernelShare, EdgeKernelMinM), EdgeBreak.V, RustHost.P18EnvWeatherEdgeTapsClamp(EdgeTaps.V));
     }
 
     /// <summary>The grass programs' shelter read: the cover view, its layer and the kernel, so a blade
@@ -209,7 +232,7 @@ internal static unsafe partial class Weather
         Matrix4x4 vp = cover ? CasterPass.CoverVp : default;
         if (locCoverVp >= 0) LooseBlock.Set(locCoverVp, vp);
         if (locCoverLayer >= 0) LooseBlock.Set(locCoverLayer, CasterPass.CoverLayer, 0f, 0f, 0f);
-        UploadEdge(locEdge, cover);
+        if (locEdge >= 0) LooseBlock.Set(locEdge, EdgeTerms(cover));
         UploadCache(locCache, cover);
     }
 

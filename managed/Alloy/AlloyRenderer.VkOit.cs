@@ -254,8 +254,7 @@ public sealed unsafe partial class AlloyRenderer
             LooseBlock.Set(st.L.DisplayBlend, displayBlend ? 1 : 0);
             if (st.L.Feat.Fog >= 0) UploadFog(st.L.Feat);
             SkyView.UploadLitVk(st.L.SkyVp, st.L.SkyTerm, VkSkyMap, capturing: false);
-            Weather.UploadLit(st.L.Weather, st.L.WeatherLook, st.L.CoverVp, st.L.CoverLayer,
-                              -1, -1, -1, st.L.WxEdge, -1, -1, -1, capturing: false);
+            Weather.UploadLit(st.L.Weather, st.L.WeatherLook, st.L.CoverVp, st.L.CoverLayer, st.L.WxEdge);
             Weather.UploadMap(st.L.WxMapXf, st.L.WxMapP, capturing: false);
         }
         finally { LooseBlock.EndCapture(); }

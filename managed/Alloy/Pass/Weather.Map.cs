@@ -72,12 +72,20 @@ internal static unsafe partial class Weather
 
     /// <summary>Per lit / grass program bind: the map's fit and its look terms, and the map itself on its
     /// unit. A zero texels-per-metre is "no map" to every consumer, which falls back to its own read.</summary>
-    internal static void UploadMap(int locXf, int locP, bool capturing)
+    internal static void MapTerms(bool capturing, out Vector4 xf, out Vector4 p)
     {
         bool on = MapLive && !capturing && Enabled.V;
         float ox = -_vks.MapPad, oy = -_vks.MapPad;
-        if (locXf >= 0) LooseBlock.Set(locXf, ox, oy, on ? _mapTpm : 0f, WetStrength.V);
-        if (locP >= 0) LooseBlock.Set(locP, PuddleDepth.V, MathF.Max(PuddleEdge.V * PuddleDepth.V, 1e-4f), MapShelterM, Puddles.V);
+        xf = new Vector4(ox, oy, on ? _mapTpm : 0f, WetStrength.V);
+        p = new Vector4(PuddleDepth.V, MathF.Max(PuddleEdge.V * PuddleDepth.V, 1e-4f), MapShelterM, Puddles.V);
+    }
+
+    /// <summary><see cref="MapTerms"/> into the open loose block, for a stage still filled here.</summary>
+    internal static void UploadMap(int locXf, int locP, bool capturing)
+    {
+        MapTerms(capturing, out Vector4 xf, out Vector4 p);
+        LooseBlock.Set(locXf, xf);
+        LooseBlock.Set(locP, p);
     }
 
     /// <summary>The area edge: the map belongs to the area it was latched in.</summary>

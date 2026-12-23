@@ -5,7 +5,8 @@
 //! **Thread:** every export is the game thread's.
 
 use cx_alloy::resolve::ResolveOut;
-use cx_alloy::stack::{FeatTerms, HostTerms, Hosted, STACK, StageFrame};
+use cx_alloy::frame::feat::FeatTerms;
+use cx_alloy::stack::{HostTerms, Hosted, STACK, StageFrame};
 use cx_vk::Device;
 use cx_vk::types::ImageBinding;
 

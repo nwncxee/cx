@@ -62,9 +62,9 @@ public sealed unsafe partial class AlloyRenderer
         /// <summary>Still declares <c>uTex</c> as a bound sampler, so its batches take the diffuse the issue loop
         /// binds. False once the bindless rewrite reached it: the diffuse then rides the record, per draw.</summary>
         public bool TexBound;
-        public LitLoc L;
+        /// <summary>Where the terms a fill still made here writes sit; a world program's are Rust's (<see cref="VkStageLoose"/>).</summary>
         public FeatLoc F;
-        public int Vp = -1, Tex = -1, Viz = -1, Tint = -1, SkyFog = -1, Oit = -1, OitDim = -1, DisplayBlend = -1, LmMoverOff = -1, Capture = -1, CastDither = -1;
+        public int Vp = -1, Viz = -1, Tint = -1, SkyFog = -1, Capture = -1, CubeCount = -1;
         /// <summary>The sky wrapper's terms: inverse view, globalColor, unit mask, noise bound, and <c>.mtr</c> param lanes.</summary>
         public int ViewInv = -1, Global = -1, SkyTexMask = -1, SkyNoiseBound = -1;
         public ContentStage.Param[] SkyParams = [];
@@ -79,8 +79,12 @@ public sealed unsafe partial class AlloyRenderer
         /// and arena generation that staging belongs to. A refill equal to those bytes reuses the slice.</summary>
         public int LooseAt = -1;
         public int LooseFrame = -1, LooseGen = -1;
-        public bool HasKey;
-        public VkLooseKey LastKey;
+        /// <summary>What that slice was filled with: the bind's own terms and the shared ones' serials.</summary>
+        public RustAlloyBindTerms LastTerms;
+        public long FeatSerial = -1, LitSerial = -1;
+        /// <summary>The block as Rust fills it on device <see cref="LooseDev"/> (<see cref="VkLooseOf"/>): 0 until the first bind.</summary>
+        public ulong Loose;
+        public nint LooseDev;
         /// <summary>How its set-0 <see cref="Opaques"/> are bound, one entry a sampled slot, and what that reads.</summary>
         public RustAlloyPlanEntry[] Plan = [];
         public RustAlloyReads Reads;
@@ -89,13 +93,6 @@ public sealed unsafe partial class AlloyRenderer
         public ulong Rust;
         public nint RustDev;
     }
-
-    /// <summary>Per-bind inputs that can change a world <see cref="VkProg"/>'s loose block within one frame.</summary>
-    private readonly record struct VkLooseKey(
-        Matrix4x4 Vp, int VpX, int VpY, int VpW, int VpH, float Near, float Far,
-        int Viz, bool Capturing, bool Planar, float MirrorZ, bool LightRec, bool DisplayBlend, bool Oit,
-        bool GbufWritten, bool MoverDebt, bool FbBound, long PassStamp, long FogEpoch, Vector4 TwinColour,
-        Vector4 LightVolMap, int LightVolLive);
 
     /// <summary>Changes of a loose block inside one frame named in the period line, per device.</summary>
     private const int VkLooseChangeNames = 1;
@@ -155,6 +152,8 @@ public sealed unsafe partial class AlloyRenderer
         if (p.Rust != 0 && p.RustDev == vk.Handle) RustHost.cxrs_alloy_colour_prog_remove(vk.Handle, p.Rust);
         p.Rust = 0;
         p.RustDev = 0;
+        if (p.Loose != 0) RustHost.cxrs_alloy_loose_remove(p.LooseDev, p.Loose);
+        p.Loose = 0;
         foreach (PipelineId pipe in p.Pipes.Values) vk.Destroy(pipe);
         p.Pipes.Clear();
     }
@@ -388,6 +387,7 @@ public sealed unsafe partial class AlloyRenderer
         /// <summary>The frame's async queue work: the froxel build and the fog volume, beside the prepass through the G-buffer pass.</summary>
         public CommandList? Async;
         public uint WhiteIndex, NullIndex;
+        public readonly VkTermsState Terms = new();
         public long Drawn, Skipped;
         /// <summary>This frame's colour pass wrote the G-buffer.</summary>
         public bool GbufWritten;
@@ -666,13 +666,11 @@ public sealed unsafe partial class AlloyRenderer
             Members = members, Block = block, Names = LooseBlock.Index(members),
             Rust = vk.Fake?.Make(v.Label) ?? 0,
         };
-        if (lit) LooseBlock.Resolve(p.Names, () => { p.L = Programs.LitLocs(); p.LmMoverOff = LooseBlock.Loc("uLmMoverOff"); });
+        if (lit) LooseBlock.Resolve(p.Names, () => p.CubeCount = LooseBlock.Loc("uLocalCubes"));
         else LooseBlock.Resolve(p.Names, () =>
         {
-            p.Vp = LooseBlock.Loc("uVP"); p.Tex = LooseBlock.Loc("uTex"); p.Viz = LooseBlock.Loc("uViz");
-            p.Tint = LooseBlock.Loc("uTint");
-            p.SkyFog = LooseBlock.Loc("uSkyFog"); p.Oit = LooseBlock.Loc("uOit"); p.OitDim = LooseBlock.Loc("uOitDim");
-            p.DisplayBlend = LooseBlock.Loc("uDisplayBlend");
+            p.Vp = LooseBlock.Loc("uVP"); p.Viz = LooseBlock.Loc("uViz"); p.Tint = LooseBlock.Loc("uTint");
+            p.SkyFog = LooseBlock.Loc("uSkyFog");
             p.Capture = LooseBlock.Loc("uCapture");
             p.ViewInv = LooseBlock.Loc("uViewInv"); p.Global = LooseBlock.Loc("globalColor");
             p.SkyTexMask = LooseBlock.Loc("uSkyTexMask"); p.SkyNoiseBound = LooseBlock.Loc("uSkyNoiseBound");
@@ -733,11 +731,10 @@ public sealed unsafe partial class AlloyRenderer
         return p;
     }
 
-    /// <summary>What a content program needs beyond the lit table's: its own cast dither, its native stages' images and frame
+    /// <summary>What a content program needs beyond the lit table's: its native stages' images and frame
     /// terms, and which pair, build and variant it is.</summary>
     private static void VkContentDress(VkProg p, int feat, ContentVariant v, int epoch, int nativeVs, int nativeFs)
     {
-        LooseBlock.Resolve(p.Names, () => p.CastDither = LooseBlock.Loc("uCastDither"));
         if (nativeVs >= 0 || nativeFs >= 0) VkStageAttach(p, nativeVs, nativeFs);
         p.Feat = feat; p.Epoch = epoch; p.Deferred = v is ContentVariant.Deferred or ContentVariant.DeferredNoSun; p.Variant = v;
     }
@@ -758,20 +755,7 @@ public sealed unsafe partial class AlloyRenderer
         }
         if (p.Block.Length > 0)
         {
-            Array.Clear(p.Block);
-            int* vp = stackalloc int[4];
-            vp[0] = 0; vp[1] = 0; vp[2] = mapSize; vp[3] = mapSize;
-            LooseBlock.Capture(p.Members, p.Block);
-            try
-            {
-                UploadFeatureTerms(p.L.Feat, vp);
-                LooseBlock.Set(p.L.Feat.LodBias, 0f);
-                LooseBlock.Set(p.L.Feat.Now, VkFrameNow);
-                LooseBlock.Set(p.CastDither, dither);
-                VkStageFrame(p);
-            }
-            finally { LooseBlock.EndCapture(); }
-            looseAt = VkStageUniforms(cl, p.Block, out _, out _);
+            looseAt = VkStageCaster(cl, p, dither, mapSize);
             if (looseAt < 0) return false;
         }
         vs = p.Vs; fs = p.Fs; epoch = p.Epoch; label = p.Label;
@@ -806,31 +790,9 @@ public sealed unsafe partial class AlloyRenderer
     /// block's (-1 for a program that takes none). False when the arena had no room for one the program reads.</summary>
     private static bool VkStageProgram(VkProg p, in Matrix4x4 vp, int* viewport, float near, float far, out int loose, out int pass)
     {
-        VkColourState s = _vkc;
-        int viz = _capturing ? 0 : _lightViz;
-        bool lit = p.Lit;
         // the water stage is not the lit table's, but it takes the pass block's sun, ambient and fog as the lit stage does
-        bool passed = lit || p.Id is ProgId.Water or ProgId.WaterFluid;
-        long stamp = passed ? _ps.Stamp : 0L;
-        var key = new VkLooseKey(vp, viewport[0], viewport[1], viewport[2], viewport[3], near, far,
-                                 viz, _capturing, _planar, _mirrorZ, s.LightRec, s.DisplayBlend, s.Oit,
-                                 s.GbufWritten, s.MoverDebt, _vkWater.Ready, stamp, FogVolume.Epoch,
-                                 p.Variant == ContentVariant.Depth || p.Id == ProgId.GlowOcclude ? _vkHl.TwinColour : default,
-                                 _vkLightVol.FrameMap, _vkLightVol.FrameLive);
-        bool cacheable = p.Id is not (ProgId.Water or ProgId.WaterFluid or ProgId.FluidObs) && p.StageA < 0 && p.StageB < 0 && (_frameSeq & 63) != 0;
-        if (cacheable && p.HasKey && p.LooseAt >= 0 && p.LooseFrame == _frameSeq && p.LooseGen == s.ArenaGen && p.LastKey == key)
-        {
-            loose = p.LooseAt;
-            VkBindTally.CountReused();
-        }
-        else
-        {
-            // Every miss refills: the fill runs BindPass/StagePass, and the post-fill PassStamp is recorded into LastKey.
-            VkFillLoose(p, in vp, viewport, near, far, viz, lit);
-            loose = VkLooseStage(p, s);
-            if (loose >= 0) { p.LastKey = passed ? key with { PassStamp = _ps.Stamp } : key; p.HasKey = true; }
-            else p.HasKey = false;
-        }
+        bool water = p.Id is ProgId.Water or ProgId.WaterFluid, passed = p.Lit || water;
+        loose = water ? VkStageWater(p, in vp, viewport, near, far) : VkStageLoose(p, in vp, viewport, near, far);
         pass = passed ? VkArenaPass() : -1;
         return loose >= 0 && !(passed && pass < 0) && !(p.ReadsEngine && VkEngine() < 0);
     }
@@ -839,14 +801,14 @@ public sealed unsafe partial class AlloyRenderer
     /// landed on the same bytes, else a fresh one. Its offset, or -1 (said by the arena) when the arena is full.</summary>
     private static int VkLooseStage(VkProg p, VkColourState s)
     {
-        bool mine = p.LooseAt >= 0 && p.LooseFrame == _frameSeq && p.LooseGen == s.ArenaGen;
+        bool mine = VkLooseMine(p, s);
         if (mine && p.Block.AsSpan().SequenceEqual(s.ArenaBytes.Slice(p.LooseAt, p.Block.Length)))
         {
             VkBindTally.CountReused();
             return p.LooseAt;
         }
         VkBindTally.CountStaged();
-        if (mine) VkLooseChanged(p, s);
+        if (mine) VkLooseChanged(p, s, p.Block);
         int at = VkArena(p.Block);
         p.LooseAt = at;
         p.LooseFrame = _frameSeq;
@@ -854,12 +816,12 @@ public sealed unsafe partial class AlloyRenderer
         return at;
     }
 
-    /// <summary>Count a block that came out different inside one frame and, for the first few, name the program, the
+    /// <summary>Count a block that came out different inside one frame, <paramref name="now"/>, and, for the first few, name the program, the
     /// byte that differed and the member it falls in -- the term that moves within a frame, for the period line.</summary>
-    private static void VkLooseChanged(VkProg p, VkColourState s)
+    private static void VkLooseChanged(VkProg p, VkColourState s, ReadOnlySpan<byte> now)
     {
         if (s.LooseChanges++ >= VkLooseChangeNames) return;
-        ReadOnlySpan<byte> now = p.Block, was = s.ArenaBytes.Slice(p.LooseAt, p.Block.Length);
+        ReadOnlySpan<byte> was = s.ArenaBytes.Slice(p.LooseAt, p.Block.Length);
         int at = 0;
         while (at < now.Length && now[at] == was[at]) at++;
         string member = "past its members";
@@ -873,66 +835,19 @@ public sealed unsafe partial class AlloyRenderer
         => _vkc.LooseChanges == 0 ? "no loose block changed inside a frame"
            : $"{_vkc.LooseChanges} loose blocks changed inside a frame (first: {_vkc.LooseChangeNote})";
 
-    /// <summary>Program <paramref name="p"/>'s loose block refilled from this bind's state -- its terms in the order
-    /// the issue loop writes them. Hot: one clear, one capture bracket and the program's own setters.</summary>
-    private static void VkFillLoose(VkProg p, in Matrix4x4 vp, int* viewport, float near, float far, int viz, bool lit)
+    /// <summary>A water program's loose block refilled at every bind and staged: its terms are the area's own.</summary>
+    private static int VkStageWater(VkProg p, in Matrix4x4 vp, int* viewport, float near, float far)
     {
-        VkColourState s = _vkc;
         Array.Clear(p.Block);
         LooseBlock.Capture(p.Members, p.Block);
         try
         {
             if (p.Id == ProgId.Water) VkWaterTerms(p, in vp, viewport, near, far);
-            else if (p.Id == ProgId.WaterFluid) VkFluidWaterTerms(p, in vp, viewport, near, far);
-            else if (lit)
-            {
-                ref LitLoc L = ref p.L;
-                LooseBlock.Set(L.Vp, vp);
-                LooseBlock.Set(L.Viz, viz);
-                LooseBlock.Set(L.AoCutout, Ao.Cutout.V);
-                LooseBlock.Set(L.AoMapOff, Ao.Map.V ? 0f : 1f);
-                LooseBlock.Set(L.SsaoHalf, SsaoPassVk.Half ? 1 : 0);
-                LooseBlock.Set(L.MirrorZ, _mirrorZ);
-                LooseBlock.Set(L.LightRecOn, s.LightRec ? 1 : 0);
-                LooseBlock.Set(L.LightVolMap, in _vkLightVol.FrameMap);
-                LooseBlock.Set(L.LightVolLive, _vkLightVol.FrameLive);
-                LooseBlock.Set(L.DisplayBlend, s.DisplayBlend ? 1 : 0);
-                LooseBlock.Set(L.FbBound, _vkWater.Ready ? 1 : 0);
-                LooseBlock.Set(L.Oit, s.Oit ? 1 : 0);
-                LooseBlock.Set(L.Capture, _capturing ? _planar ? 2 : 1 : 0);
-                UploadFeatureTerms(L.Feat, viewport);
-                LooseBlock.Set(L.Feat.Now, VkFrameNow);
-                BindPass(L.CubeCount, viewport, near, far);
-                LooseBlock.Set(L.DecalZ, [DecalLayer.Z0, DecalLayer.Z1]);
-                LooseBlock.Set(L.LightOcc, [Lighting.HiddenLights.V ? 1f : 0f, GlossyRough]);
-                UploadMaterialModel(L.Material);
-                bool wxOff = _capturing;
-                Weather.UploadLit(L.Weather, L.WeatherLook, L.CoverVp, L.CoverLayer, L.SnowLook, L.SnowLight, L.SnowPom, L.WxEdge, L.WxRun, L.WxCache, L.WxTrackBounds, wxOff);
-                Weather.BindEsm(L.CoverEsm, s.Oit);
-                Weather.UploadMap(L.WxMapXf, L.WxMapP, wxOff);
-                SkyView.UploadLitVk(L.SkyVp, L.SkyTerm, VkSkyMap, _capturing && !_planar);
-                LooseBlock.Set(L.LmPages, LightmapBake.VkLivePages);
-                LooseBlock.Set(L.LmMovers, LightmapBake.MoverMode);
-                LooseBlock.Set(p.LmMoverOff, s.GbufWritten && !s.MoverDebt ? 1 : 0);
-                if (p.Variant == ContentVariant.Depth && p.Names.TryGetValue("uHlColor", out int hl)) LooseBlock.Set(hl, _vkHl.TwinColour);
-            }
-            else
-            {
-                LooseBlock.Set(p.Vp, vp);
-                LooseBlock.Set(p.Viz, viz);
-                LooseBlock.Set(p.Tint, [1f, 1f, 1f]);
-                LooseBlock.Set(p.Oit, s.Oit ? 1 : 0);
-                LooseBlock.Set(p.DisplayBlend, s.DisplayBlend ? 1 : 0);
-                UploadFeatureTerms(p.F, viewport);
-                LooseBlock.Set(p.F.Now, VkFrameNow);
-                if (p.Id == ProgId.GlowOcclude && p.Names.TryGetValue("uHlColor", out int hl)) LooseBlock.Set(hl, _vkHl.TwinColour);
-            }
+            else VkFluidWaterTerms(p, in vp, viewport, near, far);
             VkStageFrame(p);
         }
         finally { LooseBlock.EndCapture(); }
-        // the terms whose resources are not on Vulkan yet read as absent: no cube, no lightmap, no sky map, no weather,
-        // no fog volume -- every one gates on the value it is zeroed to
-        VkShadowSay(p);
+        return VkLooseStage(p, _vkc);
     }
 
     /// <summary>This frame's <c>CxEngine</c> block in the arena, staged at the first program that reads it; negative (logged once) when the arena is full.</summary>
@@ -989,15 +904,14 @@ public sealed unsafe partial class AlloyRenderer
     /// <summary>Once per session, from the first lit bind that stages a cube count: what the shadow receiver was
     /// handed -- the count it will loop over and whether each map behind it is the bake's or a stand-in. A shadow
     /// that never appears is one of these three reading as nothing.</summary>
-    private static void VkShadowSay(VkProg p)
+    private static void VkShadowSay(VkProg p, VkTermsState t)
     {
         // not before the bake has made a cube array: the first lit bind of a session runs ahead of it, and the
         // line is about the steady state, not about the frame the world was still loading in
         if (_vkc.ShadowSaid || !p.Lit || _log == null || CasterPass.VkCubeMap.IsNull
-            || !p.Names.TryGetValue("uLocalCubes", out int i)) return;
+            || p.CubeCount < 0) return;
         _vkc.ShadowSaid = true;
-        int cubes = MemoryMarshal.Read<int>(p.Block.AsSpan(p.Members[i].Offset));
-        _log.Always($"AlloyRenderer: the Vulkan lit stage's shadow terms -- uLocalCubes {cubes} "
+        _log.Always($"AlloyRenderer: the Vulkan lit stage's shadow terms -- uLocalCubes {t.Lit.Cubes} "
                   + $"(CubesFresh {CasterPass.CubesFresh}, CubeCount {CasterPass.CubeCount}), cube map "
                   + $"{(CasterPass.VkCubeMap.IsNull ? "STAND-IN" : "the bake's")}, mover cubes "
                   + $"{(CasterPass.VkCubeDynMap.IsNull ? "STAND-IN" : "the bake's")}, sun cascades "

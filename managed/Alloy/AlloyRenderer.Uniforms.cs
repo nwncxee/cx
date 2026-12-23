@@ -200,11 +200,17 @@ public sealed unsafe partial class AlloyRenderer
 
     /// <summary>ADR 0026: the lit stage's <c>uMaterial</c> -- (modern model, directional ambient, specular AA, no
     /// grazing rise on legacy materials). The two refinements ride on the model; the grazing switch does not.</summary>
-    internal static void UploadMaterialModel(int loc)
+    private static Vector4 MaterialModel
     {
-        bool modern = Lighting.Brdf.V;
-        LooseBlock.Set(loc, modern ? 1f : 0f, modern ? Lighting.AmbientDir.V : 0f, modern && Lighting.SpecAa.V ? 1f : 0f, Lighting.Grazing.V ? 0f : 1f);
+        get
+        {
+            bool modern = Lighting.Brdf.V;
+            return new Vector4(modern ? 1f : 0f, modern ? Lighting.AmbientDir.V : 0f, modern && Lighting.SpecAa.V ? 1f : 0f, Lighting.Grazing.V ? 0f : 1f);
+        }
     }
+
+    /// <summary><see cref="MaterialModel"/> into the open loose block, for a stage still filled here.</summary>
+    internal static void UploadMaterialModel(int loc) => LooseBlock.Set(loc, MaterialModel);
 
     /// <summary>The <c>CxPass</c> block's binding point, pinned by <see cref="UboSlots.Pass"/> against
     /// <c>cx_pass.glsl</c>'s own <c>layout(std140, binding = 0)</c>.</summary>
@@ -282,8 +288,11 @@ public sealed unsafe partial class AlloyRenderer
     {
         StagePass(viewport, near, far);
         // a Vulkan pass reads the staged block and binds its own shadow maps
-        LooseBlock.Set(locCubes, CasterPass.CubesFresh ? CasterPass.CubeCount : 0);
+        LooseBlock.Set(locCubes, PassCubes);
     }
+
+    /// <summary><c>uLocalCubes</c>: the cube maps a lit stage may read, none while the bake's are stale.</summary>
+    private static int PassCubes => CasterPass.CubesFresh ? CasterPass.CubeCount : 0;
 
     /// <summary>The pass block for this view alone, staged or reused. No loose member is written, so a bind that
     /// reuses its own loose block can keep the pass block current for the view without opening a capture.</summary>

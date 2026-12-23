@@ -25,6 +25,8 @@ public sealed unsafe partial class AlloyRenderer
     {
         /// <summary>A pass is being gathered.</summary>
         public bool Collecting;
+        /// <summary>The passes begun so far.</summary>
+        public long Passes;
         /// <summary>The pass is the depth prepass, whose batches measure <see cref="_gPrepassed"/>.</summary>
         public bool Prepass;
         /// <summary>Which pass (<c>cx_alloy::world::kind</c>), for its LIVE line.</summary>
@@ -74,6 +76,7 @@ public sealed unsafe partial class AlloyRenderer
     {
         VkWorldState w = _vkWorld;
         w.Collecting = true;
+        w.Passes++;
         w.Prepass = kind == WorldKindPrepass;
         w.Kind = kind;
         w.AnyDrawn = false;

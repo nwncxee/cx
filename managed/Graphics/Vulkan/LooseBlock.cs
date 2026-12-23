@@ -23,9 +23,8 @@ internal static unsafe class LooseBlock
         public byte[]? Block;
         public bool Open;
         public long Dropped;
-        /// <summary>Writes whose kind (int or float) disagreed with the member's, converted; and the names said so far.</summary>
+        /// <summary>Writes whose kind (int or float) disagreed with the member's, converted.</summary>
         public long Mismatched;
-        public readonly HashSet<string> Said = new();
         public ExtenderLog? Log;
         public Action<Member[], byte[]>? Filled;
     }
@@ -91,7 +90,7 @@ internal static unsafe class LooseBlock
     internal static void EndCapture()
     {
         if (!_s.Open) return;
-        if (_s.Block != null) _s.Filled?.Invoke(_s.Members, _s.Block);
+        if (_s.Block != null) Tap(_s.Members, _s.Block);
         _s.Open = false;
         _s.Block = null;
     }
@@ -165,6 +164,12 @@ internal static unsafe class LooseBlock
     /// <summary>Self-check seam: handed each block a capture filled, as it closes; null in the client.</summary>
     internal static Action<Member[], byte[]>? Filled { get => _s.Filled; set => _s.Filled = value; }
 
+    /// <summary>Hands <see cref="Filled"/> a block that was just filled, by a capture or by Rust. Nothing in the client.</summary>
+    internal static void Tap(Member[] members, ReadOnlySpan<byte> block)
+    {
+        if (_s.Filled is { } filled) filled(members, block.ToArray());
+    }
+
     /// <summary>Where a mismatched write is said. Cold: once at boot.</summary>
     internal static void Attach(ExtenderLog log) => _s.Log = log;
 
@@ -218,7 +223,7 @@ internal static unsafe class LooseBlock
         LooseState s = _s;
         s.Mismatched++;
         string name = s.Members[loc].Name;
-        if (s.Log != null && s.Said.Add(name))
+        if (s.Log != null && RustHost.LooseMismatchFirst(name))
             s.Log.Always($"LooseBlock: {kind} was written into {name}, which the shader declares the other kind -- converted, but the "
                        + "call site names the wrong overload and must be fixed");
     }

@@ -30,6 +30,7 @@ use cx_core::graphics::vk::glsl::types::{
 use cx_core::graphics::vk::spirv::{
     LooseMemberDesc, MemberLayout, STORAGE_UNIFORM, loose_block_align, loose_member_span, reflect_block,
 };
+use cx_host::platform::sync::SpinMutex;
 use cx_host::runtime::log::global_always;
 use cx_vk::error::{Outcome, Refusal};
 use cx_vk::execute::encode::{Bindings, Encoder};
@@ -98,6 +99,96 @@ pub struct Source<'a> {
     /// Every name and type [\`Span\`] points into.
     pub names: &'a [u8],
     pub label: &'a str,
+}
+
+/// One member of a program's loose block as whoever holds its layout hands it over: its name in a blob, its place.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(C)]
+pub struct LooseField {
+    pub name: Span,
+    pub offset: i32,
+    pub bytes: i32,
+    /// Bytes from one element to the next, 0 for no array.
+    pub stride: i32,
+    /// 1 when GLSL declares it of an integer kind.
+    pub ints: u32,
+}
+
+/// The names whose mismatch the shim's log line was said for, by either side's fills.
+static MISMATCH_SAID: SpinMutex<Vec<String>> = SpinMutex::new(Vec::new());
+
+/// Is this the first mismatched write into a member called `name` this session? Cold but for an author's override that
+/// retypes a member, which asks at every fill and allocates once.
+pub fn mismatch_first_said(name: &str) -> bool {
+    let mut said = MISMATCH_SAID.lock();
+    let first = !said.iter().any(|s| s == name);
+    if first {
+        said.push(String::from(name));
+    }
+    first
+}
+
+/// A program's loose block alone: its members by name, and the bytes a fill writes.
+pub struct Loose {
+    label: String,
+    /// The names blob as handed over; [`Member::name`] points into it.
+    names: String,
+    members: Vec<Member>,
+    /// The block a frame fills, 16-byte rounded; empty when no stage kept it.
+    block: Vec<u8>,
+    stats: Stats,
+    /// Its fill was the shim's, whose log line a mismatched write says once per name and session.
+    shim: bool,
+}
+
+impl Loose {
+    /// The block of a program whose layout the shim holds: `bytes` of it, its `fields` named in `names`. `None` for a name
+    /// outside the blob.
+    pub fn of_shim(label: &str, names: &str, fields: &[LooseField], bytes: usize) -> Option<Self> {
+        let mut members = Vec::with_capacity(fields.len());
+        for f in fields {
+            text(names, f.name)?;
+            let desc = LooseMemberDesc { offset: f.offset, bytes: f.bytes, stride: f.stride, ints: u8::from(f.ints != 0) };
+            members.push(Member { name: f.name, desc });
+        }
+        Some(Self {
+            label: String::from(label),
+            names: String::from(names),
+            members,
+            block: vec![0; bytes],
+            stats: Stats::default(),
+            shim: true,
+        })
+    }
+
+    /// `name`'s place, or [`Loc::NONE`]. Cold: names are resolved once per program.
+    pub fn loc(&self, name: &str) -> Loc {
+        for (i, m) in self.members.iter().enumerate() {
+            if text(&self.names, m.name) == Some(name) {
+                return Loc { desc: m.desc, member: i as u16 };
+            }
+        }
+        Loc::NONE
+    }
+
+    /// The block zeroed and filled by `write`.
+    pub fn write(&mut self, write: impl FnOnce(&mut Block<'_>)) -> &[u8] {
+        self.block.fill(0);
+        let mut b = Block {
+            bytes: &mut self.block,
+            stats: &mut self.stats,
+            names: &self.names,
+            members: &self.members,
+            label: &self.label,
+            shim: self.shim,
+        };
+        write(&mut b);
+        &self.block
+    }
+
+    pub fn stats(&self) -> Stats {
+        self.stats
+    }
 }
 
 /// Where a loose member sits in the block of the program it was resolved on, or nowhere.
@@ -219,14 +310,9 @@ const PIPES: usize = 4;
 
 /// One loaded program: its modules, its reflected block and bind plan, and the pipelines made from it.
 pub struct Reflected {
-    label: String,
-    /// The names blob as handed over; [\`Member::name\`] points into it.
-    names: String,
+    loose: Loose,
     vs: ShaderId,
     fs: ShaderId,
-    members: Vec<Member>,
-    /// The block a frame fills, 16-byte rounded; empty when no stage kept it.
-    block: Vec<u8>,
     sampled: Vec<Sampled>,
     storage_images: Vec<u32>,
     /// The storage blocks set 0 declares, by binding.
@@ -238,7 +324,6 @@ pub struct Reflected {
     pipes: [Pipe; PIPES],
     /// The entry a full cache replaces next.
     evict: usize,
-    stats: Stats,
 }
 
 /// Why a draw drew nothing.
@@ -364,12 +449,16 @@ impl Reflected {
             }
         };
         Ok(Self {
-            label: String::from(src.label),
-            names: String::from(names),
+            loose: Loose {
+                label: String::from(src.label),
+                names: String::from(names),
+                members,
+                block,
+                stats: Stats::default(),
+                shim: false,
+            },
             vs,
             fs,
-            members,
-            block,
             sampled,
             storage_images,
             storage_blocks,
@@ -378,7 +467,6 @@ impl Reflected {
             blocks,
             pipes: [Pipe::default(); PIPES],
             evict: 0,
-            stats: Stats::default(),
         })
     }
 
@@ -396,21 +484,16 @@ impl Reflected {
 
     /// \`name\`'s place in this program's block, or [\`Loc::NONE\`]. Cold: a pass resolves its names after each load.
     pub fn loc(&self, name: &str) -> Loc {
-        for (i, m) in self.members.iter().enumerate() {
-            if text(&self.names, m.name) == Some(name) {
-                return Loc { desc: m.desc, member: i as u16 };
-            }
-        }
-        Loc::NONE
+        self.loose.loc(name)
     }
 
     pub fn label(&self) -> &str {
-        &self.label
+        &self.loose.label
     }
 
     /// The block's bytes (0: the program reads no loose uniform).
     pub fn block_bytes(&self) -> usize {
-        self.block.len()
+        self.loose.block.len()
     }
 
     /// Does the program read the engine uniform block?
@@ -419,7 +502,7 @@ impl Reflected {
     }
 
     pub fn stats(&self) -> Stats {
-        self.stats
+        self.loose.stats
     }
 
     /// Zeroes the block, lets \`write\` fill it, and appends it to \`arena\`: the binding a draw reads it through,
@@ -427,25 +510,19 @@ impl Reflected {
     /// must sit out rather than read another draw's block).
     #[allow(clippy::result_unit_err)]
     pub fn fill(&mut self, e: &mut Encoder, arena: &mut UniformArena, write: impl FnOnce(&mut Block<'_>)) -> Result<Option<BufferBinding>, ()> {
-        if self.block.is_empty() {
+        if self.loose.block.is_empty() {
             return Ok(None);
         }
-        self.block.fill(0);
-        let mut b = Block { bytes: &mut self.block, stats: &mut self.stats, names: &self.names, members: &self.members, label: &self.label };
-        write(&mut b);
-        arena.put(e, LOOSE_SLOT, &self.block).map(Some).ok_or(())
+        arena.put(e, LOOSE_SLOT, self.loose.write(write)).map(Some).ok_or(())
     }
 
     /// Zeroes the block and lets `write` fill it, for a pass that stages blocks in its own buffer: the block's
     /// bytes (empty for a program with no block, and `write` is not called).
     pub fn write_block(&mut self, write: impl FnOnce(&mut Block<'_>)) -> &[u8] {
-        if self.block.is_empty() {
+        if self.loose.block.is_empty() {
             return &[];
         }
-        self.block.fill(0);
-        let mut b = Block { bytes: &mut self.block, stats: &mut self.stats, names: &self.names, members: &self.members, label: &self.label };
-        write(&mut b);
-        &self.block
+        self.loose.write(write)
     }
 
     /// Each sampled binding set 0 declares, with the role `role_of` gave it at load and whether it is 3D.
@@ -487,13 +564,13 @@ impl Reflected {
             d.targets.color_count = 2;
             d.blend[1] = blend_state(b);
         }
-        let id = match dev.pipeline(&d, &self.label) {
+        let id = match dev.pipeline(&d, &self.loose.label) {
             Ok(id) => id,
             Err(_) => {
                 global_always(&format!(
                     "reflected program {}: the device REFUSED its pipeline into format {fmt} under {blend:?} (logged \
                      above) -- that draw sits out",
-                    self.label
+                    self.loose.label
                 ));
                 PipelineId::NULL
             }
@@ -640,6 +717,7 @@ pub struct Block<'a> {
     names: &'a str,
     members: &'a [Member],
     label: &'a str,
+    shim: bool,
 }
 
 impl Block<'_> {
@@ -727,11 +805,20 @@ impl Block<'_> {
 
     fn mismatch(&mut self, l: Loc, kind: &str) {
         self.stats.mismatched += 1;
-        if self.stats.said {
+        if self.stats.said && !self.shim {
             return;
         }
         self.stats.said = true;
         let name = self.members.get(usize::from(l.member)).and_then(|m| text(self.names, m.name)).unwrap_or("?");
+        if self.shim {
+            if mismatch_first_said(name) {
+                global_always(&format!(
+                    "LooseBlock: {kind} was written into {name}, which the shader declares the other kind -- converted, but the \
+                     call site names the wrong overload and must be fixed"
+                ));
+            }
+            return;
+        }
         global_always(&format!(
             "reflected program {}: {kind} was written into {name}, which the shader declares the other kind -- \
              converted, but the pass names the wrong writer and must be fixed",

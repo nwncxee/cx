@@ -92,6 +92,18 @@ impl ArenaHead {
         at as i32
     }
 
+    /// `src` at `reuse` when the slice there already holds it, else appended ([`Self::stage`]).
+    pub fn stage_or(&mut self, src: &[u8], reuse: i32) -> i32 {
+        let staged = usize::try_from(self.used).unwrap_or(0);
+        if let Ok(at) = usize::try_from(reuse)
+            && let Some(end) = at.checked_add(src.len()).filter(|&end| end <= staged)
+            && self.bytes_mut().get(at..end) == Some(src)
+        {
+            return reuse;
+        }
+        self.stage(src)
+    }
+
     /// The pass block `block`, which its writer stamped `stamp`, with the probe's `mips` in place of its own: the copy
     /// staged last while both still say so, else a new one. A list on another queue passes the first offset its own
     /// upload covers in `since`: a copy below it rides a list that may still be running. -1 when there is no room.

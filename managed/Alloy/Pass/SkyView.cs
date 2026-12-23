@@ -87,13 +87,21 @@ internal static unsafe class SkyView
         UploadLitVk(locVp, locTerm, AlloyRenderer.VkSkyMap, capturing);
     }
 
+    /// <summary>What <see cref="UploadLit"/> writes, as values.</summary>
+    internal static void LitTerms(ImageId map, bool capturing, out Matrix4x4 vp, out Vector4 term)
+    {
+        bool on = Wanted && !map.IsNull && CasterPass.SkyFresh && !capturing;
+        vp = on ? CasterPass.SkyMapFit.Vp : default;
+        term = new Vector4(on ? Lighting.Sky.V : 0f, StepM, CoverM, RiseM);
+    }
+
     /// <summary><see cref="UploadLit"/> on Vulkan: the same two terms into the captured block, the map bound by the
     /// caller where the stage declares it. <paramref name="map"/> is the null id until a bake landed.</summary>
     internal static void UploadLitVk(int locVp, int locTerm, ImageId map, bool capturing)
     {
-        bool on = Wanted && !map.IsNull && CasterPass.SkyFresh && !capturing;
-        LooseBlock.Set(locVp, on ? CasterPass.SkyMapFit.Vp : default);
-        LooseBlock.Set(locTerm, [on ? Lighting.Sky.V : 0f, StepM, CoverM, RiseM]);
+        LitTerms(map, capturing, out Matrix4x4 vp, out Vector4 term);
+        LooseBlock.Set(locVp, vp);
+        LooseBlock.Set(locTerm, term);
     }
 
     /// <summary>The baked map describes an area that has gone; <see cref="CasterPass.SkyAreaEdge"/> drops the

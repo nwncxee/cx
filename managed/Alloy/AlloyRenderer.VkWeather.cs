@@ -229,7 +229,7 @@ public sealed unsafe partial class AlloyRenderer
         LooseBlock.Capture(p.Members, p.Block);
         try
         {
-            BindPass(p.L.CubeCount, viewport, near, far);
+            BindPass(p.CubeCount, viewport, near, far);
             Weather.WriteVk(in s.L[k], kind, &v, &pr, _eyePos, lit, viewport[3]);
             LooseBlock.Set(s.L[k].Screen, [(float)viewport[2], viewport[3]]);
         }
@@ -491,7 +491,7 @@ public sealed unsafe partial class AlloyRenderer
         LooseBlock.Capture(p.Members, p.Block);
         try
         {
-            BindPass(p.L.CubeCount, viewport, near, far);
+            BindPass(p.CubeCount, viewport, near, far);
             if (preRan)
             {
                 Weather.WriteSplashDrawVk(in s.Sp, &v, &pr, viewport, _eyePos, lit);

@@ -20,7 +20,7 @@ use crate::resolve::ResolveOut;
 use crate::{encoded, status};
 
 mod hosted;
-pub use hosted::{FeatTerms, HostTerms, Hosted, SCRIPTABLES, has};
+pub use hosted::{HostTerms, Hosted};
 use hosted::HostLocs;
 
 /// [`StackState::host_slot`] with no hosted program's names resolved.

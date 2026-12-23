@@ -14,7 +14,7 @@ namespace CX.Alloy;
 
 public sealed unsafe partial class AlloyRenderer
 {
-    /// <summary>A module's own stages, an author's overrides, a texture that is not there, and the arena they all share.</summary>
+    /// <summary>A module's own stages, an author's overrides, a texture that is not there, the arena they all share, and what a program keeps in it.</summary>
     private static void OracleHosted(OracleRun r)
     {
         OracleContent(r);
@@ -23,6 +23,7 @@ public sealed unsafe partial class AlloyRenderer
         OracleOverrides(r);
         OracleTextureStates(r);
         OracleArena(r);
+        OracleReuse(r);
     }
 
     /// <summary><paramref name="text"/> as the renderer would hold it once built.</summary>
@@ -224,10 +225,30 @@ public sealed unsafe partial class AlloyRenderer
         VkStageAttach(p, stage, -1);
         OraclePlan(r, "sky, native", p);
         OracleDome(r, "sky, native, on", p);
+        OracleNativeTerms(r, p);
         StageResources.Fail(stage, "the oracle stands it down", null);
         OracleDome(r, "sky, native, stood down", p);
         return 0;
     });
+
+    /// <summary>A world program built from a native stage takes the frame terms the sky does: <paramref name="p"/>'s block as the
+    /// sky pass just filled it, against the same program bound as a batch's.</summary>
+    private static void OracleNativeTerms(OracleRun r, VkProg p)
+    {
+        Matrix4x4 vp = r.Vp;
+        byte[] sky = [.. p.Block];
+        int at = VkStageLoose(p, in vp, r.Viewport, OracleNear, OracleFar), seen = 0;
+        r.To.Check.Expect(at >= 0, "the native program is bound as a batch's");
+        if (at < 0) return;
+        ReadOnlySpan<byte> batch = _vkc.ArenaBytes.Slice(at, p.Block.Length);
+        foreach (LooseBlock.Member m in p.Members)
+        {
+            if (m.Name is not ("cxFrame" or "cxMain" or "cxFresh" or "cxInvVp" or "cxPrevVp" or "cxEye" or "cxView" or "cxOverlay")) continue;
+            seen++;
+            r.To.Check.Expect(batch.Slice(m.Offset, m.Bytes).SequenceEqual(sky.AsSpan(m.Offset, m.Bytes)), $"{m.Name} is one value in the sky and in a batch");
+        }
+        r.To.Check.Expect(seen > 0, "the native stage reads its frame terms");
+    }
 
     // --- an author's overrides
 
@@ -360,11 +381,7 @@ public sealed unsafe partial class AlloyRenderer
 
         void Say(string name, string value) => r.To.Say("arena", name, value);
 
-        int Stage(VkProg p, in Matrix4x4 view)
-        {
-            VkFillLoose(p, in view, r.Viewport, OracleNear, OracleFar, 0, p.Lit);
-            return VkLooseStage(p, s);
-        }
+        int Stage(VkProg p, in Matrix4x4 view) => VkStageLoose(p, in view, r.Viewport, OracleNear, OracleFar);
 
         string Bind(VkProg p, in Matrix4x4 view)
             => $"{VkStageProgram(p, in view, r.Viewport, OracleNear, OracleFar, out int loose, out int pass)} {loose} {pass}";

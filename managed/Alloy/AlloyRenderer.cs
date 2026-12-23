@@ -146,28 +146,6 @@ public sealed unsafe partial class AlloyRenderer : IExtenderService
     /// <summary><c>/alloy depthequal 0</c>: prepassed opaque/cutout batches draw LEQUAL with depth writes, as
     /// before -- the A/B for <see cref="Issue._matchDepth"/>.</summary>
     private static bool _depthEqual => Renderer.DepthEqual.V;
-    /// <summary>The lit program's uniform locations, ONE struct per program: the lit stage is built several times --
-    /// <see cref="Programs._progLit46"/> from the content regions' stubs, which every ordinary lit batch draws with,
-    /// its twins, and each content pair's own programs (<see cref="ContentPrograms"/>). A content override leaves
-    /// newer terms at -1.</summary>
-    internal struct LitLoc
-    {
-        public int Oit, OitDim, OitGob, LightRecOn, DisplayBlend, FbBound;
-        public int LightVolMap, LightVolLive;   // the baked tile lights' volume, in the blended lit stage alone
-        public int Decal, DecalZ;   // CX-273: the decal layer's mode and the projection terms its depth test reads
-        public int Solid;           // a wash's solid interior (Issue._solidPass)
-        public int Tex, Vp, Base, Cut, Viz, Ssao, SsaoOn, SsaoHalf, AoDirect, AoCutout, AoMapOff,
-                   SunTex, SunDynTex, CubeTex, CubeCount, CubeDynTex,   // CX-43: the rest of the receiver and the light curve ride CxPass
-                   Probe, Capture, MirrorZ,          // MirrorZ: CX-51 the planar mirror's plane
-                   Weather, WeatherLook, CoverVp, CoverLayer, SnowLook, SnowLight, SnowPom, CoverEsm,
-                   WxMapXf, WxMapP,                    // R2: the area wetness map's fit and look
-                   WxEdge, WxRun, WxCache, WxTrackBounds, // R5: the shelter kernel, the run-off / shoreline terms, the shelter cache flag, live track AABB
-                   LmPages, LmMovers,                  // #674
-                   LightOcc,                           // light.hidden
-                   SkyVp, SkyTerm,                     // CX-290: the overhead sky view's fit and look terms
-                   Material;                           // ADR 0026: light.brdf / ambientdir / specaa
-        public FeatLoc Feat;
-    }
     /// <summary>light.hidden: the roughness under which a surface's highlight is a mirror image of the source
     /// (a puddle 0.12; wet ground's 0.35 is not) and takes the source's shadow whatever the cube cap says; a rougher
     /// lobe keeps the lightmap's, which only the pages have exact. Faded in from half of it (CxGlossW).</summary>

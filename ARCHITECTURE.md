@@ -22,7 +22,11 @@ one takes only text, so a server's content pairs are read on the game's thread a
 owns and joins before the device goes. What a frame's binds read is staged into one uniform arena Rust owns
 (`cx_alloy::frame::arena`): a fill in C# appends to it through the head it is lent, and calls only to rewind it, to stage the
 pass or the engine block anew, or to give back a pass that was not recorded. The `CxEngine` block's layout and its noise index are
-Rust's (`cx_alloy::frame::engine`): C# reads the engine's values into `EngineBlockPacked` and hands them over. All of the table is compiled ahead of its first draw (`cx_alloy::programs::warm`): the
+Rust's (`cx_alloy::frame::engine`): C# reads the engine's values into `EngineBlockPacked` and hands them over. A world program's loose block (lit,
+unlit, content pair, its caster) is filled there too (`cx_alloy::frame::fill`): C# gathers the values into term structs
+(`AlloyRenderer.VkTerms.cs`), those a pass shares once for the pass and those of a bind at the bind, and one call fills and stages the
+block; a bind whose terms are byte for byte its program's last keeps the slice without a call. A term is added to a struct on both
+sides and written in `fill.rs`; one that can move inside a pass goes in `BindTerms`. All of the table is compiled ahead of its first draw (`cx_alloy::programs::warm`): the
 shipped texts on that thread from when the window opens, then, as the world's renderer is made, whatever content changed. FSR 3.1's and FidelityFX DoF's shaders
 are the exception: AMD's GLSL, compiled when `build.sh` runs (`tools/ffx/`) and bound by AMD's backend, so
 `check-shaders.py`, the SSBO and UBO slot gates and the `cx_*.shd` contract never see them; they change through

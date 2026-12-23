@@ -165,7 +165,7 @@ public sealed unsafe partial class AlloyRenderer
         LooseBlock.Capture(p.Members, p.Block);
         try
         {
-            BindPass(p.L.CubeCount, viewport, near, far);
+            BindPass(p.CubeCount, viewport, near, far);
             Weather.WriteVk(in m.L[k], kind, view, proj, _eyePos, lit, viewport[3]);
             Weather.WriteCullVk(in m.L[k], count, 0, s.Step);
             LooseBlock.Set(m.L[k].Screen, [(float)viewport[2], viewport[3]]);

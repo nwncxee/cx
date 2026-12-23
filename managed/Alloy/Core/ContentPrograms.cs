@@ -80,9 +80,6 @@ internal static unsafe class ContentPrograms
         public int SettledSerial;
         public long Spilled, StockPairs;
         public ExtenderLog? Log;
-        /// <summary>What <see cref="Loc"/> hands back for a number no pair owns. Never uploaded through: no program
-        /// answers that number, so the issue loop never binds one.</summary>
-        public AlloyRenderer.LitLoc None;
     }
 
     private static RegistryState _reg = new();

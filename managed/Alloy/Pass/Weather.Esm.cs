@@ -34,11 +34,14 @@ internal static unsafe partial class Weather
     /// Under OIT the unit is NOT touched: the pass bound the opaque depth there and the list program's early-Z
     /// fetches it by pixel -- a top-down map in its place discards in a screen-glued shape. Those draws take
     /// the live fallback test.</summary>
-    internal static void BindEsm(int locParams, bool oit)
+    internal static Vector4 EsmTerms(bool oit)
     {
         bool on = !oit && EsmOk && Cover.V && CasterPass.CoverFresh;
-        if (locParams >= 0) LooseBlock.Set(locParams, _vks.SnowSoftZ, _vks.SnowBaseLift, on ? 1f : 0f, _vks.SnowSlopeLift);
+        return new Vector4(_vks.SnowSoftZ, _vks.SnowBaseLift, on ? 1f : 0f, _vks.SnowSlopeLift);
     }
+
+    /// <summary><see cref="EsmTerms"/> into the open loose block, for a stage still filled here.</summary>
+    internal static void BindEsm(int locParams, bool oit) => LooseBlock.Set(locParams, EsmTerms(oit));
 
     /// <summary>The cover map is gone with its bake (area edge, flush failure): so is the snow field.</summary>
     internal static void EsmRelease() { _vks.EsmValid = false; _vks.FilteredBake = -1; ShelterRelease(); }

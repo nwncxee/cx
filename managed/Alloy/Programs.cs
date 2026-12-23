@@ -104,38 +104,6 @@ internal static unsafe class Programs
     internal static string WithoutSkyView(string fs)
         => fs.Replace(SkyViewDefine, "// the sky-visibility term is OFF -- too few fragment texture units for its map");
 
-    /// <summary>Resolve one lit program's loose-block members. Called once per program at build, once per
-    /// program and twin.</summary>
-    internal static LitLoc LitLocs()
-    {
-        var L = new LitLoc();
-        L.Vp = LooseBlock.Loc("uVP"); L.Base = LooseBlock.Loc("uDrawBase");
-        L.Tex = LooseBlock.Loc("uTex");
-        L.Cut = LooseBlock.Loc("uAlphaCut");
-        L.Viz = LooseBlock.Loc("uViz"); L.Oit = LooseBlock.Loc("uOit"); L.OitDim = LooseBlock.Loc("uOitDim"); L.OitGob = LooseBlock.Loc("uOitGob"); L.LightRecOn = LooseBlock.Loc("uLightRecOn");
-        L.LightVolMap = LooseBlock.Loc("uLightVolMap"); L.LightVolLive = LooseBlock.Loc("uLightVolLive"); L.DisplayBlend = LooseBlock.Loc("uDisplayBlend"); L.FbBound = LooseBlock.Loc("uFbBound");
-        L.Decal = LooseBlock.Loc("uDecal"); L.DecalZ = LooseBlock.Loc("uDecalZ"); L.Solid = LooseBlock.Loc("uSolid");
-        L.SunTex = LooseBlock.Loc("uSunShadow"); L.SunDynTex = LooseBlock.Loc("uSunDynShadow");
-        L.CubeTex = LooseBlock.Loc("uLocalShadow"); L.CubeDynTex = LooseBlock.Loc("uLocalDynShadow");
-        L.CubeCount = LooseBlock.Loc("uLocalCubes");
-        L.Probe = LooseBlock.Loc("uProbe");
-        L.Capture = LooseBlock.Loc("uCapture"); L.MirrorZ = LooseBlock.Loc("uMirrorZ");
-        L.LmPages = LooseBlock.Loc("uLmPages"); L.LmMovers = LooseBlock.Loc("uLmMovers");
-        L.Ssao = LooseBlock.Loc("uSsao"); L.SsaoOn = LooseBlock.Loc("uSsaoOn");
-        L.SsaoHalf = LooseBlock.Loc("uSsaoHalf");
-        L.LightOcc = LooseBlock.Loc("uLightOcc");
-        L.Material = LooseBlock.Loc("uMaterial");
-        L.AoDirect = LooseBlock.Loc("uAoDirect"); L.AoCutout = LooseBlock.Loc("uAoCutout"); L.AoMapOff = LooseBlock.Loc("uAoMapOff");
-        L.SkyVp = LooseBlock.Loc("uSkyVp"); L.SkyTerm = LooseBlock.Loc("uSkyTerm");
-        L.Weather = LooseBlock.Loc("uWeather"); L.WeatherLook = LooseBlock.Loc("uWeatherLook");
-        L.CoverVp = LooseBlock.Loc("uCoverVp"); L.CoverLayer = LooseBlock.Loc("uCoverLayer");
-        L.SnowLook = LooseBlock.Loc("uSnowLook"); L.SnowLight = LooseBlock.Loc("uSnowLight"); L.CoverEsm = LooseBlock.Loc("uCoverEsmP"); L.SnowPom = LooseBlock.Loc("uSnowPom");
-        L.WxMapXf = LooseBlock.Loc("uWxMapXf"); L.WxMapP = LooseBlock.Loc("uWxMapP");
-        L.WxEdge = LooseBlock.Loc("uWxEdge"); L.WxRun = LooseBlock.Loc("uWxRun"); L.WxCache = LooseBlock.Loc("uWxCache"); L.WxTrackBounds = LooseBlock.Loc("uTrackBounds");
-        L.Feat = FeatLocs();
-        return L;
-    }
-
     /// <summary>The <see cref="FeatDecl"/> uniform locations of one program, in the order
     /// <see cref="UploadFeatureTerms"/> writes them.</summary>
     internal static FeatLoc FeatLocs() => WithScriptables(new FeatLoc

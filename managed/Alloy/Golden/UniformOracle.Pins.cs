@@ -164,6 +164,9 @@ internal static unsafe partial class FogVolume
             Vp = UniformPins.Mat(8), Ambient = UniformPins.Vec(8), Day = 0.8f, Medium = UniformPins.Vec4(8), Sun = UniformPins.Vec4(9), Bank = UniformPins.Vec4(10),
         }));
     }
+
+    /// <summary>The volume as a rebuild inside the frame leaves it: another fit under the next number.</summary>
+    internal static void UniformOracleMove() { _s.View.Epoch++; _s.View.Vp = UniformPins.Mat(11); }
 }
 
 internal static unsafe partial class LightmapBake

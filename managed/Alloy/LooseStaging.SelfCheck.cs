@@ -9,18 +9,12 @@ namespace CX.Alloy;
 /// hand-written views and arena offsets, and the block's own bytes read back out of the arena.</summary>
 public sealed unsafe partial class AlloyRenderer
 {
-    /// <summary>A depth program as <c>VkProgOf</c> leaves one that declares the view alone: its member table, its
-    /// block and the location table the non-lit arm resolves against it.</summary>
+    /// <summary>A depth program as <c>VkProgOf</c> leaves one that declares the view alone: its member table and
+    /// its block.</summary>
     private static VkProg LooseStagingProg()
     {
         var p = new VkProg { Label = "Depth", Members = [new LooseBlock.Member("uVP", 0, 64, 0)], Block = LooseBlock.Block(64) };
         p.Names = LooseBlock.Index(p.Members);
-        LooseBlock.Resolve(p.Names, () =>
-        {
-            p.Vp = LooseBlock.Loc("uVP"); p.Viz = LooseBlock.Loc("uViz"); p.Tint = LooseBlock.Loc("uTint");
-            p.Oit = LooseBlock.Loc("uOit");
-            p.F = Programs.FeatLocs();
-        });
         return p;
     }
 
@@ -28,8 +22,7 @@ public sealed unsafe partial class AlloyRenderer
     private static int LooseStagingBind(VkProg p, in Matrix4x4 vp)
     {
         int[] viewport = [0, 0, 640, 480];
-        fixed (int* v = viewport) VkFillLoose(p, in vp, v, 1f, 100f, 0, lit: false);
-        return VkLooseStage(p, _vkc);
+        fixed (int* v = viewport) return VkStageLoose(p, in vp, v, 1f, 100f);
     }
 
     internal static bool LooseStagingSelfCheck(ExtenderLog log)
