@@ -17,4 +17,6 @@ internal struct Footing
     public float Aimed;
     public Vector2 Goal;
     public bool WasOn, Met;
+    public float Wide, WideV;
+    public Vector2 Round;
 }

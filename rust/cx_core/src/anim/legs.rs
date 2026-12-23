@@ -27,6 +27,8 @@ pub const STAND_FLOOR_TIME: f32 = 0.06;
 pub const GAP_TIME: f32 = 0.25;
 pub const GAP_MOVE: f32 = 0.05;
 pub const GAP_TURN: f32 = 0.1;
+/// Legs the body moves in one frame past which no foot can stand where it did: a long frame, not a stride.
+pub const LEAP: f32 = 0.5;
 
 pub const HOLD_SHARE: f32 = 0.3;
 pub const YAW_CAP: f32 = 0.8;
@@ -46,6 +48,14 @@ const THERE: f32 = 0.002;
 /// Seconds a foot leaving the ground takes up to the clip's height, and seconds one in the air is turned over.
 const RISE_TIME: f32 = 0.07;
 const AIM_TIME: f32 = 0.1;
+/// Legs a foot in the air keeps to its own side of the other one while they pass, no more than the clip has between them but
+/// `ROUND_LEAST`; how far apart along the way they are when that begins and when it is whole; the seconds it is eased over, and those ahead of the landing it is given up over.
+pub const ROUND: f32 = 0.2;
+pub const ROUND_LEAST: f32 = 0.1;
+pub const ROUND_FROM: f32 = 1.2;
+pub const ROUND_FULL: f32 = 0.7;
+pub const ROUND_TIME: f32 = 0.04;
+pub const ROUND_LAND: f32 = 0.08;
 pub const STEP_LIFT: f32 = 0.04;
 pub const AIM_FULL: f32 = 0.5;
 pub const AIM_NONE: f32 = 0.9;
@@ -371,6 +381,10 @@ pub struct Footing {
     /// The clip had the foot on the ground last frame; the foot is met for the first time, on the animation.
     pub was_on: u8,
     pub met: u8,
+    /// How far to its own side it goes round the other foot, how fast that grows, and where that is (world).
+    pub wide: f32,
+    pub wide_v: f32,
+    pub round: [f32; 2],
 }
 
 #[repr(C)]
@@ -1147,6 +1161,34 @@ pub fn stride_warp_ankle(a: [f32; 3], hip: [f32; 3], dir: [f32; 3], floor: f32, 
     [a[0] + w * rx, a[1] + w * ry, a[2] + w * lift]
 }
 
+/// A foot in the air goes round the other on its own side (`axis`, a unit): the body may have gone back over a planted foot,
+/// and the clip's way is then through that leg. `room` is what the clip has between the two, `share` how much of it is this
+/// foot's to do. `left` seconds from its landing it is on its way back, to come down where it was going to.
+#[allow(clippy::too_many_arguments)]
+fn foot_round(f: &mut Footing, left: f32, other: [f32; 2], axis: [f32; 2], room: f32, share: f32, leg: f32, dt: f32) {
+    if f.stage != FOOTING_HELD {
+        let d = [f.pos[0] - other[0], f.pos[1] - other[1]];
+        let gap = d[0] * axis[0] + d[1] * axis[1];
+        let along = sqrt_f32(max_f32(d[0] * d[0] + d[1] * d[1] - gap * gap, 0.0));
+        let u = clamp_f32((ROUND_FROM * leg - along) / ((ROUND_FROM - ROUND_FULL) * leg), 0.0, 1.0);
+        let want = max_f32(clamp_f32(room, ROUND_LEAST * leg, ROUND * leg) - gap, 0.0) * share * u * u * (3.0 - 2.0 * u);
+        let want = want * clamp_f32(max_f32(left, f.glide) / ROUND_LAND - 1.0, 0.0, 1.0);
+        (f.wide, f.wide_v) = smooth_cd(f.wide, f.wide_v, want, dt, ROUND_TIME);
+        f.round = [axis[0] * f.wide, axis[1] * f.wide];
+    }
+    for i in 0..2 {
+        f.pos[i] += f.round[i];
+        if f.stage == FOOTING_HELD {
+            f.at[i] += f.round[i];
+            f.landed[i] += f.round[i];
+            f.off[i] += f.round[i];
+        }
+    }
+    if f.stage == FOOTING_HELD {
+        (f.wide, f.wide_v, f.round) = (0.0, 0.0, [0.0; 2]);
+    }
+}
+
 fn stride_limits(hip: [f32; 3], stretch: f32, leg: f32, scale: f32) -> HoldLimits {
     HoldLimits {
         hip,
@@ -1253,14 +1295,27 @@ pub fn stride_warp_step(
     let mut feet = [[0.0f32; 3]; 2];
     let mut down = false;
     for right in [true, false] {
-        let other = if right { s.footing_l.stage } else { s.footing_r.stage };
+        let past = if right { &s.footing_l } else { &s.footing_r };
+        let (other, there) = (past.stage, past.pos);
+        // the left foot has not moved yet this frame when the right one goes: in the air it goes with the body
+        let with = if right && other != FOOTING_HELD { [s.moved[0], s.moved[1]] } else { [0.0; 2] };
         let (foot, clip, lim) = if right {
             (&mut s.footing_r, &clip_r, &lim_r)
         } else {
             (&mut s.footing_l, &clip_l, &lim_l)
         };
         let was = foot.stage;
+        for i in 0..2 {
+            foot.pos[i] -= foot.round[i];
+        }
         let (lands, let_go) = legs_foot(foot, clip, heading, lim, other == FOOTING_HELD, f.origin[2], f.dt);
+        let side = if right { 1.0 } else { -1.0 };
+        let axis = [p.leg_right[0] * side, p.leg_right[1] * side];
+        let share = if other == FOOTING_HELD { 1.0 } else { 0.5 };
+        let apart = v3_sub(clip_r.at, clip_l.at);
+        let room = apart[0] * p.leg_right[0] + apart[1] * p.leg_right[1];
+        let left = if clip.on != 0 { 0.0 } else { clip.left };
+        foot_round(foot, left, [there[0] + with[0], there[1] + with[1]], axis, room, share, leg, f.dt);
         down |= lands;
         counters.planted += i32::from(foot.stage == FOOTING_HELD);
         counters.released += i32::from(let_go);
@@ -2140,14 +2195,16 @@ pub fn legs_turn(s: &mut LegState, f: &LegFrame, p: &mut LegPose) {
 
 pub fn legs_stride(s: &mut LegState, f: &LegFrame, p: &mut LegPose, counters: &mut LegCounters) {
     let heading = atan2_f32(f.fwd_h[1], f.fwd_h[0]);
+    let went = v3_len(flat(v3_sub(f.origin, s.seen_at)));
     let fresh = f.snap != 0
         || (s.seen != 0
-            && legs_gap(
-                f.since - f.dt,
-                v3_len(flat(v3_sub(f.origin, s.seen_at))),
-                ieee_remainder_f32(heading - s.seen_heading, core::f32::consts::TAU),
-                f.scale,
-            ));
+            && (went > LEAP * f.scale
+                || legs_gap(
+                    f.since - f.dt,
+                    went,
+                    ieee_remainder_f32(heading - s.seen_heading, core::f32::consts::TAU),
+                    f.scale,
+                )));
     s.moved = if s.seen != 0 && !fresh { v3_sub(f.origin, s.seen_at) } else { [0.0; 3] };
     if fresh {
         legs_forget(s, f.loco != 0);
@@ -2815,6 +2872,66 @@ mod tests {
             stand(&mut rig, 1, 0.45);
             let moved = max_f32(v3_dist(rig.r, r), v3_dist(rig.l, l));
             assert!(moved < 0.01, "{still} frames into the stand: a foot went {moved} in a frame");
+        }
+    }
+
+    /// The body shoved sideways over a planted foot leaves it on the other one's side: the foot in the air goes round it, not
+    /// through. Oracle: feet that pass within a tenth of the 0.9 leg along the way are in their order across it.
+    #[test]
+    fn a_foot_in_the_air_goes_round_the_planted_one() {
+        for shove in [-1.0f32, 1.0] {
+            let mut passed = 0;
+            for from in 0..24 {
+                let mut rig = Rig::new();
+                let start = 1.0 + from as f32 / 24.0;
+                while rig.t < start + 0.6 {
+                    if rig.t > start && rig.t < start + 0.2 {
+                        rig.origin[0] += shove * 1.3 * RIG_DT;
+                    }
+                    rig.step(4, [0.0, 1.0], [0.0, 1.0]);
+                    if rig.t > start && abs_f32(rig.r[1] - rig.l[1]) < 0.09 {
+                        passed += 1;
+                        assert!(rig.r[0] - rig.l[0] > 0.03, "shoved {shove}, from {from}, {} s: {:?} {:?}", rig.t - start, rig.r, rig.l);
+                    }
+                }
+            }
+            assert!(passed > 24, "only {passed} frames had the feet side by side");
+        }
+    }
+
+    /// A frame as long as a stutter carries the body on by what a run covers in it, and the run may be over by its end: no
+    /// foot is left behind. Oracle: a leg is 0.9 long, and the hips may stand a few centimetres above a foot's reach.
+    #[test]
+    fn a_stutter_leaves_no_foot_behind() {
+        for hitch in [0.13f32, 0.25, 0.75, 1.4] {
+            for stops in [false, true] {
+                for from in 0..12 {
+                    let mut rig = Rig::new();
+                    while rig.t < 1.0 + from as f32 / 12.0 {
+                        rig.step(4, [0.0, 1.0], [0.0, 1.0]);
+                    }
+                    rig.origin[1] += 4.0 * hitch;
+                    for i in 0..20 {
+                        if stops {
+                            let mut f = rig.frame();
+                            let at = |v: [f32; 3]| v3_add(rig.origin, v);
+                            f.dt = if i == 0 { hitch } else { RIG_DT };
+                            f.since = f.dt;
+                            (f.standing, f.has_stance) = (1, 1);
+                            (f.r_ankle, f.l_ankle) = (at([0.1, 0.0, 0.08]), at([-0.1, 0.0, 0.08]));
+                            (f.r_thigh, f.l_thigh) = (at([0.1, 0.0, 0.85]), at([-0.1, 0.0, 0.85]));
+                            (f.stance_r, f.stance_l) = (f.r_ankle, f.l_ankle);
+                            let mut p = LegPose::default();
+                            legs_turn(&mut rig.s, &f, &mut p);
+                            rig.finish(f, p);
+                        } else {
+                            rig.step(4, [0.0, 1.0], [0.0, 1.0]);
+                        }
+                        let far = max_f32(v3_dist(rig.r, [0.1, 0.0, 0.85]), v3_dist(rig.l, [-0.1, 0.0, 0.85]));
+                        assert!(far < 0.95, "{hitch} s, stops {stops}, from {from}, frame {i}: a foot {far} off its hip");
+                    }
+                }
+            }
         }
     }
 
