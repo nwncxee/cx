@@ -531,9 +531,6 @@ public static unsafe partial class RustHost
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern void cxrs_p16_tc_sanitize_ascii(byte* buf, nuint len);
 
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
-    private static extern nuint cxrs_p16_tc_precompile_workers(nuint misses, nuint cpuCount);
-
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern byte cxrs_p16_tc_spirv_header_valid(byte* bytes, nuint len);
 
@@ -593,9 +590,6 @@ public static unsafe partial class RustHost
         fixed (byte* p = utf8)
             cxrs_p16_tc_sanitize_ascii(p, (nuint)utf8.Length);
     }
-
-    internal static int P16TcPrecompileWorkers(int misses, int cpuCount)
-        => (int)cxrs_p16_tc_precompile_workers((nuint)Math.Max(0, misses), (nuint)Math.Max(0, cpuCount));
 
     internal static bool P16TcSpirvHeaderValid(ReadOnlySpan<byte> bytes)
     {

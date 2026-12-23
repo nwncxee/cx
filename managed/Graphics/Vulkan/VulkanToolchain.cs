@@ -166,9 +166,8 @@ public static unsafe partial class VulkanToolchain
         if (VkNative.cxrs_vk_tc_take_notices() != 0) CX.Alloy.LightmapBake.CompileNotice();
     }
 
-    /// <summary>Compiles every uncached stage in <paramref name="stages"/> in parallel across CPU worker threads into
-    /// the Rust toolchain's resident cache (which also writes each module file), so later <see cref="Compile"/>
-    /// calls hit at once. Rust says which stages miss; no-op when none does.</summary>
+    /// <summary>Has Rust compile every uncached stage in <paramref name="stages"/> across the CPUs into its resident cache
+    /// (which also writes each module file), so later <see cref="Compile"/> calls hit at once. The game's thread.</summary>
     internal static void PrecompileBatch(ReadOnlySpan<(string Source, string Name, ShaderStage Kind)> stages)
     {
         if (stages.Length == 0) return;
@@ -192,28 +191,7 @@ public static unsafe partial class VulkanToolchain
                     Name = namePins[i].AddrOfPinnedObject(), NameLen = (nuint)name.Length, Kind = (byte)s.Kind,
                 };
             }
-            var missed = new byte[n];
-            uint count;
-            fixed (VkNative.StageSourceFfi* p = all)
-            fixed (byte* m = missed)
-                count = VkNative.cxrs_vk_tc_precompile_misses(p, (nuint)n, m);
-            if (count == 0) return;
-            var todo = new VkNative.StageSourceFfi[count];
-            for (int i = 0, k = 0; i < n && k < todo.Length; i++) if (missed[i] != 0) todo[k++] = all[i];
-            CX.Alloy.LightmapBake.CompileNotice();
-            int workers = Math.Max(1, RustHost.P16TcPrecompileWorkers(todo.Length, Environment.ProcessorCount));
-            if (workers == 1) PrecompileShare(todo, 0, 1);
-            else
-            {
-                var threads = new Thread[workers];
-                for (int w = 0; w < workers; w++)
-                {
-                    int share = w;
-                    threads[w] = new Thread(() => PrecompileShare(todo, share, workers)) { Name = $"cx-shaderc-{w}", IsBackground = true };
-                    threads[w].Start();
-                }
-                for (int w = 0; w < workers; w++) threads[w].Join();
-            }
+            fixed (VkNative.StageSourceFfi* p = all) VkNative.cxrs_prog_precompile(p, (nuint)n, (uint)Environment.ProcessorCount);
         }
         finally
         {
@@ -223,17 +201,6 @@ public static unsafe partial class VulkanToolchain
                 if (namePins[k].IsAllocated) namePins[k].Free();
             }
         }
-    }
-
-    /// <summary>Every <paramref name="of"/>-th stage from <paramref name="share"/>, compiled into the Rust resident cache in
-    /// one <c>cxrs_vk_tc_precompile</c> call. Runs on a precompile worker; the caller keeps the strings pinned.</summary>
-    private static void PrecompileShare(VkNative.StageSourceFfi[] todo, int share, int of)
-    {
-        int n = (todo.Length - share + of - 1) / of;
-        if (n <= 0) return;
-        var mine = new VkNative.StageSourceFfi[n];
-        for (int k = 0, i = share; k < n; k++, i += of) mine[k] = todo[i];
-        fixed (VkNative.StageSourceFfi* p = mine) VkNative.cxrs_vk_tc_precompile(p, (nuint)n);
     }
 
     /// <summary>Returns cached SPIR-V bytes for (<paramref name="source"/>, <paramref name="kind"/>) without compiling,

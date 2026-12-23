@@ -65,6 +65,9 @@ internal static unsafe partial class PostChainVk
     /// whole into a buffer and nothing blits it, so a device that cannot scale the format need not be refused.</summary>
     private const uint BloomUnneeded = VkNumbers.VK_FORMAT_FEATURE_BLIT_SRC_BIT;
 
+    /// <summary>The levels are packed on <paramref name="vk"/>: what <see cref="PackedColour.Or16F"/> settles for them.</summary>
+    internal static bool BloomPacks(VkBackend vk) => vk.FormatMissing(PackedColour.Packed, BloomUse, BloomUnneeded) == null;
+
     /// <summary>What a post draw samples, by the role its declaration names: <c>uSrc</c>/<c>uHdr</c>/<c>uCur</c>
     /// read <see cref="Src"/>, then <c>uBloom</c>, <c>uDepth</c>, <c>uHist</c>, <c>uVel</c>, <c>uReact</c>, <c>uWx</c> and SMAA's four;
     /// any other sampler, or a null image, takes a stand-in. <see cref="Storage"/> is the one storage buffer a draw may read.</summary>

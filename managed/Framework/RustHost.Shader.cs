@@ -192,9 +192,6 @@ public static unsafe partial class RustHost
                                                        RustP16GlslBuf* outText);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern void cxrs_shd_game_thread();
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern void cxrs_shd_edge();
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
@@ -342,10 +339,6 @@ public static unsafe partial class RustHost
         string adapter = TakeP16GlslString(buf);
         return found ? adapter : null;
     }
-
-    /// <summary>The calling thread is the game's, and the only one whose shader text reads the chain from here on. Not said
-    /// when the extender starts: on Windows that is a thread of its own.</summary>
-    internal static void ShdGameThread() => cxrs_shd_game_thread();
 
     /// <summary>A module or content edge, or a shader reload: the overrides kept are dropped.</summary>
     internal static void ShdEdge() => cxrs_shd_edge();

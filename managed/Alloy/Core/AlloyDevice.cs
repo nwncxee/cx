@@ -48,7 +48,6 @@ internal static class AlloyDevice
     /// <summary>Device loss: the backend and the screen's images go with it.</summary>
     internal static void Forget()
     {
-        if (_s.Vk != null) AlloyRenderer.JoinPrewarmCold(_s.Vk);
         _s.Vk?.Dispose();
         _s = new();
     }

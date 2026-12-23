@@ -43,8 +43,7 @@ internal static unsafe class VkNative
     [DllImport(Lib)] internal static extern nuint cxrs_vk_tc_result_error(IntPtr r, byte* buf, nuint cap);
     [DllImport(Lib)] internal static extern byte cxrs_vk_tc_result_notice(IntPtr r);
     [DllImport(Lib)] internal static extern void cxrs_vk_tc_result_free(IntPtr r);
-    [DllImport(Lib)] internal static extern uint cxrs_vk_tc_precompile(StageSourceFfi* stages, nuint n);
-    [DllImport(Lib)] internal static extern uint cxrs_vk_tc_precompile_misses(StageSourceFfi* stages, nuint n, byte* outMissed);
+    [DllImport(Lib)] internal static extern void cxrs_prog_precompile(StageSourceFfi* stages, nuint n, uint cpus);
     [DllImport(Lib)] internal static extern byte cxrs_vk_tc_set_cache_dir(byte* dir, nuint dirLen);
     [DllImport(Lib)] internal static extern nuint cxrs_vk_tc_take_cache_damage(byte* buf, nuint cap);
     [DllImport(Lib), SuppressGCTransition] internal static extern uint cxrs_vk_tc_take_notices();
@@ -113,14 +112,10 @@ internal static unsafe class VkNative
     [DllImport(Lib)] internal static extern byte cxrs_vk_pipe_dynamic_blend(IntPtr dev);
     [DllImport(Lib)] internal static extern byte cxrs_vk_pipe_set_shader_viz(IntPtr dev, byte on);
     [DllImport(Lib)] internal static extern nuint cxrs_vk_pipe_path_line(byte libraries, byte* buf, nuint cap);
-    [DllImport(Lib)] internal static extern byte cxrs_vk_pipe_cache_seeded(IntPtr dev);
     [DllImport(Lib)] internal static extern byte cxrs_vk_pipe_cache_save_begin(IntPtr dev);
     [DllImport(Lib)] internal static extern byte cxrs_vk_pipe_cache_save_run(IntPtr dev);
     [DllImport(Lib)] internal static extern byte cxrs_vk_pipe_job_run(IntPtr dev, byte* outRan);
     [DllImport(Lib)] internal static extern uint cxrs_vk_pipe_jobs_pending(IntPtr dev);
-    [DllImport(Lib)] internal static extern byte cxrs_vk_pipe_warm_compute_begin(IntPtr dev, SpirvBlobFfi* blobs, nuint n);
-    [DllImport(Lib)] internal static extern byte cxrs_vk_pipe_warm_compute_run(IntPtr dev);
-    [DllImport(Lib)] internal static extern byte cxrs_vk_pipe_warm_compute_merge(IntPtr dev);
     [DllImport(Lib)] internal static extern byte cxrs_vk_exec_submit(IntPtr dev, SubmitListFfi* list, ulong* outStamp, byte* outTaken);
     [DllImport(Lib)] internal static extern byte cxrs_vk_exec_hold_for_present(IntPtr dev, byte* bytes, nuint len, uint* tokens, nuint tokensLen, byte* outHeld, byte* outTaken);
     [DllImport(Lib)] internal static extern byte cxrs_vk_exec_hold_or_append(IntPtr dev, byte* bytes, nuint len, uint* tokens, nuint tokensLen, byte* outTaken);
@@ -462,14 +457,6 @@ internal static unsafe class VkNative
         public byte Pad2;
     }
 
-    /// <summary>Rust <c>SpirvBlob</c> (cx_vk types.rs), field for field: 16 bytes.</summary>
-    [StructLayout(LayoutKind.Sequential)]
-    internal struct SpirvBlobFfi
-    {
-        public IntPtr Ptr;
-        public nuint Len;
-    }
-
     /// <summary>Rust <c>StageSource</c> (cx_vk types.rs), field for field: 40 bytes.</summary>
     [StructLayout(LayoutKind.Sequential)]
     internal struct StageSourceFfi
@@ -623,7 +610,6 @@ internal static unsafe class VkNative
         check.Expect(Unsafe.SizeOf<OpenParamsFfi>() == 32, $"OpenParamsFfi is {Unsafe.SizeOf<OpenParamsFfi>()} bytes, Rust's OpenParams is 32");
         check.Expect(Unsafe.SizeOf<SubmitListFfi>() == 56, $"SubmitListFfi is {Unsafe.SizeOf<SubmitListFfi>()} bytes, Rust's SubmitList is 56");
         check.Expect(Unsafe.SizeOf<WhenDoneDoneFfi>() == 8, $"WhenDoneDoneFfi is {Unsafe.SizeOf<WhenDoneDoneFfi>()} bytes, Rust's WhenDoneDone is 8");
-        check.Expect(Unsafe.SizeOf<SpirvBlobFfi>() == 16, $"SpirvBlobFfi is {Unsafe.SizeOf<SpirvBlobFfi>()} bytes, Rust's SpirvBlob is 16");
         check.Expect(Unsafe.SizeOf<StageSourceFfi>() == 40, $"StageSourceFfi is {Unsafe.SizeOf<StageSourceFfi>()} bytes, Rust's StageSource is 40");
         check.Expect(Unsafe.SizeOf<WaitMsFfi>() == 24, $"WaitMsFfi is {Unsafe.SizeOf<WaitMsFfi>()} bytes, Rust's WaitMs is 24");
         check.Expect(Unsafe.SizeOf<TranslateMsFfi>() == 32, $"TranslateMsFfi is {Unsafe.SizeOf<TranslateMsFfi>()} bytes, Rust's TranslateMs is 32");

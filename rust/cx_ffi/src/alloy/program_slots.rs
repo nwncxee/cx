@@ -181,9 +181,8 @@ pub unsafe extern "C" fn cxrs_prog_load_interface(
 }
 
 /// The text of a slot as Vulkan GLSL into `*out`, packed as a translated program: the shipped one, `hosted`'s in its place,
-/// or, for a dispatch under [`TEXT_LIVE`], what a load would build first. `variant` as for [`cxrs_prog_load`]. 1, or 2 when
-/// a dispatch's override was stood down for the shipped text; 0 with nothing written for a bad argument or a slot not loaded
-/// by it. **Thread:** any; [`TEXT_LIVE`] is the game's.
+/// or, for a dispatch under [`TEXT_LIVE`], what a load would build first. `variant` as for [`cxrs_prog_load`]. 1; 0 with
+/// nothing written for a bad argument or a slot not loaded by it. **Thread:** any; [`TEXT_LIVE`] is the game's.
 ///
 /// # Safety
 /// `hosted` as in [`cxrs_prog_load`]; `out` writable.
@@ -205,11 +204,11 @@ pub unsafe extern "C" fn cxrs_prog_slot_text(
         let from = if flags & TEXT_LIVE != 0 { From::Chain } else { From::Embedded };
         dispatch::text(pass, slot, at, from, device(flags))
     } else {
-        unsafe { with_hosted(hosted, |h| loads::text(pass, slot, h, device(flags))) }.flatten().map(|t| (t, false))
+        unsafe { with_hosted(hosted, |h| loads::text(pass, slot, h, device(flags))) }.flatten()
     };
-    let Some((t, stood_down)) = text else { return 0 };
+    let Some(t) = text else { return 0 };
     unsafe { out.write(vec_to_buf(pack_program(&t))) };
-    1 + u8::from(stood_down)
+    1
 }
 
 /// How a pass's build went, for [`cxrs_prog_load_stage_pass`]; the buffers are the caller's to free.

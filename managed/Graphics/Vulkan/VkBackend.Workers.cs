@@ -8,15 +8,12 @@ using static CX.Graphics.Rhi.VkNative;
 
 namespace CX.Graphics.Rhi;
 
-/// <summary>The device's worker threads. Rust owns no threads: it queues the work and exposes a worker entry point
-/// for each kind, and these threads call them -- the pipeline linker, the pipeline cache writer, the compute warm-up
-/// and the FSR context build. Every worker entry point refuses with <see cref="VkStatus.Closing"/> once the device is
+/// <summary>The device's worker threads. The device in Rust owns no threads: it queues the work and exposes a worker entry point
+/// for each kind, and these threads call them -- the pipeline linker, the pipeline cache writer and the FSR context
+/// build. Every worker entry point refuses with <see cref="VkStatus.Closing"/> once the device is
 /// closed, so <see cref="Dispose"/> closes first and joins these after.</summary>
 internal sealed unsafe partial class VkBackend
 {
-    /// <summary>The most warm-compute workers, whatever the core count.</summary>
-    private const int MaxWarmWorkers = 8;
-
     private sealed class WorkerState
     {
         /// <summary><c>cx-pipelines</c>, started on the first queued link.</summary>
@@ -27,9 +24,6 @@ internal sealed unsafe partial class VkBackend
         public Thread? CacheWriter;
         /// <summary><c>cx-fsr</c> while it builds a requested context.</summary>
         public Thread? Fsr;
-        /// <summary>Compute SPIR-V handed over off the device's thread, begun on it at the next merge.</summary>
-        public List<byte[]>? WarmPending;
-        public readonly object WarmLock = new();
     }
 
     private readonly WorkerState _work = new();
@@ -89,9 +83,6 @@ internal sealed unsafe partial class VkBackend
         w.Fsr = null;
     }
 
-    /// <summary>True when the on-disk pipeline cache seeded this device's: the warm-ups have nothing to make.</summary>
-    internal bool PipelineCacheSeeded => cxrs_vk_pipe_cache_seeded(_dev) != 0;
-
     /// <summary>Write the pipeline cache back when a pipeline was made since the last write; cheap otherwise. Called on
     /// a cadence by the frame and at teardown. The snapshot is taken here; the write runs on <c>cx-pipecache</c>, or on
     /// this thread when <paramref name="wait"/> -- teardown, where no later cadence comes.</summary>
@@ -131,77 +122,6 @@ internal sealed unsafe partial class VkBackend
 
     /// <summary>The pipeline cache saved at <paramref name="path"/>, or empty when there is none to read.</summary>
     internal static byte[] PipelineSeed(string path) => CacheFile.Read(path) ?? [];
-
-    /// <summary>Make the compute pipelines of <paramref name="spirvs"/> ahead of their first use, across the cores.
-    /// On the device's thread with <paramref name="mergeNow"/> it builds them and merges them now; from another thread
-    /// (<paramref name="mergeNow"/> false) it hands them over, and <see cref="MergeWarmComputeCaches"/> builds them.
-    /// No-op when the pipeline cache was seeded.</summary>
-    internal void WarmComputePipelines(IReadOnlyList<byte[]> spirvs, bool mergeNow = true)
-    {
-        if (spirvs.Count == 0 || PipelineCacheSeeded) return;
-        if (!OnOwnThread)
-        {
-            if (mergeNow) { Fault("WarmComputePipelines merging off the device's thread"); return; }
-            lock (_work.WarmLock) (_work.WarmPending ??= new List<byte[]>(spirvs.Count)).AddRange(spirvs);
-            return;
-        }
-        BuildWarmCompute(spirvs);
-        if (mergeNow) cxrs_vk_pipe_warm_compute_merge(_dev);
-    }
-
-    /// <summary>Build what <see cref="WarmComputePipelines"/> was handed off the device's thread, and merge every
-    /// built warm-up into the device's pipeline cache.</summary>
-    internal void MergeWarmComputeCaches()
-    {
-        if (!OnThread("MergeWarmComputeCaches")) return;
-        List<byte[]>? pending;
-        lock (_work.WarmLock)
-        {
-            pending = _work.WarmPending;
-            _work.WarmPending = null;
-        }
-        if (pending != null) BuildWarmCompute(pending);
-        cxrs_vk_pipe_warm_compute_merge(_dev);
-    }
-
-    /// <summary>Hand <paramref name="spirvs"/> to Rust (it copies them) and build them on <c>cx-vkcomp-N</c> workers,
-    /// each running the batch's entry point until the batch is used up; joined before return.</summary>
-    private void BuildWarmCompute(IReadOnlyList<byte[]> spirvs)
-    {
-        int n = spirvs.Count;
-        var pins = new GCHandle[n];
-        var blobs = new SpirvBlobFfi[n];
-        byte s;
-        try
-        {
-            for (int i = 0; i < n; i++)
-            {
-                pins[i] = GCHandle.Alloc(spirvs[i], GCHandleType.Pinned);
-                blobs[i] = new SpirvBlobFfi { Ptr = pins[i].AddrOfPinnedObject(), Len = (nuint)spirvs[i].Length };
-            }
-            fixed (SpirvBlobFfi* b = blobs) s = cxrs_vk_pipe_warm_compute_begin(_dev, b, (nuint)n);
-        }
-        finally
-        {
-            for (int i = 0; i < n; i++)
-                if (pins[i].IsAllocated) pins[i].Free();
-        }
-        if (!Ok(s)) return;
-        int workers = Math.Clamp(Math.Min(n, Environment.ProcessorCount), 1, MaxWarmWorkers);
-        var threads = new Thread[workers];
-        for (int i = 0; i < workers; i++)
-        {
-            threads[i] = new Thread(() =>
-            {
-                Affinity.ClearThis();
-                // each call builds the next blob under Rust's jobs lock; 0 once none is left
-                while (cxrs_vk_pipe_warm_compute_run(_dev) != 0) { }
-            })
-            { IsBackground = true, Name = $"cx-vkcomp-{i}" };
-            threads[i].Start();
-        }
-        foreach (Thread t in threads) t.Join();
-    }
 
     /// <summary>FSR's jitter sequence length for a <paramref name="renderW"/>-wide frame on a
     /// <paramref name="displayW"/> display, as its library counts it. Touches no device.</summary>

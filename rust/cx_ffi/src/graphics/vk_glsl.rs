@@ -19,7 +19,7 @@ use cx_core::graphics::vk::glsl::{
     loose_member_write_offset, loose_ring_capacity, loose_std140_pack_member,
     loose_std140_type_layout, tc_cache_key_header, tc_check_device_refusal, tc_classify_vendor,
     tc_device_type_rank, tc_has_unresolved_include, tc_is_no_usable_driver_result,
-    tc_precompile_workers, tc_sanitize_ascii_in_place, tc_score_device, tc_spirv_header_valid,
+    tc_sanitize_ascii_in_place, tc_score_device, tc_spirv_header_valid,
     tc_uuid_matches, vk_make_api_version, vk_version_at_least,
 };
 
@@ -626,11 +626,6 @@ pub unsafe extern "C" fn cxrs_p16_tc_sanitize_ascii(buf: *mut u8, len: usize) {
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn cxrs_p16_tc_precompile_workers(misses: usize, cpu_count: usize) -> usize {
-    tc_precompile_workers(misses, cpu_count)
-}
-
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn cxrs_p16_tc_spirv_header_valid(bytes: *const u8, len: usize) -> u8 {
     u8::from(tc_spirv_header_valid(unsafe { bytes_from_raw(bytes, len) }))
 }
@@ -822,7 +817,6 @@ mod tests {
             let mut ascii_buf = *b"hi \xe2\x80\x94";
             cxrs_p16_tc_sanitize_ascii(ascii_buf.as_mut_ptr(), ascii_buf.len());
             assert!(ascii_buf.iter().all(|&b| b < 128));
-            assert_eq!(cxrs_p16_tc_precompile_workers(20, 8), 8);
 
             let mut spv = [0u8; 20];
             spv[0..4].copy_from_slice(&SPIRV_MAGIC.to_le_bytes());

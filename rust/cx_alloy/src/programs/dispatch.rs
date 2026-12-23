@@ -232,7 +232,7 @@ pub struct Loaded {
 }
 
 /// A text's modules.
-struct Built {
+pub(super) struct Built {
     a: Vec<u8>,
     b: Vec<u8>,
     authored: bool,
@@ -258,7 +258,7 @@ fn module(d: &Dispatch, text: &Text, label: &str, kind: Kind, t: &GlslProgramOut
 
 /// Builds `t`, `text`'s translation; `Err` is what the log says after the dispatch's label. Any thread: it takes no
 /// resource chain.
-fn build(d: &Dispatch, text: &Text, t: &GlslProgramOut, with: &dyn Compiler, log: &mut dyn Log) -> Result<Built, String> {
+pub(super) fn build(d: &Dispatch, text: &Text, t: &GlslProgramOut, with: &dyn Compiler, log: &mut dyn Log) -> Result<Built, String> {
     if let Some(e) = &t.error {
         return Err(format!("did not translate -- {e}"));
     }
@@ -398,17 +398,15 @@ pub fn load(
     Loaded { pipe, ..out }
 }
 
-/// Dispatch slot `slot` of `pass` made at `at` and out of `from`, as Vulkan GLSL, and whether an override was stood down on
-/// the way; an error in its place says why there is none. Any thread: off the game's the chain is empty.
-pub fn text(pass: u8, slot: u32, at: At, from: From, device: DeviceOpts) -> Option<(GlslProgramOut, bool)> {
+/// Dispatch slot `slot` of `pass` made at `at` and out of `from`, as Vulkan GLSL; an error in its place says why there is none. Any thread: off the game's the chain is empty.
+pub fn text(pass: u8, slot: u32, at: At, from: From, device: DeviceOpts) -> Option<GlslProgramOut> {
     let d = find(pass, slot)?;
     let sizes = chain::sizes();
     let r = with_chain_if_here(false, |c| dispatch::resolve(&d, at, from, &sizes, c, &mut HostLog));
-    let made = match r.text {
+    Some(match r.text {
         Some(t) => dispatch::translate(&d, &t, device),
         None => GlslProgramOut { error: Some("record contract".into()), ..GlslProgramOut::default() },
-    };
-    Some((made, r.stood_down))
+    })
 }
 
 /// Vulkan GLSL `src` as slot `slot` of `pass`, a compute one, would build it: the module, and whether it is an author's for

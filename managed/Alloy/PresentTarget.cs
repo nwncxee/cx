@@ -29,7 +29,7 @@ internal static class PresentTarget
         {
             _log.Info($"PresentTarget: Vulkan's frame is {cw}x{ch}, drawn straight into the window's image");
             if (Fsr.On) vk.PrewarmFsr(PostChain.RenderSize(cw), PostChain.RenderSize(ch), cw, ch);
-            AlloyRenderer.PrewarmColdAsync(vk, _log);
+            SlotPrograms.Warm(vk, early: true);
         }
     }
 

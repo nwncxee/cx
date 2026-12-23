@@ -250,6 +250,17 @@ fn offer(
     }
 }
 
+/// The modules of `gl`, one of program `key`'s texts. Any thread.
+pub(super) fn build(
+    key: Key,
+    gl: ResolvedText,
+    device: DeviceOpts,
+    with: &dyn Compiler,
+) -> Result<Vec<Module>, BuildError> {
+    let t = Text::of(key, Ok(gl), device);
+    stages(&t.vk, &t.geom, &spec(key.id).label, with)
+}
+
 /// Offers program `key`'s texts through `take` until one is taken: the chain's; for a world program that one with its override
 /// regions back at their stub, which then stays for the module; the shipped one. A text that is the last one's again is
 /// passed over. `held` is a program that may stand as it is, where the text is still its own. The names of the overrides

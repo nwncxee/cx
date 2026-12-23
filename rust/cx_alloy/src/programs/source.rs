@@ -38,6 +38,15 @@ impl Log for HostLog {
     }
 }
 
+/// Drops every line.
+pub(super) struct Mute;
+
+impl Log for Mute {
+    fn info(&mut self, _: &str) {}
+
+    fn always(&mut self, _: &str) {}
+}
+
 /// What a callback answers with; the shim holds the pointer for the callback only.
 #[derive(Default)]
 pub struct Reply(pub Option<Vec<u8>>);
@@ -333,7 +342,7 @@ impl Source for Live {
 }
 
 /// The chain with nothing in it.
-struct Empty;
+pub(super) struct Empty;
 
 impl Source for Empty {
     fn shd(&mut self, _: &str) -> Lookup {

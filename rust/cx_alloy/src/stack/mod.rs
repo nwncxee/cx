@@ -29,6 +29,8 @@ const NO_HOST: u8 = 0xFF;
 /// The slots the C# side fills: its stages by place, the fused sharpen and vibrance, then SMAA's edge and weight
 /// passes by preset.
 pub const SLOTS: usize = 16;
+/// The hosted chain's stage (`fbpost`).
+pub const SLOT_HOSTED: u8 = 4;
 /// Sharpen and vibrance in one, past the stages' own slots.
 pub const SLOT_FUSED: u8 = 7;
 /// SMAA's edge and weight passes, one slot a preset.

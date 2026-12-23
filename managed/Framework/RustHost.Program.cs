@@ -94,6 +94,22 @@ public static unsafe partial class RustHost
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern nuint cxrs_prog_units(uint table, RustP16GlslBuf* outText);
 
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    private static extern void cxrs_prog_warm(nint dev, uint cpus, uint flags);
+
+    private const uint ProgWarmEarly = 2, ProgWarmBloomPacked = 4;
+
+    /// <summary>Has every program of <paramref name="dev"/> compiled ahead of its first draw: <paramref name="early"/>, the shipped
+    /// texts on a thread, once a device; else all as the resource chain has them, by the time this returns.
+    /// <paramref name="bloomPacked"/>: the bloom's levels are packed. The device's thread, and the only one whose shader text
+    /// reads the chain from the first call on.</summary>
+    internal static void ProgWarm(nint dev, bool early, bool bloomPacked, bool scalarBlocks)
+    {
+        uint flags = (scalarBlocks ? ProgScalarBlocks : 0) | (early ? ProgWarmEarly : 0) | (bloomPacked ? ProgWarmBloomPacked : 0);
+        cxrs_prog_warm(dev, (uint)Environment.ProcessorCount, flags);
+        ShdRethrow();
+    }
+
     /// <summary>Builds program <paramref name="id"/> on <paramref name="dev"/> as <paramref name="flags"/> ask
     /// (<c>ProgGet*</c>). <paramref name="held"/>, a program this one may stand in for, is answered itself while its text is still
     /// the one asked for, and else stays the caller's. The game's thread, as every call here that takes a device.</summary>

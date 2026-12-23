@@ -49,7 +49,6 @@
 //! system RAM. Rust never calls back to evict.
 
 use alloc::boxed::Box;
-use alloc::vec::Vec;
 use core::mem::size_of;
 
 use cx_vk::api;
@@ -59,7 +58,7 @@ use cx_vk::toolchain::vma::VirtualBlock;
 use cx_vk::types::{
     BindlessHandle, BufferDescFfi, BufferId, DeviceCaps, DeviceFeatures, DeviceLocalFfi, Format, ImageDescFfi,
     ImageId, ImageUse, LargestHeapFfi, LatencyTake, NamedEntry, NativeWindow, OpCostFfi, OpenParams,
-    PipelineDescFfi, PipelineId, SamplerDescFfi, SamplerId, ShaderId, ShaderKind, SpirvBlob, StageSource,
+    PipelineDescFfi, PipelineId, SamplerDescFfi, SamplerId, ShaderId, ShaderKind,
     SubmitList, SubmitPhaseTicks, TranslateMs, UploadTotals, VertexAttribFfi, WaitMs, WhenDoneDone,
 };
 use cx_vk::Device;
@@ -290,46 +289,6 @@ pub unsafe extern "C" fn cxrs_vk_tc_result_free(r: *mut CompileResult) {
     if !r.is_null() && r.is_aligned() {
         drop(unsafe { Box::from_raw(r) });
     }
-}
-
-/// Precompiles a batch of stages into the resident cache; entries with a bad pointer, invalid UTF-8 or an
-/// unknown kind are skipped. Returns how many were compiled fresh. **Thread:** any (the shim's worker).
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn cxrs_vk_tc_precompile(stages: *const StageSource, n: usize) -> u32 {
-    let Some(stages) = (unsafe { slice_in(stages, n) }) else { return 0 };
-    let mut batch = Vec::with_capacity(stages.len());
-    for s in stages {
-        if let (Some(src), Some(name), Some(kind)) =
-            (unsafe { str_in(s.source, s.source_len) }, unsafe { str_in(s.name, s.name_len) }, ShaderKind::from_u8(s.kind))
-        {
-            batch.push((src, name, kind));
-        }
-    }
-    api::tc_precompile(&batch)
-}
-
-/// Marks in `out_missed` (`n` bytes, 1 = will compile) which stages `cxrs_vk_tc_precompile` would compile,
-/// making disk hits resident; returns how many. Entries with a bad pointer, invalid UTF-8 or an unknown kind are
-/// marked 0. Returns 0 and writes nothing for a bad array. **Thread:** any.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn cxrs_vk_tc_precompile_misses(stages: *const StageSource, n: usize, out_missed: *mut u8) -> u32 {
-    let (Some(stages), Some(out)) = (unsafe { slice_in(stages, n) }, unsafe { slice_out(out_missed, n) }) else {
-        return 0;
-    };
-    let mut batch = Vec::with_capacity(stages.len());
-    for s in stages {
-        match (unsafe { str_in(s.source, s.source_len) }, unsafe { str_in(s.name, s.name_len) }, ShaderKind::from_u8(s.kind)) {
-            (Some(src), Some(name), Some(kind)) => batch.push((src, name, kind)),
-            // An empty source is never marked: it keeps the flags lined up with the shim's array.
-            _ => batch.push(("", "", ShaderKind::Compute)),
-        }
-    }
-    let mut missed = alloc::vec![false; batch.len()];
-    let count = api::tc_precompile_misses(&batch, &mut missed);
-    for (o, m) in out.iter_mut().zip(missed) {
-        *o = u8::from(m);
-    }
-    count
 }
 
 /// Names the SPIR-V cache folder (UTF-8; the shim's `ShaderCache.Dir`) and sweeps it of stale modules once when it
@@ -1120,13 +1079,6 @@ pub unsafe extern "C" fn cxrs_vk_pipe_path_line(libraries: u8, buf: *mut u8, cap
     unsafe { text_total(buf, cap, |t| api::pipe_path_line(libraries != 0, t)) }
 }
 
-/// Was the pipeline cache seeded from disk? **Thread:** game.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn cxrs_vk_pipe_cache_seeded(dev: *const Device) -> u8 {
-    let d = dev_or!(dev, 0);
-    api::pipe_cache_seeded(d).unwrap_or(false) as u8
-}
-
 /// Snapshots the pipeline cache for a save; 1 when there is something to write (then schedule
 /// `cxrs_vk_pipe_cache_save_run`). **Thread:** game.
 #[unsafe(no_mangle)]
@@ -1157,33 +1109,6 @@ pub unsafe extern "C" fn cxrs_vk_pipe_job_run(dev: *const Device, out_ran: *mut 
 pub unsafe extern "C" fn cxrs_vk_pipe_jobs_pending(dev: *const Device) -> u32 {
     let d = dev_or!(dev, 0);
     api::pipe_jobs_pending(d)
-}
-
-/// Starts a warm-compute batch over SPIR-V blobs (copied); status 10 while one runs. **Thread:** game.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn cxrs_vk_pipe_warm_compute_begin(dev: *const Device, blobs: *const SpirvBlob, n: usize) -> u8 {
-    let d = dev_or!(dev, BAD);
-    let Some(blobs) = (unsafe { slice_in(blobs, n) }) else { return BAD };
-    let mut spirvs: Vec<&[u8]> = Vec::with_capacity(blobs.len());
-    for b in blobs {
-        let Some(s) = (unsafe { slice_in(b.ptr, b.len) }) else { return BAD };
-        spirvs.push(s);
-    }
-    status(api::pipe_warm_compute_begin(d, &spirvs))
-}
-
-/// Builds the warm-compute batch; 1 when it built one. **Thread:** worker.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn cxrs_vk_pipe_warm_compute_run(dev: *const Device) -> u8 {
-    let d = dev_or!(dev, 0);
-    api::pipe_warm_compute_run(d).unwrap_or(false) as u8
-}
-
-/// Merges a finished warm-compute batch; 1 when one was merged. **Thread:** game.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn cxrs_vk_pipe_warm_compute_merge(dev: *const Device) -> u8 {
-    let d = dev_or!(dev, 0);
-    api::pipe_warm_compute_merge(d).unwrap_or(false) as u8
 }
 
 // ====================================================================================================

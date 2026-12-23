@@ -267,6 +267,7 @@ pub fn drop_programs(dev: &impl PassDevice, pass: u8) -> bool {
 /// **Thread:** the device's.
 pub fn leave_device() {
     programs::worker::stop();
+    programs::warm::forget();
     programs::content::clear();
 }
 

@@ -24,14 +24,19 @@ impl Compiler for Shaderc {
     fn compile(&self, text: &str, name: &str, kind: ShaderKind) -> Result<Vec<u8>, String> {
         let mut r = tc_compile(text, name, kind, true);
         if r.notice_owed {
-            let notice = SHIM.lock().notice;
-            if let Some(f) = notice {
-                // SAFETY: the shim registered it for the process; no lock is held
-                unsafe { f() };
-            }
+            tell();
             r = tc_compile(text, name, kind, false);
         }
         if r.spirv.is_empty() { Err(r.error) } else { Ok(r.spirv) }
+    }
+}
+
+/// Puts the shim's notice up. Game thread.
+pub(super) fn tell() {
+    let notice = SHIM.lock().notice;
+    if let Some(f) = notice {
+        // SAFETY: the shim registered it for the process; no lock is held
+        unsafe { f() };
     }
 }
 

@@ -4,8 +4,9 @@
 //! **Thread.** [`cxrs_shd_embedded`], [`cxrs_shd_names`], [`cxrs_shd_expand`], [`cxrs_shd_content`],
 //! [`cxrs_shd_blocks_safe`] and [`cxrs_shd_pass_safe`] run on any thread; `content` calls `ask` back on the caller's,
 //! inside the call. [`cxrs_shd_override`], [`cxrs_shd_swap`], [`cxrs_shd_lib`] and [`cxrs_shd_pair`] read the resource
-//! chain and are the game's thread's, as [`cxrs_shd_chain_text`], [`cxrs_shd_content_stage`] and [`cxrs_shd_main_text`] are: once [`cxrs_shd_game_thread`] has named it, a call on another one gets the embedded
-//! text and never reaches the shim. No lock is held across a callback.
+//! chain and are the game's thread's, as [`cxrs_shd_chain_text`], [`cxrs_shd_content_stage`] and [`cxrs_shd_main_text`] are:
+//! once the warm-up has named it (`cx_alloy::programs::warm::early`), a call on another one gets the embedded text and never
+//! reaches the shim. No lock is held across a callback.
 
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -66,12 +67,6 @@ pub unsafe extern "C" fn cxrs_shd_sizes(sizes: *const Sizes) -> u8 {
     }
     chain::set_sizes(unsafe { *sizes });
     1
-}
-
-/// The calling thread is the game's. **Thread:** the game's, before a worker that builds shader text starts.
-#[unsafe(no_mangle)]
-pub extern "C" fn cxrs_shd_game_thread() {
-    chain::claim_game_thread();
 }
 
 /// A module or content edge, or a shader reload: every override answer kept is dropped. **Thread:** any.

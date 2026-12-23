@@ -4,6 +4,7 @@
 //!
 //! Under Miri and on other targets the lock spins, the wake-up is a flag and no thread starts.
 
+use alloc::vec::Vec;
 use core::cell::UnsafeCell;
 
 /// A mutex over nothing: the sound core guards tables it reaches through its own cells.
@@ -125,6 +126,28 @@ impl Drop for Joinable {
         // SAFETY: the handle spawn made, neither joined nor detached yet.
         unsafe { imp::detach(self.0) };
     }
+}
+
+/// Runs `own` on the calling thread with up to `n` threads named `name` running `side` beside it, and returns once all have
+/// ended. Where the OS gives fewer threads, or none, `own` still runs.
+pub fn beside(name: &'static [u8], n: usize, side: &(dyn Fn() + Sync), own: impl FnOnce()) {
+    struct All(Vec<imp::RawThread>);
+    impl Drop for All {
+        fn drop(&mut self) {
+            for t in self.0.drain(..) {
+                // SAFETY: the handle spawn_side made, given up here.
+                unsafe { imp::join(t) };
+            }
+        }
+    }
+    debug_assert!(name.last() == Some(&0) && name.len() <= 16);
+    let mut all = All(Vec::with_capacity(n));
+    for _ in 0..n {
+        // SAFETY: `side` outlives `all`, whose drop joins every thread, on an unwind too; it may be shared (`Sync`).
+        let Some(t) = (unsafe { imp::spawn_side(name, &side) }) else { break };
+        all.0.push(t);
+    }
+    own();
 }
 
 /// The CPUs a thread may run on.
@@ -289,12 +312,25 @@ mod imp {
         core::ptr::null_mut()
     }
 
+    unsafe extern "C" fn side_trampoline(arg: *mut c_void) -> *mut c_void {
+        // SAFETY: spawn_side passed this reference, which outlives the thread.
+        let side = unsafe { *arg.cast::<&(dyn Fn() + Sync)>() };
+        side();
+        core::ptr::null_mut()
+    }
+
     pub type RawThread = usize;
 
-    fn start(name: &'static [u8], main: fn()) -> Option<usize> {
+    /// # Safety
+    /// `arg` is what `main` takes and lives as long as it needs it.
+    unsafe fn start(
+        name: &'static [u8],
+        main: unsafe extern "C" fn(*mut c_void) -> *mut c_void,
+        arg: *mut c_void,
+    ) -> Option<usize> {
         let mut t = 0usize;
-        // SAFETY: the start routine and its argument are 'static; a null attr is the default thread.
-        if unsafe { pthread_create(&mut t, core::ptr::null(), trampoline, main as *mut c_void) } != 0 {
+        // SAFETY: the caller's contract; a null attr is the default thread.
+        if unsafe { pthread_create(&mut t, core::ptr::null(), main, arg) } != 0 {
             return None;
         }
         // SAFETY: t is the thread just created, joined or detached by nobody yet; name is NUL-terminated.
@@ -303,7 +339,7 @@ mod imp {
     }
 
     pub fn spawn(name: &'static [u8], main: fn()) -> bool {
-        let t = start(name, main);
+        let t = spawn_joinable(name, main);
         if let Some(t) = t {
             // SAFETY: as in start.
             unsafe { pthread_detach(t) };
@@ -312,7 +348,13 @@ mod imp {
     }
 
     pub fn spawn_joinable(name: &'static [u8], main: fn()) -> Option<RawThread> {
-        start(name, main)
+        // SAFETY: the trampoline takes a fn(), which is 'static.
+        unsafe { start(name, trampoline, main as *mut c_void) }
+    }
+    /// # Safety
+    /// `side` lives until the thread is joined.
+    pub unsafe fn spawn_side(name: &'static [u8], side: &&(dyn Fn() + Sync)) -> Option<RawThread> {
+        unsafe { start(name, side_trampoline, core::ptr::from_ref(side).cast_mut().cast()) }
     }
     pub unsafe fn join(t: RawThread) {
         unsafe { pthread_join(t, core::ptr::null_mut()) };
@@ -540,25 +582,35 @@ mod imp {
 
     pub type RawThread = *mut c_void;
 
-    fn start(main: fn()) -> *mut c_void {
-        // SAFETY: the start routine and its argument are 'static.
-        unsafe {
-            CreateThread(core::ptr::null_mut(), 0, trampoline, main as *mut c_void, 0, core::ptr::null_mut())
-        }
+    unsafe extern "system" fn side_trampoline(arg: *mut c_void) -> u32 {
+        // SAFETY: spawn_side passed this reference, which outlives the thread.
+        let side = unsafe { *arg.cast::<&(dyn Fn() + Sync)>() };
+        side();
+        0
     }
 
-    pub fn spawn(_name: &'static [u8], main: fn()) -> bool {
-        let t = start(main);
-        if t.is_null() {
-            return false;
-        }
+    /// # Safety
+    /// `arg` is what `main` takes and lives as long as it needs it.
+    unsafe fn start(main: unsafe extern "system" fn(*mut c_void) -> u32, arg: *mut c_void) -> Option<RawThread> {
+        let t = unsafe { CreateThread(core::ptr::null_mut(), 0, main, arg, 0, core::ptr::null_mut()) };
+        Some(t).filter(|t| !t.is_null())
+    }
+
+    pub fn spawn(name: &'static [u8], main: fn()) -> bool {
+        let Some(t) = spawn_joinable(name, main) else { return false };
         // SAFETY: the handle just made.
         unsafe { CloseHandle(t as isize) };
         true
     }
 
     pub fn spawn_joinable(_name: &'static [u8], main: fn()) -> Option<RawThread> {
-        Some(start(main)).filter(|t| !t.is_null())
+        // SAFETY: the trampoline takes a fn(), which is 'static.
+        unsafe { start(trampoline, main as *mut c_void) }
+    }
+    /// # Safety
+    /// `side` lives until the thread is joined.
+    pub unsafe fn spawn_side(_name: &'static [u8], side: &&(dyn Fn() + Sync)) -> Option<RawThread> {
+        unsafe { start(side_trampoline, core::ptr::from_ref(side).cast_mut().cast()) }
     }
     pub unsafe fn join(t: RawThread) {
         unsafe {
@@ -697,6 +749,9 @@ mod imp {
     pub fn spawn_joinable(_name: &'static [u8], _main: fn()) -> Option<RawThread> {
         None
     }
+    pub unsafe fn spawn_side(_name: &'static [u8], _side: &&(dyn Fn() + Sync)) -> Option<RawThread> {
+        None
+    }
     pub unsafe fn join(_: RawThread) {}
     pub unsafe fn detach(_: RawThread) {}
     pub type RawCpus = ();
@@ -747,6 +802,24 @@ mod tests {
         assert!(!std::thread::spawn(|| L.try_lock().is_some()).join().unwrap());
         drop(g);
         assert!(std::thread::spawn(|| L.try_lock().is_some()).join().unwrap());
+    }
+
+    /// Oracle: the counter each side bumps, read as soon as the call returns; and that `own` ran on the calling thread.
+    #[test]
+    fn threads_beside_have_ended_when_it_returns() {
+        let (ran, here) = (AtomicU32::new(0), std::thread::current().id());
+        for n in [0, 1, 5] {
+            ran.store(0, Ordering::Release);
+            let side = || {
+                std::thread::yield_now();
+                ran.fetch_add(1, Ordering::AcqRel);
+            };
+            let mut own = None;
+            beside(b"cx-test\0", n, &side, || own = Some(std::thread::current().id()));
+            assert_eq!(own, Some(here));
+            // Miri's threads here are none
+            assert_eq!(ran.load(Ordering::Acquire), if cfg!(miri) { 0 } else { n as u32 });
+        }
     }
 
     /// Oracle: a detached thread ran its body once (the counter it bumps).

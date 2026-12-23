@@ -886,14 +886,6 @@ pub struct WhenDoneDone {
     pub _pad: [u8; 3],
 }
 
-/// One SPIR-V blob handed in by pointer (warm compute).
-#[derive(Clone, Copy, Debug)]
-#[repr(C)]
-pub struct SpirvBlob {
-    pub ptr: *const u8,
-    pub len: usize,
-}
-
 /// One stage to precompile (`VulkanToolchain.PrecompileBatch`): UTF-8 source and name, and its [`ShaderKind`].
 #[derive(Clone, Copy, Debug)]
 #[repr(C)]
@@ -1081,7 +1073,6 @@ assert_layout!(NativeWindow, 16, window @ 8);
 const _: () = {
     assert!(size_of::<SubmitList>() == 56);
     assert!(offset_of!(SubmitList, flags) == 48);
-    assert!(size_of::<SpirvBlob>() == 16);
     assert!(size_of::<StageSource>() == 40);
     assert!(offset_of!(StageSource, kind) == 32);
 };

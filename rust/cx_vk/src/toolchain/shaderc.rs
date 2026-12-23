@@ -322,6 +322,13 @@ pub fn take_notices() -> u32 {
     Toolchain::get().map_or(0, |tc| tc.notices.swap(0, Ordering::Relaxed))
 }
 
+/// Counts one more notice for [`take_notices`]. Any thread.
+pub fn owe_notice() {
+    if let Some(tc) = Toolchain::get() {
+        tc.notices.fetch_add(1, Ordering::Relaxed);
+    }
+}
+
 /// Where the module for this source and kind lives on disk (`{dir}/vk-{key}.spv`), written into `out`; nothing
 /// when no folder is set. For the shim's cache self-check, which plants and damages that file. Any thread.
 pub fn cache_path(source: &str, kind: ShaderKind, out: &mut dyn Write) {
@@ -514,8 +521,8 @@ fn keep_resident(tc: &Toolchain, key: Key, spirv: Vec<u8>) {
 
 /// Marks which stages of a batch [`precompile`] would compile, making every disk hit resident on the way, and
 /// returns how many it marked. `missed[i]` is set for stage `i` (`missed` holds at least `stages.len()` flags);
-/// empty and include-bearing sources, keys already resident and repeats are not marked. The shim puts its notice
-/// up when this is non-zero, then precompiles the marked stages. Any thread.
+/// empty and include-bearing sources, keys already resident and repeats are not marked. The caller has the notice
+/// put up when this is non-zero, then precompiles the marked stages. Any thread.
 pub fn precompile_misses(stages: &[(&str, &str, ShaderKind)], missed: &mut [bool]) -> u32 {
     let Some(tc) = Toolchain::get() else {
         return 0;
@@ -550,13 +557,12 @@ pub fn precompile_misses(stages: &[(&str, &str, ShaderKind)], missed: &mut [bool
 }
 
 /// Precompiles a batch into the resident cache: compiles each stage not already cached and stores it; returns how
-/// many were compiled fresh. Any thread (the shim runs it on its workers).
+/// many were compiled fresh. Any thread (`cx_alloy::programs::warm` runs it a stage at a time on several).
 ///
 /// Empty and include-bearing sources, keys already resident and repeats are skipped; a disk hit becomes resident.
 /// When misses are left and shaderc is loaded, each miss is compiled in turn with one compiler object, counted
-/// fresh before it runs, and on success written to disk and made resident. It shows no notice: the shim asks
-/// [`precompile_misses`] first and puts its own up. Serial: this crate starts no threads, and the shim's own
-/// worker already keeps the batch off the game thread.
+/// fresh before it runs, and on success written to disk and made resident. It shows no notice: the caller asks
+/// [`precompile_misses`] first and has one put up. Serial: this crate starts no threads.
 pub fn precompile(stages: &[(&str, &str, ShaderKind)]) -> u32 {
     if stages.is_empty() {
         return 0;

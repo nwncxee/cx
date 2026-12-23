@@ -36,6 +36,15 @@ internal static class SlotPrograms
         return p;
     }
 
+    /// <summary>Every program compiled before the frame that draws it (<see cref="RustHost.ProgWarm"/>): <paramref name="early"/>,
+    /// as the window opens, the shipped texts on a thread of Rust's; else all of them as content has them, waited for.</summary>
+    internal static void Warm(VkBackend vk, bool early)
+    {
+        VulkanToolchain.Prepare();
+        RustHost.ProgWarm(vk.Handle, early, PostChainVk.BloomPacks(vk), VkGlsl.ScalarBlocks);
+        VulkanToolchain.DrainCacheDamage();
+    }
+
     /// <summary>Program <paramref name="id"/> of the table on <paramref name="vk"/> (<see cref="RustHost.ProgGet"/>).</summary>
     internal static ProgGot Get(VkBackend? vk, uint id, uint flags = 0, ulong held = 0)
     {
@@ -106,16 +115,12 @@ internal static class SlotPrograms
 
     /// <summary>The shipped program of a slot as Vulkan GLSL, over <paramref name="hosted"/>'s text when given. Any thread.</summary>
     internal static VkProgramText Text(byte pass, uint slot, ProgHosted? hosted = null)
-        => VkGlsl.ToProgramText(RustHost.ProgSlotText(pass, slot, RustHost.ProgPlain, hosted, live: false, VkGlsl.ScalarBlocks, out _));
+        => VkGlsl.ToProgramText(RustHost.ProgSlotText(pass, slot, RustHost.ProgPlain, hosted, live: false, VkGlsl.ScalarBlocks));
 
     /// <summary>The text of a dispatch slot made at <paramref name="at"/>: the shipped one, or, <paramref name="live"/> and on the
     /// game's thread, what a load would build first.</summary>
-    internal static VkProgramText Text(byte pass, uint slot, ProgAt at, bool live = false) => Text(pass, slot, at, live, out _);
-
-    /// <summary>The same; <paramref name="stoodDown"/>: an override broke the stage's contract and this is the shipped
-    /// text.</summary>
-    internal static VkProgramText Text(byte pass, uint slot, ProgAt at, bool live, out bool stoodDown)
-        => VkGlsl.ToProgramText(RustHost.ProgSlotText(pass, slot, at.Form(owned: false), null, live, VkGlsl.ScalarBlocks, out stoodDown));
+    internal static VkProgramText Text(byte pass, uint slot, ProgAt at, bool live = false)
+        => VkGlsl.ToProgramText(RustHost.ProgSlotText(pass, slot, at.Form(owned: false), null, live, VkGlsl.ScalarBlocks));
 
     /// <summary>Pass <paramref name="resref"/> of a native stage as a pipeline the caller owns
     /// (<see cref="RustHost.ProgLoadStagePass"/>). Null, logged, when refused.</summary>

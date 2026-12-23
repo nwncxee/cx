@@ -308,9 +308,8 @@ public static unsafe partial class RustHost
     }
 
     /// <summary>The shipped program of a slot in form <paramref name="form"/> as Vulkan GLSL, over <paramref name="hosted"/>'s
-    /// fragment text when given; for a dispatch under <paramref name="live"/> what a load would build first,
-    /// <paramref name="stoodDown"/> when that is not its override.</summary>
-    internal static RustP16GlslProgram ProgSlotText(byte pass, uint slot, uint form, ProgHosted? hosted, bool live, bool scalarBlocks, out bool stoodDown)
+    /// fragment text when given; for a dispatch under <paramref name="live"/> what a load would build first.</summary>
+    internal static RustP16GlslProgram ProgSlotText(byte pass, uint slot, uint form, ProgHosted? hosted, bool live, bool scalarBlocks)
     {
         RustP16GlslBuf buf = default;
         byte[] fs = Encoding.UTF8.GetBytes(hosted?.Fs ?? ""), images = Encoding.UTF8.GetBytes(hosted?.Images ?? "");
@@ -322,7 +321,6 @@ public static unsafe partial class RustHost
         }
         byte[] packed = TakeP16GlslBytes(buf);
         ShdRethrow();
-        stoodDown = known == 2;
         return known != 0 ? UnpackProgram(packed) : new RustP16GlslProgram { Error = $"pass {pass} has no slot {slot}" };
     }
 

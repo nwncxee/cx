@@ -65,3 +65,56 @@ fn a_worker_runs_what_is_queued_and_is_joined() {
         assert!(p.threads.is_empty() && !p.stop);
     }
 }
+
+/// Oracle: every number once, whatever the threads.
+#[test]
+fn each_number_is_called_once_until_told_to_end() {
+    for (n, cpus) in [(0, 4), (1, 4), (40, 1), (40, 6)] {
+        let seen = SpinMutex::new(DidState(Vec::new()));
+        each(n, cpus, &|| true, &|i| seen.lock().0.push(i as u32));
+        let mut seen = seen.into_inner().0;
+        seen.sort_unstable();
+        assert_eq!(seen, (0..n as u32).collect::<Vec<_>>());
+    }
+    let left = AtomicUsize::new(3);
+    let ran = AtomicUsize::new(0);
+    let going = || left.fetch_update(Ordering::AcqRel, Ordering::Acquire, |v| v.checked_sub(1)).is_ok();
+    each(40, 6, &going, &|_| {
+        ran.fetch_add(1, Ordering::AcqRel);
+    });
+    assert_eq!(ran.load(Ordering::Acquire), 3);
+}
+
+/// Runs until it is told to end.
+struct Long;
+
+impl Job for Long {
+    fn run(self: Box<Self>, _: &dyn Compiler) {
+        DID.lock().0.push(1);
+        while going() {
+            std::thread::yield_now();
+        }
+        DID.lock().0.push(2);
+    }
+}
+
+/// Oracle: the marks a job leaves as it starts and as it ends.
+#[cfg(all(not(miri), target_os = "linux"))]
+#[test]
+fn a_warm_job_goes_last_and_has_ended_when_it_is_told_to_or_the_pool_stops() {
+    let _g = as_game();
+    attach();
+    for ends in [end_warm, stop] {
+        did();
+        push(Box::new(Long), Rank::Warm);
+        push(Box::new(Note(7)), Rank::Then);
+        start(main);
+        while DID.lock().0.len() < 2 {
+            std::thread::yield_now();
+        }
+        ends();
+        assert_eq!(did(), [7, 1, 2]);
+        assert!(going(), "the next warm job may run");
+        stop();
+    }
+}

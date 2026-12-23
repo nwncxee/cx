@@ -190,6 +190,7 @@ internal static partial class GpuGolden
         CasterLayeredSelfCheck(vk, check, log);
         ContentSolidSelfCheck(vk, check, log);
         ContentTintSelfCheck(vk, check, log);
+        WarmUpSelfCheck(vk, check, log);
         ResidencyApprovedSelfCheck(vk, check, log);
         MoveBackFoundSelfCheck(vk, check, log);
         EvictFoundSelfCheck(vk, check, log);

@@ -1,0 +1,247 @@
+//! What the warm-up lists, that its stages are the ones a load compiles, and its two steps over a cache and a device that
+//! only count.
+
+use alloc::vec;
+
+use super::super::slots::tests::Picky;
+use super::*;
+use crate::as_game;
+use crate::fake::FakeDevice;
+
+const ALL: Caps = Caps { wave: true, mesh: true, invocations: 256, packed: true, device: DeviceOpts { scalar_blocks: false } };
+const NONE: Caps = Caps { wave: false, mesh: false, invocations: 128, packed: false, device: DeviceOpts { scalar_blocks: false } };
+
+fn name(e: &Entry) -> String {
+    match e {
+        Entry::Program(id) => alloc::format!("{id:?}"),
+        Entry::Dispatch(d, _) => d.label.into(),
+        Entry::Slot(s) => s.name(),
+    }
+}
+
+/// Oracle: the tables counted by hand (a program that is none and the hosted stage left out), and what each device lacks.
+#[test]
+fn the_list_is_the_tables() {
+    let (all, none) = (list(&ALL), list(&NONE));
+    let count = |l: &[Entry]| {
+        let of = |f: fn(&Entry) -> bool| l.iter().filter(|e| f(e)).count();
+        (of(|e| matches!(e, Entry::Program(_))), of(|e| matches!(e, Entry::Dispatch(..))), of(|e| matches!(e, Entry::Slot(_))))
+    };
+    assert_eq!(count(&all), (48, 67, 39));
+    let names: Vec<String> = none.iter().map(name).collect();
+    let left: Vec<String> = all.iter().map(name).filter(|n| !names.contains(n)).collect();
+    assert_eq!(left, [
+        "RainMesh",
+        "SnowMesh",
+        "vk deferred walk with wave lockstep",
+        "vk deferred film with wave lockstep",
+        "vk oit foliage light (wave)",
+    ]);
+    assert!(!all.contains(&Entry::Program(Id::ContentLit)));
+    assert!(all.iter().all(|e| !matches!(e, Entry::Slot(s) if s.label == "fbpost")));
+}
+
+#[test]
+fn a_dispatch_is_listed_at_what_its_pass_asks() {
+    let at = |caps: &Caps, label| {
+        let l = list(caps);
+        l.iter().find_map(|e| matches!(e, Entry::Dispatch(d, _) if d.label == label).then_some(*e)).map(|e| match e {
+            Entry::Dispatch(_, at) => at,
+            _ => At::default(),
+        })
+    };
+    for label in ["vk hdr space bracket", "vk oit resolve compute", "vk ssr dry scan", "bloom compute"] {
+        assert_eq!(at(&ALL, label), Some(At { side: 16, wave: true, packed: true }), "{label}");
+        assert_eq!(at(&NONE, label), Some(At { side: 8, wave: false, packed: false }), "{label}");
+    }
+    assert_eq!(at(&ALL, "vk deferred walk").map(|a| (a.side, a.wave)), Some((0, true)));
+}
+
+struct CountedState {
+    /// Stages compiled and held, by text and kind.
+    made: Vec<Stage>,
+    pipes: Vec<usize>,
+    taken: usize,
+    merged: u32,
+}
+
+/// A cache that refuses `refuse`, and a device.
+struct Counted {
+    refuse: &'static str,
+    seeded: bool,
+    state: SpinMutex<CountedState>,
+}
+
+impl Counted {
+    fn new(refuse: &'static str, seeded: bool) -> Self {
+        let state = CountedState { made: vec![], pipes: vec![], taken: 0, merged: 0 };
+        Self { refuse, seeded, state: SpinMutex::new(state) }
+    }
+
+    fn made(&self) -> usize {
+        self.state.lock().made.len()
+    }
+}
+
+impl Modules for Counted {
+    fn missing(&self, stages: &[Stage]) -> Vec<bool> {
+        stages.iter().map(|s| self.held(s).is_none()).collect()
+    }
+
+    fn make(&self, s: &Stage) {
+        if self.refuse.is_empty() || !s.text.contains(self.refuse) {
+            self.state.lock().made.push(s.clone());
+        }
+    }
+
+    fn held(&self, s: &Stage) -> Option<Vec<u8>> {
+        self.state.lock().made.iter().any(|m| (&m.text, m.kind) == (&s.text, s.kind)).then(|| vec![1])
+    }
+}
+
+impl Pipes for Counted {
+    fn seeded(&self) -> bool {
+        self.seeded
+    }
+
+    fn begin(&self, modules: &[&[u8]]) {
+        self.state.lock().pipes.push(modules.len());
+    }
+
+    fn run(&self) -> bool {
+        let mut s = self.state.lock();
+        s.taken += 1;
+        s.taken <= s.pipes[0]
+    }
+
+    fn merge(&self) {
+        self.state.lock().merged += 1;
+    }
+}
+
+/// A few of the list, which is long to translate whole.
+fn few() -> Vec<Entry> {
+    let keep = ["vk hdr space bracket", "CullPassVk hi-Z level", "vk SSAO blur", "post TAA resolve", "LitDeferred", "LitDeferredNoSun"];
+    list(&ALL).into_iter().filter(|e| keep.contains(&name(e).as_str())).collect()
+}
+
+fn pieces(of: &[Entry]) -> Vec<Piece> {
+    of.iter().filter_map(|e| read(*e, true, &Sizes::new(), &mut Empty, &mut Mute)).collect()
+}
+
+fn run<'a>(modules: &'a dyn Modules, going: &'a (dyn Fn() -> bool + Sync)) -> Run<'a> {
+    Run { cpus: 4, device: ALL.device, sizes: Sizes::new(), modules, going }
+}
+
+#[test]
+fn a_stage_two_programs_share_is_compiled_once_and_a_held_one_never() {
+    let (few, told) = (few(), core::cell::Cell::new(0));
+    assert_eq!(few.len(), 6);
+    let tell = || told.set(told.get() + 1);
+    let with = Counted::new("", false);
+    let all = run(&with, &|| true).compile(&pieces(&few), &tell);
+    // two compute stages, and four pairs of which two share the lit vertex stage
+    assert_eq!((all.len(), with.made(), told.get()), (10, 9, 1));
+    run(&with, &|| true).compile(&pieces(&few), &tell);
+    assert_eq!((with.made(), told.get()), (9, 1), "all is held: nothing is compiled and nothing said");
+    pipelines(&all, 4, &with, &with);
+    let s = with.state.lock();
+    assert_eq!((&s.pipes[..], s.merged), (&[2][..], 1), "a pipeline for each compute stage");
+    assert!(s.taken > 2, "run until none was left");
+}
+
+#[test]
+fn a_refused_stage_leaves_the_others_and_a_seeded_cache_makes_no_pipeline() {
+    let with = Counted::new("CX_HDRSPACE_GROUP", true);
+    let all = run(&with, &|| true).compile(&pieces(&few()), &|| {});
+    assert_eq!((all.len(), with.made()), (10, 8));
+    pipelines(&all, 4, &with, &with);
+    assert!(with.state.lock().pipes.is_empty());
+    let with = Counted { seeded: false, ..with };
+    pipelines(&all, 4, &with, &with);
+    assert_eq!(with.state.lock().pipes, [1], "a refused stage has no pipeline");
+}
+
+#[test]
+fn a_run_told_to_end_compiles_nothing_more() {
+    let with = Counted::new("", false);
+    assert!(run(&with, &|| false).compile(&pieces(&few()), &|| {}).is_empty());
+    let n = core::sync::atomic::AtomicUsize::new(0);
+    // the translations go ahead, and one compile
+    let going = || n.fetch_add(1, core::sync::atomic::Ordering::AcqRel) < 7;
+    Run { cpus: 1, ..run(&with, &going) }.compile(&pieces(&few()), &|| {});
+    assert!(with.made() <= 1);
+}
+
+#[test]
+fn the_early_step_is_queued_once_a_device_behind_what_is_asked_for() {
+    let _g = as_game();
+    worker::stop();
+    forget();
+    let waits = |n| assert_eq!(worker::waiting(Rank::Warm), n);
+    queue(7, NONE, 2);
+    queue(7, NONE, 2);
+    waits(1);
+    queue(8, NONE, 2);
+    waits(2);
+    worker::end_warm();
+    waits(0);
+    queue(8, NONE, 2);
+    waits(0);
+    forget();
+    queue(8, NONE, 2);
+    waits(1);
+    worker::stop();
+    waits(0);
+    forget();
+    assert!(!worker::step(&Picky::default()));
+}
+
+/// What a load compiles, by its own path over a fake device, is what the warm-up wrote down for it. Not under Miri: it
+/// translates every program.
+#[cfg(not(miri))]
+#[test]
+fn the_stages_are_those_the_loads_compile() {
+    let _g = as_game();
+    struct Kept(RefCell<Vec<(String, u8)>>);
+    impl Compiler for Kept {
+        fn compile(&self, text: &str, name: &str, kind: ShaderKind) -> Result<Vec<u8>, String> {
+            self.0.borrow_mut().push((text.into(), kind as u8));
+            Picky::default().compile(text, name, kind)
+        }
+    }
+    for caps in [ALL, NONE] {
+        let (sizes, all) = (chain::sizes(), list(&caps));
+        let of = |e| {
+            let p = read(e, false, &sizes, &mut Empty, &mut Mute).unwrap_or_else(|| panic!("{} has no text", name(&e)));
+            let s = p.stages(&sizes, caps.device);
+            assert!(!s.is_empty(), "{} has no stage", name(&e));
+            s.into_iter().map(|s| (s.text, s.kind)).collect::<Vec<_>>()
+        };
+        let (dev, mut seen) = (FakeDevice::new(1), 0);
+        let mut same = |e, load: &dyn Fn(&Kept)| {
+            let kept = Kept(RefCell::default());
+            load(&kept);
+            assert_eq!(kept.0.into_inner(), of(e), "{}", name(&e));
+            seen += 1;
+        };
+        // a program's text is the same on every device
+        for id in IDS.into_iter().filter(|id| caps.wave && all.contains(&Entry::Program(*id))) {
+            same(Entry::Program(id), &|with| {
+                let ask = graphics::Ask { embedded: false, no_fallback: true };
+                graphics::get(Some(&dev), key(id), ask, 0, caps.device, with);
+            });
+        }
+        for (pass, slot) in (0..=u8::MAX).flat_map(|p| (0..64).map(move |s| (p, s))) {
+            let Some(d) = dispatches::find(pass, slot.into()) else { continue };
+            let e = Entry::Dispatch(d, caps.at(pass, slot));
+            if all.contains(&e) {
+                same(e, &|with| {
+                    dispatches::load(Some(&dev), (pass, slot.into()), caps.at(pass, slot), true, caps.device, with);
+                });
+            }
+        }
+        let asked = |e: &&Entry| matches!(e, Entry::Dispatch(..)) || caps.wave && matches!(e, Entry::Program(_));
+        assert_eq!(seen, all.iter().filter(asked).count());
+    }
+}

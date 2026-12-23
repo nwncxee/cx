@@ -178,7 +178,7 @@ fn every_dispatch_translates_and_names_its_pass() {
         for slot in (0..64).filter(|&s| find(pass, s).is_some()) {
             assert!(slots::find(pass, slot).is_none(), "{pass}.{slot} is loaded one way");
             for wave in [false, true] {
-                let t = text(pass, slot, At { wave, ..AT }, From::Embedded, DeviceOpts::default()).unwrap().0;
+                let t = text(pass, slot, At { wave, ..AT }, From::Embedded, DeviceOpts::default()).unwrap();
                 assert_eq!(t.error, None, "{pass}.{slot}");
                 assert!(t.cs.contains("#version") || t.fs.contains("#version"), "{pass}.{slot}");
             }
