@@ -55,6 +55,23 @@ impl<'a> At<'a> {
         there
     }
 
+    /// Past the `)` that closes the bracket this is inside of, when it is within `reach` bytes.
+    pub fn close(&mut self, reach: usize) -> bool {
+        let mut open = 1;
+        for (n, &b) in self.text.as_bytes()[self.at..].iter().take(reach).enumerate() {
+            match b {
+                b'(' => open += 1,
+                b')' => open -= 1,
+                _ => {}
+            }
+            if open == 0 {
+                self.at += n + 1;
+                return true;
+            }
+        }
+        false
+    }
+
     /// Past the next `b`; stays where it was without one.
     fn past(&mut self, b: u8) -> bool {
         let found = self.text.as_bytes()[self.at..].iter().position(|&c| c == b);
