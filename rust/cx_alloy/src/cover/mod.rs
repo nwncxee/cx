@@ -20,6 +20,7 @@ use cx_core::alloy::pass::cover::{ARM_IDLE, ARM_SKIP, arm, cover_samples, idle_r
 pub use cx_core::alloy::pass::cover::{IDLE_FRAMES, SLOT_RESOLVE, SLOT_SEED, SLOTS};
 use cx_host::platform::sync::SpinMutex;
 use cx_host::runtime::log::{global_always, global_info};
+use cx_vk::error::{Outcome, Refusal};
 use cx_vk::execute::encode::Encoder;
 use cx_vk::types::{
     Access, AttachmentBlend, BlendFactor, BufferBinding, ColorAttachment, ColorMask, CompareOp, CullMode,
@@ -287,29 +288,23 @@ impl CoverState {
         need
     }
 
-    /// Both pipelines at `samples`, made on first ask (the seed's again at a new count). False when a program or a
-    /// pipeline was refused (logged by `cx_vk`).
-    fn pipes(&mut self, dev: &impl PassDevice, samples: i32) -> bool {
+    /// Both pipelines at `samples`, made on first ask (the seed's again at a new count). `Err` when a program or a
+    /// pipeline was refused (logged by `cx_vk`), [`Refusal::NotYet`] for one the device tries again.
+    fn pipes(&mut self, dev: &impl PassDevice, samples: i32) -> Outcome<()> {
         let [seed, resolve] = &mut self.refl;
         let (Some(seed), Some(resolve)) = (seed.get(), resolve.get()) else {
-            return false;
+            return Err(Refusal::BadArg);
         };
         if self.resolve_pipe.is_null() {
-            self.resolve_pipe = resolve.pipeline(dev, &resolve_desc(), LABELS[SLOT_RESOLVE as usize]).unwrap_or(PipelineId::NULL);
-            if self.resolve_pipe.is_null() {
-                return false;
-            }
+            self.resolve_pipe = resolve.pipeline(dev, &resolve_desc(), LABELS[SLOT_RESOLVE as usize])?;
         }
         if self.seed_pipe.is_null() || self.samples != samples {
             dev.drop_pipeline(self.seed_pipe);
-            self.seed_pipe = seed.pipeline(dev, &seed_desc(samples), LABELS[SLOT_SEED as usize]).unwrap_or(PipelineId::NULL);
-            if self.seed_pipe.is_null() {
-                self.samples = 0;
-                return false;
-            }
+            (self.seed_pipe, self.samples) = (PipelineId::NULL, 0);
+            self.seed_pipe = seed.pipeline(dev, &seed_desc(samples), LABELS[SLOT_SEED as usize])?;
         }
         self.samples = samples;
-        true
+        Ok(())
     }
 
     fn answer(&self, out: &mut CoverOut, status: u8) {
@@ -319,7 +314,8 @@ impl CoverState {
     /// Does the tail wait for the layer this frame? `READY` with the pair (made at the render size and the knob's
     /// count, with both pipelines); `IDLE` when the frame has no tail, the knob is off or a capture runs (the pair
     /// goes after [`IDLE_FRAMES`] such frames); `NEED_PROGRAMS` for the texts; `NEED_ROOM` for the pair; `FAILED`
-    /// once stood down, and the tail draws as cutouts until a shader reload.
+    /// once stood down, and the tail draws as cutouts until a shader reload, or for the frames a refused pipeline is
+    /// tried again in.
     pub fn arm(&mut self, dev: &impl PassDevice, f: &CoverArm, out: &mut CoverOut) {
         self.adopt(dev.key());
         match arm(f.capturing != 0, f.has_tail != 0, f.knob != 0) {
@@ -354,7 +350,10 @@ impl CoverState {
             out.need = need;
             return;
         }
-        if !self.pipes(dev, samples) {
+        if let Err(why) = self.pipes(dev, samples) {
+            if why == Refusal::NotYet {
+                return self.answer(out, status::FAILED);
+            }
             self.stand_down(
                 dev,
                 "AlloyRenderer: the Vulkan coverage layer's programs were REFUSED (logged above) -- coverage parts draw                  as cutouts on Vulkan this session",
@@ -431,7 +430,7 @@ impl CoverState {
             out.need = need;
             return;
         }
-        if !self.pipes(dev, samples) {
+        if self.pipes(dev, samples).is_err() {
             self.drop_pipes(dev);
             self.ahead_failed = true;
             return self.answer(out, status::FAILED);

@@ -421,3 +421,27 @@ fn a_failed_reload_keeps_the_program_that_drew() {
     assert_ne!(s.load(&dev, PROG_SOLVE, &d.source(&bare(), &[1, 2, 3]), false, true), 0);
     assert_eq!(s.has(PROG_SOLVE), 2);
 }
+
+#[test]
+fn a_draw_whose_pipeline_is_tried_again_sits_out_until_it_is_made() {
+    let _serial = TEST_SERIAL.lock();
+    let dev = FakeDevice::new(1);
+    let label = {
+        let mut s = begun(&dev, &[]);
+        let _ = record(&mut s, &dev, &[layer(0, VIEW_SCREEN, 0, 1)], &mut [draw(1)]);
+        let label = dev.s.borrow().live.iter().find(|o| o.0 == "pipeline").unwrap().2.clone();
+        s.release(&dev);
+        label
+    };
+    for (r, after) in [(Refusal::NotYet, 1), (Refusal::Driver, 0)] {
+        let mut s = begun(&dev, &[]);
+        dev.refuse(&label, r);
+        for _ in 0..2 {
+            assert_eq!(record(&mut s, &dev, &[layer(0, VIEW_SCREEN, 0, 1)], &mut [draw(1)]).drawn, 0, "{r:?}");
+        }
+        dev.s.borrow_mut().refuse.clear();
+        let o = record(&mut s, &dev, &[layer(0, VIEW_SCREEN, 0, 1)], &mut [draw(1)]);
+        assert_eq!((o.status, o.drawn), (status::RECORDED, after), "{r:?}");
+        s.release(&dev);
+    }
+}

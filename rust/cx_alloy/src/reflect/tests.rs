@@ -363,6 +363,12 @@ fn pipelines_are_kept_per_format_and_blend() {
     dev.refuse("post test", Refusal::BadArg);
     assert_eq!(r.pipe(&dev, Format::R8 as u8, Blend::None), None);
     assert_eq!(r.pipe(&dev, Format::R8 as u8, Blend::None), None, "not asked again");
+    dev.s.borrow_mut().refuse.clear();
+    dev.refuse("post test", Refusal::NotYet);
+    assert_eq!(r.pipe(&dev, Format::Rg16F as u8, Blend::None), None);
+    dev.s.borrow_mut().refuse.clear();
+    assert!(r.pipe(&dev, Format::Rg16F as u8, Blend::None).is_some(), "one the device tries again is");
+    assert_eq!(r.pipe(&dev, Format::R8 as u8, Blend::None), None, "what stands does");
     r.destroy(&dev);
     assert_eq!(dev.live("shader") + dev.live("pipeline"), 0);
 }

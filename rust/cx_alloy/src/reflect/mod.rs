@@ -569,7 +569,7 @@ impl Reflected {
     }
 
     /// The pipeline into one \`fmt\` target under \`blend\`, made on first ask. \`None\` when the device refused it
-    /// (said, and not asked again until the program reloads).
+    /// (said, and not asked again until the program reloads), or tries it again (asked at the next call).
     pub fn pipe(&mut self, dev: &impl PassDevice, fmt: u8, blend: Blend) -> Option<PipelineId> {
         self.pipe_beside(dev, fmt, blend, None)
     }
@@ -599,6 +599,7 @@ impl Reflected {
         }
         let id = match dev.pipeline(&d, &self.loose.label) {
             Ok(id) => id,
+            Err(Refusal::NotYet) => return None,
             Err(_) => {
                 global_always(&format!(
                     "reflected program {}: the device REFUSED its pipeline into format {fmt} under {blend:?} (logged \
