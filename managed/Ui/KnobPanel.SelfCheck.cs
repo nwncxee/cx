@@ -315,6 +315,16 @@ public sealed partial class KnobPanel
             check.Expect(pick.V == "b" && Has(dep), "picking the choice it waits on lays the row out");
             p.PickChoice(R(pick), 0);
             check.Expect(!Has(dep), "...and picking away takes it out again");
+            // A tapered slider: the middle of the track is a quarter of the range, and the grip rests where it was let go.
+            var tg = new KnobGroup("cx-paneltaper", "Controls", "Taper", null, null, true, Effect.Live, null, null, "", register: false);
+            var thin = tg.Slider("thin", "Thin", 0f, 0.9f, 0.001f, 0f, help: "Fine at the low end.").Taper();
+            p._subs = new[] { new SubMenu(tg) }; p.SelectSub(0); p.LayoutRows();
+            Row thinRow = R(thin); Show(thinRow);
+            p.TrackRect(thinRow, p.List.ToScreen(thinRow.Top), out float nx0, out float nx1, out float ncy);
+            Press((nx0 + nx1) * 0.5f, ncy); thinRow.Refresh();
+            check.Expect(thin.V == 0.225f && thinRow.Value == "0.225" && MathF.Abs(thinRow.Norm - 0.5f) < 0.001f,
+                         $"a tapered slider's middle is a quarter of its range ({thinRow.Value} at {thinRow.Norm:F3})");
+            check.Expect(thin.Parse("0.3") && thin.V == 0.3f, "...and a typed value is taken as it stands");
             // A shared submenu: each group under its heading, greyed by its own gate only; a chat-only master that is
             // off lays a strip that turns it back on; a diagnostics-only group earns no submenu.
             var sa = new KnobGroup("cx-sharea", "Controls", "Shared", "Enable A", "A's master.", true, Effect.Live, null, null, "", register: false, title: "Alpha");

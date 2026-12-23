@@ -30,8 +30,8 @@ internal static class VolumetricFog
                    .Ladder(CX.Alloy.Quality.Effects, "low", "low", "medium", "high").AllowServer();
 
         G.Section("Look");
-        Haze = G.Slider("haze", "Nearby haze", 0f, 0.9f, 0.01f, 0f, tier: Tier.Advanced,
-                        help: "How much mist hangs in the air close to you. Higher makes sunbeams and lamp glows more visible; 0 keeps nearby air clear.").AllowServer();
+        Haze = G.Slider("haze", "Nearby haze", 0f, 0.9f, 0.001f, 0f, tier: Tier.Advanced,
+                        help: "How much mist hangs in the air close to you. Higher makes sunbeams and lamp glows more visible; 0 keeps nearby air clear.").Taper().AllowServer();
         Sun = G.Slider("sun", "Sunbeam strength", 0f, 1f, 0.05f, 0.5f, tier: Tier.Advanced,
                        help: "How strongly sunlight cuts bright beams and dark shadows through the fog. 0 keeps fog evenly lit.").AllowServer();
         Lights = G.Slider("lights", "Lamp glow", 0f, 4f, 0.05f, 0.15f, tier: Tier.Advanced,
