@@ -112,9 +112,8 @@ public sealed unsafe partial class AlloyRenderer
             VkWorldBegin(additive ? WorldKindParticlesGlow : WorldKindParticles);
             int arena0 = c.ArenaUsed;
             int drew = VkPartGroups(s, c, &v, &p, eye, lit, soft, viewport, near, far, groups, additive, out bool punched);
-            if (drew <= 0) VkWorldAbandon(arena0);
-            if (drew < 0) return false;
-            if (drew == 0) continue;
+            if (drew < 0) return VkSitsOut(VkSit.Particles, arena0);
+            if (drew == 0) { VkWorldAbandon(arena0); continue; }
             if (additive) c.GlowSeq = FrameSeq;
             if (!VkWorldFlush(cl, c, arena0, additive ? glow : scene, new DepthAttachment(c.Depth, 0, 0, LoadOp.Load, StoreOp.Store, WorldDepth.Clear),
                               viewport[2], viewport[3], indirect: false, phase: 0, writesDepth: punched)) return false;

@@ -923,6 +923,15 @@ public sealed unsafe partial class AlloyRenderer
     /// record it: the pass and engine blocks among it are staged again by their next reader.</summary>
     private static void VkArenaAbandon(int arena0) => RustHost.cxrs_alloy_arena_abandon(_vkc.ArenaKey, arena0);
 
+    /// <summary>A pass sits this frame out: what it staged from <paramref name="arena0"/> on is given up, and Rust says once an
+    /// episode whether the arena was full or the block refused. True: the frame goes on without it.</summary>
+    private static bool VkSitsOut(VkSit pass, int arena0)
+    {
+        VkWorldAbandon(arena0);
+        RustHost.cxrs_alloy_arena_sits(_vkc.ArenaKey, pass);
+        return true;
+    }
+
     /// <summary>Records the upload of everything staged since <paramref name="arena0"/>, ahead of the pass that reads it.</summary>
     private static void VkArenaUpload(CommandList cl, int arena0)
     {

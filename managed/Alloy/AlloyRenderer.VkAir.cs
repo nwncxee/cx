@@ -272,8 +272,8 @@ public sealed unsafe partial class AlloyRenderer
     /// staged, then Rust records the rest (<c>cx_alloy::air</c>): the dust marched at a quarter of the frame and lifted
     /// onto the scene colour, then the ribbons and the particles over it, all in one render pass over the scene colour,
     /// <paramref name="react"/> and the scene depth. The dust is clipped to <paramref name="boundsXY"/> and the
-    /// particles move on clock <paramref name="now"/>. <paramref name="laid"/> says the dust was recorded. False when a
-    /// block did not fit the arena or the device refused the recording.</summary>
+    /// particles move on clock <paramref name="now"/>. <paramref name="laid"/> says the dust was recorded. What the
+    /// arena had no room for sits out; false when the device refused the recording.</summary>
     private static bool VkAirRecord(CommandList cl, VkAirState s, VkColourState c, ImageId react, bool dust,
                                     int ribbonCount, int partCount, in DeferredBlock blk, in Vector4 windDir,
                                     Vector4 boundsXY, float now, in Matrix4x4 view, in Matrix4x4 proj, int* viewport, float near, float far,
@@ -314,7 +314,13 @@ public sealed unsafe partial class AlloyRenderer
         var room = new VkSetRoom(ub, sb, tb, ib);
         RustAlloyFogBindSet march = room[0], lift = room[1];
         var at = new RustAlloyStaged { Loose = -1, Pass = -1 };
-        if (dust && !VkAirDustDispatch(s, windDir, boundsXY, depthTex, viewport, near, far, &march, out at)) return false;
+        if (dust && !VkAirDustDispatch(s, windDir, boundsXY, depthTex, viewport, near, far, &march, out at))
+        {
+            VkSitsOut(VkSit.AirDust, arena0);
+            if (ribbonCount == 0 && partCount == 0) return true;
+            dust = false;
+            at.Pass = -1;
+        }
 
         var f = new RustAlloyAirFrame
         {
@@ -460,7 +466,12 @@ public sealed unsafe partial class AlloyRenderer
         VkProg p = g.Prog!;
         int loose = VkEffect(p, in t, feat);
         if (pass < 0) pass = VkArenaPass();
-        if (loose < 0 || pass < 0) { d.LooseAt = -1; return; }
+        if (loose < 0 || pass < 0)
+        {
+            d.LooseAt = -1;
+            RustHost.cxrs_alloy_arena_sits(_vkc.ArenaKey, VkSit.Air);
+            return;
+        }
         d = new RustAlloyAirDraw
         {
             Prog = VkRustProg(vk, p), Storage = new BufferBinding(ssboBinding, g.Buf), LooseAt = loose, LooseLen = p.BlockBytes,

@@ -141,7 +141,7 @@ public sealed unsafe partial class AlloyRenderer
 
     /// <summary>The grass class into <paramref name="cl"/>: the tables sent, the scatter's two dispatches (cached when the
     /// unjittered camera, push field, and staged tables are unchanged), the ground copy, then one pass of blades and cards.
-    /// False only when the uniform arena is full.</summary>
+    /// It sits out while the uniform arena is full.</summary>
     private static bool VkGrassPass(VkBackend vk, CommandList cl, VkColourState c, in Matrix4x4 vp, int* viewport,
                                     float near, float far, bool lightingOn, ExtenderLog log)
     {
@@ -226,7 +226,7 @@ public sealed unsafe partial class AlloyRenderer
             if (!VkGrassScatter(g, in frame, ref t, 0, &scatter, out _) || !VkGrassScatter(g, in frame, ref t, f.Mats, &clamp, out _))
             {
                 g.ScatterValid = false;
-                return false;
+                return VkSitsOut(VkSit.Grass, arena0);
             }
             VkArenaUpload(cl, arena0);
             cl.SetPipeline(sc.Pipe);
@@ -267,7 +267,7 @@ public sealed unsafe partial class AlloyRenderer
 
         VkWorldBegin(WorldKindGrass);
         arena0 = c.ArenaUsed;
-        if (!VkGrassColour(g, in f, &m, viewport, near, far, lightingOn, ground, own, storage[..ns])) { VkWorldAbandon(arena0); return false; }
+        if (!VkGrassColour(g, in f, &m, viewport, near, far, lightingOn, ground, own, storage[..ns])) return VkSitsOut(VkSit.Grass, arena0);
         ReadOnlySpan<ColorAttachment> colors = [new(c.Hdr, 0, 0, LoadOp.Load, StoreOp.Store, default)];
         if (_vkWorld.NBatches == 0) VkWorldAbandon(arena0);
         else if (!VkWorldFlush(cl, c, arena0, colors, new DepthAttachment(c.Depth, 0, 0, LoadOp.Load, StoreOp.Store, WorldDepth.Clear),

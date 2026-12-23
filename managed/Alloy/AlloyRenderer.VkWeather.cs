@@ -114,7 +114,8 @@ public sealed unsafe partial class AlloyRenderer
         s.MeshState = null;
     }
 
-    /// <summary>The precipitation into <paramref name="cl"/> as its own pass; false only when the arena is full.</summary>
+    /// <summary>The precipitation into <paramref name="cl"/> as its own pass, which sits out while the arena is full; false only when the
+    /// recording was refused.</summary>
     private static bool VkWeatherPass(VkBackend vk, CommandList cl, VkColourState c, in Matrix4x4 view, in Matrix4x4 proj,
                                       int* viewport, float near, float far, bool lightingOn, ExtenderLog log)
     {
@@ -135,11 +136,9 @@ public sealed unsafe partial class AlloyRenderer
         bool drip = drips > 0 && (mesh || culls && VkWxEnsure(vk, s, 0, log));
         bool lit = lightingOn && AlloyLights.Ready;
         float step = RustHost.cxrs_alloy_weather_step(Weather.Phase, Weather.PhaseWrap, fall || drip ? (byte)1 : (byte)0);
-        bool culled = true;
-        if (!mesh && (fall || drip) && !VkWxCull(cl, s, c, snow ? 2 : 1, fall ? count : 0, drip ? drips : 0, step, view, proj, viewport, near, far, lit, out culled))
-            return false;
         // the records were not written this frame: nothing draws from them
-        if (!culled) fall = drip = false;
+        if (!mesh && (fall || drip) && !VkWxCull(cl, s, c, snow ? 2 : 1, fall ? count : 0, drip ? drips : 0, step, view, proj, viewport, near, far, lit))
+            fall = drip = false;
         s.Fell = fall; s.Dripped = drip; s.Kind = snow ? 2 : 1;
         s.Mesh = mesh; s.Count = count; s.Drips = drips; s.Step = step;
         s.View = view; s.Proj = proj;
@@ -171,8 +170,8 @@ public sealed unsafe partial class AlloyRenderer
                                    : VkWxDraw(s, 0, 3, 1, view, proj, viewport, near, far, lit, false)))
                 || (splash && !VkSplashDraw(s, c, view, proj, viewport, near, far, lit, false, preN, preRan)))
             {
-                VkWorldAbandon(arena0);
-                return false;
+                s.Fell = s.Dripped = s.Splashed = false;
+                return VkSitsOut(VkSit.Weather, arena0);
             }
             if (_vkWorld.NBatches == 0) VkWorldAbandon(arena0);
             else if (!VkWorldFlush(cl, c, arena0, colors, in depth, viewport[2], viewport[3], indirect: false, phase: 0,
@@ -213,13 +212,11 @@ public sealed unsafe partial class AlloyRenderer
 
     /// <summary>The cull into <paramref name="cl"/>: each dispatch filled, staged and bound, then Rust's reset of both commands, one
     /// dispatch for the fall's <paramref name="count"/> lattice points and one for the <paramref name="drips"/>, and every
-    /// thirtieth cull the commands copied back; false only when the arena is full, <paramref name="culled"/> false when
-    /// nothing was recorded.</summary>
+    /// thirtieth cull the commands copied back; false when nothing was recorded, and the fall and the drips sit out.</summary>
     private static bool VkWxCull(CommandList cl, VkWxState s, VkColourState c, int kind, int count, int drips, float step, in Matrix4x4 view,
-                                 in Matrix4x4 proj, int* viewport, float near, float far, bool lit, out bool culled,
+                                 in Matrix4x4 proj, int* viewport, float near, float far, bool lit,
                                  ReadOnlySpan<ImageBinding> own = default)
     {
-        culled = false;
         int arena0 = c.ArenaUsed;
         VkDefStage st = s.Cull!;
         VkDispatchFrame(in st.Reads, c.Slots, out RustAlloyDispatchFrame frame);
@@ -227,15 +224,15 @@ public sealed unsafe partial class AlloyRenderer
         ImageBinding* tb = stackalloc ImageBinding[2 * (int)VkBackend.SampledSlots], ib = stackalloc ImageBinding[2 * (int)VkBackend.ImageSlots];
         var room = new VkSetRoom(ub, sb, tb, ib);
         RustAlloyFogBindSet f = room[0], d = room[1];
-        if (count > 0 && !VkWxCullStage(s, in frame, kind, count, 0, step, view, proj, viewport, near, far, lit, own, &f, out _)) return false;
-        if (drips > 0 && !VkWxCullStage(s, in frame, 3, drips, 1, step, view, proj, viewport, near, far, lit, own, &d, out _)) return false;
+        if ((count > 0 && !VkWxCullStage(s, in frame, kind, count, 0, step, view, proj, viewport, near, far, lit, own, &f, out _))
+            || (drips > 0 && !VkWxCullStage(s, in frame, 3, drips, 1, step, view, proj, viewport, near, far, lit, own, &d, out _)))
+            return !VkSitsOut(VkSit.Weather, arena0);
         VkArenaUpload(cl, arena0);
         RustAlloyWeatherOut o;
-        if (RustHost.cxrs_alloy_weather_record(&f, &d, count, drips, &o) != RustHost.PassRecorded) return true;
+        if (RustHost.cxrs_alloy_weather_record(&f, &d, count, drips, &o) != RustHost.PassRecorded) return false;
         cl.AppendRust(o.Bytes);
         VkBindTally.Count(VkBindBy.Effects, o.Binds);
         if (o.Sample != 0) cl.WhenDone(VkWxSampleLanded, o.Sample);
-        culled = true;
         return true;
     }
 
@@ -333,7 +330,8 @@ public sealed unsafe partial class AlloyRenderer
     }
 
     /// <summary>Dispatches <c>cx_splash_cs</c> once per active crown ahead of the splash draw, storing landing, visibility,
-    /// wetness standing water, sky and light terms into <see cref="VkWxState.SplashBuf"/>.</summary>
+    /// wetness standing water, sky and light terms into <see cref="VkWxState.SplashBuf"/>. Refused, it <paramref name="ran"/>
+    /// and found no crown, so none draws this frame.</summary>
     private static bool VkSplashPre(VkBackend vk, CommandList cl, VkWxState s, VkColourState c, in Matrix4x4 view,
                                     in Matrix4x4 proj, int* viewport, float near, float far, bool lit, ExtenderLog log,
                                     out int n, out bool ran)
@@ -349,7 +347,11 @@ public sealed unsafe partial class AlloyRenderer
         BufferBinding* ub = stackalloc BufferBinding[(int)UboSlots.Budget], sb = stackalloc BufferBinding[(int)SsboSlots.Budget];
         ImageBinding* tb = stackalloc ImageBinding[(int)VkBackend.SampledSlots], ib = stackalloc ImageBinding[(int)VkBackend.ImageSlots];
         RustAlloyFogBindSet set = new VkSetRoom(ub, sb, tb, ib)[0];
-        if (!VkEffectDispatch(st, in t, true, in frame.Binds, [new(SsboSlots.WxDrops, s.SplashBuf)], default, default, &set, out _)) return false;
+        if (!VkEffectDispatch(st, in t, true, in frame.Binds, [new(SsboSlots.WxDrops, s.SplashBuf)], default, default, &set, out _))
+        {
+            n = 0;
+            return VkSitsOut(VkSit.Splash, arena0);
+        }
         VkArenaUpload(cl, arena0);
         cl.SetPipeline(st.Pipe);
         VkBindTally.Count(VkBindBy.Effects);

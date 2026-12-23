@@ -18,7 +18,7 @@ use cx_core::alloy::pass::deferred::MAX_CUBES;
 use cx_host::platform::sync::SpinMutex;
 use cx_vk::types::{BufferBinding, BufferId, ImageBinding};
 
-use super::arena::ARENAS;
+use super::arena::{ARENAS, ArenaHead};
 use super::effect::{Call, Resolved};
 use super::feat::{FeatLocs, FeatTerms};
 use super::fill::LitTerms;
@@ -485,6 +485,11 @@ fn staged(key: usize, block: &[u8], pass: Option<&PassIn<'_>>) -> Option<(Staged
         .filter(|(at, _)| at.loose >= 0 && (pass.is_none() || at.pass >= 0))
 }
 
+/// A block of `key` was not filled: noted, so that the pass sitting out is not said to lack room.
+fn refused(key: usize) {
+    ARENAS.lock().head(key, ArenaHead::refused);
+}
+
 /// The slices [`staged`] answered, as set 0 binds them.
 fn slices(at: Staged, buffer: BufferId, loose: usize, pass: Option<&PassIn<'_>>) -> (BufferBinding, Option<BufferBinding>) {
     let of = |at: i32, bytes: usize| BufferBinding { slot: 0, buffer, offset: i64::from(at), bytes: bytes as i64 };
@@ -532,13 +537,17 @@ impl DispatchState {
         pass: Option<&PassIn<'_>>,
         set: Option<(&SetIn<'_>, &mut SetScratch)>,
     ) -> Option<Staged> {
-        let Stage { loose, locs, plan, .. } = self.stages.get(key, h)?;
-        if t.slots.len() > MAX_CUBES || t.dark.len() > DARK_ROWS {
+        let fits = t.slots.len() <= MAX_CUBES && t.dark.len() <= DARK_ROWS;
+        let Some(Stage { loose, locs, plan, .. }) = self.stages.get(key, h).filter(|_| fits) else {
+            refused(key);
             return None;
-        }
+        };
         let mut whole = None;
         let block = loose.write(|b| whole = locs.write(b, t));
-        whole?;
+        if whole.is_none() {
+            refused(key);
+            return None;
+        }
         let (at, buffer) = staged(key, block, pass)?;
         if let Some((s, out)) = set {
             let (own, shared) = slices(at, buffer, block.len(), pass);
@@ -558,8 +567,14 @@ impl DispatchState {
         pass: Option<&PassIn<'_>>,
         set: Option<(&FrameBinds, &Own<'_>, &mut SetScratch)>,
     ) -> Option<Staged> {
-        let Stage { loose, plan, effect, .. } = self.stages.get(key, h)?;
-        let block = Resolved::fill(effect, loose, c)?;
+        let Some(Stage { loose, plan, effect, .. }) = self.stages.get(key, h) else {
+            refused(key);
+            return None;
+        };
+        let Some(block) = Resolved::fill(effect, loose, c) else {
+            refused(key);
+            return None;
+        };
         let (at, buffer) = staged(key, block, pass)?;
         let Some((binds, own, out)) = set else { return Some(at) };
         let (loose, shared) = slices(at, buffer, block.len(), pass);
@@ -567,7 +582,10 @@ impl DispatchState {
         let zero = fb.ubo[ubo::ZERO as usize];
         fb.ubo[ubo::PASS as usize] = shared.unwrap_or(zero);
         fb.ubo[ubo::ENGINE as usize] = zero;
-        plan::resolve(plan.entries(), &fb, Some(loose), own, out).ok()?;
+        if plan::resolve(plan.entries(), &fb, Some(loose), own, out).is_err() {
+            refused(key);
+            return None;
+        }
         Some(at)
     }
 }

@@ -46,7 +46,7 @@ public sealed unsafe partial class AlloyRenderer
         s.Tried = false;
     }
 
-    /// <summary>The beams into <paramref name="cl"/> as their own pass; false only when the uniform arena is full.</summary>
+    /// <summary>The beams into <paramref name="cl"/> as their own pass, which sits out while the uniform arena is full.</summary>
     private static bool VkBeamPass(VkBackend vk, CommandList cl, VkColourState c, in Matrix4x4 view, in Matrix4x4 proj,
                                    int* viewport, ExtenderLog log)
     {
@@ -65,7 +65,7 @@ public sealed unsafe partial class AlloyRenderer
         {
             (int part, int range) = Beams.VkBeam(k);
             int added = VkBeamAdd(s, listed, range, in SceneDb.PartWorld[part], in view, in proj, src, zClip, color);
-            if (added < 0) { VkWorldAbandon(arena0); return false; }
+            if (added < 0) return VkSitsOut(VkSit.Beams, arena0);
             listed += added;
         }
         if (listed == 0) { VkWorldAbandon(arena0); return true; }
