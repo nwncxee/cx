@@ -338,7 +338,10 @@ internal static unsafe class ContentPrograms
     {
         (handle, why) = (0, "");
         if (Of(feat) is not { Pair: { } pair } s || ProgramOf(feat, v) == 0) return ContentPoll.Unasked;
-        return SlotPrograms.Content(vk, pair.Handle, v, StageResources.VkImageList(s.NatVs, s.NatFs), peek: false, out handle, out why);
+        // the images are read when it is queued: a batch asks every frame until the worker is done
+        ContentPoll at = SlotPrograms.Content(vk, pair.Handle, v, "", peek: true, out handle, out why);
+        return at != ContentPoll.Unasked ? at
+             : SlotPrograms.Content(vk, pair.Handle, v, StageResources.VkImageList(s.NatVs, s.NatFs), peek: false, out handle, out why);
     }
 
     /// <summary>Has the worker nothing left to do for the pair's <paramref name="v"/> program -- compiled, refused, or not
@@ -738,6 +741,7 @@ internal static unsafe class ContentPrograms
             check.Expect(roadIs == true && lampIs == false,
                          $"a road that only cuts and sets its alpha reads as a surface alone {roadIs?.ToString() ?? "unread"}, one that adds light {lampIs?.ToString() ?? "unread"}");
             DropSpliced();
+            NativeAskSelfCheck(check, StockVs);
             static bool? Surface(int feat) => ReadFacts(feat) ? Of(feat)!.SurfaceOnly : null;
             Programs.ProgramsState savedPrograms = Programs.State;
             Programs.State = new Programs.ProgramsState();
@@ -758,5 +762,29 @@ internal static unsafe class ContentPrograms
         finally { _reg = saved; }
         log.Info(check.Ok ? "ContentPrograms.SelfCheck: passed" : "ContentPrograms.SelfCheck: FAILED");
         return check.Ok;
+    }
+
+    /// <summary>A pair on its native fragment stage, with an image of its own: asked for again, it answers with nothing allocated,
+    /// however far its program is. Turns red when the image list is built for an ask that queues nothing.</summary>
+    private static void NativeAskSelfCheck(Checker check, string stockVs)
+    {
+        const string Half = "sc_native_fs";
+        int feat = Register(Db.MtrDef.Parse(System.Text.Encoding.ASCII.GetBytes($"customshadervs {stockVs}\ncustomshaderfs {Half}\n"), "selfcheck"));
+        (int stage, long bytes) = HostedFixture.Over(
+            n => n == stockVs ? ContentStage.Stock.Vs
+               : n == StageResources.Prefix + Half ? "#pragma cx_image cxGlare view 2 rgba16f\n" + ContentStage.FixtureText("cx_fixcutpre")
+               : ContentStage.FixtureText(n),
+            () =>
+            {
+                if (!ReadFacts(feat)) return (-1, -1L);
+                Of(feat)!.P = new ProgramSet { Fwd = VkReady };
+                if (Ask(null, feat, ContentVariant.Forward, out _, out _) == ContentPoll.Unasked) return (-1, -1L);
+                AllocMark mark = AllocMark.Start();
+                for (int i = 0; i < 4; i++) Ask(null, feat, ContentVariant.Forward, out _, out _);
+                return (NativeStages(feat).Fs, mark.Delta());
+            });
+        check.Expect(stage >= 0, "the pair with a native fragment stage did not read, or its program was not queued");
+        check.Expect(bytes == 0, $"four asks for a pair already queued allocated {bytes} B");
+        DropSpliced();
     }
 }

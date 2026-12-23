@@ -70,7 +70,8 @@ internal static class SlotPrograms
     /// <summary>How far a content pair's program is (<see cref="RustHost.ContentAsk"/>).</summary>
     internal static ContentPoll Content(VkBackend? vk, ulong pair, ContentVariant v, string images, bool peek, out ulong handle, out string why)
     {
-        VulkanToolchain.Prepare();
+        // a peek compiles nothing, and is asked every frame
+        if (!peek) VulkanToolchain.Prepare();
         ContentPoll at = RustHost.ContentAsk(vk?.Handle ?? 0, pair, v, images, VulkanToolchain.ScalarBlocks, peek, out handle, out why);
         VulkanToolchain.DrainCacheDamage();
         return at;
