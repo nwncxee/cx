@@ -39,6 +39,7 @@ internal static partial class FontRegistryApprovedExamples
                 Content(check, dir);
                 Stock(check, dir);
                 FontRegistryRegressions.SelfCheck(check, dir);
+                BitmapFontChecks.SelfCheck(check, dir, log);
                 return true;
             });
         }

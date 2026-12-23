@@ -276,6 +276,28 @@ regular, a bold, an italic) takes the weight and style rows the way an installed
 a family of one file draws that file as it is, whatever weight or style is asked. Your family wins over an installed
 one of the same name.
 
+The game's classic bitmap fonts are listed with them: any `fnt_*.txi` glyph table whose atlas, a `.dds` or `.tga` of the
+same name, draws every letter from A to Z in both cases. Each has one weight and no italic. The game's own go by these
+names, and any other goes by its resref:
+
+| resref | listed as |
+|---|---|
+| `fnt_dialog` | Classic Dialog |
+| `fnt_dialog16x16` | Classic Dialog Small |
+| `fnt_dialog_big16` | Classic Dialog Medium |
+| `fnt_dialog32x32` | Classic Dialog Large |
+| `fnt_galahad14` | Classic Galahad |
+| `fnt_console` | Classic Console |
+| `fnt_13pp_chat01` | Classic Chat |
+| `fnt_helvetica` | Classic Helvetica |
+| `fnt_stonehenge` | Classic Stonehenge |
+
+Dialog Large, Chat, Helvetica and Stonehenge have a `.txi` in the game's data but no atlas, so they appear only when your
+content ships one. An atlas or `.txi` you ship under one of these resrefs replaces the game's. At text size 18 and UI
+scale 1 a glyph draws one pixel per GUI pixel its `.txi` asks for, and at larger sizes at the nearest whole multiple, so
+letters stay sharp but the text does not grow at every step. A letter the font lacks is drawn from the UI's default font.
+Double-byte fonts (`isdoublebyte 1`, the `fnt_dbcs*` files) are not offered.
+
 To make every CX window draw your font, ship it and hold the rows:
 
 ```

@@ -724,7 +724,7 @@ public static unsafe partial class TextRig
         AtlasSheet? sheet = Bake();
         if (sheet != null) return sheet;
         string asked = _typeface;
-        string why = Sfnt.RefusalForStb(_requests[0].Font, _requests[0].Index) ?? "its glyphs could not be drawn";
+        string why = (RustHost.BitmapFontIs(_requests[0].Font) ? null : Sfnt.RefusalForStb(_requests[0].Font, _requests[0].Index)) ?? "its glyphs could not be drawn";
         sheet = RescueBake(FallbackBindings, Rebind, Bake, out string? drawn);
         if (sheet == null) return null;
         log.Always($"TextRig: the first bake refused typeface {asked} ({why}); drawing the {drawn} font instead");

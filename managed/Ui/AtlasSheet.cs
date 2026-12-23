@@ -6,7 +6,7 @@ using CX.Framework;
 
 namespace CX.Ui;
 
-/// <summary>A face to bake: TTF bytes (keyed by their path) at a pixel height, and <paramref name="Index"/>, the font's
+/// <summary>A face to bake: TTF bytes, or a packed bitmap font's (keyed by their path), at a pixel height, and <paramref name="Index"/>, the font's
 /// place in a collection. <paramref name="IconsOnly"/> bakes only the <c>icon</c> rows -- a sprite face at 100+ px,
 /// where a full text face would eat the whole sheet; such a face is its own icon source and takes no part in the fills.</summary>
 public readonly record struct FaceRequest(string Typeface, byte[] Font, float Px, bool IconsOnly = false, int Index = 0);
@@ -17,7 +17,7 @@ public readonly record struct FaceRequest(string Typeface, byte[] Font, float Px
 /// client's stb_truetype exports: every glyph's field is made, shelf-packed into one square, and both planes filled; on overflow the side doubles and packing retries up to <see cref="MaxSide"/>. A sheet
 /// is immutable once baked -- a new face set is a new sheet, swapped in whole by <c>TextRig</c>.
 /// </summary>
-public sealed unsafe class AtlasSheet
+public sealed unsafe partial class AtlasSheet
 {
     /// <summary>ponytail: opaque stbtt_fontinfo is ~180B; over-allocate. Ceiling: bind the real struct.</summary>
     private const int FontInfoBytes = 1024;
@@ -151,8 +151,9 @@ public sealed unsafe class AtlasSheet
         }
     }
 
-    /// <summary>One measured glyph awaiting placement: its face, codepoint, box, and (after packing) its texel origin.</summary>
-    private struct Box { public int Face, Cp, W, H, X0, Y0, X, Y, Cx0, Cy0, Cx1, Cy1; public float Advance, Scale; public IntPtr Field; }
+    /// <summary>One measured glyph awaiting placement: its face, codepoint, box, and (after packing) its texel origin. A
+    /// bitmap font's holds its own <see cref="Texels"/>, and its black layer is the box after it (<see cref="Under"/>).</summary>
+    private struct Box { public int Face, Cp, W, H, X0, Y0, X, Y, Cx0, Cy0, Cx1, Cy1; public float Advance, Scale; public IntPtr Field; public byte[]? Texels; public bool Under; }
 
     /// <summary>Pack boxes into a square, doubling the side on overflow. Returns the side that fit, or 0 past the ceiling.
     /// The solid block is always the first placement.</summary>
@@ -224,6 +225,11 @@ public sealed unsafe class AtlasSheet
         for (int f = 0; f < reqs.Count; f++)
         {
             FaceRequest r = reqs[f];
+            if (RustHost.BitmapFontIs(r.Font))
+            {
+                if (!MeasureBitmap(r, f, ranges, log, faces, boxes, missing)) return false;
+                continue;
+            }
             string? refusal = !float.IsFinite(r.Px) || r.Px <= 0f || r.Px > MaxFontPx ? $"its size is not within {MaxFontPx} px"
                             : Sfnt.RefusalForStb(r.Font, r.Index);
             if (refusal != null)
@@ -358,6 +364,12 @@ public sealed unsafe class AtlasSheet
         dirtyY0 = 0; dirtyY1 = 0;
         foreach (ref Box b in bs)
         {
+            if (b.Texels != null)
+            {
+                PlaceBitmap(b, pixels, field, side, faces[b.Face]);
+                RustHost.UiAtlasDirtyBandUnion(dirtyY0, dirtyY1, b.Y, b.Y + b.H, side, out dirtyY0, out dirtyY1);
+                continue;
+            }
             Native.CopyRows(b.Field, b.W, b.H, field, side, b.X, b.Y);
             // the coverage box sits inside the field's padded one; clamped so a box stb rounds differently cannot spill
             RustCoverageSubrect sub = RustHost.UiAtlasClampCoverageSubrect(b.X0, b.Y0, b.W, b.H, b.Cx0, b.Cy0, b.Cx1, b.Cy1);
@@ -387,7 +399,7 @@ public sealed unsafe class AtlasSheet
     public static AtlasSheet? Bake(IReadOnlyList<FaceRequest> reqs, (int lo, int hi, string name, bool icon)[] ranges,
         (string Name, byte[]? Font) icon, int startSide, ExtenderLog log, bool buildMips = true)
     {
-        if (!StbttReady)
+        if (!StbttReady && !(reqs.All(r => RustHost.BitmapFontIs(r.Font)) && icon.Font == null))
         {
             log.Info("AtlasSheet: stbtt exports unresolved (headless?); skipping bake");
             return null;
@@ -462,7 +474,7 @@ public sealed unsafe class AtlasSheet
         }
         finally
         {
-            foreach (Box b in boxes) EngineFn.StbttFreeSDF((byte*)b.Field, null);
+            foreach (Box b in boxes) if (b.Field != IntPtr.Zero) EngineFn.StbttFreeSDF((byte*)b.Field, null);
             foreach (IntPtr p in infos) if (p != IntPtr.Zero) Marshal.FreeHGlobal(p);
             foreach (IntPtr p in fonts) if (p != IntPtr.Zero) Marshal.FreeHGlobal(p);
         }
@@ -541,7 +553,7 @@ public sealed unsafe class AtlasSheet
         }
         finally
         {
-            foreach (Box b in boxes) EngineFn.StbttFreeSDF((byte*)b.Field, null);
+            foreach (Box b in boxes) if (b.Field != IntPtr.Zero) EngineFn.StbttFreeSDF((byte*)b.Field, null);
             foreach (IntPtr p in infos) if (p != IntPtr.Zero) Marshal.FreeHGlobal(p);
             foreach (IntPtr p in fonts) if (p != IntPtr.Zero) Marshal.FreeHGlobal(p);
         }
