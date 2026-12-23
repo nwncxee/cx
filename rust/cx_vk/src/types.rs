@@ -344,7 +344,7 @@ pub struct RenderPassCmd {
     pub depth: DepthAttachment,
 }
 
-/// `SetDepthBias` (the shim's `DepthBiasCmd`).
+/// `SetDepthBias`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Pod, Zeroable)]
 #[repr(C)]
 pub struct DepthBiasCmd {

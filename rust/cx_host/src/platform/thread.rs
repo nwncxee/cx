@@ -1,6 +1,7 @@
 //! OS threads for the sound core: a real mutex with a try (a real-time thread must never spin on a holder the
 //! scheduler has put to sleep), a one-shot wake-up, named threads, detached or joined, the CPUs and the priority a worker
-//! runs on, the priority tiers the render thread walks, and exports resolved from a library the loader already opened. Linux: pthreads and POSIX semaphores. Windows: SRW locks and kernel32.
+//! runs on, the priority tiers the render thread walks, and exports resolved from a library the loader already opened.
+//! Linux: pthreads and POSIX semaphores. Windows: SRW locks and kernel32.
 //!
 //! Under Miri and on other targets the lock spins, the wake-up is a flag and no thread starts.
 

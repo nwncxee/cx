@@ -86,7 +86,7 @@ public static unsafe partial class RustHost
 
     internal static bool NuiLayoutErrScRules() => cxrs_nui_layout_err_sc_rules() != 0;
 
-    // ---- CxWindows + CxTranslate + NuiJsonRead + CxEvent ----
+    // ---- CxWindows + CxTranslate + NuiJsonRead ----
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern byte cxrs_nui_cx_init(nint hooks, nint frames, nuint policySetCb);

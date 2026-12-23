@@ -398,7 +398,8 @@ pub fn load(
     Loaded { pipe, ..out }
 }
 
-/// Dispatch slot `slot` of `pass` made at `at` and out of `from`, as Vulkan GLSL; an error in its place says why there is none. Any thread: off the game's the chain is empty.
+/// Dispatch slot `slot` of `pass` made at `at` and out of `from`, as Vulkan GLSL; an error in its place says why there
+/// is none. Any thread: off the game's the chain is empty.
 pub fn text(pass: u8, slot: u32, at: At, from: From, device: DeviceOpts) -> Option<GlslProgramOut> {
     let d = find(pass, slot)?;
     let sizes = chain::sizes();

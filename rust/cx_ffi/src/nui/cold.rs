@@ -1,5 +1,5 @@
 //! Phase 13 Slice 3 FFI exports: cold NUI Kiwi layout diagnostics (`NuiLayoutErrors`)
-//! and `CxWindows` / `CxTranslate` / `NuiJsonRead` / `CxEvent`.
+//! and `CxWindows` / `CxTranslate` / `NuiJsonRead`.
 
 use alloc::boxed::Box;
 use alloc::collections::BTreeMap;
@@ -270,7 +270,7 @@ pub extern "C" fn cxrs_nui_layout_err_sc_rules() -> u8 {
 }
 
 // ---------------------------------------------------------------------------
-// CxWindows + CxTranslate + NuiJsonRead + CxEvent
+// CxWindows + CxTranslate + NuiJsonRead
 // ---------------------------------------------------------------------------
 
 #[unsafe(no_mangle)]

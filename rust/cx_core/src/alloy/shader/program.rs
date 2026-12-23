@@ -430,9 +430,9 @@ fn stages(id: Id, c: &mut Ctx) -> Result<ResolvedText, &'static str> {
             // the colour pair's vertex text, so an override sways both alike
             let (vs, _, fell_back) = c.grass(blades);
             let mut fs = c.own(if blades { "cx_gblade_df" } else { "cx_grassdepth_f" });
-            // An override without it links cleanly, writes nothing to the velocity outputs and leaves the camera's field standing
-            // over every blade, which is the smear the sweep exists to remove. The terms are named, so an override may restyle
-            // the sway as long as it says where last frame's is.
+            // An override without it links cleanly, writes nothing to the velocity outputs and leaves the camera's
+            // field standing over every blade, which is the smear the sweep exists to remove. The terms are named, so
+            // an override may restyle the sway as long as it says where last frame's is.
             if motion && !(vs.contains("CxGrassSway(CxPrevClock() * uWindSpeed, phase)") && vs.contains("vPrev = uPrevVP")) {
                 return Err(NO_SWAY);
             }

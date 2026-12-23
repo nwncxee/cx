@@ -2,7 +2,8 @@
 //! library swap over them ([`source`]), which override wins ([`overrides`]), the engine's and a server's own text spliced
 //! into it ([`splice`]) and the sizes a stage is told ([`tokens`]); and which of them each program is made of
 //! ([`program`], the passes' own [`slots`], the compute [`dispatch`]es, a native stage's own ([`stage_pass`]), a server's
-//! hosted [`pairs`] from its translated stages ([`content`]), [`edits`], [`units`]). Pure text: what the resource chain holds comes in through [`overrides::Source`], and what is worth a log line goes out through [`Log`].
+//! hosted [`pairs`] from its translated stages ([`content`]), [`edits`], [`units`]). Pure text: what the resource chain
+//! holds comes in through [`overrides::Source`], and what is worth a log line goes out through [`Log`].
 
 use alloc::string::String;
 use alloc::vec::Vec;

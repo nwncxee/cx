@@ -27,8 +27,9 @@
 //! **Programs.** [`programs`] turns a slot number into SPIR-V (`.shd` overrides, translation, the toolchain, the
 //! embedded fallback) and offers it to the pass, which makes the pipeline ([`device::load_program`]) and destroys the
 //! modules. A record that finds a slot it needs still [`Program::Wanted`] answers [`status::NEED_PROGRAMS`] with the
-//! slots' bits; the shim loads them by number (`cxrs_prog_load`), wakes the pipeline linker (`VkBackend.WakeLinkerIfQueued`: a linked pipeline queues its optimised
-//! link) and records again. Add the pass to [`load_program`] and [`drop_programs`] below.
+//! slots' bits; the shim loads them by number (`cxrs_prog_load`), wakes the pipeline linker
+//! (`VkBackend.WakeLinkerIfQueued`: a linked pipeline queues its optimised link) and records again. Add the pass to
+//! [`load_program`] and [`drop_programs`] below.
 //!
 //! **Recording.** A pass records into the shared encoder ([`encoded::record`]) and answers the byte count;
 //! the shim reserves that many bytes in its `CommandList` (`AppendRust`) and `cxrs_alloy_take` copies them in.

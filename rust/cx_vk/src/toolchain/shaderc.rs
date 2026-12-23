@@ -441,8 +441,8 @@ fn write_names(names: &[String], out: &mut [u8]) -> (usize, usize) {
 /// refused (`spirv` empty, `error` set). Any thread.
 ///
 /// In order: refuse an unresolved `#include`; answer from the resident cache and the refusals kept beside it, then
-/// from `{dir}/vk-{key}.spv` (touched so the sweep keeps it); else count a fresh compile, compile, and write the module to disk (not to the
-/// resident cache).
+/// from `{dir}/vk-{key}.spv` (touched so the sweep keeps it); else count a fresh compile, compile, and write the module
+/// to disk (not to the resident cache).
 pub fn compile(source: &str, name: &str, kind: ShaderKind, notify: bool) -> CompileResult {
     compile_with(source, name, kind, if notify { Notice::After } else { Notice::None })
 }

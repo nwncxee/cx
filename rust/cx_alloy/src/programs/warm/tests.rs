@@ -217,8 +217,8 @@ fn the_early_step_is_queued_once_a_device_behind_what_is_asked_for() {
     assert!(!worker::step(&Picky::default()));
 }
 
-/// Oracle: an override that says who it is, a job counted in its queue, and the one line the override of the lit stage earns.
-/// Not under Miri: it translates every program.
+/// Oracle: an override that says who it is, a job counted in its queue, and the one line the override of the lit stage
+/// earns. Not under Miri: it translates every program.
 #[cfg(not(miri))]
 #[test]
 fn the_second_step_ends_the_first_and_takes_the_chains_texts_unsaid() {

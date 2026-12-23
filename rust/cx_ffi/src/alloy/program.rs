@@ -33,7 +33,8 @@ pub const TEXT_OK: u32 = 1;
 /// An override was read and stood down for the shipped stages by the program's own contract.
 pub const TEXT_FELL_BACK: u32 = 2;
 
-/// A flag of the calls that translate: uniform blocks that can be are laid out `scalar` (the shim's `VulkanToolchain.ScalarBlocks`).
+/// A flag of the calls that translate: uniform blocks that can be are laid out `scalar` (the shim's
+/// `VulkanToolchain.ScalarBlocks`).
 pub const GET_SCALAR_BLOCKS: u32 = 1;
 /// [`cxrs_prog_get`]: the shipped stages alone.
 pub const GET_EMBEDDED: u32 = 2;
@@ -219,7 +220,8 @@ fn key(id: u32, variant: u32) -> Option<Key> {
 
 /// Program `id`'s stages in form `variant`, as GL would compile them, packed into `*out` as a translated program is (a
 /// mesh program's in its task and mesh fields, the lightmap bake's geometry stage in the compute one). `TEXT_*` bits;
-/// without [`TEXT_OK`] the packed error says why there is no text, and nothing is written for a bad argument. **Thread:** game; any with [`TEXT_EMBEDDED`].
+/// without [`TEXT_OK`] the packed error says why there is no text, and nothing is written for a bad argument.
+/// **Thread:** game; any with [`TEXT_EMBEDDED`].
 ///
 /// # Safety
 /// `out` writable.

@@ -13,7 +13,7 @@
 //! \`update_buffer\`); the bindings come from a plan made at load (binding, role, 3D-ness per sampler), so a draw
 //! walks a short array and allocates nothing. Pipelines are made on first use per (format, blend) and kept.
 //!
-//! The push tail is not reflected: the host declares it (C# \`VkPushTail\`), so a pass pushes its own \`#[repr(C)]\`
+//! The push tail is not reflected: the host declares it, so a pass pushes its own \`#[repr(C)]\`
 //! tail struct with [\`push_tail\`], mirrored member for member by the shim's declaration.
 
 use alloc::format;

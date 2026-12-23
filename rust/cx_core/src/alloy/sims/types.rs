@@ -377,7 +377,7 @@ pub struct Mat4F {
     pub m: [f32; 16],
 }
 
-/// Precomputed per-part wind terms (`DanglyAir.PartWind`).
+/// Precomputed per-part wind terms.
 #[cfg_attr(verus_keep_ghost, verifier::external)]
 #[repr(C)]
 #[derive(Copy, Clone, Debug, Default, PartialEq)]

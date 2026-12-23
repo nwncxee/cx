@@ -586,10 +586,10 @@ pub fn std140_member_offset(
 }
 
 // ===========================================================================
-// 3. ShaderSource & ShaderBinary (Verus-Verified)
+// 3. A shader's includes and a SPIR-V module's check (Verus-Verified)
 // ===========================================================================
 
-/// Verified `ShaderSource.ExpansionBudget.TakeExpansion` step.
+/// Verified step of the include expander's budget: one more expansion.
 #[inline]
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
     ensures
@@ -603,7 +603,7 @@ pub const fn shader_budget_take_expansion(expansions: i32, exceeded: bool) -> (i
     }
 }
 
-/// Verified `ShaderSource.ExpansionBudget.TakeChars` step without signed overflow.
+/// Verified step of the include expander's budget: `count` more characters, without signed overflow.
 #[inline]
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
     ensures
