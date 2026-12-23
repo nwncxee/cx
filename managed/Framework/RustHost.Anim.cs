@@ -418,7 +418,6 @@ public static unsafe partial class RustHost
         public int AheadSize;
         public int LegPoseSize;
         public int FootingSize;
-        public int HoldLimitsSize;
         public int LegStateSize;
         public int FeetSize;
         public int FrameWalkOff;
@@ -605,16 +604,7 @@ public static unsafe partial class RustHost
     private static extern float cxrs_anim_legs_need(float* d3, float reach, float cap);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern void cxrs_anim_legs_lift(void* f, float u);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern void cxrs_anim_legs_aim(
-        void* f, float* p3, float* origin3, float* vel2, float* legs3, float u, float scale, float* out3);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern void cxrs_anim_legs_hold(
-        void* f, byte on, float u, float* p3, float heading, void* r, float dt, float* aim3,
-        float* outYaw, byte* outDown, byte* outLet, float* outOff3);
+    private static extern void cxrs_anim_leg_walk_lead(void* walk, void* clip, float phase, float rate);
 
     internal static AnimLegLayoutInfo AnimLegsLayout()
     {
@@ -827,24 +817,8 @@ public static unsafe partial class RustHost
     internal static float AnimLegsNeed(Vector3 d, float reach, float cap)
         => cxrs_anim_legs_need((float*)&d, reach, cap);
 
-    internal static void AnimLegsLift(void* f, float u) => cxrs_anim_legs_lift(f, u);
-
-    internal static Vector3 AnimLegsAim(void* f, Vector3 p, Vector3 origin, Vector2 vel, Vector3 legs, float u, float scale)
-    {
-        Vector3 o = default;
-        cxrs_anim_legs_aim(f, (float*)&p, (float*)&origin, (float*)&vel, (float*)&legs, u, scale, (float*)&o);
-        return o;
-    }
-
-    internal static Vector3 AnimLegsHold(
-        void* f, bool on, float u, Vector3 p, float heading, void* r, float dt, Vector3 aim,
-        out float yaw, out bool down, out bool let)
-    {
-        float y = 0; byte d = 0, l = 0; Vector3 off = default;
-        cxrs_anim_legs_hold(f, on ? (byte)1 : (byte)0, u, (float*)&p, heading, r, dt, (float*)&aim, &y, &d, &l, (float*)&off);
-        yaw = y; down = d != 0; let = l != 0;
-        return off;
-    }
+    internal static void AnimLegWalkLead(void* walk, void* clip, float phase, float rate)
+        => cxrs_anim_leg_walk_lead(walk, clip, phase, rate);
 
     // ---- Slice 4C: PartWorldVanilla & PoseService runtime ----
 

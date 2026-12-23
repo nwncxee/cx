@@ -1,10 +1,10 @@
 //! Offline/clip locomotion analyser and Verus-verified phase indexing
 //! (`managed/Services/Anim/GaitClip.cs`).
 
-use crate::math::{clamp_f32, max_f32, min_f32, sin_f32};
+use crate::math::{abs_f32, clamp_f32, max_f32, min_f32, sin_f32};
 use crate::math::sqrt_f32;
 use crate::math::floor_f32;
-use crate::math::{v3_dist, v3_len_sq, v3_sub};
+use crate::math::{v3_add, v3_dist, v3_dot, v3_len_sq, v3_scale, v3_sub};
 
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
@@ -32,6 +32,9 @@ const MIN_DUTY: f32 = 0.15;
 const MAX_DUTY: f32 = 0.85;
 const GAP: usize = 2;
 const MIN_RUN: usize = 4;
+/// The most of its length a leg is stretched to on the ground, and the share of the hips' height given up for it.
+const STRETCH: f32 = 0.985;
+const SINK: f32 = 0.03;
 /// How far off, as a share of the leg, a pose counts for each planted foot it holds in the air.
 const LIFTED: f32 = 0.22;
 
@@ -66,6 +69,9 @@ pub struct GaitClipData {
     pub _pad1: [u8; 2],
     pub ankle_r: [[f32; 3]; SAMPLE_LEN],
     pub ankle_l: [[f32; 3]; SAMPLE_LEN],
+    /// Where the hips ride along `dir`, and how many times its own stride the clip's legs reach on the ground.
+    pub mid: f32,
+    pub reach: f32,
 }
 
 impl Default for GaitClipData {
@@ -96,6 +102,8 @@ impl Default for GaitClipData {
             _pad1: [0; 2],
             ankle_r: [[0.0; 3]; SAMPLE_LEN],
             ankle_l: [[0.0; 3]; SAMPLE_LEN],
+            mid: 0.0,
+            reach: 1.0,
         }
     }
 }
@@ -128,6 +136,27 @@ impl GaitClipData {
             let frac = x - (i as f32);
             u[i] + (u[i + 1] - u[i]) * frac
         }
+    }
+
+    /// The `right` ankle at `phase` (model frame) and its velocity per cycle, off the clip's own samples.
+    pub fn ankle(&self, right: bool, phase: f32) -> ([f32; 3], [f32; 3]) {
+        let p = if right { &self.ankle_r } else { &self.ankle_l };
+        let cyclic = self.cyclic != 0;
+        let x = phase_sample_pos(cyclic, phase);
+        let i = clamp_sample_index(floor_to_index(x));
+        let frac = x - (i as f32);
+        let slope = |j: usize| {
+            let (a, b, span) = if cyclic {
+                ((j + SAMPLES - 1) % SAMPLES, (j + 1) % SAMPLES, 2.0)
+            } else {
+                let (a, b) = (j.saturating_sub(1), if j + 1 > SAMPLES { SAMPLES } else { j + 1 });
+                (a, b, (b - a) as f32)
+            };
+            v3_scale(v3_sub(p[b], p[a]), (SAMPLES as f32) / span)
+        };
+        let j = if i + 1 > SAMPLES { SAMPLES } else { i + 1 };
+        let mix = |a: [f32; 3], b: [f32; 3]| v3_add(a, v3_scale(v3_sub(b, a), frac));
+        (mix(p[i], p[j]), mix(slope(i), slope(j)))
     }
 
     /// The phase whose ankles are nearest `r` and `l` (model frame), keeping a `planted` foot (right, left) on the
@@ -569,8 +598,36 @@ pub fn analyse(
     if let Some(ul) = up_index(&c.contact_l, cyclic) {
         c.up_l = (ul as f32) / (SAMPLES as f32);
     }
+    (c.mid, c.reach) = (mid_along(hip, c.dir), reach(&c, hip));
     c.verdict = VERDICT_WALK;
     c
+}
+
+fn mid_along(hip: &[[f32; 3]; SAMPLE_LEN], dir: [f32; 3]) -> f32 {
+    let mut sum = 0.0;
+    for h in hip.iter().take(SAMPLES) {
+        sum += v3_dot(*h, dir);
+    }
+    sum / (SAMPLES as f32)
+}
+
+/// How many times its own length a stride can be before a leg on the ground runs out (`STRETCH` of it), the hips
+/// `SINK` lower; at least 1, the clip's own.
+fn reach(c: &GaitClipData, hip: &[[f32; 3]; SAMPLE_LEN]) -> f32 {
+    let leg = STRETCH * c.leg_length;
+    let mut most = f32::MAX;
+    for i in 0..SAMPLES {
+        for (on, p) in [(c.contact_r[i], c.ankle_r[i]), (c.contact_l[i], c.ankle_l[i])] {
+            let d = v3_sub(p, hip[i]);
+            let along = v3_dot(d, c.dir);
+            let rise = (1.0 - SINK) * d[2];
+            let far = abs_f32(along);
+            if on != 0 && far > 0.05 * c.leg_length {
+                most = min_f32(most, sqrt_f32(max_f32(leg * leg - rise * rise, 0.0)) / far);
+            }
+        }
+    }
+    if most < 1.0 || most == f32::MAX { 1.0 } else { most }
 }
 
 /// Synthetic foot trajectory matching `GaitClip.SyntheticFoot` (used by core unit tests & FFI checks).
@@ -608,6 +665,20 @@ pub fn synthetic_clip(hip_z: f32, floor: f32, speed: f32, lift: f32) -> GaitClip
 mod tests {
     use super::*;
     use crate::math::{abs_f32, cos_f32};
+
+    /// The synthetic walk's own curve is its oracle: where a foot is and how fast, and how far its stride can be stretched.
+    /// Worked by hand: the 0.9 leg to 0.985 of itself, the hip 0.77 over the ankle and 0.03 of that lower, reaches 0.478, and
+    /// the clip puts a foot 0.45 out.
+    #[test]
+    fn a_clip_says_how_far_its_legs_reach() {
+        let walk = synthetic_clip(0.85, 0.08, 1.5, 0.12);
+        for (q, v) in [(0.2f32, -1.5f32), (0.45, -1.5), (0.8, 1.5 * 0.9 / 0.4)] {
+            let (at, vel) = walk.ankle(true, q);
+            assert!(v3_dist(at, synthetic_foot(q, 0.1, 0.08, 1.5, 0.12)) < 2e-3, "at {q}: {at:?}");
+            assert!(abs_f32(vel[1] - v) < 0.02 * abs_f32(v), "at {q}: {} along, not {v}", vel[1]);
+        }
+        assert!(abs_f32(walk.reach - 0.478 / 0.45) < 0.03 && abs_f32(walk.mid) < 1e-5, "{} of the stride, {}", walk.reach, walk.mid);
+    }
 
     #[test]
     fn gait_clip_selfcheck_cases() {
