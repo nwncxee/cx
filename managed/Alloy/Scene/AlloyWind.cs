@@ -12,7 +12,7 @@ namespace CX.Alloy;
 /// <c>pointSourceWindVector</c> @0x4907d0 and <c>fillNoiseField</c> @0x490e20. The engine's manager is still read
 /// each tick for the game's TUNING (base <c>+0x20</c>, deviation <c>+0x848</c>/<c>+0x84c</c>, period <c>+0x858</c>).
 /// </summary>
-internal static unsafe class AlloyWind
+internal static unsafe partial class AlloyWind
 {
     /// <summary>The noise field is 16x16 (<c>fillNoiseField</c>'s <c>float (*)[16]</c>) and every lookup is
     /// masked into it, so a position cannot leave the field.</summary>

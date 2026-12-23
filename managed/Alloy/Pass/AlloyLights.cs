@@ -13,7 +13,7 @@ namespace CX.Alloy;
 /// for the opaque and cutout set (each tile's list gathered off the froxels, or each pixel's froxel list under
 /// <c>light.deferredtiles 0</c>); the forward consumers -- water, grass, particles, weather, probe -- take the rest.
 /// </summary>
-internal static unsafe class AlloyLights
+internal static unsafe partial class AlloyLights
 {
     /// <summary>Froxel grid: 32x18 tiles (~80px at 1440p), 24 exponential depth slices. The per-fragment cost
     /// of clustered shading is the LIGHT LIST LENGTH of the fragment's tile, so denser tiles cut

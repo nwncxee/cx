@@ -27,6 +27,7 @@ internal static unsafe class LooseBlock
         public long Mismatched;
         public readonly HashSet<string> Said = new();
         public ExtenderLog? Log;
+        public Action<Member[], byte[]>? Filled;
     }
 
     private static readonly LooseState _s = new();
@@ -90,6 +91,7 @@ internal static unsafe class LooseBlock
     internal static void EndCapture()
     {
         if (!_s.Open) return;
+        if (_s.Block != null) _s.Filled?.Invoke(_s.Members, _s.Block);
         _s.Open = false;
         _s.Block = null;
     }
@@ -159,6 +161,9 @@ internal static unsafe class LooseBlock
     /// <summary>Writes of an int into a float member, or a float into an int one, since boot: each converted, and
     /// said once per member name.</summary>
     internal static long Mismatched => _s.Mismatched;
+
+    /// <summary>Self-check seam: handed each block a capture filled, as it closes; null in the client.</summary>
+    internal static Action<Member[], byte[]>? Filled { get => _s.Filled; set => _s.Filled = value; }
 
     /// <summary>Where a mismatched write is said. Cold: once at boot.</summary>
     internal static void Attach(ExtenderLog log) => _s.Log = log;

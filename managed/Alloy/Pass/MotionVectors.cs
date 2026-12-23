@@ -36,7 +36,7 @@ internal struct MotionCamBlock
 /// camera under TAA paints exactly zero. Rust owns the target, the block, the pipeline, the history and the recording;
 /// this class compiles the stage, makes room, splices the camera stage and draws the sweeps after it.
 /// </summary>
-internal static unsafe class MotionVectors
+internal static unsafe partial class MotionVectors
 {
     /// <summary><c>cx_alloy::motion::SLOT_CAMERA</c>.</summary>
     internal const byte SlotCamera = 0;

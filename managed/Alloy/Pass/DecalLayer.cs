@@ -9,7 +9,7 @@ namespace CX.Alloy;
 /// interior) folds that layer into its albedo, so surface and decal are lit once. A decal its content pair's own body
 /// draws brings its normal and material too, onto ground a content pair draws; any other takes the surface's. The rest stays in the blended pass:
 /// <c>cx_ownlit_head</c>'s <c>CxDecalOn</c> splits every decal fragment between the two on the same inputs.</summary>
-internal static unsafe class DecalLayer
+internal static unsafe partial class DecalLayer
 {
     /// <summary>Image units the lit stage reads the layer, its surface depth and its content pairs' normal and
     /// material on (<c>cx_ownlit_head</c>).</summary>

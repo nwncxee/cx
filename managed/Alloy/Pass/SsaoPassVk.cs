@@ -13,7 +13,7 @@ namespace CX.Alloy;
 /// targets, the block, the pipelines and the recording; this class compiles the stage texts Rust asks for (the
 /// <c>.shd</c> override and its embedded fallback), makes room when Rust answers no-room, and splices the recorded
 /// commands into the frame's list in place.</summary>
-internal static unsafe class SsaoPassVk
+internal static unsafe partial class SsaoPassVk
 {
     /// <summary><c>cx_alloy::ssao::SLOT_*</c>: the programs Rust asks for by bit.</summary>
     internal const byte SlotVisibility = 0, SlotBlur = 1, SlotAccumulate = 2, SlotHalfDepth = 3;

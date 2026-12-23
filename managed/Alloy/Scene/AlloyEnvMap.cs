@@ -164,7 +164,7 @@ internal static unsafe class AlloyEnvMap
     }
 
     /// <summary>The GL texture for the environment map this frame, or 0 while it is loading or missing.</summary>
-    internal static int Tid() => TexRegistry.TryDrawable(_tex, out uint name, out _) ? (int)name : 0;
+    internal static int Tid() => HeldInputs.S.EnvMap != 0 ? HeldInputs.S.EnvMap : TexRegistry.TryDrawable(_tex, out uint name, out _) ? (int)name : 0;
 
     /// <summary>Is there an environment map at all this frame? The shader reads it as a switch, so a missing
     /// one must leave the surface shaded rather than multiplied by black. Steps the choice first: this is
