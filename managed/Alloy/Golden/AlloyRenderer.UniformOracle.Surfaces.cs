@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
 using System.Numerics;
+using System.Runtime.InteropServices;
 using CX.Framework;
 using CX.Graphics;
 using CX.Graphics.Rhi;
@@ -49,6 +50,35 @@ public sealed unsafe partial class AlloyRenderer
             if (lm.Bake != null && lm.Enc != null) OracleLightmap(r, st, lm);
         }
         OracleFluidAsked(r);
+        if (grass) OracleGrassFrame(r, g);
+    }
+
+    /// <summary>The dither's phase, which no row holds (a stack that draws is a game's): the frame's while the temporal pass
+    /// reconstructs from it, still in a cascade, which is held across frames, and for a stack that does not draw.</summary>
+    private static void OracleGrassFrame(OracleRun r, VkGrassState g)
+    {
+        using UniformPins pins = OraclePins(r, OracleStates[0]);
+        pins.Hold(false, PostStack.StockGettersFixture, true);
+        pins.Hold(Post.Stack.V, Post.Stack.SetTransient, true);
+        pins.Hold(Post.Aa.V, Post.Aa.SetTransient, Post.AaFsr);
+        pins.Hold(Post.Scale.V, Post.Scale.SetTransient, 1.5f);   // past 1 the temporal pass reconstructs, not FSR
+        VkArenaRewind();
+        r.To.Check.Expect(PostChain.TaaOn, "the temporal pass is on");
+        foreach ((GrassDraw kind, VkProg p, int want) in ((GrassDraw, VkProg, int)[])
+                 [(GrassDraw.Colour, g.Cards!, OracleFrame & 63), (GrassDraw.Prepass, g.CardDepth!, OracleFrame & 63), (GrassDraw.Cast, g.CardDepth!, 0), (GrassDraw.Motion, g.CardMotion!, OracleFrame & 63)])
+            r.To.Check.Expect(Frame(kind, p) == want, $"the grass's {kind} dithers by phase {want} ({Frame(kind, p)})");
+        Post.Stack.SetTransient(false);
+        r.To.Check.Expect(Frame(GrassDraw.Colour, g.Cards!) == 0, "...and holds still under a stack that does not draw");
+        VkArenaRewind();
+
+        int Frame(GrassDraw kind, VkProg p)
+        {
+            Matrix4x4 now = r.Vp, was = UniformPins.Mat(3);
+            var d = new VkGrassView(kind, &now, kind == GrassDraw.Motion ? &was : null, r.Viewport, OracleNear, OracleFar, true, true, soft: true);
+            GrassField.VkLocs l = kind switch { GrassDraw.Colour => g.LC, GrassDraw.Motion => g.LCM, _ => g.LCD };
+            int at = VkGrassBlock(p, l, in d, true, false, default, default);
+            return at < 0 ? -1 : MemoryMarshal.Read<int>(_vkc.ArenaBytes.Slice(at + Array.Find(p.Members, m => m.Name == "uFrame").Offset, 4));
+        }
     }
 
     /// <summary>With the player's own switch off, a material that asks turns its water into the fluid: the surface and the
