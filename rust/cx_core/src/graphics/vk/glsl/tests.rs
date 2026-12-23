@@ -475,3 +475,26 @@ fn toolchain_probe_policy_and_include_scanner() {
     hdr[0] = 0;
     assert!(!tc_spirv_header_valid(&hdr));
 }
+
+#[test]
+fn the_engine_block_takes_its_layout_from_the_macro_alone() {
+    let stage = |layout: &str| {
+        format!(
+            "#version 460 core\n#ifndef CX_ENGBLK\n#define CX_ENGBLK std140\n#endif\nlayout({layout}, binding = 2) uniform CxEngine \
+             {{ float uW[4]; int uN; }};\nlayout(location = 0) out vec4 o;\nvoid main() {{ o = vec4(uW[1], uN, 0.0, 1.0); }}\n"
+        )
+    };
+    let fs = |layout: &str, scalar: bool| {
+        let vs = "#version 460 core\nvoid main() { gl_Position = vec4(0.0); }\n";
+        let r = glsl_translate_graphics(vs, &stage(layout), &BTreeMap::new(), true, &[], 0, false, scalar);
+        (r.fs, r.error)
+    };
+    let head = "#extension GL_EXT_scalar_block_layout : require\n#define CX_ENGBLK scalar\n";
+    let (std, e) = fs("CX_ENGBLK", false);
+    assert!(e.is_none() && !std.contains(head), "{e:?}");
+    let (sc, e) = fs("CX_ENGBLK", true);
+    assert!(e.is_none() && sc.contains(head) && sc.replace(head, "") == std, "the layout is in the text, and is all that differs");
+    // a text that spells the layout itself is right where the bytes are std140 and refused where they are not
+    assert!(fs("std140", false).1.is_none());
+    assert_eq!(fs("std140", true).1.as_deref(), Some("block CxEngine is not laid out by CX_ENGBLK, which this device has as scalar"));
+}

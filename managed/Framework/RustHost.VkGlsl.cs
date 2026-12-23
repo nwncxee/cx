@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Text;
+using CX.Graphics;
 using CX.Graphics.Rhi;
 
 namespace CX.Framework;
@@ -310,9 +311,10 @@ public static unsafe partial class RustHost
     /// name is an error. <paramref name="tail"/> names the scalars the pair takes from the push block instead of its loose
     /// one, <paramref name="tailBytes"/> the size of the struct that fills them; <paramref name="glDepth"/> moves GL's clip
     /// depth to Vulkan's; <paramref name="pull"/> adds the push block's <c>uPull</c> to clip z after the stage's own main;
-    /// <paramref name="exact"/> has the fragment stage compiled with exact float arithmetic, as a server's own is.</summary>
+    /// <paramref name="exact"/> has the fragment stage compiled with exact float arithmetic, as a server's own is. Its blocks are
+    /// laid out as the session's are (<see cref="VulkanToolchain.ScalarBlocks"/>).</summary>
     internal static VkProgramText GlslPair(
-        string vs, string fs, IReadOnlyDictionary<string, uint> units, bool glDepth = true, bool pull = false, bool exact = false, bool scalarBlocks = false,
+        string vs, string fs, IReadOnlyDictionary<string, uint> units, bool glDepth = true, bool pull = false, bool exact = false,
         ReadOnlySpan<(string Type, string Name, int At, byte FillKind, string FillName)> tail = default, int tailBytes = 0)
     {
         byte[] vb = string.IsNullOrEmpty(vs) ? [] : Encoding.UTF8.GetBytes(vs);
@@ -329,21 +331,21 @@ public static unsafe partial class RustHost
                 vp, (nuint)vb.Length, fp, (nuint)fb.Length,
                 up, (nuint)ub.Length, tp, (nuint)tb.Length,
                 tailBytes, glDepth ? (byte)1 : (byte)0, pull ? (byte)1 : (byte)0,
-                scalarBlocks ? (byte)1 : (byte)0, exact ? (byte)1 : (byte)0, &outBuf);
+                VulkanToolchain.ScalarBlocks ? (byte)1 : (byte)0, exact ? (byte)1 : (byte)0, &outBuf);
         }
         return UnpackProgram(TakeP16GlslBytes(outBuf));
     }
 
     /// <summary>One compute stage C# composed as Vulkan GLSL, by the rules of <see cref="GlslPair"/>; the text lands in
     /// <see cref="VkProgramText.Cs"/>.</summary>
-    internal static VkProgramText GlslCompute(string cs, IReadOnlyDictionary<string, uint> units, bool scalarBlocks = false)
+    internal static VkProgramText GlslCompute(string cs, IReadOnlyDictionary<string, uint> units)
     {
         byte[] cb = string.IsNullOrEmpty(cs) ? [] : Encoding.UTF8.GetBytes(cs);
         byte[] ub = PackUnits(units);
         RustP16GlslBuf outBuf = default;
         fixed (byte* cp = cb)
         fixed (byte* up = ub)
-            _ = cxrs_p16_glsl_compute(cp, (nuint)cb.Length, up, (nuint)ub.Length, scalarBlocks ? (byte)1 : (byte)0, &outBuf);
+            _ = cxrs_p16_glsl_compute(cp, (nuint)cb.Length, up, (nuint)ub.Length, VulkanToolchain.ScalarBlocks ? (byte)1 : (byte)0, &outBuf);
         return UnpackProgram(TakeP16GlslBytes(outBuf));
     }
 

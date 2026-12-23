@@ -101,7 +101,7 @@ internal static class ShaderOracleContent
             (t.Vs, t.Fs) = (Pinned(t.Vs), Pinned(t.Fs));
             return Case.Pair(name, t);
         }
-        static VkProgramText? Text(bool made, string vs, string fs) => made ? RustHost.GlslPair(vs, fs, new Dictionary<string, uint>(), scalarBlocks: VulkanToolchain.ScalarBlocks) : null;
+        static VkProgramText? Text(bool made, string vs, string fs) => made ? RustHost.GlslPair(vs, fs, new Dictionary<string, uint>()) : null;
         bool twin = GuiContent.TwinText("vslit", Noise, [], n => n == Noise ? TwinNoise : null, log, false, out string vs, out string fs);
         yield return Twin("gui twin", Text(twin, vs, fs));
         foreach (bool front in (bool[])[true, false])
@@ -112,7 +112,7 @@ internal static class ShaderOracleContent
         bool model = GuiContent.TwinText(V, F, lanes, Chain, log, true, out string mvs, out string mfs);
         yield return Twin("gui model pair", Text(model, mvs, mfs));
         (string evs, string efs) = GuiContent.EnginePair(EngineVs, EngineFs);
-        yield return Case.Pair("gui engine pair", RustHost.GlslPair(evs, efs, GuiContent.VkUnits, scalarBlocks: VulkanToolchain.ScalarBlocks));
+        yield return Case.Pair("gui engine pair", RustHost.GlslPair(evs, efs, GuiContent.VkUnits));
     }
 
     internal const string ChainInc = "uniform float scriptableFloat1;\nvec3 CxOracleGrade(vec3 c) { return c * (1.0 + scriptableFloat1); }\n",

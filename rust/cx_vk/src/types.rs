@@ -791,7 +791,9 @@ pub struct DeviceFeatures {
     pub low_latency: u8,
     pub device_fault: u8,
     pub debug_utils: u8,
-    pub _pad: [u8; 2],
+    /// `scalarBlockLayout` is enabled, so the engine block is laid out `scalar` (the shim's `VulkanToolchain.ScalarBlocks`).
+    pub scalar_blocks: u8,
+    pub _pad: u8,
 }
 
 /// Device open parameters (the arguments of the shim's `VkBackend.TryCreate`). Not `Pod`: it carries the pipeline-cache

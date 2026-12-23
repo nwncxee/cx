@@ -27,9 +27,9 @@ public static unsafe partial class VulkanToolchain
     internal static readonly string[] Libraries = [ShadercLibrary, VmaLibrary];
 
     /// <summary>Every uniform block that can be is laid out <c>scalar</c> (<c>VK_EXT_scalar_block_layout</c>, core in Vulkan
-    /// 1.2), so an array element costs its own size rather than a whole vec4, and the staged struct follows. Nothing in the
-    /// client sets it, whatever the device offers: every block is <c>std140</c>. The shader oracle sets it to record the
-    /// other layout; a client that set it would have to before any stage is translated.</summary>
+    /// 1.2), so an array element costs its own size rather than a whole vec4, and the staged struct follows; <c>std140</c>
+    /// where it is off. <see cref="VkBackend.Adopt"/> sets it as the device opens, from what that device enabled, and it holds
+    /// for the session. Only the self-checks set it otherwise, to try both layouts.</summary>
     internal static bool ScalarBlocks { get; set; }
 
     /// <summary>The folder the extender was installed into: the one the launcher loaded it from, or the

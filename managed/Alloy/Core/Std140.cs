@@ -39,8 +39,8 @@ internal enum BlockLayout { Std140, Scalar }
 internal static class Std140
 {
     /// <summary>The macro a uniform block that can be laid out <c>scalar</c> takes its qualifier from
-    /// (<c>cx_envblk.glsl</c>). The text defines it to <c>std140</c> itself, which is what every stage is built with
-    /// unless <see cref="VulkanToolchain.ScalarBlocks"/> has it defined ahead of the text.</summary>
+    /// (<c>cx_envblk.glsl</c>). The text defines it to <c>std140</c> itself, unless <see cref="VulkanToolchain.ScalarBlocks"/> has it
+    /// defined ahead of the text.</summary>
     internal const string LayoutMacro = "CX_ENGBLK";
 
     /// <summary>The qualifier a block declared under <paramref name="layout"/> carries in its <c>layout()</c>.</summary>

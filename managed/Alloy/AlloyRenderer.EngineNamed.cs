@@ -48,7 +48,8 @@ internal struct EngineTail
 /// <summary>The <c>CxEngine</c> block (<c>cx_envblk.glsl</c>) as std140 lays it out: the scene terms the engine's own
 /// <c>SetUniforms</c> hands every program by NAME and only a content stage reads -- the module calendar, the frame
 /// counter, the weather kind, the mouse, the wind's point sources, the engine's projection and the solid-noise
-/// handle. Every device reads the block from here (<see cref="VulkanToolchain.ScalarBlocks"/>).</summary>
+/// handle. A device without <c>scalarBlockLayout</c> reads the block from here, every other from
+/// <see cref="EngineBlockPacked"/> (<see cref="VulkanToolchain.ScalarBlocks"/>).</summary>
 internal struct EngineBlock
 {
     public Matrix4x4 Proj, View, ViewInv;

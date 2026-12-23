@@ -53,7 +53,8 @@ struct Held {
     /// What the shim numbers it.
     feat: u32,
     pair: Arc<Pair>,
-    made: BTreeMap<Variant, Outcome>,
+    /// By what was asked for and whether its blocks are `scalar`: a module reads one layout.
+    made: BTreeMap<(Variant, bool), Outcome>,
 }
 
 /// Every pair held.
@@ -69,8 +70,8 @@ impl ContentState {
         self.serial
     }
 
-    fn outcome(&mut self, pair: Pairs, v: Variant) -> Option<&mut Outcome> {
-        self.pairs.get_mut(&pair)?.made.get_mut(&v)
+    fn outcome(&mut self, pair: Pairs, v: Variant, device: DeviceOpts) -> Option<&mut Outcome> {
+        self.pairs.get_mut(&pair)?.made.get_mut(&(v, device.scalar_blocks))
     }
 }
 
@@ -109,7 +110,7 @@ struct Build {
 
 impl Build {
     fn wanted(&self) -> bool {
-        matches!(CONTENT.lock().outcome(self.of, self.variant), Some(Outcome::Waiting(t)) if *t == self.ticket)
+        matches!(CONTENT.lock().outcome(self.of, self.variant, self.device), Some(Outcome::Waiting(t)) if *t == self.ticket)
     }
 
     fn make(&self, with: &dyn Compiler) -> Outcome {
@@ -130,7 +131,7 @@ impl Job for Build {
             return;
         }
         let end = self.make(with);
-        if let Some(o) = CONTENT.lock().outcome(self.of, self.variant)
+        if let Some(o) = CONTENT.lock().outcome(self.of, self.variant, self.device)
             && matches!(o, Outcome::Waiting(t) if *t == self.ticket)
         {
             *o = end;
@@ -165,7 +166,7 @@ pub fn poll(
     worker::help();
     let job = {
         let mut s = CONTENT.lock();
-        let have = s.pairs.get(&pair).map(|h| h.made.get(&v).cloned());
+        let have = s.pairs.get(&pair).map(|h| h.made.get(&(v, device.scalar_blocks)).cloned());
         match have {
             None => return Polled::Unasked,
             Some(Some(Outcome::Waiting(_))) => return Polled::Waiting,
@@ -179,7 +180,7 @@ pub fn poll(
         }
         let ticket = s.number();
         let Some(h) = s.pairs.get_mut(&pair) else { return Polled::Unasked };
-        h.made.insert(v, Outcome::Waiting(ticket));
+        h.made.insert((v, device.scalar_blocks), Outcome::Waiting(ticket));
         let (label, pair_text) = (format!("content {} {v:?}", h.feat), h.pair.clone());
         Box::new(Build { ticket, of: pair, variant: v, label, pair: pair_text, images: images.into(), device })
     };

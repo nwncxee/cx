@@ -192,6 +192,7 @@ internal static partial class GpuGolden
         ContentTintSelfCheck(vk, check, log);
         WarmUpSelfCheck(vk, check, log);
         ThrownLoadSelfCheck(vk, check);
+        EngineLayoutSelfCheck(vk, check, log);
         ResidencyApprovedSelfCheck(vk, check, log);
         MoveBackFoundSelfCheck(vk, check, log);
         EvictFoundSelfCheck(vk, check, log);

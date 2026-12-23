@@ -184,3 +184,20 @@ fn a_device_that_refuses_a_module_leaves_none() {
     assert_eq!(dev.live("shader"), 0);
     release(p);
 }
+
+#[test]
+fn each_block_layout_has_a_program_of_its_own() {
+    let _g = as_game();
+    fresh();
+    let (dev, with, p) = (FakeDevice::new(911), Picky::default(), hold(8, "A"));
+    let scalar = DeviceOpts { scalar_blocks: true };
+    assert_eq!(ask(&dev, p, Variant::Forward), Polled::Waiting);
+    settle(&with);
+    assert_eq!(poll(Some(&dev), p, Variant::Forward, "", scalar, true), Polled::Unasked, "the std140 one does not answer for it");
+    assert_eq!(poll(Some(&dev), p, Variant::Forward, "", scalar, false), Polled::Waiting);
+    settle(&with);
+    for d in [DEV, scalar] {
+        assert!(matches!(poll(Some(&dev), p, Variant::Forward, "", d, true), Polled::Ready(h) if graphics::free(&dev, h)));
+    }
+    release(p);
+}

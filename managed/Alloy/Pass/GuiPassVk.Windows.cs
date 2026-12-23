@@ -172,7 +172,7 @@ internal static unsafe partial class GuiPassVk
     internal static VkProgramText WindowText(UiDrawKind kind)
     {
         (string vs, string fs) = WindowPair(kind);
-        return RustHost.GlslPair(vs, fs, WindowUnits, scalarBlocks: VulkanToolchain.ScalarBlocks);
+        return RustHost.GlslPair(vs, fs, WindowUnits);
     }
 
     /// <summary>The window programs and the UI vertex layout (pos2, uv2, rgb3, alpha1), made on the first replay. A

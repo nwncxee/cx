@@ -407,8 +407,8 @@ internal static unsafe class VkNative
         public byte LowLatency;
         public byte DeviceFault;
         public byte DebugUtils;
+        public byte ScalarBlocks;
         public byte Pad0;
-        public byte Pad1;
     }
 
     /// <summary>Rust <c>OpenParams</c> (cx_vk types.rs), field for field: 32 bytes. <c>PipelineDir</c> is the

@@ -74,7 +74,7 @@ internal static class ShaderOracle
             SmaaStage.Level = 0;
             List<Case> cases = [.. AlloyRenderer.ShaderOracleCases(log), .. TranslatorFixtures.ShaderOracleCases(), .. ShaderOracleContent.Cases(log)];
             programs = cases.Count;
-            // the layout the client never asks for, so a change of that is held to rows; a program it does not move has one row
+            // the layout of a device with scalarBlockLayout, held to rows of its own; a program it does not move has one row
             VulkanToolchain.ScalarBlocks = true;
             var std140 = cases.ToDictionary(c => c.Name, c => c, StringComparer.Ordinal);
             foreach (Case c in AlloyRenderer.ShaderOracleCases(log).Concat(ShaderOracleContent.Cases(log)))

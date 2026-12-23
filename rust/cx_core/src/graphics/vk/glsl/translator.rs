@@ -41,6 +41,9 @@ const VIZ_MEMBER: &str = "cxVizLive";
 const VIZ_ON: &str = "cxVizOn";
 #[cfg_attr(verus_keep_ghost, verifier::external)]
 const LAYOUT_MACRO: &str = "CX_ENGBLK";
+
+/// The block [`LAYOUT_MACRO`] lays out, whose bytes are staged in the device's layout and no other.
+const LAYOUT_BLOCK: &str = "CxEngine";
 #[cfg_attr(verus_keep_ghost, verifier::external)]
 const GL_FRAG_Z: &str = "cxGlFragZ";
 
@@ -1063,6 +1066,10 @@ fn emit_stage(
         if st.term == b'{' {
             if d.storage == "uniform" || d.storage == "buffer" {
                 let name = d.ty.clone();
+                // a text that spells another layout than the staged bytes' would read every member after the first array wrong
+                if scalar_blocks && name == LAYOUT_BLOCK && !d.layout_inner.contains(LAYOUT_MACRO) {
+                    return Err(format!("block {name} is not laid out by {LAYOUT_MACRO}, which this device has as scalar"));
+                }
                 let b_val = extract_layout_qual_word(&d.layout_inner, "binding")
                     .and_then(|w| w.parse::<u32>().ok());
                 let Some(b) = b_val else {
