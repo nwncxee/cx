@@ -32,7 +32,7 @@ fn plan() -> Vec<PlanEntry> {
     vec![
         PlanEntry { binding: 5, class: class::UBO, kind: ubo::LOOSE, ..PlanEntry::default() },
         PlanEntry { binding: 6, class: class::UBO, kind: ubo::PASS, ..PlanEntry::default() },
-        PlanEntry { binding: 0, class: class::SAMPLED, kind: sampled::DIFFUSE, stand_in: 0, flags: 0 },
+        PlanEntry { binding: 0, class: class::SAMPLED, kind: sampled::DIFFUSE, ..PlanEntry::default() },
     ]
 }
 

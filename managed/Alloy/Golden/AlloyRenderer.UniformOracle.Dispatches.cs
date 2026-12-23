@@ -17,11 +17,11 @@ public sealed unsafe partial class AlloyRenderer
     /// <summary>What a dispatch's declarations were resolved to: each slot's kind, and what a sampler falls back to.</summary>
     private static void OracleDispatchPlan(OracleRun r, string name, VkDefStage st)
     {
-        VkDefBindPlan p = st.Plan ??= VkDefBindPlan.Build(st.Opaques);
+        VkDefBindPlan p = st.Plan ??= VkDefBindPlan.Build(st);
         var sb = new StringBuilder();
         foreach (VkDefUboEntry e in p.Ubos) sb.Append(CultureInfo.InvariantCulture, $"u{e.Binding}={e.Kind}; ");
         foreach (VkDefSsboEntry e in p.Ssbos) sb.Append(CultureInfo.InvariantCulture, $"s{e.Binding}={e.Kind}; ");
-        foreach (VkDefSampledEntry e in p.Sampled) sb.Append(e.Kind).Append(' ').Append(OracleEntry(in e.Fallback));
+        foreach (VkDefSampledEntry e in p.Sampled) sb.Append(e.Kind).Append(' ').Append(OracleEntry(in e.Fallback, st.Opaques));
         foreach (VkDefImageEntry e in p.Images) sb.Append(CultureInfo.InvariantCulture, $"i{e.Binding}={(e.IsSlot0 ? "first" : "second")}; ");
         r.To.Say("plan", name, sb.Length == 0 ? "nothing" : sb.ToString(0, sb.Length - 2));
     }
@@ -85,7 +85,7 @@ public sealed unsafe partial class AlloyRenderer
         r.To.Check.Expect(VkAirEnsureDust(r.Vk, air, OracleW, OracleH, r.Log) && VkAirEnsureGfx(r.Vk, air.Parts, ProgEffect.AirParticles, "vk air particles", r.Log)
                           && VkAirEnsureGfx(r.Vk, air.Ribbons, ProgEffect.AirRibbons, "vk air ribbons", r.Log), "the air's stages build");
         if (air.Dust != null) OracleDispatchPlan(r, "air dust", air.Dust);
-        if (air.DustUpProg != null) OraclePlan(r, "air dust lift", air.DustUpProg.Plan!);
+        if (air.DustUpProg != null) OraclePlan(r, "air dust lift", air.DustUpProg);
 
         foreach (OracleState st in OracleStates)
         {
@@ -179,13 +179,13 @@ public sealed unsafe partial class AlloyRenderer
         r.To.Say("bind", $"air dust, {st.Name}", OracleBinds(r, s.MarchUbo.AsSpan(0, nu), s.MarchSsbo.AsSpan(0, ns), s.MarchSampled.AsSpan(0, nt), s.MarchImages.AsSpan(0, ni)));
         (nu, ns, nt) = VkAirBindDustUp(s, c, up, depth);
         r.To.Say("bind", $"air dust lift, {st.Name}", OracleBinds(r, s.LiftUbo.AsSpan(0, nu), s.LiftSsbo.AsSpan(0, ns), s.LiftSampled.AsSpan(0, nt), default));
-        var reads = default(VkRustReads);
+        var reads = default(RustAlloyReads);
         foreach ((string name, VkAirGfxSlot g, uint slot) in ((string, VkAirGfxSlot, uint)[])[("air ribbons", s.Ribbons, SsboSlots.AirRibbons), ("air particles", s.Parts, SsboSlots.AirParts)])
         {
             RustAlloyAirDraw d = default;
             r.To.Taps($"{name}, {st.Name}", () => VkAirStageGfx(r.Vk, g, c, slot, r.View, r.Proj, 4.75f, r.Viewport, OracleNear, OracleFar, ref pass, 4, 7, ref reads, out d));
             r.To.Say("own", $"{name}, {st.Name}", string.Create(CultureInfo.InvariantCulture, $"{d.Verts} x {d.Insts}{(d.React != 0 ? " reactive" : "")}, {d.LooseLen} bytes: s{d.Storage.Slot}={OracleBufferText(r, d.Storage)}"));
         }
-        r.To.Say("reads", $"air, {st.Name}", string.Create(CultureInfo.InvariantCulture, $"u {reads.Ubo:x} s {reads.Ssbo:x} t {reads.Sampled:x} images {reads.Images}"));
+        r.To.Say("reads", $"air, {st.Name}", string.Create(CultureInfo.InvariantCulture, $"u {reads.Ubo:x} s {reads.Ssbo:x} t {reads.Sampled:x} images {reads.Images != 0}"));
     }
 }

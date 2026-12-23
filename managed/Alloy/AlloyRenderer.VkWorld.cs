@@ -42,7 +42,7 @@ public sealed unsafe partial class AlloyRenderer
         public RustAlloyWorldBind[] Binds = new RustAlloyWorldBind[64];
         public ImageBinding[] Sampled = new ImageBinding[256], Images = new ImageBinding[16];
         public BufferBinding[] Storage = new BufferBinding[8];
-        public VkRustReads Reads;
+        public RustAlloyReads Reads;
         /// <summary>The draw table a pass with its own (<see cref="VkWorldOwnDraws"/>) reads in place of the frame's.</summary>
         public int[]? Counts, Bases;
         public nint[]? Offsets;
@@ -156,10 +156,9 @@ public sealed unsafe partial class AlloyRenderer
                                     int* viewport, float near, float far)
     {
         if (!VkStageProgram(p, in vp, viewport, near, far, out int loose, out int pass)) return false;
-        VkBindPlan plan = p.Plan ??= VkBindPlan.Build(p.Opaques);
         VkRustRoom(ref w.Binds, w.NBinds + 1);
-        VkRustRoom(ref w.Sampled, w.NSampled + plan.Sampled.Length);
-        VkRustRoom(ref w.Images, w.NImages + plan.Images.Length);
+        VkRustRoom(ref w.Sampled, w.NSampled + p.Plan.Length);
+        VkRustRoom(ref w.Images, w.NImages + p.Plan.Length);
         ref RustAlloyWorldBind d = ref w.Binds[w.NBinds++];
         d = new RustAlloyWorldBind
         {
@@ -173,7 +172,7 @@ public sealed unsafe partial class AlloyRenderer
         VkRustOwn(p, s, tex, default, w.Sampled, ref w.NSampled, w.Images, ref w.NImages);
         d.OwnN = w.NSampled - d.OwnAt;
         d.ImagesN = w.NImages - d.ImagesAt;
-        VkRustRead(p, ref w.Reads);
+        w.Reads.Add(in p.Reads);
         VkBindTally.Count(VkBindBy.Colour);
         return true;
     }
@@ -190,10 +189,9 @@ public sealed unsafe partial class AlloyRenderer
         VkWorldState w = _vkWorld;
         ulong prog = VkRustProg(s.Dev!, p);
         if (prog == 0) return false;
-        VkBindPlan plan = p.Plan ??= VkBindPlan.Build(p.Opaques);
         VkRustRoom(ref w.Binds, w.NBinds + 1);
-        VkRustRoom(ref w.Sampled, w.NSampled + sampledOwn.Length + plan.Sampled.Length);
-        VkRustRoom(ref w.Images, w.NImages + plan.Images.Length);
+        VkRustRoom(ref w.Sampled, w.NSampled + sampledOwn.Length + p.Plan.Length);
+        VkRustRoom(ref w.Images, w.NImages + p.Plan.Length);
         VkRustRoom(ref w.Storage, w.NStorage + storage.Length);
         ref RustAlloyWorldBind d = ref w.Binds[w.NBinds++];
         d = new RustAlloyWorldBind
@@ -209,7 +207,7 @@ public sealed unsafe partial class AlloyRenderer
         d.ImagesN = w.NImages - d.ImagesAt;
         storage.CopyTo(w.Storage.AsSpan(w.NStorage));
         w.NStorage += storage.Length;
-        VkRustRead(p, ref w.Reads);
+        w.Reads.Add(in p.Reads);
         VkBindTally.Count(VkBindBy.Effects);
         return true;
     }

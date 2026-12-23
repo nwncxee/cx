@@ -76,7 +76,7 @@ public sealed unsafe partial class AlloyRenderer
         VkLmLocs(s, p);
         if (p != null && s.Enc != null)
         {
-            p.Rust = VkRustAdd(vk, p.Vs, p.Fs, p.Plan ??= VkBindPlan.Build(p.Opaques), p.Label, p.Gs);
+            p.Rust = RustHost.cxrs_alloy_colour_prog_add(dev, p.Handle);
             p.RustDev = dev;
             RustAlloyLightmapView view = default;
             RustAlloyLightmapOut o;
@@ -157,14 +157,12 @@ public sealed unsafe partial class AlloyRenderer
             blk.LocalPcss = new Vector4(AlloyLights.ShadowSource, 0f, 16f, 0f);
             blk.Fade[cube].Value = 1f;
         }
-        var reads = default(VkRustReads);
-        VkRustRead(p, ref reads);
+        ref readonly RustAlloyReads reads = ref p.Reads;
         int pass = VkArena(MemoryMarshal.AsBytes(new ReadOnlySpan<PassBlock>(in blk)));
         int engine = (reads.Ubo & 1u << (int)VkUboKind.Engine) != 0 ? VkEngine() : -1;
         VkRustBinds(vc, in reads, pass, engine, vc.Slots, out RustAlloyFrameBinds binds);
-        VkBindPlan plan = p.Plan!;
-        VkRustRoom(ref s.Own, 2 + plan.Sampled.Length);
-        VkRustRoom(ref s.Images, plan.Images.Length);
+        VkRustRoom(ref s.Own, 2 + p.Plan.Length);
+        VkRustRoom(ref s.Images, p.Plan.Length);
         int no = 0, ni = 0;
         if (!cover)
         {

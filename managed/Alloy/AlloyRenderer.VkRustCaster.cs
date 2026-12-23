@@ -7,16 +7,11 @@ namespace CX.Alloy;
 
 /// <summary>
 /// The colour machinery's half of the layered caster loop (<c>cx_alloy::caster</c>, driven by
-/// <c>CasterPass.VkFlushTarget</c>): the depth programs handed over with their bind plans, the frame's resources a
+/// <c>CasterPass.VkFlushTarget</c>): the frame's resources a
 /// caster stage may read, and each content twin's program and its hosted stage's own images.
 /// </summary>
 public sealed unsafe partial class AlloyRenderer
 {
-    /// <summary>A caster depth program's modules handed to Rust with the plan its declarations build; 0 when Rust
-    /// refused them. Cold: once per program and device.</summary>
-    internal static ulong VkRustCastProg(VkBackend vk, ShaderId vs, ShaderId fs, VkOpaque[] opaques, string label)
-        => VkRustAdd(vk, vs, fs, VkBindPlan.Build(opaques), label);
-
     /// <summary>The colour arena the content twins' loose and engine blocks are staged in.</summary>
     internal static BufferId VkArenaBuffer => _vkc.Arena;
 
@@ -66,13 +61,11 @@ public sealed unsafe partial class AlloyRenderer
         if (prog == 0) return false;
         looseLen = p.Block.Length;
         if (p.StageBinds.Length == 0) return true;
-        VkBindPlan plan = p.Plan ??= VkBindPlan.Build(p.Opaques);
-        VkRustRoom(ref sampled, ns + plan.Sampled.Length);
-        VkRustRoom(ref images, ni + plan.Images.Length);
-        foreach (VkStorageImageEntry e in plan.Images)
-            if (StageResources.VkImageFor(p.StageBinds, e.Binding, true) is { } st) images[ni++] = st;
-        foreach (VkSampledEntry e in plan.Sampled)
-            if (StageResources.VkImageFor(p.StageBinds, e.Binding, false) is { } st) sampled[ns++] = st;
+        VkRustRoom(ref sampled, ns + p.Plan.Length);
+        VkRustRoom(ref images, ni + p.Plan.Length);
+        foreach (ref readonly RustAlloyPlanEntry e in p.Plan.AsSpan())
+            if (e.Class == RustAlloyPlanEntry.Image && StageResources.VkImageFor(p.StageBinds, e.Binding, true) is { } stored) images[ni++] = stored;
+            else if (e.Class == RustAlloyPlanEntry.Sampled && StageResources.VkImageFor(p.StageBinds, e.Binding, false) is { } st) sampled[ns++] = st;
         return true;
     }
 }

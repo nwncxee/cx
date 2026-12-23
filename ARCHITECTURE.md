@@ -16,7 +16,8 @@ Every file under `managed/Alloy/Shaders/` is GLSL under a `cx_*` resref <= 16 ch
 is overridable as `<resref>.shd` -- embedded in the Rust library (`rust/cx_core/build.rs`, read through `cx_core::alloy::shader`), translated and compiled to SPIR-V at runtime (`cx_core::graphics::vk::glsl`, shaderc).
 Which program is made of which stages is one table (`cx_core::alloy::shader::program`); `cx_alloy::programs` builds from it, tries
 the texts a program falls back through and holds the modules. A pass in C# has a program by handle (`SlotPrograms.Get`) and reads
-what it declares to fill its blocks and bind its images. Resolving a text asks the resource chain and is the game thread's; building
+what it declares to fill its blocks and bind its images,
+by the bind plan Rust makes of those declarations (`cx_alloy::colour::declared`) and binds by itself. Resolving a text asks the resource chain and is the game thread's; building
 one takes only text, so a server's content pairs are read on the game's thread and compiled on a thread `cx_alloy::programs::worker`
 owns and joins before the device goes. What a frame's binds read is staged into one uniform arena Rust owns
 (`cx_alloy::frame::arena`): a fill in C# appends to it through the head it is lent, and calls only to rewind it, to stage the

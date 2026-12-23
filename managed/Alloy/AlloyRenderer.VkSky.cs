@@ -59,7 +59,7 @@ public sealed unsafe partial class AlloyRenderer
         VkSkyState k = _vkSky;
         if (_skyN == 0) return true;
         int arena0 = s.ArenaUsed, nb = 0, no = 0, ni = 0;
-        var reads = default(VkRustReads);
+        var reads = default(RustAlloyReads);
         RustAlloySkyDome[] domes = k.Domes;
         for (int i = 0; i < _skyN; i++)
         {
@@ -87,16 +87,15 @@ public sealed unsafe partial class AlloyRenderer
             d.BlockAt = nb;
             d.BlockLen = p.Block.Length;
             nb += p.Block.Length;
-            VkBindPlan plan = p.Plan!;
-            VkRustRoom(ref k.Own, no + plan.Sampled.Length);
-            VkRustRoom(ref k.Images, ni + plan.Images.Length);
+            VkRustRoom(ref k.Own, no + p.Plan.Length);
+            VkRustRoom(ref k.Images, ni + p.Plan.Length);
             d.OwnAt = no;
             d.ImagesAt = ni;
             Span<int> tex = _skTex[i];
             VkRustOwn(p, s, tex[0], tex[1..], k.Own, ref no, k.Images, ref ni);
             d.OwnN = no - d.OwnAt;
             d.ImagesN = ni - d.ImagesAt;
-            VkRustRead(p, ref reads);
+            reads.Add(in p.Reads);
         }
         VkRustStage(in reads, viewport, near, far, out int pass, out int engine);
         VkRustBinds(s, in reads, pass, engine, s.Slots, out RustAlloyFrameBinds binds);

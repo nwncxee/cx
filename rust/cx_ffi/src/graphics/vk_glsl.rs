@@ -9,6 +9,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use core::mem::ManuallyDrop;
 
+use cx_alloy::colour::declared;
 use cx_core::graphics::vk::glsl::{
     GlslProgramOut, PushTailMember, bounds_in_words, bounds_in_words_i64, bounds_inside, bounds_inside_i64,
     glsl_scan_opaques, glsl_translate_compute, glsl_translate_graphics, loose_array_stride, loose_block_align_bytes,
@@ -253,6 +254,9 @@ pub(crate) fn pack_program(r: &GlslProgramOut) -> Vec<u8> {
     for init in &r.initializers {
         push_str(&mut out, init);
     }
+
+    // its bind plan and what that reads, as `cx_alloy::colour` has them
+    declared::pack(&r.opaques, &mut out);
     out
 }
 

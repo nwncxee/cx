@@ -1,9 +1,8 @@
 //! The bind plan: what each set-0 declaration of a colour program binds, resolved once per program, and the
 //! bind set a draw gets from it and the frame's resources.
 //!
-//! The plan is the shim's `VkBindPlan` (`AlloyRenderer.VkColour.cs`), built once per program from its reflected
-//! declarations and handed over as [`PlanEntry`]s when the program is registered ([`super::program`]). A record then
-//! resolves each entry, in the order the C# `VkBindSet` does, against:
+//! The plan is built once per program from what it declares ([`super::declared`]); the shim's own binds (`VkBindSet`) read
+//! the same entries. A record resolves each entry against:
 //! - the item's own bindings ([`Own`]): what only the caller knows for this draw (a hosted stage's images, a
 //!   material's engine units, a lightmap page by name, a pass's own storage);
 //! - the frame's resources by kind ([`FrameBinds`]), which the shim fills once per pass call;
@@ -63,12 +62,37 @@ pub mod sampled {
     pub const TEX_UNIT: u8 = 1;
     pub const TEX_UNIT_NOISE: u8 = 2;
     pub const DIFFUSE: u8 = 3;
+    pub const PLT_PAL: u8 = 4;
+    pub const PROBE: u8 = 5;
     pub const SUN_SHADOW: u8 = 6;
     pub const SUN_DYN_SHADOW: u8 = 7;
     pub const LOCAL_SHADOW: u8 = 8;
     pub const LOCAL_DYN_SHADOW: u8 = 9;
     /// The deferred walk's surface record: bound only to the draws that inherit it, which the shim says per bind.
     pub const LIGHT_REC: u8 = 10;
+    pub const LIGHT_VOL: u8 = 11;
+    pub const SSAO: u8 = 12;
+    pub const SCENE_DEPTH: u8 = 13;
+    pub const VFOG_VOL: u8 = 14;
+    pub const SKY_MAP: u8 = 15;
+    pub const OIT_DEPTH_OR_COVER_ESM: u8 = 16;
+    pub const WATER_FB_COLOR: u8 = 17;
+    pub const WATER_FB_DEPTH: u8 = 18;
+    pub const WATER_NOISE: u8 = 19;
+    pub const WATER_ENV_MAP: u8 = 20;
+    pub const FLUID_SIM: u8 = 21;
+    pub const FLUID_OCEAN_C0: u8 = 22;
+    pub const FLUID_OCEAN_C0N: u8 = 23;
+    pub const FLUID_OCEAN_C1: u8 = 24;
+    pub const FLUID_ENV: u8 = 25;
+    pub const FLUID_OBSTACLE: u8 = 26;
+    pub const FLUID_HULL: u8 = 27;
+    pub const FLUID_FLOW_MAP: u8 = 28;
+    pub const FLUID_FLOW_FIELD: u8 = 29;
+    pub const FLUID_VEL: u8 = 30;
+    pub const FLUID_GROUND_WET: u8 = 31;
+    pub const FLUID_WATER_DEP: u8 = 32;
+    pub const WX_STAND: u8 = 33;
     /// The last kind: `KINDS` follows it, and the shim's self-check holds its enum to the same count.
     pub const CUSTOM_NAME: u8 = 34;
     pub const KINDS: usize = CUSTOM_NAME as usize + 1;
@@ -86,6 +110,14 @@ pub mod sampled {
 
 /// A sampler declaration's stand-in (C# `VkStandInKind`, same order).
 pub mod stand_in {
+    pub const TEX_2D: u8 = 0;
+    pub const TEX_U2D: u8 = 1;
+    pub const TEX_2D_ARRAY: u8 = 2;
+    pub const DEPTH_2D_ARRAY_SHADOW: u8 = 3;
+    pub const TEX_CUBE: u8 = 4;
+    pub const DEPTH_CUBE_ARRAY: u8 = 5;
+    pub const DEPTH_CUBE_ARRAY_SHADOW: u8 = 6;
+    pub const TEX_3D: u8 = 7;
     pub const KINDS: usize = 8;
 }
 
@@ -102,8 +134,9 @@ pub mod decal {
     pub const KINDS: usize = 4;
 }
 
-/// One set-0 declaration, resolved (C# mirror `RustAlloyPlanEntry`): its binding, [`class`], kind within the class,
-/// the [`stand_in`] of its type (sampled only) and [`FLAG_SHADOW`].
+/// One set-0 declaration, resolved (C# mirror `RustAlloyPlanEntry`, 12 bytes): its binding, [`class`], kind within the
+/// class; for a sampler the [`stand_in`] of its type, [`FLAG_SHADOW`] and the engine unit of a [`sampled::TEX_UNIT`]; and
+/// which of the program's declarations it is, for its name.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Pod, Zeroable)]
 #[repr(C)]
 pub struct PlanEntry {
@@ -112,6 +145,8 @@ pub struct PlanEntry {
     pub kind: u8,
     pub stand_in: u8,
     pub flags: u8,
+    pub unit: u16,
+    pub decl: u16,
 }
 
 /// Can [`resolve`] bind every entry: known classes and kinds, and no more of a class than the set has slots.

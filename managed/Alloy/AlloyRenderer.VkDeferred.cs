@@ -28,6 +28,9 @@ public sealed unsafe partial class AlloyRenderer
         /// <summary>A supplied shader may write every pixel regardless of who reads it.</summary>
         public bool External;
         public VkOpaque[] Opaques = [];
+        /// <summary>How its declarations are bound (<see cref="VkProgramText.Plan"/>); <see cref="Plan"/> is what this path
+        /// binds them to.</summary>
+        public RustAlloyPlanEntry[] Declared = [];
         public VkDefBindPlan? Plan;
         public LooseBlock.Member[] Members = [];
         public Dictionary<string, int> Names = new();
@@ -563,11 +566,11 @@ public sealed unsafe partial class AlloyRenderer
     private readonly record struct VkDefUboEntry(uint Binding, VkDefUboKind Kind);
     private readonly record struct VkDefSsboEntry(uint Binding, VkDefSsboKind Kind);
     private readonly record struct VkDefImageEntry(uint Binding, bool IsSlot0);
-    private readonly struct VkDefSampledEntry(uint binding, VkDefSampledKind kind, VkSampledEntry fallback)
+    private readonly struct VkDefSampledEntry(uint binding, VkDefSampledKind kind, RustAlloyPlanEntry fallback)
     {
         public readonly uint Binding = binding;
         public readonly VkDefSampledKind Kind = kind;
-        public readonly VkSampledEntry Fallback = fallback;
+        public readonly RustAlloyPlanEntry Fallback = fallback;
     }
 
     /// <summary>Pre-resolved set-0 bindings for a compute <see cref="VkDefStage"/>, built once at compile time.</summary>
@@ -583,31 +586,20 @@ public sealed unsafe partial class AlloyRenderer
             Ubos = ubos; Ssbos = ssbos; Images = images; Sampled = sampled;
         }
 
-        public static VkDefBindPlan Build(VkOpaque[] opaques)
+        public static VkDefBindPlan Build(VkDefStage st)
         {
             var ubos = new List<VkDefUboEntry>(4);
             var ssbos = new List<VkDefSsboEntry>(8);
             var images = new List<VkDefImageEntry>(2);
-            var sampled = new List<VkDefSampledEntry>(opaques.Length);
-            foreach (VkOpaque o in opaques)
-            {
-                if (o.Set != 0) continue;
-                switch (o.Kind)
+            var sampled = new List<VkDefSampledEntry>(st.Declared.Length);
+            foreach (RustAlloyPlanEntry e in st.Declared)
+                switch (e.Class)
                 {
-                    case VkBindKind.UniformBlock when ubos.Count < UboSlots.Budget:
-                        ubos.Add(new VkDefUboEntry(o.Binding, ResolveUbo(o.Binding)));
-                        break;
-                    case VkBindKind.StorageBlock when ssbos.Count < SsboSlots.Budget:
-                        ssbos.Add(new VkDefSsboEntry(o.Binding, ResolveSsbo(o.Binding)));
-                        break;
-                    case VkBindKind.StorageImage when images.Count < VkBackend.ImageSlots:
-                        images.Add(new VkDefImageEntry(o.Binding, o.Binding == 0));
-                        break;
-                    case VkBindKind.Sampled when sampled.Count < VkBackend.SampledSlots:
-                        sampled.Add(new VkDefSampledEntry(o.Binding, ResolveSampled(in o), VkResolveSampled(in o)));
-                        break;
+                    case RustAlloyPlanEntry.Uniform: ubos.Add(new VkDefUboEntry(e.Binding, ResolveUbo(e.Binding))); break;
+                    case RustAlloyPlanEntry.Storage: ssbos.Add(new VkDefSsboEntry(e.Binding, ResolveSsbo(e.Binding))); break;
+                    case RustAlloyPlanEntry.Image: images.Add(new VkDefImageEntry(e.Binding, e.Binding == 0)); break;
+                    default: sampled.Add(new VkDefSampledEntry(e.Binding, ResolveSampled(in st.Opaques[e.Decl]), e)); break;
                 }
-            }
             return new VkDefBindPlan(ubos.ToArray(), ssbos.ToArray(), images.ToArray(), sampled.ToArray());
         }
 
@@ -661,7 +653,7 @@ public sealed unsafe partial class AlloyRenderer
     {
         VkColourState s = _vkc;
         VkDeferredState d = _vkdef;
-        VkDefBindPlan plan = st.Plan ??= VkDefBindPlan.Build(st.Opaques);
+        VkDefBindPlan plan = st.Plan ??= VkDefBindPlan.Build(st);
         int nu = 0, ns = 0, nt = 0, ni = 0;
 
         VkDefUboEntry[] ubos = plan.Ubos;
@@ -722,7 +714,7 @@ public sealed unsafe partial class AlloyRenderer
                 VkDefSampledKind.VfHist when !hist.IsNull => new ImageBinding(e.Binding, hist, s.Linear),
                 VkDefSampledKind.FolAlbedo when !folAlbedo.IsNull => new ImageBinding(e.Binding, folAlbedo, s.Raw),
                 VkDefSampledKind.FolNormal when !folNormal.IsNull => new ImageBinding(e.Binding, folNormal, s.Raw),
-                _ => VkSampled(in e.Fallback, s, 0),
+                _ => VkSampled(in e.Fallback, st.Opaques, s, 0),
             };
         }
         return (nu, ns, nt, ni);
@@ -798,8 +790,8 @@ public sealed unsafe partial class AlloyRenderer
     {
         if (p.Code != 0) return null;
         VkProgramText t = p.Declares;
-        var st = new VkDefStage { Pipe = new PipelineId(p.Pipe), Opaques = t.Opaques.ToArray(), External = p.External };
-        st.Plan = VkDefBindPlan.Build(st.Opaques);
+        var st = new VkDefStage { Pipe = new PipelineId(p.Pipe), Opaques = t.Opaques.ToArray(), Declared = t.Plan, External = p.External };
+        st.Plan = VkDefBindPlan.Build(st);
         (st.Members, st.Block) = p.Loose(t);
         VkDefResolve(st);
         return st;

@@ -343,9 +343,9 @@ public sealed unsafe partial class AlloyRenderer
     {
         int nu = 0, ns = 0, nt = 0;
         BufferId lights = VkDeferredLights();
-        foreach (VkOpaque o in st.Opaques)
+        foreach (ref readonly RustAlloyPlanEntry e in st.Declared.AsSpan())
         {
-            if (o.Set != 0) continue;
+            VkOpaque o = st.Opaques[e.Decl];
             switch (o.Kind)
             {
                 case VkBindKind.UniformBlock:
@@ -368,7 +368,7 @@ public sealed unsafe partial class AlloyRenderer
                 case VkBindKind.StorageImage:
                     break;
                 default:
-                    sampled[nt++] = Own(own, o.Binding) ?? VkSampled(o, c, 0);
+                    sampled[nt++] = Own(own, o.Binding) ?? VkSampled(in e, st.Opaques, c, 0);
                     break;
             }
         }

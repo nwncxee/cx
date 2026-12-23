@@ -2893,9 +2893,9 @@ public sealed unsafe partial class AlloyRenderer
         int nu = 0, ns = 0, nt = 0, ni = 0;
         SamplerId clampSmp = !s.LinearClamp.IsNull ? s.LinearClamp : c.Linear;
         SamplerId repeatSmp = !s.LinearRepeat.IsNull ? s.LinearRepeat : c.Linear;
-        foreach (VkOpaque o in st.Opaques)
+        foreach (ref readonly RustAlloyPlanEntry e in st.Declared.AsSpan())
         {
-            if (o.Set != 0) continue;
+            VkOpaque o = st.Opaques[e.Decl];
             switch (o.Kind)
             {
                 case VkBindKind.UniformBlock when nu < ubo.Length:
@@ -2956,7 +2956,7 @@ public sealed unsafe partial class AlloyRenderer
                                       ? new ImageBinding(o.Binding, !readDiv.IsNull ? readDiv : c.Tex2D, c.Raw)
                                   : (o.Name == "uFlGroundWet" || o.Binding == TextureSlots.FluidGroundWet)
                                       ? new ImageBinding(o.Binding, !readWet.IsNull ? readWet : c.Tex2D, clampSmp)
-                                  : VkSampled(in o, c, 0);
+                                  : VkSampled(in e, st.Opaques, c, 0);
                     break;
             }
         }
@@ -3340,8 +3340,7 @@ public sealed unsafe partial class AlloyRenderer
         RustAlloyFrameBinds binds = default;
         if (!warm)
         {
-            var reads = default(VkRustReads);
-            VkRustRead(p, ref reads);
+            ref readonly RustAlloyReads reads = ref p.Reads;
             int engine = (reads.Ubo & 1u << (int)VkUboKind.Engine) != 0 ? VkEngine() : -1;
             VkRustBinds(c, in reads, pass, engine, c.Slots, out binds);
         }

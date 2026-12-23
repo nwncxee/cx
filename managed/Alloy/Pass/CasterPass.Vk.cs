@@ -44,7 +44,6 @@ public sealed unsafe partial class CasterPass
         public ulong Handle;
         public ShaderId Vs, Fs;
         public string Label = "";
-        public VkOpaque[] Opaques = [];
         /// <summary>The loose block's size, and the byte offset of each member in it; -1 for one it does not declare.</summary>
         public int Bytes;
         public int AtDither = -1, AtEnv = -1;
@@ -521,7 +520,7 @@ public sealed unsafe partial class CasterPass
     /// <summary>Depth program <paramref name="id"/> of Rust's table; null when refused, said there.</summary>
     private static VkCastProg? VkCastGet(VkBackend vk, ProgEffect id) => VkCastOf(vk, SlotPrograms.Get(vk, (uint)id));
 
-    /// <summary>What a depth program needs here: its modules, its images, and where its loose block's members sit.</summary>
+    /// <summary>What a depth program needs here: its modules, and where its loose block's members sit.</summary>
     internal static VkCastProg? VkCastOf(VkBackend vk, ProgGot got)
     {
         if (AlloyRenderer.VkProgViewOf(vk, got) is not { } v) return null;
@@ -533,7 +532,7 @@ public sealed unsafe partial class CasterPass
         return new VkCastProg
         {
             Handle = got.Handle, Label = v.Label, Vs = new ShaderId(v.Shaders[0]), Fs = new ShaderId(v.Shaders[1]),
-            Opaques = v.Declares.Opaques.ToArray(), Bytes = v.BlockBytes, AtDither = At("uDither"), AtEnv = At("uEnvAlpha"),
+            Bytes = v.BlockBytes, AtDither = At("uDither"), AtEnv = At("uEnvAlpha"),
         };
     }
 
@@ -712,7 +711,7 @@ public sealed unsafe partial class CasterPass
     private static ulong VkRustCast(VkBackend vk, VkCastProg p)
     {
         if (p.RustDev == vk.Handle) return p.Rust;
-        p.Rust = AlloyRenderer.VkRustCastProg(vk, p.Vs, p.Fs, p.Opaques, p.Label);
+        p.Rust = RustHost.cxrs_alloy_colour_prog_add(vk.Handle, p.Handle);
         p.RustDev = vk.Handle;
         return p.Rust;
     }

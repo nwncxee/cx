@@ -399,9 +399,9 @@ public sealed unsafe partial class AlloyRenderer
         int n = 0;
         own[n++] = new ImageBinding(TextureSlots.GrassPush, g.Push, g.Clamp);
         own[n++] = new ImageBinding(TextureSlots.GrassGround, c.Tex2D, g.Clamp);
-        foreach (VkOpaque o in p.Opaques)
-            if (o.Set == 0 && o.Kind == VkBindKind.Sampled && !VkShadowMap(o.Name).IsNull && n < own.Length)
-                own[n++] = VkStandInOf(in o, c);
+        foreach (ref readonly RustAlloyPlanEntry e in p.Plan.AsSpan())
+            if (e.Class == RustAlloyPlanEntry.Sampled && !VkShadowMap(p.Opaques[e.Decl].Name).IsNull && n < own.Length)
+                own[n++] = VkStandInOf((VkStandInKind)e.StandIn, e.Binding, c);
         return n;
     }
 

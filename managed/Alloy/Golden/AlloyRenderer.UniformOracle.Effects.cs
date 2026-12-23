@@ -81,7 +81,7 @@ public sealed unsafe partial class AlloyRenderer
                  [("rain", e.Wx.Prog[0]), ("snow", e.Wx.Prog[1]), ("splashes", e.Wx.Prog[VkSplashProg]), ("weather motion", e.Wx.Motion), ("rain mesh", e.Wx.MeshState!.Prog[0]), ("snow mesh", e.Wx.MeshState.Prog[1]),
                   ("storm sky", e.Storm.SkyProg), ("storm bolts", e.Storm.BoltProg), ("particles", e.Part.Prog), ("particle motion", e.Part.Motion), ("halos", e.Halo.Prog), ("highlight glow", e.Glow.Prog),
                   ("mover motion", e.Mover.Prog), ("beams", e.Beam.Prog), ("highlight mask", e.Mask.Mask)])
-            OraclePlan(r, name, p!.Plan ??= VkBindPlan.Build(p.Opaques));
+            OraclePlan(r, name, p!);
         foreach ((string name, VkDefStage? s) in ((string, VkDefStage?)[])
                  [("weather cull", e.Wx.Cull), ("splash crowns", e.Wx.SplashPre), ("cover scatter", e.Surf.Scat), ("wetness", e.Surf.Int), ("shelter", e.Surf.Shel), ("noise", e.Surf.Noise), ("ripples", e.Surf.Rip),
                   ("snow field down", e.Surf.SnowDn), ("snow field blur", e.Surf.SnowBlur)])

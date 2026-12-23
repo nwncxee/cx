@@ -128,8 +128,4 @@ public static unsafe partial class RustHost
                                                            RustAlloyLightmapOut* output);
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
     internal static extern nuint cxrs_alloy_lightmap_abi_size(byte which);
-    /// <summary><c>cxrs_alloy_colour_prog_add</c> with a geometry stage (the bake's layer router).</summary>
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    internal static extern ulong cxrs_alloy_colour_prog_add_gs(nint dev, uint vs, uint gs, uint fs, RustAlloyPlanEntry* plan, nuint n,
-                                                               byte* label, nuint labelLen);
 }

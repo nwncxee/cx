@@ -25,7 +25,7 @@ public sealed unsafe partial class AlloyRenderer
             OracleDispatchPlan(r, "grass scatter", g.Scatter!);
             foreach ((string name, VkProg? p) in ((string, VkProg?)[])
                      [("grass cards", g.Cards), ("grass blades", g.Blades), ("grass card depth", g.CardDepth), ("grass blade depth", g.BladeDepth), ("grass card motion", g.CardMotion), ("grass blade motion", g.BladeMotion)])
-                OraclePlan(r, name, p!.Plan ??= VkBindPlan.Build(p.Opaques));
+                OraclePlan(r, name, p!);
         }
         var solver = new Dictionary<ProgOwned, VkDefStage>();
         for (ProgOwned slot = ProgOwned.MoverApply; slot <= ProgOwned.Bob; slot++)
@@ -35,7 +35,7 @@ public sealed unsafe partial class AlloyRenderer
         if (lm.Bake != null && lm.Enc != null)
         {
             VkLmLocs(lm, lm.Bake);
-            OraclePlan(r, "lightmap bake", lm.Bake.Plan ??= VkBindPlan.Build(lm.Bake.Opaques));
+            OraclePlan(r, "lightmap bake", lm.Bake);
             r.To.Say("plan", "lightmap encoder", string.Create(CultureInfo.InvariantCulture, $"u {lm.EncUbo:x}; t {lm.EncTex:x}; i {lm.EncImg:x}"));
         }
 
@@ -156,7 +156,7 @@ public sealed unsafe partial class AlloyRenderer
             // the bake packs a pass block of its own, the first thing it takes of the arena
             int at = (from + _vkc.Align - 1) / _vkc.Align * _vkc.Align;
             r.To.Block($"{name}, pass", _vkc.ArenaBytes.Slice(at, PassBytes));
-            int own = (step == 0 ? 0 : 2) + lm.Bake!.Plan!.Sampled.Count(e => e.Kind is VkSampledKind.TexUnit or VkSampledKind.Diffuse or VkSampledKind.CustomName);
+            int own = (step == 0 ? 0 : 2) + lm.Bake!.Plan.Count(e => e.Class == RustAlloyPlanEntry.Sampled && (VkSampledKind)e.Kind is VkSampledKind.TexUnit or VkSampledKind.Diffuse or VkSampledKind.CustomName);
             r.To.Say("own", name, OracleBinds(r, default, default, lm.Own.AsSpan(0, own), default));
         }
         r.To.Taps($"lightmap encode, {st.Name}", () => VkLmEncode(r.Cl, ref view, 3, 16, 32, 64, 48, 640));

@@ -1,11 +1,11 @@
 //! The colour programs Rust draws with, and the pipelines made of them.
 //!
-//! The shim still builds a colour program (`VkProg`: text resolution, translation, SPIR-V, the reflected loose block
-//! the shim fills) and owns its shader modules. It registers the program here once, cold, with the vertex and
-//! fragment modules and its [`PlanEntry`]s, and gets a [`ProgHandle`]. From then a Rust pass asks for the
+//! A colour program's texts and modules are [`crate::programs::graphics`]'s; the shim fills its loose block (`VkProg`). It has the program registered here once, cold ([`register`]),
+//! and gets a [`ProgHandle`]. From then a Rust pass asks for the
 //! program's pipeline under a [`PipeState`] (the vertex format, the targets, blend, depth and raster state: its
 //! variant and draw state), made on first ask and kept until the program is removed. Freeing the program
-//! (`VkProgFree`) removes it, destroying its pipelines; the modules stay the shim's.
+//! (`VkProgFree`) removes it, destroying its pipelines; the modules stay
+//! that table's, which frees them after.
 
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -16,8 +16,10 @@ use cx_vk::types::{
     VertexLayoutId,
 };
 
+use super::declared;
 use super::plan::{self, PlanEntry};
 use crate::device::PassDevice;
+use crate::programs::graphics;
 
 /// A registered program: its slot in the low word, its registration's serial in the high one (0 is none), so a
 /// handle outliving its program, or its device, finds nothing.
@@ -43,12 +45,12 @@ pub struct PipeState {
 /// One registered program.
 pub struct ColourProg {
     serial: u32,
-    vs: ShaderId,
+    pub(crate) vs: ShaderId,
     /// A geometry stage between them (the lightmap bake's), or null.
-    gs: ShaderId,
-    fs: ShaderId,
+    pub(crate) gs: ShaderId,
+    pub(crate) fs: ShaderId,
     plan: Vec<PlanEntry>,
-    label: String,
+    pub(crate) label: String,
     /// Made pipelines by state; a null id is a refused one, not asked again until the program is replaced.
     pipes: Vec<(PipeState, PipelineId)>,
 }
@@ -89,13 +91,13 @@ impl ColourState {
         }
     }
 
-    /// Registers a program built of `vs` and `fs` (the shim's modules) binding as `plan` says; its handle, or 0
+    /// Registers a program built of `vs` and `fs` (their owner's modules) binding as `plan` says; its handle, or 0
     /// when the plan holds what the bind cannot place or a module is null.
     pub fn add(&mut self, dev: &impl PassDevice, vs: ShaderId, fs: ShaderId, plan: &[PlanEntry], label: &str) -> ProgHandle {
         self.add_with(dev, vs, ShaderId(0), fs, plan, label)
     }
 
-    /// [`Self::add`] with a geometry stage `gs` (the shim's module too) between the two.
+    /// [`Self::add`] with a geometry stage `gs` (a module too) between the two.
     pub fn add_with(
         &mut self,
         dev: &impl PassDevice,
@@ -197,6 +199,15 @@ impl ColourState {
     pub fn count(&self) -> usize {
         self.progs.iter().filter(|p| p.is_some()).count()
     }
+}
+
+/// Registers program `h` of the table ([`crate::programs::graphics`]) with the plan of its declarations; 0 for one that is
+/// not held on `dev`, or has no vertex stage (a mesh program). Cold: once per program and device.
+pub fn register(dev: &impl PassDevice, h: graphics::Handle) -> ProgHandle {
+    // copied out, for the table's lock is taken alone
+    let read = graphics::with(dev, h, |v| (v.shaders, declared::build(&v.declares.opaques), String::from(v.label)));
+    let Some(([vs, fs, _, _, gs], plan, label)) = read else { return 0 };
+    COLOUR.lock().add_with(dev, vs, gs, fs, &plan, &label)
 }
 
 /// The lifetime owner: every colour program Rust draws, keyed by device. Lock order: this, then a pass's own

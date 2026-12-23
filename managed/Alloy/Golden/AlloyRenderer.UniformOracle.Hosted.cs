@@ -66,7 +66,7 @@ public sealed unsafe partial class AlloyRenderer
                 VkContentDress(p, OracleFeat, v, ContentPrograms.Epoch(OracleFeat), -1, -1);
                 if (v == ContentVariant.CasterLayer && p.Block.Length > 0) caster ??= p;
                 progs.Add((name, p));
-                OraclePlan(r, name, p.Plan!);
+                OraclePlan(r, name, p);
             }
         }
         foreach (OracleState st in OracleHostedStates)
@@ -114,7 +114,7 @@ public sealed unsafe partial class AlloyRenderer
             progs.Add(("sky, hosted", hosted));
         }
         r.To.Check.Expect(progs.Count == 2, "both skies build");
-        foreach ((string name, VkProg p) in progs) OraclePlan(r, name, p.Plan!);
+        foreach ((string name, VkProg p) in progs) OraclePlan(r, name, p);
         foreach (OracleState st in OracleHostedStates)
         {
             using UniformPins pins = OraclePins(r, st);
@@ -223,7 +223,7 @@ public sealed unsafe partial class AlloyRenderer
         r.To.Check.Expect(text != null, "the native sky has a text");
         if (text == null || OracleHostedProg(r, "sky, native", text, lit: false) is not { } p) return 0;
         VkStageAttach(p, stage, -1);
-        OraclePlan(r, "sky, native", p.Plan!);
+        OraclePlan(r, "sky, native", p);
         OracleDome(r, "sky, native, on", p);
         StageResources.Fail(stage, "the oracle stands it down", null);
         OracleDome(r, "sky, native, stood down", p);
@@ -268,7 +268,7 @@ public sealed unsafe partial class AlloyRenderer
         string renamed = shipped.Replace("uInvVp", "uMyInvVp", StringComparison.Ordinal);
         r.To.Check.Expect(renamed != shipped, "the shadow record's dispatch declares uInvVp");
         if (own == null) return;
-        OraclePlan(r, "author's unlit", own.Plan!);
+        OraclePlan(r, "author's unlit", own);
         VkDefStage? record = HostedFixture.Over(n => n == "cx_defshadow_cs" ? renamed : null, () => OracleDispatch(r, "author's shadow record", () => VkDefReflection(SlotPrograms.Dispatch(r.Vk, RustHost.PassDeferred, 0))));
         r.To.Check.Expect(record != null && record.Members.Any(m => m.Name == "uMyInvVp"), "the author's shadow record is the one that is built");
         foreach (OracleState st in OracleHostedStates)

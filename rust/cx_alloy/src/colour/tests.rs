@@ -48,10 +48,10 @@ fn the_plan_resolves_own_then_frame_then_stand_in() {
         e(2, class::STORAGE_IMAGE, decal::ALBEDO),
         e(6, class::STORAGE_IMAGE, decal::MATERIAL),
         e(7, class::STORAGE_IMAGE, decal::NORMAL),
-        PlanEntry { binding: 3, class: class::SAMPLED, kind: sampled::SUN_SHADOW, stand_in: 3, flags: FLAG_SHADOW },
-        PlanEntry { binding: 4, class: class::SAMPLED, kind: sampled::SUN_DYN_SHADOW, stand_in: 3, flags: FLAG_SHADOW },
-        PlanEntry { binding: 8, class: class::SAMPLED, kind: sampled::DIFFUSE, stand_in: 0, flags: 0 },
-        PlanEntry { binding: 9, class: class::SAMPLED, kind: sampled::DIFFUSE, stand_in: 1, flags: 0 },
+        PlanEntry { binding: 3, class: class::SAMPLED, kind: sampled::SUN_SHADOW, stand_in: 3, flags: FLAG_SHADOW, ..PlanEntry::default() },
+        PlanEntry { binding: 4, class: class::SAMPLED, kind: sampled::SUN_DYN_SHADOW, stand_in: 3, flags: FLAG_SHADOW, ..PlanEntry::default() },
+        PlanEntry { binding: 8, class: class::SAMPLED, kind: sampled::DIFFUSE, stand_in: 0, ..PlanEntry::default() },
+        PlanEntry { binding: 9, class: class::SAMPLED, kind: sampled::DIFFUSE, stand_in: 1, ..PlanEntry::default() },
     ];
     assert!(plan::usable(&plan));
     let t = table();

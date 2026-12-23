@@ -331,7 +331,7 @@ public sealed unsafe partial class AlloyRenderer
             DepthClear = WorldDepth.Clear, Compare = (byte)WorldDepth.NearerOrEqual,
             DepthCopied = c.DepthRead.IsNull ? (byte)0 : (byte)1,
         };
-        var reads = default(VkRustReads);
+        var reads = default(RustAlloyReads);
         if (ribbonCount > 0)
             VkAirStageGfx(vk, s.Ribbons, c, SsboSlots.AirRibbons, in view, in proj, now, viewport, near, far, ref pass,
                           AirScene.RibbonSegs * 2, ribbonCount, ref reads, out f.Ribbons);
@@ -490,7 +490,7 @@ public sealed unsafe partial class AlloyRenderer
     /// <paramref name="reads"/>; a block that did not fit leaves the list out.</summary>
     private static void VkAirStageGfx(VkBackend vk, VkAirGfxSlot g, VkColourState c, uint ssboBinding, in Matrix4x4 view,
                                       in Matrix4x4 proj, float now, int* viewport, float near, float far, ref int pass,
-                                      int vertsPerInst, int instCount, ref VkRustReads reads, out RustAlloyAirDraw d)
+                                      int vertsPerInst, int instCount, ref RustAlloyReads reads, out RustAlloyAirDraw d)
     {
         d = default;
         VkProg p = g.Prog!;
@@ -521,7 +521,7 @@ public sealed unsafe partial class AlloyRenderer
             Prog = VkRustProg(vk, p), Storage = new BufferBinding(ssboBinding, g.Buf), LooseAt = loose, LooseLen = p.Block.Length,
             Verts = vertsPerInst, Insts = instCount, React = p.React ? (byte)1 : (byte)0,
         };
-        VkRustRead(p, ref reads);
+        reads.Add(in p.Reads);
     }
 
     private static bool VkAirDustBlocks(VkAirState s, VkDefStage st, in Vector4 windDir, in Vector4 boundsXY,
@@ -556,9 +556,9 @@ public sealed unsafe partial class AlloyRenderer
         BufferBinding[] ubo = s.LiftUbo, ssbo = s.LiftSsbo;
         ImageBinding[] sampled = s.LiftSampled;
         int nu = 0, ns = 0, nt = 0;
-        foreach (VkOpaque o in p.Opaques)
+        foreach (ref readonly RustAlloyPlanEntry e in p.Plan.AsSpan())
         {
-            if (o.Set != 0) continue;
+            VkOpaque o = p.Opaques[e.Decl];
             switch (o.Kind)
             {
                 case VkBindKind.UniformBlock:
@@ -573,7 +573,7 @@ public sealed unsafe partial class AlloyRenderer
                     sampled[nt++] = o.Name == "uAirDust" ? new ImageBinding(o.Binding, s.DustLo, c.Raw)
                                  : o.Name == "uAirDepth" ? new ImageBinding(o.Binding, s.DustDepth, c.Raw)
                                  : (o.Name == "uGbDepth" || o.Binding == TextureSlots.GbufDepth) ? new ImageBinding(o.Binding, depthTex, c.Raw)
-                                 : VkSampled(o, c, 0);
+                                 : VkSampled(in e, p.Opaques, c, 0);
                     break;
             }
         }
@@ -588,9 +588,9 @@ public sealed unsafe partial class AlloyRenderer
         BufferBinding[] ubo = s.MarchUbo, ssbo = s.MarchSsbo;
         ImageBinding[] sampled = s.MarchSampled, images = s.MarchImages;
         int nu = 0, ns = 0, nt = 0, ni = 0;
-        foreach (VkOpaque o in st.Opaques)
+        foreach (ref readonly RustAlloyPlanEntry e in st.Declared.AsSpan())
         {
-            if (o.Set != 0) continue;
+            VkOpaque o = st.Opaques[e.Decl];
             switch (o.Kind)
             {
                 case VkBindKind.UniformBlock:
@@ -616,7 +616,7 @@ public sealed unsafe partial class AlloyRenderer
                 default:
                     sampled[nt++] = o.Name == "uAirNoise" ? new ImageBinding(o.Binding, s.AirNoise, s.AirNoiseSamp)
                                  : o.Binding == TextureSlots.GbufDepth ? new ImageBinding(o.Binding, depthTex)
-                                 : VkSampled(o, c, 0);
+                                 : VkSampled(in e, st.Opaques, c, 0);
                     break;
             }
         }

@@ -186,7 +186,7 @@ fn bake_plan() -> Vec<PlanEntry> {
     vec![
         PlanEntry { binding: 5, class: class::UBO, kind: ubo::LOOSE, ..PlanEntry::default() },
         PlanEntry { binding: 6, class: class::UBO, kind: ubo::PASS, ..PlanEntry::default() },
-        PlanEntry { binding: 3, class: class::SAMPLED, kind: sampled::TEX_UNIT, stand_in: 0, flags: 0 },
+        PlanEntry { binding: 3, class: class::SAMPLED, kind: sampled::TEX_UNIT, ..PlanEntry::default() },
     ]
 }
 

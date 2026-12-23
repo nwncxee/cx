@@ -376,18 +376,24 @@ public sealed unsafe partial class AlloyRenderer
     }
 
     /// <summary>What <paramref name="p"/>'s declarations were resolved to: each slot's kind, and a sampler's stand-in.</summary>
-    private static void OraclePlan(OracleRun r, string name, VkBindPlan p)
+    private static void OraclePlan(OracleRun r, string name, VkProg p)
     {
         var sb = new StringBuilder();
-        foreach (VkUboEntry e in p.Ubos) sb.Append(CultureInfo.InvariantCulture, $"u{e.Binding}={e.Kind}; ");
-        foreach (VkSsboEntry e in p.Ssbos) sb.Append(CultureInfo.InvariantCulture, $"s{e.Binding}={e.Kind}; ");
-        foreach (VkSampledEntry e in p.Sampled) sb.Append(OracleEntry(in e));
-        foreach (VkStorageImageEntry e in p.Images) sb.Append(CultureInfo.InvariantCulture, $"i{e.Binding}={e.Image}; ");
+        RustAlloyPlanEntry[] Of(byte c) => Array.FindAll(p.Plan, e => e.Class == c);
+        foreach (RustAlloyPlanEntry e in Of(RustAlloyPlanEntry.Uniform)) sb.Append(CultureInfo.InvariantCulture, $"u{e.Binding}={(VkUboKind)e.Kind}; ");
+        foreach (RustAlloyPlanEntry e in Of(RustAlloyPlanEntry.Storage)) sb.Append(CultureInfo.InvariantCulture, $"s{e.Binding}={(VkSsboKind)e.Kind}; ");
+        foreach (RustAlloyPlanEntry e in Of(RustAlloyPlanEntry.Sampled)) sb.Append(OracleEntry(in e, p.Opaques));
+        foreach (RustAlloyPlanEntry e in Of(RustAlloyPlanEntry.Image)) sb.Append(CultureInfo.InvariantCulture, $"i{e.Binding}={(DecalImage)e.Kind}; ");
         r.To.Say("plan", name, sb.Length == 0 ? "nothing" : sb.ToString(0, sb.Length - 2));
     }
 
-    private static string OracleEntry(in VkSampledEntry e)
-        => string.Create(CultureInfo.InvariantCulture, $"t{e.Binding}={e.Kind}{(e.Unit != 0 ? $" {e.Unit}" : "")}{(e.Name.Length > 0 ? " " + e.Name : "")} or {e.StandIn}{(e.ShadowSampler ? " compared" : "")}; ");
+    private static string OracleEntry(in RustAlloyPlanEntry e, VkOpaque[] declared)
+    {
+        string unit = e.Unit != 0 ? string.Create(CultureInfo.InvariantCulture, $" {e.Unit}") : "";
+        string name = (VkSampledKind)e.Kind == VkSampledKind.CustomName ? " " + declared[e.Decl].Name : "";
+        string compared = (e.Flags & RustAlloyPlanEntry.Shadow) != 0 ? " compared" : "";
+        return string.Create(CultureInfo.InvariantCulture, $"t{e.Binding}={(VkSampledKind)e.Kind}{unit}{name} or {(VkStandInKind)e.StandIn}{compared}; ");
+    }
 
     // --- the programs the world is drawn with
 
@@ -404,7 +410,7 @@ public sealed unsafe partial class AlloyRenderer
             r.To.Check.Expect(p != null, $"world program {id} builds");
             if (p == null) continue;
             progs.Add((id.ToString(), p));
-            OraclePlan(r, id.ToString(), p.Plan!);
+            OraclePlan(r, id.ToString(), p);
         }
         foreach (OracleState st in OracleStates)
         {
@@ -452,7 +458,7 @@ public sealed unsafe partial class AlloyRenderer
     private static void OracleFrameBinds(OracleRun r, string name)
     {
         VkColourState s = _vkc;
-        var all = new VkRustReads { Ubo = uint.MaxValue, Ssbo = uint.MaxValue, Sampled = (1ul << Enum.GetValues<VkSampledKind>().Length) - 1, Images = true };
+        var all = new RustAlloyReads { Ubo = uint.MaxValue, Ssbo = uint.MaxValue, Sampled = (1ul << Enum.GetValues<VkSampledKind>().Length) - 1, Images = 1 };
         VkRustBinds(s, in all, r.Pass = VkArenaPass(), VkEngine(), s.Slots, out RustAlloyFrameBinds t);
         r.To.Say("frame", name, OracleKinds(r, ref t));
         VkRustCasterBinds(out t);

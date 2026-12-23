@@ -64,15 +64,6 @@ public sealed unsafe partial class AlloyRenderer
 
     private const int DecalTargets = 4;
 
-    /// <summary>The layer image a stage's storage image <paramref name="name"/> reads.</summary>
-    internal static DecalImage DecalImageOf(string name) => name switch
-    {
-        "uDecalSurf" => DecalImage.Depths,
-        "uDecalNrm" => DecalImage.Normal,
-        "uDecalPbr" => DecalImage.Material,
-        _ => DecalImage.Albedo,
-    };
-
     /// <summary>Image <paramref name="k"/> of the layer as a bind sees it: the real one once the writer has filled
     /// it, and the one-texel stand-in while the writer is drawing into it or when the pass stood down -- both of
     /// which the stage reads as "no decal here".</summary>
@@ -368,7 +359,14 @@ public sealed unsafe partial class AlloyRenderer
 
         // what each name the lit stage declares is bound to
         static (uint, uint, uint, uint) Bound(VkColourState s)
-            => (VkDecalImage(DecalImageOf("uDecalLayer"), s).Value, VkDecalImage(DecalImageOf("uDecalSurf"), s).Value,
-                VkDecalImage(DecalImageOf("uDecalNrm"), s).Value, VkDecalImage(DecalImageOf("uDecalPbr"), s).Value);
+        {
+            VkProgramText t = RustHost.GlslPair("void main() { gl_Position = vec4(0.0); }",
+                "layout(rgba8, binding = 0) uniform readonly image2D uDecalLayer;\nlayout(rgba8, binding = 1) uniform readonly image2D uDecalSurf;\n"
+                + "layout(rgba8, binding = 2) uniform readonly image2D uDecalNrm;\nlayout(rgba8, binding = 3) uniform readonly image2D uDecalPbr;\n"
+                + "void main() { }", new Dictionary<string, uint>());
+            uint At(string name) => Array.FindIndex(t.Plan, e => t.Opaques[e.Decl].Name == name) is >= 0 and int k
+                ? VkDecalImage((DecalImage)t.Plan[k].Kind, s).Value : uint.MaxValue;
+            return (At("uDecalLayer"), At("uDecalSurf"), At("uDecalNrm"), At("uDecalPbr"));
+        }
     }
 }

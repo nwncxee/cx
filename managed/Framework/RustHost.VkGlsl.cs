@@ -303,6 +303,14 @@ public static unsafe partial class RustHost
             for (int i = 0; i < initCount && pos < packed.Length; i++)
                 r.Initializers.Add(ReadPackStr(packed, ref pos));
         }
+        int reads = Unsafe.SizeOf<RustAlloyReads>();
+        if (pos + reads + 4 <= packed.Length)
+        {
+            r.Reads = MemoryMarshal.Read<RustAlloyReads>(packed.AsSpan(pos));
+            pos += reads;
+            int len = (int)ReadPackU32(packed, ref pos) * Unsafe.SizeOf<RustAlloyPlanEntry>();
+            if (len <= packed.Length - pos) r.Plan = MemoryMarshal.Cast<byte, RustAlloyPlanEntry>(packed.AsSpan(pos, len)).ToArray();
+        }
         return r;
     }
 
