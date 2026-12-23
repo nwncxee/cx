@@ -48,6 +48,28 @@ public sealed unsafe partial class AlloyRenderer
             OracleFluidWater(r, st, solver);
             if (lm.Bake != null && lm.Enc != null) OracleLightmap(r, st, lm);
         }
+        OracleFluidAsked(r);
+    }
+
+    /// <summary>With the player's own switch off, a material that asks turns its water into the fluid: the surface and the
+    /// frame's resources as under the switch. With none asking, the frame has no fluid to read.</summary>
+    private static void OracleFluidAsked(OracleRun r)
+    {
+        foreach (bool asked in (bool[])[true, false])
+        {
+            OracleState st = OracleStates[0] with { Name = asked ? "asked for" : "not asked for" };
+            using UniformPins pins = OraclePins(r, st);
+            FluidWater.UniformOracleAsk(pins, asked);
+            VkArenaRewind();
+            r.To.Check.Expect(FluidWater.Active == asked, $"the simulation runs only for the material that asks ({asked})");
+            // the world drew before the water: a pass given up here must not take the frame's own block with it
+            StagePass(r.Viewport, OracleNear, OracleFar);
+            r.To.Check.Expect(VkArenaPass() >= 0, "the frame's pass block is staged");
+            if (asked) OracleFluidSurface(r, st);
+            r.Cl.TakePending();
+            VkArenaRewind();
+            OracleFrameBinds(r, st.Name);
+        }
     }
 
     private static void OracleGrass(OracleRun r, OracleState st, VkGrassState g)
@@ -91,17 +113,7 @@ public sealed unsafe partial class AlloyRenderer
         if (st.Full)
             (s.PartsBuf, s.CmdBuf, s.BobInBuf, s.BobDevBuf, s.WallSlice, s.SolidDep) =
                 (OracleBuffer(vk, "fluid parts"), OracleBuffer(vk, "fluid commands"), OracleBuffer(vk, "fluid bobs"), OracleBuffer(vk, "fluid bobs answered"), OracleImage(vk, "fluid wall slice"), OracleImage(vk, "fluid solid depth"));
-        r.To.Check.Expect(VkFluidWaterProgramEnsure(vk, r.Log), "the fluid water program builds");
-        var flowMap = new ImageBinding(TextureSlots.FluidFlowMap, OracleImage(vk, "flow map"), OracleSampler(vk, "flow map"));
-        FluidDraw[] draws =
-        [
-            new() { Count = 6, Tex = OracleTexA, Tune = new(1f, 1f, 0f, 0f), Matter = FluidWater.WaterMatter },
-            new() { First = 6, Count = 6, Tex = OracleTexB, Flow = UniformPins.Vec4(1), Tune = UniformPins.Vec4(2), Matter = UniformPins.Vec4(3), FlowMap = flowMap },
-            new() { First = 12, Count = 3, Tex = OracleTexB, Flow = UniformPins.Vec4(1), Tune = UniformPins.Vec4(2), Matter = UniformPins.Vec4(3), FlowMap = flowMap },
-            new() { First = 15, Count = 3, Tex = OracleTexParked, Tune = new(1f, 1f, 0f, 0f), Matter = FluidWater.WaterMatter },
-        ];
-        foreach (bool falls in (bool[])[false, true])
-            OracleGathered(r, $"fluid {(falls ? "falls" : "water")}, {st.Name}", s.WaterProg!, () => VkFluidWaterDraws(r.Cl, c, s, s.WaterProg!, in vp, r.Viewport, OracleNear, OracleFar, draws, falls));
+        OracleFluidSurface(r, st);
         r.Cl.TakePending();
         if (st.Full)
         {
@@ -129,6 +141,26 @@ public sealed unsafe partial class AlloyRenderer
                     default: VkFluidBindCompute(cl, cs, s, c, 512, 1024, a, b); break;
                 }
             });
+    }
+
+    /// <summary>The water's own draws, and its falls'.</summary>
+    private static void OracleFluidSurface(OracleRun r, OracleState st)
+    {
+        VkFluidWaterState s = _vkFluid;
+        VkColourState c = _vkc;
+        VkBackend vk = r.Vk;
+        Matrix4x4 vp = r.Vp;
+        r.To.Check.Expect(VkFluidWaterProgramEnsure(vk, r.Log), "the fluid water program builds");
+        var flowMap = new ImageBinding(TextureSlots.FluidFlowMap, OracleImage(vk, "flow map"), OracleSampler(vk, "flow map"));
+        FluidDraw[] draws =
+        [
+            new() { Count = 6, Tex = OracleTexA, Tune = new(1f, 1f, 0f, 0f), Matter = FluidWater.WaterMatter },
+            new() { First = 6, Count = 6, Tex = OracleTexB, Flow = UniformPins.Vec4(1), Tune = UniformPins.Vec4(2), Matter = UniformPins.Vec4(3), FlowMap = flowMap },
+            new() { First = 12, Count = 3, Tex = OracleTexB, Flow = UniformPins.Vec4(1), Tune = UniformPins.Vec4(2), Matter = UniformPins.Vec4(3), FlowMap = flowMap },
+            new() { First = 15, Count = 3, Tex = OracleTexParked, Tune = new(1f, 1f, 0f, 0f), Matter = FluidWater.WaterMatter },
+        ];
+        foreach (bool falls in (bool[])[false, true])
+            OracleGathered(r, $"fluid {(falls ? "falls" : "water")}, {st.Name}", s.WaterProg!, () => VkFluidWaterDraws(r.Cl, c, s, s.WaterProg!, in vp, r.Viewport, OracleNear, OracleFar, draws, falls));
     }
 
     private static bool OracleLens(OracleRun r, OracleState st, VkFluidWaterState s, VkColourState c, Vector3 right, Vector3 up)

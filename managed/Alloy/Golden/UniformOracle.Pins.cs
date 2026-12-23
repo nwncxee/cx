@@ -276,8 +276,20 @@ internal static unsafe partial class MotionVectors
 
 internal static unsafe partial class FluidWater
 {
-    /// <summary>What the lens reads of the camera's own water: half under it, or dry.</summary>
+    /// <summary>What the lens reads of the camera's own water: half under it, or dry; and the texture that water's colour is the
+    /// average of, there or not.</summary>
     internal static void UniformOraclePins(UniformPins p, bool on)
-        => p.Hold((_s.CamWaterZ, _s.CamLensWet, _s.CamOverWater, _s.CamSubmergeFrac), v => (_s.CamWaterZ, _s.CamLensWet, _s.CamOverWater, _s.CamSubmergeFrac) = v,
-                  on ? (1.75f, 0.375f, true, 0.625f) : (0f, 0f, false, 0f));
+    {
+        p.Hold((_s.CamWaterZ, _s.CamLensWet, _s.CamOverWater, _s.CamSubmergeFrac), v => (_s.CamWaterZ, _s.CamLensWet, _s.CamOverWater, _s.CamSubmergeFrac) = v,
+               on ? (1.75f, 0.375f, true, 0.625f) : (0f, 0f, false, 0f));
+        p.Hold(_s.CamDiffuse, v => _s.CamDiffuse = v, on ? Db.TexRegistry.UniformOracleTexture(p, new Vector3(0.25f, 0.5f, 0.75f)) : default);
+    }
+
+    /// <summary>The simulation off for every water but the one whose own material asks for it, which did
+    /// (<paramref name="asked"/>) or did not.</summary>
+    internal static void UniformOracleAsk(UniformPins p, bool asked)
+    {
+        p.Hold(Water.Fluid.V, Water.Fluid.SetTransient, false);
+        p.Hold(_s.AskHold, v => _s.AskHold = v, asked ? 1 : 0);
+    }
 }
