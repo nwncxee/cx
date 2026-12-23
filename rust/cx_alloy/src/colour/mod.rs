@@ -1,5 +1,5 @@
 //! The colour-pass machinery a Rust pass draws world geometry with: the shim's colour programs and their
-//! pipelines ([`program`]), the frame's uniform arena ([`arena`]), the shared bind plan and the frame's
+//! pipelines ([`program`]), the frame's uniform arena ([`crate::frame::arena`]), the shared bind plan and the frame's
 //! resources ([`plan`]), and the draw recorder ([`draw`]).
 //!
 //! # What stays in the shim, and the seam
@@ -15,8 +15,8 @@
 //!   with the kinds that call's programs read (`AlloyRenderer.VkRustBinds`), and resolves what only a draw knows
 //!   (its engine texture units, its diffuse, a page by name, a hosted stage's images) into the draw's [`Own`]
 //!   lists. Both cross with the one record call: no crossing per draw.
-//! - **Arena.** The bytes and the buffer stay the shim's (C# passes stage into them too); a call borrows them
-//!   ([`ArenaView`]) and answers how far it staged.
+//! - **Arena.** The bytes, the buffer and its rules are Rust's ([`crate::frame::arena`]); the shim's own fills append to
+//!   it too, through the head it is lent. A record names where the range it uploads starts, and stages past it.
 //!
 //! # Drawing with it (the how-to)
 //!
@@ -36,8 +36,8 @@
 //!
 //! The shim's side (`AlloyRenderer.VkRustColour.cs`): `VkRustProg` registers each program it hands over,
 //! `VkRustRead` gathers what the call's programs read, `VkRustStage` stages the pass and engine blocks before the
-//! arena is lent, `VkRustBinds` fills [`FrameBinds`] and `VkRustOwn` lists a draw's own images. The bridge lends
-//! the arena as [`ArenaView`] from the `ArenaUsed` it had before staging, and writes `used` back.
+//! arena is lent, `VkRustBinds` fills [`FrameBinds`] and `VkRustOwn` lists a draw's own images. The bridge hands
+//! a record the arena's end as it was before staging, where the record's upload starts.
 //!
 //! **Porting the layered caster loop** (`CasterPass.Vk.cs` `VkDrawLayered`/`VkCastBind`): one render pass per
 //! view chunk, opened with [`Recorder::open`] with no colours and the shadow array's depth at layer `-1` (every
@@ -52,7 +52,6 @@
 //! gather dispatch that fills those buffers must be recorded before the render pass opens (it is a compute
 //! dispatch), so the chunk loop stays one Rust record per chunk, or the gather moves into the same record.
 
-pub mod arena;
 pub mod draw;
 pub mod plan;
 pub mod program;
@@ -60,7 +59,7 @@ pub mod program;
 #[cfg(test)]
 mod tests;
 
-pub use arena::{Arena, ArenaView};
+pub use crate::frame::arena::Arena;
 pub use draw::{Draw, Recorder};
 pub use plan::{FrameBinds, Missing, Own, PlanEntry, SetScratch};
 pub use program::{COLOUR, ColourState, PipeState, ProgHandle};

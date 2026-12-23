@@ -81,7 +81,7 @@ pub struct AirFrame {
     pub _pad: [u8; 5],
 }
 
-/// What a record answers (C# mirror `RustAlloyAirOut`, 16 bytes).
+/// What a record answers (C# mirror `RustAlloyAirOut`, 12 bytes).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Pod, Zeroable)]
 #[repr(C)]
 pub struct AirOut {
@@ -95,8 +95,6 @@ pub struct AirOut {
     pub drawn: i32,
     /// The bytes pending for `cxrs_alloy_take`.
     pub bytes: i32,
-    /// The arena's end after the call, for the shim's `ArenaUsed`.
-    pub used: i32,
 }
 
 /// The march's and the lift's bindings as the shim filled them.
@@ -180,7 +178,6 @@ impl AirState {
                 Some(p) => Some(p),
                 None => {
                     out.status = status::NEED_PROGRAMS;
-                    out.used = arena.used() as i32;
                     return;
                 }
             },
@@ -192,7 +189,6 @@ impl AirState {
         let parts = ready(colours, dev, f, &f.parts, binds, arena);
         let each = |r: &Option<_>, d: &AirDraw| if r.is_some() { d.insts } else { 0 };
         let st = steps(dust.is_some(), each(&ribbons, &f.ribbons), each(&parts, &f.parts));
-        out.used = arena.used() as i32;
         if st == 0 {
             out.status = status::IDLE;
             return;

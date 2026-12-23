@@ -17,7 +17,7 @@ public sealed unsafe partial class AlloyRenderer
         len = bytes.Length;
         if (len == 0) return -1;
         int at = VkArena(bytes);
-        if (at >= 0) cl.UpdateBuffer(s.Arena, at, s.ArenaBytes.AsSpan(at, (len + 3) & ~3));
+        if (at >= 0) cl.UpdateBuffer(s.Arena, at, s.ArenaBytes.Slice(at, (len + 3) & ~3));
         return at;
     }
 
@@ -30,7 +30,7 @@ public sealed unsafe partial class AlloyRenderer
         len = EngineBytes;
         bool fresh = s.EngineAt == -1;
         int at = VkEngine();
-        if (at >= 0 && fresh) cl.UpdateBuffer(s.Arena, at, s.ArenaBytes.AsSpan(at, (len + 3) & ~3));
+        if (at >= 0 && fresh) cl.UpdateBuffer(s.Arena, at, s.ArenaBytes.Slice(at, (len + 3) & ~3));
         return at;
     }
 

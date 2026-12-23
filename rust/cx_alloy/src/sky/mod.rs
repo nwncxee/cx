@@ -78,7 +78,7 @@ pub struct SkyDome {
     pub _pad1: i32,
 }
 
-/// What a record answers (C# mirror `RustAlloySkyPassOut`, 20 bytes).
+/// What a record answers (C# mirror `RustAlloySkyPassOut`, 16 bytes).
 #[derive(Clone, Copy, Debug, Default, Pod, Zeroable)]
 #[repr(C)]
 pub struct SkyOut {
@@ -90,8 +90,6 @@ pub struct SkyOut {
     pub sat_out: i32,
     /// The bytes pending for `cxrs_alloy_take`.
     pub bytes: i32,
-    /// The arena's end after the call, for the shim's `ArenaUsed`.
-    pub used: i32,
 }
 
 /// Everything one call hands over besides the frame and the arena.
@@ -232,7 +230,6 @@ impl SkyState {
         let sat = sat_out + self.ready.len() as i32 - drawn;
         self.sat_out += sat as u64;
         out.sat_out = sat;
-        out.used = arena.used() as i32;
         out.status = match bytes {
             None => {
                 global_always("AlloyRenderer: the Vulkan sky's recording was refused (logged above) -- the sky is NOT DRAWN");

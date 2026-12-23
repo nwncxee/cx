@@ -88,7 +88,7 @@ public sealed unsafe partial class AlloyRenderer
         (r.Rect[2], r.Rect[3]) = (OracleW, OracleH);
         vk.Fake!.Program = got => OracleView(r, got);
         using var pins = new UniformPins();
-        pins.Hold(_vkc, v => _vkc = v, new VkColourState { Dev = vk, Align = Math.Max(vk.UniformAlign, 16) });
+        pins.Hold(_vkc, v => _vkc = v, new VkColourState { Dev = vk });
         pins.Hold(_frameSeq, v => _frameSeq = v, OracleFrame);
         pins.Hold(HeldInputs.S.Clock, v => HeldInputs.S.Clock = v, 17.25f);
         try
@@ -411,8 +411,8 @@ public sealed unsafe partial class AlloyRenderer
             using UniformPins pins = OraclePins(r, st);
             VkArenaRewind();
             foreach ((string name, VkProg p) in progs) OracleWorldBind(r, $"{name}, {st.Name}", p);
-            r.To.Block($"pass block, {st.Name}", _vkc.ArenaBytes.AsSpan(Math.Max(_vkc.PassAt, 0), PassBytes));
-            r.To.Block($"engine block, {st.Name}", _vkc.ArenaBytes.AsSpan(Math.Max(VkEngine(), 0), EngineBytes));
+            r.To.Block($"pass block, {st.Name}", _vkc.ArenaBytes.Slice(Math.Max(_vkc.PassAt, 0), PassBytes));
+            r.To.Block($"engine block, {st.Name}", _vkc.ArenaBytes.Slice(Math.Max(VkEngine(), 0), EngineBytes));
             OracleFrameBinds(r, st.Name);
         }
     }

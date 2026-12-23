@@ -13,6 +13,7 @@ pub mod draw_recipe;
 pub mod emitter_pool;
 pub mod fluid_hull;
 pub mod fluid_water;
+pub mod frame_arena;
 pub mod hit_grid;
 pub mod lightmap_pack;
 pub mod mesh_arena;

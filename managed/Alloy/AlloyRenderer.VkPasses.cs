@@ -583,8 +583,7 @@ public sealed unsafe partial class AlloyRenderer
                                     int rust = 0)
     {
         VkColourState s = _vkc;
-        int len = (s.ArenaUsed - arena0 + 3) & ~3;
-        if (len > 0) cl.UpdateBuffer(s.Arena, arena0, s.ArenaBytes.AsSpan(arena0, Math.Min(len, ArenaCap - arena0)));
+        VkArenaUpload(cl, arena0);
         if (writesDepth && rp.HasDepth && rp.Depth.Image == s.Depth) s.Snapshot.Wrote();
         if (rp.HasDepth && rp.Depth.Image == s.Depth) s.WorldPasses++;
         cl.BeginRenderPass(in rp);

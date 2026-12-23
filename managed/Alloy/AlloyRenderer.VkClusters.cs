@@ -90,8 +90,7 @@ public sealed unsafe partial class AlloyRenderer
         int arena0 = s.ArenaUsed;
         int loose = VkClusterBlock(b, in t);
         if (loose < 0) return;
-        int len = (s.ArenaUsed - arena0 + 3) & ~3;
-        if (len > 0) cl.UpdateBuffer(s.Arena, arena0, s.ArenaBytes.AsSpan(arena0, Math.Min(len, ArenaCap - arena0)));
+        VkArenaUpload(cl, arena0);
         VkClusterRecord(cl, new BufferBinding(UboSlots.Loose, s.Arena, loose, b.Block.Length), VkDeferredLights(),
                         spheres, CasterPass.CubeDynSphereGen);
     }

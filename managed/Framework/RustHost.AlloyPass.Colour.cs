@@ -47,17 +47,6 @@ internal struct RustAlloyFrameBinds
     private uint _pad;
 }
 
-/// <summary>The frame's uniform arena lent to one record, matching <c>cx_alloy::colour::ArenaView</c> (32 bytes):
-/// the record stages its blocks from <c>Used</c> and uploads <c>[From, Used)</c>; <c>Used</c> comes back past them.</summary>
-[StructLayout(LayoutKind.Sequential)]
-internal unsafe struct RustAlloyArena
-{
-    public byte* Bytes;
-    public int Cap, From, Used, Align;
-    public BufferId Buffer;
-    private uint _pad;
-}
-
 /// <summary>The colour machinery's exports (<c>rust/cx_ffi/src/alloy/pass_colour.rs</c>). Game thread only.</summary>
 public static unsafe partial class RustHost
 {

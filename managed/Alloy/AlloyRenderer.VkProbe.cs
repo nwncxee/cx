@@ -95,7 +95,7 @@ public sealed unsafe partial class AlloyRenderer
 
             if (vk.UnderHold)
             {
-                if (ArenaCap - c.ArenaUsed < VkProbeArenaNeed) return;
+                if (c.ArenaHead->Cap - c.ArenaUsed < VkProbeArenaNeed) return;
                 VkProbeCaptureAll(vk, cl, c, s, far, log);
                 return;
             }
@@ -109,7 +109,7 @@ public sealed unsafe partial class AlloyRenderer
 
         if (s.SliceFace < VkProbeFaceCount)
         {
-            if (ArenaCap - c.ArenaUsed < VkProbeFaceArenaNeed) return;
+            if (c.ArenaHead->Cap - c.ArenaUsed < VkProbeFaceArenaNeed) return;
             int f = s.SliceFace;
             if (!VkProbeCaptureFace(vk, cl, c, s, f, s.SliceOrigin, s.SliceFar, log))
             {

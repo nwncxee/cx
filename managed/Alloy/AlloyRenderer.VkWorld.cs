@@ -103,10 +103,8 @@ public sealed unsafe partial class AlloyRenderer
     /// their next reader.</summary>
     private static void VkWorldAbandon(int arena0)
     {
-        VkColourState s = _vkc;
         _vkWorld.Collecting = false;
-        if (s.PassAt >= arena0) s.PassAt = -1;
-        if (s.EngineAt >= arena0) s.EngineAt = -1;
+        VkArenaAbandon(arena0);
     }
 
     /// <summary>Batch <paramref name="g"/> joins the pass being gathered, its program staged and listed as a new bind
@@ -431,7 +429,6 @@ public sealed unsafe partial class AlloyRenderer
         fixed (BufferBinding* pst = k.Storage)
         fixed (int* pc = counts, pbase = bases)
         fixed (nint* po = offsets)
-        fixed (byte* pa = s.ArenaBytes)
         {
             var lists = new RustAlloyWorldLists
             {
@@ -439,9 +436,7 @@ public sealed unsafe partial class AlloyRenderer
                 NBatches = k.NBatches, NBinds = k.NBinds, NSampled = k.NSampled, NImages = k.NImages, NDraws = Math.Min(counts.Length, Math.Min(bases.Length, offsets.Length)),
                 NStorage = k.NStorage,
             };
-            var arena = new RustAlloyArena { Bytes = pa, Cap = ArenaCap, From = arena0, Used = s.ArenaUsed, Align = s.Align, Buffer = s.Arena };
-            rec = RustHost.cxrs_alloy_world_record(s.Dev.Handle, &f, &lists, &binds, &arena, &o);
-            s.ArenaUsed = arena.Used;
+            rec = RustHost.cxrs_alloy_world_record(s.Dev.Handle, &f, &lists, &binds, arena0, &o);
         }
         VkWorldSettle(k, s);
         if (rec != RustHost.PassRecorded)

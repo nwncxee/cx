@@ -36,13 +36,13 @@ internal struct RustAlloySkyDome
     private int _p2;
 }
 
-/// <summary>What a sky record answers, matching <c>cx_alloy::sky::SkyOut</c> (20 bytes).</summary>
+/// <summary>What a sky record answers, matching <c>cx_alloy::sky::SkyOut</c> (16 bytes).</summary>
 [StructLayout(LayoutKind.Sequential)]
 internal struct RustAlloySkyPassOut
 {
     public byte Status;
     private byte _p0, _p1, _p2;
-    public int Drawn, SatOut, Bytes, Used;
+    public int Drawn, SatOut, Bytes;
 }
 
 /// <summary>The lists one sky record reads, matching <c>cx_ffi::alloy::pass_sky::SkyLists</c> (48 bytes).</summary>
@@ -63,7 +63,7 @@ public static unsafe partial class RustHost
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     internal static extern byte cxrs_alloy_sky_record(nint dev, RustAlloySkyPassFrame* frame, RustAlloySkyPassLists* lists,
-                                                      RustAlloyFrameBinds* binds, RustAlloyArena* arena, RustAlloySkyPassOut* output);
+                                                      RustAlloyFrameBinds* binds, int arenaFrom, RustAlloySkyPassOut* output);
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
     internal static extern nuint cxrs_alloy_sky_abi_size(byte which);
 }

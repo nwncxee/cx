@@ -329,7 +329,7 @@ public sealed unsafe partial class AlloyRenderer
         Say("the pass block, staged anew by its writer", $"{before} {VkArenaPass()} {VkArenaPass()}");
         VkProbeState probe = _vkProbe;
         probe.View.Mips = 4;
-        Say("the pass block, the probe remade", $"{VkArenaPass()} mips {BitConverter.ToSingle(s.ArenaBytes, s.PassAt + PbProbeMips).ToString("R", CultureInfo.InvariantCulture)}");
+        Say("the pass block, the probe remade", $"{VkArenaPass()} mips {BitConverter.ToSingle(s.ArenaBytes[(s.PassAt + PbProbeMips)..]).ToString("R", CultureInfo.InvariantCulture)}");
         Say("the engine block twice", $"{VkEngine()} {VkEngine()}");
         int mark = s.ArenaUsed;
         VkWorldAbandon(mark);

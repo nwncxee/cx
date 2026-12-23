@@ -81,6 +81,8 @@ fn batch(bind: i32, start: i32, len: i32, targets: u8) -> WorldBatch {
 struct Run {
     out: WorldOut,
     words: Vec<u64>,
+    /// The arena's end after the record.
+    used: usize,
 }
 
 /// The draw table: slot k has count 3 + k, byte offset 2 * (10 + k), base vertex 100 + k.
@@ -121,7 +123,7 @@ fn run_with(
     if out.bytes > 0 {
         assert!(encoded::take(bytemuck::cast_slice_mut(&mut words)));
     }
-    Run { out, words }
+    Run { out, words, used: arena.used() }
 }
 
 fn cmds(words: &[u64]) -> Vec<Cmd<'_>> {
@@ -141,7 +143,7 @@ fn a_prepass_records_its_batches_in_one_pass_after_the_arena_upload() {
     let h = c.add(&dev, ShaderId(1), ShaderId(2), &plan(), "depth");
     let mut batches = [batch(0, 0, 2, targets::PREPASS), batch(0, 4, 3, targets::PREPASS)];
     let r = run(&mut s, &mut c, &dev, &frame(), &mut batches, &[bind(h)]);
-    assert_eq!((r.out.status, r.out.drawn, r.out.draws, r.out.sat_out, r.out.used), (status::RECORDED, 2, 5, 0, 448));
+    assert_eq!((r.out.status, r.out.drawn, r.out.draws, r.out.sat_out, r.used), (status::RECORDED, 2, 5, 0, 448));
     assert!(batches.iter().all(|b| b.drawn == 1));
     assert_eq!(dev.live("pipeline"), 1, "one pipeline for both batches");
     let p = dev.s.borrow().last_pipe.unwrap();

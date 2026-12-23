@@ -2,12 +2,14 @@
 //!
 //! **Thread:** every export is the game thread's.
 
-use cx_alloy::colour::{Arena, ArenaView, COLOUR, FrameBinds};
+use cx_alloy::colour::{COLOUR, FrameBinds};
+use cx_alloy::device::PassDevice as _;
+use cx_alloy::frame::arena::ARENAS;
 use cx_alloy::sky::{SKY, SkyDome, SkyFrame, SkyInputs, SkyOut};
 use cx_vk::Device;
 use cx_vk::types::ImageBinding;
 
-use super::pass::{bytes_in, bytes_out, dev_in, out_ok};
+use super::pass::{bytes_in, dev_in, out_ok};
 
 /// The lists one record reads (C# mirror `RustAlloySkyPassLists`, 48 bytes): the domes, their loose blocks back
 /// to back, and their own sampled and storage images, which each dome names by range.
@@ -40,18 +42,18 @@ unsafe fn items<'a, T>(p: *const T, n: i32) -> Option<&'a [T]> {
 }
 
 /// Records the sky pass into the shared encoder; `*out` says what happened (its status is returned too) and
-/// `arena.used` comes back past the blocks it staged. `cx_alloy::status::FAILED` for a bad argument.
+/// The upload starts at `arena_from`, the arena's end before the caller staged for this call. `cx_alloy::status::FAILED` for a bad argument.
 ///
 /// # Safety
-/// `dev` as [`dev_in`]; `frame`, `lists`, `binds` readable and `arena`, `out` writable, all aligned; the lists
-/// valid for their counts; `arena.bytes` valid for writes of `arena.cap` bytes and aliasing nothing else passed.
+/// `dev` as [`dev_in`]; `frame`, `lists`, `binds` readable and `out` writable, all aligned; the lists valid
+/// for their counts.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn cxrs_alloy_sky_record(
     dev: *const Device,
     frame: *const SkyFrame,
     lists: *const SkyLists,
     binds: *const FrameBinds,
-    arena: *mut ArenaView,
+    arena_from: i32,
     out: *mut SkyOut,
 ) -> u8 {
     const FAILED: u8 = cx_alloy::status::FAILED;
@@ -62,12 +64,11 @@ pub unsafe extern "C" fn cxrs_alloy_sky_record(
         || !lists.is_aligned()
         || binds.is_null()
         || !binds.is_aligned()
-        || !out_ok(arena)
         || !out_ok(out)
     {
         return FAILED;
     }
-    let (f, l, mut view) = unsafe { (frame.read(), lists.read(), arena.read()) };
+    let (f, l) = unsafe { (frame.read(), lists.read()) };
     let binds = unsafe { &*binds };
     let (Some(domes), Some(blocks), Some(sampled), Some(images)) = (
         unsafe { items(l.domes, l.n_domes) },
@@ -77,19 +78,16 @@ pub unsafe extern "C" fn cxrs_alloy_sky_record(
     ) else {
         return FAILED;
     };
-    let Some(bytes) = (unsafe { bytes_out(view.bytes, usize::try_from(view.cap).unwrap_or(usize::MAX)) }) else {
-        return FAILED;
-    };
-    let Some(mut a) = Arena::new(bytes, view.from, view.used, view.align, view.buffer) else { return FAILED };
     let input = SkyInputs { domes, blocks, sampled, images, binds };
     let mut o = SkyOut::default();
-    let mut colours = COLOUR.lock();
-    SKY.lock().record(&mut colours, d, &f, &input, &mut a, &mut o);
-    view.used = o.used;
-    unsafe {
-        arena.write(view);
-        out.write(o);
+    let lent = ARENAS.lock().lend(d.key(), arena_from, |a| {
+        let mut colours = COLOUR.lock();
+        SKY.lock().record(&mut colours, d, &f, &input, a, &mut o);
+    });
+    if lent.is_none() {
+        return FAILED;
     }
+    unsafe { out.write(o) };
     o.status
 }
 
@@ -124,17 +122,15 @@ mod tests {
             n_images: 0,
         };
         let b = FrameBinds::default();
-        let mut bytes = [0u8; 64];
-        let mut v = ArenaView { bytes: bytes.as_mut_ptr(), cap: 64, from: 0, used: 0, align: 16, buffer: cx_vk::types::BufferId(1), _pad: 0 };
         let mut o = SkyOut::default();
-        assert_eq!(unsafe { cxrs_alloy_sky_record(core::ptr::null(), &f, &l, &b, &mut v, &mut o) }, cx_alloy::status::FAILED);
+        assert_eq!(unsafe { cxrs_alloy_sky_record(core::ptr::null(), &f, &l, &b, 0, &mut o) }, cx_alloy::status::FAILED);
     }
 
     #[test]
     fn the_mirrors_have_their_sizes() {
         assert_eq!(cxrs_alloy_sky_abi_size(0), 32);
         assert_eq!(cxrs_alloy_sky_abi_size(1), 64);
-        assert_eq!(cxrs_alloy_sky_abi_size(2), 20);
+        assert_eq!(cxrs_alloy_sky_abi_size(2), 16);
         assert_eq!(cxrs_alloy_sky_abi_size(3), 48);
         assert_eq!(cxrs_alloy_sky_abi_size(4), 0);
     }

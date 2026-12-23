@@ -314,7 +314,7 @@ internal static unsafe class SkyStage
         // --- the Vulkan dome's shared structs match Rust's (cx_alloy::colour, cx_alloy::sky)
         check.Expect(RustHost.cxrs_alloy_colour_abi_size(0) == (nuint)Unsafe.SizeOf<RustAlloyPlanEntry>()
                   && RustHost.cxrs_alloy_colour_abi_size(1) == (nuint)Unsafe.SizeOf<RustAlloyFrameBinds>()
-                  && RustHost.cxrs_alloy_colour_abi_size(2) == (nuint)Unsafe.SizeOf<RustAlloyArena>(),
+                  && RustHost.cxrs_alloy_colour_abi_size(2) == (nuint)Unsafe.SizeOf<RustAlloyArenaHead>(),
                      "the colour machinery's plan entry, frame binds and arena mirror Rust's byte for byte");
         check.Expect(RustHost.cxrs_alloy_sky_abi_size(0) == (nuint)Unsafe.SizeOf<RustAlloySkyPassFrame>()
                   && RustHost.cxrs_alloy_sky_abi_size(1) == (nuint)Unsafe.SizeOf<RustAlloySkyDome>()

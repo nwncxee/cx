@@ -257,8 +257,7 @@ public sealed unsafe partial class AlloyRenderer
         int drip = drips > 0 ? VkWxCullBlock(s, 3, drips, 1, step, view, proj, viewport, near, far, lit) : 0;
         int dripPass = drips > 0 ? VkArenaPass() : 0;
         if (fall < 0 || fallPass < 0 || drip < 0 || dripPass < 0) return false;
-        int len = (c.ArenaUsed - arena0 + 3) & ~3;
-        cl.UpdateBuffer(c.Arena, arena0, c.ArenaBytes.AsSpan(arena0, Math.Min(len, ArenaCap - arena0)));
+        VkArenaUpload(cl, arena0);
         Span<BufferBinding> fu = stackalloc BufferBinding[VkWxUbos], du = stackalloc BufferBinding[VkWxUbos];
         Span<BufferBinding> fs = stackalloc BufferBinding[VkWxSsbos], ds = stackalloc BufferBinding[VkWxSsbos];
         Span<ImageBinding> ft = stackalloc ImageBinding[VkWxTextures], dt = stackalloc ImageBinding[VkWxTextures];
@@ -469,8 +468,7 @@ public sealed unsafe partial class AlloyRenderer
         if (n == 0) return true;
         int loose = VkArena(st.Block), pass = VkArenaPass();
         if (loose < 0 || pass < 0) return false;
-        int len = (c.ArenaUsed - arena0 + 3) & ~3;
-        if (len > 0) cl.UpdateBuffer(c.Arena, arena0, c.ArenaBytes.AsSpan(arena0, Math.Min(len, ArenaCap - arena0)));
+        VkArenaUpload(cl, arena0);
         cl.SetPipeline(st.Pipe);
         ReadOnlySpan<BufferBinding> outBuf = [new(SsboSlots.WxDrops, s.SplashBuf)];
         VkWxComputeBind(cl, st, c, loose, pass, outBuf);

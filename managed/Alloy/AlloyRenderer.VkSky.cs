@@ -112,22 +112,19 @@ public sealed unsafe partial class AlloyRenderer
         RustAlloySkyPassOut o;
         byte rec;
         fixed (RustAlloySkyDome* pd = domes)
-        fixed (byte* pb = k.Blocks, pa = s.ArenaBytes)
+        fixed (byte* pb = k.Blocks)
         fixed (ImageBinding* po = k.Own, pi = k.Images)
         {
             var lists = new RustAlloySkyPassLists
             {
                 Domes = pd, Blocks = pb, Sampled = po, Images = pi, NDomes = _skyN, NBlocks = nb, NSampled = no, NImages = ni,
             };
-            var arena = new RustAlloyArena { Bytes = pa, Cap = ArenaCap, From = arena0, Used = s.ArenaUsed, Align = s.Align, Buffer = s.Arena };
-            rec = RustHost.cxrs_alloy_sky_record(vk.Handle, &f, &lists, &binds, &arena, &o);
-            s.ArenaUsed = arena.Used;
+            rec = RustHost.cxrs_alloy_sky_record(vk.Handle, &f, &lists, &binds, arena0, &o);
         }
         if (rec != RustHost.PassRecorded)
         {
             // a block staged for this call that no upload carried is staged again by its next reader
-            if (s.PassAt >= arena0) s.PassAt = -1;
-            if (s.EngineAt >= arena0) s.EngineAt = -1;
+            VkArenaAbandon(arena0);
             return rec != RustHost.PassFailed;
         }
         cl.AppendRust(o.Bytes);

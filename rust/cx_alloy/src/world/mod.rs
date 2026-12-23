@@ -313,7 +313,7 @@ pub struct WorldBatch {
     pub _pad: [u8; 2],
 }
 
-/// What a record answers (C# mirror `RustAlloyWorldOut`, 24 bytes).
+/// What a record answers (C# mirror `RustAlloyWorldOut`, 20 bytes).
 #[derive(Clone, Copy, Debug, Default, Pod, Zeroable)]
 #[repr(C)]
 pub struct WorldOut {
@@ -327,8 +327,6 @@ pub struct WorldOut {
     pub sat_out: i32,
     /// The bytes pending for `cxrs_alloy_take`.
     pub bytes: i32,
-    /// The arena's end, for the shim's `ArenaUsed`.
-    pub used: i32,
 }
 
 /// Everything one call hands over besides the frame and the arena.
@@ -528,7 +526,6 @@ impl WorldState {
         let sat = batches.len() as i32 - batches.iter().filter(|b| b.drawn != 0).count() as i32;
         self.sat_out += sat as u64;
         out.sat_out = sat;
-        out.used = arena.used() as i32;
         out.status = match bytes {
             None => {
                 global_always("AlloyRenderer: the Vulkan world pass's recording was refused (logged above) -- the frame is NOT DRAWN");

@@ -191,8 +191,7 @@ public sealed unsafe partial class AlloyRenderer
         int loose = VkOitFoliageBlock(st, volOn, viewport, near, far, displayBlend);
         int pass = VkArenaPass();
         if (loose < 0 || pass < 0) return false;
-        int len = (s.ArenaUsed - arena0 + 3) & ~3;
-        if (len > 0) cl.UpdateBuffer(s.Arena, arena0, s.ArenaBytes.AsSpan(arena0, Math.Min(len, ArenaCap - arena0)));
+        VkArenaUpload(cl, arena0);
 
         // the deferred block and the walk's dispatch, recorded by Rust over the stage's set 0
         var f = new RustAlloyOitFoliageFrame

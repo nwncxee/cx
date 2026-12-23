@@ -48,10 +48,10 @@ public sealed unsafe partial class AlloyRenderer
         int other = LooseStagingBind(p, in b);
         check.Expect(first >= 0 && again == first, $"a second bind of the same view took a second slice ({first}, {again})");
         check.Expect(other >= 0 && other != first, $"a second view inside one frame shared the first view's slice at {other}");
-        ReadOnlySpan<float> mine = System.Runtime.InteropServices.MemoryMarshal.Cast<byte, float>(_vkc.ArenaBytes.AsSpan(other, 64));
+        ReadOnlySpan<float> mine = System.Runtime.InteropServices.MemoryMarshal.Cast<byte, float>(_vkc.ArenaBytes.Slice(other, 64));
         check.Expect(mine[12] == 9f && mine[13] == 8f && mine[14] == 7f,
                      $"the second view's slice holds the second view ({mine[12]}, {mine[13]}, {mine[14]})");
-        ReadOnlySpan<float> held = System.Runtime.InteropServices.MemoryMarshal.Cast<byte, float>(_vkc.ArenaBytes.AsSpan(first, 64));
+        ReadOnlySpan<float> held = System.Runtime.InteropServices.MemoryMarshal.Cast<byte, float>(_vkc.ArenaBytes.Slice(first, 64));
         check.Expect(held[12] == 1f && held[13] == 2f && held[14] == 3f,
                      $"the first view's slice was written over by the second ({held[12]}, {held[13]}, {held[14]})");
         check.Expect(_vkc.LooseChanges == 1 && _vkc.LooseChangeNote.Contains("Depth uVP at byte 50"),

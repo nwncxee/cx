@@ -214,8 +214,7 @@ public sealed unsafe partial class AlloyRenderer
             VkDefStage sc = g.Scatter!;
             int scatter = VkGrassScatterBlock(g, &glClean, 0), clamp = VkGrassScatterBlock(g, &glClean, f.Mats);
             if (scatter < 0 || clamp < 0) { g.ScatterValid = false; return false; }
-            int len = (c.ArenaUsed - arena0 + 3) & ~3;
-            cl.UpdateBuffer(c.Arena, arena0, c.ArenaBytes.AsSpan(arena0, Math.Min(len, ArenaCap - arena0)));
+            VkArenaUpload(cl, arena0);
             cl.SetPipeline(sc.Pipe);
             VkGrassScatterBind(cl, g, c, scatter);
             cl.Dispatch(f.Patches, f.Split);

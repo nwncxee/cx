@@ -46,12 +46,12 @@ public sealed unsafe partial class AlloyRenderer
             check.Expect(PassNoteOne().Contains("2 built/frame"), $"E11: a second view did not build one more (got \"{PassNoteOne()}\")");
 
             _frameSeq = 2;
-            _vkc.ArenaUsed = 0; _vkc.PassAt = -1;
+            VkArenaRewind();
             PassBinds2(0, 0, 640, 480, 1);
             int first = VkArenaPass();
             PassBinds2(0, 0, 640, 480, 1);
             check.Expect(first >= 0 && VkArenaPass() == first, "E11: two binds of one view took two copies in the arena");
-            _vkc.ArenaUsed = 0; _vkc.PassAt = -1;
+            VkArenaRewind();
         }
 
         // Given a frame with a water mirror, a probe capture or a half-size pass

@@ -32,7 +32,7 @@ public sealed unsafe partial class AlloyRenderer
             {
                 k = blocks.Count;
                 blocks.Add(d.LooseAt);
-                byte[] staged = _vkc.ArenaBytes.AsSpan(d.LooseAt, d.LooseLen).ToArray();
+                byte[] staged = _vkc.ArenaBytes.Slice(d.LooseAt, d.LooseLen).ToArray();
                 bool filled = false;
                 for (int f = from; f < r.To.Fills.Count; f++) filled |= r.To.Fills[f].Block.AsSpan().SequenceEqual(staged);
                 // a block edited after its capture closed is one no tap saw
@@ -135,7 +135,7 @@ public sealed unsafe partial class AlloyRenderer
 
     /// <summary>Where the arena holds <paramref name="block"/>, the last block staged with these bytes.</summary>
     private static int OracleArenaAt(byte[] block)
-        => _vkc.ArenaBytes.AsSpan(0, _vkc.ArenaUsed).LastIndexOf(block);
+        => _vkc.ArenaBytes.Slice(0, _vkc.ArenaUsed).LastIndexOf(block);
 
     /// <summary>A pass that fills, stages and binds in one call onto a command list of its own.</summary>
     private static void OracleTapSet(OracleRun r, string name, VkProg p, Action<CommandList> record)

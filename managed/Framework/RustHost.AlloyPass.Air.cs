@@ -37,7 +37,7 @@ internal struct RustAlloyAirOut
 {
     public byte Status, Dust;
     private byte _p0, _p1;
-    public int Drawn, Bytes, Used;
+    public int Drawn, Bytes;
 }
 
 /// <summary>Bridge to the Rust air pass (<c>rust/cx_alloy/src/air</c>, exports in
@@ -51,7 +51,7 @@ public static unsafe partial class RustHost
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     internal static extern byte cxrs_alloy_air_record(nint dev, RustAlloyAirFrame* frame, RustAlloyFogBindSet* march,
                                                       RustAlloyFogBindSet* lift, RustAlloyFrameBinds* binds,
-                                                      RustAlloyArena* arena, RustAlloyAirOut* output);
+                                                      int arenaFrom, RustAlloyAirOut* output);
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
     internal static extern nuint cxrs_alloy_air_abi_size(byte which);
 }

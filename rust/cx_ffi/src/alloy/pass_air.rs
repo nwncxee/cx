@@ -3,19 +3,22 @@
 //! **Thread:** every export is the game thread's. One call a frame, none per draw.
 
 use cx_alloy::air::{AIR, AirDraw, AirFrame, AirOut, DustSets};
-use cx_alloy::colour::{Arena, ArenaView, COLOUR, FrameBinds};
+use cx_alloy::colour::{COLOUR, FrameBinds};
+use cx_alloy::device::PassDevice as _;
+use cx_alloy::frame::arena::ARENAS;
 use cx_vk::Device;
 
-use super::pass::{bytes_out, dev_in, out_ok};
+use super::pass::{dev_in, out_ok};
 use super::pass_fog::{FogBindSet, set_in};
 
 /// Records the frame's air into the shared encoder (`AirState::record`): `march` and `lift` the dust's bindings,
-/// both null for no dust this frame. `*out` says what happened (its status is returned too) and `arena.used`
-/// comes back as the record left it. `cx_alloy::status::FAILED` for a bad argument, or one of the two sets alone.
+/// both null for no dust this frame. `*out` says what happened (its status is returned too). The upload
+/// starts at `arena_from`, the arena's end before the caller staged for this call.
+/// `cx_alloy::status::FAILED` for a bad argument, a device with no arena, or one of the two sets alone.
 ///
 /// # Safety
-/// `dev` as [`dev_in`]; `frame`, `binds` readable and `arena`, `out` writable, all aligned; `march` and `lift`
-/// null or as [`set_in`]; `arena.bytes` valid for writes of `arena.cap` bytes and aliasing nothing else passed.
+/// `dev` as [`dev_in`]; `frame`, `binds` readable and `out` writable, all aligned; `march` and `lift` null or
+/// as [`set_in`].
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn cxrs_alloy_air_record(
     dev: *const Device,
@@ -23,12 +26,12 @@ pub unsafe extern "C" fn cxrs_alloy_air_record(
     march: *const FogBindSet,
     lift: *const FogBindSet,
     binds: *const FrameBinds,
-    arena: *mut ArenaView,
+    arena_from: i32,
     out: *mut AirOut,
 ) -> u8 {
     const FAILED: u8 = cx_alloy::status::FAILED;
     let Some(d) = (unsafe { dev_in(dev) }) else { return FAILED };
-    if frame.is_null() || !frame.is_aligned() || binds.is_null() || !binds.is_aligned() || !out_ok(arena) || !out_ok(out) {
+    if frame.is_null() || !frame.is_aligned() || binds.is_null() || !binds.is_aligned() || !out_ok(out) {
         return FAILED;
     }
     let sets = match (march.is_null(), lift.is_null()) {
@@ -39,20 +42,17 @@ pub unsafe extern "C" fn cxrs_alloy_air_record(
         },
         _ => return FAILED,
     };
-    let (f, mut view) = unsafe { (frame.read(), arena.read()) };
+    let f = unsafe { frame.read() };
     let binds = unsafe { &*binds };
-    let Some(bytes) = (unsafe { bytes_out(view.bytes, usize::try_from(view.cap).unwrap_or(usize::MAX)) }) else {
-        return FAILED;
-    };
-    let Some(mut a) = Arena::new(bytes, view.from, view.used, view.align, view.buffer) else { return FAILED };
     let mut o = AirOut::default();
-    let mut colours = COLOUR.lock();
-    AIR.lock().record(&mut colours, d, &f, sets.as_ref(), binds, &mut a, &mut o);
-    view.used = o.used;
-    unsafe {
-        arena.write(view);
-        out.write(o);
+    let lent = ARENAS.lock().lend(d.key(), arena_from, |a| {
+        let mut colours = COLOUR.lock();
+        AIR.lock().record(&mut colours, d, &f, sets.as_ref(), binds, a, &mut o);
+    });
+    if lent.is_none() {
+        return FAILED;
     }
+    unsafe { out.write(o) };
     o.status
 }
 
@@ -76,16 +76,14 @@ mod tests {
     fn bad_pointers_are_refused() {
         let f = AirFrame::default();
         let b = FrameBinds::default();
-        let mut bytes = [0u8; 64];
-        let mut v = ArenaView { bytes: bytes.as_mut_ptr(), cap: 64, from: 0, used: 0, align: 16, buffer: cx_vk::types::BufferId(1), _pad: 0 };
         let mut o = AirOut::default();
         let none = core::ptr::null();
         let failed = cx_alloy::status::FAILED;
-        assert_eq!(unsafe { cxrs_alloy_air_record(core::ptr::null(), &f, none, none, &b, &mut v, &mut o) }, failed);
+        assert_eq!(unsafe { cxrs_alloy_air_record(core::ptr::null(), &f, none, none, &b, 0, &mut o) }, failed);
     }
 
     #[test]
     fn the_mirrors_have_their_sizes() {
-        assert_eq!([0u8, 1, 2, 3].map(|w| cxrs_alloy_air_abi_size(w)), [176, 56, 16, 0]);
+        assert_eq!([0u8, 1, 2, 3].map(|w| cxrs_alloy_air_abi_size(w)), [176, 56, 12, 0]);
     }
 }

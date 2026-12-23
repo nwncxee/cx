@@ -3347,18 +3347,11 @@ public sealed unsafe partial class AlloyRenderer
         }
 
         RustAlloyFluidFxOut o;
-        byte rec;
-        fixed (byte* pa = c.ArenaBytes)
-        {
-            var arena = new RustAlloyArena { Bytes = pa, Cap = ArenaCap, From = arena0, Used = c.ArenaUsed, Align = c.Align, Buffer = c.Arena };
-            rec = RustHost.cxrs_alloy_fluid_fx_record(vk.Handle, &f, &binds, &arena, &o);
-            c.ArenaUsed = arena.Used;
-        }
+        byte rec = RustHost.cxrs_alloy_fluid_fx_record(vk.Handle, &f, &binds, arena0, &o);
         if (rec != RustHost.PassRecorded || cl == null)
         {
             // a block staged for this call that no upload carried is staged again by its next reader
-            if (c.PassAt >= arena0) c.PassAt = -1;
-            if (c.EngineAt >= arena0) c.EngineAt = -1;
+            VkArenaAbandon(arena0);
             return false;
         }
         cl.AppendRust(o.Bytes);

@@ -293,8 +293,6 @@ public sealed unsafe partial class AlloyRenderer
     private sealed class VkColourState
     {
         public VkBackend? Dev;
-        /// <summary>The arena's offset alignment: the device's uniform alignment, at least a vec4.</summary>
-        public int Align = 16;
         public bool Failed, Live;
         public readonly VkProg?[] Progs = new VkProg?[VkFramePrograms.Length];
         /// <summary>Content programs by <see cref="VkContentKey"/>; null for one that did not build (logged once).</summary>
@@ -307,8 +305,6 @@ public sealed unsafe partial class AlloyRenderer
         /// <summary>The bytes of <see cref="ContentSent"/> the buffer holds, and the table and mirror versions they came from.</summary>
         public int ContentSentN;
         public long ContentVersion = -1, ContentTexGen = -1;
-        /// <summary>This frame's <c>CxEngine</c> block in the arena, -1 until a program that reads it binds.</summary>
-        public int EngineAt = -1;
         public readonly VertexLayoutId[] Layouts = new VertexLayoutId[MeshArena.Formats];
         /// <summary>The reflection record pair's weight target on this device: the colour pass makes the image and
         /// <see cref="VkPipeline"/> keys its attachment set on it, so the one answer settles both.</summary>
@@ -336,7 +332,7 @@ public sealed unsafe partial class AlloyRenderer
         /// <summary>Render passes flushed over <see cref="Depth"/> on this device: the count the air's place in the frame is read against.</summary>
         public int WorldPasses;
         public int W, H;
-        public BufferId Records, Slots, BonesA, BonesB, TexH, Arena, ZeroUbo, ZeroSsbo, Plt, Impulses, Sky;
+        public BufferId Records, Slots, BonesA, BonesB, TexH, ZeroUbo, ZeroSsbo, Plt, Impulses, Sky;
         public long RecCap, SlotCap, BoneCapA, BoneCapB, PltCap;
         public int BonesParity, BoneSeedAllFrames = 2;
         /// <summary>Frame clock latched once at the head of <see cref="VkRecordFrame"/>, shared by every program's <c>uNow</c>.</summary>
@@ -351,15 +347,37 @@ public sealed unsafe partial class AlloyRenderer
         public int DirtyN;
         public bool DirtyAll = true;
         public uint[] TexHTable = [];
-        public byte[] ArenaBytes = new byte[ArenaCap];
-        /// <summary>The arena offset of the pass block copied last, -1 for none this frame, and what it was copied from.</summary>
-        public int PassAt = -1;
-        public long PassStamp;
-        public float PassMips;
-        public int ArenaUsed;
+        private RustAlloyArenaHead* _arena;
+        /// <summary>The device's handle as the arena's exports take it, 0 until <see cref="ArenaOn"/>.</summary>
+        public nint ArenaKey;
+        /// <summary>The frame's uniform arena (<c>cx_alloy::frame::arena</c>): a check's until <see cref="ArenaOn"/> puts it on
+        /// the device. Opened by its first reader, never at load.</summary>
+        public RustAlloyArenaHead* ArenaHead => _arena != null ? _arena : _arena = RustHost.cxrs_alloy_arena_open(0, 0, 16);
+        /// <summary>The arena's bytes, its buffer and the device's offset alignment.</summary>
+        public Span<byte> ArenaBytes => ArenaHead->Bytes;
+        public BufferId Arena => ArenaHead->Buffer;
+        public int Align { get => ArenaHead->Align; set => ArenaHead->Align = value; }
+        public int ArenaUsed { get => ArenaHead->Used; set => ArenaHead->Used = value; }
         /// <summary>How many times the arena has been rewound. Every memo of an arena OFFSET carries it, so a
         /// rewind cannot leave a program reusing a slice another pass has since written over.</summary>
-        public int ArenaGen;
+        public int ArenaGen => ArenaHead->Generation;
+        /// <summary>The arena offset of the pass block copied last, -1 for none this frame.</summary>
+        public int PassAt => ArenaHead->PassAt;
+        /// <summary>This frame's <c>CxEngine</c> block in the arena, -1 until a program that reads it binds, -2 once it did
+        /// not fit.</summary>
+        public int EngineAt => ArenaHead->EngineAt;
+
+        /// <summary>Opens the arena on <paramref name="vk"/>, whose destroy closes it; a check's device makes its own buffer.
+        /// False when the device refused the buffer.</summary>
+        public bool ArenaOn(VkBackend vk)
+        {
+            BufferId own = vk.Fake != null ? vk.CreateBuffer(new BufferDesc(ArenaCap, BufferUse.Uniform, MemoryKind.Upload, "vk uniform arena")) : default;
+            RustAlloyArenaHead* a = RustHost.cxrs_alloy_arena_open(vk.Handle, own.Value, Math.Max(vk.UniformAlign, 16));
+            if (a == null || a->Buffer.IsNull) return false;
+            _arena = a;
+            ArenaKey = vk.Handle;
+            return true;
+        }
         public ImageId Tex2D, TexU2D, Tex2DArray, Tex3D, TexCube, TexCubeArray, Depth2DArray, DepthCubeArray, DecalLayer, DecalSurf, DecalNrm, DecalPbr;
         public SamplerId Linear, Shadow;
         /// <summary>The blocker search's sampler: no compare and NEAREST, so a raw view reads one stored depth
@@ -459,7 +477,7 @@ public sealed unsafe partial class AlloyRenderer
     /// refused. The targets follow the render size.</summary>
     private static bool VkEnsure(VkBackend vk, int w, int h, ExtenderLog log)
     {
-        if (_vkc.Dev != vk) _vkc = new VkColourState { Dev = vk, Align = Math.Max(vk.UniformAlign, 16) };
+        if (_vkc.Dev != vk) _vkc = new VkColourState { Dev = vk };
         VkColourState s = _vkc;
         if (s.Failed) return false;
         if (s.ZeroUbo.IsNull && !VkMakeStatic(vk, s, log)) { s.Failed = true; return false; }
@@ -528,7 +546,7 @@ public sealed unsafe partial class AlloyRenderer
         }
         s.ZeroUbo = vk.CreateBuffer(new BufferDesc(ZeroUboBytes, BufferUse.Uniform, MemoryKind.Device, "vk zero block"));
         s.ZeroSsbo = vk.CreateBuffer(new BufferDesc(ZeroSsboBytes, BufferUse.Storage, MemoryKind.Device, "vk zero storage"));
-        s.Arena = vk.CreateBuffer(new BufferDesc(ArenaCap, BufferUse.Uniform, MemoryKind.Upload, "vk uniform arena"));
+        bool arena = s.ArenaOn(vk);
         s.Impulses = vk.CreateBuffer(new BufferDesc(Std140.BlockBytes<ImpulseBlock>(), BufferUse.Uniform, MemoryKind.Upload, "vk world impulses"));
         if (!s.Impulses.IsNull)
         {
@@ -558,7 +576,7 @@ public sealed unsafe partial class AlloyRenderer
         s.SsrRecW = PackedColour.Or16F(vk, SsrAttach, SsrRecWLabel, log, SsrRecUnneeded);
         s.Side = new CommandList("vulkan colour pass", 1 << 20, log);
         s.Async = new CommandList("vulkan async", 64 << 10, log) { Async = true };
-        if (s.ZeroUbo.IsNull || s.ZeroSsbo.IsNull || s.Arena.IsNull || s.Impulses.IsNull || s.Sky.IsNull || s.Tex2D.IsNull || s.TexU2D.IsNull || s.Tex2DArray.IsNull
+        if (s.ZeroUbo.IsNull || s.ZeroSsbo.IsNull || !arena || s.Impulses.IsNull || s.Sky.IsNull || s.Tex2D.IsNull || s.TexU2D.IsNull || s.Tex2DArray.IsNull
             || s.Tex3D.IsNull || s.TexCube.IsNull || s.TexCubeArray.IsNull || s.Depth2DArray.IsNull || s.DepthCubeArray.IsNull
             || s.DecalLayer.IsNull || s.DecalSurf.IsNull || s.DecalNrm.IsNull || s.DecalPbr.IsNull || s.Linear.IsNull || s.Shadow.IsNull || s.Raw.IsNull)
         {
@@ -822,7 +840,7 @@ public sealed unsafe partial class AlloyRenderer
     private static int VkLooseStage(VkProg p, VkColourState s)
     {
         bool mine = p.LooseAt >= 0 && p.LooseFrame == _frameSeq && p.LooseGen == s.ArenaGen;
-        if (mine && p.Block.AsSpan().SequenceEqual(s.ArenaBytes.AsSpan(p.LooseAt, p.Block.Length)))
+        if (mine && p.Block.AsSpan().SequenceEqual(s.ArenaBytes.Slice(p.LooseAt, p.Block.Length)))
         {
             VkBindTally.CountReused();
             return p.LooseAt;
@@ -841,7 +859,7 @@ public sealed unsafe partial class AlloyRenderer
     private static void VkLooseChanged(VkProg p, VkColourState s)
     {
         if (s.LooseChanges++ >= VkLooseChangeNames) return;
-        ReadOnlySpan<byte> now = p.Block, was = s.ArenaBytes.AsSpan(p.LooseAt, p.Block.Length);
+        ReadOnlySpan<byte> now = p.Block, was = s.ArenaBytes.Slice(p.LooseAt, p.Block.Length);
         int at = 0;
         while (at < now.Length && now[at] == was[at]) at++;
         string member = "past its members";
@@ -927,10 +945,8 @@ public sealed unsafe partial class AlloyRenderer
         ulong h = (ulong)b.Tail.Noise.Y << 32 | b.Tail.Noise.X;
         b.Tail.Noise = new UInt2(h != 0 ? VkTextures.IndexOfHandle(h) : 0u, 0u);
         if (b.Tail.Noise.X == 0) b.Tail.Noise.X = s.NullIndex;
-        int at = VkArena(EngineBlockBytes(in b));
-        // a full arena is remembered for the frame (-2), so no later batch stages the block again
-        s.EngineAt = at >= 0 ? at : -2;
-        return at;
+        ReadOnlySpan<byte> block = EngineBlockBytes(in b);
+        fixed (byte* p = block) return RustHost.cxrs_alloy_arena_engine(s.ArenaKey, p, (nuint)block.Length);
     }
 
     /// <summary>The content table into its Vulkan copy, its palette handles as bindless indices (an empty slot the
@@ -997,43 +1013,50 @@ public sealed unsafe partial class AlloyRenderer
     /// engine block and each program's loose block, which the generation on <see cref="VkProg.LooseGen"/> retires.</summary>
     private static void VkArenaRewind()
     {
-        VkColourState s = _vkc;
-        s.ArenaUsed = 0;
-        s.PassAt = -1;
-        s.EngineAt = -1;
-        s.ArenaGen++;
+        _ = _vkc.ArenaHead;
+        RustHost.cxrs_alloy_arena_rewind(_vkc.ArenaKey);
     }
 
-    /// <summary>Append <paramref name="bytes"/> to the frame's arena at the device's alignment; its offset, or -1 (logged) when full.</summary>
+    /// <summary>What was staged from <paramref name="arena0"/> on is never uploaded -- its pass was given up, or Rust did not
+    /// record it: the pass and engine blocks among it are staged again by their next reader.</summary>
+    private static void VkArenaAbandon(int arena0) => RustHost.cxrs_alloy_arena_abandon(_vkc.ArenaKey, arena0);
+
+    /// <summary>Records the upload of everything staged since <paramref name="arena0"/>, ahead of the pass that reads it.</summary>
+    private static void VkArenaUpload(CommandList cl, int arena0)
+    {
+        RustAlloyArenaHead* a = _vkc.ArenaHead;
+        int len = Math.Min((a->Used - arena0 + 3) & ~3, a->Cap - arena0);
+        if (len > 0) cl.UpdateBuffer(a->Buffer, arena0, a->Bytes.Slice(arena0, len));
+    }
+
+    /// <summary>Append <paramref name="bytes"/> to the frame's arena at the device's alignment; its offset, or -1 (logged)
+    /// when full. The one append the shim makes itself, so a bind stages its block without a call.</summary>
     private static int VkArena(ReadOnlySpan<byte> bytes)
     {
-        VkColourState s = _vkc;
-        int align = s.Align;
-        int at = (s.ArenaUsed + align - 1) & ~(align - 1);
-        if (at + bytes.Length > ArenaCap)
+        RustAlloyArenaHead* a = _vkc.ArenaHead;
+        int at = (a->Used + a->Align - 1) & ~(a->Align - 1);
+        if (at + bytes.Length > a->Cap)
         {
-            _log?.Always($"AlloyRenderer: the Vulkan uniform arena is full at {ArenaCap} bytes -- the frame refuses");
+            _log?.Always($"AlloyRenderer: the Vulkan uniform arena is full at {a->Cap} bytes -- the frame refuses");
             return -1;
         }
-        bytes.CopyTo(s.ArenaBytes.AsSpan(at));
-        s.ArenaUsed = at + bytes.Length;
+        bytes.CopyTo(a->Bytes[at..]);
+        a->Used = at + bytes.Length;
         return at;
     }
 
-    /// <summary>The pass block <see cref="BindPass"/> staged, in the arena with the probe as Vulkan has it: copied the
-    /// first time a block is asked for, and the same offset for every bind that reuses it. A list on another queue passes
-    /// the first offset its own upload covers: a copy below it rides a list that may still be running.</summary>
+    /// <summary>The pass block <see cref="BindPass"/> staged, in the arena with the probe as Vulkan has it (0 mips for none):
+    /// copied the first time a block is asked for, and the same offset for every bind that reuses it. A list on another
+    /// queue passes the first offset its own upload covers: a copy below it rides a list that may still be running.</summary>
     private static int VkArenaPass(int since = 0)
     {
-        if (PassStaged.IsEmpty) return -1;
-        VkColourState s = _vkc;
+        ReadOnlySpan<byte> block = PassStaged;
+        if (block.IsEmpty) return -1;
+        RustAlloyArenaHead* a = _vkc.ArenaHead;
         float mips = VkProbeMips;
-        if (s.PassAt >= since && s.PassStamp == _ps.Stamp && s.PassMips == mips) return s.PassAt;
-        int at = VkArena(PassStaged);
-        // the probe as Vulkan holds it, 0 mips for none, in place of GL's cube
-        if (at >= 0) MemoryMarshal.Write(s.ArenaBytes.AsSpan(at + PbProbeMips, sizeof(float)), mips);
-        s.PassAt = at; s.PassStamp = _ps.Stamp; s.PassMips = mips;
-        return at;
+        if (a->PassAt >= since && a->PassStamp == _ps.Stamp && a->PassMips == mips) return a->PassAt;
+        fixed (byte* p = block)
+            return RustHost.cxrs_alloy_arena_pass(_vkc.ArenaKey, p, (nuint)block.Length, _ps.Stamp, mips, since);
     }
 
     /// <summary>A snap frame's Vulkan half, after the frame's submit: the finished scene colour beside the set.</summary>

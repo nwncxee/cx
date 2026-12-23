@@ -183,7 +183,7 @@ public sealed unsafe partial class AlloyRenderer
         byte rec = RustHost.PassFailed;
         if (pass >= 0)
             fixed (RustAlloyLightmapDraw* pd = draws)
-            fixed (byte* pb = p.Block, pa = vc.ArenaBytes)
+            fixed (byte* pb = p.Block)
             fixed (ImageBinding* po = s.Own)
             fixed (RustAlloyLightmapView* pv = &view)
             {
@@ -191,9 +191,7 @@ public sealed unsafe partial class AlloyRenderer
                 {
                     Draws = pd, Block = pb, Own = po, NDraws = draws.Length, NBlock = p.Block.Length, NOwn = no,
                 };
-                var arena = new RustAlloyArena { Bytes = pa, Cap = ArenaCap, From = arena0, Used = vc.ArenaUsed, Align = vc.Align, Buffer = vc.Arena };
-                rec = RustHost.cxrs_alloy_lightmap_bake(vk.Handle, &f, &lists, &binds, &arena, pv, &o);
-                vc.ArenaUsed = arena.Used;
+                rec = RustHost.cxrs_alloy_lightmap_bake(vk.Handle, &f, &lists, &binds, arena0, pv, &o);
             }
         return VkLmLanded(cl, vc, arena0, rec, o.Bytes);
     }
@@ -205,8 +203,7 @@ public sealed unsafe partial class AlloyRenderer
     {
         if (rec != RustHost.PassRecorded)
         {
-            if (vc.PassAt >= arena0) vc.PassAt = -1;
-            if (vc.EngineAt >= arena0) vc.EngineAt = -1;
+            VkArenaAbandon(arena0);
             return false;
         }
         cl.AppendRust(bytes);
@@ -237,12 +234,10 @@ public sealed unsafe partial class AlloyRenderer
         int arena0 = vc.ArenaUsed;
         RustAlloyLightmapOut o;
         byte rec;
-        fixed (byte* pb = st.Block, pa = vc.ArenaBytes)
+        fixed (byte* pb = st.Block)
         fixed (RustAlloyLightmapView* pv = &view)
         {
-            var arena = new RustAlloyArena { Bytes = pa, Cap = ArenaCap, From = arena0, Used = vc.ArenaUsed, Align = vc.Align, Buffer = vc.Arena };
-            rec = RustHost.cxrs_alloy_lightmap_encode(vk.Handle, &f, pb, st.Block.Length, &arena, pv, &o);
-            vc.ArenaUsed = arena.Used;
+            rec = RustHost.cxrs_alloy_lightmap_encode(vk.Handle, &f, pb, st.Block.Length, arena0, pv, &o);
         }
         return VkLmLanded(cl, vc, arena0, rec, o.Bytes);
     }

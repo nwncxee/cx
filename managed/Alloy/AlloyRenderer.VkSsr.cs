@@ -222,7 +222,7 @@ public sealed unsafe partial class AlloyRenderer
     {
         VkColourState c = _vkc;
         z = 0f;
-        if (!Lighting.SsrPlanar.V || _runtime == null || ArenaCap - c.ArenaUsed < VkProbeArenaNeed) return false;
+        if (!Lighting.SsrPlanar.V || _runtime == null || c.ArenaHead->Cap - c.ArenaUsed < VkProbeArenaNeed) return false;
         int div = Lighting.SsrPlanarRes.V;
         if (!VkPlanarTargets(vk, viewport[2], viewport[3], div, out RustAlloySsrOut t)) return false;
         int pw = t.PlW, ph = t.PlH;

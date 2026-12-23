@@ -6,7 +6,8 @@
 //! **Thread:** every export is the game thread's. Cold: a few calls a baking frame, none on a frame that bakes
 //! nothing.
 
-use cx_alloy::colour::{Arena, ArenaView, COLOUR, FrameBinds};
+use cx_alloy::colour::{COLOUR, FrameBinds};
+use cx_alloy::frame::arena::ARENAS;
 use cx_alloy::lightmap::{
     LIGHTMAP, LightmapBakeFrame, LightmapBakeInputs, LightmapCell, LightmapDraw, LightmapEncodeFrame, LightmapOut,
     LightmapState, LightmapView,
@@ -14,7 +15,7 @@ use cx_alloy::lightmap::{
 use cx_vk::Device;
 use cx_vk::types::{ImageBinding, VertexLayoutId};
 
-use super::pass::{bytes_in, bytes_out, dev_in, out_ok};
+use super::pass::{bytes_in, dev_in, out_ok};
 
 const FAILED: u8 = cx_alloy::status::FAILED;
 
@@ -227,27 +228,8 @@ pub unsafe extern "C" fn cxrs_alloy_lightmap_ready(
     unsafe { with(dev, view, out, |d, s, o| s.ready(&mut colours, d, prog, VertexLayoutId(layout), o)) }
 }
 
-/// Lends the arena described by `arena` to `op` and writes back how far it was used.
-///
-/// # Safety
-/// `arena` readable, writable and aligned; its `bytes` valid for writes of `cap` bytes, aliasing nothing else
-/// passed.
-unsafe fn lend(arena: *mut ArenaView, op: impl FnOnce(&mut Arena<'_>)) -> bool {
-    if !out_ok(arena) {
-        return false;
-    }
-    let mut view = unsafe { arena.read() };
-    let Some(bytes) = (unsafe { bytes_out(view.bytes, usize::try_from(view.cap).unwrap_or(usize::MAX)) }) else {
-        return false;
-    };
-    let Some(mut a) = Arena::new(bytes, view.from, view.used, view.align, view.buffer) else { return false };
-    op(&mut a);
-    view.used = i32::try_from(a.used()).unwrap_or(view.cap);
-    unsafe { arena.write(view) };
-    true
-}
-
-/// One bake step recorded (`LightmapState::bake`); `arena.used` comes back past the block it staged.
+/// One bake step recorded (`LightmapState::bake`); its upload starts at `arena_from`, the arena's
+/// end before the caller staged for it.
 ///
 /// # Safety
 /// As [`with`] and [`lend`]; `frame`, `lists`, `binds` readable and aligned, the lists valid for their counts.
@@ -257,7 +239,7 @@ pub unsafe extern "C" fn cxrs_alloy_lightmap_bake(
     frame: *const LightmapBakeFrame,
     lists: *const LightmapLists,
     binds: *const FrameBinds,
-    arena: *mut ArenaView,
+    arena_from: i32,
     view: *mut LightmapView,
     out: *mut LightmapOut,
 ) -> u8 {
@@ -275,12 +257,10 @@ pub unsafe extern "C" fn cxrs_alloy_lightmap_bake(
     let input = LightmapBakeInputs { draws, block, own, binds };
     let mut colours = COLOUR.lock();
     let mut status = FAILED;
-    let lent = unsafe {
-        lend(arena, |a| {
-            status = with(dev, view, out, |d, s, o| s.bake(&mut colours, d, &f, &input, a, o));
-        })
-    };
-    if lent { status } else { FAILED }
+    let lent = ARENAS.lock().lend(dev as usize, arena_from, |a| {
+        status = unsafe { with(dev, view, out, |d, s, o| s.bake(&mut colours, d, &f, &input, a, o)) };
+    });
+    if lent.is_some() { status } else { FAILED }
 }
 
 /// One band encoded (`LightmapState::encode`), its `n_block` loose bytes staged into the arena.
@@ -293,7 +273,7 @@ pub unsafe extern "C" fn cxrs_alloy_lightmap_encode(
     frame: *const LightmapEncodeFrame,
     block: *const u8,
     n_block: i32,
-    arena: *mut ArenaView,
+    arena_from: i32,
     view: *mut LightmapView,
     out: *mut LightmapOut,
 ) -> u8 {
@@ -303,12 +283,10 @@ pub unsafe extern "C" fn cxrs_alloy_lightmap_encode(
     let f = unsafe { frame.read() };
     let Some(block) = (unsafe { bytes_in(block, usize::try_from(n_block).unwrap_or(usize::MAX)) }) else { return FAILED };
     let mut status = FAILED;
-    let lent = unsafe {
-        lend(arena, |a| {
-            status = with(dev, view, out, |d, s, o| s.encode(d, &f, block, a, o));
-        })
-    };
-    if lent { status } else { FAILED }
+    let lent = ARENAS.lock().lend(dev as usize, arena_from, |a| {
+        status = unsafe { with(dev, view, out, |d, s, o| s.encode(d, &f, block, a, o)) };
+    });
+    if lent.is_some() { status } else { FAILED }
 }
 
 /// The byte size of a shared struct, for the shim's mirror check: 0 `LightmapView`, 1 `LightmapOut`,
@@ -340,7 +318,7 @@ mod tests {
             assert_eq!(cxrs_alloy_lightmap_cells(core::ptr::null(), core::ptr::null(), 1, 0, &mut v, &mut o), FAILED);
             assert_eq!(cxrs_alloy_lightmap_readback(core::ptr::null(), core::ptr::null(), 0, &mut v, &mut o), FAILED);
             let f = LightmapEncodeFrame::default();
-            assert_eq!(cxrs_alloy_lightmap_encode(core::ptr::null(), &f, core::ptr::null(), 0, core::ptr::null_mut(), &mut v, &mut o), FAILED);
+            assert_eq!(cxrs_alloy_lightmap_encode(core::ptr::null(), &f, core::ptr::null(), 0, 0, &mut v, &mut o), FAILED);
         }
     }
 

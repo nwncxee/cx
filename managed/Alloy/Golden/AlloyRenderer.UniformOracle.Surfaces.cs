@@ -155,7 +155,7 @@ public sealed unsafe partial class AlloyRenderer
             r.Loose = r.Pass = -1;
             // the bake packs a pass block of its own, the first thing it takes of the arena
             int at = (from + _vkc.Align - 1) / _vkc.Align * _vkc.Align;
-            r.To.Block($"{name}, pass", _vkc.ArenaBytes.AsSpan(at, PassBytes));
+            r.To.Block($"{name}, pass", _vkc.ArenaBytes.Slice(at, PassBytes));
             int own = (step == 0 ? 0 : 2) + lm.Bake!.Plan!.Sampled.Count(e => e.Kind is VkSampledKind.TexUnit or VkSampledKind.Diffuse or VkSampledKind.CustomName);
             r.To.Say("own", name, OracleBinds(r, default, default, lm.Own.AsSpan(0, own), default));
         }

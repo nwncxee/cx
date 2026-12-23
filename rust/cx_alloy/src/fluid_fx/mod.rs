@@ -56,7 +56,7 @@ pub struct FluidFxFrame {
     pub warm: u8,
 }
 
-/// What a record answers (C# mirror `RustAlloyFluidFxOut`, 16 bytes).
+/// What a record answers (C# mirror `RustAlloyFluidFxOut`, 12 bytes).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Pod, Zeroable)]
 #[repr(C)]
 pub struct FluidFxOut {
@@ -69,8 +69,6 @@ pub struct FluidFxOut {
     pub drawn: i32,
     /// The bytes pending for `cxrs_alloy_take`.
     pub bytes: i32,
-    /// The arena's end after the call, for the shim's `ArenaUsed`.
-    pub used: i32,
 }
 
 /// What the pass said on one device.
@@ -120,7 +118,7 @@ impl FluidFxState {
         out: &mut FluidFxOut,
     ) {
         self.adopt(dev.key());
-        *out = FluidFxOut { used: arena.used() as i32, ..FluidFxOut::default() };
+        *out = FluidFxOut::default();
         if !known(f.step) {
             out.status = status::FAILED;
             return;

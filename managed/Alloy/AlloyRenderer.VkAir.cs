@@ -355,7 +355,6 @@ public sealed unsafe partial class AlloyRenderer
 
         RustAlloyAirOut o;
         byte rec;
-        fixed (byte* pa = c.ArenaBytes)
         fixed (BufferBinding* mu = s.MarchUbo, ms = s.MarchSsbo, lu = s.LiftUbo, ls = s.LiftSsbo)
         fixed (ImageBinding* mt = s.MarchSampled, mi = s.MarchImages, lt = s.LiftSampled)
         {
@@ -368,15 +367,12 @@ public sealed unsafe partial class AlloyRenderer
             {
                 Uniforms = lu, Storage = ls, Sampled = lt, Nu = (uint)lift.Nu, Ns = (uint)lift.Ns, Nt = (uint)lift.Nt,
             };
-            var arena = new RustAlloyArena { Bytes = pa, Cap = ArenaCap, From = arena0, Used = c.ArenaUsed, Align = c.Align, Buffer = c.Arena };
-            rec = RustHost.cxrs_alloy_air_record(vk.Handle, &f, dust ? &ms0 : null, dust ? &ls0 : null, &binds, &arena, &o);
-            c.ArenaUsed = arena.Used;
+            rec = RustHost.cxrs_alloy_air_record(vk.Handle, &f, dust ? &ms0 : null, dust ? &ls0 : null, &binds, arena0, &o);
         }
         if (rec != RustHost.PassRecorded)
         {
             // a block staged for this call that no upload carried is staged again by its next reader
-            if (c.PassAt >= arena0) c.PassAt = -1;
-            if (c.EngineAt >= arena0) c.EngineAt = -1;
+            VkArenaAbandon(arena0);
             // the march was dropped under the stage (a fixture's load, a new device): built again next frame
             if (rec == RustHost.PassNeedPrograms) VkDefStageFree(vk, ref s.Dust);
             return rec != RustHost.PassFailed;

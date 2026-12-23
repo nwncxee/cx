@@ -103,8 +103,7 @@ public sealed unsafe partial class AlloyRenderer
         int arena0 = c.ArenaUsed;
         VkFogBlocks(s, l, m, in b.Terms, viewport, near, far, arena0, out int loose, out int pass, out int looseSum);
         if (loose < 0 || pass < 0 || looseSum < 0) return;
-        int len = (c.ArenaUsed - arena0 + 3) & ~3;
-        cl.UpdateBuffer(c.Arena, arena0, c.ArenaBytes.AsSpan(arena0, Math.Min(len, ArenaCap - arena0)));
+        VkArenaUpload(cl, arena0);
 
         Span<BufferBinding> lu = stackalloc BufferBinding[(int)UboSlots.Budget], mu = stackalloc BufferBinding[(int)UboSlots.Budget];
         Span<BufferBinding> ls = stackalloc BufferBinding[(int)SsboSlots.Budget], ms = stackalloc BufferBinding[(int)SsboSlots.Budget];

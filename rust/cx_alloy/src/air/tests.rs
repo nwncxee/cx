@@ -109,6 +109,11 @@ fn frame(up: ProgHandle, ribbons: AirDraw, parts: AirDraw, dust: bool) -> AirFra
 }
 
 fn run(s: &mut AirState, c: &mut ColourState, dev: &FakeDevice, f: &AirFrame, dust: bool) -> AirOut {
+    run_used(s, c, dev, f, dust).0
+}
+
+/// [`run`], and the arena's end after it.
+fn run_used(s: &mut AirState, c: &mut ColourState, dev: &FakeDevice, f: &AirFrame, dust: bool) -> (AirOut, usize) {
     let mut bytes = vec![0u8; 4096];
     let mut arena = Arena::new(&mut bytes, 64, 96, 64, ARENA).unwrap();
     let ubos = [BufferBinding { slot: 0, buffer: ARENA, offset: 64, bytes: 32 }];
@@ -118,7 +123,7 @@ fn run(s: &mut AirState, c: &mut ColourState, dev: &FakeDevice, f: &AirFrame, du
     let sets = DustSets { march, lift };
     let mut out = AirOut::default();
     s.record(c, dev, f, dust.then_some(&sets), &binds(), &mut arena, &mut out);
-    out
+    (out, arena.used())
 }
 
 fn loaded(s: &mut AirState, dev: &FakeDevice) {
@@ -134,8 +139,8 @@ fn a_full_frame_marches_then_draws_the_lift_and_both_lists_in_one_pass() {
     let up = c.add(&dev, ShaderId(1), ShaderId(2), &[], "air dust up");
     let gfx = c.add(&dev, ShaderId(3), ShaderId(4), &plan(), "air ribbons");
     let f = frame(up, list(gfx, 30, 40, 7), list(gfx, 31, 4, 100), true);
-    let out = run(&mut s, &mut c, &dev, &f, true);
-    assert_eq!((out.status, out.dust, out.drawn, out.used), (status::RECORDED, 1, 3, 96));
+    let (out, used) = run_used(&mut s, &mut c, &dev, &f, true);
+    assert_eq!((out.status, out.dust, out.drawn, used), (status::RECORDED, 1, 3, 96));
     assert_eq!(
         seen(out.bytes),
         vec![
@@ -201,8 +206,8 @@ fn nothing_to_draw_is_idle_and_a_missing_march_asks_for_it() {
     let dev = FakeDevice::new(1);
     let (mut s, mut c) = (AirState::fresh(0), ColourState::fresh(0));
     let up = c.add(&dev, ShaderId(1), ShaderId(2), &[], "air dust up");
-    let out = run(&mut s, &mut c, &dev, &frame(up, AirDraw::default(), AirDraw::default(), false), false);
-    assert_eq!((out.status, out.bytes, out.used), (status::IDLE, 0, 96));
+    let (out, used) = run_used(&mut s, &mut c, &dev, &frame(up, AirDraw::default(), AirDraw::default(), false), false);
+    assert_eq!((out.status, out.bytes, used), (status::IDLE, 0, 96));
     let out = run(&mut s, &mut c, &dev, &frame(up, AirDraw::default(), AirDraw::default(), true), true);
     assert_eq!((out.status, out.bytes), (status::NEED_PROGRAMS, 0));
     assert_eq!(s.load_program(&dev, 1, &[1; 8], &[], true), status::BAD_SLOT);

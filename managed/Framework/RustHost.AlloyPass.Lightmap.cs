@@ -120,11 +120,11 @@ public static unsafe partial class RustHost
                                                           RustAlloyLightmapOut* output);
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     internal static extern byte cxrs_alloy_lightmap_bake(nint dev, RustAlloyLightmapBakeFrame* frame, RustAlloyLightmapLists* lists,
-                                                         RustAlloyFrameBinds* binds, RustAlloyArena* arena,
+                                                         RustAlloyFrameBinds* binds, int arenaFrom,
                                                          RustAlloyLightmapView* view, RustAlloyLightmapOut* output);
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     internal static extern byte cxrs_alloy_lightmap_encode(nint dev, RustAlloyLightmapEncodeFrame* frame, byte* block, int nBlock,
-                                                           RustAlloyArena* arena, RustAlloyLightmapView* view,
+                                                           int arenaFrom, RustAlloyLightmapView* view,
                                                            RustAlloyLightmapOut* output);
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
     internal static extern nuint cxrs_alloy_lightmap_abi_size(byte which);

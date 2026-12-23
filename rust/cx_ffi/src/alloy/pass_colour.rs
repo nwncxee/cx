@@ -3,7 +3,8 @@
 //!
 //! **Thread:** every export is the game thread's.
 
-use cx_alloy::colour::{ArenaView, COLOUR, FrameBinds, PlanEntry};
+use cx_alloy::colour::{COLOUR, FrameBinds, PlanEntry};
+use cx_alloy::frame::arena::ArenaHead;
 use cx_vk::Device;
 use cx_vk::types::ShaderId;
 
@@ -66,14 +67,14 @@ pub unsafe extern "C" fn cxrs_alloy_colour_prog_remove(dev: *const Device, h: u6
     u8::from(COLOUR.lock().remove(d, h))
 }
 
-/// The byte size of a shared struct, for the shim's mirror check: 0 `PlanEntry`, 1 `FrameBinds`, 2 `ArenaView`;
+/// The byte size of a shared struct, for the shim's mirror check: 0 `PlanEntry`, 1 `FrameBinds`, 2 `ArenaHead`;
 /// 0 for another.
 #[unsafe(no_mangle)]
 pub extern "C" fn cxrs_alloy_colour_abi_size(which: u8) -> usize {
     match which {
         0 => size_of::<PlanEntry>(),
         1 => size_of::<FrameBinds>(),
-        2 => size_of::<ArenaView>(),
+        2 => size_of::<ArenaHead>(),
         _ => 0,
     }
 }
@@ -93,7 +94,7 @@ mod tests {
     fn the_mirrors_have_their_sizes() {
         assert_eq!(cxrs_alloy_colour_abi_size(0), 8);
         assert_eq!(cxrs_alloy_colour_abi_size(1), 1192);
-        assert_eq!(cxrs_alloy_colour_abi_size(2), 32);
+        assert_eq!(cxrs_alloy_colour_abi_size(2), 56);
         assert_eq!(cxrs_alloy_colour_abi_size(3), 0);
     }
 }

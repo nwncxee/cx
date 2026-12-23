@@ -287,8 +287,7 @@ public sealed unsafe partial class AlloyRenderer
             || (anyPoint && film) && !VkDefBlocks(filmSt, false, viewport, near, far, in invVp, in proj, in view, rw, rh, shRes, lights, tiles, out looseFilm, ref pass, cutLights: vol)
             || (anyPoint && fillVol) && !VkLightVolBlocks(in v, viewport, near, far, out looseVol, ref pass))
             return;
-        int len = (s.ArenaUsed - arena0 + 3) & ~3;
-        if (len > 0) cl.UpdateBuffer(s.Arena, arena0, s.ArenaBytes.AsSpan(arena0, Math.Min(len, ArenaCap - arena0)));
+        VkArenaUpload(cl, arena0);
 
         // set 0 of each stage the frame runs, through the shared bind plan: the sun, the record writer, the debt,
         // the walk and the film, in that order

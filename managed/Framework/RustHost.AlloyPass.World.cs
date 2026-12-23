@@ -75,13 +75,13 @@ internal struct RustAlloyWorldBatch
     private byte _p0, _p1;
 }
 
-/// <summary>What a world record answers, matching <c>cx_alloy::world::WorldOut</c> (24 bytes).</summary>
+/// <summary>What a world record answers, matching <c>cx_alloy::world::WorldOut</c> (20 bytes).</summary>
 [StructLayout(LayoutKind.Sequential)]
 internal struct RustAlloyWorldOut
 {
     public byte Status;
     private byte _p0, _p1, _p2;
-    public int Drawn, Draws, SatOut, Bytes, Used;
+    public int Drawn, Draws, SatOut, Bytes;
 }
 
 /// <summary>The lists one world record reads, matching <c>cx_ffi::alloy::pass_world::WorldLists</c> (88 bytes): the
@@ -108,7 +108,7 @@ public static unsafe partial class RustHost
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     internal static extern byte cxrs_alloy_world_record(nint dev, RustAlloyWorldFrame* frame, RustAlloyWorldLists* lists,
-                                                        RustAlloyFrameBinds* binds, RustAlloyArena* arena, RustAlloyWorldOut* output);
+                                                        RustAlloyFrameBinds* binds, int arenaFrom, RustAlloyWorldOut* output);
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
     internal static extern nuint cxrs_alloy_world_abi_size(byte which);
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]

@@ -64,6 +64,8 @@ fn dome(prog: ProgHandle, slot: i32) -> SkyDome {
 struct Run {
     out: SkyOut,
     words: Vec<u64>,
+    /// The arena's end after the record.
+    used: usize,
 }
 
 fn run(s: &mut SkyState, c: &mut ColourState, dev: &FakeDevice, f: &SkyFrame, domes: &[SkyDome], sampled: &[ImageBinding]) -> Run {
@@ -78,7 +80,7 @@ fn run(s: &mut SkyState, c: &mut ColourState, dev: &FakeDevice, f: &SkyFrame, do
     if out.bytes > 0 {
         assert!(encoded::take(bytemuck::cast_slice_mut(&mut words)));
     }
-    Run { out, words }
+    Run { out, words, used: arena.used() }
 }
 
 fn cmds(words: &[u64]) -> Vec<Cmd<'_>> {
@@ -101,7 +103,7 @@ fn draws_each_dome_in_one_pass_after_the_arena_upload() {
     d1.own_n = 1;
     let run = run(&mut s, &mut c, &dev, &frame(), &[d1, dome(h, 41)], &own);
     assert_eq!((run.out.status, run.out.drawn, run.out.sat_out), (status::RECORDED, 2, 0));
-    assert_eq!(run.out.used, 80, "one block, staged once and reused");
+    assert_eq!(run.used, 80, "one block, staged once and reused");
     assert_eq!(dev.live("pipeline"), 1);
     let p = dev.s.borrow().last_pipe.unwrap();
     assert_eq!((p.raster.cull, p.raster.depth_clamp), (CullMode::Back as u8, 1));
@@ -196,5 +198,5 @@ fn a_frame_without_the_pass_block_sits_its_readers_out() {
     let input = SkyInputs { domes: &[dome(h, 0)], blocks: &[1; 16], sampled: &[], images: &[], binds: &t };
     let mut out = SkyOut::default();
     s.record(&mut c, &dev, &frame(), &input, &mut arena, &mut out);
-    assert_eq!((out.status, out.sat_out, out.used), (status::IDLE, 1, 0), "nothing staged for a dome that sits out");
+    assert_eq!((out.status, out.sat_out, arena.used()), (status::IDLE, 1, 0), "nothing staged for a dome that sits out");
 }
