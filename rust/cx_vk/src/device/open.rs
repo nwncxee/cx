@@ -500,7 +500,7 @@ fn build(
         // EXT capability; the viewport-index feature makes enabling the EXT legal where the device has it
         shader_output_layer: vk::TRUE,
         shader_output_viewport_index: b32(props.viewport_index),
-        // for a stage that declares a block `scalar`; none that ships does (`VkGlsl.ScalarBlocks`)
+        // for a stage that declares a block `scalar`; none that ships does (`VulkanToolchain.ScalarBlocks`)
         scalar_block_layout: b32(props.scalar_block_layout),
         shader_float16: b32(fp16),
         ..Default::default()

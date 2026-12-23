@@ -27,7 +27,7 @@ use super::pass::{bytes_in, dev_in, out_ok};
 use super::shader::{Text, give, text_in};
 use crate::graphics::vk_glsl::{P16GlslBuf, pack_program, pack_units, unpack_units, vec_to_buf};
 
-/// Uniform blocks that can be are laid out `scalar` (the shim's `VkGlsl.ScalarBlocks`).
+/// Uniform blocks that can be are laid out `scalar` (the shim's `VulkanToolchain.ScalarBlocks`).
 pub const SCALAR_BLOCKS: u32 = 1;
 /// [`cxrs_prog_slot_text`]: over the resource chain.
 pub const TEXT_LIVE: u32 = 2;

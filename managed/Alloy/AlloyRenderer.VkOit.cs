@@ -129,7 +129,7 @@ public sealed unsafe partial class AlloyRenderer
     {
         VkOitState o = _vkOit;
         if (o.Dev != vk) return false;
-        VkProg? folProg = _vkc.Progs[(int)VkPrograms.Id.LitOitFoliage];
+        VkProg? folProg = _vkc.Progs[(int)ProgId.LitOitFoliage];
         if (folProg == null || !folProg.OitFoliage) return false;
         bool any = false;
         for (int g = _gOpaqueEnd; g < _gBlendEnd; g++)
@@ -323,7 +323,7 @@ public sealed unsafe partial class AlloyRenderer
         VkWorldBegin(WorldKindOitFront);
         if (_prepassFeat)
         {
-            VkProg p = s.Progs[(int)VkPrograms.Id.DepthFeat]!;
+            VkProg p = s.Progs[(int)ProgId.DepthFeat]!;
             BufferId slots = indirect ? CullPassVk.Slots(CullPassVk.PhaseColour) : s.Slots;
             var depth = new DepthState(true, true, WorldDepth.NearerOrEqual);
             float pull = WorldDepth.Pull(near, far);
@@ -361,7 +361,7 @@ public sealed unsafe partial class AlloyRenderer
     {
         if (!_blendDepth || !_prepassFeat) return false;
         VkColourState s = _vkc;
-        VkProg p = s.Progs[(int)VkPrograms.Id.DepthFeat]!;
+        VkProg p = s.Progs[(int)ProgId.DepthFeat]!;
         BufferId slots = indirect ? CullPassVk.Slots(CullPassVk.PhaseColour) : s.Slots;
         var depth = new DepthState(true, true, WorldDepth.NearerOrEqual);
         float pull = WorldDepth.Pull(near, far);

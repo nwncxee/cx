@@ -115,7 +115,7 @@ internal static unsafe partial class GuiPassVk
     /// held at the offset and size the hand-written oracle gives it.</summary>
     private static LooseBlock.Member[]? Block(Checker check, ExtenderLog log, string what, string vs, string fs,
                               IReadOnlyDictionary<string, uint> units, (string Name, int Offset, int Bytes)[] want, bool requireBlock = true)
-        => Block(check, log, what, VkGlsl.Translate(vs, fs, units), want, requireBlock);
+        => Block(check, log, what, RustHost.GlslPair(vs, fs, units), want, requireBlock);
 
     private static LooseBlock.Member[]? Block(Checker check, ExtenderLog log, string what, VkProgramText t,
                                               (string Name, int Offset, int Bytes)[] want, bool requireBlock = true)
@@ -127,7 +127,7 @@ internal static unsafe partial class GuiPassVk
         check.Expect(fb != null, $"{what}'s fragment stage compiles ({fe})");
         if (vb == null || fb == null) return null;
         // the compiled modules' own reflection, which is the second artifact the hand-written offsets are held against
-        if (LooseBlock.Layout(t, vb, fb) is not { } l)
+        if (ProgramChecks.Layout(t, vb, fb) is not { } l)
         { check.Expect(!requireBlock, $"{what} declares the loose block"); return null; }
         foreach ((string name, int off, int bytes) in want)
             check.Expect(l.Reflected.TryGetValue(name, out var m) && m.Offset == off && m.Size == bytes,
@@ -157,10 +157,10 @@ internal static unsafe partial class GuiPassVk
     {
         foreach (bool front in new[] { true, false })
         {
-            RustP16GlslProgram? variant = RustHost.ProgWeighted(Text("cx_gui_v.glsl", log), fs, front, VkGlsl.ScalarBlocks);
+            VkProgramText? variant = RustHost.ProgWeighted(Text("cx_gui_v.glsl", log), fs, front, VulkanToolchain.ScalarBlocks);
             check.Expect(variant != null, "the model shader supports both weighted passes");
             if (variant != null) Block(check, log, front ? "model front" : "model accumulation",
-                VkGlsl.ToProgramText(variant), []);
+                variant, []);
         }
     }
 

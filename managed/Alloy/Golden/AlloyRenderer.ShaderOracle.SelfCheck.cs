@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using CX.Framework;
+using CX.Graphics;
 using CX.Graphics.Rhi;
 using CX.Rhi;
 using CX.Ui;
@@ -15,8 +16,8 @@ public sealed unsafe partial class AlloyRenderer
     /// the order the table records them.</summary>
     internal static IEnumerable<Case> ShaderOracleCases(ExtenderLog log)
     {
-        foreach (VkPrograms.Id id in Enum.GetValues<VkPrograms.Id>())
-            yield return Case.Pair($"world {id}", VkPrograms.Text(id, log));
+        foreach (ProgId id in Enum.GetValues<ProgId>())
+            yield return Case.Pair($"world {id}", SlotPrograms.Text(id, log));
         yield return OracleHook(log);
         foreach (Case c in OracleDispatches()) yield return c;
         foreach (Case c in OraclePlainDispatches()) yield return c;
@@ -34,14 +35,14 @@ public sealed unsafe partial class AlloyRenderer
         {
             ShaderResource.FreshLooseOverride = (r, type) => type == ShaderResource.ResTypeShd && r == "cx_lit_hooks"
                 ? System.Text.Encoding.UTF8.GetBytes("#include \"inc_standard\"\nvec3 CxDisplayHook(vec3 c) { return c * vec3(1.0, 0.5, 0.25); }\n") : null;
-            return Case.Pair("world Lit under a hak's display hook", VkPrograms.Text(VkPrograms.Id.Lit, log));
+            return Case.Pair("world Lit under a hak's display hook", SlotPrograms.Text(ProgId.Lit, log));
         }
         finally { ShaderResource.FreshLooseOverride = saved; }
     }
 
     /// <summary>Program <paramref name="id"/> by the renderer's own ladder, each text it tries compiled and then offered to
     /// <see cref="RustHost.ProgTaker"/>: what drew, or null.</summary>
-    internal static string? ShaderOracleBuild(VkPrograms.Id id, bool allowEmbeddedFallback)
+    internal static string? ShaderOracleBuild(ProgId id, bool allowEmbeddedFallback)
         => SlotPrograms.Get(null, (uint)id, allowEmbeddedFallback ? 0 : RustHost.ProgGetNoFallback) is { Made: true } got
             ? got.Embedded ? "the embedded program" : "the program" : null;
 
@@ -62,9 +63,7 @@ public sealed unsafe partial class AlloyRenderer
         }
         yield return OracleSlot(DeferredLights.ShdCs + " [CX_SH_INLOOP 1]", RustHost.PassDeferred, RustHost.DefSlotInLoop);
         yield return OracleSlot("cx_bakeenc_c [CX_BAKEENC_LAYER 1]", RustHost.PassLightmap, RustHost.LightmapSlotEncoder);
-        VkProgramText ggx = SlotPrograms.Text(RustHost.PassProbe, 1);
-        ggx.Tail = OracleGgxTail();
-        yield return Case.Compute("compute cx_probe_ggx", ggx);
+        yield return Case.Compute("compute cx_probe_ggx", SlotPrograms.Text(RustHost.PassProbe, 1)) with { PushTail = ["uLevel"] };
         yield return OracleSlot($"{AirScene.ShdCs} [CX_AIR_DIV {AirScene.DustDiv}]", RustHost.PassAir, RustHost.AirSlotDust);
         yield return OracleSlot(MoverDebt.ApplyCs, RustHost.PassOwned, (uint)ProgOwned.MoverApply);
         yield return OracleSlot(ShdDefSunCs, RustHost.PassDeferred, RustHost.DefSlotSun);
@@ -126,66 +125,39 @@ public sealed unsafe partial class AlloyRenderer
     /// <summary>The effect draws: halos, beams, particles, weather, storm, air, fluid, the bake, casters and SSAO.</summary>
     private static IEnumerable<Case> OracleEffects(ExtenderLog log)
     {
-        foreach ((string name, VkPrograms.Effect id) in new[]
+        foreach ((string name, ProgEffect id) in new[]
         {
-            ("halos", VkPrograms.Effect.Halos), ("highlight glow", VkPrograms.Effect.HighlightGlow), ("beams", VkPrograms.Effect.Beams),
-            ("particles", VkPrograms.Effect.Particles), ("particle velocity", VkPrograms.Effect.ParticleMotion),
-            ("rain", VkPrograms.Effect.Rain), ("rain mesh", VkPrograms.Effect.RainMesh),
-            ("snow", VkPrograms.Effect.Snow), ("snow mesh", VkPrograms.Effect.SnowMesh),
-            ("splashes", VkPrograms.Effect.Splashes), ("weather velocity", VkPrograms.Effect.RainMotion),
-            ("storm sky", VkPrograms.Effect.StormSky), ("storm bolts", VkPrograms.Effect.StormBolts),
-            ("air particles", VkPrograms.Effect.AirParticles), ("air ribbons", VkPrograms.Effect.AirRibbons), ("air dust up", VkPrograms.Effect.AirDustUp),
-            ("fluid splash", VkPrograms.Effect.FluidSplash), ("fluid underwater", VkPrograms.Effect.FluidUnderwater),
+            ("halos", ProgEffect.Halos), ("highlight glow", ProgEffect.HighlightGlow), ("beams", ProgEffect.Beams),
+            ("particles", ProgEffect.Particles), ("particle velocity", ProgEffect.ParticleMotion),
+            ("rain", ProgEffect.Rain), ("rain mesh", ProgEffect.RainMesh),
+            ("snow", ProgEffect.Snow), ("snow mesh", ProgEffect.SnowMesh),
+            ("splashes", ProgEffect.Splashes), ("weather velocity", ProgEffect.RainMotion),
+            ("storm sky", ProgEffect.StormSky), ("storm bolts", ProgEffect.StormBolts),
+            ("air particles", ProgEffect.AirParticles), ("air ribbons", ProgEffect.AirRibbons), ("air dust up", ProgEffect.AirDustUp),
+            ("fluid splash", ProgEffect.FluidSplash), ("fluid underwater", ProgEffect.FluidUnderwater),
         })
         {
-            VkProgramText t = VkPrograms.Text(id, log);
-            yield return id is VkPrograms.Effect.RainMesh or VkPrograms.Effect.SnowMesh ? Case.Mesh("effect " + name, t) : Case.Pair("effect " + name, t);
+            VkProgramText t = SlotPrograms.Text(id, log);
+            yield return id is ProgEffect.RainMesh or ProgEffect.SnowMesh ? Case.Mesh("effect " + name, t) : Case.Pair("effect " + name, t);
         }
-        VkProgramText bake = VkPrograms.Gl(VkPrograms.Effect.LightmapBake, log);   // its geometry stage comes in the compute field
-        yield return Case.Pair("effect lightmap bake", VkPrograms.Vulkan(VkPrograms.Effect.LightmapBake, bake), bake.Cs);
-        yield return Case.Pair("effect casters", VkPrograms.Text(VkPrograms.Effect.CasterDepth, log));
-        yield return Case.Pair("effect masked casters", VkPrograms.Text(VkPrograms.Effect.CasterMasked, log));
+        VkProgramText bake = SlotPrograms.Gl(ProgEffect.LightmapBake, log);   // its geometry stage comes in the compute field
+        yield return Case.Pair("effect lightmap bake", SlotPrograms.Vulkan(ProgEffect.LightmapBake, bake), bake.Cs);
+        yield return Case.Pair("effect casters", SlotPrograms.Text(ProgEffect.CasterDepth, log));
+        yield return Case.Pair("effect masked casters", SlotPrograms.Text(ProgEffect.CasterMasked, log));
         yield return Case.Pair("effect ssao", SlotPrograms.Text(RustHost.PassSsao, SsaoPassVk.SlotVisibility));
         yield return Case.Pair("effect ssao blur", SlotPrograms.Text(RustHost.PassSsao, SsaoPassVk.SlotBlur));
         yield return Case.Pair("effect ssao accumulate", SlotPrograms.Text(RustHost.PassSsao, SsaoPassVk.SlotAccumulate));
         yield return Case.Pair("effect camera velocity", SlotPrograms.Text(RustHost.PassMotion, MotionVectors.SlotCamera));
-        yield return Case.Pair("effect id view", VkPrograms.Text(VkPrograms.Effect.IdView, log));
+        yield return Case.Pair("effect id view", SlotPrograms.Text(ProgEffect.IdView, log));
     }
 
-    /// <summary>The name <c>cx_probe_ggx</c> pushes, the level it writes, as <see cref="OracleResolveTail"/>.</summary>
-    private static VkPushTail OracleGgxTail()
-    {
-        var p = new OracleGgxPush();
-        return VkPushTail.Of<OracleGgxPush>(VkPush.Of("int", "uLevel", ref p, ref p.Level));
-    }
-
-    private struct OracleGgxPush
-    {
-        public int Level;
-    }
-
-    /// <summary>The names <c>cx_resolve_f</c> pushes, each beside the field that fills it: Rust declares them to the
-    /// translator, and the row says where the module holds each.</summary>
-    private static VkPushTail OracleResolveTail()
-    {
-        var p = new RustAlloyResolvePush();
-        return VkPushTail.Of<RustAlloyResolvePush>(
-            VkPush.Of("int", "uSkyRaw", ref p, ref p.SkyRaw),
-            VkPush.Of("int", "uSkyBare", ref p, ref p.SkyBare),
-            VkPush.Of("int", "uSkyCover", ref p, ref p.SkyCover),
-            VkPush.Of("int", "uSkyFogged", ref p, ref p.SkyFogged),
-            VkPush.Of("float", "uStrength", ref p, ref p.Strength),
-            VkPush.Of("int", "uMode", ref p, ref p.Mode),
-            VkPush.Of("float", "uKnee", ref p, ref p.Knee),
-            VkPush.Of("float", "uExposure", ref p, ref p.Exposure),
-            VkPush.Of("float", "uAcesMix", ref p, ref p.AcesMix),
-            VkPush.Of("float", "uDither", ref p, ref p.Dither),
-            VkPush.Of("int", "uViz", ref p, ref p.Viz),
-            VkPush.Of("int", "uOverlayOn", ref p, ref p.OverlayOn),
-            VkPush.Of("int", "uGlowOn", ref p, ref p.GlowOn),
-            VkPush.Of("float", "uGamma", ref p, ref p.Gamma),
-            VkPush.Of("float", "uVibrance", ref p, ref p.Vibrance));
-    }
+    /// <summary>The names <c>cx_resolve_f</c> pushes, in the block's order: Rust declares them to the translator, and the row
+    /// says where the module holds each.</summary>
+    private static readonly string[] OracleResolvePush =
+    [
+        "uSkyRaw", "uSkyBare", "uSkyCover", "uSkyFogged", "uStrength", "uMode", "uKnee", "uExposure", "uAcesMix", "uDither", "uViz",
+        "uOverlayOn", "uGlowOn", "uGamma", "uVibrance",
+    ];
 
     private static Case OraclePostCase(string name, byte pass, uint slot) => Case.Pair("post " + name, SlotPrograms.Text(pass, slot));
 
@@ -193,9 +165,7 @@ public sealed unsafe partial class AlloyRenderer
     /// engine's options reach; its stage without a chain to host is what is recorded.</summary>
     private static IEnumerable<Case> OraclePost()
     {
-        VkProgramText resolve = SlotPrograms.Text(RustHost.PassResolve, 0);
-        resolve.Tail = OracleResolveTail();
-        yield return Case.Pair("post resolve", resolve);
+        yield return Case.Pair("post resolve", SlotPrograms.Text(RustHost.PassResolve, 0)) with { PushTail = OracleResolvePush };
         yield return OraclePostCase("bloom down", RustHost.PassBloom, RustHost.BloomSlotDown);
         yield return OraclePostCase("bloom up", RustHost.PassBloom, RustHost.BloomSlotUp);
         yield return OraclePostCase("oit resolve", RustHost.PassOit, RustHost.OitSlotResolve);
@@ -251,10 +221,10 @@ public sealed unsafe partial class AlloyRenderer
         StageResources.Forget();
         int id = StageResources.Declare(SkyStage.ShdEngine, log, embedded: true);
         foreach (string p in StageResources.OraclePasses(id))
-            yield return Case.Compute($"sky pass {p}", VkGlsl.ToProgramText(RustHost.ProgStagePassText(p, $"oracle {p}", StageResources.VkImageList(id, -1), VkGlsl.ScalarBlocks)));
+            yield return Case.Compute($"sky pass {p}", RustHost.ProgStagePassText(p, $"oracle {p}", StageResources.VkImageList(id, -1), VulkanToolchain.ScalarBlocks));
         string stage = SkyStage.ShdEngine[StageResources.Prefix.Length..];
-        RustP16GlslProgram? made = RustHost.SkyText(SkyStage.Names("", stage, false, true), StageResources.VkImageList(id, -1), VkGlsl.ScalarBlocks);
-        VkProgramText dome = made == null ? new VkProgramText { Error = "no sky text" } : VkGlsl.ToProgramText(made);
+        VkProgramText? made = RustHost.SkyText(SkyStage.Names("", stage, false, true), StageResources.VkImageList(id, -1), VulkanToolchain.ScalarBlocks);
+        VkProgramText dome = made == null ? new VkProgramText { Error = "no sky text" } : made;
         dome.Fs = ShaderOracleContent.Pinned(dome.Fs);
         yield return Case.Pair("sky engine dome", dome);
         StageResources.Forget();

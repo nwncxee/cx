@@ -274,7 +274,7 @@ internal static class TextureSlots
     /// <c>layout(binding)</c>, with the texture unit it claims. A storage image's binding is an image unit.</summary>
     private static System.Collections.Generic.IEnumerable<(uint Unit, string Name)> Bound(string src)
     {
-        foreach ((_, string name, uint? binding, VkBindKind kind) in VkGlsl.Opaques(src))
+        foreach ((_, string name, uint? binding, VkBindKind kind) in RustHost.GlslOpaques(src))
             if (kind == VkBindKind.Sampled && binding is { } unit) yield return (unit, name);
     }
 

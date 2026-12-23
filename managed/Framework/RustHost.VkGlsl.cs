@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Text;
+using CX.Graphics.Rhi;
 
 namespace CX.Framework;
 
@@ -16,49 +17,20 @@ internal unsafe struct RustP16GlslBuf
     public nuint Cap;
 }
 
-/// <summary>Device capability &amp; limit probe struct matching <c>cx_core::vk_glsl_core::TcDeviceRequirements</c>.</summary>
+/// <summary>Where one member of a reflected block sits (<c>MemberLayout</c>, <c>cx_core::graphics::vk::spirv</c>).</summary>
 [StructLayout(LayoutKind.Sequential)]
-internal struct RustP16TcDeviceReq
+internal struct RustSpirvMember
 {
-    public uint ApiVersion;
-    public uint MaxPushConstantsSize;
-    public uint MaxBindlessSamplers;
-    public byte HasSwapchain;
-    public byte HasVk13Core;
-    public byte HasDrawParameters;
-    public byte HasDrawIndirectCount;
-    public byte HasTimelineSemaphore;
-    public byte HasShaderOutputLayer;
-    public byte HasDescriptorIndexing;
-    public byte HasMultiDrawIndirect;
-    public byte HasDrawIndirectFirstInstance;
-    public byte HasTextureCompressionBc;
-    public byte HasImageCubeArray;
-    public byte HasIndependentBlend;
-    public byte HasRobustBufferAccess;
-    public byte HasGeometryShader;
-    public byte HasGraphicsComputeQueue;
-    private byte _pad;
+    public int Offset, Size;
 }
 
-/// <summary>One opaque declaration scanned by Rust <c>glsl_scan_opaques</c>.</summary>
-internal readonly record struct RustP16GlslOpaqueSpan(
-    string Type, string Name, uint? Binding, uint? Set, byte BindKind, int ArrayLen);
-
-/// <summary>One loose uniform member reported by the Rust GLSL translator.</summary>
-internal readonly record struct RustP16GlslLoose(string Type, string Name, string Array);
-
-/// <summary>One opaque/block declaration reported by the Rust GLSL translator.</summary>
-internal readonly record struct RustP16GlslOpaque(string Name, string Type, uint Set, uint Binding, byte Kind);
-
-/// <summary>Decoded result of a Rust GLSL graphics, compute, or mesh program translation.</summary>
-internal sealed class RustP16GlslProgram
+/// <summary>A reflected block (<c>BlockReflectResult</c>, <c>cx_core::graphics::vk::spirv</c>).</summary>
+[StructLayout(LayoutKind.Sequential)]
+internal struct RustSpirvBlock
 {
-    public string Vs = "", Fs = "", Cs = "", Ts = "", Ms = "";
-    public readonly List<RustP16GlslLoose> Loose = new();
-    public readonly List<RustP16GlslOpaque> Opaques = new();
-    public readonly List<string> Initializers = new();
-    public string? Error;
+    public byte Found;
+    public uint MemberCount;
+    public int BlockBytes;
 }
 
 public static unsafe partial class RustHost
@@ -129,12 +101,6 @@ public static unsafe partial class RustHost
     // ---- 2. LooseBlock ----
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
-    private static extern byte cxrs_p16_loose_align_up(nuint offset, nuint align, nuint* outAligned);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
-    private static extern byte cxrs_p16_loose_ring_capacity(nuint current, nuint needed, nuint* outCap);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
     private static extern int cxrs_p16_loose_block_align(int bytes);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
@@ -146,30 +112,6 @@ public static unsafe partial class RustHost
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
     private static extern int cxrs_p16_loose_array_stride(int size, int count);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern byte cxrs_p16_loose_std140_type(
-        byte* tyPtr, nuint tyLen, uint arrayLen, uint* outAlign, uint* outSize, uint* outStride);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
-    private static extern byte cxrs_p16_loose_std140_pack(
-        nuint curOffset, nuint baseAlign, nuint byteSize, nuint* outOff, nuint* outNext);
-
-    internal static bool P16LooseAlignUp(nuint offset, nuint align, out nuint aligned)
-    {
-        nuint v = 0;
-        bool ok = cxrs_p16_loose_align_up(offset, align, &v) != 0;
-        aligned = v;
-        return ok;
-    }
-
-    internal static bool P16LooseRingCapacity(nuint current, nuint needed, out nuint cap)
-    {
-        nuint v = 0;
-        bool ok = cxrs_p16_loose_ring_capacity(current, needed, &v) != 0;
-        cap = v;
-        return ok;
-    }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal static int P16LooseBlockAlign(int bytes) => cxrs_p16_loose_block_align(bytes);
@@ -189,47 +131,15 @@ public static unsafe partial class RustHost
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal static int P16LooseArrayStride(int size, int count) => cxrs_p16_loose_array_stride(size, count);
 
-    internal static bool P16LooseStd140Type(string type, uint arrayLen, out uint align, out uint size, out uint stride)
-    {
-        align = 0; size = 0; stride = 0;
-        if (string.IsNullOrEmpty(type)) return false;
-        byte[] bytes = Encoding.UTF8.GetBytes(type);
-        uint al = 0, sz = 0, st = 0;
-        bool ok;
-        fixed (byte* p = bytes)
-            ok = cxrs_p16_loose_std140_type(p, (nuint)bytes.Length, arrayLen, &al, &sz, &st) != 0;
-        align = al; size = sz; stride = st;
-        return ok;
-    }
+    // ---- 3. The GLSL translator (cx_core::graphics::vk::glsl) ----
 
-    internal static bool P16LooseStd140Pack(nuint curOffset, nuint baseAlign, nuint byteSize, out nuint aligned, out nuint next)
-    {
-        nuint a = 0, n = 0;
-        bool ok = cxrs_p16_loose_std140_pack(curOffset, baseAlign, byteSize, &a, &n) != 0;
-        aligned = a; next = n;
-        return ok;
-    }
-
-    // ---- 3. VkGlsl ----
-
+    /// <summary>What the field that fills a push member is, which the translator holds against the member's GLSL type.</summary>
     internal const byte P16PushFillOther = 0;
     internal const byte P16PushFillInt = 1;
-    internal const byte P16PushFillUint = 2;
     internal const byte P16PushFillFloat = 3;
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern byte cxrs_p16_glsl_mask(byte* srcPtr, nuint srcLen, RustP16GlslBuf* outBuf);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern byte cxrs_p16_glsl_resolve_int(
-        byte* exprPtr, nuint exprLen, byte* srcPtr, nuint srcLen, int* outVal);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern nuint cxrs_p16_glsl_scan_opaques(byte* srcPtr, nuint srcLen, RustP16GlslBuf* outBuf);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern byte cxrs_p16_glsl_bindless_cap(
-        byte* srcPtr, nuint srcLen, byte* outUsed, RustP16GlslBuf* outBuf, RustP16GlslBuf* outErr);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern byte cxrs_p16_glsl_translate(
@@ -240,38 +150,14 @@ public static unsafe partial class RustHost
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern byte cxrs_p16_glsl_compute(
-        byte* csPtr, nuint csLen,
-        byte* unitsPtr, nuint unitsLen, byte* tailPtr, nuint tailLen,
-        int tailBytes, byte scalarBlocks,
-        RustP16GlslBuf* outBuf);
+        byte* csPtr, nuint csLen, byte* unitsPtr, nuint unitsLen, byte scalarBlocks, RustP16GlslBuf* outBuf);
 
-    internal static string P16GlslMask(string src)
+    /// <summary>Every sampler, image and texture <paramref name="src"/> declares at file scope, in order: its type,
+    /// name, the literal <c>binding</c> its layout names (null when it names none or names a non-literal) and what it
+    /// binds as. Comments are not read, and a caller that asks the kind need not match the type as text.</summary>
+    internal static List<(string Type, string Name, uint? Binding, VkBindKind Kind)> GlslOpaques(string src)
     {
-        if (string.IsNullOrEmpty(src)) return "";
-        byte[] bytes = Encoding.UTF8.GetBytes(src);
-        RustP16GlslBuf buf = default;
-        fixed (byte* p = bytes)
-            _ = cxrs_p16_glsl_mask(p, (nuint)bytes.Length, &buf);
-        return TakeP16GlslString(buf);
-    }
-
-    internal static int? P16GlslResolveInt(string expr, string src)
-    {
-        byte[] eb = string.IsNullOrEmpty(expr) ? [] : Encoding.UTF8.GetBytes(expr);
-        byte[] sb = string.IsNullOrEmpty(src) ? [] : Encoding.UTF8.GetBytes(src);
-        int val = 0;
-        fixed (byte* ep = eb)
-        fixed (byte* sp = sb)
-        {
-            if (cxrs_p16_glsl_resolve_int(ep, (nuint)eb.Length, sp, (nuint)sb.Length, &val) != 0)
-                return val;
-        }
-        return null;
-    }
-
-    internal static List<RustP16GlslOpaqueSpan> P16GlslScanOpaques(string src)
-    {
-        var list = new List<RustP16GlslOpaqueSpan>();
+        var list = new List<(string, string, uint?, VkBindKind)>();
         if (string.IsNullOrEmpty(src)) return list;
         byte[] srcBytes = Encoding.UTF8.GetBytes(src);
         RustP16GlslBuf buf = default;
@@ -287,44 +173,15 @@ public static unsafe partial class RustHost
             uint tLen = BinaryPrimitives.ReadUInt32LittleEndian(packed.AsSpan(pos + 4, 4));
             uint nStart = BinaryPrimitives.ReadUInt32LittleEndian(packed.AsSpan(pos + 8, 4));
             uint nLen = BinaryPrimitives.ReadUInt32LittleEndian(packed.AsSpan(pos + 12, 4));
-            uint set = BinaryPrimitives.ReadUInt32LittleEndian(packed.AsSpan(pos + 16, 4));
             uint binding = BinaryPrimitives.ReadUInt32LittleEndian(packed.AsSpan(pos + 20, 4));
-            int arrLen = BinaryPrimitives.ReadInt32LittleEndian(packed.AsSpan(pos + 24, 4));
-            byte hasSet = packed[pos + 28];
             byte hasBinding = packed[pos + 29];
             byte bindKind = packed[pos + 30];
             pos += 32;
             string ty = Encoding.UTF8.GetString(srcBytes, (int)tStart, (int)tLen);
             string nm = Encoding.UTF8.GetString(srcBytes, (int)nStart, (int)nLen);
-            list.Add(new RustP16GlslOpaqueSpan(
-                ty, nm, hasBinding != 0 ? binding : null, hasSet != 0 ? set : null, bindKind, arrLen));
+            list.Add((ty, nm, hasBinding != 0 ? binding : null, (VkBindKind)bindKind));
         }
         return list;
-    }
-
-    internal static bool P16GlslBindlessCap(string src, out string rewritten, out bool used, out string? error)
-    {
-        byte[] sb = string.IsNullOrEmpty(src) ? [] : Encoding.UTF8.GetBytes(src);
-        byte u = 0;
-        RustP16GlslBuf outBuf = default, errBuf = default;
-        byte ok;
-        fixed (byte* p = sb)
-            ok = cxrs_p16_glsl_bindless_cap(p, (nuint)sb.Length, &u, &outBuf, &errBuf);
-        bool errTaken = false;
-        try
-        {
-            rewritten = TakeP16GlslString(outBuf);
-            errTaken = true;
-            string errStr = TakeP16GlslString(errBuf);
-            used = u != 0;
-            error = errStr.Length > 0 ? errStr : null;
-            return ok != 0;
-        }
-        finally
-        {
-            if (!errTaken)
-                cxrs_p16_glsl_buf_free(errBuf.Ptr, errBuf.Len, errBuf.Cap);
-        }
     }
 
     private static byte[] PackUnits(IReadOnlyDictionary<string, uint> units)
@@ -396,9 +253,9 @@ public static unsafe partial class RustHost
         return v;
     }
 
-    private static RustP16GlslProgram UnpackProgram(byte[] packed)
+    private static VkProgramText UnpackProgram(byte[] packed)
     {
-        var r = new RustP16GlslProgram();
+        var r = new VkProgramText();
         if (packed.Length < 1) return r;
         int pos = 0;
         byte hasErr = packed[pos++];
@@ -419,7 +276,7 @@ public static unsafe partial class RustHost
                 string ty = ReadPackStr(packed, ref pos);
                 string nm = ReadPackStr(packed, ref pos);
                 string arr = ReadPackStr(packed, ref pos);
-                r.Loose.Add(new RustP16GlslLoose(ty, nm, arr));
+                r.Loose.Add(new VkLoose(ty, nm, arr));
             }
         }
         if (pos + 4 <= packed.Length)
@@ -435,7 +292,7 @@ public static unsafe partial class RustHost
                 uint binding = BinaryPrimitives.ReadUInt32LittleEndian(packed.AsSpan(pos + 4, 4));
                 byte kind = packed[pos + 8];
                 pos += 9;
-                r.Opaques.Add(new RustP16GlslOpaque(nm, ty, set, binding, kind));
+                r.Opaques.Add(new VkOpaque(nm, ty, set, binding, (VkBindKind)kind));
             }
         }
         if (pos + 4 <= packed.Length)
@@ -448,10 +305,15 @@ public static unsafe partial class RustHost
         return r;
     }
 
-    internal static RustP16GlslProgram P16GlslTranslate(
-        string vs, string fs, IReadOnlyDictionary<string, uint> units,
-        ReadOnlySpan<(string Type, string Name, int At, byte FillKind, string FillName)> tail,
-        int tailBytes, bool glDepth, bool pull, bool scalarBlocks, bool exact)
+    /// <summary>Both stages of a pair C# composed as Vulkan GLSL, by the translator every program of Rust's goes through.
+    /// <paramref name="units"/> names the binding of every sampler or image declared without one; a declaration it does not
+    /// name is an error. <paramref name="tail"/> names the scalars the pair takes from the push block instead of its loose
+    /// one, <paramref name="tailBytes"/> the size of the struct that fills them; <paramref name="glDepth"/> moves GL's clip
+    /// depth to Vulkan's; <paramref name="pull"/> adds the push block's <c>uPull</c> to clip z after the stage's own main;
+    /// <paramref name="exact"/> has the fragment stage compiled with exact float arithmetic, as a server's own is.</summary>
+    internal static VkProgramText GlslPair(
+        string vs, string fs, IReadOnlyDictionary<string, uint> units, bool glDepth = true, bool pull = false, bool exact = false, bool scalarBlocks = false,
+        ReadOnlySpan<(string Type, string Name, int At, byte FillKind, string FillName)> tail = default, int tailBytes = 0)
     {
         byte[] vb = string.IsNullOrEmpty(vs) ? [] : Encoding.UTF8.GetBytes(vs);
         byte[] fb = string.IsNullOrEmpty(fs) ? [] : Encoding.UTF8.GetBytes(fs);
@@ -472,128 +334,61 @@ public static unsafe partial class RustHost
         return UnpackProgram(TakeP16GlslBytes(outBuf));
     }
 
-    internal static RustP16GlslProgram P16GlslCompute(
-        string cs, IReadOnlyDictionary<string, uint> units,
-        ReadOnlySpan<(string Type, string Name, int At, byte FillKind, string FillName)> tail,
-        int tailBytes, bool scalarBlocks)
+    /// <summary>One compute stage C# composed as Vulkan GLSL, by the rules of <see cref="GlslPair"/>; the text lands in
+    /// <see cref="VkProgramText.Cs"/>.</summary>
+    internal static VkProgramText GlslCompute(string cs, IReadOnlyDictionary<string, uint> units, bool scalarBlocks = false)
     {
         byte[] cb = string.IsNullOrEmpty(cs) ? [] : Encoding.UTF8.GetBytes(cs);
         byte[] ub = PackUnits(units);
-        byte[] tb = PackTail(tail);
         RustP16GlslBuf outBuf = default;
         fixed (byte* cp = cb)
         fixed (byte* up = ub)
-        fixed (byte* tp = tb)
-        {
-            _ = cxrs_p16_glsl_compute(
-                cp, (nuint)cb.Length,
-                up, (nuint)ub.Length, tp, (nuint)tb.Length,
-                tailBytes, scalarBlocks ? (byte)1 : (byte)0, &outBuf);
-        }
+            _ = cxrs_p16_glsl_compute(cp, (nuint)cb.Length, up, (nuint)ub.Length, scalarBlocks ? (byte)1 : (byte)0, &outBuf);
         return UnpackProgram(TakeP16GlslBytes(outBuf));
     }
 
-    // ---- 4. VulkanToolchain ----
+    // ---- 4. What a compiled module lays out (cx_core::graphics::vk::spirv) ----
 
-    internal const byte P16TcVendorNone = 0;
-    internal const byte P16TcVendorNvidia = 1;
-    internal const byte P16TcVendorAmd = 2;
-    internal const byte P16TcVendorIntel = 3;
-    internal const byte P16TcVendorOther = 4;
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
-    private static extern uint cxrs_p16_tc_version_pack(uint variant, uint major, uint minor, uint patch);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
-    private static extern byte cxrs_p16_tc_version_at_least(uint api, uint minMajor, uint minMinor, uint minPatch);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
-    private static extern byte cxrs_p16_tc_classify_vendor(uint vendorId);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
-    private static extern int cxrs_p16_tc_device_rank(uint devType);
+    private const uint SpirvUniform = 2, SpirvPushConstant = 9;
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern byte cxrs_p16_tc_uuid_matches(byte* aPtr, nuint aLen, byte* bPtr, nuint bLen);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
-    private static extern int cxrs_p16_tc_score_device(uint devType, uint apiVersion, byte uuidMatched, byte hasRequired);
+    private static extern byte cxrs_spirv_reflect_block(
+        byte* bytes, nuint bytesLen, uint storage, uint set, uint binding, nuint expectedCount, RustSpirvMember* outMembers, RustSpirvBlock* outRes);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern byte cxrs_p16_tc_check_refusal(RustP16TcDeviceReq* req);
+    private static extern uint cxrs_vk_spirv_writable_storage_mask(byte* bytes, nuint bytesLen, uint storageBase);
 
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl), SuppressGCTransition]
-    private static extern byte cxrs_p16_tc_is_no_usable_driver(int vkResult);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern byte cxrs_p16_tc_has_unresolved_include(byte* srcPtr, nuint srcLen);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern void cxrs_p16_tc_sanitize_ascii(byte* buf, nuint len);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern byte cxrs_p16_tc_spirv_header_valid(byte* bytes, nuint len);
-
-    internal static uint P16TcVersionPack(uint variant, uint major, uint minor, uint patch)
-        => cxrs_p16_tc_version_pack(variant, major, minor, patch);
-
-    internal static bool P16TcVersionAtLeast(uint api, uint minMajor, uint minMinor, uint minPatch)
-        => cxrs_p16_tc_version_at_least(api, minMajor, minMinor, minPatch) != 0;
-
-    internal static byte P16TcClassifyVendor(uint vendorId)
-        => cxrs_p16_tc_classify_vendor(vendorId);
-
-    internal static string P16TcVendorLabel(uint vendorId)
-        => cxrs_p16_tc_classify_vendor(vendorId) switch
-        {
-            P16TcVendorNone => "",
-            P16TcVendorNvidia => "NVIDIA Corporation",
-            P16TcVendorAmd => "AMD",
-            P16TcVendorIntel => "Intel",
-            _ => $"Vulkan vendor 0x{vendorId:x4}",
-        };
-
-    internal static int P16TcDeviceRank(uint devType) => cxrs_p16_tc_device_rank(devType);
-
-    internal static bool P16TcUuidMatches(ReadOnlySpan<byte> a, ReadOnlySpan<byte> b)
+    /// <summary>The set-0 storage buffer slots (<c>binding - storageBase</c>) <paramref name="spirv"/> may write to, a bit each;
+    /// every bit for a malformed module.</summary>
+    internal static uint SpirvWrites(byte[] spirv, uint storageBase)
     {
-        fixed (byte* ap = a)
-        fixed (byte* bp = b)
-            return cxrs_p16_tc_uuid_matches(ap, (nuint)a.Length, bp, (nuint)b.Length) != 0;
+        fixed (byte* src = spirv)
+            return cxrs_vk_spirv_writable_storage_mask(src, (nuint)spirv.Length, storageBase);
     }
 
-    internal static int P16TcScoreDevice(uint devType, uint apiVersion, bool uuidMatched, bool hasRequired)
-        => cxrs_p16_tc_score_device(devType, apiVersion, uuidMatched ? (byte)1 : (byte)0, hasRequired ? (byte)1 : (byte)0);
+    /// <summary>The uniform block on (<paramref name="set"/>, <paramref name="binding"/>): its members (offset, byte
+    /// size) under <paramref name="names"/> in declaration order, and its size rounded to 16; null when the module
+    /// binds no block there or it has a different member count.</summary>
+    internal static (Dictionary<string, (int Offset, int Size)> Members, int Bytes)? SpirvUniformBlock(byte[] spirv, uint set, uint binding,
+                                                                                                     IReadOnlyList<string> names)
+        => SpirvFind(spirv, SpirvUniform, set, binding, names);
 
-    internal static byte P16TcCheckRefusal(in RustP16TcDeviceReq req)
+    /// <summary>The push-constant block, as <see cref="SpirvUniformBlock"/> reads a uniform one.</summary>
+    internal static (Dictionary<string, (int Offset, int Size)> Members, int Bytes)? SpirvPushBlock(byte[] spirv, IReadOnlyList<string> names)
+        => SpirvFind(spirv, SpirvPushConstant, 0, 0, names);
+
+    private static (Dictionary<string, (int Offset, int Size)> Members, int Bytes)? SpirvFind(byte[] spirv, uint storage, uint set,
+                                                                                            uint binding, IReadOnlyList<string> names)
     {
-        fixed (RustP16TcDeviceReq* p = &req)
-            return cxrs_p16_tc_check_refusal(p);
-    }
-
-    internal static bool P16TcIsNoUsableDriver(int vkResult)
-        => cxrs_p16_tc_is_no_usable_driver(vkResult) != 0;
-
-    internal static bool P16TcHasUnresolvedInclude(ReadOnlySpan<char> source)
-    {
-        if (source.Length < 8) return false;
-        int byteCount = Encoding.UTF8.GetByteCount(source);
-        byte[] bytes = new byte[byteCount];
-        Encoding.UTF8.GetBytes(source, bytes);
-        fixed (byte* p = bytes)
-            return cxrs_p16_tc_has_unresolved_include(p, (nuint)bytes.Length) != 0;
-    }
-
-    internal static void P16TcSanitizeAscii(Span<byte> utf8)
-    {
-        if (utf8.IsEmpty) return;
-        fixed (byte* p = utf8)
-            cxrs_p16_tc_sanitize_ascii(p, (nuint)utf8.Length);
-    }
-
-    internal static bool P16TcSpirvHeaderValid(ReadOnlySpan<byte> bytes)
-    {
-        fixed (byte* p = bytes)
-            return cxrs_p16_tc_spirv_header_valid(p, (nuint)bytes.Length) != 0;
+        var at = new RustSpirvMember[names.Count];
+        RustSpirvBlock res;
+        byte found;
+        fixed (byte* src = spirv)
+        fixed (RustSpirvMember* dst = at)
+            found = cxrs_spirv_reflect_block(src, (nuint)spirv.Length, storage, set, binding, (nuint)at.Length, dst, &res);
+        if (found == 0) return null;
+        var members = new Dictionary<string, (int, int)>(StringComparer.Ordinal);
+        for (int m = 0; m < at.Length; m++) members[names[m]] = (at[m].Offset, at[m].Size);
+        return (members, res.BlockBytes);
     }
 }

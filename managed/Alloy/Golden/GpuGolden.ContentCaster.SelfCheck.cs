@@ -109,7 +109,7 @@ internal static partial class GpuGolden
 
         int looseBytes = 16;
         int ditherOff = -1;
-        if (LooseBlock.Layout(text, vsSpv, fsSpv) is { } looseLayout)
+        if (ProgramChecks.Layout(text, vsSpv, fsSpv) is { } looseLayout)
         {
             looseBytes = Math.Max(looseLayout.Bytes, 16);
             foreach (LooseBlock.Member m in looseLayout.Members)

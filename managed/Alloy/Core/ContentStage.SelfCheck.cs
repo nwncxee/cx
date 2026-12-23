@@ -214,7 +214,7 @@ internal static partial class ContentStage
     internal static bool SelfCheck(ExtenderLog log)
     {
         var check = new Checker(log);
-        string litFs = VkPrograms.Gl(VkPrograms.Effect.ContentLit, log).Fs;
+        string litFs = SlotPrograms.Gl(ProgEffect.ContentLit, log).Fs;
         Result vs = Translate("cx_fixvs", false, FixtureText, AlloyRenderer.ContentEnvVs, "", AlloyRenderer.OwnedLitVs, 8193, 37);
         check.Expect(vs.Refused == null, $"the vertex fixture was refused: {vs.Refused}");
         Result r = Translate("cx_fixture", true, FixtureText, AlloyRenderer.ContentEnvFs, AlloyRenderer.VanillaEnvDefs, "", 8193, 37, vs);

@@ -41,7 +41,7 @@ internal static class HostedFixture
             ContentVariant[] all = Enum.GetValues<ContentVariant>();
             if (RustHost.ContentRead(0, new PairNames(vs, fs), out string? refused, host) is not { } pair)
                 return all.Select(_ => new VkProgramText { Error = refused ?? "it adds nothing to the stock pair" }).ToArray();
-            try { return all.Select(v => VkGlsl.ToProgramText(RustHost.ContentText(pair.Handle, v, "", VkGlsl.ScalarBlocks))).ToArray(); }
+            try { return all.Select(v => RustHost.ContentText(pair.Handle, v, "", VulkanToolchain.ScalarBlocks)).ToArray(); }
             finally { RustHost.ContentDrop(pair.Handle); }
         }, server);
 
@@ -51,7 +51,7 @@ internal static class HostedFixture
         => Over(stages, () =>
         {
             int stage = native ? StageResources.Declare(StageResources.Prefix + fs, log) : -1;
-            RustP16GlslProgram? t = RustHost.SkyText(SkyStage.Names(vs, fs, false, native), StageResources.VkImageList(stage, -1), VkGlsl.ScalarBlocks);
-            return t == null ? new VkProgramText { Error = "no sky text" } : VkGlsl.ToProgramText(t);
+            VkProgramText? t = RustHost.SkyText(SkyStage.Names(vs, fs, false, native), StageResources.VkImageList(stage, -1), VulkanToolchain.ScalarBlocks);
+            return t == null ? new VkProgramText { Error = "no sky text" } : t;
         });
 }

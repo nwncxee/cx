@@ -65,7 +65,7 @@ public sealed unsafe partial class AlloyRenderer
         {
             m.Tried[k] = true;
             string label = $"{VkWxLabel(k)} mesh";
-            VkPrograms.Effect id = k == 1 ? VkPrograms.Effect.SnowMesh : VkPrograms.Effect.RainMesh;
+            ProgEffect id = k == 1 ? ProgEffect.SnowMesh : ProgEffect.RainMesh;
             VkProg? p = VkGet(vk, id);
             if (p != null) LooseBlock.Resolve(p.Names, () => m.L[k] = Weather.VkLocs());
             m.Prog[k] = p;

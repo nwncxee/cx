@@ -87,7 +87,7 @@ public sealed unsafe partial class AlloyRenderer
     {
         if (s.MotionTried) return s.Motion != null;
         s.MotionTried = true;
-        VkProg? p = VkGet(vk, VkPrograms.Effect.ParticleMotion);
+        VkProg? p = VkGet(vk, ProgEffect.ParticleMotion);
         if (p != null)
         {
             VkPartState t = s;

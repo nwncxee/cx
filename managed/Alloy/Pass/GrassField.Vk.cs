@@ -218,7 +218,7 @@ internal static unsafe partial class GrassField
     internal static void VkSelfCheck(ExtenderLog log)
     {
         var check = new Checker(log, "GrassField.VkSelfCheck");
-        string cards = VkPrograms.Gl(VkPrograms.Id.Grass, null, embeddedOnly: true).Vs, blades = VkPrograms.Gl(VkPrograms.Id.GrassBlade, null, embeddedOnly: true).Vs;
+        string cards = SlotPrograms.Gl(ProgId.Grass, null, embeddedOnly: true).Vs, blades = SlotPrograms.Gl(ProgId.GrassBlade, null, embeddedOnly: true).Vs;
         check.Expect(!cards.Contains(" in vec4 iPos;") && !cards.Contains(" in vec3 aPos;") && !cards.Contains(" in vec2 aUV;"),
             "the card stage declares no vertex input on Vulkan");
         check.Expect(!blades.Contains(" in vec4 iNrm;") && blades.Contains("#define iNrm uGrassInst[gl_InstanceIndex * 3 + 2]"),
@@ -236,8 +236,8 @@ internal static unsafe partial class GrassField
         check.Expect(GrassVmain.Contains("#ifndef CX_GRASS_UNLIT\n    if (uVLit != 0)") && BladeVmain.Contains("#ifndef CX_GRASS_UNLIT\n    if (uVLit != 0)"),
             "both vertex mains compile the light rig out under the unlit define");
         bool unlit = true;
-        foreach (VkPrograms.Id id in (ReadOnlySpan<VkPrograms.Id>)[VkPrograms.Id.GrassDepth, VkPrograms.Id.GrassBladeDepth, VkPrograms.Id.GrassMotion, VkPrograms.Id.GrassBladeMotion])
-            unlit &= VkPrograms.Gl(id, null).Vs.Contains("#define CX_GRASS_UNLIT 1\n");
+        foreach (ProgId id in (ReadOnlySpan<ProgId>)[ProgId.GrassDepth, ProgId.GrassBladeDepth, ProgId.GrassMotion, ProgId.GrassBladeMotion])
+            unlit &= SlotPrograms.Gl(id, null).Vs.Contains("#define CX_GRASS_UNLIT 1\n");
         check.Expect(unlit, "every depth and velocity variant's vertex stage takes the unlit define");
         // A blade past uShade is still sun-shadowed: its root asks once in the vertex stage, and the fragment
         // stage falls back to that answer instead of to "lit" (which left a far field bright on shadowed ground).

@@ -4,6 +4,7 @@ using System.Runtime.CompilerServices;
 using System.Runtime.ExceptionServices;
 using System.Runtime.InteropServices;
 using System.Text;
+using CX.Graphics.Rhi;
 
 namespace CX.Framework;
 
@@ -82,7 +83,7 @@ internal sealed class ProgLoaded
     /// <summary>The name each lost override is counted under.</summary>
     public string[] Lost = [];
     /// <summary>What a hosted stage's program or a dispatch's declares.</summary>
-    public RustP16GlslProgram Declares = new();
+    public VkProgramText Declares = new();
     /// <summary>A dispatch's loose block: its bytes, 0 for none, and where each loose uniform sits in it.</summary>
     public int BlockBytes;
     public ProgField[] Fields = [];
@@ -251,7 +252,7 @@ public static unsafe partial class RustHost
     }
 
     /// <summary>The text of such a pass in the shipped wrapper as Vulkan GLSL.</summary>
-    internal static RustP16GlslProgram ProgStagePassText(string resref, string what, string images, bool scalarBlocks)
+    internal static VkProgramText ProgStagePassText(string resref, string what, string images, bool scalarBlocks)
     {
         byte[] r = Encoding.UTF8.GetBytes(resref), w = Encoding.UTF8.GetBytes(what), i = Encoding.UTF8.GetBytes(images);
         RustP16GlslBuf buf = default;
@@ -309,7 +310,7 @@ public static unsafe partial class RustHost
 
     /// <summary>The shipped program of a slot in form <paramref name="form"/> as Vulkan GLSL, over <paramref name="hosted"/>'s
     /// fragment text when given; for a dispatch under <paramref name="live"/> what a load would build first.</summary>
-    internal static RustP16GlslProgram ProgSlotText(byte pass, uint slot, uint form, ProgHosted? hosted, bool live, bool scalarBlocks)
+    internal static VkProgramText ProgSlotText(byte pass, uint slot, uint form, ProgHosted? hosted, bool live, bool scalarBlocks)
     {
         RustP16GlslBuf buf = default;
         byte[] fs = Encoding.UTF8.GetBytes(hosted?.Fs ?? ""), images = Encoding.UTF8.GetBytes(hosted?.Images ?? "");
@@ -321,7 +322,7 @@ public static unsafe partial class RustHost
         }
         byte[] packed = TakeP16GlslBytes(buf);
         ShdRethrow();
-        return known != 0 ? UnpackProgram(packed) : new RustP16GlslProgram { Error = $"pass {pass} has no slot {slot}" };
+        return known != 0 ? UnpackProgram(packed) : new VkProgramText { Error = $"pass {pass} has no slot {slot}" };
     }
 
     /// <summary><paramref name="units"/> with a binding for every one of <paramref name="images"/> that <paramref name="text"/>
@@ -356,7 +357,7 @@ public static unsafe partial class RustHost
 
     /// <summary>Interface pair <paramref name="vs"/>/<paramref name="fs"/> as <see cref="ProgWeightedForm"/> loads it, as Vulkan
     /// GLSL; null for a fragment stage that has no such form.</summary>
-    internal static RustP16GlslProgram? ProgWeighted(string vs, string fs, bool front, bool scalarBlocks)
+    internal static VkProgramText? ProgWeighted(string vs, string fs, bool front, bool scalarBlocks)
     {
         byte[] v = Encoding.UTF8.GetBytes(vs), f = Encoding.UTF8.GetBytes(fs);
         RustP16GlslBuf buf = default;

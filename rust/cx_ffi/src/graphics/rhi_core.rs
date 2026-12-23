@@ -69,7 +69,7 @@ pub unsafe extern "C" fn cxrs_handle_table_live_slots(
     unsafe { (*t).live_slots(buf) }
 }
 
-// ---- VkSpirv ----
+// ---- What a SPIR-V module lays out ----
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn cxrs_spirv_reflect_block(

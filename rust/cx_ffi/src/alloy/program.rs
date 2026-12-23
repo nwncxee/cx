@@ -33,7 +33,7 @@ pub const TEXT_OK: u32 = 1;
 /// An override was read and stood down for the shipped stages by the program's own contract.
 pub const TEXT_FELL_BACK: u32 = 2;
 
-/// A flag of the calls that translate: uniform blocks that can be are laid out `scalar` (the shim's `VkGlsl.ScalarBlocks`).
+/// A flag of the calls that translate: uniform blocks that can be are laid out `scalar` (the shim's `VulkanToolchain.ScalarBlocks`).
 pub const GET_SCALAR_BLOCKS: u32 = 1;
 /// [`cxrs_prog_get`]: the shipped stages alone.
 pub const GET_EMBEDDED: u32 = 2;

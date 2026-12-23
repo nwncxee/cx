@@ -221,7 +221,7 @@ public sealed unsafe partial class AlloyRenderer
     }
 
     /// <summary>The fixture's vertex stage: the quad the order names for this vertex's sixth, its corners as a list.</summary>
-    private static readonly string PartFixtureVs = VkGlsl.Version
+    private static readonly string PartFixtureVs = ShaderStages.Version
         + $"layout(std430, binding = {Particles.BindRecs}) readonly buffer CxParticleBuf {{ vec4 fixRec[]; }};\n"
         + $"layout(std430, binding = {Particles.BindIdx}) readonly buffer CxParticleIdx {{ uint fixIdx[]; }};\n"
         + "flat out vec4 vCol;\n"
@@ -237,7 +237,7 @@ public sealed unsafe partial class AlloyRenderer
 
     /// <summary>The fixture's colour stage: the quad's colour by the group's tint and the texture, cut, and its alpha as the
     /// reactive share.</summary>
-    private const string PartFixtureFs = VkGlsl.Version
+    private const string PartFixtureFs = ShaderStages.Version
         + "uniform vec4 uTint;\nuniform float uAlphaCut;\nuniform sampler2D uTex;\nflat in vec4 vCol;\nout vec4 cxOut;\n"
         + "layout(location = 1) out float fragReact;\n"
         + "void main() {\n"
@@ -248,7 +248,7 @@ public sealed unsafe partial class AlloyRenderer
         + "}\n";
 
     /// <summary>The fixture's velocity stage: the quad's red and green, cut as the colour stage cuts.</summary>
-    private const string PartFixtureMotionFs = VkGlsl.Version
+    private const string PartFixtureMotionFs = ShaderStages.Version
         + "uniform vec4 uTint;\nuniform float uAlphaCut;\nuniform sampler2D uTex;\nflat in vec4 vCol;\nout vec2 cxOut;\n"
         + "void main() {\n"
         + "    vec4 c = vCol * uTint * texture(uTex, vec2(0.5));\n"

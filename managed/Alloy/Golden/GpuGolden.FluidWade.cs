@@ -33,7 +33,7 @@ internal static partial class GpuGolden
                                       BufferId readBuf, ImageId obsImg, ImageId flowImg, ImageId zeroImg, ImageId velImg,
                                       SamplerId linearClamp, FluidBlock pond)
     {
-        VkProgramText ripT = VkGlsl.TranslateCompute(ShaderSource.Get(FluidWater.ShdRipCs + ".glsl"), RustHost.ProgUnits(RustHost.ProgUnitsWorld));
+        VkProgramText ripT = RustHost.GlslCompute(ShaderSource.Get(FluidWater.ShdRipCs + ".glsl"), RustHost.ProgUnits(RustHost.ProgUnitsWorld));
         check.Expect(ripT.Error == null, $"FluidWade golden shader translates: {ripT.Error}");
         if (ripT.Error != null) return;
 

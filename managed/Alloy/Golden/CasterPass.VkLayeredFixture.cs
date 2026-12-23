@@ -80,8 +80,8 @@ public sealed unsafe partial class CasterPass
             MeshArena.FakeResidentForCheck(MeshArena.Fmt.Static);
             if (!MeshArena.Draw(range, 0, out int baseVertex, out nint off, out int count, out _)) { why = "the quad did not publish"; return null; }
 
-            fx.Plain = VkCastGet(vk, VkPrograms.Effect.CasterDepth);
-            fx.Mask = VkCastGet(vk, VkPrograms.Effect.CasterMasked);
+            fx.Plain = VkCastGet(vk, ProgEffect.CasterDepth);
+            fx.Mask = VkCastGet(vk, ProgEffect.CasterMasked);
             int st = (int)MeshArena.Fmt.Static;
             fx.Layouts[st] = vk.CreateVertexLayout(MeshArena.VkLayout(MeshArena.Fmt.Static));
             if (fx.Plain == null || fx.Mask == null || fx.Layouts[st].IsNull || !VkEnsureCuts(vk, fx)

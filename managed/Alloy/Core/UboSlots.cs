@@ -30,7 +30,7 @@ internal static class UboSlots
     /// pass runs and rebound before each of its dispatches.</summary>
     internal const uint Cull = 3, Deferred = 3, Ssao = 3, Gather = 3, MotionCam = 3;
 
-    /// <summary>Vulkan only: the block a translated stage's loose uniforms are gathered into (<c>VkGlsl</c>). No
+    /// <summary>Vulkan only: the block a translated stage's loose uniforms are gathered into (<c>GLSL_LOOSE_BINDING</c>). No
     /// embedded text declares it; the colour pass binds it with each program, so it shares no point with a pass's
     /// own block.</summary>
     internal const uint Loose = 4;
@@ -65,7 +65,7 @@ internal static class UboSlots
     /// <summary>A uniform block's declaration: std140, scalar block layout, or the macro a block that can be
     /// either takes its qualifier from. The point is a literal or a macro (<see cref="Point"/>).</summary>
     private static readonly Regex Decl =
-        new(@"layout\((?:std140|scalar|" + VkGlsl.LayoutMacro + @"),\s*binding\s*=\s*(\w+)\)\s*uniform\s+(\w+)");
+        new(@"layout\((?:std140|scalar|" + Std140.LayoutMacro + @"),\s*binding\s*=\s*(\w+)\)\s*uniform\s+(\w+)");
 
     /// <summary>The point a declaration names: its literal, or the value the last <c>#define NAME &lt;digits&gt;</c> ahead
     /// of it in the same text gives its macro; null when nothing ahead defines the macro.</summary>

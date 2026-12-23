@@ -189,7 +189,7 @@ public sealed unsafe partial class AlloyRenderer
         if (s.Tried) return s.Prog != null;
         s.Tried = true;
         if (s.Samp.IsNull) s.Samp = vk.CreateSampler(new SamplerDesc(Filter.Linear, Filter.Linear, MipMode.Linear, Wrap.Clamp));
-        VkProg? p = VkGet(vk, VkPrograms.Effect.Halos, h => VkHaloReady(vk, s, h));
+        VkProg? p = VkGet(vk, ProgEffect.Halos, h => VkHaloReady(vk, s, h));
         if (p != null)
         {
             s.Occ = vk.CreateCompute(ShaderSource.Get(Halos.OccCs + ".glsl"), "vk halo occlusion");

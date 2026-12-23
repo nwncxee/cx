@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using CX.Framework;
+using CX.Graphics;
 
 namespace CX.Alloy;
 
@@ -37,13 +38,18 @@ internal enum BlockLayout { Std140, Scalar }
 /// offset under a <see cref="BlockLayout"/>, and the pin that holds a C# staging struct to it.</summary>
 internal static class Std140
 {
+    /// <summary>The macro a uniform block that can be laid out <c>scalar</c> takes its qualifier from
+    /// (<c>cx_envblk.glsl</c>). The text defines it to <c>std140</c> itself, which is what every stage is built with
+    /// unless <see cref="VulkanToolchain.ScalarBlocks"/> has it defined ahead of the text.</summary>
+    internal const string LayoutMacro = "CX_ENGBLK";
+
     /// <summary>The qualifier a block declared under <paramref name="layout"/> carries in its <c>layout()</c>.</summary>
     internal static string Qualifier(BlockLayout layout) => layout == BlockLayout.Scalar ? "scalar" : "std140";
 
     /// <summary><paramref name="src"/> with the device-following layout macro resolved to
     /// <paramref name="layout"/>'s qualifier, as the translator resolves it for the device it opened on.</summary>
     internal static string AsLayout(string src, BlockLayout layout)
-        => src.Replace("layout(" + CX.Graphics.Rhi.VkGlsl.LayoutMacro, "layout(" + Qualifier(layout), StringComparison.Ordinal);
+        => src.Replace("layout(" + LayoutMacro, "layout(" + Qualifier(layout), StringComparison.Ordinal);
 
     /// <summary>The bytes a buffer holding block <typeparamref name="T"/> needs: std140 rounds a block up to a whole
     /// vec4, so the staging struct -- which covers every member and nothing more -- fills its front.</summary>

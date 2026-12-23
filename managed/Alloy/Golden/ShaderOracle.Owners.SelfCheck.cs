@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using CX.Framework;
+using CX.Graphics;
 using CX.Graphics.Rhi;
 using CX.Rhi;
 
@@ -56,7 +57,7 @@ internal static partial class GuiPassVk
 {
     /// <summary>An interface pair as a model view's front-distance (<paramref name="front"/>) or accumulation pass.</summary>
     internal static VkProgramText? OracleWeighted(string vs, string fs, bool front)
-        => RustHost.ProgWeighted(vs, fs, front, VkGlsl.ScalarBlocks) is { } p ? VkGlsl.ToProgramText(p) : null;
+        => RustHost.ProgWeighted(vs, fs, front, VulkanToolchain.ScalarBlocks);
 }
 
 internal static unsafe partial class Unseen
@@ -88,7 +89,7 @@ internal static unsafe partial class StageResources
     /// samples, last frame's half of a history image and an image no declaration names.</summary>
     internal static IEnumerable<ShaderOracle.Case> OracleCases()
     {
-        const string Head = VkGlsl.Version + "layout(local_size_x = 8, local_size_y = 4) in;\n";
+        const string Head = ShaderStages.Version + "layout(local_size_x = 8, local_size_y = 4) in;\n";
         (string, string)[] stages =
         [
             ("writes one, samples two", "uniform sampler3D cxVolume;\nuniform sampler2D cxHist;\nlayout(rgba16f) uniform writeonly image2D cxBand;\n"
@@ -120,7 +121,7 @@ internal static unsafe partial class StageResources
                     _gl.Stages[0] = s;
                     _gl.Count = 1;
                     t = VkUnits(RustHost.ProgUnits(RustHost.ProgUnitsWorld), Head + glsl, 0, -1, PassImgUnits, out why) is { } units
-                        ? VkGlsl.TranslateCompute(Head + glsl, units) : new VkProgramText { Error = why };
+                        ? RustHost.GlslCompute(Head + glsl, units, VulkanToolchain.ScalarBlocks) : new VkProgramText { Error = why };
                 }
             }
             finally { _gl = saved; }

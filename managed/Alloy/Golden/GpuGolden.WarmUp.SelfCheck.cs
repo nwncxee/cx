@@ -29,10 +29,10 @@ internal static partial class GpuGolden
         RustHost.ProgTaker = _ => { asked++; return 0; };
         try
         {
-            for (uint id = 0; id <= (uint)VkPrograms.Effect.IdView; id++)
+            for (uint id = 0; id <= (uint)ProgEffect.IdView; id++)
             {
-                if (id == (uint)VkPrograms.Effect.ContentLit) continue;
-                if (!vk.MeshShaders && id is (uint)VkPrograms.Effect.RainMesh or (uint)VkPrograms.Effect.SnowMesh) continue;
+                if (id == (uint)ProgEffect.ContentLit) continue;
+                if (!vk.MeshShaders && id is (uint)ProgEffect.RainMesh or (uint)ProgEffect.SnowMesh) continue;
                 Load($"program {id}", () => SlotPrograms.Get(vk, id));
             }
             int side = vk.Caps.MaxComputeInvocations >= 256 ? 16 : 8;

@@ -410,7 +410,7 @@ internal static unsafe partial class GuiPassVk
     }
 
     /// <summary>A GUI stage's text as it is compiled: the library overrides, then the vanilla splice and the sizing
-    /// tokens -- the same two steps <see cref="VkPrograms"/> takes.</summary>
+    /// tokens -- the same two steps a program of the table takes.</summary>
     internal static string Text(string resref, ExtenderLog log)
     {
         string what = $"GuiPassVk {resref}";

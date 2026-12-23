@@ -7,9 +7,10 @@ using CX.Rhi;
 
 namespace CX.Alloy;
 
-/// <summary>The programs the Rust passes hold by slot, loaded by name: Rust reads the text, builds it and offers it to the
-/// slot (<see cref="RustHost.ProgLoad"/>). Here is what a load needs of the shim around it: the toolchain's folders ahead
-/// of a compile, and the fallback count after an override is lost. Cold; the game's thread.</summary>
+/// <summary>The programs Rust makes, asked for by the slot a pass holds one in or by its number in the table:
+/// Rust reads the text, builds it and offers it to the slot (<see cref="RustHost.ProgLoad"/>). Here is what a load needs of
+/// the shim around it: the toolchain's folders ahead of a compile, and the fallback count after an override is lost. Cold;
+/// the game's thread.</summary>
 internal static class SlotPrograms
 {
     /// <summary>Slot <paramref name="slot"/> of pass <paramref name="pass"/> (<c>RustHost.Pass*</c>), overrides first. False when
@@ -23,14 +24,14 @@ internal static class SlotPrograms
     {
         ProgLoaded p = Run(vk, pass, slot, form, hosted);
         fellBack = p.Lost.Length > 0;
-        declared = p.Declares.Opaques.ConvertAll(VkGlsl.ToOpaque);
+        declared = p.Declares.Opaques;
         return p.Code;
     }
 
     private static ProgLoaded Run(VkBackend? vk, byte pass, uint slot, uint form, ProgHosted? hosted)
     {
         VulkanToolchain.Prepare();
-        ProgLoaded p = RustHost.ProgLoad(vk?.Handle ?? 0, pass, slot, form, hosted, VkGlsl.ScalarBlocks);
+        ProgLoaded p = RustHost.ProgLoad(vk?.Handle ?? 0, pass, slot, form, hosted, VulkanToolchain.ScalarBlocks);
         VulkanToolchain.DrainCacheDamage();
         foreach (string name in p.Lost) AlloyRenderer.NotePassShaderFallback(name);
         return p;
@@ -41,7 +42,7 @@ internal static class SlotPrograms
     internal static void Warm(VkBackend vk, bool early)
     {
         VulkanToolchain.Prepare();
-        RustHost.ProgWarm(vk.Handle, early, PostChainVk.BloomPacks(vk), VkGlsl.ScalarBlocks);
+        RustHost.ProgWarm(vk.Handle, early, PostChainVk.BloomPacks(vk), VulkanToolchain.ScalarBlocks);
         VulkanToolchain.DrainCacheDamage();
     }
 
@@ -49,28 +50,28 @@ internal static class SlotPrograms
     internal static ProgGot Get(VkBackend? vk, uint id, uint flags = 0, ulong held = 0)
     {
         VulkanToolchain.Prepare();
-        return Settled(RustHost.ProgGet(vk?.Handle ?? 0, id, flags, held, VkGlsl.ScalarBlocks));
+        return Settled(RustHost.ProgGet(vk?.Handle ?? 0, id, flags, held, VulkanToolchain.ScalarBlocks));
     }
 
     /// <summary>The program after one whose pipeline was refused (<see cref="RustHost.ProgNext"/>).</summary>
     internal static ProgGot Next(VkBackend vk, ulong handle)
     {
         VulkanToolchain.Prepare();
-        return Settled(RustHost.ProgNext(vk.Handle, handle, VkGlsl.ScalarBlocks));
+        return Settled(RustHost.ProgNext(vk.Handle, handle, VulkanToolchain.ScalarBlocks));
     }
 
     /// <summary>A pair whose text the caller has (<see cref="RustHost.ProgBuild"/>).</summary>
     internal static ProgGot Pair(VkBackend vk, string label, string vs, string fs, IReadOnlyDictionary<string, uint> units, uint flags = 0)
     {
         VulkanToolchain.Prepare();
-        return Settled(RustHost.ProgBuild(vk.Handle, label, vs, fs, units, flags, VkGlsl.ScalarBlocks));
+        return Settled(RustHost.ProgBuild(vk.Handle, label, vs, fs, units, flags, VulkanToolchain.ScalarBlocks));
     }
 
     /// <summary>How far a content pair's program is (<see cref="RustHost.ContentAsk"/>).</summary>
     internal static ContentPoll Content(VkBackend? vk, ulong pair, ContentVariant v, string images, bool peek, out ulong handle, out string why)
     {
         VulkanToolchain.Prepare();
-        ContentPoll at = RustHost.ContentAsk(vk?.Handle ?? 0, pair, v, images, VkGlsl.ScalarBlocks, peek, out handle, out why);
+        ContentPoll at = RustHost.ContentAsk(vk?.Handle ?? 0, pair, v, images, VulkanToolchain.ScalarBlocks, peek, out handle, out why);
         VulkanToolchain.DrainCacheDamage();
         return at;
     }
@@ -79,7 +80,7 @@ internal static class SlotPrograms
     internal static (ProgGot Got, ContentStage.Param[] Params)? Sky(VkBackend vk, in PairNames names, string images)
     {
         VulkanToolchain.Prepare();
-        if (RustHost.SkyBuild(vk.Handle, in names, images, VkGlsl.ScalarBlocks) is not { } sky) return null;
+        if (RustHost.SkyBuild(vk.Handle, in names, images, VulkanToolchain.ScalarBlocks) is not { } sky) return null;
         return (Settled(sky.Got), sky.Params);
     }
 
@@ -108,29 +109,58 @@ internal static class SlotPrograms
     internal static bool LoadInterface(VkBackend? vk, uint id, string label, string vs, string fs, IReadOnlyDictionary<string, uint> units)
     {
         VulkanToolchain.Prepare();
-        uint code = RustHost.ProgLoadInterface(vk?.Handle ?? 0, id, label, vs, fs, units, VkGlsl.ScalarBlocks);
+        uint code = RustHost.ProgLoadInterface(vk?.Handle ?? 0, id, label, vs, fs, units, VulkanToolchain.ScalarBlocks);
         VulkanToolchain.DrainCacheDamage();
         return code == 0;
     }
 
     /// <summary>The shipped program of a slot as Vulkan GLSL, over <paramref name="hosted"/>'s text when given. Any thread.</summary>
     internal static VkProgramText Text(byte pass, uint slot, ProgHosted? hosted = null)
-        => VkGlsl.ToProgramText(RustHost.ProgSlotText(pass, slot, RustHost.ProgPlain, hosted, live: false, VkGlsl.ScalarBlocks));
+        => RustHost.ProgSlotText(pass, slot, RustHost.ProgPlain, hosted, live: false, VulkanToolchain.ScalarBlocks);
 
     /// <summary>The text of a dispatch slot made at <paramref name="at"/>: the shipped one, or, <paramref name="live"/> and on the
     /// game's thread, what a load would build first.</summary>
     internal static VkProgramText Text(byte pass, uint slot, ProgAt at, bool live = false)
-        => VkGlsl.ToProgramText(RustHost.ProgSlotText(pass, slot, at.Form(owned: false), null, live, VkGlsl.ScalarBlocks));
+        => RustHost.ProgSlotText(pass, slot, at.Form(owned: false), null, live, VulkanToolchain.ScalarBlocks);
 
     /// <summary>Pass <paramref name="resref"/> of a native stage as a pipeline the caller owns
     /// (<see cref="RustHost.ProgLoadStagePass"/>). Null, logged, when refused.</summary>
     internal static ProgLoaded? StagePass(VkBackend? vk, string resref, string what, string images, out (int X, int Y, int Z) group)
     {
         VulkanToolchain.Prepare();
-        ProgLoaded? p = RustHost.ProgLoadStagePass(vk?.Handle ?? 0, resref, what, images, VkGlsl.ScalarBlocks, out group);
+        ProgLoaded? p = RustHost.ProgLoadStagePass(vk?.Handle ?? 0, resref, what, images, VulkanToolchain.ScalarBlocks, out group);
         VulkanToolchain.DrainCacheDamage();
         return p;
     }
+
+    /// <summary>Program <paramref name="id"/>'s stages as GL would compile them: the overrides, the program's own edits, the
+    /// splice and the sizes. <see cref="VkProgramText.Error"/> says why it has none.</summary>
+    internal static VkProgramText Gl(ProgId id, ExtenderLog? log, bool embeddedOnly = false) => Gl((uint)id, log, embeddedOnly);
+
+    /// <summary><see cref="Gl(ProgId, ExtenderLog?, bool)"/> for an effect's program.</summary>
+    internal static VkProgramText Gl(ProgEffect id, ExtenderLog? log, bool embeddedOnly = false) => Gl((uint)id, log, embeddedOnly);
+
+    private static VkProgramText Gl(uint id, ExtenderLog? log, bool embeddedOnly)
+    {
+        VkProgramText gl = RustHost.ProgText(id, embeddedOnly, quiet: log == null, out bool fellBack);
+        if (fellBack)
+            AlloyRenderer.NotePassShaderFallback(id == (uint)ProgEffect.Halos ? "halos"
+                : (ProgId)id is ProgId.GrassBlade or ProgId.GrassBladeDepth or ProgId.GrassBladeMotion ? "GrassField Vulkan Blades" : "GrassField Vulkan Cards");
+        return gl;
+    }
+
+    /// <summary>The text <see cref="Gl(ProgEffect, ExtenderLog?, bool)"/> gave for <paramref name="id"/>, translated for
+    /// Vulkan; one with an error stands as it is.</summary>
+    internal static VkProgramText Vulkan(ProgEffect id, VkProgramText gl) => Vulkan((uint)id, gl);
+
+    private static VkProgramText Vulkan(uint id, VkProgramText gl)
+        => gl.Error != null ? gl : RustHost.ProgTranslate(id, gl.Ts, gl.Ts.Length > 0 ? gl.Ms : gl.Vs, gl.Fs, VulkanToolchain.ScalarBlocks);
+
+    /// <summary>The program translated for Vulkan; <see cref="VkProgramText.Error"/> says why not.</summary>
+    internal static VkProgramText Text(ProgId id, ExtenderLog? log, bool embeddedOnly = false) => Vulkan((uint)id, Gl(id, log, embeddedOnly));
+
+    /// <summary>An effect's program translated for Vulkan.</summary>
+    internal static VkProgramText Text(ProgEffect id, ExtenderLog? log, bool embeddedOnly = false) => Vulkan(id, Gl(id, log, embeddedOnly));
 
     /// <summary>The loose block <paramref name="p"/>'s dispatch lays out for <paramref name="t"/>, what it declares; empty for
     /// none.</summary>
@@ -141,7 +171,7 @@ internal static class SlotPrograms
     {
         if (bytes == 0) return ([], []);
         var at = new Dictionary<string, (int Offset, int Size)>(t.Loose.Count, StringComparer.Ordinal);
-        for (int i = 0; i < t.Loose.Count; i++) at[VkGlsl.Spelling(t.Loose[i].Name)] = (fields[i].Offset, fields[i].Size);
+        for (int i = 0; i < t.Loose.Count; i++) at[t.Loose[i].Name] = (fields[i].Offset, fields[i].Size);
         return (LooseBlock.Members(t.Loose, at), new byte[bytes]);
     }
 }

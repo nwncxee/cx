@@ -292,7 +292,7 @@ public sealed unsafe partial class AlloyRenderer
     {
         if (s.SkyTried) return s.SkyProg != null;
         s.SkyTried = true;
-        VkProg? p = VkGet(vk, VkPrograms.Effect.StormSky, q => VkStormSkyReady(vk, s, q));
+        VkProg? p = VkGet(vk, ProgEffect.StormSky, q => VkStormSkyReady(vk, s, q));
         s.SkyProg = p;
         if (p == null)
             log.Always("AlloyRenderer: the Vulkan storm sky program was REFUSED (logged above) -- no storm cloud flashes this session");
@@ -332,7 +332,7 @@ public sealed unsafe partial class AlloyRenderer
             log.Always("AlloyRenderer: the Vulkan storm bolt buffer was REFUSED (logged above) -- no 3D lightning bolts this session");
             return false;
         }
-        VkProg? p = VkGet(vk, VkPrograms.Effect.StormBolts, q => VkStormBoltReady(vk, s, q));
+        VkProg? p = VkGet(vk, ProgEffect.StormBolts, q => VkStormBoltReady(vk, s, q));
         s.BoltProg = p;
         if (p == null)
             log.Always("AlloyRenderer: the Vulkan storm bolt program was REFUSED (logged above) -- no 3D lightning bolts this session");

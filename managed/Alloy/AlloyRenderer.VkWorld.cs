@@ -169,8 +169,8 @@ public sealed unsafe partial class AlloyRenderer
             EngineAt = p.ReadsEngine ? VkEngine() : -1, OwnAt = w.NSampled, ImagesAt = w.NImages,
             LightRec = s.LightRec ? (byte)1 : (byte)0,
             Flags = (byte)((p.Deferred ? WorldFlagDeferred : 0) | (p.Refl ? WorldFlagRefl : 0)
-                           | (p.Id == VkPrograms.Id.Lit ? WorldFlagProbeAlpha : 0)
-                           | (p.Id == VkPrograms.Id.LitOitFoliage ? WorldFlagOitFoliage : 0)),
+                           | (p.Id == ProgId.Lit ? WorldFlagProbeAlpha : 0)
+                           | (p.Id == ProgId.LitOitFoliage ? WorldFlagOitFoliage : 0)),
         };
         VkRustOwn(p, s, tex, default, w.Sampled, ref w.NSampled, w.Images, ref w.NImages);
         d.OwnN = w.NSampled - d.OwnAt;

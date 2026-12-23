@@ -19,20 +19,20 @@ public sealed unsafe partial class AlloyRenderer
     /// Water and grass are not on it: their pipelines count among the line's others.</summary>
     private static ReadOnlySpan<VkTargets> VkPrewarmSets(VkProg p) => (p.Feat == 0, p.Id, p.Variant) switch
     {
-        (true, VkPrograms.Id.Lit or VkPrograms.Id.Fullbright, _) => LitSets,
+        (true, ProgId.Lit or ProgId.Fullbright, _) => LitSets,
         (false, _, ContentVariant.Forward) => ContentPrograms.IsForwardOnly(p.Feat) ? ContentForwardOnlySets
                                             : ContentPrograms.IsCoverageWanted(p.Feat) ? ContentCoverForwardSets
                                             : ContentForwardSets,
-        (true, VkPrograms.Id.LitDeferred, _) or (false, _, ContentVariant.Deferred) => GbufSets,
-        (true, VkPrograms.Id.LitBlended, _) => BlendedLitSets,
-        (true, VkPrograms.Id.LitOitFoliage, _) => OitFoliageSets,
-        (true, VkPrograms.Id.FullbrightGlow or VkPrograms.Id.LitGlow, _) => GlowSets,
-        (true, VkPrograms.Id.Depth or VkPrograms.Id.DepthKey, _) => PrepassSets,
+        (true, ProgId.LitDeferred, _) or (false, _, ContentVariant.Deferred) => GbufSets,
+        (true, ProgId.LitBlended, _) => BlendedLitSets,
+        (true, ProgId.LitOitFoliage, _) => OitFoliageSets,
+        (true, ProgId.FullbrightGlow or ProgId.LitGlow, _) => GlowSets,
+        (true, ProgId.Depth or ProgId.DepthKey, _) => PrepassSets,
         (false, _, ContentVariant.Depth) => ContentDepthSets,
-        (true, VkPrograms.Id.DepthFeat, _) => FeatDepthSets,
-        (true, VkPrograms.Id.Decal, _) => DecalSets,
-        (true, VkPrograms.Id.HighlightMask or VkPrograms.Id.GlowOcclude, _) => MaskSets,
-        (true, VkPrograms.Id.Motion, _) => VelocitySets,
+        (true, ProgId.DepthFeat, _) => FeatDepthSets,
+        (true, ProgId.Decal, _) => DecalSets,
+        (true, ProgId.HighlightMask or ProgId.GlowOcclude, _) => MaskSets,
+        (true, ProgId.Motion, _) => VelocitySets,
         _ => default,
     };
 

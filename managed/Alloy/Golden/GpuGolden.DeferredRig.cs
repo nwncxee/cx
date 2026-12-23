@@ -291,7 +291,7 @@ public sealed unsafe partial class AlloyRenderer
         else
         {
             cl.SetPipeline(build.Pipe);
-            cl.BindSet(0, new BindSet([new BufferBinding(VkGlsl.LooseBinding, f.LooseBuild)],
+            cl.BindSet(0, new BindSet([new BufferBinding(UboSlots.Loose, f.LooseBuild)],
                 [new BufferBinding(SsboSlots.Lights, f.Lights), new BufferBinding(SsboSlots.ClusterCount, f.Counts),
                  new BufferBinding(SsboSlots.ClusterIdx, f.Idx), new BufferBinding(SsboSlots.Movers, f.Movers),
                  new BufferBinding(SsboSlots.LightStats, f.Stats)], default, default));
@@ -346,7 +346,7 @@ public sealed unsafe partial class AlloyRenderer
         };
         // a generation no frame sends, so the zeros go up whatever a frame sent before
         if (VkClusterBegin(vk, VkClusterOn(vk), ref g) == null
-            || !VkClusterRecord(cl, new BufferBinding(VkGlsl.LooseBinding, f.LooseBuild), f.Lights, RigSpheres, int.MinValue))
+            || !VkClusterRecord(cl, new BufferBinding(UboSlots.Loose, f.LooseBuild), f.Lights, RigSpheres, int.MinValue))
         {
             log.Info("AlloyRenderer: rig frame -- the light grid recorded no froxel build");
             return false;
@@ -441,7 +441,7 @@ public sealed unsafe partial class AlloyRenderer
             switch (o.Kind)
             {
                 case VkBindKind.UniformBlock:
-                    ubo[nu++] = new BufferBinding(o.Binding, o.Binding == VkGlsl.LooseBinding ? loose
+                    ubo[nu++] = new BufferBinding(o.Binding, o.Binding == UboSlots.Loose ? loose
                         : o.Binding == UboSlots.Pass ? f.Pass : o.Binding == UboSlots.Deferred ? f.Def : f.ZeroUbo);
                     break;
                 case VkBindKind.StorageBlock:

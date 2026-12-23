@@ -69,7 +69,7 @@ public sealed unsafe partial class AlloyRenderer
         if (s.Dev != vk) _vkLm = s = new VkLmState { Dev = vk };
         if (s.Tried) return s.Bake != null;
         s.Tried = true;
-        VkProg? p = VkGet(vk, VkPrograms.Effect.LightmapBake);
+        VkProg? p = VkGet(vk, ProgEffect.LightmapBake);
         nint dev = vk.Handle;
         s.Enc = VkDefLoaded(vk, RustHost.PassLightmap, RustHost.LightmapSlotEncoder);
         vk.WakeLinkerIfQueued();

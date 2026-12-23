@@ -438,8 +438,8 @@ public sealed unsafe partial class CasterPass
         if (s.Plain != null && s.Mask != null && !s.Cuts.IsNull) return;
         if (log != null && !s.Layouts[0].IsNull)
         {
-            VkCastProg? nextPlain = VkCastGet(vk, VkPrograms.Effect.CasterDepth);
-            VkCastProg? nextMask = VkCastGet(vk, VkPrograms.Effect.CasterMasked);
+            VkCastProg? nextPlain = VkCastGet(vk, ProgEffect.CasterDepth);
+            VkCastProg? nextMask = VkCastGet(vk, ProgEffect.CasterMasked);
             if (nextPlain != null && nextMask != null)
             {
                 VkCastFree(vk, ref s.Plain);
@@ -503,8 +503,8 @@ public sealed unsafe partial class CasterPass
                 s.Layouts[f] = vk.CreateVertexLayout(MeshArena.VkLayout((MeshArena.Fmt)f));
             if (s.Layouts[f].IsNull) { log.Always($"CasterPass: the Vulkan device REFUSED arena layout {(MeshArena.Fmt)f}"); return false; }
         }
-        s.Plain = VkCastGet(vk, VkPrograms.Effect.CasterDepth);
-        s.Mask = VkCastGet(vk, VkPrograms.Effect.CasterMasked);
+        s.Plain = VkCastGet(vk, ProgEffect.CasterDepth);
+        s.Mask = VkCastGet(vk, ProgEffect.CasterMasked);
         if (s.Plain == null || s.Mask == null || !VkEnsureCuts(vk, s))
         {
             VkCastFree(vk, ref s.Plain);
@@ -519,7 +519,7 @@ public sealed unsafe partial class CasterPass
     }
 
     /// <summary>Depth program <paramref name="id"/> of Rust's table; null when refused, said there.</summary>
-    private static VkCastProg? VkCastGet(VkBackend vk, VkPrograms.Effect id) => VkCastOf(vk, SlotPrograms.Get(vk, (uint)id));
+    private static VkCastProg? VkCastGet(VkBackend vk, ProgEffect id) => VkCastOf(vk, SlotPrograms.Get(vk, (uint)id));
 
     /// <summary>What a depth program needs here: its modules, its images, and where its loose block's members sit.</summary>
     internal static VkCastProg? VkCastOf(VkBackend vk, ProgGot got)
@@ -533,7 +533,7 @@ public sealed unsafe partial class CasterPass
         return new VkCastProg
         {
             Handle = got.Handle, Label = v.Label, Vs = new ShaderId(v.Shaders[0]), Fs = new ShaderId(v.Shaders[1]),
-            Opaques = v.Declares.Opaques.ConvertAll(VkGlsl.ToOpaque).ToArray(), Bytes = v.BlockBytes, AtDither = At("uDither"), AtEnv = At("uEnvAlpha"),
+            Opaques = v.Declares.Opaques.ToArray(), Bytes = v.BlockBytes, AtDither = At("uDither"), AtEnv = At("uEnvAlpha"),
         };
     }
 
@@ -697,10 +697,15 @@ public sealed unsafe partial class CasterPass
         }
     }
 
-    /// <summary>Where the cut sits in the translated push block: every member of <c>VkGlsl.Push</c> is four bytes,
-    /// so taking the offset from that table rather than restating it is what keeps the two from drifting. The cut is
-    /// the only member a caster depth stage names; the rest stay at the zero no draw here writes.</summary>
-    private static readonly int CutPushAt = Array.FindIndex(VkGlsl.Push, static x => x.Name == "uAlphaCut") * sizeof(float);
+    /// <summary>Where the cut sits in the translated push block. It is the only member a caster depth stage names; the rest
+    /// stay at the zero no draw here writes.</summary>
+    private static readonly int CutPushAt = PushAlphaCutAt();
+
+    private static int PushAlphaCutAt()
+    {
+        var p = new RustAlloyWorldPush();
+        return Std140.At(ref p, ref p.AlphaCut);
+    }
 
     /// <summary>Depth program <paramref name="p"/> as Rust holds it on <paramref name="vk"/>, handed over the first
     /// time; 0 when Rust refused it. Cold: once per program and device.</summary>

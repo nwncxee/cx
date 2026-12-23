@@ -18,7 +18,7 @@ use super::types::{
 };
 
 // ===========================================================================
-// 5. VkGlsl — Full GL 4.6 -> Vulkan 1.3 GLSL Translator (external to Verus)
+// 5. The GL 4.6 -> Vulkan 1.3 GLSL Translator (external to Verus)
 // ===========================================================================
 
 #[cfg_attr(verus_keep_ghost, verifier::external)]
@@ -212,7 +212,7 @@ fn strip_bindless_ext(src: &str) -> String {
 }
 
 /// Rewrite every `sampler2D(handle)` construction into a nonuniform bindless array access and
-/// strip `#extension GL_ARB_bindless_texture`, matching `VkGlsl.Bindless`.
+/// strip `#extension GL_ARB_bindless_texture`.
 #[cfg_attr(verus_keep_ghost, verifier::external)]
 pub fn glsl_bindless_rewrite(src: &str) -> Result<(String, bool, Option<String>), String> {
     let mut used = false;
@@ -1356,7 +1356,7 @@ fn after_main(vs: &str, inner: &str, step: &str, what: &str, r: &mut GlslProgram
     )
 }
 
-/// Translate a vertex + fragment program from GL 4.6 GLSL to Vulkan 1.3 GLSL (`VkGlsl.Translate`).
+/// Translate a vertex + fragment program from GL 4.6 GLSL to Vulkan 1.3 GLSL.
 #[cfg_attr(verus_keep_ghost, verifier::external)]
 #[allow(clippy::too_many_arguments)]
 pub fn glsl_translate_graphics(
@@ -1457,7 +1457,7 @@ pub fn glsl_translate_graphics(
     r
 }
 
-/// Translate a compute stage from GL 4.6 GLSL to Vulkan 1.3 GLSL (`VkGlsl.TranslateCompute`).
+/// Translate a compute stage from GL 4.6 GLSL to Vulkan 1.3 GLSL.
 #[cfg_attr(verus_keep_ghost, verifier::external)]
 pub fn glsl_translate_compute(
     cs: &str,
@@ -1513,7 +1513,7 @@ pub fn glsl_translate_compute(
     r
 }
 
-/// Translate task + mesh + fragment stages from GL 4.6 GLSL to Vulkan 1.3 GLSL (`VkGlsl.TranslateMesh`).
+/// Translate task + mesh + fragment stages from GL 4.6 GLSL to Vulkan 1.3 GLSL.
 #[cfg_attr(verus_keep_ghost, verifier::external)]
 pub fn glsl_translate_mesh(
     ts: &str,

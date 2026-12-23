@@ -172,7 +172,7 @@ internal static unsafe partial class GuiPassVk
     internal static VkProgramText WindowText(UiDrawKind kind)
     {
         (string vs, string fs) = WindowPair(kind);
-        return VkGlsl.Translate(vs, fs, WindowUnits);
+        return RustHost.GlslPair(vs, fs, WindowUnits, scalarBlocks: VulkanToolchain.ScalarBlocks);
     }
 
     /// <summary>The window programs and the UI vertex layout (pos2, uv2, rgb3, alpha1), made on the first replay. A
@@ -215,6 +215,6 @@ internal static unsafe partial class GuiPassVk
     }
 
     /// <summary>The replay's GL 3.3 text at the version the Vulkan translation targets. The newline is part of the
-    /// match, so the line goes as a line and <see cref="VkGlsl.Version"/> arrives whole.</summary>
-    internal static string Vk460(string glsl) => glsl.Replace("#version 330 core\n", VkGlsl.Version, StringComparison.Ordinal);
+    /// match, so the line goes as a line and <see cref="ShaderStages.Version"/> arrives whole.</summary>
+    internal static string Vk460(string glsl) => glsl.Replace("#version 330 core\n", ShaderStages.Version, StringComparison.Ordinal);
 }

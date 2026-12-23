@@ -20,7 +20,7 @@ internal static class UserFoldersApprovedExamples
 
     /// <summary>A compute stage no cache has seen, compiled through the toolchain.</summary>
     internal static string Probe(string tag) =>
-        VkGlsl.Version + "layout(local_size_x = 1) in;\nvoid main() {}\n// " + tag + " " + Guid.NewGuid().ToString("N") + "\n";
+        ShaderStages.Version + "layout(local_size_x = 1) in;\nvoid main() {}\n// " + tag + " " + Guid.NewGuid().ToString("N") + "\n";
 
     internal static string[] Files(string dir) =>
         Directory.Exists(dir) ? Directory.GetFiles(dir, "*", SearchOption.AllDirectories) : [];

@@ -6,7 +6,7 @@
 //!   and `StagePool` (clamped chunks `<= MaxChunks`, disjoint partitioning, doubling cap growth).
 //! - **Core (`core_math.rs`)**: `FrameGraph` (ordering & transient lifetime/aliasing intervals),
 //!   `FrameInputs` & `PassRegistry` guards, `Std140` (alignment/stride/member offset calculator),
-//!   `ShaderSource` (budgets & `#include` scanner), `ShaderBinary` (SPIR-V validator), `TextureSlots`
+//!   `ShaderSource` (budgets & `#include` scanner), the SPIR-V validator, `TextureSlots`
 //!   (bracket-wide unit-range disjointness & collision detector), `ShadowMath`, `SkyMath`, and
 //!   `WorldDepth` (ADR 0053 reversed-Z folds & linearization).
 //! - **Air & Db (`air_db_tails.rs`)**: `AirNoise` (32^3 tiling RG8 builder & sampler), `AirScene.*`

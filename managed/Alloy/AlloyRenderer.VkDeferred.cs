@@ -60,9 +60,9 @@ public sealed unsafe partial class AlloyRenderer
         public readonly VkDefStage?[] Stages = new VkDefStage?[RustHost.DefSlots];
         /// <summary>The slots whose pipeline Rust holds, as its last answer said.</summary>
         public byte Ready;
-        /// <summary>The dry/rain G-buffer program compiled without inline sun shadows (<see cref="VkPrograms.Id.LitDeferredNoSun"/>)
-        /// and the <c>CX_SUN_SOFT</c>-stripped G-buffer program (<see cref="VkPrograms.Id.LitDeferredNoSoft"/>), each paired
-        /// with the base <see cref="VkPrograms.Id.LitDeferred"/> instance it was derived from so shader/content reloads invalidate it.</summary>
+        /// <summary>The dry/rain G-buffer program compiled without inline sun shadows (<see cref="ProgId.LitDeferredNoSun"/>)
+        /// and the <c>CX_SUN_SOFT</c>-stripped G-buffer program (<see cref="ProgId.LitDeferredNoSoft"/>), each paired
+        /// with the base <see cref="ProgId.LitDeferred"/> instance it was derived from so shader/content reloads invalidate it.</summary>
         public VkProg? SunGbuf, SunGbufBase, NoSoftGbuf, NoSoftGbufBase;
         /// <summary>True on the current frame when the sun stage must run, when G-buffer binds <see cref="SunGbuf"/>,
         /// or when G-buffer binds <see cref="NoSoftGbuf"/>.</summary>
@@ -421,13 +421,13 @@ public sealed unsafe partial class AlloyRenderer
         return false;
     }
 
-    /// <summary>Ensure a lazy G-buffer variant (<see cref="VkPrograms.Id.LitDeferredNoSun"/> or
-    /// <see cref="VkPrograms.Id.LitDeferredNoSoft"/>) matches the current <see cref="VkPrograms.Id.LitDeferred"/>
+    /// <summary>Ensure a lazy G-buffer variant (<see cref="ProgId.LitDeferredNoSun"/> or
+    /// <see cref="ProgId.LitDeferredNoSoft"/>) matches the current <see cref="ProgId.LitDeferred"/>
     /// instance and is compiled on <paramref name="vk"/>.</summary>
-    private static bool VkDefGbufProgReady(VkBackend vk, VkColourState s, VkPrograms.Id id, ref VkProg? prog, ref VkProg? baseProg,
+    private static bool VkDefGbufProgReady(VkBackend vk, VkColourState s, ProgId id, ref VkProg? prog, ref VkProg? baseProg,
                                            ref bool failed)
     {
-        VkProg? curBase = s.Progs[(int)VkPrograms.Id.LitDeferred];
+        VkProg? curBase = s.Progs[(int)ProgId.LitDeferred];
         if (baseProg != curBase)
         {
             VkProgFree(vk, prog);
@@ -444,29 +444,29 @@ public sealed unsafe partial class AlloyRenderer
     }
 
 
-    /// <summary>Ensure the sun-stripped G-buffer program (<see cref="VkPrograms.Id.LitDeferredNoSun"/>) is ready
+    /// <summary>Ensure the sun-stripped G-buffer program (<see cref="ProgId.LitDeferredNoSun"/>) is ready
     /// on <paramref name="vk"/> (used for dry/rain nights with zero sun diffuse without launching <c>cx_defsun_cs</c>).</summary>
     private static bool VkDefNoSunGbufReady(VkBackend vk, VkColourState s)
     {
         VkDeferredState d = VkDefOn(vk);
-        return VkDefGbufProgReady(vk, s, VkPrograms.Id.LitDeferredNoSun, ref d.SunGbuf, ref d.SunGbufBase, ref d.SunGbufFailed);
+        return VkDefGbufProgReady(vk, s, ProgId.LitDeferredNoSun, ref d.SunGbuf, ref d.SunGbufBase, ref d.SunGbufFailed);
     }
 
-    /// <summary>Ensure the <c>CX_SUN_SOFT</c>-stripped G-buffer program (<see cref="VkPrograms.Id.LitDeferredNoSoft"/>)
+    /// <summary>Ensure the <c>CX_SUN_SOFT</c>-stripped G-buffer program (<see cref="ProgId.LitDeferredNoSoft"/>)
     /// is ready on <paramref name="vk"/> (used whenever <c>CascadeCount == 0</c> and inline sun or snow probe terms remain active).</summary>
     private static bool VkDefNoSoftGbufReady(VkBackend vk, VkColourState s)
     {
         VkDeferredState d = VkDefOn(vk);
-        return VkDefGbufProgReady(vk, s, VkPrograms.Id.LitDeferredNoSoft, ref d.NoSoftGbuf, ref d.NoSoftGbufBase, ref d.NoSoftGbufFailed);
+        return VkDefGbufProgReady(vk, s, ProgId.LitDeferredNoSoft, ref d.NoSoftGbuf, ref d.NoSoftGbufBase, ref d.NoSoftGbufFailed);
     }
 
     /// <summary>Ensure both the dedicated deferred sun compute pass and the sun-stripped G-buffer program are ready
-    /// on <paramref name="vk"/>. False falls back cleanly to inline sun in <see cref="VkPrograms.Id.LitDeferred"/>.</summary>
+    /// on <paramref name="vk"/>. False falls back cleanly to inline sun in <see cref="ProgId.LitDeferred"/>.</summary>
     private static bool VkDefSunReady(VkBackend vk, VkColourState s, ExtenderLog log)
     {
         VkDeferredState d = VkDefOn(vk);
         if (!VkDefEnsure(vk, d, RustHost.DefWantSun) || (d.Ready & RustHost.DefWantSun) == 0) return false;
-        return VkDefGbufProgReady(vk, s, VkPrograms.Id.LitDeferredNoSun, ref d.SunGbuf, ref d.SunGbufBase, ref d.SunGbufFailed);
+        return VkDefGbufProgReady(vk, s, ProgId.LitDeferredNoSun, ref d.SunGbuf, ref d.SunGbufBase, ref d.SunGbufFailed);
     }
 
     /// <summary>The consumers of the three surface records: the walk, its shadow pass, mover debt, the baked
@@ -798,7 +798,7 @@ public sealed unsafe partial class AlloyRenderer
     private static VkDefStage? VkDefReflection(ProgLoaded p)
     {
         if (p.Code != 0) return null;
-        VkProgramText t = VkGlsl.ToProgramText(p.Declares);
+        VkProgramText t = p.Declares;
         var st = new VkDefStage { Pipe = new PipelineId(p.Pipe), Opaques = t.Opaques.ToArray(), External = p.External };
         st.Plan = VkDefBindPlan.Build(st.Opaques);
         (st.Members, st.Block) = p.Loose(t);

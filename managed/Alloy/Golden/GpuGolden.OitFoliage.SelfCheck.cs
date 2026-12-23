@@ -36,7 +36,7 @@ public sealed unsafe partial class AlloyRenderer
     internal static void OitFoliageGpuSelfCheck(VkBackend vk, Checker check, ExtenderLog log)
     {
         // 1. Verify shipped LitOitFoliage compiles and links a 4-attachment VkTargets.OitFoliage pipeline.
-        VkProgramText folProgTxt = VkPrograms.Text(VkPrograms.Id.LitOitFoliage, log, embeddedOnly: true);
+        VkProgramText folProgTxt = SlotPrograms.Text(ProgId.LitOitFoliage, log, embeddedOnly: true);
         check.Expect(folProgTxt.Error == null && folProgTxt.Fs.Contains("oFolAlbedo", StringComparison.Ordinal),
                      $"LitOitFoliage translated cleanly ({folProgTxt.Error ?? "ok"})");
         if (folProgTxt.Error != null) return;

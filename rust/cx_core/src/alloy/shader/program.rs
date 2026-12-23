@@ -16,7 +16,7 @@ use super::units::Units;
 use crate::alloy::core::renderer_contract::{ac_flare_safe, ac_slot_safe};
 use crate::graphics::vk::glsl::{GlslProgramOut, glsl_translate_graphics, glsl_translate_mesh};
 
-/// A program by name, numbered as the shim's `VkPrograms.Id` and, from [`Id::Halos`], its `VkPrograms.Effect` are.
+/// A program by name, numbered as the shim's `ProgId` and, from [`Id::Halos`], its `ProgEffect` are.
 #[repr(u32)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Id {

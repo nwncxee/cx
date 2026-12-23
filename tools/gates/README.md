@@ -140,7 +140,7 @@ the cleanup that earned it.
   `SceneDb.PieceLink` refuses that shape, a second owner and a link that closes a cycle, and `SceneDb.Pieces`
   walks with a cap, a ring check and each piece's next link latched before its body runs.
 - `version-line.sh`: a string literal under `managed/` that IS the version line (`#version 460 core`), outside
-  `VkGlsl.cs` and the self-checks whose hand-written literal is their oracle, fails: `VkGlsl.Version` is its one
+  `ShaderStages.cs` and the self-checks whose hand-written literal is their oracle, fails: `ShaderStages.Version` is its one
   declaration, so a stage composed in C# and a stage spliced into a shipped library open with the same line. The
   first line of a stage's own text -- a `.glsl` file, or a multi-line GLSL literal -- is GLSL, not a declaration.
 - `pipe-features.sh`: a string literal under `managed/` that starts with a pipeline feature prefix the tally counts by
@@ -162,8 +162,8 @@ the cleanup that earned it.
 - `sampler-regex.sh`: a file named in CX0008's `Allowed` that is not in the tree fails. The RULE -- no regex reads
   a GLSL sampler or image declaration -- is CX0008 (`tools/analyzers/SamplerRegex.cs`), which the compiler checks
   because it can tell a regex pattern argument from any other string and can fold a pattern held in a `const`: a
-  pattern naming `uniform` or `binding` beside `sampler` or `image` is refused outside `VkGlsl` (whose `Opaques`
-  lexes the stage and answers with each declaration's name, binding and bind kind) and the files that REWRITE
+  pattern naming `uniform` or `binding` beside `sampler` or `image` is refused (`RustHost.GlslOpaques`
+  lexes the stage and answers with each declaration's name, binding and bind kind) outside the files that REWRITE
   every declaration or read the general global ones. A `Contains` pin on CX's own embedded stage text is not a
   read of a declaration and is not refused (`CODING_STANDARDS.md` says why). This gate refuses a permission that
   outlived its file; the list is read out of `SamplerRegex.cs`, never restated.

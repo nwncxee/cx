@@ -137,7 +137,7 @@ resolve:
   no-shadow/no-wet maps or authored PBR overrides) `SrcAlpha`/`OneMinusSrcAlpha` soft-alpha bodies whose solid
   interiors (`>= 0.99`) still split into the deferred G-buffer like `WashBody`. Normal maps (`CX_SLOT_NORMAL`),
   area-border (`CX_SLOT_BORDER`), and no-snow flags remain eligible.
-- **Accumulation (`VkPrograms.Id.LitOitFoliage`, `CX_OIT_FOLIAGE`)**: when a frame has at least one eligible
+- **Accumulation (`ProgId.LitOitFoliage`, `CX_OIT_FOLIAGE`)**: when a frame has at least one eligible
   `WashFoliage` batch (and neither snow nor `/alloy viz` nor `/weather viz` is active), the OIT accum pass
   attaches two zero-extra-VRAM aliased `Rgba16F` targets alongside `oAccum` (`AliasLanes.Wide`) and `oReveal`
   (`AliasLanes.Second`): `oFolAlbedo` (`AliasLanes.Record`, weighted linear albedo and sum of weights `wa`) and

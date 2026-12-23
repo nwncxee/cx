@@ -72,7 +72,7 @@ internal static class VanillaShader
 
     /// <summary>Content text <paramref name="text"/> reading GL's window depth, as the engine gives it: the world's depth is
     /// reversed, so each <c>texFBDepth</c> read goes through <c>cx_envblk</c>'s <c>CxGlDepth</c> family and a
-    /// fragment's own <c>gl_FragCoord.z</c> becomes <see cref="VkGlsl.GlFragZ"/>, which the program's translation resolves.</summary>
+    /// fragment's own <c>gl_FragCoord.z</c> becomes <c>cxGlFragZ</c>, which the program's translation resolves.</summary>
     internal static string GlDepth(string text) => RustHost.P17AcGlDepth(text);
 
     /// <summary>A content fragment stage rewritten to run WHOLE as a function of an Alloy stage -- the

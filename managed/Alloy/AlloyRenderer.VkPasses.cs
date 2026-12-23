@@ -993,7 +993,7 @@ public sealed unsafe partial class AlloyRenderer
         {
             bool dis = sweep == 1;
             if (dis && !_prepassKey) break;
-            VkProg p = s.Progs[(int)(dis ? VkPrograms.Id.DepthKey : VkPrograms.Id.Depth)]!;
+            VkProg p = s.Progs[(int)(dis ? ProgId.DepthKey : ProgId.Depth)]!;
             for (int g = 0; g < groups; g++)
             {
                 if (ShaderFeatures.OutOfPrepass(_gFeat[g]) || _gCls[g] >= (byte)AlloyClass.Cutout || _gDis[g] != dis) continue;
@@ -1004,7 +1004,7 @@ public sealed unsafe partial class AlloyRenderer
         }
         if (_depthPrepass && _prepassFeat)
         {
-            VkProg plain = s.Progs[(int)VkPrograms.Id.DepthFeat]!;
+            VkProg plain = s.Progs[(int)ProgId.DepthFeat]!;
             for (int g = 0; g < groups; g++)
             {
                 bool solid = SolidPrepassable(g);
@@ -1110,7 +1110,7 @@ public sealed unsafe partial class AlloyRenderer
                                 && _gWash[g] == WashFoliage && lit && !ShaderFeatures.IsContent(feat) && !_gDecal[g];
             VkProg p = contentProg
                        ?? (oitFoliageBatch
-                           ? s.Progs[(int)VkPrograms.Id.LitOitFoliage]!
+                           ? s.Progs[(int)ProgId.LitOitFoliage]!
                            : deferred && r.Targets != VkTargets.Glow && _vkdef.SunGbufActive && _vkdef.SunGbuf != null
                            ? _vkdef.SunGbuf
                            : deferred && r.Targets != VkTargets.Glow && _vkdef.NoSoftGbufActive && _vkdef.NoSoftGbuf != null
@@ -1147,15 +1147,19 @@ public sealed unsafe partial class AlloyRenderer
     internal static float GlowAlphaCut(byte cls, byte src)
         => src == Issue.AuroraSrcAlpha ? 0f : AlloyClasses.Discard(cls);
 
+    /// <summary>The glow-layer twin of a colour program: the additive class draws through it into the 8-bit
+    /// display-space layer.</summary>
+    internal static ProgId VkGlowTwin(ProgId id) => id == ProgId.Fullbright ? ProgId.FullbrightGlow : ProgId.LitGlow;
+
     /// <summary>The colour program a batch with no content pair draws through: the glow layer's twin there, and the lean
     /// blended variant on the blended pass.</summary>
-    private static VkPrograms.Id VkPlainProgram(bool lit, bool deferred, bool glow, bool blended = false)
+    private static ProgId VkPlainProgram(bool lit, bool deferred, bool glow, bool blended = false)
     {
-        VkPrograms.Id id = !lit ? VkPrograms.Id.Fullbright
-                         : deferred ? VkPrograms.Id.LitDeferred
-                         : blended && !glow ? VkPrograms.Id.LitBlended
-                         : VkPrograms.Id.Lit;
-        return glow ? VkPrograms.Glow(id) : id;
+        ProgId id = !lit ? ProgId.Fullbright
+                  : deferred ? ProgId.LitDeferred
+                  : blended && !glow ? ProgId.LitBlended
+                  : ProgId.Lit;
+        return glow ? VkGlowTwin(id) : id;
     }
 
     /// <summary>Batch <paramref name="g"/>'s cull, its winding flipped under the planar mirror.</summary>

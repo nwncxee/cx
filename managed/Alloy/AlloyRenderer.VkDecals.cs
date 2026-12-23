@@ -44,7 +44,7 @@ public sealed unsafe partial class AlloyRenderer
         if (d.Dev != vk) return;
         if (contentEdge && d.Prog != null && _log is ExtenderLog log)
         {
-            VkProg? next = VkGet(vk, VkPrograms.Id.Decal, reuse: d.Prog);
+            VkProg? next = VkGet(vk, ProgId.Decal, reuse: d.Prog);
             if (ReferenceEquals(next, d.Prog)) return;
             if (next != null) { VkProgFree(vk, d.Prog); d.Prog = next; d.Failed = false; return; }
         }
@@ -162,7 +162,7 @@ public sealed unsafe partial class AlloyRenderer
     {
         if (d.Prog != null) return true;
         if (d.Failed) return false;
-        d.Prog = VkGet(vk, VkPrograms.Id.Decal);
+        d.Prog = VkGet(vk, ProgId.Decal);
         if (d.Prog != null) return true;
         d.Failed = true;
         log.Always("AlloyRenderer: the Vulkan decal layer's writer did not build (logged above) -- ground "

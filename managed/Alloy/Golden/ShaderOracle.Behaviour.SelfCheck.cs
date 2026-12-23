@@ -128,10 +128,10 @@ internal static partial class ShaderOracleBehaviour
             string list = asked.Count == 0 ? "nothing" : string.Join(' ', asked);
             return ("asks " + name, told.TryAdd(list, name) || asked.Count < 3 ? list : "as " + told[list]);
         }
-        foreach (VkPrograms.Id id in Enum.GetValues<VkPrograms.Id>())
+        foreach (ProgId id in Enum.GetValues<ProgId>())
         {
-            yield return Row($"world {id}", () => VkPrograms.Text(id, log));
-            yield return Row($"world {id} (embedded only)", () => VkPrograms.Text(id, log, embeddedOnly: true));
+            yield return Row($"world {id}", () => SlotPrograms.Text(id, log));
+            yield return Row($"world {id} (embedded only)", () => SlotPrograms.Text(id, log, embeddedOnly: true));
         }
         foreach ((string resref, byte pass, uint slot) in new[]
         {
@@ -139,9 +139,9 @@ internal static partial class ShaderOracleBehaviour
             (FluidWater.ShdFftInitCs, RustHost.PassOwned, (uint)ProgOwned.FftInit), (FogVolume.ShdLightCs, RustHost.PassFog, 0u),
         })
             yield return Row($"compute {resref}", () => SlotPrograms.Text(pass, slot, default, live: true));
-        yield return Row("halos", () => VkPrograms.Gl(VkPrograms.Effect.Halos, log));
-        yield return Row("rain", () => VkPrograms.Gl(VkPrograms.Effect.Rain, log));
-        yield return Row("rain mesh", () => VkPrograms.Gl(VkPrograms.Effect.RainMesh, log));
+        yield return Row("halos", () => SlotPrograms.Gl(ProgEffect.Halos, log));
+        yield return Row("rain", () => SlotPrograms.Gl(ProgEffect.Rain, log));
+        yield return Row("rain mesh", () => SlotPrograms.Gl(ProgEffect.RainMesh, log));
         yield return Row("gui cx_gui_f.glsl", () => GuiPassVk.Text("cx_gui_f.glsl", log));
     }
 
@@ -155,7 +155,7 @@ internal static partial class ShaderOracleBehaviour
     {
         string vsRef = AlloyRenderer.ShdFullbrightVs, fsRef = AlloyRenderer.ShdFullbrightFs;
         string vs = ShaderStages.Source(vsRef), fs = ShaderStages.Source(fsRef), marked = ShaderStages.AfterVersion(fs, Marker);
-        VkProgramText stock = VkPrograms.Text(VkPrograms.Id.SkyDome, log);
+        VkProgramText stock = SlotPrograms.Text(ProgId.SkyDome, log);
         string Built(VkProgramText t)
             => t.Error != null ? "refused: " + t.Error
              : (t.Vs == stock.Vs && t.Fs == stock.Fs ? "embedded" : $"{(t.Vs == stock.Vs ? "embedded" : ShaderOracle.Short(t.Vs))} {(t.Fs == stock.Fs ? "embedded" : ShaderOracle.Short(t.Fs))}")
@@ -171,11 +171,11 @@ internal static partial class ShaderOracleBehaviour
             ("empty stage", fsRef, []),
             ("stage that is a SPIR-V module", fsRef, module),
             ("stage over the size limit", fsRef, Utf8(marked + "// " + new string('x', ShaderSource.MaxExpandedChars))),
-            ("stage without its libraries", fsRef, Utf8(VkGlsl.Version + Marker + "void main() { }\n")),
-            ("stage that includes a library", fsRef, Utf8(VkGlsl.Version + Marker + $"#include \"{lib}.glsl\"\nvoid main() {{ }}\n")),
-            ("stage that includes nothing known", fsRef, Utf8(VkGlsl.Version + Marker + "#include \"cx_nowhere.glsl\"\nvoid main() { }\n")),
-            ("stage that reads a block's term loose", fsRef, Utf8(VkGlsl.Version + Marker + "uniform vec3 uAreaAmbient;\nout vec4 frag;\nvoid main() { frag = vec4(uAreaAmbient, 1.0); }\n")),
-            ("stage that reads a term the pass guard does not name", fsRef, Utf8(VkGlsl.Version + Marker + "uniform vec3 uAreaDiffuse;\nout vec4 frag;\nvoid main() { frag = vec4(uAreaDiffuse, 1.0); }\n")),
+            ("stage without its libraries", fsRef, Utf8(ShaderStages.Version + Marker + "void main() { }\n")),
+            ("stage that includes a library", fsRef, Utf8(ShaderStages.Version + Marker + $"#include \"{lib}.glsl\"\nvoid main() {{ }}\n")),
+            ("stage that includes nothing known", fsRef, Utf8(ShaderStages.Version + Marker + "#include \"cx_nowhere.glsl\"\nvoid main() { }\n")),
+            ("stage that reads a block's term loose", fsRef, Utf8(ShaderStages.Version + Marker + "uniform vec3 uAreaAmbient;\nout vec4 frag;\nvoid main() { frag = vec4(uAreaAmbient, 1.0); }\n")),
+            ("stage that reads a term the pass guard does not name", fsRef, Utf8(ShaderStages.Version + Marker + "uniform vec3 uAreaDiffuse;\nout vec4 frag;\nvoid main() { frag = vec4(uAreaDiffuse, 1.0); }\n")),
             ("stage with a loose uniform of its own", fsRef, Utf8(ShaderStages.AfterVersion(fs, Marker + "uniform vec4 uOracleOwn;\n"))),
             ("library", lib, Utf8(Marker + libText)),
             ("library in CRLF", lib, Utf8((Marker + libText).Replace("\n", "\r\n"))),
@@ -183,14 +183,14 @@ internal static partial class ShaderOracleBehaviour
             ("library that includes itself without end", lib, Utf8(string.Concat(Enumerable.Repeat($"#include \"{lib}.glsl\"\n", 300)))),
         })
         {
-            VkProgramText t = Under(r => r == resref ? bytes : null, () => VkPrograms.Text(VkPrograms.Id.SkyDome, log), out _);
+            VkProgramText t = Under(r => r == resref ? bytes : null, () => SlotPrograms.Text(ProgId.SkyDome, log), out _);
             yield return ($"override {name}", Built(t));
         }
-        string including = VkGlsl.Version + Marker + $"#include \"{lib}.glsl\"\nvoid main() {{ }}\n";
+        string including = ShaderStages.Version + Marker + $"#include \"{lib}.glsl\"\nvoid main() {{ }}\n";
         VkProgramText both = Under(r => r == fsRef ? Utf8(including) : r == lib ? Utf8("// LIBRARY OVERRIDE\n" + libText) : null,
-                                   () => VkPrograms.Text(VkPrograms.Id.SkyDome, log), out _);
+                                   () => SlotPrograms.Text(ProgId.SkyDome, log), out _);
         yield return ("override stage and library", Built(both) + (both.Fs.Contains("// LIBRARY OVERRIDE", StringComparison.Ordinal) ? " library" : ""));
-        yield return ("override embedded only", Built(Under(r => r == fsRef ? Utf8(marked) : null, () => VkPrograms.Text(VkPrograms.Id.SkyDome, log, embeddedOnly: true), out _)));
+        yield return ("override embedded only", Built(Under(r => r == fsRef ? Utf8(marked) : null, () => SlotPrograms.Text(ProgId.SkyDome, log, embeddedOnly: true), out _)));
         // the compute build's own ladder: the stage, its block contract, its record contract
         string cs = ShaderStages.Source(DeferredLights.ShdCs);
         static VkProgramText Walk() => SlotPrograms.Text(RustHost.PassDeferred, RustHost.DefSlotWalk, default, live: true);
@@ -199,8 +199,8 @@ internal static partial class ShaderOracleBehaviour
         {
             ("dispatch", ShaderStages.AfterVersion(cs, Marker)),
             ("dispatch with another draw record", ShaderStages.AfterVersion(cs, Marker).Replace("struct CxDraw", "struct CxDraw { vec4 old; };\nstruct CxDrawNew", StringComparison.Ordinal)),
-            ("dispatch that reads a block's term loose", VkGlsl.Version + Marker + "layout(local_size_x = 1) in;\nuniform mat4 uInvVp;\nvoid main() { }\n"),
-            ("dispatch without its libraries", VkGlsl.Version + Marker + "layout(local_size_x = 1) in;\nvoid main() { }\n"),
+            ("dispatch that reads a block's term loose", ShaderStages.Version + Marker + "layout(local_size_x = 1) in;\nuniform mat4 uInvVp;\nvoid main() { }\n"),
+            ("dispatch without its libraries", ShaderStages.Version + Marker + "layout(local_size_x = 1) in;\nvoid main() { }\n"),
         })
         {
             VkProgramText t = Under(r => r == DeferredLights.ShdCs ? Utf8(text) : null, Walk, out _);
@@ -233,7 +233,7 @@ internal static partial class ShaderOracleBehaviour
             ("empty source", "", ShaderStage.Compute),
             ("no main", "#version 460\n", ShaderStage.Vertex),
             ("compute text as a fragment stage", Probe, ShaderStage.Fragment),
-            ("exact arithmetic", "#version 460\nlayout(location = 0) in vec2 a;\nlayout(location = 0) out vec4 o;\nvoid main() { o = vec4(a.x * a.y + a.x); }\n" + VkPrograms.ExactPragma + "\n",
+            ("exact arithmetic", "#version 460\nlayout(location = 0) in vec2 a;\nlayout(location = 0) out vec4 o;\nvoid main() { o = vec4(a.x * a.y + a.x); }\n" + ProgramChecks.ExactPragma + "\n",
              ShaderStage.Fragment),
             ("include in quotes", "#version 460\n#include \"cx-oracle-nowhere\"\nvoid main() {}\n", ShaderStage.Compute),
             ("include in brackets", "#version 460\n  #  include <cx-oracle-nowhere>\nvoid main() {}\n", ShaderStage.Compute),

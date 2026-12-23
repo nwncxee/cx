@@ -66,7 +66,7 @@ public sealed unsafe partial class AlloyRenderer
             ref RustAlloySkyDome d = ref domes[i];
             d = default;
             VkProg? p = _skProg[i] != 0 ? VkSkyHosted(k, _skProg[i], log)
-                                        : s.Progs[(int)VkPrograms.Id.SkyDome];
+                                        : s.Progs[(int)ProgId.SkyDome];
             int fmt = _skFmt[i];
             // a dome with no program or a format not on Vulkan goes over with none: Rust counts it out
             if (p == null || (uint)fmt >= MeshArena.Formats || MeshArena.VkVbo((MeshArena.Fmt)fmt).IsNull) continue;

@@ -79,7 +79,7 @@ public sealed unsafe partial class CasterPass
         // stage that lost the test writes the whole quad into the shadow map, which is the artefact the
         // masked path exists to remove and looks exactly like the pass working.
         string layerMaskFs = CastLayerMaskFs;
-        VkProgramText maskVk = VkGlsl.Translate(CastLayerMaskVs, layerMaskFs, new Dictionary<string, uint>());
+        VkProgramText maskVk = RustHost.GlslPair(CastLayerMaskVs, layerMaskFs, new Dictionary<string, uint>());
         bool ok = CastMaskFs.Contains("if (t <= uAlphaCut) discard;")
                   && CastMaskFs.Contains("uniform float uAlphaCut;")
                   && CastMaskFs.Contains("uniform int uDither;")
@@ -219,7 +219,7 @@ public sealed unsafe partial class CasterPass
                   // Content caster twin shader contract: captures post-body alpha and runs ordered Bayer dither on CX_CAST.
                   && AlloyRenderer.OwnedLitFsMain.Contains("coverage = CxHostPost(FragmentColor).a;")
                   && AlloyRenderer.OwnedLitFsMain.Contains("CxCastHash(uvec2(gl_FragCoord.xy) / uCastDither) > castA")
-                  && sizeof(RustAlloyWorldPush) == VkGlsl.PushTailAt
+                  && sizeof(RustAlloyWorldPush) == ProgramChecks.PushNames.Length * sizeof(int)
                   // the coverage source is ONE answer for the draw and the caster: the diffuse alpha, except under a
                   // content pair that makes its own, which casts through its own caster twin instead
                   && CoverageLayer.HasCoverageSource((int)ShaderFeature.None)

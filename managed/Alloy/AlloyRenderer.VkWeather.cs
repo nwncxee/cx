@@ -555,9 +555,9 @@ public sealed unsafe partial class AlloyRenderer
     {
         if (s.Tried[k]) return s.Prog[k] != null;
         s.Tried[k] = true;
-        VkPrograms.Effect id = VkWxProgram(k);
+        ProgEffect id = VkWxProgram(k);
         VkProg? p = VkGet(vk, id, q => VkWxReady(vk, s, k, q));
-        if (k == 0) s.RainEmbedded = p != null && (p.Embedded || VkPrograms.Gl(id, null).Vs == VkPrograms.Gl(id, null, embeddedOnly: true).Vs);
+        if (k == 0) s.RainEmbedded = p != null && (p.Embedded || SlotPrograms.Gl(id, null).Vs == SlotPrograms.Gl(id, null, embeddedOnly: true).Vs);
         s.Prog[k] = p;
         if (p == null)
             log.Always(k == VkSplashProg ? "AlloyRenderer: the Vulkan splash program was REFUSED (logged above) -- no rain impacts on Vulkan this session"
@@ -566,8 +566,8 @@ public sealed unsafe partial class AlloyRenderer
     }
 
     /// <summary>Program <paramref name="k"/> of <see cref="VkWxEnsure"/> in Rust's table.</summary>
-    private static VkPrograms.Effect VkWxProgram(int k)
-        => k == VkSplashProg ? VkPrograms.Effect.Splashes : k == 1 ? VkPrograms.Effect.Snow : VkPrograms.Effect.Rain;
+    private static ProgEffect VkWxProgram(int k)
+        => k == VkSplashProg ? ProgEffect.Splashes : k == 1 ? ProgEffect.Snow : ProgEffect.Rain;
 
     private static bool VkWxReady(VkBackend vk, VkWxState w, int k, VkProg p)
     {

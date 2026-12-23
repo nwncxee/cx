@@ -1,5 +1,6 @@
 using System.Runtime.InteropServices;
 using System.Text;
+using CX.Graphics.Rhi;
 using CX.Alloy;
 
 namespace CX.Framework;
@@ -134,7 +135,7 @@ public static unsafe partial class RustHost
     }
 
     /// <summary>The Vulkan text <see cref="ContentAsk"/> has compiled, for the self-checks.</summary>
-    internal static RustP16GlslProgram ContentText(ulong pair, ContentVariant v, string images, bool scalarBlocks)
+    internal static VkProgramText ContentText(ulong pair, ContentVariant v, string images, bool scalarBlocks)
     {
         byte[] i = Encoding.UTF8.GetBytes(images);
         RustP16GlslBuf buf = default;
@@ -144,7 +145,7 @@ public static unsafe partial class RustHost
             var args = new RustProgPollIn { Pair = pair, Images = Lend(ip, i), Variant = (uint)v, Flags = scalarBlocks ? ProgScalarBlocks : 0 };
             found = cxrs_prog_content_text(&args, &buf);
         }
-        return found != 0 ? UnpackProgram(TakeP16GlslBytes(buf)) : new RustP16GlslProgram { Error = "no such pair" };
+        return found != 0 ? UnpackProgram(TakeP16GlslBytes(buf)) : new VkProgramText { Error = "no such pair" };
     }
 
     /// <summary>Whether sky pair <paramref name="names"/>, an empty half the stock one, can be compiled here; said when a half is
@@ -181,7 +182,7 @@ public static unsafe partial class RustHost
     }
 
     /// <summary>The Vulkan text <see cref="SkyBuild"/> compiles, for the self-checks; null as <see cref="SkyThere"/>.</summary>
-    internal static RustP16GlslProgram? SkyText(in PairNames names, string images, bool scalarBlocks)
+    internal static VkProgramText? SkyText(in PairNames names, string images, bool scalarBlocks)
     {
         byte[] v = Encoding.UTF8.GetBytes(names.Vs), f = Encoding.UTF8.GetBytes(names.Fs), i = Encoding.UTF8.GetBytes(images);
         RustP16GlslBuf buf = default;

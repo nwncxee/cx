@@ -31,21 +31,6 @@ internal static unsafe class LooseBlock
 
     private static readonly LooseState _s = new();
 
-    /// <summary>A program's loose block as its compiled modules lay it out: the reflected members by name and the
-    /// block's size, beside the capture table in the translator's own order. Null when neither stage kept the block,
-    /// which is what a program that reads no loose uniform compiles to. Cold: once per program.</summary>
-    internal static (Dictionary<string, (int Offset, int Size)> Reflected, int Bytes, Member[] Members)?
-        Layout(VkProgramText t, byte[] vs, byte[] fs)
-    {
-        if (t.Loose.Count == 0) return null;
-        var names = new List<string>(t.Loose.Count);
-        // the module names a member as the block spells it, which is not the declared name for every member
-        foreach (VkLoose u in t.Loose) names.Add(VkGlsl.Spelling(u.Name));
-        uint at = VulkanToolchain.UniformBase + VkGlsl.LooseBinding;
-        if ((VkSpirv.Block(fs, 0, at, names) ?? VkSpirv.Block(vs, 0, at, names)) is not { } l) return null;
-        return (l.Members, l.Bytes, Members(t.Loose, l.Members));
-    }
-
     /// <summary>The capture table of <paramref name="loose"/> as <paramref name="reflected"/> lays it out, in the
     /// translator's order; a member the module dropped is left out, and an array's stride is its size per element.</summary>
     internal static Member[] Members(IReadOnlyList<VkLoose> loose, Dictionary<string, (int Offset, int Size)> reflected)
@@ -53,7 +38,7 @@ internal static unsafe class LooseBlock
         var members = new List<Member>(reflected.Count);
         foreach (VkLoose u in loose)
         {
-            if (!reflected.TryGetValue(VkGlsl.Spelling(u.Name), out var m)) continue;
+            if (!reflected.TryGetValue(u.Name, out var m)) continue;
             members.Add(new Member(u.Name, m.Offset, m.Size, RustHost.P16LooseArrayStride(m.Size, u.Count), IntKind(u.Type)));
         }
         return members.ToArray();

@@ -245,10 +245,10 @@ public sealed unsafe partial class AlloyRenderer
 
         bool dust = wantDust && VkAirEnsureDust(vk, s, w, h, log);
 
-        int ribbonCount = wantRibbons && VkAirEnsureGfx(vk, s.Ribbons, VkPrograms.Effect.AirRibbons, "vk air ribbons", log)
+        int ribbonCount = wantRibbons && VkAirEnsureGfx(vk, s.Ribbons, ProgEffect.AirRibbons, "vk air ribbons", log)
             ? AirScene.PackRibbons(s.RibbonData) : 0;
         int partCount = 0;
-        if (wantParts && VkAirEnsureGfx(vk, s.Parts, VkPrograms.Effect.AirParticles, "vk air particles", log))
+        if (wantParts && VkAirEnsureGfx(vk, s.Parts, ProgEffect.AirParticles, "vk air particles", log))
         {
             if (AirScene.HasParticles) partCount += AirScene.PackAllParticles(s.PartData);
             if (Weather.HasFootDustParticles && partCount < s.PartData.Length)
@@ -406,7 +406,7 @@ public sealed unsafe partial class AlloyRenderer
             s.Dust = VkDefLoaded(vk, RustHost.PassAir, RustHost.AirSlotDust);
             if (s.DustUpProg == null)
             {
-                s.DustUpProg = VkGet(vk, VkPrograms.Effect.AirDustUp);
+                s.DustUpProg = VkGet(vk, ProgEffect.AirDustUp);
                 if (s.DustUpProg is VkProg up && VkRustProg(vk, up) == 0) { VkProgFree(vk, up); s.DustUpProg = null; }
             }
             if (s.Dust != null)
@@ -451,7 +451,7 @@ public sealed unsafe partial class AlloyRenderer
         return false;
     }
 
-    private static bool VkAirEnsureGfx(VkBackend vk, VkAirGfxSlot g, VkPrograms.Effect id, string label, ExtenderLog log)
+    private static bool VkAirEnsureGfx(VkBackend vk, VkAirGfxSlot g, ProgEffect id, string label, ExtenderLog log)
     {
         if (g.Prog != null) return true;
         if (g.Failed) return false;
@@ -483,7 +483,7 @@ public sealed unsafe partial class AlloyRenderer
     }
 
     /// <summary>Device check helper for golden verification: builds an air graphics program and destroys it cleanly.</summary>
-    internal static bool VkAirGfxBuildCheck(VkBackend vk, VkPrograms.Effect id)
+    internal static bool VkAirGfxBuildCheck(VkBackend vk, ProgEffect id)
     {
         VkProg? p = VkGet(vk, id);
         VkProgFree(vk, p);

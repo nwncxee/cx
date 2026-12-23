@@ -26,6 +26,12 @@ public static unsafe partial class VulkanToolchain
     /// The Vulkan loader itself is not here: it belongs to the machine, and the Rust toolchain finds it.</summary>
     internal static readonly string[] Libraries = [ShadercLibrary, VmaLibrary];
 
+    /// <summary>Every uniform block that can be is laid out <c>scalar</c> (<c>VK_EXT_scalar_block_layout</c>, core in Vulkan
+    /// 1.2), so an array element costs its own size rather than a whole vec4, and the staged struct follows. Nothing in the
+    /// client sets it, whatever the device offers: every block is <c>std140</c>. The shader oracle sets it to record the
+    /// other layout; a client that set it would have to before any stage is translated.</summary>
+    internal static bool ScalarBlocks { get; set; }
+
     /// <summary>The folder the extender was installed into: the one the launcher loaded it from, or the
     /// host's own when nothing says (the Windows proxy, which the game loads from beside nwmain.exe).</summary>
     internal static string InstallFolder =>
@@ -223,31 +229,6 @@ public static unsafe partial class VulkanToolchain
         fixed (byte* s = src) len = VkNative.cxrs_vk_tc_cache_path(s, (nuint)src.Length, (byte)kind, buf, cap);
         return len <= cap ? VkNative.Utf8(buf, len) : "";
     }
-
-    /// <summary>True when <paramref name="source"/> contains a preprocessor <c>#include</c> directive outside GLSL
-    /// line and block comments. Every CX and hosted-engine include must be resolved before reaching shaderc.</summary>
-    internal static bool HasUnresolvedInclude(ReadOnlySpan<char> source)
-        => RustHost.P16TcHasUnresolvedInclude(source);
-
-    /// <summary>True iff packed Vulkan API version <paramref name="api"/> is at least <c>major.minor.patch</c>.</summary>
-    internal static bool VersionAtLeast(uint api, uint major, uint minor, uint patch = 0)
-        => RustHost.P16TcVersionAtLeast(api, major, minor, patch);
-
-    /// <summary>GL-style vendor label for PCI <paramref name="vendorId"/> (<c>0x10DE</c>/<c>0x1002</c>/<c>0x8086</c>).</summary>
-    internal static string VendorName(uint vendorId) => RustHost.P16TcVendorLabel(vendorId);
-
-    /// <summary>Physical device preference rank (discrete &gt; integrated &gt; virtual &gt; other).</summary>
-    internal static int DeviceRank(uint deviceType) => RustHost.P16TcDeviceRank(deviceType);
-
-    /// <summary>True iff two 16-byte Vulkan device UUID spans match byte-for-byte.</summary>
-    internal static bool UuidMatches(ReadOnlySpan<byte> a, ReadOnlySpan<byte> b) => RustHost.P16TcUuidMatches(a, b);
-
-    /// <summary>Score a candidate physical device (<c>-1</c> when ineligible; UUID match outranks non-match).</summary>
-    internal static int ScoreDevice(uint deviceType, uint apiVersion, bool uuidMatched, bool hasRequired)
-        => RustHost.P16TcScoreDevice(deviceType, apiVersion, uuidMatched, hasRequired);
-
-    /// <summary>True iff <paramref name="bytes"/> carries a valid SPIR-V 1.6 module header.</summary>
-    internal static bool SpirvHeaderValid(ReadOnlySpan<byte> bytes) => RustHost.P16TcSpirvHeaderValid(bytes);
 
     /// <summary>The Rust toolchain's resident module for this stage, or null on a miss.</summary>
     private static byte[]? TryCachedNative(string source, ShaderStage kind)

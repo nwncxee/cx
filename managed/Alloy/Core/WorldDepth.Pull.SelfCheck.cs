@@ -1,8 +1,6 @@
 using System;
-using System.Collections.Generic;
 using System.Numerics;
 using CX.Framework;
-using CX.Graphics.Rhi;
 
 namespace CX.Alloy;
 
@@ -52,13 +50,6 @@ internal static partial class WorldDepth
             int steps = BitConverter.SingleToInt32Bits(pulled) - BitConverter.SingleToInt32Bits(lies);
             check.Expect(steps >= 128, $"a sheet lying on the surface {d} m off wins by {steps} float steps, at least 128");
         }
-
-        const string vs = "#version 460 core\nvoid main() { gl_Position = vec4(0.0); }\n", fs = "#version 460 core\nout vec4 o;\nvoid main() { o = vec4(1.0); }\n";
-        string? on = Translate(vs, fs, new Dictionary<string, uint>(), pull: true).Vs, off = Translate(vs, fs, new Dictionary<string, uint>()).Vs;
-        check.Expect(on != null && on.Contains("void cxPullMain() { gl_Position = vec4(0.0); }", StringComparison.Ordinal)
-                     && on.Contains("cxPullMain();\n    gl_Position.z += uPull;\n}", StringComparison.Ordinal),
-            $"a pulled stage runs its own main, then adds the push member to clip z ({on})");
-        check.Expect(off != null && !off.Contains("cxPullMain", StringComparison.Ordinal), $"an unpulled stage keeps its main as written ({off})");
         log.Info(check.Ok ? "WorldDepth.PullSelfCheck: passed" : "WorldDepth.PullSelfCheck: FAILED");
 
         static (double X, double Y, double Z, double W) Clip(in Matrix4x4 m, Vector3 v, double k)

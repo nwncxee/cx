@@ -83,7 +83,7 @@ internal static partial class ShaderOracleBehaviour
 
     /// <summary>The shipped stage compiled another way, so its module is not the shipped one's, and the shipped stage with a
     /// line no compiler takes.</summary>
-    private static byte[] Fine(string src) => Utf8(src + "\n" + VkPrograms.ExactPragma + "\n");
+    private static byte[] Fine(string src) => Utf8(src + "\n" + ProgramChecks.ExactPragma + "\n");
     private static byte[] Bad(string src) => Utf8(ShaderStages.AfterVersion(src, Broken));
 
     /// <summary>The resource chain holding <paramref name="files"/> alone.</summary>
@@ -100,19 +100,19 @@ internal static partial class ShaderOracleBehaviour
         (string, byte[]) fine = (sky, Fine(ShaderStages.Source(sky))), bad = (sky, Bad(ShaderStages.Source(sky)));
         (string, byte[]) target = (TargetOverride.Resref, Utf8("void ApplyTargetGroundHighlighting(inout vec4 FragmentColor) { FragmentColor.rgb = oracle; }\n"));
         (string, byte[]) litFine = (lit, Fine(ShaderStages.Source(lit))), litBad = (lit, Bad(ShaderStages.Source(lit)));
-        foreach ((string name, VkPrograms.Id id, Func<string, byte[]?> chain, Device device, bool fallback) in new (string, VkPrograms.Id, Func<string, byte[]?>, Device, bool)[]
+        foreach ((string name, ProgId id, Func<string, byte[]?> chain, Device device, bool fallback) in new (string, ProgId, Func<string, byte[]?>, Device, bool)[]
         {
-            ("nothing overridden", VkPrograms.Id.SkyDome, Chain(), Takes, true),
-            ("nothing overridden, the device refuses", VkPrograms.Id.SkyDome, Chain(), Refuses, true),
-            ("a good override", VkPrograms.Id.SkyDome, Chain(fine), Takes, true),
-            ("a good override, the device refuses it", VkPrograms.Id.SkyDome, Chain(fine), RefusesFirst, true),
-            ("an override that does not compile", VkPrograms.Id.SkyDome, Chain(bad), Takes, true),
-            ("an override that does not compile, the device refuses the rest", VkPrograms.Id.SkyDome, Chain(bad), Refuses, true),
-            ("an override that does not compile, no fallback asked", VkPrograms.Id.SkyDome, Chain(bad), Takes, false),
-            ("a target shape that does not compile", VkPrograms.Id.Lit, Chain(target), Takes, true),
-            ("a target shape that does not compile, the device refuses the stub", VkPrograms.Id.Lit, Chain(target), Refuses, true),
-            ("a target shape that does not compile in a good override", VkPrograms.Id.Lit, Chain(target, litFine), Takes, true),
-            ("a target shape and an override that do not compile", VkPrograms.Id.Lit, Chain(target, litBad), Takes, true),
+            ("nothing overridden", ProgId.SkyDome, Chain(), Takes, true),
+            ("nothing overridden, the device refuses", ProgId.SkyDome, Chain(), Refuses, true),
+            ("a good override", ProgId.SkyDome, Chain(fine), Takes, true),
+            ("a good override, the device refuses it", ProgId.SkyDome, Chain(fine), RefusesFirst, true),
+            ("an override that does not compile", ProgId.SkyDome, Chain(bad), Takes, true),
+            ("an override that does not compile, the device refuses the rest", ProgId.SkyDome, Chain(bad), Refuses, true),
+            ("an override that does not compile, no fallback asked", ProgId.SkyDome, Chain(bad), Takes, false),
+            ("a target shape that does not compile", ProgId.Lit, Chain(target), Takes, true),
+            ("a target shape that does not compile, the device refuses the stub", ProgId.Lit, Chain(target), Refuses, true),
+            ("a target shape that does not compile in a good override", ProgId.Lit, Chain(target, litFine), Takes, true),
+            ("a target shape and an override that do not compile", ProgId.Lit, Chain(target, litBad), Takes, true),
         })
             yield return ($"ladder {id}, {name}", Climb(chain, device, (_, _) =>
             {
@@ -135,7 +135,7 @@ internal static partial class ShaderOracleBehaviour
             ("an override that does not compile", Chain(bad), Takes),
             ("an override that does not compile, the device refuses the rest", Chain(bad), Refuses),
             ("a vertex override that does not compile", Chain((post, Bad(ShaderStages.Source(post)))), Takes),
-            ("an override that drops its source", Chain((sharp, Utf8(VkGlsl.Version + "out vec4 frag;\nvoid main() { frag = vec4(1.0); }\n"))), Takes),
+            ("an override that drops its source", Chain((sharp, Utf8(ShaderStages.Version + "out vec4 frag;\nvoid main() { frag = vec4(1.0); }\n"))), Takes),
         })
             yield return ($"ladder stack sharpen, {name}", Climb(chain, device, (log, _) => PostStack.OracleBuild("sharpen", log)));
         yield return ("ladder stack sharpen+vibrance", Climb(Chain(), Takes, (_, _) => PostStack.OracleSharpVib()));
@@ -291,7 +291,7 @@ internal static partial class ShaderOracleBehaviour
             yield return ("authored module, ssao, of a binding the host lacks", Climb(Chain((ssao, bound)), Takes, SsaoRun));
             yield return ("authored module, dispatch with a define", Climb(Chain((dispatch, cs)), Takes, (_, _) => DispatchRun(RustHost.DefSlotFilm)));
             yield return ("authored module, world program", Climb(Chain((AlloyRenderer.ShdFullbrightFs, fs)), Takes, (_, _)
-                => (AlloyRenderer.ShaderOracleBuild(VkPrograms.Id.SkyDome, true) ?? "nothing") + " draws", "SkyDome"));
+                => (AlloyRenderer.ShaderOracleBuild(ProgId.SkyDome, true) ?? "nothing") + " draws", "SkyDome"));
         }
         finally { Renderer.Spirv.Boot = boot; }
     }

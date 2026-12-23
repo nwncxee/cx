@@ -1418,7 +1418,7 @@ public sealed unsafe partial class AlloyRenderer
 
     /// <summary>Does the unlit colour program read its diffuse out of the record's handle row? False before it is
     /// built and in a session Vulkan refused, where the bound unit is still what an unlit batch draws with.</summary>
-    private static bool UnlitSamplesByHandle => _vkc.Progs[(int)VkPrograms.Id.Fullbright] is { TexBound: false };
+    private static bool UnlitSamplesByHandle => _vkc.Progs[(int)ProgId.Fullbright] is { TexBound: false };
 
     /// <summary>Off-device: which classes drop the diffuse tid from the batch key, and opening batch 0 on an
     /// unmerged row (<c>cur.Groups == 0</c>). Oracle: the four merge answers written out by hand plus exact batch

@@ -2,8 +2,27 @@ using System;
 using System.Collections.Generic;
 using System.Runtime.InteropServices;
 using System.Text;
+using CX.Graphics.Rhi;
 
 namespace CX.Framework;
+
+/// <summary>The programs the world passes draw through, numbered as Rust's table is
+/// (<c>cx_core::alloy::shader::program</c>). Those past <see cref="SkyDome"/> are optional, each built at its own pass's
+/// first frame, and a refusal stands that pass down rather than failing the frame.</summary>
+internal enum ProgId
+{
+    Fullbright, Lit, LitDeferred, LitBlended, LitOitFoliage, Depth, DepthKey, DepthFeat, FullbrightGlow, LitGlow, SkyDome, LitDeferredNoSun, LitDeferredNoSoft, Decal, Water, WaterFluid, FluidObs, HighlightMask, GlowOcclude, Motion, Grass,
+    GrassBlade, GrassDepth, GrassBladeDepth, GrassMotion, GrassBladeMotion,
+}
+
+/// <summary>The effects' programs, numbered on from <see cref="ProgId"/>. <see cref="ContentLit"/> is no program: the lit
+/// pair ahead of its splice, which a content pair is made from.</summary>
+internal enum ProgEffect
+{
+    Halos = ProgId.GrassBladeMotion + 1, HighlightGlow, Beams, Particles, ParticleMotion, Rain, Snow, RainMesh, SnowMesh, Splashes, RainMotion,
+    StormSky, StormBolts, AirParticles, AirRibbons, AirDustUp, FluidSplash, FluidUnderwater, ContentLit,
+    CasterDepth, CasterMasked, LightmapBake, IdView,
+}
 
 /// <summary>How a request for a program went (<c>ProgGot</c>, <c>cx_ffi/src/alloy/program.rs</c>).</summary>
 [StructLayout(LayoutKind.Sequential)]
@@ -34,7 +53,7 @@ internal readonly record struct ProgGot(ulong Handle, bool Made, bool Embedded, 
 internal sealed class ProgView
 {
     public string Label = "";
-    public RustP16GlslProgram Declares = new();
+    public VkProgramText Declares = new();
     public int BlockBytes;
     public ProgField[] Fields = [];
     public readonly uint[] Shaders = new uint[5];
@@ -177,7 +196,7 @@ public static unsafe partial class RustHost
     /// <summary>Program <paramref name="id"/>'s stages as GL would compile them, a mesh program's in its task and mesh
     /// fields; the error says why there are none. <paramref name="fellBack"/>: an override broke the program's own contract
     /// and the shipped stages stand in.</summary>
-    internal static RustP16GlslProgram ProgText(uint id, bool embedded, bool quiet, out bool fellBack)
+    internal static VkProgramText ProgText(uint id, bool embedded, bool quiet, out bool fellBack)
     {
         RustP16GlslBuf buf = default;
         uint says = cxrs_prog_text(id, ProgPlain, (embedded ? ProgTextEmbedded : 0) | (quiet ? ProgTextQuiet : 0), &buf);
@@ -189,7 +208,7 @@ public static unsafe partial class RustHost
 
     /// <summary>The stages <see cref="ProgText"/> gave for program <paramref name="id"/> as Vulkan GLSL; <paramref name="vs"/>
     /// is the mesh stage of one with a <paramref name="task"/> stage.</summary>
-    internal static RustP16GlslProgram ProgTranslate(uint id, string task, string vs, string fs, bool scalarBlocks)
+    internal static VkProgramText ProgTranslate(uint id, string task, string vs, string fs, bool scalarBlocks)
     {
         byte[] t = Encoding.UTF8.GetBytes(task), v = Encoding.UTF8.GetBytes(vs), f = Encoding.UTF8.GetBytes(fs);
         RustP16GlslBuf buf = default;

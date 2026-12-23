@@ -1209,7 +1209,7 @@ def lit_at_own_call(text, head, adds):
 
 
 def split_main(text, r):
-    """Mirrors ContentStage.SplitMain."""
+    """Mirrors ac_split_main (cx_core, alloy::core::content_stage)."""
     head = re.search(r"\bvoid\s+" + PRE_FN + r"\s*\(\s*\)", text)
     if not head:
         return text

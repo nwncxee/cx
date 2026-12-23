@@ -291,7 +291,7 @@ public sealed unsafe partial class AlloyRenderer
         if (!s.Tried)
         {
             s.Tried = true;
-            s.Mask = VkGet(vk, VkPrograms.Id.HighlightMask);
+            s.Mask = VkGet(vk, ProgId.HighlightMask);
             if (s.Mask != null) LooseBlock.Resolve(s.Mask.Names, () => s.Color = LooseBlock.Loc("uColor"));
             else
                 log.Always("AlloyRenderer: the Vulkan highlight mask was REFUSED (logged above) -- every highlight takes the "

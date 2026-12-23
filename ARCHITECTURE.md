@@ -13,7 +13,7 @@ Load path (the "hard work", you never touch it):
 Read before working in the area: `docs/owned-resource-lifetimes.md` (what creates and kills each owned table, per scene layer),
 `managed/Alloy/Core/AlloyGate.cs` (session-atomic Alloy refusal verdicts), `docs/audio.md` (Steam Audio behind the engine's OpenAL).
 Every file under `managed/Alloy/Shaders/` is GLSL under a `cx_*` resref <= 16 chars -- the hak limit, so each
-is overridable as `<resref>.shd` -- embedded in the Rust library (`rust/cx_core/build.rs`, read through `cx_core::alloy::shader`), translated and compiled to SPIR-V at runtime (`VkGlsl`, shaderc).
+is overridable as `<resref>.shd` -- embedded in the Rust library (`rust/cx_core/build.rs`, read through `cx_core::alloy::shader`), translated and compiled to SPIR-V at runtime (`cx_core::graphics::vk::glsl`, shaderc).
 Which program is made of which stages is one table (`cx_core::alloy::shader::program`); `cx_alloy::programs` builds from it, tries
 the texts a program falls back through and holds the modules. A pass in C# has a program by handle (`SlotPrograms.Get`) and reads
 what it declares to fill its blocks and bind its images. Resolving a text asks the resource chain and is the game thread's; building

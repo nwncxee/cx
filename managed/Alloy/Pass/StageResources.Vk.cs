@@ -486,7 +486,7 @@ internal static unsafe partial class StageResources
     private static VkPassProg? VkPass(VkBackend? vk, string resref, int id, string what)
     {
         if (SlotPrograms.StagePass(vk, resref, what, VkImageList(id, -1), out (int X, int Y, int Z) group) is not { } p) return null;
-        VkProgramText t = VkGlsl.ToProgramText(p.Declares);
+        VkProgramText t = p.Declares;
         var q = new VkPassProg { Pipe = new PipelineId(p.Pipe), Opaques = t.Opaques.ToArray(), Gx = group.X, Gy = group.Y, Gz = group.Z };
         (q.Members, q.Block) = p.Loose(t);
         q.Names = LooseBlock.Index(q.Members);

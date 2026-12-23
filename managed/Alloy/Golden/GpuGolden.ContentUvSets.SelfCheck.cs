@@ -55,7 +55,7 @@ internal static partial class GpuGolden
 
     private static void ContentUvSetsSelfCheck(VkBackend vk, Checker check, ExtenderLog log)
     {
-        string litVs = VkPrograms.Gl(VkPrograms.Effect.ContentLit, log).Vs;
+        string litVs = SlotPrograms.Gl(ProgEffect.ContentLit, log).Vs;
         ContentStage.Result vsTr = ContentStage.Translate("cx_golduv_vs", false,
             n => n == "cx_golduv_vs" ? UvSetsProbeVs : null,
             AlloyRenderer.ContentEnvVs, "", AlloyRenderer.OwnedLitVs, 8193, 37);
@@ -72,9 +72,9 @@ internal static partial class GpuGolden
         string vsHost = ShaderStages.AfterVersion(
             string.Concat(litVs.AsSpan(0, a), vsTr.Host, litVs.AsSpan(b + close.Length)),
             "#define CX_BINDLESS 1\n#extension GL_ARB_bindless_texture : require\n");
-        VkProgramText text = WorldDepth.Translate(VanillaShader.Finish(ShaderSource.Lib(vsHost, log, "golden content uv sets"), log, "golden content uv sets"), UvSetsProbeFs,
-                                                 RustHost.ProgUnits(RustHost.ProgUnitsWorld), pull: true, exact: true);
-        check.Expect(text.Error == null, $"content uv sets: VkGlsl translated ({text.Error})");
+        VkProgramText text = RustHost.GlslPair(VanillaShader.Finish(ShaderSource.Lib(vsHost, log, "golden content uv sets"), log, "golden content uv sets"), UvSetsProbeFs,
+                                                 RustHost.ProgUnits(RustHost.ProgUnitsWorld), glDepth: false, pull: true, exact: true);
+        check.Expect(text.Error == null, $"content uv sets: the pair translated ({text.Error})");
         if (text.Error != null) return;
 
         byte[]? vsSpv = VulkanToolchain.Compile(VkBackend.Translate(text.Vs), "golden uvsets vs", ShaderStage.Vertex, out string ve);
@@ -83,7 +83,7 @@ internal static partial class GpuGolden
         if (vsSpv == null || fsSpv == null) return;
 
         int looseBytes = 64, vpOff = -1, capOff = -1;
-        if (LooseBlock.Layout(text, vsSpv, fsSpv) is { } looseLayout)
+        if (ProgramChecks.Layout(text, vsSpv, fsSpv) is { } looseLayout)
         {
             looseBytes = Math.Max(looseLayout.Bytes, 64);
             foreach (LooseBlock.Member m in looseLayout.Members)

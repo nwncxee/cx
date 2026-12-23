@@ -20,6 +20,9 @@ internal static class ShaderOracle
     /// renderer compiles as written).</summary>
     internal sealed record Case(string Name, VkProgramText? Text, (ShaderStage Kind, string Glsl)[] Stages)
     {
+        /// <summary>The push members the program adds after the fixed ones (<see cref="ProgramChecks.PushNames"/>), in order.</summary>
+        internal string[] PushTail { get; init; } = [];
+
         /// <summary>A vertex and fragment pair, and <paramref name="gs"/> between them when it has one.</summary>
         internal static Case Pair(string name, VkProgramText t, string? gs = null)
         {
@@ -62,28 +65,28 @@ internal static class ShaderOracle
         var got = new List<string>();
         int programs = 0, stages = 0;
         // the table is recorded from a process that has translated nothing for a module, and leaves none behind
-        bool scalar = VkGlsl.ScalarBlocks;
+        bool scalar = VulkanToolchain.ScalarBlocks;
         int aa = SmaaStage.Level;
         try
         {
             Sources(got);
-            VkGlsl.ScalarBlocks = false;
+            VulkanToolchain.ScalarBlocks = false;
             SmaaStage.Level = 0;
-            List<Case> cases = [.. AlloyRenderer.ShaderOracleCases(log), .. VkGlsl.ShaderOracleCases(), .. ShaderOracleContent.Cases(log)];
+            List<Case> cases = [.. AlloyRenderer.ShaderOracleCases(log), .. TranslatorFixtures.ShaderOracleCases(), .. ShaderOracleContent.Cases(log)];
             programs = cases.Count;
             // the layout the client never asks for, so a change of that is held to rows; a program it does not move has one row
-            VkGlsl.ScalarBlocks = true;
+            VulkanToolchain.ScalarBlocks = true;
             var std140 = cases.ToDictionary(c => c.Name, c => c, StringComparer.Ordinal);
             foreach (Case c in AlloyRenderer.ShaderOracleCases(log).Concat(ShaderOracleContent.Cases(log)))
                 if (!c.Stages.SequenceEqual(std140[c.Name].Stages)) cases.Add(c with { Name = c.Name + " @scalar" });
-            VkGlsl.ScalarBlocks = false;
+            VulkanToolchain.ScalarBlocks = false;
             stages = Programs(cases, got, texts);
             Reached(check, cases);
             foreach ((string name, string value) in ShaderOracleBehaviour.Rows(log)) got.Add($"behaviour\t{name}\t{Escape(value)}");
         }
         finally
         {
-            VkGlsl.ScalarBlocks = scalar;
+            VulkanToolchain.ScalarBlocks = scalar;
             SmaaStage.Level = aa;
             FbPostStage.DropProgram();
             StageResources.Forget();
@@ -146,17 +149,17 @@ internal static class ShaderOracle
         {
             if (t.Loose.Count > 0)
             {
-                string[] names = t.Loose.Select(u => VkGlsl.Spelling(u.Name)).ToArray();
-                uint at = VulkanToolchain.UniformBase + VkGlsl.LooseBinding;
+                string[] names = ProgramChecks.LooseNames(t);
+                uint at = VulkanToolchain.UniformBase + UboSlots.Loose;
                 (Dictionary<string, (int Offset, int Size)> Members, int Bytes)? block = null;
                 // the fragment module answers first, as it does for the renderer
-                for (int i = spirv.Count - 1; i >= 0 && block == null; i--) block = VkSpirv.Block(spirv[i].Module, 0, at, names);
+                for (int i = spirv.Count - 1; i >= 0 && block == null; i--) block = RustHost.SpirvUniformBlock(spirv[i].Module, 0, at, names);
                 sb.Append("loose=");
                 if (block is not { } b) sb.Append("absent");
                 else
                 {
                     sb.Append(inv, $"{b.Bytes}");
-                    var laid = LooseBlock.Members(t.Loose, b.Members).ToDictionary(m => m.Name, StringComparer.Ordinal);
+                    var laid = LooseBlock.Members(t.Loose, ProgramChecks.Declared(t, b.Members)).ToDictionary(m => m.Name, StringComparer.Ordinal);
                     foreach (VkLoose u in t.Loose)
                         sb.Append(inv, $",{u.Type} {u.Name}{u.Array}").Append(laid.TryGetValue(u.Name, out var m)
                             ? string.Create(inv, $"@{m.Offset}+{m.Bytes}/{m.Stride}{(m.Ints ? "i" : "")}") : "@none");
@@ -166,16 +169,16 @@ internal static class ShaderOracle
             if (t.Opaques.Count > 0)
                 sb.Append("opaque=").AppendJoin(',', t.Opaques.Select(o => string.Create(inv, $"{o.Type} {o.Name}@{o.Set}.{o.Binding}{Code(o.Kind)}"))).Append("; ");
             if (t.Initializers.Count > 0) sb.Append("init=").AppendJoin(',', t.Initializers).Append("; ");
-            string[] push = [.. VkGlsl.Push.Select(p => p.Name), .. t.Tail.All.Select(p => p.Name)];
+            string[] push = [.. ProgramChecks.PushNames, .. c.PushTail];
             // every member is a word, so one out of its place is worth a name and the rest are not
             foreach ((ShaderStage kind, byte[] module) in spirv)
-                if (VkSpirv.Push(module, push) is { } p)
+                if (RustHost.SpirvPushBlock(module, push) is { } p)
                     sb.Append(inv, $"push.{kind}={p.Bytes}").AppendJoin("", push.Where((n, i) => p.Members[n] != (4 * i, 4))
                                                                                 .Select(n => string.Create(inv, $",{n}@{p.Members[n].Offset}+{p.Members[n].Size}"))).Append("; ");
         }
         foreach ((ShaderStage kind, byte[] module) in spirv)
-            sb.Append(inv, $"{kind}=").AppendJoin(' ', VkPrograms.Bindings(module).Order())
-              .Append(inv, $" writes {VkSpirv.WritableStorageMask(module, VulkanToolchain.StorageBase):x}; ");
+            sb.Append(inv, $"{kind}=").AppendJoin(' ', ProgramChecks.Bindings(module).Order())
+              .Append(inv, $" writes {RustHost.SpirvWrites(module, VulkanToolchain.StorageBase):x}; ");
         return sb.ToString(0, sb.Length - 2);
     }
 

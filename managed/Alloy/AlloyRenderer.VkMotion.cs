@@ -289,7 +289,7 @@ public sealed unsafe partial class AlloyRenderer
     {
         if (s.Tried) return s.Prog != null;
         s.Tried = true;
-        s.Prog = VkGet(vk, VkPrograms.Id.Motion);
+        s.Prog = VkGet(vk, ProgId.Motion);
         if (s.Prog != null)
             LooseBlock.Resolve(s.Prog.Names, () =>
             {

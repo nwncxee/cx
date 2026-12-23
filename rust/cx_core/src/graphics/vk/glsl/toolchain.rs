@@ -235,8 +235,7 @@ pub const fn tc_is_no_usable_driver_result(vk_result: i32) -> bool {
         || vk_result == VK_ERROR_OUT_OF_DEVICE_MEMORY
 }
 
-/// True when `src` contains a preprocessor `#include` directive outside GLSL line/block comments
-/// (`VulkanToolchain.HasUnresolvedInclude`).
+/// True when `src` contains a preprocessor `#include` directive outside GLSL line/block comments.
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
     ensures
         src@.len() < 8 ==> !r,

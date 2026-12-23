@@ -4,6 +4,7 @@ using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using CX.Engine;
 using CX.Framework;
+using CX.Graphics;
 using CX.Graphics.Rhi;
 
 namespace CX.Alloy;
@@ -47,7 +48,7 @@ internal struct EngineTail
 /// <summary>The <c>CxEngine</c> block (<c>cx_envblk.glsl</c>) as std140 lays it out: the scene terms the engine's own
 /// <c>SetUniforms</c> hands every program by NAME and only a content stage reads -- the module calendar, the frame
 /// counter, the weather kind, the mouse, the wind's point sources, the engine's projection and the solid-noise
-/// handle. Every device reads the block from here (<see cref="VkGlsl.ScalarBlocks"/>).</summary>
+/// handle. Every device reads the block from here (<see cref="VulkanToolchain.ScalarBlocks"/>).</summary>
 internal struct EngineBlock
 {
     public Matrix4x4 Proj, View, ViewInv;
@@ -208,14 +209,14 @@ public sealed unsafe partial class AlloyRenderer
         return ref _engineU.Blk.Stage;
     }
 
-    /// <summary>The staged block's length in the layout the stages are built with (<see cref="VkGlsl.ScalarBlocks"/>).</summary>
-    internal static int EngineBytes => VkGlsl.ScalarBlocks ? sizeof(EngineBlockPacked) : sizeof(EngineBlock);
+    /// <summary>The staged block's length in the layout the stages are built with (<see cref="VulkanToolchain.ScalarBlocks"/>).</summary>
+    internal static int EngineBytes => VulkanToolchain.ScalarBlocks ? sizeof(EngineBlockPacked) : sizeof(EngineBlock);
 
     /// <summary>Block <paramref name="b"/> as the bytes a stage reads it from: its std140 expansion, staged in the block's own
-    /// owner, or the packed block itself under <see cref="VkGlsl.ScalarBlocks"/>.</summary>
+    /// owner, or the packed block itself under <see cref="VulkanToolchain.ScalarBlocks"/>.</summary>
     internal static ReadOnlySpan<byte> EngineBlockBytes(in EngineBlockPacked b)
     {
-        if (VkGlsl.ScalarBlocks) return MemoryMarshal.AsBytes(new ReadOnlySpan<EngineBlockPacked>(in b));
+        if (VulkanToolchain.ScalarBlocks) return MemoryMarshal.AsBytes(new ReadOnlySpan<EngineBlockPacked>(in b));
         ref EngineBlock pad = ref (_engineU.Pad ??= new()).Stage;
         EngineBlockPacked.ToStd140(in b, ref pad);
         return MemoryMarshal.AsBytes(new ReadOnlySpan<EngineBlock>(in pad));

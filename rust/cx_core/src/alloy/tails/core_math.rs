@@ -1,5 +1,5 @@
 //! Verus-verified Core CPU tails (`FrameGraph`, `FrameInputs`, `PassRegistry`, `Std140`,
-//! `ShaderSource`, `ShaderBinary`, `TextureSlots`) and NaN/Inf-guarded `#![no_std]` math
+//! `ShaderSource`, the SPIR-V validator, `TextureSlots`) and NaN/Inf-guarded `#![no_std]` math
 //! (`ShadowMath`, `SkyMath`, `WorldDepth`).
 //!
 //! Formally verifies:
@@ -8,7 +8,7 @@
 //! - `Std140` alignment/round-up/stride soundness (power-of-two alignment, `aligned >= offset`,
 //!   `aligned % align == 0`, overflow-free member offset scanner fixing suffix & malformed-array bugs)
 //! - `ShaderSource` expansion budget bounds & `#include` slice bounds
-//! - `ShaderBinary` SPIR-V header & instruction-stream walker (zero-alloc `"main"` check)
+//! - The SPIR-V header & instruction-stream walker (zero-alloc `"main"` check)
 //! - `TextureSlots` pairwise unit-range disjointness across every program bracket
 
 #[cfg(verus_keep_ghost)]
@@ -620,7 +620,7 @@ pub const fn shader_budget_take_chars(chars: i32, count: i32, exceeded: bool) ->
     }
 }
 
-/// Locate the `<name>.glsl` slice inside a single `#include "<name>.glsl"` line (`ShaderSource.Included`).
+/// Locate the `<name>.glsl` slice inside a single `#include "<name>.glsl"` line.
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
     requires
         line.len() <= i32::MAX as usize,
@@ -703,7 +703,7 @@ fn read_le_u32(bytes: &[u8], off: usize) -> u32 {
         | ((bytes[off + 3] as u32) << 24u32)
 }
 
-/// True iff `bytes` opens with little-endian SPIR-V magic (`0x07230203`) (`ShaderBinary.IsModule`).
+/// True iff `bytes` opens with little-endian SPIR-V magic (`0x07230203`).
 #[inline]
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(ok =>
     ensures
@@ -732,11 +732,9 @@ pub const fn spirv_exec_model_for_stage(stage: u8) -> u32 {
     }
 }
 
-/// Verus-verified SPIR-V header, instruction-stream, capability, and `"main"` entry-point validator
-/// (`ShaderBinary.Validate`).
-/// **Fixes C# `ShaderBinary.Name` stack-overflow vulnerability**: checks `"main\0"` directly on the
-/// instruction's literal words with zero stack allocation (`C# stackalloc char[w.Length * 4]` could
-/// allocate 512 KB+ on crafted instructions) and zero `i + n` signed overflow.
+/// Verus-verified SPIR-V header, instruction-stream, capability, and `"main"` entry-point validator.
+/// Checks `"main\0"` directly on the instruction's literal words, so a crafted instruction costs no
+/// allocation and no `i + n` overflows.
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
     requires
         bytes.len() <= i32::MAX as usize,

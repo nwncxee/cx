@@ -390,7 +390,7 @@ pub fn ac_parse_build_version(name: &[u8]) -> BuildVersion {
     }
 }
 
-/// Include recursion/cycle/count guard (`ContentStage.Resolve`).
+/// Include recursion/cycle/count guard.
 #[inline]
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(ok =>
     ensures
@@ -709,7 +709,7 @@ pub fn ac_keyholing_value(flat: &[u8]) -> i32 {
     last
 }
 
-/// 5-bit mask of PBR map slots explicitly enabled via `#define *_MAP 1` (`ContentStage.MapSlotBits`).
+/// 5-bit mask of PBR map slots explicitly enabled via `#define *_MAP 1`.
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(bits =>
     ensures bits <= 31u32,
 ))]
@@ -2026,7 +2026,7 @@ pub fn ac_strip_directives(text: &str) -> String {
     String::from_utf8(out).unwrap_or_else(|_| text.to_string())
 }
 
-/// Strip comments from a single line, carrying `in_block` across lines (`ContentStage.StripLine`).
+/// Strip comments from a single line, carrying `in_block` across lines.
 #[cfg_attr(verus_keep_ghost, verifier::external)]
 pub fn ac_strip_line_comments(line: &str, in_block: &mut bool) -> String {
     let b = line.as_bytes();
@@ -2355,7 +2355,7 @@ fn eval_alloy_ifdef(word: &str, rest: &str, cx_mask: u32) -> Option<bool> {
     }
 }
 
-/// Settle conditionals on `CX_ALLOY` / `CX_SELFILLUM` (`cx_mask`) as defined (`ContentStage.AlloyBranch`).
+/// Settle conditionals on `CX_ALLOY` / `CX_SELFILLUM` (`cx_mask`) as defined.
 /// Also settles `#elif [!]defined(CX_*)` when a preceding CX branch was skipped (fixing a C# omission).
 #[cfg_attr(verus_keep_ghost, verifier::external)]
 pub fn ac_alloy_branch(text: &str, cx_mask: u32) -> String {
@@ -2675,8 +2675,8 @@ fn shadow_scope(blank: &[u8], at: usize) -> Option<(usize, bool)> {
     }
 }
 
-/// Rename every local or parameter named `FragmentColor` to `cxOwnFragmentColor` within its scope
-/// (`ContentStage.Unshadow`). Unbalanced braces return `text` unchanged.
+/// Rename every local or parameter named `FragmentColor` to `cxOwnFragmentColor` within its scope.
+/// Unbalanced braces return `text` unchanged.
 #[cfg_attr(verus_keep_ghost, verifier::external)]
 pub fn ac_unshadow(text: &str) -> String {
     let blank = ac_blank_comments(text.as_bytes());
@@ -2837,7 +2837,7 @@ pub fn ac_to_working_colour(text: &str, target: Option<&str>) -> String {
     replace_frag_out(&unshadowed, target.unwrap_or(SHADOWED_NAME))
 }
 
-/// Rewrite every `ident[expr]` to `call_prefix + expr + ")"` (`ContentStage.Indexed`).
+/// Rewrite every `ident[expr]` to `call_prefix + expr + ")"`.
 #[cfg_attr(verus_keep_ghost, verifier::external)]
 pub fn ac_indexed_rewrite(text: &str, ident: &str, call_prefix: &str) -> String {
     let b = text.as_bytes();
@@ -2886,7 +2886,7 @@ pub fn ac_indexed_rewrite(text: &str, ident: &str, call_prefix: &str) -> String 
     out
 }
 
-/// Extract function definition/prototype names at line start (`ContentStage.FnDef`).
+/// Extract function definition/prototype names at line start.
 #[cfg_attr(verus_keep_ghost, verifier::external)]
 pub(super) fn extract_fn_def_names(text: &str) -> Vec<String> {
     let stripped = ac_strip_comments_to_space(text);
@@ -2977,7 +2977,7 @@ fn replace_word(text: &str, from: &str, to: &str, skip_member: bool) -> String {
     out
 }
 
-/// Rename functions defined in both `text` and `ahead` under `CxConOwn_` (`ContentStage.OwnCopies`).
+/// Rename functions defined in both `text` and `ahead` under `CxConOwn_`.
 #[cfg_attr(verus_keep_ghost, verifier::external)]
 pub fn ac_own_copies(text: &str, ahead: &str) -> String {
     if ahead.is_empty() {
@@ -3054,7 +3054,7 @@ fn split_top_commas(text: &str) -> Vec<String> {
     list
 }
 
-/// Remove `FragmentColor = FragmentColor;` hand-offs (`ContentStage.HandOff`).
+/// Remove `FragmentColor = FragmentColor;` hand-offs.
 #[cfg_attr(verus_keep_ghost, verifier::external)]
 fn strip_handoff(text: &str) -> String {
     let b = text.as_bytes();
@@ -3099,7 +3099,7 @@ fn strip_handoff(text: &str) -> String {
 }
 
 /// Check if `blank[from..to]` does anything beyond `FragmentColor = FragmentColor;`, preprocessor
-/// lines, whitespace, semicolons, and braces (`ContentStage.EditsAfter`).
+/// lines, whitespace, semicolons, and braces.
 #[cfg_attr(verus_keep_ghost, verifier::external)]
 fn edits_after(blank: &str, from: usize, to: usize) -> bool {
     let tail = strip_handoff(&blank[from..to]);
@@ -3226,7 +3226,7 @@ fn rewrite_alpha_only_held(post: &str) -> String {
     out
 }
 
-/// `ContentStage.AlphaOnly`: true iff `post` touches nothing but alpha, its own locals, and pure GLSL calls.
+/// True iff `post` touches nothing but alpha, its own locals, and pure GLSL calls.
 #[cfg_attr(verus_keep_ghost, verifier::external)]
 fn is_alpha_only(post: &str) -> bool {
     let held = rewrite_alpha_only_held(post);
@@ -3344,7 +3344,7 @@ fn is_alpha_only(post: &str) -> bool {
     true
 }
 
-/// Extract all top-level function definitions from comment-blanked `blank` (`ContentStage.TopLevelFunctions`).
+/// Extract all top-level function definitions from comment-blanked `blank`.
 #[cfg_attr(verus_keep_ghost, verifier::external)]
 pub(super) fn top_level_functions(blank: &str) -> BTreeMap<String, Vec<FnInfo>> {
     let b = blank.as_bytes();
@@ -3521,7 +3521,7 @@ pub(super) fn collect_call_names(span: &str) -> Vec<String> {
 }
 
 /// Iterative worklist computing every function reading global `FragmentColor` directly or transitively
-/// (`ContentStage.FragmentReaders`, safe for 6,000+ deep call chains without stack recursion).
+/// (safe for 6,000+ deep call chains without stack recursion).
 #[cfg_attr(verus_keep_ghost, verifier::external)]
 pub(super) fn fragment_readers(fns: &BTreeMap<String, Vec<FnInfo>>) -> BTreeSet<String> {
     let mut readers = BTreeSet::new();
@@ -4039,7 +4039,7 @@ pub(super) fn parse_local_decl<'a>(stmt: &'a str) -> Option<(&'a str, &'a str, &
     }
 }
 
-/// Parse one declarator `name [arr] [= init]` (`ContentStage.Declarator`).
+/// Parse one declarator `name [arr] [= init]`.
 #[cfg_attr(verus_keep_ghost, verifier::external)]
 fn parse_declarator(part: &str) -> Option<(String, Option<String>, Option<String>)> {
     let s = part.trim();
@@ -4181,7 +4181,7 @@ fn lit_at_own_call(text: &str, head_start: usize, head_end: usize, adds: bool) -
 
 /// Split a fragment half's `CxContentMain()` at its top-level `ApplyStandardShader()` call,
 /// classifying `Post`, `AlphaPost`, `UnlitPost`, `SetsAlpha`, `Cuts` and hoisting locals shared
-/// with the post body (`ContentStage.SplitMain`).
+/// with the post body.
 #[cfg_attr(verus_keep_ghost, verifier::external)]
 pub fn ac_split_main(text: &str, reads_lights: bool, writes_depth: bool) -> SplitMainOut {
     let mut out = SplitMainOut {

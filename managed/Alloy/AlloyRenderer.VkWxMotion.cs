@@ -79,7 +79,7 @@ public sealed unsafe partial class AlloyRenderer
             return false;
         }
         s.MotionTried = true;
-        VkProg? p = VkGet(vk, VkPrograms.Effect.RainMotion, m => VkWxMotionReady(vk, s, m), embeddedOnly: s.RainEmbedded);
+        VkProg? p = VkGet(vk, ProgEffect.RainMotion, m => VkWxMotionReady(vk, s, m), embeddedOnly: s.RainEmbedded);
         s.Motion = p;
         if (p == null)
             log.Always("AlloyRenderer: the Vulkan precipitation velocity was REFUSED (logged above) -- rain keeps the ground's vectors this session");

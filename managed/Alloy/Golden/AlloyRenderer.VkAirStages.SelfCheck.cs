@@ -12,10 +12,10 @@ public sealed unsafe partial class AlloyRenderer
         VkDefStage? dust = VkDefOwned(vk, RustHost.PassAir, RustHost.AirSlotDust);
         check.Expect(dust != null, "the golden air dust stage did not build (logged above)");
         if (dust != null) vk.Destroy(dust.Pipe);
-        foreach ((VkPrograms.Effect id, string label) in (ReadOnlySpan<(VkPrograms.Effect, string)>)
-                 [(VkPrograms.Effect.AirParticles, "golden air particles"),
-                  (VkPrograms.Effect.AirRibbons, "golden air ribbons"),
-                  (VkPrograms.Effect.AirDustUp, "golden air dust up")])
+        foreach ((ProgEffect id, string label) in (ReadOnlySpan<(ProgEffect, string)>)
+                 [(ProgEffect.AirParticles, "golden air particles"),
+                  (ProgEffect.AirRibbons, "golden air ribbons"),
+                  (ProgEffect.AirDustUp, "golden air dust up")])
         {
             check.Expect(VkAirGfxBuildCheck(vk, id), $"the {label} program did not build (logged above)");
         }

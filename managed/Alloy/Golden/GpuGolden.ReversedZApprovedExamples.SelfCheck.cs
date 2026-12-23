@@ -126,7 +126,7 @@ internal static partial class GpuGolden
         const string vs = Version + "flat out float vId;\nvoid main()\n{\n    int q = gl_VertexID / 6, k = gl_VertexID % 6;\n"
                         + "    vec2 c = vec2(k == 1 || k == 2 || k == 4 ? 1.0 : 0.0, k == 2 || k == 4 || k == 5 ? 1.0 : -1.0);\n"
                         + "    vId = float(q + 1);\n    gl_Position = vec4(c.x - float(1 - q), c.y, q == 0 ? 0.5 : -0.5, 1.0);\n}\n";
-        (ShaderId Vs, ShaderId Fs) gui = ZModules(vk, VkGlsl.Translate(vs, ZFs, new Dictionary<string, uint>()), "golden E5 gui", log);
+        (ShaderId Vs, ShaderId Fs) gui = ZModules(vk, RustHost.GlslPair(vs, ZFs, new Dictionary<string, uint>()), "golden E5 gui", log);
         CasterPass.VkCastProg? cast = CasterPass.VkCastOf(vk, SlotPrograms.Pair(vk, "golden E5 caster", vs, ZFs, new Dictionary<string, uint> { ["uTex"] = 0 }, RustHost.ProgGetGlDepth));
         check.Expect(!gui.Vs.IsNull && cast != null, "E5: the GUI or caster stage did not build (logged above)");
         foreach ((string who, ShaderId v, ShaderId f) in (ReadOnlySpan<(string, ShaderId, ShaderId)>)
@@ -165,7 +165,7 @@ internal static partial class GpuGolden
                   + $"const vec3 cxPos[{at.Count}] = vec3[]({string.Join(", ", at)});\nconst mat4 cxM = {Mat(proj)};\n"
                   + $"flat out float vId;\nvoid main() {{ int q = gl_VertexID / 6; vId = {id};"
                   + $" gl_Position = {by} * vec4(cxPos[gl_VertexID], 1.0); }}\n";
-        (ShaderId v, ShaderId f) = ZModules(vk, WorldDepth.Translate(vs, ZFs, new Dictionary<string, uint>()), label, log);
+        (ShaderId v, ShaderId f) = ZModules(vk, RustHost.GlslPair(vs, ZFs, new Dictionary<string, uint>(), glDepth: false), label, log);
         BufferId engine = hak ? EngineBlockFor(vk, proj, ZHakQuad, label) : default;
         float[]? px = v.IsNull || hak && engine.IsNull ? null
                     : ZRun(vk, log, v, f, quads.Length - (sky ? 1 : 0), label, true, sky, engine);
@@ -204,7 +204,7 @@ internal static partial class GpuGolden
     /// std140 expansion taken on the stack.</summary>
     private static bool EngineBlockUpload(VkBackend vk, BufferId u, in EngineBlockPacked b)
     {
-        if (VkGlsl.ScalarBlocks) return vk.Upload(u, 0, MemoryMarshal.AsBytes(new ReadOnlySpan<EngineBlockPacked>(in b)));
+        if (VulkanToolchain.ScalarBlocks) return vk.Upload(u, 0, MemoryMarshal.AsBytes(new ReadOnlySpan<EngineBlockPacked>(in b)));
         var pad = default(EngineBlock);
         EngineBlockPacked.ToStd140(in b, ref pad);
         return vk.Upload(u, 0, MemoryMarshal.AsBytes(new ReadOnlySpan<EngineBlock>(in pad)));

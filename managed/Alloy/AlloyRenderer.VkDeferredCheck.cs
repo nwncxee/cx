@@ -14,7 +14,7 @@ public sealed unsafe partial class AlloyRenderer
     /// stage that decorates one not listed here is a descriptor the host leaves unwritten.</summary>
     private static readonly (VkBindKind Kind, uint[] Bindings)[] VkDefContract =
     [
-        (VkBindKind.UniformBlock, [UboSlots.Pass, UboSlots.ProbeSh, UboSlots.Deferred, VkGlsl.LooseBinding, UboSlots.Impulses]),
+        (VkBindKind.UniformBlock, [UboSlots.Pass, UboSlots.ProbeSh, UboSlots.Deferred, UboSlots.Loose, UboSlots.Impulses]),
         (VkBindKind.StorageBlock, [SsboSlots.Draw, SsboSlots.DrawIdx, SsboSlots.Lights, SsboSlots.ClusterCount,
                                    SsboSlots.ClusterIdx, SsboSlots.Movers, SsboSlots.Chart,
                                    SsboSlots.DeferredStats, SsboSlots.Air]),
@@ -102,7 +102,7 @@ public sealed unsafe partial class AlloyRenderer
             if (s.Pass is RustHost.PassOwned or RustHost.PassAir) continue;
             var names = new List<string>(t.Loose.Count);
             foreach (VkLoose u in t.Loose) names.Add(u.Name);
-            var block = VkSpirv.Block(spirv, 0, VulkanToolchain.UniformBase + VkGlsl.LooseBinding, names);
+            var block = RustHost.SpirvUniformBlock(spirv, 0, VulkanToolchain.UniformBase + UboSlots.Loose, names);
             check.Expect(block is { } b && b.Members.Count == names.Count,
                 $"{s.Label}'s compiled loose block carries every one of the {names.Count} members the translator gathered");
             if (s is { Pass: RustHost.PassDeferred, Slot: RustHost.DefSlotSun })
@@ -130,12 +130,12 @@ public sealed unsafe partial class AlloyRenderer
                 check.Expect(t.Opaques.Exists(o => o.Set == 0 && o.Kind == VkBindKind.UniformBlock && o.Binding == UboSlots.Deferred),
                     $"{s.Label} reads the CxDeferred block the pass stages");
         }
-        foreach ((VkPrograms.Effect Id, string Label) g in (ReadOnlySpan<(VkPrograms.Effect, string)>)
-                 [(VkPrograms.Effect.AirParticles, "air particles"),
-                  (VkPrograms.Effect.AirRibbons, "air ribbons"),
-                  (VkPrograms.Effect.AirDustUp, "air dust up")])
+        foreach ((ProgEffect Id, string Label) g in (ReadOnlySpan<(ProgEffect, string)>)
+                 [(ProgEffect.AirParticles, "air particles"),
+                  (ProgEffect.AirRibbons, "air ribbons"),
+                  (ProgEffect.AirDustUp, "air dust up")])
         {
-            VkProgramText gt = VkPrograms.Text(g.Id, log);
+            VkProgramText gt = SlotPrograms.Text(g.Id, log);
             check.Expect(gt.Error == null, $"{g.Label} translates -- {gt.Error}");
             if (gt.Error != null) continue;
             byte[]? vsSpv = VulkanToolchain.Compile(VkBackend.Translate(gt.Vs), g.Label + " vs", ShaderStage.Vertex, out string ve);

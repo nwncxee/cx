@@ -49,8 +49,8 @@ public sealed unsafe partial class AlloyRenderer
             s.Def = vk.CreateBuffer(new BufferDesc(Std140.BlockBytes<DeferredBlock>(), BufferUse.Uniform, MemoryKind.Upload,
                                                    "golden air deferred block"));
             if (s.Def.IsNull || !VkAirEnsureDust(vk, s, n, n, log)
-                || !VkAirEnsureGfx(vk, s.Ribbons, VkPrograms.Effect.AirRibbons, "vk air ribbons", log)
-                || !VkAirEnsureGfx(vk, s.Parts, VkPrograms.Effect.AirParticles, "vk air particles", log))
+                || !VkAirEnsureGfx(vk, s.Ribbons, ProgEffect.AirRibbons, "vk air ribbons", log)
+                || !VkAirEnsureGfx(vk, s.Parts, ProgEffect.AirParticles, "vk air particles", log))
             { why = "an air stage was refused"; return null; }
             react = vk.CreateImage(new ImageDesc(ImageKind.Tex2D, Format.R8, n, n, 1, 1, 1, 1, ImageUse.ColorTarget | ImageUse.CopySrc,
                                                  "golden air reactive"));

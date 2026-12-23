@@ -31,7 +31,7 @@ internal static class ContentStageApprovedExamples
     internal static bool SelfCheck(ExtenderLog log)
     {
         var check = new Checker(log, "ContentStageApprovedExamples.SelfCheck");
-        string litFs = VkPrograms.Gl(VkPrograms.Effect.ContentLit, log).Fs;
+        string litFs = SlotPrograms.Gl(ProgEffect.ContentLit, log).Fs;
 
         // Given a material whose fragment shader only sets its alpha after ApplyStandardShader, as fs_plt_hair does
         // When the shader is translated

@@ -10,7 +10,7 @@ use super::types::glsl_opaque_span_wf;
 use super::types::{GlslOpaqueSpan, BIND_SAMPLED, BIND_STORAGE_IMAGE};
 
 // ===========================================================================
-// 3. VkGlsl — Verus-verified GLSL lexer, comment masker & opaque scanner
+// 3. Verus-verified GLSL lexer, comment masker & opaque scanner
 // ===========================================================================
 
 #[inline]
@@ -652,7 +652,7 @@ fn find_layout_qual_u32(buf: &[u8], start: usize, end: usize, key: &[u8]) -> Opt
     None
 }
 
-/// First file-scope non-preprocessor line outside `#if..#endif` conditionals (`VkGlsl.BodyStart`).
+/// First file-scope non-preprocessor line outside `#if..#endif` conditionals.
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
     ensures
         r <= src@.len(),
@@ -727,7 +727,7 @@ pub fn glsl_body_start(src: &[u8]) -> usize {
 }
 
 /// Scan every file-scope opaque (`sampler*`, `image*`, `texture*`) uniform declaration in `src`,
-/// matching `VkGlsl.Opaques`: handles single-line & block comments, doubled spaces, leading/trailing
+/// handling single-line & block comments, doubled spaces, leading/trailing
 /// qualifiers, multiple declarators on one line, array types, and `layout(set = S, binding = N)`.
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(out =>
     ensures
