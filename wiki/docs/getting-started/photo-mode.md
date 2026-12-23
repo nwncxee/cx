@@ -17,7 +17,7 @@ All of these keys can be rebound in the same settings group.
 
 ## The toolset
 
-A small panel sits in the bottom-right corner while photo mode is on. It has a row of tabs along its top; for now there is one, **Sky**. The panel only takes the mouse while the pointer is over it, so clicks, the wheel and right-drag anywhere else still move the camera.
+A small panel sits in the bottom-right corner while photo mode is on. Its tabs are along the top: **Sky** and [**Color**](#the-color-tab). The panel only takes the mouse while the pointer is over it, so clicks, the wheel and right-drag anywhere else still move the camera.
 
 Press Tab, or the **Hide** button on the panel, to hide it. A hidden panel is not drawn at all, so it is not in your screenshots. Press Tab again to bring it back. The key is **Hide toolset key** (`photo.panelkey`) in the photo mode settings.
 
@@ -100,6 +100,36 @@ The timeline lasts until the game closes, like the rest of the toolset. It canno
 ### Copying a look for a server
 
 **Copy as 2DA row** puts a `cx_skylooks.2da` header and one row on the clipboard. The row holds every column that is off its default, the look's and yours, so it draws the same on its own. Paste the row into a server's file and give it a label and a description to make it a look (see [Sky Engine: Looks](../server/sky-engine.md#looks)). If no clipboard is available, the row is written to `cx.log` and to `cx_photosky.2da` in your CX folder, next to `cx.cfg`, and the panel says where it went.
+
+## The Color tab
+
+The Color tab makes a color grading LUT without leaving the game: a look for the whole picture that you build with sliders while you watch it, and can then play with. It needs the Alloy renderer, and works indoors and outdoors. The settings have a way straight to it: **Graphics > Post-Processing > Color grading (LUT) > Make your own look**.
+
+The tab starts from the LUT the game is drawing, if there is one, and changes nothing until you do.
+
+- **Starting points** set every slider for you: golden hour, moonlit, teal against orange, faded film, grim, vivid, swamp and sepia. Go on from there.
+- **Light** and **Color** are the everyday sliders: brightness, contrast, how far black fades, temperature, tint, saturation, and vibrance, which lifts dull colors more than bright ones.
+- **Shadows, midtones, highlights** push the dark, the middle and the bright parts of the picture toward a color each.
+- **Curves** say what each brightness becomes. Press the graph to add a point, drag it, and take it out with **Remove point**. **All** curves every color together, and **Red**, **Green** and **Blue** one each.
+- **One color at a time** changes the hue, saturation and brightness of just the reds, just the greens and so on. Pick a swatch first.
+- **Starting LUT** is another LUT yours is built on, and how much of it to use. Open one under **Saved**.
+- **LUT strength** is the setting of that name: how strongly any LUT is mixed in, here and while you play.
+
+Hold **Compare** to see the game without any grading. **Undo** takes back one change at a time, and **Start over** puts everything back to neutral. Your look is kept until the game closes, also when you leave photo mode; save it to keep it for good.
+
+### Saving a look and playing with it
+
+**Use while playing** makes a saved look your LUT outside photo mode too. If the look has no name yet, it asks for one first.
+
+**Saved** lists the LUTs in your game's `override` folder. A name can have up to 16 letters, digits and underscores; capitals and spaces are changed to fit. **Open** brings a look back with all its sliders, **Use** plays with it, and **Delete** removes one you made here. As with skies, a press that would lose something asks for a second one.
+
+Each look is an ordinary `.cube` LUT in a `.txt` file, so you can give it to another player, or to a server's builder (see [Color Grading (3D LUTs)](../assets/color-grading-luts.md)). A LUT from anywhere else opens too, as the LUT yours starts from. Type a name in the box and press **Open** to start from one of the server's own.
+
+If a look's file was changed outside the game, or the LUT it was built on is gone, it opens as it looks but with its sliders at zero, and the line at the bottom says so.
+
+### Areas with a LUT of their own
+
+A module can give areas their own LUTs. Photo mode shows your look over them, but while you play the area's own LUT is used, and the tab says so at the top. Where the server itself sets the colors, the tab says that instead of showing its controls.
 
 ## When a server turns it off
 

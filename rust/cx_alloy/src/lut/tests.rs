@@ -195,6 +195,73 @@ fn a_new_device_starts_over_without_destroying() {
     assert_eq!((dev.live("image"), other.live("image")), (1, 1));
 }
 
+fn edit_to(s: &mut LutState, n: usize) -> Vec<u8> {
+    let (d, mut texels) = decode(&cube_text(n), KIND_CUBE);
+    let kept = texels.clone();
+    s.edit(&d, &mut texels);
+    kept
+}
+
+#[test]
+fn the_edited_cube_is_written_over_its_own_volume_once_a_change() {
+    let dev = FakeDevice::new(1);
+    let mut s = LutState::fresh(0);
+    let want = LutFrame { fade: 0.0, ..frame(EDIT, 0.0) };
+    assert_eq!(prep(&mut s, &dev, want).status, status::IDLE, "nothing edited yet");
+    let first = edit_to(&mut s, 3);
+    let o = prep(&mut s, &dev, want);
+    assert_eq!((o.status, o.cur_scale_w[3], o.prev.is_null()), (status::READY, 1.0, true));
+    prep(&mut s, &dev, want);
+    // the same size with other numbers in it: written into the image it has, at full weight at once
+    let (d, _) = decode(&cube_text(3), KIND_CUBE);
+    let mut second = first.iter().rev().copied().collect::<Vec<u8>>();
+    let sent = second.clone();
+    s.edit(&d, &mut second);
+    assert_eq!(second, first, "the old buffer comes back for the next bake");
+    assert_eq!(prep(&mut s, &dev, LutFrame { now: 0.1, ..want }), o);
+    prep(&mut s, &dev, LutFrame { now: 0.2, ..want });
+    let f = dev.s.borrow();
+    assert_eq!(f.uploads.iter().map(|u| (u.0, &u.1)).collect::<Vec<_>>(), [(o.cur.0, &first), (o.cur.0, &sent)]);
+    assert_eq!(f.images.len(), 1);
+}
+
+#[test]
+fn a_refused_edited_cube_is_asked_for_again_at_the_next_change() {
+    let dev = FakeDevice::new(1);
+    let mut s = LutState::fresh(0);
+    edit_to(&mut s, 2);
+    dev.refuse("vk lut photo mode", Refusal::Unsupported);
+    let last = LutFrame { last_try: 1, ..frame(EDIT, 0.0) };
+    assert_eq!(prep(&mut s, &dev, last).status, status::IDLE);
+    dev.s.borrow_mut().refuse.clear();
+    assert_eq!(prep(&mut s, &dev, frame(EDIT, 0.1)).status, status::IDLE, "the same look is not asked for twice");
+    edit_to(&mut s, 2);
+    assert_eq!(prep(&mut s, &dev, frame(EDIT, 0.2)).status, status::READY);
+}
+
+#[test]
+fn the_edited_cube_outlives_the_content_and_takes_another_size() {
+    let dev = FakeDevice::new(1);
+    let mut s = LutState::fresh(0);
+    edit_to(&mut s, 2);
+    prep(&mut s, &dev, frame(EDIT, 0.0));
+    s.clear();
+    let o = prep(&mut s, &dev, LutFrame { content_gen: 2, ..frame(EDIT, 0.1) });
+    assert_eq!((o.status, dev.live("image")), (status::READY, 1));
+    edit_to(&mut s, 4);
+    let o = prep(&mut s, &dev, LutFrame { content_gen: 2, ..frame(EDIT, 0.2) });
+    assert_eq!((o.status, o.cur_scale_w[0], dev.live("image")), (status::READY, 0.75, 1));
+    dev.s.borrow_mut().moved = true;
+    prep(&mut s, &dev, LutFrame { content_gen: 2, ..frame(EDIT, 0.3) });
+    assert_eq!(dev.s.borrow().uploads.last().unwrap().1.len(), 64 * TEXEL_BYTES);
+    // each lane notices the change for itself
+    edit_to(&mut s, 4);
+    let n = dev.s.borrow().uploads.len();
+    prep(&mut s, &dev, LutFrame { content_gen: 2, ..frame(EDIT, 0.4) });
+    prep(&mut s, &dev, LutFrame { lane: LANE_CHECK, ..frame(EDIT, 0.4) });
+    assert_eq!(dev.s.borrow().uploads.len(), n + 2);
+}
+
 #[test]
 fn a_bad_asset_names_nothing() {
     let mut s = LutState::fresh(0);

@@ -4,6 +4,9 @@
 //! it (`cx_core::alloy::pass::lut`) and answers an id; each frame one [`LutState::prepare`] with that id answers the
 //! resolve's two volumes and their scale, bias and weight, uploading a cube the device does not hold yet.
 //!
+//! One cube is not an asset: [`EDIT`], the look the player is building in photo mode, whose texels
+//! [`LutState::edit`] replaces in place as a slider moves, written over the volume it already has.
+//!
 //! Two lanes keep their own volumes and fade: [`LANE_LIVE`], the frame's, and [`LANE_CHECK`], the GPU golden's, so a
 //! check never disturbs what the player sees.
 
@@ -25,6 +28,9 @@ pub const LANE_LIVE: u8 = 0;
 /// The GPU golden's lane.
 pub const LANE_CHECK: u8 = 1;
 const LANES: usize = 2;
+
+/// What [`LutFrame::want`] names the cube being edited by; no loaded cube ever has it.
+pub const EDIT: u32 = u32::MAX;
 
 /// Decoded cubes kept at most (the shim's own cache, `LutPass.MaxCpuCache`, drops its evictions sooner).
 pub const MAX_CUBES: usize = 32;
@@ -102,6 +108,8 @@ struct Lane {
     /// Each volume's cube's scale and bias, which serve on after the cube is dropped.
     terms: [([f32; 3], [f32; 3]); GPU_CACHE],
     tick: u32,
+    /// Which [`LutState::edit`] the edited cube's volume holds.
+    edit_rev: u32,
     moves: i32,
     content_gen: i32,
     fade: LutFadeStatePod,
@@ -114,6 +122,7 @@ impl Lane {
         imgs: [ImageId::NULL; GPU_CACHE],
         terms: [([0.0; 3], [0.0; 3]); GPU_CACHE],
         tick: 0,
+        edit_rev: 0,
         moves: 0,
         content_gen: 0,
         fade: LutFadeStatePod {
@@ -144,12 +153,23 @@ impl Lane {
         }
         *self = Self { content_gen: self.content_gen, ..Self::FRESH };
     }
+
+    fn drop_slot(&mut self, dev: &impl PassDevice, s: usize) {
+        dev.drop_image(self.imgs[s]);
+        (self.ids[s], self.ages[s], self.imgs[s]) = (0, 0, ImageId::NULL);
+        self.terms[s] = ([0.0; 3], [0.0; 3]);
+    }
 }
 
 /// The cubes, and each lane's volumes on one device.
 pub struct LutState {
     key: usize,
     cubes: Vec<Cube>,
+    /// The cube being edited, which outlives the content, and how often it was replaced.
+    edit: Option<Cube>,
+    edit_rev: u32,
+    /// A refusal of it was logged: it is asked for again at every change.
+    edit_said: bool,
     next_id: u32,
     lanes: [Lane; LANES],
 }
@@ -158,7 +178,7 @@ pub static LUT: SpinMutex<LutState> = SpinMutex::new(LutState::fresh(0));
 
 impl LutState {
     pub const fn fresh(key: usize) -> Self {
-        Self { key, cubes: Vec::new(), next_id: 0, lanes: [Lane::FRESH; LANES] }
+        Self { key, cubes: Vec::new(), edit: None, edit_rev: 0, edit_said: false, next_id: 0, lanes: [Lane::FRESH; LANES] }
     }
 
     /// A different device: the volumes belong to the old one, so start over without destroying them. The cubes are
@@ -186,7 +206,7 @@ impl LutState {
         if self.cubes.len() >= MAX_CUBES {
             self.cubes.remove(0);
         }
-        self.next_id = self.next_id.wrapping_add(1).max(1);
+        self.next_id = if self.next_id + 1 >= EDIT { 1 } else { self.next_id + 1 };
         let mut c = Cube {
             id: self.next_id,
             size: d.size,
@@ -202,6 +222,28 @@ impl LutState {
         c.name_len = n as u8;
         self.cubes.push(c);
         self.next_id
+    }
+
+    /// Makes `texels` the cube [`EDIT`] names, and leaves the ones it replaces in their place for the next bake to fill.
+    /// A frame that has it bound shows the change without a fade.
+    pub fn edit(&mut self, d: &LutDecodeOut, texels: &mut Vec<u8>) {
+        if d.err != 0 {
+            return;
+        }
+        const NAME: &[u8] = b"photo mode";
+        let c = self.edit.get_or_insert_with(|| {
+            let mut name = [0; LUT_RESREF_MAX_LEN];
+            name[..NAME.len()].copy_from_slice(NAME);
+            let texels = Vec::new();
+            Cube { id: EDIT, size: 0, scale: [0.0; 3], bias: [0.0; 3], name, name_len: NAME.len() as u8, texels, refused_on: 0 }
+        });
+        (c.size, c.scale, c.bias, c.refused_on) = (d.size, d.scale, d.bias, 0);
+        core::mem::swap(&mut c.texels, texels);
+        self.edit_rev = self.edit_rev.wrapping_add(1);
+    }
+
+    fn cube(&self, id: u32) -> Option<&Cube> {
+        if id == EDIT { self.edit.as_ref() } else { self.cubes.iter().find(|c| c.id == id) }
     }
 
     /// Forgets cube `id` (the shim's cache dropped it); a volume made of it serves on until evicted.
@@ -291,19 +333,36 @@ impl LutState {
     fn ensure(&mut self, dev: &impl PassDevice, lane: &mut Lane, id: u32, last_try: bool) -> Result<(ImageId, [f32; 3], [f32; 3]), ()> {
         const NONE: (ImageId, [f32; 3], [f32; 3]) = (ImageId::NULL, [0.0; 3], [0.0; 3]);
         lane.tick = lane.tick.wrapping_add(1);
-        let (slot, hit) = gpu_pick(&lane.ids, &lane.ages, id);
+        let (slot, mut hit) = gpu_pick(&lane.ids, &lane.ages, id);
+        if hit && id == EDIT && lane.edit_rev != self.edit_rev {
+            // the cube changed since its volume was written: write it again, or make another where it cannot be
+            let same = self.edit.as_ref().filter(|c| (c.scale, c.bias) == lane.terms[slot]);
+            hit = same.is_some_and(|c| dev.upload(lane.imgs[slot], &c.texels));
+            lane.edit_rev = self.edit_rev;
+            if !hit {
+                lane.drop_slot(dev, slot);
+            }
+        }
         if hit {
             lane.ages[slot] = lane.tick;
             let (scale, bias) = lane.terms[slot];
             return Ok((lane.imgs[slot], scale, bias));
         }
         let key = self.key;
-        let Some(c) = self.cubes.iter_mut().find(|c| c.id == id) else {
+        let found = if id == EDIT { self.edit.as_mut() } else { self.cubes.iter_mut().find(|c| c.id == id) };
+        let Some(c) = found else {
             return Ok(NONE);
         };
         if c.refused_on == key {
             return Ok(NONE);
         }
+        // a drag asks for the edited cube again at every change: one line says it all
+        let said = &mut self.edit_said;
+        let mut refused = |line: &str| {
+            if id != EDIT || !core::mem::replace(said, true) {
+                global_always(line);
+            }
+        };
         let n = c.size;
         let d = ImageDescFfi {
             kind: ImageKind::Tex3D as u8,
@@ -322,19 +381,22 @@ impl LutState {
                 if Made::of(r, last_try) == Made::Room {
                     return Err(());
                 }
-                global_always(&format!("LutPass: Vulkan refused {n}x{n}x{n} 3D LUT image for '{}'", c.name()));
+                refused(&format!("LutPass: Vulkan refused {n}x{n}x{n} 3D LUT image for '{}'", c.name()));
                 c.refused_on = key;
                 return Ok(NONE);
             }
         };
         if !dev.upload(img, &c.texels) {
-            global_always(&format!("LutPass: Vulkan refused upload of {n}x{n}x{n} 3D LUT '{}'", c.name()));
+            refused(&format!("LutPass: Vulkan refused upload of {n}x{n}x{n} 3D LUT '{}'", c.name()));
             dev.drop_image(img);
             c.refused_on = key;
             return Ok(NONE);
         }
         dev.drop_image(lane.imgs[slot]);
         (lane.ids[slot], lane.ages[slot], lane.imgs[slot], lane.terms[slot]) = (id, lane.tick, img, (c.scale, c.bias));
+        if id == EDIT {
+            lane.edit_rev = self.edit_rev;
+        }
         Ok((img, c.scale, c.bias))
     }
 
@@ -345,13 +407,9 @@ impl LutState {
             if lane.ids[s] == 0 {
                 continue;
             }
-            match self.cubes.iter().find(|c| c.id == lane.ids[s]) {
-                Some(c) if dev.upload(lane.imgs[s], &c.texels) => {}
-                _ => {
-                    dev.drop_image(lane.imgs[s]);
-                    (lane.ids[s], lane.ages[s], lane.imgs[s]) = (0, 0, ImageId::NULL);
-                    lane.terms[s] = ([0.0; 3], [0.0; 3]);
-                }
+            match self.cube(lane.ids[s]) {
+                Some(c) if (c.scale, c.bias) == lane.terms[s] && dev.upload(lane.imgs[s], &c.texels) => {}
+                _ => lane.drop_slot(dev, s),
             }
         }
     }

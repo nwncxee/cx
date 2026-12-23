@@ -39,6 +39,10 @@ Good to know:
 
 ## How to create a LUT
 
+The quickest way needs no other program: photo mode's [Color tab](../getting-started/photo-mode.md#the-color-tab) builds a LUT from sliders and curves over the running game and saves it in `override/` as a 33-point `.cube` in a `.txt` file. Open it from **`/settings` → Graphics → Post-Processing → Color grading (LUT) → Make your own look**. The file can go in a `.hak` or NWSync as it is. Its slider values are in `#` comments, which every LUT reader skips. If you edit the numbers by hand, the game still uses the file, but the Color tab then opens it as a finished LUT instead of with its sliders.
+
+The workflows below are for grading in an image editor.
+
 Because Alloy applies the LUT in **display-referred sRGB `[0, 1]` space** after tonemapping, any screenshot you take in-game with LUTs turned off is already in the exact color space your LUT will grade.
 
 ### Workflow A: DaVinci Resolve, Lightroom, Premiere, or Blender (`.cube` → `.txt`)
@@ -118,6 +122,8 @@ When deciding which LUT applies in the player's current area, CX checks in this 
 4. **Player's own local setting** (`lut.name` in `/settings` or `cx.cfg`)
 
 Setting `none` at any higher level explicitly disables LUT grading for that area instead of falling through to a lower level. Turning `lut.enabled` off (`0`) disables all LUT grading.
+
+While a player is in photo mode, a look they are building on its Color tab shows in place of levels 3 and 4. It never replaces a LUT the server sets (levels 1 and 2), and ends when they leave photo mode.
 
 ### 1. Static table: `cx_lut.2da` (zero scripting)
 

@@ -114,6 +114,7 @@ internal static unsafe partial class PhotoPanel
         check.Expect(!OnKey(KeyEscape, 0) && !InNameBox(0f, 0f), "with nothing typed the toolset takes no key");
 
         CheckStrip(check);
+        CheckColor(check);
 
         log.Info(check.Ok ? "PhotoPanel.SelfCheck: passed" : "PhotoPanel.SelfCheck: FAILED");
     }

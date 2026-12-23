@@ -51,6 +51,18 @@ internal static unsafe partial class LutPass
             "resolve applies the 3D LUT in display space after sRGB encode and before dithering");
     }
 
+    /// <summary>What a frame that wants cube 7 with a half-second fade names and fades by while photo mode shows
+    /// <paramref name="show"/>.</summary>
+    internal static (uint Want, float Fade) ShownFrame(LookShown show)
+    {
+        LookShown was = _look.Show;
+        _look.Show = show;
+        var f = new RustAlloyLutFrame { Want = 7, Strength = 1f, Fade = 0.5f };
+        TakeLook(ref f);
+        _look.Show = was;
+        return (f.Want, f.Fade);
+    }
+
     /// <summary>The mirrors' sizes against Rust's, so a field added on one side fails here and not in a frame.</summary>
     private static void CheckMirrors(Checker check)
     {
@@ -252,6 +264,11 @@ internal static unsafe partial class LutPass
         LutCube? c3 = LoadCubeFromResources("lut_both", out string? e3);
         check.Expect(c3 != null && c3.Source == "tga-strip" && e3 == null,
             "non-LUT .txt falls through cleanly to sibling .tga");
+
+        string over = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "nwn", "override");
+        check.Expect(SameFolder(over + "/", over) && SameFolder(System.IO.Path.Combine(over, "..", "override"), over)
+                  && !SameFolder(System.IO.Path.Combine(over, "..", "development"), over) && !SameFolder(null, over),
+            "a loose file is the player's own only in override/ itself, however the folder is spelled");
 
         foreach (LutCube? c in new[] { c1, c2, c3 })
             if (c != null) RustHost.cxrs_alloy_lut_drop(c.Id);

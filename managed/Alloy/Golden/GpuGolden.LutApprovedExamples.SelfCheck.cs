@@ -165,9 +165,34 @@ internal static partial class GpuGolden
             var domPx = RunOne(Bind(domCube, 1f));
             check.Expect(domPx is { } dp && Close(dp, 0f, 0.5f, 1f),
                 $"LUT golden custom DOMAIN_MIN/MAX remaps (0.2, 0.5, 0.8) -> (0.0, 0.5, 1.0) (got {domPx})");
+
+            // 9. Photo mode's look: neutral it is the picture itself; its curve turned upside down (dark to light, light to
+            // dark) the volume it already has is written over, and the same image draws 1 - (0.2, 0.5, 0.8)
+            LutPass.LutBind BindLook()
+            {
+                now += 1.0;
+                var f = new RustAlloyLutFrame
+                {
+                    Now = now, Want = RustHost.cxrs_color_bake(), Strength = 1f, ContentGen = 1, Lane = RustHost.LutLaneCheck,
+                };
+                return LutPass.Prepare(vk, f);
+            }
+            RustHost.cxrs_color_do(RustHost.ColorStartOver, 0);
+            LutPass.LutBind plain = BindLook();
+            var plainPx = RunOne(plain);
+            check.Expect(plainPx is { } pp && Close(pp, dispR, dispG, dispB),
+                $"LUT golden: a neutral look preserves (0.2, 0.5, 0.8) (got {plainPx})");
+            RustHost.cxrs_color_curve_move(0, 0, 0f, 1f);
+            RustHost.cxrs_color_curve_move(0, 1, 1f, 0f);
+            LutPass.LutBind turned = BindLook();
+            var turnedPx = RunOne(turned);
+            check.Expect(!turned.Cur.IsNull && turned.Cur.Equals(plain.Cur), "LUT golden: a changed look keeps its volume");
+            check.Expect(turnedPx is { } tp && Close(tp, 0.8f, 0.5f, 0.2f),
+                $"LUT golden: the look's curve upside down produces (0.8, 0.5, 0.2) (got {turnedPx})");
         }
         finally
         {
+            RustHost.cxrs_color_do(RustHost.ColorFollowNone, 0);
             RustHost.cxrs_alloy_lut_release(vk.Handle, RustHost.LutLaneCheck);
             foreach (LutCube? c in new[] { idCube, swapCube, stripCube, haldCube, domCube })
                 if (c != null) RustHost.cxrs_alloy_lut_drop(c.Id);
