@@ -321,7 +321,7 @@ public sealed unsafe partial class AlloyRenderer
     });
 
     /// <summary>The frame terms of a native stage, all eight, in its sky's block and in the same program bound as a batch's:
-    /// behind the stage's passes, and in a capture. Oracle: the view, the frame and the eye the stage was told.</summary>
+    /// before the stage's passes ran, after them, and in a capture. Oracle: the view, the frame and the eye the stage was told.</summary>
     private static void OracleNativeTerms(OracleRun r) => HostedFixture.Over(OracleNativeText, () =>
     {
         using UniformPins pins = OraclePins(r, OracleStates[0]);
@@ -345,9 +345,12 @@ public sealed unsafe partial class AlloyRenderer
         StageResources.Use(stage);
 
         VkWorldBegin(WorldKindGbuf);
+        int before = Bind("ahead of the stage's passes", main: 1, ran: 0);
         StageResources.VkRun(r.Vk, r.Cl, r.Viewport, capturing: false, r.Log);
         r.Cl.Reset();
-        Bind("behind the stage's passes", main: 1, ran: 1);
+        int after = Bind("behind the stage's passes", main: 1, ran: 1);
+        r.To.Check.Expect(after > before, "a native program bound again in a pass takes a new block when its frame terms moved");
+        r.To.Check.Expect(VkStageLoose(p, in vp, r.Viewport, OracleNear, OracleFar) == after, "...and keeps it while they stand");
         _capturing = true;
         Bind("in a capture", main: 0, ran: 1);
         _vkWorld.Collecting = false;
@@ -355,15 +358,16 @@ public sealed unsafe partial class AlloyRenderer
         VkArenaRewind();
         return 0;
 
-        void Bind(string when, int main, int ran)
+        int Bind(string when, int main, int ran)
         {
             int at = VkStageLoose(p, in vp, r.Viewport, OracleNear, OracleFar);
             r.To.Check.Expect(at >= 0, $"the native program is bound {when}");
-            if (at < 0) return;
+            if (at < 0) return at;
             Holds($"a batch {when}", _vkc.ArenaBytes.Slice(at, p.BlockBytes), main, ran);
             byte[] sky = new byte[p.BlockBytes];
             r.To.Check.Expect(VkSkyFill(p, 0, in vp, r.Viewport, sky), $"the native sky is filled {when}");
             Holds($"the sky {when}", sky, main, ran);
+            return at;
         }
         void Holds(string what, ReadOnlySpan<byte> block, int main, int ran)
         {

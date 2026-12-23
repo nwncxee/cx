@@ -52,6 +52,11 @@ public sealed unsafe partial class AlloyRenderer
             new("the highlight's colour", () => _vkHl.TwinColour = new Vector4(0.1f, 0.3f, 0.6f, 0.4f), false, false, true),
             new("the light volume's place", () => _vkLightVol.FrameMap = new Vector4(0.5f, 0.25f, 0.125f, 1f), true, false, false),
             new("the light volume's lights", () => _vkLightVol.FrameLive++, true, false, false),
+            new("a term of the lit stage alone, in a pass begun without a rewind",
+                () => { Weather.WetDark.SetTransient(Weather.WetDark.V * 0.5f); VkWorldBegin(WorldKindGbuf); }, true, false, false),
+            new("a term of every stage, in a pass begun without a rewind", () => { s.FrameNow = 13.25f; VkWorldBegin(WorldKindGbuf); }, true, true, false),
+            new("the footprints' clock, in the next frame",
+                () => { _frameSeq++; HeldInputs.S.TrackNow += 0.5f; VkArenaRewind(); VkWorldBegin(WorldKindGbuf); }, true, false, false),
             new("another view's pass block", () => { int* v = stackalloc int[4]; (v[2], v[3]) = (64, 64); StagePass(v, 1f, 2f); }, false, false, false),
         ];
         foreach (OracleMove m in moves)
@@ -59,17 +64,16 @@ public sealed unsafe partial class AlloyRenderer
             {
                 using UniformPins pins = OraclePins(r, OracleStates[0]);
                 pins.Hold(r.Rect[2], v => r.Rect[2] = v, OracleW);
+                pins.Hold(_frameSeq, v => _frameSeq = v, OracleFrame);
                 (vp, near, far) = (r.Vp, OracleNear, OracleFar);
                 m.Before?.Invoke();
-                VkArenaRewind();
-                VkWorldBegin(WorldKindGbuf);
+                Anew();
                 (int at, byte[] was, _) = Bind(p);
                 (int again, _, _) = Bind(p);
                 r.To.Check.Expect(at >= 0 && again == at, $"{p.Label} keeps its block while nothing moves ({at}, {again})");
                 m.Set();
                 (_, byte[] now, byte[] pass) = Bind(p);
-                VkArenaRewind();
-                VkWorldBegin(WorldKindGbuf);
+                Anew();
                 (_, byte[] fresh, byte[] freshPass) = Bind(p);
                 _vkWorld.Collecting = false;
                 r.To.Check.Expect(now.AsSpan().SequenceEqual(fresh) && pass.AsSpan().SequenceEqual(freshPass),
@@ -79,6 +83,14 @@ public sealed unsafe partial class AlloyRenderer
         OracleReuseAllocates(r, [lit, unlit, glow, behind]);
         OracleWaterReuse(r);
 
+        // a pass with nothing kept from the one before it: neither a block nor the terms read for one
+        void Anew()
+        {
+            VkArenaRewind();
+            s.Terms.Valid = false;
+            s.Terms.Tracks.Frame = -1;
+            VkWorldBegin(WorldKindGbuf);
+        }
         (int At, byte[] Loose, byte[] Pass) Bind(VkProg p)
         {
             bool ok = VkStageProgram(p, in vp, r.Viewport, near, far, out int loose, out int pass);
