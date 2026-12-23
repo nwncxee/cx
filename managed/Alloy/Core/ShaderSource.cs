@@ -44,10 +44,6 @@ internal static class ShaderSource
     /// <see cref="ShaderResource.Override"/> hands back, and what a golden standing one in hands over.</summary>
     internal static string Expand(string src, string name) => RustHost.ShdExpand(src, name) ?? "";
 
-    /// <summary>Expand a content override's <c>#include</c>s. False, logged, when it exceeds the budget.</summary>
-    internal static bool TryExpand(string src, string name, out string? expanded)
-        => (expanded = RustHost.ShdExpand(src, name)) != null;
-
     /// <summary>True when <paramref name="src"/> carries a spliced library a content override could replace.</summary>
     internal static bool HasLibs(string src) => src.Contains(LibMark, StringComparison.Ordinal);
 

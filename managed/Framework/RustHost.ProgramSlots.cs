@@ -252,7 +252,7 @@ public static unsafe partial class RustHost
         return made ? p : null;
     }
 
-    /// <summary>The text of such a pass in the shipped wrapper as Vulkan GLSL.</summary>
+    /// <summary>For the checks: the text of such a pass in the shipped wrapper as Vulkan GLSL.</summary>
     internal static VkProgramText ProgStagePassText(string resref, string what, string images, bool scalarBlocks)
     {
         byte[] r = Encoding.UTF8.GetBytes(resref), w = Encoding.UTF8.GetBytes(what), i = Encoding.UTF8.GetBytes(images);
@@ -356,7 +356,7 @@ public static unsafe partial class RustHost
         return shared ? said : null;
     }
 
-    /// <summary>Interface pair <paramref name="vs"/>/<paramref name="fs"/> as <see cref="ProgWeightedForm"/> loads it, as Vulkan
+    /// <summary>For the checks: interface pair <paramref name="vs"/>/<paramref name="fs"/> as <see cref="ProgWeightedForm"/> loads it, as Vulkan
     /// GLSL; null for a fragment stage that has no such form.</summary>
     internal static VkProgramText? ProgWeighted(string vs, string fs, bool front, bool scalarBlocks)
     {
