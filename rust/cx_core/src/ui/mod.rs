@@ -1,6 +1,8 @@
 pub mod anchor;
 pub mod arbiter;
 pub mod atlas_shelf;
+#[cfg(not(verus_keep_ghost))]
+pub mod bitmap_font;
 pub mod chrome;
 pub mod fonts;
 pub mod gui_panels;

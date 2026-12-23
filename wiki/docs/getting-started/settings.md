@@ -21,6 +21,16 @@ Many settings change something in the middle of the screen, right where the pane
 - **Collapse it.** The ▾ button in the title bar folds the panel down to its title. Folded, the panel takes no keys at all, Esc included, so you can play behind it and unfold it when you're done.
 - **Move it once.** Drag the panel by its title bar and it opens there from then on. When the game window changes size it keeps its distance to the nearest corner, edge middle or centre, as other CX windows do ([UI anchor points](#ui-anchor-points)). **Reset settings panel position** (`ui.settingsrecentre`) puts it back in the middle.
 
+## Choosing a font
+
+**Interface → Theme & fonts → Typeface** (`ui.typeface`) sets the font of every CX window, and most windows have a Typeface row of their own. The list starts with `default`, then the game's own fonts, then the fonts installed on your computer. A server's hak can add more while you play there.
+
+The game's fonts include the classic bitmap ones: **Classic Dialog**, **Classic Dialog Small**, **Classic Dialog Medium**, **Classic Galahad** and **Classic Console**. These are small pictures of letters, drawn pixel for pixel, so they behave a little differently:
+
+- They have one weight and no italic. **Default weight** and **Default style** do nothing to them.
+- They grow in whole steps: normal size, then double, then triple. A small change to the text size or UI scale may not change them at all.
+- Letters they don't have, such as Cyrillic, are drawn in the default font.
+
 ## Settings, knobs, and `cx.cfg`
 
 You'll see three related terms across this wiki:

@@ -92,15 +92,21 @@ public sealed class VertexBatch
     }
 
     /// <summary>One baked glyph at pen <paramref name="penX"/>/<paramref name="baseline"/> (empty glyphs skipped), its box
-    /// stretched by <paramref name="k"/> when a face of the wanted size is not baked.</summary>
+    /// stretched by <paramref name="k"/> when a face of the wanted size is not baked. A bitmap font's own black layer
+    /// goes under it in place of the drop shadow; <see cref="Outline"/>'s rings replace both.</summary>
     public void Glyph(in Glyph gl, float penX, float baseline, float r, float g, float b, float a, float k = 1f)
     {
         if (gl.W <= 0) return;
         float x0 = penX + gl.XOff * k, y0 = baseline + gl.YOff * k, x1 = x0 + gl.W * k, y1 = y0 + gl.H * k;
         if (Outline <= 0f)
         {
-            if (ShadowAlpha <= 0f) { Flush(); Quad(_v, x0, y0, x1, y1, gl.U0, gl.V0, gl.U1, gl.V1, r, g, b, a); return; }
-            Quad(_halo, x0 + 1f, y0 + 1f, x1 + 1f, y1 + 1f, gl.U0, gl.V0, gl.U1, gl.V1, 0f, 0f, 0f, a * ShadowAlpha);
+            if (gl.HasUnder)
+            {
+                Glyph u = gl.Under;
+                Quad(_halo, x0, y0, x1, y1, u.U0, u.V0, u.U1, u.V1, 0f, 0f, 0f, a);
+            }
+            else if (ShadowAlpha <= 0f) { Flush(); Quad(_v, x0, y0, x1, y1, gl.U0, gl.V0, gl.U1, gl.V1, r, g, b, a); return; }
+            else Quad(_halo, x0 + 1f, y0 + 1f, x1 + 1f, y1 + 1f, gl.U0, gl.V0, gl.U1, gl.V1, 0f, 0f, 0f, a * ShadowAlpha);
             Quad(_body, x0, y0, x1, y1, gl.U0, gl.V0, gl.U1, gl.V1, r, g, b, a);
             return;
         }
@@ -119,8 +125,9 @@ public sealed class VertexBatch
         float dx = gl.H * k * shear;
         if (Outline <= 0f)
         {
-            if (ShadowAlpha <= 0f) { Flush(); Sheared(_v, gl, x0, y0, x1, y1, dx, r, g, b, a); return; }
-            Sheared(_halo, gl, x0 + 1f, y0 + 1f, x1 + 1f, y1 + 1f, dx, 0f, 0f, 0f, a * ShadowAlpha);
+            if (gl.HasUnder) Sheared(_halo, gl.Under, x0, y0, x1, y1, dx, 0f, 0f, 0f, a);
+            else if (ShadowAlpha <= 0f) { Flush(); Sheared(_v, gl, x0, y0, x1, y1, dx, r, g, b, a); return; }
+            else Sheared(_halo, gl, x0 + 1f, y0 + 1f, x1 + 1f, y1 + 1f, dx, 0f, 0f, 0f, a * ShadowAlpha);
             Sheared(_body, gl, x0, y0, x1, y1, dx, r, g, b, a);
             return;
         }

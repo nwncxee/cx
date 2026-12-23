@@ -93,6 +93,13 @@ public sealed class FontCatalog
     /// <paramref name="keep"/> each face holds the bytes, for a font no file holds.</summary>
     private static void Add(List<Face> faces, Dictionary<string, Face> byFull, string path, byte[] bytes, bool keep)
     {
+        if (RustHost.BitmapFontIs(bytes))
+        {
+            // One face, whatever weight or style is asked; its resref is all the name a bitmap font has.
+            string family = RustHost.BitmapFontFamily(Path.GetFileNameWithoutExtension(path));
+            faces.Add(new Face(family, FontRegistry.Regular, false, NormalWidth, path, 0, 0, 0, keep ? bytes : null));
+            return;
+        }
         int count = Sfnt.Count(bytes);
         for (int i = 0; i < count; i++)
             if (Sfnt.Read(bytes, i) is Sfnt.Info info && info.Drawable)
@@ -103,8 +110,9 @@ public sealed class FontCatalog
             }
     }
 
-    /// <summary>The fonts of the game's own data and the loaded module's content, each read from its own bytes; a loose
-    /// override file is left out, and a family a hak, the module or NWSync supplies draws from that content alone.</summary>
+    /// <summary>The fonts of the game's own data and the loaded module's content, each read from its own bytes (a
+    /// <c>.ttf</c>'s, or a bitmap font's as <see cref="RustHost.BitmapFontBuild"/> packed them); a loose override file is
+    /// left out, and a family a hak, the module or NWSync supplies draws from that content alone.</summary>
     public static FontCatalog FromContent(IEnumerable<(string ResRef, FontSource Source, byte[] Bytes)> resources)
     {
         var game = new List<Face>();
@@ -114,8 +122,9 @@ public sealed class FontCatalog
         foreach ((string resref, FontSource source, byte[] bytes) in resources)
         {
             if (!RustHost.UiFontSourceAcceptedInContent((byte)source)) continue;
-            if (source == FontSource.Server) Add(server, byFull, resref + ".ttf", bytes, keep: true);
-            else if (source == FontSource.Game) Add(game, gameFull, resref + ".ttf", bytes, keep: true);
+            string path = resref + (RustHost.BitmapFontIs(bytes) ? ".txi" : ".ttf");
+            if (source == FontSource.Server) Add(server, byFull, path, bytes, keep: true);
+            else if (source == FontSource.Game) Add(game, gameFull, path, bytes, keep: true);
         }
         var served = new HashSet<string>(server.Select(f => f.Family), StringComparer.OrdinalIgnoreCase);
         var faces = new List<Face>(server);

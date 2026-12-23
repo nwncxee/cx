@@ -1,3 +1,4 @@
+pub mod bitmap_font;
 pub mod chrome;
 pub mod core;
 pub mod fonts;
